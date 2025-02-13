@@ -1199,8 +1199,8 @@ We are given the following:
     and
     $\treealign_x = ((\nodeset_x,\tree_x),\len^{(x)},\pairwise^{(x)})$
     \item all branch lengths $\branch$, including the new branch length $\branch_{\canonical{mx}}$;
-    \item $K$, the band width for the alignment envelope;
     \item $\guidemsa$, a guide MSA for constructing an alignment envelope;
+    \item $K$, the band width for the alignment envelope;
     \item the model parameters $\params$.
 \end{itemize}
 Our goal is to attach nodes $m$ and $x$, creating a new branch $(m,x)$
@@ -1227,12 +1227,17 @@ The pseudocode is shown in \algoref{addbranch}.
 \State $(E,F) \gets \fwdmatrix(\seqm,\seqx,V,M)$
 \State $\statepath \gets \fwdtrace(M,F)$
 \State $\pairwise_{mx} \gets \statetoalign(\statepath)$
+\State $\nodeset_{mx} \gets \nodeset_m \cup \nodeset_x$
+\State $\tree_{mx} \gets \tree_m \cup \tree_x \cup \left\{ \canonical{mx} \right\}$
+\State $\len^{(mx)} \gets \len^{(m)} \cup \len^{(x)}$
+\State $\pairwise^{(mx)} \gets \pairwise^{(m)} \cup \pairwise^{(x)} \cup \left\{ \pairwise_{mx} \right\}$
+\State $\treealign_{mx} \gets \left( \left( \nodeset_{mx}, \tree_{mx} \right), \len^{(mx)}, \pairwise^{(mx)} \right)$
 \State $h_1 \gets \pairgapprob(\pairwise_{mx},\len_x,\len_m,M)$
 \State $h_2 \gets \pairemitprob(\pairwise_{mx},W^{(m)},W^{(x)},E)$
 \State $h_3 \gets \fwdprob(F)$
 \State $h \gets h_1 h_2 / h_3$ \Comment{$\prob{\pairwise_{mx}|\ancseq_m,\ancseq_x}$}
 \\
-\Return $\statepath$, $\pairwise_{mx}$, $h$
+\Return $\statepath$, $\treealign_{mx}$, $h$
 \end{algorithmic}
 \end{algorithm}
 
@@ -1250,9 +1255,9 @@ We are given the following:
     \item a state path $\statepath_{ln} \in \{ \sta,\mat,\ins,\del,\fin \}^+$ associated with branch $(l,n)$, which is required to be a sample from $\prob{\statepath_{ln}|\pairwise_{ln}}$ (we could sample this directly, using \algoref{PairwiseTraceback} from \secref{PairwiseTraceback}, but in all situations where this subroutine is called, we will already have such a state path, so we may as well re-use it);
     \item a node $m \notin \nodeset_{ln} \cup \nodeset_x$ to be inserted between $l$ and $n$;
     \item all branch lengths $\branch$, including the new branch lengths $\branch_{\canonical{lm}}, \branch_{\canonical{mn}}$ which must satisfy
-    $\branch_{\canonical{mn}} + \branch_{\canonical{lm}} = \branch_{\canonical{ln}}$;
-    \item $K$, the band width for the alignment envelope;
+    $\branch_{\canonical{lm}} + \branch_{\canonical{mn}} = \branch_{\canonical{ln}}$;
     \item $\guidemsa$, a guide MSA for constructing an alignment envelope;
+    \item $K$, the band width for the alignment envelope;
     \item the model parameters $\params$.
 \end{itemize}
 Our goal is to split branch $\canonical{ln}$ by inserting a midpoint node $m$
@@ -1284,18 +1289,18 @@ The pseudocode is shown in \algoref{splitbranch}.
 \begin{algorithmic}
 \State $M_1 \gets \tkftriad(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{lm}},\branch_{\canonical{mn}})$
 \State $M_2 \gets \hmmelim(M_1,\{\insdel\})$
-\State $\statepath_2 \gets \singleseqtraceback(\strippath(\statepath_{lm}),M_2)$
+\State $\statepath_2 \gets \singleseqtraceback(\strippath(\statepath_{ln}),M_2)$
 \State $\statepath_1 \gets \hmmrestore(M_1,\{\insdel\},\statepath_2)$
-\State $\statepath_{lm}, \statepath_{ln} \gets \splitpath(\statepath_1)$
+\State $\statepath_{lm}, \statepath_{mn} \gets \splitpath(\statepath_1)$
 \State $\len_m \gets \desclen(\statepath_{lm})$
 \State $\pairwise_{lm} \gets \statetoalign(\statepath_{lm})$
 \State $\pairwise_{mn} \gets \statetoalign(\statepath_{mn})$
-\State $\nodeset_m \gets \nodeset_{ln} \cup \{ n \}$
+\State $\nodeset_m \gets \nodeset_{ln} \cup \{ m \}$
 \State $\tree_m \gets \left( \tree_{ln} \setminus \left\{ \canonical{ln} \right\} \right) \cup \left\{ \canonical{lm}, \canonical{mn} \right\}$
 \State $\pairwise^{(m)} \gets \left( \pairwise^{(lm)} \setminus \pairwise_{lm} \right) \cup \{ \pairwise_{lm}, \pairwise_{mn} \}$
 \State $\len^{(m)} \gets \len^{(ln)} \cup \{ \len_m \}$
 \State $\treealign_m \gets ((\nodeset_m,\tree_m),\len^{(m)},\pairwise^{(m)})$
-\State $\statepath_{mx}, \pairwise_{mx}, h_1 \gets \addbranch(m,x,\treealign_m,\treealign_x,B,\guidemsa,K,\params)$
+\State $\statepath_{mx}, \treealign_{mx}, h_1 \gets \addbranch(m,x,\treealign_m,\treealign_x,B,\guidemsa,K,\params)$
 
 \State $M_{lm} \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{lm}})$
 \State $M_{mn} \gets \tkfcond(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{mn}})$
@@ -1305,7 +1310,7 @@ The pseudocode is shown in \algoref{splitbranch}.
 \State $h_4 \gets \pairgapprob(\pairwise_{ln},\len_l,\len_n,M_{ln})$
 \State $h \gets h_1 h_2 h_3 / h_4$ \Comment{$\prob{\pairwise_{lm},\pairwise_{mn},\pairwise_{mx}|\ancseq_l,\ancseq_n,\ancseq_x,\pairwise_{ln}}$}
 \\
-\Return $\statepath_{lm}$, $\statepath_{mn}$, $\statepath_{mx}$, $\pairwise_{lm}$, $\pairwise_{mn}$, $\pairwise_{mx}$, $h$
+\Return $\statepath_{lm}$, $\statepath_{mn}$, $\statepath_{mx}$, $\treealign_{mx}$, $h$
 \end{algorithmic}
 \end{algorithm}
 
