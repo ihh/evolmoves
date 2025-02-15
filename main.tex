@@ -906,6 +906,7 @@ d_{ij} & = & t_{ij} \delta(i \in \Psi)\delta(j \in \Psi)
 
 
 \subsection{Forward algorithm with envelope}
+\seclabel{forward}
 
 Let $M=(\states,\alphabet,{\bf t},{\bf e},\tau)$
 be a Pair HMM with emission indicators $\Delta_{\mat\del},\Delta_{\mat\ins}$
@@ -1410,6 +1411,34 @@ In this case the matrix exponential will also have a blockwise structure
 \]
 
 The recursions in \secref{felsenstein} can be optimized accordingly.
+
+\subsection{Implementation note: calculations in log space}
+
+The dynamic programming recursions in \secref{felsenstein} and \secref{forward}
+are vulnerable to underflow, and should be performed in log space.
+
+\subsection{A note on Hastings ratios and envelopes}
+
+The Hastings ratios we calculate depend on whether we can marginalize state paths
+during sampling, which depends on whether we're using envelopes.
+
+If we are using \fullenvelope, then we can guarantee that the state paths we
+sample during alignment moves also represent unbiased samples of pairwise alignments,
+since every state path consistent with a given pairwise alignment will have been
+considered during dynamic programming.
+In this case, we can calculate Hastings ratios based on the probability of having
+proposed a given pairwise alignment, and the target likelihood for that alignment.
+
+If we're using banded envelopes (\alignband\ or \pathband),
+then we can't assume that all state paths corresponding to a given
+pairwise alignment $\statetoalign(\statepath)$ have been considered during DP,
+since some might have been excluded by the envelope.
+In this case, we need to base our Hastings ratios (for moves that involve alignment)
+on proposals and likelihoods that include the state path.
+We can still base the rest of our sampler on alignments, with \ins/\del\ orderings
+summed out, but we have to include them in the Hastings ratios for alignments,
+and before we realign any branches we need to sample state paths as auxiliary variables
+along those branches.
 
 \subsection{Align node to node}
 \seclabel{alignnodes}
