@@ -5,13 +5,23 @@
 \usepackage{algpseudocodex}
 \usepackage{algorithm}
 
-\title{Historian v2 specification}
+\title{MCMC phylogenetic alignment}
 \author{Ian Holmes}
 \date{February 2025}
 
 \begin{document}
 
 \maketitle
+
+\begin{abstract}
+    This document attempts to lay out a self-contained theory for a basic MCMC sampler over alignments and trees.
+    It compiles several ideas published elsewhere, including (among other topics)
+    HMM theory, transducer theory, indel \& substitution models in likelihood phylogenetics,
+    and phylogenetic tree/alignment MCMC.
+    It also includes a few previously unpublished refinements of those techniques.
+    The goal is to have a more-or-less complete specification for future software tools
+    that perform these tasks.
+\end{abstract}
 
 \newcommand\algrequire[1]{\textbf{Input:} #1 \\}
 \newcommand\algensure[1]{\textbf{Output:} #1 \\}
@@ -37,21 +47,21 @@
 \newcommand\naturals{\mathbb{N}}
 \newcommand\nonnegs{\mathbb{N}_0}
 
+\newcommand\dicts{\mathbb{D}}
+
 \newcommand\nseqs{N}
 \newcommand\seq{S}
-\newcommand\seqs{\seq}
 
 \newcommand\ancseq{X}
-\newcommand\ancseqs{\ancseq}
 
 \newcommand\nodeset{{\cal N}}
 \newcommand\leafset{{\cal L}}
 \newcommand\len{L}
-\newcommand\lengths{\len}
 
 \newcommand\tree{T}
 \newcommand\pairwise{A}
-\newcommand\allpairwise{{\cal A}}
+\newcommand\allpairwise{\mathbb{A}}
+\newcommand\allpairwiseforlen{{\cal A}}
 \newcommand\directedpair{{\tt DirectedPair}}
 \newcommand\compose{\circ}
 
@@ -59,7 +69,7 @@
 \newcommand\buildmsa{{\tt MSA}}
 
 \newcommand\guidemsa{\msa^{\mbox{\tiny (guide)}}}
-\newcommand\guidepair{\pairwise^{\mbox{\tiny (guide)}}}
+\newcommand\guidepair{a^{\mbox{\tiny (guide)}}}
 
 \newcommand\alphabet{\Omega}
 \newcommand\obsalph{\alphabet_\seq}
@@ -75,12 +85,13 @@
 \newcommand\rootnode{\rho}
 \newcommand\descendants[1]{{\tt descendants}_{#1}}
 \newcommand\leafdescendants{{\tt leaves}_\rootnode}
-\newcommand\children{{\tt children}_\rootnode}
+\newcommand\childrenvia[1]{{\tt children}_{#1}}
+\newcommand\children{\childrenvia{\rootnode}}
 \newcommand\parent{{\tt parent}_\rootnode}
 \newcommand\anc{{\tt anc}_\rootnode}
 \newcommand\desc{{\tt desc}_\rootnode}
 \newcommand\canonical[1]{\overline{#1}}
-\newcommand\subtree{{\tt subtree}}
+\newcommand\subtreeBranches{{\tt subtreeBranches}}
 \newcommand\subroot{{\tt root}_\rootnode}
 
 \newcommand\hypergeomfn{{}_2 F_1}
@@ -88,9 +99,12 @@
 
 \newcommand\getpair{{\tt GetPair}}
 
+\newcommand\allintervals{\mathbb{V}}
+
 \newcommand\felspartial{{\tt ColumnProfile}}
 \newcommand\felslike{{\tt ColumnProb}}
 \newcommand\rootpswm{{\tt RootProfile}}
+\newcommand\envelopefor{{\tt EnvelopeFor}}
 \newcommand\bandedenvelope{{\tt BandedEnvelope}}
 \newcommand\fullenvelope{{\tt FullEnvelope}}
 \newcommand\gaptrace{{\tt GapTraceback}}
@@ -116,12 +130,37 @@
 \newcommand\splitpath{{\tt SplitTriadPath}}
 \newcommand\singleseqtraceback{{\tt SingleTraceback}}
 
-\newcommand\addbranch{{\tt AddBranch}}
-\newcommand\splitbranch{{\tt SplitBranch}}
-\newcommand\realignsubtree{{\tt RealignSubtree}}
-\newcommand\prunegraft{{\tt PruneAndGraft}}
+\newcommand\alignnodes{{\tt AlignNodes}}
+\newcommand\alignnodesprob{{\tt AlignNodesProb}}
+\newcommand\splitalign{{\tt SplitAndAlign}}
+\newcommand\splitprob{{\tt SplitProb}}
+\newcommand\splitalignprob{{\tt SplitAndAlignProb}}
+\newcommand\alignsubtree{{\tt AlignSubtree}}
+\newcommand\samplesubtree{{\tt SampleSubtree}}
 
+\newcommand\prunegraft{{\tt PruneAndRegraft}}
+
+\newcommand\makepairguide{{\tt MakePairGuide}}
+
+\newcommand\addbranch{{\tt addBranch}}
+\newcommand\deletebranch{{\tt deleteBranch}}
+\newcommand\splitbranch{{\tt splitBranch}}
+\newcommand\mergebranches{{\tt mergeBranches}}
+\newcommand\makesubtree{{\tt makeSubtree}}
+
+\newcommand\onehot{{\tt oneHot}}
 \newcommand\concat{{\tt concatenate}}
+\newcommand\pop{{\tt pop}}
+\newcommand\nodedegree{{\tt degree}}
+
+\newcommand\deleteElement{{\tt deleteElement}}
+\newcommand\addElement{{\tt addElement}}
+\newcommand\deleteKey{{\tt deleteKey}}
+\newcommand\addKeyValue{{\tt addKeyValue}}
+
+\newcommand\takesubset{{\tt takeSubset}}
+
+\newcommand\splits{{\tt splits}}
 
 \newcommand\mat{{\tt M}}
 \newcommand\ins{{\tt I}}
@@ -132,6 +171,7 @@
 \newcommand\fin{{\tt E}}
 \newcommand\xstate{{\tt X}}
 \newcommand\ystate{{\tt Y}}
+\newcommand\smide{\{ \sta, \mat, \ins, \del, \fin \}}
 
 \newcommand\states{\Phi}
 \newcommand\statepath{\phi}
@@ -180,7 +220,7 @@
 
 \section{The GGI and TKF92 models}
 
-The model we are using is the General Geometric Indel (GGI) model,
+The underlying evolutionary model we are assuming for indels is the General Geometric Indel (GGI) model (Holmes, 2020),
 which has parameters $(\insrate_0,\delrate_0,x,y)$.
 In this model, the instantaneous rate of insertion of $k$
 residues at any available site is $\insrate_0 x^{k-1} (1-x)$
@@ -198,7 +238,7 @@ so the expected sequence length at equilibrium
 is $\ell_{\ggi} = \frac{x/y}{1-x/y} = \frac{1}{y/x-1}$.
 
 It turns out that pairwise distributions of aligned ancestor-descendant sequences
-at finite times under the GGI model are well approximated by the TKF92 model,
+at finite times under the GGI model are well approximated by the TKF92 model (Thorne {\em et al}, 1992),
 which has parameters $(\insrate,\delrate,\fragext)$.
 However, matching the parameters of these models takes care.
 In the TKF92 model,
@@ -258,54 +298,108 @@ Technically speaking, any indel model parameter priors should be on the GGI para
 rather than the TKF92 ones, but since we are using uninformative priors
 this may be an acceptable compromise.
 
-\section{Sequences, trees, and alignments}
+One way in which the TKF92 model, where the process state is augmented with latent fragment boundaries,
+deviates from the sequence-only GGI is that when we use the TKF92 Pair HMM
+(with the fragment boundaries marginalized out) as an approximation to $P(X_t|X_0)$,
+we cannot expect it perfectly to obey the
+Chapman-Kolmogorov equation $P(X_{t+u}=x''|X_0=x) = \sum_{x'} P(X_t=x'|X_0=x)P(X_{t+u}=x''|X_t=x')$.
+This has consequences for our MCMC moves that split branches using the HMM of \recref{tkftriad}
+(which models exactly the Chapman-Kolmogorov equation), since it means that those moves will be
+miscalibrated in probability, but the approximation should be mild.
+In fact, it seems possible that no five-state ($\smide$) Pair HMM exactly obeys the Chapman-Kolmogorov equation
+for a GGI model, except in the special case where the model reduces to the TKF91 model.
+The best approximations known are obtained by matching moments of the underlying counting process
+and thereby deriving ODEs for the transition probabilities (De Maio, 2020; Holmes, 2020).
+However, the TKF92 model is a close runner-up (and actually appears to fit real data better).
 
-Let $\nodeset$ be a set of nodes
-partitioned into leaf nodes $\leafset \subseteq \nodeset$ and internal nodes $\nodeset \setminus \leafset$.
-Let $\len_n \in \nonnegs$ be the length of a sequence associated with node $n \in \nodeset$.
-For leaf nodes, the lengths (and sequences)
-are constrained by observation; for internal nodes they are to be inferred.
-Let $\lengths \in (\nonnegs)^\nodeset$ denote all the node lengths.
 
-Let $\tree = \{ (i,j) | i < j \}$
+\section{Basic data structures}
+
+\subsection{Dictionaries}
+For sets $K,V$ let
+\[
+\dicts(K,V) = \{ D \subseteq K \times V: (k,v_1),(k,v_2)\in V \Rightarrow v_1=v_2 \}
+\]
+be the set of dictionaries mapping keys in $K$ to values in $V$.
+For $(k,v) \in D \in \dicts(K,V)$, let $D_k \equiv v$ denote value lookup.
+
+\begin{eqnarray*}
+    \deleteKey(k,D) & = & \deleteElement \left( \{ k, D_k \}, D \right) \\
+\addKeyValue(k,v,D) & = & \addElement \left( D\{ k, v \}, D \right) \\
+\deleteElement(a,A) & = & A \setminus \{ a \} \\
+   \addElement(a,A) & = & A \cup \{ a \} \\
+     \takesubset(K',D) & = & \{ (k,v): (k,v) \in D, k \in K' \}
+\end{eqnarray*}
+
+\subsection{Trees}
+Let $\nodeset$ denote a set of nodes.
+and let $\tree = \{ (i,j) | i < j \}$
 be the canonically ordered representation of the edge set of an undirected tree
-spanned by $\nodeset$, with $\leafset$ as the leaves.
-The tree is binary if $\mbox{degree}(n)$ is 1 for $n \in \leafset$, and 3 for $n \in \nodeset \setminus \leafset$.
+spanned by $\nodeset$.
+The tree is binary if $\nodedegree(n,\tree) \in \{1,3\}$ for all $n$.
 
-Let $\rootnode \in \nodeset$ be any chosen root node.
+Let $\rootnode \in \nodeset$ be an arbitrarily chosen root node.
 This choice imposes a direction on all branches.
 Let $\children(n,\tree)$ be the set of children of node $n$ in the directed tree,
-let $\descendants{\rootnode}(n,\tree)$ be the set of all nodes that are descended from or equal to $n$,
-and let $\leafdescendants(n,\tree) = \descendants(n,\tree) \cap \leafset$ be the set of all leaf nodes that are descended from
+$\parent(n,\tree)$ its parent,
+$\descendants{\rootnode}(n,\tree)$ the set of all nodes that are descended from or equal to $n$,
+and let
+\[
+\leafdescendants(n,\tree) = \{ m: m \in \descendants{n}(n,\tree), \nodedegree(m)=1 \}
+\]
+be the set of all leaf nodes that are descended from
 or equal to $n$.
 For any given undirected branch $b \in \tree$
 let $\anc(b),\desc(b)$ denote the ancestor and descendant on the corresponding
 directed branch.
 Conversely, let $\canonical{ij} = \canonical{ji} = (\min(i,j),\max(i,j))$
 be the canonical representation of the undirected branch.
-For any subtree $(r,\subtree(r,\tree))$ where $r \subseteq \nodeset$,
-let $\subroot(r)$ be the node in $r$ that is closest to $\rootnode$,
-i.e. the root node of the subtree.
+For $r \subseteq \nodeset$,
+let $\subtreeBranches(r,\tree) = \tree \cap (r \times r)$
+and let $\subroot(r)$ be the node in $r$ that is closest to $\rootnode \in \tree$.
 
-A pairwise alignment of nodes $(m,n)$
-is a set $\pairwise_{mn} \subset \{1\dots\len_{m}\} \times \{1\dots\len_{n}\}$ of {\em pairwise matches}
-such that for any distinct $(i,j),(i',j') \in \pairwise_{mn}$:
-$i \neq i'$, $j \neq j'$, and
-$i < i' \iff j < j' \iff (i,j)<(i',j')$.
-Let $\allpairwise(\len_m,\len_n)$ denote the set of all valid
-pairwise alignments for sequence lengths $(\len_m,\len_n)$.
+\subsection{Sequences}
+Let $\obsalph$ be the observed residue alphabet,
+$\seqalph$ the alphabet augmented with any latent variables (e.g. rate classes),
+and $\obsfn:\seqalph \to \obsalph$ the mapping between them.
 
-The pairwise alignment is {\em ungapped} if $|\pairwise_{mn}|=\len_m=\len_n$.
+Let $\ancseq \in \dicts(\nodeset,\seqalph^\ast)$
+be a collection of sequence-valued random variables associated with the nodes in $\nodeset$.
+Let $\len \in \dicts(\nodeset,\nonnegs), \len_n = |\ancseq_n|$ be the sequence lengths.
+Let $\seq \in \dicts(\leafset,\obsalph^\ast)$
+denote the observations of the $\ancseq_n$ at leaf nodes $\leafset \subseteq \nodeset$,
+leading to the constraints $\obsfn(\ancseq_n)=\seq_n$
+and $\len_n=|\seq_n|$
+for $n \in \leafset$.
 
-For sequence lengths $\len_l,\len_m,\len_n$ define the composition operator
-$\pairwise_{lm} \compose \pairwise_{mn} = \{ (i,k): \exists j, (i,j) \in \pairwise_{lm}, (j,k) \in \pairwise_{mn} \}$.
+\subsection{Pairwise alignments}
 
-The transpose of a pairwise alignment is defined to be
+Denote the set of all valid
+pairwise alignments for sequence lengths $(U,V)$ by
 \[
-\pairwise_{nm} = (\pairwise_{mn})^T
-= \left\{ (j,i): (i,j) \in \pairwise_{mn} \right\}
+\allpairwise(U,V) = \{ a \subseteq \{1\dots U\} \times \{1\dots V\}:
+\\
+(i,j),(i',j') \in a
+\Rightarrow
+((i = i' \iff j = j') \wedge
+(i < i' \iff j < j'))
+\}
 \]
-The following function transposes a pairwise alignment according to the directionality of a branch
+and the set of all valid branch-alignment mappings by
+\[
+\allpairwiseforlen(\tree,\len) = \{ \pairwise \in \dicts(\tree,\allpairwise(\infty,\infty)): \pairwise_{(m,n)} \in \allpairwise(\len_m,\len_n)\ \forall (m,n) \in \tree \}
+\]
+
+We will consider $\pairwise \in \allpairwiseforlen(\tree,\len)$ a random variable
+and write $\pairwise_{mn} \equiv \pairwise_{(m,n)}$ as a shorthand.
+
+The transpose of a pairwise alignment $a \in \allpairwise(U,V)$ is defined to be
+\[
+a^T
+= \left\{ (j,i): (i,j) \in a \right\} \in \allpairwise(V,U)
+\]
+
+The following function transposes a pairwise alignment in $\pairwise$ according to the directionality of a branch
 \[
 \directedpair\left(\pairwise_{\canonical{mn}},(m,n)\right) = \left\{
 \begin{array}{ll}
@@ -314,11 +408,22 @@ The following function transposes a pairwise alignment according to the directio
 \end{array}
 \right.
 \]
+
 To simplify the presentation, we will generally just assume that this function
 is called wherever needed, by referring to $\pairwise_{mn}$ or $\pairwise_{nm}$
 as appropriate.
 
-A partial order multiple sequence alignment (MSA) for sequence lengths $\lengths$
+A pairwise alignment $a \in \allpairwise(U,U)$ is {\em ungapped} if $|a|=U$.
+
+For $a \in \allpairwise(U,V), b \in \allpairwise(V,W)$
+define the composition operator
+\[
+a \compose b = \{ (i,k): \exists j, (i,j) \in a, (j,k) \in b \} \in \allpairwise(U,W)
+\]
+
+
+\subsection{Multiple alignments}
+A partial order multiple sequence alignment (MSA) for sequence lengths $\len$
 is a set of {\em columns} $\msa = \{ (r,a): r \subseteq \nodeset, r \neq \emptyset,
 a: r \to \mathbb{N}, a(n) \leq \len_n \}
 \}$
@@ -342,39 +447,32 @@ Define the projection from MSAs to pairwise alignments
 
 \section{Model}
 
-Let $\obsalph$ be the observed residue alphabet,
-$\seqalph$ the alphabet augmented with any latent variables (e.g. rate classes),
-and $\obsfn:\seqalph \to \obsalph$ the mapping between them.
-
-Parameters $\params = ( \insrate, \delrate, \fragext, \submat, \eqm )$ with $\eqm \submat = 0$ (equilibrium)
-and $\pi_i Q_{ij} = \pi_j Q_{ji}$ (detailed balance).
-
-Observed data $\seqs = (\seq_n \in \obsalph^\ast)_{n \in \leafset}$.
-
-Inferred data $(\tree, \branch, \pairwise, \lengths)$
+Let $\treealign = (\nodeset, \tree, \branch, \len, \pairwise)$
+be a labeled tree
 where
 \begin{itemize}
-\item $(\nodeset,\tree)$ is an undirected binary tree;
-\item $\branch_{ij} \geq 0$ is the length of branch $(i,j) \in \tree$,
-\item $\pairwise_{ij}$ is the pairwise alignment associated with $(i,j) \in \tree$,
-\item $\lengths$ are the lengths of a collection of random variables $\ancseqs = (\ancseq_n \in \seqalph^\ast)_{n \in \nodeset}$
-  representing sequences in the augmented alphabet ($\lengths_n = |\ancseq_n|$ for $n \in \nodeset$).
-  Note that while we do not observe these sequences directly, their image under $\obsfn$ is observed at the leaf nodes
-  (i.e. $\obsfn(\ancseq_n)=\seq_n$),
-  and so their lengths at the leaf nodes are constrained to the observed lengths of $\seqs$
-  ($\lengths_l = |\seq_l|$ for $l \in \leafset$).
+\item $(\nodeset,\tree)$ is an undirected binary tree,
+\item $\branch \in \dicts(\tree,[0,\infty))$ are the branch lengths,
+\item $\len \in \dicts(\nodeset,\nonnegs)$ are the sequence lengths,
+\item $\pairwise \in \allpairwiseforlen(\tree,\len)$ are the pairwise alignments associated with the branches.
 \end{itemize}
 
 Collectively, the tree, sequence lengths, and pairwise alignments imply a partial order multiple alignment
-$\msa=\buildmsa(\tree,\lengths,\pairwise)$ that is the only MSA compatible with them all.
+$\msa=\buildmsa(\treealign)$ that is the only MSA compatible with them all.
 
+The model parameters are $\params = ( \insrate, \delrate, \fragext, \submat, \eqm )$ with $\eqm \submat = 0$ (equilibrium)
+and $\pi_i Q_{ij} = \pi_j Q_{ji}$ (detailed balance).
+
+The likelihood function
+(omitting a prior on tree topologies and branch lengths, a simple form for which is outlined in \secref{treeprior})
+is
 \begin{eqnarray*}
-\prob{\pairwise,\lengths,\seqs|\tree,\branch,\params}
+\prob{\pairwise,\len,\seq|\tree,\branch,\params}
 & = &
-\prob{\pairwise,\lengths|\tree,\branch,\params}
-\prob{\seqs|\pairwise,\lengths,\tree,\branch,\params}
+\prob{\pairwise,\len|\tree,\branch,\params}
+\prob{\seq|\pairwise,\len,\tree,\branch,\params}
 \\
-\prob{\pairwise,\lengths|\tree,\branch,\params}
+\prob{\pairwise,\len|\tree,\branch,\params}
 & = &
 \prob{\len_{\rootnode}|\params}
  \prod_{b \in \tree} \prob{\pairwise_b,\len_{\desc(b)}|\len_{\anc(b)},\branch_b,\params}
@@ -386,7 +484,7 @@ $\msa=\buildmsa(\tree,\lengths,\pairwise)$ that is the only MSA compatible with 
 \prob{\pairwise_{mn},\len_n|\len_m,\branch_{\canonical{mn}},\params} & = & \pairgapprob(\pairwise_{mn},\len_n,\len_m,M(\branch_{\canonical{mn}},\params)) \\
 M(\branch_{\canonical{mn}},\params) & = & \tkfcond(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{mn}}))
 \\
-\prob{\seqs|\pairwise,\lengths,\tree,\branch,\params}
+\prob{\seq|\pairwise,\len,\tree,\branch,\params}
 & = &
  \prod_{(r,a) \in \msa} \prob{\{\seq_{n,a(n)}: n \in r \cap \leafset\}|\tree,\branch,\params}
  \\
@@ -409,23 +507,17 @@ state will be $j$ given that the current state is $i$.
 It is required that $t_{k,\statepath_S}=t_{\statepath_E,k}=0$ for all $k \in \states$.
 
 Emissions occur on entry into states.
-Let $e_k(\omega,\omega')$ be the probability of emitting ancestral character $\omega$
-and descendant character $\omega'$ from state $k$,
+Let $e_k(\omega,\omega')$ be the probability of emitting ancestral alignment symbol $\omega$
+and descendant alignment symbol $\omega'$ from state $k$,
 where $\omega,\omega' \in \alphabet \cup \{ \epsilon \}$ and $\epsilon$ is the empty string (denoting a gap in an alignment context).
-The emission probabilities must satisfy
-\[
-\begin{array}{rcll}
-    \tau(k) = \mat & \Rightarrow & e_k(\omega,\epsilon) = e_k(\epsilon,\omega') = 0
-    & \mbox{(independent of $\omega,\omega'$)} \\
-    \tau(k) = \ins & \Rightarrow & e_k(\omega,\omega') \equiv e_k(\omega')
-    & \mbox{(independent of $\omega$)} \\
-    \tau(k) = \del & \Rightarrow & e_k(\omega,\omega') \equiv e_k(\omega) 
-    & \mbox{(independent of $\omega'$)} \\
-    \tau(k) = \nul & \Rightarrow & e_k(\omega,\omega') = \delta(\omega=\omega'=\epsilon) & \\
-    \tau(k) \in \{ \sta, \fin \} & \Rightarrow & e_k(\omega,\omega') = 1
-    & \mbox{(independent of $\omega,\omega'$)}
-\end{array}
-\]
+
+For all non-gap $\omega,\omega' \in \alphabet$, the emission probabilities must satisfy
+\begin{eqnarray*}
+    \tau(k) = \mat & \Rightarrow & e_k(\omega,\epsilon) = e_k(\epsilon,\omega') = e_k(\epsilon,\epsilon) = 0 \\
+    \tau(k) = \ins & \Rightarrow & e_k(\omega,\omega') = e_k(\omega,\epsilon) = e_k(\epsilon,\epsilon) = 0 \\
+    \tau(k) = \del & \Rightarrow & e_k(\omega,\omega') = e_k(\epsilon,\omega') = e_k(\epsilon,\epsilon) = 0 \\
+    \tau(k) \in \{ \sta, \fin, \nul \} & \Rightarrow & e_k(\omega,\omega') = e_k(\omega,\epsilon) = e_k(\epsilon,\omega') = 0,\ e_k(\epsilon,\epsilon)
+\end{eqnarray*}
 
 Define the emission indicator functions
 \begin{eqnarray*}
@@ -568,7 +660,7 @@ See \algoref{PairwiseTraceback}.
 \caption{$\pairwisetrace(M,\len_x,\len_y,\pairwise)$}
 \alglabel{PairwiseTraceback}
 \algrequire{$M=(\states,\alphabet,{\bf t},{\bf e},\tau)$
-(with $\{\sta,\mat,\ins,\del,\fin\} \subseteq \states$), $\len_x,\len_y \geq 0$,
+(with $\smide \subseteq \states$), $\len_x,\len_y \geq 0$,
 $\pairwise \in \allpairwise(\len_x,\len_y)$}
 \algensure{$\statepath \sim \prob{\statepath|\pairwise}$}
 \begin{algorithmic}
@@ -578,14 +670,15 @@ $\pairwise \in \allpairwise(\len_x,\len_y)$}
   \State $\statepath \gets \statepath + \gaptrace(M,k,\mat,i'-i-1,j'-j-1) + [\mat]$
   \State $(i,j,k) \leftarrow (i',j',\mat)$
 \EndFor
-\Return $\statepath + \gaptrace(M,k,\fin,\len_x-i,\len_y-j) + [\fin]$
+\State $\statepath \gets \statepath + \gaptrace(M,k,\fin,\len_x-i,\len_y-j) + [\fin]$
+\Return $\statepath$
 \end{algorithmic}
 \end{algorithm}
 
 \subsection{Pairwise alignment probabilities}
 
 Let $M=(\states,\alphabet,{\bf t},{\bf e},\tau)$ be a Pair HMM
-with states $\states = \{ \sta,\mat,\ins,\del,\fin \}$
+with states $\states = \smide$
 (with the corresponding state types: $\tau(\xstate)=\xstate\ \forall\xstate \in \states$).
 Let $\pairwise_{mn} = \{ (i_k,j_k): 1 \leq k \leq K \}$
 be an ordered pairwise alignment, so $(i_k,j_k) < (i_l,j_l)$ for all $k < l$.
@@ -599,19 +692,27 @@ Then
 \end{eqnarray*}
 with $\gapprob^M_{\xstate\ystate}(i,j)$ defined as in \secref{gapprob}.
 
-Furthermore, suppose that
-\[
-(E,F) = \fwdmatrix(\seqm,\seqn,V,M)
-\]
-Then
-\[
-\pairemitprob(\pairwise_{mn},\seqm,\seqn,E)
-=
+Furthermore,
+defining $U_\del=\{ i: 1 \leq i \leq \len_m,\ \nexists (i,j) \in \pairwise_{mn} \}$
+and $U_\ins=\{ j: 1 \leq j \leq \len_n,\ \nexists (i,j) \in \pairwise_{mn} \}$
+to be the unaligned ancestral and descendant positions:
+\begin{eqnarray*}
+\pairemitprob(\pairwise_{mn},\seqm,\seqn,M)
+& = &
 \prod_{(i,j) \in \pairwise_{mn}} E_\mat(i,j)
-\prod_{\stackrel{1 \leq i \leq \len_m,}{\nexists (i,j) \in \pairwise_{mn}}} E_\del(i,\len_n)
-\prod_{\stackrel{1 \leq j \leq \len_n,}{\nexists (i,j) \in \pairwise_{mn}}} 
-E_\ins(\len_m,j)
-\]
+\prod_{i \in U_\del} E_\del(i)
+\prod_{j \in U_\ins} E_\ins(j)
+\\
+E_\mat(i,j) & = &
+\sum_{\omega,\omega' \in \alphabet}
+\seqm_{i-1,\omega} e_\mat(\omega,\omega') \seqn_{j-1,\omega'} \\
+E_\del(i) & = &
+\sum_{\omega \in \alphabet}
+\seqm_{i-1,\omega} e_\del(\omega,\epsilon) \\
+E_\ins(j) & = &
+\sum_{\omega' \in \alphabet}
+e_k(\epsilon,\omega') \seqn_{j-1,\omega'}
+\end{eqnarray*}
 
 \subsection{Felsenstein's discrete-state pruning algorithm}
 \seclabel{felsenstein}
@@ -657,17 +758,22 @@ W_{a(\rootnode)} = \felspartial(\rootnode,r,a,\tree,\branch,\submat)
 \subsection{Alignment envelope}
 
 An alignment envelope for two sequences of lengths $(\len_x,\len_y)$
-is a list $V = \left( \left( \xbegin_y, \xend_y \right): 0 \leq \xbegin_y \leq \xend_y \leq \len_y \right)_{y=0}^{\len_y}$
-implying a set of points ${\cal V} = \{ (x,y): 0 \leq y \leq \len_y, x \in [\xbegin_y, \xend_y) \}$
+is a pair of dictionaries $V = \left( \xbegin, \xend \right)$
+where $\xbegin, \xend \in \dicts([0,\len_y],[0,\len_x])$
+and $\xbegin_y \leq \xend_y$ for all $y$.
+The envelope implies a set of points ${\cal V} = \{ (x,y): 0 \leq y \leq \len_y, x \in [\xbegin_y, \xend_y) \}$
 and an associated indicator function
 
 \[
 V_\delta(x,y) = \delta(\xbegin_y \leq x < \xend_y) = \delta((x,y) \in {\cal V})
 \]
 
-The envelope is {\em connected}
-if $\xend_y > \xbegin_y$ for all $y$
-and $\xend_y \geq \xbegin_{y+1}$ for $y < \len_y$.
+Conversely we can define the envelope from the set of points
+\begin{eqnarray*}
+\envelopefor({\cal V}) & = & \left( \xbegin({\cal V}), \xend({\cal V}) \right) \\
+    \xbegin({\cal V})_y & = & \min \{ x: (x,y) \in {\cal V} \} \\
+      \xend({\cal V})_y & = & 1 + \max \{ x: (x,y) \in {\cal V} \}
+\end{eqnarray*}
 
 \subsection{Construction of alignment envelopes}
 
@@ -686,16 +792,18 @@ Note that, by the properties of pairwise alignments, the inverse of this functio
 exists and is readily computable by replacing $x',x'$ with $y',y$ in the inequalities used by the definitions of
 $(x_{\mbox{prev}},y_{\mbox{prev}})$ and $(x_{\mbox{next}},y_{\mbox{next}})$.
 
-The $K$-banded envelope is defined as
+The {\em $K$-banded envelope} is defined by
 \begin{eqnarray*}
 \bandedenvelope(\len_x,\len_y,\pairwise,K) & = &
-\left( \left( \argmin_x \{(x,y) \in {\cal V}\}, 1 + \argmax_x \{(x,y) \in {\cal V}\} \right) \right)_{y=0}^{\len_y} \\
-{\cal V} & = & \left\{ (x,y): \min\left(|y-f(x)|,|x-f^{-1}(y)|\right) \leq \frac{K}{2} \right\}
+\envelopefor \left( \left\{ (x,y): \min\left(|y-f(x)|,|x-f^{-1}(y)|\right) \leq \frac{K}{2} \right\} \right)
 \end{eqnarray*}
 
-The full envelope is
+While this is a complete definition, some additional analysis is required for an implementation
+with linear time complexity (i.e. without explicitly constructing the set ${\cal V}$).
+
+The {\em full envelope} is defined by
 \[
-\fullenvelope(\len_x,\len_y) = \left(\ \left( 0, \len_x + 1 \right)\ \right)_{y=0}^{\len_y}
+\fullenvelope(\len_x,\len_y) = \envelopefor \left( [0, \len_x] \times [0, \len_y] \right)
 \]
 
 \subsection{Null state elimination}
@@ -733,13 +841,11 @@ Let
 $\seqx \in \Re^{\len_x \times |\alphabet|}$,
 $\seqy \in \Re^{\len_y \times |\alphabet|}$
 be position-specific weight matrices.
-For convenience define $\seqx_{i\omega}=0$ if $i$ is out of bounds ($i<1$ or $i>\len_x$),
-and similarly for $\seqy_{j\omega'}$.
 
 Let $V_\delta(i,j)$ be the indicator function for the alignment envelope.
 
 \begin{eqnarray*}
-\fwdmatrix(\seqx,\seqy,V,(\states,\alphabet,{\bf t},{\bf e},\tau)) & = & (E,F) \\
+\fwdmatrix(\seqx,\seqy,V,(\states,\alphabet,{\bf t},{\bf e},\tau)) & = & F \\
 \fwdprob(F) & = & F(\len_x,\len_y,\statepath_E)
 \end{eqnarray*}
 
@@ -752,7 +858,7 @@ E_k(i,j)
 F(i-\Delta_{\mat\del}(k),j-\Delta_{\mat\ins}(k),k') t_{k'k}
 & \mbox{if $i,j \geq 0$ and $k \neq \statepath_S$} \\
 1 & \mbox{if $i=j=0$ and $k = \statepath_S$} \\
-0 & \mbox{if $i<0$ or $j<0$}
+0 & \mbox{otherwise}
 \end{array}
 \right.
 \\
@@ -760,28 +866,39 @@ E_k(i,j) & = & V_\delta(i,j)
 \times \left\{
 \begin{array}{ll}
 \displaystyle
+\sum_{\omega,\omega' \in \alphabet}
+\seqx_{i-1,\omega} e_k(\omega,\omega') \seqy_{j-1,\omega'} &  \mbox{if $\tau(k) = \mat$ and $i,j > 0$} \\
+\displaystyle
+\sum_{\omega \in \alphabet}
+\seqx_{i-1,\omega} e_k(\omega,\epsilon) &  \mbox{if $\tau(k) = \del$ and $i > 0$} \\
+\displaystyle
 \sum_{\omega' \in \alphabet}
-U^{(x)}(i,k,\omega') \seqy_{j\omega'} &  \mbox{if $\tau(k) = \mat$} \\
-\displaystyle
-U^{(y)}(j,k) &  \mbox{if $\tau(k) = \ins$} \\
+e_k(\epsilon,\omega') \seqy_{j-1,\omega'} &  \mbox{if $\tau(k) = \ins$ and $j > 0$} \\
 \\
-\displaystyle
-U^{(x)}(i,k,\epsilon) &  \mbox{if $\tau(k) = \del$}
-\\
-1 & \mbox{if $\tau(k) = \fin$}
+1 & \mbox{if $\tau(k) = \fin$} \\
+0 & \mbox{otherwise}
 \end{array}
 \right.
-\\
-U^{(x)}(i,k,\omega') & = & \sum_{\omega \in \alphabet}
-e_k(\omega,\omega') \seqx_{i\omega}
-\quad \mbox{(if $\tau(k)=\del$ we need only consider the case $\omega'=\epsilon$)}
-\\
-U^{(y)}(j,k) & = & \sum_{\omega' \in \alphabet}
-e_k(\epsilon,\omega') \seqy_{j\omega'}
 \end{eqnarray*}
 
-Note that we only need $F(i,j,\statepath_E)$ for the case where $i=\len_x,j=\len_y$,
-and we only need $F(i,j,\statepath_S)$ when $i=j=0$.
+Note this version of the Forward algorithm is presented succinctly for
+debugging purposes and verification of correctness.
+In practice, two implementations should be developed.
+One implementation should be optimized for Pair HMMs with state space $\states=\smide$
+(\secref{tkfjoint} and \secref{tkfcond}) using $\bandedenvelope$:
+emissions should be precomputed as much as possible
+(including premultiplying the ancestral PSWM by the substitution matrix),
+the iteration should be confined to the envelope,
+the dynamic programming matrix should be stored sparsely using the envelope to minimize memory usage,
+and as many calculations as possible moved outside the inner recursion
+(including e.g. tests of which incoming cells are inside the envelope).
+The other implementation should be optimized for a single-sequence HMM with deterministic state emissions
+(\secref{tkftriad}) using $\fullenvelope$ with a dummy zero-length ancestral PSWM and a one-hot encoded descendant PSWM (as in \secref{SingleHMM}):
+the inner recursion does not need to sum over all inserted symbols, but can dispatch
+based on each descendant symbol.
+Other general optimizations can be applied in both cases,
+e.g. we only need $F(i,j,\statepath_E)$ for the case $(i,j)=(\len_x,\len_y)$,
+and we only need $F(i,j,\statepath_S)$ when $(i,j)=(0,0)$.
 
 \subsection{Stochastic Forward traceback}
 
@@ -791,7 +908,7 @@ See \algoref{Traceback}.
 \caption{$\fwdtrace(M,F)$}
 \alglabel{Traceback}
 \algrequire{$M=(\states,\alphabet,{\bf t},{\bf e},\tau)$,
-$F$ where $(E,F) \equiv \fwdmatrix(\seqx,\seqy,V,M)$}
+$F \equiv \fwdmatrix(\seqx,\seqy,V,M)$}
 \algensure{$\statepath \sim \prob{\mbox{state path}=\statepath|\seqx,\seqy,V,\states,{\bf t},{\bf e},\tau}$}
 \begin{algorithmic}
 \State $(i,j) \gets (\len_x,\len_y)$
@@ -820,10 +937,10 @@ See \algoref{RestoreNull}.
 \begin{algorithmic}
 \State ${\bf u} \gets {\bf I} + {\bf b}({\bf I} - {\bf d})^{-1}$
 \Comment{${\bf b}$,${\bf d}$ defined in \secref{NullStateElimination}}
-\State $\psi, k \gets \mbox{pop}(\psi)$ \Comment{$k=\statepath_E$}
+\State $\psi, k \gets \pop(\psi)$ \Comment{$k=\statepath_E$}
 \State $\statepath \gets [\statepath_E]$
 \Repeat
-  \State $\psi, i \gets \mbox{pop}(\psi)$
+  \State $\psi, i \gets \pop(\psi)$
   \Repeat
     \State Sample $j$ from $\prob{j} \propto u_{ij} t_{jk}$
     \State $k \gets j$
@@ -913,7 +1030,7 @@ This is the full description of the HMM whose transition matrix
 is given in \secref{tkfjointmatrix}.
 
 \begin{eqnarray*}
-   \states & = & \{ \sta,\mat,\ins,\del,\fin \} \\
+   \states & = & \smide \\
    {\bf t} & = & \tkfjointmatrix(\insrate,\delrate,\fragext,\ell) \\
    (\alpha,\beta,\gamma) & = & \tkfprobs(\insrate,\delrate,\ell) \\
    \kappa & = & \frac{\insrate}{\delrate} \\
@@ -988,7 +1105,7 @@ This is the full description of the HMM whose transition matrix
 is given in \secref{tkfcondmatrix}.
 
 \begin{eqnarray*}
-   \states & = & \{ \sta,\mat,\ins,\del,\fin \} \\
+   \states & = & \smide \\
    {\bf t} & = & \tkfcondmatrix(\insrate,\delrate,\fragext,\ell) \\
    (\alpha,\beta,\gamma) & = & \tkfprobs(\insrate,\delrate,\ell) \\
    \kappa & = & \frac{\insrate}{\delrate} \\
@@ -1093,22 +1210,22 @@ In detail,
  \nul\ & \mbox{if $k = \insdel$} \\
  \ins\ & \mbox{otherwise}
  \end{array} \right. \\
- e_k(\omega,\omega') & = & \delta(\omega'=\epsilon) \times \left\{ \begin{array}{ll}
- \delta(\omega=\mat) & \mbox{if $k = \matmat$} \\
- \delta(\omega=\ins) & \mbox{if $k \in \{ \stains,\matins,\insmat,\insins \}$} \\
- \delta(\omega=\del) & \mbox{if $k \in \{ \matdel,\delsta,\delmat,\delins,\deldel \}$} \\
- \delta(\omega=\epsilon) & \mbox{if $k = \insdel$}
+ e_k(\omega,\omega') & = & \delta(\omega=\epsilon) \times \left\{ \begin{array}{ll}
+ \delta(\omega'=\mat) & \mbox{if $k = \matmat$} \\
+ \delta(\omega'=\ins) & \mbox{if $k \in \{ \stains,\matins,\insmat,\insins \}$} \\
+ \delta(\omega'=\del) & \mbox{if $k \in \{ \matdel,\delsta,\delmat,\delins,\deldel \}$} \\
+ \delta(\omega'=\epsilon) & \mbox{if $k = \insdel$}
  \end{array} \right.
 \end{eqnarray*}
 
 \subsection{Single sequence HMM adapter}
+\seclabel{SingleHMM}
 
 \begin{eqnarray*}
-    \singleseqtraceback(\seqx,M) & = & \fwdtrace(M,F) \\
+    \singleseqtraceback(\statepath,M) & = & \fwdtrace(M,F) \\
     M & = & (\states,\alphabet,{\bf t},{\bf e},\tau) \\
-    F & = & \fwdmatrix(\seqx,\seqy,V,M) \\
-    \seqy & = & [0]^{0 \times |\alphabet|} \quad \mbox{(dummy empty $y$-profile)} \\
-    V & = & \fullenvelope(\len_x,0) \quad \mbox{(dummy alignment envelope)}
+    F & = & \fwdmatrix(\onehot(\epsilon),\onehot(\statepath),V,M) \\
+    V & = & \fullenvelope(0,|\statepath|)
 \end{eqnarray*}
 
 \subsection{State path manipulations}
@@ -1188,137 +1305,286 @@ In this case the matrix exponential will also have a blockwise structure
 
 The recursions in \secref{felsenstein} can be optimized accordingly.
 
-\subsection{Branch-adding move}
-\seclabel{addbranch}
+\subsection{Align node to node}
+\seclabel{alignnodes}
 
 We are given the following:
 \begin{itemize}
     \item two trees, rooted (respectively) at node $m$ and node $x$,
     each labeled with branch lengths, sequence lengths at each node, and pairwise alignments on each branch:
-    $\treealign_m = ((\nodeset_m,\tree_m),\len^{(m)},\pairwise^{(m)})$
+    $\treealign^{(m)} = (\nodeset^{(m)},\tree^{(m)},\branch^{(m)},\len^{(m)},\pairwise^{(m)})$
     and
-    $\treealign_x = ((\nodeset_x,\tree_x),\len^{(x)},\pairwise^{(x)})$
-    \item all branch lengths $\branch$, including the new branch length $\branch_{\canonical{mx}}$;
-    \item $\guidemsa$, a guide MSA for constructing an alignment envelope;
+    $\treealign^{(x)} = (\nodeset^{(x)},\tree^{(x)},\branch^{(x)},\len^{(x)},\pairwise^{(x)})$
+    \item the length $\ell$ of the new branch $\canonical{mx}$;
+    \item $\guidepair \in \allpairwiseforlen\left(\len^{(m)}_m,\len^{(x)}_x\right)$, a pairwise guide alignment for constructing an alignment envelope;
     \item $K$, the band width for the alignment envelope;
     \item the model parameters $\params$.
 \end{itemize}
 Our goal is to attach nodes $m$ and $x$, creating a new branch $(m,x)$
-with an associated pairwise alignment $\pairwise_{mx}$ and state path $\statepath$.
+with an associated pairwise alignment $a$ and state path $\statepath$.
 The newly joined tree will (for our purposes) be rooted at $m$.
 
-We return the new pairwise alignment and state path, and a Hastings ratio-like term.
+We return the new labeled tree and state path, and a Hastings ratio-like term.
 
-The pseudocode is shown in \algoref{addbranch}.
+The pseudocode is shown in \algoref{alignnodes}.
 
 \begin{algorithm}
-\caption{$\addbranch(m,x,\treealign_m,\treealign_x,\branch,\guidemsa,K,\params)$}
-\alglabel{addbranch}
+\caption{$\alignnodes(m,x,\treealign^{(m)},\treealign^{(x)},\ell,\guidepair,K,\params)$}
+\alglabel{alignnodes}
 \algrequire{Two subtrees to be aligned, plus a guide MSA and related parameters}
-\algensure{Pairwise alignment, state path, and Hastings ratio-like term}
+\algensure{New tree, state path, and Hastings ratio-like term}
 \begin{algorithmic}
-\State $\msa_m \gets \buildmsa(\tree_m,\lengths^{(m)},\pairwise^{(m)})$
-\State $\msa_x \gets \buildmsa(\tree_x,\lengths^{(x)},\pairwise^{(x)})$
-\State $\seqm \gets \rootpswm(m,\msa_m,\tree_m,\branch,\submat)$
-\State $\seqx \gets \rootpswm(x,\msa_x,\tree_x,\branch,\submat)$
-\State $\guidepair \gets \getpair_{mx}(\msa_m)$
-\State $V \gets \bandedenvelope(\len_m,\len_x,\guidepair,K)$
-\State $M \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{mx}})$
-\State $(E,F) \gets \fwdmatrix(\seqm,\seqx,V,M)$
+\State $\msa^{(m)} \gets \buildmsa(\treealign^{(m)})$
+\State $\msa^{(x)} \gets \buildmsa(\treealign^{(x)})$
+\State $\seqm \gets \rootpswm(m,\msa^{(m)},\tree^{(m)},\branch^{(m)},\submat)$
+\State $\seqx \gets \rootpswm(x,\msa^{(x)},\tree^{(x)},\branch^{(x)},\submat)$
+\State $V \gets \bandedenvelope(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K)$
+\State $M \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\ell)$
+\State $F \gets \fwdmatrix(\seqm,\seqx,V,M)$
 \State $\statepath \gets \fwdtrace(M,F)$
-\State $\pairwise_{mx} \gets \statetoalign(\statepath)$
-\State $\nodeset_{mx} \gets \nodeset_m \cup \nodeset_x$
-\State $\tree_{mx} \gets \tree_m \cup \tree_x \cup \left\{ \canonical{mx} \right\}$
-\State $\len^{(mx)} \gets \len^{(m)} \cup \len^{(x)}$
-\State $\pairwise^{(mx)} \gets \pairwise^{(m)} \cup \pairwise^{(x)} \cup \left\{ \pairwise_{mx} \right\}$
-\State $\treealign_{mx} \gets \left( \left( \nodeset_{mx}, \tree_{mx} \right), \len^{(mx)}, \pairwise^{(mx)} \right)$
-\State $h_1 \gets \pairgapprob(\pairwise_{mx},\len_x,\len_m,M)$
-\State $h_2 \gets \pairemitprob(\pairwise_{mx},W^{(m)},W^{(x)},E)$
-\State $h_3 \gets \fwdprob(F)$
-\State $h \gets h_1 h_2 / h_3$ \Comment{$\prob{\pairwise_{mx}|\ancseq_m,\ancseq_x}$}
-\\
-\Return $\statepath$, $\treealign_{mx}$, $h$
+\State $a \gets \statetoalign(\statepath)$
+\State $\treealign^{(mx)} \gets \addbranch(m, x, \treealign^{(m)}, \treealign^{(x)}, \ell, a)$
+\State $h \gets \alignnodesprob(m,x,\treealign^{(mx)},\guidepair,K,\params;\seqm,\seqx,F)$ \\
+\Return $\statepath$, $\treealign^{(mx)}$, $h$
 \end{algorithmic}
 \end{algorithm}
 
-\subsection{Branch-splitting move}
-\seclabel{splitbranch}
+\begin{algorithm}
+\caption{$\addbranch(m,x,\treealign^{(m)},\treealign^{(x)},\ell,a)$}
+\alglabel{addbranch}
+\algrequire{Two subtrees to be joined by a new branch}
+\algensure{Joined tree}
+\begin{algorithmic}
+\State $\nodeset^{(mx)} \gets \nodeset^{(m)} \cup \nodeset^{(x)}$
+\State $\tree^{(mx)} \gets \tree^{(m)} \cup \tree^{(x)} \cup \left\{ \canonical{mx} \right\}$
+\State $\branch^{(mx)} \gets \branch^{(m)} \cup \branch^{(x)} \cup \left\{ (\canonical{mx},\ell) \right\}$
+\State $\len^{(mx)} \gets \len^{(m)} \cup \len^{(x)}$
+\State $\pairwise^{(mx)} \gets \pairwise^{(m)} \cup \pairwise^{(x)} \cup \left\{ (\canonical{mx},a) \right\}$
+\State $\treealign^{(mx)} \gets \left( \nodeset^{(mx)}, \tree^{(mx)}, \branch^{(mx)}, \len^{(mx)}, \pairwise^{(mx)} \right)$
+\\
+\Return $\treealign^{(mx)}$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}
+\caption{$\alignnodesprob(m,x,\treealign,\guidepair,K,\params)$}
+\alglabel{alignnodesprob}
+\algrequire{A tree, a designated branch, a guide MSA and related parameters}
+\algensure{Probability of proposing the alignment on the designated branch}
+\begin{algorithmic}
+\State $\treealign^{(m)}, \treealign^{(x)}, \ell, a \gets \deletebranch(m,x,\treealign)$
+\State $\nodeset^{(m)},\tree^{(m)},\branch^{(m)},\len^{(m)},\pairwise^{(m)} \gets \treealign^{(m)}$
+\State $\nodeset^{(x)},\tree^{(x)},\branch^{(x)},\len^{(x)},\pairwise^{(x)} \gets \treealign^{(x)}$
+\State $\msa^{(m)} \gets \buildmsa(\treealign^{(m)})$
+\State $\msa^{(x)} \gets \buildmsa(\treealign^{(x)})$
+\State $\seqm \gets \rootpswm(m,\msa^{(m)},\tree^{(m)},\branch^{(m)},\submat)$ \Comment{unless supplied by caller}
+\State $\seqx \gets \rootpswm(x,\msa^{(x)},\tree^{(x)},\branch^{(x)},\submat)$ \Comment{unless supplied by caller}
+\State $V \gets \bandedenvelope(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K)$
+\State $M \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\ell)$
+\State $F \gets \fwdmatrix(\seqm,\seqx,V,M)$ \Comment{unless supplied by caller}
+\State $h_1 \gets \pairgapprob(a,\len_m,\len_x,M)$
+\State $h_2 \gets \pairemitprob(a,\seqm,\seqx,M)$
+\State $h_3 \gets \fwdprob(F)$
+\State $h \gets h_1 h_2 / h_3$ \Comment{$\prob{\pairwise_{mx}|\ancseq_m,\ancseq_x}$}
+\\
+\Return $h$
+\end{algorithmic}
+\end{algorithm}
+
+
+\begin{algorithm}
+\caption{$\deletebranch(m,x,\treealign)$}
+\alglabel{deletebranch}
+\algrequire{A tree, and a designated branch to be deleted}
+\algensure{Two subtrees, plus length and alignment of deleted branch}
+\begin{algorithmic}
+\State $\nodeset, \tree, \branch, \len, \pairwise \gets \treealign$
+\State $\nodeset^{(m)} \gets \descendants{x}\left(m,\nodeset\right)$
+\State $\nodeset^{(x)} \gets \descendants{m}\left(x,\nodeset\right)$
+\State $\treealign^{(m)} \gets \makesubtree \left( \nodeset^{(m)}, \treealign^{(m)} \right)$
+\State $\treealign^{(x)} \gets \makesubtree \left( \nodeset^{(x)}, \treealign^{(x)} \right)$
+\\
+\Return $\treealign^{(m)}, \treealign^{(x)}, \branch_{mx}, \pairwise_{mx}$
+\end{algorithmic}
+\end{algorithm}
+
+
+\begin{algorithm}
+\caption{$\makesubtree(\nodeset',\treealign)$}
+\alglabel{makesubtree}
+\algrequire{A tree, and a subset of nodes to select}
+\algensure{The selected subtree}
+\begin{algorithmic}
+\State $\nodeset, \tree, \branch, \len, \pairwise \gets \treealign$
+\State $\tree' \gets \subtreeBranches(\tree,\nodeset')$
+\State $\branch' \gets \takesubset(\branch,\nodeset')$
+\State $\len' \gets \takesubset(\len,\nodeset')$
+\State $\pairwise' \gets \takesubset(\pairwise,\nodeset')$
+\State $\treealign' \gets \left( \nodeset', \tree', \branch', \len', \pairwise' \right)$
+\\
+\Return $\treealign'$
+\end{algorithmic}
+\end{algorithm}
+\makesubtree
+
+\begin{algorithm}
+\caption{$\splitbranch(l,m,n,\treealign,\ell_{lm},\ell_{mn},\len_m,a_{lm},a_{mn})$}
+\alglabel{splitbranch}
+\algrequire{A tree, and a designated branch to split in two}
+\algensure{The modified tree}
+\begin{algorithmic}
+\State $\treealign^{(l)},\treealign^{(n)},\ell',a' \gets \deletebranch(l,n,\treealign)$
+\State $\treealign^{(m)} \gets (\{m\},\emptyset,\emptyset,\{(m,\len_m\}),\emptyset)$
+\State $\treealign^{(lm)} \gets \addbranch(l,m,\treealign^{(l)},\treealign^{(m)},\ell_{lm},a_{lm})$
+\State $\treealign^{(lmn)} \gets \addbranch(m,n,\treealign^{(lmn)},\treealign^{(n)},\ell_{mn},a_{mn})$
+\\
+\Return $\treealign^{(lmn)}$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}
+\caption{$\mergebranches(l,m,n,\treealign)$}
+\alglabel{mergebranches}
+\algrequire{A tree, and two designated adjacent branches to merge}
+\algensure{The modified tree, and the subtree for the midpoint node}
+\begin{algorithmic}
+\State $\treealign^{(lm)},\treealign^{(n)},\ell_{mn},a_{mn} \gets \deletebranch(m,n,\treealign)$
+\State $\treealign^{(l)},\treealign^{(m)},\ell_{lm},a_{lm} \gets \deletebranch(l,m,\treealign^{(lm)})$
+\State $\treealign^{(ln)} \gets \addbranch(l,n,\treealign^{(l)},\treealign^{(n)},\ell_{lm}+\ell_{mn},a_{lm}\compose a_{mn})$
+\\
+\Return $\treealign^{(ln)}$, $\ell_{lm}$, $\treealign^{(m)}$  \Comment{If $\nodedegree(m,\tree)$ was 2, $\treealign^{(m)}$ is just $m$}
+\end{algorithmic}
+\end{algorithm}
+
+
+\subsection{Align node to midpoint of branch}
+\seclabel{splitalign}
 
 We are given the following:
 \begin{itemize}
     \item two trees, rooted (respectively) at node $l$ and node $x$,
     each labeled with branch lengths, sequence lengths at each node, and pairwise alignments on each branch:
-    $\treealign_{ln} = ((\nodeset_{ln},\tree_{ln}),\len^{(ln)},\pairwise^{(ln)})$
+    $\treealign^{(ln)} = (\nodeset^{(ln)},\tree^{(ln)},\branch^{(ln)},\len^{(ln)},\pairwise^{(ln)})$
     and
-    $\treealign_x = ((\nodeset_x,\tree_x),\len^{(x)},\pairwise^{(x)})$
-    \item a designated node $n \in \nodeset_{ln}$ that is a direct child of $l$;
-    \item a state path $\statepath_{ln} \in \{ \sta,\mat,\ins,\del,\fin \}^+$ associated with branch $(l,n)$, which is required to be a sample from $\prob{\statepath_{ln}|\pairwise_{ln}}$ (we could sample this directly, using \algoref{PairwiseTraceback} from \secref{PairwiseTraceback}, but in all situations where this subroutine is called, we will already have such a state path, so we may as well re-use it);
-    \item a node $m \notin \nodeset_{ln} \cup \nodeset_x$ to be inserted between $l$ and $n$;
-    \item all branch lengths $\branch$, including the new branch lengths $\branch_{\canonical{lm}}, \branch_{\canonical{mn}}$ which must satisfy
-    $\branch_{\canonical{lm}} + \branch_{\canonical{mn}} = \branch_{\canonical{ln}}$;
+    $\treealign^{(x)} = (\nodeset^{(x)},\tree^{(x)},\branch^{(x)},\len^{(x)},\pairwise^{(x)})$
+    \item a designated node $n \in \nodeset^{(ln)}$ that is a direct child of $l$;
+    \item a state path $\statepath^{(ln)} \in \smide^+$ associated with branch $(l,n)$, which is required to be a sample from $\prob{\statepath^{(ln)}|\pairwise^{(ln)}}$ (we could sample this directly, using \algoref{PairwiseTraceback} from \secref{PairwiseTraceback}, but in all situations where this subroutine is called, we will already have such a state path, so we may as well re-use it);
+    \item a node $m \notin \nodeset^{(ln)} \cup \nodeset^{(x)}$ to be inserted between $l$ and $n$;
+    \item the new branch lengths $\ell_{lm}$ (which must be $\leq \branch^{(ln)}_{\canonical{ln}}$) and $\ell_{mx}$;
     \item $\guidemsa$, a guide MSA for constructing an alignment envelope;
     \item $K$, the band width for the alignment envelope;
     \item the model parameters $\params$.
 \end{itemize}
 Our goal is to split branch $\canonical{ln}$ by inserting a midpoint node $m$
 (thus replacing $\canonical{ln}$ with $\canonical{lm} + \canonical{mn}$),
-split $\statepath_{ln}$ into $\statepath_{lm} \cdot \statepath_{mn}$
+split $\statepath^{(ln)}$ into $\statepath^{(lm)} \cdot \statepath^{(mn)}$
 (thereby inferring a sequence length $\len_m$ and probability profile for node $m$),
 and then attach the new node $m$ to node $x$, creating a new branch $(m,x)$
-with an associated state path $\statepath_{mx}$ and pairwise alignment $\pairwise_{mx}$
-(this latter step uses the branch-adding move of \secref{addbranch}).
+with an associated state path $\statepath^{(mx)}$ and pairwise alignment $\pairwise^{(mx)}$
+(this latter step uses the node-to-node-alignment of \secref{alignnodes}).
 The newly joined tree will (for our purposes) be rooted at $l$.
 
 In constructing the banded alignment envelope for the pairwise alignment,
-we face the complication that node $m$'s alignment to $x$ may have changed
-as part of the current MCMC move: node $m$ may not exist
-in the guide MSA, or may have a different length. To deal with this, we find
-a stable reference nodes $y$ which is aligned to $x$ in the guide MSA,
-is part of $\tree_{ln}$, and has not changed length.
-Using node $y$ we can deduce an implicit alignment between $x$ and $n$, and hence construct an alignment envelope.
+we face the complication that node $m$ may not exist
+in the guide MSA, or may have a different length than it currently does. To deal with this, we pick
+the closest node to $x$ in $\{l,n\}$,
+use this node to deduce an implicit alignment between $x$ and $n$, and hence construct an alignment envelope.
 
 We return the new pairwise alignments, the new state paths, and a Hastings ratio-like term.
 
-The pseudocode is shown in \algoref{splitbranch}.
+The pseudocode is shown in \algoref{splitalign}.
 
 \begin{algorithm}
-\caption{$\splitbranch(l,m,n,x,\treealign_{ln},\treealign_x,\statepath_{ln},\branch,\guidemsa,K,\params)$}
-\alglabel{splitbranch}
+\caption{$\splitalign(l,m,n,x,\treealign^{(ln)},\treealign^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\params)$}
+\alglabel{splitalign}
 \algrequire{Two subtrees to be attached, plus a guide MSA and related parameters}
 \algensure{Pairwise alignments, state paths, and Hastings ratio-like term}
 \begin{algorithmic}
-\State $M_1 \gets \tkftriad(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{lm}},\branch_{\canonical{mn}})$
+\State $\ell_{ln} \gets \branch^{(ln)}_{\canonical{ln}}$
+\State $\ell_{mn} \gets \ell_{ln} - \ell_{lm}$
+\State $M_1 \gets \tkftriad(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{lm},\ell_{mn})$
 \State $M_2 \gets \hmmelim(M_1,\{\insdel\})$
-\State $\statepath_2 \gets \singleseqtraceback(\strippath(\statepath_{ln}),M_2)$
+\State $\statepath_2 \gets \singleseqtraceback(\strippath(\statepath^{(ln)}),M_2)$
 \State $\statepath_1 \gets \hmmrestore(M_1,\{\insdel\},\statepath_2)$
-\State $\statepath_{lm}, \statepath_{mn} \gets \splitpath(\statepath_1)$
-\State $\len_m \gets \desclen(\statepath_{lm})$
-\State $\pairwise_{lm} \gets \statetoalign(\statepath_{lm})$
-\State $\pairwise_{mn} \gets \statetoalign(\statepath_{mn})$
-\State $\nodeset_m \gets \nodeset_{ln} \cup \{ m \}$
-\State $\tree_m \gets \left( \tree_{ln} \setminus \left\{ \canonical{ln} \right\} \right) \cup \left\{ \canonical{lm}, \canonical{mn} \right\}$
-\State $\pairwise^{(m)} \gets \left( \pairwise^{(lm)} \setminus \pairwise_{lm} \right) \cup \{ \pairwise_{lm}, \pairwise_{mn} \}$
-\State $\len^{(m)} \gets \len^{(ln)} \cup \{ \len_m \}$
-\State $\treealign_m \gets ((\nodeset_m,\tree_m),\len^{(m)},\pairwise^{(m)})$
-\State $\statepath_{mx}, \treealign_{mx}, h_1 \gets \addbranch(m,x,\treealign_m,\treealign_x,B,\guidemsa,K,\params)$
-
-\State $M_{lm} \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{lm}})$
-\State $M_{mn} \gets \tkfcond(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{mn}})$
-\State $M_{ln} \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{ln}})$
-\State $h_2 \gets \pairgapprob(\pairwise_{lm},\len_l,\len_m,M_{lm})$
-\State $h_3 \gets \pairgapprob(\pairwise_{mn},\len_m,\len_n,M_{mn})$
-\State $h_4 \gets \pairgapprob(\pairwise_{ln},\len_l,\len_n,M_{ln})$
-\State $h \gets h_1 h_2 h_3 / h_4$ \Comment{$\prob{\pairwise_{lm},\pairwise_{mn},\pairwise_{mx}|\ancseq_l,\ancseq_n,\ancseq_x,\pairwise_{ln}}$}
+\State $\statepath^{(lm)}, \statepath^{(mn)} \gets \splitpath(\statepath_1)$
+\State $a_{lm} \gets \statetoalign(\statepath^{(lm)})$
+\State $a_{mn} \gets \statetoalign(\statepath^{(mn)})$
+\State $\treealign^{(m)} \gets \splitbranch(l,m,n,\treealign^{(ln)},\ell_{lm},\ell_{mn},\desclen(\statepath^{(lm)}),a_{lm},a_{mn})$
+\State $h_1 \gets \splitprob(l,m,n,\treealign^{(m)},\params)$
+\State $\guidepair \gets \makepairguide(l,m,n,x,\treealign^{(m)},\guidemsa)$
+\State $\statepath^{(mx)}, \treealign^{(mx)}, h_2 \gets \alignnodes(m,x,\treealign^{(m)},\treealign^{(x)},\ell_{mx},\guidepair,K,\params)$
+\State $h \gets h_1 h_2$ \Comment{$\prob{\pairwise_{lm},\pairwise_{mn},\pairwise_{mx}|\ancseq_l,\ancseq_n,\ancseq_x,\pairwise_{ln}}$}
 \\
-\Return $\statepath_{lm}$, $\statepath_{mn}$, $\statepath_{mx}$, $\treealign_{mx}$, $h$
+\Return $\statepath^{(lm)}$, $\statepath^{(mn)}$, $\statepath^{(mx)}$, $\treealign^{(mx)}$, $h$
 \end{algorithmic}
 \end{algorithm}
 
-\subsection{Subtree-realigning move}
-\seclabel{realignsubtree}
+\begin{algorithm}
+\caption{$\makepairguide(l,m,n,x,\treealign,\guidemsa)$}
+\alglabel{makepairguide}
+\algrequire{A tree $\tree=(\nodeset,\ldots)$ to be attached by node $m \in \nodeset$ to $x \notin \nodeset$, and a guide MSA that is stale with respect to $m$ (but not w.r.t. $l,n \in \nodeset$ or $x$)}
+\algensure{A pairwise alignment that can be used for the $m$-to-$x$ envelope}
+\begin{algorithmic}
+\State $\nodeset,\tree,\branch,\len,\pairwise \gets \treealign$
+\State $\ell_{lm} \gets \branch_{\canonical{ln}}$
+\State $\ell_{mn} \gets \branch_{\canonical{mn}}$
+\State $\msa \gets \buildmsa(\treealign)$
+\State \If{$\ell_{lm} < \ell_{mn}$}
+  \State $a \gets \getpair_{ml}(\msa) \compose \getpair_{lx}(\guidemsa)$
+\Else
+  \State $a \gets \getpair_{mn}(\msa) \compose \getpair_{nx}(\guidemsa)$
+\EndIf
+\\
+\Return $a$
+\end{algorithmic}
+\end{algorithm}
 
-A subtree-realigning move joins a collection of subtrees
-via a branch-adding move followed (optionally) by a series of branch-splitting moves.
+\begin{algorithm}
+\caption{$\splitprob(l,m,n,\treealign,\params)$}
+\alglabel{splitprob}
+\algrequire{A tree, and two adjacent branches}
+\algensure{The probability of their alignment split}
+\begin{algorithmic}
+\State $\nodeset,\tree,\branch,\len,\pairwise \gets \treealign$
+\State $\ell_{lm} \gets \branch_{\canonical{lm}}$
+\State $\ell_{mn} \gets \branch_{\canonical{mn}}$
+\State $\ell_{ln} \gets \ell_{lm} + \ell_{mn}$
+\State $a_{ln} \gets \pairwise_{lm} \compose \pairwise_{mn}$
+\State $M_{lm} \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{lm})$
+\State $M_{mn} \gets \tkfcond(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{mn})$
+\State $M_{ln} \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{ln})$
+\State $h_1 \gets \pairgapprob(\pairwise_{lm},\len_l,\len_m,M_{lm})$
+\State $h_2 \gets \pairgapprob(\pairwise_{mn},\len_m,\len_n,M_{mn})$
+\State $h_3 \gets \pairgapprob(a_{ln},\len_l,\len_n,M_{ln})$
+\State $h \gets h_1 h_2 / h_3$ \Comment{$\prob{\len_m,\pairwise_{lm},\pairwise_{mn}|\pairwise_{ln}}$}
+\\
+\Return $h$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}
+\caption{$\splitalignprob(l,m,n,x,\treealign,\guidemsa,K,\params)$}
+\alglabel{splitalignprob}
+\algrequire{A tree, and the neighborhood of a node}
+\algensure{The probability of the local alignment}
+\begin{algorithmic}
+\State $\nodeset,\tree,\branch,\len,\pairwise \gets \treealign$
+\State $\guidepair \gets \makepairguide(l,m,n,x,\treealign,\guidemsa)$
+\State $h_1 \gets \splitprob(l,m,n,\treealign,\params)$
+\State $h_2 \gets \alignnodesprob(m,x,\treealign,\guidepair,K,\params)$
+\State $h \gets h_1 h_2$ \Comment{$\prob{\pairwise_{lm},\pairwise_{mn},\pairwise_{mx}|\ancseq_l,\ancseq_n,\ancseq_x,\pairwise_{ln}}$}
+\\
+\Return $h$
+\end{algorithmic}
+\end{algorithm}
+\splitalignprob
+
+
+\subsection{Subtree-aligning move}
+\seclabel{alignsubtree}
+
+A subtree-aligning move joins a collection of subtrees
+via a branch-aligning move followed (optionally) by a series of branch-splitting moves.
 The list of subtrees to be joined is constructed by working backwards from the target tree,
 successively deleting and merging branches.
 Although in principle the target tree could be any tree,
@@ -1326,19 +1592,86 @@ in the MCMC kernels we're using it will just be the same tree that we started wi
 so the move as a whole doesn't actually rearrange the tree topology,
 just the alignment.
 
-% We need two algorithms here: one to perform the move, another to propose a subtree
+The pseudocode to realign the subtree is in \algoref{alignsubtree},
+and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 
-%\caption{$\splitbranch(((\nodeset_u,\tree_u),\pairwise^{(u)},m_u)_{u=1}^U,\rho,(\nodeset_x,\tree_x),\pairwise^{(x)},x,\len,\branch,\guidemsa,K)$}
+\begin{algorithm}
+\caption{$\alignsubtree(\nodeset',\tree',\rootnode,\leafset',\treealign,K,\params)$}
+\alglabel{alignsubtree}
+\algrequire{A binary tree $\treealign=(\nodeset,\tree,\ldots)$, a subtree $(\nodeset',\tree')$ rooted at $\rootnode$, an ordered list $\leafset'$ of the leaves of $\tree'$ (which aren't necessarily leaves of $\tree$) excluding $\rootnode$, and realignment parameters}
+\algensure{The realigned tree, and a Hastings ratio-like term}
+\begin{algorithmic}
+\State $\nodeset,\tree,\branch,\len,\pairwise \gets \treealign$
+\State $\guidemsa \gets \buildmsa(\treealign)$
+\State $\splits \gets []$
+\While{$|\leafset'| > 1$}
+\State $x \gets \pop(\leafset')$
+\State $m \gets \parent(x,\tree)$
+\State $l \gets \parent(m,\tree)$
+\State $\{n\} \gets \children(m,\tree) \setminus \{x\}$
+\State $\treealign^{(m)}, \treealign^{(x)}, \ell_{mx}, a \gets \deletebranch(m,x,\treealign)$
+\State $\treealign^{(ln)}, \ell_{lm}, \treealign^{(m)} \gets \mergebranches(l,m,n,\treealign^{(m)})$
+\State $\splits \gets \splits + [(l,m,n,x,\treealign,\treealign^{(x)},\ell_{lm},\ell_{mx})]$
+\State $\treealign \gets \treealign^{(ln)}$
+\EndWhile
+\State $x \gets \pop(\leafset')$
+\State $\treealign^{(m)}, \treealign^{(x)}, \ell, a \gets \deletebranch(m,x,\treealign)$
+\State $\statepath^{(mx)}, \treealign'', h_1 \gets \alignnodes(m,x,\treealign^{(m)},\treealign^{(x)}, \ell, a, K, \params)$
+\State $\statepath \gets \left\{ \left( (m,x), \statepath^{(mx)} \right) \right\}$
+\State $h_2 \gets \alignnodesprob(m,x,\treealign,\statetoalign(\statepath),K,\params)$
+\State $h \gets h_1 / h_2$
+\State $\treealign \gets \treealign''$
+\State \For{$(l,m,n,x,\treealign^0,\treealign^{(x)},\ell_{lm},\ell_{mx})$ in $\splits$}
+\State $\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}, \treealign'', h_1 \gets \splitalign(l,m,n,x,\treealign,\treealign^{(x)},\statepath_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\params)$
+\State $\statepath \gets \statepath \cup \left\{ \left( (l,m), \statepath^{(lm)} \right), \left( (m,n), \statepath^{(mn)} \right), \left( (m,x), \statepath^{(mx)} \right) \right\}$
+\State $h_2 \gets \splitalignprob(l,m,n,x,\treealign^0,\buildmsa(\treealign''),K,\params)$
+\State $h \gets h \times h_1 / h_2$
+\State $\treealign \gets \treealign''$
+\EndFor
+\\
+\Return $\treealign, h$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}
+\caption{$\samplesubtree(\nodeset,\tree,p)$}
+\alglabel{samplesubtree}
+\algrequire{A binary tree $(\nodeset,\tree)$ and a subtree extension probability $p$}
+\algensure{A randomly sampled subtree, with random root and leaf order}
+\begin{algorithmic}
+\State Sample a random branch $(i,j)$ uniformly from $\tree$
+\State $\nodeset' \gets \{ i, j \}$  \Comment{Sampled nodes}
+\State $E \gets \{ i, j \}$  \Comment{Peripheral nodes}
+\State $U \gets \{ i, j \}$  \Comment{Unvisited peripheral nodes}
+\State \While{$U \neq \emptyset$}
+\State Pick any $j \in U$
+\State \If{Bernoulli$(p)$}
+\State $C \gets \{i: \canonical{ij} \in \tree, i \notin \nodeset' \}$ \Comment{Previously unsampled neighbors of $j$}
+\State $\nodeset' \gets \nodeset' \cup C$
+\State $U \gets U \cup C$
+\State $E \gets \left(E \setminus \left\{j\right\}\right) \cup C$
+\EndIf
+\State $U \gets U \setminus \left\{j\right\}$
+\EndWhile
+\\
+\State $\tree' \gets \subtreeBranches(\nodeset',\tree)$
+\State $[\rootnode,\leafset'] \gets$ random permutation of $E$
+\\
+\Return $\nodeset', \tree', \rootnode, \leafset'$
+\end{algorithmic}
+\end{algorithm}
+
+% We need two algorithms here: one to perform the move, another to propose a subtree
 
 
 
 \subsection{The generalized SPR move}
-\seclabel{spr}
+\seclabel{prunegraft}
 
 The generalized subtree-prune-and-regraft (SPR) move
 involves a traceback through a pairwise alignment (\secref{PairwiseTraceback})
 to obtain a state path for a branch,
-followed by a branch-splitting move (\secref{splitbranch})
+followed by a branch-splitting move (\secref{splitalign})
 to attach a new node to a midpoint of that branch.
 
 The generalized subtree-prune-and-regraft (SPR) move
@@ -1349,93 +1682,40 @@ that splits branch $l-n$ into $l-m-n$.
 
 \includegraphics{SPR.pdf}
 
-For a given tree $(\nodeset,\tree)$
-we assume that we are given
-(by sampling from an appropriate proposal distribution $q$)
-nodes $j$, $x$, $l$, $n$,
-the branch length $u=\branch_{\canonical{xm}}$,
-and the proportional branch split point
-$v=\branch_{\canonical{lm}}/\branch_{\canonical{ln}}$,
-with
-\begin{eqnarray*}
-    \canonical{jx} & \in & \tree \\
-    \canonical{ln} & \in & \tree_{ik} \quad \mbox{(see below)} \\
-    v & \in & [0,1]
-\end{eqnarray*}
+The pseudocode for this is shown in \algoref{prunegraft}.
 
-Define the new node sets
-\begin{eqnarray*}
-    \nodeset_x & = & \descendants{j}(x,\tree) \\
-    \nodeset_i & = & \descendants{j}(i,\tree) \\
-    \nodeset_k & = & \descendants{j}(k,\tree) \\
-    \nodeset_j & = & \descendants{x}(j,\tree) \\
-    \nodeset_l & = & \descendants{n}(l,\tree_{ik}) \\
-    \nodeset_n & = & \descendants{l}(n,\tree_{ik}) \\
-    \nodeset_m & = & \nodeset_x \cup \nodeset_n \cup \{ m \} \\
-    \nodeset' & = & \nodeset_m \cup \nodeset_l
-\end{eqnarray*}
-the new branch sets
-\begin{eqnarray*}
-    \tree_x & = & \subtree(\nodeset_x,\tree) \\
-    \tree_i & = & \subtree(\nodeset_i,\tree) \\
-    \tree_k & = & \subtree(\nodeset_k,\tree) \\
-    \tree_j & = & \subtree(\nodeset_j,\tree) \\
-    \tree_{ik} & = & \subtree(\nodeset_i,\tree) \cup \subtree(\nodeset_k,\tree)
-    \cup \left\{ \canonical{ik} \right\} \\
-    \tree_l & = & \subtree(\nodeset_l,\tree_{ik}) \\
-    \tree_n & = & \subtree(\nodeset_n,\tree_{ik}) \\
-    \tree_m & = & \tree_l \cup \tree_n \cup \left\{ \canonical{lm}, \canonical{mn} \right\} \\
-    \tree' & = & \tree_m \cup \left\{ \canonical{xm} \right\}
-\end{eqnarray*}
-the new branch lengths
-\begin{eqnarray*}
-    \branch_{\canonical{ik}} & = & \branch_{\canonical{ij}} + \branch_{\canonical{jk}} \\
-    \branch_{\canonical{xm}} & = & u \\
-    \branch_{\canonical{lm}} & = & v\branch_{\canonical{ln}} \\
-    \branch_{\canonical{mn}} & = & (1-v)\branch_{\canonical{ln}}
-\end{eqnarray*}
-the new sets of pairwise alignments
-\begin{eqnarray*}
-    \pairwise^{(x)} & = & \{ \pairwise_{ab}: (a,b) \in \tree_x \} \\
-    \pairwise^{(l)} & = & \{ \pairwise_{ab}: (a,b) \in \tree_l \} \\
-    \pairwise^{(m)} & = & \{ \pairwise_{ab}: (a,b) \in \tree_m \}
-\end{eqnarray*}
-the new partial order multiple alignments
-\begin{eqnarray*}
-    \msa_x & = & \buildmsa(\tree_x,\lengths,\pairwise^{(x)}) \\
-    \msa_i & = & \buildmsa(\tree_i,\lengths,\pairwise^{(i)}) \\
-    \msa_j & = & \buildmsa(\tree_j,\lengths,\pairwise^{(j)}) \\
-    \msa_k & = & \buildmsa(\tree_k,\lengths,\pairwise^{(k)}) \\
-    \msa_l & = & \buildmsa(\tree_l,\lengths,\pairwise^{(l)}) \\
-    \msa_m & = & \buildmsa(\tree_m,\lengths,\pairwise^{(m)}) \\
-    \msa_n & = & \buildmsa(\tree_l,\lengths,\pairwise^{(n)}) \\
-\end{eqnarray*}
-the probability profiles
-\begin{eqnarray*}
-W^{(x)} & = & \rootpswm(x,\msa_x,\tree_x,\branch,\submat) \\
-W^{(i)} & = & \rootpswm(i,\msa_i,\tree_i,\branch,\submat) \\
-W^{(j)} & = & \rootpswm(j,\msa_j,\tree_j,\branch,\submat) \\
-W^{(k)} & = & \rootpswm(k,\msa_k,\tree_k,\branch,\submat) \\
-W^{(l)} & = & \rootpswm(l,\msa_l,\tree_l,\branch,\submat) \\
-W^{(m)} & = & \rootpswm(m,\msa_m,\tree_m,\branch,\submat) \\
-W^{(n)} & = & \rootpswm(n,\msa_n,\tree_n,\branch,\submat)
-\end{eqnarray*}
-and the HMMs
-\begin{eqnarray*}
-    M_1 & = & \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{xm}}+\branch_{\canonical{mn}}) \\
-    M_2 & = & \tkftriad(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{xm}},\branch_{\canonical{mn}}) \\
-    M_3 & = & \hmmelim(M_2,\{\insdel\}) \\
-    M_4 & = & \tkfcond(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{lm}})
-\end{eqnarray*}
+A nearest-neighbor interchange move is just an SPR with $i=l$ (and $n \neq j$).
 
-\subsection{The generalized SPR proposal likelihood}
+\begin{algorithm}
+\caption{$\prunegraft(i,j,x,l,n,\treealign,\ell_{lm},\ell_{mx},K,\params)$}
+\alglabel{prunegraft}
+\algrequire{A binary tree, prune and regraft locations, and realignment parameters}
+\algensure{The modified tree, and a Hastings ratio-like term}
+\begin{algorithmic}
+\State $\nodeset,\tree,\branch,\len,\pairwise \gets \treealign$
+\State $\guidemsa \gets \buildmsa(\treealign)$
+\State $\{k\} \gets \childrenvia{i}(j,\tree) \setminus \{x\}$  \Comment{Sibling of $x$}
+\State $\treealign^{(j)}, \treealign^{(x)}, \ell_{jx}, a \gets \deletebranch(j,x,\treealign)$
+\State $\treealign^{(ik)}, \ell_{ij}, \treealign^{(j)} \gets \mergebranches(i,j,k,\treealign^{(j)})$
+\State $m \gets j$ \Comment{Re-use index of deleted node}
+\State $M_{ln} \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{ln})$
+\State $\statepath^{(ln)} \gets \pairwisetrace(M_{ln},\len_l,\len_n,\pairwise_{ln})$
+\State $\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}, \treealign', h_1 \gets \splitalign(l,m,n,x,\treealign^{(ik)},\treealign^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\params)$
+\State $\msa' \gets \buildmsa(\treealign')$
+\State $h_2 \gets \splitalignprob(i,j,k,x,\treealign,\msa',K,\params)$
+\State $h \gets h_1 / h_2$
+\\
+\Return $\treealign', h$
+\end{algorithmic}
+\end{algorithm}
 
 \subsection{Construction of MSA from pairwise alignments}
 
 \subsection{Prior on trees and branch lengths}
+\seclabel{treeprior}
 
 \begin{eqnarray*}
-\prob{\tree} & = & \frac{1}{(2\nseqs-5)!!} \\
+\prob{\tree|\nseqs} & = & \frac{1}{(2\nseqs-5)!!} \\
 & = & \frac{(2\nseqs-4)!}{(\nseqs-2)! 2^{\nseqs-2}} \\
 \prob{\branch \in d\branch|\tree,\treehyper} & = & \treehyper^{2\nseqs-3} \exp\left(-\treehyper \sum_{b\in \tree} \branch_b \right) d\branch
 \end{eqnarray*}
@@ -1451,19 +1731,9 @@ Assume $\submat$ is specified.
     \fragext & \sim & \mbox{Uniform}(0,1)
 \end{eqnarray*}
 
-\subsection{Branch realignment move}
-
-Just the last part of SPR.
-
-\subsection{Node realignment move}
-
-SPR and reattach at same place.
-
-\subsection{Nearest-neighbor interchange move}
-
-SPR on adjacent branches.
-
 \subsection{Tree-scaling move}
+
+Respect the Jacobian...
 
 \subsection{Branch-sliding move}
 
