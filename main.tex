@@ -1431,13 +1431,14 @@ proposed a given pairwise alignment, and the target likelihood for that alignmen
 
 If we're using banded envelopes (\alignband\ or \pathband),
 then we can't assume that all state paths corresponding to a given
-pairwise alignment $\statetoalign(\statepath)$ have been considered during DP,
+pairwise alignment $a=\statetoalign(\statepath)$ have been considered during DP,
 since some might have been excluded by the envelope.
 In this case, we need to base our Hastings ratios (for moves that involve alignment)
-on proposals and likelihoods that include the state path.
+on proposals and likelihoods that include the state path $\statepath$.
 We can still base the rest of our sampler on alignments, with \ins/\del\ orderings
-summed out, but we have to include them in the Hastings ratios for alignments,
-and before we realign any branches we need to sample state paths as auxiliary variables
+summed out, but we have to include those orderings in the Hastings ratios for alignment
+moves; consequently, before we realign any branches,
+we need to sample state paths $\statepath \sim \prob{\statepath|a}$ as auxiliary variables
 along those branches.
 
 \subsection{Align node to node}
