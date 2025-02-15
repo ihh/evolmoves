@@ -101,11 +101,13 @@
 
 \newcommand\allintervals{\mathbb{V}}
 
+\newcommand\statepathprob{{\tt PathProb}}
 \newcommand\felspartial{{\tt ColumnProfile}}
 \newcommand\felslike{{\tt ColumnProb}}
 \newcommand\rootpswm{{\tt RootProfile}}
 \newcommand\envelopefor{{\tt EnvelopeFor}}
-\newcommand\bandedenvelope{{\tt BandedEnvelope}}
+\newcommand\alignband{{\tt AlignmentBandedEnvelope}}
+\newcommand\pathband{{\tt PathBandedEnvelope}}
 \newcommand\fullenvelope{{\tt FullEnvelope}}
 \newcommand\gaptrace{{\tt GapTraceback}}
 \newcommand\pairwisetrace{{\tt AlignTraceback}}
@@ -121,6 +123,7 @@
 \newcommand\statetoalign{{\tt StatePathToPairAlign}}
 \newcommand\anclen{{\tt AncestorLength}}
 \newcommand\desclen{{\tt DescendantLength}}
+\newcommand\statepathenv{{\tt StatePathEnvelope}}
 \newcommand\tkfjointmatrix{{\tt JointPairMatrix}}
 \newcommand\tkfjoint{{\tt JointPairHMM}}
 \newcommand\tkfcondmatrix{{\tt ConditionalPairMatrix}}
@@ -128,6 +131,7 @@
 \newcommand\tkftriad{{\tt TriadHMM}}
 \newcommand\strippath{{\tt StripPath}}
 \newcommand\splitpath{{\tt SplitTriadPath}}
+\newcommand\composepaths{{\tt ComposePaths}}
 \newcommand\singleseqtraceback{{\tt SingleTraceback}}
 
 \newcommand\alignnodes{{\tt AlignNodes}}
@@ -172,6 +176,7 @@
 \newcommand\xstate{{\tt X}}
 \newcommand\ystate{{\tt Y}}
 \newcommand\smide{\{ \sta, \mat, \ins, \del, \fin \}}
+\newcommand\smidepaths{\varphi_{\sta\to\fin}}
 
 \newcommand\states{\Phi}
 \newcommand\statepath{\phi}
@@ -181,6 +186,16 @@
 
 \newcommand\xbegin{x^{\tiny\mbox{begin}}}
 \newcommand\xend{x^{\tiny\mbox{end}}}
+
+\newcommand\xprev{x^{\tiny\mbox{prev}}}
+\newcommand\xnext{x^{\tiny\mbox{next}}}
+\newcommand\yprev{y^{\tiny\mbox{prev}}}
+\newcommand\ynext{y^{\tiny\mbox{next}}}
+
+\newcommand\xmin{x^{\tiny\mbox{min}}}
+\newcommand\xmax{x^{\tiny\mbox{max}}}
+\newcommand\ymin{y^{\tiny\mbox{min}}}
+\newcommand\ymax{y^{\tiny\mbox{max}}}
 
 \newcommand\argmin{\mbox{argmin}}
 \newcommand\argmax{\mbox{argmax}}
@@ -303,7 +318,7 @@ deviates from the sequence-only GGI is that when we use the TKF92 Pair HMM
 (with the fragment boundaries marginalized out) as an approximation to $P(X_t|X_0)$,
 we cannot expect it perfectly to obey the
 Chapman-Kolmogorov equation $P(X_{t+u}=x''|X_0=x) = \sum_{x'} P(X_t=x'|X_0=x)P(X_{t+u}=x''|X_t=x')$.
-This has consequences for our MCMC moves that split branches using the HMM of \recref{tkftriad}
+This has consequences for our MCMC moves that split branches using the HMM of \secref{tkftriad}
 (which models exactly the Chapman-Kolmogorov equation), since it means that those moves will be
 miscalibrated in probability, but the approximation should be mild.
 In fact, it seems possible that no five-state ($\smide$) Pair HMM exactly obeys the Chapman-Kolmogorov equation
@@ -524,6 +539,17 @@ Define the emission indicator functions
 \Delta_{\mat\del}(k) & = & \delta(\tau(k) \in \{ \mat, \del \}) \\
 \Delta_{\mat\ins}(k) & = & \delta(\tau(k) \in \{ \mat, \ins \})
 \end{eqnarray*}
+
+\subsection{State path probabilities}
+
+If $(\states,\alphabet,{\bf t},{\bf e},\tau)$ is an HMM
+and $\statepath = [\statepath_1 \ldots \statepath_k]$ is a state path then the probability
+associated with that path is
+\[
+\statepathprob(\statepath,M) =
+\prob{\statepath_2 \ldots \statepath_k \ |\ \statepath_1,M} =
+\prod_{n=1}^{k-1} t_{\statepath_n \statepath_{n+1}}
+\]
 
 \subsection{Gap probabilities}
 \seclabel{gapprob}
@@ -755,56 +781,105 @@ W_{a(\rootnode)} = \felspartial(\rootnode,r,a,\tree,\branch,\submat)
 \quad \forall\ (r,a) \in \msa: \rootnode \in r
 \]
 
-\subsection{Alignment envelope}
+\subsection{State paths and pairwise alignments}
+\seclabel{statetoalign}
+
+Let $\smidepaths = \{ [\sta] + \varphi + [\fin]: \varphi \in \{\mat,\ins,\del\}^\ast \}$
+be the set of complete state paths through a 5-state HMM
+with states $\smide$ (e.g. the HMMs of \secref{tkfjoint} and \secref{tkfcond}).
+
+Suppose $\statepath \in \smidepaths$.
+Define $C_n(\Psi) = | \{ n: n \leq m, \statepath_m \in \Psi \} |$.
+Then
+\begin{eqnarray*}
+\statetoalign(\statepath)
+& = &
+\{ (C_n(\{\mat,\del\}), C_n(\{\mat,\ins\})): \statepath_n = \mat \} \\
+\anclen(\statepath) & = & C_{|\statepath|+1}(\{\mat,\del\}) \\
+\desclen(\statepath) & = & C_{|\statepath|+1}(\{\mat,\ins\})
+\end{eqnarray*}
+
+\subsection{Alignment envelopes}
 
 An alignment envelope for two sequences of lengths $(\len_x,\len_y)$
-is a pair of dictionaries $V = \left( \xbegin, \xend \right)$
-where $\xbegin, \xend \in \dicts([0,\len_y],[0,\len_x])$
-and $\xbegin_y \leq \xend_y$ for all $y$.
-The envelope implies a set of points ${\cal V} = \{ (x,y): 0 \leq y \leq \len_y, x \in [\xbegin_y, \xend_y) \}$
+is a pair of functions $V = \left( \xbegin, \xend \right)$
+of the form $\xbegin:[0,\len_y] \to [0,\len_x]$ and $\xend:[0,\len_y] \to [0,\len_x+1]$
+satisfying $\xbegin(y) \leq \xend(y)$ for all $y$.
+The envelope implies a set of points ${\cal V} = \{ (x,y): 0 \leq y \leq \len_y, \xbegin(y) \leq x < \xend(y) \}$
 and an associated indicator function
 
 \[
-V_\delta(x,y) = \delta(\xbegin_y \leq x < \xend_y) = \delta((x,y) \in {\cal V})
+V_\delta(x,y) = \delta(\xbegin(y) \leq x < \xend(y)) = \delta((x,y) \in {\cal V})
 \]
 
 Conversely we can define the envelope from the set of points
 \begin{eqnarray*}
-\envelopefor({\cal V}) & = & \left( \xbegin({\cal V}), \xend({\cal V}) \right) \\
-    \xbegin({\cal V})_y & = & \min \{ x: (x,y) \in {\cal V} \} \\
-      \xend({\cal V})_y & = & 1 + \max \{ x: (x,y) \in {\cal V} \}
+\envelopefor({\cal V}) & = & \left( \xbegin_{\cal V}, \xend_{\cal V} \right) \\
+    \xbegin_{\cal V}(y) & = & \min \{ x: (x,y) \in {\cal V} \} \\
+      \xend_{\cal V}(y) & = & 1 + \max \{ x: (x,y) \in {\cal V} \}
 \end{eqnarray*}
 
 \subsection{Construction of alignment envelopes}
 
+\subsubsection{Banded envelope around a pairwise alignment}
+
 Let $\pairwise$ be a pairwise alignment and let
 $y=f(x)$ be the piecewise linear curve that runs from $(0,0)$ through each point $(x,y)$ in the alignment to $(\len_x+1,\len_y+1)$, so
 \[
-f(x) = (x - x_{\mbox{prev}}) \frac{y_{\mbox{next}}-y_{\mbox{prev}}}{x_{\mbox{next}}-x_{\mbox{prev}}}
+f(x) = (x - \xprev) \frac{\ynext-\yprev}{\xnext-\xprev}
 \]
 where
 \begin{eqnarray*}
 \pairwise' & = & \pairwise \cup \{ (0,0), (\len_x+1,\len_y+1) \} \\
-(x_{\mbox{prev}},y_{\mbox{prev}}) & = & \max \{ (x',y') \in \pairwise',x' \leq x \} \\
-(x_{\mbox{next}},y_{\mbox{next}}) & = & \min \{ (x',y') \in \pairwise',x' > x \}
+(\xprev,\yprev) & = & \max \{ (x',y') \in \pairwise',x' \leq x \} \\
+(\xnext,\ynext) & = & \min \{ (x',y') \in \pairwise',x' > x \}
 \end{eqnarray*}
 Note that, by the properties of pairwise alignments, the inverse of this function
 exists and is readily computable by replacing $x',x'$ with $y',y$ in the inequalities used by the definitions of
-$(x_{\mbox{prev}},y_{\mbox{prev}})$ and $(x_{\mbox{next}},y_{\mbox{next}})$.
+$(\xprev,\yprev)$ and $(\xnext,\ynext)$.
 
-The {\em $K$-banded envelope} is defined by
+The $K$-banded envelope around a pairwise alignment $\pairwise$ is defined by
 \begin{eqnarray*}
-\bandedenvelope(\len_x,\len_y,\pairwise,K) & = &
-\envelopefor \left( \left\{ (x,y): \min\left(|y-f(x)|,|x-f^{-1}(y)|\right) \leq \frac{K}{2} \right\} \right)
+\lefteqn{\alignband(\len_x,\len_y,\pairwise,K) =} & & \\
+& & \envelopefor \left( \left\{ (x,y): \min\left(|y-f(x)|,|x-f^{-1}(y)|\right) \leq \frac{K}{2} \right\} \right)
 \end{eqnarray*}
 
 While this is a complete definition, some additional analysis is required for an implementation
 with linear time complexity (i.e. without explicitly constructing the set ${\cal V}$).
 
+\subsubsection{Banded envelope around a state path}
+
+For a state path $\statepath \in \smidepaths$
+the set of (ancestor,descendant) indices visited by the path is
+\[
+{\cal V}_{\statepath}
+=
+\{ (C_n(\{\mat,\del\}), C_n(\{\mat,\ins\})): 0 \leq n \leq |\statepath| \} \\
+\]
+with $C_n$ defined as in \secref{statetoalign}.
+Using this we can define functions
+\begin{eqnarray*}
+    \xmin(y) & = & \min \{ x: (x,y) \in {\cal V}_{\statepath} \} \\
+    \xmax(y) & = & \max \{ x: (x,y) \in {\cal V}_{\statepath} \} \\
+    \ymin(y) & = & \min \{ y: (x,y) \in {\cal V}_{\statepath} \} \\
+    \xmax(y) & = & \max \{ y: (x,y) \in {\cal V}_{\statepath} \}
+\end{eqnarray*}
+and a $K$-banded envelope around the path
+\begin{eqnarray*}
+\lefteqn{\pathband(\statepath,K) =} & & \\
+& & \envelopefor \left( \left\{ (x,y): \min\left(|y-\ymin(x)|,|y-\ymax(x)|,|x-\xmin(y)|,|x-\xmax(y)|\right) \leq \frac{K}{2} \right\} \right)
+\end{eqnarray*}
+
+As with $\alignband$, some additional work is needed to turn this into a linear-time
+implementation.
+
+\subsubsection{Full envelope}
+
 The {\em full envelope} is defined by
 \[
 \fullenvelope(\len_x,\len_y) = \envelopefor \left( [0, \len_x] \times [0, \len_y] \right)
 \]
+i.e. $\xbegin(y)=0$ and $\xend(y)=\len_x$.
 
 \subsection{Null state elimination}
 \seclabel{NullStateElimination}
@@ -885,7 +960,7 @@ Note this version of the Forward algorithm is presented succinctly for
 debugging purposes and verification of correctness.
 In practice, two implementations should be developed.
 One implementation should be optimized for Pair HMMs with state space $\states=\smide$
-(\secref{tkfjoint} and \secref{tkfcond}) using $\bandedenvelope$:
+(\secref{tkfjoint} and \secref{tkfcond}) using $\alignband$:
 emissions should be precomputed as much as possible
 (including premultiplying the ancestral PSWM by the substitution matrix),
 the iteration should be confined to the envelope,
@@ -951,21 +1026,6 @@ See \algoref{RestoreNull}.
 \Return $\statepath$
 \end{algorithmic}
 \end{algorithm}
-
-\subsection{State path to pairwise alignment}
-
-Suppose $\mat,\ins,\del \subset \states$
-and $\statepath \in \states^\ast$.
-Define $C_n(\Psi) = | \{ n: n \leq m, \statepath_m \in \Psi \} |$.
-Then
-\begin{eqnarray*}
-\statetoalign(\statepath)
-& = &
-\{ (C_n(\{\mat,\del\}), C_n(\{\mat,\ins\})): \statepath_n = \mat \} \\
-\anclen(\statepath) & = & C_{|\statepath|+1}(\{\mat,\del\}) \\
-\desclen(\statepath) & = & C_{|\statepath|+1}(\{\mat,\ins\})
-\end{eqnarray*}
-
 
 \subsection{TKF91 model transition probabilities}
 
@@ -1273,6 +1333,52 @@ and  $f_z(ij)$ returns $j$ only if $j$ is in uppercase;
 otherwise, both return the empty string
 (which the \concat\ operation then effectively removes).
 
+Conversely,
+for two state paths $\statepath,\statepath' \in \smidepaths$
+with matching lengths ($\desclen(\statepath)=\anclen(\statepath')$)
+we can define a composition operation,
+analogously to the one we defined for pairwise alignments
+\[
+\statepath \compose \statepath' = \composepaths(\statepath,\statepath')
+\]
+using the transducer update rules given in \secref{tkftriad}.
+The pseudocode for this is given in \algoref{composepaths}.
+
+\begin{algorithm}
+\caption{$\composepaths(\statepath,\statepath')$}
+\alglabel{composepaths}
+\algrequire{Two state paths $\statepath,\statepath' \in \smidepaths$ with $\desclen(\statepath)=\anclen(\statepath')$}
+\algensure{State path $\statepath \compose \statepath'$ aligning ancestor of $\statepath$ with descendant of $\statepath'$}
+\begin{algorithmic}
+\State $i \gets 1$
+\State $j \gets 1$
+\State $\statepath'' \gets [\sta]$
+\State \While{$\statepath_i \neq \fin$}
+\State \If{$\statepath_i \neq \del$}
+\State \While{$\statepath'_{j+1} = \ins$}
+\State $j \gets j+1$
+\State $\statepath'' \gets \statepath'' + [\ins]$
+\EndWhile
+\EndIf
+\State $i \gets i+1$
+\State \If{$\statepath_i = \del$}
+\State $\statepath'' \gets \statepath'' + [\del]$
+\State \ElsIf{$\statepath_i \in \{\mat,\ins\}$}
+\State $j \gets j+1$
+\State \If{$\statepath_j = \mat$}
+\State $\statepath'' \gets \statepath'' + [\statepath_i]$
+\State \ElsIf{$\statepath_i = \mat$}
+\State $\statepath'' \gets \statepath'' + [\del]$
+\EndIf
+\EndIf
+\EndWhile
+\State $\statepath'' \gets \statepath'' + [\fin]$
+\\
+\Return $\statepath''$
+\end{algorithmic}
+\end{algorithm}
+
+
 \subsection{Blockwise matrix exponential for immutable site classes}
 
 When the augmented alphabet contains immutable latent state,
@@ -1338,7 +1444,7 @@ The pseudocode is shown in \algoref{alignnodes}.
 \State $\msa^{(x)} \gets \buildmsa(\treealign^{(x)})$
 \State $\seqm \gets \rootpswm(m,\msa^{(m)},\tree^{(m)},\branch^{(m)},\submat)$
 \State $\seqx \gets \rootpswm(x,\msa^{(x)},\tree^{(x)},\branch^{(x)},\submat)$
-\State $V \gets \bandedenvelope(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K)$
+\State $V \gets \alignband(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K)$
 \State $M \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\ell)$
 \State $F \gets \fwdmatrix(\seqm,\seqx,V,M)$
 \State $\statepath \gets \fwdtrace(M,F)$
@@ -1379,7 +1485,7 @@ The pseudocode is shown in \algoref{alignnodes}.
 \State $\msa^{(x)} \gets \buildmsa(\treealign^{(x)})$
 \State $\seqm \gets \rootpswm(m,\msa^{(m)},\tree^{(m)},\branch^{(m)},\submat)$ \Comment{unless supplied by caller}
 \State $\seqx \gets \rootpswm(x,\msa^{(x)},\tree^{(x)},\branch^{(x)},\submat)$ \Comment{unless supplied by caller}
-\State $V \gets \bandedenvelope(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K)$
+\State $V \gets \alignband(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K)$
 \State $M \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\ell)$
 \State $F \gets \fwdmatrix(\seqm,\seqx,V,M)$ \Comment{unless supplied by caller}
 \State $h_1 \gets \pairgapprob(a,\len_m,\len_x,M)$
