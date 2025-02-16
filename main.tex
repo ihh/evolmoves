@@ -1776,7 +1776,7 @@ and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 \algensure{The realigned tree, and a Hastings ratio-like term}
 \begin{algorithmic}
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
-\State $\psi, p_2 \gets \samplestatepaths(\tree',\rootnode,\history,\params)$  \Comment{$p_2 = \prob{\psi|\history}$}
+\State $\psi, p_2 \gets \samplestatepaths(\tree',\rootnode,\history,\params)$  \Comment{$p_2 \gets \prob{\psi|\history}$}
 \State $\guidemsa \gets \buildmsa(\history)$
 \State $\splits \gets []$
 \While{$|\leafset'| > 1$}
@@ -1803,8 +1803,8 @@ and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 \State $\history' \gets \history''$
 \EndFor
 \State $p_1 \gets \statepathpostprob(\tree',\rootnode,\history',\statepath,\params)$ \Comment{$\prob{\statepath|\history'}$}
-\State $p_1 \gets p_1 \times \targetdist(\history')$  \Comment{$\prob{\statepath,\history'}$}
-\State $p_2 \gets p_2 \times \targetdist(\history)$  \Comment{$\prob{\psi,\history}$}
+\State $p_1 \gets p_1 \times \targetdist(\history')$  \Comment{$\prob{\history',\statepath}$}
+\State $p_2 \gets p_2 \times \targetdist(\history)$  \Comment{$\prob{\history,\psi}$}
 \State $h \gets h \times p_2\ /\ p_1$ \Comment{$\prob{\history',\statepath|\history}\prob{\history,\psi) / (\prob{\history,\psi|\history'} \prob{\history',\statepath}})$}
 \\
 \Return $\history', h$
@@ -1915,7 +1915,7 @@ A nearest-neighbor interchange move is just an SPR with $i=l$ (and $n \neq j$).
 \State $\guidemsa \gets \buildmsa(\history)$
 \State $\{k\} \gets \childrenvia{i}(j,\tree) \setminus \{x\}$  \Comment{Sibling of $x$}
 \State $\tree' \gets \{(i,j), (j,k), (j,x)\}$
-\State $\psi, p_2 \gets \samplestatepaths(\tree',i,\history,\params)$  \Comment{$p_2=\prob{\psi|\history}$}
+\State $\psi, p_2 \gets \samplestatepaths(\tree',i,\history,\params)$  \Comment{$p_2 \gets \prob{\psi|\history}$}
 \State $\history^{(j)}, \history^{(x)}, \ell_{jx}, a \gets \deletebranch(j,x,\history)$
 \State $\history^{(ik)}, \ell_{ij}, \history^{(j)} \gets \mergebranches(i,j,k,\history^{(j)})$
 \State $m \gets j$ \Comment{Re-use index of deleted node}
@@ -1926,9 +1926,9 @@ A nearest-neighbor interchange move is just an SPR with $i=l$ (and $n \neq j$).
 \State $h_2 \gets \splitalignprob(i,j,k,x,\history,\psi,\msa',K,\params)$
 \State $\tree'' \gets \{(l,m), (m,n), (n,x)\}$
 \State $p_1 \gets \statepathpostprob(\tree'',l,\history',\statepath,\params)$ \Comment{$\prob{\statepath|\history'}$}
-\State $p_1 \gets p_1 \times \targetdist(\history')$  \Comment{$\prob{\statepath,\history'}$}
-\State $p_2 \gets p_2 \times \targetdist(\history)$  \Comment{$\prob{\psi,\history}$}
-\State $h \gets h \times p_2\ /\ p_1$ \Comment{$\prob{\history',\statepath|\history}\prob{\history,\psi) / (\prob{\history,\psi|\history'} \prob{\history',\statepath}})$}
+\State $p_1 \gets p_1 \times \targetdist(\history')$  \Comment{$\prob{\history',\statepath}$}
+\State $p_2 \gets p_2 \times \targetdist(\history)$  \Comment{$\prob{\history,\psi}$}
+\State $h \gets (h_1 / h_2) \times (p_2 / p_1)$ \Comment{$\prob{\history',\statepath|\history}\prob{\history,\psi) / (\prob{\history,\psi|\history'} \prob{\history',\statepath}})$}
 \\
 \Return $\history', h$
 \end{algorithmic}
