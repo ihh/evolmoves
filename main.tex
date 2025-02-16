@@ -1474,6 +1474,14 @@ an alignment envelope, but it seems preferable to having extra logic
 in a bunch of subroutines to track two different kinds of Hastings ratios
 and switch between them.
 
+% Currently the Hastings ratios include the proposal distributions
+% but not the target distributions. Need to fix that.
+% Also, the state path terms (i.e. transition probabilities) will cancel
+% between the proposal and target; only the emission probabiltities,
+% and the denominators of the proposal distribution (i.e. the Forward
+% likelihoods), will remain. So we can optimize things a bit there.
+
+
 \subsection{Align node to node}
 \seclabel{alignnodes}
 
