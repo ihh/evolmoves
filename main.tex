@@ -1814,7 +1814,7 @@ and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 \begin{algorithm}
 \caption{$\samplestatepaths(\tree',\rootnode,\history,\params)$}
 \alglabel{samplestatepaths}
-\algrequire{A binary-tree history $\history=(\nodeset,\tree,\ldots)$, a set of branches $\nodeset'$ rooted at $\rootnode$, and parameters}
+\algrequire{A history $\history=(\nodeset,\tree,\ldots)$, a subset of branches $\tree'$ rooted at $\rootnode$, and parameters}
 \algensure{State paths for the branches in $\tree'$, sampled from the posterior conditioned on the alignments in $\history$}
 \begin{algorithmic}
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
@@ -1834,7 +1834,7 @@ and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 \begin{algorithm}
 \caption{$\statepathpostprob(\tree',\rootnode,\history,\statepath,\params)$}
 \alglabel{statepathpostprob}
-\algrequire{A binary-tree history $\history=(\nodeset,\tree,\ldots)$, a set of branches $\nodeset'$ rooted at $\rootnode$, state paths for the branches, and parameters}
+\algrequire{A history $\history=(\nodeset,\tree,\ldots)$, a subset of branches $\tree'$ rooted at $\rootnode$, state paths for the branches, and parameters}
 \algensure{Posterior probability of the state paths, conditioned on $\history$}
 \begin{algorithmic}
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
