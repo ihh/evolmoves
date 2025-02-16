@@ -1874,7 +1874,7 @@ and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 \EndWhile
 \\
 \State $\tree' \gets \subtreeBranches(\nodeset',\tree)$
-\State $[\rootnode,\leafset'] \gets$ random permutation of $E$
+\State $[\rootnode] + \leafset' \gets$ random permutation of $E$
 \\
 \Return $\nodeset', \tree', \rootnode, \leafset'$
 \end{algorithmic}
