@@ -14,7 +14,7 @@
 \maketitle
 
 \begin{abstract}
-    This document attempts to lay out a self-contained theory for a basic MCMC sampler over alignments and trees.
+    This document attempts to lay out algorithms for a basic MCMC sampler over alignments and trees.
     It compiles several ideas published elsewhere, including (among other topics)
     HMM theory, transducer theory, indel \& substitution models in likelihood phylogenetics,
     and phylogenetic tree/alignment MCMC.
@@ -144,6 +144,7 @@
 \newcommand\splitalignprob{{\tt SplitAndAlignProb}}
 \newcommand\alignsubtree{{\tt AlignSubtree}}
 \newcommand\samplesubtree{{\tt SampleSubtree}}
+\newcommand\samplestatepaths{{\tt SampleStatePaths}}
 
 \newcommand\prunegraft{{\tt PruneAndRegraft}}
 
@@ -229,7 +230,7 @@
 
 \newcommand\toLower{\mbox{toLowerCase}}
 
-\newcommand\treealign{{\cal T}}
+\newcommand\history{{\cal H}}
 
 \newcommand\oneminus[1]{\overline{#1}}
 \newcommand\hyperparam{\Upsilon}
@@ -348,6 +349,11 @@ For $(k,v) \in D \in \dicts(K,V)$, let $D_k \equiv v$ denote value lookup.
      \takesubset(K',D) & = & \{ (k,v): (k,v) \in D, k \in K' \}
 \end{eqnarray*}
 
+In pseudocode we use the shorthand $D_k \gets v$ to mean
+\[
+D \gets \addKeyValue(k,v,\deleteKey(k,D))
+\]
+
 \subsection{Trees}
 Let $\nodeset$ denote a set of nodes.
 and let $\tree = \{ (i,j) | i < j \}$
@@ -464,8 +470,8 @@ Define the projection from MSAs to pairwise alignments
 
 \section{Model}
 
-Let $\treealign = (\nodeset, \tree, \branch, \len, \pairwise)$
-be a labeled tree
+Let $\history = (\nodeset, \tree, \branch, \len, \pairwise)$
+be a {\em history}
 where
 \begin{itemize}
 \item $(\nodeset,\tree)$ is an undirected binary tree,
@@ -475,7 +481,7 @@ where
 \end{itemize}
 
 Collectively, the tree, sequence lengths, and pairwise alignments imply a partial order multiple alignment
-$\msa=\buildmsa(\treealign)$ that is the only MSA compatible with them all.
+$\msa=\buildmsa(\history)$ that is the only MSA compatible with them all.
 
 The model parameters are $\params = ( \insrate, \delrate, \fragext, \submat, \eqm )$ with $\eqm \submat = 0$ (equilibrium)
 and $\pi_i Q_{ij} = \pi_j Q_{ji}$ (detailed balance).
@@ -1459,12 +1465,14 @@ We can still base the rest of our sampler on alignments, with \ins/\del\ orderin
 summed out, but we have to include those orderings in the Hastings ratios for alignment
 moves; consequently, before we realign any branches,
 we need to sample state paths $\statepath \sim \prob{\statepath|a}$ as auxiliary variables
-along those branches.
+along those branches (this is what \samplestatepaths\ does).
 
-% TODO:
-% \gaptrace, \pairwisetrace, \fwdtrace, \hmmrestore should now all return posterior probability of state paths
-% The remaining thing is to modify \alignsubtree and \prunegraft to switch between using state path or pairwise alignment based probabilities depending on whether K=\infty (and if they use state paths, they will need to sample them for the source state first)… and then tidy up those subroutines along with \alignnodes, \alignnodesprob, \splitalign, \splitprob
-
+To keep things simple, we have just gone with the banded implementation
+for everything. The risk of this is that the sampler may not mix as well
+in situations where the sequences are short enough that we don't need
+an alignment envelope, but it seems preferable to having extra logic
+in a bunch of subroutines to track two different kinds of Hastings ratios
+and switch between them.
 
 \subsection{Align node to node}
 \seclabel{alignnodes}
@@ -1473,9 +1481,9 @@ We are given the following:
 \begin{itemize}
     \item two trees, rooted (respectively) at node $m$ and node $x$,
     each labeled with branch lengths, sequence lengths at each node, and pairwise alignments on each branch:
-    $\treealign^{(m)} = (\nodeset^{(m)},\tree^{(m)},\branch^{(m)},\len^{(m)},\pairwise^{(m)})$
+    $\history^{(m)} = (\nodeset^{(m)},\tree^{(m)},\branch^{(m)},\len^{(m)},\pairwise^{(m)})$
     and
-    $\treealign^{(x)} = (\nodeset^{(x)},\tree^{(x)},\branch^{(x)},\len^{(x)},\pairwise^{(x)})$
+    $\history^{(x)} = (\nodeset^{(x)},\tree^{(x)},\branch^{(x)},\len^{(x)},\pairwise^{(x)})$
     \item the length $\ell$ of the new branch $\canonical{mx}$;
     \item $\guidepair \in \allpairwiseforlen\left(\len^{(m)}_m,\len^{(x)}_x\right)$, a pairwise guide alignment for constructing an alignment envelope;
     \item $K$, the band width for the alignment envelope;
@@ -1490,30 +1498,30 @@ We return the new labeled tree and state path, and a Hastings ratio-like term.
 The pseudocode is shown in \algoref{alignnodes}.
 
 \begin{algorithm}
-\caption{$\alignnodes(m,x,\treealign^{(m)},\treealign^{(x)},\ell,\guidepair,K,\params)$}
+\caption{$\alignnodes(m,x,\history^{(m)},\history^{(x)},\ell,\guidepair,K,\params)$}
 \alglabel{alignnodes}
-\algrequire{Two subtrees to be aligned, plus a guide MSA and related parameters}
+\algrequire{Two history subtrees to be aligned, plus a guide MSA and related parameters}
 \algensure{New tree, state path, and Hastings ratio-like term}
 \begin{algorithmic}
-\State $\msa^{(m)} \gets \buildmsa(\treealign^{(m)})$
-\State $\msa^{(x)} \gets \buildmsa(\treealign^{(x)})$
+\State $\msa^{(m)} \gets \buildmsa(\history^{(m)})$
+\State $\msa^{(x)} \gets \buildmsa(\history^{(x)})$
 \State $\seqm \gets \rootpswm(m,\msa^{(m)},\tree^{(m)},\branch^{(m)},\submat)$
 \State $\seqx \gets \rootpswm(x,\msa^{(x)},\tree^{(x)},\branch^{(x)},\submat)$
 \State $V \gets \alignband(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K)$
 \State $M \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\ell)$
 \State $F \gets \fwdmatrix(\seqm,\seqx,V,M)$
-\State $\statepath, p \gets \fwdtrace(M,F)$
+\State $\statepath, h \gets \fwdtrace(M,F)$
 \State $a \gets \statetoalign(\statepath)$
-\State $\treealign^{(mx)} \gets \addbranch(m, x, \treealign^{(m)}, \treealign^{(x)}, \ell, a)$
-\State $h \gets \alignnodesprob(m,x,\treealign^{(mx)},\guidepair,K,\params;\seqm,\seqx,F)$ \\
-\Return $\statepath$, $\treealign^{(mx)}$, $h$, $p$
+\State $\history^{(mx)} \gets \addbranch(m, x, \history^{(m)}, \history^{(x)}, \ell, a)$
+\\
+\Return $\statepath$, $\history^{(mx)}$, $h$
 \end{algorithmic}
 \end{algorithm}
 
 \begin{algorithm}
-\caption{$\addbranch(m,x,\treealign^{(m)},\treealign^{(x)},\ell,a)$}
+\caption{$\addbranch(m,x,\history^{(m)},\history^{(x)},\ell,a)$}
 \alglabel{addbranch}
-\algrequire{Two subtrees to be joined by a new branch}
+\algrequire{Two histories to be joined by a new branch}
 \algensure{Joined tree}
 \begin{algorithmic}
 \State $\nodeset^{(mx)} \gets \nodeset^{(m)} \cup \nodeset^{(x)}$
@@ -1521,31 +1529,31 @@ The pseudocode is shown in \algoref{alignnodes}.
 \State $\branch^{(mx)} \gets \branch^{(m)} \cup \branch^{(x)} \cup \left\{ (\canonical{mx},\ell) \right\}$
 \State $\len^{(mx)} \gets \len^{(m)} \cup \len^{(x)}$
 \State $\pairwise^{(mx)} \gets \pairwise^{(m)} \cup \pairwise^{(x)} \cup \left\{ (\canonical{mx},a) \right\}$
-\State $\treealign^{(mx)} \gets \left( \nodeset^{(mx)}, \tree^{(mx)}, \branch^{(mx)}, \len^{(mx)}, \pairwise^{(mx)} \right)$
+\State $\history^{(mx)} \gets \left( \nodeset^{(mx)}, \tree^{(mx)}, \branch^{(mx)}, \len^{(mx)}, \pairwise^{(mx)} \right)$
 \\
-\Return $\treealign^{(mx)}$
+\Return $\history^{(mx)}$
 \end{algorithmic}
 \end{algorithm}
 
 \begin{algorithm}
-\caption{$\alignnodesprob(m,x,\treealign,\guidepair,K,\params)$}
+\caption{$\alignnodesprob(m,x,\history,\statepath^{(mx)},\guidepair,K,\params)$}
 \alglabel{alignnodesprob}
-\algrequire{A tree, a designated branch, a guide MSA and related parameters}
-\algensure{Probability of proposing the alignment on the designated branch}
+\algrequire{A history, a designated branch, a state path, a guide MSA and related parameters}
+\algensure{Probability of proposing the state path on the designated branch}
 \begin{algorithmic}
-\State $\treealign^{(m)}, \treealign^{(x)}, \ell, a \gets \deletebranch(m,x,\treealign)$
-\State $\nodeset^{(m)},\tree^{(m)},\branch^{(m)},\len^{(m)},\pairwise^{(m)} \gets \treealign^{(m)}$
-\State $\nodeset^{(x)},\tree^{(x)},\branch^{(x)},\len^{(x)},\pairwise^{(x)} \gets \treealign^{(x)}$
-\State $\msa^{(m)} \gets \buildmsa(\treealign^{(m)})$
-\State $\msa^{(x)} \gets \buildmsa(\treealign^{(x)})$
+\State $\history^{(m)}, \history^{(x)}, \ell, a \gets \deletebranch(m,x,\history)$
+\State $\nodeset^{(m)},\tree^{(m)},\branch^{(m)},\len^{(m)},\pairwise^{(m)} \gets \history^{(m)}$
+\State $\nodeset^{(x)},\tree^{(x)},\branch^{(x)},\len^{(x)},\pairwise^{(x)} \gets \history^{(x)}$
+\State $\msa^{(m)} \gets \buildmsa(\history^{(m)})$
+\State $\msa^{(x)} \gets \buildmsa(\history^{(x)})$
 \State $\seqm \gets \rootpswm(m,\msa^{(m)},\tree^{(m)},\branch^{(m)},\submat)$ \Comment{unless supplied by caller}
 \State $\seqx \gets \rootpswm(x,\msa^{(x)},\tree^{(x)},\branch^{(x)},\submat)$ \Comment{unless supplied by caller}
 \State $V \gets \alignband(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K)$
 \State $M \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\ell)$
 \State $F \gets \fwdmatrix(\seqm,\seqx,V,M)$ \Comment{unless supplied by caller}
-\State $h_1 \gets \pairprob(a,\len_m,\len_x,M)$
+\State $h_1 \gets \pathprob(\statepath^{(mx)},M)$
 \State $h_2 \gets \fwdprob(F)$
-\State $h \gets h_1 / h_2$ \Comment{$\prob{\pairwise_{mx}|\ancseq_m,\ancseq_x}$}
+\State $h \gets h_1 / h_2$ \Comment{$\prob{\statepath^{(mx)}|\ancseq_m,\ancseq_x}$}
 \\
 \Return $h$
 \end{algorithmic}
@@ -1553,66 +1561,66 @@ The pseudocode is shown in \algoref{alignnodes}.
 
 
 \begin{algorithm}
-\caption{$\deletebranch(m,x,\treealign)$}
+\caption{$\deletebranch(m,x,\history)$}
 \alglabel{deletebranch}
-\algrequire{A tree, and a designated branch to be deleted}
-\algensure{Two subtrees, plus length and alignment of deleted branch}
+\algrequire{A history, and a designated branch to be deleted}
+\algensure{Two sub-histories, plus length and alignment of deleted branch}
 \begin{algorithmic}
-\State $\nodeset, \tree, \branch, \len, \pairwise \gets \treealign$
+\State $\nodeset, \tree, \branch, \len, \pairwise \gets \history$
 \State $\nodeset^{(m)} \gets \descendants{x}\left(m,\nodeset\right)$
 \State $\nodeset^{(x)} \gets \descendants{m}\left(x,\nodeset\right)$
-\State $\treealign^{(m)} \gets \makesubtree \left( \nodeset^{(m)}, \treealign^{(m)} \right)$
-\State $\treealign^{(x)} \gets \makesubtree \left( \nodeset^{(x)}, \treealign^{(x)} \right)$
+\State $\history^{(m)} \gets \makesubtree \left( \nodeset^{(m)}, \history^{(m)} \right)$
+\State $\history^{(x)} \gets \makesubtree \left( \nodeset^{(x)}, \history^{(x)} \right)$
 \\
-\Return $\treealign^{(m)}, \treealign^{(x)}, \branch_{mx}, \pairwise_{mx}$
+\Return $\history^{(m)}, \history^{(x)}, \branch_{mx}, \pairwise_{mx}$
 \end{algorithmic}
 \end{algorithm}
 
 
 \begin{algorithm}
-\caption{$\makesubtree(\nodeset',\treealign)$}
+\caption{$\makesubtree(\nodeset',\history)$}
 \alglabel{makesubtree}
-\algrequire{A tree, and a subset of nodes to select}
-\algensure{The selected subtree}
+\algrequire{A history, and a subset of nodes to select}
+\algensure{The selected sub-history}
 \begin{algorithmic}
-\State $\nodeset, \tree, \branch, \len, \pairwise \gets \treealign$
+\State $\nodeset, \tree, \branch, \len, \pairwise \gets \history$
 \State $\tree' \gets \subtreeBranches(\tree,\nodeset')$
 \State $\branch' \gets \takesubset(\branch,\nodeset')$
 \State $\len' \gets \takesubset(\len,\nodeset')$
 \State $\pairwise' \gets \takesubset(\pairwise,\nodeset')$
-\State $\treealign' \gets \left( \nodeset', \tree', \branch', \len', \pairwise' \right)$
+\State $\history' \gets \left( \nodeset', \tree', \branch', \len', \pairwise' \right)$
 \\
-\Return $\treealign'$
+\Return $\history'$
 \end{algorithmic}
 \end{algorithm}
 \makesubtree
 
 \begin{algorithm}
-\caption{$\splitbranch(l,m,n,\treealign,\ell_{lm},\ell_{mn},\len_m,a_{lm},a_{mn})$}
+\caption{$\splitbranch(l,m,n,\history,\ell_{lm},\ell_{mn},\len_m,a_{lm},a_{mn})$}
 \alglabel{splitbranch}
-\algrequire{A tree, and a designated branch to split in two}
+\algrequire{A history, and a designated branch to split in two}
 \algensure{The modified tree}
 \begin{algorithmic}
-\State $\treealign^{(l)},\treealign^{(n)},\ell',a' \gets \deletebranch(l,n,\treealign)$
-\State $\treealign^{(m)} \gets (\{m\},\emptyset,\emptyset,\{(m,\len_m\}),\emptyset)$
-\State $\treealign^{(lm)} \gets \addbranch(l,m,\treealign^{(l)},\treealign^{(m)},\ell_{lm},a_{lm})$
-\State $\treealign^{(lmn)} \gets \addbranch(m,n,\treealign^{(lmn)},\treealign^{(n)},\ell_{mn},a_{mn})$
+\State $\history^{(l)},\history^{(n)},\ell',a' \gets \deletebranch(l,n,\history)$
+\State $\history^{(m)} \gets (\{m\},\emptyset,\emptyset,\{(m,\len_m\}),\emptyset)$
+\State $\history^{(lm)} \gets \addbranch(l,m,\history^{(l)},\history^{(m)},\ell_{lm},a_{lm})$
+\State $\history^{(lmn)} \gets \addbranch(m,n,\history^{(lmn)},\history^{(n)},\ell_{mn},a_{mn})$
 \\
-\Return $\treealign^{(lmn)}$
+\Return $\history^{(lmn)}$
 \end{algorithmic}
 \end{algorithm}
 
 \begin{algorithm}
-\caption{$\mergebranches(l,m,n,\treealign)$}
+\caption{$\mergebranches(l,m,n,\history)$}
 \alglabel{mergebranches}
-\algrequire{A tree, and two designated adjacent branches to merge}
-\algensure{The modified tree, and the subtree for the midpoint node}
+\algrequire{A history, and two designated adjacent branches to merge}
+\algensure{The modified history, and the sub-history for the midpoint node}
 \begin{algorithmic}
-\State $\treealign^{(lm)},\treealign^{(n)},\ell_{mn},a_{mn} \gets \deletebranch(m,n,\treealign)$
-\State $\treealign^{(l)},\treealign^{(m)},\ell_{lm},a_{lm} \gets \deletebranch(l,m,\treealign^{(lm)})$
-\State $\treealign^{(ln)} \gets \addbranch(l,n,\treealign^{(l)},\treealign^{(n)},\ell_{lm}+\ell_{mn},a_{lm}\compose a_{mn})$
+\State $\history^{(lm)},\history^{(n)},\ell_{mn},a_{mn} \gets \deletebranch(m,n,\history)$
+\State $\history^{(l)},\history^{(m)},\ell_{lm},a_{lm} \gets \deletebranch(l,m,\history^{(lm)})$
+\State $\history^{(ln)} \gets \addbranch(l,n,\history^{(l)},\history^{(n)},\ell_{lm}+\ell_{mn},a_{lm}\compose a_{mn})$
 \\
-\Return $\treealign^{(ln)}$, $\ell_{lm}$, $\treealign^{(m)}$  \Comment{If $\nodedegree(m,\tree)$ was 2, $\treealign^{(m)}$ is just $m$}
+\Return $\history^{(ln)}$, $\ell_{lm}$, $\history^{(m)}$  \Comment{If $\nodedegree(m,\tree)$ was 2, $\history^{(m)}$ is just $m$}
 \end{algorithmic}
 \end{algorithm}
 
@@ -1622,11 +1630,11 @@ The pseudocode is shown in \algoref{alignnodes}.
 
 We are given the following:
 \begin{itemize}
-    \item two trees, rooted (respectively) at node $l$ and node $x$,
+    \item two histories, rooted (respectively) at node $l$ and node $x$,
     each labeled with branch lengths, sequence lengths at each node, and pairwise alignments on each branch:
-    $\treealign^{(ln)} = (\nodeset^{(ln)},\tree^{(ln)},\branch^{(ln)},\len^{(ln)},\pairwise^{(ln)})$
+    $\history^{(ln)} = (\nodeset^{(ln)},\tree^{(ln)},\branch^{(ln)},\len^{(ln)},\pairwise^{(ln)})$
     and
-    $\treealign^{(x)} = (\nodeset^{(x)},\tree^{(x)},\branch^{(x)},\len^{(x)},\pairwise^{(x)})$
+    $\history^{(x)} = (\nodeset^{(x)},\tree^{(x)},\branch^{(x)},\len^{(x)},\pairwise^{(x)})$
     \item a designated node $n \in \nodeset^{(ln)}$ that is a direct child of $l$;
     \item a state path $\statepath^{(ln)} \in \smide^+$ associated with branch $(l,n)$, which is required to be a sample from $\prob{\statepath^{(ln)}|\pairwise^{(ln)}}$ (we could sample this directly, using \algoref{PairwiseTraceback} from \secref{PairwiseTraceback}, but in all situations where this subroutine is called, we will already have such a state path, so we may as well re-use it);
     \item a node $m \notin \nodeset^{(ln)} \cup \nodeset^{(x)}$ to be inserted between $l$ and $n$;
@@ -1655,40 +1663,39 @@ We return the new pairwise alignments, the new state paths, and a Hastings ratio
 The pseudocode is shown in \algoref{splitalign}.
 
 \begin{algorithm}
-\caption{$\splitalign(l,m,n,x,\treealign^{(ln)},\treealign^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\params)$}
+\caption{$\splitalign(l,m,n,x,\history^{(ln)},\history^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\params)$}
 \alglabel{splitalign}
-\algrequire{Two subtrees to be attached, plus a guide MSA and related parameters}
-\algensure{Pairwise alignments, state paths, and Hastings ratio-like term}
+\algrequire{Two histories to be attached, plus a guide MSA and related parameters}
+\algensure{Joined history, state paths, and Hastings ratio-like term}
 \begin{algorithmic}
 \State $\ell_{ln} \gets \branch^{(ln)}_{\canonical{ln}}$
 \State $\ell_{mn} \gets \ell_{ln} - \ell_{lm}$
 \State $M_1 \gets \tkftriad(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{lm},\ell_{mn})$
 \State $M_2 \gets \hmmelim(M_1,\{\insdel\})$
-\State $\statepath_2, p_2 \gets \singleseqtraceback(\strippath(\statepath^{(ln)}),M_2)$
-\State $\statepath_1, p_1 \gets \hmmrestore(M_1,\{\insdel\},\statepath_2)$
+\State $\statepath_2, h_2 \gets \singleseqtraceback(\strippath(\statepath^{(ln)}),M_2)$
+\State $\statepath_1, h_1 \gets \hmmrestore(M_1,\{\insdel\},\statepath_2)$
 \State $\statepath^{(lm)}, \statepath^{(mn)} \gets \splitpath(\statepath_1)$
 \State $a_{lm} \gets \statetoalign(\statepath^{(lm)})$
 \State $a_{mn} \gets \statetoalign(\statepath^{(mn)})$
-\State $\treealign^{(m)} \gets \splitbranch(l,m,n,\treealign^{(ln)},\ell_{lm},\ell_{mn},\desclen(\statepath^{(lm)}),a_{lm},a_{mn})$
-\State $h_1 \gets \splitprob(l,m,n,\treealign^{(m)},\params)$
-\State $\guidepair \gets \makepairguide(l,m,n,x,\treealign^{(m)},\guidemsa)$
-\State $\statepath^{(mx)}, \treealign^{(mx)}, h_2, p_3 \gets \alignnodes(m,x,\treealign^{(m)},\treealign^{(x)},\ell_{mx},\guidepair,K,\params)$
-\State $h \gets h_1 h_2$ \Comment{$\prob{\pairwise_{lm},\pairwise_{mn},\pairwise_{mx}|\ancseq_l,\ancseq_n,\ancseq_x,\pairwise_{ln}}$}
+\State $\history^{(m)} \gets \splitbranch(l,m,n,\history^{(ln)},\ell_{lm},\ell_{mn},\desclen(\statepath^{(lm)}),a_{lm},a_{mn})$
+\State $\guidepair \gets \makepairguide(l,m,n,x,\history^{(m)},\guidemsa)$
+\State $\statepath^{(mx)}, \history^{(mx)}, h_3 \gets \alignnodes(m,x,\history^{(m)},\history^{(x)},\ell_{mx},\guidepair,K,\params)$
+\State $h \gets h_1 h_2 h_3$ \Comment{$\prob{\statepath^{(lm)},\statepath^{(mn)},\statepath^{(mx)}|\ancseq_l,\ancseq_n,\ancseq_x,\pairwise_{ln}}$}
 \\
-\Return $\statepath^{(lm)}$, $\statepath^{(mn)}$, $\statepath^{(mx)}$, $\treealign^{(mx)}$, $h$
+\Return $\statepath^{(lm)}$, $\statepath^{(mn)}$, $\statepath^{(mx)}$, $\history^{(mx)}$, $h$
 \end{algorithmic}
 \end{algorithm}
 
 \begin{algorithm}
-\caption{$\makepairguide(l,m,n,x,\treealign,\guidemsa)$}
+\caption{$\makepairguide(l,m,n,x,\history,\guidemsa)$}
 \alglabel{makepairguide}
 \algrequire{A tree $\tree=(\nodeset,\ldots)$ to be attached by node $m \in \nodeset$ to $x \notin \nodeset$, and a guide MSA that is stale with respect to $m$ (but not w.r.t. $l,n \in \nodeset$ or $x$)}
 \algensure{A pairwise alignment that can be used for the $m$-to-$x$ envelope}
 \begin{algorithmic}
-\State $\nodeset,\tree,\branch,\len,\pairwise \gets \treealign$
+\State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
 \State $\ell_{lm} \gets \branch_{\canonical{ln}}$
 \State $\ell_{mn} \gets \branch_{\canonical{mn}}$
-\State $\msa \gets \buildmsa(\treealign)$
+\State $\msa \gets \buildmsa(\history)$
 \State \If{$\ell_{lm} < \ell_{mn}$}
   \State $a \gets \getpair_{ml}(\msa) \compose \getpair_{lx}(\guidemsa)$
 \Else
@@ -1700,39 +1707,38 @@ The pseudocode is shown in \algoref{splitalign}.
 \end{algorithm}
 
 \begin{algorithm}
-\caption{$\splitprob(l,m,n,\treealign,\params)$}
+\caption{$\splitprob(l,m,n,\history,\statepath,\params)$}
 \alglabel{splitprob}
-\algrequire{A tree, and two adjacent branches}
-\algensure{The probability of their alignment split}
+\algrequire{A history, and two adjacent branches}
+\algensure{The probability of their state path split}
 \begin{algorithmic}
-\State $\nodeset,\tree,\branch,\len,\pairwise \gets \treealign$
+\State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
 \State $\ell_{lm} \gets \branch_{\canonical{lm}}$
 \State $\ell_{mn} \gets \branch_{\canonical{mn}}$
 \State $\ell_{ln} \gets \ell_{lm} + \ell_{mn}$
-\State $a_{ln} \gets \pairwise_{lm} \compose \pairwise_{mn}$
 \State $M_{lm} \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{lm})$
 \State $M_{mn} \gets \tkfcond(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{mn})$
 \State $M_{ln} \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{ln})$
-\State $h_1 \gets \pairgapprob(\pairwise_{lm},\len_l,\len_m,M_{lm})$
-\State $h_2 \gets \pairgapprob(\pairwise_{mn},\len_m,\len_n,M_{mn})$
-\State $h_3 \gets \pairgapprob(a_{ln},\len_l,\len_n,M_{ln})$
-\State $h \gets h_1 h_2 / h_3$ \Comment{$\prob{\len_m,\pairwise_{lm},\pairwise_{mn}|\pairwise_{ln}}$}
+\State $h_1 \gets \pathprob(\statepath_{lm},M_{lm})$
+\State $h_2 \gets \pathprob(\statepath_{mn},M_{mn})$
+\State $h_3 \gets \pathprob(\statepath_{lm} \compose \statepath_{ln},M_{ln})$
+\State $h \gets h_1 h_2 / h_3$ \Comment{$\prob{\statepath_{lm},\statepath_{mn}|\statepath_{ln}}$}
 \\
 \Return $h$
 \end{algorithmic}
 \end{algorithm}
 
 \begin{algorithm}
-\caption{$\splitalignprob(l,m,n,x,\treealign,\guidemsa,K,\params)$}
+\caption{$\splitalignprob(l,m,n,x,\history,\statepath,\guidemsa,K,\params)$}
 \alglabel{splitalignprob}
-\algrequire{A tree, and the neighborhood of a node}
-\algensure{The probability of the local alignment}
+\algrequire{A history, and the specification of a split-and-align move which might have been used to build part of it}
+\algensure{The probability of the split-and-align move}
 \begin{algorithmic}
-\State $\nodeset,\tree,\branch,\len,\pairwise \gets \treealign$
-\State $\guidepair \gets \makepairguide(l,m,n,x,\treealign,\guidemsa)$
-\State $h_1 \gets \splitprob(l,m,n,\treealign,\params)$
-\State $h_2 \gets \alignnodesprob(m,x,\treealign,\guidepair,K,\params)$
-\State $h \gets h_1 h_2$ \Comment{$\prob{\pairwise_{lm},\pairwise_{mn},\pairwise_{mx}|\ancseq_l,\ancseq_n,\ancseq_x,\pairwise_{ln}}$}
+\State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
+\State $\guidepair \gets \makepairguide(l,m,n,x,\history,\guidemsa)$
+\State $h_1 \gets \splitprob(l,m,n,\history,\statepath,\params)$
+\State $h_2 \gets \alignnodesprob(m,x,\history,\statepath_{mx},\guidepair,K,\params)$
+\State $h \gets h_1 h_2$ \Comment{$\prob{\statepath_{lm},\statepath_{mn},\statepath_{mx}|\ancseq_l,\ancseq_n,\ancseq_x,\statepath_{ln}}$}
 \\
 \Return $h$
 \end{algorithmic}
@@ -1755,40 +1761,65 @@ The pseudocode to realign the subtree is in \algoref{alignsubtree},
 and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 
 \begin{algorithm}
-\caption{$\alignsubtree(\nodeset',\tree',\rootnode,\leafset',\treealign,K,\params)$}
+\caption{$\alignsubtree(\nodeset',\tree',\rootnode,\leafset',\history,K,\params)$}
 \alglabel{alignsubtree}
-\algrequire{A binary tree $\treealign=(\nodeset,\tree,\ldots)$, a subtree $(\nodeset',\tree')$ rooted at $\rootnode$, an ordered list $\leafset'$ of the leaves of $\tree'$ (which aren't necessarily leaves of $\tree$) excluding $\rootnode$, and realignment parameters}
+\algrequire{A binary-tree history $\history=(\nodeset,\tree,\ldots)$, a subtree $(\nodeset',\tree')$ rooted at $\rootnode$, an ordered list $\leafset'$ of the leaves of $\tree'$ (which aren't necessarily leaves of $\tree$) excluding $\rootnode$, and realignment parameters}
 \algensure{The realigned tree, and a Hastings ratio-like term}
 \begin{algorithmic}
-\State $\nodeset,\tree,\branch,\len,\pairwise \gets \treealign$
-\State $\guidemsa \gets \buildmsa(\treealign)$
+\State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
+\State $\psi, h_0 \gets \samplestatepaths(\tree',\rootnode,\history,\params)$  \Comment{We don't need $h_0$}
+\State $\guidemsa \gets \buildmsa(\history)$
 \State $\splits \gets []$
 \While{$|\leafset'| > 1$}
 \State $x \gets \pop(\leafset')$
 \State $m \gets \parent(x,\tree)$
 \State $l \gets \parent(m,\tree)$
 \State $\{n\} \gets \children(m,\tree) \setminus \{x\}$
-\State $\treealign^{(m)}, \treealign^{(x)}, \ell_{mx}, a \gets \deletebranch(m,x,\treealign)$
-\State $\treealign^{(ln)}, \ell_{lm}, \treealign^{(m)} \gets \mergebranches(l,m,n,\treealign^{(m)})$
-\State $\splits \gets \splits + [(l,m,n,x,\treealign,\treealign^{(x)},\ell_{lm},\ell_{mx})]$
-\State $\treealign \gets \treealign^{(ln)}$
+\State $\history^{(m)}, \history^{(x)}, \ell_{mx}, a \gets \deletebranch(m,x,\history)$
+\State $\history^{(ln)}, \ell_{lm}, \history^{(m)} \gets \mergebranches(l,m,n,\history^{(m)})$
+\State $\psi_{ln} \gets \psi_{lm} \compose \psi_{mn}$
+\State $\splits \gets \splits + [(l,m,n,x,\history,\history^{(x)},\ell_{lm},\ell_{mx})]$
+\State $\history \gets \history^{(ln)}$
 \EndWhile
 \State $x \gets \pop(\leafset')$
-\State $\treealign^{(m)}, \treealign^{(x)}, \ell, a \gets \deletebranch(m,x,\treealign)$
-\State $\statepath^{(mx)}, \treealign'', h_1 \gets \alignnodes(m,x,\treealign^{(m)},\treealign^{(x)}, \ell, a, K, \params)$
-\State $\statepath \gets \left\{ \left( (m,x), \statepath^{(mx)} \right) \right\}$
-\State $h_2 \gets \alignnodesprob(m,x,\treealign,\statetoalign(\statepath),K,\params)$
+\State $\history^{(m)}, \history^{(x)}, \ell, a \gets \deletebranch(m,x,\history)$
+\State $\statepath \gets \emptyset$
+\State $\statepath_{mx}, \history'', h_1 \gets \alignnodes(m,x,\history^{(m)},\history^{(x)}, \ell, a, K, \params)$
+\State $h_2 \gets \alignnodesprob(m,x,\history,\psi_{mx},\statetoalign(\statepath),K,\params)$
 \State $h \gets h_1 / h_2$
-\State $\treealign \gets \treealign''$
-\State \For{$(l,m,n,x,\treealign^0,\treealign^{(x)},\ell_{lm},\ell_{mx})$ in $\splits$}
-\State $\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}, \treealign'', h_1 \gets \splitalign(l,m,n,x,\treealign,\treealign^{(x)},\statepath_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\params)$
-\State $\statepath \gets \statepath \cup \left\{ \left( (l,m), \statepath^{(lm)} \right), \left( (m,n), \statepath^{(mn)} \right), \left( (m,x), \statepath^{(mx)} \right) \right\}$
-\State $h_2 \gets \splitalignprob(l,m,n,x,\treealign^0,\buildmsa(\treealign''),K,\params)$
+\State $\history \gets \history''$
+\State \For{$(l,m,n,x,\history^0,\history^{(x)},\ell_{lm},\ell_{mx})$ in $\splits$}
+\State $\statepath_{lm}, \statepath_{mn}, \statepath_{mx}, \history'', h_1 \gets \splitalign(l,m,n,x,\history,\history^{(x)},\statepath_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\params)$
+\State $h_2 \gets \splitalignprob(l,m,n,x,\history^0,\psi,\buildmsa(\history''),K,\params)$
 \State $h \gets h \times h_1 / h_2$
-\State $\treealign \gets \treealign''$
+\State $\history \gets \history''$
 \EndFor
 \\
-\Return $\treealign, h$
+\Return $\history, h$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}
+\caption{$\samplestatepaths(\tree',\rootnode,\history,\params)$}
+\alglabel{samplestatepaths}
+\algrequire{A binary-tree history $\history=(\nodeset,\tree,\ldots)$, a set of branches $\nodeset'$ rooted at $\rootnode$, and parameters}
+\algensure{State paths for the branches in $\tree'$, sampled from the posterior conditioned on the alignments in $\history$}
+\begin{algorithmic}
+\State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
+\State $\psi \gets \emptyset$
+\State $h \gets 1$
+\State \For{$(m,n) \in \tree$}
+\State $(m,n) \gets (\anc(m),\desc(m))$
+\State \If{$m = \rootnode$}
+\State $M^{(mn)} \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{mn}})$
+\Else
+\State $M^{(mn)} \gets \tkfcond(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{mn}})$
+\EndFor
+\State $\psi_{mn}, h^{(mn)} \gets \pairwisetrace(M^{(mn)},\len_m,\len_n,\pairwise_{mn})$
+\State $h \gets h \times h^{(mn)}$
+\EndFor
+\\
+\Return $\psi, p$
 \end{algorithmic}
 \end{algorithm}
 
@@ -1808,9 +1839,9 @@ and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 \State $C \gets \{i: \canonical{ij} \in \tree, i \notin \nodeset' \}$ \Comment{Previously unsampled neighbors of $j$}
 \State $\nodeset' \gets \nodeset' \cup C$
 \State $U \gets U \cup C$
-\State $E \gets \left(E \setminus \left\{j\right\}\right) \cup C$
+\State $E \gets \deleteElement(j,E) \cup C$
 \EndIf
-\State $U \gets U \setminus \left\{j\right\}$
+\State $U \gets \deleteElement(j,U)$
 \EndWhile
 \\
 \State $\tree' \gets \subtreeBranches(\nodeset',\tree)$
@@ -1846,25 +1877,27 @@ The pseudocode for this is shown in \algoref{prunegraft}.
 A nearest-neighbor interchange move is just an SPR with $i=l$ (and $n \neq j$).
 
 \begin{algorithm}
-\caption{$\prunegraft(i,j,x,l,n,\treealign,\ell_{lm},\ell_{mx},K,\params)$}
+\caption{$\prunegraft(i,j,x,l,n,\history,\ell_{lm},\ell_{mx},K,\params)$}
 \alglabel{prunegraft}
-\algrequire{A binary tree, prune and regraft locations, and realignment parameters}
+\algrequire{A binary-tree history, prune and regraft locations, and realignment parameters}
 \algensure{The modified tree, and a Hastings ratio-like term}
 \begin{algorithmic}
-\State $\nodeset,\tree,\branch,\len,\pairwise \gets \treealign$
-\State $\guidemsa \gets \buildmsa(\treealign)$
+\State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
+\State $\guidemsa \gets \buildmsa(\history)$
 \State $\{k\} \gets \childrenvia{i}(j,\tree) \setminus \{x\}$  \Comment{Sibling of $x$}
-\State $\treealign^{(j)}, \treealign^{(x)}, \ell_{jx}, a \gets \deletebranch(j,x,\treealign)$
-\State $\treealign^{(ik)}, \ell_{ij}, \treealign^{(j)} \gets \mergebranches(i,j,k,\treealign^{(j)})$
+\State $\tree' \gets \{(i,j), (j,k), (j,x)\}$
+\State $\psi, h_0 \gets \samplestatepaths(\tree',i,\history,\params)$  \Comment{We don't need $h_0$}
+\State $\history^{(j)}, \history^{(x)}, \ell_{jx}, a \gets \deletebranch(j,x,\history)$
+\State $\history^{(ik)}, \ell_{ij}, \history^{(j)} \gets \mergebranches(i,j,k,\history^{(j)})$
 \State $m \gets j$ \Comment{Re-use index of deleted node}
 \State $M_{ln} \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{ln})$
 \State $\statepath^{(ln)}, p^{(ln)} \gets \pairwisetrace(M_{ln},\len_l,\len_n,\pairwise_{ln})$
-\State $\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}, \treealign', h_1 \gets \splitalign(l,m,n,x,\treealign^{(ik)},\treealign^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\params)$
-\State $\msa' \gets \buildmsa(\treealign')$
-\State $h_2 \gets \splitalignprob(i,j,k,x,\treealign,\msa',K,\params)$
+\State $\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}, \history', h_1 \gets \splitalign(l,m,n,x,\history^{(ik)},\history^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\params)$
+\State $\msa' \gets \buildmsa(\history')$
+\State $h_2 \gets \splitalignprob(i,j,k,x,\history,\psi,\msa',K,\params)$
 \State $h \gets h_1 / h_2$
 \\
-\Return $\treealign', h$
+\Return $\history', h$
 \end{algorithmic}
 \end{algorithm}
 
