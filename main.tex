@@ -101,6 +101,7 @@
 
 \newcommand\allintervals{\mathbb{V}}
 
+\newcommand\targetdist{{\tt TargetDistribution}}
 \newcommand\pathtransprob{{\tt PathTransProb}}
 \newcommand\pathemitprob{{\tt PathEmitProb}}
 \newcommand\pathprob{{\tt PathProb}}
@@ -145,6 +146,7 @@
 \newcommand\alignsubtree{{\tt AlignSubtree}}
 \newcommand\samplesubtree{{\tt SampleSubtree}}
 \newcommand\samplestatepaths{{\tt SampleStatePaths}}
+\newcommand\statepathpostprob{{\tt StatePathsPostProb}}
 
 \newcommand\prunegraft{{\tt PruneAndRegraft}}
 
@@ -487,9 +489,15 @@ The model parameters are $\params = ( \insrate, \delrate, \fragext, \submat, \eq
 and $\pi_i Q_{ij} = \pi_j Q_{ji}$ (detailed balance).
 
 The likelihood function
-(omitting a prior on tree topologies and branch lengths, a simple form for which is outlined in \secref{treeprior})
+(assuming a prior on tree topologies, branch lengths, and parameters, uninformative choices for which are outlined in \secref{treeprior} and \secref{paramprior})
 is
 \begin{eqnarray*}
+\prob{\history|\Upsilon}
+& = & \targetdist(\history)
+\\ & = &
+\prob{\pairwise,\len,\seq|\tree,\branch,\params}
+\prob{\tree|\Upsilon}\prob{\branch|\tree,\Upsilon}\prob{\params|\Upsilon}
+\\
 \prob{\pairwise,\len,\seq|\tree,\branch,\params}
 & = &
 \prob{\pairwise,\len|\tree,\branch,\params}
@@ -1474,14 +1482,6 @@ an alignment envelope, but it seems preferable to having extra logic
 in a bunch of subroutines to track two different kinds of Hastings ratios
 and switch between them.
 
-% Currently the Hastings ratios include the proposal distributions
-% but not the target distributions. Need to fix that.
-% Also, the state path terms (i.e. transition probabilities) will cancel
-% between the proposal and target; only the emission probabiltities,
-% and the denominators of the proposal distribution (i.e. the Forward
-% likelihoods), will remain. So we can optimize things a bit there.
-
-
 \subsection{Align node to node}
 \seclabel{alignnodes}
 
@@ -1519,6 +1519,7 @@ The pseudocode is shown in \algoref{alignnodes}.
 \State $M \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\ell)$
 \State $F \gets \fwdmatrix(\seqm,\seqx,V,M)$
 \State $\statepath, h \gets \fwdtrace(M,F)$
+  \Comment{$h = \prob{\statepath|\ancseq_m,\ancseq_x}$}
 \State $a \gets \statetoalign(\statepath)$
 \State $\history^{(mx)} \gets \addbranch(m, x, \history^{(m)}, \history^{(x)}, \ell, a)$
 \\
@@ -1559,7 +1560,7 @@ The pseudocode is shown in \algoref{alignnodes}.
 \State $V \gets \alignband(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K)$
 \State $M \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\ell)$
 \State $F \gets \fwdmatrix(\seqm,\seqx,V,M)$ \Comment{unless supplied by caller}
-\State $h_1 \gets \pathprob(\statepath^{(mx)},M)$
+\State $h_1 \gets \pathprob(\statepath^{(mx)},\seqm,\seqx,M)$
 \State $h_2 \gets \fwdprob(F)$
 \State $h \gets h_1 / h_2$ \Comment{$\prob{\statepath^{(mx)}|\ancseq_m,\ancseq_x}$}
 \\
@@ -1628,7 +1629,7 @@ The pseudocode is shown in \algoref{alignnodes}.
 \State $\history^{(l)},\history^{(m)},\ell_{lm},a_{lm} \gets \deletebranch(l,m,\history^{(lm)})$
 \State $\history^{(ln)} \gets \addbranch(l,n,\history^{(l)},\history^{(n)},\ell_{lm}+\ell_{mn},a_{lm}\compose a_{mn})$
 \\
-\Return $\history^{(ln)}$, $\ell_{lm}$, $\history^{(m)}$  \Comment{If $\nodedegree(m,\tree)$ was 2, $\history^{(m)}$ is just $m$}
+\Return $\history^{(ln)}$, $\ell_{lm}$, $\history^{(m)}$  \Comment{As long as $\nodedegree(m,\tree)=2$, $\history^{(m)}$ is just $m$}
 \end{algorithmic}
 \end{algorithm}
 
@@ -1688,7 +1689,7 @@ The pseudocode is shown in \algoref{splitalign}.
 \State $\history^{(m)} \gets \splitbranch(l,m,n,\history^{(ln)},\ell_{lm},\ell_{mn},\desclen(\statepath^{(lm)}),a_{lm},a_{mn})$
 \State $\guidepair \gets \makepairguide(l,m,n,x,\history^{(m)},\guidemsa)$
 \State $\statepath^{(mx)}, \history^{(mx)}, h_3 \gets \alignnodes(m,x,\history^{(m)},\history^{(x)},\ell_{mx},\guidepair,K,\params)$
-\State $h \gets h_1 h_2 h_3$ \Comment{$\prob{\statepath^{(lm)},\statepath^{(mn)},\statepath^{(mx)}|\ancseq_l,\ancseq_n,\ancseq_x,\pairwise_{ln}}$}
+\State $h \gets h_1 h_2 h_3$ \Comment{$\prob{\statepath^{(lm)},\statepath^{(mn)},\statepath^{(mx)}|\ancseq_l,\ancseq_n,\ancseq_x,\statepath^{(ln)}}$}
 \\
 \Return $\statepath^{(lm)}$, $\statepath^{(mn)}$, $\statepath^{(mx)}$, $\history^{(mx)}$, $h$
 \end{algorithmic}
@@ -1775,7 +1776,7 @@ and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 \algensure{The realigned tree, and a Hastings ratio-like term}
 \begin{algorithmic}
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
-\State $\psi, h_0 \gets \samplestatepaths(\tree',\rootnode,\history,\params)$  \Comment{We don't need $h_0$}
+\State $\psi, p_2 \gets \samplestatepaths(\tree',\rootnode,\history,\params)$  \Comment{$p_2 = \prob{\psi|\history}$}
 \State $\guidemsa \gets \buildmsa(\history)$
 \State $\splits \gets []$
 \While{$|\leafset'| > 1$}
@@ -1792,18 +1793,21 @@ and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 \State $x \gets \pop(\leafset')$
 \State $\history^{(m)}, \history^{(x)}, \ell, a \gets \deletebranch(m,x,\history)$
 \State $\statepath \gets \emptyset$
-\State $\statepath_{mx}, \history'', h_1 \gets \alignnodes(m,x,\history^{(m)},\history^{(x)}, \ell, a, K, \params)$
+\State $\statepath_{mx}, \history', h_1 \gets \alignnodes(m,x,\history^{(m)},\history^{(x)}, \ell, a, K, \params)$
 \State $h_2 \gets \alignnodesprob(m,x,\history,\psi_{mx},\statetoalign(\statepath),K,\params)$
 \State $h \gets h_1 / h_2$
-\State $\history \gets \history''$
 \State \For{$(l,m,n,x,\history^0,\history^{(x)},\ell_{lm},\ell_{mx})$ in $\splits$}
 \State $\statepath_{lm}, \statepath_{mn}, \statepath_{mx}, \history'', h_1 \gets \splitalign(l,m,n,x,\history,\history^{(x)},\statepath_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\params)$
 \State $h_2 \gets \splitalignprob(l,m,n,x,\history^0,\psi,\buildmsa(\history''),K,\params)$
 \State $h \gets h \times h_1 / h_2$
-\State $\history \gets \history''$
+\State $\history' \gets \history''$
 \EndFor
+\State $p_1 \gets \statepathpostprob(\tree',\rootnode,\history',\statepath,\params)$ \Comment{$\prob{\statepath|\history'}$}
+\State $p_1 \gets p_1 \times \targetdist(\history')$  \Comment{$\prob{\statepath,\history'}$}
+\State $p_2 \gets p_2 \times \targetdist(\history)$  \Comment{$\prob{\psi,\history}$}
+\State $h \gets h \times p_2\ /\ p_1$ \Comment{$\prob{\history',\statepath|\history}\prob{\history,\psi) / (\prob{\history,\psi|\history'} \prob{\history',\statepath}})$}
 \\
-\Return $\history, h$
+\Return $\history', h$
 \end{algorithmic}
 \end{algorithm}
 
@@ -1815,21 +1819,38 @@ and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 \begin{algorithmic}
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
 \State $\psi \gets \emptyset$
-\State $h \gets 1$
+\State $p \gets 1$
 \State \For{$(m,n) \in \tree$}
 \State $(m,n) \gets (\anc(m),\desc(m))$
-\State \If{$m = \rootnode$}
 \State $M^{(mn)} \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{mn}})$
-\Else
-\State $M^{(mn)} \gets \tkfcond(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{mn}})$
-\EndFor
-\State $\psi_{mn}, h^{(mn)} \gets \pairwisetrace(M^{(mn)},\len_m,\len_n,\pairwise_{mn})$
-\State $h \gets h \times h^{(mn)}$
+\State $\psi_{mn}, p^{(mn)} \gets \pairwisetrace(M^{(mn)},\len_m,\len_n,\pairwise_{mn})$
+\State $p \gets p \times p^{(mn)}$
 \EndFor
 \\
-\Return $\psi, p$
+\Return $\psi, p$  \Comment{$p = \prob{\psi|\history}$}
 \end{algorithmic}
 \end{algorithm}
+
+\begin{algorithm}
+\caption{$\statepathpostprob(\tree',\rootnode,\history,\statepath,\params)$}
+\alglabel{statepathpostprob}
+\algrequire{A binary-tree history $\history=(\nodeset,\tree,\ldots)$, a set of branches $\nodeset'$ rooted at $\rootnode$, state paths for the branches, and parameters}
+\algensure{Posterior probability of the state paths, conditioned on $\history$}
+\begin{algorithmic}
+\State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
+\State $p \gets 1$
+\State \For{$(m,n) \in \tree$}
+\State $(m,n) \gets (\anc(m),\desc(m))$
+\State $M^{(mn)} \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{mn}})$
+\State $p_1 \gets \pathtransprob(\statepath_{mn},M^{(mn)})$
+\State $p_2 \gets \pairgapprob(\pairwise_{mn},\len_m,\len_n,M^{(mn)})$
+\State $p \gets p \times p_1\ /\ p_2$
+\EndFor
+\\
+\Return $p$  \Comment{$p = \prob{\statepath|\history}$}
+\end{algorithmic}
+\end{algorithm}
+
 
 \begin{algorithm}
 \caption{$\samplesubtree(\nodeset,\tree,p)$}
@@ -1894,7 +1915,7 @@ A nearest-neighbor interchange move is just an SPR with $i=l$ (and $n \neq j$).
 \State $\guidemsa \gets \buildmsa(\history)$
 \State $\{k\} \gets \childrenvia{i}(j,\tree) \setminus \{x\}$  \Comment{Sibling of $x$}
 \State $\tree' \gets \{(i,j), (j,k), (j,x)\}$
-\State $\psi, h_0 \gets \samplestatepaths(\tree',i,\history,\params)$  \Comment{We don't need $h_0$}
+\State $\psi, p_2 \gets \samplestatepaths(\tree',i,\history,\params)$  \Comment{$p_2=\prob{\psi|\history}$}
 \State $\history^{(j)}, \history^{(x)}, \ell_{jx}, a \gets \deletebranch(j,x,\history)$
 \State $\history^{(ik)}, \ell_{ij}, \history^{(j)} \gets \mergebranches(i,j,k,\history^{(j)})$
 \State $m \gets j$ \Comment{Re-use index of deleted node}
@@ -1903,7 +1924,11 @@ A nearest-neighbor interchange move is just an SPR with $i=l$ (and $n \neq j$).
 \State $\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}, \history', h_1 \gets \splitalign(l,m,n,x,\history^{(ik)},\history^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\params)$
 \State $\msa' \gets \buildmsa(\history')$
 \State $h_2 \gets \splitalignprob(i,j,k,x,\history,\psi,\msa',K,\params)$
-\State $h \gets h_1 / h_2$
+\State $\tree'' \gets \{(l,m), (m,n), (n,x)\}$
+\State $p_1 \gets \statepathpostprob(\tree'',l,\history',\statepath,\params)$ \Comment{$\prob{\statepath|\history'}$}
+\State $p_1 \gets p_1 \times \targetdist(\history')$  \Comment{$\prob{\statepath,\history'}$}
+\State $p_2 \gets p_2 \times \targetdist(\history)$  \Comment{$\prob{\psi,\history}$}
+\State $h \gets h \times p_2\ /\ p_1$ \Comment{$\prob{\history',\statepath|\history}\prob{\history,\psi) / (\prob{\history,\psi|\history'} \prob{\history',\statepath}})$}
 \\
 \Return $\history', h$
 \end{algorithmic}
@@ -1922,6 +1947,7 @@ A nearest-neighbor interchange move is just an SPR with $i=l$ (and $n \neq j$).
 where $\treehyper>0$ is a hyperparameter.
 
 \subsection{Priors on parameters}
+\seclabel{paramprior}
 
 Assume $\submat$ is specified.
 
