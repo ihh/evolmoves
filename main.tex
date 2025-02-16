@@ -101,7 +101,9 @@
 
 \newcommand\allintervals{\mathbb{V}}
 
-\newcommand\statepathprob{{\tt PathProb}}
+\newcommand\pathtransprob{{\tt PathTransProb}}
+\newcommand\pathemitprob{{\tt PathEmitProb}}
+\newcommand\pathprob{{\tt PathProb}}
 \newcommand\felspartial{{\tt ColumnProfile}}
 \newcommand\felslike{{\tt ColumnProb}}
 \newcommand\rootpswm{{\tt RootProfile}}
@@ -115,6 +117,7 @@
 \newcommand\tkflen{{\tt RootLengthProb}}
 \newcommand\pairgapprob{{\tt PairAlignGapProb}}
 \newcommand\pairemitprob{{\tt PairAlignEmitProb}}
+\newcommand\pairprob{{\tt PairAlignProb}}
 \newcommand\hmmelim{{\tt EliminateStates}}
 \newcommand\fwdprob{{\tt ForwardLikelihood}}
 \newcommand\fwdmatrix{{\tt ForwardMatrix}}
@@ -176,7 +179,6 @@
 \newcommand\xstate{{\tt X}}
 \newcommand\ystate{{\tt Y}}
 \newcommand\smide{\{ \sta, \mat, \ins, \del, \fin \}}
-\newcommand\smidepaths{\varphi_{\sta\to\fin}}
 
 \newcommand\states{\Phi}
 \newcommand\statepath{\phi}
@@ -496,7 +498,7 @@ is
 & = &
 \tkflen(k,\insrate,\delrate,r)
 \\
-\prob{\pairwise_{mn},\len_n|\len_m,\branch_{\canonical{mn}},\params} & = & \pairgapprob(\pairwise_{mn},\len_n,\len_m,M(\branch_{\canonical{mn}},\params)) \\
+\prob{\pairwise_{mn},\len_n|\len_m,\branch_{\canonical{mn}},\params} & = & \pairgapprob(\pairwise_{mn},\len_m,\len_n,M(\branch_{\canonical{mn}},\params)) \\
 M(\branch_{\canonical{mn}},\params) & = & \tkfcond(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{mn}}))
 \\
 \prob{\seq|\pairwise,\len,\tree,\branch,\params}
@@ -545,11 +547,14 @@ Define the emission indicator functions
 If $(\states,\alphabet,{\bf t},{\bf e},\tau)$ is an HMM
 and $\statepath = [\statepath_1 \ldots \statepath_k]$ is a state path then the probability
 associated with that path is
-\[
-\statepathprob(\statepath,M) =
+\begin{eqnarray*}
+    \pathtransprob(\statepath,M) & = &
 \prob{\statepath_2 \ldots \statepath_k \ |\ \statepath_1,M} =
 \prod_{n=1}^{k-1} t_{\statepath_n \statepath_{n+1}}
-\]
+\\
+\pathemitprob(\statepath,\seqx,\seqy,M) & = & \pairemitprob(\statetoalign(\statepath),\seqx,\seqy,M) \\
+\pathprob(\statepath,\seqx,\seqy,M) & = & \pathtransprob(\statepath,M) \times \pathemitprob(\statepath,\seqx,\seqy,M)
+\end{eqnarray*}
 
 \subsection{Gap probabilities}
 \seclabel{gapprob}
@@ -697,7 +702,9 @@ $\pairwise \in \allpairwise(\len_x,\len_y)$}
   \State $(i,j,k) \leftarrow (i',j',\mat)$
 \EndFor
 \State $\statepath \gets \statepath + \gaptrace(M,k,\fin,\len_x-i,\len_y-j) + [\fin]$
-\Return $\statepath$
+\State $p \gets \pathtransprob(\statepath,M) / \pairgapprob(\pairwise,\len_x,\len_y,M)$
+\\
+\Return $\statepath$, $p$
 \end{algorithmic}
 \end{algorithm}
 
@@ -710,7 +717,7 @@ Let $\pairwise_{mn} = \{ (i_k,j_k): 1 \leq k \leq K \}$
 be an ordered pairwise alignment, so $(i_k,j_k) < (i_l,j_l)$ for all $k < l$.
 Then
 \begin{eqnarray*}  
-\lefteqn{\pairgapprob(\pairwise_{mn},\len_n,\len_m,M) = \prob{\pairwise_{mn},\len_n|\len_m,M}} & & \\
+\lefteqn{\pairgapprob(\pairwise_{mn},\len_m,\len_n,M) = \prob{\pairwise_{mn},\len_n|\len_m,M}} & & \\
 & = & \left\{ \begin{array}{ll}
 \gapprob^M_{\sta\fin}(\len_m,\len_n) & \mbox{if $K=0$ i.e. $\pairwise_{mn} = \emptyset$} \\
 \gapprob^M_{\sta\mat}(i_1,j_1) \left( \prod_{k=1}^{K-1} \gapprob^M_{\mat\mat}(i_{k+1}-i_k,j_{k+1}-j_k) \right) \gapprob^M_{\mat\fin}(\len_m-i_K,\len_n-j_K) & \mbox{if $K>0$}
@@ -738,6 +745,15 @@ E_\del(i) & = &
 E_\ins(j) & = &
 \sum_{\omega' \in \alphabet}
 e_k(\epsilon,\omega') \seqn_{j-1,\omega'}
+\end{eqnarray*}
+
+Finally, putting these together,
+\begin{eqnarray*}
+\lefteqn{\pairprob(\pairwise_{mn},\seqm,\seqn,M) =} & & \\
+& &
+\pairgapprob(\pairwise_{mn},|\seqm|,|\seqn|,M)
+\times
+\pairemitprob(\pairwise_{mn},\seqm,\seqn,M)    
 \end{eqnarray*}
 
 \subsection{Felsenstein's discrete-state pruning algorithm}
@@ -784,11 +800,7 @@ W_{a(\rootnode)} = \felspartial(\rootnode,r,a,\tree,\branch,\submat)
 \subsection{State paths and pairwise alignments}
 \seclabel{statetoalign}
 
-Let $\smidepaths = \{ [\sta] + \varphi + [\fin]: \varphi \in \{\mat,\ins,\del\}^\ast \}$
-be the set of complete state paths through a 5-state HMM
-with states $\smide$ (e.g. the HMMs of \secref{tkfjoint} and \secref{tkfcond}).
-
-Suppose $\statepath \in \smidepaths$.
+Let $\statepath \in \states^+$ be a path through a state space $\states=\smide$.
 Define $C_n(\Psi) = | \{ n: n \leq m, \statepath_m \in \Psi \} |$.
 Then
 \begin{eqnarray*}
@@ -849,7 +861,8 @@ with linear time complexity (i.e. without explicitly constructing the set ${\cal
 
 \subsubsection{Banded envelope around a state path}
 
-For a state path $\statepath \in \smidepaths$
+For a state path $\statepath$
+through an HMM $(\states,\alphabet,{\bf t},{\bf e},\tau)$
 the set of (ancestor,descendant) indices visited by the path is
 \[
 {\cal V}_{\statepath}
@@ -995,8 +1008,10 @@ $F \equiv \fwdmatrix(\seqx,\seqy,V,M)$}
   \State Sample $k'$ from $\prob{k'} \propto F(i,j,k')$
   \State $\statepath \gets [k'] + \statepath$
   \State $k \gets k'$
-\EndWhile \\
-\Return $\statepath$
+\EndWhile
+\State $p \gets \pathprob(\statepath,\seqx,\seqy,M) / \fwdprob(F)$
+\\
+\Return $\statepath$, $p$
 \end{algorithmic}
 \end{algorithm}
 
@@ -1015,16 +1030,20 @@ See \algoref{RestoreNull}.
 \Comment{${\bf b}$,${\bf d}$ defined in \secref{NullStateElimination}}
 \State $\psi, k \gets \pop(\psi)$ \Comment{$k=\statepath_E$}
 \State $\statepath \gets [\statepath_E]$
+\State $p \gets 1$
 \Repeat
   \State $\psi, i \gets \pop(\psi)$
   \Repeat
-    \State Sample $j$ from $\prob{j} \propto u_{ij} t_{jk}$
+    \State $Z \gets \sum_j u_{ij} t_{jk}$
+    \State $q_j \gets u_{ij} t_{jk} / Z$ for all $j \in \states$
+    \State Sample $k \sim \prob{k=j} = q_j$
     \State $k \gets j$
     \State $\statepath \gets [k] + \statepath$
+    \State $p \gets p q_k$
     \Until{$k = i$}
   \Until{$k = \statepath_S$}
 \\
-\Return $\statepath$
+\Return $\statepath$, $p$
 \end{algorithmic}
 \end{algorithm}
 
@@ -1335,8 +1354,9 @@ otherwise, both return the empty string
 (which the \concat\ operation then effectively removes).
 
 Conversely,
-for two state paths $\statepath,\statepath' \in \smidepaths$
-with matching lengths ($\desclen(\statepath)=\anclen(\statepath')$)
+for two state paths $\statepath,\statepath'$
+through HMMs with state spaces $\smide$
+where the state paths have matching lengths ($\desclen(\statepath)=\anclen(\statepath')$)
 we can define a composition operation,
 analogously to the one we defined for pairwise alignments
 \[
@@ -1348,7 +1368,7 @@ The pseudocode for this is given in \algoref{composepaths}.
 \begin{algorithm}
 \caption{$\composepaths(\statepath,\statepath')$}
 \alglabel{composepaths}
-\algrequire{Two state paths $\statepath,\statepath' \in \smidepaths$ with $\desclen(\statepath)=\anclen(\statepath')$}
+\algrequire{Two state paths $\statepath,\statepath'$ with $\desclen(\statepath)=\anclen(\statepath')$}
 \algensure{State path $\statepath \compose \statepath'$ aligning ancestor of $\statepath$ with descendant of $\statepath'$}
 \begin{algorithmic}
 \State $i \gets 1$
@@ -1441,6 +1461,11 @@ moves; consequently, before we realign any branches,
 we need to sample state paths $\statepath \sim \prob{\statepath|a}$ as auxiliary variables
 along those branches.
 
+% TODO:
+% \gaptrace, \pairwisetrace, \fwdtrace, \hmmrestore should now all return posterior probability of state paths
+% The remaining thing is to modify \alignsubtree and \prunegraft to switch between using state path or pairwise alignment based probabilities depending on whether K=\infty (and if they use state paths, they will need to sample them for the source state first)… and then tidy up those subroutines along with \alignnodes, \alignnodesprob, \splitalign, \splitprob
+
+
 \subsection{Align node to node}
 \seclabel{alignnodes}
 
@@ -1477,11 +1502,11 @@ The pseudocode is shown in \algoref{alignnodes}.
 \State $V \gets \alignband(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K)$
 \State $M \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\ell)$
 \State $F \gets \fwdmatrix(\seqm,\seqx,V,M)$
-\State $\statepath \gets \fwdtrace(M,F)$
+\State $\statepath, p \gets \fwdtrace(M,F)$
 \State $a \gets \statetoalign(\statepath)$
 \State $\treealign^{(mx)} \gets \addbranch(m, x, \treealign^{(m)}, \treealign^{(x)}, \ell, a)$
 \State $h \gets \alignnodesprob(m,x,\treealign^{(mx)},\guidepair,K,\params;\seqm,\seqx,F)$ \\
-\Return $\statepath$, $\treealign^{(mx)}$, $h$
+\Return $\statepath$, $\treealign^{(mx)}$, $h$, $p$
 \end{algorithmic}
 \end{algorithm}
 
@@ -1518,10 +1543,9 @@ The pseudocode is shown in \algoref{alignnodes}.
 \State $V \gets \alignband(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K)$
 \State $M \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\ell)$
 \State $F \gets \fwdmatrix(\seqm,\seqx,V,M)$ \Comment{unless supplied by caller}
-\State $h_1 \gets \pairgapprob(a,\len_m,\len_x,M)$
-\State $h_2 \gets \pairemitprob(a,\seqm,\seqx,M)$
-\State $h_3 \gets \fwdprob(F)$
-\State $h \gets h_1 h_2 / h_3$ \Comment{$\prob{\pairwise_{mx}|\ancseq_m,\ancseq_x}$}
+\State $h_1 \gets \pairprob(a,\len_m,\len_x,M)$
+\State $h_2 \gets \fwdprob(F)$
+\State $h \gets h_1 / h_2$ \Comment{$\prob{\pairwise_{mx}|\ancseq_m,\ancseq_x}$}
 \\
 \Return $h$
 \end{algorithmic}
@@ -1640,15 +1664,15 @@ The pseudocode is shown in \algoref{splitalign}.
 \State $\ell_{mn} \gets \ell_{ln} - \ell_{lm}$
 \State $M_1 \gets \tkftriad(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{lm},\ell_{mn})$
 \State $M_2 \gets \hmmelim(M_1,\{\insdel\})$
-\State $\statepath_2 \gets \singleseqtraceback(\strippath(\statepath^{(ln)}),M_2)$
-\State $\statepath_1 \gets \hmmrestore(M_1,\{\insdel\},\statepath_2)$
+\State $\statepath_2, p_2 \gets \singleseqtraceback(\strippath(\statepath^{(ln)}),M_2)$
+\State $\statepath_1, p_1 \gets \hmmrestore(M_1,\{\insdel\},\statepath_2)$
 \State $\statepath^{(lm)}, \statepath^{(mn)} \gets \splitpath(\statepath_1)$
 \State $a_{lm} \gets \statetoalign(\statepath^{(lm)})$
 \State $a_{mn} \gets \statetoalign(\statepath^{(mn)})$
 \State $\treealign^{(m)} \gets \splitbranch(l,m,n,\treealign^{(ln)},\ell_{lm},\ell_{mn},\desclen(\statepath^{(lm)}),a_{lm},a_{mn})$
 \State $h_1 \gets \splitprob(l,m,n,\treealign^{(m)},\params)$
 \State $\guidepair \gets \makepairguide(l,m,n,x,\treealign^{(m)},\guidemsa)$
-\State $\statepath^{(mx)}, \treealign^{(mx)}, h_2 \gets \alignnodes(m,x,\treealign^{(m)},\treealign^{(x)},\ell_{mx},\guidepair,K,\params)$
+\State $\statepath^{(mx)}, \treealign^{(mx)}, h_2, p_3 \gets \alignnodes(m,x,\treealign^{(m)},\treealign^{(x)},\ell_{mx},\guidepair,K,\params)$
 \State $h \gets h_1 h_2$ \Comment{$\prob{\pairwise_{lm},\pairwise_{mn},\pairwise_{mx}|\ancseq_l,\ancseq_n,\ancseq_x,\pairwise_{ln}}$}
 \\
 \Return $\statepath^{(lm)}$, $\statepath^{(mn)}$, $\statepath^{(mx)}$, $\treealign^{(mx)}$, $h$
@@ -1713,7 +1737,6 @@ The pseudocode is shown in \algoref{splitalign}.
 \Return $h$
 \end{algorithmic}
 \end{algorithm}
-\splitalignprob
 
 
 \subsection{Subtree-aligning move}
@@ -1835,7 +1858,7 @@ A nearest-neighbor interchange move is just an SPR with $i=l$ (and $n \neq j$).
 \State $\treealign^{(ik)}, \ell_{ij}, \treealign^{(j)} \gets \mergebranches(i,j,k,\treealign^{(j)})$
 \State $m \gets j$ \Comment{Re-use index of deleted node}
 \State $M_{ln} \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{ln})$
-\State $\statepath^{(ln)} \gets \pairwisetrace(M_{ln},\len_l,\len_n,\pairwise_{ln})$
+\State $\statepath^{(ln)}, p^{(ln)} \gets \pairwisetrace(M_{ln},\len_l,\len_n,\pairwise_{ln})$
 \State $\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}, \treealign', h_1 \gets \splitalign(l,m,n,x,\treealign^{(ik)},\treealign^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\params)$
 \State $\msa' \gets \buildmsa(\treealign')$
 \State $h_2 \gets \splitalignprob(i,j,k,x,\treealign,\msa',K,\params)$
