@@ -2032,6 +2032,9 @@ have an aligned residue at every position where its adjacent sequences are align
 If, on the other hand, some of the $\ancseq_x-\ancseq_j-\ancseq_l$ aligned residues
 are {\em not} aligned to $\ancseq_n$, then we cannot know whether
 the move is possible until after we sample the alignment from $l$ to the midpoint $m$.
+(We have to sample this midpoint anyway, so we don't even bother checking whether
+$\ancseq_n$'s alignment implies that this test will succeed, because we don't
+save any time by doing so.)
 
 The pseudocode for this is shown in \algoref{prunegraft}.
 
