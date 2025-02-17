@@ -2033,6 +2033,8 @@ If, on the other hand, some of the $\ancseq_x-\ancseq_j-\ancseq_l$ aligned resid
 are {\em not} aligned to $\ancseq_n$, then we cannot know whether
 the move is possible until after we sample the alignment to the midpoint $m$.
 
+The pseudocode for this is shown in \algoref{prunegraft}.
+
 \begin{algorithm}
 \caption{$\prunegraft(i,j,x,l,n,\history,\ell_{lm},\ell_{mx},\params)$}
 \alglabel{prunegraft}
