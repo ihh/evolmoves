@@ -1,9 +1,15 @@
 \documentclass{article}
-\usepackage{graphicx} % Required for inserting images
+\usepackage{graphicx}
 \usepackage{amsfonts}
 \usepackage{amsmath,amssymb}
 \usepackage{algpseudocodex}
 \usepackage{algorithm}
+\usepackage{imakeidx}
+\usepackage{biblatex}
+\addbibresource{refs.bib}
+
+\makeindex
+\usepackage[totoc]{idxlayout}
 
 \title{MCMC phylogenetic alignment}
 \author{Ian Holmes}
@@ -22,6 +28,8 @@
     The goal is to have a more-or-less complete specification for future software tools
     that perform these tasks.
 \end{abstract}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
 \newcommand\algrequire[1]{\textbf{Input:} #1 \\}
 \newcommand\algensure[1]{\textbf{Output:} #1 \\}
@@ -62,7 +70,7 @@
 \newcommand\tree{T}
 \newcommand\pairwise{A}
 \newcommand\allpairwise{\mathbb{A}}
-\newcommand\allpairwiseforlen{{\cal A}}
+\newcommand\allpairwisefortreelen{{\cal A}}
 \newcommand\directedpair{{\tt DirectedPair}}
 \newcommand\compose{\circ}
 
@@ -100,7 +108,7 @@
 
 \newcommand\getpair{{\tt GetPair}}
 
-\newcommand\allintervals{\mathbb{V}}
+\newcommand\allenvelopes{\mathbb{V}}
 
 \newcommand\targetdist{{\tt TargetDistribution}}
 \newcommand\pathtransprob{{\tt PathTransProb}}
@@ -113,6 +121,9 @@
 \newcommand\alignband{{\tt AlignmentBandedEnvelope}}
 \newcommand\pathband{{\tt PathBandedEnvelope}}
 \newcommand\fullenvelope{{\tt FullEnvelope}}
+\newcommand\hybridenvelope{{\tt HybridEnvelope}}
+\newcommand\localenvelope{{\tt LocalEnvelope}}
+\newcommand\localalignband{{\tt LocalAlignmentEnvelope}}
 \newcommand\gaptrace{{\tt GapTraceback}}
 \newcommand\pairwisetrace{{\tt AlignTraceback}}
 \newcommand\tkfprobs{{\tt TKFprobabilities}}
@@ -126,9 +137,9 @@
 \newcommand\fwdtrace{{\tt ForwardTraceback}}
 \newcommand\hmmrestore{{\tt RestoreStates}}
 \newcommand\statetoalign{{\tt StatePathToPairAlign}}
+\newcommand\aligntostate{{\tt MostProbableStatePath}}
 \newcommand\anclen{{\tt AncestorLength}}
 \newcommand\desclen{{\tt DescendantLength}}
-\newcommand\statepathenv{{\tt StatePathEnvelope}}
 \newcommand\tkfjointmatrix{{\tt JointPairMatrix}}
 \newcommand\tkfjoint{{\tt JointPairHMM}}
 \newcommand\tkfcondmatrix{{\tt ConditionalPairMatrix}}
@@ -243,9 +254,19 @@
 \newcommand\hyperparam{\Upsilon}
 \newcommand\treehyper{\hyperparam_{\tree}}
 
-\section{The GGI and TKF92 models}
 
-The underlying evolutionary model we are assuming for indels is the General Geometric Indel (GGI) model (Holmes, 2020),
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\tableofcontents
+
+\section{The GGI and TKF92 models}
+\index{TKF92 model}
+\index{Insertion rate, $\insrate$}
+\index{Deletion rate, $\delrate$}
+\index{Fragment extension probability, $\fragext$}
+
+The underlying evolutionary model we are assuming for indels is the General Geometric Indel (GGI) model
+\cite{Holmes2020,DeMaio2020},
 which has parameters $(\insrate_0,\delrate_0,x,y)$.
 In this model, the instantaneous rate of insertion of $k$
 residues at any available site is $\insrate_0 x^{k-1} (1-x)$
@@ -263,7 +284,7 @@ so the expected sequence length at equilibrium
 is $\ell_{\ggi} = \frac{x/y}{1-x/y} = \frac{1}{y/x-1}$.
 
 It turns out that pairwise distributions of aligned ancestor-descendant sequences
-at finite times under the GGI model are well approximated by the TKF92 model (Thorne {\em et al}, 1992),
+at finite times under the GGI model are well approximated by the TKF92 model \cite{ThorneEtal92},
 which has parameters $(\insrate,\delrate,\fragext)$.
 However, matching the parameters of these models takes care.
 In the TKF92 model,
@@ -334,13 +355,20 @@ miscalibrated in probability, but the approximation should be mild.
 In fact, it seems possible that no five-state ($\smide$) Pair HMM exactly obeys the Chapman-Kolmogorov equation
 for a GGI model, except in the special case where the model reduces to the TKF91 model.
 The best approximations known are obtained by matching moments of the underlying counting process
-and thereby deriving ODEs for the transition probabilities (De Maio, 2020; Holmes, 2020).
+and thereby deriving ODEs for the transition probabilities \cite{Holmes2020}.
 However, the TKF92 model is a close runner-up (and actually appears to fit real data better).
 
 
 \section{Basic data structures}
 
 \subsection{Dictionaries}
+\index{Dictionaries, $\dicts$}
+\index{\deleteElement}
+\index{\addElement}
+\index{\deleteKey}
+\index{\addKeyValue}
+\index{\takesubset}
+
 For sets $K,V$ let
 \[
 \dicts(K,V) = \{ D \subseteq K \times V: (k,v_1),(k,v_2)\in V \Rightarrow v_1=v_2 \}
@@ -362,6 +390,19 @@ D \gets \addKeyValue(k,v,\deleteKey(k,D))
 \]
 
 \subsection{Trees}
+\index{Node sets, $\nodeset$}
+\index{Leaf node sets, $\leafset$}
+\index{Trees, $\tree$}
+\index{Root node, $\rootnode$}
+\index{\leafdescendants}
+\index{\parent}
+\index{\children}
+\index{\anc}
+\index{\desc}
+\index{\descendants}
+\index{Canonical branch ordering, $\canonical{mn}$}
+\index{\subtreeBranches}
+\index{\subroot}
 Let $\nodeset$ denote a set of nodes.
 and let $\tree = \{ (i,j) | i < j \}$
 be the canonically ordered representation of the edge set of an undirected tree
@@ -389,6 +430,10 @@ let $\subtreeBranches(r,\tree) = \tree \cap (r \times r)$
 and let $\subroot(r)$ be the node in $r$ that is closest to $\rootnode \in \tree$.
 
 \subsection{Sequences}
+\index{Alphabets, $\alphabet$}
+\index{Observed sequences, $\seq$}
+\index{Ancestral sequences (random variables), $\ancseq$}
+\index{\obsfn}
 Let $\obsalph$ be the observed residue alphabet,
 $\seqalph$ the alphabet augmented with any latent variables (e.g. rate classes),
 and $\obsfn:\seqalph \to \obsalph$ the mapping between them.
@@ -403,6 +448,8 @@ and $\len_n=|\seq_n|$
 for $n \in \leafset$.
 
 \subsection{Pairwise alignments}
+\index{Pairwise alignments, $\allpairwise, \allpairwisefortreelen$}
+\index{\directedpair}
 
 Denote the set of all valid
 pairwise alignments for sequence lengths $(U,V)$ by
@@ -417,10 +464,10 @@ pairwise alignments for sequence lengths $(U,V)$ by
 \]
 and the set of all valid branch-alignment mappings by
 \[
-\allpairwiseforlen(\tree,\len) = \{ \pairwise \in \dicts(\tree,\allpairwise(\infty,\infty)): \pairwise_{(m,n)} \in \allpairwise(\len_m,\len_n)\ \forall (m,n) \in \tree \}
+\allpairwisefortreelen(\tree,\len) = \{ \pairwise \in \dicts(\tree,\allpairwise(\infty,\infty)): \pairwise_{(m,n)} \in \allpairwise(\len_m,\len_n)\ \forall (m,n) \in \tree \}
 \]
 
-We will consider $\pairwise \in \allpairwiseforlen(\tree,\len)$ a random variable
+We will consider $\pairwise \in \allpairwisefortreelen(\tree,\len)$ a random variable
 and write $\pairwise_{mn} \equiv \pairwise_{(m,n)}$ as a shorthand.
 
 The transpose of a pairwise alignment $a \in \allpairwise(U,V)$ is defined to be
@@ -453,9 +500,15 @@ a \compose b = \{ (i,k): \exists j, (i,j) \in a, (j,k) \in b \} \in \allpairwise
 
 
 \subsection{Multiple alignments}
+\index{Multiple alignments, $\msa$}
+\index{Partial-order multiple alignments, $\msa$}
+\index{Compatibility, of multiple alignments}
+\index{\buildmsa}
+\index{\getpair}
+
 A partial order multiple sequence alignment (MSA) for sequence lengths $\len$
 is a set of {\em columns} $\msa = \{ (r,a): r \subseteq \nodeset, r \neq \emptyset,
-a: r \to \mathbb{N}, a(n) \leq \len_n \}
+a: r \to \naturals, a(n) \leq \len_n \}
 \}$
 such that
 every node-position pair $(n,k): n \in \nodeset, k \in \{ 1 \ldots \len_n \}$
@@ -476,6 +529,19 @@ Define the projection from MSAs to pairwise alignments
 \]
 
 \section{Model}
+\index{Likelihood function}
+\index{Model}
+\index{\targetdist}
+\index{History, $\history$}
+\index{Sequence length, $\len$}
+\index{Branch length, $\branch$}
+\index{Parameters, $\theta$}
+\index{Substitution matrix, $\submat$}
+\index{Equilibrium distribution, $\eqm$}
+\index{Insertion rate, $\insrate$}
+\index{Deletion rate, $\delrate$}
+\index{Fragment extension probability, $\fragext$}
+\index{Hyperparameters, $\fragext$}
 
 Let $\history = (\nodeset, \tree, \branch, \len, \pairwise)$
 be a {\em history}
@@ -484,7 +550,7 @@ where
 \item $(\nodeset,\tree)$ is an undirected binary tree,
 \item $\branch \in \dicts(\tree,[0,\infty))$ are the branch lengths,
 \item $\len \in \dicts(\nodeset,\nonnegs)$ are the sequence lengths,
-\item $\pairwise \in \allpairwiseforlen(\tree,\len)$ are the pairwise alignments associated with the branches.
+\item $\pairwise \in \allpairwisefortreelen(\tree,\len)$ are the pairwise alignments associated with the branches.
 \end{itemize}
 
 Collectively, the tree, sequence lengths, and pairwise alignments imply a partial order multiple alignment
@@ -497,11 +563,11 @@ The likelihood function
 (assuming a prior on tree topologies, branch lengths, and parameters, uninformative choices for which are outlined in \secref{treeprior} and \secref{paramprior})
 is
 \begin{eqnarray*}
-\prob{\history|\Upsilon}
+\prob{\history|\hyperparam}
 & = & \targetdist(\history)
 \\ & = &
 \prob{\pairwise,\len,\seq|\tree,\branch,\params}
-\prob{\tree|\Upsilon}\prob{\branch|\tree,\Upsilon}\prob{\params|\Upsilon}
+\prob{\tree|\hyperparam}\prob{\branch|\tree,\hyperparam}\prob{\params|\hyperparam}
 \\
 \prob{\pairwise,\len,\seq|\tree,\branch,\params}
 & = &
@@ -529,6 +595,7 @@ M(\branch_{\canonical{mn}},\params) & = & \tkfcond(\insrate,\delrate,\fragext,\s
 
 \subsection{Pair HMM definitions}
 \seclabel{PairHMMdefs}
+\index{Pair HMMs}
 
 A Pair HMM $(\states,\alphabet,{\bf t},{\bf e},\tau)$ has state space $\states$,
 output alphabet $\alphabet$,
@@ -562,6 +629,9 @@ Define the emission indicator functions
 \end{eqnarray*}
 
 \subsection{State path probabilities}
+\index{\pathtransprob}
+\index{\pathemitprob}
+\index{\pathprob}
 
 If $(\states,\alphabet,{\bf t},{\bf e},\tau)$ is an HMM
 and $\statepath = [\statepath_1 \ldots \statepath_k]$ is a state path then the probability
@@ -643,6 +713,7 @@ Efficient computation of this function can use the following contiguous relation
 \end{equation}
 
 \subsection{Stochastic traceback through a single gap}
+\index{\gaptrace}
 
 Given a deletion-insertion path of size $(i,j)$
 from states $\xstate\to\ystate$ of model $M$
@@ -651,6 +722,7 @@ we seek to sample the ordering of $\ins$'s and $\del$'s.
 This algorithm is shown in \algoref{GapTraceback}.
 
 \begin{algorithm}
+\index{\gaptrace}
 \caption{$\gaptrace(M,\xstate,\ystate,i,j)$}
 \alglabel{GapTraceback}
 \algrequire{$M=(\states,\alphabet,{\bf t},{\bf e},\tau)$,
@@ -703,10 +775,12 @@ $\xstate,\ystate \in \states$ (we also require $\ins,\del \in \states$), $i,j \g
 
 \subsection{Stochastic traceback through a pairwise alignment}
 \seclabel{PairwiseTraceback}
+\index{\pairwisetrace}
 
 See \algoref{PairwiseTraceback}.
 
 \begin{algorithm}
+\index{\pairwisetrace}
 \caption{$\pairwisetrace(M,\len_x,\len_y,\pairwise)$}
 \alglabel{PairwiseTraceback}
 \algrequire{$M=(\states,\alphabet,{\bf t},{\bf e},\tau)$
@@ -728,6 +802,9 @@ $\pairwise \in \allpairwise(\len_x,\len_y)$}
 \end{algorithm}
 
 \subsection{Pairwise alignment probabilities}
+\index{\pairprob}
+\index{\pairgapprob}
+\index{\pairemitprob}
 
 Let $M=(\states,\alphabet,{\bf t},{\bf e},\tau)$ be a Pair HMM
 with states $\states = \smide$
@@ -777,6 +854,8 @@ Finally, putting these together,
 
 \subsection{Felsenstein's discrete-state pruning algorithm}
 \seclabel{felsenstein}
+\index{\felspartial}
+\index{\felslike}
 
 Let $(r,a) \in \msa$ be a column of a MSA compatible with $(\nodeset,\tree)$.
 Thus $(r,\tree')$ is a subtree of $(\nodeset,\tree)$.
@@ -805,6 +884,7 @@ where, for $m \in r$ and $\omega \in \seqalph$,
 \end{eqnarray*}
 
 \subsection{Probability profile of a sequence in a MSA}
+\index{\rootpswm}
 
 \[
 \rootpswm(\rootnode,\msa,\tree,\branch,\submat)
@@ -818,6 +898,10 @@ W_{a(\rootnode)} = \felspartial(\rootnode,r,a,\tree,\branch,\submat)
 
 \subsection{State paths and pairwise alignments}
 \seclabel{statetoalign}
+\index{\statetoalign}
+\index{\aligntostate}
+\index{\anclen}
+\index{\desclen}
 
 Let $\statepath \in \states^+$ be a path through a state space $\states=\smide$.
 Define $C_n(\Psi) = | \{ n: n \leq m, \statepath_m \in \Psi \} |$.
@@ -830,17 +914,72 @@ Then
 \desclen(\statepath) & = & C_{|\statepath|+1}(\{\mat,\ins\})
 \end{eqnarray*}
 
+In the TKF92 Pair HMM (\secref{tkfjoint}),
+insertions are more likely to appear after match states than delete states,
+and more likely to occur in contiguous runs than interrupted by deletions.
+Thus, for a given pairwise alignment $\pairwise_{mn} \in \allpairwise(\len_m,\len_n)$
+we construct the maximum {\em a posteriori} state path
+using the pseudocode of \algoref{aligntostate}.
+
+\begin{algorithm}
+\caption{$\aligntostate(a,U,V)$}
+\alglabel{aligntostate}
+\index{\aligntostate}
+\algrequire{Pairwise alignment $a \in \allpairwise(U,V)$ for ancestor/descendant lengths $U,V$}
+\algensure{Most probable state path $\statepath|a$ under the TKF92 model}
+\begin{algorithmic}
+\State $u \gets 0$
+\State $v \gets 0$
+\State $\statepath \gets [\sta]$
+\State \For{$(i,j) \in a$ (sorted lowest-first)}
+\State \While{$u < i-1$}
+\State $\statepath \gets \statepath + [\ins]$
+\State $u \gets u+1$
+\EndWhile
+\State \While{$v < j-1$}
+\State $\statepath \gets \statepath + [\del]$
+\State $v \gets v+1$
+\EndWhile
+\State $\statepath \gets \statepath + [\mat]$
+\State $u \gets i$
+\State $v \gets j$
+\EndFor
+\State \While{$u < U$}
+\State $\statepath \gets \statepath + [\ins]$
+\State $u \gets u+1$
+\EndWhile
+\State \While{$v < V$}
+\State $\statepath \gets \statepath + [\del]$
+\State $v \gets v+1$
+\EndWhile
+\State $\statepath \gets \statepath + [\fin]$
+\\
+\Return $\statepath$
+\end{algorithmic}
+\end{algorithm}
+
 \subsection{Alignment envelopes}
+\index{\envelopefor}
+\index{Envelopes, ${\cal V},\allenvelopes$}
 
 An alignment envelope for two sequences of lengths $(\len_x,\len_y)$
-is a pair of functions $V = \left( \xbegin, \xend \right)$
-of the form $\xbegin:[0,\len_y] \to [0,\len_x]$ and $\xend:[0,\len_y] \to [0,\len_x+1]$
-satisfying $\xbegin(y) \leq \xend(y)$ for all $y$.
-The envelope implies a set of points ${\cal V} = \{ (x,y): 0 \leq y \leq \len_y, \xbegin(y) \leq x < \xend(y) \}$
+is a pair of functions $V = \left( \xbegin, \xend \right) \in \allenvelopes(\len_x,\len_y)$
+mapping $x$-indices to right-open $y$-intervals
+\[
+\allenvelopes(\len_x,\len_y) = \left\{ (\xbegin, \xend):
+\xbegin:[0,\len_y] \to [0,\len_x],
+\xend:[0,\len_y] \to [0,\len_x+1],
+\xbegin(y) \leq \xend(y)\ \forall y
+\right\}
+\]
+The envelope implies a set of points
+\[
+{\cal V} = \{ (x,y): x,y \in \nonnegs, 0 \leq y \leq \len_y, \xbegin(y) \leq x < \xend(y) \}
+\]
 and an associated indicator function
 
 \[
-V_\delta(x,y) = \delta(\xbegin(y) \leq x < \xend(y)) = \delta((x,y) \in {\cal V})
+V_\delta(x,y) = \delta\left(\xbegin(y) \leq x < \xend(y)\right) = \delta((x,y) \in {\cal V})
 \]
 
 Conversely we can define the envelope from the set of points
@@ -853,6 +992,7 @@ Conversely we can define the envelope from the set of points
 \subsection{Construction of alignment envelopes}
 
 \subsubsection{Banded envelope around a pairwise alignment}
+\index{\alignband}
 
 Let $\pairwise$ be a pairwise alignment and let
 $y=f(x)$ be the piecewise linear curve that runs from $(0,0)$ through each point $(x,y)$ in the alignment to $(\len_x+1,\len_y+1)$, so
@@ -879,6 +1019,7 @@ While this is a complete definition, some additional analysis is required for an
 with linear time complexity (i.e. without explicitly constructing the set ${\cal V}$).
 
 \subsubsection{Banded envelope around a state path}
+\index{\pathband}
 
 For a state path $\statepath$
 through an HMM $(\states,\alphabet,{\bf t},{\bf e},\tau)$
@@ -906,6 +1047,7 @@ As with $\alignband$, some additional work is needed to turn this into a linear-
 implementation.
 
 \subsubsection{Full envelope}
+\index{\fullenvelope}
 
 The {\em full envelope} is defined by
 \[
@@ -913,8 +1055,44 @@ The {\em full envelope} is defined by
 \]
 i.e. $\xbegin(y)=0$ and $\xend(y)=\len_x$.
 
+\subsubsection{Local envelope}
+\index{\hybridenvelope}
+\index{\localenvelope}
+\index{\localalignband}
+
+Suppose $V_1=(\xbegin_1,\xend_1),V_2=(\xbegin_2,\xend_2) \in \allenvelopes(\len_x,\len_y)$
+are envelopes,
+$a \in \allpairwise(\len_x,\len_y)$ is a pairwise alignment,
+and $c'=(x',y'), c_1=(x_1,y_1), c_2=(x_2,y_2) \in a$ are coordinates with $x_1 < x_2$.
+
+\begin{eqnarray*}
+    \hybridenvelope(V_1,V_2,c') & = & (\xbegin_{12},\xend_{12}) \\
+    \xbegin_{12}(y) & = & \left\{
+    \begin{array}{ll}
+    \xbegin_1(y) & \mbox{if $y < y'$} \\
+    \max(x',\xbegin_2(y)) & \mbox{if $y \geq y'$}
+    \end{array}
+    \right.
+\\
+    \xend_{12}(y) & = & \left\{
+    \begin{array}{ll}
+    \min(x',\xend_1(y)) & \mbox{if $y < y'$} \\
+    \xend_2(y) & \mbox{if $y \geq y'$}
+    \end{array}
+    \right.
+\\
+\localenvelope(V_1,V_2,c_1,c_2) & = & \hybridenvelope(\hybridenvelope((V_1,V_2),c_1),V_1,c_2)
+\end{eqnarray*}
+The \localalignband\ constrains the alignment to the most likely state path except in a banded central region
+\begin{eqnarray*}
+\localalignband(a,K,c_1,c_2) & = & \localenvelope(V_p,V_a,c_1,c_2) \\
+V_p & = & \pathband(\aligntostate(a,\len_x,\len_y),0) \\
+V_a & = & \alignband(\len_x,\len_y,a,K),c_1,c_2)
+\end{eqnarray*}
+
 \subsection{Null state elimination}
 \seclabel{NullStateElimination}
+\index{\hmmelim}
 
 Suppose a model
 $M=(\states,\alphabet,{\bf t},{\bf e},\tau)$
@@ -939,6 +1117,8 @@ d_{ij} & = & t_{ij} \delta(i \in \Psi)\delta(j \in \Psi)
 
 \subsection{Forward algorithm with envelope}
 \seclabel{forward}
+\index{\fwdmatrix}
+\index{\fwdprob}
 
 Let $M=(\states,\alphabet,{\bf t},{\bf e},\tau)$
 be a Pair HMM with emission indicators $\Delta_{\mat\del},\Delta_{\mat\ins}$
@@ -1009,11 +1189,13 @@ e.g. we only need $F(i,j,\statepath_E)$ for the case $(i,j)=(\len_x,\len_y)$,
 and we only need $F(i,j,\statepath_S)$ when $(i,j)=(0,0)$.
 
 \subsection{Stochastic Forward traceback}
+\index{\fwdtrace}
 
 See \algoref{Traceback}.
 
 \begin{algorithm}
 \caption{$\fwdtrace(M,F)$}
+\index{\fwdtrace}
 \alglabel{Traceback}
 \algrequire{$M=(\states,\alphabet,{\bf t},{\bf e},\tau)$,
 $F \equiv \fwdmatrix(\seqx,\seqy,V,M)$}
@@ -1036,11 +1218,13 @@ $F \equiv \fwdmatrix(\seqx,\seqy,V,M)$}
 
 
 \subsection{Stochastic null state restoration}
+\index{\hmmrestore}
 
 See \algoref{RestoreNull}.
 
 \begin{algorithm}
 \caption{$\hmmrestore(M,\Psi,\psi)$}
+\index{\hmmrestore}
 \alglabel{RestoreNull}
 \algrequire{$M=(\states,\alphabet,{\bf t},{\bf e},\tau)$, $\Psi \subset \states$, $\psi \in (\states \setminus \Psi)^\ast$}
 \algensure{$\statepath \sim \prob{\statepath|\psi}$}
@@ -1067,8 +1251,9 @@ See \algoref{RestoreNull}.
 \end{algorithm}
 
 \subsection{TKF91 model transition probabilities}
+\index{\tkfprobs}
 
-These probabilities were first derived for the TKF91 model,
+These probabilities were first derived for the TKF91 model \cite{ThorneEtal91},
 but are re-used by TKF92 in combination with the $\fragext$ parameter.
 
 \begin{eqnarray*}
@@ -1085,6 +1270,8 @@ but are re-used by TKF92 in combination with the $\fragext$ parameter.
 \end{eqnarray*}
 
 \subsection{The TKF92 equilibrium length distribution}
+\index{TKF92 model}
+\index{\tkflen}
 
 \begin{eqnarray*}
 \tkflen(k,\insrate,\delrate,\fragext)
@@ -1095,6 +1282,8 @@ but are re-used by TKF92 in combination with the $\fragext$ parameter.
 
 \subsection{The TKF92 joint pair HMM transition matrix}
 \seclabel{tkfjointmatrix}
+\index{\tkfjointmatrix}
+\index{TKF92 model}
 
 This is the transition matrix for a Pair HMM that
 models the joint distribution over pairwise alignments of
@@ -1120,6 +1309,7 @@ ancestor and descendant alignments, with latent fragment boundaries marginalized
 
 \subsection{The TKF92 joint pair HMM}
 \seclabel{tkfjoint}
+\index{\tkfjoint}
 
 \[
 \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\ell) = (\states,\seqalph,{\bf t},{\bf e},\tau)
@@ -1147,6 +1337,7 @@ is given in \secref{tkfjointmatrix}.
 
 \subsection{The TKF92 conditional pair HMM transition matrix}
 \seclabel{tkfcondmatrix}
+\index{\tkfcondmatrix}
 
 \begin{eqnarray*}
 \lefteqn{\tkfcondmatrix(\insrate,\delrate,\fragext,\ell) = {\bf t} =} & & \\
@@ -1195,6 +1386,7 @@ for this transducer, given below (\secref{tkfcond}).
 
 \subsection{The TKF92 parent-child transducer}
 \seclabel{tkfcond}
+\index{\tkfcond}
 
 \[
 \tkfcond(\insrate,\delrate,\fragext,\submat,\eqm,\ell) = (\states,\seqalph,{\bf t},{\bf e},\tau)
@@ -1222,6 +1414,7 @@ is given in \secref{tkfcondmatrix}.
 
 \subsection{The TKF92 triad HMM}
 \seclabel{tkftriad}
+\index{\tkftriad}
 
 \[
 \tkftriad(\insrate,\delrate,\fragext,\submat,\eqm,\ell_1,\ell_2) = (\states,\alphabet,{\bf t},{\bf e},\tau)
@@ -1319,6 +1512,7 @@ In detail,
 
 \subsection{Single sequence HMM adapter}
 \seclabel{SingleHMM}
+\index{\singleseqtraceback}
 
 \begin{eqnarray*}
     \singleseqtraceback(\statepath,M) & = & \fwdtrace(M,F) \\
@@ -1328,6 +1522,9 @@ In detail,
 \end{eqnarray*}
 
 \subsection{State path manipulations}
+\index{\strippath}
+\index{\splitpath}
+\index{\composepaths}
 
 Remove initial $\statepath_S$ and final $\statepath_E$ states from a path:
 
@@ -1387,6 +1584,7 @@ The pseudocode for this is given in \algoref{composepaths}.
 \begin{algorithm}
 \caption{$\composepaths(\statepath,\statepath')$}
 \alglabel{composepaths}
+\index{\composepaths}
 \algrequire{Two state paths $\statepath,\statepath'$ with $\desclen(\statepath)=\anclen(\statepath')$}
 \algensure{State path $\statepath \compose \statepath'$ aligning ancestor of $\statepath$ with descendant of $\statepath'$}
 \begin{algorithmic}
@@ -1490,6 +1688,11 @@ in a bunch of subroutines to track two different kinds of Hastings ratios
 and switch between them.
 
 \subsection{History manipulations}
+\index{\addbranch}
+\index{\deletebranch}
+\index{\splitbranch}
+\index{\mergebranches}
+\index{\makesubtree}
 
 The following bookkeeping algorithms involve combining or splitting histories
 in various ways:
@@ -1504,6 +1707,7 @@ in various ways:
 \begin{algorithm}
 \caption{$\addbranch(m,x,\history^{(m)},\history^{(x)},\ell,a)$}
 \alglabel{addbranch}
+\index{\addbranch}
 \algrequire{Two histories to be joined by a new branch}
 \algensure{Joined tree}
 \begin{algorithmic}
@@ -1521,6 +1725,7 @@ in various ways:
 \begin{algorithm}
 \caption{$\deletebranch(m,x,\history)$}
 \alglabel{deletebranch}
+\index{\deletebranch}
 \algrequire{A history, and a designated branch to be deleted}
 \algensure{Two sub-histories, plus length and alignment of deleted branch}
 \begin{algorithmic}
@@ -1537,6 +1742,7 @@ in various ways:
 \begin{algorithm}
 \caption{$\splitbranch(l,m,n,\history,\ell_{lm},\ell_{mn},\len_m,a_{lm},a_{mn})$}
 \alglabel{splitbranch}
+\index{\splitbranch}
 \algrequire{A history, and a designated branch to split in two}
 \algensure{The modified tree}
 \begin{algorithmic}
@@ -1552,6 +1758,7 @@ in various ways:
 \begin{algorithm}
 \caption{$\mergebranches(l,m,n,\history)$}
 \alglabel{mergebranches}
+\index{\mergebranches}
 \algrequire{A history, and two designated adjacent branches to merge}
 \algensure{The modified history, and the sub-history for the midpoint node}
 \begin{algorithmic}
@@ -1566,6 +1773,7 @@ in various ways:
 \begin{algorithm}
 \caption{$\makesubtree(\nodeset',\history)$}
 \alglabel{makesubtree}
+\index{\makesubtree}
 \algrequire{A history, and a subset of nodes to select}
 \algensure{The selected sub-history}
 \begin{algorithmic}
@@ -1581,6 +1789,8 @@ in various ways:
 \end{algorithm}
 
 \subsection{Helpers for MCMC moves}
+\index{\samplesubtree}
+\index{\makepairguide}
 
 The following algorithms are used by MCMC moves to perform various tasks.
 \begin{itemize}
@@ -1639,6 +1849,16 @@ The following algorithms are used by MCMC moves to perform various tasks.
 
 
 \subsection{Proposals and probabilities}
+\index{\samplepaths}
+\index{\samplepathsprob}
+\index{\samplemid}
+\index{\samplemidprob}
+\index{\samplemidpairprob}
+\index{\samplepaths}
+\index{\alignnodes}
+\index{\alignnodesprob}
+\index{\splitalign}
+\index{\splitalignprob}
 
 The following algorithms come in pairs; one to propose (part of) a move,
 the other to calculate the probability of the proposed move.
@@ -1650,8 +1870,7 @@ the other to calculate the probability of the proposed move.
 
 Relatedly, \algoref{samplemidpairprob} gives the probability that sampling state paths conditional on pairwise alignments (\algoref{samplepaths}) then sampling the split of those paths (\algoref{samplemid}) will yield a particular pair of pairwise alignments.
 
-Some parts of the MCMC moves themselves fall into this paired proposal/probability category too:
-
+Some of the MCMC moves themselves fall into this paired proposal/probability category too:
 
 \begin{itemize}
     \item \algoref{alignnodes}, \algoref{alignnodesprob}: align two nodes on opposite ends of a branch
@@ -1661,6 +1880,7 @@ Some parts of the MCMC moves themselves fall into this paired proposal/probabili
 \begin{algorithm}
 \caption{$\samplepaths(\tree',\rootnode,\history,\params)$}
 \alglabel{samplepaths}
+\index{\samplepaths}
 \algrequire{A history $\history=(\nodeset,\tree,\ldots)$, a subset of branches $\tree'$ rooted at $\rootnode$, and parameters}
 \algensure{State paths for the branches in $\tree'$, sampled conditioned on the alignments in $\history$}
 \begin{algorithmic}
@@ -1681,6 +1901,7 @@ Some parts of the MCMC moves themselves fall into this paired proposal/probabili
 \begin{algorithm}
 \caption{$\samplepathsprob(\tree',\rootnode,\history,\statepath,\params)$}
 \alglabel{samplepathsprob}
+\index{\samplepathsprob}
 \algrequire{A history $\history=(\nodeset,\tree,\ldots)$, a subset of branches $\tree'$ rooted at $\rootnode$, state paths for the branches, and parameters}
 \algensure{Posterior probability of the state paths, conditioned on $\history$}
 \begin{algorithmic}
@@ -1703,6 +1924,7 @@ Some parts of the MCMC moves themselves fall into this paired proposal/probabili
 \begin{algorithm}
 \caption{$\samplemid(l,m,n,\history^{(ln)},\statepath^{(ln)},\ell_{lm},\params)$}
 \alglabel{samplemid}
+\index{\samplemid}
 \algrequire{A history, the location of a branch's midpoint to sample, a state path on that branch, and related parameters}
 \algensure{State paths and posterior probability}
 \begin{algorithmic}
@@ -1725,6 +1947,7 @@ Some parts of the MCMC moves themselves fall into this paired proposal/probabili
 \begin{algorithm}
 \caption{$\samplemidprob(l,m,n,\history,\statepath,\params)$}
 \alglabel{samplemidprob}
+\index{\samplemidprob}
 \algrequire{A state path-labeled history, with two adjacent branches specified}
 \algensure{The probability of their state path split}
 \begin{algorithmic}
@@ -1748,6 +1971,7 @@ Some parts of the MCMC moves themselves fall into this paired proposal/probabili
 \begin{algorithm}
 \caption{$\samplemidpairprob(l,m,n,\history,\params)$}
 \alglabel{samplemidpairprob}
+\index{\samplemidpairprob}
 \algrequire{A history, with two adjacent branches specified}
 \algensure{The probability of their pairwise alignment split}
 \begin{algorithmic}
@@ -1770,6 +1994,8 @@ Some parts of the MCMC moves themselves fall into this paired proposal/probabili
 
 \subsection{Align node to node}
 \seclabel{alignnodes}
+\index{\alignnodes}
+\index{\alignnodesprob}
 
 We are given the following:
 \begin{itemize}
@@ -1779,7 +2005,7 @@ We are given the following:
     and
     $\history^{(x)} = (\nodeset^{(x)},\tree^{(x)},\branch^{(x)},\len^{(x)},\pairwise^{(x)})$
     \item the length $\ell$ of the new branch $\canonical{mx}$;
-    \item $\guidepair \in \allpairwiseforlen\left(\len^{(m)}_m,\len^{(x)}_x\right)$, a pairwise guide alignment for constructing an alignment envelope;
+    \item $\guidepair \in \allpairwise\left(\len^{(m)}_m,\len^{(x)}_x\right)$, a pairwise guide alignment for constructing an alignment envelope;
     \item $K$, the band width for the alignment envelope;
     \item the model parameters $\params$.
 \end{itemize}
@@ -1790,9 +2016,11 @@ The newly joined tree will (for our purposes) be rooted at $m$.
 We return the new labeled tree and state path, and a Hastings ratio.
 
 The pseudocode is shown in \algoref{alignnodes}.
+A separate subroutine for calculating the proposal likelihood is given in \algoref{alignnodesprob}.
 
 \begin{algorithm}
 \caption{$\alignnodes(m,x,\history^{(m)},\history^{(x)},\ell,\guidepair,K,\params)$}
+\index{\alignnodes}
 \alglabel{alignnodes}
 \algrequire{Two history subtrees to be aligned, plus a guide MSA and related parameters}
 \algensure{New history, state path, and posterior probability of new history}
@@ -1817,6 +2045,7 @@ The pseudocode is shown in \algoref{alignnodes}.
 \begin{algorithm}
 \caption{$\alignnodesprob(m,x,\history,\statepath^{(mx)},\guidepair,K,\params)$}
 \alglabel{alignnodesprob}
+\index{\alignnodesprob}
 \algrequire{A history, a designated branch, a state path, a guide MSA and related parameters}
 \algensure{Probability of proposing the state path on the designated branch}
 \begin{algorithmic}
@@ -1842,6 +2071,8 @@ The pseudocode is shown in \algoref{alignnodes}.
 
 \subsection{Align node to midpoint of branch}
 \seclabel{splitalign}
+\index{\splitalign}
+\index{\splitalignprob}
 
 We are given the following:
 \begin{itemize}
@@ -1876,10 +2107,12 @@ use this node to deduce an implicit alignment between $x$ and $n$, and hence con
 We return the new pairwise alignments, the new state paths, and a Hastings ratio-like term.
 
 The pseudocode is shown in \algoref{splitalign}.
+A separate subroutine for calculating the proposal likelihood is given in \algoref{splitalignprob}.
 
 \begin{algorithm}
 \caption{$\splitalign(l,m,n,x,\history^{(ln)},\history^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\params)$}
 \alglabel{splitalign}
+\index{\splitalign}
 \algrequire{Two histories to be attached, plus a guide MSA and related parameters}
 \algensure{Joined history, state paths, and Hastings ratio-like term}
 \begin{algorithmic}
@@ -1896,6 +2129,7 @@ The pseudocode is shown in \algoref{splitalign}.
 \begin{algorithm}
 \caption{$\splitalignprob(l,m,n,x,\history,\statepath,\guidemsa,K,\params)$}
 \alglabel{splitalignprob}
+\index{\splitalignprob}
 \algrequire{A history, and the specification of a split-and-align move which might have been used to build part of it}
 \algensure{The probability of the split-and-align move}
 \begin{algorithmic}
@@ -1912,6 +2146,8 @@ The pseudocode is shown in \algoref{splitalign}.
 
 \subsection{Subtree-aligning move}
 \seclabel{alignsubtree}
+\index{\alignsubtree}
+\index{\samplesubtree}
 
 A subtree-aligning move joins a collection of subtrees
 via a branch-aligning move followed (optionally) by a series of branch-splitting moves.
@@ -1928,6 +2164,7 @@ and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 \begin{algorithm}
 \caption{$\alignsubtree(\nodeset',\tree',\rootnode,\leafset',\history,K,\params)$}
 \alglabel{alignsubtree}
+\index{\alignsubtree}
 \algrequire{A binary-tree history $\history=(\nodeset,\tree,\ldots)$, a subtree $(\nodeset',\tree')$ rooted at $\rootnode$, an ordered list $\leafset'$ of the leaves of $\tree'$ (which aren't necessarily leaves of $\tree$) excluding $\rootnode$, and realignment parameters}
 \algensure{The realigned tree, and a Hastings ratio}
 \begin{algorithmic}
@@ -1970,6 +2207,7 @@ and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 
 \subsection{The generalized SPRA move}
 \seclabel{prunegraftalign}
+\index{\prunegraftalign}
 
 \includegraphics{SPR.pdf}
 
@@ -1990,6 +2228,7 @@ A nearest-neighbor interchange move is just an SPR with $i=l$ (and $n \neq j$).
 \begin{algorithm}
 \caption{$\prunegraftalign(i,j,x,l,n,\history,\ell_{lm},\ell_{mx},K,\params)$}
 \alglabel{prunegraftalign}
+\index{\prunegraftalign}
 \algrequire{A binary-tree history, prune and regraft locations, and realignment parameters}
 \algensure{The modified tree, and a Hastings ratio}
 \begin{algorithmic}
@@ -2018,6 +2257,7 @@ A nearest-neighbor interchange move is just an SPR with $i=l$ (and $n \neq j$).
 
 \subsection{Subtree prune-regraft without realignment}
 \seclabel{prunegraft}
+\index{\prunegraft}
 
 Under certain conditions, it is possible to perform a prune-and-regraft move
 without doing any realignment.
@@ -2041,6 +2281,7 @@ The pseudocode for this is shown in \algoref{prunegraft}.
 \begin{algorithm}
 \caption{$\prunegraft(i,j,x,l,n,\history,\ell_{lm},\ell_{mx},\params)$}
 \alglabel{prunegraft}
+\index{\prunegraft}
 \algrequire{A binary-tree history with prune and regraft locations, and parameters}
 \algensure{The modified tree, and a Hastings ratio}
 \begin{algorithmic}
@@ -2102,10 +2343,13 @@ Respect the Jacobian...
 
 \subsection{Branch-sliding move}
 
-\subsection{Fast SPR for ungapped regions}
-
 \subsection{Full MCMC kernel}
 
 With NNI, SPR, fast-NNI, fast-SPR, node- and branch-realignment, tree-scaling, and branch-sliding moves.
+
+\printbibliography[heading=bibintoc]
+
+\printindex
+
 
 \end{document}
