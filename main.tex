@@ -143,11 +143,11 @@
 \newcommand\alignnodesprob{{\tt AlignNodesProb}}
 \newcommand\samplemid{{\tt SampleMidpoint}}
 \newcommand\samplemidprob{{\tt SampleMidpointProb}}
-\newcommand\samplemidpairprob{{\tt SampleMidpointAlignProb}}
+\newcommand\samplemidpairprob{{\tt SampledMidpointAlignProb}}
 \newcommand\splitalign{{\tt SplitAndAlign}}
 \newcommand\splitalignprob{{\tt SplitAndAlignProb}}
 \newcommand\samplepaths{{\tt SamplePaths}}
-\newcommand\samplepathsprob{{\tt SamplePathsProb}}
+\newcommand\samplepathsprob{{\tt SampledPathsProb}}
 
 \newcommand\alignsubtree{{\tt AlignSubtree}}
 \newcommand\samplesubtree{{\tt SampleSubtree}}
@@ -2046,7 +2046,7 @@ the move is possible until after we sample the alignment to the midpoint $m$.
 \State $m \gets j$ \Comment{Re-use index of deleted node for new midpoint}
 \State $\msa \gets \buildmsa(\history)$
 \State $a_{jl} \gets \getpair_{jl}(\msa)$
-\State $\history^{(j)}, \history^{(x)}, \ell_{jx}, a_{jx} \gets \deletebranch(m,x,\history)$
+\State $\history^{(j)}, \history^{(x)}, \ell_{jx}, a_{jx} \gets \deletebranch(j,x,\history)$
 \State \If{$|a_{jl}| = |a_{jx}|$}
 \State $\history^{(ik)} \gets \mergebranches(i,j,k,\history^{(j)})$
 \State $\statepath, q_1 \gets \samplepaths(\{(l,n)\},l,\history^{(ik)},\params)$
