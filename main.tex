@@ -2361,7 +2361,7 @@ and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 \State $\guidemsa \gets \buildmsa(\history)$
 \State $\envcoords \gets []$
 \State \If{$\proposal_\envcoords$ was supplied}
-\State $\envcoords \gets \envcoords \sim \proposal_\envcoords(\envcoords|\guidemsa,\nodeset')$
+\State $\envcoords \gets \envcoords' \sim \proposal_\envcoords(\envcoords'|\guidemsa,\nodeset')$
 \EndIf
 \State $\splits \gets []$
 \While{$|\leafset'| > 1$}
@@ -2382,7 +2382,7 @@ and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 \State $h_2 \gets \alignnodesprob(m,x,\history,\psi_{mx},\statetoalign(\statepath),K,\envcoords,\params)$
 \State $h \gets h_2 / h_1$
 \State \For{$(l,m,n,x,\history^0,\history^{(x)},\ell_{lm},\ell_{mx})$ in $\splits$}
-\State $\statepath_{lm}, \statepath_{mn}, \statepath_{mx}, \history'', h_1 \gets \splitalign(l,m,n,x,\history,\history^{(x)},\statepath_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
+\State $\statepath_{lm}, \statepath_{mn}, \statepath_{mx}, \history'', h_1 \gets \splitalign(l,m,n,x,\history',\history^{(x)},\statepath_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
 \State $h_2 \gets \splitalignprob(l,m,n,x,\history^0,\psi,\buildmsa(\history''),K,\envcoords,\params)$
 \State $h \gets h \times h_2 / h_1$
 \State $\history' \gets \history''$
