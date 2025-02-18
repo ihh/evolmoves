@@ -1673,8 +1673,9 @@ The main thing missing is a proposal scheme
 for selecting the local subsequence coordinates, and a corresponding correction to the Hastings ratio.
 Essentially, the local subsequence coordinates must correspond to alignment columns
 in the guide MSA in which \underline{all} the peripheral nodes of the subtree are aligned.
-To keep things simple, we have left this out of the kernel, but include \localalignband,
-\makeenvelope, and code in \makepairguide\ to give some sense of how this might work.
+To keep things simple, we have left this out of the kernel, but include code in
+\localalignband, \makeenvelope, \makepairguide, and \alignsubtree\ to give
+some sense of how this might work.
 
 \subsection{Helper functions}
 
@@ -1985,7 +1986,7 @@ The following algorithms are used by MCMC moves to perform various tasks.
 \begin{algorithm}
 \caption{$\makeenvelope(\len_x,\len_y,a,K,\envcoords)$}
 \alglabel{makeenvelope}
-\algrequire{Two sequence lengths, a pairwise alignment, a band width (set this to $\infty$ to bypass envelopes), and (optionally) envelope coordinates $\envcoords = [c_1,c_2]$ where $c_1,c_2 \in \naturals \times \naturals$ (set this to the empty list to use global rather than local envelopes)}
+\algrequire{Two sequence lengths, a pairwise alignment, a band width $K$ (set this to $\infty$ to bypass envelopes), and (optionally) envelope coordinates $\envcoords = [c_1,c_2]$ where $c_1,c_2 \in \naturals \times \naturals$ (set this to the empty list to use global rather than local envelopes)}
 \algensure{A pairwise alignment that can be used for the $m$-to-$x$ envelope}
 \begin{algorithmic}
 \State \If{$\envcoords$ is nonempty}
@@ -2349,7 +2350,7 @@ The pseudocode to realign the subtree is in \algoref{alignsubtree},
 and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 
 \begin{algorithm}
-\caption{$\alignsubtree(\nodeset',\tree',\rootnode,\leafset',\history,K,\envcoords,\params)$}
+\caption{$\alignsubtree(\nodeset',\tree',\rootnode,\leafset',\history,K,\params)$}
 \alglabel{alignsubtree}
 \index{\alignsubtree}
 \algrequire{A binary-tree history $\history=(\nodeset,\tree,\ldots)$, a subtree $(\nodeset',\tree')$ rooted at $\rootnode$, an ordered list $\leafset'$ of the leaves of $\tree'$ (which aren't necessarily leaves of $\tree$) excluding $\rootnode$, and realignment parameters}
@@ -2358,6 +2359,8 @@ and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
 \State $\psi, p_2 \gets \samplepaths(\tree',\rootnode,\history,\params)$  \Comment{$p_2 \gets \prob{\psi|\history}$}
 \State $\guidemsa \gets \buildmsa(\history)$
+\State $\envcoords \gets []$
+\Comment{or, for local envelopes, sample $\envcoords \sim \proposal(\envcoords|\guidemsa)$}
 \State $\splits \gets []$
 \While{$|\leafset'| > 1$}
 \State $x \gets \pop(\leafset')$
@@ -2382,6 +2385,7 @@ and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 \State $h \gets h \times h_2 / h_1$
 \State $\history' \gets \history''$
 \EndFor
+\State $\msa' \gets \buildmsa(\history')$ \Comment{if using $\envcoords$, multiply $h$ by $\proposal(\envcoords|\msa') / \proposal(\envcoords|\guidemsa)$}
 \State $p_1 \gets \samplepathsprob(\tree',\rootnode,\history',\statepath,\params)$ \Comment{$\prob{\statepath|\history'}$}
 \State $p_1 \gets p_1 \times \targetdist(\history')$  \Comment{$\prob{\history',\statepath}$}
 \State $p_2 \gets p_2 \times \targetdist(\history)$  \Comment{$\prob{\history,\psi}$}
