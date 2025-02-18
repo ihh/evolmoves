@@ -673,7 +673,7 @@ Let $e_k(\omega,\omega')$ be the probability of emitting ancestral alignment sym
 and descendant alignment symbol $\omega'$ from state $k$,
 where $\omega,\omega' \in \alphabet \cup \{ \epsilon \}$ and $\epsilon$ is the empty string\footnote{
 In some places we also use $\epsilon$ to mean ``the empty list'', though in other places we use $[]$ for that.
-For our purposes, sequences and lists are the same thing.
+For our purposes, sequences and lists are the same thing, just in different contexts.
 }
 (denoting a gap in an alignment context).
 
@@ -2443,7 +2443,7 @@ The pseudocode for this move is shown in \algoref{prunegraftalign}.
 \State $m \gets j$ \Comment{Re-use index of deleted node}
 \State $M_{ln} \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{ln})$
 \State $\statepath^{(ln)}, p^{(ln)} \gets \pairwisetrace(M_{ln},\len_l,\len_n,\pairwise_{ln})$
-\State $\envcoords \gets []$  \Comment{Can't use local envelopes for SPRA moves; must do full alignment}
+\State $\envcoords \gets \epsilon$  \Comment{Can't use local envelopes for SPRA moves; must do full alignment}
 \State $\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}, \history', h_1 \gets \splitalign(l,m,n,x,\history^{(ik)},\history^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
 \State $\msa' \gets \buildmsa(\history')$
 \State $h_2 \gets \splitalignprob(i,j,k,x,\history,\psi,\msa',K,\envcoords,\params)$
