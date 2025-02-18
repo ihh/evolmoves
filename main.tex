@@ -33,6 +33,7 @@
 
 \newcommand\algrequire[1]{\textbf{Input:} #1 \\}
 \newcommand\algensure[1]{\textbf{Output:} #1 \\}
+\newcommand\algforbreak{\textbf{break}}
 
 \newcommand\seclabel[1]{\label{sec:#1}}
 \newcommand\secref[1]{Section~\ref{sec:#1}}
@@ -75,7 +76,7 @@
 \newcommand\compose{\circ}
 
 \newcommand\msa{{\cal M}}
-\newcommand\buildmsa{{\tt MSA}}
+\newcommand\buildmsa{{\tt BuildMSA}}
 
 \newcommand\guidemsa{\msa^{\mbox{\tiny (guide)}}}
 \newcommand\guidepair{a^{\mbox{\tiny (guide)}}}
@@ -92,16 +93,23 @@
 \newcommand\branch{B}
 
 \newcommand\rootnode{\rho}
-\newcommand\descendants[1]{{\tt descendants}_{#1}}
-\newcommand\leafdescendants{{\tt leaves}_\rootnode}
-\newcommand\childrenvia[1]{{\tt children}_{#1}}
+\newcommand\descendantsstub{{\tt descendants}}
+\newcommand\descendants[1]{\descendantsstub_{#1}}
+\newcommand\leafdescendantsstub{{\tt leaves}}
+\newcommand\leafdescendants{\leafdescendantsstub_\rootnode}
+\newcommand\childrenstub{{\tt children}}
+\newcommand\childrenvia[1]{\childrenstub_{#1}}
 \newcommand\children{\childrenvia{\rootnode}}
+\newcommand\parentstub{{\tt parent}}
 \newcommand\parent{{\tt parent}_\rootnode}
-\newcommand\anc{{\tt anc}_\rootnode}
-\newcommand\desc{{\tt desc}_\rootnode}
+\newcommand\ancstub{{\tt anc}}
+\newcommand\anc{\ancstub_\rootnode}
+\newcommand\descstub{{\tt desc}}
+\newcommand\desc{\descstub_\rootnode}
 \newcommand\canonical[1]{\overline{#1}}
 \newcommand\subtreeBranches{{\tt subtreeBranches}}
-\newcommand\subroot{{\tt root}_\rootnode}
+\newcommand\subrootstub{{\tt root}}
+\newcommand\subroot{\subrootstub_\rootnode}
 
 \newcommand\hypergeomfn{{}_2 F_1}
 \newcommand\hypergeom[3]{\hypergeomfn\left( #1,#2; 1; #3 \right)}
@@ -184,9 +192,11 @@
 \newcommand\deleteKey{{\tt deleteKey}}
 \newcommand\addKeyValue{{\tt addKeyValue}}
 
+\newcommand\dictkeys{{\tt keys}}
 \newcommand\takesubset{{\tt takeSubset}}
 
 \newcommand\splits{{\tt splits}}
+\newcommand\postordernodes{\nodeset_{\mbox{postorder}}}
 
 \newcommand\mat{{\tt M}}
 \newcommand\ins{{\tt I}}
@@ -206,18 +216,18 @@
 \newcommand\gapprob{G}
 \newcommand\felsmx{E_\rootnode}
 
-\newcommand\xbegin{x^{\tiny\mbox{begin}}}
-\newcommand\xend{x^{\tiny\mbox{end}}}
+\newcommand\xbegin{x^{\mbox{\tiny begin}}}
+\newcommand\xend{x^{\mbox{\tiny end}}}
 
-\newcommand\xprev{x^{\tiny\mbox{prev}}}
-\newcommand\xnext{x^{\tiny\mbox{next}}}
-\newcommand\yprev{y^{\tiny\mbox{prev}}}
-\newcommand\ynext{y^{\tiny\mbox{next}}}
+\newcommand\xprev{x^{\mbox{\tiny prev}}}
+\newcommand\xnext{x^{\mbox{\tiny next}}}
+\newcommand\yprev{y^{\mbox{\tiny prev}}}
+\newcommand\ynext{y^{\mbox{\tiny next}}}
 
-\newcommand\xmin{x^{\tiny\mbox{min}}}
-\newcommand\xmax{x^{\tiny\mbox{max}}}
-\newcommand\ymin{y^{\tiny\mbox{min}}}
-\newcommand\ymax{y^{\tiny\mbox{max}}}
+\newcommand\xmin{x^{\mbox{\tiny min}}}
+\newcommand\xmax{x^{\mbox{\tiny max}}}
+\newcommand\ymin{y^{\mbox{\tiny min}}}
+\newcommand\ymax{y^{\mbox{\tiny max}}}
 
 \newcommand\argmin{\mbox{argmin}}
 \newcommand\argmax{\mbox{argmax}}
@@ -278,7 +288,7 @@ This document is not meant to be an independent theoretical research work.
 In fact, it compiles several ideas published elsewhere, including (among other topics)
 HMM theory \cite{Durbin98},
 transducer/automata theory \cite{Holmes2003,WestessonEtAl2012},
-indel \& substitution models in likelihood phylogenetics \cite{ThorneEtAl91,ThorneEtal92,Holmes2020,RedelingsEtAl2024},
+indel \& substitution models in likelihood phylogenetics \cite{ThorneEtAl91,ThorneEtAl92,Holmes2020,RedelingsEtAl2024},
 and phylogenetic tree/alignment MCMC \cite{HolmesBruno2001,RedelingsSuchard2005,Redelings2021}.
 It also includes a few previously unpublished refinements of those techniques.
 
@@ -307,7 +317,7 @@ so the expected sequence length at equilibrium
 is $\ell_{\ggi} = \frac{x/y}{1-x/y} = \frac{1}{y/x-1}$.
 
 It turns out that pairwise distributions of aligned ancestor-descendant sequences
-at finite times under the GGI model are well approximated by the TKF92 model \cite{ThorneEtal92},
+at finite times under the GGI model are well approximated by the TKF92 model \cite{ThorneEtAl92},
 which has parameters $(\insrate,\delrate,\fragext)$.
 However, matching the parameters of these models takes care.
 In the TKF92 model,
@@ -391,19 +401,25 @@ However, the TKF92 model is a close runner-up (and actually appears to fit real 
 \index{\deleteKey}
 \index{\addKeyValue}
 \index{\takesubset}
+\index{\dictkeys}
 
 For sets $K,V$ let
 \[
 \dicts(K,V) = \{ D \subseteq K \times V: (k,v_1),(k,v_2)\in V \Rightarrow v_1=v_2 \}
 \]
 be the set of dictionaries mapping keys in $K$ to values in $V$.
+
 For $(k,v) \in D \in \dicts(K,V)$, let $D_k \equiv v$ denote value lookup.
+In situations where we do not need to modify the dictionary, we may also
+refer to it as if it were a function $D:K \to V$
+in which case $D(k)$ has the same meaning as $D_k$.
 
 \begin{eqnarray*}
     \deleteKey(k,D) & = & \deleteElement \left( \{ k, D_k \}, D \right) \\
 \addKeyValue(k,v,D) & = & \addElement \left( D\{ k, v \}, D \right) \\
 \deleteElement(a,A) & = & A \setminus \{ a \} \\
    \addElement(a,A) & = & A \cup \{ a \} \\
+   \dictkeys(D) & = & \{ k: \exists (k,v) \in D  \} \\
      \takesubset(K',D) & = & \{ (k,v): (k,v) \in D, k \in K' \}
 \end{eqnarray*}
 
@@ -412,20 +428,21 @@ In pseudocode we use the shorthand $D_k \gets v$ to mean
 D \gets \addKeyValue(k,v,\deleteKey(k,D))
 \]
 
+
 \subsection{Trees}
 \index{Node sets ($\nodeset$)}
 \index{Leaf node sets ($\leafset$)}
 \index{Trees ($\tree$)}
 \index{Root node ($\rootnode$)}
-\index{\leafdescendants}
-\index{\parent}
-\index{\children}
-\index{\anc}
-\index{\desc}
-\index{\descendants}
+\index{\leafdescendantsstub}
+\index{\parentstub}
+\index{\childrenstub}
+\index{\ancstub}
+\index{\descstub}
+\index{\descendantsstub}
 \index{Canonical branch ordering ($\canonical{mn}$)}
 \index{\subtreeBranches}
-\index{\subroot}
+\index{\subrootstub}
 Let $\nodeset$ denote a set of nodes.
 and let $\tree = \{ (i,j) | i < j \}$
 be the canonically ordered representation of the edge set of an undirected tree
@@ -580,6 +597,7 @@ where
 
 Collectively, the tree, sequence lengths, and pairwise alignments imply a partial order multiple alignment
 $\msa=\buildmsa(\history)$ that is the only MSA compatible with them all.
+See \secref{buildmsa} for details.
 
 The model parameters are $\params = ( \insrate, \delrate, \fragext, \submat, \eqm )$ with $\eqm \submat = 0$ (equilibrium)
 and $\pi_i Q_{ij} = \pi_j Q_{ji}$ (detailed balance).
@@ -1334,7 +1352,7 @@ See \algoref{RestoreNull}.
 \subsubsection{TKF91 model transition probabilities}
 \index{\tkfprobs}
 
-These probabilities were first derived for the TKF91 model \cite{ThorneEtal91},
+These probabilities were first derived for the TKF91 model \cite{ThorneEtAl91},
 but are re-used by TKF92 in combination with the $\fragext$ parameter.
 
 \begin{eqnarray*}
@@ -1647,6 +1665,68 @@ give some sense of how this might work.
 \subsection{Helper functions}
 
 \subsubsection{Construction of MSA from pairwise alignments}
+\seclabel{buildmsa}
+
+As with the Forward algorithm (\secref{forward}),
+a one-size-fits-all approach may not work best when constructing the MSA;
+sometimes, we only need certain rows or columns.
+However, a general algorithm for iterating through all the columns is given
+in \algoref{buildmsa}.
+
+\begin{algorithm}
+\caption{$\buildmsa(\history)$}
+\alglabel{buildmsa}
+\index{\buildmsa}
+\algrequire{A history $\history$}
+\algensure{A partial-order multiple alignment $\msa$}
+\begin{algorithmic}
+\State $\nodeset, \tree, \branch, \len, \pairwise \gets \history$
+\State $\rootnode \gets$ any choice of root node, e.g. first leaf
+\State $\statepath^{(\rootnode)} \gets [\sta] + ([\ins] \times \len_\rootnode) + [\fin]$  \Comment{State path for fictional branch above root node}
+\State $\statepath \gets \{ (\rootnode,\statepath^{(\rootnode)}) \}$ \Comment{Dictionary from nodes to state paths above them}
+\State \For{branches $b \in \tree$}
+\State $m \gets \anc(b)$
+\State $n \gets \desc(b)$
+\State $\statepath_n \gets \aligntostate(\pairwise_{mn})$
+\Comment{State path for branch above $n$}
+\EndFor
+\State $\postordernodes \gets$ any postorder sort of $\nodeset$, ending with $\rootnode$
+\State $j \gets \{ (n,1): n \in \nodeset \}$  \Comment{Sequence cursors}
+\State $k \gets \{ (n,1): n \in \nodeset \}$  \Comment{State path cursors}
+\State $\msa \gets \emptyset$
+\State \While{$\statepath_{\rootnode,k_\rootnode} \neq \fin$}
+\State $m \gets \rootnode$
+\State \For{$n \in \postordernodes$}
+\State \If{$\statepath_{n,k_n+1} = \ins$}
+\State $m \gets n$
+\State \algforbreak
+\EndIf
+\EndFor
+\State $a \gets \emptyset$  \Comment{Column coords: $a \in \dicts(\nodeset,\naturals)$}
+\State $U \gets [m]$  \Comment{Unexpanded nodes}
+\State \While{$|U| > 0$}
+\State $m \gets \pop(U)$
+\State $k_m \gets k_m + 1$
+\State $i \gets \statepath_{m,k_m}$
+\State \If{$i \in \{\mat,\ins\}$}
+\State $a_m \gets j_m$
+\State $j_m \gets j_m + 1$
+\EndIf
+\State \If{$i \neq \del$}
+\State \For{$n \in \children(m,\tree)$}
+\State $U \gets U + [n]$
+\EndFor
+\EndIf
+\EndWhile
+\State \If{$a \neq \emptyset$}
+\State $r \gets \dictkeys(a)$
+\State $\msa \gets \msa \cup \{ (r,a) \}$  \Comment{Treating $a$ as a function}
+\EndIf
+\EndWhile
+\\
+\Return $\msa$
+\end{algorithmic}
+\end{algorithm}
 
 \subsubsection{State path manipulations}
 \index{\strippath}
