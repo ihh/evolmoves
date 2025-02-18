@@ -2165,7 +2165,7 @@ A separate subroutine for calculating the proposal likelihood is given in \algor
 \caption{$\alignnodes(m,x,\history^{(m)},\history^{(x)},\ell,\guidepair,K,\params)$}
 \index{\alignnodes}
 \alglabel{alignnodes}
-\algrequire{Two history subtrees to be aligned, plus a guide MSA and related parameters}
+\algrequire{Two history subtrees to be aligned, plus a pairwise guide alignment and related parameters}
 \algensure{New history, state path, and posterior probability of new history}
 \begin{algorithmic}
 \State $\msa^{(m)} \gets \buildmsa(\history^{(m)})$
@@ -2189,7 +2189,7 @@ A separate subroutine for calculating the proposal likelihood is given in \algor
 \caption{$\alignnodesprob(m,x,\history,\statepath^{(mx)},\guidepair,K,\params)$}
 \alglabel{alignnodesprob}
 \index{\alignnodesprob}
-\algrequire{A history, a designated branch, a state path, a guide MSA and related parameters}
+\algrequire{A history, a designated branch, a state path, a pairwise guide alignment and related parameters}
 \algensure{Probability of proposing the state path on the designated branch}
 \begin{algorithmic}
 \State $\history^{(m)}, \history^{(x)}, \ell, a \gets \deletebranch(m,x,\history)$
