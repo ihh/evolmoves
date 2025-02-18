@@ -92,6 +92,9 @@
 
 \newcommand\branch{B}
 
+\newcommand\envcoords{\xi}
+\newcommand\envtype{V_{\mbox{type}}}
+
 \newcommand\rootnode{\rho}
 \newcommand\descendantsstub{{\tt descendants}}
 \newcommand\descendants[1]{\descendantsstub_{#1}}
@@ -115,6 +118,7 @@
 \newcommand\hypergeom[3]{\hypergeomfn\left( #1,#2; 1; #3 \right)}
 
 \newcommand\getpair{{\tt GetPair}}
+\newcommand\alignedpos{{\tt AlignedPos}}
 
 \newcommand\allenvelopes{\mathbb{V}}
 
@@ -175,6 +179,7 @@
 \newcommand\prunegraft{{\tt PruneGraft}}
 
 \newcommand\makepairguide{{\tt MakePairGuide}}
+\newcommand\makeenvelope{{\tt MakeEnvelope}}
 
 \newcommand\addbranch{{\tt addBranch}}
 \newcommand\deletebranch{{\tt deleteBranch}}
@@ -548,6 +553,7 @@ a \compose b = \{ (i,k): \exists j, (i,j) \in a, (j,k) \in b \} \in \allpairwise
 \index{Compatibility of multiple alignments}
 \index{\buildmsa}
 \index{\getpair}
+\index{\alignedpos}
 
 A partial order multiple sequence alignment (MSA) for sequence lengths $\len$
 is a set of {\em columns} $\msa = \{ (r,a): r \subseteq \nodeset, r \neq \emptyset,
@@ -569,6 +575,10 @@ It is compatible with a tree $(\nodeset,\tree)$ if for any $(r,a) \in \msa$, the
 Define the projection from MSAs to pairwise alignments
 \[
 \getpair_{mn}(\msa) = \{ (i,j): \exists (r,a) \in \msa, m,n \in r, a(m)=i, a(n)=j \}
+\]
+and a function to look up the position in one sequence aligned to the position in another sequence
+\[
+\alignedpos_{mn}(i_m,\msa) = i_j \iff \exists (r,a) \in \msa: m,n \in r, a(m)=i_m, a(n)=i_j
 \]
 
 \section{Model}
@@ -1171,7 +1181,7 @@ and $c'=(x',y'), c_1=(x_1,y_1), c_2=(x_2,y_2) \in a$ are coordinates with $x_1 <
 \end{eqnarray*}
 The \localalignband\ constrains the alignment to the most likely state path except in a banded central region
 \begin{eqnarray*}
-\localalignband(a,K,c_1,c_2) & = & \localenvelope(V_p,V_a,c_1,c_2) \\
+\localalignband(\len_x,\len_y,a,K,c_1,c_2) & = & \localenvelope(V_p,V_a,c_1,c_2) \\
 V_p & = & \pathband(\aligntostate(a,\len_x,\len_y),0) \\
 V_a & = & \alignband(\len_x,\len_y,a,K),c_1,c_2)
 \end{eqnarray*}
@@ -1657,13 +1667,14 @@ and switch between them.
 
 \subsubsection{Local realignment}
 
-We have most of the machinery in place to implement local envelopes,
-where an MCMC move can just realign part of the sequence (via \localalignband).
-The main thing missing (other than passing local coordinates into the various alignment
-functions, and ensuring these coordinates are well-specified) is a proposal scheme
+We have most of the machinery in place to implement local realignment moves,
+whereby the \alignsubtree\ move can resample just a subsection of the alignment (by using \localalignband\ to constrain the dynamic programming).
+The main thing missing is a proposal scheme
 for selecting the local subsequence coordinates, and a corresponding correction to the Hastings ratio.
-To keep things simple, we have left these out for now, but include \localalignband\ to
-give some sense of how this might work.
+Essentially, the local subsequence coordinates must correspond to alignment columns
+in the guide MSA in which \underline{all} the peripheral nodes of the subtree are aligned.
+To keep things simple, we have left this out of the kernel, but include \localalignband,
+\makeenvelope, and code in \makepairguide\ to give some sense of how this might work.
 
 \subsection{Helper functions}
 
@@ -1932,30 +1943,61 @@ in various ways:
 \seclabel{mcmchelpers}
 \index{\samplesubtree}
 \index{\makepairguide}
+\index{\makeenvelope}
 
 The following algorithms are used by MCMC moves to perform various tasks.
 \begin{itemize}
     \item \algoref{makepairguide} - form a guide alignment by triangulating from known nodes and branches
+    \item \algoref{makeenvelope} - a wrapper that dispatches to \fullenvelope, \alignband\ or \localalignband, depending on the envelope parameters
     \item \algoref{samplesubtree} - sample a subtree of a tree, by recursive probabilistic expansion of nodes
 \end{itemize}
 
 \begin{algorithm}
-\caption{$\makepairguide(l,m,n,x,\history,\guidemsa)$}
+\caption{$\makepairguide(l,m,n,x,\history,\guidemsa,\envcoords)$}
 \alglabel{makepairguide}
-\algrequire{A tree $\tree=(\nodeset,\ldots)$ to be attached by node $m \in \nodeset$ to $x \notin \nodeset$, and a guide MSA that is stale with respect to $m$ (but not w.r.t. $l,n \in \nodeset$ or $x$)}
-\algensure{A pairwise alignment that can be used for the $m$-to-$x$ envelope}
+\index{Local envelope coordinates ($\envcoords$)}
+\algrequire{A tree $\tree=(\nodeset,\ldots)$ to be attached by node $m \in \nodeset$ to $x \notin \nodeset$, and a guide MSA that is stale with respect to $m$ (but not w.r.t. $l,n \in \nodeset$ or $x$); also, optionally, local envelope start and end coordinates (node-to-position mappings) $\envcoords=[a_1,a_2]$ where each $a:\nodeset \to \naturals$ is a node-to-coordinate map for an alignment column from $\guidemsa$ that must include coordinates for nodes $l$, $n$, and $x$}
+\algensure{A pairwise alignment $\alpha^{(mx)}$ that can be used for the $m$-to-$x$ envelope, along with (if $\envcoords$ was supplied) a list $\envcoords^{(mx)}$ containing two ($m$-position,$x$-position) coordinate-pairs for the start and end positions of the local envelope}
 \begin{algorithmic}
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
 \State $\ell_{lm} \gets \branch_{\canonical{ln}}$
 \State $\ell_{mn} \gets \branch_{\canonical{mn}}$
 \State $\msa \gets \buildmsa(\history)$
 \State \If{$\ell_{lm} < \ell_{mn}$}
-  \State $a \gets \getpair_{ml}(\msa) \compose \getpair_{lx}(\guidemsa)$
+  \State $k \gets l$
+  \Else
+  \State $k \gets n$
+  \EndIf
+\State $\alpha^{(mx)} \gets \getpair_{mk}(\msa) \compose \getpair_{kx}(\guidemsa)$
+\State \If{$\envcoords$ is nonempty}
+  \State $a_1, a_2 \gets \envcoords$
+  \State $c_1 \gets (\alignedpos_{km}(a_1(k),\msa),a_1(x))$
+  \State $c_2 \gets (\alignedpos_{km}(a_2(k),\msa),a_2(x))$
+  \State $\envcoords^{(mx)} \gets [c_1, c_2]$
 \Else
-  \State $a \gets \getpair_{mn}(\msa) \compose \getpair_{nx}(\guidemsa)$
+  \State $\envcoords^{(mx)} \gets []$
 \EndIf
 \\
-\Return $a$
+\Return $\alpha^{(mx)}, \envcoords^{(mx)}$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}
+\caption{$\makeenvelope(\len_x,\len_y,a,K,\envcoords)$}
+\alglabel{makeenvelope}
+\algrequire{Two sequence lengths, a pairwise alignment, a band width (set this to $\infty$ to bypass envelopes), and (optionally) envelope coordinates $\envcoords = [c_1,c_2]$ where $c_1,c_2 \in \naturals \times \naturals$ (set this to the empty list to use global rather than local envelopes)}
+\algensure{A pairwise alignment that can be used for the $m$-to-$x$ envelope}
+\begin{algorithmic}
+\State \If{$\envcoords$ is nonempty}
+  \State $c_1, c_2 \gets \envcoords$
+  \State $V \gets \localalignband(\len_x,\len_y,a,K,c_1,c_2)$
+\ElsIf{$K \neq \infty$}
+  \State $V \gets \alignband(\len_x,\len_y,a,K)$
+\Else
+  \State $V \gets \fullenvelope(\len_x,\len_y)$
+\EndIf
+\\
+\Return $V$
 \end{algorithmic}
 \end{algorithm}
 
@@ -2150,6 +2192,7 @@ We are given the following:
     \item the length $\ell$ of the new branch $\canonical{mx}$;
     \item $\guidepair \in \allpairwise\left(\len^{(m)}_m,\len^{(x)}_x\right)$, a pairwise guide alignment for constructing an alignment envelope;
     \item $K$, the band width for the alignment envelope;
+    \item $\envcoords = [c_1,c_2]$ where $c_1,c_2 \in \naturals \times \naturals$ are the start and end coordinates for the local alignment envelope (if an empty list is passed in here, then \makeenvelope\ will use a global rather than a local envelope);
     \item the model parameters $\params$.
 \end{itemize}
 Our goal is to attach nodes $m$ and $x$, creating a new branch $(m,x)$
@@ -2162,7 +2205,7 @@ The pseudocode is shown in \algoref{alignnodes}.
 A separate subroutine for calculating the proposal likelihood is given in \algoref{alignnodesprob}.
 
 \begin{algorithm}
-\caption{$\alignnodes(m,x,\history^{(m)},\history^{(x)},\ell,\guidepair,K,\params)$}
+\caption{$\alignnodes(m,x,\history^{(m)},\history^{(x)},\ell,\guidepair,K,\envcoords,\params)$}
 \index{\alignnodes}
 \alglabel{alignnodes}
 \algrequire{Two history subtrees to be aligned, plus a pairwise guide alignment and related parameters}
@@ -2172,7 +2215,7 @@ A separate subroutine for calculating the proposal likelihood is given in \algor
 \State $\msa^{(x)} \gets \buildmsa(\history^{(x)})$
 \State $\seqm \gets \rootpswm(m,\msa^{(m)},\tree^{(m)},\branch^{(m)},\submat)$
 \State $\seqx \gets \rootpswm(x,\msa^{(x)},\tree^{(x)},\branch^{(x)},\submat)$
-\State $V \gets \alignband(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K)$
+\State $V \gets \makeenvelope(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K,\envcoords)$
 \State $M \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\ell)$
 \State $F \gets \fwdmatrix(\seqm,\seqx,V,M)$
 \State $\statepath, h \gets \fwdtrace(M,F)$
@@ -2186,7 +2229,7 @@ A separate subroutine for calculating the proposal likelihood is given in \algor
 
 
 \begin{algorithm}
-\caption{$\alignnodesprob(m,x,\history,\statepath^{(mx)},\guidepair,K,\params)$}
+\caption{$\alignnodesprob(m,x,\history,\statepath^{(mx)},\guidepair,K,\envcoords,\params)$}
 \alglabel{alignnodesprob}
 \index{\alignnodesprob}
 \algrequire{A history, a designated branch, a state path, a pairwise guide alignment and related parameters}
@@ -2197,11 +2240,11 @@ A separate subroutine for calculating the proposal likelihood is given in \algor
 \State $\nodeset^{(x)},\tree^{(x)},\branch^{(x)},\len^{(x)},\pairwise^{(x)} \gets \history^{(x)}$
 \State $\msa^{(m)} \gets \buildmsa(\history^{(m)})$
 \State $\msa^{(x)} \gets \buildmsa(\history^{(x)})$
-\State $\seqm \gets \rootpswm(m,\msa^{(m)},\tree^{(m)},\branch^{(m)},\submat)$ \Comment{unless supplied by caller}
-\State $\seqx \gets \rootpswm(x,\msa^{(x)},\tree^{(x)},\branch^{(x)},\submat)$ \Comment{unless supplied by caller}
-\State $V \gets \alignband(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K)$
+\State $\seqm \gets \rootpswm(m,\msa^{(m)},\tree^{(m)},\branch^{(m)},\submat)$
+\State $\seqx \gets \rootpswm(x,\msa^{(x)},\tree^{(x)},\branch^{(x)},\submat)$
+\State $V \gets \makeenvelope(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K,\envcoords)$
 \State $M \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\ell)$
-\State $F \gets \fwdmatrix(\seqm,\seqx,V,M)$ \Comment{unless supplied by caller}
+\State $F \gets \fwdmatrix(\seqm,\seqx,V,M)$
 \State $h_1 \gets \pathprob(\statepath^{(mx)},\seqm,\seqx,M)$
 \State $h_2 \gets \fwdprob(F)$
 \State $h \gets h_1 / h_2$ \Comment{$\prob{\statepath^{(mx)}|\ancseq_m,\ancseq_x}$}
@@ -2229,7 +2272,7 @@ We are given the following:
     \item a node $m \notin \nodeset^{(ln)} \cup \nodeset^{(x)}$ to be inserted between $l$ and $n$;
     \item the new branch lengths $\ell_{lm}$ (which must be $\leq \branch^{(ln)}_{\canonical{ln}}$) and $\ell_{mx}$;
     \item $\guidemsa$, a guide MSA for constructing an alignment envelope;
-    \item $K$, the band width for the alignment envelope;
+    \item $\envcoords = [a_1,a_2]$ where $a_1,a_2$ are node-to-coordinate maps of the form $a:\nodeset \to \naturals$. These are the optional coordinates for the local alignment envelope; if an empty list is passed in place of $\envcoords$, then a global alignment envelope will be used instead of a local one;
     \item the model parameters $\params$.
 \end{itemize}
 Our goal is to split branch $\canonical{ln}$ by inserting a midpoint node $m$
@@ -2253,15 +2296,15 @@ The pseudocode is shown in \algoref{splitalign}.
 A separate subroutine for calculating the proposal likelihood is given in \algoref{splitalignprob}.
 
 \begin{algorithm}
-\caption{$\splitalign(l,m,n,x,\history^{(ln)},\history^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\params)$}
+\caption{$\splitalign(l,m,n,x,\history^{(ln)},\history^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$}
 \alglabel{splitalign}
 \index{\splitalign}
 \algrequire{Two histories to be attached, plus a guide MSA and related parameters}
 \algensure{Joined history, state paths, and Hastings ratio-like term}
 \begin{algorithmic}
 \State $\statepath^{(lm)}, \statepath^{(mn)}, \history^{(m)}, h_1 \gets \samplemid(l,m,n,\history^{(ln)},\statepath^{(ln)},\ell_{lm},\params)$
-\State $\guidepair \gets \makepairguide(l,m,n,x,\history^{(m)},\guidemsa)$
-\State $\statepath^{(mx)}, \history^{(mx)}, h_2 \gets \alignnodes(m,x,\history^{(m)},\history^{(x)},\ell_{mx},\guidepair,K,\params)$
+\State $\guidepair, \envcoords^{(mx)} \gets \makepairguide(l,m,n,x,\history^{(m)},\guidemsa,\envcoords)$
+\State $\statepath^{(mx)}, \history^{(mx)}, h_2 \gets \alignnodes(m,x,\history^{(m)},\history^{(x)},\ell_{mx},\guidepair,K,\envcoords^{(mx)},\params)$
 \State $h \gets h_1 h_2$ \Comment{$\prob{\statepath^{(lm)},\statepath^{(mn)},\statepath^{(mx)}|\ancseq_l,\ancseq_n,\ancseq_x,\statepath^{(ln)}}$}
 \\
 \Return $\statepath^{(lm)}$, $\statepath^{(mn)}$, $\statepath^{(mx)}$, $\history^{(mx)}$, $h$
@@ -2270,16 +2313,16 @@ A separate subroutine for calculating the proposal likelihood is given in \algor
 
 
 \begin{algorithm}
-\caption{$\splitalignprob(l,m,n,x,\history,\statepath,\guidemsa,K,\params)$}
+\caption{$\splitalignprob(l,m,n,x,\history,\statepath,\guidemsa,K,\envcoords,\params)$}
 \alglabel{splitalignprob}
 \index{\splitalignprob}
 \algrequire{A history, and the specification of a split-and-align move which might have been used to build part of it}
 \algensure{The probability of the split-and-align move}
 \begin{algorithmic}
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
-\State $\guidepair \gets \makepairguide(l,m,n,x,\history,\guidemsa)$
+\State $\guidepair, \envcoords^{(mx)} \gets \makepairguide(l,m,n,x,\history,\guidemsa,\envcoords)$
 \State $h_1 \gets \samplemidprob(l,m,n,\history,\statepath,\params)$
-\State $h_2 \gets \alignnodesprob(m,x,\history,\statepath_{mx},\guidepair,K,\params)$
+\State $h_2 \gets \alignnodesprob(m,x,\history,\statepath_{mx},\guidepair,K,\envcoords^{(mx)},\params)$
 \State $h \gets h_1 h_2$ \Comment{$\prob{\statepath_{lm},\statepath_{mn},\statepath_{mx}|\ancseq_l,\ancseq_n,\ancseq_x,\statepath_{ln}}$}
 \\
 \Return $h$
@@ -2306,7 +2349,7 @@ The pseudocode to realign the subtree is in \algoref{alignsubtree},
 and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 
 \begin{algorithm}
-\caption{$\alignsubtree(\nodeset',\tree',\rootnode,\leafset',\history,K,\params)$}
+\caption{$\alignsubtree(\nodeset',\tree',\rootnode,\leafset',\history,K,\envcoords,\params)$}
 \alglabel{alignsubtree}
 \index{\alignsubtree}
 \algrequire{A binary-tree history $\history=(\nodeset,\tree,\ldots)$, a subtree $(\nodeset',\tree')$ rooted at $\rootnode$, an ordered list $\leafset'$ of the leaves of $\tree'$ (which aren't necessarily leaves of $\tree$) excluding $\rootnode$, and realignment parameters}
@@ -2330,12 +2373,12 @@ and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 \State $x \gets \pop(\leafset')$
 \State $\history^{(m)}, \history^{(x)}, \ell, a \gets \deletebranch(m,x,\history)$
 \State $\statepath \gets \emptyset$
-\State $\statepath_{mx}, \history', h_1 \gets \alignnodes(m,x,\history^{(m)},\history^{(x)}, \ell, a, K, \params)$
-\State $h_2 \gets \alignnodesprob(m,x,\history,\psi_{mx},\statetoalign(\statepath),K,\params)$
+\State $\statepath_{mx}, \history', h_1 \gets \alignnodes(m,x,\history^{(m)},\history^{(x)}, \ell, a, K, \envcoords, \params)$
+\State $h_2 \gets \alignnodesprob(m,x,\history,\psi_{mx},\statetoalign(\statepath),K,\envcoords,\params)$
 \State $h \gets h_2 / h_1$
 \State \For{$(l,m,n,x,\history^0,\history^{(x)},\ell_{lm},\ell_{mx})$ in $\splits$}
-\State $\statepath_{lm}, \statepath_{mn}, \statepath_{mx}, \history'', h_1 \gets \splitalign(l,m,n,x,\history,\history^{(x)},\statepath_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\params)$
-\State $h_2 \gets \splitalignprob(l,m,n,x,\history^0,\psi,\buildmsa(\history''),K,\params)$
+\State $\statepath_{lm}, \statepath_{mn}, \statepath_{mx}, \history'', h_1 \gets \splitalign(l,m,n,x,\history,\history^{(x)},\statepath_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
+\State $h_2 \gets \splitalignprob(l,m,n,x,\history^0,\psi,\buildmsa(\history''),K,\envcoords,\params)$
 \State $h \gets h \times h_2 / h_1$
 \State $\history' \gets \history''$
 \EndFor
@@ -2387,9 +2430,10 @@ The pseudocode for this move is shown in \algoref{prunegraftalign}.
 \State $m \gets j$ \Comment{Re-use index of deleted node}
 \State $M_{ln} \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{ln})$
 \State $\statepath^{(ln)}, p^{(ln)} \gets \pairwisetrace(M_{ln},\len_l,\len_n,\pairwise_{ln})$
-\State $\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}, \history', h_1 \gets \splitalign(l,m,n,x,\history^{(ik)},\history^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\params)$
+\State $\envcoords \gets []$  \Comment{Can't use local envelopes for SPRA moves; must do full alignment}
+\State $\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}, \history', h_1 \gets \splitalign(l,m,n,x,\history^{(ik)},\history^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
 \State $\msa' \gets \buildmsa(\history')$
-\State $h_2 \gets \splitalignprob(i,j,k,x,\history,\psi,\msa',K,\params)$
+\State $h_2 \gets \splitalignprob(i,j,k,x,\history,\psi,\msa',K,\envcoords,\params)$
 \State $\tree'' \gets \{(l,m), (m,n), (n,x)\}$
 \State $p_1 \gets \samplepathsprob(\tree'',l,\history',\statepath,\params)$ \Comment{$\prob{\statepath|\history'}$}
 \State $p_1 \gets p_1 \times \targetdist(\history')$  \Comment{$\prob{\history',\statepath}$}
