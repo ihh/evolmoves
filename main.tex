@@ -2317,7 +2317,7 @@ A separate subroutine for calculating the proposal likelihood is given in \algor
 \caption{$\splitalignprob(l,m,n,x,\history,\statepath,\guidemsa,K,\envcoords,\params)$}
 \alglabel{splitalignprob}
 \index{\splitalignprob}
-\algrequire{A history, and the specification of a split-and-align move which might have been used to build part of it}
+\algrequire{A history, and the specification of a split-and-align move which might have been used to resample part of it}
 \algensure{The probability of the split-and-align move}
 \begin{algorithmic}
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
@@ -2426,7 +2426,7 @@ The pseudocode for this move is shown in \algoref{prunegraftalign}.
 \alglabel{prunegraftalign}
 \index{\prunegraftalign}
 \algrequire{A binary-tree history, prune and regraft locations, and realignment parameters}
-\algensure{The modified tree, and a Hastings ratio}
+\algensure{The modified history, and a Hastings ratio}
 \begin{algorithmic}
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
 \State $\guidemsa \gets \buildmsa(\history)$
@@ -2480,7 +2480,7 @@ The pseudocode for this is shown in \algoref{prunegraft}.
 \alglabel{prunegraft}
 \index{\prunegraft}
 \algrequire{A binary-tree history with prune and regraft locations, and parameters}
-\algensure{The modified tree, and a Hastings ratio}
+\algensure{The modified history, and a Hastings ratio}
 \begin{algorithmic}
 \State $\history' \gets \history$  \Comment{By default, reject the move, leaving history unchanged}
 \State $h \gets 0$  \Comment{Also signify rejection by Hastings ratio of zero}
