@@ -1684,7 +1684,7 @@ in \algoref{buildmsa}.
 \algensure{A partial-order multiple alignment $\msa$ (although, in fact, the choice of root node does impose a total ordering on the columns)}
 \begin{algorithmic}
 \State $\nodeset, \tree, \branch, \len, \pairwise \gets \history$
-\State $\rootnode \gets$ any choice of root node; e.g. Jordan center, first leaf, etc.
+\State $\rootnode \gets$ any choice of root node; e.g. Jordan center, first leaf, caller's choice, etc.
 \State $\statepath^{(\rootnode)} \gets [\sta] + ([\ins] \times \len_\rootnode) + [\fin]$  \Comment{State path for fictional branch above root node}
 \State $\statepath \gets \{ (\rootnode,\statepath^{(\rootnode)}) \}$ \Comment{Dictionary from nodes to state paths above them}
 \State \For{branches $b \in \tree$}
