@@ -1685,6 +1685,7 @@ in \algoref{buildmsa}.
 \begin{algorithmic}
 \State $\nodeset, \tree, \branch, \len, \pairwise \gets \history$
 \State $\rootnode \gets$ any choice of root node; e.g. Jordan center, first leaf, caller's choice, etc.
+\State $\postordernodes \gets$ any postorder sort of $\nodeset$, ending with $\rootnode$
 \State $\statepath^{(\rootnode)} \gets [\sta] + ([\ins] \times \len_\rootnode) + [\fin]$  \Comment{State path for fictional branch above root node}
 \State $\statepath \gets \{ (\rootnode,\statepath^{(\rootnode)}) \}$ \Comment{Dictionary from nodes to state paths above them}
 \State \For{branches $b \in \tree$}
@@ -1693,7 +1694,6 @@ in \algoref{buildmsa}.
 \State $\statepath_n \gets \aligntostate(\pairwise_{mn})$
 \Comment{State path for branch above $n$}
 \EndFor
-\State $\postordernodes \gets$ any postorder sort of $\nodeset$, ending with $\rootnode$
 \State $j \gets \{ (n,1): n \in \nodeset \}$  \Comment{Sequence cursors}
 \State $k \gets \{ (n,1): n \in \nodeset \}$  \Comment{State path cursors}
 \State $\msa \gets \emptyset$
