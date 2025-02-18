@@ -1055,6 +1055,15 @@ Conversely we can define the envelope from the set of points
       \xend_{\cal V}(y) & = & 1 + \max \{ x: (x,y) \in {\cal V} \}
 \end{eqnarray*}
 
+\subsubsection{Full envelope}
+\index{\fullenvelope}
+
+The {\em full envelope} is defined by
+\[
+\fullenvelope(\len_x,\len_y) = \envelopefor \left( [0, \len_x] \times [0, \len_y] \right)
+\]
+i.e. $\xbegin(y)=0$ and $\xend(y)=\len_x$.
+
 \subsubsection{Banded envelope around a pairwise alignment}
 \index{\alignband}
 
@@ -1109,15 +1118,6 @@ and a $K$-banded envelope around the path
 
 As with $\alignband$, some additional work is needed to turn this into a linear-time
 implementation.
-
-\subsubsection{Full envelope}
-\index{\fullenvelope}
-
-The {\em full envelope} is defined by
-\[
-\fullenvelope(\len_x,\len_y) = \envelopefor \left( [0, \len_x] \times [0, \len_y] \right)
-\]
-i.e. $\xbegin(y)=0$ and $\xend(y)=\len_x$.
 
 \subsubsection{Local envelope}
 \index{\hybridenvelope}
@@ -1633,6 +1633,16 @@ an alignment envelope, but it seems preferable to having extra logic
 in a bunch of subroutines to track two different kinds of Hastings ratios
 and switch between them.
 
+\subsubsection{Local realignment}
+
+We have most of the machinery in place to implement local envelopes,
+where an MCMC move can just realign part of the sequence (via \localalignband).
+The main thing missing (other than passing local coordinates into the various alignment
+functions, and ensuring these coordinates are well-specified) is a proposal scheme
+for selecting the local subsequence coordinates, and a corresponding correction to the Hastings ratio.
+To keep things simple, we have left these out for now, but include \localalignband\ to
+give some sense of how this might work.
+
 \subsection{Helper functions}
 
 \subsubsection{Construction of MSA from pairwise alignments}
@@ -1835,6 +1845,7 @@ in various ways:
 \end{algorithm}
 
 \subsubsection{Helpers for MCMC moves}
+\seclabel{mcmchelpers}
 \index{\samplesubtree}
 \index{\makepairguide}
 
@@ -2371,6 +2382,16 @@ Similarly, NNIA is just SPRA subject to the same constraints.
 
 \subsection{MCMC kernel for undirected trees}
 
+For completeness we describe priors and an MCMC kernel for unrooted binary trees.
+The priors and proposals for other situations will be different, and must generally be ``in sync''.
+For example, a coalescent prior requires that each node be height-labeled
+and that the proposal distribution never suggests a regrafting move below the subtree's
+root height; a relaxed clock model needs additional state for the clock rate at each node,
+and proposals that respect this; a phylogeographic model might add deme labels and colocation
+requirements for coalescence, together with an appropriate approximation to the structured coalescent;
+and so on.
+
+
 \subsubsection{Prior on trees and branch lengths}
 \seclabel{treeprior}
 \index{Number of sequences ($\nseqs$)}
@@ -2406,8 +2427,8 @@ This move maps $\history \to \history'$ and specifically $B_e \to B'_e$ where $B
 Since $|\tree|=\nseqs-2$, the Jacobian for this transformation has determinant
 $\determinant(J_{\mbox{fwd}}) = \alpha^{\nseqs-2}$.
 The reverse move has $\alpha' = 1/\alpha$
-so the density is $q(\alpha') \propto \alpha$
-and the Jacobian has determinant
+so the reverse density is $q(\alpha') \propto \alpha$
+and the reverse Jacobian has determinant
 $\determinant(J_{\mbox{rev}}) = (\alpha')^{\nseqs-2} = \alpha^{2-\nseqs}$.
 The Hastings ratio is
 \begin{eqnarray*}
@@ -2438,7 +2459,11 @@ $\prob{\history'} / \prob{\history}$.
 
 The full MCMC kernel includes
 SPRA, SPR, NNIA, NNI, subtree-realignment
-(with subtrees generated using \samplesubtree), tree-scaling, and branch-sliding moves.
+(with subtrees generated using \samplesubtree), tree-scaling, and branch-sliding components.
+The kernel hyperparameters include mixture weights over these components,
+a subtree expansion probability $p$ for \samplesubtree\ (\algoref{samplesubtree}),
+and a log-scaling factor bound $A$ for tree-scaling (\secref{treescale}).
+We also need to provide a band width $K$ for the alignment envelope.
 
 For NNI and NNIA, we need to randomly sample paths consisting of three adjacent branches,
 which we can do using a procedure similar to that of \secref{branchslide},
