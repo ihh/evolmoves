@@ -2388,8 +2388,12 @@ The priors and proposals for other situations will be different, and must genera
 For example, a coalescent prior requires that each node be height-labeled
 and that the proposal distribution never suggests a regrafting move below the subtree's
 root height; a relaxed clock model needs additional state for the clock rate at each node,
-and proposals that respect this; a phylogeographic model might add deme labels and colocation
+and proposals that respect this;
+a phylogeographic model might add deme labels and colocation
 requirements for coalescence, together with an appropriate approximation to the structured coalescent;
+models with a parametric substitution matrix $\submat$,
+such as a codon model with a nonsynonymous/synonymous rate ratio,
+will need appropriate parameter-sampling moves;
 and so on.
 
 
@@ -2461,7 +2465,9 @@ $\prob{\history'} / \prob{\history}$.
 The full MCMC kernel includes
 SPRA, SPR, NNIA, NNI, subtree-realignment
 (with subtrees generated using \samplesubtree), tree-scaling, and branch-sliding components.
-The kernel hyperparameters include mixture weights over these components,
+We have not included parameter-sampling moves.
+
+The kernel hyperparameters include mixture weights over the above components,
 a subtree expansion probability $p$ for \samplesubtree\ (\algoref{samplesubtree}),
 and a log-scaling factor bound $A$ for tree-scaling (\secref{treescale}).
 We also need to provide a band width $K$ for the alignment envelope.
@@ -2480,8 +2486,8 @@ and that the Hastings ratio returned by \prunegraftalign\ (or \prunegraft) is th
 \frac{\proposal(l,m,x,i,k,\ell_{ij}|\history') d\ell_{ij}}{\proposal(i,j,x,l,n,\ell_{lm}|\history) d\ell_{lm}}
 \]
 where $\proposal$ is the probability of proposing a particular set of node coordinates for the move.
-Note the term $d\ell_{ij}/d\ell_{lm}$ which means that if we generate $\ell_{mx}$ (and $\ell_{jx}$) as in \secref{branchslide},
-by sampling $u \sim \uniform(0,1)$ and then setting $\ell_{lm}=u\ell_{ln}$ (and $\ell_{ij}=u\ell_{ik}$),
+Note the term $d\ell_{ij}/d\ell_{lm}$ which means that if we generate $\ell_{lm}$ (or $\ell_{ij}$) as in \secref{branchslide},
+by sampling $u \sim \uniform(0,1)$ and then setting $\ell_{lm}=u\ell_{ln}$ (or $\ell_{ij}=u\ell_{ik}$),
 the correction term will be $\ell_{ik}/\ell_{ln}$
 (this is directly analogous to the appearance of the Jacobian in \secref{treescale}).
 Suppose our procedure for generating $i,j,x,l,n$
