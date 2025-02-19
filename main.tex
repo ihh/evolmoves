@@ -224,10 +224,10 @@
 \newcommand\xbegin{x^{\mbox{\tiny begin}}}
 \newcommand\xend{x^{\mbox{\tiny end}}}
 
-\newcommand\xprev{x^{\mbox{\tiny prev}}}
-\newcommand\xnext{x^{\mbox{\tiny next}}}
-\newcommand\yprev{y^{\mbox{\tiny prev}}}
-\newcommand\ynext{y^{\mbox{\tiny next}}}
+\newcommand\xprev{x_{\mbox{\tiny prev}}}
+\newcommand\xnext{x_{\mbox{\tiny next}}}
+\newcommand\yprev{y_{\mbox{\tiny prev}}}
+\newcommand\ynext{y_{\mbox{\tiny next}}}
 
 \newcommand\xmin{x^{\mbox{\tiny min}}}
 \newcommand\xmax{x^{\mbox{\tiny max}}}
@@ -424,7 +424,7 @@ in which case $D(k)$ has the same meaning as $D_k$.
 
 \begin{eqnarray*}
     \deleteKey(k,D) & = & \deleteElement \left( \{ k, D_k \}, D \right) \\
-\addKeyValue(k,v,D) & = & \addElement \left( D\{ k, v \}, D \right) \\
+\addKeyValue(k,v,D) & = & \addElement \left( \{ k, v \}, D \right) \\
 \deleteElement(a,A) & = & A \setminus \{ a \} \\
    \addElement(a,A) & = & A \cup \{ a \} \\
    \dictkeys(D) & = & \{ k: \exists (k,v) \in D  \} \\
@@ -682,7 +682,7 @@ For all non-gap $\omega,\omega' \in \alphabet$, the emission probabilities must 
     \statetype(k) = \mat & \Rightarrow & e_k(\omega,\epsilon) = e_k(\epsilon,\omega') = e_k(\epsilon,\epsilon) = 0 \\
     \statetype(k) = \ins & \Rightarrow & e_k(\omega,\omega') = e_k(\omega,\epsilon) = e_k(\epsilon,\epsilon) = 0 \\
     \statetype(k) = \del & \Rightarrow & e_k(\omega,\omega') = e_k(\epsilon,\omega') = e_k(\epsilon,\epsilon) = 0 \\
-    \statetype(k) \in \{ \sta, \fin, \nul \} & \Rightarrow & e_k(\omega,\omega') = e_k(\omega,\epsilon) = e_k(\epsilon,\omega') = 0,\ e_k(\epsilon,\epsilon)
+    \statetype(k) \in \{ \sta, \fin, \nul \} & \Rightarrow & e_k(\omega,\omega') = e_k(\omega,\epsilon) = e_k(\epsilon,\omega') = 0
 \end{eqnarray*}
 
 Define the emission indicator functions
@@ -713,8 +713,8 @@ associated with that path is
 \seclabel{gapprob}
 
 Suppose we have a Pair HMM $M$ with states including
-\xstate,\ins,\del,\ystate\ where \xstate,\ystate\ can be any states that are not \ins\ or \del\ 
-(including cases where $\xstate=\ystate$).
+\xstate,\ins,\del,\ystate\ where \xstate,\ystate\ can be any states
+(including cases where $\xstate=\ystate$ or $\ystate \in \{ \ins, \del \}$).
 We are interested in $\gapprob^M_{\xstate\ystate}(i,j)$, the sum of path probabilities over all paths of the form
 \xstate$\to$(any sequence of $i$ \del's and $j$ \ins's)$\to$\ystate.
 Let's say the transition probabilities for the chain are as follows
@@ -777,13 +777,16 @@ Efficient computation of this function can use the following contiguous relation
 \end{equation}
 
 \subsubsection{Stochastic traceback through a single gap}
+\seclabel{gaptrace}
 \index{\gaptrace}
 
 Given a deletion-insertion path of size $(i,j)$
 from states $\xstate\to\ystate$ of model $M$
 as considered in \secref{gapprob},
 we seek to sample the ordering of $\ins$'s and $\del$'s.
-This algorithm is shown in \algoref{GapTraceback}.
+The procedure for this is shown in \algoref{GapTraceback}.
+It is very similar to the general stochastic Forward traceback (\secref{fwdtrace})
+and the algorithm for stochastic restoration of null states (\secref{hmmrestore}).
 
 \begin{algorithm}
 \index{\gaptrace}
@@ -841,6 +844,9 @@ $\xstate,\ystate \in \states$ (we also require $\ins,\del \in \states$), $i,j \g
 \seclabel{PairwiseTraceback}
 \index{\pairwisetrace}
 
+This algorithm randomly samples a state path consistent with a pairwise
+alignment, by repeatedly applying the algorithm of \secref{gaptrace}
+to every gap.
 See \algoref{PairwiseTraceback}.
 
 \begin{algorithm}
@@ -993,7 +999,7 @@ Thus $(r,\tree')$ is a subtree of $(\nodeset,\tree)$.
 & = & \sum_{\omega \in \seqalph} \eqm_\omega \felsmx(\subroot(r),\omega)
 \quad \mbox{for any $\rootnode \in r$} \\
     \felspartial(\rootnode,r,a,\tree,\branch,\submat) & = &
-    (\felsmx(\subroot(r),\omega))_{\omega \in \seqalph}
+    [\felsmx(\subroot(r),\omega)]_{\omega \in \seqalph}
 \end{eqnarray*}
 
 where, for $m \in r$ and $\omega \in \seqalph$,
@@ -1094,7 +1100,7 @@ Conversely we can define the envelope from the set of points
 \subsubsection{Full envelope}
 \index{\fullenvelope}
 
-The {\em full envelope} is defined by
+The full envelope is defined by
 \[
 \fullenvelope(\len_x,\len_y) = \envelopefor \left( [0, \len_x] \times [0, \len_y] \right)
 \]
@@ -1106,17 +1112,24 @@ i.e. $\xbegin(y)=0$ and $\xend(y)=\len_x$.
 Let $\pairwise$ be a pairwise alignment and let
 $y=f(x)$ be the piecewise linear curve that runs from $(0,0)$ through each point $(x,y)$ in the alignment to $(\len_x+1,\len_y+1)$, so
 \[
-f(x) = (x - \xprev) \frac{\ynext-\yprev}{\xnext-\xprev}
+f(x) = \yprev(x) + (x - \xprev(x)) \frac{\ynext(x)-\yprev(x)}{\xnext(x)-\xprev(x)}
 \]
 where
 \begin{eqnarray*}
 \pairwise' & = & \pairwise \cup \{ (0,0), (\len_x+1,\len_y+1) \} \\
-(\xprev,\yprev) & = & \max \{ (x',y') \in \pairwise',x' \leq x \} \\
-(\xnext,\ynext) & = & \min \{ (x',y') \in \pairwise',x' > x \}
+(\xprev(x),\yprev(x)) & = & \max \{ (x',y') \in \pairwise',x' \leq x \} \\
+(\xnext(x),\ynext(x)) & = & \min \{ (x',y') \in \pairwise',x' > x \}
 \end{eqnarray*}
-Note that, by the properties of pairwise alignments, the inverse of this function
-exists and is readily computable by replacing $x',x'$ with $y',y$ in the inequalities used by the definitions of
-$(\xprev,\yprev)$ and $(\xnext,\ynext)$.
+Note that, by the monotonic property of pairwise alignments, the inverse of this function
+exists and is readily computable by exchanging $x$'s and $y$'s
+\[
+f^{-1}(y) = \xprev'(y) + (y - \yprev'(y)) \frac{\xnext'(y)-\xprev'(y)}{\ynext'(y)-\yprev'(y)}
+\]
+where
+\begin{eqnarray*}
+(\xprev'(y),\yprev'(y)) & = & \max \{ (x',y') \in \pairwise',y' \leq y \} \\
+(\xnext'(y),\ynext'(y)) & = & \min \{ (x',y') \in \pairwise',y' > y \}
+\end{eqnarray*}
 
 The $K$-banded envelope around a pairwise alignment $\pairwise$ is defined by
 \begin{eqnarray*}
@@ -1124,14 +1137,60 @@ The $K$-banded envelope around a pairwise alignment $\pairwise$ is defined by
 & & \envelopefor \left( \left\{ (x,y): \min\left(|y-f(x)|,|x-f^{-1}(y)|\right) \leq \frac{K}{2} \right\} \right)
 \end{eqnarray*}
 
-While this is a complete definition, some additional analysis is required for an implementation
+While this is a complete definition, some additional care is required for an implementation
 with linear time complexity (i.e. without explicitly constructing the set ${\cal V}$).
+The code for this is shown in \algoref{alignband}
+(including a slight correction that ensures the envelope is always connected).
+
+\begin{algorithm}
+\caption{$\alignband(\len_x,\len_y,\pairwise,K)$}
+\index{\alignband}
+\alglabel{alignband}
+\algrequire{Pairwise alignment $\pairwise \in \allpairwise(\len_x,\len_y)$, band width $K$}
+\algensure{$K$-banded alignment envelope}
+\begin{algorithmic}
+\State $f \gets [0]$   \Comment{$f(x) \equiv f_{x-1}$}
+\State $f^{-1} \gets [0]$   \Comment{$f^{-1}(y) \equiv f^{-1}_{y-1}$}
+\State $(x,y) \gets (0,0)$
+\State \For{$(\xnext,\ynext) \in \pairwise \cup \{(\len_x+1,\len_y+1)\}$ (sorted in increasing order)}
+\State $(\xprev,\yprev) \gets (x,y)$
+\State \While{$x < \xnext$}
+\State $x \gets x+1$
+\State $f \gets f + [\yprev + (x - \xprev) (\ynext - \yprev) / (\xnext - \xprev)]$
+\EndWhile
+\State \While{$y < \ynext$}
+\State $y \gets y+1$
+\State $f^{-1} \gets f^{-1} +  [\xprev + (y - \yprev) (\xnext - \xprev) / (\ynext - \yprev)]$
+\EndWhile
+\EndFor
+\State $\xbegin \gets []$   \Comment{$\xbegin(y) \equiv \xbegin_{y-1}$}
+\State $\xend \gets []$   \Comment{$\xend(y) \equiv \xend_{y-1}$}
+\State \For{$y=0$ to $\len_y$}
+\State $i \gets \max(0, \lceil f^{-1}(y) - K/2 \rceil)$
+\State $j \gets \min(\len_x+1, \lfloor f^{-1}(y) + K/2 \rfloor + 1)$
+\State \While{$i > 0$ and $y - f(i-1) \leq K/2$}
+\State $i \gets i-1$
+\EndWhile
+\State \While{$j < \len_x + 1$ and $f(j) - y \leq K/2$}
+\State $j \gets j+1$
+\EndWhile
+\State \If{$y > 0$}
+\State $i \gets \min(i,\xend(y-1))$  \Comment{Keep envelope connected}
+\EndIf
+\State $\xbegin \gets \xbegin + [i]$
+\State $\xend \gets \xend + [j]$
+\EndFor
+\\
+\Return $(\xbegin,\xend)$
+\end{algorithmic}
+\end{algorithm}
+
 
 \subsubsection{Banded envelope around a state path}
 \index{\pathband}
 
 For a state path $\statepath$
-through an HMM $(\states,\alphabet,{\bf t},{\bf e},\statetype)$
+through a state space $\states \supset \{\mat,\ins,\del\}$ 
 the set of (ancestor,descendant) indices visited by the path is
 \[
 {\cal V}_{\statepath}
@@ -1154,6 +1213,39 @@ and a $K$-banded envelope around the path
 
 As with $\alignband$, some additional work is needed to turn this into a linear-time
 implementation.
+The pseudocode is given in \algoref{pathband}.
+
+\begin{algorithm}
+\caption{$\pathband(\statepath,K)$}
+\index{\pathband}
+\alglabel{pathband}
+\algrequire{State path $\statepath$, band width $K$}
+\algensure{$K$-banded path envelope}
+\begin{algorithmic}
+\State $\xbegin \gets [0]$   \Comment{$\xbegin(y) \equiv \xbegin_{y-1}$}
+\State $\xend \gets [0]$   \Comment{$\xend(y) \equiv \xend_{y-1}$}
+\State $(x,y) \gets (0,0)$
+\State \For{$k \in \statepath$}
+\State \If{$k \in \{\mat,\del\}$}
+\State $x \gets x+1$
+\State \If{$k = \del$}
+\State $\xend(y) \gets \xend(y) + 1$
+\EndIf
+\EndIf
+\State \If{$k \in \{\mat,\ins\}$}
+\State $y \gets y+1$
+\State $\xbegin \gets \xbegin + [\max(0,\lceil x - K/2 \rceil)]$
+\State $\xend \gets \xend + [\lfloor x + K/2 \rfloor + 1]$
+\EndIf
+\EndFor
+\State \For{$y' = 0$ to $y$}
+\State $\xend(y') \gets \min(y+1,\xend(y'))$
+\EndFor
+\\
+\Return $(\xbegin,\xend)$
+\end{algorithmic}
+\end{algorithm}
+
 
 \subsubsection{Local envelope}
 \index{\hybridenvelope}
@@ -1184,8 +1276,10 @@ and $c'=(x',y'), c_1=(x_1,y_1), c_2=(x_2,y_2) \in a$ are coordinates with $x_1 <
 \localenvelope(V_1,V_2,c_1,c_2) & = & \hybridenvelope(\hybridenvelope((V_1,V_2),c_1),V_1,c_2)
 \end{eqnarray*}
 The \localalignband\ constrains the alignment to the most likely state path except in a banded central region
+\[
+\localalignband(\len_x,\len_y,a,K,c_1,c_2) = \localenvelope(V_p,V_a,c_1,c_2)
+\]
 \begin{eqnarray*}
-\localalignband(\len_x,\len_y,a,K,c_1,c_2) & = & \localenvelope(V_p,V_a,c_1,c_2) \\
 V_p & = & \pathband(\aligntostate(a,\len_x,\len_y),0) \\
 V_a & = & \alignband(\len_x,\len_y,a,K),c_1,c_2)
 \end{eqnarray*}
@@ -1291,8 +1385,11 @@ e.g. we only need $F(i,j,\statepath_E)$ for the case $(i,j)=(\len_x,\len_y)$,
 and we only need $F(i,j,\statepath_S)$ when $(i,j)=(0,0)$.
 
 \subsubsection{Stochastic Forward traceback}
+\seclabel{fwdtrace}
 \index{\fwdtrace}
 
+This algorithm samples a Pair HMM state path from the posterior distribution given
+a pair of sequences, by stochastic traceback through the Forward matrix.
 See \algoref{Traceback}.
 
 \begin{algorithm}
@@ -1320,8 +1417,12 @@ $F \equiv \fwdmatrix(\seqx,\seqy,V,M)$}
 
 
 \subsubsection{Stochastic null state restoration}
+\seclabel{hmmrestore}
 \index{\hmmrestore}
 
+Given a state path through an HMM whose null states have been eliminated,
+we restore them by stochastic traceback
+(similar in nature to the algorithms of \secref{gaptrace} and \secref{fwdtrace}).
 See \algoref{RestoreNull}.
 
 \begin{algorithm}
@@ -1765,8 +1866,8 @@ Pair HMMs (\secref{tkfjoint} and \secref{tkfcond})
 \begin{eqnarray*}
 \splitpath(\statepath_1 \ldots \statepath_K) & = &
 \left(
-\concat((f_y(\statepath_k))_{k=1}^K),\ 
-\concat((f_z(\statepath_k))_{k=1}^K)
+\concat_{k=1}^K(f_y(\statepath_k)),\ 
+\concat_{k=1}^K(f_z(\statepath_k))
 \right) \\
 f_y(i) & = & \left\{
 \begin{array}{ll}
