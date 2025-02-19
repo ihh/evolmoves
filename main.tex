@@ -1090,12 +1090,19 @@ and an associated indicator function
 V_\delta(x,y) = \delta\left(\xbegin(y) \leq x < \xend(y)\right) = \delta((x,y) \in {\cal V})
 \]
 
-Conversely we can define the envelope from the set of points
+Conversely we can define an envelope from a set of points
 \begin{eqnarray*}
 \envelopefor({\cal V}) & = & \left( \xbegin_{\cal V}, \xend_{\cal V} \right) \\
-    \xbegin_{\cal V}(y) & = & \min \{ x: (x,y) \in {\cal V} \} \\
-      \xend_{\cal V}(y) & = & 1 + \max \{ x: (x,y) \in {\cal V} \}
+    \xbegin_{\cal V}(0) & = & \min\left( \{0\} \cup  \{ x: (x,0) \in {\cal V} \} \right) \\
+      \xend_{\cal V}(0) & = & 1 + \max \left( \{0\} \cup \{ x: (x,0) \in {\cal V} \} \right) \\
+    \xbegin_{\cal V}(y) & = & \min \left( \{ \xend_{\cal V}(y-1) \} \cup \{ x: (x,y) \in {\cal V} \} \right) \quad \mbox{for $y > 0$} \\
+      \xend_{\cal V}(y) & = & \max \left( \{ \xend_{\cal V}(y-1) \} \cup \{ x + 1: (x,y) \in {\cal V} \} \right) \quad \mbox{for $y > 0$}
 \end{eqnarray*}
+Note that this definition may (for some sets ${\cal V}$) yield an
+envelope whose set of contained points is a strict superset of ${\cal V}$.
+In particular it includes extra terms in $\xbegin$ which we have added
+to ensure that the envelopes we later introduce (specifically \alignband)
+remain connected even when there are big deletions.
 
 \subsubsection{Full envelope}
 \index{\fullenvelope}
@@ -1138,9 +1145,7 @@ The $K$-banded envelope around a pairwise alignment $\pairwise$ is defined by
 \end{eqnarray*}
 
 While this is a complete definition, some additional care is required for an efficient implementation (i.e. without explicitly constructing the set ${\cal V}$).
-The code for this is shown in \algoref{alignband}
-(including a slight correction that ensures the envelope stays connected
-even when the largest deletion is bigger than $K$).
+The code for this is shown in \algoref{alignband}.
 
 \begin{algorithm}
 \caption{$\alignband(\len_x,\len_y,\pairwise,K)$}
