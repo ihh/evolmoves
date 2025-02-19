@@ -1104,7 +1104,7 @@ The full envelope is defined by
 \[
 \fullenvelope(\len_x,\len_y) = \envelopefor \left( [0, \len_x] \times [0, \len_y] \right)
 \]
-i.e. $\xbegin(y)=0$ and $\xend(y)=\len_x$.
+i.e. by the functions $\xbegin(y)=0$ and $\xend(y)=\len_x+1$.
 
 \subsubsection{Banded envelope around a pairwise alignment}
 \index{\alignband}
@@ -1137,10 +1137,10 @@ The $K$-banded envelope around a pairwise alignment $\pairwise$ is defined by
 & & \envelopefor \left( \left\{ (x,y): \min\left(|y-f(x)|,|x-f^{-1}(y)|\right) \leq \frac{K}{2} \right\} \right)
 \end{eqnarray*}
 
-While this is a complete definition, some additional care is required for an implementation
-with linear time complexity (i.e. without explicitly constructing the set ${\cal V}$).
+While this is a complete definition, some additional care is required for an efficient implementation (i.e. without explicitly constructing the set ${\cal V}$).
 The code for this is shown in \algoref{alignband}
-(including a slight correction that ensures the envelope is always connected).
+(including a slight correction that ensures the envelope stays connected
+even when the largest deletion is bigger than $K$).
 
 \begin{algorithm}
 \caption{$\alignband(\len_x,\len_y,\pairwise,K)$}
@@ -1149,8 +1149,8 @@ The code for this is shown in \algoref{alignband}
 \algrequire{Pairwise alignment $\pairwise \in \allpairwise(\len_x,\len_y)$, band width $K$}
 \algensure{$K$-banded alignment envelope}
 \begin{algorithmic}
-\State $f \gets [0]$   \Comment{$f(x) \equiv f_{x-1}$}
-\State $f^{-1} \gets [0]$   \Comment{$f^{-1}(y) \equiv f^{-1}_{y-1}$}
+\State $f \gets [0]$   \Comment{Zero-indexed: $f(x) \equiv f_{x-1}$}
+\State $f^{-1} \gets [0]$   \Comment{Zero-indexed: $f^{-1}(y) \equiv f^{-1}_{y-1}$}
 \State $(x,y) \gets (0,0)$
 \State \For{$(\xnext,\ynext) \in \pairwise \cup \{(\len_x+1,\len_y+1)\}$ (sorted in increasing order)}
 \State $(\xprev,\yprev) \gets (x,y)$
@@ -1163,8 +1163,8 @@ The code for this is shown in \algoref{alignband}
 \State $f^{-1} \gets f^{-1} +  [\xprev + (y - \yprev) (\xnext - \xprev) / (\ynext - \yprev)]$
 \EndWhile
 \EndFor
-\State $\xbegin \gets []$   \Comment{$\xbegin(y) \equiv \xbegin_{y-1}$}
-\State $\xend \gets []$   \Comment{$\xend(y) \equiv \xend_{y-1}$}
+\State $\xbegin \gets []$   \Comment{Zero-indexed: $\xbegin(y) \equiv \xbegin_{y-1}$}
+\State $\xend \gets []$   \Comment{Zero-indexed: $\xend(y) \equiv \xend_{y-1}$}
 \State \For{$y=0$ to $\len_y$}
 \State $i \gets \max(0, \lceil f^{-1}(y) - K/2 \rceil)$
 \State $j \gets \min(\len_x+1, \lfloor f^{-1}(y) + K/2 \rfloor + 1)$
@@ -1222,8 +1222,10 @@ The pseudocode is given in \algoref{pathband}.
 \algrequire{State path $\statepath$, band width $K$}
 \algensure{$K$-banded path envelope}
 \begin{algorithmic}
-\State $\xbegin \gets [0]$   \Comment{$\xbegin(y) \equiv \xbegin_{y-1}$}
-\State $\xend \gets [0]$   \Comment{$\xend(y) \equiv \xend_{y-1}$}
+\State $\xbegin \gets [0]$   \Comment{Zero-indexed: $\xbegin(y) \equiv \xbegin_{y-1}$}
+\State $\xend \gets [0]$   \Comment{Zero-indexed: $\xend(y) \equiv \xend_{y-1}$}
+\State $\ymin \gets [0]$   \Comment{Zero-indexed: $\ymin(x) \equiv \ymin_{x-1}$}
+\State $\ymax \gets [0]$   \Comment{Zero-indexed: $\ymax(x) \equiv \ymax_{x-1}$}
 \State $(x,y) \gets (0,0)$
 \State \For{$k \in \statepath$}
 \State \If{$k \in \{\mat,\del\}$}
@@ -1237,9 +1239,22 @@ The pseudocode is given in \algoref{pathband}.
 \State $\xbegin \gets \xbegin + [\max(0,\lceil x - K/2 \rceil)]$
 \State $\xend \gets \xend + [\lfloor x + K/2 \rfloor + 1]$
 \EndIf
+\State \If{$k \in \{\mat,\del\}$}
+\State $\ymin \gets \ymin + [y]$
+\State $\ymax \gets \ymax + [y]$
+\ElsIf{$k = \ins$}
+\State $\ymax(x) \gets \ymax(x) + 1$
+\EndIf
 \EndFor
-\State \For{$y' = 0$ to $y$}
-\State $\xend(y') \gets \min(y+1,\xend(y'))$
+\State $(\len_x,\len_y) \gets (x,y)$
+\State \For{$y = 0$ to $\len_y$}
+\State \While{$\xbegin(y) > 0$ and $y - \ymax(\xbegin(y)-1) \leq K/2$}
+\State $\xbegin(y) \gets \xbegin(y) - 1$
+\EndWhile
+\State \While{$\xend(y) < \len_x+1$ and $\ymin(\xend(y)) - y \leq K/2$}
+\State $\xend(y) \gets \xend(y) + 1$
+\EndWhile
+\State $\xend(y) \gets \min(\len_x+1,\xend(y))$
 \EndFor
 \\
 \Return $(\xbegin,\xend)$
