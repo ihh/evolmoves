@@ -128,6 +128,7 @@
 \newcommand\pathprob{{\tt PathProb}}
 \newcommand\felspartial{{\tt ColumnProfile}}
 \newcommand\felslike{{\tt ColumnProb}}
+\newcommand\colresidues{{\tt ColumnResidues}}
 \newcommand\rootpswm{{\tt RootProfile}}
 \newcommand\envelopefor{{\tt EnvelopeFor}}
 \newcommand\alignband{{\tt AlignmentBandedEnvelope}}
@@ -512,11 +513,13 @@ pairwise alignments for sequence lengths $(U,V)$ by
 \]
 and the set of all valid branch-alignment mappings by
 \[
-\allpairwisefortreelen(\tree,\len) = \{ \pairwise \in \dicts(\tree,\allpairwise(\infty,\infty)): \pairwise_{(m,n)} \in \allpairwise(\len_m,\len_n)\ \forall (m,n) \in \tree \}
+\allpairwisefortreelen(\tree,\len) = \{ {\bf a} \in \dicts(\tree,\allpairwise(\infty,\infty)): {\bf a}_{(m,n)} \in \allpairwise(\len_m,\len_n)\ \forall (m,n) \in \tree \}
 \]
 
-We will consider $\pairwise \in \allpairwisefortreelen(\tree,\len)$ a random variable
-and write $\pairwise_{mn} \equiv \pairwise_{(m,n)}$ as a shorthand.
+Let $\pairwise \in \allpairwisefortreelen(\tree,\len)$ be a collection of
+alignment-valued random variables associated with the branches of $\tree$.
+We use $\pairwise_{mn} \equiv \pairwise_{(m,n)}$ as a shorthand for an individual
+branch alignment.
 
 The transpose of a pairwise alignment $a \in \allpairwise(U,V)$ is defined to be
 \[
@@ -554,6 +557,7 @@ a \compose b = \{ (i,k): \exists j, (i,j) \in a, (j,k) \in b \} \in \allpairwise
 \index{\buildmsa}
 \index{\getpair}
 \index{\alignedpos}
+\index{\colresidues}
 
 A partial order multiple sequence alignment (MSA) for sequence lengths $\len$
 is a set of {\em columns} $\msa = \{ (r,a): r \subseteq \nodeset, r \neq \emptyset,
@@ -579,6 +583,13 @@ Define the projection from MSAs to pairwise alignments
 and a function to look up the position in one sequence aligned to the position in another sequence
 \[
 \alignedpos_{mn}(i_m,\msa) = i_j \iff \exists (r,a) \in \msa: m,n \in r, a(m)=i_m, a(n)=i_j
+\]
+
+For an alignment column $(r,a) \in \msa$
+the map $s \in \dicts(r \cap \leafset,\obsalph)$ from leaf nodes to observed residues
+is given by the function
+\[
+s = \colresidues(a,\seq) = \{ (n,\omega): n \in \dictkeys(a) \cap \dictkeys(\seq), \omega = \seq_{n,a(n)} \}
 \]
 
 \section{Model}
@@ -644,10 +655,10 @@ M(\branch_{\canonical{mn}},\params) & = & \tkfcond(\insrate,\delrate,\fragext,\s
 \\
 \prob{\seq|\pairwise,\len,\tree,\branch,\params}
 & = &
- \prod_{(r,a) \in \msa} \prob{\{\seq_{n,a(n)}: n \in r \cap \leafset\}|\tree,\branch,\params}
- \\
- \prob{\{\seq_{n,a(n)}: n \in r \cap \leafset\}|\tree,\branch,\params} & = & \felslike(r,a,\tree,\branch,\submat,\eqm)
+ \prod_{(r,a) \in \msa} \prob{\obsfn(\ancseq_{n,a(n)})=\seq_{n,a(n)} \forall n \in r \cap \leafset|r,a,\tree,\branch,\params} \\
+ & = & \prod_{(r,a) \in \msa} \felslike(\colresidues(a,\seq),r,\tree,\branch,\submat,\eqm)
 \end{eqnarray*}
+
 
 \subsection{Pair HMMs}
 \subsubsection{Pair HMM definitions}
@@ -851,21 +862,21 @@ See \algoref{PairwiseTraceback}.
 
 \begin{algorithm}
 \index{\pairwisetrace}
-\caption{$\pairwisetrace(M,\len_x,\len_y,\pairwise)$}
+\caption{$\pairwisetrace(M,\len_x,\len_y,a)$}
 \alglabel{PairwiseTraceback}
 \algrequire{$M=(\states,\alphabet,{\bf t},{\bf e},\statetype)$
 (with $\smide \subseteq \states$), $\len_x,\len_y \geq 0$,
-$\pairwise \in \allpairwise(\len_x,\len_y)$}
-\algensure{$\statepath \sim \prob{\statepath|\pairwise}$}
+$a \in \allpairwise(\len_x,\len_y)$}
+\algensure{$\statepath \sim \prob{\statepath|a}$}
 \begin{algorithmic}
 \State $(i,j,k) \gets (0,0,\sta)$
 \State $\statepath \leftarrow [\sta]$
-\State \For{$(i',j') \in \pairwise$ (sorted lowest-first)}
+\State \For{$(i',j') \in a$ (sorted lowest-first)}
   \State $\statepath \gets \statepath + \gaptrace(M,k,\mat,i'-i-1,j'-j-1) + [\mat]$
   \State $(i,j,k) \leftarrow (i',j',\mat)$
 \EndFor
 \State $\statepath \gets \statepath + \gaptrace(M,k,\fin,\len_x-i,\len_y-j) + [\fin]$
-\State $p \gets \pathtransprob(\statepath,M) / \pairgapprob(\pairwise,\len_x,\len_y,M)$
+\State $p \gets \pathtransprob(\statepath,M) / \pairgapprob(a,\len_x,\len_y,M)$
 \\
 \Return $\statepath$, $p$
 \end{algorithmic}
@@ -991,21 +1002,20 @@ using the pseudocode of \algoref{aligntostate}.
 \index{\felspartial}
 \index{\felslike}
 
-Let $(r,a) \in \msa$ be a column of a MSA compatible with $(\nodeset,\tree)$.
-Thus $(r,\tree')$ is a subtree of $(\nodeset,\tree)$.
-
+Let $(r,a) \in \msa$ be a column of a multiple alignment compatible with $(\nodeset,\tree)$,
+and let $s = \colresidues(a,\seq) \in \dicts(r \cap \leafset,\obsalph)$ be the map from leaf nodes to observed residues for this column.
+Then
 \begin{eqnarray*}
-    \felslike(r,a,\tree,\branch,\submat,\eqm) & = & \prob{\{\seq_{n,a(n)}: n \in r \cap \leafset\}|\tree,\branch,\params} \\
-& = & \sum_{\omega \in \seqalph} \eqm_\omega \felsmx(\subroot(r),\omega)
-\quad \mbox{for any $\rootnode \in r$} \\
-    \felspartial(\rootnode,r,a,\tree,\branch,\submat) & = &
+ \prob{\obsfn(\ancseq_{n,a(n)})=\seq_{n,a(n)} \forall n \in r \cap \leafset|r,a,\tree,\branch,\params} & = & \felslike(s,r,\tree,\branch,\submat,\eqm) \\
+    \felslike(s,r,\tree,\branch,\submat,\eqm) & = & \sum_{\omega \in \seqalph} \eqm_\omega \felsmx(\subroot(r),\omega) \quad \mbox{for any $\rootnode \in r$} \\
+    \felspartial(s,\rootnode,r,\tree,\branch,\submat) & = &
     [\felsmx(\subroot(r),\omega)]_{\omega \in \seqalph}
 \end{eqnarray*}
 
 where, for $m \in r$ and $\omega \in \seqalph$,
 \begin{eqnarray*}
 \felsmx(m,\omega) & = &
-\prob{\{\seq_{n,a(n)}: n \in r \cap \leafdescendants(m,\tree)\}|\ancseq_{m,a(m)}=\omega,\tree,\branch,\params}
+\prob{\obsfn(\ancseq_{n,a(n)})=\seq_{n,a(n)} \forall n \in r \cap \leafset|\ancseq_{m,a(m)}=\omega,r,a,\tree,\branch,\params}
 \\ & = &
 \left\{ \begin{array}{ll}
 \displaystyle
@@ -1013,7 +1023,7 @@ where, for $m \in r$ and $\omega \in \seqalph$,
 \sum_{\omega' \in \seqalph}
 \exp(\submat \branch_{\canonical{mn}})_{\omega \omega'} \felsmx(n,\omega')
 & \mbox{if $m \notin \leafset$} \\
-\delta(\obsfn(\omega) = \seq_{m,a(m)}) & \mbox{if $m \in \leafset$}
+\delta(\obsfn(\omega) = s_m) & \mbox{if $m \in \leafset$}
     \end{array} \right.
 \end{eqnarray*}
 
@@ -1027,7 +1037,7 @@ where, for $m \in r$ and $\omega \in \seqalph$,
 \]
 where $\rootnode \in \nodeset$, $\msa$ is compatible with $(\nodeset,\tree)$, and
 \[
-W_{a(\rootnode)} = \felspartial(\rootnode,r,a,\tree,\branch,\submat)
+W_{a(\rootnode)} = \felspartial(\colresidues(a,\seq),\rootnode,r,\tree,\branch,\submat)
 \quad \forall\ (r,a) \in \msa: \rootnode \in r
 \]
 
@@ -1116,16 +1126,16 @@ i.e. by the functions $\xbegin(y)=0$ and $\xend(y)=\len_x+1$.
 \subsubsection{Banded envelope around a pairwise alignment}
 \index{\alignband}
 
-Let $\pairwise$ be a pairwise alignment and let
+Let $a \in \allpairwise(\len_x,\len_y)$ be a pairwise alignment and let
 $y=f(x)$ be the piecewise linear curve that runs from $(0,0)$ through each point $(x,y)$ in the alignment to $(\len_x+1,\len_y+1)$, so
 \[
 f(x) = \yprev(x) + (x - \xprev(x)) \frac{\ynext(x)-\yprev(x)}{\xnext(x)-\xprev(x)}
 \]
 where
 \begin{eqnarray*}
-\pairwise' & = & \pairwise \cup \{ (0,0), (\len_x+1,\len_y+1) \} \\
-(\xprev(x),\yprev(x)) & = & \max \{ (x',y') \in \pairwise',x' \leq x \} \\
-(\xnext(x),\ynext(x)) & = & \min \{ (x',y') \in \pairwise',x' > x \}
+a' & = & a \cup \{ (0,0), (\len_x+1,\len_y+1) \} \\
+(\xprev(x),\yprev(x)) & = & \max \{ (x',y') \in a',x' \leq x \} \\
+(\xnext(x),\ynext(x)) & = & \min \{ (x',y') \in a',x' > x \}
 \end{eqnarray*}
 Note that, by the monotonic property of pairwise alignments, the inverse of this function
 exists and is readily computable by exchanging $x$'s and $y$'s
@@ -1134,13 +1144,13 @@ f^{-1}(y) = \xprev'(y) + (y - \yprev'(y)) \frac{\xnext'(y)-\xprev'(y)}{\ynext'(y
 \]
 where
 \begin{eqnarray*}
-(\xprev'(y),\yprev'(y)) & = & \max \{ (x',y') \in \pairwise',y' \leq y \} \\
-(\xnext'(y),\ynext'(y)) & = & \min \{ (x',y') \in \pairwise',y' > y \}
+(\xprev'(y),\yprev'(y)) & = & \max \{ (x',y') \in a',y' \leq y \} \\
+(\xnext'(y),\ynext'(y)) & = & \min \{ (x',y') \in a',y' > y \}
 \end{eqnarray*}
 
-The $K$-banded envelope around a pairwise alignment $\pairwise$ is defined by
+The $K$-banded envelope around a pairwise alignment $a$ is defined by
 \begin{eqnarray*}
-\lefteqn{\alignband(\len_x,\len_y,\pairwise,K) =} & & \\
+\lefteqn{\alignband(\len_x,\len_y,a,K) =} & & \\
 & & \envelopefor \left( \left\{ (x,y): \min\left(|y-f(x)|,|x-f^{-1}(y)|\right) \leq \frac{K}{2} \right\} \right)
 \end{eqnarray*}
 
@@ -1148,16 +1158,16 @@ While this is a complete definition, some additional care is required for an eff
 The code for this is shown in \algoref{alignband}.
 
 \begin{algorithm}
-\caption{$\alignband(\len_x,\len_y,\pairwise,K)$}
+\caption{$\alignband(\len_x,\len_y,a,K)$}
 \index{\alignband}
 \alglabel{alignband}
-\algrequire{Pairwise alignment $\pairwise \in \allpairwise(\len_x,\len_y)$, band width $K$}
+\algrequire{Pairwise alignment $a \in \allpairwise(\len_x,\len_y)$, band width $K$}
 \algensure{$K$-banded alignment envelope}
 \begin{algorithmic}
 \State $f \gets [0]$   \Comment{Zero-indexed: $f(x) \equiv f_{x-1}$}
 \State $f^{-1} \gets [0]$   \Comment{Zero-indexed: $f^{-1}(y) \equiv f^{-1}_{y-1}$}
 \State $(x,y) \gets (0,0)$
-\State \For{$(\xnext,\ynext) \in \pairwise \cup \{(\len_x+1,\len_y+1)\}$ (sorted in increasing order)}
+\State \For{$(\xnext,\ynext) \in a \cup \{(\len_x+1,\len_y+1)\}$ (sorted in increasing order)}
 \State $(\xprev,\yprev) \gets (x,y)$
 \State \While{$x < \xnext$}
 \State $x \gets x+1$
@@ -2406,7 +2416,7 @@ Our goal is to split branch $\canonical{ln}$ by inserting a midpoint node $m$
 split $\statepath^{(ln)}$ into $\statepath^{(lm)} \cdot \statepath^{(mn)}$
 (thereby inferring a sequence length $\len_m$ and probability profile for node $m$),
 and then attach the new node $m$ to node $x$, creating a new branch $(m,x)$
-with an associated state path $\statepath^{(mx)}$ and pairwise alignment $\pairwise^{(mx)}$
+with an associated state path $\statepath$ and pairwise alignment $a$
 (this latter step uses the node-to-node-alignment of \secref{alignnodes}).
 The newly joined tree will (for our purposes) be rooted at $l$.
 
