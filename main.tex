@@ -307,9 +307,16 @@ and the realignment kernel for arbitrary subtrees (\secref{alignsubtree}).
 \index{Deletion rate ($\delrate$)}
 \index{Fragment extension probability ($\fragext$)}
 
-The underlying evolutionary model we are assuming for indels is the General Geometric Indel (GGI) model
-\cite{Holmes2020,DeMaio2020},
-which has parameters $(\insrate_0,\delrate_0,x,y)$.
+Ideally, the underlying evolutionary model we'd use for indels would be the General Geometric Indel (GGI) model \cite{Holmes2020,DeMaio2020}.
+The GGI model is, in some sense, the maximum-entropy indel model for a given
+expected rate and length of indels.
+Unfortunately, the probability distributions of aligned ancestor-descendant sequences
+at finite times under this model are hard to solve.
+It turns out that the pairwise alignment distributions under the GGI model are well approximated by the TKF92 model \cite{ThorneEtAl92}, so we use that model for inference.
+In this section we discuss the relationship between the models
+and, in particular, how we can map parameters between them in a principled way.
+
+The GGI model has parameters $(\insrate_0,\delrate_0,x,y)$.
 In this model, the instantaneous rate of insertion of $k$
 residues at any available site is $\insrate_0 x^{k-1} (1-x)$
 (with the residues themselves sampled from a stationary distribution),
@@ -325,11 +332,8 @@ The probability that a sequence has length $n$ at equilibrium is $(x/y)^n(1-x/y)
 so the expected sequence length at equilibrium
 is $\ell_{\ggi} = \frac{x/y}{1-x/y} = \frac{1}{y/x-1}$.
 
-It turns out that pairwise distributions of aligned ancestor-descendant sequences
-at finite times under the GGI model are well approximated by the TKF92 model \cite{ThorneEtAl92},
-which has parameters $(\insrate,\delrate,\fragext)$.
-However, matching the parameters of these models takes care.
-In the TKF92 model,
+The TKF92 model has parameters $(\insrate,\delrate,\fragext)$.
+In this model,
 $k$-residue fragments (where $k>0$ and $\prob{k} = \fragext^{k-1}(1-\fragext)$) are inserted and deleted at rates $\insrate,\delrate$.
 The rate at which any given residue is deleted
 is just the rate at which its fragment is deleted, $\delrate$.
@@ -511,15 +515,21 @@ pairwise alignments for sequence lengths $(U,V)$ by
 (i < i' \iff j < j'))
 \}
 \]
-and the set of all valid branch-alignment mappings by
+and the set of all valid and complete branch-alignment mappings by
 \[
-\allpairwisefortreelen(\tree,\len) = \{ {\bf a} \in \dicts(\tree,\allpairwise(\infty,\infty)): {\bf a}_{(m,n)} \in \allpairwise(\len_m,\len_n)\ \forall (m,n) \in \tree \}
+\allpairwisefortreelen(\tree,\len) = \left\{ {\bf a} \in \dicts(\tree,\allpairwise(\infty,\infty)):
+|{\bf a}| = |\tree|,\ {\bf a}_{(m,n)} \in \allpairwise(\len_m,\len_n)
+\ \forall (m,n) \in \tree \right\}
 \]
 
 Let $\pairwise \in \allpairwisefortreelen(\tree,\len)$ be a collection of
 alignment-valued random variables associated with the branches of $\tree$.
 We use $\pairwise_{mn} \equiv \pairwise_{(m,n)}$ as a shorthand for an individual
 branch alignment.
+(These branch alignments may be regarded as summaries of the Pair HMM state paths relating the sequences, specifying the coordinates of the match states;
+however, those state paths are part of the TKF92 approximation to GGI
+and depend on the choice of root node, so we do not explicitly include them as part of
+the model at this stage, but just introduce them as auxiliary variables when we have to.)
 
 The transpose of a pairwise alignment $a \in \allpairwise(U,V)$ is defined to be
 \[
