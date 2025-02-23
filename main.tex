@@ -1107,8 +1107,9 @@ The envelope implies a set of points
 and an associated indicator function
 
 \[
-V_\delta(x,y) = \delta\left(\xbegin(y) \leq x < \xend(y)\right) = \delta((x,y) \in {\cal V})
+V_\delta(x,y,k) = \delta\left(\xbegin(y) \leq x < \xend(y)\right) = \delta((x,y) \in {\cal V})
 \]
+(Here the third argument $k$ is a state index. The definitions given so far have included nothing about state, and we will assume in most cases that the indicator doesn't depend on $k$, i.e. all states are in the envelope. However, for local envelopes it is useful to constrain the state more tightly in some regions.)
 
 Conversely we can define an envelope from a set of points
 \begin{eqnarray*}
@@ -1317,12 +1318,24 @@ and $c'=(x',y'), c_1=(x_1,y_1), c_2=(x_2,y_2) \in a$ are coordinates with $x_1 <
 \end{eqnarray*}
 The \localalignband\ constrains the alignment to the most likely state path except in a banded central region
 \[
-\localalignband(\len_x,\len_y,a,K,c_1,c_2) = \localenvelope(V_p,V_a,c_1,c_2)
+\localalignband(\len_x,\len_y,a,K,c_1,c_2) = \localenvelope(V^{(p)},V^{(a)},c_1,c_2)
 \]
 \begin{eqnarray*}
-V_p & = & \pathband(\aligntostate(a,\len_x,\len_y),0) \\
-V_a & = & \alignband(\len_x,\len_y,a,K),c_1,c_2)
+V^{(p)} & = & \pathband(\aligntostate(a,\len_x,\len_y),0) \\
+V^{(a)} & = & \alignband(\len_x,\len_y,a,K),c_1,c_2)
 \end{eqnarray*}
+We also stipulate that, for the path-based envelope $V^{(p)}$,
+the indicator function $V^{(p)}_\delta(x,y,k)$ returns 0 unless
+state $k$ is in the ML state path at position $(x,y)$.
+(This is only necessary to close a loophole: without it,
+envelopes for state path segments with an $\ins\del$ or $\del\ins$ transition,
+like $\ldots\to\ins\to\del\to\ldots$, could cut the corner diagonally
+by introducing an extra match, when the whole purpose of local envelopes
+is to freeze the alignment outside the central region.
+We thus mention it as an exception rather than including it in the formal description, since it only applies to local envelopes,
+and it occurs outside the region where we perform any calculation;
+still, if necessary, the above definitions can
+be made complete e.g. by equipping all envelopes with an extra function specifying the available states for each cell.)
 
 \subsection{Pair HMM alignment algorithms}
 
@@ -1366,7 +1379,7 @@ $\seqx \in \Re^{\len_x \times |\alphabet|}$,
 $\seqy \in \Re^{\len_y \times |\alphabet|}$
 be position-specific weight matrices.
 
-Let $V_\delta(i,j)$ be the indicator function for the alignment envelope.
+Let $V_\delta(i,j,k)$ be the indicator function for the alignment envelope.
 
 \begin{eqnarray*}
 \fwdmatrix(\seqx,\seqy,V,(\states,\alphabet,{\bf t},{\bf e},\statetype)) & = & F \\
@@ -1386,7 +1399,7 @@ F(i-\Delta_{\mat\del}(k),j-\Delta_{\mat\ins}(k),k') t_{k'k}
 \end{array}
 \right.
 \\
-E_k(i,j) & = & V_\delta(i,j)
+E_k(i,j) & = & V_\delta(i,j,k)
 \times \left\{
 \begin{array}{ll}
 \displaystyle
