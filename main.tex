@@ -1142,19 +1142,16 @@ The indicator function depends only on this set, not on $k$
 \envindicator_{\left[\xbegin, \xend\right]}(x,y,k) = \delta\left(\xbegin(y) \leq x < \xend(y)\right) = \delta((x,y) \in \envset)
 \]
 
-Conversely we can define such an envelope from a set of $(x,y)$ points
+Conversely we can define such an envelope from a set
+$\envset \subseteq [0,\len_x] \times [0,\len_y]$
 \begin{eqnarray*}
 \envelopefor(\envset) & = & \envindicator_{\left[ \xbegin_\envset, \xend_\envset \right]} \\
-    \xbegin_\envset(0) & = & \min\left( \{0\} \cup  \{ x: (x,0) \in \envset \} \right) \\
-      \xend_\envset(0) & = & 1 + \max \left( \{0\} \cup \{ x: (x,0) \in \envset \} \right) \\
-    \xbegin_\envset(y) & = & \min \left( \{ \xend_\envset(y-1) \} \cup \{ x: (x,y) \in \envset \} \right) \quad \mbox{for $y > 0$} \\
-      \xend_\envset(y) & = & \max \left( \{ \xend_\envset(y-1) \} \cup \{ x + 1: (x,y) \in \envset \} \right) \quad \mbox{for $y > 0$}
+    \xbegin_\envset(y) & = & \min \{ x: (x,y) \in \envset \} \\
+      \xend_\envset(y) & = & \max \{ x: (x-1,y) \in \envset \}
 \end{eqnarray*}
-Note that this definition may (for some sets $\envset$) yield an
-envelope whose set of contained points is a strict superset of $\envset$.
-In particular it includes extra terms in $\xbegin$ which we have added
-to ensure that the envelopes we later introduce (specifically \alignband)
-remain connected even when there are big deletions.
+Note that an envelope so constructed is not guaranteed to
+cover the start and end corners of the DP matrix,
+nor to allow paths with big deletions.
 
 \subsubsection{Full envelope}
 \index{\fullenvelope}
@@ -1169,31 +1166,20 @@ i.e. by the functions $\xbegin(y)=0$ and $\xend(y)=\len_x+1$.
 \index{\alignband}
 
 Let $a \in \allpairwise(\len_x,\len_y)$ be a pairwise alignment and let
-$y=f(x)$ be the piecewise linear curve that runs from $(0,0)$ through each point $(x,y)$ in the alignment to $(\len_x+1,\len_y+1)$, so
+$x=f(y)$ be the piecewise linear curve that runs from $(0,0)$ through each point $(x,y)$ in the alignment to $(\len_x+1,\len_y+1)$, so
 \[
-f(x) = \yprev(x) + (x - \xprev(x)) \frac{\ynext(x)-\yprev(x)}{\xnext(x)-\xprev(x)}
+f(y) = \xprev(y) + (y - \yprev(y)) \frac{\xnext(y)-\xprev(y)}{\ynext(y)-\yprev(y)}
 \]
 where
 \begin{eqnarray*}
-a' & = & a \cup \{ (0,0), (\len_x+1,\len_y+1) \} \\
-(\xprev(x),\yprev(x)) & = & \max \{ (x',y') \in a',x' \leq x \} \\
-(\xnext(x),\ynext(x)) & = & \min \{ (x',y') \in a',x' > x \}
-\end{eqnarray*}
-Note that, by the monotonic property of pairwise alignments, the inverse of this function
-exists and is readily computable by exchanging $x$'s and $y$'s
-\[
-f^{-1}(y) = \xprev'(y) + (y - \yprev'(y)) \frac{\xnext'(y)-\xprev'(y)}{\ynext'(y)-\yprev'(y)}
-\]
-where
-\begin{eqnarray*}
-(\xprev'(y),\yprev'(y)) & = & \max \{ (x',y') \in a',y' \leq y \} \\
-(\xnext'(y),\ynext'(y)) & = & \min \{ (x',y') \in a',y' > y \}
+(\xprev(y),\yprev(y)) & = & \max \{ (x',y') \in a',y' \leq y \} \\
+(\xnext(y),\ynext(y)) & = & \min \{ (x',y') \in a',y' > y \}
 \end{eqnarray*}
 
 The $K$-banded envelope around a pairwise alignment $a$ is defined by
 \begin{eqnarray*}
 \lefteqn{\alignband(\len_x,\len_y,a,K) =} & & \\
-& & \envelopefor \left( \left\{ (x,y): \min\left(|y-f(x)|,|x-f^{-1}(y)|\right) \leq \frac{K}{2} \right\} \right)
+& & \envelopefor \left( \left\{ (x,y): |x-f(y)| \leq \frac{K}{2} \right\} \right)
 \end{eqnarray*}
 
 An efficient implementation is given in \algoref{alignband}.
@@ -1205,34 +1191,21 @@ An efficient implementation is given in \algoref{alignband}.
 \algrequire{Pairwise alignment $a \in \allpairwise(\len_x,\len_y)$, band width $K$}
 \algensure{$K$-banded alignment envelope}
 \begin{algorithmic}
-\State $f \gets [0]$   \Comment{Zero-indexed: $f(x) \equiv f_{x-1}$}
-\State $f^{-1} \gets [0]$   \Comment{Zero-indexed: $f^{-1}(y) \equiv f^{-1}_{y-1}$}
+\State $f \gets [0]$   \Comment{Zero-indexed: $f(y) \equiv f_{y-1}$}
 \State $(x,y) \gets (0,0)$
 \State \For{$(\xnext,\ynext) \in a \cup \{(\len_x+1,\len_y+1)\}$ (sorted in increasing order)}
 \State $(\xprev,\yprev) \gets (x,y)$
-\State \While{$x < \xnext$}
-\State $x \gets x+1$
-\State $f \gets f + [\yprev + (x - \xprev) (\ynext - \yprev) / (\xnext - \xprev)]$
-\EndWhile
+\State $x \gets \next$
 \State \While{$y < \ynext$}
 \State $y \gets y+1$
-\State $f^{-1} \gets f^{-1} +  [\xprev + (y - \yprev) (\xnext - \xprev) / (\ynext - \yprev)]$
+\State $f \gets f +  [\xprev + (y - \yprev) (\xnext - \xprev) / (\ynext - \yprev)]$
 \EndWhile
 \EndFor
 \State $\xbegin \gets []$   \Comment{Zero-indexed: $\xbegin(y) \equiv \xbegin_{y-1}$}
 \State $\xend \gets []$   \Comment{Zero-indexed: $\xend(y) \equiv \xend_{y-1}$}
 \State \For{$y=0$ to $\len_y$}
-\State $i \gets \max(0, \lceil f^{-1}(y) - K/2 \rceil)$
-\State $j \gets \min(\len_x+1, \lfloor f^{-1}(y) + K/2 \rfloor + 1)$
-\State \While{$i > 0$ and $y - f(i-1) \leq K/2$}
-\State $i \gets i-1$
-\EndWhile
-\State \While{$j < \len_x + 1$ and $f(j) - y \leq K/2$}
-\State $j \gets j+1$
-\EndWhile
-\State \If{$y > 0$}
-\State $i \gets \min(i,\xend(y-1))$  \Comment{Keep envelope connected}
-\EndIf
+\State $i \gets \max(0, \lceil f(y) - K/2 \rceil)$
+\State $j \gets \min(\len_x+1, \lfloor f(y) + K/2 \rfloor + 1)$
 \State $\xbegin \gets \xbegin + [i]$
 \State $\xend \gets \xend + [j]$
 \EndFor
