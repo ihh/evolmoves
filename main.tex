@@ -120,6 +120,8 @@
 \newcommand\getpair{{\tt GetPair}}
 \newcommand\alignedpos{{\tt AlignedPos}}
 
+\newcommand\envindicator{V^{(\delta)}}
+\newcommand\envset{{\cal V}}
 \newcommand\allenvelopes{\mathbb{V}}
 
 \newcommand\targetdist{{\tt TargetDistribution}}
@@ -131,8 +133,9 @@
 \newcommand\colresidues{{\tt ColumnResidues}}
 \newcommand\rootpswm{{\tt RootProfile}}
 \newcommand\envelopefor{{\tt EnvelopeFor}}
+\newcommand\pathset{{\tt StatePathCoords}}
+\newcommand\pathenv{{\tt StatePathEnvelope}}
 \newcommand\alignband{{\tt AlignmentBandedEnvelope}}
-\newcommand\pathband{{\tt PathBandedEnvelope}}
 \newcommand\fullenvelope{{\tt FullEnvelope}}
 \newcommand\hybridenvelope{{\tt HybridEnvelope}}
 \newcommand\localenvelope{{\tt LocalEnvelope}}
@@ -950,8 +953,9 @@ Finally, putting these together,
 \index{\anclen}
 \index{\desclen}
 
-Let $\statepath \in \states^+$ be a path through a state space $\states=\smide$.
-Define $C_n(\Psi) = | \{ n: n \leq m, \statepath_m \in \Psi \} |$.
+Let $\statepath \in \states^+$ be a path through a state space $\states$
+with state type function $\statetype$.
+Define $C_n(\Psi) = | \{ n: n \leq m, \statetype(\statepath_m) \in \Psi \} |$.
 Then
 \begin{eqnarray*}
 \statetoalign(\statepath)
@@ -1088,39 +1092,66 @@ The recursions in \secref{felsenstein} can be optimized accordingly.
 
 \subsubsection{Alignment envelope definitions}
 \index{\envelopefor}
-\index{Envelopes (${\cal V},\allenvelopes$)}
+\index{Envelopes ($\envset,\allenvelopes$)}
 
-An alignment envelope for two sequences of lengths $(\len_x,\len_y)$
-is a pair of functions $V = \left( \xbegin, \xend \right) \in \allenvelopes(\len_x,\len_y)$
+An alignment envelope for two sequences of lengths $\len_x,\len_y$
+and an HMM state space $\states$ is an indicator function
+\[
+\envindicator:[0,\len_x] \times [0,\len_y] \times \states \to \{0,1\}
+\]
+specifying whether cell $(x,y,k)$ is included in the envelope.
+Let $\allenvelopes(\len_x,\len_y,\states)$ be the set of all such indicator functions.
+Typical implementations will also provide an efficient iterator over all included cells.
+
+We will consider two kinds of envelope:
+state-constrained envelopes which are constrained to follow a state path exactly,
+and state-unconstrained in which cells are allowed or disallowed
+by their $x,y$ coordinates (with all states $k$ allowed).
+
+\subsubsection{State-constrained}
+
+For a state path $\statepath$ through a state space $\states$
+with state type function $\statetype$,
+the set of (ancestor, descendant, state) cell coordinates visited by the path is
+\[
+\pathset(\statepath)
+=
+\{ (C_n(\{\mat,\del\}), C_n(\{\mat,\ins\}), \statepath_n): 1 \leq n \leq |\statepath| \} \\
+\]
+with $C_n$ defined as in \secref{statetoalign}.
+
+The state-constrained envelope $\pathenv(\statepath)$ is just the indicator function for membership of this set.
+
+\subsubsection{State-unconstrained}
+
+A state-unconstrained alignment envelope is defined by a pair of functions
+$\left( \xbegin, \xend \right)$
 mapping $x$-indices to right-open $y$-intervals
-\[
-\allenvelopes(\len_x,\len_y) = \left\{ (\xbegin, \xend):
-\xbegin:[0,\len_y] \to [0,\len_x],
-\xend:[0,\len_y] \to [0,\len_x+1],
-\xbegin(y) \leq \xend(y)\ \forall y
-\right\}
-\]
-The envelope implies a set of points
-\[
-{\cal V} = \{ (x,y): x,y \in \nonnegs, 0 \leq y \leq \len_y, \xbegin(y) \leq x < \xend(y) \}
-\]
-and an associated indicator function
+and satisfying
+$\xbegin:[0,\len_y] \to [0,\len_x]$,
+$\xend:[0,\len_y] \to [0,\len_x+1]$),
+and $\xbegin(y) \leq \xend(y)\ \forall y$.
 
+The envelope implies a set of $(x,y)$ points
 \[
-V_\delta(x,y,k) = \delta\left(\xbegin(y) \leq x < \xend(y)\right) = \delta((x,y) \in {\cal V})
+\envset = \{ (x,y): x,y \in \nonnegs, 0 \leq y \leq \len_y, \xbegin(y) \leq x < \xend(y) \}
 \]
-(Here the third argument $k$ is a state index. The definitions given so far have included nothing about state, and we will assume in most cases that the indicator doesn't depend on $k$, i.e. all states are in the envelope. However, for local envelopes it is useful to constrain the state more tightly in some regions.)
 
-Conversely we can define an envelope from a set of points
+The indicator function depends only on this set, not on $k$
+\[
+\envindicator_{\left[\xbegin, \xend\right]}(x,y,k) = \delta\left(\xbegin(y) \leq x < \xend(y)\right) = \delta((x,y) \in \envset)
+\]
+
+Conversely we can define such an envelope from a set of $(x,y)$ points
 \begin{eqnarray*}
-\envelopefor({\cal V}) & = & \left( \xbegin_{\cal V}, \xend_{\cal V} \right) \\
-    \xbegin_{\cal V}(0) & = & \min\left( \{0\} \cup  \{ x: (x,0) \in {\cal V} \} \right) \\
-      \xend_{\cal V}(0) & = & 1 + \max \left( \{0\} \cup \{ x: (x,0) \in {\cal V} \} \right) \\
-    \xbegin_{\cal V}(y) & = & \min \left( \{ \xend_{\cal V}(y-1) \} \cup \{ x: (x,y) \in {\cal V} \} \right) \quad \mbox{for $y > 0$} \\
-      \xend_{\cal V}(y) & = & \max \left( \{ \xend_{\cal V}(y-1) \} \cup \{ x + 1: (x,y) \in {\cal V} \} \right) \quad \mbox{for $y > 0$}
+\envelopefor(\envset) & = & \envindicator_{\left[ \xbegin_\envset, \xend_\envset \right]} \\
+    \xbegin_\envset(0) & = & \min\left( \{0\} \cup  \{ x: (x,0) \in \envset \} \right) \\
+      \xend_\envset(0) & = & 1 + \max \left( \{0\} \cup \{ x: (x,0) \in \envset \} \right) \\
+    \xbegin_\envset(y) & = & \min \left( \{ \xend_\envset(y-1) \} \cup \{ x: (x,y) \in \envset \} \right) \quad \mbox{for $y > 0$} \\
+      \xend_\envset(y) & = & \max \left( \{ \xend_\envset(y-1) \} \cup \{ x + 1: (x,y) \in \envset \} \right) \quad \mbox{for $y > 0$}
 \end{eqnarray*}
-Note that this definition may (for some sets ${\cal V}$) yield an
-envelope whose set of contained points is a strict superset of ${\cal V}$.
+Note that this definition may (for some sets $\envset$) yield an
+envelope whose set of contained points is a strict superset of $\envset$.
 In particular it includes extra terms in $\xbegin$ which we have added
 to ensure that the envelopes we later introduce (specifically \alignband)
 remain connected even when there are big deletions.
@@ -1128,9 +1159,9 @@ remain connected even when there are big deletions.
 \subsubsection{Full envelope}
 \index{\fullenvelope}
 
-The full envelope is defined by
+The full state-unconstrained envelope is defined by
 \[
-\fullenvelope(\len_x,\len_y) = \envelopefor \left( [0, \len_x] \times [0, \len_y] \right)
+\fullenvelope(\len_x,\len_y) = \envelopefor \left( \{0\ldots\len_x\} \times \{0\ldots\len_y\} \right)
 \]
 i.e. by the functions $\xbegin(y)=0$ and $\xend(y)=\len_x+1$.
 
@@ -1165,8 +1196,7 @@ The $K$-banded envelope around a pairwise alignment $a$ is defined by
 & & \envelopefor \left( \left\{ (x,y): \min\left(|y-f(x)|,|x-f^{-1}(y)|\right) \leq \frac{K}{2} \right\} \right)
 \end{eqnarray*}
 
-While this is a complete definition, some additional care is required for an efficient implementation (i.e. without explicitly constructing the set ${\cal V}$).
-The code for this is shown in \algoref{alignband}.
+An efficient implementation is given in \algoref{alignband}.
 
 \begin{algorithm}
 \caption{$\alignband(\len_x,\len_y,a,K)$}
@@ -1212,130 +1242,37 @@ The code for this is shown in \algoref{alignband}.
 \end{algorithm}
 
 
-\subsubsection{Banded envelope around a state path}
-\index{\pathband}
-
-For a state path $\statepath$
-through a state space $\states \supset \{\mat,\ins,\del\}$ 
-the set of (ancestor,descendant) indices visited by the path is
-\[
-{\cal V}_{\statepath}
-=
-\{ (C_n(\{\mat,\del\}), C_n(\{\mat,\ins\})): 0 \leq n \leq |\statepath| \} \\
-\]
-with $C_n$ defined as in \secref{statetoalign}.
-Using this we can define functions
-\begin{eqnarray*}
-    \xmin(y) & = & \min \{ x: (x,y) \in {\cal V}_{\statepath} \} \\
-    \xmax(y) & = & \max \{ x: (x,y) \in {\cal V}_{\statepath} \} \\
-    \ymin(y) & = & \min \{ y: (x,y) \in {\cal V}_{\statepath} \} \\
-    \xmax(y) & = & \max \{ y: (x,y) \in {\cal V}_{\statepath} \}
-\end{eqnarray*}
-and a $K$-banded envelope around the path
-\begin{eqnarray*}
-\lefteqn{\pathband(\statepath,K) =} & & \\
-& & \envelopefor \left( \left\{ (x,y): \min\left(|y-\ymin(x)|,|y-\ymax(x)|,|x-\xmin(y)|,|x-\xmax(y)|\right) \leq \frac{K}{2} \right\} \right)
-\end{eqnarray*}
-
-As with $\alignband$, some additional work is needed to turn this into a linear-time
-implementation.
-The pseudocode is given in \algoref{pathband}.
-
-\begin{algorithm}
-\caption{$\pathband(\statepath,K)$}
-\index{\pathband}
-\alglabel{pathband}
-\algrequire{State path $\statepath$, band width $K$}
-\algensure{$K$-banded path envelope}
-\begin{algorithmic}
-\State $\xbegin \gets [0]$   \Comment{Zero-indexed: $\xbegin(y) \equiv \xbegin_{y-1}$}
-\State $\xend \gets [0]$   \Comment{Zero-indexed: $\xend(y) \equiv \xend_{y-1}$}
-\State $\ymin \gets [0]$   \Comment{Zero-indexed: $\ymin(x) \equiv \ymin_{x-1}$}
-\State $\ymax \gets [0]$   \Comment{Zero-indexed: $\ymax(x) \equiv \ymax_{x-1}$}
-\State $(x,y) \gets (0,0)$
-\State \For{$k \in \statepath$}
-\State \If{$k \in \{\mat,\del\}$}
-\State $x \gets x+1$
-\State \If{$k = \del$}
-\State $\xend(y) \gets \xend(y) + 1$
-\EndIf
-\EndIf
-\State \If{$k \in \{\mat,\ins\}$}
-\State $y \gets y+1$
-\State $\xbegin \gets \xbegin + [\max(0,\lceil x - K/2 \rceil)]$
-\State $\xend \gets \xend + [\lfloor x + K/2 \rfloor + 1]$
-\EndIf
-\State \If{$k \in \{\mat,\del\}$}
-\State $\ymin \gets \ymin + [y]$
-\State $\ymax \gets \ymax + [y]$
-\ElsIf{$k = \ins$}
-\State $\ymax(x) \gets \ymax(x) + 1$
-\EndIf
-\EndFor
-\State $(\len_x,\len_y) \gets (x,y)$
-\State \For{$y = 0$ to $\len_y$}
-\State \While{$\xbegin(y) > 0$ and $y - \ymax(\xbegin(y)-1) \leq K/2$}
-\State $\xbegin(y) \gets \xbegin(y) - 1$
-\EndWhile
-\State \While{$\xend(y) < \len_x+1$ and $\ymin(\xend(y)) - y \leq K/2$}
-\State $\xend(y) \gets \xend(y) + 1$
-\EndWhile
-\State $\xend(y) \gets \min(\len_x+1,\xend(y))$
-\EndFor
-\\
-\Return $(\xbegin,\xend)$
-\end{algorithmic}
-\end{algorithm}
-
-
 \subsubsection{Local envelope}
 \index{\hybridenvelope}
 \index{\localenvelope}
 \index{\localalignband}
 
-Suppose $V_1=(\xbegin_1,\xend_1),V_2=(\xbegin_2,\xend_2) \in \allenvelopes(\len_x,\len_y)$
-are envelopes,
+Suppose $\envindicator_1,\envindicator_2 \in \allenvelopes(\len_x,\len_y,\states)$
+are envelope indicators,
 $a \in \allpairwise(\len_x,\len_y)$ is a pairwise alignment,
 and $c'=(x',y'), c_1=(x_1,y_1), c_2=(x_2,y_2) \in a$ are coordinates with $x_1 < x_2$.
 
 \begin{eqnarray*}
-    \hybridenvelope(V_1,V_2,c') & = & (\xbegin_{12},\xend_{12}) \\
-    \xbegin_{12}(y) & = & \left\{
+    \hybridenvelope(\envindicator_1,\envindicator_2,c') & = & \envindicator_{12} \\
+    \envindicator_{12}(x,y,k) & = & \left\{
     \begin{array}{ll}
-    \xbegin_1(y) & \mbox{if $y < y'$} \\
-    \max(x',\xbegin_2(y)) & \mbox{if $y \geq y'$}
-    \end{array}
-    \right.
-\\
-    \xend_{12}(y) & = & \left\{
-    \begin{array}{ll}
-    \min(x',\xend_1(y)) & \mbox{if $y < y'$} \\
-    \xend_2(y) & \mbox{if $y \geq y'$}
+    \envindicator_1(x,y,k) & \mbox{if $x < x'$ and $y < y'$} \\
+    \envindicator_2(x,y,k) & \mbox{if $x \geq x'$ and $y \geq y'$} \\
+    0 & \mbox{otherwise}
     \end{array}
     \right.
 \\
 \localenvelope(V_1,V_2,c_1,c_2) & = & \hybridenvelope(\hybridenvelope((V_1,V_2),c_1),V_1,c_2)
 \end{eqnarray*}
-The \localalignband\ constrains the alignment to the most likely state path except in a banded central region
+The \localalignband\ constrains the alignment to the most likely state path except in a banded central region, flanked by match states at $c_1$ and $c_2$
 \[
 \localalignband(\len_x,\len_y,a,K,c_1,c_2) = \localenvelope(V^{(p)},V^{(a)},c_1,c_2)
 \]
+where
 \begin{eqnarray*}
-V^{(p)} & = & \pathband(\aligntostate(a,\len_x,\len_y),0) \\
-V^{(a)} & = & \alignband(\len_x,\len_y,a,K),c_1,c_2)
+V^{(p)} & = & \pathenv(\aligntostate(a,\len_x,\len_y)) \\
+V^{(a)} & = & \alignband(\len_x,\len_y,a,K)
 \end{eqnarray*}
-We also stipulate that, for the path-based envelope $V^{(p)}$,
-the indicator function $V^{(p)}_\delta(x,y,k)$ returns 0 unless
-state $k$ is in the ML state path at position $(x,y)$.
-(This is only necessary to close a loophole: without it,
-envelopes for state path segments with an $\ins\del$ or $\del\ins$ transition,
-like $\ldots\to\ins\to\del\to\ldots$, could cut the corner diagonally
-by introducing an extra match, when the whole purpose of local envelopes
-is to freeze the alignment outside the central region.
-We thus mention it as an exception rather than including it in the formal description, since it only applies to local envelopes,
-and it occurs outside the region where we perform any calculation;
-still, if necessary, the above definitions can
-be made complete e.g. by equipping all envelopes with an extra function specifying the available states for each cell.)
 
 \subsection{Pair HMM alignment algorithms}
 
@@ -1379,7 +1316,7 @@ $\seqx \in \Re^{\len_x \times |\alphabet|}$,
 $\seqy \in \Re^{\len_y \times |\alphabet|}$
 be position-specific weight matrices.
 
-Let $V_\delta(i,j,k)$ be the indicator function for the alignment envelope.
+Let $\envindicator(i,j,k)$ be the indicator function for the alignment envelope.
 
 \begin{eqnarray*}
 \fwdmatrix(\seqx,\seqy,V,(\states,\alphabet,{\bf t},{\bf e},\statetype)) & = & F \\
@@ -1399,7 +1336,7 @@ F(i-\Delta_{\mat\del}(k),j-\Delta_{\mat\ins}(k),k') t_{k'k}
 \end{array}
 \right.
 \\
-E_k(i,j) & = & V_\delta(i,j,k)
+E_k(i,j) & = & \envindicator(i,j,k)
 \times \left\{
 \begin{array}{ll}
 \displaystyle
@@ -1804,7 +1741,7 @@ considered during dynamic programming.
 In this case, we can calculate Hastings ratios based on the probability of having
 proposed a given pairwise alignment, and the target likelihood for that alignment.
 
-If we're using banded envelopes (\alignband\ or \pathband),
+If we're using banded envelopes (\alignband\ or \localalignband),
 then we can't assume that all state paths corresponding to a given
 pairwise alignment $a=\statetoalign(\statepath)$ have been considered during DP,
 since some might have been excluded by the envelope.
