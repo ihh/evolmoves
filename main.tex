@@ -1144,15 +1144,15 @@ to help keep the envelope connected
 \end{array} \right.
 \]
 (Note that the extra $\del$-states do not guarantee the envelope is connected.
-They do however preempt the major deficiency of the alignment-banded envelopes
-of \secref{alignband},
-which is that deletions larger than $K$ would otherwise force them to exceed the
-specified band width $K$ in order to remain connected.
-We still need some other requirements for connectivity, including
-$\xbegin(0)=0$, $\xend(y)>\xbegin(y)$, and $\xend(\len_y)=\len_x+1$.
-It is possible to keep adding shortcuts into the envelope to ease
+They do, however, head off the major deficiency the alignment-banded envelopes
+of \secref{alignband} would otherwise have,
+which is that deletions larger than $K$ in the guide alignment
+would force them to exceed the specified band width $K$ in order to remain connected.
+We still need some other requirements for connectivity, specifically
+$\xbegin(0)=0$, $\xend(\len_y)=\len_x+1$, $\xend(y)>\xbegin(y)$, and (for $y>0$) $\xend(y)>\xbegin(y-1)$.
+It is possible to keep adding paths into the envelope to ease
 the burden of keeping it connected, but this comes at a cost of making
-the dynamic programming implementation increasingly elaborate.)
+the Forward algorithm implementation increasingly elaborate.)
 
 The envelope implies a set of $(x,y)$ points
 \[
