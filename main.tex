@@ -195,13 +195,10 @@
 \newcommand\pop{{\tt pop}}
 \newcommand\nodedegree{{\tt degree}}
 
-\newcommand\deleteElement{{\tt deleteElement}}
-\newcommand\addElement{{\tt addElement}}
-\newcommand\deleteKey{{\tt deleteKey}}
-\newcommand\addKeyValue{{\tt addKeyValue}}
-
 \newcommand\dictkeys{{\tt keys}}
-\newcommand\takesubset{{\tt takeSubset}}
+\newcommand\keysubset{{\tt keySubset}}
+\newcommand\deletekey{{\tt deleteKey}}
+\newcommand\setkeyvalue{{\tt setValue}}
 
 \newcommand\splits{{\tt splits}}
 \newcommand\postordernodes{\nodeset_{\mbox{postorder}}}
@@ -411,11 +408,9 @@ However, the TKF92 model is a close runner-up (and actually appears to fit real 
 
 \subsection{Dictionaries}
 \index{Dictionaries ($\dicts$)}
-\index{\deleteElement}
-\index{\addElement}
-\index{\deleteKey}
+\index{\deletekey}
 \index{\addKeyValue}
-\index{\takesubset}
+\index{\keysubset}
 \index{\dictkeys}
 
 For sets $K,V$ let
@@ -430,17 +425,15 @@ refer to it as if it were a function $D:K \to V$
 in which case $D(k)$ has the same meaning as $D_k$.
 
 \begin{eqnarray*}
-    \deleteKey(k,D) & = & \deleteElement \left( \{ k, D_k \}, D \right) \\
-\addKeyValue(k,v,D) & = & \addElement \left( \{ k, v \}, D \right) \\
-\deleteElement(a,A) & = & A \setminus \{ a \} \\
-   \addElement(a,A) & = & A \cup \{ a \} \\
+    \deletekey(k,D) & = & \{ (k',v'): (k',v') \in D, k \neq k' \} \\
+\setkeyvalue(k,v,D) & = & \deletekey(k,D) \cup \{ (k, v) \} \\
    \dictkeys(D) & = & \{ k: \exists (k,v) \in D  \} \\
-     \takesubset(K',D) & = & \{ (k,v): (k,v) \in D, k \in K' \}
+     \keysubset(K',D) & = & \{ (k,v): (k,v) \in D, k \in K' \}
 \end{eqnarray*}
 
 In pseudocode we use the shorthand $D_k \gets v$ to mean
 \[
-D \gets \addKeyValue(k,v,\deleteKey(k,D))
+D \gets \setkeyvalue(k,v,D)
 \]
 
 
@@ -1715,18 +1708,19 @@ In detail,
 
 The pairwise alignments defined in \secref{pairwise} are in heavy use by our sampler.
 Implementations should provide append, prepend, size, and get methods (including lookup by $x$ value,
-$y$ value, and sort order) that are $O(1)$-optimized.
+$y$ value, and sort order) that guarantee correctness and are $O(1)$-optimized.
+We suggest internally maintaining both a sorted deque of $(x,y)$ pairs
+and a pair of arrays of length $\len_x$ and $\len_y$.
 Implementations might provide insert or delete methods too, though for the most part our
 operations on alignment objects do not dynamically modify them in place (rather, they convert
 them back and forth between Pair HMM state paths).
-We suggest internally maintaining both a sorted deque of $(x,y)$ pairs
-and a pair of arrays of length $\len_x$ and $\len_y$.
 
 \subsubsection{Tree data structures}
 
-Trees can, for the most part, be implemented as node and edge sets, with whatever representation
+Trees can, for the most part, be implemented as node and edge sets,
+internally using whatever representation
 of an edge works conveniently with the platform libraries (e.g. strings for JavaScript).
-Branch length and alignment maps can be handled using the same representation as the map key.
+Branch length and alignment maps can be handled using the same edge representation as the map key.
 Once the tree is rooted, well upstream of the Felsenstein pruning calculations of \secref{felsenstein},
 it may be useful to convert to a representation where we store the vector $p_n = \parent(n)$
 and associate each branch with its descendant node.
@@ -2038,9 +2032,9 @@ in various ways:
 \begin{algorithmic}
 \State $\nodeset, \tree, \branch, \len, \pairwise \gets \history$
 \State $\tree' \gets \subtreeBranches(\tree,\nodeset')$
-\State $\branch' \gets \takesubset(\branch,\nodeset')$
-\State $\len' \gets \takesubset(\len,\nodeset')$
-\State $\pairwise' \gets \takesubset(\pairwise,\nodeset')$
+\State $\branch' \gets \keysubset(\branch,\nodeset')$
+\State $\len' \gets \keysubset(\len,\nodeset')$
+\State $\pairwise' \gets \keysubset(\pairwise,\nodeset')$
 \State $\history' \gets \left( \nodeset', \tree', \branch', \len', \pairwise' \right)$
 \\
 \Return $\history'$
@@ -2126,9 +2120,9 @@ The following algorithms are used by MCMC moves to perform various tasks.
 \State $C \gets \{i: \canonical{ij} \in \tree, i \notin \nodeset' \}$ \Comment{Previously unsampled neighbors of $j$}
 \State $\nodeset' \gets \nodeset' \cup C$
 \State $U \gets U \cup C$
-\State $E \gets \deleteElement(j,E) \cup C$
+\State $E \gets \left( E \cup C \right) \setminus \{j\}$
 \EndIf
-\State $U \gets \deleteElement(j,U)$
+\State $U \gets U \setminus \{j\}$
 \EndWhile
 \\
 \State $\tree' \gets \subtreeBranches(\nodeset',\tree)$
