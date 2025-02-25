@@ -93,7 +93,6 @@
 \newcommand\branch{B}
 
 \newcommand\envcoords{\xi}
-\newcommand\envtype{V_{\mbox{type}}}
 
 \newcommand\rootnode{\rho}
 \newcommand\descendantsstub{{\tt descendants}}
@@ -120,7 +119,7 @@
 \newcommand\getpair{{\tt GetPair}}
 \newcommand\alignedpos{{\tt AlignedPos}}
 
-\newcommand\envindicator{V^{(\delta)}}
+\newcommand\envindicator{V}
 \newcommand\envset{{\cal V}}
 \newcommand\allenvelopes{\mathbb{V}}
 
@@ -1095,20 +1094,21 @@ The recursions in \secref{felsenstein} can be optimized accordingly.
 \index{Envelopes ($\envset,\allenvelopes$)}
 
 An alignment envelope for two sequences of lengths $\len_x,\len_y$
-and an HMM state space $\states$ is an indicator function
+and an HMM with state space $\states$ is an indicator function
 \[
 \envindicator:[0,\len_x] \times [0,\len_y] \times \states \to \{0,1\}
 \]
 specifying whether cell $(x,y,k)$ is included in the envelope.
 Let $\allenvelopes(\len_x,\len_y,\states)$ be the set of all such indicator functions.
-Typical implementations will also provide an efficient iterator over all included cells.
+Typical implementations will also provide an efficient iterator over all
+(nontrivial) included cells.
 
 We will consider two kinds of envelope:
-state-constrained envelopes which are constrained to follow a state path exactly,
-and state-unconstrained in which cells are allowed or disallowed
-by their $x,y$ coordinates (with all states $k$ allowed).
+path-based envelopes which allow exactly one state path (states are precisely constrained),
+and coordinate-based in which cells are allowed or disallowed
+by their $x,y$ coordinates (all states are allowed in central regions).
 
-\subsubsection{State-constrained}
+\subsubsection{Path-based}
 
 For a state path $\statepath$ through a state space $\states$
 with state type function $\statetype$,
@@ -1120,49 +1120,64 @@ the set of (ancestor, descendant, state) cell coordinates visited by the path is
 \]
 with $C_n$ defined as in \secref{statetoalign}.
 
-The state-constrained envelope $\pathenv(\statepath)$ is just the indicator function for membership of this set.
+The path-based envelope $\pathenv(\statepath)$ is just the indicator function for membership of this set.
 
-\subsubsection{State-unconstrained}
+\subsubsection{Coordinate-based}
 
-A state-unconstrained alignment envelope is defined by a pair of functions
-$\left( \xbegin, \xend \right)$
+A coordinate-based alignment envelope is defined by a pair of functions,
+$\xbegin:[0,\len_y] \to [0,\len_x]$ and
+$\xend:[0,\len_y] \to [0,\len_x+1]$,
 mapping $x$-indices to right-open $y$-intervals
+$[ \xbegin(y), \xend(y) )$
 and satisfying
-$\xbegin:[0,\len_y] \to [0,\len_x]$,
-$\xend:[0,\len_y] \to [0,\len_x+1]$),
-and $\xbegin(y) \leq \xend(y)\ \forall y$.
+$\xbegin(y) \leq \xend(y)$.
+
+The indicator function depends only on these functions;
+the only dependence on $k$ is to add extra $\del$-states
+to help keep the envelope connected
+\[
+\envindicator_{\left[\xbegin, \xend\right]}(x,y,k) =
+\left\{ \begin{array}{ll}
+1 & \mbox{if $0 \leq y \leq \len_y$ and $\xbegin(y) \leq x < \xend(y)$} \\
+1 & \mbox{if $\statetype(k)=\del$ and $\xend(y) \leq x$} \\
+0 & \mbox{otherwise}
+\end{array} \right.
+\]
+(Note that the extra $\del$-states do not guarantee the envelope is connected.
+They do however preempt the major deficiency of the alignment-banded envelopes
+of \secref{alignband},
+which is that deletions larger than $K$ would otherwise force them to exceed the
+specified band width $K$ in order to remain connected.
+We still need some other requirements for connectivity, including
+$\xbegin(0)=0$, $\xend(y)>\xbegin(y)$, and $\xend(\len_y)=\len_x+1$.
+It is possible to keep adding shortcuts into the envelope to ease
+the burden of keeping it connected, but this comes at a cost of making
+the dynamic programming implementation increasingly elaborate.)
 
 The envelope implies a set of $(x,y)$ points
 \[
-\envset = \{ (x,y): x,y \in \nonnegs, 0 \leq y \leq \len_y, \xbegin(y) \leq x < \xend(y) \}
+\envset = \{ (x,y): x \in [0,\len_x], y \in [0,\len_y], \xbegin(y) \leq x < \xend(y) \}
 \]
 
-The indicator function depends only on this set, not on $k$
-\[
-\envindicator_{\left[\xbegin, \xend\right]}(x,y,k) = \delta\left(\xbegin(y) \leq x < \xend(y)\right) = \delta((x,y) \in \envset)
-\]
-
-Conversely we can define such an envelope from a set
+We can define the envelope from such a set
 $\envset \subseteq [0,\len_x] \times [0,\len_y]$
 \begin{eqnarray*}
 \envelopefor(\envset) & = & \envindicator_{\left[ \xbegin_\envset, \xend_\envset \right]} \\
     \xbegin_\envset(y) & = & \min \{ x: (x,y) \in \envset \} \\
       \xend_\envset(y) & = & \max \{ x: (x-1,y) \in \envset \}
 \end{eqnarray*}
-Note that an envelope so constructed is not guaranteed to
-cover the start and end corners of the DP matrix,
-nor to allow paths with big deletions.
 
 \subsubsection{Full envelope}
 \index{\fullenvelope}
 
-The full state-unconstrained envelope is defined by
+The full coordinate-based envelope is defined by
 \[
-\fullenvelope(\len_x,\len_y) = \envelopefor \left( \{0\ldots\len_x\} \times \{0\ldots\len_y\} \right)
+\fullenvelope(\len_x,\len_y) = \envelopefor \left( [0,\len_x] \times [0,\len_y] \right)
 \]
 i.e. by the functions $\xbegin(y)=0$ and $\xend(y)=\len_x+1$.
 
 \subsubsection{Banded envelope around a pairwise alignment}
+\seclabel{alignband}
 \index{\alignband}
 
 Let $a \in \allpairwise(\len_x,\len_y)$ be a pairwise alignment and let
@@ -1191,7 +1206,7 @@ An efficient implementation is given in \algoref{alignband}.
 \algrequire{Pairwise alignment $a \in \allpairwise(\len_x,\len_y)$, band width $K$}
 \algensure{$K$-banded alignment envelope}
 \begin{algorithmic}
-\State $f \gets [0]$   \Comment{Zero-indexed: $f(y) \equiv f_{y-1}$}
+\State $f \gets [0]$
 \State $(x,y) \gets (0,0)$
 \State \For{$(\xnext,\ynext) \in a \cup \{(\len_x+1,\len_y+1)\}$ (sorted in increasing order)}
 \State $(\xprev,\yprev) \gets (x,y)$
@@ -1201,8 +1216,8 @@ An efficient implementation is given in \algoref{alignband}.
 \State $f \gets f +  [\xprev + (y - \yprev) (\xnext - \xprev) / (\ynext - \yprev)]$
 \EndWhile
 \EndFor
-\State $\xbegin \gets []$   \Comment{Zero-indexed: $\xbegin(y) \equiv \xbegin_{y-1}$}
-\State $\xend \gets []$   \Comment{Zero-indexed: $\xend(y) \equiv \xend_{y-1}$}
+\State $\xbegin \gets []$
+\State $\xend \gets []$
 \State \For{$y=0$ to $\len_y$}
 \State $i \gets \max(0, \lceil f(y) - K/2 \rceil)$
 \State $j \gets \min(\len_x+1, \lfloor f(y) + K/2 \rfloor + 1)$
@@ -1235,7 +1250,7 @@ and $c'=(x',y'), c_1=(x_1,y_1), c_2=(x_2,y_2) \in a$ are coordinates with $x_1 <
     \end{array}
     \right.
 \\
-\localenvelope(V_1,V_2,c_1,c_2) & = & \hybridenvelope(\hybridenvelope((V_1,V_2),c_1),V_1,c_2)
+\localenvelope(\envindicator_1,\envindicator_2,c_1,c_2) & = & \hybridenvelope(\hybridenvelope((\envindicator_1,\envindicator_2),c_1),\envindicator_1,c_2)
 \end{eqnarray*}
 The \localalignband\ constrains the alignment to the most likely state path except in a banded central region, flanked by match states at $c_1$ and $c_2$
 \[
