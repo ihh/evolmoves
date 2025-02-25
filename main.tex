@@ -503,6 +503,7 @@ and $\len_n=|\seq_n|$
 for $n \in \leafset$.
 
 \subsection{Pairwise alignments}
+\seclabel{pairwise}
 \index{Pairwise alignments ($\allpairwise, \allpairwisefortreelen$)}
 \index{\directedpair}
 
@@ -1127,7 +1128,7 @@ The path-based envelope $\pathenv(\statepath)$ is just the indicator function fo
 A coordinate-based alignment envelope is defined by a pair of functions,
 $\xbegin:[0,\len_y] \to [0,\len_x]$ and
 $\xend:[0,\len_y] \to [0,\len_x+1]$,
-mapping $x$-indices to right-open $y$-intervals
+mapping $y$-indices to right-open $x$-intervals
 $[ \xbegin(y), \xend(y) )$
 and satisfying
 $\xbegin(y) \leq \xend(y)$.
@@ -1143,16 +1144,16 @@ to help keep the envelope connected
 0 & \mbox{otherwise}
 \end{array} \right.
 \]
-(Note that the extra $\del$-states do not guarantee the envelope is connected.
-They do, however, head off the major deficiency the alignment-banded envelopes
-of \secref{alignband} would otherwise have,
-which is that deletions larger than $K$ in the guide alignment
-would force them to exceed the specified band width $K$ in order to remain connected.
+(Note that the extra $\del$-states do not guarantee the coordinate-based envelope is connected.
 We still need some other requirements for connectivity, specifically
 $\xbegin(0)=0$, $\xend(\len_y)=\len_x+1$, $\xend(y)>\xbegin(y)$, and (for $y>0$) $\xend(y)>\xbegin(y-1)$.
-It is possible to keep adding paths into the envelope to ease
-the burden of keeping it connected, but this comes at a cost of making
-the Forward algorithm implementation increasingly elaborate.)
+It is possible to keep adding paths into the definition of this envelope
+to ease the burden of keeping it connected,
+but this comes at a cost of making the optimized Forward algorithm implementation increasingly elaborate.
+The $\del$ states head off what would otherwise be
+the major deficiency of the $K$-banded alignment envelopes of \secref{alignband}:
+deletions larger than $K$ in the guide alignment would leave no way to connect them
+without increasing the band size $K$.)
 
 The envelope implies a set of $(x,y)$ points
 \[
@@ -1710,6 +1711,27 @@ In detail,
 
 \subsection{Implementation notes}
 
+\subsubsection{Pairwise alignment data structures}
+
+The pairwise alignments defined in \secref{pairwise} are in heavy use by our sampler.
+Implementations should provide append, prepend, size, and get methods (including lookup by $x$ value,
+$y$ value, and sort order) that are $O(1)$-optimized.
+Implementations might provide insert or delete methods too, though for the most part our
+operations on alignment objects do not dynamically modify them in place (rather, they convert
+them back and forth between Pair HMM state paths).
+We suggest internally maintaining both a sorted deque of $(x,y)$ pairs
+and a pair of arrays of length $\len_x$ and $\len_y$.
+
+\subsubsection{Tree data structures}
+
+Trees can, for the most part, be implemented as node and edge sets, with whatever representation
+of an edge works conveniently with the platform libraries (e.g. strings for JavaScript).
+Branch length and alignment maps can be handled using the same representation as the map key.
+Once the tree is rooted, well upstream of the Felsenstein pruning calculations of \secref{felsenstein},
+it may be useful to convert to a representation where we store the vector $p_n = \parent(n)$
+and associate each branch with its descendant node.
+This assumes that we are already representing nodes as integers $1 \ldots \nseqs$.
+
 \subsubsection{Calculations in log space}
 
 The dynamic programming recursions in \secref{felsenstein} and \secref{forward}
@@ -1759,6 +1781,8 @@ in the guide MSA in which \underline{all} the peripheral nodes of the subtree ar
 To keep things simple, we have left this out of the kernel, but include code in
 \localalignband, \makeenvelope, \makepairguide, and \alignsubtree\ to give
 some sense of how this might work.
+
+
 
 \subsection{Helper functions}
 
