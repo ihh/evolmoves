@@ -1710,7 +1710,7 @@ The pairwise alignments defined in \secref{pairwise} are in heavy use by our sam
 Implementations should provide append, prepend, size, and get methods (including lookup by $x$ value,
 $y$ value, and sort order) that guarantee correctness and are $O(1)$-optimized.
 We suggest internally maintaining both a sorted deque of $(x,y)$ pairs
-and a pair of arrays of length $\len_x$ and $\len_y$.
+and a pair of arrays of fixed lengths $\len_x$ and $\len_y$.
 Implementations might provide insert or delete methods too, though for the most part our
 operations on alignment objects do not dynamically modify them in place (rather, they convert
 them back and forth between Pair HMM state paths).
