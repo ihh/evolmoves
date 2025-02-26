@@ -1024,13 +1024,24 @@ where, for $m \in r$ and $\omega \in \seqalph$,
 \felsmx(m,\omega) & = &
 \prob{\obsfn(\ancseq_{n,a(n)})=\seq_{n,a(n)} \forall n \in r \cap \leafset|\ancseq_{m,a(m)}=\omega,r,a,\tree,\branch,\params}
 \\ & = &
+\felsmx^{(child)}(m,\omega) \times \felsmx^{(obs)}(m,\omega)
+\\
+\felsmx^{(child)}(m,\omega)
+& = &
 \left\{ \begin{array}{ll}
 \displaystyle
 \prod_{n \in \children(m)}
 \sum_{\omega' \in \seqalph}
 \exp(\submat \branch_{\canonical{mn}})_{\omega \omega'} \felsmx(n,\omega')
-& \mbox{if $m \notin \leafset$} \\
-\delta(\obsfn(\omega) = s_m) & \mbox{if $m \in \leafset$}
+& \mbox{if $\children(m) \neq \emptyset$} \\
+1 & \mbox{if $\children(m) = \emptyset$}
+    \end{array} \right.
+\\
+\felsmx^{(obs)}(m,\omega)
+& = &
+\left\{ \begin{array}{ll}
+\delta(\obsfn(\omega) = s_m) & \mbox{if $m \in \leafset$} \\
+1 & \mbox{if $m \notin \leafset$}
     \end{array} \right.
 \end{eqnarray*}
 
