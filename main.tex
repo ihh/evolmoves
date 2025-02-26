@@ -1049,14 +1049,17 @@ where, for $m \in r$ and $\omega \in \seqalph$,
 \index{\rootpswm}
 \index{Position-specific weight matrix ($\pswm$)}
 
+Suppose $\history=(\nodeset,\tree,\branch,\len,\pairwise)$
+where $\rootnode \in \nodeset$.
+Then
 \[
-\rootpswm(\rootnode,\msa,\tree,\branch,\submat)
-= W \in \Re^{L_\rootnode \times |\seqalph|}
+\rootpswm(\history,\rootnode,\submat)
+= W \in \Re^{\len_\rootnode \times |\seqalph|}
 \]
-where $\rootnode \in \nodeset$, $\msa$ is compatible with $(\nodeset,\tree)$, and
+where
 \[
 W_{a(\rootnode)} = \felspartial(\colresidues(a,\seq),\rootnode,r,\tree,\branch,\submat)
-\quad \forall\ (r,a) \in \msa: \rootnode \in r
+\quad \forall\ (r,a) \in \buildmsa(\history): \rootnode \in r
 \]
 
 \subsubsection{Blockwise matrix exponential for immutable site classes}
@@ -2324,10 +2327,8 @@ A separate subroutine for calculating the proposal likelihood is given in \algor
 \algrequire{Two history subtrees to be aligned, plus a pairwise guide alignment and related parameters}
 \algensure{New history, state path, and posterior probability of new history}
 \begin{algorithmic}
-\State $\msa^{(m)} \gets \buildmsa(\history^{(m)})$
-\State $\msa^{(x)} \gets \buildmsa(\history^{(x)})$
-\State $\seqm \gets \rootpswm(m,\msa^{(m)},\tree^{(m)},\branch^{(m)},\submat)$
-\State $\seqx \gets \rootpswm(x,\msa^{(x)},\tree^{(x)},\branch^{(x)},\submat)$
+\State $\seqm \gets \rootpswm(\history^{(m)},m,\submat)$
+\State $\seqx \gets \rootpswm(\history^{(x)},x,\submat)$
 \State $V \gets \makeenvelope(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K,\envcoords)$
 \State $M \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\ell)$
 \State $F \gets \fwdmatrix(\seqm,\seqx,V,M)$
@@ -2351,10 +2352,8 @@ A separate subroutine for calculating the proposal likelihood is given in \algor
 \State $\history^{(m)}, \history^{(x)}, \ell, a \gets \deletebranch(m,x,\history)$
 \State $\nodeset^{(m)},\tree^{(m)},\branch^{(m)},\len^{(m)},\pairwise^{(m)} \gets \history^{(m)}$
 \State $\nodeset^{(x)},\tree^{(x)},\branch^{(x)},\len^{(x)},\pairwise^{(x)} \gets \history^{(x)}$
-\State $\msa^{(m)} \gets \buildmsa(\history^{(m)})$
-\State $\msa^{(x)} \gets \buildmsa(\history^{(x)})$
-\State $\seqm \gets \rootpswm(m,\msa^{(m)},\tree^{(m)},\branch^{(m)},\submat)$
-\State $\seqx \gets \rootpswm(x,\msa^{(x)},\tree^{(x)},\branch^{(x)},\submat)$
+\State $\seqm \gets \rootpswm(\history^{(m)},m,\submat)$
+\State $\seqx \gets \rootpswm(\history^{(x)},x,\submat)$
 \State $V \gets \makeenvelope(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K,\envcoords)$
 \State $M \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\ell)$
 \State $F \gets \fwdmatrix(\seqm,\seqx,V,M)$
