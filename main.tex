@@ -2187,7 +2187,7 @@ Some of the MCMC moves themselves fall into this paired proposal/probability cat
 \State $\psi \gets \emptyset$
 \State $p \gets 1$
 \State \For{$(m,n) \in \tree$}
-\State $(m,n) \gets (\anc(m),\desc(m))$
+\State $(m,n) \gets (\anc(m,n),\desc(m,n))$
 \State $M^{(mn)} \gets \tkfjoint(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{mn}})$
 \State $\psi_{mn}, p^{(mn)} \gets \pairwisetrace(M^{(mn)},\len_m,\len_n,\pairwise_{mn})$
 \State $p \gets p \times p^{(mn)}$
