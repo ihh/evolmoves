@@ -557,6 +557,7 @@ a \compose b = \{ (i,k): \exists j, (i,j) \in a, (j,k) \in b \} \in \allpairwise
 
 
 \subsection{Multiple alignments}
+\seclabel{msa}
 \index{Multiple alignments ($\msa$)}
 \index{Partial-order multiple alignments ($\msa$)}
 \index{Compatibility of multiple alignments}
@@ -666,6 +667,101 @@ M(\branch_{\canonical{mn}},\params) & = & \tkfcond(\insrate,\delrate,\fragext,\s
 \end{eqnarray*}
 
 
+\subsection{The substitution model}
+
+\subsubsection{Felsenstein's discrete-state pruning algorithm}
+\seclabel{felsenstein}
+\index{\felspartial}
+\index{\felslike}
+
+Let $(r,a) \in \msa$ be a column of a multiple alignment compatible with $(\nodeset,\tree)$,
+and let $s = \colresidues(a,\seq) \in \dicts(r \cap \leafset,\obsalph)$ be the map from leaf nodes to observed residues for this column,
+as defined in \secref{msa}.
+Then
+\begin{eqnarray*}
+    \felslike(s,r,\tree,\branch,\submat,\eqm) & = &
+    \prob{\obsfn(\ancseq_{n,a(n)})=\seq_{n,a(n)} \forall n \in r \cap \leafset|r,a,\tree,\branch,\params} \\
+    & = & \sum_{\omega \in \seqalph} \eqm_\omega \felsmx(\subroot(r),\omega) \quad \mbox{for any $\rootnode \in r$} \\
+    \felspartial(s,\rootnode,r,\tree,\branch,\submat) & = &
+    [\felsmx(\subroot(r),\omega)]_{\omega \in \seqalph}
+\end{eqnarray*}
+
+where, for $m \in r$ and $\omega \in \seqalph$,
+\begin{eqnarray*}
+\felsmx(m,\omega) & = &
+\prob{\obsfn(\ancseq_{n,a(n)})=\seq_{n,a(n)} \forall n \in r \cap \leafset|\ancseq_{m,a(m)}=\omega,r,a,\tree,\branch,\params}
+\\ & = &
+\felsmx^{(child)}(m,\omega) \times \felsmx^{(obs)}(m,\omega)
+\\
+\felsmx^{(child)}(m,\omega)
+& = &
+\left\{ \begin{array}{ll}
+\displaystyle
+\prod_{n \in \children(m)}
+\sum_{\omega' \in \seqalph}
+\exp(\submat \branch_{\canonical{mn}})_{\omega \omega'} \felsmx(n,\omega')
+& \mbox{if $\children(m) \neq \emptyset$} \\
+1 & \mbox{if $\children(m) = \emptyset$}
+    \end{array} \right.
+\\
+\felsmx^{(obs)}(m,\omega)
+& = &
+\left\{ \begin{array}{ll}
+\delta(\obsfn(\omega) = s_m) & \mbox{if $m \in \leafset$} \\
+1 & \mbox{if $m \notin \leafset$}
+    \end{array} \right.
+\end{eqnarray*}
+
+\subsubsection{Probability profile of a sequence in a MSA}
+\index{\rootpswm}
+\index{Position-specific weight matrix ($\pswm$)}
+
+Suppose $\history=(\nodeset,\tree,\branch,\len,\pairwise)$
+where $\rootnode \in \nodeset$.
+Then
+\[
+\rootpswm(\history,\rootnode,\submat)
+= W \in \Re^{\len_\rootnode \times |\seqalph|}
+\]
+where
+\[
+W_{a(\rootnode)} = \felspartial(\colresidues(a,\seq),\rootnode,r,\tree,\branch,\submat)
+\quad \forall\ (r,a) \in \buildmsa(\history): \rootnode \in r
+\]
+
+\subsubsection{Blockwise matrix exponential for immutable site classes}
+
+When the augmented alphabet contains immutable latent state,
+as is the case (for example) in substitution models with ``site classes'',
+then the substitution matrix has a blockwise structure:
+
+\[
+\submat = \left(
+\begin{array}{cccc}
+\submat^{(1)} & 0 & 0 & \ldots \\
+0 & \submat^{(2)} & 0 & \ldots \\
+0 & 0 & \submat^{(3)} & \ldots \\
+\vdots & \vdots & \vdots & \ddots
+\end{array}
+\right)
+\]
+
+In this case the matrix exponential will also have a blockwise structure
+
+\[
+\exp(\submat \ell) = \left(
+\begin{array}{cccc}
+\exp(\submat^{(1)}\ell) & 0 & 0 & \ldots \\
+0 & \exp(\submat^{(2)}\ell) & 0 & \ldots \\
+0 & 0 & \exp(\submat^{(3)}\ell) & \ldots \\
+\vdots & \vdots & \vdots & \ddots
+\end{array}
+\right)
+\]
+
+The recursions in \secref{felsenstein} can be optimized accordingly.
+
+
 \subsection{Pair HMMs}
 \subsubsection{Pair HMM definitions}
 \seclabel{PairHMMdefs}
@@ -726,7 +822,7 @@ associated with that path is
 \pathprob(\statepath,\seqx,\seqy,M) & = & \pathtransprob(\statepath,M) \times \pathemitprob(\statepath,\seqx,\seqy,M)
 \end{eqnarray*}
 
-\subsubsection{Gap probabilities}
+\subsubsection{Gap probabilities summed over indel orderings}
 \seclabel{gapprob}
 
 Suppose we have a Pair HMM $M$ with states including
@@ -1001,98 +1097,6 @@ using the pseudocode of \algoref{aligntostate}.
 \Return $\statepath$
 \end{algorithmic}
 \end{algorithm}
-
-\subsection{The substitution model}
-
-\subsubsection{Felsenstein's discrete-state pruning algorithm}
-\seclabel{felsenstein}
-\index{\felspartial}
-\index{\felslike}
-
-Let $(r,a) \in \msa$ be a column of a multiple alignment compatible with $(\nodeset,\tree)$,
-and let $s = \colresidues(a,\seq) \in \dicts(r \cap \leafset,\obsalph)$ be the map from leaf nodes to observed residues for this column.
-Then
-\begin{eqnarray*}
- \prob{\obsfn(\ancseq_{n,a(n)})=\seq_{n,a(n)} \forall n \in r \cap \leafset|r,a,\tree,\branch,\params} & = & \felslike(s,r,\tree,\branch,\submat,\eqm) \\
-    \felslike(s,r,\tree,\branch,\submat,\eqm) & = & \sum_{\omega \in \seqalph} \eqm_\omega \felsmx(\subroot(r),\omega) \quad \mbox{for any $\rootnode \in r$} \\
-    \felspartial(s,\rootnode,r,\tree,\branch,\submat) & = &
-    [\felsmx(\subroot(r),\omega)]_{\omega \in \seqalph}
-\end{eqnarray*}
-
-where, for $m \in r$ and $\omega \in \seqalph$,
-\begin{eqnarray*}
-\felsmx(m,\omega) & = &
-\prob{\obsfn(\ancseq_{n,a(n)})=\seq_{n,a(n)} \forall n \in r \cap \leafset|\ancseq_{m,a(m)}=\omega,r,a,\tree,\branch,\params}
-\\ & = &
-\felsmx^{(child)}(m,\omega) \times \felsmx^{(obs)}(m,\omega)
-\\
-\felsmx^{(child)}(m,\omega)
-& = &
-\left\{ \begin{array}{ll}
-\displaystyle
-\prod_{n \in \children(m)}
-\sum_{\omega' \in \seqalph}
-\exp(\submat \branch_{\canonical{mn}})_{\omega \omega'} \felsmx(n,\omega')
-& \mbox{if $\children(m) \neq \emptyset$} \\
-1 & \mbox{if $\children(m) = \emptyset$}
-    \end{array} \right.
-\\
-\felsmx^{(obs)}(m,\omega)
-& = &
-\left\{ \begin{array}{ll}
-\delta(\obsfn(\omega) = s_m) & \mbox{if $m \in \leafset$} \\
-1 & \mbox{if $m \notin \leafset$}
-    \end{array} \right.
-\end{eqnarray*}
-
-\subsubsection{Probability profile of a sequence in a MSA}
-\index{\rootpswm}
-\index{Position-specific weight matrix ($\pswm$)}
-
-Suppose $\history=(\nodeset,\tree,\branch,\len,\pairwise)$
-where $\rootnode \in \nodeset$.
-Then
-\[
-\rootpswm(\history,\rootnode,\submat)
-= W \in \Re^{\len_\rootnode \times |\seqalph|}
-\]
-where
-\[
-W_{a(\rootnode)} = \felspartial(\colresidues(a,\seq),\rootnode,r,\tree,\branch,\submat)
-\quad \forall\ (r,a) \in \buildmsa(\history): \rootnode \in r
-\]
-
-\subsubsection{Blockwise matrix exponential for immutable site classes}
-
-When the augmented alphabet contains immutable latent state,
-as is the case (for example) in substitution models with ``site classes'',
-then the substitution matrix has a blockwise structure:
-
-\[
-\submat = \left(
-\begin{array}{cccc}
-\submat^{(1)} & 0 & 0 & \ldots \\
-0 & \submat^{(2)} & 0 & \ldots \\
-0 & 0 & \submat^{(3)} & \ldots \\
-\vdots & \vdots & \vdots & \ddots
-\end{array}
-\right)
-\]
-
-In this case the matrix exponential will also have a blockwise structure
-
-\[
-\exp(\submat \ell) = \left(
-\begin{array}{cccc}
-\exp(\submat^{(1)}\ell) & 0 & 0 & \ldots \\
-0 & \exp(\submat^{(2)}\ell) & 0 & \ldots \\
-0 & 0 & \exp(\submat^{(3)}\ell) & \ldots \\
-\vdots & \vdots & \vdots & \ddots
-\end{array}
-\right)
-\]
-
-The recursions in \secref{felsenstein} can be optimized accordingly.
 
 
 \subsection{Alignment envelopes}
@@ -1643,6 +1647,10 @@ The upper/lower case symbols in the state name indicate which component(s) chang
 on transition into the state.
 For example, transitions into \matdel\ change both components,
 but transitions into \insins\ only change the second component.
+(The cases are introduced to make the states and transitions more comprehensible;
+they do not have any other effect. The transition rules can be stated
+without reference to cases, and all state names remain
+unique even if they are all converted to the same case.)
 
 The transducer update rules are as follows:
 \begin{itemize}
@@ -1663,7 +1671,7 @@ Thus, the transition matrix has the general form
 t_{ik,jl} = \left\{ \begin{array}{ll}
 0 & \mbox{if $jl=\triadstart$ or $ik=\triadend$} \\
 \tz{kl} & \mbox{if $i \neq \del$, $l=\ins$, and $j=\toLower(i)$} \\
-\ty{ij}\tz{kl} & \mbox{if $j \in \{ \mat,\ins \}$, and $l \in \{ \mat,\del \}$} \\
+\ty{ij}\tz{kl} & \mbox{if $j \in \{ \mat,\ins \}$ and $l \in \{ \mat,\del \}$} \\
 \ty{ij} & \mbox{if $j = \del$ and $l = \toLower(k)$} \\
 \ty{ij}\tz{kl} & \mbox{if $jl=\triadend$} \\
 0 & \mbox{otherwise}
