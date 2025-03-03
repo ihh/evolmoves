@@ -286,18 +286,23 @@ Over the years I've made several attempts at such programs, including some that 
 but I always felt that the theoretical underpinnings were not collected very well in one place,
 or laid out very precisely.
 Since the algorithms get a bit fiddly sometimes, this became a drag on productivity.
+I believe that we are still quite far from having optimized joint Bayesian
+co-sampling of alignments and trees under an evolutionary model,
+while the potential benefits of being able to include indels in the model
+(in particular for genomic epidemiology) remain valid.
 So, the goal of this technical paper is to lay out pseudocode and mathematical formulations
 that are more-or-less unambiguous.
 
 This document is not meant to be an independent theoretical research work.
-In fact, it compiles several ideas published elsewhere, including (among other topics)
+It is written as a technical report for research software engineers that
+compiles several ideas published elsewhere, including (among other topics)
 HMM theory \cite{Durbin98},
 transducer/automata theory \cite{Holmes2003,WestessonEtAl2012},
 indel \& substitution models in likelihood phylogenetics \cite{ThorneEtAl91,ThorneEtAl92,Holmes2020,RedelingsEtAl2024},
 and phylogenetic tree/alignment MCMC \cite{HolmesBruno2001,RedelingsSuchard2005,Redelings2021}.
 However, it does include a few refinements of those techniques
 that (to my knowledge) have not been published,
-e.g. the use of hypergeometric functions to sum over gap orderings (\secref{gapprob})
+e.g. the use of hypergeometric functions to sum over indel path orderings (\secref{gapprob})
 and the realignment kernel for arbitrary subtrees (\secref{alignsubtree}).
 
 \subsection{The GGI and TKF92 models}
@@ -409,13 +414,13 @@ However, the TKF92 model is a close runner-up (and actually appears to fit real 
 \subsection{Dictionaries}
 \index{Dictionaries ($\dicts$)}
 \index{\deletekey}
-\index{\addKeyValue}
+\index{\setkeyvalue}
 \index{\keysubset}
 \index{\dictkeys}
 
 For sets $K,V$ let
 \[
-\dicts(K,V) = \{ D \subseteq K \times V: (k,v_1),(k,v_2)\in V \Rightarrow v_1=v_2 \}
+\dicts(K,V) = \{ D \subseteq K \times V: (k,v_1),(k,v_2)\in D \Rightarrow v_1=v_2 \}
 \]
 be the set of dictionaries mapping keys in $K$ to values in $V$.
 
@@ -423,6 +428,8 @@ For $(k,v) \in D \in \dicts(K,V)$, let $D_k \equiv v$ denote value lookup.
 In situations where we do not need to modify the dictionary, we may also
 refer to it as if it were a function $D:K \to V$
 in which case $D(k)$ has the same meaning as $D_k$.
+(The algorithms described here will only ever use the $D_k$ or $D(k)$
+notation in cases where the key is guaranteed to be in the dictionary.)
 
 \begin{eqnarray*}
     \deletekey(k,D) & = & \{ (k',v'): (k',v') \in D, k \neq k' \} \\
