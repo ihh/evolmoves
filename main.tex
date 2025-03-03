@@ -280,16 +280,19 @@
 \section{Introduction}
 
 This document attempts to lay out algorithms for a basic MCMC sampler over alignments and trees.
-The original motiviation for this was to have a more-or-less complete specification for future software tools
+The original motivation for this was to have a more-or-less complete specification for future software tools
 that perform these tasks.
-Over the years I've made several attempts at such programs, including some that perform quite well,
-but I always felt that the theoretical underpinnings were not collected very well in one place,
-or laid out very precisely.
-Since the algorithms get a bit fiddly sometimes, this became a drag on productivity.
+Over the years I've made several attempts at such programs, including some that perform quite well; others have also developed related methods.
+Along the way, I've attempted to develop some ideas that simplify the whole endeavor (e.g. finite-state transducer theory)
+and others have made important contributions (e.g. the Redelings-Suchard MCMC kernel).
+These theoretical pieces were never collected and documented precisely in one place,
+and (since the algorithms get a bit fiddly sometimes) this became a drag on productivity.
 I believe that we are still quite far from having optimized joint Bayesian
 co-sampling of alignments and trees under an evolutionary model,
-while the potential benefits of being able to include indels in the model
-(in particular for genomic epidemiology) remain valid.
+while the potential benefits of being able to
+marginalize alignment uncertainty and include indels as a quantifiable
+phenomenon in likelihood phylogenetics
+(in particular, benefits to genomic epidemiology) remain promising.
 So, the goal of this technical paper is to lay out pseudocode and mathematical formulations
 that are more-or-less unambiguous.
 
