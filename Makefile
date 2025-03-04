@@ -1,5 +1,5 @@
 main.pdf.open: main.pdf
-	open !$
+	open $<
 
 %.pdf: %.tex refs.bib
 	pdflatex $<
