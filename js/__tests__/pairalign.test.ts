@@ -25,7 +25,7 @@ describe('PairwiseAlignment', () => {
   test('get_y_for_x and get_x_for_y should work correctly', () => {
     const { alignment, Lx, Ly } = testData.valid_case;
     const pa = new PairwiseAlignment(alignment, Lx, Ly);
-    alignment.forEach(([x, y]) => {
+    alignment.forEach(([x, y]: [number, number]) => {
       expect(pa.get_y_for_x(x)).toBe(y);
       expect(pa.get_x_for_y(y)).toBe(x);
     });
@@ -43,7 +43,7 @@ describe('PairwiseAlignment', () => {
     const { alignment, Lx, Ly } = testData.valid_case;
     const pa = new PairwiseAlignment(alignment, Lx, Ly);
     const transposed = pa.transpose();
-    expect(transposed).toEqual(new PairwiseAlignment(alignment.map(([x, y]) => [y, x]), Ly, Lx));
+    expect(transposed).toEqual(new PairwiseAlignment(alignment.map(([x, y]: [number, number]) => [y, x]), Ly, Lx));
   });
 
   test('Composition should align transitive pairs correctly', () => {
