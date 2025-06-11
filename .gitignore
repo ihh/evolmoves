@@ -1,7 +1,16 @@
+# node ignores
 node_modules
 __pycache__
-aws/*.lambda
-aws/*.s3
-aws/*.stage
-aws/*.zip
-venv/*
+# LaTeX / pdflatex ignores
+*.aux
+*.bbl
+*.bcf
+*.blg
+*.idx
+*.ilg
+*.ind
+*.log
+*.out
+*.run.xml
+*.toc
+*.synctex.gz
