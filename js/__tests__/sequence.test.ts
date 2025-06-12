@@ -1,4 +1,4 @@
-import { Alphabet, AlphSym, SymIndex, Sequence, lookupSymIndex, symbolsToSequence } from '../sequence';
+import { Alphabet, AlphSym, SymIndex, Sequence, lookupSymIndex, symbolsToSequence, LatentAlphabetMapping } from '../sequence';
 
 describe('lookupSymIndex', () => {
   const alphabet: Alphabet = ['A', 'C', 'G', 'T'];
@@ -33,3 +33,21 @@ describe('symbolsToSequence', () => {
     expect(symbolsToSequence(alphabet, [])).toEqual([]);
   });
 });
+
+describe('LatentAlphabetMapping', () => {
+  test('creates an augmented alphabet and map', () => {
+    const alph: Alphabet = ['A', 'C', 'G', 'T'];
+    const alphabetMapping = new LatentAlphabetMapping(alph, 2);
+    expect(alphabetMapping.observedAlph).toEqual(['A', 'C', 'G', 'T']);
+    expect(alphabetMapping.augmentedAlph).toEqual(['A1', 'C1', 'G1', 'T1', 'A2', 'C2', 'G2', 'T2']);
+    expect(alphabetMapping.observedSym(0)).toBe(0); // A1
+    expect(alphabetMapping.observedSym(1)).toBe(1); // C1
+    expect(alphabetMapping.observedSym(2)).toBe(2); // G1
+    expect(alphabetMapping.observedSym(3)).toBe(3); // T1
+    expect(alphabetMapping.observedSym(4)).toBe(0); // A2
+    expect(alphabetMapping.observedSym(5)).toBe(1); // C2
+    expect(alphabetMapping.observedSym(6)).toBe(2); // G2
+    expect(alphabetMapping.observedSym(7)).toBe(3); // T2
+  });
+});
+
