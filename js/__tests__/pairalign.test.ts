@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { PairwiseAlignment } from '../pairalign';
+import { Node } from '../tree';
+import { PairwiseAlignment, PairwiseAlignmentMap, DirectedPair } from '../pairalign';
 
 describe('PairwiseAlignment', () => {
   let testData: any;
@@ -52,5 +53,23 @@ describe('PairwiseAlignment', () => {
     const yz = new PairwiseAlignment(yz_alignment, Ly, Lz);
     const xz = xy.compose(yz);
     expect(xz).toEqual(new PairwiseAlignment(xz_alignment, Lx, Lz)); // Expected result
+  });
+});
+
+describe('PairwiseAlignmentMap and DirectedPair', () => {
+  test('DirectedPair returns correct orientation', () => {
+    const pa = new PairwiseAlignment([[1, 2], [2, 3]], 3, 3);
+    const map: PairwiseAlignmentMap = new Map();
+    map.set('1,2', pa);
+    // m < n: should return as is
+    expect(DirectedPair(map, 1, 2)).toEqual(pa);
+    // m > n: should return transpose
+    const trans = pa.transpose();
+    expect(DirectedPair(map, 2, 1)).toEqual(trans);
+  });
+
+  test('DirectedPair returns undefined for missing branch', () => {
+    const map: PairwiseAlignmentMap = new Map();
+    expect(DirectedPair(map, 1, 2)).toBeUndefined();
   });
 });

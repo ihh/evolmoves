@@ -1,15 +1,18 @@
 // tree.ts
 
+// Remove SeqIndex and SeqLen from here; now imported from sequence.ts
+export type BranchKey = string; // canonical branch string, e.g., "3,5"
+
 export type Node = number;
 export type Branch = [Node, Node]; // unordered, but stored canonically
-export type Tree = Set<string>; // Set of canonically ordered edge strings, e.g., "3,5"
+export type Tree = Set<BranchKey>; // Set of canonically ordered edge strings
 
 // Canonical representation of unordered branch
-export function canonicalBranch(i: Node, j: Node): string {
+export function canonicalBranch(i: Node, j: Node): BranchKey {
   return i < j ? `${i},${j}` : `${j},${i}`;
 }
 
-export function parseBranch(b: string): Branch {
+export function parseBranch(b: BranchKey): Branch {
   const [i, j] = b.split(",").map(Number);
   return [i, j];
 }
