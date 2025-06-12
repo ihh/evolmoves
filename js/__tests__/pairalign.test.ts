@@ -7,7 +7,7 @@ describe('PairwiseAlignment', () => {
   let testData: any;
 
   beforeAll(() => {
-    const testFile = path.join(__dirname, 'test_data.json');
+    const testFile = path.join(__dirname, 'data/pairalign_test_data.json');
     testData = JSON.parse(fs.readFileSync(testFile, 'utf8'));
   });
 
