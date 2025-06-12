@@ -27,8 +27,16 @@ export type NodeSymMap = Map<Node, SymIndex>;
 // A SeqLenMap maps Nodes to their sequence lengths
 export type SeqLenMap = Map<Node, number>;
 
-// Observed is a function that maps one AlphSym (from a latent-augmented Alphabet) to another (from an observed Alphabet)
-export type Observed = (sym: SymIndex) => SymIndex;
+// ObservedFunction is a function that maps symbols from an augmented alphabet to an observed alphabet
+export type ObservedFunction = (sym: SymIndex) => SymIndex;
+
+// A data structure to hold two Alphabets and an ObservedFunction
+export interface AlphabetMapping {
+  observedAlph: Alphabet;
+  augmentedAlph: Alphabet;
+  observedSym: ObservedFunction;
+}
+
 // Lookup the index of a symbol in an alphabet, or null if not found
 export function lookupSymIndex(alphabet: Alphabet, sym: AlphSym): SymIndex | null {
   const idx = alphabet.indexOf(sym);
@@ -44,4 +52,35 @@ export function symbolsToSequence(alphabet: Alphabet, syms: AlphSym[]): Sequence
     seq.push(idx);
   }
   return seq;
+}
+
+// Create a dummy AlphabetMapping for a fully observed Alphabet
+export function createDummyAlphabetMapping(alphabet: Alphabet): AlphabetMapping {
+  return {
+    observedAlph: alphabet,
+    augmentedAlph: alphabet,
+    observedSym: (sym: SymIndex) => sym, // Identity function
+  };
+}
+
+export class LatentAlphabetMapping implements AlphabetMapping {
+  observedAlph: Alphabet;
+  augmentedAlph: Alphabet;
+  observedSym: ObservedFunction;
+
+  constructor(alphabet: Alphabet, latentStates: number) {
+    this.observedAlph = alphabet;
+    this.augmentedAlph = this.generateAugmentedAlphabet(alphabet, latentStates);
+    this.observedSym = (sym: SymIndex) => (sym % alphabet.length);
+  }
+
+  private generateAugmentedAlphabet(alphabet: Alphabet, latentStates: number): Alphabet {
+    const augmentedAlph: Alphabet = [];
+    for (let i = 0; i < latentStates; i++) {
+      for (const sym of alphabet) {
+        augmentedAlph.push(`${sym}${i+1}`);
+      }
+    }
+    return augmentedAlph;
+  }
 }
