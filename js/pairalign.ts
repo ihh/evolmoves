@@ -1,9 +1,12 @@
-export class PairwiseAlignment {
-  private pairs: [number, number][];
-  private xToY: (number | null)[];
-  private yToX: (number | null)[];
+import { canonicalBranch, BranchKey, Node } from './tree';
+import { SeqPos, SeqLen } from './sequence';
 
-  constructor(alignment: [number, number][], private Lx: number, private Ly: number) {
+export class PairwiseAlignment {
+  private pairs: [SeqPos, SeqPos][];
+  private xToY: (SeqPos | null)[];
+  private yToX: (SeqPos | null)[];
+
+  constructor(alignment: [SeqPos, SeqPos][], private Lx: SeqLen, private Ly: SeqLen) {
     this.pairs = [...alignment].sort((a, b) => a[0] - b[0]);
     this.xToY = Array(Lx + 1).fill(null);
     this.yToX = Array(Ly + 1).fill(null);
@@ -21,22 +24,22 @@ export class PairwiseAlignment {
     return this.pairs.length;
   }
 
-  get_nth(n: number): [number, number] {
+  get_nth(n: number): [SeqPos, SeqPos] {
     if (n < 1 || n > this.pairs.length) {
       throw new Error('Index out of bounds');
     }
     return this.pairs[n - 1];
   }
 
-  get_y_for_x(x: number): number | null {
+  get_y_for_x(x: SeqPos): SeqPos | null {
     return this.xToY[x] ?? null;
   }
 
-  get_x_for_y(y: number): number | null {
+  get_x_for_y(y: SeqPos): SeqPos | null {
     return this.yToX[y] ?? null;
   }
 
-  insert(pair: [number, number]): void {
+  insert(pair: [SeqPos, SeqPos]): void {
     const [x, y] = pair;
     if (this.xToY[x] !== null || this.yToX[y] !== null) {
       throw new Error('Insertion violates alignment constraints');
@@ -62,7 +65,7 @@ export class PairwiseAlignment {
   }
 
   compose(other: PairwiseAlignment): PairwiseAlignment {
-    const newPairs: [number, number][] = [];
+    const newPairs: [SeqPos, SeqPos][] = [];
     
     for (const [x, y] of this.pairs) {
       const z = other.get_y_for_x(y);
@@ -73,4 +76,16 @@ export class PairwiseAlignment {
     
     return new PairwiseAlignment(newPairs, this.Lx, other.Ly);
   }
+}
+
+// A branch->pairwise alignment map
+type PairwiseMap = Map<BranchKey, PairwiseAlignment>; // key: canonical branch string
+export type PairwiseAlignmentMap = PairwiseMap;
+
+// DirectedPair: get the pairwise alignment for a directed branch (m,n)
+export function DirectedPair(pairwise: PairwiseAlignmentMap, m: Node, n: Node): PairwiseAlignment | undefined {
+  const key = canonicalBranch(m, n);
+  const pa = pairwise.get(key);
+  if (!pa) return undefined;
+  return m < n ? pa : pa.transpose();
 }

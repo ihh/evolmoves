@@ -1,0 +1,47 @@
+import { Node } from './tree';
+
+// An AlphSym is an alphabet symbol
+export type AlphSym = string;
+
+// An Alphabet is an array of string labels (e.g., ['A', 'C', 'G', 'T'])
+export type Alphabet = AlphSym[];
+
+// A SymIndex is a nonnegative (0-based) integer representing a symbol in the Alphabet
+export type SymIndex = number; // should satisfy 0 <= SymIndex < Alphabet.length
+
+// A Sequence is an array of AlphSym values
+export type Sequence = SymIndex[];
+
+// A SeqPos is a nonnegative integer representing a 0-based position in a Sequence
+export type SeqPos = number;
+
+// A SeqLen is a nonnegative integer representing the length of a sequence
+export type SeqLen = number;
+
+// A NodeSeqMap maps integer Nodes to their associated Sequence
+export type NodeSeqMap = Map<Node, Sequence>;
+
+// A NodeSymMap maps integer Nodes to associated SymIndex values
+export type NodeSymMap = Map<Node, SymIndex>;
+
+// A SeqLenMap maps Nodes to their sequence lengths
+export type SeqLenMap = Map<Node, number>;
+
+// Observed is a function that maps one AlphSym (from a latent-augmented Alphabet) to another (from an observed Alphabet)
+export type Observed = (sym: SymIndex) => SymIndex;
+// Lookup the index of a symbol in an alphabet, or null if not found
+export function lookupSymIndex(alphabet: Alphabet, sym: AlphSym): SymIndex | null {
+  const idx = alphabet.indexOf(sym);
+  return idx === -1 ? null : idx;
+}
+
+// Convert an array of symbols to a Sequence (array of SymIndex), or null if any symbol is not found
+export function symbolsToSequence(alphabet: Alphabet, syms: AlphSym[]): Sequence | null {
+  const seq: Sequence = [];
+  for (const sym of syms) {
+    const idx = lookupSymIndex(alphabet, sym);
+    if (idx === null) return null;
+    seq.push(idx);
+  }
+  return seq;
+}
