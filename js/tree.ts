@@ -1,11 +1,10 @@
 // tree.ts
 
-// Remove SeqIndex and SeqLen from here; now imported from sequence.ts
-export type BranchKey = string; // canonical branch string, e.g., "3,5"
-
 export type Node = number;
-export type Branch = [Node, Node]; // unordered, but stored canonically
-export type Tree = Set<BranchKey>; // Set of canonically ordered edge strings
+export type Branch = [Node, Node];
+export type BranchKey = string; // string representation "i,j" of a branch in canonical form (so i<j), e.g. "3,5"
+export type Tree = Set<BranchKey>; // Set of canonically ordered branch keys
+export type BranchLengths = Map<BranchKey, number>; // Maps BranchKey to branch length
 
 // Canonical representation of unordered branch
 export function canonicalBranch(i: Node, j: Node): BranchKey {
@@ -154,4 +153,22 @@ export function SubtreeRoot(r: Set<Node>, root: Node, T: Tree): Node {
     }
   }
   throw new Error("No node in r reachable from root");
+}
+
+export function postorderTraversal(T: Tree, root: Node): Node[] {
+  const result: Node[] = [];
+  const visited = new Set<Node>();
+
+  function dfs(node: Node) {
+    visited.add(node);
+    for (const child of Children(node, T, root)) {
+      if (!visited.has(child)) {
+        dfs(child);
+      }
+    }
+    result.push(node);
+  }
+
+  dfs(root);
+  return result;
 }

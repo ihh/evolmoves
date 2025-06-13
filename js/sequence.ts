@@ -9,6 +9,12 @@ export type Alphabet = AlphSym[];
 // A SymIndex is a nonnegative (0-based) integer representing a symbol in the Alphabet
 export type SymIndex = number; // should satisfy 0 <= SymIndex < Alphabet.length
 
+// A SymDistribution is a SymIndex-indexed array of numbers representing a probability distribution over an Alphabet
+export type SymDistribution = number[];
+
+// A SymLogDistribution is a SymIndex-indexed array of numbers representing log-likelihoods for each symbol in an Alphabet
+export type SymLogDistribution = number[];
+
 // A Sequence is an array of AlphSym values
 export type Sequence = SymIndex[];
 
@@ -61,6 +67,20 @@ export function createDummyAlphabetMapping(alphabet: Alphabet): AlphabetMapping 
     augmentedAlph: alphabet,
     observedSym: (sym: SymIndex) => sym, // Identity function
   };
+}
+
+export type AugmentedSymMap = Map<SymIndex, SymIndex[]>;
+
+export function invertObservedSym(observedSym: ObservedFunction, augmentedAlphSize: number): AugmentedSymMap {
+  const invertedMap: AugmentedSymMap = new Map();
+  for (let j = 0; j < augmentedAlphSize; j++) {
+    const i = observedSym(j);
+    if (!invertedMap.has(i)) {
+      invertedMap.set(i, []);
+    }
+    invertedMap.get(i)!.push(j);
+  }
+  return invertedMap;
 }
 
 export class LatentAlphabetMapping implements AlphabetMapping {

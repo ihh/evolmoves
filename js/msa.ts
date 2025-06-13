@@ -3,7 +3,7 @@
 
 import { PairwiseAlignmentMap } from './pairalign';
 import { Node, Tree } from './tree';
-import { NodeSeqMap, SeqLenMap, SeqPos, SymIndex } from './sequence';
+import { NodeSeqMap, NodeSymMap, SeqLenMap, SeqPos } from './sequence';
 
 // An MSAColumn is now just a Map<Node, SeqPos>
 export type MSAColumn = Map<Node, SeqPos>;
@@ -36,9 +36,6 @@ export function AlignedPos(msa: MSA, m: Node, n: Node, i_m: SeqPos): SeqPos | nu
   }
   return null;
 }
-
-// A NodeSymMap maps Nodes to a single symbol index (SymIndex)
-export type NodeSymMap = Map<Node, SymIndex>;
 
 // Get the residues in a column, given a sequence map
 export function ColumnResidues(col: MSAColumn, seq: NodeSeqMap): NodeSymMap {
