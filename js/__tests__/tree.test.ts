@@ -11,6 +11,7 @@ import {
   SubtreeBranches,
   SubtreeRoot,
   parseBranch,
+  postorderTraversal,
   Tree
 } from "../tree";
 
@@ -51,4 +52,10 @@ test("SubtreeBranches and SubtreeRoot", () => {
   const r = new Set([2, 5]);
   expect(SubtreeBranches(r, T)).toEqual(new Set(["2,5"]));
   expect(SubtreeRoot(r, 1, T)).toBe(2);
+});
+
+test("postorderTraversal returns nodes in postorder", () => {
+  const T: Tree = new Set(["1,2", "1,3", "3,4", "4,5"]);
+  const root = 1;
+  expect(postorderTraversal(T, root)).toEqual([2, 5, 4, 3, 1]);
 });

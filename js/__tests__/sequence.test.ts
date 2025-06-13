@@ -1,4 +1,4 @@
-import { Alphabet, AlphSym, SymIndex, Sequence, lookupSymIndex, symbolsToSequence, LatentAlphabetMapping } from '../sequence';
+import { Alphabet, AlphSym, SymIndex, Sequence, lookupSymIndex, symbolsToSequence, LatentAlphabetMapping, invertObservedSym } from '../sequence';
 
 describe('lookupSymIndex', () => {
   const alphabet: Alphabet = ['A', 'C', 'G', 'T'];
@@ -48,6 +48,22 @@ describe('LatentAlphabetMapping', () => {
     expect(alphabetMapping.observedSym(5)).toBe(1); // C2
     expect(alphabetMapping.observedSym(6)).toBe(2); // G2
     expect(alphabetMapping.observedSym(7)).toBe(3); // T2
+  });
+});
+
+describe('invertObservedSym', () => {
+  it('should correctly invert the observedSym function', () => {
+    const observedSym = (sym: number) => sym % 3; // Example observedSym function
+    const augmentedAlphSize = 9; // Example augmented alphabet size
+    const result = invertObservedSym(observedSym, augmentedAlphSize);
+
+    const expected = new Map<number, number[]>([
+      [0, [0, 3, 6]],
+      [1, [1, 4, 7]],
+      [2, [2, 5, 8]],
+    ]);
+
+    expect(result).toEqual(expected);
   });
 });
 
