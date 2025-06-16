@@ -1,5 +1,5 @@
 import * as math from 'mathjs';
-import { SymIndex, AlphabetMapping } from './sequence';
+import { Alphabet, SymIndex, AlphabetMapping } from './sequence';
 
 // Interface for rate matrices
 export interface RateMatrix {
@@ -8,21 +8,44 @@ export interface RateMatrix {
   getAlphabetMapping(): AlphabetMapping;
   getMatrix(): math.Matrix;
   exp(time: number): math.Matrix;
+  getEqmProbs(): number[];
 }
 
 export class DenseRateMatrix implements RateMatrix {
   private matrix: number[][];
   private alphabetMapping: AlphabetMapping;
+  private eqmProbs: number[];
 
-  constructor(alphabetMapping: AlphabetMapping) {
+  constructor(alphabetMapping: AlphabetMapping, eqmProbs?: number[]) {
     this.alphabetMapping = alphabetMapping;
     const size = alphabetMapping.observedAlph.length;
     this.matrix = Array.from({ length: size }, () => Array(size).fill(0));
+    this.eqmProbs = eqmProbs ? [...eqmProbs] : Array(size).fill(1 / size);
   }
 
   // Set the matrix element at (i, j)
-  setElement(i: SymIndex, j: SymIndex, value: number): void {
+  setRate(i: SymIndex, j: SymIndex, value: number): void {
     this.matrix[i][j] = value;
+  }
+
+  // Set the equilibrium probability for state i
+  setProb(i: SymIndex, value: number): void {
+    this.eqmProbs[i] = value;
+  }
+
+  // Set all equilibrium probabilities at once
+  setProbs(probs: number[]): void {
+    if (probs.length !== this.eqmProbs.length) {
+      throw new Error('setProbs: length mismatch');
+    }
+    for (let i = 0; i < probs.length; i++) {
+      this.eqmProbs[i] = probs[i];
+    }
+  }
+
+  // Get the equilibrium probabilities
+  getEqmProbs(): number[] {
+    return [...this.eqmProbs];
   }
 
   // Adjust diagonal elements so that row sums are zero
@@ -64,30 +87,32 @@ export class DenseRateMatrix implements RateMatrix {
 export class BlockyRateMatrix implements RateMatrix {
   private denseMatrices: DenseRateMatrix[];
   private alphabetMapping: AlphabetMapping;
+  private eqmProbs: number[];
 
-  constructor(denseMatrices: DenseRateMatrix[]) {
+  constructor(denseMatrices: DenseRateMatrix[], weights: number[]) {
     if (denseMatrices.length === 0) {
       throw new Error('BlockyRateMatrix requires at least one DenseRateMatrix.');
     }
-
+    if (denseMatrices.length !== weights.length) {
+      throw new Error('BlockyRateMatrix: weights must match number of blocks.');
+    }
     const observedAlphabet = denseMatrices[0].getAlphabetMapping().observedAlph;
     const blockSize = denseMatrices[0].getSize();
+    const areAlphabetsEqual = (a1: Alphabet, a2: Alphabet) =>
+      a1.length === a2.length && a1.every((sym, index) => sym === a2[index]);
     for (const matrix of denseMatrices) {
-      if (matrix.getAlphabetMapping().observedAlph !== observedAlphabet) {
+      if (!areAlphabetsEqual(matrix.getAlphabetMapping().observedAlph, observedAlphabet)) {
         throw new Error('All DenseRateMatrix instances must have the same observed alphabet.');
       }
       if (matrix.getSize() !== blockSize) {
         throw new Error('All DenseRateMatrix instances must have the same size.');
       }
     }
-
     this.denseMatrices = denseMatrices;
-
     // Create augmented alphabet
     const augmentedAlph = denseMatrices.flatMap((matrix, index) =>
       matrix.getAlphabetMapping().augmentedAlph.map(symbol => `${symbol}${index + 1}`)
     );
-
     this.alphabetMapping = {
       observedAlph: observedAlphabet,
       augmentedAlph: augmentedAlph,
@@ -97,6 +122,18 @@ export class BlockyRateMatrix implements RateMatrix {
         return denseMatrices[blockIndex].getAlphabetMapping().observedSym(localIndex);
       }
     };
+    // Compute weighted eqmProbs
+    this.eqmProbs = [];
+    for (let b = 0; b < denseMatrices.length; b++) {
+      const blockEqm = denseMatrices[b].getEqmProbs();
+      for (let i = 0; i < blockEqm.length; i++) {
+        this.eqmProbs.push(weights[b] * blockEqm[i]);
+      }
+    }
+  }
+
+  getEqmProbs(): number[] {
+    return [...this.eqmProbs];
   }
 
   // Return the blocky matrix as a sparse matrix
@@ -154,4 +191,60 @@ export class BlockyRateMatrix implements RateMatrix {
   getAlphabetMapping(): AlphabetMapping {
     return this.alphabetMapping;
   }
+}
+
+// Construct a DenseRateMatrix from a JSON object as in lg.json or prot1-4.json
+export function denseRateMatrixFromJSON(json: any): DenseRateMatrix {
+  // Alphabet is from the top-level 'alphabet' field (string of single characters)
+  const alphabet: Alphabet = json.alphabet.split('');
+  // Substitution rates are in the 'submat' field
+  const submat = json.subrate || json.submat;
+  const rootprob = json.rootprob;
+  const size = alphabet.length;
+  // Build eqmProbs array in alphabet order
+  let eqmProbs: number[] = Array(size).fill(1 / size);
+  if (rootprob) {
+    eqmProbs = alphabet.map(sym => rootprob[sym] ?? 0);
+  }
+  // Map symbol to index
+  const symToIdx = new Map<string, SymIndex>();
+  alphabet.forEach((sym, i) => symToIdx.set(sym, i));
+  // Build matrix
+  const matrix = Array.from({ length: size }, () => Array(size).fill(0));
+  for (let i = 0; i < size; i++) {
+    const rowSym = alphabet[i];
+    const rowObj = submat[rowSym];
+    for (let j = 0; j < size; j++) {
+      const colSym = alphabet[j];
+      matrix[i][j] = rowObj[colSym] ?? 0;
+    }
+  }
+  // Build AlphabetMapping
+  const alphabetMapping: AlphabetMapping = {
+    observedAlph: alphabet,
+    augmentedAlph: alphabet,
+    observedSym: (i: SymIndex) => i,
+  };
+  const dense = new DenseRateMatrix(alphabetMapping, eqmProbs);
+  for (let i = 0; i < size; i++) {
+    for (let j = 0; j < size; j++) {
+      dense.setRate(i, j, matrix[i][j]);
+    }
+  }
+  dense.setNegativeDiagonal();
+  return dense;
+}
+
+// Construct a BlockyRateMatrix from a JSON object as in prot1-4.json
+export function blockyRateMatrixFromJSON(json: any): BlockyRateMatrix {
+  // Alphabet is from the top-level 'alphabet' field
+  const alphabet: Alphabet = json.alphabet.split('');
+  // Each mixture component is a block, using its 'subrate' field
+  const blocks = json.mixture.map((mix: any) => {
+    // Each block is a JSON object with 'subrate' as the substitution matrix, and top-level alphabet
+    return denseRateMatrixFromJSON({ alphabet: json.alphabet, subrate: mix.subrate, rootprob: mix.rootprob });
+  });
+  const weights: number[] = json.mixture.map((mix: any) => mix.weight);
+  // The BlockyRateMatrix constructor will check alphabet consistency
+  return new BlockyRateMatrix(blocks, weights);
 }
