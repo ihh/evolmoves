@@ -1,0 +1,76 @@
+# STOCKHOLM 1.0
+#=GF ID   /Users/yam/tmp/test.stk
+#=GF LP   -96.177694
+#=GF NH   ((a:0.1,b:0.3)x:0.2,(c:0.4,d:0.2)y:0.1)z;
+#=GS x PP 1 m 0.999772
+#=GS x PP 4 n 0.986507
+#=GS x PP 4 s 0.010608
+#=GS x PP 5 f 0.042742
+#=GS x PP 5 l 0.944339
+#=GS x PP 6 d 0.966543
+#=GS x PP 6 e 0.019992
+#=GS x PP 9 a 0.891961
+#=GS x PP 9 h 0.029002
+#=GS x PP 9 k 0.019987
+#=GS x PP 9 q 0.014992
+#=GS x PP 9 s 0.021941
+#=GS y PP 1 m 0.999345
+#=GS y PP 2 s 0.010810
+#=GS y PP 2 t 0.981767
+#=GS y PP 3 a 0.016410
+#=GS y PP 3 c 0.599274
+#=GS y PP 3 h 0.248233
+#=GS y PP 3 n 0.017217
+#=GS y PP 3 r 0.012730
+#=GS y PP 3 s 0.031180
+#=GS y PP 3 y 0.035174
+#=GS y PP 4 a 0.038316
+#=GS y PP 4 n 0.189245
+#=GS y PP 4 s 0.620728
+#=GS y PP 4 t 0.120513
+#=GS y PP 5 f 0.176031
+#=GS y PP 5 l 0.809549
+#=GS y PP 6 d 0.894238
+#=GS y PP 6 e 0.063498
+#=GS y PP 6 n 0.015718
+#=GS y PP 9 a 0.840838
+#=GS y PP 9 k 0.084333
+#=GS y PP 9 q 0.011868
+#=GS y PP 9 s 0.027455
+#=GS z PP 1 m 0.996200
+#=GS z PP 2 a 0.018080
+#=GS z PP 2 s 0.043938
+#=GS z PP 2 t 0.869047
+#=GS z PP 2 v 0.015034
+#=GS z PP 3 a 0.028010
+#=GS z PP 3 c 0.549980
+#=GS z PP 3 f 0.011765
+#=GS z PP 3 h 0.224205
+#=GS z PP 3 n 0.021657
+#=GS z PP 3 r 0.016974
+#=GS z PP 3 s 0.039256
+#=GS z PP 3 t 0.013331
+#=GS z PP 3 v 0.012366
+#=GS z PP 3 y 0.039503
+#=GS z PP 4 a 0.023522
+#=GS z PP 4 n 0.439256
+#=GS z PP 4 s 0.413785
+#=GS z PP 4 t 0.086189
+#=GS z PP 5 f 0.130416
+#=GS z PP 5 l 0.849640
+#=GS z PP 6 d 0.913973
+#=GS z PP 6 e 0.051483
+#=GS z PP 6 n 0.013802
+#=GS z PP 9 a 0.851742
+#=GS z PP 9 h 0.012217
+#=GS z PP 9 k 0.060092
+#=GS z PP 9 q 0.013910
+#=GS z PP 9 s 0.028085
+a         M--NLD--A
+b         M--N----H
+x         m--nld--a
+c         MTHVLDQEA
+d         MTCSFV--K
+y         mtcsld--a
+z         mtcnld--a
+//

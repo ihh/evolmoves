@@ -24,6 +24,10 @@ export class PairwiseAlignment {
     return this.pairs.length;
   }
 
+  getPairs(): [SeqPos, SeqPos][] {
+    return this.pairs;
+  }
+
   get_nth(n: number): [SeqPos, SeqPos] {
     if (n < 1 || n > this.pairs.length) {
       throw new Error('Index out of bounds');

@@ -172,3 +172,125 @@ export function postorderTraversal(T: Tree, root: Node): Node[] {
   dfs(root);
   return result;
 }
+
+/**
+ * Parse a Newick string and return a Tree, BranchLengths, and nodeNames array.
+ * Node indices start at 0. nodeNames[i] is the name for node i.
+ * Handles all branch lengths and internal nodes robustly.
+ */
+export function parseNewick(newick: string): { tree: Tree, branchLengths: BranchLengths, nodeNames: string[] } {
+  let nodeId = 0;
+  const nameToId = new Map<string, Node>();
+  const idToName: string[] = [];
+  type NodeInfo = { id: Node, name: string, parent: Node | null, length: number | null };
+  const nodes: NodeInfo[] = [];
+  // Stack: { id, name, lengthToParent }
+  const stack: Array<{ id: Node, name: string, length: number | null }> = [];
+  let pos = 0;
+  let unnamedInternal = 0;
+
+  function nextToken() {
+    let s = '';
+    while (pos < newick.length && /[\s]/.test(newick[pos])) pos++;
+    if (pos >= newick.length) return null;
+    const c = newick[pos];
+    if (c === '(' || c === ')' || c === ',' || c === ':' || c === ';') {
+      pos++;
+      return c;
+    }
+    while (pos < newick.length && !/[\s():;,]/.test(newick[pos])) {
+      s += newick[pos++];
+    }
+    return s;
+  }
+
+  function getNodeId(name: string): Node {
+    if (nameToId.has(name)) return nameToId.get(name)!;
+    const id = nodeId++;
+    nameToId.set(name, id);
+    idToName[id] = name;
+    return id;
+  }
+
+  let token;
+  while ((token = nextToken()) !== null) {
+    if (token === '(') {
+      // Start a new internal node (marker)
+      stack.push({ id: -1, name: '', length: null });
+    } else if (token === ',') {
+      continue;
+    } else if (token === ')') {
+      // End of a subtree: may be followed by name and/or length
+      let name: string | null = null;
+      let length: number | null = null;
+      let peek = nextToken();
+      if (peek && peek !== ':' && peek !== ',' && peek !== ')' && peek !== ';') {
+        name = peek;
+        peek = nextToken();
+      }
+      if (peek === ':') {
+        const lenStr = nextToken();
+        length = lenStr ? parseFloat(lenStr) : null;
+      } else if (peek) {
+        pos -= peek.length;
+      }
+      if (!name) name = `*${++unnamedInternal}`;
+      const id = getNodeId(name);
+      // Pop children from stack until we reach the start of this group
+      const children: Array<{ id: Node, name: string, length: number | null }> = [];
+      while (stack.length && stack[stack.length - 1].id !== -1) {
+        const child = stack.pop()!;
+        children.push(child);
+      }
+      // Pop the marker for this group
+      stack.pop();
+      // Add this internal node
+      nodes[id] = { id, name, parent: null, length };
+      // Attach children to this node
+      for (const child of children) {
+        if (nodes[child.id]) {
+          nodes[child.id].parent = id;
+          nodes[child.id].length = child.length;
+        }
+      }
+      // Push this node onto the stack for possible parent
+      stack.push({ id, name, length });
+    } else if (token === ':') {
+      // Should never occur here; skip
+      continue;
+    } else if (token === ';') {
+      continue;
+    } else {
+      // token is a leaf name, may be followed by :length
+      let name = token;
+      let length: number | null = null;
+      let peek = nextToken();
+      if (peek === ':') {
+        const lenStr = nextToken();
+        length = lenStr ? parseFloat(lenStr) : null;
+      } else if (peek) {
+        pos -= peek.length;
+      }
+      const id = getNodeId(name);
+      nodes[id] = { id, name, parent: null, length };
+      stack.push({ id, name, length });
+    }
+  }
+  // The root is the only node left on the stack
+  if (stack.length === 1) {
+    const root = stack[0];
+    nodes[root.id] = { ...nodes[root.id], parent: null, length: null };
+  }
+  // Build Tree and BranchLengths
+  const tree: Tree = new Set();
+  const branchLengths: BranchLengths = new Map();
+  for (const node of nodes) {
+    if (node && node.parent !== null) {
+      tree.add(canonicalBranch(node.id, node.parent));
+      if (node.length !== null) {
+        branchLengths.set(canonicalBranch(node.id, node.parent), node.length);
+      }
+    }
+  }
+  return { tree, branchLengths, nodeNames: idToName };
+}

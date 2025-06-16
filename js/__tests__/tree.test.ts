@@ -12,7 +12,8 @@ import {
   SubtreeRoot,
   parseBranch,
   postorderTraversal,
-  Tree
+  Tree,
+  parseNewick
 } from "../tree";
 
 test("canonicalBranch orders correctly", () => {
@@ -58,4 +59,114 @@ test("postorderTraversal returns nodes in postorder", () => {
   const T: Tree = new Set(["1,2", "1,3", "3,4", "4,5"]);
   const root = 1;
   expect(postorderTraversal(T, root)).toEqual([2, 5, 4, 3, 1]);
+});
+
+test("parseNewick parses a simple tree", () => {
+  // (A:0.1,B:0.2)R;
+  const newick = "(A:0.1,B:0.2)R;";
+  const { tree, branchLengths, nodeNames } = parseNewick(newick);
+  // Node assignment order: A=0, B=1, R=2
+  // There should be two branches: R-A and R-B
+  expect(tree.has(canonicalBranch(2, 0))).toBe(true); // R-A
+  expect(tree.has(canonicalBranch(2, 1))).toBe(true); // R-B
+  // Branch lengths
+  expect(branchLengths.get(canonicalBranch(2, 0))).toBeCloseTo(0.1);
+  expect(branchLengths.get(canonicalBranch(2, 1))).toBeCloseTo(0.2);
+  // Node names
+  expect(nodeNames[0]).toBe("A");
+  expect(nodeNames[1]).toBe("B");
+  expect(nodeNames[2]).toBe("R");
+});
+
+test("parseNewick parses a tree with internal nodes", () => {
+  // ((A:0.1,B:0.2)X:0.3,C:0.4)R;
+  const newick = "((A:0.1,B:0.2)X:0.3,C:0.4)R;";
+  const { tree, branchLengths, nodeNames } = parseNewick(newick);
+  // Node assignment order: A=0, B=1, X=2, C=3, R=4
+  // Branches: R-X, R-C, X-A, X-B
+  expect(tree.has(canonicalBranch(4, 2))).toBe(true); // R-X
+  expect(tree.has(canonicalBranch(4, 3))).toBe(true); // R-C
+  expect(tree.has(canonicalBranch(2, 0))).toBe(true); // X-A
+  expect(tree.has(canonicalBranch(2, 1))).toBe(true); // X-B
+  // Branch lengths
+  expect(branchLengths.get(canonicalBranch(2, 0))).toBeCloseTo(0.1); // X-A
+  expect(branchLengths.get(canonicalBranch(2, 1))).toBeCloseTo(0.2); // X-B
+  expect(branchLengths.get(canonicalBranch(4, 2))).toBeCloseTo(0.3); // R-X
+  expect(branchLengths.get(canonicalBranch(4, 3))).toBeCloseTo(0.4); // R-C
+  // Node names
+  expect(nodeNames[0]).toBe("A");
+  expect(nodeNames[1]).toBe("B");
+  expect(nodeNames[2]).toBe("X");
+  expect(nodeNames[3]).toBe("C");
+  expect(nodeNames[4]).toBe("R");
+});
+
+test("parseNewick parses a deeper tree with more nesting", () => {
+  // (((A:0.1,B:0.2)X:0.3,C:0.4)Y:0.5,D:0.6)R;
+  const newick = "(((A:0.1,B:0.2)X:0.3,C:0.4)Y:0.5,D:0.6)R;";
+  const { tree, branchLengths, nodeNames } = parseNewick(newick);
+  // Node assignment order: A=0, B=1, X=2, C=3, Y=4, D=5, R=6
+  // Branches: X-A, X-B, Y-X, Y-C, R-Y, R-D
+  expect(tree.has(canonicalBranch(2, 0))).toBe(true); // X-A
+  expect(tree.has(canonicalBranch(2, 1))).toBe(true); // X-B
+  expect(tree.has(canonicalBranch(4, 2))).toBe(true); // Y-X
+  expect(tree.has(canonicalBranch(4, 3))).toBe(true); // Y-C
+  expect(tree.has(canonicalBranch(6, 4))).toBe(true); // R-Y
+  expect(tree.has(canonicalBranch(6, 5))).toBe(true); // R-D
+  // Branch lengths
+  expect(branchLengths.get(canonicalBranch(2, 0))).toBeCloseTo(0.1);
+  expect(branchLengths.get(canonicalBranch(2, 1))).toBeCloseTo(0.2);
+  expect(branchLengths.get(canonicalBranch(4, 2))).toBeCloseTo(0.3);
+  expect(branchLengths.get(canonicalBranch(4, 3))).toBeCloseTo(0.4);
+  expect(branchLengths.get(canonicalBranch(6, 4))).toBeCloseTo(0.5);
+  expect(branchLengths.get(canonicalBranch(6, 5))).toBeCloseTo(0.6);
+  // Node names
+  expect(nodeNames[0]).toBe("A");
+  expect(nodeNames[1]).toBe("B");
+  expect(nodeNames[2]).toBe("X");
+  expect(nodeNames[3]).toBe("C");
+  expect(nodeNames[4]).toBe("Y");
+  expect(nodeNames[5]).toBe("D");
+  expect(nodeNames[6]).toBe("R");
+});
+
+test("parseNewick parses a non-binary tree", () => {
+  // (A:0.1,B:0.2,C:0.3,D:0.4)R;
+  const newick = "(A:0.1,B:0.2,C:0.3,D:0.4)R;";
+  const { tree, branchLengths, nodeNames } = parseNewick(newick);
+  // Node assignment order: A=0, B=1, C=2, D=3, R=4
+  expect(tree.has(canonicalBranch(4, 0))).toBe(true);
+  expect(tree.has(canonicalBranch(4, 1))).toBe(true);
+  expect(tree.has(canonicalBranch(4, 2))).toBe(true);
+  expect(tree.has(canonicalBranch(4, 3))).toBe(true);
+  expect(branchLengths.get(canonicalBranch(4, 0))).toBeCloseTo(0.1);
+  expect(branchLengths.get(canonicalBranch(4, 1))).toBeCloseTo(0.2);
+  expect(branchLengths.get(canonicalBranch(4, 2))).toBeCloseTo(0.3);
+  expect(branchLengths.get(canonicalBranch(4, 3))).toBeCloseTo(0.4);
+  expect(nodeNames[0]).toBe("A");
+  expect(nodeNames[1]).toBe("B");
+  expect(nodeNames[2]).toBe("C");
+  expect(nodeNames[3]).toBe("D");
+  expect(nodeNames[4]).toBe("R");
+});
+
+test("parseNewick parses a tree with an unnamed internal node", () => {
+  // ((A:0.1,B:0.2):0.3,C:0.4)R;
+  const newick = "((A:0.1,B:0.2):0.3,C:0.4)R;";
+  const { tree, branchLengths, nodeNames } = parseNewick(newick);
+  // Node assignment order: A=0, B=1, *=2, C=3, R=4 (unnamed internal node is *1)
+  // Branches: *-A, *-B, R-*, R-C
+  expect(tree.has(canonicalBranch(2, 0))).toBe(true); // *-A
+  expect(tree.has(canonicalBranch(2, 1))).toBe(true); // *-B
+  expect(tree.has(canonicalBranch(4, 2))).toBe(true); // R-*
+  expect(tree.has(canonicalBranch(4, 3))).toBe(true); // R-C
+  expect(branchLengths.get(canonicalBranch(2, 0))).toBeCloseTo(0.1);
+  expect(branchLengths.get(canonicalBranch(2, 1))).toBeCloseTo(0.2);
+  expect(branchLengths.get(canonicalBranch(4, 2))).toBeCloseTo(0.3);
+  expect(branchLengths.get(canonicalBranch(4, 3))).toBeCloseTo(0.4);
+  expect(nodeNames[0]).toBe("A");
+  expect(nodeNames[1]).toBe("B");
+  expect(nodeNames[2].startsWith("*")); // unnamed internal node
+  expect(nodeNames[3]).toBe("C");
+  expect(nodeNames[4]).toBe("R");
 });
