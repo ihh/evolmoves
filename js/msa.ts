@@ -1,9 +1,9 @@
 // msa.ts
 // Types and functions for partial order multiple sequence alignment (MSA)
 
-import { PairwiseAlignmentMap } from './pairalign';
-import { Node, Tree } from './tree';
-import { NodeSeqMap, NodeSymMap, SeqLenMap, SeqPos } from './sequence';
+import { PairwiseAlignment, PairwiseAlignmentMap } from './pairalign';
+import { parseNewick, Tree, BranchLengths, Node, BranchKey, parseBranch } from './tree';
+import { NodeSeqMap, NodeSymMap, SeqLenMap, SeqPos, Alphabet, Sequence } from './sequence';
 
 // An MSAColumn is now just a Map<Node, SeqPos>
 export type MSAColumn = Map<Node, SeqPos>;
@@ -16,18 +16,34 @@ export function ColumnNodes(col: MSAColumn): Set<Node> {
   return new Set(col.keys());
 }
 
+export function MSALengths(msa: MSA): SeqLenMap {
+    const lengths: SeqLenMap = new Map();
+    for (const col of msa) {
+        for (const [node, pos] of col.entries()) {
+            const prev = lengths.get(node) ?? 0;
+            if (pos + 1 > prev) {
+                lengths.set(node, pos + 1);
+            }
+        }
+    }
+    return lengths;
+}
+
 // Get the pairwise alignment for a branch from an MSA
-export function GetPair(msa: MSA, m: Node, n: Node): [SeqPos, SeqPos][] {
+// Returns a list of (i_m, i_n) pairs for all columns where both m and n are present
+export function GetPair(msa: MSA, m: Node, n: Node): PairwiseAlignment {
   const pairs: [SeqPos, SeqPos][] = [];
+  const lengths = MSALengths(msa);
   for (const col of msa) {
     if (col.has(m) && col.has(n)) {
       pairs.push([col.get(m)!, col.get(n)!]);
     }
   }
-  return pairs;
+  return new PairwiseAlignment(pairs, lengths.get(m) || 0, lengths.get(n) || 0);
 }
 
 // Find the position in n aligned to i_m in m
+// Returns i_n if there is a column where m is at i_m and n is present, else null
 export function AlignedPos(msa: MSA, m: Node, n: Node, i_m: SeqPos): SeqPos | null {
   for (const col of msa) {
     if (col.has(m) && col.has(n) && col.get(m) === i_m) {
@@ -82,4 +98,130 @@ export function BuildMSA(nodes: Node[], tree: Tree, lengths: SeqLenMap, pairwise
     done = nodes.every(n => j.get(n)! >= (lengths.get(n) || 0));
   }
   return msa;
+}
+
+// Parse an MSA from a map of Node to string (alignment rows) and an Alphabet
+// Returns { msa, seqs } where msa is the MSA and seqs is the NodeSeqMap of valid sequences
+export function parseMSA(
+    rows: Map<Node, string>,
+    alphabet: Alphabet,
+    gapChar: string = '-'
+): { msa: MSA, seqs: NodeSeqMap, lengths: SeqLenMap } {
+    const seqs: NodeSeqMap = new Map();
+    const nodeToSeq: Map<Node, Sequence> = new Map();
+    const lengths: SeqLenMap = new Map();
+    // First, filter and convert valid rows to Sequence
+    let alnLen;
+    for (const [node, row] of rows.entries()) {
+        if (alnLen === undefined) {
+            alnLen = row.length; // Set alignment length from the first row
+        } else if (row.length !== alnLen) {
+            throw new Error(`Row length mismatch for node ${node}: expected ${alnLen}, got ${row.length}`);
+        }
+        const seq: Sequence = [];
+        let valid = true;
+        for (const c of row) {
+            if (c === gapChar) {
+                seq.push(-1); // Use -1 for gap
+            } else {
+                const idx = alphabet.indexOf(c);
+                if (idx === -1) {
+                    valid = false;
+                    break;
+                }
+                seq.push(idx);
+            }
+        }
+        if (valid) {
+            // Remove gaps for NodeSeqMap (biological sequence)
+            const ungapped: Sequence = seq.filter(x => x !== -1);
+            seqs.set(node, ungapped);
+            nodeToSeq.set(node, seq);
+            lengths.set(node, ungapped.length);
+        }
+    }
+    // Build MSA columns
+    const msa: MSA = [];
+    const nodes = Array.from(rows.keys());
+    const seqPos = new Map<Node, SeqPos>();
+    for (const node of nodes) {
+        seqPos.set(node, 0);
+    }
+    for (let col = 0; col < (alnLen || 0); col++) {
+        const msaCol: MSAColumn = new Map();
+        for (const node of nodes) {
+            const c = rows.get(node)?.charAt(col);
+            if (c !== gapChar) {
+                msaCol.set(node, seqPos.get(node)!);
+                seqPos.set(node, seqPos.get(node)! + 1);
+            }
+        }
+        if (msaCol.size > 0) msa.push(msaCol);
+    }
+    return { msa, seqs, lengths };
+}
+
+// NodeNameMap: maps Node index to name and name to Node
+export type NodeNameMap = { nodeToName: Map<Node, string>, nameToNode: Map<string, Node> };
+
+// Parse a Stockholm file from a string, extract tree, alignment, and build all mappings
+export function parseStockholm(
+  fileContents: string,
+  alphabet: Alphabet,
+  gapChar: string = '-'
+): {
+  pairwise: PairwiseAlignmentMap;
+  tree: Tree;
+  branchLengths: BranchLengths;
+  nodeNameMap: NodeNameMap;
+  msa: MSA;
+  seqs: NodeSeqMap;
+} {
+  const lines = fileContents.split(/\r?\n/);
+  let newick = '';
+  // Parse #=GF NH line for Newick tree
+  for (const line of lines) {
+    if (/^#=GF\s+NH/.test(line)) {
+      newick = line.replace(/^#=GF\s+NH\s+/, '').replace(/;?$/, ';');
+      break;
+    }
+  }
+  if (!newick) throw new Error('No #=GF NH line found');
+  const { tree, branchLengths, nodeNames } = parseNewick(newick);
+  // Build NodeNameMap
+  const nodeToName = new Map<Node, string>();
+  const nameToNode = new Map<string, Node>();
+  nodeNames.forEach((name, idx) => {
+    nodeToName.set(idx, name);
+    nameToNode.set(name, idx);
+  });
+  const nodeNameMap: NodeNameMap = { nodeToName, nameToNode };
+  // Parse alignment rows, concatenating multi-line rows
+  const rowMap = new Map<string, string>();
+  for (const line of lines) {
+    if (/^\s*#/ .test(line) || /^\s*$/.test(line) || line.startsWith('//')) continue;
+    const m = line.match(/^(\S+)\s+([A-Za-z*-]+)/);
+    if (m) {
+      const name = m[1];
+      const seq = m[2];
+      rowMap.set(name, (rowMap.get(name) || '') + seq);
+    }
+  }
+  // Map from Node to row string using nameToNode
+  const nodeRows = new Map<Node, string>();
+  for (const [name, row] of rowMap.entries()) {
+    if (nameToNode.has(name)) {
+      nodeRows.set(nameToNode.get(name)!, row);
+    }
+  }
+  // Parse MSA and sequences
+  const { msa, seqs, lengths } = parseMSA(nodeRows, alphabet, gapChar);
+  // Build pairwise map for all branches in the tree
+  const pairwise = new Map<BranchKey, PairwiseAlignment>();
+  for (const b of tree) {
+    const [i, j] = parseBranch(b);
+    const alignment = GetPair(msa, i, j);
+    pairwise.set(b, alignment);
+  }
+  return { pairwise, tree, branchLengths, nodeNameMap, msa, seqs };
 }
