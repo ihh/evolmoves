@@ -1,6 +1,8 @@
 import * as math from 'mathjs';
-import { DenseRateMatrix, BlockyRateMatrix } from '../submat';
+import { DenseRateMatrix, BlockyRateMatrix, denseRateMatrixFromJSON, blockyRateMatrixFromJSON } from '../submat';
 import { AlphabetMapping, createDummyAlphabetMapping } from '../sequence';
+import * as fs from 'fs';
+import * as path from 'path';
 
 describe('DenseRateMatrix', () => {
   let alphabetMapping: AlphabetMapping;
@@ -16,10 +18,10 @@ describe('DenseRateMatrix', () => {
 
   it('should set and get matrix elements correctly', () => {
     const rateMatrix = new DenseRateMatrix(alphabetMapping);
-    rateMatrix.setElement(0, 1, 0.1);
-    rateMatrix.setElement(1, 2, 0.2);
-    rateMatrix.setElement(2, 3, 0.3);
-    rateMatrix.setElement(3, 0, 0.4);
+    rateMatrix.setRate(0, 1, 0.1);
+    rateMatrix.setRate(1, 2, 0.2);
+    rateMatrix.setRate(2, 3, 0.3);
+    rateMatrix.setRate(3, 0, 0.4);
     const matrix = rateMatrix.getMatrix();
     expect(matrix.get([0, 1])).toBeCloseTo(0.1);
     expect(matrix.get([1, 2])).toBeCloseTo(0.2);
@@ -29,10 +31,10 @@ describe('DenseRateMatrix', () => {
 
   it('should adjust diagonal elements correctly', () => {
     const rateMatrix = new DenseRateMatrix(alphabetMapping);
-    rateMatrix.setElement(0, 1, 0.1);
-    rateMatrix.setElement(1, 2, 0.2);
-    rateMatrix.setElement(2, 3, 0.3);
-    rateMatrix.setElement(3, 0, 0.4);
+    rateMatrix.setRate(0, 1, 0.1);
+    rateMatrix.setRate(1, 2, 0.2);
+    rateMatrix.setRate(2, 3, 0.3);
+    rateMatrix.setRate(3, 0, 0.4);
     rateMatrix.setNegativeDiagonal();
     const matrix = rateMatrix.getMatrix();
     expect(matrix.get([0, 0])).toBeCloseTo(-0.1);
@@ -43,16 +45,27 @@ describe('DenseRateMatrix', () => {
 
   it('should exponentiate the matrix correctly', () => {
     const rateMatrix = new DenseRateMatrix(alphabetMapping);
-    rateMatrix.setElement(0, 1, 0.1);
-    rateMatrix.setElement(1, 2, 0.2);
-    rateMatrix.setElement(2, 3, 0.3);
-    rateMatrix.setElement(3, 0, 0.4);
+    rateMatrix.setRate(0, 1, 0.1);
+    rateMatrix.setRate(1, 2, 0.2);
+    rateMatrix.setRate(2, 3, 0.3);
+    rateMatrix.setRate(3, 0, 0.4);
     rateMatrix.setNegativeDiagonal();
     const resultMatrix = rateMatrix.exp(1.0);
     expect(resultMatrix.get([0, 1])).toBeCloseTo(0.0861082766607653);
     expect(resultMatrix.get([1, 2])).toBeCloseTo(0.15582818203850696);
     expect(resultMatrix.get([2, 3])).toBeCloseTo(0.21149904724788446);
     expect(resultMatrix.get([3, 0])).toBeCloseTo(0.31269606679464046);
+  });
+
+  it('setProb and getEqmProbs work', () => {
+    const alphabet = ['A', 'C', 'G', 'T'];
+    const mapping = { observedAlph: alphabet, augmentedAlph: alphabet, observedSym: (i: number) => i };
+    const dense = new (require('../submat').DenseRateMatrix)(mapping);
+    dense.setProb(0, 0.7);
+    dense.setProb(1, 0.1);
+    dense.setProb(2, 0.1);
+    dense.setProb(3, 0.1);
+    expect(dense.getEqmProbs()).toEqual([0.7, 0.1, 0.1, 0.1]);
   });
 });
 
@@ -66,25 +79,25 @@ describe('BlockyRateMatrix', () => {
       new DenseRateMatrix(alphabetMapping),
       new DenseRateMatrix(alphabetMapping)
     ];
-    denseMatrices[0].setElement(0, 1, 0.1);
-    denseMatrices[0].setElement(1, 2, 0.2);
-    denseMatrices[0].setElement(2, 3, 0.3);
-    denseMatrices[0].setElement(3, 0, 0.4);
+    denseMatrices[0].setRate(0, 1, 0.1);
+    denseMatrices[0].setRate(1, 2, 0.2);
+    denseMatrices[0].setRate(2, 3, 0.3);
+    denseMatrices[0].setRate(3, 0, 0.4);
     denseMatrices[0].setNegativeDiagonal();
-    denseMatrices[1].setElement(0, 1, 0.5);
-    denseMatrices[1].setElement(1, 2, 0.6);
-    denseMatrices[1].setElement(2, 3, 0.7);
-    denseMatrices[1].setElement(3, 0, 0.8);
+    denseMatrices[1].setRate(0, 1, 0.5);
+    denseMatrices[1].setRate(1, 2, 0.6);
+    denseMatrices[1].setRate(2, 3, 0.7);
+    denseMatrices[1].setRate(3, 0, 0.8);
     denseMatrices[1].setNegativeDiagonal();
   });
 
   it('should create a blocky matrix of the correct size', () => {
-    const rateMatrix = new BlockyRateMatrix(denseMatrices);
+    const rateMatrix = new BlockyRateMatrix(denseMatrices, [0.5, 0.5]);
     expect(rateMatrix.getSize()).toBe(8);
   });
 
   it('should return the correct partition', () => {
-    const rateMatrix = new BlockyRateMatrix(denseMatrices);
+    const rateMatrix = new BlockyRateMatrix(denseMatrices, [0.5, 0.5]);
     const partition = rateMatrix.getConnectedComponents();
     expect(partition.length).toBe(2);
     expect(partition[0]).toEqual([0, 1, 2, 3]);
@@ -92,7 +105,7 @@ describe('BlockyRateMatrix', () => {
   });
 
   it('should create the correct observation map from augmented to latent alphabet', () => {
-    const rateMatrix = new BlockyRateMatrix(denseMatrices);
+    const rateMatrix = new BlockyRateMatrix(denseMatrices, [0.5, 0.5]);
     const alphabetMapping = rateMatrix.getAlphabetMapping();
     expect(alphabetMapping.observedAlph).toEqual(['A', 'C', 'G', 'T']);
     expect(alphabetMapping.augmentedAlph).toEqual(['A1', 'C1', 'G1', 'T1', 'A2', 'C2', 'G2', 'T2']);
@@ -107,7 +120,7 @@ describe('BlockyRateMatrix', () => {
   });
 
   it('should exponentiate the blocky matrix correctly', () => {
-    const rateMatrix = new BlockyRateMatrix(denseMatrices);
+    const rateMatrix = new BlockyRateMatrix(denseMatrices, [0.5, 0.5]);
     const resultMatrix = rateMatrix.exp(1.0);
     expect(resultMatrix.get([0, 1])).toBeCloseTo(0.0861082766607653);
     expect(resultMatrix.get([1, 2])).toBeCloseTo(0.15582818203850696);
@@ -121,5 +134,53 @@ describe('BlockyRateMatrix', () => {
     expect(resultMatrix.get([1, 6])).toBeCloseTo(0);
     expect(resultMatrix.get([5, 2])).toBeCloseTo(0);
     expect(resultMatrix.get([7, 3])).toBeCloseTo(0);
+  });
+
+  it('getEqmProbs is weighted sum', () => {
+    const alphabet = ['A', 'C'];
+    const mapping = { observedAlph: alphabet, augmentedAlph: alphabet, observedSym: (i: number) => i };
+    const d1 = new (require('../submat').DenseRateMatrix)(mapping, [0.8, 0.2]);
+    const d2 = new (require('../submat').DenseRateMatrix)(mapping, [0.3, 0.7]);
+    const blocky = new (require('../submat').BlockyRateMatrix)([d1, d2], [0.25, 0.75]);
+    expect(blocky.getEqmProbs()[0]).toBeCloseTo(0.25*0.8);
+    expect(blocky.getEqmProbs()[3]).toBeCloseTo(0.75*0.7);
+  });
+});
+
+describe('RateMatrix JSON import', () => {
+  test('denseRateMatrixFromJSON reads LG matrix and eqmProbs correctly', () => {
+    const lgPath = path.join(__dirname, '__data__', 'lg.json');
+    const lgJson = JSON.parse(fs.readFileSync(lgPath, 'utf8'));
+    const dense = denseRateMatrixFromJSON(lgJson);
+    // Check alphabet size
+    expect(dense.getSize()).toBe(lgJson.alphabet.length);
+    // Check a few elements
+    const aIdx = lgJson.alphabet.indexOf('a');
+    const rIdx = lgJson.alphabet.indexOf('r');
+    expect(dense.getMatrix().get([aIdx, rIdx])).toBeCloseTo(lgJson.subrate['a']['r']);
+    expect(dense.getMatrix().get([rIdx, aIdx])).toBeCloseTo(lgJson.subrate['r']['a']);
+    // Check eqmProbs
+    expect(dense.getEqmProbs()[aIdx]).toBeCloseTo(lgJson.rootprob['a']);
+    expect(dense.getEqmProbs()[rIdx]).toBeCloseTo(lgJson.rootprob['r']);
+  });
+
+  test('blockyRateMatrixFromJSON reads prot1-4 matrix and eqmProbs correctly', () => {
+    const protPath = path.join(__dirname, '__data__', 'prot1-4.json');
+    const protJson = JSON.parse(fs.readFileSync(protPath, 'utf8'));
+    const blocky = blockyRateMatrixFromJSON(protJson);
+    // Check block count and block size
+    const numBlocks = protJson.mixture.length;
+    const blockSize = protJson.alphabet.length;
+    expect(blocky.getSize()).toBe(numBlocks * blockSize);
+    // Check a few elements in the first block
+    const aIdx = protJson.alphabet.indexOf('a');
+    const rIdx = protJson.alphabet.indexOf('r');
+    expect(blocky.getMatrix().get([aIdx, rIdx])).toBeCloseTo(protJson.mixture[0].subrate['a']['r']);
+    expect(blocky.getMatrix().get([rIdx, aIdx])).toBeCloseTo(protJson.mixture[0].subrate['r']['a']);
+    expect(blocky.getMatrix().get([aIdx+20, rIdx+20])).toBeCloseTo(protJson.mixture[1].subrate['a']['r']);
+    expect(blocky.getMatrix().get([rIdx+20, aIdx+20])).toBeCloseTo(protJson.mixture[1].subrate['r']['a']);
+    expect(blocky.getMatrix().get([aIdx, rIdx+20])).toBeCloseTo(0);
+    expect(blocky.getEqmProbs()[aIdx]).toBeCloseTo(protJson.mixture[0].weight * protJson.mixture[0].rootprob['a']);
+    expect(blocky.getEqmProbs()[rIdx+20]).toBeCloseTo(protJson.mixture[1].weight * protJson.mixture[0].rootprob['r']);
   });
 });

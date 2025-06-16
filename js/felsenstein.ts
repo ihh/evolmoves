@@ -15,6 +15,7 @@ export type PrecomputedFelsensteinParams = {
   maxNode: Node;
   maxSymIndex: SymIndex;
   parentToChildrenMap: Map<Node, Node[]>; // Map from parent Node to list of child Nodes
+  logPi: number[]; // Log equilibrium probabilities
 };
 
 /**
@@ -22,6 +23,7 @@ export type PrecomputedFelsensteinParams = {
  * Also compute the inverted observation map using the AlphabetMapping from the RateMatrix.
  * Additionally, compute the list of nodes in postorder traversal, maxNode, maxSymIndex, and parent-to-children map.
  * Store the elementwise logs of the branch matrix exponentials.
+ * Compute logPi as the log of the equilibrium probabilities from the rateMatrix.
  */
 export function precomputeFelsensteinParams(
   rateMatrix: RateMatrix,
@@ -52,6 +54,10 @@ export function precomputeFelsensteinParams(
     parentToChildrenMap.set(node, Children(node, tree, root));
   }
 
+  // Compute logPi from equilibrium probabilities
+  const eqmProbs = rateMatrix.getEqmProbs();
+  const logPi = eqmProbs.map(p => Math.log(p));
+
   return {
     branchMatrixLogExponentials,
     invertedObservationMap,
@@ -59,6 +65,7 @@ export function precomputeFelsensteinParams(
     maxNode,
     maxSymIndex,
     parentToChildrenMap,
+    logPi,
   };
 }
 
