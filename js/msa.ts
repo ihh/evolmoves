@@ -161,10 +161,10 @@ export function parseMSA(
     return { msa, seqs, lengths };
 }
 
+// Parsers
 // NodeNameMap: maps Node index to name and name to Node
 export type NodeNameMap = { nodeToName: Map<Node, string>, nameToNode: Map<string, Node> };
 
-// Parsers
 // Define a ParsedTreeMSA struct to encapsulate the parsed tree and MSA data
 export type ParsedTreeMSA = {
   pairwise: PairwiseAlignmentMap;

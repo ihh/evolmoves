@@ -1,8 +1,8 @@
 import { BranchKey, BranchLengths, Tree, Node, Children, postorderTraversal, SubtreeRoot, canonicalBranch } from './tree';
-import { SymIndex, NodeSymMap, AugmentedSymMap, invertObservedSym, SymDistribution, SymLogDistribution } from './sequence';
+import { SymIndex, NodeSymMap, NodeSeqMap, AugmentedSymMap, invertObservedSym, SymDistribution, SymLogDistribution } from './sequence';
 import { RateMatrix } from './submat';
-import { MSAColumn, ColumnNodes } from './msa';
-import { logSumExp, vectorLog } from './mathutil';
+import { MSAColumn, ColumnNodes, ColumnResidues } from './msa';
+import { logSumExp } from './mathutil';
 import * as math from 'mathjs';
 
 export type BranchMatrixExponentials = Map<BranchKey, math.Matrix>;
@@ -86,8 +86,8 @@ export function computeFelsensteinMatrix(
   const { maxNode, maxSymIndex, invertedObservationMap, postorderNodes, parentToChildrenMap, branchMatrixLogExponentials } = params;
 
   // Initialize the FelsensteinMatrix with dimensions [maxNode+1][maxSymIndex+1] and fill with -Infinity
-  const felsensteinMatrix: FelsensteinMatrix = Array.from({ length: maxNode + 1 }, () =>
-    Array(maxSymIndex + 1).fill(-Infinity)
+  const felsensteinMatrix: FelsensteinMatrix = Array.from({ length: maxNode + 1 }, (_, node) =>
+    Array(maxSymIndex + 1).fill(colResidues.has(node) ? -Infinity : 0)
   );
 
   // Set entries for leaf nodes based on observed symbols
@@ -113,18 +113,17 @@ export function computeFelsensteinMatrix(
 
         if (!logTransitionMatrix) continue;
 
-        let childLikelihood = -Infinity;
-
+        let childLogLikelihoods : number[] = [];
         for (let childSymIndex = 0; childSymIndex <= maxSymIndex; childSymIndex++) {
           const logTransitionProb = logTransitionMatrix.get([symIndex, childSymIndex]) || -Infinity;
-          const likelihood = felsensteinMatrix[child][childSymIndex] + logTransitionProb;
-          childLikelihood = Math.max(childLikelihood, likelihood);
+          const cll = felsensteinMatrix[child][childSymIndex] + logTransitionProb;
+          childLogLikelihoods.push(cll);
         }
 
-        logLikelihood += childLikelihood;
+        logLikelihood += logSumExp(childLogLikelihoods);
       }
 
-      felsensteinMatrix[node][symIndex] = logLikelihood;
+      felsensteinMatrix[node][symIndex] += logLikelihood;
     }
   }
 
@@ -187,7 +186,7 @@ export function ColumnLogProb(
  * @returns L*A array of log-likelihoods, where L is the number of MSA columns and A is the size of the alphabet.
  */
 export function RootLogProfile(
-  nodeSeqMap: NodeSymMap,
+  nodeSeqMap: NodeSeqMap,
   msa: MSAColumn[],
   tree: Tree,
   branchLengths: BranchLengths,
@@ -199,9 +198,7 @@ export function RootLogProfile(
 
   for (const msaColumn of msa) {
     if (!ColumnNodes(msaColumn).has(root)) continue; // Skip columns without the root node
-    const colResidues = new Map(
-      Array.from(msaColumn.entries()).map(([node, seqPos]) => [node, nodeSeqMap.get(node)!])
-    );
+    const colResidues = ColumnResidues (msaColumn, nodeSeqMap);
     const rootLogProfile = ColumnLogProfile(colResidues, msaColumn, tree, params, root);
     rootLogProfiles.push(rootLogProfile);
   }

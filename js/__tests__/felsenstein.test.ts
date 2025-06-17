@@ -1,9 +1,14 @@
-import { precomputeFelsensteinParams, computeFelsensteinMatrix } from '../felsenstein';
-import { DenseRateMatrix } from '../submat';
+import { precomputeFelsensteinParams, computeFelsensteinMatrix, RootLogProfile } from '../felsenstein';
+import { parseStockholm } from '../msa';
+import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
 import { BranchLengths, canonicalBranch, Tree } from '../tree';
 import { createDummyAlphabetMapping, NodeSymMap } from '../sequence';
-import { MSAColumn } from '../msa';
+import { MSAColumn, ColumnResidues } from '../msa';
+import { readFileSync } from 'fs';
+import { logSumExp } from '../mathutil';
+import * as path from 'path';
 import * as math from 'mathjs';
+import { log } from 'console';
 
 test('precomputeFelsensteinParams computes log matrix exponentials and inverted observation map', () => {
   const alphabet = ['A', 'B'];
@@ -111,14 +116,29 @@ test('computeFelsensteinMatrix for a simple rooted tree with Jukes-Cantor rate m
     canonicalBranch(7, 6),
   ]);
 
+  const t_15 = 0.1, t_25 = 0.2, t_36 = 0.05, t_46 = 0.15, t_57 = 0.3, t_67 = 0.25;
   const branchLengths: BranchLengths = new Map([
-    [canonicalBranch(5, 1), 0.1],
-    [canonicalBranch(5, 2), 0.2],
-    [canonicalBranch(6, 3), 0.05],
-    [canonicalBranch(6, 4), 0.15],
-    [canonicalBranch(7, 5), 0.3],
-    [canonicalBranch(7, 6), 0.25],
+    [canonicalBranch(5, 1), t_15],
+    [canonicalBranch(5, 2), t_25],
+    [canonicalBranch(6, 3), t_36],
+    [canonicalBranch(6, 4), t_46],
+    [canonicalBranch(7, 5), t_57],
+    [canonicalBranch(7, 6), t_67],
   ]);
+
+  function jukesCantorProbs (alphabetSize: number, branchLength: number): { pMatch: number, pMismatch: number } {
+    const mutRate = alphabetSize / (alphabetSize - 1);  // mutation rate including unobservable mutations-to-self
+    const pNoMut = Math.exp(-mutRate * branchLength);
+    return { pMatch: pNoMut + (1 - pNoMut) / alphabetSize,
+             pMismatch: (1 - pNoMut) / alphabetSize };
+  }
+
+  const { pMatch: pMatch_15, pMismatch: pMismatch_15 } = jukesCantorProbs(alphabet.length, t_15);
+  const { pMatch: pMatch_25, pMismatch: pMismatch_25 } = jukesCantorProbs(alphabet.length, t_25);
+  const { pMatch: pMatch_36, pMismatch: pMismatch_36 } = jukesCantorProbs(alphabet.length, t_36);
+  const { pMatch: pMatch_46, pMismatch: pMismatch_46 } = jukesCantorProbs(alphabet.length, t_46);
+  const { pMatch: pMatch_57, pMismatch: pMismatch_57 } = jukesCantorProbs(alphabet.length, t_57);
+  const { pMatch: pMatch_67, pMismatch: pMismatch_67 } = jukesCantorProbs(alphabet.length, t_67);
 
   const nodeSymMap: NodeSymMap = new Map([
     [1, 0], // A
@@ -130,12 +150,38 @@ test('computeFelsensteinMatrix for a simple rooted tree with Jukes-Cantor rate m
   const msaColumn: MSAColumn = new Map([[1,0],[2,0],[3,0],[4,0],[5,0],[6,0],[7,0]]); // All nodes have nominal sequence position 0
 
   const params = precomputeFelsensteinParams(rateMatrix, branchLengths, tree, 7);
+
+  expect(params.branchMatrixLogExponentials.size).toBe(6);
+  expect(params.branchMatrixLogExponentials.get(canonicalBranch(5, 1))?.get([0, 0])).toBeCloseTo(Math.log(pMatch_15), 5);
+  expect(params.branchMatrixLogExponentials.get(canonicalBranch(5, 1))?.get([0, 1])).toBeCloseTo(Math.log(pMismatch_15), 5);
+  expect(params.branchMatrixLogExponentials.get(canonicalBranch(5, 7))?.get([1, 1])).toBeCloseTo(Math.log(pMatch_57), 5);
+  expect(params.branchMatrixLogExponentials.get(canonicalBranch(5, 7))?.get([1, 2])).toBeCloseTo(Math.log(pMismatch_57), 5);
+  expect(params.branchMatrixLogExponentials.get(canonicalBranch(6, 7))?.get([2, 2])).toBeCloseTo(Math.log(pMatch_67), 5);
+  expect(params.branchMatrixLogExponentials.get(canonicalBranch(6, 7))?.get([2, 3])).toBeCloseTo(Math.log(pMismatch_67), 5);
+
   const felsensteinMatrix = computeFelsensteinMatrix(params, msaColumn, nodeSymMap);
 
-  expect(felsensteinMatrix[7][0]).toBeCloseTo(-9.01, 2); // Example log-likelihood for root node and symbol 'A'
-  expect(felsensteinMatrix[7][1]).toBeCloseTo(-9.73, 2); // Example log-likelihood for root node and symbol 'C'
-  expect(felsensteinMatrix[7][2]).toBeCloseTo(-8.82, 2); // Example log-likelihood for root node and symbol 'G'
-  expect(felsensteinMatrix[7][3]).toBeCloseTo(-9.95, 2); // Example log-likelihood for root node and symbol 'T'
+  const F5_A = pMatch_15 * pMismatch_25;
+  const F5_C = pMismatch_15 * pMatch_25;
+  const F5_G = pMismatch_15 * pMismatch_25;
+  const F5_T = pMismatch_15 * pMismatch_25;
+
+  const F6_A = pMismatch_36 * pMismatch_46;
+  const F6_C = pMismatch_36 * pMismatch_46;
+  const F6_G = pMatch_36 * pMismatch_46;
+  const F6_T = pMismatch_36 * pMatch_46;
+
+  const F7_A = (pMatch_57 * F5_A + pMismatch_57 * (F6_C + F6_G + F6_T)) * (pMatch_67 * F6_A + pMismatch_67 * (F6_C + F6_G + F6_T));
+  const F7_C = (pMatch_57 * F5_C + pMismatch_57 * (F6_A + F6_G + F6_T)) * (pMatch_67 * F6_C + pMismatch_67 * (F6_A + F6_G + F6_T));
+  const F7_G = (pMatch_57 * F5_G + pMismatch_57 * (F6_A + F6_C + F6_T)) * (pMatch_67 * F6_G + pMismatch_67 * (F6_A + F6_C + F6_T));
+  const F7_T = (pMatch_57 * F5_T + pMismatch_57 * (F6_A + F6_C + F6_G)) * (pMatch_67 * F6_T + pMismatch_67 * (F6_A + F6_C + F6_G));
+
+  const expFelsensteinMatrix = felsensteinMatrix.map(row => row.map(value => Math.exp(value)));
+
+  expect(expFelsensteinMatrix[7][0]).toBeCloseTo(F7_A, 2); // Example log-likelihood for root node and symbol 'A'
+  expect(expFelsensteinMatrix[7][1]).toBeCloseTo(F7_C, 2); // Example log-likelihood for root node and symbol 'C'
+  expect(expFelsensteinMatrix[7][2]).toBeCloseTo(F7_G, 2); // Example log-likelihood for root node and symbol 'G'
+  expect(expFelsensteinMatrix[7][3]).toBeCloseTo(F7_T, 2); // Example log-likelihood for root node and symbol 'T'
 });
 
 test('precomputeFelsensteinParams logPi matches log equilibrium probabilities', () => {
@@ -178,4 +224,61 @@ test('DenseRateMatrix setProb sets equilibrium probabilities correctly', () => {
 
   // getEqmProbs should return the set values
   expect(rateMatrix.getEqmProbs()).toEqual([0.2, 0.3, 0.5]);
+});
+
+test('Amino acid reconstruction using LG08 rate matrix matches Historian', () => {
+  const lgPath = path.join(__dirname, '__data__', 'lg.json');
+  const lgJson = JSON.parse(readFileSync(lgPath, 'utf8'));
+  const dense = denseRateMatrixFromJSON(lgJson);
+  const alphabet = dense.getAlphabetMapping().observedAlph;
+
+  const fileContents = readFileSync(__dirname + '/__data__/test.stk', 'utf8');
+  const { pairwise, tree, branchLengths, nodeNameMap, msa, seqs } = parseStockholm(fileContents, alphabet);
+
+  const reconFileContents = readFileSync(__dirname + '/__data__/test.stk.recon', 'utf8');
+
+  // build a map from node name -> profile, where profile is an array of maps from symbol to probability
+  let nodeProfMap: Map<string, Map<string, number>[]> = new Map();
+  let lastAlignCol : number | null = null;
+  let lastRowName : string | null = null;
+  reconFileContents.split(/\r?\n/).forEach(line => {
+    // look for lines matching #=GS <rowName> PP <alignCol> <symbol> <probability>
+    const match = line.match(/^#=GS\s+(\S+)\s+PP\s+(\d+)\s+(\S+)\s+([\d.]+)/);
+    if (match) {
+      const rowName = match[1];
+      const alignCol = parseInt(match[2], 10);
+      const symbol = match[3];
+      const probability = parseFloat(match[4]);
+      let profile = nodeProfMap.get(rowName) || [];
+      if (rowName !== lastRowName || alignCol !== lastAlignCol) {
+        profile.push(new Map());
+        lastRowName = rowName;
+        lastAlignCol = alignCol;
+      }
+      profile[profile.length - 1].set(symbol, probability);
+      nodeProfMap.set(rowName, profile);
+    }
+  });
+
+  // iterate through all (nodeName,profile) pairs, reconstructing the profile for each node and comparing to expected
+  const logEqmProb = dense.getEqmProbs().map(p => Math.log(p));
+  for (const [nodeName, profile] of nodeProfMap.entries()) {
+    let root = nodeNameMap.nameToNode.get(nodeName);
+    expect(root).toBeDefined();
+    root = root || 0;
+    const rootLogProfile = RootLogProfile(seqs, msa, tree, branchLengths, root, dense);
+    expect(rootLogProfile.length).toBe(profile.length);
+    for (let i = 0; i < profile.length; i++) {
+      const expectedProfile = profile[i];
+      const logProfile = rootLogProfile[i].map ((logProb, symIndex) => logProb + logEqmProb[symIndex]);
+      expect(logProfile.length).toBe(alphabet.length);
+      const logNorm = logSumExp(Array.from(logProfile.values()));
+      const expLogProfile = new Map<string, number>();
+      for (let j = 0; j < alphabet.length; j++) {
+        expLogProfile.set(alphabet[j], Math.exp(logProfile[j] - logNorm));
+      }
+      for (const [symbol, prob] of expectedProfile.entries())
+        expect(expLogProfile.get(symbol)).toBeCloseTo(prob, 5);
+    }
+  }
 });
