@@ -1,7 +1,7 @@
-import { BuildMSA, GetPair, AlignedPos, MSA, MSAColumn, ColumnNodes, ColumnResidues, parseMSA, NodeNameMap, parseStockholm } from '../msa';
-import { PairwiseAlignment } from '../pairalign';
-import { SeqLen, SeqLenMap, NodeSymMap, symbolsToSequence, lookupSymIndex, Alphabet, SymIndex, SeqPos } from '../sequence';
-import { Tree, canonicalBranch, BranchKey, Node } from '../tree';
+import { BuildMSA, GetPair, AlignedPos, MSA, MSAColumn, ColumnNodes, ColumnResidues, parseMSA, NodeNameMap, parseStockholm, parseNewickAndFasta } from '../msa';
+import { PairwiseAlignment, PairwiseAlignmentMap } from '../pairalign';
+import { SeqLen, SeqLenMap, NodeSymMap, NodeSeqMap, symbolsToSequence, lookupSymIndex, Alphabet, SymIndex, SeqPos } from '../sequence';
+import { Tree, BranchLengths, canonicalBranch, BranchKey, Node } from '../tree';
 import * as path from 'path';
 import { readFileSync } from 'fs';
 
@@ -156,52 +156,66 @@ describe('parseMSA', () => {
   });
 });
 
+function runParseMSATest(pairwise : PairwiseAlignmentMap, tree : Tree, branchLengths : BranchLengths, nodeNameMap : NodeNameMap, msa : MSA, seqs : NodeSeqMap) {
+  // Check nodeNameMap
+  expect(nodeNameMap.nameToNode.get('a')).toBe(0);
+  expect(nodeNameMap.nameToNode.get('b')).toBe(1);
+  expect(nodeNameMap.nameToNode.get('x')).toBe(2);
+  expect(nodeNameMap.nameToNode.get('c')).toBe(3);
+  expect(nodeNameMap.nameToNode.get('d')).toBe(4);
+  expect(nodeNameMap.nameToNode.get('y')).toBe(5);
+  expect(nodeNameMap.nameToNode.get('z')).toBe(6);
+  // Check that all branches in the tree have pairwise alignments
+  for (const b of tree) {
+    expect(pairwise.has(b)).toBe(true);
+    const a = pairwise.get(b)!;
+  expect(a).toBeInstanceOf(PairwiseAlignment);
+  }
+  // Check that all valid nodes have sequences
+  ['a', 'b', 'c', 'd'].forEach ((nodeName: string) => {
+    const node = nodeNameMap.nameToNode.get(nodeName);
+    expect(node).toBeDefined();
+    expect(seqs.has(node || 0)).toBe(true);
+  });
+  // Check the branch lengths are correct
+  expect(branchLengths.get(canonicalBranch(0,2))).toBeCloseTo(0.1);
+  expect(branchLengths.get(canonicalBranch(1,2))).toBeCloseTo(0.3);
+  expect(branchLengths.get(canonicalBranch(2,6))).toBeCloseTo(0.2);
+  expect(branchLengths.get(canonicalBranch(3,5))).toBeCloseTo(0.4);
+  expect(branchLengths.get(canonicalBranch(4,5))).toBeCloseTo(0.2);
+  expect(branchLengths.get(canonicalBranch(5,6))).toBeCloseTo(0.1);
+
+  // Check the pairwise alignments contain the correct match coordinates
+  const expectedMatches = new Map<BranchKey, [SeqPos, SeqPos][]>([
+      [canonicalBranch(0, 2), [[0,0], [1,1], [2,2], [3,3], [4,4]]],
+      [canonicalBranch(1, 2), [[0,0], [1,1], [2,4]]],
+      [canonicalBranch(2, 6), [[0,0], [1,3], [2,4], [3,5], [4,6]]],
+      [canonicalBranch(3, 5), [[0,0], [1,1], [2,2], [3,3], [4,4], [5,5], [8,6]]],
+      [canonicalBranch(4, 5), [[0,0], [1,1], [2,2], [3,3], [4,4], [5,5], [6,6]]],
+      [canonicalBranch(5, 6), [[0,0], [1,1], [2,2], [3,3], [4,4], [5,5], [6,6]]]
+  ]);
+  for (const [branch, expectedAlignment] of expectedMatches.entries()) {
+    const alignment = pairwise.get(branch);
+    expect(alignment).toBeDefined();
+    expect(alignment?.getPairs()).toEqual(expectedAlignment);
+  }
+}
+
 describe('parseStockholm', () => {
   it('parses test.stk and returns correct mappings', () => {
     const fileContents = readFileSync(__dirname + '/__data__/test.stk', 'utf8');
     const alphabet = ['a','c','d','e','f','g','h','i','k','l','m','n','p','q','r','s','t','v'];
     const { pairwise, tree, branchLengths, nodeNameMap, msa, seqs } = parseStockholm(fileContents, alphabet);
-    // Check nodeNameMap
-    expect(nodeNameMap.nameToNode.get('a')).toBe(0);
-    expect(nodeNameMap.nameToNode.get('b')).toBe(1);
-    expect(nodeNameMap.nameToNode.get('x')).toBe(2);
-    expect(nodeNameMap.nameToNode.get('c')).toBe(3);
-    expect(nodeNameMap.nameToNode.get('d')).toBe(4);
-    expect(nodeNameMap.nameToNode.get('y')).toBe(5);
-    expect(nodeNameMap.nameToNode.get('z')).toBe(6);
-    // Check that all branches in the tree have pairwise alignments
-    for (const b of tree) {
-      expect(pairwise.has(b)).toBe(true);
-      const a = pairwise.get(b)!;
-    expect(a).toBeInstanceOf(PairwiseAlignment);
-    }
-    // Check that all valid nodes have sequences
-    ['a', 'b', 'c', 'd'].forEach ((nodeName: string) => {
-      const node = nodeNameMap.nameToNode.get(nodeName);
-      expect(node).toBeDefined();
-      expect(seqs.has(node || 0)).toBe(true);
-    });
-    // Check the branch lengths are correct
-    expect(branchLengths.get(canonicalBranch(0,2))).toBeCloseTo(0.1);
-    expect(branchLengths.get(canonicalBranch(1,2))).toBeCloseTo(0.3);
-    expect(branchLengths.get(canonicalBranch(2,6))).toBeCloseTo(0.2);
-    expect(branchLengths.get(canonicalBranch(3,5))).toBeCloseTo(0.4);
-    expect(branchLengths.get(canonicalBranch(4,5))).toBeCloseTo(0.2);
-    expect(branchLengths.get(canonicalBranch(5,6))).toBeCloseTo(0.1);
+    runParseMSATest(pairwise, tree, branchLengths, nodeNameMap, msa, seqs);
+  });
+});
 
-    // Check the pairwise alignments contain the correct match coordinates
-    const expectedMatches = new Map<BranchKey, [SeqPos, SeqPos][]>([
-        [canonicalBranch(0, 2), [[0,0], [1,1], [2,2], [3,3], [4,4]]],
-        [canonicalBranch(1, 2), [[0,0], [1,1], [2,4]]],
-        [canonicalBranch(2, 6), [[0,0], [1,3], [2,4], [3,5], [4,6]]],
-        [canonicalBranch(3, 5), [[0,0], [1,1], [2,2], [3,3], [4,4], [5,5], [8,6]]],
-        [canonicalBranch(4, 5), [[0,0], [1,1], [2,2], [3,3], [4,4], [5,5], [6,6]]],
-        [canonicalBranch(5, 6), [[0,0], [1,1], [2,2], [3,3], [4,4], [5,5], [6,6]]]
-    ]);
-    for (const [branch, expectedAlignment] of expectedMatches.entries()) {
-      const alignment = pairwise.get(branch);
-      expect(alignment).toBeDefined();
-      expect(alignment?.getPairs()).toEqual(expectedAlignment);
-    }
+describe('parseFASTA', () => {
+  it('parses test.newick and test.fa and returns correct mappings', () => {
+    const fastaFileContents = readFileSync(__dirname + '/__data__/test.fa', 'utf8');
+    const newickFileContents = readFileSync(__dirname + '/__data__/test.newick', 'utf8');
+    const alphabet = ['a','c','d','e','f','g','h','i','k','l','m','n','p','q','r','s','t','v'];
+    const { pairwise, tree, branchLengths, nodeNameMap, msa, seqs } = parseNewickAndFasta (newickFileContents, fastaFileContents, alphabet);
+    runParseMSATest(pairwise, tree, branchLengths, nodeNameMap, msa, seqs);
   });
 });

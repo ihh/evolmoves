@@ -174,7 +174,7 @@ export function postorderTraversal(T: Tree, root: Node): Node[] {
 }
 
 /**
- * Parse a Newick string and return a Tree, BranchLengths, and nodeNames array.
+ * Parse a Newick-format string and return a Tree, BranchLengths, and nodeNames array.
  * Node indices start at 0. nodeNames[i] is the name for node i.
  * Handles all branch lengths and internal nodes robustly.
  */
