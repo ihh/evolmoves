@@ -164,20 +164,26 @@ export function parseMSA(
 // NodeNameMap: maps Node index to name and name to Node
 export type NodeNameMap = { nodeToName: Map<Node, string>, nameToNode: Map<string, Node> };
 
-// Parse a Stockholm file from a string, extract tree, alignment, and build all mappings
-export function parseStockholm(
-  fileContents: string,
-  alphabet: Alphabet,
-  gapChar: string = '-'
-): {
+// Parsers
+// Define a ParsedTreeMSA struct to encapsulate the parsed tree and MSA data
+export type ParsedTreeMSA = {
   pairwise: PairwiseAlignmentMap;
   tree: Tree;
   branchLengths: BranchLengths;
   nodeNameMap: NodeNameMap;
   msa: MSA;
   seqs: NodeSeqMap;
-} {
-  const lines = fileContents.split(/\r?\n/);
+};
+
+// Parse a tree and alignment from a Stockholm file
+export function parseStockholm(
+  stockholmFormatString: string,
+  alphabet: Alphabet,
+  gapChar: string = '-'
+): ParsedTreeMSA {
+  // Extract the tree and alignment parts from the Stockholm file
+  // First the tree
+  const lines = stockholmFormatString.split(/\r?\n/);
   let newick = '';
   // Parse #=GF NH line for Newick tree
   for (const line of lines) {
@@ -187,16 +193,7 @@ export function parseStockholm(
     }
   }
   if (!newick) throw new Error('No #=GF NH line found');
-  const { tree, branchLengths, nodeNames } = parseNewick(newick);
-  // Build NodeNameMap
-  const nodeToName = new Map<Node, string>();
-  const nameToNode = new Map<string, Node>();
-  nodeNames.forEach((name, idx) => {
-    nodeToName.set(idx, name);
-    nameToNode.set(name, idx);
-  });
-  const nodeNameMap: NodeNameMap = { nodeToName, nameToNode };
-  // Parse alignment rows, concatenating multi-line rows
+  // Now parse alignment rows, concatenating multi-line rows
   const rowMap = new Map<string, string>();
   for (const line of lines) {
     if (/^\s*#/ .test(line) || /^\s*$/.test(line) || line.startsWith('//')) continue;
@@ -207,6 +204,47 @@ export function parseStockholm(
       rowMap.set(name, (rowMap.get(name) || '') + seq);
     }
   }
+  return parseTreeAndMSA(newick, rowMap, alphabet, gapChar);
+}
+
+// Parse a tree alignment from a Newick tree file and gapped FASTA file
+export function parseNewickAndFasta(
+  newickFormatString: string,
+  fastaFormatString: string,
+  alphabet: Alphabet,
+  gapChar: string = '-'
+): ParsedTreeMSA {
+  // Parse the FASTA file into a map of Node names to alignment rows
+  const rowMap = new Map<string, string>();
+  const lines = fastaFormatString.split(/\r?\n/);
+  let currentName = '';
+  for (const line of lines) {
+    if (line.startsWith('>')) {
+      currentName = line.slice(1).trim();
+    } else if (currentName) {
+      rowMap.set(currentName, (rowMap.get(currentName) || '') + line.trim());
+    }
+  }
+  return parseTreeAndMSA(newickFormatString, rowMap, alphabet, gapChar);
+}
+
+// Parse a Newick tree and MSA from a Newick string and a map of Node names to alignment rows
+export function parseTreeAndMSA(
+  newick: string,
+  rowMap: Map<string, string>,
+  alphabet: Alphabet,
+  gapChar: string = '-'
+): ParsedTreeMSA {
+  // Parse the Newick tree
+  const { tree, branchLengths, nodeNames } = parseNewick(newick);
+  // Build NodeNameMap
+  const nodeToName = new Map<Node, string>();
+  const nameToNode = new Map<string, Node>();
+  nodeNames.forEach((name, idx) => {
+    nodeToName.set(idx, name);
+    nameToNode.set(name, idx);
+  });
+  const nodeNameMap: NodeNameMap = { nodeToName, nameToNode };
   // Map from Node to row string using nameToNode
   const nodeRows = new Map<Node, string>();
   for (const [name, row] of rowMap.entries()) {
