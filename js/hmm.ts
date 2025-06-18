@@ -179,9 +179,10 @@ export function initGapTracebackState(
   // Compute hypergeometric terms.
   // C_store[a+1][b+1] is initialized to 2F1(a-i,b-j,1,z) where a,b \in { -1, 0, +1 }
   const C_store: number[][] =
-     Array.from({ length: 3 }, (a_plus_one:number) =>
-         Array.from({ length: 3 }, (b_plus_one:number) =>
-             gaussianHypergeometric(a_plus_one-1 - i, b_plus_one-1 - j, 1, z)));
+     Array(3).fill(0).map((_:any, a_plus_one:number) =>
+         Array(3).fill(0).map((_:any, b_plus_one:number) =>
+            gaussianHypergeometric(a_plus_one-1 - i, b_plus_one-1 - j, 1, z)));
+             
   // Provide wrappers for -1 based indexing
   const C : (a: number, b: number) => number = (a, b) => C_store[a + 1][b + 1];
   const setC: (a: number, b: number, value: number) => void = (a, b, value) => { C_store[a + 1][b + 1] = value; };
@@ -213,14 +214,16 @@ export function initGapTracebackState(
   const update : (prevState : StateIndex) => void = (prevState) => {
     if (prevState === D) {
       --i;
-      for (let b = -1; b < 2; b++) {
+      let b : number;
+      for (b = -1; b < 2; b++) {
           setC(-1, b, C(0,b));
           setC(0, b, C(1,b));
           setC(1, b, ((2*i + 1 + (j - i) * z) * C(0,b) - (i + 1) * C(-1,b)) / (i*(1 - z)));
       }
    } else {
       --j;
-      for (let a = -1; a < 2; a++) {
+      let a : number;
+      for (a = -1; a < 2; a++) {
           setC(a, -1, C(a,0));
           setC(a, 0, C(a,1));
           setC(a, 1, ((2*j + 1 + (i - j) * z) * C(a,0) - (j + 1) * C(a,-1)) / (j*(1 - z)));
