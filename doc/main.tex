@@ -115,8 +115,8 @@
 \newcommand\subrootstub{{\tt SubtreeRoot}}
 \newcommand\subroot{\subrootstub_\rootnode}
 
-\newcommand\hypergeomfn{{}_2 F_1}
-\newcommand\hypergeom[3]{\hypergeomfn\left( #1,#2; 1; #3 \right)}
+\newcommand\hypergeomfn[2]{{}_{#1} F_{#2}}
+\newcommand\hypergeom[5]{\hypergeomfn{#1}{#2} \left( #3; #4; #5 \right)}
 
 \newcommand\getpair{{\tt GetPair}}
 \newcommand\alignedpos{{\tt AlignedPos}}
@@ -855,8 +855,8 @@ Let's say the transition probabilities for the chain are as follows
 \end{tabular}
 
 The path can be thought of as (e.g.) making $i$ horizontal steps and $j$ vertical steps.
-By conditioning on the number $k$ of ``unnecessary'' zig-zags on the path
-($\ins\to\del^+\to\ins$ or $\del\to\ins^+\to\del$),
+By conditioning on the number $k$ of
+zig-zags on the path (i.e. cycles $\ins\to\del^+\to\ins$ or $\del\to\ins^+\to\del$),
 counting the positions at which these can occur, and summing out, we obtain (for $i>0$ and $j>0$)
 \begin{eqnarray*}
 \gapprob^M_{\xstate\ystate}(0,0) & = & a \\
@@ -864,44 +864,45 @@ counting the positions at which these can occur, and summing out, we obtain (for
 \gapprob^M_{\xstate\ystate}(0,j) & = & bg^{j-1}f \\
 \gapprob^M_{\xstate\ystate}(i,j) & = &
 g^{j-1} r^{i-1}
-\sum_{k=0}^{\min(i,j)}
+\left(
+\sum_{k=1}^{\min(i,j)}
 \left(\frac{hq}{gr}\right)^k
 \left[
-\binom{i}{k} \binom{j-1}{k} brf
-+ \binom{i-1}{k} \binom{j-1}{k} (bhp+cqf)
-+ \binom{i-1}{k} \binom{j}{k} cgp
+\binom{i-1}{k-1} \binom{j-1}{k} brf
++ \binom{i-1}{k} \binom{j-1}{k-1} cgp
 \right]
+\right. \\ & & \quad \quad \quad \quad \quad \quad \left.
++ \sum_{k=0}^{\min(i,j)}
+\left(\frac{hq}{gr}\right)^k
+\binom{i-1}{k} \binom{j-1}{k} (bhp+cqf)
+\right)
 \\ & = &
 g^{j-1} r^{i-1} \left[
-\hypergeom{-i}{1-j}{z}brf
-+ \hypergeom{1-i}{1-j}{z}(bhp+cqf)
-+ \hypergeom{1-i}{-j}{z}cgp
-\right] \\
+  z(j-1)brf \cdot \hypergeom{3}{2}{1-i,2-j,1}{2,1}{z}
++ z(i-1)cgp \cdot \hypergeom{3}{2}{2-i,1-j,1}{2,1}{z}
+\right. \\ & & \quad \quad \quad \quad \quad \quad \left.
++\ (bhp+cqf) \cdot \hypergeom{2}{1}{1-i,1-j}{1}{z}
+\right]
+ \\
 z & = & \frac{hq}{gr}
 \end{eqnarray*}
-where $\hypergeomfn$ is the Gaussian hypergeometric function,
-which in this case reduces to
-\begin{equation}
-\hypergeom{-i}{-j}{z} = \sum_{k=0}^{\min(i,j)} \binom{i}{k} \binom{j}{k} z^k
-\eqnlabel{hypergeom}
-\end{equation}
-Efficient computation of this function can use the following contiguous relations
-\begin{equation}\eqnlabel{contiguous1}
-(a-b)\,\hypergeomfn(a,b;c;z)
-+b\,\hypergeomfn(a,b+1;c;z)
--a\,\hypergeomfn(a+1,b;c;z)=0,
-\end{equation}
-\begin{equation}\eqnlabel{contiguous2}
-(c-a)\,\hypergeomfn(a-1,b;c;z)
-+\Bigl[2a-c-(a-b)z\Bigr]\,\hypergeomfn(a,b;c;z)
--a(1-z)\,\hypergeomfn(a+1,b;c;z)=0,
-\end{equation}
-\begin{equation}\eqnlabel{contiguous3}
-(c-b)\,\hypergeomfn(a,b-1;c;z)
-+\Bigl[2b-c-(b-a)z\Bigr]\,\hypergeomfn(a,b;c;z)
--b(1-z)\,\hypergeomfn(a,b+1;c;z)=0.
-\end{equation}
+Here $\hypergeomfn{p}{q}$ is the generalized hypergeometric function
+\begin{eqnarray*}
+  \hypergeom{p}{q}{a_1,\ldots,a_p}{b_1,\ldots,b_q}{z}
+   & = & \sum_{k=0}^\infty \frac{(a_1)_k \ldots (a_p)_k}{(b_1)_k \ldots (b_q)_k} \frac{z^k}{k!}
+   \\
+   (a)_k & = & a(a+1)(a+2)\ldots(a+k-1) = \frac{\Gamma(a+k)}{\Gamma(a)}
+  \end{eqnarray*}
+where $(a)_k$ is the rising Pochhammer symbol and $\Gamma$ is the gamma function,
+and we have used the following two special case identities
+\begin{eqnarray*}
+  \sum_{k=0}^{\min(a,b)} \binom{a}{k} \binom{b}{k} z^k
+  & = & \hypergeom{2}{1}{-a,-b}{1}{z} \\
+  \sum_{k=1}^{\min(a,b)} \binom{a}{k-1} \binom{b}{k} z^k
+  & = & -bz \hypergeom{3}{2}{-a,1-b}{1,2}{z}
+\end{eqnarray*}
 
+  
 \subsubsection{Stochastic traceback through a single gap}
 \seclabel{gaptrace}
 \index{\gaptrace}
@@ -924,7 +925,6 @@ $\xstate,\ystate \in \states$ (we also require $\ins,\del \in \states$), $i,j \g
 \begin{algorithmic}
 \State $z \gets (t_{\ins\del}t_{\del\ins})/(t_{\ins\ins}t_{\del\del})$ \Comment{$hq/gr$}
 \State $(u,v,w,x) \gets (t_{\xstate\ins}t_{\del\del},\ t_{\xstate\ins}t_{\ins\del},\ t_{\xstate\del}t_{\del\ins},\ t_{\xstate\del}t_{\ins\ins})$ \Comment{$br,bh,cq,cg$}
-\State $C_{a,b} \gets \hypergeom{a-i}{b-j}{z}$ for $a,b \in \{ -1, 0, +1 \}$ \Comment{\eqnref{hypergeom}}
 \State $\statepath \gets []$
 \State $y \gets \ystate$
 \While{$i > 0$ or $j > 0$}
@@ -933,32 +933,14 @@ $\xstate,\ystate \in \states$ (we also require $\ins,\del \in \states$), $i,j \g
   \ElsIf{$j = 0$}
       \State $y \gets \del$
   \Else
-      \State \If{$i=1$}  \Comment{$\gapprob^M_{\xstate \del}(0,j)t_{\del y}$}
-        \State $q_\del \gets t_{\xstate\ins} t_{\ins\ins}^{j-1} t_{\ins\del}t_{\del y}$
-      \Else \Comment{$\gapprob^M_{\xstate \del}(i-1,j)t_{\del y}$}
-        \State $q_\del \gets t_{\ins\ins}^{j-1}t_{\del\del}^{i-2}\left(ut_{\ins\del}C_{-1,1} + (vt_{\del\del} + wt_{\ins\del})C_{0,1} + xt_{\del\del}C_{0,0} \right)t_{\del y}$
-      \EndIf
-      \State \If{$j=1$}  \Comment{$\gapprob^M_{\xstate \ins}(i,0)t_{\ins y}$}
-        \State $q_\ins \gets t_{\xstate\del} t_{\del\del}^{i-1} t_{\del\ins}t_{\ins y}$
-      \Else \Comment{$\gapprob^M_{\xstate \ins}(i,j-1)t_{\ins y}$}
-        \State $q_\ins \gets t_{\ins\ins}^{j-2}t_{\del\del}^{i-1}\left(ut_{\ins\ins}C_{0,0} + (vt_{\del\ins} + wt_{\ins\ins})C_{1,0} + xt_{\del\ins}C_{1,-1} \right)t_{\ins y}$
-      \EndIf
+      \State $q_\del \gets \gapprob^M_{\xstate\del}(i-1,j) t_{\del y} \cdot g^{j-2} r^{i-2}$
+      \State $q_\ins \gets \gapprob^M_{\xstate\ins}(i,j-1) t_{\ins y} \cdot g^{j-2} r^{i-2}$
       \State Sample $y \in \{\del,\ins\}$ from $\prob{y} = q_y/(q_\del + q_\ins)$
   \EndIf
   \State \If{$y=\del$}
     \State $i \gets i - 1$ \Comment{Take a \del\ step}
-    \State \For{$b \in \{-1,0,+1\}$} \Comment{Use \eqnref{contiguous2}}
-     \State $C_{-1,b} \gets C_{0,b}$
-     \State $C_{0,b} \gets C_{1,b}$
-     \State $C_{1,b} \gets \frac{1}{i(1-z)} \left( (2i+1+(j-i)z)C_{0,b} - (i+1)C_{-1,b} \right)$
-     \State \EndFor
   \Else
     \State $j \gets j - 1$ \Comment{Take an \ins\ step}
-    \State \For{$a \in \{-1,0,+1\}$} \Comment{Use \eqnref{contiguous3}}
-    \State $C_{a,-1} \gets C_{a,0}$
-    \State $C_{a,0} \gets C_{a,1}$
-    \State $C_{a,1} \gets \frac{1}{j(1-z)} \left( (2j+1+(i-j)z)C_{a,0} - (j+1)C_{a,-1} \right)$
-    \State \EndFor
   \EndIf
   \State $\statepath \gets [y] + \statepath$
 \EndWhile \\

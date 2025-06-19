@@ -111,8 +111,10 @@ export function GapProb (
     return j === 0 ? a : b*Math.pow(g,j-1)*f;
   } else if (j === 0)
     return c*Math.pow(r,i-1)*p;
-  return Math.pow(g,j-1) * Math.pow(r,-1) * (gaussianHypergeometric(-i,1-j,1,z)*b*r*f
-             + gaussianHypergeometric(1-i,1-j,1,z)*(b*h*p + c*q*f) + gaussianHypergeometric(1-i,-j,1,z)*c*g*p);
+  return Math.pow(g,j-1) * Math.pow(r,-1) *
+              (gaussianHypergeometric(-i,1-j,z)*b*r*f
+             + gaussianHypergeometric(1-i,1-j,z)*(b*h*p + c*q*f)
+             + gaussianHypergeometric(1-i,-j,z)*c*g*p);
 };
 
 /**
@@ -181,7 +183,7 @@ export function initGapTracebackState(
   const C_store: number[][] =
      Array(3).fill(0).map((_:any, a_plus_one:number) =>
          Array(3).fill(0).map((_:any, b_plus_one:number) =>
-            gaussianHypergeometric(a_plus_one-1 - i, b_plus_one-1 - j, 1, z)));
+            gaussianHypergeometric(a_plus_one-1 - i, b_plus_one-1 - j, z)));
              
   // Provide wrappers for -1 based indexing
   const C : (a: number, b: number) => number = (a, b) => C_store[a + 1][b + 1];

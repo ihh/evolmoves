@@ -50,8 +50,8 @@ function calcDeleteTraceProbFromGapMatrix(
     j: number
 ) : number {
     const { finalProb, t, mx, I, D } = g;
-    const qDelete = mx[i][j][D];
-    const qInsert = mx[i][j][I];
+    const qDelete = mx[i][j][D] * t[D][currentState];
+    const qInsert = mx[i][j][I] * t[I][currentState];
     return qDelete / (qDelete + qInsert);
 }
 
@@ -60,7 +60,7 @@ function calcDeleteTraceProbFromGapMatrix(
 // For given (hmm,X,Y,I,D,i,j), compare pDelete from initGapTracebackState to calcGapDPMatrix->calcDeleteTraceProbFromGapMatrix
 // Try calling update(D) and update(I) a few times and check that pDelete changes as expected.
 
-describe('GapDPMatrix Tests', () => {
+describe('GapProb and GapTraceback Tests', () => {
     let hmm: PairHMM;
     let X: StateIndex, Y: StateIndex, I: StateIndex, D: StateIndex;
 
@@ -84,7 +84,7 @@ describe('GapDPMatrix Tests', () => {
         D = 3;
     });
 
-    it('should calculate finalProb correctly', () => {
+    it('reference for GapProb matches explicit calculation', () => {
         const i = 2, j = 2;
         const gapMatrix = calcGapDPMatrix(hmm, X, Y, I, D, i, j);
 
@@ -104,13 +104,16 @@ describe('GapDPMatrix Tests', () => {
                                                 + t_XI*t_ID*t_DD*t_DI*t_IY  // IDDI
                                                 + t_XD*t_DI*t_II*t_ID*t_DY  // DIID
                                                 , 5);
+        });
 
-        // check API against reference
+    it('should calculate GapProb correctly', () => {
+        const i = 2, j = 2;
+        const gapMatrix = calcGapDPMatrix(hmm, X, Y, I, D, i, j);
         const gp = GapProb(hmm, X, Y, I, D, i, j);
         expect(gp).toBeCloseTo(gapMatrix.finalProb, 5);
     });
 
-    it('should calculate pDelete correctly', () => {
+    it('reference for GapTraceback->pDelete matches explicit calculation', () => {
         const i = 2, j = 2;
         const gapMatrix = calcGapDPMatrix(hmm, X, Y, I, D, i, j);
         const pDelete_expected = calcDeleteTraceProbFromGapMatrix(gapMatrix, Y, i, j);
@@ -120,19 +123,26 @@ describe('GapDPMatrix Tests', () => {
         const t_XD = hmm.getTransitionMatrix()[X][D];
         const t_II = hmm.getTransitionMatrix()[I][I];
         const t_ID = hmm.getTransitionMatrix()[I][D];
+        const t_IY = hmm.getTransitionMatrix()[I][Y];
         const t_DI = hmm.getTransitionMatrix()[D][I];
         const t_DD = hmm.getTransitionMatrix()[D][D];
+        const t_DY = hmm.getTransitionMatrix()[D][Y];
         
         const qDelete = t_XI*t_II*t_ID*t_DD + t_XI*t_ID*t_DI*t_ID + t_XD*t_DI*t_II*t_ID;
         const qInsert = t_XD*t_DD*t_DI*t_II + t_XD*t_DI*t_ID*t_DI + t_XI*t_ID*t_DD*t_DI;
-        expect(pDelete_expected).toBeCloseTo(qDelete / (qDelete + qInsert), 5);
-        
-        // check API against reference
+        expect(pDelete_expected).toBeCloseTo(qDelete*t_DY / (qDelete*t_DY + qInsert*t_IY), 5);
+    });
+
+    it('should calculate pDelete correctly at start of GapTraceback', () => {
+        const i = 2, j = 2;
+        const gapMatrix = calcGapDPMatrix(hmm, X, Y, I, D, i, j);
+        const pDelete_expected = calcDeleteTraceProbFromGapMatrix(gapMatrix, Y, i, j);
+
         const tracebackState = initGapTracebackState(hmm, X, Y, I, D, i, j);
         expect(tracebackState.pDelete()).toBeCloseTo(pDelete_expected, 5);
     });
 
-    it('should update pDelete correctly after state transitions', () => {
+    it('should update pDelete correctly after first D in GapTraceback', () => {
         let i = 2, j = 2;
         const gapMatrix = calcGapDPMatrix(hmm, X, Y, I, D, i, j);
         const tracebackState = initGapTracebackState(hmm, X, Y, I, D, i, j);
