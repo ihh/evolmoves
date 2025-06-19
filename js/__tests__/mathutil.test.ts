@@ -33,32 +33,15 @@ describe('logSumExp', () => {
 });
 
 describe('gaussianHypergeometric', () => {
-  test('calculates 2F1(a, b, c, z) for valid inputs', () => {
-    const a = 1, b = 1, c = 2, z = 0.5;
-    const result = gaussianHypergeometric(a, b, c, z);
-    expect(result).toBeCloseTo(1.3333333333, 10); // Expected value calculated externally
+  test('calculates hypergeometric function for small negative integers', () => {
+    const i = 2, j = 2, z = 0.12345;
+    const result = gaussianHypergeometric(-i, -j, z);
+    const expected = 1 + 2*2*z + z*z;
+    expect(result).toBeCloseTo(expected, 5);
   });
 
-  test('returns 1 when z is 0', () => {
-    const a = 1, b = 1, c = 2, z = 0;
-    const result = gaussianHypergeometric(a, b, c, z);
-    expect(result).toBe(1);
-  });
-
-  test('throws an error for singular c', () => {
-    const a = 1, b = 1, c = 0, z = 0.5;
-    expect(() => gaussianHypergeometric(a, b, c, z)).toThrow('Singular c');
-  });
-
-  test('calculates 2F1(a, b, c, z) for small z', () => {
-    const a = 2, b = 3, c = 4, z = 0.1;
-    const result = gaussianHypergeometric(a, b, c, z);
-    expect(result).toBeCloseTo(1.0735294118, 10); // Expected value calculated externally
-  });
-
-  test('handles edge cases for small values of a, b, c', () => {
-    const a = 0, b = 0, c = 1, z = 0.5;
-    const result = gaussianHypergeometric(a, b, c, z);
-    expect(result).toBe(1); // Expected result for edge case
+  test('throws error for negative a or b', () => {
+    expect(() => gaussianHypergeometric(-1, 2, 0.5)).toThrow();
+    expect(() => gaussianHypergeometric(2, -1, 0.5)).toThrow();
   });
 });

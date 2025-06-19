@@ -8,24 +8,24 @@ export function logSumExp(arr: number[]): number {
   return max + Math.log(arr.reduce((sum, val) => sum + Math.exp(val - max), 0));
 }
 
-/**
- * Gaussian Hypergeometric Function, 2F1(a,b,c,z)
- */
-export function gaussianHypergeometric(a: number, b: number, c: number, z: number): number {
-    if (z === 0) return 1;
-    if (c === 0 || c === -Math.floor(c)) throw new Error("Singular c");
+export function gaussianHypergeometric(a: number, b: number, z: number): number {
+  if (!(a <= 0 && Math.floor(a) === a && b <= 0 && Math.floor(b) === b))
+    throw new Error('a and b must be non-positive integers');
   
-    let sum = 0;
-    let term = 1;
-    let n = 0;
+  const m = -a, n = -b;
+  const limit = Math.min(m, n);
   
-    while (true) {
-      sum += term;
-      n++;
-      term *= ((a + n - 1) * (b + n - 1)) / ((c + n - 1) * n) * z;
-      if (Math.abs(term) < 1e-10) break;
-    }
+  let binom_m = 1;  // binomial(m, 0)
+  let binom_n = 1;  // binomial(n, 0)
+  let pow = 1;      // z^0
+  let sum = binom_m * binom_n * pow;
   
-    return sum;
+  for (let k = 1; k <= limit; k++) {
+    binom_m = binom_m * (m - k + 1) / k;
+    binom_n = binom_n * (n - k + 1) / k;
+    pow *= z;
+    sum += binom_m * binom_n * pow;
+  }
+  
+  return sum;
 }
-
