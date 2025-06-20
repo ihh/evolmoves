@@ -436,21 +436,21 @@ export function logPairAlignGapProb(
   const endState = getEndState(hmm);
 
   let logProb = 0;
-  let prevX = 0;
-  let prevY = 0;
+  let prevX = -1;
+  let prevY = -1;
   let prevState = startState;
 
   for (const [x, y] of pairwise.getPairs()) {
-    const gapX = x - prevX;
-    const gapY = y - prevY;
+    const gapX = x - (prevX + 1);
+    const gapY = y - (prevY + 1);
     logProb += logGapProb(hmm, prevState, matchState, insertState, deleteState, gapX, gapY);
     prevX = x;
     prevY = y;
     prevState = matchState;
   }
 
-  const finalGapX = lenX - prevX;
-  const finalGapY = lenY - prevY;
+  const finalGapX = lenX - (prevX + 1);
+  const finalGapY = lenY - (prevY + 1);
   logProb += logGapProb(hmm, prevState, endState, insertState, deleteState, finalGapX, finalGapY);
 
   return logProb;
@@ -498,20 +498,20 @@ export function AlignTraceback(
   const endState = getEndState(hmm);
 
   const path: StatePath = [startState];
-  let prevX = 0;
-  let prevY = 0;
+  let prevX = -1;
+  let prevY = -1;
 
   for (const [x, y] of pairwise.getPairs()) {
-    const gapX = x - prevX;
-    const gapY = y - prevY;
+    const gapX = x - (prevX + 1);
+    const gapY = y - (prevY + 1);
     path.push(...GapTraceback(hmm, matchState, matchState, insertState, deleteState, gapX, gapY));
     path.push(matchState);
     prevX = x;
     prevY = y;
   }
 
-  const finalGapX = lenX - prevX;
-  const finalGapY = lenY - prevY;
+  const finalGapX = lenX - (prevX + 1);
+  const finalGapY = lenY - (prevY + 1);
   path.push(...GapTraceback(hmm, matchState, matchState, insertState, deleteState, finalGapX, finalGapY));
   path.push(endState);
 
@@ -574,27 +574,29 @@ export function MostProbableStatePath(
   let y = 0;
 
   for (const [i, j] of pairwise.getPairs()) {
-    while (x < i) {
-      path.push(TKFPairHMMStateIndex.StateD);
-      x++;
-    }
     while (y < j) {
       path.push(TKFPairHMMStateIndex.StateI);
       y++;
+    }
+    while (x < i) {
+      path.push(TKFPairHMMStateIndex.StateD);
+      x++;
     }
     path.push(TKFPairHMMStateIndex.StateM);
     x++;
     y++;
   }
 
-  while (x < lenX) {
-    path.push(TKFPairHMMStateIndex.StateD);
-    x++;
-  }
   while (y < lenY) {
     path.push(TKFPairHMMStateIndex.StateI);
     y++;
   }
+  while (x < lenX) {
+    path.push(TKFPairHMMStateIndex.StateD);
+    x++;
+  }
+
+  path.push(TKFPairHMMStateIndex.StateE);
 
   return path;
 }

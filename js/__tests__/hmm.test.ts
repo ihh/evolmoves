@@ -2,7 +2,7 @@ import { PairHMM, StateIndex, PairHMMStateType,
     GapProb, logGapProb,
     StatePathToPairAlign,
     logPathTransProb, logPairAlignEmitProb,
-    logPathEmitProb, logPathProb, logPairAlignGapProb,
+    logPathEmitProb, logPairAlignGapProb,
     logPairAlignProb, AlignTraceback, AncestorLength,
     DescendantLength, MostProbableStatePath,
     initGapTracebackState } from '../hmm';
@@ -169,6 +169,10 @@ describe('GapProb and GapTraceback Tests', () => {
     });
 });
 
+const mockMatchProb = 0.7;
+const mockMatchPairProb = mockMatchProb / 4; // Assuming unfirom distribution over nucleotides
+const mockMismatchPairProb = (1 - mockMatchProb) / 12;
+
 function mockPairHMM(): PairHMM {
     return {
         getNumStates: () => 5,
@@ -187,8 +191,8 @@ function mockPairHMM(): PairHMM {
                                     ancestorSymbol: SymIndex | null,
                                     descendantSymbol: SymIndex | null) => {
             // Mock emission probabilities
-            if (state === 0 || state === 4) return ancestorSymbol === null && descendantSymbol === null ? 1 : 0; // S
-            if (state === 1) return (ancestorSymbol === null || descendantSymbol === null ? 0 : (ancestorSymbol === descendantSymbol ? 0.7 : (0.3/3))); // M
+            if (state === 0 || state === 4) return ancestorSymbol === null && descendantSymbol === null ? 1 : 0; // S, E
+            if (state === 1) return (ancestorSymbol === null || descendantSymbol === null ? 0 : (ancestorSymbol === descendantSymbol ? mockMatchPairProb : mockMismatchPairProb)); // M
             if (state === 2) return (ancestorSymbol === null && descendantSymbol !== null) ? (1/4) : 0; // I
             if (state === 3) return (ancestorSymbol !== null && descendantSymbol === null) ? (1/4) : 0; // D
             return 0;
@@ -197,7 +201,7 @@ function mockPairHMM(): PairHMM {
             [0, 0.3, 0.3, 0.2, 0.2],  // S -> [S, M, I, D, E]
             [0, 0.7, 0.1, 0.1, 0.1],  // M -> [S, M, I, D, E]
             [0, 0.2, 0.6, 0.1, 0.1],  // I -> [S, M, I, D, E]
-            [0, 0.2, 0.1, 0.6, 0.1],  // D -> [S, M, I, D, E]
+            [0, 0.3, 0, 0.6, 0.1],    // D -> [S, M, I, D, E]. NB D->I is 0
             [0, 0, 0, 0, 1],          // E -> [S, M, I, D, E]
         ], 
     }
@@ -213,13 +217,13 @@ describe('logPathTransProb Tests', () => {
     });
 
     it('should calculate logPathTransProb correctly for a valid path', () => {
-        path = [0, 2, 1, 3]; // S -> M -> I -> E
+        path = [0, 2, 1, 4]; // S -> I -> M -> E
         const logProb = logPathTransProb(hmm, path);
 
         const transitionMatrix = hmm.getTransitionMatrix();
         const expectedLogProb = Math.log(transitionMatrix[0][2]) +
                                 Math.log(transitionMatrix[2][1]) +
-                                Math.log(transitionMatrix[1][3]);
+                                Math.log(transitionMatrix[1][4]);
 
         expect(logProb).toBeCloseTo(expectedLogProb, 5);
     });
@@ -238,45 +242,37 @@ describe('logPairAlignEmitProb Tests', () => {
   it('should calculate logPairAlignEmitProb correctly', () => {
     const hmm = mockPairHMM();
     const pairwise = new PairwiseAlignment([[0, 0], [1, 1]], 2, 2);
-    const profileX = [[0.5, 0.5], [0.5, 0.5]];
-    const profileY = [[0.5, 0.5], [0.5, 0.5]];
+    const profileX = [[0, -Infinity, -Infinity, -Infinity], [0, -Infinity, -Infinity, -Infinity]];  // AA
+    const profileY = [[0, -Infinity, -Infinity, -Infinity], [-Infinity, -Infinity, -Infinity, 0]];  // AT
 
     const result = logPairAlignEmitProb(hmm, pairwise, profileX, profileY);
-    expect(result).toBeCloseTo(Math.log(0.5) * 2, 5);
+    expect(result).toBeCloseTo(Math.log (mockMatchPairProb * mockMismatchPairProb), 5);
   });
 });
 
 describe('StatePathToPairAlign Tests', () => {
   it('should convert StatePath to PairwiseAlignment correctly', () => {
     const hmm = mockPairHMM();
-    const path = [1, 2, 1, 3];
+    const path = [0, 1, 2, 1, 3, 1, 4]; // S -> M -> I -> M -> D -> M -> E
 
     const result = StatePathToPairAlign(hmm, path);
-    expect(result.getPairs()).toEqual([[0, 0], [2, 2]]);
+    expect(result.getPairs()).toEqual([[0, 0], [1, 2], [3, 3]]);
   });
 });
 
 describe('logPathEmitProb Tests', () => {
   it('should calculate logPathEmitProb correctly', () => {
     const hmm = mockPairHMM();
-    const path = [1, 2, 1, 3];
-    const profileX = [[0.5, 0.5], [0.5, 0.5]];
-    const profileY = [[0.5, 0.5], [0.5, 0.5]];
+    const path = [0, 1, 2, 3, 1, 4]; // S -> M -> I -> D -> M -> E
+    const profileX = [[0, -Infinity, -Infinity, -Infinity],   // A
+                      [-Infinity, 0, -Infinity, -Infinity],   // C
+                      [0, -Infinity, -Infinity, -Infinity]];  // A
+    const profileY = [[0, -Infinity, -Infinity, -Infinity],   // A
+                      [-Infinity, -Infinity, 0, -Infinity],   // G
+                      [-Infinity, -Infinity, -Infinity, 0]];  // T
 
     const result = logPathEmitProb(hmm, path, profileX, profileY);
-    expect(result).toBeCloseTo(Math.log(0.5) * 2, 5);
-  });
-});
-
-describe('logPathProb Tests', () => {
-  it('should calculate logPathProb correctly', () => {
-    const hmm = mockPairHMM();
-    const path = [1, 2, 1, 3];
-    const profileX = [[0.5, 0.5], [0.5, 0.5]];
-    const profileY = [[0.5, 0.5], [0.5, 0.5]];
-
-    const result = logPathProb(hmm, path, profileX, profileY);
-    expect(result).toBeCloseTo(Math.log(0.5) * 2 + Math.log(0.1) * 3, 5);
+    expect(result).toBeCloseTo(-2*Math.log(4) + Math.log(mockMatchPairProb) + Math.log(mockMismatchPairProb), 5);
   });
 });
 
@@ -286,19 +282,28 @@ describe('logPairAlignGapProb Tests', () => {
     const pairwise = new PairwiseAlignment([[0, 0], [2, 2]], 3, 3);
 
     const result = logPairAlignGapProb(hmm, pairwise, 3, 3);
-    expect(result).toBeCloseTo(Math.log(0.1) * 2, 5);
+    expect(result).toBeCloseTo(logGapProb(hmm, 0, 1, 2, 3, 0, 0)
+                                + logGapProb(hmm, 1, 1, 2, 3, 1, 1)
+                                + logGapProb(hmm, 1, 4, 2, 3, 0, 0),
+                               5);
   });
 });
 
 describe('logPairAlignProb Tests', () => {
   it('should calculate logPairAlignProb correctly', () => {
     const hmm = mockPairHMM();
+    const t = hmm.getTransitionMatrix();
     const pairwise = new PairwiseAlignment([[0, 0], [2, 2]], 3, 3);
-    const profileX = [[0.5, 0.5], [0.5, 0.5]];
-    const profileY = [[0.5, 0.5], [0.5, 0.5]];
+    const profileX = [[0, -Infinity, -Infinity, -Infinity],   // A
+                      [-Infinity, 0, -Infinity, -Infinity],   // C
+                      [0, -Infinity, -Infinity, -Infinity]];  // A
+    const profileY = [[0, -Infinity, -Infinity, -Infinity],   // A
+                      [-Infinity, -Infinity, 0, -Infinity],   // G
+                      [-Infinity, -Infinity, -Infinity, 0]];  // T
 
     const result = logPairAlignProb(hmm, pairwise, profileX, profileY);
-    expect(result).toBeCloseTo(Math.log(0.5) * 2 + Math.log(0.1) * 2, 5);
+    expect(result).toBeCloseTo(-2*Math.log(4) + Math.log(mockMatchPairProb) + Math.log(mockMismatchPairProb)
+                               +Math.log(t[0][1]*t[1][2]*t[2][3]*t[3][1]*t[1][4]), 5);
   });
 });
 
@@ -308,27 +313,27 @@ describe('AlignTraceback Tests', () => {
     const pairwise = new PairwiseAlignment([[0, 0], [2, 2]], 3, 3);
 
     const result = AlignTraceback(hmm, 3, 3, pairwise);
-    expect(result).toEqual([1, 2, 1, 3]);
+    expect(result).toEqual([0, 1, 2, 3, 1, 4]); // S -> M -> I -> D -> M -> E
   });
 });
 
 describe('AncestorLength Tests', () => {
   it('should calculate AncestorLength correctly', () => {
     const hmm = mockPairHMM();
-    const path = [0, 1, 2, 1, 2, 3];
+    const path = [0, 1, 2, 1, 2, 3, 4]; // S -> M -> I -> M -> I -> D -> E
 
     const result = AncestorLength(hmm, path);
-    expect(result).toBe(4);
+    expect(result).toBe(3);
   });
 });
 
 describe('DescendantLength Tests', () => {
   it('should calculate DescendantLength correctly', () => {
     const hmm = mockPairHMM();
-    const path = [1, 2, 1, 2];
+    const path = [0, 1, 2, 1, 2, 1, 4]; // S -> M -> I -> M -> I -> M -> E
 
     const result = DescendantLength(hmm, path);
-    expect(result).toBe(4);
+    expect(result).toBe(5);
   });
 });
 
@@ -337,6 +342,6 @@ describe('MostProbableStatePath Tests', () => {
     const pairwise = new PairwiseAlignment([[0, 0], [2, 2]], 3, 3);
 
     const result = MostProbableStatePath(pairwise, 3, 3);
-    expect(result).toEqual([1, 2, 1, 3]);
+    expect(result).toEqual([0, 1, 2, 3, 1, 4]);
   });
 });
