@@ -1,5 +1,5 @@
 import { SymIndex } from './sequence';
-import { hypergeom2F1 } from './mathutil';
+import { hypergeom2F1, logHypergeom2F1, logSumExp } from './mathutil';
 
 /**
  * Enumeration for Pair HMM state types.
@@ -118,6 +118,49 @@ export function GapProb (
 };
 
 /**
+ * logGapProb
+ * Calculates the log of the sum of probabilities of all paths from X to Y via i deletes (D) and j inserts (I).
+ * @param hmm PairHMM instance.
+ * @param X Start state index.
+ * @param Y End state index.
+ * @param I Insert state index.
+ * @param D Delete state index.
+ * @param i Total number of deletes in the path.
+ * @param j Total number of inserts in the path.
+ * @returns Sampled path as an array of StateIndex.
+ */
+export function logGapProb (
+  hmm: PairHMM,
+  X: StateIndex,
+  Y: StateIndex,
+  I: StateIndex,
+  D: StateIndex,
+  i: number,
+  j: number
+) : number {
+  const transitionMatrix = hmm.getTransitionMatrix();
+  const a = transitionMatrix[X][Y];
+  const b = transitionMatrix[X][I];
+  const c = transitionMatrix[X][D];
+  const f = transitionMatrix[I][Y];
+  const g = transitionMatrix[I][I];
+  const h = transitionMatrix[I][D];
+  const p = transitionMatrix[D][Y];
+  const q = transitionMatrix[D][I];
+  const r = transitionMatrix[D][D];
+  const z = h*q/(g*r);
+  if (i === 0) {
+    return j === 0 ? Math.log(a) : Math.log(b*f) + (j-1) * Math.log(g);
+  } else if (j === 0)
+    return Math.log(c*p) + (i-1) * Math.log(r);
+
+  return (j-1) * Math.log(g) + (i-1) * Math.log(r) + logSumExp(
+              [(j > 1 ? logHypergeom2F1(1-i,2-j,2,z) + Math.log(z*(j-1)*b*r*f) : -Infinity),
+               (logHypergeom2F1(1-i,1-j,1,z) + Math.log (b*h*p + c*q*f)),
+               (i > 1 ? logHypergeom2F1(2-i,1-j,2,z) + Math.log(z*(i-1)*c*g*p) : -Infinity)]);
+};
+
+/**
  * GapTraceback algorithm.
  * Samples a path from X to Y via i deletes (D) and j inserts (I).
  * @param hmm PairHMM instance.
@@ -175,9 +218,9 @@ export function initGapTracebackState(
     if (j === 0)
       return 1;
     // Compute probabilities for choosing delete or insert
-    const qDelete = GapProb(hmm, X, D, I, D, i - 1, j) * transitionMatrix[D][currentState];
-    const qInsert = GapProb(hmm, X, I, I, D, i, j - 1) * transitionMatrix[I][currentState];
-    return qDelete / (qDelete + qInsert);
+    const log_qDelete = logGapProb(hmm, X, D, I, D, i - 1, j) + Math.log(transitionMatrix[D][currentState]);
+    const log_qInsert = logGapProb(hmm, X, I, I, D, i, j - 1) + Math.log(transitionMatrix[I][currentState]);
+    return Math.exp (log_qDelete - logSumExp ([log_qDelete, log_qInsert]));
   };
 
   const update : (prevState : StateIndex) => void = (prevState) => {
@@ -191,3 +234,42 @@ export function initGapTracebackState(
   return { done, pDelete, update };
 };
 
+export type StatePath = StateIndex[];
+
+/**
+ * logPathTransProb
+ * Calculates the log of the transition probability for a given path through the Pair HMM.
+ * @param hmm PairHMM instance.
+ * @param path Array of state indices representing the path.
+ * @returns Log of the transition probability for the path.
+ */
+export function logPathTransProb(hmm: PairHMM, path: StatePath): number {
+  const transitionMatrix = hmm.getTransitionMatrix();
+  let logProb = 0;
+
+  for (let i = 0; i < path.length - 1; i++) {
+    const currentState = path[i];
+    const nextState = path[i + 1];
+    const transProb = transitionMatrix[currentState][nextState];
+
+    if (transProb <= 0) {
+      throw new Error(`Invalid transition probability from state ${currentState} to state ${nextState}`);
+    }
+
+    logProb += Math.log(transProb);
+  }
+
+  return logProb;
+}
+
+// To be implemented:
+// logPairAlignGapProb: (PairwiseAlignment,PairHMM,SeqLen,SeqLen) => number
+// logPairAlignEmitProb: (PairwiseAlignment,PairHMM,LogProfile,LogProfile) => number
+// logPairAlignProb: (PairwiseAlignment,PairHMM,LogProfile,LogProfile) => number
+// logPathEmitProb: (StatePath,LogProfile,LogProfile,PairHMM) => number
+// logPathProb: (StatePath,LogProfile,LogProfile,PairHMM) => number
+// AlignTraceback: (PairHMM,SeqLen,SeqLen,PairwiseAlignment) => StatePath
+// StatePathToPairAlign: (StatePath) => PairwiseAlignment
+// AncestorLength: (StatePath) => number
+// DescendantLength: (StatePath) => number
+// MostProbableStatePath: (PairwiseAlignment,SeqLen,SeqLen) => StatePath

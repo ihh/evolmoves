@@ -1,4 +1,4 @@
-import { PairHMM, StateIndex, GapProb, initGapTracebackState } from '../hmm';
+import { PairHMM, StateIndex, GapProb, logGapProb, initGapTracebackState } from '../hmm';
 
 type GapDPMatrix = {
     finalProb: number;
@@ -106,11 +106,15 @@ describe('GapProb and GapTraceback Tests', () => {
                                                 , 5);
         });
 
-    it('should calculate GapProb correctly', () => {
+    it('should calculate GapProb and logGapProb correctly', () => {
         const i = 2, j = 2;
         const gapMatrix = calcGapDPMatrix(hmm, X, Y, I, D, i, j);
+
         const gp = GapProb(hmm, X, Y, I, D, i, j);
         expect(gp).toBeCloseTo(gapMatrix.finalProb, 5);
+
+        const lgp = logGapProb(hmm, X, Y, I, D, i, j);
+        expect(lgp).toBeCloseTo(Math.log(gapMatrix.finalProb), 5);
     });
 
     it('reference for GapTraceback->pDelete matches explicit calculation', () => {

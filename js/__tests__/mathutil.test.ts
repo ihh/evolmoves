@@ -1,4 +1,4 @@
-import { logSumExp, hypergeom2F1 } from '../mathutil';
+import { logSumExp, hypergeom2F1, logHypergeom2F1 } from '../mathutil';
 
 describe('logSumExp', () => {
   test('calculates log-sum-exp for positive numbers', () => {
@@ -37,6 +37,21 @@ describe('Hypergeometric 2F1', () => {
     const i = 3, j = 2, z = 0.12345;
     const result = hypergeom2F1(-i, -j, 1, z);
     const expected = 1 + 3*2*z + 3*z*z;
+    expect(result).toBeCloseTo(expected, 5);
+  });
+
+  test('throws error for positive or noninteger args', () => {
+    expect(() => hypergeom2F1(-1, 2, 1, 0.5)).toThrow();
+    expect(() => hypergeom2F1(2, -1, 1, 0.5)).toThrow();
+    expect(() => hypergeom2F1(2, 2, .3, 0.5)).toThrow();
+  });
+});
+
+describe('Log of hypergeometric 2F1', () => {
+  test('calculates log of hypergeometric function for small negative integers', () => {
+    const i = 3, j = 2, z = 0.12345;
+    const result = logHypergeom2F1(-i, -j, 1, z);
+    const expected = Math.log(1 + 3*2*z + 3*z*z);
     expect(result).toBeCloseTo(expected, 5);
   });
 
