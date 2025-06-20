@@ -1,4 +1,4 @@
-import { PairHMM, StateIndex, GapProb, logGapProb, initGapTracebackState } from '../hmm';
+import { PairHMM, StateIndex, GapProb, logGapProb, logPathTransProb, initGapTracebackState } from '../hmm';
 
 type GapDPMatrix = {
     finalProb: number;
@@ -157,5 +157,55 @@ describe('GapProb and GapTraceback Tests', () => {
         tracebackState.update(D);
         const pDelete_after_D = calcDeleteTraceProbFromGapMatrix(gapMatrix, D, i-1, j);
         expect(tracebackState.pDelete()).toBeCloseTo(pDelete_after_D, 5);
+    });
+});
+
+describe('logPathTransProb Tests', () => {
+    let hmm: PairHMM;
+    let path: StateIndex[];
+
+    beforeEach(() => {
+        // Mock PairHMM instance
+        hmm = {
+            getNumStates: () => 4,
+            getAlphabet: () => [],
+            getTransitionMatrix: () => [
+                [0.1, 0.2, 0.3, 0.4],  // X -> [X, Y, I, D]
+                [0, 1, 0, 0],          // Y -> [X, Y, I, D]
+                [0, 0.1, 0.7, 0.2],    // I -> [X, Y, I, D]
+                [0, 0.2, 0.2, 0.6],    // D -> [X, Y, I, D]
+            ],
+            getEmissionFunction: () => () => 0.5,
+            getStateTypeFunction: () => (state: StateIndex) => state,
+        };
+    });
+
+    it('should calculate logPathTransProb correctly for a valid path', () => {
+        path = [0, 2, 3, 1]; // X -> I -> D -> Y
+        const logProb = logPathTransProb(hmm, path);
+
+        const transitionMatrix = hmm.getTransitionMatrix();
+        const expectedLogProb = Math.log(transitionMatrix[0][2]) +
+                                Math.log(transitionMatrix[2][3]) +
+                                Math.log(transitionMatrix[3][1]);
+
+        expect(logProb).toBeCloseTo(expectedLogProb, 5);
+    });
+
+    it('should throw an error for a path with invalid transition probabilities', () => {
+        path = [0, 1, 2]; // X -> Y -> I (invalid transition from Y to I)
+        const transitionMatrix = hmm.getTransitionMatrix();
+        transitionMatrix[1][2] = 0; // Set invalid transition probability
+
+        expect(() => logPathTransProb(hmm, path)).toThrowError(
+            `Invalid transition probability from state 1 to state 2`
+        );
+    });
+
+    it('should return 0 for a path with no transitions', () => {
+        path = [0]; // Single state path
+        const logProb = logPathTransProb(hmm, path);
+
+        expect(logProb).toBe(0);
     });
 });

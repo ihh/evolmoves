@@ -1,5 +1,7 @@
-import { SymIndex } from './sequence';
+import { SymIndex, SeqLen } from './sequence';
 import { hypergeom2F1, logHypergeom2F1, logSumExp } from './mathutil';
+import { PairwiseAlignment } from './pairalign';
+import { LogProfile } from './felsenstein';
 
 /**
  * Enumeration for Pair HMM state types.
@@ -9,8 +11,18 @@ export const enum PairHMMStateType {
   StateTypeM = 1, // Match state
   StateTypeI = 2, // Insert state
   StateTypeD = 3, // Delete state
-  StateTypeN = 4, // Delete state
+  StateTypeN = 4, // Null state
   StateTypeE = 5, // End state
+}
+
+/** Enumeration for TKF Pair HMM state indices.
+ */
+export const enum TKFPairHMMStateIndex {
+  StateS = 0, // Start state
+  StateM = 1, // Match state
+  StateI = 2, // Insert state
+  StateD = 3, // Delete state
+  StateE = 4, // End state
 }
 
 /**
@@ -71,6 +83,16 @@ export function getStartState(hmm: PairHMM): StateIndex {
 
 export function getEndState(hmm: PairHMM): StateIndex {
     return findStateByType(hmm, PairHMMStateType.StateTypeE);
+}
+
+export function getMatchState(hmm: PairHMM): StateIndex {
+    return findStateByType(hmm, PairHMMStateType.StateTypeM);
+}
+export function getInsertState(hmm: PairHMM): StateIndex {
+    return findStateByType(hmm, PairHMMStateType.StateTypeI);
+}
+export function getDeleteState(hmm: PairHMM): StateIndex {
+    return findStateByType(hmm, PairHMMStateType.StateTypeD);
 }
 
 // precompute logs of emission and transition matrix
@@ -262,14 +284,18 @@ export function logPathTransProb(hmm: PairHMM, path: StatePath): number {
   return logProb;
 }
 
-// To be implemented:
-// logPairAlignGapProb: (PairwiseAlignment,PairHMM,SeqLen,SeqLen) => number
-// logPairAlignEmitProb: (PairwiseAlignment,PairHMM,LogProfile,LogProfile) => number
-// logPairAlignProb: (PairwiseAlignment,PairHMM,LogProfile,LogProfile) => number
-// logPathEmitProb: (StatePath,LogProfile,LogProfile,PairHMM) => number
-// logPathProb: (StatePath,LogProfile,LogProfile,PairHMM) => number
-// AlignTraceback: (PairHMM,SeqLen,SeqLen,PairwiseAlignment) => StatePath
-// StatePathToPairAlign: (StatePath) => PairwiseAlignment
-// AncestorLength: (StatePath) => number
-// DescendantLength: (StatePath) => number
-// MostProbableStatePath: (PairwiseAlignment,SeqLen,SeqLen) => StatePath
+// Implement the following functions using the given function signatures and implementation sketches:
+// logPairAlignEmitProb: (PairHMM,PairwiseAlignment,LogProfile,LogProfile) => number
+// (this should use the PairwiseAlignment as defined in pairalign.ts,
+//  partition the alignment into match/insert/delete columns,
+//  use getMatchState/getInsertState/getDeleteState to get the states for each column,
+//  and use the emission function of the PairHMM to tally the log probabilities)
+// StatePathToPairAlign: (PairHMM,StatePath) => PairwiseAlignment (get coords of match states in path)
+// logPathEmitProb: (PairHMM,StatePath,LogProfile,LogProfile) => number (call StatePathToPairAlign, then logPairAlignEmitProb)
+// logPathProb: (PairHMM,StatePath,LogProfile,LogProfile) => number (call logPathTransProb, then logPathEmitProb, then add)
+// logPairAlignGapProb: (PairHMM,PairwiseAlignment,SeqLen,SeqLen) => number (sum of logGapProb for each gap between matches, including start and end [if there is at least one match] or start-to-end if no matches. Do this efficiently, minimizig calls to logGapProb by caching results for each (i,j) pair.)
+// logPairAlignProb: (PairHMM,PairwiseAlignment,LogProfile,LogProfile) => number (call logPairAlignEmitProb, then logPairAlignGapProb, then add)
+// AlignTraceback: (PairHMM,SeqLen,SeqLen,PairwiseAlignment) => StatePath (iterate over gaps as described for logPairAlignGapProb, calling GapTraceback for each gap, and return the state path.)
+// AncestorLength: (PairHMM,StatePath) => number (count the number of match and delete states in the path)
+// DescendantLength: (PairHMM,StatePath) => number (count the number of match and insert states in the path)
+// MostProbableStatePath: (PairwiseAlignment,SeqLen,SeqLen) => StatePath (assume TKF state indices, assume each gap has inserts before deletes)
