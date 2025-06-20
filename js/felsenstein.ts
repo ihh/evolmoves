@@ -175,6 +175,8 @@ export function ColumnLogProb(
   );
 }
 
+export type LogProfile = number[][]; // 2D array of log-likelihoods indexed by column and symbol index
+
 /**
  * Compute the log-likelihood profile for the root across all columns in the MSA.
  * @param nodeSeqMap Map of nodes to sequences.
@@ -185,24 +187,24 @@ export function ColumnLogProb(
  * @param rateMatrix Rate matrix for the tree.
  * @returns L*A array of log-likelihoods, where L is the number of MSA columns and A is the size of the alphabet.
  */
-export function RootLogProfile(
+export function logRootProfile(
   nodeSeqMap: NodeSeqMap,
   msa: MSAColumn[],
   tree: Tree,
   branchLengths: BranchLengths,
   root: Node,
   rateMatrix: RateMatrix
-): number[][] {
+): LogProfile {
   const params = precomputeFelsensteinParams(rateMatrix, branchLengths, tree, root);
-  const rootLogProfiles: number[][] = [];
+  const logProf: number[][] = [];
 
   for (const msaColumn of msa) {
     if (!ColumnNodes(msaColumn).has(root)) continue; // Skip columns without the root node
     const colResidues = ColumnResidues (msaColumn, nodeSeqMap);
     const rootLogProfile = ColumnLogProfile(colResidues, msaColumn, tree, params, root);
-    rootLogProfiles.push(rootLogProfile);
+    logProf.push(rootLogProfile);
   }
 
-  return rootLogProfiles;
+  return logProf;
 }
 

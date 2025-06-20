@@ -1,4 +1,4 @@
-import { precomputeFelsensteinParams, computeFelsensteinMatrix, RootLogProfile } from '../felsenstein';
+import { precomputeFelsensteinParams, computeFelsensteinMatrix, logRootProfile } from '../felsenstein';
 import { parseStockholm } from '../msa';
 import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
 import { BranchLengths, canonicalBranch, Tree } from '../tree';
@@ -266,7 +266,7 @@ test('Amino acid reconstruction using LG08 rate matrix matches Historian', () =>
     let root = nodeNameMap.nameToNode.get(nodeName);
     expect(root).toBeDefined();
     root = root || 0;
-    const rootLogProfile = RootLogProfile(seqs, msa, tree, branchLengths, root, dense);
+    const rootLogProfile = logRootProfile(seqs, msa, tree, branchLengths, root, dense);
     expect(rootLogProfile.length).toBe(profile.length);
     for (let i = 0; i < profile.length; i++) {
       const expectedProfile = profile[i];
