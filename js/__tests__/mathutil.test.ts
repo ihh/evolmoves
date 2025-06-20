@@ -1,4 +1,4 @@
-import { logSumExp, gaussianHypergeometric } from '../mathutil';
+import { logSumExp, hypergeom2F1 } from '../mathutil';
 
 describe('logSumExp', () => {
   test('calculates log-sum-exp for positive numbers', () => {
@@ -32,16 +32,17 @@ describe('logSumExp', () => {
   });
 });
 
-describe('gaussianHypergeometric', () => {
+describe('Hypergeometric 2F1', () => {
   test('calculates hypergeometric function for small negative integers', () => {
-    const i = 2, j = 2, z = 0.12345;
-    const result = gaussianHypergeometric(-i, -j, z);
-    const expected = 1 + 2*2*z + z*z;
+    const i = 3, j = 2, z = 0.12345;
+    const result = hypergeom2F1(-i, -j, 1, z);
+    const expected = 1 + 3*2*z + 3*z*z;
     expect(result).toBeCloseTo(expected, 5);
   });
 
-  test('throws error for negative a or b', () => {
-    expect(() => gaussianHypergeometric(-1, 2, 0.5)).toThrow();
-    expect(() => gaussianHypergeometric(2, -1, 0.5)).toThrow();
+  test('throws error for positive or noninteger args', () => {
+    expect(() => hypergeom2F1(-1, 2, 1, 0.5)).toThrow();
+    expect(() => hypergeom2F1(2, -1, 1, 0.5)).toThrow();
+    expect(() => hypergeom2F1(2, 2, .3, 0.5)).toThrow();
   });
 });

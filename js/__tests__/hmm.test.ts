@@ -151,7 +151,7 @@ describe('GapProb and GapTraceback Tests', () => {
         expect(tracebackState.pDelete()).toBeCloseTo(pDelete_init, 5);
 
         tracebackState.update(D);
-        const pDelete_after_D = calcDeleteTraceProbFromGapMatrix(gapMatrix, Y, i-1, j);
+        const pDelete_after_D = calcDeleteTraceProbFromGapMatrix(gapMatrix, D, i-1, j);
         expect(tracebackState.pDelete()).toBeCloseTo(pDelete_after_D, 5);
     });
 });
