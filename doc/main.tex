@@ -878,28 +878,28 @@ g^{j-1} r^{i-1}
 \right)
 \\ & = &
 g^{j-1} r^{i-1} \left[
-  z(j-1)brf \cdot \hypergeom{3}{2}{1-i,2-j,1}{2,1}{z}
-+ z(i-1)cgp \cdot \hypergeom{3}{2}{2-i,1-j,1}{2,1}{z}
+  z(j-1)brf \cdot \hypergeom{2}{1}{1-i,2-j}{2}{z}
++ z(i-1)cgp \cdot \hypergeom{2}{1}{2-i,1-j}{2}{z}
 \right. \\ & & \quad \quad \quad \quad \quad \quad \left.
 +\ (bhp+cqf) \cdot \hypergeom{2}{1}{1-i,1-j}{1}{z}
 \right]
  \\
 z & = & \frac{hq}{gr}
 \end{eqnarray*}
-Here $\hypergeomfn{p}{q}$ is the generalized hypergeometric function
+Here $\hypergeomfn{2}{1}$ is the Gaussian hypergeometric function
 \begin{eqnarray*}
-  \hypergeom{p}{q}{a_1,\ldots,a_p}{b_1,\ldots,b_q}{z}
-   & = & \sum_{k=0}^\infty \frac{(a_1)_k \ldots (a_p)_k}{(b_1)_k \ldots (b_q)_k} \frac{z^k}{k!}
+  \hypergeom{2}{1}{a,b}{c}{z}
+   & = & \sum_{k=0}^\infty \frac{(a)_k (b)_k}{(c)_k} \frac{z^k}{k!}
    \\
-   (a)_k & = & a(a+1)(a+2)\ldots(a+k-1) = \frac{\Gamma(a+k)}{\Gamma(a)}
+   (a)_k & = & a(a+1)(a+2)\ldots(a+k-1) \\ & = & \frac{\Gamma(a+k)}{\Gamma(a)}
   \end{eqnarray*}
-where $(a)_k$ is the rising Pochhammer symbol and $\Gamma$ is the gamma function,
-and we have used the following two special case identities
+where $(a)_k$ is the Pochhammer symbol (rising factorial) and $\Gamma$ is the gamma function,
+and we have used the following identities
 \begin{eqnarray*}
-  \sum_{k=0}^{\min(a,b)} \binom{a}{k} \binom{b}{k} z^k
+  \sum_{k=0}^{\infty} \binom{a}{k} \binom{b}{k} z^k
   & = & \hypergeom{2}{1}{-a,-b}{1}{z} \\
-  \sum_{k=1}^{\min(a,b)} \binom{a}{k-1} \binom{b}{k} z^k
-  & = & -bz \hypergeom{3}{2}{-a,1-b}{1,2}{z}
+  \sum_{k=1}^{\infty} \binom{a}{k-1} \binom{b}{k} z^k
+  & = & -bz \cdot \hypergeom{2}{1}{-a,1-b}{2}{z}
 \end{eqnarray*}
 
   
@@ -933,8 +933,8 @@ $\xstate,\ystate \in \states$ (we also require $\ins,\del \in \states$), $i,j \g
   \ElsIf{$j = 0$}
       \State $y \gets \del$
   \Else
-      \State $q_\del \gets \gapprob^M_{\xstate\del}(i-1,j) t_{\del y} \cdot g^{j-2} r^{i-2}$
-      \State $q_\ins \gets \gapprob^M_{\xstate\ins}(i,j-1) t_{\ins y} \cdot g^{j-2} r^{i-2}$
+      \State $q_\del \gets \gapprob^M_{\xstate\del}(i-1,j) t_{\del y}$
+      \State $q_\ins \gets \gapprob^M_{\xstate\ins}(i,j-1) t_{\ins y}$
       \State Sample $y \in \{\del,\ins\}$ from $\prob{y} = q_y/(q_\del + q_\ins)$
   \EndIf
   \State \If{$y=\del$}

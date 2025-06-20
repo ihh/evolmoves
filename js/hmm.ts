@@ -1,5 +1,5 @@
 import { SymIndex } from './sequence';
-import { gaussianHypergeometric } from './mathutil';
+import { hypergeom2F1 } from './mathutil';
 
 /**
  * Enumeration for Pair HMM state types.
@@ -111,10 +111,10 @@ export function GapProb (
     return j === 0 ? a : b*Math.pow(g,j-1)*f;
   } else if (j === 0)
     return c*Math.pow(r,i-1)*p;
-  return Math.pow(g,j-1) * Math.pow(r,-1) *
-              (gaussianHypergeometric(-i,1-j,z)*b*r*f
-             + gaussianHypergeometric(1-i,1-j,z)*(b*h*p + c*q*f)
-             + gaussianHypergeometric(1-i,-j,z)*c*g*p);
+  return Math.pow(g,j-1) * Math.pow(r,i-1) *
+              ((j > 1 ? hypergeom2F1(1-i,2-j,2,z)*(j-1)*z*b*r*f : 0)
+             + hypergeom2F1(1-i,1-j,1,z)*(b*h*p + c*q*f)
+             + (i > 1 ? hypergeom2F1(2-i,1-j,2,z)*(i-1)*z*c*g*p : 0));
 };
 
 /**
@@ -165,30 +165,6 @@ export function initGapTracebackState(
 } {
   // Get transition matrix
   const transitionMatrix = hmm.getTransitionMatrix();
-
-  // Transition probabilities
-  const t_XI = transitionMatrix[X][I];
-  const t_XD = transitionMatrix[X][D];
-  const t_II = transitionMatrix[I][I];
-  const t_ID = transitionMatrix[I][D];
-  const t_DI = transitionMatrix[D][I];
-  const t_DD = transitionMatrix[D][D];
-
-  // Useful products
-  const u = t_XI * t_DD, v = t_XI * t_ID, w = t_XD * t_DI, x = t_XD * t_II;
-  const z = (t_ID * t_DI) / (t_II * t_DD);
-
-  // Compute hypergeometric terms.
-  // C_store[a+1][b+1] is initialized to 2F1(a-i,b-j,1,z) where a,b \in { -1, 0, +1 }
-  const C_store: number[][] =
-     Array(3).fill(0).map((_:any, a_plus_one:number) =>
-         Array(3).fill(0).map((_:any, b_plus_one:number) =>
-            gaussianHypergeometric(a_plus_one-1 - i, b_plus_one-1 - j, z)));
-             
-  // Provide wrappers for -1 based indexing
-  const C : (a: number, b: number) => number = (a, b) => C_store[a + 1][b + 1];
-  const setC: (a: number, b: number, value: number) => void = (a, b, value) => { C_store[a + 1][b + 1] = value; };
-
   let currentState = Y;
 
   const done : () => boolean = () => (i === 0 && j === 0);
@@ -197,40 +173,18 @@ export function initGapTracebackState(
     if (i === 0)
       return 0;
     if (j === 0)
-      return 1;    
+      return 1;
     // Compute probabilities for choosing delete or insert
-    // Divide out common factor of Math.pow(t_II, j - 2) * Math.pow(t_DD, i - 2)
-    const qDelete = transitionMatrix[D][currentState]
-                      * t_II
-                      * (i == 1
-                        ? (t_XI * t_ID / t_DD)
-                        : (u*t_ID*C(-1,1) + (v*t_DD + w*t_ID)*C(0,1) + x*t_DD*C(0,0)));
-    const qInsert = transitionMatrix[I][currentState]
-                      * t_DD
-                      * (j == 1
-                        ? (t_XD * t_DI / t_II)
-                        : (u*t_II*C(0,0) + (v*t_DI + w*t_II)*C(1,0) + x*t_II*C(1,-1)));
+    const qDelete = GapProb(hmm, X, D, I, D, i - 1, j) * transitionMatrix[D][currentState];
+    const qInsert = GapProb(hmm, X, I, I, D, i, j - 1) * transitionMatrix[I][currentState];
     return qDelete / (qDelete + qInsert);
   };
 
   const update : (prevState : StateIndex) => void = (prevState) => {
-    if (prevState === D) {
+    if (prevState === D)
       --i;
-      let b : number;
-      for (b = -1; b < 2; b++) {
-          setC(-1, b, C(0,b));
-          setC(0, b, C(1,b));
-          setC(1, b, ((2*i + 1 + (j - i) * z) * C(0,b) - (i + 1) * C(-1,b)) / (i*(1 - z)));
-      }
-   } else {
+   else
       --j;
-      let a : number;
-      for (a = -1; a < 2; a++) {
-          setC(a, -1, C(a,0));
-          setC(a, 0, C(a,1));
-          setC(a, 1, ((2*j + 1 + (i - j) * z) * C(a,0) - (j + 1) * C(a,-1)) / (j*(1 - z)));
-      }
-   }
    currentState = prevState;
   };
 

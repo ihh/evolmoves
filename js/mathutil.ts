@@ -8,23 +8,36 @@ export function logSumExp(arr: number[]): number {
   return max + Math.log(arr.reduce((sum, val) => sum + Math.exp(val - max), 0));
 }
 
-export function gaussianHypergeometric(a: number, b: number, z: number): number {
+/**
+ * Hypergeometric 2F1(a,b;c;z)
+ * @param a 
+ * @param b 
+ * @param c
+ * @param z 
+ * @returns sum_{k=0}^{min(-a,-b)} ((a)_k (b)_k / (c)_k) * z^k
+*/
+export function hypergeom2F1(a: number, b: number, c: number, z: number): number {
   if (!(a <= 0 && Math.floor(a) === a && b <= 0 && Math.floor(b) === b))
     throw new Error('a and b must be non-positive integers');
+  if (!(c >= 0 && Math.floor(c) === c))
+    throw new Error('c must be a non-negative integer');
   
-  const m = -a, n = -b;
-  const limit = Math.min(m, n);
+  const max_k = Math.min(-a, -b);
   
-  let binom_m = 1;  // binomial(m, 0)
-  let binom_n = 1;  // binomial(n, 0)
-  let pow = 1;      // z^0
-  let sum = binom_m * binom_n * pow;
+  let poch_a = 1;  // (a)_k
+  let poch_b = 1;  // (b)_k
+  let poch_c = 1;  // (c)_k
+  let k_factorial = 1; // k! = (1)_k
+  let pow = 1;     // z^k
+  let sum = pow * poch_a * poch_b / (poch_c * k_factorial); // Initial term for k=0
   
-  for (let k = 1; k <= limit; k++) {
-    binom_m = binom_m * (m - k + 1) / k;
-    binom_n = binom_n * (n - k + 1) / k;
+  for (let k = 1; k <= max_k; k++) {
+    poch_a *= a + k - 1;
+    poch_b *= b + k - 1;
+    poch_c *= c + k - 1;
+    k_factorial *= k;
     pow *= z;
-    sum += binom_m * binom_n * pow;
+    sum += pow * poch_a * poch_b / (poch_c * k_factorial); // Add term for current k
   }
   
   return sum;
