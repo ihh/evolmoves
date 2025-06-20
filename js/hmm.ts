@@ -1,4 +1,4 @@
-import { SymIndex, SeqLen } from './sequence';
+import { Alphabet, SymIndex, SeqPos, SeqLen } from './sequence';
 import { hypergeom2F1, logHypergeom2F1, logSumExp } from './mathutil';
 import { PairwiseAlignment } from './pairalign';
 import { LogProfile } from './felsenstein';
@@ -57,7 +57,7 @@ export type EmissionFunction = (
  */
 export interface PairHMM {
   getNumStates(): number;
-  getAlphabet(): SymIndex[];
+  getAlphabet(): Alphabet;
   getTransitionMatrix(): StateTransitionMatrix;
   getEmissionFunction(): EmissionFunction;
   getStateTypeFunction(): StateTypeFunction;
@@ -72,7 +72,7 @@ export function findStateByType(hmm: PairHMM, type: PairHMMStateType): StateInde
     const statesOfType = Array.from({ length: numStates }, (_, i) => i).filter(i => stateTypeFn(i) === type);
     if (statesOfType.length == 0)
         throw new Error(`No state of type ${type} found in the Pair HMM`);
-    if (statesOfType.length > 0)
+    if (statesOfType.length > 1)
         throw new Error(`Multiple states of type ${type} found in the Pair HMM`);
     return statesOfType[0];
 }
@@ -274,9 +274,11 @@ export function logPathTransProb(hmm: PairHMM, path: StatePath): number {
     const nextState = path[i + 1];
     const transProb = transitionMatrix[currentState][nextState];
 
-    if (transProb <= 0) {
+    if (transProb < 0) {
       throw new Error(`Invalid transition probability from state ${currentState} to state ${nextState}`);
     }
+    if (transProb == 0)
+      return -Infinity;
 
     logProb += Math.log(transProb);
   }
@@ -284,18 +286,315 @@ export function logPathTransProb(hmm: PairHMM, path: StatePath): number {
   return logProb;
 }
 
-// Implement the following functions using the given function signatures and implementation sketches:
-// logPairAlignEmitProb: (PairHMM,PairwiseAlignment,LogProfile,LogProfile) => number
-// (this should use the PairwiseAlignment as defined in pairalign.ts,
-//  partition the alignment into match/insert/delete columns,
-//  use getMatchState/getInsertState/getDeleteState to get the states for each column,
-//  and use the emission function of the PairHMM to tally the log probabilities)
-// StatePathToPairAlign: (PairHMM,StatePath) => PairwiseAlignment (get coords of match states in path)
-// logPathEmitProb: (PairHMM,StatePath,LogProfile,LogProfile) => number (call StatePathToPairAlign, then logPairAlignEmitProb)
-// logPathProb: (PairHMM,StatePath,LogProfile,LogProfile) => number (call logPathTransProb, then logPathEmitProb, then add)
-// logPairAlignGapProb: (PairHMM,PairwiseAlignment,SeqLen,SeqLen) => number (sum of logGapProb for each gap between matches, including start and end [if there is at least one match] or start-to-end if no matches. Do this efficiently, minimizig calls to logGapProb by caching results for each (i,j) pair.)
-// logPairAlignProb: (PairHMM,PairwiseAlignment,LogProfile,LogProfile) => number (call logPairAlignEmitProb, then logPairAlignGapProb, then add)
-// AlignTraceback: (PairHMM,SeqLen,SeqLen,PairwiseAlignment) => StatePath (iterate over gaps as described for logPairAlignGapProb, calling GapTraceback for each gap, and return the state path.)
-// AncestorLength: (PairHMM,StatePath) => number (count the number of match and delete states in the path)
-// DescendantLength: (PairHMM,StatePath) => number (count the number of match and insert states in the path)
-// MostProbableStatePath: (PairwiseAlignment,SeqLen,SeqLen) => StatePath (assume TKF state indices, assume each gap has inserts before deletes)
+// Implementing the remaining functions based on the plan
+
+/**
+ * logPairAlignEmitProb
+ * Calculates the log probability of the pairwise alignment emission probabilities.
+ * @param hmm PairHMM instance.
+ * @param pairwise PairwiseAlignment.
+ * @param profileX LogProfile for sequence X.
+ * @param profileY LogProfile for sequence Y.
+ * @returns Log probability of the pairwise alignment emission probabilities.
+ */
+export function logPairAlignEmitProb(
+  hmm: PairHMM,
+  pairwise: PairwiseAlignment,
+  profileX: LogProfile,
+  profileY: LogProfile
+): number {
+  const emissionFunction = hmm.getEmissionFunction();
+  const matchState = getMatchState(hmm);
+  const insertState = getInsertState(hmm);
+  const deleteState = getDeleteState(hmm);
+
+  let logProb = 0;
+  // keep a set of visited x and y indices to avoid counting them as deletes or inserts
+  const visitedX: Set<SeqPos> = new Set();
+  const visitedY: Set<SeqPos> = new Set();
+  for (const [x, y] of pairwise.getPairs()) {
+    // Sum over all ancestor and descendant symbols at this position
+    let sum = [];
+    for (let ancestorSymbol = 0; ancestorSymbol < profileX[x].length; ancestorSymbol++)
+      for (let descendantSymbol = 0; descendantSymbol < profileY[y].length; descendantSymbol++)
+        sum.push (profileX[x][ancestorSymbol] + profileY[y][descendantSymbol] + Math.log(emissionFunction(matchState, ancestorSymbol, descendantSymbol)));
+    logProb += logSumExp(sum);
+    visitedX.add(x);
+    visitedY.add(y);
+  }
+  // Count inserts
+  for (let y = 0; y < profileY.length; y++) {
+    if (!visitedY.has(y)) {
+      let sum = [];
+      for (let descendantSymbol = 0; descendantSymbol < profileY[y].length; descendantSymbol++)
+        sum.push (profileY[y][descendantSymbol] + Math.log(emissionFunction(insertState, null, descendantSymbol)));
+      logProb += logSumExp(sum);
+    }
+  }
+  // Count deletes
+  for (let x = 0; x < profileX.length; x++) {
+    if (!visitedX.has(x)) {
+      let sum = [];
+      for (let ancestorSymbol = 0; ancestorSymbol < profileX[x].length; ancestorSymbol++)
+        sum.push (profileX[x][ancestorSymbol] + Math.log(emissionFunction(deleteState, ancestorSymbol, null)));
+      logProb += logSumExp(sum);
+    }
+  }
+
+  return logProb;
+}
+
+/**
+ * StatePathToPairAlign
+ * Converts a state path to a pairwise alignment.
+ * @param hmm PairHMM instance.
+ * @param path StatePath.
+ * @returns PairwiseAlignment.
+ */
+export function StatePathToPairAlign(
+  hmm: PairHMM,
+  path: StatePath
+): PairwiseAlignment {
+  const matchState = getMatchState(hmm);
+  const pairs: [SeqPos, SeqPos][] = [];
+
+  let x = 0;
+  let y = 0;
+  for (const state of path) {
+    if (state === matchState) {
+      pairs.push([x, y]);
+      x++;
+      y++;
+    } else if (state === getInsertState(hmm)) {
+      y++;
+    } else if (state === getDeleteState(hmm)) {
+      x++;
+    }
+  }
+
+  return new PairwiseAlignment(pairs, x, y);
+}
+
+/**
+ * logPathEmitProb
+ * Calculates the log probability of the emission probabilities for a given state path.
+ * @param hmm PairHMM instance.
+ * @param path StatePath.
+ * @param profileX LogProfile for sequence X.
+ * @param profileY LogProfile for sequence Y.
+ * @returns Log probability of the emission probabilities for the state path.
+ */
+export function logPathEmitProb(
+  hmm: PairHMM,
+  path: StatePath,
+  profileX: LogProfile,
+  profileY: LogProfile
+): number {
+  const pairwise = StatePathToPairAlign(hmm, path);
+  return logPairAlignEmitProb(hmm, pairwise, profileX, profileY);
+}
+
+/**
+ * logPathProb
+ * Calculates the log probability of a given state path.
+ * @param hmm PairHMM instance.
+ * @param path StatePath.
+ * @param profileX LogProfile for sequence X.
+ * @param profileY LogProfile for sequence Y.
+ * @returns Log probability of the state path.
+ */
+export function logPathProb(
+  hmm: PairHMM,
+  path: StatePath,
+  profileX: LogProfile,
+  profileY: LogProfile
+): number {
+  const logTransProb = logPathTransProb(hmm, path);
+  const logEmitProb = logPathEmitProb(hmm, path, profileX, profileY);
+  return logTransProb + logEmitProb;
+}
+
+/**
+ * logPairAlignGapProb
+ * Calculates the log probability of the pairwise alignment gap probabilities.
+ * @param hmm PairHMM instance.
+ * @param pairwise PairwiseAlignment.
+ * @param lenX Length of sequence X.
+ * @param lenY Length of sequence Y.
+ * @returns Log probability of the pairwise alignment gap probabilities.
+ */
+export function logPairAlignGapProb(
+  hmm: PairHMM,
+  pairwise: PairwiseAlignment,
+  lenX: SeqLen,
+  lenY: SeqLen
+): number {
+  const startState = getStartState(hmm);
+  const matchState = getMatchState(hmm);
+  const insertState = getInsertState(hmm);
+  const deleteState = getDeleteState(hmm);
+  const endState = getEndState(hmm);
+
+  let logProb = 0;
+  let prevX = 0;
+  let prevY = 0;
+  let prevState = startState;
+
+  for (const [x, y] of pairwise.getPairs()) {
+    const gapX = x - prevX;
+    const gapY = y - prevY;
+    logProb += logGapProb(hmm, prevState, matchState, insertState, deleteState, gapX, gapY);
+    prevX = x;
+    prevY = y;
+    prevState = matchState;
+  }
+
+  const finalGapX = lenX - prevX;
+  const finalGapY = lenY - prevY;
+  logProb += logGapProb(hmm, prevState, endState, insertState, deleteState, finalGapX, finalGapY);
+
+  return logProb;
+}
+
+/**
+ * logPairAlignProb
+ * Calculates the log probability of the pairwise alignment.
+ * @param hmm PairHMM instance.
+ * @param pairwise PairwiseAlignment.
+ * @param profileX LogProfile for sequence X.
+ * @param profileY LogProfile for sequence Y.
+ * @returns Log probability of the pairwise alignment.
+ */
+export function logPairAlignProb(
+  hmm: PairHMM,
+  pairwise: PairwiseAlignment,
+  profileX: LogProfile,
+  profileY: LogProfile
+): number {
+  const logEmitProb = logPairAlignEmitProb(hmm, pairwise, profileX, profileY);
+  const logGapProb = logPairAlignGapProb(hmm, pairwise, profileX.length, profileY.length);
+  return logEmitProb + logGapProb;
+}
+
+/**
+ * AlignTraceback
+ * Performs traceback to align two sequences using the Pair HMM.
+ * @param hmm PairHMM instance.
+ * @param lenX Length of sequence X.
+ * @param lenY Length of sequence Y.
+ * @param pairwise PairwiseAlignment.
+ * @returns State path for the alignment.
+ */
+export function AlignTraceback(
+  hmm: PairHMM,
+  lenX: SeqLen,
+  lenY: SeqLen,
+  pairwise: PairwiseAlignment
+): StatePath {
+  const startState = getStartState(hmm);
+  const matchState = getMatchState(hmm);
+  const insertState = getInsertState(hmm);
+  const deleteState = getDeleteState(hmm);
+  const endState = getEndState(hmm);
+
+  const path: StatePath = [startState];
+  let prevX = 0;
+  let prevY = 0;
+
+  for (const [x, y] of pairwise.getPairs()) {
+    const gapX = x - prevX;
+    const gapY = y - prevY;
+    path.push(...GapTraceback(hmm, matchState, matchState, insertState, deleteState, gapX, gapY));
+    path.push(matchState);
+    prevX = x;
+    prevY = y;
+  }
+
+  const finalGapX = lenX - prevX;
+  const finalGapY = lenY - prevY;
+  path.push(...GapTraceback(hmm, matchState, matchState, insertState, deleteState, finalGapX, finalGapY));
+  path.push(endState);
+
+  return path;
+}
+
+/**
+ * AncestorLength
+ * Calculates the length of the ancestor sequence from the state path.
+ * @param hmm PairHMM instance.
+ * @param path StatePath.
+ * @returns Length of the ancestor sequence.
+ */
+export function AncestorLength(
+  hmm: PairHMM,
+  path: StatePath
+): number {
+  const t = hmm.getStateTypeFunction();
+  return path.filter((state) => {
+    const stateType = t(state);
+    return stateType === PairHMMStateType.StateTypeM ||
+           stateType === PairHMMStateType.StateTypeD;
+  }).length;
+}
+
+/**
+ * DescendantLength
+ * Calculates the length of the descendant sequence from the state path.
+ * @param hmm PairHMM instance.
+ * @param path StatePath.
+ * @returns Length of the descendant sequence.
+ */
+export function DescendantLength(
+  hmm: PairHMM,
+  path: StatePath
+): number {
+  const t = hmm.getStateTypeFunction();
+  return path.filter((state) => {
+    const stateType = t(state);
+    return stateType === PairHMMStateType.StateTypeM ||
+           stateType === PairHMMStateType.StateTypeI;
+  }).length;
+}
+
+/**
+ * MostProbableStatePath
+ * Finds the most probable state path for a given pairwise alignment.
+ * @param pairwise PairwiseAlignment.
+ * @param lenX Length of sequence X.
+ * @param lenY Length of sequence Y.
+ * @returns Most probable state path.
+ */
+export function MostProbableStatePath(
+  pairwise: PairwiseAlignment,
+  lenX: SeqLen,
+  lenY: SeqLen
+): StatePath {
+  const path: StatePath = [TKFPairHMMStateIndex.StateS];
+  let x = 0;
+  let y = 0;
+
+  for (const [i, j] of pairwise.getPairs()) {
+    while (x < i) {
+      path.push(TKFPairHMMStateIndex.StateD);
+      x++;
+    }
+    while (y < j) {
+      path.push(TKFPairHMMStateIndex.StateI);
+      y++;
+    }
+    path.push(TKFPairHMMStateIndex.StateM);
+    x++;
+    y++;
+  }
+
+  while (x < lenX) {
+    path.push(TKFPairHMMStateIndex.StateD);
+    x++;
+  }
+  while (y < lenY) {
+    path.push(TKFPairHMMStateIndex.StateI);
+    y++;
+  }
+
+  return path;
+}
