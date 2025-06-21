@@ -164,6 +164,16 @@ describe('AlignmentEnvelope Implementations', () => {
         expect(envelope.visits(4, 4, 2)).toBe(true);
         expect(envelope.visits(6, 6, 3)).toBe(false);
 
+        expect(envelope.visits(3, 3, 0)).toBe(true);
+        expect(envelope.visits(3, 4, 0)).toBe(false);
+        expect(envelope.visits(3, 5, 0)).toBe(false);
+        expect(envelope.visits(3, 6, 0)).toBe(false);
+
+        expect(envelope.visits(4, 3, 0)).toBe(true);
+        expect(envelope.visits(4, 4, 0)).toBe(true);
+        expect(envelope.visits(4, 5, 0)).toBe(false);
+        expect(envelope.visits(4, 6, 0)).toBe(false);
+
         const iterator = envelope.iterator();
         const results = [];
         while (!iterator.done()) {
@@ -171,6 +181,7 @@ describe('AlignmentEnvelope Implementations', () => {
             iterator.next();
         }
         expect(results.length).toBeGreaterThan(0);
+//        console.warn({results});
     });
 
     test('LocalAlignmentEnvelope visits and iterator', () => {

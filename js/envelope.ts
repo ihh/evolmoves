@@ -124,11 +124,28 @@ export function FullEnvelope(Lx: SeqLen, Ly: SeqLen, N: StateIndex): AlignmentEn
 
 export function AlignmentBandedEnvelope(Lx: SeqLen, Ly: SeqLen, N: StateIndex, A: PairwiseAlignment, bandWidth: number): AlignmentEnvelope {
     const params: { begin: SeqPos; end: SeqPos }[] = [];
-    for (let y = 0; y < Ly; y++) {
-        const begin = Math.max(0, y - bandWidth);
-        const end = Math.min(Lx, y + bandWidth + 1);
-        params.push({ begin, end });
+    const f: number[] = [];
+    let x = 0, y = 0;
+
+    // Iterate through the alignment A and calculate the interpolation function f
+    for (const [xNext, yNext] of [...A.getPairs(), [Lx + 1, Ly + 1]]) {
+        const xPrev = x, yPrev = y;
+        x = xNext;
+        while (y < yNext) {
+            y++;
+            f.push(xPrev + ((y - yPrev) * (xNext - xPrev)) / (yNext - yPrev));
+        }
     }
+
+    // Calculate xbegin and xend based on f and bandWidth
+    for (y = 0; y <= Ly; y++) {
+        const i = Math.max(0, Math.ceil(f[y] - bandWidth / 2));
+        const j = Math.min(Lx + 1, Math.floor(f[y] + bandWidth / 2) + 1);
+        params.push({ begin: i, end: j });
+    }
+
+ //   console.warn({pairs:A.getPairs(),Lx,Ly,f,params});
+
     return CoordEnvelope(params, N);
 }
 
