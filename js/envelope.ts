@@ -1,5 +1,5 @@
 import { SeqPos, SeqLen } from './sequence';
-import { StateIndex, AncestorLength, DescendantLength, MostProbableStatePath } from './hmm';
+import { PairHMM, StateIndex, StatePath, AncestorLength, DescendantLength, MostProbableStatePath, PairHMMStateType, getStartState } from './hmm';
 import { PairwiseAlignment } from './pairalign';
 
 export interface Iterator<T> {
@@ -22,61 +22,145 @@ export interface AlignmentEnvelope {
     iterator(): AlignmentEnvelopeIterator;
 }
 
-// Implement the following (including both visits and iterator methods) for the following envelope types:
+// Implementing the various types of AlignmentEnvelope
 
-// StatePathEnvelope: (StatePath) => AlignmentEnvelope; visits (ancestorPrefixLength,descendantPrefixLength,state) tuples by stepping along the state path.
-// CoorDEnvelopeParams: {begin:SeqPos,end:SeqPos}[] (a type for parameterizing CoordEnvelope)
-// CoordEnvelope: (CoordEnvelopeParams, nStates:StateIndex) => AlignmentEnvelope; visits (x,y,state) if params[y].begin <= x < params[y].end amd 0<=state<nStates
-// FullEnvelope (Lx:SeqLen, Ly:SeqLen, N:StateIndex) => AlignmentEnvelope; loops over all (x,y,state) tuples where 0 <= x < L and 0 <= y < M and 0 <= state < N
-// AlignmentBandedEnvelope: (Lx: SeqLen, Ly: SeqLen, N: StateIndex, A: PairwiseAlignment, bandWidth: number) => AlignmentEnvelope; implements Algorithm 4 as described in latex below
-// LocalAlignmentEnvelope: (Lx: SeqLen, Ly: SeqLen, N: StateIndex, A: PairwiseAlignment, bandWidth: number, x1: SeqPos, y1: SeqPos, x2: SeqPos, y2: SeqPos) => AlignmentEnvelope; which ises AlignmentBandedEnvelope for x1<= x < x2 and y1 <= y < y2, and reverts to StatePathEnvelope(MostProbableStatePath(A,Lx,Ly)) for the rest of the alignment.
+export function StatePathEnvelope(hmm: PairHMM, statePath: StatePath): AlignmentEnvelope {
+    const stateType = hmm.getStateTypeFunction();
+    let x = 0;
+    let y = 0;
+    const xyStates: Map<SeqPos, Map<SeqPos, Set<StateIndex>>> = new Map();
+    const pathCells: [SeqPos, SeqPos, StateIndex][] = [];
+    statePath.forEach((state) => {
+        switch (stateType(state)) {
+            case PairHMMStateType.StateTypeM:
+                ++x;
+                ++y;
+                break
+            case PairHMMStateType.StateTypeI:
+                ++y;
+                break;
+            case PairHMMStateType.StateTypeD:
+                ++x;
+                break;
+            default:
+                break;
+        }
+        if (!xyStates.has(x)) {
+            xyStates.set(x, new Map<SeqPos, Set<StateIndex>>());
+        }
+        const xMap = xyStates.get(x)!;
+        if (!xMap.has(y)) {
+            xMap.set(y, new Set<StateIndex>());
+        }
+        xMap.get(y)!.add(state);
+        pathCells.push([x, y, state]);
+    });
+    return {
+        visits: (x: SeqPos, y: SeqPos, state: StateIndex) => {
+            return !!xyStates.get(x)?.get(y)?.has(state);
+        },
+        iterator: () => {
+            let index = 0;
+            return {
+                done: () => index >= pathCells.length,
+                current: () => pathCells[index] || null,
+                next: () => { index++; },
+            };
+        },
+    };
+}
 
-// Pseudocode/latex for implementing AlignmentBandedEnvelope using CoordEnvelope:
-// Let $a \in \allpairwise(\len_x,\len_y)$ be a pairwise alignment and let
-// $x=f(y)$ be the piecewise linear curve that runs from $(0,0)$ through each point $(x,y)$ in the alignment to $(\len_x+1,\len_y+1)$, so
-// \[
-// f(y) = \xprev(y) + (y - \yprev(y)) \frac{\xnext(y)-\xprev(y)}{\ynext(y)-\yprev(y)}
-// \]
-// where
-// \begin{eqnarray*}
-// (\xprev(y),\yprev(y)) & = & \max \{ (x',y') \in a',y' \leq y \} \\
-// (\xnext(y),\ynext(y)) & = & \min \{ (x',y') \in a',y' > y \}
-// \end{eqnarray*}
-// 
-// The $K$-banded envelope around a pairwise alignment $a$ is defined by
-// \begin{eqnarray*}
-// \lefteqn{\alignband(\len_x,\len_y,a,K) =} & & \\
-// & & \envelopefor \left( \left\{ (x,y): |x-f(y)| \leq \frac{K}{2} \right\} \right)
-// \end{eqnarray*}
-// 
-// An efficient implementation is given in \algoref{alignband}.
-// 
-// \begin{algorithm}
-// \caption{$\alignband(\len_x,\len_y,a,K)$}
-// \index{\alignband}
-// \alglabel{alignband}
-// \algrequire{Pairwise alignment $a \in \allpairwise(\len_x,\len_y)$, band width $K$}
-// \algensure{$K$-banded alignment envelope}
-// \begin{algorithmic}
-// \State $f \gets [0]$
-// \State $(x,y) \gets (0,0)$
-// \State \For{$(\xnext,\ynext) \in a \cup \{(\len_x+1,\len_y+1)\}$ (sorted in increasing order)}
-// \State $(\xprev,\yprev) \gets (x,y)$
-// \State $x \gets \next$
-// \State \While{$y < \ynext$}
-// \State $y \gets y+1$
-// \State $f \gets f +  [\xprev + (y - \yprev) (\xnext - \xprev) / (\ynext - \yprev)]$
-// \EndWhile
-// \EndFor
-// \State $\xbegin \gets []$
-// \State $\xend \gets []$
-// \State \For{$y=0$ to $\len_y$}
-// \State $i \gets \max(0, \lceil f(y) - K/2 \rceil)$
-// \State $j \gets \min(\len_x+1, \lfloor f(y) + K/2 \rfloor + 1)$
-// \State $\xbegin \gets \xbegin + [i]$
-// \State $\xend \gets \xend + [j]$
-// \EndFor
-// \\
-// \Return $(\xbegin,\xend)$  .... i.e. the CoordEnvelopeParams
-// \end{algorithmic}
-// \end{algorithm}
+export function CoordEnvelope(params: { begin: SeqPos; end: SeqPos }[], nStates: StateIndex): AlignmentEnvelope {
+    return {
+        visits: (x, y, state) => {
+            return y >= 0 && y < params.length && params[y].begin <= x && x < params[y].end && state >= 0 && state < nStates;
+        },
+        iterator: () => {
+            let y = 0, x = params[0]?.begin || 0, state = 0;
+            return {
+                done: () => y >= params.length,
+                current: () => [x, y, state],
+                next: () => {
+                    state++;
+                    if (state >= nStates) {
+                        state = 0;
+                        x++;
+                        if (x >= params[y].end) {
+                            y++;
+                            if (y < params.length) {
+                                x = params[y].begin;
+                            }
+                        }
+                    }
+                },
+            };
+        },
+    };
+}
+
+export function FullEnvelope(Lx: SeqLen, Ly: SeqLen, N: StateIndex): AlignmentEnvelope {
+    return {
+        visits: (x, y, state) => x <= Lx && y <= Ly && state < N,
+        iterator: () => {
+            let x = 0, y = 0, state = 0;
+            return {
+                done: () => y > Ly,
+                current: () => [x, y, state],
+                next: () => {
+                    state++;
+                    if (state >= N) {
+                        state = 0;
+                        x++;
+                        if (x > Lx) {
+                            x = 0;
+                            y++;
+                        }
+                    }
+                },
+            };
+        },
+    };
+}
+
+export function AlignmentBandedEnvelope(Lx: SeqLen, Ly: SeqLen, N: StateIndex, A: PairwiseAlignment, bandWidth: number): AlignmentEnvelope {
+    const params: { begin: SeqPos; end: SeqPos }[] = [];
+    for (let y = 0; y < Ly; y++) {
+        const begin = Math.max(0, y - bandWidth);
+        const end = Math.min(Lx, y + bandWidth + 1);
+        params.push({ begin, end });
+    }
+    return CoordEnvelope(params, N);
+}
+
+export function LocalAlignmentEnvelope(hmm: PairHMM, Lx: SeqLen, Ly: SeqLen, N: StateIndex, A: PairwiseAlignment, bandWidth: number, x1: SeqPos, y1: SeqPos, x2: SeqPos, y2: SeqPos): AlignmentEnvelope {
+    const bandedEnvelope = AlignmentBandedEnvelope(x2 - x1, y2 - y1, N, A, bandWidth);
+    const statePathEnvelope = StatePathEnvelope(hmm,MostProbableStatePath(hmm,A, Lx, Ly));
+    return {
+        visits: (x, y, state) => {
+            if (x1 <= x && x < x2 && y1 <= y && y < y2) {
+                return bandedEnvelope.visits(x - x1, y - y1, state);
+            }
+            return statePathEnvelope.visits(x, y, state);
+        },
+        iterator: () => {
+            const bandedIterator = bandedEnvelope.iterator();
+            const statePathIterator = statePathEnvelope.iterator();
+            return {
+                done: () => bandedIterator.done() && statePathIterator.done(),
+                current: () => {
+                    if (!bandedIterator.done()) {
+                        return bandedIterator.current();
+                    }
+                    return statePathIterator.current();
+                },
+                next: () => {
+                    if (!bandedIterator.done()) {
+                        bandedIterator.next();
+                    } else {
+                        statePathIterator.next();
+                    }
+                },
+            };
+        },
+    };
+}
