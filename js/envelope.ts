@@ -145,19 +145,38 @@ export function LocalAlignmentEnvelope(hmm: PairHMM, Lx: SeqLen, Ly: SeqLen, N: 
         iterator: () => {
             const bandedIterator = bandedEnvelope.iterator();
             const statePathIterator = statePathEnvelope.iterator();
+            while (!bandedIterator.done() && bandedIterator.current()[0] < x1)
+                bandedIterator.next();
             return {
-                done: () => bandedIterator.done() && statePathIterator.done(),
+                done: () => statePathIterator.done(),
                 current: () => {
-                    if (!bandedIterator.done()) {
-                        return bandedIterator.current();
+                    if (!statePathIterator.done()) {
+                        const currentState = statePathIterator.current();
+                        const [x, y, state] = currentState;
+                        if (x < x1 || x >= x2)
+                            return currentState;
                     }
-                    return statePathIterator.current();
+                    return bandedIterator.current();
                 },
                 next: () => {
-                    if (!bandedIterator.done()) {
-                        bandedIterator.next();
-                    } else {
-                        statePathIterator.next();
+                    if (!statePathIterator.done()) {
+                            const currentState = statePathIterator.current();
+                            const [x, y, state] = currentState;
+                            if (x >= x1 && x < x2) {
+                                if (!bandedIterator.done() && bandedIterator.current()[0] < x2)
+                                    bandedIterator.next();
+                                if (bandedIterator.done() || bandedIterator.current()[0] >= x2) {
+                                    while (!statePathIterator.done() && statePathIterator.current()[0] < x2)
+                                        statePathIterator.next();
+                                    return;
+                                }
+                            }
+                            statePathIterator.next();
+                            if (!statePathIterator.done() && statePathIterator.current()[0] >= x1
+                                && (bandedIterator.done() || bandedIterator.current()[0] >= x2)) {
+                                while (!statePathIterator.done() && statePathIterator.current()[0] < x2)
+                                    statePathIterator.next();
+                            }
                     }
                 },
             };
