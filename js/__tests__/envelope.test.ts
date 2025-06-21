@@ -161,7 +161,8 @@ describe('AlignmentEnvelope Implementations', () => {
 
         expect(envelope.visits(0, 0, 0)).toBe(true);
         expect(envelope.visits(1, 1, 1)).toBe(true);
-        expect(envelope.visits(4, 4, 2)).toBe(false);
+        expect(envelope.visits(4, 4, 2)).toBe(true);
+        expect(envelope.visits(6, 6, 3)).toBe(false);
 
         const iterator = envelope.iterator();
         const results = [];
