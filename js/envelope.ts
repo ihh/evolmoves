@@ -124,7 +124,7 @@ export function FullEnvelope(Lx: SeqLen, Ly: SeqLen, N: StateIndex): AlignmentEn
 
 export function AlignmentBandedEnvelope(Lx: SeqLen, Ly: SeqLen, N: StateIndex, A: PairwiseAlignment, bandWidth: number): AlignmentEnvelope {
     const params: { begin: SeqPos; end: SeqPos }[] = [];
-    const f: number[] = [];
+    const f: number[] = [0];
     let x = 0, y = 0;
 
     // Iterate through the alignment A and calculate the interpolation function f
