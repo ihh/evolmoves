@@ -339,9 +339,10 @@ describe('DescendantLength Tests', () => {
 
 describe('MostProbableStatePath Tests', () => {
   it('should calculate MostProbableStatePath correctly', () => {
+    const hmm = mockPairHMM();
     const pairwise = new PairwiseAlignment([[0, 0], [2, 2]], 3, 3);
 
-    const result = MostProbableStatePath(pairwise, 3, 3);
+    const result = MostProbableStatePath(hmm, pairwise, 3, 3);
     expect(result).toEqual([0, 1, 2, 3, 1, 4]);
   });
 });

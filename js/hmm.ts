@@ -565,38 +565,42 @@ export function DescendantLength(
  * @returns Most probable state path.
  */
 export function MostProbableStatePath(
+  hmm: PairHMM,
   pairwise: PairwiseAlignment,
   lenX: SeqLen,
   lenY: SeqLen
 ): StatePath {
-  const path: StatePath = [TKFPairHMMStateIndex.StateS];
+  const path: StatePath = [getStartState(hmm)];
+  const I = getInsertState(hmm);
+  const D = getDeleteState(hmm);
+  const M = getMatchState(hmm);
   let x = 0;
   let y = 0;
 
   for (const [i, j] of pairwise.getPairs()) {
     while (y < j) {
-      path.push(TKFPairHMMStateIndex.StateI);
+      path.push(I);
       y++;
     }
     while (x < i) {
-      path.push(TKFPairHMMStateIndex.StateD);
+      path.push(D);
       x++;
     }
-    path.push(TKFPairHMMStateIndex.StateM);
+    path.push(M);
     x++;
     y++;
   }
 
   while (y < lenY) {
-    path.push(TKFPairHMMStateIndex.StateI);
+    path.push(I);
     y++;
   }
   while (x < lenX) {
-    path.push(TKFPairHMMStateIndex.StateD);
+    path.push(D);
     x++;
   }
 
-  path.push(TKFPairHMMStateIndex.StateE);
+  path.push(getEndState(hmm));
 
   return path;
 }
