@@ -264,7 +264,8 @@ export class SMIDEForwardMatrix {
     }
     // Final state E
     this.logForward = logSumExp ([SMIDEStateIndex.SMIDEStateM, SMIDEStateIndex.SMIDEStateI, SMIDEStateIndex.SMIDEStateD]
-                .map ((i) => this.getLogF(this.x.length, this.y.length, i) + this.logTrans[i][SMIDEStateIndex.SMIDEStateE])); 
+                .map ((i) => this.getLogF(this.x.length, this.y.length, i) + this.logTrans[i][SMIDEStateIndex.SMIDEStateE])
+                .concat (x.length == 0 && y.length == 0 ? [this.logTrans[SMIDEStateIndex.SMIDEStateS][SMIDEStateIndex.SMIDEStateE]] : [])); 
   }
 
 }
