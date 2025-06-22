@@ -1,3 +1,4 @@
+import { Integer, Real } from './mathutil';
 import { BranchKey, BranchLengths, Tree, Node, Children, postorderTraversal, SubtreeRoot, canonicalBranch } from './tree';
 import { SymIndex, NodeSymMap, NodeSeqMap, AugmentedSymMap, invertObservedSym, SymDistribution, SymLogDistribution } from './sequence';
 import { RateMatrix } from './submat';
@@ -15,7 +16,7 @@ export type PrecomputedFelsensteinParams = {
   maxNode: Node;
   maxSymIndex: SymIndex;
   parentToChildrenMap: Map<Node, Node[]>; // Map from parent Node to list of child Nodes
-  logPi: number[]; // Log equilibrium probabilities
+  logPi: Real[]; // Log equilibrium probabilities
 };
 
 /**
@@ -69,7 +70,7 @@ export function precomputeFelsensteinParams(
   };
 }
 
-export type FelsensteinMatrix = number[][]; // 2D array of log-likelihoods indexed by node and symbol index
+export type FelsensteinMatrix = Real[][]; // 2D array of log-likelihoods indexed by node and symbol index
 
 /**
  * Compute the FelsensteinMatrix for a given tree and input data.
@@ -113,7 +114,7 @@ export function computeFelsensteinMatrix(
 
         if (!logTransitionMatrix) continue;
 
-        let childLogLikelihoods : number[] = [];
+        let childLogLikelihoods : Real[] = [];
         for (let childSymIndex = 0; childSymIndex <= maxSymIndex; childSymIndex++) {
           const logTransitionProb = logTransitionMatrix.get([symIndex, childSymIndex]) || -Infinity;
           const cll = felsensteinMatrix[child][childSymIndex] + logTransitionProb;
@@ -168,14 +169,14 @@ export function ColumnLogProb(
   params: PrecomputedFelsensteinParams,
   root: Node,
   logPi: SymLogDistribution
-): number {
+): Real {
   const rootLogProfile = ColumnLogProfile(colResidues, msaColumn, tree, params, root);
   return logSumExp(
     logPi.map((logPrior, symIndex) => logPrior + rootLogProfile[symIndex])
   );
 }
 
-export type LogProfile = number[][]; // 2D array of log-likelihoods indexed by column and symbol index
+export type LogProfile = Real[][]; // 2D array of log-likelihoods indexed by column and symbol index
 
 /**
  * Compute the log-likelihood profile for the root across all columns in the MSA.
@@ -196,7 +197,7 @@ export function logRootProfile(
   rateMatrix: RateMatrix
 ): LogProfile {
   const params = precomputeFelsensteinParams(rateMatrix, branchLengths, tree, root);
-  const logProf: number[][] = [];
+  const logProf: LogProfile = [];
 
   for (const msaColumn of msa) {
     if (!ColumnNodes(msaColumn).has(root)) continue; // Skip columns without the root node

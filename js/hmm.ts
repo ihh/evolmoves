@@ -1,3 +1,4 @@
+import { Integer, Real } from './mathutil'
 import { Alphabet, SymIndex, SeqPos, SeqLen } from './sequence';
 import { hypergeom2F1, logHypergeom2F1, logSumExp } from './mathutil';
 import { PairwiseAlignment } from './pairalign';
@@ -28,7 +29,7 @@ export const enum TKFPairHMMStateIndex {
 /**
  * Type for a state index.
  */
-export type StateIndex = number;
+export type StateIndex = Integer;
 
 /**
  * Type for a state type function.
@@ -40,7 +41,7 @@ export type StateTypeFunction = (state: StateIndex) => PairHMMStateType;
  * Type for a state transition probability matrix.
  * Represents the transition probabilities between states.
  */
-export type StateTransitionMatrix = number[][];
+export type StateTransitionMatrix = Real[][];
 
 /**
  * Type for an emission function.
@@ -50,13 +51,13 @@ export type EmissionFunction = (
   state: StateIndex,
   ancestorSymbol: SymIndex | null,
   descendantSymbol: SymIndex | null
-) => number;
+) => Real;
 
 /** 
  * Pair HMM interface. Exports number of states, alphabet, transition matrix, emission function, and state type function.
  */
 export interface PairHMM {
-  getNumStates(): number;
+  getNumStates(): Integer;
   getAlphabet(): Alphabet;
   getTransitionMatrix(): StateTransitionMatrix;
   getEmissionFunction(): EmissionFunction;
@@ -115,9 +116,9 @@ export function GapProb (
   Y: StateIndex,
   I: StateIndex,
   D: StateIndex,
-  i: number,
-  j: number
-) : number {
+  i: Integer,
+  j: Integer
+) : Real {
   const transitionMatrix = hmm.getTransitionMatrix();
   const a = transitionMatrix[X][Y];
   const b = transitionMatrix[X][I];
@@ -157,9 +158,9 @@ export function logGapProb (
   Y: StateIndex,
   I: StateIndex,
   D: StateIndex,
-  i: number,
-  j: number
-) : number {
+  i: Integer,
+  j: Integer
+) : Real {
   const transitionMatrix = hmm.getTransitionMatrix();
   const a = transitionMatrix[X][Y];
   const b = transitionMatrix[X][I];
@@ -200,8 +201,8 @@ export function GapTraceback(
   Y: StateIndex,
   I: StateIndex,
   D: StateIndex,
-  i: number,
-  j: number
+  i: Integer,
+  j: Integer
 ): StateIndex[] {
 
   const tracebackState = initGapTracebackState(hmm, X, Y, I, D, i, j);
@@ -221,11 +222,11 @@ export function initGapTracebackState(
   Y: StateIndex,
   I: StateIndex,
   D: StateIndex,
-  i: number,
-  j: number
+  i: Integer,
+  j: Integer
 ): {
   done: () => boolean;
-  pDelete: () => number;
+  pDelete: () => Real;
   update: (prevState: StateIndex) => void
 } {
   // Get transition matrix
@@ -234,7 +235,7 @@ export function initGapTracebackState(
 
   const done : () => boolean = () => (i === 0 && j === 0);
 
-  const pDelete : ()  => number = () => {
+  const pDelete : () => Real = () => {
     if (i === 0)
       return 0;
     if (j === 0)
@@ -265,7 +266,7 @@ export type StatePath = StateIndex[];
  * @param path Array of state indices representing the path.
  * @returns Log of the transition probability for the path.
  */
-export function logPathTransProb(hmm: PairHMM, path: StatePath): number {
+export function logPathTransProb(hmm: PairHMM, path: StatePath): Real {
   const transitionMatrix = hmm.getTransitionMatrix();
   let logProb = 0;
 
@@ -302,7 +303,7 @@ export function logPairAlignEmitProb(
   pairwise: PairwiseAlignment,
   profileX: LogProfile,
   profileY: LogProfile
-): number {
+): Real {
   const emissionFunction = hmm.getEmissionFunction();
   const matchState = getMatchState(hmm);
   const insertState = getInsertState(hmm);
@@ -389,7 +390,7 @@ export function logPathEmitProb(
   path: StatePath,
   profileX: LogProfile,
   profileY: LogProfile
-): number {
+): Real {
   const pairwise = StatePathToPairAlign(hmm, path);
   return logPairAlignEmitProb(hmm, pairwise, profileX, profileY);
 }
@@ -408,7 +409,7 @@ export function logPathProb(
   path: StatePath,
   profileX: LogProfile,
   profileY: LogProfile
-): number {
+): Real {
   const logTransProb = logPathTransProb(hmm, path);
   const logEmitProb = logPathEmitProb(hmm, path, profileX, profileY);
   return logTransProb + logEmitProb;
@@ -428,7 +429,7 @@ export function logPairAlignGapProb(
   pairwise: PairwiseAlignment,
   lenX: SeqLen,
   lenY: SeqLen
-): number {
+): Real {
   const startState = getStartState(hmm);
   const matchState = getMatchState(hmm);
   const insertState = getInsertState(hmm);
@@ -470,7 +471,7 @@ export function logPairAlignProb(
   pairwise: PairwiseAlignment,
   profileX: LogProfile,
   profileY: LogProfile
-): number {
+): Real {
   const logEmitProb = logPairAlignEmitProb(hmm, pairwise, profileX, profileY);
   const logGapProb = logPairAlignGapProb(hmm, pairwise, profileX.length, profileY.length);
   return logEmitProb + logGapProb;
@@ -528,7 +529,7 @@ export function AlignTraceback(
 export function AncestorLength(
   hmm: PairHMM,
   path: StatePath
-): number {
+): Integer {
   const t = hmm.getStateTypeFunction();
   return path.filter((state) => {
     const stateType = t(state);
@@ -547,7 +548,7 @@ export function AncestorLength(
 export function DescendantLength(
   hmm: PairHMM,
   path: StatePath
-): number {
+): Integer {
   const t = hmm.getStateTypeFunction();
   return path.filter((state) => {
     const stateType = t(state);

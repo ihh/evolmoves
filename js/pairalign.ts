@@ -1,3 +1,4 @@
+import { Integer } from './mathutil';
 import { canonicalBranch, BranchKey, Node } from './tree';
 import { SeqPos, SeqLen } from './sequence';
 
@@ -20,7 +21,7 @@ export class PairwiseAlignment {
     }
   }
 
-  size(): number {
+  size(): Integer {
     return this.pairs.length;
   }
 
@@ -28,7 +29,7 @@ export class PairwiseAlignment {
     return this.pairs;
   }
 
-  get_nth(n: number): [SeqPos, SeqPos] {
+  get_nth(n: Integer): [SeqPos, SeqPos] {
     if (n < 1 || n > this.pairs.length) {
       throw new Error('Index out of bounds');
     }

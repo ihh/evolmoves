@@ -1,3 +1,4 @@
+import { Integer, Real } from './mathutil';
 import * as math from 'mathjs';
 import { Alphabet, SymIndex, AlphabetMapping } from './sequence';
 
@@ -7,16 +8,16 @@ export interface RateMatrix {
   getConnectedComponents(): SymIndex[][];
   getAlphabetMapping(): AlphabetMapping;
   getMatrix(): math.Matrix;
-  exp(time: number): math.Matrix;
-  getEqmProbs(): number[];
+  exp(time: Real): math.Matrix;
+  getEqmProbs(): Real[];
 }
 
 export class DenseRateMatrix implements RateMatrix {
-  private matrix: number[][];
+  private matrix: Real[][];
   private alphabetMapping: AlphabetMapping;
-  private eqmProbs: number[];
+  private eqmProbs: Real[];
 
-  constructor(alphabetMapping: AlphabetMapping, eqmProbs?: number[]) {
+  constructor(alphabetMapping: AlphabetMapping, eqmProbs?: Real[]) {
     this.alphabetMapping = alphabetMapping;
     const size = alphabetMapping.observedAlph.length;
     this.matrix = Array.from({ length: size }, () => Array(size).fill(0));
@@ -24,17 +25,17 @@ export class DenseRateMatrix implements RateMatrix {
   }
 
   // Set the matrix element at (i, j)
-  setRate(i: SymIndex, j: SymIndex, value: number): void {
+  setRate(i: SymIndex, j: SymIndex, value: Real): void {
     this.matrix[i][j] = value;
   }
 
   // Set the equilibrium probability for state i
-  setProb(i: SymIndex, value: number): void {
+  setProb(i: SymIndex, value: Real): void {
     this.eqmProbs[i] = value;
   }
 
   // Set all equilibrium probabilities at once
-  setProbs(probs: number[]): void {
+  setProbs(probs: Real[]): void {
     if (probs.length !== this.eqmProbs.length) {
       throw new Error('setProbs: length mismatch');
     }
@@ -44,7 +45,7 @@ export class DenseRateMatrix implements RateMatrix {
   }
 
   // Get the equilibrium probabilities
-  getEqmProbs(): number[] {
+  getEqmProbs(): Real[] {
     return [...this.eqmProbs];
   }
 
@@ -57,7 +58,7 @@ export class DenseRateMatrix implements RateMatrix {
   }
 
   // Exponentiate the matrix for a given time parameter
-  exp(time: number): math.Matrix {
+  exp(time: Real): math.Matrix {
     const mathMatrix = math.matrix(this.matrix);
     const scaledMatrix = math.multiply(mathMatrix, time) as math.Matrix;
     return math.expm(scaledMatrix) ;
@@ -87,9 +88,9 @@ export class DenseRateMatrix implements RateMatrix {
 export class BlockyRateMatrix implements RateMatrix {
   private denseMatrices: DenseRateMatrix[];
   private alphabetMapping: AlphabetMapping;
-  private eqmProbs: number[];
+  private eqmProbs: Real[];
 
-  constructor(denseMatrices: DenseRateMatrix[], weights: number[]) {
+  constructor(denseMatrices: DenseRateMatrix[], weights: Real[]) {
     if (denseMatrices.length === 0) {
       throw new Error('BlockyRateMatrix requires at least one DenseRateMatrix.');
     }
@@ -132,7 +133,7 @@ export class BlockyRateMatrix implements RateMatrix {
     }
   }
 
-  getEqmProbs(): number[] {
+  getEqmProbs(): Real[] {
     return [...this.eqmProbs];
   }
 
@@ -155,7 +156,7 @@ export class BlockyRateMatrix implements RateMatrix {
   }
     
   // Exponentiate the blocky matrix for a given time parameter
-  exp(time: number): math.Matrix {
+  exp(time: Real): math.Matrix {
     const blockSize = this.denseMatrices[0].getSize();
     const numBlocks = this.denseMatrices.length;
 
@@ -202,7 +203,7 @@ export function denseRateMatrixFromJSON(json: any): DenseRateMatrix {
   const rootprob = json.rootprob;
   const size = alphabet.length;
   // Build eqmProbs array in alphabet order
-  let eqmProbs: number[] = Array(size).fill(1 / size);
+  let eqmProbs: Real[] = Array(size).fill(1 / size);
   if (rootprob) {
     eqmProbs = alphabet.map(sym => rootprob[sym] ?? 0);
   }
@@ -244,7 +245,7 @@ export function blockyRateMatrixFromJSON(json: any): BlockyRateMatrix {
     // Each block is a JSON object with 'subrate' as the substitution matrix, and top-level alphabet
     return denseRateMatrixFromJSON({ alphabet: json.alphabet, subrate: mix.subrate, rootprob: mix.rootprob });
   });
-  const weights: number[] = json.mixture.map((mix: any) => mix.weight);
+  const weights: Real[] = json.mixture.map((mix: any) => mix.weight);
   // The BlockyRateMatrix constructor will check alphabet consistency
   return new BlockyRateMatrix(blocks, weights);
 }

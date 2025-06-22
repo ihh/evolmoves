@@ -1,10 +1,13 @@
 // tree.ts
 
-export type Node = number;
+import { Integer, Real } from './mathutil';
+
+export type Node = Integer; // Node is represented as a nonnegative integer index
 export type Branch = [Node, Node];
 export type BranchKey = string; // string representation "i,j" of a branch in canonical form (so i<j), e.g. "3,5"
 export type Tree = Set<BranchKey>; // Set of canonically ordered branch keys
-export type BranchLengths = Map<BranchKey, number>; // Maps BranchKey to branch length
+export type BranchLength = Real; // Length of a branch, typically a positive number
+export type BranchLengths = Map<BranchKey, BranchLength>; // Maps BranchKey to branch length
 
 // Canonical representation of unordered branch
 export function canonicalBranch(i: Node, j: Node): BranchKey {
@@ -16,7 +19,7 @@ export function parseBranch(b: BranchKey): Branch {
   return [i, j];
 }
 
-export function degree(n: Node, T: Tree): number {
+export function degree(n: Node, T: Tree): Integer {
   let d = 0;
   for (const b of T) {
     const [i, j] = parseBranch(b);
@@ -182,10 +185,10 @@ export function parseNewick(newick: string): { tree: Tree, branchLengths: Branch
   let nodeId = 0;
   const nameToId = new Map<string, Node>();
   const idToName: string[] = [];
-  type NodeInfo = { id: Node, name: string, parent: Node | null, length: number | null };
+  type NodeInfo = { id: Node, name: string, parent: Node | null, length: Real | null };
   const nodes: NodeInfo[] = [];
   // Stack: { id, name, lengthToParent }
-  const stack: Array<{ id: Node, name: string, length: number | null }> = [];
+  const stack: Array<{ id: Node, name: string, length: Real | null }> = [];
   let pos = 0;
   let unnamedInternal = 0;
 
@@ -222,7 +225,7 @@ export function parseNewick(newick: string): { tree: Tree, branchLengths: Branch
     } else if (token === ')') {
       // End of a subtree: may be followed by name and/or length
       let name: string | null = null;
-      let length: number | null = null;
+      let length: Real | null = null;
       let peek = nextToken();
       if (peek && peek !== ':' && peek !== ',' && peek !== ')' && peek !== ';') {
         name = peek;
@@ -237,7 +240,7 @@ export function parseNewick(newick: string): { tree: Tree, branchLengths: Branch
       if (!name) name = `*${++unnamedInternal}`;
       const id = getNodeId(name);
       // Pop children from stack until we reach the start of this group
-      const children: Array<{ id: Node, name: string, length: number | null }> = [];
+      const children: Array<{ id: Node, name: string, length: Real | null }> = [];
       while (stack.length && stack[stack.length - 1].id !== -1) {
         const child = stack.pop()!;
         children.push(child);
@@ -263,7 +266,7 @@ export function parseNewick(newick: string): { tree: Tree, branchLengths: Branch
     } else {
       // token is a leaf name, may be followed by :length
       let name = token;
-      let length: number | null = null;
+      let length: Real | null = null;
       let peek = nextToken();
       if (peek === ':') {
         const lenStr = nextToken();
