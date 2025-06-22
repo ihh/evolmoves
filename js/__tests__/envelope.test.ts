@@ -1,6 +1,6 @@
 import { StatePathEnvelope, CoordEnvelope, FullEnvelope, AlignmentBandedEnvelope, LocalAlignmentEnvelope } from '../envelope';
 import { PairwiseAlignment } from '../pairalign';
-import { PairHMM, PairHMMStateType, StateIndex, MostProbableStatePath } from '../hmm';
+import { PairHMM, PairHMMStateType, StateTypeFunction, StateIndex, MostProbableStatePath } from '../hmm';
 import { SymIndex, SeqLen, SeqPos } from '../sequence';
 
 
@@ -8,20 +8,22 @@ const mockMatchProb = 0.7;
 const mockMatchPairProb = mockMatchProb / 4; // Assuming unfirom distribution over nucleotides
 const mockMismatchPairProb = (1 - mockMatchProb) / 12;
 
+const mockStateTypeFunction: StateTypeFunction = (state: StateIndex) => {
+    switch (state) {
+        case 0: return PairHMMStateType.StateTypeS; // Start state
+        case 1: return PairHMMStateType.StateTypeM; // Match state
+        case 2: return PairHMMStateType.StateTypeI; // Insertion state
+        case 3: return PairHMMStateType.StateTypeD; // Deletion state
+        case 4: return PairHMMStateType.StateTypeE; // End state
+        default: throw new Error(`Unknown state: ${state}`);
+    }
+};
+
 function mockPairHMM(): PairHMM {
     return {
         getNumStates: () => 5,
         getAlphabet: () => ['A', 'C', 'G', 'T'],
-        getStateTypeFunction: () => (state: StateIndex) => {
-            switch (state) {
-                case 0: return PairHMMStateType.StateTypeS;
-                case 1: return PairHMMStateType.StateTypeM;
-                case 2: return PairHMMStateType.StateTypeI;
-                case 3: return PairHMMStateType.StateTypeD;
-                case 4: return PairHMMStateType.StateTypeE;
-                default: throw new Error(`Unknown state: ${state}`);
-            }
-        },
+        getStateTypeFunction: () => mockStateTypeFunction,
         getEmissionFunction: () => (state: StateIndex,
                                     ancestorSymbol: SymIndex | null,
                                     descendantSymbol: SymIndex | null) => {
@@ -42,7 +44,7 @@ function mockPairHMM(): PairHMM {
     }
 }
 describe('AlignmentEnvelope Implementations', () => {
-    test('StatePathEnvelope visits and iterator', () => {
+    test('StatePathEnvelope visits() indicator', () => {
         const hmm = mockPairHMM();
 
         const statePath = [0, 1, 2, 3, 4];
@@ -55,65 +57,40 @@ describe('AlignmentEnvelope Implementations', () => {
         expect(envelope.visits(2, 2, 4)).toBe(true);
         expect(envelope.visits(5, 5, 5)).toBe(false);
 
-        const iterator = envelope.iterator();
-        const results = [];
-        while (!iterator.done()) {
-            results.push(iterator.current());
-            iterator.next();
-        }
-        expect(results).toEqual([
-            [0, 0, 0],
-            [1, 1, 1],
-            [1, 2, 2],
-            [2, 2, 3],
-            [2, 2, 4],
-        ]);
     });
 
-    test('CoordEnvelope visits and iterator', () => {
+    test('CoordEnvelope visits() indicator', () => {
         const params = [
             { begin: 0, end: 2 },
             { begin: 1, end: 4 },
         ];
         const nStates = 3;
-        const envelope = CoordEnvelope(params, nStates);
+        const stateType: StateTypeFunction = (state: StateIndex) => {
+            switch (state) {
+                case 0: return PairHMMStateType.StateTypeS; // Start state
+                case 1: return PairHMMStateType.StateTypeD; // Delete state
+                default: throw new Error(`Unknown state: ${state}`);
+            };
+        };
+        
+        const envelope = CoordEnvelope(params, nStates, stateType);
 
         expect(envelope.visits(0, 0, 0)).toBe(true);
+        expect(envelope.visits(0, 0, 1)).toBe(true);
         expect(envelope.visits(1, 0, 0)).toBe(true);
+        expect(envelope.visits(1, 0, 1)).toBe(true);
         expect(envelope.visits(2, 0, 0)).toBe(false);
+        expect(envelope.visits(2, 0, 1)).toBe(true);
         expect(envelope.visits(0, 1, 0)).toBe(false);
+        expect(envelope.visits(0, 1, 1)).toBe(false);
         expect(envelope.visits(1, 1, 0)).toBe(true);
         expect(envelope.visits(2, 1, 0)).toBe(true);
         expect(envelope.visits(3, 1, 0)).toBe(true);
         expect(envelope.visits(4, 1, 0)).toBe(false);
         expect(envelope.visits(0, 2, 0)).toBe(false);
-
-        const iterator = envelope.iterator();
-        const results = [];
-        while (!iterator.done()) {
-            results.push(iterator.current());
-            iterator.next();
-        }
-        expect(results).toEqual([
-            [0, 0, 0],
-            [0, 0, 1],
-            [0, 0, 2],
-            [1, 0, 0],
-            [1, 0, 1],
-            [1, 0, 2],
-            [1, 1, 0],
-            [1, 1, 1],
-            [1, 1, 2],
-            [2, 1, 0],
-            [2, 1, 1],
-            [2, 1, 2],
-            [3, 1, 0],
-            [3, 1, 1],
-            [3, 1, 2],
-        ]);
     });
 
-    test('FullEnvelope visits and iterator', () => {
+    test('FullEnvelope visits() indicator', () => {
         const Lx = 2;
         const Ly = 2;
         const N = 2;
@@ -122,42 +99,15 @@ describe('AlignmentEnvelope Implementations', () => {
         expect(envelope.visits(0, 0, 0)).toBe(true);
         expect(envelope.visits(2, 2, 1)).toBe(true);
         expect(envelope.visits(2, 2, 2)).toBe(false);
-
-        const iterator = envelope.iterator();
-        const results = [];
-        while (!iterator.done()) {
-            results.push(iterator.current());
-            iterator.next();
-        }
-        expect(results).toEqual([
-            [0, 0, 0],
-            [0, 0, 1],
-            [1, 0, 0],
-            [1, 0, 1],
-            [2, 0, 0],
-            [2, 0, 1],
-            [0, 1, 0],
-            [0, 1, 1],
-            [1, 1, 0],
-            [1, 1, 1],
-            [2, 1, 0],
-            [2, 1, 1],
-            [0, 2, 0],
-            [0, 2, 1],
-            [1, 2, 0],
-            [1, 2, 1],
-            [2, 2, 0],
-            [2, 2, 1],
-        ]);
     });
 
-    test('AlignmentBandedEnvelope visits and iterator', () => {
+    test('AlignmentBandedEnvelope visits() indicator', () => {
         const Lx = 5;
         const Ly = 5;
         const N = 3;
         const bandWidth = 2;
         const A = new PairwiseAlignment([[0, 0], [1, 1], [2, 2]], Lx, Ly);
-        const envelope = AlignmentBandedEnvelope(Lx, Ly, N, A, bandWidth);
+        const envelope = AlignmentBandedEnvelope(Lx, Ly, N, mockStateTypeFunction, A, bandWidth);
 
         expect(envelope.visits(0, 0, 0)).toBe(true);
         expect(envelope.visits(1, 1, 1)).toBe(true);
@@ -179,14 +129,6 @@ describe('AlignmentEnvelope Implementations', () => {
         expect(envelope.visits(5, 5, 0)).toBe(true);
         expect(envelope.visits(5, 6, 0)).toBe(false);
 
-        const iterator = envelope.iterator();
-        const results = [];
-        while (!iterator.done()) {
-            results.push(iterator.current());
-            iterator.next();
-        }
-        expect(results.length).toBeGreaterThan(0);
-//        console.warn({results});
     });
 
     test('LocalAlignmentEnvelope visits and iterator', () => {
@@ -197,19 +139,11 @@ describe('AlignmentEnvelope Implementations', () => {
         const bandWidth = 2;
         const x1 = 1, y1 = 1, x2 = 4, y2 = 4;
         const A = new PairwiseAlignment([[0, 0], [1, 1], [2, 2]], Lx, Ly);
-        const envelope = LocalAlignmentEnvelope(hmm, Lx, Ly, N, A, bandWidth, x1, y1, x2, y2);
+        const envelope = LocalAlignmentEnvelope(hmm, Lx, Ly, N, mockStateTypeFunction, A, bandWidth, x1, y1, x2, y2);
 
         expect(envelope.visits(0, 0, 0)).toBe(true);
         expect(envelope.visits(1, 1, 1)).toBe(true);
         expect(envelope.visits(3, 3, 2)).toBe(true);
         expect(envelope.visits(4, 4, 2)).toBe(false);
-
-        const iterator = envelope.iterator();
-        const results = [];
-        while (!iterator.done()) {
-            results.push(iterator.current());
-            iterator.next();
-        }
-        expect(results.length).toBeGreaterThan(0);
     });
 });
