@@ -66,7 +66,7 @@ export function CoordEnvelope(params: { begin: SeqPos; end: SeqPos }[], nStates:
 
 export function FullEnvelope(Lx: SeqLen, Ly: SeqLen, N: StateIndex): AlignmentEnvelope {
     return {
-        visits: (x, y, state) => x <= Lx && y <= Ly && state >= 0 && state < N,
+        visits: (x, y, state) => x >= 0 && x <= Lx && y >= 0 && y <= Ly && state >= 0 && state < N,
     };
 }
 
