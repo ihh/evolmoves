@@ -1,0 +1,270 @@
+import { Integer, Real, logSumExp } from './mathutil'
+import { PairHMM, StateIndex, PairHMMStateType } from './hmm'
+import { SeqPos, SeqLen } from './sequence'
+import { AlignmentEnvelope } from './envelope'
+import { PairwiseAlignment } from './pairalign'
+import { LogProfile } from './felsenstein'
+
+/** Enumeration for SMIDE HMM state indices.
+ */
+export const enum SMIDEStateIndex {
+  SMIDEStateS = 0, // Start state
+  SMIDEStateM = 1, // Match state
+  SMIDEStateI = 2, // Insert state
+  SMIDEStateD = 3, // Delete state
+  SMIDEStateE = 4, // End state
+}
+
+// SMIDEHMM is a class implementing the PairHMM interface for Pair HMMs with five states {S, M, I, D, E}.
+export class SMIDEHMM implements PairHMM {
+  private alphabet: string[];
+  private nStates: Integer;
+
+  private trans: Real[][];  // Transition matrix, size nStates x nStates
+  private sub: Real[][];  // Emission weights for entering match state, size alphabet.length x alphabet.length
+  private ins: Real[];  // Emission weights for entering insert state, size alphabet.length
+  private del: Real[];  // Emission weights for entering delete state, size alphabet.length
+
+  constructor(alphabet: string[]) {
+    this.alphabet = alphabet;
+    this.nStates = 5; // S, M, I, D, E
+    this.trans = Array.from({ length: this.nStates }, () => Array(this.nStates).fill(0));
+    this.sub = Array.from({ length: this.alphabet.length }, () => Array(this.alphabet.length).fill(0));
+    this.ins = Array(this.alphabet.length).fill(0);
+    this.del = Array(this.alphabet.length).fill(0);
+  }
+
+  getNumStates(): Integer {
+    return this.nStates;
+  }
+
+  getAlphabet(): string[] {
+    return this.alphabet;
+  }
+
+  getStateTypeFunction(): (state: StateIndex) => PairHMMStateType {
+    return (state: StateIndex) => ((state >= SMIDEStateIndex.SMIDEStateS && state <= SMIDEStateIndex.SMIDEStateD)
+                                    ? (state as PairHMMStateType)
+                                    : (state === SMIDEStateIndex.SMIDEStateE
+                                       ? PairHMMStateType.StateTypeE
+                                       : PairHMMStateType.StateTypeN));
+  }
+
+  getEmissionFunction(): (state: StateIndex, ancestorSymbol: SeqPos | null, descendantSymbol: SeqPos | null) => Real {
+    return (state: StateIndex, ancestorSymbol: SeqPos | null, descendantSymbol: SeqPos | null): Real => {
+      if (state === SMIDEStateIndex.SMIDEStateS || state === SMIDEStateIndex.SMIDEStateE) {
+        return (ancestorSymbol === null && descendantSymbol === null) ? 1 : 0;
+      }
+      if (state === SMIDEStateIndex.SMIDEStateM) {
+        if (ancestorSymbol !== null && descendantSymbol !== null) {
+          return this.sub[ancestorSymbol][descendantSymbol];
+        }
+        return 0;
+      }
+      if (state === SMIDEStateIndex.SMIDEStateI) {
+        return ancestorSymbol === null && descendantSymbol !== null ? this.ins[descendantSymbol] : 0;
+      }
+      if (state === SMIDEStateIndex.SMIDEStateD) {
+        return ancestorSymbol !== null && descendantSymbol === null ? this.del[ancestorSymbol] : 0;
+      }
+      return 0; // Invalid state
+    };
+  }
+
+    getTransitionMatrix(): Real[][] {
+        // return deep copy of this.trans
+        return this.trans.map(row => [...row]);
+    }
+
+    // More accessors for the writeable parameters specific to this class
+    setTransitionMatrixEntry(fromState: StateIndex, toState: StateIndex, value: Real): void {
+        if (fromState < 0 || fromState >= this.nStates || toState < 0 || toState >= this.nStates) {
+            throw new Error('Invalid state index');
+        }
+        this.trans[fromState][toState] = value;
+    }
+
+    getSubstitutionMatrix(): Real[][] {
+        // return deep copy of this.sub
+        return this.sub.map(row => [...row]);
+    }
+
+    getInsertionProbabilities(): Real[] {
+        // return deep copy of this.ins
+        return [...this.ins];
+    }
+
+    getDeletionProbabilities(): Real[] {
+        // return deep copy of this.del
+        return [...this.del];
+    }
+    
+    setSubstitutionMatrixEntry(ancestorSymbol: SeqPos, descendantSymbol: SeqPos, value: Real): void {
+        if (ancestorSymbol < 0 || ancestorSymbol >= this.alphabet.length ||
+            descendantSymbol < 0 || descendantSymbol >= this.alphabet.length) {
+            throw new Error('Invalid symbol index');
+        }
+        this.sub[ancestorSymbol][descendantSymbol] = value;
+    }
+
+    setInsertionProbability(symbol: SeqPos, value: Real): void {
+        if (symbol < 0 || symbol >= this.alphabet.length) {
+            throw new Error('Invalid symbol index');
+        }
+        this.ins[symbol] = value;
+    }
+
+    setDeletionProbability(symbol: SeqPos, value: Real): void {
+        if (symbol < 0 || symbol >= this.alphabet.length) {
+            throw new Error('Invalid symbol index');
+        }
+        this.del[symbol] = value;
+    }
+
+}
+
+// SMIDEForwardMatrix implements the forward DP matrix for the SMIDE HMM, for two LogProfiles (x, y)
+// with a given AlignmentEnvelope.
+// Constructor takes a SMIDEHMM instance, two sequences (x, y), and an AlignmentEnvelope.
+// First, the sub, ins, and del are logged, sum of log of ins & del precalculated for x & y,
+//  and log_odds (sub/(ins*del)) is calculated for each pair of symbols in the alphabet.
+// A log_x_odds matrix is then created where x is premultiplied by the log_odds matrix.
+// This enables each x-y comparison to be an O(A) dot product where A is the alphabet size.
+// A 3D matrix is used to store log cumulative path totals for M,I,D cells,
+// with iteration constrained by an AlignmentEnvelope.
+export class SMIDEForwardMatrix {
+  private hmm: SMIDEHMM;
+  private x: LogProfile;
+  private y: LogProfile;
+  private envelope: AlignmentEnvelope;
+
+  // Precomputed log probabilities for transitions, substitutions, insertions, deletions, and log odds
+  private logTrans: Real[][];  // logTrans[i][j] = log hmm.getTransitionMatrix()[i][j]
+  private logSub: Real[][];  // logSub[i][j] = log(sub[i][j])
+  private logIns: Real[];  // logIns[i] = log(ins[i])
+  private logDel: Real[];  // logDel[i] = log(del[i])
+  private logOdds: Real[][]; // logOdds[i][j] = log(sub[i][j]) - log(del[i]) - log(ins[j])
+
+  // Precomputed log_x_odds matrix for x, and log_y for y
+  // The log odds emit score for position (i,j) is log(sum_{k in alphabet} exp(logXSub[i][k] + logY[k][j]))
+  private logXOdds: LogProfile;  // logXOdds[i][j] = log(sum_{k in alphabet} exp(log(x[i][k]) + logSub[k][j]))
+  private logY: LogProfile;  // logY[i][j] = log(y[i][j])
+  private logInsTotal: Real;  // logInsTotal = log(sum_{position i in y} sum_{j in alphabet} exp(log(y[i][j]) + logIns[j]))
+  private logDelTotal: Real;  // logDelTotal = log(sum_{position i in x} sum_{j in alphabet} exp(log(x[i][j]) + logDel[j]))
+
+  private logF: Real[][][];  // (Lx,Ly,3) 3D matrix for log cumulative path totals for M, I, D cells
+  private logForward: Real;  // log of final Forward probability
+
+  // getLogF and setLogF are accessors for the logF matrix
+  getLogF (i: Integer, j: Integer, state: SMIDEStateIndex): Real {
+    if (i < 0 || i > this.x.length || j < 0 || j > this.y.length || state < 0 || state >= this.hmm.getNumStates()) {
+        return -Infinity; // Out of bounds
+      }
+    return this.logF[i][j][state - 1];
+  }
+
+  setLogF (i: Integer, j: Integer, state: SMIDEStateIndex, value: Real): void {
+    if (i < 0 || i > this.x.length || j < 0 || j > this.y.length || state < 0 || state >= this.hmm.getNumStates()) {
+        throw new Error('Out of bounds');
+      }
+    this.logF[i][j][state - 1] = value;
+  }
+
+  constructor(hmm: SMIDEHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope) {
+    this.hmm = hmm;
+    this.x = x;
+    this.y = y;
+    this.envelope = envelope;
+
+    this.logTrans = hmm.getTransitionMatrix().map(row => row.map(Math.log));
+
+    const alphabetSize = hmm.getAlphabet().length;
+    const alphabetSymbolIndices = Array.from({ length: alphabetSize }, (_, i) => i);
+    this.logSub = Array.from({ length: alphabetSize }, () => Array(alphabetSize).fill(0));
+    this.logIns = Array(alphabetSize).fill(0);
+    this.logDel = Array(alphabetSize).fill(0);
+    this.logOdds = Array.from({ length: alphabetSize }, () => Array(alphabetSize).fill(0));
+
+    // Precompute logs of substitution, insertion, and deletion probabilities
+    for (let i = 0; i < alphabetSize; i++) {
+      for (let j = 0; j < alphabetSize; j++) {
+        const subProb = hmm.getEmissionFunction()(SMIDEStateIndex.SMIDEStateM, i, j);
+        this.logSub[i][j] = Math.log(subProb);
+      }
+      const insProb = hmm.getEmissionFunction()(SMIDEStateIndex.SMIDEStateI, null, i);
+      const delProb = hmm.getEmissionFunction()(SMIDEStateIndex.SMIDEStateD, i, null);
+      this.logIns[i] = Math.log(insProb);
+      this.logDel[i] = Math.log(delProb);
+      for (let j = 0; j < alphabetSize; j++) {
+        if (insProb > 0 && delProb > 0) {
+          this.logOdds[i][j] = this.logSub[i][j] - (this.logDel[i] + this.logIns[j]);
+        } else {
+          this.logOdds[i][j] = -Infinity; // Log of zero probability
+        }
+      }
+    }
+
+    // Precompute baseline total log probabilities for insertions and deletions
+    this.logDelTotal = x.reduce((sum, xi) => sum + logSumExp(xi.map((xij, j) => Math.log(xij) + this.logDel[j])), 0);
+    this.logInsTotal = y.reduce((sum, yi) => sum + logSumExp(yi.map((yij, j) => Math.log(yij) + this.logIns[j])), 0);
+    // Precompute log_x_odds matrix
+    this.logXOdds = x.map((_xi, i) => alphabetSymbolIndices.map((j) => 
+        logSumExp (alphabetSymbolIndices.map((k) => Math.log(x[k][j]) + this.logSub[k][j]))));
+    this.logY = y.map(yi => yi.map((yij) => Math.log(yij)));
+
+    // Initialize the Forward matrix with -Infinity
+    this.logF = Array.from({ length: this.x.length }, () =>
+        Array.from({ length: this.y.length }, () => Array(3).fill(-Infinity))
+    );
+
+    this.logForward = -Infinity;
+
+    // Fill, looping over all cells and states, testing the envelope, and then switching on the state
+    for (let i = 0; i < this.x.length; i++) {
+      for (let j = 0; j < this.y.length; j++) {
+        if (!this.envelope.visits(i, j, SMIDEStateIndex.SMIDEStateS)) continue;
+
+        // Match state
+        if (i > 0 && j > 0 && this.envelope.visits(i, j, SMIDEStateIndex.SMIDEStateM)) {
+          const logMatch = logSumExp (alphabetSymbolIndices.map((k) => this.logXOdds[i-1][k] + this.logY[k-1][j]));
+          const logPrevStart = (i == 1 && j == 1   // Start state only at (0,0)
+                                 ? this.logTrans[SMIDEStateIndex.SMIDEStateS][SMIDEStateIndex.SMIDEStateM]
+                                 : -Infinity);
+          const logPrevMatch = this.getLogF(i - 1, j - 1, SMIDEStateIndex.SMIDEStateM) + this.logTrans[SMIDEStateIndex.SMIDEStateM][SMIDEStateIndex.SMIDEStateM];
+          const logPrevInsert = this.getLogF(i - 1, j - 1, SMIDEStateIndex.SMIDEStateI) + this.logTrans[SMIDEStateIndex.SMIDEStateI][SMIDEStateIndex.SMIDEStateM];
+          const logPrevDelete = this.getLogF(i - 1, j - 1, SMIDEStateIndex.SMIDEStateD) + this.logTrans[SMIDEStateIndex.SMIDEStateD][SMIDEStateIndex.SMIDEStateM];
+
+          this.setLogF(i, j, SMIDEStateIndex.SMIDEStateM, logSumExp([logPrevStart, logPrevMatch, logPrevInsert, logPrevDelete]) + logMatch);
+        }
+
+        // Insert state
+        if (j > 0 && this.envelope.visits(i, j, SMIDEStateIndex.SMIDEStateI)) {
+            const logPrevStart = (i == 0 && j == 1) // Start state only at (0,0)
+                ? this.logTrans[SMIDEStateIndex.SMIDEStateS][SMIDEStateIndex.SMIDEStateI]
+                : -Infinity;
+          const logPrevMatch = this.getLogF(i, j - 1, SMIDEStateIndex.SMIDEStateM) + this.logTrans[SMIDEStateIndex.SMIDEStateM][SMIDEStateIndex.SMIDEStateI];
+          const logPrevInsert = this.getLogF(i, j - 1, SMIDEStateIndex.SMIDEStateI) + this.logTrans[SMIDEStateIndex.SMIDEStateI][SMIDEStateIndex.SMIDEStateI];
+          const logPrevDelete = this.getLogF(i, j - 1, SMIDEStateIndex.SMIDEStateD) + this.logTrans[SMIDEStateIndex.SMIDEStateD][SMIDEStateIndex.SMIDEStateI];
+
+          this.setLogF(i, j, SMIDEStateIndex.SMIDEStateI, logSumExp([logPrevStart, logPrevMatch, logPrevInsert, logPrevDelete]));
+        }
+
+        // Delete state
+        if (i > 0 && this.envelope.visits(i, j, SMIDEStateIndex.SMIDEStateD)) {
+          const logPrevStart = (i == 1 && j == 0) // Start state only at (0,0)
+              ? this.logTrans[SMIDEStateIndex.SMIDEStateS][SMIDEStateIndex.SMIDEStateD]
+              : -Infinity;
+          const logPrevMatch = this.getLogF(i - 1, j, SMIDEStateIndex.SMIDEStateM) + this.logTrans[SMIDEStateIndex.SMIDEStateM][SMIDEStateIndex.SMIDEStateD];
+          const logPrevInsert = this.getLogF(i - 1, j, SMIDEStateIndex.SMIDEStateI) + this.logTrans[SMIDEStateIndex.SMIDEStateI][SMIDEStateIndex.SMIDEStateD];
+          const logPrevDelete = this.getLogF(i - 1, j, SMIDEStateIndex.SMIDEStateD) + this.logTrans[SMIDEStateIndex.SMIDEStateD][SMIDEStateIndex.SMIDEStateD];
+
+          this.setLogF(i, j, SMIDEStateIndex.SMIDEStateD, logSumExp([logPrevStart, logPrevMatch, logPrevInsert, logPrevDelete]));
+        }
+      }
+    }
+    // Final state E
+    this.logForward = logSumExp ([SMIDEStateIndex.SMIDEStateM, SMIDEStateIndex.SMIDEStateI, SMIDEStateIndex.SMIDEStateD]
+                .map ((i) => this.getLogF(this.x.length, this.y.length, i) + this.logTrans[i][SMIDEStateIndex.SMIDEStateE])); 
+  }
+
+}

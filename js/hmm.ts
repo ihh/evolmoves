@@ -16,16 +16,6 @@ export const enum PairHMMStateType {
   StateTypeE = 5, // End state
 }
 
-/** Enumeration for TKF Pair HMM state indices.
- */
-export const enum TKFPairHMMStateIndex {
-  StateS = 0, // Start state
-  StateM = 1, // Match state
-  StateI = 2, // Insert state
-  StateD = 3, // Delete state
-  StateE = 4, // End state
-}
-
 /**
  * Type for a state index.
  */
