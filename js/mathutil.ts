@@ -1,11 +1,14 @@
 import { log } from "mathjs";
 
+export type Real = number;
+export type Integer = number;
+
 /**
  * Compute the log-sum-exp of a list of numbers.
  * @param values List of numbers.
  * @returns The log-sum-exp of the input values.
  */
-export function logSumExp(arr: number[]): number {
+export function logSumExp(arr: Real[]): Real {
   const max = Math.max(...arr);
   return max + Math.log(arr.reduce((sum, val) => sum + Math.exp(val - max), 0));
 }
@@ -18,7 +21,7 @@ export function logSumExp(arr: number[]): number {
  * @param z 
  * @returns sum_{k=0}^{min(-a,-b)} ((a)_k (b)_k / (c)_k) * z^k
 */
-export function hypergeom2F1(a: number, b: number, c: number, z: number): number {
+export function hypergeom2F1(a: Integer, b: Integer, c: Integer, z: Real): Real {
   if (!(a <= 0 && Math.floor(a) === a && b <= 0 && Math.floor(b) === b))
     throw new Error('a and b must be non-positive integers');
   if (!(c >= 0 && Math.floor(c) === c))
@@ -54,7 +57,7 @@ export function hypergeom2F1(a: number, b: number, c: number, z: number): number
  * @param z 
  * @returns log sum_{k=0}^{min(-a,-b)} ((a)_k (b)_k / (c)_k) * z^k
 */
-export function logHypergeom2F1(a: number, b: number, c: number, z: number): number {
+export function logHypergeom2F1(a: Integer, b: Integer, c: Integer, z: Real): Real {
   if (!(a <= 0 && Math.floor(a) === a && b <= 0 && Math.floor(b) === b))
     throw new Error('a and b must be non-positive integers');
   if (!(c >= 0 && Math.floor(c) === c))

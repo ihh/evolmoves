@@ -1,3 +1,4 @@
+import { Integer, Real } from './mathutil';
 import { SeqPos, SeqLen } from './sequence';
 import { PairHMM, StateIndex, StateTypeFunction, StatePath, AncestorLength, DescendantLength, MostProbableStatePath, PairHMMStateType, getStartState } from './hmm';
 import { PairwiseAlignment } from './pairalign';
@@ -69,9 +70,9 @@ export function FullEnvelope(Lx: SeqLen, Ly: SeqLen, N: StateIndex): AlignmentEn
     };
 }
 
-export function AlignmentBandedEnvelope(Lx: SeqLen, Ly: SeqLen, N: StateIndex, stateType: StateTypeFunction, A: PairwiseAlignment, bandWidth: number): AlignmentEnvelope {
+export function AlignmentBandedEnvelope(Lx: SeqLen, Ly: SeqLen, N: StateIndex, stateType: StateTypeFunction, A: PairwiseAlignment, bandWidth: Integer): AlignmentEnvelope {
     const params: { begin: SeqPos; end: SeqPos }[] = [];
-    const f: number[] = [0];
+    const f: Integer[] = [0];
     let x = 0, y = 0;
 
     // Iterate through the alignment A and calculate the interpolation function f
@@ -93,7 +94,7 @@ export function AlignmentBandedEnvelope(Lx: SeqLen, Ly: SeqLen, N: StateIndex, s
     return CoordEnvelope(params, N, stateType);
 }
 
-export function LocalAlignmentEnvelope(hmm: PairHMM, Lx: SeqLen, Ly: SeqLen, N: StateIndex, stateType: StateTypeFunction, A: PairwiseAlignment, bandWidth: number, x1: SeqPos, y1: SeqPos, x2: SeqPos, y2: SeqPos): AlignmentEnvelope {
+export function LocalAlignmentEnvelope(hmm: PairHMM, Lx: SeqLen, Ly: SeqLen, N: StateIndex, stateType: StateTypeFunction, A: PairwiseAlignment, bandWidth: Integer, x1: SeqPos, y1: SeqPos, x2: SeqPos, y2: SeqPos): AlignmentEnvelope {
     const bandedEnvelope = AlignmentBandedEnvelope(x2 - x1, y2 - y1, N, stateType, A, bandWidth);
     const statePathEnvelope = StatePathEnvelope(hmm,MostProbableStatePath(hmm,A, Lx, Ly));
     return {

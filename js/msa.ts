@@ -1,6 +1,7 @@
 // msa.ts
 // Types and functions for partial order multiple sequence alignment (MSA)
 
+import { Integer, Real } from './mathutil';
 import { PairwiseAlignment, PairwiseAlignmentMap } from './pairalign';
 import { parseNewick, Tree, BranchLengths, Node, BranchKey, parseBranch } from './tree';
 import { NodeSeqMap, NodeSymMap, SeqLenMap, SeqPos, Alphabet, Sequence } from './sequence';
@@ -76,7 +77,7 @@ export function BuildMSA(nodes: Node[], tree: Tree, lengths: SeqLenMap, pairwise
   for (const n of nodes) j.set(n, 0);
 
   // For each node, track the current column index (simulate state path cursor)
-  const k = new Map<Node, number>();
+  const k = new Map<Node, Integer>();
   for (const n of nodes) k.set(n, 0);
 
   // MSA columns
