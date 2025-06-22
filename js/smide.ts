@@ -153,7 +153,7 @@ export class SMIDEForwardMatrix {
   private logDelTotal: Real;  // logDelTotal = log(sum_{position i in x} sum_{j in alphabet} exp(log(x[i][j]) + logDel[j]))
 
   private logF: Real[][][];  // (Lx,Ly,3) 3D matrix for log cumulative path totals for M, I, D cells
-  private logForward: Real;  // log of final Forward probability
+  private logForward: Real;  // log of final Forward probability, minus logInsTotal and logDelTotal
 
   // getLogF and setLogF are accessors for the logF matrix
   getLogF (i: Integer, j: Integer, state: SMIDEStateIndex): Real {
@@ -168,6 +168,10 @@ export class SMIDEForwardMatrix {
         throw new Error('Out of bounds');
       }
     this.logF[i][j][state - 1] = value;
+  }
+
+  getLogForward(): Real {
+    return this.logForward + this.logDelTotal + this.logInsTotal;
   }
 
   constructor(hmm: SMIDEHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope) {
