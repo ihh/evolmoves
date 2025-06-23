@@ -305,7 +305,7 @@ export function logPairAlignEmitProb(
   const visitedY: Set<SeqPos> = new Set();
   for (const [x, y] of pairwise.getPairs()) {
     // Sum over all ancestor and descendant symbols at this position
-    let sum = [];
+    let sum : Real[] = [];
     for (let ancestorSymbol = 0; ancestorSymbol < profileX[x].length; ancestorSymbol++)
       for (let descendantSymbol = 0; descendantSymbol < profileY[y].length; descendantSymbol++)
         sum.push (profileX[x][ancestorSymbol] + profileY[y][descendantSymbol] + Math.log(emissionFunction(matchState, ancestorSymbol, descendantSymbol)));
@@ -316,7 +316,7 @@ export function logPairAlignEmitProb(
   // Count inserts
   for (let y = 0; y < profileY.length; y++) {
     if (!visitedY.has(y)) {
-      let sum = [];
+    let sum : Real[] = [];
       for (let descendantSymbol = 0; descendantSymbol < profileY[y].length; descendantSymbol++)
         sum.push (profileY[y][descendantSymbol] + Math.log(emissionFunction(insertState, null, descendantSymbol)));
       logProb += logSumExp(sum);
@@ -325,7 +325,7 @@ export function logPairAlignEmitProb(
   // Count deletes
   for (let x = 0; x < profileX.length; x++) {
     if (!visitedX.has(x)) {
-      let sum = [];
+    let sum : Real[] = [];
       for (let ancestorSymbol = 0; ancestorSymbol < profileX[x].length; ancestorSymbol++)
         sum.push (profileX[x][ancestorSymbol] + Math.log(emissionFunction(deleteState, ancestorSymbol, null)));
       logProb += logSumExp(sum);
@@ -595,3 +595,7 @@ export function MostProbableStatePath(
 
   return path;
 }
+
+// To be implemented:
+// StripPath
+// ComposePaths
