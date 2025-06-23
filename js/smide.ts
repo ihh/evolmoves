@@ -273,3 +273,9 @@ export class SMIDEForwardMatrix {
   }
 
 }
+
+
+// To be implemented:
+// SMIDE traceback 
+// TKF92 joint Pair HMM
+// TKF92 conditional Pair HMM
