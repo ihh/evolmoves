@@ -1,18 +1,19 @@
 // To be implemented:
 // SampleSubtree
 // SamplePaths
-// SampledPathsProb
+// logSampledPathsProb
 // SampleMidpoint
-// SampledMidpointProb
+// logSampledMidpointProb
 // AlignNodes
-// AlignNodesProb
+// logAlignNodesProb
 // SplitAndAlign
-// SplitAndAlignProb
+// logSplitAndAlignProb
 // AlignSubtree
 // PruneGraftAlign
 // PruneGraft
 
 // Use the following pseudocode to implement the algorithms
+// (return log-probabilities rather than probabilities for return values as appropriate)
 /*
 \begin{algorithm}
 \caption{$\samplesubtree(\nodeset,\tree,p)$}
