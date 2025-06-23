@@ -4,9 +4,13 @@ import { Integer, Real } from './mathutil';
 
 export type Node = Integer; // Node is represented as a nonnegative integer index
 export type Branch = [Node, Node];
+
+// We need maps from branches to some objects (branch lengths & pairwise alignments).
+// For these maps, we require that the branches are in canonical form, i.e., (i,j) where i < j.
+// JavaScript does not allow arbitrary types as key indices, so we use a string representation:
 export type BranchKey = string; // string representation "i,j" of a branch in canonical form (so i<j), e.g. "3,5"
-export type Tree = Set<BranchKey>; // Set of canonically ordered branch keys
-export type BranchLength = Real; // Length of a branch, typically a positive number
+export type Tree = Set<BranchKey>; // A Tree is a set of canonical-form Branches
+export type BranchLength = Real; // Length of a branch, often interpreted as time
 export type BranchLengths = Map<BranchKey, BranchLength>; // Maps BranchKey to branch length
 
 // Canonical representation of unordered branch
