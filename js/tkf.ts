@@ -3,6 +3,7 @@ import { Integer, Real } from "./mathutil";
 import { RateMatrix } from "./submat";
 import { PairHMM, PairHMMStateType, StateIndex, StatePath } from './hmm';
 import { SmidePairHMM, SmideStateIndex } from "./smide";
+import { SymIndex } from "./sequence";
 
 // To be implemented:
 // TKF parameters:
@@ -67,6 +68,133 @@ export function CalcTKFProbs(params: TKF92Params, t: Real): TKFProbs {
 
     return { alpha, beta, gamma, kappa, nu };
 }
+// TKF92JointPairHMM: subclass of SmidePairHMM, constructor takes (TKF92Params, t: Real)
+export class TKF92JointPairHMM extends SmidePairHMM {
+    constructor(params: TKF92Params, t: Real) {
+        const probs = CalcTKFProbs(params, t);
+        // Build the transition matrix as per the latex definition
+        // States: S, M, I, D, E (indices: 0,1,2,3,4)
+        const { alpha, beta, gamma, kappa, nu } = probs;
+        const r = params.indel.r;
+
+        // Transition matrix: 5x5
+        const T = [
+            // S
+            [0, (1 - beta) * kappa * alpha, beta, (1 - beta) * kappa * (1 - alpha), (1 - beta) * (1 - kappa)],
+            // M
+            [0, r + (1 - r) * (1 - beta) * kappa * alpha, (1 - r) * beta, (1 - r) * (1 - beta) * kappa * (1 - alpha), (1 - r) * (1 - beta) * (1 - kappa)],
+            // I
+            [0, (1 - r) * (1 - beta) * kappa * alpha, r + (1 - r) * beta, (1 - r) * (1 - beta) * kappa * (1 - alpha), (1 - r) * (1 - beta) * (1 - kappa)],
+            // D
+            [0, (1 - r) * (1 - gamma) * kappa * alpha, (1 - r) * gamma, r + (1 - r) * (1 - gamma) * kappa * (1 - alpha), (1 - r) * (1 - gamma) * (1 - kappa)],
+            // E
+            [0, 0, 0, 0, 0]
+        ];
+
+        super(T, params.sub);
+    }
+}
+
+// TKF92CondPairHMM: subclass of SmidePairHMM, constructor takes (TKF92Params, t: Real)
+export class TKF92CondPairHMM extends SmidePairHMM {
+    constructor(params: TKF92Params, t: Real) {
+        const probs = CalcTKFProbs(params, t);
+        const { alpha, beta, gamma, kappa, nu } = probs;
+        const r = params.indel.r;
+
+        // Transition matrix: 5x5
+        const T = [
+            // S
+            [0, (1 - beta) * alpha, beta, (1 - beta) * (1 - alpha), 1 - beta],
+            // M
+            [0, (1 / nu) * (r + (1 - r) * (1 - beta) * kappa * alpha), (1 - r) * beta, (1 / nu) * (1 - r) * (1 - beta) * kappa * (1 - alpha), 1 - beta],
+            // I
+            [0, (1 / nu) * (1 - r) * (1 - beta) * kappa * alpha, r + (1 - r) * beta, (1 / nu) * (1 - r) * (1 - beta) * kappa * (1 - alpha), 1 - beta],
+            // D
+            [0, (1 / nu) * (1 - r) * (1 - gamma) * kappa * alpha, (1 - r) * gamma, (1 / nu) * (r + (1 - r) * (1 - gamma) * kappa * (1 - alpha)), 1 - gamma],
+            // E
+            [0, 0, 0, 0, 0]
+        ];
+
+        super(T, params.sub);
+    }
+}
+
+// TriadStateIndex: Enum of 13 states for TriadHMM
+export enum TriadStateIndex {
+    SS = 0,
+    sI = 1,
+    MM = 2,
+    mI = 3,
+    MD = 4,
+    IM = 5,
+    iI = 6,
+    ID = 7,
+    Ds = 8,
+    Dm = 9,
+    Di = 10,
+    Dd = 11,
+    EE = 12
+}
+
+// State type function TriadStateType(state: TriadStateIndex): PairHMMStateType;
+export function TriadStateType(state: TriadStateIndex): PairHMMStateType {
+    switch (state) {
+        case TriadStateIndex.SS:
+            return PairHMMStateType.StateTypeS;
+        case TriadStateIndex.EE:
+            return PairHMMStateType.StateTypeE;
+        case TriadStateIndex.ID:
+            return PairHMMStateType.StateTypeN;
+        case TriadStateIndex.MM:
+            return PairHMMStateType.StateTypeM;
+        case TriadStateIndex.sI:
+        case TriadStateIndex.mI:
+        case TriadStateIndex.IM:
+        case TriadStateIndex.iI:
+            return PairHMMStateType.StateTypeI;
+        case TriadStateIndex.MD:
+        case TriadStateIndex.Ds:
+        case TriadStateIndex.Dm:
+        case TriadStateIndex.Di:
+        case TriadStateIndex.Dd:
+            return PairHMMStateType.StateTypeD;
+        default:
+            return PairHMMStateType.StateTypeI;
+    }
+}
+
+// Map a TriadStateIndex to a pair of SmideStateIndex's
+export function TriadStateToSmideStates(state: TriadStateIndex): [SmideStateIndex, SmideStateIndex] {
+    switch (state) {
+        case TriadStateIndex.SS:
+            return [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateS];
+        case TriadStateIndex.MM:
+            return [SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateM];
+        case TriadStateIndex.sI:
+            return [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateI];
+        case TriadStateIndex.mI:
+            return [SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateI];
+        case TriadStateIndex.IM:
+            return [SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateM];
+        case TriadStateIndex.iI:
+            return [SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateI];
+        case TriadStateIndex.MD:
+            return [SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateD];
+        case TriadStateIndex.ID:
+            return [SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateD];
+        case TriadStateIndex.Ds:
+            return [SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateS];
+        case TriadStateIndex.Dm:
+            return [SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateM];
+        case TriadStateIndex.Di:
+            return [SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateI];
+        case TriadStateIndex.Dd:
+            return [SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateD];
+        case TriadStateIndex.EE:
+            return [SmideStateIndex.SmideStateE, SmideStateIndex.SmideStateE];
+    }
+}
 
 // TKF92JointPairHMM: subclass of SmidePairHMM, constructor takes (TKF92Params, t: Real)
 /*
@@ -124,9 +252,65 @@ export function CalcTKFProbs(params: TKF92Params, t: Real): TKFProbs {
 //  \stains, \matins, \insmat, \ins\ins emit I's
 //  \matdel, \delsta, \delmat, \delins, \deldel emit D's
 
+export enum MidAlphabet {
+    M = 1,
+    I = 2,
+    D = 3
+}
 // MidAlphabet: Alphabet with states {M=1, I=2, D=3} for TriadHMM
 // These deliberately match the Realing of SmideStateIndex and PairHMMStateType for emit states M,I,D
 
+
+// TriadHMM
+// Implements PairHMM interface where the input is empty & the output is a MidAlphabet sequence
+// Exposes direct write methods on the underlying transition matrix, to allow TriadElim to modify it
+
+export class TriadHMM implements PairHMM {
+    // Number of states in TriadHMM
+    static readonly NUM_STATES = 13;
+
+    // Transition matrix: t[from][to]
+    public t: Real[][];
+
+    constructor() {
+        // Initialize transition matrix with zeros
+        this.t = Array.from({ length: TriadHMM.NUM_STATES }, () =>
+            Array(TriadHMM.NUM_STATES).fill(0)
+        );
+    }
+
+    // PairHMM interface stubs
+
+    // Returns the number of states
+    numStates(): Integer {
+        return TriadHMM.NUM_STATES;
+    }
+
+    // Returns the transition probability from state i to state j
+    transition(i: TriadStateIndex, j: TriadStateIndex): number {
+        return this.t[i][j];
+    }
+
+    // Sets the transition probability from state i to state j
+    setTransition(i: TriadStateIndex, j: TriadStateIndex, value: Real): void {
+        this.t[i][j] = value;
+    }
+
+    // Returns the emission probability for a given state and symbol
+    emission(state: TriadStateIndex, symbol: SymIndex): number {
+        // TriadHMM emits only MidAlphabet symbols; stub returns 1 for now
+        return 1;
+    }
+
+    // Returns the type of the given state
+    stateType(state: TriadStateIndex): PairHMMStateType {
+        return TriadStateType(state as TriadStateIndex);
+    }
+    // Returns the list of all states
+    states(): TriadStateIndex[] {
+        return Array.from({ length: TriadHMM.NUM_STATES }, (_, i) => i);
+    }
+}
 // TriadHMM
 // Implements PairHMM interface where the input is empty & the output is a MidAlphabet sequence
 // Exposes direct write methods on the underlying transition matrix, to allow TriadElim to modify it
@@ -135,6 +319,11 @@ export function CalcTKFProbs(params: TKF92Params, t: Real): TKFProbs {
 /* There are 13 states (see above for two-letter case-sensitive abbreviations):
 \triadstart, \stains, \matmat, \matins, \matdel, \insmat, \insins, \insdel, \delsta, \delmat, \delins, \deldel, \triadend
 */
+
+
+
+
+
 /*
 The transition matrix has the general form
 
@@ -149,10 +338,11 @@ t_{ik,jl} = \left\{ \begin{array}{ll}
 \end{array} \right.
 \]
 
-In detail,
+Here "ik" and "jl" represent TriadStateIndex's that can be converted to pairs of SmideStateIndex's (i,k) and (j,l) by the TriadStateToSmideStates() function
 
-\newcommand\ty[1]{y_{#1}}
-\newcommand\tz[1]{z_{#1}}
+Use the above to implement the HMM's transition matrix algorithmically using the formula,
+then include the following alternate explicit form as a separate test function to compute it directly (that can be moved to a test file in due course):
+
 \begin{eqnarray*}
 \lefteqn{{\bf t} = } & & \\
 & & \left( \begin{array}{r|ccccccccccccc}
@@ -177,9 +367,10 @@ In detail,
 
 // Builder methods:
 // TKFTriad (m1: TKFJointPairHMM, m2: TKFCondPairHMM): TriadHMM
-// TKFTriadElim (m1: TKFJointPairHMM, m2: TKFCondPairHMM): TriadHMM
+// This is the constructor, it just delegates to the above-described algorithmic form to set the transition matrix
 
-// The second builder (TKFTriadElim) eliminates \insdel, summing over transitions "through" it
+// TKFTriadElim (m: TriadHMM): TriadHMM
+// Eliminates \insdel, summing over transitions "through" it
 // Leaves \insdel in place, but with no in/out transitions.
 // Other states' updated transition probabilities account for paths through \insdel.
 // eliminateNullTriadState(t: TriadHMM): TriadHMM
@@ -227,5 +418,91 @@ In detail,
 */
 
 // SplitTriadPath (path: TriadStateIndex[]): [SmideStateIndex[], SmideStateIndex[]]
-
 // ComposePaths (path1: SmideStateIndex[], path2: SmideStateIndex[]): TriadStateIndex[]
+
+/*
+
+Convert a path through the triad HMM (\secref{tkftriad})
+into a pair of paths through the constituent
+Pair HMMs (\secref{tkfjoint} and \secref{tkfcond})
+
+\begin{eqnarray*}
+\splitpath(\statepath_1 \ldots \statepath_K) & = &
+\left(
+\concat_{k=1}^K(f_y(\statepath_k)),\ 
+\concat_{k=1}^K(f_z(\statepath_k))
+\right) \\
+f_y(i) & = & \left\{
+\begin{array}{ll}
+    \sta & \mbox{if $i = \triadstart$} \\
+    \fin & \mbox{if $i = \triadend$} \\
+    \mat & \mbox{if $i \in \{ \matmat, \matins, \matdel \}$} \\
+    \ins & \mbox{if $i \in \{ \insmat, \insdel \}$} \\
+    \del & \mbox{if $i \in \{ \delsta, \delmat, \delins, \deldel \}$} \\
+    \epsilon & \mbox{otherwise}
+\end{array}
+\right. \\
+f_z(i) & = & \left\{
+\begin{array}{ll}
+    \sta & \mbox{if $i = \triadstart$} \\
+    \fin & \mbox{if $i = \triadend$} \\
+    \mat & \mbox{if $i \in \{ \matmat, \insmat \}$} \\
+    \ins & \mbox{if $i \in \{ \stains, \matins, \insins \}$} \\
+    \del & \mbox{if $i \in \{ \matdel, \insdel \}$} \\
+    \epsilon & \mbox{otherwise}
+\end{array}
+\right.
+\end{eqnarray*}
+that is, if $ij$ is a two-character state,
+then $f_y(ij)$ returns $i$ only if $i$ is in uppercase
+and  $f_z(ij)$ returns $j$ only if $j$ is in uppercase;
+otherwise, both return the empty string
+(which the \concat\ operation then effectively removes).
+
+Conversely,
+for two state paths $\statepath,\statepath'$
+through HMMs with state spaces $\smide$
+where the state paths have matching lengths ($\desclen(\statepath)=\anclen(\statepath')$)
+we can define a composition operation,
+analogously to the one we defined for pairwise alignments
+\[
+\statepath \compose \statepath' = \composepaths(\statepath,\statepath')
+\]
+using the transducer update rules given in \secref{tkftriad}.
+The pseudocode for this is given in \algoref{composepaths}.
+
+\begin{algorithm}
+\caption{$\composepaths(\statepath,\statepath')$}
+\alglabel{composepaths}
+\index{\composepaths}
+\algrequire{Two state paths $\statepath,\statepath'$ with $\desclen(\statepath)=\anclen(\statepath')$}
+\algensure{State path $\statepath \compose \statepath'$ aligning ancestor of $\statepath$ with descendant of $\statepath'$}
+\begin{algorithmic}
+\State $i \gets 1$
+\State $j \gets 1$
+\State $\statepath'' \gets [\sta]$
+\State \While{$\statepath_i \neq \fin$}
+\State \If{$\statepath_i \neq \del$}
+\State \While{$\statepath'_{j+1} = \ins$}
+\State $j \gets j+1$
+\State $\statepath'' \gets \statepath'' + [\ins]$
+\EndWhile
+\EndIf
+\State $i \gets i+1$
+\State \If{$\statepath_i = \del$}
+\State $\statepath'' \gets \statepath'' + [\del]$
+\State \ElsIf{$\statepath_i \in \{\mat,\ins\}$}
+\State $j \gets j+1$
+\State \If{$\statepath_j = \mat$}
+\State $\statepath'' \gets \statepath'' + [\statepath_i]$
+\State \ElsIf{$\statepath_i = \mat$}
+\State $\statepath'' \gets \statepath'' + [\del]$
+\EndIf
+\EndIf
+\EndWhile
+\State $\statepath'' \gets \statepath'' + [\fin]$
+\\
+\Return $\statepath''$
+\end{algorithmic}
+\end{algorithm}
+*/
