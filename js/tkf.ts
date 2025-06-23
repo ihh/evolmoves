@@ -1,0 +1,189 @@
+
+
+// To be implemented:
+// Where shown with latex code, use pseudocode to implement the algorithms
+
+// TKF parameters:
+//  TKF92IndelParams = { lambda, mu, r }
+//  TKF92Params = { RateMatrix, TKF92IndelParams }
+
+// TKFProbs = { alpha, beta, gamma, kappa, nu }
+// CalcTKFProbs(TKF92Params, t: Real): TKFProbs
+/*
+\begin{eqnarray*}
+    \alpha(\lambda,\mu,t) & = &
+        \exp (-\mu t) \\
+    \beta(\lambda,\mu,t) & = &
+        \frac{\lambda \left( \exp (-\lambda t) - \exp (-\mu t) \right)}
+        {\mu \exp (-\lambda t) - \lambda \exp (-\mu t)} \\
+    \\
+    \gamma(\lambda,\mu,t) & = &
+        1 - \frac{\mu \beta}{\lambda (1- \alpha)}
+    \\
+   \kappa & = & \frac{\lambda}{\mu} \\
+   \nu & = & r + (1-r)\frac{\lambda}{\mu} \\
+    \tkfprobs(\lambda,\mu,t) & = & (\alpha,\beta,\gamma,\kappa,\nu)
+\end{eqnarray*}
+*/
+
+// TKF92JointPairHMM: subclass of SmidePairHMM, constructor takes (TKF92Params, t: Real)
+/*
+\begin{eqnarray*}
+\lefteqn{\jointpairmx(\lambda,\mu,r,t) = } & & \\
+& & \left( \begin{array}{r|ccccc}
+   & \sta & \mat & \ins & \del & \fin \\
+\hline
+\sta & 0 & (1-\beta)\kappa\alpha & \beta & (1-\beta)\kappa(1-\alpha) & (1-\beta)(1-\kappa) \\
+\mat & 0 & r + (1-r)(1-\beta)\kappa\alpha & (1-r)\beta & (1-r)(1-\beta)\kappa(1-\alpha) & (1-r)(1-\beta)(1-\kappa) \\
+\ins & 0 & (1-r)(1-\beta)\kappa\alpha & r + (1-r)\beta & (1-r)(1-\beta)\kappa(1-\alpha) & (1-r)(1-\beta)(1-\kappa) \\
+\del & 0 & (1-r)(1-\gamma)\kappa\alpha & (1-r)\gamma & r + (1-r)(1-\gamma)\kappa(1-\alpha) & (1-r)(1-\gamma)(1-\kappa) \\
+\fin & 0 & 0 & 0 & 0 & 0
+   \end{array} \right)
+\end{eqnarray*}
+*/
+
+// TKF92CondPairHMM: subclass of SmidePairHMM, constructor takes (TKF92Params, t: Real)
+/*
+
+\begin{eqnarray*}
+\lefteqn{\condpairmx(\lambda,\mu,r,t) = {\bf t} =} & & \\
+& & \left( \begin{array}{r|ccccc}
+   & \sta & \mat & \ins & \del & \fin \\
+\hline
+\sta & 0 & (1-\beta)\alpha & \beta & (1-\beta)(1-\alpha) & 1-\beta \\
+\mat & 0 & \frac{1}{\nu}(r + (1-r)(1-\beta)\kappa\alpha) & (1-r)\beta & \frac{1}{\nu}(1-r)(1-\beta)\kappa(1-\alpha) & 1-\beta \\
+\ins & 0 & \frac{1}{\nu}(1-r)(1-\beta)\kappa\alpha & r + (1-r)\beta & \frac{1}{\nu}(1-r)(1-\beta)\kappa(1-\alpha) & 1-\beta \\
+\del & 0 & \frac{1}{\nu}(1-r)(1-\gamma)\kappa\alpha & (1-r)\gamma & \frac{1}{\nu}(r + (1-r)(1-\gamma)\kappa(1-\alpha)) & 1-\gamma \\
+\fin & 0 & 0 & 0 & 0 & 0
+   \end{array} \right)
+\end{eqnarray*}
+*/
+
+// TriadState: Enum of 13 states for TriadHMM
+/*
+\newcommand\triadstart{{\tt SS}}
+\newcommand\stains{{\tt sI}}
+\newcommand\matmat{{\tt MM}}
+\newcommand\matins{{\tt mI}}
+\newcommand\matdel{{\tt MD}}
+\newcommand\insmat{{\tt IM}}
+\newcommand\insins{{\tt iI}}
+\newcommand\insdel{{\tt ID}}
+\newcommand\delsta{{\tt Ds}}
+\newcommand\delmat{{\tt Dm}}
+\newcommand\delins{{\tt Di}}
+\newcommand\deldel{{\tt Dd}}
+\newcommand\triadend{{\tt EE}}
+*/
+// State type function TriadStateType(state: TriadState): PairHMMStateType;
+// State SS is S, EE is E, and ID is N.
+// The ten other states are I. Each state emits only one of the three {M,I,D} symbols:
+//  \matmat emits M's
+//  \stains, \matins, \insmat, \ins\ins emit I's
+//  \matdel, \delsta, \delmat, \delins, \deldel emit D's
+
+// MidAlphabet: Alphabet with states {M=1, I=2, D=3} for TriadHMM
+// These deliberately match the numbering of PairHMMStateType for emit states M,I,D
+
+// TriadHMM
+// Implements PairHMM interface where the input is empty & the output is a MidAlphabet sequence
+// Exposes direct write methods on the underlying transition matrix, to allow TriadElim to modify it
+
+// TriadStateIndex enum:
+/* There are 13 states (see above for two-letter case-sensitive abbreviations):
+\triadstart, \stains, \matmat, \matins, \matdel, \insmat, \insins, \insdel, \delsta, \delmat, \delins, \deldel, \triadend
+*/
+/*
+The transition matrix has the general form
+
+\[
+t_{ik,jl} = \left\{ \begin{array}{ll}
+0 & \mbox{if $jl=\triadstart$ or $ik=\triadend$} \\
+\tz{kl} & \mbox{if $i \neq \del$, $l=\ins$, and $j=\toLower(i)$} \\
+\ty{ij}\tz{kl} & \mbox{if $j \in \{ \mat,\ins \}$ and $l \in \{ \mat,\del \}$} \\
+\ty{ij} & \mbox{if $j = \del$ and $l = \toLower(k)$} \\
+\ty{ij}\tz{kl} & \mbox{if $jl=\triadend$} \\
+0 & \mbox{otherwise}
+\end{array} \right.
+\]
+
+In detail,
+
+\newcommand\ty[1]{y_{#1}}
+\newcommand\tz[1]{z_{#1}}
+\begin{eqnarray*}
+\lefteqn{{\bf t} = } & & \\
+& & \left( \begin{array}{r|ccccccccccccc}
+& \triadstart & \stains & \matmat & \matins & \matdel & \insmat & \insins & \insdel & \delsta & \delmat & \delins & \deldel & \triadend \\
+\hline
+\triadstart & 0 & \tz{\sta\ins} & \ty{\sta\mat}\tz{\sta\mat} & 0 & \ty{\sta\mat}\tz{\sta\del} & \ty{\sta\ins}\tz{\sta\mat} & 0 & \ty{\sta\ins}\tz{\sta\del} & \ty{\sta\del} & 0 & 0 & 0 & \ty{\sta\fin} \tz{\sta\fin}
+\\ \stains & 0 & \tz{\ins\ins} & \ty{\sta\mat}\tz{\ins\mat} & 0 & \ty{\sta\mat}\tz{\ins\del} & \ty{\sta\ins}\tz{\ins\mat} & 0 & \ty{\sta\ins}\tz{\ins\del} & 0 & 0 & \ty{\sta\del} & 0 & \ty{\sta\fin} \tz{\ins\fin}
+\\ \matmat & 0 & 0 & \ty{\mat\mat}\tz{\mat\mat} & \tz{\mat\ins} & \ty{\mat\mat}\tz{\mat\del} & \ty{\mat\ins}\tz{\mat\mat} & 0 & \ty{\mat\ins}\tz{\mat\del} & 0 & \ty{\mat\del} & 0 & 0 & \ty{\mat\fin} \tz{\mat\fin}
+\\ \matins & 0 & 0 & \ty{\mat\mat}\tz{\ins\mat} & \tz{\ins\ins} & \ty{\mat\mat}\tz{\ins\del} & \ty{\mat\ins}\tz{\ins\mat} & 0 & \ty{\mat\ins}\tz{\ins\del} & 0 & 0 & \ty{\mat\del} & 0 & \ty{\mat\fin} \tz{\ins\fin}
+\\ \matdel & 0 & 0 & \ty{\mat\mat}\tz{\del\mat} & \tz{\del\ins} & \ty{\mat\mat}\tz{\del\del} & \ty{\mat\ins}\tz{\del\mat} & 0 & \ty{\mat\ins}\tz{\del\del} & 0 & 0 & 0 & \ty{\mat\del} & \ty{\mat\fin} \tz{\del\fin}
+\\ \insmat & 0 & 0 & \ty{\ins\mat}\tz{\mat\mat} & 0 & \ty{\ins\mat}\tz{\mat\del} & \ty{\ins\ins}\tz{\mat\mat} & \tz{\mat\ins} & \ty{\ins\ins}\tz{\mat\del} & 0 & \ty{\ins\del} & 0 & 0 & \ty{\ins\fin} \tz{\mat\fin}
+\\ \insins & 0 & 0 & \ty{\ins\mat}\tz{\ins\mat} & 0 & \ty{\ins\mat}\tz{\ins\del} & \ty{\ins\ins}\tz{\ins\mat} & \tz{\ins\ins} & \ty{\ins\ins}\tz{\ins\del} & 0 & 0 & \ty{\ins\del} & 0 & \ty{\ins\fin} \tz{\ins\fin}
+\\ \insdel & 0 & 0 & \ty{\ins\mat}\tz{\del\mat} & 0 & \ty{\ins\mat}\tz{\del\del} & \ty{\ins\ins}\tz{\del\mat} & \tz{\del\ins} & \ty{\ins\ins}\tz{\del\del} & 0 & 0 & 0 & \ty{\ins\del} & \ty{\ins\fin} \tz{\del\fin}
+\\ \delsta & 0 & 0 & \ty{\del\mat}\tz{\sta\mat} & 0 & \ty{\del\mat}\tz{\sta\del} & \ty{\del\ins}\tz{\sta\mat} & 0 & \ty{\del\ins}\tz{\sta\del} & \ty{\del\del} & 0 & 0 & 0 & \ty{\del\fin} \tz{\sta\fin}
+\\ \delmat & 0 & 0 & \ty{\del\mat}\tz{\mat\mat} & 0 & \ty{\del\mat}\tz{\mat\del} & \ty{\del\ins}\tz{\mat\mat} & 0 & \ty{\del\ins}\tz{\mat\del} & 0 & \ty{\del\del} & 0 & 0 & \ty{\del\fin} \tz{\mat\fin}
+\\ \delins & 0 & 0 & \ty{\del\mat}\tz{\ins\mat} & 0 & \ty{\del\mat}\tz{\ins\del} & \ty{\del\ins}\tz{\ins\mat} & 0 & \ty{\del\ins}\tz{\ins\del} & 0 & 0 & \ty{\del\del} & 0 & \ty{\del\fin} \tz{\ins\fin}
+\\ \deldel & 0 & 0 & \ty{\del\mat}\tz{\del\mat} & 0 & \ty{\del\mat}\tz{\del\del} & \ty{\del\ins}\tz{\del\mat} & 0 & \ty{\del\ins}\tz{\del\del} & 0 & 0 & 0 & \ty{\del\del} & \ty{\del\fin} \tz{\del\fin}
+\\ \triadend & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0
+\end{array} \right)
+\end{eqnarray*}
+*/
+
+// Builder methods:
+// TKFTriad (m1: TKFJointPairHMM, m2: TKFCondPairHMM): TriadHMM
+// TKFTriadElim (m1: TKFJointPairHMM, m2: TKFCondPairHMM): TriadHMM
+
+// The second builder (TKFTriadElim) eliminates \insdel, summing over transitions "through" it
+// Leaves \insdel in place, but with no in/out transitions.
+// Other states' updated transition probabilities account for paths through \insdel.
+// eliminateNullTriadState(t: TriadHMM): TriadHMM
+
+// TriadForwardMatrix - Forward DP for TriadHMM - assume eliminated null state
+// Single (output) sequence represents a path through a SmidePairHMM with start & end stripped.
+// Overall initialization follows SmideForwardMatrix, but with no X sequence or substitution terms.
+//  Traceback for TriadHMM - follows structure of SmideForwardMatrix traceback method, but no M or D states
+//   traceback (rng: () => Real): TriadStateIndex[];
+//  Constructor (TriadHMM, strippedPath: SmideStateIndex[]):
+//   General structure follows SmideForwardMatrix, but with no match or delete states.
+//   Inner loop dispatches on whether each "output symbol" (SmideStateIndex) is M, I, or D.
+
+
+// Null state restoration for triad 
+// TriadRestoreNullState (model: Triad, path: TriadStateIndex[]): TriadStateIndex[]
+/*
+\begin{algorithm}
+\caption{$\restorestates(M,\Psi,\psi)$}
+\index{\restorestates}
+\alglabel{RestoreNull}
+\algrequire{$M=(\states,\alphabet,{\bf t},{\bf e},\statetype)$, $\Psi \subset \states$, $\psi \in (\states \setminus \Psi)^\ast$}
+\algensure{$\statepath \sim \prob{\statepath|\psi}$}
+\begin{algorithmic}
+\State ${\bf u} \gets {\bf I} + {\bf b}({\bf I} - {\bf d})^{-1}$
+\Comment{${\bf b}$,${\bf d}$ defined in \secref{NullStateElimination}}
+\State $\psi, k \gets \pop(\psi)$ \Comment{$k=\statepath_E$}
+\State $\statepath \gets [\statepath_E]$
+\State $p \gets 1$
+\Repeat
+  \State $\psi, i \gets \pop(\psi)$
+  \Repeat
+    \State $Z \gets \sum_j u_{ij} t_{jk}$
+    \State $q_j \gets u_{ij} t_{jk} / Z$ for all $j \in \states$
+    \State Sample $k \sim \prob{k=j} = q_j$
+    \State $k \gets j$
+    \State $\statepath \gets [k] + \statepath$
+    \State $p \gets p q_k$
+    \Until{$k = i$}
+  \Until{$k = \statepath_S$}
+\\
+\Return $\statepath$, $p$
+\end{algorithmic}
+\end{algorithm}
+*/
+
+// SplitTriadPath (path: TriadStateIndex[]): [SmideStateIndex[], SmideStateIndex[]]
+
+// ComposePaths (path1: SmideStateIndex[], path2: SmideStateIndex[]): TriadStateIndex[]

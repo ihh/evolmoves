@@ -166,12 +166,12 @@ export function parseMSA(
 // NodeNameMap: maps Node index to name and name to Node
 export type NodeNameMap = { nodeToName: Map<Node, string>, nameToNode: Map<string, Node> };
 
-// Define a ParsedTreeMSA struct to encapsulate the parsed tree and MSA data
-export type ParsedTreeMSA = {
+// Define a struct to encapsulate the parsed tree and MSA data
+export type History = {
   pairwise: PairwiseAlignmentMap;
   tree: Tree;
   branchLengths: BranchLengths;
-  nodeNameMap: NodeNameMap;
+  nodeNameMap: NodeNameMap;  // optional output key used by some formats to tie tree & alignment
   msa: MSA;
   seqs: NodeSeqMap;
 };
@@ -181,7 +181,7 @@ export function parseStockholm(
   stockholmFormatString: string,
   alphabet: Alphabet,
   gapChar: string = '-'
-): ParsedTreeMSA {
+): History {
   // Extract the tree and alignment parts from the Stockholm file
   // First the tree
   const lines = stockholmFormatString.split(/\r?\n/);
@@ -214,7 +214,7 @@ export function parseNewickAndFasta(
   fastaFormatString: string,
   alphabet: Alphabet,
   gapChar: string = '-'
-): ParsedTreeMSA {
+): History {
   // Parse the FASTA file into a map of Node names to alignment rows
   const rowMap = new Map<string, string>();
   const lines = fastaFormatString.split(/\r?\n/);
@@ -235,7 +235,7 @@ export function parseTreeAndMSA(
   rowMap: Map<string, string>,
   alphabet: Alphabet,
   gapChar: string = '-'
-): ParsedTreeMSA {
+): History {
   // Parse the Newick tree
   const { tree, branchLengths, nodeNames } = parseNewick(newick);
   // Build NodeNameMap
