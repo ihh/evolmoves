@@ -121,6 +121,37 @@ export class SmidePairHMM implements PairHMM {
         this.del[symbol] = value;
     }
 
+    // Method to set entire substitution matrix, after validating dimensions
+    setSubstitutionMatrix(matrix: Real[][]): void {
+        if (matrix.length !== this.alphabet.length || matrix.some(row => row.length !== this.alphabet.length)) {
+            throw new Error('Invalid substitution matrix dimensions');
+        }
+        this.sub = matrix.map(row => [...row]);
+    }
+
+    // Method to set entire insertion probabilities array, after validating length
+    setInsertionProbabilities(probabilities: Real[]): void {
+        if (probabilities.length !== this.alphabet.length) {
+            throw new Error('Invalid insertion probabilities length');
+        }
+        this.ins = [...probabilities];
+    }
+
+    // Method to set entire deletion probabilities array, after validating length
+    setDeletionProbabilities(probabilities: Real[]): void {
+        if (probabilities.length !== this.alphabet.length) {
+            throw new Error('Invalid deletion probabilities length');
+        }
+        this.del = [...probabilities];
+    }
+
+    // Method to set all emission probabilities (sub, ins, del) at once
+    setEmissionProbabilities(sub: Real[][], ins: Real[], del: Real[]): void {
+        this.setSubstitutionMatrix(sub);
+        this.setInsertionProbabilities(ins);
+        this.setDeletionProbabilities(del);
+    }
+
 }
 
 // SmideForwardMatrix implements the forward DP matrix for the Smide HMM, for two LogProfiles (x, y)
