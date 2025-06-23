@@ -597,5 +597,10 @@ export function MostProbableStatePath(
 }
 
 // To be implemented:
-// StripPath
-// ComposePaths
+// StripPath(StatePath): StatePath. Strips the start and end states from a state path.
+export function StripPath(path: StatePath): StatePath {
+  if (path.length < 2) {
+    throw new Error("Path must have at least start and end states");
+  }
+  return path.slice(1, -1);
+}

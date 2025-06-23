@@ -1,22 +1,22 @@
 import { Integer, Real, logSumExp } from './mathutil'
-import { PairHMM, StateIndex, PairHMMStateType } from './hmm'
+import { PairHMM, StateIndex, PairHMMStateType, StatePath } from './hmm'
 import { SeqPos, SeqLen } from './sequence'
 import { AlignmentEnvelope } from './envelope'
 import { PairwiseAlignment } from './pairalign'
 import { LogProfile } from './felsenstein'
 
-/** Enumeration for SMIDE HMM state indices.
+/** Enumeration for Smide HMM state indices.
  */
-export const enum SMIDEStateIndex {
-  SMIDEStateS = 0, // Start state
-  SMIDEStateM = 1, // Match state
-  SMIDEStateI = 2, // Insert state
-  SMIDEStateD = 3, // Delete state
-  SMIDEStateE = 4, // End state
+export const enum SmideStateIndex {
+  SmideStateS = 0, // Start state
+  SmideStateM = 1, // Match state
+  SmideStateI = 2, // Insert state
+  SmideStateD = 3, // Delete state
+  SmideStateE = 4, // End state
 }
 
-// SMIDEHMM is a class implementing the PairHMM interface for Pair HMMs with five states {S, M, I, D, E}.
-export class SMIDEHMM implements PairHMM {
+// SmidePairHMM is a class implementing the PairHMM interface for Pair HMMs with five states {S, M, I, D, E}.
+export class SmidePairHMM implements PairHMM {
   private alphabet: string[];
   private nStates: Integer;
 
@@ -43,28 +43,28 @@ export class SMIDEHMM implements PairHMM {
   }
 
   getStateTypeFunction(): (state: StateIndex) => PairHMMStateType {
-    return (state: StateIndex) => ((state >= SMIDEStateIndex.SMIDEStateS && state <= SMIDEStateIndex.SMIDEStateD)
+    return (state: StateIndex) => ((state >= SmideStateIndex.SmideStateS && state <= SmideStateIndex.SmideStateD)
                                     ? (state as PairHMMStateType)
-                                    : (state === SMIDEStateIndex.SMIDEStateE
+                                    : (state === SmideStateIndex.SmideStateE
                                        ? PairHMMStateType.StateTypeE
                                        : PairHMMStateType.StateTypeN));
   }
 
   getEmissionFunction(): (state: StateIndex, ancestorSymbol: SeqPos | null, descendantSymbol: SeqPos | null) => Real {
     return (state: StateIndex, ancestorSymbol: SeqPos | null, descendantSymbol: SeqPos | null): Real => {
-      if (state === SMIDEStateIndex.SMIDEStateS || state === SMIDEStateIndex.SMIDEStateE) {
+      if (state === SmideStateIndex.SmideStateS || state === SmideStateIndex.SmideStateE) {
         return (ancestorSymbol === null && descendantSymbol === null) ? 1 : 0;
       }
-      if (state === SMIDEStateIndex.SMIDEStateM) {
+      if (state === SmideStateIndex.SmideStateM) {
         if (ancestorSymbol !== null && descendantSymbol !== null) {
           return this.sub[ancestorSymbol][descendantSymbol];
         }
         return 0;
       }
-      if (state === SMIDEStateIndex.SMIDEStateI) {
+      if (state === SmideStateIndex.SmideStateI) {
         return ancestorSymbol === null && descendantSymbol !== null ? this.ins[descendantSymbol] : 0;
       }
-      if (state === SMIDEStateIndex.SMIDEStateD) {
+      if (state === SmideStateIndex.SmideStateD) {
         return ancestorSymbol !== null && descendantSymbol === null ? this.del[ancestorSymbol] : 0;
       }
       return 0; // Invalid state
@@ -123,17 +123,17 @@ export class SMIDEHMM implements PairHMM {
 
 }
 
-// SMIDEForwardMatrix implements the forward DP matrix for the SMIDE HMM, for two LogProfiles (x, y)
+// SmideForwardMatrix implements the forward DP matrix for the Smide HMM, for two LogProfiles (x, y)
 // with a given AlignmentEnvelope.
-// Constructor takes a SMIDEHMM instance, two sequences (x, y), and an AlignmentEnvelope.
+// Constructor takes a SmidePairHMM instance, two sequences (x, y), and an AlignmentEnvelope.
 // First, the sub, ins, and del are logged, sum of log of ins & del precalculated for x & y,
 //  and log_odds (sub/(ins*del)) is calculated for each pair of symbols in the alphabet.
 // A log_x_odds matrix is then created where x is premultiplied by the log_odds matrix.
 // This enables each x-y comparison to be an O(A) dot product where A is the alphabet size.
 // A 3D matrix is used to store log cumulative path totals for M,I,D cells,
 // with iteration constrained by an AlignmentEnvelope.
-export class SMIDEForwardMatrix {
-  private hmm: SMIDEHMM;
+export class SmideForwardMatrix {
+  private hmm: SmidePairHMM;
   private x: LogProfile;
   private y: LogProfile;
   private envelope: AlignmentEnvelope;
@@ -156,14 +156,14 @@ export class SMIDEForwardMatrix {
   private logForward: Real;  // log of final Forward probability, minus logInsTotal and logDelTotal
 
   // getLogF and setLogF are accessors for the logF matrix
-  getLogF (i: Integer, j: Integer, state: SMIDEStateIndex): Real {
+  getLogF (i: Integer, j: Integer, state: SmideStateIndex): Real {
     if (i < 0 || i > this.x.length || j < 0 || j > this.y.length || state < 0 || state >= this.hmm.getNumStates()) {
         return -Infinity; // Out of bounds
       }
     return this.logF[i][j][state - 1];
   }
 
-  setLogF (i: Integer, j: Integer, state: SMIDEStateIndex, value: Real): void {
+  setLogF (i: Integer, j: Integer, state: SmideStateIndex, value: Real): void {
     if (i < 0 || i > this.x.length || j < 0 || j > this.y.length || state < 0 || state >= this.hmm.getNumStates()) {
         throw new Error('Out of bounds');
       }
@@ -174,7 +174,40 @@ export class SMIDEForwardMatrix {
     return this.logForward + this.logDelTotal + this.logInsTotal;
   }
 
-  constructor(hmm: SMIDEHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope) {
+  // Stochastic Forward traceback
+  /*
+\begin{algorithm}
+\caption{$\fwdtrace(M,F)$}
+\index{\fwdtrace}
+\alglabel{Traceback}
+\algrequire{$M=(\states,\alphabet,{\bf t},{\bf e},\statetype)$,
+$F \equiv \fwdmatrix(\seqx,\seqy,V,M)$}
+\algensure{$\statepath \sim \prob{\mbox{state path}=\statepath|\seqx,\seqy,V,\states,{\bf t},{\bf e},\statetype}$}
+\begin{algorithmic}
+\State $(i,j) \gets (\len_x,\len_y)$
+\State $k \gets \statepath_E$
+\State $\statepath \gets [\statepath_E]$
+\While{$k \neq \statepath_S$}
+  \State $(i,j) \gets (i-\Delta_{\mat\del}(k),j-\Delta_{\mat\ins}(k))$
+  \State Sample $k'$ from $\prob{k'} \propto F(i,j,k')$
+  \State $\statepath \gets [k'] + \statepath$
+  \State $k \gets k'$
+\EndWhile
+\State $p \gets \pathprob(\statepath,\seqx,\seqy,M) / \fwdprob(F)$
+\\
+\Return $\statepath$, $p$
+\end{algorithmic}
+\end{algorithm}
+  */
+  traceback(uniformRng: () => Real): { path: StatePath, logProb: Real } {
+    // This method is not implemented in this example.
+    // It would typically reconstruct the state path from the logF matrix
+    // using the envelope to guide the traceback.
+    throw new Error('Traceback not implemented');
+  }
+
+  // Forward matrix init and fill
+  constructor(hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope) {
     this.hmm = hmm;
     this.x = x;
     this.y = y;
@@ -192,11 +225,11 @@ export class SMIDEForwardMatrix {
     // Precompute logs of substitution, insertion, and deletion probabilities
     for (let i = 0; i < alphabetSize; i++) {
       for (let j = 0; j < alphabetSize; j++) {
-        const subProb = hmm.getEmissionFunction()(SMIDEStateIndex.SMIDEStateM, i, j);
+        const subProb = hmm.getEmissionFunction()(SmideStateIndex.SmideStateM, i, j);
         this.logSub[i][j] = Math.log(subProb);
       }
-      const insProb = hmm.getEmissionFunction()(SMIDEStateIndex.SMIDEStateI, null, i);
-      const delProb = hmm.getEmissionFunction()(SMIDEStateIndex.SMIDEStateD, i, null);
+      const insProb = hmm.getEmissionFunction()(SmideStateIndex.SmideStateI, null, i);
+      const delProb = hmm.getEmissionFunction()(SmideStateIndex.SmideStateD, i, null);
       this.logIns[i] = Math.log(insProb);
       this.logDel[i] = Math.log(delProb);
       for (let j = 0; j < alphabetSize; j++) {
@@ -221,61 +254,53 @@ export class SMIDEForwardMatrix {
         Array.from({ length: this.y.length }, () => Array(3).fill(-Infinity))
     );
 
-    this.logForward = -Infinity;
-
-    // Fill, looping over all cells and states, testing the envelope, and then switching on the state
+    // Fill Forward matrix, looping over all cells and states, testing the envelope, and then switching on the state
     for (let i = 0; i < this.x.length; i++) {
       for (let j = 0; j < this.y.length; j++) {
-        if (!this.envelope.visits(i, j, SMIDEStateIndex.SMIDEStateS)) continue;
+        if (!this.envelope.visits(i, j, SmideStateIndex.SmideStateS)) continue;
 
         // Match state
-        if (i > 0 && j > 0 && this.envelope.visits(i, j, SMIDEStateIndex.SMIDEStateM)) {
+        if (i > 0 && j > 0 && this.envelope.visits(i, j, SmideStateIndex.SmideStateM)) {
           const logMatch = logSumExp (alphabetSymbolIndices.map((k) => this.logXOdds[i-1][k] + this.logY[k-1][j]));
           const logPrevStart = (i == 1 && j == 1   // Start state only at (0,0)
-                                 ? this.logTrans[SMIDEStateIndex.SMIDEStateS][SMIDEStateIndex.SMIDEStateM]
+                                 ? this.logTrans[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateM]
                                  : -Infinity);
-          const logPrevMatch = this.getLogF(i - 1, j - 1, SMIDEStateIndex.SMIDEStateM) + this.logTrans[SMIDEStateIndex.SMIDEStateM][SMIDEStateIndex.SMIDEStateM];
-          const logPrevInsert = this.getLogF(i - 1, j - 1, SMIDEStateIndex.SMIDEStateI) + this.logTrans[SMIDEStateIndex.SMIDEStateI][SMIDEStateIndex.SMIDEStateM];
-          const logPrevDelete = this.getLogF(i - 1, j - 1, SMIDEStateIndex.SMIDEStateD) + this.logTrans[SMIDEStateIndex.SMIDEStateD][SMIDEStateIndex.SMIDEStateM];
+          const logPrevMatch = this.getLogF(i - 1, j - 1, SmideStateIndex.SmideStateM) + this.logTrans[SmideStateIndex.SmideStateM][SmideStateIndex.SmideStateM];
+          const logPrevInsert = this.getLogF(i - 1, j - 1, SmideStateIndex.SmideStateI) + this.logTrans[SmideStateIndex.SmideStateI][SmideStateIndex.SmideStateM];
+          const logPrevDelete = this.getLogF(i - 1, j - 1, SmideStateIndex.SmideStateD) + this.logTrans[SmideStateIndex.SmideStateD][SmideStateIndex.SmideStateM];
 
-          this.setLogF(i, j, SMIDEStateIndex.SMIDEStateM, logSumExp([logPrevStart, logPrevMatch, logPrevInsert, logPrevDelete]) + logMatch);
+          this.setLogF(i, j, SmideStateIndex.SmideStateM, logSumExp([logPrevStart, logPrevMatch, logPrevInsert, logPrevDelete]) + logMatch);
         }
 
         // Insert state
-        if (j > 0 && this.envelope.visits(i, j, SMIDEStateIndex.SMIDEStateI)) {
+        if (j > 0 && this.envelope.visits(i, j, SmideStateIndex.SmideStateI)) {
             const logPrevStart = (i == 0 && j == 1) // Start state only at (0,0)
-                ? this.logTrans[SMIDEStateIndex.SMIDEStateS][SMIDEStateIndex.SMIDEStateI]
+                ? this.logTrans[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateI]
                 : -Infinity;
-          const logPrevMatch = this.getLogF(i, j - 1, SMIDEStateIndex.SMIDEStateM) + this.logTrans[SMIDEStateIndex.SMIDEStateM][SMIDEStateIndex.SMIDEStateI];
-          const logPrevInsert = this.getLogF(i, j - 1, SMIDEStateIndex.SMIDEStateI) + this.logTrans[SMIDEStateIndex.SMIDEStateI][SMIDEStateIndex.SMIDEStateI];
-          const logPrevDelete = this.getLogF(i, j - 1, SMIDEStateIndex.SMIDEStateD) + this.logTrans[SMIDEStateIndex.SMIDEStateD][SMIDEStateIndex.SMIDEStateI];
+          const logPrevMatch = this.getLogF(i, j - 1, SmideStateIndex.SmideStateM) + this.logTrans[SmideStateIndex.SmideStateM][SmideStateIndex.SmideStateI];
+          const logPrevInsert = this.getLogF(i, j - 1, SmideStateIndex.SmideStateI) + this.logTrans[SmideStateIndex.SmideStateI][SmideStateIndex.SmideStateI];
+          const logPrevDelete = this.getLogF(i, j - 1, SmideStateIndex.SmideStateD) + this.logTrans[SmideStateIndex.SmideStateD][SmideStateIndex.SmideStateI];
 
-          this.setLogF(i, j, SMIDEStateIndex.SMIDEStateI, logSumExp([logPrevStart, logPrevMatch, logPrevInsert, logPrevDelete]));
+          this.setLogF(i, j, SmideStateIndex.SmideStateI, logSumExp([logPrevStart, logPrevMatch, logPrevInsert, logPrevDelete]));
         }
 
         // Delete state
-        if (i > 0 && this.envelope.visits(i, j, SMIDEStateIndex.SMIDEStateD)) {
+        if (i > 0 && this.envelope.visits(i, j, SmideStateIndex.SmideStateD)) {
           const logPrevStart = (i == 1 && j == 0) // Start state only at (0,0)
-              ? this.logTrans[SMIDEStateIndex.SMIDEStateS][SMIDEStateIndex.SMIDEStateD]
+              ? this.logTrans[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateD]
               : -Infinity;
-          const logPrevMatch = this.getLogF(i - 1, j, SMIDEStateIndex.SMIDEStateM) + this.logTrans[SMIDEStateIndex.SMIDEStateM][SMIDEStateIndex.SMIDEStateD];
-          const logPrevInsert = this.getLogF(i - 1, j, SMIDEStateIndex.SMIDEStateI) + this.logTrans[SMIDEStateIndex.SMIDEStateI][SMIDEStateIndex.SMIDEStateD];
-          const logPrevDelete = this.getLogF(i - 1, j, SMIDEStateIndex.SMIDEStateD) + this.logTrans[SMIDEStateIndex.SMIDEStateD][SMIDEStateIndex.SMIDEStateD];
+          const logPrevMatch = this.getLogF(i - 1, j, SmideStateIndex.SmideStateM) + this.logTrans[SmideStateIndex.SmideStateM][SmideStateIndex.SmideStateD];
+          const logPrevInsert = this.getLogF(i - 1, j, SmideStateIndex.SmideStateI) + this.logTrans[SmideStateIndex.SmideStateI][SmideStateIndex.SmideStateD];
+          const logPrevDelete = this.getLogF(i - 1, j, SmideStateIndex.SmideStateD) + this.logTrans[SmideStateIndex.SmideStateD][SmideStateIndex.SmideStateD];
 
-          this.setLogF(i, j, SMIDEStateIndex.SMIDEStateD, logSumExp([logPrevStart, logPrevMatch, logPrevInsert, logPrevDelete]));
+          this.setLogF(i, j, SmideStateIndex.SmideStateD, logSumExp([logPrevStart, logPrevMatch, logPrevInsert, logPrevDelete]));
         }
       }
     }
     // Final state E
-    this.logForward = logSumExp ([SMIDEStateIndex.SMIDEStateM, SMIDEStateIndex.SMIDEStateI, SMIDEStateIndex.SMIDEStateD]
-                .map ((i) => this.getLogF(this.x.length, this.y.length, i) + this.logTrans[i][SMIDEStateIndex.SMIDEStateE])
-                .concat (x.length == 0 && y.length == 0 ? [this.logTrans[SMIDEStateIndex.SMIDEStateS][SMIDEStateIndex.SMIDEStateE]] : [])); 
+    this.logForward = logSumExp ([SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateD]
+                .map ((i) => this.getLogF(this.x.length, this.y.length, i) + this.logTrans[i][SmideStateIndex.SmideStateE])
+                .concat (x.length == 0 && y.length == 0 ? [this.logTrans[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateE]] : [])); 
   }
 
 }
-
-
-// To be implemented:
-// SMIDE traceback 
-// TKF92 joint Pair HMM
-// TKF92 conditional Pair HMM
