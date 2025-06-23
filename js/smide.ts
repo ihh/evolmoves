@@ -174,7 +174,8 @@ export class SmideForwardMatrix {
     return this.logForward + this.logDelTotal + this.logInsTotal;
   }
 
-  // Stochastic Forward traceback
+  // To be implemented: Stochastic Forward traceback
+  // traceback(uniformRng: () => Real): { path: StatePath, logProb: Real };
   /*
 \begin{algorithm}
 \caption{$\fwdtrace(M,F)$}
@@ -199,6 +200,7 @@ $F \equiv \fwdmatrix(\seqx,\seqy,V,M)$}
 \end{algorithmic}
 \end{algorithm}
   */
+
   traceback(uniformRng: () => Real): { path: StatePath, logProb: Real } {
     // This method is not implemented in this example.
     // It would typically reconstruct the state path from the logF matrix
