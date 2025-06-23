@@ -1,8 +1,10 @@
 
+import { Integer, Real } from "./mathutil";
+import { RateMatrix } from "./submat";
+import { PairHMM, PairHMMStateType, StateIndex, StatePath } from './hmm';
+import { SmidePairHMM, SmideStateIndex } from "./smide";
 
 // To be implemented:
-// Where shown with latex code, use pseudocode to implement the algorithms
-
 // TKF parameters:
 //  TKF92IndelParams = { lambda, mu, r }
 //  TKF92Params = { RateMatrix, TKF92IndelParams }
@@ -25,6 +27,46 @@
     \tkfprobs(\lambda,\mu,t) & = & (\alpha,\beta,\gamma,\kappa,\nu)
 \end{eqnarray*}
 */
+
+// Prompt: Where shown with latex code, use pseudocode to implement the algorithms
+// TKF92IndelParams type
+export type TKF92IndelParams = {
+    lambda: Real; // insertion rate
+    mu: Real;     // deletion rate
+    r: Real;      // probability of match extension
+};
+
+// TKF92Params type
+export type TKF92Params = {
+    sub: RateMatrix; // substitution rate matrix
+    indel: TKF92IndelParams;
+};
+
+// TKFProbs type
+export type TKFProbs = {
+    alpha: Real;
+    beta: Real;
+    gamma: Real;
+    kappa: Real;
+    nu: Real;
+};
+
+// CalcTKFProbs implementation
+export function CalcTKFProbs(params: TKF92Params, t: Real): TKFProbs {
+    const { lambda, mu, r } = params.indel;
+    const exp_neg_mu_t = Math.exp(-mu * t);
+    const exp_neg_lambda_t = Math.exp(-lambda * t);
+
+    const alpha = exp_neg_mu_t;
+    const numerator = lambda * (exp_neg_lambda_t - exp_neg_mu_t);
+    const denominator = mu * exp_neg_lambda_t - lambda * exp_neg_mu_t;
+    const beta = denominator !== 0 ? numerator / denominator : 0;
+    const gamma = 1 - (mu * beta) / (lambda * (1 - alpha));
+    const kappa = lambda / mu;
+    const nu = r + (1 - r) * (lambda / mu);
+
+    return { alpha, beta, gamma, kappa, nu };
+}
 
 // TKF92JointPairHMM: subclass of SmidePairHMM, constructor takes (TKF92Params, t: Real)
 /*
@@ -59,11 +101,11 @@
 \end{eqnarray*}
 */
 
-// TriadState: Enum of 13 states for TriadHMM
+// TriadStateIndex: Enum of 13 states for TriadHMM
 /*
-\newcommand\triadstart{{\tt SS}}
-\newcommand\stains{{\tt sI}}
-\newcommand\matmat{{\tt MM}}
+\newcommand\triadstart{{\tt SS}} = 0
+\newcommand\stains{{\tt sI}} = 1
+\newcommand\matmat{{\tt MM}} = ...
 \newcommand\matins{{\tt mI}}
 \newcommand\matdel{{\tt MD}}
 \newcommand\insmat{{\tt IM}}
@@ -73,7 +115,7 @@
 \newcommand\delmat{{\tt Dm}}
 \newcommand\delins{{\tt Di}}
 \newcommand\deldel{{\tt Dd}}
-\newcommand\triadend{{\tt EE}}
+\newcommand\triadend{{\tt EE}} = 12
 */
 // State type function TriadStateType(state: TriadState): PairHMMStateType;
 // State SS is S, EE is E, and ID is N.
@@ -83,7 +125,7 @@
 //  \matdel, \delsta, \delmat, \delins, \deldel emit D's
 
 // MidAlphabet: Alphabet with states {M=1, I=2, D=3} for TriadHMM
-// These deliberately match the numbering of PairHMMStateType for emit states M,I,D
+// These deliberately match the Realing of SmideStateIndex and PairHMMStateType for emit states M,I,D
 
 // TriadHMM
 // Implements PairHMM interface where the input is empty & the output is a MidAlphabet sequence
