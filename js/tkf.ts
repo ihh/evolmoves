@@ -3,57 +3,31 @@ import { Integer, Real } from "./mathutil";
 import { RateMatrix } from "./submat";
 import { PairHMM, PairHMMStateType, StateIndex, StatePath } from './hmm';
 import { SmidePairHMM, SmideStateIndex } from "./smide";
-import { SymIndex } from "./sequence";
+import { Alphabet, SymIndex } from "./sequence";
 
-// To be implemented:
-// TKF parameters:
-//  TKF92IndelParams = { lambda, mu, r }
-//  TKF92Params = { RateMatrix, TKF92IndelParams }
-
-// TKFProbs = { alpha, beta, gamma, kappa, nu }
-// CalcTKFProbs(TKF92Params, t: Real): TKFProbs
-/*
-\begin{eqnarray*}
-    \alpha(\lambda,\mu,t) & = &
-        \exp (-\mu t) \\
-    \beta(\lambda,\mu,t) & = &
-        \frac{\lambda \left( \exp (-\lambda t) - \exp (-\mu t) \right)}
-        {\mu \exp (-\lambda t) - \lambda \exp (-\mu t)} \\
-    \\
-    \gamma(\lambda,\mu,t) & = &
-        1 - \frac{\mu \beta}{\lambda (1- \alpha)}
-    \\
-   \kappa & = & \frac{\lambda}{\mu} \\
-   \nu & = & r + (1-r)\frac{\lambda}{\mu} \\
-    \tkfprobs(\lambda,\mu,t) & = & (\alpha,\beta,\gamma,\kappa,\nu)
-\end{eqnarray*}
-*/
-
-// Prompt: Where shown with latex code, use pseudocode to implement the algorithms
-// TKF92IndelParams type
 export type TKF92IndelParams = {
     lambda: Real; // insertion rate
     mu: Real;     // deletion rate
     r: Real;      // probability of match extension
 };
 
-// TKF92Params type
 export type TKF92Params = {
     sub: RateMatrix; // substitution rate matrix
     indel: TKF92IndelParams;
 };
 
-// TKFProbs type
 export type TKFProbs = {
     alpha: Real;
     beta: Real;
     gamma: Real;
     kappa: Real;
     nu: Real;
+    alphabet: Alphabet;  // observed alphabet
+    pi: Real[]; // Insertion probabilities for each symbol
+    exp_Qt: Real[][]; // exp_Qt[i][j] = P(descendant=j|ancestor=i) for 0 <= i,j < pi.size()
 };
 
-// CalcTKFProbs implementation
-export function CalcTKFProbs(params: TKF92Params, t: Real): TKFProbs {
+export function ComputeTKFProbs(params: TKF92Params, t: Real): TKFProbs {
     const { lambda, mu, r } = params.indel;
     const exp_neg_mu_t = Math.exp(-mu * t);
     const exp_neg_lambda_t = Math.exp(-lambda * t);
@@ -66,12 +40,17 @@ export function CalcTKFProbs(params: TKF92Params, t: Real): TKFProbs {
     const kappa = lambda / mu;
     const nu = r + (1 - r) * (lambda / mu);
 
-    return { alpha, beta, gamma, kappa, nu };
+    const alphabet = params.sub.getAlphabetMapping().observedAlph;
+    const pi = params.sub.getEqmProbs();
+    const exp_Qt = params.sub.exp(t).toArray() as Real[][];
+
+    return { alpha, beta, gamma, kappa, nu, alphabet, pi, exp_Qt };
 }
+
 // TKF92JointPairHMM: subclass of SmidePairHMM, constructor takes (TKF92Params, t: Real)
 export class TKF92JointPairHMM extends SmidePairHMM {
     constructor(params: TKF92Params, t: Real) {
-        const probs = CalcTKFProbs(params, t);
+        const probs = ComputeTKFProbs(params, t);
         // Build the transition matrix as per the latex definition
         // States: S, M, I, D, E (indices: 0,1,2,3,4)
         const { alpha, beta, gamma, kappa, nu } = probs;
@@ -91,14 +70,21 @@ export class TKF92JointPairHMM extends SmidePairHMM {
             [0, 0, 0, 0, 0]
         ];
 
-        super(T, params.sub);
+        // Emission weight is pi * exp_Qt
+        const match = Array.from({ length: probs.pi.length },
+             (_, i) => Array.from({ length: probs.pi.length },
+                 (_, j) => probs.pi[i] * probs.exp_Qt[i][j]));
+        const ones = probs.pi.map(p => 1);
+
+        super(probs.alphabet);
+        this.setEmissionProbabilities(match, probs.pi, ones);
     }
 }
 
 // TKF92CondPairHMM: subclass of SmidePairHMM, constructor takes (TKF92Params, t: Real)
 export class TKF92CondPairHMM extends SmidePairHMM {
     constructor(params: TKF92Params, t: Real) {
-        const probs = CalcTKFProbs(params, t);
+        const probs = ComputeTKFProbs(params, t);
         const { alpha, beta, gamma, kappa, nu } = probs;
         const r = params.indel.r;
 
@@ -116,7 +102,10 @@ export class TKF92CondPairHMM extends SmidePairHMM {
             [0, 0, 0, 0, 0]
         ];
 
-        super(T, params.sub);
+        const ones = probs.pi.map(p => 1);
+       
+        super(probs.alphabet);
+        this.setEmissionProbabilities (probs.exp_Qt, probs.pi, ones);
     }
 }
 
@@ -160,7 +149,7 @@ export function TriadStateType(state: TriadStateIndex): PairHMMStateType {
         case TriadStateIndex.Dd:
             return PairHMMStateType.StateTypeD;
         default:
-            return PairHMMStateType.StateTypeI;
+            throw new Error(`Unknown TriadStateIndex: ${state}`);
     }
 }
 
@@ -193,73 +182,16 @@ export function TriadStateToSmideStates(state: TriadStateIndex): [SmideStateInde
             return [SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateD];
         case TriadStateIndex.EE:
             return [SmideStateIndex.SmideStateE, SmideStateIndex.SmideStateE];
+        default:
+            throw new Error(`Unknown TriadStateIndex: ${state}`);
     }
 }
-
-// TKF92JointPairHMM: subclass of SmidePairHMM, constructor takes (TKF92Params, t: Real)
-/*
-\begin{eqnarray*}
-\lefteqn{\jointpairmx(\lambda,\mu,r,t) = } & & \\
-& & \left( \begin{array}{r|ccccc}
-   & \sta & \mat & \ins & \del & \fin \\
-\hline
-\sta & 0 & (1-\beta)\kappa\alpha & \beta & (1-\beta)\kappa(1-\alpha) & (1-\beta)(1-\kappa) \\
-\mat & 0 & r + (1-r)(1-\beta)\kappa\alpha & (1-r)\beta & (1-r)(1-\beta)\kappa(1-\alpha) & (1-r)(1-\beta)(1-\kappa) \\
-\ins & 0 & (1-r)(1-\beta)\kappa\alpha & r + (1-r)\beta & (1-r)(1-\beta)\kappa(1-\alpha) & (1-r)(1-\beta)(1-\kappa) \\
-\del & 0 & (1-r)(1-\gamma)\kappa\alpha & (1-r)\gamma & r + (1-r)(1-\gamma)\kappa(1-\alpha) & (1-r)(1-\gamma)(1-\kappa) \\
-\fin & 0 & 0 & 0 & 0 & 0
-   \end{array} \right)
-\end{eqnarray*}
-*/
-
-// TKF92CondPairHMM: subclass of SmidePairHMM, constructor takes (TKF92Params, t: Real)
-/*
-
-\begin{eqnarray*}
-\lefteqn{\condpairmx(\lambda,\mu,r,t) = {\bf t} =} & & \\
-& & \left( \begin{array}{r|ccccc}
-   & \sta & \mat & \ins & \del & \fin \\
-\hline
-\sta & 0 & (1-\beta)\alpha & \beta & (1-\beta)(1-\alpha) & 1-\beta \\
-\mat & 0 & \frac{1}{\nu}(r + (1-r)(1-\beta)\kappa\alpha) & (1-r)\beta & \frac{1}{\nu}(1-r)(1-\beta)\kappa(1-\alpha) & 1-\beta \\
-\ins & 0 & \frac{1}{\nu}(1-r)(1-\beta)\kappa\alpha & r + (1-r)\beta & \frac{1}{\nu}(1-r)(1-\beta)\kappa(1-\alpha) & 1-\beta \\
-\del & 0 & \frac{1}{\nu}(1-r)(1-\gamma)\kappa\alpha & (1-r)\gamma & \frac{1}{\nu}(r + (1-r)(1-\gamma)\kappa(1-\alpha)) & 1-\gamma \\
-\fin & 0 & 0 & 0 & 0 & 0
-   \end{array} \right)
-\end{eqnarray*}
-*/
-
-// TriadStateIndex: Enum of 13 states for TriadHMM
-/*
-\newcommand\triadstart{{\tt SS}} = 0
-\newcommand\stains{{\tt sI}} = 1
-\newcommand\matmat{{\tt MM}} = ...
-\newcommand\matins{{\tt mI}}
-\newcommand\matdel{{\tt MD}}
-\newcommand\insmat{{\tt IM}}
-\newcommand\insins{{\tt iI}}
-\newcommand\insdel{{\tt ID}}
-\newcommand\delsta{{\tt Ds}}
-\newcommand\delmat{{\tt Dm}}
-\newcommand\delins{{\tt Di}}
-\newcommand\deldel{{\tt Dd}}
-\newcommand\triadend{{\tt EE}} = 12
-*/
-// State type function TriadStateType(state: TriadState): PairHMMStateType;
-// State SS is S, EE is E, and ID is N.
-// The ten other states are I. Each state emits only one of the three {M,I,D} symbols:
-//  \matmat emits M's
-//  \stains, \matins, \insmat, \ins\ins emit I's
-//  \matdel, \delsta, \delmat, \delins, \deldel emit D's
 
 export enum MidAlphabet {
     M = 1,
     I = 2,
     D = 3
 }
-// MidAlphabet: Alphabet with states {M=1, I=2, D=3} for TriadHMM
-// These deliberately match the Realing of SmideStateIndex and PairHMMStateType for emit states M,I,D
-
 
 // TriadHMM
 // Implements PairHMM interface where the input is empty & the output is a MidAlphabet sequence
