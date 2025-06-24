@@ -6,23 +6,10 @@ import { History } from "./msa";
 
 // To be implemented:
 // EnvelopeCoordinates: [Node, Node][] // List of pairs of nodes representing start and end coordinates for local envelopes
-// AddBranch: (m:Node,x:Node,hm:History,hx:History,lmx:BranchLength,amx:PairwiseAlignment) => History
-// DeleteBranch: (m:Node,x:Node,History) => [m:History, x:History, lmx:BranchLength, amx:PairwiseAlignment]
-// SplitBranch: (l:Node,m:Node,n:Node,History,llm:BranchLength,lmn:BranchLength,lm:BranchLength,amn:PairwiseAlignment,PairwiseAlignment) => History
-// MergeBranches: (l:Node,m:Node,n:Node,History) => [hln:History, llm:BranchLength, hm:History]
-// MakeSubtree: (Set<Node>, History) => History
-// MakePairGuide: (l:Node,m:Node,n:Node,x:Node,History,MSA,EnvelopeCoordinates) => [PairwiseAlignment, EnvelopeCoordinates]
-// MakeEnvelope: (Lx:SeqLen,Ly:Seqlen,a:PairwiseAlignment,K:Integer,EnvelopeCoordinates) => PairwiseAlignment
+export type EnvelopeCoordinates = [Node, Node][];
 
-// Use the following pseudocode to implement the algorithms
+
 /*
-\subsubsection{History manipulations}
-\index{\addbranch}
-\index{\deletebranch}
-\index{\splitbranch}
-\index{\mergebranches}
-\index{\makesubtree}
-
 The following bookkeeping algorithms involve combining or splitting histories
 in various ways:
 \begin{itemize}
@@ -32,7 +19,11 @@ in various ways:
     \item \algoref{mergebranches}: remove a midpoint node from a branch
     \item \algoref{makesubtree}: form a sub-history from a designated set of nodes
 \end{itemize}
+*/
 
+
+// AddBranch: (m:Node,x:Node,hm:History,hx:History,lmx:BranchLength,amx:PairwiseAlignment) => History
+/*
 \begin{algorithm}
 \caption{$\addbranch(m,x,\history^{(m)},\history^{(x)},\ell,a)$}
 \alglabel{addbranch}
@@ -50,7 +41,10 @@ in various ways:
 \Return $\history^{(mx)}$
 \end{algorithmic}
 \end{algorithm}
+*/
 
+// DeleteBranch: (m:Node,x:Node,History) => [m:History, x:History, lmx:BranchLength, amx:PairwiseAlignment]
+/*
 \begin{algorithm}
 \caption{$\deletebranch(m,x,\history)$}
 \alglabel{deletebranch}
@@ -67,6 +61,10 @@ in various ways:
 \Return $\history^{(m)}, \history^{(x)}, \branch_{mx}, \pairwise_{mx}$
 \end{algorithmic}
 \end{algorithm}
+*/
+
+// SplitBranch: (l:Node,m:Node,n:Node,History,llm:BranchLength,lmn:BranchLength,lm:BranchLength,amn:PairwiseAlignment,PairwiseAlignment) => History
+/*
 
 \begin{algorithm}
 \caption{$\splitbranch(l,m,n,\history,\ell_{lm},\ell_{mn},\len_m,a_{lm},a_{mn})$}
@@ -83,6 +81,10 @@ in various ways:
 \Return $\history^{(lmn)}$
 \end{algorithmic}
 \end{algorithm}
+*/
+
+// MergeBranches: (l:Node,m:Node,n:Node,History) => [hln:History, llm:BranchLength, hm:History]
+/*
 
 \begin{algorithm}
 \caption{$\mergebranches(l,m,n,\history)$}
@@ -98,6 +100,10 @@ in various ways:
 \Return $\history^{(ln)}$, $\ell_{lm}$, $\history^{(m)}$  \Comment{As long as $\nodedegree(m,\tree)=2$, $\history^{(m)}$ is just $m$}
 \end{algorithmic}
 \end{algorithm}
+*/
+
+// MakeSubtree: (Set<Node>, History) => History
+/*
 
 \begin{algorithm}
 \caption{$\makesubtree(\nodeset',\history)$}
@@ -116,19 +122,20 @@ in various ways:
 \Return $\history'$
 \end{algorithmic}
 \end{algorithm}
+*/
 
-\subsubsection{Helpers for MCMC moves}
-\seclabel{mcmchelpers}
-\index{\samplesubtree}
-\index{\makepairguide}
-\index{\makeenvelope}
 
+/*
 The following algorithms are used by MCMC moves to perform various tasks.
 \begin{itemize}
     \item \algoref{makepairguide} - form a guide alignment by triangulating from known nodes and branches
     \item \algoref{makeenvelope} - a wrapper that dispatches to \fullenvelope, \alignband\ or \localalignband, depending on the envelope parameters
     \item \algoref{samplesubtree} - sample a subtree of a tree, by recursive probabilistic expansion of nodes
 \end{itemize}
+
+*/
+// MakePairGuide: (l:Node,m:Node,n:Node,x:Node,History,MSA,EnvelopeCoordinates) => [PairwiseAlignment, EnvelopeCoordinates]
+/*
 
 \begin{algorithm}
 \caption{$\makepairguide(l,m,n,x,\history,\guidemsa,\envcoords)$}
@@ -159,6 +166,10 @@ The following algorithms are used by MCMC moves to perform various tasks.
 \Return $\alpha^{(mx)}, \envcoords^{(mx)}$
 \end{algorithmic}
 \end{algorithm}
+*/
+
+// MakeEnvelope: (Lx:SeqLen,Ly:Seqlen,a:PairwiseAlignment,K:Integer,EnvelopeCoordinates) => PairwiseAlignment
+/*
 
 \begin{algorithm}
 \caption{$\makeenvelope(\len_x,\len_y,a,K,\envcoords)$}
@@ -179,3 +190,5 @@ The following algorithms are used by MCMC moves to perform various tasks.
 \end{algorithmic}
 \end{algorithm}
 */
+
+
