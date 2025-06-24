@@ -1,16 +1,16 @@
 // To be implemented:
-// SampleSubtree
-// SamplePaths
-// logSampledPathsProb
-// SampleMidpoint
-// logSampledMidpointProb
-// AlignNodes
-// logAlignNodesProb
-// SplitAndAlign
-// logSplitAndAlignProb
-// AlignSubtree
-// PruneGraftAlign
-// PruneGraft
+// SampleSubtree: (RandomNumberGenerator, Set<Node>, Tree, Real) => [Set<Node>, Tree, Node, Set<Node>]
+// SamplePaths: (RandomNumberGenerator, Tree, Node, History, Parameters) => [StatePath, Real]
+// logSampledPathsProb: (Tree, Node, History, StatePath, Parameters) => Real
+// SampleMidpoint: (RandomNumberGenerator, l:Node, m:Node, n:Node, hln:History, phi_ln:StatePath, llm:BranchLength, Parameters) => [phi_lm:StatePath, phi_mn:StatePath, hm:History, p:Real]
+// logSampledMidpointProb: (l:Node, m:Node, n:Node, hln:History, phi_ln:StatePath, phi_lm:StatePath, phi_mn:StatePath, Parameters) => Real
+// AlignNodes: (m:Node, x:Node, hm:History, hx:History, lmx:BranchLength, amx:PairwiseAlignment, guidepair:PairwiseAlignment, K:Integer, envcoords:[SeqPos, SeqPos], Parameters) => [StatePath, History, Real]
+// logAlignNodesProb: (m:Node, x:Node, hm:History, hx:History, phi_mx:StatePath, guidepair:PairwiseAlignment, K:Integer, envcoords:[SeqPos, SeqPos], Parameters) => Real
+// SplitAndAlign: (l:Node, m:Node, n:Node, hln:History, phi_ln:StatePath, llm:BranchLength, lmn:BranchLength, lm:BranchLength, amn:PairwiseAlignment, amx:PairwiseAlignment, guidepair:PairwiseAlignment, K:Integer, envcoords:[SeqPos, SeqPos], Parameters) => [phi_lm:StatePath, phi_mn:StatePath, hm:History, p:Real]
+// logSplitAndAlignProb: (l:Node, m:Node, n:Node, hln:History, phi_ln:StatePath, phi_lm:StatePath, phi_mn:StatePath, amn:PairwiseAlignment, amx:PairwiseAlignment, guidepair:PairwiseAlignment, K:Integer, envcoords:[SeqPos, SeqPos], Parameters) => Real
+// AlignSubtree: (RandomNumberGenerator, Set<Node>, Tree, Real, History, Parameters) => [StatePath, History, Real]
+// PruneGraftAlign: (RandomNumberGenerator, Set<Node>, Tree, Real, History, Parameters) => [StatePath, History, Real]
+// PruneGraft: (RandomNumberGenerator, Set<Node>, Tree, Real, History, Parameters) => [StatePath, History, Real]
 
 // Use the following pseudocode to implement the algorithms
 // (return log-probabilities rather than probabilities for return values as appropriate)

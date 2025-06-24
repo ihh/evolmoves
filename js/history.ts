@@ -5,13 +5,14 @@
 import { History } from "./msa";
 
 // To be implemented:
-// AddBranch
-// DeleteBranch
-// SplitBranch
-// MergeBranches
-// MakeSubtree
-// MakePairGuide
-// MakeEnvelope
+// EnvelopeCoordinates: [Node, Node][] // List of pairs of nodes representing start and end coordinates for local envelopes
+// AddBranch: (m:Node,x:Node,hm:History,hx:History,lmx:BranchLength,amx:PairwiseAlignment) => History
+// DeleteBranch: (m:Node,x:Node,History) => [m:History, x:History, lmx:BranchLength, amx:PairwiseAlignment]
+// SplitBranch: (l:Node,m:Node,n:Node,History,llm:BranchLength,lmn:BranchLength,lm:BranchLength,amn:PairwiseAlignment,PairwiseAlignment) => History
+// MergeBranches: (l:Node,m:Node,n:Node,History) => [hln:History, llm:BranchLength, hm:History]
+// MakeSubtree: (Set<Node>, History) => History
+// MakePairGuide: (l:Node,m:Node,n:Node,x:Node,History,MSA,EnvelopeCoordinates) => [PairwiseAlignment, EnvelopeCoordinates]
+// MakeEnvelope: (Lx:SeqLen,Ly:Seqlen,a:PairwiseAlignment,K:Integer,EnvelopeCoordinates) => PairwiseAlignment
 
 // Use the following pseudocode to implement the algorithms
 /*

@@ -1,5 +1,5 @@
 
-import { Integer, Real, logSumExp } from "./mathutil";
+import { Integer, Real, logSumExp, RandomNumberGenerator } from "./mathutil";
 import { RateMatrix } from "./submat";
 import { PairHMM, PairHMMStateType, StateIndex, StatePath, StateTransitionMatrix, EmissionFunction, StateTypeFunction } from './hmm';
 import { SmidePairHMM, SmideStateIndex } from "./smide";
@@ -384,8 +384,8 @@ export class TriadForwardMatrix {
     }
 
     // Traceback: sample a state path given the forward matrix
-    // rng: () => Real, returns uniform random in [0,1)
-    traceback(rng: () => Real): TriadStateIndex[] {
+    // rng: RandomNumberGenerator, returns uniform random in [0,1)
+    traceback(rng: RandomNumberGenerator): TriadStateIndex[] {
         const path: TriadStateIndex[] = [];
         let pos = this.pathLength - 1;
         let state: TriadStateIndex = TriadStateIndex.EE;
@@ -432,13 +432,13 @@ export class TriadForwardMatrix {
  *
  * @param model TriadHMM (with null state eliminated)
  * @param path TriadStateIndex[] (path through reduced state space, i.e., no insdel except possibly at start/end)
- * @param rng function () => Real, returns uniform random in [0,1)
+ * @param rng function RandomNumberGenerator, returns uniform random in [0,1)
  * @returns TriadStateIndex[] (restored path with possible insdel states)
  */
 export function TriadRestoreNullState(
     model: TriadHMM,
     path: TriadStateIndex[],
-    rng: () => Real = Math.random
+    rng: RandomNumberGenerator = Math.random
 ): TriadStateIndex[] {
     const N = TriadHMM.NUM_STATES;
     const INSDEL = TriadStateIndex.ID;
@@ -475,92 +475,112 @@ export function TriadRestoreNullState(
 } 
 
 
-// SplitTriadPath (path: TriadStateIndex[]): [SmideStateIndex[], SmideStateIndex[]]
-// ComposePaths (path1: SmideStateIndex[], path2: SmideStateIndex[]): TriadStateIndex[]
+/**
+ * SplitTriadPath
+ * Given a path through the triad HMM, returns a pair of paths through the constituent
+ * Pair HMMs (joint and conditional), as described in the latex comments.
+ * 
+ * @param path TriadStateIndex[]
+ * @returns [SmideStateIndex[], SmideStateIndex[]]
+ */
+export function SplitTriadPath(path: TriadStateIndex[]): [SmideStateIndex[], SmideStateIndex[]] {
+    // f_y: for joint HMM (first coordinate)
+    function f_y(i: TriadStateIndex): SmideStateIndex | null {
+        switch (i) {
+            case TriadStateIndex.SS: return SmideStateIndex.SmideStateS;
+            case TriadStateIndex.EE: return SmideStateIndex.SmideStateE;
+            case TriadStateIndex.MM:
+            case TriadStateIndex.mI:
+            case TriadStateIndex.MD:
+                return SmideStateIndex.SmideStateM;
+            case TriadStateIndex.IM:
+            case TriadStateIndex.iI:
+                return SmideStateIndex.SmideStateI;
+            case TriadStateIndex.Ds:
+            case TriadStateIndex.Dm:
+            case TriadStateIndex.Di:
+            case TriadStateIndex.Dd:
+                return SmideStateIndex.SmideStateD;
+            default:
+                return null;
+        }
+    }
+    // f_z: for conditional HMM (second coordinate)
+    function f_z(i: TriadStateIndex): SmideStateIndex | null {
+        switch (i) {
+            case TriadStateIndex.SS: return SmideStateIndex.SmideStateS;
+            case TriadStateIndex.EE: return SmideStateIndex.SmideStateE;
+            case TriadStateIndex.MM:
+            case TriadStateIndex.IM:
+                return SmideStateIndex.SmideStateM;
+            case TriadStateIndex.sI:
+            case TriadStateIndex.mI:
+            case TriadStateIndex.iI:
+                return SmideStateIndex.SmideStateI;
+            case TriadStateIndex.MD:
+            case TriadStateIndex.ID:
+                return SmideStateIndex.SmideStateD;
+            default:
+                return null;
+        }
+    }
+    const y: SmideStateIndex[] = [];
+    const z: SmideStateIndex[] = [];
+    for (const s of path) {
+        const fy = f_y(s);
+        if (fy !== null) y.push(fy);
+        const fz = f_z(s);
+        if (fz !== null) z.push(fz);
+    }
+    return [y, z];
+}
 
-/*
-
-Convert a path through the triad HMM (\secref{tkftriad})
-into a pair of paths through the constituent
-Pair HMMs (\secref{tkfjoint} and \secref{tkfcond})
-
-\begin{eqnarray*}
-\splitpath(\statepath_1 \ldots \statepath_K) & = &
-\left(
-\concat_{k=1}^K(f_y(\statepath_k)),\ 
-\concat_{k=1}^K(f_z(\statepath_k))
-\right) \\
-f_y(i) & = & \left\{
-\begin{array}{ll}
-    \sta & \mbox{if $i = \triadstart$} \\
-    \fin & \mbox{if $i = \triadend$} \\
-    \mat & \mbox{if $i \in \{ \matmat, \matins, \matdel \}$} \\
-    \ins & \mbox{if $i \in \{ \insmat, \insdel \}$} \\
-    \del & \mbox{if $i \in \{ \delsta, \delmat, \delins, \deldel \}$} \\
-    \epsilon & \mbox{otherwise}
-\end{array}
-\right. \\
-f_z(i) & = & \left\{
-\begin{array}{ll}
-    \sta & \mbox{if $i = \triadstart$} \\
-    \fin & \mbox{if $i = \triadend$} \\
-    \mat & \mbox{if $i \in \{ \matmat, \insmat \}$} \\
-    \ins & \mbox{if $i \in \{ \stains, \matins, \insins \}$} \\
-    \del & \mbox{if $i \in \{ \matdel, \insdel \}$} \\
-    \epsilon & \mbox{otherwise}
-\end{array}
-\right.
-\end{eqnarray*}
-that is, if $ij$ is a two-character state,
-then $f_y(ij)$ returns $i$ only if $i$ is in uppercase
-and  $f_z(ij)$ returns $j$ only if $j$ is in uppercase;
-otherwise, both return the empty string
-(which the \concat\ operation then effectively removes).
-
-Conversely,
-for two state paths $\statepath,\statepath'$
-through HMMs with state spaces $\smide$
-where the state paths have matching lengths ($\desclen(\statepath)=\anclen(\statepath')$)
-we can define a composition operation,
-analogously to the one we defined for pairwise alignments
-\[
-\statepath \compose \statepath' = \composepaths(\statepath,\statepath')
-\]
-using the transducer update rules given in \secref{tkftriad}.
-The pseudocode for this is given in \algoref{composepaths}.
-
-\begin{algorithm}
-\caption{$\composepaths(\statepath,\statepath')$}
-\alglabel{composepaths}
-\index{\composepaths}
-\algrequire{Two state paths $\statepath,\statepath'$ with $\desclen(\statepath)=\anclen(\statepath')$}
-\algensure{State path $\statepath \compose \statepath'$ aligning ancestor of $\statepath$ with descendant of $\statepath'$}
-\begin{algorithmic}
-\State $i \gets 1$
-\State $j \gets 1$
-\State $\statepath'' \gets [\sta]$
-\State \While{$\statepath_i \neq \fin$}
-\State \If{$\statepath_i \neq \del$}
-\State \While{$\statepath'_{j+1} = \ins$}
-\State $j \gets j+1$
-\State $\statepath'' \gets \statepath'' + [\ins]$
-\EndWhile
-\EndIf
-\State $i \gets i+1$
-\State \If{$\statepath_i = \del$}
-\State $\statepath'' \gets \statepath'' + [\del]$
-\State \ElsIf{$\statepath_i \in \{\mat,\ins\}$}
-\State $j \gets j+1$
-\State \If{$\statepath_j = \mat$}
-\State $\statepath'' \gets \statepath'' + [\statepath_i]$
-\State \ElsIf{$\statepath_i = \mat$}
-\State $\statepath'' \gets \statepath'' + [\del]$
-\EndIf
-\EndIf
-\EndWhile
-\State $\statepath'' \gets \statepath'' + [\fin]$
-\\
-\Return $\statepath''$
-\end{algorithmic}
-\end{algorithm}
-*/
+/**
+ * ComposeTriadPath
+ * Given two state paths through (joint & conditional) HMMs with SmideStateIndex state spaces,
+ * returns a TriadStateIndex[] path through the triad HMM, as per the latex algorithm.
+ * 
+ * @param path1 SmideStateIndex[] (joint HMM)
+ * @param path2 SmideStateIndex[] (conditional HMM)
+ * @returns TriadStateIndex[]
+ */
+export function ComposeTriadPath(path1: SmideStateIndex[], path2: SmideStateIndex[]): TriadStateIndex[] {
+    // Helper to map a pair of SmideStateIndex to TriadStateIndex
+    function triadIndex(i: SmideStateIndex, j: SmideStateIndex): TriadStateIndex {
+        for (let k = 0; k < 13; ++k) {
+            const [a, b] = TriadStateToSmideStates(k as TriadStateIndex);
+            if (a === i && b === j) return k as TriadStateIndex;
+        }
+        throw new Error(`No TriadStateIndex for pair (${i},${j})`);
+    }
+    let i = 0, j = 0;
+    const n1 = path1.length, n2 = path2.length;
+    const result: TriadStateIndex[] = [];
+    // Start state
+    result.push(triadIndex(path1[i], path2[j]));
+    while (path1[i] !== SmideStateIndex.SmideStateE) {
+        if (path1[i] !== SmideStateIndex.SmideStateD) {
+            // Insert all consecutive insertions in path2
+            while (j + 1 < n2 && path2[j + 1] === SmideStateIndex.SmideStateI) {
+                j++;
+                result.push(triadIndex(path1[i], path2[j]));
+            }
+        }
+        i++;
+        if (path1[i] === SmideStateIndex.SmideStateD) {
+            result.push(triadIndex(path1[i], path2[j]));
+        } else if (path1[i] === SmideStateIndex.SmideStateM
+                || path1[i] === SmideStateIndex.SmideStateI) {
+            j++;
+            if (path2[j] === SmideStateIndex.SmideStateM
+                || path2[j] === SmideStateIndex.SmideStateD) {
+                result.push(triadIndex(path1[i], path2[j]));
+            } else {
+                throw new Error(`Unaccepted input token in path2: ${path2[j]} at index ${j}`);
+            }
+        }
+    }
+    // End state
+    result.push(triadIndex(path1[i], path2[j]));
+    return result;
+}

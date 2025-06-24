@@ -84,3 +84,5 @@ export function logHypergeom2F1(a: Integer, b: Integer, c: Integer, z: Real): Re
 
   return logSumExp(sum);
 }
+
+export type RandomNumberGenerator = () => Real;
