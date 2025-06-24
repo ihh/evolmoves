@@ -1,20 +1,7 @@
 // To be implemented:
-// SampleSubtree: (RandomNumberGenerator, Set<Node>, Tree, Real) => [Set<Node>, Tree, Node, Set<Node>]
-// SamplePaths: (RandomNumberGenerator, Tree, Node, History, Parameters) => [StatePath, Real]
-// logSampledPathsProb: (Tree, Node, History, StatePath, Parameters) => Real
-// SampleMidpoint: (RandomNumberGenerator, l:Node, m:Node, n:Node, hln:History, phi_ln:StatePath, llm:BranchLength, Parameters) => [phi_lm:StatePath, phi_mn:StatePath, hm:History, p:Real]
-// logSampledMidpointProb: (l:Node, m:Node, n:Node, hln:History, phi_ln:StatePath, phi_lm:StatePath, phi_mn:StatePath, Parameters) => Real
-// AlignNodes: (m:Node, x:Node, hm:History, hx:History, lmx:BranchLength, amx:PairwiseAlignment, guidepair:PairwiseAlignment, K:Integer, envcoords:[SeqPos, SeqPos], Parameters) => [StatePath, History, Real]
-// logAlignNodesProb: (m:Node, x:Node, hm:History, hx:History, phi_mx:StatePath, guidepair:PairwiseAlignment, K:Integer, envcoords:[SeqPos, SeqPos], Parameters) => Real
-// SplitAndAlign: (l:Node, m:Node, n:Node, hln:History, phi_ln:StatePath, llm:BranchLength, lmn:BranchLength, lm:BranchLength, amn:PairwiseAlignment, amx:PairwiseAlignment, guidepair:PairwiseAlignment, K:Integer, envcoords:[SeqPos, SeqPos], Parameters) => [phi_lm:StatePath, phi_mn:StatePath, hm:History, p:Real]
-// logSplitAndAlignProb: (l:Node, m:Node, n:Node, hln:History, phi_ln:StatePath, phi_lm:StatePath, phi_mn:StatePath, amn:PairwiseAlignment, amx:PairwiseAlignment, guidepair:PairwiseAlignment, K:Integer, envcoords:[SeqPos, SeqPos], Parameters) => Real
-// AlignSubtree: (RandomNumberGenerator, Set<Node>, Tree, Real, History, Parameters) => [StatePath, History, Real]
-// PruneGraftAlign: (RandomNumberGenerator, Set<Node>, Tree, Real, History, Parameters) => [StatePath, History, Real]
-// PruneGraft: (RandomNumberGenerator, Set<Node>, Tree, Real, History, Parameters) => [StatePath, History, Real]
-
-// Use the following pseudocode to implement the algorithms
-// (return log-probabilities rather than probabilities for return values as appropriate)
+// SampleSubtree: (RandomNumberGenerator, Set<Node>, Tree, p:Real) => [Set<Node>, Tree, Node, Set<Node>]
 /*
+
 \begin{algorithm}
 \caption{$\samplesubtree(\nodeset,\tree,p)$}
 \alglabel{samplesubtree}
@@ -42,36 +29,11 @@
 \Return $\nodeset', \tree', \rootnode, \leafset'$
 \end{algorithmic}
 \end{algorithm}
+*/
 
+// SamplePaths: (RandomNumberGenerator, Tree, Node, History, TKF92Params) => [StatePath, Real]
+/*
 
-\subsubsection{Proposals and probabilities}
-\index{\samplepaths}
-\index{\samplepathsprob}
-\index{\samplemid}
-\index{\samplemidprob}
-\index{\samplemidpairprob}
-\index{\samplepaths}
-\index{\alignnodes}
-\index{\alignnodesprob}
-\index{\splitalign}
-\index{\splitalignprob}
-
-The following algorithms come in pairs; one to propose (part of) a move,
-the other to calculate the probability of the proposed move.
-
-\begin{itemize}
-    \item \algoref{samplepaths}, \algoref{samplepathsprob}: given pairwise alignments along a set of branches, sample the corresponding state paths
-    \item \algoref{samplemid}, \algoref{samplemidprob}: given a state path along a branch, sample a midpoint
-\end{itemize}
-
-Relatedly, \algoref{samplemidpairprob} gives the probability that sampling state paths conditional on pairwise alignments (\algoref{samplepaths}) then sampling the split of those paths (\algoref{samplemid}) will yield a particular pair of pairwise alignments.
-
-Some of the MCMC moves themselves fall into this paired proposal/probability category too:
-
-\begin{itemize}
-    \item \algoref{alignnodes}, \algoref{alignnodesprob}: align two nodes on opposite ends of a branch
-    \item \algoref{splitalign}, \algoref{splitalignprob}: add a midpoint on a branch, and join a new subtree by aligning its root to the midpoint
-\end{itemize}
 
 \begin{algorithm}
 \caption{$\samplepaths(\tree',\rootnode,\history,\params)$}
@@ -93,6 +55,10 @@ Some of the MCMC moves themselves fall into this paired proposal/probability cat
 \Return $\psi, p$  \Comment{$p = \prob{\psi|\history}$}
 \end{algorithmic}
 \end{algorithm}
+*/
+
+// logSampledPathsProb: (Tree, Node, History, StatePath, TKF92Params) => Real
+/*
 
 \begin{algorithm}
 \caption{$\samplepathsprob(\tree',\rootnode,\history,\statepath,\params)$}
@@ -114,8 +80,10 @@ Some of the MCMC moves themselves fall into this paired proposal/probability cat
 \Return $p$  \Comment{$p = \prob{\statepath|\history}$}
 \end{algorithmic}
 \end{algorithm}
+*/
 
-
+// SampleMidpoint: (RandomNumberGenerator, l:Node, m:Node, n:Node, hln:History, phi_ln:StatePath, llm:BranchLength, TKF92Params) => [phi_lm:StatePath, phi_mn:StatePath, hm:History, p:Real]
+/*
 
 \begin{algorithm}
 \caption{$\samplemid(l,m,n,\history^{(ln)},\statepath^{(ln)},\ell_{lm},\params)$}
@@ -139,6 +107,10 @@ Some of the MCMC moves themselves fall into this paired proposal/probability cat
 \Return $\statepath^{(lm)}$, $\statepath^{(mn)}$, $\history^{(m)}$, $p$
 \end{algorithmic}
 \end{algorithm}
+*/
+
+// logSampledMidpointProb: (l:Node, m:Node, n:Node, hln:History, phi_ln:StatePath, phi_lm:StatePath, phi_mn:StatePath, TKF92Params) => Real
+/*
 
 \begin{algorithm}
 \caption{$\samplemidprob(l,m,n,\history,\statepath,\params)$}
@@ -162,8 +134,10 @@ Some of the MCMC moves themselves fall into this paired proposal/probability cat
 \Return $h$
 \end{algorithmic}
 \end{algorithm}
+*/
 
-
+// logSampledMidpairProb: (l:Node, m:Node, n:Node, h:History, TKF92Params) => Real
+/*
 \begin{algorithm}
 \caption{$\samplemidpairprob(l,m,n,\history,\params)$}
 \alglabel{samplemidpairprob}
@@ -186,36 +160,10 @@ Some of the MCMC moves themselves fall into this paired proposal/probability cat
 \Return $h$
 \end{algorithmic}
 \end{algorithm}
+*/
 
-
-\subsection{MCMC components}
-
-\subsubsection{Align node to node}
-\seclabel{alignnodes}
-\index{\alignnodes}
-\index{\alignnodesprob}
-
-We are given the following:
-\begin{itemize}
-    \item two histories, consisting of trees rooted (respectively) at node $m$ and node $x$,
-    each labeled with branch lengths, sequence lengths at each node, and pairwise alignments on each branch:
-    $\history^{(m)} = (\nodeset^{(m)},\tree^{(m)},\branch^{(m)},\len^{(m)},\pairwise^{(m)})$
-    and
-    $\history^{(x)} = (\nodeset^{(x)},\tree^{(x)},\branch^{(x)},\len^{(x)},\pairwise^{(x)})$
-    \item the length $\ell$ of the new branch $\canonical{mx}$;
-    \item $\guidepair \in \allpairwise\left(\len^{(m)}_m,\len^{(x)}_x\right)$, a pairwise guide alignment for constructing an alignment envelope;
-    \item $K$, the band width for the alignment envelope;
-    \item $\envcoords = [c_1,c_2]$ where $c_1,c_2 \in \naturals \times \naturals$ are the start and end coordinates for the local alignment envelope (if an empty list is passed in here, then \makeenvelope\ will use a global rather than a local envelope);
-    \item the model parameters $\params$.
-\end{itemize}
-Our goal is to attach nodes $m$ and $x$, creating a new branch $(m,x)$
-with an associated pairwise alignment $a$ and state path $\statepath$.
-The newly joined tree will (for our purposes) be rooted at $m$.
-
-We return the new labeled tree and state path, and a Hastings ratio.
-
-The pseudocode is shown in \algoref{alignnodes}.
-A separate subroutine for calculating the proposal likelihood is given in \algoref{alignnodesprob}.
+// AlignNodes: (m:Node, x:Node, hm:History, hx:History, lmx:BranchLength, amx:PairwiseAlignment, guidepair:PairwiseAlignment, K:Integer, envcoords:[SeqPos, SeqPos], TKF92Params) => [StatePath, History, Real]
+/*
 
 \begin{algorithm}
 \caption{$\alignnodes(m,x,\history^{(m)},\history^{(x)},\ell,\guidepair,K,\envcoords,\params)$}
@@ -237,7 +185,10 @@ A separate subroutine for calculating the proposal likelihood is given in \algor
 \Return $\statepath$, $\history^{(mx)}$, $h$
 \end{algorithmic}
 \end{algorithm}
+*/
 
+// logAlignNodesProb: (m:Node, x:Node, hm:History, hx:History, phi_mx:StatePath, guidepair:PairwiseAlignment, K:Integer, envcoords:[SeqPos, SeqPos], TKF92Params) => Real
+/*
 
 \begin{algorithm}
 \caption{$\alignnodesprob(m,x,\history,\statepath^{(mx)},\guidepair,K,\envcoords,\params)$}
@@ -261,48 +212,10 @@ A separate subroutine for calculating the proposal likelihood is given in \algor
 \Return $h$
 \end{algorithmic}
 \end{algorithm}
+*/
 
-
-
-\subsubsection{Align node to midpoint of branch}
-\seclabel{splitalign}
-\index{\splitalign}
-\index{\splitalignprob}
-
-We are given the following:
-\begin{itemize}
-    \item two histories, rooted (respectively) at node $l$ and node $x$,
-    each labeled with branch lengths, sequence lengths at each node, and pairwise alignments on each branch:
-    $\history^{(ln)} = (\nodeset^{(ln)},\tree^{(ln)},\branch^{(ln)},\len^{(ln)},\pairwise^{(ln)})$
-    and
-    $\history^{(x)} = (\nodeset^{(x)},\tree^{(x)},\branch^{(x)},\len^{(x)},\pairwise^{(x)})$
-    \item a designated node $n \in \nodeset^{(ln)}$ that is a direct child of $l$;
-    \item a state path $\statepath^{(ln)} \in \smide^+$ associated with branch $(l,n)$, which is required to be a sample from $\prob{\statepath^{(ln)}|\pairwise^{(ln)}}$ (we could sample this directly, using \algoref{PairwiseTraceback} from \secref{PairwiseTraceback}, but in all situations where this subroutine is called, we will already have such a state path, so we may as well re-use it);
-    \item a node $m \notin \nodeset^{(ln)} \cup \nodeset^{(x)}$ to be inserted between $l$ and $n$;
-    \item the new branch lengths $\ell_{lm}$ (which must be $\leq \branch^{(ln)}_{\canonical{ln}}$) and $\ell_{mx}$;
-    \item $\guidemsa$, a guide MSA for constructing an alignment envelope;
-    \item $\envcoords = [a_1,a_2]$ where $a_1,a_2$ are node-to-coordinate maps of the form $a:\nodeset \to \naturals$. These are the optional coordinates for the local alignment envelope; if an empty list is passed in place of $\envcoords$, then a global alignment envelope will be used instead of a local one;
-    \item the model parameters $\params$.
-\end{itemize}
-Our goal is to split branch $\canonical{ln}$ by inserting a midpoint node $m$
-(thus replacing $\canonical{ln}$ with $\canonical{lm} + \canonical{mn}$),
-split $\statepath^{(ln)}$ into $\statepath^{(lm)} \cdot \statepath^{(mn)}$
-(thereby inferring a sequence length $\len_m$ and probability profile for node $m$),
-and then attach the new node $m$ to node $x$, creating a new branch $(m,x)$
-with an associated state path $\statepath$ and pairwise alignment $a$
-(this latter step uses the node-to-node-alignment of \secref{alignnodes}).
-The newly joined tree will (for our purposes) be rooted at $l$.
-
-In constructing the banded alignment envelope for the pairwise alignment,
-we face the complication that node $m$ may not exist
-in the guide MSA, or may have a different length than it currently does. To deal with this, we pick
-the closest node to $x$ in $\{l,n\}$,
-use this node to deduce an implicit alignment between $x$ and $n$, and hence construct an alignment envelope.
-
-We return the new pairwise alignments, the new state paths, and a Hastings ratio-like term.
-
-The pseudocode is shown in \algoref{splitalign}.
-A separate subroutine for calculating the proposal likelihood is given in \algoref{splitalignprob}.
+// SplitAndAlign: (l:Node, m:Node, n:Node, hln:History, phi_ln:StatePath, llm:BranchLength, lmn:BranchLength, lm:BranchLength, amn:PairwiseAlignment, amx:PairwiseAlignment, guidepair:PairwiseAlignment, K:Integer, envcoords:[SeqPos, SeqPos], TKF92Params) => [phi_lm:StatePath, phi_mn:StatePath, hm:History, p:Real]
+/*
 
 \begin{algorithm}
 \caption{$\splitalign(l,m,n,x,\history^{(ln)},\history^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$}
@@ -320,6 +233,10 @@ A separate subroutine for calculating the proposal likelihood is given in \algor
 \end{algorithmic}
 \end{algorithm}
 
+*/
+
+// logSplitAndAlignProb: (l:Node, m:Node, n:Node, hln:History, phi_ln:StatePath, phi_lm:StatePath, phi_mn:StatePath, amn:PairwiseAlignment, amx:PairwiseAlignment, guidepair:PairwiseAlignment, K:Integer, envcoords:[SeqPos, SeqPos], TKF92Params) => Real
+/*
 
 \begin{algorithm}
 \caption{$\splitalignprob(l,m,n,x,\history,\statepath,\guidemsa,K,\envcoords,\params)$}
@@ -337,25 +254,10 @@ A separate subroutine for calculating the proposal likelihood is given in \algor
 \Return $h$
 \end{algorithmic}
 \end{algorithm}
+*/
 
-\subsection{MCMC moves}
-
-\subsubsection{Realign subtree}
-\seclabel{alignsubtree}
-\index{\alignsubtree}
-\index{\samplesubtree}
-
-A subtree-aligning move joins a collection of subtrees
-via a branch-aligning move followed (optionally) by a series of branch-splitting moves.
-The list of subtrees to be joined is constructed by working backwards from the target tree,
-successively deleting and merging branches.
-Although in principle the target tree could be any tree,
-in the MCMC kernels we're using it will just be the same tree that we started with;
-so the move as a whole doesn't actually rearrange the tree topology,
-just the alignment.
-
-The pseudocode to realign the subtree is in \algoref{alignsubtree},
-and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
+// AlignSubtree: (RandomNumberGenerator, Set<Node>, Tree, Real, History, TKF92Params) => [StatePath, History, Real]
+/*
 
 \begin{algorithm}
 \caption{$\alignsubtree(\nodeset',\tree',\rootnode,\leafset',\history,K,\params)$}
@@ -407,29 +309,13 @@ and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 \Return $\history', h$
 \end{algorithmic}
 \end{algorithm}
+*/
 
 
-\subsubsection{Subtree prune and regraft with alignment (SPRA)}
-\seclabel{prunegraftalign}
-\index{\prunegraftalign}
+// PruneGraftAlign: (RandomNumberGenerator, Set<Node>, Tree, Real, History, TKF92Params) => [StatePath, History, Real]
+/*
 
-\includegraphics{SPR.pdf}
-
-The generalized subtree-prune-regraft-align (SPRA) move
-involves deleting a branch $x-j$,
-removing the node $j$ (which now has degree 2) so that $i-j-k$ becomes $i-k$,
-and attaching node $x$ to a new node $m$
-that has been inserted as a midpoint into branch $l-n$ (forming $l-m-n$).
-Branch $l-n$ can be any branch in the $i-k$ subtree, although
-if $\canonical{ik}=\canonical{ln}$ then we are just reattaching to the same branch,
-so the proposal distribution should generally try to avoid that.
-The attachment of $x$ to $m$ first involves a traceback through a pairwise alignment (\secref{PairwiseTraceback})
-to obtain a state path for branch $l-n$,
-followed by a branch-splitting move (\secref{splitalign})
-to create node $m$ and attach node $x$ to it.
-
-The pseudocode for this move is shown in \algoref{prunegraftalign}.
-
+/*
 \begin{algorithm}
 \caption{$\prunegraftalign(i,j,x,l,n,\history,\ell_{lm},\ell_{mx},K,\params)$}
 \alglabel{prunegraftalign}
@@ -460,7 +346,10 @@ The pseudocode for this move is shown in \algoref{prunegraftalign}.
 \Return $\history', h$
 \end{algorithmic}
 \end{algorithm}
+*/
 
+// PruneGraft: (RandomNumberGenerator, Set<Node>, Tree, Real, History, TKF92Params) => [StatePath, History, Real]
+/*
 \subsubsection{Subtree prune and regraft without alignment (SPR)}
 \seclabel{prunegraft}
 \index{\prunegraft}
