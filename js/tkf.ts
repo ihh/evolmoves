@@ -1,9 +1,10 @@
 
-import { Integer, Real } from "./mathutil";
+import { Integer, Real, logSumExp } from "./mathutil";
 import { RateMatrix } from "./submat";
-import { PairHMM, PairHMMStateType, StateIndex, StatePath } from './hmm';
+import { PairHMM, PairHMMStateType, StateIndex, StatePath, StateTransitionMatrix, EmissionFunction, StateTypeFunction } from './hmm';
 import { SmidePairHMM, SmideStateIndex } from "./smide";
 import { Alphabet, SymIndex } from "./sequence";
+import { all } from "mathjs";
 
 export type TKF92IndelParams = {
     lambda: Real; // insertion rate
@@ -187,7 +188,9 @@ export function TriadStateToSmideStates(state: TriadStateIndex): [SmideStateInde
     }
 }
 
-export enum MidAlphabet {
+export const MidAlphabet: Alphabet = ['N', 'M', 'I', 'D'];
+
+export enum MidAlphabetSymIndex {
     M = 1,
     I = 2,
     D = 3
@@ -222,8 +225,8 @@ export class TriadHMM implements PairHMM {
                 } else if (i1 !== SmideStateIndex.SmideStateD && j2 === SmideStateIndex.SmideStateI && j1 === i1) {
                     this.t[i][j] = tCond[i2][j2];
                 } else if (j === TriadStateIndex.EE
-                          || (j1 === SmideStateIndex.SmideStateM || j1 === SmideStateIndex.SmideStateI)
-                          && (j2 === SmideStateIndex.SmideStateM || i1 === SmideStateIndex.SmideStateD)) {
+                          || ((j1 === SmideStateIndex.SmideStateM || j1 === SmideStateIndex.SmideStateI)
+                           && (j2 === SmideStateIndex.SmideStateM || i1 === SmideStateIndex.SmideStateD))) {
                     this.t[i][j] = tJoint[i1][j1] * tCond[i2][j2];
                 } else if (j1 === SmideStateIndex.SmideStateD && j2 === i2) {
                     this.t[i][j] = tJoint[i1][j1];
@@ -235,12 +238,38 @@ export class TriadHMM implements PairHMM {
     // PairHMM interface stubs
 
     // Returns the number of states
-    numStates(): Integer {
+    getNumStates(): Integer {
         return TriadHMM.NUM_STATES;
     }
 
+    getAlphabet(): Alphabet {
+        return MidAlphabet;
+    }
+    getTransitionMatrix(): StateTransitionMatrix {
+        return this.t.map(row => [...row]);
+    }
+    getEmissionFunction(): EmissionFunction {
+        return (state: StateIndex,
+                ancestorSymbol: SymIndex | null,
+                descendantSymbol: SymIndex | null): Real => {
+            if (ancestorSymbol !== null)
+                return 0;
+            if (state === TriadStateIndex.SS || state === TriadStateIndex.EE)
+                return descendantSymbol === null ? 1 : 0;
+            // For other states, return 1 for M, I, D symbols, 0 otherwise
+            const sym = descendantSymbol as MidAlphabetSymIndex;
+            return (((sym === MidAlphabetSymIndex.M && state === TriadStateIndex.MM)
+                 || (sym === MidAlphabetSymIndex.I && TriadStateType(state) === PairHMMStateType.StateTypeI)
+                 || (sym === MidAlphabetSymIndex.D && TriadStateType(state) === PairHMMStateType.StateTypeD))
+                   ? 1 : 0);
+        };
+    }
+    getStateTypeFunction(): StateTypeFunction {
+        return TriadStateType;
+    }
+
     // Returns the transition probability from state i to state j
-    transition(i: TriadStateIndex, j: TriadStateIndex): number {
+    getTransition(i: TriadStateIndex, j: TriadStateIndex): Real {
         return this.t[i][j];
     }
 
@@ -249,52 +278,11 @@ export class TriadHMM implements PairHMM {
         this.t[i][j] = value;
     }
 
-    // Returns the emission probability for a given state and symbol
-    emission(state: TriadStateIndex, symbol: SymIndex): number {
-        // TriadHMM emits only MidAlphabet symbols; stub returns 1 for now
-        return 1;
-    }
-
-    // Returns the type of the given state
-    stateType(state: TriadStateIndex): PairHMMStateType {
-        return TriadStateType(state as TriadStateIndex);
-    }
-    // Returns the list of all states
-    states(): TriadStateIndex[] {
-        return Array.from({ length: TriadHMM.NUM_STATES }, (_, i) => i);
-    }
 }
-// TriadHMM
-// Implements PairHMM interface where the input is empty & the output is a MidAlphabet sequence
-// Exposes direct write methods on the underlying transition matrix, to allow TriadElim to modify it
-
-// TriadStateIndex enum:
-/* There are 13 states (see above for two-letter case-sensitive abbreviations):
-\triadstart, \stains, \matmat, \matins, \matdel, \insmat, \insins, \insdel, \delsta, \delmat, \delins, \deldel, \triadend
-*/
-
-
-
-
 
 /*
-The transition matrix has the general form
 
-\[
-t_{ik,jl} = \left\{ \begin{array}{ll}
-0 & \mbox{if $jl=\triadstart$ or $ik=\triadend$} \\
-\tz{kl} & \mbox{if $i \neq \del$, $l=\ins$, and $j=\toLower(i)$} \\
-\ty{ij}\tz{kl} & \mbox{if $j \in \{ \mat,\ins \}$ and $l \in \{ \mat,\del \}$} \\
-\ty{ij} & \mbox{if $j = \del$ and $l = \toLower(k)$} \\
-\ty{ij}\tz{kl} & \mbox{if $jl=\triadend$} \\
-0 & \mbox{otherwise}
-\end{array} \right.
-\]
-
-Here "ik" and "jl" represent TriadStateIndex's that can be converted to pairs of SmideStateIndex's (i,k) and (j,l) by the TriadStateToSmideStates() function
-
-Use the above to implement the HMM's transition matrix algorithmically using the formula,
-then include the following alternate explicit form as a separate test function to compute it directly (that can be moved to a test file in due course):
+Implement the following explicit form of the transition matrix as a separate test function to compute it directly (that can be moved to a test file in due course):
 
 \begin{eqnarray*}
 \lefteqn{{\bf t} = } & & \\
@@ -318,57 +306,174 @@ then include the following alternate explicit form as a separate test function t
 \end{eqnarray*}
 */
 
-// Builder methods:
-// TKFTriad (m1: TKFJointPairHMM, m2: TKFCondPairHMM): TriadHMM
-// This is the constructor, it just delegates to the above-described algorithmic form to set the transition matrix
 
 // TKFTriadElim (m: TriadHMM): TriadHMM
-// Eliminates \insdel, summing over transitions "through" it
-// Leaves \insdel in place, but with no in/out transitions.
-// Other states' updated transition probabilities account for paths through \insdel.
-// eliminateNullTriadState(t: TriadHMM): TriadHMM
+// Eliminates the null state (insdel, index 7) from the TriadHMM transition matrix
+// by summing over all paths that pass through insdel, as per standard null-state elimination.
+// Returns a new TriadHMM with the updated transition matrix (insdel state remains, but has no in/out transitions).
+export function TKFTriadElim(m: TriadHMM): TriadHMM {
+    const N = TriadHMM.NUM_STATES;
+    const INSDEL = TriadStateIndex.ID;  // null state
+    // Deep copy of transition matrix
+    const t = m.getTransitionMatrix().map(row => [...row]);
+    // Compute the geometric sum for self-loop at insdel
+    const q = t[INSDEL][INSDEL];
+    const qsum = q < 1 ? 1 / (1 - q) : 0;
+    // For all i != insdel, j != insdel, add paths that go through insdel
+    for (let i = 0; i < N; i++) {
+        if (i === INSDEL) continue;
+        for (let j = 0; j < N; j++) {
+            if (j === INSDEL) continue;
+            // Add t[i][insdel] * qsum * t[insdel][j]
+            const via = t[i][INSDEL] * qsum * t[INSDEL][j]
+            t[i][j] += via;
+        }
+    }
+    // Remove all transitions into and out of insdel (including self-loop)
+    for (let i = 0; i < N; i++) {
+        t[i][INSDEL] = 0;
+        t[INSDEL][i] = 0;
+    }
+    // Build new TriadHMM with the updated transition matrix
+    const elim = Object.create(Object.getPrototypeOf(m)) as TriadHMM;
+    elim.t = t;
+    return elim;
+}
 
-// TriadForwardMatrix - Forward DP for TriadHMM - assume eliminated null state
-// Single (output) sequence represents a path through a SmidePairHMM with start & end stripped.
-// Overall initialization follows SmideForwardMatrix, but with no X sequence or substitution terms.
-//  Traceback for TriadHMM - follows structure of SmideForwardMatrix traceback method, but no M or D states
-//   traceback (rng: () => Real): TriadStateIndex[];
-//  Constructor (TriadHMM, strippedPath: SmideStateIndex[]):
-//   General structure follows SmideForwardMatrix, but with no match or delete states.
-//   Inner loop dispatches on whether each "output symbol" (SmideStateIndex) is M, I, or D.
+// TriadForwardMatrix - Forward DP for TriadHMM (null state eliminated)
+export class TriadForwardMatrix {
+    public logF: Real[][];
+    public model: TriadHMM;
+    public pathLength: Integer;
+    public nStates: Integer;
+    public output: MidAlphabetSymIndex[];
+
+    constructor(model: TriadHMM, output: MidAlphabetSymIndex[]) {
+        this.model = model;
+        this.output = output;
+        this.nStates = model.getNumStates();
+        this.pathLength = output.length + 2; // +2 for start/end
+        // f[pos][state]: forward probability at position pos, state
+        this.logF = Array.from({ length: this.pathLength }, () =>
+            Array(this.nStates).fill(-Infinity)
+        );
+
+        // Initialization: only start state at position 0
+        this.logF[0][TriadStateIndex.SS] = 0; 
+
+        // DP
+        const emitFunc = model.getEmissionFunction();
+        const trans = model.getTransitionMatrix();
+        const logTrans = trans.map(row => row.map(p => Math.log(p)));
+        const allStates : TriadStateIndex[] = Array.from({ length: this.nStates }, (_, i) => i as TriadStateIndex);
+        const allEmitStates : TriadStateIndex[] = allStates.filter(s => s !== TriadStateIndex.SS && s !== TriadStateIndex.EE && s !== TriadStateIndex.ID);
+        for (let pos = 1; pos < this.pathLength; pos++) {
+            allEmitStates.forEach((j) => {
+                const sym = this.output[pos - 1];
+                const emitProb = emitFunc(j, null, sym);
+                if (emitProb == 1)
+                    this.logF[pos][j] = logSumExp (allStates.map((i:Integer) =>
+                                         logTrans[i][j] + this.logF[pos - 1][i]));
+            });
+        }
+        this.logF[this.pathLength - 1][TriadStateIndex.EE] = logSumExp(
+            allStates
+            .filter((i: TriadStateIndex) => i !== TriadStateIndex.EE) // all incoming except EE
+            .map((i: TriadStateIndex) =>
+                 this.logF[this.pathLength - 1][i] + logTrans[i][TriadStateIndex.EE]));
+    }
+
+    // Traceback: sample a state path given the forward matrix
+    // rng: () => Real, returns uniform random in [0,1)
+    traceback(rng: () => Real): TriadStateIndex[] {
+        const path: TriadStateIndex[] = [];
+        let pos = this.pathLength - 1;
+        let state: TriadStateIndex = TriadStateIndex.EE;
+        path.unshift(state);
+
+        const emitFunc = this.model.getEmissionFunction();
+        const trans = this.model.getTransitionMatrix();
+        const logTrans = trans.map(row => row.map(p => Math.log(p)));
+        const allStates : TriadStateIndex[] = Array.from({ length: this.nStates }, (_, i) => i as TriadStateIndex);
+
+        while (pos > 0) {
+            // At position pos, state, find possible previous states
+            const prevs: { i: TriadStateIndex, prob: Real }[] = [];
+            const prevPos = state === TriadStateIndex.EE ? pos : (pos - 1);
+            const logIncoming = allStates.map((i: Integer) => this.logF[prevPos][i] + logTrans[i][state]);
+            const maxLogIncoming = Math.max(...logIncoming);
+            const shiftedLogIncoming = logIncoming.map((l:Real) => l - maxLogIncoming); // Normalize for numerical stability
+            const norm = logSumExp(shiftedLogIncoming);
+            const pIncoming = shiftedLogIncoming.map((l: Real) => Math.exp(l - norm)); // Convert to probabilities
+            let r: Real = rng();
+            let prev: TriadStateIndex = 0;
+            while (pIncoming[prev] < r && prev < this.nStates) {
+                r -= pIncoming[prev];
+                prev++;
+            }
+            
+            path.unshift(prev);
+            state = prev;
+            pos--;
+        }
+        path.unshift(TriadStateIndex.SS); // Start state
+        return path;
+    }
+}
 
 
-// Null state restoration for triad 
-// TriadRestoreNullState (model: Triad, path: TriadStateIndex[]): TriadStateIndex[]
-/*
-\begin{algorithm}
-\caption{$\restorestates(M,\Psi,\psi)$}
-\index{\restorestates}
-\alglabel{RestoreNull}
-\algrequire{$M=(\states,\alphabet,{\bf t},{\bf e},\statetype)$, $\Psi \subset \states$, $\psi \in (\states \setminus \Psi)^\ast$}
-\algensure{$\statepath \sim \prob{\statepath|\psi}$}
-\begin{algorithmic}
-\State ${\bf u} \gets {\bf I} + {\bf b}({\bf I} - {\bf d})^{-1}$
-\Comment{${\bf b}$,${\bf d}$ defined in \secref{NullStateElimination}}
-\State $\psi, k \gets \pop(\psi)$ \Comment{$k=\statepath_E$}
-\State $\statepath \gets [\statepath_E]$
-\State $p \gets 1$
-\Repeat
-  \State $\psi, i \gets \pop(\psi)$
-  \Repeat
-    \State $Z \gets \sum_j u_{ij} t_{jk}$
-    \State $q_j \gets u_{ij} t_{jk} / Z$ for all $j \in \states$
-    \State Sample $k \sim \prob{k=j} = q_j$
-    \State $k \gets j$
-    \State $\statepath \gets [k] + \statepath$
-    \State $p \gets p q_k$
-    \Until{$k = i$}
-  \Until{$k = \statepath_S$}
-\\
-\Return $\statepath$, $p$
-\end{algorithmic}
-\end{algorithm}
-*/
+// Null state restoration for triad
+
+/**
+ * Restores the null state (insdel, index 7) in a TriadHMM state path that was eliminated.
+ * Given a TriadHMM model (with null state eliminated) and a path through the reduced state space,
+ * samples a full path through the original state space (with null state) according to the correct distribution.
+ * Returns the restored path.
+ *
+ * @param model TriadHMM (with null state eliminated)
+ * @param path TriadStateIndex[] (path through reduced state space, i.e., no insdel except possibly at start/end)
+ * @param rng function () => Real, returns uniform random in [0,1)
+ * @returns TriadStateIndex[] (restored path with possible insdel states)
+ */
+export function TriadRestoreNullState(
+    model: TriadHMM,
+    path: TriadStateIndex[],
+    rng: () => Real = Math.random
+): TriadStateIndex[] {
+    const N = TriadHMM.NUM_STATES;
+    const INSDEL = TriadStateIndex.ID;
+    // Get original transition matrix (with null state)
+    const t = model.getTransitionMatrix();
+    // Compute geometric sum for self-loop at insdel
+    const q = t[INSDEL][INSDEL];
+    const qsum = q < 1 ? 1 / (1 - q) : 0;  // = sum_{k=0}^\infty (t_{ID,ID})^k
+
+    // Work backwards through the reduced path, restoring null states
+    // The algorithm is as in the pseudocode: for each transition i->k in the reduced path,
+    // sample a sequence of states (possibly with insdel) connecting i to k.
+
+    // Start from the end state
+    if (path.length < 2) {
+        throw new Error("Path must have at least two states (start and end).");
+    }
+    let restored: TriadStateIndex[] = [path[path.length - 1]];
+
+    // Work backwards through the reduced path
+    for (let p = path.length - 1; p > 0; p--) {
+        const i = path[p-1];
+        let k = path[p];
+        // Insert possible null states between i and k
+        while (true) {
+            const pDirect = t[i][k];
+            const pIndirect = t[i][INSDEL] * qsum * t[INSDEL][k];
+            k = (rng() < pDirect / (pDirect + pIndirect)) ? i : INSDEL;
+            restored.unshift(k);
+            if (k === i) break;
+        }
+    }
+    return restored;
+} 
+
 
 // SplitTriadPath (path: TriadStateIndex[]): [SmideStateIndex[], SmideStateIndex[]]
 // ComposePaths (path1: SmideStateIndex[], path2: SmideStateIndex[]): TriadStateIndex[]
