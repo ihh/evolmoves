@@ -64,6 +64,20 @@ export class DenseRateMatrix implements RateMatrix {
     return math.expm(scaledMatrix) ;
   }
 
+  // Joint distribution at time t, i.e. P(i,j|t) = pi[i] * exp(rate[i][j]*t)
+  joint(t: Real): math.Matrix {
+    const eqmProbs = this.getEqmProbs();
+    const expMatrix = this.exp(t);
+    const jointMatrix = math.zeros(this.matrix.length, this.matrix.length) as math.Matrix;
+
+    for (let i = 0; i < this.matrix.length; i++) {
+      for (let j = 0; j < this.matrix.length; j++) {
+        jointMatrix.set([i, j], eqmProbs[i] * expMatrix.get([i, j]));
+      }
+    }
+    return jointMatrix;
+  }
+
   // Return the matrix as a SparseMatrix
   getMatrix(): math.Matrix {
     return math.matrix(this.matrix);
