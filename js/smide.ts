@@ -1,4 +1,4 @@
-import { Integer, Real, logSumExp } from './mathutil'
+import { Integer, Real, logSumExp, RandomNumberGenerator } from './mathutil'
 import { PairHMM, StateIndex, PairHMMStateType, StatePath } from './hmm'
 import { SeqPos, SeqLen } from './sequence'
 import { AlignmentEnvelope } from './envelope'
@@ -205,8 +205,107 @@ export class SmideForwardMatrix {
     return this.logForward + this.logDelTotal + this.logInsTotal;
   }
 
-  // To be implemented: Stochastic Forward traceback
-  // traceback(uniformRng: () => Real): { path: StatePath, logProb: Real };
+  // Stochastic Forward traceback: sample a state path from the forward matrix
+  traceback(uniformRng: RandomNumberGenerator): { path: StatePath, logProb: Real } {
+    const path: StatePath = [];
+    let i = this.x.length;
+    let j = this.y.length;
+    let k = SmideStateIndex.SmideStateE;
+    path.unshift(k);
+
+    // Compute log probability of the sampled path
+    let logPathProb = 0;
+
+    // Helper to get possible previous states and their (i',j') offsets
+    const prevStates = (state: SmideStateIndex): { prev: SmideStateIndex, di: number, dj: number }[] => {
+      switch (state) {
+        case SmideStateIndex.SmideStateM:
+          return [
+            { prev: SmideStateIndex.SmideStateM, di: -1, dj: -1 },
+            { prev: SmideStateIndex.SmideStateI, di: -1, dj: -1 },
+            { prev: SmideStateIndex.SmideStateD, di: -1, dj: -1 },
+            { prev: SmideStateIndex.SmideStateS, di: -1, dj: -1 }
+          ];
+        case SmideStateIndex.SmideStateI:
+          return [
+            { prev: SmideStateIndex.SmideStateM, di: 0, dj: -1 },
+            { prev: SmideStateIndex.SmideStateI, di: 0, dj: -1 },
+            { prev: SmideStateIndex.SmideStateD, di: 0, dj: -1 },
+            { prev: SmideStateIndex.SmideStateS, di: 0, dj: -1 }
+          ];
+        case SmideStateIndex.SmideStateD:
+          return [
+            { prev: SmideStateIndex.SmideStateM, di: -1, dj: 0 },
+            { prev: SmideStateIndex.SmideStateI, di: -1, dj: 0 },
+            { prev: SmideStateIndex.SmideStateD, di: -1, dj: 0 },
+            { prev: SmideStateIndex.SmideStateS, di: -1, dj: 0 }
+          ];
+        case SmideStateIndex.SmideStateE:
+          return [
+            { prev: SmideStateIndex.SmideStateM, di: 0, dj: 0 },
+            { prev: SmideStateIndex.SmideStateI, di: 0, dj: 0 },
+            { prev: SmideStateIndex.SmideStateD, di: 0, dj: 0 },
+            { prev: SmideStateIndex.SmideStateS, di: 0, dj: 0 }
+          ];
+        default:
+          return [];
+      }
+    };
+
+    // Start from E, walk back to S
+    while (k !== SmideStateIndex.SmideStateS) {
+      let candidates: { prev: SmideStateIndex, di: number, dj: number, logF: Real, logTrans: Real }[] = [];
+      for (const { prev, di, dj } of prevStates(k)) {
+        const ni = i + di;
+        const nj = j + dj;
+        if (ni < 0 || nj < 0) continue;
+        // Only consider valid transitions
+        let logF: Real;
+        if (prev === SmideStateIndex.SmideStateS) {
+          // Only allow S at (0,0)
+          if (ni !== 0 || nj !== 0) continue;
+          logF = 0;
+        } else {
+          logF = this.getLogF(ni, nj, prev);
+        }
+        const logTrans = this.logTrans[prev][k];
+        if (logF > -Infinity && logTrans > -Infinity) {
+          candidates.push({ prev, di, dj, logF, logTrans });
+        }
+      }
+      if (candidates.length === 0) {
+        throw new Error('No valid traceback path found');
+      }
+      // Compute normalized probabilities in log-space
+      const logProbs = candidates.map(c => c.logF + c.logTrans);
+      const logSum = logSumExp(logProbs);
+      // Sample previous state
+      let r = uniformRng();
+      let acc = 0;
+      let chosenIdx = 0;
+      for (let idx = 0; idx < candidates.length; ++idx) {
+        const prob = Math.exp(logProbs[idx] - logSum);
+        acc += prob;
+        if (r <= acc) {
+          chosenIdx = idx;
+          break;
+        }
+      }
+      const chosen = candidates[chosenIdx];
+      // Update logPathProb
+      logPathProb += logProbs[chosenIdx] - logSum;
+      // Step back
+      i += chosen.di;
+      j += chosen.dj;
+      k = chosen.prev;
+      path.unshift(k);
+    }
+
+    // Compute logProb of the path (normalized by forward probability)
+    const logForward = this.getLogForward();
+    return { path, logProb: logPathProb - logForward };
+  }
+  // traceback(uniformRng: RandomNumberGenerator): { path: StatePath, logProb: Real };
   /*
 \begin{algorithm}
 \caption{$\fwdtrace(M,F)$}
@@ -231,13 +330,6 @@ $F \equiv \fwdmatrix(\seqx,\seqy,V,M)$}
 \end{algorithmic}
 \end{algorithm}
   */
-
-  traceback(uniformRng: () => Real): { path: StatePath, logProb: Real } {
-    // This method is not implemented in this example.
-    // It would typically reconstruct the state path from the logF matrix
-    // using the envelope to guide the traceback.
-    throw new Error('Traceback not implemented');
-  }
 
   // Forward matrix init and fill
   constructor(hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope) {

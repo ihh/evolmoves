@@ -51,7 +51,8 @@ export function StatePathEnvelope(hmm: PairHMM, statePath: StatePath): Alignment
     };
 }
 
-export function CoordEnvelope(params: { begin: SeqPos; end: SeqPos }[], nStates: StateIndex, stateType: StateTypeFunction ): AlignmentEnvelope {
+export type CoordEnvelopeParams = { begin: SeqPos; end: SeqPos }[];
+export function CoordEnvelope(params: CoordEnvelopeParams, nStates: StateIndex, stateType: StateTypeFunction ): AlignmentEnvelope {
     const xMax = Math.max(...params.map(p => p.end));
     const visits: (x: SeqPos, y: SeqPos, state: StateIndex) => boolean = (x, y, state) => {
         return (y >= 0 && y < params.length && state >= 0 && state < nStates &&
