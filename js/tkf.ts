@@ -204,11 +204,32 @@ export class TriadHMM implements PairHMM {
     // Transition matrix: t[from][to]
     public t: Real[][];
 
-    constructor() {
+    constructor (tkfJoint: TKF92JointPairHMM, tkfCond: TKF92CondPairHMM) {
         // Initialize transition matrix with zeros
         this.t = Array.from({ length: TriadHMM.NUM_STATES }, () =>
             Array(TriadHMM.NUM_STATES).fill(0)
         );
+        // Set up the transition probabilities according to the algorithmic form
+        const tJoint = tkfJoint.getTransitionMatrix();
+        const tCond = tkfCond.getTransitionMatrix();
+        for (let i = 0; i < TriadHMM.NUM_STATES; i++) {
+            for (let j = 0; j < TriadHMM.NUM_STATES; j++) {
+                const [i1, i2] = TriadStateToSmideStates(i as TriadStateIndex);
+                const [j1, j2] = TriadStateToSmideStates(j as TriadStateIndex);
+
+                if (j === TriadStateIndex.SS || i === TriadStateIndex.EE) {
+                    this.t[i][j] = 0; // No transitions to start or from end
+                } else if (i1 !== SmideStateIndex.SmideStateD && j2 === SmideStateIndex.SmideStateI && j1 === i1) {
+                    this.t[i][j] = tCond[i2][j2];
+                } else if (j === TriadStateIndex.EE
+                          || (j1 === SmideStateIndex.SmideStateM || j1 === SmideStateIndex.SmideStateI)
+                          && (j2 === SmideStateIndex.SmideStateM || i1 === SmideStateIndex.SmideStateD)) {
+                    this.t[i][j] = tJoint[i1][j1] * tCond[i2][j2];
+                } else if (j1 === SmideStateIndex.SmideStateD && j2 === i2) {
+                    this.t[i][j] = tJoint[i1][j1];
+                }
+            }
+        }
     }
 
     // PairHMM interface stubs
