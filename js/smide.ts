@@ -154,6 +154,79 @@ export class SmidePairHMM implements PairHMM {
 
 }
 
+// ComposeSmideStatePaths : (SmideStateIndex[], SmideStateIndex[]) => SmideStateIndex[]
+// ComposeSmideStatePaths takes two state paths and composes them into a single path,
+// the second state machine's X tape is the same as the first's Y tape.
+/*
+\begin{algorithm}
+\caption{$\composepaths(\statepath,\statepath')$}
+\alglabel{composepaths}
+\index{\composepaths}
+\algrequire{Two state paths $\statepath,\statepath'$ with $\desclen(\statepath)=\anclen(\statepath')$}
+\algensure{State path $\statepath \compose \statepath'$ aligning ancestor of $\statepath$ with descendant of $\statepath'$}
+\begin{algorithmic}
+\State $i \gets 1$
+\State $j \gets 1$
+\State $\statepath'' \gets [\sta]$
+\State \While{$\statepath_i \neq \fin$}
+\State \If{$\statepath_i \neq \del$}
+\State \While{$\statepath'_{j+1} = \ins$}
+\State $j \gets j+1$
+\State $\statepath'' \gets \statepath'' + [\ins]$
+\EndWhile
+\EndIf
+\State $i \gets i+1$
+\State \If{$\statepath_i = \del$}
+\State $\statepath'' \gets \statepath'' + [\del]$
+\State \ElsIf{$\statepath_i \in \{\mat,\ins\}$}
+\State $j \gets j+1$
+\State \If{$\statepath_j = \mat$}
+\State $\statepath'' \gets \statepath'' + [\statepath_i]$
+\State \ElsIf{$\statepath_i = \mat$}
+\State $\statepath'' \gets \statepath'' + [\del]$
+\EndIf
+\EndIf
+\EndWhile
+\State $\statepath'' \gets \statepath'' + [\fin]$
+\\
+\Return $\statepath''$
+\end{algorithmic}
+\end{algorithm}
+*/
+export function ComposeSmideStatePaths(
+  xPath: SmideStateIndex[],
+  yPath: SmideStateIndex[]
+): SmideStateIndex[] {
+  const composedPath: SmideStateIndex[] = [SmideStateIndex.SmideStateS];
+  let i = 1;
+  let j = 1;
+
+  while (xPath[i] !== SmideStateIndex.SmideStateE) {
+    if (xPath[i] !== SmideStateIndex.SmideStateD) {
+      while (yPath[j] === SmideStateIndex.SmideStateI) {
+        composedPath.push(SmideStateIndex.SmideStateI);
+        j++;
+      }
+    }
+
+    if (xPath[i] === SmideStateIndex.SmideStateD) {
+      composedPath.push(SmideStateIndex.SmideStateD);
+    } else if (xPath[i] === SmideStateIndex.SmideStateM) {
+      if (yPath[j] === SmideStateIndex.SmideStateM) {
+        composedPath.push(SmideStateIndex.SmideStateM);
+      } else {
+        composedPath.push(SmideStateIndex.SmideStateD);
+      }
+      j++;
+    }
+    i++;
+  }
+
+  composedPath.push(SmideStateIndex.SmideStateE);
+  return composedPath;
+}
+
+
 // SmideForwardMatrix implements the forward DP matrix for the Smide HMM, for two LogProfiles (x, y)
 // with a given AlignmentEnvelope.
 // Constructor takes a SmidePairHMM instance, two sequences (x, y), and an AlignmentEnvelope.

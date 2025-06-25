@@ -12,10 +12,11 @@ import { FullEnvelope, AlignmentEnvelope, LocalAlignmentEnvelope, AlignmentBande
 // For now, we import it from msa.ts
 import { History } from "./msa";
 
-// To be implemented:
-// EnvelopeCoordinates: [Node, Node][] // List of pairs of nodes representing start and end coordinates for local envelopes
-export type EnvelopeCoordinates = [[SeqPos, SeqPos], [SeqPos, SeqPos]] | null;
+// EnvelopeCoordinates: [MSAColumn, MSAColumn][] // List of MSAColumn-pairs representing start and end coordinates for local envelopes
+export type EnvelopeCoordinates = [MSAColumn, MSAColumn] | null;
 
+// PairwiseEnvelopeCoordinates: [[SeqPos, SeqPos], [SeqPos, SeqPos]] | null // List of pairs of SeqPos representing start and end coordinates for local envelopes
+export type PairwiseEnvelopeCoordinates = [SeqPos, SeqPos][] | null;
 
 /*
 The following bookkeeping algorithms involve combining or splitting histories
@@ -315,8 +316,8 @@ export function MakePairGuide(
   x: Node,
   history: History,
   guideMSA: MSA,
-  envCoords: [MSAColumn, MSAColumn] | null
-): [PairwiseAlignment, EnvelopeCoordinates] {
+  envCoords: EnvelopeCoordinates
+): [PairwiseAlignment, PairwiseEnvelopeCoordinates] {
   const bLM = canonicalBranch(l, m);
   const bMN = canonicalBranch(m, n);
 
@@ -331,7 +332,7 @@ export function MakePairGuide(
     GetPair (guideMSA, k, x)!
   );
 
-  let envCoordsMX: EnvelopeCoordinates = null;
+  let envCoordsMX: PairwiseEnvelopeCoordinates = null;
   if (envCoords !== null && envCoords.length === 2) {
     const [a1, a2] = envCoords;
     const c1 = [AlignedPos(msa, k, m, a1.get(k)!), a1.get(x)!] as [SeqPos, SeqPos];
@@ -341,6 +342,35 @@ export function MakePairGuide(
 
   return [alphaMX, envCoordsMX];
 }
+
+// GetPairwiseEnvelopeCoordinates: (x:Node,y:Node,EnvelopeCoordinates) => PairwiseEnvelopeCoordinates
+export function GetPairwiseEnvelopeCoordinates(
+  x: Node,
+  y: Node,
+  envCoords: EnvelopeCoordinates
+): PairwiseEnvelopeCoordinates {
+  if (envCoords === null || envCoords.length !== 2) {
+    return null;
+  }
+  
+  const [c1, c2] = envCoords;
+  
+  const xPos = c1.get(x);
+  const yPos = c1.get(y);
+  
+  if (xPos === undefined || yPos === undefined) {
+    return null;
+  }
+  
+  const xEnd = c2.get(x);
+  const yEnd = c2.get(y);
+  
+  if (xEnd === undefined || yEnd === undefined) {
+    return null;
+  }
+  
+  return [[xPos, yPos], [xEnd, yEnd]];
+} 
 
 // MakeEnvelope: (Lx:SeqLen,Ly:Seqlen,a:PairwiseAlignment,K:Integer,EnvelopeCoordinates) => PairwiseAlignment
 /*
@@ -370,7 +400,7 @@ export function MakeEnvelope(
   hmm: PairHMM,
   a: PairwiseAlignment,
   K: Integer,  // Band width, set to Infinity for full envelope
-  envCoords: EnvelopeCoordinates
+  envCoords: PairwiseEnvelopeCoordinates
 ): AlignmentEnvelope {
   if (envCoords !== null) {
     const [c1, c2] = envCoords;
