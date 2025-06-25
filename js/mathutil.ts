@@ -87,7 +87,7 @@ export function logHypergeom2F1(a: Integer, b: Integer, c: Integer, z: Real): Re
 
 export type RandomNumberGenerator = () => Real;
 
-export function fisherYatesShuffle<T>(array: T[], rng: RandomNumberGenerator = Math.random): T[] {
+export function fisherYatesShuffle<T>(rng: RandomNumberGenerator, array: T[]): T[] {
   const shuffled = [...array];
   for (let i = shuffled.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));

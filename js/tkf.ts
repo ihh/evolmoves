@@ -307,11 +307,11 @@ Implement the following explicit form of the transition matrix as a separate tes
 */
 
 
-// TKFTriadElim (m: TriadHMM): TriadHMM
+// TriadElim (m: TriadHMM): TriadHMM
 // Eliminates the null state (insdel, index 7) from the TriadHMM transition matrix
 // by summing over all paths that pass through insdel, as per standard null-state elimination.
 // Returns a new TriadHMM with the updated transition matrix (insdel state remains, but has no in/out transitions).
-export function TKFTriadElim(m: TriadHMM): TriadHMM {
+export function TriadElim(m: TriadHMM): TriadHMM {
     const N = TriadHMM.NUM_STATES;
     const INSDEL = TriadStateIndex.ID;  // null state
     // Deep copy of transition matrix
@@ -385,7 +385,7 @@ export class TriadForwardMatrix {
 
     // Traceback: sample a state path given the forward matrix
     // rng: RandomNumberGenerator, returns uniform random in [0,1)
-    traceback(rng: RandomNumberGenerator): TriadStateIndex[] {
+    traceback(rng: RandomNumberGenerator): { path: TriadStateIndex[], logProb: Real} {
         const path: TriadStateIndex[] = [];
         let pos = this.pathLength - 1;
         let state: TriadStateIndex = TriadStateIndex.EE;
@@ -396,6 +396,7 @@ export class TriadForwardMatrix {
         const logTrans = trans.map(row => row.map(p => Math.log(p)));
         const allStates : TriadStateIndex[] = Array.from({ length: this.nStates }, (_, i) => i as TriadStateIndex);
 
+        let logProb = 0;
         while (pos > 0) {
             // At position pos, state, find possible previous states
             const prevs: { i: TriadStateIndex, prob: Real }[] = [];
@@ -411,13 +412,12 @@ export class TriadForwardMatrix {
                 r -= pIncoming[prev];
                 prev++;
             }
-            
+            logProb += Math.log(pIncoming[prev]);
             path.unshift(prev);
             state = prev;
             pos--;
         }
-        path.unshift(TriadStateIndex.SS); // Start state
-        return path;
+        return { path, logProb };
     }
 }
 
@@ -438,8 +438,8 @@ export class TriadForwardMatrix {
 export function TriadRestoreNullState(
     model: TriadHMM,
     path: TriadStateIndex[],
-    rng: RandomNumberGenerator = Math.random
-): TriadStateIndex[] {
+    rng: RandomNumberGenerator
+): { path: TriadStateIndex[], logProb: Real } {
     const N = TriadHMM.NUM_STATES;
     const INSDEL = TriadStateIndex.ID;
     // Get original transition matrix (with null state)
@@ -459,6 +459,7 @@ export function TriadRestoreNullState(
     let restored: TriadStateIndex[] = [path[path.length - 1]];
 
     // Work backwards through the reduced path
+    let logProb = 0;
     for (let p = path.length - 1; p > 0; p--) {
         const i = path[p-1];
         let k = path[p];
@@ -466,12 +467,16 @@ export function TriadRestoreNullState(
         while (true) {
             const pDirect = t[i][k];
             const pIndirect = t[i][INSDEL] * qsum * t[INSDEL][k];
-            k = (rng() < pDirect / (pDirect + pIndirect)) ? i : INSDEL;
+            const kNext = [i, INSDEL];
+            const pK = [pDirect / (pDirect + pIndirect), pIndirect / (pDirect + pIndirect)];
+            const idx = rng() < pK[0] ? 0 : 1;
+            k = kNext[idx];
+            logProb += Math.log(pK[idx]);
             restored.unshift(k);
             if (k === i) break;
         }
     }
-    return restored;
+    return { path: restored, logProb };
 } 
 
 

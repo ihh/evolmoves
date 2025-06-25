@@ -1,4 +1,4 @@
-import { Integer, Real } from './mathutil'
+import { Integer, RandomNumberGenerator, Real } from './mathutil'
 import { Alphabet, SymIndex, SeqPos, SeqLen } from './sequence';
 import { hypergeom2F1, logHypergeom2F1, logSumExp } from './mathutil';
 import { PairwiseAlignment } from './pairalign';
@@ -186,6 +186,7 @@ export function logGapProb (
  * @returns Sampled path as an array of StateIndex.
  */
 export function GapTraceback(
+  rng: RandomNumberGenerator,
   hmm: PairHMM,
   X: StateIndex,
   Y: StateIndex,
@@ -199,7 +200,7 @@ export function GapTraceback(
   const path: StateIndex[] = [];
   while (!tracebackState.done()) {
     const pDelete = tracebackState.pDelete();
-    const prevState : StateIndex = Math.random() < pDelete ? D : I;
+    const prevState : StateIndex = rng() < pDelete ? D : I;
     tracebackState.update (prevState);
       path.unshift(prevState);
   }
@@ -477,6 +478,7 @@ export function logPairAlignProb(
  * @returns State path for the alignment.
  */
 export function AlignTraceback(
+  rng: RandomNumberGenerator,
   hmm: PairHMM,
   lenX: SeqLen,
   lenY: SeqLen,
@@ -495,7 +497,7 @@ export function AlignTraceback(
   for (const [x, y] of pairwise.getPairs()) {
     const gapX = x - (prevX + 1);
     const gapY = y - (prevY + 1);
-    path.push(...GapTraceback(hmm, matchState, matchState, insertState, deleteState, gapX, gapY));
+    path.push(...GapTraceback(rng, hmm, matchState, matchState, insertState, deleteState, gapX, gapY));
     path.push(matchState);
     prevX = x;
     prevY = y;
@@ -503,7 +505,7 @@ export function AlignTraceback(
 
   const finalGapX = lenX - (prevX + 1);
   const finalGapY = lenY - (prevY + 1);
-  path.push(...GapTraceback(hmm, matchState, matchState, insertState, deleteState, finalGapX, finalGapY));
+  path.push(...GapTraceback(rng, hmm, matchState, matchState, insertState, deleteState, finalGapX, finalGapY));
   path.push(endState);
 
   const logPathPostProb = logPathTransProb(hmm, path) - logPairAlignGapProb(hmm, pairwise, lenX, lenY);  

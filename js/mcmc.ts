@@ -2,11 +2,11 @@ import { Integer, Real, logSumExp, RandomNumberGenerator, fisherYatesShuffle } f
 import { SeqLen, Alphabet, NodeSeqMap, NodeSymMap, SeqLenMap, SeqPos } from "./sequence";
 import { PairwiseAlignment, PairwiseAlignmentMap } from "./pairalign";
 import { Node, Tree, BranchKey, parseBranch, Descendants, BranchLength, BranchLengthMap, GetTreeNodes, canonicalBranch  } from "./tree";
-import { PairHMM, StateIndex, StatePath, AlignTraceback, logPathTransProb, logPairAlignGapProb } from "./hmm";
+import { PairHMM, StateIndex, StatePath, AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
 import { MSA, History, GetPair, AlignedPos, BuildMSAFromHistory as BuildMSA, MSAColumn } from "./msa";
 import { FullEnvelope, AlignmentEnvelope, LocalAlignmentEnvelope, AlignmentBandedEnvelope } from "./envelope";
 import { AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, MakeSubtree } from "./history";
-import { TKF92Params, TKF92JointPairHMM, TKF92CondPairHMM, TriadHMM, TriadForwardMatrix } from "./tkf";
+import { TKF92Params, TKF92JointPairHMM, TKF92CondPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath } from "./tkf";
 import { SmideForwardMatrix } from "./smide";
 
 // To be implemented:
@@ -94,7 +94,7 @@ export function SampleSubtree(
   }
 
   // Randomly permute the root and leaf order
-  const peripheralArray = fisherYatesShuffle (Array.from(peripheralNodes));
+  const peripheralArray = fisherYatesShuffle (rng, Array.from(peripheralNodes));
   const rootNode = peripheralArray[0];
   const leafSet =  peripheralArray.slice(1);
 
@@ -147,7 +147,7 @@ export function SamplePaths(
     const alignment = history.pairwise.get(canonicalBranch(ancestor, descendant))!;
     const seqLenAncestor = history.seqLen.get(ancestor)!;
     const seqLenDescendant = history.seqLen.get(descendant)!;
-    const [statePath, branchLogProb] = AlignTraceback(jointHMM, seqLenAncestor, seqLenDescendant, alignment);
+    const [statePath, branchLogProb] = AlignTraceback(rng, jointHMM, seqLenAncestor, seqLenDescendant, alignment);
 
     branchPaths.set(canonicalBranch(ancestor, descendant), statePath);
     logProb += branchLogProb;
@@ -234,6 +234,39 @@ export function logSampledPathsProb(
 \end{algorithmic}
 \end{algorithm}
 */
+export function SampleMidpoint(
+  rng: RandomNumberGenerator,
+  l: Node,
+  m: Node,
+  n: Node,
+  h_ln: History,
+  phi_ln: StatePath,
+  l_lm: BranchLength,
+  params: TKF92Params
+): [StatePath, StatePath, History, Real] {
+  const l_ln = h_ln.branchLength.get(canonicalBranch(l, n))!;
+  const l_mn = l_ln - l_lm;
+
+  const joint = new TKF92JointPairHMM(params, l_lm);
+  const cond = new TKF92CondPairHMM(params, l_mn);
+  const triadHMM = new TriadHMM (joint, cond);
+  const elimHMM = TriadElim(triadHMM);
+
+  const stripped = StripPath(phi_ln);
+  const fwd = new TriadForwardMatrix(elimHMM, stripped);
+  const { path: reducedTrace, logProb: logReducedProb } = fwd.traceback(rng);
+  const { path: restoredTrace, logProb: logRestoredProb } = TriadRestoreNullState (triadHMM, reducedTrace, rng);
+  const [phi_lm, phi_mn] = SplitTriadPath(restoredTrace);
+  const a_lm = StatePathToPairAlign (joint, phi_lm);
+  const a_mn = StatePathToPairAlign (cond, phi_mn);
+
+  const seqLen_lm = DescendantLength (joint, phi_lm);
+  const h_m = SplitBranch(l,m,n,h_ln,l_lm,l_mn,seqLen_lm,a_lm,a_mn);
+
+  const logProb = logReducedProb + logRestoredProb; // p_1 * p_2 in the original algorithm
+
+  return [phi_lm, phi_mn, h_m, logProb];
+}
 
 // logSampledMidpointProb: (l:Node, m:Node, n:Node, hln:History, phi_ln:StatePath, phi_lm:StatePath, phi_mn:StatePath, TKF92Params) => Real
 /*
