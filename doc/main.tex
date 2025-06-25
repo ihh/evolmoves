@@ -2162,11 +2162,13 @@ The following algorithms are used by MCMC moves to perform various tasks.
 \State $U \gets \{ i, j \}$  \Comment{Unvisited peripheral nodes}
 \State \While{$U \neq \emptyset$}
 \State Pick any $j \in U$
-\State \If{Bernoulli$(p)$}
 \State $C \gets \{i: \canonical{ij} \in \tree, i \notin \nodeset' \}$ \Comment{Previously unsampled neighbors of $j$}
+\State \If{Bernoulli$(p)$}
 \State $\nodeset' \gets \nodeset' \cup C$
 \State $U \gets U \cup C$
+\State \If{$C \neq \emptyset$}
 \State $E \gets \left( E \cup C \right) \setminus \{j\}$
+\EndIf
 \EndIf
 \State $U \gets U \setminus \{j\}$
 \EndWhile

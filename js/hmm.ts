@@ -481,7 +481,7 @@ export function AlignTraceback(
   lenX: SeqLen,
   lenY: SeqLen,
   pairwise: PairwiseAlignment
-): StatePath {
+): [StatePath, Real] {
   const startState = getStartState(hmm);
   const matchState = getMatchState(hmm);
   const insertState = getInsertState(hmm);
@@ -506,7 +506,9 @@ export function AlignTraceback(
   path.push(...GapTraceback(hmm, matchState, matchState, insertState, deleteState, finalGapX, finalGapY));
   path.push(endState);
 
-  return path;
+  const logPathPostProb = logPathTransProb(hmm, path) - logPairAlignGapProb(hmm, pairwise, lenX, lenY);  
+
+  return [path, logPathPostProb];
 }
 
 /**

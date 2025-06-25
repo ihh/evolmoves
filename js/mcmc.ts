@@ -1,12 +1,13 @@
-import { Integer, Real, logSumExp } from "./mathutil";
+import { Integer, Real, logSumExp, RandomNumberGenerator, fisherYatesShuffle } from "./mathutil";
 import { SeqLen, Alphabet, NodeSeqMap, NodeSymMap, SeqLenMap, SeqPos } from "./sequence";
 import { PairwiseAlignment, PairwiseAlignmentMap } from "./pairalign";
-import { Node, BranchKey, parseBranch, Descendants, BranchLength, BranchLengthMap, GetTreeNodes, canonicalBranch  } from "./tree";
-import { PairHMM, StateIndex } from "./hmm";
-import { MSA, GetPair, AlignedPos, BuildMSAFromHistory as BuildMSA, MSAColumn } from "./msa";
+import { Node, Tree, BranchKey, parseBranch, Descendants, BranchLength, BranchLengthMap, GetTreeNodes, canonicalBranch  } from "./tree";
+import { PairHMM, StateIndex, StatePath, AlignTraceback, logPathTransProb, logPairAlignGapProb } from "./hmm";
+import { MSA, History, GetPair, AlignedPos, BuildMSAFromHistory as BuildMSA, MSAColumn } from "./msa";
 import { FullEnvelope, AlignmentEnvelope, LocalAlignmentEnvelope, AlignmentBandedEnvelope } from "./envelope";
 import { AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, MakeSubtree } from "./history";
-
+import { TKF92Params, TKF92JointPairHMM, TKF92CondPairHMM, TriadHMM, TriadForwardMatrix } from "./tkf";
+import { SmideForwardMatrix } from "./smide";
 
 // To be implemented:
 // SampleSubtree: (RandomNumberGenerator, Set<Node>, Tree, p:Real) => [Set<Node>, Tree, Node, Set<Node>]
@@ -40,6 +41,65 @@ import { AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, Make
 \end{algorithmic}
 \end{algorithm}
 */
+export function SampleSubtree(
+  rng: RandomNumberGenerator,
+  nodeset: Set<Node>,
+  tree: Tree,
+  p: Real
+): [Tree, Node, Node[]] {
+  // Sample a random branch uniformly from the tree
+  const branches = Array.from(tree);
+  const randomBranch = branches[Math.floor(rng() * branches.length)];
+  const [i, j] = parseBranch(randomBranch);
+
+  const nodes = GetTreeNodes(tree);
+
+  // Initialize sets
+  const sampledNodes = new Set<Node>([i, j]);
+  const peripheralNodes = new Set<Node>([i, j]);
+  const unvisitedNodes = new Set<Node>([i, j]);
+
+  // Expand the subtree
+  while (unvisitedNodes.size > 0) {
+    // sample a random unvisited node
+    const currentNode = Array.from(unvisitedNodes)[Math.floor(rng() * unvisitedNodes.size)];
+
+    if (rng() < p) {
+      const neighbors = Array.from(tree)
+        .map ((branchKey) => parseBranch(branchKey))
+        .filter((branch) => {
+          const [u, v] = branch;
+          return (u === currentNode || v === currentNode) && !sampledNodes.has(u === currentNode ? v : u);
+        })
+        .map((branch) => (branch[0] === currentNode ? branch[1] : branch[0]));
+
+      for (const neighbor of neighbors) {
+        sampledNodes.add(neighbor);
+        unvisitedNodes.add(neighbor);
+        peripheralNodes.add(neighbor);
+      }
+      if (neighbors.length > 0)
+        peripheralNodes.delete(currentNode);
+    }
+    unvisitedNodes.delete(currentNode);
+  }
+
+  // Extract the subtree
+  const subtree = new Set<BranchKey>();
+  for (const branch of tree.keys()) {
+    const [u, v] = parseBranch(branch);
+    if (sampledNodes.has(u) && sampledNodes.has(v)) {
+      subtree.add(branch);
+    }
+  }
+
+  // Randomly permute the root and leaf order
+  const peripheralArray = fisherYatesShuffle (Array.from(peripheralNodes));
+  const rootNode = peripheralArray[0];
+  const leafSet =  peripheralArray.slice(1);
+
+  return [subtree, rootNode, leafSet];
+}
 
 // SamplePaths: (RandomNumberGenerator, Tree, Node, History, TKF92Params) => [StatePath, Real]
 /*
@@ -65,6 +125,36 @@ import { AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, Make
 \end{algorithmic}
 \end{algorithm}
 */
+export type BranchPaths = Map<BranchKey,StatePath>;
+export function SamplePaths(
+  rng: RandomNumberGenerator,
+  subtree: Tree,
+  rootNode: Node,
+  history: History,
+  params: TKF92Params
+): [BranchPaths, Real] {
+  const branchPaths: BranchPaths = new Map();
+  let logProb: Real = 0;
+
+  for (const branch of subtree) {
+    const [m, n] = parseBranch(branch);
+    const ancestor = m === rootNode ? m : n;
+    const descendant = m === rootNode ? n : m;
+
+    const branchLength = history.branchLength.get(canonicalBranch(ancestor, descendant))!;
+    const jointHMM = new TKF92JointPairHMM(params, branchLength);
+
+    const alignment = history.pairwise.get(canonicalBranch(ancestor, descendant))!;
+    const seqLenAncestor = history.seqLen.get(ancestor)!;
+    const seqLenDescendant = history.seqLen.get(descendant)!;
+    const [statePath, branchLogProb] = AlignTraceback(jointHMM, seqLenAncestor, seqLenDescendant, alignment);
+
+    branchPaths.set(canonicalBranch(ancestor, descendant), statePath);
+    logProb += branchLogProb;
+  }
+
+  return [branchPaths, logProb];
+}
 
 // logSampledPathsProb: (Tree, Node, History, StatePath, TKF92Params) => Real
 /*
@@ -90,6 +180,33 @@ import { AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, Make
 \end{algorithmic}
 \end{algorithm}
 */
+export function logSampledPathsProb(
+  subtree: Tree,
+  rootNode: Node,
+  history: History,
+  statePaths: BranchPaths,
+  params: TKF92Params
+): Real {
+  let logProb: Real = 0;
+
+  for (const branch of subtree) {
+    const [m, n] = parseBranch(branch);
+    const ancestor = m === rootNode ? m : n;
+    const descendant = m === rootNode ? n : m;
+
+    const branchLength = history.branchLength.get(canonicalBranch(ancestor, descendant))!;
+    const jointHMM = new TKF92JointPairHMM(params, branchLength);
+
+    const statePath = statePaths.get(canonicalBranch(ancestor, descendant))!;
+    const alignment = history.pairwise.get(canonicalBranch(ancestor, descendant))!;
+    const seqLenAncestor = history.seqLen.get(ancestor)!;
+    const seqLenDescendant = history.seqLen.get(descendant)!;
+
+    logProb += logPathTransProb(jointHMM, statePath) - logPairAlignGapProb(jointHMM, alignment, seqLenAncestor, seqLenDescendant);
+  }
+
+  return logProb;
+}
 
 // SampleMidpoint: (RandomNumberGenerator, l:Node, m:Node, n:Node, hln:History, phi_ln:StatePath, llm:BranchLength, TKF92Params) => [phi_lm:StatePath, phi_mn:StatePath, hm:History, p:Real]
 /*
