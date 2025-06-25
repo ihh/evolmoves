@@ -6,6 +6,16 @@ import { PairwiseAlignment, PairwiseAlignmentMap } from './pairalign';
 import { parseNewick, Tree, BranchLengthMap, Node, BranchKey, parseBranch } from './tree';
 import { NodeSeqMap, NodeSymMap, SeqLenMap, SeqPos, Alphabet, Sequence } from './sequence';
 
+// History structure representing MSA + unrooted tree
+export type History = {
+  pairwise: PairwiseAlignmentMap;
+  tree: Tree;
+  branchLength: BranchLengthMap;
+  nodeName: NodeNameMap;  // optional output key used by some formats to tie tree & alignment
+  seqs: NodeSeqMap;
+  seqLen: SeqLenMap; // Lengths of sequences for each Node
+};
+
 // An MSAColumn is now just a Map<Node, SeqPos>
 export type MSAColumn = Map<Node, SeqPos>;
 
@@ -165,16 +175,6 @@ export function parseMSA(
 // Parsers
 // NodeNameMap: maps Node index to name and name to Node
 export type NodeNameMap = { nodeToName: Map<Node, string>, nameToNode: Map<string, Node> };
-
-// Define a struct to encapsulate the parsed tree and MSA data
-export type History = {
-  pairwise: PairwiseAlignmentMap;
-  tree: Tree;
-  branchLength: BranchLengthMap;
-  nodeName: NodeNameMap;  // optional output key used by some formats to tie tree & alignment
-  seqs: NodeSeqMap;
-  seqLen: SeqLenMap; // Lengths of sequences for each Node
-};
 
 // BuildMSAFromHistory: Build an MSA directly from a History object
 export function BuildMSAFromHistory(history: History): MSA {

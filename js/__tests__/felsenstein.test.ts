@@ -1,5 +1,5 @@
 import { precomputeFelsensteinParams, computeFelsensteinMatrix, logRootProfile } from '../felsenstein';
-import { parseStockholm } from '../msa';
+import { BuildMSA, BuildMSAFromHistory, parseStockholm } from '../msa';
 import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
 import { BranchLengthMap, canonicalBranch, Tree } from '../tree';
 import { createDummyAlphabetMapping, NodeSymMap } from '../sequence';
@@ -233,8 +233,10 @@ test('Amino acid reconstruction using LG08 rate matrix matches Historian', () =>
   const alphabet = dense.getAlphabetMapping().observedAlph;
 
   const fileContents = readFileSync(__dirname + '/__data__/test.stk', 'utf8');
-  const { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, msa, seqs } = parseStockholm(fileContents, alphabet);
-
+  const history = parseStockholm(fileContents, alphabet);
+  const { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs } = history;
+  const msa = BuildMSAFromHistory(history);
+  
   const reconFileContents = readFileSync(__dirname + '/__data__/test.stk.recon', 'utf8');
 
   // build a map from node name -> profile, where profile is an array of maps from symbol to probability

@@ -1,13 +1,15 @@
 import { Integer, Real, logSumExp, RandomNumberGenerator, fisherYatesShuffle } from "./mathutil";
 import { SeqLen, Alphabet, NodeSeqMap, NodeSymMap, SeqLenMap, SeqPos } from "./sequence";
 import { PairwiseAlignment, PairwiseAlignmentMap } from "./pairalign";
-import { Node, Tree, BranchKey, parseBranch, Descendants, BranchLength, BranchLengthMap, GetTreeNodes, canonicalBranch  } from "./tree";
+import { Node, Tree, BranchKey, parseBranch, Parent, Children, Descendants, SubtreeBranches, BranchLength, BranchLengthMap, GetTreeNodes, canonicalBranch  } from "./tree";
 import { PairHMM, StateIndex, StatePath, AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
-import { MSA, History, GetPair, AlignedPos, BuildMSAFromHistory as BuildMSA, MSAColumn } from "./msa";
+import { MSA, History, ColumnResidues, GetPair, AlignedPos, BuildMSAFromHistory as BuildMSA, MSAColumn, BuildMSAFromHistory } from "./msa";
 import { FullEnvelope, AlignmentEnvelope, LocalAlignmentEnvelope, AlignmentBandedEnvelope } from "./envelope";
-import { AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, MakeSubtree } from "./history";
-import { TKF92Params, TKF92JointPairHMM, TKF92CondPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath } from "./tkf";
-import { SmideForwardMatrix } from "./smide";
+import { AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, MakeSubtree, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
+import { TKF92Params, TKF92JointPairHMM, TKF92CondPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath } from "./tkf";
+import { ComposeSmideStatePaths, SmideForwardMatrix } from "./smide";
+import { ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
+import { log } from "mathjs";
 
 // To be implemented:
 // SampleSubtree: (RandomNumberGenerator, Set<Node>, Tree, p:Real) => [Set<Node>, Tree, Node, Set<Node>]
@@ -294,6 +296,33 @@ export function SampleMidpoint(
 \end{algorithmic}
 \end{algorithm}
 */
+export function logSampledMidpointProb(
+  l: Node,
+  m: Node,
+  n: Node,
+  h_ln: History,
+  phi_ln: StatePath,
+  phi_lm: StatePath,
+  phi_mn: StatePath,
+  params: TKF92Params
+): Real {
+  const l_lm = h_ln.branchLength.get(canonicalBranch(l, m))!;
+  const l_mn = h_ln.branchLength.get(canonicalBranch(m, n))!;
+  const l_ln = l_lm + l_mn;
+
+  const jointHMM_ln = new TKF92JointPairHMM(params, l_ln);
+  const jointHMM_lm = new TKF92JointPairHMM(params, l_lm);
+  const condHMM_mn = new TKF92CondPairHMM(params, l_mn);
+
+  const logProb_lm = logPathTransProb(jointHMM_lm, phi_lm);
+  const logProb_mn = logPathTransProb(condHMM_mn, phi_mn);
+  const logProb_ln = logPathTransProb(jointHMM_ln, phi_ln);
+
+  const combinedPath = ComposeSmideStatePaths (phi_lm, phi_mn); // phi_lm.concat(phi_mn);
+  const logProb_combined = logPathTransProb(jointHMM_ln, combinedPath);
+
+  return logProb_lm + logProb_mn - logProb_combined;
+}
 
 // logSampledMidpairProb: (l:Node, m:Node, n:Node, h:History, TKF92Params) => Real
 /*
@@ -320,6 +349,35 @@ export function SampleMidpoint(
 \end{algorithmic}
 \end{algorithm}
 */
+export function logSampledMidpairProb(
+  l: Node,
+  m: Node,
+  n: Node,
+  history: History,
+  params: TKF92Params
+): Real {
+  const l_lm = history.branchLength.get(canonicalBranch(l, m))!;
+  const l_mn = history.branchLength.get(canonicalBranch(m, n))!;
+  const l_ln = l_lm + l_mn;
+
+  const jointHMM_lm = new TKF92JointPairHMM(params, l_lm);
+  const condHMM_mn = new TKF92CondPairHMM(params, l_mn);
+  const jointHMM_ln = new TKF92JointPairHMM(params, l_ln);
+
+  const pairwise_lm = history.pairwise.get(canonicalBranch(l, m))!;
+  const pairwise_mn = history.pairwise.get(canonicalBranch(m, n))!;
+  const pairwise_ln = history.pairwise.get(canonicalBranch(l, n))!;
+
+  const seqLen_l = history.seqLen.get(l)!;
+  const seqLen_m = history.seqLen.get(m)!;
+  const seqLen_n = history.seqLen.get(n)!;
+
+  const logProb_lm = logPairAlignGapProb(jointHMM_lm, pairwise_lm, seqLen_l, seqLen_m);
+  const logProb_mn = logPairAlignGapProb(condHMM_mn, pairwise_mn, seqLen_m, seqLen_n);
+  const logProb_ln = logPairAlignGapProb(jointHMM_ln, pairwise_ln, seqLen_l, seqLen_n);
+
+  return logProb_lm + logProb_mn - logProb_ln;
+}
 
 // AlignNodes: (m:Node, x:Node, hm:History, hx:History, lmx:BranchLength, amx:PairwiseAlignment, guidepair:PairwiseAlignment, K:Integer, envcoords:[SeqPos, SeqPos], TKF92Params) => [StatePath, History, Real]
 /*
@@ -345,6 +403,41 @@ export function SampleMidpoint(
 \end{algorithmic}
 \end{algorithm}
 */
+export function AlignNodes(
+  rng: RandomNumberGenerator,
+  m: Node,
+  x: Node,
+  hm: History,
+  hx: History,
+  lmx: BranchLength,
+  guidepair: PairwiseAlignment,
+  K: Integer,
+  envcoords: PairwiseEnvelopeCoordinates,
+  params: TKF92Params
+): [StatePath, History, Real] {
+  // Extract root position-specific weight matrices (PSWMs) for nodes m and x
+  const seqm = logHistoryRootPSWM(hm,m,params.sub);
+  const seqx = logHistoryRootPSWM(hx,x,params.sub);
+  // Create a joint pair HMM for the branch
+  const jointHMM = new TKF92JointPairHMM(params, lmx);
+
+  // Create an alignment envelope
+  const envelope = MakeEnvelope(seqm.length, seqx.length, jointHMM, guidepair, K, envcoords);
+
+  // Perform forward matrix computation
+  const forwardMatrix = new SmideForwardMatrix(jointHMM, seqm, seqx, envelope);
+
+  // Traceback to get the state path and its probability
+  const { path: statePath, logProb } = forwardMatrix.traceback(rng);
+
+  // Convert the state path to a pairwise alignment
+  const alignment = StatePathToPairAlign(jointHMM, statePath);
+
+  // Add the branch to the history
+  const updatedHistory = AddBranch(m, x, hm, hx, lmx, alignment);
+
+  return [statePath, updatedHistory, logProb];
+}
 
 // logAlignNodesProb: (m:Node, x:Node, hm:History, hx:History, phi_mx:StatePath, guidepair:PairwiseAlignment, K:Integer, envcoords:[SeqPos, SeqPos], TKF92Params) => Real
 /*
@@ -372,6 +465,41 @@ export function SampleMidpoint(
 \end{algorithmic}
 \end{algorithm}
 */
+export function logAlignNodesProb(
+  m: Node,
+  x: Node,
+  history: History,
+  phi_mx: StatePath,
+  guidepair: PairwiseAlignment,
+  K: Integer,
+  envcoords: PairwiseEnvelopeCoordinates,
+  params: TKF92Params
+): Real {
+  // Remove the branch (m, x) from the history
+  const [history_m, history_x, l_mx, a] = DeleteBranch(m, x, history);
+
+  // Extract root position-specific weight matrices (PSWMs) for nodes m and x
+  const seqm = logHistoryRootPSWM (history_m, m, params.sub);
+  const seqx = logHistoryRootPSWM (history_x, x, params.sub);
+
+  // Create a joint pair HMM for the branch
+  const jointHMM = new TKF92JointPairHMM(params, l_mx);
+
+  // Create an alignment envelope
+  const envelope = MakeEnvelope(seqm.length, seqx.length, jointHMM, guidepair, K, envcoords);
+
+  // Perform forward matrix computation
+  const forwardMatrix = new SmideForwardMatrix(jointHMM, seqm, seqx, envelope);
+
+  // Compute the probability of the state path
+  const logPathProb = logPathTransProb(jointHMM, phi_mx);
+
+  // Compute the forward probability
+  const logForwardProb = forwardMatrix.getLogForward();
+
+  // Return the probability of the state path given the alignment
+  return logPathProb - logForwardProb;
+}
 
 // SplitAndAlign: (l:Node, m:Node, n:Node, hln:History, phi_ln:StatePath, llm:BranchLength, lmn:BranchLength, lm:BranchLength, amn:PairwiseAlignment, amx:PairwiseAlignment, guidepair:PairwiseAlignment, K:Integer, envcoords:[SeqPos, SeqPos], TKF92Params) => [phi_lm:StatePath, phi_mn:StatePath, hm:History, p:Real]
 /*
@@ -393,6 +521,36 @@ export function SampleMidpoint(
 \end{algorithm}
 
 */
+export function SplitAndAlign(
+  rng: RandomNumberGenerator,
+  l: Node,
+  m: Node,
+  n: Node,
+  x: Node,
+  h_ln: History,
+  h_x: History,
+  phi_ln: StatePath,
+  l_lm: BranchLength,
+  l_mx: BranchLength,
+  guideMSA: MSA,
+  K: Integer,
+  envcoords: EnvelopeCoordinates,
+  params: TKF92Params
+): [StatePath, StatePath, StatePath, History, Real] {
+  // Sample the midpoint state paths and history
+  const [phi_lm, phi_mn, h_m, logProbMid] = SampleMidpoint(rng, l, m, n, h_ln, phi_ln, l_lm, params);
+
+  // Generate guide pair alignment and envelope coordinates for (m, x)
+  const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, h_m, guideMSA, envcoords);
+
+  // Align nodes (m, x) and update history
+  const [phi_mx, h_mx, logProbAlign] = AlignNodes(rng, m, x, h_m, h_x, l_mx, guidepair, K, envcoords_mx, params);
+
+  // Compute the combined log probability
+  const logProb = logProbMid + logProbAlign;
+
+  return [phi_lm, phi_mn, phi_mx, h_mx, logProb];
+}
 
 // logSplitAndAlignProb: (l:Node, m:Node, n:Node, hln:History, phi_ln:StatePath, phi_lm:StatePath, phi_mn:StatePath, amn:PairwiseAlignment, amx:PairwiseAlignment, guidepair:PairwiseAlignment, K:Integer, envcoords:[SeqPos, SeqPos], TKF92Params) => Real
 /*
@@ -414,61 +572,241 @@ export function SampleMidpoint(
 \end{algorithmic}
 \end{algorithm}
 */
+export function logSplitAndAlignProb(
+  l: Node,
+  m: Node,
+  n: Node,
+  x: Node,
+  history: History,
+  phi_ln: StatePath,
+  phi_lm: StatePath,
+  phi_mn: StatePath,
+  phi_mx: StatePath,
+  guideMSA: MSA,
+  K: Integer,
+  envcoords: EnvelopeCoordinates,
+  params: TKF92Params
+): Real {
+  // Generate guide pair alignment and envelope coordinates for (m, x)
+  const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, history, guideMSA, envcoords);
 
-// AlignSubtree: (RandomNumberGenerator, Set<Node>, Tree, Real, History, TKF92Params) => [StatePath, History, Real]
-/*
+  // Compute the probability of the midpoint sampling
+  const logProbMid = logSampledMidpointProb(l, m, n, history, phi_ln, phi_lm, phi_mn, params);
 
-\begin{algorithm}
-\caption{$\alignsubtree(\nodeset',\tree',\rootnode,\leafset',\history,K,\params)$}
-\alglabel{alignsubtree}
-\index{\alignsubtree}
-\algrequire{A binary-tree history $\history=(\nodeset,\tree,\ldots)$, a subtree $(\nodeset',\tree')$ rooted at $\rootnode$, an ordered list $\leafset'$ of the leaves of $\tree'$ (which aren't necessarily leaves of $\tree$) excluding $\rootnode$, and realignment parameters. For local envelopes, provide a proposal distribution $\proposal_\envcoords(\envcoords|\msa,\nodeset')$ for subsequence coordinates $\envcoords \in \{\epsilon\} \cup \{[a_1,a_2]: \exists r_1,r_2 \supseteq \nodeset': (r_1,a_1), (r_2,a_2) \in \msa, (r_1,a_1)<(r_2,a_2)$\}, along with a way to sample from this distribution}
-\algensure{The realigned history, and a Hastings ratio}
-\begin{algorithmic}
-\State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
-\State $\psi, p_2 \gets \samplepaths(\tree',\rootnode,\history,\params)$  \Comment{$p_2 \gets \prob{\psi|\history}$}
-\State $\guidemsa \gets \buildmsa(\history)$
-\State $\envcoords \gets \epsilon$  \Comment{Default to using global envelopes: $\epsilon\equiv[]$ is the empty list}
-\State \If{$\proposal_\envcoords$ was supplied}
-\Comment{Sample local envelope coords; fall back to global}
-\State $\envcoords \gets \envcoords' \sim \proposal_\envcoords(\envcoords'|\guidemsa,\nodeset')$
-\EndIf
-\State $\splits \gets []$
-\While{$|\leafset'| > 1$}
-\State $x \gets \pop(\leafset')$
-\State $m \gets \parent(x,\tree)$
-\State $l \gets \parent(m,\tree)$
-\State $\{n\} \gets \children(m,\tree) \setminus \{x\}$
-\State $\history^{(m)}, \history^{(x)}, \ell_{mx}, a \gets \deletebranch(m,x,\history)$
-\State $\history^{(ln)}, \ell_{lm}, \history^{(m)} \gets \mergebranches(l,m,n,\history^{(m)})$
-\State $\psi_{ln} \gets \psi_{lm} \compose \psi_{mn}$
-\State $\splits \gets \splits + [(l,m,n,x,\history,\history^{(x)},\ell_{lm},\ell_{mx})]$
-\State $\history \gets \history^{(ln)}$
-\EndWhile
-\State $x \gets \pop(\leafset')$
-\State $\history^{(m)}, \history^{(x)}, \ell, a \gets \deletebranch(m,x,\history)$
-\State $\statepath \gets \emptyset$
-\State $\statepath_{mx}, \history', h_1 \gets \alignnodes(m,x,\history^{(m)},\history^{(x)}, \ell, a, K, \envcoords, \params)$
-\State $h_2 \gets \alignnodesprob(m,x,\history,\psi_{mx},\statetoalign(\statepath),K,\envcoords,\params)$
-\State $h \gets h_2 / h_1$
-\State \For{$(l,m,n,x,\history^0,\history^{(x)},\ell_{lm},\ell_{mx})$ in $\splits$}
-\State $\statepath_{lm}, \statepath_{mn}, \statepath_{mx}, \history'', h_1 \gets \splitalign(l,m,n,x,\history',\history^{(x)},\statepath_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
-\State $h_2 \gets \splitalignprob(l,m,n,x,\history^0,\psi,\buildmsa(\history''),K,\envcoords,\params)$
-\State $h \gets h \times h_2 / h_1$
-\State $\history' \gets \history''$
-\EndFor
-\State \If{$\proposal_\envcoords$ was supplied}
-\State $h \gets h \times \proposal_\envcoords(\envcoords|\buildmsa(\history'),\nodeset')\ /\  \proposal_\envcoords(\envcoords|\guidemsa,\nodeset')$
-\EndIf
-\State $p_1 \gets \samplepathsprob(\tree',\rootnode,\history',\statepath,\params)$ \Comment{$\prob{\statepath|\history'}$}
-\State $p_1 \gets p_1 \times \targetdist(\history')$  \Comment{$\prob{\history',\statepath}$}
-\State $p_2 \gets p_2 \times \targetdist(\history)$  \Comment{$\prob{\history,\psi}$}
-\State $h \gets h \times p_1\ /\ p_2$ \Comment{$\proposal(\history,\psi|\history') \prob{\history',\statepath} / (\proposal(\history',\statepath|\history)\prob{\history,\psi)})$}
-\\
-\Return $\history', h$
-\end{algorithmic}
-\end{algorithm}
-*/
+  // Compute the probability of the alignment for (m, x)
+  const logProbAlign = logAlignNodesProb(m, x, history, phi_mx, guidepair, K, envcoords_mx, params);
+
+  // Combine the probabilities
+  return logProbMid + logProbAlign;
+}
+
+export type TargetLogLikelihood = (history: History) => Real;
+export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
+  return (history: History): Real => {
+    let logLikelihood = 0;
+    for (const [branch, alignment] of history.pairwise) {
+      const [m, n] = parseBranch(branch);
+      const jointHMM = new TKF92JointPairHMM(params, history.branchLength.get(branch)!);
+      const seqLen_m = history.seqLen.get(m)!;
+      const seqLen_n = history.seqLen.get(n)!;
+      logLikelihood += logPairAlignGapProb(jointHMM, alignment, seqLen_m, seqLen_n);
+    }
+    const msa = BuildMSAFromHistory(history);
+    const nodes = Array.from(GetTreeNodes(history.tree));
+    const rootNode = nodes[nodes.length - 1]; // Assuming the last node is the root
+    const prefels = precomputeFelsensteinParams(params.sub, history.branchLength, history.tree, rootNode);
+    for (const col of msa)
+      logLikelihood += ColumnLogProb(ColumnResidues(col,history.seqs), col, history.tree, prefels, rootNode); 
+    return logLikelihood;
+  };
+}
+
+// AlignSubtree: (RandomNumberGenerator, Set<Node>, Node, Node[], History, Integer, TKF92Params) => [History, Real]
+export function AlignSubtree(
+  rng: RandomNumberGenerator,
+  nodesToRealign: Set<Node>,
+  rootNode: Node,
+  orderedLeavesOfRealignedSubtree: Node[],
+  history: History,
+  bandWidth: Integer,
+  params: TKF92Params,
+  proposeEnvCoords?: (_rng: RandomNumberGenerator, msa: MSA, nodeset: Set<Node>) => EnvelopeCoordinates,
+  logEnvCoordsProposalProb?: (msa: MSA, nodeset: Set<Node>, envCoords: EnvelopeCoordinates) => Real
+): [History, Real] {
+
+  // Extract components of the history
+  const { branchLength, pairwise, seqLen, tree : origTree } = history;
+
+  // Sample state paths for the subtree
+  const subtreeToRealign = SubtreeBranches (nodesToRealign, origTree);
+  const [sampledPaths, logProbSampledPaths] = SamplePaths(rng, subtreeToRealign, rootNode, history, params);
+
+  // Build a guide MSA from the history
+  const guideMSA = BuildMSA(history);
+
+  // Default to using global envelopes
+  let envcoords: EnvelopeCoordinates = null;
+
+  // Check if a proposal function for envelope coordinates is provided
+  const shouldProposeEnvCoords = proposeEnvCoords && logEnvCoordsProposalProb;
+  if (shouldProposeEnvCoords) {
+    envcoords = proposeEnvCoords(rng, guideMSA, nodesToRealign);
+  }
+  // \If{$\proposal_\envcoords$ was supplied} \Comment{Sample local envelope coords; fall back to global}
+  // $\envcoords \gets \envcoords' \sim \proposal_\envcoords(\envcoords'|\guidemsa,\nodeset')$
+  // \EndIf
+  // $\splits \gets []$
+
+  // \While{$|\leafset'| > 1$}
+  // $x \gets \pop(\leafset')$
+  // $m \gets \parent(x,\tree)$
+  // $l \gets \parent(m,\tree)$
+  // $\{n\} \gets \children(m,\tree) \setminus \{x\}$
+  // $\history^{(m)}, \history^{(x)}, \ell_{mx}, a \gets \deletebranch(m,x,\history)$
+  // $\history^{(ln)}, \ell_{lm}, \history^{(m)} \gets \mergebranches(l,m,n,\history^{(m)})$
+  // $\psi_{ln} \gets \psi_{lm} \compose \psi_{mn}$
+  // $\splits \gets \splits + [(l,m,n,x,\history,\history^{(x)},\ell_{lm},\ell_{mx})]$
+  // $\history \gets \history^{(ln)}$
+  // \EndWhile
+  const splits: Array<[Node, Node, Node, Node, History, History, BranchLength, BranchLength]> = [];
+
+  while (orderedLeavesOfRealignedSubtree.length > 1) {
+    const x = orderedLeavesOfRealignedSubtree.pop()!;
+    const m = Parent (x, history.tree, rootNode);
+    if (!m) throw new Error ("m not found");
+    const l = Parent (m, history.tree, rootNode);
+    if (!l) throw new Error ("l not found");
+    const n_arr = Children (m, history.tree, rootNode).filter ((c) => c != x);
+    if (n_arr.length !== 1) // Ensure n_arr is an array of length 1
+      throw new Error ("Unique sibling not found");
+    const n = n_arr[0];
+
+    const [history_m_orig, history_x, l_mx, a_mx] = DeleteBranch(m, x, history);
+    const [history_ln, l_lm, history_m] = MergeBranches(l, m, n, history_m_orig);
+
+    const phi_ln = ComposeSmideStatePaths(
+      sampledPaths.get(canonicalBranch(l, m))!,
+      sampledPaths.get(canonicalBranch(m, n))!
+    );
+
+    splits.push([l, m, n, x, history, history_x, l_lm, l_mx]);
+    history = history_ln;
+  }
+
+  // $x \gets \pop(\leafset')$
+  // $\history^{(m)}, \history^{(x)}, \ell, a \gets \deletebranch(m,x,\history)$
+  // $\statepath \gets \emptyset$
+  // $\statepath_{mx}, \history', h_1 \gets \alignnodes(m,x,\history^{(m)},\history^{(x)}, \ell, a, K, \envcoords, \params)$
+  // $h_2 \gets \alignnodesprob(m,x,\history,\psi_{mx},\statetoalign(\statepath),K,\envcoords,\params)$
+  // $h \gets h_2 / h_1$
+  const x = orderedLeavesOfRealignedSubtree.pop()!;
+  const m = Parent(x, history.tree, rootNode);
+  if (!m) throw new Error("Parent node m not found");
+  const l = Parent(m, history.tree, rootNode);
+  if (!l) throw new Error("Parent node l not found");
+
+  const [history_m, history_x, l_mx, a_mx] = DeleteBranch(m, x, history);
+
+  // Initialize an empty state path
+  const phi = new Map<BranchKey, StatePath>();
+
+  // Map envelope coordinates to (m,x)
+  const envcoords_mx = GetPairwiseEnvelopeCoordinates(m, x, envcoords);
+
+  // Align nodes (m, x) and update history
+  let [phi_mx, history_prime, log_h1] = AlignNodes(
+    rng,
+    m,
+    x,
+    history_m,
+    history_x,
+    l_mx,
+    a_mx,
+    bandWidth,
+    envcoords_mx,
+    params
+  );
+  phi.set(canonicalBranch(m, x), phi_mx);
+
+  // Compute the probability of the alignment for (m, x)
+  const log_h2 = logAlignNodesProb(
+    m,
+    x,
+    history,
+    phi_mx,
+    a_mx,
+    bandWidth,
+    envcoords_mx,
+    params
+  );
+
+  // Compute the Hastings ratio
+  let logHastingsRatio = log_h2 - log_h1;
+
+  // \For{$(l,m,n,x,\history^0,\history^{(x)},\ell_{lm},\ell_{mx})$ in $\splits$}
+  // $\statepath_{lm}, \statepath_{mn}, \statepath_{mx}, \history'', h_1 \gets \splitalign(l,m,n,x,\history',\history^{(x)},\statepath_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
+  // $h_2 \gets \splitalignprob(l,m,n,x,\history^0,\psi,\buildmsa(\history''),K,\envcoords,\params)$
+  // $h \gets h \times h_2 / h_1$
+  // $\history' \gets \history''$
+  // \EndFor
+  for (const [l, m, n, x, history_0, history_x, l_lm, l_mx] of splits) {
+    const phi_ln =  phi.get(canonicalBranch(l, n))!;
+    // Perform split-and-align for the current split
+    const [phi_lm, phi_mn, phi_mx, h_mx, log_split_h1] = SplitAndAlign(
+      rng,
+      l,
+      m,
+      n,
+      x,
+      history_prime,
+      history_x,
+      phi_ln,
+      l_lm,
+      l_mx,
+      guideMSA,
+      bandWidth,
+      envcoords,
+      params
+    );
+
+    // Compute the probability of the split-and-align move
+    const log_split_h2 = logSplitAndAlignProb(
+      l,
+      m,
+      n,
+      x,
+      history_0,
+      phi_ln,
+      phi_lm,
+      phi_mn,
+      phi_mx,
+      guideMSA,
+      bandWidth,
+      envcoords,
+      params
+    );
+
+    // Update the Hastings ratio
+    logHastingsRatio += log_split_h2 - log_split_h1;
+
+    // Update the history
+    history_prime = h_mx;
+  }
+
+  if (shouldProposeEnvCoords) {
+    const logEnvCoordsProposal = logEnvCoordsProposalProb(BuildMSAFromHistory(history_prime), nodesToRealign, envcoords);
+    const logEnvCoordsProposalPrime = logEnvCoordsProposalProb(guideMSA, nodesToRealign, envcoords);
+    logHastingsRatio += logEnvCoordsProposal - logEnvCoordsProposalPrime;
+  }
+
+  const logTarget = makeTKFLogLikelihood(params);
+  logHastingsRatio += logSampledPathsProb(subtreeToRealign, rootNode, history_prime, sampledPaths, params)
+                        + logTarget(history_prime)
+                        - logTarget(history);
+
+  // \Return $\history', h$
+  return [history_prime, logHastingsRatio];
+}
 
 
 // PruneGraftAlign: (RandomNumberGenerator, Set<Node>, Tree, Real, History, TKF92Params) => [StatePath, History, Real]

@@ -1,8 +1,8 @@
 import { Integer, Real } from './mathutil';
-import { BranchKey, BranchLengthMap, Tree, Node, Children, postorderTraversal, SubtreeRoot, canonicalBranch } from './tree';
+import { BranchKey, BranchLengthMap, Tree, Node, Children, postorderTraversal, SubtreeRoot, canonicalBranch, GetTreeNodes } from './tree';
 import { SymIndex, NodeSymMap, NodeSeqMap, AugmentedSymMap, invertObservedSym, SymDistribution, SymLogDistribution } from './sequence';
 import { RateMatrix } from './submat';
-import { MSAColumn, ColumnNodes, ColumnResidues } from './msa';
+import { History, BuildMSA, MSAColumn, ColumnNodes, ColumnResidues } from './msa';
 import { logSumExp } from './mathutil';
 import * as math from 'mathjs';
 
@@ -114,7 +114,7 @@ export function computeFelsensteinMatrix(
 
         if (!logTransitionMatrix) continue;
 
-        let childLogLikelihoods : Real[] = [];
+        let childLogLikelihoods: Real[] = [];
         for (let childSymIndex = 0; childSymIndex <= maxSymIndex; childSymIndex++) {
           const logTransitionProb = logTransitionMatrix.get([symIndex, childSymIndex]) || -Infinity;
           const cll = felsensteinMatrix[child][childSymIndex] + logTransitionProb;
@@ -167,12 +167,11 @@ export function ColumnLogProb(
   msaColumn: MSAColumn,
   tree: Tree,
   params: PrecomputedFelsensteinParams,
-  root: Node,
-  logPi: SymLogDistribution
+  root: Node
 ): Real {
   const rootLogProfile = ColumnLogProfile(colResidues, msaColumn, tree, params, root);
   return logSumExp(
-    logPi.map((logPrior, symIndex) => logPrior + rootLogProfile[symIndex])
+    params.logPi.map((logPrior, symIndex) => logPrior + rootLogProfile[symIndex])
   );
 }
 
@@ -201,7 +200,7 @@ export function logRootProfile(
 
   for (const msaColumn of msa) {
     if (!ColumnNodes(msaColumn).has(root)) continue; // Skip columns without the root node
-    const colResidues = ColumnResidues (msaColumn, nodeSeqMap);
+    const colResidues = ColumnResidues(msaColumn, nodeSeqMap);
     const rootLogProfile = ColumnLogProfile(colResidues, msaColumn, tree, params, root);
     logProf.push(rootLogProfile);
   }
@@ -209,3 +208,19 @@ export function logRootProfile(
   return logProf;
 }
 
+/**
+ * Compute the log-likelihood profile for the root across all columns in the MSA,
+ * wrapping the logRootProfile function with a BuildMSA step.
+ * @param history History object containing sequence data.
+ * @param root Root node of the tree.
+ * @param rateMatrix Rate matrix for the tree.
+ * @returns L*A array of log-likelihoods, where L is the number of MSA columns and A is the size of the alphabet.
+ */
+export function logHistoryRootPSWM(
+  history: History,
+  root: Node,
+  rateMatrix: RateMatrix
+): LogProfile {
+  const msa = BuildMSA (Array.from(GetTreeNodes(history.tree)), history.tree, history.seqLen, history.pairwise);
+  return logRootProfile(history.seqs, msa, history.tree, history.branchLength, root, rateMatrix)
+}
