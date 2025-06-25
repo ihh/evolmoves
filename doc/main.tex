@@ -2031,8 +2031,8 @@ in various ways:
 \State $\nodeset, \tree, \branch, \len, \pairwise \gets \history$
 \State $\nodeset^{(m)} \gets \descendants{x}\left(m,\nodeset\right)$
 \State $\nodeset^{(x)} \gets \descendants{m}\left(x,\nodeset\right)$
-\State $\history^{(m)} \gets \makesubtree \left( \nodeset^{(m)}, \history^{(m)} \right)$
-\State $\history^{(x)} \gets \makesubtree \left( \nodeset^{(x)}, \history^{(x)} \right)$
+\State $\history^{(m)} \gets \makesubtree \left( \nodeset^{(m)}, \history \right)$
+\State $\history^{(x)} \gets \makesubtree \left( \nodeset^{(x)}, \history \right)$
 \\
 \Return $\history^{(m)}, \history^{(x)}, \branch_{mx}, \pairwise_{mx}$
 \end{algorithmic}

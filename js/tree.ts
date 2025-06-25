@@ -11,7 +11,7 @@ export type Branch = [Node, Node];
 export type BranchKey = string; // string representation "i,j" of a branch in canonical form (so i<j), e.g. "3,5"
 export type Tree = Set<BranchKey>; // A Tree is a set of canonical-form Branches
 export type BranchLength = Real; // Length of a branch, often interpreted as time
-export type BranchLengths = Map<BranchKey, BranchLength>; // Maps BranchKey to branch length
+export type BranchLengthMap = Map<BranchKey, BranchLength>; // Maps BranchKey to branch length
 
 // Canonical representation of unordered branch
 export function canonicalBranch(i: Node, j: Node): BranchKey {
@@ -30,6 +30,16 @@ export function degree(n: Node, T: Tree): Integer {
     if (i === n || j === n) d++;
   }
   return d;
+}
+
+export function GetTreeNodes(T: Tree): Set<Node> {
+  const nodes = new Set<Node>();
+  for (const b of T) {
+    const [i, j] = parseBranch(b);
+    nodes.add(i);
+    nodes.add(j);
+  }
+  return nodes;
 }
 
 // Build a directed tree map: parent -> children
@@ -185,7 +195,7 @@ export function postorderTraversal(T: Tree, root: Node): Node[] {
  * Node indices start at 0. nodeNames[i] is the name for node i.
  * Handles all branch lengths and internal nodes robustly.
  */
-export function parseNewick(newick: string): { tree: Tree, branchLengths: BranchLengths, nodeNames: string[] } {
+export function parseNewick(newick: string): { tree: Tree, branchLengths: BranchLengthMap, nodeNames: string[] } {
   let nodeId = 0;
   const nameToId = new Map<string, Node>();
   const idToName: string[] = [];
@@ -290,7 +300,7 @@ export function parseNewick(newick: string): { tree: Tree, branchLengths: Branch
   }
   // Build Tree and BranchLengths
   const tree: Tree = new Set();
-  const branchLengths: BranchLengths = new Map();
+  const branchLengths: BranchLengthMap = new Map();
   for (const node of nodes) {
     if (node && node.parent !== null) {
       tree.add(canonicalBranch(node.id, node.parent));

@@ -1,7 +1,7 @@
 import { BuildMSA, GetPair, AlignedPos, MSA, MSAColumn, ColumnNodes, ColumnResidues, parseMSA, NodeNameMap, parseStockholm, parseNewickAndFasta } from '../msa';
 import { PairwiseAlignment, PairwiseAlignmentMap } from '../pairalign';
 import { SeqLen, SeqLenMap, NodeSymMap, NodeSeqMap, symbolsToSequence, lookupSymIndex, Alphabet, SymIndex, SeqPos } from '../sequence';
-import { Tree, BranchLengths, canonicalBranch, BranchKey, Node } from '../tree';
+import { Tree, BranchLengthMap, canonicalBranch, BranchKey, Node } from '../tree';
 import * as path from 'path';
 import { readFileSync } from 'fs';
 
@@ -156,7 +156,7 @@ describe('parseMSA', () => {
   });
 });
 
-function runParseMSATest(pairwise : PairwiseAlignmentMap, tree : Tree, branchLengths : BranchLengths, nodeNameMap : NodeNameMap, msa : MSA, seqs : NodeSeqMap) {
+function runParseMSATest(pairwise : PairwiseAlignmentMap, tree : Tree, branchLengths : BranchLengthMap, nodeNameMap : NodeNameMap, seqs : NodeSeqMap) {
   // Check nodeNameMap
   expect(nodeNameMap.nameToNode.get('a')).toBe(0);
   expect(nodeNameMap.nameToNode.get('b')).toBe(1);
@@ -205,8 +205,8 @@ describe('parseStockholm', () => {
   it('parses test.stk and returns correct mappings', () => {
     const fileContents = readFileSync(__dirname + '/__data__/test.stk', 'utf8');
     const alphabet = ['a','c','d','e','f','g','h','i','k','l','m','n','p','q','r','s','t','v'];
-    const { pairwise, tree, branchLengths, nodeNameMap, msa, seqs } = parseStockholm(fileContents, alphabet);
-    runParseMSATest(pairwise, tree, branchLengths, nodeNameMap, msa, seqs);
+    const { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs } = parseStockholm(fileContents, alphabet);
+    runParseMSATest(pairwise, tree, branchLengths, nodeNameMap, seqs);
   });
 });
 
@@ -215,7 +215,7 @@ describe('parseFASTA', () => {
     const fastaFileContents = readFileSync(__dirname + '/__data__/test.fa', 'utf8');
     const newickFileContents = readFileSync(__dirname + '/__data__/test.newick', 'utf8');
     const alphabet = ['a','c','d','e','f','g','h','i','k','l','m','n','p','q','r','s','t','v'];
-    const { pairwise, tree, branchLengths, nodeNameMap, msa, seqs } = parseNewickAndFasta (newickFileContents, fastaFileContents, alphabet);
-    runParseMSATest(pairwise, tree, branchLengths, nodeNameMap, msa, seqs);
+    const { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs } = parseNewickAndFasta (newickFileContents, fastaFileContents, alphabet);
+    runParseMSATest(pairwise, tree, branchLengths, nodeNameMap, seqs);
   });
 });
