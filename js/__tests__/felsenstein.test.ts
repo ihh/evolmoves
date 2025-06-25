@@ -1,7 +1,7 @@
 import { precomputeFelsensteinParams, computeFelsensteinMatrix, logRootProfile } from '../felsenstein';
 import { parseStockholm } from '../msa';
 import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
-import { BranchLengths, canonicalBranch, Tree } from '../tree';
+import { BranchLengthMap, canonicalBranch, Tree } from '../tree';
 import { createDummyAlphabetMapping, NodeSymMap } from '../sequence';
 import { MSAColumn, ColumnResidues } from '../msa';
 import { readFileSync } from 'fs';
@@ -19,7 +19,7 @@ test('precomputeFelsensteinParams computes log matrix exponentials and inverted 
   rateMatrix.setRate(1, 0, 0.3);
   rateMatrix.setNegativeDiagonal();
 
-  const branchLengths: BranchLengths = new Map([
+  const branchLengths: BranchLengthMap = new Map([
     [canonicalBranch(1, 2), 0.5],
     [canonicalBranch(2, 3), 1.0],
   ]);
@@ -57,7 +57,7 @@ test('precomputeFelsensteinParams computes maxNode and maxSymIndex', () => {
   rateMatrix.setRate(1, 0, 0.3);
   rateMatrix.setNegativeDiagonal();
 
-  const branchLengths: BranchLengths = new Map([
+  const branchLengths: BranchLengthMap = new Map([
     [canonicalBranch(1, 2), 0.5],
     [canonicalBranch(2, 3), 1.0],
   ]);
@@ -79,7 +79,7 @@ test('precomputeFelsensteinParams computes parent-to-children map', () => {
   rateMatrix.setRate(1, 0, 0.3);
   rateMatrix.setNegativeDiagonal();
 
-  const branchLengths: BranchLengths = new Map([
+  const branchLengths: BranchLengthMap = new Map([
     [canonicalBranch(1, 2), 0.5],
     [canonicalBranch(2, 3), 1.0],
     [canonicalBranch(2, 4), 1.0],
@@ -117,7 +117,7 @@ test('computeFelsensteinMatrix for a simple rooted tree with Jukes-Cantor rate m
   ]);
 
   const t_15 = 0.1, t_25 = 0.2, t_36 = 0.05, t_46 = 0.15, t_57 = 0.3, t_67 = 0.25;
-  const branchLengths: BranchLengths = new Map([
+  const branchLengths: BranchLengthMap = new Map([
     [canonicalBranch(5, 1), t_15],
     [canonicalBranch(5, 2), t_25],
     [canonicalBranch(6, 3), t_36],
@@ -200,7 +200,7 @@ test('precomputeFelsensteinParams logPi matches log equilibrium probabilities', 
   // Set explicit equilibrium probabilities
   rateMatrix.setProbs([0.5, 0.3, 0.2]);
 
-  const branchLengths: BranchLengths = new Map([
+  const branchLengths: BranchLengthMap = new Map([
     [canonicalBranch(1, 2), 0.5],
     [canonicalBranch(2, 3), 1.0],
   ]);
@@ -233,7 +233,7 @@ test('Amino acid reconstruction using LG08 rate matrix matches Historian', () =>
   const alphabet = dense.getAlphabetMapping().observedAlph;
 
   const fileContents = readFileSync(__dirname + '/__data__/test.stk', 'utf8');
-  const { pairwise, tree, branchLengths, nodeNameMap, msa, seqs } = parseStockholm(fileContents, alphabet);
+  const { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, msa, seqs } = parseStockholm(fileContents, alphabet);
 
   const reconFileContents = readFileSync(__dirname + '/__data__/test.stk.recon', 'utf8');
 

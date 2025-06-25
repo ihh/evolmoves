@@ -3,7 +3,7 @@
 
 import { Integer, Real } from './mathutil';
 import { PairwiseAlignment, PairwiseAlignmentMap } from './pairalign';
-import { parseNewick, Tree, BranchLengths, Node, BranchKey, parseBranch } from './tree';
+import { parseNewick, Tree, BranchLengthMap, Node, BranchKey, parseBranch } from './tree';
 import { NodeSeqMap, NodeSymMap, SeqLenMap, SeqPos, Alphabet, Sequence } from './sequence';
 
 // An MSAColumn is now just a Map<Node, SeqPos>
@@ -66,7 +66,7 @@ export function ColumnResidues(col: MSAColumn, seq: NodeSeqMap): NodeSymMap {
   return residues;
 }
 
-// Build an MSA from a history object (tree, lengths, pairwise map)
+// Build an MSA from essential component members of a history object (tree, lengths, pairwise map)
 export function BuildMSA(nodes: Node[], tree: Tree, lengths: SeqLenMap, pairwise: PairwiseAlignmentMap): MSA {
   // Implements the algorithm from doc/main.tex (see \buildmsa)
   // This is a simplified, direct translation for binary trees and assumes all nodes are present in lengths and pairwise
@@ -170,11 +170,17 @@ export type NodeNameMap = { nodeToName: Map<Node, string>, nameToNode: Map<strin
 export type History = {
   pairwise: PairwiseAlignmentMap;
   tree: Tree;
-  branchLengths: BranchLengths;
-  nodeNameMap: NodeNameMap;  // optional output key used by some formats to tie tree & alignment
-  msa: MSA;
+  branchLength: BranchLengthMap;
+  nodeName: NodeNameMap;  // optional output key used by some formats to tie tree & alignment
   seqs: NodeSeqMap;
+  seqLen: SeqLenMap; // Lengths of sequences for each Node
 };
+
+// BuildMSAFromHistory: Build an MSA directly from a History object
+export function BuildMSAFromHistory(history: History): MSA {
+  const nodes = Array.from(history.nodeName.nameToNode.values());
+  return BuildMSA(nodes, history.tree, history.seqLen, history.pairwise);
+}
 
 // Parse a tree and alignment from a Stockholm file
 export function parseStockholm(
@@ -262,5 +268,6 @@ export function parseTreeAndMSA(
     const alignment = GetPair(msa, i, j);
     pairwise.set(b, alignment);
   }
-  return { pairwise, tree, branchLengths, nodeNameMap, msa, seqs };
+  const seqLen = MSALengths(msa);
+  return { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs, seqLen };
 }

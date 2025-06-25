@@ -1,3 +1,11 @@
+import { Integer, Real, logSumExp } from "./mathutil";
+import { SeqLen, Alphabet, NodeSeqMap, NodeSymMap, SeqLenMap, SeqPos } from "./sequence";
+import { PairwiseAlignment, PairwiseAlignmentMap } from "./pairalign";
+import { Node, BranchKey, parseBranch, Descendants, BranchLength, BranchLengthMap, GetTreeNodes, canonicalBranch  } from "./tree";
+import { PairHMM, StateIndex } from "./hmm";
+import { MSA, GetPair, AlignedPos, BuildMSAFromHistory as BuildMSA, MSAColumn } from "./msa";
+import { FullEnvelope, AlignmentEnvelope, LocalAlignmentEnvelope, AlignmentBandedEnvelope } from "./envelope";
+
 // Utility functions for History manipulation
 
 // TODO: move definition of History, along with parsers, into this file
@@ -6,7 +14,7 @@ import { History } from "./msa";
 
 // To be implemented:
 // EnvelopeCoordinates: [Node, Node][] // List of pairs of nodes representing start and end coordinates for local envelopes
-export type EnvelopeCoordinates = [Node, Node][];
+export type EnvelopeCoordinates = [[SeqPos, SeqPos], [SeqPos, SeqPos]] | null;
 
 
 /*
@@ -20,7 +28,6 @@ in various ways:
     \item \algoref{makesubtree}: form a sub-history from a designated set of nodes
 \end{itemize}
 */
-
 
 // AddBranch: (m:Node,x:Node,hm:History,hx:History,lmx:BranchLength,amx:PairwiseAlignment) => History
 /*
@@ -42,6 +49,32 @@ in various ways:
 \end{algorithmic}
 \end{algorithm}
 */
+export function AddBranch(
+  m: Node,
+  x: Node,
+  hm: History,
+  hx: History,
+  lmx: BranchLength,
+  amx: PairwiseAlignment
+): History {
+  const bmx = canonicalBranch(m,x);
+  const tree = new Set([...hm.tree, ...hx.tree, bmx]);
+  const branchLength = new Map([...hm.branchLength, ...hx.branchLength, [bmx, lmx]]);
+  const seqLen = new Map([...hm.seqLen, ...hx.seqLen]);
+  const seqs = new Map([...hm.seqs, ...hx.seqs]);
+  const nodeName = { nameToNode: new Map([...hm.nodeName.nameToNode, ...hx.nodeName.nameToNode]),
+                     nodeToName: new Map([...hm.nodeName.nodeToName, ...hx.nodeName.nodeToName]) };
+  const pairwise = new Map([...hm.pairwise, ...hx.pairwise, [bmx, amx]]);
+
+  return {
+    tree,
+    branchLength,
+    seqLen,
+    pairwise,
+    seqs,
+    nodeName
+  };
+}
 
 // DeleteBranch: (m:Node,x:Node,History) => [m:History, x:History, lmx:BranchLength, amx:PairwiseAlignment]
 /*
@@ -55,15 +88,37 @@ in various ways:
 \State $\nodeset, \tree, \branch, \len, \pairwise \gets \history$
 \State $\nodeset^{(m)} \gets \descendants{x}\left(m,\nodeset\right)$
 \State $\nodeset^{(x)} \gets \descendants{m}\left(x,\nodeset\right)$
-\State $\history^{(m)} \gets \makesubtree \left( \nodeset^{(m)}, \history^{(m)} \right)$
-\State $\history^{(x)} \gets \makesubtree \left( \nodeset^{(x)}, \history^{(x)} \right)$
+\State $\history^{(m)} \gets \makesubtree \left( \nodeset^{(m)}, \history \right)$
+\State $\history^{(x)} \gets \makesubtree \left( \nodeset^{(x)}, \history \right)$
 \\
 \Return $\history^{(m)}, \history^{(x)}, \branch_{mx}, \pairwise_{mx}$
 \end{algorithmic}
 \end{algorithm}
 */
+export function DeleteBranch(
+  m: Node,
+  x: Node,
+  history: History
+): [History, History, BranchLength, PairwiseAlignment] {
+  const bmx = canonicalBranch(m, x);
 
-// SplitBranch: (l:Node,m:Node,n:Node,History,llm:BranchLength,lmn:BranchLength,lm:BranchLength,amn:PairwiseAlignment,PairwiseAlignment) => History
+  if (!history.tree.has(bmx)) {
+    throw new Error("Branch does not exist in the history");
+  }
+
+  const nodesetM = Descendants(m, history.tree, x);
+  const nodesetX = Descendants(x, history.tree, m);
+
+  const historyM = MakeSubtree(nodesetM, history);
+  const historyX = MakeSubtree(nodesetX, history);
+
+  const lmx = history.branchLength.get(bmx)!;
+  const amx = history.pairwise.get(bmx)!;
+
+  return [historyM, historyX, lmx, amx];
+}
+
+// SplitBranch: (l:Node,m:Node,n:Node,History,llm:BranchLength,lmn:BranchLength,lm:SeqLen,alm:PairwiseAlignment,amn:PairwiseAlignment) => History
 /*
 
 \begin{algorithm}
@@ -82,6 +137,36 @@ in various ways:
 \end{algorithmic}
 \end{algorithm}
 */
+export function SplitBranch(
+  l: Node,
+  m: Node,
+  n: Node,
+  history: History,
+  llm: BranchLength,
+  lmn: BranchLength,
+  lm: SeqLen,
+  alm: PairwiseAlignment,
+  amn: PairwiseAlignment
+): History {
+  const [historyL, historyN, ,] = DeleteBranch(l, n, history);
+
+  const historyM: History = {
+    tree: new Set(),
+    branchLength: new Map(),
+    seqLen: new Map([[m, lm]]),
+    pairwise: new Map(),
+    seqs: new Map(),
+    nodeName: {
+      nameToNode: new Map(),
+      nodeToName: new Map(),
+    },
+  };
+
+  const historyLM = AddBranch(l, m, historyL, historyM, llm, alm);
+  const historyLMN = AddBranch(m, n, historyLM, historyN, lmn, amn);
+
+  return historyLMN;
+}
 
 // MergeBranches: (l:Node,m:Node,n:Node,History) => [hln:History, llm:BranchLength, hm:History]
 /*
@@ -101,6 +186,22 @@ in various ways:
 \end{algorithmic}
 \end{algorithm}
 */
+export function MergeBranches(
+  l: Node,
+  m: Node,
+  n: Node,
+  history: History
+): [History, BranchLength, History] {
+  const [historyLM, historyN, lmn, amn] = DeleteBranch(m, n, history);
+  const [historyL, historyM, llm, alm] = DeleteBranch(l, m, historyLM);
+
+  const combinedBranchLength = llm + lmn;
+  const combinedAlignment = alm.compose(amn);
+
+  const historyLN = AddBranch(l, n, historyL, historyN, combinedBranchLength, combinedAlignment);
+
+  return [historyLN, llm, historyM];
+}
 
 // MakeSubtree: (Set<Node>, History) => History
 /*
@@ -123,7 +224,47 @@ in various ways:
 \end{algorithmic}
 \end{algorithm}
 */
+export function MakeSubtree(nodeset: Set<Node>, history: History): History {
+  const subtreeBranches = new Set(
+    Array.from(history.tree).map(parseBranch)
+    .filter(([parent, child]) => nodeset.has(parent) && nodeset.has(child))
+    .map(([parent, child]) => canonicalBranch(parent, child))
+  );
 
+  const branchLength = new Map(
+    Array.from(history.branchLength).filter(([branch]) => subtreeBranches.has(branch))
+  );
+
+  const pairwise = new Map(
+    Array.from(history.pairwise).filter(([branch]) => subtreeBranches.has(branch))
+  );
+
+  const seqLen = new Map(
+    Array.from(history.seqLen).filter(([node]) => nodeset.has(node))
+  );
+
+  const seqs = new Map(
+    Array.from(history.seqs).filter(([node]) => nodeset.has(node))
+  );
+
+  const nodeName = {
+    nameToNode: new Map(
+      Array.from(history.nodeName.nameToNode).filter(([name, node]) => nodeset.has(node))
+    ),
+    nodeToName: new Map(
+      Array.from(history.nodeName.nodeToName).filter(([node]) => nodeset.has(node))
+    ),
+  };
+
+  return {
+    tree: subtreeBranches,
+    branchLength,
+    seqLen,
+    pairwise,
+    seqs,
+    nodeName,
+  };
+}
 
 /*
 The following algorithms are used by MCMC moves to perform various tasks.
@@ -167,6 +308,39 @@ The following algorithms are used by MCMC moves to perform various tasks.
 \end{algorithmic}
 \end{algorithm}
 */
+export function MakePairGuide(
+  l: Node,
+  m: Node,
+  n: Node,
+  x: Node,
+  history: History,
+  guideMSA: MSA,
+  envCoords: [MSAColumn, MSAColumn] | null
+): [PairwiseAlignment, EnvelopeCoordinates] {
+  const bLM = canonicalBranch(l, m);
+  const bMN = canonicalBranch(m, n);
+
+  const lenLM = history.branchLength.get(bLM)!;
+  const lenMN = history.branchLength.get(bMN)!;
+
+  const msa = BuildMSA(history);
+
+  const k = lenLM < lenMN ? l : n;
+
+  const alphaMX = history.pairwise.get(canonicalBranch(m, k))!.compose(
+    GetPair (guideMSA, k, x)!
+  );
+
+  let envCoordsMX: EnvelopeCoordinates = null;
+  if (envCoords !== null && envCoords.length === 2) {
+    const [a1, a2] = envCoords;
+    const c1 = [AlignedPos(msa, k, m, a1.get(k)!), a1.get(x)!] as [SeqPos, SeqPos];
+    const c2 = [AlignedPos(msa, k, m, a2.get(k)!), a2.get(x)!] as [SeqPos, SeqPos];
+    envCoordsMX = [c1, c2];
+  }
+
+  return [alphaMX, envCoordsMX];
+}
 
 // MakeEnvelope: (Lx:SeqLen,Ly:Seqlen,a:PairwiseAlignment,K:Integer,EnvelopeCoordinates) => PairwiseAlignment
 /*
@@ -190,5 +364,20 @@ The following algorithms are used by MCMC moves to perform various tasks.
 \end{algorithmic}
 \end{algorithm}
 */
-
-
+export function MakeEnvelope(
+  Lx: SeqLen,
+  Ly: SeqLen,
+  hmm: PairHMM,
+  a: PairwiseAlignment,
+  K: Integer,  // Band width, set to Infinity for full envelope
+  envCoords: EnvelopeCoordinates
+): AlignmentEnvelope {
+  if (envCoords !== null) {
+    const [c1, c2] = envCoords;
+    return LocalAlignmentEnvelope(hmm, Lx, Ly, hmm.getNumStates(), hmm.getStateTypeFunction(), a, K, c1[0], c1[1], c2[0], c2[1]);
+  } else if (K !== Infinity) {
+    return AlignmentBandedEnvelope(Lx, Ly, hmm.getNumStates(), hmm.getStateTypeFunction(), a, K);
+  } else {
+    return FullEnvelope(Lx, Ly, hmm.getNumStates());
+  }
+}

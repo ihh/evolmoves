@@ -1,5 +1,5 @@
 import { Integer, Real } from './mathutil';
-import { BranchKey, BranchLengths, Tree, Node, Children, postorderTraversal, SubtreeRoot, canonicalBranch } from './tree';
+import { BranchKey, BranchLengthMap, Tree, Node, Children, postorderTraversal, SubtreeRoot, canonicalBranch } from './tree';
 import { SymIndex, NodeSymMap, NodeSeqMap, AugmentedSymMap, invertObservedSym, SymDistribution, SymLogDistribution } from './sequence';
 import { RateMatrix } from './submat';
 import { MSAColumn, ColumnNodes, ColumnResidues } from './msa';
@@ -28,7 +28,7 @@ export type PrecomputedFelsensteinParams = {
  */
 export function precomputeFelsensteinParams(
   rateMatrix: RateMatrix,
-  branchLengths: BranchLengths,
+  branchLengths: BranchLengthMap,
   tree: Tree,
   root: Node
 ): PrecomputedFelsensteinParams {
@@ -192,7 +192,7 @@ export function logRootProfile(
   nodeSeqMap: NodeSeqMap,
   msa: MSAColumn[],
   tree: Tree,
-  branchLengths: BranchLengths,
+  branchLengths: BranchLengthMap,
   root: Node,
   rateMatrix: RateMatrix
 ): LogProfile {
