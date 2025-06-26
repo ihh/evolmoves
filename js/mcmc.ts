@@ -1,19 +1,15 @@
-import { Integer, Real, logSumExp, RandomNumberGenerator, fisherYatesShuffle } from "./mathutil";
-import { SeqLen, Alphabet, NodeSeqMap, NodeSymMap, SeqLenMap, SeqPos } from "./sequence";
-import { PairwiseAlignment, PairwiseAlignmentMap } from "./pairalign";
-import { Node, Tree, BranchKey, parseBranch, Parent, Children, Descendants, SubtreeBranches, BranchLength, BranchLengthMap, GetTreeNodes, canonicalBranch  } from "./tree";
-import { PairHMM, StateIndex, StatePath, AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
-import { MSA, History, ColumnResidues, GetPair, AlignedPos, BuildMSAFromHistory as BuildMSA, MSAColumn, BuildMSAFromHistory } from "./msa";
-import { FullEnvelope, AlignmentEnvelope, LocalAlignmentEnvelope, AlignmentBandedEnvelope } from "./envelope";
-import { AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, MakeSubtree, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
-import { TKF92Params, TKF92JointPairHMM, TKF92CondPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath } from "./tkf";
+import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle } from "./mathutil";
+import { PairwiseAlignment } from "./pairalign";
+import { Node, Tree, BranchKey, parseBranch, Parent, Children, Descendants, SubtreeBranches, BranchLength, GetTreeNodes, canonicalBranch  } from "./tree";
+import { StatePath, AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
+import { MSA, History, ColumnResidues, GetPair, BuildMSAFromHistory } from "./msa";
+import { AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
+import { TKF92Params, TKF92JointPairHMM, TKF92CondPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath } from "./tkf";
 import { ComposeSmideStatePaths, SmideForwardMatrix } from "./smide";
 import { ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
-import { log } from "mathjs";
 
 // SampleSubtree: (RandomNumberGenerator, Set<Node>, Tree, p:Real) => [Set<Node>, Tree, Node, Set<Node>]
 /*
-
 \begin{algorithm}
 \caption{$\samplesubtree(\nodeset,\tree,p)$}
 \alglabel{samplesubtree}
@@ -641,7 +637,7 @@ export function AlignSubtree(
   const [sampledPaths, logProbSampledPaths] = SamplePaths(rng, subtreeToRealign, rootNode, history, params);
 
   // Build a guide MSA from the history
-  const guideMSA = BuildMSA(history);
+  const guideMSA = BuildMSAFromHistory(history);
 
   // Default to using global envelopes
   let envcoords: EnvelopeCoordinates = null;
@@ -858,7 +854,7 @@ export function PruneGraftAlign(
   const { branchLength, pairwise, seqLen, tree } = history;
 
   // Build a guide MSA from the history
-  const guideMSA = BuildMSA(history);
+  const guideMSA = BuildMSAFromHistory(history);
 
   // Find sibling of x
   const k = Children(j, tree, i).find((child) => child !== x);
@@ -1057,7 +1053,7 @@ export function PruneGraft(
   const m = j;
 
   // Build the MSA from the history
-  const msa = BuildMSA(history);
+  const msa = BuildMSAFromHistory(history);
 
   // Get the pairwise alignment between j and l
   const a_jl = GetPair(msa, j, l);
