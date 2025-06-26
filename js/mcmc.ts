@@ -11,7 +11,6 @@ import { ComposeSmideStatePaths, SmideForwardMatrix } from "./smide";
 import { ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
 import { log } from "mathjs";
 
-// To be implemented:
 // SampleSubtree: (RandomNumberGenerator, Set<Node>, Tree, p:Real) => [Set<Node>, Tree, Node, Set<Node>]
 /*
 
@@ -809,9 +808,7 @@ export function AlignSubtree(
 }
 
 
-// PruneGraftAlign: (RandomNumberGenerator, Set<Node>, Tree, Real, History, TKF92Params) => [StatePath, History, Real]
 /*
-
 /*
 \begin{algorithm}
 \caption{$\prunegraftalign(i,j,x,l,n,\history,\ell_{lm},\ell_{mx},K,\params)$}
@@ -844,8 +841,135 @@ export function AlignSubtree(
 \end{algorithmic}
 \end{algorithm}
 */
+export function PruneGraftAlign(
+  rng: RandomNumberGenerator,
+  i: Node,
+  j: Node,
+  x: Node,
+  l: Node,
+  n: Node,
+  history: History,
+  l_lm: BranchLength,
+  l_mx: BranchLength,
+  bandWidth: Integer,
+  params: TKF92Params
+): { h_prime: History; logHastingsRatio: Real } {
+  // Extract components of the history
+  const { branchLength, pairwise, seqLen, tree } = history;
 
-// PruneGraft: (RandomNumberGenerator, Set<Node>, Tree, Real, History, TKF92Params) => [StatePath, History, Real]
+  // Build a guide MSA from the history
+  const guideMSA = BuildMSA(history);
+
+  // Find sibling of x
+  const k = Children(j, tree, i).find((child) => child !== x);
+  if (!k) throw new Error("Sibling node k not found");
+
+  // Create a temporary subtree for sampling
+  const tempTree = new Set<BranchKey>([
+    canonicalBranch(i, j),
+    canonicalBranch(j, k),
+    canonicalBranch(j, x),
+  ]);
+
+  // Sample state paths for the temporary subtree
+  const [sampledPaths, logProbSampledPaths] = SamplePaths(rng, tempTree, i, history, params);
+
+  // Delete the branch (j, x) from the history
+  const [history_j, history_x, l_jx, a_jx] = DeleteBranch(j, x, history);
+
+  // Merge branches (i, j) and (j, k) into (i, k)
+  const [history_ik, l_ij, history_j_merged] = MergeBranches(i, j, k, history_j);
+
+  // Reuse the index of the deleted node j for the new midpoint m
+  const m = j;
+
+  // Extract the alignment for (l, n)
+  const jointHMM_ln = new TKF92JointPairHMM(params, branchLength.get(canonicalBranch(l, n))!);
+  const alignment_ln = pairwise.get(canonicalBranch(l, n))!;
+  const seqLen_l = seqLen.get(l)!;
+  const seqLen_n = seqLen.get(n)!;
+  const [phi_ln, logProb_ln] = AlignTraceback(rng, jointHMM_ln, seqLen_l, seqLen_n, alignment_ln);
+
+  // Use global envelope coordinates for SPRA moves
+  const envcoords = null;
+
+  // Perform split-and-align for the new branches
+  const [phi_lm, phi_mn, phi_mx, h_prime, logProbSplit] = SplitAndAlign(
+    rng,
+    l,
+    m,
+    n,
+    x,
+    history_ik,
+    history_x,
+    phi_ln,
+    l_lm,
+    l_mx,
+    guideMSA,
+    bandWidth,
+    envcoords,
+    params
+  );
+
+  // Build the updated MSA from the new history
+  const msa_prime = BuildMSAFromHistory(h_prime);
+
+  // Compute the probability of the split-and-align move
+  const logProbSplitPrime = logSplitAndAlignProb(
+    i,
+    j,
+    k,
+    x,
+    history,
+    sampledPaths.get(canonicalBranch(l, n))!,
+    phi_lm,
+    phi_mn,
+    phi_mx,
+    guideMSA,
+    bandWidth,
+    envcoords,
+    params
+  );
+
+  // Create a new temporary subtree for the updated history
+  const tempTreePrime = new Set<BranchKey>([
+    canonicalBranch(l, m),
+    canonicalBranch(m, n),
+    canonicalBranch(m, x),
+  ]);
+
+  // Compute the probability of the sampled paths for the updated history
+  const logProbSampledPathsPrime = logSampledPathsProb(tempTreePrime, l, h_prime, sampledPaths, params);
+
+  // Compute the Hastings ratio
+  const logTarget = makeTKFLogLikelihood(params);
+  const logHastingsRatio =
+    (logProbSplitPrime - logProbSplit) +
+    (logProbSampledPathsPrime - logProbSampledPaths) +
+    (logTarget(h_prime) - logTarget(history));
+
+  return { h_prime, logHastingsRatio };
+}
+
+
+
+// PruneGraft
+/*
+export function PruneGraft(
+  rng: RandomNumberGenerator,
+  i: Node,
+  j: Node,
+  x: Node,
+  l: Node,
+  n: Node,
+  history: History,
+  l_lm: BranchLength,
+  l_mx: BranchLength,
+  params: TKF92Params
+): { h_prime: History; logHastingsRatio: Real } {
+  ...
+}
+  */
 /*
 \subsubsection{Subtree prune and regraft without alignment (SPR)}
 \seclabel{prunegraft}
@@ -906,3 +1030,94 @@ The pseudocode for this is shown in \algoref{prunegraft}.
 \end{algorithmic}
 \end{algorithm}
 */
+export function PruneGraft(
+  rng: RandomNumberGenerator,
+  i: Node,
+  j: Node,
+  x: Node,
+  l: Node,
+  n: Node,
+  history: History,
+  l_lm: BranchLength,
+  l_mx: BranchLength,
+  params: TKF92Params
+): { h_prime: History; logHastingsRatio: Real } {
+  // Default to a null move
+  let h_prime = history;
+  let logHastingsRatio: Real = 0;
+
+  // Extract components of the history
+  const { tree, pairwise } = history;
+
+  // Find sibling of x
+  const k = Children(j, tree, i).find((child) => child !== x);
+  if (!k) throw new Error("Sibling node k not found");
+
+  // Reuse the index of the deleted node j for the new midpoint m
+  const m = j;
+
+  // Build the MSA from the history
+  const msa = BuildMSA(history);
+
+  // Get the pairwise alignment between j and l
+  const a_jl = GetPair(msa, j, l);
+
+  // Delete the branch (j, x) from the history
+  const [history_j, history_x, l_jx, a_jx] = DeleteBranch(j, x, history);
+
+  // Check if the number of aligned j-l residues is the same as the number of aligned j-x residues
+  // If so, we can proceed with an alignment-free prune-and-regraft move
+  if (a_jl.size() === a_jx.size()) {
+    // Merge branches (i, j) and (j, k) into (i, k)
+    const [history_ik] = MergeBranches(i, j, k, history_j);
+
+    // Sample state paths for the branch (l, n)
+    const [sampledPaths, logProbSampledPaths] = SamplePaths(
+      rng,
+      new Set<BranchKey>([canonicalBranch(l, n)]),
+      l,
+      history_ik,
+      params
+    );
+
+    // Sample the midpoint state paths and history
+    const [phi_lm, phi_mn, h_m, logProbMid] = SampleMidpoint(
+      rng,
+      l,
+      m,
+      n,
+      history_ik,
+      sampledPaths.get(canonicalBranch(l, n))!,
+      l_lm,
+      params
+    );
+
+    // Convert the state path to a pairwise alignment
+    const a_lm = StatePathToPairAlign(
+      new TKF92JointPairHMM(params, l_lm),
+      phi_lm
+    );
+
+    // Compose the alignments
+    const a_mj = a_jl.compose(a_lm).transpose();
+
+    // Check if the number of aligned residues is the same for j-m and j-x
+    if (a_mj.size() === a_jx.size()) {
+      const a_mx = a_mj.compose(a_jx);
+
+      // Add the branch (m, x) to the history
+      h_prime = AddBranch(m, x, h_m, history_x, l_mx, a_mx);
+
+      // Compute the proposal probabilities
+      const log_h1 = logSampledMidpairProb(l, m, n, h_prime, params);
+      const log_h2 = logSampledMidpairProb(i, j, k, history, params);
+
+      // Compute the Hastings ratio
+      const logTarget = makeTKFLogLikelihood(params);
+      logHastingsRatio =
+        (log_h2 - log_h1) + (logTarget(h_prime) - logTarget(history));
+    }
+  }
+
+  return { h_prime, logHastingsRatio };
+}
