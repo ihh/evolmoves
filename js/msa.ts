@@ -16,6 +16,8 @@ export type History = {
   seqLen: SeqLenMap; // Lengths of sequences for each Node
 };
 
+// Write history as CIGAR tree
+
 // An MSAColumn is now just a Map<Node, SeqPos>
 export type MSAColumn = Map<Node, SeqPos>;
 
