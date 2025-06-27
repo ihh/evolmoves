@@ -237,6 +237,15 @@ export function parseNewickAndFasta(
   return parseTreeAndMSA(newickFormatString, rowMap, alphabet, gapChar);
 }
 
+export function GetPairwiseAlignmentMap (msa: MSA, tree: Tree): PairwiseAlignmentMap {
+  const pairwise: PairwiseAlignmentMap = new Map<BranchKey, PairwiseAlignment>();
+  for (const b of tree) {
+      const [i, j] = parseBranch(b);
+      const alignment = GetPair(msa, i, j);
+      pairwise.set(b, alignment);
+  }
+  return pairwise;
+}
 // Parse a Newick tree and MSA from a Newick string and a map of Node names to alignment rows
 export function parseTreeAndMSA(
   newick: string,
@@ -264,12 +273,7 @@ export function parseTreeAndMSA(
   // Parse MSA and sequences
   const { msa, seqs } = parseMSA(nodeRows, alphabet, gapChar);
   // Build pairwise map for all branches in the tree
-  const pairwise = new Map<BranchKey, PairwiseAlignment>();
-  for (const b of tree) {
-    const [i, j] = parseBranch(b);
-    const alignment = GetPair(msa, i, j);
-    pairwise.set(b, alignment);
-  }
+  const pairwise = GetPairwiseAlignmentMap(msa, tree);
   const seqLen = MSALengths(msa);
   const history = { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs, seqLen };
   return { history, msa };
