@@ -1,4 +1,4 @@
-import { BuildMSA, GetPair, AlignedPos, MSA, MSAColumn, ColumnNodes, ColumnResidues, parseMSA, NodeNameMap, parseStockholm, parseNewickAndFasta } from '../msa';
+import { BuildMSA, GetPair, AlignedPos, MSA, MSAColumn, ColumnNodes, ColumnResidues, parseMSA, NodeNameMap, parseStockholm, parseNewickAndFasta, BuildMSAFromHistory, MSALengths, GetPairwiseAlignmentMap } from '../msa';
 import { PairwiseAlignment, PairwiseAlignmentMap } from '../pairalign';
 import { SeqLen, SeqLenMap, NodeSymMap, NodeSeqMap, symbolsToSequence, lookupSymIndex, Alphabet, SymIndex, SeqPos } from '../sequence';
 import { Tree, BranchLengthMap, canonicalBranch, BranchKey, Node } from '../tree';
@@ -156,7 +156,7 @@ describe('parseMSA', () => {
   });
 });
 
-function runParseMSATest(pairwise : PairwiseAlignmentMap, tree : Tree, branchLengths : BranchLengthMap, nodeNameMap : NodeNameMap, seqs : NodeSeqMap) {
+function runParseMSATest(pairwise : PairwiseAlignmentMap, tree : Tree, branchLengths : BranchLengthMap, nodeNameMap : NodeNameMap, seqs : NodeSeqMap, expectedMSA?: MSA) {
   // Check nodeNameMap
   expect(nodeNameMap.nameToNode.get('a')).toBe(0);
   expect(nodeNameMap.nameToNode.get('b')).toBe(1);
@@ -199,15 +199,29 @@ function runParseMSATest(pairwise : PairwiseAlignmentMap, tree : Tree, branchLen
     expect(alignment).toBeDefined();
     expect(alignment?.getPairs()).toEqual(expectedAlignment);
   }
+
+  const seqLen : SeqLenMap = new Map<Node, SeqLen>();
+  seqLen.set(0, 5);
+  seqLen.set(1, 3);
+  seqLen.set(2, 5);
+  seqLen.set(3, 9);
+  seqLen.set(4, 7);
+  seqLen.set(5, 7);
+  seqLen.set(6, 7);
+  const history = { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs, seqLen };
+  const msa = BuildMSAFromHistory (history);
+  const msaLengths = MSALengths(msa);
+  expect(msaLengths).toEqual(seqLen);
+  expect(msa).toEqual(expectedMSA);
 }
 
 describe('parseStockholm', () => {
   it('parses test.stk and returns correct mappings', () => {
     const fileContents = readFileSync(__dirname + '/__data__/test.stk', 'utf8');
     const alphabet = ['a','c','d','e','f','g','h','i','k','l','m','n','p','q','r','s','t','v'];
-    const { history } = parseStockholm(fileContents, alphabet);
+    const { history, msa } = parseStockholm(fileContents, alphabet);
     const { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs } = history;
-    runParseMSATest(pairwise, tree, branchLengths, nodeNameMap, seqs);
+    runParseMSATest(pairwise, tree, branchLengths, nodeNameMap, seqs, msa);
   });
 });
 
@@ -216,8 +230,8 @@ describe('parseFASTA', () => {
     const fastaFileContents = readFileSync(__dirname + '/__data__/test.fa', 'utf8');
     const newickFileContents = readFileSync(__dirname + '/__data__/test.newick', 'utf8');
     const alphabet = ['a','c','d','e','f','g','h','i','k','l','m','n','p','q','r','s','t','v'];
-    const { history } = parseNewickAndFasta(newickFileContents, fastaFileContents, alphabet);
+    const { history, msa } = parseNewickAndFasta(newickFileContents, fastaFileContents, alphabet);
     const { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs } = history;
-    runParseMSATest(pairwise, tree, branchLengths, nodeNameMap, seqs);
+    runParseMSATest(pairwise, tree, branchLengths, nodeNameMap, seqs, msa);
   });
 });
