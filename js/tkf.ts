@@ -1,5 +1,5 @@
 
-import { Integer, Real, logSumExp, RandomNumberGenerator } from "./mathutil";
+import { Integer, Real, Repro, logSumExp, RandomNumberGenerator } from "./mathutil";
 import { RateMatrix } from "./submat";
 import { PairHMM, PairHMMStateType, StateIndex, StatePath, StateTransitionMatrix, EmissionFunction, StateTypeFunction } from './hmm';
 import { SmidePairHMM, SmideStateIndex } from "./smide";
@@ -30,8 +30,8 @@ export type TKFProbs = {
 
 export function ComputeTKFProbs(params: TKF92Params, t: Real): TKFProbs {
     const { lambda, mu, r } = params.indel;
-    const exp_neg_mu_t = Math.exp(-mu * t);
-    const exp_neg_lambda_t = Math.exp(-lambda * t);
+    const exp_neg_mu_t = Repro.exp(-mu * t);
+    const exp_neg_lambda_t = Repro.exp(-lambda * t);
 
     const alpha = exp_neg_mu_t;
     const numerator = lambda * (exp_neg_lambda_t - exp_neg_mu_t);
@@ -364,7 +364,7 @@ export class TriadForwardMatrix {
         // DP
         const emitFunc = model.getEmissionFunction();
         const trans = model.getTransitionMatrix();
-        const logTrans = trans.map(row => row.map(p => Math.log(p)));
+        const logTrans = trans.map(row => row.map(p => Repro.log(p)));
         const allStates : TriadStateIndex[] = Array.from({ length: this.nStates }, (_, i) => i as TriadStateIndex);
         const allEmitStates : TriadStateIndex[] = allStates.filter(s => s !== TriadStateIndex.SS && s !== TriadStateIndex.EE && s !== TriadStateIndex.ID);
         for (let pos = 1; pos < this.pathLength; pos++) {
@@ -393,7 +393,7 @@ export class TriadForwardMatrix {
 
         const emitFunc = this.model.getEmissionFunction();
         const trans = this.model.getTransitionMatrix();
-        const logTrans = trans.map(row => row.map(p => Math.log(p)));
+        const logTrans = trans.map(row => row.map(p => Repro.log(p)));
         const allStates : TriadStateIndex[] = Array.from({ length: this.nStates }, (_, i) => i as TriadStateIndex);
 
         let logProb = 0;
@@ -405,14 +405,14 @@ export class TriadForwardMatrix {
             const maxLogIncoming = Math.max(...logIncoming);
             const shiftedLogIncoming = logIncoming.map((l:Real) => l - maxLogIncoming); // Normalize for numerical stability
             const norm = logSumExp(shiftedLogIncoming);
-            const pIncoming = shiftedLogIncoming.map((l: Real) => Math.exp(l - norm)); // Convert to probabilities
+            const pIncoming = shiftedLogIncoming.map((l: Real) => Repro.exp(l - norm)); // Convert to probabilities
             let r: Real = rng();
             let prev: TriadStateIndex = 0;
             while (pIncoming[prev] < r && prev < this.nStates) {
                 r -= pIncoming[prev];
                 prev++;
             }
-            logProb += Math.log(pIncoming[prev]);
+            logProb += Repro.log(pIncoming[prev]);
             path.unshift(prev);
             state = prev;
             pos--;
@@ -471,7 +471,7 @@ export function TriadRestoreNullState(
             const pK = [pDirect / (pDirect + pIndirect), pIndirect / (pDirect + pIndirect)];
             const idx = rng() < pK[0] ? 0 : 1;
             k = kNext[idx];
-            logProb += Math.log(pK[idx]);
+            logProb += Repro.log(pK[idx]);
             restored.unshift(k);
             if (k === i) break;
         }

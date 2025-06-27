@@ -10,7 +10,7 @@ export type Integer = number;
  */
 export function logSumExp(arr: Real[]): Real {
   const max = Math.max(...arr);
-  return max + Math.log(arr.reduce((sum, val) => sum + Math.exp(val - max), 0));
+  return max + logRepro(arr.reduce((sum, val) => sum + expRepro(val - max), 0));
 }
 
 /**
@@ -64,7 +64,7 @@ export function logHypergeom2F1(a: Integer, b: Integer, c: Integer, z: Real): Re
     throw new Error('c must be a non-negative integer');
   
   const max_k = Math.min(-a, -b);
-  const log_z = Math.log(z);
+  const log_z = logRepro(z);
   
   let poch_a = 0;  // log (a)_k
   let poch_b = 0;  // log (b)_k
@@ -74,10 +74,10 @@ export function logHypergeom2F1(a: Integer, b: Integer, c: Integer, z: Real): Re
   let sum = [pow + poch_a + poch_b - poch_c - k_factorial]; // Initial term for k=0
   
   for (let k = 1; k <= max_k; k++) {
-    poch_a += Math.log(1 - a - k);
-    poch_b += Math.log(1 - k - b);
-    poch_c += Math.log(c + k - 1);
-    k_factorial += Math.log(k);
+    poch_a += logRepro(1 - a - k);
+    poch_b += logRepro(1 - k - b);
+    poch_c += logRepro(c + k - 1);
+    k_factorial += logRepro(k);
     pow += log_z;
     sum.push (pow + poch_a + poch_b - poch_c - k_factorial); // Add term for current k
   }
@@ -95,3 +95,55 @@ export function fisherYatesShuffle<T>(rng: RandomNumberGenerator, array: T[]): T
   }
   return shuffled;
 }
+
+// Reproducible implementations of log and exp functions
+export function logRepro(x: Real): Real {
+  if (x <= 0) return NaN;
+  if (x === 1) return 0;
+
+  // Decompose x into mantissa m and exponent e such that x = m * 2^e, m in [0.5, 1)
+  const e = Math.floor(Math.log2(x));
+  const m = x / Math.pow(2, e);
+
+  // Change of base: ln(x) = ln(m * 2^e) = ln(m) + e * ln(2)
+  const ln2 = 0.6931471805599453;
+
+  // For m close to 1, use log(1 + y) ≈ y - y²/2 + y³/3 - y⁴/4 + ... (alternating series)
+  const y = m - 1;
+  const y2 = y * y;
+  const y3 = y2 * y;
+  const y4 = y3 * y;
+  const y5 = y4 * y;
+
+  // 5-term Taylor series centered at y = 0
+  const ln_m = y - y2 / 2 + y3 / 3 - y4 / 4 + y5 / 5;
+
+  return ln_m + e * ln2;
+}
+
+export function expRepro(x: Real): Real {
+  if (x === 0) return 1;
+  if (x < -709) return 0; // Underflow limit for double precision
+  if (x > 709) return Infinity; // Overflow
+
+  const ln2_inv = 1.4426950408889634; // 1 / ln(2)
+  const ln2 = 0.6931471805599453;
+
+  // Reduce: x = n * ln(2) + r, where r in [-ln(2)/2, ln(2)/2]
+  const n = Math.round(x * ln2_inv);
+  const r = x - n * ln2;
+
+  // Compute exp(r) with a 6th-degree Taylor polynomial
+  const r2 = r * r;
+  const r3 = r2 * r;
+  const r4 = r3 * r;
+  const r5 = r4 * r;
+  const r6 = r5 * r;
+
+  const exp_r = 1 + r + r2 / 2 + r3 / 6 + r4 / 24 + r5 / 120 + r6 / 720;
+
+  // Reconstruct: exp(x) = exp(r) * 2^n
+  return exp_r * Math.pow(2, n);
+}
+
+export const Repro = { log: logRepro, exp: expRepro, logSumExp };

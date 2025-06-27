@@ -1,4 +1,4 @@
-import { Integer, Real } from './mathutil';
+import { Integer, Real, Repro } from './mathutil';
 import { BranchKey, BranchLengthMap, Tree, Node, Children, postorderTraversal, SubtreeRoot, canonicalBranch, GetTreeNodes } from './tree';
 import { SymIndex, NodeSymMap, NodeSeqMap, AugmentedSymMap, invertObservedSym, SymDistribution, SymLogDistribution } from './sequence';
 import { RateMatrix } from './submat';
@@ -36,7 +36,7 @@ export function precomputeFelsensteinParams(
 
   for (const [branchKey, length] of branchLengths.entries()) {
     const matrix = rateMatrix.exp(length);
-    const logMatrix = math.map(matrix, (value) => Math.log(value)) as math.Matrix;
+    const logMatrix = math.map(matrix, (value) => Repro.log(value)) as math.Matrix;
     branchMatrixLogExponentials.set(branchKey, logMatrix);
   }
 
@@ -57,7 +57,7 @@ export function precomputeFelsensteinParams(
 
   // Compute logPi from equilibrium probabilities
   const eqmProbs = rateMatrix.getEqmProbs();
-  const logPi = eqmProbs.map(p => Math.log(p));
+  const logPi = eqmProbs.map(p => Repro.log(p));
 
   return {
     branchMatrixLogExponentials,

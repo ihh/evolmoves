@@ -1,4 +1,4 @@
-import { Integer, Real, logSumExp, RandomNumberGenerator } from './mathutil'
+import { Integer, Real, Repro, logSumExp, RandomNumberGenerator } from './mathutil'
 import { PairHMM, StateIndex, PairHMMStateType, StatePath } from './hmm'
 import { SeqPos, SeqLen } from './sequence'
 import { AlignmentEnvelope } from './envelope'
@@ -357,7 +357,7 @@ export class SmideForwardMatrix {
       let acc = 0;
       let chosenIdx = 0;
       for (let idx = 0; idx < candidates.length; ++idx) {
-        const prob = Math.exp(logProbs[idx] - logSum);
+        const prob = Repro.exp(logProbs[idx] - logSum);
         acc += prob;
         if (r <= acc) {
           chosenIdx = idx;
@@ -411,7 +411,7 @@ $F \equiv \fwdmatrix(\seqx,\seqy,V,M)$}
     this.y = y;
     this.envelope = envelope;
 
-    this.logTrans = hmm.getTransitionMatrix().map(row => row.map(Math.log));
+    this.logTrans = hmm.getTransitionMatrix().map(row => row.map(Repro.log));
 
     const alphabetSize = hmm.getAlphabet().length;
     const alphabetSymbolIndices = Array.from({ length: alphabetSize }, (_, i) => i);
@@ -424,12 +424,12 @@ $F \equiv \fwdmatrix(\seqx,\seqy,V,M)$}
     for (let i = 0; i < alphabetSize; i++) {
       for (let j = 0; j < alphabetSize; j++) {
         const subProb = hmm.getEmissionFunction()(SmideStateIndex.SmideStateM, i, j);
-        this.logSub[i][j] = Math.log(subProb);
+        this.logSub[i][j] = Repro.log(subProb);
       }
       const insProb = hmm.getEmissionFunction()(SmideStateIndex.SmideStateI, null, i);
       const delProb = hmm.getEmissionFunction()(SmideStateIndex.SmideStateD, i, null);
-      this.logIns[i] = Math.log(insProb);
-      this.logDel[i] = Math.log(delProb);
+      this.logIns[i] = Repro.log(insProb);
+      this.logDel[i] = Repro.log(delProb);
       for (let j = 0; j < alphabetSize; j++) {
         if (insProb > 0 && delProb > 0) {
           this.logOdds[i][j] = this.logSub[i][j] - (this.logDel[i] + this.logIns[j]);
@@ -440,12 +440,12 @@ $F \equiv \fwdmatrix(\seqx,\seqy,V,M)$}
     }
 
     // Precompute baseline total log probabilities for insertions and deletions
-    this.logDelTotal = x.reduce((sum, xi) => sum + logSumExp(xi.map((xij, j) => Math.log(xij) + this.logDel[j])), 0);
-    this.logInsTotal = y.reduce((sum, yi) => sum + logSumExp(yi.map((yij, j) => Math.log(yij) + this.logIns[j])), 0);
+    this.logDelTotal = x.reduce((sum, xi) => sum + logSumExp(xi.map((xij, j) => Repro.log(xij) + this.logDel[j])), 0);
+    this.logInsTotal = y.reduce((sum, yi) => sum + logSumExp(yi.map((yij, j) => Repro.log(yij) + this.logIns[j])), 0);
     // Precompute log_x_odds matrix
     this.logXOdds = x.map((_xi, i) => alphabetSymbolIndices.map((j) => 
-        logSumExp (alphabetSymbolIndices.map((k) => Math.log(x[k][j]) + this.logSub[k][j]))));
-    this.logY = y.map(yi => yi.map((yij) => Math.log(yij)));
+        logSumExp (alphabetSymbolIndices.map((k) => Repro.log(x[k][j]) + this.logSub[k][j]))));
+    this.logY = y.map(yi => yi.map((yij) => Repro.log(yij)));
 
     // Initialize the Forward matrix with -Infinity
     this.logF = Array.from({ length: this.x.length }, () =>
