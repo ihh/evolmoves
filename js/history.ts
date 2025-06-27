@@ -1,6 +1,6 @@
 import { Integer, Real, logSumExp } from "./mathutil";
 import { SeqLen, Alphabet, NodeSeqMap, NodeSymMap, SeqLenMap, SeqPos } from "./sequence";
-import { PairwiseAlignment, PairwiseAlignmentMap } from "./pairalign";
+import { PairwiseAlignment, PairwiseAlignmentMap, GetPairwiseAlignment } from "./pairalign";
 import { Node, BranchKey, parseBranch, Descendants, BranchLength, BranchLengthMap, GetTreeNodes, canonicalBranch  } from "./tree";
 import { PairHMM, StateIndex } from "./hmm";
 import { MSA, GetPair, AlignedPos, BuildMSAFromHistory as BuildMSA, MSAColumn } from "./msa";
@@ -59,13 +59,14 @@ export function AddBranch(
   amx: PairwiseAlignment
 ): History {
   const bmx = canonicalBranch(m,x);
+  const amx_canon = m < x ? amx : amx.transpose();
   const tree = new Set([...hm.tree, ...hx.tree, bmx]);
   const branchLength = new Map([...hm.branchLength, ...hx.branchLength, [bmx, lmx]]);
   const seqLen = new Map([...hm.seqLen, ...hx.seqLen]);
   const seqs = new Map([...hm.seqs, ...hx.seqs]);
   const nodeName = { nameToNode: new Map([...hm.nodeName.nameToNode, ...hx.nodeName.nameToNode]),
                      nodeToName: new Map([...hm.nodeName.nodeToName, ...hx.nodeName.nodeToName]) };
-  const pairwise = new Map([...hm.pairwise, ...hx.pairwise, [bmx, amx]]);
+  const pairwise = new Map([...hm.pairwise, ...hx.pairwise, [bmx, amx_canon]]);
 
   return {
     tree,
@@ -114,7 +115,7 @@ export function DeleteBranch(
   const historyX = MakeSubtree(nodesetX, history);
 
   const lmx = history.branchLength.get(bmx)!;
-  const amx = history.pairwise.get(bmx)!;
+  const amx = GetPairwiseAlignment (history.pairwise, m, x)!;
 
   return [historyM, historyX, lmx, amx];
 }
@@ -328,7 +329,7 @@ export function MakePairGuide(
 
   const k = lenLM < lenMN ? l : n;
 
-  const alphaMX = history.pairwise.get(canonicalBranch(m, k))!.compose(
+  const alphaMX = GetPairwiseAlignment (history.pairwise, m, k)!.compose(
     GetPair (guideMSA, k, x)!
   );
 

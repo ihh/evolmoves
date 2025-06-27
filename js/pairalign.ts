@@ -84,8 +84,17 @@ export class PairwiseAlignment {
 }
 
 // A branch->pairwise alignment map
-type PairwiseMap = Map<BranchKey, PairwiseAlignment>; // key: canonical branch string
-export type PairwiseAlignmentMap = PairwiseMap;
+export type PairwiseAlignmentMap = Map<BranchKey, PairwiseAlignment>; // key: canonical branch string
+export function SetPairwiseAlignment (pairwise: PairwiseAlignmentMap, m: Node, n: Node, a_mn: PairwiseAlignment) {
+    const key = canonicalBranch(m,n);
+    pairwise.set(key, m < n ? a_mn : a_mn.transpose());
+}
+export function GetPairwiseAlignment (pairwise: PairwiseAlignmentMap, m: Node, n: Node) : PairwiseAlignment | undefined {
+    const key = canonicalBranch(m,n);
+    const a_mn = pairwise.get(key);
+    if (!a_mn) return undefined;
+    return m < n ? a_mn : a_mn.transpose();
+}
 
 // DirectedPair: get the pairwise alignment for a directed branch (m,n)
 export function DirectedPair(pairwise: PairwiseAlignmentMap, m: Node, n: Node): PairwiseAlignment | undefined {

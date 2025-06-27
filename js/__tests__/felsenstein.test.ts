@@ -235,10 +235,10 @@ test('Amino acid reconstruction using LG08 rate matrix matches Historian', () =>
   const alphabet = dense.getAlphabetMapping().observedAlph;
 
   const fileContents = readFileSync(__dirname + '/__data__/test.stk', 'utf8');
-  const history = parseStockholm(fileContents, alphabet);
+  const { history } = parseStockholm(fileContents, alphabet);
   const { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs } = history;
   const msa = BuildMSAFromHistory(history);
-  const cigarTree = JSON.stringify(cigarTreeFromHistory(history));
+  const cigarTree = JSON.stringify(cigarTreeFromHistory(history, undefined, alphabet));
   console.warn({history,pairwise,msa,cigarTree});
   
   const reconFileContents = readFileSync(__dirname + '/__data__/test.stk.recon', 'utf8');
