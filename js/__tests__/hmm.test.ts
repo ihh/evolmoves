@@ -8,6 +8,7 @@ import { PairHMM, StateIndex, PairHMMStateType,
     initGapTracebackState } from '../hmm';
 import { SymIndex } from '../sequence';
 import { PairwiseAlignment } from '../pairalign';
+import { Repro } from '../mathutil';
 
 type GapDPMatrix = {
     finalProb: number;
@@ -123,7 +124,7 @@ describe('GapProb and GapTraceback Tests', () => {
         expect(gp).toBeCloseTo(gapMatrix.finalProb, 5);
 
         const lgp = logGapProb(hmm, X, Y, I, D, i, j);
-        expect(lgp).toBeCloseTo(Math.log(gapMatrix.finalProb), 5);
+        expect(lgp).toBeCloseTo(Repro.log(gapMatrix.finalProb), 5);
     });
 
     it('reference for GapTraceback->pDelete matches explicit calculation', () => {
@@ -221,9 +222,9 @@ describe('logPathTransProb Tests', () => {
         const logProb = logPathTransProb(hmm, path);
 
         const transitionMatrix = hmm.getTransitionMatrix();
-        const expectedLogProb = Math.log(transitionMatrix[0][2]) +
-                                Math.log(transitionMatrix[2][1]) +
-                                Math.log(transitionMatrix[1][4]);
+        const expectedLogProb = Repro.log(transitionMatrix[0][2]) +
+                                Repro.log(transitionMatrix[2][1]) +
+                                Repro.log(transitionMatrix[1][4]);
 
         expect(logProb).toBeCloseTo(expectedLogProb, 5);
     });
@@ -246,7 +247,7 @@ describe('logPairAlignEmitProb Tests', () => {
     const profileY = [[0, -Infinity, -Infinity, -Infinity], [-Infinity, -Infinity, -Infinity, 0]];  // AT
 
     const result = logPairAlignEmitProb(hmm, pairwise, profileX, profileY);
-    expect(result).toBeCloseTo(Math.log (mockMatchPairProb * mockMismatchPairProb), 5);
+    expect(result).toBeCloseTo(Repro.log (mockMatchPairProb * mockMismatchPairProb), 5);
   });
 });
 
@@ -272,7 +273,7 @@ describe('logPathEmitProb Tests', () => {
                       [-Infinity, -Infinity, -Infinity, 0]];  // T
 
     const result = logPathEmitProb(hmm, path, profileX, profileY);
-    expect(result).toBeCloseTo(-2*Math.log(4) + Math.log(mockMatchPairProb) + Math.log(mockMismatchPairProb), 5);
+    expect(result).toBeCloseTo(-2*Repro.log(4) + Repro.log(mockMatchPairProb) + Repro.log(mockMismatchPairProb), 5);
   });
 });
 
@@ -302,8 +303,8 @@ describe('logPairAlignProb Tests', () => {
                       [-Infinity, -Infinity, -Infinity, 0]];  // T
 
     const result = logPairAlignProb(hmm, pairwise, profileX, profileY);
-    expect(result).toBeCloseTo(-2*Math.log(4) + Math.log(mockMatchPairProb) + Math.log(mockMismatchPairProb)
-                               +Math.log(t[0][1]*t[1][2]*t[2][3]*t[3][1]*t[1][4]), 5);
+    expect(result).toBeCloseTo(-2*Repro.log(4) + Repro.log(mockMatchPairProb) + Repro.log(mockMismatchPairProb)
+                               +Repro.log(t[0][1]*t[1][2]*t[2][3]*t[3][1]*t[1][4]), 5);
   });
 });
 

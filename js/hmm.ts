@@ -1,4 +1,4 @@
-import { Integer, RandomNumberGenerator, Real } from './mathutil'
+import { Integer, Real, RandomNumberGenerator, Repro } from './mathutil'
 import { Alphabet, SymIndex, SeqPos, SeqLen } from './sequence';
 import { hypergeom2F1, logHypergeom2F1, logSumExp } from './mathutil';
 import { PairwiseAlignment } from './pairalign';
@@ -163,14 +163,14 @@ export function logGapProb (
   const r = transitionMatrix[D][D];
   const z = h*q/(g*r);
   if (i === 0) {
-    return j === 0 ? Math.log(a) : Math.log(b*f) + (j-1) * Math.log(g);
+    return j === 0 ? Repro.log(a) : Repro.log(b*f) + (j-1) * Repro.log(g);
   } else if (j === 0)
-    return Math.log(c*p) + (i-1) * Math.log(r);
+    return Repro.log(c*p) + (i-1) * Repro.log(r);
 
-  return (j-1) * Math.log(g) + (i-1) * Math.log(r) + logSumExp(
-              [(j > 1 ? logHypergeom2F1(1-i,2-j,2,z) + Math.log(z*(j-1)*b*r*f) : -Infinity),
-               (logHypergeom2F1(1-i,1-j,1,z) + Math.log (b*h*p + c*q*f)),
-               (i > 1 ? logHypergeom2F1(2-i,1-j,2,z) + Math.log(z*(i-1)*c*g*p) : -Infinity)]);
+  return (j-1) * Repro.log(g) + (i-1) * Repro.log(r) + logSumExp(
+              [(j > 1 ? logHypergeom2F1(1-i,2-j,2,z) + Repro.log(z*(j-1)*b*r*f) : -Infinity),
+               (logHypergeom2F1(1-i,1-j,1,z) + Repro.log (b*h*p + c*q*f)),
+               (i > 1 ? logHypergeom2F1(2-i,1-j,2,z) + Repro.log(z*(i-1)*c*g*p) : -Infinity)]);
 };
 
 /**
@@ -232,9 +232,9 @@ export function initGapTracebackState(
     if (j === 0)
       return 1;
     // Compute probabilities for choosing delete or insert
-    const log_qDelete = logGapProb(hmm, X, D, I, D, i - 1, j) + Math.log(transitionMatrix[D][currentState]);
-    const log_qInsert = logGapProb(hmm, X, I, I, D, i, j - 1) + Math.log(transitionMatrix[I][currentState]);
-    return Math.exp (log_qDelete - logSumExp ([log_qDelete, log_qInsert]));
+    const log_qDelete = logGapProb(hmm, X, D, I, D, i - 1, j) + Repro.log(transitionMatrix[D][currentState]);
+    const log_qInsert = logGapProb(hmm, X, I, I, D, i, j - 1) + Repro.log(transitionMatrix[I][currentState]);
+    return Repro.exp (log_qDelete - logSumExp ([log_qDelete, log_qInsert]));
   };
 
   const update : (prevState : StateIndex) => void = (prevState) => {
@@ -272,7 +272,7 @@ export function logPathTransProb(hmm: PairHMM, path: StatePath): Real {
     if (transProb == 0)
       return -Infinity;
 
-    logProb += Math.log(transProb);
+    logProb += Repro.log(transProb);
   }
 
   return logProb;
@@ -309,7 +309,7 @@ export function logPairAlignEmitProb(
     let sum : Real[] = [];
     for (let ancestorSymbol = 0; ancestorSymbol < profileX[x].length; ancestorSymbol++)
       for (let descendantSymbol = 0; descendantSymbol < profileY[y].length; descendantSymbol++)
-        sum.push (profileX[x][ancestorSymbol] + profileY[y][descendantSymbol] + Math.log(emissionFunction(matchState, ancestorSymbol, descendantSymbol)));
+        sum.push (profileX[x][ancestorSymbol] + profileY[y][descendantSymbol] + Repro.log(emissionFunction(matchState, ancestorSymbol, descendantSymbol)));
     logProb += logSumExp(sum);
     visitedX.add(x);
     visitedY.add(y);
@@ -319,7 +319,7 @@ export function logPairAlignEmitProb(
     if (!visitedY.has(y)) {
     let sum : Real[] = [];
       for (let descendantSymbol = 0; descendantSymbol < profileY[y].length; descendantSymbol++)
-        sum.push (profileY[y][descendantSymbol] + Math.log(emissionFunction(insertState, null, descendantSymbol)));
+        sum.push (profileY[y][descendantSymbol] + Repro.log(emissionFunction(insertState, null, descendantSymbol)));
       logProb += logSumExp(sum);
     }
   }
@@ -328,7 +328,7 @@ export function logPairAlignEmitProb(
     if (!visitedX.has(x)) {
     let sum : Real[] = [];
       for (let ancestorSymbol = 0; ancestorSymbol < profileX[x].length; ancestorSymbol++)
-        sum.push (profileX[x][ancestorSymbol] + Math.log(emissionFunction(deleteState, ancestorSymbol, null)));
+        sum.push (profileX[x][ancestorSymbol] + Repro.log(emissionFunction(deleteState, ancestorSymbol, null)));
       logProb += logSumExp(sum);
     }
   }
