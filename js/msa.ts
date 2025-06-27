@@ -119,10 +119,10 @@ export function parseMSA(
     rows: Map<Node, string>,
     alphabet: Alphabet,
     gapChar: string = '-'
-): { msa: MSA, seqs: NodeSeqMap, lengths: SeqLenMap } {
+): { msa: MSA, seqs: NodeSeqMap, seqLen: SeqLenMap } {
     const seqs: NodeSeqMap = new Map();
     const nodeToSeq: Map<Node, Sequence> = new Map();
-    const lengths: SeqLenMap = new Map();
+    const seqLen: SeqLenMap = new Map();
     // First, filter and convert valid rows to Sequence
     let alnLen;
     for (const [node, row] of rows.entries()) {
@@ -150,7 +150,7 @@ export function parseMSA(
             const ungapped: Sequence = seq.filter(x => x !== -1);
             seqs.set(node, ungapped);
             nodeToSeq.set(node, seq);
-            lengths.set(node, ungapped.length);
+            seqLen.set(node, ungapped.length);
         }
     }
     // Build MSA columns
@@ -171,7 +171,7 @@ export function parseMSA(
         }
         if (msaCol.size > 0) msa.push(msaCol);
     }
-    return { msa, seqs, lengths };
+    return { msa, seqs, seqLen };
 }
 
 // Parsers
@@ -189,7 +189,7 @@ export function parseStockholm(
   stockholmFormatString: string,
   alphabet: Alphabet,
   gapChar: string = '-'
-): History {
+): { history: History, msa: MSA } {
   // Extract the tree and alignment parts from the Stockholm file
   // First the tree
   const lines = stockholmFormatString.split(/\r?\n/);
@@ -222,7 +222,7 @@ export function parseNewickAndFasta(
   fastaFormatString: string,
   alphabet: Alphabet,
   gapChar: string = '-'
-): History {
+): { history: History, msa: MSA } {
   // Parse the FASTA file into a map of Node names to alignment rows
   const rowMap = new Map<string, string>();
   const lines = fastaFormatString.split(/\r?\n/);
@@ -243,7 +243,7 @@ export function parseTreeAndMSA(
   rowMap: Map<string, string>,
   alphabet: Alphabet,
   gapChar: string = '-'
-): History {
+): { history: History, msa: MSA } {
   // Parse the Newick tree
   const { tree, branchLengths, nodeNames } = parseNewick(newick);
   // Build NodeNameMap
@@ -262,7 +262,7 @@ export function parseTreeAndMSA(
     }
   }
   // Parse MSA and sequences
-  const { msa, seqs, lengths } = parseMSA(nodeRows, alphabet, gapChar);
+  const { msa, seqs } = parseMSA(nodeRows, alphabet, gapChar);
   // Build pairwise map for all branches in the tree
   const pairwise = new Map<BranchKey, PairwiseAlignment>();
   for (const b of tree) {
@@ -271,5 +271,6 @@ export function parseTreeAndMSA(
     pairwise.set(b, alignment);
   }
   const seqLen = MSALengths(msa);
-  return { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs, seqLen };
+  const history = { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs, seqLen };
+  return { history, msa };
 }

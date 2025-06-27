@@ -1,9 +1,9 @@
-import { PairwiseAlignment } from "./pairalign";
-import { SeqLen } from "./sequence";
+import { PairwiseAlignment, GetPairwiseAlignment } from "./pairalign";
+import { Alphabet, SeqLen } from "./sequence";
 import { History, NodeNameMap } from "./msa";
 import { Node, Parent, Children, canonicalBranch, GetTreeNodes } from "./tree";
 
-export function encodeCigarString (a:PairwiseAlignment, Lx:SeqLen, Ly:SeqLen) : string {
+export function encodeCigarString (a:PairwiseAlignment, Lx:SeqLen, Ly:SeqLen, nx:Node,ny:Node) : string {
     let cigar = '';
     let lastRunLen = 0;
     let lastOp = '';
@@ -11,21 +11,20 @@ export function encodeCigarString (a:PairwiseAlignment, Lx:SeqLen, Ly:SeqLen) : 
     function addOp(op:string) { if (op === lastOp) { lastRunLen++; } else { endRun(); lastOp = op; lastRunLen = 1; } }
     let x = 0;
     let y = 0;
-    for (let i=1; i <= a.size(); ++i) {
-        const [ax, ay] = a.get_nth(i);
-        while (y + 1 < ay) { addOp('I'); ++y; }
-        while (x + 1 < ax) { addOp('D'); ++x; }
+    a.getPairs().forEach( ([ax, ay]) => {
+        while (y < ay) { addOp('I'); ++y; }
+        while (x < ax) { addOp('D'); ++x; }
         addOp('M');
         ++x;
         ++y;
-    }
+    });
     while (y < Ly) { addOp('I'); ++y; }
     while (x < Lx) { addOp('D'); ++x; }
     endRun();
     return cigar;
 }
 
-const cigarTreeNode = (history: History, rootNode: Node, n: Node): Record<string, any> => {
+const cigarTreeNode = (history: History, rootNode: Node, n: Node, alphabet?: Alphabet): Record<string, any> => {
     let result = {} as Record<string, any>;
     if (history.nodeName && history.nodeName.nodeToName.has(n))
         result['id'] = history.nodeName.nodeToName.get(n);
@@ -38,16 +37,18 @@ const cigarTreeNode = (history: History, rootNode: Node, n: Node): Record<string
         if (p === null)
             throw new Error(`Node ${n} has no parent`);
         result['distance'] = history.branchLength.get(canonicalBranch(p,n));
-        result['cigar'] = encodeCigarString(history.pairwise.get(canonicalBranch(p,n))!,
-                                            history.seqLen.get(p)!, history.seqLen.get(n)!);
+        result['cigar'] = encodeCigarString(GetPairwiseAlignment(history.pairwise,p,n)!,
+                                            history.seqLen.get(p)!, history.seqLen.get(n)!, p, n);
     }
+    if (history.seqs.has(n) && alphabet)
+        result['sequence'] = history.seqs.get(n)!.map((c) => alphabet[c]).join('');
     const children = Children(n, history.tree, rootNode);  
     if (children.length > 0)
-        result['child'] = children.map((c) => cigarTreeNode(history, rootNode, c));
+        result['child'] = children.map((c) => cigarTreeNode(history, rootNode, c, alphabet));
     return result;
 }
 
-export function cigarTreeFromHistory(history: History, rootNode?: Node): Record<string, any> {
+export function cigarTreeFromHistory(history: History, rootNode?: Node, alphabet?: Alphabet): Record<string, any> {
     let root = rootNode;
     if (typeof root !== 'number') {
         const nodes = Array.from(GetTreeNodes(history.tree));
@@ -55,5 +56,5 @@ export function cigarTreeFromHistory(history: History, rootNode?: Node): Record<
             throw new Error('Empty tree');
         root = nodes[nodes.length - 1];
     }
-    return cigarTreeNode(history, root, root);
+    return cigarTreeNode(history, root, root, alphabet);
 }

@@ -205,7 +205,8 @@ describe('parseStockholm', () => {
   it('parses test.stk and returns correct mappings', () => {
     const fileContents = readFileSync(__dirname + '/__data__/test.stk', 'utf8');
     const alphabet = ['a','c','d','e','f','g','h','i','k','l','m','n','p','q','r','s','t','v'];
-    const { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs } = parseStockholm(fileContents, alphabet);
+    const { history } = parseStockholm(fileContents, alphabet);
+    const { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs } = history;
     runParseMSATest(pairwise, tree, branchLengths, nodeNameMap, seqs);
   });
 });
@@ -215,7 +216,8 @@ describe('parseFASTA', () => {
     const fastaFileContents = readFileSync(__dirname + '/__data__/test.fa', 'utf8');
     const newickFileContents = readFileSync(__dirname + '/__data__/test.newick', 'utf8');
     const alphabet = ['a','c','d','e','f','g','h','i','k','l','m','n','p','q','r','s','t','v'];
-    const { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs } = parseNewickAndFasta (newickFileContents, fastaFileContents, alphabet);
+    const { history } = parseNewickAndFasta(newickFileContents, fastaFileContents, alphabet);
+    const { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs } = history;
     runParseMSATest(pairwise, tree, branchLengths, nodeNameMap, seqs);
   });
 });
