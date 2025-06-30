@@ -239,7 +239,6 @@ test('Amino acid reconstruction using LG08 rate matrix matches Historian', () =>
   const { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs } = history;
   const msa = BuildMSA(history);
   const cigarTree = JSON.stringify(cigarTreeFromHistory(history, undefined, alphabet));
-  console.warn({history,pairwise,msa,cigarTree});
   
   const reconFileContents = readFileSync(__dirname + '/__data__/test.stk.recon', 'utf8');
 
@@ -283,9 +282,8 @@ test('Amino acid reconstruction using LG08 rate matrix matches Historian', () =>
       for (let j = 0; j < alphabet.length; j++) {
         expLogProfile.set(alphabet[j], Repro.exp(logProfile[j] - logNorm));
       }
-      console.warn(`Node ${nodeName}, position ${i+1}:`,{ expLogProfile, expectedProfile });
       for (const [symbol, prob] of expectedProfile.entries())
-        expect(expLogProfile.get(symbol)).toBeCloseTo(prob, 1);  // degraded from 5
+        expect(expLogProfile.get(symbol)).toBeCloseTo(prob, 5);
     }
   }
 });

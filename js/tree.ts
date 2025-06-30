@@ -44,30 +44,35 @@ export function GetTreeNodes(T: Tree): Set<Node> {
 
 // Build a directed tree map: parent -> children
 function buildDirectedMap(T: Tree, root: Node): Map<Node, Node[]> {
-  const adj = new Map<Node, Node[]>();
-  for (const b of T) {
-    const [i, j] = parseBranch(b);
-    if (!adj.has(i)) adj.set(i, []);
-    if (!adj.has(j)) adj.set(j, []);
-    adj.get(i)!.push(j);
-    adj.get(j)!.push(i);
-  }
-
-  const parent = new Map<Node, Node>();
+  // insist root is integer
+  if (typeof root !== 'number' || !Number.isInteger(root) || root < 0) {
+    throw new Error("Root must be a nonnegative integer Node");
+  } 
   const children = new Map<Node, Node[]>();
-  const stack: Node[] = [root];
-  const visited = new Set<Node>([root]);
+  if (T.size > 0) {
+    const adj = new Map<Node, Node[]>();
+    for (const b of T) {
+      const [i, j] = parseBranch(b);
+      if (!adj.has(i)) adj.set(i, []);
+      if (!adj.has(j)) adj.set(j, []);
+      adj.get(i)!.push(j);
+      adj.get(j)!.push(i);
+    }
 
-  while (stack.length) {
-    const n = stack.pop()!;
-    console.warn({n,adj,stack,visited,parent,children});
-    for (const neighbor of adj.get(n)!) {
-      if (!visited.has(neighbor)) {
-        visited.add(neighbor);
-        parent.set(neighbor, n);
-        if (!children.has(n)) children.set(n, []);
-        children.get(n)!.push(neighbor);
-        stack.push(neighbor);
+    const parent = new Map<Node, Node>();
+    const stack: Node[] = [root];
+    const visited = new Set<Node>([root]);
+
+    while (stack.length) {
+      const n = stack.pop()!;
+      for (const neighbor of adj.get(n)!) {
+        if (!visited.has(neighbor)) {
+          visited.add(neighbor);
+          parent.set(neighbor, n);
+          if (!children.has(n)) children.set(n, []);
+          children.get(n)!.push(neighbor);
+          stack.push(neighbor);
+        }
       }
     }
   }

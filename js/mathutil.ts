@@ -10,7 +10,7 @@ export type Integer = number;
  */
 export function logSumExp(arr: Real[]): Real {
   const max = Math.max(...arr);
-  return max + logRepro(arr.reduce((sum, val) => sum + expRepro(val - max), 0));
+  return max + Repro.log(arr.reduce((sum, val) => sum + Repro.exp(val - max), 0));
 }
 
 /**
@@ -64,7 +64,7 @@ export function logHypergeom2F1(a: Integer, b: Integer, c: Integer, z: Real): Re
     throw new Error('c must be a non-negative integer');
   
   const max_k = Math.min(-a, -b);
-  const log_z = logRepro(z);
+  const log_z = Repro.log(z);
   
   let poch_a = 0;  // log (a)_k
   let poch_b = 0;  // log (b)_k
@@ -74,10 +74,10 @@ export function logHypergeom2F1(a: Integer, b: Integer, c: Integer, z: Real): Re
   let sum = [pow + poch_a + poch_b - poch_c - k_factorial]; // Initial term for k=0
   
   for (let k = 1; k <= max_k; k++) {
-    poch_a += logRepro(1 - a - k);
-    poch_b += logRepro(1 - k - b);
-    poch_c += logRepro(c + k - 1);
-    k_factorial += logRepro(k);
+    poch_a += Repro.log(1 - a - k);
+    poch_b += Repro.log(1 - k - b);
+    poch_c += Repro.log(c + k - 1);
+    k_factorial += Repro.log(k);
     pow += log_z;
     sum.push (pow + poch_a + poch_b - poch_c - k_factorial); // Add term for current k
   }
@@ -97,7 +97,7 @@ export function fisherYatesShuffle<T>(rng: RandomNumberGenerator, array: T[]): T
 }
 
 // Reproducible implementations of log and exp functions
-export function logRepro(x: Real): Real {
+export function logApprox(x: Real): Real {
   if (x <= 0) return NaN;
   if (x === 1) return 0;
 
@@ -121,7 +121,7 @@ export function logRepro(x: Real): Real {
   return ln_m + e * ln2;
 }
 
-export function expRepro(x: Real): Real {
+export function expApprox(x: Real): Real {
   if (x === 0) return 1;
   if (x < -709) return 0; // Underflow limit for double precision
   if (x > 709) return Infinity; // Overflow
@@ -146,4 +146,4 @@ export function expRepro(x: Real): Real {
   return exp_r * Math.pow(2, n);
 }
 
-export const Repro = { log: logRepro, exp: expRepro, logSumExp };
+export const Repro = { log: Math.log, exp: Math.exp, logSumExp };

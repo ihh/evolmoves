@@ -53,16 +53,19 @@ describe('MSA types and functions', () => {
     const tree = new Set(['1,2', '2,3']);
     const lengths = new Map<number, number>([
       [1, 3],
-      [2, 2],
-      [3, 1]
+      [2, 3],
+      [3, 3]
     ]);
-    const pairwise = new Map();
-    pairwise.set('1,2', { /* dummy PairwiseAlignment */ });
-    pairwise.set('2,3', { /* dummy PairwiseAlignment */ });
+    const pairwise = new Map<BranchKey,PairwiseAlignment>();
+    pairwise.set('1,2', new PairwiseAlignment ([[0,0], [1,1]], 3, 2));
+    pairwise.set('2,3', new PairwiseAlignment ([[0,0]], 2, 1));
+    const branchLength = new Map<BranchKey, number>();
+    branchLength.set('1,2', 0.1);
+    branchLength.set('2,3', 0.2);
     const msa = BuildMSA({tree, seqLen: lengths, pairwise,
       nodeName: { nodeToName: new Map<Node,string>(), nameToNode: new Map<string,Node>() },
       seqs: new Map<Node,Sequence>(),
-      branchLength: new Map<BranchKey, number>()});
+      branchLength});
     const cols = Array.from(msa);
     expect(ColumnNodes(cols[0])).toEqual(new Set([1, 2, 3]));
     expect(cols[0].get(1)).toBe(0);
@@ -219,10 +222,8 @@ function runParseMSATest(pairwise : PairwiseAlignmentMap, tree : Tree, branchLen
   seqLen.set(5, 7);
   seqLen.set(6, 7);
   const history = { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs, seqLen };
-  console.warn(JSON.stringify(cigarTreeFromHistory(history)));
   const msa = BuildMSA (history);
   const msa_fasta = MSAToGappedFasta(msa, history.seqs, history.nodeName, proteinAlphabet);
-  console.warn({msa_fasta});
   const msaLengths = MSALengths(msa);
   expect(msaLengths).toEqual(seqLen);
   expect(msa).toEqual(expectedMSA);

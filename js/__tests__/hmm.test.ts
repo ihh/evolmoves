@@ -314,7 +314,7 @@ describe('AlignTraceback Tests', () => {
     const hmm = mockPairHMM();
     const pairwise = new PairwiseAlignment([[0, 0], [2, 2]], 3, 3);
 
-    const result = AlignTraceback(Math.random, hmm, 3, 3, pairwise);
+    const [result, logProb] = AlignTraceback(Math.random, hmm, 3, 3, pairwise);
     expect(result).toEqual([0, 1, 2, 3, 1, 4]); // S -> M -> I -> D -> M -> E
   });
 });
