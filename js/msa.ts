@@ -140,6 +140,9 @@ export function ColumnResidues(col: MSAColumn, seq: NodeSeqMap): NodeSymMap {
 export function BuildMSA(history: History): MSA {
   const { tree, seqLen, pairwise } = history;
 
+  if (tree.size === 0)
+    return []; // Empty tree, return empty MSA
+
   // Choose a root node (e.g., the last node in the tree)
   const allNodes = GetTreeNodes(tree);
   const rootNode = Math.max (...allNodes);
