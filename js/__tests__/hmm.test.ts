@@ -313,7 +313,10 @@ describe('AlignTraceback Tests', () => {
   it('should perform AlignTraceback correctly', () => {
     const hmm = mockPairHMM();
     const pairwise = new PairwiseAlignment([[0, 0], [2, 2]], 3, 3);
-
+    // The point of this test is that the model has no D -> I transition,
+    // so the alignment - which has an unaligned ancestral and descendant residue,
+    // each at position 1 - must use the I -> D path, regardless of what
+    // random numbers we supply.
     const [result, logProb] = AlignTraceback(Math.random, hmm, 3, 3, pairwise);
     expect(result).toEqual([0, 1, 2, 3, 1, 4]); // S -> M -> I -> D -> M -> E
   });
