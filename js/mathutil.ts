@@ -85,7 +85,7 @@ export function logHypergeom2F1(a: Integer, b: Integer, c: Integer, z: Real): Re
   return logSumExp(sum);
 }
 
-export type RandomNumberGenerator = () => Real;
+export type RandomNumberGenerator = () => Real;  // Stateful random number generator
 
 export function fisherYatesShuffle<T>(rng: RandomNumberGenerator, array: T[]): T[] {
   const shuffled = [...array];
