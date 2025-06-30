@@ -1,7 +1,8 @@
 import { Integer, Real } from './mathutil';
 import { SeqPos, SeqLen } from './sequence';
-import { PairHMM, StateIndex, StateTypeFunction, StatePath, AncestorLength, DescendantLength, MostProbableStatePath, PairHMMStateType, getStartState } from './hmm';
+import { PairHMM, StateIndex, StateTypeFunction, StatePath, AncestorLength, DescendantLength, PairHMMStateType, getStartState } from './hmm';
 import { PairwiseAlignment } from './pairalign';
+import { MostProbableStatePath } from './smide';
 
 // Implement the following typedefs functions with the given function signatures using the implementation strategies shown
 // AlignmentEnvelope: (SeqPos, SeqPos, StateIndex) => boolean;
@@ -97,7 +98,7 @@ export function AlignmentBandedEnvelope(Lx: SeqLen, Ly: SeqLen, N: StateIndex, s
 
 export function LocalAlignmentEnvelope(hmm: PairHMM, Lx: SeqLen, Ly: SeqLen, N: StateIndex, stateType: StateTypeFunction, A: PairwiseAlignment, bandWidth: Integer, x1: SeqPos, y1: SeqPos, x2: SeqPos, y2: SeqPos): AlignmentEnvelope {
     const bandedEnvelope = AlignmentBandedEnvelope(x2 - x1, y2 - y1, N, stateType, A, bandWidth);
-    const statePathEnvelope = StatePathEnvelope(hmm,MostProbableStatePath(hmm,A, Lx, Ly));
+    const statePathEnvelope = StatePathEnvelope(hmm,MostProbableStatePath(A, Lx, Ly));
     return {
         visits: (x, y, state) => {
             if (x1 <= x && x < x2 && y1 <= y && y < y2) {

@@ -221,6 +221,6 @@ export function logHistoryRootPSWM(
   root: Node,
   rateMatrix: RateMatrix
 ): LogProfile {
-  const msa = BuildMSA (Array.from(GetTreeNodes(history.tree)), history.tree, history.seqLen, history.pairwise);
+  const msa = BuildMSA (history);
   return logRootProfile(history.seqs, msa, history.tree, history.branchLength, root, rateMatrix)
 }

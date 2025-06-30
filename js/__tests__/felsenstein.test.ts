@@ -1,5 +1,5 @@
 import { precomputeFelsensteinParams, computeFelsensteinMatrix, logRootProfile } from '../felsenstein';
-import { BuildMSA, BuildMSAFromHistory, parseStockholm } from '../msa';
+import { BuildMSA, parseStockholm } from '../msa';
 import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
 import { BranchLengthMap, canonicalBranch, Tree } from '../tree';
 import { createDummyAlphabetMapping, NodeSymMap } from '../sequence';
@@ -237,7 +237,7 @@ test('Amino acid reconstruction using LG08 rate matrix matches Historian', () =>
   const fileContents = readFileSync(__dirname + '/__data__/test.stk', 'utf8');
   const { history } = parseStockholm(fileContents, alphabet);
   const { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs } = history;
-  const msa = BuildMSAFromHistory(history);
+  const msa = BuildMSA(history);
   const cigarTree = JSON.stringify(cigarTreeFromHistory(history, undefined, alphabet));
   console.warn({history,pairwise,msa,cigarTree});
   

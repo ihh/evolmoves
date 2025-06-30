@@ -551,56 +551,7 @@ export function DescendantLength(
   }).length;
 }
 
-/**
- * MostProbableStatePath
- * Finds the most probable state path for a given pairwise alignment.
- * @param pairwise PairwiseAlignment.
- * @param lenX Length of sequence X.
- * @param lenY Length of sequence Y.
- * @returns Most probable state path.
- */
-export function MostProbableStatePath(
-  hmm: PairHMM,
-  pairwise: PairwiseAlignment,
-  lenX: SeqLen,
-  lenY: SeqLen
-): StatePath {
-  const path: StatePath = [getStartState(hmm)];
-  const I = getInsertState(hmm);
-  const D = getDeleteState(hmm);
-  const M = getMatchState(hmm);
-  let x = 0;
-  let y = 0;
 
-  for (const [i, j] of pairwise.getPairs()) {
-    while (y < j) {
-      path.push(I);
-      y++;
-    }
-    while (x < i) {
-      path.push(D);
-      x++;
-    }
-    path.push(M);
-    x++;
-    y++;
-  }
-
-  while (y < lenY) {
-    path.push(I);
-    y++;
-  }
-  while (x < lenX) {
-    path.push(D);
-    x++;
-  }
-
-  path.push(getEndState(hmm));
-
-  return path;
-}
-
-// To be implemented:
 // StripPath(StatePath): StatePath. Strips the start and end states from a state path.
 export function StripPath(path: StatePath): StatePath {
   if (path.length < 2) {

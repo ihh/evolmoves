@@ -500,5 +500,53 @@ $F \equiv \fwdmatrix(\seqx,\seqy,V,M)$}
                 .map ((i) => this.getLogF(this.x.length, this.y.length, i) + this.logTrans[i][SmideStateIndex.SmideStateE])
                 .concat (x.length == 0 && y.length == 0 ? [this.logTrans[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateE]] : [])); 
   }
+}
 
+
+/**
+ * MostProbableStatePath
+ * Finds the most probable state path for a given pairwise alignment.
+ * @param pairwise PairwiseAlignment.
+ * @param lenX Length of sequence X.
+ * @param lenY Length of sequence Y.
+ * @returns Most probable state path.
+ */
+export function MostProbableStatePath(
+  pairwise: PairwiseAlignment,
+  lenX: SeqLen,
+  lenY: SeqLen
+): StatePath {
+  const path: StatePath = [SmideStateIndex.SmideStateS];
+  const I = SmideStateIndex.SmideStateI;
+  const D = SmideStateIndex.SmideStateD;
+  const M = SmideStateIndex.SmideStateM;
+  let x = 0;
+  let y = 0;
+
+  for (const [i, j] of pairwise.getPairs()) {
+    while (y < j) {
+      path.push(I);
+      y++;
+    }
+    while (x < i) {
+      path.push(D);
+      x++;
+    }
+    path.push(M);
+    x++;
+    y++;
+  }
+
+  while (y < lenY) {
+    path.push(I);
+    y++;
+  }
+  while (x < lenX) {
+    path.push(D);
+    x++;
+  }
+
+  path.push(SmideStateIndex.SmideStateE);
+
+  return path;
 }

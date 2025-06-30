@@ -35,7 +35,7 @@ const cigarTreeNode = (history: History, rootNode: Node, n: Node, alphabet?: Alp
     } else {
         const p: Node | null = Parent(n, history.tree, rootNode);
         if (p === null)
-            throw new Error(`Node ${n} has no parent`);
+            throw new Error(`Node ${n} has no ${rootNode}-ward parent in ${Array.from(history.tree).map(b => b.toString()).join(' ')}`);
         result['distance'] = history.branchLength.get(canonicalBranch(p,n));
         result['cigar'] = encodeCigarString(GetPairwiseAlignment(history.pairwise,p,n)!,
                                             history.seqLen.get(p)!, history.seqLen.get(n)!, p, n);
@@ -54,7 +54,7 @@ export function cigarTreeFromHistory(history: History, rootNode?: Node, alphabet
         const nodes = Array.from(GetTreeNodes(history.tree));
         if (nodes.length === 0)
             throw new Error('Empty tree');
-        root = nodes[nodes.length - 1];
+        root = Math.max (...nodes);
     }
     return cigarTreeNode(history, root, root, alphabet);
 }

@@ -3,7 +3,7 @@ import { SeqLen, Alphabet, NodeSeqMap, NodeSymMap, SeqLenMap, SeqPos } from "./s
 import { PairwiseAlignment, PairwiseAlignmentMap, GetPairwiseAlignment } from "./pairalign";
 import { Node, BranchKey, parseBranch, Descendants, BranchLength, BranchLengthMap, GetTreeNodes, canonicalBranch  } from "./tree";
 import { PairHMM, StateIndex } from "./hmm";
-import { MSA, GetPair, AlignedPos, BuildMSAFromHistory as BuildMSA, MSAColumn } from "./msa";
+import { MSA, GetPair, AlignedPos, BuildMSA as BuildMSA, MSAColumn } from "./msa";
 import { FullEnvelope, AlignmentEnvelope, LocalAlignmentEnvelope, AlignmentBandedEnvelope } from "./envelope";
 
 // Utility functions for History manipulation

@@ -1,4 +1,4 @@
-import { logSumExp, hypergeom2F1, logHypergeom2F1 } from '../mathutil';
+import { Repro, logSumExp, hypergeom2F1, logHypergeom2F1 } from '../mathutil';
 
 describe('logSumExp', () => {
   test('calculates log-sum-exp for positive numbers', () => {

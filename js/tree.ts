@@ -60,6 +60,7 @@ function buildDirectedMap(T: Tree, root: Node): Map<Node, Node[]> {
 
   while (stack.length) {
     const n = stack.pop()!;
+    console.warn({n,adj,stack,visited,parent,children});
     for (const neighbor of adj.get(n)!) {
       if (!visited.has(neighbor)) {
         visited.add(neighbor);
@@ -99,7 +100,8 @@ export function Parent(n: Node, T: Tree, root: Node): Node | null {
       }
     }
   }
-  return parentMap.get(n) || null;
+  const p = parentMap.get(n);
+  return typeof(p) === 'undefined' ? null : p;
 }
 
 export function Descendants(n: Node, T: Tree, root: Node): Set<Node> {
@@ -298,6 +300,7 @@ export function parseNewick(newick: string): { tree: Tree, branchLengths: Branch
     const root = stack[0];
     nodes[root.id] = { ...nodes[root.id], parent: null, length: null };
   }
+
   // Build Tree and BranchLengths
   const tree: Tree = new Set();
   const branchLengths: BranchLengthMap = new Map();

@@ -1,6 +1,6 @@
 import { StatePathEnvelope, CoordEnvelope, FullEnvelope, AlignmentBandedEnvelope, LocalAlignmentEnvelope } from '../envelope';
 import { PairwiseAlignment } from '../pairalign';
-import { PairHMM, PairHMMStateType, StateTypeFunction, StateIndex, MostProbableStatePath } from '../hmm';
+import { PairHMM, PairHMMStateType, StateTypeFunction, StateIndex } from '../hmm';
 import { SymIndex, SeqLen, SeqPos } from '../sequence';
 
 
