@@ -2,7 +2,7 @@ import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle } from "./math
 import { PairwiseAlignment, GetPairwiseAlignment } from "./pairalign";
 import { Node, Tree, BranchKey, parseBranch, Parent, Children, Descendants, SubtreeBranches, BranchLength, GetTreeNodes, canonicalBranch  } from "./tree";
 import { StatePath, AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
-import { MSA, History, ColumnResidues, GetPair, BuildMSAFromHistory } from "./msa";
+import { MSA, History, ColumnResidues, GetPair, BuildMSA } from "./msa";
 import { AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
 import { TKF92Params, TKF92JointPairHMM, TKF92CondPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath } from "./tkf";
 import { ComposeSmideStatePaths, SmideForwardMatrix } from "./smide";
@@ -606,7 +606,7 @@ export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
       const seqLen_n = history.seqLen.get(n)!;
       logLikelihood += logPairAlignGapProb(jointHMM, alignment, seqLen_m, seqLen_n);
     }
-    const msa = BuildMSAFromHistory(history);
+    const msa = BuildMSA(history);
     const nodes = Array.from(GetTreeNodes(history.tree));
     const rootNode = nodes[nodes.length - 1]; // Assuming the last node is the root
     const prefels = precomputeFelsensteinParams(params.sub, history.branchLength, history.tree, rootNode);
@@ -637,7 +637,7 @@ export function AlignSubtree(
   const [sampledPaths, logProbSampledPaths] = SamplePaths(rng, subtreeToRealign, rootNode, history, params);
 
   // Build a guide MSA from the history
-  const guideMSA = BuildMSAFromHistory(history);
+  const guideMSA = BuildMSA(history);
 
   // Default to using global envelopes
   let envcoords: EnvelopeCoordinates = null;
@@ -789,7 +789,7 @@ export function AlignSubtree(
   }
 
   if (shouldProposeEnvCoords) {
-    const logEnvCoordsProposal = logEnvCoordsProposalProb(BuildMSAFromHistory(history_prime), nodesToRealign, envcoords);
+    const logEnvCoordsProposal = logEnvCoordsProposalProb(BuildMSA(history_prime), nodesToRealign, envcoords);
     const logEnvCoordsProposalPrime = logEnvCoordsProposalProb(guideMSA, nodesToRealign, envcoords);
     logHastingsRatio += logEnvCoordsProposal - logEnvCoordsProposalPrime;
   }
@@ -854,7 +854,7 @@ export function PruneGraftAlign(
   const { branchLength, pairwise, seqLen, tree } = history;
 
   // Build a guide MSA from the history
-  const guideMSA = BuildMSAFromHistory(history);
+  const guideMSA = BuildMSA(history);
 
   // Find sibling of x
   const k = Children(j, tree, i).find((child) => child !== x);
@@ -908,7 +908,7 @@ export function PruneGraftAlign(
   );
 
   // Build the updated MSA from the new history
-  const msa_prime = BuildMSAFromHistory(h_prime);
+  const msa_prime = BuildMSA(h_prime);
 
   // Compute the probability of the split-and-align move
   const logProbSplitPrime = logSplitAndAlignProb(
@@ -1053,7 +1053,7 @@ export function PruneGraft(
   const m = j;
 
   // Build the MSA from the history
-  const msa = BuildMSAFromHistory(history);
+  const msa = BuildMSA(history);
 
   // Get the pairwise alignment between j and l
   const a_jl = GetPair(msa, j, l);

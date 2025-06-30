@@ -1,9 +1,14 @@
-import { BuildMSA, GetPair, AlignedPos, MSA, MSAColumn, ColumnNodes, ColumnResidues, parseMSA, NodeNameMap, parseStockholm, parseNewickAndFasta, BuildMSAFromHistory, MSALengths, GetPairwiseAlignmentMap } from '../msa';
+import { BuildMSA, GetPair, AlignedPos, MSA, MSAColumn, ColumnNodes, ColumnResidues, parseMSA, NodeNameMap, parseStockholm, parseNewickAndFasta, MSALengths, MSAToGappedFasta } from '../msa';
 import { PairwiseAlignment, PairwiseAlignmentMap } from '../pairalign';
-import { SeqLen, SeqLenMap, NodeSymMap, NodeSeqMap, symbolsToSequence, lookupSymIndex, Alphabet, SymIndex, SeqPos } from '../sequence';
-import { Tree, BranchLengthMap, canonicalBranch, BranchKey, Node } from '../tree';
+import { Sequence, SeqLen, SeqLenMap, NodeSymMap, NodeSeqMap, symbolsToSequence, lookupSymIndex, Alphabet, SymIndex, SeqPos } from '../sequence';
+import { Tree, BranchLengthMap, canonicalBranch, BranchKey, Node, Branch } from '../tree';
+import { cigarTreeFromHistory } from '../cigartree';
+
 import * as path from 'path';
 import { readFileSync } from 'fs';
+
+const proteinAlphabet: Alphabet = ['a','c','d','e','f','g','h','i','k','l','m','n','p','q','r','s','t','v'];
+const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
 
 describe('MSA types and functions', () => {
   const col: MSAColumn = new Map<Node, SeqPos>([
@@ -54,7 +59,10 @@ describe('MSA types and functions', () => {
     const pairwise = new Map();
     pairwise.set('1,2', { /* dummy PairwiseAlignment */ });
     pairwise.set('2,3', { /* dummy PairwiseAlignment */ });
-    const msa = BuildMSA(nodes, tree, lengths, pairwise);
+    const msa = BuildMSA({tree, seqLen: lengths, pairwise,
+      nodeName: { nodeToName: new Map<Node,string>(), nameToNode: new Map<string,Node>() },
+      seqs: new Map<Node,Sequence>(),
+      branchLength: new Map<BranchKey, number>()});
     const cols = Array.from(msa);
     expect(ColumnNodes(cols[0])).toEqual(new Set([1, 2, 3]));
     expect(cols[0].get(1)).toBe(0);
@@ -68,7 +76,9 @@ describe('MSA types and functions', () => {
   });
 
   test('BuildMSA returns empty array for empty input', () => {
-    expect(BuildMSA([], new Set(), new Map(), new Map()).length).toBe(0);
+    expect(BuildMSA({tree:new Set(), branchLength: new Map(), seqLen: new Map(),
+       seqs: new Map(), pairwise: new Map(),
+        nodeName: { nameToNode: new Map(), nodeToName: new Map() }}).length).toBe(0);
   });
 });
 
@@ -209,7 +219,10 @@ function runParseMSATest(pairwise : PairwiseAlignmentMap, tree : Tree, branchLen
   seqLen.set(5, 7);
   seqLen.set(6, 7);
   const history = { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs, seqLen };
-  const msa = BuildMSAFromHistory (history);
+  console.warn(JSON.stringify(cigarTreeFromHistory(history)));
+  const msa = BuildMSA (history);
+  const msa_fasta = MSAToGappedFasta(msa, history.seqs, history.nodeName, proteinAlphabet);
+  console.warn({msa_fasta});
   const msaLengths = MSALengths(msa);
   expect(msaLengths).toEqual(seqLen);
   expect(msa).toEqual(expectedMSA);
@@ -221,6 +234,7 @@ describe('parseStockholm', () => {
     const alphabet = ['a','c','d','e','f','g','h','i','k','l','m','n','p','q','r','s','t','v'];
     const { history, msa } = parseStockholm(fileContents, alphabet);
     const { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs } = history;
+
     runParseMSATest(pairwise, tree, branchLengths, nodeNameMap, seqs, msa);
   });
 });

@@ -2,9 +2,11 @@
 // Types and functions for partial order multiple sequence alignment (MSA)
 
 import { Integer, Real } from './mathutil';
-import { PairwiseAlignment, PairwiseAlignmentMap } from './pairalign';
-import { parseNewick, Tree, BranchLengthMap, Node, BranchKey, parseBranch } from './tree';
-import { NodeSeqMap, NodeSymMap, SeqLenMap, SeqPos, Alphabet, Sequence } from './sequence';
+import { PairwiseAlignment, PairwiseAlignmentMap, GetPairwiseAlignment } from './pairalign';
+import { Anc, Desc, parseNewick, Tree, Children, BranchLengthMap, Node, BranchKey, parseBranch, GetTreeNodes, postorderTraversal } from './tree';
+import { NodeSeqMap, NodeSymMap, SeqLenMap, SeqPos, Alphabet, Sequence, SymIndex } from './sequence';
+import { SmideStateIndex, MostProbableStatePath } from './smide';
+import { parse } from 'mathjs';
 
 // History structure representing MSA + unrooted tree
 export type History = {
@@ -79,37 +81,130 @@ export function ColumnResidues(col: MSAColumn, seq: NodeSeqMap): NodeSymMap {
 }
 
 // Build an MSA from essential component members of a history object (tree, lengths, pairwise map)
-export function BuildMSA(nodes: Node[], tree: Tree, lengths: SeqLenMap, pairwise: PairwiseAlignmentMap): MSA {
-  // Implements the algorithm from doc/main.tex (see \buildmsa)
-  // This is a simplified, direct translation for binary trees and assumes all nodes are present in lengths and pairwise
-  // Notation: state paths are not explicitly modeled; we use pairwise alignments to infer columns
+/*
+\begin{algorithm}
+\caption{$\buildmsa(\history)$}
+\alglabel{buildmsa}
+\index{\buildmsa}
+\algrequire{A history $\history$}
+\algensure{A partial-order multiple alignment $\msa$ (although, in fact, the choice of root node does impose a total ordering on the columns)}
+\begin{algorithmic}
+\State $\nodeset, \tree, \branch, \len, \pairwise \gets \history$
+\State $\rootnode \gets$ any choice of root node; e.g. Jordan center, first leaf, caller's choice, etc.
+\State $\postordernodes \gets$ any postorder sort of $\nodeset$, ending with $\rootnode$
+\State $\statepath^{(\rootnode)} \gets [\sta] + ([\ins] \times \len_\rootnode) + [\fin]$  \Comment{State path for fictional branch above root node}
+\State $\statepath \gets \{ (\rootnode,\statepath^{(\rootnode)}) \}$ \Comment{Dictionary from nodes to state paths above them}
+\State \For{branches $b \in \tree$}
+\State $m \gets \anc(b)$
+\State $n \gets \desc(b)$
+\State $\statepath_n \gets \mostprobablepath(\pairwise_{mn})$
+\Comment{State path for branch above $n$}
+\EndFor
+\State $j \gets \{ (n,1): n \in \nodeset \}$  \Comment{Sequence cursors}
+\State $k \gets \{ (n,1): n \in \nodeset \}$  \Comment{State path cursors}
+\State $\msa \gets \emptyset$
+\State \While{$\statepath_{\rootnode,k_\rootnode} \neq \fin$}
+\State $m \gets \rootnode$
+\State \For{$n \in \postordernodes$}
+\State \If{$\statepath_{n,k_n+1} = \ins$}
+\State $m \gets n$
+\State \algforbreak
+\EndIf
+\EndFor
+\State $a \gets \emptyset$  \Comment{Column coords: $a \in \dicts(\nodeset,\naturals)$}
+\State $U \gets [m]$  \Comment{Unexpanded nodes}
+\State \While{$|U| > 0$}
+\State $m \gets \pop(U)$
+\State $k_m \gets k_m + 1$
+\State $i \gets \statepath_{m,k_m}$
+\State \If{$i \in \{\mat,\ins\}$}
+\State $a_m \gets j_m$
+\State $j_m \gets j_m + 1$
+\EndIf
+\State \If{$i \neq \del$}
+\State \For{$n \in \children(m,\tree)$}
+\State $U \gets U + [n]$
+\EndFor
+\EndIf
+\EndWhile
+\State \If{$a \neq \emptyset$}
+\State $r \gets \keys(a)$
+\State $\msa \gets \msa \cup \{ (r,a) \}$
+\EndIf
+\EndWhile
+\\
+\Return $\msa$
+\end{algorithmic}
+\end{algorithm}
+*/
+export function BuildMSA(history: History): MSA {
+  const { tree, seqLen, pairwise } = history;
 
-  // For each node, track the current position (0-based)
-  const j = new Map<Node, SeqPos>();
-  for (const n of nodes) j.set(n, 0);
+  // Choose a root node (e.g., the last node in the tree)
+  const allNodes = GetTreeNodes(tree);
+  const rootNode = Math.max (...allNodes);
 
-  // For each node, track the current column index (simulate state path cursor)
-  const k = new Map<Node, Integer>();
-  for (const n of nodes) k.set(n, 0);
+  // Perform a postorder traversal of the tree
+  const postorderNodes = postorderTraversal(tree, rootNode);
 
-  // MSA columns
-  const msa: MSA = [];
-  let done = false;
-  while (!done) {
-    // Find the next set of nodes to advance (simulate state path logic)
-    // For simplicity, advance all nodes that have not reached their length
-    const colNodes = nodes.filter(n => j.get(n)! < (lengths.get(n) || 0));
-    if (colNodes.length === 0) break;
-    // MSAColumn is now just a Map<Node, SeqPos>
-    const col: MSAColumn = new Map(colNodes.map(n => [n, j.get(n)!]));
-    msa.push(col);
-    // Advance all nodes in this column
-    for (const n of colNodes) {
-      j.set(n, j.get(n)! + 1);
-    }
-    // Check if all cursors are past the end
-    done = nodes.every(n => j.get(n)! >= (lengths.get(n) || 0));
+  // Initialize state paths
+  const statePath: Map<Node, SmideStateIndex[]> = new Map();
+  statePath.set(rootNode, [SmideStateIndex.SmideStateS,
+                           ...Array(seqLen.get(rootNode)!).fill(SmideStateIndex.SmideStateI),
+                           SmideStateIndex.SmideStateE]);
+
+  for (const branchKey of tree) {
+    const branch = parseBranch(branchKey);
+    const m = Anc(branch,rootNode,tree);
+    const n = Desc(branch,rootNode,tree);
+    const alignment = GetPairwiseAlignment(history.pairwise, m, n);
+    if (!alignment) throw new Error(`No pairwise alignment found for branch ${branch}`);
+    statePath.set(n, MostProbableStatePath(alignment, seqLen.get(m)!, seqLen.get(n)!));
   }
+
+  // Initialize cursors and MSA
+  const j: Map<Node, SeqPos> = new Map();
+  const k: Map<Node, SeqPos> = new Map();
+  allNodes.forEach(node => {
+    j.set(node, 0);
+    k.set(node, 0);
+  });
+  const msa: MSA = [];
+
+  while (statePath.get(rootNode)![k.get(rootNode)!] !== SmideStateIndex.SmideStateE) {
+    let m = rootNode;
+
+    for (const n of postorderNodes) {
+      if (statePath.get(n)![k.get(n)! + 1] === SmideStateIndex.SmideStateI) {
+        m = n;
+        break;
+      }
+    }
+
+    const column: MSAColumn = new Map();
+    const unexpandedNodes: Node[] = [m];
+
+    while (unexpandedNodes.length > 0) {
+      const currentNode = unexpandedNodes.pop()!;
+      k.set(currentNode, k.get(currentNode)! + 1);
+
+      const state = statePath.get(currentNode)![k.get(currentNode)!];
+      if (state === SmideStateIndex.SmideStateM || state === SmideStateIndex.SmideStateI) {
+        column.set(currentNode, j.get(currentNode)!);
+        j.set(currentNode, j.get(currentNode)! + 1);
+      }
+
+      if (state !== SmideStateIndex.SmideStateD) {
+        for (const child of Children(currentNode, tree, rootNode))
+          unexpandedNodes.push(child);
+      }
+    }
+
+    if (column.size > 0) {
+      msa.push(column);
+    }
+  }
+
   return msa;
 }
 
@@ -178,10 +273,29 @@ export function parseMSA(
 // NodeNameMap: maps Node index to name and name to Node
 export type NodeNameMap = { nodeToName: Map<Node, string>, nameToNode: Map<string, Node> };
 
-// BuildMSAFromHistory: Build an MSA directly from a History object
-export function BuildMSAFromHistory(history: History): MSA {
-  const nodes = Array.from(history.nodeName.nameToNode.values());
-  return BuildMSA(nodes, history.tree, history.seqLen, history.pairwise);
+export function MSAToRows(msa: MSA, seq: NodeSeqMap): Map<Node, SymIndex[]> {
+  const rows: Map<Node, SymIndex[]> = new Map();
+  const nCols = msa.length;
+  let nCol = 0;
+  for (const col of msa) {
+    for (const [node, pos] of col.entries()) {
+       // Store residue; gaps are -1, wildcards -2
+      if (!rows.has(node)) rows.set(node, new Array(nCols).fill(-1));
+      rows.get(node)![nCol] = seq.has(node) ? seq.get(node)![pos] : -2;
+    }
+    ++nCol;
+  }
+  return rows;
+}
+
+export function MSAToGappedFasta(msa: MSA, seq: NodeSeqMap, nodeName: NodeNameMap, alphabet: Alphabet, gapChar: string = '-', wildcardChar: string = '*'): string {
+  const rows = MSAToRows(msa,seq);
+  let fasta = '';
+  for (const [node, seq] of rows.entries()) {
+    fasta += `>${nodeName.nodeToName.get(node)}\n`;
+    fasta += seq.map(idx => (idx === -1 ? gapChar : (idx == -2 ? wildcardChar : alphabet[idx]))).join('') + '\n';
+  }
+  return fasta;
 }
 
 // Parse a tree and alignment from a Stockholm file

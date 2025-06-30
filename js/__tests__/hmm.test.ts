@@ -4,10 +4,11 @@ import { PairHMM, StateIndex, PairHMMStateType,
     logPathTransProb, logPairAlignEmitProb,
     logPathEmitProb, logPairAlignGapProb,
     logPairAlignProb, AlignTraceback, AncestorLength,
-    DescendantLength, MostProbableStatePath,
+    DescendantLength,
     initGapTracebackState } from '../hmm';
 import { SymIndex } from '../sequence';
 import { PairwiseAlignment } from '../pairalign';
+import { MostProbableStatePath } from '../smide';
 import { Repro } from '../mathutil';
 
 type GapDPMatrix = {
@@ -343,7 +344,7 @@ describe('MostProbableStatePath Tests', () => {
     const hmm = mockPairHMM();
     const pairwise = new PairwiseAlignment([[0, 0], [2, 2]], 3, 3);
 
-    const result = MostProbableStatePath(hmm, pairwise, 3, 3);
+    const result = MostProbableStatePath(pairwise, 3, 3);
     expect(result).toEqual([0, 1, 2, 3, 1, 4]);
   });
 });
