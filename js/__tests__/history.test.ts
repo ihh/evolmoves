@@ -1,8 +1,9 @@
 import { GetPair, AlignedPos, MSA, MSAColumn, ColumnNodes, ColumnResidues, parseMSA, NodeNameMap, MSALengths, MSAToGappedFasta } from '../msa';
-import { BuildMSA, History, historyToStockholm, parseStockholm, parseNewickAndFasta, parseTreeAndMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeSubtree, MakePairGuide } from '../history';
+import { BuildMSA, History, historyToStockholm, parseStockholm, parseNewickAndFasta, parseTreeAndMSA,
+     AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeSubtree, MakePairGuide } from '../history';
 import { PairwiseAlignment, PairwiseAlignmentMap } from '../pairalign';
 import { Sequence, SeqLen, SeqLenMap, NodeSymMap, NodeSeqMap, symbolsToSequence, lookupSymIndex, Alphabet, SymIndex, SeqPos } from '../sequence';
-import { Tree, BranchLength, BranchLengthMap, canonicalBranch, BranchKey, Node, Branch } from '../tree';
+import { Tree, GetTreeNodes, BranchLength, BranchLengthMap, canonicalBranch, BranchKey, Node, Branch } from '../tree';
 import { cigarTreeFromHistory } from '../cigartree';
 
 import * as path from 'path';
@@ -128,5 +129,19 @@ describe('AddBranch', () => {
         const history_cg = AddBranch(2, 6, history_c, history_g, t_cg, a_cg);
 
         expect(historyToStockholm(history_cg, proteinAlphabet)).toMatch("# STOCKHOLM 1.0\n#=GF NH ((d:0.15,e:0.25)f:0.05,(a:0.1,b:0.3)c:0.2)g;\na acds\nc *-**\nb a-ds\nd h-ds\nf *-**\ne m-ds\ng *-**\n//\n");
+    });
+});
+
+describe('SplitBranch', () => {
+    it('splits a branch and updates the history correctly', () => {
+        const history = mockHistory();
+        const m = Math.max(...GetTreeNodes(history.tree).values()) + 1;
+        const m_name = `Node${m}`;
+
+        const alm = new PairwiseAlignment([[0, 0], [1, 1], [2, 2], [3, 3]], 4, 4);
+        const amn = new PairwiseAlignment([[0, 0], [2, 1], [3, 2]], 4, 3);
+        const history_m = SplitBranch(0, m, 2, history, 0.03, 0.07, 4, alm, amn);
+
+        expect(historyToStockholm(history_m, proteinAlphabet)).toMatch(`# STOCKHOLM 1.0\n#=GF NH (a:0.03,(b:0.3,((d:0.15,e:0.25)f:0.05)g:0.2)c:0.07)${m_name};\na acds\n${m_name} ****\nb a-ds\nc *-**\ng *-**\nd h-ds\nf *-**\ne m-ds\n//\n`);
     });
 });

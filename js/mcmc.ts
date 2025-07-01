@@ -238,14 +238,14 @@ export function SampleMidpoint(
   n: Node,
   h_ln: History,
   phi_ln: StatePath,
-  l_lm: BranchLength,
+  t_lm: BranchLength,
   params: TKF92Params
 ): [StatePath, StatePath, History, Real] {
-  const l_ln = h_ln.branchLength.get(canonicalBranch(l, n))!;
-  const l_mn = l_ln - l_lm;
+  const t_ln = h_ln.branchLength.get(canonicalBranch(l, n))!;
+  const t_mn = t_ln - t_lm;
 
-  const joint = new TKF92JointPairHMM(params, l_lm);
-  const cond = new TKF92CondPairHMM(params, l_mn);
+  const joint = new TKF92JointPairHMM(params, t_lm);
+  const cond = new TKF92CondPairHMM(params, t_mn);
   const triadHMM = new TriadHMM (joint, cond);
   const elimHMM = TriadElim(triadHMM);
 
@@ -258,7 +258,7 @@ export function SampleMidpoint(
   const a_mn = StatePathToPairAlign (cond, phi_mn);
 
   const seqLen_lm = DescendantLength (joint, phi_lm);
-  const h_m = SplitBranch(l,m,n,h_ln,l_lm,l_mn,seqLen_lm,a_lm,a_mn);
+  const h_m = SplitBranch(l,m,n,h_ln,t_lm,t_mn,seqLen_lm,a_lm,a_mn);
 
   const logProb = logReducedProb + logRestoredProb; // p_1 * p_2 in the original algorithm
 
@@ -301,19 +301,19 @@ export function logSampledMidpointProb(
   phi_mn: StatePath,
   params: TKF92Params
 ): Real {
-  const l_lm = h_ln.branchLength.get(canonicalBranch(l, m))!;
-  const l_mn = h_ln.branchLength.get(canonicalBranch(m, n))!;
-  const l_ln = l_lm + l_mn;
+  const t_lm = h_ln.branchLength.get(canonicalBranch(l, m))!;
+  const t_mn = h_ln.branchLength.get(canonicalBranch(m, n))!;
+  const t_ln = t_lm + t_mn;
 
-  const jointHMM_ln = new TKF92JointPairHMM(params, l_ln);
-  const jointHMM_lm = new TKF92JointPairHMM(params, l_lm);
-  const condHMM_mn = new TKF92CondPairHMM(params, l_mn);
+  const jointHMM_ln = new TKF92JointPairHMM(params, t_ln);
+  const jointHMM_lm = new TKF92JointPairHMM(params, t_lm);
+  const condHMM_mn = new TKF92CondPairHMM(params, t_mn);
 
   const logProb_lm = logPathTransProb(jointHMM_lm, phi_lm);
   const logProb_mn = logPathTransProb(condHMM_mn, phi_mn);
-  const logProb_ln = logPathTransProb(jointHMM_ln, phi_ln);
+  // const logProb_ln = logPathTransProb(jointHMM_ln, phi_ln);
 
-  const combinedPath = ComposeSmideStatePaths (phi_lm, phi_mn); // phi_lm.concat(phi_mn);
+  const combinedPath = ComposeSmideStatePaths (phi_lm, phi_mn);
   const logProb_combined = logPathTransProb(jointHMM_ln, combinedPath);
 
   return logProb_lm + logProb_mn - logProb_combined;

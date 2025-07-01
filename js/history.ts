@@ -259,7 +259,7 @@ export function historyToStockholm (
   lines.push('# STOCKHOLM 1.0');
   const allNodes = GetTreeNodes(history.tree);
   const rootNode = Math.max (...allNodes);
-  const nodeNameArray = Array.from({ length: rootNode + 1 }, (_, i) => '');
+  const nodeNameArray = Array.from({ length: rootNode + 1 }, (_, i) => `Node${i}`);
   for (const [node, name] of history.nodeName.nodeToName.entries()) {
     if (node < nodeNameArray.length) {
       nodeNameArray[node] = name;
@@ -291,7 +291,7 @@ export function historyToStockholm (
     }
   }
   for (const [node, row] of rows.entries()) {
-    const name = history.nodeName.nodeToName.get(node) || `Node${node}`;
+    const name = history.nodeName.nodeToName.get(node) || nodeNameArray[node] || `Node${node}`;
     lines.push(`${name} ${row}`);
   }
   // Add the footer
@@ -343,13 +343,13 @@ export function AddBranch(
   x: Node,
   hm: History,
   hx: History,
-  lmx: BranchLength,
+  tmx: BranchLength,
   amx: PairwiseAlignment
 ): History {
   const bmx = canonicalBranch(m,x);
   const amx_canon = m < x ? amx : amx.transpose();
   const tree = new Set([...hm.tree, ...hx.tree, bmx]);
-  const branchLength = new Map([...hm.branchLength, ...hx.branchLength, [bmx, lmx]]);
+  const branchLength = new Map([...hm.branchLength, ...hx.branchLength, [bmx, tmx]]);
   const seqLen = new Map([...hm.seqLen, ...hx.seqLen]);
   const seqs = new Map([...hm.seqs, ...hx.seqs]);
   const nodeName = { nameToNode: new Map([...hm.nodeName.nameToNode, ...hx.nodeName.nameToNode]),
@@ -415,8 +415,8 @@ export function DeleteBranch(
 \caption{$\splitbranch(l,m,n,\history,\ell_{lm},\ell_{mn},\len_m,a_{lm},a_{mn})$}
 \alglabel{splitbranch}
 \index{\splitbranch}
-\algrequire{A history, and a designated branch to split in two}
-\algensure{The modified tree}
+\algrequire{A history, a designated branch (l-n) to split by adding an intermediate node (m), and data on the split}
+\algensure{The modified history}
 \begin{algorithmic}
 \State $\history^{(l)},\history^{(n)},\ell',a' \gets \deletebranch(l,n,\history)$
 \State $\history^{(m)} \gets (\{m\},\emptyset,\emptyset,\{(m,\len_m\}),\emptyset)$
@@ -432,8 +432,8 @@ export function SplitBranch(
   m: Node,
   n: Node,
   history: History,
-  llm: BranchLength,
-  lmn: BranchLength,
+  tlm: BranchLength,
+  tmn: BranchLength,
   lm: SeqLen,
   alm: PairwiseAlignment,
   amn: PairwiseAlignment
@@ -452,8 +452,8 @@ export function SplitBranch(
     },
   };
 
-  const historyLM = AddBranch(l, m, historyL, historyM, llm, alm);
-  const historyLMN = AddBranch(m, n, historyLM, historyN, lmn, amn);
+  const historyLM = AddBranch(l, m, historyL, historyM, tlm, alm);
+  const historyLMN = AddBranch(m, n, historyLM, historyN, tmn, amn);
 
   return historyLMN;
 }
