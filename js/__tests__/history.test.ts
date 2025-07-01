@@ -101,17 +101,32 @@ describe('historyToStockholm', () => {
     });
 });
 
+function mockHistory(): History {
+    const { history } = parseTreeAndMSA(
+        '((a:0.1,b:0.3)c:0.2,(d:0.15,e:0.25)f:0.05)g;',
+        new Map([['a', 'acds'], ['b', 'a-ds'], ['c', '*-**'], ['d', 'h-ds'], ['e', 'm-ds'], ['f', '*-**'], ['g', '*-**']]),
+        proteinAlphabet
+    );
+    return history;
+}
+
 describe('DeleteBranch', () => {
     it('deletes a branch and updates the history correctly', () => {
-        const { history } = parseTreeAndMSA(
-            '((a:0.1,b:0.3)c:0.2,(d:0.15,e:0.25)f:0.05)g;',
-            new Map([['a', 'acds'], ['b', 'a-ds'], ['c', '*-**'], ['d', 'h-ds'], ['e', 'm-ds'], ['f', '*-**'], ['g', '*-**']]),
-            proteinAlphabet
-        );
-
+        const history = mockHistory();
         const [history_c, history_g, t_cg, a_cg] = DeleteBranch(2, 6, history);
 
         expect(historyToStockholm(history_c, proteinAlphabet)).toMatch("# STOCKHOLM 1.0\n#=GF NH (a:0.1,b:0.3)c;\na acds\nc *-**\nb a-ds\n//\n");
         expect(historyToStockholm(history_g, proteinAlphabet)).toMatch("# STOCKHOLM 1.0\n#=GF NH ((d:0.15,e:0.25)f:0.05)g;\nd hds\nf ***\ne mds\ng ***\n//\n");
+    });
+});
+
+describe('AddBranch', () => {
+    it('adds a branch and updates the history correctly', () => {
+        const history = mockHistory();
+        const [history_c, history_g, t_cg, a_cg] = DeleteBranch(2, 6, history);
+
+        const history_cg = AddBranch(2, 6, history_c, history_g, t_cg, a_cg);
+
+        expect(historyToStockholm(history_cg, proteinAlphabet)).toMatch("# STOCKHOLM 1.0\n#=GF NH ((d:0.15,e:0.25)f:0.05,(a:0.1,b:0.3)c:0.2)g;\na acds\nc *-**\nb a-ds\nd h-ds\nf *-**\ne m-ds\ng *-**\n//\n");
     });
 });
