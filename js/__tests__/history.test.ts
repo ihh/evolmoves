@@ -1,5 +1,5 @@
 import { GetPair, AlignedPos, MSA, MSAColumn, ColumnNodes, ColumnResidues, parseMSA, NodeNameMap, MSALengths, MSAToGappedFasta } from '../msa';
-import { BuildMSA, History, parseStockholm, parseNewickAndFasta, parseTreeAndMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeSubtree, MakePairGuide } from '../history';
+import { BuildMSA, History, historyToStockholm, parseStockholm, parseNewickAndFasta, parseTreeAndMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeSubtree, MakePairGuide } from '../history';
 import { PairwiseAlignment, PairwiseAlignmentMap } from '../pairalign';
 import { Sequence, SeqLen, SeqLenMap, NodeSymMap, NodeSeqMap, symbolsToSequence, lookupSymIndex, Alphabet, SymIndex, SeqPos } from '../sequence';
 import { Tree, BranchLength, BranchLengthMap, canonicalBranch, BranchKey, Node, Branch } from '../tree';
@@ -93,18 +93,25 @@ describe('parseFASTA', () => {
   });
 });
 
-describe('AddBranch', () => {
-    it('adds a branch and returns the updated history', () => {
-        const { history: history1 } = parseTreeAndMSA ('(a:0.1,b:0.3)c;', new Map ([['a', 'ACDS'], ['b', 'A-DS'], ['c', '*-**']]), proteinAlphabet);
-        const { history: history2 } = parseTreeAndMSA ('(d:0.16,e:0.27)f;', new Map ([['d', 'HDS'], ['e', 'MDS'], ['f', '***']]), proteinAlphabet);
-        const branchLength: BranchLength = 0.5;
-        const pairwiseAlignment: PairwiseAlignment = new PairwiseAlignment([[0, 0], [1, 1], [2, 2]], 3, 3);
+describe('historyToStockholm', () => {
+    it('prints out a history back to Stockholm format after parsing it in', () => {
+        const { history } = parseTreeAndMSA ('(a:0.1,b:0.3)c;', new Map ([['a', 'acds'], ['b', 'a-ds'], ['c', '*-**']]), proteinAlphabet);
+        const stock = historyToStockholm(history, proteinAlphabet);
+        expect(stock).toMatch("# STOCKHOLM 1.0\n#=GF NH (a:0.1,b:0.3)c;\na acds\nc *-**\nb a-ds\n//\n");
+    });
+});
 
-        const updatedHistory = AddBranch(0, 1, history1, history2, branchLength, pairwiseAlignment);
+describe('DeleteBranch', () => {
+    it('deletes a branch and updates the history correctly', () => {
+        const { history } = parseTreeAndMSA(
+            '((a:0.1,b:0.3)c:0.2,(d:0.15,e:0.25)f:0.05)g;',
+            new Map([['a', 'acds'], ['b', 'a-ds'], ['c', '*-**'], ['d', 'h-ds'], ['e', 'm-ds'], ['f', '*-**'], ['g', '*-**']]),
+            proteinAlphabet
+        );
 
-        expect(updatedHistory.tree.has(canonicalBranch(0, 1))).toBe(true);
-        expect(updatedHistory.branchLength.get(canonicalBranch(0, 1))).toBeCloseTo(branchLength);
-        expect(updatedHistory.pairwise.get(canonicalBranch(0, 1))).toEqual(pairwiseAlignment);
+        const [history_c, history_g, t_cg, a_cg] = DeleteBranch(2, 6, history);
 
+        expect(historyToStockholm(history_c, proteinAlphabet)).toMatch("# STOCKHOLM 1.0\n#=GF NH (a:0.1,b:0.3)c;\na acds\nc *-**\nb a-ds\n//\n");
+        expect(historyToStockholm(history_g, proteinAlphabet)).toMatch("# STOCKHOLM 1.0\n#=GF NH ((d:0.15,e:0.25)f:0.05)g;\nd hds\nf ***\ne mds\ng ***\n//\n");
     });
 });
