@@ -1,8 +1,8 @@
 import { GetPair, AlignedPos, MSA, MSAColumn, ColumnNodes, ColumnResidues, parseMSA, NodeNameMap, MSALengths, MSAToGappedFasta } from '../msa';
-import { BuildMSA, History, parseStockholm, parseNewickAndFasta } from '../history';
+import { BuildMSA, History, parseStockholm, parseNewickAndFasta, parseTreeAndMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeSubtree, MakePairGuide } from '../history';
 import { PairwiseAlignment, PairwiseAlignmentMap } from '../pairalign';
 import { Sequence, SeqLen, SeqLenMap, NodeSymMap, NodeSeqMap, symbolsToSequence, lookupSymIndex, Alphabet, SymIndex, SeqPos } from '../sequence';
-import { Tree, BranchLengthMap, canonicalBranch, BranchKey, Node, Branch } from '../tree';
+import { Tree, BranchLength, BranchLengthMap, canonicalBranch, BranchKey, Node, Branch } from '../tree';
 import { cigarTreeFromHistory } from '../cigartree';
 
 import * as path from 'path';
@@ -91,4 +91,20 @@ describe('parseFASTA', () => {
     const { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs } = history;
     runParseMSATest(pairwise, tree, branchLengths, nodeNameMap, seqs, msa);
   });
+});
+
+describe('AddBranch', () => {
+    it('adds a branch and returns the updated history', () => {
+        const { history: history1 } = parseTreeAndMSA ('(a:0.1,b:0.3)c;', new Map ([['a', 'ACDS'], ['b', 'A-DS'], ['c', '*-**']]), proteinAlphabet);
+        const { history: history2 } = parseTreeAndMSA ('(d:0.16,e:0.27)f;', new Map ([['d', 'HDS'], ['e', 'MDS'], ['f', '***']]), proteinAlphabet);
+        const branchLength: BranchLength = 0.5;
+        const pairwiseAlignment: PairwiseAlignment = new PairwiseAlignment([[0, 0], [1, 1], [2, 2]], 3, 3);
+
+        const updatedHistory = AddBranch(0, 1, history1, history2, branchLength, pairwiseAlignment);
+
+        expect(updatedHistory.tree.has(canonicalBranch(0, 1))).toBe(true);
+        expect(updatedHistory.branchLength.get(canonicalBranch(0, 1))).toBeCloseTo(branchLength);
+        expect(updatedHistory.pairwise.get(canonicalBranch(0, 1))).toEqual(pairwiseAlignment);
+
+    });
 });
