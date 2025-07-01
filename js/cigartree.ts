@@ -1,6 +1,7 @@
 import { PairwiseAlignment, GetPairwiseAlignment } from "./pairalign";
 import { Alphabet, SeqLen } from "./sequence";
-import { History, NodeNameMap } from "./msa";
+import { NodeNameMap } from "./msa";
+import { History } from "./history";
 import { Node, Parent, Children, canonicalBranch, GetTreeNodes } from "./tree";
 
 export function encodeCigarString (a:PairwiseAlignment, Lx:SeqLen, Ly:SeqLen, nx:Node,ny:Node) : string {

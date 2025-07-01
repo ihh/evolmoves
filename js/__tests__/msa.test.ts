@@ -1,4 +1,5 @@
-import { BuildMSA, GetPair, AlignedPos, MSA, MSAColumn, ColumnNodes, ColumnResidues, parseMSA, NodeNameMap, parseStockholm, parseNewickAndFasta, MSALengths, MSAToGappedFasta } from '../msa';
+import { GetPair, AlignedPos, MSA, MSAColumn, ColumnNodes, ColumnResidues, parseMSA, NodeNameMap, MSALengths, MSAToGappedFasta } from '../msa';
+import { BuildMSA, History, parseStockholm, parseNewickAndFasta } from '../history';
 import { PairwiseAlignment, PairwiseAlignmentMap } from '../pairalign';
 import { Sequence, SeqLen, SeqLenMap, NodeSymMap, NodeSeqMap, symbolsToSequence, lookupSymIndex, Alphabet, SymIndex, SeqPos } from '../sequence';
 import { Tree, BranchLengthMap, canonicalBranch, BranchKey, Node, Branch } from '../tree';

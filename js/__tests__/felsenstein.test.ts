@@ -1,5 +1,5 @@
 import { precomputeFelsensteinParams, computeFelsensteinMatrix, logRootProfile } from '../felsenstein';
-import { BuildMSA, parseStockholm } from '../msa';
+import { BuildMSA, parseStockholm } from '../history';
 import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
 import { BranchLengthMap, canonicalBranch, Tree } from '../tree';
 import { createDummyAlphabetMapping, NodeSymMap } from '../sequence';
