@@ -250,7 +250,8 @@ export function parseStockholm(
 export function historyToStockholm (
   history: History,
   alphabet: Alphabet,
-  gapChar: string = '-'
+  gapChar: string = '-',
+  wildChar: string = '*'
 ): string {
   // Convert the history to a Stockholm format string
   const lines: string[] = [];
@@ -271,11 +272,22 @@ export function historyToStockholm (
   for (const col of msa) {
     const colStrs = new Map<Node, string>();
     allNodes.forEach(node => colStrs.set(node, gapChar));
-    for (const [node, sym] of ColumnResidues(col, history.seqs).entries())
-      colStrs.set(node, alphabet[sym] || gapChar);
+    const residues = ColumnResidues(col, history.seqs);
+    for (const [node, _pos] of col.entries()) {
+      if (residues.has(node)) {
+        const sym = residues.get(node)!;
+        if (sym < 0 || sym >= alphabet.length) {
+          throw new Error(`Invalid symbol index ${sym} for node ${node} in column ${col}`);
+        }
+        colStrs.set(node, alphabet[sym]);
+      } else {
+        // If the node is not present in the column, use the wildcard character
+        colStrs.set(node, wildChar);
+      }
+    }
     for (const [node, c] of colStrs.entries()) {
       const seq = rows.get(node) || '';
-      colStrs.set(node, seq + c);
+      rows.set(node, seq + c);
     }
   }
   for (const [node, row] of rows.entries()) {
@@ -284,7 +296,7 @@ export function historyToStockholm (
   }
   // Add the footer
   lines.push('//');
-  return lines.join('\n');
+  return lines.join('\n') + '\n';
 }
 
 
