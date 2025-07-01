@@ -2,7 +2,8 @@ import { Integer, Real, Repro } from './mathutil';
 import { BranchKey, BranchLengthMap, Tree, Node, Children, postorderTraversal, SubtreeRoot, canonicalBranch, GetTreeNodes } from './tree';
 import { SymIndex, NodeSymMap, NodeSeqMap, AugmentedSymMap, invertObservedSym, SymDistribution, SymLogDistribution } from './sequence';
 import { RateMatrix } from './submat';
-import { History, BuildMSA, MSAColumn, ColumnNodes, ColumnResidues } from './msa';
+import { MSAColumn, ColumnNodes, ColumnResidues } from './msa';
+import { History, BuildMSA } from './history';
 import { logSumExp } from './mathutil';
 import * as math from 'mathjs';
 
