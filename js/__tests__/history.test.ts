@@ -145,3 +145,30 @@ describe('SplitBranch', () => {
         expect(historyToStockholm(history_m, proteinAlphabet)).toMatch(`# STOCKHOLM 1.0\n#=GF NH (a:0.03,(b:0.3,((d:0.15,e:0.25)f:0.05)g:0.2)c:0.07)${m_name};\na acds\n${m_name} ****\nb a-ds\nc *-**\ng *-**\nd h-ds\nf *-**\ne m-ds\n//\n`);
     });
 });
+
+describe('MergeBranches', () => {
+    it('merges two branches and updates the history correctly', () => {
+        const history = mockHistory();
+        const m = Math.max(...GetTreeNodes(history.tree).values()) + 1;
+        const m_name = `Node${m}`;
+
+        const alm = new PairwiseAlignment([[0, 0], [1, 1], [2, 2], [3, 3]], 4, 4);
+        const amn = new PairwiseAlignment([[0, 0], [2, 1], [3, 2]], 4, 3);
+        const history_lmn = SplitBranch(0, m, 2, history, 0.03, 0.07, 4, alm, amn);
+
+        const [history_ln, t_lm, history_m] = MergeBranches(0, m, 2, history_lmn);
+        expect(historyToStockholm(history_ln, proteinAlphabet)).toMatch(`# STOCKHOLM 1.0\n#=GF NH ((b:0.3,a:0.1)c:0.2,(d:0.15,e:0.25)f:0.05)g;\nb a-ds\nc *-**\ng *-**\nd h-ds\nf *-**\ne m-ds\na acds\n//\n`);
+    });
+});
+
+
+// Test MakeSubtree
+
+
+// Test MakePairGuide
+
+
+// Test MakeEnvelope
+
+
+// Test SampleSubtree
