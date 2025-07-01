@@ -319,3 +319,30 @@ export function parseNewick(newick: string): { tree: Tree, branchLengths: Branch
   }
   return { tree, branchLengths, nodeNames: idToName };
 }
+
+export function treeToNewick(
+  T: Tree,
+  branchLengths: BranchLengthMap,
+  nodeNames: string[],
+  root: Node
+): string {
+  const children = buildDirectedMap(T, root);
+  const visited = new Set<Node>();
+  
+  function dfs(node: Node): string {
+    visited.add(node);
+    const childStrings = (children.get(node) || []).map(dfs);
+    let result = '';
+    if (childStrings.length > 0) {
+      result += '(' + childStrings.join(',') + ')';
+    }
+    result += nodeNames[node];
+    const length = branchLengths.get(canonicalBranch(node, Parent(node, T, root) || -1));
+    if (length !== undefined) {
+      result += `:${length}`;
+    }
+    return result;
+  }
+
+  return dfs(root) + ';';
+}

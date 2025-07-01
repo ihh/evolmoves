@@ -1,9 +1,9 @@
 import { Integer, Real, logSumExp } from "./mathutil";
 import { SeqLen, Alphabet, NodeSeqMap, NodeSymMap, SeqLenMap, SeqPos } from "./sequence";
 import { PairwiseAlignment, PairwiseAlignmentMap, GetPairwiseAlignment } from "./pairalign";
-import { Anc, Desc, parseNewick, Tree, Node, Children, BranchKey, GetTreeNodes, postorderTraversal, parseBranch, Descendants, BranchLength, BranchLengthMap, canonicalBranch  } from "./tree";
+import { Anc, Desc, parseNewick, Tree, Node, Children, BranchKey, GetTreeNodes, postorderTraversal, parseBranch, Descendants, BranchLength, BranchLengthMap, canonicalBranch, treeToNewick  } from "./tree";
 import { PairHMM, StateIndex } from "./hmm";
-import { MSA, MSALengths, parseMSA, NodeNameMap, GetPair, AlignedPos, MSAColumn } from "./msa";
+import { MSA, MSALengths, parseMSA, NodeNameMap, GetPair, AlignedPos, MSAColumn, ColumnResidues } from "./msa";
 import { FullEnvelope, AlignmentEnvelope, LocalAlignmentEnvelope, AlignmentBandedEnvelope } from "./envelope";
 import { SmideStateIndex, MostProbableStatePath } from './smide';
 
@@ -245,6 +245,46 @@ export function parseStockholm(
     }
   }
   return parseTreeAndMSA(newick, rowMap, alphabet, gapChar);
+}
+
+export function historyToStockholm (
+  history: History,
+  alphabet: Alphabet,
+  gapChar: string = '-'
+): string {
+  // Convert the history to a Stockholm format string
+  const lines: string[] = [];
+  // Add the header
+  lines.push('# STOCKHOLM 1.0');
+  const allNodes = GetTreeNodes(history.tree);
+  const rootNode = Math.max (...allNodes);
+  const nodeNameArray = Array.from({ length: rootNode + 1 }, (_, i) => '');
+  for (const [node, name] of history.nodeName.nodeToName.entries()) {
+    if (node < nodeNameArray.length) {
+      nodeNameArray[node] = name;
+    }
+  }
+  lines.push('#=GF NH ' + treeToNewick(history.tree, history.branchLength, nodeNameArray, rootNode));
+  // Add the MSA
+  const msa = BuildMSA(history);
+  const rows = new Map<Node, string>();
+  for (const col of msa) {
+    const colStrs = new Map<Node, string>();
+    allNodes.forEach(node => colStrs.set(node, gapChar));
+    for (const [node, sym] of ColumnResidues(col, history.seqs).entries())
+      colStrs.set(node, alphabet[sym] || gapChar);
+    for (const [node, c] of colStrs.entries()) {
+      const seq = rows.get(node) || '';
+      colStrs.set(node, seq + c);
+    }
+  }
+  for (const [node, row] of rows.entries()) {
+    const name = history.nodeName.nodeToName.get(node) || `Node${node}`;
+    lines.push(`${name} ${row}`);
+  }
+  // Add the footer
+  lines.push('//');
+  return lines.join('\n');
 }
 
 
