@@ -1,56 +1,102 @@
 import { Integer, Real } from './mathutil';
 import { Node } from './tree';
 
-// An AlphSym is an alphabet symbol
+/**
+ * Represents a single symbol in an alphabet (e.g., 'A', 'C', 'G', 'T').
+ */
 export type AlphSym = string;
 
-// An Alphabet is an array of string labels (e.g., ['A', 'C', 'G', 'T'])
+/**
+ * Represents an alphabet as an array of string labels.
+ * Example: ['A', 'C', 'G', 'T'] for DNA sequences.
+ */
 export type Alphabet = AlphSym[];
 
-// A SymIndex is a nonnegative (0-based) integer representing a symbol in the Alphabet
+/**
+ * Represents a symbol's position in the alphabet as a 0-based integer index.
+ * Must satisfy: 0 <= SymIndex < Alphabet.length
+ */
 export type SymIndex = Integer; // should satisfy 0 <= SymIndex < Alphabet.length
 
-// A SymDistribution is a SymIndex-indexed array of numbers representing a probability distribution over an Alphabet
+/**
+ * Represents a probability distribution over alphabet symbols.
+ * Index i corresponds to the probability of symbol i in the alphabet.
+ */
 export type SymDistribution = Real[];
 
-// A SymLogDistribution is a SymIndex-indexed array of numbers representing log-likelihoods for each symbol in an Alphabet
+/**
+ * Represents log-likelihoods for each symbol in an alphabet.
+ * Index i corresponds to the log-likelihood of symbol i.
+ */
 export type SymLogDistribution = Real[];
 
-// A Sequence is an array of AlphSym values
+/**
+ * Represents a sequence as an array of symbol indices.
+ * Each element is a SymIndex pointing to a symbol in the alphabet.
+ */
 export type Sequence = SymIndex[];
 
-// A SeqPos is a nonnegative integer representing a 0-based position in a Sequence
+/**
+ * Represents a 0-based position within a sequence.
+ */
 export type SeqPos = Integer;
 
-// A SeqLen is a nonnegative integer representing the length of a sequence
+/**
+ * Represents the length of a sequence.
+ */
 export type SeqLen = Integer;
 
-// A NodeSeqMap maps integer Nodes to their associated Sequence
+/**
+ * Maps phylogenetic tree nodes to their associated sequences.
+ */
 export type NodeSeqMap = Map<Node, Sequence>;
 
-// A NodeSymMap maps integer Nodes to associated SymIndex values
+/**
+ * Maps phylogenetic tree nodes to specific symbol indices.
+ */
 export type NodeSymMap = Map<Node, SymIndex>;
 
-// A SeqLenMap maps Nodes to their sequence lengths
+/**
+ * Maps phylogenetic tree nodes to their sequence lengths.
+ */
 export type SeqLenMap = Map<Node, SeqLen>;
 
-// ObservedFunction is a function that maps symbols from an augmented alphabet to an observed alphabet
+/**
+ * Function that maps symbols from an augmented alphabet to an observed alphabet.
+ * Used for handling latent variables in evolutionary models.
+ */
 export type ObservedFunction = (sym: SymIndex) => SymIndex;
 
-// A data structure to hold two Alphabets and an ObservedFunction
+/**
+ * Structure holding the relationship between observed and augmented alphabets.
+ * The augmented alphabet may include latent variables (e.g., rate categories),
+ * while the observed alphabet contains only directly observable symbols.
+ */
 export interface AlphabetMapping {
   observedAlph: Alphabet;
   augmentedAlph: Alphabet;
   observedSym: ObservedFunction;
 }
 
-// Lookup the index of a symbol in an alphabet, or null if not found
+/**
+ * Looks up the index of a symbol in an alphabet.
+ * 
+ * @param alphabet The alphabet to search
+ * @param sym The symbol to find
+ * @returns The index of the symbol, or null if not found
+ */
 export function lookupSymIndex(alphabet: Alphabet, sym: AlphSym): SymIndex | null {
   const idx = alphabet.indexOf(sym);
   return idx === -1 ? null : idx;
 }
 
-// Convert an array of symbols to a Sequence (array of SymIndex), or null if any symbol is not found
+/**
+ * Converts an array of symbol strings to a sequence of indices.
+ * 
+ * @param alphabet The alphabet defining the symbol-to-index mapping
+ * @param syms Array of symbol strings to convert
+ * @returns Array of symbol indices, or null if any symbol is not found in the alphabet
+ */
 export function symbolsToSequence(alphabet: Alphabet, syms: AlphSym[]): Sequence | null {
   const seq: Sequence = [];
   for (const sym of syms) {
@@ -61,7 +107,14 @@ export function symbolsToSequence(alphabet: Alphabet, syms: AlphSym[]): Sequence
   return seq;
 }
 
-// Create a dummy AlphabetMapping for a fully observed Alphabet
+/**
+ * Creates a simple AlphabetMapping where observed and augmented alphabets are identical.
+ * 
+ * This is useful for basic cases where no latent variables are needed.
+ * 
+ * @param alphabet The alphabet to use for both observed and augmented
+ * @returns An AlphabetMapping with identity mapping
+ */
 export function createDummyAlphabetMapping(alphabet: Alphabet): AlphabetMapping {
   return {
     observedAlph: alphabet,
@@ -70,8 +123,21 @@ export function createDummyAlphabetMapping(alphabet: Alphabet): AlphabetMapping 
   };
 }
 
+/**
+ * Maps observed symbols to their corresponding augmented symbols.
+ */
 export type AugmentedSymMap = Map<SymIndex, SymIndex[]>;
 
+/**
+ * Inverts an observed symbol function to create a mapping from observed to augmented symbols.
+ * 
+ * This is useful for likelihood calculations where we need to sum over all possible
+ * augmented symbols that could have generated an observed symbol.
+ * 
+ * @param observedSym The function mapping augmented to observed symbols
+ * @param augmentedAlphSize The size of the augmented alphabet
+ * @returns A map from observed symbols to arrays of possible augmented symbols
+ */
 export function invertObservedSym(observedSym: ObservedFunction, augmentedAlphSize: Integer): AugmentedSymMap {
   const invertedMap: AugmentedSymMap = new Map();
   for (let j = 0; j < augmentedAlphSize; j++) {
@@ -84,17 +150,39 @@ export function invertObservedSym(observedSym: ObservedFunction, augmentedAlphSi
   return invertedMap;
 }
 
+/**
+ * Implements an AlphabetMapping with latent rate categories.
+ * 
+ * This class creates an augmented alphabet where each observed symbol
+ * is replicated across multiple latent states (e.g., different rate categories
+ * in phylogenetic models). The augmented alphabet has size |observed| × latentStates.
+ */
 export class LatentAlphabetMapping implements AlphabetMapping {
   observedAlph: Alphabet;
   augmentedAlph: Alphabet;
   observedSym: ObservedFunction;
 
+  /**
+   * Creates a new LatentAlphabetMapping.
+   * 
+   * @param alphabet The base observed alphabet
+   * @param latentStates The number of latent states per observed symbol
+   */
   constructor(alphabet: Alphabet, latentStates: Integer) {
     this.observedAlph = alphabet;
     this.augmentedAlph = this.generateAugmentedAlphabet(alphabet, latentStates);
     this.observedSym = (sym: SymIndex) => (sym % alphabet.length);
   }
 
+  /**
+   * Generates an augmented alphabet with latent state labels.
+   * 
+   * For each observed symbol, creates latentStates copies with numeric suffixes.
+   * 
+   * @param alphabet The base alphabet
+   * @param latentStates Number of latent states per symbol
+   * @returns The augmented alphabet
+   */
   private generateAugmentedAlphabet(alphabet: Alphabet, latentStates: Integer): Alphabet {
     const augmentedAlph: Alphabet = [];
     for (let i = 0; i < latentStates; i++) {

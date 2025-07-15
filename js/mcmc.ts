@@ -8,36 +8,19 @@ import { TKF92Params, TKF92JointPairHMM, TKF92CondPairHMM, TriadHMM, TriadElim, 
 import { ComposeSmideStatePaths, SmideForwardMatrix } from "./smide";
 import { ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
 
-// SampleSubtree: (RandomNumberGenerator, Set<Node>, Tree, p:Real) => [Set<Node>, Tree, Node, Set<Node>]
-/*
-\begin{algorithm}
-\caption{$\samplesubtree(\nodeset,\tree,p)$}
-\alglabel{samplesubtree}
-\algrequire{A binary tree $(\nodeset,\tree)$ and a subtree extension probability $p$}
-\algensure{A randomly sampled subtree, with random root and leaf order}
-\begin{algorithmic}
-\State Sample a random branch $(i,j)$ uniformly from $\tree$
-\State $\nodeset' \gets \{ i, j \}$  \Comment{Sampled nodes}
-\State $E \gets \{ i, j \}$  \Comment{Peripheral nodes}
-\State $U \gets \{ i, j \}$  \Comment{Unvisited peripheral nodes}
-\State \While{$U \neq \emptyset$}
-\State Pick any $j \in U$
-\State \If{Bernoulli$(p)$}
-\State $C \gets \{i: \canonical{ij} \in \tree, i \notin \nodeset' \}$ \Comment{Previously unsampled neighbors of $j$}
-\State $\nodeset' \gets \nodeset' \cup C$
-\State $U \gets U \cup C$
-\State $E \gets \left( E \cup C \right) \setminus \{j\}$
-\EndIf
-\State $U \gets U \setminus \{j\}$
-\EndWhile
-\\
-\State $\tree' \gets \subtreeBranches(\nodeset',\tree)$
-\State $[\rootnode] + \leafset' \gets$ random permutation of $E$
-\\
-\Return $\nodeset', \tree', \rootnode, \leafset'$
-\end{algorithmic}
-\end{algorithm}
-*/
+/**
+ * Samples a random subtree from a given tree using a stochastic expansion process.
+ * 
+ * This function implements the subtree sampling algorithm described in the MCMC
+ * phylogenetic alignment literature. It starts with a randomly selected branch
+ * and expands the subtree by probabilistically including neighboring branches.
+ * 
+ * @param rng Random number generator
+ * @param nodeset Set of nodes to consider (unused in current implementation)
+ * @param tree The phylogenetic tree
+ * @param p Probability of expanding to include a neighboring branch
+ * @returns Tuple containing [subtree, root_node, leaf_nodes]
+ */
 export function SampleSubtree(
   rng: RandomNumberGenerator,
   nodeset: Set<Node>,
@@ -98,31 +81,29 @@ export function SampleSubtree(
   return [subtree, rootNode, leafSet];
 }
 
-// SamplePaths: (RandomNumberGenerator, Tree, Node, History, TKF92Params) => [StatePath, Real]
-/*
-
-\begin{algorithm}
-\caption{$\samplepaths(\tree',\rootnode,\history,\params)$}
-\alglabel{samplepaths}
-\index{\samplepaths}
-\algrequire{A history $\history=(\nodeset,\tree,\ldots)$, a subset of branches $\tree'$ rooted at $\rootnode$, and parameters}
-\algensure{State paths for the branches in $\tree'$, sampled conditioned on the alignments in $\history$}
-\begin{algorithmic}
-\State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
-\State $\psi \gets \emptyset$
-\State $p \gets 1$
-\State \For{$(m,n) \in \tree$}
-\State $(m,n) \gets (\anc(m,n),\desc(m,n))$
-\State $M^{(mn)} \gets \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{mn}})$
-\State $\psi_{mn}, p^{(mn)} \gets \aligntrace(M^{(mn)},\len_m,\len_n,\pairwise_{mn})$
-\State $p \gets p \times p^{(mn)}$
-\EndFor
-\\
-\Return $\psi, p$  \Comment{$p = \prob{\psi|\history}$}
-\end{algorithmic}
-\end{algorithm}
-*/
+/**
+ * Type representing state paths for all branches in a subtree.
+ * Maps branch keys to their corresponding state paths from the HMM.
+ */
 export type BranchPaths = Map<BranchKey,StatePath>;
+
+/**
+ * Samples state paths for all branches in a subtree.
+ * 
+ * This function performs traceback sampling on each branch in the subtree,
+ * generating state paths according to the TKF92 evolutionary model. Each
+ * branch is processed independently using its pairwise alignment and branch length.
+ * 
+ * This is a key component of the MCMC sampling algorithm, providing the
+ * stochastic foundation for evolutionary history reconstruction.
+ * 
+ * @param rng Random number generator
+ * @param subtree Tree containing the branches to sample
+ * @param rootNode Root node of the subtree
+ * @param history Current evolutionary history
+ * @param params TKF92 model parameters
+ * @returns Tuple containing [branch_paths_map, total_log_probability]
+ */
 export function SamplePaths(
   rng: RandomNumberGenerator,
   subtree: Tree,
@@ -153,30 +134,20 @@ export function SamplePaths(
   return [branchPaths, logProb];
 }
 
-// logSampledPathsProb: (Tree, Node, History, StatePath, TKF92Params) => Real
-/*
-
-\begin{algorithm}
-\caption{$\samplepathsprob(\tree',\rootnode,\history,\statepath,\params)$}
-\alglabel{samplepathsprob}
-\index{\samplepathsprob}
-\algrequire{A history $\history=(\nodeset,\tree,\ldots)$, a subset of branches $\tree'$ rooted at $\rootnode$, state paths for the branches, and parameters}
-\algensure{Posterior probability of the state paths, conditioned on $\history$}
-\begin{algorithmic}
-\State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
-\State $p \gets 1$
-\State \For{$(m,n) \in \tree$}
-\State $(m,n) \gets (\anc(m),\desc(m))$
-\State $M^{(mn)} \gets \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{mn}})$
-\State $p_1 \gets \pathtransprob(\statepath_{mn},M^{(mn)})$
-\State $p_2 \gets \pairgapprob(\pairwise_{mn},\len_m,\len_n,M^{(mn)})$
-\State $p \gets p \times p_1\ /\ p_2$
-\EndFor
-\\
-\Return $p$  \Comment{$p = \prob{\statepath|\history}$}
-\end{algorithmic}
-\end{algorithm}
-*/
+/**
+ * Computes the log probability of sampled state paths.
+ * 
+ * This function calculates the probability of a set of state paths under
+ * the TKF92 model, accounting for both the transition probabilities and
+ * the gap structure implied by the pairwise alignments.
+ * 
+ * @param subtree Tree containing the branches
+ * @param rootNode Root node of the subtree
+ * @param history Current evolutionary history
+ * @param statePaths Map from branches to their state paths
+ * @param params TKF92 model parameters
+ * @returns Log probability of the state paths
+ */
 export function logSampledPathsProb(
   subtree: Tree,
   rootNode: Node,
@@ -205,32 +176,27 @@ export function logSampledPathsProb(
   return logProb;
 }
 
-// SampleMidpoint: (RandomNumberGenerator, l:Node, m:Node, n:Node, hln:History, phi_ln:StatePath, llm:BranchLength, TKF92Params) => [phi_lm:StatePath, phi_mn:StatePath, hm:History, p:Real]
-/*
-
-\begin{algorithm}
-\caption{$\samplemid(l,m,n,\history^{(ln)},\statepath^{(ln)},\ell_{lm},\params)$}
-\alglabel{samplemid}
-\index{\samplemid}
-\algrequire{A history, the location of a branch's midpoint to sample, a state path on that branch, and related parameters}
-\algensure{State paths and posterior probability}
-\begin{algorithmic}
-\State $\ell_{ln} \gets \branch^{(ln)}_{\canonical{ln}}$
-\State $\ell_{mn} \gets \ell_{ln} - \ell_{lm}$
-\State $M_1 \gets \triadhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{lm},\ell_{mn})$
-\State $M_2 \gets \elimstates(M_1,\{\insdel\})$
-\State $\statepath_2, p_2 \gets \singleseqtraceback(\strippath(\statepath^{(ln)}),M_2)$
-\State $\statepath_1, p_1 \gets \restorestates(M_1,\{\insdel\},\statepath_2)$
-\State $\statepath^{(lm)}, \statepath^{(mn)} \gets \splitpath(\statepath_1)$
-\State $a_{lm} \gets \statetoalign(\statepath^{(lm)})$
-\State $a_{mn} \gets \statetoalign(\statepath^{(mn)})$
-\State $\history^{(m)} \gets \splitbranch(l,m,n,\history^{(ln)},\ell_{lm},\ell_{mn},\desclen(\statepath^{(lm)}),a_{lm},a_{mn})$
-\State $p \gets p_1 p_2$ \Comment{$\prob{\statepath^{(lm)},\statepath^{(mn)}|\statepath^{(ln)}}$}
-\\
-\Return $\statepath^{(lm)}$, $\statepath^{(mn)}$, $\history^{(m)}$, $p$
-\end{algorithmic}
-\end{algorithm}
-*/
+/**
+ * Samples a midpoint node and its associated state paths.
+ * 
+ * This function implements the midpoint sampling algorithm for phylogenetic
+ * MCMC. Given a branch (l,n) and a proposed branch length from l to m,
+ * it samples the state paths for (l,m) and (m,n) along with the history
+ * containing the new midpoint node m.
+ * 
+ * The algorithm uses a triad HMM to coordinate the sampling of the two
+ * state paths while maintaining consistency with the original (l,n) path.
+ * 
+ * @param rng Random number generator
+ * @param l First terminal node
+ * @param m Midpoint node to insert
+ * @param n Second terminal node
+ * @param h_ln History containing the original (l,n) branch
+ * @param phi_ln Original state path for branch (l,n)
+ * @param t_lm Proposed branch length from l to m
+ * @param params TKF92 model parameters
+ * @returns Tuple containing [phi_lm, phi_mn, history_m, log_probability]
+ */
 export function SampleMidpoint(
   rng: RandomNumberGenerator,
   l: Node,
@@ -265,32 +231,24 @@ export function SampleMidpoint(
   return [phi_lm, phi_mn, h_m, logProb];
 }
 
-// logSampledMidpointProb: (l:Node, m:Node, n:Node, hln:History, phi_ln:StatePath, phi_lm:StatePath, phi_mn:StatePath, TKF92Params) => Real
-/*
-
-\begin{algorithm}
-\caption{$\samplemidprob(l,m,n,\history,\statepath,\params)$}
-\alglabel{samplemidprob}
-\index{\samplemidprob}
-\algrequire{A state path-labeled history, with two adjacent branches specified}
-\algensure{The probability of their state path split}
-\begin{algorithmic}
-\State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
-\State $\ell_{lm} \gets \branch_{\canonical{lm}}$
-\State $\ell_{mn} \gets \branch_{\canonical{mn}}$
-\State $\ell_{ln} \gets \ell_{lm} + \ell_{mn}$
-\State $M_{lm} \gets \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{lm})$
-\State $M_{mn} \gets \condpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{mn})$
-\State $M_{ln} \gets \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{ln})$
-\State $h_1 \gets \pathprob(\statepath_{lm},M_{lm})$
-\State $h_2 \gets \pathprob(\statepath_{mn},M_{mn})$
-\State $h_3 \gets \pathprob(\statepath_{lm} \compose \statepath_{ln},M_{ln})$
-\State $h \gets h_1 h_2 / h_3$ \Comment{$\prob{\statepath_{lm},\statepath_{mn}|\statepath_{ln}}$}
-\\
-\Return $h$
-\end{algorithmic}
-\end{algorithm}
-*/
+/**
+ * Computes the log probability of a sampled midpoint configuration.
+ * 
+ * This function calculates the probability of splitting a branch (l,n) at
+ * midpoint m, given the state paths for the resulting branches (l,m) and (m,n).
+ * It accounts for the difference in probability between the original single
+ * branch and the split configuration.
+ * 
+ * @param l First terminal node
+ * @param m Midpoint node
+ * @param n Second terminal node
+ * @param h_ln History containing the original (l,n) branch
+ * @param phi_ln Original state path for branch (l,n)
+ * @param phi_lm State path for branch (l,m)
+ * @param phi_mn State path for branch (m,n)
+ * @param params TKF92 model parameters
+ * @returns Log probability of the midpoint configuration
+ */
 export function logSampledMidpointProb(
   l: Node,
   m: Node,
@@ -319,31 +277,20 @@ export function logSampledMidpointProb(
   return logProb_lm + logProb_mn - logProb_combined;
 }
 
-// logSampledMidpairProb: (l:Node, m:Node, n:Node, h:History, TKF92Params) => Real
-/*
-\begin{algorithm}
-\caption{$\samplemidpairprob(l,m,n,\history,\params)$}
-\alglabel{samplemidpairprob}
-\index{\samplemidpairprob}
-\algrequire{A history, with two adjacent branches specified}
-\algensure{The probability of their pairwise alignment split}
-\begin{algorithmic}
-\State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
-\State $\ell_{lm} \gets \branch_{\canonical{lm}}$
-\State $\ell_{mn} \gets \branch_{\canonical{mn}}$
-\State $\ell_{ln} \gets \ell_{lm} + \ell_{mn}$
-\State $M_{lm} \gets \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{lm})$
-\State $M_{mn} \gets \condpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{mn})$
-\State $M_{ln} \gets \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{ln})$
-\State $h_1 \gets \pairprob(\pairwise_{lm},\len_l,\len_m,M_{lm})$
-\State $h_2 \gets \pathprob(\pairwise_{mn},\len_m,\len_n,M_{mn})$
-\State $h_3 \gets \pathprob(\pairwise_{lm} \compose \pairwise_{ln},M_{ln})$
-\State $h \gets h_1 h_2 / h_3$ \Comment{$\prob{\pairwise_{lm},\pairwise_{mn}|\pairwise_{ln}}$}
-\\
-\Return $h$
-\end{algorithmic}
-\end{algorithm}
-*/
+/**
+ * Computes the log probability of a sampled midpoint alignment pair.
+ * 
+ * This function calculates the probability of the pairwise alignments
+ * resulting from splitting a branch at a midpoint, considering only
+ * the alignment structure (not the state paths).
+ * 
+ * @param l First terminal node
+ * @param m Midpoint node
+ * @param n Second terminal node
+ * @param history History containing the split branch configuration
+ * @param params TKF92 model parameters
+ * @returns Log probability of the midpoint alignment pair
+ */
 export function logSampledMidpairProb(
   l: Node,
   m: Node,
@@ -374,30 +321,30 @@ export function logSampledMidpairProb(
   return logProb_lm + logProb_mn - logProb_ln;
 }
 
-// AlignNodes: (m:Node, x:Node, hm:History, hx:History, lmx:BranchLength, amx:PairwiseAlignment, guidepair:PairwiseAlignment, K:Integer, envcoords:[SeqPos, SeqPos], TKF92Params) => [StatePath, History, Real]
-/*
-
-\begin{algorithm}
-\caption{$\alignnodes(m,x,\history^{(m)},\history^{(x)},\ell,\guidepair,K,\envcoords,\params)$}
-\index{\alignnodes}
-\alglabel{alignnodes}
-\algrequire{Two history subtrees to be aligned, plus a pairwise guide alignment and related parameters}
-\algensure{New history, state path, and posterior probability of new history}
-\begin{algorithmic}
-\State $\seqm \gets \rootpswm(\history^{(m)},m,\submat)$
-\State $\seqx \gets \rootpswm(\history^{(x)},x,\submat)$
-\State $V \gets \makeenvelope(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K,\envcoords)$
-\State $M \gets \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell)$
-\State $F \gets \fwdmatrix(\seqm,\seqx,V,M)$
-\State $\statepath, h \gets \fwdtrace(M,F)$
-  \Comment{$h = \prob{\statepath|\ancseq_m,\ancseq_x}$}
-\State $a \gets \statetoalign(\statepath)$
-\State $\history^{(mx)} \gets \addbranch(m, x, \history^{(m)}, \history^{(x)}, \ell, a)$
-\\
-\Return $\statepath$, $\history^{(mx)}$, $h$
-\end{algorithmic}
-\end{algorithm}
-*/
+/**
+ * Aligns two nodes using the SMIDE algorithm with envelope constraints.
+ * 
+ * This function performs pairwise alignment between two nodes using their
+ * root position-specific weight matrices (PSWMs). It employs the SMIDE
+ * forward-backward algorithm with optional envelope constraints to limit
+ * the search space.
+ * 
+ * The function extracts PSWMs from the evolutionary histories, creates
+ * an alignment envelope, and performs stochastic traceback to sample
+ * an alignment and its probability.
+ * 
+ * @param rng Random number generator
+ * @param m First node
+ * @param x Second node
+ * @param hm History containing node m
+ * @param hx History containing node x
+ * @param lmx Branch length between m and x
+ * @param guidepair Guide pairwise alignment
+ * @param K Band width for envelope (use Infinity for full envelope)
+ * @param envcoords Pairwise envelope coordinates
+ * @param params TKF92 model parameters
+ * @returns Tuple containing [state_path, updated_history, log_probability]
+ */
 export function AlignNodes(
   rng: RandomNumberGenerator,
   m: Node,
@@ -434,32 +381,23 @@ export function AlignNodes(
   return [statePath, updatedHistory, logProb];
 }
 
-// logAlignNodesProb: (m:Node, x:Node, hm:History, hx:History, phi_mx:StatePath, guidepair:PairwiseAlignment, K:Integer, envcoords:[SeqPos, SeqPos], TKF92Params) => Real
-/*
-
-\begin{algorithm}
-\caption{$\alignnodesprob(m,x,\history,\statepath^{(mx)},\guidepair,K,\envcoords,\params)$}
-\alglabel{alignnodesprob}
-\index{\alignnodesprob}
-\algrequire{A history, a designated branch, a state path, a pairwise guide alignment and related parameters}
-\algensure{Probability of proposing the state path on the designated branch}
-\begin{algorithmic}
-\State $\history^{(m)}, \history^{(x)}, \ell, a \gets \deletebranch(m,x,\history)$
-\State $\nodeset^{(m)},\tree^{(m)},\branch^{(m)},\len^{(m)},\pairwise^{(m)} \gets \history^{(m)}$
-\State $\nodeset^{(x)},\tree^{(x)},\branch^{(x)},\len^{(x)},\pairwise^{(x)} \gets \history^{(x)}$
-\State $\seqm \gets \rootpswm(\history^{(m)},m,\submat)$
-\State $\seqx \gets \rootpswm(\history^{(x)},x,\submat)$
-\State $V \gets \makeenvelope(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K,\envcoords)$
-\State $M \gets \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell)$
-\State $F \gets \fwdmatrix(\seqm,\seqx,V,M)$
-\State $h_1 \gets \pathprob(\statepath^{(mx)},\seqm,\seqx,M)$
-\State $h_2 \gets \fwdprob(F)$
-\State $h \gets h_1 / h_2$ \Comment{$\prob{\statepath^{(mx)}|\ancseq_m,\ancseq_x}$}
-\\
-\Return $h$
-\end{algorithmic}
-\end{algorithm}
-*/
+/**
+ * Computes the log probability of an alignment between two nodes.
+ * 
+ * This function calculates the probability of a specific state path
+ * for aligning two nodes, given the SMIDE forward matrix and envelope
+ * constraints. It's used in computing Hastings ratios for MCMC moves.
+ * 
+ * @param m First node
+ * @param x Second node
+ * @param history History containing both nodes
+ * @param phi_mx State path for the alignment between m and x
+ * @param guidepair Guide pairwise alignment
+ * @param K Band width for envelope
+ * @param envcoords Pairwise envelope coordinates
+ * @param params TKF92 model parameters
+ * @returns Log probability of the alignment
+ */
 export function logAlignNodesProb(
   m: Node,
   x: Node,
@@ -496,26 +434,33 @@ export function logAlignNodesProb(
   return logPathProb - logForwardProb;
 }
 
-// SplitAndAlign: (l:Node, m:Node, n:Node, hln:History, phi_ln:StatePath, llm:BranchLength, lmn:BranchLength, lm:BranchLength, amn:PairwiseAlignment, amx:PairwiseAlignment, guidepair:PairwiseAlignment, K:Integer, envcoords:[SeqPos, SeqPos], TKF92Params) => [phi_lm:StatePath, phi_mn:StatePath, hm:History, p:Real]
-/*
-
-\begin{algorithm}
-\caption{$\splitalign(l,m,n,x,\history^{(ln)},\history^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$}
-\alglabel{splitalign}
-\index{\splitalign}
-\algrequire{Two histories to be attached, plus a guide MSA and related parameters}
-\algensure{Joined history, state paths, and Hastings ratio-like term}
-\begin{algorithmic}
-\State $\statepath^{(lm)}, \statepath^{(mn)}, \history^{(m)}, h_1 \gets \samplemid(l,m,n,\history^{(ln)},\statepath^{(ln)},\ell_{lm},\params)$
-\State $\guidepair, \envcoords^{(mx)} \gets \makepairguide(l,m,n,x,\history^{(m)},\guidemsa,\envcoords)$
-\State $\statepath^{(mx)}, \history^{(mx)}, h_2 \gets \alignnodes(m,x,\history^{(m)},\history^{(x)},\ell_{mx},\guidepair,K,\envcoords^{(mx)},\params)$
-\State $h \gets h_1 h_2$ \Comment{$\prob{\statepath^{(lm)},\statepath^{(mn)},\statepath^{(mx)}|\ancseq_l,\ancseq_n,\ancseq_x,\statepath^{(ln)}}$}
-\\
-\Return $\statepath^{(lm)}$, $\statepath^{(mn)}$, $\statepath^{(mx)}$, $\history^{(mx)}$, $h$
-\end{algorithmic}
-\end{algorithm}
-
-*/
+/**
+ * Performs split-and-align operation for phylogenetic MCMC.
+ * 
+ * This function combines midpoint sampling with node alignment in a single
+ * operation. It first samples a midpoint on branch (l,n), then aligns
+ * the midpoint with node x using a guide MSA and envelope constraints.
+ * 
+ * This is a fundamental operation in phylogenetic MCMC, allowing the
+ * algorithm to propose changes to both tree topology and alignments
+ * simultaneously.
+ * 
+ * @param rng Random number generator
+ * @param l First terminal node
+ * @param m Midpoint node to insert
+ * @param n Second terminal node
+ * @param x Node to align with the midpoint
+ * @param h_ln History containing the original (l,n) branch
+ * @param h_x History containing node x
+ * @param phi_ln Original state path for branch (l,n)
+ * @param l_lm Branch length from l to m
+ * @param l_mx Branch length from m to x
+ * @param guideMSA Guide multiple sequence alignment
+ * @param K Band width for envelope constraints
+ * @param envcoords MSA envelope coordinates
+ * @param params TKF92 model parameters
+ * @returns Tuple containing [phi_lm, phi_mn, phi_mx, updated_history, log_probability]
+ */
 export function SplitAndAlign(
   rng: RandomNumberGenerator,
   l: Node,
@@ -547,26 +492,28 @@ export function SplitAndAlign(
   return [phi_lm, phi_mn, phi_mx, h_mx, logProb];
 }
 
-// logSplitAndAlignProb: (l:Node, m:Node, n:Node, hln:History, phi_ln:StatePath, phi_lm:StatePath, phi_mn:StatePath, amn:PairwiseAlignment, amx:PairwiseAlignment, guidepair:PairwiseAlignment, K:Integer, envcoords:[SeqPos, SeqPos], TKF92Params) => Real
-/*
-
-\begin{algorithm}
-\caption{$\splitalignprob(l,m,n,x,\history,\statepath,\guidemsa,K,\envcoords,\params)$}
-\alglabel{splitalignprob}
-\index{\splitalignprob}
-\algrequire{A history, and the specification of a split-and-align move which might have been used to resample part of it}
-\algensure{The probability of the split-and-align move}
-\begin{algorithmic}
-\State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
-\State $\guidepair, \envcoords^{(mx)} \gets \makepairguide(l,m,n,x,\history,\guidemsa,\envcoords)$
-\State $h_1 \gets \samplemidprob(l,m,n,\history,\statepath,\params)$
-\State $h_2 \gets \alignnodesprob(m,x,\history,\statepath_{mx},\guidepair,K,\envcoords^{(mx)},\params)$
-\State $h \gets h_1 h_2$ \Comment{$\prob{\statepath_{lm},\statepath_{mn},\statepath_{mx}|\ancseq_l,\ancseq_n,\ancseq_x,\statepath_{ln}}$}
-\\
-\Return $h$
-\end{algorithmic}
-\end{algorithm}
-*/
+/**
+ * Computes the log probability of a split-and-align operation.
+ * 
+ * This function calculates the probability of a specific split-and-align
+ * configuration, combining the probabilities of midpoint sampling and
+ * node alignment. It's used in computing Hastings ratios for MCMC moves.
+ * 
+ * @param l First terminal node
+ * @param m Midpoint node
+ * @param n Second terminal node
+ * @param x Node aligned with the midpoint
+ * @param history History containing the split-and-align configuration
+ * @param phi_ln Original state path for branch (l,n)
+ * @param phi_lm State path for branch (l,m)
+ * @param phi_mn State path for branch (m,n)
+ * @param phi_mx State path for branch (m,x)
+ * @param guideMSA Guide multiple sequence alignment
+ * @param K Band width for envelope constraints
+ * @param envcoords MSA envelope coordinates
+ * @param params TKF92 model parameters
+ * @returns Log probability of the split-and-align configuration
+ */
 export function logSplitAndAlignProb(
   l: Node,
   m: Node,
@@ -595,7 +542,26 @@ export function logSplitAndAlignProb(
   return logProbMid + logProbAlign;
 }
 
+/**
+ * Type definition for target log-likelihood functions.
+ * 
+ * This type represents a function that computes the log-likelihood of
+ * an evolutionary history under a specific model. It's used as the target
+ * distribution for MCMC sampling.
+ */
 export type TargetLogLikelihood = (history: History) => Real;
+
+/**
+ * Creates a TKF92 log-likelihood function for MCMC sampling.
+ * 
+ * This function returns a target log-likelihood function that evaluates
+ * evolutionary histories under the TKF92 model. The likelihood combines
+ * alignment probabilities for all branches with column probabilities
+ * computed using the Felsenstein algorithm.
+ * 
+ * @param params TKF92 model parameters
+ * @returns Target log-likelihood function for MCMC sampling
+ */
 export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
   return (history: History): Real => {
     let logLikelihood = 0;
@@ -616,7 +582,32 @@ export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
   };
 }
 
-// AlignSubtree: (RandomNumberGenerator, Set<Node>, Node, Node[], History, Integer, TKF92Params) => [History, Real]
+/**
+ * Performs subtree realignment using MCMC sampling.
+ * 
+ * This function implements the core subtree realignment algorithm for
+ * phylogenetic MCMC. It selects a subset of nodes for realignment,
+ * samples new state paths, and rebuilds the alignments using guide
+ * MSA and envelope constraints.
+ * 
+ * The algorithm follows these steps:
+ * 1. Sample state paths for the subtree to be realigned
+ * 2. Build a guide MSA from the current history
+ * 3. Propose envelope coordinates (if specified)
+ * 4. Perform split-and-align operations for each leaf
+ * 5. Compute the Hastings ratio for the proposal
+ * 
+ * @param rng Random number generator
+ * @param nodesToRealign Set of nodes to include in the realignment
+ * @param rootNode Root node of the subtree
+ * @param orderedLeavesOfRealignedSubtree Leaves in the order they should be processed
+ * @param history Current evolutionary history
+ * @param bandWidth Band width for envelope constraints
+ * @param params TKF92 model parameters
+ * @param proposeEnvCoords Optional function to propose envelope coordinates
+ * @param logEnvCoordsProposalProb Optional function to compute envelope proposal probability
+ * @returns Tuple containing [proposed_history, log_hastings_ratio]
+ */
 export function AlignSubtree(
   rng: RandomNumberGenerator,
   nodesToRealign: Set<Node>,
@@ -647,22 +638,7 @@ export function AlignSubtree(
   if (shouldProposeEnvCoords) {
     envcoords = proposeEnvCoords(rng, guideMSA, nodesToRealign);
   }
-  // \If{$\proposal_\envcoords$ was supplied} \Comment{Sample local envelope coords; fall back to global}
-  // $\envcoords \gets \envcoords' \sim \proposal_\envcoords(\envcoords'|\guidemsa,\nodeset')$
-  // \EndIf
-  // $\splits \gets []$
-
-  // \While{$|\leafset'| > 1$}
-  // $x \gets \pop(\leafset')$
-  // $m \gets \parent(x,\tree)$
-  // $l \gets \parent(m,\tree)$
-  // $\{n\} \gets \children(m,\tree) \setminus \{x\}$
-  // $\history^{(m)}, \history^{(x)}, \ell_{mx}, a \gets \deletebranch(m,x,\history)$
-  // $\history^{(ln)}, \ell_{lm}, \history^{(m)} \gets \mergebranches(l,m,n,\history^{(m)})$
-  // $\psi_{ln} \gets \psi_{lm} \compose \psi_{mn}$
-  // $\splits \gets \splits + [(l,m,n,x,\history,\history^{(x)},\ell_{lm},\ell_{mx})]$
-  // $\history \gets \history^{(ln)}$
-  // \EndWhile
+  
   const splits: Array<[Node, Node, Node, Node, History, History, BranchLength, BranchLength]> = [];
 
   while (orderedLeavesOfRealignedSubtree.length > 1) {
@@ -688,12 +664,6 @@ export function AlignSubtree(
     history = history_ln;
   }
 
-  // $x \gets \pop(\leafset')$
-  // $\history^{(m)}, \history^{(x)}, \ell, a \gets \deletebranch(m,x,\history)$
-  // $\statepath \gets \emptyset$
-  // $\statepath_{mx}, \history', h_1 \gets \alignnodes(m,x,\history^{(m)},\history^{(x)}, \ell, a, K, \envcoords, \params)$
-  // $h_2 \gets \alignnodesprob(m,x,\history,\psi_{mx},\statetoalign(\statepath),K,\envcoords,\params)$
-  // $h \gets h_2 / h_1$
   const x = orderedLeavesOfRealignedSubtree.pop()!;
   const m = Parent(x, history.tree, rootNode);
   if (!m) throw new Error("Parent node m not found");
@@ -738,12 +708,6 @@ export function AlignSubtree(
   // Compute the Hastings ratio
   let logHastingsRatio = log_h2 - log_h1;
 
-  // \For{$(l,m,n,x,\history^0,\history^{(x)},\ell_{lm},\ell_{mx})$ in $\splits$}
-  // $\statepath_{lm}, \statepath_{mn}, \statepath_{mx}, \history'', h_1 \gets \splitalign(l,m,n,x,\history',\history^{(x)},\statepath_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
-  // $h_2 \gets \splitalignprob(l,m,n,x,\history^0,\psi,\buildmsa(\history''),K,\envcoords,\params)$
-  // $h \gets h \times h_2 / h_1$
-  // $\history' \gets \history''$
-  // \EndFor
   for (const [l, m, n, x, history_0, history_x, l_lm, l_mx] of splits) {
     const phi_ln =  phi.get(canonicalBranch(l, n))!;
     // Perform split-and-align for the current split
@@ -803,40 +767,32 @@ export function AlignSubtree(
   return [history_prime, logHastingsRatio];
 }
 
-
-/*
-/*
-\begin{algorithm}
-\caption{$\prunegraftalign(i,j,x,l,n,\history,\ell_{lm},\ell_{mx},K,\params)$}
-\alglabel{prunegraftalign}
-\index{\prunegraftalign}
-\algrequire{A binary-tree history, prune and regraft locations, and realignment parameters}
-\algensure{The modified history, and a Hastings ratio}
-\begin{algorithmic}
-\State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
-\State $\guidemsa \gets \buildmsa(\history)$
-\State $\{k\} \gets \childrenvia{i}(j,\tree) \setminus \{x\}$  \Comment{Sibling of $x$}
-\State $\tree' \gets \{(i,j), (j,k), (j,x)\}$
-\State $\psi, p_2 \gets \samplepaths(\tree',i,\history,\params)$  \Comment{$p_2 \gets \prob{\psi|\history}$}
-\State $\history^{(j)}, \history^{(x)}, \ell_{jx}, a \gets \deletebranch(j,x,\history)$
-\State $\history^{(ik)}, \ell_{ij}, \history^{(j)} \gets \mergebranches(i,j,k,\history^{(j)})$
-\State $m \gets j$ \Comment{Re-use index of deleted node}
-\State $M_{ln} \gets \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{ln})$
-\State $\statepath^{(ln)}, p^{(ln)} \gets \aligntrace(M_{ln},\len_l,\len_n,\pairwise_{ln})$
-\State $\envcoords \gets \epsilon$  \Comment{Can't use local envelopes for SPRA moves; must do full alignment}
-\State $\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}, \history', h_1 \gets \splitalign(l,m,n,x,\history^{(ik)},\history^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
-\State $\msa' \gets \buildmsa(\history')$
-\State $h_2 \gets \splitalignprob(i,j,k,x,\history,\psi,\msa',K,\envcoords,\params)$
-\State $\tree'' \gets \{(l,m), (m,n), (n,x)\}$
-\State $p_1 \gets \samplepathsprob(\tree'',l,\history',\statepath,\params)$ \Comment{$\prob{\statepath|\history'}$}
-\State $p_1 \gets p_1 \times \targetdist(\history')$  \Comment{$\prob{\history',\statepath}$}
-\State $p_2 \gets p_2 \times \targetdist(\history)$  \Comment{$\prob{\history,\psi}$}
-\State $h \gets (h_2 / h_1) \times (p_1 / p_2)$ \Comment{$\proposal(\history,\psi|\history') \prob{\history',\statepath} / (\proposal(\history',\statepath|\history)\prob{\history,\psi})$}
-\\
-\Return $\history', h$
-\end{algorithmic}
-\end{algorithm}
-*/
+/**
+ * Performs prune-and-regraft with alignment (SPRA) move.
+ * 
+ * This function implements the Subtree Prune and Regraft with Alignment
+ * (SPRA) move, which is a sophisticated MCMC operation that combines
+ * tree rearrangement with alignment resampling.
+ * 
+ * The algorithm:
+ * 1. Prunes node x from its current position (child of j)
+ * 2. Regrafts x to a new position (child of new node m on branch l-n)
+ * 3. Realigns the affected sequences using split-and-align
+ * 4. Computes the Hastings ratio for the move
+ * 
+ * @param rng Random number generator
+ * @param i Parent of node j in the original tree
+ * @param j Original parent of node x
+ * @param x Node to be pruned and regrafted
+ * @param l First node of the target branch
+ * @param n Second node of the target branch
+ * @param history Current evolutionary history
+ * @param l_lm Branch length from l to new midpoint m
+ * @param l_mx Branch length from new midpoint m to x
+ * @param bandWidth Band width for envelope constraints
+ * @param params TKF92 model parameters
+ * @returns Object containing the proposed history and log Hastings ratio
+ */
 export function PruneGraftAlign(
   rng: RandomNumberGenerator,
   i: Node,
@@ -949,83 +905,30 @@ export function PruneGraftAlign(
 
 
 
-// PruneGraft
-/*
-export function PruneGraft(
-  rng: RandomNumberGenerator,
-  i: Node,
-  j: Node,
-  x: Node,
-  l: Node,
-  n: Node,
-  history: History,
-  l_lm: BranchLength,
-  l_mx: BranchLength,
-  params: TKF92Params
-): { h_prime: History; logHastingsRatio: Real } {
-  ...
-}
-  */
-/*
-\subsubsection{Subtree prune and regraft without alignment (SPR)}
-\seclabel{prunegraft}
-\index{\prunegraft}
-
-Under certain conditions, it is possible to perform a prune-and-regraft move
-without doing any realignment.
-Specifically, this can take place when every residue of $\ancseq_j$ that is aligned to
-a residue of $\ancseq_x$ is also aligned to a residue of $\ancseq_m$.
-This requires at a minimum that every such residue of $\ancseq_j$ is aligned to
-a residue of $\ancseq_l$ (where $l$ is the closest node to $m$ on the path between $j$ and $m$).
-If every such residue is also aligned to a residue of $\ancseq_n$
-(where $n$ is the other neighbor of node $m$), then the move
-is guaranteed to be possible (since the sequence at the midpoint between $l$ and $n$ must
-have an aligned residue at every position where its adjacent sequences are aligned).
-If, on the other hand, some of the $\ancseq_x-\ancseq_j-\ancseq_l$ aligned residues
-are {\em not} aligned to $\ancseq_n$, then we cannot know whether
-the move is possible until after we sample the alignment from $l$ to the midpoint $m$.
-(We have to sample this midpoint anyway, so we don't even bother checking whether
-$\ancseq_n$'s alignment implies that this test will succeed, because we don't
-save any time by doing so.)
-
-The pseudocode for this is shown in \algoref{prunegraft}.
-
-\begin{algorithm}
-\caption{$\prunegraft(i,j,x,l,n,\history,\ell_{lm},\ell_{mx},\params)$}
-\alglabel{prunegraft}
-\index{\prunegraft}
-\algrequire{A binary-tree history with prune and regraft locations, and parameters}
-\algensure{The modified history, and a Hastings ratio}
-\begin{algorithmic}
-\State $\history' \gets \history$  \Comment{By default, reject the move, leaving history unchanged}
-\State $h \gets 0$  \Comment{Also signify rejection by Hastings ratio of zero}
-\State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
-\State $\{k\} \gets \childrenvia{i}(j,\tree) \setminus \{x\}$  \Comment{Sibling of $x$}
-\State $m \gets j$ \Comment{Re-use index of deleted node for new midpoint}
-\State $\msa \gets \buildmsa(\history)$
-\State $a_{jl} \gets \getpair_{jl}(\msa)$
-\State $\history^{(j)}, \history^{(x)}, \ell_{jx}, a_{jx} \gets \deletebranch(j,x,\history)$
-\State \If{$|a_{jl}| = |a_{jx}|$}
-\State $\history^{(ik)} \gets \mergebranches(i,j,k,\history^{(j)})$
-\State $\statepath, q_1 \gets \samplepaths(\{(l,n)\},l,\history^{(ik)},\params)$
-\State $\statepath^{(lm)}, \statepath^{(mn)}, \history^{(m)}, q_2 \gets \samplemid(l,m,n,\history^{(ik)},\statepath_{ln},\ell_{lm},\params)$
-\State $a_{lm} \gets \statetoalign(\statepath^{(lm)})$
-\State $a_{mj} \gets \left( a_{jl} \compose a_{lm} \right)^T$
-\State \If{$|a_{mj}| = |a_{jx}|$}
-\State $a_{mx} \gets a_{mj} \compose a_{jx}$
-\State $\history' \gets \addbranch(m,x,\history^{(m)},\history^{(x)},\ell_{mx},a_{mx})$
-\State $h_1 \gets \samplemidpairprob(l,m,n,\history',\params)$ \Comment{$\proposal(\history'|\history)$}
-\State $h_2 \gets \samplemidpairprob(i,j,k,\history,\params)$ \Comment{$\proposal(\history|\history')$}
-\State $p_1 \gets \targetdist(\history')$  \Comment{$\prob{\history'}$}
-\State $p_2 \gets \targetdist(\history)$  \Comment{$\prob{\history}$}
-\State $h \gets (h_2 / h_1) \times (p_1 / p_2)$ \Comment{$\proposal(\history|\history') \prob{\history'} / (\proposal(\history'|\history)\prob{\history})$}
-\EndIf
-\EndIf
-\\
-\Return $\history', h$
-\end{algorithmic}
-\end{algorithm}
-*/
+/**
+ * Performs alignment-free prune-and-regraft move.
+ * 
+ * This function implements a simpler version of the prune-and-regraft
+ * move that doesn't require full alignment resampling. It can only be
+ * applied when the alignment constraints allow for a direct transfer
+ * of alignment information.
+ * 
+ * The algorithm checks if the alignment conditions are met (same number
+ * of aligned residues) and if so, performs the tree rearrangement without
+ * expensive alignment resampling.
+ * 
+ * @param rng Random number generator
+ * @param i Parent of node j in the original tree
+ * @param j Original parent of node x
+ * @param x Node to be pruned and regrafted
+ * @param l First node of the target branch
+ * @param n Second node of the target branch
+ * @param history Current evolutionary history
+ * @param l_lm Branch length from l to new midpoint m
+ * @param l_mx Branch length from new midpoint m to x
+ * @param params TKF92 model parameters
+ * @returns Object containing the proposed history and log Hastings ratio
+ */
 export function PruneGraft(
   rng: RandomNumberGenerator,
   i: Node,
