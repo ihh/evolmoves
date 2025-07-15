@@ -156,7 +156,7 @@ export function fisherYatesShuffle<T>(rng: RandomNumberGenerator, array: T[]): T
  * that may behave differently across platforms. By using these implementations,
  * we ensure reproducible results across different environments.
  */
-export namespace Repro {
+export namespace RUtil {
   /**
    * Approximates the natural logarithm function.
    * 
@@ -224,7 +224,7 @@ export namespace Repro {
  *
  * This namespace provides simple wrappers around the standard `Math.log` and `Math.exp`
  * functions for convenience. For reproducible results across platforms, consider using
- * the {@link Repro} namespace instead.
+ * the {@link RUtil} namespace instead.
  */
 export namespace Util {
   export function exp(x: Real): Real { return Math.exp(x); }
