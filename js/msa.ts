@@ -7,17 +7,38 @@ import { Anc, Desc, parseNewick, Tree, Children, BranchLengthMap, Node, BranchKe
 import { NodeSeqMap, NodeSymMap, SeqLenMap, SeqPos, Alphabet, Sequence, SymIndex } from './sequence';
 import { parse } from 'mathjs';
 
-// An MSAColumn is now just a Map<Node, SeqPos>
+/**
+ * Represents a column in a multiple sequence alignment.
+ * 
+ * Maps nodes to their sequence positions in this alignment column.
+ * Not all nodes need to be present in every column (partial order alignment).
+ */
 export type MSAColumn = Map<Node, SeqPos>;
 
-// The MSA: an array of columns
+/**
+ * Represents a complete multiple sequence alignment as an array of columns.
+ */
 export type MSA = MSAColumn[];
 
-// Get the set of nodes in a column
+/**
+ * Returns the set of nodes present in an MSA column.
+ * 
+ * @param col The MSA column
+ * @returns Set of nodes present in the column
+ */
 export function ColumnNodes(col: MSAColumn): Set<Node> {
   return new Set(col.keys());
 }
 
+/**
+ * Computes the sequence lengths for all nodes in an MSA.
+ * 
+ * The length of a sequence is determined by the maximum position
+ * that appears for that node across all columns.
+ * 
+ * @param msa The multiple sequence alignment
+ * @returns Map from nodes to their sequence lengths
+ */
 export function MSALengths(msa: MSA): SeqLenMap {
     const lengths: SeqLenMap = new Map();
     for (const col of msa) {
@@ -31,8 +52,17 @@ export function MSALengths(msa: MSA): SeqLenMap {
     return lengths;
 }
 
-// Get the pairwise alignment for a branch from an MSA
-// Returns a list of (i_m, i_n) pairs for all columns where both m and n are present
+/**
+ * Extracts a pairwise alignment between two nodes from an MSA.
+ * 
+ * This function finds all columns where both nodes are present and
+ * creates a pairwise alignment from their position pairs.
+ * 
+ * @param msa The multiple sequence alignment
+ * @param m First node
+ * @param n Second node
+ * @returns Pairwise alignment between the two nodes
+ */
 export function GetPair(msa: MSA, m: Node, n: Node): PairwiseAlignment {
   const pairs: [SeqPos, SeqPos][] = [];
   const lengths = MSALengths(msa);
@@ -44,8 +74,18 @@ export function GetPair(msa: MSA, m: Node, n: Node): PairwiseAlignment {
   return new PairwiseAlignment(pairs, lengths.get(m) || 0, lengths.get(n) || 0);
 }
 
-// Find the position in n aligned to i_m in m
-// Returns i_n if there is a column where m is at i_m and n is present, else null
+/**
+ * Finds the position in sequence n that aligns with position i_m in sequence m.
+ * 
+ * Searches through all MSA columns to find one where node m is at position i_m
+ * and node n is also present, returning n's position in that column.
+ * 
+ * @param msa The multiple sequence alignment
+ * @param m Source node
+ * @param n Target node
+ * @param i_m Position in sequence m
+ * @returns Position in sequence n aligned with i_m, or null if not found
+ */
 export function AlignedPos(msa: MSA, m: Node, n: Node, i_m: SeqPos): SeqPos | null {
   for (const col of msa) {
     if (col.has(m) && col.has(n) && col.get(m) === i_m) {
@@ -55,7 +95,16 @@ export function AlignedPos(msa: MSA, m: Node, n: Node, i_m: SeqPos): SeqPos | nu
   return null;
 }
 
-// Get the residues in a column, given a sequence map
+/**
+ * Extracts the residues (symbols) present in an MSA column.
+ * 
+ * For each node in the column, looks up the corresponding symbol
+ * in the node's sequence at the column's position.
+ * 
+ * @param col The MSA column
+ * @param seq Map from nodes to their sequences
+ * @returns Map from nodes to their symbols in this column
+ */
 export function ColumnResidues(col: MSAColumn, seq: NodeSeqMap): NodeSymMap {
   const residues: NodeSymMap = new Map();
   for (const n of col.keys()) {
@@ -67,9 +116,17 @@ export function ColumnResidues(col: MSAColumn, seq: NodeSeqMap): NodeSymMap {
   return residues;
 }
 
-
-// Parse an MSA from a map of Node to string (alignment rows) and an Alphabet
-// Returns { msa, seqs } where msa is the MSA and seqs is the NodeSeqMap of valid sequences
+/**
+ * Parses an MSA from a map of node names to alignment strings.
+ * 
+ * Converts string-based alignment rows into the internal MSA representation,
+ * handling gap characters and validating symbols against the alphabet.
+ * 
+ * @param rows Map from nodes to their alignment strings
+ * @param alphabet The sequence alphabet
+ * @param gapChar Character representing gaps (default: '-')
+ * @returns Object containing the parsed MSA, sequences, and sequence lengths
+ */
 export function parseMSA(
     rows: Map<Node, string>,
     alphabet: Alphabet,
