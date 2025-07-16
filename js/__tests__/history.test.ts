@@ -1,16 +1,16 @@
-import { GetPair, AlignedPos, MSA, MSAColumn, ColumnNodes, ColumnResidues, parseMSA, NodeNameMap, MSALengths, MSAToGappedFasta } from '../msa';
+import { MSA, MSALengths, MSAToGappedFasta, NodeNameMap } from '../msa';
 import { BuildMSA, History, historyToStockholm, parseStockholm, parseNewickAndFasta, parseTreeAndMSA,
-     AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeSubtree, MakePairGuide } from '../history';
+     AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeSubtree, MakePairGuide, MakeEnvelope, 
+     PairwiseEnvelopeCoordinates, EnvelopeCoordinates } from '../history';
 import { PairwiseAlignment, PairwiseAlignmentMap } from '../pairalign';
-import { Sequence, SeqLen, SeqLenMap, NodeSymMap, NodeSeqMap, symbolsToSequence, lookupSymIndex, Alphabet, SymIndex, SeqPos } from '../sequence';
-import { Tree, GetTreeNodes, BranchLength, BranchLengthMap, canonicalBranch, BranchKey, Node, Branch } from '../tree';
-import { cigarTreeFromHistory } from '../cigartree';
+import { SeqLen, SeqLenMap, NodeSeqMap, Alphabet, SeqPos, createDummyAlphabetMapping } from '../sequence';
+import { Tree, GetTreeNodes, BranchLengthMap, canonicalBranch, BranchKey, Node, SubtreeBranches } from '../tree';
+import { TKF92JointPairHMM, TKF92IndelParams } from '../tkf';
+import { DenseRateMatrix, RateMatrix } from '../submat';
 
-import * as path from 'path';
 import { readFileSync } from 'fs';
 
 const proteinAlphabet: Alphabet = ['a','c','d','e','f','g','h','i','k','l','m','n','p','q','r','s','t','v'];
-const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
 
 function runParseMSATest(pairwise : PairwiseAlignmentMap, tree : Tree, branchLengths : BranchLengthMap, nodeNameMap : NodeNameMap, seqs : NodeSeqMap, expectedMSA?: MSA) {
   // Check nodeNameMap
@@ -163,12 +163,204 @@ describe('MergeBranches', () => {
 
 
 // Test MakeSubtree
-
+describe('MakeSubtree', () => {
+    it('creates a subtree containing only specified nodes', () => {
+        const history = mockHistory();
+        const nodeset = new Set<Node>([0, 1, 2]); // nodes a, b, c
+        
+        const subtree = MakeSubtree(nodeset, history);
+        
+        // Check that the subtree contains only the specified nodes
+        expect(subtree.seqLen.size).toBe(3);
+        expect(subtree.seqLen.has(0)).toBe(true); // node a
+        expect(subtree.seqLen.has(1)).toBe(true); // node b
+        expect(subtree.seqLen.has(2)).toBe(true); // node c
+        expect(subtree.seqLen.has(3)).toBe(false); // node d should not be present
+        
+        // Check that only relevant branches are included
+        expect(subtree.tree.has(canonicalBranch(0, 2))).toBe(true); // a-c
+        expect(subtree.tree.has(canonicalBranch(1, 2))).toBe(true); // b-c
+        expect(subtree.tree.has(canonicalBranch(2, 6))).toBe(false); // c-g should not be present
+        
+        // Check that branch lengths are preserved
+        expect(subtree.branchLength.get(canonicalBranch(0, 2))).toBeCloseTo(0.1);
+        expect(subtree.branchLength.get(canonicalBranch(1, 2))).toBeCloseTo(0.3);
+        
+        // Check that pairwise alignments are preserved
+        expect(subtree.pairwise.has(canonicalBranch(0, 2))).toBe(true);
+        expect(subtree.pairwise.has(canonicalBranch(1, 2))).toBe(true);
+        
+        // Check that node names are preserved
+        expect(subtree.nodeName.nodeToName.get(0)).toBe('a');
+        expect(subtree.nodeName.nodeToName.get(1)).toBe('b');
+        expect(subtree.nodeName.nodeToName.get(2)).toBe('c');
+    });
+    
+    it('handles empty nodeset', () => {
+        const history = mockHistory();
+        const nodeset = new Set<Node>();
+        
+        const subtree = MakeSubtree(nodeset, history);
+        
+        expect(subtree.tree.size).toBe(0);
+        expect(subtree.seqLen.size).toBe(0);
+        expect(subtree.pairwise.size).toBe(0);
+        expect(subtree.branchLength.size).toBe(0);
+    });
+    
+    it('handles single node', () => {
+        const history = mockHistory();
+        const nodeset = new Set<Node>([0]); // just node a
+        
+        const subtree = MakeSubtree(nodeset, history);
+        
+        expect(subtree.tree.size).toBe(0); // no branches with single node
+        expect(subtree.seqLen.size).toBe(1);
+        expect(subtree.seqLen.has(0)).toBe(true);
+        expect(subtree.nodeName.nodeToName.get(0)).toBe('a');
+    });
+});
 
 // Test MakePairGuide
-
+describe('MakePairGuide', () => {
+    it('creates a guide pairwise alignment', () => {
+        const history = mockHistory();
+        const guideMSA = BuildMSA(history);
+        
+        // Test with nodes from the tree
+        const l = 0; // node a
+        const m = 2; // node c (internal)
+        const n = 1; // node b
+        const x = 3; // node d
+        
+        const envCoords: EnvelopeCoordinates = null; // no envelope constraints
+        
+        const [guideAlignment, pairwiseEnvCoords] = MakePairGuide(l, m, n, x, history, guideMSA, envCoords);
+        
+        // Check that we got a pairwise alignment
+        expect(guideAlignment).toBeInstanceOf(PairwiseAlignment);
+        
+        // Check that envelope coordinates are null when input is null
+        expect(pairwiseEnvCoords).toBe(null);
+        
+        // Check that the alignment has reasonable properties
+        expect(guideAlignment.size()).toBeGreaterThan(0);
+        expect(guideAlignment.getPairs().length).toBeGreaterThan(0);
+    });
+    
+    it('handles envelope coordinates', () => {
+        const history = mockHistory();
+        const guideMSA = BuildMSA(history);
+        
+        const l = 0; // node a
+        const m = 2; // node c
+        const n = 1; // node b
+        const x = 3; // node d
+        
+        // Create mock envelope coordinates
+        const col1 = new Map<Node, SeqPos>([[0, 1], [3, 1]]);
+        const col2 = new Map<Node, SeqPos>([[0, 3], [3, 3]]);
+        const envCoords: EnvelopeCoordinates = [col1, col2];
+        
+        const [guideAlignment, pairwiseEnvCoords] = MakePairGuide(l, m, n, x, history, guideMSA, envCoords);
+        
+        // Check that we got pairwise envelope coordinates
+        expect(pairwiseEnvCoords).not.toBe(null);
+        if (pairwiseEnvCoords) {
+            expect(pairwiseEnvCoords).toHaveLength(2);
+            expect(pairwiseEnvCoords[0]).toHaveLength(2);
+            expect(pairwiseEnvCoords[1]).toHaveLength(2);
+        }
+    });
+});
 
 // Test MakeEnvelope
+describe('MakeEnvelope', () => {
+    // Helper to create a mock rate matrix
+    function createMockRateMatrix(): RateMatrix {
+        const alphabet = ['A', 'T'];
+        const alphabetMapping = createDummyAlphabetMapping(alphabet);
+        const rateMatrix = new DenseRateMatrix(alphabetMapping);
+        // Set some rates to make it valid
+        rateMatrix.setRate(0, 1, 0.5);
+        rateMatrix.setRate(1, 0, 0.5);
+        rateMatrix.setRate(0, 0, -0.5);
+        rateMatrix.setRate(1, 1, -0.5);
+        return rateMatrix;
+    }
 
-
-// Test SampleSubtree
+    it('creates a full envelope when K is Infinity', () => {
+        const Lx = 5;
+        const Ly = 4;
+        const indelParams: TKF92IndelParams = { lambda: 0.1, mu: 0.1, r: 0.5 };
+        const mockHMM = new TKF92JointPairHMM({
+            sub: createMockRateMatrix(),
+            indel: indelParams
+        }, 0.1);
+        const alignment = new PairwiseAlignment([[0, 0], [1, 1], [2, 2]], 3, 3);
+        const K = Infinity;
+        const envCoords: PairwiseEnvelopeCoordinates = null;
+        
+        const envelope = MakeEnvelope(Lx, Ly, mockHMM, alignment, K, envCoords);
+        
+        // Check that envelope is created and has expected structure
+        expect(envelope).toBeDefined();
+        expect(envelope.visits).toBeDefined();
+        expect(typeof envelope.visits).toBe('function');
+        
+        // Full envelope should allow most coordinates
+        expect(envelope.visits(0, 0, 0)).toBe(true);
+        expect(envelope.visits(Lx, Ly, 0)).toBe(true);
+    });
+    
+    it('creates a banded envelope when K is finite', () => {
+        const Lx = 5;
+        const Ly = 4;
+        const indelParams: TKF92IndelParams = { lambda: 0.1, mu: 0.1, r: 0.5 };
+        const mockHMM = new TKF92JointPairHMM({
+            sub: createMockRateMatrix(),
+            indel: indelParams
+        }, 0.1);
+        const alignment = new PairwiseAlignment([[0, 0], [1, 1], [2, 2]], 3, 3);
+        const K = 2; // band width
+        const envCoords: PairwiseEnvelopeCoordinates = null;
+        
+        const envelope = MakeEnvelope(Lx, Ly, mockHMM, alignment, K, envCoords);
+        
+        // Check that envelope is created
+        expect(envelope).toBeDefined();
+        expect(envelope.visits).toBeDefined();
+        expect(typeof envelope.visits).toBe('function');
+        
+        // Banded envelope should be more restrictive
+        expect(envelope.visits(0, 0, 0)).toBe(true);
+        // Some coordinates should be rejected (exact behavior depends on implementation)
+        expect(envelope.visits(0, Ly, 0)).toBe(false);
+        expect(envelope.visits(Lx, 0, 0)).toBe(false);
+    });
+    
+    it('creates a local envelope when coordinates are provided', () => {
+        const Lx = 5;
+        const Ly = 4;
+        const indelParams: TKF92IndelParams = { lambda: 0.1, mu: 0.1, r: 0.5 };
+        const mockHMM = new TKF92JointPairHMM({
+            sub: createMockRateMatrix(),
+            indel: indelParams
+        }, 0.1);
+        const alignment = new PairwiseAlignment([[0, 0], [1, 1], [2, 2], [3, 3], [4, 4]], 5, 5);
+        const K = 2;
+        const envCoords: PairwiseEnvelopeCoordinates = [[1, 1], [3, 3]];
+        
+        const envelope = MakeEnvelope(Lx, Ly, mockHMM, alignment, K, envCoords);
+        
+        // Check that envelope is created
+        expect(envelope).toBeDefined();
+        expect(envelope.visits).toBeDefined();
+        expect(typeof envelope.visits).toBe('function');
+        
+        // Local envelope should respect the coordinate constraints
+        expect(envelope.visits(1, 1, 1)).toBe(true);
+        expect(envelope.visits(4, 4, 1)).toBe(true);
+        expect(envelope.visits(4, 1, 1)).toBe(false); // outside the local region
+    });
+});

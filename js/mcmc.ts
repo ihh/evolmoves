@@ -91,8 +91,8 @@ export type BranchPaths = Map<BranchKey,StatePath>;
  * Samples state paths for all branches in a subtree.
  * 
  * This function performs traceback sampling on each branch in the subtree,
- * generating state paths according to the TKF92 evolutionary model. Each
- * branch is processed independently using its pairwise alignment and branch length.
+ * sampling state paths conditional on the pairwise alignment according to the TKF92 evolutionary model.
+ * Each branch is processed independently using its pairwise alignment and branch length.
  * 
  * This is a key component of the MCMC sampling algorithm, providing the
  * stochastic foundation for evolutionary history reconstruction.
@@ -180,7 +180,7 @@ export function logSampledPathsProb(
  * Samples a midpoint node and its associated state paths.
  * 
  * This function implements the midpoint sampling algorithm for phylogenetic
- * MCMC. Given a branch (l,n) and a proposed branch length from l to m,
+ * MCMC. Given a branch (l,n) and a proposed branch length from l to the new midpoint node m,
  * it samples the state paths for (l,m) and (m,n) along with the history
  * containing the new midpoint node m.
  * 
@@ -234,8 +234,8 @@ export function SampleMidpoint(
 /**
  * Computes the log probability of a sampled midpoint configuration.
  * 
- * This function calculates the probability of splitting a branch (l,n) at
- * midpoint m, given the state paths for the resulting branches (l,m) and (m,n).
+ * This function calculates the probability of splitting a branch (l,n) with a given state path
+ * at a new midpoint m, yielding the given state paths for the resulting branches (l,m) and (m,n).
  * It accounts for the difference in probability between the original single
  * branch and the split configuration.
  * 
@@ -322,12 +322,12 @@ export function logSampledMidpairProb(
 }
 
 /**
- * Aligns two nodes using the SMIDE algorithm with envelope constraints.
+ * Aligns two nodes using a TKF92 Pair HMM with envelope constraints.
  * 
  * This function performs pairwise alignment between two nodes using their
- * root position-specific weight matrices (PSWMs). It employs the SMIDE
- * forward-backward algorithm with optional envelope constraints to limit
- * the search space.
+ * root position-specific weight matrices (PSWMs). It employs the Forward
+ * algorithm with stochastic traceback for Pair HMMs, with optional envelope
+ * constraints to limit the search space.
  * 
  * The function extracts PSWMs from the evolutionary histories, creates
  * an alignment envelope, and performs stochastic traceback to sample
@@ -384,9 +384,9 @@ export function AlignNodes(
 /**
  * Computes the log probability of an alignment between two nodes.
  * 
- * This function calculates the probability of a specific state path
- * for aligning two nodes, given the SMIDE forward matrix and envelope
- * constraints. It's used in computing Hastings ratios for MCMC moves.
+ * This function calculates the probability of sampling a specific state path
+ * when aligning two nodes, given envelope constraints.
+ * It's used in computing Hastings ratios for MCMC moves.
  * 
  * @param m First node
  * @param x Second node
@@ -438,7 +438,7 @@ export function logAlignNodesProb(
  * Performs split-and-align operation for phylogenetic MCMC.
  * 
  * This function combines midpoint sampling with node alignment in a single
- * operation. It first samples a midpoint on branch (l,n), then aligns
+ * operation. It first samples a midpoint m on branch (l,n), then aligns
  * the midpoint with node x using a guide MSA and envelope constraints.
  * 
  * This is a fundamental operation in phylogenetic MCMC, allowing the
