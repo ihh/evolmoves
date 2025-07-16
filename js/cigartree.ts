@@ -1,5 +1,5 @@
 import { PairwiseAlignment, GetPairwiseAlignment } from "./pairalign";
-import { Alphabet, SeqLen } from "./sequence";
+import { Alphabet, SeqPos, SeqLen } from "./sequence";
 import { NodeNameMap } from "./msa";
 import { History } from "./history";
 import { Node, Parent, Children, canonicalBranch, GetTreeNodes } from "./tree";
@@ -25,19 +25,21 @@ export function encodeCigarString (a:PairwiseAlignment, Lx:SeqLen, Ly:SeqLen, nx
     let cigar = '';
     let lastRunLen = 0;
     let lastOp = '';
-    function endRun() { if (lastRunLen > 0 && lastOp.length > 0) { cigar += lastRunLen.toString() + lastOp; } lastOp = ''; lastRunLen = 0; }
-    function addOp(op:string) { if (op === lastOp) { lastRunLen++; } else { endRun(); lastOp = op; lastRunLen = 1; } }
     let x = 0;
     let y = 0;
+    function endRun() { if (lastRunLen > 0 && lastOp.length > 0) { cigar += lastRunLen.toString() + lastOp; } lastOp = ''; lastRunLen = 0; }
+    function addOp(op:string) { if (op === lastOp) { lastRunLen++; } else { endRun(); lastOp = op; lastRunLen = 1; } }
+    function gapTo (xpos: SeqPos, ypos: SeqPos) {
+        while (y < ypos) { addOp('I'); ++y; }
+        while (x < xpos) { addOp('D'); ++x; }
+    }
     a.getPairs().forEach( ([ax, ay]) => {
-        while (y < ay) { addOp('I'); ++y; }
-        while (x < ax) { addOp('D'); ++x; }
+        gapTo(ax, ay);
         addOp('M');
         ++x;
         ++y;
     });
-    while (y < Ly) { addOp('I'); ++y; }
-    while (x < Lx) { addOp('D'); ++x; }
+    gapTo(Lx, Ly);
     endRun();
     return cigar;
 }
