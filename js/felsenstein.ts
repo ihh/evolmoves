@@ -191,7 +191,6 @@ export function ColumnLogProfile(
  * @param tree Tree structure.
  * @param params Precomputed Felsenstein parameters.
  * @param root Root node of the tree.
- * @param logPi Prior log probabilities for each symbol.
  * @returns Log probability for the column.
  */
 export function ColumnLogProb(
