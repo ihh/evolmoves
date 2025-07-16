@@ -25,7 +25,7 @@ export function encodeCigarString (a:PairwiseAlignment, Lx:SeqLen, Ly:SeqLen, nx
     let cigar = '';
     let lastRunLen = 0;
     let lastOp = '';
-    function endRun() { if (lastRunLen > 0 && lastOp.length > 0) { cigar += lastOp + lastRunLen.toString(); } lastOp = ''; lastRunLen = 0; }
+    function endRun() { if (lastRunLen > 0 && lastOp.length > 0) { cigar += lastRunLen.toString() + lastOp; } lastOp = ''; lastRunLen = 0; }
     function addOp(op:string) { if (op === lastOp) { lastRunLen++; } else { endRun(); lastOp = op; lastRunLen = 1; } }
     let x = 0;
     let y = 0;
