@@ -161,6 +161,14 @@ export class SmidePairHMM implements PairHMM {
         return [...this.del];
     }
     
+    /**
+     * Sets a specific entry in the substitution matrix.
+     * 
+     * @param ancestorSymbol - Symbol index in the ancestor sequence alphabet
+     * @param descendantSymbol - Symbol index in the descendant sequence alphabet
+     * @param value - Substitution probability for this symbol pair
+     * @throws Error if symbol indices are invalid
+     */
     setSubstitutionMatrixEntry(ancestorSymbol: SeqPos, descendantSymbol: SeqPos, value: Real): void {
         if (ancestorSymbol < 0 || ancestorSymbol >= this.alphabet.length ||
             descendantSymbol < 0 || descendantSymbol >= this.alphabet.length) {
@@ -169,6 +177,13 @@ export class SmidePairHMM implements PairHMM {
         this.sub[ancestorSymbol][descendantSymbol] = value;
     }
 
+    /**
+     * Sets the insertion probability for a specific symbol.
+     * 
+     * @param symbol - Symbol index in the alphabet
+     * @param value - Insertion probability for this symbol
+     * @throws Error if symbol index is invalid
+     */
     setInsertionProbability(symbol: SeqPos, value: Real): void {
         if (symbol < 0 || symbol >= this.alphabet.length) {
             throw new Error('Invalid symbol index');
@@ -176,6 +191,13 @@ export class SmidePairHMM implements PairHMM {
         this.ins[symbol] = value;
     }
 
+    /**
+     * Sets the deletion probability for a specific symbol.
+     * 
+     * @param symbol - Symbol index in the alphabet
+     * @param value - Deletion probability for this symbol
+     * @throws Error if symbol index is invalid
+     */
     setDeletionProbability(symbol: SeqPos, value: Real): void {
         if (symbol < 0 || symbol >= this.alphabet.length) {
             throw new Error('Invalid symbol index');
@@ -183,7 +205,12 @@ export class SmidePairHMM implements PairHMM {
         this.del[symbol] = value;
     }
 
-    // Method to set entire substitution matrix, after validating dimensions
+    /**
+     * Sets the entire substitution matrix.
+     * 
+     * @param matrix - 2D array of substitution probabilities (alphabet.length x alphabet.length)
+     * @throws Error if matrix dimensions don't match the alphabet size
+     */
     setSubstitutionMatrix(matrix: Real[][]): void {
         if (matrix.length !== this.alphabet.length || matrix.some(row => row.length !== this.alphabet.length)) {
             throw new Error('Invalid substitution matrix dimensions');
@@ -191,7 +218,12 @@ export class SmidePairHMM implements PairHMM {
         this.sub = matrix.map(row => [...row]);
     }
 
-    // Method to set entire insertion probabilities array, after validating length
+    /**
+     * Sets the entire insertion probabilities array.
+     * 
+     * @param probabilities - Array of insertion probabilities (length must equal alphabet size)
+     * @throws Error if array length doesn't match the alphabet size
+     */
     setInsertionProbabilities(probabilities: Real[]): void {
         if (probabilities.length !== this.alphabet.length) {
             throw new Error('Invalid insertion probabilities length');
@@ -199,7 +231,12 @@ export class SmidePairHMM implements PairHMM {
         this.ins = [...probabilities];
     }
 
-    // Method to set entire deletion probabilities array, after validating length
+    /**
+     * Sets the entire deletion probabilities array.
+     * 
+     * @param probabilities - Array of deletion probabilities (length must equal alphabet size)
+     * @throws Error if array length doesn't match the alphabet size
+     */
     setDeletionProbabilities(probabilities: Real[]): void {
         if (probabilities.length !== this.alphabet.length) {
             throw new Error('Invalid deletion probabilities length');
@@ -207,7 +244,14 @@ export class SmidePairHMM implements PairHMM {
         this.del = [...probabilities];
     }
 
-    // Method to set all emission probabilities (sub, ins, del) at once
+    /**
+     * Sets all emission probabilities (substitution, insertion, and deletion) at once.
+     * 
+     * @param sub - Substitution matrix (alphabet.length x alphabet.length)
+     * @param ins - Insertion probabilities array (length must equal alphabet size)
+     * @param del - Deletion probabilities array (length must equal alphabet size)
+     * @throws Error if any array dimensions don't match the alphabet size
+     */
     setEmissionProbabilities(sub: Real[][], ins: Real[], del: Real[]): void {
         this.setSubstitutionMatrix(sub);
         this.setInsertionProbabilities(ins);
@@ -216,72 +260,63 @@ export class SmidePairHMM implements PairHMM {
 
 }
 
-// ComposeSmideStatePaths : (SmideStateIndex[], SmideStateIndex[]) => SmideStateIndex[]
-// ComposeSmideStatePaths takes two state paths and composes them into a single path,
-// the second state machine's X tape is the same as the first's Y tape.
-/*
-\begin{algorithm}
-\caption{$\composepaths(\statepath,\statepath')$}
-\alglabel{composepaths}
-\index{\composepaths}
-\algrequire{Two state paths $\statepath,\statepath'$ with $\desclen(\statepath)=\anclen(\statepath')$}
-\algensure{State path $\statepath \compose \statepath'$ aligning ancestor of $\statepath$ with descendant of $\statepath'$}
-\begin{algorithmic}
-\State $i \gets 1$
-\State $j \gets 1$
-\State $\statepath'' \gets [\sta]$
-\State \While{$\statepath_i \neq \fin$}
-\State \If{$\statepath_i \neq \del$}
-\State \While{$\statepath'_{j+1} = \ins$}
-\State $j \gets j+1$
-\State $\statepath'' \gets \statepath'' + [\ins]$
-\EndWhile
-\EndIf
-\State $i \gets i+1$
-\State \If{$\statepath_i = \del$}
-\State $\statepath'' \gets \statepath'' + [\del]$
-\State \ElsIf{$\statepath_i \in \{\mat,\ins\}$}
-\State $j \gets j+1$
-\State \If{$\statepath_j = \mat$}
-\State $\statepath'' \gets \statepath'' + [\statepath_i]$
-\State \ElsIf{$\statepath_i = \mat$}
-\State $\statepath'' \gets \statepath'' + [\del]$
-\EndIf
-\EndIf
-\EndWhile
-\State $\statepath'' \gets \statepath'' + [\fin]$
-\\
-\Return $\statepath''$
-\end{algorithmic}
-\end{algorithm}
-*/
+/**
+ * Composes two SMIDE state paths into a single state path.
+ * 
+ * This function takes two state paths and composes them transitively,
+ * where the second state machine's X tape corresponds to the first's Y tape.
+ * The composition follows the algorithm for combining alignments through
+ * a common intermediate sequence.
+ * 
+ * @param xPath - First state path (ancestor to intermediate)
+ * @param yPath - Second state path (intermediate to descendant)
+ * @returns Composed state path (ancestor to descendant)
+ * 
+ * @example
+ * ```typescript
+ * const path1 = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateE];
+ * const path2 = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateE];
+ * const composed = ComposeSmideStatePaths(path1, path2);
+ * ```
+ */
 export function ComposeSmideStatePaths(
   xPath: SmideStateIndex[],
   yPath: SmideStateIndex[]
 ): SmideStateIndex[] {
-  const composedPath: SmideStateIndex[] = [SmideStateIndex.SmideStateS];
-  let i = 1;
-  let j = 1;
+  // Check that both paths have length >=2, start with the Start state, and end with the End state
+  if (xPath.length < 2 || yPath.length < 2 ||
+      xPath[0] !== SmideStateIndex.SmideStateS || yPath[0] !== SmideStateIndex.SmideStateS ||
+      xPath[xPath.length - 1] !== SmideStateIndex.SmideStateE || yPath[yPath.length - 1] !== SmideStateIndex.SmideStateE) {
+    throw new Error('Invalid state paths: must start with S and end with E');
+  }
 
+  const composedPath: SmideStateIndex[] = [SmideStateIndex.SmideStateS];
+  let i = 0;
+  let j = 0;
   while (xPath[i] !== SmideStateIndex.SmideStateE) {
     if (xPath[i] !== SmideStateIndex.SmideStateD) {
-      while (yPath[j] === SmideStateIndex.SmideStateI) {
+      while (yPath[j+1] === SmideStateIndex.SmideStateI) {
         composedPath.push(SmideStateIndex.SmideStateI);
         j++;
       }
     }
 
+    i++;
     if (xPath[i] === SmideStateIndex.SmideStateD) {
       composedPath.push(SmideStateIndex.SmideStateD);
-    } else if (xPath[i] === SmideStateIndex.SmideStateM) {
-      if (yPath[j] === SmideStateIndex.SmideStateM) {
-        composedPath.push(SmideStateIndex.SmideStateM);
-      } else {
+    } else if (xPath[i] === SmideStateIndex.SmideStateM || xPath[i] === SmideStateIndex.SmideStateI) {
+      j++;
+      if (yPath[j] === SmideStateIndex.SmideStateE) {
+        throw new Error('Invalid state path: premature end of yPath');
+      } else if (yPath[j] === SmideStateIndex.SmideStateM) {
+        composedPath.push(xPath[i]);
+      } else if (xPath[i] === SmideStateIndex.SmideStateM) {
         composedPath.push(SmideStateIndex.SmideStateD);
       }
-      j++;
     }
-    i++;
+  }
+  if (j < yPath.length - 2) {
+    throw new Error('Invalid state path: yPath not fully consumed');
   }
 
   composedPath.push(SmideStateIndex.SmideStateE);
@@ -289,15 +324,18 @@ export function ComposeSmideStatePaths(
 }
 
 
-// SmideForwardMatrix implements the forward DP matrix for the Smide HMM, for two LogProfiles (x, y)
-// with a given AlignmentEnvelope.
-// Constructor takes a SmidePairHMM instance, two sequences (x, y), and an AlignmentEnvelope.
-// First, the sub, ins, and del are logged, sum of log of ins & del precalculated for x & y,
-//  and log_odds (sub/(ins*del)) is calculated for each pair of symbols in the alphabet.
-// A log_x_odds matrix is then created where x is premultiplied by the log_odds matrix.
-// This enables each x-y comparison to be an O(A) dot product where A is the alphabet size.
-// A 3D matrix is used to store log cumulative path totals for M,I,D cells,
-// with iteration constrained by an AlignmentEnvelope.
+/**
+ * Implementation of the Forward dynamic programming matrix for SMIDE HMMs.
+ * 
+ * This class computes the forward probabilities for pairwise sequence alignment
+ * using the SMIDE (Start-Match-Insert-Delete-End) HMM structure. It operates
+ * on log-transformed probability profiles and supports envelope-constrained
+ * alignment for computational efficiency.
+ * 
+ * The forward matrix stores log cumulative path probabilities and enables
+ * both probability computation and stochastic traceback for sampling
+ * alignments from the posterior distribution.
+ */
 export class SmideForwardMatrix {
   private hmm: SmidePairHMM;
   private x: LogProfile;
@@ -313,22 +351,41 @@ export class SmideForwardMatrix {
 
   // Precomputed log_x_odds matrix for x, and log_y for y
   // The log odds emit score for position (i,j) is log(sum_{k in alphabet} exp(logXSub[i][k] + logY[k][j]))
-  private logXOdds: LogProfile;  // logXOdds[i][j] = log(sum_{k in alphabet} exp(log(x[i][k]) + logSub[k][j]))
-  private logY: LogProfile;  // logY[i][j] = log(y[i][j])
-  private logInsTotal: Real;  // logInsTotal = log(sum_{position i in y} sum_{j in alphabet} exp(log(y[i][j]) + logIns[j]))
-  private logDelTotal: Real;  // logDelTotal = log(sum_{position i in x} sum_{j in alphabet} exp(log(x[i][j]) + logDel[j]))
+  private xOdds: LogProfile;  // logXOdds[i][j] = log(sum_{k in alphabet} exp(log(x[i][k]) + logSub[k][j]))
+  private logDelTotal: Real;  // logDelTotal = sum_{position i in x} log(sum_{j in alphabet} exp(log(x[i][j]) + logDel[j]))
+  private logInsTotal: Real;  // logInsTotal = sum_{position i in y} log(sum_{j in alphabet} exp(log(y[i][j]) + logIns[j]))
 
   private logF: Real[][][];  // (Lx,Ly,3) 3D matrix for log cumulative path totals for M, I, D cells
   private logForward: Real;  // log of final Forward probability, minus logInsTotal and logDelTotal
 
-  // getLogF and setLogF are accessors for the logF matrix
+  /**
+   * Gets the log forward probability for a specific cell and state.
+   * 
+   * @param i - Position in sequence x
+   * @param j - Position in sequence y  
+   * @param state - SMIDE state index
+   * @returns Log forward probability, or -Infinity if out of bounds
+   */
   getLogF (i: Integer, j: Integer, state: SmideStateIndex): Real {
-    if (i < 0 || i > this.x.length || j < 0 || j > this.y.length || state < 0 || state >= this.hmm.getNumStates()) {
+    if (i < 0 || i > this.x.length || j < 0 || j > this.y.length || state < 0 || state > this.hmm.getNumStates()) {
         return -Infinity; // Out of bounds
       }
+    if (state === SmideStateIndex.SmideStateS)
+      return i === 0 && j === 0 ? 0 : -Infinity; // Start state only valid at (0,0)
+    if (state === SmideStateIndex.SmideStateE)
+      return i === this.x.length && j === this.y.length ? this.logForward : -Infinity; // End state only valid at (Lx,Ly)
     return this.logF[i][j][state - 1];
   }
 
+  /**
+   * Sets the log forward probability for a specific cell and state.
+   * 
+   * @param i - Position in sequence x
+   * @param j - Position in sequence y
+   * @param state - SMIDE state index
+   * @param value - Log forward probability to set
+   * @throws Error if indices are out of bounds
+   */
   setLogF (i: Integer, j: Integer, state: SmideStateIndex, value: Real): void {
     if (i < 0 || i > this.x.length || j < 0 || j > this.y.length || state < 0 || state >= this.hmm.getNumStates()) {
         throw new Error('Out of bounds');
@@ -336,11 +393,35 @@ export class SmideForwardMatrix {
     this.logF[i][j][state - 1] = value;
   }
 
+  /**
+   * Gets the total log forward probability for the alignment.
+   * 
+   * @returns Total log forward probability including insertion and deletion totals
+   */
   getLogForward(): Real {
     return this.logForward + this.logDelTotal + this.logInsTotal;
   }
 
-  // Stochastic Forward traceback: sample a state path from the forward matrix
+  /**
+   * Performs stochastic traceback to sample a state path from the forward matrix.
+   * 
+   * This method samples a state path from the posterior distribution represented
+   * by the forward matrix, using stochastic traceback. The sampling is performed
+   * by walking backwards from the end state, probabilistically choosing previous
+   * states based on their forward probabilities and transition probabilities.
+   * 
+   * @param uniformRng - Random number generator for sampling
+   * @returns Object containing the sampled state path and its log probability
+   * @throws Error if no valid traceback path is found
+   * 
+   * @example
+   * ```typescript
+   * const rng = () => Math.random();
+   * const result = matrix.traceback(rng);
+   * console.log('Sampled path:', result.path);
+   * console.log('Log probability:', result.logProb);
+   * ```
+   */
   traceback(uniformRng: RandomNumberGenerator): { path: StatePath, logProb: Real } {
     const path: StatePath = [];
     let i = this.x.length;
@@ -436,37 +517,24 @@ export class SmideForwardMatrix {
       path.unshift(k);
     }
 
-    // Compute logProb of the path (normalized by forward probability)
-    const logForward = this.getLogForward();
-    return { path, logProb: logPathProb - logForward };
+    return { path, logProb: logPathProb };
   }
-  // traceback(uniformRng: RandomNumberGenerator): { path: StatePath, logProb: Real };
-  /*
-\begin{algorithm}
-\caption{$\fwdtrace(M,F)$}
-\index{\fwdtrace}
-\alglabel{Traceback}
-\algrequire{$M=(\states,\alphabet,{\bf t},{\bf e},\statetype)$,
-$F \equiv \fwdmatrix(\seqx,\seqy,V,M)$}
-\algensure{$\statepath \sim \prob{\mbox{state path}=\statepath|\seqx,\seqy,V,\states,{\bf t},{\bf e},\statetype}$}
-\begin{algorithmic}
-\State $(i,j) \gets (\len_x,\len_y)$
-\State $k \gets \statepath_E$
-\State $\statepath \gets [\statepath_E]$
-\While{$k \neq \statepath_S$}
-  \State $(i,j) \gets (i-\Delta_{\mat\del}(k),j-\Delta_{\mat\ins}(k))$
-  \State Sample $k'$ from $\prob{k'} \propto F(i,j,k')$
-  \State $\statepath \gets [k'] + \statepath$
-  \State $k \gets k'$
-\EndWhile
-\State $p \gets \pathprob(\statepath,\seqx,\seqy,M) / \fwdprob(F)$
-\\
-\Return $\statepath$, $p$
-\end{algorithmic}
-\end{algorithm}
-  */
-
-  // Forward matrix init and fill
+ 
+  /**
+   * Constructs a new SmideForwardMatrix and computes the forward probabilities.
+   * 
+   * The constructor performs several preprocessing steps:
+   * 1. Converts all HMM probabilities to log space
+   * 2. Precomputes log odds ratios for efficient emission scoring
+   * 3. Creates optimized log probability profiles
+   * 4. Fills the forward dynamic programming matrix
+   * 5. Computes the final forward probability
+   * 
+   * @param hmm - The SMIDE pairwise HMM with transition and emission parameters
+   * @param x - Log probability profile for the ancestor sequence
+   * @param y - Log probability profile for the descendant sequence  
+   * @param envelope - Alignment envelope constraining the DP computation
+   */
   constructor(hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope) {
     this.hmm = hmm;
     this.x = x;
@@ -492,44 +560,39 @@ $F \equiv \fwdmatrix(\seqx,\seqy,V,M)$}
       const delProb = hmm.getEmissionFunction()(SmideStateIndex.SmideStateD, i, null);
       this.logIns[i] = Util.log(insProb);
       this.logDel[i] = Util.log(delProb);
+    }
+    for (let i = 0; i < alphabetSize; i++) {
       for (let j = 0; j < alphabetSize; j++) {
-        if (insProb > 0 && delProb > 0) {
           this.logOdds[i][j] = this.logSub[i][j] - (this.logDel[i] + this.logIns[j]);
-        } else {
-          this.logOdds[i][j] = -Infinity; // Log of zero probability
-        }
       }
     }
 
     // Precompute baseline total log probabilities for insertions and deletions
-    this.logDelTotal = x.reduce((sum, xi) => sum + logSumExp(xi.map((xij, j) => Util.log(xij) + this.logDel[j])), 0);
-    this.logInsTotal = y.reduce((sum, yi) => sum + logSumExp(yi.map((yij, j) => Util.log(yij) + this.logIns[j])), 0);
-    // Precompute log_x_odds matrix
-    this.logXOdds = x.map((_xi, i) => alphabetSymbolIndices.map((j) => 
-        logSumExp (alphabetSymbolIndices.map((k) => Util.log(x[k][j]) + this.logSub[k][j]))));
-    this.logY = y.map(yi => yi.map((yij) => Util.log(yij)));
+    this.logDelTotal = x.reduce((sum, xi) => sum + logSumExp(xi.map((xij, j) => xij + this.logDel[j])), 0);
+    this.logInsTotal = y.reduce((sum, yi) => sum + logSumExp(yi.map((yij, j) => yij + this.logIns[j])), 0);
+    // Precompute logXOdds matrix
+    this.xOdds = x.map((xi) => alphabetSymbolIndices.map((j) => 
+        logSumExp (alphabetSymbolIndices.map((k) => xi[k] + this.logOdds[k][j]))));
 
     // Initialize the Forward matrix with -Infinity
-    this.logF = Array.from({ length: this.x.length }, () =>
-        Array.from({ length: this.y.length }, () => Array(3).fill(-Infinity))
+    this.logF = Array.from({ length: this.x.length + 1 }, () =>
+        Array.from({ length: this.y.length + 1 }, () => Array(3).fill(-Infinity))
     );
 
     // Fill Forward matrix, looping over all cells and states, testing the envelope, and then switching on the state
-    for (let i = 0; i < this.x.length; i++) {
-      for (let j = 0; j < this.y.length; j++) {
-        if (!this.envelope.visits(i, j, SmideStateIndex.SmideStateS)) continue;
-
+    for (let i = 0; i <= this.x.length; i++) {
+      for (let j = 0; j <= this.y.length; j++) {
         // Match state
         if (i > 0 && j > 0 && this.envelope.visits(i, j, SmideStateIndex.SmideStateM)) {
-          const logMatch = logSumExp (alphabetSymbolIndices.map((k) => this.logXOdds[i-1][k] + this.logY[k-1][j]));
+          const logMatch = logSumExp (this.xOdds[i-1].map((xi,k) => xi + this.y[j-1][k]));
           const logPrevStart = (i == 1 && j == 1   // Start state only at (0,0)
                                  ? this.logTrans[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateM]
                                  : -Infinity);
-          const logPrevMatch = this.getLogF(i - 1, j - 1, SmideStateIndex.SmideStateM) + this.logTrans[SmideStateIndex.SmideStateM][SmideStateIndex.SmideStateM];
-          const logPrevInsert = this.getLogF(i - 1, j - 1, SmideStateIndex.SmideStateI) + this.logTrans[SmideStateIndex.SmideStateI][SmideStateIndex.SmideStateM];
-          const logPrevDelete = this.getLogF(i - 1, j - 1, SmideStateIndex.SmideStateD) + this.logTrans[SmideStateIndex.SmideStateD][SmideStateIndex.SmideStateM];
+          const logPrevMatch = this.logF[i - 1][j - 1][SmideStateIndex.SmideStateM - 1] + this.logTrans[SmideStateIndex.SmideStateM][SmideStateIndex.SmideStateM];
+          const logPrevInsert = this.logF[i - 1][j - 1][SmideStateIndex.SmideStateI - 1] + this.logTrans[SmideStateIndex.SmideStateI][SmideStateIndex.SmideStateM];
+          const logPrevDelete = this.logF[i - 1][j - 1][SmideStateIndex.SmideStateD - 1] + this.logTrans[SmideStateIndex.SmideStateD][SmideStateIndex.SmideStateM];
 
-          this.setLogF(i, j, SmideStateIndex.SmideStateM, logSumExp([logPrevStart, logPrevMatch, logPrevInsert, logPrevDelete]) + logMatch);
+          this.logF[i][j][SmideStateIndex.SmideStateM - 1] = logSumExp([logPrevStart, logPrevMatch, logPrevInsert, logPrevDelete]) + logMatch;
         }
 
         // Insert state
@@ -537,11 +600,11 @@ $F \equiv \fwdmatrix(\seqx,\seqy,V,M)$}
             const logPrevStart = (i == 0 && j == 1) // Start state only at (0,0)
                 ? this.logTrans[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateI]
                 : -Infinity;
-          const logPrevMatch = this.getLogF(i, j - 1, SmideStateIndex.SmideStateM) + this.logTrans[SmideStateIndex.SmideStateM][SmideStateIndex.SmideStateI];
-          const logPrevInsert = this.getLogF(i, j - 1, SmideStateIndex.SmideStateI) + this.logTrans[SmideStateIndex.SmideStateI][SmideStateIndex.SmideStateI];
-          const logPrevDelete = this.getLogF(i, j - 1, SmideStateIndex.SmideStateD) + this.logTrans[SmideStateIndex.SmideStateD][SmideStateIndex.SmideStateI];
+          const logPrevMatch = this.logF[i][j - 1][SmideStateIndex.SmideStateM - 1] + this.logTrans[SmideStateIndex.SmideStateM][SmideStateIndex.SmideStateI];
+          const logPrevInsert = this.logF[i][j - 1][SmideStateIndex.SmideStateI - 1] + this.logTrans[SmideStateIndex.SmideStateI][SmideStateIndex.SmideStateI];
+          const logPrevDelete = this.logF[i][j - 1][SmideStateIndex.SmideStateD - 1] + this.logTrans[SmideStateIndex.SmideStateD][SmideStateIndex.SmideStateI];
 
-          this.setLogF(i, j, SmideStateIndex.SmideStateI, logSumExp([logPrevStart, logPrevMatch, logPrevInsert, logPrevDelete]));
+          this.logF[i][j][SmideStateIndex.SmideStateI - 1] = logSumExp([logPrevStart, logPrevMatch, logPrevInsert, logPrevDelete]);
         }
 
         // Delete state
@@ -549,29 +612,43 @@ $F \equiv \fwdmatrix(\seqx,\seqy,V,M)$}
           const logPrevStart = (i == 1 && j == 0) // Start state only at (0,0)
               ? this.logTrans[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateD]
               : -Infinity;
-          const logPrevMatch = this.getLogF(i - 1, j, SmideStateIndex.SmideStateM) + this.logTrans[SmideStateIndex.SmideStateM][SmideStateIndex.SmideStateD];
-          const logPrevInsert = this.getLogF(i - 1, j, SmideStateIndex.SmideStateI) + this.logTrans[SmideStateIndex.SmideStateI][SmideStateIndex.SmideStateD];
-          const logPrevDelete = this.getLogF(i - 1, j, SmideStateIndex.SmideStateD) + this.logTrans[SmideStateIndex.SmideStateD][SmideStateIndex.SmideStateD];
+          const logPrevMatch = this.logF[i - 1][j][SmideStateIndex.SmideStateM - 1] + this.logTrans[SmideStateIndex.SmideStateM][SmideStateIndex.SmideStateD];
+          const logPrevInsert = this.logF[i - 1][j][SmideStateIndex.SmideStateI - 1] + this.logTrans[SmideStateIndex.SmideStateI][SmideStateIndex.SmideStateD];
+          const logPrevDelete = this.logF[i - 1][j][SmideStateIndex.SmideStateD - 1] + this.logTrans[SmideStateIndex.SmideStateD][SmideStateIndex.SmideStateD];
 
-          this.setLogF(i, j, SmideStateIndex.SmideStateD, logSumExp([logPrevStart, logPrevMatch, logPrevInsert, logPrevDelete]));
+          this.logF[i][j][SmideStateIndex.SmideStateD - 1] = logSumExp([logPrevStart, logPrevMatch, logPrevInsert, logPrevDelete]);
         }
       }
     }
+
     // Final state E
     this.logForward = logSumExp ([SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateD]
                 .map ((i) => this.getLogF(this.x.length, this.y.length, i) + this.logTrans[i][SmideStateIndex.SmideStateE])
                 .concat (x.length == 0 && y.length == 0 ? [this.logTrans[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateE]] : [])); 
+
   }
 }
 
 
 /**
- * MostProbableStatePath
  * Finds the most probable state path for a given pairwise alignment.
- * @param pairwise PairwiseAlignment.
- * @param lenX Length of sequence X.
- * @param lenY Length of sequence Y.
- * @returns Most probable state path.
+ * 
+ * This function converts a pairwise alignment into the corresponding SMIDE
+ * state path by deterministically assigning states based on the alignment
+ * structure. Insertions correspond to Insert states, deletions to Delete
+ * states, and aligned positions to Match states.
+ * 
+ * @param pairwise - The pairwise alignment to convert
+ * @param lenX - Length of the ancestor sequence
+ * @param lenY - Length of the descendant sequence
+ * @returns The most probable state path corresponding to the alignment
+ * 
+ * @example
+ * ```typescript
+ * const alignment = new PairwiseAlignment([[0,0], [1,2]], 2, 3);
+ * const path = MostProbableStatePath(alignment, 2, 3);
+ * // Returns: [S, M, I, M, E] representing: Start, Match, Insert, Match, End
+ * ```
  */
 export function MostProbableStatePath(
   pairwise: PairwiseAlignment,

@@ -102,8 +102,7 @@ describe('SampleSubtree', () => {
 });
 
 
-// Test SamplePaths, using a zero-length parent-to-child branch so that any indels observed between grandparent and child must be on the grandparent-to-parent branch
+// Test SamplePaths
 
-// Test SampleMidpoint
+// Test SampleMidpoint, using a zero-length parent-to-child branch so that any indels observed between grandparent and child must be on the grandparent-to-parent branch
 
-// 

@@ -47,10 +47,20 @@ export type TKFProbs = {
  * 
  * This function transforms the basic TKF92 parameters into the specific probabilities
  * needed for the HMM transition matrices, incorporating the evolutionary time.
+ * The derived probabilities include alpha (survival probability), beta (insertion
+ * probability), gamma (orphaned insertion probability), and others used in the
+ * TKF92 HMM construction.
  * 
- * @param params The TKF92 model parameters
- * @param t The evolutionary time (branch length)
+ * @param params - The TKF92 model parameters including substitution matrix and indel parameters
+ * @param t - The evolutionary time (branch length)
  * @returns The computed probabilities for use in HMM construction
+ * 
+ * @example
+ * ```typescript
+ * const params = { sub: rateMatrix, indel: { lambda: 0.1, mu: 0.2, r: 0.5 } };
+ * const probs = ComputeTKFProbs(params, 1.0);
+ * console.log('Alpha (survival):', probs.alpha);
+ * ```
  */
 export function ComputeTKFProbs(params: TKF92Params, t: Real): TKFProbs {
     const { lambda, mu, r } = params.indel;
@@ -86,8 +96,20 @@ export class TKF92JointPairHMM extends SmidePairHMM {
     /**
      * Constructs a TKF92 joint pairwise HMM.
      * 
-     * @param params The TKF92 model parameters
-     * @param t The evolutionary time (branch length)
+     * This constructor creates a joint pairwise HMM for the TKF92 model, which computes
+     * the joint probability P(X,Y) for two sequences evolved from a common ancestor.
+     * It derives the appropriate transition probabilities from the TKF92 parameters
+     * and sets up emission probabilities based on the substitution matrix and
+     * equilibrium frequencies.
+     * 
+     * @param params - The complete TKF92 model parameters including substitution matrix and indel parameters
+     * @param t - The evolutionary time (branch length) for probability computation
+     * 
+     * @example
+     * ```typescript
+     * const params = { sub: rateMatrix, indel: { lambda: 0.1, mu: 0.2, r: 0.5 } };
+     * const jointHMM = new TKF92JointPairHMM(params, 1.0);
+     * ```
      */
     constructor(params: TKF92Params, t: Real) {
         const probs = ComputeTKFProbs(params, t);
@@ -135,8 +157,20 @@ export class TKF92CondPairHMM extends SmidePairHMM {
     /**
      * Constructs a TKF92 conditional pairwise HMM.
      * 
-     * @param params The TKF92 model parameters
-     * @param t The evolutionary time (branch length)
+     * This constructor creates a conditional pairwise HMM for the TKF92 model, which computes
+     * the conditional probability P(Y|X) for a descendant sequence Y given an ancestor
+     * sequence X. The transition probabilities are normalized to condition on the
+     * ancestor sequence, making this HMM suitable for forward-backward algorithms
+     * and sequence alignment tasks.
+     * 
+     * @param params - The complete TKF92 model parameters including substitution matrix and indel parameters
+     * @param t - The evolutionary time (branch length) for probability computation
+     * 
+     * @example
+     * ```typescript
+     * const params = { sub: rateMatrix, indel: { lambda: 0.1, mu: 0.2, r: 0.5 } };
+     * const conditionalHMM = new TKF92CondPairHMM(params, 1.0);
+     * ```
      */
     constructor(params: TKF92Params, t: Real) {
         const probs = ComputeTKFProbs(params, t);
@@ -190,8 +224,20 @@ export enum TriadStateIndex {
 /**
  * Maps a Triad state to its corresponding PairHMM state type.
  * 
- * @param state The Triad state
+ * The Triad HMM states are mapped to their semantic meaning in terms of
+ * standard PairHMM state types (Start, Match, Insert, Delete, End, or Null).
+ * This mapping is essential for determining the emission behavior and
+ * structural properties of each Triad state.
+ * 
+ * @param state - The Triad state to classify
  * @returns The corresponding PairHMM state type
+ * @throws Error if the state is unknown or invalid
+ * 
+ * @example
+ * ```typescript
+ * const type = TriadStateType(TriadStateIndex.MM);
+ * console.log(type); // PairHMMStateType.StateTypeM
+ * ```
  */
 export function TriadStateType(state: TriadStateIndex): PairHMMStateType {
     switch (state) {
@@ -224,9 +270,18 @@ export function TriadStateType(state: TriadStateIndex): PairHMMStateType {
  * 
  * The Triad HMM can be decomposed into two separate pairwise HMMs,
  * each following the SMIDE (Start-Match-Insert-Delete-End) structure.
+ * This function provides the decomposition by mapping each Triad state
+ * to its constituent SMIDE states for the two lineages (first and second).
  * 
- * @param state The Triad state
+ * @param state - The Triad state to decompose
  * @returns A pair of SMIDE states [first_lineage, second_lineage]
+ * @throws Error if the state is unknown or invalid
+ * 
+ * @example
+ * ```typescript
+ * const [state1, state2] = TriadStateToSmideStates(TriadStateIndex.MM);
+ * console.log(state1, state2); // SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateM
+ * ```
  */
 export function TriadStateToSmideStates(state: TriadStateIndex): [SmideStateIndex, SmideStateIndex] {
     switch (state) {
@@ -271,11 +326,15 @@ export const MidAlphabet: Alphabet = ['N', 'M', 'I', 'D'];
 
 /**
  * Enumeration of symbol indices in the middle alphabet.
+ * 
+ * These indices correspond to the different types of evolutionary events
+ * that can occur at internal nodes in a phylogenetic tree when modeling
+ * sequence evolution through the Triad HMM.
  */
 export enum MidAlphabetSymIndex {
-    M = 1,  // Match
-    I = 2,  // Insert
-    D = 3   // Delete
+    M = 1,  // Match: aligned position between ancestor and descendant
+    I = 2,  // Insert: insertion in the descendant sequence
+    D = 3   // Delete: deletion from the ancestor sequence
 }
 
 /**
@@ -295,6 +354,25 @@ export class TriadHMM implements PairHMM {
     // Transition matrix: t[from][to]
     public t: Real[][];
 
+    /**
+     * Constructs a Triad HMM from constituent joint and conditional pairwise HMMs.
+     * 
+     * This constructor builds the 13-state Triad HMM by combining transition probabilities
+     * from the provided joint and conditional TKF92 pairwise HMMs. The Triad HMM models
+     * the evolution along two consecutive branches (grandparent→parent→child) and its
+     * transition matrix is constructed according to the algorithmic composition rules
+     * that relate Triad states to their constituent SMIDE state pairs.
+     * 
+     * @param tkfJoint - The TKF92 joint pairwise HMM for computing joint probabilities
+     * @param tkfCond - The TKF92 conditional pairwise HMM for computing conditional probabilities
+     * 
+     * @example
+     * ```typescript
+     * const jointHMM = new TKF92JointPairHMM(params, t1);
+     * const conditionalHMM = new TKF92CondPairHMM(params, t2);
+     * const triadHMM = new TriadHMM(jointHMM, conditionalHMM);
+     * ```
+     */
     constructor (tkfJoint: TKF92JointPairHMM, tkfCond: TKF92CondPairHMM) {
         // Initialize transition matrix with zeros
         this.t = Array.from({ length: TriadHMM.NUM_STATES }, () =>
@@ -323,19 +401,44 @@ export class TriadHMM implements PairHMM {
         }
     }
 
-    // PairHMM interface stubs
+    // PairHMM interface implementation
 
-    // Returns the number of states
+    /**
+     * Returns the number of states in the Triad HMM.
+     * 
+     * @returns The number of states (always 13 for Triad HMM)
+     */
     getNumStates(): Integer {
         return TriadHMM.NUM_STATES;
     }
 
+    /**
+     * Returns the alphabet used by the Triad HMM.
+     * 
+     * @returns The middle alphabet containing evolutionary event symbols
+     */
     getAlphabet(): Alphabet {
         return MidAlphabet;
     }
+
+    /**
+     * Returns a copy of the transition matrix.
+     * 
+     * @returns Deep copy of the transition probability matrix
+     */
     getTransitionMatrix(): StateTransitionMatrix {
         return this.t.map(row => [...row]);
     }
+
+    /**
+     * Returns the emission function for the Triad HMM.
+     * 
+     * The emission function determines the probability of emitting a particular
+     * symbol from a given state. For the Triad HMM, emission probabilities are
+     * deterministic based on the state-symbol correspondence.
+     * 
+     * @returns Function that computes emission probabilities for state/symbol combinations
+     */
     getEmissionFunction(): EmissionFunction {
         return (state: StateIndex,
                 ancestorSymbol: SymIndex | null,
@@ -352,53 +455,61 @@ export class TriadHMM implements PairHMM {
                    ? 1 : 0);
         };
     }
+
+    /**
+     * Returns the state type function for classifying Triad states.
+     * 
+     * @returns Function that maps Triad state indices to their corresponding PairHMM types
+     */
     getStateTypeFunction(): StateTypeFunction {
         return TriadStateType;
     }
 
-    // Returns the transition probability from state i to state j
+    /**
+     * Returns the transition probability from one state to another.
+     * 
+     * @param i - Source state index
+     * @param j - Target state index
+     * @returns Transition probability from state i to state j
+     */
     getTransition(i: TriadStateIndex, j: TriadStateIndex): Real {
         return this.t[i][j];
     }
 
-    // Sets the transition probability from state i to state j
+    /**
+     * Sets the transition probability from one state to another.
+     * 
+     * This method allows direct modification of the transition matrix,
+     * which is useful for algorithms like null state elimination.
+     * 
+     * @param i - Source state index
+     * @param j - Target state index
+     * @param value - New transition probability value
+     */
     setTransition(i: TriadStateIndex, j: TriadStateIndex, value: Real): void {
         this.t[i][j] = value;
     }
 
 }
 
-/*
-
-Implement the following explicit form of the transition matrix as a separate test function to compute it directly (that can be moved to a test file in due course):
-
-\begin{eqnarray*}
-\lefteqn{{\bf t} = } & & \\
-& & \left( \begin{array}{r|ccccccccccccc}
-& \triadstart & \stains & \matmat & \matins & \matdel & \insmat & \insins & \insdel & \delsta & \delmat & \delins & \deldel & \triadend \\
-\hline
-\triadstart & 0 & \tz{\sta\ins} & \ty{\sta\mat}\tz{\sta\mat} & 0 & \ty{\sta\mat}\tz{\sta\del} & \ty{\sta\ins}\tz{\sta\mat} & 0 & \ty{\sta\ins}\tz{\sta\del} & \ty{\sta\del} & 0 & 0 & 0 & \ty{\sta\fin} \tz{\sta\fin}
-\\ \stains & 0 & \tz{\ins\ins} & \ty{\sta\mat}\tz{\ins\mat} & 0 & \ty{\sta\mat}\tz{\ins\del} & \ty{\sta\ins}\tz{\ins\mat} & 0 & \ty{\sta\ins}\tz{\ins\del} & 0 & 0 & \ty{\sta\del} & 0 & \ty{\sta\fin} \tz{\ins\fin}
-\\ \matmat & 0 & 0 & \ty{\mat\mat}\tz{\mat\mat} & \tz{\mat\ins} & \ty{\mat\mat}\tz{\mat\del} & \ty{\mat\ins}\tz{\mat\mat} & 0 & \ty{\mat\ins}\tz{\mat\del} & 0 & \ty{\mat\del} & 0 & 0 & \ty{\mat\fin} \tz{\mat\fin}
-\\ \matins & 0 & 0 & \ty{\mat\mat}\tz{\ins\mat} & \tz{\ins\ins} & \ty{\mat\mat}\tz{\ins\del} & \ty{\mat\ins}\tz{\ins\mat} & 0 & \ty{\mat\ins}\tz{\ins\del} & 0 & 0 & \ty{\mat\del} & 0 & \ty{\mat\fin} \tz{\ins\fin}
-\\ \matdel & 0 & 0 & \ty{\mat\mat}\tz{\del\mat} & \tz{\del\ins} & \ty{\mat\mat}\tz{\del\del} & \ty{\mat\ins}\tz{\del\mat} & 0 & \ty{\mat\ins}\tz{\del\del} & 0 & 0 & 0 & \ty{\mat\del} & \ty{\mat\fin} \tz{\del\fin}
-\\ \insmat & 0 & 0 & \ty{\ins\mat}\tz{\mat\mat} & 0 & \ty{\ins\mat}\tz{\mat\del} & \ty{\ins\ins}\tz{\mat\mat} & \tz{\mat\ins} & \ty{\ins\ins}\tz{\mat\del} & 0 & \ty{\ins\del} & 0 & 0 & \ty{\ins\fin} \tz{\mat\fin}
-\\ \insins & 0 & 0 & \ty{\ins\mat}\tz{\ins\mat} & 0 & \ty{\ins\mat}\tz{\ins\del} & \ty{\ins\ins}\tz{\ins\mat} & \tz{\ins\ins} & \ty{\ins\ins}\tz{\ins\del} & 0 & 0 & \ty{\ins\del} & 0 & \ty{\ins\fin} \tz{\ins\fin}
-\\ \insdel & 0 & 0 & \ty{\ins\mat}\tz{\del\mat} & 0 & \ty{\ins\mat}\tz{\del\del} & \ty{\ins\ins}\tz{\del\mat} & \tz{\del\ins} & \ty{\ins\ins}\tz{\del\del} & 0 & 0 & 0 & \ty{\ins\del} & \ty{\ins\fin} \tz{\del\fin}
-\\ \delsta & 0 & 0 & \ty{\del\mat}\tz{\sta\mat} & 0 & \ty{\del\mat}\tz{\sta\del} & \ty{\del\ins}\tz{\sta\mat} & 0 & \ty{\del\ins}\tz{\sta\del} & \ty{\del\del} & 0 & 0 & 0 & \ty{\del\fin} \tz{\sta\fin}
-\\ \delmat & 0 & 0 & \ty{\del\mat}\tz{\mat\mat} & 0 & \ty{\del\mat}\tz{\mat\del} & \ty{\del\ins}\tz{\mat\mat} & 0 & \ty{\del\ins}\tz{\mat\del} & 0 & \ty{\del\del} & 0 & 0 & \ty{\del\fin} \tz{\mat\fin}
-\\ \delins & 0 & 0 & \ty{\del\mat}\tz{\ins\mat} & 0 & \ty{\del\mat}\tz{\ins\del} & \ty{\del\ins}\tz{\ins\mat} & 0 & \ty{\del\ins}\tz{\ins\del} & 0 & 0 & \ty{\del\del} & 0 & \ty{\del\fin} \tz{\ins\fin}
-\\ \deldel & 0 & 0 & \ty{\del\mat}\tz{\del\mat} & 0 & \ty{\del\mat}\tz{\del\del} & \ty{\del\ins}\tz{\del\mat} & 0 & \ty{\del\ins}\tz{\del\del} & 0 & 0 & 0 & \ty{\del\del} & \ty{\del\fin} \tz{\del\fin}
-\\ \triadend & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0
-\end{array} \right)
-\end{eqnarray*}
-*/
-
-
-// TriadElim (m: TriadHMM): TriadHMM
-// Eliminates the null state (insdel, index 7) from the TriadHMM transition matrix
-// by summing over all paths that pass through insdel, as per standard null-state elimination.
-// Returns a new TriadHMM with the updated transition matrix (insdel state remains, but has no in/out transitions).
+/**
+ * Eliminates the null state (insdel, index 7) from a TriadHMM transition matrix.
+ * 
+ * This function performs null state elimination by summing over all paths that pass
+ * through the insdel state, following standard null-state elimination algorithms.
+ * The geometric series for self-loops at the null state is computed and used to
+ * redistribute transition probabilities to create an equivalent HMM without the null state.
+ * 
+ * @param m - The original TriadHMM with null state
+ * @returns A new TriadHMM with the null state eliminated (insdel state remains but has no transitions)
+ * 
+ * @example
+ * ```typescript
+ * const originalHMM = new TriadHMM(jointHMM, conditionalHMM);
+ * const eliminatedHMM = TriadElim(originalHMM);
+ * // eliminatedHMM has equivalent behavior but no transitions through the null state
+ * ```
+ */
 export function TriadElim(m: TriadHMM): TriadHMM {
     const N = TriadHMM.NUM_STATES;
     const INSDEL = TriadStateIndex.ID;  // null state
@@ -428,13 +539,45 @@ export function TriadElim(m: TriadHMM): TriadHMM {
     return elim;
 }
 
-// TriadForwardMatrix - Forward DP for TriadHMM (null state eliminated)
+/**
+ * Forward dynamic programming matrix for the Triad HMM.
+ * 
+ * This class implements the forward algorithm for computing forward probabilities
+ * in the Triad HMM. It processes a sequence of middle alphabet symbols and
+ * computes the log forward probabilities for all states at each position.
+ * The class also supports stochastic traceback for sampling state paths
+ * from the posterior distribution.
+ */
 export class TriadForwardMatrix {
+    /** Forward probability matrix: logF[position][state] */
     public logF: Real[][];
+    /** The Triad HMM model being used */
     public model: TriadHMM;
+    /** Length of the path (output sequence length + 2 for start/end) */
     public pathLength: Integer;
+    /** Number of states in the HMM */
     public nStates: Integer;
+    /** Output sequence of middle alphabet symbols */
     public output: MidAlphabetSymIndex[];
+
+    /**
+     * Constructs a forward matrix and computes forward probabilities.
+     * 
+     * This constructor initializes the forward dynamic programming matrix
+     * and fills it using the standard forward algorithm. The algorithm
+     * computes log forward probabilities to avoid numerical underflow.
+     * 
+     * @param model - The Triad HMM model (should have null state eliminated)
+     * @param output - Sequence of middle alphabet symbols to process
+     * 
+     * @example
+     * ```typescript
+     * const triadHMM = new TriadHMM(jointHMM, conditionalHMM);
+     * const eliminatedHMM = TriadElim(triadHMM);
+     * const output = [MidAlphabetSymIndex.M, MidAlphabetSymIndex.M];
+     * const matrix = new TriadForwardMatrix(eliminatedHMM, output);
+     * ```
+     */
 
     constructor(model: TriadHMM, output: MidAlphabetSymIndex[]) {
         this.model = model;
@@ -471,8 +614,26 @@ export class TriadForwardMatrix {
                  this.logF[this.pathLength - 1][i] + logTrans[i][TriadStateIndex.EE]));
     }
 
-    // Traceback: sample a state path given the forward matrix
-    // rng: RandomNumberGenerator, returns uniform random in [0,1)
+    /**
+     * Performs stochastic traceback to sample a state path from the forward matrix.
+     * 
+     * This method implements stochastic traceback by working backwards through
+     * the forward matrix, probabilistically choosing previous states based on
+     * their forward probabilities and transition probabilities. The sampling
+     * uses numerical stabilization techniques to avoid overflow/underflow.
+     * 
+     * @param rng - Random number generator function returning uniform random values in [0,1)
+     * @returns Object containing the sampled state path and its log probability
+     * 
+     * @example
+     * ```typescript
+     * const matrix = new TriadForwardMatrix(model, output);
+     * const rng = () => Math.random();
+     * const result = matrix.traceback(rng);
+     * console.log('Sampled path:', result.path);
+     * console.log('Log probability:', result.logProb);
+     * ```
+     */
     traceback(rng: RandomNumberGenerator): { path: TriadStateIndex[], logProb: Real} {
         const path: TriadStateIndex[] = [];
         let pos = this.pathLength - 1;
@@ -514,14 +675,30 @@ export class TriadForwardMatrix {
 
 /**
  * Restores the null state (insdel, index 7) in a TriadHMM state path that was eliminated.
+ * 
  * Given a TriadHMM model (with null state eliminated) and a path through the reduced state space,
- * samples a full path through the original state space (with null state) according to the correct distribution.
- * Returns the restored path.
+ * this function samples a full path through the original state space (with null state) according 
+ * to the correct probability distribution. The restoration process uses the original transition
+ * probabilities to stochastically insert null states between consecutive states in the path.
+ * 
+ * The algorithm works backwards through the reduced path, and for each transition i→k,
+ * it probabilistically decides whether to go directly (i→k) or via the null state (i→insdel→k),
+ * accounting for possible self-loops at the null state.
  *
- * @param model TriadHMM (with null state eliminated)
- * @param path TriadStateIndex[] (path through reduced state space, i.e., no insdel except possibly at start/end)
- * @param rng function RandomNumberGenerator, returns uniform random in [0,1)
- * @returns TriadStateIndex[] (restored path with possible insdel states)
+ * @param model - TriadHMM with null state eliminated
+ * @param path - Path through reduced state space (no insdel states except possibly at start/end)
+ * @param rng - Random number generator function returning uniform random values in [0,1)
+ * @returns Object containing the restored path with possible insdel states and its log probability
+ * @throws Error if the path has fewer than two states
+ * 
+ * @example
+ * ```typescript
+ * const eliminatedHMM = TriadElim(originalHMM);
+ * const reducedPath = [TriadStateIndex.SS, TriadStateIndex.MM, TriadStateIndex.EE];
+ * const rng = () => Math.random();
+ * const restored = TriadRestoreNullState(eliminatedHMM, reducedPath, rng);
+ * // restored.path may include additional insdel states
+ * ```
  */
 export function TriadRestoreNullState(
     model: TriadHMM,
@@ -569,12 +746,26 @@ export function TriadRestoreNullState(
 
 
 /**
- * SplitTriadPath
- * Given a path through the triad HMM, returns a pair of paths through the constituent
- * Pair HMMs (joint and conditional), as described in the latex comments.
+ * Splits a Triad HMM path into constituent pairwise HMM paths.
  * 
- * @param path TriadStateIndex[]
- * @returns [SmideStateIndex[], SmideStateIndex[]]
+ * Given a path through the triad HMM, this function decomposes it into a pair of paths
+ * through the constituent pairwise HMMs (joint and conditional). The decomposition
+ * follows the mathematical relationship between the Triad HMM and its component HMMs,
+ * where each Triad state corresponds to a combination of states from two SMIDE HMMs.
+ * 
+ * The function uses projection functions f_y and f_z to map Triad states to their
+ * corresponding SMIDE states in the joint and conditional HMMs respectively.
+ * 
+ * @param path - Complete path through the Triad HMM state space
+ * @returns Tuple containing [joint_HMM_path, conditional_HMM_path] as SMIDE state sequences
+ * 
+ * @example
+ * ```typescript
+ * const triadPath = [TriadStateIndex.SS, TriadStateIndex.MM, TriadStateIndex.EE];
+ * const [jointPath, conditionalPath] = SplitTriadPath(triadPath);
+ * // jointPath: [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateE]
+ * // conditionalPath: [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateE]
+ * ```
  */
 export function SplitTriadPath(path: TriadStateIndex[]): [SmideStateIndex[], SmideStateIndex[]] {
     // f_y: for joint HMM (first coordinate)
@@ -629,13 +820,28 @@ export function SplitTriadPath(path: TriadStateIndex[]): [SmideStateIndex[], Smi
 }
 
 /**
- * ComposeTriadPath
- * Given two state paths through (joint & conditional) HMMs with SmideStateIndex state spaces,
- * returns a TriadStateIndex[] path through the triad HMM, as per the latex algorithm.
+ * Composes two pairwise HMM paths into a single Triad HMM path.
  * 
- * @param path1 SmideStateIndex[] (joint HMM)
- * @param path2 SmideStateIndex[] (conditional HMM)
- * @returns TriadStateIndex[]
+ * Given two state paths through the constituent pairwise HMMs (joint and conditional)
+ * with SMIDE state spaces, this function constructs the corresponding path through
+ * the Triad HMM. This is the inverse operation of SplitTriadPath.
+ * 
+ * The composition algorithm follows the mathematical relationship between SMIDE
+ * and Triad HMMs, carefully handling the synchronization of the two constituent
+ * paths according to their emission patterns (matches, insertions, deletions).
+ * 
+ * @param path1 - State path through the joint HMM (SMIDE states)
+ * @param path2 - State path through the conditional HMM (SMIDE states) 
+ * @returns Complete path through the Triad HMM state space
+ * @throws Error if the paths cannot be properly composed or contain invalid state sequences
+ * 
+ * @example
+ * ```typescript
+ * const jointPath = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateE];
+ * const conditionalPath = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateE];
+ * const triadPath = ComposeTriadPath(jointPath, conditionalPath);
+ * // triadPath: [TriadStateIndex.SS, TriadStateIndex.MM, TriadStateIndex.EE]
+ * ```
  */
 export function ComposeTriadPath(path1: SmideStateIndex[], path2: SmideStateIndex[]): TriadStateIndex[] {
     // Helper to map a pair of SmideStateIndex to TriadStateIndex
