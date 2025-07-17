@@ -40,6 +40,7 @@ export type Integer = number;
  */
 export function logSumExp(arr: Real[]): Real {
   const max = Math.max(...arr);
+  if (max === -Infinity) return -Infinity;
   return max + Util.log(arr.reduce((sum, val) => sum + Util.exp(val - max), 0));
 }
 
