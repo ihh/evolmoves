@@ -1,5 +1,5 @@
 import { PairwiseAlignment, GetPairwiseAlignment } from "./pairalign";
-import { Alphabet, SeqLen } from "./sequence";
+import { Alphabet, SeqPos, SeqLen } from "./sequence";
 import { NodeNameMap } from "./msa";
 import { History } from "./history";
 import { Node, Parent, Children, canonicalBranch, GetTreeNodes } from "./tree";
@@ -20,19 +20,21 @@ export function encodeCigarString (a:PairwiseAlignment, Lx:SeqLen, Ly:SeqLen, nx
     let cigar = '';
     let lastRunLen = 0;
     let lastOp = '';
-    function endRun() { if (lastRunLen > 0 && lastOp.length > 0) { cigar += lastRunLen.toString() + lastOp; } lastOp = ''; lastRunLen = 0; }
-    function addOp(op:string) { if (op === lastOp) { lastRunLen++; } else { endRun(); lastOp = op; lastRunLen = 1; } }
     let x = 0;
     let y = 0;
+    function endRun() { if (lastRunLen > 0 && lastOp.length > 0) { cigar += lastRunLen.toString() + lastOp; } lastOp = ''; lastRunLen = 0; }
+    function addOp(op:string) { if (op === lastOp) { lastRunLen++; } else { endRun(); lastOp = op; lastRunLen = 1; } }
+    function gapTo (xpos: SeqPos, ypos: SeqPos) {
+        while (y < ypos) { addOp('I'); ++y; }
+        while (x < xpos) { addOp('D'); ++x; }
+    }
     a.getPairs().forEach( ([ax, ay]) => {
-        while (y < ay) { addOp('I'); ++y; }
-        while (x < ax) { addOp('D'); ++x; }
+        gapTo(ax, ay);
         addOp('M');
         ++x;
         ++y;
     });
-    while (y < Ly) { addOp('I'); ++y; }
-    while (x < Lx) { addOp('D'); ++x; }
+    gapTo(Lx, Ly);
     endRun();
     return cigar;
 }
@@ -79,16 +81,24 @@ const cigarTreeNode = (history: History, rootNode: Node, n: Node, alphabet?: Alp
 }
 
 /**
- * Converts a History object to a succinct JSON CIGAR tree representation.
- *
- * The CIGAR tree encodes the tree topology, branch distances, pairwise alignments (as CIGAR strings),
- * and optionally the sequences at each node. The result is a compact, lossless representation
- * of the evolutionary history suitable for downstream analysis or visualization.
- *
- * @param history - The History object to encode
- * @param rootNode - Optional root node (defaults to the largest node index if not provided)
- * @param alphabet - Optional alphabet for decoding sequence indices to characters
- * @returns JSON object representing the CIGAR tree
+ * Converts an evolutionary history to CIGAR tree format.
+ * 
+ * This function creates a tree representation where each branch is annotated
+ * with a CIGAR string describing the alignment between parent and child nodes.
+ * The CIGAR tree format is useful for compact representation of phylogenetic
+ * alignments and can be used for visualization or further processing.
+ * 
+ * The resulting tree structure includes:
+ * - Node IDs (if available in the history)
+ * - Branch lengths
+ * - CIGAR strings for each branch
+ * - Sequences (if alphabet is provided)
+ * 
+ * @param history Evolutionary history to convert
+ * @param rootNode Optional root node (defaults to highest-numbered node)
+ * @param alphabet Optional alphabet for sequence conversion
+ * @returns Tree object in CIGAR format
+ * @throws Error if the tree is empty
  */
 export function cigarTreeFromHistory(history: History, rootNode?: Node, alphabet?: Alphabet): Record<string, any> {
     let root = rootNode;

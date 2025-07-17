@@ -7,9 +7,15 @@ import { MSA, MSALengths, parseMSA, NodeNameMap, GetPair, AlignedPos, MSAColumn,
 import { FullEnvelope, AlignmentEnvelope, LocalAlignmentEnvelope, AlignmentBandedEnvelope } from "./envelope";
 import { SmideStateIndex, MostProbableStatePath } from './smide';
 
-// Utility functions for History manipulation
-
-// History structure representing MSA + unrooted tree
+/**
+ * Represents a complete evolutionary history including tree, alignments, and sequences.
+ * 
+ * A History object encapsulates all the information needed to describe the evolutionary
+ * relationships between sequences: the phylogenetic tree structure, pairwise alignments
+ * between adjacent nodes, branch lengths, and the sequences themselves.
+ * 
+ * This is the central data structure used throughout the MCMC sampling process.
+ */
 export type History = {
   pairwise: PairwiseAlignmentMap;
   tree: Tree;
@@ -19,63 +25,19 @@ export type History = {
   seqLen: SeqLenMap; // Lengths of sequences for each Node
 };
 
-// Build an MSA from essential component members of a history object (tree, lengths, pairwise map)
-/*
-\begin{algorithm}
-\caption{$\buildmsa(\history)$}
-\alglabel{buildmsa}
-\index{\buildmsa}
-\algrequire{A history $\history$}
-\algensure{A partial-order multiple alignment $\msa$ (although, in fact, the choice of root node does impose a total ordering on the columns)}
-\begin{algorithmic}
-\State $\nodeset, \tree, \branch, \len, \pairwise \gets \history$
-\State $\rootnode \gets$ any choice of root node; e.g. Jordan center, first leaf, caller's choice, etc.
-\State $\postordernodes \gets$ any postorder sort of $\nodeset$, ending with $\rootnode$
-\State $\statepath^{(\rootnode)} \gets [\sta] + ([\ins] \times \len_\rootnode) + [\fin]$  \Comment{State path for fictional branch above root node}
-\State $\statepath \gets \{ (\rootnode,\statepath^{(\rootnode)}) \}$ \Comment{Dictionary from nodes to state paths above them}
-\State \For{branches $b \in \tree$}
-\State $m \gets \anc(b)$
-\State $n \gets \desc(b)$
-\State $\statepath_n \gets \mostprobablepath(\pairwise_{mn})$
-\Comment{State path for branch above $n$}
-\EndFor
-\State $j \gets \{ (n,1): n \in \nodeset \}$  \Comment{Sequence cursors}
-\State $k \gets \{ (n,1): n \in \nodeset \}$  \Comment{State path cursors}
-\State $\msa \gets \emptyset$
-\State \While{$\statepath_{\rootnode,k_\rootnode} \neq \fin$}
-\State $m \gets \rootnode$
-\State \For{$n \in \postordernodes$}
-\State \If{$\statepath_{n,k_n+1} = \ins$}
-\State $m \gets n$
-\State \algforbreak
-\EndIf
-\EndFor
-\State $a \gets \emptyset$  \Comment{Column coords: $a \in \dicts(\nodeset,\naturals)$}
-\State $U \gets [m]$  \Comment{Unexpanded nodes}
-\State \While{$|U| > 0$}
-\State $m \gets \pop(U)$
-\State $k_m \gets k_m + 1$
-\State $i \gets \statepath_{m,k_m}$
-\State \If{$i \in \{\mat,\ins\}$}
-\State $a_m \gets j_m$
-\State $j_m \gets j_m + 1$
-\EndIf
-\State \If{$i \neq \del$}
-\State \For{$n \in \children(m,\tree)$}
-\State $U \gets U + [n]$
-\EndFor
-\EndIf
-\EndWhile
-\State \If{$a \neq \emptyset$}
-\State $r \gets \keys(a)$
-\State $\msa \gets \msa \cup \{ (r,a) \}$
-\EndIf
-\EndWhile
-\\
-\Return $\msa$
-\end{algorithmic}
-\end{algorithm}
-*/
+/**
+ * Constructs a multiple sequence alignment from a History object.
+ * 
+ * This function implements the core algorithm for building an MSA from the tree
+ * and pairwise alignments stored in a History. It performs a postorder traversal
+ * of the tree, using state paths to coordinate the alignment construction.
+ * 
+ * The algorithm follows the mathematical description in the technical documentation,
+ * using cursors to track positions in sequences and building columns incrementally.
+ * 
+ * @param history The evolutionary history containing tree, alignments, and sequences
+ * @returns A multiple sequence alignment representing the history
+ */
 export function BuildMSA(history: History): MSA {
   const { tree, seqLen, pairwise } = history;
 
@@ -150,8 +112,19 @@ export function BuildMSA(history: History): MSA {
   return msa;
 }
 
-
-// Parse a tree alignment from a Newick tree file and gapped FASTA file
+/**
+ * Parses a Newick tree and FASTA alignment into a History object.
+ * 
+ * This function combines tree topology from a Newick string with sequence alignment
+ * data from a FASTA format string. It handles the conversion from string-based
+ * formats to the internal History representation.
+ * 
+ * @param newickFormatString Newick-format phylogenetic tree string
+ * @param fastaFormatString FASTA-format alignment string
+ * @param alphabet The sequence alphabet
+ * @param gapChar Character representing gaps in the alignment (default: '-')
+ * @returns Object containing the parsed History and corresponding MSA
+ */
 export function parseNewickAndFasta(
   newickFormatString: string,
   fastaFormatString: string,
@@ -172,6 +145,16 @@ export function parseNewickAndFasta(
   return parseTreeAndMSA(newickFormatString, rowMap, alphabet, gapChar);
 }
 
+/**
+ * Extracts pairwise alignments from an MSA for all branches in a tree.
+ * 
+ * This function builds a complete pairwise alignment map by extracting
+ * the alignment between every pair of nodes connected by a branch in the tree.
+ * 
+ * @param msa The multiple sequence alignment
+ * @param tree The phylogenetic tree
+ * @returns Map from branch keys to pairwise alignments
+ */
 export function GetPairwiseAlignmentMap (msa: MSA, tree: Tree): PairwiseAlignmentMap {
   const pairwise: PairwiseAlignmentMap = new Map<BranchKey, PairwiseAlignment>();
   for (const b of tree) {
@@ -181,7 +164,20 @@ export function GetPairwiseAlignmentMap (msa: MSA, tree: Tree): PairwiseAlignmen
   }
   return pairwise;
 }
-// Parse a Newick tree and MSA from a Newick string and a map of Node names to alignment rows
+
+/**
+ * Parses a Newick tree and MSA from string representations.
+ * 
+ * This is the core parsing function that handles the conversion from external
+ * string formats to the internal History representation. It coordinates the
+ * parsing of both tree topology and alignment data.
+ * 
+ * @param newick Newick-format tree string
+ * @param rowMap Map from node names to their alignment strings
+ * @param alphabet The sequence alphabet
+ * @param gapChar Character representing gaps (default: '-')
+ * @returns Object containing the parsed History and MSA
+ */
 export function parseTreeAndMSA(
   newick: string,
   rowMap: Map<string, string>,
@@ -214,8 +210,18 @@ export function parseTreeAndMSA(
   return { history, msa };
 }
 
-
-// Parse a tree and alignment from a Stockholm file
+/**
+ * Parses a Stockholm format alignment file.
+ * 
+ * The Stockholm format combines phylogenetic tree information with
+ * multiple sequence alignment data in a single file. This function
+ * extracts both components and creates a History object.
+ * 
+ * @param stockholmFormatString Stockholm format string
+ * @param alphabet The sequence alphabet
+ * @param gapChar Character representing gaps (default: '-')
+ * @returns Object containing the parsed History and MSA
+ */
 export function parseStockholm(
   stockholmFormatString: string,
   alphabet: Alphabet,
@@ -247,6 +253,19 @@ export function parseStockholm(
   return parseTreeAndMSA(newick, rowMap, alphabet, gapChar);
 }
 
+/**
+ * Converts a History object to Stockholm format.
+ * 
+ * This function performs the inverse operation of parseStockholm,
+ * converting the internal History representation back to the
+ * Stockholm format for output.
+ * 
+ * @param history The evolutionary history to convert
+ * @param alphabet The sequence alphabet
+ * @param gapChar Character to use for gaps (default: '-')
+ * @param wildChar Character to use for wildcard positions (default: '*')
+ * @returns Stockholm format string representation
+ */
 export function historyToStockholm (
   history: History,
   alphabet: Alphabet,
@@ -299,45 +318,33 @@ export function historyToStockholm (
   return lines.join('\n') + '\n';
 }
 
-
-// EnvelopeCoordinates: [MSAColumn, MSAColumn][] // List of MSAColumn-pairs representing start and end coordinates for local envelopes
+/**
+ * Represents coordinates for alignment envelopes in MSA space.
+ * Contains start and end MSA columns, or null if no envelope is defined.
+ */
 export type EnvelopeCoordinates = [MSAColumn, MSAColumn] | null;
 
-// PairwiseEnvelopeCoordinates: [[SeqPos, SeqPos], [SeqPos, SeqPos]] | null // List of pairs of SeqPos representing start and end coordinates for local envelopes
+/**
+ * Represents coordinates for pairwise alignment envelopes.
+ * Contains arrays of sequence position pairs, or null if no envelope is defined.
+ */
 export type PairwiseEnvelopeCoordinates = [SeqPos, SeqPos][] | null;
 
-/*
-The following bookkeeping algorithms involve combining or splitting histories
-in various ways:
-\begin{itemize}
-    \item \algoref{addbranch}: join two histories by adding a branch
-    \item \algoref{deletebranch}: split a history in two by deleting a branch
-    \item \algoref{splitbranch}: add a midpoint node to a branch
-    \item \algoref{mergebranches}: remove a midpoint node from a branch
-    \item \algoref{makesubtree}: form a sub-history from a designated set of nodes
-\end{itemize}
-*/
-
-// AddBranch: (m:Node,x:Node,hm:History,hx:History,lmx:BranchLength,amx:PairwiseAlignment) => History
-/*
-\begin{algorithm}
-\caption{$\addbranch(m,x,\history^{(m)},\history^{(x)},\ell,a)$}
-\alglabel{addbranch}
-\index{\addbranch}
-\algrequire{Two histories to be joined by a new branch}
-\algensure{Joined tree}
-\begin{algorithmic}
-\State $\nodeset^{(mx)} \gets \nodeset^{(m)} \cup \nodeset^{(x)}$
-\State $\tree^{(mx)} \gets \tree^{(m)} \cup \tree^{(x)} \cup \left\{ \canonical{mx} \right\}$
-\State $\branch^{(mx)} \gets \branch^{(m)} \cup \branch^{(x)} \cup \left\{ (\canonical{mx},\ell) \right\}$
-\State $\len^{(mx)} \gets \len^{(m)} \cup \len^{(x)}$
-\State $\pairwise^{(mx)} \gets \pairwise^{(m)} \cup \pairwise^{(x)} \cup \left\{ (\canonical{mx},a) \right\}$
-\State $\history^{(mx)} \gets \left( \nodeset^{(mx)}, \tree^{(mx)}, \branch^{(mx)}, \len^{(mx)}, \pairwise^{(mx)} \right)$
-\\
-\Return $\history^{(mx)}$
-\end{algorithmic}
-\end{algorithm}
-*/
+/**
+ * Adds a branch between two nodes, merging their histories.
+ * 
+ * This function implements the "AddBranch" operation described in the
+ * technical documentation. It combines two separate histories by
+ * connecting them with a new branch and its associated alignment.
+ * 
+ * @param m First node
+ * @param x Second node  
+ * @param hm History containing node m
+ * @param hx History containing node x
+ * @param tmx Branch length between m and x
+ * @param amx Pairwise alignment between m and x
+ * @returns New History with the branch added
+ */
 export function AddBranch(
   m: Node,
   x: Node,
@@ -366,25 +373,19 @@ export function AddBranch(
   };
 }
 
-// DeleteBranch: (m:Node,x:Node,History) => [m:History, x:History, lmx:BranchLength, amx:PairwiseAlignment]
-/*
-\begin{algorithm}
-\caption{$\deletebranch(m,x,\history)$}
-\alglabel{deletebranch}
-\index{\deletebranch}
-\algrequire{A history, and a designated branch to be deleted}
-\algensure{Two sub-histories, plus length and alignment of deleted branch}
-\begin{algorithmic}
-\State $\nodeset, \tree, \branch, \len, \pairwise \gets \history$
-\State $\nodeset^{(m)} \gets \descendants{x}\left(m,\nodeset\right)$
-\State $\nodeset^{(x)} \gets \descendants{m}\left(x,\nodeset\right)$
-\State $\history^{(m)} \gets \makesubtree \left( \nodeset^{(m)}, \history \right)$
-\State $\history^{(x)} \gets \makesubtree \left( \nodeset^{(x)}, \history \right)$
-\\
-\Return $\history^{(m)}, \history^{(x)}, \branch_{mx}, \pairwise_{mx}$
-\end{algorithmic}
-\end{algorithm}
-*/
+/**
+ * Removes a branch from a history, splitting it into two separate histories.
+ * 
+ * This function implements the "DeleteBranch" operation, which is the inverse
+ * of AddBranch. It splits a history at a specified branch, returning the
+ * two resulting subtree histories along with the branch information.
+ * 
+ * @param m First node of the branch to delete
+ * @param x Second node of the branch to delete
+ * @param history The history to modify
+ * @returns Tuple containing [history_m, history_x, branch_length, alignment]
+ * @throws Error if the branch doesn't exist in the history
+ */
 export function DeleteBranch(
   m: Node,
   x: Node,
@@ -408,25 +409,24 @@ export function DeleteBranch(
   return [historyM, historyX, lmx, amx];
 }
 
-// SplitBranch: (l:Node,m:Node,n:Node,History,llm:BranchLength,lmn:BranchLength,lm:SeqLen,alm:PairwiseAlignment,amn:PairwiseAlignment) => History
-/*
-
-\begin{algorithm}
-\caption{$\splitbranch(l,m,n,\history,\ell_{lm},\ell_{mn},\len_m,a_{lm},a_{mn})$}
-\alglabel{splitbranch}
-\index{\splitbranch}
-\algrequire{A history, a designated branch (l-n) to split by adding an intermediate node (m), and data on the split}
-\algensure{The modified history}
-\begin{algorithmic}
-\State $\history^{(l)},\history^{(n)},\ell',a' \gets \deletebranch(l,n,\history)$
-\State $\history^{(m)} \gets (\{m\},\emptyset,\emptyset,\{(m,\len_m\}),\emptyset)$
-\State $\history^{(lm)} \gets \addbranch(l,m,\history^{(l)},\history^{(m)},\ell_{lm},a_{lm})$
-\State $\history^{(lmn)} \gets \addbranch(m,n,\history^{(lmn)},\history^{(n)},\ell_{mn},a_{mn})$
-\\
-\Return $\history^{(lmn)}$
-\end{algorithmic}
-\end{algorithm}
-*/
+/**
+ * Splits a branch by inserting a new internal node.
+ * 
+ * This function implements the "SplitBranch" operation, replacing a single
+ * branch (l,n) with two branches (l,m) and (m,n) where m is a new internal node.
+ * This is commonly used in phylogenetic tree rearrangement operations.
+ * 
+ * @param l First terminal node
+ * @param m New internal node to insert
+ * @param n Second terminal node
+ * @param history The history to modify
+ * @param tlm Branch length from l to m
+ * @param tmn Branch length from m to n
+ * @param lm Sequence length at node m
+ * @param alm Pairwise alignment between l and m
+ * @param amn Pairwise alignment between m and n
+ * @returns New history with the branch split
+ */
 export function SplitBranch(
   l: Node,
   m: Node,
@@ -458,24 +458,19 @@ export function SplitBranch(
   return historyLMN;
 }
 
-// MergeBranches: (l:Node,m:Node,n:Node,History) => [hln:History, llm:BranchLength, hm:History]
-/*
-
-\begin{algorithm}
-\caption{$\mergebranches(l,m,n,\history)$}
-\alglabel{mergebranches}
-\index{\mergebranches}
-\algrequire{A history, and two designated adjacent branches to merge}
-\algensure{The modified history, and the sub-history for the midpoint node}
-\begin{algorithmic}
-\State $\history^{(lm)},\history^{(n)},\ell_{mn},a_{mn} \gets \deletebranch(m,n,\history)$
-\State $\history^{(l)},\history^{(m)},\ell_{lm},a_{lm} \gets \deletebranch(l,m,\history^{(lm)})$
-\State $\history^{(ln)} \gets \addbranch(l,n,\history^{(l)},\history^{(n)},\ell_{lm}+\ell_{mn},a_{lm}\compose a_{mn})$
-\\
-\Return $\history^{(ln)}$, $\ell_{lm}$, $\history^{(m)}$  \Comment{As long as $\nodedegree(m,\tree)=2$, $\history^{(m)}$ is just $m$}
-\end{algorithmic}
-\end{algorithm}
-*/
+/**
+ * Merges two adjacent branches by removing their common internal node.
+ * 
+ * This function implements the "MergeBranches" operation, which is the inverse
+ * of SplitBranch. It removes an internal node m and merges branches (l,m) and
+ * (m,n) into a single branch (l,n).
+ * 
+ * @param l First terminal node
+ * @param m Internal node to remove
+ * @param n Second terminal node
+ * @param history The history to modify
+ * @returns Tuple containing [merged_history, original_lm_length, removed_node_history]
+ */
 export function MergeBranches(
   l: Node,
   m: Node,
@@ -493,27 +488,17 @@ export function MergeBranches(
   return [historyLN, llm, historyM];
 }
 
-// MakeSubtree: (Set<Node>, History) => History
-/*
-
-\begin{algorithm}
-\caption{$\makesubtree(\nodeset',\history)$}
-\alglabel{makesubtree}
-\index{\makesubtree}
-\algrequire{A history, and a subset of nodes to select}
-\algensure{The selected sub-history}
-\begin{algorithmic}
-\State $\nodeset, \tree, \branch, \len, \pairwise \gets \history$
-\State $\tree' \gets \subtreeBranches(\tree,\nodeset')$
-\State $\branch' \gets \keysubset(\branch,\nodeset')$
-\State $\len' \gets \keysubset(\len,\nodeset')$
-\State $\pairwise' \gets \keysubset(\pairwise,\nodeset')$
-\State $\history' \gets \left( \nodeset', \tree', \branch', \len', \pairwise' \right)$
-\\
-\Return $\history'$
-\end{algorithmic}
-\end{algorithm}
-*/
+/**
+ * Extracts a subtree history from a larger history.
+ * 
+ * This function creates a new History object containing only the nodes
+ * and branches specified in the given node set. It's used to isolate
+ * portions of a larger evolutionary history for independent processing.
+ * 
+ * @param nodeset Set of nodes to include in the subtree
+ * @param history The source history
+ * @returns New History object containing only the specified subtree
+ */
 export function MakeSubtree(nodeset: Set<Node>, history: History): History {
   const subtreeBranches = new Set(
     Array.from(history.tree).map(parseBranch)
@@ -556,48 +541,23 @@ export function MakeSubtree(nodeset: Set<Node>, history: History): History {
   };
 }
 
-/*
-The following algorithms are used by MCMC moves to perform various tasks.
-\begin{itemize}
-    \item \algoref{makepairguide} - form a guide alignment by triangulating from known nodes and branches
-    \item \algoref{makeenvelope} - a wrapper that dispatches to \fullenvelope, \alignband\ or \localalignband, depending on the envelope parameters
-    \item \algoref{samplesubtree} - sample a subtree of a tree, by recursive probabilistic expansion of nodes
-\end{itemize}
 
-*/
-// MakePairGuide: (l:Node,m:Node,n:Node,x:Node,History,MSA,EnvelopeCoordinates) => [PairwiseAlignment, EnvelopeCoordinates]
-/*
-
-\begin{algorithm}
-\caption{$\makepairguide(l,m,n,x,\history,\guidemsa,\envcoords)$}
-\alglabel{makepairguide}
-\index{Local envelope coordinates ($\envcoords$)}
-\algrequire{A tree $\tree=(\nodeset,\ldots)$ to be attached by node $m \in \nodeset$ to $x \notin \nodeset$, and a guide MSA that is stale with respect to $m$ (but not w.r.t. $l,n \in \nodeset$ or $x$); also, optionally, local envelope start and end coordinates (node-to-position mappings) $\envcoords=[a_1,a_2]$ where each $a:\nodeset \to \naturals$ is a node-to-coordinate map for an alignment column from $\guidemsa$ that must include coordinates for nodes $l$, $n$, and $x$}
-\algensure{A pairwise alignment $\alpha^{(mx)}$ that can be used for the $m$-to-$x$ envelope, along with (if $\envcoords$ was supplied) a list $\envcoords^{(mx)}$ containing two ($m$-position,$x$-position) coordinate-pairs for the start and end positions of the local envelope}
-\begin{algorithmic}
-\State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
-\State $\ell_{lm} \gets \branch_{\canonical{ln}}$
-\State $\ell_{mn} \gets \branch_{\canonical{mn}}$
-\State $\msa \gets \buildmsa(\history)$
-\State \If{$\ell_{lm} < \ell_{mn}$}
-  \State $k \gets l$
-  \Else
-  \State $k \gets n$
-  \EndIf
-\State $\alpha^{(mx)} \gets \getpair_{mk}(\msa) \compose \getpair_{kx}(\guidemsa)$
-\State \If{$\envcoords$ is nonempty}
-  \State $a_1, a_2 \gets \envcoords$
-  \State $c_1 \gets (\alignedpos_{km}(a_1(k),\msa),a_1(x))$
-  \State $c_2 \gets (\alignedpos_{km}(a_2(k),\msa),a_2(x))$
-  \State $\envcoords^{(mx)} \gets [c_1, c_2]$
-\Else
-  \State $\envcoords^{(mx)} \gets []$
-\EndIf
-\\
-\Return $\alpha^{(mx)}, \envcoords^{(mx)}$
-\end{algorithmic}
-\end{algorithm}
-*/
+/**
+ * Creates a guide pairwise alignment between nodes m and x.
+ * 
+ * This function generates a guide alignment by composing existing alignments
+ * in the history and guide MSA. It determines the optimal path through the
+ * alignment space based on branch lengths and existing sequence relationships.
+ * 
+ * @param l First terminal node in the split branch
+ * @param m Internal node (midpoint)
+ * @param n Second terminal node in the split branch
+ * @param x Target node to align with m
+ * @param history Current evolutionary history
+ * @param guideMSA Guide multiple sequence alignment
+ * @param envCoords MSA envelope coordinates for constraining the alignment
+ * @returns Tuple containing [guide_alignment, pairwise_envelope_coordinates]
+ */
 export function MakePairGuide(
   l: Node,
   m: Node,
@@ -632,7 +592,18 @@ export function MakePairGuide(
   return [alphaMX, envCoordsMX];
 }
 
-// GetPairwiseEnvelopeCoordinates: (x:Node,y:Node,EnvelopeCoordinates) => PairwiseEnvelopeCoordinates
+/**
+ * Extracts pairwise envelope coordinates from MSA envelope coordinates.
+ * 
+ * This function converts MSA-level envelope coordinates (which specify columns
+ * in the multiple sequence alignment) to pairwise coordinates (which specify
+ * positions in two specific sequences).
+ * 
+ * @param x First node
+ * @param y Second node
+ * @param envCoords MSA envelope coordinates, or null if no envelope is defined
+ * @returns Pairwise envelope coordinates, or null if no envelope can be extracted
+ */
 export function GetPairwiseEnvelopeCoordinates(
   x: Node,
   y: Node,
@@ -661,28 +632,25 @@ export function GetPairwiseEnvelopeCoordinates(
   return [[xPos, yPos], [xEnd, yEnd]];
 } 
 
-// MakeEnvelope: (Lx:SeqLen,Ly:Seqlen,a:PairwiseAlignment,K:Integer,EnvelopeCoordinates) => PairwiseAlignment
-/*
-
-\begin{algorithm}
-\caption{$\makeenvelope(\len_x,\len_y,a,K,\envcoords)$}
-\alglabel{makeenvelope}
-\algrequire{Two sequence lengths, a pairwise alignment, a band width $K$ (set this to $\infty$ to bypass envelopes), and (optionally) envelope coordinates $\envcoords = [c_1,c_2]$ where $c_1,c_2 \in \naturals \times \naturals$ (set this to the empty list to use global rather than local envelopes)}
-\algensure{A pairwise alignment that can be used for the $m$-to-$x$ envelope}
-\begin{algorithmic}
-\State \If{$\envcoords$ is nonempty}
-  \State $c_1, c_2 \gets \envcoords$
-  \State $V \gets \localalignband(\len_x,\len_y,a,K,c_1,c_2)$
-\ElsIf{$K \neq \infty$}
-  \State $V \gets \alignband(\len_x,\len_y,a,K)$
-\Else
-  \State $V \gets \fullenvelope(\len_x,\len_y)$
-\EndIf
-\\
-\Return $V$
-\end{algorithmic}
-\end{algorithm}
-*/
+/**
+ * Creates an alignment envelope for pairwise sequence alignment.
+ * 
+ * This function constructs different types of alignment envelopes based on
+ * the provided parameters. It can create full envelopes, banded envelopes,
+ * or local envelopes depending on the band width and envelope coordinates.
+ * 
+ * Envelopes are used to constrain the dynamic programming search space during
+ * pairwise alignment, improving computational efficiency while maintaining
+ * alignment quality.
+ * 
+ * @param Lx Length of the first sequence
+ * @param Ly Length of the second sequence
+ * @param hmm The pairwise HMM model
+ * @param a Guide pairwise alignment
+ * @param K Band width (use Infinity for full envelope)
+ * @param envCoords Pairwise envelope coordinates, or null for default behavior
+ * @returns AlignmentEnvelope object constraining the alignment search space
+ */
 export function MakeEnvelope(
   Lx: SeqLen,
   Ly: SeqLen,

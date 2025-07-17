@@ -1,26 +1,62 @@
+/**
+ * A collection of mathematical utility functions and types for numerical computations,
+ * including log-sum-exp, hypergeometric functions, reproducible math operations,
+ * and randomization utilities.
+ *
+ * @packageDocumentation
+ *
+ * @remarks
+ * This module provides:
+ * - Type aliases for real and integer numbers.
+ * - Numerically stable log-sum-exp computation.
+ * - Hypergeometric function 2F1 for non-positive integer parameters, both in normal and log-space.
+ * - Fisher-Yates shuffle with a customizable random number generator.
+ * - A namespace for reproducible math functions (`Repro`) with custom implementations of `log` and `exp`.
+ * - A utility namespace (`Util`) with the same interface as Repro, wrapping the standard library implementations of `Math.log` and `Math.exp`.
+ *
+ * The functions are designed for use in probabilistic modeling, statistical computation,
+ * and reproducible scientific workflows.
+ */
 import { log } from "mathjs";
 
+/**
+ * Type representing a real number (floating-point).
+ */
 export type Real = number;
+
+/**
+ * Type representing an integer number.
+ */
 export type Integer = number;
 
 /**
- * Compute the log-sum-exp of a list of numbers.
- * @param values List of numbers.
- * @returns The log-sum-exp of the input values.
+ * Computes the log-sum-exp of an array of numbers.
+ * 
+ * This function computes log(sum(exp(x_i))) in a numerically stable way
+ * by factoring out the maximum value to prevent overflow/underflow.
+ * 
+ * @param arr Array of numbers in log space
+ * @returns The log-sum-exp of the input values
  */
 export function logSumExp(arr: Real[]): Real {
   const max = Math.max(...arr);
-  return max + Repro.log(arr.reduce((sum, val) => sum + Repro.exp(val - max), 0));
+  return max + Util.log(arr.reduce((sum, val) => sum + Util.exp(val - max), 0));
 }
 
 /**
- * Hypergeometric 2F1(a,b;c;z)
- * @param a 
- * @param b 
- * @param c
- * @param z 
- * @returns sum_{k=0}^{min(-a,-b)} ((a)_k (b)_k / (c)_k) * z^k
-*/
+ * Computes the hypergeometric function 2F1(a,b;c;z) for non-positive integer a,b.
+ * 
+ * This function computes the hypergeometric series sum_{k=0}^{min(-a,-b)} ((a)_k (b)_k / (c)_k) * z^k
+ * where (x)_k is the Pochhammer symbol (rising factorial).
+ * 
+ * Used in the gap probability calculations for phylogenetic alignment HMMs.
+ * 
+ * @param a First parameter (must be non-positive integer)
+ * @param b Second parameter (must be non-positive integer)
+ * @param c Third parameter (must be non-negative integer)
+ * @param z Argument
+ * @returns The value of the hypergeometric function
+ */
 export function hypergeom2F1(a: Integer, b: Integer, c: Integer, z: Real): Real {
   if (!(a <= 0 && Math.floor(a) === a && b <= 0 && Math.floor(b) === b))
     throw new Error('a and b must be non-positive integers');
@@ -48,15 +84,18 @@ export function hypergeom2F1(a: Integer, b: Integer, c: Integer, z: Real): Real 
   return sum;
 }
 
-
 /**
- * Log of hypergeometric 2F1(a,b;c;z)
- * @param a 
- * @param b 
- * @param c
- * @param z 
- * @returns log sum_{k=0}^{min(-a,-b)} ((a)_k (b)_k / (c)_k) * z^k
-*/
+ * Computes the log of the hypergeometric function 2F1(a,b;c;z) for non-positive integer a,b.
+ * 
+ * This is the log-space version of hypergeom2F1, which is numerically more stable
+ * for small values. It computes log(2F1(a,b;c;z)) using log-space arithmetic.
+ * 
+ * @param a First parameter (must be non-positive integer)
+ * @param b Second parameter (must be non-positive integer)
+ * @param c Third parameter (must be non-negative integer)
+ * @param z Argument
+ * @returns The log of the hypergeometric function value
+ */
 export function logHypergeom2F1(a: Integer, b: Integer, c: Integer, z: Real): Real {
   if (!(a <= 0 && Math.floor(a) === a && b <= 0 && Math.floor(b) === b))
     throw new Error('a and b must be non-positive integers');
@@ -64,7 +103,7 @@ export function logHypergeom2F1(a: Integer, b: Integer, c: Integer, z: Real): Re
     throw new Error('c must be a non-negative integer');
   
   const max_k = Math.min(-a, -b);
-  const log_z = Repro.log(z);
+  const log_z = Util.log(z);
   
   let poch_a = 0;  // log (a)_k
   let poch_b = 0;  // log (b)_k
@@ -74,10 +113,10 @@ export function logHypergeom2F1(a: Integer, b: Integer, c: Integer, z: Real): Re
   let sum = [pow + poch_a + poch_b - poch_c - k_factorial]; // Initial term for k=0
   
   for (let k = 1; k <= max_k; k++) {
-    poch_a += Repro.log(1 - a - k);
-    poch_b += Repro.log(1 - k - b);
-    poch_c += Repro.log(c + k - 1);
-    k_factorial += Repro.log(k);
+    poch_a += Util.log(1 - a - k);
+    poch_b += Util.log(1 - k - b);
+    poch_c += Util.log(c + k - 1);
+    k_factorial += Util.log(k);
     pow += log_z;
     sum.push (pow + poch_a + poch_b - poch_c - k_factorial); // Add term for current k
   }
@@ -85,8 +124,22 @@ export function logHypergeom2F1(a: Integer, b: Integer, c: Integer, z: Real): Re
   return logSumExp(sum);
 }
 
+/**
+ * Type representing a stateful random number generator function.
+ * Should return values in the range [0, 1).
+ */
 export type RandomNumberGenerator = () => Real;  // Stateful random number generator
 
+/**
+ * Performs a Fisher-Yates shuffle on an array using a provided random number generator.
+ * 
+ * This algorithm generates a random permutation of the input array elements
+ * in O(n) time with uniform distribution over all possible permutations.
+ * 
+ * @param rng Random number generator function
+ * @param array Array to shuffle
+ * @returns A new shuffled array (original array is not modified)
+ */
 export function fisherYatesShuffle<T>(rng: RandomNumberGenerator, array: T[]): T[] {
   const shuffled = [...array];
   for (let i = shuffled.length - 1; i > 0; i--) {
@@ -96,54 +149,84 @@ export function fisherYatesShuffle<T>(rng: RandomNumberGenerator, array: T[]): T
   return shuffled;
 }
 
-// Reproducible implementations of log and exp functions
-export function logApprox(x: Real): Real {
-  if (x <= 0) return NaN;
-  if (x === 1) return 0;
+/**
+ * Namespace for reproducible mathematical functions.
+ * 
+ * This namespace provides implementations of common mathematical functions
+ * that may behave differently across platforms. By using these implementations,
+ * we ensure reproducible results across different environments.
+ */
+export namespace RUtil {
+  /**
+   * Approximates the natural logarithm function.
+   * 
+   * @param x Input value (must be positive)
+   * @returns Natural logarithm of x
+   */
+  export function log(x: Real): Real {
+    if (x <= 0) return NaN;
+    if (x === 1) return 0;
 
-  // Decompose x into mantissa m and exponent e such that x = m * 2^e, m in [0.5, 1)
-  const e = Math.floor(Math.log2(x));
-  const m = x / Math.pow(2, e);
+    // Decompose x into mantissa m and exponent e such that x = m * 2^e, m in [0.5, 1)
+    const e = Math.floor(Math.log2(x));
+    const m = x / Math.pow(2, e);
 
-  // Change of base: ln(x) = ln(m * 2^e) = ln(m) + e * ln(2)
-  const ln2 = 0.6931471805599453;
+    // Change of base: ln(x) = ln(m * 2^e) = ln(m) + e * ln(2)
+    const ln2 = 0.6931471805599453;
 
-  // For m close to 1, use log(1 + y) ≈ y - y²/2 + y³/3 - y⁴/4 + ... (alternating series)
-  const y = m - 1;
-  const y2 = y * y;
-  const y3 = y2 * y;
-  const y4 = y3 * y;
-  const y5 = y4 * y;
+    // For m close to 1, use log(1 + y) ≈ y - y²/2 + y³/3 - y⁴/4 + ... (alternating series)
+    const y = m - 1;
+    const y2 = y * y;
+    const y3 = y2 * y;
+    const y4 = y3 * y;
+    const y5 = y4 * y;
 
-  // 5-term Taylor series centered at y = 0
-  const ln_m = y - y2 / 2 + y3 / 3 - y4 / 4 + y5 / 5;
+    // 5-term Taylor series centered at y = 0
+    const ln_m = y - y2 / 2 + y3 / 3 - y4 / 4 + y5 / 5;
 
-  return ln_m + e * ln2;
+    return ln_m + e * ln2;
+  }
+
+  /**
+   * Approximates the exponential function.
+   * 
+   * @param x Input value
+   * @returns e^x
+   */
+  export function exp(x: Real): Real {
+    if (x === 0) return 1;
+    if (x < -709) return 0; // Underflow limit for double precision
+    if (x > 709) return Infinity; // Overflow
+
+    const ln2_inv = 1.4426950408889634; // 1 / ln(2)
+    const ln2 = 0.6931471805599453;
+
+    // Reduce: x = n * ln(2) + r, where r in [-ln(2)/2, ln(2)/2]
+    const n = Math.round(x * ln2_inv);
+    const r = x - n * ln2;
+
+    // Compute exp(r) with a 6th-degree Taylor polynomial
+    const r2 = r * r;
+    const r3 = r2 * r;
+    const r4 = r3 * r;
+    const r5 = r4 * r;
+    const r6 = r5 * r;
+
+    const exp_r = 1 + r + r2 / 2 + r3 / 6 + r4 / 24 + r5 / 120 + r6 / 720;
+
+    // Reconstruct: exp(x) = exp(r) * 2^n
+    return exp_r * Math.pow(2, n);
+  }
 }
 
-export function expApprox(x: Real): Real {
-  if (x === 0) return 1;
-  if (x < -709) return 0; // Underflow limit for double precision
-  if (x > 709) return Infinity; // Overflow
-
-  const ln2_inv = 1.4426950408889634; // 1 / ln(2)
-  const ln2 = 0.6931471805599453;
-
-  // Reduce: x = n * ln(2) + r, where r in [-ln(2)/2, ln(2)/2]
-  const n = Math.round(x * ln2_inv);
-  const r = x - n * ln2;
-
-  // Compute exp(r) with a 6th-degree Taylor polynomial
-  const r2 = r * r;
-  const r3 = r2 * r;
-  const r4 = r3 * r;
-  const r5 = r4 * r;
-  const r6 = r5 * r;
-
-  const exp_r = 1 + r + r2 / 2 + r3 / 6 + r4 / 24 + r5 / 120 + r6 / 720;
-
-  // Reconstruct: exp(x) = exp(r) * 2^n
-  return exp_r * Math.pow(2, n);
-}
-
-export const Repro = { log: Math.log, exp: Math.exp, logSumExp };
+/**
+ * Namespace for standard mathematical utility functions.
+ *
+ * This namespace provides simple wrappers around the standard `Math.log` and `Math.exp`
+ * functions for convenience. For reproducible results across platforms, consider using
+ * the {@link RUtil} namespace instead.
+ */
+export namespace Util {
+  export function exp(x: Real): Real { return Math.exp(x); }
+  export function log(x: Real): Real { return Math.log(x); }
+};
