@@ -2,7 +2,14 @@ import { Integer, Real } from './mathutil';
 import * as math from 'mathjs';
 import { Alphabet, SymIndex, AlphabetMapping } from './sequence';
 
-// Interface for rate matrices
+/**
+ * Interface for rate matrices used in evolutionary models.
+ * 
+ * A rate matrix Q describes the instantaneous rates of change between
+ * different states (e.g., DNA bases, amino acids) in continuous-time
+ * Markov chains. The matrix exponentiation P(t) = exp(Qt) gives the
+ * transition probabilities over time t.
+ */
 export interface RateMatrix {
   getSize(): SymIndex;
   getConnectedComponents(): SymIndex[][];
@@ -12,11 +19,24 @@ export interface RateMatrix {
   getEqmProbs(): Real[];
 }
 
+/**
+ * Dense implementation of a rate matrix.
+ * 
+ * This class provides a straightforward implementation of a rate matrix
+ * using a dense 2D array. It supports common operations like matrix
+ * exponentiation for computing transition probabilities.
+ */
 export class DenseRateMatrix implements RateMatrix {
   private matrix: Real[][];
   private alphabetMapping: AlphabetMapping;
   private eqmProbs: Real[];
 
+  /**
+   * Creates a new dense rate matrix.
+   * 
+   * @param alphabetMapping Mapping between observed and augmented alphabets
+   * @param eqmProbs Optional equilibrium probabilities (defaults to uniform)
+   */
   constructor(alphabetMapping: AlphabetMapping, eqmProbs?: Real[]) {
     this.alphabetMapping = alphabetMapping;
     const size = alphabetMapping.observedAlph.length;
@@ -24,17 +44,33 @@ export class DenseRateMatrix implements RateMatrix {
     this.eqmProbs = eqmProbs ? [...eqmProbs] : Array(size).fill(1 / size);
   }
 
-  // Set the matrix element at (i, j)
+  /**
+   * Sets the rate from state i to state j.
+   * 
+   * @param i Source state index
+   * @param j Target state index
+   * @param value Rate value
+   */
   setRate(i: SymIndex, j: SymIndex, value: Real): void {
     this.matrix[i][j] = value;
   }
 
-  // Set the equilibrium probability for state i
+  /**
+   * Sets the equilibrium probability for a specific state.
+   * 
+   * @param i State index
+   * @param value Equilibrium probability
+   */
   setProb(i: SymIndex, value: Real): void {
     this.eqmProbs[i] = value;
   }
 
-  // Set all equilibrium probabilities at once
+  /**
+   * Sets all equilibrium probabilities at once.
+   * 
+   * @param probs Array of equilibrium probabilities
+   * @throws Error if array length doesn't match matrix size
+   */
   setProbs(probs: Real[]): void {
     if (probs.length !== this.eqmProbs.length) {
       throw new Error('setProbs: length mismatch');
@@ -44,12 +80,21 @@ export class DenseRateMatrix implements RateMatrix {
     }
   }
 
-  // Get the equilibrium probabilities
+  /**
+   * Returns a copy of the equilibrium probabilities.
+   * 
+   * @returns Array of equilibrium probabilities
+   */
   getEqmProbs(): Real[] {
     return [...this.eqmProbs];
   }
 
-  // Adjust diagonal elements so that row sums are zero
+  /**
+   * Adjusts diagonal elements so that each row sums to zero.
+   * 
+   * This is required for a valid rate matrix where the diagonal elements
+   * represent the negative sum of all off-diagonal elements in each row.
+   */
   setNegativeDiagonal(): void {
     for (let i = 0; i < this.matrix.length; i++) {
       const rowSum = this.matrix[i].reduce((sum, val) => sum + val, 0);
@@ -57,14 +102,27 @@ export class DenseRateMatrix implements RateMatrix {
     }
   }
 
-  // Exponentiate the matrix for a given time parameter
+  /**
+   * Computes the matrix exponential exp(Qt) for transition probabilities.
+   * 
+   * @param time The time parameter t
+   * @returns The matrix exponential exp(Qt)
+   */
   exp(time: Real): math.Matrix {
     const mathMatrix = math.matrix(this.matrix);
     const scaledMatrix = math.multiply(mathMatrix, time) as math.Matrix;
     return math.expm(scaledMatrix) ;
   }
 
-  // Joint distribution at time t, i.e. P(i,j|t) = pi[i] * exp(rate[i][j]*t)
+  /**
+   * Computes the joint distribution matrix P(i,j|t) = π[i] * exp(Qt)[i,j].
+   * 
+   * This gives the probability of observing state j at time t given that
+   * the process started in state i, weighted by the equilibrium probability π[i].
+   * 
+   * @param t The time parameter
+   * @returns The joint distribution matrix
+   */
   joint(t: Real): math.Matrix {
     const eqmProbs = this.getEqmProbs();
     const expMatrix = this.exp(t);
@@ -78,22 +136,41 @@ export class DenseRateMatrix implements RateMatrix {
     return jointMatrix;
   }
 
-  // Return the matrix as a SparseMatrix
+  /**
+   * Returns the rate matrix as a math.Matrix object.
+   * 
+   * @returns The rate matrix
+   */
   getMatrix(): math.Matrix {
     return math.matrix(this.matrix);
   }
 
-  // Return the size of the matrix
+  /**
+   * Returns the size (number of states) of the rate matrix.
+   * 
+   * @returns The matrix size
+   */
   getSize(): SymIndex {
     return this.matrix.length;
   }
 
-  // Return a partition of the state space (single clique containing all states)
+  /**
+   * Returns the connected components of the rate matrix.
+   * 
+   * For a dense rate matrix, this typically returns a single component
+   * containing all states, assuming the matrix is irreducible.
+   * 
+   * @returns Array of connected components, each containing state indices
+   */
   getConnectedComponents(): SymIndex[][] {
     return [Array.from({ length: this.matrix.length }, (_, i) => i)];
   }
 
-  // Return the AlphabetMapping
+  /**
+   * Returns the alphabet mapping associated with this rate matrix.
+   * 
+   * @returns The alphabet mapping
+   */
   getAlphabetMapping(): AlphabetMapping {
     return this.alphabetMapping;
   }

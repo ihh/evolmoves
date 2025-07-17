@@ -1,11 +1,15 @@
-import { Integer, Real, Repro, logSumExp, RandomNumberGenerator } from './mathutil'
+import { Integer, Real, Util, logSumExp, RandomNumberGenerator } from './mathutil'
 import { PairHMM, StateIndex, PairHMMStateType, StatePath } from './hmm'
 import { SeqPos, SeqLen } from './sequence'
 import { AlignmentEnvelope } from './envelope'
 import { PairwiseAlignment } from './pairalign'
 import { LogProfile } from './felsenstein'
 
-/** Enumeration for Smide HMM state indices.
+/**
+ * Enumeration for SMIDE HMM state indices.
+ * 
+ * SMIDE stands for Start-Match-Insert-Delete-End, the canonical
+ * five-state structure for pairwise sequence alignment HMMs.
  */
 export const enum SmideStateIndex {
   SmideStateS = 0, // Start state
@@ -15,7 +19,13 @@ export const enum SmideStateIndex {
   SmideStateE = 4, // End state
 }
 
-// SmidePairHMM is a class implementing the PairHMM interface for Pair HMMs with five states {S, M, I, D, E}.
+/**
+ * Implementation of a pairwise HMM with the SMIDE structure.
+ * 
+ * This class provides a concrete implementation of the PairHMM interface
+ * using the standard five-state structure: Start, Match, Insert, Delete, End.
+ * It supports parameterized transition and emission probabilities.
+ */
 export class SmidePairHMM implements PairHMM {
   private alphabet: string[];
   private nStates: Integer;
@@ -25,6 +35,11 @@ export class SmidePairHMM implements PairHMM {
   private ins: Real[];  // Emission weights for entering insert state, size alphabet.length
   private del: Real[];  // Emission weights for entering delete state, size alphabet.length
 
+  /**
+   * Creates a new SMIDE pairwise HMM.
+   * 
+   * @param alphabet The sequence alphabet
+   */
   constructor(alphabet: string[]) {
     this.alphabet = alphabet;
     this.nStates = 5; // S, M, I, D, E
@@ -34,14 +49,29 @@ export class SmidePairHMM implements PairHMM {
     this.del = Array(this.alphabet.length).fill(0);
   }
 
+  /**
+   * Returns the number of states in the HMM.
+   * 
+   * @returns The number of states (always 5 for SMIDE)
+   */
   getNumStates(): Integer {
     return this.nStates;
   }
 
+  /**
+   * Returns the sequence alphabet.
+   * 
+   * @returns The alphabet array
+   */
   getAlphabet(): string[] {
     return this.alphabet;
   }
 
+  /**
+   * Returns the state type function for classifying states.
+   * 
+   * @returns Function that maps state indices to their types
+   */
   getStateTypeFunction(): (state: StateIndex) => PairHMMStateType {
     return (state: StateIndex) => ((state >= SmideStateIndex.SmideStateS && state <= SmideStateIndex.SmideStateD)
                                     ? (state as PairHMMStateType)
@@ -50,6 +80,11 @@ export class SmidePairHMM implements PairHMM {
                                        : PairHMMStateType.StateTypeN));
   }
 
+  /**
+   * Returns the emission function for computing emission probabilities.
+   * 
+   * @returns Function that computes emission probabilities for state/symbol combinations
+   */
   getEmissionFunction(): (state: StateIndex, ancestorSymbol: SeqPos | null, descendantSymbol: SeqPos | null) => Real {
     return (state: StateIndex, ancestorSymbol: SeqPos | null, descendantSymbol: SeqPos | null): Real => {
       if (state === SmideStateIndex.SmideStateS || state === SmideStateIndex.SmideStateE) {
@@ -71,30 +106,57 @@ export class SmidePairHMM implements PairHMM {
     };
   }
 
-    getTransitionMatrix(): Real[][] {
-        // return deep copy of this.trans
-        return this.trans.map(row => [...row]);
-    }
+  /**
+   * Returns a copy of the transition matrix.
+   * 
+   * @returns Deep copy of the transition probability matrix
+   */
+  getTransitionMatrix(): Real[][] {
+      // return deep copy of this.trans
+      return this.trans.map(row => [...row]);
+  }
 
-    // More accessors for the writeable parameters specific to this class
-    setTransitionMatrixEntry(fromState: StateIndex, toState: StateIndex, value: Real): void {
-        if (fromState < 0 || fromState >= this.nStates || toState < 0 || toState >= this.nStates) {
-            throw new Error('Invalid state index');
-        }
-        this.trans[fromState][toState] = value;
-    }
+  /**
+   * Sets a specific entry in the transition matrix.
+   * 
+   * @param fromState Source state index
+   * @param toState Target state index
+   * @param value Transition probability
+   * @throws Error if state indices are invalid
+   */
+  setTransitionMatrixEntry(fromState: StateIndex, toState: StateIndex, value: Real): void {
+      if (fromState < 0 || fromState >= this.nStates || toState < 0 || toState >= this.nStates) {
+          throw new Error('Invalid state index');
+      }
+      this.trans[fromState][toState] = value;
+  }
 
-    getSubstitutionMatrix(): Real[][] {
-        // return deep copy of this.sub
-        return this.sub.map(row => [...row]);
-    }
+  /**
+   * Returns a copy of the substitution matrix.
+   * 
+   * @returns Deep copy of the substitution probability matrix
+   */
+  getSubstitutionMatrix(): Real[][] {
+      // return deep copy of this.sub
+      return this.sub.map(row => [...row]);
+  }
 
-    getInsertionProbabilities(): Real[] {
-        // return deep copy of this.ins
-        return [...this.ins];
-    }
+  /**
+   * Returns a copy of the insertion probabilities.
+   * 
+   * @returns Deep copy of the insertion probability array
+   */
+  getInsertionProbabilities(): Real[] {
+      // return deep copy of this.ins
+      return [...this.ins];
+  }
 
-    getDeletionProbabilities(): Real[] {
+  /**
+   * Returns a copy of the deletion probabilities.
+   * 
+   * @returns Deep copy of the deletion probability array
+   */
+  getDeletionProbabilities(): Real[] {
         // return deep copy of this.del
         return [...this.del];
     }
@@ -357,7 +419,7 @@ export class SmideForwardMatrix {
       let acc = 0;
       let chosenIdx = 0;
       for (let idx = 0; idx < candidates.length; ++idx) {
-        const prob = Repro.exp(logProbs[idx] - logSum);
+        const prob = Util.exp(logProbs[idx] - logSum);
         acc += prob;
         if (r <= acc) {
           chosenIdx = idx;
@@ -411,7 +473,7 @@ $F \equiv \fwdmatrix(\seqx,\seqy,V,M)$}
     this.y = y;
     this.envelope = envelope;
 
-    this.logTrans = hmm.getTransitionMatrix().map(row => row.map(Repro.log));
+    this.logTrans = hmm.getTransitionMatrix().map(row => row.map(Util.log));
 
     const alphabetSize = hmm.getAlphabet().length;
     const alphabetSymbolIndices = Array.from({ length: alphabetSize }, (_, i) => i);
@@ -424,12 +486,12 @@ $F \equiv \fwdmatrix(\seqx,\seqy,V,M)$}
     for (let i = 0; i < alphabetSize; i++) {
       for (let j = 0; j < alphabetSize; j++) {
         const subProb = hmm.getEmissionFunction()(SmideStateIndex.SmideStateM, i, j);
-        this.logSub[i][j] = Repro.log(subProb);
+        this.logSub[i][j] = Util.log(subProb);
       }
       const insProb = hmm.getEmissionFunction()(SmideStateIndex.SmideStateI, null, i);
       const delProb = hmm.getEmissionFunction()(SmideStateIndex.SmideStateD, i, null);
-      this.logIns[i] = Repro.log(insProb);
-      this.logDel[i] = Repro.log(delProb);
+      this.logIns[i] = Util.log(insProb);
+      this.logDel[i] = Util.log(delProb);
       for (let j = 0; j < alphabetSize; j++) {
         if (insProb > 0 && delProb > 0) {
           this.logOdds[i][j] = this.logSub[i][j] - (this.logDel[i] + this.logIns[j]);
@@ -440,12 +502,12 @@ $F \equiv \fwdmatrix(\seqx,\seqy,V,M)$}
     }
 
     // Precompute baseline total log probabilities for insertions and deletions
-    this.logDelTotal = x.reduce((sum, xi) => sum + logSumExp(xi.map((xij, j) => Repro.log(xij) + this.logDel[j])), 0);
-    this.logInsTotal = y.reduce((sum, yi) => sum + logSumExp(yi.map((yij, j) => Repro.log(yij) + this.logIns[j])), 0);
+    this.logDelTotal = x.reduce((sum, xi) => sum + logSumExp(xi.map((xij, j) => Util.log(xij) + this.logDel[j])), 0);
+    this.logInsTotal = y.reduce((sum, yi) => sum + logSumExp(yi.map((yij, j) => Util.log(yij) + this.logIns[j])), 0);
     // Precompute log_x_odds matrix
     this.logXOdds = x.map((_xi, i) => alphabetSymbolIndices.map((j) => 
-        logSumExp (alphabetSymbolIndices.map((k) => Repro.log(x[k][j]) + this.logSub[k][j]))));
-    this.logY = y.map(yi => yi.map((yij) => Repro.log(yij)));
+        logSumExp (alphabetSymbolIndices.map((k) => Util.log(x[k][j]) + this.logSub[k][j]))));
+    this.logY = y.map(yi => yi.map((yij) => Util.log(yij)));
 
     // Initialize the Forward matrix with -Infinity
     this.logF = Array.from({ length: this.x.length }, () =>
