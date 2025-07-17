@@ -1,22 +1,36 @@
 
-import { Integer, Real, Repro, logSumExp, RandomNumberGenerator } from "./mathutil";
+import { Integer, Real, Util, logSumExp, RandomNumberGenerator } from "./mathutil";
 import { RateMatrix } from "./submat";
 import { PairHMM, PairHMMStateType, StateIndex, StatePath, StateTransitionMatrix, EmissionFunction, StateTypeFunction } from './hmm';
 import { SmidePairHMM, SmideStateIndex } from "./smide";
 import { Alphabet, SymIndex } from "./sequence";
 import { all } from "mathjs";
 
+/**
+ * Parameters for the TKF92 indel model.
+ * 
+ * The TKF92 model describes insertions and deletions as a birth-death process on indivisible multi-residue fragments.
+ * It approximates the more complex GGI model while remaining computationally tractable.
+ */
 export type TKF92IndelParams = {
     lambda: Real; // insertion rate
     mu: Real;     // deletion rate
     r: Real;      // probability of match extension
 };
 
+/**
+ * Combined parameters for the TKF92 model including both substitution and indel components.
+ */
 export type TKF92Params = {
     sub: RateMatrix; // substitution rate matrix
     indel: TKF92IndelParams;
 };
 
+/**
+ * Derived probabilities for the TKF92 model computed from the basic parameters.
+ * 
+ * These probabilities are used in the transition matrices of the corresponding HMMs.
+ */
 export type TKFProbs = {
     alpha: Real;
     beta: Real;
@@ -28,10 +42,20 @@ export type TKFProbs = {
     exp_Qt: Real[][]; // exp_Qt[i][j] = P(descendant=j|ancestor=i) for 0 <= i,j < pi.size()
 };
 
+/**
+ * Computes the derived probabilities for the TKF92 model at a given time.
+ * 
+ * This function transforms the basic TKF92 parameters into the specific probabilities
+ * needed for the HMM transition matrices, incorporating the evolutionary time.
+ * 
+ * @param params The TKF92 model parameters
+ * @param t The evolutionary time (branch length)
+ * @returns The computed probabilities for use in HMM construction
+ */
 export function ComputeTKFProbs(params: TKF92Params, t: Real): TKFProbs {
     const { lambda, mu, r } = params.indel;
-    const exp_neg_mu_t = Repro.exp(-mu * t);
-    const exp_neg_lambda_t = Repro.exp(-lambda * t);
+    const exp_neg_mu_t = Util.exp(-mu * t);
+    const exp_neg_lambda_t = Util.exp(-lambda * t);
 
     const alpha = exp_neg_mu_t;
     const numerator = lambda * (exp_neg_lambda_t - exp_neg_mu_t);
@@ -48,8 +72,23 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real): TKFProbs {
     return { alpha, beta, gamma, kappa, nu, alphabet, pi, exp_Qt };
 }
 
-// TKF92JointPairHMM: subclass of SmidePairHMM, constructor takes (TKF92Params, t: Real)
+/**
+ * Joint pairwise HMM for the TKF92 model.
+ * 
+ * This HMM computes the joint probability P(X,Y) for two sequences X and Y
+ * evolved from a common ancestor under the TKF92 model. It's used for
+ * computing the likelihood of observing both sequences.
+ * 
+ * The HMM has states S (start), M (match), I (insert), D (delete), and E (end).
+ * Transition probabilities are derived from the TKF92 parameters and evolutionary time.
+ */
 export class TKF92JointPairHMM extends SmidePairHMM {
+    /**
+     * Constructs a TKF92 joint pairwise HMM.
+     * 
+     * @param params The TKF92 model parameters
+     * @param t The evolutionary time (branch length)
+     */
     constructor(params: TKF92Params, t: Real) {
         const probs = ComputeTKFProbs(params, t);
         // Build the transition matrix as per the latex definition
@@ -82,8 +121,23 @@ export class TKF92JointPairHMM extends SmidePairHMM {
     }
 }
 
-// TKF92CondPairHMM: subclass of SmidePairHMM, constructor takes (TKF92Params, t: Real)
+/**
+ * Conditional pairwise HMM for the TKF92 model.
+ * 
+ * This HMM computes the conditional probability P(Y|X) for sequence Y
+ * given ancestor sequence X under the TKF92 model. It's used for
+ * forward-backward algorithms and sequence alignment.
+ * 
+ * The transition probabilities are normalized to condition on the
+ * ancestor sequence X.
+ */
 export class TKF92CondPairHMM extends SmidePairHMM {
+    /**
+     * Constructs a TKF92 conditional pairwise HMM.
+     * 
+     * @param params The TKF92 model parameters
+     * @param t The evolutionary time (branch length)
+     */
     constructor(params: TKF92Params, t: Real) {
         const probs = ComputeTKFProbs(params, t);
         const { alpha, beta, gamma, kappa, nu } = probs;
@@ -110,7 +164,13 @@ export class TKF92CondPairHMM extends SmidePairHMM {
     }
 }
 
-// TriadStateIndex: Enum of 13 states for TriadHMM
+/**
+ * Enumeration of states in the Triad HMM.
+ * 
+ * The Triad HMM models the evolution along two consecutive branches (grandparent->parent->child).
+ * It has 13 states representing different combinations of matches, insertions, and deletions
+ * on the two branches.
+ */
 export enum TriadStateIndex {
     SS = 0,
     sI = 1,
@@ -127,7 +187,12 @@ export enum TriadStateIndex {
     EE = 12
 }
 
-// State type function TriadStateType(state: TriadStateIndex): PairHMMStateType;
+/**
+ * Maps a Triad state to its corresponding PairHMM state type.
+ * 
+ * @param state The Triad state
+ * @returns The corresponding PairHMM state type
+ */
 export function TriadStateType(state: TriadStateIndex): PairHMMStateType {
     switch (state) {
         case TriadStateIndex.SS:
@@ -154,7 +219,15 @@ export function TriadStateType(state: TriadStateIndex): PairHMMStateType {
     }
 }
 
-// Map a TriadStateIndex to a pair of SmideStateIndex's
+/**
+ * Maps a Triad state to a pair of corresponding SMIDE states.
+ * 
+ * The Triad HMM can be decomposed into two separate pairwise HMMs,
+ * each following the SMIDE (Start-Match-Insert-Delete-End) structure.
+ * 
+ * @param state The Triad state
+ * @returns A pair of SMIDE states [first_lineage, second_lineage]
+ */
 export function TriadStateToSmideStates(state: TriadStateIndex): [SmideStateIndex, SmideStateIndex] {
     switch (state) {
         case TriadStateIndex.SS:
@@ -188,16 +261,31 @@ export function TriadStateToSmideStates(state: TriadStateIndex): [SmideStateInde
     }
 }
 
+/**
+ * Alphabet for representing middle sequences in the Triad HMM.
+ * 
+ * The middle sequence encodes the evolutionary history at internal nodes,
+ * with symbols representing different evolutionary events.
+ */
 export const MidAlphabet: Alphabet = ['N', 'M', 'I', 'D'];
 
+/**
+ * Enumeration of symbol indices in the middle alphabet.
+ */
 export enum MidAlphabetSymIndex {
-    M = 1,
-    I = 2,
-    D = 3
+    M = 1,  // Match
+    I = 2,  // Insert
+    D = 3   // Delete
 }
 
-// TriadHMM
-// Implements PairHMM interface where the input is empty & the output is a MidAlphabet sequence
+/**
+ * Triad HMM implementation.
+ * 
+ * The Triad HMM models the joint evolution of three sequences: an ancestor
+ * and two descendants. It implements the PairHMM interface where the input
+ * is empty and the output is a MidAlphabet sequence representing the
+ * evolutionary history.
+ */
 // Exposes direct write methods on the underlying transition matrix, to allow TriadElim to modify it
 
 export class TriadHMM implements PairHMM {
@@ -364,7 +452,7 @@ export class TriadForwardMatrix {
         // DP
         const emitFunc = model.getEmissionFunction();
         const trans = model.getTransitionMatrix();
-        const logTrans = trans.map(row => row.map(p => Repro.log(p)));
+        const logTrans = trans.map(row => row.map(p => Util.log(p)));
         const allStates : TriadStateIndex[] = Array.from({ length: this.nStates }, (_, i) => i as TriadStateIndex);
         const allEmitStates : TriadStateIndex[] = allStates.filter(s => s !== TriadStateIndex.SS && s !== TriadStateIndex.EE && s !== TriadStateIndex.ID);
         for (let pos = 1; pos < this.pathLength; pos++) {
@@ -393,7 +481,7 @@ export class TriadForwardMatrix {
 
         const emitFunc = this.model.getEmissionFunction();
         const trans = this.model.getTransitionMatrix();
-        const logTrans = trans.map(row => row.map(p => Repro.log(p)));
+        const logTrans = trans.map(row => row.map(p => Util.log(p)));
         const allStates : TriadStateIndex[] = Array.from({ length: this.nStates }, (_, i) => i as TriadStateIndex);
 
         let logProb = 0;
@@ -405,14 +493,14 @@ export class TriadForwardMatrix {
             const maxLogIncoming = Math.max(...logIncoming);
             const shiftedLogIncoming = logIncoming.map((l:Real) => l - maxLogIncoming); // Normalize for numerical stability
             const norm = logSumExp(shiftedLogIncoming);
-            const pIncoming = shiftedLogIncoming.map((l: Real) => Repro.exp(l - norm)); // Convert to probabilities
+            const pIncoming = shiftedLogIncoming.map((l: Real) => Util.exp(l - norm)); // Convert to probabilities
             let r: Real = rng();
             let prev: TriadStateIndex = 0;
             while (pIncoming[prev] < r && prev < this.nStates) {
                 r -= pIncoming[prev];
                 prev++;
             }
-            logProb += Repro.log(pIncoming[prev]);
+            logProb += Util.log(pIncoming[prev]);
             path.unshift(prev);
             state = prev;
             pos--;
@@ -471,7 +559,7 @@ export function TriadRestoreNullState(
             const pK = [pDirect / (pDirect + pIndirect), pIndirect / (pDirect + pIndirect)];
             const idx = rng() < pK[0] ? 0 : 1;
             k = kNext[idx];
-            logProb += Repro.log(pK[idx]);
+            logProb += Util.log(pK[idx]);
             restored.unshift(k);
             if (k === i) break;
         }

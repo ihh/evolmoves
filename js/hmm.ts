@@ -1,4 +1,4 @@
-import { Integer, Real, RandomNumberGenerator, Repro } from './mathutil'
+import { Integer, Real, RandomNumberGenerator, Util } from './mathutil'
 import { Alphabet, SymIndex, SeqPos, SeqLen } from './sequence';
 import { hypergeom2F1, logHypergeom2F1, logSumExp } from './mathutil';
 import { PairwiseAlignment } from './pairalign';
@@ -6,6 +6,9 @@ import { LogProfile } from './felsenstein';
 
 /**
  * Enumeration for Pair HMM state types.
+ * 
+ * These types classify the different kinds of states in a pairwise HMM
+ * used for sequence alignment and evolutionary modeling.
  */
 export const enum PairHMMStateType {
   StateTypeS = 0, // Start state
@@ -17,25 +20,27 @@ export const enum PairHMMStateType {
 }
 
 /**
- * Type for a state index.
+ * Type for a state index in a Pair HMM.
+ * States are indexed by integers starting from 0.
  */
 export type StateIndex = Integer;
 
 /**
  * Type for a state type function.
- * Maps a state index to its type (PairHMMState).
+ * Maps a state index to its corresponding state type (PairHMMStateType).
  */
 export type StateTypeFunction = (state: StateIndex) => PairHMMStateType;
 
 /**
  * Type for a state transition probability matrix.
- * Represents the transition probabilities between states.
+ * Entry [i][j] represents the probability of transitioning from state i to state j.
  */
 export type StateTransitionMatrix = Real[][];
 
 /**
- * Type for an emission function.
+ * Type for an emission function in a Pair HMM.
  * Maps a state index and two symbols (or null for gaps) to an emission probability.
+ * Used to compute the probability of observing specific symbol pairs in different states.
  */
 export type EmissionFunction = (
   state: StateIndex,
@@ -44,7 +49,12 @@ export type EmissionFunction = (
 ) => Real;
 
 /** 
- * Pair HMM interface. Exports number of states, alphabet, transition matrix, emission function, and state type function.
+ * Interface for Pair HMM implementations.
+ * 
+ * A Pair HMM models the evolutionary relationship between two sequences,
+ * incorporating both substitutions and indels (insertions/deletions).
+ * This interface provides access to the essential components: states, alphabet,
+ * transition probabilities, emission probabilities, and state classifications.
  */
 export interface PairHMM {
   getNumStates(): Integer;
@@ -55,7 +65,15 @@ export interface PairHMM {
 };
 
 /**
- * Helpers to get the start and end states of a Pair HMM, by looking for the state types.
+ * Finds a state of a specific type in a Pair HMM.
+ * 
+ * This helper function searches through all states to find one matching
+ * the specified type. It ensures that exactly one state of the given type exists.
+ * 
+ * @param hmm The Pair HMM to search
+ * @param type The state type to find
+ * @returns The state index of the matching state
+ * @throws Error if no state or multiple states of the specified type are found
  */
 export function findStateByType(hmm: PairHMM, type: PairHMMStateType): StateIndex {
     const numStates = hmm.getNumStates();
@@ -68,47 +86,82 @@ export function findStateByType(hmm: PairHMM, type: PairHMMStateType): StateInde
     return statesOfType[0];
 }
 
+/**
+ * Returns the start state of a Pair HMM.
+ * 
+ * @param hmm The Pair HMM
+ * @returns The state index of the start state
+ */
 export function getStartState(hmm: PairHMM): StateIndex {
     return findStateByType(hmm, PairHMMStateType.StateTypeS);
 }
 
+/**
+ * Returns the end state of a Pair HMM.
+ * 
+ * @param hmm The Pair HMM
+ * @returns The state index of the end state
+ */
 export function getEndState(hmm: PairHMM): StateIndex {
     return findStateByType(hmm, PairHMMStateType.StateTypeE);
 }
 
+/**
+ * Returns the match state of a Pair HMM.
+ * 
+ * @param hmm The Pair HMM
+ * @returns The state index of the match state
+ */
 export function getMatchState(hmm: PairHMM): StateIndex {
     return findStateByType(hmm, PairHMMStateType.StateTypeM);
 }
+
+/**
+ * Returns the insert state of a Pair HMM.
+ * 
+ * @param hmm The Pair HMM
+ * @returns The state index of the insert state
+ */
 export function getInsertState(hmm: PairHMM): StateIndex {
     return findStateByType(hmm, PairHMMStateType.StateTypeI);
 }
+
+/**
+ * Returns the delete state of a Pair HMM.
+ * 
+ * @param hmm The Pair HMM
+ * @returns The state index of the delete state
+ */
 export function getDeleteState(hmm: PairHMM): StateIndex {
     return findStateByType(hmm, PairHMMStateType.StateTypeD);
 }
 
-// precompute logs of emission and transition matrix
-
 /**
- * GapProb
- * Calculates the sum of probabilities of all paths from X to Y via i deletes (D) and j inserts (I).
- * @param hmm PairHMM instance.
- * @param X Start state index.
- * @param Y End state index.
- * @param I Insert state index.
- * @param D Delete state index.
- * @param i Total number of deletes in the path.
- * @param j Total number of inserts in the path.
- * @returns Sampled path as an array of StateIndex.
+ * Calculates the sum of probabilities of all paths from state X to state Y 
+ * via a specified number of deletions and insertions.
+ * 
+ * This function implements the "gap probability" calculation described in the
+ * phylogenetic alignment literature. It uses hypergeometric functions to
+ * efficiently sum over all possible orderings of indel events.
+ * 
+ * @param hmm The Pair HMM instance
+ * @param X Start state index
+ * @param Y End state index
+ * @param I Insert state index
+ * @param D Delete state index
+ * @param i Total number of deletions in the path
+ * @param j Total number of insertions in the path
+ * @returns The sum of probabilities over all valid paths
  */
-export function GapProb (
-  hmm: PairHMM,
-  X: StateIndex,
-  Y: StateIndex,
-  I: StateIndex,
-  D: StateIndex,
-  i: Integer,
-  j: Integer
-) : Real {
+export function GapProb(
+    hmm: PairHMM,
+    X: StateIndex,
+    Y: StateIndex,
+    I: StateIndex,
+    D: StateIndex,
+    i: Integer,
+    j: Integer
+): Real {
   const transitionMatrix = hmm.getTransitionMatrix();
   const a = transitionMatrix[X][Y];
   const b = transitionMatrix[X][I];
@@ -128,19 +181,23 @@ export function GapProb (
               ((j > 1 ? hypergeom2F1(1-i,2-j,2,z)*(j-1)*z*b*r*f : 0)
              + hypergeom2F1(1-i,1-j,1,z)*(b*h*p + c*q*f)
              + (i > 1 ? hypergeom2F1(2-i,1-j,2,z)*(i-1)*z*c*g*p : 0));
-};
+}
 
 /**
- * logGapProb
- * Calculates the log of the sum of probabilities of all paths from X to Y via i deletes (D) and j inserts (I).
- * @param hmm PairHMM instance.
- * @param X Start state index.
- * @param Y End state index.
- * @param I Insert state index.
- * @param D Delete state index.
- * @param i Total number of deletes in the path.
- * @param j Total number of inserts in the path.
- * @returns Sampled path as an array of StateIndex.
+ * Calculates the log of the sum of probabilities of all paths from state X to state Y 
+ * via a specified number of deletions and insertions.
+ * 
+ * This is the log-space version of GapProb, which is numerically more stable
+ * for small probabilities. It uses log-space arithmetic throughout.
+ * 
+ * @param hmm The Pair HMM instance
+ * @param X Start state index
+ * @param Y End state index
+ * @param I Insert state index
+ * @param D Delete state index
+ * @param i Total number of deletions in the path
+ * @param j Total number of insertions in the path
+ * @returns The log of the sum of probabilities over all valid paths
  */
 export function logGapProb (
   hmm: PairHMM,
@@ -163,27 +220,32 @@ export function logGapProb (
   const r = transitionMatrix[D][D];
   const z = h*q/(g*r);
   if (i === 0) {
-    return j === 0 ? Repro.log(a) : Repro.log(b*f) + (j-1) * Repro.log(g);
+    return j === 0 ? Util.log(a) : Util.log(b*f) + (j-1) * Util.log(g);
   } else if (j === 0)
-    return Repro.log(c*p) + (i-1) * Repro.log(r);
+    return Util.log(c*p) + (i-1) * Util.log(r);
 
-  return (j-1) * Repro.log(g) + (i-1) * Repro.log(r) + logSumExp(
-              [(j > 1 ? logHypergeom2F1(1-i,2-j,2,z) + Repro.log(z*(j-1)*b*r*f) : -Infinity),
-               (logHypergeom2F1(1-i,1-j,1,z) + Repro.log (b*h*p + c*q*f)),
-               (i > 1 ? logHypergeom2F1(2-i,1-j,2,z) + Repro.log(z*(i-1)*c*g*p) : -Infinity)]);
-};
+  return (j-1) * Util.log(g) + (i-1) * Util.log(r) + logSumExp(
+              [(j > 1 ? logHypergeom2F1(1-i,2-j,2,z) + Util.log(z*(j-1)*b*r*f) : -Infinity),
+               (logHypergeom2F1(1-i,1-j,1,z) + Util.log (b*h*p + c*q*f)),
+               (i > 1 ? logHypergeom2F1(2-i,1-j,2,z) + Util.log(z*(i-1)*c*g*p) : -Infinity)]);
+}
 
 /**
- * GapTraceback algorithm.
- * Samples a path from X to Y via i deletes (D) and j inserts (I).
- * @param hmm PairHMM instance.
- * @param X Start state index.
- * @param Y End state index.
- * @param I Insert state index.
- * @param D Delete state index.
- * @param i Total number of deletes in the path.
- * @param j Total number of inserts in the path.
- * @returns Sampled path as an array of StateIndex.
+ * Samples a path from state X to state Y via a specified number of deletions and insertions.
+ * 
+ * This function implements the "gap traceback" algorithm that stochastically samples
+ * one of the possible paths contributing to the gap probability calculation.
+ * It uses the transition probabilities to guide the sampling process.
+ * 
+ * @param rng Random number generator for sampling
+ * @param hmm The Pair HMM instance
+ * @param X Start state index
+ * @param Y End state index
+ * @param I Insert state index
+ * @param D Delete state index
+ * @param i Total number of deletions in the path
+ * @param j Total number of insertions in the path
+ * @returns Sampled path as an array of StateIndex
  */
 export function GapTraceback(
   rng: RandomNumberGenerator,
@@ -232,9 +294,9 @@ export function initGapTracebackState(
     if (j === 0)
       return 1;
     // Compute probabilities for choosing delete or insert
-    const log_qDelete = logGapProb(hmm, X, D, I, D, i - 1, j) + Repro.log(transitionMatrix[D][currentState]);
-    const log_qInsert = logGapProb(hmm, X, I, I, D, i, j - 1) + Repro.log(transitionMatrix[I][currentState]);
-    return Repro.exp (log_qDelete - logSumExp ([log_qDelete, log_qInsert]));
+    const log_qDelete = logGapProb(hmm, X, D, I, D, i - 1, j) + Util.log(transitionMatrix[D][currentState]);
+    const log_qInsert = logGapProb(hmm, X, I, I, D, i, j - 1) + Util.log(transitionMatrix[I][currentState]);
+    return Util.exp (log_qDelete - logSumExp ([log_qDelete, log_qInsert]));
   };
 
   const update : (prevState : StateIndex) => void = (prevState) => {
@@ -272,7 +334,7 @@ export function logPathTransProb(hmm: PairHMM, path: StatePath): Real {
     if (transProb == 0)
       return -Infinity;
 
-    logProb += Repro.log(transProb);
+    logProb += Util.log(transProb);
   }
 
   return logProb;
@@ -309,7 +371,7 @@ export function logPairAlignEmitProb(
     let sum : Real[] = [];
     for (let ancestorSymbol = 0; ancestorSymbol < profileX[x].length; ancestorSymbol++)
       for (let descendantSymbol = 0; descendantSymbol < profileY[y].length; descendantSymbol++)
-        sum.push (profileX[x][ancestorSymbol] + profileY[y][descendantSymbol] + Repro.log(emissionFunction(matchState, ancestorSymbol, descendantSymbol)));
+        sum.push (profileX[x][ancestorSymbol] + profileY[y][descendantSymbol] + Util.log(emissionFunction(matchState, ancestorSymbol, descendantSymbol)));
     logProb += logSumExp(sum);
     visitedX.add(x);
     visitedY.add(y);
@@ -319,7 +381,7 @@ export function logPairAlignEmitProb(
     if (!visitedY.has(y)) {
     let sum : Real[] = [];
       for (let descendantSymbol = 0; descendantSymbol < profileY[y].length; descendantSymbol++)
-        sum.push (profileY[y][descendantSymbol] + Repro.log(emissionFunction(insertState, null, descendantSymbol)));
+        sum.push (profileY[y][descendantSymbol] + Util.log(emissionFunction(insertState, null, descendantSymbol)));
       logProb += logSumExp(sum);
     }
   }
@@ -328,7 +390,7 @@ export function logPairAlignEmitProb(
     if (!visitedX.has(x)) {
     let sum : Real[] = [];
       for (let ancestorSymbol = 0; ancestorSymbol < profileX[x].length; ancestorSymbol++)
-        sum.push (profileX[x][ancestorSymbol] + Repro.log(emissionFunction(deleteState, ancestorSymbol, null)));
+        sum.push (profileX[x][ancestorSymbol] + Util.log(emissionFunction(deleteState, ancestorSymbol, null)));
       logProb += logSumExp(sum);
     }
   }

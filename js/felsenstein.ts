@@ -1,4 +1,4 @@
-import { Integer, Real, Repro } from './mathutil';
+import { Integer, Real, Util } from './mathutil';
 import { BranchKey, BranchLengthMap, Tree, Node, Children, postorderTraversal, SubtreeRoot, canonicalBranch, GetTreeNodes } from './tree';
 import { SymIndex, NodeSymMap, NodeSeqMap, AugmentedSymMap, invertObservedSym, SymDistribution, SymLogDistribution } from './sequence';
 import { RateMatrix } from './submat';
@@ -7,9 +7,22 @@ import { History, BuildMSA } from './history';
 import { logSumExp } from './mathutil';
 import * as math from 'mathjs';
 
+/**
+ * Maps branches to their corresponding matrix exponentials.
+ */
 export type BranchMatrixExponentials = Map<BranchKey, math.Matrix>;
+
+/**
+ * Maps branches to their corresponding log matrix exponentials.
+ */
 export type BranchMatrixLogExponentials = Map<BranchKey, math.Matrix>;
 
+/**
+ * Precomputed parameters for efficient Felsenstein algorithm execution.
+ * 
+ * Contains all the data structures needed for the Felsenstein pruning algorithm,
+ * precomputed to avoid redundant calculations across multiple likelihood evaluations.
+ */
 export type PrecomputedFelsensteinParams = {
   branchMatrixLogExponentials: BranchMatrixLogExponentials; // Store elementwise logs of matrix exponentials
   invertedObservationMap: AugmentedSymMap;
@@ -21,11 +34,17 @@ export type PrecomputedFelsensteinParams = {
 };
 
 /**
- * Precompute matrix exponentials for all branches of a tree using a given RateMatrix and BranchLengths.
- * Also compute the inverted observation map using the AlphabetMapping from the RateMatrix.
- * Additionally, compute the list of nodes in postorder traversal, maxNode, maxSymIndex, and parent-to-children map.
- * Store the elementwise logs of the branch matrix exponentials.
- * Compute logPi as the log of the equilibrium probabilities from the rateMatrix.
+ * Precomputes matrix exponentials and other data structures for the Felsenstein algorithm.
+ * 
+ * This function performs the expensive computations that can be reused across multiple
+ * likelihood calculations, including matrix exponentiation for all branches and
+ * various tree traversal orderings.
+ * 
+ * @param rateMatrix The substitution rate matrix
+ * @param branchLengths Map from branches to their lengths
+ * @param tree The phylogenetic tree
+ * @param root The root node
+ * @returns Precomputed parameters for the Felsenstein algorithm
  */
 export function precomputeFelsensteinParams(
   rateMatrix: RateMatrix,
@@ -37,7 +56,7 @@ export function precomputeFelsensteinParams(
 
   for (const [branchKey, length] of branchLengths.entries()) {
     const matrix = rateMatrix.exp(length);
-    const logMatrix = math.map(matrix, (value) => Repro.log(value)) as math.Matrix;
+    const logMatrix = math.map(matrix, (value) => Util.log(value)) as math.Matrix;
     branchMatrixLogExponentials.set(branchKey, logMatrix);
   }
 
@@ -58,7 +77,7 @@ export function precomputeFelsensteinParams(
 
   // Compute logPi from equilibrium probabilities
   const eqmProbs = rateMatrix.getEqmProbs();
-  const logPi = eqmProbs.map(p => Repro.log(p));
+  const logPi = eqmProbs.map(p => Util.log(p));
 
   return {
     branchMatrixLogExponentials,
@@ -71,14 +90,26 @@ export function precomputeFelsensteinParams(
   };
 }
 
+/**
+ * Represents the Felsenstein matrix used in the pruning algorithm.
+ * 
+ * This is a 2D array where element [i][j] contains the log-likelihood
+ * at node i for character state j. The matrix is computed bottom-up
+ * from the leaves to the root of the tree.
+ */
 export type FelsensteinMatrix = Real[][]; // 2D array of log-likelihoods indexed by node and symbol index
 
 /**
- * Compute the FelsensteinMatrix for a given tree and input data.
- * @param params PrecomputedFelsensteinParams containing precomputed data.
- * @param msaColumn MSA column data (object of type MSAColumn).
- * @param colResidues Map of leaf nodes to observed symbols.
- * @returns FelsensteinMatrix
+ * Computes the Felsenstein matrix for a given MSA column.
+ * 
+ * This function implements the classic Felsenstein pruning algorithm for
+ * computing the likelihood of a single column in a multiple sequence alignment.
+ * It processes nodes in postorder, computing conditional likelihoods bottom-up.
+ * 
+ * @param params Precomputed parameters for the Felsenstein algorithm
+ * @param msaColumn MSA column data
+ * @param colResidues Map of leaf nodes to observed symbols in this column
+ * @returns The Felsenstein matrix containing conditional likelihoods
  */
 export function computeFelsensteinMatrix(
   params: PrecomputedFelsensteinParams,
@@ -160,7 +191,6 @@ export function ColumnLogProfile(
  * @param tree Tree structure.
  * @param params Precomputed Felsenstein parameters.
  * @param root Root node of the tree.
- * @param logPi Prior log probabilities for each symbol.
  * @returns Log probability for the column.
  */
 export function ColumnLogProb(
