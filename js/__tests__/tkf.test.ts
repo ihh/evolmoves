@@ -1,7 +1,6 @@
 import {
   TKF92IndelParams,
   TKF92Params,
-  TKFProbs,
   ComputeTKFProbs,
   TKF92JointPairHMM,
   TKF92CondPairHMM,
@@ -20,7 +19,7 @@ import { DenseRateMatrix } from '../submat';
 import { SmideStateIndex, SmideForwardMatrix } from '../smide';
 import { createDummyAlphabetMapping } from '../sequence';
 import { PairHMMStateType } from '../hmm';
-import { logPathTransProb, StatePathToPairAlign, logPairAlignProb } from '../hmm';
+import { logPathTransProb } from '../hmm';
 import { LogProfile } from '../felsenstein';
 import { FullEnvelope } from '../envelope';
 import { Real, Util, logSumExp } from '../mathutil';

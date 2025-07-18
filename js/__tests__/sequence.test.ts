@@ -1,4 +1,4 @@
-import { Alphabet, AlphSym, SymIndex, Sequence, lookupSymIndex, symbolsToSequence, LatentAlphabetMapping, invertObservedSym } from '../sequence';
+import { Alphabet, lookupSymIndex, symbolsToSequence, LatentAlphabetMapping, invertObservedSym } from '../sequence';
 
 describe('lookupSymIndex', () => {
   const alphabet: Alphabet = ['A', 'C', 'G', 'T'];
