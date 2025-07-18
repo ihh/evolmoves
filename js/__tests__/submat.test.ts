@@ -57,6 +57,58 @@ describe('DenseRateMatrix', () => {
     expect(resultMatrix.get([3, 0])).toBeCloseTo(0.31269606679464046);
   });
 
+  it('should match Jukes-Cantor model exponential closed form', () => {
+    // Jukes-Cantor model: all off-diagonal rates equal
+    // This is one of the few models with a known closed-form matrix exponential,
+    // making it ideal for testing numerical matrix exponentiation accuracy
+    const alpha = 0.5; // substitution rate
+    const t = 1.2; // time
+    
+    const jcMatrix = new DenseRateMatrix(alphabetMapping);
+    // Set all off-diagonal rates to alpha
+    for (let i = 0; i < 4; i++) {
+      for (let j = 0; j < 4; j++) {
+        if (i !== j) {
+          jcMatrix.setRate(i, j, alpha);
+        }
+      }
+    }
+    jcMatrix.setNegativeDiagonal();
+    
+    // Compute matrix exponential using DenseRateMatrix
+    const computedExp = jcMatrix.exp(t);
+    
+    // Closed form solution for Jukes-Cantor:
+    // P_ii(t) = 1/4 + 3/4 * exp(-4*alpha*t)
+    // P_ij(t) = 1/4 - 1/4 * exp(-4*alpha*t) for i != j
+    const expTerm = Math.exp(-4 * alpha * t);
+    const expectedDiagonal = 0.25 + 0.75 * expTerm;
+    const expectedOffDiagonal = 0.25 - 0.25 * expTerm;
+    
+    // Test diagonal elements
+    for (let i = 0; i < 4; i++) {
+      expect(computedExp.get([i, i])).toBeCloseTo(expectedDiagonal, 10);
+    }
+    
+    // Test off-diagonal elements
+    for (let i = 0; i < 4; i++) {
+      for (let j = 0; j < 4; j++) {
+        if (i !== j) {
+          expect(computedExp.get([i, j])).toBeCloseTo(expectedOffDiagonal, 10);
+        }
+      }
+    }
+    
+    // Verify that rows sum to 1 (stochastic matrix property)
+    for (let i = 0; i < 4; i++) {
+      let rowSum = 0;
+      for (let j = 0; j < 4; j++) {
+        rowSum += computedExp.get([i, j]);
+      }
+      expect(rowSum).toBeCloseTo(1.0, 10);
+    }
+  });
+
   it('setProb and getEqmProbs work', () => {
     const alphabet = ['A', 'C', 'G', 'T'];
     const mapping = { observedAlph: alphabet, augmentedAlph: alphabet, observedSym: (i: number) => i };
