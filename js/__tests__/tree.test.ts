@@ -10,7 +10,6 @@ import {
   Desc,
   SubtreeBranches,
   SubtreeRoot,
-  parseBranch,
   postorderTraversal,
   Tree,
   parseNewick

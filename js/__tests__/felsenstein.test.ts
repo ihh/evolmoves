@@ -3,14 +3,12 @@ import { BuildMSA, parseStockholm } from '../history';
 import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
 import { BranchLengthMap, canonicalBranch, Tree } from '../tree';
 import { createDummyAlphabetMapping, NodeSymMap } from '../sequence';
-import { MSAColumn, ColumnResidues } from '../msa';
+import { MSAColumn } from '../msa';
 import { Util, logSumExp } from '../mathutil';
 import { cigarTreeFromHistory } from '../cigartree';
 
 import { readFileSync } from 'fs';
 import * as path from 'path';
-import * as math from 'mathjs';
-import { log } from 'console';
 
 test('precomputeFelsensteinParams computes log matrix exponentials and inverted observation map', () => {
   const alphabet = ['A', 'B'];

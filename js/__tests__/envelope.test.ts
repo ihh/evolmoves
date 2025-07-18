@@ -1,7 +1,7 @@
 import { StatePathEnvelope, CoordEnvelope, FullEnvelope, AlignmentBandedEnvelope, LocalAlignmentEnvelope } from '../envelope';
 import { PairwiseAlignment } from '../pairalign';
 import { PairHMM, PairHMMStateType, StateTypeFunction, StateIndex } from '../hmm';
-import { SymIndex, SeqLen, SeqPos } from '../sequence';
+import { SymIndex } from '../sequence';
 
 
 const mockMatchProb = 0.7;

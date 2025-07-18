@@ -4,7 +4,7 @@ import { BuildMSA, History, historyToStockholm, parseStockholm, parseNewickAndFa
      PairwiseEnvelopeCoordinates, EnvelopeCoordinates } from '../history';
 import { PairwiseAlignment, PairwiseAlignmentMap } from '../pairalign';
 import { SeqLen, SeqLenMap, NodeSeqMap, Alphabet, SeqPos, createDummyAlphabetMapping } from '../sequence';
-import { Tree, GetTreeNodes, BranchLengthMap, canonicalBranch, BranchKey, Node, SubtreeBranches } from '../tree';
+import { Tree, GetTreeNodes, BranchLengthMap, canonicalBranch, BranchKey, Node } from '../tree';
 import { TKF92JointPairHMM, TKF92IndelParams } from '../tkf';
 import { DenseRateMatrix, RateMatrix } from '../submat';
 

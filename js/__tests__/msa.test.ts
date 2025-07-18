@@ -1,9 +1,8 @@
-import { GetPair, AlignedPos, MSA, MSAColumn, ColumnNodes, ColumnResidues, parseMSA, NodeNameMap, MSALengths, MSAToGappedFasta } from '../msa';
-import { BuildMSA, History, parseStockholm, parseNewickAndFasta } from '../history';
-import { PairwiseAlignment, PairwiseAlignmentMap } from '../pairalign';
-import { Sequence, SeqLen, SeqLenMap, NodeSymMap, NodeSeqMap, symbolsToSequence, lookupSymIndex, Alphabet, SymIndex, SeqPos } from '../sequence';
-import { Tree, BranchLengthMap, canonicalBranch, BranchKey, Node, Branch } from '../tree';
-import { cigarTreeFromHistory } from '../cigartree';
+import { GetPair, AlignedPos, MSA, MSAColumn, ColumnNodes, ColumnResidues, parseMSA } from '../msa';
+import { BuildMSA } from '../history';
+import { PairwiseAlignment } from '../pairalign';
+import { Sequence, SeqLen, SeqLenMap, NodeSymMap, symbolsToSequence, lookupSymIndex, Alphabet, SymIndex, SeqPos } from '../sequence';
+import { BranchKey, Node } from '../tree';
 
 import * as path from 'path';
 import { readFileSync } from 'fs';

@@ -1,4 +1,3 @@
-import * as math from 'mathjs';
 import { DenseRateMatrix, BlockyRateMatrix, denseRateMatrixFromJSON, blockyRateMatrixFromJSON } from '../submat';
 import { AlphabetMapping, createDummyAlphabetMapping } from '../sequence';
 import * as fs from 'fs';
