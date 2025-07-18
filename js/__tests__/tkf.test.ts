@@ -1,0 +1,563 @@
+import {
+  TKF92IndelParams,
+  TKF92Params,
+  TKFProbs,
+  ComputeTKFProbs,
+  TKF92JointPairHMM,
+  TKF92CondPairHMM,
+  TriadStateIndex,
+  TriadStateType,
+  TriadStateToSmideStates,
+  MidAlphabet,
+  MidAlphabetSymIndex,
+  TriadHMM,
+  TriadElim,
+  TriadForwardMatrix,
+  SplitTriadPath,
+  ComposeTriadPath
+} from '../tkf';
+import { DenseRateMatrix } from '../submat';
+import { SmideStateIndex } from '../smide';
+import { createDummyAlphabetMapping } from '../sequence';
+import { PairHMMStateType } from '../hmm';
+import { logPathTransProb, StatePathToPairAlign, logPairAlignProb } from '../hmm';
+import { LogProfile } from '../felsenstein';
+import { Real, Util } from '../mathutil';
+
+describe('TKF92 Model Tests', () => {
+  let alphabet: string[];
+  let alphabetMapping: any;
+  let rateMatrix: DenseRateMatrix;
+  let indelParams: TKF92IndelParams;
+  let tkfParams: TKF92Params;
+
+  beforeEach(() => {
+    alphabet = ['A', 'C', 'G', 'T'];
+    alphabetMapping = createDummyAlphabetMapping(alphabet);
+    
+    // Create a simple rate matrix
+    rateMatrix = new DenseRateMatrix(alphabetMapping);
+    rateMatrix.setRate(0, 1, 0.1); // A->C
+    rateMatrix.setRate(0, 2, 0.2); // A->G
+    rateMatrix.setRate(0, 3, 0.3); // A->T
+    rateMatrix.setRate(1, 0, 0.1); // C->A
+    rateMatrix.setRate(1, 2, 0.4); // C->G
+    rateMatrix.setRate(1, 3, 0.2); // C->T
+    rateMatrix.setRate(2, 0, 0.2); // G->A
+    rateMatrix.setRate(2, 1, 0.4); // G->C
+    rateMatrix.setRate(2, 3, 0.1); // G->T
+    rateMatrix.setRate(3, 0, 0.3); // T->A
+    rateMatrix.setRate(3, 1, 0.2); // T->C
+    rateMatrix.setRate(3, 2, 0.1); // T->G
+    rateMatrix.setNegativeDiagonal();
+
+    indelParams = {
+      lambda: 0.1,
+      mu: 0.2,
+      r: 0.5
+    };
+
+    tkfParams = {
+      sub: rateMatrix,
+      indel: indelParams
+    };
+  });
+
+  describe('ComputeTKFProbs', () => {
+    it('should compute TKF probabilities correctly', () => {
+      const t = 1.0;
+      const probs = ComputeTKFProbs(tkfParams, t);
+
+      expect(probs.alpha).toBeCloseTo(Math.exp(-indelParams.mu * t));
+      expect(probs.kappa).toBeCloseTo(indelParams.lambda / indelParams.mu);
+      expect(probs.nu).toBeCloseTo(indelParams.r + (1 - indelParams.r) * (indelParams.lambda / indelParams.mu));
+      expect(probs.alphabet).toEqual(alphabet);
+      expect(probs.pi).toHaveLength(alphabet.length);
+      expect(probs.exp_Qt).toHaveLength(alphabet.length);
+    });
+
+    it('should have valid probability values', () => {
+      const t = 0.5;
+      const probs = ComputeTKFProbs(tkfParams, t);
+
+      expect(probs.alpha).toBeGreaterThanOrEqual(0);
+      expect(probs.alpha).toBeLessThanOrEqual(1);
+      expect(probs.beta).toBeGreaterThanOrEqual(0);
+      expect(probs.beta).toBeLessThanOrEqual(1);
+      expect(probs.gamma).toBeGreaterThanOrEqual(0);
+      expect(probs.gamma).toBeLessThanOrEqual(1);
+      expect(probs.kappa).toBeGreaterThan(0);
+      expect(probs.nu).toBeGreaterThan(0);
+    });
+  });
+
+  describe('TKF92JointPairHMM', () => {
+    it('should create a valid joint pair HMM', () => {
+      const t = 1.0;
+      const jointHMM = new TKF92JointPairHMM(tkfParams, t);
+
+      expect(jointHMM.getNumStates()).toBe(5);
+      expect(jointHMM.getAlphabet()).toEqual(alphabet);
+      
+      const transMatrix = jointHMM.getTransitionMatrix();
+      expect(transMatrix).toHaveLength(5);
+      expect(transMatrix[0]).toHaveLength(5);
+      
+      // Check that probabilities are valid
+      for (let i = 0; i < 5; i++) {
+        for (let j = 0; j < 5; j++) {
+          expect(transMatrix[i][j]).toBeGreaterThanOrEqual(0);
+          expect(transMatrix[i][j]).toBeLessThanOrEqual(1);
+        }
+      }
+    });
+  });
+
+  describe('TKF92CondPairHMM', () => {
+    it('should create a valid conditional pair HMM', () => {
+      const t = 1.0;
+      const condHMM = new TKF92CondPairHMM(tkfParams, t);
+
+      expect(condHMM.getNumStates()).toBe(5);
+      expect(condHMM.getAlphabet()).toEqual(alphabet);
+      
+      const transMatrix = condHMM.getTransitionMatrix();
+      expect(transMatrix).toHaveLength(5);
+      expect(transMatrix[0]).toHaveLength(5);
+      
+      // Check that probabilities are valid
+      for (let i = 0; i < 5; i++) {
+        for (let j = 0; j < 5; j++) {
+          expect(transMatrix[i][j]).toBeGreaterThanOrEqual(0);
+          expect(transMatrix[i][j]).toBeLessThanOrEqual(1);
+        }
+      }
+    });
+  });
+
+  describe('TriadStateType', () => {
+    it('should correctly classify triad states', () => {
+      expect(TriadStateType(TriadStateIndex.SS)).toBe(PairHMMStateType.StateTypeS);
+      expect(TriadStateType(TriadStateIndex.EE)).toBe(PairHMMStateType.StateTypeE);
+      expect(TriadStateType(TriadStateIndex.MM)).toBe(PairHMMStateType.StateTypeM);
+      expect(TriadStateType(TriadStateIndex.sI)).toBe(PairHMMStateType.StateTypeI);
+      expect(TriadStateType(TriadStateIndex.mI)).toBe(PairHMMStateType.StateTypeI);
+      expect(TriadStateType(TriadStateIndex.IM)).toBe(PairHMMStateType.StateTypeI);
+      expect(TriadStateType(TriadStateIndex.iI)).toBe(PairHMMStateType.StateTypeI);
+      expect(TriadStateType(TriadStateIndex.MD)).toBe(PairHMMStateType.StateTypeD);
+      expect(TriadStateType(TriadStateIndex.ID)).toBe(PairHMMStateType.StateTypeN);
+      expect(TriadStateType(TriadStateIndex.Ds)).toBe(PairHMMStateType.StateTypeD);
+      expect(TriadStateType(TriadStateIndex.Dm)).toBe(PairHMMStateType.StateTypeD);
+      expect(TriadStateType(TriadStateIndex.Di)).toBe(PairHMMStateType.StateTypeD);
+      expect(TriadStateType(TriadStateIndex.Dd)).toBe(PairHMMStateType.StateTypeD);
+    });
+  });
+
+  describe('TriadStateToSmideStates', () => {
+    it('should correctly decompose triad states', () => {
+      expect(TriadStateToSmideStates(TriadStateIndex.SS)).toEqual([SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateS]);
+      expect(TriadStateToSmideStates(TriadStateIndex.MM)).toEqual([SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateM]);
+      expect(TriadStateToSmideStates(TriadStateIndex.sI)).toEqual([SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateI]);
+      expect(TriadStateToSmideStates(TriadStateIndex.mI)).toEqual([SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateI]);
+      expect(TriadStateToSmideStates(TriadStateIndex.IM)).toEqual([SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateM]);
+      expect(TriadStateToSmideStates(TriadStateIndex.iI)).toEqual([SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateI]);
+      expect(TriadStateToSmideStates(TriadStateIndex.MD)).toEqual([SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateD]);
+      expect(TriadStateToSmideStates(TriadStateIndex.ID)).toEqual([SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateD]);
+      expect(TriadStateToSmideStates(TriadStateIndex.Ds)).toEqual([SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateS]);
+      expect(TriadStateToSmideStates(TriadStateIndex.Dm)).toEqual([SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateM]);
+      expect(TriadStateToSmideStates(TriadStateIndex.Di)).toEqual([SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateI]);
+      expect(TriadStateToSmideStates(TriadStateIndex.Dd)).toEqual([SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateD]);
+      expect(TriadStateToSmideStates(TriadStateIndex.EE)).toEqual([SmideStateIndex.SmideStateE, SmideStateIndex.SmideStateE]);
+    });
+  });
+
+  describe('MidAlphabet', () => {
+    it('should have correct alphabet', () => {
+      expect(MidAlphabet).toEqual(['N', 'M', 'I', 'D']);
+    });
+
+    it('should have correct symbol indices', () => {
+      expect(MidAlphabetSymIndex.M).toBe(1);
+      expect(MidAlphabetSymIndex.I).toBe(2);
+      expect(MidAlphabetSymIndex.D).toBe(3);
+    });
+  });
+
+  describe('TriadHMM', () => {
+    let jointHMM: TKF92JointPairHMM;
+    let condHMM: TKF92CondPairHMM;
+    let triadHMM: TriadHMM;
+
+    beforeEach(() => {
+      const t1 = 0.5;
+      const t2 = 0.3;
+      jointHMM = new TKF92JointPairHMM(tkfParams, t1);
+      condHMM = new TKF92CondPairHMM(tkfParams, t2);
+      triadHMM = new TriadHMM(jointHMM, condHMM);
+    });
+
+    it('should create a valid triad HMM', () => {
+      expect(triadHMM.getNumStates()).toBe(13);
+      expect(triadHMM.getAlphabet()).toEqual(MidAlphabet);
+      
+      const transMatrix = triadHMM.getTransitionMatrix();
+      expect(transMatrix).toHaveLength(13);
+      expect(transMatrix[0]).toHaveLength(13);
+      
+      // Check that probabilities are valid
+      for (let i = 0; i < 13; i++) {
+        for (let j = 0; j < 13; j++) {
+          expect(transMatrix[i][j]).toBeGreaterThanOrEqual(0);
+          expect(transMatrix[i][j]).toBeLessThanOrEqual(1);
+        }
+      }
+    });
+
+    it('should have correct emission function', () => {
+      const emitFunc = triadHMM.getEmissionFunction();
+      
+      // Start and end states should emit null
+      expect(emitFunc(TriadStateIndex.SS, null, null)).toBe(1);
+      expect(emitFunc(TriadStateIndex.SS, null, MidAlphabetSymIndex.M)).toBe(0);
+      expect(emitFunc(TriadStateIndex.EE, null, null)).toBe(1);
+      expect(emitFunc(TriadStateIndex.EE, null, MidAlphabetSymIndex.M)).toBe(0);
+      
+      // Match state should emit M
+      expect(emitFunc(TriadStateIndex.MM, null, MidAlphabetSymIndex.M)).toBe(1);
+      expect(emitFunc(TriadStateIndex.MM, null, MidAlphabetSymIndex.I)).toBe(0);
+      expect(emitFunc(TriadStateIndex.MM, null, MidAlphabetSymIndex.D)).toBe(0);
+      
+      // Insert states should emit I
+      expect(emitFunc(TriadStateIndex.sI, null, MidAlphabetSymIndex.I)).toBe(1);
+      expect(emitFunc(TriadStateIndex.mI, null, MidAlphabetSymIndex.I)).toBe(1);
+      expect(emitFunc(TriadStateIndex.IM, null, MidAlphabetSymIndex.I)).toBe(1);
+      expect(emitFunc(TriadStateIndex.iI, null, MidAlphabetSymIndex.I)).toBe(1);
+      
+      // Delete states should emit D
+      expect(emitFunc(TriadStateIndex.MD, null, MidAlphabetSymIndex.D)).toBe(1);
+      expect(emitFunc(TriadStateIndex.Ds, null, MidAlphabetSymIndex.D)).toBe(1);
+      expect(emitFunc(TriadStateIndex.Dm, null, MidAlphabetSymIndex.D)).toBe(1);
+      expect(emitFunc(TriadStateIndex.Di, null, MidAlphabetSymIndex.D)).toBe(1);
+      expect(emitFunc(TriadStateIndex.Dd, null, MidAlphabetSymIndex.D)).toBe(1);
+    });
+  });
+
+  describe('TriadElim', () => {
+    let triadHMM: TriadHMM;
+    let elimHMM: TriadHMM;
+
+    beforeEach(() => {
+      const t1 = 0.5;
+      const t2 = 0.3;
+      const jointHMM = new TKF92JointPairHMM(tkfParams, t1);
+      const condHMM = new TKF92CondPairHMM(tkfParams, t2);
+      triadHMM = new TriadHMM(jointHMM, condHMM);
+      elimHMM = TriadElim(triadHMM);
+    });
+
+    it('should eliminate null state transitions', () => {
+      const transMatrix = elimHMM.getTransitionMatrix();
+      const INSDEL = TriadStateIndex.ID;
+      
+      // No transitions into or out of INSDEL
+      for (let i = 0; i < 13; i++) {
+        expect(transMatrix[i][INSDEL]).toBe(0);
+        expect(transMatrix[INSDEL][i]).toBe(0);
+      }
+    });
+
+    it('should preserve valid transition probabilities', () => {
+      const transMatrix = elimHMM.getTransitionMatrix();
+      
+      // Check that probabilities are still valid
+      for (let i = 0; i < 13; i++) {
+        for (let j = 0; j < 13; j++) {
+          expect(transMatrix[i][j]).toBeGreaterThanOrEqual(0);
+          expect(transMatrix[i][j]).toBeLessThanOrEqual(1);
+        }
+      }
+    });
+  });
+
+  describe('SplitTriadPath', () => {
+    it('should correctly split a simple triad path', () => {
+      const triadPath: TriadStateIndex[] = [
+        TriadStateIndex.SS,
+        TriadStateIndex.MM,
+        TriadStateIndex.MM,
+        TriadStateIndex.EE
+      ];
+      
+      const [path1, path2] = SplitTriadPath(triadPath);
+      
+      expect(path1).toEqual([
+        SmideStateIndex.SmideStateS,
+        SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateE
+      ]);
+      
+      expect(path2).toEqual([
+        SmideStateIndex.SmideStateS,
+        SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateE
+      ]);
+    });
+
+    it('should handle complex triad paths with inserts and deletes', () => {
+      const triadPath: TriadStateIndex[] = [
+        TriadStateIndex.SS,
+        TriadStateIndex.sI,
+        TriadStateIndex.IM,
+        TriadStateIndex.Dm,
+        TriadStateIndex.MD,
+        TriadStateIndex.Dd,
+        TriadStateIndex.Dd,
+        TriadStateIndex.EE
+      ];
+      
+      const [path1, path2] = SplitTriadPath(triadPath);
+      
+      expect(path1).toEqual([
+        SmideStateIndex.SmideStateS,
+        SmideStateIndex.SmideStateI,
+        SmideStateIndex.SmideStateD,
+        SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateD,
+        SmideStateIndex.SmideStateD,
+        SmideStateIndex.SmideStateE
+      ]);
+      
+      expect(path2).toEqual([
+        SmideStateIndex.SmideStateS,
+        SmideStateIndex.SmideStateI,
+        SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateD,
+        SmideStateIndex.SmideStateE
+      ]);
+    });
+  });
+
+  describe('ComposeTriadPath', () => {
+    it('should correctly compose simple SMIDE paths', () => {
+      const path1: SmideStateIndex[] = [
+        SmideStateIndex.SmideStateS,
+        SmideStateIndex.SmideStateI,
+        SmideStateIndex.SmideStateD,
+        SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateD,
+        SmideStateIndex.SmideStateD,
+        SmideStateIndex.SmideStateE
+      ];
+      
+      const path2: SmideStateIndex[] = [
+        SmideStateIndex.SmideStateS,
+        SmideStateIndex.SmideStateI,
+        SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateD,
+        SmideStateIndex.SmideStateE
+      ];
+      
+      const triadPath = ComposeTriadPath(path1, path2);
+      
+      expect(triadPath).toEqual([
+        TriadStateIndex.SS,
+        TriadStateIndex.sI,
+        TriadStateIndex.IM,
+        TriadStateIndex.Dm,
+        TriadStateIndex.MD,
+        TriadStateIndex.Dd,
+        TriadStateIndex.Dd,
+        TriadStateIndex.EE
+      ]);
+    });
+
+    it('should handle insertions correctly', () => {
+      const path1: SmideStateIndex[] = [
+        SmideStateIndex.SmideStateS,
+        SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateE
+      ];
+      
+      const path2: SmideStateIndex[] = [
+        SmideStateIndex.SmideStateS,
+        SmideStateIndex.SmideStateI,
+        SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateE
+      ];
+      
+      const triadPath = ComposeTriadPath(path1, path2);
+      
+      expect(triadPath).toEqual([
+        TriadStateIndex.SS,
+        TriadStateIndex.sI,
+        TriadStateIndex.MM,
+        TriadStateIndex.EE
+      ]);
+    });
+
+    it('should handle a valid decomposable path', () => {
+      const originalPath: TriadStateIndex[] = [
+        TriadStateIndex.SS,
+        TriadStateIndex.MM,
+        TriadStateIndex.mI,
+        TriadStateIndex.MM,
+        TriadStateIndex.EE
+      ];
+      
+      const [path1, path2] = SplitTriadPath(originalPath);
+      const reconstructed = ComposeTriadPath(path1, path2);
+      
+      expect(reconstructed).toEqual(originalPath);
+    });
+  });
+
+  describe('TriadForwardMatrix', () => {
+    let elimHMM: TriadHMM;
+
+    beforeEach(() => {
+      const t1 = 0.5;
+      const t2 = 0.3;
+      const jointHMM = new TKF92JointPairHMM(tkfParams, t1);
+      const condHMM = new TKF92CondPairHMM(tkfParams, t2);
+      const triadHMM = new TriadHMM(jointHMM, condHMM);
+      elimHMM = TriadElim(triadHMM);
+    });
+
+    it('should compute forward probabilities correctly', () => {
+      const output: MidAlphabetSymIndex[] = [
+        MidAlphabetSymIndex.M,
+        MidAlphabetSymIndex.M
+      ];
+      
+      const matrix = new TriadForwardMatrix(elimHMM, output);
+      
+      expect(matrix.logF).toHaveLength(output.length + 3); // +2 for start/end, +1 for 0-based
+      expect(matrix.logF[0]).toHaveLength(13);
+      
+      // Start state should have probability 1 at position 0
+      expect(matrix.logF[0][TriadStateIndex.SS]).toBe(0);
+      
+      // All other states should have probability 0 at position 0
+      for (let i = 1; i < 13; i++) {
+        expect(matrix.logF[0][i]).toBe(-Infinity);
+      }
+    });
+
+    it('should support traceback', () => {
+      const output: MidAlphabetSymIndex[] = [
+        MidAlphabetSymIndex.M,
+        MidAlphabetSymIndex.M
+      ];
+      
+      const matrix = new TriadForwardMatrix(elimHMM, output);
+      
+      // Mock RNG that always returns 0.5
+      const mockRng = () => 0.5;
+      
+      const result = matrix.traceback(mockRng);
+      
+      expect(result.path).toHaveLength(output.length + 2);
+      expect(result.path[0]).toBe(TriadStateIndex.SS);
+      expect(result.path[result.path.length - 1]).toBe(TriadStateIndex.EE);
+      expect(typeof result.logProb).toBe('number');
+    });
+  });
+
+  describe('Core Equivalence Test: Joint vs Triad HMM', () => {
+    it('should show equivalence between joint HMM and triad forward matrix', () => {
+      const t1 = 0.3;
+      const t2 = 0.2;
+      const totalTime = t1 + t2;
+      
+      // Create HMMs
+      const jointHMM_ab = new TKF92JointPairHMM(tkfParams, t1);
+      const condHMM_bc = new TKF92CondPairHMM(tkfParams, t2);
+      const triadHMM = new TriadHMM(jointHMM_ab, condHMM_bc);
+      const elimHMM = TriadElim(triadHMM);
+      const jointHMM_ac = new TKF92JointPairHMM(tkfParams, totalTime);
+      
+      const midSequence: MidAlphabetSymIndex[] = [
+        MidAlphabetSymIndex.I,
+        MidAlphabetSymIndex.M,
+        MidAlphabetSymIndex.D,
+        MidAlphabetSymIndex.D,
+        MidAlphabetSymIndex.M
+      ];
+
+      // Compute joint HMM path transition likelihood
+      const acPath = [SmideStateIndex.SmideStateS].concat(midSequence.map((s)=>(s as Number) as SmideStateIndex)).concat([SmideStateIndex.SmideStateE]);
+      const acPathLogProb = logPathTransProb(jointHMM_ac, acPath);
+      
+      // Compute forward matrix for triad HMM
+      const forwardMatrix = new TriadForwardMatrix(elimHMM, midSequence);
+      const triadLogProb = forwardMatrix.logF[midSequence.length][TriadStateIndex.EE];
+      
+      // These two probabilities should be equivalent
+      expect(acPathLogProb).toBeCloseTo(triadLogProb, 5);
+    });
+  });
+
+  describe('Additional Utility Functions', () => {
+    it('should handle edge cases in SplitTriadPath', () => {
+      const emptyPath: TriadStateIndex[] = [];
+      const [path1, path2] = SplitTriadPath(emptyPath);
+      expect(path1).toEqual([]);
+      expect(path2).toEqual([]);
+    });
+
+    it('should handle minimal paths in ComposeTriadPath', () => {
+      const minPath1: SmideStateIndex[] = [
+        SmideStateIndex.SmideStateS,
+        SmideStateIndex.SmideStateE
+      ];
+      const minPath2: SmideStateIndex[] = [
+        SmideStateIndex.SmideStateS,
+        SmideStateIndex.SmideStateE
+      ];
+      
+      const result = ComposeTriadPath(minPath1, minPath2);
+      expect(result).toEqual([
+        TriadStateIndex.SS,
+        TriadStateIndex.EE
+      ]);
+    });
+
+    it('should validate triad state types are consistent', () => {
+      // Test that all triad states map to valid PairHMM state types
+      for (let i = 0; i < 13; i++) {
+        const stateType = TriadStateType(i as TriadStateIndex);
+        expect([
+          PairHMMStateType.StateTypeS,
+          PairHMMStateType.StateTypeM,
+          PairHMMStateType.StateTypeI,
+          PairHMMStateType.StateTypeD,
+          PairHMMStateType.StateTypeN,
+          PairHMMStateType.StateTypeE
+        ]).toContain(stateType);
+      }
+    });
+
+    it('should validate triad state decomposition is complete', () => {
+      // Test that all triad states can be decomposed to SMIDE states
+      for (let i = 0; i < 13; i++) {
+        const [state1, state2] = TriadStateToSmideStates(i as TriadStateIndex);
+        expect([
+          SmideStateIndex.SmideStateS,
+          SmideStateIndex.SmideStateM,
+          SmideStateIndex.SmideStateI,
+          SmideStateIndex.SmideStateD,
+          SmideStateIndex.SmideStateE
+        ]).toContain(state1);
+        expect([
+          SmideStateIndex.SmideStateS,
+          SmideStateIndex.SmideStateM,
+          SmideStateIndex.SmideStateI,
+          SmideStateIndex.SmideStateD,
+          SmideStateIndex.SmideStateE
+        ]).toContain(state2);
+      }
+    });
+  });
+});
