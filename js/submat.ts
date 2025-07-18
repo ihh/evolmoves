@@ -1,4 +1,4 @@
-import { Integer, Real } from './mathutil';
+import { Real } from './mathutil';
 import * as math from 'mathjs';
 import { Alphabet, SymIndex, AlphabetMapping } from './sequence';
 

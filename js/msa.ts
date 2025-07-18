@@ -1,11 +1,9 @@
 // msa.ts
 // Types and functions for partial order multiple sequence alignment (MSA)
 
-import { Integer, Real } from './mathutil';
-import { PairwiseAlignment, PairwiseAlignmentMap, GetPairwiseAlignment } from './pairalign';
-import { Anc, Desc, parseNewick, Tree, Children, BranchLengthMap, Node, BranchKey, parseBranch, GetTreeNodes, postorderTraversal } from './tree';
+import { PairwiseAlignment } from './pairalign';
+import { Node } from './tree';
 import { NodeSeqMap, NodeSymMap, SeqLenMap, SeqPos, Alphabet, Sequence, SymIndex } from './sequence';
-import { parse } from 'mathjs';
 
 /**
  * Represents a column in a multiple sequence alignment.
