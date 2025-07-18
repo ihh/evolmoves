@@ -1,10 +1,9 @@
 
 import { Integer, Real, Util, logSumExp, RandomNumberGenerator } from "./mathutil";
 import { RateMatrix } from "./submat";
-import { PairHMM, PairHMMStateType, StateIndex, StatePath, StateTransitionMatrix, EmissionFunction, StateTypeFunction } from './hmm';
+import { PairHMM, PairHMMStateType, StateIndex, StateTransitionMatrix, EmissionFunction, StateTypeFunction } from './hmm';
 import { SmidePairHMM, SmideStateIndex } from "./smide";
 import { Alphabet, SymIndex } from "./sequence";
-import { all } from "mathjs";
 
 /**
  * Parameters for the TKF92 indel model.

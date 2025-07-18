@@ -1,6 +1,5 @@
 import { PairwiseAlignment, GetPairwiseAlignment } from "./pairalign";
 import { Alphabet, SeqPos, SeqLen } from "./sequence";
-import { NodeNameMap } from "./msa";
 import { History } from "./history";
 import { Node, Parent, Children, canonicalBranch, GetTreeNodes } from "./tree";
 

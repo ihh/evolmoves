@@ -1,6 +1,6 @@
-import { Integer, Real } from './mathutil';
+import { Integer } from './mathutil';
 import { SeqPos, SeqLen } from './sequence';
-import { PairHMM, StateIndex, StateTypeFunction, StatePath, AncestorLength, DescendantLength, PairHMMStateType, getStartState } from './hmm';
+import { PairHMM, StateIndex, StateTypeFunction, StatePath, PairHMMStateType } from './hmm';
 import { PairwiseAlignment } from './pairalign';
 import { MostProbableStatePath } from './smide';
 
