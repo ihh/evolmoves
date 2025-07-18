@@ -191,13 +191,14 @@ describe('SMIDE HMM Tests', () => {
 
     test('should handle insertions in second path', () => {
       const path1 = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateE];
-      const path2 = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateE];
+      const path2 = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateE];
       const composed = ComposeSmideStatePaths(path1, path2);
       
       expect(composed).toEqual([
         SmideStateIndex.SmideStateS,
         SmideStateIndex.SmideStateI,
         SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateI,
         SmideStateIndex.SmideStateE
       ]);
     });

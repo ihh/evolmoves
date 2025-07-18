@@ -493,7 +493,7 @@ export class TriadHMM implements PairHMM {
 }
 
 /**
- * Eliminates the null state (insdel, index 7) from a TriadHMM transition matrix.
+ * Eliminates the null state (insdel) from a TriadHMM transition matrix.
  * 
  * This function performs null state elimination by summing over all paths that pass
  * through the insdel state, following standard null-state elimination algorithms.
@@ -524,7 +524,7 @@ export function TriadElim(m: TriadHMM): TriadHMM {
         for (let j = 0; j < N; j++) {
             if (j === INSDEL) continue;
             // Add t[i][insdel] * qsum * t[insdel][j]
-            const via = t[i][INSDEL] * qsum * t[INSDEL][j]
+            const via = t[i][INSDEL] * qsum * t[INSDEL][j];
             t[i][j] += via;
         }
     }
@@ -585,7 +585,7 @@ export class TriadForwardMatrix {
         this.nStates = model.getNumStates();
         this.pathLength = output.length + 2; // +2 for start/end
         // f[pos][state]: forward probability at position pos, state
-        this.logF = Array.from({ length: this.pathLength }, () =>
+        this.logF = Array.from({ length: this.pathLength + 1 }, () =>
             Array(this.nStates).fill(-Infinity)
         );
 
@@ -598,7 +598,7 @@ export class TriadForwardMatrix {
         const logTrans = trans.map(row => row.map(p => Util.log(p)));
         const allStates : TriadStateIndex[] = Array.from({ length: this.nStates }, (_, i) => i as TriadStateIndex);
         const allEmitStates : TriadStateIndex[] = allStates.filter(s => s !== TriadStateIndex.SS && s !== TriadStateIndex.EE && s !== TriadStateIndex.ID);
-        for (let pos = 1; pos < this.pathLength; pos++) {
+        for (let pos = 1; pos <= this.pathLength; pos++) {
             allEmitStates.forEach((j) => {
                 const sym = this.output[pos - 1];
                 const emitProb = emitFunc(j, null, sym);
@@ -607,11 +607,11 @@ export class TriadForwardMatrix {
                                          logTrans[i][j] + this.logF[pos - 1][i]));
             });
         }
-        this.logF[this.pathLength - 1][TriadStateIndex.EE] = logSumExp(
+        this.logF[this.pathLength][TriadStateIndex.EE] = logSumExp(
             allStates
             .filter((i: TriadStateIndex) => i !== TriadStateIndex.EE) // all incoming except EE
             .map((i: TriadStateIndex) =>
-                 this.logF[this.pathLength - 1][i] + logTrans[i][TriadStateIndex.EE]));
+                 this.logF[this.pathLength][i] + logTrans[i][TriadStateIndex.EE]));
     }
 
     /**
@@ -771,29 +771,36 @@ export function SplitTriadPath(path: TriadStateIndex[]): [SmideStateIndex[], Smi
     // f_y: for joint HMM (first coordinate)
     function f_y(i: TriadStateIndex): SmideStateIndex | null {
         switch (i) {
-            case TriadStateIndex.SS: return SmideStateIndex.SmideStateS;
-            case TriadStateIndex.EE: return SmideStateIndex.SmideStateE;
+            case TriadStateIndex.SS:
+                return SmideStateIndex.SmideStateS;
+            case TriadStateIndex.EE:
+                return SmideStateIndex.SmideStateE;
             case TriadStateIndex.MM:
-            case TriadStateIndex.mI:
             case TriadStateIndex.MD:
                 return SmideStateIndex.SmideStateM;
             case TriadStateIndex.IM:
-            case TriadStateIndex.iI:
+            case TriadStateIndex.ID:
                 return SmideStateIndex.SmideStateI;
             case TriadStateIndex.Ds:
             case TriadStateIndex.Dm:
             case TriadStateIndex.Di:
             case TriadStateIndex.Dd:
                 return SmideStateIndex.SmideStateD;
-            default:
+            case TriadStateIndex.iI:
+            case TriadStateIndex.mI:
+            case TriadStateIndex.sI:
                 return null;
+            default:
+                throw new Error(`Unknown TriadStateIndex: ${i}`);
         }
     }
     // f_z: for conditional HMM (second coordinate)
     function f_z(i: TriadStateIndex): SmideStateIndex | null {
         switch (i) {
-            case TriadStateIndex.SS: return SmideStateIndex.SmideStateS;
-            case TriadStateIndex.EE: return SmideStateIndex.SmideStateE;
+            case TriadStateIndex.SS:
+                return SmideStateIndex.SmideStateS;
+            case TriadStateIndex.EE:
+                return SmideStateIndex.SmideStateE;
             case TriadStateIndex.MM:
             case TriadStateIndex.IM:
                 return SmideStateIndex.SmideStateM;
@@ -804,8 +811,13 @@ export function SplitTriadPath(path: TriadStateIndex[]): [SmideStateIndex[], Smi
             case TriadStateIndex.MD:
             case TriadStateIndex.ID:
                 return SmideStateIndex.SmideStateD;
-            default:
+            case TriadStateIndex.Ds:
+            case TriadStateIndex.Dm:
+            case TriadStateIndex.Di:
+            case TriadStateIndex.Dd:
                 return null;
+            default:
+                throw new Error(`Unknown TriadStateIndex: ${i}`);
         }
     }
     const y: SmideStateIndex[] = [];
@@ -879,7 +891,11 @@ export function ComposeTriadPath(path1: SmideStateIndex[], path2: SmideStateInde
             }
         }
     }
+    // Check that we reached the end of both paths correctly (j lags by one)
+    if (i !== path1.length - 1 || j !== path2.length - 2) {
+        throw new Error(`Invalid path composition: ${path1} ${path2}`);
+    }
     // End state
-    result.push(triadIndex(path1[i], path2[j]));
+    result.push(triadIndex(path1[i], path2[j+1]));
     return result;
 }
