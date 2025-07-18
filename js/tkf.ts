@@ -647,7 +647,6 @@ export class TriadForwardMatrix {
         let logProb = 0;
         while (pos > 0) {
             // At position pos, state, find possible previous states
-            const prevs: { i: TriadStateIndex, prob: Real }[] = [];
             const prevPos = state === TriadStateIndex.EE ? pos : (pos - 1);
             const logIncoming = allStates.map((i: Integer) => this.logF[prevPos][i] + logTrans[i][state]);
             const maxLogIncoming = Math.max(...logIncoming);

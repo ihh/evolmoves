@@ -9,7 +9,7 @@ import { PairHMMStateType } from '../hmm';
 import { PairwiseAlignment } from '../pairalign';
 import { FullEnvelope } from '../envelope';
 import { LogProfile } from '../felsenstein';
-import { Real, Integer } from '../mathutil';
+import { Real } from '../mathutil';
 
 describe('SMIDE HMM Tests', () => {
   // Test alphabet: DNA

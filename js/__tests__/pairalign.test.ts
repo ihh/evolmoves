@@ -1,6 +1,5 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { Node } from '../tree';
 import { PairwiseAlignment, PairwiseAlignmentMap, DirectedPair } from '../pairalign';
 
 describe('PairwiseAlignment', () => {

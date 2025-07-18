@@ -1,8 +1,8 @@
 import { encodeCigarString, cigarTreeFromHistory } from '../cigartree';
 import { PairwiseAlignment, PairwiseAlignmentMap, SetPairwiseAlignment } from '../pairalign';
 import { History } from '../history';
-import { Node, canonicalBranch } from '../tree';
-import { SeqLen, NodeSeqMap, SeqLenMap, Alphabet } from '../sequence';
+import { canonicalBranch } from '../tree';
+import { NodeSeqMap, SeqLenMap, Alphabet } from '../sequence';
 import { BranchLengthMap } from '../tree';
 import { NodeNameMap } from '../msa';
 
