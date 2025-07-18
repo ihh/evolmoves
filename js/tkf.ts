@@ -75,7 +75,7 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real): TKFProbs {
     const kappa = lambda / mu;
     const nu = r + (1 - r) * (lambda / mu);
 
-    const alphabet = params.sub.getAlphabetMapping().observedAlph;
+    const alphabet = params.sub.getAlphabetMapping().augmentedAlph;
     const pi = params.sub.getEqmProbs();
     const exp_Qt = params.sub.exp(t).toArray() as Real[][];
 
@@ -113,6 +113,7 @@ export class TKF92JointPairHMM extends SmidePairHMM {
      */
     constructor(params: TKF92Params, t: Real) {
         const probs = ComputeTKFProbs(params, t);
+        super(probs.alphabet);
         // Build the transition matrix as per the latex definition
         // States: S, M, I, D, E (indices: 0,1,2,3,4)
         const { alpha, beta, gamma, kappa, nu } = probs;
@@ -131,15 +132,13 @@ export class TKF92JointPairHMM extends SmidePairHMM {
             // E
             [0, 0, 0, 0, 0]
         ];
+        this.setTransitionMatrix(T);
 
         // Emission weight is pi * exp_Qt
         const match = Array.from({ length: probs.pi.length },
              (_, i) => Array.from({ length: probs.pi.length },
                  (_, j) => probs.pi[i] * probs.exp_Qt[i][j]));
-        const ones = probs.pi.map(p => 1);
-
-        super(probs.alphabet);
-        this.setEmissionProbabilities(match, probs.pi, ones);
+        this.setEmissionProbabilities(match, probs.pi, probs.pi);
     }
 }
 
@@ -174,6 +173,7 @@ export class TKF92CondPairHMM extends SmidePairHMM {
      */
     constructor(params: TKF92Params, t: Real) {
         const probs = ComputeTKFProbs(params, t);
+        super(probs.alphabet);
         const { alpha, beta, gamma, kappa, nu } = probs;
         const r = params.indel.r;
 
@@ -190,10 +190,9 @@ export class TKF92CondPairHMM extends SmidePairHMM {
             // E
             [0, 0, 0, 0, 0]
         ];
+        this.setTransitionMatrix(T);
 
         const ones = probs.pi.map(p => 1);
-       
-        super(probs.alphabet);
         this.setEmissionProbabilities (probs.exp_Qt, probs.pi, ones);
     }
 }
@@ -583,7 +582,7 @@ export class TriadForwardMatrix {
         this.model = model;
         this.output = output;
         this.nStates = model.getNumStates();
-        this.pathLength = output.length + 2; // +2 for start/end
+        this.pathLength = output.length;
         // f[pos][state]: forward probability at position pos, state
         this.logF = Array.from({ length: this.pathLength + 1 }, () =>
             Array(this.nStates).fill(-Infinity)
@@ -636,7 +635,7 @@ export class TriadForwardMatrix {
      */
     traceback(rng: RandomNumberGenerator): { path: TriadStateIndex[], logProb: Real} {
         const path: TriadStateIndex[] = [];
-        let pos = this.pathLength - 1;
+        let pos = this.pathLength;
         let state: TriadStateIndex = TriadStateIndex.EE;
         path.unshift(state);
 
@@ -664,7 +663,7 @@ export class TriadForwardMatrix {
             logProb += Util.log(pIncoming[prev]);
             path.unshift(prev);
             state = prev;
-            pos--;
+            pos = prevPos;
         }
         return { path, logProb };
     }
