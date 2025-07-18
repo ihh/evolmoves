@@ -1,8 +1,8 @@
-import { Integer, Real, logSumExp } from "./mathutil";
-import { SeqLen, Alphabet, NodeSeqMap, NodeSymMap, SeqLenMap, SeqPos } from "./sequence";
+import { Integer } from "./mathutil";
+import { SeqLen, Alphabet, NodeSeqMap, SeqLenMap, SeqPos } from "./sequence";
 import { PairwiseAlignment, PairwiseAlignmentMap, GetPairwiseAlignment } from "./pairalign";
 import { Anc, Desc, parseNewick, Tree, Node, Children, BranchKey, GetTreeNodes, postorderTraversal, parseBranch, Descendants, BranchLength, BranchLengthMap, canonicalBranch, treeToNewick  } from "./tree";
-import { PairHMM, StateIndex } from "./hmm";
+import { PairHMM } from "./hmm";
 import { MSA, MSALengths, parseMSA, NodeNameMap, GetPair, AlignedPos, MSAColumn, ColumnResidues } from "./msa";
 import { FullEnvelope, AlignmentEnvelope, LocalAlignmentEnvelope, AlignmentBandedEnvelope } from "./envelope";
 import { SmideStateIndex, MostProbableStatePath } from './smide';

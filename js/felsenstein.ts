@@ -1,6 +1,6 @@
-import { Integer, Real, Util } from './mathutil';
-import { BranchKey, BranchLengthMap, Tree, Node, Children, postorderTraversal, SubtreeRoot, canonicalBranch, GetTreeNodes } from './tree';
-import { SymIndex, NodeSymMap, NodeSeqMap, AugmentedSymMap, invertObservedSym, SymDistribution, SymLogDistribution } from './sequence';
+import { Real, Util } from './mathutil';
+import { BranchKey, BranchLengthMap, Tree, Node, Children, postorderTraversal, SubtreeRoot, canonicalBranch } from './tree';
+import { SymIndex, NodeSymMap, NodeSeqMap, AugmentedSymMap, invertObservedSym, SymLogDistribution } from './sequence';
 import { RateMatrix } from './submat';
 import { MSAColumn, ColumnNodes, ColumnResidues } from './msa';
 import { History, BuildMSA } from './history';
