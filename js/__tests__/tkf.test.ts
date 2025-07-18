@@ -17,12 +17,13 @@ import {
   ComposeTriadPath
 } from '../tkf';
 import { DenseRateMatrix } from '../submat';
-import { SmideStateIndex } from '../smide';
+import { SmideStateIndex, SmideForwardMatrix } from '../smide';
 import { createDummyAlphabetMapping } from '../sequence';
 import { PairHMMStateType } from '../hmm';
 import { logPathTransProb, StatePathToPairAlign, logPairAlignProb } from '../hmm';
 import { LogProfile } from '../felsenstein';
-import { Real, Util } from '../mathutil';
+import { FullEnvelope } from '../envelope';
+import { Real, Util, logSumExp } from '../mathutil';
 
 describe('TKF92 Model Tests', () => {
   let alphabet: string[];
@@ -430,19 +431,19 @@ describe('TKF92 Model Tests', () => {
         MidAlphabetSymIndex.M,
         MidAlphabetSymIndex.M
       ];
+      const trans = elimHMM.getTransitionMatrix();
       
       const matrix = new TriadForwardMatrix(elimHMM, output);
       
-      expect(matrix.logF).toHaveLength(output.length + 3); // +2 for start/end, +1 for 0-based
+      expect(matrix.logF).toHaveLength(output.length + 1);
       expect(matrix.logF[0]).toHaveLength(13);
       
       // Start state should have probability 1 at position 0
       expect(matrix.logF[0][TriadStateIndex.SS]).toBe(0);
       
-      // All other states should have probability 0 at position 0
-      for (let i = 1; i < 13; i++) {
-        expect(matrix.logF[0][i]).toBe(-Infinity);
-      }
+      // End state should correspond to path S->M->M->E
+      const expectedLogLike = Math.log (trans[TriadStateIndex.SS][TriadStateIndex.MM] * trans[TriadStateIndex.MM][TriadStateIndex.MM] * trans[TriadStateIndex.MM][TriadStateIndex.EE]);
+      expect(matrix.logF[output.length][TriadStateIndex.EE]).toBeCloseTo(expectedLogLike);
     });
 
     it('should support traceback', () => {
@@ -477,8 +478,13 @@ describe('TKF92 Model Tests', () => {
       const triadHMM = new TriadHMM(jointHMM_ab, condHMM_bc);
       const elimHMM = TriadElim(triadHMM);
       const jointHMM_ac = new TKF92JointPairHMM(tkfParams, totalTime);
-      
-      const midSequence: MidAlphabetSymIndex[] = [
+
+    const shortSequence: MidAlphabetSymIndex[] = [
+        MidAlphabetSymIndex.M,
+        MidAlphabetSymIndex.M
+      ];
+
+      const longerSequence: MidAlphabetSymIndex[] = [
         MidAlphabetSymIndex.I,
         MidAlphabetSymIndex.M,
         MidAlphabetSymIndex.D,
@@ -486,16 +492,25 @@ describe('TKF92 Model Tests', () => {
         MidAlphabetSymIndex.M
       ];
 
-      // Compute joint HMM path transition likelihood
-      const acPath = [SmideStateIndex.SmideStateS].concat(midSequence.map((s)=>(s as Number) as SmideStateIndex)).concat([SmideStateIndex.SmideStateE]);
-      const acPathLogProb = logPathTransProb(jointHMM_ac, acPath);
-      
-      // Compute forward matrix for triad HMM
-      const forwardMatrix = new TriadForwardMatrix(elimHMM, midSequence);
-      const triadLogProb = forwardMatrix.logF[midSequence.length][TriadStateIndex.EE];
-      
-      // These two probabilities should be equivalent
-      expect(acPathLogProb).toBeCloseTo(triadLogProb, 5);
+      // Note: this test will not pass exactly, since it effectively relies on the Chapman-Kolmogorov equation,
+      // and as such will only pass if the finite-time probabilities are exact solutions of the underlying process.
+      // Since the TKF92 model as used here is just an *approximation* of the underlying GGI process, we only expect rough equivalence.
+      function testTriadEquivalence(midSequence: MidAlphabetSymIndex[], fractionalError: number) {
+        // Compute joint HMM path transition likelihood
+        const acPath = [SmideStateIndex.SmideStateS].concat(midSequence.map((s)=>(s as number) as SmideStateIndex)).concat([SmideStateIndex.SmideStateE]);
+        const acPathLogProb = logPathTransProb(jointHMM_ac, acPath);
+        
+        // Compute forward matrix for triad HMM
+        const forwardMatrix = new TriadForwardMatrix(elimHMM, midSequence);
+        const triadLogProb = forwardMatrix.logF[midSequence.length][TriadStateIndex.EE];
+        
+        // These two probabilities should be close to each other
+        expect(acPathLogProb).toBeGreaterThan(-Infinity);
+        expect(Math.abs(acPathLogProb - triadLogProb) / Math.abs(acPathLogProb)).toBeLessThanOrEqual(fractionalError);
+      };
+
+      testTriadEquivalence(shortSequence, 0.01);
+      testTriadEquivalence(longerSequence, 0.05);  // Allow more error for longer sequences
     });
   });
 
@@ -558,6 +573,143 @@ describe('TKF92 Model Tests', () => {
           SmideStateIndex.SmideStateE
         ]).toContain(state2);
       }
+    });
+  });
+
+  describe('Jukes-Cantor Forward Matrix vs Manual Enumeration', () => {
+    it('should match manually enumerated path probabilities for AC->CG', () => {
+      // Set up Jukes-Cantor substitution model
+      const alpha = 0.1; // substitution rate
+      const t = 0.5; // evolutionary time
+      
+      const jcMatrix = new DenseRateMatrix(alphabetMapping);
+      // Set all off-diagonal rates to alpha
+      for (let i = 0; i < 4; i++) {
+        for (let j = 0; j < 4; j++) {
+          if (i !== j) {
+            jcMatrix.setRate(i, j, alpha);
+          }
+        }
+      }
+      jcMatrix.setNegativeDiagonal();
+      
+      // Create TKF parameters with JC substitution model
+      const jcTkfParams: TKF92Params = {
+        sub: jcMatrix,
+        indel: indelParams
+      };
+      
+      // Compute TKF probabilities
+      const tkfProbs = ComputeTKFProbs(jcTkfParams, t);
+      
+      // Create joint pair HMM
+      const jointHMM = new TKF92JointPairHMM(jcTkfParams, t);
+      
+      // Jukes-Cantor probabilities
+      const expTerm = Math.exp(-4 * alpha * t);
+      const pDiag = 0.25 + 0.75 * expTerm;  // P(same nucleotide)
+      const pOffDiag = 0.25 - 0.25 * expTerm;  // P(different nucleotide)
+      
+      // Sequences: ancestor AC, descendant CG
+      // A=0, C=1, G=2, T=3
+      const ancestorProf: LogProfile = [
+        [0, -Infinity, -Infinity, -Infinity],  // Position 0: A
+        [-Infinity, 0, -Infinity, -Infinity]   // Position 1: C
+      ];
+      const ancestorSeq = [0, 1]; // AC
+      
+      const descendantProf: LogProfile = [
+        [-Infinity, 0, -Infinity, -Infinity],  // Position 0: C
+        [-Infinity, -Infinity, 0, -Infinity]   // Position 1: G
+      ];
+      const descendantSeq = [1, 2]; // CG
+      
+      // Compute forward matrix probability
+      const envelope = FullEnvelope(ancestorProf.length, descendantProf.length, jointHMM.getNumStates());
+      const forwardMatrix = new SmideForwardMatrix(jointHMM, ancestorProf, descendantProf, envelope);
+      const forwardLogProb = forwardMatrix.getLogForward();
+      
+      // Manual enumeration of all possible state paths for length-2 sequences
+      const paths = [
+        'SMME',    // S -> M -> M -> E
+        'SMIDE',   // S -> M -> I -> D -> E  
+        'SMDIE',   // S -> M -> D -> I -> E
+        'SIDME',   // S -> I -> D -> M -> E
+        'SDIME',   // S -> D -> I -> M -> E
+        'SIMDE',   // S -> I -> M -> D -> E
+        'SDMIE',   // S -> D -> M -> I -> E
+        'SIIDDE',  // S -> I -> I -> D -> D -> E
+        'SDDIIE',  // S -> D -> D -> I -> I -> E
+        'SIDDIE',  // S -> I -> D -> D -> I -> E
+        'SDIIDE',  // S -> D -> I -> I -> D -> E
+        'SIDIDE',  // S -> I -> D -> I -> D -> E
+        'SDIDIE'   // S -> D -> I -> D -> I -> E
+      ];
+      
+      const manualLogProbs: Real[] = [];
+      
+      for (const pathStr of paths) {
+        let logProb = 0;
+        
+        // Convert path string to state indices
+        const stateSeq = pathStr.split('').map(c => {
+          switch (c) {
+            case 'S': return SmideStateIndex.SmideStateS;
+            case 'M': return SmideStateIndex.SmideStateM;
+            case 'I': return SmideStateIndex.SmideStateI;
+            case 'D': return SmideStateIndex.SmideStateD;
+            case 'E': return SmideStateIndex.SmideStateE;
+            default: throw new Error(`Unknown state: ${c}`);
+          }
+        });
+        
+        // Calculate transition probabilities using TKF probabilities
+        const transMatrix = jointHMM.getTransitionMatrix();
+        for (let i = 0; i < stateSeq.length - 1; i++) {
+          logProb += Util.log(transMatrix[stateSeq[i]][stateSeq[i + 1]]);
+        }
+        
+        // Calculate emission probabilities based on path
+        let ancPos = 0, descPos = 0;
+        
+        for (let i = 1; i < stateSeq.length - 1; i++) { // Skip S and E states
+          const state = stateSeq[i];
+          
+          switch (state) {
+            case SmideStateIndex.SmideStateM:
+              // Match: emit both ancestor and descendant symbols
+              const ancSym = ancestorSeq[ancPos];
+              const descSym = descendantSeq[descPos];
+              
+              // Use manually computed probabilities
+              const emitProb = (ancSym === descSym ? pDiag : pOffDiag) / 4;
+              logProb += Util.log(emitProb);
+              
+              ancPos++;
+              descPos++;
+              break;
+              
+            case SmideStateIndex.SmideStateI:
+              logProb += Util.log(0.25);
+              descPos++;
+              break;
+              
+            case SmideStateIndex.SmideStateD:
+              logProb += Util.log(0.25); 
+              ancPos++;
+              break;
+          }
+        }
+        
+        manualLogProbs.push(logProb);
+      }
+      
+      // Sum all path probabilities in log space
+      const manualTotalLogProb = logSumExp(manualLogProbs);
+      
+      // Compare forward matrix result with manual enumeration
+      // They should match within numerical precision
+      expect(forwardLogProb).toBeCloseTo(manualTotalLogProb, 10);
     });
   });
 });

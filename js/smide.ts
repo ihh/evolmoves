@@ -132,6 +132,19 @@ export class SmidePairHMM implements PairHMM {
   }
 
   /**
+   * Sets the entire transition matrix.
+   * 
+   * @param matrix - 2D array of transition probabilities (nStates x nStates)
+   * @throws Error if matrix dimensions don't match the number of states
+   */
+  setTransitionMatrix(matrix: Real[][]): void {
+    if (matrix.length !== this.nStates || matrix.some(row => row.length !== this.nStates)) {
+      throw new Error('Invalid transition matrix dimensions');
+    }
+    this.trans = matrix.map(row => [...row]);
+  }
+
+  /**
    * Returns a copy of the substitution matrix.
    * 
    * @returns Deep copy of the substitution probability matrix
