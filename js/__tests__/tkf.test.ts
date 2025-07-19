@@ -517,7 +517,6 @@ describe('TKF92 Model Tests', () => {
         const triadLogProb = forwardMatrix.logF[midSequence.length][TriadStateIndex.EE];
         
         // These two probabilities should be close to each other
-        console.warn({acPathLogProb, triadLogProb});
         expect(acPathLogProb).toBeGreaterThan(-Infinity);
         expect(Math.abs(acPathLogProb - triadLogProb) / Math.abs(acPathLogProb)).toBeLessThanOrEqual(fractionalError);
       };
