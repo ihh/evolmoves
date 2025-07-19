@@ -16,14 +16,12 @@ import { ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "
  * and expands the subtree by probabilistically including neighboring branches.
  * 
  * @param rng Random number generator
- * @param nodeset Set of nodes to consider (unused in current implementation)
  * @param tree The phylogenetic tree
  * @param p Probability of expanding to include a neighboring branch
  * @returns Tuple containing [subtree, root_node, leaf_nodes]
  */
 export function SampleSubtree(
   rng: RandomNumberGenerator,
-  nodeset: Set<Node>,
   tree: Tree,
   p: Real
 ): [Tree, Node, Node[]] {
@@ -439,7 +437,10 @@ export function logAlignNodesProb(
  * 
  * This function combines midpoint sampling with node alignment in a single
  * operation. It first samples a midpoint m on branch (l,n), then aligns
- * the midpoint with node x using a guide MSA and envelope constraints.
+ * the midpoint with node x (the root of a separate subtree)
+ * using a guide MSA and envelope constraints.
+ * It returns the new history (plus state paths for branches lm, mn, mx)
+ * and the log of the probability of sampling this configuration.
  * 
  * This is a fundamental operation in phylogenetic MCMC, allowing the
  * algorithm to propose changes to both tree topology and alignments
