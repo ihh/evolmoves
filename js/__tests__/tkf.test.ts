@@ -517,16 +517,18 @@ describe('TKF92 Model Tests', () => {
         const triadLogProb = forwardMatrix.logF[midSequence.length][TriadStateIndex.EE];
         
         // These two probabilities should be close to each other
-//        console.warn({acPathLogProb, triadLogProb});
+        console.warn({acPathLogProb, triadLogProb});
         expect(acPathLogProb).toBeGreaterThan(-Infinity);
         expect(Math.abs(acPathLogProb - triadLogProb) / Math.abs(acPathLogProb)).toBeLessThanOrEqual(fractionalError);
       };
 
       testTriadEquivalence(tkf92Params, shortSequence, 0.01);
-      testTriadEquivalence(tkf92Params, longerSequence, 0.05);  // Allow more error for longer sequences
+      testTriadEquivalence(tkf92Params, longerSequence, 0.01);
 
       // TODO: repeat this test for tkf91Params.
       // Equivalence should be exact, since TKF91 is an exact solution of the GGI process when the indel extension probability is zero.
+      testTriadEquivalence(tkf91Params, shortSequence, 0.00001);
+      testTriadEquivalence(tkf91Params, longerSequence, 0.00001);
     });
   });
 

@@ -386,11 +386,11 @@ export class TriadHMM implements PairHMM {
 
                 if (j === TriadStateIndex.SS || i === TriadStateIndex.EE) {
                     this.t[i][j] = 0; // No transitions to start or from end
-                } else if (i1 !== SmideStateIndex.SmideStateD && j2 === SmideStateIndex.SmideStateI && j1 === i1) {
+                } else if (i1 !== SmideStateIndex.SmideStateD && j1 === i1 && j2 === SmideStateIndex.SmideStateI) {
                     this.t[i][j] = tCond[i2][j2];
                 } else if (j === TriadStateIndex.EE
                           || ((j1 === SmideStateIndex.SmideStateM || j1 === SmideStateIndex.SmideStateI)
-                           && (j2 === SmideStateIndex.SmideStateM || i1 === SmideStateIndex.SmideStateD))) {
+                           && (j2 === SmideStateIndex.SmideStateM || j2 === SmideStateIndex.SmideStateD))) {
                     this.t[i][j] = tJoint[i1][j1] * tCond[i2][j2];
                 } else if (j1 === SmideStateIndex.SmideStateD && j2 === i2) {
                     this.t[i][j] = tJoint[i1][j1];
