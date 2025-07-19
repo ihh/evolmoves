@@ -28,8 +28,10 @@ describe('TKF92 Model Tests', () => {
   let alphabet: string[];
   let alphabetMapping: any;
   let rateMatrix: DenseRateMatrix;
-  let indelParams: TKF92IndelParams;
-  let tkfParams: TKF92Params;
+  let tkf92indelParams: TKF92IndelParams;
+  let tkf91indelParams: TKF92IndelParams;
+  let tkf92Params: TKF92Params;
+  let tkf91Params: TKF92Params;
 
   beforeEach(() => {
     alphabet = ['A', 'C', 'G', 'T'];
@@ -51,26 +53,37 @@ describe('TKF92 Model Tests', () => {
     rateMatrix.setRate(3, 2, 0.1); // T->G
     rateMatrix.setNegativeDiagonal();
 
-    indelParams = {
+    tkf92indelParams = {
       lambda: 0.1,
       mu: 0.2,
       r: 0.5
     };
 
-    tkfParams = {
+    tkf91indelParams = {
+      lambda: 0.1,
+      mu: 0.2,
+      r: 0
+    };
+
+    tkf92Params = {
       sub: rateMatrix,
-      indel: indelParams
+      indel: tkf92indelParams
+    };
+
+    tkf91Params = {
+      sub: rateMatrix,
+      indel: tkf91indelParams
     };
   });
 
   describe('ComputeTKFProbs', () => {
     it('should compute TKF probabilities correctly', () => {
       const t = 1.0;
-      const probs = ComputeTKFProbs(tkfParams, t);
+      const probs = ComputeTKFProbs(tkf92Params, t);
 
-      expect(probs.alpha).toBeCloseTo(Math.exp(-indelParams.mu * t));
-      expect(probs.kappa).toBeCloseTo(indelParams.lambda / indelParams.mu);
-      expect(probs.nu).toBeCloseTo(indelParams.r + (1 - indelParams.r) * (indelParams.lambda / indelParams.mu));
+      expect(probs.alpha).toBeCloseTo(Math.exp(-tkf92indelParams.mu * t));
+      expect(probs.kappa).toBeCloseTo(tkf92indelParams.lambda / tkf92indelParams.mu);
+      expect(probs.nu).toBeCloseTo(tkf92indelParams.r + (1 - tkf92indelParams.r) * (tkf92indelParams.lambda / tkf92indelParams.mu));
       expect(probs.alphabet).toEqual(alphabet);
       expect(probs.pi).toHaveLength(alphabet.length);
       expect(probs.exp_Qt).toHaveLength(alphabet.length);
@@ -78,7 +91,7 @@ describe('TKF92 Model Tests', () => {
 
     it('should have valid probability values', () => {
       const t = 0.5;
-      const probs = ComputeTKFProbs(tkfParams, t);
+      const probs = ComputeTKFProbs(tkf92Params, t);
 
       expect(probs.alpha).toBeGreaterThanOrEqual(0);
       expect(probs.alpha).toBeLessThanOrEqual(1);
@@ -94,7 +107,7 @@ describe('TKF92 Model Tests', () => {
   describe('TKF92JointPairHMM', () => {
     it('should create a valid joint pair HMM', () => {
       const t = 1.0;
-      const jointHMM = new TKF92JointPairHMM(tkfParams, t);
+      const jointHMM = new TKF92JointPairHMM(tkf92Params, t);
 
       expect(jointHMM.getNumStates()).toBe(5);
       expect(jointHMM.getAlphabet()).toEqual(alphabet);
@@ -116,7 +129,7 @@ describe('TKF92 Model Tests', () => {
   describe('TKF92CondPairHMM', () => {
     it('should create a valid conditional pair HMM', () => {
       const t = 1.0;
-      const condHMM = new TKF92CondPairHMM(tkfParams, t);
+      const condHMM = new TKF92CondPairHMM(tkf92Params, t);
 
       expect(condHMM.getNumStates()).toBe(5);
       expect(condHMM.getAlphabet()).toEqual(alphabet);
@@ -191,8 +204,8 @@ describe('TKF92 Model Tests', () => {
     beforeEach(() => {
       const t1 = 0.5;
       const t2 = 0.3;
-      jointHMM = new TKF92JointPairHMM(tkfParams, t1);
-      condHMM = new TKF92CondPairHMM(tkfParams, t2);
+      jointHMM = new TKF92JointPairHMM(tkf92Params, t1);
+      condHMM = new TKF92CondPairHMM(tkf92Params, t2);
       triadHMM = new TriadHMM(jointHMM, condHMM);
     });
 
@@ -249,8 +262,8 @@ describe('TKF92 Model Tests', () => {
     beforeEach(() => {
       const t1 = 0.5;
       const t2 = 0.3;
-      const jointHMM = new TKF92JointPairHMM(tkfParams, t1);
-      const condHMM = new TKF92CondPairHMM(tkfParams, t2);
+      const jointHMM = new TKF92JointPairHMM(tkf92Params, t1);
+      const condHMM = new TKF92CondPairHMM(tkf92Params, t2);
       triadHMM = new TriadHMM(jointHMM, condHMM);
       elimHMM = TriadElim(triadHMM);
     });
@@ -419,8 +432,8 @@ describe('TKF92 Model Tests', () => {
     beforeEach(() => {
       const t1 = 0.5;
       const t2 = 0.3;
-      const jointHMM = new TKF92JointPairHMM(tkfParams, t1);
-      const condHMM = new TKF92CondPairHMM(tkfParams, t2);
+      const jointHMM = new TKF92JointPairHMM(tkf92Params, t1);
+      const condHMM = new TKF92CondPairHMM(tkf92Params, t2);
       const triadHMM = new TriadHMM(jointHMM, condHMM);
       elimHMM = TriadElim(triadHMM);
     });
@@ -471,13 +484,6 @@ describe('TKF92 Model Tests', () => {
       const t2 = 0.2;
       const totalTime = t1 + t2;
       
-      // Create HMMs
-      const jointHMM_ab = new TKF92JointPairHMM(tkfParams, t1);
-      const condHMM_bc = new TKF92CondPairHMM(tkfParams, t2);
-      const triadHMM = new TriadHMM(jointHMM_ab, condHMM_bc);
-      const elimHMM = TriadElim(triadHMM);
-      const jointHMM_ac = new TKF92JointPairHMM(tkfParams, totalTime);
-
     const shortSequence: MidAlphabetSymIndex[] = [
         MidAlphabetSymIndex.M,
         MidAlphabetSymIndex.M
@@ -494,7 +500,14 @@ describe('TKF92 Model Tests', () => {
       // Note: this test will not pass exactly, since it effectively relies on the Chapman-Kolmogorov equation,
       // and as such will only pass if the finite-time probabilities are exact solutions of the underlying process.
       // Since the TKF92 model as used here is just an *approximation* of the underlying GGI process, we only expect rough equivalence.
-      function testTriadEquivalence(midSequence: MidAlphabetSymIndex[], fractionalError: number) {
+      function testTriadEquivalence(params: TKF92Params, midSequence: MidAlphabetSymIndex[], fractionalError: number) {
+        // Create HMMs
+        const jointHMM_ab = new TKF92JointPairHMM(params, t1);
+        const condHMM_bc = new TKF92CondPairHMM(params, t2);
+        const triadHMM = new TriadHMM(jointHMM_ab, condHMM_bc);
+        const elimHMM = TriadElim(triadHMM);
+        const jointHMM_ac = new TKF92JointPairHMM(params, totalTime);
+
         // Compute joint HMM path transition likelihood
         const acPath = [SmideStateIndex.SmideStateS].concat(midSequence.map((s)=>(s as number) as SmideStateIndex)).concat([SmideStateIndex.SmideStateE]);
         const acPathLogProb = logPathTransProb(jointHMM_ac, acPath);
@@ -504,12 +517,16 @@ describe('TKF92 Model Tests', () => {
         const triadLogProb = forwardMatrix.logF[midSequence.length][TriadStateIndex.EE];
         
         // These two probabilities should be close to each other
+//        console.warn({acPathLogProb, triadLogProb});
         expect(acPathLogProb).toBeGreaterThan(-Infinity);
         expect(Math.abs(acPathLogProb - triadLogProb) / Math.abs(acPathLogProb)).toBeLessThanOrEqual(fractionalError);
       };
 
-      testTriadEquivalence(shortSequence, 0.01);
-      testTriadEquivalence(longerSequence, 0.05);  // Allow more error for longer sequences
+      testTriadEquivalence(tkf92Params, shortSequence, 0.01);
+      testTriadEquivalence(tkf92Params, longerSequence, 0.05);  // Allow more error for longer sequences
+
+      // TODO: repeat this test for tkf91Params.
+      // Equivalence should be exact, since TKF91 is an exact solution of the GGI process when the indel extension probability is zero.
     });
   });
 
@@ -595,7 +612,7 @@ describe('TKF92 Model Tests', () => {
       // Create TKF parameters with JC substitution model
       const jcTkfParams: TKF92Params = {
         sub: jcMatrix,
-        indel: indelParams
+        indel: tkf92indelParams
       };
       
       // Compute TKF probabilities
