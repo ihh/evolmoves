@@ -2498,7 +2498,9 @@ and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 \caption{$\alignsubtree(\nodeset',\tree',\rootnode,\leafset',\history,K,\params)$}
 \alglabel{alignsubtree}
 \index{\alignsubtree}
-\algrequire{A binary-tree history $\history=(\nodeset,\tree,\ldots)$, a subtree $(\nodeset',\tree')$ rooted at $\rootnode$, an ordered list $\leafset'$ of the leaves of $\tree'$ (which aren't necessarily leaves of $\tree$) excluding $\rootnode$, and realignment parameters. For local envelopes, provide a proposal distribution $\proposal_\envcoords(\envcoords|\msa,\nodeset')$ for subsequence coordinates $\envcoords \in \{\epsilon\} \cup \{[a_1,a_2]: \exists r_1,r_2 \supseteq \nodeset': (r_1,a_1), (r_2,a_2) \in \msa, (r_1,a_1)<(r_2,a_2)$\}, along with a way to sample from this distribution}
+\algrequire{A binary-tree history $\history=(\nodeset,\tree,\ldots)$; a subtree $(\nodeset',\tree')$ rooted at $\rootnode$; an ordered list $\leafset'$ of the nodes of $\tree'$,
+excluding $\rootnode$, that are either leaves of $\tree$, or have branches in $\tree$ that aren't in $\tree'$;
+and realignment parameters. For local envelopes, provide a proposal distribution $\proposal_\envcoords(\envcoords|\msa,\nodeset')$ for subsequence coordinates $\envcoords \in \{\epsilon\} \cup \{[a_1,a_2]: \exists r_1,r_2 \supseteq \nodeset': (r_1,a_1), (r_2,a_2) \in \msa, (r_1,a_1)<(r_2,a_2)$\}, along with a way to sample from this distribution}
 \algensure{The realigned history, and a Hastings ratio}
 \begin{algorithmic}
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
