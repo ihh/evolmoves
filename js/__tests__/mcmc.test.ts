@@ -103,9 +103,9 @@ describe('SampleSubtree', () => {
 // Then call DeleteBranch on branch (m,x) to get H_xyz and (intermediate result) H_abcdefgm,
 // followed by MergeBranches on branches (f,m) and (m,e) of H_abcdefgm to get H_abcdefg.
 
-// To test whether two History's are equal, first convert to CIGAR trees then JSON.stringify and compare the strings.
+// Function historiesAreEqual(h1,h2): to test whether two History's are equal, first convert to CIGAR trees then JSON.stringify and compare the strings.
 
-// Also use a simple TKF92 model with low indel rates and a Jukes-Cantor DNA substitution model with a low substitution rate.
+// Also use a simple TKF92 model with very low indel rates (order 0.01) and a Jukes-Cantor DNA substitution model with a low substitution rate (order 0.1).
 
 // Alignment tests should use no envelope constraints, and a deterministic RNG.
 
@@ -147,8 +147,39 @@ describe('SampleSubtree', () => {
 //    z: -A-GCA
 
 
-// The following test specifications are TODOs:
+// Test PruneGraft where the original subtree ((x,k)j)i is ((d,c)e)m and the branch for attachment l-n is m-x
+// Specifically the parameters (i,j,x,l,n,l_lm,l_mx) should be (m,e,d,m,x,0.6,0.3)
+// This should yield a new History with tree (a:1,(b:1,((((y:1,z:1)x:0.3,d:0.4)e:0.6,c:2)m:1)f:1)g:1; and the following MSA:
+//    a: -ACGTA
+//    b: -AC-TA
+//    c: -A-GT-
+//    d: -A-GC-
+//    e: -*-**-
+//    f: -*****
+//    g: -*****
+//    m: -*-***
+//    x: -*-***
+//    y: TA-GCA
+//    z: -A-GCA
+//
+// Note the MSA is unchanged; only the tree is modified.
+// This is a characteristic of the PruneGraft operation without realignment.
 
-// Test PruneGraft
 
-// Test PruneGraftAlign
+// Test PruneGraftAlign where the original subtree ((x,k)j)i is ((z,y)x)m and the branch for attachment l-n is f-b
+// Specifically the parameters (i,j,x,l,n,l_lm,l_mx) should be (m,x,z,f,b,0.9,0.3)
+// This should yield a new History with tree (a:1,((b:0.1,z:0.3)x:0.9,(y:2,(c:1,d:1)e:1)m:1)f:1)g; and the following MSA:
+//    a: -ACGTA
+//    b: -AC-TA
+//    c: -A-GT-
+//    d: -A-GC-
+//    e: -*-**-
+//    f: -*****
+//    g: -*****
+//    m: -*-***
+//    x: -**-**
+//    y: TA-GCA
+//    z: -AG-CA
+//
+// Nodes x and z are realigned (favoring substitutions over indels to keep them the same length as node b),
+// while the rest of the MSA is unchanged.
