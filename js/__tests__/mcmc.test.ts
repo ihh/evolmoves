@@ -107,7 +107,8 @@ describe('SampleSubtree', () => {
 
 // Also use a simple TKF92 model with very low indel rates (order 0.01) and a Jukes-Cantor DNA substitution model with a low substitution rate (order 0.1).
 
-// Alignment tests should use no envelope constraints, and a deterministic RNG.
+// Alignment tests should use no envelope constraints, and a deterministic RNG that generates numbers close to (or just equal to) 0.5,
+// which will (for example) tend to sample the modal option from a categorical distribution if the probability at the mode is >0.5.
 
 
 // Test SamplePaths on branch e-f yields the state path S->M->I->M->M->E
