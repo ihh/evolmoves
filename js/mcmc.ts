@@ -775,11 +775,17 @@ export function AlignSubtree(
  * (SPRA) move, which is a sophisticated MCMC operation that combines
  * tree rearrangement with alignment resampling.
  * 
+ * Specifically, suppose that ((x,k)j)i is a subtree of the original tree,
+ * where j is the parent of siblings x and k, and i is the parent of j.
+ * Further suppose that l-n is a branch in the original tree.
+ * 
  * The algorithm:
  * 1. Prunes node x from its current position (child of j)
- * 2. Regrafts x to a new position (child of new node m on branch l-n)
- * 3. Realigns the affected sequences using split-and-align
- * 4. Computes the Hastings ratio for the move
+ * 2. Deletes node j and merges the branches (i,j) and (j,k) into (i,k)
+ * 3. Inserts a new midpoint m on branch (l,n) (we re-use the index of j)
+ * 4. Regrafts x to its new position (child of new node m, in between l and n)
+ * 5. Realigns the affected sequences using split-and-align
+ * 6. Computes the Hastings ratio for the move
  * 
  * @param rng Random number generator
  * @param i Parent of node j in the original tree
@@ -917,7 +923,21 @@ export function PruneGraftAlign(
  * The algorithm checks if the alignment conditions are met (same number
  * of aligned residues) and if so, performs the tree rearrangement without
  * expensive alignment resampling.
+
+ * Specifically, suppose that ((x,k)j)i is a subtree of the original tree,
+ * where j is the parent of siblings x and k, and i is the parent of j.
+ * Further suppose that l-n is a branch in the original tree.
  * 
+ * The algorithm:
+ * 1. Prunes node x from its current position (child of j)
+ * 2. Deletes node j and merges the branches (i,j) and (j,k) into (i,k)
+ * 3. Inserts a new midpoint m on branch (l,n) (we re-use the index of j)
+ * 4. Regrafts x to its new position (child of new node m, in between l and n)
+ * 5. Computes the Hastings ratio for the move
+ * 
+ * No realignment is needed iff every residue of X_j (the sequence at node j)
+ * that is aligned to a residue of X_x is also aligned to a residue of X_m.
+ *  
  * @param rng Random number generator
  * @param i Parent of node j in the original tree
  * @param j Original parent of node x
