@@ -1,5 +1,5 @@
 import { Integer } from './mathutil';
-import { canonicalBranch, BranchKey, Node } from './tree';
+import { makeBranchKey, BranchKey, Node } from './tree';
 import { SeqPos, SeqLen } from './sequence';
 
 /**
@@ -173,7 +173,7 @@ export type PairwiseAlignmentMap = Map<BranchKey, PairwiseAlignment>; // key: ca
  * @param a_mn The pairwise alignment between sequences at nodes m and n
  */
 export function SetPairwiseAlignment (pairwise: PairwiseAlignmentMap, m: Node, n: Node, a_mn: PairwiseAlignment) {
-    const key = canonicalBranch(m,n);
+    const key = makeBranchKey(m,n);
     pairwise.set(key, m < n ? a_mn : a_mn.transpose());
 }
 
@@ -189,7 +189,7 @@ export function SetPairwiseAlignment (pairwise: PairwiseAlignmentMap, m: Node, n
  * @returns The pairwise alignment between sequences at nodes m and n, or undefined if not found
  */
 export function GetPairwiseAlignment (pairwise: PairwiseAlignmentMap, m: Node, n: Node) : PairwiseAlignment | undefined {
-    const key = canonicalBranch(m,n);
+    const key = makeBranchKey(m,n);
     const a_mn = pairwise.get(key);
     if (!a_mn) return undefined;
     return m < n ? a_mn : a_mn.transpose();
@@ -207,7 +207,7 @@ export function GetPairwiseAlignment (pairwise: PairwiseAlignmentMap, m: Node, n
  * @returns The pairwise alignment from m to n, or undefined if not found
  */
 export function DirectedPair(pairwise: PairwiseAlignmentMap, m: Node, n: Node): PairwiseAlignment | undefined {
-  const key = canonicalBranch(m, n);
+  const key = makeBranchKey(m, n);
   const pa = pairwise.get(key);
   if (!pa) return undefined;
   return m < n ? pa : pa.transpose();

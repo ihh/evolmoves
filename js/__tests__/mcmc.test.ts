@@ -1,7 +1,7 @@
 import { History, parseTreeAndMSA, historyToStockholm, DeleteBranch, MergeBranches } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { SampleSubtree, SamplePaths, logSampledPathsProb, logSampledMidpairProb } from '../mcmc';
-import { BranchKey, canonicalBranch } from '../tree';
+import { BranchKey, makeBranchKey } from '../tree';
 import { RandomNumberGenerator } from '../mathutil';
 import { cigarTreeFromHistory } from '../cigartree';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
@@ -186,7 +186,7 @@ describe ('MCMC kernel moves', () => {
 
     // Test SamplePaths on branch e-f of H_abcdefg yields the state path S->M->I->M->M->E with probability 1
     // (no other state path is possible)
-    const ef_key = canonicalBranch(e, f);
+    const ef_key = makeBranchKey(e, f);
     const ef_subtree = new Set<BranchKey>([ef_key]);
     const SMIMME_path =
             [SmideStateIndex.SmideStateS,
@@ -194,7 +194,7 @@ describe ('MCMC kernel moves', () => {
              SmideStateIndex.SmideStateI,
              SmideStateIndex.SmideStateM,
              SmideStateIndex.SmideStateM,
-             SmideStateIndex.SmideStateE];
+             SmideStateIndex.SmideStateE];  // [0,1,2,1,1,4] = [S,M,I,M,M,E]
     const tkfParams = mockTKF92Params();
     it('samples correct path on branch e-f of H_abcdefg', () => {
         const rng = mockRNG();

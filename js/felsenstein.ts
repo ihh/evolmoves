@@ -1,5 +1,5 @@
 import { Real, Util } from './mathutil';
-import { BranchKey, BranchLengthMap, Tree, Node, Children, postorderTraversal, SubtreeRoot, canonicalBranch } from './tree';
+import { BranchKey, BranchLengthMap, Tree, Node, Children, postorderTraversal, SubtreeRoot, makeBranchKey } from './tree';
 import { SymIndex, NodeSymMap, NodeSeqMap, AugmentedSymMap, invertObservedSym, SymLogDistribution } from './sequence';
 import { RateMatrix } from './submat';
 import { MSAColumn, ColumnNodes, ColumnResidues } from './msa';
@@ -141,7 +141,7 @@ export function computeFelsensteinMatrix(
       let logLikelihood = 0;
 
       for (const child of children) {
-        const branchKey = canonicalBranch(node, child);
+        const branchKey = makeBranchKey(node, child);
         const logTransitionMatrix = branchMatrixLogExponentials.get(branchKey);
 
         if (!logTransitionMatrix) continue;

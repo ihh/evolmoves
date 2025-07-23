@@ -1,7 +1,7 @@
 import { precomputeFelsensteinParams, computeFelsensteinMatrix, logRootProfile } from '../felsenstein';
 import { BuildMSA, parseStockholm } from '../history';
 import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
-import { BranchLengthMap, canonicalBranch, Tree } from '../tree';
+import { BranchLengthMap, makeBranchKey, Tree } from '../tree';
 import { createDummyAlphabetMapping, NodeSymMap } from '../sequence';
 import { MSAColumn } from '../msa';
 import { Util, logSumExp } from '../mathutil';
@@ -20,8 +20,8 @@ test('precomputeFelsensteinParams computes log matrix exponentials and inverted 
   rateMatrix.setNegativeDiagonal();
 
   const branchLengths: BranchLengthMap = new Map([
-    [canonicalBranch(1, 2), 0.5],
-    [canonicalBranch(2, 3), 1.0],
+    [makeBranchKey(1, 2), 0.5],
+    [makeBranchKey(2, 3), 1.0],
   ]);
 
   const tree = new Set(['1,2', '2,3']);
@@ -33,11 +33,11 @@ test('precomputeFelsensteinParams computes log matrix exponentials and inverted 
     1
   );
 
-  expect(branchMatrixLogExponentials.get(canonicalBranch(1, 2))?.toArray()).toEqual([
+  expect(branchMatrixLogExponentials.get(makeBranchKey(1, 2))?.toArray()).toEqual([
     [Util.log(0.9115203132285624), Util.log(0.08847968677143812)],
     [Util.log(0.13271953015715715), Util.log(0.8672804698428437)],
   ]);
-  expect(branchMatrixLogExponentials.get(canonicalBranch(2, 3))?.toArray()).toEqual([
+  expect(branchMatrixLogExponentials.get(makeBranchKey(2, 3))?.toArray()).toEqual([
     [Util.log(0.8426122638850542), Util.log(0.15738773611494686)],
     [Util.log(0.23608160417242025), Util.log(0.7639183958275815)],
   ]);
@@ -58,8 +58,8 @@ test('precomputeFelsensteinParams computes maxNode and maxSymIndex', () => {
   rateMatrix.setNegativeDiagonal();
 
   const branchLengths: BranchLengthMap = new Map([
-    [canonicalBranch(1, 2), 0.5],
-    [canonicalBranch(2, 3), 1.0],
+    [makeBranchKey(1, 2), 0.5],
+    [makeBranchKey(2, 3), 1.0],
   ]);
 
   const tree = new Set(['1,2', '2,3']);
@@ -80,9 +80,9 @@ test('precomputeFelsensteinParams computes parent-to-children map', () => {
   rateMatrix.setNegativeDiagonal();
 
   const branchLengths: BranchLengthMap = new Map([
-    [canonicalBranch(1, 2), 0.5],
-    [canonicalBranch(2, 3), 1.0],
-    [canonicalBranch(2, 4), 1.0],
+    [makeBranchKey(1, 2), 0.5],
+    [makeBranchKey(2, 3), 1.0],
+    [makeBranchKey(2, 4), 1.0],
   ]);
 
   const tree: Tree = new Set(['1,2', '2,3', '2,4']);
@@ -108,22 +108,22 @@ test('computeFelsensteinMatrix for a simple rooted tree with Jukes-Cantor rate m
   rateMatrix.setNegativeDiagonal();
 
   const tree: Tree = new Set([
-    canonicalBranch(5, 1),
-    canonicalBranch(5, 2),
-    canonicalBranch(6, 3),
-    canonicalBranch(6, 4),
-    canonicalBranch(7, 5),
-    canonicalBranch(7, 6),
+    makeBranchKey(5, 1),
+    makeBranchKey(5, 2),
+    makeBranchKey(6, 3),
+    makeBranchKey(6, 4),
+    makeBranchKey(7, 5),
+    makeBranchKey(7, 6),
   ]);
 
   const t_15 = 0.1, t_25 = 0.2, t_36 = 0.05, t_46 = 0.15, t_57 = 0.3, t_67 = 0.25;
   const branchLengths: BranchLengthMap = new Map([
-    [canonicalBranch(5, 1), t_15],
-    [canonicalBranch(5, 2), t_25],
-    [canonicalBranch(6, 3), t_36],
-    [canonicalBranch(6, 4), t_46],
-    [canonicalBranch(7, 5), t_57],
-    [canonicalBranch(7, 6), t_67],
+    [makeBranchKey(5, 1), t_15],
+    [makeBranchKey(5, 2), t_25],
+    [makeBranchKey(6, 3), t_36],
+    [makeBranchKey(6, 4), t_46],
+    [makeBranchKey(7, 5), t_57],
+    [makeBranchKey(7, 6), t_67],
   ]);
 
   function jukesCantorProbs (alphabetSize: number, branchLength: number): { pMatch: number, pMismatch: number } {
@@ -152,12 +152,12 @@ test('computeFelsensteinMatrix for a simple rooted tree with Jukes-Cantor rate m
   const params = precomputeFelsensteinParams(rateMatrix, branchLengths, tree, 7);
 
   expect(params.branchMatrixLogExponentials.size).toBe(6);
-  expect(params.branchMatrixLogExponentials.get(canonicalBranch(5, 1))?.get([0, 0])).toBeCloseTo(Util.log(pMatch_15), 5);
-  expect(params.branchMatrixLogExponentials.get(canonicalBranch(5, 1))?.get([0, 1])).toBeCloseTo(Util.log(pMismatch_15), 5);
-  expect(params.branchMatrixLogExponentials.get(canonicalBranch(5, 7))?.get([1, 1])).toBeCloseTo(Util.log(pMatch_57), 5);
-  expect(params.branchMatrixLogExponentials.get(canonicalBranch(5, 7))?.get([1, 2])).toBeCloseTo(Util.log(pMismatch_57), 5);
-  expect(params.branchMatrixLogExponentials.get(canonicalBranch(6, 7))?.get([2, 2])).toBeCloseTo(Util.log(pMatch_67), 5);
-  expect(params.branchMatrixLogExponentials.get(canonicalBranch(6, 7))?.get([2, 3])).toBeCloseTo(Util.log(pMismatch_67), 5);
+  expect(params.branchMatrixLogExponentials.get(makeBranchKey(5, 1))?.get([0, 0])).toBeCloseTo(Util.log(pMatch_15), 5);
+  expect(params.branchMatrixLogExponentials.get(makeBranchKey(5, 1))?.get([0, 1])).toBeCloseTo(Util.log(pMismatch_15), 5);
+  expect(params.branchMatrixLogExponentials.get(makeBranchKey(5, 7))?.get([1, 1])).toBeCloseTo(Util.log(pMatch_57), 5);
+  expect(params.branchMatrixLogExponentials.get(makeBranchKey(5, 7))?.get([1, 2])).toBeCloseTo(Util.log(pMismatch_57), 5);
+  expect(params.branchMatrixLogExponentials.get(makeBranchKey(6, 7))?.get([2, 2])).toBeCloseTo(Util.log(pMatch_67), 5);
+  expect(params.branchMatrixLogExponentials.get(makeBranchKey(6, 7))?.get([2, 3])).toBeCloseTo(Util.log(pMismatch_67), 5);
 
   const felsensteinMatrix = computeFelsensteinMatrix(params, msaColumn, nodeSymMap);
 
@@ -201,8 +201,8 @@ test('precomputeFelsensteinParams logPi matches log equilibrium probabilities', 
   rateMatrix.setProbs([0.5, 0.3, 0.2]);
 
   const branchLengths: BranchLengthMap = new Map([
-    [canonicalBranch(1, 2), 0.5],
-    [canonicalBranch(2, 3), 1.0],
+    [makeBranchKey(1, 2), 0.5],
+    [makeBranchKey(2, 3), 1.0],
   ]);
   const tree = new Set(['1,2', '2,3']);
 
