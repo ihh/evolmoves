@@ -15,15 +15,23 @@ The GGI model, in turn, is well approximated by the TKF92 model, as described in
 
 Further documentation of the kernel, along with discussion of the indel model, can be found in the LaTeX documentation.
 
-# Repository structure
-- `doc` Documentation
-    - `tex` LaTeX documentation of underlying algorithms
+# TypeScript
+
+The reference implementation of EvolMoves is in TypeScript.
+
+## Repository structure
+- `doc/` Documentation
+    - `tex/` LaTeX documentation of underlying algorithms
         - `main.pdf` Main documentation file
-            - Build using `make`
-    - `typedoc` TypeDoc documentation of TypeScript functions
+            - Rebuild using `make`
+    - `typedoc/` TypeDoc documentation of TypeScript functions
         - `index.html` Documentation main page
-            - Build using `npm run doc`
-- `ts` TypeScript implementation source files
-    - `__tests__` Unit tests
+            - Rebuild using `npm run doc`
+- `ts/` TypeScript implementation source files
+    - `__tests__/` Unit tests
         - Run using `npm test` ... short for `npm run test`
     - `mcmc.ts` Top level TypeScript entry point for MCMC kernel functions
+
+## Installation
+
+Do `npm install`.
