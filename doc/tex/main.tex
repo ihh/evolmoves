@@ -840,7 +840,7 @@ associated with that path is
 
 Suppose we have a Pair HMM $M$ with states including
 \xstate,\ins,\del,\ystate\ where \xstate,\ystate\ can be any states
-(including cases where $\xstate=\ystate$ or $\ystate \in \{ \ins, \del \}$).
+(including cases where $\xstate=\ystate$, or cases where $\xstate, \ystate \in \{ \ins, \del \}$).
 We are interested in $\gapprob^M_{\xstate\ystate}(i,j)$, the sum of path probabilities over all paths of the form
 \xstate$\to$(any sequence of $i$ \del's and $j$ \ins's)$\to$\ystate.
 Let's say the transition probabilities for the chain are as follows
