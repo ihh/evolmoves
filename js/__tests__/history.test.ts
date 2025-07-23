@@ -4,7 +4,7 @@ import { BuildMSA, History, historyToStockholm, parseStockholm, parseNewickAndFa
      PairwiseEnvelopeCoordinates, EnvelopeCoordinates } from '../history';
 import { PairwiseAlignment, PairwiseAlignmentMap } from '../pairalign';
 import { SeqLen, SeqLenMap, NodeSeqMap, Alphabet, SeqPos, createDummyAlphabetMapping } from '../sequence';
-import { Tree, GetTreeNodes, BranchLengthMap, canonicalBranch, BranchKey, Node } from '../tree';
+import { Tree, GetTreeNodes, BranchLengthMap, makeBranchKey, BranchKey, Node } from '../tree';
 import { TKF92JointPairHMM, TKF92IndelParams } from '../tkf';
 import { DenseRateMatrix, RateMatrix } from '../submat';
 
@@ -34,21 +34,21 @@ function runParseMSATest(pairwise : PairwiseAlignmentMap, tree : Tree, branchLen
     expect(seqs.has(node || 0)).toBe(true);
   });
   // Check the branch lengths are correct
-  expect(branchLengths.get(canonicalBranch(0,2))).toBeCloseTo(0.1);
-  expect(branchLengths.get(canonicalBranch(1,2))).toBeCloseTo(0.3);
-  expect(branchLengths.get(canonicalBranch(2,6))).toBeCloseTo(0.2);
-  expect(branchLengths.get(canonicalBranch(3,5))).toBeCloseTo(0.4);
-  expect(branchLengths.get(canonicalBranch(4,5))).toBeCloseTo(0.2);
-  expect(branchLengths.get(canonicalBranch(5,6))).toBeCloseTo(0.1);
+  expect(branchLengths.get(makeBranchKey(0,2))).toBeCloseTo(0.1);
+  expect(branchLengths.get(makeBranchKey(1,2))).toBeCloseTo(0.3);
+  expect(branchLengths.get(makeBranchKey(2,6))).toBeCloseTo(0.2);
+  expect(branchLengths.get(makeBranchKey(3,5))).toBeCloseTo(0.4);
+  expect(branchLengths.get(makeBranchKey(4,5))).toBeCloseTo(0.2);
+  expect(branchLengths.get(makeBranchKey(5,6))).toBeCloseTo(0.1);
 
   // Check the pairwise alignments contain the correct match coordinates
   const expectedMatches = new Map<BranchKey, [SeqPos, SeqPos][]>([
-      [canonicalBranch(0, 2), [[0,0], [1,1], [2,2], [3,3], [4,4]]],
-      [canonicalBranch(1, 2), [[0,0], [1,1], [2,4]]],
-      [canonicalBranch(2, 6), [[0,0], [1,3], [2,4], [3,5], [4,6]]],
-      [canonicalBranch(3, 5), [[0,0], [1,1], [2,2], [3,3], [4,4], [5,5], [8,6]]],
-      [canonicalBranch(4, 5), [[0,0], [1,1], [2,2], [3,3], [4,4], [5,5], [6,6]]],
-      [canonicalBranch(5, 6), [[0,0], [1,1], [2,2], [3,3], [4,4], [5,5], [6,6]]]
+      [makeBranchKey(0, 2), [[0,0], [1,1], [2,2], [3,3], [4,4]]],
+      [makeBranchKey(1, 2), [[0,0], [1,1], [2,4]]],
+      [makeBranchKey(2, 6), [[0,0], [1,3], [2,4], [3,5], [4,6]]],
+      [makeBranchKey(3, 5), [[0,0], [1,1], [2,2], [3,3], [4,4], [5,5], [8,6]]],
+      [makeBranchKey(4, 5), [[0,0], [1,1], [2,2], [3,3], [4,4], [5,5], [6,6]]],
+      [makeBranchKey(5, 6), [[0,0], [1,1], [2,2], [3,3], [4,4], [5,5], [6,6]]]
   ]);
   for (const [branch, expectedAlignment] of expectedMatches.entries()) {
     const alignment = pairwise.get(branch);
@@ -178,17 +178,17 @@ describe('MakeSubtree', () => {
         expect(subtree.seqLen.has(3)).toBe(false); // node d should not be present
         
         // Check that only relevant branches are included
-        expect(subtree.tree.has(canonicalBranch(0, 2))).toBe(true); // a-c
-        expect(subtree.tree.has(canonicalBranch(1, 2))).toBe(true); // b-c
-        expect(subtree.tree.has(canonicalBranch(2, 6))).toBe(false); // c-g should not be present
+        expect(subtree.tree.has(makeBranchKey(0, 2))).toBe(true); // a-c
+        expect(subtree.tree.has(makeBranchKey(1, 2))).toBe(true); // b-c
+        expect(subtree.tree.has(makeBranchKey(2, 6))).toBe(false); // c-g should not be present
         
         // Check that branch lengths are preserved
-        expect(subtree.branchLength.get(canonicalBranch(0, 2))).toBeCloseTo(0.1);
-        expect(subtree.branchLength.get(canonicalBranch(1, 2))).toBeCloseTo(0.3);
+        expect(subtree.branchLength.get(makeBranchKey(0, 2))).toBeCloseTo(0.1);
+        expect(subtree.branchLength.get(makeBranchKey(1, 2))).toBeCloseTo(0.3);
         
         // Check that pairwise alignments are preserved
-        expect(subtree.pairwise.has(canonicalBranch(0, 2))).toBe(true);
-        expect(subtree.pairwise.has(canonicalBranch(1, 2))).toBe(true);
+        expect(subtree.pairwise.has(makeBranchKey(0, 2))).toBe(true);
+        expect(subtree.pairwise.has(makeBranchKey(1, 2))).toBe(true);
         
         // Check that node names are preserved
         expect(subtree.nodeName.nodeToName.get(0)).toBe('a');

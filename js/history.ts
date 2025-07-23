@@ -1,7 +1,7 @@
 import { Integer } from "./mathutil";
 import { SeqLen, Alphabet, NodeSeqMap, SeqLenMap, SeqPos } from "./sequence";
 import { PairwiseAlignment, PairwiseAlignmentMap, GetPairwiseAlignment } from "./pairalign";
-import { Anc, Desc, parseNewick, Tree, Node, Children, BranchKey, GetTreeNodes, postorderTraversal, parseBranch, Descendants, BranchLength, BranchLengthMap, canonicalBranch, treeToNewick  } from "./tree";
+import { Anc, Desc, parseNewick, Tree, Node, Children, BranchKey, GetTreeNodes, postorderTraversal, parseBranch, Descendants, BranchLength, BranchLengthMap, makeBranchKey, treeToNewick  } from "./tree";
 import { PairHMM } from "./hmm";
 import { MSA, MSALengths, parseMSA, NodeNameMap, GetPair, AlignedPos, MSAColumn, ColumnResidues } from "./msa";
 import { FullEnvelope, AlignmentEnvelope, LocalAlignmentEnvelope, AlignmentBandedEnvelope } from "./envelope";
@@ -353,7 +353,7 @@ export function AddBranch(
   tmx: BranchLength,
   amx: PairwiseAlignment
 ): History {
-  const bmx = canonicalBranch(m,x);
+  const bmx = makeBranchKey(m,x);
   const amx_canon = m < x ? amx : amx.transpose();
   const tree = new Set([...hm.tree, ...hx.tree, bmx]);
   const branchLength = new Map([...hm.branchLength, ...hx.branchLength, [bmx, tmx]]);
@@ -391,7 +391,7 @@ export function DeleteBranch(
   x: Node,
   history: History
 ): [History, History, BranchLength, PairwiseAlignment] {
-  const bmx = canonicalBranch(m, x);
+  const bmx = makeBranchKey(m, x);
 
   if (!history.tree.has(bmx)) {
     throw new Error("Branch does not exist in the history");
@@ -503,7 +503,7 @@ export function MakeSubtree(nodeset: Set<Node>, history: History): History {
   const subtreeBranches = new Set(
     Array.from(history.tree).map(parseBranch)
     .filter(([parent, child]) => nodeset.has(parent) && nodeset.has(child))
-    .map(([parent, child]) => canonicalBranch(parent, child))
+    .map(([parent, child]) => makeBranchKey(parent, child))
   );
 
   const branchLength = new Map(
@@ -567,8 +567,8 @@ export function MakePairGuide(
   guideMSA: MSA,
   envCoords: EnvelopeCoordinates
 ): [PairwiseAlignment, PairwiseEnvelopeCoordinates] {
-  const bLM = canonicalBranch(l, m);
-  const bMN = canonicalBranch(m, n);
+  const bLM = makeBranchKey(l, m);
+  const bMN = makeBranchKey(m, n);
 
   const lenLM = history.branchLength.get(bLM)!;
   const lenMN = history.branchLength.get(bMN)!;
