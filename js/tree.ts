@@ -47,7 +47,7 @@ export type BranchLengthMap = Map<BranchKey, BranchLength>; // Maps BranchKey to
  * @param j Second node
  * @returns Canonical string representation of the branch
  */
-export function canonicalBranch(i: Node, j: Node): BranchKey {
+export function makeBranchKey(i: Node, j: Node): BranchKey {
   return i < j ? `${i},${j}` : `${j},${i}`;
 }
 
@@ -471,9 +471,9 @@ export function parseNewick(newick: string): { tree: Tree, branchLengths: Branch
   const branchLengths: BranchLengthMap = new Map();
   for (const node of nodes) {
     if (node && node.parent !== null) {
-      tree.add(canonicalBranch(node.id, node.parent));
+      tree.add(makeBranchKey(node.id, node.parent));
       if (node.length !== null) {
-        branchLengths.set(canonicalBranch(node.id, node.parent), node.length);
+        branchLengths.set(makeBranchKey(node.id, node.parent), node.length);
       }
     }
   }
@@ -509,7 +509,7 @@ export function treeToNewick(
       result += '(' + childStrings.join(',') + ')';
     }
     result += nodeNames[node];
-    const length = branchLengths.get(canonicalBranch(node, Parent(node, T, root) || -1));
+    const length = branchLengths.get(makeBranchKey(node, Parent(node, T, root) || -1));
     if (length !== undefined) {
       result += `:${length}`;
     }

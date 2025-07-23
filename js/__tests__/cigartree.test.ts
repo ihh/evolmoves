@@ -1,7 +1,7 @@
 import { encodeCigarString, cigarTreeFromHistory } from '../cigartree';
 import { PairwiseAlignment, PairwiseAlignmentMap, SetPairwiseAlignment } from '../pairalign';
 import { History } from '../history';
-import { canonicalBranch } from '../tree';
+import { makeBranchKey } from '../tree';
 import { NodeSeqMap, SeqLenMap, Alphabet } from '../sequence';
 import { BranchLengthMap } from '../tree';
 import { NodeNameMap } from '../msa';
@@ -63,11 +63,11 @@ describe('CIGAR Tree', () => {
 
     beforeEach(() => {
       // Create a simple tree with 3 nodes: 0-1-2 (linear tree)
-      const tree = new Set([canonicalBranch(0, 1), canonicalBranch(1, 2)]);
+      const tree = new Set([makeBranchKey(0, 1), makeBranchKey(1, 2)]);
       
       const branchLength: BranchLengthMap = new Map([
-        [canonicalBranch(0, 1), 0.1],
-        [canonicalBranch(1, 2), 0.2]
+        [makeBranchKey(0, 1), 0.1],
+        [makeBranchKey(1, 2), 0.2]
       ]);
 
       const seqLen: SeqLenMap = new Map([
@@ -199,11 +199,11 @@ describe('CIGAR Tree', () => {
 
     test('should handle tree with multiple children', () => {
       // Create a tree with root 0 and two children 1, 2
-      const tree = new Set([canonicalBranch(0, 1), canonicalBranch(0, 2)]);
+      const tree = new Set([makeBranchKey(0, 1), makeBranchKey(0, 2)]);
       
       const branchLength: BranchLengthMap = new Map([
-        [canonicalBranch(0, 1), 0.1],
-        [canonicalBranch(0, 2), 0.15]
+        [makeBranchKey(0, 1), 0.1],
+        [makeBranchKey(0, 2), 0.15]
       ]);
 
       const seqLen: SeqLenMap = new Map([

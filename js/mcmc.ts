@@ -1,6 +1,6 @@
 import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle } from "./mathutil";
 import { PairwiseAlignment, GetPairwiseAlignment } from "./pairalign";
-import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, BranchLength, GetTreeNodes, canonicalBranch  } from "./tree";
+import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, BranchLength, GetTreeNodes, makeBranchKey  } from "./tree";
 import { StatePath, AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
 import { MSA, ColumnResidues, GetPair } from "./msa";
 import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
@@ -117,7 +117,7 @@ export function SamplePaths(
     const ancestor = m === rootNode ? m : n;
     const descendant = m === rootNode ? n : m;
 
-    const branchLength = history.branchLength.get(canonicalBranch(ancestor, descendant))!;
+    const branchLength = history.branchLength.get(makeBranchKey(ancestor, descendant))!;
     const jointHMM = new TKF92JointPairHMM(params, branchLength);
 
     const alignment = GetPairwiseAlignment (history.pairwise, ancestor, descendant)!;
@@ -125,7 +125,7 @@ export function SamplePaths(
     const seqLenDescendant = history.seqLen.get(descendant)!;
     const [statePath, branchLogProb] = AlignTraceback(rng, jointHMM, seqLenAncestor, seqLenDescendant, alignment);
 
-    branchPaths.set(canonicalBranch(ancestor, descendant), statePath);
+    branchPaths.set(makeBranchKey(ancestor, descendant), statePath);
     logProb += branchLogProb;
   }
 
@@ -160,10 +160,10 @@ export function logSampledPathsProb(
     const ancestor = m === rootNode ? m : n;
     const descendant = m === rootNode ? n : m;
 
-    const branchLength = history.branchLength.get(canonicalBranch(ancestor, descendant))!;
+    const branchLength = history.branchLength.get(makeBranchKey(ancestor, descendant))!;
     const jointHMM = new TKF92JointPairHMM(params, branchLength);
 
-    const statePath = statePaths.get(canonicalBranch(ancestor, descendant))!;
+    const statePath = statePaths.get(makeBranchKey(ancestor, descendant))!;
     const alignment = GetPairwiseAlignment (history.pairwise, ancestor, descendant)!;
     const seqLenAncestor = history.seqLen.get(ancestor)!;
     const seqLenDescendant = history.seqLen.get(descendant)!;
@@ -205,7 +205,7 @@ export function SampleMidpoint(
   t_lm: BranchLength,
   params: TKF92Params
 ): [StatePath, StatePath, History, Real] {
-  const t_ln = h_ln.branchLength.get(canonicalBranch(l, n))!;
+  const t_ln = h_ln.branchLength.get(makeBranchKey(l, n))!;
   const t_mn = t_ln - t_lm;
 
   const joint = new TKF92JointPairHMM(params, t_lm);
@@ -257,8 +257,8 @@ export function logSampledMidpointProb(
   phi_mn: StatePath,
   params: TKF92Params
 ): Real {
-  const t_lm = h_ln.branchLength.get(canonicalBranch(l, m))!;
-  const t_mn = h_ln.branchLength.get(canonicalBranch(m, n))!;
+  const t_lm = h_ln.branchLength.get(makeBranchKey(l, m))!;
+  const t_mn = h_ln.branchLength.get(makeBranchKey(m, n))!;
   const t_ln = t_lm + t_mn;
 
   const jointHMM_ln = new TKF92JointPairHMM(params, t_ln);
@@ -296,8 +296,8 @@ export function logSampledMidpairProb(
   history: History,
   params: TKF92Params
 ): Real {
-  const l_lm = history.branchLength.get(canonicalBranch(l, m))!;
-  const l_mn = history.branchLength.get(canonicalBranch(m, n))!;
+  const l_lm = history.branchLength.get(makeBranchKey(l, m))!;
+  const l_mn = history.branchLength.get(makeBranchKey(m, n))!;
   const l_ln = l_lm + l_mn;
 
   const jointHMM_lm = new TKF92JointPairHMM(params, l_lm);
@@ -657,8 +657,8 @@ export function AlignSubtree(
     const [history_ln, l_lm, history_m] = MergeBranches(l, m, n, history_m_orig);
 
     const phi_ln = ComposeSmideStatePaths(
-      sampledPaths.get(canonicalBranch(l, m))!,
-      sampledPaths.get(canonicalBranch(m, n))!
+      sampledPaths.get(makeBranchKey(l, m))!,
+      sampledPaths.get(makeBranchKey(m, n))!
     );
 
     splits.push([l, m, n, x, history, history_x, l_lm, l_mx]);
@@ -692,7 +692,7 @@ export function AlignSubtree(
     envcoords_mx,
     params
   );
-  phi.set(canonicalBranch(m, x), phi_mx);
+  phi.set(makeBranchKey(m, x), phi_mx);
 
   // Compute the probability of the alignment for (m, x)
   const log_h2 = logAlignNodesProb(
@@ -710,7 +710,7 @@ export function AlignSubtree(
   let logHastingsRatio = log_h2 - log_h1;
 
   for (const [l, m, n, x, history_0, history_x, l_lm, l_mx] of splits) {
-    const phi_ln =  phi.get(canonicalBranch(l, n))!;
+    const phi_ln =  phi.get(makeBranchKey(l, n))!;
     // Perform split-and-align for the current split
     const [phi_lm, phi_mn, phi_mx, h_mx, log_split_h1] = SplitAndAlign(
       rng,
@@ -825,9 +825,9 @@ export function PruneGraftAlign(
 
   // Create a temporary subtree for sampling
   const tempTree = new Set<BranchKey>([
-    canonicalBranch(i, j),
-    canonicalBranch(j, k),
-    canonicalBranch(j, x),
+    makeBranchKey(i, j),
+    makeBranchKey(j, k),
+    makeBranchKey(j, x),
   ]);
 
   // Sample state paths for the temporary subtree
@@ -843,7 +843,7 @@ export function PruneGraftAlign(
   const m = j;
 
   // Extract the alignment for (l, n)
-  const jointHMM_ln = new TKF92JointPairHMM(params, branchLength.get(canonicalBranch(l, n))!);
+  const jointHMM_ln = new TKF92JointPairHMM(params, branchLength.get(makeBranchKey(l, n))!);
   const alignment_ln = GetPairwiseAlignment (pairwise, l, n)!;
   const seqLen_l = seqLen.get(l)!;
   const seqLen_n = seqLen.get(n)!;
@@ -880,7 +880,7 @@ export function PruneGraftAlign(
     k,
     x,
     history,
-    sampledPaths.get(canonicalBranch(l, n))!,
+    sampledPaths.get(makeBranchKey(l, n))!,
     phi_lm,
     phi_mn,
     phi_mx,
@@ -892,9 +892,9 @@ export function PruneGraftAlign(
 
   // Create a new temporary subtree for the updated history
   const tempTreePrime = new Set<BranchKey>([
-    canonicalBranch(l, m),
-    canonicalBranch(m, n),
-    canonicalBranch(m, x),
+    makeBranchKey(l, m),
+    makeBranchKey(m, n),
+    makeBranchKey(m, x),
   ]);
 
   // Compute the probability of the sampled paths for the updated history
@@ -994,7 +994,7 @@ export function PruneGraft(
     // Sample state paths for the branch (l, n)
     const [sampledPaths, logProbSampledPaths] = SamplePaths(
       rng,
-      new Set<BranchKey>([canonicalBranch(l, n)]),
+      new Set<BranchKey>([makeBranchKey(l, n)]),
       l,
       history_ik,
       params
@@ -1007,7 +1007,7 @@ export function PruneGraft(
       m,
       n,
       history_ik,
-      sampledPaths.get(canonicalBranch(l, n))!,
+      sampledPaths.get(makeBranchKey(l, n))!,
       l_lm,
       params
     );
