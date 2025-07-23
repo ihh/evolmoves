@@ -1,9 +1,13 @@
-import { History, parseTreeAndMSA } from '../history';
-import { Alphabet } from '../sequence';
-import { BranchKey, Node } from '../tree';
-import { SampleSubtree } from '../mcmc';
+import { History, parseTreeAndMSA, historyToStockholm, DeleteBranch, MergeBranches } from '../history';
+import { Alphabet, createDummyAlphabetMapping } from '../sequence';
+import { SampleSubtree, SamplePaths, logSampledPathsProb, logSampledMidpairProb } from '../mcmc';
+import { BranchKey, canonicalBranch } from '../tree';
 import { RandomNumberGenerator } from '../mathutil';
-
+import { cigarTreeFromHistory } from '../cigartree';
+import { TKF92Params, TKF92IndelParams } from '../tkf';
+import { SmideStateIndex } from '../smide';
+import { DenseRateMatrix } from '../submat';
+import stringify from 'fast-json-stable-stringify';
 
 const proteinAlphabet: Alphabet = ['a','c','d','e','f','g','h','i','k','l','m','n','p','q','r','s','t','v'];
 const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
@@ -72,115 +76,209 @@ describe('SampleSubtree', () => {
     });
 });
 
+// Function historiesAreEqual(h1,h2): to test whether two History's are equal,
+// first convert to CIGAR trees then (canonical) JSON.stringify and compare the strings.
+function historiesAreEqual(h1: History, h2: History): boolean {
+    const tree1 = cigarTreeFromHistory(h1);
+    const tree2 = cigarTreeFromHistory(h2);
+    return stringify(tree1) === stringify(tree2);
+}
 
-// For the following tests, use two mock History's:
-//  H_abcdefg with tree (a:1,(b:1,(c:1,d:1)e:1)f:1)g; and the following MSA:
-//    a: ACGTA-
-//    b: AC-T-A
-//    c: A-GT--
-//    d: A-GC--
-//    e: *-**--
-//    f: ****--
-//    g: *****-
-//  H_xyz another with tree (y:1,z:1)x; and the following MSA:
-//    x: -***--
-//    y: TAGC-A
-//    z: -AGCA-
-// To ensure that node numbers are unique, it's probably best to construct these by starting with:
-//  H_abcdefgmxyz with tree (a:1,(b:1,((y:1,z:1)x:1,(c:1,d:1)e:0.01)m:0.99)f:1)g; and the following MSA:
-//    a: -ACGT-A--
-//    b: -AC-T--A-
-//    c: -A-GT----
-//    d: -A-GC----
-//    e: -*-**----
-//    f: -****----
-//    g: -****-*--
-//    m: -*-**----
-//    x: -*-**----
-//    y: TA-GC---A
-//    z: -A-GCA---
-// This History is best constructed by calling ParseTreeAndMSA.
-// Then call DeleteBranch on branch (m,x) to get H_xyz and (intermediate result) H_abcdefgm,
-// followed by MergeBranches on branches (f,m) and (m,e) of H_abcdefgm to get H_abcdefg.
+// A simple TKF92 model with very low indel rates (order 0.01) and a Jukes-Cantor DNA substitution model with a low substitution rate (order 0.1).
+function mockTKF92Params(indelRate: number = 0.01): TKF92Params {
+    const dnaAlphabet = ['A', 'C', 'G', 'T'];
+    const alphabetMapping = createDummyAlphabetMapping(dnaAlphabet);
+    
+    // Create Jukes-Cantor substitution matrix with low substitution rate
+    const jcMatrix = new DenseRateMatrix(alphabetMapping);
+    const alpha = 0.1; // substitution rate (order 0.1)
+    
+    // Set all off-diagonal rates to alpha
+    for (let i = 0; i < 4; i++) {
+        for (let j = 0; j < 4; j++) {
+            if (i !== j) {
+                jcMatrix.setRate(i, j, alpha);
+            }
+        }
+    }
+    jcMatrix.setNegativeDiagonal();
+    
+    // Very low indel rates (order 0.01)
+    const indelParams: TKF92IndelParams = {
+        lambda: indelRate,    // insertion rate
+        mu: indelRate * 1.1,  // deletion rate
+        r: 0.5        // probability of match extension
+    };
+    
+    return {
+        sub: jcMatrix,
+        indel: indelParams
+    };
+}
 
-// Function historiesAreEqual(h1,h2): to test whether two History's are equal, first convert to CIGAR trees then JSON.stringify and compare the strings.
+describe ('MCMC kernel moves', () => {
+    // For the following tests, use two mock History's:
+    //  H_abcdefg with tree (a:1,(b:1,(c:1,d:1)e:1)f:1)g; and the following MSA:
+    //    a: ACGTA-
+    //    b: AC-T-A
+    //    c: A-GT--
+    //    d: A-GC--
+    //    e: *-**--
+    //    f: ****--
+    //    g: *****-
+    //  H_xyz another with tree (y:1,z:1)x; and the following MSA:
+    //    x: -***--
+    //    y: TAGC-A
+    //    z: -AGCA-
+    // To ensure that node numbers are unique, it's probably best to construct these by starting with:
+    //  H_abcdefgmxyz with tree (a:1,(b:1,((y:1,z:1)x:1,(c:1,d:1)e:0.01)m:0.99)f:1)g; and the following MSA:
+    //    a: -ACGT-A--
+    //    b: -AC-T--A-
+    //    c: -A-GT----
+    //    d: -A-GC----
+    //    e: -*-**----
+    //    f: -****----
+    //    g: -****-*--
+    //    m: -*-**----
+    //    x: -*-**----
+    //    y: TA-GC---A
+    //    z: -A-GCA---
+    // This History is best constructed by calling ParseTreeAndMSA.
+    // Then call DeleteBranch on branch (m,x) to get H_xyz and (intermediate result) H_abcdefgm,
+    // followed by MergeBranches on branches (f,m) and (m,e) of H_abcdefgm to get H_abcdefg.
 
-// Also use a simple TKF92 model with very low indel rates (order 0.01) and a Jukes-Cantor DNA substitution model with a low substitution rate (order 0.1).
+    const H_abcdefgmxyz = parseTreeAndMSA(
+        '((a:1,(b:1,((y:1,z:1)x:1,(c:1,d:1)e:0.01)m:0.99)f:1)g;',
+        new Map([
+            ['a', '-ACGT-A--'],
+            ['b', '-AC-T--A-'],
+            ['c', '-A-GT----'],
+            ['d', '-A-GC----'],
+            ['e', '-*-**----'],
+            ['f', '-****----'],
+            ['g', '-****-*--'],
+            ['m', '-*-**----'],
+            ['x', '-*-**----'],
+            ['y', 'TA-GC---A'],
+            ['z', '-A-GCA---']
+        ]),
+        dnaAlphabet
+    ).history;
+    const m = H_abcdefgmxyz.nodeName.nameToNode.get('m')!;
+    const x = H_abcdefgmxyz.nodeName.nameToNode.get('x')!;
+    const f = H_abcdefgmxyz.nodeName.nameToNode.get('f')!;
+    const e = H_abcdefgmxyz.nodeName.nameToNode.get('e')!;
+    const [H_abcdefgm, H_xyz] = DeleteBranch(m, x, H_abcdefgmxyz);
+    const [H_abcdefg, l_fm, H_m] = MergeBranches(f, m, e, H_abcdefgm);
 
-// Alignment tests should use no envelope constraints, and a deterministic RNG that generates numbers close to (or just equal to) 0.5,
-// which will (for example) tend to sample the modal option from a categorical distribution if the probability at the mode is >0.5.
+    // Test that H_abcdefg is the expected History
+    it('constructs test history H_abcdefg', () =>
+        expect(historyToStockholm(H_abcdefg, dnaAlphabet))
+        .toBe('# STOCKHOLM 1.0\n#=GF NH (a:1,(b:1,(c:1,d:1)e:1)f:1)g;\n'
+            + 'a ACGT-A\ng ****-*\nb AC-TA-\nf ****--\nc A-GT--\ne *-**--\nd A-GC--\n//\n'));
+
+    // Alignment tests should use no envelope constraints, and a deterministic RNG that generates numbers close to (or just equal to) 0.5,
+    // which will (for example) tend to sample the modal option from a categorical distribution if the probability at the mode is >0.5.
+    function mockRNG(): RandomNumberGenerator {
+        let seed = 0.5;
+        return () => seed;
+    }
+
+    // Test SamplePaths on branch e-f of H_abcdefg yields the state path S->M->I->M->M->E with probability 1
+    // (no other state path is possible)
+    const ef_key = canonicalBranch(e, f);
+    const ef_subtree = new Set<BranchKey>([ef_key]);
+    const SMIMME_path =
+            [SmideStateIndex.SmideStateS,
+             SmideStateIndex.SmideStateM,
+             SmideStateIndex.SmideStateI,
+             SmideStateIndex.SmideStateM,
+             SmideStateIndex.SmideStateM,
+             SmideStateIndex.SmideStateE];
+    const tkfParams = mockTKF92Params();
+    it('samples correct path on branch e-f of H_abcdefg', () => {
+        const rng = mockRNG();
+        const [paths, logP] = SamplePaths(rng, ef_subtree, e, H_abcdefg, tkfParams);
+        expect(paths.size).toBe(1);
+        expect(paths.get(ef_key)).toEqual(SMIMME_path);
+        expect(logP).toBeCloseTo(0);
+    });
+
+    // Test logSampledPathsProb for the SamplePaths example yields the same log-probability as returned by SamplePaths
+    it('computes correct log probability for SamplePaths', () => {
+        const paths = new Map<BranchKey, SmideStateIndex[]>([ [ef_key, SMIMME_path] ]);
+        const logP = logSampledPathsProb(ef_subtree, e, H_abcdefg, paths, tkfParams);
+        expect(logP).toBeCloseTo(0);
+    });
+
+    // Test SampleMidpoint (inserting midpoint m into branch f-e of H_abcdefg) produces H_abcdefgm
+    // with state paths S->M->I->M->M->E (f-m) and S->M->M->M->E (m-e) and log-probability close to 0.0
+
+    // Test logSampledMidpointProb for the SampleMidpoint example yields the same log-probability as returned by SampleMidpoint
+
+    // Test logSampledMidpairProb for the SampleMidpoint example yields a log-probability close to 0.0
+
+    // Test AlignNodes (aligning H_xyz via x to H_abcdefgm via m) produces H_abcdefgmxyz and log-probability close to 0.0
+
+    // Test logAlignNodesProb for the AlignNodes example yields the same log-probability as returned by AlignNodes
+
+    // Test SplitAndAlign (splitting branch f-e of H_abcdefg into branches f-m and m-e, then aligning m to x) produces H_abcdefgmxyz,
+    // i.e. combining the SampleMidpoint and AlignNodes tests, yielding consistent results
+
+    // Test logSplitAndAlignProb for the SplitAndAlign example yields the same log-probability as returned by SplitAndAlign
+
+    // Test the function returned by makeTKFLogLikelihood correctly computes the log likelihood of the mock History for the mock TKF92 params
+
+    // Test AlignSubtree on H_abcdefgmxyz for nodes {g,f,m,x,y,z} with root g and "ordered leaves" [y,z,m,f] yields:
+    //  H_abcdefgmxyz2 with tree (a:1,(b:1,((y:1,z:1)x:1,(c:1,d:1)e:0.01)m:0.99)f:1)g; and the following MSA:
+    //    a: -ACGTA
+    //    b: -AC-TA
+    //    c: -A-GT-
+    //    d: -A-GC-
+    //    e: -*-**-
+    //    f: -*****
+    //    g: -*****
+    //    m: -*-***
+    //    x: -*-***
+    //    y: TA-GCA
+    //    z: -A-GCA
 
 
-// Test SamplePaths on branch e-f yields the state path S->M->I->M->M->E
-
-// Test logSampledPathsProb for the SamplePaths example yields the same log-probability as returned by SamplePaths
-
-// Test SampleMidpoint (inserting midpoint m into branch f-e of H_abcdefg) produces H_abcdefgm
-// with state paths S->M->I->M->M->E (f-m) and S->M->M->M->E (m-e) and log-probability close to 0.0
-
-// Test logSampledMidpointProb for the SampleMidpoint example yields the same log-probability as returned by SampleMidpoint
-
-// Test logSampledMidpairProb for the SampleMidpoint example yields a log-probability close to 0.0
-
-// Test AlignNodes (aligning H_xyz via x to H_abcdefgm via m) produces H_abcdefgmxyz and log-probability close to 0.0
-
-// Test logAlignNodesProb for the AlignNodes example yields the same log-probability as returned by AlignNodes
-
-// Test SplitAndAlign (splitting branch f-e of H_abcdefg into branches f-m and m-e, then aligning m to x) produces H_abcdefgmxyz,
-// i.e. combining the SampleMidpoint and AlignNodes tests, yielding consistent results
-
-// Test logSplitAndAlignProb for the SplitAndAlign example yields the same log-probability as returned by SplitAndAlign
-
-// Test the function returned by makeTKFLogLikelihood correctly computes the log likelihood of the mock History for the mock TKF92 params
-
-// Test AlignSubtree on H_abcdefgmxyz for nodes {g,f,m,x,y,z} with root g and "ordered leaves" [y,z,m,f] yields:
-//  H_abcdefgmxyz2 with tree (a:1,(b:1,((y:1,z:1)x:1,(c:1,d:1)e:0.01)m:0.99)f:1)g; and the following MSA:
-//    a: -ACGTA
-//    b: -AC-TA
-//    c: -A-GT-
-//    d: -A-GC-
-//    e: -*-**-
-//    f: -*****
-//    g: -*****
-//    m: -*-***
-//    x: -*-***
-//    y: TA-GCA
-//    z: -A-GCA
+    // Test PruneGraft where the original subtree ((x,k)j)i is ((d,c)e)m and the branch for attachment l-n is m-x
+    // Specifically the parameters (i,j,x,l,n,l_lm,l_mx) should be (m,e,d,m,x,0.6,0.3)
+    // This should yield a new History with tree (a:1,(b:1,((((y:1,z:1)x:0.3,d:0.4)e:0.6,c:2)m:1)f:1)g:1; and the following MSA:
+    //    a: -ACGTA
+    //    b: -AC-TA
+    //    c: -A-GT-
+    //    d: -A-GC-
+    //    e: -*-**-
+    //    f: -*****
+    //    g: -*****
+    //    m: -*-***
+    //    x: -*-***
+    //    y: TA-GCA
+    //    z: -A-GCA
+    //
+    // Note the MSA is unchanged; only the tree is modified.
+    // This is a characteristic of the PruneGraft operation without realignment.
 
 
-// Test PruneGraft where the original subtree ((x,k)j)i is ((d,c)e)m and the branch for attachment l-n is m-x
-// Specifically the parameters (i,j,x,l,n,l_lm,l_mx) should be (m,e,d,m,x,0.6,0.3)
-// This should yield a new History with tree (a:1,(b:1,((((y:1,z:1)x:0.3,d:0.4)e:0.6,c:2)m:1)f:1)g:1; and the following MSA:
-//    a: -ACGTA
-//    b: -AC-TA
-//    c: -A-GT-
-//    d: -A-GC-
-//    e: -*-**-
-//    f: -*****
-//    g: -*****
-//    m: -*-***
-//    x: -*-***
-//    y: TA-GCA
-//    z: -A-GCA
-//
-// Note the MSA is unchanged; only the tree is modified.
-// This is a characteristic of the PruneGraft operation without realignment.
+    // Test PruneGraftAlign where the original subtree ((x,k)j)i is ((z,y)x)m and the branch for attachment l-n is f-b
+    // Specifically the parameters (i,j,x,l,n,l_lm,l_mx) should be (m,x,z,f,b,0.9,0.3)
+    // This should yield a new History with tree (a:1,((b:0.1,z:0.3)x:0.9,(y:2,(c:1,d:1)e:1)m:1)f:1)g; and the following MSA:
+    //    a: -ACGTA
+    //    b: -AC-TA
+    //    c: -A-GT-
+    //    d: -A-GC-
+    //    e: -*-**-
+    //    f: -*****
+    //    g: -*****
+    //    m: -*-***
+    //    x: -**-**
+    //    y: TA-GCA
+    //    z: -AG-CA
+    //
+    // Nodes x and z are realigned (favoring substitutions over indels to keep them the same length as node b),
+    // while the rest of the MSA is unchanged.
+});
 
-
-// Test PruneGraftAlign where the original subtree ((x,k)j)i is ((z,y)x)m and the branch for attachment l-n is f-b
-// Specifically the parameters (i,j,x,l,n,l_lm,l_mx) should be (m,x,z,f,b,0.9,0.3)
-// This should yield a new History with tree (a:1,((b:0.1,z:0.3)x:0.9,(y:2,(c:1,d:1)e:1)m:1)f:1)g; and the following MSA:
-//    a: -ACGTA
-//    b: -AC-TA
-//    c: -A-GT-
-//    d: -A-GC-
-//    e: -*-**-
-//    f: -*****
-//    g: -*****
-//    m: -*-***
-//    x: -**-**
-//    y: TA-GCA
-//    z: -AG-CA
-//
-// Nodes x and z are realigned (favoring substitutions over indels to keep them the same length as node b),
-// while the rest of the MSA is unchanged.

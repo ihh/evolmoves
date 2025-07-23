@@ -175,7 +175,7 @@ const mockMatchProb = 0.7;
 const mockMatchPairProb = mockMatchProb / 4; // Assuming unfirom distribution over nucleotides
 const mockMismatchPairProb = (1 - mockMatchProb) / 12;
 
-function mockPairHMM(): PairHMM {
+function mockPairHMM(t_DI: number = 0): PairHMM {
     return {
         getNumStates: () => 5,
         getAlphabet: () => ['A', 'C', 'G', 'T'],
@@ -203,7 +203,7 @@ function mockPairHMM(): PairHMM {
             [0, 0.3, 0.3, 0.2, 0.2],  // S -> [S, M, I, D, E]
             [0, 0.7, 0.1, 0.1, 0.1],  // M -> [S, M, I, D, E]
             [0, 0.2, 0.6, 0.1, 0.1],  // I -> [S, M, I, D, E]
-            [0, 0.3, 0, 0.6, 0.1],    // D -> [S, M, I, D, E]. NB D->I is 0
+            [0, 0.3, t_DI, 0.6 - t_DI, 0.1],    // D -> [S, M, I, D, E]
             [0, 0, 0, 0, 1],          // E -> [S, M, I, D, E]
         ], 
     }
@@ -310,7 +310,7 @@ describe('logPairAlignProb Tests', () => {
 });
 
 describe('AlignTraceback Tests', () => {
-  it('should perform AlignTraceback correctly', () => {
+  it('should perform AlignTraceback correctly when there is only one path', () => {
     const hmm = mockPairHMM();
     const pairwise = new PairwiseAlignment([[0, 0], [2, 2]], 3, 3);
     // The point of this test is that the model has no D -> I transition,
@@ -319,6 +319,23 @@ describe('AlignTraceback Tests', () => {
     // random numbers we supply.
     const [result, logProb] = AlignTraceback(Math.random, hmm, 3, 3, pairwise);
     expect(result).toEqual([0, 1, 2, 3, 1, 4]); // S -> M -> I -> D -> M -> E
+    expect(logProb).toBeCloseTo(0);
+  });
+
+  // Now try with t_DI > 0
+  it('should perform AlignTraceback correctly when there is more than one path', () => {
+    const hmm = mockPairHMM(0.15); // Set t_DI to a non-zero value
+    const trans = hmm.getTransitionMatrix();
+    const pairwise = new PairwiseAlignment([[0, 0], [2, 2]], 3, 3);
+    const mIDm_prob = trans[1][2] * trans[2][3] * trans[3][1];
+    const mDIm_prob = trans[1][3] * trans[3][2] * trans[2][1];
+    // Use two different deterministic rngs to test both paths
+    const [result1, logProb1] = AlignTraceback(() => 0.0001, hmm, 3, 3, pairwise);
+    const [result2, logProb2] = AlignTraceback(() => 0.9999, hmm, 3, 3, pairwise);
+    expect(result1).toEqual([0, 1, 2, 3, 1, 4]); // S -> M -> I -> D -> M -> E
+    expect(result2).toEqual([0, 1, 3, 2, 1, 4]); // S -> M -> D -> I -> M -> E
+    expect(logProb1).toBeCloseTo(Math.log(mIDm_prob / (mIDm_prob + mDIm_prob)));
+    expect(logProb2).toBeCloseTo(Math.log(mDIm_prob / (mIDm_prob + mDIm_prob)));
   });
 });
 

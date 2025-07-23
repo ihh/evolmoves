@@ -570,7 +570,7 @@ export function AlignTraceback(
   path.push(...GapTraceback(rng, hmm, matchState, matchState, insertState, deleteState, finalGapX, finalGapY));
   path.push(endState);
 
-  const logPathPostProb = logPathTransProb(hmm, path) - logPairAlignGapProb(hmm, pairwise, lenX, lenY);  
+  const logPathPostProb = logPathTransProb(hmm, path) - logPairAlignGapProb(hmm, pairwise, lenX, lenY);
 
   return [path, logPathPostProb];
 }

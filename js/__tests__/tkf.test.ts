@@ -117,11 +117,15 @@ describe('TKF92 Model Tests', () => {
       expect(transMatrix[0]).toHaveLength(5);
       
       // Check that probabilities are valid
-      for (let i = 0; i < 5; i++) {
-        for (let j = 0; j < 5; j++) {
-          expect(transMatrix[i][j]).toBeGreaterThanOrEqual(0);
-          expect(transMatrix[i][j]).toBeLessThanOrEqual(1);
+      for (let i = 0; i < 4; i++) {
+        for (let j = 1; j < 5; j++) {
+          expect(transMatrix[i][j]).toBeGreaterThan(0);
+          expect(transMatrix[i][j]).toBeLessThan(1);
         }
+      }
+      for (let i = 0; i < 5; i++) {
+        expect(transMatrix[i][0]).toBe(0);  // transitions to start state
+        expect(transMatrix[4][i]).toBe(0);  // transitions from end state
       }
     });
   });
