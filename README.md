@@ -26,4 +26,4 @@ Further documentation of the kernel, along with discussion of the indel model, c
 - `ts` TypeScript implementation source files
     - `__tests__` Unit tests
         - Run using `npm test` ... short for `npm run test`
-    - `mcmc.ts` Top level entry point for MCMC kernel functions
+    - `mcmc.ts` Top level TypeScript entry point for MCMC kernel functions

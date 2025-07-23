@@ -17,8 +17,9 @@ export type Branch = [Node, Node];
 // JavaScript does not allow arbitrary types as key indices, so we use a string representation:
 
 /**
- * String representation "i,j" of a branch in canonical form (where i<j).
- * Example: "3,5" represents a branch between nodes 3 and 5.
+ * String representation "i,j" of an undirected branch in canonical form (that is, with i<j).
+ * Example: "3,5" is the canonical representation of an undirected branch between nodes 3 and 5.
+ * (And therefore, by definition, it is also the canonical representation of an undirected branch between nodes 5 and 3.)
  */
 export type BranchKey = string; // string representation "i,j" of a branch in canonical form (so i<j), e.g. "3,5"
 
