@@ -7,5 +7,5 @@
   "excludeProtected": true,
   "excludeExternals": true,
   "readme": "README.md",
-  "name": "EvolMoves Documentation"
+  "name": "EvolMoves TypeScript Documentation"
 }
