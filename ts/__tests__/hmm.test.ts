@@ -329,9 +329,13 @@ describe('AlignTraceback Tests', () => {
     const pairwise = new PairwiseAlignment([[0, 0], [2, 2]], 3, 3);
     const mIDm_prob = trans[1][2] * trans[2][3] * trans[3][1];
     const mDIm_prob = trans[1][3] * trans[3][2] * trans[2][1];
-    // Use two different deterministic rngs to test both paths
-    const [result1, logProb1] = AlignTraceback(() => 0.0001, hmm, 3, 3, pairwise);
-    const [result2, logProb2] = AlignTraceback(() => 0.9999, hmm, 3, 3, pairwise);
+    // Use two different deterministic rngs to test both paths.
+    // We don't know (or care to specify) which RNG values will yield which path
+    // (just that different extrema for the RNG values will yield different paths),
+    // so we can just sort the results.
+    const sortedResults = [0.0001, 0.9999].map(seed => AlignTraceback(() => seed, hmm, 3, 3, pairwise)).sort();
+    const [[result1, logProb1],
+           [result2, logProb2]] = sortedResults;
     expect(result1).toEqual([0, 1, 2, 3, 1, 4]); // S -> M -> I -> D -> M -> E
     expect(result2).toEqual([0, 1, 3, 2, 1, 4]); // S -> M -> D -> I -> M -> E
     expect(logProb1).toBeCloseTo(Math.log(mIDm_prob / (mIDm_prob + mDIm_prob)));
