@@ -206,7 +206,7 @@ export function MSAToRows(msa: MSA, seq: NodeSeqMap): Map<Node, SymIndex[]> {
 export function MSAToGappedFasta(msa: MSA, seq: NodeSeqMap, nodeName: NodeNameMap, alphabet: Alphabet, gapChar: string = '-', wildcardChar: string = '*'): string {
   const rows = MSAToRows(msa,seq);
   let fasta = '';
-  for (const [node, seq] of rows.entries()) {
+  for (const [node, seq] of [...rows.entries()].sort(([k1], [k2]) => k1 - k2)) {
     fasta += `>${nodeName.nodeToName.get(node)}\n`;
     fasta += seq.map(idx => (idx === -1 ? gapChar : (idx == -2 ? wildcardChar : alphabet[idx]))).join('') + '\n';
   }
