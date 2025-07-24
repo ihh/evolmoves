@@ -14,3 +14,5 @@ __pycache__
 *.run.xml
 *.toc
 *.synctex.gz
+# TypeDoc
+doc/typedoc
