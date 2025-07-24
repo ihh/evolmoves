@@ -5,7 +5,7 @@ import { BranchLengthMap, makeBranchKey, Tree } from '../tree';
 import { createDummyAlphabetMapping, NodeSymMap } from '../sequence';
 import { MSAColumn } from '../msa';
 import { Util, logSumExp } from '../mathutil';
-import { cigarTreeFromHistory } from '../cigartree';
+import { historyToCigarTree } from '../cigartree';
 
 import { readFileSync } from 'fs';
 import * as path from 'path';
@@ -236,7 +236,7 @@ test('Amino acid reconstruction using LG08 rate matrix matches Historian', () =>
   const { history } = parseStockholm(fileContents, alphabet);
   const { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs } = history;
   const msa = BuildMSA(history);
-  const cigarTree = JSON.stringify(cigarTreeFromHistory(history, undefined, alphabet));
+  const cigarTree = JSON.stringify(historyToCigarTree(history, undefined, alphabet));
   
   const reconFileContents = readFileSync(__dirname + '/__data__/test.stk.recon', 'utf8');
 

@@ -99,7 +99,7 @@ const cigarTreeNode = (history: History, rootNode: Node, n: Node, alphabet?: Alp
  * @returns Tree object in CIGAR format
  * @throws Error if the tree is empty
  */
-export function cigarTreeFromHistory(history: History, rootNode?: Node, alphabet?: Alphabet): Record<string, any> {
+export function historyToCigarTree(history: History, rootNode?: Node, alphabet?: Alphabet): Record<string, any> {
     let root = rootNode;
     if (typeof root !== 'number') {
         const nodes = Array.from(GetTreeNodes(history.tree));
