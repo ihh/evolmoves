@@ -1,4 +1,4 @@
-import { encodeCigarString, cigarTreeFromHistory } from '../cigartree';
+import { encodeCigarString, historyToCigarTree } from '../cigartree';
 import { PairwiseAlignment, PairwiseAlignmentMap, SetPairwiseAlignment } from '../pairalign';
 import { History } from '../history';
 import { makeBranchKey } from '../tree';
@@ -106,7 +106,7 @@ describe('CIGAR Tree', () => {
     });
 
     test('should create CIGAR tree with root node', () => {
-      const cigarTree = cigarTreeFromHistory(simpleHistory, 0, alphabet);
+      const cigarTree = historyToCigarTree(simpleHistory, 0, alphabet);
       
       expect(cigarTree.id).toBe('root');
       expect(cigarTree.cigar).toBe('3I'); // Root is encoded as full insertion
@@ -115,7 +115,7 @@ describe('CIGAR Tree', () => {
     });
 
     test('should encode child nodes with distance and CIGAR', () => {
-      const cigarTree = cigarTreeFromHistory(simpleHistory, 0, alphabet);
+      const cigarTree = historyToCigarTree(simpleHistory, 0, alphabet);
       
       const child1 = cigarTree.child[0];
       expect(child1.id).toBe('internal');
@@ -133,7 +133,7 @@ describe('CIGAR Tree', () => {
     });
 
     test('should work without alphabet (no sequences)', () => {
-      const cigarTree = cigarTreeFromHistory(simpleHistory, 0);
+      const cigarTree = historyToCigarTree(simpleHistory, 0);
       
       expect(cigarTree.id).toBe('root');
       expect(cigarTree.cigar).toBe('3I');
@@ -149,7 +149,7 @@ describe('CIGAR Tree', () => {
         nodeName: { nodeToName: new Map(), nameToNode: new Map() }
       };
       
-      const cigarTree = cigarTreeFromHistory(historyNoNames, 0, alphabet);
+      const cigarTree = historyToCigarTree(historyNoNames, 0, alphabet);
       
       expect(cigarTree.id).toBeUndefined();
       expect(cigarTree.cigar).toBe('3I');
@@ -157,7 +157,7 @@ describe('CIGAR Tree', () => {
     });
 
     test('should default to largest node as root', () => {
-      const cigarTree = cigarTreeFromHistory(simpleHistory, undefined, alphabet);
+      const cigarTree = historyToCigarTree(simpleHistory, undefined, alphabet);
       
       // Should use node 2 (largest) as root
       expect(cigarTree.id).toBe('leaf');
@@ -174,7 +174,7 @@ describe('CIGAR Tree', () => {
         nodeName: { nodeToName: new Map(), nameToNode: new Map() }
       };
 
-      expect(() => cigarTreeFromHistory(emptyHistory)).toThrow('Empty tree');
+      expect(() => historyToCigarTree(emptyHistory)).toThrow('Empty tree');
     });
 
     test('should handle single node tree', () => {
@@ -190,7 +190,7 @@ describe('CIGAR Tree', () => {
         }
       };
 
-      const cigarTree = cigarTreeFromHistory(singleNodeHistory, 0, alphabet);
+      const cigarTree = historyToCigarTree(singleNodeHistory, 0, alphabet);
       
       expect(cigarTree.id).toBe('single');
       expect(cigarTree.cigar).toBe('5I');
@@ -236,7 +236,7 @@ describe('CIGAR Tree', () => {
         nodeName
       };
 
-      const cigarTree = cigarTreeFromHistory(multiChildHistory, 0, alphabet);
+      const cigarTree = historyToCigarTree(multiChildHistory, 0, alphabet);
       
       expect(cigarTree.child).toHaveLength(2);
       expect(cigarTree.child[0].id).toBe('child1');

@@ -3,7 +3,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { SampleSubtree, SamplePaths, logSampledPathsProb, SampleMidpoint } from '../mcmc';
 import { BranchKey, makeBranchKey } from '../tree';
 import { RandomNumberGenerator } from '../mathutil';
-import { cigarTreeFromHistory } from '../cigartree';
+import { historyToCigarTree } from '../cigartree';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
 import { SmideStateIndex } from '../smide';
 import { DenseRateMatrix } from '../submat';
@@ -79,8 +79,8 @@ describe('SampleSubtree', () => {
 // Function historiesAreEqual(h1,h2): to test whether two History's are equal,
 // first convert to CIGAR trees then (canonical) JSON.stringify and compare the strings.
 function historiesAreEqual(h1: History, h2: History): boolean {
-    const tree1 = cigarTreeFromHistory(h1);
-    const tree2 = cigarTreeFromHistory(h2);
+    const tree1 = historyToCigarTree(h1);
+    const tree2 = historyToCigarTree(h2);
     return stringify(tree1) === stringify(tree2);
 }
 
