@@ -1,6 +1,6 @@
 import { History, parseTreeAndMSA, historyToStockholm, DeleteBranch, MergeBranches } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
-import { SampleSubtree, SamplePaths, logSampledPathsProb, logSampledMidpairProb } from '../mcmc';
+import { SampleSubtree, SamplePaths, logSampledPathsProb, SampleMidpoint } from '../mcmc';
 import { BranchKey, makeBranchKey } from '../tree';
 import { RandomNumberGenerator } from '../mathutil';
 import { cigarTreeFromHistory } from '../cigartree';
@@ -212,7 +212,22 @@ describe ('MCMC kernel moves', () => {
     });
 
     // Test SampleMidpoint (inserting midpoint m into branch f-e of H_abcdefg) produces H_abcdefgm
-    // with state paths S->M->I->M->M->E (f-m) and S->M->M->M->E (m-e) and log-probability close to 0.0
+    // with state paths S->M->I->M->M->E (f-m) and S->M->M->M->M->E (m-e) and log-probability close to 0.0
+    const SMMMME_path =
+            [SmideStateIndex.SmideStateS,
+             SmideStateIndex.SmideStateM,
+             SmideStateIndex.SmideStateM,
+             SmideStateIndex.SmideStateM,
+             SmideStateIndex.SmideStateM,
+             SmideStateIndex.SmideStateE];  // [0,1,1,1,1,4] = [S,M,M,M,M,E]
+    it('samples midpoint m on branch f-e of H_abcdefg', () => {
+        const rng = mockRNG();
+        const [phi_fm, phi_me, H_m, logProb] = SampleMidpoint(rng, f, m, e, H_abcdefg, SMIMME_path, 0.99, tkfParams);
+        expect(historiesAreEqual(H_m, H_abcdefgm)).toBe(true);
+        expect(phi_fm).toEqual(SMIMME_path);
+        expect(phi_me).toEqual(SMMMME_path);
+        expect(logProb).toBeCloseTo(0);
+    });
 
     // Test logSampledMidpointProb for the SampleMidpoint example yields the same log-probability as returned by SampleMidpoint
 
