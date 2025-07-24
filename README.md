@@ -26,7 +26,7 @@ The reference implementation of EvolMoves is in TypeScript.
             - Rebuild using `make`
     - `typedoc/` TypeDoc documentation of TypeScript functions
         - `index.html` Documentation main page
-            - Rebuild using `npm run doc`
+            - Build using `npm run doc`
 - `ts/` TypeScript implementation source files
     - `__tests__/` Unit tests
         - Run using `npm test` ... short for `npm run test`
