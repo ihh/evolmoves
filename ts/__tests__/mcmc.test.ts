@@ -1,3 +1,4 @@
+import stringify from 'fast-json-stable-stringify';
 import { History, parseTreeAndMSA, historyToStockholm, DeleteBranch, MergeBranches } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { SampleSubtree, SamplePaths, logSampledPathsProb, SampleMidpoint } from '../mcmc';
@@ -7,7 +8,6 @@ import { historyToCigarTree } from '../cigartree';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
 import { SmideStateIndex } from '../smide';
 import { DenseRateMatrix } from '../submat';
-import stringify from 'fast-json-stable-stringify';
 
 const proteinAlphabet: Alphabet = ['a','c','d','e','f','g','h','i','k','l','m','n','p','q','r','s','t','v'];
 const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
@@ -81,7 +81,97 @@ describe('SampleSubtree', () => {
 function historiesAreEqual(h1: History, h2: History): boolean {
     const tree1 = historyToCigarTree(h1);
     const tree2 = historyToCigarTree(h2);
-    return stringify(tree1) === stringify(tree2);
+    function replacer (key : string, val: any) {
+      return val.toFixed ? Number(val.toFixed(5)) : val;
+    }
+//    console.warn({tree1:stringify(transformWithReplacer(tree1, replacer)),tree2: stringify(transformWithReplacer(tree2, replacer))});
+    return stringify(transformWithReplacer(tree1, replacer)) === stringify(transformWithReplacer(tree2, replacer));
+}
+
+type Replacer = (this: any, key: string, value: any) => any;
+
+function transformWithReplacer<T>(input: T, replacer: Replacer): any {
+  const stack: any[] = [];
+
+  function applyToJSON(value: any, key: string) {
+    if (value && typeof value === "object") {
+      const toJSON = (value as any).toJSON;
+      if (typeof toJSON === "function") {
+        return toJSON.call(value, key);
+      }
+    }
+    return value;
+  }
+
+  function Str(key: string, holder: any): any {
+    let value = holder[key];
+
+    // Step 1: toJSON
+    value = applyToJSON(value, key);
+
+    // Step 2: replacer
+    value = replacer.call(holder, key, value);
+
+    // Handle primitives after replacer
+    const t = typeof value;
+    if (value === null) return null;
+
+    if (t === "number") {
+      // JSON.stringify renders NaN/±Infinity as null
+      return Number.isFinite(value) ? value : null;
+    }
+    if (t === "string" || t === "boolean") return value;
+
+    if (t === "bigint") {
+      // Matches JSON.stringify behavior
+      throw new TypeError("Do not know how to serialize a BigInt");
+    }
+    if (t === "undefined" || t === "function" || t === "symbol") {
+      // Omit in objects; becomes null in arrays (handled by caller)
+      return undefined;
+    }
+
+    // Objects/arrays
+    if (t === "object") {
+      // Circular reference check
+      if (stack.indexOf(value) !== -1) {
+        throw new TypeError("Converting circular structure to JSON");
+      }
+
+      stack.push(value);
+      let result: any;
+
+      if (Array.isArray(value)) {
+        const len = value.length >>> 0;
+        result = new Array(len);
+        for (let i = 0; i < len; i++) {
+          const v = Str(String(i), value);
+          // In arrays, undefined/function/symbol -> null
+          result[i] = v === undefined ? null : v;
+        }
+      } else {
+        result = {};
+        // Only enumerable own string keys, default property order
+        for (const k of Object.keys(value)) {
+          const v = Str(k, value);
+          if (v !== undefined) {
+            (result as any)[k] = v;
+          }
+          // else omit property (matches JSON.stringify)
+        }
+      }
+
+      stack.pop();
+      return result;
+    }
+
+    // Fallback: nothing else is representable
+    return undefined;
+  }
+
+  // Per JSON.stringify, start with a wrapper holder { "": input }
+  const holder = { "": input as any };
+  return Str("", holder);
 }
 
 // A simple TKF92 model with very low indel rates (order 0.01) and a Jukes-Cantor DNA substitution model with a low substitution rate (order 0.1).
@@ -223,9 +313,15 @@ describe ('MCMC kernel moves', () => {
     it('samples midpoint m on branch f-e of H_abcdefg', () => {
         const rng = mockRNG();
         const [phi_fm, phi_me, H_m, logProb] = SampleMidpoint(rng, f, m, e, H_abcdefg, SMIMME_path, 0.99, tkfParams);
-        expect(historiesAreEqual(H_m, H_abcdefgm)).toBe(true);
+
+        // DEBUGGING 8/10
+        // Cigar tree for H_m has "cigar":"4M" on m->e branch, which is incorrect (length of node e should be 3)
+        // Probably a branch is (not) getting flipped somewhere (using length of m's parent f instead of e)
+
+        console.warn({H_m:JSON.stringify(historyToCigarTree(H_m)), H_abcdefgm: JSON.stringify(historyToCigarTree(H_abcdefgm)), H_abcdefg: JSON.stringify(historyToCigarTree(H_abcdefg))});
         expect(phi_fm).toEqual(SMIMME_path);
         expect(phi_me).toEqual(SMMMME_path);
+        expect(historiesAreEqual(H_m, H_abcdefgm)).toBe(true);
         expect(logProb).toBeCloseTo(0);
     });
 
