@@ -221,8 +221,12 @@ export function SampleMidpoint(
   const a_lm = StatePathToPairAlign (joint, phi_lm);
   const a_mn = StatePathToPairAlign (cond, phi_mn);
 
-  const seqLen_lm = DescendantLength (joint, phi_lm);
-  const h_m = SplitBranch(l,m,n,h_ln,t_lm,t_mn,seqLen_lm,a_lm,a_mn);
+  const seqLen_m = DescendantLength (joint, phi_lm);
+  const h_m = SplitBranch(l,m,n,h_ln,t_lm,t_mn,seqLen_m,a_lm,a_mn);
+
+  const a_ln = h_ln.pairwise.get(makeBranchKey(l,n))!;
+  console.warn({l,m,n,phi_lm,phi_mn,a_lm,a_lm_pairs:a_lm.getPairs(),a_mn,a_mn_pairs:a_mn.getPairs(),a_ln,a_ln_pairs:a_ln.getPairs(),phi_ln,
+    seqLen_m});
 
   const logProb = logReducedProb + logRestoredProb; // p_1 * p_2 in the original algorithm
 
