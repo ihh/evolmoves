@@ -20,6 +20,44 @@ export const enum SmideStateIndex {
 }
 
 /**
+ * Type representing a path through SMIDE states.
+ * 
+ * A SmideStatePath is an array of SmideStateIndex values representing
+ * a sequence of states in a pairwise alignment HMM.
+ */
+export type SmideStatePath = SmideStateIndex[];
+
+/**
+ * Reverses time for a SMIDE state path by flipping ancestor/descendant labels.
+ * 
+ * This function converts Insert states to Delete states and vice versa,
+ * while keeping Start, Match, and End states unchanged. This operation
+ * is equivalent to reversing the direction of evolution in the alignment.
+ * 
+ * @param path - The SMIDE state path to reverse
+ * @returns The time-reversed state path
+ * 
+ * @example
+ * ```typescript
+ * const path = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateE];
+ * const reversed = ReverseSmideStatePath(path);
+ * // Returns: [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateE]
+ * ```
+ */
+export function ReverseSmideStatePath(path: SmideStatePath): SmideStatePath {
+  return path.map(state => {
+    switch (state) {
+      case SmideStateIndex.SmideStateI:
+        return SmideStateIndex.SmideStateD;
+      case SmideStateIndex.SmideStateD:
+        return SmideStateIndex.SmideStateI;
+      default:
+        return state; // S, M, E states remain unchanged
+    }
+  });
+}
+
+/**
  * Implementation of a pairwise HMM with the SMIDE structure.
  * 
  * This class provides a concrete implementation of the PairHMM interface
@@ -293,9 +331,9 @@ export class SmidePairHMM implements PairHMM {
  * ```
  */
 export function ComposeSmideStatePaths(
-  xPath: SmideStateIndex[],
-  yPath: SmideStateIndex[]
-): SmideStateIndex[] {
+  xPath: SmideStatePath,
+  yPath: SmideStatePath
+): SmideStatePath {
   // Check that both paths have length >=2, start with the Start state, and end with the End state
   if (xPath.length < 2 || yPath.length < 2 ||
       xPath[0] !== SmideStateIndex.SmideStateS || yPath[0] !== SmideStateIndex.SmideStateS ||
@@ -303,7 +341,7 @@ export function ComposeSmideStatePaths(
     throw new Error('Invalid state paths: must start with S and end with E');
   }
 
-  const composedPath: SmideStateIndex[] = [SmideStateIndex.SmideStateS];
+  const composedPath: SmideStatePath = [SmideStateIndex.SmideStateS];
   let i = 0;
   let j = 0;
   while (xPath[i] !== SmideStateIndex.SmideStateE) {
@@ -667,8 +705,8 @@ export function MostProbableStatePath(
   pairwise: PairwiseAlignment,
   lenX: SeqLen,
   lenY: SeqLen
-): StatePath {
-  const path: StatePath = [SmideStateIndex.SmideStateS];
+): SmideStatePath {
+  const path: SmideStatePath = [SmideStateIndex.SmideStateS];
   const I = SmideStateIndex.SmideStateI;
   const D = SmideStateIndex.SmideStateD;
   const M = SmideStateIndex.SmideStateM;

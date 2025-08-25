@@ -1,12 +1,13 @@
 import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle } from "./mathutil";
 import { PairwiseAlignment, GetPairwiseAlignment } from "./pairalign";
 import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, BranchLength, GetTreeNodes, makeBranchKey  } from "./tree";
-import { StatePath, AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
-import { MSA, ColumnResidues, GetPair } from "./msa";
+import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
+import { MSA, ColumnResidues, GetPair, NodeNameMap } from "./msa";
 import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
 import { TKF92Params, TKF92JointPairHMM, TKF92CondPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath } from "./tkf";
-import { ComposeSmideStatePaths, SmideForwardMatrix } from "./smide";
+import { ComposeSmideStatePaths, SmideForwardMatrix, SmideStatePath, ReverseSmideStatePath, SmideStateIndex } from "./smide";
 import { ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
+import { SeqLenMap } from "./sequence";
 
 /**
  * Samples a random subtree from a given tree using a stochastic expansion process.
@@ -80,10 +81,109 @@ export function SampleSubtree(
 }
 
 /**
- * Type representing state paths for all branches in a subtree.
- * Maps branch keys to their corresponding state paths from the HMM.
+ * Class representing state paths for all branches in a subtree.
+ * 
+ * This class manages a map from branch keys to their corresponding SMIDE state paths,
+ * automatically handling ancestor/descendant label flipping when necessary.
+ * When getting or setting a branch (i,j) with i>j, the class will automatically
+ * flip the ancestor/descendant labels and reverse the state path accordingly.
  */
-export type BranchPaths = Map<BranchKey,StatePath>;
+export class BranchPaths {
+  private paths: Map<BranchKey, SmideStatePath>;
+
+  constructor() {
+    this.paths = new Map<BranchKey, SmideStatePath>();
+  }
+
+  /**
+   * Get the state path for a branch, handling label flipping if necessary.
+   * 
+   * @param ancestor - The ancestor node
+   * @param descendant - The descendant node
+   * @returns The state path for the branch, or undefined if not found
+   */
+  get(ancestor: Node, descendant: Node): SmideStatePath | undefined {
+    const key = makeBranchKey(ancestor, descendant);
+    const storedPath = this.paths.get(key);
+    
+    if (storedPath === undefined) {
+      return undefined;
+    }
+    
+    // Paths are always stored in canonical direction (smaller node → larger node).
+    // If we're requesting the path in the canonical direction, return as-is.
+    // If we're requesting in the reverse direction, return the reversed path.
+    if (ancestor < descendant) {
+      // Requesting canonical direction (smaller → larger)
+      return storedPath;
+    } else {
+      // Requesting reverse direction (larger → smaller)
+      return ReverseSmideStatePath(storedPath);
+    }
+  }
+
+  /**
+   * Set the state path for a branch, handling label flipping if necessary.
+   * 
+   * @param ancestor - The ancestor node
+   * @param descendant - The descendant node
+   * @param path - The state path to set
+   */
+  set(ancestor: Node, descendant: Node, path: SmideStatePath): void {
+    const key = makeBranchKey(ancestor, descendant);
+    
+    // Always store paths in canonical direction (smaller node → larger node).
+    // If the path is provided in canonical direction, store as-is.
+    // If the path is provided in reverse direction, reverse it before storing.
+    if (ancestor < descendant) {
+      // Path provided in canonical direction (smaller → larger)
+      this.paths.set(key, path);
+    } else {
+      // Path provided in reverse direction (larger → smaller), so reverse it
+      this.paths.set(key, ReverseSmideStatePath(path));
+    }
+  }
+
+  /**
+   * Check if a branch has a state path.
+   * 
+   * @param ancestor - The ancestor node
+   * @param descendant - The descendant node
+   * @returns True if the branch has a state path
+   */
+  has(ancestor: Node, descendant: Node): boolean {
+    const key = makeBranchKey(ancestor, descendant);
+    return this.paths.has(key);
+  }
+
+  /**
+   * Delete a branch's state path.
+   * 
+   * @param ancestor - The ancestor node
+   * @param descendant - The descendant node
+   * @returns True if the branch was deleted
+   */
+  delete(ancestor: Node, descendant: Node): boolean {
+    const key = makeBranchKey(ancestor, descendant);
+    return this.paths.delete(key);
+  }
+
+  /**
+   * Get the number of branches.
+   * 
+   * @returns The number of branches with state paths
+   */
+  get size(): number {
+    return this.paths.size;
+  }
+
+  /**
+   * Clear all state paths.
+   */
+  clear(): void {
+    this.paths.clear();
+  }
+}
 
 /**
  * Samples state paths for all branches in a subtree.
@@ -109,7 +209,7 @@ export function SamplePaths(
   history: History,
   params: TKF92Params
 ): [BranchPaths, Real] {
-  const branchPaths: BranchPaths = new Map();
+  const branchPaths: BranchPaths = new BranchPaths();
   let logProb: Real = 0;
 
   for (const branch of subtree) {
@@ -125,7 +225,7 @@ export function SamplePaths(
     const seqLenDescendant = history.seqLen.get(descendant)!;
     const [statePath, branchLogProb] = AlignTraceback(rng, jointHMM, seqLenAncestor, seqLenDescendant, alignment);
 
-    branchPaths.set(makeBranchKey(ancestor, descendant), statePath);
+    branchPaths.set(ancestor, descendant, statePath);
     logProb += branchLogProb;
   }
 
@@ -163,7 +263,7 @@ export function logSampledPathsProb(
     const branchLength = history.branchLength.get(makeBranchKey(ancestor, descendant))!;
     const jointHMM = new TKF92JointPairHMM(params, branchLength);
 
-    const statePath = statePaths.get(makeBranchKey(ancestor, descendant))!;
+    const statePath = statePaths.get(ancestor, descendant)!;
     const alignment = GetPairwiseAlignment (history.pairwise, ancestor, descendant)!;
     const seqLenAncestor = history.seqLen.get(ancestor)!;
     const seqLenDescendant = history.seqLen.get(descendant)!;
@@ -201,10 +301,10 @@ export function SampleMidpoint(
   m: Node,
   n: Node,
   h_ln: History,
-  phi_ln: StatePath,
+  phi_ln: SmideStatePath,
   t_lm: BranchLength,
   params: TKF92Params
-): [StatePath, StatePath, History, Real] {
+): [SmideStatePath, SmideStatePath, History, Real] {
   const t_ln = h_ln.branchLength.get(makeBranchKey(l, n))!;
   const t_mn = t_ln - t_lm;
 
@@ -256,9 +356,9 @@ export function logSampledMidpointProb(
   m: Node,
   n: Node,
   h_ln: History,
-  phi_ln: StatePath,
-  phi_lm: StatePath,
-  phi_mn: StatePath,
+  phi_ln: SmideStatePath,
+  phi_lm: SmideStatePath,
+  phi_mn: SmideStatePath,
   params: TKF92Params
 ): Real {
   const t_lm = h_ln.branchLength.get(makeBranchKey(l, m))!;
@@ -358,7 +458,7 @@ export function AlignNodes(
   K: Integer,
   envcoords: PairwiseEnvelopeCoordinates,
   params: TKF92Params
-): [StatePath, History, Real] {
+): [SmideStatePath, History, Real] {
   // Extract root position-specific weight matrices (PSWMs) for nodes m and x
   const seqm = logHistoryRootPSWM(hm,m,params.sub);
   const seqx = logHistoryRootPSWM(hx,x,params.sub);
@@ -404,7 +504,7 @@ export function logAlignNodesProb(
   m: Node,
   x: Node,
   history: History,
-  phi_mx: StatePath,
+  phi_mx: SmideStatePath,
   guidepair: PairwiseAlignment,
   K: Integer,
   envcoords: PairwiseEnvelopeCoordinates,
@@ -474,14 +574,14 @@ export function SplitAndAlign(
   x: Node,
   h_ln: History,
   h_x: History,
-  phi_ln: StatePath,
+  phi_ln: SmideStatePath,
   l_lm: BranchLength,
   l_mx: BranchLength,
   guideMSA: MSA,
   K: Integer,
   envcoords: EnvelopeCoordinates,
   params: TKF92Params
-): [StatePath, StatePath, StatePath, History, Real] {
+): [SmideStatePath, SmideStatePath, SmideStatePath, History, Real] {
   // Sample the midpoint state paths and history
   const [phi_lm, phi_mn, h_m, logProbMid] = SampleMidpoint(rng, l, m, n, h_ln, phi_ln, l_lm, params);
 
@@ -525,10 +625,10 @@ export function logSplitAndAlignProb(
   n: Node,
   x: Node,
   history: History,
-  phi_ln: StatePath,
-  phi_lm: StatePath,
-  phi_mn: StatePath,
-  phi_mx: StatePath,
+  phi_ln: SmideStatePath,
+  phi_lm: SmideStatePath,
+  phi_mn: SmideStatePath,
+  phi_mx: SmideStatePath,
   guideMSA: MSA,
   K: Integer,
   envcoords: EnvelopeCoordinates,
@@ -661,8 +761,8 @@ export function AlignSubtree(
     const [history_ln, l_lm, history_m] = MergeBranches(l, m, n, history_m_orig);
 
     const phi_ln = ComposeSmideStatePaths(
-      sampledPaths.get(makeBranchKey(l, m))!,
-      sampledPaths.get(makeBranchKey(m, n))!
+      sampledPaths.get(l, m)!,
+      sampledPaths.get(m, n)!
     );
 
     splits.push([l, m, n, x, history, history_x, l_lm, l_mx]);
@@ -678,7 +778,7 @@ export function AlignSubtree(
   const [history_m, history_x, l_mx, a_mx] = DeleteBranch(m, x, history);
 
   // Initialize an empty state path
-  const phi = new Map<BranchKey, StatePath>();
+  const phi = new BranchPaths();
 
   // Map envelope coordinates to (m,x)
   const envcoords_mx = GetPairwiseEnvelopeCoordinates(m, x, envcoords);
@@ -696,7 +796,7 @@ export function AlignSubtree(
     envcoords_mx,
     params
   );
-  phi.set(makeBranchKey(m, x), phi_mx);
+  phi.set(m, x, phi_mx);
 
   // Compute the probability of the alignment for (m, x)
   const log_h2 = logAlignNodesProb(
@@ -714,7 +814,7 @@ export function AlignSubtree(
   let logHastingsRatio = log_h2 - log_h1;
 
   for (const [l, m, n, x, history_0, history_x, l_lm, l_mx] of splits) {
-    const phi_ln =  phi.get(makeBranchKey(l, n))!;
+    const phi_ln = phi.get(l, n)!;
     // Perform split-and-align for the current split
     const [phi_lm, phi_mn, phi_mx, h_mx, log_split_h1] = SplitAndAlign(
       rng,
@@ -884,7 +984,7 @@ export function PruneGraftAlign(
     k,
     x,
     history,
-    sampledPaths.get(makeBranchKey(l, n))!,
+    sampledPaths.get(l, n)!,
     phi_lm,
     phi_mn,
     phi_mx,
@@ -1011,7 +1111,7 @@ export function PruneGraft(
       m,
       n,
       history_ik,
-      sampledPaths.get(makeBranchKey(l, n))!,
+      sampledPaths.get(l, n)!,
       l_lm,
       params
     );
@@ -1044,4 +1144,240 @@ export function PruneGraft(
   }
 
   return { h_prime, logHastingsRatio };
+}
+
+/**
+ * Validates that a NodeNameMap object is well-formed and consistent.
+ * 
+ * This function checks that the nodeToName and nameToNode maps are consistent
+ * and have the same number of entries, forming a proper bidirectional mapping.
+ * 
+ * @param nodeName - The NodeNameMap object to validate
+ * @returns True if the NodeNameMap is valid, false otherwise
+ */
+export function isValidNodeNameMap(nodeName: NodeNameMap): boolean {
+  try {
+    const { nodeToName, nameToNode } = nodeName;
+    
+    // Check that both maps have the same size
+    if (nodeToName.size !== nameToNode.size) {
+      return false;
+    }
+    
+    // Check that the mappings are consistent
+    for (const [node, name] of nodeToName.entries()) {
+      if (nameToNode.get(name) !== node) {
+        return false; // Inconsistent mapping
+      }
+    }
+    
+    for (const [name, node] of nameToNode.entries()) {
+      if (nodeToName.get(node) !== name) {
+        return false; // Inconsistent mapping
+      }
+    }
+    
+    return true;
+  } catch (error) {
+    return false; // Any error means invalid
+  }
+}
+
+/**
+ * Validates that a History object is well-formed.
+ * 
+ * This function checks that all components of a History are consistent:
+ * - 'tree' is a rooted binary tree
+ * - 'branchLength' has a non-negative numerical value for every branch in 'tree' (and no extra values)
+ * - either 'nodeName' is empty, or it represents a one-to-one mapping between leaf node indices and unique names
+ * - 'seqs' has an entry for every leaf node (and no other entries)
+ * - 'seqLen' has an entry for every node
+ * - 'pairwise' has a pairwise alignment for every branch in 'tree', and for every match (i,j) between sequences of lengths L,M, the coords are all consistent with the lengths, i.e. 1<=i<=L and 1<=j<=M
+ * 
+ * @param history - The History object to validate
+ * @returns True if the History is valid, false otherwise
+ */
+export function isValidHistory(history: History): boolean {
+  try {
+    const { tree, branchLength, nodeName, seqs, seqLen, pairwise } = history;
+    
+    // Get all nodes from the tree
+    const allNodes = GetTreeNodes(tree);
+    if (allNodes.size === 0) {
+      return false; // Empty tree
+    }
+    
+    // Check that tree is rooted binary tree
+    // Every internal node should have exactly 2 children, leaf nodes should have 0 children
+    const leafNodes = new Set<Node>();
+    const internalNodes = new Set<Node>();
+    const root = Math.max(...allNodes); // Choose root as max node
+    
+    for (const node of allNodes) {
+      const children = Children(node, tree, root);
+      if (children.length === 0) {
+        leafNodes.add(node);
+      } else if (children.length === 2) {
+        internalNodes.add(node);
+      } else {
+        return false; // Not a binary tree
+      }
+    }
+    
+    // Check that there is exactly one root (node with no parent)
+    let rootCount = 0;
+    for (const node of allNodes) {
+      const parent = Parent(node, tree, root);
+      if (!parent) {
+        rootCount++;
+      }
+    }
+    if (rootCount !== 1) {
+      return false; // Not rooted or multiple roots
+    }
+    
+    // Check branchLength has non-negative value for every branch and no extras
+    const treeBranches = new Set(tree.keys());
+    const branchLengthKeys = new Set(branchLength.keys());
+    
+    if (treeBranches.size !== branchLengthKeys.size) {
+      return false; // Mismatch in number of branches
+    }
+    
+    for (const branch of treeBranches) {
+      if (!branchLengthKeys.has(branch)) {
+        return false; // Missing branch length
+      }
+      const length = branchLength.get(branch)!;
+      if (typeof length !== 'number' || length < 0) {
+        return false; // Invalid branch length
+      }
+    }
+    
+    // Check nodeName mapping using the dedicated validator
+    if (!isValidNodeNameMap(nodeName)) {
+      return false; // Invalid node name mapping
+    }
+    
+    // Check that all nodes referenced in nodeName actually exist in the tree
+    for (const node of nodeName.nodeToName.keys()) {
+      if (!allNodes.has(node)) {
+        return false; // Node name references non-existent node
+      }
+    }
+    
+    // Check seqs has entry for every leaf node and no other entries
+    const seqsKeys = new Set(seqs.keys());
+    if (seqsKeys.size !== leafNodes.size) {
+      return false; // Mismatch in sequence count
+    }
+    
+    for (const node of leafNodes) {
+      if (!seqsKeys.has(node)) {
+        return false; // Missing sequence for leaf node
+      }
+    }
+    
+    for (const node of seqsKeys) {
+      if (!leafNodes.has(node)) {
+        return false; // Sequence for non-leaf node
+      }
+    }
+    
+    // Check seqLen has entry for every node
+    const seqLenKeys = new Set(seqLen.keys());
+    if (seqLenKeys.size !== allNodes.size) {
+      return false; // Mismatch in sequence length count
+    }
+    
+    for (const node of allNodes) {
+      if (!seqLenKeys.has(node)) {
+        return false; // Missing sequence length
+      }
+      const length = seqLen.get(node)!;
+      if (typeof length !== 'number' || length < 0) {
+        return false; // Invalid sequence length
+      }
+    }
+    
+    // Check pairwise alignments
+    const pairwiseKeys = new Set(pairwise.keys());
+    if (pairwiseKeys.size !== treeBranches.size) {
+      return false; // Mismatch in pairwise alignment count
+    }
+    
+    for (const branch of treeBranches) {
+      if (!pairwiseKeys.has(branch)) {
+        return false; // Missing pairwise alignment
+      }
+      
+      const [ancestor, descendant] = parseBranch(branch);
+      const alignment = pairwise.get(branch)!;
+      const ancestorLength = seqLen.get(ancestor)!;
+      const descendantLength = seqLen.get(descendant)!;
+      
+      // Check alignment coordinates are valid
+      for (const [i, j] of alignment.getPairs()) {
+        if (i < 0 || i >= ancestorLength || j < 0 || j >= descendantLength) {
+          return false; // Invalid alignment coordinates
+        }
+      }
+    }
+    
+    return true;
+  } catch (error) {
+    return false; // Any error means invalid
+  }
+}
+
+/**
+ * Validates that BranchPaths state paths are consistent with sequence lengths.
+ * 
+ * This function checks that for each branch in the tree, the state path matches the 
+ * expected sequence lengths based on counting M/D states for ancestor and M/I states for descendant.
+ * 
+ * @param branchPaths - The BranchPaths object to validate
+ * @param tree - The tree containing the branches to check
+ * @param seqLen - Map from node to sequence length
+ * @returns True if all paths are consistent with sequence lengths, false otherwise
+ */
+export function isBranchPathsConsistentWithSeqLen(branchPaths: BranchPaths, tree: Tree, seqLen: Map<Node, number>): boolean {
+  try {
+    // Check each branch in the tree
+    for (const branchKey of tree.keys()) {
+      const [ancestor, descendant] = parseBranch(branchKey);
+      
+      // Get the path for this branch
+      const path = branchPaths.get(ancestor, descendant);
+      if (path !== undefined) {
+        // Count M/D states for ancestor length, M/I states for descendant length
+        let ancestorCount = 0;
+        let descendantCount = 0;
+        
+        for (const state of path) {
+          if (state === SmideStateIndex.SmideStateM || state === SmideStateIndex.SmideStateD) {
+            ancestorCount++;
+          }
+          if (state === SmideStateIndex.SmideStateM || state === SmideStateIndex.SmideStateI) {
+            descendantCount++;
+          }
+        }
+        
+        const expectedAncestorLength = seqLen.get(ancestor);
+        const expectedDescendantLength = seqLen.get(descendant);
+        
+        if (expectedAncestorLength === undefined || expectedDescendantLength === undefined) {
+          return false; // Missing sequence length
+        }
+        
+        if (ancestorCount !== expectedAncestorLength || descendantCount !== expectedDescendantLength) {
+          return false; // Length mismatch
+        }
+      }
+    }
+    
+    return true;
+  } catch (error) {
+    return false; // Any error means invalid
+  }
 }
