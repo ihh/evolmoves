@@ -3,7 +3,9 @@ import {
   SmidePairHMM,
   SmideForwardMatrix,
   ComposeSmideStatePaths,
-  MostProbableStatePath
+  MostProbableStatePath,
+  ReverseSmideStatePath,
+  SmideStatePath
 } from '../smide';
 import { PairHMMStateType } from '../hmm';
 import { PairwiseAlignment } from '../pairalign';
@@ -499,6 +501,65 @@ describe('SMIDE HMM Tests', () => {
         SmideStateIndex.SmideStateM,
         SmideStateIndex.SmideStateE
       ]);
+    });
+  });
+
+  describe('ReverseSmideStatePath', () => {
+    it('should correctly reverse time by flipping Insert and Delete states', () => {
+      const originalPath: SmideStatePath = [
+        SmideStateIndex.SmideStateS,
+        SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateI,
+        SmideStateIndex.SmideStateI,
+        SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateD,
+        SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateE
+      ];
+
+      const expectedReversed: SmideStatePath = [
+        SmideStateIndex.SmideStateS,
+        SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateD,
+        SmideStateIndex.SmideStateD,
+        SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateI,
+        SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateE
+      ];
+
+      const reversedPath = ReverseSmideStatePath(originalPath);
+      expect(reversedPath).toEqual(expectedReversed);
+    });
+
+    it('should handle path with only Start and End states', () => {
+      const path: SmideStatePath = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateE];
+      const reversed = ReverseSmideStatePath(path);
+      expect(reversed).toEqual(path);
+    });
+
+    it('should handle path with only Match states', () => {
+      const path: SmideStatePath = [
+        SmideStateIndex.SmideStateS,
+        SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateE
+      ];
+      const reversed = ReverseSmideStatePath(path);
+      expect(reversed).toEqual(path);
+    });
+
+    it('should be its own inverse', () => {
+      const originalPath: SmideStatePath = [
+        SmideStateIndex.SmideStateS,
+        SmideStateIndex.SmideStateI,
+        SmideStateIndex.SmideStateD,
+        SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateE
+      ];
+
+      const doubleReversed = ReverseSmideStatePath(ReverseSmideStatePath(originalPath));
+      expect(doubleReversed).toEqual(originalPath);
     });
   });
 });
