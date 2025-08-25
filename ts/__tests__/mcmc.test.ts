@@ -404,11 +404,11 @@ describe ('MCMC kernel moves', () => {
 // Import additional functions for testing
 import { 
     BranchPaths, 
-    isValidHistory, 
-    isValidNodeNameMap,
     isBranchPathsConsistentWithSeqLen
 } from '../mcmc';
-import { SmideStatePath, ReverseSmideStatePath } from '../smide';
+import { isValidHistory } from '../history'
+import { isValidNodeNameMap } from '../msa';
+import { SmideStatePath } from '../smide';
 
 describe('BranchPaths', () => {
     let branchPaths: BranchPaths;

@@ -1,9 +1,9 @@
 import { Integer } from "./mathutil";
 import { SeqLen, Alphabet, NodeSeqMap, SeqLenMap, SeqPos } from "./sequence";
 import { PairwiseAlignment, PairwiseAlignmentMap, GetPairwiseAlignment } from "./pairalign";
-import { Anc, Desc, parseNewick, Tree, Node, Children, BranchKey, GetTreeNodes, postorderTraversal, parseBranch, Descendants, BranchLength, BranchLengthMap, makeBranchKey, treeToNewick  } from "./tree";
+import { Anc, Desc, parseNewick, Tree, Node, Parent, Children, BranchKey, GetTreeNodes, postorderTraversal, parseBranch, Descendants, BranchLength, BranchLengthMap, makeBranchKey, treeToNewick  } from "./tree";
 import { PairHMM } from "./hmm";
-import { MSA, MSALengths, parseMSA, NodeNameMap, GetPair, AlignedPos, MSAColumn, ColumnResidues } from "./msa";
+import { MSA, MSALengths, parseMSA, NodeNameMap, GetPair, AlignedPos, MSAColumn, ColumnResidues, isValidNodeNameMap } from "./msa";
 import { FullEnvelope, AlignmentEnvelope, LocalAlignmentEnvelope, AlignmentBandedEnvelope } from "./envelope";
 import { SmideStateIndex, MostProbableStatePath } from './smide';
 
@@ -24,6 +24,154 @@ export type History = {
   seqs: NodeSeqMap;
   seqLen: SeqLenMap; // Lengths of sequences for each Node
 };
+
+
+/**
+ * Validates that a History object is well-formed.
+ * 
+ * This function checks that all components of a History are consistent:
+ * - 'tree' is a rooted binary tree
+ * - 'branchLength' has a non-negative numerical value for every branch in 'tree' (and no extra values)
+ * - either 'nodeName' is empty, or it represents a one-to-one mapping between leaf node indices and unique names
+ * - 'seqs' has an entry for every leaf node (and no other entries)
+ * - 'seqLen' has an entry for every node
+ * - 'pairwise' has a pairwise alignment for every branch in 'tree', and for every match (i,j) between sequences of lengths L,M, the coords are all consistent with the lengths, i.e. 1<=i<=L and 1<=j<=M
+ * 
+ * @param history - The History object to validate
+ * @returns True if the History is valid, false otherwise
+ */
+export function isValidHistory(history: History): boolean {
+  try {
+    const { tree, branchLength, nodeName, seqs, seqLen, pairwise } = history;
+    
+    // Get all nodes from the tree
+    const allNodes = GetTreeNodes(tree);
+    if (allNodes.size === 0) {
+      return false; // Empty tree
+    }
+    
+    // Check that tree is rooted binary tree
+    // Every internal node should have exactly 2 children, leaf nodes should have 0 children
+    const leafNodes = new Set<Node>();
+    const internalNodes = new Set<Node>();
+    const root = Math.max(...allNodes); // Choose root as max node
+    
+    for (const node of allNodes) {
+      const children = Children(node, tree, root);
+      if (children.length === 0) {
+        leafNodes.add(node);
+      } else if (children.length === 2) {
+        internalNodes.add(node);
+      } else {
+        return false; // Not a binary tree
+      }
+    }
+    
+    // Check that there is exactly one root (node with no parent)
+    let rootCount = 0;
+    for (const node of allNodes) {
+      const parent = Parent(node, tree, root);
+      if (!parent) {
+        rootCount++;
+      }
+    }
+    if (rootCount !== 1) {
+      return false; // Not rooted or multiple roots
+    }
+    
+    // Check branchLength has non-negative value for every branch and no extras
+    const treeBranches = new Set(tree.keys());
+    const branchLengthKeys = new Set(branchLength.keys());
+    
+    if (treeBranches.size !== branchLengthKeys.size) {
+      return false; // Mismatch in number of branches
+    }
+    
+    for (const branch of treeBranches) {
+      if (!branchLengthKeys.has(branch)) {
+        return false; // Missing branch length
+      }
+      const length = branchLength.get(branch)!;
+      if (typeof length !== 'number' || length < 0) {
+        return false; // Invalid branch length
+      }
+    }
+    
+    // Check nodeName mapping using the dedicated validator
+    if (!isValidNodeNameMap(nodeName)) {
+      return false; // Invalid node name mapping
+    }
+    
+    // Check that all nodes referenced in nodeName actually exist in the tree
+    for (const node of nodeName.nodeToName.keys()) {
+      if (!allNodes.has(node)) {
+        return false; // Node name references non-existent node
+      }
+    }
+    
+    // Check seqs has entry for every leaf node and no other entries
+    const seqsKeys = new Set(seqs.keys());
+    if (seqsKeys.size !== leafNodes.size) {
+      return false; // Mismatch in sequence count
+    }
+    
+    for (const node of leafNodes) {
+      if (!seqsKeys.has(node)) {
+        return false; // Missing sequence for leaf node
+      }
+    }
+    
+    for (const node of seqsKeys) {
+      if (!leafNodes.has(node)) {
+        return false; // Sequence for non-leaf node
+      }
+    }
+    
+    // Check seqLen has entry for every node
+    const seqLenKeys = new Set(seqLen.keys());
+    if (seqLenKeys.size !== allNodes.size) {
+      return false; // Mismatch in sequence length count
+    }
+    
+    for (const node of allNodes) {
+      if (!seqLenKeys.has(node)) {
+        return false; // Missing sequence length
+      }
+      const length = seqLen.get(node)!;
+      if (typeof length !== 'number' || length < 0) {
+        return false; // Invalid sequence length
+      }
+    }
+    
+    // Check pairwise alignments
+    const pairwiseKeys = new Set(pairwise.keys());
+    if (pairwiseKeys.size !== treeBranches.size) {
+      return false; // Mismatch in pairwise alignment count
+    }
+    
+    for (const branch of treeBranches) {
+      if (!pairwiseKeys.has(branch)) {
+        return false; // Missing pairwise alignment
+      }
+      
+      const [ancestor, descendant] = parseBranch(branch);
+      const alignment = pairwise.get(branch)!;
+      const ancestorLength = seqLen.get(ancestor)!;
+      const descendantLength = seqLen.get(descendant)!;
+      
+      // Check alignment coordinates are valid
+      for (const [i, j] of alignment.getPairs()) {
+        if (i < 0 || i >= ancestorLength || j < 0 || j >= descendantLength) {
+          return false; // Invalid alignment coordinates
+        }
+      }
+    }
+    
+    return true;
+  } catch (error) {
+    return false; // Any error means invalid
+  }
+}
 
 /**
  * Constructs a multiple sequence alignment from a History object.
