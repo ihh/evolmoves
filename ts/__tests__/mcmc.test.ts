@@ -2,7 +2,7 @@ import stringify from 'fast-json-stable-stringify';
 import { History, parseTreeAndMSA, historyToStockholm, DeleteBranch, MergeBranches } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { SampleSubtree, SamplePaths, logSampledPathsProb, SampleMidpoint } from '../mcmc';
-import { BranchKey, makeBranchKey } from '../tree';
+import { BranchKey, makeBranchKey, GetTreeNodes, Children, Node } from '../tree';
 import { RandomNumberGenerator } from '../mathutil';
 import { historyToCigarTree } from '../cigartree';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
@@ -262,10 +262,14 @@ describe ('MCMC kernel moves', () => {
     const [H_abcdefg, l_fm, H_m] = MergeBranches(f, m, e, H_abcdefgm);
 
     // Test that H_abcdefg is the expected History
-    it('constructs test history H_abcdefg', () =>
+    it('constructs test history H_abcdefg and valid intermediate histories', () => {
+        expect(isValidHistory(H_abcdefgmxyz)).toBe(true);
+        expect(isValidHistory(H_abcdefgm)).toBe(true);
+        expect(isValidHistory(H_abcdefg)).toBe(true);
         expect(historyToStockholm(H_abcdefg, dnaAlphabet))
         .toBe('# STOCKHOLM 1.0\n#=GF NH (a:1,(b:1,(c:1,d:1)e:1)f:1)g;\n'
-            + 'a ACGT-A\ng ****-*\nb AC-TA-\nf ****--\nc A-GT--\ne *-**--\nd A-GC--\n//\n'));
+            + 'a ACGT-A\ng ****-*\nb AC-TA-\nf ****--\nc A-GT--\ne *-**--\nd A-GC--\n//\n');
+    });
 
     // Alignment tests should use no envelope constraints, and a deterministic RNG that generates numbers close to (or just equal to) 0.5,
     // which will (for example) tend to sample the modal option from a categorical distribution if the probability at the mode is >0.5.
@@ -290,13 +294,14 @@ describe ('MCMC kernel moves', () => {
         const rng = mockRNG();
         const [paths, logP] = SamplePaths(rng, ef_subtree, e, H_abcdefg, tkfParams);
         expect(paths.size).toBe(1);
-        expect(paths.get(ef_key)).toEqual(SMIMME_path);
+        expect(paths.get(e, f)).toEqual(SMIMME_path);
         expect(logP).toBeCloseTo(0);
     });
 
     // Test logSampledPathsProb for the SamplePaths example yields the same log-probability as returned by SamplePaths
     it('computes correct log probability for SamplePaths', () => {
-        const paths = new Map<BranchKey, SmideStateIndex[]>([ [ef_key, SMIMME_path] ]);
+        const paths = new BranchPaths();
+        paths.set(e, f, SMIMME_path);
         const logP = logSampledPathsProb(ef_subtree, e, H_abcdefg, paths, tkfParams);
         expect(logP).toBeCloseTo(0);
     });
@@ -313,6 +318,9 @@ describe ('MCMC kernel moves', () => {
     it('samples midpoint m on branch f-e of H_abcdefg', () => {
         const rng = mockRNG();
         const [phi_fm, phi_me, H_m, logProb] = SampleMidpoint(rng, f, m, e, H_abcdefg, SMIMME_path, 0.99, tkfParams);
+
+        // Validate that the sampled history H_m is well-formed
+        expect(isValidHistory(H_m)).toBe(true);
 
         // DEBUGGING 8/10
         // Cigar tree for H_m has "cigar":"4M" on m->e branch, which is incorrect (length of node e should be 3)
@@ -391,5 +399,277 @@ describe ('MCMC kernel moves', () => {
     //
     // Nodes x and z are realigned (favoring substitutions over indels to keep them the same length as node b),
     // while the rest of the MSA is unchanged.
+});
+
+// Import additional functions for testing
+import { 
+    BranchPaths, 
+    isValidHistory, 
+    isValidNodeNameMap,
+    isBranchPathsConsistentWithSeqLen
+} from '../mcmc';
+import { SmideStatePath, ReverseSmideStatePath } from '../smide';
+
+describe('BranchPaths', () => {
+    let branchPaths: BranchPaths;
+
+    beforeEach(() => {
+        branchPaths = new BranchPaths();
+    });
+
+    it('should handle basic get and set operations', () => {
+        const path: SmideStatePath = [
+            SmideStateIndex.SmideStateS,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateI,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateE
+        ];
+        
+        branchPaths.set(1, 2, path);
+        expect(branchPaths.get(1, 2)).toEqual(path);
+        expect(branchPaths.has(1, 2)).toBe(true);
+    });
+
+    it('should handle ancestor/descendant label flipping', () => {
+        const originalPath: SmideStatePath = [
+            SmideStateIndex.SmideStateS,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateI,
+            SmideStateIndex.SmideStateD,
+            SmideStateIndex.SmideStateE
+        ];
+        
+        const expectedReversed: SmideStatePath = [
+            SmideStateIndex.SmideStateS,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateD,
+            SmideStateIndex.SmideStateI,
+            SmideStateIndex.SmideStateE
+        ];
+        
+        // Set with ancestor > descendant (should flip)
+        branchPaths.set(3, 1, originalPath);
+        
+        // Get with original order (should return flipped path)
+        expect(branchPaths.get(3, 1)).toEqual(originalPath);
+        
+        // Get with canonical order should return original
+        expect(branchPaths.get(1, 3)).toEqual(expectedReversed);
+    });
+
+    it('should provide consistent key-based access', () => {
+        const path: SmideStatePath = [
+            SmideStateIndex.SmideStateS,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateE
+        ];
+        
+        branchPaths.set(1, 2, path);
+        expect(branchPaths.get(1, 2)).toEqual(path);
+        expect(branchPaths.has(1, 2)).toBe(true);
+    });
+
+    it('should handle deletion operations', () => {
+        const path: SmideStatePath = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateE];
+        
+        branchPaths.set(1, 2, path);
+        expect(branchPaths.has(1, 2)).toBe(true);
+        
+        expect(branchPaths.delete(1, 2)).toBe(true);
+        expect(branchPaths.has(1, 2)).toBe(false);
+        expect(branchPaths.get(1, 2)).toBeUndefined();
+    });
+});
+
+describe('isValidHistory', () => {
+    it('should validate a correct history', () => {
+        const history = mockHistory();
+        const allNodes = GetTreeNodes(history.tree);
+        
+        // Find leaf and internal nodes
+        const leafNodes = new Set<Node>();
+        const internalNodes = new Set<Node>();
+        const root = Math.max(...allNodes);
+        
+        for (const node of allNodes) {
+            const children = Children(node, history.tree, root);
+            if (children.length === 0) {
+                leafNodes.add(node);
+            } else {
+                internalNodes.add(node);
+            }
+        }
+        
+        // Let's try the validation step by step
+        const result = isValidHistory(history);
+        expect(result).toBe(true);
+    });
+
+    it('should reject history with missing branch lengths', () => {
+        const history = mockHistory();
+        // Remove a branch length
+        const firstBranch = Array.from(history.branchLength.keys())[0];
+        history.branchLength.delete(firstBranch);
+        expect(isValidHistory(history)).toBe(false);
+    });
+
+    it('should reject history with negative branch length', () => {
+        const history = mockHistory();
+        // Set negative branch length
+        const firstBranch = Array.from(history.branchLength.keys())[0];
+        history.branchLength.set(firstBranch, -0.1);
+        expect(isValidHistory(history)).toBe(false);
+    });
+
+    it('should reject history with missing sequence for leaf node', () => {
+        const history = mockHistory();
+        // Remove a sequence
+        const firstLeaf = Array.from(history.seqs.keys())[0];
+        history.seqs.delete(firstLeaf);
+        expect(isValidHistory(history)).toBe(false);
+    });
+
+    it('should reject history with missing sequence length', () => {
+        const history = mockHistory();
+        // Remove a sequence length
+        const firstNode = Array.from(history.seqLen.keys())[0];
+        history.seqLen.delete(firstNode);
+        expect(isValidHistory(history)).toBe(false);
+    });
+
+    it('should reject history with missing pairwise alignment', () => {
+        const history = mockHistory();
+        // Remove a pairwise alignment
+        const firstBranch = Array.from(history.pairwise.keys())[0];
+        history.pairwise.delete(firstBranch);
+        expect(isValidHistory(history)).toBe(false);
+    });
+});
+
+describe('isValidNodeNameMap', () => {
+    it('should validate consistent node name map', () => {
+        const history = mockHistory();
+        expect(isValidNodeNameMap(history.nodeName)).toBe(true);
+    });
+
+    it('should accept empty node name map', () => {
+        const emptyNodeName = {
+            nodeToName: new Map<Node, string>(),
+            nameToNode: new Map<string, Node>()
+        };
+        expect(isValidNodeNameMap(emptyNodeName)).toBe(true);
+    });
+
+    it('should reject node name map with size mismatch', () => {
+        const inconsistentNodeName = {
+            nodeToName: new Map<Node, string>([[1, 'a']]),
+            nameToNode: new Map<string, Node>() // Missing the reverse mapping
+        };
+        expect(isValidNodeNameMap(inconsistentNodeName)).toBe(false);
+    });
+
+    it('should reject node name map with inconsistent forward mapping', () => {
+        const inconsistentNodeName = {
+            nodeToName: new Map<Node, string>([[1, 'a']]),
+            nameToNode: new Map<string, Node>([['a', 2]]) // Wrong node for 'a'
+        };
+        expect(isValidNodeNameMap(inconsistentNodeName)).toBe(false);
+    });
+
+    it('should reject node name map with inconsistent reverse mapping', () => {
+        const inconsistentNodeName = {
+            nodeToName: new Map<Node, string>([[1, 'a']]),
+            nameToNode: new Map<string, Node>([['b', 1]]) // Wrong name for node 1
+        };
+        expect(isValidNodeNameMap(inconsistentNodeName)).toBe(false);
+    });
+});
+
+describe('isBranchPathsConsistentWithSeqLen', () => {
+    it('should validate consistent branch paths', () => {
+        const branchPaths = new BranchPaths();
+        const seqLen = new Map([[1, 2], [2, 3]]);
+        const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
+        
+        // Path with 2 M + 0 D = 2 (ancestor length) and 2 M + 1 I = 3 (descendant length)
+        const path: SmideStatePath = [
+            SmideStateIndex.SmideStateS,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateI,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateE
+        ];
+        
+        branchPaths.set(1, 2, path);
+        expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(true);
+    });
+
+    it('should reject inconsistent ancestor length', () => {
+        const branchPaths = new BranchPaths();
+        const seqLen = new Map([[1, 3], [2, 2]]); // ancestor should have length 3
+        const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
+        
+        // Path with 2 M + 0 D = 2 (but ancestor length is 3)
+        const path: SmideStatePath = [
+            SmideStateIndex.SmideStateS,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateE
+        ];
+        
+        branchPaths.set(1, 2, path);
+        expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(false);
+    });
+
+    it('should reject inconsistent descendant length', () => {
+        const branchPaths = new BranchPaths();
+        const seqLen = new Map([[1, 2], [2, 4]]); // descendant should have length 4
+        const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
+        
+        // Path with 2 M + 0 I = 2 (but descendant length is 4)
+        const path: SmideStatePath = [
+            SmideStateIndex.SmideStateS,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateE
+        ];
+        
+        branchPaths.set(1, 2, path);
+        expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(false);
+    });
+
+    it('should handle paths with deletions', () => {
+        const branchPaths = new BranchPaths();
+        const seqLen = new Map([[1, 3], [2, 2]]);
+        const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
+        
+        // Path with 2 M + 1 D = 3 (ancestor length) and 2 M + 0 I = 2 (descendant length)
+        const path: SmideStatePath = [
+            SmideStateIndex.SmideStateS,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateD,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateE
+        ];
+        
+        branchPaths.set(1, 2, path);
+        expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(true);
+    });
+
+    it('should reject missing sequence lengths', () => {
+        const branchPaths = new BranchPaths();
+        const seqLen = new Map([[1, 2]]); // missing length for node 2
+        const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
+        
+        const path: SmideStatePath = [
+            SmideStateIndex.SmideStateS,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateE
+        ];
+        
+        branchPaths.set(1, 2, path);
+        expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(false);
+    });
 });
 
