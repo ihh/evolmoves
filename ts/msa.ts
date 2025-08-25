@@ -188,6 +188,44 @@ export function parseMSA(
 // NodeNameMap: maps Node index to name and name to Node
 export type NodeNameMap = { nodeToName: Map<Node, string>, nameToNode: Map<string, Node> };
 
+
+/**
+ * Validates that a NodeNameMap object is well-formed and consistent.
+ * 
+ * This function checks that the nodeToName and nameToNode maps are consistent
+ * and have the same number of entries, forming a proper bidirectional mapping.
+ * 
+ * @param nodeName - The NodeNameMap object to validate
+ * @returns True if the NodeNameMap is valid, false otherwise
+ */
+export function isValidNodeNameMap(nodeName: NodeNameMap): boolean {
+  try {
+    const { nodeToName, nameToNode } = nodeName;
+    
+    // Check that both maps have the same size
+    if (nodeToName.size !== nameToNode.size) {
+      return false;
+    }
+    
+    // Check that the mappings are consistent
+    for (const [node, name] of nodeToName.entries()) {
+      if (nameToNode.get(name) !== node) {
+        return false; // Inconsistent mapping
+      }
+    }
+    
+    for (const [name, node] of nameToNode.entries()) {
+      if (nodeToName.get(node) !== name) {
+        return false; // Inconsistent mapping
+      }
+    }
+    
+    return true;
+  } catch (error) {
+    return false; // Any error means invalid
+  }
+}
+
 export function MSAToRows(msa: MSA, seq: NodeSeqMap): Map<Node, SymIndex[]> {
   const rows: Map<Node, SymIndex[]> = new Map();
   const nCols = msa.length;

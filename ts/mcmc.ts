@@ -7,7 +7,6 @@ import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches,
 import { TKF92Params, TKF92JointPairHMM, TKF92CondPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath } from "./tkf";
 import { ComposeSmideStatePaths, SmideForwardMatrix, SmideStatePath, ReverseSmideStatePath, SmideStateIndex } from "./smide";
 import { ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
-import { SeqLenMap } from "./sequence";
 
 /**
  * Samples a random subtree from a given tree using a stochastic expansion process.
@@ -182,6 +181,59 @@ export class BranchPaths {
    */
   clear(): void {
     this.paths.clear();
+  }
+}
+
+
+/**
+ * Validates that BranchPaths state paths are consistent with sequence lengths.
+ * 
+ * This function checks that for each branch in the tree, the state path matches the 
+ * expected sequence lengths based on counting M/D states for ancestor and M/I states for descendant.
+ * 
+ * @param branchPaths - The BranchPaths object to validate
+ * @param tree - The tree containing the branches to check
+ * @param seqLen - Map from node to sequence length
+ * @returns True if all paths are consistent with sequence lengths, false otherwise
+ */
+export function isBranchPathsConsistentWithSeqLen(branchPaths: BranchPaths, tree: Tree, seqLen: Map<Node, number>): boolean {
+  try {
+    // Check each branch in the tree
+    for (const branchKey of tree.keys()) {
+      const [ancestor, descendant] = parseBranch(branchKey);
+      
+      // Get the path for this branch
+      const path = branchPaths.get(ancestor, descendant);
+      if (path !== undefined) {
+        // Count M/D states for ancestor length, M/I states for descendant length
+        let ancestorCount = 0;
+        let descendantCount = 0;
+        
+        for (const state of path) {
+          if (state === SmideStateIndex.SmideStateM || state === SmideStateIndex.SmideStateD) {
+            ancestorCount++;
+          }
+          if (state === SmideStateIndex.SmideStateM || state === SmideStateIndex.SmideStateI) {
+            descendantCount++;
+          }
+        }
+        
+        const expectedAncestorLength = seqLen.get(ancestor);
+        const expectedDescendantLength = seqLen.get(descendant);
+        
+        if (expectedAncestorLength === undefined || expectedDescendantLength === undefined) {
+          return false; // Missing sequence length
+        }
+        
+        if (ancestorCount !== expectedAncestorLength || descendantCount !== expectedDescendantLength) {
+          return false; // Length mismatch
+        }
+      }
+    }
+    
+    return true;
+  } catch (error) {
+    return false; // Any error means invalid
   }
 }
 
@@ -1144,240 +1196,4 @@ export function PruneGraft(
   }
 
   return { h_prime, logHastingsRatio };
-}
-
-/**
- * Validates that a NodeNameMap object is well-formed and consistent.
- * 
- * This function checks that the nodeToName and nameToNode maps are consistent
- * and have the same number of entries, forming a proper bidirectional mapping.
- * 
- * @param nodeName - The NodeNameMap object to validate
- * @returns True if the NodeNameMap is valid, false otherwise
- */
-export function isValidNodeNameMap(nodeName: NodeNameMap): boolean {
-  try {
-    const { nodeToName, nameToNode } = nodeName;
-    
-    // Check that both maps have the same size
-    if (nodeToName.size !== nameToNode.size) {
-      return false;
-    }
-    
-    // Check that the mappings are consistent
-    for (const [node, name] of nodeToName.entries()) {
-      if (nameToNode.get(name) !== node) {
-        return false; // Inconsistent mapping
-      }
-    }
-    
-    for (const [name, node] of nameToNode.entries()) {
-      if (nodeToName.get(node) !== name) {
-        return false; // Inconsistent mapping
-      }
-    }
-    
-    return true;
-  } catch (error) {
-    return false; // Any error means invalid
-  }
-}
-
-/**
- * Validates that a History object is well-formed.
- * 
- * This function checks that all components of a History are consistent:
- * - 'tree' is a rooted binary tree
- * - 'branchLength' has a non-negative numerical value for every branch in 'tree' (and no extra values)
- * - either 'nodeName' is empty, or it represents a one-to-one mapping between leaf node indices and unique names
- * - 'seqs' has an entry for every leaf node (and no other entries)
- * - 'seqLen' has an entry for every node
- * - 'pairwise' has a pairwise alignment for every branch in 'tree', and for every match (i,j) between sequences of lengths L,M, the coords are all consistent with the lengths, i.e. 1<=i<=L and 1<=j<=M
- * 
- * @param history - The History object to validate
- * @returns True if the History is valid, false otherwise
- */
-export function isValidHistory(history: History): boolean {
-  try {
-    const { tree, branchLength, nodeName, seqs, seqLen, pairwise } = history;
-    
-    // Get all nodes from the tree
-    const allNodes = GetTreeNodes(tree);
-    if (allNodes.size === 0) {
-      return false; // Empty tree
-    }
-    
-    // Check that tree is rooted binary tree
-    // Every internal node should have exactly 2 children, leaf nodes should have 0 children
-    const leafNodes = new Set<Node>();
-    const internalNodes = new Set<Node>();
-    const root = Math.max(...allNodes); // Choose root as max node
-    
-    for (const node of allNodes) {
-      const children = Children(node, tree, root);
-      if (children.length === 0) {
-        leafNodes.add(node);
-      } else if (children.length === 2) {
-        internalNodes.add(node);
-      } else {
-        return false; // Not a binary tree
-      }
-    }
-    
-    // Check that there is exactly one root (node with no parent)
-    let rootCount = 0;
-    for (const node of allNodes) {
-      const parent = Parent(node, tree, root);
-      if (!parent) {
-        rootCount++;
-      }
-    }
-    if (rootCount !== 1) {
-      return false; // Not rooted or multiple roots
-    }
-    
-    // Check branchLength has non-negative value for every branch and no extras
-    const treeBranches = new Set(tree.keys());
-    const branchLengthKeys = new Set(branchLength.keys());
-    
-    if (treeBranches.size !== branchLengthKeys.size) {
-      return false; // Mismatch in number of branches
-    }
-    
-    for (const branch of treeBranches) {
-      if (!branchLengthKeys.has(branch)) {
-        return false; // Missing branch length
-      }
-      const length = branchLength.get(branch)!;
-      if (typeof length !== 'number' || length < 0) {
-        return false; // Invalid branch length
-      }
-    }
-    
-    // Check nodeName mapping using the dedicated validator
-    if (!isValidNodeNameMap(nodeName)) {
-      return false; // Invalid node name mapping
-    }
-    
-    // Check that all nodes referenced in nodeName actually exist in the tree
-    for (const node of nodeName.nodeToName.keys()) {
-      if (!allNodes.has(node)) {
-        return false; // Node name references non-existent node
-      }
-    }
-    
-    // Check seqs has entry for every leaf node and no other entries
-    const seqsKeys = new Set(seqs.keys());
-    if (seqsKeys.size !== leafNodes.size) {
-      return false; // Mismatch in sequence count
-    }
-    
-    for (const node of leafNodes) {
-      if (!seqsKeys.has(node)) {
-        return false; // Missing sequence for leaf node
-      }
-    }
-    
-    for (const node of seqsKeys) {
-      if (!leafNodes.has(node)) {
-        return false; // Sequence for non-leaf node
-      }
-    }
-    
-    // Check seqLen has entry for every node
-    const seqLenKeys = new Set(seqLen.keys());
-    if (seqLenKeys.size !== allNodes.size) {
-      return false; // Mismatch in sequence length count
-    }
-    
-    for (const node of allNodes) {
-      if (!seqLenKeys.has(node)) {
-        return false; // Missing sequence length
-      }
-      const length = seqLen.get(node)!;
-      if (typeof length !== 'number' || length < 0) {
-        return false; // Invalid sequence length
-      }
-    }
-    
-    // Check pairwise alignments
-    const pairwiseKeys = new Set(pairwise.keys());
-    if (pairwiseKeys.size !== treeBranches.size) {
-      return false; // Mismatch in pairwise alignment count
-    }
-    
-    for (const branch of treeBranches) {
-      if (!pairwiseKeys.has(branch)) {
-        return false; // Missing pairwise alignment
-      }
-      
-      const [ancestor, descendant] = parseBranch(branch);
-      const alignment = pairwise.get(branch)!;
-      const ancestorLength = seqLen.get(ancestor)!;
-      const descendantLength = seqLen.get(descendant)!;
-      
-      // Check alignment coordinates are valid
-      for (const [i, j] of alignment.getPairs()) {
-        if (i < 0 || i >= ancestorLength || j < 0 || j >= descendantLength) {
-          return false; // Invalid alignment coordinates
-        }
-      }
-    }
-    
-    return true;
-  } catch (error) {
-    return false; // Any error means invalid
-  }
-}
-
-/**
- * Validates that BranchPaths state paths are consistent with sequence lengths.
- * 
- * This function checks that for each branch in the tree, the state path matches the 
- * expected sequence lengths based on counting M/D states for ancestor and M/I states for descendant.
- * 
- * @param branchPaths - The BranchPaths object to validate
- * @param tree - The tree containing the branches to check
- * @param seqLen - Map from node to sequence length
- * @returns True if all paths are consistent with sequence lengths, false otherwise
- */
-export function isBranchPathsConsistentWithSeqLen(branchPaths: BranchPaths, tree: Tree, seqLen: Map<Node, number>): boolean {
-  try {
-    // Check each branch in the tree
-    for (const branchKey of tree.keys()) {
-      const [ancestor, descendant] = parseBranch(branchKey);
-      
-      // Get the path for this branch
-      const path = branchPaths.get(ancestor, descendant);
-      if (path !== undefined) {
-        // Count M/D states for ancestor length, M/I states for descendant length
-        let ancestorCount = 0;
-        let descendantCount = 0;
-        
-        for (const state of path) {
-          if (state === SmideStateIndex.SmideStateM || state === SmideStateIndex.SmideStateD) {
-            ancestorCount++;
-          }
-          if (state === SmideStateIndex.SmideStateM || state === SmideStateIndex.SmideStateI) {
-            descendantCount++;
-          }
-        }
-        
-        const expectedAncestorLength = seqLen.get(ancestor);
-        const expectedDescendantLength = seqLen.get(descendant);
-        
-        if (expectedAncestorLength === undefined || expectedDescendantLength === undefined) {
-          return false; // Missing sequence length
-        }
-        
-        if (ancestorCount !== expectedAncestorLength || descendantCount !== expectedDescendantLength) {
-          return false; // Length mismatch
-        }
-      }
-    }
-    
-    return true;
-  } catch (error) {
-    return false; // Any error means invalid
-  }
 }
