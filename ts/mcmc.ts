@@ -1,8 +1,8 @@
 import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle } from "./mathutil";
-import { PairwiseAlignment, PairwiseAlignmentMap } from "./pairalign";
+import { PairwiseAlignment } from "./pairalign";
 import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, BranchLength, GetTreeNodes, makeBranchKey  } from "./tree";
 import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
-import { MSA, ColumnResidues, GetPair, NodeNameMap } from "./msa";
+import { MSA, ColumnResidues, GetPair } from "./msa";
 import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
 import { TKF92Params, TKF92JointPairHMM, TKF92CondPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath } from "./tkf";
 import { ComposeSmideStatePaths, SmideForwardMatrix, SmideStatePath, ReverseSmideStatePath, SmideStateIndex } from "./smide";
@@ -376,11 +376,9 @@ export function SampleMidpoint(
   const seqLen_m = DescendantLength (joint, phi_lm);
   const h_m = SplitBranch(l,m,n,h_ln,t_lm,t_mn,seqLen_m,a_lm,a_mn);
 
-  const a_ln = h_ln.pairwise.get(l,n)!;
-  console.warn({l,m,n,phi_lm,phi_mn,a_lm,a_lm_pairs:a_lm.getPairs(),a_mn,a_mn_pairs:a_mn.getPairs(),a_ln,a_ln_pairs:a_ln.getPairs(),phi_ln,
-    seqLen_m});
-
   const logProb = logReducedProb + logRestoredProb; // p_1 * p_2 in the original algorithm
+
+  console.warn({logReducedProb, logRestoredProb});
 
   return [phi_lm, phi_mn, h_m, logProb];
 }
