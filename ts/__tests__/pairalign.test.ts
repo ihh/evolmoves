@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { PairwiseAlignment, PairwiseAlignmentMap, DirectedPair } from '../pairalign';
+import { PairwiseAlignment, PairwiseAlignmentMap } from '../pairalign';
 
 describe('PairwiseAlignment', () => {
   let testData: any;
@@ -55,20 +55,20 @@ describe('PairwiseAlignment', () => {
   });
 });
 
-describe('PairwiseAlignmentMap and DirectedPair', () => {
-  test('DirectedPair returns correct orientation', () => {
+describe('PairwiseAlignmentMap', () => {
+  test('get() returns correct orientation', () => {
     const pa = new PairwiseAlignment([[1, 2], [2, 3]], 3, 3);
-    const map: PairwiseAlignmentMap = new Map();
-    map.set('1,2', pa);
+    const map = new PairwiseAlignmentMap();
+    map.set(1, 2, pa);
     // m < n: should return as is
-    expect(DirectedPair(map, 1, 2)).toEqual(pa);
+    expect(map.get(1, 2)).toEqual(pa);
     // m > n: should return transpose
     const trans = pa.transpose();
-    expect(DirectedPair(map, 2, 1)).toEqual(trans);
+    expect(map.get(2, 1)).toEqual(trans);
   });
 
-  test('DirectedPair returns undefined for missing branch', () => {
-    const map: PairwiseAlignmentMap = new Map();
-    expect(DirectedPair(map, 1, 2)).toBeUndefined();
+  test('get() returns undefined for missing branch', () => {
+    const map = new PairwiseAlignmentMap();
+    expect(map.get(1, 2)).toBeUndefined();
   });
 });
