@@ -1,12 +1,13 @@
 import stringify from 'fast-json-stable-stringify';
-import { History, parseTreeAndMSA, historyToStockholm, DeleteBranch, MergeBranches } from '../history';
+import { History, parseTreeAndMSA, historyToStockholm, DeleteBranch, MergeBranches, isValidHistory } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
-import { SampleSubtree, SamplePaths, logSampledPathsProb, SampleMidpoint } from '../mcmc';
-import { BranchKey, makeBranchKey, GetTreeNodes, Children, Node } from '../tree';
+import { SampleSubtree, SamplePaths, logSampledPathsProb, SampleMidpoint, BranchPaths, 
+    isBranchPathsConsistentWithSeqLen } from '../mcmc';
+import { BranchKey, makeBranchKey } from '../tree';
 import { RandomNumberGenerator } from '../mathutil';
 import { historyToCigarTree } from '../cigartree';
 import { TKF92Params, TKF92IndelParams, TKF92CondPairHMM, TKF92JointPairHMM, TriadHMM, TriadElim, TriadStateIndex } from '../tkf';
-import { SmideStateIndex } from '../smide';
+import { SmideStateIndex, SmideStatePath } from '../smide';
 import { DenseRateMatrix } from '../submat';
 
 const proteinAlphabet: Alphabet = ['a','c','d','e','f','g','h','i','k','l','m','n','p','q','r','s','t','v'];
@@ -20,6 +21,165 @@ function mockHistory(): History {
     );
     return history;
 }
+
+describe('BranchPaths', () => {
+    let branchPaths: BranchPaths;
+
+    beforeEach(() => {
+        branchPaths = new BranchPaths();
+    });
+
+    it('should handle basic get and set operations', () => {
+        const path: SmideStatePath = [
+            SmideStateIndex.SmideStateS,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateI,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateE
+        ];
+        
+        branchPaths.set(1, 2, path);
+        expect(branchPaths.get(1, 2)).toEqual(path);
+        expect(branchPaths.has(1, 2)).toBe(true);
+    });
+
+    it('should handle ancestor/descendant label flipping', () => {
+        const originalPath: SmideStatePath = [
+            SmideStateIndex.SmideStateS,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateI,
+            SmideStateIndex.SmideStateD,
+            SmideStateIndex.SmideStateE
+        ];
+        
+        const expectedReversed: SmideStatePath = [
+            SmideStateIndex.SmideStateS,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateD,
+            SmideStateIndex.SmideStateI,
+            SmideStateIndex.SmideStateE
+        ];
+        
+        // Set with ancestor > descendant (should flip)
+        branchPaths.set(3, 1, originalPath);
+        
+        // Get with original order (should return flipped path)
+        expect(branchPaths.get(3, 1)).toEqual(originalPath);
+        
+        // Get with canonical order should return original
+        expect(branchPaths.get(1, 3)).toEqual(expectedReversed);
+    });
+
+    it('should provide consistent key-based access', () => {
+        const path: SmideStatePath = [
+            SmideStateIndex.SmideStateS,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateE
+        ];
+        
+        branchPaths.set(1, 2, path);
+        expect(branchPaths.get(1, 2)).toEqual(path);
+        expect(branchPaths.has(1, 2)).toBe(true);
+    });
+
+    it('should handle deletion operations', () => {
+        const path: SmideStatePath = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateE];
+        
+        branchPaths.set(1, 2, path);
+        expect(branchPaths.has(1, 2)).toBe(true);
+        
+        expect(branchPaths.delete(1, 2)).toBe(true);
+        expect(branchPaths.has(1, 2)).toBe(false);
+        expect(branchPaths.get(1, 2)).toBeUndefined();
+    });
+});
+
+describe('isBranchPathsConsistentWithSeqLen', () => {
+    it('should validate consistent branch paths', () => {
+        const branchPaths = new BranchPaths();
+        const seqLen = new Map([[1, 2], [2, 3]]);
+        const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
+        
+        // Path with 2 M + 0 D = 2 (ancestor length) and 2 M + 1 I = 3 (descendant length)
+        const path: SmideStatePath = [
+            SmideStateIndex.SmideStateS,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateI,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateE
+        ];
+        
+        branchPaths.set(1, 2, path);
+        expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(true);
+    });
+
+    it('should reject inconsistent ancestor length', () => {
+        const branchPaths = new BranchPaths();
+        const seqLen = new Map([[1, 3], [2, 2]]); // ancestor should have length 3
+        const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
+        
+        // Path with 2 M + 0 D = 2 (but ancestor length is 3)
+        const path: SmideStatePath = [
+            SmideStateIndex.SmideStateS,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateE
+        ];
+        
+        branchPaths.set(1, 2, path);
+        expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(false);
+    });
+
+    it('should reject inconsistent descendant length', () => {
+        const branchPaths = new BranchPaths();
+        const seqLen = new Map([[1, 2], [2, 4]]); // descendant should have length 4
+        const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
+        
+        // Path with 2 M + 0 I = 2 (but descendant length is 4)
+        const path: SmideStatePath = [
+            SmideStateIndex.SmideStateS,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateE
+        ];
+        
+        branchPaths.set(1, 2, path);
+        expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(false);
+    });
+
+    it('should handle paths with deletions', () => {
+        const branchPaths = new BranchPaths();
+        const seqLen = new Map([[1, 3], [2, 2]]);
+        const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
+        
+        // Path with 2 M + 1 D = 3 (ancestor length) and 2 M + 0 I = 2 (descendant length)
+        const path: SmideStatePath = [
+            SmideStateIndex.SmideStateS,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateD,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateE
+        ];
+        
+        branchPaths.set(1, 2, path);
+        expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(true);
+    });
+
+    it('should reject missing sequence lengths', () => {
+        const branchPaths = new BranchPaths();
+        const seqLen = new Map([[1, 2]]); // missing length for node 2
+        const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
+        
+        const path: SmideStatePath = [
+            SmideStateIndex.SmideStateS,
+            SmideStateIndex.SmideStateM,
+            SmideStateIndex.SmideStateE
+        ];
+        
+        branchPaths.set(1, 2, path);
+        expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(false);
+    });
+});
 
 // Test SampleSubtree
 describe('SampleSubtree', () => {
@@ -424,173 +584,5 @@ describe ('MCMC kernel moves', () => {
     //
     // Nodes x and z are realigned (favoring substitutions over indels to keep them the same length as node b),
     // while the rest of the MSA is unchanged.
-});
-
-// Import additional functions for testing
-import { 
-    BranchPaths, 
-    isBranchPathsConsistentWithSeqLen
-} from '../mcmc';
-import { isValidHistory } from '../history'
-import { isValidNodeNameMap } from '../msa';
-import { SmideStatePath } from '../smide';
-
-describe('BranchPaths', () => {
-    let branchPaths: BranchPaths;
-
-    beforeEach(() => {
-        branchPaths = new BranchPaths();
-    });
-
-    it('should handle basic get and set operations', () => {
-        const path: SmideStatePath = [
-            SmideStateIndex.SmideStateS,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateI,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateE
-        ];
-        
-        branchPaths.set(1, 2, path);
-        expect(branchPaths.get(1, 2)).toEqual(path);
-        expect(branchPaths.has(1, 2)).toBe(true);
-    });
-
-    it('should handle ancestor/descendant label flipping', () => {
-        const originalPath: SmideStatePath = [
-            SmideStateIndex.SmideStateS,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateI,
-            SmideStateIndex.SmideStateD,
-            SmideStateIndex.SmideStateE
-        ];
-        
-        const expectedReversed: SmideStatePath = [
-            SmideStateIndex.SmideStateS,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateD,
-            SmideStateIndex.SmideStateI,
-            SmideStateIndex.SmideStateE
-        ];
-        
-        // Set with ancestor > descendant (should flip)
-        branchPaths.set(3, 1, originalPath);
-        
-        // Get with original order (should return flipped path)
-        expect(branchPaths.get(3, 1)).toEqual(originalPath);
-        
-        // Get with canonical order should return original
-        expect(branchPaths.get(1, 3)).toEqual(expectedReversed);
-    });
-
-    it('should provide consistent key-based access', () => {
-        const path: SmideStatePath = [
-            SmideStateIndex.SmideStateS,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateE
-        ];
-        
-        branchPaths.set(1, 2, path);
-        expect(branchPaths.get(1, 2)).toEqual(path);
-        expect(branchPaths.has(1, 2)).toBe(true);
-    });
-
-    it('should handle deletion operations', () => {
-        const path: SmideStatePath = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateE];
-        
-        branchPaths.set(1, 2, path);
-        expect(branchPaths.has(1, 2)).toBe(true);
-        
-        expect(branchPaths.delete(1, 2)).toBe(true);
-        expect(branchPaths.has(1, 2)).toBe(false);
-        expect(branchPaths.get(1, 2)).toBeUndefined();
-    });
-});
-
-describe('isBranchPathsConsistentWithSeqLen', () => {
-    it('should validate consistent branch paths', () => {
-        const branchPaths = new BranchPaths();
-        const seqLen = new Map([[1, 2], [2, 3]]);
-        const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
-        
-        // Path with 2 M + 0 D = 2 (ancestor length) and 2 M + 1 I = 3 (descendant length)
-        const path: SmideStatePath = [
-            SmideStateIndex.SmideStateS,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateI,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateE
-        ];
-        
-        branchPaths.set(1, 2, path);
-        expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(true);
-    });
-
-    it('should reject inconsistent ancestor length', () => {
-        const branchPaths = new BranchPaths();
-        const seqLen = new Map([[1, 3], [2, 2]]); // ancestor should have length 3
-        const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
-        
-        // Path with 2 M + 0 D = 2 (but ancestor length is 3)
-        const path: SmideStatePath = [
-            SmideStateIndex.SmideStateS,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateE
-        ];
-        
-        branchPaths.set(1, 2, path);
-        expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(false);
-    });
-
-    it('should reject inconsistent descendant length', () => {
-        const branchPaths = new BranchPaths();
-        const seqLen = new Map([[1, 2], [2, 4]]); // descendant should have length 4
-        const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
-        
-        // Path with 2 M + 0 I = 2 (but descendant length is 4)
-        const path: SmideStatePath = [
-            SmideStateIndex.SmideStateS,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateE
-        ];
-        
-        branchPaths.set(1, 2, path);
-        expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(false);
-    });
-
-    it('should handle paths with deletions', () => {
-        const branchPaths = new BranchPaths();
-        const seqLen = new Map([[1, 3], [2, 2]]);
-        const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
-        
-        // Path with 2 M + 1 D = 3 (ancestor length) and 2 M + 0 I = 2 (descendant length)
-        const path: SmideStatePath = [
-            SmideStateIndex.SmideStateS,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateD,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateE
-        ];
-        
-        branchPaths.set(1, 2, path);
-        expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(true);
-    });
-
-    it('should reject missing sequence lengths', () => {
-        const branchPaths = new BranchPaths();
-        const seqLen = new Map([[1, 2]]); // missing length for node 2
-        const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
-        
-        const path: SmideStatePath = [
-            SmideStateIndex.SmideStateS,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateE
-        ];
-        
-        branchPaths.set(1, 2, path);
-        expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(false);
-    });
 });
 
