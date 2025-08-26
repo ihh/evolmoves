@@ -378,8 +378,6 @@ export function SampleMidpoint(
 
   const logProb = logReducedProb + logRestoredProb; // p_1 * p_2 in the original algorithm
 
-  console.warn({logReducedProb, logRestoredProb});
-
   return [phi_lm, phi_mn, h_m, logProb];
 }
 
