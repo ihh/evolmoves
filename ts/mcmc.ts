@@ -421,7 +421,6 @@ export function logSampledMidpointProb(
 
   const logProb_lm = logPathTransProb(jointHMM_lm, phi_lm);
   const logProb_mn = logPathTransProb(condHMM_mn, phi_mn);
-  // const logProb_ln = logPathTransProb(jointHMM_ln, phi_ln);
 
   const combinedPath = ComposeSmideStatePaths (phi_lm, phi_mn);
   const logProb_combined = logPathTransProb(jointHMM_ln, combinedPath);
