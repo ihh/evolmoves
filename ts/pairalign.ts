@@ -157,58 +157,116 @@ export class PairwiseAlignment {
 
 /**
  * Maps phylogenetic tree branches to their corresponding pairwise alignments.
- * Uses canonical branch representation as keys.
+ * 
+ * This class manages a map from branch keys to their corresponding pairwise alignments,
+ * automatically handling canonical representation and transposition when necessary.
+ * Alignments are stored in canonical form (smaller node index first) and transposed
+ * as needed when retrieved.
  */
-export type PairwiseAlignmentMap = Map<BranchKey, PairwiseAlignment>; // key: canonical branch string
+export class PairwiseAlignmentMap {
+  private alignments: Map<BranchKey, PairwiseAlignment>;
 
-/**
- * Sets a pairwise alignment for a branch in the alignment map.
- * 
- * Ensures the alignment is stored in canonical form (smaller node index first).
- * If m > n, the alignment is transposed before storage.
- * 
- * @param pairwise The alignment map to update
- * @param m First node of the branch
- * @param n Second node of the branch
- * @param a_mn The pairwise alignment between sequences at nodes m and n
- */
-export function SetPairwiseAlignment (pairwise: PairwiseAlignmentMap, m: Node, n: Node, a_mn: PairwiseAlignment) {
-    const key = makeBranchKey(m,n);
-    pairwise.set(key, m < n ? a_mn : a_mn.transpose());
-}
+  constructor() {
+    this.alignments = new Map<BranchKey, PairwiseAlignment>();
+  }
 
-/**
- * Retrieves a pairwise alignment for a branch from the alignment map.
- * 
- * Returns the alignment in the requested orientation (m→n), transposing if necessary
- * to match the canonical storage format.
- * 
- * @param pairwise The alignment map to query
- * @param m First node of the branch
- * @param n Second node of the branch
- * @returns The pairwise alignment between sequences at nodes m and n, or undefined if not found
- */
-export function GetPairwiseAlignment (pairwise: PairwiseAlignmentMap, m: Node, n: Node) : PairwiseAlignment | undefined {
-    const key = makeBranchKey(m,n);
-    const a_mn = pairwise.get(key);
-    if (!a_mn) return undefined;
-    return m < n ? a_mn : a_mn.transpose();
-}
+  /**
+   * Get the pairwise alignment for a branch, handling transposition if necessary.
+   * 
+   * @param m - First node of the branch
+   * @param n - Second node of the branch
+   * @returns The pairwise alignment between sequences at nodes m and n, or undefined if not found
+   */
+  get(m: Node, n: Node): PairwiseAlignment | undefined {
+    const key = makeBranchKey(m, n);
+    const alignment = this.alignments.get(key);
+    if (!alignment) return undefined;
+    return m < n ? alignment : alignment.transpose();
+  }
 
-/**
- * Retrieves a pairwise alignment for a directed branch (m→n).
- * 
- * This is equivalent to GetPairwiseAlignment but with a more explicit name
- * indicating the directional nature of the alignment retrieval.
- * 
- * @param pairwise The alignment map to query
- * @param m Source node (ancestor)
- * @param n Target node (descendant)
- * @returns The pairwise alignment from m to n, or undefined if not found
- */
-export function DirectedPair(pairwise: PairwiseAlignmentMap, m: Node, n: Node): PairwiseAlignment | undefined {
-  const key = makeBranchKey(m, n);
-  const pa = pairwise.get(key);
-  if (!pa) return undefined;
-  return m < n ? pa : pa.transpose();
+  /**
+   * Set the pairwise alignment for a branch, handling canonical storage.
+   * 
+   * @param m - First node of the branch
+   * @param n - Second node of the branch
+   * @param alignment - The pairwise alignment between sequences at nodes m and n
+   */
+  set(m: Node, n: Node, alignment: PairwiseAlignment): void {
+    const key = makeBranchKey(m, n);
+    this.alignments.set(key, m < n ? alignment : alignment.transpose());
+  }
+
+  /**
+   * Check if a branch has a pairwise alignment.
+   * 
+   * @param m - First node of the branch
+   * @param n - Second node of the branch
+   * @returns True if the branch has a pairwise alignment
+   */
+  has(m: Node, n: Node): boolean {
+    const key = makeBranchKey(m, n);
+    return this.alignments.has(key);
+  }
+
+  /**
+   * Delete a branch's pairwise alignment.
+   * 
+   * @param m - First node of the branch
+   * @param n - Second node of the branch
+   * @returns True if the branch was deleted
+   */
+  delete(m: Node, n: Node): boolean {
+    const key = makeBranchKey(m, n);
+    return this.alignments.delete(key);
+  }
+
+  /**
+   * Get the number of pairwise alignments.
+   * 
+   * @returns The number of branches with pairwise alignments
+   */
+  get size(): number {
+    return this.alignments.size;
+  }
+
+  /**
+   * Get all branch keys.
+   * 
+   * @returns Iterator over all branch keys
+   */
+  keys(): IterableIterator<BranchKey> {
+    return this.alignments.keys();
+  }
+
+  /**
+   * Get all pairwise alignments.
+   * 
+   * @returns Iterator over all [BranchKey, PairwiseAlignment] entries
+   */
+  entries(): IterableIterator<[BranchKey, PairwiseAlignment]> {
+    return this.alignments.entries();
+  }
+
+  /**
+   * Get all pairwise alignments values.
+   * 
+   * @returns Iterator over all PairwiseAlignment values
+   */
+  values(): IterableIterator<PairwiseAlignment> {
+    return this.alignments.values();
+  }
+
+  /**
+   * Make the class iterable over [BranchKey, PairwiseAlignment] entries.
+   */
+  [Symbol.iterator](): IterableIterator<[BranchKey, PairwiseAlignment]> {
+    return this.alignments.entries();
+  }
+
+  /**
+   * Clear all pairwise alignments.
+   */
+  clear(): void {
+    this.alignments.clear();
+  }
 }

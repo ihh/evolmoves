@@ -1,6 +1,6 @@
-import { GetPair, AlignedPos, MSA, MSAColumn, ColumnNodes, ColumnResidues, parseMSA } from '../msa';
-import { BuildMSA } from '../history';
-import { PairwiseAlignment } from '../pairalign';
+import { GetPair, AlignedPos, MSA, MSAColumn, ColumnNodes, ColumnResidues, parseMSA, isValidNodeNameMap } from '../msa';
+import { History, BuildMSA, parseTreeAndMSA } from '../history';
+import { PairwiseAlignment, PairwiseAlignmentMap } from '../pairalign';
 import { Sequence, SeqLen, SeqLenMap, NodeSymMap, symbolsToSequence, lookupSymIndex, Alphabet, SymIndex, SeqPos } from '../sequence';
 import { BranchKey, Node } from '../tree';
 
@@ -9,6 +9,16 @@ import { readFileSync } from 'fs';
 
 const proteinAlphabet: Alphabet = ['a','c','d','e','f','g','h','i','k','l','m','n','p','q','r','s','t','v'];
 const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
+
+
+function mockHistory(): History {
+    const { history } = parseTreeAndMSA(
+        '((a:0.1,b:0.3)c:0.2,(d:0.15,e:0.25)f:0.05)g;',
+        new Map([['a', 'acds'], ['b', 'a-ds'], ['c', '*-**'], ['d', 'h-ds'], ['e', 'm-ds'], ['f', '*-**'], ['g', '*-**']]),
+        proteinAlphabet
+    );
+    return history;
+}
 
 describe('MSA types and functions', () => {
   const col: MSAColumn = new Map<Node, SeqPos>([
@@ -56,9 +66,9 @@ describe('MSA types and functions', () => {
       [2, 3],
       [3, 3]
     ]);
-    const pairwise = new Map<BranchKey,PairwiseAlignment>();
-    pairwise.set('1,2', new PairwiseAlignment ([[0,0], [1,1]], 3, 2));
-    pairwise.set('2,3', new PairwiseAlignment ([[0,0]], 2, 1));
+    const pairwise = new PairwiseAlignmentMap();
+    pairwise.set(1, 2, new PairwiseAlignment([[0,0], [1,1]], 3, 2));
+    pairwise.set(2, 3, new PairwiseAlignment([[0,0]], 2, 1));
     const branchLength = new Map<BranchKey, number>();
     branchLength.set('1,2', 0.1);
     branchLength.set('2,3', 0.2);
@@ -80,7 +90,7 @@ describe('MSA types and functions', () => {
 
   test('BuildMSA returns empty array for empty input', () => {
     expect(BuildMSA({tree:new Set(), branchLength: new Map(), seqLen: new Map(),
-       seqs: new Map(), pairwise: new Map(),
+       seqs: new Map(), pairwise: new PairwiseAlignmentMap(),
         nodeName: { nameToNode: new Map(), nodeToName: new Map() }}).length).toBe(0);
   });
 });
@@ -167,4 +177,44 @@ describe('parseMSA', () => {
     const msaRows = Array.from ([0,1,2,3]);
     expect(msa.map(col => Array.from(msaRows.map((r) => col.has(r) ? col.get(r) : null)))).toEqual(expectedCols);
   });
+});
+
+
+describe('isValidNodeNameMap', () => {
+    it('should validate consistent node name map', () => {
+        const history = mockHistory();
+        expect(isValidNodeNameMap(history.nodeName)).toBe(true);
+    });
+
+    it('should accept empty node name map', () => {
+        const emptyNodeName = {
+            nodeToName: new Map<Node, string>(),
+            nameToNode: new Map<string, Node>()
+        };
+        expect(isValidNodeNameMap(emptyNodeName)).toBe(true);
+    });
+
+    it('should reject node name map with size mismatch', () => {
+        const inconsistentNodeName = {
+            nodeToName: new Map<Node, string>([[1, 'a']]),
+            nameToNode: new Map<string, Node>() // Missing the reverse mapping
+        };
+        expect(isValidNodeNameMap(inconsistentNodeName)).toBe(false);
+    });
+
+    it('should reject node name map with inconsistent forward mapping', () => {
+        const inconsistentNodeName = {
+            nodeToName: new Map<Node, string>([[1, 'a']]),
+            nameToNode: new Map<string, Node>([['a', 2]]) // Wrong node for 'a'
+        };
+        expect(isValidNodeNameMap(inconsistentNodeName)).toBe(false);
+    });
+
+    it('should reject node name map with inconsistent reverse mapping', () => {
+        const inconsistentNodeName = {
+            nodeToName: new Map<Node, string>([[1, 'a']]),
+            nameToNode: new Map<string, Node>([['b', 1]]) // Wrong name for node 1
+        };
+        expect(isValidNodeNameMap(inconsistentNodeName)).toBe(false);
+    });
 });
