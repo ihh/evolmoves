@@ -320,13 +320,13 @@ describe ('MCMC kernel moves', () => {
         const [phi_fm, phi_me, H_m, logProb] = SampleMidpoint(rng, f, m, e, H_abcdefg, SMIMME_path, 0.99, tkfParams);
 
         // Validate that the sampled history H_m is well-formed
-        expect(isValidHistory(H_m)).toBe(true);
+        expect(isValidHistory(H_m,{logWarnings:true})).toBe(true);
 
         // DEBUGGING 8/10
         // Cigar tree for H_m has "cigar":"4M" on m->e branch, which is incorrect (length of node e should be 3)
         // Probably a branch is (not) getting flipped somewhere (using length of m's parent f instead of e)
 
-        console.warn({H_m:JSON.stringify(historyToCigarTree(H_m)), H_abcdefgm: JSON.stringify(historyToCigarTree(H_abcdefgm)), H_abcdefg: JSON.stringify(historyToCigarTree(H_abcdefg))});
+//        console.warn({H_m:JSON.stringify(historyToCigarTree(H_m)), H_abcdefgm: JSON.stringify(historyToCigarTree(H_abcdefgm)), H_abcdefg: JSON.stringify(historyToCigarTree(H_abcdefg))});
         expect(phi_fm).toEqual(SMIMME_path);
         expect(phi_me).toEqual(SMMMME_path);
         expect(historiesAreEqual(H_m, H_abcdefgm)).toBe(true);
@@ -479,110 +479,6 @@ describe('BranchPaths', () => {
         expect(branchPaths.delete(1, 2)).toBe(true);
         expect(branchPaths.has(1, 2)).toBe(false);
         expect(branchPaths.get(1, 2)).toBeUndefined();
-    });
-});
-
-describe('isValidHistory', () => {
-    it('should validate a correct history', () => {
-        const history = mockHistory();
-        const allNodes = GetTreeNodes(history.tree);
-        
-        // Find leaf and internal nodes
-        const leafNodes = new Set<Node>();
-        const internalNodes = new Set<Node>();
-        const root = Math.max(...allNodes);
-        
-        for (const node of allNodes) {
-            const children = Children(node, history.tree, root);
-            if (children.length === 0) {
-                leafNodes.add(node);
-            } else {
-                internalNodes.add(node);
-            }
-        }
-        
-        // Let's try the validation step by step
-        const result = isValidHistory(history);
-        expect(result).toBe(true);
-    });
-
-    it('should reject history with missing branch lengths', () => {
-        const history = mockHistory();
-        // Remove a branch length
-        const firstBranch = Array.from(history.branchLength.keys())[0];
-        history.branchLength.delete(firstBranch);
-        expect(isValidHistory(history)).toBe(false);
-    });
-
-    it('should reject history with negative branch length', () => {
-        const history = mockHistory();
-        // Set negative branch length
-        const firstBranch = Array.from(history.branchLength.keys())[0];
-        history.branchLength.set(firstBranch, -0.1);
-        expect(isValidHistory(history)).toBe(false);
-    });
-
-    it('should reject history with missing sequence for leaf node', () => {
-        const history = mockHistory();
-        // Remove a sequence
-        const firstLeaf = Array.from(history.seqs.keys())[0];
-        history.seqs.delete(firstLeaf);
-        expect(isValidHistory(history)).toBe(false);
-    });
-
-    it('should reject history with missing sequence length', () => {
-        const history = mockHistory();
-        // Remove a sequence length
-        const firstNode = Array.from(history.seqLen.keys())[0];
-        history.seqLen.delete(firstNode);
-        expect(isValidHistory(history)).toBe(false);
-    });
-
-    it('should reject history with missing pairwise alignment', () => {
-        const history = mockHistory();
-        // Remove a pairwise alignment
-        const firstBranch = Array.from(history.pairwise.keys())[0];
-        history.pairwise.delete(firstBranch);
-        expect(isValidHistory(history)).toBe(false);
-    });
-});
-
-describe('isValidNodeNameMap', () => {
-    it('should validate consistent node name map', () => {
-        const history = mockHistory();
-        expect(isValidNodeNameMap(history.nodeName)).toBe(true);
-    });
-
-    it('should accept empty node name map', () => {
-        const emptyNodeName = {
-            nodeToName: new Map<Node, string>(),
-            nameToNode: new Map<string, Node>()
-        };
-        expect(isValidNodeNameMap(emptyNodeName)).toBe(true);
-    });
-
-    it('should reject node name map with size mismatch', () => {
-        const inconsistentNodeName = {
-            nodeToName: new Map<Node, string>([[1, 'a']]),
-            nameToNode: new Map<string, Node>() // Missing the reverse mapping
-        };
-        expect(isValidNodeNameMap(inconsistentNodeName)).toBe(false);
-    });
-
-    it('should reject node name map with inconsistent forward mapping', () => {
-        const inconsistentNodeName = {
-            nodeToName: new Map<Node, string>([[1, 'a']]),
-            nameToNode: new Map<string, Node>([['a', 2]]) // Wrong node for 'a'
-        };
-        expect(isValidNodeNameMap(inconsistentNodeName)).toBe(false);
-    });
-
-    it('should reject node name map with inconsistent reverse mapping', () => {
-        const inconsistentNodeName = {
-            nodeToName: new Map<Node, string>([[1, 'a']]),
-            nameToNode: new Map<string, Node>([['b', 1]]) // Wrong name for node 1
-        };
-        expect(isValidNodeNameMap(inconsistentNodeName)).toBe(false);
     });
 });
 

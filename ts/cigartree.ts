@@ -1,4 +1,4 @@
-import { PairwiseAlignment, GetPairwiseAlignment } from "./pairalign";
+import { PairwiseAlignment, PairwiseAlignmentMap } from "./pairalign";
 import { Alphabet, SeqPos, SeqLen } from "./sequence";
 import { History } from "./history";
 import { Node, Parent, Children, makeBranchKey, GetTreeNodes } from "./tree";
@@ -66,7 +66,7 @@ const cigarTreeNode = (history: History, rootNode: Node, n: Node, alphabet?: Alp
         if (p === null)
             throw new Error(`Node ${n} has no ${rootNode}-ward parent in ${Array.from(history.tree).map(b => b.toString()).join(' ')}`);
         result['distance'] = history.branchLength.get(makeBranchKey(p,n));
-        result['cigar'] = encodeCigarString(GetPairwiseAlignment(history.pairwise,p,n)!,
+        result['cigar'] = encodeCigarString(history.pairwise.get(p,n)!,
                                             history.seqLen.get(p)!, history.seqLen.get(n)!, p, n);
     }
     // Optionally add sequence string if available

@@ -1,5 +1,5 @@
 import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle } from "./mathutil";
-import { PairwiseAlignment, GetPairwiseAlignment } from "./pairalign";
+import { PairwiseAlignment, PairwiseAlignmentMap } from "./pairalign";
 import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, BranchLength, GetTreeNodes, makeBranchKey  } from "./tree";
 import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
 import { MSA, ColumnResidues, GetPair, NodeNameMap } from "./msa";
@@ -272,9 +272,9 @@ export function SamplePaths(
     const branchLength = history.branchLength.get(makeBranchKey(ancestor, descendant))!;
     const jointHMM = new TKF92JointPairHMM(params, branchLength);
 
-    const alignment = GetPairwiseAlignment (history.pairwise, ancestor, descendant)!;
+    const alignment = history.pairwise.get(ancestor, descendant)!;
     const seqLenAncestor = history.seqLen.get(ancestor)!;
-    const seqLenDescendant = history.seqLen.get(descendant)!;
+    const seqLenDescendant = history.seqLen.get(descendant)!;;
     const [statePath, branchLogProb] = AlignTraceback(rng, jointHMM, seqLenAncestor, seqLenDescendant, alignment);
 
     branchPaths.set(ancestor, descendant, statePath);
@@ -316,7 +316,7 @@ export function logSampledPathsProb(
     const jointHMM = new TKF92JointPairHMM(params, branchLength);
 
     const statePath = statePaths.get(ancestor, descendant)!;
-    const alignment = GetPairwiseAlignment (history.pairwise, ancestor, descendant)!;
+    const alignment = history.pairwise.get(ancestor, descendant)!;
     const seqLenAncestor = history.seqLen.get(ancestor)!;
     const seqLenDescendant = history.seqLen.get(descendant)!;
 
@@ -376,7 +376,7 @@ export function SampleMidpoint(
   const seqLen_m = DescendantLength (joint, phi_lm);
   const h_m = SplitBranch(l,m,n,h_ln,t_lm,t_mn,seqLen_m,a_lm,a_mn);
 
-  const a_ln = h_ln.pairwise.get(makeBranchKey(l,n))!;
+  const a_ln = h_ln.pairwise.get(l,n)!;
   console.warn({l,m,n,phi_lm,phi_mn,a_lm,a_lm_pairs:a_lm.getPairs(),a_mn,a_mn_pairs:a_mn.getPairs(),a_ln,a_ln_pairs:a_ln.getPairs(),phi_ln,
     seqLen_m});
 
@@ -460,9 +460,9 @@ export function logSampledMidpairProb(
   const condHMM_mn = new TKF92CondPairHMM(params, l_mn);
   const jointHMM_ln = new TKF92JointPairHMM(params, l_ln);
 
-  const pairwise_lm = GetPairwiseAlignment (history.pairwise, l, m)!;
-  const pairwise_mn = GetPairwiseAlignment (history.pairwise, m, n)!;
-  const pairwise_ln = GetPairwiseAlignment (history.pairwise, l, n)!;
+  const pairwise_lm = history.pairwise.get(l, m)!;
+  const pairwise_mn = history.pairwise.get(m, n)!;
+  const pairwise_ln = history.pairwise.get(l, n)!;
 
   const seqLen_l = history.seqLen.get(l)!;
   const seqLen_m = history.seqLen.get(m)!;
@@ -1000,8 +1000,8 @@ export function PruneGraftAlign(
 
   // Extract the alignment for (l, n)
   const jointHMM_ln = new TKF92JointPairHMM(params, branchLength.get(makeBranchKey(l, n))!);
-  const alignment_ln = GetPairwiseAlignment (pairwise, l, n)!;
-  const seqLen_l = seqLen.get(l)!;
+  const alignment_ln = pairwise.get(l, n)!;
+  const seqLen_l = seqLen.get(l)!;;
   const seqLen_n = seqLen.get(n)!;
   const [phi_ln, logProb_ln] = AlignTraceback(rng, jointHMM_ln, seqLen_l, seqLen_n, alignment_ln);
 

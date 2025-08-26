@@ -1,10 +1,10 @@
 import { MSA, MSALengths, MSAToGappedFasta, NodeNameMap } from '../msa';
 import { BuildMSA, History, historyToStockholm, parseStockholm, parseNewickAndFasta, parseTreeAndMSA,
      AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeSubtree, MakePairGuide, MakeEnvelope, 
-     PairwiseEnvelopeCoordinates, EnvelopeCoordinates } from '../history';
+     PairwiseEnvelopeCoordinates, EnvelopeCoordinates, isValidHistory } from '../history';
 import { PairwiseAlignment, PairwiseAlignmentMap } from '../pairalign';
 import { SeqLen, SeqLenMap, NodeSeqMap, Alphabet, SeqPos, createDummyAlphabetMapping } from '../sequence';
-import { Tree, GetTreeNodes, BranchLengthMap, makeBranchKey, BranchKey, Node } from '../tree';
+import { Tree, Children, GetTreeNodes, BranchLengthMap, makeBranchKey, BranchKey, Node, parseBranch } from '../tree';
 import { TKF92JointPairHMM, TKF92IndelParams } from '../tkf';
 import { DenseRateMatrix, RateMatrix } from '../submat';
 
@@ -23,8 +23,9 @@ function runParseMSATest(pairwise : PairwiseAlignmentMap, tree : Tree, branchLen
   expect(nodeNameMap.nameToNode.get('z')).toBe(6);
   // Check that all branches in the tree have pairwise alignments
   for (const b of tree) {
-    expect(pairwise.has(b)).toBe(true);
-    const a = pairwise.get(b)!;
+    const [i, j] = parseBranch(b);
+    expect(pairwise.has(i, j)).toBe(true);
+    const a = pairwise.get(i, j)!;
   expect(a).toBeInstanceOf(PairwiseAlignment);
   }
   // Check that all valid nodes have sequences
@@ -51,7 +52,8 @@ function runParseMSATest(pairwise : PairwiseAlignmentMap, tree : Tree, branchLen
       [makeBranchKey(5, 6), [[0,0], [1,1], [2,2], [3,3], [4,4], [5,5], [6,6]]]
   ]);
   for (const [branch, expectedAlignment] of expectedMatches.entries()) {
-    const alignment = pairwise.get(branch);
+    const [i, j] = parseBranch(branch);
+    const alignment = pairwise.get(i, j);
     expect(alignment).toBeDefined();
     expect(alignment?.getPairs()).toEqual(expectedAlignment);
   }
@@ -187,8 +189,8 @@ describe('MakeSubtree', () => {
         expect(subtree.branchLength.get(makeBranchKey(1, 2))).toBeCloseTo(0.3);
         
         // Check that pairwise alignments are preserved
-        expect(subtree.pairwise.has(makeBranchKey(0, 2))).toBe(true);
-        expect(subtree.pairwise.has(makeBranchKey(1, 2))).toBe(true);
+        expect(subtree.pairwise.has(0, 2)).toBe(true);
+        expect(subtree.pairwise.has(1, 2)).toBe(true);
         
         // Check that node names are preserved
         expect(subtree.nodeName.nodeToName.get(0)).toBe('a');
@@ -362,5 +364,71 @@ describe('MakeEnvelope', () => {
         expect(envelope.visits(1, 1, 1)).toBe(true);
         expect(envelope.visits(4, 4, 1)).toBe(true);
         expect(envelope.visits(4, 1, 1)).toBe(false); // outside the local region
+    });
+});
+
+describe('isValidHistory', () => {
+    it('should validate a correct history', () => {
+        const history = mockHistory();
+        const allNodes = GetTreeNodes(history.tree);
+        
+        // Find leaf and internal nodes
+        const leafNodes = new Set<Node>();
+        const internalNodes = new Set<Node>();
+        const root = Math.max(...allNodes);
+        
+        for (const node of allNodes) {
+            const children = Children(node, history.tree, root);
+            if (children.length === 0) {
+                leafNodes.add(node);
+            } else {
+                internalNodes.add(node);
+            }
+        }
+        
+        // Let's try the validation step by step
+        const result = isValidHistory(history);
+        expect(result).toBe(true);
+    });
+
+    it('should reject history with missing branch lengths', () => {
+        const history = mockHistory();
+        // Remove a branch length
+        const firstBranch = Array.from(history.branchLength.keys())[0];
+        history.branchLength.delete(firstBranch);
+        expect(isValidHistory(history)).toBe(false);
+    });
+
+    it('should reject history with negative branch length', () => {
+        const history = mockHistory();
+        // Set negative branch length
+        const firstBranch = Array.from(history.branchLength.keys())[0];
+        history.branchLength.set(firstBranch, -0.1);
+        expect(isValidHistory(history)).toBe(false);
+    });
+
+    it('should reject history with missing sequence for leaf node', () => {
+        const history = mockHistory();
+        // Remove a sequence
+        const firstLeaf = Array.from(history.seqs.keys())[0];
+        history.seqs.delete(firstLeaf);
+        expect(isValidHistory(history)).toBe(false);
+    });
+
+    it('should reject history with missing sequence length', () => {
+        const history = mockHistory();
+        // Remove a sequence length
+        const firstNode = Array.from(history.seqLen.keys())[0];
+        history.seqLen.delete(firstNode);
+        expect(isValidHistory(history)).toBe(false);
+    });
+
+    it('should reject history with missing pairwise alignment', () => {
+        const history = mockHistory();
+        // Remove a pairwise alignment
+        const firstBranch = Array.from(history.pairwise.keys())[0];
+        const [i, j] = parseBranch(firstBranch);
+        history.pairwise.delete(i, j);
+        expect(isValidHistory(history)).toBe(false);
     });
 });

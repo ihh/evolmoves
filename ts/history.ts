@@ -1,6 +1,6 @@
 import { Integer } from "./mathutil";
 import { SeqLen, Alphabet, NodeSeqMap, SeqLenMap, SeqPos } from "./sequence";
-import { PairwiseAlignment, PairwiseAlignmentMap, GetPairwiseAlignment } from "./pairalign";
+import { PairwiseAlignment, PairwiseAlignmentMap } from "./pairalign";
 import { Anc, Desc, parseNewick, Tree, Node, Parent, Children, BranchKey, GetTreeNodes, postorderTraversal, parseBranch, Descendants, BranchLength, BranchLengthMap, makeBranchKey, treeToNewick  } from "./tree";
 import { PairHMM } from "./hmm";
 import { MSA, MSALengths, parseMSA, NodeNameMap, GetPair, AlignedPos, MSAColumn, ColumnResidues, isValidNodeNameMap } from "./msa";
@@ -38,9 +38,13 @@ export type History = {
  * - 'pairwise' has a pairwise alignment for every branch in 'tree', and for every match (i,j) between sequences of lengths L,M, the coords are all consistent with the lengths, i.e. 1<=i<=L and 1<=j<=M
  * 
  * @param history - The History object to validate
+ * @param opts - Options for validation
  * @returns True if the History is valid, false otherwise
  */
-export function isValidHistory(history: History): boolean {
+const defaultIsValidHistoryOpts = { requireBinaryTree: false, logWarnings: false };
+export function isValidHistory(history: History, opts: { requireBinaryTree?: boolean, logWarnings?: boolean } = {}): boolean {
+  opts = {...defaultIsValidHistoryOpts, ...opts};
+  const log = opts.logWarnings ? console.warn : () => {};
   try {
     const { tree, branchLength, nodeName, seqs, seqLen, pairwise } = history;
     
@@ -55,14 +59,15 @@ export function isValidHistory(history: History): boolean {
     const leafNodes = new Set<Node>();
     const internalNodes = new Set<Node>();
     const root = Math.max(...allNodes); // Choose root as max node
-    
+
     for (const node of allNodes) {
       const children = Children(node, tree, root);
       if (children.length === 0) {
         leafNodes.add(node);
       } else if (children.length === 2) {
         internalNodes.add(node);
-      } else {
+      } else if (opts.requireBinaryTree) {
+        log('not binary');
         return false; // Not a binary tree
       }
     }
@@ -76,6 +81,7 @@ export function isValidHistory(history: History): boolean {
       }
     }
     if (rootCount !== 1) {
+      log('not rooted');
       return false; // Not rooted or multiple roots
     }
     
@@ -84,27 +90,32 @@ export function isValidHistory(history: History): boolean {
     const branchLengthKeys = new Set(branchLength.keys());
     
     if (treeBranches.size !== branchLengthKeys.size) {
+      log('wrong branch count');
       return false; // Mismatch in number of branches
     }
     
     for (const branch of treeBranches) {
       if (!branchLengthKeys.has(branch)) {
+        log('missing branch length');
         return false; // Missing branch length
       }
       const length = branchLength.get(branch)!;
       if (typeof length !== 'number' || length < 0) {
+        log('invalid branch length');
         return false; // Invalid branch length
       }
     }
     
     // Check nodeName mapping using the dedicated validator
     if (!isValidNodeNameMap(nodeName)) {
+      log('invalid node name mapping');
       return false; // Invalid node name mapping
     }
     
     // Check that all nodes referenced in nodeName actually exist in the tree
     for (const node of nodeName.nodeToName.keys()) {
       if (!allNodes.has(node)) {
+        log('node name references non-existent node');
         return false; // Node name references non-existent node
       }
     }
@@ -112,17 +123,20 @@ export function isValidHistory(history: History): boolean {
     // Check seqs has entry for every leaf node and no other entries
     const seqsKeys = new Set(seqs.keys());
     if (seqsKeys.size !== leafNodes.size) {
+      log('sequence count mismatch');
       return false; // Mismatch in sequence count
     }
     
     for (const node of leafNodes) {
       if (!seqsKeys.has(node)) {
+        log('missing sequence for leaf node');
         return false; // Missing sequence for leaf node
       }
     }
     
     for (const node of seqsKeys) {
       if (!leafNodes.has(node)) {
+        log('sequence for non-leaf node');
         return false; // Sequence for non-leaf node
       }
     }
@@ -130,15 +144,18 @@ export function isValidHistory(history: History): boolean {
     // Check seqLen has entry for every node
     const seqLenKeys = new Set(seqLen.keys());
     if (seqLenKeys.size !== allNodes.size) {
+      log('sequence length count mismatch');
       return false; // Mismatch in sequence length count
     }
     
     for (const node of allNodes) {
       if (!seqLenKeys.has(node)) {
+        log('missing sequence length');
         return false; // Missing sequence length
       }
       const length = seqLen.get(node)!;
       if (typeof length !== 'number' || length < 0) {
+        log('invalid sequence length');
         return false; // Invalid sequence length
       }
     }
@@ -146,22 +163,25 @@ export function isValidHistory(history: History): boolean {
     // Check pairwise alignments
     const pairwiseKeys = new Set(pairwise.keys());
     if (pairwiseKeys.size !== treeBranches.size) {
+      log('pairwise alignment count mismatch');
       return false; // Mismatch in pairwise alignment count
     }
     
     for (const branch of treeBranches) {
       if (!pairwiseKeys.has(branch)) {
+        log('missing pairwise alignment');
         return false; // Missing pairwise alignment
       }
       
       const [ancestor, descendant] = parseBranch(branch);
-      const alignment = pairwise.get(branch)!;
+      const alignment = pairwise.get(ancestor, descendant)!;
       const ancestorLength = seqLen.get(ancestor)!;
       const descendantLength = seqLen.get(descendant)!;
       
       // Check alignment coordinates are valid
       for (const [i, j] of alignment.getPairs()) {
         if (i < 0 || i >= ancestorLength || j < 0 || j >= descendantLength) {
+          log('invalid alignment coordinates');
           return false; // Invalid alignment coordinates
         }
       }
@@ -169,6 +189,7 @@ export function isValidHistory(history: History): boolean {
     
     return true;
   } catch (error) {
+    log('error occurred during validation');
     return false; // Any error means invalid
   }
 }
@@ -209,7 +230,7 @@ export function BuildMSA(history: History): MSA {
     const branch = parseBranch(branchKey);
     const m = Anc(branch,rootNode,tree);
     const n = Desc(branch,rootNode,tree);
-    const alignment = GetPairwiseAlignment(history.pairwise, m, n);
+    const alignment = history.pairwise.get(m, n);
     if (!alignment) throw new Error(`No pairwise alignment found for branch ${branch}`);
     statePath.set(n, MostProbableStatePath(alignment, seqLen.get(m)!, seqLen.get(n)!));
   }
@@ -304,11 +325,11 @@ export function parseNewickAndFasta(
  * @returns Map from branch keys to pairwise alignments
  */
 export function GetPairwiseAlignmentMap (msa: MSA, tree: Tree): PairwiseAlignmentMap {
-  const pairwise: PairwiseAlignmentMap = new Map<BranchKey, PairwiseAlignment>();
+  const pairwise = new PairwiseAlignmentMap();
   for (const b of tree) {
       const [i, j] = parseBranch(b);
       const alignment = GetPair(msa, i, j);
-      pairwise.set(b, alignment);
+      pairwise.set(i, j, alignment);
   }
   return pairwise;
 }
@@ -509,7 +530,19 @@ export function AddBranch(
   const seqs = new Map([...hm.seqs, ...hx.seqs]);
   const nodeName = { nameToNode: new Map([...hm.nodeName.nameToNode, ...hx.nodeName.nameToNode]),
                      nodeToName: new Map([...hm.nodeName.nodeToName, ...hx.nodeName.nodeToName]) };
-  const pairwise = new Map([...hm.pairwise, ...hx.pairwise, [bmx, amx_canon]]);
+  const pairwise = new PairwiseAlignmentMap();
+  // Copy entries from both histories
+  for (const [branch, alignment] of hm.pairwise) {
+    const [i, j] = parseBranch(branch);
+    pairwise.set(i, j, alignment);
+  }
+  for (const [branch, alignment] of hx.pairwise) {
+    const [i, j] = parseBranch(branch);
+    pairwise.set(i, j, alignment);
+  }
+  // Add the new branch
+  const [i, j] = parseBranch(bmx);
+  pairwise.set(i, j, amx_canon);
 
   return {
     tree,
@@ -552,7 +585,7 @@ export function DeleteBranch(
   const historyX = MakeSubtree(nodesetX, history);
 
   const lmx = history.branchLength.get(bmx)!;
-  const amx = GetPairwiseAlignment (history.pairwise, m, x)!;
+  const amx = history.pairwise.get(m, x)!;
 
   return [historyM, historyX, lmx, amx];
 }
@@ -592,7 +625,7 @@ export function SplitBranch(
     tree: new Set(),
     branchLength: new Map(),
     seqLen: new Map([[m, lm]]),
-    pairwise: new Map(),
+    pairwise: new PairwiseAlignmentMap(),
     seqs: new Map(),
     nodeName: {
       nameToNode: new Map(),
@@ -658,9 +691,14 @@ export function MakeSubtree(nodeset: Set<Node>, history: History): History {
     Array.from(history.branchLength).filter(([branch]) => subtreeBranches.has(branch))
   );
 
-  const pairwise = new Map(
-    Array.from(history.pairwise).filter(([branch]) => subtreeBranches.has(branch))
-  );
+  const pairwise = new PairwiseAlignmentMap();
+  // Add entries that match the subtree branches
+  for (const [branch, alignment] of history.pairwise) {
+    if (subtreeBranches.has(branch)) {
+      const [i, j] = parseBranch(branch);
+      pairwise.set(i, j, alignment);
+    }
+  }
 
   const seqLen = new Map(
     Array.from(history.seqLen).filter(([node]) => nodeset.has(node))
@@ -725,7 +763,7 @@ export function MakePairGuide(
 
   const k = lenLM < lenMN ? l : n;
 
-  const alphaMX = GetPairwiseAlignment (history.pairwise, m, k)!.compose(
+  const alphaMX = history.pairwise.get(m, k)!.compose(
     GetPair (guideMSA, k, x)!
   );
 

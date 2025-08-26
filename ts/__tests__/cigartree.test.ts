@@ -1,5 +1,5 @@
 import { encodeCigarString, historyToCigarTree } from '../cigartree';
-import { PairwiseAlignment, PairwiseAlignmentMap, SetPairwiseAlignment } from '../pairalign';
+import { PairwiseAlignment, PairwiseAlignmentMap } from '../pairalign';
 import { History } from '../history';
 import { makeBranchKey } from '../tree';
 import { NodeSeqMap, SeqLenMap, Alphabet } from '../sequence';
@@ -76,11 +76,11 @@ describe('CIGAR Tree', () => {
         [2, 3]
       ]);
 
-      const pairwise: PairwiseAlignmentMap = new Map();
+      const pairwise = new PairwiseAlignmentMap();
       // Alignment 0->1: ABC -> ABXC (insert X at position 2)
-      SetPairwiseAlignment(pairwise, 0, 1, new PairwiseAlignment([[0, 0], [1, 1], [2, 3]], 3, 4));
+      pairwise.set(0, 1, new PairwiseAlignment([[0, 0], [1, 1], [2, 3]], 3, 4));
       // Alignment 1->2: ABXC -> ABC (delete X)
-      SetPairwiseAlignment(pairwise, 1, 2, new PairwiseAlignment([[0, 0], [1, 1], [3, 2]], 4, 3));
+      pairwise.set(1, 2, new PairwiseAlignment([[0, 0], [1, 1], [3, 2]], 4, 3));
 
       const seqs: NodeSeqMap = new Map([
         [0, [0, 1, 2]], // ABC
@@ -169,7 +169,7 @@ describe('CIGAR Tree', () => {
         tree: new Set(),
         branchLength: new Map(),
         seqLen: new Map(),
-        pairwise: new Map(),
+        pairwise: new PairwiseAlignmentMap(),
         seqs: new Map(),
         nodeName: { nodeToName: new Map(), nameToNode: new Map() }
       };
@@ -182,7 +182,7 @@ describe('CIGAR Tree', () => {
         tree: new Set(),
         branchLength: new Map(),
         seqLen: new Map([[0, 5]]),
-        pairwise: new Map(),
+        pairwise: new PairwiseAlignmentMap(),
         seqs: new Map([[0, [0, 1, 2, 3, 4]]]),
         nodeName: { 
           nodeToName: new Map([[0, 'single']]), 
@@ -212,9 +212,9 @@ describe('CIGAR Tree', () => {
         [2, 2]
       ]);
 
-      const pairwise: PairwiseAlignmentMap = new Map();
-      SetPairwiseAlignment(pairwise, 0, 1, new PairwiseAlignment([[0, 0], [1, 1]], 2, 2));
-      SetPairwiseAlignment(pairwise, 0, 2, new PairwiseAlignment([[0, 0], [1, 1]], 2, 2));
+      const pairwise = new PairwiseAlignmentMap();
+      pairwise.set(0, 1, new PairwiseAlignment([[0, 0], [1, 1]], 2, 2));
+      pairwise.set(0, 2, new PairwiseAlignment([[0, 0], [1, 1]], 2, 2));
 
       const seqs: NodeSeqMap = new Map([
         [0, [0, 1]], // AB
