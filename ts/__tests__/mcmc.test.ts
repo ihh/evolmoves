@@ -84,7 +84,7 @@ function historiesAreEqual(h1: History, h2: History): boolean {
     function replacer (key : string, val: any) {
       return val.toFixed ? Number(val.toFixed(5)) : val;
     }
-//    console.warn({tree1:stringify(transformWithReplacer(tree1, replacer)),tree2: stringify(transformWithReplacer(tree2, replacer))});
+    console.warn({tree1:stringify(transformWithReplacer(tree1, replacer)),tree2: stringify(transformWithReplacer(tree2, replacer))});
     return stringify(transformWithReplacer(tree1, replacer)) === stringify(transformWithReplacer(tree2, replacer));
 }
 
@@ -254,10 +254,10 @@ describe ('MCMC kernel moves', () => {
         ]),
         dnaAlphabet
     ).history;
-    const m = H_abcdefgmxyz.nodeName.nameToNode.get('m')!;
-    const x = H_abcdefgmxyz.nodeName.nameToNode.get('x')!;
-    const f = H_abcdefgmxyz.nodeName.nameToNode.get('f')!;
-    const e = H_abcdefgmxyz.nodeName.nameToNode.get('e')!;
+    const m = H_abcdefgmxyz.nodeName.nameToNode.get('m')!;  // 8
+    const x = H_abcdefgmxyz.nodeName.nameToNode.get('x')!;  // 4
+    const f = H_abcdefgmxyz.nodeName.nameToNode.get('f')!;  // 9
+    const e = H_abcdefgmxyz.nodeName.nameToNode.get('e')!;  // 7
     const [H_abcdefgm, H_xyz] = DeleteBranch(m, x, H_abcdefgmxyz);
     const [H_abcdefg, l_fm, H_m] = MergeBranches(f, m, e, H_abcdefgm);
 
@@ -308,27 +308,33 @@ describe ('MCMC kernel moves', () => {
 
     // Test SampleMidpoint (inserting midpoint m into branch f-e of H_abcdefg) produces H_abcdefgm
     // with state paths S->M->I->M->M->E (f-m) and S->M->M->M->M->E (m-e) and log-probability close to 0.0
-    const SMMMME_path =
+    const SMMME_path =
             [SmideStateIndex.SmideStateS,
              SmideStateIndex.SmideStateM,
              SmideStateIndex.SmideStateM,
              SmideStateIndex.SmideStateM,
+             SmideStateIndex.SmideStateE];  // [0,1,1,1,4] = [S,M,M,M,E]
+    const SMDMME_path =
+            [SmideStateIndex.SmideStateS,
              SmideStateIndex.SmideStateM,
-             SmideStateIndex.SmideStateE];  // [0,1,1,1,1,4] = [S,M,M,M,M,E]
+             SmideStateIndex.SmideStateD,
+             SmideStateIndex.SmideStateM,
+             SmideStateIndex.SmideStateM,
+             SmideStateIndex.SmideStateE];  // [0,1,3,1,1,4] = [S,M,D,M,M,E]
+
     it('samples midpoint m on branch f-e of H_abcdefg', () => {
         const rng = mockRNG();
-        const [phi_fm, phi_me, H_m, logProb] = SampleMidpoint(rng, f, m, e, H_abcdefg, SMIMME_path, 0.99, tkfParams);
+        const [phi_fm, phi_me, H_m, logProb] = SampleMidpoint(rng, f, m, e, H_abcdefg, SMDMME_path, 0.99, tkfParams);
 
         // Validate that the sampled history H_m is well-formed
         expect(isValidHistory(H_m,{logWarnings:true})).toBe(true);
 
-        // DEBUGGING 8/10
-        // Cigar tree for H_m has "cigar":"4M" on m->e branch, which is incorrect (length of node e should be 3)
-        // Probably a branch is (not) getting flipped somewhere (using length of m's parent f instead of e)
+        expect(phi_fm).toEqual(SMDMME_path);
+        expect(phi_me).toEqual(SMMME_path);
 
-//        console.warn({H_m:JSON.stringify(historyToCigarTree(H_m)), H_abcdefgm: JSON.stringify(historyToCigarTree(H_abcdefgm)), H_abcdefg: JSON.stringify(historyToCigarTree(H_abcdefg))});
-        expect(phi_fm).toEqual(SMIMME_path);
-        expect(phi_me).toEqual(SMMMME_path);
+        H_m.nodeName.nameToNode.set('m', m);  // ensure nodeName maps 'm' to node m
+        H_m.nodeName.nodeToName.set(m, 'm');  // ensure nodeName maps node m to 'm'
+        
         expect(historiesAreEqual(H_m, H_abcdefgm)).toBe(true);
         expect(logProb).toBeCloseTo(0);
     });

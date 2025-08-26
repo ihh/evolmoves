@@ -181,7 +181,7 @@ export function isValidHistory(history: History, opts: { requireBinaryTree?: boo
       // Check alignment coordinates are valid
       for (const [i, j] of alignment.getPairs()) {
         if (i < 0 || i >= ancestorLength || j < 0 || j >= descendantLength) {
-          log('invalid alignment coordinates');
+          log(`invalid alignment coordinates: (${i}, ${j}) for nodes (${ancestor}, ${descendant}) with sequence lengths (${ancestorLength}, ${descendantLength})`);
           return false; // Invalid alignment coordinates
         }
       }
