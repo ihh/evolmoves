@@ -339,7 +339,7 @@ describe ('MCMC kernel moves', () => {
     const MD = TriadStateIndex.MD;
     const Dm = TriadStateIndex.Dm;
 
-    const expectedSampleMidpointsLogProb = -Math.log(1 + trans[MM][MD] * trans[MD][MM] / (trans[MM][Dm] * trans[Dm][MM]));
+    const expectedSampleMidpointLogProb = -Math.log(1 + trans[MM][MD] * trans[MD][MM] / (trans[MM][Dm] * trans[Dm][MM]));
 
     it('samples midpoint m on branch f-e of H_abcdefg', () => {
         const rng = mockRNG();
@@ -355,7 +355,7 @@ describe ('MCMC kernel moves', () => {
         H_m.nodeName.nodeToName.set(m, 'm');  // ensure nodeName maps node m to 'm'
         
         expect(historiesAreEqual(H_m, H_abcdefgm)).toBe(true);
-        expect(logProb).toBeCloseTo(expectedSampleMidpointsLogProb, 5);  // 5 digits of precision
+        expect(logProb).toBeCloseTo(expectedSampleMidpointLogProb, 5);  // 5 digits of precision
     });
 
     // Test logSampledMidpointProb for the SampleMidpoint example yields the same log-probability as returned by SampleMidpoint
