@@ -5,7 +5,7 @@ import { SampleSubtree, SamplePaths, logSampledPathsProb, SampleMidpoint } from 
 import { BranchKey, makeBranchKey, GetTreeNodes, Children, Node } from '../tree';
 import { RandomNumberGenerator } from '../mathutil';
 import { historyToCigarTree } from '../cigartree';
-import { TKF92Params, TKF92IndelParams } from '../tkf';
+import { TKF92Params, TKF92IndelParams, TKF92CondPairHMM, TKF92JointPairHMM, TriadHMM, TriadElim, TriadStateIndex } from '../tkf';
 import { SmideStateIndex } from '../smide';
 import { DenseRateMatrix } from '../submat';
 
@@ -84,8 +84,11 @@ function historiesAreEqual(h1: History, h2: History): boolean {
     function replacer (key : string, val: any) {
       return val.toFixed ? Number(val.toFixed(5)) : val;
     }
-    console.warn({tree1:stringify(transformWithReplacer(tree1, replacer)),tree2: stringify(transformWithReplacer(tree2, replacer))});
-    return stringify(transformWithReplacer(tree1, replacer)) === stringify(transformWithReplacer(tree2, replacer));
+    const areEqual = stringify(transformWithReplacer(tree1, replacer)) === stringify(transformWithReplacer(tree2, replacer));
+    if (!areEqual) {
+        console.warn({tree1:stringify(transformWithReplacer(tree1, replacer)),tree2: stringify(transformWithReplacer(tree2, replacer))});
+    }
+    return areEqual;
 }
 
 type Replacer = (this: any, key: string, value: any) => any;
@@ -307,7 +310,7 @@ describe ('MCMC kernel moves', () => {
     });
 
     // Test SampleMidpoint (inserting midpoint m into branch f-e of H_abcdefg) produces H_abcdefgm
-    // with state paths S->M->I->M->M->E (f-m) and S->M->M->M->M->E (m-e) and log-probability close to 0.0
+    // with state paths S->M->D->M->M->E (f-m) and S->M->M->M->M->E (m-e) and appropriate log-probability
     const SMMME_path =
             [SmideStateIndex.SmideStateS,
              SmideStateIndex.SmideStateM,
@@ -321,6 +324,22 @@ describe ('MCMC kernel moves', () => {
              SmideStateIndex.SmideStateM,
              SmideStateIndex.SmideStateM,
              SmideStateIndex.SmideStateE];  // [0,1,3,1,1,4] = [S,M,D,M,M,E]
+
+    // The options for the path through the triad HMM are essentially (ignoring low-probability detours through null state ID)
+    //  Path A:  SS->MM->Dm->MM->MM->EE
+    //  Path B:  SS->MM->MD->MM->MM->EE
+    // We expect the posterior probability to be P(A)/(P(A)+P(B)) = 1/(1+P(B)/P(A)) = 1/(1 + P(MM->MD)*P(MD->MM)/(P(MM->Dm)*P(Dm->MM)))
+    const joint = new TKF92JointPairHMM(tkfParams, 0.99);
+    const cond = new TKF92CondPairHMM(tkfParams, 0.01);
+    const triadHMM = new TriadHMM (joint, cond);
+    const elimHMM = TriadElim(triadHMM);
+    const trans = elimHMM.getTransitionMatrix();
+
+    const MM = TriadStateIndex.MM;
+    const MD = TriadStateIndex.MD;
+    const Dm = TriadStateIndex.Dm;
+
+    const expectedSampleMidpointsLogProb = -Math.log(1 + trans[MM][MD] * trans[MD][MM] / (trans[MM][Dm] * trans[Dm][MM]));
 
     it('samples midpoint m on branch f-e of H_abcdefg', () => {
         const rng = mockRNG();
@@ -336,7 +355,7 @@ describe ('MCMC kernel moves', () => {
         H_m.nodeName.nodeToName.set(m, 'm');  // ensure nodeName maps node m to 'm'
         
         expect(historiesAreEqual(H_m, H_abcdefgm)).toBe(true);
-        expect(logProb).toBeCloseTo(0);
+        expect(logProb).toBeCloseTo(expectedSampleMidpointsLogProb, 5);  // 5 digits of precision
     });
 
     // Test logSampledMidpointProb for the SampleMidpoint example yields the same log-probability as returned by SampleMidpoint
