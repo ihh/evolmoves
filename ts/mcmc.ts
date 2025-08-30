@@ -457,7 +457,7 @@ export function logSampledMidpairProb(
 
   const pairwise_lm = history.pairwise.get(l, m)!;
   const pairwise_mn = history.pairwise.get(m, n)!;
-  const pairwise_ln = history.pairwise.get(l, n)!;
+  const pairwise_ln = pairwise_lm.compose(pairwise_mn);
 
   const seqLen_l = history.seqLen.get(l)!;
   const seqLen_m = history.seqLen.get(m)!;
