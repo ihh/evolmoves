@@ -1,7 +1,7 @@
 import stringify from 'fast-json-stable-stringify';
 import { History, parseTreeAndMSA, historyToStockholm, DeleteBranch, MergeBranches, isValidHistory } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
-import { SampleSubtree, SamplePaths, logSampledPathsProb, SampleMidpoint, BranchPaths, 
+import { SampleSubtree, SamplePaths, logSampledPathsProb, SampleMidpoint, logSampledMidpointProb, logSampledMidpairProb, BranchPaths, 
     isBranchPathsConsistentWithSeqLen } from '../mcmc';
 import { BranchKey, makeBranchKey } from '../tree';
 import { RandomNumberGenerator } from '../mathutil';
@@ -12,6 +12,42 @@ import { DenseRateMatrix } from '../submat';
 
 const proteinAlphabet: Alphabet = ['a','c','d','e','f','g','h','i','k','l','m','n','p','q','r','s','t','v'];
 const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
+
+/**
+ * Helper function to convert a string representation of states to a SmideStatePath.
+ * 
+ * @param stateString - String where each character represents a state:
+ *   'S' = Start state (SmideStateS)
+ *   'M' = Match state (SmideStateM) 
+ *   'I' = Insert state (SmideStateI)
+ *   'D' = Delete state (SmideStateD)
+ *   'E' = End state (SmideStateE)
+ * @returns SmideStatePath array of corresponding SmideStateIndex values
+ * @throws Error if an invalid character is encountered
+ * 
+ * @example
+ * stringToStatePath("SMDMME") returns [SmideStateS, SmideStateM, SmideStateD, SmideStateM, SmideStateM, SmideStateE]
+ */
+function stringToStatePath(stateString: string): SmideStatePath {
+    const stateMap: { [key: string]: SmideStateIndex } = {
+        'S': SmideStateIndex.SmideStateS,
+        'M': SmideStateIndex.SmideStateM,
+        'I': SmideStateIndex.SmideStateI,
+        'D': SmideStateIndex.SmideStateD,
+        'E': SmideStateIndex.SmideStateE
+    };
+    
+    const result: SmideStatePath = [];
+    for (let i = 0; i < stateString.length; i++) {
+        const char = stateString[i];
+        if (!(char in stateMap)) {
+            throw new Error(`Invalid state character '${char}' at position ${i}. Valid characters are: S, M, I, D, E`);
+        }
+        result.push(stateMap[char]);
+    }
+    
+    return result;
+}
 
 function mockHistory(): History {
     const { history } = parseTreeAndMSA(
@@ -30,13 +66,7 @@ describe('BranchPaths', () => {
     });
 
     it('should handle basic get and set operations', () => {
-        const path: SmideStatePath = [
-            SmideStateIndex.SmideStateS,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateI,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateE
-        ];
+        const path: SmideStatePath = stringToStatePath("SMIME");
         
         branchPaths.set(1, 2, path);
         expect(branchPaths.get(1, 2)).toEqual(path);
@@ -44,21 +74,8 @@ describe('BranchPaths', () => {
     });
 
     it('should handle ancestor/descendant label flipping', () => {
-        const originalPath: SmideStatePath = [
-            SmideStateIndex.SmideStateS,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateI,
-            SmideStateIndex.SmideStateD,
-            SmideStateIndex.SmideStateE
-        ];
-        
-        const expectedReversed: SmideStatePath = [
-            SmideStateIndex.SmideStateS,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateD,
-            SmideStateIndex.SmideStateI,
-            SmideStateIndex.SmideStateE
-        ];
+        const originalPath: SmideStatePath = stringToStatePath("SMIDE");
+        const expectedReversed: SmideStatePath = stringToStatePath("SMDIE");
         
         // Set with ancestor > descendant (should flip)
         branchPaths.set(3, 1, originalPath);
@@ -71,11 +88,7 @@ describe('BranchPaths', () => {
     });
 
     it('should provide consistent key-based access', () => {
-        const path: SmideStatePath = [
-            SmideStateIndex.SmideStateS,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateE
-        ];
+        const path: SmideStatePath = stringToStatePath("SME");
         
         branchPaths.set(1, 2, path);
         expect(branchPaths.get(1, 2)).toEqual(path);
@@ -83,7 +96,7 @@ describe('BranchPaths', () => {
     });
 
     it('should handle deletion operations', () => {
-        const path: SmideStatePath = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateE];
+        const path: SmideStatePath = stringToStatePath("SE");
         
         branchPaths.set(1, 2, path);
         expect(branchPaths.has(1, 2)).toBe(true);
@@ -101,13 +114,7 @@ describe('isBranchPathsConsistentWithSeqLen', () => {
         const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
         
         // Path with 2 M + 0 D = 2 (ancestor length) and 2 M + 1 I = 3 (descendant length)
-        const path: SmideStatePath = [
-            SmideStateIndex.SmideStateS,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateI,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateE
-        ];
+        const path: SmideStatePath = stringToStatePath("SMIME");
         
         branchPaths.set(1, 2, path);
         expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(true);
@@ -119,12 +126,7 @@ describe('isBranchPathsConsistentWithSeqLen', () => {
         const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
         
         // Path with 2 M + 0 D = 2 (but ancestor length is 3)
-        const path: SmideStatePath = [
-            SmideStateIndex.SmideStateS,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateE
-        ];
+        const path: SmideStatePath = stringToStatePath("SMME");
         
         branchPaths.set(1, 2, path);
         expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(false);
@@ -136,12 +138,7 @@ describe('isBranchPathsConsistentWithSeqLen', () => {
         const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
         
         // Path with 2 M + 0 I = 2 (but descendant length is 4)
-        const path: SmideStatePath = [
-            SmideStateIndex.SmideStateS,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateE
-        ];
+        const path: SmideStatePath = stringToStatePath("SMME");
         
         branchPaths.set(1, 2, path);
         expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(false);
@@ -153,13 +150,7 @@ describe('isBranchPathsConsistentWithSeqLen', () => {
         const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
         
         // Path with 2 M + 1 D = 3 (ancestor length) and 2 M + 0 I = 2 (descendant length)
-        const path: SmideStatePath = [
-            SmideStateIndex.SmideStateS,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateD,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateE
-        ];
+        const path: SmideStatePath = stringToStatePath("SMDME");
         
         branchPaths.set(1, 2, path);
         expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(true);
@@ -170,11 +161,7 @@ describe('isBranchPathsConsistentWithSeqLen', () => {
         const seqLen = new Map([[1, 2]]); // missing length for node 2
         const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
         
-        const path: SmideStatePath = [
-            SmideStateIndex.SmideStateS,
-            SmideStateIndex.SmideStateM,
-            SmideStateIndex.SmideStateE
-        ];
+        const path: SmideStatePath = stringToStatePath("SME");
         
         branchPaths.set(1, 2, path);
         expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(false);
@@ -445,13 +432,7 @@ describe ('MCMC kernel moves', () => {
     // (no other state path is possible)
     const ef_key = makeBranchKey(e, f);
     const ef_subtree = new Set<BranchKey>([ef_key]);
-    const SMIMME_path =
-            [SmideStateIndex.SmideStateS,
-             SmideStateIndex.SmideStateM,
-             SmideStateIndex.SmideStateI,
-             SmideStateIndex.SmideStateM,
-             SmideStateIndex.SmideStateM,
-             SmideStateIndex.SmideStateE];  // [0,1,2,1,1,4] = [S,M,I,M,M,E]
+    const SMIMME_path = stringToStatePath("SMIMME");
     const tkfParams = mockTKF92Params();
     it('samples correct path on branch e-f of H_abcdefg', () => {
         const rng = mockRNG();
@@ -471,19 +452,8 @@ describe ('MCMC kernel moves', () => {
 
     // Test SampleMidpoint (inserting midpoint m into branch f-e of H_abcdefg) produces H_abcdefgm
     // with state paths S->M->D->M->M->E (f-m) and S->M->M->M->M->E (m-e) and appropriate log-probability
-    const SMMME_path =
-            [SmideStateIndex.SmideStateS,
-             SmideStateIndex.SmideStateM,
-             SmideStateIndex.SmideStateM,
-             SmideStateIndex.SmideStateM,
-             SmideStateIndex.SmideStateE];  // [0,1,1,1,4] = [S,M,M,M,E]
-    const SMDMME_path =
-            [SmideStateIndex.SmideStateS,
-             SmideStateIndex.SmideStateM,
-             SmideStateIndex.SmideStateD,
-             SmideStateIndex.SmideStateM,
-             SmideStateIndex.SmideStateM,
-             SmideStateIndex.SmideStateE];  // [0,1,3,1,1,4] = [S,M,D,M,M,E]
+    const SMMME_path = stringToStatePath("SMMME");
+    const SMDMME_path = stringToStatePath("SMDMME");
 
     // The options for the path through the triad HMM are essentially (ignoring low-probability detours through null state ID)
     //  Path A:  SS->MM->Dm->MM->MM->EE
@@ -519,8 +489,34 @@ describe ('MCMC kernel moves', () => {
     });
 
     // Test logSampledMidpointProb for the SampleMidpoint example yields the same log-probability as returned by SampleMidpoint
+    it('computes correct log probability for sampled midpoint', () => {
+        const rng = mockRNG();
+        const [phi_fm, phi_me, H_m, logProb] = SampleMidpoint(rng, f, m, e, H_abcdefg, SMDMME_path, 0.99, tkfParams);
+        const computedLogProb = logSampledMidpointProb(f, m, e, H_m, SMDMME_path, phi_fm, phi_me, tkfParams);
+        
+        // The computed log probability should match the one returned by SampleMidpoint
+        // We only check to three significant figures... the justification being that TKF92 only approximately satisfies Chapman-Kolmogorov
+        // when the hidden states (fragment boundaries) are not known.
+        expect(computedLogProb).toBeCloseTo(logProb, 3);
+        expect(computedLogProb).toBeCloseTo(expectedSampleMidpointLogProb, 3);
+    });
 
-    // Test logSampledMidpairProb for the SampleMidpoint example yields a log-probability close to 0.0
+    // Test logSampledMidpairProb for the SampleMidpoint example yields a log-probability close to the log-probability returned by SampleMidpoint
+    it('computes correct log probability for sampled midpoint pair', () => {
+        const rng = mockRNG();
+        const [phi_fm, phi_me, H_m, logProb] = SampleMidpoint(rng, f, m, e, H_abcdefg, SMDMME_path, 0.99, tkfParams);
+        
+        // logSampledMidpairProb calculates the log probability of the midpoint alignment pair
+        // This tests the consistency between the sampling and probability calculation
+        const computedMidpairLogProb = logSampledMidpairProb(f, m, e, H_m, tkfParams);
+        
+        // The midpair probability should be related to the SampleMidpoint probability
+        // Note: these may not be exactly equal as they measure slightly different things:
+        // - SampleMidpoint returns the probability of the specific paths chosen
+        // - logSampledMidpairProb returns the probability of the pairwise alignments (sums over the paths)
+        
+        expect(computedMidpairLogProb).toBeCloseTo(expectedSampleMidpointLogProb, 3);
+    });
 
     // Test AlignNodes (aligning H_xyz via x to H_abcdefgm via m) produces H_abcdefgmxyz and log-probability close to 0.0
 
