@@ -28,23 +28,23 @@ export const enum SmideStateIndex {
 export type SmideStatePath = SmideStateIndex[];
 
 /**
- * Reverses time for a SMIDE state path by flipping ancestor/descendant labels.
+ * Transposes a SMIDE state path by flipping ancestor/descendant labels.
  * 
  * This function converts Insert states to Delete states and vice versa,
  * while keeping Start, Match, and End states unchanged. This operation
  * is equivalent to reversing the direction of evolution in the alignment.
  * 
- * @param path - The SMIDE state path to reverse
- * @returns The time-reversed state path
+ * @param path - The SMIDE state path to transpose
+ * @returns The transposed state path
  * 
  * @example
  * ```typescript
  * const path = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateE];
- * const reversed = ReverseSmideStatePath(path);
+ * const transposed = TransposeSmideStatePath(path);
  * // Returns: [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateE]
  * ```
  */
-export function ReverseSmideStatePath(path: SmideStatePath): SmideStatePath {
+export function TransposeSmideStatePath(path: SmideStatePath): SmideStatePath {
   return path.map(state => {
     switch (state) {
       case SmideStateIndex.SmideStateI:
