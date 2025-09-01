@@ -5,7 +5,7 @@ import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, State
 import { MSA, ColumnResidues, GetPair } from "./msa";
 import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
 import { TKF92Params, TKF92JointPairHMM, TKF92CondPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath } from "./tkf";
-import { ComposeSmideStatePaths, SmideForwardMatrix, SmideStatePath, ReverseSmideStatePath, SmideStateIndex } from "./smide";
+import { ComposeSmideStatePaths, SmideForwardMatrix, SmideStatePath, TransposeSmideStatePath, SmideStateIndex } from "./smide";
 import { ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
 
 /**
@@ -117,7 +117,7 @@ export class BranchPaths {
       return storedPath;
     } else {
       // Requesting reverse direction (larger → smaller)
-      return ReverseSmideStatePath(storedPath);
+      return TransposeSmideStatePath(storedPath);
     }
   }
 
@@ -139,7 +139,7 @@ export class BranchPaths {
       this.paths.set(key, path);
     } else {
       // Path provided in reverse direction (larger → smaller), so reverse it
-      this.paths.set(key, ReverseSmideStatePath(path));
+      this.paths.set(key, TransposeSmideStatePath(path));
     }
   }
 

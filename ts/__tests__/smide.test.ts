@@ -4,7 +4,7 @@ import {
   SmideForwardMatrix,
   ComposeSmideStatePaths,
   MostProbableStatePath,
-  ReverseSmideStatePath,
+  TransposeSmideStatePath,
   SmideStatePath
 } from '../smide';
 import { PairHMMStateType } from '../hmm';
@@ -504,7 +504,7 @@ describe('SMIDE HMM Tests', () => {
     });
   });
 
-  describe('ReverseSmideStatePath', () => {
+  describe('TransposeSmideStatePath', () => {
     it('should correctly reverse time by flipping Insert and Delete states', () => {
       const originalPath: SmideStatePath = [
         SmideStateIndex.SmideStateS,
@@ -528,13 +528,13 @@ describe('SMIDE HMM Tests', () => {
         SmideStateIndex.SmideStateE
       ];
 
-      const reversedPath = ReverseSmideStatePath(originalPath);
+      const reversedPath = TransposeSmideStatePath(originalPath);
       expect(reversedPath).toEqual(expectedReversed);
     });
 
     it('should handle path with only Start and End states', () => {
       const path: SmideStatePath = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateE];
-      const reversed = ReverseSmideStatePath(path);
+      const reversed = TransposeSmideStatePath(path);
       expect(reversed).toEqual(path);
     });
 
@@ -545,7 +545,7 @@ describe('SMIDE HMM Tests', () => {
         SmideStateIndex.SmideStateM,
         SmideStateIndex.SmideStateE
       ];
-      const reversed = ReverseSmideStatePath(path);
+      const reversed = TransposeSmideStatePath(path);
       expect(reversed).toEqual(path);
     });
 
@@ -558,7 +558,7 @@ describe('SMIDE HMM Tests', () => {
         SmideStateIndex.SmideStateE
       ];
 
-      const doubleReversed = ReverseSmideStatePath(ReverseSmideStatePath(originalPath));
+      const doubleReversed = TransposeSmideStatePath(TransposeSmideStatePath(originalPath));
       expect(doubleReversed).toEqual(originalPath);
     });
   });
