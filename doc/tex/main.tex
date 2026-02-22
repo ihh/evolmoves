@@ -962,7 +962,6 @@ See \algoref{PairwiseTraceback}.
 \caption{$\aligntraceback(M,\len_x,\len_y,a)$}
 \alglabel{PairwiseTraceback}
 \algrequire{$M=(\states,\alphabet,{\bf t},{\bf e},\statetype)$
-(with $\smide \subseteq \states$), $\len_x,\len_y \geq 0$,
 $a \in \allpairwise(\len_x,\len_y)$}
 \algensure{$\statepath \sim \prob{\statepath|a}$}
 \begin{algorithmic}
@@ -1631,7 +1630,8 @@ As such, we represent it as a single-sequence HMM whose output is $\statepath$,
 a sequence of states (minus the initial $\sta$ and final $\fin$ states).
 (To avoid writing out a separate set of definitions and algorithms for single-sequence HMMs,
 however, we use the fact that a single-sequence HMM is a special case of a pair HMM,
-and simply allow the second sequence to be empty.)
+and simply constrain the first sequence to be empty; a wrapper function for this purpose
+is defined in \secref{SingleHMM}.)
 
 Each state can be considered a two-component tuple comprising a joint pair HMM state from
 $X \xrightarrow{\ell_1} Y$ (\secref{tkfjoint})
