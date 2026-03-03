@@ -1,4 +1,4 @@
-import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle } from "./mathutil";
+import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle, logSumExp, Util } from "./mathutil";
 import { PairwiseAlignment } from "./pairalign";
 import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, BranchLength, GetTreeNodes, makeBranchKey  } from "./tree";
 import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
@@ -573,14 +573,47 @@ export function logAlignNodesProb(
   // Perform forward matrix computation
   const forwardMatrix = new SmideForwardMatrix(jointHMM, seqm, seqx, envelope);
 
-  // Compute the probability of the state path
-  const logPathProb = logPathTransProb(jointHMM, phi_mx);
+  // Compute the transition probability for the path
+  const logTransProb = logPathTransProb(jointHMM, phi_mx);
 
-  // Compute the forward probability
-  const logForwardProb = forwardMatrix.getLogForward();
+  // Compute odds-ratio match emissions, matching the SmideForwardMatrix convention.
+  // The forward matrix uses an odds-ratio factorization where match emissions are
+  // emit_M(i,j) / (emit_D(i) * emit_I(j)), and insert/delete states have no emission.
+  // We must use this same convention to get the exact traceback probability.
+  const alphabetSize = jointHMM.getAlphabet().length;
+  const emitFn = jointHMM.getEmissionFunction();
+  const logSub: Real[][] = Array.from({ length: alphabetSize }, (_, i) =>
+    Array.from({ length: alphabetSize }, (_, j) => Util.log(emitFn(SmideStateIndex.SmideStateM, i, j))));
+  const logDel: Real[] = Array.from({ length: alphabetSize }, (_, i) => Util.log(emitFn(SmideStateIndex.SmideStateD, i, null)));
+  const logIns: Real[] = Array.from({ length: alphabetSize }, (_, j) => Util.log(emitFn(SmideStateIndex.SmideStateI, null, j)));
+  const logOdds: Real[][] = logSub.map((row, i) => row.map((v, j) => v - logDel[i] - logIns[j]));
 
-  // Return the probability of the state path given the alignment
-  return logPathProb - logForwardProb;
+  // Compute xOdds profile (same as SmideForwardMatrix's internal xOdds)
+  const indices = Array.from({ length: alphabetSize }, (_, i) => i);
+  const xOdds = seqm.map((xi) => indices.map((j) =>
+    logSumExp(indices.map((k) => xi[k] + logOdds[k][j]))));
+
+  // Walk the state path and accumulate odds match emissions
+  let logOddsEmit = 0;
+  let ix = 0, iy = 0;
+  for (const state of phi_mx) {
+    if (state === SmideStateIndex.SmideStateM) {
+      logOddsEmit += logSumExp(indices.map((k) => xOdds[ix][k] + seqx[iy][k]));
+      ix++;
+      iy++;
+    } else if (state === SmideStateIndex.SmideStateI) {
+      iy++;
+    } else if (state === SmideStateIndex.SmideStateD) {
+      ix++;
+    }
+    // S and E don't advance positions
+  }
+
+  // Get the internal forward normalizer (this.logForward, without logDelTotal/logInsTotal)
+  const internalLogForward = forwardMatrix.getLogF(seqm.length, seqx.length, SmideStateIndex.SmideStateE);
+
+  // Return traceback probability: P(path | forward) = internal_weight / internal_forward
+  return logTransProb + logOddsEmit - internalLogForward;
 }
 
 /**
@@ -791,7 +824,7 @@ export function AlignSubtree(
     envcoords = proposeEnvCoords(rng, guideMSA, nodesToRealign);
   }
   
-  const splits: Array<[Node, Node, Node, Node, History, History, BranchLength, BranchLength]> = [];
+  const splits: Array<[Node, Node, Node, Node, History, History, BranchLength, BranchLength, SmideStatePath]> = [];
 
   while (orderedLeavesOfRealignedSubtree.length > 1) {
     const x = orderedLeavesOfRealignedSubtree.pop()!;
@@ -812,7 +845,11 @@ export function AlignSubtree(
       sampledPaths.get(m, n)!
     );
 
-    splits.push([l, m, n, x, history, history_x, l_lm, l_mx]);
+    // Store the composed path for the merged branch (l,n) so it's available
+    // in subsequent iterations and for the post-loop logAlignNodesProb call
+    sampledPaths.set(l, n, phi_ln);
+
+    splits.push([l, m, n, x, history, history_x, l_lm, l_mx, phi_ln]);
     history = history_ln;
   }
 
@@ -845,12 +882,12 @@ export function AlignSubtree(
   );
   phi.set(m, x, phi_mx);
 
-  // Compute the probability of the alignment for (m, x)
+  // Compute the reverse-move probability using the original sampled state path
   const log_h2 = logAlignNodesProb(
     m,
     x,
     history,
-    phi_mx,
+    sampledPaths.get(m, x)!,
     a_mx,
     bandWidth,
     envcoords_mx,
@@ -860,8 +897,7 @@ export function AlignSubtree(
   // Compute the Hastings ratio
   let logHastingsRatio = log_h2 - log_h1;
 
-  for (const [l, m, n, x, history_0, history_x, l_lm, l_mx] of splits) {
-    const phi_ln = phi.get(l, n)!;
+  for (const [l, m, n, x, history_0, history_x, l_lm, l_mx, phi_ln] of splits) {
     // Perform split-and-align for the current split
     const [phi_lm, phi_mn, phi_mx, h_mx, log_split_h1] = SplitAndAlign(
       rng,
@@ -880,7 +916,7 @@ export function AlignSubtree(
       params
     );
 
-    // Compute the probability of the split-and-align move
+    // Compute the reverse-move probability using original sampled paths
     const log_split_h2 = logSplitAndAlignProb(
       l,
       m,
@@ -888,10 +924,10 @@ export function AlignSubtree(
       x,
       history_0,
       phi_ln,
-      phi_lm,
-      phi_mn,
-      phi_mx,
-      guideMSA,
+      sampledPaths.get(l, m)!,
+      sampledPaths.get(m, n)!,
+      sampledPaths.get(m, x)!,
+      BuildMSA(history_prime),
       bandWidth,
       envcoords,
       params
@@ -1024,18 +1060,19 @@ export function PruneGraftAlign(
   // Build the updated MSA from the new history
   const msa_prime = BuildMSA(h_prime);
 
-  // Compute the probability of the split-and-align move
+  // Compute the reverse-move probability using original sampled paths
+  const phi_ik = ComposeSmideStatePaths(sampledPaths.get(i, j)!, sampledPaths.get(j, k)!);
   const logProbSplitPrime = logSplitAndAlignProb(
     i,
     j,
     k,
     x,
     history,
-    sampledPaths.get(l, n)!,
-    phi_lm,
-    phi_mn,
-    phi_mx,
-    guideMSA,
+    phi_ik,
+    sampledPaths.get(i, j)!,
+    sampledPaths.get(j, k)!,
+    sampledPaths.get(j, x)!,
+    BuildMSA(h_prime),
     bandWidth,
     envcoords,
     params
@@ -1049,7 +1086,12 @@ export function PruneGraftAlign(
   ]);
 
   // Compute the probability of the sampled paths for the updated history
-  const logProbSampledPathsPrime = logSampledPathsProb(tempTreePrime, l, h_prime, sampledPaths, params);
+  // Use the newly proposed state paths (not the original sampledPaths which are for different branches)
+  const proposedPaths = new BranchPaths();
+  proposedPaths.set(l, m, phi_lm);
+  proposedPaths.set(m, n, phi_mn);
+  proposedPaths.set(m, x, phi_mx);
+  const logProbSampledPathsPrime = logSampledPathsProb(tempTreePrime, l, h_prime, proposedPaths, params);
 
   // Compute the Hastings ratio
   const logTarget = makeTKFLogLikelihood(params);

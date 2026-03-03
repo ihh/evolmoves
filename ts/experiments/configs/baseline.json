@@ -1,0 +1,23 @@
+{
+  "name": "baseline",
+  "description": "Equal weights across alignment moves, 4 chains x 5000 iterations",
+  "numChains": 4,
+  "numIterations": 5000,
+  "seeds": [42, 123, 456, 789],
+  "thinning": 10,
+  "bandWidth": 50,
+  "subtreeExpansionProb": 0.5,
+  "logScaleBound": 0.1,
+  "weightConfigs": [
+    {
+      "name": "equal-weights",
+      "weights": {
+        "alignSubtree": 1,
+        "pruneGraftAlign": 1,
+        "pruneGraft": 1,
+        "treeScale": 0,
+        "branchSlide": 0
+      }
+    }
+  ]
+}
