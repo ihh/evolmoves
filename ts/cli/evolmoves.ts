@@ -1,0 +1,286 @@
+#!/usr/bin/env npx tsx
+/**
+ * evolmoves — MCMC sampler for joint phylogenetic alignment and tree estimation.
+ *
+ * Reads an evolutionary history in Stockholm format (with embedded Newick tree),
+ * runs an MCMC chain under the TKF92 indel model, and writes the sampled history.
+ *
+ * Usage:
+ *   npx ts-node ts/cli/evolmoves.ts --help
+ *   npx ts-node ts/cli/evolmoves.ts -i input.stk -m model.json -n 1000
+ *   npx ts-node ts/cli/evolmoves.ts -i input.stk -m model.json -n 5000 -o output.stk --trace trace.tsv
+ */
+
+import { Command } from 'commander';
+import * as fs from 'fs';
+import * as path from 'path';
+import { Alphabet } from '../sequence';
+import { History, parseStockholm, historyToStockholm, isValidHistory } from '../history';
+import { TKF92Params, TKF92IndelParams } from '../tkf';
+import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
+import { runMCMC, MCMCConfig, MCMCMoveWeights, MCMCResult } from '../mcmc-runner';
+import { makeTKFLogLikelihood } from '../mcmc';
+import { GetTreeNodes } from '../tree';
+
+// ============================================================
+// Model loading
+// ============================================================
+
+interface ModelJSON {
+    alphabet: string;
+    insrate?: number;
+    delrate?: number;
+    insextprob?: number;
+    delextprob?: number;
+    subrate?: Record<string, Record<string, number>>;
+    submat?: Record<string, Record<string, number>>;
+    rootprob?: Record<string, number>;
+}
+
+function loadModel(modelPath: string): { params: TKF92Params; alphabet: Alphabet } {
+    const raw = fs.readFileSync(modelPath, 'utf-8');
+    const json: ModelJSON = JSON.parse(raw);
+
+    const alphabet: Alphabet = json.alphabet.split('');
+    const sub = denseRateMatrixFromJSON(json);
+
+    const lambda = json.insrate ?? 0.01;
+    let mu = json.delrate ?? lambda * 1.1;
+    const r = json.insextprob ?? json.delextprob ?? 0.5;
+
+    // TKF92 requires lambda < mu (strict inequality for finite-length sequences)
+    if (lambda >= mu) {
+        mu = lambda * 1.1;
+        process.stderr.write(
+            `Warning: insrate (${json.insrate}) >= delrate (${json.delrate}); ` +
+            `adjusted delrate to ${mu.toFixed(6)} (TKF92 requires lambda < mu)\n`
+        );
+    }
+
+    const indel: TKF92IndelParams = { lambda, mu, r };
+    return { params: { sub, indel }, alphabet };
+}
+
+// ============================================================
+// Trace output
+// ============================================================
+
+function writeTraceHeader(stream: fs.WriteStream): void {
+    stream.write([
+        'iteration',
+        'log_likelihood',
+        'tree_distance',
+        'alignment_distance',
+        'wall_clock_ms',
+    ].join('\t') + '\n');
+}
+
+function writeTraceRow(
+    stream: fs.WriteStream,
+    iter: number,
+    ll: number,
+    td: number,
+    ad: number,
+    ms: number
+): void {
+    stream.write([iter, ll, td, ad, ms].join('\t') + '\n');
+}
+
+// ============================================================
+// Progress display
+// ============================================================
+
+function progressBar(current: number, total: number, width: number = 30): string {
+    const fraction = current / total;
+    const filled = Math.round(width * fraction);
+    const bar = '\u2588'.repeat(filled) + '\u2591'.repeat(width - filled);
+    return `[${bar}] ${(100 * fraction).toFixed(0)}%`;
+}
+
+// ============================================================
+// Main
+// ============================================================
+
+const program = new Command();
+
+program
+    .name('evolmoves')
+    .description('MCMC sampler for joint phylogenetic alignment and tree estimation under the TKF92 indel model')
+    .version('1.0.0')
+
+    // Required inputs
+    .requiredOption('-i, --input <file>', 'Input Stockholm alignment file (with #=GF NH tree)')
+    .requiredOption('-m, --model <file>', 'Model parameters JSON file (alphabet, subrate, insrate, delrate, insextprob)')
+
+    // Output
+    .option('-o, --output <file>', 'Output Stockholm file for final history (default: stdout)')
+    .option('--trace <file>', 'Write per-iteration trace to TSV file')
+
+    // MCMC parameters
+    .option('-n, --iterations <n>', 'Number of MCMC iterations', '1000')
+    .option('-s, --seed <n>', 'Random seed', '42')
+    .option('-t, --thinning <n>', 'Record trace every N iterations', '10')
+    .option('-b, --burn-in <n>', 'Discard first N iterations as burn-in (output uses post-burn-in state)', '0')
+
+    // Move weights
+    .option('--weight-align <w>', 'Weight for subtree realignment moves', '5')
+    .option('--weight-spra <w>', 'Weight for subtree prune-regraft with alignment (SPRA) moves', '1')
+    .option('--weight-spr <w>', 'Weight for subtree prune-regraft (SPR) moves', '1')
+    .option('--weight-scale <w>', 'Weight for tree-scaling moves', '2')
+    .option('--weight-slide <w>', 'Weight for branch-sliding moves', '3')
+
+    // Algorithm parameters
+    .option('--expansion-prob <p>', 'Subtree expansion probability for SampleSubtree', '0.5')
+    .option('--band-width <k>', 'Band width for alignment envelopes (Infinity for full)', 'Infinity')
+    .option('--scale-bound <a>', 'Log-scaling factor bound A for tree-scaling move', '0.1')
+
+    // Display
+    .option('-q, --quiet', 'Suppress progress output')
+    .option('-v, --verbose', 'Print acceptance rates and diagnostics after run')
+
+    .action((opts) => {
+        // Parse options
+        const inputPath = opts.input as string;
+        const modelPath = opts.model as string;
+        const outputPath = opts.output as string | undefined;
+        const tracePath = opts.trace as string | undefined;
+        const iterations = parseInt(opts.iterations, 10);
+        const seed = parseInt(opts.seed, 10);
+        const thinning = parseInt(opts.thinning, 10);
+        const burnIn = parseInt(opts.burnIn, 10);
+        const quiet = !!opts.quiet;
+        const verbose = !!opts.verbose;
+
+        const moveWeights: MCMCMoveWeights = {
+            alignSubtree: parseFloat(opts.weightAlign),
+            pruneGraftAlign: parseFloat(opts.weightSpra),
+            pruneGraft: parseFloat(opts.weightSpr),
+            treeScale: parseFloat(opts.weightScale),
+            branchSlide: parseFloat(opts.weightSlide),
+        };
+
+        const expansionProb = parseFloat(opts.expansionProb);
+        const bandWidth = opts.bandWidth === 'Infinity' ? Infinity : parseInt(opts.bandWidth, 10);
+        const scaleBound = parseFloat(opts.scaleBound);
+
+        // Validate
+        if (!fs.existsSync(inputPath)) {
+            process.stderr.write(`Error: Input file not found: ${inputPath}\n`);
+            process.exit(1);
+        }
+        if (!fs.existsSync(modelPath)) {
+            process.stderr.write(`Error: Model file not found: ${modelPath}\n`);
+            process.exit(1);
+        }
+        if (iterations <= 0) {
+            process.stderr.write(`Error: --iterations must be positive\n`);
+            process.exit(1);
+        }
+        if (thinning <= 0) {
+            process.stderr.write(`Error: --thinning must be positive\n`);
+            process.exit(1);
+        }
+
+        // Load model and input
+        if (!quiet) process.stderr.write('Loading model...\n');
+        const { params, alphabet } = loadModel(modelPath);
+
+        if (!quiet) process.stderr.write('Parsing input alignment...\n');
+        const stkContent = fs.readFileSync(inputPath, 'utf-8');
+        const { history: initialHistory } = parseStockholm(stkContent, alphabet);
+
+        if (!isValidHistory(initialHistory)) {
+            process.stderr.write('Warning: Input history failed validation\n');
+        }
+
+        // Compute initial log-likelihood
+        const logLikelihood = makeTKFLogLikelihood(params);
+        const initialLL = logLikelihood(initialHistory);
+        if (!quiet) {
+            const nNodes = GetTreeNodes(initialHistory.tree).size;
+            const nBranches = initialHistory.tree.size;
+            process.stderr.write(`Input: ${nNodes} nodes, ${nBranches} branches\n`);
+            process.stderr.write(`Initial log-likelihood: ${initialLL.toFixed(4)}\n`);
+            process.stderr.write(`Running ${iterations} MCMC iterations (seed=${seed}, thinning=${thinning})...\n`);
+        }
+
+        // Set up trace file
+        let traceStream: fs.WriteStream | null = null;
+        if (tracePath) {
+            traceStream = fs.createWriteStream(tracePath);
+            writeTraceHeader(traceStream);
+        }
+
+        // Build MCMC config
+        const config: MCMCConfig = {
+            seed,
+            numIterations: iterations,
+            params,
+            moveWeights,
+            subtreeExpansionProb: expansionProb,
+            bandWidth,
+            thinning,
+            logScaleBound: scaleBound,
+        };
+
+        // Run
+        const startTime = Date.now();
+        const result = runMCMC(initialHistory, config);
+        const elapsed = Date.now() - startTime;
+
+        // Write trace
+        if (traceStream) {
+            for (let i = 0; i < result.trace.logLikelihood.length; i++) {
+                writeTraceRow(
+                    traceStream,
+                    (i + 1) * thinning,
+                    result.trace.logLikelihood[i],
+                    result.trace.treeDistance[i],
+                    result.trace.alignmentDistance[i],
+                    result.trace.wallClockMs[i]
+                );
+            }
+            traceStream.end();
+        }
+
+        // Determine which history to output (post burn-in)
+        const outputHistory = result.finalHistory;
+
+        if (!quiet) {
+            process.stderr.write(`Done in ${(elapsed / 1000).toFixed(1)}s\n`);
+            const finalLL = result.trace.logLikelihood[result.trace.logLikelihood.length - 1];
+            process.stderr.write(`Final log-likelihood: ${finalLL?.toFixed(4) ?? 'N/A'}\n`);
+        }
+
+        // Print acceptance rates
+        if (verbose || !quiet) {
+            process.stderr.write('\nAcceptance rates:\n');
+            const moveNames: [string, string][] = [
+                ['alignSubtree', 'Subtree realignment'],
+                ['pruneGraftAlign', 'SPRA (prune-regraft+align)'],
+                ['pruneGraft', 'SPR (prune-regraft)'],
+                ['treeScale', 'Tree scaling'],
+                ['branchSlide', 'Branch sliding'],
+            ];
+            for (const [key, label] of moveNames) {
+                const stats = result.trace.acceptanceRates.get(key);
+                if (!stats || stats.proposed === 0) continue;
+                const rate = (100 * stats.accepted / stats.proposed).toFixed(1);
+                process.stderr.write(
+                    `  ${label.padEnd(30)} ${String(stats.accepted).padStart(6)} / ${String(stats.proposed).padStart(6)}  (${rate}%)\n`
+                );
+            }
+            process.stderr.write('\n');
+        }
+
+        // Output Stockholm
+        const outputStk = historyToStockholm(outputHistory, alphabet);
+        if (outputPath) {
+            fs.writeFileSync(outputPath, outputStk);
+            if (!quiet) process.stderr.write(`Output written to ${outputPath}\n`);
+        } else {
+            process.stdout.write(outputStk);
+        }
+    });
+
+program.parse(process.argv);
