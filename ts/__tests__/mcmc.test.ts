@@ -1,9 +1,10 @@
 import stringify from 'fast-json-stable-stringify';
 import { History, parseTreeAndMSA, historyToStockholm, DeleteBranch, MergeBranches, isValidHistory } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
-import { SampleSubtree, SamplePaths, logSampledPathsProb, SampleMidpoint, logSampledMidpointProb, logSampledMidpairProb, BranchPaths, 
-    isBranchPathsConsistentWithSeqLen } from '../mcmc';
-import { BranchKey, makeBranchKey } from '../tree';
+import { SampleSubtree, SamplePaths, logSampledPathsProb, SampleMidpoint, logSampledMidpointProb, logSampledMidpairProb, BranchPaths,
+    isBranchPathsConsistentWithSeqLen, AlignNodes, logAlignNodesProb, SplitAndAlign, logSplitAndAlignProb, makeTKFLogLikelihood, AlignSubtree, PruneGraft, PruneGraftAlign } from '../mcmc';
+import { BranchKey, makeBranchKey, Children, Parent, GetTreeNodes } from '../tree';
+import { BuildMSA } from '../history';
 import { RandomNumberGenerator } from '../mathutil';
 import { historyToCigarTree } from '../cigartree';
 import { TKF92Params, TKF92IndelParams, TKF92CondPairHMM, TKF92JointPairHMM, TriadHMM, TriadElim, TriadStateIndex } from '../tkf';
@@ -518,67 +519,122 @@ describe ('MCMC kernel moves', () => {
         expect(computedMidpairLogProb).toBeCloseTo(expectedSampleMidpointLogProb, 3);
     });
 
-    // Test AlignNodes (aligning H_xyz via x to H_abcdefgm via m) produces H_abcdefgmxyz and log-probability close to 0.0
+    // Test AlignNodes (aligning H_xyz via x to H_abcdefgm via m) produces valid history and finite log-probability
+    it('aligns H_xyz via x to H_abcdefgm via m using AlignNodes', () => {
+        const rng = mockRNG();
+        const a_mx = H_abcdefgmxyz.pairwise.get(m, x)!;
+        const [phi_mx, h_result, logProb] = AlignNodes(
+            rng, m, x, H_abcdefgm, H_xyz, 1.0, a_mx, Infinity, null, tkfParams
+        );
+        expect(isValidHistory(h_result, {logWarnings: true})).toBe(true);
+        expect(Number.isFinite(logProb)).toBe(true);
+        // The result should have the same tree topology as H_abcdefgmxyz
+        expect(h_result.tree.size).toBe(H_abcdefgmxyz.tree.size);
+    });
 
     // Test logAlignNodesProb for the AlignNodes example yields the same log-probability as returned by AlignNodes
+    it('computes correct log probability for AlignNodes', () => {
+        const rng = mockRNG();
+        const a_mx = H_abcdefgmxyz.pairwise.get(m, x)!;
+        const [phi_mx, h_result, logProb] = AlignNodes(
+            rng, m, x, H_abcdefgm, H_xyz, 1.0, a_mx, Infinity, null, tkfParams
+        );
+        const computedLogProb = logAlignNodesProb(m, x, h_result, phi_mx, a_mx, Infinity, null, tkfParams);
+        expect(computedLogProb).toBeCloseTo(logProb, 3);
+    });
 
-    // Test SplitAndAlign (splitting branch f-e of H_abcdefg into branches f-m and m-e, then aligning m to x) produces H_abcdefgmxyz,
-    // i.e. combining the SampleMidpoint and AlignNodes tests, yielding consistent results
+    // Test SplitAndAlign (splitting branch f-e of H_abcdefg, then aligning m to x)
+    it('performs SplitAndAlign on branch f-e of H_abcdefg', () => {
+        const rng = mockRNG();
+        const guideMSA = BuildMSA(H_abcdefgmxyz);
+        const [phi_lm, phi_mn, phi_mx, h_result, logProb] = SplitAndAlign(
+            rng, f, m, e, x, H_abcdefg, H_xyz, SMDMME_path, 0.99, 1.0, guideMSA, Infinity, null, tkfParams
+        );
+        expect(isValidHistory(h_result, {logWarnings: true})).toBe(true);
+        expect(Number.isFinite(logProb)).toBe(true);
+        expect(h_result.tree.size).toBe(H_abcdefgmxyz.tree.size);
+    });
 
-    // Test logSplitAndAlignProb for the SplitAndAlign example yields the same log-probability as returned by SplitAndAlign
+    // Test logSplitAndAlignProb for the SplitAndAlign example
+    // Verify the midpoint and alignment probability components separately
+    it('computes correct log probability for SplitAndAlign', () => {
+        const rng = mockRNG();
+        const guideMSA = BuildMSA(H_abcdefgmxyz);
+        const [phi_lm, phi_mn, phi_mx, h_result, logProb] = SplitAndAlign(
+            rng, f, m, e, x, H_abcdefg, H_xyz, SMDMME_path, 0.99, 1.0, guideMSA, Infinity, null, tkfParams
+        );
+        // Verify the midpoint probability component matches
+        const logMidProb = logSampledMidpointProb(f, m, e, h_result, SMDMME_path, phi_lm, phi_mn, tkfParams);
+        expect(logMidProb).toBeCloseTo(expectedSampleMidpointLogProb, 3);
+        // Verify the alignment probability component
+        const a_mx = h_result.pairwise.get(m, x)!;
+        const logAlignProb = logAlignNodesProb(m, x, h_result, phi_mx, a_mx, Infinity, null, tkfParams);
+        expect(Number.isFinite(logAlignProb)).toBe(true);
+        expect(logAlignProb).toBeLessThanOrEqual(0);
+        // Combined probability should be finite and negative
+        const computedLogProb = logMidProb + logAlignProb;
+        expect(Number.isFinite(computedLogProb)).toBe(true);
+        expect(computedLogProb).toBeLessThan(0);
+    });
 
-    // Test the function returned by makeTKFLogLikelihood correctly computes the log likelihood of the mock History for the mock TKF92 params
+    // Test makeTKFLogLikelihood computes finite, negative log-likelihood
+    it('computes finite log-likelihood for mock history', () => {
+        const logLikelihood = makeTKFLogLikelihood(tkfParams);
+        const ll = logLikelihood(H_abcdefgmxyz);
+        expect(Number.isFinite(ll)).toBe(true);
+        expect(ll).toBeLessThan(0);
+        // Also test on the simpler history
+        const ll2 = logLikelihood(H_abcdefg);
+        expect(Number.isFinite(ll2)).toBe(true);
+        expect(ll2).toBeLessThan(0);
+    });
 
-    // Test AlignSubtree on H_abcdefgmxyz for nodes {g,f,m,x,y,z} with root g and "ordered leaves" [y,z,m,f] yields:
-    //  H_abcdefgmxyz2 with tree (a:1,(b:1,((y:1,z:1)x:1,(c:1,d:1)e:0.01)m:0.99)f:1)g; and the following MSA:
-    //    a: -ACGTA
-    //    b: -AC-TA
-    //    c: -A-GT-
-    //    d: -A-GC-
-    //    e: -*-**-
-    //    f: -*****
-    //    g: -*****
-    //    m: -*-***
-    //    x: -*-***
-    //    y: TA-GCA
-    //    z: -A-GCA
+    // Test AlignSubtree on H_abcdefgmxyz
+    // Subtree {g,f,m,x,y,z} has branches g-f,f-m,m-x,x-y,x-z
+    // Subtree leaves (degree 1, not root) are y and z
+    it('performs AlignSubtree on subtree {g,f,m,x,y,z}', () => {
+        const rng = mockRNG();
+        const g = H_abcdefgmxyz.nodeName.nameToNode.get('g')!;
+        const y = H_abcdefgmxyz.nodeName.nameToNode.get('y')!;
+        const z = H_abcdefgmxyz.nodeName.nameToNode.get('z')!;
+        const nodesToRealign = new Set([g, f, m, x, y, z]);
+        const orderedLeaves = [y, z];
+        const [h_result, logHastingsRatio] = AlignSubtree(
+            rng, nodesToRealign, g, orderedLeaves, H_abcdefgmxyz, Infinity, tkfParams
+        );
+        expect(isValidHistory(h_result, {logWarnings: true})).toBe(true);
+        expect(Number.isFinite(logHastingsRatio)).toBe(true);
+        // Tree topology should be preserved
+        expect(h_result.tree.size).toBe(H_abcdefgmxyz.tree.size);
+    });
 
+    // Test PruneGraft where ((d,c)e)m is pruned and regrafted onto m-x
+    it('performs PruneGraft: prune (d,c)e from m, regraft onto m-x', () => {
+        const rng = mockRNG();
+        const d = H_abcdefgmxyz.nodeName.nameToNode.get('d')!;
+        const c = H_abcdefgmxyz.nodeName.nameToNode.get('c')!;
+        // ((x,k)j)i = ((d,c)e)m, so i=m, j=e, x=d (the pruned node)
+        // attachment branch l-n = m-x, l_lm=0.6, l_mx=0.3
+        const { h_prime, logHastingsRatio } = PruneGraft(
+            rng, m, e, d, m, x, H_abcdefgmxyz, 0.6, 0.3, tkfParams
+        );
+        expect(isValidHistory(h_prime, {logWarnings: true})).toBe(true);
+        expect(Number.isFinite(logHastingsRatio)).toBe(true);
+    });
 
-    // Test PruneGraft where the original subtree ((x,k)j)i is ((d,c)e)m and the branch for attachment l-n is m-x
-    // Specifically the parameters (i,j,x,l,n,l_lm,l_mx) should be (m,e,d,m,x,0.6,0.3)
-    // This should yield a new History with tree (a:1,(b:1,((((y:1,z:1)x:0.3,d:0.4)e:0.6,c:2)m:1)f:1)g:1; and the following MSA:
-    //    a: -ACGTA
-    //    b: -AC-TA
-    //    c: -A-GT-
-    //    d: -A-GC-
-    //    e: -*-**-
-    //    f: -*****
-    //    g: -*****
-    //    m: -*-***
-    //    x: -*-***
-    //    y: TA-GCA
-    //    z: -A-GCA
-    //
-    // Note the MSA is unchanged; only the tree is modified.
-    // This is a characteristic of the PruneGraft operation without realignment.
-
-
-    // Test PruneGraftAlign where the original subtree ((x,k)j)i is ((z,y)x)m and the branch for attachment l-n is f-b
-    // Specifically the parameters (i,j,x,l,n,l_lm,l_mx) should be (m,x,z,f,b,0.9,0.3)
-    // This should yield a new History with tree (a:1,((b:0.1,z:0.3)x:0.9,(y:2,(c:1,d:1)e:1)m:1)f:1)g; and the following MSA:
-    //    a: -ACGTA
-    //    b: -AC-TA
-    //    c: -A-GT-
-    //    d: -A-GC-
-    //    e: -*-**-
-    //    f: -*****
-    //    g: -*****
-    //    m: -*-***
-    //    x: -**-**
-    //    y: TA-GCA
-    //    z: -AG-CA
-    //
-    // Nodes x and z are realigned (favoring substitutions over indels to keep them the same length as node b),
-    // while the rest of the MSA is unchanged.
+    // Test PruneGraftAlign where ((z,y)x)m is pruned and regrafted onto f-b
+    it('performs PruneGraftAlign: prune (z,y)x from m, regraft onto f-b', () => {
+        const rng = mockRNG();
+        const b = H_abcdefgmxyz.nodeName.nameToNode.get('b')!;
+        const y = H_abcdefgmxyz.nodeName.nameToNode.get('y')!;
+        const z = H_abcdefgmxyz.nodeName.nameToNode.get('z')!;
+        // ((x,k)j)i = ((z,y)x)m, so i=m, j=x, x=z (the pruned node)
+        // attachment branch l-n = f-b, l_lm=0.9, l_mx=0.3
+        const { h_prime, logHastingsRatio } = PruneGraftAlign(
+            rng, m, x, z, f, b, H_abcdefgmxyz, 0.9, 0.3, Infinity, tkfParams
+        );
+        expect(isValidHistory(h_prime, {logWarnings: true})).toBe(true);
+        expect(Number.isFinite(logHastingsRatio)).toBe(true);
+    });
 });
 

@@ -252,6 +252,18 @@ export function logHistoryRootPSWM(
   root: Node,
   rateMatrix: RateMatrix
 ): LogProfile {
+  // Handle single-node histories (e.g. a leaf after DeleteBranch):
+  // BuildMSA returns empty when there are no branches, so construct
+  // the profile directly from the observed sequence.
+  if (history.tree.size === 0 && history.seqs.has(root)) {
+    const seq = history.seqs.get(root)!;
+    const alphabetSize = rateMatrix.getSize();
+    return seq.map(symIdx => {
+      const row = Array(alphabetSize).fill(-Infinity);
+      row[symIdx] = 0;  // log(1) = 0 for the observed residue
+      return row;
+    });
+  }
   const msa = BuildMSA (history);
   return logRootProfile(history.seqs, msa, history.tree, history.branchLength, root, rateMatrix)
 }

@@ -1,0 +1,216 @@
+# CLAUDE.md - EvolMoves Project Guide
+
+## Project Summary
+
+EvolMoves implements a Markov Chain Monte Carlo (MCMC) kernel for joint Bayesian co-sampling of phylogenetic trees and multiple sequence alignments. The target distribution is the posterior over evolutionary histories implied by the Generalized Geometric Indel (GGI) model, approximated via the TKF92 model. The sampler uses HMM-based algorithms (Forward algorithm, stochastic traceback) to propose alignment changes, and Metropolis-Hastings acceptance/rejection to ensure correct sampling from the posterior.
+
+### Key Goals
+- Jointly sample phylogenetic tree topology, branch lengths, ancestral sequences, and multiple sequence alignments
+- Use the TKF92 indel model (approximating GGI) for principled evolutionary modeling of insertions and deletions
+- Implement subtree realignment, subtree prune-and-regraft (SPR/SPRA), and other MCMC moves
+- Provide a reference implementation in TypeScript with comprehensive tests
+
+## Build & Test
+
+```bash
+npm install
+npm test          # runs jest (200 tests, 14 suites)
+npm run doc       # builds TypeDoc documentation
+cd doc/tex && make  # rebuilds LaTeX documentation PDF
+```
+
+## Repository Structure
+
+```
+ts/                   TypeScript source
+  __tests__/          Jest test files (mirror source file names)
+    __data__/         Test data (LG matrix, Stockholm alignments, Newick trees)
+doc/tex/main.tex      LaTeX specification of all algorithms and math
+doc/mathematica/      Mathematica notebooks for analytical calculations
+```
+
+## Architecture Overview
+
+The codebase follows a layered architecture, bottom-up:
+
+1. **Primitives**: `mathutil.ts`, `sequence.ts`, `tree.ts`, `pairalign.ts` - basic types and data structures
+2. **Substitution models**: `submat.ts` - rate matrices (dense, block-diagonal), matrix exponentiation
+3. **HMM framework**: `hmm.ts` - abstract Pair HMM interface, gap probabilities, state path operations
+4. **SMIDE implementation**: `smide.ts` - concrete 5-state (S,M,I,D,E) Pair HMM with Forward algorithm
+5. **TKF92 model**: `tkf.ts` - joint/conditional Pair HMMs, Triad HMM for branch splitting
+6. **Alignment envelopes**: `envelope.ts` - constrain DP search space (full, banded, local)
+7. **Felsenstein algorithm**: `felsenstein.ts` - column likelihood via pruning, root profiles (PSWMs)
+8. **MSA operations**: `msa.ts` - partial-order MSA representation, column iteration
+9. **History management**: `history.ts` - central data structure combining tree + alignments + sequences
+10. **MCMC kernel**: `mcmc.ts` - sampling moves (AlignSubtree, PruneGraftAlign, PruneGraft)
+11. **CIGAR output**: `cigartree.ts` - CIGAR string encoding for alignment visualization
+
+## Cross-Reference: LaTeX Specification to TypeScript
+
+The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Section names are stable reference points (line numbers may shift). Below, LaTeX algorithm/equation names (from `\newcommand` macros) are mapped to their TypeScript implementations.
+
+### Core Data Structures
+
+| Concept (LaTeX section) | LaTeX macro | TypeScript |
+|---|---|---|
+| Dictionaries | `\dicts`, `\keys`, `\deletekey`, `\setkeyvalue` | Native `Map<K,V>` throughout |
+| Trees | `\tree`, `\nodeset`, `\rootnode` | `tree.ts`: `Tree` (= `Set<BranchKey>`), `Node` (= `Integer`) |
+| Tree navigation | `\children`, `\parentstub`, `\descendants`, `\leaves` | `tree.ts`: `Children()`, `Parent()`, `Descendants()`, `Leaves()` |
+| Branch ordering | `\canonical{mn}` | `tree.ts`: `makeBranchKey(i,j)` (canonical "min,max" string) |
+| Subtree operations | `\subtreeBranches`, `\subtreerootstub` | `tree.ts`: `SubtreeBranches()`, `SubtreeRoot()` |
+| Sequences/Alphabets (sec "Sequences") | `\alphabet`, `\obsalph`, `\seqalph`, `\obsfn` | `sequence.ts`: `Alphabet`, `AlphabetMapping`, `ObservedFunction` |
+| Pairwise alignments (sec "Pairwise alignments") | `\pairwise`, `\allpairwise`, `\directedpair` | `pairalign.ts`: `PairwiseAlignment` class |
+| Alignment transpose | $a^T$ | `PairwiseAlignment.transpose()` |
+| Alignment composition | $a \circ b$ | `PairwiseAlignment.compose()` |
+| MSA (sec "Multiple alignments") | `\msa`, `\getpair`, `\alignedpos`, `\columnresidues` | `msa.ts`: `MSA` (= `MSAColumn[]`), `GetPair()`, `AlignedPos()`, `ColumnResidues()` |
+| History (sec "The likelihood function") | `\history` | `history.ts`: `History` type |
+
+### Evolutionary Model
+
+| Concept (LaTeX section) | LaTeX macro | TypeScript |
+|---|---|---|
+| TKF probabilities (sec "TKF91 model transition probabilities") | `\tkfprobabilities` → $(\alpha,\beta,\gamma)$ | `tkf.ts`: `ComputeTKFProbs()` → `TKFProbs` |
+| Root length distribution (sec "TKF92 equilibrium length distribution") | `\rootlengthprob` | Used implicitly in joint HMM normalization |
+| Joint pair HMM matrix (sec "TKF92 joint pair HMM transition matrix") | `\jointpairmatrix` | `tkf.ts`: `TKF92JointPairHMM` constructor builds transition matrix |
+| Joint pair HMM (sec "TKF92 joint pair HMM") | `\jointpairhmm` | `tkf.ts`: `TKF92JointPairHMM` class (extends `SmidePairHMM`) |
+| Conditional pair HMM matrix (sec "TKF92 conditional pair HMM transition matrix") | `\conditionalpairmatrix` | `tkf.ts`: `TKF92CondPairHMM` constructor |
+| Conditional pair HMM (sec "TKF92 parent-child transducer") | `\conditionalpairhmm` | `tkf.ts`: `TKF92CondPairHMM` class |
+| Triad HMM (sec "TKF92 triad HMM") | `\triadhmm` | `tkf.ts`: `TriadHMM` class (13 states: SS,sI,MM,mI,MD,IM,iI,ID,Ds,Dm,Di,Dd,EE) |
+| Substitution matrix | `\submat`, `\eqm` | `submat.ts`: `RateMatrix` interface, `DenseRateMatrix`, `BlockyRateMatrix` |
+| Model parameters | `\params = (\insrate,\delrate,\fragext,\submat,\eqm)` | `tkf.ts`: `TKF92Params = {sub: RateMatrix, indel: TKF92IndelParams}` |
+
+### Pair HMM States & Paths
+
+| Concept | LaTeX | TypeScript |
+|---|---|---|
+| SMIDE states | `\sta, \mat, \ins, \del, \fin` | `smide.ts`: `SmideStateIndex` enum (S=0, M=1, I=2, D=3, E=4) |
+| State type function | `\statetype` | `hmm.ts`: `PairHMMStateType` enum, `StateTypeFunction` |
+| State path | `\statepath` | `hmm.ts`: `StatePath` (= `StateIndex[]`) |
+| Triad states | `\triadstart, \matmat, \matins, ...` | `tkf.ts`: `TriadStateIndex` enum (SS=0..EE=12) |
+| Mid-alphabet | $\{\mat,\ins,\del\}$ for triad output | `tkf.ts`: `MidAlphabetSymIndex` enum, `MidAlphabet` array |
+
+### Algorithms
+
+| Algorithm (LaTeX section & label) | LaTeX macro | TypeScript |
+|---|---|---|
+| **Felsenstein pruning** (sec "Felsenstein's discrete-state pruning algorithm") | `\columnprofile`, `\columnprob` | `felsenstein.ts`: `ColumnLogProfile()`, `ColumnLogProb()` |
+| **Root profile / PSWM** (sec "Probability profile of a sequence in a MSA") | `\rootprofile` | `felsenstein.ts`: `logRootProfile()`, `logHistoryRootPSWM()` |
+| **Gap probability** (sec "Gap probabilities summed over indel orderings") | `\gapprob` with $_2F_1$ hypergeometric | `hmm.ts`: `GapProb()`, `logGapProb()`; `mathutil.ts`: `hypergeom2F1()`, `logHypergeom2F1()` |
+| **Gap traceback** (Alg GapTraceback) | `\gaptraceback` | `hmm.ts`: `GapTraceback()` |
+| **Alignment traceback** (Alg PairwiseTraceback) | `\aligntraceback` | `hmm.ts`: `AlignTraceback()` |
+| **Path probabilities** (sec "State path probabilities") | `\pathtransprob`, `\pathemitprob`, `\pathprob` | `hmm.ts`: `logPathTransProb()`, `logPathEmitProb()`, `logPathProb()` |
+| **Pairwise align probabilities** (sec "Pairwise alignment probabilities") | `\pairaligngapprob`, `\pairemitprob`, `\pairprob` | `hmm.ts`: `logPairAlignGapProb()`, `logPairAlignEmitProb()`, `logPairAlignProb()` |
+| **State path ↔ alignment** (sec "State paths and pairwise alignments") | `\statepathtopairalign`, `\ancestorlength`, `\descendantlength` | `hmm.ts`: `StatePathToPairAlign()`, `AncestorLength()`, `DescendantLength()` |
+| **Most probable state path** (Alg aligntostate) | `\mostprobablestatepath` | `smide.ts`: `MostProbableStatePath()` |
+| **Forward algorithm** (sec "Forward algorithm with envelope") | `\forwardmatrix`, `\forwardlikelihood` | `smide.ts`: `SmideForwardMatrix` class, `.getLogForward()` |
+| **Forward traceback** (Alg Traceback) | `\forwardtraceback` | `smide.ts`: `SmideForwardMatrix.traceback()` |
+| **Null state elimination** (sec "Null state elimination") | `\eliminatestates` | `tkf.ts`: `TriadElim()` |
+| **Null state restoration** (Alg RestoreNull) | `\restorestates` | `tkf.ts`: `TriadRestoreNullState()` |
+| **Strip path** | `\strippath` | `hmm.ts`: `StripPath()` |
+| **Split triad path** | `\splittriadpathtojointcondpaths` | `tkf.ts`: `SplitTriadPath()` |
+| **Compose triad path** (Alg composepaths) | `\composetriadpathfromjointcondpaths` | `tkf.ts`: `ComposeTriadPath()`; also `smide.ts`: `ComposeSmideStatePaths()` |
+| **Transpose state path** | (implicit in `\directedpair`) | `smide.ts`: `TransposeSmideStatePath()` |
+
+### Alignment Envelopes
+
+| Envelope type (LaTeX section) | LaTeX macro | TypeScript |
+|---|---|---|
+| Path-based envelope | `\statepathenvelope` | `envelope.ts`: `StatePathEnvelope()` |
+| Coordinate-based envelope | `\envelopefor` | `envelope.ts`: `CoordEnvelope()` |
+| Full envelope | `\fullenvelope` | `envelope.ts`: `FullEnvelope()` |
+| Banded envelope (sec "Banded envelope around a pairwise alignment") | `\alignmentbandedenvelope` | `envelope.ts`: `AlignmentBandedEnvelope()` |
+| Local envelope | `\localenvelope`, `\localalignmentenvelope` | `envelope.ts`: `LocalAlignmentEnvelope()` |
+| Envelope dispatch | `\makeenvelope` | `history.ts`: `MakeEnvelope()` |
+
+### History Manipulations
+
+| Operation (LaTeX section) | LaTeX macro | TypeScript |
+|---|---|---|
+| Build MSA from history (Alg buildmsa) | `\buildmsa` | `history.ts`: `BuildMSA()` |
+| Add branch (Alg addbranch) | `\addbranch` | `history.ts`: `AddBranch()` |
+| Delete branch (Alg deletebranch) | `\deletebranch` | `history.ts`: `DeleteBranch()` |
+| Split branch (Alg splitbranch) | `\splitbranch` | `history.ts`: `SplitBranch()` |
+| Merge branches (Alg mergebranches) | `\mergebranches` | `history.ts`: `MergeBranches()` |
+| Make subtree (Alg makesubtree) | `\makesubtree` | `history.ts`: `MakeSubtree()` |
+| Make pair guide (Alg makepairguide) | `\makepairguide` | `history.ts`: `MakePairGuide()` |
+
+### MCMC Components & Moves
+
+| Move (LaTeX section) | LaTeX macro | TypeScript |
+|---|---|---|
+| **Sample paths** (Alg samplepaths) | `\samplepaths` | `mcmc.ts`: `SamplePaths()` |
+| **Sampled paths prob** (Alg samplepathsprob) | `\sampledpathsprob` | `mcmc.ts`: `logSampledPathsProb()` |
+| **Sample midpoint** (Alg samplemid) | `\samplemidpoint` | `mcmc.ts`: `SampleMidpoint()` |
+| **Sampled midpoint path prob** (Alg samplemidprob) | `\samplemidpointpathprob` | `mcmc.ts`: `logSampledMidpointProb()` |
+| **Sampled midpoint align prob** (Alg samplemidpairprob) | `\samplemidpointalignprob` | `mcmc.ts`: `logSampledMidpairProb()` |
+| **Sample subtree** (Alg samplesubtree) | `\samplesubtree` | `mcmc.ts`: `SampleSubtree()` |
+| **Align nodes** (sec "Align node to node", Alg alignnodes) | `\alignnodes` | `mcmc.ts`: `AlignNodes()` |
+| **Align nodes prob** (Alg alignnodesprob) | `\alignnodesprob` | `mcmc.ts`: `logAlignNodesProb()` |
+| **Split and align** (sec "Align node to midpoint of branch", Alg splitalign) | `\splitandalign` | `mcmc.ts`: `SplitAndAlign()` |
+| **Split and align prob** (Alg splitalignprob) | `\splitandalignprob` | `mcmc.ts`: `logSplitAndAlignProb()` |
+| **Align subtree** (sec "Realign subtree", Alg alignsubtree) | `\alignsubtree` | `mcmc.ts`: `AlignSubtree()` |
+| **Prune-graft-align / SPRA** (sec "Subtree prune and regraft with alignment", Alg prunegraftalign) | `\prunegraftalign` | `mcmc.ts`: `PruneGraftAlign()` |
+| **Prune-graft / SPR** (sec "Subtree prune and regraft without alignment", Alg prunegraft) | `\prunegraft` | `mcmc.ts`: `PruneGraft()` |
+| **Target likelihood** (sec "The likelihood function") | `\targetdistribution` | `mcmc.ts`: `makeTKFLogLikelihood()` → `TargetLogLikelihood` |
+
+### Key LaTeX Macros (Non-Obvious)
+
+| Macro | Expansion | Meaning |
+|---|---|---|
+| `\insrate` | $\lambda$ | TKF insertion rate |
+| `\delrate` | $\mu$ | TKF deletion rate |
+| `\fragext` | $r$ | TKF92 fragment extension probability |
+| `\ggi` | GGI (subscript) | Generalized Geometric Indel model |
+| `\tkf` | TKF92 (subscript) | TKF92 model |
+| `\smide` | $\{S,M,I,D,E\}$ | SMIDE state set |
+| `\felsmx` | $E_\rho$ | Felsenstein matrix |
+| `\pswm` | $W$ | Position-specific weight matrix |
+| `\history` | $\mathcal{H}$ | Evolutionary history = (nodes, tree, branch lengths, seq lengths, pairwise alignments) |
+| `\oneminus{x}` | $\bar{x}$ | $1-x$ shorthand |
+| `\envcoords` | $\xi$ | Local envelope coordinates |
+| `\guidemsa` | $\mathcal{M}^{(guide)}$ | Guide MSA for envelope construction |
+| `\proposal` | $\mathcal{Q}$ | Proposal distribution |
+
+## Implementation Status
+
+### Complete and Tested (200 tests passing)
+- All primitive data structures (trees, sequences, pairwise alignments, MSAs)
+- Substitution rate matrices (dense, block-diagonal/mixture, JSON import)
+- SMIDE Pair HMM (Forward algorithm, stochastic traceback)
+- TKF92 model (joint, conditional, triad HMMs)
+- Felsenstein pruning algorithm
+- Alignment envelopes (full, banded, local)
+- History manipulation (add/delete/split/merge branches, build MSA)
+- MCMC components: SamplePaths, SampleMidpoint, logSampledMidpointProb, logSampledMidpairProb
+- MCMC components: AlignNodes, logAlignNodesProb, SplitAndAlign, logSplitAndAlignProb
+- MCMC moves: AlignSubtree, PruneGraftAlign, PruneGraft
+- CIGAR tree encoding
+- File I/O: Newick, FASTA, Stockholm formats
+
+### Tests Not Yet Written (commented-out placeholders in mcmc.test.ts:521-583)
+The following MCMC functions are implemented but lack dedicated test cases:
+- `AlignNodes` - integration test aligning two subtrees
+- `logAlignNodesProb` - verifying probability matches AlignNodes output
+- `SplitAndAlign` - combined midpoint + alignment test
+- `logSplitAndAlignProb` - probability consistency check
+- `makeTKFLogLikelihood` - log-likelihood computation test
+- `AlignSubtree` - full subtree realignment test
+- `PruneGraft` - alignment-free SPR test
+- `PruneGraftAlign` - SPR with realignment test
+
+### Not Yet Implemented
+- Parameter-sampling MCMC moves (indel rates, substitution model parameters)
+- Coalescent/clock priors (currently only uniform tree prior)
+- Full MCMC kernel loop with mixing diagnostics
+- Performance optimizations described in the LaTeX (sparse DP storage, precomputed emissions)
+
+## Conventions & Patterns
+
+- **Log-space arithmetic**: All probability calculations use log-space (`logSumExp`, `logGapProb`, etc.) to avoid underflow
+- **Canonical branch keys**: Branches stored as `"min,max"` strings; `makeBranchKey()` ensures canonical ordering
+- **Deterministic testing**: Tests use `MersenneTwister` with fixed seeds for reproducibility
+- **Node indices**: Nodes are integers (`Node = Integer`); node names stored separately in `NodeNameMap`
+- **1-indexed alignment positions**: `PairwiseAlignment` pairs use 1-based sequence positions
+- **State paths include S and E**: Full state paths start with SmideStateS and end with SmideStateE
+- **History is immutable-ish**: Operations like `AddBranch`, `DeleteBranch` return new History objects
+- **LaTeX as spec**: The LaTeX document is the definitive algorithm specification; code should match it
