@@ -1,0 +1,23 @@
+{
+  "name": "subtree-heavy",
+  "description": "80% AlignSubtree, 10% SPRA, 10% SPR",
+  "numChains": 4,
+  "numIterations": 5000,
+  "seeds": [42, 123, 456, 789],
+  "thinning": 10,
+  "bandWidth": 50,
+  "subtreeExpansionProb": 0.5,
+  "logScaleBound": 0.1,
+  "weightConfigs": [
+    {
+      "name": "subtree-heavy",
+      "weights": {
+        "alignSubtree": 8,
+        "pruneGraftAlign": 1,
+        "pruneGraft": 1,
+        "treeScale": 0,
+        "branchSlide": 0
+      }
+    }
+  ]
+}

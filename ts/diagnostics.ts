@@ -1,0 +1,355 @@
+/**
+ * Distance measures and MCMC diagnostics for mixing analysis.
+ *
+ * Distance/divergence measures:
+ *   - Robinson-Foulds distance between tree topologies
+ *   - Normalized alignment distance (sum-of-pairs)
+ *   - Branch length distance (L2 norm)
+ *   - Ancestral accuracy (fraction of matching ancestral residues)
+ *
+ * MCMC diagnostics:
+ *   - Effective sample size (ESS) via initial positive sequence estimator
+ *   - Gelman-Rubin R-hat for convergence across chains
+ *   - Autocorrelation function
+ */
+
+import { Node, Tree, BranchKey, BranchLengthMap, GetTreeNodes, Leaves, parseBranch, makeBranchKey } from './tree';
+import { History, BuildMSA } from './history';
+import { NodeNameMap } from './msa';
+import { Real } from './mathutil';
+
+// ============================================================
+// Tree distance: Robinson-Foulds
+// ============================================================
+
+/**
+ * Compute the bipartition set for a tree rooted at `root`.
+ *
+ * Each internal branch induces a bipartition of the leaf set.
+ * We represent each partition as a sorted string of the smaller side's leaf names.
+ */
+function bipartitions(tree: Tree, root: Node, nodeToName: Map<Node, string>): Set<string> {
+    const nodes = GetTreeNodes(tree);
+    const allLeaves = new Set<Node>();
+    for (const n of nodes) {
+        let deg = 0;
+        for (const bk of tree) {
+            const [u, v] = parseBranch(bk);
+            if (u === n || v === n) deg++;
+        }
+        if (deg <= 1) allLeaves.add(n);
+    }
+
+    // Build adjacency and orient as parent->children from root via BFS
+    const adj = new Map<Node, Node[]>();
+    for (const n of nodes) adj.set(n, []);
+    for (const bk of tree) {
+        const [u, v] = parseBranch(bk);
+        adj.get(u)!.push(v);
+        adj.get(v)!.push(u);
+    }
+    const childrenMap = new Map<Node, Node[]>();
+    for (const n of nodes) childrenMap.set(n, []);
+    const visited = new Set<Node>();
+    const queue: Node[] = [root];
+    visited.add(root);
+    while (queue.length > 0) {
+        const n = queue.shift()!;
+        for (const nbr of adj.get(n) || []) {
+            if (!visited.has(nbr)) {
+                visited.add(nbr);
+                childrenMap.get(n)!.push(nbr);
+                queue.push(nbr);
+            }
+        }
+    }
+
+    // Postorder to compute descendant leaf names
+    const descLeafNames = new Map<Node, Set<string>>();
+    function postorder(n: Node): Set<string> {
+        const ch = childrenMap.get(n) || [];
+        if (ch.length === 0) {
+            const name = nodeToName.get(n) || String(n);
+            const s = new Set<string>([name]);
+            descLeafNames.set(n, s);
+            return s;
+        }
+        const s = new Set<string>();
+        for (const c of ch) {
+            for (const name of postorder(c)) s.add(name);
+        }
+        descLeafNames.set(n, s);
+        return s;
+    }
+    postorder(root);
+
+    const allLeafNames = Array.from(allLeaves)
+        .map(n => nodeToName.get(n) || String(n))
+        .sort();
+    const totalLeaves = allLeafNames.length;
+
+    const result = new Set<string>();
+    for (const n of nodes) {
+        if (n === root) continue;
+        const dl = descLeafNames.get(n);
+        if (!dl || dl.size === 0 || dl.size === totalLeaves) continue;
+        // Use the smaller side for canonical representation
+        const side = dl.size <= totalLeaves / 2
+            ? Array.from(dl).sort()
+            : allLeafNames.filter(name => !dl.has(name));
+        result.add(side.join('|'));
+    }
+
+    return result;
+}
+
+/**
+ * Robinson-Foulds distance: symmetric difference of bipartition sets.
+ *
+ * Uses node names (from History.nodeName) to match leaves across trees.
+ *
+ * @param t1 First tree
+ * @param root1 Root of first tree
+ * @param names1 Node-to-name mapping for first tree
+ * @param t2 Second tree
+ * @param root2 Root of second tree
+ * @param names2 Node-to-name mapping for second tree
+ * @returns Number of bipartitions in one tree but not the other
+ */
+export function robinsonFouldsDistance(
+    t1: Tree, root1: Node, names1: Map<Node, string>,
+    t2: Tree, root2: Node, names2: Map<Node, string>
+): number {
+    const bp1 = bipartitions(t1, root1, names1);
+    const bp2 = bipartitions(t2, root2, names2);
+    let diff = 0;
+    for (const b of bp1) if (!bp2.has(b)) diff++;
+    for (const b of bp2) if (!bp1.has(b)) diff++;
+    return diff;
+}
+
+/**
+ * Normalized alignment distance between two histories.
+ *
+ * Computes sum-of-pairs distance: for each pair of leaf sequences,
+ * counts positions where aligned/unaligned status differs, normalized
+ * by the total number of alignment positions.
+ *
+ * @param h1 First history
+ * @param h2 Second history
+ * @returns Distance in [0, 1]
+ */
+export function alignmentDistance(h1: History, h2: History): number {
+    const msa1 = BuildMSA(h1);
+    const msa2 = BuildMSA(h2);
+
+    // Get leaf nodes (nodes with sequences)
+    const leaves = Array.from(h1.seqs.keys()).sort((a, b) => a - b);
+    if (leaves.length < 2) return 0;
+
+    // For each pair of leaves, extract their pairwise alignment from the MSA
+    // as a set of aligned position pairs
+    let totalPairs = 0;
+    let diffPairs = 0;
+
+    for (let i = 0; i < leaves.length; i++) {
+        for (let j = i + 1; j < leaves.length; j++) {
+            const a = leaves[i];
+            const b = leaves[j];
+
+            // Extract aligned pairs from MSA1
+            const pairs1 = extractAlignedPairs(msa1, a, b);
+            // Extract aligned pairs from MSA2
+            const pairs2 = extractAlignedPairs(msa2, a, b);
+
+            // Symmetric difference
+            const union = new Set([...pairs1, ...pairs2]);
+            const intersection = new Set([...pairs1].filter(p => pairs2.has(p)));
+            totalPairs += union.size;
+            diffPairs += union.size - intersection.size;
+        }
+    }
+
+    return totalPairs === 0 ? 0 : diffPairs / totalPairs;
+}
+
+/** Extract set of aligned position pairs (1-indexed) for two nodes from an MSA */
+function extractAlignedPairs(
+    msa: ReturnType<typeof BuildMSA>,
+    a: Node, b: Node
+): Set<string> {
+    const pairs = new Set<string>();
+    let posA = 0, posB = 0;
+    for (const col of msa) {
+        const hasA = col.has(a);
+        const hasB = col.has(b);
+        if (hasA) posA++;
+        if (hasB) posB++;
+        if (hasA && hasB) {
+            pairs.add(`${posA},${posB}`);
+        }
+    }
+    return pairs;
+}
+
+/**
+ * Branch length distance: L2 norm of branch-length differences.
+ *
+ * Compares corresponding branches (matched by their canonical key).
+ * Branches present in only one tree contribute their full length squared.
+ *
+ * @param h1 First history
+ * @param h2 Second history
+ * @returns L2 distance
+ */
+export function branchLengthDistance(h1: History, h2: History): number {
+    const allBranches = new Set<BranchKey>();
+    for (const bk of h1.branchLength.keys()) allBranches.add(bk);
+    for (const bk of h2.branchLength.keys()) allBranches.add(bk);
+
+    let sumSq = 0;
+    for (const bk of allBranches) {
+        const l1 = h1.branchLength.get(bk) || 0;
+        const l2 = h2.branchLength.get(bk) || 0;
+        sumSq += (l1 - l2) * (l1 - l2);
+    }
+    return Math.sqrt(sumSq);
+}
+
+/**
+ * Ancestral accuracy: fraction of matching ancestral residues.
+ *
+ * Compares sequences at internal (non-leaf) nodes that exist in both histories.
+ * Each position is scored as match (1) or mismatch (0).
+ *
+ * @param h1 First history (reference)
+ * @param h2 Second history (prediction)
+ * @returns Accuracy in [0, 1], or 1 if no comparable positions exist
+ */
+export function ancestralAccuracy(h1: History, h2: History): number {
+    const leaves1 = new Set(h1.seqs.keys());
+    let matches = 0;
+    let total = 0;
+
+    for (const [node, len1] of h1.seqLen.entries()) {
+        if (leaves1.has(node)) continue; // Skip leaf nodes
+        const len2 = h2.seqLen.get(node);
+        if (len2 === undefined) continue; // Node doesn't exist in h2
+        // Compare sequence lengths (ancestral sequences may not be stored)
+        const seq1 = h1.seqs.get(node);
+        const seq2 = h2.seqs.get(node);
+        if (!seq1 || !seq2) continue;
+        const minLen = Math.min(seq1.length, seq2.length);
+        for (let i = 0; i < minLen; i++) {
+            if (seq1[i] === seq2[i]) matches++;
+            total++;
+        }
+        // Count length differences as mismatches
+        total += Math.abs(seq1.length - seq2.length);
+    }
+
+    return total === 0 ? 1 : matches / total;
+}
+
+// ============================================================
+// MCMC diagnostics
+// ============================================================
+
+/**
+ * Compute autocorrelation function for a time series.
+ *
+ * @param samples Array of scalar samples
+ * @param maxLag Maximum lag to compute (default: samples.length - 1)
+ * @returns Array of autocorrelation values for lags 0..maxLag
+ */
+export function autocorrelation(samples: number[], maxLag?: number): number[] {
+    const n = samples.length;
+    if (n < 2) return [1];
+
+    const effectiveMaxLag = maxLag !== undefined ? Math.min(maxLag, n - 1) : n - 1;
+    const mean = samples.reduce((s, x) => s + x, 0) / n;
+    const variance = samples.reduce((s, x) => s + (x - mean) * (x - mean), 0) / n;
+
+    if (variance === 0) return Array(effectiveMaxLag + 1).fill(1);
+
+    const result: number[] = [];
+    for (let lag = 0; lag <= effectiveMaxLag; lag++) {
+        let sum = 0;
+        for (let i = 0; i < n - lag; i++) {
+            sum += (samples[i] - mean) * (samples[i + lag] - mean);
+        }
+        result.push(sum / (n * variance));
+    }
+    return result;
+}
+
+/**
+ * Effective sample size via initial positive sequence estimator.
+ *
+ * Uses the method from Geyer (1992): sum consecutive pairs of autocorrelations
+ * while their sum remains positive.
+ *
+ * @param samples Array of scalar samples
+ * @returns Estimated effective sample size
+ */
+export function effectiveSampleSize(samples: number[]): number {
+    const n = samples.length;
+    if (n < 4) return n;
+
+    const acf = autocorrelation(samples, Math.floor(n / 2));
+
+    // Initial positive sequence estimator (Geyer 1992)
+    // Sum pairs of consecutive autocorrelations: (rho_2k + rho_{2k+1})
+    // Stop when the sum becomes negative
+    let tau = -1 + 2 * acf[0]; // Start with -1 + 2*rho(0) = -1 + 2 = 1
+    for (let k = 1; k + 1 < acf.length; k += 2) {
+        const pairSum = acf[k] + acf[k + 1];
+        if (pairSum <= 0) break;
+        tau += 2 * pairSum;
+    }
+
+    return Math.max(1, n / tau);
+}
+
+/**
+ * Gelman-Rubin R-hat convergence diagnostic.
+ *
+ * Compares within-chain and between-chain variance. Values near 1 indicate
+ * convergence; values >> 1 indicate the chains haven't mixed.
+ *
+ * @param chains Array of chains, each an array of scalar samples
+ * @returns R-hat value (should be close to 1 for converged chains)
+ */
+export function rHat(chains: number[][]): number {
+    const m = chains.length;
+    if (m < 2) return NaN;
+
+    const n = Math.min(...chains.map(c => c.length));
+    if (n < 2) return NaN;
+
+    // Truncate all chains to the same length
+    const truncated = chains.map(c => c.slice(0, n));
+
+    // Chain means
+    const chainMeans = truncated.map(c => c.reduce((s, x) => s + x, 0) / n);
+    // Overall mean
+    const overallMean = chainMeans.reduce((s, x) => s + x, 0) / m;
+
+    // Between-chain variance B
+    const B = (n / (m - 1)) * chainMeans.reduce((s, mu) =>
+        s + (mu - overallMean) * (mu - overallMean), 0);
+
+    // Within-chain variance W
+    const chainVars = truncated.map((c, i) => {
+        const mu = chainMeans[i];
+        return c.reduce((s, x) => s + (x - mu) * (x - mu), 0) / (n - 1);
+    });
+    const W = chainVars.reduce((s, v) => s + v, 0) / m;
+
+    if (W === 0) return 1; // All chains are constant
+
+    // Pooled variance estimate
+    const varHat = ((n - 1) / n) * W + (1 / n) * B;
+
+    return Math.sqrt(varHat / W);
+}
