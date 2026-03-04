@@ -110,7 +110,7 @@ describe('evolmoves CLI', () => {
             expect(lines[0]).toContain('log_likelihood');
             // Check data row format
             const fields = lines[1].split('\t');
-            expect(fields.length).toBe(5);
+            expect(fields.length).toBe(8);
             expect(parseFloat(fields[0])).toBe(5); // First recorded iteration
             expect(Number.isFinite(parseFloat(fields[1]))).toBe(true); // log_likelihood
         } finally {

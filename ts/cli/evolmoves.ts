@@ -69,6 +69,9 @@ function writeTraceHeader(stream: fs.WriteStream): void {
     stream.write([
         'iteration',
         'log_likelihood',
+        'tree_height',
+        'total_tree_length',
+        'alignment_length',
         'tree_distance',
         'alignment_distance',
         'wall_clock_ms',
@@ -79,11 +82,14 @@ function writeTraceRow(
     stream: fs.WriteStream,
     iter: number,
     ll: number,
+    th: number,
+    ttl: number,
+    al: number,
     td: number,
     ad: number,
     ms: number
 ): void {
-    stream.write([iter, ll, td, ad, ms].join('\t') + '\n');
+    stream.write([iter, ll, th, ttl, al, td, ad, ms].join('\t') + '\n');
 }
 
 // ============================================================
@@ -235,6 +241,9 @@ program
                     traceStream,
                     (i + 1) * thinning,
                     result.trace.logLikelihood[i],
+                    result.trace.treeHeight[i],
+                    result.trace.totalTreeLength[i],
+                    result.trace.alignmentLength[i],
                     result.trace.treeDistance[i],
                     result.trace.alignmentDistance[i],
                     result.trace.wallClockMs[i]

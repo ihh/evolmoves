@@ -13,10 +13,11 @@
  *   - Autocorrelation function
  */
 
-import { Node, Tree, BranchKey, BranchLengthMap, GetTreeNodes, Leaves, parseBranch, makeBranchKey } from './tree';
+import { Node, Tree, BranchKey, BranchLengthMap, GetTreeNodes, Leaves, parseBranch, makeBranchKey, postorderTraversal } from './tree';
 import { History, BuildMSA } from './history';
 import { NodeNameMap } from './msa';
 import { Real } from './mathutil';
+import { MSAColumn } from './msa';
 
 // ============================================================
 // Tree distance: Robinson-Foulds
@@ -352,4 +353,170 @@ export function rHat(chains: number[][]): number {
     const varHat = ((n - 1) / n) * W + (1 / n) * B;
 
     return Math.sqrt(varHat / W);
+}
+
+// ============================================================
+// Split-frequency diagnostics
+// ============================================================
+
+/**
+ * Extract the bipartition set from a history as a Set of canonical split strings.
+ * Exported so it can be used to build per-sample split indicators.
+ */
+export function historySplits(history: History): Set<string> {
+    const root = Math.max(...Array.from(GetTreeNodes(history.tree)));
+    return bipartitions(history.tree, root, history.nodeName.nodeToName);
+}
+
+/**
+ * Compute per-split frequencies across a set of sampled histories.
+ *
+ * @param samples Array of histories (e.g. thinned MCMC samples)
+ * @returns Map from canonical split string to frequency in [0, 1]
+ */
+export function splitFrequencies(samples: History[]): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const h of samples) {
+        for (const split of historySplits(h)) {
+            counts.set(split, (counts.get(split) || 0) + 1);
+        }
+    }
+    const freq = new Map<string, number>();
+    for (const [split, count] of counts) {
+        freq.set(split, count / samples.length);
+    }
+    return freq;
+}
+
+/**
+ * Average Standard Deviation of Split Frequencies (ASDSF) across chains.
+ *
+ * For each bipartition observed in any chain, computes its frequency per chain,
+ * then the standard deviation across chains. Returns the average of these
+ * standard deviations. Values < 0.01 indicate good convergence (MrBayes convention).
+ *
+ * @param chains Array of chains, each an array of sampled histories
+ * @returns ASDSF value (lower is better)
+ */
+export function averageStdDevSplitFrequencies(chains: History[][]): number {
+    if (chains.length < 2) return NaN;
+
+    // Compute per-chain split frequencies
+    const chainFreqs = chains.map(c => splitFrequencies(c));
+
+    // Collect all observed splits
+    const allSplits = new Set<string>();
+    for (const freq of chainFreqs) {
+        for (const split of freq.keys()) allSplits.add(split);
+    }
+
+    if (allSplits.size === 0) return 0;
+
+    // For each split, compute standard deviation across chains
+    let totalStdDev = 0;
+    for (const split of allSplits) {
+        const freqs = chainFreqs.map(f => f.get(split) || 0);
+        const mean = freqs.reduce((s, v) => s + v, 0) / freqs.length;
+        const variance = freqs.reduce((s, v) => s + (v - mean) * (v - mean), 0) / freqs.length;
+        totalStdDev += Math.sqrt(variance);
+    }
+
+    return totalStdDev / allSplits.size;
+}
+
+// ============================================================
+// Per-parameter summary statistics
+// ============================================================
+
+/**
+ * Extract tree height (sum of branch lengths on longest root-to-tip path)
+ * from a history.
+ */
+export function treeHeight(history: History): number {
+    const nodes = GetTreeNodes(history.tree);
+    if (nodes.size === 0) return 0;
+    const root = Math.max(...Array.from(nodes));
+
+    // BFS from root, tracking cumulative distance
+    const adj = new Map<Node, Array<{ neighbor: Node; length: number }>>();
+    for (const n of nodes) adj.set(n, []);
+    for (const bk of history.tree) {
+        const [u, v] = parseBranch(bk);
+        const len = history.branchLength.get(bk) || 0;
+        adj.get(u)!.push({ neighbor: v, length: len });
+        adj.get(v)!.push({ neighbor: u, length: len });
+    }
+
+    let maxDist = 0;
+    const visited = new Set<Node>();
+    const queue: Array<{ node: Node; dist: number }> = [{ node: root, dist: 0 }];
+    visited.add(root);
+    while (queue.length > 0) {
+        const { node, dist } = queue.shift()!;
+        maxDist = Math.max(maxDist, dist);
+        for (const { neighbor, length } of adj.get(node) || []) {
+            if (!visited.has(neighbor)) {
+                visited.add(neighbor);
+                queue.push({ node: neighbor, dist: dist + length });
+            }
+        }
+    }
+    return maxDist;
+}
+
+/**
+ * Extract total tree length (sum of all branch lengths) from a history.
+ */
+export function totalTreeLength(history: History): number {
+    let total = 0;
+    for (const len of history.branchLength.values()) total += len;
+    return total;
+}
+
+/**
+ * Extract total alignment length (number of columns in the MSA) from a history.
+ */
+export function totalAlignmentLength(history: History): number {
+    return BuildMSA(history).length;
+}
+
+/**
+ * Compute ESS for multiple named summary statistics from a chain of histories.
+ *
+ * @param samples Array of sampled histories
+ * @returns Map from statistic name to its ESS value
+ */
+export function perParameterESS(samples: History[]): Map<string, number> {
+    if (samples.length < 4) {
+        return new Map([
+            ['treeHeight', samples.length],
+            ['totalTreeLength', samples.length],
+            ['alignmentLength', samples.length],
+        ]);
+    }
+
+    const heights = samples.map(treeHeight);
+    const lengths = samples.map(totalTreeLength);
+    const alignLens = samples.map(totalAlignmentLength);
+
+    const result = new Map<string, number>();
+    result.set('treeHeight', effectiveSampleSize(heights));
+    result.set('totalTreeLength', effectiveSampleSize(lengths));
+    result.set('alignmentLength', effectiveSampleSize(alignLens));
+
+    // Per-branch ESS: for branches that appear in all samples
+    if (samples.length > 0) {
+        const commonBranches = new Set(samples[0].branchLength.keys());
+        for (const h of samples) {
+            for (const bk of commonBranches) {
+                if (!h.branchLength.has(bk)) commonBranches.delete(bk);
+            }
+        }
+        for (const bk of commonBranches) {
+            const branchTrace = samples.map(h => h.branchLength.get(bk)!);
+            result.set(`branch_${bk}`, effectiveSampleSize(branchTrace));
+        }
+    }
+
+    return result;
 }

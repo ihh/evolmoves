@@ -9,7 +9,7 @@ import { History } from '../history';
 import { Alphabet } from '../sequence';
 import { TKF92Params } from '../tkf';
 import { MCMCMoveWeights, MCMCConfig, MCMCResult, runMCMC } from '../mcmc-runner';
-import { effectiveSampleSize, rHat } from '../diagnostics';
+import { effectiveSampleSize, rHat, averageStdDevSplitFrequencies, perParameterESS } from '../diagnostics';
 
 // ============================================================
 // Types
@@ -47,6 +47,8 @@ export type WeightConfigResult = {
     essLogLikelihood: number;
     rHatLogLikelihood: number;
     essPerSecond: number;
+    asdsf: number;
+    essPerParameter: Map<string, number>;
     acceptanceRates: Map<string, { accepted: number; proposed: number }>;
 };
 
@@ -111,6 +113,24 @@ export function runMixingExperiment(
         const totalESS = essValues.reduce((s, v) => s + v, 0);
         const essPerSec = totalMs > 0 ? (totalESS / (totalMs / 1000)) : 0;
 
+        // ASDSF across chains (using sampled histories)
+        const chainHistories = chains.map(c => c.trace.sampledHistories);
+        const asdsf = chainHistories.length >= 2
+            ? averageStdDevSplitFrequencies(chainHistories)
+            : NaN;
+
+        // Per-parameter ESS (average across chains)
+        const allParamESS = chains.map(c => perParameterESS(c.trace.sampledHistories));
+        const mergedParamESS = new Map<string, number>();
+        if (allParamESS.length > 0) {
+            const allKeys = new Set<string>();
+            for (const pe of allParamESS) for (const k of pe.keys()) allKeys.add(k);
+            for (const k of allKeys) {
+                const vals = allParamESS.map(pe => pe.get(k) || 0);
+                mergedParamESS.set(k, vals.reduce((s, v) => s + v, 0) / vals.length);
+            }
+        }
+
         // Aggregate acceptance rates across chains
         const aggregatedRates = new Map<string, { accepted: number; proposed: number }>();
         for (const chain of chains) {
@@ -129,6 +149,8 @@ export function runMixingExperiment(
             essLogLikelihood: avgESS,
             rHatLogLikelihood: rHatLL,
             essPerSecond: essPerSec,
+            asdsf,
+            essPerParameter: mergedParamESS,
             acceptanceRates: aggregatedRates,
         });
     }
