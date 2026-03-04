@@ -10,7 +10,7 @@ import { Node, Tree, BranchKey, BranchLength, GetTreeNodes, Children, Parent, pa
 import { History, BuildMSA, isValidHistory } from './history';
 import { TKF92Params } from './tkf';
 import { SampleSubtree, AlignSubtree, PruneGraftAlign, PruneGraft, makeTKFLogLikelihood } from './mcmc';
-import { robinsonFouldsDistance, alignmentDistance, branchLengthDistance } from './diagnostics';
+import { robinsonFouldsDistance, alignmentDistance, branchLengthDistance, treeHeight, totalTreeLength, totalAlignmentLength } from './diagnostics';
 
 // ============================================================
 // Types
@@ -40,8 +40,12 @@ export type MCMCTrace = {
     logLikelihood: number[];
     treeDistance: number[];
     alignmentDistance: number[];
+    treeHeight: number[];
+    totalTreeLength: number[];
+    alignmentLength: number[];
     acceptanceRates: Map<string, { accepted: number; proposed: number }>;
     wallClockMs: number[];
+    sampledHistories: History[];
 };
 
 export type MCMCResult = {
@@ -361,6 +365,9 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
         logLikelihood: [],
         treeDistance: [],
         alignmentDistance: [],
+        treeHeight: [],
+        totalTreeLength: [],
+        alignmentLength: [],
         acceptanceRates: new Map([
             ['alignSubtree', { accepted: 0, proposed: 0 }],
             ['pruneGraftAlign', { accepted: 0, proposed: 0 }],
@@ -369,6 +376,7 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
             ['branchSlide', { accepted: 0, proposed: 0 }],
         ]),
         wallClockMs: [],
+        sampledHistories: [],
     };
 
     let current = initialHistory;
@@ -456,6 +464,14 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
         if ((iter + 1) % config.thinning === 0) {
             trace.logLikelihood.push(currentLL);
             trace.wallClockMs.push(Date.now() - startTime);
+
+            // Per-parameter summaries
+            trace.treeHeight.push(treeHeight(current));
+            trace.totalTreeLength.push(totalTreeLength(current));
+            trace.alignmentLength.push(totalAlignmentLength(current));
+
+            // Store sampled history for split-frequency diagnostics
+            trace.sampledHistories.push(current);
 
             if (config.referenceHistory && refRoot !== undefined && refNames) {
                 const curRoot = Math.max(...Array.from(GetTreeNodes(current.tree)));

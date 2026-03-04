@@ -19,12 +19,13 @@ function analyzeResult(result: MixingExperimentResult): void {
     console.log(result.description);
     console.log('');
 
-    // Header
+    // Summary table
     const header = [
         'Config'.padEnd(20),
-        'ESS'.padStart(8),
+        'ESS(LL)'.padStart(8),
         'ESS/s'.padStart(10),
         'R-hat'.padStart(8),
+        'ASDSF'.padStart(8),
         'Align%'.padStart(8),
         'SPRA%'.padStart(8),
         'SPR%'.padStart(8),
@@ -49,6 +50,7 @@ function analyzeResult(result: MixingExperimentResult): void {
             wcr.essLogLikelihood.toFixed(1).padStart(8),
             wcr.essPerSecond.toFixed(1).padStart(10),
             (isNaN(wcr.rHatLogLikelihood) ? 'N/A' : wcr.rHatLogLikelihood.toFixed(3)).padStart(8),
+            (isNaN(wcr.asdsf) ? 'N/A' : wcr.asdsf.toFixed(4)).padStart(8),
             getRate('alignSubtree').padStart(8),
             getRate('pruneGraftAlign').padStart(8),
             getRate('pruneGraft').padStart(8),
@@ -65,6 +67,16 @@ function analyzeResult(result: MixingExperimentResult): void {
 
     console.log('');
     console.log(`Best mixing (by ESS/s): ${bestConfig} (${bestESSPerSec.toFixed(1)} ESS/s)`);
+
+    // Per-parameter ESS breakdown
+    for (const wcr of result.weightConfigResults) {
+        if (wcr.essPerParameter && wcr.essPerParameter.size > 0) {
+            console.log(`\nPer-parameter ESS for "${wcr.name}":`);
+            for (const [param, ess] of wcr.essPerParameter) {
+                console.log(`  ${param.padEnd(25)} ${ess.toFixed(1)}`);
+            }
+        }
+    }
 }
 
 // Main
@@ -75,6 +87,9 @@ if (process.argv.length >= 3) {
     for (const wcr of data.weightConfigResults) {
         if (!(wcr.acceptanceRates instanceof Map)) {
             wcr.acceptanceRates = new Map(Object.entries(wcr.acceptanceRates));
+        }
+        if (wcr.essPerParameter && !(wcr.essPerParameter instanceof Map)) {
+            wcr.essPerParameter = new Map(Object.entries(wcr.essPerParameter));
         }
         for (const chain of wcr.chains) {
             if (!(chain.trace.acceptanceRates instanceof Map)) {
