@@ -8,9 +8,16 @@ import {
     ancestralAccuracy,
     autocorrelation,
     effectiveSampleSize,
-    rHat
+    rHat,
+    historySplits,
+    splitFrequencies,
+    averageStdDevSplitFrequencies,
+    treeHeight,
+    totalTreeLength,
+    totalAlignmentLength,
+    perParameterESS,
 } from '../diagnostics';
-import { parseTreeAndMSA } from '../history';
+import { parseTreeAndMSA, History } from '../history';
 import { Tree, makeBranchKey, parseBranch } from '../tree';
 import { Alphabet } from '../sequence';
 
@@ -231,5 +238,196 @@ describe('R-hat', () => {
 
     it('returns NaN for a single chain', () => {
         expect(rHat([[1, 2, 3]])).toBeNaN();
+    });
+});
+
+// --- Split-frequency diagnostics ---
+
+describe('historySplits', () => {
+    it('extracts bipartitions from a 4-leaf tree', () => {
+        // ((a,b),(c,d)) — includes leaf splits and internal splits a|b, c|d
+        const h = parseTreeAndMSA(
+            '((a:1,b:1)e:1,(c:1,d:1)f:1)r;',
+            new Map([
+                ['a', 'A-'], ['b', 'A-'], ['c', '-A'], ['d', '-A'],
+                ['e', '*-'], ['f', '-*'], ['r', '**'],
+            ]),
+            dnaAlphabet
+        ).history;
+        const splits = historySplits(h);
+        // Should contain the internal bipartitions a|b and c|d
+        expect(splits.has('a|b')).toBe(true);
+        expect(splits.has('c|d')).toBe(true);
+    });
+
+    it('returns few splits for a 2-leaf tree', () => {
+        const h = parseTreeAndMSA(
+            '(a:1,b:1)r;',
+            new Map([['a', 'A'], ['b', 'A'], ['r', '*']]),
+            dnaAlphabet
+        ).history;
+        const splits = historySplits(h);
+        // 2-leaf tree: leaf bipartitions are trivial (size 1 vs size 1)
+        // but both map to the same canonical form, so at most 1 unique split
+        expect(splits.size).toBeLessThanOrEqual(2);
+    });
+});
+
+describe('splitFrequencies', () => {
+    it('returns frequency 1 for identical samples', () => {
+        const h = parseTreeAndMSA(
+            '((a:1,b:1)e:1,(c:1,d:1)f:1)r;',
+            new Map([
+                ['a', 'A-'], ['b', 'A-'], ['c', '-A'], ['d', '-A'],
+                ['e', '*-'], ['f', '-*'], ['r', '**'],
+            ]),
+            dnaAlphabet
+        ).history;
+        const freq = splitFrequencies([h, h, h]);
+        for (const f of freq.values()) {
+            expect(f).toBe(1);
+        }
+    });
+});
+
+describe('averageStdDevSplitFrequencies', () => {
+    it('returns 0 for identical chains', () => {
+        const h = parseTreeAndMSA(
+            '((a:1,b:1)e:1,(c:1,d:1)f:1)r;',
+            new Map([
+                ['a', 'A-'], ['b', 'A-'], ['c', '-A'], ['d', '-A'],
+                ['e', '*-'], ['f', '-*'], ['r', '**'],
+            ]),
+            dnaAlphabet
+        ).history;
+        const chain = [h, h, h];
+        const asdsf = averageStdDevSplitFrequencies([chain, chain]);
+        expect(asdsf).toBe(0);
+    });
+
+    it('returns NaN for a single chain', () => {
+        const h = parseTreeAndMSA(
+            '(a:1,b:1)r;',
+            new Map([['a', 'A'], ['b', 'A'], ['r', '*']]),
+            dnaAlphabet
+        ).history;
+        expect(averageStdDevSplitFrequencies([[h]])).toBeNaN();
+    });
+
+    it('returns positive value for different topologies', () => {
+        const h1 = parseTreeAndMSA(
+            '((a:1,b:1)e:1,(c:1,d:1)f:1)r;',
+            new Map([
+                ['a', 'A-'], ['b', 'A-'], ['c', '-A'], ['d', '-A'],
+                ['e', '*-'], ['f', '-*'], ['r', '**'],
+            ]),
+            dnaAlphabet
+        ).history;
+        const h2 = parseTreeAndMSA(
+            '((a:1,c:1)e:1,(b:1,d:1)f:1)r;',
+            new Map([
+                ['a', 'A-'], ['c', 'A-'], ['b', '-A'], ['d', '-A'],
+                ['e', '*-'], ['f', '-*'], ['r', '**'],
+            ]),
+            dnaAlphabet
+        ).history;
+        const asdsf = averageStdDevSplitFrequencies([[h1, h1], [h2, h2]]);
+        expect(asdsf).toBeGreaterThan(0);
+    });
+});
+
+// --- Per-parameter summary statistics ---
+
+describe('treeHeight', () => {
+    it('computes correct height for a simple tree', () => {
+        // (a:2, b:3)r — height is max(2, 3) = 3
+        const h = parseTreeAndMSA(
+            '(a:2,b:3)r;',
+            new Map([['a', 'A'], ['b', 'A'], ['r', '*']]),
+            dnaAlphabet
+        ).history;
+        expect(treeHeight(h)).toBeCloseTo(3, 5);
+    });
+
+    it('computes correct height for a deeper tree', () => {
+        // ((a:1,b:1)e:2, c:4)r — paths: a=1+2=3, b=1+2=3, c=4; height=4
+        const h = parseTreeAndMSA(
+            '((a:1,b:1)e:2,c:4)r;',
+            new Map([
+                ['a', 'AC'], ['b', 'AC'], ['c', 'AC'],
+                ['e', '**'], ['r', '**'],
+            ]),
+            dnaAlphabet
+        ).history;
+        expect(treeHeight(h)).toBeCloseTo(4, 5);
+    });
+});
+
+describe('totalTreeLength', () => {
+    it('sums all branch lengths', () => {
+        // (a:1, b:2)r — total = 1 + 2 = 3
+        const h = parseTreeAndMSA(
+            '(a:1,b:2)r;',
+            new Map([['a', 'A'], ['b', 'A'], ['r', '*']]),
+            dnaAlphabet
+        ).history;
+        expect(totalTreeLength(h)).toBeCloseTo(3, 5);
+    });
+});
+
+describe('totalAlignmentLength', () => {
+    it('returns number of MSA columns', () => {
+        // 2 columns
+        const h = parseTreeAndMSA(
+            '(a:1,b:1)r;',
+            new Map([['a', 'AC'], ['b', 'AC'], ['r', '**']]),
+            dnaAlphabet
+        ).history;
+        expect(totalAlignmentLength(h)).toBe(2);
+    });
+
+    it('counts gap columns', () => {
+        // 3 columns (with gaps)
+        const h = parseTreeAndMSA(
+            '(a:1,b:1)r;',
+            new Map([['a', 'AC-'], ['b', '-AC'], ['r', '***']]),
+            dnaAlphabet
+        ).history;
+        expect(totalAlignmentLength(h)).toBe(3);
+    });
+});
+
+describe('perParameterESS', () => {
+    it('returns ESS for each parameter', () => {
+        const h = parseTreeAndMSA(
+            '(a:1,b:1)r;',
+            new Map([['a', 'A'], ['b', 'A'], ['r', '*']]),
+            dnaAlphabet
+        ).history;
+        const ess = perParameterESS([h, h, h, h]);
+        expect(ess.has('treeHeight')).toBe(true);
+        expect(ess.has('totalTreeLength')).toBe(true);
+        expect(ess.has('alignmentLength')).toBe(true);
+    });
+
+    it('returns sample count for fewer than 4 samples', () => {
+        const h = parseTreeAndMSA(
+            '(a:1,b:1)r;',
+            new Map([['a', 'A'], ['b', 'A'], ['r', '*']]),
+            dnaAlphabet
+        ).history;
+        const ess = perParameterESS([h, h]);
+        expect(ess.get('treeHeight')).toBe(2);
+    });
+
+    it('includes per-branch ESS for common branches', () => {
+        const h = parseTreeAndMSA(
+            '(a:1,b:2)r;',
+            new Map([['a', 'A'], ['b', 'A'], ['r', '*']]),
+            dnaAlphabet
+        ).history;
+        const ess = perParameterESS([h, h, h, h]);
+        const branchKeys = Array.from(ess.keys()).filter(k => k.startsWith('branch_'));
+        expect(branchKeys.length).toBeGreaterThan(0);
     });
 });
