@@ -14,7 +14,7 @@ EvolMoves implements a Markov Chain Monte Carlo (MCMC) kernel for joint Bayesian
 
 ```bash
 npm install
-npm test          # runs jest (200 tests, 14 suites)
+npm test          # runs jest (275 tests, 19 suites)
 npm run doc       # builds TypeDoc documentation
 cd doc/tex && make  # rebuilds LaTeX documentation PDF
 ```
@@ -44,6 +44,21 @@ The codebase follows a layered architecture, bottom-up:
 9. **History management**: `history.ts` - central data structure combining tree + alignments + sequences
 10. **MCMC kernel**: `mcmc.ts` - sampling moves (AlignSubtree, PruneGraftAlign, PruneGraft)
 11. **CIGAR output**: `cigartree.ts` - CIGAR string encoding for alignment visualization
+
+## Dynamic Programming Shapes (read this before porting)
+
+The DP algorithms in this code, with the dimensions that matter for vectorization (JAX, GPU, SIMD):
+
+| Algorithm | Shape | Where | Recurrence axis | Notes |
+|---|---|---|---|---|
+| **SMIDE Forward** | 2D over `(L_x+1) × (L_y+1)`, 5 states | `smide.ts: SmideForwardMatrix` (used by joint and conditional TKF92 PairHMMs) | Outer axis: rows `i=0..L_x` (sequential). Inner axis: cols `j=0..L_y` — within a row, M and D depend only on row `i-1` (parallel across `j`); I has an affine within-row dependence `I(i,j) = α_j + β_j · I(i,j-1)` that is solvable as an associative scan. | Use `jax.lax.scan` over rows wrapping `jax.lax.associative_scan` over columns for the I-recurrence. |
+| **Triad Forward** | 1D over the input mid-alphabet sequence (length = `len(statepath)`), 13 states (one is null/eliminated) | `tkf.ts: TriadForwardMatrix`. The triad HMM is *not* 3D DP — although it models 3 sequences, it is conditioned on a sampled state path through the joint pair HMM, then run as a single-sequence HMM whose output is that path's mid-alphabet symbols. See `doc/tex/main.tex` §"TKF92 triad HMM" and §"Single sequence HMM adapter". | Sequential over the input symbols, but the per-step transition update is a constant-shape matrix-vector product: solvable as a 1D associative scan with `(M, b) → (M' M, M' b)` semiring composition. | Use `jax.lax.associative_scan`. |
+| **Felsenstein pruning** | Tree-postorder × 1 column; per node: vector of length `|seqalph|`. Vectorize across `M` MSA columns simultaneously: shape `(N_nodes, M_cols, |alph|)`. | `felsenstein.ts: ColumnLogProfile`, `ColumnLogProb`, `logRootProfile` | Sequential over postorder tree levels (typically `O(log N)` for balanced, `O(N)` worst case). Within a level, parallel across nodes × columns × alphabet. | Use a static postorder schedule per `History`, batched matmul per branch via `jnp.einsum`; recompile only when topology changes. |
+| **BuildMSA** | `O(L_msa)` traversal; not numerically expensive | `history.ts: BuildMSA` | Sequential. | Stays on host (called once per likelihood eval); the alignment is a small integer structure. |
+
+Bin/mask conventions for vectorized ports:
+- **Pad lengths to geometric bins.** For sequence lengths `L_x, L_y` (and triad path lengths, and MSA column counts), pad up to the next bin in a fixed geometric series (e.g. `8, 16, 32, 64, 128, ...`). This keeps the number of distinct compiled JAX kernels at `O(log L_max) × O(log L_max)` (or `O(log L)` for 1D), avoiding recompilation per call.
+- **Mask only when necessary.** The Forward likelihood is read at exactly `(L_x, L_y)`, not at the bin boundary, so within-bin "phantom" cells beyond the real sequence end never feed into the answer **provided emissions outside the real region are zero (log = −∞)**. For envelope-restricted DPs, confining the envelope indicator to `[1..L_x] × [1..L_y]` is sufficient; no extra masking pass is needed. For the unenveloped fast path or when reading off intermediate rows, use a fused `where(i ≤ L_x ∧ j ≤ L_y, value, −∞)` on the emission tensor.
 
 ## Cross-Reference: LaTeX Specification to TypeScript
 
@@ -173,7 +188,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 
 ## Implementation Status
 
-### Complete and Tested (200 tests passing)
+### Complete and Tested (275 tests passing)
 - All primitive data structures (trees, sequences, pairwise alignments, MSAs)
 - Substitution rate matrices (dense, block-diagonal/mixture, JSON import)
 - SMIDE Pair HMM (Forward algorithm, stochastic traceback)
