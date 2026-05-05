@@ -7,19 +7,9 @@ import { SampleSubtree, AlignSubtree, PruneGraft, PruneGraftAlign, makeTKFLogLik
 import { TKF92Params, TKF92IndelParams } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { RandomNumberGenerator } from '../mathutil';
+import { seededRNG } from '../rng';
 import { Children, Parent, GetTreeNodes, parseBranch, makeBranchKey } from '../tree';
 import { historyToCigarTree } from '../cigartree';
-
-// --- Test helpers ---
-
-/** Seeded LCG random number generator for deterministic tests */
-function seededRNG(seed: number): RandomNumberGenerator {
-    let state = seed;
-    return () => {
-        state = (state * 1103515245 + 12345) & 0x7fffffff;
-        return state / 0x7fffffff;
-    };
-}
 
 /** Create Jukes-Cantor TKF92 params for protein alphabet */
 function proteinTKFParams(): { params: TKF92Params, alphabet: Alphabet } {

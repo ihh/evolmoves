@@ -1,0 +1,372 @@
+# Experimental plan: evaluating the EvolMoves MCMC sampler
+
+Status: draft. Companion docs: `jax-port.md`, `rust-port.md`. The algorithmic
+spec (`doc/tex/main.tex`) is the authoritative reference for everything below.
+
+## 0. Status snapshot (handoff)
+
+**Already landed on `claude/evaluate-mcmc-effectiveness-um2Ip`:**
+- `ts/rng.ts` — single seeded RNG used everywhere (LCG for parity with
+  existing fixtures; `mersenneTwisterRNG` for new statistical work).
+- `ts/mcmc-runner.ts` — silent `try {} catch {}` swallowers removed.
+  `MCMCConfig.strictMoves: true` re-throws move-kernel errors;
+  `MCMCConfig.burnIn` slices the trace; `MCMCTrace.errorCounts` and
+  `MCMCTrace.burnInRecords` are the new diagnostic surfaces.
+- `ts/simulator.ts` — Tier 1.1 forward TKF92 simulator. Step-wise sampling
+  using joint pair HMM transitions with cursor-aware renormalisation and
+  conditional pair HMM emission factors. **Documented as myopic** — locally
+  correct, not exactly the proper conditional. Good enough for the
+  prior-predictive checks and likelihood-compatibility tests below; replace
+  with Forward DP + traceback if SBC or Machine-Boss marginal-likelihood
+  tests show systematic bias.
+- `ts/__tests__/simulator.test.ts` — 12 tests covering root-length
+  distribution (P(L=0) and tail mean), equilibrium-residue convergence,
+  identity transducer at ℓ=0, statepath/length consistency, valid-history
+  generation, deterministic reproduction, finite log-likelihood under
+  `makeTKFLogLikelihood`, and pairwise-alignment endpoint consistency.
+- `doc/tex/main.tex` §"Forward simulation from the prior" — succinct
+  algorithm description (`SimulateBranch`, `SimulateHistory`) matching
+  the existing LaTeX style and macro conventions.
+- `ts/__tests__/statistical.test.ts` — eleven substantive tests:
+  TreeScale HR symmetry (forward + reverse = 0), TreeScale empirical
+  log-α distribution uniform on [-A, A], BranchSliding HR = 0 and length
+  conservation, forward likelihood ≥ any individual joint-path
+  probability, `logSampledPathsProb` agreement with traceback log-prob,
+  `logAlignNodesProb` 8-decimal agreement with `AlignNodes`,
+  `logSplitAndAlignProb` loose agreement with `SplitAndAlign`,
+  `AlignSubtree` and `PruneGraftAlign` HR-includes-target-ratio
+  convention pin, `makeTKFLogLikelihood` ranking aligned > offset.
+
+Test count: 295 across 20 suites.  All green.
+
+**Open issues surfaced by the new tests** (record for the next pass; fix
+before relying on these moves for production-grade sampling):
+
+1. **MH-acceptance double-count in `AlignSubtree` and `PruneGraftAlign`.**
+   `mcmc.ts:949-952` and `mcmc.ts:1097-1101` fold the target log-likelihood
+   ratio into the returned `logHastingsRatio`; `mcmc-runner.ts:231,
+   326-327, 336-337` then add the target ratio again.  Pick a side: either
+   drop the internal addition (and update both moves' callers), or have
+   the runner detect "HR already includes target" via a tag and skip its
+   addition.  The HR-convention pinning tests in `statistical.test.ts`
+   will flip when fixed; flipping them is the verification.
+2. ~~**`SampleMidpoint` ↔ `logSampledMidpointPathProb` mathematical disagreement.**~~
+   **RESOLVED.** The TriadGapHMM reformulation (LaTeX §"Triad gap subgraph
+   as a Pair HMM"; `tkf.ts: buildTriadGapHMM`, `TriadGapBlockMatrix`;
+   rewritten `logSampledMidpointPathProb` and `logSampledMidpointAlignProb`)
+   makes both prob functions agree with `SampleMidpoint` to numerical
+   precision at all `r ∈ [0, 1)`. The corresponding
+   `logSplitAndAlignProb`-vs-`SplitAndAlign` test in `statistical.test.ts`
+   is now pinned tight to 10 decimals.
+
+**Next, in order of value/effort:**
+1. Resolve the remaining open issue above (HR double-count).
+2. `experiments/oracle/` Machine Boss harness (§2.2).  Tier 1.2 marginal-
+   likelihood comparison and Tier 1.3 leaf-leaf alignment posterior tests.
+3. Tier 1.4 ergodicity test on a 4-leaf, 3-topology problem.
+4. Smallest cell of §3.1 wired into a CI artifact.
+
+The JAX and Rust ports are independent of all of this and can run in
+parallel sessions; see `jax-port.md`, `rust-port.md`.
+
+## 1. Critical assessment of the current state
+
+### 1.1 Tests
+The 300 unit tests cover primitives (trees, sequences, MSAs, pairwise
+alignments) thoroughly and verify Pair-HMM construction, Forward DPs, and
+each MCMC component returns finite, structurally valid output. `mcmc.test.ts`
+includes ground-truth-targeted tests for `SamplePaths`, `SampleMidpoint`,
+`logSampledMidpointPathProb`, and `logSampledMidpointAlignProb` to ~3 decimal places.
+
+The weak spots an adversarial reviewer would hit:
+- `statistical.test.ts` is misnamed: none of its five tests verify a
+  statistical property. "Detailed balance for AlignNodes" only checks
+  `logTarget(history)` is finite; "ergodicity" only requires `≥ 2` distinct
+  paths over 500 seeds; "likelihood consistency" only checks
+  aligned > misaligned.
+- No Markov-chain-level test verifies that a long chain on a small problem
+  converges to the correct stationary distribution. Every move is taken on
+  faith.
+- Acceptance rates are not asserted. Move runners use bare `try/catch` that
+  silently turn runtime errors into rejections (`mcmc-runner.ts:236-238`,
+  `:343-345`), so a structurally broken move can pass all tests.
+- The runner has its own LCG (`mcmc-runner.ts:62-68`) and tests have
+  copy-paste LCGs; no top-level RNG abstraction.
+- `tryPruneGraftMove`'s length correction is not tied to any explicit
+  derivation in the spec or any test.
+- No tests for indel rates near the `λ ≈ μ` boundary, very long branches,
+  alphabet-size scaling, or boundary conditions (`L = 0`, `L = 1`).
+- `makeTKFLogLikelihood` implicitly assumes a uniform prior over topologies
+  and branch lengths; this is never tested or asserted.
+
+### 1.2 Simulation experiments and benchmarks
+The repo has `experiments/mixing-experiment.ts` (multi-chain ESS / R̂ /
+ASDSF / acceptance) and `experiments/configs/*.json` (4 weight configs on a
+single 4-protein dataset). `diagnostics.ts` implements the right standard
+quantities (RF distance, alignment SP-distance, branch L2, ESS via Geyer,
+Gelman–Rubin R̂, ASDSF).
+
+What's missing:
+- **No simulator from the model.** Without forward TKF92 simulation we have
+  no synthetic ground truth to recover; ESS and R̂ tell us mixing within a
+  mode, not that the mode is correct.
+- **No external oracle.** Nothing is compared to an independent implementation.
+- **Single dataset (`test.stk`).** No size scan, alphabet scan, indel-rate
+  scan, branch-length scan.
+- **No wall-clock benchmarking infrastructure.** Per-iteration timing is
+  recorded but never analyzed for scaling.
+- **All hyperparameters baked in.** No sweep, no adaptation.
+- ASDSF and ESS measure mixing, not correctness; the strongest current
+  diagnostic, R̂ on log-likelihood, is also the weakest possible R̂ — a
+  one-dimensional projection that hides topology mixing.
+
+## 2. Tier 1 — correctness experiments (must-have, cheap)
+
+The configuration space of evolutionary histories is countably infinite even
+for trivially small problems: ancestral sequences can carry arbitrarily many
+residues that are inserted and then deleted before reaching any leaf. We
+cannot enumerate. The strategy is (a) forward-simulate from the prior,
+(b) use transducer composition + null-state elimination to compute exact
+*marginal* quantities that the MCMC posterior must agree with, (c) run
+local detailed-balance checks per move type.
+
+### 2.1 `simulator.ts` — forward sampling via the TKF92 transducer
+A new module that draws a `History` from the prior, conditioned on a fixed
+tree topology and branch lengths.
+
+Algorithm:
+```
+sample_history(tree, root, branch_lengths, params, rng) -> History:
+  L_root ~ rootlengthprob(λ, μ, r)           # \rootlengthprob in main.tex
+  seq[root] ~ iid(eqm)^L_root
+  for branch (anc, desc) in preorder(tree, root):
+      M_cond = TKF92CondPairHMM(params, branch_lengths[anc, desc])
+      ψ, seq[desc] = forward_sample_cond(M_cond, seq[anc], rng)
+      pairwise[anc, desc] = StatePathToPairAlign(ψ)
+  return History(...)
+```
+
+Crucially, this uses the **conditional pair HMM** (the transducer), not the
+joint pair HMM. The transducer reads from the ancestor tape and writes to
+the descendant tape; sampling is forward, no traceback. `TKF92CondPairHMM`
+is already implemented (`tkf.ts:154`); only the forward-sampling driver is
+new (~50 lines).
+
+Tests:
+- Simulated histories pass `isValidHistory`.
+- Empirical mean root length matches analytic `\rootlengthprob` mean over
+  10⁴ replicates.
+- Empirical descendant-length distribution per branch matches the closed
+  form for short branches (`exp(-µℓ)`-type behavior at the boundaries).
+- Compatibility test: simulating from `(tree, params)` and computing
+  `makeTKFLogLikelihood` of the result reproduces the conditional pair-HMM
+  path probability up to numerical noise.
+
+### 2.2 Exact tests via transducer composition + Machine Boss oracle
+Composing per-branch conditional pair HMMs along a tree yields a
+multi-sequence HMM whose observable outputs are the leaf sequences. Internal
+residues that go through a delete on the path to every leaf become null
+states; Schur-complement null-state elimination (the same `TriadElim`
+machinery, generalized — LaTeX §"Null state elimination") collapses these
+into a finite-state-space HMM whose Forward likelihood is the **exact
+marginal** `P(leaf_seqs | tree, params)`.
+
+Two oracle quantities for small trees:
+1. **Exact marginal likelihood** `Z = P(leaf_seqs | tree, params)`.
+2. **Exact posterior over leaf-leaf alignment**
+   `P(alignment | seq_a, seq_b, tree, params)` for 2- and 3-leaf trees:
+   finite once leaf lengths are fixed.
+
+We do not reimplement transducer composition. [Machine Boss]
+(https://machineboss.org) is the oracle: it does symbolic transducer
+composition, null-state elimination, Forward likelihood, and posterior
+decoding over the composed machine. Concretely:
+
+```
+experiments/oracle/
+  build_tkf92_machine.py    # emit Machine Boss JSON for TKF92CondPairHMM
+  compose_tree.sh           # `boss compose` along tree, then `boss eliminate`
+  oracle.py                 # Python wrapper around `boss likelihood` / `posterior`
+  test_marginal_vs_boss.py  # the actual test
+```
+
+Machine Boss installation is opt-in (a slow CI job) since it's a system
+binary. `scripts/install_machineboss.sh` pins a known-good version.
+
+Pass criteria: `|log Z_evolmoves − log Z_boss| < 1e-5` for stepping-stone /
+thermodynamic-integration estimates of `Z` from MCMC.
+
+### 2.3 Stationarity test on leaf-leaf alignment marginals
+For a 2-leaf tree with short sequences (`L_a, L_b ≤ 8`, 2-letter alphabet,
+fixed branch lengths):
+1. Compute the exact posterior `P(alignment | seq_a, seq_b, params, tree)`
+   via Machine Boss — finite distribution over leaf-leaf alignments.
+2. Run MCMC for `10^5–10^6` iterations; accumulate the empirical marginal
+   over leaf-leaf alignments using the canonical-CIGAR hash that
+   `historiesAreEqual` already uses.
+3. Compare empirical to reference via L1 distance and per-cell rank tests.
+
+Pass: L1 < 0.02; no per-cell rank statistic significant at Bonferroni-
+corrected α = 0.01. Same scheme works for 3-leaf trees.
+
+### 2.4 Ergodicity check
+For a 4-leaf tree with 3 distinct topologies, start 3 chains each pinned at
+a different topology with high-likelihood alignments; verify all 3 chains
+visit all 3 topologies within `10^4` iterations under each of:
+`pruneGraft`-only, `pruneGraftAlign`-only, and a mixed cocktail. Catches
+"chain stuck in topology" bugs that ESS won't.
+
+### 2.5 Per-move Hastings-ratio consistency, two ways
+For each move (`AlignSubtree`, `PruneGraftAlign`, `PruneGraft`, `TreeScale`,
+`BranchSliding`):
+
+(a) **Analytical:** compute `log q(H' | H) − log q(H | H')` from the move's
+proposal density derivation; assert it equals the move's reported `logHR` up
+to 1e-6. Catches sign flips immediately.
+
+(b) **Empirical:** for a fixed `(H, H')` pair, run the move `N = 10^5` times
+from `H`, tally how often the result is `H'`; reverse. The ratio of
+empirical proposal frequencies should match `exp(logHR_reported)` to within
+Monte Carlo error `O(1/√N)`. Catches subtle proposal-distribution bugs that
+analytical inspection misses.
+
+### 2.6 Simulation-based calibration (SBC)
+For `R = 1000` synthetic problems drawn from the prior:
+- Run MCMC for `T` post-burn-in iterations.
+- For each scalar parameter (each branch length, tree height, total length,
+  alignment length), compute the rank of the truth in the marginal posterior.
+- Pool ranks across replicates; the histogram should be flat (Talts et al.
+  2018). Non-flatness is a calibrated, parameter-resolved signal of
+  sampler bias.
+
+## 3. Tier 2 — effectiveness experiments (the headline numbers)
+
+### 3.1 Synthetic recovery suite
+A new `experiments/benchmarks/` directory with replayable JSON configs.
+Per-replicate metrics computed on post-burn-in samples; mean ± SE over
+`R = 8` replicates per cell.
+
+| Axis | Levels |
+|---|---|
+| `n_leaves` | 4, 8, 16, 32, 64 |
+| `mean_seq_len` | 50, 100, 200, 500 |
+| `tree_height` (subs/site) | 0.1, 0.5, 1.0, 2.0 |
+| `indel_rate` (λ) | 0.005, 0.02, 0.1 |
+| `fragext` (r) | 0.0 (TKF91), 0.5, 0.9 |
+| `alphabet` | DNA, AA (LG) |
+
+Full grid is 1440 cells; in practice, full grid for `n_leaves × seq_len`
+plus a Latin-hypercube of 64 points across all axes.
+
+Per-replicate metrics:
+- **Truth recovery:** posterior probability of the true tree topology;
+  per-branch posterior credible-interval coverage of the true length;
+  per-column posterior probability that the true alignment column is in the
+  credible alignment set (soft `SP_score`).
+- **Calibration:** SBC rank histogram per scalar parameter (see 2.6).
+- **Mixing:** ESS for log-likelihood, tree height, total tree length,
+  root-PSWM entropy; ASDSF; per-branch R̂; topology-trace ESS via the
+  symmetric-difference distance autocorrelation.
+- **Throughput:** wall-clock per accepted sample, per ESS unit, per node,
+  per alignment column.
+
+### 3.2 Real-data benchmark
+A curated subset of BAliBASE RV11 (~20 families with ≤ 16 sequences and
+≤ 200 columns) where a hand-curated reference alignment exists.
+Initialize with the reference tree (or NJ) and reference alignment; run
+`10^6` iterations × 4 chains; report SP-score and column-score against
+reference, plus posterior consensus alignment. If a baseline is wanted,
+the same dataset can be run through BAli-Phy via `experiments/baselines/`
+(Snakemake recipe; user provides the binary).
+
+### 3.3 Posterior-predictive check
+After burn-in, draw `K = 100` simulated histories from the posterior using
+the §2.1 simulator; compute summary statistics (alignment length, gap-column
+fraction, mean pairwise identity, mean branch length); compare empirical
+CDFs to the observed-data values. Observed values should fall in the
+interior of the posterior-predictive distribution.
+
+### 3.4 Burn-in characterization
+For each problem size, plot log-likelihood and tree-distance traces (against
+final consensus) for 8 chains starting from: (a) the truth, (b) random NJ,
+(c) star tree, (d) maximally-wrong tree. Define burn-in as the iteration
+where between-chain variance of log-likelihood drops to within 10% of
+within-chain variance. Output `burn_in.csv` keyed by problem size; the
+runner's `--burn-in` default should be derived from this.
+
+## 4. Tier 3 — hyperparameter optimization
+
+Hyperparameters: move weights `(w_align, w_spra, w_spr, w_scale, w_slide)`
+(4 free after sum-normalization), `subtreeExpansionProb p ∈ (0, 1)`,
+`bandWidth K ∈ {16, 32, 64, 128, 256, ∞}`, `logScaleBound A ∈ (0, 1]`,
+plus (when local realignment lands) the local-envelope-length distribution
+parameters.
+
+### 4.1 Static sweep
+For each problem size in §3.1: Latin-hypercube of 64 hyperparameter configs
+× 4 replicates × `10^5` iterations. Objective: maximize
+`min(ESS_LL, ESS_topology) / wall-clock-second` subject to ASDSF < 0.01.
+Report Pareto frontier and per-axis sensitivity (PRCC).
+
+### 4.2 Adaptive proposal scaling (burn-in only)
+Robbins–Monro adaptation, off after burn-in to preserve detailed balance:
+- `logScaleBound A` → target acceptance ≈ 0.234 for `treeScale`.
+- `bandWidth K` → keep envelope-clip rate < 1% of accepted moves.
+- `subtreeExpansionProb p` → target mean subtree size ≈ √n_leaves.
+
+Requires plumbing a real burn-in flag (currently stored but not respected).
+
+### 4.3 Bayesian optimization
+After §4.1 establishes ranges, GP-EI over 5–7 dims, 64 evaluations seeded
+with the LHS results. Compare to the LHS best.
+
+### 4.4 Parallel tempering (optional)
+If single-chain mixing on hard problems (large `n_leaves`, large `r`) is
+poor, prototype Metropolis-coupled MCMC: 4 chains at temperatures
+`1, 1.2, 1.44, 1.73`, swap proposals every 100 iterations. Report
+ESS_topology gain versus 4× single-chain wall-clock cost.
+
+## 5. Required infrastructure
+
+1. `ts/simulator.ts` — TKF92 transducer-based forward simulator (§2.1).
+2. `ts/__tests__/balance.test.ts` — per-move HR consistency tests, both
+   analytical and empirical (§2.5).
+3. `experiments/oracle/` — Machine Boss harness (§2.2). Includes
+   `scripts/install_machineboss.sh` and a Python wrapper.
+4. `experiments/benchmarks/runner.ts` — replicate-aware runner with
+   simulator-driven ground truth, parallel chains via `worker_threads`,
+   replicate aggregation, JSON+CSV output schema, deterministic per-(config,
+   replicate) seed derivation.
+5. `experiments/benchmarks/configs/*.json` — one file per study.
+6. `experiments/analysis/` — Python (or R) notebook directory for post-hoc
+   plots; the TS layer emits machine-readable JSON/CSV. matplotlib/seaborn,
+   no TS plotting dep.
+7. `experiments/baselines/` — Snakemake recipe for BAli-Phy on the same data.
+8. **MCMC runner changes:** real `burnIn` semantics (currently stored,
+   never used to slice traces), an `adaptive: boolean` flag with adaptation
+   tied to burn-in window, an explicit `proposalsErrored` counter so the
+   silent-catch problem surfaces, replacement of the bare LCG with a single
+   seedable RNG type used everywhere.
+9. **CI** — manual-trigger GitHub Actions workflow for the small end of
+   §3.1; uploads JSON results as artifacts. Catches performance regressions.
+
+## 6. Recommended order of execution (value / effort)
+
+1. Fix `statistical.test.ts` to actually test detailed balance per §2.5 on
+   a 2-leaf, 2-letter, short-sequence problem. (1 day; catches the most
+   consequential bug class.)
+2. Write `ts/simulator.ts` per §2.1. (1–2 days; unlocks Tiers 1 and 2.)
+3. Stop swallowing errors silently; add `proposalsErrored` counter and
+   re-throw in test mode. (½ day.)
+4. Replace the LCG copy-paste with a single seedable RNG type. (½ day.)
+5. Wire the smallest cell of §3.1 (`n_leaves=4, len=50, height=0.5`) into
+   CI as an artifact-producing benchmark. (1–2 days; first defensible
+   "yes it works" plot.)
+6. Set up `experiments/oracle/` against a locally-built Machine Boss; run
+   §2.3 on the simplest 2-leaf problem. (2 days, mostly Machine Boss build.)
+7. Then scale: full §3.1 sweep, Tier 3 hyperparameter studies, full JAX
+   and Rust ports.
+
+The repository today can prove its primitives compute the right *individual
+numbers*. It cannot prove the chain samples from the right *distribution*.
+That is the gap this plan closes.
