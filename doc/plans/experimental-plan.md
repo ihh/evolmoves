@@ -50,10 +50,10 @@ before relying on these moves for production-grade sampling):
    the runner detect "HR already includes target" via a tag and skip its
    addition.  The HR-convention pinning tests in `statistical.test.ts`
    will flip when fixed; flipping them is the verification.
-2. **`SampleMidpoint` ↔ `logSampledMidpointProb` mathematical disagreement.**
+2. **`SampleMidpoint` ↔ `logSampledMidpointPathProb` mathematical disagreement.**
    `SampleMidpoint` (`mcmc.ts:350`) computes `logReducedProb +
    logRestoredProb` via the TKF92 triad HMM (forward DP + null-state
-   restoration); `logSampledMidpointProb` (`mcmc.ts:402`) computes
+   restoration); `logSampledMidpointPathProb` (`mcmc.ts:402`) computes
    `logP_lm + logP_mn − logP_composed`, which is the *composability gap*
    of TKF92 (i.e., would equal the conditional probability iff
    `P_joint(ℓ_lm+ℓ_mn) = P_joint(ℓ_lm) · P_cond(ℓ_mn)` pathwise — which
@@ -61,7 +61,7 @@ before relying on these moves for production-grade sampling):
    restoration coincidentally cancels the composability gap; at `r > 0`
    it doesn't, leaving a structural bias of ~4 × 10⁻⁴ to ~7 × 10⁻⁴ nats
    in HR computations for SplitAndAlign / PruneGraftAlign / AlignSubtree.
-   Fix: reformulate `logSampledMidpointProb` to mirror `SampleMidpoint`
+   Fix: reformulate `logSampledMidpointPathProb` to mirror `SampleMidpoint`
    (build TriadHMM, eliminate, compute Forward likelihood of
    `StripPath(phi_ln)`, add restoration probability).  See also the
    diagnostic walk-through in this branch's commit history.
@@ -83,7 +83,7 @@ The 275 unit tests cover primitives (trees, sequences, MSAs, pairwise
 alignments) thoroughly and verify Pair-HMM construction, Forward DPs, and
 each MCMC component returns finite, structurally valid output. `mcmc.test.ts`
 includes ground-truth-targeted tests for `SamplePaths`, `SampleMidpoint`,
-`logSampledMidpointProb`, and `logSampledMidpairProb` to ~3 decimal places.
+`logSampledMidpointPathProb`, and `logSampledMidpointAlignProb` to ~3 decimal places.
 
 The weak spots an adversarial reviewer would hit:
 - `statistical.test.ts` is misnamed: none of its five tests verify a

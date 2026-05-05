@@ -296,14 +296,14 @@ describe('AlignNodes <-> logAlignNodesProb tight consistency', () => {
 describe('SplitAndAlign <-> logSplitAndAlignProb', () => {
     /*
      * NOTE — known mathematical inconsistency between SampleMidpoint and
-     * logSampledMidpointProb.
+     * logSampledMidpointPathProb.
      *
      * SplitAndAlign uses SampleMidpoint internally for the midpoint-sampling
      * sub-step, which returns logProbMid = logReducedProb + logRestoredProb,
      * computed via TriadHMM forward DP + stochastic traceback + null-state
      * restoration.
      *
-     * logSplitAndAlignProb uses logSampledMidpointProb for the same role,
+     * logSplitAndAlignProb uses logSampledMidpointPathProb for the same role,
      * which returns
      *
      *   log P_lm + log P_mn − log P_composed
@@ -323,11 +323,11 @@ describe('SplitAndAlign <-> logSplitAndAlignProb', () => {
      *
      * Diagnosis (with seed 9001, branch lengths summing to 1.0, phi_ln =
      * SMMMME):
-     *   r = 0.0: SampleMidpoint = -6.11e-4, logSampledMidpointProb = -6.11e-4 (gap 2e-15)
-     *   r = 0.5: SampleMidpoint = -9.77e-5, logSampledMidpointProb = -7.75e-4 (gap 6.78e-4)
-     *   r = 0.9: SampleMidpoint = -1.17e-5, logSampledMidpointProb = -3.84e-4 (gap 3.73e-4)
+     *   r = 0.0: SampleMidpoint = -6.11e-4, logSampledMidpointPathProb = -6.11e-4 (gap 2e-15)
+     *   r = 0.5: SampleMidpoint = -9.77e-5, logSampledMidpointPathProb = -7.75e-4 (gap 6.78e-4)
+     *   r = 0.9: SampleMidpoint = -1.17e-5, logSampledMidpointPathProb = -3.84e-4 (gap 3.73e-4)
      *
-     * The fix is in logSampledMidpointProb (mcmc.ts:402): it should mirror
+     * The fix is in logSampledMidpointPathProb (mcmc.ts:402): it should mirror
      * SampleMidpoint's TriadHMM-based computation (build the triad HMM,
      * compute the forward likelihood of the stripped phi_ln under the
      * eliminated HMM, then add the restoration probability).  Recorded as
@@ -384,16 +384,16 @@ describe('SplitAndAlign <-> logSplitAndAlignProb', () => {
             expect(Number.isFinite(computed)).toBe(true);
             // Loose pin: gap should not exceed 0.01 nats on these fixtures.
             // Empirically ~7e-4 today.  Tighten to 8 decimals once
-            // logSampledMidpointProb is reformulated; see test docblock.
+            // logSampledMidpointPathProb is reformulated; see test docblock.
             expect(Math.abs(computed - logProb)).toBeLessThan(0.01);
         }
     });
 
-    it('logSampledMidpointProb agrees with SampleMidpoint at r=0 (composable regime)', () => {
+    it('logSampledMidpointPathProb agrees with SampleMidpoint at r=0 (composable regime)', () => {
         // At r=0 (TKF91), the InsDel geometric series in null restoration
         // exactly cancels the (P_lm · P_mn)/P_joint_ln "composability gap",
         // so the two formulas coincide.  Pin this so a future fix to
-        // logSampledMidpointProb doesn't accidentally break the r=0 case.
+        // logSampledMidpointPathProb doesn't accidentally break the r=0 case.
         const params = dnaParams({ lambda: 0.02, mu: 0.025, r: 0.0 });
         const history = fiveLeafHistory();
         const f = history.nodeName.nameToNode.get('f')!;
