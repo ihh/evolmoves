@@ -7,6 +7,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { TKF92Params } from '../tkf';
 import { historyToCigarTree } from '../cigartree';
+import { seededRNG } from '../rng';
 import stringify from 'fast-json-stable-stringify';
 
 const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
@@ -76,11 +77,7 @@ function historiesAreEqual(h1: any, h2: any): boolean {
 describe('TreeScaling move', () => {
     it('scales all branch lengths by the same factor', () => {
         const history = makeTestHistory();
-        let state = 42;
-        const rng = () => {
-            state = (state * 1103515245 + 12345) & 0x7fffffff;
-            return state / 0x7fffffff;
-        };
+        const rng = seededRNG(42);
         const { h_prime } = TreeScaling(rng, history, 0.5);
 
         // All branches should be scaled by the same factor
@@ -94,11 +91,7 @@ describe('TreeScaling move', () => {
 
     it('produces a valid history', () => {
         const history = makeTestHistory();
-        let state = 99;
-        const rng = () => {
-            state = (state * 1103515245 + 12345) & 0x7fffffff;
-            return state / 0x7fffffff;
-        };
+        const rng = seededRNG(99);
         const { h_prime } = TreeScaling(rng, history, 0.3);
         expect(isValidHistory(h_prime)).toBe(true);
     });
@@ -107,11 +100,7 @@ describe('TreeScaling move', () => {
 describe('BranchSliding move', () => {
     it('conserves total length on the path', () => {
         const history = makeTestHistory();
-        let state = 77;
-        const rng = () => {
-            state = (state * 1103515245 + 12345) & 0x7fffffff;
-            return state / 0x7fffffff;
-        };
+        const rng = seededRNG(77);
         const result = BranchSliding(rng, history);
         expect(result).not.toBeNull();
         if (!result) return;
@@ -125,11 +114,7 @@ describe('BranchSliding move', () => {
 
     it('has symmetric proposal (logHR = 0)', () => {
         const history = makeTestHistory();
-        let state = 55;
-        const rng = () => {
-            state = (state * 1103515245 + 12345) & 0x7fffffff;
-            return state / 0x7fffffff;
-        };
+        const rng = seededRNG(55);
         const result = BranchSliding(rng, history);
         expect(result).not.toBeNull();
         if (!result) return;
@@ -237,4 +222,36 @@ describe('MCMC Runner', () => {
         const result = runMCMC(history, config);
         expect(isValidHistory(result.finalHistory)).toBe(true);
     });
+
+    it('initialises errorCounts to zero for every move type', () => {
+        const config = makeConfig({ numIterations: 5 });
+        const history = makeTestHistory();
+        const result = runMCMC(history, config);
+        for (const move of ['alignSubtree', 'pruneGraftAlign', 'pruneGraft', 'treeScale', 'branchSlide']) {
+            expect(result.trace.errorCounts.has(move)).toBe(true);
+            expect(result.trace.errorCounts.get(move)).toBe(0);
+        }
+    });
+
+    it('discards burn-in records from the trace but keeps full acceptance counts', () => {
+        const config = makeConfig({ numIterations: 20, thinning: 1, burnIn: 10 });
+        const history = makeTestHistory();
+        const result = runMCMC(history, config);
+
+        // 20 iterations, thinning=1 => 20 thinned records produced; first 10 are burn-in.
+        expect(result.trace.burnInRecords).toBe(10);
+        expect(result.trace.logLikelihood.length).toBe(10);
+        expect(result.trace.sampledHistories.length).toBe(10);
+
+        // Acceptance counters tally over all 20 iterations regardless of burn-in.
+        const totalProposed = Array.from(result.trace.acceptanceRates.values())
+            .reduce((s, v) => s + v.proposed, 0);
+        expect(totalProposed).toBe(20);
+    });
+
+    // strictMoves and the catch-and-count fallback are verified by inspection
+    // of mcmc-runner.ts: the catch block sets errorCounts when strictMoves is
+    // false and re-throws when true.  A behavioural test would require mocking
+    // an internal helper to throw deterministically; defer that until we have
+    // a documented fault path we want to keep regressed-against.
 });
