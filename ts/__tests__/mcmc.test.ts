@@ -1,7 +1,7 @@
 import stringify from 'fast-json-stable-stringify';
 import { History, parseTreeAndMSA, historyToStockholm, DeleteBranch, MergeBranches, isValidHistory } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
-import { SampleSubtree, SamplePaths, logSampledPathsProb, SampleMidpoint, logSampledMidpointProb, logSampledMidpairProb, BranchPaths,
+import { SampleSubtree, SamplePaths, logSampledPathsProb, SampleMidpoint, logSampledMidpointPathProb, logSampledMidpointAlignProb, BranchPaths,
     isBranchPathsConsistentWithSeqLen, AlignNodes, logAlignNodesProb, SplitAndAlign, logSplitAndAlignProb, makeTKFLogLikelihood, AlignSubtree, PruneGraft, PruneGraftAlign } from '../mcmc';
 import { BranchKey, makeBranchKey, Children, Parent, GetTreeNodes } from '../tree';
 import { BuildMSA } from '../history';
@@ -489,11 +489,11 @@ describe ('MCMC kernel moves', () => {
         expect(logProb).toBeCloseTo(expectedSampleMidpointLogProb, 5);  // 5 digits of precision
     });
 
-    // Test logSampledMidpointProb for the SampleMidpoint example yields the same log-probability as returned by SampleMidpoint
+    // Test logSampledMidpointPathProb for the SampleMidpoint example yields the same log-probability as returned by SampleMidpoint
     it('computes correct log probability for sampled midpoint', () => {
         const rng = mockRNG();
         const [phi_fm, phi_me, H_m, logProb] = SampleMidpoint(rng, f, m, e, H_abcdefg, SMDMME_path, 0.99, tkfParams);
-        const computedLogProb = logSampledMidpointProb(f, m, e, H_m, SMDMME_path, phi_fm, phi_me, tkfParams);
+        const computedLogProb = logSampledMidpointPathProb(f, m, e, H_m, SMDMME_path, phi_fm, phi_me, tkfParams);
         
         // The computed log probability should match the one returned by SampleMidpoint
         // We only check to three significant figures... the justification being that TKF92 only approximately satisfies Chapman-Kolmogorov
@@ -502,19 +502,19 @@ describe ('MCMC kernel moves', () => {
         expect(computedLogProb).toBeCloseTo(expectedSampleMidpointLogProb, 3);
     });
 
-    // Test logSampledMidpairProb for the SampleMidpoint example yields a log-probability close to the log-probability returned by SampleMidpoint
+    // Test logSampledMidpointAlignProb for the SampleMidpoint example yields a log-probability close to the log-probability returned by SampleMidpoint
     it('computes correct log probability for sampled midpoint pair', () => {
         const rng = mockRNG();
         const [phi_fm, phi_me, H_m, logProb] = SampleMidpoint(rng, f, m, e, H_abcdefg, SMDMME_path, 0.99, tkfParams);
         
-        // logSampledMidpairProb calculates the log probability of the midpoint alignment pair
+        // logSampledMidpointAlignProb calculates the log probability of the midpoint alignment pair
         // This tests the consistency between the sampling and probability calculation
-        const computedMidpairLogProb = logSampledMidpairProb(f, m, e, H_m, tkfParams);
+        const computedMidpairLogProb = logSampledMidpointAlignProb(f, m, e, H_m, tkfParams);
         
         // The midpair probability should be related to the SampleMidpoint probability
         // Note: these may not be exactly equal as they measure slightly different things:
         // - SampleMidpoint returns the probability of the specific paths chosen
-        // - logSampledMidpairProb returns the probability of the pairwise alignments (sums over the paths)
+        // - logSampledMidpointAlignProb returns the probability of the pairwise alignments (sums over the paths)
         
         expect(computedMidpairLogProb).toBeCloseTo(expectedSampleMidpointLogProb, 3);
     });
@@ -564,7 +564,7 @@ describe ('MCMC kernel moves', () => {
             rng, f, m, e, x, H_abcdefg, H_xyz, SMDMME_path, 0.99, 1.0, guideMSA, Infinity, null, tkfParams
         );
         // Verify the midpoint probability component matches
-        const logMidProb = logSampledMidpointProb(f, m, e, h_result, SMDMME_path, phi_lm, phi_mn, tkfParams);
+        const logMidProb = logSampledMidpointPathProb(f, m, e, h_result, SMDMME_path, phi_lm, phi_mn, tkfParams);
         expect(logMidProb).toBeCloseTo(expectedSampleMidpointLogProb, 3);
         // Verify the alignment probability component
         const a_mx = h_result.pairwise.get(m, x)!;

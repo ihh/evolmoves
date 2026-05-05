@@ -399,7 +399,7 @@ export function SampleMidpoint(
  * @param params TKF92 model parameters
  * @returns Log probability of the midpoint configuration
  */
-export function logSampledMidpointProb(
+export function logSampledMidpointPathProb(
   l: Node,
   m: Node,
   n: Node,
@@ -440,7 +440,7 @@ export function logSampledMidpointProb(
  * @param params TKF92 model parameters
  * @returns Log probability of the midpoint alignment pair
  */
-export function logSampledMidpairProb(
+export function logSampledMidpointAlignProb(
   l: Node,
   m: Node,
   n: Node,
@@ -718,7 +718,7 @@ export function logSplitAndAlignProb(
   const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, history, guideMSA, envcoords);
 
   // Compute the probability of the midpoint sampling
-  const logProbMid = logSampledMidpointProb(l, m, n, history, phi_ln, phi_lm, phi_mn, params);
+  const logProbMid = logSampledMidpointPathProb(l, m, n, history, phi_ln, phi_lm, phi_mn, params);
 
   // Compute the probability of the alignment for (m, x)
   const logProbAlign = logAlignNodesProb(m, x, history, phi_mx, guidepair, K, envcoords_mx, params);
@@ -1222,8 +1222,8 @@ export function PruneGraft(
       h_prime = AddBranch(m, x, h_m, history_x, l_mx, a_mx);
 
       // Compute the proposal probabilities
-      const log_h1 = logSampledMidpairProb(l, m, n, h_prime, params);
-      const log_h2 = logSampledMidpairProb(i, j, k, history, params);
+      const log_h1 = logSampledMidpointAlignProb(l, m, n, h_prime, params);
+      const log_h2 = logSampledMidpointAlignProb(i, j, k, history, params);
 
       // Compute the Hastings ratio
       const logTarget = makeTKFLogLikelihood(params);

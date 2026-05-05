@@ -2201,10 +2201,10 @@ the other to calculate the probability of the proposed move.
 
 \begin{itemize}
     \item \algoref{samplepaths}, \algoref{samplepathsprob}: given pairwise alignments along a set of branches, sample the corresponding state paths
-    \item \algoref{samplemid}, \algoref{samplemidprob}: given a state path along a branch, sample a midpoint
+    \item \algoref{samplemidpoint}, \algoref{samplemidpointpathprob}: given a state path along a branch, sample a midpoint
 \end{itemize}
 
-Relatedly, \algoref{samplemidpairprob} gives the probability that sampling state paths conditional on pairwise alignments (\algoref{samplepaths}) then sampling the split of those paths (\algoref{samplemid}) will yield a particular pair of pairwise alignments.
+Relatedly, \algoref{samplemidpointalignprob} gives the probability that sampling state paths conditional on pairwise alignments (\algoref{samplepaths}) then sampling the split of those paths (\algoref{samplemidpoint}) will yield a particular pair of pairwise alignments.
 
 Some of the MCMC moves themselves fall into this paired proposal/probability category too:
 
@@ -2259,7 +2259,7 @@ Some of the MCMC moves themselves fall into this paired proposal/probability cat
 
 \begin{algorithm}
 \caption{$\samplemidpoint(l,m,n,\history^{(ln)},\statepath^{(ln)},\ell_{lm},\params)$}
-\alglabel{samplemid}
+\alglabel{samplemidpoint}
 \index{\samplemidpoint}
 \algrequire{A history, the location of a branch's midpoint to sample, a state path on that branch, and related parameters}
 \algensure{State paths and posterior probability}
@@ -2282,7 +2282,7 @@ Some of the MCMC moves themselves fall into this paired proposal/probability cat
 
 \begin{algorithm}
 \caption{$\samplemidpointpathprob(l,m,n,\history,\statepath,\params)$}
-\alglabel{samplemidprob}
+\alglabel{samplemidpointpathprob}
 \index{\samplemidpointpathprob}
 \algrequire{A state path-labeled history, with two adjacent branches specified}
 \algensure{The probability of their state path split}
@@ -2306,7 +2306,7 @@ Some of the MCMC moves themselves fall into this paired proposal/probability cat
 
 \begin{algorithm}
 \caption{$\samplemidpointalignprob(l,m,n,\history,\params)$}
-\alglabel{samplemidpairprob}
+\alglabel{samplemidpointalignprob}
 \index{\samplemidpointalignprob}
 \algrequire{A history, with two adjacent branches specified}
 \algensure{The probability of their pairwise alignment split}
