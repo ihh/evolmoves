@@ -10,6 +10,37 @@ EvolMoves implements a Markov Chain Monte Carlo (MCMC) kernel for joint Bayesian
 - Implement subtree realignment, subtree prune-and-regraft (SPR/SPRA), and other MCMC moves
 - Provide a reference implementation in TypeScript with comprehensive tests
 
+## LaTeX is the definitive specification — DO NOT EDIT WITHOUT EXPLICIT PERMISSION
+
+`doc/tex/main.tex` is the **authoritative algorithmic specification** for this
+project.  It is treated as definitive: if the LaTeX and the TypeScript
+disagree, the LaTeX is right and the TypeScript is the bug.
+
+You (the agent) MUST NOT edit `doc/tex/main.tex` (or any file under
+`doc/tex/`) without **explicit prior permission from the human author**.
+Permission is granted on a per-change basis, and only after you have
+submitted a written proposal that:
+
+1. Quotes the exact passage(s) of LaTeX you propose to change.
+2. Describes the proposed amendment, with the new text in full.
+3. Explains why the change is necessary (e.g. evidence of a bug in the
+   algorithm, with reproducible numerical or structural diagnostics).
+4. Identifies any TypeScript code, tests, or downstream documentation
+   that would need to be updated to match.
+
+Do not stage, commit, or push any LaTeX edits before you have a clear
+"approved" reply.  If a fix is needed for a bug discovered in an
+algorithm, the order of operations is: **propose the LaTeX amendment
+first; await approval; apply the LaTeX edit; then update the TypeScript
+to match the new LaTeX**.  Code-first fixes that diverge from the spec
+are not acceptable, even if the code "works".
+
+Cosmetic LaTeX cleanups (typo fixes, label-rename consistency, prose
+clarifications) follow the same rule: propose first, apply after
+approval.  This includes the existing `\alglabel{}` / `\algoref{}`
+inconsistencies noted in the cross-reference table — they are flagged
+for a future proposed cleanup, not acted on unilaterally.
+
 ## Build & Test
 
 ```bash
@@ -156,8 +187,8 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | **Sample paths** (Alg samplepaths) | `\samplepaths` | `mcmc.ts`: `SamplePaths()` |
 | **Sampled paths prob** (Alg samplepathsprob) | `\sampledpathsprob` | `mcmc.ts`: `logSampledPathsProb()` |
 | **Sample midpoint** (Alg samplemid) | `\samplemidpoint` | `mcmc.ts`: `SampleMidpoint()` |
-| **Sampled midpoint path prob** (Alg samplemidprob) | `\samplemidpointpathprob` | `mcmc.ts`: `logSampledMidpointProb()` |
-| **Sampled midpoint align prob** (Alg samplemidpairprob) | `\samplemidpointalignprob` | `mcmc.ts`: `logSampledMidpairProb()` |
+| **Sampled midpoint path prob** (Alg samplemidprob) | `\samplemidpointpathprob` | `mcmc.ts`: `logSampledMidpointPathProb()` |
+| **Sampled midpoint align prob** (Alg samplemidpairprob) | `\samplemidpointalignprob` | `mcmc.ts`: `logSampledMidpointAlignProb()` |
 | **Sample subtree** (Alg samplesubtree) | `\samplesubtree` | `mcmc.ts`: `SampleSubtree()` |
 | **Align nodes** (sec "Align node to node", Alg alignnodes) | `\alignnodes` | `mcmc.ts`: `AlignNodes()` |
 | **Align nodes prob** (Alg alignnodesprob) | `\alignnodesprob` | `mcmc.ts`: `logAlignNodesProb()` |
@@ -196,7 +227,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 - Felsenstein pruning algorithm
 - Alignment envelopes (full, banded, local)
 - History manipulation (add/delete/split/merge branches, build MSA)
-- MCMC components: SamplePaths, SampleMidpoint, logSampledMidpointProb, logSampledMidpairProb
+- MCMC components: SamplePaths, SampleMidpoint, logSampledMidpointPathProb, logSampledMidpointAlignProb
 - MCMC components: AlignNodes, logAlignNodesProb, SplitAndAlign, logSplitAndAlignProb
 - MCMC moves: AlignSubtree, PruneGraftAlign, PruneGraft
 - CIGAR tree encoding
@@ -208,7 +239,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 ### Open issues surfaced by the new tests
 
 - **MH-acceptance double-count.** Both `AlignSubtree` (`mcmc.ts:949-952`) and `PruneGraftAlign` (`mcmc.ts:1097-1101`) fold the target log-likelihood ratio `logTarget(h_prime) - logTarget(history)` into their returned `logHastingsRatio`. The runner (`mcmc-runner.ts:231,326-327,336-337`) then ADDS the target ratio again. The `statistical.test.ts` "AlignSubtree logHastingsRatio convention" tests pin the current behaviour so any unilateral fix on one side surfaces here. Either the moves should drop their internal target-ratio addition, OR the runner should skip its target-ratio addition for these moves; pick one and update the test.
-- **`SampleMidpoint` ↔ `logSampledMidpointProb` mathematical disagreement.** `SampleMidpoint` (`mcmc.ts:350`) computes `logProb = logReducedProb + logRestoredProb` via the TKF92 triad HMM (forward DP on the eliminated triad + stochastic null-state restoration). `logSampledMidpointProb` (`mcmc.ts:402`) computes `logP_lm + logP_mn − logP_composed` using path transition probabilities under joint(ℓ_lm), conditional(ℓ_mn), and joint(ℓ_lm+ℓ_mn). The latter is *not* a conditional probability — it is the deviation of TKF92 from "composability" (i.e., from the property `P_joint(ℓ_lm+ℓ_mn) = P_joint(ℓ_lm) · P_cond(ℓ_mn)` which would have to hold pathwise for the formula to recover the conditional). Empirical disagreement (seed 9001, branch lengths 0.5+0.5, φ_ln = SMMMME): r=0.0 → 2e-15 (agreement, structural coincidence between the InsDel geometric series and the composability gap); r=0.5 → 6.78e-4 nats; r=0.9 → 3.73e-4 nats. The fix is to reformulate `logSampledMidpointProb` to mirror `SampleMidpoint`'s triad-HMM construction (build TriadHMM, eliminate, compute Forward likelihood of `StripPath(phi_ln)`, add restoration probability). Until then, `SplitAndAlign`/`PruneGraftAlign`/`AlignSubtree` HR computations carry a small but structural bias for `r > 0`. The matching test `logSplitAndAlignProb roughly tracks SplitAndAlign log-prob` in `statistical.test.ts` documents this with a loose pin (and a tight pin at r=0).
+- **`SampleMidpoint` ↔ `logSampledMidpointPathProb` mathematical disagreement.** `SampleMidpoint` (`mcmc.ts:350`) computes `logProb = logReducedProb + logRestoredProb` via the TKF92 triad HMM (forward DP on the eliminated triad + stochastic null-state restoration). `logSampledMidpointPathProb` (`mcmc.ts:402`) computes `logP_lm + logP_mn − logP_composed` using path transition probabilities under joint(ℓ_lm), conditional(ℓ_mn), and joint(ℓ_lm+ℓ_mn). The latter is *not* a conditional probability — it is the deviation of TKF92 from "composability" (i.e., from the property `P_joint(ℓ_lm+ℓ_mn) = P_joint(ℓ_lm) · P_cond(ℓ_mn)` which would have to hold pathwise for the formula to recover the conditional). Empirical disagreement (seed 9001, branch lengths 0.5+0.5, φ_ln = SMMMME): r=0.0 → 2e-15 (agreement, structural coincidence between the InsDel geometric series and the composability gap); r=0.5 → 6.78e-4 nats; r=0.9 → 3.73e-4 nats. The same composability flaw is present in `logSampledMidpointAlignProb` (`mcmc.ts:443`), the alignment-level analogue used by `\prunegraft`'s HR. Until the LaTeX `\samplemidpointpathprob` and `\samplemidpointalignprob` algorithms are amended (see policy below) and the corresponding TS functions reformulated to mirror `\samplemidpoint`'s triad-HMM construction, `SplitAndAlign`/`PruneGraftAlign`/`AlignSubtree`/`PruneGraft` HR computations carry a small but structural bias for `r > 0`. The matching test `logSplitAndAlignProb roughly tracks SplitAndAlign log-prob` in `statistical.test.ts` documents this with a loose pin (and a tight pin at r=0).
 
 ### Tests Not Yet Written (commented-out placeholders in mcmc.test.ts:521-583)
 The following MCMC functions are implemented but lack dedicated test cases:
