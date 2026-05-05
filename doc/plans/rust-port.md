@@ -28,7 +28,7 @@ rust/
       submat.rs       # RateMatrix trait, Dense, Blocky
       hmm.rs          # PairHMM trait
       smide.rs        # SmideForwardMatrix; SIMD via std::simd
-      tkf.rs          # TKF92Joint, TKF92Cond, Triad
+      tkf.rs          # TKF92Joint, TKF92Cond, Triad, TriadGapHmm + TriadGapBlockMatrix
       envelope.rs
       felsenstein.rs
       history.rs      # AddBranch / DeleteBranch / SplitBranch / etc.
@@ -67,7 +67,12 @@ several allocations and indirections that are hot-path:
    `BranchId: u32` indexes `Vec`s. **Biggest single win.**
 2. **Reuse DP buffers.** `SmideForwardMatrix` allocates `Lx × Ly × 3` per
    call. In Rust, hold a thread-local `Vec<f64>` resized to the bin size
-   and reused across thousands of calls.
+   and reused across thousands of calls. The same applies to
+   `TriadGapBlockMatrix` (the smaller `(d_max+1) × (s_max+1) × K` 3D buffer
+   for the triad gap subgraph DP, with `K ∈ {9, 11}` depending on anchor
+   set): allocate once per `(X, Y)` anchor pair per
+   `\samplemidpointalignprob` call, fill over the maximum `(d, s)` seen in
+   that bucket, then read back for each gap block.
 3. **SIMD log-sum-exp.** AVX2/NEON 4-wide via `std::simd`; stream over the
    inner `j` loop. The TS code repeatedly builds `Array(n).fill(-Infinity)`
    — in Rust we keep one buffer and `slice.fill(f64::NEG_INFINITY)`.
@@ -81,6 +86,20 @@ several allocations and indirections that are hot-path:
 6. **Stack-allocated small alphabets.** For DNA (`A=4`), use `[f64; 4]`
    everywhere instead of `Vec<f64>`. Generic over `const A: usize` where it
    helps; specialized to 4 and 20 for the public API.
+7. **Specialized triad gap DP.** Like the SMIDE kernel, the triad gap-block
+   2D Forward (`tkf.rs: TriadGapBlockMatrix`) deserves a dedicated
+   implementation rather than reusing a generic Pair HMM Forward. Reasons:
+   (a) the dummy alphabet eliminates emission lookups and PSWM
+   multiplications from the inner loop; (b) the state set is small
+   (≤ 11) and the state types are known statically (no M-type), so the
+   per-cell update specializes to two cheap LSE-of-row-products; (c) the
+   bucket-keyed reuse pattern (one DP fill per `(X, Y)` per
+   align-prob call, sized to the max `(d, s)` in that bucket) is cleanly
+   expressed when the kernel owns its own scratch buffer. The TS
+   reference implementation in `tkf.ts: TriadGapBlockMatrix` does the DP
+   straightforwardly and is a faithful starting point for the Rust port,
+   but the port should layer on the bucket cache and the specialized
+   inner loop.
 
 ## 5. Critical equivalence tests
 
@@ -149,8 +168,11 @@ Tier-by-tier mirror of the TS layering:
    structural; equivalence-tested against TS.
 3. `hmm.rs`, `smide.rs`, `envelope.rs`. The first numerically interesting
    modules; equivalence-tested on the existing fixtures.
-4. `tkf.rs`, `felsenstein.rs`. Validate against the TS test outputs and
-   (separately) against the JAX port if it lands first.
+4. `tkf.rs` (including `TriadGapHmm` + `TriadGapBlockMatrix`),
+   `felsenstein.rs`. Validate against the TS test outputs and (separately)
+   against the JAX port if it lands first. For `TriadGapBlockMatrix`
+   specifically, parity-test against the TS reference on a randomly chosen
+   set of `(triad branch lengths, anchor set, X, Y, d, s)` tuples.
 5. `history.rs`. Mostly bookkeeping; the `BuildMSA` order matters.
 6. `mcmc.rs`. Each move ported with a per-move equivalence test that runs
    identical RNG draws against the TS implementation.

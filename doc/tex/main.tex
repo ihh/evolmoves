@@ -166,6 +166,14 @@
 \newcommand\splittriadpathtojointcondpaths{{\tt SplitTriadPathToJointCondPaths}}
 \newcommand\composetriadpathfromjointcondpaths{{\tt ComposeTriadPathFromJointCondPaths}}
 \newcommand\singletraceback{{\tt SingleTraceback}}
+\newcommand\triadgaphmm{{\tt TriadGapHMM}}
+\newcommand\triadgapblockprob{{\tt TriadGapBlockProb}}
+\newcommand\anchorwalklm{{\tt AnchorWalkLM}}
+\newcommand\anchorwalkln{{\tt AnchorWalkLN}}
+\newcommand\anchorset{\mathcal{A}}
+\newcommand\dummyalph{{\tt dummy}}
+\newcommand\dummyemission{e^{\circ}}
+\newcommand\anchorgapblock{(X,Y,d,s)}
 
 \newcommand\alignnodes{{\tt AlignNodes}}
 \newcommand\alignnodesprob{{\tt AlignNodesProb}}
@@ -1719,6 +1727,91 @@ In detail,
 \end{eqnarray*}
 
 
+\subsubsection{Triad gap subgraph as a Pair HMM}
+\seclabel{triadgaphmm}
+\index{\triadgaphmm}
+\index{\triadgapblockprob}
+\index{Anchor set ($\anchorset$)}
+
+Suppose we restrict attention to those triad-HMM paths that visit a designated subset of triad states, called the {\em anchor set} $\anchorset \subset \states$, in a given order; and that, between consecutive visits to states in $\anchorset$, the path traverses only states {\em outside} $\anchorset$.
+We call each such between-anchors segment a {\em gap block}.
+By construction, every gap block emits some number of mid-symbol $\del$'s (equivalently, $l$-residues), some number of mid-symbol $\ins$'s (equivalently, $n$-residues), and possibly some null $\insdel$ states (which we will eliminate);
+no $\mat$ mid-symbol can occur in a gap block, since every triad state that emits a $\mat$ mid-symbol (i.e. $\matmat$) carries an $m$-residue aligned to both $l$ and $n$ and would therefore be an anchor in any reasonable choice of $\anchorset$.
+
+We now construct a Pair HMM whose Forward likelihood, evaluated on dummy length-$d$ ``ancestor'' and length-$s$ ``descendant'' sequences, equals the sum of triad path probabilities over all gap-block paths from a given start anchor $X$ to a given end anchor $Y$, emitting exactly $d$ mid-symbol $\del$'s and $s$ mid-symbol $\ins$'s in some order.
+The two Pair HMM axes correspond to the $l$-only and $n$-only residue counts within the gap block;
+emissions are dummy because we only need to sum transition probabilities (the substitution-model emissions belong elsewhere, and are folded in separately by whichever caller invokes the gap-block sum).
+
+The construction is given in \algoref{TriadGapHMM}. The gap-block probability is then
+\[
+\triadgapblockprob(M_{\mbox{triad}},\anchorset,X,Y,d,s)
+=
+\forwardlikelihood\left(\forwardmatrix(\mathbf{1}^{(d)}, \mathbf{1}^{(s)}, V, \triadgaphmm(M_{\mbox{triad}},\anchorset,X,Y))\right)
+\]
+where $\mathbf{1}^{(L)}$ denotes a length-$L$ position-specific weight matrix (PSWM) over the singleton dummy alphabet, with every entry equal to $1$,
+and $V \equiv 1$ is the full envelope (\fullenvelope).
+
+\begin{algorithm}
+\caption{$\triadgaphmm(M_{\mbox{triad}},\anchorset,X,Y)$}
+\alglabel{TriadGapHMM}
+\index{\triadgaphmm}
+\algrequire{A triad HMM
+$M_{\mbox{triad}}=(\states^{\mbox{triad}},\{\mat,\ins,\del\},{\bf t}^{\mbox{triad}},{\bf e}^{\mbox{triad}},\statetype^{\mbox{triad}})$,
+an anchor set $\anchorset \subset \states^{\mbox{triad}} \setminus \{\triadstart,\triadend\}$,
+and entry/exit anchors $X,Y \in \anchorset$.}
+\algensure{A Pair HMM whose Forward likelihood (with dummy length-$d$, length-$s$ unit PSWM inputs) is the sum of $M_{\mbox{triad}}$ path probabilities over all paths $X \to (d\ \del\mbox{-emissions and }s\ \ins\mbox{-emissions in some order, with no intermediate visit to }\anchorset) \to Y$.}
+\begin{algorithmic}
+\State $M' \gets \eliminatestates(M_{\mbox{triad}},\{k \in \states^{\mbox{triad}} : \statetype^{\mbox{triad}}(k) = \nul\})$ \Comment{Schur-complement out null states ($\insdel$ when not itself in $\anchorset$)}
+\State Let $(\states^{\mbox{triad}},\{\mat,\ins,\del\},{\bf t}',{\bf e}^{\mbox{triad}},\statetype^{\mbox{triad}}) \gets M'$
+\State $\states^{\mbox{gap}} \gets (\states^{\mbox{triad}} \setminus \anchorset) \setminus \{\triadstart,\triadend\}$
+\State Pick fresh symbols $S^{\mbox{gap}}$ and $E^{\mbox{gap}}$
+\State $\states \gets \{ S^{\mbox{gap}} \} \cup \states^{\mbox{gap}} \cup \{ E^{\mbox{gap}} \}$
+\State $\alphabet \gets \dummyalph = \{ \bullet \}$
+\For{$k \in \states^{\mbox{gap}}$}
+  \State \Comment{Reclassify $\statetype$ from the $(l,n)$ emission perspective:}
+  \State \If{entry to $k$ in $M'$ emits one $l$-residue and one $n$-residue}
+    \State $\statetype(k) \gets \mat$
+  \ElsIf{entry to $k$ emits one $l$-residue and no $n$-residue}
+    \State $\statetype(k) \gets \del$
+  \ElsIf{entry to $k$ emits no $l$-residue and one $n$-residue}
+    \State $\statetype(k) \gets \ins$
+  \Else
+    \State $\statetype(k) \gets \nul$ \Comment{should not occur after the Schur step}
+  \EndIf
+\EndFor
+\State $\statetype(S^{\mbox{gap}}) \gets \sta$, \quad $\statetype(E^{\mbox{gap}}) \gets \fin$
+\State \Comment{Concretely (excluding any anchors): $\statetype(\matmat)=\mat$; $\statetype(\matdel)=\del$; $\statetype(\insmat)=\ins$; $\statetype(\stains)=\statetype(\matins)=\statetype(\insins)=\ins$; $\statetype(\delsta)=\statetype(\delmat)=\statetype(\delins)=\statetype(\deldel)=\del$.}
+\For{$k \in \states^{\mbox{gap}}$}
+  \State $\dummyemission_k(\bullet,\bullet) \gets 1$ \,\textbf{if}\, $\statetype(k)=\mat$;\; $\dummyemission_k(\bullet,\epsilon) \gets 1$ \,\textbf{if}\, $\statetype(k)=\del$;\; $\dummyemission_k(\epsilon,\bullet) \gets 1$ \,\textbf{if}\, $\statetype(k)=\ins$
+  \State All other $\dummyemission_k$ entries are $0$
+\EndFor
+\State $\dummyemission_{S^{\mbox{gap}}}(\epsilon,\epsilon) \gets 1$, \quad $\dummyemission_{E^{\mbox{gap}}}(\epsilon,\epsilon) \gets 1$
+\State \Comment{Build the transition matrix ${\bf t}$:}
+\State $t_{S^{\mbox{gap}},k} \gets t'_{X,k}$ for $k \in \states^{\mbox{gap}}$
+\State $t_{S^{\mbox{gap}},E^{\mbox{gap}}} \gets t'_{X,Y}$ \Comment{the empty (no-residue) gap block}
+\State $t_{k,k'} \gets t'_{k,k'}$ for $k,k' \in \states^{\mbox{gap}}$
+\State $t_{k,E^{\mbox{gap}}} \gets t'_{k,Y}$ for $k \in \states^{\mbox{gap}}$
+\State All other ${\bf t}$ entries (rows of $E^{\mbox{gap}}$, columns of $S^{\mbox{gap}}$, transitions to or from $(\anchorset \cup \{\triadstart,\triadend\})\setminus\{X,Y\}$) are $0$
+\\
+\Return $(\states,\dummyalph,{\bf t},\dummyemission,\statetype)$
+\end{algorithmic}
+\end{algorithm}
+
+The construction is intentionally written using the existing $\forwardmatrix$ and $\forwardlikelihood$ primitives so that its correctness can be verified directly against the Pair HMM Forward algorithm of \secref{forward}.
+In practice, however, the gap-block DP is a hot path during MCMC,
+the dummy alphabet means the inner loop reduces to plain transition-matrix sums (no emission lookups, no PSWM multiplications),
+and the gap subgraph is small (at most $9$ emitting states across both numerator and denominator anchor sets, after $\insdel$-elimination).
+We therefore recommend a separate, dedicated implementation of the gap-block 2D DP rather than reusing the general $\smide$ Forward kernel of \secref{forward}, in the same spirit as the dedicated single-sequence HMM Forward kernel recommended in \secref{forward} for the triad HMM.
+This dedicated kernel may be implemented as follows:
+\begin{itemize}
+  \item Precompute the sub-Pair-HMM transition matrix
+  $\triadgaphmm(M_{\mbox{triad}},\anchorset,X,Y)$ once for each $(X,Y) \in \anchorset \times \anchorset$ that occurs in the alignment;
+  \item Fill the 2D DP matrix $F(d,s,k)$ once over the maximum $(d,s)$ encountered for that $(X,Y)$ pair;
+  \item Read $F(d,s,E^{\mbox{gap}})$ for each gap block of size $(d,s)$ between anchors $(X,Y)$.
+\end{itemize}
+A single fill of $F$ over the $(d_{\mbox{max}}+1) \times (s_{\mbox{max}}+1) \times |\states|$ tensor amortises across all gap blocks with the same $(X,Y)$; gap blocks with smaller $(d,s)$ are read out of the same matrix.
+The recurrence is the standard Pair HMM Forward recurrence of \secref{forward} restricted to the dummy alphabet,
+where the $\mat$-type contribution is absent for the numerator gap subgraph (no $\mat$-typed gap state) and reduces to a single state ($\matmat$, in the role of an $E^{\mbox{gap}}$ approached via the residue-count $(d,s)$) for the denominator.
 
 
 \subsection{Implementation notes}
@@ -2284,22 +2377,76 @@ Some of the MCMC moves themselves fall into this paired proposal/probability cat
 \caption{$\samplemidpointpathprob(l,m,n,\history,\statepath,\params)$}
 \alglabel{samplemidpointpathprob}
 \index{\samplemidpointpathprob}
-\algrequire{A state path-labeled history, with two adjacent branches specified}
-\algensure{The probability of their state path split}
+\algrequire{A state path-labeled history with two adjacent branches $(l,m)$ and $(m,n)$ specified}
+\algensure{The probability that \algoref{samplemidpoint} would generate this state path split, computed by inverting its construction}
 \begin{algorithmic}
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
 \State $\ell_{lm} \gets \branch_{\canonical{lm}}$
 \State $\ell_{mn} \gets \branch_{\canonical{mn}}$
-\State $\ell_{ln} \gets \ell_{lm} + \ell_{mn}$
-\State $M_{lm} \gets \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{lm})$
-\State $M_{mn} \gets \conditionalpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{mn})$
-\State $M_{ln} \gets \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{ln})$
-\State $h_1 \gets \pathprob(\statepath_{lm},M_{lm})$
-\State $h_2 \gets \pathprob(\statepath_{mn},M_{mn})$
-\State $h_3 \gets \pathprob(\statepath_{lm} \compose \statepath_{ln},M_{ln})$
-\State $h \gets h_1 h_2 / h_3$ \Comment{$\prob{\statepath_{lm},\statepath_{mn}|\statepath_{ln}}$}
+\State $M_1 \gets \triadhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{lm},\ell_{mn})$
+\State $M_2 \gets \eliminatestates(M_1,\{\insdel\})$
+\State $\statepath_1 \gets \statepath_{lm} \compose \statepath_{mn}$ \Comment{the triad path implied by the split, via \algoref{composepaths}}
+\State $\statepath_2 \gets \statepath_1$ with all $\insdel$ states removed
+\State $\sigma \gets$ left-to-right column types ($\mat,\ins,\del$) of $\pairwise_{lm} \compose \pairwise_{mn}$ \Comment{the mid-symbol input sequence; equivalent to $\strippath(\statepath^{(ln)})$ in \algoref{samplemidpoint}}
+\State $F \gets \forwardmatrix(\emptyset,\sigma,\fullenvelope,M_2)$
+\State $p_2 \gets \pathprob(\statepath_2,\emptyset,\sigma,M_2) / \forwardlikelihood(F)$ \Comment{$\prob{\statepath_2|\sigma}$, as in \algoref{Traceback}}
+\State $p_1 \gets \pathtransprob(\statepath_1,M_1) / \pathtransprob(\statepath_2,M_2)$ \Comment{$\prob{\statepath_1|\statepath_2}$, by the same identity that defines \algoref{RestoreNull}}
+\State $h \gets p_1 p_2$ \Comment{$\prob{\statepath_{lm},\statepath_{mn}|\statepath^{(ln)}}$}
 \\
 \Return $h$
+\end{algorithmic}
+\end{algorithm}
+
+By construction, \algoref{samplemidpointpathprob} agrees with \algoref{samplemidpoint} exactly: the same eliminated triad HMM $M_2$, the same mid-symbol input sequence $\sigma$, and the same identity for $p_1$ as the cumulative product computed by \algoref{RestoreNull} for the specific (rather than sampled) restored path $\statepath_1$.
+
+
+\begin{algorithm}
+\caption{$\anchorwalklm(\pairwise_{lm},\pairwise_{mn})$}
+\alglabel{anchorwalklm}
+\index{\anchorwalklm}
+\algrequire{Two pairwise alignments $\pairwise_{lm} \in \allpairwise(\len_l,\len_m)$ and $\pairwise_{mn} \in \allpairwise(\len_m,\len_n)$}
+\algensure{A list $W$ of triples $(X_k,d_k,s_k)$ describing the triad anchors implied by the alignments. Each $m$-residue contributes exactly one anchor $X_k \in \{\matmat,\matdel,\insmat,\insdel\}$ in $m$-position order; $(d_k,s_k)$ are the $l$-only and $n$-only column counts in the gap segment immediately preceding the $k$-th $m$-residue. A trailing entry uses $X_K = \triadend$ to capture the residues following the last $m$-residue.}
+\begin{algorithmic}
+\State $W \gets ()$
+\For{$k = 1, \ldots, \len_m$}
+  \State $d_k \gets$ number of $\del$-columns of $\pairwise_{lm}$ that lie at or after $m$-position $k-1$ and strictly before $m$-position $k$
+  \State $s_k \gets$ number of $\ins$-columns of $\pairwise_{mn}$ that lie at or after $m$-position $k-1$ and strictly before $m$-position $k$
+  \State $\rho_{lm} \gets \mat$ if $m$-position $k$ is matched in $\pairwise_{lm}$, else $\ins$ ($m$-only column of $\pairwise_{lm}$)
+  \State $\rho_{mn} \gets \mat$ if $m$-position $k$ is matched in $\pairwise_{mn}$, else $\del$ ($m$-only column of $\pairwise_{mn}$)
+  \State $X_k \gets \matmat$ if $(\rho_{lm},\rho_{mn}) = (\mat,\mat)$; $\matdel$ if $(\mat,\del)$; $\insmat$ if $(\ins,\mat)$; $\insdel$ if $(\ins,\del)$
+  \State $W \gets W \mathbin{\|} ((X_k,d_k,s_k))$
+\EndFor
+\State $d_{K+1} \gets$ number of $\del$-columns of $\pairwise_{lm}$ at or after $m$-position $\len_m$
+\State $s_{K+1} \gets$ number of $\ins$-columns of $\pairwise_{mn}$ at or after $m$-position $\len_m$
+\State $W \gets W \mathbin{\|} ((\triadend,d_{K+1},s_{K+1}))$
+\\
+\Return $W$
+\end{algorithmic}
+\end{algorithm}
+
+
+\begin{algorithm}
+\caption{$\anchorwalkln(\pairwise_{ln})$}
+\alglabel{anchorwalkln}
+\index{\anchorwalkln}
+\algrequire{A pairwise alignment $\pairwise_{ln} \in \allpairwise(\len_l,\len_n)$}
+\algensure{A list $W$ of triples $(X_k,d_k,s_k)$. Each $\mat$-column of $\pairwise_{ln}$ contributes one anchor $X_k = \matmat$ in column order; $(d_k,s_k)$ are the $\del$- and $\ins$-column counts in the gap segment immediately preceding it. A trailing $X_K = \triadend$ entry captures the residues following the last $\mat$-column.}
+\begin{algorithmic}
+\State $W \gets ()$
+\State $d \gets 0, s \gets 0$
+\For{each column of $\pairwise_{ln}$ in left-to-right order}
+  \State \If{column is $\mat$ ($l$-residue and $n$-residue both present)}
+    \State $W \gets W \mathbin{\|} ((\matmat,d,s))$
+    \State $d \gets 0, s \gets 0$
+  \ElsIf{column is $\del$ ($l$-residue only)}
+    \State $d \gets d+1$
+  \Else
+    \State $s \gets s+1$ \Comment{$\ins$ column ($n$-residue only)}
+  \EndIf
+\EndFor
+\State $W \gets W \mathbin{\|} ((\triadend,d,s))$
+\\
+\Return $W$
 \end{algorithmic}
 \end{algorithm}
 
@@ -2308,20 +2455,30 @@ Some of the MCMC moves themselves fall into this paired proposal/probability cat
 \caption{$\samplemidpointalignprob(l,m,n,\history,\params)$}
 \alglabel{samplemidpointalignprob}
 \index{\samplemidpointalignprob}
-\algrequire{A history, with two adjacent branches specified}
-\algensure{The probability of their pairwise alignment split}
+\algrequire{A history with two adjacent branches $(l,m)$ and $(m,n)$ specified}
+\algensure{The conditional probability of the pairwise alignment split $(\pairwise_{lm},\pairwise_{mn})$ under the triad HMM, given $\pairwise_{ln} = \pairwise_{lm} \compose \pairwise_{mn}$}
 \begin{algorithmic}
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
 \State $\ell_{lm} \gets \branch_{\canonical{lm}}$
 \State $\ell_{mn} \gets \branch_{\canonical{mn}}$
-\State $\ell_{ln} \gets \ell_{lm} + \ell_{mn}$
-\State $M_{lm} \gets \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{lm})$
-\State $M_{mn} \gets \conditionalpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{mn})$
-\State $M_{ln} \gets \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{ln})$
-\State $h_1 \gets \pairprob(\pairwise_{lm},\len_l,\len_m,M_{lm})$
-\State $h_2 \gets \pathprob(\pairwise_{mn},\len_m,\len_n,M_{mn})$
-\State $h_3 \gets \pathprob(\pairwise_{lm} \compose \pairwise_{ln},M_{ln})$
-\State $h \gets h_1 h_2 / h_3$ \Comment{$\prob{\pairwise_{lm},\pairwise_{mn}|\pairwise_{ln}}$}
+\State $M \gets \triadhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{lm},\ell_{mn})$
+\State \Comment{Numerator factor: $\prob{\pairwise_{lm},\pairwise_{mn}}$ under $M$, summed over all triad paths consistent with both alignments. Anchor set $\anchorset_{\mbox{num}} = \{\matmat,\matdel,\insmat,\insdel\}$ pins one anchor per $m$-residue; gap blocks contain only $l$-only and $n$-only emissions:}
+\State $W^{\mbox{num}} \gets \anchorwalklm(\pairwise_{lm},\pairwise_{mn})$
+\State $h_{\mbox{num}} \gets 1$
+\State $X_{\mbox{prev}} \gets \triadstart$
+\For{$(X,d,s) \in W^{\mbox{num}}$}
+  \State $h_{\mbox{num}} \gets h_{\mbox{num}} \times \triadgapblockprob(M,\anchorset_{\mbox{num}},X_{\mbox{prev}},X,d,s)$
+  \State $X_{\mbox{prev}} \gets X$
+\EndFor
+\State \Comment{Denominator factor: $\prob{\pairwise_{ln}}$ under $M$, summed over all triad paths consistent with $\pairwise_{ln}$. Anchor set $\anchorset_{\mbox{den}} = \{\matmat\}$ since $m$-residues are unobserved in $\pairwise_{ln}$:}
+\State $W^{\mbox{den}} \gets \anchorwalkln(\pairwise_{lm} \compose \pairwise_{mn})$
+\State $h_{\mbox{den}} \gets 1$
+\State $X_{\mbox{prev}} \gets \triadstart$
+\For{$(X,d,s) \in W^{\mbox{den}}$}
+  \State $h_{\mbox{den}} \gets h_{\mbox{den}} \times \triadgapblockprob(M,\anchorset_{\mbox{den}},X_{\mbox{prev}},X,d,s)$
+  \State $X_{\mbox{prev}} \gets X$
+\EndFor
+\State $h \gets h_{\mbox{num}} / h_{\mbox{den}}$ \Comment{$\prob{\pairwise_{lm},\pairwise_{mn}|\pairwise_{ln}}$}
 \\
 \Return $h$
 \end{algorithmic}
