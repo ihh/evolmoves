@@ -6,6 +6,7 @@
  */
 
 import { Integer, Real, RandomNumberGenerator } from './mathutil';
+import { seededRNG } from './rng';
 import { Node, Tree, BranchKey, BranchLength, GetTreeNodes, Children, Parent, parseBranch, makeBranchKey, degree, Descendants } from './tree';
 import { History, BuildMSA, isValidHistory } from './history';
 import { TKF92Params } from './tkf';
@@ -34,6 +35,13 @@ export type MCMCConfig = {
     thinning: number;
     logScaleBound: number;           // A parameter for tree-scaling move
     referenceHistory?: History;      // for distance tracking
+    /** Number of initial iterations to discard from the trace.  Acceptance
+     *  counters tally pre- and post-burn-in proposals separately. */
+    burnIn?: number;
+    /** When true, re-throw errors raised inside move proposals instead of
+     *  swallowing them as silent rejections.  Use in tests to surface bugs;
+     *  in production, leave false and inspect `errorCounts`. */
+    strictMoves?: boolean;
 };
 
 export type MCMCTrace = {
@@ -44,8 +52,16 @@ export type MCMCTrace = {
     totalTreeLength: number[];
     alignmentLength: number[];
     acceptanceRates: Map<string, { accepted: number; proposed: number }>;
+    /** Per-move-type count of proposals that raised an exception inside the
+     *  proposal kernel.  Distinct from "proposed but rejected": a non-zero
+     *  count usually points at a structural bug in the move. */
+    errorCounts: Map<string, number>;
     wallClockMs: number[];
     sampledHistories: History[];
+    /** Index of the first post-burn-in entry in the trace arrays.  When
+     *  burnIn is 0 this is 0; otherwise it equals the number of thinned
+     *  records that were discarded. */
+    burnInRecords: number;
 };
 
 export type MCMCResult = {
@@ -54,18 +70,6 @@ export type MCMCResult = {
     config: MCMCConfig;
     elapsedMs: number;
 };
-
-// ============================================================
-// Seeded RNG (LCG)
-// ============================================================
-
-function seededRNG(seed: number): RandomNumberGenerator {
-    let state = seed;
-    return () => {
-        state = (state * 1103515245 + 12345) & 0x7fffffff;
-        return state / 0x7fffffff;
-    };
-}
 
 // ============================================================
 // Tree-scaling move
@@ -202,7 +206,8 @@ function selectMove(rng: RandomNumberGenerator, weights: MCMCMoveWeights): MoveT
 }
 
 /**
- * Attempt an AlignSubtree move.
+ * Attempt an AlignSubtree move.  Throws on structural errors; the caller
+ * decides whether to swallow.
  */
 function tryAlignSubtree(
     rng: RandomNumberGenerator,
@@ -212,30 +217,26 @@ function tryAlignSubtree(
     bandWidth: Integer,
     logLikelihood: (h: History) => Real
 ): { h_prime: History; accepted: boolean } {
-    try {
-        const [subtree, rootNode, leaves] = SampleSubtree(rng, history.tree, expansionProb);
-        if (leaves.length < 2) return { h_prime: history, accepted: false };
+    const [subtree, rootNode, leaves] = SampleSubtree(rng, history.tree, expansionProb);
+    if (leaves.length < 2) return { h_prime: history, accepted: false };
 
-        const filteredLeaves = leaves.filter(l => l !== rootNode);
-        if (filteredLeaves.length < 2) return { h_prime: history, accepted: false };
+    const filteredLeaves = leaves.filter(l => l !== rootNode);
+    if (filteredLeaves.length < 2) return { h_prime: history, accepted: false };
 
-        const nodes = new Set(GetTreeNodes(subtree));
-        nodes.add(rootNode);
+    const nodes = new Set(GetTreeNodes(subtree));
+    nodes.add(rootNode);
 
-        const [proposed, logHR] = AlignSubtree(
-            rng, nodes, rootNode, filteredLeaves, history, bandWidth, params
-        );
+    const [proposed, logHR] = AlignSubtree(
+        rng, nodes, rootNode, filteredLeaves, history, bandWidth, params
+    );
 
-        if (!isValidHistory(proposed)) return { h_prime: history, accepted: false };
+    if (!isValidHistory(proposed)) return { h_prime: history, accepted: false };
 
-        const logAccept = logHR + logLikelihood(proposed) - logLikelihood(history);
-        if (Math.log(rng()) < logAccept) {
-            return { h_prime: proposed, accepted: true };
-        }
-        return { h_prime: history, accepted: false };
-    } catch {
-        return { h_prime: history, accepted: false };
+    const logAccept = logHR + logLikelihood(proposed) - logLikelihood(history);
+    if (Math.log(rng()) < logAccept) {
+        return { h_prime: proposed, accepted: true };
     }
+    return { h_prime: history, accepted: false };
 }
 
 /**
@@ -255,94 +256,90 @@ function tryPruneGraftMove(
     logLikelihood: (h: History) => Real,
     withAlignment: boolean
 ): { h_prime: History; accepted: boolean } {
-    try {
-        const nodes = GetTreeNodes(history.tree);
-        // Find internal nodes with degree >= 3 (have parent + 2 children)
-        const internalNodes: Node[] = [];
-        for (const n of nodes) {
-            if (degree(n, history.tree) >= 3) {
-                internalNodes.push(n);
-            }
+    const nodes = GetTreeNodes(history.tree);
+    // Find internal nodes with degree >= 3 (have parent + 2 children)
+    const internalNodes: Node[] = [];
+    for (const n of nodes) {
+        if (degree(n, history.tree) >= 3) {
+            internalNodes.push(n);
         }
-        if (internalNodes.length < 1) return { h_prime: history, accepted: false };
-
-        // Pick random internal node j
-        const j = internalNodes[Math.floor(rng() * internalNodes.length)];
-
-        // Get neighbors
-        const neighbors: Node[] = [];
-        for (const bk of history.tree) {
-            const [u, v] = parseBranch(bk);
-            if (u === j) neighbors.push(v);
-            else if (v === j) neighbors.push(u);
-        }
-        if (neighbors.length < 3) return { h_prime: history, accepted: false };
-
-        // Pick i, x, k from neighbors (three distinct)
-        const shuffled = [...neighbors];
-        for (let idx = shuffled.length - 1; idx > 0; idx--) {
-            const swap = Math.floor(rng() * (idx + 1));
-            [shuffled[idx], shuffled[swap]] = [shuffled[swap], shuffled[idx]];
-        }
-        const i = shuffled[0];
-        const x = shuffled[1];
-        const k = shuffled[2];
-
-        // Find root to orient the tree for picking target branch
-        const allNodes = Array.from(nodes);
-        const rootNode = allNodes[allNodes.length - 1]; // Convention: highest node is root
-
-        // Pick a target branch (l,n) from the complement subtree
-        // For simplicity, pick any branch in the tree that is not adjacent to j
-        const candidateBranches: BranchKey[] = [];
-        for (const bk of history.tree) {
-            const [u, v] = parseBranch(bk);
-            if (u !== j && v !== j) {
-                candidateBranches.push(bk);
-            }
-        }
-        if (candidateBranches.length === 0) return { h_prime: history, accepted: false };
-
-        const targetBranch = candidateBranches[Math.floor(rng() * candidateBranches.length)];
-        const [l, n] = parseBranch(targetBranch);
-
-        // Sample graft position: l_lm = u * l_ln
-        const l_ln = history.branchLength.get(targetBranch)!;
-        const u = rng();
-        const l_lm = u * l_ln;
-        const l_jx = history.branchLength.get(makeBranchKey(j, x))!;
-        const l_mx = l_jx; // Keep same branch length for x
-
-        // Length correction factor: l_ik / l_ln
-        const l_ij = history.branchLength.get(makeBranchKey(i, j))!;
-        const l_jk = history.branchLength.get(makeBranchKey(j, k))!;
-        const logLengthCorrection = Math.log(l_ij + l_jk) - Math.log(l_ln);
-
-        if (withAlignment) {
-            const result = PruneGraftAlign(
-                rng, i, j, x, l, n, history, l_lm, l_mx, bandWidth, params
-            );
-            if (!isValidHistory(result.h_prime)) return { h_prime: history, accepted: false };
-            const logAccept = result.logHastingsRatio + logLengthCorrection
-                + logLikelihood(result.h_prime) - logLikelihood(history);
-            if (Math.log(rng()) < logAccept) {
-                return { h_prime: result.h_prime, accepted: true };
-            }
-        } else {
-            const result = PruneGraft(
-                rng, i, j, x, l, n, history, l_lm, l_mx, params
-            );
-            if (!isValidHistory(result.h_prime)) return { h_prime: history, accepted: false };
-            const logAccept = result.logHastingsRatio + logLengthCorrection
-                + logLikelihood(result.h_prime) - logLikelihood(history);
-            if (Math.log(rng()) < logAccept) {
-                return { h_prime: result.h_prime, accepted: true };
-            }
-        }
-        return { h_prime: history, accepted: false };
-    } catch {
-        return { h_prime: history, accepted: false };
     }
+    if (internalNodes.length < 1) return { h_prime: history, accepted: false };
+
+    // Pick random internal node j
+    const j = internalNodes[Math.floor(rng() * internalNodes.length)];
+
+    // Get neighbors
+    const neighbors: Node[] = [];
+    for (const bk of history.tree) {
+        const [u, v] = parseBranch(bk);
+        if (u === j) neighbors.push(v);
+        else if (v === j) neighbors.push(u);
+    }
+    if (neighbors.length < 3) return { h_prime: history, accepted: false };
+
+    // Pick i, x, k from neighbors (three distinct)
+    const shuffled = [...neighbors];
+    for (let idx = shuffled.length - 1; idx > 0; idx--) {
+        const swap = Math.floor(rng() * (idx + 1));
+        [shuffled[idx], shuffled[swap]] = [shuffled[swap], shuffled[idx]];
+    }
+    const i = shuffled[0];
+    const x = shuffled[1];
+    const k = shuffled[2];
+
+    // Find root to orient the tree for picking target branch
+    const allNodes = Array.from(nodes);
+    const rootNode = allNodes[allNodes.length - 1]; // Convention: highest node is root
+
+    // Pick a target branch (l,n) from the complement subtree
+    // For simplicity, pick any branch in the tree that is not adjacent to j
+    const candidateBranches: BranchKey[] = [];
+    for (const bk of history.tree) {
+        const [u, v] = parseBranch(bk);
+        if (u !== j && v !== j) {
+            candidateBranches.push(bk);
+        }
+    }
+    if (candidateBranches.length === 0) return { h_prime: history, accepted: false };
+
+    const targetBranch = candidateBranches[Math.floor(rng() * candidateBranches.length)];
+    const [l, n] = parseBranch(targetBranch);
+
+    // Sample graft position: l_lm = u * l_ln
+    const l_ln = history.branchLength.get(targetBranch)!;
+    const u = rng();
+    const l_lm = u * l_ln;
+    const l_jx = history.branchLength.get(makeBranchKey(j, x))!;
+    const l_mx = l_jx; // Keep same branch length for x
+
+    // Length correction factor: l_ik / l_ln
+    const l_ij = history.branchLength.get(makeBranchKey(i, j))!;
+    const l_jk = history.branchLength.get(makeBranchKey(j, k))!;
+    const logLengthCorrection = Math.log(l_ij + l_jk) - Math.log(l_ln);
+
+    if (withAlignment) {
+        const result = PruneGraftAlign(
+            rng, i, j, x, l, n, history, l_lm, l_mx, bandWidth, params
+        );
+        if (!isValidHistory(result.h_prime)) return { h_prime: history, accepted: false };
+        const logAccept = result.logHastingsRatio + logLengthCorrection
+            + logLikelihood(result.h_prime) - logLikelihood(history);
+        if (Math.log(rng()) < logAccept) {
+            return { h_prime: result.h_prime, accepted: true };
+        }
+    } else {
+        const result = PruneGraft(
+            rng, i, j, x, l, n, history, l_lm, l_mx, params
+        );
+        if (!isValidHistory(result.h_prime)) return { h_prime: history, accepted: false };
+        const logAccept = result.logHastingsRatio + logLengthCorrection
+            + logLikelihood(result.h_prime) - logLikelihood(history);
+        if (Math.log(rng()) < logAccept) {
+            return { h_prime: result.h_prime, accepted: true };
+        }
+    }
+    return { h_prime: history, accepted: false };
 }
 
 // ============================================================
@@ -359,8 +356,12 @@ function tryPruneGraftMove(
 export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult {
     const rng = seededRNG(config.seed);
     const logLikelihood = makeTKFLogLikelihood(config.params);
+    const burnIn = Math.max(0, config.burnIn ?? 0);
+    const strictMoves = config.strictMoves ?? false;
 
-    // Initialize trace
+    const moveTypes: MoveType[] = [
+        'alignSubtree', 'pruneGraftAlign', 'pruneGraft', 'treeScale', 'branchSlide',
+    ];
     const trace: MCMCTrace = {
         logLikelihood: [],
         treeDistance: [],
@@ -368,15 +369,11 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
         treeHeight: [],
         totalTreeLength: [],
         alignmentLength: [],
-        acceptanceRates: new Map([
-            ['alignSubtree', { accepted: 0, proposed: 0 }],
-            ['pruneGraftAlign', { accepted: 0, proposed: 0 }],
-            ['pruneGraft', { accepted: 0, proposed: 0 }],
-            ['treeScale', { accepted: 0, proposed: 0 }],
-            ['branchSlide', { accepted: 0, proposed: 0 }],
-        ]),
+        acceptanceRates: new Map(moveTypes.map(m => [m, { accepted: 0, proposed: 0 }])),
+        errorCounts: new Map(moveTypes.map(m => [m, 0])),
         wallClockMs: [],
         sampledHistories: [],
+        burnInRecords: 0,
     };
 
     let current = initialHistory;
@@ -396,57 +393,63 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
 
         let result: { h_prime: History; accepted: boolean } | null = null;
 
-        switch (moveType) {
-            case 'alignSubtree':
-                result = tryAlignSubtree(
-                    rng, current, config.params,
-                    config.subtreeExpansionProb, config.bandWidth, logLikelihood
-                );
-                break;
+        try {
+            switch (moveType) {
+                case 'alignSubtree':
+                    result = tryAlignSubtree(
+                        rng, current, config.params,
+                        config.subtreeExpansionProb, config.bandWidth, logLikelihood
+                    );
+                    break;
 
-            case 'pruneGraftAlign':
-                result = tryPruneGraftMove(
-                    rng, current, config.params,
-                    config.bandWidth, logLikelihood, true
-                );
-                break;
+                case 'pruneGraftAlign':
+                    result = tryPruneGraftMove(
+                        rng, current, config.params,
+                        config.bandWidth, logLikelihood, true
+                    );
+                    break;
 
-            case 'pruneGraft':
-                result = tryPruneGraftMove(
-                    rng, current, config.params,
-                    config.bandWidth, logLikelihood, false
-                );
-                break;
+                case 'pruneGraft':
+                    result = tryPruneGraftMove(
+                        rng, current, config.params,
+                        config.bandWidth, logLikelihood, false
+                    );
+                    break;
 
-            case 'treeScale': {
-                const tsResult = TreeScaling(rng, current, config.logScaleBound);
-                const newLL = logLikelihood(tsResult.h_prime);
-                const logAccept = tsResult.logHastingsRatio + newLL - currentLL;
-                if (Math.log(rng()) < logAccept) {
-                    result = { h_prime: tsResult.h_prime, accepted: true };
-                    currentLL = newLL;
-                } else {
-                    result = { h_prime: current, accepted: false };
-                }
-                break;
-            }
-
-            case 'branchSlide': {
-                const bsResult = BranchSliding(rng, current);
-                if (bsResult) {
-                    const newLL = logLikelihood(bsResult.h_prime);
-                    const logAccept = bsResult.logHastingsRatio + newLL - currentLL;
+                case 'treeScale': {
+                    const tsResult = TreeScaling(rng, current, config.logScaleBound);
+                    const newLL = logLikelihood(tsResult.h_prime);
+                    const logAccept = tsResult.logHastingsRatio + newLL - currentLL;
                     if (Math.log(rng()) < logAccept) {
-                        result = { h_prime: bsResult.h_prime, accepted: true };
+                        result = { h_prime: tsResult.h_prime, accepted: true };
                         currentLL = newLL;
                     } else {
                         result = { h_prime: current, accepted: false };
                     }
-                } else {
-                    result = { h_prime: current, accepted: false };
+                    break;
                 }
-                break;
+
+                case 'branchSlide': {
+                    const bsResult = BranchSliding(rng, current);
+                    if (bsResult) {
+                        const newLL = logLikelihood(bsResult.h_prime);
+                        const logAccept = bsResult.logHastingsRatio + newLL - currentLL;
+                        if (Math.log(rng()) < logAccept) {
+                            result = { h_prime: bsResult.h_prime, accepted: true };
+                            currentLL = newLL;
+                        } else {
+                            result = { h_prime: current, accepted: false };
+                        }
+                    } else {
+                        result = { h_prime: current, accepted: false };
+                    }
+                    break;
+                }
             }
+        } catch (err) {
+            if (strictMoves) throw err;
+            trace.errorCounts.set(moveType, (trace.errorCounts.get(moveType) ?? 0) + 1);
+            result = { h_prime: current, accepted: false };
         }
 
         if (result) {
@@ -462,6 +465,11 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
 
         // Record trace at thinning intervals
         if ((iter + 1) % config.thinning === 0) {
+            if (iter < burnIn) {
+                // During burn-in, count records but do not append to the trace.
+                trace.burnInRecords++;
+                continue;
+            }
             trace.logLikelihood.push(currentLL);
             trace.wallClockMs.push(Date.now() - startTime);
 

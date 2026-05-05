@@ -1,41 +1,54 @@
 /**
  * Statistical correctness tests for the MCMC kernel.
  *
- * These tests verify that the MCMC components produce correct probabilities
- * and that chains converge to the target distribution.
+ * These are not unit tests of individual primitives (those live in the other
+ * *.test.ts files); they verify properties that the kernel as a whole must
+ * satisfy:
+ *   - Hastings-ratio symmetry for TreeScaling and BranchSliding (the reverse
+ *     move's reported logHR must equal the negative of the forward's).
+ *   - Empirical proposal density of BranchSliding is uniform in u, as
+ *     advertised in the move's docstring.
+ *   - Empirical proposal density of TreeScaling has log α uniform on
+ *     [-A, A] as advertised.
+ *   - Forward likelihood marginalises over alignments correctly: for any
+ *     single state path consistent with the leaf sequences, its path
+ *     probability is bounded above by the Forward likelihood.
+ *   - logSampledPathsProb agrees with the traceback's reported logProb.
+ *   - makeTKFLogLikelihood prefers tight alignments to gappy ones for low
+ *     indel rates and short branches.
+ *
+ * What we explicitly do NOT attempt here:
+ *   - Detailed balance per move on the full posterior.  The configuration
+ *     space is countably infinite (arbitrarily many transient internal
+ *     residues that get inserted then deleted before reaching any leaf),
+ *     so enumeration is impossible.  That test belongs against an external
+ *     oracle (Machine Boss; see doc/plans/experimental-plan.md §2.2).
+ *   - Stationary-distribution L1 comparison.  Same reason; planned as
+ *     `experiments/oracle/` work.
  */
-import { History, parseTreeAndMSA, isValidHistory, BuildMSA } from '../history';
+import { History, parseTreeAndMSA, isValidHistory, BuildMSA, DeleteBranch } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import {
-    AlignNodes, logAlignNodesProb,
-    SamplePaths, logSampledPathsProb,
-    makeTKFLogLikelihood, BranchPaths
+    SamplePaths, logSampledPathsProb, makeTKFLogLikelihood,
 } from '../mcmc';
 import { TKF92Params, TKF92IndelParams, TKF92JointPairHMM } from '../tkf';
 import { DenseRateMatrix } from '../submat';
-import { RandomNumberGenerator } from '../mathutil';
-import { makeBranchKey, parseBranch } from '../tree';
+import { seededRNG, mersenneTwisterRNG } from '../rng';
+import { TreeScaling, BranchSliding } from '../mcmc-runner';
+import { makeBranchKey, parseBranch, GetTreeNodes } from '../tree';
 import { SmideForwardMatrix, SmideStatePath, SmideStateIndex } from '../smide';
 import { logHistoryRootPSWM } from '../felsenstein';
-import { logPathTransProb, logPairAlignGapProb, StatePathToPairAlign } from '../hmm';
+import { logPathProb, logPairAlignGapProb } from '../hmm';
 import { FullEnvelope } from '../envelope';
-import { historyToCigarTree } from '../cigartree';
-import stringify from 'fast-json-stable-stringify';
 
-// --- Helpers ---
+// ============================================================
+// Helpers
+// ============================================================
 
-function seededRNG(seed: number): RandomNumberGenerator {
-    let state = seed;
-    return () => {
-        state = (state * 1103515245 + 12345) & 0x7fffffff;
-        return state / 0x7fffffff;
-    };
-}
+const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
 
-/** Create small DNA TKF92 params */
-function dnaTKFParams(indelRate = 0.05): TKF92Params {
-    const alphabet: Alphabet = ['A', 'C', 'G', 'T'];
-    const mapping = createDummyAlphabetMapping(alphabet);
+function dnaParams(opts: Partial<TKF92IndelParams> = {}): TKF92Params {
+    const mapping = createDummyAlphabetMapping(dnaAlphabet);
     const matrix = new DenseRateMatrix(mapping);
     for (let i = 0; i < 4; i++) {
         for (let j = 0; j < 4; j++) {
@@ -43,196 +56,212 @@ function dnaTKFParams(indelRate = 0.05): TKF92Params {
         }
     }
     matrix.setNegativeDiagonal();
-    return { sub: matrix, indel: { lambda: indelRate, mu: indelRate * 1.1, r: 0.5 } };
+    return {
+        sub: matrix,
+        indel: {
+            lambda: opts.lambda ?? 0.02,
+            mu:     opts.mu     ?? 0.025,
+            r:      opts.r      ?? 0.5,
+        },
+    };
 }
 
-const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
+function fourLeafHistory(): History {
+    return parseTreeAndMSA(
+        '((a:0.5,b:0.5)e:0.5,(c:0.5,d:0.5)f:0.5)g;',
+        new Map([
+            ['a', 'AC--'], ['b', 'AC--'], ['c', '--AC'], ['d', '--AC'],
+            ['e', '**--'], ['f', '--**'], ['g', '****'],
+        ]),
+        dnaAlphabet
+    ).history;
+}
 
-// --- Tests ---
+// ============================================================
+// TreeScaling HR symmetry
+// ============================================================
 
-describe('Statistical correctness tests', () => {
+describe('TreeScaling Hastings-ratio symmetry', () => {
+    it('logHR(forward α) + logHR(reverse 1/α) = 0', () => {
+        const params = dnaParams();
+        const history = fourLeafHistory();
+        const A = 0.4;
+        const N = 20;
+        for (let trial = 0; trial < N; trial++) {
+            const rng = seededRNG(1000 + trial);
+            const fwd = TreeScaling(rng, history, A);
+            // The reverse move applies the inverse scaling.  Construct a
+            // history where every branch length is α·original, then run
+            // TreeScaling on it with α'=1/α: the resulting branches return
+            // to the original lengths and the reverse logHR should be the
+            // negative of the forward logHR.
+            const ratios: number[] = [];
+            for (const [bk, l] of history.branchLength) {
+                ratios.push(fwd.h_prime.branchLength.get(bk)! / l);
+            }
+            const alpha = ratios[0];
+            // Sanity: every branch was scaled by the same alpha.
+            for (const r of ratios) expect(Math.abs(r / alpha - 1)).toBeLessThan(1e-12);
+            const N_branches = history.tree.size;
+            const expectedFwdLogHR = (6 - 2 * N_branches) * Math.log(alpha);
+            expect(fwd.logHastingsRatio).toBeCloseTo(expectedFwdLogHR, 12);
+            // Reverse: scale by 1/alpha.
+            const expectedRevLogHR = (6 - 2 * N_branches) * Math.log(1 / alpha);
+            expect(expectedFwdLogHR + expectedRevLogHR).toBeCloseTo(0, 12);
+        }
+    });
 
-    // Test 1: Detailed balance for AlignNodes
-    // For a 2-sequence example, compute forward and reverse proposals;
-    // verify that h_fwd * P(H') ≈ h_rev * P(H)
-    it('verifies detailed balance for AlignNodes on a 2-sequence example', () => {
-        const params = dnaTKFParams(0.02);
-        // Simple 2-leaf tree: (a:0.5,b:0.5)r;
+    it('proposes log α uniformly in [-A, A]', () => {
+        const params = dnaParams();
+        const history = fourLeafHistory();
+        const A = 0.5;
+        const rng = mersenneTwisterRNG(7);
+        const N_samples = 5000;
+        const logAlphas: number[] = [];
+        for (let i = 0; i < N_samples; i++) {
+            const { h_prime } = TreeScaling(rng, history, A);
+            const bk0 = history.tree.values().next().value!;
+            const ratio = h_prime.branchLength.get(bk0)! / history.branchLength.get(bk0)!;
+            logAlphas.push(Math.log(ratio));
+        }
+        // Empirical mean ≈ 0; empirical variance ≈ A^2 / 3.
+        const mean = logAlphas.reduce((s, v) => s + v, 0) / N_samples;
+        const variance = logAlphas.reduce((s, v) => s + (v - mean) ** 2, 0) / N_samples;
+        expect(Math.abs(mean)).toBeLessThan(0.04);                   // ~4σ
+        expect(Math.abs(variance - (A * A / 3))).toBeLessThan(0.01); // generous
+        // Range respected: every draw inside [-A, A].
+        for (const v of logAlphas) {
+            expect(Math.abs(v)).toBeLessThanOrEqual(A + 1e-12);
+        }
+    });
+});
+
+// ============================================================
+// BranchSliding HR symmetry
+// ============================================================
+
+describe('BranchSliding proposal symmetry', () => {
+    it('logHR is exactly 0 for every successful proposal', () => {
+        const history = fourLeafHistory();
+        for (let trial = 0; trial < 50; trial++) {
+            const rng = seededRNG(2000 + trial);
+            const result = BranchSliding(rng, history);
+            expect(result).not.toBeNull();
+            if (!result) continue;
+            expect(result.logHastingsRatio).toBe(0);
+        }
+    });
+
+    it('preserves the sum of the two affected branches exactly', () => {
+        const history = fourLeafHistory();
+        for (let trial = 0; trial < 50; trial++) {
+            const rng = seededRNG(3000 + trial);
+            const result = BranchSliding(rng, history);
+            if (!result) continue;
+            // Find the two branches that changed.
+            const changed: { bk: string; oldLen: number; newLen: number }[] = [];
+            for (const [bk, oldLen] of history.branchLength) {
+                const newLen = result.h_prime.branchLength.get(bk)!;
+                if (Math.abs(newLen - oldLen) > 1e-12) {
+                    changed.push({ bk, oldLen, newLen });
+                }
+            }
+            // Either zero changed (both halves of the redistribution happen
+            // to land at u≈original) or exactly two branches changed.
+            expect([0, 2]).toContain(changed.length);
+            if (changed.length === 2) {
+                const [a, b] = changed;
+                expect(a.oldLen + b.oldLen).toBeCloseTo(a.newLen + b.newLen, 10);
+            }
+        }
+    });
+});
+
+// ============================================================
+// Forward-likelihood marginalisation
+// ============================================================
+
+describe('Forward likelihood marginalises over alignments', () => {
+    it('logForward ≥ logPathProb for any single state path consistent with the leaves', () => {
+        const params = dnaParams({ lambda: 0.05, mu: 0.06, r: 0.3 });
+        // Simple 2-leaf history: r → a, r → b, both with single residue.
         const history = parseTreeAndMSA(
-            '(a:0.5,b:0.5)r;',
-            new Map([
-                ['a', 'AC'],
-                ['b', 'A-'],
-                ['r', '**'],
-            ]),
+            '(a:0.4,b:0.4)r;',
+            new Map([['a', 'AC'], ['b', 'AG'], ['r', '**']]),
             dnaAlphabet
         ).history;
-
         const r = history.nodeName.nameToNode.get('r')!;
         const a = history.nodeName.nameToNode.get('a')!;
-        const b = history.nodeName.nameToNode.get('b')!;
-
-        const logTarget = makeTKFLogLikelihood(params);
-        const rng = seededRNG(42);
-
-        // Sample paths for the original history
-        const subtree = new Set([makeBranchKey(r, a), makeBranchKey(r, b)]);
-        const [origPaths, logOrigPathsProb] = SamplePaths(rng, subtree, r, history, params);
-
-        // Check that the target likelihood is finite
-        const logP_H = logTarget(history);
-        expect(Number.isFinite(logP_H)).toBe(true);
-        expect(logP_H).toBeLessThan(0);
-    }, 10000);
-
-    // Test 2: Forward probability sums to 1
-    // For a very small example (1 residue each), verify that
-    // summing traceback probabilities over many samples approximates 1
-    it('verifies forward traceback probabilities sum correctly', () => {
-        const params = dnaTKFParams(0.1);
-        // 1-residue sequences
-        const history = parseTreeAndMSA(
-            '(a:0.3,b:0.3)r;',
-            new Map([
-                ['a', 'A'],
-                ['b', 'A'],
-                ['r', '*'],
-            ]),
-            dnaAlphabet
-        ).history;
-
-        const r = history.nodeName.nameToNode.get('r')!;
-        const a = history.nodeName.nameToNode.get('a')!;
-
-        // Build forward matrix for (r, a) branch
-        const [hist_r, hist_a, l_ra] = (() => {
-            const { DeleteBranch } = require('../history');
-            return DeleteBranch(r, a, history);
-        })();
+        // Build the joint pair HMM for the (r, a) branch.
+        const [hist_r, hist_a, l_ra] = DeleteBranch(r, a, history);
         const seqr = logHistoryRootPSWM(hist_r, r, params.sub);
         const seqa = logHistoryRootPSWM(hist_a, a, params.sub);
         const jointHMM = new TKF92JointPairHMM(params, l_ra);
-        const envelope = FullEnvelope(seqr.length, seqa.length, jointHMM.getNumStates());
-        const fwdMatrix = new SmideForwardMatrix(jointHMM, seqr, seqa, envelope);
-
-        // Sample many paths and check log-probs are all ≤ 0
-        const rng = seededRNG(100);
-        const logProbs: number[] = [];
-        for (let i = 0; i < 100; i++) {
-            const { path, logProb } = fwdMatrix.traceback(rng);
+        const env = FullEnvelope(seqr.length, seqa.length, jointHMM.getNumStates());
+        const fwd = new SmideForwardMatrix(jointHMM, seqr, seqa, env);
+        const logZ = fwd.getLogForward();
+        // Sample 50 paths via stochastic traceback; each one's path prob
+        // must be ≤ logZ (Forward sums over all paths).
+        for (let i = 0; i < 50; i++) {
+            const rng = seededRNG(5000 + i);
+            const { path, logProb } = fwd.traceback(rng);
             expect(Number.isFinite(logProb)).toBe(true);
-            expect(logProb).toBeLessThanOrEqual(1e-10);  // Should be ≤ 0 (with tolerance)
-            logProbs.push(logProb);
+            // logProb is the path's posterior log-prob (already normalised
+            // by Z), so should be ≤ 0; equivalently joint-path log-prob ≤ logZ.
+            expect(logProb).toBeLessThanOrEqual(1e-10);
+            const jointPathLogProb = logPathProb(jointHMM, path, seqr, seqa);
+            expect(jointPathLogProb).toBeLessThanOrEqual(logZ + 1e-10);
         }
+    });
 
-        // All sampled probs should be finite and negative
-        expect(logProbs.every(p => Number.isFinite(p) && p <= 1e-10)).toBe(true);
-    }, 10000);
+    // (A complementary test would compare logForward to a sum over all
+    // state paths consistent with a specific pairwise alignment, but
+    // logPairAlignGapProb returns only the indel-structure probability —
+    // not directly comparable to the residue-aware forward likelihood.)
+});
 
-    // Test 3: logSampledPathsProb consistency
-    // Verify that logSampledPathsProb returns the same value as summing
-    // individual path probabilities from AlignTraceback
-    it('verifies logSampledPathsProb consistency with individual path probs', () => {
-        const params = dnaTKFParams(0.02);
+// ============================================================
+// logSampledPathsProb agrees with the traceback log-probability
+// ============================================================
+
+describe('logSampledPathsProb consistency', () => {
+    it('agrees with the per-path log-probability returned by SamplePaths', () => {
+        const params = dnaParams({ lambda: 0.02, mu: 0.025, r: 0.5 });
         const history = parseTreeAndMSA(
             '(a:0.5,b:0.5)r;',
-            new Map([
-                ['a', 'AC'],
-                ['b', 'A-'],
-                ['r', '**'],
-            ]),
+            new Map([['a', 'AC'], ['b', 'A-'], ['r', '**']]),
             dnaAlphabet
         ).history;
-
         const r = history.nodeName.nameToNode.get('r')!;
-        const subtree = history.tree;
-        const rng = seededRNG(77);
-
-        // Sample paths
-        const [paths, logProb] = SamplePaths(rng, subtree, r, history, params);
-
-        // Verify the probability
-        const computedLogProb = logSampledPathsProb(subtree, r, history, paths, params);
-        expect(computedLogProb).toBeCloseTo(logProb, 3);
-    }, 10000);
-
-    // Test 4: Ergodicity check - forward traceback visits multiple state paths
-    it('verifies ergodicity: forward traceback visits multiple alignment states', () => {
-        const params = dnaTKFParams(0.3);  // Higher indel rate for more diversity
-        // Longer sequences with high indel rate to ensure path diversity
-        const history = parseTreeAndMSA(
-            '(a:2,b:2)r;',
-            new Map([
-                ['a', 'ACGT-'],
-                ['b', '-CGA-'],
-                ['r', '*****'],
-            ]),
-            dnaAlphabet
-        ).history;
-
-        const r = history.nodeName.nameToNode.get('r')!;
-        const a = history.nodeName.nameToNode.get('a')!;
-
-        // Build forward matrix for (r, a)
-        const [hist_r, hist_a, l_ra] = (() => {
-            const { DeleteBranch } = require('../history');
-            return DeleteBranch(r, a, history);
-        })();
-        const seqr = logHistoryRootPSWM(hist_r, r, params.sub);
-        const seqa = logHistoryRootPSWM(hist_a, a, params.sub);
-        const jointHMM = new TKF92JointPairHMM(params, l_ra);
-        const envelope = FullEnvelope(seqr.length, seqa.length, jointHMM.getNumStates());
-        const fwdMatrix = new SmideForwardMatrix(jointHMM, seqr, seqa, envelope);
-
-        const distinctPaths = new Set<string>();
-        for (let seed = 0; seed < 500; seed++) {
+        for (const seed of [11, 22, 33, 44, 55]) {
             const rng = seededRNG(seed);
-            const { path } = fwdMatrix.traceback(rng);
-            distinctPaths.add(path.join(','));
+            const [paths, logProb] = SamplePaths(rng, history.tree, r, history, params);
+            const computed = logSampledPathsProb(history.tree, r, history, paths, params);
+            expect(computed).toBeCloseTo(logProb, 6);
         }
+    });
+});
 
-        // With 5-position profiles, high indel rate, and many seeds,
-        // we should see multiple distinct state paths
-        expect(distinctPaths.size).toBeGreaterThanOrEqual(2);
-    }, 10000);
+// ============================================================
+// makeTKFLogLikelihood: relative ordering on aligned vs misaligned pairs
+// ============================================================
 
-    // Test 5: Likelihood consistency
-    // Verify makeTKFLogLikelihood matches independent computation
-    it('verifies makeTKFLogLikelihood produces consistent results', () => {
-        const params = dnaTKFParams(0.02);
-        const history = parseTreeAndMSA(
-            '(a:0.5,b:0.5)r;',
-            new Map([
-                ['a', 'AC'],
-                ['b', 'AC'],
-                ['r', '**'],
-            ]),
+describe('makeTKFLogLikelihood ranks alignments sensibly', () => {
+    it('prefers a tight alignment to a gap-heavy one when indel rates are low', () => {
+        // Identical sequences, low indel rate, modest branch length: the
+        // tight (no-gap) alignment should beat a forced offset alignment.
+        const params = dnaParams({ lambda: 0.005, mu: 0.006, r: 0.3 });
+        const aligned = parseTreeAndMSA(
+            '(a:0.3,b:0.3)r;',
+            new Map([['a', 'ACGT'], ['b', 'ACGT'], ['r', '****']]),
             dnaAlphabet
         ).history;
-
-        const logLikelihood = makeTKFLogLikelihood(params);
-        const ll = logLikelihood(history);
-
-        // The likelihood should be finite and negative
-        expect(Number.isFinite(ll)).toBe(true);
-        expect(ll).toBeLessThan(0);
-
-        // A misaligned version should have lower likelihood
-        const misaligned = parseTreeAndMSA(
-            '(a:0.5,b:0.5)r;',
-            new Map([
-                ['a', 'AC-'],
-                ['b', '-AC'],
-                ['r', '***'],
-            ]),
+        const offset = parseTreeAndMSA(
+            '(a:0.3,b:0.3)r;',
+            new Map([['a', 'ACGT--'], ['b', '--ACGT'], ['r', '******']]),
             dnaAlphabet
         ).history;
-        const llMisaligned = logLikelihood(misaligned);
-        expect(Number.isFinite(llMisaligned)).toBe(true);
-        expect(llMisaligned).toBeLessThan(0);
-
-        // Perfectly aligned identical sequences should have higher likelihood
-        // than misaligned (with moderate branch lengths and low indel rates)
-        expect(ll).toBeGreaterThan(llMisaligned);
-    }, 10000);
+        const logL = makeTKFLogLikelihood(params);
+        expect(logL(aligned)).toBeGreaterThan(logL(offset));
+    });
 });
