@@ -896,3 +896,278 @@ export function ComposeTriadPath(path1: SmideStateIndex[], path2: SmideStateInde
     result.push(triadIndex(path1[i], path2[j+1]));
     return result;
 }
+
+
+/**
+ * Pair HMM representation of a triad gap subgraph.
+ *
+ * Constructed by buildTriadGapHMM from a TriadHMM, an anchor set, and a
+ * specific (entry, exit) anchor pair. The resulting Pair HMM has:
+ *   - State 0: virtual start (S^gap), corresponding to the entry anchor X
+ *     in the original triad.
+ *   - States 1..numStates-2: the gap states (subset of TriadStateIndex,
+ *     excluding anchors and SS, EE, plus ID if not itself an anchor).
+ *   - State numStates-1: virtual end (E^gap), corresponding to the exit
+ *     anchor Y in the original triad.
+ *
+ * State types are reclassified from the (l, n) emission perspective:
+ *   - StateTypeM: gap state emits one l-residue and one n-residue (does
+ *     not occur for either of the two anchor sets used by the algorithms
+ *     in mcmc.ts, since MM is always an anchor).
+ *   - StateTypeI: gap state emits one n-residue.
+ *   - StateTypeD: gap state emits one l-residue.
+ *   - StateTypeN: gap state emits nothing (only ID, eliminated unless an
+ *     anchor).
+ */
+export type TriadGapHMM = {
+    numStates: Integer;
+    /** Triad state indices for entries 1..numStates-2 of the gap subgraph. */
+    gapStates: TriadStateIndex[];
+    /** State types per HMM state index. */
+    stateTypes: PairHMMStateType[];
+    /** Transition matrix t[i][j] over the new state space. */
+    t: Real[][];
+};
+
+
+/**
+ * Classifies a triad state by what its entry emits in the (l, n) view.
+ * MM contributes both l and n; MD, Ds, Dm, Di, Dd contribute l only;
+ * IM, sI, mI, iI contribute n only; ID contributes nothing.
+ */
+function classifyTriadGapState(k: TriadStateIndex): PairHMMStateType {
+    switch (k) {
+        case TriadStateIndex.MM:
+            return PairHMMStateType.StateTypeM;
+        case TriadStateIndex.MD:
+        case TriadStateIndex.Ds:
+        case TriadStateIndex.Dm:
+        case TriadStateIndex.Di:
+        case TriadStateIndex.Dd:
+            return PairHMMStateType.StateTypeD;
+        case TriadStateIndex.IM:
+        case TriadStateIndex.sI:
+        case TriadStateIndex.mI:
+        case TriadStateIndex.iI:
+            return PairHMMStateType.StateTypeI;
+        case TriadStateIndex.ID:
+            return PairHMMStateType.StateTypeN;
+        default:
+            throw new Error(`Cannot classify triad gap state ${k}`);
+    }
+}
+
+
+/**
+ * Builds a TriadGapHMM from a triad HMM, an anchor set, and a chosen
+ * (entry, exit) anchor pair.
+ *
+ * If ID is not in the anchor set, ID is eliminated by Schur complement
+ * (via TriadElim) before constructing the gap subgraph; otherwise the
+ * full triad HMM transitions are used. The resulting Pair HMM's Forward
+ * likelihood, evaluated on dummy length-d, length-s unit "PSWM" inputs,
+ * equals the sum of triad path probabilities over all paths from X to Y
+ * that emit d D-symbols and s I-symbols and visit no anchor in between.
+ *
+ * @see logTriadGapBlockProb for the higher-level entry point.
+ */
+export function buildTriadGapHMM(
+    triadHMM: TriadHMM,
+    anchorSet: ReadonlySet<TriadStateIndex>,
+    X: TriadStateIndex,
+    Y: TriadStateIndex
+): TriadGapHMM {
+    if (!anchorSet.has(X) && X !== TriadStateIndex.SS) {
+        throw new Error(`Entry anchor ${X} not in anchor set and not SS`);
+    }
+    if (!anchorSet.has(Y) && Y !== TriadStateIndex.EE) {
+        throw new Error(`Exit anchor ${Y} not in anchor set and not EE`);
+    }
+
+    // Step 1: eliminate ID if it is not itself an anchor
+    const elim = anchorSet.has(TriadStateIndex.ID) ? triadHMM : TriadElim(triadHMM);
+    const elimT = elim.getTransitionMatrix();
+
+    // Step 2: identify gap states (non-anchor, non-SS, non-EE; non-ID if eliminated)
+    const allTriadStates: TriadStateIndex[] = Array.from(
+        { length: TriadHMM.NUM_STATES }, (_, i) => i as TriadStateIndex
+    );
+    const gapStates: TriadStateIndex[] = [];
+    for (const k of allTriadStates) {
+        if (k === TriadStateIndex.SS || k === TriadStateIndex.EE) continue;
+        if (anchorSet.has(k)) continue;
+        if (!anchorSet.has(TriadStateIndex.ID) && k === TriadStateIndex.ID) continue;
+        gapStates.push(k);
+    }
+
+    // Step 3: build the new HMM with virtual S^gap and E^gap
+    const numStates = gapStates.length + 2;
+    const S_gap = 0;
+    const E_gap = numStates - 1;
+
+    // Map triad state -> new internal index
+    const triadToInternal = new Map<TriadStateIndex, Integer>();
+    gapStates.forEach((k, i) => triadToInternal.set(k, i + 1));
+
+    // Allocate transition matrix
+    const t: Real[][] = Array.from({ length: numStates }, () =>
+        Array<Real>(numStates).fill(0)
+    );
+
+    // S^gap -> gap states: copy elimT[X][k] for each gap state k
+    for (const k of gapStates) {
+        t[S_gap][triadToInternal.get(k)!] = elimT[X][k];
+    }
+    // S^gap -> E^gap: direct (empty gap block) transition
+    t[S_gap][E_gap] = elimT[X][Y];
+
+    // gap -> gap: copy elimT
+    for (const k1 of gapStates) {
+        for (const k2 of gapStates) {
+            t[triadToInternal.get(k1)!][triadToInternal.get(k2)!] = elimT[k1][k2];
+        }
+    }
+
+    // gap -> E^gap: copy elimT[k][Y] for each gap state k
+    for (const k of gapStates) {
+        t[triadToInternal.get(k)!][E_gap] = elimT[k][Y];
+    }
+
+    // State types (reclassified for the (l, n) view)
+    const stateTypes: PairHMMStateType[] = new Array<PairHMMStateType>(numStates);
+    stateTypes[S_gap] = PairHMMStateType.StateTypeS;
+    stateTypes[E_gap] = PairHMMStateType.StateTypeE;
+    for (const k of gapStates) {
+        stateTypes[triadToInternal.get(k)!] = classifyTriadGapState(k);
+    }
+
+    return { numStates, gapStates, stateTypes, t };
+}
+
+
+/**
+ * Dedicated 2D dynamic-programming matrix for triad gap-block probabilities.
+ *
+ * Fills a (dMax+1) x (sMax+1) x numStates log-probability matrix once;
+ * the gap-block probability for any (d, s) with d <= dMax and s <= sMax
+ * is then read in O(1) from getLogProb(d, s).
+ *
+ * The recurrence mirrors the general Pair HMM Forward algorithm of
+ * smide.ts but is specialized for:
+ *   - dummy alphabet (no PSWM lookups, no emission factor),
+ *   - small state space (typically <= 9 emitting states + S^gap + E^gap),
+ *   - no M-type emitter (because MM is always in the anchor set; M-type
+ *     contribution to the recurrence is therefore omitted).
+ *
+ * Memory: (dMax+1) * (sMax+1) * numStates Real entries.
+ *
+ * @see buildTriadGapHMM for constructing the underlying Pair HMM.
+ * @see logTriadGapBlockProb for a one-shot wrapper that builds and
+ *      queries this matrix in a single call.
+ */
+export class TriadGapBlockMatrix {
+    public hmm: TriadGapHMM;
+    public dMax: Integer;
+    public sMax: Integer;
+    /** logF[d][s][k] = log Pr(start at S^gap, consume d D-emissions and s I-emissions, end in state k). */
+    public logF: Real[][][];
+
+    constructor(hmm: TriadGapHMM, dMax: Integer, sMax: Integer) {
+        this.hmm = hmm;
+        this.dMax = dMax;
+        this.sMax = sMax;
+
+        const N = hmm.numStates;
+        const S = 0;
+        const E = N - 1;
+        const logT: Real[][] = hmm.t.map(row => row.map(p => Util.log(p)));
+
+        // Allocate 3D matrix initialized to -Infinity (= log 0)
+        this.logF = new Array(dMax + 1);
+        for (let d = 0; d <= dMax; d++) {
+            this.logF[d] = new Array(sMax + 1);
+            for (let s = 0; s <= sMax; s++) {
+                this.logF[d][s] = new Array<Real>(N).fill(-Infinity);
+            }
+        }
+
+        // Initial: S^gap occupied at (0, 0)
+        this.logF[0][0][S] = 0;
+
+        // Precompute lists of D-type and I-type internal state indices
+        const dStates: Integer[] = [];
+        const iStates: Integer[] = [];
+        for (let k = 1; k < N - 1; k++) {
+            if (hmm.stateTypes[k] === PairHMMStateType.StateTypeD) dStates.push(k);
+            else if (hmm.stateTypes[k] === PairHMMStateType.StateTypeI) iStates.push(k);
+            // M-type and N-type should not appear under the algorithms in mcmc.ts;
+            // if they do, they are silently skipped (logF stays at -Infinity).
+        }
+
+        // 2D DP: fill (d, s, k) in lexicographic (d, s) order.
+        for (let d = 0; d <= dMax; d++) {
+            for (let s = 0; s <= sMax; s++) {
+                // Emitting states first
+                if (d > 0) {
+                    for (const k of dStates) {
+                        const incoming: Real[] = new Array(N);
+                        for (let kp = 0; kp < N; kp++) {
+                            incoming[kp] = this.logF[d - 1][s][kp] + logT[kp][k];
+                        }
+                        this.logF[d][s][k] = logSumExp(incoming);
+                    }
+                }
+                if (s > 0) {
+                    for (const k of iStates) {
+                        const incoming: Real[] = new Array(N);
+                        for (let kp = 0; kp < N; kp++) {
+                            incoming[kp] = this.logF[d][s - 1][kp] + logT[kp][k];
+                        }
+                        this.logF[d][s][k] = logSumExp(incoming);
+                    }
+                }
+                // E^gap last (no emission, sums incoming at the same (d, s))
+                const incomingE: Real[] = new Array(N);
+                for (let kp = 0; kp < N; kp++) {
+                    incomingE[kp] = this.logF[d][s][kp] + logT[kp][E];
+                }
+                this.logF[d][s][E] = logSumExp(incomingE);
+            }
+        }
+    }
+
+    /**
+     * Returns log Pr(gap block of size (d, s) from S^gap to E^gap).
+     *
+     * @throws Error if (d, s) is out of bounds.
+     */
+    getLogProb(d: Integer, s: Integer): Real {
+        if (d < 0 || d > this.dMax || s < 0 || s > this.sMax) {
+            throw new Error(`Block size (${d}, ${s}) out of bounds (${this.dMax}, ${this.sMax})`);
+        }
+        return this.logF[d][s][this.hmm.numStates - 1];
+    }
+}
+
+
+/**
+ * Computes log Pr(gap block) under the triad gap subgraph defined by
+ * (triadHMM, anchorSet, X, Y), for a block of size (d, s).
+ *
+ * Builds the gap HMM and a single-cell DP matrix in one shot. For batches
+ * of blocks sharing the same (X, Y) anchor pair, prefer constructing a
+ * single TriadGapBlockMatrix with the maximum (d, s) and reading multiple
+ * gap-block probabilities from it.
+ */
+export function logTriadGapBlockProb(
+    triadHMM: TriadHMM,
+    anchorSet: ReadonlySet<TriadStateIndex>,
+    X: TriadStateIndex,
+    Y: TriadStateIndex,
+    d: Integer,
+    s: Integer
+): Real {
+    const hmm = buildTriadGapHMM(triadHMM, anchorSet, X, Y);
+    const mat = new TriadGapBlockMatrix(hmm, d, s);
+    return mat.getLogProb(d, s);
+}
