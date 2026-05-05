@@ -50,13 +50,21 @@ before relying on these moves for production-grade sampling):
    the runner detect "HR already includes target" via a tag and skip its
    addition.  The HR-convention pinning tests in `statistical.test.ts`
    will flip when fixed; flipping them is the verification.
-2. **`SplitAndAlign` ↔ `logSplitAndAlignProb` history-argument
-   inconsistency.**  `SplitAndAlign` calls `MakePairGuide` with the
-   post-midpoint, pre-AlignNodes history; `logSplitAndAlignProb` threads
-   one `history` argument to both `logSampledMidpointProb` (wants the
-   post-split history) and (via `MakePairGuide`) `logAlignNodesProb`
-   (wants the post-AlignNodes history).  Empirical disagreement is
-   ~10⁻³ nats on the fixtures we tried — small but structural.
+2. **`SampleMidpoint` ↔ `logSampledMidpointProb` mathematical disagreement.**
+   `SampleMidpoint` (`mcmc.ts:350`) computes `logReducedProb +
+   logRestoredProb` via the TKF92 triad HMM (forward DP + null-state
+   restoration); `logSampledMidpointProb` (`mcmc.ts:402`) computes
+   `logP_lm + logP_mn − logP_composed`, which is the *composability gap*
+   of TKF92 (i.e., would equal the conditional probability iff
+   `P_joint(ℓ_lm+ℓ_mn) = P_joint(ℓ_lm) · P_cond(ℓ_mn)` pathwise — which
+   does not hold).  At `r = 0` the InsDel geometric series in null
+   restoration coincidentally cancels the composability gap; at `r > 0`
+   it doesn't, leaving a structural bias of ~4 × 10⁻⁴ to ~7 × 10⁻⁴ nats
+   in HR computations for SplitAndAlign / PruneGraftAlign / AlignSubtree.
+   Fix: reformulate `logSampledMidpointProb` to mirror `SampleMidpoint`
+   (build TriadHMM, eliminate, compute Forward likelihood of
+   `StripPath(phi_ln)`, add restoration probability).  See also the
+   diagnostic walk-through in this branch's commit history.
 
 **Next, in order of value/effort:**
 1. Resolve the two open issues above.
