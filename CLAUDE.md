@@ -14,7 +14,7 @@ EvolMoves implements a Markov Chain Monte Carlo (MCMC) kernel for joint Bayesian
 
 ```bash
 npm install
-npm test          # runs jest (275 tests, 19 suites)
+npm test          # runs jest (291 tests, 20 suites)
 npm run doc       # builds TypeDoc documentation
 cd doc/tex && make  # rebuilds LaTeX documentation PDF
 ```
@@ -188,7 +188,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 
 ## Implementation Status
 
-### Complete and Tested (275 tests passing)
+### Complete and Tested (291 tests passing)
 - All primitive data structures (trees, sequences, pairwise alignments, MSAs)
 - Substitution rate matrices (dense, block-diagonal/mixture, JSON import)
 - SMIDE Pair HMM (Forward algorithm, stochastic traceback)
@@ -201,6 +201,9 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 - MCMC moves: AlignSubtree, PruneGraftAlign, PruneGraft
 - CIGAR tree encoding
 - File I/O: Newick, FASTA, Stockholm formats
+- Forward TKF92 simulator (`ts/simulator.ts`): root length from `\rootlengthprob`, per-branch step-wise sampling that uses the joint pair HMM transitions with cursor-aware renormalisation and the conditional pair HMM's emission factors (M emits from `exp(Qℓ)[ω, :]`, I from equilibrium, D consumes the parent residue). The renormalisation is **myopic**: locally correct but not exactly the proper conditional path distribution. Sufficient for prior-predictive checks and likelihood-compatibility tests; for SBC and exact-marginal comparisons see the experimental plan.
+- Shared seeded RNG (`ts/rng.ts`): one `seededRNG` (LCG) used everywhere instead of four copy-pasted LCGs. `mersenneTwisterRNG` is available for new statistical work.
+- MCMC runner safety: `runMCMC` no longer swallows exceptions silently. `MCMCConfig.strictMoves: true` re-throws errors raised inside a proposal kernel; otherwise they are tallied per-move-type in `MCMCTrace.errorCounts`. `MCMCConfig.burnIn` actually slices the trace now (previously stored, never honoured), with `MCMCTrace.burnInRecords` reporting how many thinned records were discarded.
 
 ### Tests Not Yet Written (commented-out placeholders in mcmc.test.ts:521-583)
 The following MCMC functions are implemented but lack dedicated test cases:
@@ -223,9 +226,17 @@ The following MCMC functions are implemented but lack dedicated test cases:
 
 - **Log-space arithmetic**: All probability calculations use log-space (`logSumExp`, `logGapProb`, etc.) to avoid underflow
 - **Canonical branch keys**: Branches stored as `"min,max"` strings; `makeBranchKey()` ensures canonical ordering
-- **Deterministic testing**: Tests use `MersenneTwister` with fixed seeds for reproducibility
+- **Deterministic testing**: Tests use the shared `seededRNG` from `ts/rng.ts` (a Numerical-Recipes-style LCG) with fixed seeds for reproducibility. New statistical work that needs better-quality draws should use `mersenneTwisterRNG` from the same module.
 - **Node indices**: Nodes are integers (`Node = Integer`); node names stored separately in `NodeNameMap`
 - **1-indexed alignment positions**: `PairwiseAlignment` pairs use 1-based sequence positions
 - **State paths include S and E**: Full state paths start with SmideStateS and end with SmideStateE
 - **History is immutable-ish**: Operations like `AddBranch`, `DeleteBranch` return new History objects
 - **LaTeX as spec**: The LaTeX document is the definitive algorithm specification; code should match it
+- **MCMC runner errors are loud, not silent**: move kernels throw on structural problems; the runner either re-throws (`MCMCConfig.strictMoves: true`) or counts (`MCMCTrace.errorCounts`). Don't add bare `try {} catch {}` blocks back; if a fault path is intentionally non-fatal, surface it through the counter.
+
+## Plans for next steps
+
+`doc/plans/` contains three companion documents that enumerate the remaining work:
+- `experimental-plan.md` — Tier 1 correctness experiments (per-move HR-consistency tests, Machine-Boss-as-oracle exact marginal-likelihood checks, ergodicity), Tier 2 effectiveness experiments (synthetic recovery, BAliBASE, posterior-predictive, burn-in characterisation), Tier 3 hyperparameter optimisation. Read this before adding more tests or experiments.
+- `jax-port.md` — strongly-typed JAX port plan (jaxtyping + beartype + equinox + pydantic; geometric `LengthBin` enum; SMIDE 2D Forward as `jax.lax.scan` over rows wrapping `associative_scan` over columns; Triad 1D Forward as `associative_scan` in log-semiring; Felsenstein tree-postorder DP batched over MSA columns).
+- `rust-port.md` — Cargo workspace layout, type translations from TS, hot-path performance differences, equivalence-test protocol against TS fixtures.

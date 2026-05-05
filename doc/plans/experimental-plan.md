@@ -3,6 +3,48 @@
 Status: draft. Companion docs: `jax-port.md`, `rust-port.md`. The algorithmic
 spec (`doc/tex/main.tex`) is the authoritative reference for everything below.
 
+## 0. Status snapshot (handoff)
+
+**Already landed on `claude/evaluate-mcmc-effectiveness-um2Ip`:**
+- `ts/rng.ts` — single seeded RNG used everywhere (LCG for parity with
+  existing fixtures; `mersenneTwisterRNG` for new statistical work).
+- `ts/mcmc-runner.ts` — silent `try {} catch {}` swallowers removed.
+  `MCMCConfig.strictMoves: true` re-throws move-kernel errors;
+  `MCMCConfig.burnIn` slices the trace; `MCMCTrace.errorCounts` and
+  `MCMCTrace.burnInRecords` are the new diagnostic surfaces.
+- `ts/simulator.ts` — Tier 1.1 forward TKF92 simulator. Step-wise sampling
+  using joint pair HMM transitions with cursor-aware renormalisation and
+  conditional pair HMM emission factors. **Documented as myopic** — locally
+  correct, not exactly the proper conditional. Good enough for the
+  prior-predictive checks and likelihood-compatibility tests below; replace
+  with Forward DP + traceback if SBC or Machine-Boss marginal-likelihood
+  tests show systematic bias.
+- `ts/__tests__/simulator.test.ts` — 12 tests covering root-length
+  distribution (P(L=0) and tail mean), equilibrium-residue convergence,
+  identity transducer at ℓ=0, statepath/length consistency, valid-history
+  generation, deterministic reproduction, finite log-likelihood under
+  `makeTKFLogLikelihood`, and pairwise-alignment endpoint consistency.
+- `ts/__tests__/statistical.test.ts` — replaced placeholder smoke tests
+  with seven substantive ones: TreeScale HR symmetry (forward + reverse =
+  0), TreeScale empirical log-α distribution uniform on [-A, A],
+  BranchSliding HR = 0 and length conservation, forward likelihood ≥ any
+  individual joint-path probability, `logSampledPathsProb` agreement with
+  traceback log-prob, makeTKFLogLikelihood ranking aligned > offset.
+
+Test count went from 275 to 291 across 20 suites; everything still passes.
+
+**Next, in order of value/effort (unchanged from §6):**
+1. Tier 1.5 per-move HR-consistency tests for `AlignSubtree`,
+   `PruneGraftAlign`, `PruneGraft` (the analytical (a) variant; the
+   empirical (b) variant needs Machine Boss to be useful).
+2. `experiments/oracle/` Machine Boss harness (§2.2). Tier 1.2 marginal-
+   likelihood comparison and Tier 1.3 leaf-leaf alignment posterior tests.
+3. Smallest cell of §3.1 wired into a CI artifact.
+4. Tier 1.4 ergodicity test on the 4-leaf, 3-topology problem.
+
+The JAX and Rust ports are independent of all of this and can run in
+parallel sessions; see `jax-port.md`, `rust-port.md`.
+
 ## 1. Critical assessment of the current state
 
 ### 1.1 Tests
