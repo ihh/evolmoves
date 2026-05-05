@@ -14,7 +14,7 @@ EvolMoves implements a Markov Chain Monte Carlo (MCMC) kernel for joint Bayesian
 
 ```bash
 npm install
-npm test          # runs jest (291 tests, 20 suites)
+npm test          # runs jest (295 tests, 20 suites)
 npm run doc       # builds TypeDoc documentation
 cd doc/tex && make  # rebuilds LaTeX documentation PDF
 ```
@@ -188,7 +188,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 
 ## Implementation Status
 
-### Complete and Tested (291 tests passing)
+### Complete and Tested (295 tests passing)
 - All primitive data structures (trees, sequences, pairwise alignments, MSAs)
 - Substitution rate matrices (dense, block-diagonal/mixture, JSON import)
 - SMIDE Pair HMM (Forward algorithm, stochastic traceback)
@@ -204,6 +204,11 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 - Forward TKF92 simulator (`ts/simulator.ts`): root length from `\rootlengthprob`, per-branch step-wise sampling that uses the joint pair HMM transitions with cursor-aware renormalisation and the conditional pair HMM's emission factors (M emits from `exp(Qℓ)[ω, :]`, I from equilibrium, D consumes the parent residue). The renormalisation is **myopic**: locally correct but not exactly the proper conditional path distribution. Sufficient for prior-predictive checks and likelihood-compatibility tests; for SBC and exact-marginal comparisons see the experimental plan.
 - Shared seeded RNG (`ts/rng.ts`): one `seededRNG` (LCG) used everywhere instead of four copy-pasted LCGs. `mersenneTwisterRNG` is available for new statistical work.
 - MCMC runner safety: `runMCMC` no longer swallows exceptions silently. `MCMCConfig.strictMoves: true` re-throws errors raised inside a proposal kernel; otherwise they are tallied per-move-type in `MCMCTrace.errorCounts`. `MCMCConfig.burnIn` actually slices the trace now (previously stored, never honoured), with `MCMCTrace.burnInRecords` reporting how many thinned records were discarded.
+
+### Open issues surfaced by the new tests
+
+- **MH-acceptance double-count.** Both `AlignSubtree` (`mcmc.ts:949-952`) and `PruneGraftAlign` (`mcmc.ts:1097-1101`) fold the target log-likelihood ratio `logTarget(h_prime) - logTarget(history)` into their returned `logHastingsRatio`. The runner (`mcmc-runner.ts:231,326-327,336-337`) then ADDS the target ratio again. The `statistical.test.ts` "AlignSubtree logHastingsRatio convention" tests pin the current behaviour so any unilateral fix on one side surfaces here. Either the moves should drop their internal target-ratio addition, OR the runner should skip its target-ratio addition for these moves; pick one and update the test.
+- **`SplitAndAlign` / `logSplitAndAlignProb` history-argument inconsistency.** `SplitAndAlign` calls `MakePairGuide` with the post-midpoint, pre-AlignNodes history, while `logSplitAndAlignProb` threads a single `history` argument to both `logSampledMidpointProb` (wants the post-split history) and (via `MakePairGuide`) `logAlignNodesProb` (wants the post-AlignNodes history). The two sub-calls expect different histories. Empirical disagreement is small (~10⁻³ nats) on existing fixtures, but it's structural and should be resolved before relying on these probabilities for tight HR computations.
 
 ### Tests Not Yet Written (commented-out placeholders in mcmc.test.ts:521-583)
 The following MCMC functions are implemented but lack dedicated test cases:

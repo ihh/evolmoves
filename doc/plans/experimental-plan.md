@@ -24,23 +24,46 @@ spec (`doc/tex/main.tex`) is the authoritative reference for everything below.
   identity transducer at ℓ=0, statepath/length consistency, valid-history
   generation, deterministic reproduction, finite log-likelihood under
   `makeTKFLogLikelihood`, and pairwise-alignment endpoint consistency.
-- `ts/__tests__/statistical.test.ts` — replaced placeholder smoke tests
-  with seven substantive ones: TreeScale HR symmetry (forward + reverse =
-  0), TreeScale empirical log-α distribution uniform on [-A, A],
-  BranchSliding HR = 0 and length conservation, forward likelihood ≥ any
-  individual joint-path probability, `logSampledPathsProb` agreement with
-  traceback log-prob, makeTKFLogLikelihood ranking aligned > offset.
+- `doc/tex/main.tex` §"Forward simulation from the prior" — succinct
+  algorithm description (`SimulateBranch`, `SimulateHistory`) matching
+  the existing LaTeX style and macro conventions.
+- `ts/__tests__/statistical.test.ts` — eleven substantive tests:
+  TreeScale HR symmetry (forward + reverse = 0), TreeScale empirical
+  log-α distribution uniform on [-A, A], BranchSliding HR = 0 and length
+  conservation, forward likelihood ≥ any individual joint-path
+  probability, `logSampledPathsProb` agreement with traceback log-prob,
+  `logAlignNodesProb` 8-decimal agreement with `AlignNodes`,
+  `logSplitAndAlignProb` loose agreement with `SplitAndAlign`,
+  `AlignSubtree` and `PruneGraftAlign` HR-includes-target-ratio
+  convention pin, `makeTKFLogLikelihood` ranking aligned > offset.
 
-Test count went from 275 to 291 across 20 suites; everything still passes.
+Test count: 295 across 20 suites.  All green.
 
-**Next, in order of value/effort (unchanged from §6):**
-1. Tier 1.5 per-move HR-consistency tests for `AlignSubtree`,
-   `PruneGraftAlign`, `PruneGraft` (the analytical (a) variant; the
-   empirical (b) variant needs Machine Boss to be useful).
-2. `experiments/oracle/` Machine Boss harness (§2.2). Tier 1.2 marginal-
+**Open issues surfaced by the new tests** (record for the next pass; fix
+before relying on these moves for production-grade sampling):
+
+1. **MH-acceptance double-count in `AlignSubtree` and `PruneGraftAlign`.**
+   `mcmc.ts:949-952` and `mcmc.ts:1097-1101` fold the target log-likelihood
+   ratio into the returned `logHastingsRatio`; `mcmc-runner.ts:231,
+   326-327, 336-337` then add the target ratio again.  Pick a side: either
+   drop the internal addition (and update both moves' callers), or have
+   the runner detect "HR already includes target" via a tag and skip its
+   addition.  The HR-convention pinning tests in `statistical.test.ts`
+   will flip when fixed; flipping them is the verification.
+2. **`SplitAndAlign` ↔ `logSplitAndAlignProb` history-argument
+   inconsistency.**  `SplitAndAlign` calls `MakePairGuide` with the
+   post-midpoint, pre-AlignNodes history; `logSplitAndAlignProb` threads
+   one `history` argument to both `logSampledMidpointProb` (wants the
+   post-split history) and (via `MakePairGuide`) `logAlignNodesProb`
+   (wants the post-AlignNodes history).  Empirical disagreement is
+   ~10⁻³ nats on the fixtures we tried — small but structural.
+
+**Next, in order of value/effort:**
+1. Resolve the two open issues above.
+2. `experiments/oracle/` Machine Boss harness (§2.2).  Tier 1.2 marginal-
    likelihood comparison and Tier 1.3 leaf-leaf alignment posterior tests.
-3. Smallest cell of §3.1 wired into a CI artifact.
-4. Tier 1.4 ergodicity test on the 4-leaf, 3-topology problem.
+3. Tier 1.4 ergodicity test on a 4-leaf, 3-topology problem.
+4. Smallest cell of §3.1 wired into a CI artifact.
 
 The JAX and Rust ports are independent of all of this and can run in
 parallel sessions; see `jax-port.md`, `rust-port.md`.
