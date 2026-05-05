@@ -295,46 +295,16 @@ describe('AlignNodes <-> logAlignNodesProb tight consistency', () => {
 
 describe('SplitAndAlign <-> logSplitAndAlignProb', () => {
     /*
-     * NOTE — known mathematical inconsistency between SampleMidpoint and
-     * logSampledMidpointPathProb.
+     * Pins agreement between SampleMidpoint's returned log-prob and the
+     * value computed by logSampledMidpointPathProb (via SplitAndAlign and
+     * logSplitAndAlignProb respectively).
      *
-     * SplitAndAlign uses SampleMidpoint internally for the midpoint-sampling
-     * sub-step, which returns logProbMid = logReducedProb + logRestoredProb,
-     * computed via TriadHMM forward DP + stochastic traceback + null-state
-     * restoration.
-     *
-     * logSplitAndAlignProb uses logSampledMidpointPathProb for the same role,
-     * which returns
-     *
-     *   log P_lm + log P_mn − log P_composed
-     *
-     * where the three log-probs are path transition probabilities under
-     * jointPairHMM(λ,μ,r,ℓ_lm), conditionalPairHMM(λ,μ,r,ℓ_mn), and
-     * jointPairHMM(λ,μ,r,ℓ_lm+ℓ_mn) respectively.  This is NOT the
-     * conditional probability of (phi_lm, phi_mn) given phi_ln; it is the
-     * deviation of TKF92 from "composability"
-     *
-     *   P_joint(ℓ_lm+ℓ_mn) ?= P_joint(ℓ_lm) · P_cond(ℓ_mn)
-     *
-     * which doesn't hold exactly in this implementation (gap is non-zero
-     * even at r=0).  The two formulas only agree at r=0 by a structural
-     * coincidence between the InsDel-state geometric series in
-     * TriadRestoreNullState and the (P_lm·P_mn)/P_joint_ln ratio.
-     *
-     * Diagnosis (with seed 9001, branch lengths summing to 1.0, phi_ln =
-     * SMMMME):
-     *   r = 0.0: SampleMidpoint = -6.11e-4, logSampledMidpointPathProb = -6.11e-4 (gap 2e-15)
-     *   r = 0.5: SampleMidpoint = -9.77e-5, logSampledMidpointPathProb = -7.75e-4 (gap 6.78e-4)
-     *   r = 0.9: SampleMidpoint = -1.17e-5, logSampledMidpointPathProb = -3.84e-4 (gap 3.73e-4)
-     *
-     * The fix is in logSampledMidpointPathProb (mcmc.ts:402): it should mirror
-     * SampleMidpoint's TriadHMM-based computation (build the triad HMM,
-     * compute the forward likelihood of the stripped phi_ln under the
-     * eliminated HMM, then add the restoration probability).  Recorded as
-     * an open issue in CLAUDE.md and doc/plans/experimental-plan.md.
-     *
-     * Until that fix lands, this test pins the magnitude of disagreement
-     * loosely so that any growth surfaces.
+     * Previously this test documented a known disagreement caused by the
+     * TKF92 composability gap in the old logSampledMidpointPathProb formula
+     * `log P_lm + log P_mn − log P_composed`.  As of the TriadGapHMM
+     * reformulation, the two formulas are mathematically equivalent (both
+     * mirror SampleMidpoint's triad-HMM construction exactly), so the loose
+     * "< 0.01 nat" pin is replaced by a tight numerical-precision pin.
      */
     function fiveLeafHistory(): History {
         return parseTreeAndMSA(
@@ -347,7 +317,7 @@ describe('SplitAndAlign <-> logSplitAndAlignProb', () => {
         ).history;
     }
 
-    it('logSplitAndAlignProb roughly tracks SplitAndAlign log-prob (loose pin until midpoint formula is fixed)', () => {
+    it('logSplitAndAlignProb tightly recovers SplitAndAlign log-prob at r > 0', () => {
         const params = dnaParams({ lambda: 0.02, mu: 0.025, r: 0.5 });
         const history = fiveLeafHistory();
         const f = history.nodeName.nameToNode.get('f')!;
@@ -382,51 +352,11 @@ describe('SplitAndAlign <-> logSplitAndAlignProb', () => {
                 sharedGuideMSA, Infinity, null, params
             );
             expect(Number.isFinite(computed)).toBe(true);
-            // Loose pin: gap should not exceed 0.01 nats on these fixtures.
-            // Empirically ~7e-4 today.  Tighten to 8 decimals once
-            // logSampledMidpointPathProb is reformulated; see test docblock.
-            expect(Math.abs(computed - logProb)).toBeLessThan(0.01);
+            // After the TriadGapHMM reformulation, agreement is to numerical
+            // precision; the previous loose 0.01-nat pin documented the
+            // composability-gap bug that has now been fixed.
+            expect(computed).toBeCloseTo(logProb, 10);
         }
-    });
-
-    it('logSampledMidpointPathProb agrees with SampleMidpoint at r=0 (composable regime)', () => {
-        // At r=0 (TKF91), the InsDel geometric series in null restoration
-        // exactly cancels the (P_lm · P_mn)/P_joint_ln "composability gap",
-        // so the two formulas coincide.  Pin this so a future fix to
-        // logSampledMidpointPathProb doesn't accidentally break the r=0 case.
-        const params = dnaParams({ lambda: 0.02, mu: 0.025, r: 0.0 });
-        const history = fiveLeafHistory();
-        const f = history.nodeName.nameToNode.get('f')!;
-        const x = history.nodeName.nameToNode.get('x')!;
-        const b = history.nodeName.nameToNode.get('b')!;
-
-        const [history_fb, history_xyz, l_fx] = DeleteBranch(f, x, history);
-        const sharedGuideMSA = BuildMSA(history);
-        const rng = seededRNG(9001);
-        const jointHMM_fb = new TKF92JointPairHMM(params, history_fb.branchLength.get(makeBranchKey(f, b))!);
-        const fwd = new SmideForwardMatrix(
-            jointHMM_fb,
-            logHistoryRootPSWM(history_fb, f, params.sub),
-            logHistoryRootPSWM(history_fb, b, params.sub),
-            (require('../envelope') as typeof import('../envelope')).FullEnvelope(
-                history_fb.seqLen.get(f)!, history_fb.seqLen.get(b)!, jointHMM_fb.getNumStates()
-            )
-        );
-        const { path: phi_fb } = fwd.traceback(rng);
-
-        const m = Math.max(...Array.from(GetTreeNodes(history_fb.tree)),
-                           ...Array.from(GetTreeNodes(history_xyz.tree))) + 1;
-        const [phi_lm, phi_mn, phi_mx, h_result, logProb] = SplitAndAlign(
-            rng, f, m, b, x,
-            history_fb, history_xyz, phi_fb,
-            0.5, l_fx, sharedGuideMSA,
-            Infinity, null, params
-        );
-        const computed = logSplitAndAlignProb(
-            f, m, b, x, h_result, phi_fb, phi_lm, phi_mn, phi_mx,
-            sharedGuideMSA, Infinity, null, params
-        );
-        expect(computed).toBeCloseTo(logProb, 8);
     });
 });
 

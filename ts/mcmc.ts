@@ -4,7 +4,7 @@ import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, 
 import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
 import { MSA, ColumnResidues, GetPair } from "./msa";
 import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
-import { TKF92Params, TKF92JointPairHMM, TKF92CondPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath } from "./tkf";
+import { TKF92Params, TKF92JointPairHMM, TKF92CondPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, TriadGapBlockMatrix, buildTriadGapHMM, MidAlphabetSymIndex } from "./tkf";
 import { ComposeSmideStatePaths, SmideForwardMatrix, SmideStatePath, TransposeSmideStatePath, SmideStateIndex } from "./smide";
 import { ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
 
@@ -382,63 +382,266 @@ export function SampleMidpoint(
 }
 
 /**
- * Computes the log probability of a sampled midpoint configuration.
- * 
- * This function calculates the probability of splitting a branch (l,n) with a given state path
- * at a new midpoint m, yielding the given state paths for the resulting branches (l,m) and (m,n).
- * It accounts for the difference in probability between the original single
- * branch and the split configuration.
- * 
+ * Maps a triad state to the mid-symbol it emits on entry.
+ *
+ * Returns null for SS, EE, ID (no observable mid-symbol).
+ */
+function triadMidSymbol(s: TriadStateIndex): MidAlphabetSymIndex | null {
+  switch (s) {
+    case TriadStateIndex.MM:
+      return MidAlphabetSymIndex.M;
+    case TriadStateIndex.sI:
+    case TriadStateIndex.mI:
+    case TriadStateIndex.IM:
+    case TriadStateIndex.iI:
+      return MidAlphabetSymIndex.I;
+    case TriadStateIndex.MD:
+    case TriadStateIndex.Ds:
+    case TriadStateIndex.Dm:
+    case TriadStateIndex.Di:
+    case TriadStateIndex.Dd:
+      return MidAlphabetSymIndex.D;
+    case TriadStateIndex.SS:
+    case TriadStateIndex.EE:
+    case TriadStateIndex.ID:
+      return null;
+    default:
+      throw new Error(`Unknown triad state: ${s}`);
+  }
+}
+
+/**
+ * Computes the log probability that SampleMidpoint would split the given
+ * (l-to-n) state path into the (l-to-m, m-to-n) state paths recorded in
+ * the history, by inverting SampleMidpoint's construction.
+ *
+ * Computes p_1 p_2 in the same form as SampleMidpoint:
+ *   - p_2 = pathprob(phi_2, sigma, M_2) / forwardLikelihood(F)
+ *     where phi_2 is the ID-stripped composed triad path, sigma is the
+ *     mid-symbol sequence emitted by phi_2, and M_2 is the ID-eliminated
+ *     triad HMM.
+ *   - p_1 = pathtransprob(phi_1, M_1) / pathtransprob(phi_2, M_2)
+ *     where phi_1 is the full composed triad path and M_1 is the original
+ *     triad HMM.
+ *
+ * This formulation matches SampleMidpoint's construction exactly and is
+ * not subject to the TKF92 composability gap that the previous (joint-pair-
+ * HMM-based) formulation suffered from.
+ *
+ * @see SampleMidpoint
+ * @see TriadGapBlockMatrix (for the alignment-level analogue)
+ *
  * @param l First terminal node
  * @param m Midpoint node
  * @param n Second terminal node
- * @param h_ln History containing the original (l,n) branch
- * @param phi_ln Original state path for branch (l,n)
- * @param phi_lm State path for branch (l,m)
- * @param phi_mn State path for branch (m,n)
+ * @param history History containing the split branches (l, m) and (m, n)
+ * @param phi_ln Unused; retained for backward-compatible signature
+ * @param phi_lm State path for branch (l, m)
+ * @param phi_mn State path for branch (m, n)
  * @param params TKF92 model parameters
- * @returns Log probability of the midpoint configuration
+ * @returns Log probability of the midpoint state path split
  */
 export function logSampledMidpointPathProb(
   l: Node,
   m: Node,
   n: Node,
-  h_ln: History,
+  history: History,
   phi_ln: SmideStatePath,
   phi_lm: SmideStatePath,
   phi_mn: SmideStatePath,
   params: TKF92Params
 ): Real {
-  const t_lm = h_ln.branchLength.get(makeBranchKey(l, m))!;
-  const t_mn = h_ln.branchLength.get(makeBranchKey(m, n))!;
-  const t_ln = t_lm + t_mn;
+  void phi_ln; // not needed in the new formulation; retained for signature compatibility
+  const t_lm = history.branchLength.get(makeBranchKey(l, m))!;
+  const t_mn = history.branchLength.get(makeBranchKey(m, n))!;
 
-  const jointHMM_ln = new TKF92JointPairHMM(params, t_ln);
-  const jointHMM_lm = new TKF92JointPairHMM(params, t_lm);
-  const condHMM_mn = new TKF92CondPairHMM(params, t_mn);
+  const joint = new TKF92JointPairHMM(params, t_lm);
+  const cond = new TKF92CondPairHMM(params, t_mn);
+  const triadHMM = new TriadHMM(joint, cond);
+  const elimHMM = TriadElim(triadHMM);
 
-  const logProb_lm = logPathTransProb(jointHMM_lm, phi_lm);
-  const logProb_mn = logPathTransProb(condHMM_mn, phi_mn);
+  // phi_1: the triad path implied by the lm and mn state paths
+  const phi_1: TriadStateIndex[] = ComposeTriadPath(phi_lm, phi_mn);
+  // phi_2: phi_1 with all ID states removed (the eliminated reduction)
+  const phi_2: TriadStateIndex[] = phi_1.filter(s => s !== TriadStateIndex.ID);
 
-  const combinedPath = ComposeSmideStatePaths (phi_lm, phi_mn);
-  const logProb_combined = logPathTransProb(jointHMM_ln, combinedPath);
+  // sigma: the mid-symbol sequence emitted by phi_1 (= emitted by phi_2,
+  // since ID emits nothing)
+  const sigma: MidAlphabetSymIndex[] = [];
+  for (const s of phi_1) {
+    const sym = triadMidSymbol(s);
+    if (sym !== null) sigma.push(sym);
+  }
 
-  return logProb_lm + logProb_mn - logProb_combined;
+  // Forward DP over M_2 with input sigma; gives the marginal likelihood
+  // sum over all paths in M_2 producing sigma.
+  const fwd = new TriadForwardMatrix(elimHMM, sigma);
+  const logForwardLikelihood = fwd.logF[fwd.pathLength][TriadStateIndex.EE];
+
+  // Path-transition probabilities (emissions are deterministic for the triad,
+  // so pathprob = pathtransprob for paths consistent with sigma).
+  const logPathProb_1 = logPathTransProb(triadHMM, phi_1);
+  const logPathProb_2 = logPathTransProb(elimHMM, phi_2);
+
+  const logP2 = logPathProb_2 - logForwardLikelihood;
+  const logP1 = logPathProb_1 - logPathProb_2;
+  return logP1 + logP2;
 }
 
+
 /**
- * Computes the log probability of a sampled midpoint alignment pair.
- * 
- * This function calculates the probability of the pairwise alignments
- * resulting from splitting a branch at a midpoint, considering only
- * the alignment structure (not the state paths).
- * 
- * @param l First terminal node
- * @param m Midpoint node
- * @param n Second terminal node
- * @param history History containing the split branch configuration
- * @param params TKF92 model parameters
- * @returns Log probability of the midpoint alignment pair
+ * One entry of the anchor walk: the triad anchor state at this position
+ * and the (d, s) gap-block size in the alignment segment leading up to it.
+ */
+export type AnchorBlock = {
+  anchor: TriadStateIndex;
+  d: Integer; // # l-only columns of pairwise_lm in the preceding gap block
+  s: Integer; // # n-only columns of pairwise_mn in the preceding gap block
+};
+
+
+/**
+ * Walks pairwise_lm and pairwise_mn jointly to produce the triad anchor
+ * sequence implied by the two alignments.
+ *
+ * Each m-residue contributes one anchor (in m-position order):
+ *   - MM: matched in both pairwise_lm and pairwise_mn
+ *   - MD: matched in pairwise_lm, m-only (D-column) in pairwise_mn
+ *   - IM: m-only (I-column) in pairwise_lm, matched in pairwise_mn
+ *   - ID: m-only in both (a phantom m-residue)
+ *
+ * The (d, s) counts attached to each entry are the l-only / n-only column
+ * counts in the segment leading up to that anchor (since the previous m-
+ * residue, or the start of the alignment for the first m-residue). A trailing
+ * EE entry captures the l-only / n-only counts after the last m-residue.
+ *
+ * Convention: l-only D-columns are attached to the next M_lm anchor (and to
+ * the trailing EE if no M_lm anchor follows). Similarly for n-only I-columns
+ * with respect to M_mn anchors. Per-block (d, s) are zero for I_lm anchors
+ * (no l-residue consumed) and zero for D_mn anchors (no n-residue consumed).
+ *
+ * @see anchorWalkLN for the simpler walk used by the denominator
+ */
+export function anchorWalkLM(
+  pairwise_lm: PairwiseAlignment,
+  pairwise_mn: PairwiseAlignment,
+  seqLen_l: Integer,
+  seqLen_m: Integer,
+  seqLen_n: Integer
+): AnchorBlock[] {
+  const blocks: AnchorBlock[] = [];
+  // Pairs use 0-indexed positions (0..seqLen-1); cursor starts at -1 so
+  // that the first match pushes a gap of (li, ni) (0 if li or ni equal 0).
+  let l_cursor = -1;
+  let n_cursor = -1;
+
+  for (let mi = 0; mi < seqLen_m; mi++) {
+    const li_lm = pairwise_lm.get_x_for_y(mi); // l-position matched to m-position mi (or null = I_lm)
+    const ni_mn = pairwise_mn.get_y_for_x(mi); // n-position matched to m-position mi (or null = D_mn)
+
+    const d_block = li_lm !== null ? (li_lm - l_cursor - 1) : 0;
+    const s_block = ni_mn !== null ? (ni_mn - n_cursor - 1) : 0;
+
+    let anchor: TriadStateIndex;
+    if (li_lm !== null && ni_mn !== null) anchor = TriadStateIndex.MM;
+    else if (li_lm !== null && ni_mn === null) anchor = TriadStateIndex.MD;
+    else if (li_lm === null && ni_mn !== null) anchor = TriadStateIndex.IM;
+    else anchor = TriadStateIndex.ID;
+
+    blocks.push({ anchor, d: d_block, s: s_block });
+
+    if (li_lm !== null) l_cursor = li_lm;
+    if (ni_mn !== null) n_cursor = ni_mn;
+  }
+
+  // Trailing block to EE: any unconsumed l- and n-residues after the last m-residue
+  blocks.push({
+    anchor: TriadStateIndex.EE,
+    d: seqLen_l - l_cursor - 1,
+    s: seqLen_n - n_cursor - 1,
+  });
+  return blocks;
+}
+
+
+/**
+ * Walks an l-to-n pairwise alignment to produce the triad MM-anchor
+ * sequence implied by the matched columns.
+ *
+ * Each matched column contributes one MM anchor, with (d, s) = the
+ * counts of l-only and n-only columns in the segment immediately before
+ * it. A trailing EE entry captures the residues after the last match.
+ *
+ * @see anchorWalkLM for the more involved numerator walk
+ */
+export function anchorWalkLN(
+  pairwise_ln: PairwiseAlignment,
+  seqLen_l: Integer,
+  seqLen_n: Integer
+): AnchorBlock[] {
+  const blocks: AnchorBlock[] = [];
+  // Pairs use 0-indexed positions; cursor starts at -1 so that the first
+  // match pushes a gap of (li, ni) (zero if li or ni equal 0).
+  let l_cursor = -1;
+  let n_cursor = -1;
+  for (const [li, ni] of pairwise_ln.getPairs()) {
+    blocks.push({
+      anchor: TriadStateIndex.MM,
+      d: li - l_cursor - 1,
+      s: ni - n_cursor - 1,
+    });
+    l_cursor = li;
+    n_cursor = ni;
+  }
+  blocks.push({
+    anchor: TriadStateIndex.EE,
+    d: seqLen_l - l_cursor - 1,
+    s: seqLen_n - n_cursor - 1,
+  });
+  return blocks;
+}
+
+
+/**
+ * Anchor sets used by logSampledMidpointAlignProb.
+ *
+ * - Numerator anchor set pins every m-residue (one anchor per m-residue),
+ *   so gap blocks contain only l-only and n-only emissions.
+ * - Denominator anchor set pins only l-n match columns (m-residues are
+ *   unobserved in pairwise_ln), so gap blocks contain a strictly larger
+ *   set of states (including the demoted MD, IM, and the m-only emitters).
+ */
+const ANCHOR_SET_NUM: ReadonlySet<TriadStateIndex> = new Set([
+  TriadStateIndex.MM,
+  TriadStateIndex.MD,
+  TriadStateIndex.IM,
+  TriadStateIndex.ID,
+]);
+const ANCHOR_SET_DEN: ReadonlySet<TriadStateIndex> = new Set([
+  TriadStateIndex.MM,
+]);
+
+
+/**
+ * Computes log Pr(pairwise_lm, pairwise_mn | pairwise_ln) under the triad
+ * HMM at branch lengths (t_lm, t_mn), where pairwise_ln = pairwise_lm
+ * composed with pairwise_mn.
+ *
+ * Numerator: anchor set {MM, MD, IM, ID} pins every m-residue. Walk
+ * (pairwise_lm, pairwise_mn) jointly via anchorWalkLM and multiply per-
+ * block TriadGapBlockProb's.
+ *
+ * Denominator: anchor set {MM} pins only l-n match columns. Walk
+ * pairwise_ln via anchorWalkLN and multiply per-block TriadGapBlockProb's.
+ *
+ * For efficiency, gap-block DP matrices are cached per (X, Y) anchor pair:
+ * a single matrix is filled once over the maximum (d, s) seen in that
+ * (X, Y) bucket, and per-block lookups are O(1). For numerator anchor set
+ * (4 anchors plus SS/EE), at most ~25 distinct (X, Y) pairs occur; for
+ * denominator (1 anchor plus SS/EE), at most 4.
+ *
+ * @see TriadGapBlockMatrix
+ * @see anchorWalkLM, anchorWalkLN
  */
 export function logSampledMidpointAlignProb(
   l: Node,
@@ -447,13 +650,12 @@ export function logSampledMidpointAlignProb(
   history: History,
   params: TKF92Params
 ): Real {
-  const l_lm = history.branchLength.get(makeBranchKey(l, m))!;
-  const l_mn = history.branchLength.get(makeBranchKey(m, n))!;
-  const l_ln = l_lm + l_mn;
+  const t_lm = history.branchLength.get(makeBranchKey(l, m))!;
+  const t_mn = history.branchLength.get(makeBranchKey(m, n))!;
 
-  const jointHMM_lm = new TKF92JointPairHMM(params, l_lm);
-  const condHMM_mn = new TKF92CondPairHMM(params, l_mn);
-  const jointHMM_ln = new TKF92JointPairHMM(params, l_ln);
+  const joint = new TKF92JointPairHMM(params, t_lm);
+  const cond = new TKF92CondPairHMM(params, t_mn);
+  const triadHMM = new TriadHMM(joint, cond);
 
   const pairwise_lm = history.pairwise.get(l, m)!;
   const pairwise_mn = history.pairwise.get(m, n)!;
@@ -463,11 +665,59 @@ export function logSampledMidpointAlignProb(
   const seqLen_m = history.seqLen.get(m)!;
   const seqLen_n = history.seqLen.get(n)!;
 
-  const logProb_lm = logPairAlignGapProb(jointHMM_lm, pairwise_lm, seqLen_l, seqLen_m);
-  const logProb_mn = logPairAlignGapProb(condHMM_mn, pairwise_mn, seqLen_m, seqLen_n);
-  const logProb_ln = logPairAlignGapProb(jointHMM_ln, pairwise_ln, seqLen_l, seqLen_n);
+  const blocksNum = anchorWalkLM(pairwise_lm, pairwise_mn, seqLen_l, seqLen_m, seqLen_n);
+  const blocksDen = anchorWalkLN(pairwise_ln, seqLen_l, seqLen_n);
 
-  return logProb_lm + logProb_mn - logProb_ln;
+  return sumGapBlockProbs(triadHMM, ANCHOR_SET_NUM, blocksNum)
+       - sumGapBlockProbs(triadHMM, ANCHOR_SET_DEN, blocksDen);
+}
+
+
+/**
+ * Sums log gap-block probabilities along an anchor walk. Caches the gap-
+ * block DP matrix per (X, Y) anchor pair, sized to the maximum (d, s) seen
+ * in that bucket so that all blocks with the same (X, Y) share one fill.
+ */
+function sumGapBlockProbs(
+  triadHMM: TriadHMM,
+  anchorSet: ReadonlySet<TriadStateIndex>,
+  blocks: AnchorBlock[]
+): Real {
+  // Precompute max (d, s) per (X, Y) bucket
+  const maxByPair = new Map<string, { dMax: Integer, sMax: Integer }>();
+  let prev: TriadStateIndex = TriadStateIndex.SS;
+  for (const block of blocks) {
+    const key = `${prev},${block.anchor}`;
+    const cur = maxByPair.get(key);
+    if (cur === undefined) {
+      maxByPair.set(key, { dMax: block.d, sMax: block.s });
+    } else {
+      if (block.d > cur.dMax) cur.dMax = block.d;
+      if (block.s > cur.sMax) cur.sMax = block.s;
+    }
+    prev = block.anchor;
+  }
+
+  // Build matrices once per bucket
+  const matrices = new Map<string, TriadGapBlockMatrix>();
+  for (const [key, { dMax, sMax }] of maxByPair) {
+    const [Xs, Ys] = key.split(",");
+    const X = Number(Xs) as TriadStateIndex;
+    const Y = Number(Ys) as TriadStateIndex;
+    const hmm = buildTriadGapHMM(triadHMM, anchorSet, X, Y);
+    matrices.set(key, new TriadGapBlockMatrix(hmm, dMax, sMax));
+  }
+
+  // Sum per-block log probabilities
+  let logSum = 0;
+  prev = TriadStateIndex.SS;
+  for (const block of blocks) {
+    const key = `${prev},${block.anchor}`;
+    const mat = matrices.get(key)!;
+    logSum += mat.getLogProb(block.d, block.s);
+    prev = block.anchor;
+  }
+  return logSum;
 }
 
 /**

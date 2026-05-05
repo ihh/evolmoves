@@ -11,6 +11,11 @@ Status: draft. Companion docs: `experimental-plan.md`, `rust-port.md`.
   through the joint pair HMM and runs as a single-sequence HMM whose output
   is that path's mid-alphabet symbols. See LaTeX §"TKF92 triad HMM" and
   §"Single sequence HMM adapter").
+- Forward DP for the Triad gap subgraph (2D over `(d+1) × (s+1)`, ≤9
+  emitting gap states + virtual S^gap/E^gap; dummy alphabet, no PSWM
+  emissions). Used by `\samplemidpointalignprob` for both numerator
+  (anchor set `{MM, MD, IM, ID}`) and denominator (anchor set `{MM}`)
+  factors. See LaTeX §"Triad gap subgraph as a Pair HMM".
 - Felsenstein column likelihoods (tree-postorder, batched over MSA columns).
 - Root-PSWM construction.
 
@@ -46,15 +51,16 @@ jax/
     types.py            Newtypes + jaxtyping aliases (§4, §5)
     bins.py             LengthBin enum + ceil_to_bin + mask helpers (§6)
     pairhmm.py          TKF92 alpha/beta/gamma; joint+cond transition matrices
-    smide_forward.py    2D Forward (jit, static-bin shape), with traceback (§7)
-    triad_forward.py    1D Forward (jit, static-bin shape), with traceback (§8)
-    felsenstein.py      Tree-postorder DP, batched over MSA columns (§9)
+    smide_forward.py    2D Forward (jit, static-bin shape), with traceback (§8)
+    triad_forward.py    1D Forward (jit, static-bin shape), with traceback (§9)
+    triad_gap.py        2D Forward over gap subgraph (§10)
+    felsenstein.py      Tree-postorder DP, batched over MSA columns (§11)
     root_pswm.py        logHistoryRootPSWM port
     likelihood.py       makeTKFLogLikelihood port
-    pydantic_io.py      Validated loaders for model JSON (§10)
+    pydantic_io.py      Validated loaders for model JSON (§12)
     bridge/             Python ↔ TS interop (NDJSON over stdin/stdout for early prototyping)
     tests/
-      test_parity.py    Cross-check vs TS reference on the existing fixtures (§13)
+      test_parity.py    Cross-check vs TS reference on the existing fixtures (§17)
       test_bin_mask.py  Edge cases: L=0, L=bin, L=bin+1
       test_grad.py      jit/grad smoke (free correctness check, MCMC doesn't need grads)
 ```
@@ -91,6 +97,8 @@ ALPHABET_DNA: Final[int]     = 4
 SMIDE_STATES: Final[int]     = 5      # S, M, I, D, E
 TRIAD_STATES: Final[int]     = 13
 TRIAD_STATES_ELIM: Final[int]= 12     # after TriadElim removes ID null state
+TRIAD_GAP_STATES_NUM: Final[int] = 9  # numerator: 7 emitting gap states + S^gap + E^gap
+TRIAD_GAP_STATES_DEN: Final[int] = 11 # denominator: 9 emitting gap states + S^gap + E^gap
 ```
 
 `add(branch_length, mu_rate)` is a static type error. Cheap wins.
@@ -102,6 +110,8 @@ LogProfile      = Float[Array, "L A"]            # log-space PSWM
 LogSubMat       = Float[Array, "A A"]
 LogTransSmide   = Float[Array, "S S"]            # S = 5
 LogTransTriad   = Float[Array, "T T 3"]          # T = 12; indexed by mid-symbol
+LogTransGapNum  = Float[Array, "9 9"]            # triad gap HMM, numerator anchor set
+LogTransGapDen  = Float[Array, "11 11"]          # triad gap HMM, denominator anchor set
 EnvelopeMask    = Bool[Array, "Lx Ly"]
 ColumnResidues  = Int[Array, "Mcol Nnodes"]      # -1 for missing/padded
 PaddedSymbols   = Int[Array, "Tbin"]             # values in {0, 1, 2}
@@ -148,7 +158,7 @@ class TKF92Indel(eqx.Module):
     def __check_init__(self) -> None:
         assert self.insrate.shape == ()
         assert self.delrate.shape == ()
-        # lambda < mu enforced at the Pydantic loading boundary (§10)
+        # lambda < mu enforced at the Pydantic loading boundary (§12)
 
 class TKF92Params(eqx.Module):
     indel: TKF92Indel
@@ -291,7 +301,72 @@ from a backward pass run as another associative scan over the reversed
 sequence. Both forward and backward fit in a single device buffer of shape
 `[bin_T, 12, 12]`.
 
-## 10. Felsenstein DP — vectorized over MSA columns
+## 10. Triad gap-block Forward — the 2D DP for `\samplemidpointalignprob`
+
+Input: a triad gap-subgraph Pair HMM (built by `\triadgaphmm` from the
+triad HMM, an anchor set `\anchorset`, and an entry/exit anchor pair
+`(X, Y)`); a maximum block size `(d_max, s_max)`; a dummy alphabet
+(no PSWM emissions). Output: log Pr(gap block of size `(d, s)`) for all
+`(d, s)` in `[0..d_max] × [0..s_max]`.
+
+Recurrence (mirrors SMIDE Forward over a smaller, dummy-alphabet HMM,
+*without* an M-type emitter — MM is always anchored):
+- `F[d, s, k]` for D-type emitters: `LSE_{k'} F[d-1, s, k'] + log_t[k', k]`
+- `F[d, s, k]` for I-type emitters: `LSE_{k'} F[d, s-1, k'] + log_t[k', k]`
+- `F[d, s, E^gap]`: `LSE_{k'} F[d, s, k'] + log_t[k', E^gap]` (no emit)
+- `F[0, 0, S^gap] = 0`, all other `F[*, *, S^gap] = -inf`.
+
+State count: `9` for the numerator anchor set `{MM, MD, IM, ID}` (after
+internal Schur-complement elimination of any null states; for this anchor
+set the only null is ID itself, kept as anchor), and `11` for the
+denominator anchor set `{MM}` (after Schur-eliminating ID).
+
+```python
+@jaxtyped(typechecker=typed)
+@eqx.filter_jit
+def triad_gap_forward(
+    log_t: Float[Array, "K K"],          # K ∈ {9, 11}, includes S^gap (idx 0) and E^gap (idx K-1)
+    state_types: Int[Array, "K"],        # 0 = S, 1 = D, 2 = I, 3 = E
+    d_max: int,                          # static-bin
+    s_max: int,                          # static-bin
+) -> Float[Array, "{d_max + 1} {s_max + 1} K"]:
+    K = log_t.shape[0]
+    NEG_INF = jnp.full((), -jnp.inf)
+    # Allocate F initialized to -inf, set F[0, 0, 0] = 0.
+    F = jnp.full((d_max + 1, s_max + 1, K), NEG_INF).at[0, 0, 0].set(0.0)
+    # Two associative scans: outer over rows d, inner over columns s.
+    # Within a row, D-type cells depend only on row d-1 (parallel across s);
+    # I-type cells extend along s with an affine recurrence (associative scan);
+    # E^gap depends on the same (d, s) cell only.
+    # Implementation closely follows smide_forward (§8) with state-type masks.
+    ...
+    return F
+```
+
+Key vectorization choices:
+- **Per-bucket reuse.** For a given `\samplemidpointalignprob` call, the
+  alignment yields ≤ `|anchor_set + 1|² = 25` distinct `(X, Y)` buckets
+  (numerator) or `≤ 4` (denominator). Build one `triad_gap_forward` matrix
+  per bucket, sized to the maximum `(d, s)` seen in that bucket; per-block
+  lookup is then `F[d, s, K-1]`. Total cost per align-prob call:
+  `O(Σ_buckets d_max(b) · s_max(b) · K²)`.
+- **Cross-call reuse.** Within a single MCMC sweep, branch lengths
+  `(ℓ_lm, ℓ_mn)` are constant for many proposals on the same triad. Cache
+  the gap-HMM `log_t` matrices keyed on `(ℓ_lm, ℓ_mn, anchor_set, X, Y)`;
+  recompute only when branch lengths change.
+- **Static bins** for `(d_max, s_max)`: pad to the next geometric bin
+  (e.g. `4, 8, 16, 32`). Same recompilation-amortisation rule as SMIDE.
+- **No M-type emitter** simplifies the recurrence: the diagonal
+  `(d-1, s-1)` lookup is absent, so the within-row scan is purely
+  affine in s (linear-time scan via `jax.lax.associative_scan` with the
+  same `(α, β)` semiring used in `smide_forward`).
+
+The TS reference implementation (`tkf.ts: TriadGapBlockMatrix`) does the
+DP straightforwardly without exploiting reuse across buckets; the JAX
+port is the appropriate place to add the bucket-reuse and bin-padding
+optimisations.
+
+## 11. Felsenstein DP — vectorized over MSA columns
 
 Static-per-history info: postorder, parent-of, branch-of, children-of,
 leaf-mask, padded column count `bin_M`. Compile keyed on tree topology.
@@ -327,7 +402,7 @@ Notes:
 - For BlockyRateMatrix (immutable site classes), each block is independent
   → `vmap` over blocks.
 
-## 11. Pydantic for the I/O boundary
+## 12. Pydantic for the I/O boundary
 
 Model JSONs cross from untrusted text into typed core. Pydantic v2 is the
 validation airlock; once past it, every value has the right type and shape.
@@ -360,7 +435,7 @@ The TS port silently rescaled `mu` for bad inputs (`cli/evolmoves.ts:52-58`).
 The strongly-typed Python loader refuses with a precise error pointing at
 the field. Right default for a research tool.
 
-## 12. Numeric-stability invariants encoded in types
+## 13. Numeric-stability invariants encoded in types
 
 ```python
 def normalize_log_weights(w: Float[Array, "K"]) -> Float[Array, "K"]:
@@ -374,7 +449,7 @@ def categorical_sample(key: PRNGKey, log_p: NormLogProb) -> StateIdx:
 Type system flags any traceback step that would feed unnormalized weights
 into a categorical sampler.
 
-## 13. Runtime checking strategy
+## 14. Runtime checking strategy
 
 `@jaxtyped(typechecker=beartype.beartype)` does shape and dtype checks only
 at function boundaries, only outside JIT tracing (jaxtyping disables itself
@@ -389,7 +464,7 @@ jax.config.update("jax_debug_nans", True)
 For production benchmarks: `JAXTYPING_DISABLE=1`. Annotations still serve
 mypy and pyright; only the runtime guard turns off.
 
-## 14. CI matrix
+## 15. CI matrix
 
 `.github/workflows/jax-typecheck.yml`:
 
@@ -409,7 +484,7 @@ mypy and pyright; only the runtime guard turns off.
 Both runtime modes pass before merge. Catches the case where a `@jaxtyped`
 decoration silently masks a real shape bug.
 
-## 15. Bridging Python and TypeScript (staged delivery)
+## 16. Bridging Python and TypeScript (staged delivery)
 
 **Stage 1 — correctness.** Port only `smide_forward`, `triad_forward`,
 `felsenstein_logprob`. Expose via a long-running Python subprocess that the
@@ -426,14 +501,14 @@ on one device.
 GPUs (one chain per device). For Metropolis-coupled MCMC, use
 `jax.lax.all_gather` for swap proposals.
 
-## 16. Numerical-correctness CI
+## 17. Numerical-correctness CI
 
 `tests/test_parity.py`: load each TS test fixture (existing `__data__`
 files), run both the TS reference (via `npx tsx`) and the JAX port, assert
 `|ll_jax − ll_ts| < 1e-5`. Regression net for the port; worth the
 engineering cost.
 
-## 17. Risks and mitigations
+## 18. Risks and mitigations
 
 - **Associative-scan numerical precision.** Log-semiring matmul accumulates
   many LSEs. Compare against a hand-rolled sequential scan on toy sizes;
@@ -454,7 +529,7 @@ engineering cost.
   quantization for the matrix-exponential cache is similarly out of scope
   for the type system.
 
-## 18. Reference signature index
+## 19. Reference signature index
 
 ```python
 def make_smide_hmm(params: TKF92Params, branch_length: BranchLength) -> SmideHMM: ...
