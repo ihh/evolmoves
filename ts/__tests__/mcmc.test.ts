@@ -494,12 +494,15 @@ describe ('MCMC kernel moves', () => {
         const rng = mockRNG();
         const [phi_fm, phi_me, H_m, logProb] = SampleMidpoint(rng, f, m, e, H_abcdefg, SMDMME_path, 0.99, tkfParams);
         const computedLogProb = logSampledMidpointPathProb(f, m, e, H_m, SMDMME_path, phi_fm, phi_me, tkfParams);
-        
-        // The computed log probability should match the one returned by SampleMidpoint
-        // We only check to three significant figures... the justification being that TKF92 only approximately satisfies Chapman-Kolmogorov
-        // when the hidden states (fragment boundaries) are not known.
-        expect(computedLogProb).toBeCloseTo(logProb, 3);
-        expect(computedLogProb).toBeCloseTo(expectedSampleMidpointLogProb, 3);
+
+        // logSampledMidpointPathProb mirrors SampleMidpoint's construction exactly
+        // (forward DP on the eliminated triad + the RestoreNull identity), so
+        // agreement with logProb is to numerical precision.
+        // Comparison to the closed-form expected log-prob is limited by the
+        // analytical-vs-numerical gap in the TriadHMM transition matrix
+        // construction (5 digits, see line 489).
+        expect(computedLogProb).toBeCloseTo(logProb, 12);
+        expect(computedLogProb).toBeCloseTo(expectedSampleMidpointLogProb, 5);
     });
 
     // Test logSampledMidpointAlignProb for the SampleMidpoint example yields a log-probability close to the log-probability returned by SampleMidpoint

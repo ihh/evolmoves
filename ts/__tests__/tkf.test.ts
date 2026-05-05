@@ -13,7 +13,10 @@ import {
   TriadElim,
   TriadForwardMatrix,
   SplitTriadPath,
-  ComposeTriadPath
+  ComposeTriadPath,
+  buildTriadGapHMM,
+  TriadGapBlockMatrix,
+  logTriadGapBlockProb,
 } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { SmideStateIndex, SmideForwardMatrix } from '../smide';
@@ -731,6 +734,101 @@ describe('TKF92 Model Tests', () => {
       // Compare forward matrix result with manual enumeration
       // They should match within numerical precision
       expect(forwardLogProb).toBeCloseTo(manualTotalLogProb, 10);
+    });
+  });
+
+  describe('TriadGapHMM and TriadGapBlockMatrix', () => {
+    function makeTriad(t1: Real, t2: Real): TriadHMM {
+      const joint = new TKF92JointPairHMM(tkf92Params, t1);
+      const cond = new TKF92CondPairHMM(tkf92Params, t2);
+      return new TriadHMM(joint, cond);
+    }
+
+    it('builds a numerator gap HMM with the expected non-anchor states', () => {
+      const triad = makeTriad(0.5, 0.5);
+      const anchorSet: ReadonlySet<TriadStateIndex> = new Set([
+        TriadStateIndex.MM, TriadStateIndex.MD, TriadStateIndex.IM, TriadStateIndex.ID,
+      ]);
+      // Use SS as the conceptual entry anchor and EE as the conceptual exit anchor
+      // (these are not in anchorSet but are recognized by buildTriadGapHMM via the
+      // SS != anchor / EE != anchor short-circuit rule).
+      const gapHMM = buildTriadGapHMM(triad, anchorSet, TriadStateIndex.SS, TriadStateIndex.EE);
+      // Gap states: sI, mI, iI, Ds, Dm, Di, Dd  (7 states); plus S^gap and E^gap
+      expect(gapHMM.numStates).toBe(9);
+      expect(gapHMM.gapStates.sort()).toEqual([
+        TriadStateIndex.sI, TriadStateIndex.mI, TriadStateIndex.iI,
+        TriadStateIndex.Ds, TriadStateIndex.Dm, TriadStateIndex.Di, TriadStateIndex.Dd,
+      ].sort());
+    });
+
+    it('builds a denominator gap HMM that promotes MD, IM, and ID-eliminated to gap states', () => {
+      const triad = makeTriad(0.5, 0.5);
+      const anchorSet: ReadonlySet<TriadStateIndex> = new Set([TriadStateIndex.MM]);
+      const gapHMM = buildTriadGapHMM(triad, anchorSet, TriadStateIndex.SS, TriadStateIndex.EE);
+      // ID is null so eliminated by Schur, leaving:
+      //   sI, mI, iI, MD, IM, Ds, Dm, Di, Dd  (9 emitting gap states)
+      // plus S^gap and E^gap = 11 states.
+      expect(gapHMM.numStates).toBe(11);
+      expect(gapHMM.gapStates).toContain(TriadStateIndex.MD);
+      expect(gapHMM.gapStates).toContain(TriadStateIndex.IM);
+      expect(gapHMM.gapStates).not.toContain(TriadStateIndex.ID);
+    });
+
+    it('TriadGapBlockMatrix(d=0, s=0) equals the no-gap S^gap -> E^gap transition', () => {
+      const triad = makeTriad(0.5, 0.5);
+      // With ID in the anchor set, buildTriadGapHMM does NOT Schur-eliminate
+      // ID, so the (0, 0) block probability equals t[MM][MM] in the original
+      // (un-eliminated) triad.
+      const anchorSet: ReadonlySet<TriadStateIndex> = new Set([
+        TriadStateIndex.MM, TriadStateIndex.MD, TriadStateIndex.IM, TriadStateIndex.ID,
+      ]);
+      const gapHMM = buildTriadGapHMM(triad, anchorSet, TriadStateIndex.MM, TriadStateIndex.MM);
+      const mat = new TriadGapBlockMatrix(gapHMM, 0, 0);
+      const direct = Util.log(triad.getTransitionMatrix()[TriadStateIndex.MM][TriadStateIndex.MM]);
+      expect(mat.getLogProb(0, 0)).toBeCloseTo(direct, 12);
+    });
+
+    it('TriadGapBlockMatrix(d=2, s=0) sums over D-only paths in the un-eliminated triad', () => {
+      // For an MM -> MM block of size (d=2, s=0), the gap-block sum equals
+      // the marginal over MM -> X1 -> X2 -> MM where each Xi is a D-emitting
+      // gap state in the un-eliminated triad (since ID is itself an anchor
+      // for the numerator anchor set, no Schur elimination happens).
+      const triad = makeTriad(0.5, 0.5);
+      const t = triad.getTransitionMatrix();
+      const MM = TriadStateIndex.MM;
+      const dStates = [TriadStateIndex.Ds, TriadStateIndex.Dm, TriadStateIndex.Di, TriadStateIndex.Dd];
+
+      let directProb = 0;
+      for (const x1 of dStates) {
+        for (const x2 of dStates) {
+          directProb += t[MM][x1] * t[x1][x2] * t[x2][MM];
+        }
+      }
+      const directLog = Util.log(directProb);
+
+      const anchorSet: ReadonlySet<TriadStateIndex> = new Set([
+        TriadStateIndex.MM, TriadStateIndex.MD, TriadStateIndex.IM, TriadStateIndex.ID,
+      ]);
+      const blockLog = logTriadGapBlockProb(triad, anchorSet, MM, MM, 2, 0);
+      expect(blockLog).toBeCloseTo(directLog, 10);
+    });
+
+    it('TriadGapBlockMatrix is reusable across many (d, s) values', () => {
+      const triad = makeTriad(0.5, 0.5);
+      const anchorSet: ReadonlySet<TriadStateIndex> = new Set([
+        TriadStateIndex.MM, TriadStateIndex.MD, TriadStateIndex.IM, TriadStateIndex.ID,
+      ]);
+      const gapHMM = buildTriadGapHMM(triad, anchorSet, TriadStateIndex.MM, TriadStateIndex.MM);
+      const mat = new TriadGapBlockMatrix(gapHMM, 3, 3);
+      // Each (d, s) lookup is O(1) and consistent with a freshly built matrix.
+      for (let d = 0; d <= 3; d++) {
+        for (let s = 0; s <= 3; s++) {
+          const cached = mat.getLogProb(d, s);
+          const fresh = logTriadGapBlockProb(
+            triad, anchorSet, TriadStateIndex.MM, TriadStateIndex.MM, d, s);
+          expect(cached).toBeCloseTo(fresh, 12);
+        }
+      }
     });
   });
 });
