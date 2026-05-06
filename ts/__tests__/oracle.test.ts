@@ -310,18 +310,13 @@ describe('oracle fixtures (numerical cases)', () => {
                     params, tA, tB, seqA, seqB, eqm, rootDist, kMax,
                 );
             }
-            // Tolerance: with the local boss patch
-            // (jsonio.h setprecision(17)) emitting full IEEE-754
-            // double precision, the boss-vs-evolmoves Forward DPs
-            // agree to within ~1e-5 across all 15 fixtures.  The
-            // residual ~1e-5 gap on the harder cases (high `r`, DNA
-            // alphabet, longer leaves) reflects different order-of-
-            // summation of the same path weights (canonical-form
-            // orientation differs between the two stacks; see open
-            // issue #2 in `doc/plans/experimental-plan.md`).  4
-            // decimals is comfortable cover and still represents a
-            // 5× tightening from boss's 6-digit-truncation ceiling
-            // before the patch.
+            // Floor: ~3e-5 on the DNA fixtures and ~9e-6 on
+            // longer-leaf binary, set by canonical-form-orientation
+            // differences between evolmoves' synchronised 2-branch
+            // phylo DP and boss's --phylo-tree-string composition
+            // (both compute the same Forward sum, in different
+            // orders).  4 decimals (5e-5 cutoff) clears all 18
+            // current cases.
             expect(logZ).toBeCloseTo(c.log_z, 4);
         },
         30000,
