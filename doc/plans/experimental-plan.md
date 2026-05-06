@@ -37,19 +37,34 @@ spec (`doc/tex/main.tex`) is the authoritative reference for everything below.
   `AlignSubtree` and `PruneGraftAlign` HR-includes-target-ratio
   convention pin, `makeTKFLogLikelihood` ranking aligned > offset.
 
-- `experiments/oracle/regenerate.sh` + `experiments/oracle/fixtures/{raw,cases}/`
-  — Machine-Boss-driven fixture-baking harness following the bake-once /
-  run-anywhere design (§2.2). Three raw symbolic machines committed
-  (`root_unary_id`, `branch_unary_id`, the composed `(A,B);` phylo-machine)
-  plus a first numerical marginal-likelihood case (2-leaf unary-identity,
-  empty leaves, `log Z = -3.52888`). `ts/__tests__/oracle.test.ts`
-  consumes the fixtures with zero runtime boss dependency: 5 passing
-  tests verifying fixture structure plus the canonical 5-state
-  begin/match/insert/delete/end shape of boss's TKF92 branch transducer
-  (which evolmoves' `TKF92CondPairHMM` reproduces), and a `test.todo`
-  placeholder for the eventual marginal-log-Z numerical comparison.
+- `experiments/oracle/` — Machine-Boss-driven fixture-baking harness
+  following the bake-once / run-anywhere design (§2.2). Three raw
+  symbolic machines (`root_unary_id`, `branch_unary_id`, composed
+  `(A,B);` phylo-machine) plus six numerical marginal-likelihood cases
+  spanning TKF92 (varying `r`, branch lengths, leaf lengths up to 2×2),
+  TKF91 (`r=0`), and a near-1 fragment-extension regime (`r=0.9`).
+  Includes a JSON-DSL evaluator (`boss-eval.ts`) for boss's weight
+  expressions and an alignment enumerator (`_emit_marginal_2leaf.py`)
+  that drives boss per-alignment then logSumExps to the marginal.
+- `ts/marginal.ts` — Felsenstein-over-alignments marginal log Z for
+  2-leaf unary trees: `unaryMarginal2LeafLogZ` sums over root length
+  with explicit conditional pair HMM Forward likelihoods per branch.
+  Exports both `tkf91RootLengthDist` (matches boss) and
+  `tkf92RootLengthDist` (matches the LaTeX `\rootlengthprob` spec).
+- `ts/__tests__/oracle.test.ts` — 20 passing tests, all consuming
+  fixtures with zero runtime boss dependency:
+    - 3 structural sanity checks of the raw boss machines.
+    - 4 numerical-structural cases: bind concrete `(λ, μ, r, t)` to
+      boss's symbolic branch-transducer weights, evaluate via
+      `boss-eval.ts`, assert all 16 transitions match evolmoves'
+      `TKF92CondPairHMM` to 1e-12.
+    - 6 marginal-log-Z cases: `unaryMarginal2LeafLogZ` agrees with
+      boss's marginal-over-alignments to 4 decimals (the 4-decimal
+      tolerance is set by boss's 6-digit `--loglike` display
+      truncation, not by the underlying mathematics).
+    - 6 fixture well-formedness checks + 1 fixture-existence check.
 
-Test count: 305 (+1 todo) across 21 suites.  All green.
+Test count: 320 across 21 suites.  All green.
 
 **Open issues surfaced by the new tests** (record for the next pass; fix
 before relying on these moves for production-grade sampling):
@@ -74,20 +89,29 @@ before relying on these moves for production-grade sampling):
 **Next, in order of value/effort:**
 1. Resolve the remaining open issue above (HR double-count).
 2. Extend the oracle harness:
-   - **Numerical structural test:** evaluate boss's symbolic weight
-     expressions against evolmoves' `TKF92CondPairHMM` transition
-     matrix at a fixed parameter point. Requires a small JSON-DSL
-     evaluator in TS (handles `*`, `+`, `-`, `/`, `not`, `exp`,
-     `geomsum`).
-   - **Marginal-over-histories likelihood in evolmoves** — the missing
-     piece for the actual `|log Z_evolmoves − log Z_boss| < 1e-5` test.
-     Most likely a Felsenstein-over-alignments composition rather than
-     a stepping-stone estimate (cleaner, tighter tolerance, no MCMC in
-     the inner loop).
-   - **More cases**: non-empty leaves; non-unary alphabets via the
-     `--tkf92-{root,branch}-{dna,prot,binary}-{jc,f81,...}` family;
-     longer branches and varying `r`.
-3. Tier 1.3 leaf-leaf alignment posterior tests via `boss --posterior`.
+   - **Tighten the marginal-log-Z tolerance from 4 to ≥6 decimals.**
+     Two paths: patch `boss --loglike` to emit full-precision doubles
+     (small change to its print format), or call boss in-process via
+     its C++ library to avoid the stdout round-trip altogether.
+   - **Non-unary alphabets.** boss already supports
+     `--tkf92-{root,branch}-{dna,prot,binary}-{jc,f81,...}` with
+     substitution rate matrices. Extending `_emit_marginal_2leaf.py`
+     to emit these is a few lines; the matching evolmoves side needs
+     `unaryMarginal2LeafLogZ` generalised to integrate over root
+     residues per column (Felsenstein pruning at the root for each
+     fixed alignment column structure, summed over alignments via
+     Forward DP). This is the real Felsenstein-over-alignments
+     algorithm.
+   - **Multi-leaf trees.** The 2-leaf scaffold extends to N-leaf via
+     post-order tree pruning combined with a column-by-column
+     forward DP — the JAX port plan (`jax-port.md`) sketches the
+     vectorised recursion. Use boss's `--phylo-tree-string` with
+     larger Newick trees for the oracle side.
+3. Tier 1.3 leaf-leaf alignment posterior tests: boss's
+   `--posterior` (or per-alignment `--loglike` then renormalise) gives
+   the exact alignment posterior; bake it into a fixture and check
+   evolmoves' MCMC empirical leaf-leaf alignment marginals against it
+   on a long chain.
 4. Tier 1.4 ergodicity test on a 4-leaf, 3-topology problem.
 5. Smallest cell of §3.1 wired into a CI artifact.
 

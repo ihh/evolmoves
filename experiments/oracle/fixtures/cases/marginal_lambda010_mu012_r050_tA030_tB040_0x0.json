@@ -1,0 +1,27 @@
+{
+  "boss_command": "boss --tkf92-root-unary-id '=>' --begin --tkf92-branch-unary-id --phylo-tree-string '(A:0.3,B:0.4);' --end --params <params> --evaluate --output-json <leaves> --loglike",
+  "leaf_alphabet": "unary",
+  "leaf_lengths": {
+    "A": 0,
+    "B": 0
+  },
+  "leaf_seq_template": "X",
+  "log_z": -1.85848,
+  "name": "lambda010_mu012_r050_tA030_tB040_0x0",
+  "newick": "(A:0.3,B:0.4);",
+  "oracle": "machine-boss",
+  "oracle_version": "6d01f00",
+  "params": {
+    "delRate": 0.12,
+    "insRate": 0.1,
+    "r": 0.5,
+    "t[A]": 0.3,
+    "t[B]": 0.4
+  },
+  "per_alignment": [
+    {
+      "alignment": [],
+      "log_p": -1.85848
+    }
+  ]
+}

@@ -26,6 +26,10 @@ import * as path from 'path';
 import { TKF92CondPairHMM, TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
+import {
+    unaryMarginal2LeafLogZ,
+    tkf91RootLengthDist,
+} from '../marginal';
 import { evalBoss, makeContext, BossDefs, BossExpr } from
     '../../experiments/oracle/boss-eval';
 
@@ -49,8 +53,11 @@ interface MarginalCase {
     name: string;
     newick: string;
     params: Record<string, number>;
-    leaves: { name: string; sequence: string[] };
+    leaf_lengths: { A: number; B: number };
+    leaf_alphabet: 'unary';
+    leaf_seq_template: string;
     log_z: number;
+    per_alignment: Array<{ alignment: string[]; log_p: number }>;
     oracle: string;
     oracle_version: string;
     boss_command: string;
@@ -181,7 +188,7 @@ describe('oracle fixtures (numerical cases)', () => {
         expect(c.name).toBeTruthy();
         expect(c.newick).toMatch(/;\s*$/);
         expect(c.params).toBeDefined();
-        expect(c.leaves).toBeDefined();
+        expect(c.leaf_lengths).toBeDefined();
         expect(typeof c.log_z).toBe('number');
         expect(Number.isFinite(c.log_z)).toBe(true);
         // log P(.) ≤ 0 (we're in [0,1] probability space).
@@ -189,11 +196,47 @@ describe('oracle fixtures (numerical cases)', () => {
         expect(c.oracle).toBe('machine-boss');
     });
 
-    // Placeholder: once evolmoves grows a marginal-over-histories
-    // log-likelihood routine for the same (tree, params, leaves), wire
-    // it in here and assert |log_z_evolmoves - c.log_z| < 1e-5.
-    test.todo(
-        'evolmoves marginal log Z agrees with boss to 1e-5 (TBD when '
-        + 'marginal-over-histories likelihood lands)'
+    // Felsenstein-over-alignments marginal: for a 2-leaf tree the
+    // marginal P(seq_A, seq_B | tree, params) is the explicit sum
+    // over root length k of P_root(k) * F_A(k, |seq_A|; t_A)
+    //                            * F_B(k, |seq_B|; t_B),
+    // where F_X is the conditional pair HMM Forward likelihood for a
+    // length-k unary ancestor and length-|seq_X| descendant.  Boss's
+    // `--tkf92-root-unary-id` machine uses the TKF91 κ-geometric root
+    // distribution rather than the LaTeX-spec TKF92 ν-modified one,
+    // so the test plumbs `tkf91RootLengthDist` to match.
+    test.each(files)(
+        'unaryMarginal2LeafLogZ matches boss marginal for %s',
+        (f: string) => {
+            const c = readCase(f);
+            const m = c.newick.match(
+                /^\(A:([0-9.eE+-]+),B:([0-9.eE+-]+)\);$/,
+            );
+            if (!m) throw new Error(`unexpected newick: ${c.newick}`);
+            const tA = parseFloat(m[1]);
+            const tB = parseFloat(m[2]);
+            const lambda = c.params['insRate'];
+            const mu = c.params['delRate'];
+            const r = c.params['r'];
+            const lenA = c.leaf_lengths.A;
+            const lenB = c.leaf_lengths.B;
+
+            const params = unaryParams(lambda, mu, r);
+            const rootDist = tkf91RootLengthDist(lambda, mu);
+            // Bump kMax for cases with κ or ν close to 1 (heavy root
+            // tails); 200 is plenty even for r ≈ 0.99.
+            const logZ = unaryMarginal2LeafLogZ(
+                params, tA, tB, lenA, lenB, rootDist, 200,
+            );
+            // Tolerance: boss formats `--loglike` output with 6
+            // significant digits (`-8.04069`-style truncation),
+            // compounded across the per-alignment logSumExp in
+            // regenerate.sh. 4 decimals (1e-4) is tighter than that
+            // accumulation ceiling and a real cross-implementation
+            // check; tightening below 5e-5 would require either a
+            // patched `boss` that emits full-precision likelihoods or
+            // an in-process oracle (e.g. via the boss C++ library).
+            expect(logZ).toBeCloseTo(c.log_z, 4);
+        },
     );
 });

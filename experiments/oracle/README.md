@@ -24,13 +24,16 @@ deterministic, and free of an exotic system-binary dependency.
 ```
 experiments/oracle/
   regenerate.sh                # developer-only: rebuild fixtures via boss
+  _emit_marginal_2leaf.py      # alignment enumerator + boss driver
+  boss-eval.ts                 # JSON-DSL evaluator for boss weight expressions
   fixtures/
     raw/                       # symbolic state machines from boss
       root_unary_id.json       # boss --tkf92-root-unary-id
       branch_unary_id.json     # boss --tkf92-branch-unary-id
       tree_AB_unary_id.json    # composed (A,B) phylo-machine
     cases/                     # numerical marginal-likelihood cases
-      marginal_*.json          # tree, params, leaves, log_z (from boss)
+      marginal_*.json          # tree, params, leaf lengths, log_z, per-
+                               #   alignment log-probs (from boss)
   README.md                    # this file
 ```
 
@@ -52,7 +55,7 @@ revision used.
 
 ## What the tests check
 
-`ts/__tests__/oracle.test.ts` covers two flavours of fixture:
+`ts/__tests__/oracle.test.ts` covers three flavours of fixture:
 
 - **Structural (raw machines):** asserts that boss's TKF92 branch
   transducer has the canonical 5-state begin/match/insert/delete/end
@@ -60,14 +63,40 @@ revision used.
   `TKF92CondPairHMM`. Sanity-checks the root machine and verifies
   that the composed `(A,B)` phylo-machine carries per-branch
   parameters for both leaves.
-- **Numerical (cases):** for each baked
-  `marginal_*.json`, parses the file and asserts well-formedness
-  (finite `log_z`, valid Newick, positive params). The corresponding
-  `evolmoves marginal log Z agrees with boss` test is a placeholder
-  (`test.todo`) until the marginal-over-histories likelihood routine
-  lands in evolmoves.
+- **Numerical structural (boss vs evolmoves transition matrices):**
+  binds concrete `(λ, μ, r, t)` to boss's symbolic branch-transducer
+  weight expressions, evaluates them via `boss-eval.ts`, and asserts
+  every transition matches evolmoves' `TKF92CondPairHMM` to 1e-12.
+  Tested across four parameter regimes (TKF92, TKF91, long fragments,
+  long branches).
+- **Numerical marginal log Z (Felsenstein-over-alignments):** for
+  each `marginal_*.json` case, runs `unaryMarginal2LeafLogZ`
+  (`ts/marginal.ts`) — explicit sum over root length k of
+  `P_root(k) * F_A(k, |seq_A|; t_A) * F_B(k, |seq_B|; t_B)`,
+  with `F_X` the conditional pair HMM Forward likelihood — and
+  asserts agreement with boss's marginal-over-alignments log Z to
+  4 decimals.
+
+### Boss precision caveat
+
+Boss's `--loglike` output is printed with 6 significant digits
+(`-8.04069`-style). The 4-decimal tolerance on the marginal-log-Z
+test is tighter than that truncation ceiling but cannot be tightened
+below ~5e-5 without either (a) patching `boss` to emit
+full-precision likelihoods or (b) running boss in-process via its
+C++ library. Both are tractable future improvements.
+
+### Root-distribution caveat
+
+Boss's `--tkf92-root-unary-id` machine uses a TKF91-style geometric
+root length distribution P(L=k) = κ^k(1-κ), not the LaTeX-spec TKF92
+ν-modified geometric (`\rootlengthprob`, see
+`doc/tex/main.tex:1488`). `ts/marginal.ts` exports both
+`tkf91RootLengthDist` and `tkf92RootLengthDist`; the oracle test
+uses the TKF91 form to match boss. The TKF92 form is exercised by
+the simulator (`ts/simulator.ts:SampleRootLength`) and any future
+prior-predictive check.
 
 See `doc/plans/experimental-plan.md §2.2` for the broader plan: pair
-this oracle with stepping-stone / thermodynamic-integration estimates
-of `Z` from the evolmoves MCMC, and with leaf-leaf alignment posterior
-comparisons.
+this oracle with leaf-leaf alignment posterior comparisons (Tier 1.3)
+and the multi-leaf generalisation of Felsenstein-over-alignments.
