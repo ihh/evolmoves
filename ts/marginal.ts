@@ -28,7 +28,7 @@
 import { TKF92CondPairHMM, TKF92Params } from './tkf';
 import { SmideForwardMatrix } from './smide';
 import { FullEnvelope } from './envelope';
-import { Real, Integer } from './mathutil';
+import { Real, Integer, RandomNumberGenerator } from './mathutil';
 import * as Util from './mathutil';
 
 /**
@@ -404,4 +404,378 @@ export function unaryMarginal2LeafLogZ(
     }
     if (terms.length === 0) return -Infinity;
     return Util.logSumExp(terms);
+}
+
+// =====================================================================
+// Stochastic traceback over the synchronised 2-branch phylo Forward DP.
+// Used by the Tier 1.3 stationarity test as a Gibbs-from-DP sampler.
+// =====================================================================
+
+type PhyloDPCells = Real[][][][][][];
+
+function runPhyloForwardForKTotal(
+    kTotal: Integer,
+    lenA: Integer, lenB: Integer,
+    seqA: Integer[], seqB: Integer[],
+    logTA: Real[][], logTB: Real[][],
+    logEqm: Real[], logEmitMM: Real[][],
+): { F: PhyloDPCells; logZAtK: Real } {
+    const F: PhyloDPCells = [];
+    for (let k = 0; k <= kTotal; k++) {
+        const fk: Real[][][][][] = [];
+        for (let i = 0; i <= lenA; i++) {
+            const fi: Real[][][][] = [];
+            for (let j = 0; j <= lenB; j++) {
+                const fj: Real[][][] = [];
+                for (let sa = 0; sa < 5; sa++) {
+                    const fsa: Real[][] = [];
+                    for (let sb = 0; sb < 5; sb++) {
+                        fsa.push([-Infinity, -Infinity]);
+                    }
+                    fj.push(fsa);
+                }
+                fi.push(fj);
+            }
+            fk.push(fi);
+        }
+        F.push(fk);
+    }
+    F[0][0][0][S][S][0] = 0;
+
+    const accumulate = (
+        k: Integer, i: Integer, j: Integer,
+        sa: Integer, sb: Integer, phase: Integer, value: Real,
+    ): void => {
+        const cur = F[k][i][j][sa][sb][phase];
+        F[k][i][j][sa][sb][phase] = cur === -Infinity
+            ? value
+            : Util.logSumExp([cur, value]);
+    };
+
+    for (let k = 0; k <= kTotal; k++) {
+        for (let i = 0; i <= lenA; i++) {
+            for (let j = 0; j <= lenB; j++) {
+                for (const sa of SMIDE_NONEND) {
+                    for (const sb of SMIDE_NONEND) {
+                        for (const phase of [0, 1]) {
+                            const cur = F[k][i][j][sa][sb][phase];
+                            if (cur === -Infinity) continue;
+                            if (phase === 0 && i < lenA) {
+                                const tr = logTA[sa][I];
+                                if (tr > -Infinity) {
+                                    accumulate(
+                                        k, i + 1, j, I, sb, 0,
+                                        cur + tr + logEqm[seqA[i]],
+                                    );
+                                }
+                            }
+                            if (j < lenB) {
+                                const tr = logTB[sb][I];
+                                if (tr > -Infinity) {
+                                    accumulate(
+                                        k, i, j + 1, sa, I, 1,
+                                        cur + tr + logEqm[seqB[j]],
+                                    );
+                                }
+                            }
+                            if (k < kTotal) {
+                                for (const newA of [M, D]) {
+                                    if (newA === M && i >= lenA) continue;
+                                    const trA = logTA[sa][newA];
+                                    if (trA === -Infinity) continue;
+                                    for (const newB of [M, D]) {
+                                        if (newB === M && j >= lenB) continue;
+                                        const trB = logTB[sb][newB];
+                                        if (trB === -Infinity) continue;
+                                        const di = newA === M ? 1 : 0;
+                                        const dj = newB === M ? 1 : 0;
+                                        let logEmit: Real;
+                                        if (newA === M && newB === M) {
+                                            logEmit = logEmitMM[i][j];
+                                        } else if (newA === M) {
+                                            logEmit = logEqm[seqA[i]];
+                                        } else if (newB === M) {
+                                            logEmit = logEqm[seqB[j]];
+                                        } else {
+                                            logEmit = 0;
+                                        }
+                                        if (logEmit === -Infinity) continue;
+                                        accumulate(
+                                            k + 1, i + di, j + dj,
+                                            newA, newB, 0,
+                                            cur + trA + trB + logEmit,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    const endTerms: Real[] = [];
+    for (const sa of SMIDE_NONEND) {
+        for (const sb of SMIDE_NONEND) {
+            for (const phase of [0, 1]) {
+                const cur = F[kTotal][lenA][lenB][sa][sb][phase];
+                if (cur === -Infinity) continue;
+                const trEnd = logTA[sa][E] + logTB[sb][E];
+                if (!Number.isFinite(trEnd)) continue;
+                endTerms.push(cur + trEnd);
+            }
+        }
+    }
+    const logZAtK = endTerms.length === 0
+        ? -Infinity
+        : Util.logSumExp(endTerms);
+    return { F, logZAtK };
+}
+
+function sampleCategoricalLog(
+    rng: RandomNumberGenerator, logWeights: Real[],
+): Integer {
+    const m = Math.max(...logWeights);
+    if (!Number.isFinite(m)) {
+        throw new Error('sampleCategoricalLog: all weights -Infinity');
+    }
+    const probs = logWeights.map(w => Math.exp(w - m));
+    const total = probs.reduce((a, b) => a + b, 0);
+    const u = rng() * total;
+    let acc = 0;
+    for (let i = 0; i < probs.length; i++) {
+        acc += probs[i];
+        if (u < acc) return i;
+    }
+    return probs.length - 1;
+}
+
+export interface PhyloSampleState {
+    lenA: Integer;
+    lenB: Integer;
+    seqA: Integer[];
+    seqB: Integer[];
+    alphabet: string[];
+    logTA: Real[][];
+    logTB: Real[][];
+    logEqm: Real[];
+    logEmitMM: Real[][];
+    perK: Array<{ kTotal: Integer; F: PhyloDPCells; logContrib: Real }>;
+}
+
+export function preparePhyloSampleState(
+    params: TKF92Params,
+    tA: Real, tB: Real,
+    seqA: Integer[], seqB: Integer[],
+    alphabet: string[],
+    eqmProbs: Real[],
+    rootDist: RootLengthDist,
+    kMax: Integer = seqA.length + seqB.length + 30,
+): PhyloSampleState {
+    const lenA = seqA.length;
+    const lenB = seqB.length;
+    const alphSize = eqmProbs.length;
+    const logEqm = eqmProbs.map(p => Math.log(p));
+    const condA = new TKF92CondPairHMM(params, tA);
+    const condB = new TKF92CondPairHMM(params, tB);
+    const TA = condA.getTransitionMatrix();
+    const TB = condB.getTransitionMatrix();
+    const expQtA = params.sub.exp(tA).toArray() as Real[][];
+    const expQtB = params.sub.exp(tB).toArray() as Real[][];
+    const logTA: Real[][] = TA.map(row => row.map(p => Math.log(p)));
+    const logTB: Real[][] = TB.map(row => row.map(p => Math.log(p)));
+    const logEmitMM: Real[][] = [];
+    for (let i = 0; i < lenA; i++) {
+        const row: Real[] = [];
+        for (let j = 0; j < lenB; j++) {
+            let sum = 0;
+            for (let r = 0; r < alphSize; r++) {
+                sum += eqmProbs[r] * expQtA[r][seqA[i]] * expQtB[r][seqB[j]];
+            }
+            row.push(sum > 0 ? Math.log(sum) : -Infinity);
+        }
+        logEmitMM.push(row);
+    }
+    const perK: Array<{ kTotal: Integer; F: PhyloDPCells; logContrib: Real }> = [];
+    for (let kTotal = 0; kTotal <= kMax; kTotal++) {
+        const pRoot = rootDist(kTotal);
+        if (!(pRoot > 0)) continue;
+        const { F, logZAtK } = runPhyloForwardForKTotal(
+            kTotal, lenA, lenB, seqA, seqB,
+            logTA, logTB, logEqm, logEmitMM,
+        );
+        if (!Number.isFinite(logZAtK)) continue;
+        perK.push({
+            kTotal, F,
+            logContrib: Math.log(pRoot) + logZAtK,
+        });
+    }
+    return {
+        lenA, lenB, seqA, seqB, alphabet,
+        logTA, logTB, logEqm, logEmitMM, perK,
+    };
+}
+
+/**
+ * Stochastic-traceback Gibbs sampler over the synchronised 2-branch
+ * phylo Forward DP.  Returns an i.i.d. draw from the exact posterior
+ * `P(alignment | seq_A, seq_B, params, tree, root distribution)` —
+ * "alignment" being the leaf-tape column-token sequence in boss's
+ * `<a>:<b>` encoding.
+ *
+ * Caveat: the canonical-form ordering ("A-inserts before B-inserts in
+ * each pre-sync window") matches `marginal2LeafLogZ`'s forward DP, but
+ * does NOT exactly mirror boss's `--phylo-tree-string` canonicalisation.
+ * For per-alignment frequencies this means symmetric problems
+ * (`seqA == seqB`, equal lengths) match boss to within Monte Carlo
+ * noise, but asymmetric problems can show ~1.3× residual bias on the
+ * highest-Z tail alignment.  The total marginal log Z is unaffected
+ * (the overcount on AABB-canonical paths is exactly compensated by
+ * undercount on BBAA-canonical paths the DP cannot reach).  See the
+ * open issue note in `doc/plans/experimental-plan.md` §0.
+ */
+export function sampleAlignmentFromState(
+    rng: RandomNumberGenerator,
+    state: PhyloSampleState,
+): { alignment: string[]; logProb: Real } {
+    const {
+        lenA, lenB, seqA, seqB, alphabet,
+        logTA, logTB, logEqm, logEmitMM, perK,
+    } = state;
+    if (perK.length === 0) {
+        throw new Error('sampleAlignmentFromState: total log Z is -Infinity');
+    }
+    const idx = sampleCategoricalLog(rng, perK.map(p => p.logContrib));
+    const { kTotal, F } = perK[idx];
+
+    const endStates: Array<[Integer, Integer, Integer, Real]> = [];
+    for (const sa of SMIDE_NONEND) {
+        for (const sb of SMIDE_NONEND) {
+            for (const phase of [0, 1]) {
+                const cur = F[kTotal][lenA][lenB][sa][sb][phase];
+                if (cur === -Infinity) continue;
+                const trEnd = logTA[sa][E] + logTB[sb][E];
+                if (!Number.isFinite(trEnd)) continue;
+                endStates.push([sa, sb, phase, cur + trEnd]);
+            }
+        }
+    }
+    const ei = sampleCategoricalLog(rng, endStates.map(s => s[3]));
+    let curState: [Integer, Integer, Integer] = [
+        endStates[ei][0], endStates[ei][1], endStates[ei][2],
+    ];
+    let curK = kTotal, curI = lenA, curJ = lenB;
+
+    const tokensReversed: string[] = [];
+    while (curK > 0 || curI > 0 || curJ > 0
+           || curState[0] !== S || curState[1] !== S) {
+        const [sa, sb, phase] = curState;
+        const preds: Array<{
+            kPrev: Integer; iPrev: Integer; jPrev: Integer;
+            saPrev: Integer; sbPrev: Integer; phasePrev: Integer;
+            kind: 'A-ins' | 'B-ins' | 'sync';
+            logWeight: Real;
+        }> = [];
+
+        if (sa === I && phase === 0 && curI > 0) {
+            for (const saPrev of SMIDE_NONEND) {
+                const fp = F[curK][curI - 1][curJ][saPrev][sb][0];
+                if (fp === -Infinity) continue;
+                const tr = logTA[saPrev][I];
+                if (tr === -Infinity) continue;
+                preds.push({
+                    kPrev: curK, iPrev: curI - 1, jPrev: curJ,
+                    saPrev, sbPrev: sb, phasePrev: 0,
+                    kind: 'A-ins',
+                    logWeight: fp + tr + logEqm[seqA[curI - 1]],
+                });
+            }
+        }
+        if (sb === I && phase === 1 && curJ > 0) {
+            for (const sbPrev of SMIDE_NONEND) {
+                for (const phasePrev of [0, 1]) {
+                    const fp = F[curK][curI][curJ - 1][sa][sbPrev][phasePrev];
+                    if (fp === -Infinity) continue;
+                    const tr = logTB[sbPrev][I];
+                    if (tr === -Infinity) continue;
+                    preds.push({
+                        kPrev: curK, iPrev: curI, jPrev: curJ - 1,
+                        saPrev: sa, sbPrev, phasePrev,
+                        kind: 'B-ins',
+                        logWeight: fp + tr + logEqm[seqB[curJ - 1]],
+                    });
+                }
+            }
+        }
+        if (curK > 0 && phase === 0
+            && (sa === M || sa === D) && (sb === M || sb === D)) {
+            const di = sa === M ? 1 : 0;
+            const dj = sb === M ? 1 : 0;
+            const iPrev = curI - di;
+            const jPrev = curJ - dj;
+            if (iPrev >= 0 && jPrev >= 0) {
+                let logEmit: Real;
+                if (sa === M && sb === M) logEmit = logEmitMM[iPrev][jPrev];
+                else if (sa === M) logEmit = logEqm[seqA[iPrev]];
+                else if (sb === M) logEmit = logEqm[seqB[jPrev]];
+                else logEmit = 0;
+                if (Number.isFinite(logEmit)) {
+                    for (const saPrev of SMIDE_NONEND) {
+                        const trA = logTA[saPrev][sa];
+                        if (trA === -Infinity) continue;
+                        for (const sbPrev of SMIDE_NONEND) {
+                            const trB = logTB[sbPrev][sb];
+                            if (trB === -Infinity) continue;
+                            for (const phasePrev of [0, 1]) {
+                                const fp = F[curK - 1][iPrev][jPrev]
+                                    [saPrev][sbPrev][phasePrev];
+                                if (fp === -Infinity) continue;
+                                preds.push({
+                                    kPrev: curK - 1, iPrev, jPrev,
+                                    saPrev, sbPrev, phasePrev,
+                                    kind: 'sync',
+                                    logWeight: fp + trA + trB + logEmit,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (preds.length === 0) {
+            throw new Error(
+                `traceback stuck at (k=${curK}, i=${curI}, j=${curJ}, `
+                + `sa=${sa}, sb=${sb}, phase=${phase})`,
+            );
+        }
+        const choice = preds[sampleCategoricalLog(
+            rng, preds.map(p => p.logWeight),
+        )];
+
+        if (choice.kind === 'A-ins') {
+            tokensReversed.push(`${alphabet[seqA[choice.iPrev]]}:`);
+        } else if (choice.kind === 'B-ins') {
+            tokensReversed.push(`:${alphabet[seqB[choice.jPrev]]}`);
+        } else {
+            const di = sa === M ? 1 : 0;
+            const dj = sb === M ? 1 : 0;
+            const yA = di === 1 ? alphabet[seqA[choice.iPrev]] : '';
+            const yB = dj === 1 ? alphabet[seqB[choice.jPrev]] : '';
+            if (yA !== '' || yB !== '') {
+                tokensReversed.push(`${yA}:${yB}`);
+            }
+        }
+
+        curK = choice.kPrev;
+        curI = choice.iPrev;
+        curJ = choice.jPrev;
+        curState = [choice.saPrev, choice.sbPrev, choice.phasePrev];
+    }
+
+    const alignment = tokensReversed.reverse();
+    const logProb = perK[idx].logContrib
+        - Util.logSumExp(perK.map(p => p.logContrib));
+    return { alignment, logProb };
 }
