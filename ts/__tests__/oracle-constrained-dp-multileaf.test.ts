@@ -115,10 +115,10 @@ describe('multi-leaf constrained Forward DP', () => {
                 machine, ABC_TREE_SHAPE, sequences, matches,
             );
             const bucketLogP = logSumExp(logPs);
-            // 1e-3 tolerance: with 101 alignments in the largest
-            // fixture and per-alignment boss --loglike each running
-            // its own Forward DP, the sum-order rounding noise sits
-            // at ~1e-4 vs our constrained-DP single-pass.
+            // Floor: 101-alignment fixtures show sum-order rounding
+            // noise around 1e-4 (boss --loglike runs a Forward DP per
+            // alignment, our DP runs one big constrained Forward;
+            // both compute the same number in different orders).
             expect(dpLogP).toBeCloseTo(bucketLogP, 3);
         }
 
