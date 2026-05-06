@@ -1,0 +1,14 @@
+{"state":
+ [{"n":0,
+   "id":"emit",
+   "trans":[{"to":0,"out":"X","weight":"pExtend"},
+            {"to":1,"weight":"pNoExtend"}]},
+  {"n":1,
+   "id":"stop"}
+ ],
+ "defs":
+ {"pExtend":{"/":["insRate","delRate"]},
+  "pNoExtend":{"not":"pExtend"}},
+ "cons":
+ {"rate":["insRate","delRate"]}
+}
