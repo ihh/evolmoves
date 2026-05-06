@@ -77,14 +77,20 @@ revision used.
   asserts agreement with boss's marginal-over-alignments log Z to
   4 decimals.
 
-### Boss precision caveat
+### Boss precision
 
-Boss's `--loglike` output is printed with 6 significant digits
-(`-8.04069`-style). The 4-decimal tolerance on the marginal-log-Z
-test is tighter than that truncation ceiling but cannot be tightened
-below ~5e-5 without either (a) patching `boss` to emit
-full-precision likelihoods or (b) running boss in-process via its
-C++ library. Both are tractable future improvements.
+Stock upstream boss prints `--loglike` output with 6 significant
+digits (`-8.04069`-style), capping the oracle's tightness at ~5e-5.
+A small one-line patch to `src/jsonio.h` adding `setprecision(17)`
+in `toInfinitySafeString` lets boss emit full IEEE-754 round-trip
+precision; that patch lives in the local machine-boss checkout and
+its commit message documents the rationale.  With the patched boss
+the residual gap between boss's marginal log Z and evolmoves' phylo
+Forward DP is ~1e-5, set by order-of-summation differences in the
+two stacks (canonical-form orientation differs — see "open issue"
+note in `doc/plans/experimental-plan.md` §0).  The oracle test
+pins agreement to 4 decimals (1e-4), comfortable cover above this
+~1e-5 floor.
 
 ### Root-distribution caveat
 
