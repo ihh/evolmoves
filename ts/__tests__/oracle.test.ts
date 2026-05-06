@@ -306,11 +306,18 @@ describe('oracle fixtures (numerical cases)', () => {
                     params, tA, tB, seqA, seqB, eqm, rootDist, kMax,
                 );
             }
-            // Tolerance: boss formats `--loglike` output with 6
-            // significant digits (`-8.04069`-style truncation),
-            // compounded across the per-alignment logSumExp in
-            // regenerate.sh.  4 decimals (1e-4) is tighter than that
-            // accumulation ceiling.
+            // Tolerance: with the local boss patch
+            // (jsonio.h setprecision(17)) emitting full IEEE-754
+            // double precision, the boss-vs-evolmoves Forward DPs
+            // agree to within ~1e-5 across all 15 fixtures.  The
+            // residual ~1e-5 gap on the harder cases (high `r`, DNA
+            // alphabet, longer leaves) reflects different order-of-
+            // summation of the same path weights (canonical-form
+            // orientation differs between the two stacks; see open
+            // issue #2 in `doc/plans/experimental-plan.md`).  4
+            // decimals is comfortable cover and still represents a
+            // 5× tightening from boss's 6-digit-truncation ceiling
+            // before the patch.
             expect(logZ).toBeCloseTo(c.log_z, 4);
         },
         30000,

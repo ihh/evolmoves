@@ -29,7 +29,7 @@ import { MSAColumn } from './msa';
  * Each internal branch induces a bipartition of the leaf set.
  * We represent each partition as a sorted string of the smaller side's leaf names.
  */
-function bipartitions(tree: Tree, root: Node, nodeToName: Map<Node, string>): Set<string> {
+export function bipartitions(tree: Tree, root: Node, nodeToName: Map<Node, string>): Set<string> {
     const nodes = GetTreeNodes(tree);
     const allLeaves = new Set<Node>();
     for (const n of nodes) {
