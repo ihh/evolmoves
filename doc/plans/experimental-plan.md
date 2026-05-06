@@ -61,8 +61,13 @@ before relying on these moves for production-grade sampling):
 
 **Next, in order of value/effort:**
 1. Resolve the remaining open issue above (HR double-count).
-2. `experiments/oracle/` Machine Boss harness (§2.2).  Tier 1.2 marginal-
-   likelihood comparison and Tier 1.3 leaf-leaf alignment posterior tests.
+2. `experiments/oracle/` Machine Boss harness (§2.2).  Machine Boss has
+   TKF92 built in (`--tkf92-root-unary-id` / `--tkf92-branch-unary-id` for
+   the unary-alphabet smoke test; analogous flags exist for arbitrary
+   alphabets/rate matrices), so the harness is a thin shell wrapper plus
+   a `RateMatrix → Machine Boss JSON` serializer rather than a from-
+   scratch transducer build.  Tier 1.2 marginal-likelihood comparison
+   and Tier 1.3 leaf-leaf alignment posterior tests.
 3. Tier 1.4 ergodicity test on a 4-leaf, 3-topology problem.
 4. Smallest cell of §3.1 wired into a CI artifact.
 
@@ -180,12 +185,46 @@ Two oracle quantities for small trees:
 We do not reimplement transducer composition. [Machine Boss]
 (https://machineboss.org) is the oracle: it does symbolic transducer
 composition, null-state elimination, Forward likelihood, and posterior
-decoding over the composed machine. Concretely:
+decoding over the composed machine.
+
+**Machine Boss has TKF92 built in.** A reference state machine for the
+TKF92 fork (root machine composed with two branch transducers down a
+phylogenetic tree) can be obtained directly from the `boss` CLI; no
+hand-written JSON is required. The minimal canonical command — using
+the unary alphabet to illustrate state-space structure with no
+substitution noise — is:
+
+```
+boss --tkf92-root-unary-id \
+     --begin \
+     --tkf92-branch-unary-id \
+     --phylo-tree-string '(A,B);'
+```
+
+`--tkf92-root-unary-id` emits the TKF92 root-length generator over the
+unary alphabet (a single symbol; the substitution component is the
+identity), `--begin` begins a composition block, and
+`--tkf92-branch-unary-id` is the per-branch TKF92 transducer (again
+over the unary alphabet, identity substitution); the
+`--phylo-tree-string` flag lays them out along the given Newick tree.
+This emits the composed machine's JSON to stdout, which can then be fed
+to `boss compose` (already implicit), `boss eliminate` for null-state
+elimination, `boss likelihood` for the Forward marginal, and
+`boss posterior` for the leaf-alignment posterior.
+
+For the real evolutionary model we replace `--tkf92-{root,branch}-unary-id`
+with the analogous flags that take an alphabet and substitution rate
+matrix as arguments (a JSON file in Machine Boss's expected format,
+emitted from our `RateMatrix` types). The unary-identity command above
+serves as a smoke test of the harness wiring and a clean reference for
+the indel-only state-space structure.
+
+Concretely:
 
 ```
 experiments/oracle/
-  build_tkf92_machine.py    # emit Machine Boss JSON for TKF92CondPairHMM
-  compose_tree.sh           # `boss compose` along tree, then `boss eliminate`
+  emit_submat.py            # serialize a RateMatrix to Machine Boss JSON
+  build_tkf92_machine.sh    # wraps `boss --tkf92-root-... --begin --tkf92-branch-... --phylo-tree-string ...`
   oracle.py                 # Python wrapper around `boss likelihood` / `posterior`
   test_marginal_vs_boss.py  # the actual test
 ```
@@ -363,7 +402,11 @@ ESS_topology gain versus 4× single-chain wall-clock cost.
    CI as an artifact-producing benchmark. (1–2 days; first defensible
    "yes it works" plot.)
 6. Set up `experiments/oracle/` against a locally-built Machine Boss; run
-   §2.3 on the simplest 2-leaf problem. (2 days, mostly Machine Boss build.)
+   §2.3 on the simplest 2-leaf problem. (2 days, mostly Machine Boss build —
+   the TKF92 fork already exists in `boss` via
+   `--tkf92-root-unary-id` / `--tkf92-branch-unary-id` for unary-alphabet
+   smoke tests, so first-light is `boss ... --phylo-tree-string '(A,B);'`
+   with no JSON authoring on our side.)
 7. Then scale: full §3.1 sweep, Tier 3 hyperparameter studies, full JAX
    and Rust ports.
 
