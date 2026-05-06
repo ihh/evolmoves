@@ -78,7 +78,22 @@ before relying on these moves for production-grade sampling):
    `statistical.test.ts` were rewritten to pin the new convention:
    `|logHR - targetRatio| > 1e-6` (the HR no longer absorbs the
    target).
-2. ~~**`SampleMidpoint` ↔ `logSampledMidpointPathProb` mathematical disagreement.**~~
+2. **2-branch phylo Forward DP traceback canonical-form mismatch.**
+   `ts/marginal.ts:sampleAlignmentFromState` uses an "A-inserts before
+   B-inserts within a pre-sync window" canonical form that matches
+   the forward DP's `marginal2LeafLogZ` (verified by the unary-DP-
+   vs-explicit-root-length-sum self-consistency test).  Boss's
+   `--phylo-tree-string` composition uses a different canonical form
+   (right-subtree-first via `wait[…]` markers in the composed
+   machine).  Marginal log Z agrees with boss to 1e-4; per-alignment
+   posteriors agree for symmetric problems (`seqA == seqB`) but show
+   ~1.3× residual bias on tail alignments for asymmetric problems
+   (e.g., `01v10`).  The Tier 1.3 stationarity test passes 2 of 3
+   binary fixtures and excludes the `01v10` case as a known issue.
+   Future fix: align the DP's canonical form with boss's, OR
+   transcribe boss's composed phylo machine directly into evolmoves
+   (skipping our own composition).
+3. ~~**`SampleMidpoint` ↔ `logSampledMidpointPathProb` mathematical disagreement.**~~
    **RESOLVED.** The TriadGapHMM reformulation (LaTeX §"Triad gap subgraph
    as a Pair HMM"; `tkf.ts: buildTriadGapHMM`, `TriadGapBlockMatrix`;
    rewritten `logSampledMidpointPathProb` and `logSampledMidpointAlignProb`)
