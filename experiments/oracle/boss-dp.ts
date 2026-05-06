@@ -126,25 +126,34 @@ function logSumExp2(a: number, b: number): number {
  * == matchSet)` under the supplied params (which were already folded
  * into the machine at parse time).
  *
- * `matchSet` is a set of `"i,j"` strings.  The path must take a
- * match-emit transition at each cell in `matchSet`, in lex order,
- * and must NOT take a match-emit at any other cell.  This is
- * enforced via a counter `k` ∈ [0, |matchSet|] tracking how many
- * matches have been consumed: the cursor `(i, j)` passes through
- * `matches[0]`, `matches[1]`, … `matches[K-1]` in order, with a
- * match-emit at each.  At every other cell only non-match-emit /
- * silent transitions are allowed.  Without the `k` counter the
- * naïve "match emit allowed only at match cells" rule under-
- * constrains: paths that bypass a match cell entirely satisfy the
- * local rule vacuously, but are not consistent with the partial-
- * order alignment.
+ * `matchSet` is a set of `"i,j"` strings.  The path must fire a
+ * match-emit transition at each cell in `matchSet` (in lex order)
+ * and must NOT fire match-emit at any other cell.
  *
- * The DP iterates `(i, j)` in lexicographic order and within each
- * cell iterates `k` then states; silent transitions go from lower-
- * indexed to higher-indexed states for our composed phylo machines
- * (boss null-state-elimination produces a topologically-sorted
- * state graph), and emitting transitions advance `(i, j)` so they
- * always go to a strictly later lex-order cell.
+ * **Block-pruned form.**  Sort `matchList` lex-ascending into K
+ * matches.  The cursor's `(i, j)` is monotone non-decreasing, so any
+ * path satisfying the constraint visits the matches in order, and
+ * between consecutive matches the cursor lives entirely inside the
+ * sub-rectangle bounded by the previous match's "after" position
+ * and the next match's "at" position:
+ *
+ *      segment k:   [i_{k−1} + 1, i_k]  ×  [j_{k−1} + 1, j_k]
+ *
+ * with sentinels `(i_{−1}, j_{−1}) = (−1, −1)` and `(i_K, j_K) =
+ * (lenA, lenB)`.  All cells outside the K+1 sub-rectangles are dead.
+ * Within a segment, only non-match-emit / silent transitions fire;
+ * match-emits happen *between* segments as a single transition step
+ * applied at the boundary cell `(i_k, j_k)`.  The counter `k` is
+ * implicit — it equals the segment index — so the DP table is
+ * 3D `(state × i × j)` rather than 4D `(state × i × j × k)`.
+ *
+ * Naïve cell count is `O(S · lenA · lenB · K)`; the block-pruned
+ * cell count is `O(S · Σₖ Δi_k · Δj_k)`, smaller by ≈ K when matches
+ * are evenly distributed, much smaller when they cluster near the
+ * cursor's path.  The same prune rule generalises to N-leaf phylo
+ * trees (cursor in N-dim lattice; per-axis prune at each match) —
+ * this is the gold-standard reference shape for testing only, not
+ * meant to live in any MCMC kernel.
  */
 export function constrainedForward(
     machine: BossMachine,
@@ -160,25 +169,39 @@ export function constrainedForward(
         })
         .sort((u, v) => u[0] - v[0] || u[1] - v[1]);
     const K = matchList.length;
+    // Reject crossing or non-monotone matchSets up front: any valid
+    // pairwise alignment has strictly increasing (i, j).
+    for (let k = 1; k < K; k++) {
+        if (matchList[k][0] <= matchList[k - 1][0]
+            || matchList[k][1] <= matchList[k - 1][1]) {
+            return -Infinity;
+        }
+    }
+    for (const [mi, mj] of matchList) {
+        if (mi < 0 || mi >= lenA || mj < 0 || mj >= lenB) return -Infinity;
+    }
 
-    // F[state][i][j][k]: log forward prob, k = matches consumed so far.
-    const F: number[][][][] = Array.from(
-        { length: machine.numStates }, () =>
-        Array.from({ length: lenA + 1 }, () =>
+    // F[i][j][state]: 3D, indexed in absolute (i, j) coordinates.
+    // Cells outside any segment's sub-rectangle stay -Infinity by
+    // construction (they're never written).
+    const F: number[][][] = Array.from(
+        { length: lenA + 1 }, () =>
         Array.from({ length: lenB + 1 }, () =>
-            new Array(K + 1).fill(-Infinity))));
-    F[machine.startState][0][0][0] = 0;
+            new Array(machine.numStates).fill(-Infinity)));
+    F[0][0][machine.startState] = 0;
 
-    for (let i = 0; i <= lenA; i++) {
-        for (let j = 0; j <= lenB; j++) {
-            for (let k = 0; k <= K; k++) {
-                // (i, j, k) is at the "next required match" iff k < K
-                // and matchList[k] is exactly (i, j).
-                const atNextMatch = k < K
-                    && matchList[k][0] === i
-                    && matchList[k][1] === j;
+    for (let k = 0; k <= K; k++) {
+        const lowI = k === 0 ? 0 : matchList[k - 1][0] + 1;
+        const lowJ = k === 0 ? 0 : matchList[k - 1][1] + 1;
+        const highI = k === K ? lenA : matchList[k][0];
+        const highJ = k === K ? lenB : matchList[k][1];
+
+        // Segment-k DP: lex-iterate over [lowI, highI] × [lowJ, highJ],
+        // propagating non-match-emit and silent transitions only.
+        for (let i = lowI; i <= highI; i++) {
+            for (let j = lowJ; j <= highJ; j++) {
                 for (let s = 0; s < machine.numStates; s++) {
-                    const cur = F[s][i][j][k];
+                    const cur = F[i][j][s];
                     if (cur === -Infinity) continue;
                     for (const t of machine.transitions[s]) {
                         const out = t.out;
@@ -189,36 +212,59 @@ export function constrainedForward(
                             aEmit = out.substring(0, ci);
                             bEmit = out.substring(ci + 1);
                         }
-                        let newI = i, newJ = j, newK = k;
+                        let newI = i, newJ = j;
                         if (aEmit !== '' && bEmit !== '') {
-                            // Match-emit: required iff at next match.
-                            if (!atNextMatch) continue;
-                            if (i >= lenA || j >= lenB) continue;
-                            if (aEmit !== seqA[i] || bEmit !== seqB[j]) continue;
-                            newI = i + 1; newJ = j + 1; newK = k + 1;
+                            // Match-emits never fire within a segment;
+                            // they happen at segment boundaries below.
+                            continue;
                         } else if (aEmit !== '') {
-                            if (atNextMatch) continue;
-                            if (i >= lenA) continue;
+                            if (i >= highI) continue;  // can't leave segment
                             if (aEmit !== seqA[i]) continue;
                             newI = i + 1;
                         } else if (bEmit !== '') {
-                            if (atNextMatch) continue;
-                            if (j >= lenB) continue;
+                            if (j >= highJ) continue;
                             if (bEmit !== seqB[j]) continue;
                             newJ = j + 1;
                         }
-                        // silent: aEmit='' and bEmit=''.  Allowed at
-                        // any cell.  k unchanged.
+                        // silent: stays at (i, j); always allowed.
 
                         const value = cur + t.logWeight;
-                        F[t.to][newI][newJ][newK] = logSumExp2(
-                            F[t.to][newI][newJ][newK], value,
+                        F[newI][newJ][t.to] = logSumExp2(
+                            F[newI][newJ][t.to], value,
                         );
                     }
                 }
             }
         }
+
+        // Boundary handoff: at the match cell (highI, highJ) =
+        // matchList[k], fire each match-emit transition that emits
+        // (seqA[mi], seqB[mj]) and advance to (mi+1, mj+1) — the
+        // top-left cell of segment k+1.
+        if (k < K) {
+            const mi = matchList[k][0];
+            const mj = matchList[k][1];
+            const Fmatch = F[mi][mj];
+            for (let s = 0; s < machine.numStates; s++) {
+                const cur = Fmatch[s];
+                if (cur === -Infinity) continue;
+                for (const t of machine.transitions[s]) {
+                    const out = t.out;
+                    if (out === '') continue;
+                    const ci = out.indexOf(':');
+                    if (ci < 0) continue;
+                    const aEmit = out.substring(0, ci);
+                    const bEmit = out.substring(ci + 1);
+                    if (aEmit === '' || bEmit === '') continue;
+                    if (aEmit !== seqA[mi] || bEmit !== seqB[mj]) continue;
+                    const value = cur + t.logWeight;
+                    F[mi + 1][mj + 1][t.to] = logSumExp2(
+                        F[mi + 1][mj + 1][t.to], value,
+                    );
+                }
+            }
+        }
     }
 
-    return F[machine.stopState][lenA][lenB][K];
+    return F[lenA][lenB][machine.stopState];
 }
