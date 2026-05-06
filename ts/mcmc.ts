@@ -1196,12 +1196,15 @@ export function AlignSubtree(
     logHastingsRatio += logEnvCoordsProposal - logEnvCoordsProposalPrime;
   }
 
-  // The Hastings ratio returned here is the *proposal-density* ratio
-  // log Q(history | history_prime) - log Q(history_prime | history).
-  // The target log-likelihood ratio log P(history_prime) - log P(history)
-  // is applied by the caller (mcmc-runner.ts), per the standard MH
-  // convention.  See doc/plans/experimental-plan.md §0.
-  logHastingsRatio += logSampledPathsProb(subtreeToRealign, rootNode, history_prime, sampledPaths, params);
+  // The returned Hastings ratio is the FULL M-H acceptance log-ratio,
+  //   logHR = log Q(h | h') + log P(h') - log Q(h' | h) - log P(h),
+  // matching the LaTeX `\alignsubtree` algorithm at doc/tex/main.tex
+  // lines 2701-2704.  The runner accepts directly via `log(u) < logHR`
+  // and must NOT add a target-likelihood ratio on top.
+  const logTarget = makeTKFLogLikelihood(params);
+  logHastingsRatio += logSampledPathsProb(subtreeToRealign, rootNode, history_prime, sampledPaths, params)
+                        + logTarget(history_prime)
+                        - logTarget(history);
 
   // \Return $\history', h$
   return [history_prime, logHastingsRatio];
@@ -1345,12 +1348,15 @@ export function PruneGraftAlign(
   proposedPaths.set(m, x, phi_mx);
   const logProbSampledPathsPrime = logSampledPathsProb(tempTreePrime, l, h_prime, proposedPaths, params);
 
-  // Hastings ratio is proposal-density only (Q reverse / Q forward).
-  // The target log-likelihood ratio is applied by the caller
-  // (mcmc-runner.ts).
+  // Returns the FULL M-H acceptance log-ratio (proposal Q-ratio +
+  // target log-likelihood ratio), matching the LaTeX
+  // `\prunegraftalign` algorithm.  The runner does not add a further
+  // target-ratio on top.
+  const logTarget = makeTKFLogLikelihood(params);
   const logHastingsRatio =
     (logProbSplitPrime - logProbSplit) +
-    (logProbSampledPathsPrime - logProbSampledPaths);
+    (logProbSampledPathsPrime - logProbSampledPaths) +
+    (logTarget(h_prime) - logTarget(history));
 
   return { h_prime, logHastingsRatio };
 }
@@ -1477,9 +1483,11 @@ export function PruneGraft(
       const log_h1 = logSampledMidpointAlignProb(l, m, n, h_prime, params);
       const log_h2 = logSampledMidpointAlignProb(i, j, k, history, params);
 
-      // Hastings ratio is proposal-density only; the target log-
-      // likelihood ratio is applied by the caller.
-      logHastingsRatio = log_h2 - log_h1;
+      // Returns the FULL M-H acceptance log-ratio, matching the LaTeX
+      // `\prunegraft` algorithm.
+      const logTarget = makeTKFLogLikelihood(params);
+      logHastingsRatio =
+        (log_h2 - log_h1) + (logTarget(h_prime) - logTarget(history));
     }
   }
 

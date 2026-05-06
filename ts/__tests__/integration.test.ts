@@ -88,10 +88,9 @@ function tryAlignSubtreeMove(
 
         if (!isValidHistory(proposed)) return { history, accepted: false };
 
-        // Metropolis-Hastings accept/reject
-        const logLikelihood = makeTKFLogLikelihood(params);
-        const logAccept = logHR + logLikelihood(proposed) - logLikelihood(history);
-        if (Math.log(rng()) < logAccept) {
+        // AlignSubtree returns the full M-H log ratio per the LaTeX
+        // `\alignsubtree` algorithm; accept directly.
+        if (Math.log(rng()) < logHR) {
             return { history: proposed, accepted: true };
         }
         return { history, accepted: false };
@@ -271,10 +270,10 @@ describe('Integration tests', () => {
                         rng, i, j, x, i, k, current, 0.5, 0.5, params
                     );
                     expect(isValidHistory(h_prime)).toBe(true);
-                    const logLik = makeTKFLogLikelihood(params);
-                    const logAccept = logHastingsRatio
-                        + logLik(h_prime) - logLik(current);
-                    if (Math.log(rng()) < logAccept) {
+                    // PruneGraft returns the full M-H log ratio per
+                    // the LaTeX `\prunegraft` algorithm; accept
+                    // directly, no additional target-ratio.
+                    if (Math.log(rng()) < logHastingsRatio) {
                         moveStats.pruneGraft.accepted++;
                         current = h_prime;
                     }
