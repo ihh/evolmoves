@@ -78,6 +78,15 @@ echo "# Emitting raw symbolic machines..."
           --end \
         > "${RAW}/tree_AB_dna_jc.json"
 
+# 3-leaf machines for multi-leaf constrained-DP testing.
+# Tree shape: ((A,B)P, C)R — inner pair (A,B) under P, outer with C.
+"${BOSS}" --tkf92-root-binary-jc '=>' \
+          --begin \
+            --tkf92-branch-binary-jc \
+            --phylo-tree-string '((A,B)P,C)R;' \
+          --end \
+        > "${RAW}/tree_ABC_binary_jc.json"
+
 # ---------------------------------------------------------------------
 # Numerical cases. For each (newick, params, leaf_lengths) we enumerate
 # every pair-token alignment consistent with the leaves and run
@@ -189,5 +198,60 @@ emit_marginal_2leaf dna "dna_lam005_mu006_r050_tA020_tB030_ACvAG"   0.2 0.3 0.05
 emit_marginal_2leaf dna "dna_lam005_mu006_r050_tA020_tB030_ACGTvACGT" 0.2 0.3 0.05 0.06 0.5 "ACGT" "ACGT"
 emit_marginal_2leaf dna "dna_lam005_mu006_r050_tA020_tB030_ACGTvTGCA" 0.2 0.3 0.05 0.06 0.5 "ACGT" "TGCA"
 emit_marginal_2leaf dna "dna_lam005_mu006_r050_tA020_tB030_ACCTvAGGT" 0.2 0.3 0.05 0.06 0.5 "ACCT" "AGGT"
+
+# 3-leaf cases for multi-leaf constrained-DP testing.  Tree shape
+# `((A,B)P, C)R;`.  Boss --loglike on the 3-leaf 499-state machine
+# is ~1s per call, so the leaf lengths are kept very small.
+emit_marginal_3leaf () {
+    # Args: case-name, tA, tB, tP, tC, lambda, mu, r, seqA, seqB, seqC
+    local name="$1"; shift
+    local tA="$1"; shift
+    local tB="$1"; shift
+    local tP="$1"; shift
+    local tC="$1"; shift
+    local lam="$1"; shift
+    local mu="$1"; shift
+    local rr="$1"; shift
+    local seqA="$1"; shift
+    local seqB="$1"; shift
+    local seqC="$1"; shift
+
+    local newick="((A:${tA},B:${tB})P:${tP},C:${tC})R;"
+    local params_json
+    params_json="$(printf \
+        '{"insRate":%s,"delRate":%s,"r":%s,"t[A]":%s,"t[B]":%s,"t[P]":%s,"t[C]":%s}' \
+        "${lam}" "${mu}" "${rr}" "${tA}" "${tB}" "${tP}" "${tC}")"
+
+    local out="${CASES}/marginal_3leaf_${name}.json"
+
+    BOSS_BIN="${BOSS}" \
+    NEWICK="${newick}" \
+    PARAMS="${params_json}" \
+    SEQ_A="${seqA}" \
+    SEQ_B="${seqB}" \
+    SEQ_C="${seqC}" \
+    NAME="${name}" \
+    BOSSV="${bossv}" \
+    OUT="${out}" \
+        python3 "$(dirname "$0")/_emit_marginal_3leaf.py"
+
+    local logZ; logZ="$(python3 -c 'import json,sys; print(json.load(open("'"${out}"'"))["log_z"])')"
+    local nA; nA="$(python3 -c 'import json,sys; print(len(json.load(open("'"${out}"'"))["per_alignment"]))')"
+    echo "  ${out}: log Z = ${logZ}  (${nA} alignments; A=${seqA} B=${seqB} C=${seqC})"
+}
+
+# All four branch lengths and r are deliberately distinct: per-axis
+# asymmetry exposes bugs that get masked when, e.g., t[A] == t[B] or
+# r == 0.5 makes the per-branch pSinglet symmetric.
+# (1, 1, 1) — 13 alignments; smallest non-trivial 3-leaf case.
+emit_marginal_3leaf "lam008_mu011_r037_tA025_tB055_tP012_tC080_0v1v0" \
+    0.25 0.55 0.12 0.80 0.08 0.11 0.37 "0" "1" "0"
+# (2, 1, 1) — exercises gap orderings on leaf A.
+emit_marginal_3leaf "lam008_mu011_r037_tA025_tB055_tP012_tC080_01v0v1" \
+    0.25 0.55 0.12 0.80 0.08 0.11 0.37 "01" "0" "1"
+# (2, 2, 1) — both A and B can have multiple matches with each other,
+# while C participates in matches with the AB subtree.
+emit_marginal_3leaf "lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1" \
+    0.25 0.55 0.12 0.80 0.08 0.11 0.37 "01" "10" "1"
 
 echo "# Done. Fixtures under: $(pwd)/fixtures/"

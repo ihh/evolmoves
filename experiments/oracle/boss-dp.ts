@@ -268,3 +268,312 @@ export function constrainedForward(
 
     return F[lenA][lenB][machine.stopState];
 }
+
+// =====================================================================
+// Multi-leaf constrained Forward DP
+// =====================================================================
+
+/**
+ * Tree shape used to parse boss column-tokens for an N-leaf phylo
+ * tree.  A `leaf` node carries a leaf index in [0, N); a `pair` node
+ * has left and right subtrees (which can themselves be leaves or
+ * pairs).
+ *
+ * Boss's leaf-tape encoding mirrors the tree shape: a top-level pair
+ * is rendered `<left>:<right>`, and any nested pair is wrapped in
+ * `{...}`.  Leaf children render as just their residue (or empty if
+ * the leaf is absent from the column).  See `parseColumnToken` below.
+ */
+export type TreeShape =
+    | { kind: 'leaf'; leaf: number }
+    | { kind: 'pair'; left: TreeShape; right: TreeShape };
+
+export function countLeaves(shape: TreeShape): number {
+    if (shape.kind === 'leaf') return 1;
+    return countLeaves(shape.left) + countLeaves(shape.right);
+}
+
+function findTopColon(s: string): number {
+    let depth = 0;
+    for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (c === '{') depth++;
+        else if (c === '}') depth--;
+        else if (c === ':' && depth === 0) return i;
+    }
+    return -1;
+}
+
+function parseChild(
+    text: string, shape: TreeShape, out: Map<number, string>,
+): void {
+    if (shape.kind === 'leaf') {
+        if (text !== '') out.set(shape.leaf, text);
+        return;
+    }
+    if (text === '') return;  // whole pair is absent
+    if (!text.startsWith('{') || !text.endsWith('}')) {
+        throw new Error(`malformed pair text: ${JSON.stringify(text)}`);
+    }
+    const inner = text.substring(1, text.length - 1);
+    parseTopPair(inner, shape, out);
+}
+
+function parseTopPair(
+    token: string,
+    shape: TreeShape & { kind: 'pair' },
+    out: Map<number, string>,
+): void {
+    const colonIdx = findTopColon(token);
+    if (colonIdx < 0) {
+        throw new Error(`malformed pair token: ${JSON.stringify(token)}`);
+    }
+    parseChild(token.substring(0, colonIdx), shape.left, out);
+    parseChild(token.substring(colonIdx + 1), shape.right, out);
+}
+
+/**
+ * Parse a boss leaf-tape column-token into a map from leaf index to
+ * residue character.  Leaves not in the map are absent from this
+ * column.  The `shape` argument must mirror the tree the boss machine
+ * was built from (otherwise the nested-pair decoding will go wrong).
+ */
+export function parseColumnToken(
+    token: string, shape: TreeShape,
+): Map<number, string> {
+    const out = new Map<number, string>();
+    if (shape.kind === 'leaf') {
+        if (token !== '') out.set(shape.leaf, token);
+        return out;
+    }
+    parseTopPair(token, shape, out);
+    return out;
+}
+
+/**
+ * One match in a multi-leaf partial-order alignment.  `leaves` is a
+ * sorted (ascending) array of leaf indices co-aligned at this match;
+ * `positions[i]` is the per-leaf position of `leaves[i]`'s residue.
+ */
+export interface MultiLeafMatch {
+    leaves: number[];
+    positions: number[];
+}
+
+/**
+ * Project a column-token sequence to its multi-leaf partial-order
+ * alignment.  Single-leaf columns (inserts) and silent (no-leaf)
+ * columns are dropped; only multi-leaf-subset matches (|subset| ≥ 2)
+ * are recorded, with their per-leaf cursor positions at the time the
+ * match fired.
+ */
+export function tokensToMultiLeafPartialOrder(
+    tokens: string[], shape: TreeShape,
+): MultiLeafMatch[] {
+    const N = countLeaves(shape);
+    const cursor = new Array(N).fill(0);
+    const matches: MultiLeafMatch[] = [];
+    for (const tok of tokens) {
+        const res = parseColumnToken(tok, shape);
+        const subset = Array.from(res.keys()).sort((a, b) => a - b);
+        if (subset.length >= 2) {
+            matches.push({
+                leaves: subset,
+                positions: subset.map(d => cursor[d]),
+            });
+        }
+        for (const d of subset) cursor[d] += 1;
+    }
+    return matches;
+}
+
+/** Canonical key for a multi-leaf partial-order alignment. */
+export function multiLeafMatchKey(matches: MultiLeafMatch[]): string {
+    return matches.map(m =>
+        m.leaves.map((d, i) => `${d}@${m.positions[i]}`).join(','),
+    ).join('|');
+}
+
+/**
+ * Constrained Forward DP on a parsed boss machine for a multi-leaf
+ * phylo tree.  Returns the log probability of `(seqs, alignment_AB...
+ * has match-list == matches)` under the params already folded into
+ * the machine.
+ *
+ * The N-axis cursor `(i_0, …, i_{N−1})` is monotone non-decreasing on
+ * every axis; per-axis match-list is `dMatchList[d]`, sorted by
+ * d-position.  At each cell, axis `d` is "stuck" iff the cursor is
+ * exactly at the next d-match's d-position; the cursor can only
+ * advance via firing that match (jointly with the other axes the
+ * match involves).  An axis NOT in any partial-order match has no
+ * stuck constraint.
+ *
+ * Transition rules:
+ *   - Match-emit (column subset S, |S| ≥ 2): the cursor must be
+ *     stuck on every axis in S, and the per-axis next-d-match for
+ *     all d ∈ S must be the SAME match m, with `m.leaves == S`.
+ *     Residues at every d ∈ S must equal `seq_d[i_d]`.
+ *   - Single-leaf insert (subset {d}): allowed iff cursor not stuck
+ *     on axis d.  Residue must equal `seq_d[i_d]`.
+ *   - Silent (no out): always allowed.
+ *
+ * The implementation hard-codes N = 3 for our 3-leaf fixture; the
+ * algorithm generalises trivially to N-dim by replacing the nested
+ * `(iA, iB, iC)` loop with a recursive multi-axis sweep, but for
+ * tests-only use we keep the explicit loop for readability.
+ */
+export function constrainedForwardMultiLeaf(
+    machine: BossMachine,
+    shape: TreeShape,
+    sequences: string[],
+    matches: MultiLeafMatch[],
+): number {
+    const N = sequences.length;
+    if (N !== 3) {
+        throw new Error(
+            'constrainedForwardMultiLeaf currently supports N=3 only',
+        );
+    }
+    const lengths = sequences.map(s => s.length);
+
+    // Per-axis match list, sorted by position on that axis.
+    const dMatchList: Array<Array<{ matchIdx: number; pos: number }>> =
+        Array.from({ length: N }, () => []);
+    for (let m = 0; m < matches.length; m++) {
+        for (let i = 0; i < matches[m].leaves.length; i++) {
+            const d = matches[m].leaves[i];
+            const pos = matches[m].positions[i];
+            dMatchList[d].push({ matchIdx: m, pos });
+        }
+    }
+    for (let d = 0; d < N; d++) {
+        dMatchList[d].sort((a, b) => a.pos - b.pos);
+        for (let k = 1; k < dMatchList[d].length; k++) {
+            if (dMatchList[d][k].pos <= dMatchList[d][k - 1].pos) {
+                return -Infinity;  // crossing on axis d
+            }
+        }
+        for (const e of dMatchList[d]) {
+            if (e.pos < 0 || e.pos >= lengths[d]) return -Infinity;
+        }
+    }
+
+    function stuckOnAxis(
+        d: number, iD: number,
+    ): { stuck: boolean; nextMatchIdx: number } {
+        // k = number of d-matches strictly before i_d.
+        let k = 0;
+        for (const e of dMatchList[d]) {
+            if (e.pos < iD) k++;
+            else break;
+        }
+        if (k >= dMatchList[d].length) {
+            return { stuck: false, nextMatchIdx: -1 };
+        }
+        const next = dMatchList[d][k];
+        if (next.pos === iD) {
+            return { stuck: true, nextMatchIdx: next.matchIdx };
+        }
+        return { stuck: false, nextMatchIdx: -1 };
+    }
+
+    const [lenA, lenB, lenC] = lengths;
+    // F[iA][iB][iC][state]
+    const F: number[][][][] = Array.from(
+        { length: lenA + 1 }, () =>
+        Array.from({ length: lenB + 1 }, () =>
+        Array.from({ length: lenC + 1 }, () =>
+            new Array(machine.numStates).fill(-Infinity))));
+    F[0][0][0][machine.startState] = 0;
+
+    for (let iA = 0; iA <= lenA; iA++) {
+        for (let iB = 0; iB <= lenB; iB++) {
+            for (let iC = 0; iC <= lenC; iC++) {
+                const stuck = [
+                    stuckOnAxis(0, iA),
+                    stuckOnAxis(1, iB),
+                    stuckOnAxis(2, iC),
+                ];
+                const cursor = [iA, iB, iC];
+                for (let s = 0; s < machine.numStates; s++) {
+                    const cur = F[iA][iB][iC][s];
+                    if (cur === -Infinity) continue;
+                    for (const t of machine.transitions[s]) {
+                        const out = t.out;
+                        let res: Map<number, string>;
+                        if (!out) {
+                            res = new Map();  // silent
+                        } else {
+                            try {
+                                res = parseColumnToken(out, shape);
+                            } catch {
+                                continue;
+                            }
+                        }
+                        // Check residues against sequences.
+                        const subset = Array.from(res.keys())
+                            .sort((a, b) => a - b);
+                        let ok = true;
+                        for (const d of subset) {
+                            if (cursor[d] >= lengths[d]) { ok = false; break; }
+                            if (res.get(d)! !== sequences[d][cursor[d]]) {
+                                ok = false; break;
+                            }
+                        }
+                        if (!ok) continue;
+
+                        if (subset.length === 0) {
+                            // Silent.
+                            const value = cur + t.logWeight;
+                            F[iA][iB][iC][t.to] = logSumExp2(
+                                F[iA][iB][iC][t.to], value,
+                            );
+                            continue;
+                        }
+                        if (subset.length === 1) {
+                            const d = subset[0];
+                            if (stuck[d].stuck) continue;
+                            const next = [...cursor];
+                            next[d] += 1;
+                            const value = cur + t.logWeight;
+                            F[next[0]][next[1]][next[2]][t.to] = logSumExp2(
+                                F[next[0]][next[1]][next[2]][t.to], value,
+                            );
+                            continue;
+                        }
+                        // Match-emit (|subset| ≥ 2).
+                        let matchIdx = -1;
+                        let allStuck = true;
+                        for (const d of subset) {
+                            if (!stuck[d].stuck) { allStuck = false; break; }
+                            if (matchIdx < 0) {
+                                matchIdx = stuck[d].nextMatchIdx;
+                            } else if (stuck[d].nextMatchIdx !== matchIdx) {
+                                allStuck = false; break;
+                            }
+                        }
+                        if (!allStuck) continue;
+                        const m = matches[matchIdx];
+                        if (m.leaves.length !== subset.length) continue;
+                        let subsetEqual = true;
+                        for (let i = 0; i < subset.length; i++) {
+                            if (m.leaves[i] !== subset[i]) {
+                                subsetEqual = false; break;
+                            }
+                        }
+                        if (!subsetEqual) continue;
+
+                        const next = [...cursor];
+                        for (const d of subset) next[d] += 1;
+                        const value = cur + t.logWeight;
+                        F[next[0]][next[1]][next[2]][t.to] = logSumExp2(
+                            F[next[0]][next[1]][next[2]][t.to], value,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    return F[lenA][lenB][lenC][machine.stopState];
+}
