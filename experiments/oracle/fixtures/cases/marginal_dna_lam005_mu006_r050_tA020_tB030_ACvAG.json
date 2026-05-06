@@ -9,7 +9,7 @@
   "name": "dna_lam005_mu006_r050_tA020_tB030_ACvAG",
   "newick": "(A:0.2,B:0.3);",
   "oracle": "machine-boss",
-  "oracle_version": "6d01f00",
+  "oracle_version": "3943b25",
   "params": {
     "delRate": 0.06,
     "insRate": 0.05,

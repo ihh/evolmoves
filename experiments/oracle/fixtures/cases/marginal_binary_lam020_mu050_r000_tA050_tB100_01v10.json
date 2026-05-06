@@ -9,7 +9,7 @@
   "name": "binary_lam020_mu050_r000_tA050_tB100_01v10",
   "newick": "(A:0.5,B:1.0);",
   "oracle": "machine-boss",
-  "oracle_version": "6d01f00",
+  "oracle_version": "3943b25",
   "params": {
     "delRate": 0.5,
     "insRate": 0.2,
