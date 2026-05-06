@@ -184,6 +184,10 @@ emit_marginal_2leaf binary "binary_lam010_mu012_r050_tA030_tB040_001v01"  0.3 0.
 emit_marginal_2leaf binary "binary_lam010_mu012_r050_tA030_tB040_0011v0011" 0.3 0.4 0.1 0.12 0.5 "0011" "0011"
 emit_marginal_2leaf binary "binary_lam010_mu012_r050_tA030_tB040_0011v1100" 0.3 0.4 0.1 0.12 0.5 "0011" "1100"
 emit_marginal_2leaf binary "binary_lam010_mu012_r050_tA030_tB040_0101v0101" 0.3 0.4 0.1 0.12 0.5 "0101" "0101"
+# Asymmetric-r length-4 binary (r ≠ 0.5, asymmetric branch lengths,
+# non-identical leaves) — the "older 2-leaf fixtures use r=0.5"
+# concern from doc/plans/experimental-plan.md §0.
+emit_marginal_2leaf binary "binary_lam008_mu013_r037_tA025_tB055_0011v1010" 0.25 0.55 0.08 0.13 0.37 "0011" "1010"
 
 # DNA alphabet (JC, uniform π).  Leaf-residue strings use ACGT.
 # Keep leaves short — root enumeration is σ^k = 4^k for σ=4, so root
@@ -198,6 +202,8 @@ emit_marginal_2leaf dna "dna_lam005_mu006_r050_tA020_tB030_ACvAG"   0.2 0.3 0.05
 emit_marginal_2leaf dna "dna_lam005_mu006_r050_tA020_tB030_ACGTvACGT" 0.2 0.3 0.05 0.06 0.5 "ACGT" "ACGT"
 emit_marginal_2leaf dna "dna_lam005_mu006_r050_tA020_tB030_ACGTvTGCA" 0.2 0.3 0.05 0.06 0.5 "ACGT" "TGCA"
 emit_marginal_2leaf dna "dna_lam005_mu006_r050_tA020_tB030_ACCTvAGGT" 0.2 0.3 0.05 0.06 0.5 "ACCT" "AGGT"
+# Asymmetric-r length-4 DNA companion (r=0.37 instead of 0.5).
+emit_marginal_2leaf dna "dna_lam008_mu013_r037_tA025_tB055_ACGTvGTAC" 0.25 0.55 0.08 0.13 0.37 "ACGT" "GTAC"
 
 # 3-leaf cases for multi-leaf constrained-DP testing.  Tree shape
 # `((A,B)P, C)R;`.  Boss --loglike on the 3-leaf 499-state machine
