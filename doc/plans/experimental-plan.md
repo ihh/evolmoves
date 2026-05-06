@@ -78,21 +78,28 @@ before relying on these moves for production-grade sampling):
    `statistical.test.ts` were rewritten to pin the new convention:
    `|logHR - targetRatio| > 1e-6` (the HR no longer absorbs the
    target).
-2. **2-branch phylo Forward DP traceback canonical-form mismatch.**
-   `ts/marginal.ts:sampleAlignmentFromState` uses an "A-inserts before
-   B-inserts within a pre-sync window" canonical form that matches
-   the forward DP's `marginal2LeafLogZ` (verified by the unary-DP-
-   vs-explicit-root-length-sum self-consistency test).  Boss's
-   `--phylo-tree-string` composition uses a different canonical form
-   (right-subtree-first via `wait[…]` markers in the composed
-   machine).  Marginal log Z agrees with boss to 1e-4; per-alignment
-   posteriors agree for symmetric problems (`seqA == seqB`) but show
-   ~1.3× residual bias on tail alignments for asymmetric problems
-   (e.g., `01v10`).  The Tier 1.3 stationarity test passes 2 of 3
-   binary fixtures and excludes the `01v10` case as a known issue.
-   Future fix: align the DP's canonical form with boss's, OR
-   transcribe boss's composed phylo machine directly into evolmoves
-   (skipping our own composition).
+2. ~~**2-branch phylo Forward DP traceback canonical-form mismatch.**~~
+   **RESOLVED.**  The TKF92 likelihood factors per branch — different
+   orderings of independent A-only and B-only insert columns are the
+   same physical event.  Tier 1.3 now hashes both the chain samples
+   and the boss reference by *partial-order* alignment (list of
+   (i, j) match coordinates with indel order suppressed) rather than
+   by the totally-ordered column-token string, and projecting both
+   sides to that equivalence class makes the canonical-form
+   orientation irrelevant.  All 3 binary fixtures pass cleanly with
+   the partial-order hash (`mersenneTwisterRNG` for low-bit
+   independence on nested categorical draws).
+
+   For our small enumerable fixtures the boss-side reference is
+   built by bucketing the already-baked `per_alignment` entries by
+   partial-order key.  For larger problems where column-token
+   sequences can't be enumerated, the proper algorithm is a
+   constrained Forward DP on the boss-emitted phylo HMM that fills
+   only cells compatible with the target partial-order alignment
+   (i.e. takes a match-emit transition iff the cursor is at a match
+   coordinate, otherwise an A-only/B-only/silent transition).  Both
+   give the same numerical answer; the constrained DP is the future
+   path.
 3. ~~**`SampleMidpoint` ↔ `logSampledMidpointPathProb` mathematical disagreement.**~~
    **RESOLVED.** The TriadGapHMM reformulation (LaTeX §"Triad gap subgraph
    as a Pair HMM"; `tkf.ts: buildTriadGapHMM`, `TriadGapBlockMatrix`;
