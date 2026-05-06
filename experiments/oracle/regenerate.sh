@@ -167,6 +167,15 @@ emit_marginal_2leaf binary "binary_lam020_mu050_r000_tA050_tB100_01v10"   0.5 1.
 emit_marginal_2leaf binary "binary_lam010_mu012_r050_tA030_tB040_0v0"     0.3 0.4 0.1 0.12 0.5 "0"  "0"
 emit_marginal_2leaf binary "binary_lam010_mu012_r050_tA030_tB040_001v01"  0.3 0.4 0.1 0.12 0.5 "001" "01"
 
+# Length-4 binary cases: D(4,4) = 321 alignments per fixture.  These
+# exercise non-trivial gap orderings flanked by matches — the
+# constrained DP per partial-order is meaningfully different from the
+# brute-force per-alignment enumeration here, so this is what
+# stress-tests the block-pruned constrainedForward.
+emit_marginal_2leaf binary "binary_lam010_mu012_r050_tA030_tB040_0011v0011" 0.3 0.4 0.1 0.12 0.5 "0011" "0011"
+emit_marginal_2leaf binary "binary_lam010_mu012_r050_tA030_tB040_0011v1100" 0.3 0.4 0.1 0.12 0.5 "0011" "1100"
+emit_marginal_2leaf binary "binary_lam010_mu012_r050_tA030_tB040_0101v0101" 0.3 0.4 0.1 0.12 0.5 "0101" "0101"
+
 # DNA alphabet (JC, uniform π).  Leaf-residue strings use ACGT.
 # Keep leaves short — root enumeration is σ^k = 4^k for σ=4, so root
 # tail truncation at kMax = lenA + lenB + 30 stays manageable.
