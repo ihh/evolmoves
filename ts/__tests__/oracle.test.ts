@@ -23,6 +23,11 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
+import { TKF92CondPairHMM, TKF92Params } from '../tkf';
+import { DenseRateMatrix } from '../submat';
+import { Alphabet, createDummyAlphabetMapping } from '../sequence';
+import { evalBoss, makeContext, BossDefs, BossExpr } from
+    '../../experiments/oracle/boss-eval';
 
 const FIXTURE_ROOT = path.join(
     __dirname, '..', '..', 'experiments', 'oracle', 'fixtures'
@@ -31,12 +36,12 @@ const FIXTURE_ROOT = path.join(
 interface BossState {
     n: number;
     id?: unknown;
-    trans?: Array<{ to: number; in?: string; out?: string; weight?: unknown }>;
+    trans?: Array<{ to: number; in?: string; out?: string; weight?: BossExpr }>;
 }
 
 interface BossMachine {
     state: BossState[];
-    defs?: Record<string, unknown>;
+    defs?: BossDefs;
     cons?: Record<string, unknown>;
 }
 
@@ -104,6 +109,61 @@ describe('oracle fixtures (raw machines)', () => {
         // unbound constants; sanity-check the constraint vector.
         expect(m.cons).toBeDefined();
     });
+});
+
+// --------------------------------------------------------------------
+// Numerical structural test:
+//
+// Bind concrete parameters (insRate, delRate, r, t) to boss's symbolic
+// branch transducer, evaluate every weight expression to a number, and
+// compare to the corresponding entry in evolmoves' TKF92CondPairHMM
+// transition matrix. State indexing is identical (begin/match/insert/
+// delete/end ↔ S/M/I/D/E = 0..4).
+// --------------------------------------------------------------------
+
+function unaryParams(insRate: number, delRate: number, r: number): TKF92Params {
+    // For the unary-identity branch transducer the substitution
+    // component is a no-op, but evolmoves' TKF92CondPairHMM still
+    // requires a RateMatrix. Use a 1x1 identity with eqm = [1].
+    const dummyAlph: Alphabet = ['X'];
+    const mapping = createDummyAlphabetMapping(dummyAlph);
+    const Q = new DenseRateMatrix(mapping, [1]);
+    // Default rate matrix is [[0]], which gives exp(Qt) = [[1]] (identity).
+    return { sub: Q, indel: { lambda: insRate, mu: delRate, r } };
+}
+
+describe('oracle: numerical TKF92 branch transducer (boss vs evolmoves)', () => {
+    const machine = readMachine('branch_unary_id.json');
+    const cases = [
+        { insRate: 0.1, delRate: 0.12, r: 0.5,  t: 0.3 },
+        { insRate: 0.2, delRate: 0.5,  r: 0.0,  t: 1.0 },  // TKF91
+        { insRate: 0.05, delRate: 0.07, r: 0.9, t: 0.1 },  // long fragments
+        { insRate: 0.02, delRate: 0.5, r: 0.5,  t: 2.0 },  // long branch
+    ];
+
+    test.each(cases)(
+        'all 16 transitions agree to 1e-12 at λ=$insRate μ=$delRate r=$r t=$t',
+        ({ insRate, delRate, r, t }) => {
+            const params = { insRate, delRate, r, t };
+            const ctx = makeContext(params, machine.defs!);
+
+            // boss state index ↔ evolmoves state index is identity:
+            // 0=begin/S, 1=match/M, 2=insert/I, 3=delete/D, 4=end/E.
+            const evol = new TKF92CondPairHMM(
+                unaryParams(insRate, delRate, r), t,
+            );
+            const T = evol.getTransitionMatrix();
+
+            for (const s of machine.state) {
+                if (!s.trans) continue;
+                for (const tr of s.trans) {
+                    const bossW = evalBoss(tr.weight as BossExpr, ctx);
+                    const evolW = T[s.n][tr.to];
+                    expect(evolW).toBeCloseTo(bossW, 12);
+                }
+            }
+        },
+    );
 });
 
 describe('oracle fixtures (numerical cases)', () => {
