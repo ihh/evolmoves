@@ -77,6 +77,10 @@ describe('constrained Forward DP on boss phylo HMM', () => {
         'marginal_dna_lam005_mu006_r050_tA020_tB030_ACGTvACGT.json',
         'marginal_dna_lam005_mu006_r050_tA020_tB030_ACGTvTGCA.json',
         'marginal_dna_lam005_mu006_r050_tA020_tB030_ACCTvAGGT.json',
+        // Asymmetric-r companions (r=0.37, t[A] ≠ t[B], distinct
+        // leaves) — symmetric params can mask per-axis bugs.
+        'marginal_binary_lam008_mu013_r037_tA025_tB055_0011v1010.json',
+        'marginal_dna_lam008_mu013_r037_tA025_tB055_ACGTvGTAC.json',
     ];
 
     const TREE_MACHINE_PER_ALPHABET: Record<string, string> = {
