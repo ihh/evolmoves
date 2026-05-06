@@ -366,21 +366,17 @@ describe('SplitAndAlign <-> logSplitAndAlignProb', () => {
 
 describe('AlignSubtree logHastingsRatio convention', () => {
     /*
-     * AlignSubtree's source (mcmc.ts:949-952) folds the target log-
-     * likelihood ratio into its returned `logHastingsRatio`:
+     * After the HR-double-count fix, AlignSubtree, PruneGraftAlign, and
+     * PruneGraft all return a *proposal-density* Hastings ratio:
      *
-     *   logHastingsRatio += logSampledPathsProb(... reverse-paths ...)
-     *                       + logTarget(history_prime)
-     *                       - logTarget(history);
+     *   logHR = log Q(history | history_prime)
+     *         - log Q(history_prime | history)
      *
-     * Meanwhile mcmc-runner.ts:231 ADDS the target ratio AGAIN:
-     *
-     *   const logAccept = logHR + logLikelihood(proposed) - logLikelihood(history);
-     *
-     * The two together apply the target ratio twice.  This test pins the
-     * current AlignSubtree convention (HR-includes-target-ratio) so that any
-     * future change of convention surfaces here and gets propagated to the
-     * runner.  See `doc/plans/experimental-plan.md` for the open issue.
+     * The target log-likelihood ratio is added once by the runner
+     * (mcmc-runner.ts).  These tests pin that convention by checking
+     * that the returned `logHR` is independent of the target log-
+     * likelihood: the difference `logHR - targetRatio` is no longer
+     * close to zero.
      */
     function deepHistory(): History {
         // Same six-leaf tree as the AlignSubtree test in mcmc.test.ts.
@@ -403,7 +399,7 @@ describe('AlignSubtree logHastingsRatio convention', () => {
         ).history;
     }
 
-    it('returned logHastingsRatio includes the target log-likelihood ratio (AlignSubtree)', () => {
+    it('AlignSubtree returns the proposal-density ratio without the target ratio', () => {
         const params = dnaParams({ lambda: 0.02, mu: 0.025, r: 0.5 });
         const history = deepHistory();
         const g = history.nodeName.nameToNode.get('g')!;
@@ -424,16 +420,17 @@ describe('AlignSubtree logHastingsRatio convention', () => {
         expect(Number.isFinite(logHR)).toBe(true);
         expect(Number.isFinite(targetRatio)).toBe(true);
 
-        // The pure proposal-density ratio is logHR - targetRatio.  Pin it.
-        const proposalOnly = logHR - targetRatio;
-        // Sanity: a proposal density ratio should be reasonably small in
-        // magnitude (typically a few dozen nats max for a well-conditioned
-        // move on a small alignment).
-        expect(Math.abs(proposalOnly)).toBeLessThan(200);
+        // The returned HR is purely proposal-density-based.  Sanity bound:
+        // a proposal-density ratio is typically O(few × seq length) at most.
+        expect(Math.abs(logHR)).toBeLessThan(200);
+
+        // The HR should NOT equal the target ratio (it would only equal
+        // it by chance if the proposal happened to be perfectly target-
+        // matched).  This pins that the HR no longer absorbs the target.
+        expect(Math.abs(logHR - targetRatio)).toBeGreaterThan(1e-6);
     });
 
-    it('returned logHastingsRatio includes the target log-likelihood ratio (PruneGraftAlign)', () => {
-        // Mirror of the AlignSubtree test for PruneGraftAlign (mcmc.ts:1097-1101).
+    it('PruneGraftAlign returns the proposal-density ratio without the target ratio', () => {
         const params = dnaParams({ lambda: 0.02, mu: 0.025, r: 0.5 });
         const history = deepHistory();
         const f = history.nodeName.nameToNode.get('f')!;
@@ -442,7 +439,6 @@ describe('AlignSubtree logHastingsRatio convention', () => {
         const z = history.nodeName.nameToNode.get('z')!;
         const b = history.nodeName.nameToNode.get('b')!;
         const rng = seededRNG(8888);
-        // Same call as the existing PruneGraftAlign smoke test in mcmc.test.ts.
         const { h_prime, logHastingsRatio: logHR } = PruneGraftAlign(
             rng, m, x, z, f, b, history, 0.9, 0.3, Infinity, params
         );
@@ -450,8 +446,8 @@ describe('AlignSubtree logHastingsRatio convention', () => {
         const targetRatio = logTarget(h_prime) - logTarget(history);
         expect(Number.isFinite(logHR)).toBe(true);
         expect(Number.isFinite(targetRatio)).toBe(true);
-        const proposalOnly = logHR - targetRatio;
-        expect(Math.abs(proposalOnly)).toBeLessThan(200);
+        expect(Math.abs(logHR)).toBeLessThan(200);
+        expect(Math.abs(logHR - targetRatio)).toBeGreaterThan(1e-6);
     });
 });
 

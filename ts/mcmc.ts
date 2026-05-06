@@ -1196,10 +1196,12 @@ export function AlignSubtree(
     logHastingsRatio += logEnvCoordsProposal - logEnvCoordsProposalPrime;
   }
 
-  const logTarget = makeTKFLogLikelihood(params);
-  logHastingsRatio += logSampledPathsProb(subtreeToRealign, rootNode, history_prime, sampledPaths, params)
-                        + logTarget(history_prime)
-                        - logTarget(history);
+  // The Hastings ratio returned here is the *proposal-density* ratio
+  // log Q(history | history_prime) - log Q(history_prime | history).
+  // The target log-likelihood ratio log P(history_prime) - log P(history)
+  // is applied by the caller (mcmc-runner.ts), per the standard MH
+  // convention.  See doc/plans/experimental-plan.md §0.
+  logHastingsRatio += logSampledPathsProb(subtreeToRealign, rootNode, history_prime, sampledPaths, params);
 
   // \Return $\history', h$
   return [history_prime, logHastingsRatio];
@@ -1343,12 +1345,12 @@ export function PruneGraftAlign(
   proposedPaths.set(m, x, phi_mx);
   const logProbSampledPathsPrime = logSampledPathsProb(tempTreePrime, l, h_prime, proposedPaths, params);
 
-  // Compute the Hastings ratio
-  const logTarget = makeTKFLogLikelihood(params);
+  // Hastings ratio is proposal-density only (Q reverse / Q forward).
+  // The target log-likelihood ratio is applied by the caller
+  // (mcmc-runner.ts).
   const logHastingsRatio =
     (logProbSplitPrime - logProbSplit) +
-    (logProbSampledPathsPrime - logProbSampledPaths) +
-    (logTarget(h_prime) - logTarget(history));
+    (logProbSampledPathsPrime - logProbSampledPaths);
 
   return { h_prime, logHastingsRatio };
 }
@@ -1475,10 +1477,9 @@ export function PruneGraft(
       const log_h1 = logSampledMidpointAlignProb(l, m, n, h_prime, params);
       const log_h2 = logSampledMidpointAlignProb(i, j, k, history, params);
 
-      // Compute the Hastings ratio
-      const logTarget = makeTKFLogLikelihood(params);
-      logHastingsRatio =
-        (log_h2 - log_h1) + (logTarget(h_prime) - logTarget(history));
+      // Hastings ratio is proposal-density only; the target log-
+      // likelihood ratio is applied by the caller.
+      logHastingsRatio = log_h2 - log_h1;
     }
   }
 

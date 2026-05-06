@@ -243,7 +243,12 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 
 ### Open issues surfaced by the new tests
 
-- **MH-acceptance double-count.** Both `AlignSubtree` (`mcmc.ts:949-952`) and `PruneGraftAlign` (`mcmc.ts:1097-1101`) fold the target log-likelihood ratio `logTarget(h_prime) - logTarget(history)` into their returned `logHastingsRatio`. The runner (`mcmc-runner.ts:231,326-327,336-337`) then ADDS the target ratio again. The `statistical.test.ts` "AlignSubtree logHastingsRatio convention" tests pin the current behaviour so any unilateral fix on one side surfaces here. Either the moves should drop their internal target-ratio addition, OR the runner should skip its target-ratio addition for these moves; pick one and update the test.
+- ~~**MH-acceptance double-count.**~~ **RESOLVED.** All three move
+  kernels (`AlignSubtree`, `PruneGraftAlign`, `PruneGraft`) now return
+  the proposal-density Hastings ratio only; the runner applies the
+  target log-likelihood ratio once at the M-H step.  The
+  `statistical.test.ts` "AlignSubtree logHastingsRatio convention"
+  tests now pin the new convention (`|logHR - targetRatio| > 1e-6`).
 
 ### Tests Not Yet Written (commented-out placeholders in mcmc.test.ts:521-583)
 The following MCMC functions are implemented but lack dedicated test cases:
