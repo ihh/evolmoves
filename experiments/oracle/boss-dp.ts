@@ -417,10 +417,8 @@ export function multiLeafMatchKey(matches: MultiLeafMatch[]): string {
  *     on axis d.  Residue must equal `seq_d[i_d]`.
  *   - Silent (no out): always allowed.
  *
- * The implementation hard-codes N = 3 for our 3-leaf fixture; the
- * algorithm generalises trivially to N-dim by replacing the nested
- * `(iA, iB, iC)` loop with a recursive multi-axis sweep, but for
- * tests-only use we keep the explicit loop for readability.
+ * Generalises to any N via a flat strided F array indexed by
+ * `(state, i_0, i_1, …, i_{N−1})` and a recursive multi-axis sweep.
  */
 export function constrainedForwardMultiLeaf(
     machine: BossMachine,
@@ -429,11 +427,6 @@ export function constrainedForwardMultiLeaf(
     matches: MultiLeafMatch[],
 ): number {
     const N = sequences.length;
-    if (N !== 3) {
-        throw new Error(
-            'constrainedForwardMultiLeaf currently supports N=3 only',
-        );
-    }
     const lengths = sequences.map(s => s.length);
 
     // Per-axis match list, sorted by position on that axis.
@@ -443,6 +436,7 @@ export function constrainedForwardMultiLeaf(
         for (let i = 0; i < matches[m].leaves.length; i++) {
             const d = matches[m].leaves[i];
             const pos = matches[m].positions[i];
+            if (d < 0 || d >= N) return -Infinity;
             dMatchList[d].push({ matchIdx: m, pos });
         }
     }
@@ -461,7 +455,6 @@ export function constrainedForwardMultiLeaf(
     function stuckOnAxis(
         d: number, iD: number,
     ): { stuck: boolean; nextMatchIdx: number } {
-        // k = number of d-matches strictly before i_d.
         let k = 0;
         for (const e of dMatchList[d]) {
             if (e.pos < iD) k++;
@@ -477,103 +470,112 @@ export function constrainedForwardMultiLeaf(
         return { stuck: false, nextMatchIdx: -1 };
     }
 
-    const [lenA, lenB, lenC] = lengths;
-    // F[iA][iB][iC][state]
-    const F: number[][][][] = Array.from(
-        { length: lenA + 1 }, () =>
-        Array.from({ length: lenB + 1 }, () =>
-        Array.from({ length: lenC + 1 }, () =>
-            new Array(machine.numStates).fill(-Infinity))));
-    F[0][0][0][machine.startState] = 0;
+    // Flat F array.  Layout: F[state + numStates * (i_{N-1} +
+    // (lengths[N-1]+1) * (i_{N-2} + (lengths[N-2]+1) * (… i_0 …)))].
+    // Equivalently strides[d] = product of (lengths[k]+1) for k > d,
+    // times numStates.
+    const strides = new Array(N).fill(0);
+    let stride = machine.numStates;
+    for (let d = N - 1; d >= 0; d--) {
+        strides[d] = stride;
+        stride *= lengths[d] + 1;
+    }
+    const totalCells = stride;
+    const F = new Float64Array(totalCells).fill(-Infinity);
 
-    for (let iA = 0; iA <= lenA; iA++) {
-        for (let iB = 0; iB <= lenB; iB++) {
-            for (let iC = 0; iC <= lenC; iC++) {
-                const stuck = [
-                    stuckOnAxis(0, iA),
-                    stuckOnAxis(1, iB),
-                    stuckOnAxis(2, iC),
-                ];
-                const cursor = [iA, iB, iC];
-                for (let s = 0; s < machine.numStates; s++) {
-                    const cur = F[iA][iB][iC][s];
-                    if (cur === -Infinity) continue;
-                    for (const t of machine.transitions[s]) {
-                        const out = t.out;
-                        let res: Map<number, string>;
-                        if (!out) {
-                            res = new Map();  // silent
-                        } else {
-                            try {
-                                res = parseColumnToken(out, shape);
-                            } catch {
-                                continue;
-                            }
-                        }
-                        // Check residues against sequences.
-                        const subset = Array.from(res.keys())
-                            .sort((a, b) => a - b);
-                        let ok = true;
-                        for (const d of subset) {
-                            if (cursor[d] >= lengths[d]) { ok = false; break; }
-                            if (res.get(d)! !== sequences[d][cursor[d]]) {
-                                ok = false; break;
-                            }
-                        }
-                        if (!ok) continue;
+    function flatIdx(cursor: number[], state: number): number {
+        let idx = state;
+        for (let d = 0; d < N; d++) idx += cursor[d] * strides[d];
+        return idx;
+    }
 
-                        if (subset.length === 0) {
-                            // Silent.
-                            const value = cur + t.logWeight;
-                            F[iA][iB][iC][t.to] = logSumExp2(
-                                F[iA][iB][iC][t.to], value,
-                            );
-                            continue;
-                        }
-                        if (subset.length === 1) {
-                            const d = subset[0];
-                            if (stuck[d].stuck) continue;
-                            const next = [...cursor];
-                            next[d] += 1;
-                            const value = cur + t.logWeight;
-                            F[next[0]][next[1]][next[2]][t.to] = logSumExp2(
-                                F[next[0]][next[1]][next[2]][t.to], value,
-                            );
-                            continue;
-                        }
-                        // Match-emit (|subset| ≥ 2).
-                        let matchIdx = -1;
-                        let allStuck = true;
-                        for (const d of subset) {
-                            if (!stuck[d].stuck) { allStuck = false; break; }
-                            if (matchIdx < 0) {
-                                matchIdx = stuck[d].nextMatchIdx;
-                            } else if (stuck[d].nextMatchIdx !== matchIdx) {
-                                allStuck = false; break;
-                            }
-                        }
-                        if (!allStuck) continue;
-                        const m = matches[matchIdx];
-                        if (m.leaves.length !== subset.length) continue;
-                        let subsetEqual = true;
-                        for (let i = 0; i < subset.length; i++) {
-                            if (m.leaves[i] !== subset[i]) {
-                                subsetEqual = false; break;
-                            }
-                        }
-                        if (!subsetEqual) continue;
+    F[flatIdx(new Array(N).fill(0), machine.startState)] = 0;
 
-                        const next = [...cursor];
-                        for (const d of subset) next[d] += 1;
-                        const value = cur + t.logWeight;
-                        F[next[0]][next[1]][next[2]][t.to] = logSumExp2(
-                            F[next[0]][next[1]][next[2]][t.to], value,
-                        );
+    // Recursive multi-axis lex-order sweep.
+    const cursor = new Array(N).fill(0);
+    function processCell(): void {
+        const stuck: Array<{ stuck: boolean; nextMatchIdx: number }> = [];
+        for (let d = 0; d < N; d++) stuck.push(stuckOnAxis(d, cursor[d]));
+        for (let s = 0; s < machine.numStates; s++) {
+            const cur = F[flatIdx(cursor, s)];
+            if (cur === -Infinity) continue;
+            for (const t of machine.transitions[s]) {
+                const out = t.out;
+                let res: Map<number, string>;
+                if (!out) {
+                    res = new Map();
+                } else {
+                    try {
+                        res = parseColumnToken(out, shape);
+                    } catch {
+                        continue;
                     }
                 }
+                const subset = Array.from(res.keys())
+                    .sort((a, b) => a - b);
+                let ok = true;
+                for (const d of subset) {
+                    if (cursor[d] >= lengths[d]) { ok = false; break; }
+                    if (res.get(d)! !== sequences[d][cursor[d]]) {
+                        ok = false; break;
+                    }
+                }
+                if (!ok) continue;
+
+                if (subset.length === 0) {
+                    const idx = flatIdx(cursor, t.to);
+                    F[idx] = logSumExp2(F[idx], cur + t.logWeight);
+                    continue;
+                }
+                if (subset.length === 1) {
+                    const d = subset[0];
+                    if (stuck[d].stuck) continue;
+                    const next = cursor.slice();
+                    next[d] += 1;
+                    const idx = flatIdx(next, t.to);
+                    F[idx] = logSumExp2(F[idx], cur + t.logWeight);
+                    continue;
+                }
+                // Match-emit: |subset| ≥ 2.
+                let matchIdx = -1;
+                let allStuck = true;
+                for (const d of subset) {
+                    if (!stuck[d].stuck) { allStuck = false; break; }
+                    if (matchIdx < 0) {
+                        matchIdx = stuck[d].nextMatchIdx;
+                    } else if (stuck[d].nextMatchIdx !== matchIdx) {
+                        allStuck = false; break;
+                    }
+                }
+                if (!allStuck) continue;
+                const m = matches[matchIdx];
+                if (m.leaves.length !== subset.length) continue;
+                let subsetEqual = true;
+                for (let i = 0; i < subset.length; i++) {
+                    if (m.leaves[i] !== subset[i]) {
+                        subsetEqual = false; break;
+                    }
+                }
+                if (!subsetEqual) continue;
+
+                const next = cursor.slice();
+                for (const d of subset) next[d] += 1;
+                const idx = flatIdx(next, t.to);
+                F[idx] = logSumExp2(F[idx], cur + t.logWeight);
             }
         }
     }
 
-    return F[lenA][lenB][lenC][machine.stopState];
+    function sweep(d: number): void {
+        if (d === N) {
+            processCell();
+            return;
+        }
+        for (cursor[d] = 0; cursor[d] <= lengths[d]; cursor[d]++) {
+            sweep(d + 1);
+        }
+    }
+    sweep(0);
+
+    return F[flatIdx(lengths.slice(), machine.stopState)];
 }

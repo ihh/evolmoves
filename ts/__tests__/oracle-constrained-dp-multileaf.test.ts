@@ -18,6 +18,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {
     parseBossMachine,
+    constrainedForward,
     constrainedForwardMultiLeaf,
     parseColumnToken,
     tokensToMultiLeafPartialOrder,
@@ -131,6 +132,73 @@ describe('multi-leaf constrained Forward DP', () => {
             ));
         }
         expect(logSumExp(allDpLogPs)).toBeCloseTo(c.log_z, 3);
+    });
+});
+
+describe('multi-leaf DP at N=2 reduces to the 2-leaf constrainedForward', () => {
+    // The N-leaf code path's correctness is also exercised at N=2:
+    // for a 2-leaf TreeShape and the same partial-order alignment,
+    // constrainedForwardMultiLeaf should agree with the dedicated
+    // 2-leaf constrainedForward to within sum-order rounding noise.
+    const TWO_LEAF_AB_SHAPE: TreeShape = {
+        kind: 'pair',
+        left: { kind: 'leaf', leaf: 0 },
+        right: { kind: 'leaf', leaf: 1 },
+    };
+
+    test('2-leaf binary 01v10 with one match at (0,0)', () => {
+        const c = JSON.parse(fs.readFileSync(
+            path.join(
+                FIXTURE_ROOT, 'cases',
+                'marginal_binary_lam010_mu012_r050_tA030_tB040_01v10.json',
+            ),
+            'utf8',
+        ));
+        const machineJson = JSON.parse(fs.readFileSync(
+            path.join(FIXTURE_ROOT, 'raw', 'tree_AB_binary_jc.json'),
+            'utf8',
+        ));
+        const machine = parseBossMachine(machineJson, c.params);
+
+        // No-match case (empty partial-order).
+        {
+            const dp2 = constrainedForward(
+                machine, c.seq_A, c.seq_B, new Set<string>(),
+            );
+            const dpN = constrainedForwardMultiLeaf(
+                machine, TWO_LEAF_AB_SHAPE, [c.seq_A, c.seq_B], [],
+            );
+            expect(dpN).toBeCloseTo(dp2, 7);
+        }
+        // Single match at (0, 0).
+        {
+            const matchSet = new Set<string>(['0,0']);
+            const dp2 = constrainedForward(
+                machine, c.seq_A, c.seq_B, matchSet,
+            );
+            const dpN = constrainedForwardMultiLeaf(
+                machine, TWO_LEAF_AB_SHAPE,
+                [c.seq_A, c.seq_B],
+                [{ leaves: [0, 1], positions: [0, 0] }],
+            );
+            expect(dpN).toBeCloseTo(dp2, 7);
+        }
+        // Two matches at (0, 0) and (1, 1).
+        {
+            const matchSet = new Set<string>(['0,0', '1,1']);
+            const dp2 = constrainedForward(
+                machine, c.seq_A, c.seq_B, matchSet,
+            );
+            const dpN = constrainedForwardMultiLeaf(
+                machine, TWO_LEAF_AB_SHAPE,
+                [c.seq_A, c.seq_B],
+                [
+                    { leaves: [0, 1], positions: [0, 0] },
+                    { leaves: [0, 1], positions: [1, 1] },
+                ],
+            );
+            expect(dpN).toBeCloseTo(dp2, 7);
+        }
     });
 });
 
