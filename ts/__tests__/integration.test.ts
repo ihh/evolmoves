@@ -271,7 +271,10 @@ describe('Integration tests', () => {
                         rng, i, j, x, i, k, current, 0.5, 0.5, params
                     );
                     expect(isValidHistory(h_prime)).toBe(true);
-                    if (Math.log(rng()) < logHastingsRatio) {
+                    const logLik = makeTKFLogLikelihood(params);
+                    const logAccept = logHastingsRatio
+                        + logLik(h_prime) - logLik(current);
+                    if (Math.log(rng()) < logAccept) {
                         moveStats.pruneGraft.accepted++;
                         current = h_prime;
                     }
