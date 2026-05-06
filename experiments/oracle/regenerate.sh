@@ -47,8 +47,12 @@ echo "# Using boss: ${BOSS} (commit ${bossv})"
 
 echo "# Emitting raw symbolic machines..."
 
-"${BOSS}" --tkf92-root-unary-id    > "${RAW}/root_unary_id.json"
-"${BOSS}" --tkf92-branch-unary-id  > "${RAW}/branch_unary_id.json"
+"${BOSS}" --tkf92-root-unary-id     > "${RAW}/root_unary_id.json"
+"${BOSS}" --tkf92-branch-unary-id   > "${RAW}/branch_unary_id.json"
+"${BOSS}" --tkf92-root-binary-jc    > "${RAW}/root_binary_jc.json"
+"${BOSS}" --tkf92-branch-binary-jc  > "${RAW}/branch_binary_jc.json"
+"${BOSS}" --tkf92-root-dna-jc       > "${RAW}/root_dna_jc.json"
+"${BOSS}" --tkf92-branch-dna-jc     > "${RAW}/branch_dna_jc.json"
 
 # Composition pattern documented at machineboss.org/phylogeny/:
 # the root generator is composed (via '=>') with the bracketed
@@ -74,15 +78,15 @@ echo "# Emitting raw symbolic machines..."
 echo "# Emitting marginal-likelihood cases..."
 
 emit_marginal_2leaf () {
-    # Args: case-name, t_A, t_B, lambda, mu, r, |seq_A|, |seq_B|
+    # Args: alphabet, case-name, t_A, t_B, lambda, mu, r,
+    #       (unary: lenA lenB | otherwise: seqA seqB)
+    local alphabet="$1"; shift
     local name="$1"; shift
     local tA="$1"; shift
     local tB="$1"; shift
     local lam="$1"; shift
     local mu="$1"; shift
     local rr="$1"; shift
-    local lenA="$1"; shift
-    local lenB="$1"; shift
 
     local newick="(A:${tA},B:${tB});"
     local params_json
@@ -91,22 +95,38 @@ emit_marginal_2leaf () {
 
     local out="${CASES}/marginal_${name}.json"
 
-    # Per-alignment log-probs go through boss; marginal is the
-    # logSumExp over alignments. We build one Python invocation that
-    # enumerates alignments, calls boss for each, and emits the
-    # finished JSON fixture.
-    BOSS_BIN="${BOSS}" \
-    NEWICK="${newick}" \
-    PARAMS="${params_json}" \
-    LEN_A="${lenA}" \
-    LEN_B="${lenB}" \
-    NAME="${name}" \
-    BOSSV="${bossv}" \
-    OUT="${out}" \
-        python3 "$(dirname "$0")/_emit_marginal_2leaf.py"
+    if [[ "${alphabet}" == "unary" ]]; then
+        local lenA="$1"; shift
+        local lenB="$1"; shift
+        BOSS_BIN="${BOSS}" \
+        NEWICK="${newick}" \
+        PARAMS="${params_json}" \
+        ALPHABET="unary" \
+        LEN_A="${lenA}" \
+        LEN_B="${lenB}" \
+        NAME="${name}" \
+        BOSSV="${bossv}" \
+        OUT="${out}" \
+            python3 "$(dirname "$0")/_emit_marginal_2leaf.py"
+        local desc="|A|=${lenA},|B|=${lenB}"
+    else
+        local seqA="$1"; shift
+        local seqB="$1"; shift
+        BOSS_BIN="${BOSS}" \
+        NEWICK="${newick}" \
+        PARAMS="${params_json}" \
+        ALPHABET="${alphabet}" \
+        SEQ_A="${seqA}" \
+        SEQ_B="${seqB}" \
+        NAME="${name}" \
+        BOSSV="${bossv}" \
+        OUT="${out}" \
+            python3 "$(dirname "$0")/_emit_marginal_2leaf.py"
+        local desc="seqA='${seqA}',seqB='${seqB}'"
+    fi
 
     local logZ; logZ="$(python3 -c 'import json,sys; print(json.load(open("'"${out}"'"))["log_z"])')"
-    echo "  ${out}: log Z = ${logZ}  (alignments enumerated for |A|=${lenA},|B|=${lenB})"
+    echo "  ${out}: log Z = ${logZ}  (${desc})"
 }
 
 # Two-leaf unary tree, several leaf-length and parameter regimes.
@@ -116,11 +136,28 @@ emit_marginal_2leaf () {
 # tractable: for (a, b) the count is sum_{k=0..min(a,b)} C(a+b-k,a)*C(a,k)
 # which is 3 for (1,1), 13 for (2,2), 51 for (3,3) — fine for a CI bake.
 
-emit_marginal_2leaf "lambda010_mu012_r050_tA030_tB040_0x0" 0.3 0.4 0.1 0.12 0.5 0 0
-emit_marginal_2leaf "lambda010_mu012_r050_tA030_tB040_1x1" 0.3 0.4 0.1 0.12 0.5 1 1
-emit_marginal_2leaf "lambda010_mu012_r050_tA030_tB040_2x1" 0.3 0.4 0.1 0.12 0.5 2 1
-emit_marginal_2leaf "lambda010_mu012_r050_tA030_tB040_2x2" 0.3 0.4 0.1 0.12 0.5 2 2
-emit_marginal_2leaf "lambda020_mu050_r000_tA050_tB100_2x2" 0.5 1.0 0.2 0.5  0.0 2 2  # TKF91
-emit_marginal_2leaf "lambda005_mu007_r090_tA010_tB010_2x1" 0.1 0.1 0.05 0.07 0.9 2 1
+emit_marginal_2leaf unary "lambda010_mu012_r050_tA030_tB040_0x0" 0.3 0.4 0.1 0.12 0.5 0 0
+emit_marginal_2leaf unary "lambda010_mu012_r050_tA030_tB040_1x1" 0.3 0.4 0.1 0.12 0.5 1 1
+emit_marginal_2leaf unary "lambda010_mu012_r050_tA030_tB040_2x1" 0.3 0.4 0.1 0.12 0.5 2 1
+emit_marginal_2leaf unary "lambda010_mu012_r050_tA030_tB040_2x2" 0.3 0.4 0.1 0.12 0.5 2 2
+emit_marginal_2leaf unary "lambda020_mu050_r000_tA050_tB100_2x2" 0.5 1.0 0.2 0.5  0.0 2 2  # TKF91
+emit_marginal_2leaf unary "lambda005_mu007_r090_tA010_tB010_2x1" 0.1 0.1 0.05 0.07 0.9 2 1
+
+# Binary alphabet (JC, π = [1/2, 1/2]). Leaf-residue strings use
+# '0' and '1'.  Cases sweep (a) identical leaves under low indel,
+# (b) divergent leaves, (c) one-residue degenerate cases.
+emit_marginal_2leaf binary "binary_lam010_mu012_r050_tA030_tB040_00v00"   0.3 0.4 0.1 0.12 0.5 "00" "00"
+emit_marginal_2leaf binary "binary_lam010_mu012_r050_tA030_tB040_01v01"   0.3 0.4 0.1 0.12 0.5 "01" "01"
+emit_marginal_2leaf binary "binary_lam010_mu012_r050_tA030_tB040_01v10"   0.3 0.4 0.1 0.12 0.5 "01" "10"
+emit_marginal_2leaf binary "binary_lam020_mu050_r000_tA050_tB100_01v10"   0.5 1.0 0.2 0.5  0.0 "01" "10"  # TKF91
+emit_marginal_2leaf binary "binary_lam010_mu012_r050_tA030_tB040_0v0"     0.3 0.4 0.1 0.12 0.5 "0"  "0"
+emit_marginal_2leaf binary "binary_lam010_mu012_r050_tA030_tB040_001v01"  0.3 0.4 0.1 0.12 0.5 "001" "01"
+
+# DNA alphabet (JC, uniform π).  Leaf-residue strings use ACGT.
+# Keep leaves short — root enumeration is σ^k = 4^k for σ=4, so root
+# tail truncation at kMax = lenA + lenB + 30 stays manageable.
+emit_marginal_2leaf dna "dna_lam005_mu006_r050_tA020_tB030_AvA"     0.2 0.3 0.05 0.06 0.5 "A"  "A"
+emit_marginal_2leaf dna "dna_lam005_mu006_r050_tA020_tB030_ACvAC"   0.2 0.3 0.05 0.06 0.5 "AC" "AC"
+emit_marginal_2leaf dna "dna_lam005_mu006_r050_tA020_tB030_ACvAG"   0.2 0.3 0.05 0.06 0.5 "AC" "AG"
 
 echo "# Done. Fixtures under: $(pwd)/fixtures/"

@@ -9,6 +9,7 @@
  */
 import {
     unaryMarginal2LeafLogZ,
+    marginal2LeafLogZ,
     tkf91RootLengthDist,
     tkf92RootLengthDist,
 } from '../marginal';
@@ -135,4 +136,32 @@ describe('unaryMarginal2LeafLogZ — analytical limits', () => {
         );
         expect(z1).toBe(z2);
     });
+});
+
+describe('marginal2LeafLogZ — internal consistency', () => {
+    // The general-alphabet phylo Forward DP should reduce exactly to
+    // the unary explicit-root-length sum when σ = 1 (every emission
+    // factor collapses to 1).  This is the strongest sanity check
+    // of the synchronised DP: a bug in the synchronisation logic or
+    // emission-factor accounting would surface here as a mismatch
+    // against the proven-correct unary routine.
+    const params = unaryParams(0.1, 0.12, 0.5);
+    const tkf91 = tkf91RootLengthDist(0.1, 0.12);
+
+    test.each([
+        [0, 0], [1, 0], [0, 1], [1, 1], [2, 1], [2, 2], [3, 2],
+    ])('unary phylo DP matches unary explicit-root-length sum (a=%i, b=%i)',
+        (a: number, b: number) => {
+            const seqA = new Array(a).fill(0);
+            const seqB = new Array(b).fill(0);
+            const eqm = [1];
+            const zPhylo = marginal2LeafLogZ(
+                params, 0.3, 0.4, seqA, seqB, eqm, tkf91, 100,
+            );
+            const zUnary = unaryMarginal2LeafLogZ(
+                params, 0.3, 0.4, a, b, tkf91, 100,
+            );
+            expect(zPhylo).toBeCloseTo(zUnary, 10);
+        },
+    );
 });

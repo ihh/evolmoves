@@ -28,6 +28,7 @@ import { DenseRateMatrix } from '../submat';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import {
     unaryMarginal2LeafLogZ,
+    marginal2LeafLogZ,
     tkf91RootLengthDist,
 } from '../marginal';
 import { evalBoss, makeContext, BossDefs, BossExpr } from
@@ -54,13 +55,73 @@ interface MarginalCase {
     newick: string;
     params: Record<string, number>;
     leaf_lengths: { A: number; B: number };
-    leaf_alphabet: 'unary';
-    leaf_seq_template: string;
+    leaf_alphabet: 'unary' | 'binary' | 'dna';
+    seq_A?: string;
+    seq_B?: string;
+    leaf_seq_template?: string;
     log_z: number;
     per_alignment: Array<{ alignment: string[]; log_p: number }>;
     oracle: string;
     oracle_version: string;
     boss_command: string;
+}
+
+const ALPHABETS: Record<string, Alphabet> = {
+    unary:  ['X'],
+    binary: ['0', '1'],
+    dna:    ['A', 'C', 'G', 'T'],
+};
+
+/**
+ * Build TKF92Params with a JC-style rate matrix matching boss's
+ * `--tkf92-{root,branch}-{unary,binary,dna}-jc` (or unary-id) presets.
+ *
+ * Boss convention: pSame(t) = 1/k + (1-1/k)·exp(-t),
+ *                  pDiff(t) = (1 - exp(-t)) / k.
+ * This corresponds to Q with off-diagonal 1/k and diagonal -(k-1)/k
+ * (eigenvalues 0 and -1, exit rate per site = (k-1)/k).
+ *
+ * For unary (k=1) the rate matrix is [[0]] and exp(Qt) = [[1]],
+ * giving an identity substitution as boss's `--unary-id` indicates.
+ */
+function paramsForAlphabet(
+    alphabetName: 'unary' | 'binary' | 'dna',
+    lambda: number, mu: number, r: number,
+): TKF92Params {
+    const alph = ALPHABETS[alphabetName];
+    const k = alph.length;
+    const mapping = createDummyAlphabetMapping(alph);
+    const eqm = new Array(k).fill(1 / k);
+    const Q = new DenseRateMatrix(mapping, eqm);
+    if (k > 1) {
+        const off = 1 / k;
+        for (let i = 0; i < k; i++) {
+            for (let j = 0; j < k; j++) {
+                if (i !== j) Q.setRate(i, j, off);
+            }
+        }
+        Q.setNegativeDiagonal();
+    }
+    return { sub: Q, indel: { lambda, mu, r } };
+}
+
+const RESIDUE_INDEX: Record<string, Record<string, number>> = {
+    unary:  { 'X': 0 },
+    binary: { '0': 0, '1': 1 },
+    dna:    { 'A': 0, 'C': 1, 'G': 2, 'T': 3 },
+};
+
+function seqToIndices(
+    s: string, alphabet: 'unary' | 'binary' | 'dna',
+): number[] {
+    const tab = RESIDUE_INDEX[alphabet];
+    return Array.from(s).map(ch => {
+        const v = tab[ch];
+        if (v === undefined) {
+            throw new Error(`unknown residue '${ch}' for alphabet '${alphabet}'`);
+        }
+        return v;
+    });
 }
 
 function readMachine(rel: string): BossMachine {
@@ -206,7 +267,7 @@ describe('oracle fixtures (numerical cases)', () => {
     // distribution rather than the LaTeX-spec TKF92 ν-modified one,
     // so the test plumbs `tkf91RootLengthDist` to match.
     test.each(files)(
-        'unaryMarginal2LeafLogZ matches boss marginal for %s',
+        'evolmoves marginal log Z matches boss for %s',
         (f: string) => {
             const c = readCase(f);
             const m = c.newick.match(
@@ -218,25 +279,40 @@ describe('oracle fixtures (numerical cases)', () => {
             const lambda = c.params['insRate'];
             const mu = c.params['delRate'];
             const r = c.params['r'];
-            const lenA = c.leaf_lengths.A;
-            const lenB = c.leaf_lengths.B;
-
-            const params = unaryParams(lambda, mu, r);
+            const params = paramsForAlphabet(c.leaf_alphabet, lambda, mu, r);
             const rootDist = tkf91RootLengthDist(lambda, mu);
-            // Bump kMax for cases with κ or ν close to 1 (heavy root
-            // tails); 200 is plenty even for r ≈ 0.99.
-            const logZ = unaryMarginal2LeafLogZ(
-                params, tA, tB, lenA, lenB, rootDist, 200,
-            );
+
+            let logZ: number;
+            if (c.leaf_alphabet === 'unary') {
+                // Bump kMax for cases with κ or ν close to 1 (heavy
+                // root tails); 200 is plenty even for r ≈ 0.99.
+                logZ = unaryMarginal2LeafLogZ(
+                    params, tA, tB,
+                    c.leaf_lengths.A, c.leaf_lengths.B,
+                    rootDist, 200,
+                );
+            } else {
+                const seqA = seqToIndices(c.seq_A!, c.leaf_alphabet);
+                const seqB = seqToIndices(c.seq_B!, c.leaf_alphabet);
+                const k = ALPHABETS[c.leaf_alphabet].length;
+                const eqm = new Array(k).fill(1 / k);
+                // For non-unary, kMax is bounded more tightly because
+                // root enumeration is σ^kMax; default lenA+lenB+30 is
+                // already huge for σ=4.  Use a scaled cap.
+                const kMax = c.leaf_alphabet === 'dna'
+                    ? c.leaf_lengths.A + c.leaf_lengths.B + 6
+                    : c.leaf_lengths.A + c.leaf_lengths.B + 12;
+                logZ = marginal2LeafLogZ(
+                    params, tA, tB, seqA, seqB, eqm, rootDist, kMax,
+                );
+            }
             // Tolerance: boss formats `--loglike` output with 6
             // significant digits (`-8.04069`-style truncation),
             // compounded across the per-alignment logSumExp in
-            // regenerate.sh. 4 decimals (1e-4) is tighter than that
-            // accumulation ceiling and a real cross-implementation
-            // check; tightening below 5e-5 would require either a
-            // patched `boss` that emits full-precision likelihoods or
-            // an in-process oracle (e.g. via the boss C++ library).
+            // regenerate.sh.  4 decimals (1e-4) is tighter than that
+            // accumulation ceiling.
             expect(logZ).toBeCloseTo(c.log_z, 4);
         },
+        30000,
     );
 });
