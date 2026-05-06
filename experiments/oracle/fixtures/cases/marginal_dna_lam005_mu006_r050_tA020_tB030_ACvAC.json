@@ -1,0 +1,133 @@
+{
+  "boss_command": "boss --tkf92-root-dna-jc '=>' --begin --tkf92-branch-dna-jc --phylo-tree-string '(A:0.2,B:0.3);' --end --params <params> --evaluate --output-json <leaves> --loglike",
+  "leaf_alphabet": "dna",
+  "leaf_lengths": {
+    "A": 2,
+    "B": 2
+  },
+  "log_z": -5.7324429109503425,
+  "name": "dna_lam005_mu006_r050_tA020_tB030_ACvAC",
+  "newick": "(A:0.2,B:0.3);",
+  "oracle": "machine-boss",
+  "oracle_version": "6d01f00",
+  "params": {
+    "delRate": 0.06,
+    "insRate": 0.05,
+    "r": 0.5,
+    "t[A]": 0.2,
+    "t[B]": 0.3
+  },
+  "per_alignment": [
+    {
+      "alignment": [
+        "A:A",
+        "C:C"
+      ],
+      "log_p": -5.73263
+    },
+    {
+      "alignment": [
+        "A:A",
+        "C:",
+        ":C"
+      ],
+      "log_p": -16.2167
+    },
+    {
+      "alignment": [
+        "A:A",
+        ":C",
+        "C:"
+      ],
+      "log_p": -15.6372
+    },
+    {
+      "alignment": [
+        "A:",
+        "C:A",
+        ":C"
+      ],
+      "log_p": -17.4624
+    },
+    {
+      "alignment": [
+        "A:",
+        "C:",
+        ":A",
+        ":C"
+      ],
+      "log_p": -17.7463
+    },
+    {
+      "alignment": [
+        "A:",
+        ":A",
+        "C:C"
+      ],
+      "log_p": -16.247
+    },
+    {
+      "alignment": [
+        "A:",
+        ":A",
+        "C:",
+        ":C"
+      ],
+      "log_p": -26.3422
+    },
+    {
+      "alignment": [
+        "A:",
+        ":A",
+        ":C",
+        "C:"
+      ],
+      "log_p": -21.7628
+    },
+    {
+      "alignment": [
+        ":A",
+        "A:C",
+        "C:"
+      ],
+      "log_p": -17.4813
+    },
+    {
+      "alignment": [
+        ":A",
+        "A:",
+        "C:C"
+      ],
+      "log_p": -15.7372
+    },
+    {
+      "alignment": [
+        ":A",
+        "A:",
+        "C:",
+        ":C"
+      ],
+      "log_p": -21.6912
+    },
+    {
+      "alignment": [
+        ":A",
+        "A:",
+        ":C",
+        "C:"
+      ],
+      "log_p": -25.7194
+    },
+    {
+      "alignment": [
+        ":A",
+        ":C",
+        "A:",
+        "C:"
+      ],
+      "log_p": -16.8668
+    }
+  ],
+  "seq_A": "AC",
+  "seq_B": "AC"
+}

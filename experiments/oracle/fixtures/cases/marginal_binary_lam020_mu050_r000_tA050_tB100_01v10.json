@@ -1,0 +1,133 @@
+{
+  "boss_command": "boss --tkf92-root-binary-jc '=>' --begin --tkf92-branch-binary-jc --phylo-tree-string '(A:0.5,B:1.0);' --end --params <params> --evaluate --output-json <leaves> --loglike",
+  "leaf_alphabet": "binary",
+  "leaf_lengths": {
+    "A": 2,
+    "B": 2
+  },
+  "log_z": -6.628356121454891,
+  "name": "binary_lam020_mu050_r000_tA050_tB100_01v10",
+  "newick": "(A:0.5,B:1.0);",
+  "oracle": "machine-boss",
+  "oracle_version": "6d01f00",
+  "params": {
+    "delRate": 0.5,
+    "insRate": 0.2,
+    "r": 0.0,
+    "t[A]": 0.5,
+    "t[B]": 1.0
+  },
+  "per_alignment": [
+    {
+      "alignment": [
+        "0:1",
+        "1:0"
+      ],
+      "log_p": -7.77012
+    },
+    {
+      "alignment": [
+        "0:1",
+        "1:",
+        ":0"
+      ],
+      "log_p": -9.80181
+    },
+    {
+      "alignment": [
+        "0:1",
+        ":0",
+        "1:"
+      ],
+      "log_p": -8.96952
+    },
+    {
+      "alignment": [
+        "0:",
+        "1:1",
+        ":0"
+      ],
+      "log_p": -8.45493
+    },
+    {
+      "alignment": [
+        "0:",
+        "1:",
+        ":1",
+        ":0"
+      ],
+      "log_p": -10.9405
+    },
+    {
+      "alignment": [
+        "0:",
+        ":1",
+        "1:0"
+      ],
+      "log_p": -9.80181
+    },
+    {
+      "alignment": [
+        "0:",
+        ":1",
+        "1:",
+        ":0"
+      ],
+      "log_p": -11.9227
+    },
+    {
+      "alignment": [
+        "0:",
+        ":1",
+        ":0",
+        "1:"
+      ],
+      "log_p": -11.1242
+    },
+    {
+      "alignment": [
+        ":1",
+        "0:0",
+        "1:"
+      ],
+      "log_p": -8.45493
+    },
+    {
+      "alignment": [
+        ":1",
+        "0:",
+        "1:0"
+      ],
+      "log_p": -8.96952
+    },
+    {
+      "alignment": [
+        ":1",
+        "0:",
+        "1:",
+        ":0"
+      ],
+      "log_p": -11.0012
+    },
+    {
+      "alignment": [
+        ":1",
+        "0:",
+        ":0",
+        "1:"
+      ],
+      "log_p": -11.1272
+    },
+    {
+      "alignment": [
+        ":1",
+        ":0",
+        "0:",
+        "1:"
+      ],
+      "log_p": -10.1568
+    }
+  ],
+  "seq_A": "01",
+  "seq_B": "10"
+}

@@ -1,0 +1,21 @@
+{"state":
+ [{"n":0,
+   "id":"emit",
+   "trans":[{"to":0,"out":"A","weight":{"*":["pExtend",{"/":[1,4]}]}},
+            {"to":0,"out":"C","weight":{"*":["pExtend",{"/":[1,4]}]}},
+            {"to":0,"out":"G","weight":{"*":["pExtend",{"/":[1,4]}]}},
+            {"to":0,"out":"T","weight":{"*":["pExtend",{"/":[1,4]}]}},
+            {"to":1,"weight":"pNoExtend"}]},
+  {"n":1,
+   "id":"stop"}
+ ],
+ "defs":
+ {"pDiff":{"/":["pSub",4]},
+  "pExtend":{"/":["insRate","delRate"]},
+  "pNoExtend":{"not":"pExtend"},
+  "pNoSub":{"exp":{"*":[-1,"t"]}},
+  "pSame":{"+":["pNoSub","pDiff"]},
+  "pSub":{"not":"pNoSub"}},
+ "cons":
+ {"rate":["insRate","delRate"]}
+}

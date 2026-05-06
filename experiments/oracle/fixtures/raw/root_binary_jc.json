@@ -1,0 +1,19 @@
+{"state":
+ [{"n":0,
+   "id":"emit",
+   "trans":[{"to":0,"out":"0","weight":{"*":["pExtend",{"/":[1,2]}]}},
+            {"to":0,"out":"1","weight":{"*":["pExtend",{"/":[1,2]}]}},
+            {"to":1,"weight":"pNoExtend"}]},
+  {"n":1,
+   "id":"stop"}
+ ],
+ "defs":
+ {"pDiff":{"/":["pSub",2]},
+  "pExtend":{"/":["insRate","delRate"]},
+  "pNoExtend":{"not":"pExtend"},
+  "pNoSub":{"exp":{"*":[-1,"t"]}},
+  "pSame":{"+":["pNoSub","pDiff"]},
+  "pSub":{"not":"pNoSub"}},
+ "cons":
+ {"rate":["insRate","delRate"]}
+}

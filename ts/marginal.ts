@@ -85,10 +85,50 @@ export function tkf92RootLengthDist(
 }
 
 /**
- * Forward log-likelihood of seq_desc (length `lenDesc`) given a unary
- * ancestor sequence of length `lenAnc`, on a single TKF92 branch of
- * length `t`.  Uses TKF92CondPairHMM with the alphabet hidden
- * (emission probabilities are 1 because the alphabet is unary).
+ * Build a delta log-emission profile for a known residue-index
+ * sequence: profile[i] is `[-Infinity, …, 0, …, -Infinity]` with the
+ * `0` at the residue's alphabet index.  Used to drive
+ * `SmideForwardMatrix` on a fully-known sequence (vs. a PSWM).
+ */
+function deltaLogProfile(
+    seq: Integer[], alphSize: Integer,
+): Real[][] {
+    return seq.map(r => {
+        const p: Real[] = new Array(alphSize).fill(-Infinity);
+        p[r] = 0;
+        return p;
+    });
+}
+
+/**
+ * Forward log P(seq_desc | seq_anc, t, params) on a single TKF92
+ * branch.  Both sequences are residue-index arrays.  For unary
+ * alphabets (alphSize = 1), every residue is residue 0; for arbitrary
+ * alphabets the substitution model in `params.sub` provides the
+ * per-pair emission factors.
+ */
+function condForwardLogProb(
+    params: TKF92Params,
+    t: Real,
+    seqAnc: Integer[],
+    seqDesc: Integer[],
+    alphSize: Integer,
+): Real {
+    const cond = new TKF92CondPairHMM(params, t);
+    const profileAnc = deltaLogProfile(seqAnc, alphSize);
+    const profileDesc = deltaLogProfile(seqDesc, alphSize);
+    const env = FullEnvelope(
+        seqAnc.length, seqDesc.length, cond.getNumStates(),
+    );
+    const fwd = new SmideForwardMatrix(cond, profileAnc, profileDesc, env);
+    return fwd.getLogForward();
+}
+
+/**
+ * Convenience wrapper: Forward log-likelihood of a length-`lenDesc`
+ * unary descendant given a length-`lenAnc` unary ancestor on a single
+ * TKF92 branch.  Equivalent to `condForwardLogProb` with both
+ * sequences set to all-zero arrays of the requested lengths.
  */
 function unaryCondForwardLogProb(
     params: TKF92Params,
@@ -96,13 +136,242 @@ function unaryCondForwardLogProb(
     lenAnc: Integer,
     lenDesc: Integer,
 ): Real {
-    const cond = new TKF92CondPairHMM(params, t);
-    // Unary alphabet → log-emission profile of every position is [0].
-    const profileAnc: Real[][] = Array.from({ length: lenAnc }, () => [0]);
-    const profileDesc: Real[][] = Array.from({ length: lenDesc }, () => [0]);
-    const env = FullEnvelope(lenAnc, lenDesc, cond.getNumStates());
-    const fwd = new SmideForwardMatrix(cond, profileAnc, profileDesc, env);
-    return fwd.getLogForward();
+    const seqAnc: Integer[] = new Array(lenAnc).fill(0);
+    const seqDesc: Integer[] = new Array(lenDesc).fill(0);
+    return condForwardLogProb(params, t, seqAnc, seqDesc, 1);
+}
+
+/**
+ * SMIDE state indices (mirror of `SmideStateIndex` from `smide.ts`,
+ * inlined here to avoid pulling that enum's full TS surface into
+ * marginal.ts).
+ */
+const S = 0, M = 1, I = 2, D = 3, E = 4;
+const SMIDE_NONEND = [S, M, I, D];
+
+/**
+ * Marginal log P(seq_A, seq_B | (A:t_A, B:t_B);, params) for an
+ * arbitrary alphabet via a synchronised 2-branch phylo-transducer
+ * Forward DP.
+ *
+ * For each root length `k_total ≤ kMax`, runs a 5D Forward DP over
+ * `(k, i, j, s_A, s_B)` (root pointer, leaf pointers, per-branch
+ * SMIDE states) summing over all paths that consume `k_total` root
+ * residues and emit the leaves; the per-step emission factor
+ * integrates over the root residue identity at "match" steps via
+ * Felsenstein pruning.  The marginal is the `P_root(k_total)`-
+ * weighted sum.
+ *
+ * Cost: `O(kMax × len_A × len_B × 25 × T)` with `T` ≈ 4 transitions
+ * out of each cell — independent of alphabet size σ (the Felsenstein
+ * column-likelihood is precomputed once per `(i, j)` pair).  This is
+ * the algorithm used as the boss cross-check oracle for non-unary
+ * alphabets.
+ *
+ * Synchronisation rule (TKF92 conditional pair HMM × 2 with shared
+ * root tape):
+ *   - Sync step: both branches transition to M or D simultaneously,
+ *     consuming the same next root residue (k → k+1).
+ *   - A-insert: branch A transitions to I, k unchanged; emit yA[i+1].
+ *   - B-insert: branch B transitions to I, k unchanged; emit yB[j+1].
+ *   - End: at `(k_total, lenA, lenB, s_A, s_B)`, fold in the joint
+ *     `s_A→E, s_B→E` transition probabilities.
+ *
+ * Canonical ordering: between consecutive sync events the DP enforces
+ * "A-inserts before B-inserts" via a `phase` bit (0 = A may still
+ * insert, 1 = A is done for this window).  Without this rule each
+ * (path_A, path_B) pair with independent inserts would be counted
+ * multiple times by interleaving — the binomial overcount pinpointed
+ * by the unary-DP-vs-explicit-root-length-sum self-consistency test.
+ *
+ * Emission factors (using TKF92 reversibility, sum over root residue r):
+ *   - (M_A, M_B): sum_r π(r) · exp(Qt_A)[r][yA] · exp(Qt_B)[r][yB]
+ *   - (M_A, D_B): π(yA)              (M_B only):     π(yB)
+ *   - (D_A, D_B): 1
+ *   - I (A or B): π(yX[idx])
+ */
+export function marginal2LeafLogZ(
+    params: TKF92Params,
+    tA: Real,
+    tB: Real,
+    seqA: Integer[],
+    seqB: Integer[],
+    eqmProbs: Real[],
+    rootDist: RootLengthDist,
+    kMax: Integer = seqA.length + seqB.length + 30,
+): Real {
+    const lenA = seqA.length;
+    const lenB = seqB.length;
+    const alphSize = eqmProbs.length;
+    const logEqm = eqmProbs.map(p => Math.log(p));
+
+    const condA = new TKF92CondPairHMM(params, tA);
+    const condB = new TKF92CondPairHMM(params, tB);
+    const TA = condA.getTransitionMatrix();
+    const TB = condB.getTransitionMatrix();
+    // exp(Qt) is what the cond HMM uses as its "match" emission table.
+    // We need to reach inside; for now, build it directly from params.
+    const expQtA = params.sub.exp(tA).toArray() as Real[][];
+    const expQtB = params.sub.exp(tB).toArray() as Real[][];
+
+    const logTA: Real[][] = TA.map(row => row.map(p => Math.log(p)));
+    const logTB: Real[][] = TB.map(row => row.map(p => Math.log(p)));
+
+    // Pre-compute log emission factors for synchronised M-M moves at
+    // each (i, j) leaf-residue pair.
+    //   logEmitMM[i][j] = log sum_r π(r) · exp(Qt_A)[r][yA[i]] · exp(Qt_B)[r][yB[j]]
+    const logEmitMM: Real[][] = [];
+    for (let i = 0; i < lenA; i++) {
+        const row: Real[] = [];
+        for (let j = 0; j < lenB; j++) {
+            let sum = 0;
+            for (let r = 0; r < alphSize; r++) {
+                sum += eqmProbs[r] * expQtA[r][seqA[i]] * expQtB[r][seqB[j]];
+            }
+            row.push(sum > 0 ? Math.log(sum) : -Infinity);
+        }
+        logEmitMM.push(row);
+    }
+
+    const totalTerms: Real[] = [];
+
+    // F[k][i][j][s_A][s_B][phase].  phase = 0: A may still insert in
+    // current pre-sync window; phase = 1: A done, B may insert.  The
+    // phase bit prevents over-counting of A-B-insert interleavings.
+    for (let kTotal = 0; kTotal <= kMax; kTotal++) {
+        const pRoot = rootDist(kTotal);
+        if (!(pRoot > 0)) continue;
+        const logPRoot = Math.log(pRoot);
+
+        const F: Real[][][][][][] = [];
+        for (let k = 0; k <= kTotal; k++) {
+            const fk: Real[][][][][] = [];
+            for (let i = 0; i <= lenA; i++) {
+                const fi: Real[][][][] = [];
+                for (let j = 0; j <= lenB; j++) {
+                    const fj: Real[][][] = [];
+                    for (let sa = 0; sa < 5; sa++) {
+                        const fsa: Real[][] = [];
+                        for (let sb = 0; sb < 5; sb++) {
+                            fsa.push([-Infinity, -Infinity]);
+                        }
+                        fj.push(fsa);
+                    }
+                    fi.push(fj);
+                }
+                fk.push(fi);
+            }
+            F.push(fk);
+        }
+        F[0][0][0][S][S][0] = 0;
+
+        const accumulate = (
+            k: Integer, i: Integer, j: Integer,
+            sa: Integer, sb: Integer, phase: Integer, value: Real,
+        ): void => {
+            const cur = F[k][i][j][sa][sb][phase];
+            F[k][i][j][sa][sb][phase] = cur === -Infinity
+                ? value
+                : Util.logSumExp([cur, value]);
+        };
+
+        for (let k = 0; k <= kTotal; k++) {
+            for (let i = 0; i <= lenA; i++) {
+                for (let j = 0; j <= lenB; j++) {
+                    for (const sa of SMIDE_NONEND) {
+                        for (const sb of SMIDE_NONEND) {
+                            for (const phase of [0, 1]) {
+                                const cur = F[k][i][j][sa][sb][phase];
+                                if (cur === -Infinity) continue;
+
+                                // A-insert: only in phase 0 (A still
+                                // allowed to insert in current window).
+                                if (phase === 0 && i < lenA) {
+                                    const tr = logTA[sa][I];
+                                    if (tr > -Infinity) {
+                                        accumulate(
+                                            k, i + 1, j, I, sb, 0,
+                                            cur + tr + logEqm[seqA[i]],
+                                        );
+                                    }
+                                }
+                                // B-insert: any phase, but the move
+                                // commits us to phase 1 (no more
+                                // A-inserts in this window).
+                                if (j < lenB) {
+                                    const tr = logTB[sb][I];
+                                    if (tr > -Infinity) {
+                                        accumulate(
+                                            k, i, j + 1, sa, I, 1,
+                                            cur + tr + logEqm[seqB[j]],
+                                        );
+                                    }
+                                }
+
+                                // Synchronised M/D step, consume root.
+                                // Sync is allowed in either phase; it
+                                // ends the current window and resets
+                                // the phase bit for the next window.
+                                if (k < kTotal) {
+                                    for (const newA of [M, D]) {
+                                        if (newA === M && i >= lenA) continue;
+                                        const trA = logTA[sa][newA];
+                                        if (trA === -Infinity) continue;
+                                        for (const newB of [M, D]) {
+                                            if (newB === M && j >= lenB) continue;
+                                            const trB = logTB[sb][newB];
+                                            if (trB === -Infinity) continue;
+                                            const di = newA === M ? 1 : 0;
+                                            const dj = newB === M ? 1 : 0;
+                                            let logEmit: Real;
+                                            if (newA === M && newB === M) {
+                                                logEmit = logEmitMM[i][j];
+                                            } else if (newA === M) {
+                                                logEmit = logEqm[seqA[i]];
+                                            } else if (newB === M) {
+                                                logEmit = logEqm[seqB[j]];
+                                            } else {
+                                                logEmit = 0;
+                                            }
+                                            if (logEmit === -Infinity) continue;
+                                            accumulate(
+                                                k + 1, i + di, j + dj,
+                                                newA, newB, 0,
+                                                cur + trA + trB + logEmit,
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Final boundary: both branches transition to E.  Phases 0 and
+        // 1 both reach the end (B may have done all/none/some inserts).
+        const endTerms: Real[] = [];
+        for (const sa of SMIDE_NONEND) {
+            for (const sb of SMIDE_NONEND) {
+                for (const phase of [0, 1]) {
+                    const cur = F[kTotal][lenA][lenB][sa][sb][phase];
+                    if (cur === -Infinity) continue;
+                    const trEnd = logTA[sa][E] + logTB[sb][E];
+                    if (!Number.isFinite(trEnd)) continue;
+                    endTerms.push(cur + trEnd);
+                }
+            }
+        }
+        if (endTerms.length === 0) continue;
+        const logZAtK = Util.logSumExp(endTerms);
+        if (Number.isFinite(logZAtK)) {
+            totalTerms.push(logPRoot + logZAtK);
+        }
+    }
+
+    if (totalTerms.length === 0) return -Infinity;
+    return Util.logSumExp(totalTerms);
 }
 
 /**

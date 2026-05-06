@@ -5,7 +5,6 @@
     "A": 2,
     "B": 1
   },
-  "leaf_seq_template": "X",
   "log_z": -4.938593849083119,
   "name": "lambda010_mu012_r050_tA030_tB040_2x1",
   "newick": "(A:0.3,B:0.4);",
@@ -19,6 +18,20 @@
     "t[B]": 0.4
   },
   "per_alignment": [
+    {
+      "alignment": [
+        "X:X",
+        "X:"
+      ],
+      "log_p": -5.64651
+    },
+    {
+      "alignment": [
+        "X:",
+        "X:X"
+      ],
+      "log_p": -5.68907
+    },
     {
       "alignment": [
         "X:",
@@ -42,20 +55,8 @@
         "X:"
       ],
       "log_p": -8.65755
-    },
-    {
-      "alignment": [
-        "X:X",
-        "X:"
-      ],
-      "log_p": -5.64651
-    },
-    {
-      "alignment": [
-        "X:",
-        "X:X"
-      ],
-      "log_p": -5.68907
     }
-  ]
+  ],
+  "seq_A": "XX",
+  "seq_B": "X"
 }
