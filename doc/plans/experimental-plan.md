@@ -109,33 +109,65 @@ before relying on these moves for production-grade sampling):
    `logSplitAndAlignProb`-vs-`SplitAndAlign` test in `statistical.test.ts`
    is now pinned tight to 10 decimals.
 
-**Next, in order of value/effort:**
-1. Extend the oracle harness:
-   - **Tighten the marginal-log-Z tolerance from 4 to ≥6 decimals.**
-     Two paths: patch `boss --loglike` to emit full-precision doubles
-     (small change to its print format), or call boss in-process via
-     its C++ library to avoid the stdout round-trip altogether.
-   - **Non-unary alphabets.** boss already supports
-     `--tkf92-{root,branch}-{dna,prot,binary}-{jc,f81,...}` with
-     substitution rate matrices. Extending `_emit_marginal_2leaf.py`
-     to emit these is a few lines; the matching evolmoves side needs
-     `unaryMarginal2LeafLogZ` generalised to integrate over root
-     residues per column (Felsenstein pruning at the root for each
-     fixed alignment column structure, summed over alignments via
-     Forward DP). This is the real Felsenstein-over-alignments
-     algorithm.
-   - **Multi-leaf trees.** The 2-leaf scaffold extends to N-leaf via
-     post-order tree pruning combined with a column-by-column
-     forward DP — the JAX port plan (`jax-port.md`) sketches the
-     vectorised recursion. Use boss's `--phylo-tree-string` with
-     larger Newick trees for the oracle side.
-2. Tier 1.3 leaf-leaf alignment posterior tests: boss's
-   `--posterior` (or per-alignment `--loglike` then renormalise) gives
-   the exact alignment posterior; bake it into a fixture and check
-   evolmoves' MCMC empirical leaf-leaf alignment marginals against it
-   on a long chain.
-3. Tier 1.4 ergodicity test on a 4-leaf, 3-topology problem.
-4. Smallest cell of §3.1 wired into a CI artifact.
+**Landed since the original "Next" list was written** (so this section
+no longer pins them):
+
+- Constrained Forward DP on the boss-emitted phylo HMM
+  (`experiments/oracle/boss-dp.ts`) — block-pruned form (per-segment
+  sub-DPs, implicit `k`-counter), 2-leaf and 3-leaf, asymmetric
+  per-axis branch lengths.  Sub-rectangles per match avoid the
+  combinatorial blow-up of column-token enumeration; the same prune
+  rule generalises axis-by-axis to N-leaf.
+- Non-unary marginal: `ts/marginal.ts:marginal2LeafLogZ` and the
+  Gibbs sampler `sampleAlignmentFromState` for arbitrary alphabets.
+- Length-4 fixtures (binary + DNA, D(4,4) = 321 alignments each).
+- Multi-leaf 3-leaf fixtures with asymmetric `t[A]/t[B]/t[P]/t[C]`
+  and `r ≠ 0.5` to keep symmetry from masking per-axis bugs.
+- Tier 1.3 stationarity test (alignment-posterior marginals match
+  boss within MC noise on the partial-order equivalence class).
+- Tier 1.4 ergodicity (4-leaf, 3 topologies, 9 chains across move
+  modes).
+- Smallest cell of §3.1 wired into a manually-triggered GitHub
+  Actions workflow that uploads ESS / R̂ / ASDSF / acceptance-rate
+  JSON.
+- HR convention restored to LaTeX-prescribed full-M-H-ratio (the
+  earlier code-side fix had drifted from the spec).
+- `boss --loglike` precision patch upstreamed
+  (`evoldoers/machineboss@3943b25`); fixture log-probs now have
+  full IEEE-754 round-trip precision.
+
+**Next, in order of value/effort (current as of multi-leaf landing):**
+
+1. **Re-tighten oracle-test tolerances** to the actual numerical
+   floor.  Several `toBeCloseTo(_, 4)` calls were set when boss
+   truncated outputs; with the upstream patch they can move toward
+   1e-5/1e-6.  One pass per test file to find each one's real noise
+   floor.
+2. **Re-bake the older symmetric 2-leaf fixtures** with asymmetric
+   params (the new 3-leaf fixtures are already asymmetric by design;
+   several 2-leaf cases still use `r=0.5`, `t[A] == t[B]`, identical
+   leaf strings, etc., any of which can mask per-axis bugs).
+3. **N-leaf generalisation of `constrainedForwardMultiLeaf`.**
+   Currently hard-codes N=3 via explicit `(iA, iB, iC)` loops; the
+   recursive multi-axis sweep would generalise it to any N at the
+   cost of an extra layer of indirection.  Will need a 4-leaf
+   fixture to actually test it.
+4. **Tier 2.5(b) — empirical per-move HR.**  For each move and a
+   fixed `(H, H')`, run the move `N=10⁵` times from `H`, count the
+   empirical landing frequency on `H'`, check the ratio matches
+   `exp(logHR)` to MC noise.  Catches subtle proposal-density bugs
+   that the per-call HR-convention pin can't.
+5. **Tier 2.6 — SBC.**  `R≈1000` synthetic problems from the prior;
+   compute rank of truth in marginal posterior per scalar parameter;
+   pool ranks; assert flat histogram (Talts et al. 2018).  Strongest
+   single Tier-1 diagnostic still missing.
+6. **Tier 3.1 — synthetic recovery sweep beyond the smallest cell.**
+   The CI artifact runs one cell of the §3.1 grid; the rest of the
+   grid (n_leaves × seq_len × tree_height × indel_rate × r ×
+   alphabet) is unimplemented.
+
+The JAX and Rust ports are independent of all of this and can run in
+parallel sessions; see `jax-port.md`, `rust-port.md`.
 
 The JAX and Rust ports are independent of all of this and can run in
 parallel sessions; see `jax-port.md`, `rust-port.md`.
