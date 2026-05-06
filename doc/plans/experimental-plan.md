@@ -37,7 +37,19 @@ spec (`doc/tex/main.tex`) is the authoritative reference for everything below.
   `AlignSubtree` and `PruneGraftAlign` HR-includes-target-ratio
   convention pin, `makeTKFLogLikelihood` ranking aligned > offset.
 
-Test count: 295 across 20 suites.  All green.
+- `experiments/oracle/regenerate.sh` + `experiments/oracle/fixtures/{raw,cases}/`
+  — Machine-Boss-driven fixture-baking harness following the bake-once /
+  run-anywhere design (§2.2). Three raw symbolic machines committed
+  (`root_unary_id`, `branch_unary_id`, the composed `(A,B);` phylo-machine)
+  plus a first numerical marginal-likelihood case (2-leaf unary-identity,
+  empty leaves, `log Z = -3.52888`). `ts/__tests__/oracle.test.ts`
+  consumes the fixtures with zero runtime boss dependency: 5 passing
+  tests verifying fixture structure plus the canonical 5-state
+  begin/match/insert/delete/end shape of boss's TKF92 branch transducer
+  (which evolmoves' `TKF92CondPairHMM` reproduces), and a `test.todo`
+  placeholder for the eventual marginal-log-Z numerical comparison.
+
+Test count: 305 (+1 todo) across 21 suites.  All green.
 
 **Open issues surfaced by the new tests** (record for the next pass; fix
 before relying on these moves for production-grade sampling):
@@ -61,15 +73,23 @@ before relying on these moves for production-grade sampling):
 
 **Next, in order of value/effort:**
 1. Resolve the remaining open issue above (HR double-count).
-2. `experiments/oracle/` Machine Boss harness (§2.2).  Machine Boss has
-   TKF92 built in (`--tkf92-root-unary-id` / `--tkf92-branch-unary-id` for
-   the unary-alphabet smoke test; analogous flags exist for arbitrary
-   alphabets/rate matrices), so the harness is a thin shell wrapper plus
-   a `RateMatrix → Machine Boss JSON` serializer rather than a from-
-   scratch transducer build.  Tier 1.2 marginal-likelihood comparison
-   and Tier 1.3 leaf-leaf alignment posterior tests.
-3. Tier 1.4 ergodicity test on a 4-leaf, 3-topology problem.
-4. Smallest cell of §3.1 wired into a CI artifact.
+2. Extend the oracle harness:
+   - **Numerical structural test:** evaluate boss's symbolic weight
+     expressions against evolmoves' `TKF92CondPairHMM` transition
+     matrix at a fixed parameter point. Requires a small JSON-DSL
+     evaluator in TS (handles `*`, `+`, `-`, `/`, `not`, `exp`,
+     `geomsum`).
+   - **Marginal-over-histories likelihood in evolmoves** — the missing
+     piece for the actual `|log Z_evolmoves − log Z_boss| < 1e-5` test.
+     Most likely a Felsenstein-over-alignments composition rather than
+     a stepping-stone estimate (cleaner, tighter tolerance, no MCMC in
+     the inner loop).
+   - **More cases**: non-empty leaves; non-unary alphabets via the
+     `--tkf92-{root,branch}-{dna,prot,binary}-{jc,f81,...}` family;
+     longer branches and varying `r`.
+3. Tier 1.3 leaf-leaf alignment posterior tests via `boss --posterior`.
+4. Tier 1.4 ergodicity test on a 4-leaf, 3-topology problem.
+5. Smallest cell of §3.1 wired into a CI artifact.
 
 The JAX and Rust ports are independent of all of this and can run in
 parallel sessions; see `jax-port.md`, `rust-port.md`.
@@ -197,20 +217,26 @@ substitution noise — is:
 ```
 boss --tkf92-root-unary-id \
      --begin \
-     --tkf92-branch-unary-id \
+       --tkf92-branch-unary-id \
+     --end \
      --phylo-tree-string '(A,B);'
 ```
 
 `--tkf92-root-unary-id` emits the TKF92 root-length generator over the
 unary alphabet (a single symbol; the substitution component is the
-identity), `--begin` begins a composition block, and
-`--tkf92-branch-unary-id` is the per-branch TKF92 transducer (again
-over the unary alphabet, identity substitution); the
-`--phylo-tree-string` flag lays them out along the given Newick tree.
-This emits the composed machine's JSON to stdout, which can then be fed
-to `boss compose` (already implicit), `boss eliminate` for null-state
-elimination, `boss likelihood` for the Forward marginal, and
-`boss posterior` for the leaf-alignment posterior.
+identity); `--begin` (`-B`, "left bracket") and `--end` (`-E`, "right
+bracket") delimit a sub-machine on the RPN-style stack so that
+`--phylo-tree-string` can grab it as the per-branch transducer;
+`--tkf92-branch-unary-id` is that per-branch TKF92 transducer (again
+over the unary alphabet, identity substitution); `--phylo-tree-string`
+lays the bracketed branch transducer out along the given Newick tree
+and composes it with the root generator on top of the stack. This
+emits the composed phylo-transducer's JSON to stdout. With params
+bound (`-P params.json --evaluate`) and leaf sequences supplied
+(`--output-json` for multi-tape leaves), `--loglike` returns the exact
+Forward marginal log P(leaves | tree, params), and `--posterior` /
+`--align` give the alignment posterior or Viterbi alignment
+respectively.
 
 For the real evolutionary model we replace `--tkf92-{root,branch}-unary-id`
 with the analogous flags that take an alphabet and substitution rate
@@ -219,21 +245,60 @@ emitted from our `RateMatrix` types). The unary-identity command above
 serves as a smoke test of the harness wiring and a clean reference for
 the indel-only state-space structure.
 
+**Design note: oracle creates fixtures, tests run boss-free.** Machine
+Boss is only required at *fixture-generation* time, not at *test-run*
+time. The flow is:
+
+1. A `regenerate.sh` developer script calls `boss` to produce a set of
+   committed JSON fixtures, each capturing one of: (a) a raw symbolic
+   state machine (machine JSON: states, transitions, weight
+   expressions); (b) a numerical Forward log-likelihood
+   `(tree, params, leaf_seqs) → log Z` for an evolmoves-comparable
+   problem; (c) a leaf-leaf alignment posterior table
+   `(params, seq_a, seq_b) → {cigar → log p}` for small problems where
+   the alignment lattice is finite; or (d) generated DP code / tables
+   for cases where the test harness needs to evaluate something more
+   structured than a single number.
+2. Fixtures live under `experiments/oracle/fixtures/` and are checked
+   into git as part of the test corpus.
+3. Tests under `ts/__tests__/oracle.test.ts` consume fixtures only —
+   reading JSON, running evolmoves' computation against the same
+   inputs, asserting agreement. Tests have no boss dependency, no
+   subprocess calls, no network. CI runs them like any other Jest
+   suite.
+4. `regenerate.sh` is opt-in for developers, requires
+   `BOSS=/path/to/boss` (env var or PATH), and is documented but never
+   invoked by CI.
+
+This keeps the test loop fast and reproducible while still giving us
+an external oracle.
+
 Concretely:
 
 ```
 experiments/oracle/
-  emit_submat.py            # serialize a RateMatrix to Machine Boss JSON
-  build_tkf92_machine.sh    # wraps `boss --tkf92-root-... --begin --tkf92-branch-... --phylo-tree-string ...`
-  oracle.py                 # Python wrapper around `boss likelihood` / `posterior`
-  test_marginal_vs_boss.py  # the actual test
+  regenerate.sh                    # developer-only: rebuild fixtures via boss
+  emit_submat.py                   # serialize a RateMatrix to Machine Boss JSON
+  fixtures/
+    raw/                           # boss machine JSON, structural fixtures
+      branch_unary_id.json         # `boss --tkf92-branch-unary-id`
+      root_unary_id.json           # `boss --tkf92-root-unary-id`
+      tree_AB_unary_id.json        # composed (A,B) phylo-machine
+    cases/                         # numerical fixtures (one file per test case)
+      marginal_*.json              # tree, params, leaves, log_Z_boss
+      pair_alignment_*.json        # params, seq_a, seq_b, alignments[{cigar,log_p}]
+  README.md                        # explains the bake-once / run-anywhere pattern
+ts/__tests__/oracle.test.ts        # reads fixtures, asserts evolmoves agrees
 ```
 
-Machine Boss installation is opt-in (a slow CI job) since it's a system
-binary. `scripts/install_machineboss.sh` pins a known-good version.
+Machine Boss installation is opt-in (it's a system binary) and only
+required for fixture regeneration. `scripts/install_machineboss.sh`
+pins a known-good version for developers who need to add or refresh
+fixtures.
 
-Pass criteria: `|log Z_evolmoves − log Z_boss| < 1e-5` for stepping-stone /
-thermodynamic-integration estimates of `Z` from MCMC.
+Pass criteria: `|log Z_evolmoves − log Z_boss| < 1e-5` per case for
+the marginal-likelihood fixtures; alignment-posterior log probs match
+to the same tolerance.
 
 ### 2.3 Stationarity test on leaf-leaf alignment marginals
 For a 2-leaf tree with short sequences (`L_a, L_b ≤ 8`, 2-letter alphabet,
