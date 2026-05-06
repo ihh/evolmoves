@@ -44,6 +44,8 @@ import {
     tkf91RootLengthDist,
 } from '../marginal';
 import { mersenneTwisterRNG } from '../rng';
+import { parseBossMachine, constrainedForward } from
+    '../../experiments/oracle/boss-dp';
 
 const FIXTURE_ROOT = path.join(
     __dirname, '..', '..', 'experiments', 'oracle', 'fixtures', 'cases',
@@ -159,16 +161,41 @@ describe('Tier 1.3 stationarity: empirical alignment marginals match boss', () =
         const seqA = seqIdx(c.seq_A, alphName);
         const seqB = seqIdx(c.seq_B, alphName);
 
-        // Reference posterior keyed by partial-order alignment (list
-        // of (i, j) match coordinates).  Sum boss's per-alignment
-        // posteriors over column-token sequences mapping to the same
-        // partial-order key — this is the constrained Forward sum on
-        // boss's HMM restricted to that alignment equivalence class.
-        const reference = new Map<string, number>();
+        // Reference posterior keyed by partial-order alignment.
+        // For each partial-order key (list of (i, j) match
+        // coordinates), the boss reference is the constrained
+        // Forward likelihood on the boss-emitted phylo HMM
+        // restricted to paths whose match-emit transitions occur
+        // exactly at the cells in `matchSet` (in order).  This is
+        // the proper algorithm for non-enumerable problems and
+        // closed-form for our small fixtures here.
+        //
+        // We enumerate the partial-order keys that boss's
+        // pre-baked `per_alignment` covers (so we don't run the DP
+        // for every theoretically-possible match-set), but the
+        // numerical posterior comes from the constrained DP rather
+        // than from logSumExp-bucketing the per-alignment values.
+        const machineJson = JSON.parse(fs.readFileSync(
+            path.join(
+                FIXTURE_ROOT.replace(/cases$/, 'raw'),
+                'tree_AB_binary_jc.json',
+            ),
+            'utf8',
+        ));
+        const bossMachine = parseBossMachine(machineJson, c.params);
+        const partialOrderKeys = new Set<string>();
         for (const entry of c.per_alignment) {
-            const key = partialOrderKey(entry.alignment);
-            const post = Math.exp(entry.log_p - c.log_z);
-            reference.set(key, (reference.get(key) ?? 0) + post);
+            partialOrderKeys.add(partialOrderKey(entry.alignment));
+        }
+        const reference = new Map<string, number>();
+        for (const key of partialOrderKeys) {
+            const matchSet = new Set<string>(
+                key === '' ? [] : key.split('|'),
+            );
+            const logP = constrainedForward(
+                bossMachine, c.seq_A, c.seq_B, matchSet,
+            );
+            reference.set(key, Math.exp(logP - c.log_z));
         }
         const refSum = Array.from(reference.values())
             .reduce((a, b) => a + b, 0);

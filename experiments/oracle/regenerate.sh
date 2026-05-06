@@ -64,6 +64,20 @@ echo "# Emitting raw symbolic machines..."
           --end \
         > "${RAW}/tree_AB_unary_id.json"
 
+"${BOSS}" --tkf92-root-binary-jc '=>' \
+          --begin \
+            --tkf92-branch-binary-jc \
+            --phylo-tree-string '(A,B);' \
+          --end \
+        > "${RAW}/tree_AB_binary_jc.json"
+
+"${BOSS}" --tkf92-root-dna-jc '=>' \
+          --begin \
+            --tkf92-branch-dna-jc \
+            --phylo-tree-string '(A,B);' \
+          --end \
+        > "${RAW}/tree_AB_dna_jc.json"
+
 # ---------------------------------------------------------------------
 # Numerical cases. For each (newick, params, leaf_lengths) we enumerate
 # every pair-token alignment consistent with the leaves and run

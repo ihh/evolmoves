@@ -9,7 +9,7 @@
   "name": "lambda010_mu012_r050_tA030_tB040_1x1",
   "newick": "(A:0.3,B:0.4);",
   "oracle": "machine-boss",
-  "oracle_version": "6d01f00",
+  "oracle_version": "3943b25",
   "params": {
     "delRate": 0.12,
     "insRate": 0.1,
