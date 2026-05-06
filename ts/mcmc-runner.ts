@@ -232,8 +232,11 @@ function tryAlignSubtree(
 
     if (!isValidHistory(proposed)) return { h_prime: history, accepted: false };
 
-    const logAccept = logHR + logLikelihood(proposed) - logLikelihood(history);
-    if (Math.log(rng()) < logAccept) {
+    // AlignSubtree returns the full M-H log acceptance ratio
+    // (proposal Q-ratio + target log-likelihood ratio), matching the
+    // LaTeX `\alignsubtree` algorithm at doc/tex/main.tex:2701-2704.
+    // No further target-ratio addition is applied here.
+    if (Math.log(rng()) < logHR) {
         return { h_prime: proposed, accepted: true };
     }
     return { h_prime: history, accepted: false };
@@ -318,13 +321,16 @@ function tryPruneGraftMove(
     const l_jk = history.branchLength.get(makeBranchKey(j, k))!;
     const logLengthCorrection = Math.log(l_ij + l_jk) - Math.log(l_ln);
 
+    // PruneGraftAlign and PruneGraft both return the full M-H log
+    // acceptance ratio (matching the LaTeX `\prunegraftalign` and
+    // `\prunegraft` algorithms).  We only fold in the topology-
+    // selection length-correction here; no extra target-ratio.
     if (withAlignment) {
         const result = PruneGraftAlign(
             rng, i, j, x, l, n, history, l_lm, l_mx, bandWidth, params
         );
         if (!isValidHistory(result.h_prime)) return { h_prime: history, accepted: false };
-        const logAccept = result.logHastingsRatio + logLengthCorrection
-            + logLikelihood(result.h_prime) - logLikelihood(history);
+        const logAccept = result.logHastingsRatio + logLengthCorrection;
         if (Math.log(rng()) < logAccept) {
             return { h_prime: result.h_prime, accepted: true };
         }
@@ -333,8 +339,7 @@ function tryPruneGraftMove(
             rng, i, j, x, l, n, history, l_lm, l_mx, params
         );
         if (!isValidHistory(result.h_prime)) return { h_prime: history, accepted: false };
-        const logAccept = result.logHastingsRatio + logLengthCorrection
-            + logLikelihood(result.h_prime) - logLikelihood(history);
+        const logAccept = result.logHastingsRatio + logLengthCorrection;
         if (Math.log(rng()) < logAccept) {
             return { h_prime: result.h_prime, accepted: true };
         }

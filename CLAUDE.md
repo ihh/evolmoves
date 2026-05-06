@@ -243,12 +243,16 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 
 ### Open issues surfaced by the new tests
 
-- ~~**MH-acceptance double-count.**~~ **RESOLVED.** All three move
-  kernels (`AlignSubtree`, `PruneGraftAlign`, `PruneGraft`) now return
-  the proposal-density Hastings ratio only; the runner applies the
-  target log-likelihood ratio once at the M-H step.  The
-  `statistical.test.ts` "AlignSubtree logHastingsRatio convention"
-  tests now pin the new convention (`|logHR - targetRatio| > 1e-6`).
+- ~~**MH-acceptance double-count.**~~ **RESOLVED.** Per the LaTeX
+  `\alignsubtree`, `\prunegraftalign`, and `\prunegraft` algorithms,
+  the returned `logHastingsRatio` is the FULL M-H log acceptance
+  ratio (proposal Q-ratio + target log-likelihood ratio).  The
+  runner accepts directly via `log(u) < logHR` and does NOT add a
+  further target-ratio for these moves.  (The bug had been the
+  runner adding it twice; an earlier code-side fix mistakenly went
+  the other way and was reverted to align with the LaTeX.)
+  `TreeScaling` and `BranchSliding` still return only the proposal-
+  density Q-ratio and the runner adds the target ratio for them.
 
 ### Tests Not Yet Written (commented-out placeholders in mcmc.test.ts:521-583)
 The following MCMC functions are implemented but lack dedicated test cases:

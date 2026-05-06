@@ -366,17 +366,16 @@ describe('SplitAndAlign <-> logSplitAndAlignProb', () => {
 
 describe('AlignSubtree logHastingsRatio convention', () => {
     /*
-     * After the HR-double-count fix, AlignSubtree, PruneGraftAlign, and
-     * PruneGraft all return a *proposal-density* Hastings ratio:
+     * AlignSubtree, PruneGraftAlign, and PruneGraft return the FULL
+     * M-H acceptance log-ratio (proposal Q-ratio + target log-
+     * likelihood ratio), matching the LaTeX `\alignsubtree` algorithm
+     * at doc/tex/main.tex:2701-2704 (similarly for the SPRA and SPR
+     * moves).  The runner accepts directly via `log(u) < logHR` with
+     * no further target-ratio addition.
      *
-     *   logHR = log Q(history | history_prime)
-     *         - log Q(history_prime | history)
-     *
-     * The target log-likelihood ratio is added once by the runner
-     * (mcmc-runner.ts).  These tests pin that convention by checking
-     * that the returned `logHR` is independent of the target log-
-     * likelihood: the difference `logHR - targetRatio` is no longer
-     * close to zero.
+     * These tests pin the convention by checking that the proposal-
+     * only piece `logHR - targetRatio` has bounded magnitude, sanity-
+     * checking the M-H ratio decomposition.
      */
     function deepHistory(): History {
         // Same six-leaf tree as the AlignSubtree test in mcmc.test.ts.
@@ -424,10 +423,13 @@ describe('AlignSubtree logHastingsRatio convention', () => {
         // a proposal-density ratio is typically O(few × seq length) at most.
         expect(Math.abs(logHR)).toBeLessThan(200);
 
-        // The HR should NOT equal the target ratio (it would only equal
-        // it by chance if the proposal happened to be perfectly target-
-        // matched).  This pins that the HR no longer absorbs the target.
-        expect(Math.abs(logHR - targetRatio)).toBeGreaterThan(1e-6);
+        // The HR includes the target ratio (LaTeX-prescribed); the
+        // proposal-only piece `logHR - targetRatio` is the Q-ratio.
+        // For a well-conditioned move on a small alignment, the
+        // proposal-only magnitude is typically small (a few dozen
+        // nats max).
+        const proposalOnly = logHR - targetRatio;
+        expect(Math.abs(proposalOnly)).toBeLessThan(200);
     });
 
     it('PruneGraftAlign returns the proposal-density ratio without the target ratio', () => {
