@@ -116,10 +116,10 @@ describe('Tier 1.4 ergodicity: 4-leaf chain visits all 3 topologies', () => {
 
     test.each(
         Object.entries(MOVE_MODES).flatMap(
-            ([mode, w]) => TOPOLOGIES.map(top => [mode, w, top] as const),
+            ([mode, w]) => TOPOLOGIES.map(top => [`${mode} from ${top}`, w, top] as const),
         ),
-    )('%s, starting at %s, visits all 3 topologies', (
-        mode: string,
+    )('%s visits all 3 topologies', (
+        label: string,
         weights: Partial<MCMCMoveWeights>,
         startTopo: 'AB|CD' | 'AC|BD' | 'AD|BC',
     ) => {
@@ -127,7 +127,7 @@ describe('Tier 1.4 ergodicity: 4-leaf chain visits all 3 topologies', () => {
         const config = makeConfig(
             // Distinct seeds per (mode, start-topology) so test outcomes
             // are deterministic but independent.
-            (mode + startTopo).split('').reduce(
+            label.split('').reduce(
                 (s, c) => (s * 31 + c.charCodeAt(0)) | 0, 1,
             ),
             N_ITERS,
