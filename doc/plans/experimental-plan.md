@@ -69,14 +69,15 @@ Test count: 320 across 21 suites.  All green.
 **Open issues surfaced by the new tests** (record for the next pass; fix
 before relying on these moves for production-grade sampling):
 
-1. **MH-acceptance double-count in `AlignSubtree` and `PruneGraftAlign`.**
-   `mcmc.ts:949-952` and `mcmc.ts:1097-1101` fold the target log-likelihood
-   ratio into the returned `logHastingsRatio`; `mcmc-runner.ts:231,
-   326-327, 336-337` then add the target ratio again.  Pick a side: either
-   drop the internal addition (and update both moves' callers), or have
-   the runner detect "HR already includes target" via a tag and skip its
-   addition.  The HR-convention pinning tests in `statistical.test.ts`
-   will flip when fixed; flipping them is the verification.
+1. ~~**MH-acceptance double-count in `AlignSubtree` and `PruneGraftAlign`.**~~
+   **RESOLVED.**  All three move kernels (`AlignSubtree`,
+   `PruneGraftAlign`, `PruneGraft`) now return the *proposal-density*
+   Hastings ratio only (Q reverse / Q forward), and the runner
+   (`mcmc-runner.ts`) applies the target log-likelihood ratio once at
+   the M-H accept step.  The HR-convention tests in
+   `statistical.test.ts` were rewritten to pin the new convention:
+   `|logHR - targetRatio| > 1e-6` (the HR no longer absorbs the
+   target).
 2. ~~**`SampleMidpoint` ↔ `logSampledMidpointPathProb` mathematical disagreement.**~~
    **RESOLVED.** The TriadGapHMM reformulation (LaTeX §"Triad gap subgraph
    as a Pair HMM"; `tkf.ts: buildTriadGapHMM`, `TriadGapBlockMatrix`;
@@ -87,8 +88,7 @@ before relying on these moves for production-grade sampling):
    is now pinned tight to 10 decimals.
 
 **Next, in order of value/effort:**
-1. Resolve the remaining open issue above (HR double-count).
-2. Extend the oracle harness:
+1. Extend the oracle harness:
    - **Tighten the marginal-log-Z tolerance from 4 to ≥6 decimals.**
      Two paths: patch `boss --loglike` to emit full-precision doubles
      (small change to its print format), or call boss in-process via
@@ -107,13 +107,13 @@ before relying on these moves for production-grade sampling):
      forward DP — the JAX port plan (`jax-port.md`) sketches the
      vectorised recursion. Use boss's `--phylo-tree-string` with
      larger Newick trees for the oracle side.
-3. Tier 1.3 leaf-leaf alignment posterior tests: boss's
+2. Tier 1.3 leaf-leaf alignment posterior tests: boss's
    `--posterior` (or per-alignment `--loglike` then renormalise) gives
    the exact alignment posterior; bake it into a fixture and check
    evolmoves' MCMC empirical leaf-leaf alignment marginals against it
    on a long chain.
-4. Tier 1.4 ergodicity test on a 4-leaf, 3-topology problem.
-5. Smallest cell of §3.1 wired into a CI artifact.
+3. Tier 1.4 ergodicity test on a 4-leaf, 3-topology problem.
+4. Smallest cell of §3.1 wired into a CI artifact.
 
 The JAX and Rust ports are independent of all of this and can run in
 parallel sessions; see `jax-port.md`, `rust-port.md`.
