@@ -236,8 +236,12 @@ describe('oracle: numerical TKF92 branch transducer (boss vs evolmoves)', () => 
 
 describe('oracle fixtures (numerical cases)', () => {
     const caseDir = path.join(FIXTURE_ROOT, 'cases');
+    // Restrict to 2-leaf cases — 3-leaf cases live under
+    // `marginal_3leaf_*.json` and are exercised by the multi-leaf
+    // constrained-DP test, not by the 2-leaf marginal-log-Z oracle.
     const files = fs.existsSync(caseDir)
-        ? fs.readdirSync(caseDir).filter(f => f.endsWith('.json'))
+        ? fs.readdirSync(caseDir)
+            .filter(f => f.endsWith('.json') && !f.startsWith('marginal_3leaf_'))
         : [];
 
     test('at least one marginal-likelihood case is committed', () => {
