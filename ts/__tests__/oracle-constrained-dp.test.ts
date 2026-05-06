@@ -66,14 +66,24 @@ describe('constrained Forward DP on boss phylo HMM', () => {
         'marginal_binary_lam010_mu012_r050_tA030_tB040_00v00.json',
         'marginal_binary_lam010_mu012_r050_tA030_tB040_01v10.json',
         'marginal_binary_lam010_mu012_r050_tA030_tB040_0v0.json',
-        // Length-4 fixtures: 321 alignments each, with non-trivial
-        // gap orderings flanked by matches and multi-match partial-
-        // orders.  These are the actual stress test for the block-
-        // pruned constrainedForward.
+        // Length-4 binary stress fixtures (D(4,4) = 321 alignments
+        // each, with non-trivial gap orderings flanked by matches and
+        // multi-match partial-orders).
         'marginal_binary_lam010_mu012_r050_tA030_tB040_0011v0011.json',
         'marginal_binary_lam010_mu012_r050_tA030_tB040_0011v1100.json',
         'marginal_binary_lam010_mu012_r050_tA030_tB040_0101v0101.json',
+        // Length-4 DNA stress fixtures (4-letter alphabet exercises
+        // the per-match Felsenstein sum over root residues).
+        'marginal_dna_lam005_mu006_r050_tA020_tB030_ACGTvACGT.json',
+        'marginal_dna_lam005_mu006_r050_tA020_tB030_ACGTvTGCA.json',
+        'marginal_dna_lam005_mu006_r050_tA020_tB030_ACCTvAGGT.json',
     ];
+
+    const TREE_MACHINE_PER_ALPHABET: Record<string, string> = {
+        binary: 'tree_AB_binary_jc.json',
+        dna:    'tree_AB_dna_jc.json',
+        unary:  'tree_AB_unary_id.json',
+    };
 
     test.each(fixtures)('matches partial-order bucketing for %s', (
         fixtureName: string,
@@ -81,8 +91,12 @@ describe('constrained Forward DP on boss phylo HMM', () => {
         const c = JSON.parse(fs.readFileSync(
             path.join(FIXTURE_ROOT, 'cases', fixtureName), 'utf8',
         )) as MarginalCase;
+        const treeFile = TREE_MACHINE_PER_ALPHABET[c.leaf_alphabet];
+        if (!treeFile) {
+            throw new Error(`no tree machine for alphabet ${c.leaf_alphabet}`);
+        }
         const machineJson = JSON.parse(fs.readFileSync(
-            path.join(FIXTURE_ROOT, 'raw', 'tree_AB_binary_jc.json'),
+            path.join(FIXTURE_ROOT, 'raw', treeFile),
             'utf8',
         ));
         const machine = parseBossMachine(machineJson, c.params);

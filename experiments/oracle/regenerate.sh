@@ -183,4 +183,11 @@ emit_marginal_2leaf dna "dna_lam005_mu006_r050_tA020_tB030_AvA"     0.2 0.3 0.05
 emit_marginal_2leaf dna "dna_lam005_mu006_r050_tA020_tB030_ACvAC"   0.2 0.3 0.05 0.06 0.5 "AC" "AC"
 emit_marginal_2leaf dna "dna_lam005_mu006_r050_tA020_tB030_ACvAG"   0.2 0.3 0.05 0.06 0.5 "AC" "AG"
 
+# Length-4 DNA cases.  D(4,4) = 321 alignments per fixture, ~3 min
+# each to bake.  Exercises the constrained DP with a non-trivial
+# substitution alphabet (sum-over-root-residues at each match).
+emit_marginal_2leaf dna "dna_lam005_mu006_r050_tA020_tB030_ACGTvACGT" 0.2 0.3 0.05 0.06 0.5 "ACGT" "ACGT"
+emit_marginal_2leaf dna "dna_lam005_mu006_r050_tA020_tB030_ACGTvTGCA" 0.2 0.3 0.05 0.06 0.5 "ACGT" "TGCA"
+emit_marginal_2leaf dna "dna_lam005_mu006_r050_tA020_tB030_ACCTvAGGT" 0.2 0.3 0.05 0.06 0.5 "ACCT" "AGGT"
+
 echo "# Done. Fixtures under: $(pwd)/fixtures/"
