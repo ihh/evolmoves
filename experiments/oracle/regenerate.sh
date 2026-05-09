@@ -43,7 +43,16 @@ echo "# Using boss: ${BOSS} (commit ${bossv})"
 # Raw machines (symbolic, no parameters bound). These are checked
 # against evolmoves' machine constructions as state-set / transition
 # structure tests.
+#
+# `--pair-sep ":" --pair-delim "{}"` pins the legacy pair-token format
+# (`{a:b}:c`).  Boss commit 68dc504 changed the default to JSON-array
+# style (`[a,b],c`); evolmoves' TS boss-dp.ts and the Python phylo-ref
+# both consume the legacy format, so we lock it in here for stability.
+# (The rust-oracle codegen path uses `--pair-json` separately and
+# doesn't depend on these raw machines.)
 # ---------------------------------------------------------------------
+
+PAIR_FLAGS=(--pair-sep ":" --pair-delim "{}")
 
 echo "# Emitting raw symbolic machines..."
 
@@ -57,21 +66,21 @@ echo "# Emitting raw symbolic machines..."
 # Composition pattern documented at machineboss.org/phylogeny/:
 # the root generator is composed (via '=>') with the bracketed
 # (branch_transducer + phylo-tree-string) sub-expression.
-"${BOSS}" --tkf92-root-unary-id '=>' \
+"${BOSS}" "${PAIR_FLAGS[@]}" --tkf92-root-unary-id '=>' \
           --begin \
             --tkf92-branch-unary-id \
             --phylo-tree-string '(A,B);' \
           --end \
         > "${RAW}/tree_AB_unary_id.json"
 
-"${BOSS}" --tkf92-root-binary-jc '=>' \
+"${BOSS}" "${PAIR_FLAGS[@]}" --tkf92-root-binary-jc '=>' \
           --begin \
             --tkf92-branch-binary-jc \
             --phylo-tree-string '(A,B);' \
           --end \
         > "${RAW}/tree_AB_binary_jc.json"
 
-"${BOSS}" --tkf92-root-dna-jc '=>' \
+"${BOSS}" "${PAIR_FLAGS[@]}" --tkf92-root-dna-jc '=>' \
           --begin \
             --tkf92-branch-dna-jc \
             --phylo-tree-string '(A,B);' \
@@ -80,7 +89,7 @@ echo "# Emitting raw symbolic machines..."
 
 # 3-leaf machines for multi-leaf constrained-DP testing.
 # Tree shape: ((A,B)P, C)R — inner pair (A,B) under P, outer with C.
-"${BOSS}" --tkf92-root-binary-jc '=>' \
+"${BOSS}" "${PAIR_FLAGS[@]}" --tkf92-root-binary-jc '=>' \
           --begin \
             --tkf92-branch-binary-jc \
             --phylo-tree-string '((A,B)P,C)R;' \
@@ -118,10 +127,19 @@ emit_marginal_2leaf () {
 
     local out="${CASES}/marginal_${name}.json"
 
+    # Pick the right pre-baked composed phylo machine for this alphabet.
+    local machine
+    case "${alphabet}" in
+        unary)  machine="${RAW}/tree_AB_unary_id.json"   ;;
+        binary) machine="${RAW}/tree_AB_binary_jc.json"  ;;
+        dna)    machine="${RAW}/tree_AB_dna_jc.json"     ;;
+        *) echo "unknown alphabet: ${alphabet}" >&2; exit 1 ;;
+    esac
+
     if [[ "${alphabet}" == "unary" ]]; then
         local lenA="$1"; shift
         local lenB="$1"; shift
-        BOSS_BIN="${BOSS}" \
+        MACHINE="${machine}" \
         NEWICK="${newick}" \
         PARAMS="${params_json}" \
         ALPHABET="unary" \
@@ -135,7 +153,7 @@ emit_marginal_2leaf () {
     else
         local seqA="$1"; shift
         local seqB="$1"; shift
-        BOSS_BIN="${BOSS}" \
+        MACHINE="${machine}" \
         NEWICK="${newick}" \
         PARAMS="${params_json}" \
         ALPHABET="${alphabet}" \
@@ -230,7 +248,7 @@ emit_marginal_3leaf () {
 
     local out="${CASES}/marginal_3leaf_${name}.json"
 
-    BOSS_BIN="${BOSS}" \
+    MACHINE="${RAW}/tree_ABC_binary_jc.json" \
     NEWICK="${newick}" \
     PARAMS="${params_json}" \
     SEQ_A="${seqA}" \

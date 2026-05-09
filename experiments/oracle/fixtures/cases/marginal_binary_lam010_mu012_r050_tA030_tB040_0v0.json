@@ -1,17 +1,17 @@
 {
-  "boss_command": "boss --tkf92-root-binary-jc '=>' --begin --tkf92-branch-binary-jc --phylo-tree-string '(A:0.3,B:0.4);' --end --params <params> --evaluate --output-json <leaves> --loglike",
+  "boss_command": "boss --tkf92-root-binary-jc '=>' --begin --tkf92-branch-binary-jc --phylo-tree-string '(A:0.3,B:0.4);' --end --params <params> --evaluate (used at machine-bake time only)",
   "leaf_alphabet": "binary",
   "leaf_lengths": {
     "A": 1,
     "B": 1
   },
-  "log_z": -3.174537217721765,
+  "log_z": -3.1745372177226137,
   "log_z_exact": -3.1745372177226137,
   "log_z_exact_oracle": "boss-codegen-rust",
   "name": "binary_lam010_mu012_r050_tA030_tB040_0v0",
   "newick": "(A:0.3,B:0.4);",
-  "oracle": "machine-boss",
-  "oracle_version": "3943b25",
+  "oracle": "evolmoves-phylo-ref",
+  "oracle_version": "dc1de97",
   "params": {
     "delRate": 0.12,
     "insRate": 0.1,
@@ -24,21 +24,21 @@
       "alignment": [
         "0:0"
       ],
-      "log_p": -3.1775166083174353
+      "log_p": -3.1775166083174566
     },
     {
       "alignment": [
         "0:",
         ":0"
       ],
-      "log_p": -10.177840047329463
+      "log_p": -10.17784004755184
     },
     {
       "alignment": [
         ":0",
         "0:"
       ],
-      "log_p": -9.356638691606284
+      "log_p": -9.356638691909005
     }
   ],
   "seq_A": "0",

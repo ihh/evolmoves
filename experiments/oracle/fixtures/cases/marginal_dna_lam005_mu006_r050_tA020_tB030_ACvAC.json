@@ -1,17 +1,17 @@
 {
-  "boss_command": "boss --tkf92-root-dna-jc '=>' --begin --tkf92-branch-dna-jc --phylo-tree-string '(A:0.2,B:0.3);' --end --params <params> --evaluate --output-json <leaves> --loglike",
+  "boss_command": "boss --tkf92-root-dna-jc '=>' --begin --tkf92-branch-dna-jc --phylo-tree-string '(A:0.2,B:0.3);' --end --params <params> --evaluate (used at machine-bake time only)",
   "leaf_alphabet": "dna",
   "leaf_lengths": {
     "A": 2,
     "B": 2
   },
-  "log_z": -5.732444170355963,
+  "log_z": -5.7324344431996765,
   "log_z_exact": -5.7324344431996765,
   "log_z_exact_oracle": "boss-codegen-rust",
   "name": "dna_lam005_mu006_r050_tA020_tB030_ACvAC",
   "newick": "(A:0.2,B:0.3);",
-  "oracle": "machine-boss",
-  "oracle_version": "3943b25",
+  "oracle": "evolmoves-phylo-ref",
+  "oracle_version": "dc1de97",
   "params": {
     "delRate": 0.06,
     "insRate": 0.05,
@@ -25,7 +25,7 @@
         "A:A",
         "C:C"
       ],
-      "log_p": -5.73263125736412
+      "log_p": -5.732621530744152
     },
     {
       "alignment": [
@@ -33,7 +33,7 @@
         "C:",
         ":C"
       ],
-      "log_p": -16.21668196232014
+      "log_p": -16.216676992970765
     },
     {
       "alignment": [
@@ -41,7 +41,7 @@
         ":C",
         "C:"
       ],
-      "log_p": -15.63719817724742
+      "log_p": -15.637188160315606
     },
     {
       "alignment": [
@@ -49,7 +49,7 @@
         "C:A",
         ":C"
       ],
-      "log_p": -17.462420030730733
+      "log_p": -17.4623943090165
     },
     {
       "alignment": [
@@ -58,7 +58,7 @@
         ":A",
         ":C"
       ],
-      "log_p": -17.74633637579401
+      "log_p": -17.746324497369944
     },
     {
       "alignment": [
@@ -66,7 +66,7 @@
         ":A",
         "C:C"
       ],
-      "log_p": -16.24700483301548
+      "log_p": -16.24699341840661
     },
     {
       "alignment": [
@@ -75,7 +75,7 @@
         "C:",
         ":C"
       ],
-      "log_p": -26.34223344422644
+      "log_p": -26.342223704159323
     },
     {
       "alignment": [
@@ -84,7 +84,7 @@
         ":C",
         "C:"
       ],
-      "log_p": -21.762816227964137
+      "log_p": -21.76280797833571
     },
     {
       "alignment": [
@@ -92,7 +92,7 @@
         "A:C",
         "C:"
       ],
-      "log_p": -17.481275805753217
+      "log_p": -17.481249673865914
     },
     {
       "alignment": [
@@ -100,7 +100,7 @@
         "A:",
         "C:C"
       ],
-      "log_p": -15.737246595307449
+      "log_p": -15.737231035320429
     },
     {
       "alignment": [
@@ -109,7 +109,7 @@
         "C:",
         ":C"
       ],
-      "log_p": -21.691240689966985
+      "log_p": -21.69122465910744
     },
     {
       "alignment": [
@@ -118,7 +118,7 @@
         ":C",
         "C:"
       ],
-      "log_p": -25.719365538158577
+      "log_p": -25.719348683300495
     },
     {
       "alignment": [
@@ -127,7 +127,7 @@
         "A:",
         "C:"
       ],
-      "log_p": -16.866830048639695
+      "log_p": -16.8668152834992
     }
   ],
   "seq_A": "AC",

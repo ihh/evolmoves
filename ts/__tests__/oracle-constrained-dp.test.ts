@@ -125,13 +125,13 @@ describe('constrained Forward DP on boss phylo HMM', () => {
                 machine, c.seq_A, c.seq_B, matchSet,
             );
             const bucketLogP = logSumExp(logPs);
-            // Floor is set by accumulated double-rounding, not boss
-            // precision: boss ran a Forward per total-order alignment
-            // and we logSumExp across; our DP runs one constrained
-            // Forward over the partial-order; the two summation orders
-            // differ in low bits.  Worst observed difference (length-4
-            // DNA fixtures) is ~4e-5; tolerance of 5e-5 holds.
-            expect(dpLogP).toBeCloseTo(bucketLogP, 4);
+            // Both sides now use exact LSE: TS constrainedForward
+            // (block-pruned partial-order DP) and the in-tree Python
+            // phylo-ref (per-alignment Forward, summed by bucket).
+            // Floor is pure floating-point ulp noise (~7e-15 worst
+            // observed on length-4 fixtures); precision 13 (5e-14)
+            // holds with comfortable margin.
+            expect(dpLogP).toBeCloseTo(bucketLogP, 13);
         }
 
         // Sanity: sum of all constrained-DP results equals the marginal log Z.

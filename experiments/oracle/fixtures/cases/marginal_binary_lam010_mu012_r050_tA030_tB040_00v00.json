@@ -1,17 +1,17 @@
 {
-  "boss_command": "boss --tkf92-root-binary-jc '=>' --begin --tkf92-branch-binary-jc --phylo-tree-string '(A:0.3,B:0.4);' --end --params <params> --evaluate --output-json <leaves> --loglike",
+  "boss_command": "boss --tkf92-root-binary-jc '=>' --begin --tkf92-branch-binary-jc --phylo-tree-string '(A:0.3,B:0.4);' --end --params <params> --evaluate (used at machine-bake time only)",
   "leaf_alphabet": "binary",
   "leaf_lengths": {
     "A": 2,
     "B": 2
   },
-  "log_z": -4.40626740405507,
+  "log_z": -4.406267404056992,
   "log_z_exact": -4.406267404056992,
   "log_z_exact_oracle": "boss-codegen-rust",
   "name": "binary_lam010_mu012_r050_tA030_tB040_00v00",
   "newick": "(A:0.3,B:0.4);",
-  "oracle": "machine-boss",
-  "oracle_version": "3943b25",
+  "oracle": "evolmoves-phylo-ref",
+  "oracle_version": "dc1de97",
   "params": {
     "delRate": 0.12,
     "insRate": 0.1,
@@ -25,7 +25,7 @@
         "0:0",
         "0:0"
       ],
-      "log_p": -4.4107438478455085
+      "log_p": -4.410743847845575
     },
     {
       "alignment": [
@@ -33,7 +33,7 @@
         "0:",
         ":0"
       ],
-      "log_p": -12.213132011422921
+      "log_p": -12.213132011857018
     },
     {
       "alignment": [
@@ -41,7 +41,7 @@
         ":0",
         "0:"
       ],
-      "log_p": -11.65912712477862
+      "log_p": -11.659127125236495
     },
     {
       "alignment": [
@@ -49,7 +49,7 @@
         "0:0",
         ":0"
       ],
-      "log_p": -11.497405124134197
+      "log_p": -11.49740512466507
     },
     {
       "alignment": [
@@ -58,7 +58,7 @@
         ":0",
         ":0"
       ],
-      "log_p": -12.984091147386472
+      "log_p": -12.984091147879864
     },
     {
       "alignment": [
@@ -66,7 +66,7 @@
         ":0",
         "0:0"
       ],
-      "log_p": -12.24677279024402
+      "log_p": -12.246772790646947
     },
     {
       "alignment": [
@@ -75,7 +75,7 @@
         "0:",
         ":0"
       ],
-      "log_p": -19.681573657891473
+      "log_p": -19.681573658537065
     },
     {
       "alignment": [
@@ -84,7 +84,7 @@
         ":0",
         "0:"
       ],
-      "log_p": -16.071202706078957
+      "log_p": -16.07120270677332
     },
     {
       "alignment": [
@@ -92,7 +92,7 @@
         "0:0",
         "0:"
       ],
-      "log_p": -11.51062448734307
+      "log_p": -11.510624487666572
     },
     {
       "alignment": [
@@ -100,7 +100,7 @@
         "0:",
         "0:0"
       ],
-      "log_p": -11.759924446033184
+      "log_p": -11.759924446427231
     },
     {
       "alignment": [
@@ -109,7 +109,7 @@
         "0:",
         ":0"
       ],
-      "log_p": -15.974850196392733
+      "log_p": -15.974850196982663
     },
     {
       "alignment": [
@@ -118,7 +118,7 @@
         ":0",
         "0:"
       ],
-      "log_p": -19.07153015822678
+      "log_p": -19.071530158958787
     },
     {
       "alignment": [
@@ -127,7 +127,7 @@
         "0:",
         "0:"
       ],
-      "log_p": -12.09767574603212
+      "log_p": -12.097675746320057
     }
   ],
   "seq_A": "00",
