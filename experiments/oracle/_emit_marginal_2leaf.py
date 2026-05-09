@@ -70,8 +70,13 @@ def boss_loglike(boss, newick, params_path, alignment, alphabet):
         json.dump(leaves_doc, f)
         leaves_path = f.name
     try:
+        # `--pair-sep ":" --pair-delim "{}"` reverts to the legacy
+        # pair-token format (`{a:b}:c`).  See _emit_marginal_3leaf.py
+        # for the rationale (boss commit 68dc504 changed the default).
         proc = subprocess.run(
             [boss,
+             '--pair-sep', ':',
+             '--pair-delim', '{}',
              root_flag, '=>',
              '--begin',
              branch_flag,
