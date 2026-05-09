@@ -136,12 +136,30 @@ function inverseErf(x: number): number {
 }
 
 describe('Tier 1.3 stationarity: empirical alignment marginals match boss', () => {
+    // Length-2 binary fixtures stress the *correctness* of the
+    // alignment posterior under tight enumeration (the partial-order
+    // lattice has ~5-10 cells, all with non-trivial mass).  The
+    // length-4 fixtures test the same thing under a much wider
+    // posterior (hundreds of partial orders).  With log_z_exact in
+    // place we have an exact-LSE reference for any partial order,
+    // not just enumerated boss --loglike sums; this matters for
+    // longer sequences where the per-cell mass shrinks below the
+    // ~5e-5 lookup-table-LSE noise floor.
     const fixtures = [
         'marginal_binary_lam010_mu012_r050_tA030_tB040_01v01.json',
         'marginal_binary_lam010_mu012_r050_tA030_tB040_00v00.json',
         'marginal_binary_lam010_mu012_r050_tA030_tB040_01v10.json',
+        'marginal_binary_lam010_mu012_r050_tA030_tB040_0011v0011.json',
+        'marginal_binary_lam010_mu012_r050_tA030_tB040_0011v1100.json',
     ];
-    const N_SAMPLES = 10000;
+    // Length-4 fixtures have ~70 partial-order cells with smaller
+    // per-cell mass; the Bonferroni-corrected Z-test cutoff tightens
+    // (more cells → smaller α/cell), and the per-cell SE grows
+    // (smaller p → larger √(p(1-p)/N)).  N=20000 keeps maxZ well
+    // under the cutoff for all fixtures including the divergent
+    // 0011v1100 case (leaves are reverses of each other, posterior
+    // spread across many partial orders).
+    const N_SAMPLES = 20000;
 
     test.each(fixtures)('fixture %s', (fixtureName: string) => {
         const c = JSON.parse(fs.readFileSync(
@@ -269,5 +287,13 @@ describe('Tier 1.3 stationarity: empirical alignment marginals match boss', () =
         expect(tv).toBeLessThan(0.02);
         expect(maxZ).toBeLessThan(bonferroniCutoff);
         expect(rankEmp[0]).toBe(rankRef[0]); // dominant alignment matches
+
+        if (process.env.STATIONARITY_VERBOSE === '1') {
+            console.log(
+                `${fixtureName}: cells=${numCells}, ` +
+                `maxZ=${maxZ.toFixed(2)} (cutoff ${bonferroniCutoff.toFixed(2)}), ` +
+                `tv=${tv.toFixed(4)}`,
+            );
+        }
     }, 120000);
 });
