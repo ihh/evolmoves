@@ -175,6 +175,10 @@ pub fn precompute_log_weights(p: &Params) -> Vec<f64> {
     out
 }
 
+pub const NUM_SILENT: usize = 45;
+pub const NUM_EMIT: usize = 148;
+pub const NUM_BUCKETS: usize = 193;
+
 const SILENT_TRANSITIONS: &[(u32, u32, u32)] = &[
     (0, 1, 0),
     (1, 2, 4),
@@ -223,8 +227,56 @@ const SILENT_TRANSITIONS: &[(u32, u32, u32)] = &[
     (36, 37, 192),
 ];
 
-const NUM_DELTA: usize = 3;
-const DELTA_VEC: [[u8; 2]; NUM_DELTA] = [
+const SILENT_TRANSITIONS_BWD: &[(u32, u32, u32)] = &[
+    (36, 37, 192),
+    (35, 36, 191),
+    (34, 35, 188),
+    (33, 34, 175),
+    (32, 35, 172),
+    (32, 33, 171),
+    (31, 32, 168),
+    (30, 31, 159),
+    (29, 35, 156),
+    (29, 30, 155),
+    (28, 32, 152),
+    (27, 28, 143),
+    (26, 35, 140),
+    (26, 27, 137),
+    (25, 36, 136),
+    (24, 32, 133),
+    (23, 24, 124),
+    (22, 32, 121),
+    (21, 22, 112),
+    (20, 32, 109),
+    (19, 20, 100),
+    (18, 32, 97),
+    (17, 18, 88),
+    (16, 36, 85),
+    (15, 32, 82),
+    (14, 15, 71),
+    (13, 16, 70),
+    (13, 14, 69),
+    (12, 32, 66),
+    (11, 12, 55),
+    (10, 16, 54),
+    (10, 11, 53),
+    (9, 32, 50),
+    (8, 9, 39),
+    (7, 8, 35),
+    (7, 16, 38),
+    (6, 36, 34),
+    (5, 32, 31),
+    (4, 5, 20),
+    (3, 4, 18),
+    (3, 6, 19),
+    (2, 32, 15),
+    (1, 2, 4),
+    (0, 6, 3),
+    (0, 1, 0),
+];
+
+pub const NUM_DELTA: usize = 3;
+pub const DELTA_VEC: [[u8; 2]; NUM_DELTA] = [
     [0, 1], [1, 0], [1, 1]
 ];
 
@@ -386,6 +438,10 @@ const EMIT_SHARDS: [&[(u32, u32, [i32; 2], u32)]; NUM_DELTA] = [
     EMIT_SHARD_0, EMIT_SHARD_1, EMIT_SHARD_2
 ];
 
+const EMIT_SHARD_BUCKET_OFFSET: [usize; NUM_DELTA + 1] = [
+    0, 42, 100, 148
+];
+
 
 // log_sum_exp(a, b) = log(exp(a) + exp(b)). When the gap between hi and lo
 // exceeds 36 nats, the contribution log1p(exp(d)) ≈ exp(d) ≈ 2.3e-16 is
@@ -416,15 +472,61 @@ fn max2(a: f64, b: f64) -> f64 {
     if a >= b { a } else { b }
 }
 
-/// Forward log-likelihood with precomputed log-weights.
-/// `lw` must be the result of `precompute_log_weights(p)` for the
-/// `Params` you want to evaluate at; pass it instead of `Params`
-/// when amortizing the prelude across many calls.
-pub fn forward_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> f64 {
-    let lens: [usize; NUM_LEAVES] = [leaves[0].len(), leaves[1].len()];
-    let total: usize = (lens[0] + 1) * (lens[1] + 1);
+/// A populated Forward or Backward DP matrix.
+///
+/// `data[state * total + cell]` is the log-probability of being in `state`
+/// at multi-cell `idx` (where `cell = sum_k idx[k] * strides[k]`).
+/// `log_likelihood` is f[end_state, full] for a Forward matrix or
+/// b[start_state, 0] for a Backward matrix; the two should agree to
+/// floating-point noise on the same input.
+pub struct DPMatrix {
+    pub data: Vec<f64>,
+    pub strides: [usize; NUM_LEAVES],
+    pub lens: [usize; NUM_LEAVES],
+    pub total: usize,
+    pub log_likelihood: f64,
+}
+
+impl DPMatrix {
+    /// Linear cell offset for a multi-index. `idx[k]` runs 0..=lens[k].
+    #[inline(always)]
+    pub fn cell(&self, idx: [usize; NUM_LEAVES]) -> usize {
+        let mut c = 0usize;
+        for k in 0..NUM_LEAVES { c += idx[k] * self.strides[k]; }
+        c
+    }
+    /// Log-prob of being in `state` at multi-index `idx`.
+    #[inline(always)]
+    pub fn at(&self, state: u32, idx: [usize; NUM_LEAVES]) -> f64 {
+        self.data[(state as usize) * self.total + self.cell(idx)]
+    }
+}
+
+/// Result of forward_backward_counts: total log-likelihood, and the
+/// expected number of times each transition bucket fires (one entry per
+/// global bucket index in [0..NUM_BUCKETS): silents first, then emitting
+/// in shard order).
+pub struct FBResult {
+    pub log_likelihood: f64,
+    pub expected_counts: Vec<f64>,
+}
+
+#[inline]
+fn make_strides(leaves: [&[u32]; NUM_LEAVES]) -> ([usize; NUM_LEAVES], [usize; NUM_LEAVES], usize) {
+    let mut lens: [usize; NUM_LEAVES] = [0; NUM_LEAVES];
+    for k in 0..NUM_LEAVES { lens[k] = leaves[k].len(); }
+    let mut total: usize = 1;
+    for k in 0..NUM_LEAVES { total *= lens[k] + 1; }
     let mut strides: [usize; NUM_LEAVES] = [1; NUM_LEAVES];
-    for k in (0..NUM_LEAVES-1).rev() { strides[k] = strides[k+1] * (lens[k+1] + 1); }
+    if NUM_LEAVES > 0 {
+        for k in (0..NUM_LEAVES-1).rev() { strides[k] = strides[k+1] * (lens[k+1] + 1); }
+    }
+    (strides, lens, total)
+}
+
+/// Forward DP matrix with precomputed log-weights.
+pub fn forward_matrix_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> DPMatrix {
+    let (strides, lens, total) = make_strides(leaves);
     let mut g = vec![f64::NEG_INFINITY; NUM_STATES * total];
     g[(START_STATE as usize) * total + 0] = 0.0;
     // Silent closure at cell 0.
@@ -440,13 +542,13 @@ pub fn forward_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> f64
     }
     let mut idx: [usize; NUM_LEAVES] = [0; NUM_LEAVES];
     loop {
-        // advance idx in lex order
+        let mut advanced = false;
         let mut k = NUM_LEAVES;
-        loop {
-            if k == 0 { return g[(END_STATE as usize) * total + total - 1]; }
+        while k > 0 {
             k -= 1;
-            if idx[k] < lens[k] { idx[k] += 1; for j in (k+1)..NUM_LEAVES { idx[j] = 0; } break; }
+            if idx[k] < lens[k] { idx[k] += 1; for j in (k+1)..NUM_LEAVES { idx[j] = 0; } advanced = true; break; }
         }
+        if !advanced { break; }
         let cell: usize = idx[0] * strides[0] + idx[1] * strides[1];
         // Emitting transitions into this cell, sharded by delta vector.
         for d_idx in 0..NUM_DELTA {
@@ -481,7 +583,6 @@ pub fn forward_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> f64
                 }
             }
         }
-        // Silent closure (in topological dst-state order).
         for &(src, dst, widx) in SILENT_TRANSITIONS.iter() {
             unsafe {
                 let sv = *g.get_unchecked((src as usize) * total + cell);
@@ -493,14 +594,128 @@ pub fn forward_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> f64
             }
         }
     }
+    let log_likelihood = g[(END_STATE as usize) * total + (total - 1)];
+    DPMatrix { data: g, strides, lens, total, log_likelihood }
+}
+
+/// Forward DP matrix.
+#[inline]
+pub fn forward_matrix(p: &Params, leaves: [&[u32]; NUM_LEAVES]) -> DPMatrix {
+    forward_matrix_with_log_weights(&precompute_log_weights(p), leaves)
+}
+
+/// Forward log-likelihood with precomputed log-weights.
+#[inline]
+pub fn forward_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> f64 {
+    forward_matrix_with_log_weights(lw, leaves).log_likelihood
+}
+
+/// Forward log-likelihood (computes log-weights internally).
+#[inline]
+pub fn forward(p: &Params, leaves: [&[u32]; NUM_LEAVES]) -> f64 {
+    forward_with_log_weights(&precompute_log_weights(p), leaves)
+}
+
+/// Backward DP matrix with precomputed log-weights.
+pub fn backward_matrix_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> DPMatrix {
+    let (strides, lens, total) = make_strides(leaves);
+    let mut g = vec![f64::NEG_INFINITY; NUM_STATES * total];
+    let final_cell: usize = total - 1;
+    g[(END_STATE as usize) * total + final_cell] = 0.0;
+    // Silent closure at the final cell, in reverse src-order.
+    for &(src, dst, widx) in SILENT_TRANSITIONS_BWD.iter() {
+        unsafe {
+            let dv = *g.get_unchecked((dst as usize) * total + final_cell);
+            if dv != f64::NEG_INFINITY {
+                let src_off = (src as usize) * total + final_cell;
+                let sv = *g.get_unchecked(src_off);
+                *g.get_unchecked_mut(src_off) = lse(sv, dv + *lw.get_unchecked(widx as usize));
+            }
+        }
+    }
+    let mut idx: [usize; NUM_LEAVES] = lens;
+    loop {
+        // descend idx (returns false if we just processed origin)
+        let mut decremented = false;
+        let mut k = NUM_LEAVES;
+        while k > 0 {
+            k -= 1;
+            if idx[k] > 0 { idx[k] -= 1; for j in (k+1)..NUM_LEAVES { idx[j] = lens[j]; } decremented = true; break; }
+        }
+        if !decremented { break; }
+        let cell: usize = idx[0] * strides[0] + idx[1] * strides[1];
+        // Emitting transitions out of this cell to later cell idx+delta.
+        for d_idx in 0..NUM_DELTA {
+            let dvec = unsafe { *DELTA_VEC.get_unchecked(d_idx) };
+            let mut next = cell;
+            let mut feasible = true;
+            for k in 0..NUM_LEAVES {
+                if dvec[k] == 1 {
+                    if idx[k] == lens[k] { feasible = false; break; }
+                    next += strides[k];
+                }
+            }
+            if !feasible { continue; }
+            // For backward, the consumed observation is at position idx[k] (0-based) — the next char.
+            let observed: [i32; NUM_LEAVES] = unsafe {[
+                if dvec[0] == 1 { *leaves[0].get_unchecked(idx[0]) as i32 } else { -1 },
+                if dvec[1] == 1 { *leaves[1].get_unchecked(idx[1]) as i32 } else { -1 },
+            ]};
+            for &(src, dst, syms, widx) in unsafe { EMIT_SHARDS.get_unchecked(d_idx) }.iter() {
+                let mut sym_ok = true;
+                for k in 0..NUM_LEAVES {
+                    if dvec[k] == 1 && observed[k] != syms[k] { sym_ok = false; break; }
+                }
+                if sym_ok {
+                    unsafe {
+                        let dv = *g.get_unchecked((dst as usize) * total + next);
+                        if dv != f64::NEG_INFINITY {
+                            let src_off = (src as usize) * total + cell;
+                            let sv = *g.get_unchecked(src_off);
+                            *g.get_unchecked_mut(src_off) = lse(sv, dv + *lw.get_unchecked(widx as usize));
+                        }
+                    }
+                }
+            }
+        }
+        // Silent closure at this cell, in reverse src-order.
+        for &(src, dst, widx) in SILENT_TRANSITIONS_BWD.iter() {
+            unsafe {
+                let dv = *g.get_unchecked((dst as usize) * total + cell);
+                if dv != f64::NEG_INFINITY {
+                    let src_off = (src as usize) * total + cell;
+                    let sv = *g.get_unchecked(src_off);
+                    *g.get_unchecked_mut(src_off) = lse(sv, dv + *lw.get_unchecked(widx as usize));
+                }
+            }
+        }
+    }
+    let log_likelihood = g[(START_STATE as usize) * total + 0];
+    DPMatrix { data: g, strides, lens, total, log_likelihood }
+}
+
+/// Backward DP matrix.
+#[inline]
+pub fn backward_matrix(p: &Params, leaves: [&[u32]; NUM_LEAVES]) -> DPMatrix {
+    backward_matrix_with_log_weights(&precompute_log_weights(p), leaves)
+}
+
+/// Backward log-likelihood with precomputed log-weights.
+/// Equals `forward_with_log_weights(lw, leaves)` to floating-point noise.
+#[inline]
+pub fn backward_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> f64 {
+    backward_matrix_with_log_weights(lw, leaves).log_likelihood
+}
+
+/// Backward log-likelihood (computes log-weights internally).
+#[inline]
+pub fn backward(p: &Params, leaves: [&[u32]; NUM_LEAVES]) -> f64 {
+    backward_with_log_weights(&precompute_log_weights(p), leaves)
 }
 
 /// Viterbi log-likelihood with precomputed log-weights.
 pub fn viterbi_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> f64 {
-    let lens: [usize; NUM_LEAVES] = [leaves[0].len(), leaves[1].len()];
-    let total: usize = (lens[0] + 1) * (lens[1] + 1);
-    let mut strides: [usize; NUM_LEAVES] = [1; NUM_LEAVES];
-    for k in (0..NUM_LEAVES-1).rev() { strides[k] = strides[k+1] * (lens[k+1] + 1); }
+    let (strides, lens, total) = make_strides(leaves);
     let mut g = vec![f64::NEG_INFINITY; NUM_STATES * total];
     g[(START_STATE as usize) * total + 0] = 0.0;
     // Silent closure at cell 0.
@@ -516,13 +731,13 @@ pub fn viterbi_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> f64
     }
     let mut idx: [usize; NUM_LEAVES] = [0; NUM_LEAVES];
     loop {
-        // advance idx in lex order
+        let mut advanced = false;
         let mut k = NUM_LEAVES;
-        loop {
-            if k == 0 { return g[(END_STATE as usize) * total + total - 1]; }
+        while k > 0 {
             k -= 1;
-            if idx[k] < lens[k] { idx[k] += 1; for j in (k+1)..NUM_LEAVES { idx[j] = 0; } break; }
+            if idx[k] < lens[k] { idx[k] += 1; for j in (k+1)..NUM_LEAVES { idx[j] = 0; } advanced = true; break; }
         }
+        if !advanced { break; }
         let cell: usize = idx[0] * strides[0] + idx[1] * strides[1];
         // Emitting transitions into this cell, sharded by delta vector.
         for d_idx in 0..NUM_DELTA {
@@ -557,7 +772,6 @@ pub fn viterbi_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> f64
                 }
             }
         }
-        // Silent closure (in topological dst-state order).
         for &(src, dst, widx) in SILENT_TRANSITIONS.iter() {
             unsafe {
                 let sv = *g.get_unchecked((src as usize) * total + cell);
@@ -569,12 +783,7 @@ pub fn viterbi_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> f64
             }
         }
     }
-}
-
-/// Forward log-likelihood (computes log-weights internally).
-#[inline]
-pub fn forward(p: &Params, leaves: [&[u32]; NUM_LEAVES]) -> f64 {
-    forward_with_log_weights(&precompute_log_weights(p), leaves)
+    g[(END_STATE as usize) * total + (total - 1)]
 }
 
 /// Viterbi log-likelihood (computes log-weights internally).
@@ -582,3 +791,203 @@ pub fn forward(p: &Params, leaves: [&[u32]; NUM_LEAVES]) -> f64 {
 pub fn viterbi(p: &Params, leaves: [&[u32]; NUM_LEAVES]) -> f64 {
     viterbi_with_log_weights(&precompute_log_weights(p), leaves)
 }
+
+
+/// Log-posterior of being in `state` at multi-index `idx`, given Forward
+/// matrix `f` and Backward matrix `b` (both run on the same params and
+/// leaves). Uses `f.log_likelihood` as the partition function.
+#[inline]
+pub fn state_log_posterior(
+    f: &DPMatrix, b: &DPMatrix,
+    state: u32, idx: [usize; NUM_LEAVES],
+) -> f64 {
+    f.at(state, idx) + b.at(state, idx) - f.log_likelihood
+}
+
+/// Log-posterior of the silent transition at `SILENT_TRANSITIONS[bucket]`
+/// firing at multi-index `idx`. (`bucket` is the per-silent index, not
+/// the global bucket index — same as the array offset in
+/// SILENT_TRANSITIONS.) Returns -inf if either endpoint is unreachable.
+pub fn silent_transition_log_posterior(
+    f: &DPMatrix, b: &DPMatrix, lw: &[f64],
+    bucket: usize, idx: [usize; NUM_LEAVES],
+) -> f64 {
+    let (src, dst, widx) = SILENT_TRANSITIONS[bucket];
+    let cell = f.cell(idx);
+    let fv = f.data[(src as usize) * f.total + cell];
+    let bv = b.data[(dst as usize) * b.total + cell];
+    if fv == f64::NEG_INFINITY || bv == f64::NEG_INFINITY { return f64::NEG_INFINITY; }
+    fv + lw[widx as usize] + bv - f.log_likelihood
+}
+
+/// Log-posterior of an emitting bucket firing at multi-index `idx`.
+/// `shard` indexes into EMIT_SHARDS, `i` is the offset within that shard.
+/// "Firing at idx" means: state `src` at cell idx-delta transitions via
+/// this bucket to state `dst` at cell idx, consuming observed[k][idx[k]-1]
+/// for each k where deltas[k]==1. Returns -inf if infeasible (predecessor
+/// out of range or symbols don't match).
+pub fn emitting_transition_log_posterior(
+    f: &DPMatrix, b: &DPMatrix, leaves: [&[u32]; NUM_LEAVES], lw: &[f64],
+    shard: usize, i: usize, idx: [usize; NUM_LEAVES],
+) -> f64 {
+    let dvec = DELTA_VEC[shard];
+    let mut prev = idx;
+    for k in 0..NUM_LEAVES {
+        if dvec[k] == 1 {
+            if prev[k] == 0 { return f64::NEG_INFINITY; }
+            prev[k] -= 1;
+        }
+    }
+    let (src, dst, syms, widx) = EMIT_SHARDS[shard][i];
+    for k in 0..NUM_LEAVES {
+        if dvec[k] == 1 && leaves[k][idx[k] - 1] as i32 != syms[k] {
+            return f64::NEG_INFINITY;
+        }
+    }
+    let fv = f.at(src, prev);
+    let bv = b.at(dst, idx);
+    if fv == f64::NEG_INFINITY || bv == f64::NEG_INFINITY { return f64::NEG_INFINITY; }
+    fv + lw[widx as usize] + bv - f.log_likelihood
+}
+
+/// Global bucket index for an emitting bucket: NUM_SILENT + offset.
+#[inline]
+pub fn emit_bucket_index(shard: usize, i: usize) -> usize {
+    NUM_SILENT + EMIT_SHARD_BUCKET_OFFSET[shard] + i
+}
+
+
+/// Forward-Backward expected transition counts: for each bucket b,
+///   E[count(b)] = exp( lse_over_cells( f[src,prev] + lw[b] + b[dst,cell] ) − Z )
+/// where Z = forward log-likelihood. Returned vector has length NUM_BUCKETS,
+/// indexed in [0..NUM_SILENT) for silent buckets and [NUM_SILENT..NUM_BUCKETS)
+/// for emitting buckets in shard order.
+pub fn forward_backward_counts_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> FBResult {
+    let f = forward_matrix_with_log_weights(lw, leaves);
+    let bm = backward_matrix_with_log_weights(lw, leaves);
+    let log_z = f.log_likelihood;
+    let total = f.total;
+    let strides = f.strides;
+    let lens = f.lens;
+    let mut log_count = vec![f64::NEG_INFINITY; NUM_BUCKETS];
+
+    // We sweep cells in lex order. At each cell:
+    //  - Silent buckets (src,dst,widx): contribution at this cell is
+    //    f[src,cell] + lw[widx] + b[dst,cell].
+    //  - Emitting buckets at shard d: contribution at this cell is
+    //    f[src, cell - delta] + lw[widx] + b[dst, cell], when feasible
+    //    (idx[k] >= 1 for emitting positions, and observed match).
+    //
+    // We accumulate via lse into log_count[bucket].
+    let mut idx: [usize; NUM_LEAVES] = [0; NUM_LEAVES];
+    loop {
+        let cell: usize = {
+            let mut c = 0usize;
+            for k in 0..NUM_LEAVES { c += idx[k] * strides[k]; }
+            c
+        };
+        // Silent contributions at this cell.
+        for (bi, &(src, dst, widx)) in SILENT_TRANSITIONS.iter().enumerate() {
+            let fv = f.data[(src as usize) * total + cell];
+            let bv = bm.data[(dst as usize) * total + cell];
+            if fv != f64::NEG_INFINITY && bv != f64::NEG_INFINITY {
+                let term = fv + lw[widx as usize] + bv;
+                log_count[bi] = lse(log_count[bi], term);
+            }
+        }
+        // Emitting contributions, sharded by delta vector.
+        for d_idx in 0..NUM_DELTA {
+            let dvec = DELTA_VEC[d_idx];
+            let mut prev = cell;
+            let mut feasible = true;
+            for k in 0..NUM_LEAVES {
+                if dvec[k] == 1 {
+                    if idx[k] == 0 { feasible = false; break; }
+                    prev -= strides[k];
+                }
+            }
+            if !feasible { continue; }
+            let mut observed: [i32; NUM_LEAVES] = [-1; NUM_LEAVES];
+            for k in 0..NUM_LEAVES {
+                if dvec[k] == 1 { observed[k] = leaves[k][idx[k] - 1] as i32; }
+            }
+            let bucket_base = NUM_SILENT + EMIT_SHARD_BUCKET_OFFSET[d_idx];
+            for (i, &(src, dst, syms, widx)) in EMIT_SHARDS[d_idx].iter().enumerate() {
+                let mut sym_ok = true;
+                for k in 0..NUM_LEAVES {
+                    if dvec[k] == 1 && observed[k] != syms[k] { sym_ok = false; break; }
+                }
+                if !sym_ok { continue; }
+                let fv = f.data[(src as usize) * total + prev];
+                let bv = bm.data[(dst as usize) * total + cell];
+                if fv != f64::NEG_INFINITY && bv != f64::NEG_INFINITY {
+                    let term = fv + lw[widx as usize] + bv;
+                    let bidx = bucket_base + i;
+                    log_count[bidx] = lse(log_count[bidx], term);
+                }
+            }
+        }
+        // advance idx
+        let mut advanced = false;
+        let mut k = NUM_LEAVES;
+        while k > 0 {
+            k -= 1;
+            if idx[k] < lens[k] { idx[k] += 1; for j in (k+1)..NUM_LEAVES { idx[j] = 0; } advanced = true; break; }
+        }
+        if !advanced { break; }
+    }
+
+    let mut expected_counts = vec![0.0_f64; NUM_BUCKETS];
+    for i in 0..NUM_BUCKETS {
+        if log_count[i] == f64::NEG_INFINITY { expected_counts[i] = 0.0; }
+        else { expected_counts[i] = (log_count[i] - log_z).exp(); }
+    }
+    FBResult { log_likelihood: log_z, expected_counts }
+}
+
+/// Forward-Backward expected transition counts (computes log-weights internally).
+#[inline]
+pub fn forward_backward_counts(p: &Params, leaves: [&[u32]; NUM_LEAVES]) -> FBResult {
+    forward_backward_counts_with_log_weights(&precompute_log_weights(p), leaves)
+}
+
+/// Bucketed-machine JSON template (the same shape as the standard
+/// Machine Boss JSON). Each transition has an `expected_count`
+/// field whose value is a `__C<idx>__` placeholder which the
+/// `counts_to_machine_json` helper substitutes with the value
+/// from `FBResult::expected_counts[idx]`.
+pub const MACHINE_JSON: &str = include_str!("../machine.json");
+
+
+impl FBResult {
+    /// Render the codegen's bucketed machine as JSON, with the
+    /// `expected_count` field on each transition filled in from
+    /// `self.expected_counts`. Output is appended to `out`.
+    pub fn to_machine_json(&self, out: &mut String) {
+        let template = MACHINE_JSON;
+        out.reserve(template.len() + self.expected_counts.len() * 24);
+        let mut last = 0usize;
+        let bytes = template.as_bytes();
+        let mut i = 0usize;
+        while i + 4 < bytes.len() {
+            // Match marker pattern "__C<digits>__".
+            if bytes[i] == b'_' && bytes[i+1] == b'_' && bytes[i+2] == b'C' {
+                let nstart = i + 3;
+                let mut nend = nstart;
+                while nend < bytes.len() && bytes[nend].is_ascii_digit() { nend += 1; }
+                if nend > nstart && nend + 1 < bytes.len() && bytes[nend] == b'_' && bytes[nend+1] == b'_' {
+                    let n: usize = std::str::from_utf8(&bytes[nstart..nend]).unwrap().parse().unwrap();
+                    out.push_str(&template[last..i]);
+                    use std::fmt::Write;
+                    write!(out, "{}", self.expected_counts[n]).ok();
+                    last = nend + 2;
+                    i = last;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        out.push_str(&template[last..]);
+    }
+}
+
