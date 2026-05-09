@@ -125,11 +125,11 @@ describe('multi-leaf constrained Forward DP', () => {
                 machine, ABC_TREE_SHAPE, sequences, matches,
             );
             const bucketLogP = logSumExp(logPs);
-            // Floor: 101-alignment fixtures show sum-order rounding
-            // noise around 1e-4 (boss --loglike runs a Forward DP per
-            // alignment, our DP runs one big constrained Forward;
-            // both compute the same number in different orders).
-            expect(dpLogP).toBeCloseTo(bucketLogP, 3);
+            // Both sides exact-LSE now: TS constrained-multileaf DP
+            // and the Python phylo-ref (per-alignment summed by
+            // bucket).  Floor is pure floating-point ulp noise
+            // (~7e-15 worst observed); precision 13 (5e-14) holds.
+            expect(dpLogP).toBeCloseTo(bucketLogP, 13);
         }
 
         // Sanity: constrained DPs sum to the marginal log Z.  Use the

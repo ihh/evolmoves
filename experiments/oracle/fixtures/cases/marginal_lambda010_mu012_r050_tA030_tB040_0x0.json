@@ -1,17 +1,17 @@
 {
-  "boss_command": "boss --tkf92-root-unary-id '=>' --begin --tkf92-branch-unary-id --phylo-tree-string '(A:0.3,B:0.4);' --end --params <params> --evaluate --output-json <leaves> --loglike",
+  "boss_command": "boss --tkf92-root-unary-id '=>' --begin --tkf92-branch-unary-id --phylo-tree-string '(A:0.3,B:0.4);' --end --params <params> --evaluate (used at machine-bake time only)",
   "leaf_alphabet": "unary",
   "leaf_lengths": {
     "A": 0,
     "B": 0
   },
-  "log_z": -1.8584835513191706,
+  "log_z": -1.858483551320401,
   "log_z_exact": -1.858483551320401,
   "log_z_exact_oracle": "boss-codegen-rust",
   "name": "lambda010_mu012_r050_tA030_tB040_0x0",
   "newick": "(A:0.3,B:0.4);",
-  "oracle": "machine-boss",
-  "oracle_version": "3943b25",
+  "oracle": "evolmoves-phylo-ref",
+  "oracle_version": "dc1de97",
   "params": {
     "delRate": 0.12,
     "insRate": 0.1,
@@ -22,7 +22,7 @@
   "per_alignment": [
     {
       "alignment": [],
-      "log_p": -1.8584835513191706
+      "log_p": -1.858483551320401
     }
   ],
   "seq_A": "",

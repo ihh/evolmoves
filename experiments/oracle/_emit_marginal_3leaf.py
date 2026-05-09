@@ -1,24 +1,33 @@
 """
 Emit a 3-leaf marginal-likelihood fixture by enumerating every column-
-token alignment for the tree shape ((A, B)P, C)R; , running
-boss --loglike on each, and logSumExp-ing.
+token alignment for the tree shape ((A, B)P, C)R; and computing each
+alignment's log-probability via the in-tree exact-LSE Python Forward
+(_phylo_ref.column_constrained_forward).
+
+The boss machine JSON is read from `MACHINE` (the boss-emitted phylo
+machine, baked once by regenerate.sh's raw-machine step).  This
+replaces the per-alignment `boss --loglike` subprocess loop, which was
+slower (process launch per call) AND used boss's lookup-table
+log-sum-exp (~5e-5 noise floor on the per-alignment log_p values).
 
 Inputs come via env vars:
-    BOSS_BIN  Path to boss binary
-    NEWICK    Newick string (must be ((A:tA,B:tB)P:tP,C:tC)R; shape)
-    PARAMS    JSON string of params (boss --params format)
-    SEQ_A,SEQ_B,SEQ_C   Leaf-residue strings (binary alphabet)
-    NAME      Case name to embed in the fixture
-    BOSSV     boss revision string
-    OUT       Output JSON path
+    MACHINE   Path to boss-emitted machine JSON (raw composed machine).
+    NEWICK    Newick string (must be ((A:tA,B:tB)P:tP,C:tC)R; shape).
+    PARAMS    JSON string of params (boss --params format).
+    SEQ_A,SEQ_B,SEQ_C   Leaf-residue strings (binary alphabet).
+    NAME      Case name to embed in the fixture.
+    BOSSV     boss revision string (recorded in fixture metadata).
+    OUT       Output JSON path.
 """
 
 import json
 import math
 import os
-import subprocess
 import sys
-import tempfile
+
+from _phylo_ref import (
+    compile_machine, column_constrained_forward_compiled,
+)
 
 
 def enumerate_3leaf_alignments(seq_a, seq_b, seq_c):
@@ -68,44 +77,6 @@ def _build_token(a, b, c):
     return f'{{{a}:{b}}}:{c}'
 
 
-def boss_loglike(boss, newick, params_path, alignment):
-    leaves_doc = {'name': 'leaves', 'sequence': alignment}
-    with tempfile.NamedTemporaryFile(
-            mode='w', suffix='.json', delete=False) as f:
-        json.dump(leaves_doc, f)
-        leaves_path = f.name
-    try:
-        # `--pair-sep ":" --pair-delim "{}"` reverts to the legacy
-        # pair-token format used by older fixtures (`{a:b}:c`), so we
-        # can re-bake against new boss versions whose default switched
-        # to JSON-array-style tokens (`[a,b],c`) in commit 68dc504.
-        proc = subprocess.run(
-            [boss,
-             '--pair-sep', ':',
-             '--pair-delim', '{}',
-             '--tkf92-root-binary-jc', '=>',
-             '--begin',
-             '--tkf92-branch-binary-jc',
-             '--phylo-tree-string', newick,
-             '--end',
-             '--params', params_path,
-             '--evaluate',
-             '--output-json', leaves_path,
-             '--loglike'],
-            capture_output=True, text=True, check=True,
-        )
-    finally:
-        os.unlink(leaves_path)
-    out = proc.stdout.strip().splitlines()[-1]
-    parsed = json.loads(out)
-    log_p_str = str(parsed[0][2])
-    if log_p_str == '-Infinity':
-        return float('-inf')
-    if log_p_str == 'Infinity':
-        return float('inf')
-    return float(log_p_str)
-
-
 def logsumexp(values):
     finite = [v for v in values if math.isfinite(v)]
     if not finite:
@@ -115,7 +86,7 @@ def logsumexp(values):
 
 
 def main():
-    boss = os.environ['BOSS_BIN']
+    machine_path = os.environ['MACHINE']
     newick = os.environ['NEWICK']
     params = json.loads(os.environ['PARAMS'])
     name = os.environ['NAME']
@@ -125,23 +96,16 @@ def main():
     seq_b = os.environ['SEQ_B']
     seq_c = os.environ['SEQ_C']
 
-    with tempfile.NamedTemporaryFile(
-            mode='w', suffix='.json', delete=False) as f:
-        json.dump(params, f)
-        params_path = f.name
+    with open(machine_path) as f:
+        machine = json.load(f)
+    compiled = compile_machine(machine, params)
+    leaves = [list(seq_a), list(seq_b), list(seq_c)]
 
-    try:
-        per_alignment = []
-        alignments = list(enumerate_3leaf_alignments(seq_a, seq_b, seq_c))
-        for n, align in enumerate(alignments):
-            log_p = boss_loglike(boss, newick, params_path, align)
-            per_alignment.append({
-                'alignment': align,
-                'log_p': log_p,
-            })
-        log_z = logsumexp([entry['log_p'] for entry in per_alignment])
-    finally:
-        os.unlink(params_path)
+    per_alignment = []
+    for align in enumerate_3leaf_alignments(seq_a, seq_b, seq_c):
+        log_p = column_constrained_forward_compiled(compiled, leaves, align)
+        per_alignment.append({'alignment': align, 'log_p': log_p})
+    log_z = logsumexp([entry['log_p'] for entry in per_alignment])
 
     fixture = {
         'name': name,
@@ -156,7 +120,7 @@ def main():
         'leaf_lengths': {'A': len(seq_a), 'B': len(seq_b), 'C': len(seq_c)},
         'log_z': log_z,
         'per_alignment': per_alignment,
-        'oracle': 'machine-boss',
+        'oracle': 'evolmoves-phylo-ref',
         'oracle_version': bossv,
     }
     with open(out_path, 'w') as f:

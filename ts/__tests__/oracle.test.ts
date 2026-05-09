@@ -260,7 +260,10 @@ describe('oracle fixtures (numerical cases)', () => {
         expect(Number.isFinite(c.log_z)).toBe(true);
         // log P(.) ≤ 0 (we're in [0,1] probability space).
         expect(c.log_z).toBeLessThanOrEqual(0);
-        expect(c.oracle).toBe('machine-boss');
+        // Either a Boss --loglike bake (older fixtures) or the in-tree
+        // exact-LSE Python phylo-ref (newer bakes).  Both are
+        // independent forwards over the boss-emitted phylo machine.
+        expect(c.oracle).toMatch(/^(machine-boss|evolmoves-phylo-ref)$/);
     });
 
     // Felsenstein-over-alignments marginal: for a 2-leaf tree the
