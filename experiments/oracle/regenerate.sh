@@ -207,6 +207,13 @@ emit_marginal_2leaf binary "binary_lam010_mu012_r050_tA030_tB040_0101v0101" 0.3 
 # concern from doc/plans/experimental-plan.md §0.
 emit_marginal_2leaf binary "binary_lam008_mu013_r037_tA025_tB055_0011v1010" 0.25 0.55 0.08 0.13 0.37 "0011" "1010"
 
+# Length-6 binary fixtures.  D(6,6) = 8989 total-order alignments,
+# C(12,6) = 924 partial-order cells — a 13× expansion over length-4.
+# Bake takes ~30s via the in-tree Python phylo-ref.  Used by the
+# longer-sequence stationarity test.
+emit_marginal_2leaf binary "binary_lam010_mu012_r050_tA030_tB040_010101v010101" 0.3 0.4 0.1 0.12 0.5 "010101" "010101"
+emit_marginal_2leaf binary "binary_lam008_mu013_r037_tA025_tB055_001011v110100" 0.25 0.55 0.08 0.13 0.37 "001011" "110100"
+
 # DNA alphabet (JC, uniform π).  Leaf-residue strings use ACGT.
 # Keep leaves short — root enumeration is σ^k = 4^k for σ=4, so root
 # tail truncation at kMax = lenA + lenB + 30 stays manageable.
