@@ -135,39 +135,55 @@ no longer pins them):
 - `boss --loglike` precision patch upstreamed
   (`evoldoers/machineboss@3943b25`); fixture log-probs now have
   full IEEE-754 round-trip precision.
+- Tier 2.5(b) empirical per-move HR for the alignment-sampling
+  primitive (`AlignNodes`): `ts/__tests__/empirical-hr.test.ts` runs
+  N=20000 draws with `mersenneTwisterRNG`, bins by canonical state
+  path, asserts per-cell empirical frequency within 4.5σ of
+  `exp(logProb)` for all bins with expected count ≥ 5.  Covers 11
+  distinct paths totalling 99.99% of mass; max observed |Z| ≈ 1.2.
+  Since `AlignSubtree`, `SplitAndAlign`, and `PruneGraftAlign` all
+  build on `AlignNodes`, this test transitively pins their
+  proposal-density correctness.  TreeScaling and BranchSliding have
+  separate empirical tests in `statistical.test.ts` (log-α
+  uniformity, logHR=0 invariant).
+- Boss Rust codegen wired in as a high-precision second oracle.
+  `experiments/oracle/rust-oracle/` codegens per-topology Rust
+  crates (`tree_AB_unary_id`, `tree_AB_binary_jc`, `tree_AB_dna_jc`,
+  `tree_ABC_binary_jc`) via `boss --codegen --rust`, builds a
+  generic stdin/stdout CLI per crate, and bakes a `log_z_exact` field
+  into every fixture from the codegen's exact-LSE Forward DP.
+  Tightens the marginal log Z agreement from 4 decimals (boss
+  `--loglike` lookup-table-LSE floor, ~1e-5) to 7 decimals (Forward
+  summation-order rounding between two correct stacks, ~1e-9).  The
+  same tightening applies to the constrained-DP "sum over partial
+  orders matches marginal" sanity checks (2-leaf and 3-leaf).
+  See `experiments/oracle/README.md` for the bake-once / run-anywhere
+  flow and `~/machineboss/docs/rust-codegen.md` for the codegen
+  internals.
 
-**Next, in order of value/effort (current as of multi-leaf landing):**
+**Next, in order of value/effort (current as of empirical-HR landing):**
 
-1. **Re-tighten oracle-test tolerances** to the actual numerical
-   floor.  Several `toBeCloseTo(_, 4)` calls were set when boss
-   truncated outputs; with the upstream patch they can move toward
-   1e-5/1e-6.  One pass per test file to find each one's real noise
-   floor.
-2. **Re-bake the older symmetric 2-leaf fixtures** with asymmetric
-   params (the new 3-leaf fixtures are already asymmetric by design;
-   several 2-leaf cases still use `r=0.5`, `t[A] == t[B]`, identical
-   leaf strings, etc., any of which can mask per-axis bugs).
-3. **N-leaf generalisation of `constrainedForwardMultiLeaf`.**
-   Currently hard-codes N=3 via explicit `(iA, iB, iC)` loops; the
-   recursive multi-axis sweep would generalise it to any N at the
-   cost of an extra layer of indirection.  Will need a 4-leaf
-   fixture to actually test it.
-4. **Tier 2.5(b) — empirical per-move HR.**  For each move and a
-   fixed `(H, H')`, run the move `N=10⁵` times from `H`, count the
-   empirical landing frequency on `H'`, check the ratio matches
-   `exp(logHR)` to MC noise.  Catches subtle proposal-density bugs
-   that the per-call HR-convention pin can't.
-5. **Tier 2.6 — SBC.**  `R≈1000` synthetic problems from the prior;
+1. **Tier 2.6 — SBC.**  `R≈1000` synthetic problems from the prior;
    compute rank of truth in marginal posterior per scalar parameter;
    pool ranks; assert flat histogram (Talts et al. 2018).  Strongest
-   single Tier-1 diagnostic still missing.
-6. **Tier 3.1 — synthetic recovery sweep beyond the smallest cell.**
+   single Tier-1 diagnostic still missing.  Note that the existing
+   simulator (`ts/simulator.ts`) is documented as *myopic* — locally
+   correct, not exactly the proper conditional path distribution.
+   Before relying on SBC rank histograms as a calibration verdict,
+   either replace the simulator with Forward DP + traceback or
+   sanity-check the existing simulator's prior draws against
+   Machine Boss marginal-likelihood expectations.
+2. **Tier 3.1 — synthetic recovery sweep beyond the smallest cell.**
    The CI artifact runs one cell of the §3.1 grid; the rest of the
    grid (n_leaves × seq_len × tree_height × indel_rate × r ×
    alphabet) is unimplemented.
-
-The JAX and Rust ports are independent of all of this and can run in
-parallel sessions; see `jax-port.md`, `rust-port.md`.
+3. **Empirical-HR coverage extension.**  The current
+   `empirical-hr.test.ts` exercises `AlignNodes` directly (the
+   alignment-resampling primitive that all higher-level moves build
+   on).  Extending to `PruneGraft` (topology-only) would close the
+   remaining gap, since topology proposals are not exercised by the
+   AlignNodes test.  Likely uses a 4-leaf history with discrete
+   prune+regraft outcomes binned by canonical tree.
 
 The JAX and Rust ports are independent of all of this and can run in
 parallel sessions; see `jax-port.md`, `rust-port.md`.

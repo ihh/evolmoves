@@ -260,4 +260,17 @@ emit_marginal_3leaf "lam008_mu011_r037_tA025_tB055_tP012_tC080_01v0v1" \
 emit_marginal_3leaf "lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1" \
     0.25 0.55 0.12 0.80 0.08 0.11 0.37 "01" "10" "1"
 
+echo "# Adding log_z_exact field via Rust codegen oracle..."
+# This step requires rust-oracle/regenerate-rust-oracle.sh to have been
+# run already, which builds per-topology Forward DP binaries from boss's
+# --codegen --rust output.  The --loglike output above used boss's
+# lookup-table log-sum-exp (4-decimal noise floor); the codegen uses
+# exact `(lo - hi).exp().ln_1p()` (1e-12 noise floor).  Tests pin the
+# tighter `log_z_exact` field where available.
+if [[ ! -x "rust-oracle/tree_AB_binary_jc/target/release/forward" ]]; then
+    echo "  rust-oracle binaries not built; run rust-oracle/regenerate-rust-oracle.sh first" >&2
+    echo "  (skipping log_z_exact step; existing fixtures retain their boss --loglike log_z values)" >&2
+else
+    python3 _emit_log_z_exact.py
+fi
 echo "# Done. Fixtures under: $(pwd)/fixtures/"

@@ -25,28 +25,49 @@ deterministic, and free of an exotic system-binary dependency.
 experiments/oracle/
   regenerate.sh                # developer-only: rebuild fixtures via boss
   _emit_marginal_2leaf.py      # alignment enumerator + boss driver
+  _emit_marginal_3leaf.py      # 3-leaf alignment enumerator
+  _emit_log_z_exact.py         # adds log_z_exact via the rust-oracle binaries
   boss-eval.ts                 # JSON-DSL evaluator for boss weight expressions
+  boss-dp.ts                   # constrained Forward DP on boss-emitted phylo HMM
+  rust-oracle/
+    regenerate-rust-oracle.sh  # codegen+build all per-topology Rust crates
+    forward_template.rs        # generic stdin/stdout forward CLI
+    tree_AB_unary_id/          # codegen output (gitignored: target/, Cargo.lock)
+    tree_AB_binary_jc/         # ditto
+    tree_AB_dna_jc/            # ditto
+    tree_ABC_binary_jc/        # ditto
   fixtures/
     raw/                       # symbolic state machines from boss
       root_unary_id.json       # boss --tkf92-root-unary-id
       branch_unary_id.json     # boss --tkf92-branch-unary-id
       tree_AB_unary_id.json    # composed (A,B) phylo-machine
     cases/                     # numerical marginal-likelihood cases
-      marginal_*.json          # tree, params, leaf lengths, log_z, per-
-                               #   alignment log-probs (from boss)
+      marginal_*.json          # tree, params, leaf lengths, log_z, log_z_exact,
+                               #   per-alignment log-probs (boss --loglike +
+                               #   exact-LSE codegen)
   README.md                    # this file
 ```
 
 ## Regenerating fixtures
 
-You need a working Machine Boss build. Either put `boss` on `PATH`, or
-pass it explicitly:
+You need a working Machine Boss build, plus a Rust toolchain
+(`cargo`).  The flow is two steps:
 
 ```bash
+# 1. Build the per-topology Rust Forward DP binaries (one-time, ~5 sec).
+BOSS=/path/to/boss ./experiments/oracle/rust-oracle/regenerate-rust-oracle.sh
+
+# 2. Bake fixtures (boss --loglike per-alignment + codegen log_z_exact).
 BOSS=/path/to/boss ./experiments/oracle/regenerate.sh
 ```
 
-The script writes deterministic JSON; commit the resulting changes.
+The Rust step writes per-topology crates under `rust-oracle/<topology>/`
+and `cargo build --release`s a `forward` CLI.  These crates and their
+build artifacts are gitignored; only the `regenerate-rust-oracle.sh`
+script and the `forward_template.rs` wrapper are checked in.
+
+`regenerate.sh` writes deterministic JSON to `fixtures/cases/`;
+commit the resulting changes.
 
 To add a new case, append a call to `emit_marginal` (or its successor)
 inside `regenerate.sh`. Each case is one self-contained JSON file
@@ -77,20 +98,36 @@ revision used.
   asserts agreement with boss's marginal-over-alignments log Z to
   4 decimals.
 
-### Boss precision
+### Two oracle precision tiers
 
-Stock upstream boss prints `--loglike` output with 6 significant
-digits (`-8.04069`-style), capping the oracle's tightness at ~5e-5.
-A small one-line patch to `src/jsonio.h` adding `setprecision(17)`
-in `toInfinitySafeString` lets boss emit full IEEE-754 round-trip
-precision; that patch lives in the local machine-boss checkout and
-its commit message documents the rationale.  With the patched boss
-the residual gap between boss's marginal log Z and evolmoves' phylo
-Forward DP is ~1e-5, set by order-of-summation differences in the
-two stacks (canonical-form orientation differs — see "open issue"
-note in `doc/plans/experimental-plan.md` §0).  The oracle test
-pins agreement to 4 decimals (1e-4), comfortable cover above this
-~1e-5 floor.
+Each `marginal_*.json` fixture carries two marginal log-likelihood
+values:
+
+- **`log_z`**: from `boss --loglike` per-alignment Forward (boss's
+  default Forward uses a lookup-table log-sum-exp,
+  `LOG_SUM_EXP_LOOKUP_MAX = 10`, which silently zeros out
+  contributions whose log-prob gap exceeds ~10 nats).  Per-alignment
+  values are then logSumExp'd across.  Noise floor: ~1e-5.
+- **`log_z_exact`**: from `boss --codegen --rust` Forward, which uses
+  exact `(lo - hi).exp().ln_1p()` log-sum-exp.  Per
+  `~/machineboss/docs/rust-codegen.md` the codegen output verifies
+  to ~1e-15 against an independent exact-LSE Python reference.
+  Noise floor when compared to evolmoves' TS Forward: ~1e-9 (set
+  by summation-order rounding between two correct stacks).
+
+Tests prefer `log_z_exact` where available; pin agreement to
+7 decimals (1e-8 cutoff) on the marginal log Z and 7 decimals on the
+constrained-DP-summed-over-partial-orders sanity check.  Per-
+partial-order bucket comparisons remain pinned to 4 decimals because
+they consume `per_alignment[*].log_p` directly from the lookup-table
+boss output.
+
+The upstream boss `setprecision(17)` patch
+(`evoldoers/machineboss@3943b25`) gives `boss --loglike` full
+IEEE-754 round-trip precision in its STDOUT serialization, which is
+necessary but not sufficient — the underlying lookup-table LSE noise
+remains.  The codegen path bypasses both the precision serialization
+and the lookup-table approximation.
 
 ### Root-distribution caveat
 

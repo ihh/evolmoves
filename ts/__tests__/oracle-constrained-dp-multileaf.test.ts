@@ -43,6 +43,7 @@ interface MultiLeafCase {
     seq_C: string;
     leaf_lengths: { A: number; B: number; C: number };
     log_z: number;
+    log_z_exact?: number;
     per_alignment: Array<{ alignment: string[]; log_p: number }>;
 }
 
@@ -123,7 +124,9 @@ describe('multi-leaf constrained Forward DP', () => {
             expect(dpLogP).toBeCloseTo(bucketLogP, 3);
         }
 
-        // Sanity: constrained DPs sum to the marginal log Z.
+        // Sanity: constrained DPs sum to the marginal log Z.  Use the
+        // exact-LSE codegen oracle (`log_z_exact`) when available;
+        // bypasses the lookup-table-LSE noise of `boss --loglike`.
         const allDpLogPs: number[] = [];
         for (const key of buckets.keys()) {
             const matches = parseMatchKey(key);
@@ -131,7 +134,12 @@ describe('multi-leaf constrained Forward DP', () => {
                 machine, ABC_TREE_SHAPE, sequences, matches,
             ));
         }
-        expect(logSumExp(allDpLogPs)).toBeCloseTo(c.log_z, 3);
+        const totalDpLogZ = logSumExp(allDpLogPs);
+        if (c.log_z_exact !== undefined) {
+            expect(totalDpLogZ).toBeCloseTo(c.log_z_exact, 7);
+        } else {
+            expect(totalDpLogZ).toBeCloseTo(c.log_z, 3);
+        }
     });
 });
 

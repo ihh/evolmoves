@@ -70,6 +70,7 @@ interface MarginalCase {
     seq_A: string;
     seq_B: string;
     log_z: number;
+    log_z_exact?: number;
     per_alignment: Array<{ alignment: string[]; log_p: number }>;
 }
 
@@ -187,6 +188,10 @@ describe('Tier 1.3 stationarity: empirical alignment marginals match boss', () =
         for (const entry of c.per_alignment) {
             partialOrderKeys.add(partialOrderKey(entry.alignment));
         }
+        // Normalise by the exact-LSE codegen marginal when available
+        // (avoids the lookup-table-LSE noise of `boss --loglike`'s
+        // log_z, which would shift each reference probability by ~4e-5).
+        const logZNorm = c.log_z_exact ?? c.log_z;
         const reference = new Map<string, number>();
         for (const key of partialOrderKeys) {
             const matchSet = new Set<string>(
@@ -195,10 +200,12 @@ describe('Tier 1.3 stationarity: empirical alignment marginals match boss', () =
             const logP = constrainedForward(
                 bossMachine, c.seq_A, c.seq_B, matchSet,
             );
-            reference.set(key, Math.exp(logP - c.log_z));
+            reference.set(key, Math.exp(logP - logZNorm));
         }
         const refSum = Array.from(reference.values())
             .reduce((a, b) => a + b, 0);
+        // With log_z_exact (exact-LSE oracle), refSum should be 1 to
+        // ~1e-9; without it, ~5e-5.  Test holds to 4 decimals either way.
         expect(refSum).toBeCloseTo(1, 4);
 
         // mersenneTwisterRNG (better statistical properties than the

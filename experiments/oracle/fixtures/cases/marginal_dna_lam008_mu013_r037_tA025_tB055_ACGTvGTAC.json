@@ -6,6 +6,8 @@
     "B": 4
   },
   "log_z": -16.742126384052764,
+  "log_z_exact": -16.74212606906716,
+  "log_z_exact_oracle": "boss-codegen-rust",
   "name": "dna_lam008_mu013_r037_tA025_tB055_ACGTvGTAC",
   "newick": "(A:0.25,B:0.55);",
   "oracle": "machine-boss",
