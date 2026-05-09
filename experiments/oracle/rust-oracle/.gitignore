@@ -1,6 +1,7 @@
-# Per-topology codegen output is fully regeneratable from
-# regenerate-rust-oracle.sh; do not commit.
-tree_AB_unary_id/
-tree_AB_binary_jc/
-tree_AB_dna_jc/
-tree_ABC_binary_jc/
+# The codegen-generated Rust sources (Cargo.toml, src/lib.rs,
+# src/bin/forward.rs) ARE checked in so that anyone with a Rust
+# toolchain can rebuild the `forward` binaries with `cargo build
+# --release` — no Machine Boss required.  Only the build artifacts
+# (target/, Cargo.lock) are gitignored.
+*/target/
+*/Cargo.lock
