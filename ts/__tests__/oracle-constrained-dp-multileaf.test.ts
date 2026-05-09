@@ -80,10 +80,18 @@ function parseMatchKey(key: string): MultiLeafMatch[] {
 }
 
 describe('multi-leaf constrained Forward DP', () => {
+    // (1,1,1), (2,1,1), (2,2,1) above; (2,2,2) below.  Bumping every
+    // axis to length 2 expands the alignment space from 101 to 409
+    // total-orders, and the partial-order lattice from ~20 to ~70-90
+    // cells (the constrained-DP test bins by partial order; the
+    // (2,2,2) cells are what get checked against the codegen marginal
+    // log Z and against the boss --loglike per-bucket sums).
     const fixtures = [
         'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0v1v0.json',
         'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v0v1.json',
         'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1.json',
+        'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v01v01.json',
+        'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v01.json',
     ];
 
     test.each(fixtures)('matches partial-order bucketing for %s', (

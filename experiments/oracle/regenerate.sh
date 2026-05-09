@@ -259,6 +259,18 @@ emit_marginal_3leaf "lam008_mu011_r037_tA025_tB055_tP012_tC080_01v0v1" \
 # while C participates in matches with the AB subtree.
 emit_marginal_3leaf "lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1" \
     0.25 0.55 0.12 0.80 0.08 0.11 0.37 "01" "10" "1"
+# (2, 2, 2) — every leaf is length 2.  409 alignments per fixture
+# (~7 min bake at ~1 sec/alignment via boss --loglike); the
+# constrained-DP test then exercises a much wider partial-order
+# lattice (~50-90 cells) than the (2,2,1) cases (~20 cells).  Two
+# fixtures: identical-leaves-but-asymmetric-tree (concentrated
+# posterior; tests that the tree-asymmetry shows up in cell weights)
+# and divergent-leaves (broad posterior; tests the DP across many
+# similar-mass cells).
+emit_marginal_3leaf "lam008_mu011_r037_tA025_tB055_tP012_tC080_01v01v01" \
+    0.25 0.55 0.12 0.80 0.08 0.11 0.37 "01" "01" "01"
+emit_marginal_3leaf "lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v01" \
+    0.25 0.55 0.12 0.80 0.08 0.11 0.37 "01" "10" "01"
 
 echo "# Adding log_z_exact field via Rust codegen oracle..."
 # This step requires rust-oracle/regenerate-rust-oracle.sh to have been

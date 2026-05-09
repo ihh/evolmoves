@@ -75,8 +75,14 @@ def boss_loglike(boss, newick, params_path, alignment):
         json.dump(leaves_doc, f)
         leaves_path = f.name
     try:
+        # `--pair-sep ":" --pair-delim "{}"` reverts to the legacy
+        # pair-token format used by older fixtures (`{a:b}:c`), so we
+        # can re-bake against new boss versions whose default switched
+        # to JSON-array-style tokens (`[a,b],c`) in commit 68dc504.
         proc = subprocess.run(
             [boss,
+             '--pair-sep', ':',
+             '--pair-delim', '{}',
              '--tkf92-root-binary-jc', '=>',
              '--begin',
              '--tkf92-branch-binary-jc',
