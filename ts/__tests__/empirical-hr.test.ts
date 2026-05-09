@@ -1,208 +1,297 @@
 /**
- * Tier 2.5(b) — empirical per-move Hastings-ratio consistency.
+ * Tier 2.5(b) — analytical per-move proposal-density check for `AlignNodes`.
  *
- * For a stochastic move kernel, the empirical proposal frequency of
- * each output should match the kernel's reported `logProb` for that
- * draw to within Monte Carlo error.  Catches subtle proposal-density
- * bugs that the per-call analytical pin (`statistical.test.ts`) can't,
- * because the analytical pin only verifies the math is internally
- * consistent with one specific code path — both sides could be wrong
- * in the same direction.
+ * For a 2-leaf joint pair HMM (TKF92 SMIDE) at branch length `t`, every
+ * total-order alignment between the leaves corresponds to exactly one
+ * SMIDE state path.  So we can:
  *
- * Target: `AlignNodes`.  It is the simplest genuinely-stochastic move
- * exposed in the API: Forward + traceback on the joint pair HMM,
- * returning `(statePath, history, logProb)`.  Each call samples a
- * statePath; `logProb` is the proposal density of THAT specific path
- * (not a marginal over canonical alignments).  So we can bin by
- * statePath, expect identical `logProb` across calls in a bin, and
- * compare empirical bin frequency to `exp(logProb)`.
+ *   1.  ENUMERATE every alignment (the boss-phylo `per_alignment` list
+ *       on each marginal fixture is exhaustive — it lists every
+ *       column-token sequence consistent with the leaves; we just need
+ *       its set of alignments, not its boss-derived log_p values,
+ *       which use a different root distribution and don't directly
+ *       apply to the SMIDE joint).
+ *   2.  For each alignment, convert to a SMIDE state path and compute
+ *       the analytical proposal density
+ *           Q_analytical(path | leaves) = exp(
+ *               logPathProb(jointHMM, path, seqA_pswm, seqB_pswm)
+ *               - SmideForwardMatrix.getLogForward())
+ *       This uses `logPathProb` (transition × emission weights, in
+ *       absolute form) and `SmideForwardMatrix.getLogForward` (marginal
+ *       Z) — a code path completely independent of `AlignNodes` and
+ *       `logAlignNodesProb`, both of which use the odds-ratio
+ *       formulation.  Catches bugs that would be invisible to
+ *       AlignNodes-vs-logAlignNodesProb internal-consistency checks.
  *
- * Why this matters as a kernel-wide test: `AlignNodes` is the building
- * block that `AlignSubtree`, `SplitAndAlign`, and `PruneGraftAlign`
- * all stand on.  If `AlignNodes` samples in a way consistent with its
- * own reported `logProb`, the entire move-kernel stack inherits that
- * guarantee.
+ *   3.  Verify Σ Q_analytical ≈ 1 (the proposal density is a proper
+ *       probability distribution over SMIDE state paths).
  *
- * Path diversity: we deliberately pick a problem where many paths
- * have non-trivial probability — short asymmetric DNA leaves with no
- * guaranteed-match column, longish branch, moderate indel rates,
- * `r != 0.5`.  This avoids the "one match-only path absorbs all mass"
- * degenerate case.
+ *   4.  Sample N times via `AlignNodes`, bin by canonical state path,
+ *       check empirical frequency ≈ Q_analytical per cell (Bonferroni
+ *       Z-test, E[count]>=5 filter).
+ *
+ *   5.  For each unique path AlignNodes samples, verify its reported
+ *       `logProb` ≈ log Q_analytical (the per-call analytical pin
+ *       previously in `statistical.test.ts` covers this against
+ *       `logAlignNodesProb`, which uses the same odds-ratio form;
+ *       this re-asserts it against the absolute-form `logPathProb`).
+ *
+ * Slow-tight mode: `EMPIRICAL_HR_N_SAMPLES=200000` re-runs at higher N
+ * to shrink MC noise.  The analytical sum-to-1 and per-call logProb
+ * checks are unaffected by N.
  */
-import { History, parseTreeAndMSA, DeleteBranch } from '../history';
+import * as fs from 'fs';
+import * as path from 'path';
+import { parseTreeAndMSA, DeleteBranch } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { AlignNodes } from '../mcmc';
-import { TKF92Params, TKF92IndelParams } from '../tkf';
+import { TKF92Params, TKF92JointPairHMM } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { mersenneTwisterRNG } from '../rng';
+import { PairwiseAlignment } from '../pairalign';
+import {
+    SmideStatePath, SmideStateIndex, SmideForwardMatrix,
+} from '../smide';
+import { FullEnvelope } from '../envelope';
+import { logPathProb } from '../hmm';
+import { logHistoryRootPSWM } from '../felsenstein';
 
-const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
+const FIXTURE_ROOT = path.join(
+    __dirname, '..', '..', 'experiments', 'oracle', 'fixtures',
+);
 
-function dnaParams(opts: Partial<TKF92IndelParams> = {}): TKF92Params {
-    const mapping = createDummyAlphabetMapping(dnaAlphabet);
-    const matrix = new DenseRateMatrix(mapping);
-    for (let i = 0; i < 4; i++) {
-        for (let j = 0; j < 4; j++) {
-            if (i !== j) matrix.setRate(i, j, 0.15);
+const ALPHABETS: Record<string, Alphabet> = {
+    binary: ['0', '1'],
+    dna:    ['A', 'C', 'G', 'T'],
+};
+
+interface MarginalCase {
+    name: string;
+    newick: string;
+    params: Record<string, number>;
+    leaf_alphabet: 'binary' | 'dna';
+    seq_A: string;
+    seq_B: string;
+    log_z: number;
+    log_z_exact: number;
+    per_alignment: Array<{ alignment: string[]; log_p: number }>;
+}
+
+function paramsFor(
+    alphabetName: 'binary' | 'dna',
+    lambda: number, mu: number, r: number,
+): TKF92Params {
+    const alph = ALPHABETS[alphabetName];
+    const k = alph.length;
+    const mapping = createDummyAlphabetMapping(alph);
+    const eqm = new Array(k).fill(1 / k);
+    const Q = new DenseRateMatrix(mapping, eqm);
+    const off = 1 / k;
+    for (let i = 0; i < k; i++) {
+        for (let j = 0; j < k; j++) {
+            if (i !== j) Q.setRate(i, j, off);
         }
     }
-    matrix.setNegativeDiagonal();
-    return {
-        sub: matrix,
-        indel: {
-            lambda: opts.lambda ?? 0.15,
-            mu:     opts.mu     ?? 0.18,
-            r:      opts.r      ?? 0.4,
-        },
-    };
+    Q.setNegativeDiagonal();
+    return { sub: Q, indel: { lambda, mu, r } };
 }
 
-interface EmpiricalCase {
-    name: string;
-    seq_a: string;
-    seq_b: string;
-    branch_a: number;
-    branch_b: number;
-    indel: Partial<TKF92IndelParams>;
-    seed: number;
+/**
+ * Convert a column-token alignment (boss legacy format `<a>:<b>`) into
+ * the canonical SMIDE state path for that alignment, in the same
+ * orientation used by `AlignNodes` (m as ancestor / X-axis, x as
+ * descendant / Y-axis):
+ *   `a:b` (both)   -> M
+ *   `a:`  (A only) -> D   (X emits, Y doesn't)
+ *   `:b`  (B only) -> I   (Y emits, X doesn't)
+ * Plus implicit S at start and E at end.
+ */
+function alignmentToSmidePath(tokens: string[]): SmideStatePath {
+    const path: SmideStatePath = [SmideStateIndex.SmideStateS];
+    for (const tok of tokens) {
+        const ci = tok.indexOf(':');
+        const a = tok.substring(0, ci);
+        const b = tok.substring(ci + 1);
+        if (a !== '' && b !== '') path.push(SmideStateIndex.SmideStateM);
+        else if (a !== '') path.push(SmideStateIndex.SmideStateD);
+        else path.push(SmideStateIndex.SmideStateI);
+    }
+    path.push(SmideStateIndex.SmideStateE);
+    return path;
 }
 
-const CASES: EmpiricalCase[] = [
-    {
-        // Asymmetric indel rates with non-overlapping leaves.  Match-only
-        // path takes ~94% mass; remaining ~6% spread over ~10 indel
-        // permutations including longer "insert + delete" paths.
-        name: 'asymmetric AC/GT, lambda=0.15 mu=0.18 r=0.4',
-        seq_a: 'AC', seq_b: 'GT',
-        branch_a: 0.8, branch_b: 0.6,
-        indel: { lambda: 0.15, mu: 0.18, r: 0.4 },
-        seed: 424242,
-    },
-    {
-        // Higher-r companion (longer fragments make I-runs and D-runs
-        // more probable), shorter branches.  Different cell topology
-        // for the empirical histogram, exercising distinct transition
-        // weights from the first case.
-        name: 'high-r AGT/CT, lambda=0.10 mu=0.13 r=0.7',
-        seq_a: 'AGT', seq_b: 'CT',
-        branch_a: 0.4, branch_b: 0.5,
-        indel: { lambda: 0.10, mu: 0.13, r: 0.7 },
-        seed: 19191,
-    },
-];
+describe('AlignNodes proposal density vs analytical (SMIDE-joint, two TS code paths)', () => {
+    const fixtures = [
+        // 2-leaf binary length-2 (13 alignments).  Identical and
+        // divergent leaves cover the peaked + spread posterior cases.
+        'marginal_binary_lam010_mu012_r050_tA030_tB040_01v01.json',
+        'marginal_binary_lam010_mu012_r050_tA030_tB040_01v10.json',
+        // 2-leaf binary length-4 (321 alignments).  Stresses the
+        // analytical machinery on a wider posterior; ~25 cells pass
+        // the E[count]>=5 filter at the default N=20000.
+        'marginal_binary_lam008_mu013_r037_tA025_tB055_0011v1010.json',
+        'marginal_binary_lam010_mu012_r050_tA030_tB040_0011v1100.json',
+        // 2-leaf DNA length-4 (321 alignments).  Same width as the
+        // binary length-4 cases but with σ=4 emission alphabet, so
+        // the per-cell match probabilities are smaller and the test
+        // runs over a different region of parameter space.
+        'marginal_dna_lam005_mu006_r050_tA020_tB030_ACGTvTGCA.json',
+        'marginal_dna_lam008_mu013_r037_tA025_tB055_ACGTvGTAC.json',
+    ];
 
-describe('AlignNodes empirical proposal density', () => {
-    test.each(CASES)('per-path empirical freq matches logProb to MC error: $name', (c: EmpiricalCase) => {
-        const params = dnaParams(c.indel);
-        // Build a left-aligned MSA: each leaf row pads its sequence with
-        // trailing gaps to the max length; the root row is all `*`.  This
-        // is just the *initial* alignment that constructs `history`; the
-        // empirical test repeatedly resamples a new path via AlignNodes
-        // from the same root- and leaf-sequence inputs, so the precise
-        // initial alignment doesn't affect the test's distribution.
-        const L = Math.max(c.seq_a.length, c.seq_b.length);
-        const padA = c.seq_a + '-'.repeat(L - c.seq_a.length);
-        const padB = c.seq_b + '-'.repeat(L - c.seq_b.length);
+    test.each(fixtures)('analytical vs empirical for %s', (fixtureName: string) => {
+        const c = JSON.parse(fs.readFileSync(
+            path.join(FIXTURE_ROOT, 'cases', fixtureName), 'utf8',
+        )) as MarginalCase;
+
+        // ---- Build evolmoves history matching the fixture. ----
+        const m = c.newick.match(/^\(A:([0-9.eE+-]+),B:([0-9.eE+-]+)\);$/);
+        if (!m) throw new Error(`unexpected newick: ${c.newick}`);
+        const tA = parseFloat(m[1]);
+        const tB = parseFloat(m[2]);
+        const lambda = c.params['insRate'];
+        const mu = c.params['delRate'];
+        const r = c.params['r'];
+        const alphabetName = c.leaf_alphabet;
+        const params = paramsFor(alphabetName, lambda, mu, r);
+        const alphabet = ALPHABETS[alphabetName];
+
+        const L = Math.max(c.seq_A.length, c.seq_B.length);
+        const padA = c.seq_A + '-'.repeat(L - c.seq_A.length);
+        const padB = c.seq_B + '-'.repeat(L - c.seq_B.length);
         const history = parseTreeAndMSA(
-            `(a:${c.branch_a},b:${c.branch_b})r;`,
+            `(a:${tA},b:${tB})r;`,
             new Map([
                 ['a', padA],
                 ['b', padB],
                 ['r', '*'.repeat(L)],
             ]),
-            dnaAlphabet,
+            alphabet,
         ).history;
-        const r = history.nodeName.nameToNode.get('r')!;
-        const a = history.nodeName.nameToNode.get('a')!;
-        const [hist_r, hist_a, l_ra, a_ra] = DeleteBranch(r, a, history);
+        const r_node = history.nodeName.nameToNode.get('r')!;
+        const a_node = history.nodeName.nameToNode.get('a')!;
+        const b_node = history.nodeName.nameToNode.get('b')!;
+        const [hist_r1, hist_a, l_ra,] = DeleteBranch(r_node, a_node, history);
+        const [, hist_b, l_rb,] = DeleteBranch(r_node, b_node, hist_r1);
+        const lmx = l_ra + l_rb;
+        const emptyGuide = new PairwiseAlignment(
+            [], c.seq_A.length, c.seq_B.length);
 
-        const N = 20000;
-        const rng = mersenneTwisterRNG(c.seed);
-        const VERBOSE = process.env.EMPIRICAL_HR_VERBOSE === '1';
+        // ---- Build SMIDE-joint Forward independently (the analytical
+        //      reference for AlignNodes' proposal density). ----
+        const seqA_pswm = logHistoryRootPSWM(hist_a, a_node, params.sub);
+        const seqB_pswm = logHistoryRootPSWM(hist_b, b_node, params.sub);
+        const jointHMM = new TKF92JointPairHMM(params, lmx);
+        const env = FullEnvelope(seqA_pswm.length, seqB_pswm.length, 5);
+        const fwd = new SmideForwardMatrix(jointHMM, seqA_pswm, seqB_pswm, env);
+        const logZ_smide = fwd.getLogForward();
+        expect(Number.isFinite(logZ_smide)).toBe(true);
 
-        // Bin samples by canonical state-path string; record the reported
-        // logProb (must be identical across all draws of the same path).
+        // ---- Enumerate analytical Q for every alignment in fixture. ----
+        const analytical = new Map<string, number>();      // path-key -> Q
+        const analyticalLog = new Map<string, number>();   // path-key -> log Q
+        for (const entry of c.per_alignment) {
+            const phi = alignmentToSmidePath(entry.alignment);
+            const key = phi.join(',');
+            const lpAbs = logPathProb(jointHMM, phi, seqA_pswm, seqB_pswm);
+            const logQ = lpAbs - logZ_smide;
+            analytical.set(key, Math.exp(logQ));
+            analyticalLog.set(key, logQ);
+        }
+
+        // ---- (3) Sum-to-1 sanity: Q is a proper probability distribution.
+        const refSum = Array.from(analytical.values())
+            .reduce((s, p) => s + p, 0);
+        expect(refSum).toBeCloseTo(1, 12);
+
+        // ---- (4) Empirical sampling check. ----
+        const N = parseInt(
+            process.env.EMPIRICAL_HR_N_SAMPLES ?? '20000', 10);
+        const rng = mersenneTwisterRNG(
+            424242 + fixtureName.split('').reduce(
+                (s, ch) => (s * 31 + ch.charCodeAt(0)) | 0, 1));
         const counts = new Map<string, number>();
-        const logProbs = new Map<string, number>();
+        const reportedLog = new Map<string, number>();
         for (let i = 0; i < N; i++) {
             const [phi, , logProb] = AlignNodes(
-                rng, r, a, hist_r, hist_a, l_ra, a_ra, Infinity, null, params,
+                rng, a_node, b_node, hist_a, hist_b, lmx,
+                emptyGuide, Infinity, null, params,
             );
             const key = phi.join(',');
             counts.set(key, (counts.get(key) ?? 0) + 1);
-            const prev = logProbs.get(key);
-            if (prev === undefined) {
-                logProbs.set(key, logProb);
-            } else {
-                // Sanity: same path -> same reported logProb.  If this
-                // ever fires, AlignNodes is reporting a path-dependent
-                // log-prob inconsistently across draws of the same path.
-                expect(logProb).toBeCloseTo(prev, 10);
+            if (!reportedLog.has(key)) {
+                reportedLog.set(key, logProb);
+                // ---- (5) Per-path analytical pin: AlignNodes' reported
+                //      logProb (odds-ratio path) == analytical logQ
+                //      (absolute-form path).
+                const expectedLogQ = analyticalLog.get(key);
+                if (expectedLogQ === undefined) {
+                    throw new Error(
+                        `AlignNodes returned a path not in fixture's ` +
+                        `enumeration: ${key}`);
+                }
+                // Floor: floating-point summation-order rounding only.
+                // Both are exact-LSE in TS (different formulations of
+                // the same scalar quantity).  10 decimals (5e-11) holds.
+                expect(logProb).toBeCloseTo(expectedLogQ, 10);
             }
         }
 
-        // Sanity: enough path diversity for the test to be meaningful.
-        // If only one or two cells are populated the comparison is
-        // degenerate.  Five is a soft floor; for these params we
-        // typically see ~6-12 distinct paths.
-        expect(counts.size).toBeGreaterThanOrEqual(5);
-
-        // Sanity: probabilities sum to ~1.  We've enumerated by sampling,
-        // so this only catches cells we never visited; cells with
-        // expected p << 1/N are fine to miss.  But the visited cells
-        // should account for >= 99% of mass.
-        const totalReportedMass = Array.from(logProbs.values())
-            .reduce((s, lp) => s + Math.exp(lp), 0);
-        expect(totalReportedMass).toBeGreaterThan(0.99);
-        expect(totalReportedMass).toBeLessThan(1.0001);
-
-        // Per-cell Bonferroni-corrected Z-test.  For each cell with at
-        // least a few expected counts, the binomial test statistic
-        //   Z_i = (K_i - N p_i) / sqrt(N p_i (1 - p_i))
-        // should be in (-z*, z*) where z* corresponds to α/numCells.
-        // α = 0.01, numCells <= ~20: z* ~ 3.5.  We use 4.5 as a safe
-        // ceiling that accommodates rare excursions; the test fails
-        // hard if a cell drifts >4.5σ from its predicted frequency.
-        const Z_THRESHOLD = 4.5;
+        // ---- Per-cell Bonferroni-corrected Z-test, with E[count] >= 5
+        //      rare-event filter.
+        const numCellsTotal = analytical.size;
         let testedCells = 0;
-        for (const [key, K] of counts) {
-            const p = Math.exp(logProbs.get(key)!);
+        let maxZ = 0;
+        for (const [key, p] of analytical) {
             const expected = N * p;
-            // Skip cells with expected count < 5 — Z-approximation
-            // breaks down in that regime; one-cell-low won't flag a
-            // bug in the move kernel anyway.
             if (expected < 5) continue;
+            const K = counts.get(key) ?? 0;
             const sd = Math.sqrt(N * p * (1 - p));
-            const Z = (K - expected) / sd;
-            if (Math.abs(Z) >= Z_THRESHOLD) {
-                throw new Error(
-                    `cell ${JSON.stringify(key)}: |Z|=${Math.abs(Z).toFixed(2)} ` +
-                    `(K=${K}, expected=${expected.toFixed(1)}, ` +
-                    `p=${p.toFixed(5)}, sd=${sd.toFixed(2)}, threshold=${Z_THRESHOLD})`
-                );
-            }
+            const Z = Math.abs((K - expected) / sd);
+            if (Z > maxZ) maxZ = Z;
             testedCells++;
         }
-        // At least 3 cells in the Z-testable regime — otherwise the
-        // assertion isn't meaningful even if every individual one passes.
-        expect(testedCells).toBeGreaterThanOrEqual(3);
+        const Z_THRESHOLD = testedCells > 0
+            ? Math.sqrt(2) * inverseErfApprox(1 - 0.01 / testedCells)
+            : 4;
 
-        if (VERBOSE) {
-            const rows = Array.from(counts.entries()).map(([k, K]) => {
-                const p = Math.exp(logProbs.get(k)!);
-                const expected = N * p;
-                const sd = Math.sqrt(N * p * (1 - p));
-                const Z = (K - expected) / sd;
-                return { path: k, K, p, expected, Z };
-            }).sort((x, y) => y.K - x.K);
-            console.log(`N=${N}, cells=${counts.size}, tested=${testedCells}, totalP=${totalReportedMass}`);
-            for (const r of rows) {
-                console.log(
-                    `  K=${String(r.K).padStart(5)} p=${r.p.toFixed(5)} ` +
-                    `Np=${r.expected.toFixed(1).padStart(7)} Z=${r.Z.toFixed(2).padStart(6)} ` +
-                    `path=${r.path}`,
-                );
+        // Expected-TV under exact iid sampling, ×3 for ~3σ envelope.
+        // Same derivation as oracle-stationarity.test.ts.
+        let expectedTv = 0;
+        for (const p of analytical.values()) {
+            if (p > 0 && p < 1) {
+                expectedTv += Math.sqrt(2 / Math.PI) *
+                              Math.sqrt(p * (1 - p) / N);
             }
         }
+        expectedTv *= 0.5;
+        let l1 = 0;
+        for (const [key, p] of analytical) {
+            const phat = (counts.get(key) ?? 0) / N;
+            l1 += Math.abs(phat - p);
+        }
+        const tv = l1 / 2;
+
+        if (process.env.EMPIRICAL_HR_VERBOSE === '1') {
+            console.log(
+                `${fixtureName}: ` +
+                `cells_total=${numCellsTotal}, tested=${testedCells}, ` +
+                `maxZ=${maxZ.toFixed(2)} / cutoff ${Z_THRESHOLD.toFixed(2)}, ` +
+                `tv=${tv.toFixed(4)} / threshold ${(3 * expectedTv).toFixed(4)}`,
+            );
+        }
+
+        expect(testedCells).toBeGreaterThanOrEqual(3);
+        expect(maxZ).toBeLessThan(Z_THRESHOLD);
+        expect(tv).toBeLessThan(3 * expectedTv);
     });
 });
+
+/** Approximate inverse erf (Winitzki 2008). */
+function inverseErfApprox(x: number): number {
+    const a = 0.147;
+    const ln = Math.log(1 - x * x);
+    const t1 = 2 / (Math.PI * a) + ln / 2;
+    const t2 = ln / a;
+    return Math.sign(x) * Math.sqrt(Math.sqrt(t1 * t1 - t2) - t1);
+}
