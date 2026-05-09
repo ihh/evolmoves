@@ -11,6 +11,8 @@
     "C"
   ],
   "log_z": -9.282207613847621,
+  "log_z_exact": -9.28216576585782,
+  "log_z_exact_oracle": "boss-codegen-rust",
   "name": "lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1",
   "newick": "((A:0.25,B:0.55)P:0.12,C:0.80)R;",
   "oracle": "machine-boss",

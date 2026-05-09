@@ -60,6 +60,8 @@ interface MarginalCase {
     seq_B?: string;
     leaf_seq_template?: string;
     log_z: number;
+    log_z_exact?: number;
+    log_z_exact_oracle?: string;
     per_alignment: Array<{ alignment: string[]; log_p: number }>;
     oracle: string;
     oracle_version: string;
@@ -310,14 +312,24 @@ describe('oracle fixtures (numerical cases)', () => {
                     params, tA, tB, seqA, seqB, eqm, rootDist, kMax,
                 );
             }
-            // Floor: ~3e-5 on the DNA fixtures and ~9e-6 on
-            // longer-leaf binary, set by canonical-form-orientation
-            // differences between evolmoves' synchronised 2-branch
-            // phylo DP and boss's --phylo-tree-string composition
-            // (both compute the same Forward sum, in different
-            // orders).  4 decimals (5e-5 cutoff) clears all 18
-            // current cases.
-            expect(logZ).toBeCloseTo(c.log_z, 4);
+            // Compare against the exact-LSE Rust-codegen oracle
+            // (`log_z_exact`) when available — a much tighter floor
+            // than the original `log_z` from `boss --loglike`'s
+            // lookup-table LSE.  Fixtures baked before the codegen
+            // landing fall back to `log_z` at 4-decimal tolerance.
+            if (c.log_z_exact !== undefined) {
+                // Floor: floating-point summation-order noise between
+                // evolmoves' Felsenstein-over-alignments TS Forward
+                // (explicit sum over root length × per-branch
+                // conditional pair HMM Forwards) and the codegen's
+                // Rust Forward (boss-composed phylo HMM, exact LSE).
+                // Both compute the same algebraic quantity in
+                // different orders.  Worst observed gap is ~1.3e-8
+                // (DNA, |seq|=4); 7 decimals (5e-8) holds.
+                expect(logZ).toBeCloseTo(c.log_z_exact, 7);
+            } else {
+                expect(logZ).toBeCloseTo(c.log_z, 4);
+            }
         },
         30000,
     );

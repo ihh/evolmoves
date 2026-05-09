@@ -31,6 +31,7 @@ interface MarginalCase {
     seq_A: string;
     seq_B: string;
     log_z: number;
+    log_z_exact?: number;
     per_alignment: Array<{ alignment: string[]; log_p: number }>;
 }
 
@@ -124,11 +125,12 @@ describe('constrained Forward DP on boss phylo HMM', () => {
                 machine, c.seq_A, c.seq_B, matchSet,
             );
             const bucketLogP = logSumExp(logPs);
-            // Expected: dpLogP === bucketLogP up to summation order.
-            // Tolerance 1e-4 matches the oracle.test.ts marginal log Z
-            // ceiling (boss's per-alignment Forwards and our DP
-            // accumulate rounding in different orders; for length-4
-            // fixtures the gap settles at ~4e-5).
+            // Floor is set by accumulated double-rounding, not boss
+            // precision: boss ran a Forward per total-order alignment
+            // and we logSumExp across; our DP runs one constrained
+            // Forward over the partial-order; the two summation orders
+            // differ in low bits.  Worst observed difference (length-4
+            // DNA fixtures) is ~4e-5; tolerance of 5e-5 holds.
             expect(dpLogP).toBeCloseTo(bucketLogP, 4);
         }
 
@@ -143,6 +145,15 @@ describe('constrained Forward DP on boss phylo HMM', () => {
             ));
         }
         const totalDpLogZ = logSumExp(allDpLogPs);
-        expect(totalDpLogZ).toBeCloseTo(c.log_z, 4);
+        // Compare against the exact-LSE Rust-codegen oracle when
+        // available — bypasses the boss --loglike lookup-table-LSE
+        // noise that bottlenecks the per-bucket comparison above.
+        // The DP-vs-codegen agreement floor here is set by TS Forward
+        // summation-order rounding; ~1e-9 in practice.
+        if (c.log_z_exact !== undefined) {
+            expect(totalDpLogZ).toBeCloseTo(c.log_z_exact, 7);
+        } else {
+            expect(totalDpLogZ).toBeCloseTo(c.log_z, 4);
+        }
     });
 });
