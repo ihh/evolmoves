@@ -2623,6 +2623,10 @@ pub fn precompute_log_weights(p: &Params) -> Vec<f64> {
     out
 }
 
+pub const NUM_SILENT: usize = 833;
+pub const NUM_EMIT: usize = 4806;
+pub const NUM_BUCKETS: usize = 5639;
+
 const SILENT_TRANSITIONS: &[(u32, u32, u32)] = &[
     (0, 1, 0),
     (2, 3, 10),
@@ -3459,8 +3463,844 @@ const SILENT_TRANSITIONS: &[(u32, u32, u32)] = &[
     (497, 498, 5638),
 ];
 
-const NUM_DELTA: usize = 7;
-const DELTA_VEC: [[u8; 3]; NUM_DELTA] = [
+const SILENT_TRANSITIONS_BWD: &[(u32, u32, u32)] = &[
+    (497, 498, 5638),
+    (496, 497, 5637),
+    (495, 497, 5632),
+    (494, 496, 5631),
+    (494, 495, 5630),
+    (493, 497, 5627),
+    (493, 494, 5626),
+    (492, 497, 5551),
+    (491, 494, 5550),
+    (490, 492, 5547),
+    (489, 492, 5532),
+    (488, 491, 5529),
+    (487, 490, 5526),
+    (486, 487, 5522),
+    (486, 489, 5523),
+    (485, 486, 5519),
+    (484, 491, 5509),
+    (484, 488, 5508),
+    (484, 485, 5507),
+    (484, 493, 5510),
+    (483, 484, 5461),
+    (483, 493, 5462),
+    (482, 483, 5431),
+    (482, 491, 5432),
+    (481, 482, 5416),
+    (480, 481, 5412),
+    (480, 488, 5413),
+    (479, 486, 5409),
+    (478, 479, 5398),
+    (478, 493, 5400),
+    (478, 480, 5399),
+    (477, 480, 5359),
+    (477, 478, 5358),
+    (476, 479, 5349),
+    (476, 477, 5348),
+    (475, 486, 5345),
+    (474, 493, 5336),
+    (474, 480, 5335),
+    (474, 475, 5334),
+    (473, 480, 5295),
+    (473, 474, 5294),
+    (472, 475, 5285),
+    (472, 473, 5284),
+    (471, 486, 5281),
+    (470, 480, 5271),
+    (470, 471, 5270),
+    (470, 493, 5272),
+    (469, 470, 5230),
+    (469, 480, 5231),
+    (468, 471, 5221),
+    (468, 469, 5220),
+    (467, 486, 5217),
+    (466, 467, 5206),
+    (466, 480, 5207),
+    (466, 493, 5208),
+    (465, 466, 5166),
+    (465, 480, 5167),
+    (464, 467, 5157),
+    (464, 465, 5156),
+    (463, 486, 5153),
+    (462, 480, 5143),
+    (462, 493, 5144),
+    (462, 463, 5142),
+    (461, 462, 5102),
+    (461, 480, 5103),
+    (460, 463, 5093),
+    (460, 461, 5092),
+    (459, 486, 5089),
+    (458, 480, 5079),
+    (458, 459, 5078),
+    (458, 493, 5080),
+    (457, 458, 5038),
+    (457, 480, 5039),
+    (456, 459, 5029),
+    (456, 457, 5028),
+    (455, 486, 5025),
+    (454, 455, 5014),
+    (454, 480, 5015),
+    (454, 493, 5016),
+    (453, 480, 4975),
+    (453, 454, 4974),
+    (452, 455, 4965),
+    (452, 453, 4964),
+    (451, 486, 4961),
+    (450, 493, 4952),
+    (450, 451, 4950),
+    (450, 480, 4951),
+    (449, 480, 4911),
+    (449, 450, 4910),
+    (448, 451, 4901),
+    (448, 449, 4900),
+    (447, 486, 4897),
+    (446, 493, 4888),
+    (446, 480, 4887),
+    (446, 447, 4886),
+    (445, 480, 4847),
+    (445, 446, 4846),
+    (444, 447, 4837),
+    (444, 445, 4836),
+    (443, 486, 4833),
+    (442, 443, 4822),
+    (442, 493, 4824),
+    (442, 480, 4823),
+    (441, 442, 4782),
+    (441, 480, 4783),
+    (440, 441, 4772),
+    (440, 443, 4773),
+    (439, 486, 4769),
+    (438, 493, 4760),
+    (438, 480, 4759),
+    (438, 439, 4758),
+    (437, 438, 4718),
+    (437, 480, 4719),
+    (436, 439, 4709),
+    (436, 437, 4708),
+    (435, 497, 4705),
+    (434, 435, 4704),
+    (433, 486, 4701),
+    (432, 433, 4692),
+    (431, 432, 4688),
+    (431, 434, 4689),
+    (430, 494, 4685),
+    (429, 430, 4682),
+    (428, 494, 4679),
+    (427, 494, 4676),
+    (426, 494, 4673),
+    (425, 428, 4670),
+    (424, 427, 4667),
+    (423, 426, 4664),
+    (422, 493, 4661),
+    (422, 484, 4660),
+    (421, 428, 4631),
+    (421, 422, 4630),
+    (420, 421, 4615),
+    (419, 493, 4612),
+    (419, 484, 4611),
+    (418, 427, 4582),
+    (418, 419, 4581),
+    (417, 418, 4566),
+    (416, 484, 4562),
+    (416, 493, 4563),
+    (415, 426, 4533),
+    (415, 416, 4532),
+    (414, 415, 4517),
+    (413, 494, 4514),
+    (412, 494, 4511),
+    (411, 494, 4508),
+    (410, 494, 4505),
+    (409, 497, 4502),
+    (408, 494, 4501),
+    (407, 494, 4498),
+    (406, 486, 4495),
+    (405, 406, 4486),
+    (404, 493, 4483),
+    (404, 476, 4482),
+    (403, 480, 4453),
+    (403, 404, 4452),
+    (402, 403, 4443),
+    (401, 420, 4439),
+    (401, 425, 4440),
+    (400, 493, 4436),
+    (400, 476, 4435),
+    (399, 400, 4405),
+    (399, 401, 4406),
+    (398, 399, 4396),
+    (397, 417, 4392),
+    (397, 424, 4393),
+    (396, 476, 4388),
+    (396, 493, 4389),
+    (395, 397, 4359),
+    (395, 396, 4358),
+    (394, 395, 4349),
+    (393, 414, 4345),
+    (393, 423, 4346),
+    (392, 476, 4341),
+    (392, 493, 4342),
+    (391, 392, 4311),
+    (391, 393, 4312),
+    (390, 391, 4302),
+    (389, 486, 4299),
+    (388, 389, 4290),
+    (387, 493, 4287),
+    (387, 472, 4286),
+    (386, 387, 4256),
+    (386, 480, 4257),
+    (385, 386, 4247),
+    (384, 472, 4243),
+    (384, 493, 4244),
+    (383, 384, 4213),
+    (383, 401, 4214),
+    (382, 383, 4204),
+    (381, 472, 4200),
+    (381, 493, 4201),
+    (380, 381, 4170),
+    (380, 397, 4171),
+    (379, 380, 4161),
+    (378, 493, 4158),
+    (378, 472, 4157),
+    (377, 378, 4127),
+    (377, 393, 4128),
+    (376, 377, 4118),
+    (375, 492, 4115),
+    (374, 491, 4112),
+    (373, 428, 4109),
+    (372, 427, 4106),
+    (371, 426, 4103),
+    (370, 486, 4100),
+    (369, 370, 4091),
+    (368, 493, 4088),
+    (368, 468, 4087),
+    (367, 368, 4057),
+    (367, 480, 4058),
+    (366, 367, 4048),
+    (365, 493, 4045),
+    (365, 468, 4044),
+    (364, 365, 4014),
+    (364, 401, 4015),
+    (363, 364, 4005),
+    (362, 468, 4001),
+    (362, 493, 4002),
+    (361, 397, 3972),
+    (361, 362, 3971),
+    (360, 361, 3962),
+    (359, 468, 3958),
+    (359, 493, 3959),
+    (358, 393, 3929),
+    (358, 359, 3928),
+    (357, 358, 3919),
+    (356, 486, 3916),
+    (355, 356, 3907),
+    (354, 464, 3903),
+    (354, 493, 3904),
+    (353, 480, 3874),
+    (353, 354, 3873),
+    (352, 353, 3864),
+    (351, 464, 3860),
+    (351, 493, 3861),
+    (350, 351, 3830),
+    (350, 401, 3831),
+    (349, 350, 3821),
+    (348, 464, 3817),
+    (348, 493, 3818),
+    (347, 397, 3788),
+    (347, 348, 3787),
+    (346, 347, 3778),
+    (345, 493, 3775),
+    (345, 464, 3774),
+    (344, 345, 3744),
+    (344, 393, 3745),
+    (343, 344, 3735),
+    (342, 486, 3732),
+    (341, 342, 3723),
+    (340, 460, 3719),
+    (340, 493, 3720),
+    (339, 480, 3690),
+    (339, 340, 3689),
+    (338, 339, 3680),
+    (337, 460, 3676),
+    (337, 493, 3677),
+    (336, 337, 3646),
+    (336, 401, 3647),
+    (335, 336, 3637),
+    (334, 460, 3633),
+    (334, 493, 3634),
+    (333, 334, 3603),
+    (333, 397, 3604),
+    (332, 333, 3594),
+    (331, 493, 3591),
+    (331, 460, 3590),
+    (330, 331, 3560),
+    (330, 393, 3561),
+    (329, 330, 3551),
+    (328, 492, 3548),
+    (327, 491, 3545),
+    (326, 428, 3542),
+    (325, 427, 3539),
+    (324, 426, 3536),
+    (323, 486, 3533),
+    (322, 323, 3522),
+    (321, 493, 3521),
+    (321, 452, 3520),
+    (320, 321, 3490),
+    (320, 480, 3491),
+    (319, 320, 3479),
+    (318, 452, 3477),
+    (318, 493, 3478),
+    (317, 318, 3447),
+    (317, 401, 3448),
+    (316, 317, 3436),
+    (315, 452, 3434),
+    (315, 493, 3435),
+    (314, 397, 3405),
+    (314, 315, 3404),
+    (313, 314, 3393),
+    (312, 493, 3392),
+    (312, 452, 3391),
+    (311, 393, 3362),
+    (311, 312, 3361),
+    (310, 311, 3350),
+    (309, 486, 3349),
+    (308, 309, 3338),
+    (307, 448, 3336),
+    (307, 493, 3337),
+    (306, 480, 3307),
+    (306, 307, 3306),
+    (305, 306, 3295),
+    (304, 493, 3294),
+    (304, 448, 3293),
+    (303, 304, 3263),
+    (303, 401, 3264),
+    (302, 303, 3252),
+    (301, 493, 3251),
+    (301, 448, 3250),
+    (300, 301, 3220),
+    (300, 397, 3221),
+    (299, 300, 3209),
+    (298, 493, 3208),
+    (298, 448, 3207),
+    (297, 393, 3178),
+    (297, 298, 3177),
+    (296, 297, 3166),
+    (295, 486, 3165),
+    (294, 295, 3154),
+    (293, 493, 3153),
+    (293, 444, 3152),
+    (292, 293, 3122),
+    (292, 480, 3123),
+    (291, 292, 3111),
+    (290, 444, 3109),
+    (290, 493, 3110),
+    (289, 290, 3079),
+    (289, 401, 3080),
+    (288, 289, 3068),
+    (287, 444, 3066),
+    (287, 493, 3067),
+    (286, 397, 3037),
+    (286, 287, 3036),
+    (285, 286, 3025),
+    (284, 493, 3024),
+    (284, 444, 3023),
+    (283, 284, 2993),
+    (283, 393, 2994),
+    (282, 283, 2982),
+    (281, 411, 2981),
+    (280, 410, 2978),
+    (279, 484, 2974),
+    (279, 493, 2975),
+    (278, 401, 2945),
+    (278, 279, 2944),
+    (277, 278, 2935),
+    (276, 484, 2931),
+    (276, 493, 2932),
+    (275, 276, 2901),
+    (275, 397, 2902),
+    (274, 275, 2892),
+    (273, 486, 2889),
+    (272, 273, 2880),
+    (271, 493, 2877),
+    (271, 476, 2876),
+    (270, 271, 2846),
+    (270, 480, 2847),
+    (269, 270, 2837),
+    (268, 493, 2834),
+    (268, 476, 2833),
+    (267, 401, 2804),
+    (267, 268, 2803),
+    (266, 267, 2794),
+    (265, 493, 2791),
+    (265, 476, 2790),
+    (264, 265, 2760),
+    (264, 397, 2761),
+    (263, 264, 2751),
+    (262, 486, 2748),
+    (261, 262, 2739),
+    (260, 493, 2736),
+    (260, 472, 2735),
+    (259, 480, 2706),
+    (259, 260, 2705),
+    (258, 259, 2696),
+    (257, 472, 2692),
+    (257, 493, 2693),
+    (256, 401, 2663),
+    (256, 257, 2662),
+    (255, 256, 2653),
+    (254, 472, 2649),
+    (254, 493, 2650),
+    (253, 397, 2620),
+    (253, 254, 2619),
+    (252, 253, 2610),
+    (251, 435, 2607),
+    (250, 430, 2604),
+    (249, 411, 2601),
+    (248, 410, 2598),
+    (247, 486, 2595),
+    (246, 247, 2586),
+    (245, 493, 2583),
+    (245, 468, 2582),
+    (244, 480, 2553),
+    (244, 245, 2552),
+    (243, 244, 2543),
+    (242, 493, 2540),
+    (242, 468, 2539),
+    (241, 401, 2510),
+    (241, 242, 2509),
+    (240, 241, 2500),
+    (239, 468, 2496),
+    (239, 493, 2497),
+    (238, 397, 2467),
+    (238, 239, 2466),
+    (237, 238, 2457),
+    (236, 486, 2454),
+    (235, 236, 2445),
+    (234, 464, 2441),
+    (234, 493, 2442),
+    (233, 480, 2412),
+    (233, 234, 2411),
+    (232, 233, 2402),
+    (231, 493, 2399),
+    (231, 464, 2398),
+    (230, 401, 2369),
+    (230, 231, 2368),
+    (229, 230, 2359),
+    (228, 493, 2356),
+    (228, 464, 2355),
+    (227, 397, 2326),
+    (227, 228, 2325),
+    (226, 227, 2316),
+    (225, 486, 2313),
+    (224, 225, 2304),
+    (223, 493, 2301),
+    (223, 460, 2300),
+    (222, 480, 2271),
+    (222, 223, 2270),
+    (221, 222, 2261),
+    (220, 460, 2257),
+    (220, 493, 2258),
+    (219, 401, 2228),
+    (219, 220, 2227),
+    (218, 219, 2218),
+    (217, 493, 2215),
+    (217, 460, 2214),
+    (216, 397, 2185),
+    (216, 217, 2184),
+    (215, 216, 2175),
+    (214, 435, 2172),
+    (213, 430, 2169),
+    (212, 411, 2166),
+    (211, 410, 2163),
+    (210, 486, 2160),
+    (209, 210, 2149),
+    (208, 493, 2148),
+    (208, 452, 2147),
+    (207, 480, 2118),
+    (207, 208, 2117),
+    (206, 207, 2106),
+    (205, 493, 2105),
+    (205, 452, 2104),
+    (204, 401, 2075),
+    (204, 205, 2074),
+    (203, 204, 2063),
+    (202, 493, 2062),
+    (202, 452, 2061),
+    (201, 202, 2031),
+    (201, 397, 2032),
+    (200, 201, 2020),
+    (199, 486, 2019),
+    (198, 199, 2008),
+    (197, 493, 2007),
+    (197, 448, 2006),
+    (196, 480, 1977),
+    (196, 197, 1976),
+    (195, 196, 1965),
+    (194, 493, 1964),
+    (194, 448, 1963),
+    (193, 401, 1934),
+    (193, 194, 1933),
+    (192, 193, 1922),
+    (191, 493, 1921),
+    (191, 448, 1920),
+    (190, 191, 1890),
+    (190, 397, 1891),
+    (189, 190, 1879),
+    (188, 486, 1878),
+    (187, 188, 1867),
+    (186, 444, 1865),
+    (186, 493, 1866),
+    (185, 186, 1835),
+    (185, 480, 1836),
+    (184, 185, 1824),
+    (183, 493, 1823),
+    (183, 444, 1822),
+    (182, 183, 1792),
+    (182, 401, 1793),
+    (181, 182, 1781),
+    (180, 444, 1779),
+    (180, 493, 1780),
+    (179, 397, 1750),
+    (179, 180, 1749),
+    (178, 179, 1738),
+    (177, 409, 1737),
+    (176, 408, 1734),
+    (175, 407, 1731),
+    (174, 486, 1728),
+    (173, 174, 1719),
+    (172, 464, 1715),
+    (172, 493, 1716),
+    (171, 401, 1686),
+    (171, 172, 1685),
+    (170, 171, 1676),
+    (169, 464, 1672),
+    (169, 493, 1673),
+    (168, 169, 1642),
+    (168, 393, 1643),
+    (167, 168, 1633),
+    (166, 486, 1630),
+    (165, 166, 1621),
+    (164, 456, 1617),
+    (164, 493, 1618),
+    (163, 164, 1587),
+    (163, 401, 1588),
+    (162, 163, 1578),
+    (161, 456, 1574),
+    (161, 493, 1575),
+    (160, 161, 1544),
+    (160, 393, 1545),
+    (159, 160, 1535),
+    (158, 409, 1532),
+    (157, 408, 1529),
+    (156, 407, 1526),
+    (155, 486, 1523),
+    (154, 155, 1512),
+    (153, 493, 1511),
+    (153, 440, 1510),
+    (152, 401, 1481),
+    (152, 153, 1480),
+    (151, 152, 1469),
+    (150, 493, 1468),
+    (150, 440, 1467),
+    (149, 393, 1438),
+    (149, 150, 1437),
+    (148, 149, 1426),
+    (147, 486, 1425),
+    (146, 147, 1414),
+    (145, 493, 1413),
+    (145, 436, 1412),
+    (144, 145, 1382),
+    (144, 401, 1383),
+    (143, 144, 1371),
+    (142, 436, 1369),
+    (142, 493, 1370),
+    (141, 142, 1339),
+    (141, 393, 1340),
+    (140, 141, 1328),
+    (139, 495, 1327),
+    (139, 413, 1326),
+    (138, 412, 1322),
+    (138, 495, 1323),
+    (137, 484, 1318),
+    (137, 493, 1319),
+    (136, 401, 1289),
+    (136, 137, 1288),
+    (135, 136, 1278),
+    (135, 485, 1279),
+    (134, 493, 1275),
+    (134, 484, 1274),
+    (133, 397, 1245),
+    (133, 134, 1244),
+    (132, 133, 1232),
+    (132, 485, 1235),
+    (131, 493, 1231),
+    (131, 476, 1230),
+    (130, 401, 1201),
+    (130, 131, 1200),
+    (129, 479, 1191),
+    (129, 130, 1190),
+    (128, 493, 1187),
+    (128, 476, 1186),
+    (127, 397, 1157),
+    (127, 128, 1156),
+    (126, 479, 1147),
+    (126, 127, 1144),
+    (125, 472, 1142),
+    (125, 493, 1143),
+    (124, 125, 1112),
+    (124, 401, 1113),
+    (123, 124, 1102),
+    (123, 475, 1103),
+    (122, 493, 1099),
+    (122, 472, 1098),
+    (121, 397, 1069),
+    (121, 122, 1068),
+    (120, 121, 1056),
+    (120, 475, 1059),
+    (119, 493, 1055),
+    (119, 468, 1054),
+    (118, 119, 1024),
+    (118, 401, 1025),
+    (117, 118, 1014),
+    (117, 471, 1015),
+    (116, 493, 1011),
+    (116, 468, 1010),
+    (115, 397, 981),
+    (115, 116, 980),
+    (114, 471, 971),
+    (114, 115, 968),
+    (113, 464, 966),
+    (113, 493, 967),
+    (112, 401, 937),
+    (112, 113, 936),
+    (111, 112, 926),
+    (111, 467, 927),
+    (110, 464, 922),
+    (110, 493, 923),
+    (109, 397, 893),
+    (109, 110, 892),
+    (108, 109, 880),
+    (108, 467, 883),
+    (107, 493, 879),
+    (107, 460, 878),
+    (106, 401, 849),
+    (106, 107, 848),
+    (105, 106, 838),
+    (105, 463, 839),
+    (104, 493, 835),
+    (104, 460, 834),
+    (103, 104, 804),
+    (103, 397, 805),
+    (102, 463, 795),
+    (102, 103, 792),
+    (101, 456, 790),
+    (101, 493, 791),
+    (100, 101, 760),
+    (100, 401, 761),
+    (99, 459, 751),
+    (99, 100, 750),
+    (98, 493, 747),
+    (98, 456, 746),
+    (97, 397, 717),
+    (97, 98, 716),
+    (96, 459, 707),
+    (96, 97, 704),
+    (95, 493, 703),
+    (95, 452, 702),
+    (94, 401, 673),
+    (94, 95, 672),
+    (93, 455, 663),
+    (93, 94, 662),
+    (92, 452, 658),
+    (92, 493, 659),
+    (91, 92, 628),
+    (91, 397, 629),
+    (90, 455, 619),
+    (90, 91, 616),
+    (89, 448, 614),
+    (89, 493, 615),
+    (88, 401, 585),
+    (88, 89, 584),
+    (87, 88, 574),
+    (87, 451, 575),
+    (86, 493, 571),
+    (86, 448, 570),
+    (85, 86, 540),
+    (85, 397, 541),
+    (84, 85, 528),
+    (84, 451, 531),
+    (83, 444, 526),
+    (83, 493, 527),
+    (82, 83, 496),
+    (82, 401, 497),
+    (81, 82, 486),
+    (81, 447, 487),
+    (80, 493, 483),
+    (80, 444, 482),
+    (79, 397, 453),
+    (79, 80, 452),
+    (78, 447, 443),
+    (78, 79, 440),
+    (77, 493, 439),
+    (77, 440, 438),
+    (76, 401, 409),
+    (76, 77, 408),
+    (75, 76, 398),
+    (75, 443, 399),
+    (74, 440, 394),
+    (74, 493, 395),
+    (73, 397, 365),
+    (73, 74, 364),
+    (72, 443, 355),
+    (72, 73, 352),
+    (71, 436, 350),
+    (71, 493, 351),
+    (70, 401, 321),
+    (70, 71, 320),
+    (69, 439, 311),
+    (69, 70, 310),
+    (68, 493, 307),
+    (68, 436, 306),
+    (67, 397, 277),
+    (67, 68, 276),
+    (66, 67, 264),
+    (66, 439, 267),
+    (65, 489, 263),
+    (65, 405, 262),
+    (64, 402, 258),
+    (64, 488, 259),
+    (63, 425, 255),
+    (63, 398, 254),
+    (62, 424, 251),
+    (62, 394, 250),
+    (61, 423, 247),
+    (61, 390, 246),
+    (60, 489, 243),
+    (60, 388, 242),
+    (59, 488, 239),
+    (59, 385, 238),
+    (58, 425, 235),
+    (58, 382, 234),
+    (57, 379, 230),
+    (57, 424, 231),
+    (56, 376, 226),
+    (56, 423, 227),
+    (55, 322, 222),
+    (55, 328, 223),
+    (54, 319, 218),
+    (54, 327, 219),
+    (53, 316, 214),
+    (53, 326, 215),
+    (52, 325, 211),
+    (52, 313, 210),
+    (51, 324, 207),
+    (51, 310, 206),
+    (50, 328, 203),
+    (50, 308, 202),
+    (49, 327, 199),
+    (49, 305, 198),
+    (48, 302, 194),
+    (48, 326, 195),
+    (47, 299, 190),
+    (47, 325, 191),
+    (46, 296, 186),
+    (46, 324, 187),
+    (45, 328, 183),
+    (45, 294, 182),
+    (44, 327, 179),
+    (44, 291, 178),
+    (43, 288, 174),
+    (43, 326, 175),
+    (42, 325, 171),
+    (42, 285, 170),
+    (41, 324, 167),
+    (41, 282, 166),
+    (40, 281, 163),
+    (40, 277, 162),
+    (39, 40, 158),
+    (39, 431, 159),
+    (38, 274, 154),
+    (38, 280, 155),
+    (37, 38, 148),
+    (37, 431, 151),
+    (36, 434, 147),
+    (36, 272, 146),
+    (35, 429, 143),
+    (35, 269, 142),
+    (34, 281, 139),
+    (34, 266, 138),
+    (33, 263, 134),
+    (33, 280, 135),
+    (32, 434, 131),
+    (32, 261, 130),
+    (31, 258, 126),
+    (31, 429, 127),
+    (30, 31, 122),
+    (30, 32, 123),
+    (29, 255, 118),
+    (29, 281, 119),
+    (28, 29, 114),
+    (28, 32, 115),
+    (27, 252, 110),
+    (27, 280, 111),
+    (26, 27, 104),
+    (26, 32, 107),
+    (25, 214, 103),
+    (25, 209, 102),
+    (24, 213, 99),
+    (24, 206, 98),
+    (23, 24, 94),
+    (23, 25, 95),
+    (22, 212, 91),
+    (22, 203, 90),
+    (21, 22, 86),
+    (21, 25, 87),
+    (20, 200, 82),
+    (20, 211, 83),
+    (19, 20, 76),
+    (19, 25, 79),
+    (18, 198, 74),
+    (18, 214, 75),
+    (17, 213, 71),
+    (17, 195, 70),
+    (16, 192, 66),
+    (16, 212, 67),
+    (15, 189, 62),
+    (15, 211, 63),
+    (14, 187, 58),
+    (14, 214, 59),
+    (13, 184, 54),
+    (13, 213, 55),
+    (12, 14, 51),
+    (12, 13, 50),
+    (11, 212, 47),
+    (11, 181, 46),
+    (10, 14, 43),
+    (10, 11, 42),
+    (9, 211, 39),
+    (9, 178, 38),
+    (8, 14, 35),
+    (8, 9, 32),
+    (7, 154, 30),
+    (7, 158, 31),
+    (6, 151, 26),
+    (6, 157, 27),
+    (5, 156, 23),
+    (5, 148, 22),
+    (4, 146, 18),
+    (4, 158, 19),
+    (3, 143, 14),
+    (3, 157, 15),
+    (2, 4, 11),
+    (2, 3, 10),
+    (1, 140, 6),
+    (1, 156, 7),
+    (0, 4, 3),
+    (0, 1, 0),
+];
+
+pub const NUM_DELTA: usize = 7;
+pub const DELTA_VEC: [[u8; 3]; NUM_DELTA] = [
     [0, 0, 1], [0, 1, 0], [0, 1, 1], [1, 0, 0], [1, 0, 1], [1, 1, 0], [1, 1, 1]
 ];
 
@@ -8288,6 +9128,10 @@ const EMIT_SHARDS: [&[(u32, u32, [i32; 3], u32)]; NUM_DELTA] = [
     EMIT_SHARD_0, EMIT_SHARD_1, EMIT_SHARD_2, EMIT_SHARD_3, EMIT_SHARD_4, EMIT_SHARD_5, EMIT_SHARD_6
 ];
 
+const EMIT_SHARD_BUCKET_OFFSET: [usize; NUM_DELTA + 1] = [
+    0, 586, 1244, 1672, 2482, 2910, 3950, 4806
+];
+
 
 // log_sum_exp(a, b) = log(exp(a) + exp(b)). When the gap between hi and lo
 // exceeds 36 nats, the contribution log1p(exp(d)) ≈ exp(d) ≈ 2.3e-16 is
@@ -8318,15 +9162,61 @@ fn max2(a: f64, b: f64) -> f64 {
     if a >= b { a } else { b }
 }
 
-/// Forward log-likelihood with precomputed log-weights.
-/// `lw` must be the result of `precompute_log_weights(p)` for the
-/// `Params` you want to evaluate at; pass it instead of `Params`
-/// when amortizing the prelude across many calls.
-pub fn forward_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> f64 {
-    let lens: [usize; NUM_LEAVES] = [leaves[0].len(), leaves[1].len(), leaves[2].len()];
-    let total: usize = (lens[0] + 1) * (lens[1] + 1) * (lens[2] + 1);
+/// A populated Forward or Backward DP matrix.
+///
+/// `data[state * total + cell]` is the log-probability of being in `state`
+/// at multi-cell `idx` (where `cell = sum_k idx[k] * strides[k]`).
+/// `log_likelihood` is f[end_state, full] for a Forward matrix or
+/// b[start_state, 0] for a Backward matrix; the two should agree to
+/// floating-point noise on the same input.
+pub struct DPMatrix {
+    pub data: Vec<f64>,
+    pub strides: [usize; NUM_LEAVES],
+    pub lens: [usize; NUM_LEAVES],
+    pub total: usize,
+    pub log_likelihood: f64,
+}
+
+impl DPMatrix {
+    /// Linear cell offset for a multi-index. `idx[k]` runs 0..=lens[k].
+    #[inline(always)]
+    pub fn cell(&self, idx: [usize; NUM_LEAVES]) -> usize {
+        let mut c = 0usize;
+        for k in 0..NUM_LEAVES { c += idx[k] * self.strides[k]; }
+        c
+    }
+    /// Log-prob of being in `state` at multi-index `idx`.
+    #[inline(always)]
+    pub fn at(&self, state: u32, idx: [usize; NUM_LEAVES]) -> f64 {
+        self.data[(state as usize) * self.total + self.cell(idx)]
+    }
+}
+
+/// Result of forward_backward_counts: total log-likelihood, and the
+/// expected number of times each transition bucket fires (one entry per
+/// global bucket index in [0..NUM_BUCKETS): silents first, then emitting
+/// in shard order).
+pub struct FBResult {
+    pub log_likelihood: f64,
+    pub expected_counts: Vec<f64>,
+}
+
+#[inline]
+fn make_strides(leaves: [&[u32]; NUM_LEAVES]) -> ([usize; NUM_LEAVES], [usize; NUM_LEAVES], usize) {
+    let mut lens: [usize; NUM_LEAVES] = [0; NUM_LEAVES];
+    for k in 0..NUM_LEAVES { lens[k] = leaves[k].len(); }
+    let mut total: usize = 1;
+    for k in 0..NUM_LEAVES { total *= lens[k] + 1; }
     let mut strides: [usize; NUM_LEAVES] = [1; NUM_LEAVES];
-    for k in (0..NUM_LEAVES-1).rev() { strides[k] = strides[k+1] * (lens[k+1] + 1); }
+    if NUM_LEAVES > 0 {
+        for k in (0..NUM_LEAVES-1).rev() { strides[k] = strides[k+1] * (lens[k+1] + 1); }
+    }
+    (strides, lens, total)
+}
+
+/// Forward DP matrix with precomputed log-weights.
+pub fn forward_matrix_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> DPMatrix {
+    let (strides, lens, total) = make_strides(leaves);
     let mut g = vec![f64::NEG_INFINITY; NUM_STATES * total];
     g[(START_STATE as usize) * total + 0] = 0.0;
     // Silent closure at cell 0.
@@ -8342,13 +9232,13 @@ pub fn forward_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> f64
     }
     let mut idx: [usize; NUM_LEAVES] = [0; NUM_LEAVES];
     loop {
-        // advance idx in lex order
+        let mut advanced = false;
         let mut k = NUM_LEAVES;
-        loop {
-            if k == 0 { return g[(END_STATE as usize) * total + total - 1]; }
+        while k > 0 {
             k -= 1;
-            if idx[k] < lens[k] { idx[k] += 1; for j in (k+1)..NUM_LEAVES { idx[j] = 0; } break; }
+            if idx[k] < lens[k] { idx[k] += 1; for j in (k+1)..NUM_LEAVES { idx[j] = 0; } advanced = true; break; }
         }
+        if !advanced { break; }
         let cell: usize = idx[0] * strides[0] + idx[1] * strides[1] + idx[2] * strides[2];
         // Emitting transitions into this cell, sharded by delta vector.
         for d_idx in 0..NUM_DELTA {
@@ -8384,7 +9274,6 @@ pub fn forward_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> f64
                 }
             }
         }
-        // Silent closure (in topological dst-state order).
         for &(src, dst, widx) in SILENT_TRANSITIONS.iter() {
             unsafe {
                 let sv = *g.get_unchecked((src as usize) * total + cell);
@@ -8396,14 +9285,129 @@ pub fn forward_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> f64
             }
         }
     }
+    let log_likelihood = g[(END_STATE as usize) * total + (total - 1)];
+    DPMatrix { data: g, strides, lens, total, log_likelihood }
+}
+
+/// Forward DP matrix.
+#[inline]
+pub fn forward_matrix(p: &Params, leaves: [&[u32]; NUM_LEAVES]) -> DPMatrix {
+    forward_matrix_with_log_weights(&precompute_log_weights(p), leaves)
+}
+
+/// Forward log-likelihood with precomputed log-weights.
+#[inline]
+pub fn forward_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> f64 {
+    forward_matrix_with_log_weights(lw, leaves).log_likelihood
+}
+
+/// Forward log-likelihood (computes log-weights internally).
+#[inline]
+pub fn forward(p: &Params, leaves: [&[u32]; NUM_LEAVES]) -> f64 {
+    forward_with_log_weights(&precompute_log_weights(p), leaves)
+}
+
+/// Backward DP matrix with precomputed log-weights.
+pub fn backward_matrix_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> DPMatrix {
+    let (strides, lens, total) = make_strides(leaves);
+    let mut g = vec![f64::NEG_INFINITY; NUM_STATES * total];
+    let final_cell: usize = total - 1;
+    g[(END_STATE as usize) * total + final_cell] = 0.0;
+    // Silent closure at the final cell, in reverse src-order.
+    for &(src, dst, widx) in SILENT_TRANSITIONS_BWD.iter() {
+        unsafe {
+            let dv = *g.get_unchecked((dst as usize) * total + final_cell);
+            if dv != f64::NEG_INFINITY {
+                let src_off = (src as usize) * total + final_cell;
+                let sv = *g.get_unchecked(src_off);
+                *g.get_unchecked_mut(src_off) = lse(sv, dv + *lw.get_unchecked(widx as usize));
+            }
+        }
+    }
+    let mut idx: [usize; NUM_LEAVES] = lens;
+    loop {
+        // descend idx (returns false if we just processed origin)
+        let mut decremented = false;
+        let mut k = NUM_LEAVES;
+        while k > 0 {
+            k -= 1;
+            if idx[k] > 0 { idx[k] -= 1; for j in (k+1)..NUM_LEAVES { idx[j] = lens[j]; } decremented = true; break; }
+        }
+        if !decremented { break; }
+        let cell: usize = idx[0] * strides[0] + idx[1] * strides[1] + idx[2] * strides[2];
+        // Emitting transitions out of this cell to later cell idx+delta.
+        for d_idx in 0..NUM_DELTA {
+            let dvec = unsafe { *DELTA_VEC.get_unchecked(d_idx) };
+            let mut next = cell;
+            let mut feasible = true;
+            for k in 0..NUM_LEAVES {
+                if dvec[k] == 1 {
+                    if idx[k] == lens[k] { feasible = false; break; }
+                    next += strides[k];
+                }
+            }
+            if !feasible { continue; }
+            // For backward, the consumed observation is at position idx[k] (0-based) — the next char.
+            let observed: [i32; NUM_LEAVES] = unsafe {[
+                if dvec[0] == 1 { *leaves[0].get_unchecked(idx[0]) as i32 } else { -1 },
+                if dvec[1] == 1 { *leaves[1].get_unchecked(idx[1]) as i32 } else { -1 },
+                if dvec[2] == 1 { *leaves[2].get_unchecked(idx[2]) as i32 } else { -1 },
+            ]};
+            for &(src, dst, syms, widx) in unsafe { EMIT_SHARDS.get_unchecked(d_idx) }.iter() {
+                let mut sym_ok = true;
+                for k in 0..NUM_LEAVES {
+                    if dvec[k] == 1 && observed[k] != syms[k] { sym_ok = false; break; }
+                }
+                if sym_ok {
+                    unsafe {
+                        let dv = *g.get_unchecked((dst as usize) * total + next);
+                        if dv != f64::NEG_INFINITY {
+                            let src_off = (src as usize) * total + cell;
+                            let sv = *g.get_unchecked(src_off);
+                            *g.get_unchecked_mut(src_off) = lse(sv, dv + *lw.get_unchecked(widx as usize));
+                        }
+                    }
+                }
+            }
+        }
+        // Silent closure at this cell, in reverse src-order.
+        for &(src, dst, widx) in SILENT_TRANSITIONS_BWD.iter() {
+            unsafe {
+                let dv = *g.get_unchecked((dst as usize) * total + cell);
+                if dv != f64::NEG_INFINITY {
+                    let src_off = (src as usize) * total + cell;
+                    let sv = *g.get_unchecked(src_off);
+                    *g.get_unchecked_mut(src_off) = lse(sv, dv + *lw.get_unchecked(widx as usize));
+                }
+            }
+        }
+    }
+    let log_likelihood = g[(START_STATE as usize) * total + 0];
+    DPMatrix { data: g, strides, lens, total, log_likelihood }
+}
+
+/// Backward DP matrix.
+#[inline]
+pub fn backward_matrix(p: &Params, leaves: [&[u32]; NUM_LEAVES]) -> DPMatrix {
+    backward_matrix_with_log_weights(&precompute_log_weights(p), leaves)
+}
+
+/// Backward log-likelihood with precomputed log-weights.
+/// Equals `forward_with_log_weights(lw, leaves)` to floating-point noise.
+#[inline]
+pub fn backward_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> f64 {
+    backward_matrix_with_log_weights(lw, leaves).log_likelihood
+}
+
+/// Backward log-likelihood (computes log-weights internally).
+#[inline]
+pub fn backward(p: &Params, leaves: [&[u32]; NUM_LEAVES]) -> f64 {
+    backward_with_log_weights(&precompute_log_weights(p), leaves)
 }
 
 /// Viterbi log-likelihood with precomputed log-weights.
 pub fn viterbi_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> f64 {
-    let lens: [usize; NUM_LEAVES] = [leaves[0].len(), leaves[1].len(), leaves[2].len()];
-    let total: usize = (lens[0] + 1) * (lens[1] + 1) * (lens[2] + 1);
-    let mut strides: [usize; NUM_LEAVES] = [1; NUM_LEAVES];
-    for k in (0..NUM_LEAVES-1).rev() { strides[k] = strides[k+1] * (lens[k+1] + 1); }
+    let (strides, lens, total) = make_strides(leaves);
     let mut g = vec![f64::NEG_INFINITY; NUM_STATES * total];
     g[(START_STATE as usize) * total + 0] = 0.0;
     // Silent closure at cell 0.
@@ -8419,13 +9423,13 @@ pub fn viterbi_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> f64
     }
     let mut idx: [usize; NUM_LEAVES] = [0; NUM_LEAVES];
     loop {
-        // advance idx in lex order
+        let mut advanced = false;
         let mut k = NUM_LEAVES;
-        loop {
-            if k == 0 { return g[(END_STATE as usize) * total + total - 1]; }
+        while k > 0 {
             k -= 1;
-            if idx[k] < lens[k] { idx[k] += 1; for j in (k+1)..NUM_LEAVES { idx[j] = 0; } break; }
+            if idx[k] < lens[k] { idx[k] += 1; for j in (k+1)..NUM_LEAVES { idx[j] = 0; } advanced = true; break; }
         }
+        if !advanced { break; }
         let cell: usize = idx[0] * strides[0] + idx[1] * strides[1] + idx[2] * strides[2];
         // Emitting transitions into this cell, sharded by delta vector.
         for d_idx in 0..NUM_DELTA {
@@ -8461,7 +9465,6 @@ pub fn viterbi_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> f64
                 }
             }
         }
-        // Silent closure (in topological dst-state order).
         for &(src, dst, widx) in SILENT_TRANSITIONS.iter() {
             unsafe {
                 let sv = *g.get_unchecked((src as usize) * total + cell);
@@ -8473,12 +9476,7 @@ pub fn viterbi_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> f64
             }
         }
     }
-}
-
-/// Forward log-likelihood (computes log-weights internally).
-#[inline]
-pub fn forward(p: &Params, leaves: [&[u32]; NUM_LEAVES]) -> f64 {
-    forward_with_log_weights(&precompute_log_weights(p), leaves)
+    g[(END_STATE as usize) * total + (total - 1)]
 }
 
 /// Viterbi log-likelihood (computes log-weights internally).
@@ -8486,3 +9484,203 @@ pub fn forward(p: &Params, leaves: [&[u32]; NUM_LEAVES]) -> f64 {
 pub fn viterbi(p: &Params, leaves: [&[u32]; NUM_LEAVES]) -> f64 {
     viterbi_with_log_weights(&precompute_log_weights(p), leaves)
 }
+
+
+/// Log-posterior of being in `state` at multi-index `idx`, given Forward
+/// matrix `f` and Backward matrix `b` (both run on the same params and
+/// leaves). Uses `f.log_likelihood` as the partition function.
+#[inline]
+pub fn state_log_posterior(
+    f: &DPMatrix, b: &DPMatrix,
+    state: u32, idx: [usize; NUM_LEAVES],
+) -> f64 {
+    f.at(state, idx) + b.at(state, idx) - f.log_likelihood
+}
+
+/// Log-posterior of the silent transition at `SILENT_TRANSITIONS[bucket]`
+/// firing at multi-index `idx`. (`bucket` is the per-silent index, not
+/// the global bucket index — same as the array offset in
+/// SILENT_TRANSITIONS.) Returns -inf if either endpoint is unreachable.
+pub fn silent_transition_log_posterior(
+    f: &DPMatrix, b: &DPMatrix, lw: &[f64],
+    bucket: usize, idx: [usize; NUM_LEAVES],
+) -> f64 {
+    let (src, dst, widx) = SILENT_TRANSITIONS[bucket];
+    let cell = f.cell(idx);
+    let fv = f.data[(src as usize) * f.total + cell];
+    let bv = b.data[(dst as usize) * b.total + cell];
+    if fv == f64::NEG_INFINITY || bv == f64::NEG_INFINITY { return f64::NEG_INFINITY; }
+    fv + lw[widx as usize] + bv - f.log_likelihood
+}
+
+/// Log-posterior of an emitting bucket firing at multi-index `idx`.
+/// `shard` indexes into EMIT_SHARDS, `i` is the offset within that shard.
+/// "Firing at idx" means: state `src` at cell idx-delta transitions via
+/// this bucket to state `dst` at cell idx, consuming observed[k][idx[k]-1]
+/// for each k where deltas[k]==1. Returns -inf if infeasible (predecessor
+/// out of range or symbols don't match).
+pub fn emitting_transition_log_posterior(
+    f: &DPMatrix, b: &DPMatrix, leaves: [&[u32]; NUM_LEAVES], lw: &[f64],
+    shard: usize, i: usize, idx: [usize; NUM_LEAVES],
+) -> f64 {
+    let dvec = DELTA_VEC[shard];
+    let mut prev = idx;
+    for k in 0..NUM_LEAVES {
+        if dvec[k] == 1 {
+            if prev[k] == 0 { return f64::NEG_INFINITY; }
+            prev[k] -= 1;
+        }
+    }
+    let (src, dst, syms, widx) = EMIT_SHARDS[shard][i];
+    for k in 0..NUM_LEAVES {
+        if dvec[k] == 1 && leaves[k][idx[k] - 1] as i32 != syms[k] {
+            return f64::NEG_INFINITY;
+        }
+    }
+    let fv = f.at(src, prev);
+    let bv = b.at(dst, idx);
+    if fv == f64::NEG_INFINITY || bv == f64::NEG_INFINITY { return f64::NEG_INFINITY; }
+    fv + lw[widx as usize] + bv - f.log_likelihood
+}
+
+/// Global bucket index for an emitting bucket: NUM_SILENT + offset.
+#[inline]
+pub fn emit_bucket_index(shard: usize, i: usize) -> usize {
+    NUM_SILENT + EMIT_SHARD_BUCKET_OFFSET[shard] + i
+}
+
+
+/// Forward-Backward expected transition counts: for each bucket b,
+///   E[count(b)] = exp( lse_over_cells( f[src,prev] + lw[b] + b[dst,cell] ) − Z )
+/// where Z = forward log-likelihood. Returned vector has length NUM_BUCKETS,
+/// indexed in [0..NUM_SILENT) for silent buckets and [NUM_SILENT..NUM_BUCKETS)
+/// for emitting buckets in shard order.
+pub fn forward_backward_counts_with_log_weights(lw: &[f64], leaves: [&[u32]; NUM_LEAVES]) -> FBResult {
+    let f = forward_matrix_with_log_weights(lw, leaves);
+    let bm = backward_matrix_with_log_weights(lw, leaves);
+    let log_z = f.log_likelihood;
+    let total = f.total;
+    let strides = f.strides;
+    let lens = f.lens;
+    let mut log_count = vec![f64::NEG_INFINITY; NUM_BUCKETS];
+
+    // We sweep cells in lex order. At each cell:
+    //  - Silent buckets (src,dst,widx): contribution at this cell is
+    //    f[src,cell] + lw[widx] + b[dst,cell].
+    //  - Emitting buckets at shard d: contribution at this cell is
+    //    f[src, cell - delta] + lw[widx] + b[dst, cell], when feasible
+    //    (idx[k] >= 1 for emitting positions, and observed match).
+    //
+    // We accumulate via lse into log_count[bucket].
+    let mut idx: [usize; NUM_LEAVES] = [0; NUM_LEAVES];
+    loop {
+        let cell: usize = {
+            let mut c = 0usize;
+            for k in 0..NUM_LEAVES { c += idx[k] * strides[k]; }
+            c
+        };
+        // Silent contributions at this cell.
+        for (bi, &(src, dst, widx)) in SILENT_TRANSITIONS.iter().enumerate() {
+            let fv = f.data[(src as usize) * total + cell];
+            let bv = bm.data[(dst as usize) * total + cell];
+            if fv != f64::NEG_INFINITY && bv != f64::NEG_INFINITY {
+                let term = fv + lw[widx as usize] + bv;
+                log_count[bi] = lse(log_count[bi], term);
+            }
+        }
+        // Emitting contributions, sharded by delta vector.
+        for d_idx in 0..NUM_DELTA {
+            let dvec = DELTA_VEC[d_idx];
+            let mut prev = cell;
+            let mut feasible = true;
+            for k in 0..NUM_LEAVES {
+                if dvec[k] == 1 {
+                    if idx[k] == 0 { feasible = false; break; }
+                    prev -= strides[k];
+                }
+            }
+            if !feasible { continue; }
+            let mut observed: [i32; NUM_LEAVES] = [-1; NUM_LEAVES];
+            for k in 0..NUM_LEAVES {
+                if dvec[k] == 1 { observed[k] = leaves[k][idx[k] - 1] as i32; }
+            }
+            let bucket_base = NUM_SILENT + EMIT_SHARD_BUCKET_OFFSET[d_idx];
+            for (i, &(src, dst, syms, widx)) in EMIT_SHARDS[d_idx].iter().enumerate() {
+                let mut sym_ok = true;
+                for k in 0..NUM_LEAVES {
+                    if dvec[k] == 1 && observed[k] != syms[k] { sym_ok = false; break; }
+                }
+                if !sym_ok { continue; }
+                let fv = f.data[(src as usize) * total + prev];
+                let bv = bm.data[(dst as usize) * total + cell];
+                if fv != f64::NEG_INFINITY && bv != f64::NEG_INFINITY {
+                    let term = fv + lw[widx as usize] + bv;
+                    let bidx = bucket_base + i;
+                    log_count[bidx] = lse(log_count[bidx], term);
+                }
+            }
+        }
+        // advance idx
+        let mut advanced = false;
+        let mut k = NUM_LEAVES;
+        while k > 0 {
+            k -= 1;
+            if idx[k] < lens[k] { idx[k] += 1; for j in (k+1)..NUM_LEAVES { idx[j] = 0; } advanced = true; break; }
+        }
+        if !advanced { break; }
+    }
+
+    let mut expected_counts = vec![0.0_f64; NUM_BUCKETS];
+    for i in 0..NUM_BUCKETS {
+        if log_count[i] == f64::NEG_INFINITY { expected_counts[i] = 0.0; }
+        else { expected_counts[i] = (log_count[i] - log_z).exp(); }
+    }
+    FBResult { log_likelihood: log_z, expected_counts }
+}
+
+/// Forward-Backward expected transition counts (computes log-weights internally).
+#[inline]
+pub fn forward_backward_counts(p: &Params, leaves: [&[u32]; NUM_LEAVES]) -> FBResult {
+    forward_backward_counts_with_log_weights(&precompute_log_weights(p), leaves)
+}
+
+/// Bucketed-machine JSON template (the same shape as the standard
+/// Machine Boss JSON). Each transition has an `expected_count`
+/// field whose value is a `__C<idx>__` placeholder which the
+/// `counts_to_machine_json` helper substitutes with the value
+/// from `FBResult::expected_counts[idx]`.
+pub const MACHINE_JSON: &str = include_str!("../machine.json");
+
+
+impl FBResult {
+    /// Render the codegen's bucketed machine as JSON, with the
+    /// `expected_count` field on each transition filled in from
+    /// `self.expected_counts`. Output is appended to `out`.
+    pub fn to_machine_json(&self, out: &mut String) {
+        let template = MACHINE_JSON;
+        out.reserve(template.len() + self.expected_counts.len() * 24);
+        let mut last = 0usize;
+        let bytes = template.as_bytes();
+        let mut i = 0usize;
+        while i + 4 < bytes.len() {
+            // Match marker pattern "__C<digits>__".
+            if bytes[i] == b'_' && bytes[i+1] == b'_' && bytes[i+2] == b'C' {
+                let nstart = i + 3;
+                let mut nend = nstart;
+                while nend < bytes.len() && bytes[nend].is_ascii_digit() { nend += 1; }
+                if nend > nstart && nend + 1 < bytes.len() && bytes[nend] == b'_' && bytes[nend+1] == b'_' {
+                    let n: usize = std::str::from_utf8(&bytes[nstart..nend]).unwrap().parse().unwrap();
+                    out.push_str(&template[last..i]);
+                    use std::fmt::Write;
+                    write!(out, "{}", self.expected_counts[n]).ok();
+                    last = nend + 2;
+                    i = last;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        out.push_str(&template[last..]);
+    }
+}
+
