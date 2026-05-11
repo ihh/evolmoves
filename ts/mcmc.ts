@@ -1093,9 +1093,9 @@ export function AlignSubtree(
   while (orderedLeavesOfRealignedSubtree.length > 1) {
     const x = orderedLeavesOfRealignedSubtree.pop()!;
     const m = Parent (x, history.tree, rootNode);
-    if (!m) throw new Error ("m not found");
+    if (m === null) throw new Error ("m not found");
     const l = Parent (m, history.tree, rootNode);
-    if (!l) throw new Error ("l not found");
+    if (l === null) throw new Error ("l not found");
     const n_arr = Children (m, history.tree, rootNode).filter ((c) => c != x);
     if (n_arr.length !== 1) // Ensure n_arr is an array of length 1
       throw new Error ("Unique sibling not found");
@@ -1119,9 +1119,9 @@ export function AlignSubtree(
 
   const x = orderedLeavesOfRealignedSubtree.pop()!;
   const m = Parent(x, history.tree, rootNode);
-  if (!m) throw new Error("Parent node m not found");
+  if (m === null) throw new Error("Parent node m not found");
   const l = Parent(m, history.tree, rootNode);
-  if (!l) throw new Error("Parent node l not found");
+  if (l === null) throw new Error("Parent node l not found");
 
   const [history_m, history_x, l_mx, a_mx] = DeleteBranch(m, x, history);
 
@@ -1277,7 +1277,7 @@ export function PruneGraftAlign(
 
   // Find sibling of x
   const k = Children(j, tree, i).find((child) => child !== x);
-  if (!k) throw new Error("Sibling node k not found");
+  if (k === undefined) throw new Error("Sibling node k not found");
 
   // Create a temporary subtree for sampling
   const tempTree = new Set<BranchKey>([
@@ -1436,7 +1436,7 @@ export function PruneGraft(
 
   // Find sibling of x
   const k = Children(j, tree, i).find((child) => child !== x);
-  if (!k) throw new Error("Sibling node k not found");
+  if (k === undefined) throw new Error("Sibling node k not found");
 
   // Reuse the index of the deleted node j for the new midpoint m
   const m = j;

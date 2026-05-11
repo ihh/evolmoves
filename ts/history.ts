@@ -72,11 +72,15 @@ export function isValidHistory(history: History, opts: { requireBinaryTree?: boo
       }
     }
     
-    // Check that there is exactly one root (node with no parent)
+    // Check that there is exactly one root (node with no parent).
+    // Must compare `=== null` rather than `!parent`, because Parent
+    // returns `Node | null` and `Node = number`: the node index 0 is
+    // falsy in JS, so `if (!parent)` mis-counts any node whose parent
+    // is index 0 as a root.
     let rootCount = 0;
     for (const node of allNodes) {
       const parent = Parent(node, tree, root);
-      if (!parent) {
+      if (parent === null) {
         rootCount++;
       }
     }
