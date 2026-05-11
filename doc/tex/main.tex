@@ -161,6 +161,11 @@
 \newcommand\jointpairhmm{{\tt JointPairHMM}}
 \newcommand\conditionalpairmatrix{{\tt ConditionalPairMatrix}}
 \newcommand\conditionalpairhmm{{\tt ConditionalPairHMM}}
+\newcommand\marginallengthprob{{\tt MarginalLengthProb}}
+\newcommand\regularizedsinglet{{\tt RegularizedSinglet}}
+\newcommand\regularizedcondpairmatrix{{\tt RegularizedConditionalPairMatrix}}
+\newcommand\regularizedcondpairhmm{{\tt RegularizedConditionalPairHMM}}
+\newcommand\historycorrection{{\tt HistoryCorrection}}
 \newcommand\triadhmm{{\tt TriadHMM}}
 \newcommand\strippath{{\tt StripPath}}
 \newcommand\splittriadpathtojointcondpaths{{\tt SplitTriadPathToJointCondPaths}}
@@ -674,21 +679,24 @@ is
 \\
 \prob{\pairwise,\len|\tree,\branch,\params}
 & = &
-\prob{\len_{\rootnode}|\params}
- \prod_{b \in \tree} \prob{\pairwise_b,\len_{\desc(b)}|\len_{\anc(b)},\branch_b,\params}
+\frac{\displaystyle \prod_{b \in \tree} \pairaligngapprob(\pairwise_b,\len_{\anc(b)},\len_{\desc(b)},\jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\branch_b))}
+{\displaystyle \prod_{n \in \nodeset} \marginallengthprob(\len_n,\insrate,\delrate,\fragext)^{\nodedegree(n)-1}}
 \\
-\prob{\len_{\rootnode}=k|\params}
-& = &
-\rootlengthprob(k,\insrate,\delrate,r)
-\\
-\prob{\pairwise_{mn},\len_n|\len_m,\branch_{\canonical{mn}},\params} & = & \pairaligngapprob(\pairwise_{mn},\len_m,\len_n,M(\branch_{\canonical{mn}},\params)) \\
-M(\branch_{\canonical{mn}},\params) & = & \conditionalpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{mn}})
+\marginallengthprob(\ell,\insrate,\delrate,\fragext) & = & \rootlengthprob(\ell,\insrate,\delrate,\fragext)
 \\
 \prob{\seq|\pairwise,\len,\tree,\branch,\params}
 & = &
  \prod_{(r,a) \in \msa} \prob{\obsfn(\ancseq_{n,a(n)})=\seq_{n,a(n)} \forall n \in r \cap \leafset|r,a,\tree,\branch,\params} \\
  & = & \prod_{(r,a) \in \msa} \columnprob(\columnresidues(a,\seq),r,\tree,\branch,\submat,\eqm)
 \end{eqnarray*}
+
+The numerator is a product of pairwise gap probabilities, one per branch, computed under the joint pair HMM (\secref{tkfjoint}).
+Each per-branch joint pair HMM walk implicitly contributes one factor of $\marginallengthprob(\len_{\anc(b)})$ on the ancestor side; summed over all branches in an undirected tree, node $n$ is counted $\nodedegree(n)$ times.
+The denominator subtracts $(\nodedegree(n)-1)$ such factors per node, leaving exactly one factor across the whole tree---the single root-prior contribution.
+By reversibility of the TKF92 process, the formula is invariant under choice of root.
+$\marginallengthprob$ is the equilibrium length distribution of the TKF92 process and coincides with $\rootlengthprob$.
+
+The substitution-related portion $\prob{\seq|\pairwise,\len,\tree,\branch,\params}$ is computed by Felsenstein pruning (\secref{felsenstein}).
 
 
 \subsection{The substitution model}
@@ -1363,7 +1371,7 @@ e_k(\epsilon,\omega') \seqy_{j-1,\omega'} &  \mbox{if $\statetype(k) = \ins$ and
 This version of the Forward algorithm is presented succinctly for debugging and verification.
 In practice, two implementations should be developed.
 One implementation should be optimized for Pair HMMs with state space $\states=\smide$
-(\secref{tkfjoint} and \secref{tkfcond}) using $\alignmentbandedenvelope$:
+(\secref{tkfjoint} and \secref{tkfregcond}) using $\alignmentbandedenvelope$:
 emissions should be precomputed as much as possible
 (including premultiplying the ancestral PSWM by the substitution matrix),
 the iteration should be confined to the envelope,
@@ -1546,41 +1554,30 @@ is given in \secref{tkfjointmatrix}.
    \statetype(k) & = & k
 \end{eqnarray*}
 
-\subsubsection{The TKF92 conditional pair HMM transition matrix}
-\seclabel{tkfcondmatrix}
-\index{\conditionalpairmatrix}
+\subsubsection{The TKF92 regularized conditional pair HMM transition matrix}
+\seclabel{tkfregcondmatrix}
+\index{\regularizedcondpairmatrix}
 
 \begin{eqnarray*}
-\lefteqn{\conditionalpairmatrix(\insrate,\delrate,\fragext,\ell) = {\bf t} =} & & \\
+\lefteqn{\regularizedcondpairmatrix(\insrate,\delrate,\fragext,\ell) = {\bf t} =} & & \\
 & & \left( \begin{array}{r|ccccc}
    & \sta & \mat & \ins & \del & \fin \\
 \hline
-\sta & 0 & (1-\beta)\alpha & \beta & (1-\beta)(1-\alpha) & 1-\beta \\
-\mat & 0 & \frac{1}{\nu}(\fragext + (1-\fragext)(1-\beta)\kappa\alpha) & (1-\fragext)\beta & \frac{1}{\nu}(1-\fragext)(1-\beta)\kappa(1-\alpha) & 1-\beta \\
-\ins & 0 & \frac{1}{\nu}(1-\fragext)(1-\beta)\kappa\alpha & \fragext + (1-\fragext)\beta & \frac{1}{\nu}(1-\fragext)(1-\beta)\kappa(1-\alpha) & 1-\beta \\
-\del & 0 & \frac{1}{\nu}(1-\fragext)(1-\gamma)\kappa\alpha & (1-\fragext)\gamma & \frac{1}{\nu}(\fragext + (1-\fragext)(1-\gamma)\kappa(1-\alpha)) & 1-\gamma \\
+\sta & 0 & \frac{(1-\beta)\kappa\alpha}{\nu} & \beta & \frac{(1-\beta)\kappa(1-\alpha)}{\nu} & \frac{(1-\beta)(1-\kappa)}{1-\nu} \\
+\mat & 0 & \frac{\fragext + (1-\fragext)(1-\beta)\kappa\alpha}{\nu} & (1-\fragext)\beta & \frac{(1-\fragext)(1-\beta)\kappa(1-\alpha)}{\nu} & \frac{(1-\fragext)(1-\beta)(1-\kappa)}{1-\nu} \\
+\ins & 0 & \frac{(1-\fragext)(1-\beta)\kappa\alpha}{\nu} & \fragext + (1-\fragext)\beta & \frac{(1-\fragext)(1-\beta)\kappa(1-\alpha)}{\nu} & \frac{(1-\fragext)(1-\beta)(1-\kappa)}{1-\nu} \\
+\del & 0 & \frac{(1-\fragext)(1-\gamma)\kappa\alpha}{\nu} & (1-\fragext)\gamma & \frac{\fragext + (1-\fragext)(1-\gamma)\kappa(1-\alpha)}{\nu} & \frac{(1-\fragext)(1-\gamma)(1-\kappa)}{1-\nu} \\
 \fin & 0 & 0 & 0 & 0 & 0
    \end{array} \right)
 \end{eqnarray*}
 
-This is the transition matrix for a conditionally-normalized
-Pair HMM (a {\em probabilistic finite-state transducer}) that
-models the distribution over pairwise alignments of
-ancestor and descendant alignments, with latent fragment boundaries marginalized,
-conditional on the ancestor sequence---which is specified {\em without} fragment boundaries.
-
-This probability is just the joint probability of ancestor and descendant
-(as given by $\jointpairhmm$), divided by the marginal probability of the
-ancestor (as given by $\rootlengthprob$).
-In order to divide through by this marginal probability, we apply it to
-ancestral residue via the transitions into \mat,\ \del,\ and \fin\ states:
+This is the transition matrix for a {\em conditionally normalized} probabilistic finite-state transducer derived from $\jointpairmatrix$ (\secref{tkfjointmatrix}) by uniformly dividing every input-consuming transition (those into \mat\ or \del) by $\nu$ and every input-stopping transition (those into \fin) by $1-\nu$:
 
 \begin{eqnarray*}
     t_{ij} & = & u_{ij} \times \left\{ \begin{array}{ll}
     \frac{1}{\nu} & \mbox{if $j \in \{\mat,\del\}$} \\
-    \frac{1}{1-\kappa} & \mbox{if $i = \sta$ and $j = \fin$} \\
-    \frac{1}{1-\nu} & \mbox{if $i \neq \sta$ and $j = \fin$} \\
-    u_{ij} & \mbox{otherwise}
+    \frac{1}{1-\nu} & \mbox{if $j = \fin$} \\
+    1 & \mbox{otherwise}
         \end{array} \right.
     \\
     {\bf u} & = & \jointpairmatrix(\insrate,\delrate,\fragext,\ell) \\
@@ -1589,26 +1586,36 @@ ancestral residue via the transitions into \mat,\ \del,\ and \fin\ states:
    \nu & = & \fragext + (1-\fragext)\frac{\insrate}{\delrate}
 \end{eqnarray*}
 
-Note that this only corrects for the length term in the ancestral marginal;
-the $\eqm$-dependent terms are corrected for in the emission probabilities
-for this transducer, given below (\secref{tkfcond}).
+Equivalently, this is the result of dividing $\jointpairhmm$ by a non-zero-inflated geometric singlet $\regularizedsinglet$ with continuation parameter $\nu$, whose marginal length distribution is
+\[
+\prob{\len_X = k|\regularizedsinglet} = \nu^k(1-\nu).
+\]
+Because the divisor is uniform across all input-consuming transitions (including those out of \sta), the resulting WFST is conditionally normalized: for every state $x$ and every non-$\epsilon$ input symbol (alphabet character or end-of-sequence), the total weight of paths from $x$ that consume that symbol (preceded by any number of \ins-self-loops) equals 1.
+This is the property that makes $\regularizedcondpairhmm$ a valid proposal density in MCMC moves and well-defined under Hastings ratios.
+
+Note that this only corrects for the length term in the ancestral marginal; the $\eqm$-dependent terms are corrected for in the emission probabilities for this transducer, given below (\secref{tkfregcond}).
+
+Since $1-\nu = (1-\fragext)(1-\kappa)$, the $\fin$-column entries simplify:
+\begin{eqnarray*}
+\frac{(1-\beta)(1-\kappa)}{1-\nu} & = & \frac{1-\beta}{1-\fragext} \\
+\frac{(1-\fragext)(1-\beta)(1-\kappa)}{1-\nu} & = & 1-\beta \\
+\frac{(1-\fragext)(1-\gamma)(1-\kappa)}{1-\nu} & = & 1-\gamma
+\end{eqnarray*}
 
 
-
-\subsubsection{The TKF92 parent-child transducer}
-\seclabel{tkfcond}
-\index{\conditionalpairhmm}
+\subsubsection{The TKF92 regularized parent-child transducer}
+\seclabel{tkfregcond}
+\index{\regularizedcondpairhmm}
 
 \[
-\conditionalpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell) = (\states,\seqalph,{\bf t},{\bf e},\statetype)
+\regularizedcondpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell) = (\states,\seqalph,{\bf t},{\bf e},\statetype)
 \]
 
-This is the full description of the HMM whose transition matrix
-is given in \secref{tkfcondmatrix}.
+This is the full description of the HMM whose transition matrix is given in \secref{tkfregcondmatrix}. It is the proposal-density form of the TKF92 conditional pair HMM used in the MCMC moves of \secref{mcmccomp} and below.
 
 \begin{eqnarray*}
    \states & = & \smide \\
-   {\bf t} & = & \conditionalpairmatrix(\insrate,\delrate,\fragext,\ell) \\
+   {\bf t} & = & \regularizedcondpairmatrix(\insrate,\delrate,\fragext,\ell) \\
    (\alpha,\beta,\gamma) & = & \tkfprobabilities(\insrate,\delrate,\ell) \\
    \kappa & = & \frac{\insrate}{\delrate} \\
    e_\mat(\omega,\omega') & = &
@@ -1622,6 +1629,8 @@ is given in \secref{tkfcondmatrix}.
    e_\del(\omega,\omega') & = & 1 \\
    \statetype(k) & = & k
 \end{eqnarray*}
+
+The {\em faithful} conditional pair HMM (the WFST $\jointpairhmm / \rootlengthprob$, dividing out the {\em zero-inflated} TKF92 singlet) requires more than five states because the divisor singlet's continuation weight is $\kappa$ on its first emission and $\nu$ on subsequent emissions; we do not need that finer factorization here.  Both the MCMC kernel and the simulator (\secref{simbranch}) use $\regularizedcondpairhmm$, which is sufficient for proposal-density and prior-sampling purposes.
 
 \subsubsection{The TKF92 triad HMM}
 \seclabel{tkftriad}
@@ -1646,8 +1655,9 @@ is defined in \secref{SingleHMM}.)
 
 Each state can be considered a two-component tuple comprising a joint pair HMM state from
 $X \xrightarrow{\ell_1} Y$ (\secref{tkfjoint})
-and a conditional state from
-$Y \xrightarrow{\ell_2} Z$ (\secref{tkfcond}).
+and a regularized conditional state from
+$Y \xrightarrow{\ell_2} Z$ (\secref{tkfregcond}).
+The first leg uses $\jointpairhmm$ rather than $\regularizedcondpairhmm$ because $X$ has no parent in the triad: its length distribution is supplied by the implicit singlet inside the joint pair HMM.
 The upper/lower case symbols in the state name indicate which component(s) change
 on transition into the state.
 For example, transitions into \matdel\ change both components,
@@ -1711,7 +1721,7 @@ In detail,
    \states & = & \{ \triadstart,\stains,\matmat,\matins,\matdel,\insmat,\insins,\insdel,\delsta,\delmat,\delins,\deldel,\triadend \} \\
  \alphabet & = & \{ \mat, \ins, \del \} \\
  \ymx & = & \jointpairmatrix(\insrate,\delrate,\fragext,\ell_1) \\
- \zmx & = & \conditionalpairmatrix(\insrate,\delrate,\fragext,\ell_2) \\
+ \zmx & = & \regularizedcondpairmatrix(\insrate,\delrate,\fragext,\ell_2) \\
  \statetype(k) & = & \left\{ \begin{array}{ll}
  \sta\ & \mbox{if $k = \triadstart$} \\
  \fin\ & \mbox{if $k = \triadend$} \\
@@ -1864,7 +1874,7 @@ termination condition for the $\columnprob$ recursion of \secref{felsenstein}),
 and allows MSA columns involving fewer than 2 leaf nodes
 to be omitted (since their odds ratio is always 1).
 
-A similar factorization can be performed on the conditional Pair HMM (\secref{tkfcond}),
+A similar factorization can be performed on the conditional Pair HMM (\secref{tkfregcond}),
 yielding an HMM where insert states (like delete states) have weight 1 for all
 emissions. This simplifies optimizations of the Forward algorithm (\secref{forward}).
 
@@ -1999,7 +2009,7 @@ Remove initial $\statepath_S$ and final $\statepath_E$ states from a path:
 
 Convert a path through the triad HMM (\secref{tkftriad})
 into a pair of paths through the constituent
-Pair HMMs (\secref{tkfjoint} and \secref{tkfcond})
+Pair HMMs (\secref{tkfjoint} and \secref{tkfregcond})
 
 \begin{eqnarray*}
 \splittriadpathtojointcondpaths(\statepath_1 \ldots \statepath_K) & = &
@@ -2486,6 +2496,7 @@ By construction, \algoref{samplemidpointpathprob} agrees with \algoref{samplemid
 
 
 \subsection{MCMC components}
+\seclabel{mcmccomp}
 
 \subsubsection{Align node to node}
 \seclabel{alignnodes}
@@ -2972,81 +2983,32 @@ and \algoref{simulatehistory} walks the tree and stitches the per-branch
 samples together into a complete $\history$.
 
 \subsubsection{Simulating a single branch}
+\seclabel{simbranch}
 
 Given an ancestor sequence $\ancseq \in \seqalph^{\len_\ancseq}$
 and a branch length $\branch_b$,
-we want to sample a state path $\statepath \in \smide^\ast$
+we want to sample a state path $\statepath$
 and a descendant sequence $Y \in \seqalph^{\len_Y}$
 from the conditional distribution
 $\prob{\statepath,Y|\ancseq,\branch_b,\params}$
-defined by $\conditionalpairhmm$ (\secref{tkfcond}).
+defined by $\regularizedcondpairhmm$ (\secref{tkfregcond}).
 
-The transition matrix of the joint pair HMM
-$\jointpairmatrix$ (\secref{tkfjointmatrix}) is
-row-stochastic and depends only on the current state $k$,
-so we can step it forward Markov-style.
-At each step we restrict its outgoing transitions to those
-compatible with the ancestor cursor $i$
-(only $\mat,\del$ may consume input when $i<\len_\ancseq$;
-only $\fin$ is permitted when $i=\len_\ancseq$;
-$\ins$ is always permitted),
-and we renormalise locally.
-On entry to a $\mat$ state we sample
-$Y_{|Y|+1} \sim \exp(\submat\branch_b)_{\ancseq_{i+1}, \cdot}$;
-on entry to $\ins$ we sample $Y_{|Y|+1}\sim \eqm$;
-on entry to $\del$ we advance the cursor without emitting.
-These are the emission factors of $\conditionalpairhmm$:
-the $\eqm_\omega$ ancestor weight on $\mat$ and $\del$ in the joint HMM
-cancels exactly with the $\eqm_\omega$ factor in the marginal
-$\prob{\ancseq|\params}$ when we condition on $\ancseq$.
-
+We obtain an exact sampler by running the Forward algorithm on the regularized conditional pair HMM with the ancestor profile fixed to $\ancseq$ (a length-$\len_\ancseq$ one-hot PSWM), then performing stochastic Forward traceback (\secref{forward}, \secref{fwdtrace}).
+The Forward pass costs $O(\len_\ancseq \times \len_Y^{\max})$ per branch, where $\len_Y^{\max}$ is an upper bound on the descendant length used to truncate the DP.
 \algoref{simulatebranch} gives the pseudocode.
-It is a {\em myopic} sampler: the local renormalisation does not account
-for the future probability of consuming the remaining cursor,
-so the resulting distribution over state paths matches
-$\prob{\statepath|\ancseq}$ only when those future probabilities
-factorise cleanly across the cursor.
-For TKF92 with practical parameter ranges this approximation is adequate
-for prior-predictive and likelihood-compatibility checks;
-an exact sampler can be obtained by precomputing
-$\forwardmatrix$ on the conditional pair HMM
-with the ancestor profile fixed to $\ancseq$
-and then performing $\forwardtraceback$
-(\secref{forward}, \secref{fwdtrace}),
-at the cost of an $O(\len_\ancseq \times \len_Y^{\max})$ pass per branch.
 
 \begin{algorithm}
 \caption{$\simulatebranch(\ancseq,\branch_b,\params)$}
 \alglabel{simulatebranch}
 \index{\simulatebranch}
 \algrequire{An ancestor sequence $\ancseq$, a branch length $\branch_b$, and TKF92 parameters $\params$}
-\algensure{A state path $\statepath$ and a descendant sequence $Y$, sampled from the conditional pair HMM}
+\algensure{A state path $\statepath$ and a descendant sequence $Y$, sampled from the regularized conditional pair HMM}
 \begin{algorithmic}
-\State $M \gets \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\branch_b)$
-\State Let ${\bf t}$ be the transition matrix of $M$
-\State $i \gets 0$
-\State $k \gets \sta$
-\State $\statepath \gets [\sta]$
-\State $Y \gets [\,]$
-\While{$k \neq \fin$}
-  \State $\mathcal{A} \gets \emptyset$ \Comment{Allowed next states given the cursor}
-  \If{$i < \len_\ancseq$} $\mathcal{A} \gets \mathcal{A} \cup \{\mat,\del\}$ \EndIf
-  \State $\mathcal{A} \gets \mathcal{A} \cup \{\ins\}$
-  \If{$i = \len_\ancseq$} $\mathcal{A} \gets \mathcal{A} \cup \{\fin\}$ \EndIf
-  \State Sample $k' \sim \prob{k'} \propto t_{k,k'} \cdot \delta(k' \in \mathcal{A})$
-  \If{$k' = \mat$}
-    \State $i \gets i+1$
-    \State Sample $\omega' \sim \exp(\submat\branch_b)_{\ancseq_i,\cdot}$
-    \State $Y \gets Y + [\omega']$
-  \ElsIf{$k' = \ins$}
-    \State Sample $\omega' \sim \eqm$
-    \State $Y \gets Y + [\omega']$
-  \ElsIf{$k' = \del$}
-    \State $i \gets i+1$
-  \EndIf
-  \State $\statepath \gets \statepath + [k']$
-  \State $k \gets k'$
-\EndWhile
+\State $M \gets \regularizedcondpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\branch_b)$
+\State $\seqx \gets \onehot(\ancseq)$ \Comment{One-hot PSWM with $W^{(x)}_{i,\omega} = \delta(\omega = \ancseq_i)$}
+\State $V \gets \fullenvelope$
+\State $F \gets \forwardmatrix(\seqx, \cdot, V, M)$ \Comment{Forward DP with $\seqx$ fixed and the descendant axis enumerated up to a chosen $\len_Y^{\max}$}
+\State $\statepath, Y \gets \forwardtraceback(F)$ \Comment{Stochastic traceback through $F$ samples $(\statepath, Y)$ jointly}
 \\
 \Return $\statepath, Y$
 \end{algorithmic}
@@ -3093,9 +3055,12 @@ $\msa = \buildmsa(\history)$ and need not be constructed explicitly during simul
 \end{algorithm}
 
 The implementation in \texttt{ts/simulator.ts}
-follows this pseudocode directly,
-with the additional convention that only the leaf entries of $\seq$
-are stored in the returned $\history$
+follows $\simulatehistory$ and $\simulatebranch$ directly,
+using the marginal-over-residues Forward DP on $\regularizedcondpairhmm$
+truncated at a generous $\len_Y^{\max}$ descendant cap,
+followed by stochastic traceback with M-step residues drawn from $\exp(\submat \branch_b)[\ancseq_{i},\cdot]$
+and I-step residues drawn from $\eqm$.
+Only the leaf entries of $\seq$ are stored in the returned $\history$
 (matching the $\history$ data structure of \secref{likelihood};
 internal-node residues do not affect the likelihood and are not exposed).
 

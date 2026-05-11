@@ -5,13 +5,13 @@
     "A": 0,
     "B": 0
   },
-  "log_z": -1.858483551320401,
-  "log_z_exact": -1.858483551320401,
+  "log_z": -1.166722982147212,
+  "log_z_exact": -1.166722982147212,
   "log_z_exact_oracle": "boss-codegen-rust",
   "name": "lambda010_mu012_r050_tA030_tB040_0x0",
   "newick": "(A:0.3,B:0.4);",
   "oracle": "evolmoves-phylo-ref",
-  "oracle_version": "dc1de97",
+  "oracle_version": "f999d34",
   "params": {
     "delRate": 0.12,
     "insRate": 0.1,
@@ -22,7 +22,7 @@
   "per_alignment": [
     {
       "alignment": [],
-      "log_p": -1.858483551320401
+      "log_p": -1.166722982147212
     }
   ],
   "seq_A": "",

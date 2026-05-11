@@ -1,14 +1,20 @@
 {"state":
  [{"n":0,
-   "id":"emit",
-   "trans":[{"to":0,"out":"X","weight":"pExtend"},
-            {"to":1,"weight":"pNoExtend"}]},
+   "id":"start",
+   "trans":[{"to":1,"out":"X","weight":"nu"},
+            {"to":2,"weight":"pNoNu"}]},
   {"n":1,
-   "id":"stop"}
+   "id":"insert",
+   "trans":[{"to":1,"out":"X","weight":"nu"},
+            {"to":2,"weight":"pNoNu"}]},
+  {"n":2,
+   "id":"end"}
  ],
  "defs":
- {"pExtend":{"/":["insRate","delRate"]},
-  "pNoExtend":{"not":"pExtend"}},
+ {"kappa":{"/":["insRate","delRate"]},
+  "nu":{"+":["r",{"*":[{"not":"r"},"kappa"]}]},
+  "pNoNu":{"not":"nu"}},
  "cons":
- {"rate":["insRate","delRate"]}
+ {"prob":["r"],
+  "rate":["insRate","delRate"]}
 }

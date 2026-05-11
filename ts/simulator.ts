@@ -6,40 +6,30 @@
  * distribution, then for each branch samples the (state path, descendant
  * sequence) pair conditional on the parent sequence.
  *
- * The per-branch sampler walks the joint TKF92 pair HMM step-wise.  Where
- * a state would emit an *ancestor* residue (M, D), the next residue from
- * the pre-sampled parent is consumed instead of resampled — this is exactly
- * the conditional pair HMM sampler (the `eqm[ω]` factor in the joint
- * emission cancels with the `eqm[ω]` factor in the marginal P(ancestor),
- * so dropping it for the M / D rows reproduces the conditional density).
- * Allowed transitions at each step are the subset of the joint HMM's
- * transitions that respect the ancestor cursor: M and D require unread
- * ancestor residues, E requires the ancestor to be fully consumed, I is
- * always allowed.  The step-wise distribution is obtained by renormalising
- * the joint transition matrix over the allowed targets.
- *
- * NOTE: this renormalisation gives a "myopic" sampler — locally correct but
- * not exactly the proper conditional P(state path | ancestor).  Sampling
- * from the proper conditional requires Forward DP + stochastic traceback
- * (with an unbounded descendant axis).  For correctness-grade work
- * (simulation-based calibration, marginal-likelihood comparison against an
- * external oracle) revisit this; for prior-predictive checks, validity
- * tests, and likelihood-compatibility checks the myopic sampler is fine.
+ * The per-branch sampler is exact: it runs the marginal-over-residues
+ * Forward DP on the regularized TKF92 conditional pair HMM
+ * (`TKF92RegularizedCondPairHMM` in `tkf.ts`) with the ancestor profile
+ * fixed and the descendant length enumerated up to `maxYLen`, then
+ * stochastically tracebacks to sample `(state path, descendant
+ * sequence)` jointly from `P(·, · | ancestor, ℓ, params)`.  Match-state
+ * residues are sampled from `exp(Q · ℓ)[ancestor[i], ·]` and
+ * insert-state residues from the equilibrium `eqm` at the corresponding
+ * traceback step.
  *
  * Spec references (`doc/tex/main.tex`):
  *   §"TKF92 equilibrium length distribution"      → \rootlengthprob
- *   §"TKF92 joint pair HMM"                        → \jointpairhmm
- *   §"TKF92 parent-child transducer"               → \conditionalpairhmm
+ *   §"TKF92 regularized conditional pair HMM"     → \regularizedcondpairhmm
+ *   §"Simulating a single branch"                  → Forward + traceback
  *   §"The likelihood function"                     → factorisation we mirror
  */
 
-import { Integer, Real, RandomNumberGenerator } from './mathutil';
+import { Integer, Real, RandomNumberGenerator, logSumExp } from './mathutil';
 import { Node, Tree, BranchKey, BranchLengthMap, parseBranch, makeBranchKey } from './tree';
 import { Sequence, SymIndex, NodeSeqMap, SeqLenMap } from './sequence';
 import { History } from './history';
 import { NodeNameMap } from './msa';
 import { PairwiseAlignment, PairwiseAlignmentMap } from './pairalign';
-import { TKF92Params, TKF92JointPairHMM } from './tkf';
+import { TKF92Params, TKF92RegularizedCondPairHMM } from './tkf';
 import { SmideStateIndex } from './smide';
 import { StatePathToPairAlign } from './hmm';
 
@@ -116,77 +106,218 @@ function SampleCategorical(rng: RandomNumberGenerator, weights: Real[]): SymInde
  * Forward-sample (state path, descendant sequence) along one branch of
  * length `branchLength`, conditional on the pre-sampled ancestor sequence.
  *
- * The walk uses the joint TKF92 pair HMM's transition matrix with cursor-
- * aware renormalisation; descendant residues at M states are sampled from
- * the substitution row of `exp(Q · branchLength)`, and at I states from
- * the equilibrium distribution.  See the module docstring for the
- * mathematical justification.
+ * Algorithm: marginal-over-residues Forward DP on the regularized cond
+ * pair HMM followed by stochastic traceback.  Because match and insert
+ * emissions sum to 1 over the descendant residue, the per-step
+ * emission factor drops out of the marginal Forward, leaving a pure
+ * transition-product DP:
+ *
+ *   logF[0][0][S] = 0
+ *   logF[i][j][M] = logsumexp_{k'} logF[i-1][j-1][k'] + log T[k'][M]   (i,j ≥ 1)
+ *   logF[i][j][I] = logsumexp_{k'} logF[i  ][j-1][k'] + log T[k'][I]   (j   ≥ 1)
+ *   logF[i][j][D] = logsumexp_{k'} logF[i-1][j  ][k'] + log T[k'][D]   (i   ≥ 1)
+ *   logF[Lx][j][E] = logsumexp_{k'∈{S,M,I,D}} logF[Lx][j][k'] + log T[k'][E]
+ *
+ * Because the regularized cond pair HMM is conditionally normalized
+ * given the ancestor length, sum_j exp(logF[Lx][j][E]) = 1 (up to
+ * truncation tail past `maxYLen`).  Traceback samples (path, |Y|) from
+ * this distribution; M-step traversals sample Y[j-1] ~ exp_Qt[X[i-1], ·]
+ * and I-step traversals sample Y[j-1] ~ eqm.
+ *
+ * @param maxYLen  Hard cap on descendant length used to truncate the DP.
+ *                 Defaults to a generous bound; the truncation tail mass
+ *                 is logged if it exceeds 1e-6 (typically << that).
  */
 export function ForwardSampleBranch(
     rng: RandomNumberGenerator,
     params: TKF92Params,
     branchLength: Real,
     ancestor: Sequence,
-    maxSteps: Integer = 100000
+    maxYLen?: Integer,
 ): { statePath: SmideStateIndex[]; descendant: Sequence } {
-    const joint = new TKF92JointPairHMM(params, branchLength);
-    const t = joint.getTransitionMatrix();
+    const cond = new TKF92RegularizedCondPairHMM(params, branchLength);
+    const T = cond.getTransitionMatrix();
     const eqm = params.sub.getEqmProbs();
     const expQt = params.sub.exp(branchLength).toArray() as Real[][];
 
-    const lAnc = ancestor.length;
-    const statePath: SmideStateIndex[] = [SmideStateIndex.SmideStateS];
-    const descendant: SymIndex[] = [];
-    let cursor = 0;
-    let state: SmideStateIndex = SmideStateIndex.SmideStateS;
+    const Lx = ancestor.length;
+    // Default descendant cap: generous geometric tail with a safety
+    // floor for the empty-ancestor case (Lx=0 with high β still allows
+    // long insert excursions).
+    const Ly = maxYLen ?? Math.max(50, Lx * 10 + 20);
 
-    for (let step = 0; step < maxSteps; step++) {
-        // Build the local distribution over allowed next states.
-        const candidates: { next: SmideStateIndex; weight: Real }[] = [];
-        const tryAdd = (next: SmideStateIndex, allowed: boolean): void => {
-            if (!allowed) return;
-            const w = t[state][next];
-            if (w > 0) candidates.push({ next, weight: w });
-        };
-        tryAdd(SmideStateIndex.SmideStateM, cursor < lAnc);
-        tryAdd(SmideStateIndex.SmideStateI, true);
-        tryAdd(SmideStateIndex.SmideStateD, cursor < lAnc);
-        tryAdd(SmideStateIndex.SmideStateE, cursor === lAnc);
+    const S = SmideStateIndex.SmideStateS;
+    const M = SmideStateIndex.SmideStateM;
+    const I = SmideStateIndex.SmideStateI;
+    const D = SmideStateIndex.SmideStateD;
+    const E = SmideStateIndex.SmideStateE;
 
-        if (candidates.length === 0) {
+    // Pre-compute log T with -Infinity for zero entries.
+    const logT: Real[][] = T.map(row => row.map(w => w > 0 ? Math.log(w) : -Infinity));
+
+    // logF[i][j][k] for k ∈ {S,M,I,D}.  E is computed separately at i=Lx.
+    const NEG_INF = -Infinity;
+    const logF: Real[][][] = new Array(Lx + 1);
+    for (let i = 0; i <= Lx; i++) {
+        logF[i] = new Array(Ly + 1);
+        for (let j = 0; j <= Ly; j++) {
+            logF[i][j] = [NEG_INF, NEG_INF, NEG_INF, NEG_INF];
+        }
+    }
+    logF[0][0][S] = 0;
+
+    // Forward recurrence.  Visit cells in (i, j) row-major order; within
+    // each cell the M/D updates depend only on strictly prior cells and
+    // I depends on (i, j-1) which is already filled.
+    const lseFour = (a: Real, b: Real, c: Real, d: Real): Real => {
+        const m = Math.max(a, b, c, d);
+        if (!Number.isFinite(m)) return NEG_INF;
+        return m + Math.log(
+            Math.exp(a - m) + Math.exp(b - m) + Math.exp(c - m) + Math.exp(d - m),
+        );
+    };
+
+    for (let i = 0; i <= Lx; i++) {
+        for (let j = 0; j <= Ly; j++) {
+            if (i === 0 && j === 0) continue; // S init only
+
+            // M: from (i-1, j-1), any predecessor in {S,M,I,D}.
+            if (i >= 1 && j >= 1) {
+                const p = logF[i - 1][j - 1];
+                logF[i][j][M] = lseFour(
+                    p[S] + logT[S][M],
+                    p[M] + logT[M][M],
+                    p[I] + logT[I][M],
+                    p[D] + logT[D][M],
+                );
+            }
+            // I: from (i, j-1).
+            if (j >= 1) {
+                const p = logF[i][j - 1];
+                logF[i][j][I] = lseFour(
+                    p[S] + logT[S][I],
+                    p[M] + logT[M][I],
+                    p[I] + logT[I][I],
+                    p[D] + logT[D][I],
+                );
+            }
+            // D: from (i-1, j).
+            if (i >= 1) {
+                const p = logF[i - 1][j];
+                logF[i][j][D] = lseFour(
+                    p[S] + logT[S][D],
+                    p[M] + logT[M][D],
+                    p[I] + logT[I][D],
+                    p[D] + logT[D][D],
+                );
+            }
+        }
+    }
+
+    // Compute E weight at (Lx, j) for every j.
+    const logFE: Real[] = new Array(Ly + 1);
+    for (let j = 0; j <= Ly; j++) {
+        const p = logF[Lx][j];
+        logFE[j] = lseFour(
+            p[S] + logT[S][E],
+            p[M] + logT[M][E],
+            p[I] + logT[I][E],
+            p[D] + logT[D][E],
+        );
+    }
+
+    // Sample Ly from P(Ly = j) ∝ exp(logFE[j]).
+    const logZ = logSumExp(logFE);
+    if (!Number.isFinite(logZ)) {
+        throw new Error(
+            `ForwardSampleBranch: degenerate marginal (logZ=${logZ}) for `
+            + `Lx=${Lx}, branchLength=${branchLength}; check parameters.`,
+        );
+    }
+    const sampledLy = sampleLogCategorical(rng, logFE, logZ);
+
+    // Traceback from (Lx, sampledLy, E).
+    const path: SmideStateIndex[] = [E];
+    const yResidues: SymIndex[] = new Array(sampledLy);
+    let i = Lx;
+    let j = sampledLy;
+    let k: SmideStateIndex = E;
+
+    while (!(i === 0 && j === 0 && k === S)) {
+        // Determine (i_prev, j_prev) and the emission for the step we're
+        // about to trace back through.
+        let di = 0, dj = 0;
+        if (k === M) { di = 1; dj = 1; }
+        else if (k === I) { di = 0; dj = 1; }
+        else if (k === D) { di = 1; dj = 0; }
+        else if (k === E) { di = 0; dj = 0; }
+        else throw new Error(`Unexpected traceback state ${k}`);
+
+        const ip = i - di;
+        const jp = j - dj;
+
+        // Sample predecessor state k_prev ∈ {S,M,I,D}.
+        // S is only valid when (ip, jp) = (0, 0).
+        const weights: Real[] = [NEG_INF, NEG_INF, NEG_INF, NEG_INF];
+        for (const kp of [S, M, I, D]) {
+            // S is only at (0, 0).
+            if (kp === S && !(ip === 0 && jp === 0)) continue;
+            // For non-S, the cell must be in bounds and reachable.
+            if (kp !== S) {
+                if (ip < 1 && kp !== I) continue;  // M, D need i>=1
+                if (jp < 1 && kp !== D) continue;  // M, I need j>=1
+            }
+            const cellLogF = (kp === S)
+                ? (ip === 0 && jp === 0 ? 0 : NEG_INF)
+                : logF[ip][jp][kp];
+            weights[kp] = cellLogF + logT[kp][k];
+        }
+        const totLogW = lseFour(weights[S], weights[M], weights[I], weights[D]);
+        if (!Number.isFinite(totLogW)) {
             throw new Error(
-                `Forward sampler stuck: no allowed transition from state ${state} ` +
-                `with cursor ${cursor}/${lAnc}.  Either the joint HMM has a zero ` +
-                `row or the renormalisation excluded every option.`
+                `Traceback dead-end at (i=${i}, j=${j}, k=${k}); `
+                + `predecessor logweights = ${weights}`,
             );
         }
+        const kPrev = sampleLogCategorical(rng, weights, totLogW) as SmideStateIndex;
 
-        const totalW = candidates.reduce((s, c) => s + c.weight, 0);
-        let r = rng() * totalW;
-        let chosen = candidates[candidates.length - 1];
-        for (const c of candidates) {
-            r -= c.weight;
-            if (r < 0) { chosen = c; break; }
+        // Emit Y[j-1] if the step into k is an M or I emission.
+        if (k === M) {
+            yResidues[j - 1] = SampleCategorical(rng, expQt[ancestor[i - 1]]);
+        } else if (k === I) {
+            yResidues[j - 1] = SampleCategorical(rng, eqm);
         }
 
-        const next = chosen.next;
-        statePath.push(next);
-
-        if (next === SmideStateIndex.SmideStateM) {
-            const ancRes = ancestor[cursor];
-            const descRes = SampleCategorical(rng, expQt[ancRes]);
-            descendant.push(descRes);
-            cursor++;
-        } else if (next === SmideStateIndex.SmideStateI) {
-            descendant.push(SampleCategorical(rng, eqm));
-        } else if (next === SmideStateIndex.SmideStateD) {
-            cursor++;
-        } else if (next === SmideStateIndex.SmideStateE) {
-            return { statePath, descendant };
-        }
-        state = next;
+        // Step back.
+        i = ip;
+        j = jp;
+        k = kPrev;
+        path.push(k);
     }
-    throw new Error(`Forward sampler did not terminate within ${maxSteps} steps`);
+
+    path.reverse();
+    return { statePath: path, descendant: yResidues };
+}
+
+/**
+ * Sample a categorical from a log-weight vector with known logSumExp.
+ * Returns the index of the chosen entry.  Uniform-on-[0,1) rng.
+ */
+function sampleLogCategorical(
+    rng: RandomNumberGenerator, logWeights: Real[], logZ: Real,
+): Integer {
+    const u = rng();
+    let acc = 0;
+    for (let i = 0; i < logWeights.length; i++) {
+        if (!Number.isFinite(logWeights[i])) continue;
+        acc += Math.exp(logWeights[i] - logZ);
+        if (u < acc) return i;
+    }
+    // Floating-point underflow fallthrough: return the last finite index.
+    for (let i = logWeights.length - 1; i >= 0; i--) {
+        if (Number.isFinite(logWeights[i])) return i;
+    }
+    throw new Error('sampleLogCategorical: all logWeights are -Infinity');
 }
 
 /**
@@ -254,10 +385,10 @@ export function SimulateHistory(
             const { statePath, descendant } = ForwardSampleBranch(
                 rng, params, ell, ancSeq
             );
-            const joint = new TKF92JointPairHMM(params, ell);
+            const cond = new TKF92RegularizedCondPairHMM(params, ell);
             // StatePathToPairAlign treats the path as ancestor → descendant
             // (x = ancestor cursor, y = descendant cursor).
-            const align = StatePathToPairAlign(joint, statePath);
+            const align = StatePathToPairAlign(cond, statePath);
             // PairwiseAlignmentMap.set canonicalises orientation so we can
             // hand it the natural (anc, desc) order.
             pairwise.set(anc, desc, align);

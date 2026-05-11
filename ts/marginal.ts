@@ -57,6 +57,31 @@ export function tkf91RootLengthDist(
 }
 
 /**
+ * Non-zero-inflated ν-geometric singlet
+ * (LaTeX `\regularizedsinglet`, used by boss's `--evolmoves-root-*`
+ * preset and by the regularized conditional pair HMM as the divisor):
+ *   P(L=k) = ν^k * (1-ν),  ν = r + (1-r)κ.
+ */
+export function regularizedSingletDist(
+    lambda: Real, mu: Real, r: Real,
+): RootLengthDist {
+    if (!(lambda > 0 && mu > 0 && lambda < mu)) {
+        throw new Error(
+            `regularizedSingletDist: require 0 < lambda < mu; got `
+            + `lambda=${lambda}, mu=${mu}`,
+        );
+    }
+    if (!(r >= 0 && r < 1)) {
+        throw new Error(
+            `regularizedSingletDist: require 0 <= r < 1; got r=${r}`,
+        );
+    }
+    const kappa = lambda / mu;
+    const nu = r + (1 - r) * kappa;
+    return (k: Integer) => Math.pow(nu, k) * (1 - nu);
+}
+
+/**
  * TKF92 ν-modified geometric root length distribution
  * (LaTeX `\rootlengthprob`):
  *   P(L=0)   = 1 - κ
@@ -130,7 +155,7 @@ function condForwardLogProb(
  * TKF92 branch.  Equivalent to `condForwardLogProb` with both
  * sequences set to all-zero arrays of the requested lengths.
  */
-function unaryCondForwardLogProb(
+export function unaryCondForwardLogProb(
     params: TKF92Params,
     t: Real,
     lenAnc: Integer,
