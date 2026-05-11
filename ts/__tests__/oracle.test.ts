@@ -29,7 +29,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import {
     unaryMarginal2LeafLogZ,
     marginal2LeafLogZ,
-    tkf91RootLengthDist,
+    tkf91RootLengthDist, regularizedSingletDist,
 } from '../marginal';
 import { evalBoss, makeContext, BossDefs, BossExpr } from
     '../../experiments/oracle/boss-eval';
@@ -139,19 +139,23 @@ function readCase(rel: string): MarginalCase {
 }
 
 describe('oracle fixtures (raw machines)', () => {
-    test('TKF92 root machine has the expected 2-state shape', () => {
+    test('evolmoves root machine has the expected 3-state start/insert/end shape', () => {
         const m = readMachine('root_unary_id.json');
-        expect(m.state).toHaveLength(2);
-        // State 0 should self-loop (geometric extension) and have a
-        // transition to the "stop" state.
-        const s0 = m.state[0];
-        expect(s0.id).toBe('emit');
-        const targets = (s0.trans ?? []).map(t => t.to).sort();
-        expect(targets).toEqual([0, 1]);
-        expect(m.state[1].id).toBe('stop');
+        // The evolmoves-root preset is a 3-state singlet: start -> insert
+        // (geometric extension self-loop) -> end.  The earlier TKF92-root
+        // preset collapsed start into a 2-state emit/stop form; the
+        // 3-state form makes the start->insert transition explicit so
+        // it can be divided out cleanly.
+        expect(m.state).toHaveLength(3);
+        expect(m.state[0].id).toBe('start');
+        expect(m.state[1].id).toBe('insert');
+        expect(m.state[2].id).toBe('end');
+        // The insert state self-loops AND can transition to end.
+        const s1Targets = (m.state[1].trans ?? []).map(t => t.to).sort();
+        expect(s1Targets).toEqual([1, 2]);
     });
 
-    test('TKF92 branch transducer has the canonical 5-state begin/match/insert/delete/end shape', () => {
+    test('evolmoves branch transducer has the canonical 5-state begin/match/insert/delete/end shape', () => {
         const m = readMachine('branch_unary_id.json');
         expect(m.state).toHaveLength(5);
         const ids = m.state.map(s => String(s.id));
@@ -159,7 +163,7 @@ describe('oracle fixtures (raw machines)', () => {
 
         // Each non-end state should have exactly 4 outgoing transitions:
         // to match, insert, delete, end. This mirrors the 4x5 transition
-        // structure of evolmoves' TKF92CondPairHMM.
+        // structure of evolmoves' TKF92RegularizedCondPairHMM.
         for (let i = 0; i < 4; i++) {
             const trans = m.state[i].trans ?? [];
             expect(trans).toHaveLength(4);
@@ -272,9 +276,9 @@ describe('oracle fixtures (numerical cases)', () => {
     //                            * F_B(k, |seq_B|; t_B),
     // where F_X is the conditional pair HMM Forward likelihood for a
     // length-k unary ancestor and length-|seq_X| descendant.  Boss's
-    // `--tkf92-root-unary-id` machine uses the TKF91 κ-geometric root
-    // distribution rather than the LaTeX-spec TKF92 ν-modified one,
-    // so the test plumbs `tkf91RootLengthDist` to match.
+    // `--evolmoves-root-*` preset uses the (non-zero-inflated) ν-geometric
+    // singlet `RegularizedSinglet`, so the test plumbs
+    // `regularizedSingletDist` to match.
     test.each(files)(
         'evolmoves marginal log Z matches boss for %s',
         (f: string) => {
@@ -289,7 +293,7 @@ describe('oracle fixtures (numerical cases)', () => {
             const mu = c.params['delRate'];
             const r = c.params['r'];
             const params = paramsForAlphabet(c.leaf_alphabet, lambda, mu, r);
-            const rootDist = tkf91RootLengthDist(lambda, mu);
+            const rootDist = regularizedSingletDist(lambda, mu, r);
 
             let logZ: number;
             if (c.leaf_alphabet === 'unary') {

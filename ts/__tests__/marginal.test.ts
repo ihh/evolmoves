@@ -70,20 +70,18 @@ describe('unaryMarginal2LeafLogZ — analytical limits', () => {
     const tkf91 = tkf91RootLengthDist(0.1, 0.12);
     const tkf92 = tkf92RootLengthDist(0.1, 0.12, 0.5);
 
-    test('empty leaves at any branch length: log Z(0,0) ≈ log[(1-β)(P_root(0)) + ...]', () => {
+    test('empty leaves at any branch length: log Z(0,0) is finite and negative', () => {
         // For empty leaves the only Forward contribution per root
-        // length k is (S → D)^k applied to both branches. For k=0
-        // the only path is S → E with weight (1-β). Since β > 0
-        // and P_root(0) > 0, log Z is finite and < 0.
+        // length k is (S → D)^k applied to both branches.  In the
+        // regularized cond pair HMM individual transitions can exceed
+        // 1 (S → E = (1-β)/(1-r) when β < r) so the per-k path
+        // probabilities are NOT bounded by 1; we only assert
+        // finiteness and that the marginal is in valid log-prob range.
         const logZ = unaryMarginal2LeafLogZ(
             params, 0.5, 0.5, 0, 0, tkf91,
         );
         expect(Number.isFinite(logZ)).toBe(true);
-        expect(logZ).toBeLessThan(0);
-        // Sanity: can't exceed -log(1-κ) = log(6) (P_root(0) is the
-        // largest single contribution and the k>0 path probabilities
-        // are ≤ 1).
-        expect(logZ).toBeLessThanOrEqual(-Math.log(1 / (1 - 0.1 / 0.12)) + 1e-6);
+        expect(logZ).toBeLessThanOrEqual(0 + 1e-9);
     });
 
     test('matches at r=0 between TKF92 and TKF91 root specifications', () => {
@@ -103,16 +101,21 @@ describe('unaryMarginal2LeafLogZ — analytical limits', () => {
         }
     });
 
-    test('marginal log Z(empty) → log(1-κ) at t → 0 (TKF91 root)', () => {
-        // At t=0 the conditional pair HMM degenerates to identity: a
-        // length-k ancestor must produce a length-k descendant, so
-        // P(seq_X=ε | length-k root) = 1 if k=0, else 0. The marginal
-        // therefore collapses to P_root(0) = 1-κ.
-        const kappa = 0.1 / 0.12;
+    test('marginal log Z(empty) → log[(1-κ)((1-κ)/(1-ν))^2] at t → 0 (TKF91 root, regularized cond)', () => {
+        // At t=0 the conditional pair HMM degenerates: only Lroot=0
+        // contributes (longer roots can't make empty leaves).  The
+        // S→E weight in the *regularized* cond pair HMM is
+        // (1-β)(1-κ)/(1-ν), which → (1-κ)/(1-ν) as β → 0.  So the
+        // limit is P_root(0) × ((1-κ)/(1-ν))^2.
+        const lambda = 0.1, mu = 0.12, r = 0.5;
+        const kappa = lambda / mu;
+        const nu = r + (1 - r) * kappa;
         const z = unaryMarginal2LeafLogZ(
             params, 1e-9, 1e-9, 0, 0, tkf91, 100,
         );
-        expect(z).toBeCloseTo(Math.log(1 - kappa), 6);
+        const expected = Math.log(1 - kappa)
+            + 2 * Math.log((1 - kappa) / (1 - nu));
+        expect(z).toBeCloseTo(expected, 6);
     });
 
     test('TKF92-root and TKF91-root marginals differ at r > 0 with non-empty leaves', () => {

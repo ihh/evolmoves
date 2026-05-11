@@ -90,7 +90,11 @@ export function parseBossMachine(
     let stopState = -1;
 
     for (const s of json.state) {
-        if (Array.isArray(s.id) && s.id.length > 0 && s.id[0] === 'stop') {
+        // Boss switched the terminal state ID's first word from "stop"
+        // to "end" alongside the evolmoves-* preset rename; accept
+        // either to keep older fixtures readable.
+        if (Array.isArray(s.id) && s.id.length > 0
+            && (s.id[0] === 'stop' || s.id[0] === 'end')) {
             stopState = s.n;
         }
         const ts: ParsedTransition[] = [];

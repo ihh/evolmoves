@@ -5,13 +5,13 @@
     "A": 1,
     "B": 1
   },
-  "log_z": -3.1745372177226137,
-  "log_z_exact": -3.1745372177226137,
+  "log_z": -3.962613484704467,
+  "log_z_exact": -3.9626134847044665,
   "log_z_exact_oracle": "boss-codegen-rust",
   "name": "binary_lam010_mu012_r050_tA030_tB040_0v0",
   "newick": "(A:0.3,B:0.4);",
   "oracle": "evolmoves-phylo-ref",
-  "oracle_version": "dc1de97",
+  "oracle_version": "f999d34",
   "params": {
     "delRate": 0.12,
     "insRate": 0.1,
@@ -24,21 +24,21 @@
       "alignment": [
         "0:0"
       ],
-      "log_p": -3.1775166083174566
+      "log_p": -3.9658680855789177
     },
     {
       "alignment": [
         "0:",
         ":0"
       ],
-      "log_p": -10.17784004755184
+      "log_p": -10.889076128626042
     },
     {
       "alignment": [
         ":0",
         "0:"
       ],
-      "log_p": -9.356638691909005
+      "log_p": -10.051539220446882
     }
   ],
   "seq_A": "0",

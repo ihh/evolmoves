@@ -165,14 +165,22 @@ no longer pins them):
 
 1. **Tier 2.6 — SBC.**  `R≈1000` synthetic problems from the prior;
    compute rank of truth in marginal posterior per scalar parameter;
-   pool ranks; assert flat histogram (Talts et al. 2018).  Strongest
-   single Tier-1 diagnostic still missing.  Note that the existing
-   simulator (`ts/simulator.ts`) is documented as *myopic* — locally
-   correct, not exactly the proper conditional path distribution.
-   Before relying on SBC rank histograms as a calibration verdict,
-   either replace the simulator with Forward DP + traceback or
-   sanity-check the existing simulator's prior draws against
-   Machine Boss marginal-likelihood expectations.
+   pool ranks; assert flat histogram (Talts et al. 2018).
+   The simulator is now exact (Forward DP + stochastic traceback on
+   the regularized cond pair HMM; see `ts/simulator.ts`), and the
+   SBC harness is built in `ts/experiments/sbc.ts` with a smoke test
+   in `ts/__tests__/sbc.test.ts`.  However a full SBC run is
+   currently blocked by **MCMC-kernel mixing failure on small
+   trees**: on a 4-leaf tree, 0 / 5000 `AlignSubtree` proposals
+   reach the MH acceptance test in `mcmc-runner.ts` — roughly half
+   are filtered by `SampleSubtree` returning too-small subtrees
+   (`leaves.length < 2` or `filteredLeaves.length < 2`), and the
+   remainder either throw "Unique sibling not found" or produce
+   proposals that fail `isValidHistory`.  Restoring SBC requires
+   either (a) making `SampleSubtree` produce AlignSubtree-compatible
+   subtrees more reliably; (b) hardening `AlignSubtree` so it
+   produces valid histories on every input; or (c) adding an
+   alignment-resampling move that doesn't depend on `SampleSubtree`.
 2. **Tier 3.1 — synthetic recovery sweep beyond the smallest cell.**
    The CI artifact runs one cell of the §3.1 grid; the rest of the
    grid (n_leaves × seq_len × tree_height × indel_rate × r ×

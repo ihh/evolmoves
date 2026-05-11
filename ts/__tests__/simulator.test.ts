@@ -208,6 +208,76 @@ describe('ForwardSampleBranch', () => {
 });
 
 // ============================================================
+// ForwardSampleBranch exactness (unary alphabet)
+// ============================================================
+//
+// For a unary alphabet the descendant residues are fully determined by
+// length, so the empirical P(|Y| | |X|) distribution from the simulator
+// can be compared directly to the cond pair HMM Forward marginal.
+// This pins down the exact-sampler implementation: any deviation from
+// `unaryCondForwardLogProb(.., Lx, j)` shows up here.
+
+describe('ForwardSampleBranch exactness — unary alphabet', () => {
+    function unaryParamsFor(
+        lambda: number, mu: number, r: number,
+    ): TKF92Params {
+        const mapping = createDummyAlphabetMapping(['X']);
+        const Q = new DenseRateMatrix(mapping, [1]);
+        // Default rate matrix [[0]] → exp(Qt) = [[1]] (identity).
+        return { sub: Q, indel: { lambda, mu, r } };
+    }
+
+    it.each([
+        { lambda: 0.1, mu: 0.12, r: 0.5, t: 0.3, Lx: 2 },
+        { lambda: 0.1, mu: 0.12, r: 0.5, t: 0.5, Lx: 3 },
+        { lambda: 0.05, mu: 0.07, r: 0.9, t: 0.1, Lx: 2 },
+    ])(
+        'empirical P(|Y| | |X|=$Lx) matches Forward marginal at λ=$lambda μ=$mu r=$r t=$t',
+        async ({ lambda, mu, r, t, Lx }) => {
+            const { unaryCondForwardLogProb } = await import('../marginal');
+            const params = unaryParamsFor(lambda, mu, r);
+            const ancestor: Sequence = new Array(Lx).fill(0);
+
+            // Truncate the empirical histogram and the theoretical
+            // distribution at the same cap.
+            const maxLy = Lx + 30;
+            const theory: number[] = [];
+            for (let j = 0; j <= maxLy; j++) {
+                theory.push(Math.exp(unaryCondForwardLogProb(params, t, Lx, j)));
+            }
+            // Normalise (the tail past maxLy has tiny mass; renormalise
+            // for clean comparison).
+            const Zth = theory.reduce((a, b) => a + b, 0);
+            for (let j = 0; j <= maxLy; j++) theory[j] /= Zth;
+
+            const N = 30000;
+            const empirical: number[] = new Array(maxLy + 1).fill(0);
+            const rng = mersenneTwisterRNG(20260510 + Lx);
+            for (let n = 0; n < N; n++) {
+                const { descendant } = ForwardSampleBranch(
+                    rng, params, t, ancestor,
+                );
+                const ly = descendant.length;
+                if (ly <= maxLy) empirical[ly] += 1;
+            }
+            const observed = empirical.map(c => c / N);
+
+            // Total variation distance between empirical and theory.
+            // For N=30000 samples and these distributions (effective
+            // support ~10-15 cells), a TV of < 0.02 holds with very
+            // high probability under the correct sampler.
+            let tv = 0;
+            for (let j = 0; j <= maxLy; j++) {
+                tv += Math.abs(observed[j] - theory[j]);
+            }
+            tv *= 0.5;
+            expect(tv).toBeLessThan(0.02);
+        },
+        60000,
+    );
+});
+
+// ============================================================
 // SimulateHistory
 // ============================================================
 

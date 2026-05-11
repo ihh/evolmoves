@@ -1,10 +1,10 @@
 import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle, logSumExp, Util } from "./mathutil";
 import { PairwiseAlignment } from "./pairalign";
-import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, BranchLength, GetTreeNodes, makeBranchKey  } from "./tree";
+import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, BranchLength, GetTreeNodes, makeBranchKey, degree  } from "./tree";
 import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
 import { MSA, ColumnResidues, GetPair } from "./msa";
 import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
-import { TKF92Params, TKF92JointPairHMM, TKF92CondPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, TriadGapBlockMatrix, buildTriadGapHMM, MidAlphabetSymIndex } from "./tkf";
+import { TKF92Params, TKF92JointPairHMM, TKF92CondPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, TriadGapBlockMatrix, buildTriadGapHMM, MidAlphabetSymIndex, tkf92MarginalLengthLogProb } from "./tkf";
 import { ComposeSmideStatePaths, SmideForwardMatrix, SmideStatePath, TransposeSmideStatePath, SmideStateIndex } from "./smide";
 import { ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
 
@@ -1007,12 +1007,26 @@ export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
       const seqLen_n = history.seqLen.get(n)!;
       logLikelihood += logPairAlignGapProb(jointHMM, alignment, seqLen_m, seqLen_n);
     }
+    // Per-branch joint pair HMM walks each contribute one factor of
+    // MarginalLengthProb(L_anc); summed over an undirected tree, node n
+    // is counted degree(n) times.  Subtract (degree(n) - 1) factors per
+    // node so exactly one factor remains across the tree (the
+    // single root-prior contribution).  By TKF92 reversibility this is
+    // root-independent.  See LaTeX `\marginallengthprob` /
+    // `\historycorrection` in §"The likelihood function".
+    for (const n of GetTreeNodes(history.tree)) {
+      const deg = degree(n, history.tree);
+      if (deg <= 1) continue;
+      logLikelihood -= (deg - 1) * tkf92MarginalLengthLogProb(
+        history.seqLen.get(n)!, params.indel,
+      );
+    }
     const msa = BuildMSA(history);
     const nodes = Array.from(GetTreeNodes(history.tree));
     const rootNode = nodes[nodes.length - 1]; // Assuming the last node is the root
     const prefels = precomputeFelsensteinParams(params.sub, history.branchLength, history.tree, rootNode);
     for (const col of msa)
-      logLikelihood += ColumnLogProb(ColumnResidues(col,history.seqs), col, history.tree, prefels, rootNode); 
+      logLikelihood += ColumnLogProb(ColumnResidues(col,history.seqs), col, history.tree, prefels, rootNode);
     return logLikelihood;
   };
 }

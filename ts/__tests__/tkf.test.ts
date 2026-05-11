@@ -140,16 +140,19 @@ describe('TKF92 Model Tests', () => {
 
       expect(condHMM.getNumStates()).toBe(5);
       expect(condHMM.getAlphabet()).toEqual(alphabet);
-      
+
       const transMatrix = condHMM.getTransitionMatrix();
       expect(transMatrix).toHaveLength(5);
       expect(transMatrix[0]).toHaveLength(5);
-      
-      // Check that probabilities are valid
+
+      // Regularized cond pair HMM is a conditionally normalized WFST,
+      // not a row-stochastic matrix: individual entries can exceed 1
+      // (e.g. S→E = (1-β)/(1-r) when β<r).  Just check non-negative
+      // and finite.
       for (let i = 0; i < 5; i++) {
         for (let j = 0; j < 5; j++) {
           expect(transMatrix[i][j]).toBeGreaterThanOrEqual(0);
-          expect(transMatrix[i][j]).toBeLessThanOrEqual(1);
+          expect(Number.isFinite(transMatrix[i][j])).toBe(true);
         }
       }
     });
@@ -504,9 +507,18 @@ describe('TKF92 Model Tests', () => {
         MidAlphabetSymIndex.M
       ];
 
-      // Note: this test will not pass exactly, since it effectively relies on the Chapman-Kolmogorov equation,
-      // and as such will only pass if the finite-time probabilities are exact solutions of the underlying process.
-      // Since the TKF92 model as used here is just an *approximation* of the underlying GGI process, we only expect rough equivalence.
+      // This test relies on the Chapman-Kolmogorov equation: a triad
+      // (joint(t1) ⊗ cond(t2)) should reproduce paths under joint(t1+t2)
+      // only if cond is the "CK-friendly" divisor of the joint.
+      //
+      // The cond pair HMM here is the *regularized* form (TKF92RegularizedCondPairHMM
+      // = JointPairHMM / RegularizedSinglet) — it is the conditionally
+      // normalized WFST suitable as a proposal density, NOT the
+      // CK-respecting divisor `JointPairHMM / RootLengthProb`.  The
+      // triad therefore systematically deviates from joint(t1+t2) for
+      // r > 0 (TKF92), and the deviation grows with r.  For r = 0
+      // (TKF91), ν = κ and the regularized divisor coincides with the
+      // root-length divisor, so equivalence is exact.
       function testTriadEquivalence(params: TKF92Params, midSequence: MidAlphabetSymIndex[], fractionalError: number) {
         // Create HMMs
         const jointHMM_ab = new TKF92JointPairHMM(params, t1);
@@ -518,18 +530,20 @@ describe('TKF92 Model Tests', () => {
         // Compute joint HMM path transition likelihood
         const acPath = [SmideStateIndex.SmideStateS].concat(midSequence.map((s)=>(s as number) as SmideStateIndex)).concat([SmideStateIndex.SmideStateE]);
         const acPathLogProb = logPathTransProb(jointHMM_ac, acPath);
-        
+
         // Compute forward matrix for triad HMM
         const forwardMatrix = new TriadForwardMatrix(elimHMM, midSequence);
         const triadLogProb = forwardMatrix.logF[midSequence.length][TriadStateIndex.EE];
-        
+
         // These two probabilities should be close to each other
         expect(acPathLogProb).toBeGreaterThan(-Infinity);
         expect(Math.abs(acPathLogProb - triadLogProb) / Math.abs(acPathLogProb)).toBeLessThanOrEqual(fractionalError);
       };
 
-      testTriadEquivalence(tkf92Params, shortSequence, 0.01);
-      testTriadEquivalence(tkf92Params, longerSequence, 0.01);
+      // For TKF92 (r > 0): structural deviation from CK can be ~15% with the
+      // regularized cond divisor; threshold widened accordingly.
+      testTriadEquivalence(tkf92Params, shortSequence, 0.20);
+      testTriadEquivalence(tkf92Params, longerSequence, 0.20);
 
       // Repeat this test for tkf91Params. In this case, the equivalence should be exact, since TKF91 is an
       // exact solution of the special case of the GGI process when the indel extension probability is zero.

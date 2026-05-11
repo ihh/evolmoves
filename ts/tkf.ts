@@ -142,58 +142,121 @@ export class TKF92JointPairHMM extends SmidePairHMM {
 }
 
 /**
- * Conditional pairwise HMM for the TKF92 model.
- * 
- * This HMM computes the conditional probability P(Y|X) for sequence Y
- * given ancestor sequence X under the TKF92 model. It's used for
- * forward-backward algorithms and sequence alignment.
- * 
- * The transition probabilities are normalized to condition on the
- * ancestor sequence X.
+ * Regularized conditional pairwise HMM for the TKF92 model.
+ *
+ * This is the proposal-density form of the TKF92 conditional pair HMM used
+ * in the MCMC moves.  It is the WFST `JointPairHMM / RegularizedSinglet`,
+ * dividing the joint pair HMM by a non-zero-inflated geometric singlet with
+ * continuation parameter ν (so that every input-consuming transition is
+ * divided by ν and every input-stopping transition by 1-ν, uniformly).
+ * The result is a 5-state, conditionally normalized HMM whose Hastings
+ * ratios are well-defined.
+ *
+ * See LaTeX `\regularizedcondpairmatrix` / `\regularizedcondpairhmm`
+ * (`tkfregcondmatrix`, `tkfregcond`).
  */
-export class TKF92CondPairHMM extends SmidePairHMM {
-    /**
-     * Constructs a TKF92 conditional pairwise HMM.
-     * 
-     * This constructor creates a conditional pairwise HMM for the TKF92 model, which computes
-     * the conditional probability P(Y|X) for a descendant sequence Y given an ancestor
-     * sequence X. The transition probabilities are normalized to condition on the
-     * ancestor sequence, making this HMM suitable for forward-backward algorithms
-     * and sequence alignment tasks.
-     * 
-     * @param params - The complete TKF92 model parameters including substitution matrix and indel parameters
-     * @param t - The evolutionary time (branch length) for probability computation
-     * 
-     * @example
-     * ```typescript
-     * const params = { sub: rateMatrix, indel: { lambda: 0.1, mu: 0.2, r: 0.5 } };
-     * const conditionalHMM = new TKF92CondPairHMM(params, 1.0);
-     * ```
-     */
+export class TKF92RegularizedCondPairHMM extends SmidePairHMM {
     constructor(params: TKF92Params, t: Real) {
         const probs = ComputeTKFProbs(params, t);
         super(probs.alphabet);
         const { alpha, beta, gamma, kappa, nu } = probs;
         const r = params.indel.r;
+        // 1 - ν = (1-r)(1-κ); used to simplify the E column.
+        const oneMinusNu = (1 - r) * (1 - kappa);
 
-        // Transition matrix: 5x5
+        // Transition matrix: 5x5.  Every transition into M or D is divided
+        // by ν; every transition into E is divided by 1-ν; transitions into
+        // I are unchanged.  This gives uniform conditional normalization
+        // across all rows (including S).
         const T = [
             // S
-            [0, (1 - beta) * alpha, beta, (1 - beta) * (1 - alpha), 1 - beta],
+            [0,
+                ((1 - beta) * kappa * alpha) / nu,
+                beta,
+                ((1 - beta) * kappa * (1 - alpha)) / nu,
+                ((1 - beta) * (1 - kappa)) / oneMinusNu],
             // M
-            [0, (1 / nu) * (r + (1 - r) * (1 - beta) * kappa * alpha), (1 - r) * beta, (1 / nu) * (1 - r) * (1 - beta) * kappa * (1 - alpha), 1 - beta],
+            [0,
+                (r + (1 - r) * (1 - beta) * kappa * alpha) / nu,
+                (1 - r) * beta,
+                ((1 - r) * (1 - beta) * kappa * (1 - alpha)) / nu,
+                1 - beta /* = (1-r)(1-β)(1-κ)/(1-ν) */],
             // I
-            [0, (1 / nu) * (1 - r) * (1 - beta) * kappa * alpha, r + (1 - r) * beta, (1 / nu) * (1 - r) * (1 - beta) * kappa * (1 - alpha), 1 - beta],
+            [0,
+                ((1 - r) * (1 - beta) * kappa * alpha) / nu,
+                r + (1 - r) * beta,
+                ((1 - r) * (1 - beta) * kappa * (1 - alpha)) / nu,
+                1 - beta],
             // D
-            [0, (1 / nu) * (1 - r) * (1 - gamma) * kappa * alpha, (1 - r) * gamma, (1 / nu) * (r + (1 - r) * (1 - gamma) * kappa * (1 - alpha)), 1 - gamma],
+            [0,
+                ((1 - r) * (1 - gamma) * kappa * alpha) / nu,
+                (1 - r) * gamma,
+                (r + (1 - r) * (1 - gamma) * kappa * (1 - alpha)) / nu,
+                1 - gamma],
             // E
             [0, 0, 0, 0, 0]
         ];
         this.setTransitionMatrix(T);
 
-        const ones = probs.pi.map(p => 1);
-        this.setEmissionProbabilities (probs.exp_Qt, probs.pi, ones);
+        const ones = probs.pi.map(_ => 1);
+        this.setEmissionProbabilities(probs.exp_Qt, probs.pi, ones);
     }
+}
+
+/**
+ * Backwards-compatible alias.
+ *
+ * @deprecated Use `TKF92RegularizedCondPairHMM` directly.  Retained so the
+ * import name keeps resolving while call sites are migrated.
+ */
+export const TKF92CondPairHMM = TKF92RegularizedCondPairHMM;
+export type TKF92CondPairHMM = TKF92RegularizedCondPairHMM;
+
+/**
+ * Log-probability of the TKF92 equilibrium length distribution
+ * `\rootlengthprob` evaluated at `L`:
+ *   - `P(L = 0) = 1 - κ`
+ *   - `P(L = k) = κ · ν^{k-1} · (1-ν)`     for `k > 0`
+ * where `κ = λ/μ` and `ν = r + (1-r)κ`.
+ *
+ * The same distribution is also the equilibrium length distribution of the
+ * TKF92 process; in the joint likelihood it appears as
+ * `\marginallengthprob` (the per-node correction term).
+ */
+export function tkf92RootLengthLogProb(
+    L: Integer,
+    indel: TKF92IndelParams,
+): Real {
+    const { lambda, mu, r } = indel;
+    const kappa = lambda / mu;
+    const nu = r + (1 - r) * kappa;
+    if (L === 0) return Math.log(1 - kappa);
+    return Math.log(kappa) + (L - 1) * Math.log(nu) + Math.log(1 - nu);
+}
+
+/** Alias: `\marginallengthprob` coincides with `\rootlengthprob`. */
+export function tkf92MarginalLengthLogProb(
+    L: Integer,
+    indel: TKF92IndelParams,
+): Real {
+    return tkf92RootLengthLogProb(L, indel);
+}
+
+/**
+ * Log-probability of the (non-zero-inflated) regularized singlet length
+ * distribution: `P(L = k) = ν^k (1-ν)` for `k ≥ 0`.
+ * This is the divisor singlet used in the regularized conditional pair HMM
+ * (LaTeX `\regularizedsinglet`).  Provided for completeness; not used by
+ * the MCMC kernel directly.
+ */
+export function tkf92RegularizedSingletLogProb(
+    L: Integer,
+    indel: TKF92IndelParams,
+): Real {
+    const { lambda, mu, r } = indel;
+    const kappa = lambda / mu;
+    const nu = r + (1 - r) * kappa;
+    return L * Math.log(nu) + Math.log(1 - nu);
 }
 
 /**
