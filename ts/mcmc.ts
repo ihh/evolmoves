@@ -1088,7 +1088,13 @@ export function AlignSubtree(
     envcoords = proposeEnvCoords(rng, guideMSA, nodesToRealign);
   }
   
-  const splits: Array<[Node, Node, Node, Node, History, History, BranchLength, BranchLength, SmideStatePath]> = [];
+  // Sentinel for the degenerate (|sibs|=0) case in the splits tuple: the
+  // standard case stores a Node here, but when m had x as its sole child
+  // we have no `l` / `n` to merge with, so we mark those slots `BOT`.
+  // Node = number with non-negative valid indices, so -1 is safe.
+  const BOT: Node = -1;
+
+  const splits: Array<[Node, Node, Node, Node, History, History, BranchLength, BranchLength, SmideStatePath, PairwiseAlignment]> = [];
 
   while (orderedLeavesOfRealignedSubtree.length > 1) {
     const x = orderedLeavesOfRealignedSubtree.pop()!;
@@ -1096,25 +1102,42 @@ export function AlignSubtree(
     if (m === null) throw new Error ("m not found");
     const l = Parent (m, history.tree, rootNode);
     if (l === null) throw new Error ("l not found");
-    const n_arr = Children (m, history.tree, rootNode).filter ((c) => c != x);
-    if (n_arr.length !== 1) // Ensure n_arr is an array of length 1
-      throw new Error ("Unique sibling not found");
-    const n = n_arr[0];
+    const sibsArr = Children (m, history.tree, rootNode).filter ((c) => c != x);
 
-    const [history_m_orig, history_x, l_mx, a_mx] = DeleteBranch(m, x, history);
-    const [history_ln, l_lm, history_m] = MergeBranches(l, m, n, history_m_orig);
+    const [history_post_delete, history_x, l_mx, a_mx] = DeleteBranch(m, x, history);
 
-    const phi_ln = ComposeSmideStatePaths(
-      sampledPaths.get(l, m)!,
-      sampledPaths.get(m, n)!
-    );
+    if (sibsArr.length === 1) {
+      // |sibs|=1: m becomes a degree-2 chain after the delete; collapse l-m-n
+      // into a single branch l-n and record the merge for split-replay.
+      const n = sibsArr[0];
+      const [history_ln, l_lm, _history_m] = MergeBranches(l, m, n, history_post_delete);
 
-    // Store the composed path for the merged branch (l,n) so it's available
-    // in subsequent iterations and for the post-loop logAlignNodesProb call
-    sampledPaths.set(l, n, phi_ln);
+      const phi_ln = ComposeSmideStatePaths(
+        sampledPaths.get(l, m)!,
+        sampledPaths.get(m, n)!
+      );
+      // Store the composed path for the merged branch (l,n) so it's available
+      // in subsequent iterations and for the post-loop logAlignNodesProb call
+      sampledPaths.set(l, n, phi_ln);
 
-    splits.push([l, m, n, x, history, history_x, l_lm, l_mx, phi_ln]);
-    history = history_ln;
+      splits.push([l, m, n, x, history, history_x, l_lm, l_mx, phi_ln, a_mx]);
+      history = history_ln;
+    } else if (sibsArr.length === 0) {
+      // |sibs|=0: x is m's sole child in the rooted view (m is a degree-2
+      // chain node in `tree`).  No merge is needed; m persists as a
+      // dangling internal node in `history` and will be reconnected to x
+      // during the splits-replay loop via AlignNodes.
+      splits.push([BOT, m, BOT, x, history, history_x, 0 as BranchLength, l_mx, [], a_mx]);
+      history = history_post_delete;
+    } else {
+      // |sibs|>1: subtree is non-binary at m, violating the algorithm's
+      // input contract.  LaTeX `\alignsubtree` flags this case in a
+      // comment; we error here so it surfaces loudly.
+      throw new Error(
+        `AlignSubtree: m=${m} has ${sibsArr.length} siblings for x=${x}; ` +
+        `expected exactly 1 (binary tree).`
+      );
+    }
   }
 
   const x = orderedLeavesOfRealignedSubtree.pop()!;
@@ -1161,47 +1184,76 @@ export function AlignSubtree(
   // Compute the Hastings ratio
   let logHastingsRatio = log_h2 - log_h1;
 
-  for (const [l, m, n, x, history_0, history_x, l_lm, l_mx, phi_ln] of splits) {
-    // Perform split-and-align for the current split
-    const [phi_lm, phi_mn, phi_mx, h_mx, log_split_h1] = SplitAndAlign(
-      rng,
-      l,
-      m,
-      n,
-      x,
-      history_prime,
-      history_x,
-      phi_ln,
-      l_lm,
-      l_mx,
-      guideMSA,
-      bandWidth,
-      envcoords,
-      params
-    );
+  for (const [l, m, n, x, history_0, history_x, l_lm, l_mx, phi_ln, a_mx_split] of splits) {
+    if (n !== BOT) {
+      // Standard split-and-align: reattach x at midpoint m of the l-n
+      // branch that was created when this leaf was peeled.
+      const [phi_lm, phi_mn, phi_mx, h_mx, log_split_h1] = SplitAndAlign(
+        rng,
+        l,
+        m,
+        n,
+        x,
+        history_prime,
+        history_x,
+        phi_ln,
+        l_lm,
+        l_mx,
+        guideMSA,
+        bandWidth,
+        envcoords,
+        params
+      );
 
-    // Compute the reverse-move probability using original sampled paths
-    const log_split_h2 = logSplitAndAlignProb(
-      l,
-      m,
-      n,
-      x,
-      history_0,
-      phi_ln,
-      sampledPaths.get(l, m)!,
-      sampledPaths.get(m, n)!,
-      sampledPaths.get(m, x)!,
-      BuildMSA(history_prime),
-      bandWidth,
-      envcoords,
-      params
-    );
+      // Compute the reverse-move probability using original sampled paths
+      const log_split_h2 = logSplitAndAlignProb(
+        l,
+        m,
+        n,
+        x,
+        history_0,
+        phi_ln,
+        sampledPaths.get(l, m)!,
+        sampledPaths.get(m, n)!,
+        sampledPaths.get(m, x)!,
+        BuildMSA(history_prime),
+        bandWidth,
+        envcoords,
+        params
+      );
 
-    // Update the Hastings ratio
-    logHastingsRatio += log_split_h2 - log_split_h1;
-
-    // Update the history
-    history_prime = h_mx;
+      logHastingsRatio += log_split_h2 - log_split_h1;
+      history_prime = h_mx;
+    } else {
+      // Degenerate (|sibs|=0 at peel time): m is still present in
+      // history_prime as a dangling internal node; reconnect x to m
+      // directly via AlignNodes, no split needed.
+      const envcoords_replay = GetPairwiseEnvelopeCoordinates(m, x, envcoords);
+      const [phi_mx_replay, history_prime_new, log_replay_h1] = AlignNodes(
+        rng,
+        m,
+        x,
+        history_prime,
+        history_x,
+        l_mx,
+        a_mx_split,
+        bandWidth,
+        envcoords_replay,
+        params
+      );
+      const log_replay_h2 = logAlignNodesProb(
+        m,
+        x,
+        history_0,
+        sampledPaths.get(m, x)!,
+        a_mx_split,
+        bandWidth,
+        envcoords_replay,
+        params
+      );
+      logHastingsRatio += log_replay_h2 - log_replay_h1;
+      history_prime = history_prime_new;
+    }
   }
 
   if (shouldProposeEnvCoords) {
