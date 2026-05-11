@@ -1143,8 +1143,12 @@ export function AlignSubtree(
   const x = orderedLeavesOfRealignedSubtree.pop()!;
   const m = Parent(x, history.tree, rootNode);
   if (m === null) throw new Error("Parent node m not found");
-  const l = Parent(m, history.tree, rootNode);
-  if (l === null) throw new Error("Parent node l not found");
+  // Note: the LaTeX post-loop block only needs `m`; it never references
+  // `l = Parent(m, ...)`.  Earlier TS revisions had a defensive
+  // `const l = Parent(m, ...); if (l === null) throw "Parent node l not
+  // found";` here, but `l` was never used afterwards and the null check
+  // spuriously fired whenever `x` was a direct child of `rootNode` in
+  // the rooted subtree (m = rootNode is legal here).  Dropped.
 
   const [history_m, history_x, l_mx, a_mx] = DeleteBranch(m, x, history);
 
