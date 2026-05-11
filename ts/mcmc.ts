@@ -167,6 +167,12 @@ export class BranchPaths {
     return this.paths.delete(key);
   }
 
+  /** Iterate `(branchKey, path)` pairs.  Used to initialize a rebuilt
+   *  path set from a previously-sampled one. */
+  *entries(): IterableIterator<[BranchKey, SmideStatePath]> {
+    for (const e of this.paths.entries()) yield e;
+  }
+
   /**
    * Get the number of branches.
    * 
@@ -1018,21 +1024,15 @@ export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
       const deg = degree(n, history.tree);
       if (deg <= 1) continue;
       logLikelihood -= (deg - 1) * tkf92MarginalLengthLogProb(
-        history.seqLen.get(n)!, params.indel, params.temperature,
+        history.seqLen.get(n)!, params.indel,
       );
     }
     const msa = BuildMSA(history);
     const nodes = Array.from(GetTreeNodes(history.tree));
     const rootNode = nodes[nodes.length - 1]; // Assuming the last node is the root
     const prefels = precomputeFelsensteinParams(params.sub, history.branchLength, history.tree, rootNode);
-    // Apply model-wide temperature to the Felsenstein column-prob
-    // contribution.  At T = 1 (default) `invT = 1`; at T > 1 we scale
-    // each column's log-prob by 1/T to flatten the substitution
-    // landscape consistently with the tempered indel HMM above.
-    const invT = (params.temperature === undefined || params.temperature === 1)
-        ? 1 : 1 / params.temperature;
     for (const col of msa)
-      logLikelihood += invT * ColumnLogProb(ColumnResidues(col,history.seqs), col, history.tree, prefels, rootNode);
+      logLikelihood += ColumnLogProb(ColumnResidues(col,history.seqs), col, history.tree, prefels, rootNode);
     return logLikelihood;
   };
 }
@@ -1063,6 +1063,37 @@ export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
  * @param logEnvCoordsProposalProb Optional function to compute envelope proposal probability
  * @returns Tuple containing [proposed_history, log_hastings_ratio]
  */
+/** Diagnostic breakdown of `AlignSubtree`'s Hastings-ratio computation,
+ *  exposed as the third tuple element of `AlignSubtree`'s return so that
+ *  tests can compare the kernel's actual ratio against alternative
+ *  formulations (e.g., the LaTeX-spec ratio).  Production callers
+ *  destructure `[h', logHR]` and ignore this. */
+export type AlignSubtreeBreakdown = {
+  /** `log P(ψ | history)` for the initial `SamplePaths` call.  This is
+   *  the forward-direction Q-density factor `p_2` in the LaTeX spec
+   *  (line 2680).  Currently UNUSED in the kernel's reported logHR — a
+   *  suspected omission; the diagnostic test checks this. */
+  logProbSampledPathsFwd: Real;
+  /** The path set produced by the rewind.  Each iteration adds back
+   *  paths for the branches it creates (l-m, m-n, m-x).  This is the
+   *  `\statepath` argument the LaTeX wants passed to `sampledpathsprob`
+   *  on h' for the reverse-direction Q-density. */
+  postRebuildPaths: BranchPaths;
+  /** Proposal-density log H-R from the rewind: sum over splits of
+   *  `log_h2 − log_h1` plus optional envelope-proposal correction. */
+  rewindLogHR: Real;
+  /** `log P(ψ | history')` — the kernel's actual reverse-direction
+   *  Q-density (uses ψ, not the post-rebuild paths). */
+  logSampledPathsProbRev_usingPsi: Real;
+  /** `log P(\statepath | history')` — the LaTeX-spec reverse-direction
+   *  Q-density (uses the post-rebuild path set). */
+  logSampledPathsProbRev_usingPostRebuild: Real;
+  /** `log targetdistribution(history)`. */
+  logTargetHistory: Real;
+  /** `log targetdistribution(history')`. */
+  logTargetHistoryPrime: Real;
+};
+
 export function AlignSubtree(
   rng: RandomNumberGenerator,
   nodesToRealign: Set<Node>,
@@ -1073,11 +1104,11 @@ export function AlignSubtree(
   params: TKF92Params,
   proposeEnvCoords?: (_rng: RandomNumberGenerator, msa: MSA, nodeset: Set<Node>) => EnvelopeCoordinates,
   logEnvCoordsProposalProb?: (msa: MSA, nodeset: Set<Node>, envCoords: EnvelopeCoordinates) => Real
-): [History, Real] {
+): [History, Real, AlignSubtreeBreakdown] {
 
   // Sample state paths for the subtree
   const subtreeToRealign = SubtreeBranches(nodesToRealign, history.tree);
-  const [sampledPaths, _logProbSampledPaths] = SamplePaths(rng, subtreeToRealign, rootNode, history, params);
+  const [sampledPaths, logProbSampledPathsFwd] = SamplePaths(rng, subtreeToRealign, rootNode, history, params);
 
   // Build a guide MSA from the history
   const guideMSA = BuildMSA(history);
@@ -1107,7 +1138,7 @@ export function AlignSubtree(
   // in reverse guarantees the deleted branch is re-attached (by the
   // later-peeled degenerate replay) before the earlier-peeled replay
   // tries to split it.
-  const [history_prime, lastStatePath, logProposalRatio] = AlignSubtreeRewindSplits(
+  const [history_prime, lastStatePath, logProposalRatio, postRebuildPaths] = AlignSubtreeRewindSplits(
     rng,
     splits,
     historyFlat,
@@ -1119,11 +1150,13 @@ export function AlignSubtree(
   );
 
   let logHastingsRatio = logProposalRatio;
+  let rewindLogHR = logProposalRatio;
 
   if (shouldProposeEnvCoords) {
     const logEnvCoordsProposal = logEnvCoordsProposalProb(BuildMSA(history_prime), nodesToRealign, envcoords);
     const logEnvCoordsProposalPrime = logEnvCoordsProposalProb(guideMSA, nodesToRealign, envcoords);
     logHastingsRatio += logEnvCoordsProposal - logEnvCoordsProposalPrime;
+    rewindLogHR = logHastingsRatio;
   }
 
   // The returned Hastings ratio is the FULL M-H acceptance log-ratio,
@@ -1132,11 +1165,45 @@ export function AlignSubtree(
   // directly via `log(u) < logHR` and must NOT add a target-likelihood
   // ratio on top.
   const logTarget = makeTKFLogLikelihood(params);
-  logHastingsRatio += logSampledPathsProb(subtreeToRealign, rootNode, history_prime, sampledPaths, params)
-                        + logTarget(history_prime)
-                        - logTarget(history);
+  const logTargetHistory = logTarget(history);
+  const logTargetHistoryPrime = logTarget(history_prime);
+  // Per the LaTeX `\alignsubtree` (doc/tex/main.tex):
+  //   p_2 = P(ψ | history)         — forward Q-density on the SamplePaths step
+  //   p_1 = P(statepath | history')— reverse Q-density on the SamplePaths step
+  //   h *= p_1 / p_2 * π(h') / π(h)
+  // where `statepath` is the multi-branch path set produced by the
+  // rewind (the `postRebuildPaths` accumulated in
+  // `AlignSubtreeRewindSplits`).  Earlier code used ψ in place of
+  // `statepath` for the reverse density and discarded the forward
+  // density entirely — both bugs.  See `_alignsubtree_hr_consistency.test.ts`
+  // for the empirical evidence that pinned this down.
+  // Keep the old (buggy) `usingPsi` value populated for the diagnostic
+  // breakdown — it lets the consistency test verify the old behavior
+  // is gone — but the kernel's logHastingsRatio uses the correct one.
+  // postRebuildPaths is guaranteed to cover every subtree branch:
+  // either the rewind populated it, or it was carried over from ψ
+  // (for unchanged branches where the alignment didn't change between
+  // h and h_prime).
+  const logSampledPathsProbRev_usingPsi =
+    logSampledPathsProb(subtreeToRealign, rootNode, history_prime, sampledPaths, params);
+  const logSampledPathsProbRev_usingPostRebuild =
+    logSampledPathsProb(subtreeToRealign, rootNode, history_prime, postRebuildPaths, params);
+  logHastingsRatio += logSampledPathsProbRev_usingPostRebuild
+                        - logProbSampledPathsFwd
+                        + logTargetHistoryPrime
+                        - logTargetHistory;
 
-  return [history_prime, logHastingsRatio];
+  const breakdown: AlignSubtreeBreakdown = {
+    logProbSampledPathsFwd,
+    postRebuildPaths,
+    rewindLogHR,
+    logSampledPathsProbRev_usingPsi,
+    logSampledPathsProbRev_usingPostRebuild,
+    logTargetHistory,
+    logTargetHistoryPrime,
+  };
+
+  return [history_prime, logHastingsRatio, breakdown];
 }
 
 // Sentinel for the degenerate (|sibs|=0) case in a splits-list entry: the
@@ -1243,16 +1310,39 @@ export function AlignSubtreeRewindSplits(
   bandWidth: Integer,
   envcoords: EnvelopeCoordinates,
   params: TKF92Params,
-): [History, SmideStatePath, Real] {
+): [History, SmideStatePath, Real, BranchPaths] {
   let history_prime = historyFlat;
   let logHR: Real = 0;
   let lastStatePath: SmideStatePath = [];
+  // Accumulate the multi-branch state path produced by the rewind.
+  // Per the LaTeX `\alignsubtreerewind`, each iteration adds back state
+  // paths for the branches it creates (l-m, m-n, m-x in the standard
+  // case; m-x in the degenerate case).
+  //
+  // Initialize with ψ (sampledPaths).  Reason: in the degenerate
+  // (|sibs|=0) case, the rewind only re-creates branch (m, x) — but
+  // the subtree may contain other branches that the peel never touched
+  // (e.g. (l, m) when m has a parent l ∈ nodesToRealign).  Those
+  // branches have the SAME alignment in h and h_prime, so their ψ
+  // entries are valid reverse-direction paths.  The rewind iterations
+  // overwrite ψ for the branches it actually changes.
+  // Branches the rewind doesn't touch (e.g., (l, m) when a |sibs|=0
+  // peel of x only deletes (m, x), leaving (l, m) intact) have the
+  // SAME alignment in h and h_prime, so their ψ paths from
+  // sampledPaths are valid reverse-direction paths.  Initialize with
+  // ψ; subsequent rewind iterations overwrite for branches they
+  // actually change.
+  const postRebuildPaths = new BranchPaths();
+  for (const [bk, path] of sampledPaths.entries()) {
+    const [a, b] = parseBranch(bk);
+    postRebuildPaths.set(a, b, path);
+  }
 
   for (let i = splits.length - 1; i >= 0; i--) {
     const [l, m, n, x, history_0, history_x, l_lm, l_mx, phi_ln, a_mx] = splits[i];
     if (n !== BOT) {
       // Standard split-and-align: reattach x at midpoint m of l-n.
-      const [_phi_lm, _phi_mn, phi_mx, h_mx, log_h1] = SplitAndAlign(
+      const [phi_lm, phi_mn, phi_mx, h_mx, log_h1] = SplitAndAlign(
         rng, l, m, n, x,
         history_prime, history_x, phi_ln,
         l_lm, l_mx,
@@ -1269,6 +1359,9 @@ export function AlignSubtreeRewindSplits(
       logHR += log_h2 - log_h1;
       history_prime = h_mx;
       lastStatePath = phi_mx;
+      postRebuildPaths.set(l, m, phi_lm);
+      postRebuildPaths.set(m, n, phi_mn);
+      postRebuildPaths.set(m, x, phi_mx);
     } else {
       // Degenerate: reconnect x to the still-present m via AlignNodes.
       const envcoords_mx = GetPairwiseEnvelopeCoordinates(m, x, envcoords);
@@ -1288,10 +1381,11 @@ export function AlignSubtreeRewindSplits(
       logHR += log_h2 - log_h1;
       history_prime = history_prime_new;
       lastStatePath = phi_mx;
+      postRebuildPaths.set(m, x, phi_mx);
     }
   }
 
-  return [history_prime, lastStatePath, logHR];
+  return [history_prime, lastStatePath, logHR, postRebuildPaths];
 }
 
 /**

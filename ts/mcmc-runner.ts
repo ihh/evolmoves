@@ -461,7 +461,7 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
             if (result.accepted) {
                 stats.accepted++;
                 current = result.h_prime;
-                // Update cached log-likelihood for alignment/topology moves
+                // Update cached log-likelihood for alignment/topology moves.
                 if (moveType !== 'treeScale' && moveType !== 'branchSlide') {
                     currentLL = logLikelihood(current);
                 }

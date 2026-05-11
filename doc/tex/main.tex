@@ -2738,23 +2738,24 @@ and realignment parameters. For local envelopes, provide a proposal distribution
 \alglabel{alignsubtreerewind}
 \index{\alignsubtreerewind}
 \algrequire{Splits list $\splits$ (in record order), fully-peeled history $\history^\flat$ (from $\alignsubtreerecord$), path set $\psi$, guide MSA, envelope coords, and realignment parameters.}
-\algensure{The rebuilt history $\history'$; the state path $\statepath$ corresponding to the last rebuild step (for $\sampledpathsprob$); and the proposal-density Hastings ratio $h$.  $\splits$ is iterated in {\em reverse} order so that each replay step sees a tree state containing the branch it needs to split or reattach (the most-recently peeled leaf is the first to be rebuilt).}
+\algensure{The rebuilt history $\history'$; the multi-branch state path set $\statepath$ produced by the rebuild (for $\sampledpathsprob$), indexed by the branches of $\tree'$; and the proposal-density Hastings ratio $h$.  $\splits$ is iterated in {\em reverse} order so that each replay step sees a tree state containing the branch it needs to split or reattach (the most-recently peeled leaf is the first to be rebuilt).}
 \begin{algorithmic}
 \State $h \gets 1$
-\State $\statepath \gets \emptyset$
+\State $\statepath \gets \emptyset$ \Comment{Initially empty path set; each iteration adds entries for the branches it creates.  At loop exit, $\statepath$ covers every branch in $\tree'$, matching the iteration domain of $\sampledpathsprob$.}
 \State $\history' \gets \history^\flat$ \Comment{Start from the fully-peeled history; each reverse replay step adds back what was peeled.}
 \For{$(l,m,n,x,\history^0,\history^{(x)},\ell_{lm},\ell_{mx},a_{mx})$ in $\splits$, iterated in reverse}
 \If{$n \neq \bot$}
 \Comment{Standard split-and-align: reattach $x$ at midpoint $m$ of the $l$-$n$ branch that the corresponding peel created.}
 \State $\statepath_{lm}, \statepath_{mn}, \statepath_{mx}, \history'', h_1 \gets \splitandalign(l,m,n,x,\history',\history^{(x)},\statepath_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
 \State $h_2 \gets \splitandalignprob(l,m,n,x,\history^0,\psi,\buildmsa(\history''),K,\envcoords,\params)$
+\State $\statepath \gets \statepath \cup \{\statepath_{lm},\statepath_{mn},\statepath_{mx}\}$ \Comment{Add the three newly created branches' paths.}
 \Else
 \Comment{Degenerate ($\sibs=\emptyset$ at peel): $m$ is still in $\history'$ as a dangling internal node (or sits at the rootNode); reconnect $x$ to $m$ via $\alignnodes$.}
 \State $\statepath_{mx}, \history'', h_1 \gets \alignnodes(m,x,\history',\history^{(x)},\ell_{mx},a_{mx},K,\envcoords,\params)$
 \State $h_2 \gets \alignnodesprob(m,x,\history^0,\psi_{mx},\statepathtopairalign(\statepath_{mx}),K,\envcoords,\params)$
+\State $\statepath \gets \statepath \cup \{\statepath_{mx}\}$ \Comment{Add the single newly created branch's path.}
 \EndIf
 \State $h \gets h \times h_2 / h_1$
-\State $\statepath \gets \statepath_{mx}$
 \State $\history' \gets \history''$
 \EndFor
 \\
