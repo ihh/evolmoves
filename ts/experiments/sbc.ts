@@ -34,6 +34,7 @@ import { makeTKFLogLikelihood } from '../mcmc';
 import {
     MCMCConfig, MCMCMoveWeights, MCMCResult, runMCMC,
 } from '../mcmc-runner';
+import { runReplicaMCMC, ReplicaMCMCConfig } from '../replica-mcmc';
 import { SimulateHistory } from '../simulator';
 import { seededRNG } from '../rng';
 
@@ -104,6 +105,14 @@ export interface SBCConfig {
     seedBase: Integer;
     /** Optional scalar set; defaults to `defaultScalars(params)`. */
     scalars?: Record<string, Scalar>;
+    /** If provided, use replica-tempered MCMC with this temperature ladder
+     *  (must start at T=1).  Required to break the empty-internal-state
+     *  trap on prior draws with `L_root = 0`; see
+     *  `doc/plans/kernel-mixing-investigation.md` for details. */
+    temperatures?: Real[];
+    /** Iterations between replica-swap attempts.  Defaults to 50; ignored
+     *  if `temperatures` is unset. */
+    swapInterval?: Integer;
 }
 
 export interface SBCRankRecord {
@@ -149,22 +158,46 @@ export function runSBC(config: SBCConfig): SBCResult {
             truthScalars[name] = scalars[name](historyTrue);
         }
 
-        // 3. Run MCMC starting from truth.
-        const mcmcConfig: MCMCConfig = {
-            seed: mcmcSeed,
-            numIterations: config.numIterations,
-            params: config.params,
-            moveWeights: config.moveWeights,
-            subtreeExpansionProb: config.subtreeExpansionProb,
-            bandWidth: config.bandWidth,
-            thinning: config.thinning,
-            logScaleBound: config.logScaleBound,
-            burnIn: config.burnIn,
-        };
-        const mcmcResult: MCMCResult = runMCMC(historyTrue, mcmcConfig);
-        elapsedMs += mcmcResult.elapsedMs;
+        // 3. Run MCMC starting from truth.  Use replica-tempered MCMC
+        // if a temperature ladder was provided (needed for empty-state
+        // trap relief on small problems); otherwise plain runMCMC.
+        let posteriorHistories: History[];
+        let perReplicaElapsed: Real;
+        if (config.temperatures && config.temperatures.length > 1) {
+            const replicaConfig: ReplicaMCMCConfig = {
+                seed: mcmcSeed,
+                numIterations: config.numIterations,
+                params: config.params,
+                moveWeights: config.moveWeights,
+                subtreeExpansionProb: config.subtreeExpansionProb,
+                bandWidth: config.bandWidth,
+                thinning: config.thinning,
+                logScaleBound: config.logScaleBound,
+                burnIn: config.burnIn,
+                temperatures: config.temperatures,
+                swapInterval: config.swapInterval ?? 50,
+            };
+            const replicaResult = runReplicaMCMC(historyTrue, replicaConfig);
+            posteriorHistories = replicaResult.coldTrace.sampledHistories;
+            perReplicaElapsed = replicaResult.elapsedMs;
+        } else {
+            const mcmcConfig: MCMCConfig = {
+                seed: mcmcSeed,
+                numIterations: config.numIterations,
+                params: config.params,
+                moveWeights: config.moveWeights,
+                subtreeExpansionProb: config.subtreeExpansionProb,
+                bandWidth: config.bandWidth,
+                thinning: config.thinning,
+                logScaleBound: config.logScaleBound,
+                burnIn: config.burnIn,
+            };
+            const mcmcResult: MCMCResult = runMCMC(historyTrue, mcmcConfig);
+            posteriorHistories = mcmcResult.trace.sampledHistories;
+            perReplicaElapsed = mcmcResult.elapsedMs;
+        }
+        elapsedMs += perReplicaElapsed;
 
-        const posteriorHistories = mcmcResult.trace.sampledHistories;
         const posteriorSize = posteriorHistories.length;
 
         // 4. Rank truth in posterior for each scalar.
