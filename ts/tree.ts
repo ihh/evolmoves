@@ -510,7 +510,7 @@ export function treeToNewick(
       result += '(' + childStrings.join(',') + ')';
     }
     result += nodeNames[node];
-    const length = branchLengths.get(makeBranchKey(node, Parent(node, T, root) || -1));
+    const length = branchLengths.get(makeBranchKey(node, Parent(node, T, root) ?? -1));
     if (length !== undefined) {
       result += `:${length}`;
     }
