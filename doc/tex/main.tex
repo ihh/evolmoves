@@ -68,6 +68,7 @@
 
 \newcommand\nodeset{{\cal N}}
 \newcommand\leafset{{\cal L}}
+\newcommand\sibs{{\cal S}}     % sibling set in \alignsubtree's peel loop
 \newcommand\len{L}
 
 \newcommand\tree{T}
@@ -2687,22 +2688,37 @@ and realignment parameters. For local envelopes, provide a proposal distribution
 \State $x \gets \pop(\leafset')$
 \State $m \gets \parent(x,\tree)$
 \State $l \gets \parent(m,\tree)$
-\State $\{n\} \gets \children(m,\tree) \setminus \{x\}$
-\State $\history^{(m)}, \history^{(x)}, \ell_{mx}, a \gets \deletebranch(m,x,\history)$
+\State $\sibs \gets \children(m,\tree) \setminus \{x\}$
+\State $\history^{(m)}, \history^{(x)}, \ell_{mx}, a_{mx} \gets \deletebranch(m,x,\history)$
+\If{$|\sibs|=1$, with $\sibs=\{n\}$}
+\Comment{$m$ would become a degree-2 chain after the delete; collapse $l$-$m$-$n$ into a single branch $l$-$n$.}
 \State $\history^{(ln)}, \ell_{lm}, \history^{(m)} \gets \mergebranches(l,m,n,\history^{(m)})$
 \State $\psi_{ln} \gets \psi_{lm} \compose \psi_{mn}$
-\State $\splits \gets \splits + [(l,m,n,x,\history,\history^{(x)},\ell_{lm},\ell_{mx})]$
+\State $\splits \gets \splits + [(l,m,n,x,\history,\history^{(x)},\ell_{lm},\ell_{mx},a_{mx})]$
 \State $\history \gets \history^{(ln)}$
+\ElsIf{$|\sibs|=0$}
+\Comment{$x$ is $m$'s sole child in the rooted view; no merge needed.  $m$ persists as a dangling internal node and is reconnected to $x$ during the splits-replay loop via $\alignnodes$.}
+\State $\splits \gets \splits + [(\bot,m,\bot,x,\history,\history^{(x)},\bot,\ell_{mx},a_{mx})]$
+\State $\history \gets \history^{(m)}$
+\EndIf
+\Comment{$|\sibs|>1$ would mean $\tree'$ is non-binary at $m$, violating the algorithm's input contract.}
 \EndWhile
 \State $x \gets \pop(\leafset')$
-\State $\history^{(m)}, \history^{(x)}, \ell, a \gets \deletebranch(m,x,\history)$
+\State $\history^{(m)}, \history^{(x)}, \ell_{mx}, a_{mx} \gets \deletebranch(m,x,\history)$
 \State $\statepath \gets \emptyset$
-\State $\statepath_{mx}, \history', h_1 \gets \alignnodes(m,x,\history^{(m)},\history^{(x)}, \ell, a, K, \envcoords, \params)$
+\State $\statepath_{mx}, \history', h_1 \gets \alignnodes(m,x,\history^{(m)},\history^{(x)}, \ell_{mx}, a_{mx}, K, \envcoords, \params)$
 \State $h_2 \gets \alignnodesprob(m,x,\history,\psi_{mx},\statepathtopairalign(\statepath),K,\envcoords,\params)$
 \State $h \gets h_2 / h_1$
-\State \For{$(l,m,n,x,\history^0,\history^{(x)},\ell_{lm},\ell_{mx})$ in $\splits$}
+\State \For{$(l,m,n,x,\history^0,\history^{(x)},\ell_{lm},\ell_{mx},a_{mx})$ in $\splits$}
+\If{$n \neq \bot$}
+\Comment{Standard split-and-align: reattach $x$ at midpoint $m$ of $l$-$n$.}
 \State $\statepath_{lm}, \statepath_{mn}, \statepath_{mx}, \history'', h_1 \gets \splitandalign(l,m,n,x,\history',\history^{(x)},\statepath_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
 \State $h_2 \gets \splitandalignprob(l,m,n,x,\history^0,\psi,\buildmsa(\history''),K,\envcoords,\params)$
+\Else
+\Comment{Degenerate: $m$ is still in $\history'$ as a dangling internal node; reconnect $x$ to $m$ via $\alignnodes$.}
+\State $\statepath_{mx}, \history'', h_1 \gets \alignnodes(m,x,\history',\history^{(x)},\ell_{mx},a_{mx},K,\envcoords,\params)$
+\State $h_2 \gets \alignnodesprob(m,x,\history^0,\psi_{mx},\statepathtopairalign(\statepath_{mx}),K,\envcoords,\params)$
+\EndIf
 \State $h \gets h \times h_2 / h_1$
 \State $\history' \gets \history''$
 \EndFor
