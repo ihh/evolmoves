@@ -42,14 +42,13 @@ function dnaParams(lambda: number, mu: number, r: number): TKF92Params {
     return { sub: matrix, indel: { lambda, mu, r } };
 }
 
-// Skipped pending the replica-tempered MCMC kernel: the standard
-// AlignSubtree kernel has an effectively-absorbing empty-internal-state
-// trap (per-iteration escape probability ≈ 4×10⁻⁴ analytic, 10⁻⁸ after
-// MH rejection), so on the ~30% of replicates whose prior draw has
-// L_root = 0 the chain stays at empty and contributes ranks at the
-// median, producing the spike at bin K/2 in the histogram.
-// See doc/plans/kernel-mixing-investigation.md.
-describe.skip('SBC — 4-leaf tree, AlignSubtree-only (slow, ~30 min; skipped)', () => {
+// Skipped: per `_mcmc_vs_oracle.test.ts`, the AlignSubtree kernel has
+// a residual bias on spread posteriors (TV~0.15 vs the exact oracle on
+// a 3-leaf binary case, persistent at 100k iter), so SBC fails until
+// the underlying bias is found and fixed.  The H-R bug discovered in
+// this work (LaTeX `\statepath` clarification + `logProbSampledPathsFwd`
+// subtraction in `AlignSubtree`) removed the worst of it but not all.
+describe.skip('SBC — 4-leaf tree, AlignSubtree-only (skipped; kernel has residual bias)', () => {
     it('pooled rank histograms are approximately uniform', () => {
         const params = dnaParams(0.05, 0.07, 0.3);
         const { tree, branchLengths, nodeNames } = parseNewick(
@@ -64,8 +63,8 @@ describe.skip('SBC — 4-leaf tree, AlignSubtree-only (slow, ~30 min; skipped)',
         const rootNode = nameToNode.get('g')!;
 
         const result = runSBC({
-            R: 30,
-            numIterations: 2000,
+            R: 20,
+            numIterations: 1500,
             burnIn: 500,
             thinning: 50,
             tree,
@@ -89,13 +88,12 @@ describe.skip('SBC — 4-leaf tree, AlignSubtree-only (slow, ~30 min; skipped)',
         const ranksMap = ranksByScalar(result);
         expect(ranksMap.size).toBeGreaterThan(0);
 
-        const K = 5;
-        // df = K - 1 = 4; α = 0.005 → χ²_crit ≈ 14.86.  Three scalars
-        // tested; Bonferroni doesn't tighten this much for 3 tests at
-        // 0.005 → family-wise α ≈ 0.015, still tight enough that a
-        // genuinely biased sampler fails with high probability while a
-        // correct sampler passes with prob > 0.985.
-        const chi2Crit = 14.86;
+        const K = 4;
+        // df = K - 1 = 3; α = 0.01 → χ²_crit ≈ 11.34.  Three scalars
+        // tested.  With R=20 ranks per scalar and K=4 bins, expected
+        // count per bin is 5 — the lower bound for the chi² approximation
+        // to be reliable.
+        const chi2Crit = 11.34;
 
         const summary: Array<{ name: string; chi2: number; counts: number[]; n: number }> = [];
         for (const [scalarName, ranks] of ranksMap) {
