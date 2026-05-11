@@ -2704,6 +2704,7 @@ and realignment parameters. For local envelopes, provide a proposal distribution
 \Comment{$|\sibs|>1$ would mean $\tree'$ is non-binary at $m$, violating the algorithm's input contract.}
 \EndWhile
 \State $x \gets \pop(\leafset')$
+\State $m \gets \parent(x,\tree)$
 \State $\history^{(m)}, \history^{(x)}, \ell_{mx}, a_{mx} \gets \deletebranch(m,x,\history)$
 \State $\statepath \gets \emptyset$
 \State $\statepath_{mx}, \history', h_1 \gets \alignnodes(m,x,\history^{(m)},\history^{(x)}, \ell_{mx}, a_{mx}, K, \envcoords, \params)$
