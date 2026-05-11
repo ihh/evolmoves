@@ -707,7 +707,13 @@ export class TriadForwardMatrix {
         const allStates : TriadStateIndex[] = Array.from({ length: this.nStates }, (_, i) => i as TriadStateIndex);
 
         let logProb = 0;
-        while (pos > 0) {
+        // Loop until we both reach pos = 0 AND have transitioned back to SS.
+        // The earlier `while (pos > 0)` condition was buggy for empty inputs
+        // (pathLength = 0): the loop never executed and the returned path was
+        // just [EE] of length 1, which is structurally invalid (every valid
+        // path must start at SS).  The fix handles empty inputs correctly by
+        // still sampling the SS → EE transition.
+        while (pos > 0 || state !== TriadStateIndex.SS) {
             // At position pos, state, find possible previous states
             const prevPos = state === TriadStateIndex.EE ? pos : (pos - 1);
             const logIncoming = allStates.map((i: Integer) => this.logF[prevPos][i] + logTrans[i][state]);
