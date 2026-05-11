@@ -192,6 +192,8 @@
 \newcommand\sampledpathsprob{{\tt SampledPathsProb}}
 
 \newcommand\alignsubtree{{\tt AlignSubtree}}
+\newcommand\alignsubtreerecord{{\tt AlignSubtreeRecordSplits}}
+\newcommand\alignsubtreerewind{{\tt AlignSubtreeRewindSplits}}
 \newcommand\samplesubtree{{\tt SampleSubtree}}
 
 \newcommand\prunegraftalign{{\tt PruneGraftAlign}}
@@ -2675,7 +2677,6 @@ excluding $\rootnode$, that are leaves of $\tree'$ (albeit not necessarily leave
 and realignment parameters. For local envelopes, provide a proposal distribution $\proposal_\envcoords(\envcoords|\msa,\nodeset')$ for subsequence coordinates $\envcoords \in \{\epsilon\} \cup \{[a_1,a_2]: \exists r_1,r_2 \supseteq \nodeset': (r_1,a_1), (r_2,a_2) \in \msa, (r_1,a_1)<(r_2,a_2)$\}, along with a way to sample from this distribution}
 \algensure{The realigned history, and a Hastings ratio}
 \begin{algorithmic}
-\State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
 \State $\psi, p_2 \gets \samplepaths(\tree',\rootnode,\history,\params)$  \Comment{$p_2 \gets \prob{\psi|\history}$}
 \State $\guidemsa \gets \buildmsa(\history)$
 \State $\envcoords \gets \epsilon$  \Comment{Default to using global envelopes: $\epsilon\equiv[]$ is the empty list}
@@ -2683,46 +2684,10 @@ and realignment parameters. For local envelopes, provide a proposal distribution
 \Comment{Sample local envelope coords; fall back to global}
 \State $\envcoords \gets \envcoords' \sim \proposal_\envcoords(\envcoords'|\guidemsa,\nodeset')$
 \EndIf
-\State $\splits \gets []$
-\While{$|\leafset'| > 1$}
-\State $x \gets \pop(\leafset')$
-\State $m \gets \parent(x,\tree)$
-\State $l \gets \parent(m,\tree)$
-\State $\sibs \gets \children(m,\tree) \setminus \{x\}$
-\State $\history^{(m)}, \history^{(x)}, \ell_{mx}, a_{mx} \gets \deletebranch(m,x,\history)$
-\If{$|\sibs|=1$, with $\sibs=\{n\}$}
-\Comment{$m$ would become a degree-2 chain after the delete; collapse $l$-$m$-$n$ into a single branch $l$-$n$.}
-\State $\history^{(ln)}, \ell_{lm}, \history^{(m)} \gets \mergebranches(l,m,n,\history^{(m)})$
-\State $\psi_{ln} \gets \psi_{lm} \compose \psi_{mn}$
-\State $\splits \gets \splits + [(l,m,n,x,\history,\history^{(x)},\ell_{lm},\ell_{mx},a_{mx})]$
-\State $\history \gets \history^{(ln)}$
-\ElsIf{$|\sibs|=0$}
-\Comment{$x$ is $m$'s sole child in the rooted view; no merge needed.  $m$ persists as a dangling internal node and is reconnected to $x$ during the splits-replay loop via $\alignnodes$.}
-\State $\splits \gets \splits + [(\bot,m,\bot,x,\history,\history^{(x)},\bot,\ell_{mx},a_{mx})]$
-\State $\history \gets \history^{(m)}$
-\EndIf
-\Comment{$|\sibs|>1$ would mean $\tree'$ is non-binary at $m$, violating the algorithm's input contract.}
-\EndWhile
-\State $x \gets \pop(\leafset')$
-\State $m \gets \parent(x,\tree)$
-\State $\history^{(m)}, \history^{(x)}, \ell_{mx}, a_{mx} \gets \deletebranch(m,x,\history)$
-\State $\statepath \gets \emptyset$
-\State $\statepath_{mx}, \history', h_1 \gets \alignnodes(m,x,\history^{(m)},\history^{(x)}, \ell_{mx}, a_{mx}, K, \envcoords, \params)$
-\State $h_2 \gets \alignnodesprob(m,x,\history,\psi_{mx},\statepathtopairalign(\statepath),K,\envcoords,\params)$
-\State $h \gets h_2 / h_1$
-\State \For{$(l,m,n,x,\history^0,\history^{(x)},\ell_{lm},\ell_{mx},a_{mx})$ in $\splits$}
-\If{$n \neq \bot$}
-\Comment{Standard split-and-align: reattach $x$ at midpoint $m$ of $l$-$n$.}
-\State $\statepath_{lm}, \statepath_{mn}, \statepath_{mx}, \history'', h_1 \gets \splitandalign(l,m,n,x,\history',\history^{(x)},\statepath_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
-\State $h_2 \gets \splitandalignprob(l,m,n,x,\history^0,\psi,\buildmsa(\history''),K,\envcoords,\params)$
-\Else
-\Comment{Degenerate: $m$ is still in $\history'$ as a dangling internal node; reconnect $x$ to $m$ via $\alignnodes$.}
-\State $\statepath_{mx}, \history'', h_1 \gets \alignnodes(m,x,\history',\history^{(x)},\ell_{mx},a_{mx},K,\envcoords,\params)$
-\State $h_2 \gets \alignnodesprob(m,x,\history^0,\psi_{mx},\statepathtopairalign(\statepath_{mx}),K,\envcoords,\params)$
-\EndIf
-\State $h \gets h \times h_2 / h_1$
-\State $\history' \gets \history''$
-\EndFor
+\State $\splits, \psi, \history^\flat \gets \alignsubtreerecord(\nodeset',\leafset',\rootnode,\history,\psi)$
+\Comment{Peel $\leafset'$ off $\history$, recording the deletion / merge of each leaf.}
+\State $\history', \statepath, h \gets \alignsubtreerewind(\splits,\history^\flat,\psi,\guidemsa,K,\envcoords,\params)$
+\Comment{Replay $\splits$ in reverse to rebuild the history; $h$ accumulates the proposal-density Hastings ratio.}
 \State \If{$\proposal_\envcoords$ was supplied}
 \State $h \gets h \times \proposal_\envcoords(\envcoords|\buildmsa(\history'),\nodeset')\ /\  \proposal_\envcoords(\envcoords|\guidemsa,\nodeset')$
 \EndIf
@@ -2732,6 +2697,68 @@ and realignment parameters. For local envelopes, provide a proposal distribution
 \State $h \gets h \times p_1\ /\ p_2$ \Comment{$\proposal(\history,\psi|\history') \prob{\history',\statepath} / (\proposal(\history',\statepath|\history)\prob{\history,\psi)})$}
 \\
 \Return $\history', h$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}
+\caption{$\alignsubtreerecord(\nodeset',\leafset',\rootnode,\history,\psi)$}
+\alglabel{alignsubtreerecord}
+\index{\alignsubtreerecord}
+\algrequire{Subtree node set $\nodeset'$, ordered leaf list $\leafset'$, subtree root $\rootnode$, history $\history$, sampled paths $\psi$.}
+\algensure{A list $\splits$ of per-leaf peel records (in record order); the updated path set $\psi$ (extended with composed paths for merged branches); and the fully-peeled history $\history^\flat$.}
+\begin{algorithmic}
+\State $\splits \gets []$
+\While{$|\leafset'| \geq 1$}
+\State $x \gets \pop(\leafset')$
+\State $m \gets \parent(x,\tree)$
+\State $\sibs \gets \left(\children(m,\tree) \cap \nodeset'\right) \setminus \{x\}$
+\Comment{Restrict to subtree neighbours: $m$ may have neighbours in $\tree \setminus \tree'$ which are not "siblings" for the purpose of this peel.}
+\State $\history^{(m)}, \history^{(x)}, \ell_{mx}, a_{mx} \gets \deletebranch(m,x,\history)$
+\If{$|\sibs|=1$, with $\sibs=\{n\}$}
+\Comment{$m$ would become a degree-2 chain after the delete; collapse $l$-$m$-$n$ into a single branch $l$-$n$.}
+\State $l \gets \parent(m,\tree)$
+\State $\history^{(ln)}, \ell_{lm}, \history^{(m)} \gets \mergebranches(l,m,n,\history^{(m)})$
+\State $\psi_{ln} \gets \psi_{lm} \compose \psi_{mn}$
+\State $\splits \gets \splits + [(l,m,n,x,\history,\history^{(x)},\ell_{lm},\ell_{mx},a_{mx})]$
+\State $\history \gets \history^{(ln)}$
+\ElsIf{$|\sibs|=0$}
+\Comment{$x$ is $m$'s sole child in the rooted view; no merge needed.  $m$ persists as a dangling internal node and is reconnected to $x$ during the rewind via $\alignnodes$.}
+\State $\splits \gets \splits + [(\bot,m,\bot,x,\history,\history^{(x)},\bot,\ell_{mx},a_{mx})]$
+\State $\history \gets \history^{(m)}$
+\EndIf
+\Comment{$|\sibs|>1$ would mean $\tree'$ is non-binary at $m$, violating the algorithm's input contract.}
+\EndWhile
+\\
+\Return $\splits, \psi, \history$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}
+\caption{$\alignsubtreerewind(\splits,\history^\flat,\psi,\guidemsa,K,\envcoords,\params)$}
+\alglabel{alignsubtreerewind}
+\index{\alignsubtreerewind}
+\algrequire{Splits list $\splits$ (in record order), fully-peeled history $\history^\flat$ (from $\alignsubtreerecord$), path set $\psi$, guide MSA, envelope coords, and realignment parameters.}
+\algensure{The rebuilt history $\history'$; the state path $\statepath$ corresponding to the last rebuild step (for $\sampledpathsprob$); and the proposal-density Hastings ratio $h$.  $\splits$ is iterated in {\em reverse} order so that each replay step sees a tree state containing the branch it needs to split or reattach (the most-recently peeled leaf is the first to be rebuilt).}
+\begin{algorithmic}
+\State $h \gets 1$
+\State $\statepath \gets \emptyset$
+\State $\history' \gets \history^\flat$ \Comment{Start from the fully-peeled history; each reverse replay step adds back what was peeled.}
+\For{$(l,m,n,x,\history^0,\history^{(x)},\ell_{lm},\ell_{mx},a_{mx})$ in $\splits$, iterated in reverse}
+\If{$n \neq \bot$}
+\Comment{Standard split-and-align: reattach $x$ at midpoint $m$ of the $l$-$n$ branch that the corresponding peel created.}
+\State $\statepath_{lm}, \statepath_{mn}, \statepath_{mx}, \history'', h_1 \gets \splitandalign(l,m,n,x,\history',\history^{(x)},\statepath_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
+\State $h_2 \gets \splitandalignprob(l,m,n,x,\history^0,\psi,\buildmsa(\history''),K,\envcoords,\params)$
+\Else
+\Comment{Degenerate ($\sibs=\emptyset$ at peel): $m$ is still in $\history'$ as a dangling internal node (or sits at the rootNode); reconnect $x$ to $m$ via $\alignnodes$.}
+\State $\statepath_{mx}, \history'', h_1 \gets \alignnodes(m,x,\history',\history^{(x)},\ell_{mx},a_{mx},K,\envcoords,\params)$
+\State $h_2 \gets \alignnodesprob(m,x,\history^0,\psi_{mx},\statepathtopairalign(\statepath_{mx}),K,\envcoords,\params)$
+\EndIf
+\State $h \gets h \times h_2 / h_1$
+\State $\statepath \gets \statepath_{mx}$
+\State $\history' \gets \history''$
+\EndFor
+\\
+\Return $\history', \statepath, h$
 \end{algorithmic}
 \end{algorithm}
 
