@@ -1371,11 +1371,19 @@ export function AlignSubtreeRewindSplits(
         l_mx, a_mx,
         bandWidth, envcoords_mx, params,
       );
+      // Per LaTeX `\alignsubtreerewind` line 2752, the reverse-direction
+      // `alignnodesprob` call uses `statepathtopairalign(\statepath_{mx})`
+      // as its guidepair — i.e., the alignment derived from the
+      // freshly-sampled state path, NOT the original peel-stored
+      // alignment a_mx.  Previous TS code passed `a_mx`, a TS-vs-LaTeX
+      // discrepancy.
+      const jointHMM_mx = new TKF92JointPairHMM(params, l_mx);
+      const guidepair_rev = StatePathToPairAlign(jointHMM_mx, phi_mx);
       const log_h2 = logAlignNodesProb(
         m, x,
         history_0,
         sampledPaths.get(m, x)!,
-        a_mx,
+        guidepair_rev,
         bandWidth, envcoords_mx, params,
       );
       logHR += log_h2 - log_h1;
