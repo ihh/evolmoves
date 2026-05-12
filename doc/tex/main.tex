@@ -1747,9 +1747,9 @@ In detail,
 \index{Anchor set ($\anchorset$)}
 
 Suppose we restrict attention to those triad-HMM paths that visit a designated subset of triad states, called the {\em anchor set} $\anchorset \subset \states$, in a given order; and that, between consecutive visits to states in $\anchorset$, the path traverses only states {\em outside} $\anchorset$.
-We call each such between-anchors segment a {\em gap block}.
-By construction, every gap block emits some number of mid-symbol $\del$'s (equivalently, $l$-residues), some number of mid-symbol $\ins$'s (equivalently, $n$-residues), and possibly some null $\insdel$ states (which we will eliminate);
-no $\mat$ mid-symbol can occur in a gap block, since every triad state that emits a $\mat$ mid-symbol (i.e. $\matmat$) carries an $m$-residue aligned to both $l$ and $n$ and would therefore be an anchor in any reasonable choice of $\anchorset$.
+The anchor set will include all states that align mid-symbols to end-symbols.
+We call each between-anchors segment a {\em gap block}.
+By construction, every gap block emits some number of mid-symbol $\del$'s (equivalently, $l$-residues), some number of mid-symbol $\ins$'s (equivalently, $n$-residues), and possibly some null $\insdel$ states (which we will eliminate).
 
 We now construct a Pair HMM whose Forward likelihood, evaluated on dummy length-$d$ ``ancestor'' and length-$s$ ``descendant'' sequences, equals the sum of triad path probabilities over all gap-block paths from a given start anchor $X$ to a given end anchor $Y$, emitting exactly $d$ mid-symbol $\del$'s and $s$ mid-symbol $\ins$'s in some order.
 The two Pair HMM axes correspond to the $l$-only and $n$-only residue counts within the gap block;
@@ -2400,17 +2400,14 @@ Some of the MCMC moves themselves fall into this paired proposal/probability cat
 \State $M_2 \gets \eliminatestates(M_1,\{\insdel\})$
 \State $\statepath_1 \gets \statepath_{lm} \compose \statepath_{mn}$ \Comment{the triad path implied by the split, via \algoref{composepaths}}
 \State $\statepath_2 \gets \statepath_1$ with all $\insdel$ states removed
-\State $\sigma \gets$ left-to-right column types ($\mat,\ins,\del$) of $\pairwise_{lm} \compose \pairwise_{mn}$ \Comment{the mid-symbol input sequence; equivalent to $\strippath(\statepath^{(ln)})$ in \algoref{samplemidpoint}}
-\State $F \gets \forwardmatrix(\emptyset,\sigma,\fullenvelope,M_2)$
-\State $p_2 \gets \pathprob(\statepath_2,\emptyset,\sigma,M_2) / \forwardlikelihood(F)$ \Comment{$\prob{\statepath_2|\sigma}$, as in \algoref{Traceback}}
-\State $p_1 \gets \pathtransprob(\statepath_1,M_1) / \pathtransprob(\statepath_2,M_2)$ \Comment{$\prob{\statepath_1|\statepath_2}$, by the same identity that defines \algoref{RestoreNull}}
-\State $h \gets p_1 p_2$ \Comment{$\prob{\statepath_{lm},\statepath_{mn}|\statepath^{(ln)}}$}
+\State $F \gets \forwardmatrix(\emptyset,\statepath_2,\fullenvelope,M_2)$
+\State $h \gets \pathprob(\statepath_1,\emptyset,\statepath_2,M_1) / \forwardlikelihood(F)$ \Comment{$\prob{\statepath^{(lm)},\statepath^{(mn)}|\statepath^{(ln)}}$}
 \\
 \Return $h$
 \end{algorithmic}
 \end{algorithm}
 
-By construction, \algoref{samplemidpointpathprob} agrees with \algoref{samplemidpoint} exactly: the same eliminated triad HMM $M_2$, the same mid-symbol input sequence $\sigma$, and the same identity for $p_1$ as the cumulative product computed by \algoref{RestoreNull} for the specific (rather than sampled) restored path $\statepath_1$.
+By construction, \algoref{samplemidpointpathprob} agrees with \algoref{samplemidpoint} exactly: the same eliminated triad HMM $M_2$, the same mid-symbol input sequence, and the same identity for $p_1$ as the cumulative product computed by \algoref{RestoreNull} for the specific (rather than sampled) restored path $\statepath_1$.
 
 
 \begin{algorithm}
