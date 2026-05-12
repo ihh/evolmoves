@@ -92,6 +92,43 @@ our kernel. Plausible sources:
 - `_alignsubtree_hr_consistency.test.ts`: pins kernel == LaTeX at
   1e-9, separates from any future incremental kernel changes.
 
+## Deep-dive root cause analysis
+
+The per-step rewind's stochastic decisions are not properly inverse-related between forward and reverse:
+
+**Forward direction's stochastic step at rewind iteration k:**
+- Input: composed path `phi_ln_forward = Compose(ψ_lm, ψ_mn)` (from the forward peel of h).
+- `SampleMidpoint`: strips `phi_ln_forward` to get `σ_fwd_k` (mid-alphabet sequence), runs Forward DP on the eliminated triad HMM conditioned on `σ_fwd_k`, traceback samples a reduced path π2, then restores ID states stochastically.
+- Output: `phi_lm_new, phi_mn_new` (new paths consistent with `σ_fwd_k`).
+- `log_h1 = log P(phi_new | σ_fwd_k)` under the conditional triad path distribution.
+
+**Reverse direction's stochastic step (hypothetical) at the same iteration:**
+- Input: composed path `phi_ln_reverse = Compose(phi_lm_new, phi_mn_new)` (from peeling h').
+- `SampleMidpoint`: strips `phi_ln_reverse` to get `σ_rev_k` (DIFFERENT mid-alphabet from `σ_fwd_k`), runs Forward DP conditioned on `σ_rev_k`.
+- To get back to h, would need to sample `ψ_lm, ψ_mn`. The probability of this under `σ_rev_k` is:
+   `P(ψ | σ_rev_k)`.
+
+But `ψ_lm, ψ_mn` are generally **inconsistent with `σ_rev_k`**: their composed mid-alphabet equals `σ_fwd_k`, not `σ_rev_k`. So under the natural reverse-direction sampling, `P(ψ | σ_rev_k) = 0` for generic moves — the kernel literally cannot get back to h via this path.
+
+**The LaTeX formula evades this by computing `log_h2 = log P(ψ | σ_fwd_k)`** (using the forward direction's sigma). This isn't the reverse direction's natural density; it's a different quantity that happens to be tractable. The MH ratio it produces doesn't correspond to a properly detailed-balanced kernel.
+
+**Concretely:**
+- `log_h2 − log_h1 = log P(ψ | σ_fwd_k) − log P(phi_new | σ_fwd_k)` — both conditioned on σ_fwd_k.
+- This is the log ratio of two probs **under the same distribution** P(·| σ_fwd_k).
+- The expectation over the chain's path samples doesn't have to equal `log(π_target_ratio − π_proposal_kernel_ratio)`. There's no theorem guaranteeing this.
+
+**User's hint (D↔I swap) was on the right track conceptually:** the issue is that TKF92's structural properties (particularly the conditional pair HMM's asymmetry between I and D emissions) make the forward and reverse direction densities NOT trivially inverse-related. In our binary uniform-rate test, the substitution matrix's symmetry hides part of the issue, but the path-density mismatch (different sigmas for forward vs reverse) remains.
+
+## What a correct fix would require
+
+To genuinely fix this, one of:
+
+1. **Redesign the proposal to be deterministic given auxiliaries.** If the rewind were deterministic (no per-step stochasticity), the auxiliary-variable framework would apply cleanly: forward kernel maps (h, ψ) → (h', statepath); reverse maps (h', statepath) → (h, ψ); involution is exact. The TKF92 triad-traceback's stochasticity (especially ID-state restoration) breaks this.
+
+2. **Compute the proper marginal Q.** Sum/integrate over the per-step auxiliaries (the σ-conditioned sample choices) to get a proper marginal `Q(h' | h)` and `Q(h | h')`. Likely intractable for non-trivial alignments.
+
+3. **Use a fundamentally different MCMC kernel** that doesn't rely on the stochastic-rewind approach — e.g., direct Gibbs resampling of each branch's alignment given fixed alignments on others.
+
 ## Suggested next steps
 
 1. **Derive the correct per-step H-R from first principles** using
