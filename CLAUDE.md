@@ -1,5 +1,29 @@
 # CLAUDE.md - EvolMoves Project Guide
 
+## ⚠️ Active session handoff — READ FIRST
+
+If you are resuming work on the AlignSubtree H-R / envelope refactor
+investigation, **read `doc/SESSION-HANDOFF.md` before doing anything
+else.**  It contains:
+- Summary of bugs fixed in the prior session and current test status
+  (including which `_`-prefix diagnostic tests exist).
+- Why an envelope refactor was proposed (precompute envelopes from
+  leaf-leaf alignments at the top of `\alignsubtree`).
+- How the refactor was planned, and complications that need user
+  resolution before proceeding.
+- Specific decision points awaiting the human's review.
+
+There is also a residual 0.227-nat MCMC bias on the 3-leaf 01v10v1
+fixture (in `rewindLogHR` composition, NOT in the envelope per recent
+empirical verification).  The handoff doc explains the σ-mismatch
+hypothesis for it.
+
+Methodology rules in `doc/agent-debugging-guide.md` apply:
+- LaTeX is primal; ask before editing.
+- Don't churn production code on speculation.
+- Write test code under `ts/__tests__/_*.test.ts`, not production
+  changes, during investigation.
+
 ## Project Summary
 
 EvolMoves implements a Markov Chain Monte Carlo (MCMC) kernel for joint Bayesian co-sampling of phylogenetic trees and multiple sequence alignments. The target distribution is the posterior over evolutionary histories implied by the Generalized Geometric Indel (GGI) model, approximated via the TKF92 model. The sampler uses HMM-based algorithms (Forward algorithm, stochastic traceback) to propose alignment changes, and Metropolis-Hastings acceptance/rejection to ensure correct sampling from the posterior.
