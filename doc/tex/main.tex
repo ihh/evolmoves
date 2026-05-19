@@ -2217,7 +2217,7 @@ The following algorithms are used by MCMC moves to perform various tasks.
 \algensure{A pairwise alignment $\alpha^{(mx)}$ that can be used for the $m$-to-$x$ envelope, along with (if $\envcoords$ was supplied) a list $\envcoords^{(mx)}$ containing two ($m$-position,$x$-position) coordinate-pairs for the start and end positions of the local envelope}
 \begin{algorithmic}
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
-\State $\ell_{lm} \gets \branch_{\canonical{ln}}$
+\State $\ell_{lm} \gets \branch_{\canonical{lm}}$
 \State $\ell_{mn} \gets \branch_{\canonical{mn}}$
 \State $\msa \gets \buildmsa(\history)$
 \State \If{$\ell_{lm} < \ell_{mn}$}
