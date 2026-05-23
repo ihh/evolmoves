@@ -2867,7 +2867,14 @@ The pseudocode for this move is shown in \algoref{prunegraftalign}.
 \caption{$\prunegraftalign(i,j,x,l,n,\history,\ell_{lm},\ell_{mx},K,\params)$}
 \alglabel{prunegraftalign}
 \index{\prunegraftalign}
-\algrequire{A binary-tree history, prune and regraft locations, and realignment parameters}
+\algrequire{A binary-tree history, prune and regraft locations, and realignment parameters.
+{\em Convention on input nodes:} $i$ is closer to the root than $j$ in $\tree$;
+$j$ is the internal node from which $x$ will be pruned;
+$k$ is the sibling of $x$ at $j$ (the other child of $j$ besides $x$, in the rooting at $i$);
+$(l,n)$ is the target branch, with $l$ closer to $j$ (and hence to the root) than $n$.
+$m$ will be the new midpoint between $l$ and $n$.
+Equivalently, the tree path $j \leftrightarrow i \leftrightarrow \ldots \leftrightarrow l \leftrightarrow m$
+connects the old location of $x$ (at $j$) to the new location (at $m$) without backtracking.}
 \algensure{The modified history, and a Hastings ratio}
 \begin{algorithmic}
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
@@ -2884,7 +2891,7 @@ The pseudocode for this move is shown in \algoref{prunegraftalign}.
 \State $\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}, \history', h_1 \gets \splitandalign(l,m,n,x,\history^{(ik)},\history^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
 \State $\msa' \gets \buildmsa(\history')$
 \State $h_2 \gets \splitandalignprob(i,j,k,x,\history,\psi,\msa',K,\envcoords,\params)$
-\State $\tree'' \gets \{(l,m), (m,n), (n,x)\}$
+\State $\tree'' \gets \{(l,m), (m,n), (m,x)\}$
 \State $p_1 \gets \sampledpathsprob(\tree'',l,\history',\statepath,\params)$ \Comment{$\prob{\statepath|\history'}$}
 \State $p_1 \gets p_1 \times \targetdistribution(\history')$  \Comment{$\prob{\history',\statepath}$}
 \State $p_2 \gets p_2 \times \targetdistribution(\history)$  \Comment{$\prob{\history,\psi}$}
@@ -2921,7 +2928,17 @@ The pseudocode for this is shown in \algoref{prunegraft}.
 \caption{$\prunegraft(i,j,x,l,n,\history,\ell_{lm},\ell_{mx},\params)$}
 \alglabel{prunegraft}
 \index{\prunegraft}
-\algrequire{A binary-tree history with prune and regraft locations, and parameters}
+\algrequire{A binary-tree history with prune and regraft locations, and parameters.
+{\em Convention on input nodes:} $i$ is closer to the root than $j$ in $\tree$;
+$j$ is the internal node from which $x$ will be pruned;
+$k$ is the sibling of $x$ at $j$ (the other child of $j$, in the rooting at $i$);
+$(l,n)$ is the target branch with $l$ closer to $j$ (and to the root) than $n$.
+$m$ is the new midpoint between $l$ and $n$.
+The alignment-free move requires the match path
+$j \leftrightarrow i \leftrightarrow \ldots \leftrightarrow l \leftrightarrow m$
+to be uninterrupted: every $j$-residue that is matched to an $x$-residue must
+trace through to a matched residue at $m$ via $l$ (this is what the size-equality
+guards in the algorithm body check).}
 \algensure{The modified history, and a Hastings ratio}
 \begin{algorithmic}
 \State $\history' \gets \history$  \Comment{By default, reject the move, leaving history unchanged}
