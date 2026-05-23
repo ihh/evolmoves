@@ -17,3 +17,6 @@ __pycache__
 # TypeDoc
 doc/typedoc
 .claude/
+# macOS metadata
+.DS_Store
+**/.DS_Store
