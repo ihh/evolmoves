@@ -242,14 +242,37 @@ function tryAlignSubtree(
     return { h_prime: history, accepted: false };
 }
 
+/** Reachable nodes from `start` in `tree`, NOT using edges that pass through
+ *  `excludedEdge`.  Used to determine which side of an edge a node sits on. */
+function reachableFromExcludingEdge(
+    tree: Tree, start: Node, excludedEdge: BranchKey,
+): Set<Node> {
+    const visited = new Set<Node>([start]);
+    const queue: Node[] = [start];
+    while (queue.length > 0) {
+        const u = queue.shift()!;
+        for (const bk of tree) {
+            if (bk === excludedEdge) continue;
+            const [a, b] = parseBranch(bk);
+            const v = a === u ? b : (b === u ? a : null);
+            if (v !== null && !visited.has(v)) {
+                visited.add(v);
+                queue.push(v);
+            }
+        }
+    }
+    return visited;
+}
+
 /**
  * Attempt a PruneGraft or PruneGraftAlign move.
  *
- * Implements the node selection procedure from the LaTeX:
- * 1. Sample internal node j
- * 2. Pick two neighbors i,k (ordered)
- * 3. Sample a target branch (l,n) from the subtree rooted at x's side
- * 4. Sample graft position via branch-sliding: l_lm = u * l_ln
+ * Implements the LaTeX `\prunegraftalign` / `\prunegraft` node selection
+ * with the convention that `i` is the neighbor of `j` closer to `rootNode`
+ * and `l` is the endpoint of the target branch closer to `j`.  This
+ * convention is required by the algorithms (see `\prunegraft` line 2940:
+ * the composition $(a_{jl} \compose a_{lm})^T$ requires `l` to be on the
+ * tree path from `j` to the new midpoint `m`).
  */
 function tryPruneGraftMove(
     rng: RandomNumberGenerator,
@@ -269,10 +292,17 @@ function tryPruneGraftMove(
     }
     if (internalNodes.length < 1) return { h_prime: history, accepted: false };
 
-    // Pick random internal node j
-    const j = internalNodes[Math.floor(rng() * internalNodes.length)];
+    // Find root (convention: highest node index)
+    const allNodes = Array.from(nodes);
+    const rootNode = allNodes[allNodes.length - 1];
 
-    // Get neighbors
+    // Pick random internal node j; must not equal rootNode for the
+    // "i closer to root than j" convention to be well-defined.
+    const eligibleJ = internalNodes.filter(n => n !== rootNode);
+    if (eligibleJ.length < 1) return { h_prime: history, accepted: false };
+    const j = eligibleJ[Math.floor(rng() * eligibleJ.length)];
+
+    // Get neighbors of j
     const neighbors: Node[] = [];
     for (const bk of history.tree) {
         const [u, v] = parseBranch(bk);
@@ -281,22 +311,28 @@ function tryPruneGraftMove(
     }
     if (neighbors.length < 3) return { h_prime: history, accepted: false };
 
-    // Pick i, x, k from neighbors (three distinct)
-    const shuffled = [...neighbors];
-    for (let idx = shuffled.length - 1; idx > 0; idx--) {
-        const swap = Math.floor(rng() * (idx + 1));
-        [shuffled[idx], shuffled[swap]] = [shuffled[swap], shuffled[idx]];
+    // LaTeX convention: `i` is the neighbor of `j` on the path to `rootNode`
+    // (= the neighbor of `j` such that `rootNode` is reachable from it
+    // without crossing the (j, neighbor) edge).
+    let i: Node | null = null;
+    for (const nb of neighbors) {
+        const reachable = reachableFromExcludingEdge(history.tree, nb, makeBranchKey(j, nb));
+        if (reachable.has(rootNode)) {
+            i = nb;
+            break;
+        }
     }
-    const i = shuffled[0];
-    const x = shuffled[1];
-    const k = shuffled[2];
+    if (i === null) return { h_prime: history, accepted: false };
 
-    // Find root to orient the tree for picking target branch
-    const allNodes = Array.from(nodes);
-    const rootNode = allNodes[allNodes.length - 1]; // Convention: highest node is root
+    // Remaining two neighbors are `x` (to be pruned) and `k` (its sibling).
+    // Randomly choose which is x.
+    const remainingNeighbors = neighbors.filter(nb => nb !== i);
+    const xIdx = Math.floor(rng() * remainingNeighbors.length);
+    const x = remainingNeighbors[xIdx];
+    const k = remainingNeighbors[1 - xIdx];
 
-    // Pick a target branch (l,n) from the complement subtree
-    // For simplicity, pick any branch in the tree that is not adjacent to j
+    // Pick a target branch (l,n) from the candidate set: branches not
+    // adjacent to j.
     const candidateBranches: BranchKey[] = [];
     for (const bk of history.tree) {
         const [u, v] = parseBranch(bk);
@@ -307,7 +343,20 @@ function tryPruneGraftMove(
     if (candidateBranches.length === 0) return { h_prime: history, accepted: false };
 
     const targetBranch = candidateBranches[Math.floor(rng() * candidateBranches.length)];
-    const [l, n] = parseBranch(targetBranch);
+
+    // LaTeX convention: `l` is the endpoint of `targetBranch` on `j`'s side
+    // (= reachable from `j` without crossing `targetBranch`).  `n` is the other.
+    const reachableFromJ = reachableFromExcludingEdge(history.tree, j, targetBranch);
+    const [uEnd, vEnd] = parseBranch(targetBranch);
+    let l: Node, n: Node;
+    if (reachableFromJ.has(uEnd)) {
+        l = uEnd; n = vEnd;
+    } else if (reachableFromJ.has(vEnd)) {
+        l = vEnd; n = uEnd;
+    } else {
+        // Both endpoints reachable only via targetBranch — shouldn't happen for a tree
+        return { h_prime: history, accepted: false };
+    }
 
     // Sample graft position: l_lm = u * l_ln
     const l_ln = history.branchLength.get(targetBranch)!;
