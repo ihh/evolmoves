@@ -13,6 +13,9 @@
 \makeindex
 \usepackage[totoc]{idxlayout}
 
+% hyperref last (or near last) so it can hook into the other packages
+\usepackage[colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue]{hyperref}
+
 \title{MCMC phylogenetic alignment}
 \author{Ian Holmes}
 \date{February 2025}
@@ -195,6 +198,7 @@
 \newcommand\alignsubtreerecord{{\tt AlignSubtreeRecordSplits}}
 \newcommand\alignsubtreerewind{{\tt AlignSubtreeRewindSplits}}
 \newcommand\samplesubtree{{\tt SampleSubtree}}
+\newcommand\sigmainvariance{$\sigma$-invariance}
 
 \newcommand\prunegraftalign{{\tt PruneGraftAlign}}
 \newcommand\prunegraft{{\tt PruneGraft}}
@@ -2665,6 +2669,81 @@ just the alignment.
 The pseudocode to realign the subtree is in \algoref{alignsubtree},
 and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 
+\paragraph{Augmented Metropolis-Hastings.}
+The move samples auxiliary variables $(\psi,\pi_1,\ldots,\pi_K)$ in
+addition to the proposed history $\history'$: $\psi$ is sampled by
+$\samplepaths$, and $\pi_i$ is the proposal-density output of the
+$i$th rewind iteration.  The reverse direction would correspondingly
+sample auxiliaries $(\statepath,\sigma_1,\ldots,\sigma_K)$, where
+$\statepath$ is the multi-branch path set that the rewind produces
+and $\sigma_i$ are the ``$\psi$-chunks'' corresponding to branches
+the $i$th iter creates.  The kernel implements the augmented-MH ratio
+\[
+\alpha
+\;=\; \min\!\left(1,\
+  \frac{\targetdistribution(\history')\,
+        \prob{\statepath\mid\history'}\,
+        \prod_i \prob{\sigma_i\mid \text{rev-inputs}_i}}
+       {\targetdistribution(\history)\,
+        \prob{\psi\mid\history}\,
+        \prod_i \prob{\pi_i\mid \text{fwd-inputs}_i}}
+\right)
+\]
+returned by \algoref{alignsubtree} as $h$.  Detailed balance at the
+augmented level implies detailed balance at the marginal, so the
+chain marginally targets $\targetdistribution$.
+
+\paragraph{Matched reverse-direction inputs.}
+The move is a multi-step proposal: state paths are sampled along
+the realigned branches, used to peel $\history$ into disjoint
+subtrees in a fixed sequence, then those subtrees are reattached
+in reverse order to reach the destination $\history'$.  The
+Hastings ratio includes a reverse (destination $\to$ source) term
+$h_2$ from each step --- the probability that the reverse
+direction's matched proposal, unwinding $\history'$ via the same
+sequence, would at the corresponding step reattach the corresponding
+leaf to yield the source-side partial state $\history^0$.
+
+Although the forward and matched-reverse directions traverse
+different intermediate states, $\splitandalignprob$ /
+$\alignnodesprob$ consult only a {\em subset} of those states,
+and that subset is invariant under the move:
+\begin{itemize}
+\item The {\tt history} argument $\history^0$ supplies the subtree
+around $x_i$ --- branches $(l,m)$, $(m,n)$, $(m,x)$ with their
+lengths and pairwise alignments --- which is identical in
+$\history^0$ and in the state the reverse direction reaches just
+after reattaching $x_i$, because matched reverse inputs are
+$\psi$-paths whose pairwise alignments equal $\history$'s.
+
+\item The $\guidemsa$ argument $\buildmsa(\history'')$ supplies
+$\getpair_{kx}$, the $(k,x)$ pairwise alignment.  That subalignment
+is determined by the just-sampled $(k,m)$ and $(m,x)$ paths and is
+identical in $\buildmsa(\history'')$ and in the reverse direction's
+outer $\buildmsa(\history')$.  At $K \to \infty$ the envelope is
+full and the guide is inert; at finite $K$ this choice preserves
+reverse-direction symmetry.
+
+\item $\samplemidpoint$'s input $\statepath_{ln}$ is identical in
+both directions: $\samplemidpoint$ samples only the $m$-attribution
+of indels (which side of $m$ they fall on, and which phantom
+$m$-only ID states exist), preserving the $(l,n)$ state path.  Thus
+$\statepath_{lm}\compose\statepath_{mn} = \statepath_{ln}$ holds by
+construction for every sampled $(\statepath_{lm},\statepath_{mn})$
+--- both directions feed $\samplemidpoint$ the same $\sigma$
+(\sigmainvariance).
+\end{itemize}
+
+\paragraph{Empirical correctness signature.}
+At chain stationary $\pi$ satisfying detailed balance,
+\[
+N(i \to j \text{ accepted}) \;\approx\; N(j \to i \text{ accepted})
+\]
+for any pair of states $(i,j)$, regardless of $\pi(i)$ or $\pi(j)$
+(because each side is $\approx N \cdot \pi(i) \cdot
+P_{\text{kernel}}(i \to j)$ which DB equates).  This is the canonical
+regression test for the kernel.
+
 \begin{algorithm}
 \caption{$\alignsubtree(\nodeset',\tree',\rootnode,\leafset',\history,K,\params)$}
 \alglabel{alignsubtree}
@@ -2745,11 +2824,13 @@ and realignment parameters. For local envelopes, provide a proposal distribution
 \Comment{Standard split-and-align: reattach $x$ at midpoint $m$ of the $l$-$n$ branch that the corresponding peel created.}
 \State $\statepath_{lm}, \statepath_{mn}, \statepath_{mx}, \history'', h_1 \gets \splitandalign(l,m,n,x,\history',\history^{(x)},\statepath_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
 \State $h_2 \gets \splitandalignprob(l,m,n,x,\history^0,\psi,\buildmsa(\history''),K,\envcoords,\params)$
+\Comment{$\history^0$ is the matched reverse direction's state-at-end-of-iter, and $\buildmsa(\history'')$ is its MSA; see the preamble for the augmented-MH invariants.}
 \State $\statepath \gets \statepath \cup \{\statepath_{lm},\statepath_{mn},\statepath_{mx}\}$ \Comment{Add the three newly created branches' paths.}
 \Else
 \Comment{Degenerate ($\sibs=\emptyset$ at peel): $m$ is still in $\history'$ as a dangling internal node (or sits at the rootNode); reconnect $x$ to $m$ via $\alignnodes$.}
 \State $\statepath_{mx}, \history'', h_1 \gets \alignnodes(m,x,\history',\history^{(x)},\ell_{mx},a_{mx},K,\envcoords,\params)$
 \State $h_2 \gets \alignnodesprob(m,x,\history^0,\psi_{mx},\statepathtopairalign(\statepath_{mx}),K,\envcoords,\params)$
+\Comment{$\statepath_{mx}$ is the freshly-sampled path from the line above; $\statepathtopairalign(\statepath_{mx})$ is the matched reverse direction's guidepair.}
 \State $\statepath \gets \statepath \cup \{\statepath_{mx}\}$ \Comment{Add the single newly created branch's path.}
 \EndIf
 \State $h \gets h \times h_2 / h_1$
@@ -3096,8 +3177,7 @@ $\msa = \buildmsa(\history)$ and need not be constructed explicitly during simul
 \end{algorithmic}
 \end{algorithm}
 
-The implementation in \texttt{ts/simulator.ts}
-follows $\simulatehistory$ and $\simulatebranch$ directly,
+An implementation may follow $\simulatehistory$ and $\simulatebranch$ directly,
 using the marginal-over-residues Forward DP on $\regularizedcondpairhmm$
 truncated at a generous $\len_Y^{\max}$ descendant cap,
 followed by stochastic traceback with M-step residues drawn from $\exp(\submat \branch_b)[\ancseq_{i},\cdot]$

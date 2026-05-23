@@ -244,6 +244,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | `\envcoords` | $\xi$ | Local envelope coordinates |
 | `\guidemsa` | $\mathcal{M}^{(guide)}$ | Guide MSA for envelope construction |
 | `\proposal` | $\mathcal{Q}$ | Proposal distribution |
+| `\sigmainvariance` | $\sigma$-invariance | Identity: $\psi_{lm}\compose\psi_{mn} = \statepath_{lm}\compose\statepath_{mn}$ as SMIDE state paths. Foundation of the augmented-MH involution in `\alignsubtree`. Verified by `_stat_sigma_invariance.test.ts`. |
 
 ## Implementation Status
 

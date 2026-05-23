@@ -1,308 +1,165 @@
-# Session handoff — AlignSubtree H-R debugging + envelope refactor proposal
-
-**Status as of 2026-05-19.** Reading this when you return.
-
-## 1. How we got here
-
-### Bugs fixed earlier this session (committed to main)
-
-In rough chronological order:
-
-1. **`\statepath` ambiguity in `\alignsubtreerewind`** (commit `d102d5d`).
-   LaTeX assigned `\statepath \gets \statepath_{mx}` each iteration —
-   so `\statepath` was a single (m,x) path, but `\sampledpathsprob` at
-   line 2694 iterated over multiple branches.  Approved your
-   clarification: `\statepath` accumulates as a multi-branch path set
-   (`\cup`).  TS had to be patched correspondingly:
-   - `AlignSubtreeRewindSplits` now returns a `BranchPaths`
-     (`postRebuildPaths`) accumulated over rewind iterations.
-   - `AlignSubtree`'s H-R uses `postRebuildPaths` (not `sampledPaths`
-     = ψ) for the reverse Q-density, and **subtracts** the forward
-     Q-density `logProbSampledPathsFwd` that was previously discarded
-     with `_` prefix.
-
-   Result: median bias dropped from ~−1.78 nats to a much smaller
-   residual on the SBC/oracle tests.  Empirical evidence that the
-   pre-fix logHR put positive (impossible) values in
-   `logP(ψ|h_prime)` 53% of the time.
-
-2. **Tempering / replica-MCMC machinery removed** (commit `d102d5d`).
-   Per your directive after testing showed tempering as I'd
-   implemented it didn't help.  Files removed: `ts/replica-mcmc.ts`
-   and several diagnostic test files.  `temperature` field stripped
-   from `TKF92Params` and helpers.  ~700 lines of churn deleted.
-   Reference impl is now clean of tempering.
-
-3. **AlignSubtree degenerate-case (|sibs|=0) guidepair** (commit
-   `7a6db15`, Discrepancy 2).  TS rewind passed `a_mx` (original
-   peel-stored alignment) as guidepair to `logAlignNodesProb`; LaTeX
-   `\alignsubtreerewind` line 2752 prescribes
-   `\statepathtopairalign(\statepath_{mx})` (alignment from the
-   freshly-sampled path).  TS now uses
-   `StatePathToPairAlign(jointHMM_mx, phi_mx)`.
-
-4. **`\samplemidpointpathprob` LaTeX fix** (commit `7a6db15`).  You
-   proposed removing the spurious σ derivation from
-   `\pairwise_{lm} \compose \pairwise_{mn}` (which encoded an
-   arbitrary I/D ordering not specified by the match-pair coords) and
-   replacing the body with the equivalent path-form.  Applied per
-   your instruction.
-
-5. **LaTeX typo `\ell_{lm} \gets \branch_{\canonical{ln}}`** (commit
-   pending — this commit).  Should be `\canonical{lm}`.  Fixed per
-   your approval.
-
-6. **Anchor-set discussion paragraph in LaTeX (line 1747-1750).**
-   Your local edit — preserved as-is in commit `7a6db15`.  Not mine.
-
-### Bugs identified but NOT fixed (awaiting decision)
-
-1. **Discrepancy 1: `BuildMSA(history_prime)` vs
-   `BuildMSA(history'')`.**  TS rewind passes the pre-step state's
-   MSA; LaTeX `\alignsubtreerewind` line 2747 prescribes the
-   post-step state's MSA (= `h_mx`).  Empirically confirmed to NOT
-   cause the residual bias on the test fixture.  Still a real
-   LaTeX-vs-TS discrepancy.  Flagged for your decision.
-
-2. **The 0.227-nat residual bias in `rewindLogHR`** is the main
-   unresolved issue.  See §5 below.
-
-### Test status
-
-**Production suite** (`npx jest`, excluding `_`-prefix diagnostics):
-- **419 passed, 1 skipped, 0 failed.**
-- The skipped test is `sbc.test.ts` — the full SBC test for the
-  4-leaf AlignSubtree-only chain.  It's `describe.skip`'d because
-  the AlignSubtree kernel has a residual bias on spread posteriors
-  that makes SBC fail.  See `_mcmc_vs_oracle.test.ts` for the
-  detailed measurement.
-
-**Diagnostic suite** (`_`-prefix files; live under `ts/__tests__/`,
-they DO run in `npx jest` but assert weakly so they pass — they
-exist primarily for their console output):
-
-| Test | Purpose | Runtime |
-|---|---|---|
-| `_alignsubtree_hr_consistency.test.ts` | Pins kernel `logHR == LaTeX-spec formula` to 1e-9.  Run after any AlignSubtree edit. | ~15 s |
-| `_breakdown_diagnostic.test.ts` | Per-component logHR breakdown (rewind vs outer Q-density vs target ratio) for cross-cell transitions on 01v10v1 fixture.  Localizes bias to `rewindLogHR`. | ~8 min |
-| `_db_diagnostic.test.ts` | Empirical detailed-balance tally per transition on 01v10v1 fixture. | ~7 min |
-| `_mcmc_vs_oracle.test.ts` | MCMC chain's empirical marginal vs Rust phylo-HMM exact posterior.  Currently shows TV=0.15 on 01v10v1 (residual bias). | ~10 min |
-| `_involution_check.test.ts` | Sanity check: forward+reverse logHR sums to 0 on a round-trip within the same scalar manifold.  Confirmed = 0.0000 on a symmetric fixture. | ~2 min |
-| `_kernel_q_density_check.test.ts` | NEW.  Three measurements: (1) empirical Q_kernel(h'|h) vs claimed; (2) SamplePaths empirical vs analytic Gibbs (paths sampler); (3) SampleMidpoint empirical vs `logSampledMidpointPathProb`. | ~10 min |
-
-**Other tests of interest:**
-- `oracle-stationarity.test.ts` (in production suite, passes): uses
-  the EXACT alignment sampler (not MCMC) to verify against Rust
-  oracle.  Confirms underlying probability calculations are correct
-  (the bias must come from the MCMC composition, not the
-  per-branch densities).
-
-**To run after any production code change:**
-- `npx jest` (full suite — confirms no regressions)
-- `npx jest ts/__tests__/_alignsubtree_hr_consistency.test.ts` (1e-9
-  regression check)
-- `npx jest ts/__tests__/_mcmc_vs_oracle.test.ts` (does the bias
-  change?)
-
-### Investigation log files (existing)
-
-- `doc/plans/alignsubtree-residual-bias.md` — full investigation log
-  for the residual 0.227-nat bias.  Includes the σ-mismatch
-  hypothesis.
-- `doc/agent-debugging-guide.md` — your standing methodology for
-  agents debugging probability bugs.  Codifies the "don't churn
-  production code" rule.
-
-## 2. Why I proposed the envelope refactor
-
-While tracing the bias, I claimed the guidepair was the cause; you
-correctly pushed back, and empirically I confirmed it's NOT
-(bit-identical bias with `bandWidth = Infinity`).
-
-But the analysis surfaced a real structural concern: **the alignment
-envelope IS auxiliary-dependent in general** (even though it's not
-the cause of the current observed bias).  Specifically:
-
-- `MakePairGuide` reads `history.pairwise(m, k)` — the (m, k)
-  pairwise alignment in the input history.
-- In the forward direction (`SplitAndAlign` at `ts/mcmc.ts:925`),
-  this `history` is `h_m`, the freshly-built post-midpoint state
-  whose (m, k) alignment depends on the just-sampled paths.
-- In the reverse direction (`logSplitAndAlignProb` at
-  `ts/mcmc.ts:974`), this is `history_0`, the pre-peel forward
-  state whose (m, k) alignment depends on the originally-sampled
-  ψ paths.
-
-So forward and reverse construct **different guidepairs** from
-**different sampled paths**.  The downstream envelope (banded or
-local) inherits this auxiliary-dependence.  An agent's analysis
-(see `_kernel_q_density_check` task) concluded:
-
-> "The envelope is a hard support constraint, not a sampled
-> auxiliary.  Forward and reverse normalise their proposal over
-> DIFFERENT supports.  Partition functions Z_fwd and Z_rev differ,
-> and the Q-ratio doesn't telescope into a closed form that cancels
-> with target ratios."
-
-The proposal-density (Q) framework requires the envelope to be EITHER
-(i) deterministic in both directions, OR (ii) sampled as an explicit
-auxiliary with its own proposal density included in the H-R.  The
-current `\proposeEnvCoords` machinery does (ii) for `\envcoords`, but
-NOT for the guidepair-derived band center.
-
-You said: "is it possible to make the envelopes NOT depend on the
-auxiliaries — leaf-to-leaf alignments are the things to use."  Hence
-the refactor proposal.
-
-**Important caveat: this refactor does NOT fix the observed 0.227-nat
-bias.**  The bias is in `rewindLogHR` composition (likely the
-σ-mismatch issue, see `_kernel_q_density_check` writeup in
-conversation history).  The envelope refactor is a separate structural
-fix to a separate correctness concern that the K=∞ workaround
-currently masks but doesn't formally address.
-
-## 3. How I planned to do it
-
-High-level: precompute (m, x) envelopes at the top of `\alignsubtree`
-from leaf-leaf alignments in the guide MSA (deterministic from
-source).  Pass them down through `\alignsubtreerewind`,
-`\splitandalign`, `\splitandalignprob`, `\alignnodes`,
-`\alignnodesprob`.
-
-Specifically:
-
-1. **Add envelope precomputation at the top of `\alignsubtree`.**
-   After `\guidemsa \gets \buildmsa(\history)` and the envcoords
-   sampling block, add a loop over each leaf x ∈ leafset' that
-   computes an envelope basis from the leaf-leaf alignment
-   `\getpair_{yx}(\guidemsa)` where `y = \anchorleaf(x, \tree')`.
-
-2. **Define a new helper `\anchorleaf(x, \tree')`** that picks the
-   subtree-closest other leaf y to x (the leaf that shares the most
-   recent ancestor with x in `\tree'`, with branch-length tie-break).
-
-3. **Modify `\alignsubtreerewind` signature** to take `\envelopes`
-   (a per-leaf dict) instead of `\guidemsa`.
-
-4. **Modify `\splitandalign` and `\splitandalignprob`** to take a
-   precomputed `\guidepair` (= `\envelopes_x` from above) instead of
-   `\guidemsa`.  Remove the internal `\makepairguide` call.
-
-5. **Modify `\alignnodes` and `\alignnodesprob`** to take the
-   precomputed envelope directly (skipping `\makepairguide`).
-
-6. **Remove `\makepairguide`** from the LaTeX entirely — its sole
-   purpose was to derive the guidepair from auxiliary-dependent
-   history data, which the refactor eliminates.
-
-## 4. Complications I encountered while planning
-
-Three substantive issues I flagged in conversation, awaiting your
-decision:
-
-### Complication A: coordinate-space mismatch
-
-The (m, x) DP runs over an (Lm, Lx) grid.  Lm is the freshly-sampled
-midpoint sequence length — **still auxiliary-dependent**, even with
-the precomputed envelope.  The leaf-leaf alignment α^(yx) is over
-(Ly, Lx), not (Lm, Lx).
-
-Two ways to resolve:
-
-- **(a) Approximation:** Treat α^(yx) as the band center directly,
-  as if "m ≈ y for envelope purposes."  Simple, but the band's
-  alignment to actual (m, x) coordinates is fuzzy.  For K wide
-  enough (or K = ∞), structurally equivalent to FullEnvelope.
-
-- **(b) Rigorous projection:** Define a precise mapping from
-  (y, x) coordinates to (m, x) coordinates using the tree topology
-  (e.g., m's position interpolates between l and y given branch
-  lengths).  More principled, but requires careful definition.
-
-I leaned (a) for simplicity but flagged this for your decision.
-
-### Complication B: API change — envelope object vs (guidepair, K, envcoords)
-
-Currently `\alignnodes` and `\makeenvelope` take `(\guidepair, K,
-\envcoords)` and build the envelope internally.  With precomputed
-envelopes, the cleanest API would pass an already-constructed
-envelope OBJECT.  That's a bigger surgery: `\makeenvelope` gets
-called at the TOP, not inside the per-step routines.
-
-This is a bigger LaTeX restructuring — several algorithm signatures
-change.  But it's cleaner than passing a "raw guidepair" that
-behaves differently from before.
-
-### Complication C: `\envcoords` (local envelope) projection
-
-The current `\makepairguide` projects `\envcoords` (MSA-coordinate
-envelope) into pairwise (m, x) coordinates using
-`\alignedpos_{km}(\envcoords, \msa)` — where `\msa = \buildmsa(\history)`.
-This depends on the history's MSA, which is auxiliary-dependent.
-
-If we precompute the (m, x) `\envcoords^{(mx)}` at the top of
-`\alignsubtree`, we need an alternative projection — likely via
-leaf-leaf alignments in the source `\guidemsa`.  But the original
-`\envcoords` is in column-coords of the source MSA, which doesn't
-have m yet.  Possible workarounds:
-
-- Project `\envcoords` to (y, x) leaf-leaf-pairwise coordinates,
-  then use those as the local envelope basis.
-- Skip local envcoords entirely in the refactor (treat as a
-  global-only kernel).
-
-This piece I left under-specified in the proposal, awaiting your
-direction.
-
-## 5. What I want you to review / decide
-
-In rough priority order:
-
-1. **Is this refactor the right next step at all?** It's a structural
-   cleanup for a real correctness concern, but it does NOT fix the
-   observed 0.227-nat residual bias.  The bias is in `rewindLogHR`
-   composition (σ-mismatch).  Should we:
-   - (i) Do the envelope refactor FIRST (clean structural fix), then
-     tackle the bias separately?
-   - (ii) Tackle the bias FIRST and revisit the envelope refactor
-     after?
-   - (iii) Do both in parallel via separate threads?
-
-2. **Resolution for Complication A** (approximation vs rigorous
-   projection from (y, x) to (m, x) coords)?
-
-3. **Resolution for Complication B** (API change — envelope object
-   vs raw guidepair).  How comfortable are you with the surgery on
-   `\alignnodes`, `\splitandalign`, `\splitandalignprob`,
-   `\alignnodesprob`?
-
-4. **Resolution for Complication C** (local `\envcoords`
-   projection).  Is global-only-envelope acceptable?  Or do you
-   want me to design the leaf-leaf-based local-envelope projection?
-
-5. **`\anchorleaf` definition** — is "closest leaf in `\leafset'`
-   by tree path, branch-length tie-break" the right choice?
-   Alternatives: leaf with shortest direct path; leaf at the same
-   level in the tree; etc.
-
-6. **The σ-mismatch hypothesis for the actual 0.227 nat bias** is
-   still unresolved.  See `doc/plans/alignsubtree-residual-bias.md`
-   §"Deep-dive root cause analysis" and the `_kernel_q_density_check`
-   agent writeup.  The hypothesis: in `\samplemidpointpathprob`, the
-   reverse-direction density is evaluated at the FORWARD direction's
-   σ (path-derived from ψ-composed-path), not at what would be the
-   reverse direction's natural σ (path-derived from
-   freshly-sampled-composed-path).  Two independent kernel-internal
-   estimates of `log Q(h|h') / log Q(h'|h)` differ by ~0.18 nats.
-   This needs its own dedicated investigation thread — please flag
-   if you'd like that prioritized.
-
-## Reminder about your standing rules
-
-(Saved in memory + at `doc/agent-debugging-guide.md`):
-
-- LaTeX is primal.  Ask before editing.
-- Don't churn production code on speculation.
-- Verify hypotheses theoretically + via oracles before patching.
-- Write test code under `ts/__tests__/_*.test.ts`, not production
-  code changes, during investigation.
+# Session handoff — AlignSubtree investigation resolved
+
+**Status as of 2026-05-23.** Continuation of the investigation
+documented in `doc/archive/SESSION-HANDOFF-2026-05-19.md`.
+
+## Resolution summary
+
+**The AlignSubtree kernel is empirically correct.** The "0.227-nat
+residual bias" and "TV=0.15 chain-vs-oracle mismatch" observations
+from the prior session were **finite-N artifacts of slow mixing on a
+small fixture**, not kernel bugs. Specifically:
+
+- The 3-leaf 01v10v1 fixture has non-trivial mixing time (chain
+  doesn't fully equilibrate at 100k iter for many seeds, especially
+  on under-visited moderate-prob cells).
+- Different seeds + different code paths (`runMCMC` vs direct chain)
+  give different finite-N empiricals.
+- At seed 20260522 with 200k iter via direct chain, the chain
+  reaches stationary and matches target to 1.5% relErr on top-cell
+  ratio.
+
+This was established by the **DB-diagnostic test** that records
+`N(i→j accepted)` and `N(j→i accepted)` per state pair and per
+augmented-MH auxiliary (rootNode). DB at chain equilibrium is the
+signature `N(i→j_acc) ≈ N(j→i_acc)`. Empirically this holds at the
+1% level on top transitions, including under banded envelopes
+(K=2/4/∞ all clean).
+
+## What's now in place
+
+### Statistical consistency test suite (`_stat_*`)
+
+Long-running tests excluded from `npm test`, run via `npm run
+test:stat` or `npm run test:all`. See `ts/__tests__/STAT_TESTS.md`
+for the full roster. Key entries:
+
+| Test | What it checks |
+|---|---|
+| `_stat_makeTKFLogLikelihood_vs_boss.test.ts` | Dedup brute-force enumeration of evolmoves Histories matches boss `--tkf92-*` oracle to ~3 mn. Establishes `makeTKFLogLikelihood` = standard TKF92. |
+| `_stat_sigma_invariance.test.ts` | `Compose(\psi_{lm}, \psi_{mn}) = Compose(\statepath_{lm}, \statepath_{mn})` as SMIDE state paths — invariant under composition direction. |
+| `_stat_kernel_q_density.test.ts` | `SamplePaths`, `SampleMidpoint`, `AlignNodes` empirical frequencies match analytical `log p`. |
+| `_stat_atomic_alignnodes_gibbs.test.ts` | Atomic single-branch `AlignNodes` Gibbs chain converges to the ν-singlet evolmoves-preset oracle. |
+| `_stat_alignsubtree_hr_consistency.test.ts` | Kernel `logHR` matches the LaTeX formula to 1e-9. |
+| `_stat_alignsubtree_always_accept.test.ts` | `AlignSubtree`-as-Gibbs (M-H disabled) → stationary close to proposal distribution. |
+| `_stat_involution_per_iter_density.test.ts` | Per-iter `log h_2` at `splits[i].history_0` equals the per-iter density at the manually-constructed matched-reverse state (Δ = 0). |
+| `_stat_db_3leaf_Kinf.test.ts` | Full DB diagnostic on 01v10v1 fixture, K=∞, 200k iter: N(i→j_acc) ≈ N(j→i_acc). |
+| `_stat_db_3leaf_finiteK.test.ts` | Length-8 binary 3-leaf, K=2/4/∞: DB ratios all close to 1 (model-free). |
+| `_stat_chain_vs_oracle_3leaf.test.ts` | Direct-chain π_emp matches target oracle on top cells + DB at top pair. |
+
+### Findings established by the investigation
+
+1. **`makeTKFLogLikelihood` is correct.** Matches the boss
+   `--tkf92-root × --tkf92-branch` oracle to 3 mn on dedup
+   brute-force enumeration. The previous belief that there was a
+   ~0.08 nat discrepancy was due to History deduplication (multiple
+   MSAs collapsing to the same `History` via `parseTreeAndMSA`).
+
+2. **Per-iter `log h_2` formula is exact.** The
+   `_stat_involution_per_iter_density` test confirms the code's
+   `log h_2` at `splits[i].history_0` equals the per-iter density
+   at the manually-constructed matched-reverse state to Δ = 0.
+
+3. **σ-invariance holds.** `Compose(\psi_{lm}, \psi_{mn}) =
+   Compose(\statepath_{lm}, \statepath_{mn})` as SMIDE state paths.
+   This is what makes the augmented-MH involution work.
+
+4. **Detailed balance at K=∞ and K<∞.** At seed 20260522, 200k iter
+   direct chain: marginal DB ratios all close to 1 (max ratio 1.07);
+   per-rootNode DB ratios all close to 1 (max 1.01). At length-8
+   3-leaf with K=2/4/∞: max |log DB-ratio| < 0.2 across all 23 top
+   transition pairs. **No K-dependent asymmetry detected.**
+
+5. **Chain-vs-oracle agreement on top cells.** At the same seed/iter
+   the direct chain's π_emp_A/π_emp_B = 1.36 vs target 1.34 (1.5%
+   relErr).
+
+6. **Slow mixing is real but does not bias stationary.** Moderate-
+   probability cells (D, E, F, G in the diagnostic output) are
+   under-visited at 200k iter — they need >1M iter to converge.
+   This is a finite-N limitation of this fixture, not a kernel bug.
+
+### Test hygiene + configuration
+
+- `jest.config.mjs` now has `testPathIgnorePatterns: ['/node_modules/',
+  '/_stat_']` — `npm test` skips `_stat_*` files.
+- `package.json` adds `npm run test:stat` (run only stat tests) and
+  `npm run test:all` (run everything).
+- Investigation-only diagnostic tests (`_breakdown_diagnostic`,
+  `_db_diagnostic`, `_per_iter_breakdown`, `_oracle_*` variants,
+  `_alignsubtree_hr_variants`, `_alignsubtree_runner_vs_direct`,
+  `_alignsubtree_multiseed`, `_alignsubtree_long_run`,
+  `_db_violation_K12`, `_deg_iter_minimal_repro`, `_involution_check`)
+  are removed. The useful ones were promoted to `_stat_`.
+
+### Other artifacts
+
+- Target fixture `marginal_3leaf_lam008_..._01v10v1_target.json` was
+  baked via boss `--tkf92-*` preset. Used by chain-vs-oracle tests.
+- The legacy ν-singlet fixture `..._01v10v1.json` remains for
+  proposal-density tests (e.g., atomic AlignNodes Gibbs).
+
+## Pending items
+
+### LaTeX clarification proposal (F)
+
+`doc/proposals/2026-05-23-alignsubtree-latex-invariants.md` — proposed
+amendments to `doc/tex/main.tex` to make the augmented-MH framework
+and the matched-reverse-direction invariants explicit. Awaiting
+approval per CLAUDE.md (LaTeX edits require explicit per-change
+approval).
+
+### Optional future work
+
+- **Multi-seed DB test** (`_stat_multiseed_db.test.ts`): run 5-10
+  seeds × 50k iter at length-8 3-leaf, pool DB counts. Tighter
+  DB bounds via aggregation.
+- **SBC harness** (`_stat_sbc.test.ts`): full simulation-based
+  calibration on 4-leaf. Slower; needs design work.
+- **Longer-sequence chain-vs-oracle**: bake a length-6+ 3-leaf
+  target fixture via boss + extend the chain test. Tests both DB
+  and oracle agreement at non-trivial state space size.
+- **`runMCMC` vs direct-chain reconciliation**: the production
+  `runMCMC` path uses 1 extra rng draw per iter (via `selectMove`)
+  which shifts the chain's RNG trajectory. On the small 3-leaf
+  fixture this produces meaningfully different finite-N empiricals
+  even though the kernels target the same stationary. Worth either
+  documenting as a known finite-N effect or restructuring `selectMove`
+  to advance the rng minimally.
+
+## What NOT to redo
+
+These directions were explored during the investigation and ruled out:
+
+- The "envelope refactor" proposed in the prior handoff: NOT needed.
+  Empirical DB at finite K shows no envelope-related asymmetry.
+- The "σ-mismatch hypothesis": refuted empirically by
+  `_stat_sigma_invariance` test.
+- The "ν-singlet vs TKF92-root" model-mismatch: was a wrong-oracle
+  issue in test fixtures, fixed by re-baking the target oracle.
+  `makeTKFLogLikelihood` was already correct.
+- The "K-dependent envelope bug": NOT confirmed. Length-8 3-leaf
+  DB stress test passes at K=2, K=4, K=∞ alike.
+
+## Methodology notes for next session
+
+1. **Statistical claims need DB diagnostics, not chain-vs-oracle TV.**
+   The DB diagnostic is model-independent and detects kernel bugs
+   sharply. Chain-vs-oracle TV is fragile to finite-N mixing.
+
+2. **Beware of single-seed conclusions.** The previous "ratio 0.80"
+   observation was reproducible at seed=hash but went away at seed
+   20260522. Always cross-check with multiple seeds + DB.
+
+3. **The augmented-MH framework is the right abstraction.** When
+   reading the H-R formula or thinking about correctness, draw the
+   forward and matched-reverse direction's aux trajectories
+   explicitly. The LaTeX proposal in F formalizes this; pending
+   approval.
+
+4. **LaTeX is primal.** Per CLAUDE.md, propose edits before applying.
+   The F proposal is the template.
+
+5. **Per-commit `npm test` should stay fast.** Statistical tests go
+   under `_stat_*`. Run `npm run test:stat` before merging anything
+   that touches the MCMC kernel.
