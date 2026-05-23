@@ -42,6 +42,10 @@ export type MCMCConfig = {
      *  swallowing them as silent rejections.  Use in tests to surface bugs;
      *  in production, leave false and inspect `errorCounts`. */
     strictMoves?: boolean;
+    /** When true, record per-iteration move type and accept flag into
+     *  `trace.perIterMoveType` / `trace.perIterAccepted`.  Defaults to false
+     *  to avoid memory overhead in long runs. */
+    recordPerIter?: boolean;
 };
 
 export type MCMCTrace = {
@@ -62,6 +66,11 @@ export type MCMCTrace = {
      *  burnIn is 0 this is 0; otherwise it equals the number of thinned
      *  records that were discarded. */
     burnInRecords: number;
+    /** Per-iteration move type that was attempted.  Length = number of
+     *  iterations (not thinned). Useful for per-move-type DB diagnostics. */
+    perIterMoveType?: string[];
+    /** Per-iteration accept/reject flag, parallel to perIterMoveType. */
+    perIterAccepted?: boolean[];
 };
 
 export type MCMCResult = {
@@ -428,6 +437,8 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
         wallClockMs: [],
         sampledHistories: [],
         burnInRecords: 0,
+        perIterMoveType: config.recordPerIter ? [] : undefined,
+        perIterAccepted: config.recordPerIter ? [] : undefined,
     };
 
     let current = initialHistory;
@@ -515,6 +526,11 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
                     currentLL = logLikelihood(current);
                 }
             }
+        }
+
+        if (config.recordPerIter) {
+            trace.perIterMoveType!.push(moveType);
+            trace.perIterAccepted!.push(result?.accepted ?? false);
         }
 
         // Record trace at thinning intervals
