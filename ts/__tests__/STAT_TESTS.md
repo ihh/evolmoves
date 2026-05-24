@@ -12,7 +12,7 @@ npm run test:stat      # only _stat_*.test.ts files
 npm run test:all       # everything (regular + stat)
 ```
 
-## Current suite (24 tests as of 2026-05-24)
+## Current suite (25 tests as of 2026-05-24)
 
 Organised by category. "Status" = empirical outcome at the seed/iter
 documented at the top of the file. **PASS** means the assertion holds.
@@ -36,6 +36,7 @@ documented at the top of the file. **PASS** means the assertion holds.
 | `_stat_involution_per_iter_density.test.ts` | PASS | Per-iter `log h_2` evaluated by the code at `splits[i].history_0` equals the per-iter density at the manually-constructed matched-reverse state (Δ = 0). |
 | `_stat_empirical_hr.test.ts` | PASS | Tier 2.5(b): for 2-leaf joint HMM at fixed `t`, enumerate every alignment, compute `Q_analytical(path \| leaves)` via `logPathProb` + Forward marginal Z, and check it matches `AlignNodes` empirical sampling frequencies. Independent code path from `logAlignNodesProb`. |
 | `_stat_alignsubtree_mh_vs_exact.test.ts` | PASS | Tier 1.5 (strongest single-fixture correctness check): AlignSubtree-only MCMC with proper M-H accept/reject vs. exact alignment posterior from the boss phylo-HMM oracle.  3-leaf 01v10v1 fixture, 100k iter, MT19937 seed 20260524.  TV(empirical, exact) = 0.0512, max single-cell deviation on reliable cells = 0.0267.  Catches bugs that DB and per-move H-R tests both miss (e.g., wrong target-likelihood evaluation paired with a self-consistent kernel).  Implemented as a jest shim around `ts/experiments/stat-alignsubtree-mh-vs-exact.ts` — see "Shell-out pattern" below. |
+| `_stat_alignsubtree_envelope_consistency.test.ts` | PASS | First Tier-2 (envelope) test: two AlignSubtree-only chains on length-8 3-leaf binary, one at `bandWidth: ∞` and one at `bandWidth: 4` (binding at length 8).  Verifies that `π_K = π_∞ \| reachable_K` — i.e., the envelope is unbiased on its accessible subspace.  100k iter, MT seeds 20260524 and 20260525.  tvConditional = 0.094 < threshold 0.10 (within MC noise on ~1275 cells).  truncation = 0.053.  Implemented as jest shim around `ts/experiments/stat-alignsubtree-envelope-consistency.ts`. |
 
 ### Per-move DB diagnostics (isolation)
 
