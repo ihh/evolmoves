@@ -67,6 +67,19 @@ export type MCMCConfig = {
      *  bookkeeping and does not need the History array.  Defaults to false
      *  (preserves existing behaviour). */
     skipSampledHistoriesStorage?: boolean;
+    /** Optional proposer for AlignSubtree's local-envelope coordinates.
+     *  When both `proposeEnvCoords` and `logEnvCoordsProposalProb` are
+     *  supplied, `tryAlignSubtree` forwards them to `AlignSubtree`,
+     *  enabling the LocalAlignmentEnvelope code path.  When unset, the
+     *  global (bandWidth-banded or full) envelope is used.  See LaTeX
+     *  `\alignsubtree` paragraph "Default form of $\proposal_\envcoords$"
+     *  for the canonical uniform default in `ts/envelope.ts`. */
+    proposeEnvCoords?: (rng: RandomNumberGenerator, msa: import('./msa').MSA, nodeset: Set<import('./tree').Node>) => import('./history').EnvelopeCoordinates;
+    /** Companion to `proposeEnvCoords`: log proposal density of the
+     *  envelope coordinates produced.  Required for the H-R correction
+     *  in `\alignsubtree`.  See `uniformAdmissibleLogEnvCoordsProposalProb`
+     *  in `ts/envelope.ts` for the canonical default. */
+    logEnvCoordsProposalProb?: (msa: import('./msa').MSA, nodeset: Set<import('./tree').Node>, envCoords: import('./history').EnvelopeCoordinates) => Real;
 };
 
 export type MCMCTrace = {
@@ -243,7 +256,9 @@ function tryAlignSubtree(
     params: TKF92Params,
     expansionProb: number,
     bandWidth: Integer,
-    logLikelihood: (h: History) => Real
+    logLikelihood: (h: History) => Real,
+    proposeEnvCoords?: MCMCConfig['proposeEnvCoords'],
+    logEnvCoordsProposalProb?: MCMCConfig['logEnvCoordsProposalProb'],
 ): { h_prime: History; accepted: boolean } {
     const [subtree, rootNode, leaves] = SampleSubtree(rng, history.tree, expansionProb);
     if (leaves.length < 2) return { h_prime: history, accepted: false };
@@ -255,7 +270,8 @@ function tryAlignSubtree(
     nodes.add(rootNode);
 
     const [proposed, logHR] = AlignSubtree(
-        rng, nodes, rootNode, filteredLeaves, history, bandWidth, params
+        rng, nodes, rootNode, filteredLeaves, history, bandWidth, params,
+        proposeEnvCoords, logEnvCoordsProposalProb,
     );
 
     if (!isValidHistory(proposed)) return { h_prime: history, accepted: false };
@@ -511,7 +527,8 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
             case 'alignSubtree':
                 result = tryAlignSubtree(
                     rng, current, config.params,
-                    config.subtreeExpansionProb, config.bandWidth, logLikelihood
+                    config.subtreeExpansionProb, config.bandWidth, logLikelihood,
+                    config.proposeEnvCoords, config.logEnvCoordsProposalProb,
                 );
                 break;
 
