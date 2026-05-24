@@ -17,6 +17,8 @@ import { robinsonFouldsDistance, alignmentDistance, branchLengthDistance, treeHe
 // Types
 // ============================================================
 
+export type MoveType = 'alignSubtree' | 'pruneGraftAlign' | 'pruneGraft' | 'treeScale' | 'branchSlide';
+
 export type MCMCMoveWeights = {
     alignSubtree: number;
     pruneGraftAlign: number;
@@ -46,6 +48,24 @@ export type MCMCConfig = {
      *  `trace.perIterMoveType` / `trace.perIterAccepted`.  Defaults to false
      *  to avoid memory overhead in long runs. */
     recordPerIter?: boolean;
+    /** Optional callback fired *before* each move kernel runs, with the
+     *  selected move type.  Useful for tracking which move is in flight
+     *  when the chain stalls or hangs. */
+    onIterStart?: (iter: number, moveType: MoveType, h: History) => void;
+    /** Optional streaming callback invoked after every iteration (after
+     *  the accept/reject decision is made and any per-iter recording).
+     *  Receives the current History *by reference* — the consumer must not
+     *  retain it across iterations.  Fires for every iter, including
+     *  burn-in; the consumer can compare `iter` to `config.burnIn` if it
+     *  needs to discard burn-in samples.  Intended for diagnostics that
+     *  would otherwise require storing all sampled Histories (which is
+     *  O(N × |H|) memory and triggers GC thrash on long chains). */
+    onSample?: (h: History, iter: number, moveType: MoveType, accepted: boolean) => void;
+    /** When true, suppress the per-thinning-interval `trace.sampledHistories.push`.
+     *  Useful with `onSample` when the consumer does its own streaming
+     *  bookkeeping and does not need the History array.  Defaults to false
+     *  (preserves existing behaviour). */
+    skipSampledHistoriesStorage?: boolean;
 };
 
 export type MCMCTrace = {
@@ -195,8 +215,6 @@ export function BranchSliding(
 // ============================================================
 // Move selection and execution
 // ============================================================
-
-type MoveType = 'alignSubtree' | 'pruneGraftAlign' | 'pruneGraft' | 'treeScale' | 'branchSlide';
 
 function selectMove(rng: RandomNumberGenerator, weights: MCMCMoveWeights): MoveType {
     const total = weights.alignSubtree + weights.pruneGraftAlign + weights.pruneGraft
@@ -476,6 +494,10 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
         const stats = trace.acceptanceRates.get(moveType)!;
         stats.proposed++;
 
+        if (config.onIterStart) {
+            config.onIterStart(iter, moveType, current);
+        }
+
         let result: { h_prime: History; accepted: boolean } | null = null;
 
         try {
@@ -553,6 +575,10 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
             trace.perIterAccepted!.push(result?.accepted ?? false);
         }
 
+        if (config.onSample) {
+            config.onSample(current, iter, moveType, result?.accepted ?? false);
+        }
+
         // Record trace at thinning intervals
         if ((iter + 1) % config.thinning === 0) {
             if (iter < burnIn) {
@@ -569,7 +595,9 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
             trace.alignmentLength.push(totalAlignmentLength(current));
 
             // Store sampled history for split-frequency diagnostics
-            trace.sampledHistories.push(current);
+            if (!config.skipSampledHistoriesStorage) {
+                trace.sampledHistories.push(current);
+            }
 
             if (config.referenceHistory && refRoot !== undefined && refNames) {
                 const curRoot = Math.max(...Array.from(GetTreeNodes(current.tree)));
