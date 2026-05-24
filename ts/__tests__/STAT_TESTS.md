@@ -12,7 +12,7 @@ npm run test:stat      # only _stat_*.test.ts files
 npm run test:all       # everything (regular + stat)
 ```
 
-## Current suite (23 tests as of 2026-05-24)
+## Current suite (24 tests as of 2026-05-24)
 
 Organised by category. "Status" = empirical outcome at the seed/iter
 documented at the top of the file. **PASS** means the assertion holds.
@@ -35,6 +35,7 @@ documented at the top of the file. **PASS** means the assertion holds.
 | `_stat_alignsubtree_always_accept.test.ts` | PASS | `AlignSubtree`-as-Gibbs (M-H disabled): chain stationary close to the proposal distribution. |
 | `_stat_involution_per_iter_density.test.ts` | PASS | Per-iter `log h_2` evaluated by the code at `splits[i].history_0` equals the per-iter density at the manually-constructed matched-reverse state (Δ = 0). |
 | `_stat_empirical_hr.test.ts` | PASS | Tier 2.5(b): for 2-leaf joint HMM at fixed `t`, enumerate every alignment, compute `Q_analytical(path \| leaves)` via `logPathProb` + Forward marginal Z, and check it matches `AlignNodes` empirical sampling frequencies. Independent code path from `logAlignNodesProb`. |
+| `_stat_alignsubtree_mh_vs_exact.test.ts` | PASS | Tier 1.5 (strongest single-fixture correctness check): AlignSubtree-only MCMC with proper M-H accept/reject vs. exact alignment posterior from the boss phylo-HMM oracle.  3-leaf 01v10v1 fixture, 100k iter, MT19937 seed 20260524.  TV(empirical, exact) = 0.0512, max single-cell deviation on reliable cells = 0.0267.  Catches bugs that DB and per-move H-R tests both miss (e.g., wrong target-likelihood evaluation paired with a self-consistent kernel).  Implemented as a jest shim around `ts/experiments/stat-alignsubtree-mh-vs-exact.ts` — see "Shell-out pattern" below. |
 
 ### Per-move DB diagnostics (isolation)
 
@@ -248,3 +249,27 @@ single offending pair.
    limitations and use bounds wide enough to accommodate Monte Carlo
    noise + slow mixing.
 5. Add the test to the appropriate section of this document.
+
+## Shell-out pattern for compute-heavy stat tests
+
+For tests with hot loops that run millions of cross-module calls
+(MCMC chains, DPs, Forward + traceback), jest's per-iter overhead is
+~4× the native tsx runtime even with the SWC transformer.  The cause
+is jest's per-test vm.Context module isolation (not the TypeScript
+transformer; verified by ts-jest → swc-jest swap closing only ~15%
+of the gap; commits 49e24cb / 28b6eee).
+
+**Pattern:**
+- Put the chain + analysis in a standalone tsx driver under
+  `ts/experiments/stat-<topic>.ts`.  Emit human-readable progress to
+  stderr; emit one final machine-readable line on stdout, prefixed
+  with a sentinel like `---STAT-RESULT--- {...json...}`.
+- The jest test file (`_stat_<topic>.test.ts`) becomes a thin
+  wrapper that `execFileSync('npx', ['tsx', SCRIPT], ...)`, parses
+  the JSON, and runs `expect()` on it.
+- Reference example: `_stat_alignsubtree_mh_vs_exact.test.ts` /
+  `ts/experiments/stat-alignsubtree-mh-vs-exact.ts`.
+
+When NOT to use the shell-out pattern: small statistical tests
+(<10k iter, <1 min) — the jest startup overhead becomes a larger
+fraction than the per-iter overhead saves.
