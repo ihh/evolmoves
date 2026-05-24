@@ -40,9 +40,10 @@ export type MCMCConfig = {
     /** Number of initial iterations to discard from the trace.  Acceptance
      *  counters tally pre- and post-burn-in proposals separately. */
     burnIn?: number;
-    /** When true, re-throw errors raised inside move proposals instead of
-     *  swallowing them as silent rejections.  Use in tests to surface bugs;
-     *  in production, leave false and inspect `errorCounts`. */
+    /** @deprecated No-op since 2026-05-24: kernel exceptions are now
+     *  always propagated.  Retained as an accepted (but ignored) field
+     *  so existing callers that pass `strictMoves: true` continue to
+     *  type-check. */
     strictMoves?: boolean;
     /** When true, record per-iteration move type and accept flag into
      *  `trace.perIterMoveType` / `trace.perIterAccepted`.  Defaults to false
@@ -458,7 +459,7 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
     const rng = seededRNG(config.seed);
     const logLikelihood = makeTKFLogLikelihood(config.params);
     const burnIn = Math.max(0, config.burnIn ?? 0);
-    const strictMoves = config.strictMoves ?? false;
+    void config.strictMoves;  // accepted but ignored; see MCMCConfig.strictMoves
 
     const moveTypes: MoveType[] = [
         'alignSubtree', 'pruneGraftAlign', 'pruneGraft', 'treeScale', 'branchSlide',
@@ -498,65 +499,65 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
             config.onIterStart(iter, moveType, current);
         }
 
+        // Move kernel exceptions are always propagated.  A move kernel
+        // detecting a violation of its input contract or invariants is a
+        // bug (in the kernel, or in the chain state it received), not a
+        // legitimate rejection — silently turning it into a rejection
+        // produces asymmetric flux that breaks detailed balance.  The
+        // previous strictMoves: false silent-swallow path has been
+        // removed; any kernel-internal throw escapes the runner.
         let result: { h_prime: History; accepted: boolean } | null = null;
+        switch (moveType) {
+            case 'alignSubtree':
+                result = tryAlignSubtree(
+                    rng, current, config.params,
+                    config.subtreeExpansionProb, config.bandWidth, logLikelihood
+                );
+                break;
 
-        try {
-            switch (moveType) {
-                case 'alignSubtree':
-                    result = tryAlignSubtree(
-                        rng, current, config.params,
-                        config.subtreeExpansionProb, config.bandWidth, logLikelihood
-                    );
-                    break;
+            case 'pruneGraftAlign':
+                result = tryPruneGraftMove(
+                    rng, current, config.params,
+                    config.bandWidth, logLikelihood, true
+                );
+                break;
 
-                case 'pruneGraftAlign':
-                    result = tryPruneGraftMove(
-                        rng, current, config.params,
-                        config.bandWidth, logLikelihood, true
-                    );
-                    break;
+            case 'pruneGraft':
+                result = tryPruneGraftMove(
+                    rng, current, config.params,
+                    config.bandWidth, logLikelihood, false
+                );
+                break;
 
-                case 'pruneGraft':
-                    result = tryPruneGraftMove(
-                        rng, current, config.params,
-                        config.bandWidth, logLikelihood, false
-                    );
-                    break;
+            case 'treeScale': {
+                const tsResult = TreeScaling(rng, current, config.logScaleBound);
+                const newLL = logLikelihood(tsResult.h_prime);
+                const logAccept = tsResult.logHastingsRatio + newLL - currentLL;
+                if (Math.log(rng()) < logAccept) {
+                    result = { h_prime: tsResult.h_prime, accepted: true };
+                    currentLL = newLL;
+                } else {
+                    result = { h_prime: current, accepted: false };
+                }
+                break;
+            }
 
-                case 'treeScale': {
-                    const tsResult = TreeScaling(rng, current, config.logScaleBound);
-                    const newLL = logLikelihood(tsResult.h_prime);
-                    const logAccept = tsResult.logHastingsRatio + newLL - currentLL;
+            case 'branchSlide': {
+                const bsResult = BranchSliding(rng, current);
+                if (bsResult) {
+                    const newLL = logLikelihood(bsResult.h_prime);
+                    const logAccept = bsResult.logHastingsRatio + newLL - currentLL;
                     if (Math.log(rng()) < logAccept) {
-                        result = { h_prime: tsResult.h_prime, accepted: true };
+                        result = { h_prime: bsResult.h_prime, accepted: true };
                         currentLL = newLL;
                     } else {
                         result = { h_prime: current, accepted: false };
                     }
-                    break;
+                } else {
+                    result = { h_prime: current, accepted: false };
                 }
-
-                case 'branchSlide': {
-                    const bsResult = BranchSliding(rng, current);
-                    if (bsResult) {
-                        const newLL = logLikelihood(bsResult.h_prime);
-                        const logAccept = bsResult.logHastingsRatio + newLL - currentLL;
-                        if (Math.log(rng()) < logAccept) {
-                            result = { h_prime: bsResult.h_prime, accepted: true };
-                            currentLL = newLL;
-                        } else {
-                            result = { h_prime: current, accepted: false };
-                        }
-                    } else {
-                        result = { h_prime: current, accepted: false };
-                    }
-                    break;
-                }
+                break;
             }
-        } catch (err) {
-            if (strictMoves) throw err;
-            trace.errorCounts.set(moveType, (trace.errorCounts.get(moveType) ?? 0) + 1);
-            result = { h_prime: current, accepted: false };
         }
 
         if (result) {

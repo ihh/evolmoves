@@ -39,8 +39,12 @@ export function mersenneTwisterRNG(seed: number): RandomNumberGenerator {
 }
 
 /**
- * Default seeded RNG factory used across the codebase.  Aliased to the LCG
- * to preserve existing trace fixtures; treat this as the canonical entry
- * point and call sites should not depend on the underlying algorithm.
+ * Default seeded RNG factory used across the codebase.  Aliased to
+ * Mersenne-Twister (MT19937) for principled statistical work: the
+ * previous default (legacy glibc-style LCG with 2^31 period and
+ * notoriously poor lattice structure on k-tuples) was unsuitable
+ * for SBC, detailed-balance diagnostics, or any analysis where
+ * draw quality matters.  Use {@link lcgRNG} explicitly if a test
+ * needs bit-compatibility with pre-2026-05-24 traces.
  */
-export const seededRNG = lcgRNG;
+export const seededRNG = mersenneTwisterRNG;
