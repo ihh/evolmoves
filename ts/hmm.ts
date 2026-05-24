@@ -81,9 +81,22 @@ export function findStateByType(hmm: PairHMM, type: PairHMMStateType): StateInde
     const statesOfType = Array.from({ length: numStates }, (_, i) => i).filter(i => stateTypeFn(i) === type);
     if (statesOfType.length == 0)
         throw new Error(`No state of type ${type} found in the Pair HMM`);
-    if (statesOfType.length > 1)
-        throw new Error(`Multiple states of type ${type} found in the Pair HMM`);
+    // For HMMs with multiple states of the same type (e.g., the 6-state
+    // TKF92 conditional pair HMM has both J and I as StateTypeI), this
+    // returns the lowest-index match.  Callers that need predicate
+    // semantics ("is state X of type T?") should use `isStateOfType`.
     return statesOfType[0];
+}
+
+/**
+ * Predicate: is the given state of the specified type?
+ *
+ * Use this in place of `state === findStateByType(hmm, type)` when the HMM
+ * may have multiple states of the same type (e.g., the 6-state TKF92
+ * conditional pair HMM has both `J` and `I` as `StateTypeI`).
+ */
+export function isStateOfType(hmm: PairHMM, state: StateIndex, type: PairHMMStateType): boolean {
+    return hmm.getStateTypeFunction()(state) === type;
 }
 
 /**
@@ -409,19 +422,23 @@ export function StatePathToPairAlign(
   hmm: PairHMM,
   path: StatePath
 ): PairwiseAlignment {
-  const matchState = getMatchState(hmm);
+  // Use type predicates rather than equality-with-the-single-Ins-state,
+  // because the 6-state TKF92 conditional pair HMM has two insert states
+  // (J and I).  Match and Delete are always unique by type.
+  const stateTypeFn = hmm.getStateTypeFunction();
   const pairs: [SeqPos, SeqPos][] = [];
 
   let x = 0;
   let y = 0;
   for (const state of path) {
-    if (state === matchState) {
+    const stype = stateTypeFn(state);
+    if (stype === PairHMMStateType.StateTypeM) {
       pairs.push([x, y]);
       x++;
       y++;
-    } else if (state === getInsertState(hmm)) {
+    } else if (stype === PairHMMStateType.StateTypeI) {
       y++;
-    } else if (state === getDeleteState(hmm)) {
+    } else if (stype === PairHMMStateType.StateTypeD) {
       x++;
     }
   }

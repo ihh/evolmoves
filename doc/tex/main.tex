@@ -163,12 +163,9 @@
 \newcommand\descendantlength{{\tt DescendantLength}}
 \newcommand\jointpairmatrix{{\tt JointPairMatrix}}
 \newcommand\jointpairhmm{{\tt JointPairHMM}}
-\newcommand\conditionalpairmatrix{{\tt ConditionalPairMatrix}}
-\newcommand\conditionalpairhmm{{\tt ConditionalPairHMM}}
+\newcommand\condpairmatrix{{\tt ConditionalPairMatrix}}
+\newcommand\condpairhmm{{\tt ConditionalPairHMM}}
 \newcommand\marginallengthprob{{\tt MarginalLengthProb}}
-\newcommand\regularizedsinglet{{\tt RegularizedSinglet}}
-\newcommand\regularizedcondpairmatrix{{\tt RegularizedConditionalPairMatrix}}
-\newcommand\regularizedcondpairhmm{{\tt RegularizedConditionalPairHMM}}
 \newcommand\historycorrection{{\tt HistoryCorrection}}
 \newcommand\triadhmm{{\tt TriadHMM}}
 \newcommand\strippath{{\tt StripPath}}
@@ -273,8 +270,10 @@
 \newcommand\ty[1]{y_{#1}}
 \newcommand\tz[1]{z_{#1}}
 
+\newcommand\jmp{{\tt J}}
 \newcommand\triadstart{{\tt SS}}
-\newcommand\stains{{\tt sI}}
+\newcommand\stajmp{{\tt sJ}}
+\newcommand\deljmp{{\tt Dj}}
 \newcommand\matmat{{\tt MM}}
 \newcommand\matins{{\tt mI}}
 \newcommand\matdel{{\tt MD}}
@@ -1378,7 +1377,7 @@ e_k(\epsilon,\omega') \seqy_{j-1,\omega'} &  \mbox{if $\statetype(k) = \ins$ and
 This version of the Forward algorithm is presented succinctly for debugging and verification.
 In practice, two implementations should be developed.
 One implementation should be optimized for Pair HMMs with state space $\states=\smide$
-(\secref{tkfjoint} and \secref{tkfregcond}) using $\alignmentbandedenvelope$:
+(\secref{tkfjoint} and \secref{tkfcond}) using $\alignmentbandedenvelope$:
 emissions should be precomputed as much as possible
 (including premultiplying the ancestral PSWM by the substitution matrix),
 the iteration should be confined to the envelope,
@@ -1561,68 +1560,52 @@ is given in \secref{tkfjointmatrix}.
    \statetype(k) & = & k
 \end{eqnarray*}
 
-\subsubsection{The TKF92 regularized conditional pair HMM transition matrix}
-\seclabel{tkfregcondmatrix}
-\index{\regularizedcondpairmatrix}
+\subsubsection{The TKF92 conditional pair HMM transition matrix}
+\seclabel{tkfcondmatrix}
+\index{\condpairmatrix}
+
+The TKF92 conditional pair HMM is the WFST $\jointpairhmm / \rootlengthprob$, obtained by dividing the joint pair HMM by the TKF92 singlet ($\rootlengthprob$, \secref{tkfjointmatrix}).  The singlet's emission probability is $\kappa$ for the first ancestor residue (out of $\sta$) and $\nu = r + (1-r)\kappa$ for every subsequent residue.  These two divisors are not equal whenever $r>0$, so the conditional WFST must distinguish ``insert before any ancestor residue'' ($\jmp$, the pre-immortal-link state) from ``insert after at least one ancestor residue'' ($\ins$, the post-immortal-link state).
+This gives a 6-state space $\{\sta, \mat, \jmp, \ins, \del, \fin\}$; the 5-state form one might naively try (lumping $\jmp$ and $\ins$ into a single insert state) is correct as a generator of the joint distribution but {\em incorrect} as a conditional WFST for any path that traverses $\sta \to \jmp \to \cdots \to \{\mat,\del\}$.  The 6-state form is canonical: $\text{Singlet} \circ \condpairhmm = \jointpairhmm$ exactly.
 
 \begin{eqnarray*}
-\lefteqn{\regularizedcondpairmatrix(\insrate,\delrate,\fragext,\ell) = {\bf t} =} & & \\
-& & \left( \begin{array}{r|ccccc}
-   & \sta & \mat & \ins & \del & \fin \\
+\lefteqn{\condpairmatrix(\insrate,\delrate,\fragext,\ell) = {\bf t} =} & & \\
+& & \left( \begin{array}{r|cccccc}
+   & \sta & \mat & \jmp & \ins & \del & \fin \\
 \hline
-\sta & 0 & \frac{(1-\beta)\kappa\alpha}{\nu} & \beta & \frac{(1-\beta)\kappa(1-\alpha)}{\nu} & \frac{(1-\beta)(1-\kappa)}{1-\nu} \\
-\mat & 0 & \frac{\fragext + (1-\fragext)(1-\beta)\kappa\alpha}{\nu} & (1-\fragext)\beta & \frac{(1-\fragext)(1-\beta)\kappa(1-\alpha)}{\nu} & \frac{(1-\fragext)(1-\beta)(1-\kappa)}{1-\nu} \\
-\ins & 0 & \frac{(1-\fragext)(1-\beta)\kappa\alpha}{\nu} & \fragext + (1-\fragext)\beta & \frac{(1-\fragext)(1-\beta)\kappa(1-\alpha)}{\nu} & \frac{(1-\fragext)(1-\beta)(1-\kappa)}{1-\nu} \\
-\del & 0 & \frac{(1-\fragext)(1-\gamma)\kappa\alpha}{\nu} & (1-\fragext)\gamma & \frac{\fragext + (1-\fragext)(1-\gamma)\kappa(1-\alpha)}{\nu} & \frac{(1-\fragext)(1-\gamma)(1-\kappa)}{1-\nu} \\
-\fin & 0 & 0 & 0 & 0 & 0
+\sta & 0 & (1-\beta)\alpha & \beta & 0 & (1-\beta)(1-\alpha) & 1-\beta \\
+\mat & 0 & \frac{\fragext + (1-\fragext)(1-\beta)\kappa\alpha}{\nu} & 0 & (1-\fragext)\beta & \frac{(1-\fragext)(1-\beta)\kappa(1-\alpha)}{\nu} & 1-\beta \\
+\jmp & 0 & (1-\fragext)(1-\beta)\alpha & \fragext + (1-\fragext)\beta & 0 & (1-\fragext)(1-\beta)(1-\alpha) & (1-\fragext)(1-\beta) \\
+\ins & 0 & \frac{(1-\fragext)(1-\beta)\kappa\alpha}{\nu} & 0 & \fragext + (1-\fragext)\beta & \frac{(1-\fragext)(1-\beta)\kappa(1-\alpha)}{\nu} & 1-\beta \\
+\del & 0 & \frac{(1-\fragext)(1-\gamma)\kappa\alpha}{\nu} & 0 & (1-\fragext)\gamma & \frac{\fragext + (1-\fragext)(1-\gamma)\kappa(1-\alpha)}{\nu} & 1-\gamma \\
+\fin & 0 & 0 & 0 & 0 & 0 & 0
    \end{array} \right)
 \end{eqnarray*}
 
-This is the transition matrix for a {\em conditionally normalized} probabilistic finite-state transducer derived from $\jointpairmatrix$ (\secref{tkfjointmatrix}) by uniformly dividing every input-consuming transition (those into \mat\ or \del) by $\nu$ and every input-stopping transition (those into \fin) by $1-\nu$:
+\paragraph{Structural zeros.} $\sta$ cannot reach $\ins$ in one step (no ancestor residue has been emitted, so any insert reachable from $\sta$ is $\jmp$); $\mat$, $\del$, and $\ins$ cannot reach $\jmp$ (an ancestor residue has already been emitted).  The $\jmp$ and $\ins$ rows differ only in their self-loop column and in their $\{\mat,\del,\fin\}$ exits: $\jmp$ exits lack the $\kappa/\nu$ factor (because the singlet's pre-emit divisor is $\kappa$, which cancels the joint's $\kappa$ numerator), and $\jmp \to \fin$ carries the extra factor $(1-r)$ (from $(1-\kappa)$ singlet divisor at the start).
 
+\paragraph{Recovery of the 5-state Pair HMM.}  Lumping $\jmp$ and $\ins$ into a single insert state recovers the 5-state $\jointpairmatrix$ (\secref{tkfjointmatrix}), because their entries to $\mat$, $\del$, $\fin$ become identical once weighted by the appropriate singlet emission probability (full proof in the companion appendix).
+
+\paragraph{Parameter definitions.}
 \begin{eqnarray*}
-    t_{ij} & = & u_{ij} \times \left\{ \begin{array}{ll}
-    \frac{1}{\nu} & \mbox{if $j \in \{\mat,\del\}$} \\
-    \frac{1}{1-\nu} & \mbox{if $j = \fin$} \\
-    1 & \mbox{otherwise}
-        \end{array} \right.
-    \\
-    {\bf u} & = & \jointpairmatrix(\insrate,\delrate,\fragext,\ell) \\
    (\alpha,\beta,\gamma) & = & \tkfprobabilities(\insrate,\delrate,\ell) \\
    \kappa & = & \frac{\insrate}{\delrate} \\
    \nu & = & \fragext + (1-\fragext)\frac{\insrate}{\delrate}
 \end{eqnarray*}
 
-Equivalently, this is the result of dividing $\jointpairhmm$ by a non-zero-inflated geometric singlet $\regularizedsinglet$ with continuation parameter $\nu$, whose marginal length distribution is
-\[
-\prob{\len_X = k|\regularizedsinglet} = \nu^k(1-\nu).
-\]
-Because the divisor is uniform across all input-consuming transitions (including those out of \sta), the resulting WFST is conditionally normalized: for every state $x$ and every non-$\epsilon$ input symbol (alphabet character or end-of-sequence), the total weight of paths from $x$ that consume that symbol (preceded by any number of \ins-self-loops) equals 1.
-This is the property that makes $\regularizedcondpairhmm$ a valid proposal density in MCMC moves and well-defined under Hastings ratios.
 
-Note that this only corrects for the length term in the ancestral marginal; the $\eqm$-dependent terms are corrected for in the emission probabilities for this transducer, given below (\secref{tkfregcond}).
-
-Since $1-\nu = (1-\fragext)(1-\kappa)$, the $\fin$-column entries simplify:
-\begin{eqnarray*}
-\frac{(1-\beta)(1-\kappa)}{1-\nu} & = & \frac{1-\beta}{1-\fragext} \\
-\frac{(1-\fragext)(1-\beta)(1-\kappa)}{1-\nu} & = & 1-\beta \\
-\frac{(1-\fragext)(1-\gamma)(1-\kappa)}{1-\nu} & = & 1-\gamma
-\end{eqnarray*}
-
-
-\subsubsection{The TKF92 regularized parent-child transducer}
-\seclabel{tkfregcond}
-\index{\regularizedcondpairhmm}
+\subsubsection{The TKF92 parent-child transducer}
+\seclabel{tkfcond}
+\index{\condpairhmm}
 
 \[
-\regularizedcondpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell) = (\states,\seqalph,{\bf t},{\bf e},\statetype)
+\condpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell) = (\states,\seqalph,{\bf t},{\bf e},\statetype)
 \]
 
-This is the full description of the HMM whose transition matrix is given in \secref{tkfregcondmatrix}. It is the proposal-density form of the TKF92 conditional pair HMM used in the MCMC moves of \secref{mcmccomp} and below.
+This is the full description of the HMM whose transition matrix is given in \secref{tkfcondmatrix}.  It is used both as the proposal-density transducer in the MCMC moves of \secref{mcmccomp} and as the per-branch model in the forward simulator (\secref{simbranch}).
 
 \begin{eqnarray*}
-   \states & = & \smide \\
-   {\bf t} & = & \regularizedcondpairmatrix(\insrate,\delrate,\fragext,\ell) \\
+   \states & = & \{\sta,\mat,\jmp,\ins,\del,\fin\} \\
+   {\bf t} & = & \condpairmatrix(\insrate,\delrate,\fragext,\ell) \\
    (\alpha,\beta,\gamma) & = & \tkfprobabilities(\insrate,\delrate,\ell) \\
    \kappa & = & \frac{\insrate}{\delrate} \\
    e_\mat(\omega,\omega') & = &
@@ -1632,12 +1615,16 @@ This is the full description of the HMM whose transition matrix is given in \sec
    \\ 0 & \mbox{otherwise}
    \end{array}
    \right. \\
+   e_\jmp(\omega,\omega') & = & \eqm_{\omega'} \\
    e_\ins(\omega,\omega') & = & \eqm_{\omega'} \\
    e_\del(\omega,\omega') & = & 1 \\
-   \statetype(k) & = & k
+   \statetype(\jmp) & = & \ins \\
+   \statetype(k) & = & k \quad \mbox{otherwise}
 \end{eqnarray*}
 
-The {\em faithful} conditional pair HMM (the WFST $\jointpairhmm / \rootlengthprob$, dividing out the {\em zero-inflated} TKF92 singlet) requires more than five states because the divisor singlet's continuation weight is $\kappa$ on its first emission and $\nu$ on subsequent emissions; we do not need that finer factorization here.  Both the MCMC kernel and the simulator (\secref{simbranch}) use $\regularizedcondpairhmm$, which is sufficient for proposal-density and prior-sampling purposes.
+Both insert states ($\jmp$ and $\ins$) have type \ins\ (they consume no ancestor character and emit one descendant character); they differ only in their outgoing transition weights, which encode whether the next ancestor-consuming transition will use the singlet's pre-emit ($\kappa$) or post-emit ($\nu$) divisor.
+
+\paragraph{Note: TKF91 hidden inside TKF92.}  The 6-state WFST $\condpairhmm$ factors as $B \circ W_{91}^{\text{link}} \circ F$, where $B$ is a per-residue ``boundary-sampler'' transducer (output: a fragment-boundary mark in $\{N, E\}$ per ancestor residue, sampled from $r/p$ and $(1-r)\kappa/p$ -- locally row-stochastic), $W_{91}^{\text{link}}$ is the standard TKF91 conditional WFST acting on fragment-level links, and $F$ is the deterministic expand-and-erase projection that inflates each TKF91 link into a $1{+}\text{Geom}(r)$-length descendant fragment of residues and discards the boundary marks.  This factorisation is the WFST-level realisation of the original TKF92 ``fragment-as-link'' view: the TKF91-like structure is exposed by the $\jmp/\ins$ split, and $\jmp$ collapses to $\ins$ at $r = 0$.  Detailed balance holds at the augmented $(x,\mathbf{b},y,\mathbf{b}')$ level (where $\mathbf{b}$ are per-residue boundary indicators), giving an exact data-augmentation scheme: sample $\mathbf{b}$ from $B$ cheaply (substitution-matrix-independent), evolve TKF91 at the link level, erase boundaries.  The Doob $h$-transform that this would generally require to make a posterior boundary-sampler locally row-stochastic is here trivial ($h \equiv 1$) because TKF92's residue identities are i.i.d.\ independent of fragment boundaries.  We do not currently exploit this factorisation in the MCMC implementation (the 6-state WFST is used directly as the proposal density in the triad HMM), but the factorisation is worth recording as it illuminates the model's structure and may be useful for future moves.  The full derivation is given in the appendix of the TKF/MixDom companion notes (\texttt{tkf-mixdom/tkf/tkf92-wfst-derivation.tex}, \S Boundary-sampler factorisation).
 
 \subsubsection{The TKF92 triad HMM}
 \seclabel{tkftriad}
@@ -1662,9 +1649,9 @@ is defined in \secref{SingleHMM}.)
 
 Each state can be considered a two-component tuple comprising a joint pair HMM state from
 $X \xrightarrow{\ell_1} Y$ (\secref{tkfjoint})
-and a regularized conditional state from
-$Y \xrightarrow{\ell_2} Z$ (\secref{tkfregcond}).
-The first leg uses $\jointpairhmm$ rather than $\regularizedcondpairhmm$ because $X$ has no parent in the triad: its length distribution is supplied by the implicit singlet inside the joint pair HMM.
+and a conditional state from
+$Y \xrightarrow{\ell_2} Z$ (\secref{tkfcond}).
+The first leg uses $\jointpairhmm$ rather than $\condpairhmm$ because $X$ has no parent in the triad: its length distribution is supplied by the implicit singlet inside the joint pair HMM.
 The upper/lower case symbols in the state name indicate which component(s) change
 on transition into the state.
 For example, transitions into \matdel\ change both components,
@@ -1674,25 +1661,25 @@ they do not have any other effect. The transition rules can be stated
 without reference to cases, and all state names remain
 unique even if they are all converted to the same case.)
 
-The transducer update rules are as follows:
+The transducer update rules are as follows.  Throughout, $\ins$ and $\jmp$ are both insert-type states of the second component, and they play peer roles in the update rules (we list them explicitly together rather than collapsing them).
 \begin{itemize}
 \item If the second component has just been updated, then both components get a chance to update;
 otherwise (if the second component has not just been updated),
 only the first component can update.
-\item When it is the second component that is updated, it can only enter a \ins\ state; the first component does not update.
+\item When it is the second component that is updated, it can only enter a \ins\ or \jmp\ state; the first component does not update.  (The choice between \ins\ and \jmp\ is determined by the second component's own outgoing transitions in $\condpairmatrix$: $\sta$ can only reach $\jmp$, while $\mat$, $\ins$, $\del$ can only reach $\ins$; $\jmp\to\jmp$ and $\ins\to\ins$ self-loops are both available.)
 \item When it is the first component that is updated, the second component can only update
 if the first component enters a \mat, \ins, or \fin\ state.
 In the former two cases (first component goes to \mat\ or \ins) the second component must
 go to a \mat\ or \del\ state; in the latter case (first component goes to \fin)
 the second component must also go to \fin.
-\item If a component does not update, it is converted to lower-case.   
+\item If a component does not update, it is converted to lower-case.
 \end{itemize}
 Thus, the transition matrix has the general form
 
 \[
 t_{ik,jl} = \left\{ \begin{array}{ll}
 0 & \mbox{if $jl=\triadstart$ or $ik=\triadend$} \\
-\tz{kl} & \mbox{if $i \neq \del$, $l=\ins$, and $j=\toLower(i)$} \\
+\tz{kl} & \mbox{if $i \neq \del$, $l \in \{\jmp,\ins\}$, and $j=\toLower(i)$} \\
 \ty{ij}\tz{kl} & \mbox{if $j \in \{ \mat,\ins \}$ and $l \in \{ \mat,\del \}$} \\
 \ty{ij} & \mbox{if $j = \del$ and $l = \toLower(k)$} \\
 \ty{ij}\tz{kl} & \mbox{if $jl=\triadend$} \\
@@ -1704,31 +1691,37 @@ In detail,
 
 \begin{eqnarray*}
 \lefteqn{{\bf t} = } & & \\
-& & \left( \begin{array}{r|ccccccccccccc}
-& \triadstart & \stains & \matmat & \matins & \matdel & \insmat & \insins & \insdel & \delsta & \delmat & \delins & \deldel & \triadend \\
+& & \left( \begin{array}{r|cccccccccccccc}
+& \triadstart & \stajmp & \matmat & \matins & \matdel & \insmat & \insins & \insdel & \delsta & \deljmp & \delmat & \delins & \deldel & \triadend \\
 \hline
-\triadstart & 0 & \tz{\sta\ins} & \ty{\sta\mat}\tz{\sta\mat} & 0 & \ty{\sta\mat}\tz{\sta\del} & \ty{\sta\ins}\tz{\sta\mat} & 0 & \ty{\sta\ins}\tz{\sta\del} & \ty{\sta\del} & 0 & 0 & 0 & \ty{\sta\fin} \tz{\sta\fin}
-\\ \stains & 0 & \tz{\ins\ins} & \ty{\sta\mat}\tz{\ins\mat} & 0 & \ty{\sta\mat}\tz{\ins\del} & \ty{\sta\ins}\tz{\ins\mat} & 0 & \ty{\sta\ins}\tz{\ins\del} & 0 & 0 & \ty{\sta\del} & 0 & \ty{\sta\fin} \tz{\ins\fin}
-\\ \matmat & 0 & 0 & \ty{\mat\mat}\tz{\mat\mat} & \tz{\mat\ins} & \ty{\mat\mat}\tz{\mat\del} & \ty{\mat\ins}\tz{\mat\mat} & 0 & \ty{\mat\ins}\tz{\mat\del} & 0 & \ty{\mat\del} & 0 & 0 & \ty{\mat\fin} \tz{\mat\fin}
-\\ \matins & 0 & 0 & \ty{\mat\mat}\tz{\ins\mat} & \tz{\ins\ins} & \ty{\mat\mat}\tz{\ins\del} & \ty{\mat\ins}\tz{\ins\mat} & 0 & \ty{\mat\ins}\tz{\ins\del} & 0 & 0 & \ty{\mat\del} & 0 & \ty{\mat\fin} \tz{\ins\fin}
-\\ \matdel & 0 & 0 & \ty{\mat\mat}\tz{\del\mat} & \tz{\del\ins} & \ty{\mat\mat}\tz{\del\del} & \ty{\mat\ins}\tz{\del\mat} & 0 & \ty{\mat\ins}\tz{\del\del} & 0 & 0 & 0 & \ty{\mat\del} & \ty{\mat\fin} \tz{\del\fin}
-\\ \insmat & 0 & 0 & \ty{\ins\mat}\tz{\mat\mat} & 0 & \ty{\ins\mat}\tz{\mat\del} & \ty{\ins\ins}\tz{\mat\mat} & \tz{\mat\ins} & \ty{\ins\ins}\tz{\mat\del} & 0 & \ty{\ins\del} & 0 & 0 & \ty{\ins\fin} \tz{\mat\fin}
-\\ \insins & 0 & 0 & \ty{\ins\mat}\tz{\ins\mat} & 0 & \ty{\ins\mat}\tz{\ins\del} & \ty{\ins\ins}\tz{\ins\mat} & \tz{\ins\ins} & \ty{\ins\ins}\tz{\ins\del} & 0 & 0 & \ty{\ins\del} & 0 & \ty{\ins\fin} \tz{\ins\fin}
-\\ \insdel & 0 & 0 & \ty{\ins\mat}\tz{\del\mat} & 0 & \ty{\ins\mat}\tz{\del\del} & \ty{\ins\ins}\tz{\del\mat} & \tz{\del\ins} & \ty{\ins\ins}\tz{\del\del} & 0 & 0 & 0 & \ty{\ins\del} & \ty{\ins\fin} \tz{\del\fin}
-\\ \delsta & 0 & 0 & \ty{\del\mat}\tz{\sta\mat} & 0 & \ty{\del\mat}\tz{\sta\del} & \ty{\del\ins}\tz{\sta\mat} & 0 & \ty{\del\ins}\tz{\sta\del} & \ty{\del\del} & 0 & 0 & 0 & \ty{\del\fin} \tz{\sta\fin}
-\\ \delmat & 0 & 0 & \ty{\del\mat}\tz{\mat\mat} & 0 & \ty{\del\mat}\tz{\mat\del} & \ty{\del\ins}\tz{\mat\mat} & 0 & \ty{\del\ins}\tz{\mat\del} & 0 & \ty{\del\del} & 0 & 0 & \ty{\del\fin} \tz{\mat\fin}
-\\ \delins & 0 & 0 & \ty{\del\mat}\tz{\ins\mat} & 0 & \ty{\del\mat}\tz{\ins\del} & \ty{\del\ins}\tz{\ins\mat} & 0 & \ty{\del\ins}\tz{\ins\del} & 0 & 0 & \ty{\del\del} & 0 & \ty{\del\fin} \tz{\ins\fin}
-\\ \deldel & 0 & 0 & \ty{\del\mat}\tz{\del\mat} & 0 & \ty{\del\mat}\tz{\del\del} & \ty{\del\ins}\tz{\del\mat} & 0 & \ty{\del\ins}\tz{\del\del} & 0 & 0 & 0 & \ty{\del\del} & \ty{\del\fin} \tz{\del\fin}
-\\ \triadend & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0
+\triadstart & 0 & \tz{\sta\jmp} & \ty{\sta\mat}\tz{\sta\mat} & 0 & \ty{\sta\mat}\tz{\sta\del} & \ty{\sta\ins}\tz{\sta\mat} & 0 & \ty{\sta\ins}\tz{\sta\del} & \ty{\sta\del} & 0 & 0 & 0 & 0 & \ty{\sta\fin} \tz{\sta\fin}
+\\ \stajmp & 0 & \tz{\jmp\jmp} & \ty{\sta\mat}\tz{\jmp\mat} & 0 & \ty{\sta\mat}\tz{\jmp\del} & \ty{\sta\ins}\tz{\jmp\mat} & 0 & \ty{\sta\ins}\tz{\jmp\del} & 0 & \ty{\sta\del} & 0 & 0 & 0 & \ty{\sta\fin} \tz{\jmp\fin}
+\\ \matmat & 0 & 0 & \ty{\mat\mat}\tz{\mat\mat} & \tz{\mat\ins} & \ty{\mat\mat}\tz{\mat\del} & \ty{\mat\ins}\tz{\mat\mat} & 0 & \ty{\mat\ins}\tz{\mat\del} & 0 & 0 & \ty{\mat\del} & 0 & 0 & \ty{\mat\fin} \tz{\mat\fin}
+\\ \matins & 0 & 0 & \ty{\mat\mat}\tz{\ins\mat} & \tz{\ins\ins} & \ty{\mat\mat}\tz{\ins\del} & \ty{\mat\ins}\tz{\ins\mat} & 0 & \ty{\mat\ins}\tz{\ins\del} & 0 & 0 & 0 & \ty{\mat\del} & 0 & \ty{\mat\fin} \tz{\ins\fin}
+\\ \matdel & 0 & 0 & \ty{\mat\mat}\tz{\del\mat} & \tz{\del\ins} & \ty{\mat\mat}\tz{\del\del} & \ty{\mat\ins}\tz{\del\mat} & 0 & \ty{\mat\ins}\tz{\del\del} & 0 & 0 & 0 & 0 & \ty{\mat\del} & \ty{\mat\fin} \tz{\del\fin}
+\\ \insmat & 0 & 0 & \ty{\ins\mat}\tz{\mat\mat} & 0 & \ty{\ins\mat}\tz{\mat\del} & \ty{\ins\ins}\tz{\mat\mat} & \tz{\mat\ins} & \ty{\ins\ins}\tz{\mat\del} & 0 & 0 & \ty{\ins\del} & 0 & 0 & \ty{\ins\fin} \tz{\mat\fin}
+\\ \insins & 0 & 0 & \ty{\ins\mat}\tz{\ins\mat} & 0 & \ty{\ins\mat}\tz{\ins\del} & \ty{\ins\ins}\tz{\ins\mat} & \tz{\ins\ins} & \ty{\ins\ins}\tz{\ins\del} & 0 & 0 & 0 & \ty{\ins\del} & 0 & \ty{\ins\fin} \tz{\ins\fin}
+\\ \insdel & 0 & 0 & \ty{\ins\mat}\tz{\del\mat} & 0 & \ty{\ins\mat}\tz{\del\del} & \ty{\ins\ins}\tz{\del\mat} & \tz{\del\ins} & \ty{\ins\ins}\tz{\del\del} & 0 & 0 & 0 & 0 & \ty{\ins\del} & \ty{\ins\fin} \tz{\del\fin}
+\\ \delsta & 0 & 0 & \ty{\del\mat}\tz{\sta\mat} & 0 & \ty{\del\mat}\tz{\sta\del} & \ty{\del\ins}\tz{\sta\mat} & 0 & \ty{\del\ins}\tz{\sta\del} & \ty{\del\del} & 0 & 0 & 0 & 0 & \ty{\del\fin} \tz{\sta\fin}
+\\ \deljmp & 0 & 0 & \ty{\del\mat}\tz{\jmp\mat} & 0 & \ty{\del\mat}\tz{\jmp\del} & \ty{\del\ins}\tz{\jmp\mat} & 0 & \ty{\del\ins}\tz{\jmp\del} & 0 & \ty{\del\del} & 0 & 0 & 0 & \ty{\del\fin} \tz{\jmp\fin}
+\\ \delmat & 0 & 0 & \ty{\del\mat}\tz{\mat\mat} & 0 & \ty{\del\mat}\tz{\mat\del} & \ty{\del\ins}\tz{\mat\mat} & 0 & \ty{\del\ins}\tz{\mat\del} & 0 & 0 & \ty{\del\del} & 0 & 0 & \ty{\del\fin} \tz{\mat\fin}
+\\ \delins & 0 & 0 & \ty{\del\mat}\tz{\ins\mat} & 0 & \ty{\del\mat}\tz{\ins\del} & \ty{\del\ins}\tz{\ins\mat} & 0 & \ty{\del\ins}\tz{\ins\del} & 0 & 0 & 0 & \ty{\del\del} & 0 & \ty{\del\fin} \tz{\ins\fin}
+\\ \deldel & 0 & 0 & \ty{\del\mat}\tz{\del\mat} & 0 & \ty{\del\mat}\tz{\del\del} & \ty{\del\ins}\tz{\del\mat} & 0 & \ty{\del\ins}\tz{\del\del} & 0 & 0 & 0 & 0 & \ty{\del\del} & \ty{\del\fin} \tz{\del\fin}
+\\ \triadend & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0
 \end{array} \right)
 \end{eqnarray*}
 
+\paragraph{Note on the \stajmp\ and \deljmp\ states.}
+$\stajmp$ represents the composite $(Y=\sta, Z=\jmp)$ where $Z$ is in the pre-immortal-link insert state of $\condpairhmm$: $X$ has not yet emitted any $Y$ residue, so the cond pair HMM has not yet seen an ancestor.
+The new state $\deljmp$ represents $(Y=\del, Z=\jmp)$ -- reached when $Y$ enters $\del$ from $\stajmp$ (and on subsequent $Y$ self-loops while $Z$ remains at $\jmp$).
+This state is necessary because $\jmp$ is reachable from $Y$-aware contexts only via the $\sta \to \jmp$ insert and subsequent $Y$ self-loops or $Y$-only updates that do not force $Z$ to consume an ancestor (cf.\ rule 3 below).
+By the canonical ordering enforced in rule 1 (only $Y$ updates from states where $Z$ has not just updated), the alternative path $\triadstart \to \delsta \to (d,\jmp)$ is suppressed; the equivalent alignment is enumerated via $\triadstart \to \stajmp \to \deljmp$ with the same total weight.
 
 \begin{eqnarray*}
-   \states & = & \{ \triadstart,\stains,\matmat,\matins,\matdel,\insmat,\insins,\insdel,\delsta,\delmat,\delins,\deldel,\triadend \} \\
+   \states & = & \{ \triadstart,\stajmp,\matmat,\matins,\matdel,\insmat,\insins,\insdel,\delsta,\deljmp,\delmat,\delins,\deldel,\triadend \} \\
  \alphabet & = & \{ \mat, \ins, \del \} \\
  \ymx & = & \jointpairmatrix(\insrate,\delrate,\fragext,\ell_1) \\
- \zmx & = & \regularizedcondpairmatrix(\insrate,\delrate,\fragext,\ell_2) \\
+ \zmx & = & \condpairmatrix(\insrate,\delrate,\fragext,\ell_2) \\
  \statetype(k) & = & \left\{ \begin{array}{ll}
  \sta\ & \mbox{if $k = \triadstart$} \\
  \fin\ & \mbox{if $k = \triadend$} \\
@@ -1737,8 +1730,8 @@ In detail,
  \end{array} \right. \\
  e_k(\omega,\omega') & = & \delta(\omega=\epsilon) \times \left\{ \begin{array}{ll}
  \delta(\omega'=\mat) & \mbox{if $k = \matmat$} \\
- \delta(\omega'=\ins) & \mbox{if $k \in \{ \stains,\matins,\insmat,\insins \}$} \\
- \delta(\omega'=\del) & \mbox{if $k \in \{ \matdel,\delsta,\delmat,\delins,\deldel \}$} \\
+ \delta(\omega'=\ins) & \mbox{if $k \in \{ \stajmp,\matins,\insmat,\insins \}$} \\
+ \delta(\omega'=\del) & \mbox{if $k \in \{ \matdel,\delsta,\deljmp,\delmat,\delins,\deldel \}$} \\
  \delta(\omega'=\epsilon) & \mbox{if $k = \insdel$}
  \end{array} \right.
 \end{eqnarray*}
@@ -1797,7 +1790,7 @@ and entry/exit anchors $X,Y \in \anchorset$.}
   \EndIf
 \EndFor
 \State $\statetype(S^{\mbox{gap}}) \gets \sta$, \quad $\statetype(E^{\mbox{gap}}) \gets \fin$
-\State \Comment{Concretely (excluding any anchors): $\statetype(\matmat)=\mat$; $\statetype(\matdel)=\del$; $\statetype(\insmat)=\ins$; $\statetype(\stains)=\statetype(\matins)=\statetype(\insins)=\ins$; $\statetype(\delsta)=\statetype(\delmat)=\statetype(\delins)=\statetype(\deldel)=\del$.}
+\State \Comment{Concretely (excluding any anchors): $\statetype(\matmat)=\mat$; $\statetype(\matdel)=\del$; $\statetype(\insmat)=\ins$; $\statetype(\stajmp)=\statetype(\matins)=\statetype(\insins)=\ins$; $\statetype(\delsta)=\statetype(\deljmp)=\statetype(\delmat)=\statetype(\delins)=\statetype(\deldel)=\del$.}
 \For{$k \in \states^{\mbox{gap}}$}
   \State $\dummyemission_k(\bullet,\bullet) \gets 1$ \,\textbf{if}\, $\statetype(k)=\mat$;\; $\dummyemission_k(\bullet,\epsilon) \gets 1$ \,\textbf{if}\, $\statetype(k)=\del$;\; $\dummyemission_k(\epsilon,\bullet) \gets 1$ \,\textbf{if}\, $\statetype(k)=\ins$
   \State All other $\dummyemission_k$ entries are $0$
@@ -1881,7 +1874,7 @@ termination condition for the $\columnprob$ recursion of \secref{felsenstein}),
 and allows MSA columns involving fewer than 2 leaf nodes
 to be omitted (since their odds ratio is always 1).
 
-A similar factorization can be performed on the conditional Pair HMM (\secref{tkfregcond}),
+A similar factorization can be performed on the conditional Pair HMM (\secref{tkfcond}),
 yielding an HMM where insert states (like delete states) have weight 1 for all
 emissions. This simplifies optimizations of the Forward algorithm (\secref{forward}).
 
@@ -2016,7 +2009,7 @@ Remove initial $\statepath_S$ and final $\statepath_E$ states from a path:
 
 Convert a path through the triad HMM (\secref{tkftriad})
 into a pair of paths through the constituent
-Pair HMMs (\secref{tkfjoint} and \secref{tkfregcond})
+Pair HMMs (\secref{tkfjoint} and \secref{tkfcond})
 
 \begin{eqnarray*}
 \splittriadpathtojointcondpaths(\statepath_1 \ldots \statepath_K) & = &
@@ -2030,7 +2023,7 @@ f_y(i) & = & \left\{
     \fin & \mbox{if $i = \triadend$} \\
     \mat & \mbox{if $i \in \{ \matmat, \matins, \matdel \}$} \\
     \ins & \mbox{if $i \in \{ \insmat, \insdel \}$} \\
-    \del & \mbox{if $i \in \{ \delsta, \delmat, \delins, \deldel \}$} \\
+    \del & \mbox{if $i \in \{ \delsta, \deljmp, \delmat, \delins, \deldel \}$} \\
     \epsilon & \mbox{otherwise}
 \end{array}
 \right. \\
@@ -2039,7 +2032,7 @@ f_z(i) & = & \left\{
     \sta & \mbox{if $i = \triadstart$} \\
     \fin & \mbox{if $i = \triadend$} \\
     \mat & \mbox{if $i \in \{ \matmat, \insmat \}$} \\
-    \ins & \mbox{if $i \in \{ \stains, \matins, \insins \}$} \\
+    \ins & \mbox{if $i \in \{ \stajmp, \matins, \insins \}$} \\
     \del & \mbox{if $i \in \{ \matdel, \insdel \}$} \\
     \epsilon & \mbox{otherwise}
 \end{array}
@@ -2868,13 +2861,19 @@ The pseudocode for this move is shown in \algoref{prunegraftalign}.
 \alglabel{prunegraftalign}
 \index{\prunegraftalign}
 \algrequire{A binary-tree history, prune and regraft locations, and realignment parameters.
-{\em Convention on input nodes:} $i$ is closer to the root than $j$ in $\tree$;
+{\em Convention on input nodes:}
 $j$ is the internal node from which $x$ will be pruned;
-$k$ is the sibling of $x$ at $j$ (the other child of $j$ besides $x$, in the rooting at $i$);
-$(l,n)$ is the target branch, with $l$ closer to $j$ (and hence to the root) than $n$.
+$(l,n)$ is the target branch, located in the connected component of $\tree \setminus \{(j,x)\}$ that contains $j$
+(equivalently, the target is on the opposite side of $j$ from $x$);
+$i$ is the neighbor of $j$ on the path from $j$ to $(l,n)$;
+$k$ is the remaining neighbor of $j$ (the sibling of $x$ at $j$, with $i$ playing the role of parent);
+$l$ is the endpoint of $(l,n)$ reachable from $j$ without crossing $(l,n)$, and $n$ is the other endpoint;
 $m$ will be the new midpoint between $l$ and $n$.
 Equivalently, the tree path $j \leftrightarrow i \leftrightarrow \ldots \leftrightarrow l \leftrightarrow m$
-connects the old location of $x$ (at $j$) to the new location (at $m$) without backtracking.}
+connects the old location of $x$ (at $j$) to the new location (at $m$) without backtracking.
+The identification of $i$ is purely geometric and does not require any choice of root node $\rootnode$;
+by the reversibility of the TKF92 substitution and gap models (\secref{likelihood}), the likelihood and the Hastings ratio of this move are root-independent,
+so no $\rootnode$-related proposal-density term appears in the Hastings ratio.}
 \algensure{The modified history, and a Hastings ratio}
 \begin{algorithmic}
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
@@ -2929,10 +2928,12 @@ The pseudocode for this is shown in \algoref{prunegraft}.
 \alglabel{prunegraft}
 \index{\prunegraft}
 \algrequire{A binary-tree history with prune and regraft locations, and parameters.
-{\em Convention on input nodes:} $i$ is closer to the root than $j$ in $\tree$;
+{\em Convention on input nodes:} same as for \prunegraftalign\ above:
 $j$ is the internal node from which $x$ will be pruned;
-$k$ is the sibling of $x$ at $j$ (the other child of $j$, in the rooting at $i$);
-$(l,n)$ is the target branch with $l$ closer to $j$ (and to the root) than $n$.
+$(l,n)$ is the target branch, in the connected component of $\tree \setminus \{(j,x)\}$ containing $j$;
+$i$ is the neighbor of $j$ on the path from $j$ to $(l,n)$;
+$k$ is the remaining neighbor of $j$;
+$l$ is the endpoint of $(l,n)$ reachable from $j$ without crossing $(l,n)$.
 $m$ is the new midpoint between $l$ and $n$.
 The alignment-free move requires the match path
 $j \leftrightarrow i \leftrightarrow \ldots \leftrightarrow l \leftrightarrow m$
@@ -3074,7 +3075,9 @@ There is no Hastings ratio correction factor for these moves, since the proposal
 For SPR and SPRA, we need to sample nodes $i,j,x,l,n$
 and the position $\ell_{lm}$ of node $m$ along branch $l-n$
 (we can keep the length $\ell_{mx}$ of branch $m-x$ the same as that of $x-j$).
-We need to ensure $(l,n)$ is in the $(i,k)$ subtree, that $\canonical{ik} \neq \canonical{ln}$,
+We need to ensure $(l,n)$ is in the connected component of $\tree \setminus \{(j,x)\}$ containing $j$
+(equivalently, in the $(i,k)$ subtree under the convention above),
+that $\canonical{ik} \neq \canonical{ln}$,
 and that the Hastings ratio returned by \prunegraftalign\ (or \prunegraft) is then multiplied by the ratio
 \[
 \frac{\proposal(l,m,x,i,k,\ell_{ij}|\history') d\ell_{ij}}{\proposal(i,j,x,l,n,\ell_{lm}|\history) d\ell_{lm}}
@@ -3131,9 +3134,9 @@ we want to sample a state path $\statepath$
 and a descendant sequence $Y \in \seqalph^{\len_Y}$
 from the conditional distribution
 $\prob{\statepath,Y|\ancseq,\branch_b,\params}$
-defined by $\regularizedcondpairhmm$ (\secref{tkfregcond}).
+defined by $\condpairhmm$ (\secref{tkfcond}).
 
-We obtain an exact sampler by running the Forward algorithm on the regularized conditional pair HMM with the ancestor profile fixed to $\ancseq$ (a length-$\len_\ancseq$ one-hot PSWM), then performing stochastic Forward traceback (\secref{forward}, \secref{fwdtrace}).
+We obtain an exact sampler by running the Forward algorithm on the conditional pair HMM with the ancestor profile fixed to $\ancseq$ (a length-$\len_\ancseq$ one-hot PSWM), then performing stochastic Forward traceback (\secref{forward}, \secref{fwdtrace}).
 The Forward pass costs $O(\len_\ancseq \times \len_Y^{\max})$ per branch, where $\len_Y^{\max}$ is an upper bound on the descendant length used to truncate the DP.
 \algoref{simulatebranch} gives the pseudocode.
 
@@ -3142,9 +3145,9 @@ The Forward pass costs $O(\len_\ancseq \times \len_Y^{\max})$ per branch, where 
 \alglabel{simulatebranch}
 \index{\simulatebranch}
 \algrequire{An ancestor sequence $\ancseq$, a branch length $\branch_b$, and TKF92 parameters $\params$}
-\algensure{A state path $\statepath$ and a descendant sequence $Y$, sampled from the regularized conditional pair HMM}
+\algensure{A state path $\statepath$ and a descendant sequence $Y$, sampled from the conditional pair HMM}
 \begin{algorithmic}
-\State $M \gets \regularizedcondpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\branch_b)$
+\State $M \gets \condpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\branch_b)$
 \State $\seqx \gets \onehot(\ancseq)$ \Comment{One-hot PSWM with $W^{(x)}_{i,\omega} = \delta(\omega = \ancseq_i)$}
 \State $V \gets \fullenvelope$
 \State $F \gets \forwardmatrix(\seqx, \cdot, V, M)$ \Comment{Forward DP with $\seqx$ fixed and the descendant axis enumerated up to a chosen $\len_Y^{\max}$}
@@ -3195,7 +3198,7 @@ $\msa = \buildmsa(\history)$ and need not be constructed explicitly during simul
 \end{algorithm}
 
 An implementation may follow $\simulatehistory$ and $\simulatebranch$ directly,
-using the marginal-over-residues Forward DP on $\regularizedcondpairhmm$
+using the marginal-over-residues Forward DP on $\condpairhmm$
 truncated at a generous $\len_Y^{\max}$ descendant cap,
 followed by stochastic traceback with M-step residues drawn from $\exp(\submat \branch_b)[\ancseq_{i},\cdot]$
 and I-step residues drawn from $\eqm$.

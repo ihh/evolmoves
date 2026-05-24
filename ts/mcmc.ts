@@ -396,13 +396,14 @@ function triadMidSymbol(s: TriadStateIndex): MidAlphabetSymIndex | null {
   switch (s) {
     case TriadStateIndex.MM:
       return MidAlphabetSymIndex.M;
-    case TriadStateIndex.sI:
+    case TriadStateIndex.sJ:
     case TriadStateIndex.mI:
     case TriadStateIndex.IM:
     case TriadStateIndex.iI:
       return MidAlphabetSymIndex.I;
     case TriadStateIndex.MD:
     case TriadStateIndex.Ds:
+    case TriadStateIndex.Dj:
     case TriadStateIndex.Dm:
     case TriadStateIndex.Di:
     case TriadStateIndex.Dd:
