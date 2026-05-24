@@ -1,9 +1,14 @@
 export default {
-  preset: 'ts-jest/presets/default-esm',
   testEnvironment: 'node',
   extensionsToTreatAsEsm: ['.ts'],
   transform: {
-    '^.+\\.ts$': ['ts-jest', { useESM: true }],
+    '^.+\\.ts$': ['@swc/jest', {
+      jsc: {
+        parser: { syntax: 'typescript' },
+        target: 'es2020',
+      },
+      module: { type: 'es6' },
+    }],
   },
   // _stat_*.test.ts is the "statistical consistency" suite — long-running
   // MCMC-based tests (DB diagnostics, multi-seed, finite-K stress, etc.)
