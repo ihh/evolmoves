@@ -142,7 +142,8 @@ function main() {
         thinning: 1,
         burnIn: 0,
         logScaleBound: 0.5,
-        strictMoves: parseInt(process.env.STRICT_MOVES ?? '0', 10) !== 0,
+        // strictMoves no longer used: kernel exceptions are always
+        // propagated by runMCMC since 2026-05-24.
         onIterStart,
         onSample,
         skipSampledHistoriesStorage: true,
