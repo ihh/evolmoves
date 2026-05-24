@@ -79,7 +79,6 @@ function main() {
         const allSeqLens: number[] = [];
         for (const [, len] of h.seqLen) allSeqLens.push(len);
         allSeqLens.sort((a, b) => b - a);
-        // Newline-delimited JSON for easy parsing post-mortem.
         const treeBranches: string[] = [];
         for (const bk of h.tree) treeBranches.push(bk);
         fs.appendFileSync(TRACE_LOG, JSON.stringify({
@@ -143,12 +142,7 @@ function main() {
         thinning: 1,
         burnIn: 0,
         logScaleBound: 0.5,
-        // strictMoves intentionally false: the chain silently rejects on
-        // any move-kernel throw (matching the original chain behaviour).
-        // The bounded-loop diagnostic in TriadRestoreNullState dumps to
-        // /tmp/triad-restore-stall.log BEFORE its throw, so we capture
-        // the stall info even when it's then swallowed by the runner.
-        strictMoves: false,
+        strictMoves: parseInt(process.env.STRICT_MOVES ?? '0', 10) !== 0,
         onIterStart,
         onSample,
         skipSampledHistoriesStorage: true,
