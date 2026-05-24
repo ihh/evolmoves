@@ -70,9 +70,42 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real): TKFProbs {
     const alpha = exp_neg_mu_t;
     const numerator = lambda * (exp_neg_lambda_t - exp_neg_mu_t);
     const denominator = mu * exp_neg_lambda_t - lambda * exp_neg_mu_t;
-    const beta = denominator !== 0 ? numerator / denominator : 0;
-    const gamma = 1 - (mu * beta) / (lambda * (1 - alpha));
     const kappa = lambda / mu;
+
+    // β and γ have removable singularities in the closed-form formula
+    // when t is very small or very large.  Float64 hits these because
+    // exp(-μt) ≈ 1 at t ≪ 1/μ (rounds to 1.0 exactly) or exp(-μt) ≈ 0
+    // at t ≫ 1/μ (underflows to 0).  The continuous-extension limits
+    // are:
+    //
+    //   β:  t → 0:  numerator/denominator → 0 · (μ−λ) → 0/(μ−λ) = 0
+    //       t → ∞:  both numerator and denominator → 0; L'Hôpital
+    //               on the leading exp(−λt) term gives β → λ/μ = κ.
+    //
+    //   γ:  t → 0:  1−α → 0 and μβ → μ·λt, so μβ/[λ(1−α)] → 1, γ → 0.
+    //       t → ∞:  α → 0 (so 1−α → 1), β → κ, so μβ/[λ·1] → 1, γ → 0.
+    //
+    // Detect each degenerate case from the same float-precision symptom
+    // (denominator or 1−α rounds to exactly 0) and substitute the limit.
+    // Clamp to [0, 1]: roundoff in the formula can produce a result
+    // off by ~ulp in either direction (e.g. gamma slightly negative
+    // for small t).  Mathematically both quantities are probabilities;
+    // a one-ulp excursion outside [0, 1] is purely numerical noise.
+    const clamp01 = (x: Real): Real => Math.max(0, Math.min(1, x));
+
+    let beta: Real;
+    if (denominator === 0) {
+        // exp_neg_mu_t === 0 (both underflowed) → large-t limit β = κ;
+        // otherwise (degenerate λ = μ or other cancellation) → 0.
+        beta = exp_neg_mu_t === 0 ? kappa : 0;
+    } else {
+        beta = clamp01(numerator / denominator);
+    }
+
+    const one_minus_alpha = 1 - alpha;
+    const gamma = one_minus_alpha === 0 ? 0
+        : clamp01(1 - (mu * beta) / (lambda * one_minus_alpha));
+
     const nu = r + (1 - r) * (lambda / mu);
 
     const alphabet = params.sub.getAlphabetMapping().augmentedAlph;
@@ -897,12 +930,18 @@ export function TriadRestoreNullState(
     path: TriadStateIndex[],
     rng: RandomNumberGenerator
 ): { path: TriadStateIndex[], logProb: Real } {
-    const N = TriadHMM.NUM_STATES;
     const INSDEL = TriadStateIndex.ID;
     // Get original transition matrix (with null state)
     const t = model.getTransitionMatrix();
     // Compute geometric sum for self-loop at insdel
     const q = t[INSDEL][INSDEL];
+    // NaN-guard (added 2026-05-24): if the triad transition matrix has
+    // a non-finite ID self-loop, the Geometric(1−q) sampler below
+    // becomes a non-terminating loop.  Throw eagerly with the failing q
+    // so the upstream caller surfaces the bug instead of hanging.
+    if (!Number.isFinite(q)) {
+        throw new Error(`TriadRestoreNullState: non-finite t[ID][ID]=${q} in triad transition matrix`);
+    }
     const qsum = q < 1 ? 1 / (1 - q) : 0;  // = sum_{k=0}^\infty (t_{ID,ID})^k
 
     // Work backwards through the reduced path, restoring null states
@@ -934,7 +973,7 @@ export function TriadRestoreNullState(
         }
     }
     return { path: restored, logProb };
-} 
+}
 
 
 /**

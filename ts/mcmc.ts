@@ -675,8 +675,23 @@ export function logSampledMidpointAlignProb(
   const blocksNum = anchorWalkLM(pairwise_lm, pairwise_mn, seqLen_l, seqLen_m, seqLen_n);
   const blocksDen = anchorWalkLN(pairwise_ln, seqLen_l, seqLen_n);
 
-  return sumGapBlockProbs(triadHMM, ANCHOR_SET_NUM, blocksNum)
-       - sumGapBlockProbs(triadHMM, ANCHOR_SET_DEN, blocksDen);
+  try {
+    return sumGapBlockProbs(triadHMM, ANCHOR_SET_NUM, blocksNum)
+         - sumGapBlockProbs(triadHMM, ANCHOR_SET_DEN, blocksDen);
+  } catch (e) {
+    const lmPairs = pairwise_lm.getPairs().map(([li, mi]) => `(${li},${mi})`).join(' ');
+    const mnPairs = pairwise_mn.getPairs().map(([mi, ni]) => `(${mi},${ni})`).join(' ');
+    const lnPairs = pairwise_ln.getPairs().map(([li, ni]) => `(${li},${ni})`).join(' ');
+    throw new Error(
+      `logSampledMidpointAlignProb ${(e as Error).message} | ` +
+      `l=${l}, m=${m}, n=${n}, ` +
+      `seqLen_l=${seqLen_l}, seqLen_m=${seqLen_m}, seqLen_n=${seqLen_n}, ` +
+      `pairwise_lm[size=${pairwise_lm.size()}]={${lmPairs}}, ` +
+      `pairwise_mn[size=${pairwise_mn.size()}]={${mnPairs}}, ` +
+      `pairwise_ln[size=${pairwise_ln.size()}]={${lnPairs}}, ` +
+      `blocksNum=${JSON.stringify(blocksNum)}, blocksDen=${JSON.stringify(blocksDen)}`
+    );
+  }
 }
 
 
@@ -703,6 +718,20 @@ function sumGapBlockProbs(
       if (block.s > cur.sMax) cur.sMax = block.s;
     }
     prev = block.anchor;
+  }
+
+  // Diagnostic (2026-05-24): negative dMax/sMax → TriadGapBlockMatrix
+  // allocates empty arrays and crashes at logF[0][0][S]=0.  Throw with
+  // the offending block list rather than silently crash so the upstream
+  // caller (PruneGraft/PruneGraftAlign/AlignNodes etc) is identifiable.
+  for (const [key, { dMax, sMax }] of maxByPair) {
+    if (dMax < 0 || sMax < 0) {
+      const offending = blocks.map(b => `(d=${b.d},s=${b.s},anchor=${b.anchor})`).join(', ');
+      throw new Error(
+        `sumGapBlockProbs: negative dMax/sMax for bucket ${key}: dMax=${dMax}, sMax=${sMax}. ` +
+        `All blocks: [${offending}]`
+      );
+    }
   }
 
   // Build matrices once per bucket
