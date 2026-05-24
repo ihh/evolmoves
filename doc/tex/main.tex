@@ -99,6 +99,8 @@
 \newcommand\branch{B}
 
 \newcommand\envcoords{\xi}
+\newcommand\admissible{\mathcal{A}}
+\newcommand\dom{\mathrm{dom}}
 
 \newcommand\rootnode{\rho}
 \newcommand\descendantsstub{{\tt Descendants}}
@@ -2768,6 +2770,28 @@ and realignment parameters. For local envelopes, provide a proposal distribution
 \Return $\history', h$
 \end{algorithmic}
 \end{algorithm}
+
+\paragraph{Default form of $\proposal_\envcoords$.}
+The canonical default is uniform over admissible column pairs.  Let
+$\admissible(\msa, \nodeset')$ denote the set of ordered column pairs
+$(a_1, a_2)$ from $\msa$ such that each $a_i$ assigns coordinates to
+every node in $\nodeset'$ (i.e.\ $\dom(a_i) \supseteq \nodeset'$) and
+$(r_1, a_1) < (r_2, a_2)$ in the MSA partial order for some
+$r_1, r_2$.  Then
+\begin{equation*}
+\proposal_\envcoords(\envcoords|\msa,\nodeset')
+= \begin{cases} 1/|\admissible(\msa,\nodeset')| & \text{if } \envcoords \in \admissible(\msa,\nodeset') \\ 0 & \text{otherwise.}\end{cases}
+\end{equation*}
+With this choice the local-envelope H-R correction in $\alignsubtree$
+collapses to a count ratio:
+\begin{equation*}
+\frac{\proposal_\envcoords(\envcoords|\buildmsa(\history'),\nodeset')}
+     {\proposal_\envcoords(\envcoords|\guidemsa,\nodeset')}
+= \frac{|\admissible(\guidemsa,\nodeset')|}{|\admissible(\buildmsa(\history'),\nodeset')|},
+\end{equation*}
+and the admissible set is enumerable in $O(|\msa|)$ time per evaluation.
+This default is what the reference implementation supplies when the
+caller does not provide its own $\proposal_\envcoords$.
 
 \begin{algorithm}
 \caption{$\alignsubtreerecord(\nodeset',\leafset',\rootnode,\history,\psi)$}
