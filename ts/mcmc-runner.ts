@@ -62,6 +62,19 @@ export type MCMCConfig = {
      *  would otherwise require storing all sampled Histories (which is
      *  O(N × |H|) memory and triggers GC thrash on long chains). */
     onSample?: (h: History, iter: number, moveType: MoveType, accepted: boolean) => void;
+    /** Diagnostic callback fired AFTER the move kernel computes its
+     *  H-R and the accept/reject decision is made, BEFORE `current` is
+     *  updated.  Receives the pre-iter `current`, the kernel's proposed
+     *  `h_proposed`, the per-component H-R breakdown (only the
+     *  AlignSubtree breakdown is plumbed currently; other move types
+     *  pass undefined), the M-H acceptance flag, and the iter index.
+     *  Intended for targeted diagnostics that need to inspect the H-R
+     *  numerator/denominator/forward/reverse/source/target terms
+     *  separately — e.g., to localise which factor is responsible for
+     *  a wrong-stationary chain on a known-bimodal fixture.  Off by
+     *  default for speed; threading the breakdown adds a small per-iter
+     *  cost. */
+    onProposal?: (h_pre: History, h_proposed: History, iter: number, moveType: MoveType, accepted: boolean, breakdown: unknown) => void;
     /** When true, suppress the per-thinning-interval `trace.sampledHistories.push`.
      *  Useful with `onSample` when the consumer does its own streaming
      *  bookkeeping and does not need the History array.  Defaults to false
@@ -259,7 +272,7 @@ function tryAlignSubtree(
     logLikelihood: (h: History) => Real,
     proposeEnvCoords?: MCMCConfig['proposeEnvCoords'],
     logEnvCoordsProposalProb?: MCMCConfig['logEnvCoordsProposalProb'],
-): { h_prime: History; accepted: boolean } {
+): { h_prime: History; accepted: boolean; proposed?: History; breakdown?: unknown; logHR?: Real } {
     const [subtree, rootNode, leaves] = SampleSubtree(rng, history.tree, expansionProb);
     if (leaves.length < 2) return { h_prime: history, accepted: false };
 
@@ -269,21 +282,21 @@ function tryAlignSubtree(
     const nodes = new Set(GetTreeNodes(subtree));
     nodes.add(rootNode);
 
-    const [proposed, logHR] = AlignSubtree(
+    const [proposed, logHR, breakdown] = AlignSubtree(
         rng, nodes, rootNode, filteredLeaves, history, bandWidth, params,
         proposeEnvCoords, logEnvCoordsProposalProb,
     );
 
-    if (!isValidHistory(proposed)) return { h_prime: history, accepted: false };
+    if (!isValidHistory(proposed)) return { h_prime: history, accepted: false, proposed, breakdown, logHR };
 
     // AlignSubtree returns the full M-H log acceptance ratio
     // (proposal Q-ratio + target log-likelihood ratio), matching the
     // LaTeX `\alignsubtree` algorithm at doc/tex/main.tex:2701-2704.
     // No further target-ratio addition is applied here.
     if (Math.log(rng()) < logHR) {
-        return { h_prime: proposed, accepted: true };
+        return { h_prime: proposed, accepted: true, proposed, breakdown, logHR };
     }
-    return { h_prime: history, accepted: false };
+    return { h_prime: history, accepted: false, proposed, breakdown, logHR };
 }
 
 /** Reachable nodes from `start` in `tree`, NOT using edges that pass through
@@ -522,7 +535,8 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
         // produces asymmetric flux that breaks detailed balance.  The
         // previous strictMoves: false silent-swallow path has been
         // removed; any kernel-internal throw escapes the runner.
-        let result: { h_prime: History; accepted: boolean } | null = null;
+        const h_pre = current;
+        let result: { h_prime: History; accepted: boolean; proposed?: History; breakdown?: unknown; logHR?: Real } | null = null;
         switch (moveType) {
             case 'alignSubtree':
                 result = tryAlignSubtree(
@@ -591,6 +605,10 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
         if (config.recordPerIter) {
             trace.perIterMoveType!.push(moveType);
             trace.perIterAccepted!.push(result?.accepted ?? false);
+        }
+
+        if (config.onProposal && result?.proposed !== undefined) {
+            config.onProposal(h_pre, result.proposed, iter, moveType, result.accepted, result.breakdown);
         }
 
         if (config.onSample) {
