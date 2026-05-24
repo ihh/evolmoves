@@ -1,8 +1,11 @@
-import { Integer } from './mathutil';
+import { Integer, Real, RandomNumberGenerator } from './mathutil';
 import { SeqPos, SeqLen } from './sequence';
 import { PairHMM, StateIndex, StateTypeFunction, StatePath, PairHMMStateType } from './hmm';
 import { PairwiseAlignment } from './pairalign';
 import { MostProbableStatePath } from './smide';
+import { MSA, MSAColumn } from './msa';
+import { Node } from './tree';
+import { EnvelopeCoordinates } from './history';
 
 /**
  * Function type for testing whether a specific (x,y,state) coordinate is within an alignment envelope.
@@ -186,4 +189,87 @@ export function LocalAlignmentEnvelope(hmm: PairHMM, Lx: SeqLen, Ly: SeqLen, N: 
             return statePathEnvelope.visits(x, y, state);
         },
     };
+}
+
+/**
+ * Helpers for the canonical default `proposeEnvCoords` / `logEnvCoordsProposalProb`
+ * pair used by `AlignSubtree` when the caller does not supply a custom
+ * proposer.  See LaTeX `\alignsubtree` paragraph "Default form of
+ * $\proposal_\envcoords$" for the spec.
+ *
+ * Definition: $\admissible(\msa, \nodeset')$ is the set of ordered
+ * column pairs $(a_1, a_2)$ from `msa` such that both $a_1$ and $a_2$
+ * assign coordinates to every node in `nodeset'`, with $a_1$ strictly
+ * earlier than $a_2$ in the MSA partial order.
+ *
+ * Both helpers run in O(|MSA|) per call: a single linear scan finds
+ * the admissible columns, then sampling / counting is constant-time
+ * once the admissible list is in hand.
+ */
+
+function admissibleColumns(msa: MSA, nodeset: Set<Node>): MSAColumn[] {
+    const out: MSAColumn[] = [];
+    for (const col of msa) {
+        let ok = true;
+        for (const n of nodeset) {
+            if (!col.has(n)) { ok = false; break; }
+        }
+        if (ok) out.push(col);
+    }
+    return out;
+}
+
+/**
+ * Sample envelope coordinates uniformly over admissible column pairs
+ * of the MSA.  Returns null (= $\epsilon$ = use global envelope) when
+ * fewer than 2 admissible columns exist; this is a degenerate case
+ * where no valid local envelope can be defined.
+ */
+export function uniformAdmissibleProposeEnvCoords(
+    rng: RandomNumberGenerator, msa: MSA, nodeset: Set<Node>,
+): EnvelopeCoordinates {
+    const adm = admissibleColumns(msa, nodeset);
+    const N = adm.length;
+    if (N < 2) return null;
+    // Sample uniformly from {(i, j) : 0 ≤ i < j < N}.
+    // Total pairs: N*(N-1)/2.  Convert linear index k to (i, j).
+    const totalPairs = N * (N - 1) / 2;
+    const k = Math.floor(rng() * totalPairs);
+    let i = 0;
+    let remaining = k;
+    while (remaining >= N - 1 - i) {
+        remaining -= N - 1 - i;
+        i++;
+    }
+    const j = i + 1 + remaining;
+    return [adm[i], adm[j]];
+}
+
+/**
+ * Log proposal density for `uniformAdmissibleProposeEnvCoords`.  When
+ * `envCoords` is null (= $\epsilon$), returns 0 (= log 1) iff the MSA
+ * has < 2 admissible columns (i.e. the proposer is forced to fall
+ * back to global); otherwise returns -Infinity (proposer would never
+ * have chosen null in this state).  When `envCoords` is non-null,
+ * returns -log(|admissible pairs|) regardless of which specific pair
+ * it is (uniform).
+ *
+ * Note: this function does NOT verify that `envCoords` is actually an
+ * admissible pair of THIS msa — the caller is responsible for not
+ * asking the reverse proposal for impossible coords.  Under the
+ * augmented-MH framework, the reverse proposal is evaluated at the
+ * SAME coords produced by the forward proposal, so this is well-formed
+ * as long as the proposed history admits those coords.
+ */
+export function uniformAdmissibleLogEnvCoordsProposalProb(
+    msa: MSA, nodeset: Set<Node>, envCoords: EnvelopeCoordinates,
+): Real {
+    const adm = admissibleColumns(msa, nodeset);
+    const N = adm.length;
+    if (envCoords === null) {
+        // Proposer returns null iff N < 2.
+        return N < 2 ? 0 : -Infinity;
+    }
+    if (N < 2) return -Infinity;
+    return -Math.log(N * (N - 1) / 2);
 }
