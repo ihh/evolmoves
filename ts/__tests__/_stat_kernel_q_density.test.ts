@@ -2,10 +2,12 @@
  * Kernel proposal-density check for AlignSubtree and its auxiliary
  * components (SamplePaths, SampleMidpoint).
  *
- * Investigates the residual TV=0.15 bias documented in
- * doc/plans/alignsubtree-residual-bias.md.  The kernel's per-step
- * `rewindLogHR` is asymmetric (mean +0.088 A→B vs −0.315 B→A).  This
- * test pins down WHERE the asymmetry lives:
+ * Originally written to investigate a putative TV=0.15 bias and a
+ * per-step `rewindLogHR` asymmetry (mean +0.088 A→B vs −0.315 B→A).
+ * The bias was subsequently shown to be a finite-N mixing artifact
+ * (see doc/SESSION-HANDOFF.md).  This test remains valuable as a
+ * pin: it verifies empirical Q_emp(h'|h) matches the kernel-claimed
+ * log Q ratio, so any future kernel change that drifts Q is caught.
  *
  *   Measurement 1 — empirical Q(h'|h) consistency
  *     From a single source h, sample N AlignSubtree proposals and

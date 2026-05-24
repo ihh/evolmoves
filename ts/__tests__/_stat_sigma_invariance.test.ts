@@ -1,8 +1,8 @@
 /**
  * σ-invariance / phi_ln-invariance test for SampleMidpoint.
  *
- * The deep-dive in doc/plans/alignsubtree-residual-bias.md hypothesises
- * a "σ-mismatch" between forward and reverse direction in the rewind:
+ * A prior hypothesis (since refuted; the doc was deleted) posited a
+ * "σ-mismatch" between forward and reverse direction in the rewind:
  *   σ_fwd_k = strip(ComposeSmideStatePaths(ψ_lm, ψ_mn))
  *   σ_rev_k = strip(ComposeSmideStatePaths(phi_lm_new, phi_mn_new))
  * with the claim that these can differ.

@@ -138,19 +138,19 @@ describe('TKF92 Model Tests', () => {
       const t = 1.0;
       const condHMM = new TKF92CondPairHMM(tkf92Params, t);
 
-      expect(condHMM.getNumStates()).toBe(5);
+      // 6-state cond pair HMM: {S, M, J, I, D, E}.
+      expect(condHMM.getNumStates()).toBe(6);
       expect(condHMM.getAlphabet()).toEqual(alphabet);
 
       const transMatrix = condHMM.getTransitionMatrix();
-      expect(transMatrix).toHaveLength(5);
-      expect(transMatrix[0]).toHaveLength(5);
+      expect(transMatrix).toHaveLength(6);
+      expect(transMatrix[0]).toHaveLength(6);
 
-      // Regularized cond pair HMM is a conditionally normalized WFST,
-      // not a row-stochastic matrix: individual entries can exceed 1
-      // (e.g. S→E = (1-β)/(1-r) when β<r).  Just check non-negative
-      // and finite.
-      for (let i = 0; i < 5; i++) {
-        for (let j = 0; j < 5; j++) {
+      // Cond pair HMM is a conditionally normalized WFST (Singlet ∘ this =
+      // joint Pair HMM); individual rows are NOT locally row-stochastic.
+      // Just check non-negative and finite.
+      for (let i = 0; i < 6; i++) {
+        for (let j = 0; j < 6; j++) {
           expect(transMatrix[i][j]).toBeGreaterThanOrEqual(0);
           expect(Number.isFinite(transMatrix[i][j])).toBe(true);
         }
@@ -163,7 +163,7 @@ describe('TKF92 Model Tests', () => {
       expect(TriadStateType(TriadStateIndex.SS)).toBe(PairHMMStateType.StateTypeS);
       expect(TriadStateType(TriadStateIndex.EE)).toBe(PairHMMStateType.StateTypeE);
       expect(TriadStateType(TriadStateIndex.MM)).toBe(PairHMMStateType.StateTypeM);
-      expect(TriadStateType(TriadStateIndex.sI)).toBe(PairHMMStateType.StateTypeI);
+      expect(TriadStateType(TriadStateIndex.sJ)).toBe(PairHMMStateType.StateTypeI);
       expect(TriadStateType(TriadStateIndex.mI)).toBe(PairHMMStateType.StateTypeI);
       expect(TriadStateType(TriadStateIndex.IM)).toBe(PairHMMStateType.StateTypeI);
       expect(TriadStateType(TriadStateIndex.iI)).toBe(PairHMMStateType.StateTypeI);
@@ -180,7 +180,7 @@ describe('TKF92 Model Tests', () => {
     it('should correctly decompose triad states', () => {
       expect(TriadStateToSmideStates(TriadStateIndex.SS)).toEqual([SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateS]);
       expect(TriadStateToSmideStates(TriadStateIndex.MM)).toEqual([SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateM]);
-      expect(TriadStateToSmideStates(TriadStateIndex.sI)).toEqual([SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateI]);
+      expect(TriadStateToSmideStates(TriadStateIndex.sJ)).toEqual([SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateI]);
       expect(TriadStateToSmideStates(TriadStateIndex.mI)).toEqual([SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateI]);
       expect(TriadStateToSmideStates(TriadStateIndex.IM)).toEqual([SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateM]);
       expect(TriadStateToSmideStates(TriadStateIndex.iI)).toEqual([SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateI]);
@@ -220,12 +220,13 @@ describe('TKF92 Model Tests', () => {
     });
 
     it('should create a valid triad HMM', () => {
-      expect(triadHMM.getNumStates()).toBe(13);
+      // 14 states: SS, sJ, MM, mI, MD, IM, iI, ID, Ds, Dj, Dm, Di, Dd, EE.
+      expect(triadHMM.getNumStates()).toBe(14);
       expect(triadHMM.getAlphabet()).toEqual(MidAlphabet);
-      
+
       const transMatrix = triadHMM.getTransitionMatrix();
-      expect(transMatrix).toHaveLength(13);
-      expect(transMatrix[0]).toHaveLength(13);
+      expect(transMatrix).toHaveLength(14);
+      expect(transMatrix[0]).toHaveLength(14);
       
       // Check that probabilities are valid
       for (let i = 0; i < 13; i++) {
@@ -251,7 +252,7 @@ describe('TKF92 Model Tests', () => {
       expect(emitFunc(TriadStateIndex.MM, null, MidAlphabetSymIndex.D)).toBe(0);
       
       // Insert states should emit I
-      expect(emitFunc(TriadStateIndex.sI, null, MidAlphabetSymIndex.I)).toBe(1);
+      expect(emitFunc(TriadStateIndex.sJ, null, MidAlphabetSymIndex.I)).toBe(1);
       expect(emitFunc(TriadStateIndex.mI, null, MidAlphabetSymIndex.I)).toBe(1);
       expect(emitFunc(TriadStateIndex.IM, null, MidAlphabetSymIndex.I)).toBe(1);
       expect(emitFunc(TriadStateIndex.iI, null, MidAlphabetSymIndex.I)).toBe(1);
@@ -331,7 +332,7 @@ describe('TKF92 Model Tests', () => {
     it('should handle complex triad paths with inserts and deletes', () => {
       const triadPath: TriadStateIndex[] = [
         TriadStateIndex.SS,
-        TriadStateIndex.sI,
+        TriadStateIndex.sJ,
         TriadStateIndex.IM,
         TriadStateIndex.Dm,
         TriadStateIndex.MD,
@@ -386,7 +387,7 @@ describe('TKF92 Model Tests', () => {
       
       expect(triadPath).toEqual([
         TriadStateIndex.SS,
-        TriadStateIndex.sI,
+        TriadStateIndex.sJ,
         TriadStateIndex.IM,
         TriadStateIndex.Dm,
         TriadStateIndex.MD,
@@ -414,7 +415,7 @@ describe('TKF92 Model Tests', () => {
       
       expect(triadPath).toEqual([
         TriadStateIndex.SS,
-        TriadStateIndex.sI,
+        TriadStateIndex.sJ,
         TriadStateIndex.MM,
         TriadStateIndex.EE
       ]);
@@ -458,7 +459,7 @@ describe('TKF92 Model Tests', () => {
       const matrix = new TriadForwardMatrix(elimHMM, output);
       
       expect(matrix.logF).toHaveLength(output.length + 1);
-      expect(matrix.logF[0]).toHaveLength(13);
+      expect(matrix.logF[0]).toHaveLength(14);
       
       // Start state should have probability 1 at position 0
       expect(matrix.logF[0][TriadStateIndex.SS]).toBe(0);
@@ -767,11 +768,11 @@ describe('TKF92 Model Tests', () => {
       // (these are not in anchorSet but are recognized by buildTriadGapHMM via the
       // SS != anchor / EE != anchor short-circuit rule).
       const gapHMM = buildTriadGapHMM(triad, anchorSet, TriadStateIndex.SS, TriadStateIndex.EE);
-      // Gap states: sI, mI, iI, Ds, Dm, Di, Dd  (7 states); plus S^gap and E^gap
-      expect(gapHMM.numStates).toBe(9);
+      // Gap states: sJ, mI, iI, Ds, Dj, Dm, Di, Dd  (8 states); plus S^gap and E^gap
+      expect(gapHMM.numStates).toBe(10);
       expect(gapHMM.gapStates.sort()).toEqual([
-        TriadStateIndex.sI, TriadStateIndex.mI, TriadStateIndex.iI,
-        TriadStateIndex.Ds, TriadStateIndex.Dm, TriadStateIndex.Di, TriadStateIndex.Dd,
+        TriadStateIndex.sJ, TriadStateIndex.mI, TriadStateIndex.iI,
+        TriadStateIndex.Ds, TriadStateIndex.Dj, TriadStateIndex.Dm, TriadStateIndex.Di, TriadStateIndex.Dd,
       ].sort());
     });
 
@@ -780,9 +781,9 @@ describe('TKF92 Model Tests', () => {
       const anchorSet: ReadonlySet<TriadStateIndex> = new Set([TriadStateIndex.MM]);
       const gapHMM = buildTriadGapHMM(triad, anchorSet, TriadStateIndex.SS, TriadStateIndex.EE);
       // ID is null so eliminated by Schur, leaving:
-      //   sI, mI, iI, MD, IM, Ds, Dm, Di, Dd  (9 emitting gap states)
-      // plus S^gap and E^gap = 11 states.
-      expect(gapHMM.numStates).toBe(11);
+      //   sJ, mI, iI, MD, IM, Ds, Dj, Dm, Di, Dd  (10 emitting gap states)
+      // plus S^gap and E^gap = 12 states.
+      expect(gapHMM.numStates).toBe(12);
       expect(gapHMM.gapStates).toContain(TriadStateIndex.MD);
       expect(gapHMM.gapStates).toContain(TriadStateIndex.IM);
       expect(gapHMM.gapStates).not.toContain(TriadStateIndex.ID);

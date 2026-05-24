@@ -12,20 +12,77 @@ npm run test:stat      # only _stat_*.test.ts files
 npm run test:all       # everything (regular + stat)
 ```
 
-## Current suite
+## Current suite (17 tests as of 2026-05-23)
 
-| File | What it checks |
-|---|---|
-| `_stat_makeTKFLogLikelihood_vs_boss.test.ts` | Deduplicated brute-force enumeration of evolmoves Histories matches boss `--tkf92-*` and `--evolmoves-*` oracles to ~3 mn for log Z. |
-| `_stat_sigma_invariance.test.ts` | `Compose(\psi_{lm}, \psi_{mn}) = Compose(\statepath_{lm}, \statepath_{mn})` as SMIDE state paths — the σ-invariance that makes the augmented-MH involution work. |
-| `_stat_kernel_q_density.test.ts` | `SamplePaths`, `SampleMidpoint`, and `AlignNodes` empirical sampling frequencies match their analytical `log p` formulas. |
-| `_stat_alignnodes_gibbs.test.ts` (= `_stat_atomic_alignnodes_gibbs`) | Atomic single-branch `AlignNodes` Gibbs chain converges to the ν-singlet evolmoves-preset oracle. |
-| `_stat_alignsubtree_hr_consistency.test.ts` | The kernel's returned `logHastingsRatio` matches the LaTeX formula component-by-component to numerical noise (1e-9). |
-| `_stat_alignsubtree_always_accept.test.ts` | `AlignSubtree`-as-Gibbs (M-H disabled): chain stationary close to the proposal distribution. |
-| `_stat_involution_per_iter_density.test.ts` | Per-iter `log h_2` evaluated by the code at `splits[i].history_0` equals the per-iter density at the manually-constructed matched-reverse state (Δ = 0). |
-| `_stat_db_3leaf_Kinf.test.ts` | Full DB diagnostic on 3-leaf 01v10v1 fixture, K=∞, 200k iter: N(i→j_acc) ≈ N(j→i_acc) at marginal and per-rootNode. |
-| `_stat_db_3leaf_finiteK.test.ts` | Length-8 binary 3-leaf, K=2/4/∞: DB ratios at top cell pairs all close to 1 (model-free). |
-| `_stat_chain_vs_oracle_3leaf.test.ts` | Direct-chain π_emp matches target oracle on top cells + DB at top pair on 01v10v1 fixture. |
+Organised by category. "Status" = empirical outcome at the seed/iter
+documented at the top of the file. **PASS** means the assertion holds.
+**DIAG** means the test is a soft-assert diagnostic (reports only).
+
+### Foundation / oracle agreement
+
+| File | Status | What it checks |
+|---|---|---|
+| `_stat_makeTKFLogLikelihood_vs_boss.test.ts` | PASS | Deduplicated brute-force enumeration of evolmoves Histories matches boss `--tkf92-*` and `--evolmoves-*` oracles to ~3 mn for log Z. Pins `makeTKFLogLikelihood` to the standard TKF92 marginal. |
+
+### Per-component proposal-density correctness
+
+| File | Status | What it checks |
+|---|---|---|
+| `_stat_sigma_invariance.test.ts` | PASS | `Compose(\psi_{lm}, \psi_{mn}) = Compose(\statepath_{lm}, \statepath_{mn})` as SMIDE state paths — the σ-invariance that the augmented-MH involution rests on. Empirically holds for every sample. |
+| `_stat_kernel_q_density.test.ts` | PASS | `SamplePaths`, `SampleMidpoint`, and `AlignNodes` empirical sampling frequencies match their analytical `log p` formulas (regression pin: any drift in Q would now fail). |
+| `_stat_atomic_alignnodes_gibbs.test.ts` | PASS | Atomic single-branch `AlignNodes` Gibbs chain converges to the ν-singlet evolmoves-preset oracle. |
+| `_stat_alignsubtree_hr_consistency.test.ts` | PASS | The kernel's returned `logHastingsRatio` matches the LaTeX formula component-by-component to 1e-9. |
+| `_stat_alignsubtree_always_accept.test.ts` | PASS | `AlignSubtree`-as-Gibbs (M-H disabled): chain stationary close to the proposal distribution. |
+| `_stat_involution_per_iter_density.test.ts` | PASS | Per-iter `log h_2` evaluated by the code at `splits[i].history_0` equals the per-iter density at the manually-constructed matched-reverse state (Δ = 0). |
+
+### Per-move DB diagnostics (isolation)
+
+| File | Status | What it checks |
+|---|---|---|
+| `_stat_db_3leaf_Kinf.test.ts` | PASS | AlignSubtree alone, 3-leaf 01v10v1, K=∞, 200k iter: N(i→j_acc) ≈ N(j→i_acc) at marginal + per-rootNode level. |
+| `_stat_db_3leaf_finiteK.test.ts` | PASS | AlignSubtree alone, length-8 binary 3-leaf, K=2/4/∞: DB ratios at top cell pairs all close to 1. Model-free. |
+| `_stat_db_prunegraftalign.test.ts` | PASS | PruneGraftAlign alone, max \|log DB-ratio\| = 0.051 over reliable pairs. |
+| `_stat_db_prunegraft.test.ts` | PASS | PruneGraft alone (alignment-free SPR), ratios at 1.000/1.000 after `tryPruneGraftMove` was patched to enforce the LaTeX root-side / j-side convention. |
+| `_stat_chain_vs_oracle_3leaf.test.ts` | PASS | AlignSubtree alone, direct-chain π_emp matches target oracle on top cells (relErr ~1.5%); DB at top pair (ratio 1.004) on 01v10v1, seed 20260522, 200k iter. |
+
+### Mixed-move DB diagnostics (interaction)
+
+| File | Status | What it checks |
+|---|---|---|
+| `_stat_db_mixed_moves.test.ts` | **FAIL** | Production mix (alignSubtree:1.0, PGA:0.5, PG:0.5, treeScale:0.5, branchSlide:0.5), 100k iter, max \|log DB-ratio\| = 1.638 over reliable pairs. |
+| `_stat_db_mixed_labeled.test.ts` | DIAG | Same as above but with per-iter `(moveType, accepted)` recording. Per-move breakdown of accepted flux shows the imbalance concentrates in alignSubtree/PGA flux at state_A↔B and state_E↔F. |
+| `_stat_db_isolation_no_brlen.test.ts` | DIAG | Discrete-state moves only (treeScale + branchSlide DISABLED, alignSubtree + PGA + PG with logScaleBound=0): tests whether the continuous-aux moves are the source of mixed-move DB imbalance. |
+| `_stat_db_multichain.test.ts` | DIAG | 4 chains × 50k iter from same h_0, different seeds. Per-state π_emp CV < 7%, per-pair DB-ratio CV 0.03–0.24. Consistent across chains is concerning (= either deep metastability from shared h_0 or kernel bug). |
+| `_stat_db_mixed_labeled_long.test.ts` | DIAG | 1M-iter version of `_stat_db_mixed_labeled` with checkpoints every 100k iter. Discriminates slow-mixing (DB ratios tighten with N) from kernel bug (stay stuck). **IN FLIGHT.** |
+
+## What the failing mixed-move test means
+
+`_stat_db_mixed_moves.test.ts` fails the DB diagnostic (max \|log\| =
+1.638), but every per-move-type DB test (`_stat_db_3leaf_Kinf`,
+`_stat_db_prunegraftalign`, `_stat_db_prunegraft`,
+`_stat_chain_vs_oracle_3leaf`) passes.
+
+NB: The per-move tests have their OWN inline (i, j, x, l, n) sampling
+that mirrors the runner — they invoke `PruneGraftAlign` / `PruneGraft`
+directly, not via `runMCMC`. So they verify the LaTeX H-R formula
+under one specific sampling scheme but do NOT verify that
+`runMCMC`'s scheme satisfies DB at the mixed-chain level.
+
+Three live hypotheses:
+
+1. **Slow mixing of the mixed-move chain on the 3-leaf fixture.** All
+   chains in `_stat_db_multichain` start from the same `h_0`; could
+   share metastable mode early. Distinguishing test:
+   `_stat_db_mixed_labeled_long` (1M iter, checkpointed).
+2. **Cross-move bookkeeping interaction** that no single-move test
+   exercises (e.g., a TreeScaling or BranchSliding HR convention
+   mismatch when interleaved with discrete-state moves). Distinguishing
+   test: `_stat_db_isolation_no_brlen` (discrete moves only).
+3. **Real kernel bug** in one of the mixed-move kernels that doesn't
+   manifest when run alone (because the per-move chain stays in a
+   restricted subspace where the bug is invisible). No clean
+   distinguishing test yet; would be the remaining hypothesis if both
+   (1) and (2) are ruled out.
 
 ## What "DB diagnostic" means
 
@@ -55,12 +112,89 @@ break detailed balance (which is most kernel bugs but not all —
 e.g., a wrong target distribution that the kernel correctly
 samples from would pass DB but fail chain-vs-oracle).
 
+## State fingerprinting for DB
+
+All DB tests use a discrete-state fingerprint:
+
+```
+stateKey = topologyKey(history) :: alignmentKey(history)
+```
+
+where `topologyKey` is the sorted bipartition set (unrooted tree
+shape) and `alignmentKey` is the multi-leaf partial-order MSA cell
+key (set of all 2+-leaf match-column tuples with leaf positions).
+This marginalises away the continuous auxiliary variables (branch
+lengths) and the internal-node sequence states, leaving only the
+target's marginal posterior on (topology × alignment).
+
+## Planned schedule
+
+### Next 1–2 days (in flight)
+
+- **`_stat_db_mixed_labeled_long`** (1M iter, ETA ~14:07 PDT
+  2026-05-23). When done: report per-checkpoint DB ratio trajectory.
+  If ratios tighten toward 1 with N, mixed-move failure was mixing;
+  if they stay stuck near current values, it's structural.
+
+### Conditional on long-iter result
+
+If long-iter **tightens** → close the investigation, document mixing
+limits in `SESSION-HANDOFF.md`, mark `_stat_db_mixed_moves` as
+expected-to-pass-at-N=10M (and adjust the test or add a wider-tolerance
+variant). Move to test schedule "Future".
+
+If long-iter **stays stuck** → escalate:
+- **`_stat_db_pga_plus_pg`**: pairwise isolation. Run mixed
+  (PGA + PG only, no treeScale/branchSlide/alignSubtree). If clean,
+  the interaction is between alignSubtree and one of PGA/PG; if
+  broken, the interaction is between PGA and PG.
+- **`_stat_db_alignsubtree_plus_pga`**: alignSubtree + PGA only.
+  Similar logic.
+- **`_stat_db_alignsubtree_plus_treescale`**: alignSubtree +
+  TreeScaling only. Tests interaction between continuous aux and
+  alignment-rewind.
+- **`_stat_db_alignsubtree_plus_branchslide`**: alignSubtree +
+  BranchSliding only. Same.
+
+Combinatorial coverage (rounds of 2-move tests) will localise to a
+single offending pair.
+
+### Future (separate tracks)
+
+#### Convergence / mixing diagnostics
+- **`_stat_rhat_per_state`**: Gelman–Rubin R-hat per top state across
+  4 chains. Numerical R-hat > 1.1 on any state = unconverged.
+- **`_stat_ess_per_state`**: per-state effective sample size from the
+  binary `inState` indicator series. Combined with autocorrelation
+  decay timescale, gives per-state mixing time estimates.
+
+#### Stress / robustness
+- **`_stat_db_4leaf`**: 4-leaf fixture(s) for per-move DB. Are the
+  3-leaf passes a small-state-space artifact?
+- **`_stat_db_long_sequences`**: same 3-leaf topology but length ~50.
+  Tests numerics under longer triad gap blocks and larger alignment
+  spaces.
+- **`_stat_db_no_indels`**: indel rate ≈ 0; reduces problem to
+  alignment-fixed sequence sampling, isolates substitution-only DP.
+
+#### Targeted correctness pins
+- **`_stat_treescale_db_alone`**: TreeScaling alone on a fixture with
+  branch-length-only posterior structure.
+- **`_stat_branchslide_db_alone`**: BranchSliding alone, same.
+- **`_stat_simulator_prior_match`**: forward simulator draws match
+  prior marginals at moderate N.
+
+#### Tier 2 (effectiveness) experiments
+- **Synthetic recovery grid**: tracked under task #15.
+- **BAliBASE / posterior-predictive**: documented in
+  `doc/plans/experimental-plan.md`.
+
 ## When to run
 
 - Locally: before merging anything that touches `AlignSubtree`,
   `AlignNodes`, `SampleMidpoint`, `SamplePaths`, `logSplitAndAlignProb`,
   `logSampledMidpointPathProb`, `MakePairGuide`, `MakeEnvelope`, or
-  the H-R machinery in `mcmc.ts`.
+  the H-R machinery in `mcmc.ts` / `mcmc-runner.ts`.
 - CI: nightly or on PRs tagged `mcmc-touched`.
 
 ## Adding a new statistical test
@@ -74,3 +208,4 @@ samples from would pass DB but fail chain-vs-oracle).
 4. If you need a chain-vs-oracle assertion, document the finite-N
    limitations and use bounds wide enough to accommodate Monte Carlo
    noise + slow mixing.
+5. Add the test to the appropriate section of this document.

@@ -277,11 +277,37 @@ function reachableFromExcludingEdge(
  * Attempt a PruneGraft or PruneGraftAlign move.
  *
  * Implements the LaTeX `\prunegraftalign` / `\prunegraft` node selection
- * with the convention that `i` is the neighbor of `j` closer to `rootNode`
- * and `l` is the endpoint of the target branch closer to `j`.  This
- * convention is required by the algorithms (see `\prunegraft` line 2940:
- * the composition $(a_{jl} \compose a_{lm})^T$ requires `l` to be on the
- * tree path from `j` to the new midpoint `m`).
+ * Per the LaTeX `\prunegraftalign` and `\prunegraft` Conventions (doc/tex/main.tex
+ * §"Subtree prune and regraft with alignment" / §"…without alignment"):
+ *
+ *   - `j` is the internal node from which `x` is pruned.
+ *   - `(l, n)` is the target branch, located in the connected component of
+ *     `tree \ {(j, x)}` that contains `j` (i.e. on the opposite side of `j` from `x`).
+ *   - `i` is the neighbor of `j` on the path from `j` to `(l, n)`.  Purely geometric;
+ *     no choice of root node ρ is involved.  In particular, ρ does NOT appear in
+ *     `\prunegraftalign` or `\prunegraft` and does not affect the Hastings ratio:
+ *     by TKF92 reversibility (LaTeX §"The likelihood function"), the joint pair
+ *     HMM and the marginal likelihood are root-independent, so any auxiliary
+ *     "root" needed internally for path orientation in `\samplepaths` carries
+ *     a proposal density of 1 (uniform over a state-invariant candidate set in
+ *     forward and reverse), and the corresponding term in the H-R cancels.
+ *   - `k` is the third neighbor of `j` (the sibling of `x` when `i` plays the
+ *     role of parent).
+ *   - `l` is the endpoint of `(l, n)` reachable from `j` without crossing `(l, n)`;
+ *     `n` is the other.
+ *
+ * Sampling procedure (LaTeX §"Subtree prune and regraft with alignment", line ~3087):
+ *   1. Draw `j` uniformly from internal nodes of degree ≥ 3 (probability 1/|internal|).
+ *   2. Draw `x` uniformly from `j`'s three neighbors (probability 1/3).
+ *   3. Compute the (i, k)-subtree (branches reachable from `j` without crossing
+ *      `(j, x)`); draw the target branch uniformly from it (probability 1/|T_{ik}|).
+ *   4. Identify `i` and `l` geometrically from `(j, x, target)` (deterministic).
+ *
+ * Length correction (LaTeX line ~3097): the Hastings ratio returned by
+ * `PruneGraftAlign`/`PruneGraft` is multiplied by `l_ik / l_ln`, where `l_ik`
+ * is the merged-branch length in the forward direction (= `l_ij + l_jk`).
+ * This is the Jacobian of the uniform-`u` parameterisation of the new midpoint
+ * position `l_lm = u * l_ln`.
  */
 function tryPruneGraftMove(
     rng: RandomNumberGenerator,
@@ -292,7 +318,9 @@ function tryPruneGraftMove(
     withAlignment: boolean
 ): { h_prime: History; accepted: boolean } {
     const nodes = GetTreeNodes(history.tree);
-    // Find internal nodes with degree >= 3 (have parent + 2 children)
+
+    // Step 1: pick j uniformly from internal nodes (degree ≥ 3).
+    // No root-node filter — j-eligibility is purely degree-based.
     const internalNodes: Node[] = [];
     for (const n of nodes) {
         if (degree(n, history.tree) >= 3) {
@@ -300,18 +328,9 @@ function tryPruneGraftMove(
         }
     }
     if (internalNodes.length < 1) return { h_prime: history, accepted: false };
+    const j = internalNodes[Math.floor(rng() * internalNodes.length)];
 
-    // Find root (convention: highest node index)
-    const allNodes = Array.from(nodes);
-    const rootNode = allNodes[allNodes.length - 1];
-
-    // Pick random internal node j; must not equal rootNode for the
-    // "i closer to root than j" convention to be well-defined.
-    const eligibleJ = internalNodes.filter(n => n !== rootNode);
-    if (eligibleJ.length < 1) return { h_prime: history, accepted: false };
-    const j = eligibleJ[Math.floor(rng() * eligibleJ.length)];
-
-    // Get neighbors of j
+    // Get j's three neighbors.
     const neighbors: Node[] = [];
     for (const bk of history.tree) {
         const [u, v] = parseBranch(bk);
@@ -320,61 +339,62 @@ function tryPruneGraftMove(
     }
     if (neighbors.length < 3) return { h_prime: history, accepted: false };
 
-    // LaTeX convention: `i` is the neighbor of `j` on the path to `rootNode`
-    // (= the neighbor of `j` such that `rootNode` is reachable from it
-    // without crossing the (j, neighbor) edge).
+    // Step 2: pick x uniformly from j's three neighbors.
+    const xIdx = Math.floor(rng() * neighbors.length);
+    const x = neighbors[xIdx];
+
+    // Step 3: target branch must be in the (i, k)-subtree, i.e. reachable
+    // from j without crossing (j, x).  Build candidate set.
+    const reachableFromJSansX = reachableFromExcludingEdge(history.tree, j, makeBranchKey(j, x));
+    const candidateBranches: BranchKey[] = [];
+    for (const bk of history.tree) {
+        const [u, v] = parseBranch(bk);
+        // Exclude branches adjacent to j and branches in the x-subtree.
+        if (u === j || v === j) continue;
+        if (!reachableFromJSansX.has(u) || !reachableFromJSansX.has(v)) continue;
+        candidateBranches.push(bk);
+    }
+    if (candidateBranches.length === 0) return { h_prime: history, accepted: false };
+    const targetBranch = candidateBranches[Math.floor(rng() * candidateBranches.length)];
+
+    // Step 4: identify i geometrically.  i = the neighbor of j on the path from
+    // j to the target branch.  Equivalently, the unique non-x neighbor of j
+    // whose "without-(j,nb)" reachable set intersects the target branch.
+    const [tEndA, tEndB] = parseBranch(targetBranch);
     let i: Node | null = null;
     for (const nb of neighbors) {
+        if (nb === x) continue;
         const reachable = reachableFromExcludingEdge(history.tree, nb, makeBranchKey(j, nb));
-        if (reachable.has(rootNode)) {
+        if (reachable.has(tEndA) || reachable.has(tEndB)) {
             i = nb;
             break;
         }
     }
     if (i === null) return { h_prime: history, accepted: false };
+    // k is the remaining neighbor (not i, not x).
+    const k = neighbors.find(nb => nb !== i && nb !== x)!;
 
-    // Remaining two neighbors are `x` (to be pruned) and `k` (its sibling).
-    // Randomly choose which is x.
-    const remainingNeighbors = neighbors.filter(nb => nb !== i);
-    const xIdx = Math.floor(rng() * remainingNeighbors.length);
-    const x = remainingNeighbors[xIdx];
-    const k = remainingNeighbors[1 - xIdx];
-
-    // Pick a target branch (l,n) from the candidate set: branches not
-    // adjacent to j.
-    const candidateBranches: BranchKey[] = [];
-    for (const bk of history.tree) {
-        const [u, v] = parseBranch(bk);
-        if (u !== j && v !== j) {
-            candidateBranches.push(bk);
-        }
-    }
-    if (candidateBranches.length === 0) return { h_prime: history, accepted: false };
-
-    const targetBranch = candidateBranches[Math.floor(rng() * candidateBranches.length)];
-
-    // LaTeX convention: `l` is the endpoint of `targetBranch` on `j`'s side
-    // (= reachable from `j` without crossing `targetBranch`).  `n` is the other.
+    // Identify l, n: l is the endpoint of targetBranch reachable from j
+    // without crossing targetBranch.
     const reachableFromJ = reachableFromExcludingEdge(history.tree, j, targetBranch);
-    const [uEnd, vEnd] = parseBranch(targetBranch);
     let l: Node, n: Node;
-    if (reachableFromJ.has(uEnd)) {
-        l = uEnd; n = vEnd;
-    } else if (reachableFromJ.has(vEnd)) {
-        l = vEnd; n = uEnd;
+    if (reachableFromJ.has(tEndA)) {
+        l = tEndA; n = tEndB;
+    } else if (reachableFromJ.has(tEndB)) {
+        l = tEndB; n = tEndA;
     } else {
-        // Both endpoints reachable only via targetBranch — shouldn't happen for a tree
+        // Both endpoints reachable only via targetBranch — shouldn't happen for a tree.
         return { h_prime: history, accepted: false };
     }
 
-    // Sample graft position: l_lm = u * l_ln
+    // Sample graft position: l_lm = u * l_ln (uniform u ∈ [0, 1]).
     const l_ln = history.branchLength.get(targetBranch)!;
     const u = rng();
     const l_lm = u * l_ln;
     const l_jx = history.branchLength.get(makeBranchKey(j, x))!;
-    const l_mx = l_jx; // Keep same branch length for x
+    const l_mx = l_jx; // Keep x's branch length the same.
 
-    // Length correction factor: l_ik / l_ln
+    // Length correction factor: l_ik / l_ln (LaTeX line ~3097).
     const l_ij = history.branchLength.get(makeBranchKey(i, j))!;
     const l_jk = history.branchLength.get(makeBranchKey(j, k))!;
     const logLengthCorrection = Math.log(l_ij + l_jk) - Math.log(l_ln);
