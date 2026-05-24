@@ -56,42 +56,42 @@ PAIR_FLAGS=(--pair-sep ":" --pair-delim "{}")
 
 echo "# Emitting raw symbolic machines..."
 
-"${BOSS}" --evolmoves-root-unary-id     > "${RAW}/root_unary_id.json"
-"${BOSS}" --evolmoves-branch-unary-id   > "${RAW}/branch_unary_id.json"
-"${BOSS}" --evolmoves-root-binary-jc    > "${RAW}/root_binary_jc.json"
-"${BOSS}" --evolmoves-branch-binary-jc  > "${RAW}/branch_binary_jc.json"
-"${BOSS}" --evolmoves-root-dna-jc       > "${RAW}/root_dna_jc.json"
-"${BOSS}" --evolmoves-branch-dna-jc     > "${RAW}/branch_dna_jc.json"
+"${BOSS}" --tkf92-root-unary-id     > "${RAW}/root_unary_id.json"
+"${BOSS}" --tkf92-branch-unary-id   > "${RAW}/branch_unary_id.json"
+"${BOSS}" --tkf92-root-binary-jc    > "${RAW}/root_binary_jc.json"
+"${BOSS}" --tkf92-branch-binary-jc  > "${RAW}/branch_binary_jc.json"
+"${BOSS}" --tkf92-root-dna-jc       > "${RAW}/root_dna_jc.json"
+"${BOSS}" --tkf92-branch-dna-jc     > "${RAW}/branch_dna_jc.json"
 
 # Composition pattern documented at machineboss.org/phylogeny/:
 # the root generator is composed (via '=>') with the bracketed
 # (branch_transducer + phylo-tree-string) sub-expression.
-"${BOSS}" "${PAIR_FLAGS[@]}" --evolmoves-root-unary-id '=>' \
+"${BOSS}" "${PAIR_FLAGS[@]}" --tkf92-root-unary-id '=>' \
           --begin \
-            --evolmoves-branch-unary-id \
+            --tkf92-branch-unary-id \
             --phylo-tree-string '(A,B);' \
           --end \
         > "${RAW}/tree_AB_unary_id.json"
 
-"${BOSS}" "${PAIR_FLAGS[@]}" --evolmoves-root-binary-jc '=>' \
+"${BOSS}" "${PAIR_FLAGS[@]}" --tkf92-root-binary-jc '=>' \
           --begin \
-            --evolmoves-branch-binary-jc \
+            --tkf92-branch-binary-jc \
             --phylo-tree-string '(A,B);' \
           --end \
         > "${RAW}/tree_AB_binary_jc.json"
 
-"${BOSS}" "${PAIR_FLAGS[@]}" --evolmoves-root-dna-jc '=>' \
+"${BOSS}" "${PAIR_FLAGS[@]}" --tkf92-root-dna-jc '=>' \
           --begin \
-            --evolmoves-branch-dna-jc \
+            --tkf92-branch-dna-jc \
             --phylo-tree-string '(A,B);' \
           --end \
         > "${RAW}/tree_AB_dna_jc.json"
 
 # 3-leaf machines for multi-leaf constrained-DP testing.
 # Tree shape: ((A,B)P, C)R — inner pair (A,B) under P, outer with C.
-"${BOSS}" "${PAIR_FLAGS[@]}" --evolmoves-root-binary-jc '=>' \
+"${BOSS}" "${PAIR_FLAGS[@]}" --tkf92-root-binary-jc '=>' \
           --begin \
-            --evolmoves-branch-binary-jc \
+            --tkf92-branch-binary-jc \
             --phylo-tree-string '((A,B)P,C)R;' \
           --end \
         > "${RAW}/tree_ABC_binary_jc.json"

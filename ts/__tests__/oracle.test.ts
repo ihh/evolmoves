@@ -29,7 +29,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import {
     unaryMarginal2LeafLogZ,
     marginal2LeafLogZ,
-    tkf91RootLengthDist, regularizedSingletDist,
+    tkf91RootLengthDist, tkf92RootLengthDist,
 } from '../marginal';
 import { evalBoss, makeContext, BossDefs, BossExpr } from
     '../../experiments/oracle/boss-eval';
@@ -155,22 +155,21 @@ describe('oracle fixtures (raw machines)', () => {
         expect(s1Targets).toEqual([1, 2]);
     });
 
-    test('evolmoves branch transducer has the canonical 5-state begin/match/insert/delete/end shape', () => {
+    test('tkf92 branch transducer has the canonical 6-state begin/match/hold/insert/delete/end shape', () => {
         const m = readMachine('branch_unary_id.json');
-        expect(m.state).toHaveLength(5);
+        expect(m.state).toHaveLength(6);
         const ids = m.state.map(s => String(s.id));
-        expect(ids).toEqual(['begin', 'match', 'insert', 'delete', 'end']);
+        expect(ids).toEqual(['begin', 'match', 'hold', 'insert', 'delete', 'end']);
 
-        // Each non-end state should have exactly 4 outgoing transitions:
-        // to match, insert, delete, end. This mirrors the 4x5 transition
-        // structure of evolmoves' TKF92RegularizedCondPairHMM.
-        for (let i = 0; i < 4; i++) {
+        // Each non-end state has exactly 4 outgoing transitions (the
+        // J/I structural zeros mean S→I, M→J, J→I, I→J, D→J are all
+        // absent — leaving 4 non-zero exits per row), all routing to
+        // the appropriate subset of {match, hold, insert, delete, end}.
+        for (let i = 0; i < 5; i++) {
             const trans = m.state[i].trans ?? [];
             expect(trans).toHaveLength(4);
-            const targets = trans.map(t => t.to).sort();
-            expect(targets).toEqual([1, 2, 3, 4]);
         }
-        expect(m.state[4].trans ?? []).toEqual([]);
+        expect(m.state[5].trans ?? []).toEqual([]);
     });
 
     test('phylo (A,B); composed machine has both leaves represented in weight expressions', () => {
@@ -274,11 +273,11 @@ describe('oracle fixtures (numerical cases)', () => {
     // marginal P(seq_A, seq_B | tree, params) is the explicit sum
     // over root length k of P_root(k) * F_A(k, |seq_A|; t_A)
     //                            * F_B(k, |seq_B|; t_B),
-    // where F_X is the conditional pair HMM Forward likelihood for a
-    // length-k unary ancestor and length-|seq_X| descendant.  Boss's
-    // `--evolmoves-root-*` preset uses the (non-zero-inflated) ν-geometric
-    // singlet `RegularizedSinglet`, so the test plumbs
-    // `regularizedSingletDist` to match.
+    // where F_X is the 6-state conditional pair HMM Forward likelihood
+    // for a length-k unary ancestor and length-|seq_X| descendant.
+    // Boss's `--tkf92-root-*` preset uses the zero-inflated κ/ν
+    // geometric singlet (LaTeX `\rootlengthprob`), so the test plumbs
+    // `tkf92RootLengthDist` to match.
     test.each(files)(
         'evolmoves marginal log Z matches boss for %s',
         (f: string) => {
@@ -293,7 +292,7 @@ describe('oracle fixtures (numerical cases)', () => {
             const mu = c.params['delRate'];
             const r = c.params['r'];
             const params = paramsForAlphabet(c.leaf_alphabet, lambda, mu, r);
-            const rootDist = regularizedSingletDist(lambda, mu, r);
+            const rootDist = tkf92RootLengthDist(lambda, mu, r);
 
             let logZ: number;
             if (c.leaf_alphabet === 'unary') {

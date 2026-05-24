@@ -90,9 +90,9 @@ EOF
 }
 
 echo "# Codegen rust-oracle crates (boss=${BOSS})..."
-codegen_one tree_AB_unary_id   --evolmoves-root-unary-id   --evolmoves-branch-unary-id   '(A,B);'
-codegen_one tree_AB_binary_jc  --evolmoves-root-binary-jc  --evolmoves-branch-binary-jc  '(A,B);'
-codegen_one tree_AB_dna_jc     --evolmoves-root-dna-jc     --evolmoves-branch-dna-jc     '(A,B);'
-codegen_one tree_ABC_binary_jc --evolmoves-root-binary-jc  --evolmoves-branch-binary-jc  '((A,B)P,C)R;'
+codegen_one tree_AB_unary_id   --tkf92-root-unary-id   --tkf92-branch-unary-id   '(A,B);'
+codegen_one tree_AB_binary_jc  --tkf92-root-binary-jc  --tkf92-branch-binary-jc  '(A,B);'
+codegen_one tree_AB_dna_jc     --tkf92-root-dna-jc     --tkf92-branch-dna-jc     '(A,B);'
+codegen_one tree_ABC_binary_jc --tkf92-root-binary-jc  --tkf92-branch-binary-jc  '((A,B)P,C)R;'
 
 echo "# Done.  Use experiments/oracle/_emit_log_z_exact.py to refresh fixtures."
