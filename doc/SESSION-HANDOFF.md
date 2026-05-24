@@ -1,4 +1,8 @@
-# Session handoff — AlignSubtree investigation resolved
+# Session handoff — AlignSubtree investigation REOPENED on direct-repeat fixture
+
+**Status as of 2026-05-24.** Previously claimed resolved in 2026-05-23
+based on DB tests at K=2/4/∞ on the 01v10v1 fixture, but a new direct-
+repeat fixture exposes a stable bias. See "2026-05-24 update" below.
 
 **Status as of 2026-05-23.** Continuation of the investigation
 documented in `doc/archive/SESSION-HANDOFF-2026-05-19.md`.
@@ -163,3 +167,115 @@ These directions were explored during the investigation and ruled out:
 5. **Per-commit `npm test` should stay fast.** Statistical tests go
    under `_stat_*`. Run `npm run test:stat` before merging anything
    that touches the MCMC kernel.
+
+---
+
+## 2026-05-24 update — DIRECT-REPEAT FIXTURE EXPOSES A STABLE BIAS
+
+A new bimodal direct-repeat test fixture (`marginal_3leaf_lam008_..._
+0101v01v01.json`) — three leaves with a duplicated motif in X (X=0101,
+Y=01, Z=01) — exposes a stable TV=0.565 mismatch between chain
+empirical and chain target, that persists at 100k iter. The previous
+01v10v1 fixture (no direct repeats) does NOT have this structure and
+its DB diagnostics passed.
+
+### Established by this session
+
+1. **The mismatch is NOT a chain-vs-boss model-definition difference.**
+   Direct brute-force on the bimodal fixture, bucketed by
+   `multiLeafMatchKey` (matched-residue-tuple-set, ≥2 leaves), gives:
+
+   | bucket | P_chain | P_boss | Δ |
+   |---|---|---|---|
+   | M1, M2 (X-motif↔BC) | 0.3553 | 0.3547 | -0.00019 |
+   | M3 (mixed)          | 0.1868 | 0.1865 | -0.00017 |
+   | M4, M5 (split B+C)  | 0.0165 | 0.0165 | -0.00156 |
+
+   Chain analytical = boss analytical to 0.001 nat per bucket on all
+   top-mass buckets. Driver:
+   `ts/experiments/diag-bimodal-perbucket-vs-boss.ts`.
+
+2. **The correct chain-vs-boss equivalence class is matched-residue-
+   tuple set** (subsets of leaves of size ≥ 2 with cursor positions),
+   NOT leaf-MSA-string. The chain's `logPairAlignGapProb` sums out
+   indel orderings via 2F1; boss enumerates them. At the
+   matched-tuple-set level these match. Driver:
+   `ts/experiments/diag-2leaf-matched-pair-equivalence.ts`. Verified
+   on 2-leaf and small 3-leaf fixtures.
+
+3. **The empty-match-set bucket has a ~0.2-1.3 nat chain-vs-boss
+   residual** that does NOT shrink with maxTotalCols. Origin
+   unknown but doesn't affect any match-rich posterior mass — only
+   the all-gap-columns bucket. Worth investigating separately.
+
+4. **MCMC kernel bug confirmed by H-R drilldown.** Driver:
+   `ts/experiments/diag-bimodal-hr-breakdown.ts`. Per-(src,tgt) bucket
+   pair logHR statistics show:
+   - Per-history Δlogπ between M1 (23 histories at logπ≈-15.5 each)
+     and M4 (1 history at logπ≈-15.6) is ~0.  The 3-nat bucket
+     ratio comes purely from cardinality.
+   - **rewindLogHR is asymmetric**: M1→M4 = -0.789, M4→M1 = +1.105
+     (sum -1.9 nat per pair, should sum to 0 for DB).
+   - **Total logHR asymmetric**: M1→M4 = -0.783, M4→M1 = +0.040
+     (sum -0.74 per pair).
+   - **M4→M1 reverse selects atypically low-mass M1 histories**
+     (mean logπ(h')=-16.7 vs typical M1 logπ=-15.5).
+
+5. **Result of cardinality structure**: M1 bucket = 23 distinct
+   histories at equal logπ; M4 bucket = ~1.18 histories. For correct
+   stationary, chain must visit M1-class histories 23× more often
+   than M4-class. Empirically it visits them at roughly equal rate.
+
+### What this means
+
+This is a regression-or-newly-discovered bug specific to fixtures
+where (a) different alignment buckets have very different cardinality
+of underlying histories, AND (b) the chain's H-R doesn't compensate.
+
+The 2026-05-23 DB diagnostic tests on 01v10v1 used a fixture without
+strong cardinality contrast across buckets, and so didn't detect this.
+
+### Open questions for next session
+
+1. **Is `rewindLogHR` correctly computed?** It currently sums per-
+   split `log_h2 - log_h1` from `AlignSubtreeRewindSplits`. The
+   asymmetry suggests it's missing a term that captures the
+   cardinality of histories per bucket. Could be a missing
+   `(degree-1) * log P_sng` factor on rewind, or similar.
+
+2. **Pick one (h_M1, h_M4) pair and verify per-pair logHR sums to 0.**
+   If MH-construction is right at the (h, h') level, the bug is in
+   how the chain explores pairs (selection bias). If MH is wrong at
+   pair level, the H-R formula has a missing term.
+
+3. **The 0.2-1.3 nat empty-match-set residual**: separate issue,
+   could indicate brute-force-side undercount or a real model
+   discrepancy. Probably not the bimodal-bias culprit.
+
+### Drivers committed this session
+
+- `ts/experiments/diag-bimodal-perbucket-vs-boss.ts` — chain
+  brute-force vs boss at multiLeafMatchKey level on bimodal fixture.
+  Decisive evidence chain target = boss target.
+- `ts/experiments/diag-bimodal-history-target-breakdown.ts` — per-
+  history `makeTKFLogLikelihood` explicit-formula verification.
+- `ts/experiments/diag-bimodal-hr-breakdown.ts` — per-(src,tgt)
+  bucket-pair logHR component statistics with onProposal hook.
+- `ts/experiments/diag-2leaf-perbucket-vs-boss.ts` and
+  `diag-3leaf-perbucket-vs-boss.ts` — leaf-MSA-string-level
+  comparison (shows the equivalence-class issue).
+- `ts/experiments/diag-2leaf-matched-pair-equivalence.ts` and
+  `diag-3leaf-multileafkey-equivalence.ts` — coarsened-by-matched-
+  tuple comparison (shows chain ≈ boss on match-rich buckets).
+- `experiments/oracle/verify_boss_phylo_composition.py` — boss
+  machine structural projection.
+
+### Methodology corrections vs prior handoff
+
+- The prior handoff's "AlignSubtree is empirically correct" claim
+  was based on the 01v10v1 fixture which lacks strong cardinality
+  contrast. Direct-repeat fixtures expose the latent issue.
+- DB diagnostic at top transition pairs (1% level) on a fixture
+  without strong cardinality contrast is NOT sufficient to verify
+  correctness. Needs fixtures with M1-class vs M4-class
+  bucket-cardinality asymmetry.
