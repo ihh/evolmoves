@@ -4,7 +4,7 @@ import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, 
 import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
 import { MSA, ColumnResidues, GetPair } from "./msa";
 import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
-import { TKF92Params, TKF92JointPairHMM, TKF92CondPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, TriadGapBlockMatrix, buildTriadGapHMM, MidAlphabetSymIndex, tkf92MarginalLengthLogProb } from "./tkf";
+import { TKF92Params, TKF92JointPairHMM, TKF92CondPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, TriadGapBlockMatrix, buildTriadGapHMM, MidAlphabetSymIndex, tkf92MarginalLengthLogProb, CondPairStateIndex } from "./tkf";
 import { ComposeSmideStatePaths, SmideForwardMatrix, SmideStatePath, TransposeSmideStatePath, SmideStateIndex } from "./smide";
 import { ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
 
@@ -377,7 +377,26 @@ export function SampleMidpoint(
   const { path: restoredTrace, logProb: logRestoredProb } = TriadRestoreNullState (triadHMM, reducedTrace, rng);
   const [phi_lm, phi_mn] = SplitTriadPath(restoredTrace);
   const a_lm = StatePathToPairAlign (joint, phi_lm);
-  const a_mn = StatePathToPairAlign (cond, phi_mn);
+  // SplitTriadPath returns phi_mn in SmideStateIndex (5-state) for
+  // backwards-compatibility with ComposeTriadPath / logSampledMidpoint-
+  // PathProb.  But the cond HMM is post-migration 6-state, and its
+  // stateTypeFn would reinterpret indices ≥ 2 incorrectly (SmideStateD=3
+  // → CondPairStateI=3; SmideStateE=4 → CondPairStateD=4).  Translate
+  // index-by-index here.  Both SmideStateI and CondPairStateI are
+  // StateTypeI, so J vs I distinction (irrelevant to alignment
+  // construction) is collapsed; the alignment still has correct x/y
+  // counts and pair positions.
+  const phi_mn_cond: CondPairStateIndex[] = phi_mn.map(s => {
+    switch (s) {
+      case SmideStateIndex.SmideStateS: return CondPairStateIndex.CondPairStateS;
+      case SmideStateIndex.SmideStateM: return CondPairStateIndex.CondPairStateM;
+      case SmideStateIndex.SmideStateI: return CondPairStateIndex.CondPairStateI;
+      case SmideStateIndex.SmideStateD: return CondPairStateIndex.CondPairStateD;
+      case SmideStateIndex.SmideStateE: return CondPairStateIndex.CondPairStateE;
+      default: throw new Error(`Unexpected SMIDE state ${s} in phi_mn`);
+    }
+  });
+  const a_mn = StatePathToPairAlign (cond, phi_mn_cond);
 
   const seqLen_m = DescendantLength (joint, phi_lm);
   const h_m = SplitBranch(l,m,n,h_ln,t_lm,t_mn,seqLen_m,a_lm,a_mn);
@@ -675,23 +694,8 @@ export function logSampledMidpointAlignProb(
   const blocksNum = anchorWalkLM(pairwise_lm, pairwise_mn, seqLen_l, seqLen_m, seqLen_n);
   const blocksDen = anchorWalkLN(pairwise_ln, seqLen_l, seqLen_n);
 
-  try {
-    return sumGapBlockProbs(triadHMM, ANCHOR_SET_NUM, blocksNum)
-         - sumGapBlockProbs(triadHMM, ANCHOR_SET_DEN, blocksDen);
-  } catch (e) {
-    const lmPairs = pairwise_lm.getPairs().map(([li, mi]) => `(${li},${mi})`).join(' ');
-    const mnPairs = pairwise_mn.getPairs().map(([mi, ni]) => `(${mi},${ni})`).join(' ');
-    const lnPairs = pairwise_ln.getPairs().map(([li, ni]) => `(${li},${ni})`).join(' ');
-    throw new Error(
-      `logSampledMidpointAlignProb ${(e as Error).message} | ` +
-      `l=${l}, m=${m}, n=${n}, ` +
-      `seqLen_l=${seqLen_l}, seqLen_m=${seqLen_m}, seqLen_n=${seqLen_n}, ` +
-      `pairwise_lm[size=${pairwise_lm.size()}]={${lmPairs}}, ` +
-      `pairwise_mn[size=${pairwise_mn.size()}]={${mnPairs}}, ` +
-      `pairwise_ln[size=${pairwise_ln.size()}]={${lnPairs}}, ` +
-      `blocksNum=${JSON.stringify(blocksNum)}, blocksDen=${JSON.stringify(blocksDen)}`
-    );
-  }
+  return sumGapBlockProbs(triadHMM, ANCHOR_SET_NUM, blocksNum)
+       - sumGapBlockProbs(triadHMM, ANCHOR_SET_DEN, blocksDen);
 }
 
 
@@ -720,10 +724,14 @@ function sumGapBlockProbs(
     prev = block.anchor;
   }
 
-  // Diagnostic (2026-05-24): negative dMax/sMax → TriadGapBlockMatrix
-  // allocates empty arrays and crashes at logF[0][0][S]=0.  Throw with
-  // the offending block list rather than silently crash so the upstream
-  // caller (PruneGraft/PruneGraftAlign/AlignNodes etc) is identifiable.
+  // Permanent safeguard: negative dMax or sMax indicates an upstream
+  // bug producing an out-of-range pairwise alignment.  Pre-fix this
+  // happened when SampleMidpoint fed a SmideStateIndex path to a
+  // 6-state CondPairHMM, causing index reinterpretation and y-positions
+  // exceeding seqLen_n (see commit message for the iter-16629 / dMax<0
+  // fix, 2026-05-24).  Keep this throw so any future regression
+  // surfaces cleanly rather than crashing inside TriadGapBlockMatrix's
+  // empty-array indexing.
   for (const [key, { dMax, sMax }] of maxByPair) {
     if (dMax < 0 || sMax < 0) {
       const offending = blocks.map(b => `(d=${b.d},s=${b.s},anchor=${b.anchor})`).join(', ');
