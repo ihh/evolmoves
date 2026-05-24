@@ -12,7 +12,7 @@ npm run test:stat      # only _stat_*.test.ts files
 npm run test:all       # everything (regular + stat)
 ```
 
-## Current suite (17 tests as of 2026-05-23)
+## Current suite (23 tests as of 2026-05-24)
 
 Organised by category. "Status" = empirical outcome at the seed/iter
 documented at the top of the file. **PASS** means the assertion holds.
@@ -34,6 +34,7 @@ documented at the top of the file. **PASS** means the assertion holds.
 | `_stat_alignsubtree_hr_consistency.test.ts` | PASS | The kernel's returned `logHastingsRatio` matches the LaTeX formula component-by-component to 1e-9. |
 | `_stat_alignsubtree_always_accept.test.ts` | PASS | `AlignSubtree`-as-Gibbs (M-H disabled): chain stationary close to the proposal distribution. |
 | `_stat_involution_per_iter_density.test.ts` | PASS | Per-iter `log h_2` evaluated by the code at `splits[i].history_0` equals the per-iter density at the manually-constructed matched-reverse state (Δ = 0). |
+| `_stat_empirical_hr.test.ts` | PASS | Tier 2.5(b): for 2-leaf joint HMM at fixed `t`, enumerate every alignment, compute `Q_analytical(path \| leaves)` via `logPathProb` + Forward marginal Z, and check it matches `AlignNodes` empirical sampling frequencies. Independent code path from `logAlignNodesProb`. |
 
 ### Per-move DB diagnostics (isolation)
 
@@ -45,6 +46,24 @@ documented at the top of the file. **PASS** means the assertion holds.
 | `_stat_db_prunegraft.test.ts` | PASS | PruneGraft alone (alignment-free SPR), ratios at 1.000/1.000 after `tryPruneGraftMove` was patched to enforce the LaTeX root-side / j-side convention. |
 | `_stat_chain_vs_oracle_3leaf.test.ts` | PASS | AlignSubtree alone, direct-chain π_emp matches target oracle on top cells (relErr ~1.5%); DB at top pair (ratio 1.004) on 01v10v1, seed 20260522, 200k iter. |
 
+### Forward simulator
+
+| File | Status | What it checks |
+|---|---|---|
+| `_stat_simulator.test.ts` | PASS | `SampleRootLength` matches analytic `\rootlengthprob`. `ForwardSampleBranch` degenerates to identity at ℓ=0,r=0; descendant length matches path's M+I count. `SimulateHistory` produces structurally valid histories with finite log-likelihood under `makeTKFLogLikelihood`. Reproducibility under fixed seed. |
+
+### Chain coverage / ergodicity
+
+| File | Status | What it checks |
+|---|---|---|
+| `_stat_ergodicity.test.ts` | PASS | Tier 1.4: 4-leaf chains pinned at each of 3 unrooted topologies all visit the other two within N steps under `pruneGraft`-only, `pruneGraftAlign`-only, and mixed kernels. Coarse reachability, not stationarity. |
+
+### Tier 2 — Simulation-based calibration
+
+| File | Status | What it checks |
+|---|---|---|
+| `_stat_sbc.test.ts` | PASS | R=30 synthetic problems drawn from prior, 2k iter / chain. Ranks of truth-value in posterior pool to uniform under exact sampling (Talts et al. 2018); chi-squared on K=5 binned ranks with α=0.005. AlignSubtree only (topology + brlens fixed). |
+
 ### Mixed-move DB diagnostics (interaction)
 
 | File | Status | What it checks |
@@ -54,6 +73,7 @@ documented at the top of the file. **PASS** means the assertion holds.
 | `_stat_db_isolation_no_brlen.test.ts` | DIAG | Discrete-state moves only (treeScale + branchSlide DISABLED, alignSubtree + PGA + PG with logScaleBound=0): tests whether the continuous-aux moves are the source of mixed-move DB imbalance. |
 | `_stat_db_multichain.test.ts` | DIAG | 4 chains × 50k iter from same h_0, different seeds. Per-state π_emp CV < 7%, per-pair DB-ratio CV 0.03–0.24. Consistent across chains is concerning (= either deep metastability from shared h_0 or kernel bug). |
 | `_stat_db_mixed_labeled_long.test.ts` | DIAG | 1M-iter version of `_stat_db_mixed_labeled` with checkpoints every 100k iter. Discriminates slow-mixing (DB ratios tighten with N) from kernel bug (stay stuck). **IN FLIGHT.** |
+| `_stat_db_mixed_labeled_brlen.test.ts` | DIAG | Same chain as `_stat_db_mixed_labeled` but reports DB at TWO projections side-by-side: `(topo, align)` (matches the original) and `(topo, align, blbin)` (adds binned branch lengths). If the apparent violation is slow-mixing on the unobserved branch-length coordinate, the joint projection should be balanced even when the marginal projection looks unbalanced. |
 
 ## What the failing mixed-move test means
 

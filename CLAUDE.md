@@ -69,10 +69,14 @@ for a future proposed cleanup, not acted on unilaterally.
 
 ```bash
 npm install
-npm test          # runs jest (295 tests, 20 suites)
+npm test          # default fast suite (~45 s, excludes _stat_*)
+npm run test:stat # long-running statistical suite (~30+ min, _stat_* only)
+npm run test:all  # everything
 npm run doc       # builds TypeDoc documentation
 cd doc/tex && make  # rebuilds LaTeX documentation PDF
 ```
+
+See `ts/__tests__/STAT_TESTS.md` for what's in the statistical suite and why.
 
 ## Repository Structure
 
@@ -248,7 +252,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 
 ## Implementation Status
 
-### Complete and Tested (300 tests passing)
+### Complete and Tested
 - All primitive data structures (trees, sequences, pairwise alignments, MSAs)
 - Substitution rate matrices (dense, block-diagonal/mixture, JSON import)
 - SMIDE Pair HMM (Forward algorithm, stochastic traceback)
