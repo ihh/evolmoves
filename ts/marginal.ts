@@ -139,19 +139,26 @@ function condForwardLogProb(
     seqDesc: Integer[],
     alphSize: Integer,
 ): Real {
-    // TODO: migrate to the proper 6-state cond pair HMM and re-bake
-    // the oracle fixtures (`--evolmoves-*`).  For now we use the
-    // lumped 5x5 (regularized ν-singlet) matrix to keep numerical
-    // agreement with the existing boss `--evolmoves-*` oracle.
+    // 6-state TKF92 conditional pair HMM Forward DP.  The state set is
+    // {S, M, J, I, D, E} with J = pre-immortal-link insert (reachable
+    // only at i=0 from S or via J self-loop) and I = post-immortal-link
+    // insert (reachable when i ≥ 1).  See LaTeX `\condpairmatrix`.
     void alphSize;
-    const T = TKF92CondPairHMM.buildLumpedRegularized5x5(params, t);
+    const cond = new TKF92CondPairHMM(params, t);
+    const T = cond.getTransitionMatrix();
     const eqm = params.sub.getEqmProbs();
     const expQt = params.sub.exp(t).toArray() as Real[][];
 
     const Lx = seqAnc.length;
     const Ly = seqDesc.length;
 
-    const S = 0, M = 1, I = 2, D = 3, E = 4;
+    const S = CondPairStateIndex.CondPairStateS;
+    const M = CondPairStateIndex.CondPairStateM;
+    const J = CondPairStateIndex.CondPairStateJ;
+    const I = CondPairStateIndex.CondPairStateI;
+    const D = CondPairStateIndex.CondPairStateD;
+    const E = CondPairStateIndex.CondPairStateE;
+
     const logT: Real[][] = T.map(row => row.map(w => w > 0 ? Math.log(w) : -Infinity));
     const NEG_INF = -Infinity;
 
@@ -163,12 +170,12 @@ function condForwardLogProb(
         return m + Math.log(sum);
     };
 
-    // logF[i][j][k] for k ∈ {S, M, I, D}.  E computed at end.
+    // logF[i][j][k] for k ∈ {S=0, M=1, J=2, I=3, D=4}.  E computed at end.
     const logF: Real[][][] = new Array(Lx + 1);
     for (let i = 0; i <= Lx; i++) {
         logF[i] = new Array(Ly + 1);
         for (let j = 0; j <= Ly; j++) {
-            logF[i][j] = [NEG_INF, NEG_INF, NEG_INF, NEG_INF];
+            logF[i][j] = [NEG_INF, NEG_INF, NEG_INF, NEG_INF, NEG_INF];
         }
     }
     logF[0][0][S] = 0;
@@ -177,31 +184,48 @@ function condForwardLogProb(
         for (let j = 0; j <= Ly; j++) {
             if (i === 0 && j === 0) continue;
 
+            // M: from (i-1, j-1) — any predecessor.  S → M and J → M
+            // happen when i goes 0 → 1 (the first ancestor residue
+            // consumed); M → M, I → M, D → M when i ≥ 2.
             if (i >= 1 && j >= 1) {
                 const p = logF[i - 1][j - 1];
                 const emit = Math.log(expQt[seqAnc[i - 1]][seqDesc[j - 1]]);
                 logF[i][j][M] = lseAll(
                     p[S] + logT[S][M],
                     p[M] + logT[M][M],
+                    p[J] + logT[J][M],
                     p[I] + logT[I][M],
                     p[D] + logT[D][M],
                 ) + emit;
             }
-            if (j >= 1) {
+            // J: only reachable at i=0 from S → J or J → J self-loop.
+            if (i === 0 && j >= 1) {
+                const p = logF[0][j - 1];
+                const emit = Math.log(eqm[seqDesc[j - 1]]);
+                logF[0][j][J] = lseAll(
+                    p[S] + logT[S][J],
+                    p[J] + logT[J][J],
+                ) + emit;
+            }
+            // I: only reachable when i ≥ 1 (M, I, D → I).  Structural
+            // zeros for S → I and J → I are encoded via -Inf in logT.
+            if (i >= 1 && j >= 1) {
                 const p = logF[i][j - 1];
                 const emit = Math.log(eqm[seqDesc[j - 1]]);
                 logF[i][j][I] = lseAll(
-                    p[S] + logT[S][I],
                     p[M] + logT[M][I],
                     p[I] + logT[I][I],
                     p[D] + logT[D][I],
                 ) + emit;
             }
+            // D: from (i-1, j).  All predecessors with non-zero D-column
+            // contribute; J → D fires when i goes 0 → 1.
             if (i >= 1) {
                 const p = logF[i - 1][j];
                 logF[i][j][D] = lseAll(
                     p[S] + logT[S][D],
                     p[M] + logT[M][D],
+                    p[J] + logT[J][D],
                     p[I] + logT[I][D],
                     p[D] + logT[D][D],
                 );
@@ -209,9 +233,17 @@ function condForwardLogProb(
         }
     }
 
+    // E at (Lx, Ly): contributions depend on which states are reachable
+    // at the endpoint.  If Lx = 0 the ancestor is empty and the only
+    // way to reach E is via S → E (Ly=0) or J → E (Ly ≥ 1).
     const p = logF[Lx][Ly];
+    if (Lx === 0) {
+        return lseAll(
+            p[S] + logT[S][E],
+            p[J] + logT[J][E],
+        );
+    }
     return lseAll(
-        p[S] + logT[S][E],
         p[M] + logT[M][E],
         p[I] + logT[I][E],
         p[D] + logT[D][E],
@@ -236,12 +268,18 @@ export function unaryCondForwardLogProb(
 }
 
 /**
- * SMIDE state indices (mirror of `SmideStateIndex` from `smide.ts`,
- * inlined here to avoid pulling that enum's full TS surface into
- * marginal.ts).
+ * Cond pair HMM state indices (6-state: S, M, J, I, D, E).
+ * The 6-state form matches the proper TKF92 conditional WFST; the J
+ * state is the pre-immortal-link insert reachable only at k=0.
  */
-const S = 0, M = 1, I = 2, D = 3, E = 4;
-const SMIDE_NONEND = [S, M, I, D];
+const S = CondPairStateIndex.CondPairStateS;
+const M = CondPairStateIndex.CondPairStateM;
+const J = CondPairStateIndex.CondPairStateJ;
+const I = CondPairStateIndex.CondPairStateI;
+const D = CondPairStateIndex.CondPairStateD;
+const E = CondPairStateIndex.CondPairStateE;
+const COND_NONEND = [S, M, J, I, D];
+const NUM_COND_STATES = 6;
 
 /**
  * Marginal log P(seq_A, seq_B | (A:t_A, B:t_B);, params) for an
@@ -299,17 +337,19 @@ export function marginal2LeafLogZ(
     const alphSize = eqmProbs.length;
     const logEqm = eqmProbs.map(p => Math.log(p));
 
-    // TODO: migrate this DP to the proper 6-state cond pair HMM and
-    // re-bake the boss `--evolmoves-*` fixtures.  For now, use the
-    // backward-compat 5x5 lumped matrix that matches the existing
-    // (ν-singlet) oracle.
-    const TA = TKF92CondPairHMM.buildLumpedRegularized5x5(params, tA);
-    const TB = TKF92CondPairHMM.buildLumpedRegularized5x5(params, tB);
+    // 6-state TKF92 conditional pair HMM per branch.  J = pre-immortal-link
+    // insert (only reachable at root-step k=0); I = post-immortal-link
+    // (reachable when k≥1).  The cond matrix's structural zeros enforce
+    // this automatically.
+    const condA = new TKF92CondPairHMM(params, tA);
+    const condB = new TKF92CondPairHMM(params, tB);
+    const TA = condA.getTransitionMatrix();
+    const TB = condB.getTransitionMatrix();
     const expQtA = params.sub.exp(tA).toArray() as Real[][];
     const expQtB = params.sub.exp(tB).toArray() as Real[][];
 
-    const logTA: Real[][] = TA.map(row => row.map(p => Math.log(p)));
-    const logTB: Real[][] = TB.map(row => row.map(p => Math.log(p)));
+    const logTA: Real[][] = TA.map(row => row.map(p => p > 0 ? Math.log(p) : -Infinity));
+    const logTB: Real[][] = TB.map(row => row.map(p => p > 0 ? Math.log(p) : -Infinity));
 
     // Pre-compute log emission factors for synchronised M-M moves at
     // each (i, j) leaf-residue pair.
@@ -344,9 +384,9 @@ export function marginal2LeafLogZ(
                 const fi: Real[][][][] = [];
                 for (let j = 0; j <= lenB; j++) {
                     const fj: Real[][][] = [];
-                    for (let sa = 0; sa < 5; sa++) {
+                    for (let sa = 0; sa < NUM_COND_STATES; sa++) {
                         const fsa: Real[][] = [];
-                        for (let sb = 0; sb < 5; sb++) {
+                        for (let sb = 0; sb < NUM_COND_STATES; sb++) {
                             fsa.push([-Infinity, -Infinity]);
                         }
                         fj.push(fsa);
@@ -369,43 +409,47 @@ export function marginal2LeafLogZ(
                 : Util.logSumExp([cur, value]);
         };
 
+        // Insert targets: both J and I are insert-type states in the
+        // 6-state cond pair HMM.  Per-branch row's structural zeros
+        // (S → I = 0, M/I/D → J = 0) automatically route to the right
+        // one given the source state.
+        const INS_TARGETS = [J, I];
+
         for (let k = 0; k <= kTotal; k++) {
             for (let i = 0; i <= lenA; i++) {
                 for (let j = 0; j <= lenB; j++) {
-                    for (const sa of SMIDE_NONEND) {
-                        for (const sb of SMIDE_NONEND) {
+                    for (const sa of COND_NONEND) {
+                        for (const sb of COND_NONEND) {
                             for (const phase of [0, 1]) {
                                 const cur = F[k][i][j][sa][sb][phase];
                                 if (cur === -Infinity) continue;
 
-                                // A-insert: only in phase 0 (A still
-                                // allowed to insert in current window).
+                                // A-insert: only in phase 0.
                                 if (phase === 0 && i < lenA) {
-                                    const tr = logTA[sa][I];
-                                    if (tr > -Infinity) {
-                                        accumulate(
-                                            k, i + 1, j, I, sb, 0,
-                                            cur + tr + logEqm[seqA[i]],
-                                        );
+                                    for (const insA of INS_TARGETS) {
+                                        const tr = logTA[sa][insA];
+                                        if (tr > -Infinity) {
+                                            accumulate(
+                                                k, i + 1, j, insA, sb, 0,
+                                                cur + tr + logEqm[seqA[i]],
+                                            );
+                                        }
                                     }
                                 }
-                                // B-insert: any phase, but the move
-                                // commits us to phase 1 (no more
-                                // A-inserts in this window).
+                                // B-insert: any phase, commits to phase 1.
                                 if (j < lenB) {
-                                    const tr = logTB[sb][I];
-                                    if (tr > -Infinity) {
-                                        accumulate(
-                                            k, i, j + 1, sa, I, 1,
-                                            cur + tr + logEqm[seqB[j]],
-                                        );
+                                    for (const insB of INS_TARGETS) {
+                                        const tr = logTB[sb][insB];
+                                        if (tr > -Infinity) {
+                                            accumulate(
+                                                k, i, j + 1, sa, insB, 1,
+                                                cur + tr + logEqm[seqB[j]],
+                                            );
+                                        }
                                     }
                                 }
 
                                 // Synchronised M/D step, consume root.
-                                // Sync is allowed in either phase; it
-                                // ends the current window and resets
-                                // the phase bit for the next window.
                                 if (k < kTotal) {
                                     for (const newA of [M, D]) {
                                         if (newA === M && i >= lenA) continue;
@@ -443,11 +487,10 @@ export function marginal2LeafLogZ(
             }
         }
 
-        // Final boundary: both branches transition to E.  Phases 0 and
-        // 1 both reach the end (B may have done all/none/some inserts).
+        // Final boundary: both branches transition to E.
         const endTerms: Real[] = [];
-        for (const sa of SMIDE_NONEND) {
-            for (const sb of SMIDE_NONEND) {
+        for (const sa of COND_NONEND) {
+            for (const sb of COND_NONEND) {
                 for (const phase of [0, 1]) {
                     const cur = F[kTotal][lenA][lenB][sa][sb][phase];
                     if (cur === -Infinity) continue;
@@ -521,9 +564,9 @@ function runPhyloForwardForKTotal(
             const fi: Real[][][][] = [];
             for (let j = 0; j <= lenB; j++) {
                 const fj: Real[][][] = [];
-                for (let sa = 0; sa < 5; sa++) {
+                for (let sa = 0; sa < NUM_COND_STATES; sa++) {
                     const fsa: Real[][] = [];
-                    for (let sb = 0; sb < 5; sb++) {
+                    for (let sb = 0; sb < NUM_COND_STATES; sb++) {
                         fsa.push([-Infinity, -Infinity]);
                     }
                     fj.push(fsa);
@@ -549,8 +592,8 @@ function runPhyloForwardForKTotal(
     for (let k = 0; k <= kTotal; k++) {
         for (let i = 0; i <= lenA; i++) {
             for (let j = 0; j <= lenB; j++) {
-                for (const sa of SMIDE_NONEND) {
-                    for (const sb of SMIDE_NONEND) {
+                for (const sa of COND_NONEND) {
+                    for (const sb of COND_NONEND) {
                         for (const phase of [0, 1]) {
                             const cur = F[k][i][j][sa][sb][phase];
                             if (cur === -Infinity) continue;
@@ -610,8 +653,8 @@ function runPhyloForwardForKTotal(
     }
 
     const endTerms: Real[] = [];
-    for (const sa of SMIDE_NONEND) {
-        for (const sb of SMIDE_NONEND) {
+    for (const sa of COND_NONEND) {
+        for (const sb of COND_NONEND) {
             for (const phase of [0, 1]) {
                 const cur = F[kTotal][lenA][lenB][sa][sb][phase];
                 if (cur === -Infinity) continue;
@@ -673,8 +716,8 @@ export function preparePhyloSampleState(
     const logEqm = eqmProbs.map(p => Math.log(p));
     // TODO: migrate to proper 6-state cond pair HMM; for now use the
     // lumped 5x5 form to match the existing `--evolmoves-*` oracle.
-    const TA = TKF92CondPairHMM.buildLumpedRegularized5x5(params, tA);
-    const TB = TKF92CondPairHMM.buildLumpedRegularized5x5(params, tB);
+    const TA = new TKF92CondPairHMM(params, tA).getTransitionMatrix();
+    const TB = new TKF92CondPairHMM(params, tB).getTransitionMatrix();
     const expQtA = params.sub.exp(tA).toArray() as Real[][];
     const expQtB = params.sub.exp(tB).toArray() as Real[][];
     const logTA: Real[][] = TA.map(row => row.map(p => Math.log(p)));
@@ -744,8 +787,8 @@ export function sampleAlignmentFromState(
     const { kTotal, F } = perK[idx];
 
     const endStates: Array<[Integer, Integer, Integer, Real]> = [];
-    for (const sa of SMIDE_NONEND) {
-        for (const sb of SMIDE_NONEND) {
+    for (const sa of COND_NONEND) {
+        for (const sb of COND_NONEND) {
             for (const phase of [0, 1]) {
                 const cur = F[kTotal][lenA][lenB][sa][sb][phase];
                 if (cur === -Infinity) continue;
@@ -773,7 +816,7 @@ export function sampleAlignmentFromState(
         }> = [];
 
         if (sa === I && phase === 0 && curI > 0) {
-            for (const saPrev of SMIDE_NONEND) {
+            for (const saPrev of COND_NONEND) {
                 const fp = F[curK][curI - 1][curJ][saPrev][sb][0];
                 if (fp === -Infinity) continue;
                 const tr = logTA[saPrev][I];
@@ -787,7 +830,7 @@ export function sampleAlignmentFromState(
             }
         }
         if (sb === I && phase === 1 && curJ > 0) {
-            for (const sbPrev of SMIDE_NONEND) {
+            for (const sbPrev of COND_NONEND) {
                 for (const phasePrev of [0, 1]) {
                     const fp = F[curK][curI][curJ - 1][sa][sbPrev][phasePrev];
                     if (fp === -Infinity) continue;
@@ -815,10 +858,10 @@ export function sampleAlignmentFromState(
                 else if (sb === M) logEmit = logEqm[seqB[jPrev]];
                 else logEmit = 0;
                 if (Number.isFinite(logEmit)) {
-                    for (const saPrev of SMIDE_NONEND) {
+                    for (const saPrev of COND_NONEND) {
                         const trA = logTA[saPrev][sa];
                         if (trA === -Infinity) continue;
-                        for (const sbPrev of SMIDE_NONEND) {
+                        for (const sbPrev of COND_NONEND) {
                             const trB = logTB[sbPrev][sb];
                             if (trB === -Infinity) continue;
                             for (const phasePrev of [0, 1]) {

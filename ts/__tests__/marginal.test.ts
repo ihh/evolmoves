@@ -101,20 +101,18 @@ describe('unaryMarginal2LeafLogZ — analytical limits', () => {
         }
     });
 
-    test('marginal log Z(empty) → log[(1-κ)((1-κ)/(1-ν))^2] at t → 0 (TKF91 root, regularized cond)', () => {
+    test('marginal log Z(empty) → log(1-κ) at t → 0 (TKF91 root, 6-state cond)', () => {
         // At t=0 the conditional pair HMM degenerates: only Lroot=0
         // contributes (longer roots can't make empty leaves).  The
-        // S→E weight in the *regularized* cond pair HMM is
-        // (1-β)(1-κ)/(1-ν), which → (1-κ)/(1-ν) as β → 0.  So the
-        // limit is P_root(0) × ((1-κ)/(1-ν))^2.
-        const lambda = 0.1, mu = 0.12, r = 0.5;
+        // S→E weight in the proper 6-state cond pair HMM is (1-β),
+        // which → 1 as β → 0.  So the limit is P_root(0) × 1 × 1
+        // = (1-κ) × 1 = 1-κ.
+        const lambda = 0.1, mu = 0.12;
         const kappa = lambda / mu;
-        const nu = r + (1 - r) * kappa;
         const z = unaryMarginal2LeafLogZ(
             params, 1e-9, 1e-9, 0, 0, tkf91, 100,
         );
-        const expected = Math.log(1 - kappa)
-            + 2 * Math.log((1 - kappa) / (1 - nu));
+        const expected = Math.log(1 - kappa);
         expect(z).toBeCloseTo(expected, 6);
     });
 

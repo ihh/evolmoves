@@ -299,56 +299,6 @@ export class TKF92CondPairHMM implements PairHMM {
         };
     }
 
-    /**
-     * **DEPRECATED**: returns a 5x5 "regularized" cond matrix obtained by
-     * lumping J and I into a single insert state (= dividing the joint
-     * pair HMM uniformly by a non-zero-inflated ν-singlet rather than the
-     * correct κ-then-ν singlet).
-     *
-     * This is *not* the proper TKF92 conditional WFST — that's the 6×6
-     * matrix returned by `getTransitionMatrix()`.  This 5×5 form exists
-     * only as a compatibility shim for `marginal.ts`'s 2-leaf marginal
-     * oracle DP and its existing baked fixtures (which use the
-     * `--evolmoves-*` boss preset, also based on the ν-singlet lumping).
-     *
-     * TODO: migrate `marginal.ts` to use the proper 6-state DP and
-     * re-bake `experiments/oracle/fixtures/` against the 6-state form,
-     * then remove this helper.
-     */
-    static buildLumpedRegularized5x5(params: TKF92Params, t: Real): Real[][] {
-        const probs = ComputeTKFProbs(params, t);
-        const { alpha, beta, gamma, kappa, nu } = probs;
-        const r = params.indel.r;
-        const oneMinusNu = (1 - r) * (1 - kappa);
-        return [
-            // S
-            [0,
-                ((1 - beta) * kappa * alpha) / nu,
-                beta,
-                ((1 - beta) * kappa * (1 - alpha)) / nu,
-                ((1 - beta) * (1 - kappa)) / oneMinusNu],
-            // M
-            [0,
-                (r + (1 - r) * (1 - beta) * kappa * alpha) / nu,
-                (1 - r) * beta,
-                ((1 - r) * (1 - beta) * kappa * (1 - alpha)) / nu,
-                1 - beta],
-            // I (lumped J + I)
-            [0,
-                ((1 - r) * (1 - beta) * kappa * alpha) / nu,
-                r + (1 - r) * beta,
-                ((1 - r) * (1 - beta) * kappa * (1 - alpha)) / nu,
-                1 - beta],
-            // D
-            [0,
-                ((1 - r) * (1 - gamma) * kappa * alpha) / nu,
-                (1 - r) * gamma,
-                (r + (1 - r) * (1 - gamma) * kappa * (1 - alpha)) / nu,
-                1 - gamma],
-            // E
-            [0, 0, 0, 0, 0],
-        ];
-    }
 }
 
 /**

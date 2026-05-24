@@ -1,8 +1,8 @@
 {"state":
  [{"n":0,
    "id":"start",
-   "trans":[{"to":1,"out":"X","weight":"nu"},
-            {"to":2,"weight":"pNoNu"}]},
+   "trans":[{"to":1,"out":"X","weight":"pExtend"},
+            {"to":2,"weight":"pNoExtend"}]},
   {"n":1,
    "id":"insert",
    "trans":[{"to":1,"out":"X","weight":"nu"},
@@ -13,6 +13,9 @@
  "defs":
  {"kappa":{"/":["insRate","delRate"]},
   "nu":{"+":["r",{"*":[{"not":"r"},"kappa"]}]},
+  "pExtend":{"/":["insRate","delRate"]},
+  "pNoExtend":{"not":"pExtend"},
+  "pNoKappa":{"not":"kappa"},
   "pNoNu":{"not":"nu"}},
  "cons":
  {"prob":["r"],

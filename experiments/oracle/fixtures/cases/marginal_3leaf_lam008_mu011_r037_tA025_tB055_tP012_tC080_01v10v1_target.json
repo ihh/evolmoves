@@ -11,6 +11,8 @@
     "C"
   ],
   "log_z": -9.61951608497624,
+  "log_z_exact": -9.619516084976244,
+  "log_z_exact_oracle": "boss-codegen-rust",
   "name": "lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1_target",
   "newick": "((A:0.25,B:0.55)P:0.12,C:0.80)R;",
   "oracle": "evolmoves-phylo-ref",
