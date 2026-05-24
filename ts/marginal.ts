@@ -589,6 +589,11 @@ function runPhyloForwardForKTotal(
             : Util.logSumExp([cur, value]);
     };
 
+    // Insert targets in the 6-state cond pair HMM: both J and I.
+    // Structural zeros in logTA / logTB route to the right one given
+    // the source state (S → J only; M/I/D → I only).
+    const INS_TARGETS = [J, I];
+
     for (let k = 0; k <= kTotal; k++) {
         for (let i = 0; i <= lenA; i++) {
             for (let j = 0; j <= lenB; j++) {
@@ -598,21 +603,25 @@ function runPhyloForwardForKTotal(
                             const cur = F[k][i][j][sa][sb][phase];
                             if (cur === -Infinity) continue;
                             if (phase === 0 && i < lenA) {
-                                const tr = logTA[sa][I];
-                                if (tr > -Infinity) {
-                                    accumulate(
-                                        k, i + 1, j, I, sb, 0,
-                                        cur + tr + logEqm[seqA[i]],
-                                    );
+                                for (const insA of INS_TARGETS) {
+                                    const tr = logTA[sa][insA];
+                                    if (tr > -Infinity) {
+                                        accumulate(
+                                            k, i + 1, j, insA, sb, 0,
+                                            cur + tr + logEqm[seqA[i]],
+                                        );
+                                    }
                                 }
                             }
                             if (j < lenB) {
-                                const tr = logTB[sb][I];
-                                if (tr > -Infinity) {
-                                    accumulate(
-                                        k, i, j + 1, sa, I, 1,
-                                        cur + tr + logEqm[seqB[j]],
-                                    );
+                                for (const insB of INS_TARGETS) {
+                                    const tr = logTB[sb][insB];
+                                    if (tr > -Infinity) {
+                                        accumulate(
+                                            k, i, j + 1, sa, insB, 1,
+                                            cur + tr + logEqm[seqB[j]],
+                                        );
+                                    }
                                 }
                             }
                             if (k < kTotal) {
@@ -714,8 +723,8 @@ export function preparePhyloSampleState(
     const lenB = seqB.length;
     const alphSize = eqmProbs.length;
     const logEqm = eqmProbs.map(p => Math.log(p));
-    // TODO: migrate to proper 6-state cond pair HMM; for now use the
-    // lumped 5x5 form to match the existing `--evolmoves-*` oracle.
+    // 6-state TKF92 conditional pair HMM (proper TKF92 WFST), matching
+    // the boss `--tkf92-*` oracle.
     const TA = new TKF92CondPairHMM(params, tA).getTransitionMatrix();
     const TB = new TKF92CondPairHMM(params, tB).getTransitionMatrix();
     const expQtA = params.sub.exp(tA).toArray() as Real[][];
@@ -815,11 +824,14 @@ export function sampleAlignmentFromState(
             logWeight: Real;
         }> = [];
 
-        if (sa === I && phase === 0 && curI > 0) {
+        // A-insert: current sa is either J (pre-immortal-link, only at k=0)
+        // or I (post-immortal-link).  Predecessor is sa transitioning to
+        // the current sa-insert state.
+        if ((sa === J || sa === I) && phase === 0 && curI > 0) {
             for (const saPrev of COND_NONEND) {
                 const fp = F[curK][curI - 1][curJ][saPrev][sb][0];
                 if (fp === -Infinity) continue;
-                const tr = logTA[saPrev][I];
+                const tr = logTA[saPrev][sa];   // sa is the actual insert target
                 if (tr === -Infinity) continue;
                 preds.push({
                     kPrev: curK, iPrev: curI - 1, jPrev: curJ,
@@ -829,12 +841,12 @@ export function sampleAlignmentFromState(
                 });
             }
         }
-        if (sb === I && phase === 1 && curJ > 0) {
+        if ((sb === J || sb === I) && phase === 1 && curJ > 0) {
             for (const sbPrev of COND_NONEND) {
                 for (const phasePrev of [0, 1]) {
                     const fp = F[curK][curI][curJ - 1][sa][sbPrev][phasePrev];
                     if (fp === -Infinity) continue;
-                    const tr = logTB[sbPrev][I];
+                    const tr = logTB[sbPrev][sb];   // sb is the actual insert target
                     if (tr === -Infinity) continue;
                     preds.push({
                         kPrev: curK, iPrev: curI, jPrev: curJ - 1,
