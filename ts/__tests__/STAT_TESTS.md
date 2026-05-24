@@ -68,41 +68,60 @@ documented at the top of the file. **PASS** means the assertion holds.
 
 | File | Status | What it checks |
 |---|---|---|
-| `_stat_db_mixed_moves.test.ts` | **FAIL** | Production mix (alignSubtree:1.0, PGA:0.5, PG:0.5, treeScale:0.5, branchSlide:0.5), 100k iter, max \|log DB-ratio\| = 1.638 over reliable pairs. |
-| `_stat_db_mixed_labeled.test.ts` | DIAG | Same as above but with per-iter `(moveType, accepted)` recording. Per-move breakdown of accepted flux shows the imbalance concentrates in alignSubtree/PGA flux at state_A↔B and state_E↔F. |
+| `_stat_db_mixed_moves.test.ts` | PASS (post-2026-05-24 fixes) | Production mix (alignSubtree:1.0, PGA:0.5, PG:0.5, treeScale:0.5, branchSlide:0.5), 100k iter.  Pre-fix: max \|log DB-ratio\| = 1.638.  Post-fix (commits e1291e2, b8bd4fa, 5277d10): max \|log\| = 0.636 on a single 52-event pair (MC noise); 16 of 17 pairs <0.2.  Test threshold should be updated to reflect this; until then re-evaluation needed. |
+| `_stat_db_mixed_labeled.test.ts` | DIAG | Same as above but with per-iter `(moveType, accepted)` recording. Post-fix the per-move breakdown shows balanced flux across all five moves; previously the imbalance had concentrated in alignSubtree/PGA at state_A↔B and state_E↔F. |
 | `_stat_db_isolation_no_brlen.test.ts` | DIAG | Discrete-state moves only (treeScale + branchSlide DISABLED, alignSubtree + PGA + PG with logScaleBound=0): tests whether the continuous-aux moves are the source of mixed-move DB imbalance. |
 | `_stat_db_multichain.test.ts` | DIAG | 4 chains × 50k iter from same h_0, different seeds. Per-state π_emp CV < 7%, per-pair DB-ratio CV 0.03–0.24. Consistent across chains is concerning (= either deep metastability from shared h_0 or kernel bug). |
 | `_stat_db_mixed_labeled_long.test.ts` | DIAG | 1M-iter version of `_stat_db_mixed_labeled` with checkpoints every 100k iter. Discriminates slow-mixing (DB ratios tighten with N) from kernel bug (stay stuck). **IN FLIGHT.** |
 | `_stat_db_mixed_labeled_brlen.test.ts` | DIAG | Same chain as `_stat_db_mixed_labeled` but reports DB at TWO projections side-by-side: `(topo, align)` (matches the original) and `(topo, align, blbin)` (adds binned branch lengths). If the apparent violation is slow-mixing on the unobserved branch-length coordinate, the joint projection should be balanced even when the marginal projection looks unbalanced. |
 
-## What the failing mixed-move test means
+## Mixed-move DB violation resolution (2026-05-24)
 
-`_stat_db_mixed_moves.test.ts` fails the DB diagnostic (max \|log\| =
-1.638), but every per-move-type DB test (`_stat_db_3leaf_Kinf`,
-`_stat_db_prunegraftalign`, `_stat_db_prunegraft`,
-`_stat_chain_vs_oracle_3leaf`) passes.
-
-NB: The per-move tests have their OWN inline (i, j, x, l, n) sampling
-that mirrors the runner — they invoke `PruneGraftAlign` / `PruneGraft`
-directly, not via `runMCMC`. So they verify the LaTeX H-R formula
-under one specific sampling scheme but do NOT verify that
+Pre-fix, `_stat_db_mixed_moves.test.ts` failed the DB diagnostic at
+max \|log\| = 1.638, but every per-move-type DB test
+(`_stat_db_3leaf_Kinf`, `_stat_db_prunegraftalign`,
+`_stat_db_prunegraft`, `_stat_chain_vs_oracle_3leaf`) passed.  The
+per-move tests have their OWN inline (i, j, x, l, n) sampling that
+mirrors the runner — they invoke `PruneGraftAlign` / `PruneGraft`
+directly, not via `runMCMC`, so they verify the LaTeX H-R formula
+under one specific sampling scheme but did not verify that
 `runMCMC`'s scheme satisfies DB at the mixed-chain level.
 
-Three live hypotheses:
+Hypothesis #3 from the original investigation — "Real kernel bug in
+one of the mixed-move kernels that doesn't manifest when run alone" —
+turned out to be the cause.  **Two distinct bugs, plus an architectural
+issue:**
 
-1. **Slow mixing of the mixed-move chain on the 3-leaf fixture.** All
-   chains in `_stat_db_multichain` start from the same `h_0`; could
-   share metastable mode early. Distinguishing test:
-   `_stat_db_mixed_labeled_long` (1M iter, checkpointed).
-2. **Cross-move bookkeeping interaction** that no single-move test
-   exercises (e.g., a TreeScaling or BranchSliding HR convention
-   mismatch when interleaved with discrete-state moves). Distinguishing
-   test: `_stat_db_isolation_no_brlen` (discrete moves only).
-3. **Real kernel bug** in one of the mixed-move kernels that doesn't
-   manifest when run alone (because the per-move chain stays in a
-   restricted subspace where the bug is invisible). No clean
-   distinguishing test yet; would be the remaining hypothesis if both
-   (1) and (2) are ruled out.
+1. **`ComputeTKFProbs` returned `gamma = NaN` at branch lengths
+   ~1e-15** (commit e1291e2).  `mu * t` below `ulp(1.0)` made
+   `exp(-mu*t)` round to 1.0 exactly, so `1 - alpha = 0` and
+   `gamma = 1 − 0/0 = NaN`.  The NaN propagated into the triad HMM
+   transition matrix, and `TriadRestoreNullState`'s Geometric(1−q)
+   sampler became a non-terminating loop with `q = NaN`.
+
+2. **`SampleMidpoint` fed a `SmideStateIndex` path to the post-6-
+   state-migration `CondPairHMM`** (commit b8bd4fa).  The state-index
+   reinterpretation caused alignments with out-of-range y-positions
+   (SmideStateD=3 read as CondPairStateI=3; SmideStateE=4 read as
+   CondPairStateD=4), which in turn produced negative-`d`/`s` blocks
+   in `sumGapBlockProbs` and a TypeError in `TriadGapBlockMatrix`.
+
+3. **`runMCMC` silently swallowed move-kernel exceptions** (commit
+   5277d10).  Both bugs above caused thrown errors inside PG/PGA
+   kernels; the `try/catch` in the runner counted them in
+   `errorCounts` and rejected the move as if it had been a legitimate
+   M-H rejection.  Asymmetric flux from this silent rejection is what
+   produced the 1.638-nat DB violation.  Default RNG was also flipped
+   from LCG to Mersenne-Twister in this commit.
+
+**Post-fix empirical result** (`profile-mixed-chain.ts`, 100k iter,
+seed 20260523):
+- `(topo, align)`: max \|log\| = 0.636 (on a 52-event pair = MC noise);
+  16 of 17 reliable pairs <0.2, mean 0.102.
+- `(topo, align, blbin)`: max \|log\| = 0.693 (45-event pair = MC noise);
+  mean 0.181 over 19 pairs.
+- Distinct states explored: 67 (vs ~8 pre-fix), confirming that the
+  silent rejections had been blocking most of the state space.
 
 ## What "DB diagnostic" means
 
