@@ -105,6 +105,58 @@ describe('TKF92 Model Tests', () => {
       expect(probs.kappa).toBeGreaterThan(0);
       expect(probs.nu).toBeGreaterThan(0);
     });
+
+    // Regression test for the iter-16629 stall (2026-05-24): BranchSliding
+    // can drive a branch length to ~1e-15.  At that t, mu*t is below
+    // ulp(1.0), so exp(-mu*t) rounds to 1.0 exactly; the formula then
+    // produces gamma = 1 - 0/0 = NaN, which propagates into the triad
+    // HMM transition matrix and traps TriadRestoreNullState in its
+    // Geometric(1-q) sampling loop with q = NaN.
+    //
+    // The fix is to substitute the L'Hopital limits (gamma → 0 as
+    // t → 0, beta → 0 as t → 0).  Test that ComputeTKFProbs returns
+    // finite values across the full t spectrum: 0, tiny, normal, huge.
+    it('returns finite gamma and beta across the full t spectrum', () => {
+      const ts = [0, 1e-300, 1e-200, 1e-100, 1e-50, 1e-20, 1e-15, 1e-10, 1e-5,
+                  0.01, 0.1, 1.0, 10.0, 100.0, 1000.0, 10000.0];
+      for (const t of ts) {
+        const probs = ComputeTKFProbs(tkf92Params, t);
+        expect(Number.isFinite(probs.alpha)).toBe(true);
+        expect(Number.isFinite(probs.beta)).toBe(true);
+        expect(Number.isFinite(probs.gamma)).toBe(true);
+        expect(probs.alpha).toBeGreaterThanOrEqual(0);
+        expect(probs.alpha).toBeLessThanOrEqual(1);
+        expect(probs.beta).toBeGreaterThanOrEqual(0);
+        expect(probs.beta).toBeLessThanOrEqual(1);
+        expect(probs.gamma).toBeGreaterThanOrEqual(0);
+        expect(probs.gamma).toBeLessThanOrEqual(1);
+      }
+    });
+
+    it('beta and gamma match their L\'Hopital limits at t → 0 and t → ∞', () => {
+      const kappa = tkf92indelParams.lambda / tkf92indelParams.mu;
+
+      // t = 0 exactly: limits hit on the dot.
+      const at_zero = ComputeTKFProbs(tkf92Params, 0);
+      expect(at_zero.beta).toBe(0);
+      expect(at_zero.gamma).toBe(0);
+
+      // t very small but nonzero: limits approached, both at most O(t).
+      // Pre-fix, this regime hit alpha = 1.0 exactly (mu*t < ulp(1)),
+      // forcing gamma = 1 − 0/0 = NaN; post-fix the limit substitutes.
+      const at_tiny = ComputeTKFProbs(tkf92Params, 1e-15);
+      expect(Number.isFinite(at_tiny.beta)).toBe(true);
+      expect(Number.isFinite(at_tiny.gamma)).toBe(true);
+      expect(at_tiny.beta).toBeLessThan(1e-14);  // O(λt)
+      expect(at_tiny.gamma).toBeLessThan(1e-14); // O(t) too
+
+      // t → ∞ limit: beta → kappa, gamma → 0.  (alpha = exp(-mu*t)
+      // underflows to 0 in float64 when mu*t > ~745.)
+      const at_huge = ComputeTKFProbs(tkf92Params, 1e6);
+      expect(at_huge.alpha).toBe(0);
+      expect(at_huge.beta).toBeCloseTo(kappa, 10);
+      expect(at_huge.gamma).toBe(0);
+    });
   });
 
   describe('TKF92JointPairHMM', () => {
