@@ -42,11 +42,27 @@ without quantitative validation at each stage.
 
 Goal: a reproducible, quantitative description of the failure.
 
+**Phase 1a — VERIFY THE HISTORY KEY IS INJECTIVE (mandatory).**
+Before running any per-state DB measurement, run a short chain (≤30 s)
+and verify that whatever `historyKey()` function you're using is
+INJECTIVE with respect to `logπ`: for every key observed, all
+observations of that key must give bitwise-identical `logπ`.  If even
+a single collision (same key, different logπ) is found, the key is
+COLLAPSING distinct histories and the diagnostic is broken.  Fix the
+key BEFORE doing anything else.  Sample code in
+`ts/experiments/diag-check-key-uniqueness.ts`.
+
+A typical pitfall: keying on `BuildMSA()` output (column-by-column
+node positions) is INSUFFICIENT.  The MSA derived from a history can
+collide for distinct pairwise-alignment configurations.  The minimal
+sufficient key is `(pairwise alignments per branch, seqs per node,
+seqLen per node)` — exactly the fields `makeTKFLogLikelihood` reads.
+
+**Phase 1b — Measure per-state bias.**
 - Run the chain on the failing fixture.  Long enough to get sample
   counts ≥ 20 per state of interest.
-- Bucket as little as possible.  Use the fully-specified history key
-  (MSA serialization including all internal nodes).  Bin branch
-  lengths only if the chain varies them.
+- Bucket as little as possible.  Use the verified-injective history
+  key.  Bin branch lengths only if the chain varies them.
 - For each visited state h, compute:
   - `N_visits(h)` — number of iterations where the chain was at h.
   - `logπ_chain(h)` — chain's claimed target log-density.
