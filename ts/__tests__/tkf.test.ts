@@ -14,6 +14,7 @@ import {
   TriadForwardMatrix,
   SplitTriadPath,
   ComposeTriadPath,
+  CondPairStateIndex,
   buildTriadGapHMM,
   TriadGapBlockMatrix,
   logTriadGapBlockProb,
@@ -363,21 +364,22 @@ describe('TKF92 Model Tests', () => {
         TriadStateIndex.MM,
         TriadStateIndex.EE
       ];
-      
+
       const [path1, path2] = SplitTriadPath(triadPath);
-      
+
       expect(path1).toEqual([
         SmideStateIndex.SmideStateS,
         SmideStateIndex.SmideStateM,
         SmideStateIndex.SmideStateM,
         SmideStateIndex.SmideStateE
       ]);
-      
+
+      // path2 is now 6-state CondPair (J distinct from I).
       expect(path2).toEqual([
-        SmideStateIndex.SmideStateS,
-        SmideStateIndex.SmideStateM,
-        SmideStateIndex.SmideStateM,
-        SmideStateIndex.SmideStateE
+        CondPairStateIndex.CondPairStateS,
+        CondPairStateIndex.CondPairStateM,
+        CondPairStateIndex.CondPairStateM,
+        CondPairStateIndex.CondPairStateE
       ]);
     });
 
@@ -392,9 +394,9 @@ describe('TKF92 Model Tests', () => {
         TriadStateIndex.Dd,
         TriadStateIndex.EE
       ];
-      
+
       const [path1, path2] = SplitTriadPath(triadPath);
-      
+
       expect(path1).toEqual([
         SmideStateIndex.SmideStateS,
         SmideStateIndex.SmideStateI,
@@ -404,19 +406,20 @@ describe('TKF92 Model Tests', () => {
         SmideStateIndex.SmideStateD,
         SmideStateIndex.SmideStateE
       ]);
-      
+
+      // path2 has J (pre-immortal) from sJ, M from IM/Dm, D from MD/Dd, E from EE.
       expect(path2).toEqual([
-        SmideStateIndex.SmideStateS,
-        SmideStateIndex.SmideStateI,
-        SmideStateIndex.SmideStateM,
-        SmideStateIndex.SmideStateD,
-        SmideStateIndex.SmideStateE
+        CondPairStateIndex.CondPairStateS,
+        CondPairStateIndex.CondPairStateJ,
+        CondPairStateIndex.CondPairStateM,
+        CondPairStateIndex.CondPairStateD,
+        CondPairStateIndex.CondPairStateE
       ]);
     });
   });
 
   describe('ComposeTriadPath', () => {
-    it('should correctly compose simple SMIDE paths', () => {
+    it('should correctly compose simple joint/cond paths', () => {
       const path1: SmideStateIndex[] = [
         SmideStateIndex.SmideStateS,
         SmideStateIndex.SmideStateI,
@@ -426,17 +429,18 @@ describe('TKF92 Model Tests', () => {
         SmideStateIndex.SmideStateD,
         SmideStateIndex.SmideStateE
       ];
-      
-      const path2: SmideStateIndex[] = [
-        SmideStateIndex.SmideStateS,
-        SmideStateIndex.SmideStateI,
-        SmideStateIndex.SmideStateM,
-        SmideStateIndex.SmideStateD,
-        SmideStateIndex.SmideStateE
+
+      // path2 is 6-state CondPair: J for pre-immortal insert before M/D.
+      const path2: CondPairStateIndex[] = [
+        CondPairStateIndex.CondPairStateS,
+        CondPairStateIndex.CondPairStateJ,
+        CondPairStateIndex.CondPairStateM,
+        CondPairStateIndex.CondPairStateD,
+        CondPairStateIndex.CondPairStateE
       ];
-      
+
       const triadPath = ComposeTriadPath(path1, path2);
-      
+
       expect(triadPath).toEqual([
         TriadStateIndex.SS,
         TriadStateIndex.sJ,
@@ -455,16 +459,17 @@ describe('TKF92 Model Tests', () => {
         SmideStateIndex.SmideStateM,
         SmideStateIndex.SmideStateE
       ];
-      
-      const path2: SmideStateIndex[] = [
-        SmideStateIndex.SmideStateS,
-        SmideStateIndex.SmideStateI,
-        SmideStateIndex.SmideStateM,
-        SmideStateIndex.SmideStateE
+
+      // J (pre-immortal) since the insert is before the first M/D.
+      const path2: CondPairStateIndex[] = [
+        CondPairStateIndex.CondPairStateS,
+        CondPairStateIndex.CondPairStateJ,
+        CondPairStateIndex.CondPairStateM,
+        CondPairStateIndex.CondPairStateE
       ];
-      
+
       const triadPath = ComposeTriadPath(path1, path2);
-      
+
       expect(triadPath).toEqual([
         TriadStateIndex.SS,
         TriadStateIndex.sJ,
@@ -481,11 +486,44 @@ describe('TKF92 Model Tests', () => {
         TriadStateIndex.MM,
         TriadStateIndex.EE
       ];
-      
+
       const [path1, path2] = SplitTriadPath(originalPath);
       const reconstructed = ComposeTriadPath(path1, path2);
-      
+
       expect(reconstructed).toEqual(originalPath);
+    });
+
+    it('should distinguish Di from Dj based on Z state', () => {
+      // This is the bug case that caused 200x over-visit on bimodal fixture.
+      // (D, I) post-M-or-D should map to Di, NOT Dj.
+      const path1: SmideStateIndex[] = [
+        SmideStateIndex.SmideStateS,
+        SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateM,
+        SmideStateIndex.SmideStateD,
+        SmideStateIndex.SmideStateD,
+        SmideStateIndex.SmideStateE
+      ];
+      // path2 has I's POST-M (post-immortal-link), so they're I not J.
+      const path2: CondPairStateIndex[] = [
+        CondPairStateIndex.CondPairStateS,
+        CondPairStateIndex.CondPairStateM,
+        CondPairStateIndex.CondPairStateM,
+        CondPairStateIndex.CondPairStateI,
+        CondPairStateIndex.CondPairStateI,
+        CondPairStateIndex.CondPairStateE
+      ];
+      const triadPath = ComposeTriadPath(path1, path2);
+      expect(triadPath).toEqual([
+        TriadStateIndex.SS,
+        TriadStateIndex.MM,
+        TriadStateIndex.MM,
+        TriadStateIndex.mI,
+        TriadStateIndex.mI,
+        TriadStateIndex.Di,   // NOT Dj — this is the bug-fix case
+        TriadStateIndex.Di,   // NOT Dj
+        TriadStateIndex.EE
+      ]);
     });
   });
 
@@ -618,11 +656,11 @@ describe('TKF92 Model Tests', () => {
         SmideStateIndex.SmideStateS,
         SmideStateIndex.SmideStateE
       ];
-      const minPath2: SmideStateIndex[] = [
-        SmideStateIndex.SmideStateS,
-        SmideStateIndex.SmideStateE
+      const minPath2: CondPairStateIndex[] = [
+        CondPairStateIndex.CondPairStateS,
+        CondPairStateIndex.CondPairStateE
       ];
-      
+
       const result = ComposeTriadPath(minPath1, minPath2);
       expect(result).toEqual([
         TriadStateIndex.SS,

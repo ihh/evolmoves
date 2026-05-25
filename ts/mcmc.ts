@@ -375,33 +375,32 @@ export function SampleMidpoint(
   const fwd = new TriadForwardMatrix(elimHMM, stripped);
   const { path: reducedTrace, logProb: logReducedProb } = fwd.traceback(rng);
   const { path: restoredTrace, logProb: logRestoredProb } = TriadRestoreNullState (triadHMM, reducedTrace, rng);
-  const [phi_lm, phi_mn] = SplitTriadPath(restoredTrace);
+  const [phi_lm, phi_mn_cond] = SplitTriadPath(restoredTrace);
+  // SplitTriadPath now returns phi_mn in 6-state CondPair (with J/I
+  // distinction preserved).  Pass it directly to StatePathToPairAlign
+  // (which works with the cond HMM's 6-state alphabet).
   const a_lm = StatePathToPairAlign (joint, phi_lm);
-  // SplitTriadPath returns phi_mn in SmideStateIndex (5-state) for
-  // backwards-compatibility with ComposeTriadPath / logSampledMidpoint-
-  // PathProb.  But the cond HMM is post-migration 6-state, and its
-  // stateTypeFn would reinterpret indices ≥ 2 incorrectly (SmideStateD=3
-  // → CondPairStateI=3; SmideStateE=4 → CondPairStateD=4).  Translate
-  // index-by-index here.  Both SmideStateI and CondPairStateI are
-  // StateTypeI, so J vs I distinction (irrelevant to alignment
-  // construction) is collapsed; the alignment still has correct x/y
-  // counts and pair positions.
-  const phi_mn_cond: CondPairStateIndex[] = phi_mn.map(s => {
-    switch (s) {
-      case SmideStateIndex.SmideStateS: return CondPairStateIndex.CondPairStateS;
-      case SmideStateIndex.SmideStateM: return CondPairStateIndex.CondPairStateM;
-      case SmideStateIndex.SmideStateI: return CondPairStateIndex.CondPairStateI;
-      case SmideStateIndex.SmideStateD: return CondPairStateIndex.CondPairStateD;
-      case SmideStateIndex.SmideStateE: return CondPairStateIndex.CondPairStateE;
-      default: throw new Error(`Unexpected SMIDE state ${s} in phi_mn`);
-    }
-  });
   const a_mn = StatePathToPairAlign (cond, phi_mn_cond);
 
   const seqLen_m = DescendantLength (joint, phi_lm);
   const h_m = SplitBranch(l,m,n,h_ln,t_lm,t_mn,seqLen_m,a_lm,a_mn);
 
   const logProb = logReducedProb + logRestoredProb; // p_1 * p_2 in the original algorithm
+
+  // Convert phi_mn back to SmideStatePath for the return value.  Callers store
+  // it in BranchPaths which is typed as SmideStatePath; the J/I distinction is
+  // lost here but is reconstructible via `smideToCondPair` when needed.
+  const phi_mn: SmideStatePath = phi_mn_cond.map(s => {
+    switch (s) {
+      case CondPairStateIndex.CondPairStateS: return SmideStateIndex.SmideStateS;
+      case CondPairStateIndex.CondPairStateM: return SmideStateIndex.SmideStateM;
+      case CondPairStateIndex.CondPairStateJ: return SmideStateIndex.SmideStateI;  // J → I (collapse)
+      case CondPairStateIndex.CondPairStateI: return SmideStateIndex.SmideStateI;
+      case CondPairStateIndex.CondPairStateD: return SmideStateIndex.SmideStateD;
+      case CondPairStateIndex.CondPairStateE: return SmideStateIndex.SmideStateE;
+      default: throw new Error(`Unexpected CondPair state ${s} in phi_mn`);
+    }
+  });
 
   return [phi_lm, phi_mn, h_m, logProb];
 }
@@ -467,6 +466,43 @@ function triadMidSymbol(s: TriadStateIndex): MidAlphabetSymIndex | null {
  * @param params TKF92 model parameters
  * @returns Log probability of the midpoint state path split
  */
+/**
+ * Promotes a SmideStatePath (5-state joint pair HMM alphabet) to a 6-state
+ * conditional pair HMM path {S, M, J, I, D, E}.
+ *
+ * J = pre-immortal-link insert: in the conditional pair HMM, J states are
+ * reachable only from S.  I = post-immortal-link insert: reachable from M, I, D.
+ *
+ * Given a SmideStatePath like [S, I, I, M, ...], the leading I's (before any
+ * M or D) are pre-immortal and become J; subsequent I's are I.  This is the
+ * inverse of `f_z` collapsing J→I in the LaTeX `\splittriadpathtojointcondpaths`
+ * spec.
+ */
+function smideToCondPair(p: SmideStatePath): CondPairStateIndex[] {
+  let seenMorD = false;
+  const out: CondPairStateIndex[] = [];
+  for (const s of p) {
+    switch (s) {
+      case SmideStateIndex.SmideStateS:
+        out.push(CondPairStateIndex.CondPairStateS); break;
+      case SmideStateIndex.SmideStateM:
+        seenMorD = true;
+        out.push(CondPairStateIndex.CondPairStateM); break;
+      case SmideStateIndex.SmideStateI:
+        out.push(seenMorD ? CondPairStateIndex.CondPairStateI : CondPairStateIndex.CondPairStateJ);
+        break;
+      case SmideStateIndex.SmideStateD:
+        seenMorD = true;
+        out.push(CondPairStateIndex.CondPairStateD); break;
+      case SmideStateIndex.SmideStateE:
+        out.push(CondPairStateIndex.CondPairStateE); break;
+      default:
+        throw new Error(`Unknown SmideStateIndex: ${s}`);
+    }
+  }
+  return out;
+}
+
 export function logSampledMidpointPathProb(
   l: Node,
   m: Node,
@@ -486,8 +522,15 @@ export function logSampledMidpointPathProb(
   const triadHMM = new TriadHMM(joint, cond);
   const elimHMM = TriadElim(triadHMM);
 
+  // Promote phi_mn from joint SMIDE to conditional 6-state {S,M,J,I,D,E}.
+  // Per LaTeX `\composetriadpathfromjointcondpaths`: the cond path needs the
+  // J/I distinction.  J = "pre-immortal-link" insert, only reachable from S;
+  // I = "post-immortal-link" insert, reachable from M, I, D.  A SmideStatePath
+  // sampled from the joint HMM has no J/I distinction, but the cond view
+  // assigns J to any insert before the first M or D.
+  const phi_mn_cond: CondPairStateIndex[] = smideToCondPair(phi_mn);
   // phi_1: the triad path implied by the lm and mn state paths
-  const phi_1: TriadStateIndex[] = ComposeTriadPath(phi_lm, phi_mn);
+  const phi_1: TriadStateIndex[] = ComposeTriadPath(phi_lm, phi_mn_cond);
   // phi_2: phi_1 with all ID states removed (the eliminated reduction)
   const phi_2: TriadStateIndex[] = phi_1.filter(s => s !== TriadStateIndex.ID);
 
@@ -511,7 +554,25 @@ export function logSampledMidpointPathProb(
 
   const logP2 = logPathProb_2 - logForwardLikelihood;
   const logP1 = logPathProb_1 - logPathProb_2;
-  return logP1 + logP2;
+  const result = logP1 + logP2;
+  // NaN or -Infinity in the proposal density indicates a structural bug —
+  // unenveloped Hastings ratios should be finite.  (With envelopes, -Inf
+  // can be legitimate if the path falls outside the envelope.)
+  if (Number.isNaN(result) || !Number.isFinite(result)) {
+    throw new Error(
+      `logSampledMidpointPathProb returned ${Number.isNaN(result) ? 'NaN' : 'non-finite (' + result + ')'}.  ` +
+      `l=${l} m=${m} n=${n}, t_lm=${t_lm}, t_mn=${t_mn}\n` +
+      `  phi_ln (len=${phi_ln.length}): [${phi_ln.join(',')}]\n` +
+      `  phi_lm (len=${phi_lm.length}): [${phi_lm.join(',')}]\n` +
+      `  phi_mn (len=${phi_mn.length}): [${phi_mn.join(',')}]\n` +
+      `  phi_1 (len=${phi_1.length}): [${phi_1.join(',')}]\n` +
+      `  phi_2 (len=${phi_2.length}): [${phi_2.join(',')}]\n` +
+      `  sigma (len=${sigma.length}): [${sigma.join(',')}]\n` +
+      `  logForwardLikelihood=${logForwardLikelihood}, logPathProb_1=${logPathProb_1}, logPathProb_2=${logPathProb_2}\n` +
+      `  logP1=${logP1}, logP2=${logP2}`
+    );
+  }
+  return result;
 }
 
 
@@ -907,7 +968,19 @@ export function logAlignNodesProb(
   const internalLogForward = forwardMatrix.getLogF(seqm.length, seqx.length, SmideStateIndex.SmideStateE);
 
   // Return traceback probability: P(path | forward) = internal_weight / internal_forward
-  return logTransProb + logOddsEmit - internalLogForward;
+  const result = logTransProb + logOddsEmit - internalLogForward;
+  // Guard unenveloped paths against NaN / non-finite values; with K=Infinity
+  // envelopes are inert so the Hastings ratio should be finite.
+  if (Number.isNaN(result) || (K === Infinity && !Number.isFinite(result))) {
+    throw new Error(
+      `logAlignNodesProb returned ${Number.isNaN(result) ? 'NaN' : 'non-finite (' + result + ')'}.  ` +
+      `m=${m} x=${x}, l_mx=${l_mx}, K=${K}\n` +
+      `  phi_mx (len=${phi_mx.length}): [${phi_mx.join(',')}]\n` +
+      `  seqm.length=${seqm.length}, seqx.length=${seqx.length}\n` +
+      `  logTransProb=${logTransProb}, logOddsEmit=${logOddsEmit}, internalLogForward=${internalLogForward}`
+    );
+  }
+  return result;
 }
 
 /**
