@@ -196,6 +196,12 @@ export const enum CondPairStateIndex {
     CondPairStateE = 5,
 }
 
+/** Path through the 6-state TKF92 conditional pair HMM (S, M, J, I, D, E),
+ *  with J distinct from I.  Counterpart to {@link SmideStatePath} for the
+ *  5-state joint pair HMM.  Used by {@link SplitTriadPath} and
+ *  {@link ComposeTriadPath} to preserve the J/I distinction. */
+export type CondPairStatePath = CondPairStateIndex[];
+
 /**
  * Conditional pairwise HMM for the TKF92 model.
  *
@@ -998,8 +1004,8 @@ export function TriadRestoreNullState(
  * // conditionalPath: [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateE]
  * ```
  */
-export function SplitTriadPath(path: TriadStateIndex[]): [SmideStateIndex[], SmideStateIndex[]] {
-    // f_y: for joint HMM (first coordinate)
+export function SplitTriadPath(path: TriadStateIndex[]): [SmideStateIndex[], CondPairStatePath] {
+    // f_y: for joint HMM (first coordinate, 5-state SMIDE)
     function f_y(i: TriadStateIndex): SmideStateIndex | null {
         switch (i) {
             case TriadStateIndex.SS:
@@ -1026,23 +1032,27 @@ export function SplitTriadPath(path: TriadStateIndex[]): [SmideStateIndex[], Smi
                 throw new Error(`Unknown TriadStateIndex: ${i}`);
         }
     }
-    // f_z: for conditional HMM (second coordinate)
-    function f_z(i: TriadStateIndex): SmideStateIndex | null {
+    // f_z: for conditional HMM (second coordinate, 6-state with J distinct from I).
+    // Per LaTeX `\splittriadpathtojointcondpaths` (doc/tex/main.tex, f_z definition).
+    // J = pre-immortal-link insert (only reachable from S in the cond HMM);
+    // I = post-immortal-link insert (reachable from M, I, D).
+    function f_z(i: TriadStateIndex): CondPairStateIndex | null {
         switch (i) {
             case TriadStateIndex.SS:
-                return SmideStateIndex.SmideStateS;
+                return CondPairStateIndex.CondPairStateS;
             case TriadStateIndex.EE:
-                return SmideStateIndex.SmideStateE;
+                return CondPairStateIndex.CondPairStateE;
             case TriadStateIndex.MM:
             case TriadStateIndex.IM:
-                return SmideStateIndex.SmideStateM;
+                return CondPairStateIndex.CondPairStateM;
             case TriadStateIndex.sJ:
+                return CondPairStateIndex.CondPairStateJ;
             case TriadStateIndex.mI:
             case TriadStateIndex.iI:
-                return SmideStateIndex.SmideStateI;
+                return CondPairStateIndex.CondPairStateI;
             case TriadStateIndex.MD:
             case TriadStateIndex.ID:
-                return SmideStateIndex.SmideStateD;
+                return CondPairStateIndex.CondPairStateD;
             case TriadStateIndex.Ds:
             case TriadStateIndex.Dj:
             case TriadStateIndex.Dm:
@@ -1054,7 +1064,7 @@ export function SplitTriadPath(path: TriadStateIndex[]): [SmideStateIndex[], Smi
         }
     }
     const y: SmideStateIndex[] = [];
-    const z: SmideStateIndex[] = [];
+    const z: CondPairStateIndex[] = [];
     for (const s of path) {
         const fy = f_y(s);
         if (fy !== null) y.push(fy);
@@ -1088,14 +1098,18 @@ export function SplitTriadPath(path: TriadStateIndex[]): [SmideStateIndex[], Smi
  * // triadPath: [TriadStateIndex.SS, TriadStateIndex.MM, TriadStateIndex.EE]
  * ```
  */
-export function ComposeTriadPath(path1: SmideStateIndex[], path2: SmideStateIndex[]): TriadStateIndex[] {
-    // Helper to map a pair of SmideStateIndex to TriadStateIndex
-    function triadIndex(i: SmideStateIndex, j: SmideStateIndex): TriadStateIndex {
+export function ComposeTriadPath(path1: SmideStateIndex[], path2: CondPairStatePath): TriadStateIndex[] {
+    // Map (Y_smide, Z_cond) to TriadStateIndex.  Uses TriadStateToYZ which
+    // preserves the J/I distinction in the Z component (unlike the older
+    // TriadStateToSmideStates which collapses J→I and produces ambiguity).
+    // Per LaTeX `\composetriadpathfromjointcondpaths` (doc/tex/main.tex,
+    // \algoref{composepaths}).
+    function triadIndex(y: SmideStateIndex, z: CondPairStateIndex): TriadStateIndex {
         for (let k = 0; k < TriadHMM.NUM_STATES; ++k) {
-            const [a, b] = TriadStateToSmideStates(k as TriadStateIndex);
-            if (a === i && b === j) return k as TriadStateIndex;
+            const [a, b] = TriadStateToYZ(k as TriadStateIndex);
+            if (a === y && b === z) return k as TriadStateIndex;
         }
-        throw new Error(`No TriadStateIndex for pair (${i},${j})`);
+        throw new Error(`No TriadStateIndex for (Y=${y}, Z=${z})`);
     }
     let i = 0, j = 0;
     const n1 = path1.length, n2 = path2.length;
@@ -1104,20 +1118,22 @@ export function ComposeTriadPath(path1: SmideStateIndex[], path2: SmideStateInde
     result.push(triadIndex(path1[i], path2[j]));
     while (path1[i] !== SmideStateIndex.SmideStateE) {
         if (path1[i] !== SmideStateIndex.SmideStateD) {
-            // Insert all consecutive insertions in path2
-            while (j + 1 < n2 && path2[j + 1] === SmideStateIndex.SmideStateI) {
+            // Insert all consecutive J/I states in path2 (Z inserts; Y stays put)
+            while (j + 1 < n2 && (path2[j + 1] === CondPairStateIndex.CondPairStateJ
+                                   || path2[j + 1] === CondPairStateIndex.CondPairStateI)) {
                 j++;
                 result.push(triadIndex(path1[i], path2[j]));
             }
         }
         i++;
         if (path1[i] === SmideStateIndex.SmideStateD) {
+            // Y deletes; Z stays from previous step.
             result.push(triadIndex(path1[i], path2[j]));
         } else if (path1[i] === SmideStateIndex.SmideStateM
                 || path1[i] === SmideStateIndex.SmideStateI) {
             j++;
-            if (path2[j] === SmideStateIndex.SmideStateM
-                || path2[j] === SmideStateIndex.SmideStateD) {
+            if (path2[j] === CondPairStateIndex.CondPairStateM
+                || path2[j] === CondPairStateIndex.CondPairStateD) {
                 result.push(triadIndex(path1[i], path2[j]));
             } else {
                 throw new Error(`Unaccepted input token in path2: ${path2[j]} at index ${j}`);

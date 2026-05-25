@@ -2034,60 +2034,91 @@ f_z(i) & = & \left\{
     \sta & \mbox{if $i = \triadstart$} \\
     \fin & \mbox{if $i = \triadend$} \\
     \mat & \mbox{if $i \in \{ \matmat, \insmat \}$} \\
-    \ins & \mbox{if $i \in \{ \stajmp, \matins, \insins \}$} \\
+    \jmp & \mbox{if $i = \stajmp$} \\
+    \ins & \mbox{if $i \in \{ \matins, \insins \}$} \\
     \del & \mbox{if $i \in \{ \matdel, \insdel \}$} \\
     \epsilon & \mbox{otherwise}
 \end{array}
 \right.
 \end{eqnarray*}
 that is, if $ij$ is a two-character state,
-then $f_y(ij)$ returns $i$ only if $i$ is in uppercase
-and  $f_z(ij)$ returns $j$ only if $j$ is in uppercase;
+then $f_y(ij)$ returns the corresponding letter from $\smide$
+when the $i$ component is in uppercase
+and $f_z(ij)$ returns the corresponding letter from $\{\sta,\mat,\jmp,\ins,\del,\fin\}$
+when the $j$ component is in uppercase;
 otherwise, both return the empty string
 (which the \concatenate\ operation then effectively removes).
+Thus $f_y$ produces a path through the joint pair HMM (state space $\smide$)
+and $f_z$ produces a path through the conditional pair HMM
+(6-state space $\{\sta,\mat,\jmp,\ins,\del,\fin\}$ from \secref{tkfcondmatrix});
+the $\jmp$ symbol marks pre-immortal-link inserts and is essential to
+distinguish $\stajmp$/$\deljmp$ from $\matins$/$\insins$/$\delins$ when
+inverting the split.
 
-Conversely,
-for two state paths $\statepath,\statepath'$
-through HMMs with state spaces $\smide$
-where the state paths have matching lengths ($\descendantlength(\statepath)=\ancestorlength(\statepath')$)
-we can define a composition operation,
-analogously to the one we defined for pairwise alignments
+Conversely, given a state path $\statepath$ through the joint pair HMM
+(state space $\smide$) and a state path $\statepath'$ through the conditional
+pair HMM (state space $\{\sta,\mat,\jmp,\ins,\del,\fin\}$),
+where the state paths have matching lengths
+($\descendantlength(\statepath)=\ancestorlength(\statepath')$),
+we can reconstruct the corresponding path through the triad HMM:
 \[
 \statepath \compose \statepath' = \composetriadpathfromjointcondpaths(\statepath,\statepath')
 \]
-using the transducer update rules given in \secref{tkftriad}.
-The pseudocode for this is given in \algoref{composepaths}.
+By construction, $\splittriadpathtojointcondpaths$ and
+$\composetriadpathfromjointcondpaths$ are mutually inverse:
+for any triad path $\statepath''$,
+$\composetriadpathfromjointcondpaths(\splittriadpathtojointcondpaths(\statepath'')) = \statepath''$.
+The pseudocode for the composition is given in \algoref{composepaths}.
 
 \begin{algorithm}
 \caption{$\composetriadpathfromjointcondpaths(\statepath,\statepath')$}
 \alglabel{composepaths}
 \index{\composetriadpathfromjointcondpaths}
-\algrequire{Two state paths $\statepath,\statepath'$ with $\descendantlength(\statepath)=\ancestorlength(\statepath')$}
-\algensure{State path $\statepath \compose \statepath'$ aligning ancestor of $\statepath$ with descendant of $\statepath'$}
+\algrequire{A joint pair HMM state path $\statepath$ with state space $\smide$,
+            and a conditional pair HMM state path $\statepath'$ with 6-state space
+            $\{\sta,\mat,\jmp,\ins,\del,\fin\}$, with
+            $\descendantlength(\statepath)=\ancestorlength(\statepath')$.}
+\algensure{The triad HMM state path $\statepath''$ (output alphabet: the 14 triad states)
+           satisfying $\splittriadpathtojointcondpaths(\statepath'') = (\statepath, \statepath')$.}
 \begin{algorithmic}
+\State Define $\triadidx(y, z)$: the unique triad state $s$ such that, in the
+       transducer update rule that emits $s$, the $Y$-update emits $y$ (with the
+       convention that $y = \del$ when $Y$ deletes the ancestor residue without
+       producing a $Y$ residue) and the $Z$-update emits $z$ (or $\epsilon$ when
+       $Y$ deletes, in which case $z$ is the $Z$-state inherited from the
+       previous triad state).  Explicit table:
+       \begin{align*}
+       \triadidx(\sta,\sta) &= \triadstart & \triadidx(\del,\sta) &= \delsta \\
+       \triadidx(\sta,\jmp) &= \stajmp     & \triadidx(\del,\jmp) &= \deljmp \\
+       \triadidx(\mat,\mat) &= \matmat     & \triadidx(\del,\mat) &= \delmat \\
+       \triadidx(\mat,\ins) &= \matins     & \triadidx(\del,\ins) &= \delins \\
+       \triadidx(\mat,\del) &= \matdel     & \triadidx(\del,\del) &= \deldel \\
+       \triadidx(\ins,\mat) &= \insmat     & \triadidx(\fin,\fin) &= \triadend \\
+       \triadidx(\ins,\ins) &= \insins     & & \\
+       \triadidx(\ins,\del) &= \insdel     & &
+       \end{align*}
 \State $i \gets 1$
 \State $j \gets 1$
-\State $\statepath'' \gets [\sta]$
-\State \While{$\statepath_i \neq \fin$}
-\State \If{$\statepath_i \neq \del$}
-\State \While{$\statepath'_{j+1} = \ins$}
+\State $\statepath'' \gets [\triadidx(\statepath_i, \statepath'_j)]$
+       \Comment{$= \triadstart$ since $\statepath_1 = \sta$ and $\statepath'_1 = \sta$}
+\While{$\statepath_i \neq \fin$}
+\If{$\statepath_i \neq \del$}
+\While{$\statepath'_{j+1} \in \{\jmp, \ins\}$}
 \State $j \gets j+1$
-\State $\statepath'' \gets \statepath'' + [\ins]$
+\State $\statepath'' \gets \statepath'' + [\triadidx(\statepath_i, \statepath'_j)]$
 \EndWhile
 \EndIf
 \State $i \gets i+1$
-\State \If{$\statepath_i = \del$}
-\State $\statepath'' \gets \statepath'' + [\del]$
-\State \ElsIf{$\statepath_i \in \{\mat,\ins\}$}
+\If{$\statepath_i = \del$}
+\State $z_{\text{prev}} \gets$ the $Z$-component of $\last(\statepath'')$
+\State $\statepath'' \gets \statepath'' + [\triadidx(\del, z_{\text{prev}})]$
+       \Comment{$Y$ deletes; $Z$ stays}
+\ElsIf{$\statepath_i \in \{\mat,\ins\}$}
 \State $j \gets j+1$
-\State \If{$\statepath'_j = \mat$}
-\State $\statepath'' \gets \statepath'' + [\statepath_i]$
-\State \ElsIf{$\statepath_i = \mat$}
-\State $\statepath'' \gets \statepath'' + [\del]$
-\EndIf
+\State $\statepath'' \gets \statepath'' + [\triadidx(\statepath_i, \statepath'_j)]$
 \EndIf
 \EndWhile
-\State $\statepath'' \gets \statepath'' + [\fin]$
+\State $\statepath'' \gets \statepath'' + [\triadend]$
 \\
 \Return $\statepath''$
 \end{algorithmic}
