@@ -171,6 +171,35 @@ function main() {
         const targetMass = label.startsWith('M') ? topRef[parseInt(label.substring(1)) - 1]?.[1] : null;
         process.stderr.write(`  ${b}  visits=${c}  freq=${(c / samples).toFixed(4)}  target_within_(AB)C=${targetMass ?? '-'}\n`);
     }
+
+    // Within-T1 reciprocal pair imbalances (where we have ground truth π)
+    process.stderr.write(`\nWithin-T1 reciprocal pairs (where boss target applies):\n`);
+    process.stderr.write(`  fwdAcc/revAcc   |Δ|   fwdRate revRate   src → dst\n`);
+    const t1Pairs = pairs.filter(p => p.fwdKey.startsWith('0,2;1,2;2,4;3,4|') && p.fwdKey.includes(' → 0,2;1,2;2,4;3,4|'));
+    t1Pairs.sort((a, b) => Math.abs(b.fwdAcc - b.revAcc) - Math.abs(a.fwdAcc - a.revAcc));
+    for (const p of t1Pairs.slice(0, 20)) {
+        const fwdRate = p.fwdProp > 0 ? p.fwdAcc / p.fwdProp : 0;
+        const revRate = p.revProp > 0 ? p.revAcc / p.revProp : 0;
+        const diff = Math.abs(p.fwdAcc - p.revAcc);
+        const short = p.fwdKey.replace(/0,2;1,2;2,4;3,4\|/g, 'T1|');
+        process.stderr.write(`  ${String(p.fwdAcc).padStart(5)}/${String(p.revAcc).padStart(5)}   ${String(diff).padStart(4)}  ${fwdRate.toFixed(3)}  ${revRate.toFixed(3)}   ${short}\n`);
+    }
+
+    // For each within-T1 pair, also report expected accept-ratio from boss
+    process.stderr.write(`\nWithin-T1 pair accept-ratio vs boss-π expectation:\n`);
+    process.stderr.write(`  src → dst                                       fwdAcc revAcc   π(dst)/π(src)   emp_ratio\n`);
+    for (const p of t1Pairs.slice(0, 12)) {
+        const srcLabel = p.fwdKey.split(' → ')[0].split('|')[1];
+        const dstLabel = p.fwdKey.split(' → ')[1].split('|')[1];
+        // π(M_i) from boss for buckets within (AB)C
+        const massSrc = srcLabel.startsWith('M') ? (topRef[parseInt(srcLabel.substring(1)) - 1]?.[1] ?? 0) : null;
+        const massDst = dstLabel.startsWith('M') ? (topRef[parseInt(dstLabel.substring(1)) - 1]?.[1] ?? 0) : null;
+        const piRatio = (massSrc !== null && massDst !== null && massSrc > 0) ? (massDst / massSrc) : null;
+        const empRatio = p.revAcc > 0 ? (p.fwdAcc / p.revAcc) : null;
+        const piRatioStr = piRatio !== null ? piRatio.toFixed(3) : '-';
+        const empRatioStr = empRatio !== null ? empRatio.toFixed(3) : '-';
+        process.stderr.write(`  ${(srcLabel + ' → ' + dstLabel).padEnd(45)} ${String(p.fwdAcc).padStart(5)}  ${String(p.revAcc).padStart(5)}    ${piRatioStr.padStart(8)}     ${empRatioStr}\n`);
+    }
 }
 
 main();
