@@ -364,7 +364,7 @@ function tryPruneGraftMove(
     bandWidth: Integer,
     logLikelihood: (h: History) => Real,
     withAlignment: boolean
-): { h_prime: History; accepted: boolean } {
+): { h_prime: History; accepted: boolean; proposed?: History; breakdown?: unknown; logHR?: Real } {
     const nodes = GetTreeNodes(history.tree);
 
     // Step 1: pick j uniformly from internal nodes (degree ≥ 3).
@@ -455,22 +455,23 @@ function tryPruneGraftMove(
         const result = PruneGraftAlign(
             rng, i, j, x, l, n, history, l_lm, l_mx, bandWidth, params
         );
-        if (!isValidHistory(result.h_prime)) return { h_prime: history, accepted: false };
+        if (!isValidHistory(result.h_prime)) return { h_prime: history, accepted: false, proposed: result.h_prime, logHR: result.logHastingsRatio + logLengthCorrection };
         const logAccept = result.logHastingsRatio + logLengthCorrection;
         if (Math.log(rng()) < logAccept) {
-            return { h_prime: result.h_prime, accepted: true };
+            return { h_prime: result.h_prime, accepted: true, proposed: result.h_prime, logHR: logAccept };
         }
+        return { h_prime: history, accepted: false, proposed: result.h_prime, logHR: logAccept };
     } else {
         const result = PruneGraft(
             rng, i, j, x, l, n, history, l_lm, l_mx, params
         );
-        if (!isValidHistory(result.h_prime)) return { h_prime: history, accepted: false };
+        if (!isValidHistory(result.h_prime)) return { h_prime: history, accepted: false, proposed: result.h_prime, logHR: result.logHastingsRatio + logLengthCorrection };
         const logAccept = result.logHastingsRatio + logLengthCorrection;
         if (Math.log(rng()) < logAccept) {
-            return { h_prime: result.h_prime, accepted: true };
+            return { h_prime: result.h_prime, accepted: true, proposed: result.h_prime, logHR: logAccept };
         }
+        return { h_prime: history, accepted: false, proposed: result.h_prime, logHR: logAccept };
     }
-    return { h_prime: history, accepted: false };
 }
 
 // ============================================================
