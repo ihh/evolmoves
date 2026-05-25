@@ -1214,6 +1214,31 @@ export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
  *  tests can compare the kernel's actual ratio against alternative
  *  formulations (e.g., the LaTeX-spec ratio).  Production callers
  *  destructure `[h', logHR]` and ignore this. */
+/** Per-iteration record of the AS rewind.  An AS proposal involves
+ *  multiple sub-moves (sample-midpoint + align-nodes for STD iters;
+ *  align-nodes only for DEG iters).  Each sub-move has its own
+ *  state-path auxiliary AND its own forward/reverse density factor in
+ *  the proposal Q ratio.  This record exposes ALL of them so diagnostics
+ *  can verify each sub-move's density and aux match the kernel's claim.
+ *
+ *  STD iter (n !== BOT): mid step samples (phi_lm, phi_mn) for the new
+ *  midpoint m; align step samples phi_mx for the leaf-to-midpoint
+ *  alignment.  Both contribute mid/align densities.
+ *
+ *  DEG iter (n === BOT): no midpoint sample; only the align step
+ *  samples phi_mx.  log_h1_mid / log_h2_mid are undefined. */
+export interface AlignSubtreeIterRecord {
+  type: 'std' | 'deg';
+  l: Node; m: Node; n: Node; x: Node;
+  phi_lm?: SmideStatePath;   // STD only — sampled midpoint state path l→m
+  phi_mn?: SmideStatePath;   // STD only — sampled midpoint state path m→n
+  phi_mx: SmideStatePath;    // always — sampled alignment path m→x
+  log_h1_mid?: Real;          // STD only — forward density of mid step
+  log_h1_align: Real;         // always — forward density of align step
+  log_h2_mid?: Real;          // STD only — reverse density of mid step
+  log_h2_align: Real;         // always — reverse density of align step
+}
+
 export type AlignSubtreeBreakdown = {
   /** `log P(ψ | history)` for the initial `SamplePaths` call.  This is
    *  the forward-direction Q-density factor `p_2` in the LaTeX spec
@@ -1256,6 +1281,21 @@ export type AlignSubtreeBreakdown = {
   sumLog_h_2_mid?: Real;
   sumLog_h_1_align?: Real;
   sumLog_h_2_align?: Real;
+  /** Per-iteration records of the rewind, exposing all sub-move state
+   *  paths and per-step forward/reverse densities.  See
+   *  `AlignSubtreeIterRecord` doc.  Task #48 — added so the focused-probe
+   *  diagnostic can verify every sub-move's density and aux, not just
+   *  the aggregated sums. */
+  iterRecords?: AlignSubtreeIterRecord[];
+  /** Auxiliaries of the AS call as a whole. */
+  subtreeBranches?: string[];     // sorted "min,max" branch keys
+  orderedLeaves?: Node[];         // leaf order used for the peel
+  nStdIters?: Integer;            // count of STD iters (n !== BOT)
+  nDegIters?: Integer;            // count of DEG iters (n === BOT)
+  /** The initial ψ paths sampled in the forward step (one per branch
+   *  in the subtree).  Stored as sorted [branchKey, path] pairs so the
+   *  diagnostic can serialize them. */
+  initialSampledPaths?: Array<[string, SmideStatePath]>;
 };
 
 export function AlignSubtree(
@@ -1303,7 +1343,8 @@ export function AlignSubtree(
   // later-peeled degenerate replay) before the earlier-peeled replay
   // tries to split it.
   const [history_prime, lastStatePath, logProposalRatio, postRebuildPaths, rewindLogHR_mid, rewindLogHR_align,
-         sumLog_h_1, sumLog_h_2, sumLog_h_1_mid, sumLog_h_2_mid, sumLog_h_1_align, sumLog_h_2_align] = AlignSubtreeRewindSplits(
+         sumLog_h_1, sumLog_h_2, sumLog_h_1_mid, sumLog_h_2_mid, sumLog_h_1_align, sumLog_h_2_align,
+         iterRecords] = AlignSubtreeRewindSplits(
     rng,
     splits,
     historyFlat,
@@ -1358,6 +1399,19 @@ export function AlignSubtree(
                         + logTargetHistoryPrime
                         - logTargetHistory;
 
+  // Auxiliary records for the diagnostic: subtree choice + leaf
+  // ordering + initial ψ paths + per-iter sub-move records.
+  const subtreeBranchesArr = [...subtreeToRealign].sort();
+  const initialSampledPathsArr: Array<[string, SmideStatePath]> = [];
+  for (const [bk, path] of sampledPaths.entries()) {
+    initialSampledPathsArr.push([bk, [...path]]);
+  }
+  initialSampledPathsArr.sort((a, b) => a[0].localeCompare(b[0]));
+  let nStdIters = 0, nDegIters = 0;
+  for (const r of iterRecords) {
+    if (r.type === 'std') nStdIters++;
+    else nDegIters++;
+  }
   const breakdown: AlignSubtreeBreakdown = {
     logProbSampledPathsFwd,
     postRebuildPaths,
@@ -1374,6 +1428,12 @@ export function AlignSubtree(
     sumLog_h_2_mid,
     sumLog_h_1_align,
     sumLog_h_2_align,
+    iterRecords,
+    subtreeBranches: subtreeBranchesArr,
+    orderedLeaves: [...orderedLeavesOfRealignedSubtree],
+    nStdIters,
+    nDegIters,
+    initialSampledPaths: initialSampledPathsArr,
   };
 
   return [history_prime, logHastingsRatio, breakdown];
@@ -1483,11 +1543,12 @@ export function AlignSubtreeRewindSplits(
   bandWidth: Integer,
   envcoords: EnvelopeCoordinates,
   params: TKF92Params,
-): [History, SmideStatePath, Real, BranchPaths, Real, Real, Real, Real, Real, Real, Real, Real] {
+): [History, SmideStatePath, Real, BranchPaths, Real, Real, Real, Real, Real, Real, Real, Real, AlignSubtreeIterRecord[]] {
   let history_prime = historyFlat;
   let logHR: Real = 0;
   let logHR_mid: Real = 0;
   let logHR_align: Real = 0;
+  const iterRecords: AlignSubtreeIterRecord[] = [];
   // Per-direction rewind density accumulators.  Per the LaTeX
   // `\alignsubtreerewind`, each iter samples its rewind step from a
   // forward density `h_1 = P(rewind step | h_pre_iter)` and computes
@@ -1562,6 +1623,12 @@ export function AlignSubtreeRewindSplits(
       sumLog_h_2_mid += log_h2_mid;
       sumLog_h_1_align += log_h1_align;
       sumLog_h_2_align += log_h2_align;
+      iterRecords.push({
+        type: 'std', l, m, n, x,
+        phi_lm: [...phi_lm], phi_mn: [...phi_mn], phi_mx: [...phi_mx],
+        log_h1_mid, log_h1_align,
+        log_h2_mid, log_h2_align,
+      });
       history_prime = h_mx;
       lastStatePath = phi_mx;
       postRebuildPaths.set(l, m, phi_lm);
@@ -1599,6 +1666,12 @@ export function AlignSubtreeRewindSplits(
       sumLog_h_2 += log_h2;
       sumLog_h_1_align += log_h1;
       sumLog_h_2_align += log_h2;
+      iterRecords.push({
+        type: 'deg', l: BOT, m, n: BOT, x,
+        phi_mx: [...phi_mx],
+        log_h1_align: log_h1,
+        log_h2_align: log_h2,
+      });
       history_prime = history_prime_new;
       lastStatePath = phi_mx;
       postRebuildPaths.set(m, x, phi_mx);
@@ -1606,7 +1679,8 @@ export function AlignSubtreeRewindSplits(
   }
 
   return [history_prime, lastStatePath, logHR, postRebuildPaths, logHR_mid, logHR_align,
-          sumLog_h_1, sumLog_h_2, sumLog_h_1_mid, sumLog_h_2_mid, sumLog_h_1_align, sumLog_h_2_align];
+          sumLog_h_1, sumLog_h_2, sumLog_h_1_mid, sumLog_h_2_mid, sumLog_h_1_align, sumLog_h_2_align,
+          iterRecords];
 }
 
 /**

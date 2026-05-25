@@ -66,17 +66,38 @@ function fullHistoryKey(h: History): string {
     return parts.join('||');
 }
 
+interface IterRec {
+    type: 'std' | 'deg';
+    l: number; m: number; n: number; x: number;
+    phi_lm?: number[];
+    phi_mn?: number[];
+    phi_mx: number[];
+    log_h1_mid?: number;
+    log_h1_align: number;
+    log_h2_mid?: number;
+    log_h2_align: number;
+}
+
 interface BD {
     logProbSampledPathsFwd: number;
     rewindLogHR: number;
     logSampledPathsProbRev_usingPostRebuild: number;
     logTargetHistory: number;
     logTargetHistoryPrime: number;
-    // Per-direction rewind density components (task #47): rewindLogHR
-    // = sumLog_h_2 - sumLog_h_1, exposed separately so this diagnostic
-    // can compare forward (h_1) and reverse (h_2) means directly.
+    // Per-direction rewind density components (task #47).
     sumLog_h_1?: number;
     sumLog_h_2?: number;
+    sumLog_h_1_mid?: number;
+    sumLog_h_2_mid?: number;
+    sumLog_h_1_align?: number;
+    sumLog_h_2_align?: number;
+    // Per-iter sub-move auxiliaries (task #48).
+    iterRecords?: IterRec[];
+    subtreeBranches?: string[];
+    orderedLeaves?: number[];
+    nStdIters?: number;
+    nDegIters?: number;
+    initialSampledPaths?: Array<[string, number[]]>;
 }
 
 interface PairStats {
@@ -84,6 +105,9 @@ interface PairStats {
     sumLogHR: number; sumAlphaPred: number;
     sumLogRewind: number; sumLogSPFwd: number; sumLogSPRev: number;
     sumLog_h_1: number; sumLog_h_2: number;
+    sumLog_h_1_mid: number; sumLog_h_2_mid: number;
+    sumLog_h_1_align: number; sumLog_h_2_align: number;
+    sumNStd: number; sumNDeg: number;
     minLogHR: number; maxLogHR: number;
     tgtLogPi: number;
 }
@@ -91,9 +115,48 @@ function newStats(tgtLogPi: number): PairStats { return {
     nProp: 0, nAcc: 0, sumLogHR: 0, sumAlphaPred: 0,
     sumLogRewind: 0, sumLogSPFwd: 0, sumLogSPRev: 0,
     sumLog_h_1: 0, sumLog_h_2: 0,
+    sumLog_h_1_mid: 0, sumLog_h_2_mid: 0,
+    sumLog_h_1_align: 0, sumLog_h_2_align: 0,
+    sumNStd: 0, sumNDeg: 0,
     minLogHR: Infinity, maxLogHR: -Infinity,
     tgtLogPi,
 }; }
+
+/** Build a compact structural signature for an AS call, keyed by what
+ *  determines the conditioning context of each sub-move: subtree branches,
+ *  leaf order, initial ψ paths, and per-iter type + sampled phi tuples. */
+function structSig(b: BD): string {
+    const sb = (b.subtreeBranches ?? []).join('|');
+    const lo = (b.orderedLeaves ?? []).join(',');
+    const psi = (b.initialSampledPaths ?? []).map(([bk, p]) => `${bk}:${p.join(',')}`).join('|');
+    const iters = (b.iterRecords ?? []).map(r => {
+        if (r.type === 'std') {
+            return `S(${r.l},${r.m},${r.n},${r.x};lm=${r.phi_lm?.join(',') ?? ''};mn=${r.phi_mn?.join(',') ?? ''};mx=${r.phi_mx.join(',')})`;
+        } else {
+            return `D(${r.m},${r.x};mx=${r.phi_mx.join(',')})`;
+        }
+    }).join('|');
+    return `subtree=[${sb}]|leaves=[${lo}]|psi=[${psi}]|iters=[${iters}]`;
+}
+
+/** Pre-iter context (without the sampled phis at this iter or later).
+ *  Two AS calls share this context iff they make identical pre-rewind
+ *  choices (subtree, leaves, ψ_init) AND have identical sampled outcomes
+ *  in iters BEFORE iter `i`.  Any per-iter sub-move conditional density
+ *  for iter i is evaluated under this exact context. */
+function iterContextKey(b: BD, iterIdx: number): string {
+    const sb = (b.subtreeBranches ?? []).join('|');
+    const lo = (b.orderedLeaves ?? []).join(',');
+    const psi = (b.initialSampledPaths ?? []).map(([bk, p]) => `${bk}:${p.join(',')}`).join('|');
+    const itersBefore = (b.iterRecords ?? []).slice(0, iterIdx).map(r => {
+        if (r.type === 'std') {
+            return `S(${r.l},${r.m},${r.n},${r.x};lm=${r.phi_lm?.join(',') ?? ''};mn=${r.phi_mn?.join(',') ?? ''};mx=${r.phi_mx.join(',')})`;
+        } else {
+            return `D(${r.m},${r.x};mx=${r.phi_mx.join(',')})`;
+        }
+    }).join('|');
+    return `subtree=[${sb}]|leaves=[${lo}]|psi=[${psi}]|prev=[${itersBefore}]`;
+}
 
 /** Pick a subset of leaves to realign, mirroring tryAlignSubtree's behavior. */
 function runFocusedAS(
@@ -195,6 +258,8 @@ function main() {
         let nSkipped = 0, nInvalid = 0, nProposed = 0;
         const perTgt = new Map<string, PairStats>();
         let sumAcceptanceProb = 0;
+        // Full per-call records, for later JSONL dump on the bidirectional pair.
+        const fwdCalls: Array<{ tgtKey: string; logHR: number; breakdown: BD; accepted: boolean }> = [];
 
         for (let i = 0; i < N_FOCUS; i++) {
             const { proposed, logHR, breakdown } = runFocusedAS(focusedRng, h_src, params, 0.6, Infinity);
@@ -216,8 +281,22 @@ function main() {
             s.sumLogSPRev += b.logSampledPathsProbRev_usingPostRebuild;
             s.sumLog_h_1 += b.sumLog_h_1 ?? 0;
             s.sumLog_h_2 += b.sumLog_h_2 ?? 0;
+            s.sumLog_h_1_mid += b.sumLog_h_1_mid ?? 0;
+            s.sumLog_h_2_mid += b.sumLog_h_2_mid ?? 0;
+            s.sumLog_h_1_align += b.sumLog_h_1_align ?? 0;
+            s.sumLog_h_2_align += b.sumLog_h_2_align ?? 0;
+            s.sumNStd += b.nStdIters ?? 0;
+            s.sumNDeg += b.nDegIters ?? 0;
             if (logHR < s.minLogHR) s.minLogHR = logHR;
             if (logHR > s.maxLogHR) s.maxLogHR = logHR;
+            // Capture per-call breakdown for top bidirectional pairs (filled
+            // in later pass after we know which outs are bidirectional).
+            fwdCalls.push({
+                tgtKey,
+                logHR,
+                breakdown: b,
+                accepted,
+            });
         }
 
         process.stderr.write(`  ${N_FOCUS} AS calls: nProposed=${nProposed} nSkipped=${nSkipped} nInvalid=${nInvalid}\n`);
@@ -275,6 +354,11 @@ function main() {
             let revSumLogHR = 0, revSumLogRewind = 0, revSumLogSPFwd = 0, revSumLogSPRev = 0;
             let revSumLogTarget = 0, revSumLogTargetPrime = 0;
             let revSumLog_h_1 = 0, revSumLog_h_2 = 0;
+            let revSumLog_h_1_mid = 0, revSumLog_h_2_mid = 0;
+            let revSumLog_h_1_align = 0, revSumLog_h_2_align = 0;
+            let revSumNStd = 0, revSumNDeg = 0;
+            // Capture full per-call records (only those landing on src) for JSONL dump.
+            const revCallsToSrc: Array<{ logHR: number; breakdown: BD }> = [];
             for (let i = 0; i < N_FOCUS; i++) {
                 const r = runFocusedAS(revRng, h_tgt, params, 0.6, Infinity);
                 if (r.proposed === null) continue;
@@ -291,6 +375,13 @@ function main() {
                     revSumLogTargetPrime += r.breakdown.logTargetHistoryPrime;
                     revSumLog_h_1 += r.breakdown.sumLog_h_1 ?? 0;
                     revSumLog_h_2 += r.breakdown.sumLog_h_2 ?? 0;
+                    revSumLog_h_1_mid += r.breakdown.sumLog_h_1_mid ?? 0;
+                    revSumLog_h_2_mid += r.breakdown.sumLog_h_2_mid ?? 0;
+                    revSumLog_h_1_align += r.breakdown.sumLog_h_1_align ?? 0;
+                    revSumLog_h_2_align += r.breakdown.sumLog_h_2_align ?? 0;
+                    revSumNStd += r.breakdown.nStdIters ?? 0;
+                    revSumNDeg += r.breakdown.nDegIters ?? 0;
+                    revCallsToSrc.push({ logHR: r.logHR, breakdown: r.breakdown as BD });
                 }
             }
             const revLogHRsToSrc = revNToSrc > 0 ? [revSumLogHR / revNToSrc] : [];
@@ -329,11 +420,23 @@ function main() {
                 const m_SPRev_fwd = tgtStats.sumLogSPRev / n_fwd;
                 const m_h1_fwd = tgtStats.sumLog_h_1 / n_fwd;   // forward-iter density mean (fwd direction)
                 const m_h2_fwd = tgtStats.sumLog_h_2 / n_fwd;   // reverse-iter density mean (fwd direction)
+                const m_h1m_fwd = tgtStats.sumLog_h_1_mid / n_fwd;
+                const m_h2m_fwd = tgtStats.sumLog_h_2_mid / n_fwd;
+                const m_h1a_fwd = tgtStats.sumLog_h_1_align / n_fwd;
+                const m_h2a_fwd = tgtStats.sumLog_h_2_align / n_fwd;
+                const m_nStd_fwd = tgtStats.sumNStd / n_fwd;
+                const m_nDeg_fwd = tgtStats.sumNDeg / n_fwd;
                 const m_R_rev = revSumLogRewind / n_rev;
                 const m_SPFwd_rev = revSumLogSPFwd / n_rev;
                 const m_SPRev_rev = revSumLogSPRev / n_rev;
                 const m_h1_rev = revSumLog_h_1 / n_rev;
                 const m_h2_rev = revSumLog_h_2 / n_rev;
+                const m_h1m_rev = revSumLog_h_1_mid / n_rev;
+                const m_h2m_rev = revSumLog_h_2_mid / n_rev;
+                const m_h1a_rev = revSumLog_h_1_align / n_rev;
+                const m_h2a_rev = revSumLog_h_2_align / n_rev;
+                const m_nStd_rev = revSumNStd / n_rev;
+                const m_nDeg_rev = revSumNDeg / n_rev;
                 process.stderr.write(`    components (mean per direction):\n`);
                 process.stderr.write(`      fwd(n=${n_fwd}):  rewindLogHR=${m_R_fwd.toFixed(3)}  logSPFwd=${m_SPFwd_fwd.toFixed(3)}  logSPRev=${m_SPRev_fwd.toFixed(3)}\n`);
                 process.stderr.write(`      rev(n=${n_rev}):  rewindLogHR=${m_R_rev.toFixed(3)}  logSPFwd=${m_SPFwd_rev.toFixed(3)}  logSPRev=${m_SPRev_rev.toFixed(3)}\n`);
@@ -350,6 +453,93 @@ function main() {
                 process.stderr.write(`      rewindLogHR(fwd) + rewindLogHR(rev) = ${(m_R_fwd + m_R_rev).toFixed(3)}\n`);
                 process.stderr.write(`      logSPRev(fwd) - logSPFwd(fwd) + logSPRev(rev) - logSPFwd(rev) = ${((m_SPRev_fwd - m_SPFwd_fwd) + (m_SPRev_rev - m_SPFwd_rev)).toFixed(3)}\n`);
                 process.stderr.write(`      logHR(fwd) + logHR(rev) = ${(meanLogHR_fwd + meanLogHR_rev).toFixed(3)}\n`);
+                // Sub-step density decomposition (mid step + align step).
+                // Each iter contributes (h_2_mid - h_1_mid) + (h_2_align - h_1_align)
+                // to rewindLogHR.  Decomposing the mean lets us spot which
+                // sub-step has the wrong claimed density.
+                process.stderr.write(`    sub-step density decomposition (means per direction):\n`);
+                process.stderr.write(`      fwd: nStd=${m_nStd_fwd.toFixed(2)} nDeg=${m_nDeg_fwd.toFixed(2)}\n`);
+                process.stderr.write(`           mid:    h1=${m_h1m_fwd.toFixed(3)} h2=${m_h2m_fwd.toFixed(3)} (h2-h1=${(m_h2m_fwd-m_h1m_fwd).toFixed(3)})\n`);
+                process.stderr.write(`           align:  h1=${m_h1a_fwd.toFixed(3)} h2=${m_h2a_fwd.toFixed(3)} (h2-h1=${(m_h2a_fwd-m_h1a_fwd).toFixed(3)})\n`);
+                process.stderr.write(`      rev: nStd=${m_nStd_rev.toFixed(2)} nDeg=${m_nDeg_rev.toFixed(2)}\n`);
+                process.stderr.write(`           mid:    h1=${m_h1m_rev.toFixed(3)} h2=${m_h2m_rev.toFixed(3)} (h2-h1=${(m_h2m_rev-m_h1m_rev).toFixed(3)})\n`);
+                process.stderr.write(`           align:  h1=${m_h1a_rev.toFixed(3)} h2=${m_h2a_rev.toFixed(3)} (h2-h1=${(m_h2a_rev-m_h1a_rev).toFixed(3)})\n`);
+                process.stderr.write(`      cross: mid h2_fwd vs h1_rev: Δ=${(m_h2m_fwd-m_h1m_rev).toFixed(3)}  |  mid h1_fwd vs h2_rev: Δ=${(m_h1m_fwd-m_h2m_rev).toFixed(3)}\n`);
+                process.stderr.write(`             align h2_fwd vs h1_rev: Δ=${(m_h2a_fwd-m_h1a_rev).toFixed(3)}  |  align h1_fwd vs h2_rev: Δ=${(m_h1a_fwd-m_h2a_rev).toFixed(3)}\n`);
+
+                // Structural signature distribution per direction.
+                const fwdSigCounts = new Map<string, number>();
+                const fwdCallsToTgt = fwdCalls.filter(c => c.tgtKey === tgtKey);
+                for (const c of fwdCallsToTgt) {
+                    const sig = structSig(c.breakdown);
+                    fwdSigCounts.set(sig, (fwdSigCounts.get(sig) ?? 0) + 1);
+                }
+                const revSigCounts = new Map<string, number>();
+                for (const c of revCallsToSrc) {
+                    const sig = structSig(c.breakdown);
+                    revSigCounts.set(sig, (revSigCounts.get(sig) ?? 0) + 1);
+                }
+                process.stderr.write(`    structural signatures (subtree+leaves+ψ+iter sub-moves):\n`);
+                process.stderr.write(`      fwd: ${fwdSigCounts.size} distinct sigs over ${fwdCallsToTgt.length} calls\n`);
+                process.stderr.write(`      rev: ${revSigCounts.size} distinct sigs over ${revCallsToSrc.length} calls\n`);
+                const fwdSigSorted = [...fwdSigCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+                const revSigSorted = [...revSigCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+                for (let s = 0; s < fwdSigSorted.length; s++) {
+                    process.stderr.write(`        fwd#${s+1} n=${fwdSigSorted[s][1]}: ${fwdSigSorted[s][0].slice(0, 150)}\n`);
+                }
+                for (let s = 0; s < revSigSorted.length; s++) {
+                    process.stderr.write(`        rev#${s+1} n=${revSigSorted[s][1]}: ${revSigSorted[s][0].slice(0, 150)}\n`);
+                }
+
+                // Dump JSONL of per-call full records for offline analysis.
+                const dumpDir = process.env.STAT_DUMP_DIR ?? '/tmp';
+                const fwdDumpPath = `${dumpDir}/focused_rank${rank+1}_ti${ti+1}_fwd.jsonl`;
+                const revDumpPath = `${dumpDir}/focused_rank${rank+1}_ti${ti+1}_rev.jsonl`;
+                const fwdOut = fs.openSync(fwdDumpPath, 'w');
+                for (const c of fwdCallsToTgt) {
+                    fs.writeSync(fwdOut, JSON.stringify({
+                        dir: 'fwd', rank: rank+1, ti: ti+1,
+                        src_logpi: src.lp, tgt_logpi: tgtStats.tgtLogPi,
+                        logHR: c.logHR, accepted: c.accepted,
+                        rewindLogHR: c.breakdown.rewindLogHR,
+                        logSPFwd: c.breakdown.logProbSampledPathsFwd,
+                        logSPRev: c.breakdown.logSampledPathsProbRev_usingPostRebuild,
+                        sumLog_h_1_mid: c.breakdown.sumLog_h_1_mid,
+                        sumLog_h_2_mid: c.breakdown.sumLog_h_2_mid,
+                        sumLog_h_1_align: c.breakdown.sumLog_h_1_align,
+                        sumLog_h_2_align: c.breakdown.sumLog_h_2_align,
+                        nStd: c.breakdown.nStdIters,
+                        nDeg: c.breakdown.nDegIters,
+                        subtree: c.breakdown.subtreeBranches,
+                        leaves: c.breakdown.orderedLeaves,
+                        psi: c.breakdown.initialSampledPaths,
+                        iters: c.breakdown.iterRecords,
+                    }) + '\n');
+                }
+                fs.closeSync(fwdOut);
+                const revOut = fs.openSync(revDumpPath, 'w');
+                for (const c of revCallsToSrc) {
+                    fs.writeSync(revOut, JSON.stringify({
+                        dir: 'rev', rank: rank+1, ti: ti+1,
+                        src_logpi: tgtStats.tgtLogPi, tgt_logpi: src.lp,
+                        logHR: c.logHR,
+                        rewindLogHR: c.breakdown.rewindLogHR,
+                        logSPFwd: c.breakdown.logProbSampledPathsFwd,
+                        logSPRev: c.breakdown.logSampledPathsProbRev_usingPostRebuild,
+                        sumLog_h_1_mid: c.breakdown.sumLog_h_1_mid,
+                        sumLog_h_2_mid: c.breakdown.sumLog_h_2_mid,
+                        sumLog_h_1_align: c.breakdown.sumLog_h_1_align,
+                        sumLog_h_2_align: c.breakdown.sumLog_h_2_align,
+                        nStd: c.breakdown.nStdIters,
+                        nDeg: c.breakdown.nDegIters,
+                        subtree: c.breakdown.subtreeBranches,
+                        leaves: c.breakdown.orderedLeaves,
+                        psi: c.breakdown.initialSampledPaths,
+                        iters: c.breakdown.iterRecords,
+                    }) + '\n');
+                }
+                fs.closeSync(revOut);
+                process.stderr.write(`    JSONL dumps: ${fwdDumpPath} (${fwdCallsToTgt.length} fwd) | ${revDumpPath} (${revCallsToSrc.length} rev)\n`);
             }
         }
     }
