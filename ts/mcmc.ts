@@ -1420,13 +1420,20 @@ export function AlignSubtreeRewindSplits(
         l_lm, l_mx,
         guideMSA, bandWidth, envcoords, params,
       );
+      // Per LaTeX \alignsubtreerewind line 2843, splitandalignprob uses
+      // BuildMSA(history'') = MSA of the POST-SplitAndAlign state (h_mx),
+      // not BuildMSA(history') (= pre-state).  Empirically the
+      // distinction doesn't change behaviour on short-sequence fixtures
+      // (GetPair on an MSA-without-x returns empty pairs which compose
+      // equivalently downstream), but matching the LaTeX is correct in
+      // principle.
       const [log_h2, log_h2_mid, log_h2_align] = logSplitAndAlignProbDecomposed(
         l, m, n, x,
         history_0, phi_ln,
         sampledPaths.get(l, m)!,
         sampledPaths.get(m, n)!,
         sampledPaths.get(m, x)!,
-        BuildMSA(history_prime), bandWidth, envcoords, params,
+        BuildMSA(h_mx), bandWidth, envcoords, params,
       );
       logHR += log_h2 - log_h1;
       logHR_mid += log_h2_mid - log_h1_mid;
