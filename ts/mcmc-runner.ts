@@ -289,6 +289,12 @@ function tryAlignSubtree(
 
     if (!isValidHistory(proposed)) return { h_prime: history, accepted: false, proposed, breakdown, logHR };
 
+    // NaN logHR silently auto-rejects (any NaN comparison is false), which
+    // would cause the chain to stick at certain states.  Throw on NaN to
+    // surface kernel bugs immediately.
+    if (Number.isNaN(logHR)) {
+        throw new Error(`AlignSubtree returned NaN logHR (proposed valid history); kernel bug.`);
+    }
     // AlignSubtree returns the full M-H log acceptance ratio
     // (proposal Q-ratio + target log-likelihood ratio), matching the
     // LaTeX `\alignsubtree` algorithm at doc/tex/main.tex:2701-2704.
@@ -457,6 +463,9 @@ function tryPruneGraftMove(
         );
         if (!isValidHistory(result.h_prime)) return { h_prime: history, accepted: false, proposed: result.h_prime, logHR: result.logHastingsRatio + logLengthCorrection };
         const logAccept = result.logHastingsRatio + logLengthCorrection;
+        if (Number.isNaN(logAccept)) {
+            throw new Error(`PruneGraftAlign returned NaN logHR (proposed valid history); kernel bug.`);
+        }
         if (Math.log(rng()) < logAccept) {
             return { h_prime: result.h_prime, accepted: true, proposed: result.h_prime, logHR: logAccept };
         }
@@ -467,6 +476,9 @@ function tryPruneGraftMove(
         );
         if (!isValidHistory(result.h_prime)) return { h_prime: history, accepted: false, proposed: result.h_prime, logHR: result.logHastingsRatio + logLengthCorrection };
         const logAccept = result.logHastingsRatio + logLengthCorrection;
+        if (Number.isNaN(logAccept)) {
+            throw new Error(`PruneGraft returned NaN logHR (proposed valid history); kernel bug.`);
+        }
         if (Math.log(rng()) < logAccept) {
             return { h_prime: result.h_prime, accepted: true, proposed: result.h_prime, logHR: logAccept };
         }
@@ -565,6 +577,9 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
                 const tsResult = TreeScaling(rng, current, config.logScaleBound);
                 const newLL = logLikelihood(tsResult.h_prime);
                 const logAccept = tsResult.logHastingsRatio + newLL - currentLL;
+                if (Number.isNaN(logAccept)) {
+                    throw new Error(`TreeScaling returned NaN logAccept; kernel bug.`);
+                }
                 if (Math.log(rng()) < logAccept) {
                     result = { h_prime: tsResult.h_prime, accepted: true };
                     currentLL = newLL;
@@ -579,6 +594,9 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
                 if (bsResult) {
                     const newLL = logLikelihood(bsResult.h_prime);
                     const logAccept = bsResult.logHastingsRatio + newLL - currentLL;
+                    if (Number.isNaN(logAccept)) {
+                        throw new Error(`BranchSliding returned NaN logAccept; kernel bug.`);
+                    }
                     if (Math.log(rng()) < logAccept) {
                         result = { h_prime: bsResult.h_prime, accepted: true };
                         currentLL = newLL;

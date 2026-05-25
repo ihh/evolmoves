@@ -24,6 +24,13 @@ Methodology rules in `doc/agent-debugging-guide.md` apply:
 - Write test code under `ts/__tests__/_*.test.ts`, not production
   changes, during investigation.
 
+For MCMC convergence-failure investigations specifically, follow
+`doc/mcmc-diagnostic-protocol.md` — a sequential 8-phase protocol
+(establish symptom → confirm not noise → isolate move → per-(src,tgt)
+asymmetry → proposal vs acceptance bug → localize helper → trace line
+→ validate fix) plus standing rules (no bucketing, no Eureka claims
+without quantitative validation, NaN-guard everywhere).
+
 ## Project Summary
 
 EvolMoves implements a Markov Chain Monte Carlo (MCMC) kernel for joint Bayesian co-sampling of phylogenetic trees and multiple sequence alignments. The target distribution is the posterior over evolutionary histories implied by the Generalized Geometric Indel (GGI) model, approximated via the TKF92 model. The sampler uses HMM-based algorithms (Forward algorithm, stochastic traceback) to propose alignment changes, and Metropolis-Hastings acceptance/rejection to ensure correct sampling from the posterior.

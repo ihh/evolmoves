@@ -1,0 +1,198 @@
+# MCMC Convergence Failure: Diagnostic Protocol
+
+A standing checklist for systematically diagnosing and isolating MCMC
+convergence failures in evolmoves.  Read this BEFORE starting any
+new MCMC-bug investigation.  Mined from author feedback across the
+2026-05-23 → 2026-05-25 sessions.
+
+The protocol is sequential.  Do not skip ahead; each phase produces
+the evidence the next phase needs.  Do not declare success or "Eureka"
+without quantitative validation at each stage.
+
+## Standing rules (apply throughout)
+
+1. **Evidence before diagnosis.**  Hunches are not diagnoses.  Each
+   claim needs a quantitative measurement.  Bias persistence after a
+   "fix" means the fix wasn't the (whole) bug — keep investigating.
+2. **Don't bucket.**  Log proposals and acceptances at the per-state
+   level (fully-specified history; with branch-length binning if the
+   chain varies branch lengths).  Bucket-level metrics (e.g.,
+   `multiLeafMatchKey`) MASK fine-grained DB violations and have led to
+   false conclusions in this project.
+3. **Test code, not production code, during investigation.**  All
+   investigation lives in `ts/__tests__/_*.test.ts` and
+   `ts/experiments/`.  Do not change `ts/` production code or
+   `doc/tex/` until the bug is fully isolated AND theoretically
+   understood.
+4. **LaTeX is primal.**  Propose LaTeX amendments before TS changes
+   that change behavior.  When you find a TS-vs-LaTeX discrepancy,
+   flag it; let the human decide which side to fix.
+5. **NaN is a red flag.**  `NaN < log(rng)` evaluates to false, so a
+   NaN logHR silently auto-rejects.  Always guard.  Unenveloped
+   Hastings ratios should be finite per the LaTeX spec.
+6. **Resist 'Eureka' announcements.**  Quantitative validation
+   precedes claims of resolution.  Be honest when a fix didn't (or
+   only partly) work.
+7. **Be relentless.**  Keep amassing evidence until you know EXACTLY
+   where the problem is.  Then ask for input — not before.
+8. **Methodology applies to ALL move kernels.**  AlignSubtree,
+   PruneGraftAlign, PruneGraft, TreeScale, BranchSlide.
+
+## Phase 1 — Establish the SYMPTOM
+
+Goal: a reproducible, quantitative description of the failure.
+
+- Run the chain on the failing fixture.  Long enough to get sample
+  counts ≥ 20 per state of interest.
+- Bucket as little as possible.  Use the fully-specified history key
+  (MSA serialization including all internal nodes).  Bin branch
+  lengths only if the chain varies them.
+- For each visited state h, compute:
+  - `N_visits(h)` — number of iterations where the chain was at h.
+  - `logπ_chain(h)` — chain's claimed target log-density.
+  - `visit / exp(logπ)` — should be CONSTANT across all visited h
+    under DB at chain target.
+- Compare empirical bucket-level distribution to the target (use
+  `boss-exact` oracle or analytical formula).  Compute TV.
+- Identify the highest-bias states.
+
+Output: a table of (state, visits, logπ, visit/exp(logπ)) with the
+biased states clearly marked.
+
+## Phase 2 — Confirm the SYMPTOM is real (not noise)
+
+Goal: rule out finite-N sampling noise.
+
+- Re-run with a different seed.  Same bias pattern?  → systematic.
+- Run a longer chain.  Bias stabilizes (real bug) or fades (slow
+  mixing)?
+- Compute z-score for each biased state: `z = (visits - expected) /
+  sqrt(expected)`.  Require z > 5 for "definitive systematic bias".
+- For very-rare states (expected visits < 1): the test loses power;
+  ignore them or sum into a single "rare-states" bucket.
+
+Output: per-state z-scores.  Declare which biases are real.
+
+## Phase 3 — Isolate the MOVE TYPE
+
+Goal: identify which kernel(s) cause the bias.
+
+- Run with `moveWeights: { K: 1.0, others: 0 }` for each move kernel
+  K ∈ {alignSubtree, pruneGraftAlign, pruneGraft, treeScale,
+  branchSlide}.
+- For each K, repeat Phase 1/2 measurement on the failing fixture.
+- The bias appears with kernel K alone → K is implicated.
+- The bias appears only with combined kernels → the bug is in
+  move-selection or kernel-interaction.
+
+Output: list of implicated kernels.
+
+## Phase 4 — Isolate the per-(src, tgt) ASYMMETRY
+
+Goal: identify specific transitions where the kernel misbehaves.
+
+For each implicated kernel K and each high-bias state, drill into
+per-(src, tgt) statistics.
+
+- For each ordered (src, tgt) pair, log:
+  - `N_proposed(src → tgt)` — how often K proposes this transition.
+  - `N_accepted(src → tgt)` — how often it's accepted.
+  - mean of the breakdown components (logHR, logRewind, etc).
+- At chain stationary, expect `N_acc(src→tgt) ≈ N_acc(tgt→src)`.
+  (This is the canonical regression test per LaTeX line 2735.)
+- For DB at chain target: expect `N_visits(src)/N_visits(tgt) ≈
+  exp(logπ_src - logπ_tgt)` for each reciprocal pair.
+- Compute deviations.  Identify the specific (src, tgt) pairs that
+  contribute most to the bias.
+
+⚠ Note: N(i→j accepted) vs N(j→i accepted) reveals SOME issues, not
+all.  At chain stationary the chain has DB at its own (possibly
+biased) stationary, so N_acc may be symmetric even when DB at TARGET
+fails.  To detect THAT, use visit/exp(logπ) deviation.
+
+Output: a list of (src, tgt) pairs with quantified DB violation.
+
+## Phase 5 — Distinguish PROPOSAL vs ACCEPTANCE bug
+
+Goal: narrow to a single MCMC sub-component.
+
+For each specific (src → tgt) pair from Phase 4:
+
+- **Empirical Q_emp(tgt | src)** = `N_proposed(src → tgt) /
+  N_visits(src)`.  This is the empirical proposal frequency.
+- **Kernel's claimed Q** from breakdown components: typically
+  `exp(mean(logRewind + logSamplePathsRev - logSamplePathsFwd))`.
+- **Empirical α** = `N_acc(src → tgt) / N_proposed(src → tgt)`.
+- **Predicted α** = mean of `min(1, exp(logHR_i))` over proposals
+  making this transition.
+
+If `α_emp ≠ predicted α` (significantly): the ACCEPTANCE rule has a
+bug.  E.g., NaN logHR auto-rejects.
+
+If `Q_emp ≠ kernel's claimed Q`: the SAMPLER's marginal distribution
+disagrees with the kernel's density formula.
+
+If both match but DB at target still fails: the **formula** for the
+Hastings ratio is wrong — kernel uses the wrong Q-ratio or the wrong
+π-ratio.  Drill into the LaTeX spec for that move.
+
+Output: identify which sub-step (proposal density / acceptance
+formula / sampler) has the bug.
+
+## Phase 6 — Localize the broken function
+
+Once narrowed to a sub-step, write a focused test for each helper:
+
+- **SamplePaths** vs **logSampledPathsProb**: sample many ψ from a
+  fixed history; check empirical bucket probabilities match the
+  density.  Sampler/density consistency at machine precision.
+- **SampleMidpoint** vs **logSampledMidpointPathProb**: ditto.
+- **AlignNodes** vs **logAlignNodesProb**: ditto.
+- **SplitTriadPath** vs **ComposeTriadPath**: round-trip must be
+  identity for any valid triad path.
+
+Tests are at machine precision (max realized-vs-thy |Δ| < 1e-10).
+
+For non-trivial proposals, also test **density evaluation against
+enumeration** (sum density over all paths = 1).
+
+Output: a failing focused test.
+
+## Phase 7 — Trace the broken line
+
+Read the function and the corresponding LaTeX.  Trace through the
+specific input that triggers the failure.  Identify the line of code
+(or LaTeX) that's wrong.
+
+## Phase 8 — Propose & validate fix
+
+- If the bug is in LaTeX: propose amendment in writing (per CLAUDE.md).
+  Quote exact passages.  Get human approval BEFORE editing.
+- If the bug is in TS: write the fix, ensure it doesn't regress the
+  fast suite.
+- **Re-run Phase 1 measurement.**  The symptom must DEMONSTRABLY
+  vanish for the fix to be claimed.
+- If symptom partly improves but persists: the fix wasn't the only
+  bug.  Return to Phase 1, treating the residual as a fresh symptom.
+- Add a regression test at the deepest level (preferably per-state DB
+  test on the originally-failing fixture).
+
+## Anti-patterns to avoid
+
+- **Hunch-driven fixes.**  "I think X causes the bug; let me change X
+  and re-run."  Production code churn for weak hypotheses.
+- **Bucket-level conclusions.**  Aggregating histories into coarse
+  buckets hides fine-grained DB violations and has misled prior
+  diagnoses.  Use fully-specified history keys.
+- **Confidently declaring success.**  Always validate quantitatively.
+  A new "Eureka!" without before/after numbers is suspect.
+- **Adding LaTeX edits without approval.**  CLAUDE.md is explicit:
+  propose, await approval, then edit.
+- **Trying many variants quickly.**  Each variant needs theoretical
+  justification.  Random variant-trying is wasted work.
+- **Polling background tasks instead of investigating.**  Use the
+  wait time for read-only theoretical analysis (mathematics, LaTeX
+  re-read, code trace), not for filler tool calls.
+- **Bug aliasing.**  Two bugs can masquerade as one; one bug can
+  produce multiple symptoms.  Don't assume the first-found bug was
+  the only one.
