@@ -1243,6 +1243,19 @@ export type AlignSubtreeBreakdown = {
    *  and (log_h2_align - log_h1_align) respectively. */
   rewindLogHR_mid?: Real;
   rewindLogHR_align?: Real;
+  /** Per-direction sums of the rewind's forward and reverse iter
+   *  densities, exposed separately rather than only as the ratio
+   *  `rewindLogHR = sumLog_h_2 - sumLog_h_1`.  Lets a diagnostic
+   *  compare mean(sumLog_h_1) and mean(sumLog_h_2) per kernel-call
+   *  direction without backing them out via algebra on the combined
+   *  ratio.  See task #47 — added for the focused-probe bidirectional
+   *  Q-density diagnostic on the bimodal direct-repeat fixture. */
+  sumLog_h_1?: Real;
+  sumLog_h_2?: Real;
+  sumLog_h_1_mid?: Real;
+  sumLog_h_2_mid?: Real;
+  sumLog_h_1_align?: Real;
+  sumLog_h_2_align?: Real;
 };
 
 export function AlignSubtree(
@@ -1289,7 +1302,8 @@ export function AlignSubtree(
   // in reverse guarantees the deleted branch is re-attached (by the
   // later-peeled degenerate replay) before the earlier-peeled replay
   // tries to split it.
-  const [history_prime, lastStatePath, logProposalRatio, postRebuildPaths, rewindLogHR_mid, rewindLogHR_align] = AlignSubtreeRewindSplits(
+  const [history_prime, lastStatePath, logProposalRatio, postRebuildPaths, rewindLogHR_mid, rewindLogHR_align,
+         sumLog_h_1, sumLog_h_2, sumLog_h_1_mid, sumLog_h_2_mid, sumLog_h_1_align, sumLog_h_2_align] = AlignSubtreeRewindSplits(
     rng,
     splits,
     historyFlat,
@@ -1354,6 +1368,12 @@ export function AlignSubtree(
     logTargetHistoryPrime,
     rewindLogHR_mid,
     rewindLogHR_align,
+    sumLog_h_1,
+    sumLog_h_2,
+    sumLog_h_1_mid,
+    sumLog_h_2_mid,
+    sumLog_h_1_align,
+    sumLog_h_2_align,
   };
 
   return [history_prime, logHastingsRatio, breakdown];
@@ -1463,11 +1483,26 @@ export function AlignSubtreeRewindSplits(
   bandWidth: Integer,
   envcoords: EnvelopeCoordinates,
   params: TKF92Params,
-): [History, SmideStatePath, Real, BranchPaths, Real, Real] {
+): [History, SmideStatePath, Real, BranchPaths, Real, Real, Real, Real, Real, Real, Real, Real] {
   let history_prime = historyFlat;
   let logHR: Real = 0;
   let logHR_mid: Real = 0;
   let logHR_align: Real = 0;
+  // Per-direction rewind density accumulators.  Per the LaTeX
+  // `\alignsubtreerewind`, each iter samples its rewind step from a
+  // forward density `h_1 = P(rewind step | h_pre_iter)` and computes
+  // the matched reverse density `h_2 = P(matched reverse step |
+  // h_post_iter)`.  rewindLogHR = sum(log_h_2 - log_h_1).  These four
+  // fields expose the per-direction sums so a diagnostic can compare
+  // (mean forward density, mean reverse density) across kernel
+  // invocations from src→tgt vs tgt→src — instead of having to back
+  // them out via algebra on a combined ratio.
+  let sumLog_h_1: Real = 0;
+  let sumLog_h_2: Real = 0;
+  let sumLog_h_1_mid: Real = 0;
+  let sumLog_h_2_mid: Real = 0;
+  let sumLog_h_1_align: Real = 0;
+  let sumLog_h_2_align: Real = 0;
   let lastStatePath: SmideStatePath = [];
   // Accumulate the multi-branch state path produced by the rewind.
   // Per the LaTeX `\alignsubtreerewind`, each iteration adds back state
@@ -1521,6 +1556,12 @@ export function AlignSubtreeRewindSplits(
       logHR += log_h2 - log_h1;
       logHR_mid += log_h2_mid - log_h1_mid;
       logHR_align += log_h2_align - log_h1_align;
+      sumLog_h_1 += log_h1;
+      sumLog_h_2 += log_h2;
+      sumLog_h_1_mid += log_h1_mid;
+      sumLog_h_2_mid += log_h2_mid;
+      sumLog_h_1_align += log_h1_align;
+      sumLog_h_2_align += log_h2_align;
       history_prime = h_mx;
       lastStatePath = phi_mx;
       postRebuildPaths.set(l, m, phi_lm);
@@ -1554,13 +1595,18 @@ export function AlignSubtreeRewindSplits(
       // Degenerate case has no midpoint sampling — all of the (log_h2 -
       // log_h1) is "align" component.
       logHR_align += log_h2 - log_h1;
+      sumLog_h_1 += log_h1;
+      sumLog_h_2 += log_h2;
+      sumLog_h_1_align += log_h1;
+      sumLog_h_2_align += log_h2;
       history_prime = history_prime_new;
       lastStatePath = phi_mx;
       postRebuildPaths.set(m, x, phi_mx);
     }
   }
 
-  return [history_prime, lastStatePath, logHR, postRebuildPaths, logHR_mid, logHR_align];
+  return [history_prime, lastStatePath, logHR, postRebuildPaths, logHR_mid, logHR_align,
+          sumLog_h_1, sumLog_h_2, sumLog_h_1_mid, sumLog_h_2_mid, sumLog_h_1_align, sumLog_h_2_align];
 }
 
 /**
