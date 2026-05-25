@@ -329,6 +329,9 @@ export function logSampledPathsProb(
     logProb += logPathTransProb(jointHMM, statePath) - logPairAlignGapProb(jointHMM, alignment, seqLenAncestor, seqLenDescendant);
   }
 
+  if (Number.isNaN(logProb) || !Number.isFinite(logProb)) {
+    throw new Error(`logSampledPathsProb returned ${Number.isNaN(logProb) ? 'NaN' : 'non-finite (' + logProb + ')'}; ${[...subtree].length} branches in subtree`);
+  }
   return logProb;
 }
 
@@ -755,8 +758,12 @@ export function logSampledMidpointAlignProb(
   const blocksNum = anchorWalkLM(pairwise_lm, pairwise_mn, seqLen_l, seqLen_m, seqLen_n);
   const blocksDen = anchorWalkLN(pairwise_ln, seqLen_l, seqLen_n);
 
-  return sumGapBlockProbs(triadHMM, ANCHOR_SET_NUM, blocksNum)
-       - sumGapBlockProbs(triadHMM, ANCHOR_SET_DEN, blocksDen);
+  const result = sumGapBlockProbs(triadHMM, ANCHOR_SET_NUM, blocksNum)
+               - sumGapBlockProbs(triadHMM, ANCHOR_SET_DEN, blocksDen);
+  if (Number.isNaN(result) || !Number.isFinite(result)) {
+    throw new Error(`logSampledMidpointAlignProb returned ${Number.isNaN(result) ? 'NaN' : 'non-finite (' + result + ')'}; l=${l} m=${m} n=${n}`);
+  }
+  return result;
 }
 
 
@@ -1169,6 +1176,9 @@ export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
     const prefels = precomputeFelsensteinParams(params.sub, history.branchLength, history.tree, rootNode);
     for (const col of msa)
       logLikelihood += ColumnLogProb(ColumnResidues(col,history.seqs), col, history.tree, prefels, rootNode);
+    if (Number.isNaN(logLikelihood) || !Number.isFinite(logLikelihood)) {
+      throw new Error(`makeTKFLogLikelihood returned ${Number.isNaN(logLikelihood) ? 'NaN' : 'non-finite (' + logLikelihood + ')'} for a history with ${[...history.tree].length} branches`);
+    }
     return logLikelihood;
   };
 }
