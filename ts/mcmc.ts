@@ -955,7 +955,7 @@ export function SplitAndAlign(
   K: Integer,
   envcoords: EnvelopeCoordinates,
   params: TKF92Params
-): [SmideStatePath, SmideStatePath, SmideStatePath, History, Real] {
+): [SmideStatePath, SmideStatePath, SmideStatePath, History, Real, Real, Real] {
   // Sample the midpoint state paths and history
   const [phi_lm, phi_mn, h_m, logProbMid] = SampleMidpoint(rng, l, m, n, h_ln, phi_ln, l_lm, params);
 
@@ -965,10 +965,12 @@ export function SplitAndAlign(
   // Align nodes (m, x) and update history
   const [phi_mx, h_mx, logProbAlign] = AlignNodes(rng, m, x, h_m, h_x, l_mx, guidepair, K, envcoords_mx, params);
 
-  // Compute the combined log probability
+  // Compute the combined log probability.  We also return the
+  // mid/align decomposition for diagnostic purposes (callers that only
+  // need the total destructure the first 5 elements).
   const logProb = logProbMid + logProbAlign;
 
-  return [phi_lm, phi_mn, phi_mx, h_mx, logProb];
+  return [phi_lm, phi_mn, phi_mx, h_mx, logProb, logProbMid, logProbAlign];
 }
 
 /**
@@ -1019,6 +1021,29 @@ export function logSplitAndAlignProb(
 
   // Combine the probabilities
   return logProbMid + logProbAlign;
+}
+
+/** Decomposed version: returns [total, mid, align].  Used for
+ *  diagnostic decomposition of rewindLogHR into mid/align components. */
+export function logSplitAndAlignProbDecomposed(
+  l: Node,
+  m: Node,
+  n: Node,
+  x: Node,
+  history: History,
+  phi_ln: SmideStatePath,
+  phi_lm: SmideStatePath,
+  phi_mn: SmideStatePath,
+  phi_mx: SmideStatePath,
+  guideMSA: MSA,
+  K: Integer,
+  envcoords: EnvelopeCoordinates,
+  params: TKF92Params
+): [Real, Real, Real] {
+  const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, history, guideMSA, envcoords);
+  const logProbMid = logSampledMidpointPathProb(l, m, n, history, phi_ln, phi_lm, phi_mn, params);
+  const logProbAlign = logAlignNodesProb(m, x, history, phi_mx, guidepair, K, envcoords_mx, params);
+  return [logProbMid + logProbAlign, logProbMid, logProbAlign];
 }
 
 /**
@@ -1130,6 +1155,11 @@ export type AlignSubtreeBreakdown = {
   logTargetHistory: Real;
   /** `log targetdistribution(history')`. */
   logTargetHistoryPrime: Real;
+  /** Diagnostic decomposition of `rewindLogHR` into mid- and align-
+   *  components: sum over rewind iterations of (log_h2_mid - log_h1_mid)
+   *  and (log_h2_align - log_h1_align) respectively. */
+  rewindLogHR_mid?: Real;
+  rewindLogHR_align?: Real;
 };
 
 export function AlignSubtree(
@@ -1176,7 +1206,7 @@ export function AlignSubtree(
   // in reverse guarantees the deleted branch is re-attached (by the
   // later-peeled degenerate replay) before the earlier-peeled replay
   // tries to split it.
-  const [history_prime, lastStatePath, logProposalRatio, postRebuildPaths] = AlignSubtreeRewindSplits(
+  const [history_prime, lastStatePath, logProposalRatio, postRebuildPaths, rewindLogHR_mid, rewindLogHR_align] = AlignSubtreeRewindSplits(
     rng,
     splits,
     historyFlat,
@@ -1239,6 +1269,8 @@ export function AlignSubtree(
     logSampledPathsProbRev_usingPostRebuild,
     logTargetHistory,
     logTargetHistoryPrime,
+    rewindLogHR_mid,
+    rewindLogHR_align,
   };
 
   return [history_prime, logHastingsRatio, breakdown];
@@ -1348,9 +1380,11 @@ export function AlignSubtreeRewindSplits(
   bandWidth: Integer,
   envcoords: EnvelopeCoordinates,
   params: TKF92Params,
-): [History, SmideStatePath, Real, BranchPaths] {
+): [History, SmideStatePath, Real, BranchPaths, Real, Real] {
   let history_prime = historyFlat;
   let logHR: Real = 0;
+  let logHR_mid: Real = 0;
+  let logHR_align: Real = 0;
   let lastStatePath: SmideStatePath = [];
   // Accumulate the multi-branch state path produced by the rewind.
   // Per the LaTeX `\alignsubtreerewind`, each iteration adds back state
@@ -1380,13 +1414,13 @@ export function AlignSubtreeRewindSplits(
     const [l, m, n, x, history_0, history_x, l_lm, l_mx, phi_ln, a_mx] = splits[i];
     if (n !== BOT) {
       // Standard split-and-align: reattach x at midpoint m of l-n.
-      const [phi_lm, phi_mn, phi_mx, h_mx, log_h1] = SplitAndAlign(
+      const [phi_lm, phi_mn, phi_mx, h_mx, log_h1, log_h1_mid, log_h1_align] = SplitAndAlign(
         rng, l, m, n, x,
         history_prime, history_x, phi_ln,
         l_lm, l_mx,
         guideMSA, bandWidth, envcoords, params,
       );
-      const log_h2 = logSplitAndAlignProb(
+      const [log_h2, log_h2_mid, log_h2_align] = logSplitAndAlignProbDecomposed(
         l, m, n, x,
         history_0, phi_ln,
         sampledPaths.get(l, m)!,
@@ -1395,6 +1429,8 @@ export function AlignSubtreeRewindSplits(
         BuildMSA(history_prime), bandWidth, envcoords, params,
       );
       logHR += log_h2 - log_h1;
+      logHR_mid += log_h2_mid - log_h1_mid;
+      logHR_align += log_h2_align - log_h1_align;
       history_prime = h_mx;
       lastStatePath = phi_mx;
       postRebuildPaths.set(l, m, phi_lm);
@@ -1425,13 +1461,16 @@ export function AlignSubtreeRewindSplits(
         bandWidth, envcoords_mx, params,
       );
       logHR += log_h2 - log_h1;
+      // Degenerate case has no midpoint sampling — all of the (log_h2 -
+      // log_h1) is "align" component.
+      logHR_align += log_h2 - log_h1;
       history_prime = history_prime_new;
       lastStatePath = phi_mx;
       postRebuildPaths.set(m, x, phi_mx);
     }
   }
 
-  return [history_prime, lastStatePath, logHR, postRebuildPaths];
+  return [history_prime, lastStatePath, logHR, postRebuildPaths, logHR_mid, logHR_align];
 }
 
 /**
