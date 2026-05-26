@@ -287,7 +287,14 @@ function tryAlignSubtree(
         proposeEnvCoords, logEnvCoordsProposalProb,
     );
 
-    if (!isValidHistory(proposed)) return { h_prime: history, accepted: false, proposed, breakdown, logHR };
+    // A kernel returning an invalid history is a bug — silently rejecting
+    // it produces asymmetric flux that breaks detailed balance and masks
+    // the underlying kernel bug.  Per the runner's invariant (no silent
+    // move-rejection except for causes explicitly on our radar), surface
+    // it immediately.
+    if (!isValidHistory(proposed)) {
+        throw new Error(`AlignSubtree returned an invalid history (kernel bug); silent reject would break detailed balance.`);
+    }
 
     // NaN logHR silently auto-rejects (any NaN comparison is false), which
     // would cause the chain to stick at certain states.  Throw on NaN to
@@ -461,7 +468,9 @@ function tryPruneGraftMove(
         const result = PruneGraftAlign(
             rng, i, j, x, l, n, history, l_lm, l_mx, bandWidth, params
         );
-        if (!isValidHistory(result.h_prime)) return { h_prime: history, accepted: false, proposed: result.h_prime, logHR: result.logHastingsRatio + logLengthCorrection };
+        if (!isValidHistory(result.h_prime)) {
+            throw new Error(`PruneGraftAlign returned an invalid history (kernel bug); silent reject would break detailed balance.`);
+        }
         const logAccept = result.logHastingsRatio + logLengthCorrection;
         if (Number.isNaN(logAccept)) {
             throw new Error(`PruneGraftAlign returned NaN logHR (proposed valid history); kernel bug.`);
@@ -474,7 +483,9 @@ function tryPruneGraftMove(
         const result = PruneGraft(
             rng, i, j, x, l, n, history, l_lm, l_mx, params
         );
-        if (!isValidHistory(result.h_prime)) return { h_prime: history, accepted: false, proposed: result.h_prime, logHR: result.logHastingsRatio + logLengthCorrection };
+        if (!isValidHistory(result.h_prime)) {
+            throw new Error(`PruneGraft returned an invalid history (kernel bug); silent reject would break detailed balance.`);
+        }
         const logAccept = result.logHastingsRatio + logLengthCorrection;
         if (Number.isNaN(logAccept)) {
             throw new Error(`PruneGraft returned NaN logHR (proposed valid history); kernel bug.`);

@@ -1310,6 +1310,11 @@ export function AlignSubtree(
   logEnvCoordsProposalProb?: (msa: MSA, nodeset: Set<Node>, envCoords: EnvelopeCoordinates) => Real
 ): [History, Real, AlignSubtreeBreakdown] {
 
+  // Snapshot orderedLeavesOfRealignedSubtree BEFORE AlignSubtreeRecordSplits
+  // mutates it (the peel loop does `orderedLeaves.pop()`).  Used to populate
+  // the breakdown's `orderedLeaves` field.
+  const orderedLeavesSnapshot = [...orderedLeavesOfRealignedSubtree];
+
   // Sample state paths for the subtree
   const subtreeToRealign = SubtreeBranches(nodesToRealign, history.tree);
   const [sampledPaths, logProbSampledPathsFwd] = SamplePaths(rng, subtreeToRealign, rootNode, history, params);
@@ -1430,7 +1435,7 @@ export function AlignSubtree(
     sumLog_h_2_align,
     iterRecords,
     subtreeBranches: subtreeBranchesArr,
-    orderedLeaves: [...orderedLeavesOfRealignedSubtree],
+    orderedLeaves: orderedLeavesSnapshot,
     nStdIters,
     nDegIters,
     initialSampledPaths: initialSampledPathsArr,
