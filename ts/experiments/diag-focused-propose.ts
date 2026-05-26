@@ -260,6 +260,10 @@ function main() {
         let sumAcceptanceProb = 0;
         // Full per-call records, for later JSONL dump on the bidirectional pair.
         const fwdCalls: Array<{ tgtKey: string; logHR: number; breakdown: BD; accepted: boolean }> = [];
+        // Dump ALL fwd calls (not filtered) to JSONL for unconditional empirical-vs-claim analysis.
+        const dumpDirAll = process.env.STAT_DUMP_DIR ?? '/tmp';
+        const allDumpPath = `${dumpDirAll}/focused_rank${rank+1}_all_fwd.jsonl`;
+        const allOut = fs.openSync(allDumpPath, 'w');
 
         for (let i = 0; i < N_FOCUS; i++) {
             const { proposed, logHR, breakdown } = runFocusedAS(focusedRng, h_src, params, 0.6, Infinity);
@@ -297,7 +301,23 @@ function main() {
                 breakdown: b,
                 accepted,
             });
+            // ALSO dump to all-calls JSONL for unconditional empirical-vs-claim:
+            fs.writeSync(allOut, JSON.stringify({
+                dir: 'fwd', rank: rank+1, callIdx: i,
+                src_logpi: src.lp, tgt_key_short: tgtKey.slice(0, 80),
+                logHR, accepted,
+                rewindLogHR: b.rewindLogHR,
+                sumLog_h_1_mid: b.sumLog_h_1_mid,
+                sumLog_h_2_mid: b.sumLog_h_2_mid,
+                sumLog_h_1_align: b.sumLog_h_1_align,
+                sumLog_h_2_align: b.sumLog_h_2_align,
+                subtree: b.subtreeBranches,
+                psi: b.initialSampledPaths,
+                iters: b.iterRecords,
+            }) + '\n');
         }
+        fs.closeSync(allOut);
+        process.stderr.write(`  All fwd calls JSONL: ${allDumpPath} (${nProposed} records)\n`);
 
         process.stderr.write(`  ${N_FOCUS} AS calls: nProposed=${nProposed} nSkipped=${nSkipped} nInvalid=${nInvalid}\n`);
         process.stderr.write(`  Distinct targets reached: ${perTgt.size}\n`);
