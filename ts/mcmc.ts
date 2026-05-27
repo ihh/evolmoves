@@ -260,6 +260,26 @@ export function isBranchPathsConsistentWithSeqLen(branchPaths: BranchPaths, tree
  * @param params TKF92 model parameters
  * @returns Tuple containing [branch_paths_map, total_log_probability]
  */
+/**
+ * Identify the (ancestor, descendant) ordering of a branch given a chosen
+ * rootNode, per LaTeX `\samplepaths` line 2363: `(m,n) ← (anc(m,n), desc(m,n))`.
+ *
+ * The branch (m, n) sits in the tree rooted at `rootNode`.  Of {m, n}, one
+ * is the parent of the other in that rooted tree; that is the ancestor.
+ *
+ * Earlier code used a heuristic `ancestor = m === rootNode ? m : n` which
+ * gave the larger-index node as ancestor for non-root-incident branches
+ * regardless of tree topology — diverging from the LaTeX spec.  See task
+ * #50.
+ */
+function branchAncDesc(m: Node, n: Node, tree: Tree, rootNode: Node): [Node, Node] {
+  if (m === rootNode) return [m, n];
+  if (n === rootNode) return [n, m];
+  const parentOfM = Parent(m, tree, rootNode);
+  if (parentOfM === n) return [n, m];
+  return [m, n];
+}
+
 export function SamplePaths(
   rng: RandomNumberGenerator,
   subtree: Tree,
@@ -272,8 +292,7 @@ export function SamplePaths(
 
   for (const branch of subtree) {
     const [m, n] = parseBranch(branch);
-    const ancestor = m === rootNode ? m : n;
-    const descendant = m === rootNode ? n : m;
+    const [ancestor, descendant] = branchAncDesc(m, n, history.tree, rootNode);
 
     const branchLength = history.branchLength.get(makeBranchKey(ancestor, descendant))!;
     const jointHMM = new TKF92JointPairHMM(params, branchLength);
@@ -315,8 +334,7 @@ export function logSampledPathsProb(
 
   for (const branch of subtree) {
     const [m, n] = parseBranch(branch);
-    const ancestor = m === rootNode ? m : n;
-    const descendant = m === rootNode ? n : m;
+    const [ancestor, descendant] = branchAncDesc(m, n, history.tree, rootNode);
 
     const branchLength = history.branchLength.get(makeBranchKey(ancestor, descendant))!;
     const jointHMM = new TKF92JointPairHMM(params, branchLength);
@@ -364,7 +382,8 @@ export function SampleMidpoint(
   h_ln: History,
   phi_ln: SmideStatePath,
   t_lm: BranchLength,
-  params: TKF92Params
+  params: TKF92Params,
+  nameForM?: string,
 ): [SmideStatePath, SmideStatePath, History, Real] {
   const t_ln = h_ln.branchLength.get(makeBranchKey(l, n))!;
   const t_mn = t_ln - t_lm;
@@ -386,7 +405,7 @@ export function SampleMidpoint(
   const a_mn = StatePathToPairAlign (cond, phi_mn_cond);
 
   const seqLen_m = DescendantLength (joint, phi_lm);
-  const h_m = SplitBranch(l,m,n,h_ln,t_lm,t_mn,seqLen_m,a_lm,a_mn);
+  const h_m = SplitBranch(l,m,n,h_ln,t_lm,t_mn,seqLen_m,a_lm,a_mn,nameForM);
 
   const logProb = logReducedProb + logRestoredProb; // p_1 * p_2 in the original algorithm
 
@@ -1034,10 +1053,11 @@ export function SplitAndAlign(
   guideMSA: MSA,
   K: Integer,
   envcoords: EnvelopeCoordinates,
-  params: TKF92Params
+  params: TKF92Params,
+  nameForM?: string,
 ): [SmideStatePath, SmideStatePath, SmideStatePath, History, Real, Real, Real] {
   // Sample the midpoint state paths and history
-  const [phi_lm, phi_mn, h_m, logProbMid] = SampleMidpoint(rng, l, m, n, h_ln, phi_ln, l_lm, params);
+  const [phi_lm, phi_mn, h_m, logProbMid] = SampleMidpoint(rng, l, m, n, h_ln, phi_ln, l_lm, params, nameForM);
 
   // Generate guide pair alignment and envelope coordinates for (m, x)
   const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, h_m, guideMSA, envcoords);
@@ -1598,11 +1618,19 @@ export function AlignSubtreeRewindSplits(
     const [l, m, n, x, history_0, history_x, l_lm, l_mx, phi_ln, a_mx] = splits[i];
     if (n !== BOT) {
       // Standard split-and-align: reattach x at midpoint m of l-n.
+      // Recover m's original name from the saved pre-peel state so
+      // SplitBranch can keep the nodeName mapping consistent (otherwise
+      // the diagnostic key serializer treats post-rewind histories as
+      // distinct from semantically-identical pre-peel ones).  history_0
+      // is the state just before this leaf was peeled and still has m
+      // in its nodeName.
+      const nameForM = history_0.nodeName.nodeToName.get(m);
       const [phi_lm, phi_mn, phi_mx, h_mx, log_h1, log_h1_mid, log_h1_align] = SplitAndAlign(
         rng, l, m, n, x,
         history_prime, history_x, phi_ln,
         l_lm, l_mx,
         guideMSA, bandWidth, envcoords, params,
+        nameForM,
       );
       // Per LaTeX \alignsubtreerewind line 2843, splitandalignprob uses
       // BuildMSA(history'') = MSA of the POST-SplitAndAlign state (h_mx),
@@ -1929,7 +1957,10 @@ export function PruneGraft(
       params
     );
 
-    // Sample the midpoint state paths and history
+    // Sample the midpoint state paths and history.  Pass m's name from
+    // the pre-merge history so the new midpoint preserves the j (= m)
+    // node's name in the resulting history's nodeName.
+    const nameForM_pg = history.nodeName.nodeToName.get(m);
     const [phi_lm, phi_mn, h_m, logProbMid] = SampleMidpoint(
       rng,
       l,
@@ -1938,7 +1969,8 @@ export function PruneGraft(
       history_ik,
       sampledPaths.get(l, n)!,
       l_lm,
-      params
+      params,
+      nameForM_pg,
     );
 
     // Convert the state path to a pairwise alignment

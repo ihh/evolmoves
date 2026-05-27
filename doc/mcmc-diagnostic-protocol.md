@@ -128,6 +128,50 @@ fails.  To detect THAT, use visit/exp(logπ) deviation.
 
 Output: a list of (src, tgt) pairs with quantified DB violation.
 
+## Phase 4b — Focused per-state proposal probe (RECOMMENDED)
+
+Once Phase 4 identifies specific suspect source states, the chain itself
+is a SLOW way to gather per-(src, tgt) statistics — rare states are
+revisited slowly.  Use this tactic instead:
+
+1. Run a short chain (just long enough to identify top-bias states and
+   CAPTURE a snapshot `h_pre` at the first visit of each).
+2. For each captured snapshot, call `AlignSubtree(rng, ..., h_pre, ...)`
+   directly in a tight loop N times (N ≈ 10k–100k).  This generates
+   independent draws of the kernel's proposal distribution FROM that
+   exact state.
+3. For each draw, record `(tgt_key, logHR, components, simulated_accept)`.
+   Tally per-tgt frequencies and acceptance.
+4. Now you have orders-of-magnitude more statistical power per
+   `(src, tgt)` pair than waiting for the chain to revisit `src`.
+   You can compute `Q_emp(tgt|src)` reliably even for rare targets,
+   and check whether MH acceptance rate matches the per-iter
+   `min(1, exp(logHR_i))` mean.
+5. If the chain's full integration test reveals the bug is on
+   transitions **into** a problem state, capture h_pre snapshots for the
+   states that **feed** into the problem state and probe them the same
+   way.
+
+Example diagnostic: `ts/experiments/diag-focused-propose.ts`.
+
+**Log forward AND reverse proposal density components SEPARATELY in the
+breakdown.**  The kernel's `logHR` is the log of a ratio:
+`logHR = log[π(h')Q(h,ψ|h',ψ') / (π(h)Q(h',ψ'|h,ψ))]`.  Per-iter,
+`rewindLogHR = sum_iter (log h_2 - log h_1)`, conflating the forward
+density `h_1 = Q_fwd_iter` and reverse density `h_2 = Q_rev_iter`.
+For DB-diagnosis, log `sum log h_1` and `sum log h_2` separately so
+the diagnostic can compare them directly without algebraic
+reconstruction.  Same for `logProbSampledPathsFwd` vs
+`logSampledPathsProbRev_usingPostRebuild` (these are already separate
+fields, but ensure consumers don't collapse them prematurely).
+
+Important caveat: this tactic only narrows OUTGOING transitions from
+the captured source.  If the bug is symmetric (one side has wrong Q,
+the other side has compensating wrong Q so reciprocal pair empirical
+α matches at chain stationary), focused probe from one source alone
+may not reveal it — drill into BOTH sides.  The full-chain integration
+test (Phase 1–4) remains the correct end-to-end check.
+
 ## Phase 5 — Distinguish PROPOSAL vs ACCEPTANCE bug
 
 Goal: narrow to a single MCMC sub-component.

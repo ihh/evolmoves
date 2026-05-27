@@ -120,6 +120,7 @@ function main() {
     const N_CHAIN = parseInt(process.env.STAT_N_CHAIN ?? '200000', 10);
     const SEED = parseInt(process.env.STAT_SEED ?? '20260524', 10);
     const REPORT_PATH = process.env.STAT_REPORT_PATH ?? './db-report.md';
+    const JSON_PATH = process.env.STAT_JSON_PATH;  // if set, dump per-seed JSON instead of markdown
     const BIAS_THRESHOLD_Z = parseFloat(process.env.STAT_BIAS_Z ?? '3');
     const MIN_VISITS = parseInt(process.env.STAT_MIN_VISITS ?? '3', 10);
     const FIXTURE = process.env.STAT_FIXTURE ?? 'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json';
@@ -178,6 +179,29 @@ function main() {
         onProposal, skipSampledHistoriesStorage: true,
     });
     process.stderr.write(`Done. ${visits.size} distinct visited states.\n`);
+
+    // JSON-dump mode: write raw per-seed data, skip markdown.  Used by the
+    // multi-seed orchestrator (diag-db-report-multi.ts) to aggregate
+    // independent chains and compute proper sample stderr (instead of
+    // naive Poisson sigma which ignores MCMC autocorrelation).
+    if (JSON_PATH) {
+        const pairsJson: Record<string, Record<string, { nProposed: number; nAccepted: number }>> = {};
+        for (const [src, row] of pairFwd) {
+            pairsJson[src] = {};
+            for (const [tgt, s] of row) pairsJson[src][tgt] = { nProposed: s.nProposed, nAccepted: s.nAccepted };
+        }
+        const dump = {
+            seed: SEED,
+            iterations: N_CHAIN,
+            fixture: FIXTURE,
+            visits: Object.fromEntries(visits),
+            logPi: Object.fromEntries(logPi),
+            pairs: pairsJson,
+        };
+        fs.writeFileSync(JSON_PATH, JSON.stringify(dump));
+        process.stderr.write(`Per-seed JSON written to ${JSON_PATH}\n`);
+        return;
+    }
 
     // Compute z-scores, bias factors
     const rows: Array<{ key: string; visits: number; lp: number; ratio: number; bias: number; z: number }> = [];
