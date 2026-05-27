@@ -621,9 +621,23 @@ export function SplitBranch(
   tmn: BranchLength,
   lm: SeqLen,
   alm: PairwiseAlignment,
-  amn: PairwiseAlignment
+  amn: PairwiseAlignment,
+  nameForM?: string,
 ): History {
   const [historyL, historyN, ,] = DeleteBranch(l, n, history);
+
+  // Register the new internal node m in nodeName.  Callers that have the
+  // pre-peel name (e.g., AS rewind has access to `splits[i].history_0`
+  // which still contains m's original name; PG reuses j's id so j's name
+  // applies) should pass it via `nameForM` to keep the round trip
+  // MergeBranches → SplitBranch lossless at the nodeName level.  Without
+  // this, distinct chain states with identical tree/alignments but
+  // post-SplitBranch missing-from-nodeName artifacts get serialized to
+  // different diagnostic keys, inflating the apparent state count and
+  // skewing detailed-balance reports.  The synthetic fallback ensures
+  // every internal node has *some* name; callers without context for the
+  // original name still produce a well-formed history.
+  const effectiveName = nameForM ?? `Node${m}`;
 
   const historyM: History = {
     tree: new Set(),
@@ -632,8 +646,8 @@ export function SplitBranch(
     pairwise: new PairwiseAlignmentMap(),
     seqs: new Map(),
     nodeName: {
-      nameToNode: new Map(),
-      nodeToName: new Map(),
+      nameToNode: new Map([[effectiveName, m]]),
+      nodeToName: new Map([[m, effectiveName]]),
     },
   };
 

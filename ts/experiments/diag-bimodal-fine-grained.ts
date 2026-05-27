@@ -100,26 +100,40 @@ function historyToKey(h: History, leafMap: Map<string, number>): string {
     return multiLeafMatchKey(matches);
 }
 
-/** Fully-specified history key including ALL nodes (internal + leaf) and column
- *  ordering, so two histories with different internal-node configurations or
- *  different gap patterns map to different keys.  At fixed tree+lens, this is
- *  the "fully-specified history" for AS-only chains. */
+/** Fully-specified history key: serializes the fields makeTKFLogLikelihood
+ *  actually reads — `pairwise` (per branch), `seqs` (per node), `seqLen` (per
+ *  node).  Tree topology and branchLength are constant in AS-only chains, so
+ *  omitted.  Verified injective vs logπ in `diag-check-key-uniqueness.ts`.
+ *
+ *  Note: a key based on `BuildMSA()` column serialization is NOT injective —
+ *  distinct histories with different logπ can collide on the same MSA.  See
+ *  doc/mcmc-diagnostic-protocol.md Phase 1a. */
 function fullHistoryKey(h: History): string {
-    const msa = BuildMSA(h);
     const nodes = [...h.nodeName.nodeToName.keys()].sort((a, b) => a - b);
-    const cursor = new Map<number, number>(nodes.map(n => [n, 0]));
-    const cols: string[] = [];
-    for (const col of msa) {
-        const entries: string[] = [];
-        for (const n of nodes) {
-            if (col.has(n)) {
-                entries.push(`${n}@${cursor.get(n)!}`);
-                cursor.set(n, cursor.get(n)! + 1);
-            }
-        }
-        cols.push(entries.join(','));
+    const parts: string[] = [];
+    const treeBranches = [...h.tree].sort();
+    const pwKeys: string[] = [];
+    for (const bk of treeBranches) {
+        const [a, b] = bk.split(',').map(Number);
+        const pw = h.pairwise.get(a, b);
+        if (!pw) continue;
+        const pairs = pw.getPairs();
+        pwKeys.push(`${bk}:${pairs.map(p => `${p[0]}-${p[1]}`).join(';')}`);
     }
-    return cols.join('|');
+    parts.push('PW=' + pwKeys.join('|'));
+    const seqEntries: string[] = [];
+    for (const n of nodes) {
+        const s = h.seqs.get(n);
+        seqEntries.push(`${n}=${s ?? '?'}`);
+    }
+    parts.push('SEQS=' + seqEntries.join(','));
+    const lenEntries: string[] = [];
+    for (const n of nodes) {
+        const l = h.seqLen.get(n);
+        lenEntries.push(`${n}=${l ?? '?'}`);
+    }
+    parts.push('LENS=' + lenEntries.join(','));
+    return parts.join('||');
 }
 
 interface BreakdownLike {

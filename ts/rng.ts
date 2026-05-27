@@ -48,3 +48,41 @@ export function mersenneTwisterRNG(seed: number): RandomNumberGenerator {
  * needs bit-compatibility with pre-2026-05-24 traces.
  */
 export const seededRNG = mersenneTwisterRNG;
+
+/**
+ * RNG wrapper that tracks the number of times it has been called.
+ *
+ * Used for per-proposal debug replay: log the callCount before each MCMC
+ * proposal, then later fast-forward a fresh RNG (via `fastForwardRNG`)
+ * past the recorded count to land on the same RNG state at the start of
+ * that specific proposal — replay one proposal in isolation without
+ * re-running the whole chain.
+ */
+export interface CountedRNG {
+    (): Real;
+    getCallCount(): number;
+}
+
+export function withCallCount(rng: RandomNumberGenerator): CountedRNG {
+    let n = 0;
+    const fn = (() => { n++; return rng(); }) as CountedRNG;
+    fn.getCallCount = () => n;
+    return fn;
+}
+
+/**
+ * Build a fresh RNG (via the given factory) seeded with `seed`, and
+ * advance it by `n` calls so the next `rng()` invocation matches what
+ * the original chain saw at callCount=n.
+ *
+ * Defaults to MT19937 (same as `seededRNG`).  Pass `lcgRNG` if replaying
+ * a pre-2026-05-24 LCG-based chain.
+ */
+export function fastForwardRNG(
+    seed: number, n: number,
+    factory: (s: number) => RandomNumberGenerator = mersenneTwisterRNG,
+): RandomNumberGenerator {
+    const rng = factory(seed);
+    for (let i = 0; i < n; i++) rng();
+    return rng;
+}

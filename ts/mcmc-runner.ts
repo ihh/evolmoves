@@ -6,7 +6,7 @@
  */
 
 import { Integer, Real, RandomNumberGenerator } from './mathutil';
-import { seededRNG } from './rng';
+import { seededRNG, withCallCount, CountedRNG } from './rng';
 import { Node, Tree, BranchKey, BranchLength, GetTreeNodes, Children, Parent, parseBranch, makeBranchKey, degree, Descendants } from './tree';
 import { History, BuildMSA, isValidHistory } from './history';
 import { TKF92Params } from './tkf';
@@ -74,7 +74,7 @@ export type MCMCConfig = {
      *  a wrong-stationary chain on a known-bimodal fixture.  Off by
      *  default for speed; threading the breakdown adds a small per-iter
      *  cost. */
-    onProposal?: (h_pre: History, h_proposed: History, iter: number, moveType: MoveType, accepted: boolean, breakdown: unknown) => void;
+    onProposal?: (h_pre: History, h_proposed: History, iter: number, moveType: MoveType, accepted: boolean, breakdown: unknown, rngCallCountBefore?: number) => void;
     /** When true, suppress the per-thinning-interval `trace.sampledHistories.push`.
      *  Useful with `onSample` when the consumer does its own streaming
      *  bookkeeping and does not need the History array.  Defaults to false
@@ -509,7 +509,7 @@ function tryPruneGraftMove(
  * @returns MCMC result with trace, final history, and timing
  */
 export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult {
-    const rng = seededRNG(config.seed);
+    const rng: CountedRNG = withCallCount(seededRNG(config.seed));
     const logLikelihood = makeTKFLogLikelihood(config.params);
     const burnIn = Math.max(0, config.burnIn ?? 0);
     void config.strictMoves;  // accepted but ignored; see MCMCConfig.strictMoves
@@ -544,6 +544,10 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
     const refNames = config.referenceHistory?.nodeName.nodeToName;
 
     for (let iter = 0; iter < config.numIterations; iter++) {
+        // Capture rng call count BEFORE move-selection draw, so that
+        // fastForwardRNG(seed, rngCallCountBefore) replays the exact
+        // RNG state at the start of this proposal (move-type draw + kernel).
+        const rngCallCountBefore = rng.getCallCount();
         const moveType = selectMove(rng, config.moveWeights);
         const stats = trace.acceptanceRates.get(moveType)!;
         stats.proposed++;
@@ -602,18 +606,24 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
 
             case 'branchSlide': {
                 const bsResult = BranchSliding(rng, current);
-                if (bsResult) {
-                    const newLL = logLikelihood(bsResult.h_prime);
-                    const logAccept = bsResult.logHastingsRatio + newLL - currentLL;
-                    if (Number.isNaN(logAccept)) {
-                        throw new Error(`BranchSliding returned NaN logAccept; kernel bug.`);
-                    }
-                    if (Math.log(rng()) < logAccept) {
-                        result = { h_prime: bsResult.h_prime, accepted: true };
-                        currentLL = newLL;
-                    } else {
-                        result = { h_prime: current, accepted: false };
-                    }
+                // BranchSliding returns null only when the tree has no
+                // internal nodes (degree ≥ 2).  Such topologies cannot
+                // arise mid-chain from any of our move kernels, since
+                // they preserve binary-tree structure.  If null fires,
+                // it's a kernel/tree-state invariant violation — surface
+                // it rather than silently rejecting (per the runner's
+                // no-silent-reject invariant).
+                if (!bsResult) {
+                    throw new Error(`BranchSliding returned null on a tree that should have internal nodes (kernel/state invariant violation); silent reject would break detailed balance.`);
+                }
+                const newLL = logLikelihood(bsResult.h_prime);
+                const logAccept = bsResult.logHastingsRatio + newLL - currentLL;
+                if (Number.isNaN(logAccept)) {
+                    throw new Error(`BranchSliding returned NaN logAccept; kernel bug.`);
+                }
+                if (Math.log(rng()) < logAccept) {
+                    result = { h_prime: bsResult.h_prime, accepted: true };
+                    currentLL = newLL;
                 } else {
                     result = { h_prime: current, accepted: false };
                 }
@@ -638,7 +648,7 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
         }
 
         if (config.onProposal && result?.proposed !== undefined) {
-            config.onProposal(h_pre, result.proposed, iter, moveType, result.accepted, result.breakdown);
+            config.onProposal(h_pre, result.proposed, iter, moveType, result.accepted, result.breakdown, rngCallCountBefore);
         }
 
         if (config.onSample) {
