@@ -1257,6 +1257,28 @@ export interface AlignSubtreeIterRecord {
   log_h1_align: Real;         // always — forward density of align step
   log_h2_mid?: Real;          // STD only — reverse density of mid step
   log_h2_align: Real;         // always — reverse density of align step
+  // WIP-INSTRUMENTATION (composition-bug diagnosis 2026-05-29).
+  // Per-iter inputs captured for downstream recompute.  Optional — only
+  // populated when ALIGNSUBTREE_DIAG_CAPTURE_INPUTS env-var is set, so
+  // production overhead is zero.
+  _capturedInputs?: {
+    history_prime_pre_iter?: History;   // history at start of this iter (h')
+    history_0?: History;                 // pre-peel snapshot for reverse density
+    history_x?: History;                 // the x-side subtree handed in (h_x)
+    l_lm?: BranchLength;                 // STD only
+    l_mx?: BranchLength;                 // both
+    a_mx?: PairwiseAlignment;            // STD: peel-stored a_mx; DEG: same
+    phi_ln_input?: SmideStatePath;       // STD only — composed peel path
+    psi_lm?: SmideStatePath;             // STD only — sampledPaths.get(l, m)
+    psi_mn?: SmideStatePath;             // STD only — sampledPaths.get(m, n)
+    psi_mx?: SmideStatePath;             // both — sampledPaths.get(m, x)
+    h_mx_built_msa?: MSA;                // STD only — BuildMSA(h_mx)
+    h_mx_post?: History;                 // post-iter history
+    guidepair_rev?: PairwiseAlignment;   // DEG only — the matched-rev guide
+    envcoords_mx?: PairwiseEnvelopeCoordinates;  // DEG only
+    rngCallCountStart?: number;          // RNG call count at start of iter
+    rngCallCountEnd?: number;            // RNG call count at end of iter
+  };
 }
 
 export type AlignSubtreeBreakdown = {
@@ -1614,6 +1636,16 @@ export function AlignSubtreeRewindSplits(
     postRebuildPaths.set(a, b, path);
   }
 
+  // WIP-INSTRUMENTATION (composition-bug diagnosis 2026-05-29).
+  // When enabled, capture per-iter inputs for downstream recompute.
+  const captureInputs = process.env.ALIGNSUBTREE_DIAG_CAPTURE_INPUTS === '1';
+  // Try to fetch the call count if rng supports it (best-effort; null
+  // if the rng wasn't wrapped with withCallCount).
+  const tryGetCallCount = (r: RandomNumberGenerator): number | undefined => {
+    const fn = r as unknown as { getCallCount?: () => number };
+    return typeof fn.getCallCount === 'function' ? fn.getCallCount() : undefined;
+  };
+
   for (let i = splits.length - 1; i >= 0; i--) {
     const [l, m, n, x, history_0, history_x, l_lm, l_mx, phi_ln, a_mx] = splits[i];
     if (n !== BOT) {
@@ -1625,6 +1657,9 @@ export function AlignSubtreeRewindSplits(
       // is the state just before this leaf was peeled and still has m
       // in its nodeName.
       const nameForM = history_0.nodeName.nodeToName.get(m);
+      // WIP-INSTRUMENTATION: snapshot pre-iter inputs.
+      const history_prime_pre_iter = captureInputs ? history_prime : undefined;
+      const rngCallCountStart = captureInputs ? tryGetCallCount(rng) : undefined;
       const [phi_lm, phi_mn, phi_mx, h_mx, log_h1, log_h1_mid, log_h1_align] = SplitAndAlign(
         rng, l, m, n, x,
         history_prime, history_x, phi_ln,
@@ -1632,6 +1667,7 @@ export function AlignSubtreeRewindSplits(
         guideMSA, bandWidth, envcoords, params,
         nameForM,
       );
+      const rngCallCountEnd = captureInputs ? tryGetCallCount(rng) : undefined;
       // Per LaTeX \alignsubtreerewind line 2843, splitandalignprob uses
       // BuildMSA(history'') = MSA of the POST-SplitAndAlign state (h_mx),
       // not BuildMSA(history') (= pre-state).  Empirically the
@@ -1661,6 +1697,22 @@ export function AlignSubtreeRewindSplits(
         phi_lm: [...phi_lm], phi_mn: [...phi_mn], phi_mx: [...phi_mx],
         log_h1_mid, log_h1_align,
         log_h2_mid, log_h2_align,
+        _capturedInputs: captureInputs ? {
+          history_prime_pre_iter,
+          history_0,
+          history_x,
+          l_lm,
+          l_mx,
+          a_mx,
+          phi_ln_input: [...phi_ln],
+          psi_lm: sampledPaths.get(l, m) ? [...sampledPaths.get(l, m)!] : undefined,
+          psi_mn: sampledPaths.get(m, n) ? [...sampledPaths.get(m, n)!] : undefined,
+          psi_mx: sampledPaths.get(m, x) ? [...sampledPaths.get(m, x)!] : undefined,
+          h_mx_built_msa: BuildMSA(h_mx),
+          h_mx_post: h_mx,
+          rngCallCountStart,
+          rngCallCountEnd,
+        } : undefined,
       });
       history_prime = h_mx;
       lastStatePath = phi_mx;
@@ -1670,12 +1722,16 @@ export function AlignSubtreeRewindSplits(
     } else {
       // Degenerate: reconnect x to the still-present m via AlignNodes.
       const envcoords_mx = GetPairwiseEnvelopeCoordinates(m, x, envcoords);
+      // WIP-INSTRUMENTATION: snapshot pre-iter inputs.
+      const history_prime_pre_iter_deg = captureInputs ? history_prime : undefined;
+      const rngCallCountStart_deg = captureInputs ? tryGetCallCount(rng) : undefined;
       const [phi_mx, history_prime_new, log_h1] = AlignNodes(
         rng, m, x,
         history_prime, history_x,
         l_mx, a_mx,
         bandWidth, envcoords_mx, params,
       );
+      const rngCallCountEnd_deg = captureInputs ? tryGetCallCount(rng) : undefined;
       // Per LaTeX `\alignsubtreerewind` line 2752, the reverse-direction
       // `alignnodesprob` call uses `statepathtopairalign(\statepath_{mx})`
       // as its guidepair — i.e., the alignment derived from the
@@ -1704,6 +1760,19 @@ export function AlignSubtreeRewindSplits(
         phi_mx: [...phi_mx],
         log_h1_align: log_h1,
         log_h2_align: log_h2,
+        _capturedInputs: captureInputs ? {
+          history_prime_pre_iter: history_prime_pre_iter_deg,
+          history_0,
+          history_x,
+          l_mx,
+          a_mx,
+          psi_mx: sampledPaths.get(m, x) ? [...sampledPaths.get(m, x)!] : undefined,
+          h_mx_post: history_prime_new,
+          guidepair_rev,
+          envcoords_mx,
+          rngCallCountStart: rngCallCountStart_deg,
+          rngCallCountEnd: rngCallCountEnd_deg,
+        } : undefined,
       });
       history_prime = history_prime_new;
       lastStatePath = phi_mx;
