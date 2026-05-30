@@ -168,7 +168,9 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 |---|---|---|
 | SMIDE states | `\sta, \mat, \ins, \del, \fin` | `smide.ts`: `SmideStateIndex` enum (S=0, M=1, I=2, D=3, E=4) |
 | State type function | `\statetype` | `hmm.ts`: `PairHMMStateType` enum, `StateTypeFunction` |
-| State path | `\statepath` | `hmm.ts`: `StatePath` (= `StateIndex[]`) |
+| State path | `\statepath` (= $\phi$) | `hmm.ts`: `StatePath` (= `StateIndex[]`) |
+| Branch-indexed path set | `\pathset` (= $\mathcal{P}$); entry $\pathset_{lm}$ is the path on branch $(l,m)$ | `mcmc.ts`: `BranchPaths` (= `Map<BranchKey, SmideStatePath>`) |
+| Matched-reverse involution | `\matchedrev` (= $\mathcal{R}$); $\sigma = \matchedrev(\pi)$ | Implicit per-iteration in `splitandalignprob` and `alignnodesprob`; no single function (the construction is embedded in the prob-version algorithms). |
 | Triad states | `\triadstart, \matmat, \matins, ...` | `tkf.ts`: `TriadStateIndex` enum (SS=0..EE=12) |
 | Mid-alphabet | $\{\mat,\ins,\del\}$ for triad output | `tkf.ts`: `MidAlphabetSymIndex` enum, `MidAlphabet` array |
 
@@ -255,7 +257,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | `\envcoords` | $\xi$ | Local envelope coordinates |
 | `\guidemsa` | $\mathcal{M}^{(guide)}$ | Guide MSA for envelope construction |
 | `\proposal` | $\mathcal{Q}$ | Proposal distribution |
-| `\sigmainvariance` | $\sigma$-invariance | Identity: $\psi_{lm}\compose\psi_{mn} = \statepath_{lm}\compose\statepath_{mn}$ as SMIDE state paths. Foundation of the augmented-MH involution in `\alignsubtree`. Verified by `_stat_sigma_invariance.test.ts`. |
+| `\sigmainvariance` | $\sigma$-invariance | Structural identity preserved by `\samplemidpoint`: the composed output $\statepath^{(lm)}\compose\statepath^{(mn)}$ equals the input $\statepath^{(ln)}$, because `\samplemidpoint` only re-samples the $m$-attribution of indels (preserved by `\strippath`). Empirically verified by `_stat_sigma_invariance.test.ts`. NOT a density-cancellation claim — the per-iteration Hastings factor is $h_2/h_1$, not $\exp(\log h_1 + \log h_2)$. The augmented-MH detailed balance relies on the matched-reverse involution $\matchedrev$ on auxiliary trajectories, separately. |
 
 ## Implementation Status
 

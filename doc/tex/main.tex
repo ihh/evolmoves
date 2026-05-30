@@ -169,6 +169,7 @@
 \newcommand\condpairhmm{{\tt ConditionalPairHMM}}
 \newcommand\marginallengthprob{{\tt MarginalLengthProb}}
 \newcommand\historycorrection{{\tt HistoryCorrection}}
+\newcommand\triadidx{{\tt TriadIndex}}
 \newcommand\triadhmm{{\tt TriadHMM}}
 \newcommand\strippath{{\tt StripPath}}
 \newcommand\splittriadpathtojointcondpaths{{\tt SplitTriadPathToJointCondPaths}}
@@ -240,6 +241,8 @@
 
 \newcommand\states{\Phi}
 \newcommand\statepath{\phi}
+\newcommand\pathset{\mathcal{P}}
+\newcommand\matchedrev{\mathcal{R}}
 \newcommand\statetype{\tau}
 
 \newcommand\gapprob{G}
@@ -302,6 +305,45 @@
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
 \tableofcontents
+
+\section*{Notation quick reference}
+
+This is a quick reference for symbols that recur across the document.
+The full alphabetical index at the back lists every defined symbol
+with the page of its first use.
+
+\begin{center}
+\begin{tabular}{lp{11cm}}
+Symbol & Meaning \\
+\hline
+$\history$ & a history $(\nodeset,\tree,\branch,\len,\pairwise)$.  Primed $\history'$ for proposed-state versions \\
+$\tree, \tree'$ & tree topology (a set of branches) \\
+$\nodeset$ & set of nodes \\
+$\branch_b$ & length of branch $b$ \\
+$\len_n$ & sequence length at node $n$ \\
+$\pairwise_b$ & pairwise alignment on branch $b$ \\
+$\msa, \guidemsa$ & multiple alignment built from $\history$ (\algoref{buildmsa}); the latter when used as a guide \\
+$\rootnode$ & a designated root node \\
+$\leafset, \leafset'$ & leaf nodes of $\tree$, $\tree'$ \\
+$\nodeset', \tree'$ & a subtree (node subset and its induced branch set) being realigned \\
+$\submat$ & substitution rate matrix \\
+$\eqm$ & equilibrium residue distribution \\
+$\insrate, \delrate, \fragext$ & TKF92 indel rates $\lambda$, $\mu$, and fragment-extension probability $r$ \\
+$\params$ & all model parameters $(\insrate,\delrate,\fragext,\submat,\eqm)$ \\
+$\hyperparam$ & hyperparameters \\
+$\alphabet, \seqalph$ & observed and sequence (latent) alphabets \\
+$\states$ & state space of a Pair HMM \\
+$\statepath$ & a single state path through a Pair HMM \\
+$\statetype$ & state-type map (S/M/I/D/N/E) on $\states$ \\
+$\smide$ & SMIDE state set $\{\sta,\mat,\ins,\del,\fin\}$ \\
+$\pathset$ & a path set indexed by branches; entry $\pathset_{lm}$ is the state path on branch $(l,m)$.  Used uniformly across MCMC-move algorithms; the rewind's output set wears a prime ($\pathset'$) \\
+$\pi_i, \sigma_i$ & forward and matched-reverse auxiliary trajectories at the $i$th iteration of $\alignsubtreerewind$'s loop \\
+$\matchedrev$ & matched-reverse involution on auxiliary trajectories; $\sigma_i = \matchedrev(\pi_i)$ \\
+$h_1, h_2$ & per-iteration forward and matched-reverse density factors entering the Hastings ratio \\
+$K, \envcoords$ & envelope band width and (optional) local envelope coordinates \\
+$\targetdistribution$ & target distribution over histories (\secref{likelihood}) \\
+\end{tabular}
+\end{center}
 
 \section{Introduction}
 
@@ -685,9 +727,11 @@ is
 \prob{\pairwise,\len|\tree,\branch,\params}
 \prob{\seq|\pairwise,\len,\tree,\branch,\params}
 \\
+M_b & = & \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\branch_b)
+\\
 \prob{\pairwise,\len|\tree,\branch,\params}
 & = &
-\frac{\displaystyle \prod_{b \in \tree} \pairaligngapprob(\pairwise_b,\len_{\anc(b)},\len_{\desc(b)},\jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\branch_b))}
+\frac{\displaystyle \prod_{b \in \tree} \pairaligngapprob(\pairwise_b,\len_{\anc(b)},\len_{\desc(b)},M_b)}
 {\displaystyle \prod_{n \in \nodeset} \marginallengthprob(\len_n,\insrate,\delrate,\fragext)^{\nodedegree(n)-1}}
 \\
 \marginallengthprob(\ell,\insrate,\delrate,\fragext) & = & \rootlengthprob(\ell,\insrate,\delrate,\fragext)
@@ -949,7 +993,7 @@ and the algorithm for stochastic restoration of null states (\secref{hmmrestore}
 \algrequire{$M=(\states,\alphabet,{\bf t},{\bf e},\statetype)$,
 $\xstate,\ystate \in \states$ (we also require $\ins,\del \in \states$), $i,j \geq 0$}
 \algensure{$\statepath \sim \prob{\statepath|\xstate\to\statepath\to\ystate,\mbox{ where }\statepath=\mbox{some permutation of }\del^i \ins^j}$}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $z \gets (t_{\ins\del}t_{\del\ins})/(t_{\ins\ins}t_{\del\del})$ \Comment{$hq/gr$}
 \State $(u,v,w,x) \gets (t_{\xstate\ins}t_{\del\del},\ t_{\xstate\ins}t_{\ins\del},\ t_{\xstate\del}t_{\del\ins},\ t_{\xstate\del}t_{\ins\ins})$ \Comment{$br,bh,cq,cg$}
 \State $\statepath \gets []$
@@ -991,7 +1035,7 @@ See \algoref{PairwiseTraceback}.
 \algrequire{$M=(\states,\alphabet,{\bf t},{\bf e},\statetype)$
 $a \in \allpairwise(\len_x,\len_y)$}
 \algensure{$\statepath \sim \prob{\statepath|a}$}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $(i,j,k) \gets (0,0,\sta)$
 \State $\statepath \leftarrow [\sta]$
 \State \For{$(i',j') \in a$ (sorted lowest-first)}
@@ -1088,7 +1132,7 @@ using the pseudocode of \algoref{aligntostate}.
 \index{\mostprobablestatepath}
 \algrequire{Pairwise alignment $a \in \allpairwise(U,V)$ for ancestor/descendant lengths $U,V$}
 \algensure{Most probable state path $\statepath|a$ under the TKF92 model}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $u \gets 0$
 \State $v \gets 0$
 \State $\statepath \gets [\sta]$
@@ -1238,7 +1282,7 @@ An efficient implementation is given in \algoref{alignband}.
 \alglabel{alignband}
 \algrequire{Pairwise alignment $a \in \allpairwise(\len_x,\len_y)$, band width $K$}
 \algensure{$K$-banded alignment envelope}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $f \gets [0]$
 \State $(x,y) \gets (0,0)$
 \State \For{$(\xnext,\ynext) \in a \cup \{(\len_x+1,\len_y+1)\}$ (sorted in increasing order)}
@@ -1409,7 +1453,7 @@ See \algoref{Traceback}.
 \algrequire{$M=(\states,\alphabet,{\bf t},{\bf e},\statetype)$,
 $F \equiv \forwardmatrix(\seqx,\seqy,V,M)$}
 \algensure{$\statepath \sim \prob{\mbox{state path}=\statepath|\seqx,\seqy,V,\states,{\bf t},{\bf e},\statetype}$}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $(i,j) \gets (\len_x,\len_y)$
 \State $k \gets \statepath_E$
 \State $\statepath \gets [\statepath_E]$
@@ -1441,7 +1485,7 @@ See \algoref{RestoreNull}.
 \alglabel{RestoreNull}
 \algrequire{$M=(\states,\alphabet,{\bf t},{\bf e},\statetype)$, $\Psi \subset \states$, $\psi \in (\states \setminus \Psi)^\ast$}
 \algensure{$\statepath \sim \prob{\statepath|\psi}$}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State ${\bf u} \gets {\bf I} + {\bf b}({\bf I} - {\bf d})^{-1}$
 \Comment{${\bf b}$,${\bf d}$ defined in \secref{NullStateElimination}}
 \State $\psi, k \gets \pop(\psi)$ \Comment{$k=\statepath_E$}
@@ -1626,7 +1670,7 @@ This is the full description of the HMM whose transition matrix is given in \sec
 
 Both insert states ($\jmp$ and $\ins$) have type \ins\ (they consume no ancestor character and emit one descendant character); they differ only in their outgoing transition weights, which encode whether the next ancestor-consuming transition will use the singlet's pre-emit ($\kappa$) or post-emit ($\nu$) divisor.
 
-\paragraph{Note: TKF91 hidden inside TKF92.}  The 6-state WFST $\condpairhmm$ factors as $B \circ W_{91}^{\text{link}} \circ F$, where $B$ is a per-residue ``boundary-sampler'' transducer (output: a fragment-boundary mark in $\{N, E\}$ per ancestor residue, sampled from $r/p$ and $(1-r)\kappa/p$ -- locally row-stochastic), $W_{91}^{\text{link}}$ is the standard TKF91 conditional WFST acting on fragment-level links, and $F$ is the deterministic expand-and-erase projection that inflates each TKF91 link into a $1{+}\text{Geom}(r)$-length descendant fragment of residues and discards the boundary marks.  This factorisation is the WFST-level realisation of the original TKF92 ``fragment-as-link'' view: the TKF91-like structure is exposed by the $\jmp/\ins$ split, and $\jmp$ collapses to $\ins$ at $r = 0$.  Detailed balance holds at the augmented $(x,\mathbf{b},y,\mathbf{b}')$ level (where $\mathbf{b}$ are per-residue boundary indicators), giving an exact data-augmentation scheme: sample $\mathbf{b}$ from $B$ cheaply (substitution-matrix-independent), evolve TKF91 at the link level, erase boundaries.  The Doob $h$-transform that this would generally require to make a posterior boundary-sampler locally row-stochastic is here trivial ($h \equiv 1$) because TKF92's residue identities are i.i.d.\ independent of fragment boundaries.  We do not currently exploit this factorisation in the MCMC implementation (the 6-state WFST is used directly as the proposal density in the triad HMM), but the factorisation is worth recording as it illuminates the model's structure and may be useful for future moves.  The full derivation is given in the appendix of the TKF/MixDom companion notes (\texttt{tkf-mixdom/tkf/tkf92-wfst-derivation.tex}, \S Boundary-sampler factorisation).
+\paragraph{Note: TKF91 hidden inside TKF92.}  The 6-state WFST $\condpairhmm$ factors as $B \circ W_{91}^{\text{link}} \circ F$, where $B$ is a per-residue ``boundary-sampler'' transducer (output: a fragment-boundary mark in $\{N, E\}$ per ancestor residue, sampled from $r/p$ and $(1-r)\kappa/p$ -- locally row-stochastic), $W_{91}^{\text{link}}$ is the standard TKF91 conditional WFST acting on fragment-level links, and $F$ is the deterministic expand-and-erase projection that inflates each TKF91 link into a $1{+}\text{Geom}(r)$-length descendant fragment of residues and discards the boundary marks.  This factorisation is the WFST-level realisation of the original TKF92 ``fragment-as-link'' view: the TKF91-like structure is exposed by the $\jmp/\ins$ split, and $\jmp$ collapses to $\ins$ at $r = 0$.  Detailed balance holds at the augmented $(x,\mathbf{b},y,\mathbf{b}')$ level (where $\mathbf{b}$ are per-residue boundary indicators), giving an exact data-augmentation scheme: sample $\mathbf{b}$ from $B$ cheaply (substitution-matrix-independent), evolve TKF91 at the link level, erase boundaries.  The Doob $h$-transform that this would generally require to make a posterior boundary-sampler locally row-stochastic is here trivial ($h \equiv 1$) because TKF92's residue identities are i.i.d.\ independent of fragment boundaries.  We do not currently exploit this factorisation in the MCMC implementation (the 6-state WFST is used directly as the proposal density in the triad HMM), but the factorisation is worth recording as it illuminates the model's structure and may be useful for future moves.
 
 \subsubsection{The TKF92 triad HMM}
 \seclabel{tkftriad}
@@ -1754,14 +1798,15 @@ We now construct a Pair HMM whose Forward likelihood, evaluated on dummy length-
 The two Pair HMM axes correspond to the $l$-only and $n$-only residue counts within the gap block;
 emissions are dummy because we only need to sum transition probabilities (the substitution-model emissions belong elsewhere, and are folded in separately by whichever caller invokes the gap-block sum).
 
-The construction is given in \algoref{TriadGapHMM}. The gap-block probability is then
-\[
-\triadgapblockprob(M_{\mbox{triad}},\anchorset,X,Y,d,s)
-=
-\forwardlikelihood\left(\forwardmatrix(\mathbf{1}^{(d)}, \mathbf{1}^{(s)}, V, \triadgaphmm(M_{\mbox{triad}},\anchorset,X,Y))\right)
-\]
-where $\mathbf{1}^{(L)}$ denotes a length-$L$ position-specific weight matrix (PSWM) over the singleton dummy alphabet, with every entry equal to $1$,
-and $V \equiv 1$ is the full envelope (\fullenvelope).
+The construction is given in \algoref{TriadGapHMM}. Letting
+$M_{\mathrm{gap}} = \triadgaphmm(M,\anchorset,X,Y)$, the gap-block
+probability is the Forward likelihood of $M_{\mathrm{gap}}$ on
+length-$d$, length-$s$ dummy PSWM inputs:
+\begin{multline*}
+\triadgapblockprob(M,\anchorset,X,Y,d,s) \\
+= \forwardlikelihood\!\left(\forwardmatrix(\mathbf{1}^{(d)}, \mathbf{1}^{(s)}, V, M_{\mathrm{gap}})\right)
+\end{multline*}
+where $M$ is the underlying triad HMM, $\mathbf{1}^{(L)}$ denotes a length-$L$ PSWM over the singleton dummy alphabet with every entry equal to $1$, and $V \equiv 1$ is the full envelope (\fullenvelope).
 
 \begin{algorithm}
 \caption{$\triadgaphmm(M_{\mbox{triad}},\anchorset,X,Y)$}
@@ -1772,7 +1817,7 @@ $M_{\mbox{triad}}=(\states^{\mbox{triad}},\{\mat,\ins,\del\},{\bf t}^{\mbox{tria
 an anchor set $\anchorset \subset \states^{\mbox{triad}} \setminus \{\triadstart,\triadend\}$,
 and entry/exit anchors $X,Y \in \anchorset$.}
 \algensure{A Pair HMM whose Forward likelihood (with dummy length-$d$, length-$s$ unit PSWM inputs) is the sum of $M_{\mbox{triad}}$ path probabilities over all paths $X \to (d\ \del\mbox{-emissions and }s\ \ins\mbox{-emissions in some order, with no intermediate visit to }\anchorset) \to Y$.}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $M' \gets \eliminatestates(M_{\mbox{triad}},\{k \in \states^{\mbox{triad}} : \statetype^{\mbox{triad}}(k) = \nul\})$ \Comment{Schur-complement out null states ($\insdel$ when not itself in $\anchorset$)}
 \State Let $(\states^{\mbox{triad}},\{\mat,\ins,\del\},{\bf t}',{\bf e}^{\mbox{triad}},\statetype^{\mbox{triad}}) \gets M'$
 \State $\states^{\mbox{gap}} \gets (\states^{\mbox{triad}} \setminus \anchorset) \setminus \{\triadstart,\triadend\}$
@@ -1949,7 +1994,7 @@ in \algoref{buildmsa}.
 \index{\buildmsa}
 \algrequire{A history $\history$}
 \algensure{A partial-order multiple alignment $\msa$ (although, in fact, the choice of root node does impose a total ordering on the columns)}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $\nodeset, \tree, \branch, \len, \pairwise \gets \history$
 \State $\rootnode \gets$ any choice of root node; e.g. Jordan center, first leaf, caller's choice, etc.
 \State $\postordernodes \gets$ any postorder sort of $\nodeset$, ending with $\rootnode$
@@ -2062,13 +2107,12 @@ where the state paths have matching lengths
 ($\descendantlength(\statepath)=\ancestorlength(\statepath')$),
 we can reconstruct the corresponding path through the triad HMM:
 \[
-\statepath \compose \statepath' = \composetriadpathfromjointcondpaths(\statepath,\statepath')
+\statepath \compose \statepath' = \composetriadpathfromjointcondpaths(\statepath,\statepath').
 \]
-By construction, $\splittriadpathtojointcondpaths$ and
-$\composetriadpathfromjointcondpaths$ are mutually inverse:
-for any triad path $\statepath''$,
-$\composetriadpathfromjointcondpaths(\splittriadpathtojointcondpaths(\statepath'')) = \statepath''$.
-The pseudocode for the composition is given in \algoref{composepaths}.
+By construction, \algoref{composepaths} and the split $f_y, f_z$ above
+are mutually inverse: for any triad path $\statepath''$,
+composing $f_y(\statepath'')$ and $f_z(\statepath'')$ recovers
+$\statepath''$.  The pseudocode is in \algoref{composepaths}.
 
 \begin{algorithm}
 \caption{$\composetriadpathfromjointcondpaths(\statepath,\statepath')$}
@@ -2078,29 +2122,12 @@ The pseudocode for the composition is given in \algoref{composepaths}.
             and a conditional pair HMM state path $\statepath'$ with 6-state space
             $\{\sta,\mat,\jmp,\ins,\del,\fin\}$, with
             $\descendantlength(\statepath)=\ancestorlength(\statepath')$.}
-\algensure{The triad HMM state path $\statepath''$ (output alphabet: the 14 triad states)
+\algensure{The triad HMM state path $\statepath''$ (output alphabet: the triad state space $\states^{\mbox{triad}}$)
            satisfying $\splittriadpathtojointcondpaths(\statepath'') = (\statepath, \statepath')$.}
-\begin{algorithmic}
-\State Define $\triadidx(y, z)$: the unique triad state $s$ such that, in the
-       transducer update rule that emits $s$, the $Y$-update emits $y$ (with the
-       convention that $y = \del$ when $Y$ deletes the ancestor residue without
-       producing a $Y$ residue) and the $Z$-update emits $z$ (or $\epsilon$ when
-       $Y$ deletes, in which case $z$ is the $Z$-state inherited from the
-       previous triad state).  Explicit table:
-       \begin{align*}
-       \triadidx(\sta,\sta) &= \triadstart & \triadidx(\del,\sta) &= \delsta \\
-       \triadidx(\sta,\jmp) &= \stajmp     & \triadidx(\del,\jmp) &= \deljmp \\
-       \triadidx(\mat,\mat) &= \matmat     & \triadidx(\del,\mat) &= \delmat \\
-       \triadidx(\mat,\ins) &= \matins     & \triadidx(\del,\ins) &= \delins \\
-       \triadidx(\mat,\del) &= \matdel     & \triadidx(\del,\del) &= \deldel \\
-       \triadidx(\ins,\mat) &= \insmat     & \triadidx(\fin,\fin) &= \triadend \\
-       \triadidx(\ins,\ins) &= \insins     & & \\
-       \triadidx(\ins,\del) &= \insdel     & &
-       \end{align*}
-\State $i \gets 1$
-\State $j \gets 1$
-\State $\statepath'' \gets [\triadidx(\statepath_i, \statepath'_j)]$
-       \Comment{$= \triadstart$ since $\statepath_1 = \sta$ and $\statepath'_1 = \sta$}
+\begin{algorithmic}[1]
+\State $\triadidx(y,z) := yz$ with triad-state casing; e.g.\ $\triadidx(\mat,\ins) = \matins$, $\triadidx(\del,\mat) = \delmat$.
+\State $i \gets 1$, $j \gets 1$
+\State $\statepath'' \gets [\triadstart]$
 \While{$\statepath_i \neq \fin$}
 \If{$\statepath_i \neq \del$}
 \While{$\statepath'_{j+1} \in \{\jmp, \ins\}$}
@@ -2110,9 +2137,8 @@ The pseudocode for the composition is given in \algoref{composepaths}.
 \EndIf
 \State $i \gets i+1$
 \If{$\statepath_i = \del$}
-\State $z_{\text{prev}} \gets$ the $Z$-component of $\last(\statepath'')$
+\State $z_{\text{prev}} \gets$ the $Z$-component of $\statepath''_{-1}$
 \State $\statepath'' \gets \statepath'' + [\triadidx(\del, z_{\text{prev}})]$
-       \Comment{$Y$ deletes; $Z$ stays}
 \ElsIf{$\statepath_i \in \{\mat,\ins\}$}
 \State $j \gets j+1$
 \State $\statepath'' \gets \statepath'' + [\triadidx(\statepath_i, \statepath'_j)]$
@@ -2148,7 +2174,7 @@ in various ways:
 \index{\addbranch}
 \algrequire{Two histories to be joined by a new branch}
 \algensure{Joined tree}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $\nodeset^{(mx)} \gets \nodeset^{(m)} \cup \nodeset^{(x)}$
 \State $\tree^{(mx)} \gets \tree^{(m)} \cup \tree^{(x)} \cup \left\{ \canonical{mx} \right\}$
 \State $\branch^{(mx)} \gets \branch^{(m)} \cup \branch^{(x)} \cup \left\{ (\canonical{mx},\ell) \right\}$
@@ -2166,7 +2192,7 @@ in various ways:
 \index{\deletebranch}
 \algrequire{A history, and a designated branch to be deleted}
 \algensure{Two sub-histories, plus length and alignment of deleted branch}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $\nodeset, \tree, \branch, \len, \pairwise \gets \history$
 \State $\nodeset^{(m)} \gets \descendants{x}\left(m,\nodeset\right)$
 \State $\nodeset^{(x)} \gets \descendants{m}\left(x,\nodeset\right)$
@@ -2183,7 +2209,7 @@ in various ways:
 \index{\splitbranch}
 \algrequire{A history, and a designated branch to split in two}
 \algensure{The modified tree}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $\history^{(l)},\history^{(n)},\ell',a' \gets \deletebranch(l,n,\history)$
 \State $\history^{(m)} \gets (\{m\},\emptyset,\emptyset,\{(m,\len_m\}),\emptyset)$
 \State $\history^{(lm)} \gets \addbranch(l,m,\history^{(l)},\history^{(m)},\ell_{lm},a_{lm})$
@@ -2199,7 +2225,7 @@ in various ways:
 \index{\mergebranches}
 \algrequire{A history, and two designated adjacent branches to merge}
 \algensure{The modified history, and the sub-history for the midpoint node}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $\history^{(lm)},\history^{(n)},\ell_{mn},a_{mn} \gets \deletebranch(m,n,\history)$
 \State $\history^{(l)},\history^{(m)},\ell_{lm},a_{lm} \gets \deletebranch(l,m,\history^{(lm)})$
 \State $\history^{(ln)} \gets \addbranch(l,n,\history^{(l)},\history^{(n)},\ell_{lm}+\ell_{mn},a_{lm}\compose a_{mn})$
@@ -2214,7 +2240,7 @@ in various ways:
 \index{\makesubtree}
 \algrequire{A history, and a subset of nodes to select}
 \algensure{The selected sub-history}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $\nodeset, \tree, \branch, \len, \pairwise \gets \history$
 \State $\tree' \gets \subtreeBranches(\tree,\nodeset')$
 \State $\branch' \gets \keysubset(\branch,\nodeset')$
@@ -2245,7 +2271,7 @@ The following algorithms are used by MCMC moves to perform various tasks.
 \index{Local envelope coordinates ($\envcoords$)}
 \algrequire{A tree $\tree=(\nodeset,\ldots)$ to be attached by node $m \in \nodeset$ to $x \notin \nodeset$, and a guide MSA that is stale with respect to $m$ (but not w.r.t. $l,n \in \nodeset$ or $x$); also, optionally, local envelope start and end coordinates (node-to-position mappings) $\envcoords=[a_1,a_2]$ where each $a:\nodeset \to \naturals$ is a node-to-coordinate map for an alignment column from $\guidemsa$ that must include coordinates for nodes $l$, $n$, and $x$}
 \algensure{A pairwise alignment $\alpha^{(mx)}$ that can be used for the $m$-to-$x$ envelope, along with (if $\envcoords$ was supplied) a list $\envcoords^{(mx)}$ containing two ($m$-position,$x$-position) coordinate-pairs for the start and end positions of the local envelope}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
 \State $\ell_{lm} \gets \branch_{\canonical{lm}}$
 \State $\ell_{mn} \gets \branch_{\canonical{mn}}$
@@ -2274,7 +2300,7 @@ The following algorithms are used by MCMC moves to perform various tasks.
 \alglabel{makeenvelope}
 \algrequire{Two sequence lengths, a pairwise alignment, a band width $K$ (set this to $\infty$ to bypass envelopes), and (optionally) envelope coordinates $\envcoords = [c_1,c_2]$ where $c_1,c_2 \in \naturals \times \naturals$ (set this to the empty list to use global rather than local envelopes)}
 \algensure{A pairwise alignment that can be used for the $m$-to-$x$ envelope}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State \If{$\envcoords$ is nonempty}
   \State $c_1, c_2 \gets \envcoords$
   \State $V \gets \localalignmentenvelope(\len_x,\len_y,a,K,c_1,c_2)$
@@ -2294,7 +2320,7 @@ The following algorithms are used by MCMC moves to perform various tasks.
 \alglabel{samplesubtree}
 \algrequire{A binary tree $(\nodeset,\tree)$ and a subtree extension probability $p$}
 \algensure{A randomly sampled subtree, with random root and leaf order}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State Sample a random branch $(i,j)$ uniformly from $\tree$
 \State $\nodeset' \gets \{ i, j \}$  \Comment{Sampled nodes}
 \State $E \gets \{ i, j \}$  \Comment{Peripheral nodes}
@@ -2355,39 +2381,39 @@ Some of the MCMC moves themselves fall into this paired proposal/probability cat
 \index{\samplepaths}
 \algrequire{A history $\history=(\nodeset,\tree,\ldots)$, a subset of branches $\tree'$ rooted at $\rootnode$, and parameters}
 \algensure{State paths for the branches in $\tree'$, sampled conditioned on the alignments in $\history$}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
-\State $\psi \gets \emptyset$
+\State $\pathset \gets \emptyset$
 \State $p \gets 1$
 \State \For{$(m,n) \in \tree$}
 \State $(m,n) \gets (\anc(m,n),\desc(m,n))$
 \State $M^{(mn)} \gets \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{mn}})$
-\State $\psi_{mn}, p^{(mn)} \gets \aligntraceback(M^{(mn)},\len_m,\len_n,\pairwise_{mn})$
+\State $\pathset_{mn}, p^{(mn)} \gets \aligntraceback(M^{(mn)},\len_m,\len_n,\pairwise_{mn})$
 \State $p \gets p \times p^{(mn)}$
 \EndFor
 \\
-\Return $\psi, p$  \Comment{$p = \prob{\psi|\history}$}
+\Return $\pathset, p$  \Comment{$p = \prob{\pathset|\history}$}
 \end{algorithmic}
 \end{algorithm}
 
 \begin{algorithm}
-\caption{$\sampledpathsprob(\tree',\rootnode,\history,\statepath,\params)$}
+\caption{$\sampledpathsprob(\tree',\rootnode,\history,\pathset,\params)$}
 \alglabel{samplepathsprob}
 \index{\sampledpathsprob}
-\algrequire{A history $\history=(\nodeset,\tree,\ldots)$, a subset of branches $\tree'$ rooted at $\rootnode$, state paths for the branches, and parameters}
-\algensure{Posterior probability of the state paths, conditioned on $\history$}
-\begin{algorithmic}
+\algrequire{A history $\history=(\nodeset,\tree,\ldots)$, a subset of branches $\tree'$ rooted at $\rootnode$, a path set $\pathset$ with one entry per branch, and parameters}
+\algensure{Posterior probability of $\pathset$, conditioned on $\history$}
+\begin{algorithmic}[1]
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
 \State $p \gets 1$
 \State \For{$(m,n) \in \tree$}
 \State $(m,n) \gets (\anc(m),\desc(m))$
 \State $M^{(mn)} \gets \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{\canonical{mn}})$
-\State $p_1 \gets \pathtransprob(\statepath_{mn},M^{(mn)})$
+\State $p_1 \gets \pathtransprob(\pathset_{mn},M^{(mn)})$
 \State $p_2 \gets \pairaligngapprob(\pairwise_{mn},\len_m,\len_n,M^{(mn)})$
 \State $p \gets p \times p_1\ /\ p_2$
 \EndFor
 \\
-\Return $p$  \Comment{$p = \prob{\statepath|\history}$}
+\Return $p$  \Comment{$p = \prob{\pathset|\history}$}
 \end{algorithmic}
 \end{algorithm}
 
@@ -2399,7 +2425,7 @@ Some of the MCMC moves themselves fall into this paired proposal/probability cat
 \index{\samplemidpoint}
 \algrequire{A history, the location of a branch's midpoint to sample, a state path on that branch, and related parameters}
 \algensure{State paths and posterior probability}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $\ell_{ln} \gets \branch^{(ln)}_{\canonical{ln}}$
 \State $\ell_{mn} \gets \ell_{ln} - \ell_{lm}$
 \State $M_1 \gets \triadhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{lm},\ell_{mn})$
@@ -2417,21 +2443,21 @@ Some of the MCMC moves themselves fall into this paired proposal/probability cat
 \end{algorithm}
 
 \begin{algorithm}
-\caption{$\samplemidpointpathprob(l,m,n,\history,\statepath,\params)$}
+\caption{$\samplemidpointpathprob(l,m,n,\history,\pathset,\params)$}
 \alglabel{samplemidpointpathprob}
 \index{\samplemidpointpathprob}
-\algrequire{A state path-labeled history with two adjacent branches $(l,m)$ and $(m,n)$ specified}
+\algrequire{A history, an adjacent branch pair $(l,m)$ and $(m,n)$, and a path set $\pathset$ with entries $\pathset_{lm}, \pathset_{mn}$ on those branches}
 \algensure{The probability that \algoref{samplemidpoint} would generate this state path split, computed by inverting its construction}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
 \State $\ell_{lm} \gets \branch_{\canonical{lm}}$
 \State $\ell_{mn} \gets \branch_{\canonical{mn}}$
 \State $M_1 \gets \triadhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell_{lm},\ell_{mn})$
 \State $M_2 \gets \eliminatestates(M_1,\{\insdel\})$
-\State $\statepath_1 \gets \statepath_{lm} \compose \statepath_{mn}$ \Comment{the triad path implied by the split, via \algoref{composepaths}}
+\State $\statepath_1 \gets \pathset_{lm} \compose \pathset_{mn}$ \Comment{the triad path implied by the split, via \algoref{composepaths}}
 \State $\statepath_2 \gets \statepath_1$ with all $\insdel$ states removed
 \State $F \gets \forwardmatrix(\emptyset,\statepath_2,\fullenvelope,M_2)$
-\State $h \gets \pathprob(\statepath_1,\emptyset,\statepath_2,M_1) / \forwardlikelihood(F)$ \Comment{$\prob{\statepath^{(lm)},\statepath^{(mn)}|\statepath^{(ln)}}$}
+\State $h \gets \pathprob(\statepath_1,\emptyset,\statepath_2,M_1) / \forwardlikelihood(F)$ \Comment{$\prob{\pathset_{lm},\pathset_{mn}|\pathset_{lm}\compose\pathset_{mn}}$}
 \\
 \Return $h$
 \end{algorithmic}
@@ -2439,6 +2465,7 @@ Some of the MCMC moves themselves fall into this paired proposal/probability cat
 
 By construction, \algoref{samplemidpointpathprob} agrees with \algoref{samplemidpoint} exactly: the same eliminated triad HMM $M_2$, the same mid-symbol input sequence, and the same identity for $p_1$ as the cumulative product computed by \algoref{RestoreNull} for the specific (rather than sampled) restored path $\statepath_1$.
 
+\algoref{anchorwalklm} and \algoref{anchorwalkln} are helper algorithms used by \algoref{samplemidpointalignprob} (below) to enumerate the triad anchors implied by alignment splits.
 
 \begin{algorithm}
 \caption{$\anchorwalklm(\pairwise_{lm},\pairwise_{mn})$}
@@ -2446,7 +2473,7 @@ By construction, \algoref{samplemidpointpathprob} agrees with \algoref{samplemid
 \index{\anchorwalklm}
 \algrequire{Two pairwise alignments $\pairwise_{lm} \in \allpairwise(\len_l,\len_m)$ and $\pairwise_{mn} \in \allpairwise(\len_m,\len_n)$}
 \algensure{A list $W$ of triples $(X_k,d_k,s_k)$ describing the triad anchors implied by the alignments. Each $m$-residue contributes exactly one anchor $X_k \in \{\matmat,\matdel,\insmat,\insdel\}$ in $m$-position order; $(d_k,s_k)$ are the $l$-only and $n$-only column counts in the gap segment immediately preceding the $k$-th $m$-residue. A trailing entry uses $X_K = \triadend$ to capture the residues following the last $m$-residue.}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $W \gets ()$
 \For{$k = 1, \ldots, \len_m$}
   \State $d_k \gets$ number of $\del$-columns of $\pairwise_{lm}$ that lie at or after $m$-position $k-1$ and strictly before $m$-position $k$
@@ -2471,7 +2498,7 @@ By construction, \algoref{samplemidpointpathprob} agrees with \algoref{samplemid
 \index{\anchorwalkln}
 \algrequire{A pairwise alignment $\pairwise_{ln} \in \allpairwise(\len_l,\len_n)$}
 \algensure{A list $W$ of triples $(X_k,d_k,s_k)$. Each $\mat$-column of $\pairwise_{ln}$ contributes one anchor $X_k = \matmat$ in column order; $(d_k,s_k)$ are the $\del$- and $\ins$-column counts in the gap segment immediately preceding it. A trailing $X_K = \triadend$ entry captures the residues following the last $\mat$-column.}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $W \gets ()$
 \State $d \gets 0, s \gets 0$
 \For{each column of $\pairwise_{ln}$ in left-to-right order}
@@ -2497,7 +2524,7 @@ By construction, \algoref{samplemidpointpathprob} agrees with \algoref{samplemid
 \index{\samplemidpointalignprob}
 \algrequire{A history with two adjacent branches $(l,m)$ and $(m,n)$ specified}
 \algensure{The conditional probability of the pairwise alignment split $(\pairwise_{lm},\pairwise_{mn})$ under the triad HMM, given $\pairwise_{ln} = \pairwise_{lm} \compose \pairwise_{mn}$}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
 \State $\ell_{lm} \gets \branch_{\canonical{lm}}$
 \State $\ell_{mn} \gets \branch_{\canonical{mn}}$
@@ -2561,7 +2588,7 @@ A separate subroutine for calculating the proposal likelihood is given in \algor
 \alglabel{alignnodes}
 \algrequire{Two history subtrees to be aligned, plus a pairwise guide alignment and related parameters}
 \algensure{New history, state path, and posterior probability of new history}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $\seqm \gets \rootprofile(\history^{(m)},m,\submat)$
 \State $\seqx \gets \rootprofile(\history^{(x)},x,\submat)$
 \State $V \gets \makeenvelope(\len^{(m)}_m,\len^{(x)}_x,\guidepair,K,\envcoords)$
@@ -2583,7 +2610,7 @@ A separate subroutine for calculating the proposal likelihood is given in \algor
 \index{\alignnodesprob}
 \algrequire{A history, a designated branch, a state path, a pairwise guide alignment and related parameters}
 \algensure{Probability of proposing the state path on the designated branch}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $\history^{(m)}, \history^{(x)}, \ell, a \gets \deletebranch(m,x,\history)$
 \State $\nodeset^{(m)},\tree^{(m)},\branch^{(m)},\len^{(m)},\pairwise^{(m)} \gets \history^{(m)}$
 \State $\nodeset^{(x)},\tree^{(x)},\branch^{(x)},\len^{(x)},\pairwise^{(x)} \gets \history^{(x)}$
@@ -2648,7 +2675,7 @@ A separate subroutine for calculating the proposal likelihood is given in \algor
 \index{\splitandalign}
 \algrequire{Two histories to be attached, plus a guide MSA and related parameters}
 \algensure{Joined history, state paths, and Hastings ratio-like term}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $\statepath^{(lm)}, \statepath^{(mn)}, \history^{(m)}, h_1 \gets \samplemidpoint(l,m,n,\history^{(ln)},\statepath^{(ln)},\ell_{lm},\params)$
 \State $\guidepair, \envcoords^{(mx)} \gets \makepairguide(l,m,n,x,\history^{(m)},\guidemsa,\envcoords)$
 \State $\statepath^{(mx)}, \history^{(mx)}, h_2 \gets \alignnodes(m,x,\history^{(m)},\history^{(x)},\ell_{mx},\guidepair,K,\envcoords^{(mx)},\params)$
@@ -2660,17 +2687,17 @@ A separate subroutine for calculating the proposal likelihood is given in \algor
 
 
 \begin{algorithm}
-\caption{$\splitandalignprob(l,m,n,x,\history,\statepath,\guidemsa,K,\envcoords,\params)$}
+\caption{$\splitandalignprob(l,m,n,x,\history,\pathset,\guidemsa,K,\envcoords,\params)$}
 \alglabel{splitalignprob}
 \index{\splitandalignprob}
-\algrequire{A history, and the specification of a split-and-align move which might have been used to resample part of it}
+\algrequire{A history; the specification of a split-and-align move; a path set $\pathset$ containing the move's $(l,m), (m,n), (m,x)$ entries plus the composed $(l,n)$ entry}
 \algensure{The probability of the split-and-align move}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
 \State $\guidepair, \envcoords^{(mx)} \gets \makepairguide(l,m,n,x,\history,\guidemsa,\envcoords)$
-\State $h_1 \gets \samplemidpointpathprob(l,m,n,\history,\statepath,\params)$
-\State $h_2 \gets \alignnodesprob(m,x,\history,\statepath_{mx},\guidepair,K,\envcoords^{(mx)},\params)$
-\State $h \gets h_1 h_2$ \Comment{$\prob{\statepath_{lm},\statepath_{mn},\statepath_{mx}|\ancseq_l,\ancseq_n,\ancseq_x,\statepath_{ln}}$}
+\State $h_1 \gets \samplemidpointpathprob(l,m,n,\history,\pathset,\params)$
+\State $h_2 \gets \alignnodesprob(m,x,\history,\pathset_{mx},\guidepair,K,\envcoords^{(mx)},\params)$
+\State $h \gets h_1 h_2$ \Comment{$\prob{\pathset_{lm},\pathset_{mn},\pathset_{mx}|\ancseq_l,\ancseq_n,\ancseq_x,\pathset_{ln}}$}
 \\
 \Return $h$
 \end{algorithmic}
@@ -2695,23 +2722,37 @@ just the alignment.
 The pseudocode to realign the subtree is in \algoref{alignsubtree},
 and an algorithm to generate a subtree to realign is in \algoref{samplesubtree}.
 
+\paragraph{Algorithm flow.}
+\algoref{alignsubtree} is the outer move and is what the MCMC kernel
+invokes.  Internally it calls $\samplepaths$ (\algoref{samplepaths}) to
+sample the peel-time path set $\pathset$, then \algoref{alignsubtreerecord}
+to peel the subtree, then \algoref{alignsubtreerewind} to rebuild it.
+\algoref{alignsubtreerewind}'s loop body calls \algoref{splitalign}
+on standard branches (which itself calls \algoref{samplemidpoint} and
+\algoref{alignnodes}) and \algoref{alignnodes} directly on degenerate
+branches.  The output set $\pathset'$ from \algoref{alignsubtreerewind}
+is consumed by $\sampledpathsprob$ (\algoref{samplepathsprob}) in
+\algoref{alignsubtree}'s closing Hastings-ratio computation, alongside
+the analogous $\samplepaths$ density on the forward side.
+
 \paragraph{Augmented Metropolis-Hastings.}
-The move samples auxiliary variables $(\psi,\pi_1,\ldots,\pi_K)$ in
-addition to the proposed history $\history'$: $\psi$ is sampled by
-$\samplepaths$, and $\pi_i$ is the proposal-density output of the
-$i$th rewind iteration.  The reverse direction would correspondingly
-sample auxiliaries $(\statepath,\sigma_1,\ldots,\sigma_K)$, where
-$\statepath$ is the multi-branch path set that the rewind produces
-and $\sigma_i$ are the ``$\psi$-chunks'' corresponding to branches
-the $i$th iter creates.  The kernel implements the augmented-MH ratio
+The move samples auxiliary variables $(\pathset,\pi_1,\ldots,\pi_K)$
+in addition to the proposed history $\history'$: $\pathset$ is the
+multi-branch path set sampled by $\samplepaths$, and $\pi_i$ is the
+auxiliary trajectory output of the $i$th iteration of
+\algoref{alignsubtreerewind}'s loop.  The reverse direction would
+correspondingly sample auxiliaries $(\pathset',\sigma_1,\ldots,\sigma_K)$,
+where $\pathset'$ is the rewind's output path set and each $\sigma_i$
+is the matched-reverse trajectory for $\pi_i$.  The kernel implements
+the augmented-MH ratio
 \[
 \alpha
 \;=\; \min\!\left(1,\
   \frac{\targetdistribution(\history')\,
-        \prob{\statepath\mid\history'}\,
+        \prob{\pathset'\mid\history'}\,
         \prod_i \prob{\sigma_i\mid \text{rev-inputs}_i}}
        {\targetdistribution(\history)\,
-        \prob{\psi\mid\history}\,
+        \prob{\pathset\mid\history}\,
         \prod_i \prob{\pi_i\mid \text{fwd-inputs}_i}}
 \right)
 \]
@@ -2719,46 +2760,62 @@ returned by \algoref{alignsubtree} as $h$.  Detailed balance at the
 augmented level implies detailed balance at the marginal, so the
 chain marginally targets $\targetdistribution$.
 
-\paragraph{Matched reverse-direction inputs.}
-The move is a multi-step proposal: state paths are sampled along
-the realigned branches, used to peel $\history$ into disjoint
-subtrees in a fixed sequence, then those subtrees are reattached
-in reverse order to reach the destination $\history'$.  The
-Hastings ratio includes a reverse (destination $\to$ source) term
-$h_2$ from each step --- the probability that the reverse
-direction's matched proposal, unwinding $\history'$ via the same
-sequence, would at the corresponding step reattach the corresponding
-leaf to yield the source-side partial state $\history^0$.
+\paragraph{Matched-reverse involution.}
+For any auxiliary trajectory $\pi$ that an iteration of
+\algoref{alignsubtreerewind}'s loop samples, the
+\emph{matched-reverse trajectory} $\matchedrev(\pi)$ is the
+trajectory that the reverse-direction analogous iteration would
+sample to undo $\pi$'s effect on the history.  $\matchedrev$ is
+deterministic given $\pi$ and the reverse iteration's inputs, and
+is an involution: $\matchedrev(\matchedrev(\pi)) = \pi$.  The
+per-iteration Hastings-ratio factor in
+\algoref{alignsubtreerewind} is $h_2/h_1$, where $h_1$ is the
+forward density of $\pi$ under the forward iteration's input
+distribution and $h_2$ is the density of $\matchedrev(\pi)$ under
+the reverse iteration's input distribution.  The augmented-MH
+ratio displayed above is the product of these per-iteration
+factors with the peel-side $\samplepaths$ density ratio and the
+target ratio $\targetdistribution(\history')/\targetdistribution(\history)$.
 
-Although the forward and matched-reverse directions traverse
-different intermediate states, $\splitandalignprob$ /
-$\alignnodesprob$ consult only a {\em subset} of those states,
-and that subset is invariant under the move:
-\begin{itemize}
-\item The {\tt history} argument $\history^0$ supplies the subtree
-around $x_i$ --- branches $(l,m)$, $(m,n)$, $(m,x)$ with their
-lengths and pairwise alignments --- which is identical in
-$\history^0$ and in the state the reverse direction reaches just
-after reattaching $x_i$, because matched reverse inputs are
-$\psi$-paths whose pairwise alignments equal $\history$'s.
+\sigmainvariance{} refers to a separate structural property of
+\algoref{samplemidpoint}: the sampler conditions on the
+$\strippath$ of the input path, which is invariant under the
+$m$-attribution choices it samples, so the composed output
+$\statepath^{(lm)} \compose \statepath^{(mn)}$ equals the input
+$\statepath^{(ln)}$ on every sample.  This is a structural
+identity on state paths, not a density-cancellation claim.
 
-\item The $\guidemsa$ argument $\buildmsa(\history'')$ supplies
-$\getpair_{kx}$, the $(k,x)$ pairwise alignment.  That subalignment
-is determined by the just-sampled $(k,m)$ and $(m,x)$ paths and is
-identical in $\buildmsa(\history'')$ and in the reverse direction's
-outer $\buildmsa(\history')$.  At $K \to \infty$ the envelope is
-full and the guide is inert; at finite $K$ this choice preserves
-reverse-direction symmetry.
+\paragraph{Augmented detailed balance --- per-iteration view.}
+\algoref{alignsubtreerewind} processes the rewind in a fixed
+sequence: state paths are sampled along the realigned branches (the
+peel phase, \algoref{alignsubtreerecord} and \algoref{samplepaths}),
+used to deconstruct $\history$ into disjoint subtrees; those
+subtrees are then reattached in reverse order to reach $\history'$
+(the rewind phase, the loop of \algoref{alignsubtreerewind}).  At
+each iteration the kernel samples $\pi_i$ from $\alignnodes$
+(standard branch, $n \neq \bot$) or $\splitandalign$ (degenerate
+branch, $n = \bot$), and updates an accumulating output path set
+$\pathset'$ with the iteration's newly created branch paths.
 
-\item $\samplemidpoint$'s input $\statepath_{ln}$ is identical in
-both directions: $\samplemidpoint$ samples only the $m$-attribution
-of indels (which side of $m$ they fall on, and which phantom
-$m$-only ID states exist), preserving the $(l,n)$ state path.  Thus
-$\statepath_{lm}\compose\statepath_{mn} = \statepath_{ln}$ holds by
-construction for every sampled $(\statepath_{lm},\statepath_{mn})$
---- both directions feed $\samplemidpoint$ the same $\sigma$
-(\sigmainvariance).
-\end{itemize}
+The matched-reverse trajectory $\sigma_i = \matchedrev(\pi_i)$ is
+generally \emph{not} the corresponding peel-time $\pathset$-chunk
+on those branches.  The chain freely samples $\pi_i$ from
+$\alignnodes / \splitandalign$, so the rewind-realised composition
+$\statepath^{(lm)} \compose \statepath^{(mn)}$ generally does not
+equal the peel-time $\statepath^{(ln)}$.  The $\statepath^{(ln)}$
+that the standard-branch step of \algoref{alignsubtreerewind}
+consumes is the entry of the accumulating output set $\pathset'$
+populated by the previous iteration's $\splitandalign$ or
+$\alignnodes$ sampling, not by the peel.  Augmented detailed
+balance rests on the involutive bijection $\matchedrev$ and on
+correct evaluation of the per-iteration densities $h_1$ and $h_2$;
+it does \emph{not} require any $\pathset'$-level composition
+identity.
+
+The $\guidemsa$ argument inside each iteration's $\alignnodes$ or
+$\splitandalign$ call is determined by the just-rewound subtree and
+is identical in forward and matched-reverse directions; this is
+what makes $\matchedrev$ well-defined.
 
 \paragraph{Empirical correctness signature.}
 At chain stationary $\pi$ satisfying detailed balance,
@@ -2778,25 +2835,22 @@ regression test for the kernel.
 excluding $\rootnode$, that are leaves of $\tree'$ (albeit not necessarily leaves of $\tree$);
 and realignment parameters. For local envelopes, provide a proposal distribution $\proposal_\envcoords(\envcoords|\msa,\nodeset')$ for subsequence coordinates $\envcoords \in \{\epsilon\} \cup \{[a_1,a_2]: \exists r_1,r_2 \supseteq \nodeset': (r_1,a_1), (r_2,a_2) \in \msa, (r_1,a_1)<(r_2,a_2)$\}, along with a way to sample from this distribution}
 \algensure{The realigned history, and a Hastings ratio}
-\begin{algorithmic}
-\State $\psi, p_2 \gets \samplepaths(\tree',\rootnode,\history,\params)$  \Comment{$p_2 \gets \prob{\psi|\history}$}
+\begin{algorithmic}[1]
+\State $\pathset, p_2 \gets \samplepaths(\tree',\rootnode,\history,\params)$
 \State $\guidemsa \gets \buildmsa(\history)$
-\State $\envcoords \gets \epsilon$  \Comment{Default to using global envelopes: $\epsilon\equiv[]$ is the empty list}
+\State $\envcoords \gets \epsilon$
 \State \If{$\proposal_\envcoords$ was supplied}
-\Comment{Sample local envelope coords; fall back to global}
 \State $\envcoords \gets \envcoords' \sim \proposal_\envcoords(\envcoords'|\guidemsa,\nodeset')$
 \EndIf
-\State $\splits, \psi, \history^\flat \gets \alignsubtreerecord(\nodeset',\leafset',\rootnode,\history,\psi)$
-\Comment{Peel $\leafset'$ off $\history$, recording the deletion / merge of each leaf.}
-\State $\history', \statepath, h \gets \alignsubtreerewind(\splits,\history^\flat,\psi,\guidemsa,K,\envcoords,\params)$
-\Comment{Replay $\splits$ in reverse to rebuild the history; $h$ accumulates the proposal-density Hastings ratio.}
+\State $\splits, \pathset, \history^\flat \gets \alignsubtreerecord(\nodeset',\leafset',\rootnode,\history,\pathset)$
+\State $\history', \pathset', h \gets \alignsubtreerewind(\splits,\history^\flat,\pathset,\guidemsa,K,\envcoords,\params)$
 \State \If{$\proposal_\envcoords$ was supplied}
 \State $h \gets h \times \proposal_\envcoords(\envcoords|\buildmsa(\history'),\nodeset')\ /\  \proposal_\envcoords(\envcoords|\guidemsa,\nodeset')$
 \EndIf
-\State $p_1 \gets \sampledpathsprob(\tree',\rootnode,\history',\statepath,\params)$ \Comment{$\prob{\statepath|\history'}$}
-\State $p_1 \gets p_1 \times \targetdistribution(\history')$  \Comment{$\prob{\history',\statepath}$}
-\State $p_2 \gets p_2 \times \targetdistribution(\history)$  \Comment{$\prob{\history,\psi}$}
-\State $h \gets h \times p_1\ /\ p_2$ \Comment{$\proposal(\history,\psi|\history') \prob{\history',\statepath} / (\proposal(\history',\statepath|\history)\prob{\history,\psi)})$}
+\State $p_1 \gets \sampledpathsprob(\tree',\rootnode,\history',\pathset',\params)$
+\State $p_1 \gets p_1 \times \targetdistribution(\history')$
+\State $p_2 \gets p_2 \times \targetdistribution(\history)$
+\State $h \gets h \times p_1\ /\ p_2$
 \\
 \Return $\history', h$
 \end{algorithmic}
@@ -2825,67 +2879,59 @@ This default is what the reference implementation supplies when the
 caller does not provide its own $\proposal_\envcoords$.
 
 \begin{algorithm}
-\caption{$\alignsubtreerecord(\nodeset',\leafset',\rootnode,\history,\psi)$}
+\caption{$\alignsubtreerecord(\nodeset',\leafset',\rootnode,\history,\pathset)$}
 \alglabel{alignsubtreerecord}
 \index{\alignsubtreerecord}
-\algrequire{Subtree node set $\nodeset'$, ordered leaf list $\leafset'$, subtree root $\rootnode$, history $\history$, sampled paths $\psi$.}
-\algensure{A list $\splits$ of per-leaf peel records (in record order); the updated path set $\psi$ (extended with composed paths for merged branches); and the fully-peeled history $\history^\flat$.}
-\begin{algorithmic}
+\algrequire{Subtree node set $\nodeset'$, ordered leaf list $\leafset'$, subtree root $\rootnode$, history $\history$, sampled paths $\pathset$.}
+\algensure{A list $\splits$ of per-leaf peel records (in record order); the updated path set $\pathset$ (extended with composed paths for merged branches); and the fully-peeled history $\history^\flat$.}
+\begin{algorithmic}[1]
 \State $\splits \gets []$
 \While{$|\leafset'| \geq 1$}
 \State $x \gets \pop(\leafset')$
 \State $m \gets \parent(x,\tree)$
 \State $\sibs \gets \left(\children(m,\tree) \cap \nodeset'\right) \setminus \{x\}$
-\Comment{Restrict to subtree neighbours: $m$ may have neighbours in $\tree \setminus \tree'$ which are not "siblings" for the purpose of this peel.}
 \State $\history^{(m)}, \history^{(x)}, \ell_{mx}, a_{mx} \gets \deletebranch(m,x,\history)$
 \If{$|\sibs|=1$, with $\sibs=\{n\}$}
-\Comment{$m$ would become a degree-2 chain after the delete; collapse $l$-$m$-$n$ into a single branch $l$-$n$.}
 \State $l \gets \parent(m,\tree)$
 \State $\history^{(ln)}, \ell_{lm}, \history^{(m)} \gets \mergebranches(l,m,n,\history^{(m)})$
-\State $\psi_{ln} \gets \psi_{lm} \compose \psi_{mn}$
+\State $\pathset_{ln} \gets \pathset_{lm} \compose \pathset_{mn}$
 \State $\splits \gets \splits + [(l,m,n,x,\history,\history^{(x)},\ell_{lm},\ell_{mx},a_{mx})]$
 \State $\history \gets \history^{(ln)}$
 \ElsIf{$|\sibs|=0$}
-\Comment{$x$ is $m$'s sole child in the rooted view; no merge needed.  $m$ persists as a dangling internal node and is reconnected to $x$ during the rewind via $\alignnodes$.}
 \State $\splits \gets \splits + [(\bot,m,\bot,x,\history,\history^{(x)},\bot,\ell_{mx},a_{mx})]$
 \State $\history \gets \history^{(m)}$
 \EndIf
-\Comment{$|\sibs|>1$ would mean $\tree'$ is non-binary at $m$, violating the algorithm's input contract.}
 \EndWhile
 \\
-\Return $\splits, \psi, \history$
+\Return $\splits, \pathset, \history$
 \end{algorithmic}
 \end{algorithm}
 
 \begin{algorithm}
-\caption{$\alignsubtreerewind(\splits,\history^\flat,\psi,\guidemsa,K,\envcoords,\params)$}
+\caption{$\alignsubtreerewind(\splits,\history^\flat,\pathset,\guidemsa,K,\envcoords,\params)$}
 \alglabel{alignsubtreerewind}
 \index{\alignsubtreerewind}
-\algrequire{Splits list $\splits$ (in record order), fully-peeled history $\history^\flat$ (from $\alignsubtreerecord$), path set $\psi$, guide MSA, envelope coords, and realignment parameters.}
-\algensure{The rebuilt history $\history'$; the multi-branch state path set $\statepath$ produced by the rebuild (for $\sampledpathsprob$), indexed by the branches of $\tree'$; and the proposal-density Hastings ratio $h$.  $\splits$ is iterated in {\em reverse} order so that each replay step sees a tree state containing the branch it needs to split or reattach (the most-recently peeled leaf is the first to be rebuilt).}
-\begin{algorithmic}
+\algrequire{Splits list $\splits$ (in record order), fully-peeled history $\history^\flat$ (from $\alignsubtreerecord$), path set $\pathset$, guide MSA, envelope coords, and realignment parameters.}
+\algensure{The rebuilt history $\history'$; the multi-branch state path set $\pathset'$ produced by the rebuild (for $\sampledpathsprob$), indexed by the branches of $\tree'$; and the proposal-density Hastings ratio $h$.  $\splits$ is iterated in {\em reverse} order so that each replay step sees a tree state containing the branch it needs to split or reattach (the most-recently peeled leaf is the first to be rebuilt).  $\pathset'_{ln}$ on each standard-branch step reads the entry of $\pathset'$ populated by the previous iteration; it is generally not equal to the peel-time $\pathset_{ln}$.}
+\begin{algorithmic}[1]
 \State $h \gets 1$
-\State $\statepath \gets \emptyset$ \Comment{Initially empty path set; each iteration adds entries for the branches it creates.  At loop exit, $\statepath$ covers every branch in $\tree'$, matching the iteration domain of $\sampledpathsprob$.}
-\State $\history' \gets \history^\flat$ \Comment{Start from the fully-peeled history; each reverse replay step adds back what was peeled.}
+\State $\pathset' \gets \emptyset$
+\State $\history' \gets \history^\flat$
 \For{$(l,m,n,x,\history^0,\history^{(x)},\ell_{lm},\ell_{mx},a_{mx})$ in $\splits$, iterated in reverse}
 \If{$n \neq \bot$}
-\Comment{Standard split-and-align: reattach $x$ at midpoint $m$ of the $l$-$n$ branch that the corresponding peel created.}
-\State $\statepath_{lm}, \statepath_{mn}, \statepath_{mx}, \history'', h_1 \gets \splitandalign(l,m,n,x,\history',\history^{(x)},\statepath_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
-\State $h_2 \gets \splitandalignprob(l,m,n,x,\history^0,\psi,\buildmsa(\history''),K,\envcoords,\params)$
-\Comment{$\history^0$ is the matched reverse direction's state-at-end-of-iter, and $\buildmsa(\history'')$ is its MSA; see the preamble for the augmented-MH invariants.}
-\State $\statepath \gets \left(\statepath \setminus \{\statepath_{ln}\}\right) \cup \{\statepath_{lm},\statepath_{mn},\statepath_{mx}\}$ \Comment{Replace the merged branch's path with the three newly created branches' paths.}
+\State $\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}, \history'', h_1 \gets \splitandalign(l,m,n,x,\history',\history^{(x)},\pathset'_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
+\State $h_2 \gets \splitandalignprob(l,m,n,x,\history^0,\pathset,\buildmsa(\history''),K,\envcoords,\params)$
+\State $\pathset' \gets \left(\pathset' \setminus \{\pathset'_{ln}\}\right) \cup \{\statepath^{(lm)},\statepath^{(mn)},\statepath^{(mx)}\}$
 \Else
-\Comment{Degenerate ($\sibs=\emptyset$ at peel): $m$ is still in $\history'$ as a dangling internal node (or sits at the rootNode); reconnect $x$ to $m$ via $\alignnodes$.}
-\State $\statepath_{mx}, \history'', h_1 \gets \alignnodes(m,x,\history',\history^{(x)},\ell_{mx},a_{mx},K,\envcoords,\params)$
-\State $h_2 \gets \alignnodesprob(m,x,\history^0,\psi_{mx},\statepathtopairalign(\statepath_{mx}),K,\envcoords,\params)$
-\Comment{$\statepath_{mx}$ is the freshly-sampled path from the line above; $\statepathtopairalign(\statepath_{mx})$ is the matched reverse direction's guidepair.}
-\State $\statepath \gets \statepath \cup \{\statepath_{mx}\}$ \Comment{Add the single newly created branch's path.}
+\State $\statepath^{(mx)}, \history'', h_1 \gets \alignnodes(m,x,\history',\history^{(x)},\ell_{mx},a_{mx},K,\envcoords,\params)$
+\State $h_2 \gets \alignnodesprob(m,x,\history^0,\pathset_{mx},\statepathtopairalign(\statepath^{(mx)}),K,\envcoords,\params)$
+\State $\pathset' \gets \pathset' \cup \{\statepath^{(mx)}\}$
 \EndIf
 \State $h \gets h \times h_2 / h_1$
 \State $\history' \gets \history''$
 \EndFor
 \\
-\Return $\history', \statepath, h$
+\Return $\history', \pathset', h$
 \end{algorithmic}
 \end{algorithm}
 
@@ -2930,26 +2976,27 @@ The identification of $i$ is purely geometric and does not require any choice of
 by the reversibility of the TKF92 substitution and gap models (\secref{likelihood}), the likelihood and the Hastings ratio of this move are root-independent,
 so no $\rootnode$-related proposal-density term appears in the Hastings ratio.}
 \algensure{The modified history, and a Hastings ratio}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
 \State $\guidemsa \gets \buildmsa(\history)$
 \State $\{k\} \gets \childrenvia{i}(j,\tree) \setminus \{x\}$  \Comment{Sibling of $x$}
 \State $\tree' \gets \{(i,j), (j,k), (j,x)\}$
-\State $\psi, p_2 \gets \samplepaths(\tree',i,\history,\params)$  \Comment{$p_2 \gets \prob{\psi|\history}$}
+\State $\pathset, p_2 \gets \samplepaths(\tree',i,\history,\params)$  \Comment{$p_2 \gets \prob{\pathset|\history}$}
 \State $\history^{(j)}, \history^{(x)}, \ell_{jx}, a \gets \deletebranch(j,x,\history)$
 \State $\history^{(ik)}, \ell_{ij}, \history^{(j)} \gets \mergebranches(i,j,k,\history^{(j)})$
-\State $m \gets j$ \Comment{Re-use index of deleted node}
+\State $m \gets j$
 \State $M_{ln} \gets \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{ln})$
 \State $\statepath^{(ln)}, p^{(ln)} \gets \aligntraceback(M_{ln},\len_l,\len_n,\pairwise_{ln})$
-\State $\envcoords \gets \epsilon$  \Comment{Can't use local envelopes for SPRA moves; must do full alignment}
+\State $\envcoords \gets \epsilon$
 \State $\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}, \history', h_1 \gets \splitandalign(l,m,n,x,\history^{(ik)},\history^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
+\State $\pathset' \gets \{\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}\}$
 \State $\msa' \gets \buildmsa(\history')$
-\State $h_2 \gets \splitandalignprob(i,j,k,x,\history,\psi,\msa',K,\envcoords,\params)$
+\State $h_2 \gets \splitandalignprob(i,j,k,x,\history,\pathset,\msa',K,\envcoords,\params)$
 \State $\tree'' \gets \{(l,m), (m,n), (m,x)\}$
-\State $p_1 \gets \sampledpathsprob(\tree'',l,\history',\statepath,\params)$ \Comment{$\prob{\statepath|\history'}$}
-\State $p_1 \gets p_1 \times \targetdistribution(\history')$  \Comment{$\prob{\history',\statepath}$}
-\State $p_2 \gets p_2 \times \targetdistribution(\history)$  \Comment{$\prob{\history,\psi}$}
-\State $h \gets (h_2 / h_1) \times (p_1 / p_2)$ \Comment{$\proposal(\history,\psi|\history') \prob{\history',\statepath} / (\proposal(\history',\statepath|\history)\prob{\history,\psi})$}
+\State $p_1 \gets \sampledpathsprob(\tree'',l,\history',\pathset',\params)$
+\State $p_1 \gets p_1 \times \targetdistribution(\history')$
+\State $p_2 \gets p_2 \times \targetdistribution(\history)$
+\State $h \gets (h_2 / h_1) \times (p_1 / p_2)$
 \\
 \Return $\history', h$
 \end{algorithmic}
@@ -2996,7 +3043,7 @@ to be uninterrupted: every $j$-residue that is matched to an $x$-residue must
 trace through to a matched residue at $m$ via $l$ (this is what the size-equality
 guards in the algorithm body check).}
 \algensure{The modified history, and a Hastings ratio}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $\history' \gets \history$  \Comment{By default, reject the move, leaving history unchanged}
 \State $h \gets 0$  \Comment{Also signify rejection by Hastings ratio of zero}
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
@@ -3008,7 +3055,7 @@ guards in the algorithm body check).}
 \State \If{$|a_{jl}| = |a_{jx}|$}
 \State $\history^{(ik)} \gets \mergebranches(i,j,k,\history^{(j)})$
 \State $\statepath, q_1 \gets \samplepaths(\{(l,n)\},l,\history^{(ik)},\params)$
-\State $\statepath^{(lm)}, \statepath^{(mn)}, \history^{(m)}, q_2 \gets \samplemidpoint(l,m,n,\history^{(ik)},\statepath_{ln},\ell_{lm},\params)$
+\State $\statepath^{(lm)}, \statepath^{(mn)}, \history^{(m)}, q_2 \gets \samplemidpoint(l,m,n,\history^{(ik)},\statepath^{(ln)},\ell_{lm},\params)$
 \State $a_{lm} \gets \statepathtopairalign(\statepath^{(lm)})$
 \State $a_{mj} \gets \left( a_{jl} \compose a_{lm} \right)^T$
 \State \If{$|a_{mj}| = |a_{jx}|$}
@@ -3201,7 +3248,7 @@ The Forward pass costs $O(\len_\ancseq \times \len_Y^{\max})$ per branch, where 
 \index{\simulatebranch}
 \algrequire{An ancestor sequence $\ancseq$, a branch length $\branch_b$, and TKF92 parameters $\params$}
 \algensure{A state path $\statepath$ and a descendant sequence $Y$, sampled from the conditional pair HMM}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State $M \gets \condpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\branch_b)$
 \State $\seqx \gets \onehot(\ancseq)$ \Comment{One-hot PSWM with $W^{(x)}_{i,\omega} = \delta(\omega = \ancseq_i)$}
 \State $V \gets \fullenvelope$
@@ -3235,15 +3282,15 @@ $\msa = \buildmsa(\history)$ and need not be constructed explicitly during simul
 \index{\simulatehistory}
 \algrequire{A binary tree $(\nodeset,\tree)$ with branch lengths $\branch$, a root node $\rootnode$, and parameters $\params$}
 \algensure{A history $\history=(\nodeset,\tree,\branch,\len,\pairwise)$ drawn from the TKF92 prior with the topology and branch lengths held fixed}
-\begin{algorithmic}
+\begin{algorithmic}[1]
 \State Sample $\len_\rootnode \sim \rootlengthprob(\cdot,\insrate,\delrate,\fragext)$
 \State Sample $\seq_\rootnode \in \seqalph^{\len_\rootnode}$ with $\seq_{\rootnode,j} \sim \eqm$ iid for $j=1,\ldots,\len_\rootnode$
 \State $\pairwise \gets \emptyset$
 \State $\len \gets \{(\rootnode, \len_\rootnode)\}$
 \State $\seq \gets \{(\rootnode, \seq_\rootnode)\}$
 \For{$(m,n) \in \tree$ in pre-order from $\rootnode$, with $m=\anc(m,n)$, $n=\desc(m,n)$}
-  \State $\statepath_{mn}, \seq_n \gets \simulatebranch(\seq_m, \branch_{\canonical{mn}}, \params)$
-  \State $\pairwise_{mn} \gets \statepathtopairalign(\statepath_{mn})$
+  \State $\statepath^{(mn)}, \seq_n \gets \simulatebranch(\seq_m, \branch_{\canonical{mn}}, \params)$
+  \State $\pairwise_{mn} \gets \statepathtopairalign(\statepath^{(mn)})$
   \State $\len_n \gets |\seq_n|$
 \EndFor
 \State $\history \gets (\nodeset, \tree, \branch, \len, \pairwise)$
