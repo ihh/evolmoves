@@ -256,3 +256,103 @@ specific input that triggers the failure.  Identify the line of code
 - **Bug aliasing.**  Two bugs can masquerade as one; one bug can
   produce multiple symptoms.  Don't assume the first-found bug was
   the only one.
+- **Inventing names not in the LaTeX.**  If your explanation uses
+  terms (e.g. "σ-form", "π''-set", "T-fibre") that don't appear in
+  `doc/tex/main.tex`, you're not yet anchored.  Stick to LaTeX
+  variable names — `\psi`, `\statepath`, `\statepath_{lm}`, etc. —
+  and the exact code identifiers they map to.
+- **Quoting numbers without inspecting what they represent.**  "9
+  forward paths" is empty unless you can list the 9 state paths and
+  say what each one means.  Empirical aggregates need at least one
+  concrete instance per claim.
+- **Trusting the framework documentation OVER the algorithm body.**
+  Algorithm preambles, comments, and prose can be wrong (especially
+  if a Claude session wrote them).  When a preamble and the algorithm
+  body disagree, the algorithm body is what the LaTeX says; the
+  preamble is interpretation.  Suspect the preamble.
+- **Skimming code/LaTeX instead of reading line by line with
+  variable correspondence.**  This is hard, slow work and there is no
+  shortcut for it.  Skimming produces wrong claims fast.
+
+## Case study: σ-vs-statepath bug in AlignSubtreeRewindSplits (2026-05-30)
+
+The bimodal-fixture chain bias was localized to a one-line TS-vs-LaTeX
+discrepancy after weeks of misdirection.  Diagnostic methods that
+worked, in order:
+
+**1. One concrete proposal trace, end to end.**  Pick the bug channel
+(`rootNode=C`, `orderedLeaves=[B, A]`) on the bimodal fixture.  Find a
+seed (via a small search loop) where the chain at h=S3 samples a
+non-σ-form phi at the DEG rewind iter AND reaches h'=S1.  Instrument
+the rewind to print `history_prime` between iters.  Read the trace.
+
+What this exposes: the input arguments to each helper at each iter,
+the alignments in `history_prime`, the iter outcomes the chain
+sampled.  Mismatched (history, path) pairs jump out.
+
+**2. Line-by-line LaTeX-vs-TS comparison.**  Match each LaTeX algorithm
+line to its TS implementation.  Specifically for `\alignsubtreerewind`:
+
+| LaTeX (lines 2860-2890)                        | TS (`ts/mcmc.ts`)                |
+|---                                             |---                               |
+| `\For{splits in reverse} ...`                  | `for (let i = splits.length - 1; i >= 0; i--)` |
+| `\statepath \gets \emptyset` (line 2868)       | `const postRebuildPaths = new BranchPaths(); ... initialize from sampledPaths` |
+| `\splitandalign(..., \statepath_{ln}, ...)` (line 2873)  | `SplitAndAlign(..., postRebuildPaths.get(l, n)!, ...)` |
+| `\splitandalignprob(..., \psi, ...)` (line 2874) | `logSplitAndAlignProbDecomposed(..., sampledPaths.get(l, n)!, ...)` |
+| `\statepath \gets \statepath \cup \{...\}` (line 2876, 2882)  | `postRebuildPaths.set(...)` after each iter |
+
+Each LaTeX variable name maps to a specific TS identifier.  Verify
+every mapping.  The bug here was that `phi_ln` in TS pointed to
+`splits[i].phi_ln` (= peel-time `\psi_{ln}`) where the LaTeX wants
+`$\statepath_{ln}$` (= the accumulating value, just-sampled by prior
+DEG iter).
+
+**3. Targeted modification → re-measure.**  Once a discrepancy is
+identified, modify ONE LINE in TS to match the LaTeX (the user
+authorized this as diagnostic, not a fix-attempt).  Re-run the
+quantitative measurement (in this case, the 5K-trial per-channel
+forward/reverse multiplicity counts and the 20K-iter bias chain).
+If the symptom is the bug, the measurement moves toward target.
+
+The change here collapsed forward/reverse iter-tuple cardinality from
+9/20 to 1/1 on the bug channel (= restored bijection), and reduced
+the free-chain bias from 5.6× to 3.0× — strong but partial
+verification.
+
+**4. Restricted 2-state chain to isolate the relevant pair.**  When
+the free-chain bias only partly improved, the question was: is the
+residual bias still on (S1, S3), or has it moved to other pairs?
+Run a chain that rejects every proposal whose destination is not in
+{S1, S3}.  Measure the S3/S1 visit ratio vs target.
+
+This is the SHARPEST possible isolation: the chain's dynamics on the
+specific state pair, with all other transitions removed.  In this
+case the restricted chain converged to target (bias 1.10× = noise),
+proving the (S1, S3) channel itself is fixed.  Any residual is
+elsewhere — likely Poisson noise on rare-state visits.
+
+**5. σ-invariance per (rootNode, leaves) channel.**  For each
+distinct (rootNode, leaves) channel that connects two states of
+interest, measure `mean(rewindLogHR forward) + mean(rewindLogHR
+reverse)`.  Under correct DB this sum is 0.  Before the fix, this
+diagnostic showed +0.975 nat on the bug channel (= the principal
+violator).  After the fix, all channels show 0.000 nat.
+
+This gives a quantitative per-channel score that the bug is closed.
+
+### General lessons from this bug
+
+- Multiple agents going parallel with different abstract framings
+  ("multiplicity", "T-fibre", "Q-marginal-vs-point") all missed it.
+  The bug was in plain sight in the LaTeX text, but you had to read
+  carefully and trust the algorithm body over the prose preamble.
+- The user's repeated pushback for grounded, concrete analysis with
+  LaTeX variable names was correct.  Abstract framings that don't
+  tie back to specific code lines and LaTeX symbols should be treated
+  as half-formed hypotheses, not findings.
+- One concrete end-to-end proposal trace gave more information than
+  several rounds of aggregate measurements.  When you can name a
+  specific seed that reproduces the symptom, you can inspect every
+  intermediate value.
+- The "fix" was a one-line change.  The investigation to find it was
+  long.  Plan for this asymmetry.
