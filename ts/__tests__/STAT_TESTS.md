@@ -47,6 +47,7 @@ documented at the top of the file. **PASS** means the assertion holds.
 | `_stat_db_prunegraftalign.test.ts` | PASS | PruneGraftAlign alone, max \|log DB-ratio\| = 0.051 over reliable pairs. |
 | `_stat_db_prunegraft.test.ts` | PASS | PruneGraft alone (alignment-free SPR), ratios at 1.000/1.000 after `tryPruneGraftMove` was patched to enforce the LaTeX root-side / j-side convention. |
 | `_stat_chain_vs_oracle_3leaf.test.ts` | PASS | AlignSubtree alone, direct-chain π_emp matches target oracle on top cells (relErr ~1.5%); DB at top pair (ratio 1.004) on 01v10v1, seed 20260522, 200k iter. |
+| `_stat_alignsubtree_db_visit_ratio.test.ts` | PASS (2026-05-30) | AlignSubtree-only 200k-iter free chain on bimodal direct-repeat fixture `marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json`. Compares visit ratios (top state vs each of top 20) to `exp(Δlogπ)` with **autocorrelation-adjusted** 95% CIs (Geyer IMSE; τ ≈ 5–15 for this fixture). Visit-ratio comparison is **Z-invariant**: cancels the chain-incomplete-support normalization gotcha that surfaced during the 2026-05-30 bimodal-bias investigation. Guards commit 7a6db4d. Runtime ~40 min (jest VM overhead on 200k iter; could shell out to halve). |
 
 ### Forward simulator
 
