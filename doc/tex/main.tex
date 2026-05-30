@@ -2873,7 +2873,7 @@ caller does not provide its own $\proposal_\envcoords$.
 \State $\statepath_{lm}, \statepath_{mn}, \statepath_{mx}, \history'', h_1 \gets \splitandalign(l,m,n,x,\history',\history^{(x)},\statepath_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
 \State $h_2 \gets \splitandalignprob(l,m,n,x,\history^0,\psi,\buildmsa(\history''),K,\envcoords,\params)$
 \Comment{$\history^0$ is the matched reverse direction's state-at-end-of-iter, and $\buildmsa(\history'')$ is its MSA; see the preamble for the augmented-MH invariants.}
-\State $\statepath \gets \statepath \cup \{\statepath_{lm},\statepath_{mn},\statepath_{mx}\}$ \Comment{Add the three newly created branches' paths.}
+\State $\statepath \gets \left(\statepath \setminus \{\statepath_{ln}\}\right) \cup \{\statepath_{lm},\statepath_{mn},\statepath_{mx}\}$ \Comment{Replace the merged branch's path with the three newly created branches' paths.}
 \Else
 \Comment{Degenerate ($\sibs=\emptyset$ at peel): $m$ is still in $\history'$ as a dangling internal node (or sits at the rootNode); reconnect $x$ to $m$ via $\alignnodes$.}
 \State $\statepath_{mx}, \history'', h_1 \gets \alignnodes(m,x,\history',\history^{(x)},\ell_{mx},a_{mx},K,\envcoords,\params)$
