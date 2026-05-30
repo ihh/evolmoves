@@ -169,14 +169,14 @@ describe('Per-iter involution: bimodal direct-repeat fixture', () => {
             const perIter: Array<{ iterIdx: number; type: 'std' | 'deg'; history_0: History; log_h2_code: number }> = [];
             const guideMSA = BuildMSA(h_start);
             for (let i = splits.length - 1; i >= 0; i--) {
-                const [l, m, n, x, history_0, history_x, l_lm, l_mx, phi_ln, a_mx] = splits[i];
+                const [l, m, n, x, history_0, history_x, l_lm, l_mx, a_mx] = splits[i];
                 if (n !== -1) {
                     const [phi_lm, phi_mn, phi_mx, h_mx] = SplitAndAlign(
-                        rng, l, m, n, x, history_prime, history_x, phi_ln, l_lm, l_mx,
+                        rng, l, m, n, x, history_prime, history_x, sampledPaths.get(l, n)!, l_lm, l_mx,
                         guideMSA, Infinity, null, params,
                     );
                     const log_h2 = logSplitAndAlignProb(
-                        l, m, n, x, history_0, phi_ln,
+                        l, m, n, x, history_0, sampledPaths.get(l, n)!,
                         sampledPaths.get(l, m)!, sampledPaths.get(m, n)!, sampledPaths.get(m, x)!,
                         BuildMSA(h_mx), Infinity, null, params,
                     );
@@ -200,7 +200,7 @@ describe('Per-iter involution: bimodal direct-repeat fixture', () => {
             let matched = historyFlat;
             const matchedAfterIter: History[] = [];
             for (let i = splits.length - 1; i >= 0; i--) {
-                const [l, m, n, x, , history_x, l_lm, l_mx, , ] = splits[i];
+                const [l, m, n, x, , history_x, l_lm, l_mx, ] = splits[i];
                 if (n !== -1) {
                     matched = applyMatchedSplitAndAlign(
                         l, m, n, x, matched, history_x,
@@ -258,11 +258,11 @@ describe('Per-iter involution: bimodal direct-repeat fixture', () => {
                 const r = K - 1 - iter.iterIdx;
                 const matchedState = matchedAfterIter[r];
                 const splitEntry = splits[iter.iterIdx];
-                const [l, m, n, x, , , l_lm, l_mx, phi_ln, ] = splitEntry;
+                const [l, m, n, x, , , l_lm, l_mx, ] = splitEntry;
                 let log_h2_manual: number;
                 if (iter.type === 'std') {
                     log_h2_manual = logSplitAndAlignProb(
-                        l, m, n, x, matchedState, phi_ln,
+                        l, m, n, x, matchedState, sampledPaths.get(l, n)!,
                         sampledPaths.get(l, m)!, sampledPaths.get(m, n)!, sampledPaths.get(m, x)!,
                         BuildMSA(matchedState), Infinity, null, params,
                     );

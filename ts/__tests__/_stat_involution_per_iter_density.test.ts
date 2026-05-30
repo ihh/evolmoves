@@ -189,18 +189,18 @@ describe('Involution: matched reverse direction reproduces forward H^0', () => {
 
         const guideMSA = BuildMSA(h_A);
         for (let i = splits.length - 1; i >= 0; i--) {
-            const [l, m, n, x, history_0, history_x, l_lm, l_mx, phi_ln, a_mx] = splits[i];
+            const [l, m, n, x, history_0, history_x, l_lm, l_mx, a_mx] = splits[i];
             const history_prime_pre = history_prime;
             if (n !== -1) {
                 const [phi_lm, phi_mn, phi_mx, h_mx, log_h1] = SplitAndAlign(
                     rng, l, m, n, x,
-                    history_prime, history_x, phi_ln,
+                    history_prime, history_x, sampledPaths.get(l, n)!,
                     l_lm, l_mx,
                     guideMSA, Infinity, null, params,
                 );
                 const log_h2 = logSplitAndAlignProb(
                     l, m, n, x,
-                    history_0, phi_ln,
+                    history_0, sampledPaths.get(l, n)!,
                     sampledPaths.get(l, m)!,
                     sampledPaths.get(m, n)!,
                     sampledPaths.get(m, x)!,
@@ -257,7 +257,7 @@ describe('Involution: matched reverse direction reproduces forward H^0', () => {
         let matched = historyFlat;
         const matchedAfterIter: History[] = [];  // matched state after each iter in rewind order
         for (let i = splits.length - 1; i >= 0; i--) {
-            const [l, m, n, x, , history_x, l_lm, l_mx, , ] = splits[i];
+            const [l, m, n, x, , history_x, l_lm, l_mx, ] = splits[i];
             if (n !== -1) {
                 matched = applyMatchedSplitAndAlign(
                     l, m, n, x,
@@ -340,12 +340,12 @@ describe('Involution: matched reverse direction reproduces forward H^0', () => {
             // p.iterIdx = i (forward index). rewindOrder r = K-1-i. matchedAfterIter[r] is the matched state AFTER this iter.
             const r = K - 1 - p.iterIdx;
             const matchedState = matchedAfterIter[r];
-            const [l, m, n, x, , , l_lm, l_mx, phi_ln, a_mx] = splits[p.iterIdx];
+            const [l, m, n, x, , , l_lm, l_mx, a_mx] = splits[p.iterIdx];
             let log_h2_manual: number;
             if (p.type === 'std') {
                 log_h2_manual = logSplitAndAlignProb(
                     l, m, n, x,
-                    matchedState, phi_ln,
+                    matchedState, sampledPaths.get(l, n)!,
                     sampledPaths.get(l, m)!,
                     sampledPaths.get(m, n)!,
                     sampledPaths.get(m, x)!,
