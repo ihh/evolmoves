@@ -1268,7 +1268,8 @@ export interface AlignSubtreeIterRecord {
     l_lm?: BranchLength;                 // STD only
     l_mx?: BranchLength;                 // both
     a_mx?: PairwiseAlignment;            // STD: peel-stored a_mx; DEG: same
-    phi_ln_input?: SmideStatePath;       // STD only — composed peel path
+    phi_ln_for_split?: SmideStatePath;   // STD only — postRebuildPaths.get(l, n) (= LaTeX \statepath_{ln} fed to SplitAndAlign)
+    psi_ln?: SmideStatePath;             // STD only — sampledPaths.get(l, n) (= LaTeX \psi_{ln} fed to splitandalignprob)
     psi_lm?: SmideStatePath;             // STD only — sampledPaths.get(l, m)
     psi_mn?: SmideStatePath;             // STD only — sampledPaths.get(m, n)
     psi_mx?: SmideStatePath;             // both — sampledPaths.get(m, x)
@@ -1497,16 +1498,23 @@ const BOT: Node = -1;
  * entries (`|sibs|=1` at peel time) carry the merged grandparent `l`,
  * the popped-leaf parent `m`, m's surviving sibling `n`, the popped
  * leaf `x`, the pre-peel history and x-side history snapshots, the two
- * branch lengths needed to reconstitute the split, the composed `\psi_{ln}`
- * path, and the x-side alignment.  Degenerate entries (`|sibs|=0`) carry
- * `BOT` in the `l`, `n`, `l_lm`, and `phi_ln` slots and rely on the
- * stored `a_mx` for the `AlignNodes` replay.
+ * branch lengths needed to reconstitute the split, and the x-side
+ * alignment.  Degenerate entries (`|sibs|=0`) carry `BOT` in the `l`,
+ * `n`, and `l_lm` slots and rely on the stored `a_mx` for the
+ * `AlignNodes` replay.
+ *
+ * The composed `\psi_{ln}` path for merged branches lives in
+ * `sampledPaths` (= LaTeX's `\psi`), updated during the peel.  The
+ * rewind reads from `sampledPaths` for the matched-reverse density
+ * (`\psi_{ln}`) and from the accumulating `postRebuildPaths` (= LaTeX's
+ * `\statepath_{ln}`) for the forward `SplitAndAlign` call's state-path
+ * argument.
  */
 export type AlignSubtreeSplitEntry = [
   Node, Node, Node, Node,
   History, History,
   BranchLength, BranchLength,
-  SmideStatePath, PairwiseAlignment,
+  PairwiseAlignment,
 ];
 
 /**
@@ -1552,12 +1560,12 @@ export function AlignSubtreeRecordSplits(
       );
       sampledPaths.set(l, n, phi_ln);
 
-      splits.push([l, m, n, x, history, history_x, l_lm, l_mx, phi_ln, a_mx]);
+      splits.push([l, m, n, x, history, history_x, l_lm, l_mx, a_mx]);
       history = history_ln;
     } else if (sibsArr.length === 0) {
       // |sibs|=0: m persists as a dangling internal node; x will be
       // reconnected to m via AlignNodes during the rewind.
-      splits.push([BOT, m, BOT, x, history, history_x, 0 as BranchLength, l_mx, [], a_mx]);
+      splits.push([BOT, m, BOT, x, history, history_x, 0 as BranchLength, l_mx, a_mx]);
       history = history_post_delete;
     } else {
       throw new Error(
@@ -1647,7 +1655,7 @@ export function AlignSubtreeRewindSplits(
   };
 
   for (let i = splits.length - 1; i >= 0; i--) {
-    const [l, m, n, x, history_0, history_x, l_lm, l_mx, phi_ln, a_mx] = splits[i];
+    const [l, m, n, x, history_0, history_x, l_lm, l_mx, a_mx] = splits[i];
     if (n !== BOT) {
       // Standard split-and-align: reattach x at midpoint m of l-n.
       // Recover m's original name from the saved pre-peel state so
@@ -1660,9 +1668,17 @@ export function AlignSubtreeRewindSplits(
       // WIP-INSTRUMENTATION: snapshot pre-iter inputs.
       const history_prime_pre_iter = captureInputs ? history_prime : undefined;
       const rngCallCountStart = captureInputs ? tryGetCallCount(rng) : undefined;
+      // Per LaTeX `\alignsubtreerewind` line 2873, `SplitAndAlign`'s
+      // state-path argument is the accumulating `\statepath_{ln}` — the
+      // just-sampled (l, n) entry that the prior DEG-rewind iter set
+      // (= the matched merged-branch path).  Retrieve it from
+      // `postRebuildPaths`.  (Previously the TS passed the peel-time
+      // composed `\psi_{ln}` from splits[i], which is a different value
+      // when the prior DEG iter sampled a path that doesn't compose-
+      // equal the peel-time composition.)
       const [phi_lm, phi_mn, phi_mx, h_mx, log_h1, log_h1_mid, log_h1_align] = SplitAndAlign(
         rng, l, m, n, x,
-        history_prime, history_x, phi_ln,
+        history_prime, history_x, postRebuildPaths.get(l, n)!,
         l_lm, l_mx,
         guideMSA, bandWidth, envcoords, params,
         nameForM,
@@ -1675,9 +1691,14 @@ export function AlignSubtreeRewindSplits(
       // (GetPair on an MSA-without-x returns empty pairs which compose
       // equivalently downstream), but matching the LaTeX is correct in
       // principle.
+      // Per LaTeX `\alignsubtreerewind` line 2874, the matched-reverse
+      // density `splitandalignprob` consults `\psi` (the input path
+      // set, with peel-composed entries for merged branches).  In TS,
+      // that's `sampledPaths` — `sampledPaths.get(l, n)` retrieves the
+      // peel-time composition `\psi_{ln}`.
       const [log_h2, log_h2_mid, log_h2_align] = logSplitAndAlignProbDecomposed(
         l, m, n, x,
-        history_0, phi_ln,
+        history_0, sampledPaths.get(l, n)!,
         sampledPaths.get(l, m)!,
         sampledPaths.get(m, n)!,
         sampledPaths.get(m, x)!,
@@ -1704,7 +1725,8 @@ export function AlignSubtreeRewindSplits(
           l_lm,
           l_mx,
           a_mx,
-          phi_ln_input: [...phi_ln],
+          phi_ln_for_split: postRebuildPaths.get(l, n) ? [...postRebuildPaths.get(l, n)!] : undefined,
+          psi_ln: sampledPaths.get(l, n) ? [...sampledPaths.get(l, n)!] : undefined,
           psi_lm: sampledPaths.get(l, m) ? [...sampledPaths.get(l, m)!] : undefined,
           psi_mn: sampledPaths.get(m, n) ? [...sampledPaths.get(m, n)!] : undefined,
           psi_mx: sampledPaths.get(m, x) ? [...sampledPaths.get(m, x)!] : undefined,

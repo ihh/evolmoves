@@ -123,7 +123,7 @@ describe('Deg-iter context-replay diagnostic', () => {
         const { SplitAndAlign } = require('../mcmc');
         const { BuildMSA } = require('../history');
         for (let i = splits.length - 1; i >= 0; i--) {
-            const [l, m, n, x, history_0, history_x, l_lm, l_mx, phi_ln] = splits[i];
+            const [l, m, n, x, history_0, history_x, l_lm, l_mx] = splits[i];
             const isDeg = n === -1;
             console.log(`\nRewind iter (splits[${i}]):  ${isDeg ? 'DEG' : 'STD'}  m=${m} x=${x}`);
             console.log(`  history_prime.tree=[${[...history_prime.tree].sort().join(' ')}]`);
@@ -185,7 +185,7 @@ describe('Deg-iter context-replay diagnostic', () => {
             const guideMSA = BuildMSA(target.h_pre);
             const [, , , h_mx_iter] = SplitAndAlign(
                 rng2 as any, l, m, n, x,
-                history_prime, history_x, phi_ln,
+                history_prime, history_x, sampledPaths.get(l, n)!,
                 l_lm, l_mx, guideMSA, Infinity, null, params,
             );
             history_prime = h_mx_iter;
