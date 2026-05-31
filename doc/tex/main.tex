@@ -1258,7 +1258,7 @@ i.e. by the functions $\xbegin(y)=0$ and $\xend(y)=\len_x+1$.
 \index{\alignmentbandedenvelope}
 
 Let $a \in \allpairwise(\len_x,\len_y)$ be a pairwise alignment and let
-$x=f(y)$ be the piecewise linear curve that runs from $(0,0)$ through each point $(x,y)$ in the alignment to $(\len_x+1,\len_y+1)$, so
+$x=f(y)$ be the piecewise linear curve that runs from $(0,0)$ through each point $(x,y)$ in the alignment to $(\len_x,\len_y)$, so
 \[
 f(y) = \xprev(y) + (y - \yprev(y)) \frac{\xnext(y)-\xprev(y)}{\ynext(y)-\yprev(y)}
 \]
@@ -1285,7 +1285,7 @@ An efficient implementation is given in \algoref{alignband}.
 \begin{algorithmic}[1]
 \State $f \gets [0]$
 \State $(x,y) \gets (0,0)$
-\State \For{$(\xnext,\ynext) \in a \cup \{(\len_x+1,\len_y+1)\}$ (sorted in increasing order)}
+\State \For{$(\xnext,\ynext) \in a \cup \{(\len_x,\len_y)\}$ (sorted in increasing order)}
 \State $(\xprev,\yprev) \gets (x,y)$
 \State $x \gets \next$
 \State \While{$y < \ynext$}
@@ -1301,6 +1301,8 @@ An efficient implementation is given in \algoref{alignband}.
 \State $\xbegin \gets \xbegin + [i]$
 \State $\xend \gets \xend + [j]$
 \EndFor
+\State $\xbegin[0] \gets 0$
+\State $\xend[\len_y] \gets \len_x + 1$
 \\
 \Return $(\xbegin,\xend)$
 \end{algorithmic}
