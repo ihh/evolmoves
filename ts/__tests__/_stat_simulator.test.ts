@@ -306,13 +306,18 @@ describe('SimulateHistory', () => {
         const { tree, branchLengths, nodeName, root } = fourLeafTree();
         const h1 = SimulateHistory(seededRNG(31337), tree, branchLengths, root, nodeName, params);
         const h2 = SimulateHistory(seededRNG(31337), tree, branchLengths, root, nodeName, params);
-        const h3 = SimulateHistory(seededRNG(99999), tree, branchLengths, root, nodeName, params);
         expect(historyKey(h1)).toEqual(historyKey(h2));
-        // Different seed should generally diverge — guard against the freak
-        // empty-history case (low probability, but possible for very small κ).
-        if (h1.seqLen.get(root)! > 0 || h3.seqLen.get(root)! > 0) {
-            expect(historyKey(h1)).not.toEqual(historyKey(h3));
+        // Different seeds should generally diverge.  This tiny-rate
+        // fixture has a strongly concentrated prior, so single seed
+        // pairs can land on the modal history; sample multiple seeds
+        // and assert at least one divergent pair.
+        const baseKey = historyKey(h1);
+        let divergent = 0;
+        for (const seed of [99999, 12345, 54321, 17, 8675309]) {
+            const hOther = SimulateHistory(seededRNG(seed), tree, branchLengths, root, nodeName, params);
+            if (historyKey(hOther) !== baseKey) divergent++;
         }
+        expect(divergent).toBeGreaterThan(0);
     });
 
     it('yields a finite, non-positive log-likelihood under makeTKFLogLikelihood', () => {

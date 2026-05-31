@@ -1,24 +1,28 @@
 /**
- * Tier 2.6 — Simulation-based calibration (SBC).
+ * Tier 2.6 — Simulation-based calibration (SBC).  Small-fixture
+ * variant: only log-likelihood is calibrated here, because the prior
+ * on this fixture produces alignments too short for discrete or
+ * ratio-based scalars (sequence length, MSA column count, pairwise
+ * identity) to escape tie-handling artifacts in the rank computation.
+ * For richer scalars use `_stat_sbc_long.test.ts`, which uses a
+ * larger fixture.
  *
  * For each of R synthetic problems drawn from the prior, run MCMC
- * starting from the truth and compute the rank of each scalar's
- * truth-value in the post-burn-in posterior samples.  Under exact
+ * starting from the truth and compute the rank of the truth's
+ * log-likelihood in the post-burn-in posterior samples.  Under exact
  * sampling, ranks pool to a uniform distribution on `[0, 1]` (Talts
  * et al. 2018); we bin normalised ranks into K cells and use a
  * chi-squared statistic on the cell counts.
  *
- * Sizing chosen so the test runs in ~15 min and gives statistically
- * meaningful coverage:
- *   - R = 30 replicates
- *   - 2000 MCMC iterations / replicate, burn-in 500, thinning 50 →
- *     ~30 thinned posterior samples per chain.
- *   - K = 5 histogram bins → expected count = 6 / bin, df = 4.
- *   - α = 0.005 cutoff χ²_crit ≈ 14.86 to keep false positives ≤ 0.5%.
+ * Sizing:
+ *   - R = 20 replicates
+ *   - 1500 MCMC iterations / replicate, burn-in 500, thinning 50 →
+ *     ~20 thinned posterior samples per chain.
+ *   - K = 4 histogram bins, df = 3, expected count per bin = 5
+ *     (lower bound for chi² approximation reliability).
+ *   - α = 0.01 cutoff χ²_crit = 11.34.
  *
- * Only `AlignSubtree` is enabled (topology + branch lengths fixed
- * for this test); SBC for tree-topology and branch-length moves is a
- * follow-up.
+ * Only `AlignSubtree` is enabled (topology + branch lengths fixed).
  */
 import {
     runSBC, ranksByScalar, histogramRanks, chiSquaredUniformity,
@@ -42,13 +46,8 @@ function dnaParams(lambda: number, mu: number, r: number): TKF92Params {
     return { sub: matrix, indel: { lambda, mu, r } };
 }
 
-// Skipped: per `_mcmc_vs_oracle.test.ts`, the AlignSubtree kernel has
-// a residual bias on spread posteriors (TV~0.15 vs the exact oracle on
-// a 3-leaf binary case, persistent at 100k iter), so SBC fails until
-// the underlying bias is found and fixed.  The H-R bug discovered in
-// this work (LaTeX `\statepath` clarification + `logProbSampledPathsFwd`
-// subtraction in `AlignSubtree`) removed the worst of it but not all.
-describe.skip('SBC — 4-leaf tree, AlignSubtree-only (skipped; kernel has residual bias)', () => {
+// Re-enabled 2026-05-30: AS split-align bug fixed in commit 7a6db4d.
+describe('SBC — 4-leaf tree, AlignSubtree-only', () => {
     it('pooled rank histograms are approximately uniform', () => {
         const params = dnaParams(0.05, 0.07, 0.3);
         const { tree, branchLengths, nodeNames } = parseNewick(

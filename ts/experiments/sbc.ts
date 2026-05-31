@@ -45,30 +45,64 @@ import { seededRNG } from '../rng';
 export type Scalar = (h: History) => Real;
 
 /**
- * Set of named scalar extractors, factory-built so log-likelihood-style
- * scalars can capture the run's `params`.
+ * Default scalar set: just the joint log-likelihood at the true
+ * params.  Discrete scalars (sequence length, MSA column count) and
+ * even ratio-based "continuous" scalars (e.g.\ pairwise identity)
+ * are ineffective on tiny fixtures where the prior produces few
+ * indels and the rank computation's tie-handling forces ranks into
+ * one bin.  Log-likelihood is a real-valued sum over many
+ * log-probability terms and stays continuous across the small-indel
+ * regime, so it is the one robust default.
+ *
+ * Use `richScalars` instead on a larger fixture (longer branches,
+ * higher indel rates) where pairwise identity is genuinely
+ * informative.
  */
 export function defaultScalars(params: TKF92Params): Record<string, Scalar> {
     const logL = makeTKFLogLikelihood(params);
+    return { logLikelihood: logL };
+}
+
+/**
+ * Richer scalar set including mean pairwise identity across leaf
+ * pairs (column-co-occupancy ratio: #columns where both leaves
+ * present / #columns where either is present).  Continuous-valued
+ * in [0, 1] but only informative when the prior produces alignments
+ * with enough indels to avoid saturation at 1.0.  Returns NaN when
+ * no leaf pair has any shared column (SBC then filters that
+ * replicate).
+ */
+export function richScalars(params: TKF92Params): Record<string, Scalar> {
+    const logL = makeTKFLogLikelihood(params);
     return {
-        // Sum of internal-node sequence lengths.  Leaves are observed,
-        // so their lengths are fixed across the chain; this isolates
-        // the alignment-driven length variation.
-        totalInternalSeqLength: (h: History) => {
-            let total = 0;
-            for (const n of GetTreeNodes(h.tree)) {
-                if (degree(n, h.tree) === 1) continue;
-                total += h.seqLen.get(n)!;
-            }
-            return total;
-        },
-        // Number of columns in the implied MSA.  Direct read on the
-        // alignment-length parameter highlighted in the §2.6 spec.
-        msaColumnCount: (h: History) => BuildMSA(h).length,
-        // Joint log-likelihood at the true params.  A common SBC
-        // scalar; flat rank histogram on this implies the chain
-        // probes the energy landscape correctly.
         logLikelihood: logL,
+        meanPairwiseIdentity: (h: History) => {
+            const msa = BuildMSA(h);
+            const leaves: Node[] = [];
+            for (const n of GetTreeNodes(h.tree)) {
+                if (degree(n, h.tree) === 1) leaves.push(n);
+            }
+            let totalRatioSum = 0;
+            let pairsCounted = 0;
+            for (let i = 0; i < leaves.length; i++) {
+                for (let j = i + 1; j < leaves.length; j++) {
+                    let bothPresent = 0;
+                    let eitherPresent = 0;
+                    for (const col of msa) {
+                        const iHere = col.has(leaves[i]);
+                        const jHere = col.has(leaves[j]);
+                        if (iHere && jHere) bothPresent++;
+                        if (iHere || jHere) eitherPresent++;
+                    }
+                    if (eitherPresent > 0) {
+                        totalRatioSum += bothPresent / eitherPresent;
+                        pairsCounted++;
+                    }
+                }
+            }
+            if (pairsCounted === 0) return NaN;
+            return totalRatioSum / pairsCounted;
+        },
     };
 }
 
@@ -170,18 +204,23 @@ export function runSBC(config: SBCConfig): SBCResult {
         // 4. Rank truth in posterior for each scalar.
         for (const name of scalarNames) {
             const truthValue = truthScalars[name];
+            if (!Number.isFinite(truthValue)) continue;  // undefined truth (e.g. NaN identity on empty alignment)
             let rank = 0;
+            let countedSamples = 0;
             for (const h of posteriorHistories) {
                 const v = scalars[name](h);
+                if (!Number.isFinite(v)) continue;
+                countedSamples++;
                 if (v < truthValue) rank += 1;
                 else if (v === truthValue) rank += 0.5;
             }
+            if (countedSamples === 0) continue;
             records.push({
                 replicate: r,
                 scalarName: name,
                 truth: truthValue,
                 rank,
-                posteriorSize,
+                posteriorSize: countedSamples,
             });
         }
     }
