@@ -29,7 +29,7 @@ import { Sequence, SymIndex, NodeSeqMap, SeqLenMap } from './sequence';
 import { History } from './history';
 import { NodeNameMap } from './msa';
 import { PairwiseAlignment, PairwiseAlignmentMap } from './pairalign';
-import { TKF92Params, TKF92CondPairHMM, CondPairStateIndex } from './tkf';
+import { TKF92Params, TKF92CondPairHMM, TKF92JointPairHMM, CondPairStateIndex } from './tkf';
 import { SmideStateIndex } from './smide';
 import { StatePathToPairAlign } from './hmm';
 
@@ -423,10 +423,17 @@ export function SimulateHistory(
             const { statePath, descendant } = ForwardSampleBranch(
                 rng, params, ell, ancSeq
             );
-            const cond = new TKF92CondPairHMM(params, ell);
-            // StatePathToPairAlign treats the path as ancestor → descendant
-            // (x = ancestor cursor, y = descendant cursor).
-            const align = StatePathToPairAlign(cond, statePath);
+            // ForwardSampleBranch returns a SmideStateIndex[] path even
+            // though its internal DP runs in 6-state CondPair space.
+            // StatePathToPairAlign must therefore see a SmidePairHMM-
+            // compatible state-type function: TKF92JointPairHMM (which
+            // extends SmidePairHMM) provides the right mapping.  Using
+            // TKF92CondPairHMM here silently miscounts because its
+            // state-type table is indexed for CondPairStateIndex (D=4)
+            // not SmideStateIndex (D=3), so SMIDE-D residues get
+            // mis-attributed to descendants.
+            const smideHMM = new TKF92JointPairHMM(params, ell);
+            const align = StatePathToPairAlign(smideHMM, statePath);
             // PairwiseAlignmentMap.set canonicalises orientation so we can
             // hand it the natural (anc, desc) order.
             pairwise.set(anc, desc, align);

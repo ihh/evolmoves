@@ -99,9 +99,9 @@ export function hypergeom2F1(a: Integer, b: Integer, c: Integer, z: Real): Real 
  */
 export function logHypergeom2F1(a: Integer, b: Integer, c: Integer, z: Real): Real {
   if (!(a <= 0 && Math.floor(a) === a && b <= 0 && Math.floor(b) === b))
-    throw new Error('a and b must be non-positive integers');
+    throw new Error(`a and b must be non-positive integers (got a=${a}, b=${b}, c=${c}, z=${z})`);
   if (!(c >= 0 && Math.floor(c) === c))
-    throw new Error('c must be a non-negative integer');
+    throw new Error(`c must be a non-negative integer (got a=${a}, b=${b}, c=${c}, z=${z})`);
   
   const max_k = Math.min(-a, -b);
   const log_z = Util.log(z);
