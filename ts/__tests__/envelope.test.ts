@@ -131,6 +131,62 @@ describe('AlignmentEnvelope Implementations', () => {
 
     });
 
+    test('AlignmentBandedEnvelope satisfies xend(Ly)=Lx+1 with skewed trailing region', () => {
+        // Regression test for the long-SBC AlignSubtree traceback bug:
+        // when the last matched pair in the guide is far from (Lx, Ly)
+        // and the trailing region is highly skewed (many residues in
+        // one sequence but not the other), the old sentinel
+        // (Lx+1, Ly+1) caused the linear-interpolation curve f(y) to
+        // miss the endpoint, leaving xend(Ly) < Lx+1 — which violates
+        // the connectivity requirement stated in §"Coordinate-based
+        // envelope" of the LaTeX spec and produced empty Forward DP
+        // cells at (Lx, Ly), breaking traceback.
+        //
+        // Reproducer: guide = [[3,0],[4,1],[5,7]], Lx=29, Ly=8, K=20.
+        // Trailing region is 1 I + 23 D from (5,7) to (29,8).
+        const Lx = 29;
+        const Ly = 8;
+        const N = 5;
+        const bandWidth = 20;
+        const A = new PairwiseAlignment([[3, 0], [4, 1], [5, 7]], Lx, Ly);
+        const envelope = AlignmentBandedEnvelope(Lx, Ly, N, mockStateTypeFunction, A, bandWidth);
+
+        // The alignment-endpoint cell (Lx, Ly) must be reachable for
+        // some state, otherwise Forward DP cannot reach E at the end.
+        // After the fix, the D-state escape covers it.
+        const reachable = [0, 1, 2, 3, 4].some(s => envelope.visits(Lx, Ly, s));
+        expect(reachable).toBe(true);
+
+        // The D-state escape specifically should let us walk x from
+        // its last in-band value to Lx along y=Ly via deletions.
+        expect(envelope.visits(Lx, Ly, 3)).toBe(true);  // 3 = D state in mock HMM
+    });
+
+    test('AlignmentBandedEnvelope handles empty guidepair with Ly=0', () => {
+        // Regression test for the second long-SBC failure class
+        // (2026-05-30 fix #2): when the guidepair is empty and Ly=0
+        // (descendant has zero residues), the `while (y < yNext)`
+        // loop never iterates and `f` has only the initial [0]
+        // entry.  Without explicit enforcement of the connectivity
+        // requirement xend(Ly)=Lx+1, the band stays centered at x=0
+        // and cells near (Lx, 0) fall outside the envelope.
+        const Lx = 13;
+        const Ly = 0;
+        const N = 5;
+        const bandWidth = 20;
+        const A = new PairwiseAlignment([], Lx, Ly);
+        const envelope = AlignmentBandedEnvelope(Lx, Ly, N, mockStateTypeFunction, A, bandWidth);
+
+        // (Lx, Ly) corner must be reachable for some state.
+        const reachable = [0, 1, 2, 3, 4].some(s => envelope.visits(Lx, Ly, s));
+        expect(reachable).toBe(true);
+
+        // D-state walk x=1..Lx along y=0 (delete all m residues).
+        for (let x = 1; x <= Lx; x++) {
+            expect(envelope.visits(x, 0, 3)).toBe(true);  // 3 = D state in mock HMM
+        }
+    });
+
     test('LocalAlignmentEnvelope visits and iterator', () => {
         const hmm = mockPairHMM();
         const Lx = 5;

@@ -28,16 +28,6 @@
  *
  * Expected runtime: ~45-60 min.  This is a heavyweight stat test;
  * keep it in the long suite (`npm run test:stat`).
- *
- * STATUS: SKIPPED.  This fixture surfaced a separate AlignSubtree
- * traceback bug ("No valid traceback path found" thrown from
- * `SmideForwardMatrix.traceback` via `AlignNodes` →
- * `SplitAndAlign` → `AlignSubtreeRewindSplits`) that crashes the
- * chain mid-run before SBC ranks can complete.  Re-enable once
- * that traceback dead-end is investigated and fixed; it is not a
- * simulator-side issue (the simulator now produces valid
- * histories per the recent enum-mismatch fix in
- * `ts/simulator.ts`).
  */
 import {
     runSBC, ranksByScalar, histogramRanks, chiSquaredUniformity, richScalars,
@@ -61,7 +51,7 @@ function dnaParams(lambda: number, mu: number, r: number): TKF92Params {
     return { sub: matrix, indel: { lambda, mu, r } };
 }
 
-describe.skip('SBC long — 4-leaf tree, AlignSubtree-only, rich scalars', () => {
+describe('SBC long — 4-leaf tree, AlignSubtree-only, rich scalars', () => {
     it('pooled rank histograms are approximately uniform for logL and pairwise identity', () => {
         const params = dnaParams(0.3, 0.4, 0.5);
         const { tree, branchLengths, nodeNames } = parseNewick(

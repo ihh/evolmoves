@@ -140,7 +140,7 @@ export function AlignmentBandedEnvelope(Lx: SeqLen, Ly: SeqLen, N: StateIndex, s
     let x = 0, y = 0;
 
     // Iterate through the alignment A and calculate the interpolation function f
-    for (const [xNext, yNext] of [...A.getPairs(), [Lx + 1, Ly + 1]]) {
+    for (const [xNext, yNext] of [...A.getPairs(), [Lx, Ly]]) {
         const xPrev = x, yPrev = y;
         x = xNext;
         while (y < yNext) {
@@ -155,6 +155,13 @@ export function AlignmentBandedEnvelope(Lx: SeqLen, Ly: SeqLen, N: StateIndex, s
         const j = Math.min(Lx + 1, Math.floor(f[y] + bandWidth / 2) + 1);
         params.push({ begin: i, end: j });
     }
+    // Enforce the connectivity requirement from §"Coordinate-based
+    // envelope": xbegin(0)=0 and xend(Ly)=Lx+1, so the Forward DP
+    // can reach both the start cell (0,0) and the end cell (Lx,Ly)
+    // regardless of the guide alignment's shape (e.g., empty guide
+    // with Ly=0, or guides with highly skewed trailing structure).
+    params[0].begin = 0;
+    params[Ly].end = Lx + 1;
     return CoordEnvelope(params, N, stateType);
 }
 
