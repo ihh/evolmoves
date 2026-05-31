@@ -3182,30 +3182,55 @@ and the position $\ell_{lm}$ of node $m$ along branch $l-n$
 We need to ensure $(l,n)$ is in the connected component of $\tree \setminus \{(j,x)\}$ containing $j$
 (equivalently, in the $(i,k)$ subtree under the convention above),
 that $\canonical{ik} \neq \canonical{ln}$,
-and that the Hastings ratio returned by \prunegraftalign\ (or \prunegraft) is then multiplied by the ratio
+and that the Hastings ratio returned by \prunegraftalign\ (or \prunegraft) is then multiplied
+by an additional proposal-density correction for the topology-selection step.
+Computing this correction requires the standard reversible-jump construction
+\citep{green1995reversible} because the move is dimension-merging
+(it collapses $\ell_{ij},\ell_{jk}$ into a single $\ell_{ik}=\ell_{ij}+\ell_{jk}$
+while expanding $\ell_{ln}$ into $\ell_{lm},\ell_{mn}$ with $\ell_{lm}+\ell_{mn}=\ell_{ln}$).
+
+Sample a forward auxiliary variable $u_f \sim \uniform(0,1)$ and set
+$\ell_{lm} = u_f \ell_{ln}$, so that
+$\ell_{mn} = (1-u_f) \ell_{ln}$.
+Define the matched reverse auxiliary as the natural reverse-direction parameter,
+$u_r = \ell_{ij} / \ell_{ik} = \ell_{ij}/(\ell_{ij}+\ell_{jk})$,
+so that $u_r \in [0,1]$ and represents the fraction of the merged branch on the
+$i$-side.
+The deterministic dimension-matching map
 \[
-\frac{\proposal(l,m,x,i,k,\ell_{ij}|\history') d\ell_{ij}}{\proposal(i,j,x,l,n,\ell_{lm}|\history) d\ell_{lm}}
+g : (\ell_{ij}, \ell_{jk}, \ell_{ln}, u_f)
+\;\longmapsto\;
+(\ell_{ik}, \ell_{lm}, \ell_{mn}, u_r)
 \]
-where $\proposal$ is the probability of proposing a particular set of node coordinates for the move.
-Note the term $d\ell_{ij}/d\ell_{lm}$ which means that if we generate $\ell_{lm}$ (or $\ell_{ij}$) as in \secref{branchslide},
-by sampling $u \sim \uniform(0,1)$ and then setting $\ell_{lm}=u\ell_{ln}$ (or $\ell_{ij}=u\ell_{ik}$),
-the correction term will be $\ell_{ik}/\ell_{ln}$
-(this is directly analogous to the appearance of the Jacobian in \secref{treescale}).
-Suppose our procedure for generating $i,j,x,l,n$
-involves first drawing $j \sim \tree \setminus \leafset$ (with probability $1/(\nseqs-2)$),
+is a diffeomorphism on the appropriate open set
+(both sides are 4-dimensional and $g$ is invertible because
+$(\ell_{ik}, u_r)$ recovers $(\ell_{ij}, \ell_{jk})$
+and $(\ell_{lm}, \ell_{mn})$ recovers $\ell_{ln}$ and $u_f$).
+Its Jacobian determinant is
+\[
+\left|\det \frac{\partial(\ell_{ik}, \ell_{lm}, \ell_{mn}, u_r)}
+                {\partial(\ell_{ij}, \ell_{jk}, \ell_{ln}, u_f)}\right|
+= \frac{\ell_{ln}}{\ell_{ik}}
+\]
+(block-diagonal: the $(\ell_{ij},\ell_{jk}) \mapsto (\ell_{ik},u_r)$ block has
+determinant $-1/\ell_{ik}$ and the $(\ell_{ln}, u_f) \mapsto (\ell_{lm},\ell_{mn})$
+block has determinant $-\ell_{ln}$).
+
+Suppose our procedure for generating $i,j,x,l,n$ involves
+first drawing $j \sim \tree \setminus \leafset$ (with probability $1/(\nseqs-2)$),
 then picking two neighbors $i,k$ in order (with probability $1/6$),
 then sampling a branch from the subtree $\tree_{ik}$ (with probability $1/|\tree_{ik}|$,
 where $|\tree_{ik}| = |\subtreeBranches(\descendants{x}(j,\tree))|-1$).
 The number of edges in $\tree_{ik}$ for the forward move is the same as for $\tree_{ln}$ in the reverse move
-(as those are both the same tree),
-so the node selection terms cancel, leaving only the length correction factor.
-In other words, the factor that the Hastings ratio should be multiplied by is
+(both are the same tree), so the node-selection probabilities cancel,
+and the auxiliary densities also cancel (both $\uniform(0,1)$).
+Only the Jacobian determinant remains:
+the additional factor by which the Hastings ratio returned by \prunegraftalign\ (or \prunegraft) should be multiplied is
 \[
-\frac{\ell_{ik}}{\ell_{ln}}
-=
-\frac{\branch_{\canonical{ij}} + \branch_{\canonical{jk}}}{\branch_{\canonical{ln}}}
+\frac{\ell_{ln}}{\ell_{ik}} = \frac{\branch_{\canonical{ln}}}{\branch_{\canonical{ij}} + \branch_{\canonical{jk}}}.
 \]
-Note that the node selection procedure described above
+
+Note that the node-selection procedure described above
 will sometimes result in situations where we are trying to graft $x$ back onto the branch
 we just pruned it from, but for simplicity of presentation, we leave that move in place and just
 observe that it is equivalent to a combination of a branch-sliding and a subtree-realignment move.

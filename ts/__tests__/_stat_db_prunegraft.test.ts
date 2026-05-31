@@ -227,7 +227,7 @@ describe('DB diagnostic for PruneGraft on 3-leaf 01v10v1', () => {
             const l_mx = l_jx;
             const l_ij = h.branchLength.get(makeBranchKey(i_node, j))!;
             const l_jk = h.branchLength.get(makeBranchKey(j, k))!;
-            const logLengthCorrection = Math.log(l_ij + l_jk) - Math.log(l_ln);
+            const logLengthCorrection = Math.log(l_ln) - Math.log(l_ij + l_jk);
 
             attempted++;
             try {
