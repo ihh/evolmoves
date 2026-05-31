@@ -455,10 +455,11 @@ function tryPruneGraftMove(
     const l_jx = history.branchLength.get(makeBranchKey(j, x))!;
     const l_mx = l_jx; // Keep x's branch length the same.
 
-    // Length correction factor: l_ik / l_ln (LaTeX line ~3097).
+    // Length correction factor: l_ln / l_ik per the RJMCMC Jacobian
+    // derivation (LaTeX §"Subtree prune and regraft" / line ~3185).
     const l_ij = history.branchLength.get(makeBranchKey(i, j))!;
     const l_jk = history.branchLength.get(makeBranchKey(j, k))!;
-    const logLengthCorrection = Math.log(l_ij + l_jk) - Math.log(l_ln);
+    const logLengthCorrection = Math.log(l_ln) - Math.log(l_ij + l_jk);
 
     // PruneGraftAlign and PruneGraft both return the full M-H log
     // acceptance ratio (matching the LaTeX `\prunegraftalign` and
