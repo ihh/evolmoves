@@ -1,0 +1,27 @@
+{
+    "name": "mixed-init",
+    "description": "4-leaf cell, 8 chains/rep: first 4 truth-init, last 4 displaced-init (5 PGA moves). R̂ across all 8 chains tests whether the two init schemes converge to the same posterior at 5000 iter.",
+    "R": 4,
+    "nLeaves": 4,
+    "treeHeight": 1.0,
+    "lambda": 0.45,
+    "mu": 0.5,
+    "r": 0.5,
+    "numIterations": 5000,
+    "burnIn": 1000,
+    "thinning": 50,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.0,
+        "branchSlide": 0.0
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.0,
+    "seedBase": 20260601,
+    "numChains": 8,
+    "numDisplacedChains": 4,
+    "initPerturbationMoves": 5
+}

@@ -113,14 +113,24 @@ export interface RecoveryConfig {
     /** Chains per replicate.  ≥2 enables R̂; default 1 if omitted. */
     numChains?: Integer;
     /**
-     * If > 0, apply this many random PGA moves (force-accepted on
-     * validity) to the truth history before handing it to the chain.
-     * Displaces the chain start away from truth so that recovery is a
-     * genuine test of "can the chain find truth from a wrong starting
-     * point" rather than "does the chain stay at truth".  Random PGA
-     * changes topology, branch lengths, and alignments simultaneously.
+     * If > 0, the last `numDisplacedChains` chains apply this many
+     * random PGA moves (force-accepted on validity) to the truth
+     * history before handing it to the chain.  Displaces the chain
+     * start away from truth so that recovery is a genuine test of
+     * "can the chain find truth from a wrong starting point" rather
+     * than "does the chain stay at truth".  Random PGA changes
+     * topology, branch lengths, and alignments simultaneously.
      */
     initPerturbationMoves?: Integer;
+    /**
+     * Number of chains (out of `numChains`) that use the displaced
+     * init.  The first `numChains - numDisplacedChains` chains use
+     * truth init; the last `numDisplacedChains` use the displaced
+     * init.  R̂ over *all* chains is then a mixing test: if R̂ ≈ 1,
+     * truth-init and displaced-init converged to the same posterior;
+     * if R̂ ≫ 1, they're stuck in different basins.
+     */
+    numDisplacedChains?: Integer;
 }
 
 /** Reachable nodes from `start` in `tree`, NOT using `excludedEdge`.  Duplicate
@@ -230,13 +240,16 @@ export interface RecoveryReplicate {
     truthLogLikelihood: Real;
     truthMeanSeqLen: Real;
     nChains: Integer;
+    nDisplacedChains: Integer;
     nPostBurnInSamplesPerChain: Integer;
-    pTruthTopology: Real;        // pooled across chains
-    pBranchLenCI: Real;          // pooled across chains
-    pAlignColumn: Real;          // pooled across chains
-    rHatLogLikelihood: Real;     // NaN if numChains < 2
+    pTruthTopology: Real;          // pooled across all chains
+    pTruthTopologyTruthInit: Real; // pooled across truth-init chains
+    pTruthTopologyDisplaced: Real; // pooled across displaced-init chains; NaN if none
+    pBranchLenCI: Real;
+    pAlignColumn: Real;
+    rHatLogLikelihood: Real;       // NaN if numChains < 2
     rHatTruthTopoIndicator: Real;
-    essLogLikelihood: Real;      // mean across chains
+    essLogLikelihood: Real;        // mean across chains
     elapsedMs: Real;
 }
 
@@ -272,6 +285,10 @@ export function runRecovery(config: RecoveryConfig): RecoveryResult {
 
     const numChains = config.numChains ?? 1;
     const initPerturbMoves = config.initPerturbationMoves ?? 0;
+    const numDisplacedChains = config.numDisplacedChains ?? (initPerturbMoves > 0 ? numChains : 0);
+    if (numDisplacedChains > numChains) {
+        throw new Error(`numDisplacedChains (${numDisplacedChains}) must be ≤ numChains (${numChains})`);
+    }
 
     for (let r = 0; r < config.R; r++) {
         const repT0 = Date.now();
@@ -332,13 +349,12 @@ export function runRecovery(config: RecoveryConfig): RecoveryResult {
                 logScaleBound: config.logScaleBound,
                 burnIn: config.burnIn,
             };
-            // Optional displacement: apply random PGA moves (force-
-            // accepted on validity) before handing the history to the
-            // chain.  Each chain gets its own displacement (different
-            // seed offset) so they start from genuinely different
-            // points and R̂ across chains is a meaningful test.
+            // Chain init: first (numChains - numDisplacedChains) chains
+            // use truth-init; the last numDisplacedChains use displaced
+            // init.  R̂ across all chains is then a mixing test.
+            const isDisplacedChain = c >= numChains - numDisplacedChains;
             let chainInit = truthHistory;
-            if (initPerturbMoves > 0) {
+            if (isDisplacedChain && initPerturbMoves > 0) {
                 const perturbRng = seededRNG(config.seedBase + 100 * r + 50 + c);
                 chainInit = displaceHistory(
                     perturbRng, truthHistory, initPerturbMoves, params, config.bandWidth,
@@ -366,10 +382,20 @@ export function runRecovery(config: RecoveryConfig): RecoveryResult {
         // ---- Metric (a): pooled fraction of samples matching truth. ----
         let matchTopo = 0;
         let totalSamples = 0;
-        for (const ind of allTopoIndicator) {
-            for (const v of ind) { matchTopo += v; totalSamples++; }
+        let matchTopoTruth = 0, totalTruth = 0;
+        let matchTopoDisp = 0, totalDisp = 0;
+        for (let c = 0; c < numChains; c++) {
+            const ind = allTopoIndicator[c];
+            const isDisp = c >= numChains - numDisplacedChains;
+            for (const v of ind) {
+                matchTopo += v; totalSamples++;
+                if (isDisp) { matchTopoDisp += v; totalDisp++; }
+                else        { matchTopoTruth += v; totalTruth++; }
+            }
         }
         const pTruthTopology = totalSamples > 0 ? matchTopo / totalSamples : NaN;
+        const pTruthTopologyTruthInit = totalTruth > 0 ? matchTopoTruth / totalTruth : NaN;
+        const pTruthTopologyDisplaced = totalDisp > 0 ? matchTopoDisp / totalDisp : NaN;
 
         // ---- Metric (b): per-branch 95% CI coverage of truth bl. ----
         // Pool across chains; only count samples at truth topology.
@@ -425,8 +451,11 @@ export function runRecovery(config: RecoveryConfig): RecoveryResult {
             truthLogLikelihood: truthLL,
             truthMeanSeqLen: meanSeqLen,
             nChains: numChains,
+            nDisplacedChains: numDisplacedChains,
             nPostBurnInSamplesPerChain: nPerChain,
             pTruthTopology,
+            pTruthTopologyTruthInit,
+            pTruthTopologyDisplaced,
             pBranchLenCI,
             pAlignColumn,
             rHatLogLikelihood: rHatLL,

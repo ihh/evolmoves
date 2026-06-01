@@ -42,21 +42,27 @@ function main() {
 
     console.log(`# Elapsed: ${elapsed.toFixed(1)} s`);
     console.log('');
-    console.log('Rep | mean_len | chains | n/chain | p_topo | p_bl_CI | p_col | rHat_LL | rHat_topo | ESS_LL | logL_truth');
-    console.log('----|----------|--------|---------|--------|---------|-------|---------|-----------|--------|------------');
+    console.log('Rep | mean_len | T/D chains | n/chain | p_topo | p_topo_T | p_topo_D | p_bl_CI | p_col | rHat_LL | rHat_topo | ESS_LL');
+    console.log('----|----------|------------|---------|--------|----------|----------|---------|-------|---------|-----------|-------');
     for (const r of result.replicates) {
+        const nTruth = r.nChains - r.nDisplacedChains;
+        const pTopoT = Number.isFinite(r.pTruthTopologyTruthInit)
+            ? r.pTruthTopologyTruthInit.toFixed(3).padStart(8) : '     N/A';
+        const pTopoD = Number.isFinite(r.pTruthTopologyDisplaced)
+            ? r.pTruthTopologyDisplaced.toFixed(3).padStart(8) : '     N/A';
         console.log(
             ` ${r.replicate.toString().padStart(2)} | ` +
             `${r.truthMeanSeqLen.toFixed(1).padStart(8)} | ` +
-            `${r.nChains.toString().padStart(6)} | ` +
+            `${nTruth.toString().padStart(3)}/${r.nDisplacedChains.toString().padStart(3)}    | ` +
             `${r.nPostBurnInSamplesPerChain.toString().padStart(7)} | ` +
             `${r.pTruthTopology.toFixed(3).padStart(6)} | ` +
+            `${pTopoT} | ` +
+            `${pTopoD} | ` +
             `${r.pBranchLenCI.toFixed(3).padStart(7)} | ` +
             `${r.pAlignColumn.toFixed(3).padStart(5)} | ` +
             `${r.rHatLogLikelihood.toFixed(2).padStart(7)} | ` +
             `${r.rHatTruthTopoIndicator.toFixed(2).padStart(9)} | ` +
-            `${r.essLogLikelihood.toFixed(1).padStart(6)} | ` +
-            `${r.truthLogLikelihood.toFixed(2).padStart(9)}`,
+            `${r.essLogLikelihood.toFixed(1).padStart(6)}`,
         );
     }
     console.log('');
@@ -67,13 +73,43 @@ function main() {
     const rhLL = meanSE(result.replicates.map(x => x.rHatLogLikelihood));
     const rhTopo = meanSE(result.replicates.map(x => x.rHatTruthTopoIndicator));
     const essLL = meanSE(result.replicates.map(x => x.essLogLikelihood));
-    console.log('Aggregate (mean ± SE over replicates):');
+    const pTopoT = meanSE(result.replicates.map(x => x.pTruthTopologyTruthInit));
+    const pTopoD = meanSE(result.replicates.map(x => x.pTruthTopologyDisplaced));
+    console.log('Aggregate over all replicates (mean ± SE):');
     console.log(`  p_truth_topology     = ${pTopo.mean.toFixed(3)} ± ${pTopo.se.toFixed(3)} (n=${pTopo.n})`);
+    console.log(`  p_topo (truth-init)  = ${pTopoT.mean.toFixed(3)} ± ${pTopoT.se.toFixed(3)} (n=${pTopoT.n})`);
+    console.log(`  p_topo (displaced)   = ${pTopoD.mean.toFixed(3)} ± ${pTopoD.se.toFixed(3)} (n=${pTopoD.n})`);
     console.log(`  p_bl_CI              = ${pBl.mean.toFixed(3)} ± ${pBl.se.toFixed(3)} (n=${pBl.n})`);
     console.log(`  p_align_column       = ${pCol.mean.toFixed(3)} ± ${pCol.se.toFixed(3)} (n=${pCol.n})`);
     console.log(`  R̂(logL)             = ${rhLL.mean.toFixed(3)} ± ${rhLL.se.toFixed(3)} (n=${rhLL.n})`);
     console.log(`  R̂(truth_topo_ind)   = ${rhTopo.mean.toFixed(3)} ± ${rhTopo.se.toFixed(3)} (n=${rhTopo.n})`);
     console.log(`  ESS(logL) per chain  = ${essLL.mean.toFixed(1)} ± ${essLL.se.toFixed(1)} (n=${essLL.n})`);
+
+    // Stratify by signal level: low_signal := mean_seq_len < SIGNAL_THRESHOLD.
+    // Below this, the data carries < ~2 bits and topology recovery is
+    // dominated by the prior + chain stickiness, not the kernel.
+    const SIGNAL_THRESHOLD = 15;
+    const hasSignal = result.replicates.filter(x => x.truthMeanSeqLen >= SIGNAL_THRESHOLD);
+    const lowSignal = result.replicates.filter(x => x.truthMeanSeqLen < SIGNAL_THRESHOLD);
+    function group(name: string, reps: typeof result.replicates) {
+        if (reps.length === 0) {
+            console.log(`  ${name}: 0 replicates`);
+            return;
+        }
+        const t = meanSE(reps.map(x => x.pTruthTopology));
+        const tT = meanSE(reps.map(x => x.pTruthTopologyTruthInit));
+        const tD = meanSE(reps.map(x => x.pTruthTopologyDisplaced));
+        const rh = meanSE(reps.map(x => x.rHatLogLikelihood));
+        console.log(`  ${name} (n=${reps.length}, mean_len range ${Math.min(...reps.map(r => r.truthMeanSeqLen)).toFixed(1)}-${Math.max(...reps.map(r => r.truthMeanSeqLen)).toFixed(1)}):`);
+        console.log(`    p_topo           = ${t.mean.toFixed(3)} ± ${t.se.toFixed(3)}`);
+        console.log(`    p_topo (T-init)  = ${tT.mean.toFixed(3)} ± ${tT.se.toFixed(3)}`);
+        console.log(`    p_topo (D-init)  = ${tD.mean.toFixed(3)} ± ${tD.se.toFixed(3)}`);
+        console.log(`    R̂(logL)         = ${rh.mean.toFixed(3)} ± ${rh.se.toFixed(3)}`);
+    }
+    console.log('');
+    console.log(`Stratified by signal (threshold mean_seq_len ≥ ${SIGNAL_THRESHOLD}):`);
+    group('has_signal', hasSignal);
+    group('low_signal', lowSignal);
 }
 
 main();
