@@ -427,11 +427,11 @@ export function SimulateHistory(
             // though its internal DP runs in 6-state CondPair space.
             // StatePathToPairAlign must therefore see a SmidePairHMM-
             // compatible state-type function: TKF92JointPairHMM (which
-            // extends SmidePairHMM) provides the right mapping.  Using
-            // TKF92CondPairHMM here silently miscounts because its
-            // state-type table is indexed for CondPairStateIndex (D=4)
-            // not SmideStateIndex (D=3), so SMIDE-D residues get
-            // mis-attributed to descendants.
+            // extends SmidePairHMM) provides the right mapping.  The
+            // S/M/I/D/E indices in CondPair now mirror Smide (post-
+            // renumber, J = 5), so passing a Smide state through a
+            // CondPair table works for those five — but the reverse
+            // (CondPair J = 5 through a 5-wide Smide table) faults.
             const smideHMM = new TKF92JointPairHMM(params, ell);
             const align = StatePathToPairAlign(smideHMM, statePath);
             // PairwiseAlignmentMap.set canonicalises orientation so we can

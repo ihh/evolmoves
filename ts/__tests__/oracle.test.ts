@@ -23,7 +23,8 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import { TKF92CondPairHMM, TKF92Params } from '../tkf';
+import { TKF92CondPairHMM, TKF92Params, CondPairStateIndex } from '../tkf';
+import { Integer } from '../mathutil';
 import { DenseRateMatrix } from '../submat';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import {
@@ -220,18 +221,28 @@ describe('oracle: numerical TKF92 branch transducer (boss vs evolmoves)', () => 
             const params = { insRate, delRate, r, t };
             const ctx = makeContext(params, machine.defs!);
 
-            // boss state index ↔ evolmoves state index is identity:
-            // 0=begin/S, 1=match/M, 2=insert/I, 3=delete/D, 4=end/E.
+            // Boss machine state layout: 0=Sta, 1=Mat, 2=Hld(J), 3=Ins,
+            // 4=Del, 5=Fin.  evolmoves CondPairStateIndex post-renumber:
+            // S=0, M=1, I=2, D=3, E=4, J=5 — so we explicitly map boss
+            // state indices to the evolmoves enum below.
             const evol = new TKF92CondPairHMM(
                 unaryParams(insRate, delRate, r), t,
             );
             const T = evol.getTransitionMatrix();
+            const bossToEvol: Integer[] = [
+                CondPairStateIndex.CondPairStateS,  // 0 Sta
+                CondPairStateIndex.CondPairStateM,  // 1 Mat
+                CondPairStateIndex.CondPairStateJ,  // 2 Hld
+                CondPairStateIndex.CondPairStateI,  // 3 Ins
+                CondPairStateIndex.CondPairStateD,  // 4 Del
+                CondPairStateIndex.CondPairStateE,  // 5 Fin
+            ];
 
             for (const s of machine.state) {
                 if (!s.trans) continue;
                 for (const tr of s.trans) {
                     const bossW = evalBoss(tr.weight as BossExpr, ctx);
-                    const evolW = T[s.n][tr.to];
+                    const evolW = T[bossToEvol[s.n]][bossToEvol[tr.to]];
                     expect(evolW).toBeCloseTo(bossW, 12);
                 }
             }

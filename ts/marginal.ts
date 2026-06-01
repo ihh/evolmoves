@@ -170,12 +170,15 @@ function condForwardLogProb(
         return m + Math.log(sum);
     };
 
-    // logF[i][j][k] for k ∈ {S=0, M=1, J=2, I=3, D=4}.  E computed at end.
+    // logF[i][j][k] indexed by enum-valued k in {S, M, I, D, J}; we
+    // allocate 6 slots (matching `CondPairStateIndex` cardinality) so
+    // the table is indexable by any CondPair state regardless of which
+    // integer the enum assigns it.  E is handled separately at the end.
     const logF: Real[][][] = new Array(Lx + 1);
     for (let i = 0; i <= Lx; i++) {
         logF[i] = new Array(Ly + 1);
         for (let j = 0; j <= Ly; j++) {
-            logF[i][j] = [NEG_INF, NEG_INF, NEG_INF, NEG_INF, NEG_INF];
+            logF[i][j] = [NEG_INF, NEG_INF, NEG_INF, NEG_INF, NEG_INF, NEG_INF];
         }
     }
     logF[0][0][S] = 0;
