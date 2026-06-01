@@ -151,6 +151,35 @@ export function fisherYatesShuffle<T>(rng: RandomNumberGenerator, array: T[]): T
 }
 
 /**
+ * Sample `k` non-negative values from the uniform distribution on the
+ * simplex `{ x ∈ R^k_{≥0} : Σ x = T }` (equivalently Dirichlet(1,…,1)
+ * scaled by T).  Each draw is `T · E_i / Σ E_j` with `E_i ~ Exp(1)`,
+ * generated as `E_i = -log(1 - U_i)` to avoid `log(0)` when `U_i = 0`.
+ *
+ * Used by SBC and per-state DB diagnostics to draw branch lengths from
+ * the natural test prior implied by PGA/PG (both moves preserve the
+ * total tree branch length, so the chain explores the constant-T
+ * sub-manifold of branch-length space).
+ */
+export function sampleUniformSimplex(
+  rng: RandomNumberGenerator, k: Integer, T: Real,
+): Real[] {
+  if (k <= 0) throw new Error(`sampleUniformSimplex: k must be positive; got ${k}`);
+  if (!(T > 0) || !Number.isFinite(T)) {
+    throw new Error(`sampleUniformSimplex: T must be a positive finite number; got ${T}`);
+  }
+  const e = new Array<Real>(k);
+  let sum = 0;
+  for (let i = 0; i < k; i++) {
+    e[i] = -Math.log(1 - rng());
+    sum += e[i];
+  }
+  const scale = T / sum;
+  for (let i = 0; i < k; i++) e[i] *= scale;
+  return e;
+}
+
+/**
  * Namespace for reproducible mathematical functions.
  * 
  * This namespace provides implementations of common mathematical functions

@@ -74,6 +74,13 @@ describe('SBC long — 4-leaf tree, mixed AS/PGA/PG, rich scalars', () => {
             logScaleBound: 0.0,
             seedBase: 20260531,
             scalars: richScalars(params),
+            // PGA/PG preserve total tree branch length but vary
+            // individual branches; the chain's stationary marginal
+            // over `BranchLengthMap` is uniform on the simplex with
+            // fixed total `Σ ℓ`.  Draw the truth from that simplex
+            // so simulator and chain share a manifold; otherwise SBC
+            // fails even when the kernel is correct.
+            sampleBranchLengthsPerReplicate: true,
         });
 
         const ranksMap = ranksByScalar(result);

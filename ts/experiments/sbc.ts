@@ -25,7 +25,7 @@
  * relevant moves and ranking scalars).
  */
 
-import { Integer, Real, RandomNumberGenerator } from '../mathutil';
+import { Integer, Real, RandomNumberGenerator, sampleUniformSimplex } from '../mathutil';
 import { Node, Tree, BranchKey, BranchLengthMap, degree, GetTreeNodes } from '../tree';
 import { NodeNameMap } from '../msa';
 import { History, BuildMSA } from '../history';
@@ -138,6 +138,21 @@ export interface SBCConfig {
     seedBase: Integer;
     /** Optional scalar set; defaults to `defaultScalars(params)`. */
     scalars?: Record<string, Scalar>;
+    /**
+     * Per-replicate branch-length resampling.  When `true`, each
+     * replicate draws fresh branch lengths from the uniform simplex
+     * with total `Σ config.branchLength` (the "sum-preserving simplex"
+     * test prior implied by PGA/PG: both moves exactly preserve the
+     * total tree branch length, so the chain's stationary marginal
+     * over `BranchLengthMap` lives on that simplex).
+     *
+     * Required when the mixed-move SBC includes `pruneGraftAlign` or
+     * `pruneGraft` — otherwise the truth sits at a fixed corner of the
+     * simplex while the chain wanders the whole simplex, giving a
+     * manifold mismatch that fails SBC even when the kernel is
+     * detailed-balance correct.
+     */
+    sampleBranchLengthsPerReplicate?: boolean;
 }
 
 export interface SBCRankRecord {
@@ -166,14 +181,28 @@ export function runSBC(config: SBCConfig): SBCResult {
     const records: SBCRankRecord[] = [];
     let elapsedMs = 0;
 
+    // Precompute total tree length once if per-replicate bl resampling
+    // is enabled; the simplex draws preserve this total exactly.
+    const totalBranchLength = Array.from(config.branchLength.values())
+        .reduce((s, ell) => s + ell, 0);
+    const branchKeys = Array.from(config.branchLength.keys());
+
     for (let r = 0; r < config.R; r++) {
         const truthSeed = config.seedBase + 2 * r;
         const mcmcSeed = config.seedBase + 2 * r + 1;
 
         // 1. Sample truth from prior.
         const truthRng = seededRNG(truthSeed);
+        const branchLengthThisRep: BranchLengthMap = config.sampleBranchLengthsPerReplicate
+            ? (() => {
+                const draw = sampleUniformSimplex(truthRng, branchKeys.length, totalBranchLength);
+                const m: BranchLengthMap = new Map();
+                for (let i = 0; i < branchKeys.length; i++) m.set(branchKeys[i], draw[i]);
+                return m;
+            })()
+            : config.branchLength;
         const historyTrue = SimulateHistory(
-            truthRng, config.tree, config.branchLength,
+            truthRng, config.tree, branchLengthThisRep,
             config.rootNode, config.nodeName, config.params,
         );
 
