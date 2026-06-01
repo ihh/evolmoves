@@ -2986,10 +2986,10 @@ so no $\rootnode$-related proposal-density term appears in the Hastings ratio.}
 \State $\pathset, p_2 \gets \samplepaths(\tree',i,\history,\params)$  \Comment{$p_2 \gets \prob{\pathset|\history}$}
 \State $\history^{(j)}, \history^{(x)}, \ell_{jx}, a \gets \deletebranch(j,x,\history)$
 \State $\history^{(ik)}, \ell_{ij}, \history^{(j)} \gets \mergebranches(i,j,k,\history^{(j)})$
-\State $m \gets j$
+\State $m \gets j$ \Comment{Re-use index of deleted node for new midpoint}
 \State $M_{ln} \gets \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{ln})$
-\State $\statepath^{(ln)}, p^{(ln)} \gets \aligntraceback(M_{ln},\len_l,\len_n,\pairwise_{ln})$
-\State $\envcoords \gets \epsilon$
+\State $\statepath^{(ln)}, p^{(ln)} \gets \aligntraceback(M_{ln},\len_l,\len_n,\pairwise_{ln})$ \Comment{$p^{(ln)}$ returned but not needed}
+\State $\envcoords \gets \epsilon$ \Comment{Empty $\envcoords$ selects a global envelope}
 \State $\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}, \history', h_1 \gets \splitandalign(l,m,n,x,\history^{(ik)},\history^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
 \State $\pathset' \gets \{\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}\}$
 \State $\msa' \gets \buildmsa(\history')$
@@ -3056,8 +3056,8 @@ guards in the algorithm body check).}
 \State $\history^{(j)}, \history^{(x)}, \ell_{jx}, a_{jx} \gets \deletebranch(j,x,\history)$
 \State \If{$|a_{jl}| = |a_{jx}|$}
 \State $\history^{(ik)} \gets \mergebranches(i,j,k,\history^{(j)})$
-\State $\statepath, q_1 \gets \samplepaths(\{(l,n)\},l,\history^{(ik)},\params)$
-\State $\statepath^{(lm)}, \statepath^{(mn)}, \history^{(m)}, q_2 \gets \samplemidpoint(l,m,n,\history^{(ik)},\statepath^{(ln)},\ell_{lm},\params)$
+\State $\statepath, q_1 \gets \samplepaths(\{(l,n)\},l,\history^{(ik)},\params)$ \Comment{$q_1$ returned but not needed}
+\State $\statepath^{(lm)}, \statepath^{(mn)}, \history^{(m)}, q_2 \gets \samplemidpoint(l,m,n,\history^{(ik)},\statepath^{(ln)},\ell_{lm},\params)$ \Comment{$q_2$ returned but not needed}
 \State $a_{lm} \gets \statepathtopairalign(\statepath^{(lm)})$
 \State $a_{mj} \gets \left( a_{jl} \compose a_{lm} \right)^T$
 \State \If{$|a_{mj}| = |a_{jx}|$}
