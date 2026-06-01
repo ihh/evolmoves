@@ -33,7 +33,7 @@ import { DenseRateMatrix } from '../../submat';
 import { Alphabet, createDummyAlphabetMapping } from '../../sequence';
 import { MCMCConfig, MCMCMoveWeights, runMCMC } from '../../mcmc-runner';
 import { SimulateHistory } from '../../simulator';
-import { robinsonFouldsDistance } from '../../diagnostics';
+import { robinsonFouldsDistance, effectiveSampleSize, rHat } from '../../diagnostics';
 import { makeTKFLogLikelihood } from '../../mcmc';
 import { seededRNG } from '../../rng';
 
@@ -110,6 +110,8 @@ export interface RecoveryConfig {
     bandWidth: Integer;
     logScaleBound: Real;
     seedBase: Integer;
+    /** Chains per replicate.  ≥2 enables R̂; default 1 if omitted. */
+    numChains?: Integer;
 }
 
 export interface RecoveryReplicate {
@@ -117,10 +119,14 @@ export interface RecoveryReplicate {
     truthNewick: string;
     truthLogLikelihood: Real;
     truthMeanSeqLen: Real;
-    nPostBurnInSamples: Integer;
-    pTruthTopology: Real;
-    pBranchLenCI: Real;
-    pAlignColumn: Real;
+    nChains: Integer;
+    nPostBurnInSamplesPerChain: Integer;
+    pTruthTopology: Real;        // pooled across chains
+    pBranchLenCI: Real;          // pooled across chains
+    pAlignColumn: Real;          // pooled across chains
+    rHatLogLikelihood: Real;     // NaN if numChains < 2
+    rHatTruthTopoIndicator: Real;
+    essLogLikelihood: Real;      // mean across chains
     elapsedMs: Real;
 }
 
@@ -154,10 +160,14 @@ export function runRecovery(config: RecoveryConfig): RecoveryResult {
     const params = buildDnaTkfParams(config.lambda, config.mu, config.r);
     const logL = makeTKFLogLikelihood(params);
 
+    const numChains = config.numChains ?? 1;
+
     for (let r = 0; r < config.R; r++) {
         const repT0 = Date.now();
-        const truthSeed = config.seedBase + 2 * r;
-        const mcmcSeed = config.seedBase + 2 * r + 1;
+        // Seed allocation: truth uses seedBase + 100*r; chain k uses
+        // seedBase + 100*r + 1 + k.  Spacing of 100 avoids collisions
+        // when numChains is bumped.
+        const truthSeed = config.seedBase + 100 * r;
         const truthRng = seededRNG(truthSeed);
 
         const { tree, nodeName, rootNode } = randomBifurcatingTree(truthRng, config.nLeaves);
@@ -187,56 +197,76 @@ export function runRecovery(config: RecoveryConfig): RecoveryResult {
         const meanSeqLen = seqLens.length > 0
             ? seqLens.reduce((s, v) => s + v, 0) / seqLens.length : 0;
 
-        // Run chain starting from truth.
-        const mcmcConfig: MCMCConfig = {
-            seed: mcmcSeed,
-            numIterations: config.numIterations,
-            params,
-            moveWeights: config.moveWeights,
-            subtreeExpansionProb: config.subtreeExpansionProb,
-            bandWidth: config.bandWidth,
-            thinning: config.thinning,
-            logScaleBound: config.logScaleBound,
-            burnIn: config.burnIn,
-        };
-        const mcmcResult = runMCMC(truthHistory, mcmcConfig);
-        const samples = mcmcResult.trace.sampledHistories;
-        const nSamples = samples.length;
+        const leafSet = new Set<Node>();
+        for (let i = 0; i < config.nLeaves; i++) leafSet.add(i);
+        const truthMSA = BuildMSA(truthHistory);
+        const truthBranches = [...tree];
 
-        // ---- Metric (a): fraction of samples matching truth topology. ----
-        let matchTopo = 0;
-        for (const h of samples) {
-            const d = robinsonFouldsDistance(
+        // Per-chain accumulators.
+        const allSamples: History[][] = [];
+        const allLogL: Real[][] = [];
+        const allTopoIndicator: Real[][] = [];
+        const allEssLogL: Real[] = [];
+
+        for (let c = 0; c < numChains; c++) {
+            const mcmcSeed = config.seedBase + 100 * r + 1 + c;
+            const mcmcConfig: MCMCConfig = {
+                seed: mcmcSeed,
+                numIterations: config.numIterations,
+                params,
+                moveWeights: config.moveWeights,
+                subtreeExpansionProb: config.subtreeExpansionProb,
+                bandWidth: config.bandWidth,
+                thinning: config.thinning,
+                logScaleBound: config.logScaleBound,
+                burnIn: config.burnIn,
+            };
+            const mcmcResult = runMCMC(truthHistory, mcmcConfig);
+            const samples = mcmcResult.trace.sampledHistories;
+            allSamples.push(samples);
+
+            // Per-sample logL trace (re-evaluate at the target's params).
+            const llTrace = samples.map(h => logL(h));
+            allLogL.push(llTrace);
+            allEssLogL.push(effectiveSampleSize(llTrace));
+
+            // Per-sample 0/1 indicator: 1 if topology == truth.
+            const topoIndicator = samples.map(h => robinsonFouldsDistance(
                 tree, rootNode, nodeName.nodeToName,
                 h.tree, rootNode, h.nodeName.nodeToName,
-            );
-            if (d === 0) matchTopo++;
+            ) === 0 ? 1 : 0);
+            allTopoIndicator.push(topoIndicator);
         }
-        const pTruthTopology = nSamples > 0 ? matchTopo / nSamples : NaN;
+
+        const nPerChain = allSamples.length > 0 ? allSamples[0].length : 0;
+
+        // ---- Metric (a): pooled fraction of samples matching truth. ----
+        let matchTopo = 0;
+        let totalSamples = 0;
+        for (const ind of allTopoIndicator) {
+            for (const v of ind) { matchTopo += v; totalSamples++; }
+        }
+        const pTruthTopology = totalSamples > 0 ? matchTopo / totalSamples : NaN;
 
         // ---- Metric (b): per-branch 95% CI coverage of truth bl. ----
-        // Only meaningful on samples whose topology matches truth (so
-        // branch keys are comparable).  Lookup by branch key string;
-        // branches that never appear in a same-topo sample contribute
-        // 0/0 to coverage (skipped).
-        const truthBranches = [...tree];
+        // Pool across chains; only count samples at truth topology.
         const branchSamples = new Map<BranchKey, Real[]>();
         for (const bk of truthBranches) branchSamples.set(bk, []);
-        for (const h of samples) {
-            const d = robinsonFouldsDistance(
-                tree, rootNode, nodeName.nodeToName,
-                h.tree, rootNode, h.nodeName.nodeToName,
-            );
-            if (d !== 0) continue;
-            for (const bk of truthBranches) {
-                const ell = h.branchLength.get(bk);
-                if (ell !== undefined) branchSamples.get(bk)!.push(ell);
+        for (let c = 0; c < numChains; c++) {
+            const samples = allSamples[c];
+            const ind = allTopoIndicator[c];
+            for (let i = 0; i < samples.length; i++) {
+                if (ind[i] !== 1) continue;
+                for (const bk of truthBranches) {
+                    const ell = samples[i].branchLength.get(bk);
+                    if (ell !== undefined) branchSamples.get(bk)!.push(ell);
+                }
             }
         }
         let covered = 0;
         let countedBranches = 0;
         for (const [bk, arr] of branchSamples) {
-            if (arr.length < 10) continue;  // not enough samples for a CI
+            if (arr.length < 10) continue;
             const truthBl = branchLength.get(bk)!;
             const sorted = [...arr].sort((a, b) => a - b);
             const lo = quantile(sorted, 0.025);
@@ -246,17 +276,13 @@ export function runRecovery(config: RecoveryConfig): RecoveryResult {
         }
         const pBranchLenCI = countedBranches > 0 ? covered / countedBranches : NaN;
 
-        // ---- Metric (c): fraction of truth columns present in any sample. ----
-        // "Column" = bitvector over the leaf set (1 = leaf present in column).
-        // For each truth column, check whether at least one sample contains
-        // a column with the same bitvector.
-        const leafSet = new Set<Node>();
-        for (let i = 0; i < config.nLeaves; i++) leafSet.add(i);
-        const truthMSA = BuildMSA(truthHistory);
+        // ---- Metric (c): pooled fraction of truth columns present. ----
         const sampleColKeys = new Set<string>();
-        for (const h of samples) {
-            const msa = BuildMSA(h);
-            for (const col of msa) sampleColKeys.add(leafBitvecKey(col, leafSet));
+        for (const samples of allSamples) {
+            for (const h of samples) {
+                const msa = BuildMSA(h);
+                for (const col of msa) sampleColKeys.add(leafBitvecKey(col, leafSet));
+            }
         }
         let colHits = 0;
         for (const col of truthMSA) {
@@ -265,19 +291,26 @@ export function runRecovery(config: RecoveryConfig): RecoveryResult {
         }
         const pAlignColumn = truthMSA.length > 0 ? colHits / truthMSA.length : NaN;
 
+        // ---- Convergence diagnostics: R̂ on logL and on topo indicator. ----
+        const rHatLL = numChains >= 2 ? rHat(allLogL) : NaN;
+        const rHatTopo = numChains >= 2 ? rHat(allTopoIndicator) : NaN;
+        const meanEssLL = allEssLogL.reduce((s, v) => s + v, 0) / allEssLogL.length;
+
         replicates.push({
             replicate: r,
             truthNewick,
             truthLogLikelihood: truthLL,
             truthMeanSeqLen: meanSeqLen,
-            nPostBurnInSamples: nSamples,
+            nChains: numChains,
+            nPostBurnInSamplesPerChain: nPerChain,
             pTruthTopology,
             pBranchLenCI,
             pAlignColumn,
+            rHatLogLikelihood: rHatLL,
+            rHatTruthTopoIndicator: rHatTopo,
+            essLogLikelihood: meanEssLL,
             elapsedMs: Date.now() - repT0,
         });
-        // Silence unused-import warning for logSumExp until additional
-        // metrics need it.
         void logSumExp;
     }
 

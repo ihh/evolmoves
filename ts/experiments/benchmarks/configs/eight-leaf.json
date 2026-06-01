@@ -20,5 +20,6 @@
     "subtreeExpansionProb": 0.6,
     "bandWidth": 20,
     "logScaleBound": 0.0,
-    "seedBase": 20260601
+    "seedBase": 20260601,
+    "numChains": 4
 }
