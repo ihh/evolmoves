@@ -168,6 +168,29 @@ function topoAlignKey(h: History, leafMap: Map<string, number>, leafSet: Set<num
     return `${topologyKey(h, leafSet)}::${leafAlignmentKey(h, leafMap)}`;
 }
 
+/**
+ * Branch-length fingerprint for fine-binned stateKey, used when the
+ * move kernel changes continuous branch lengths (PG/PGA).  Bin each
+ * branch length to a precision such that `logπ` is approximately
+ * constant within each bin.  0.01 nat resolution is empirically
+ * adequate on small fixtures.
+ */
+function branchLengthBin(h: History, precision: number): string {
+    const lens: [string, number][] = [];
+    for (const bk of h.tree) {
+        const l = h.branchLength.get(bk)!;
+        const binned = Math.round(l / precision) * precision;
+        lens.push([bk, binned]);
+    }
+    lens.sort((a, b) => a[0].localeCompare(b[0]));
+    return lens.map(([bk, l]) => `${bk}=${l.toFixed(4)}`).join(',');
+}
+
+/** Topology + alignment + binned branch lengths, for PG/PGA. */
+function topoAlignBranchLenKey(h: History, leafMap: Map<string, number>, leafSet: Set<number>, blPrecision: number): string {
+    return `${topologyKey(h, leafSet)}::${leafAlignmentKey(h, leafMap)}::${branchLengthBin(h, blPrecision)}`;
+}
+
 interface ChainResult {
     visits: Map<string, number>;
     visits_logPi: Map<string, number>;
@@ -436,14 +459,23 @@ function setupThreeLeafFixture(): {
     return { h0, params, targetLogLik, leafMap, leafSet };
 }
 
+// PG/PGA change continuous branch lengths via `ℓ_lm = u · ℓ_ln`, so
+// a (topology, alignment) state aggregates many distinct full
+// configurations with different `logπ`.  Compare visit counts to
+// `logπ` at a single point would be wildly off (`logπ` range up to
+// 10+ nats within a stateKey on this fixture).  Solution: include
+// branch lengths in the stateKey at fine binning (`0.01` units) so
+// `logπ` is approximately constant within each bin.
+const BL_PRECISION = 0.01;
+
 describe('Per-state DB: PruneGraft on 3-leaf 01v10v1', () => {
-    it('visit ratios on top-20 states match target ratios within CI', () => {
+    it('visit ratios on top-20 (topology, alignment, binned branch lengths) states match target ratios within CI', () => {
         const { h0, params, targetLogLik, leafMap, leafSet } = setupThreeLeafFixture();
         const N = 100_000;
         const BURN = 2_000;
         const result = runIsolatedChain(
             h0,
-            (h) => topoAlignKey(h, leafMap, leafSet),
+            (h) => topoAlignBranchLenKey(h, leafMap, leafSet, BL_PRECISION),
             targetLogLik,
             (rng, current) => {
                 const endpoints = pickPruneGraftEndpoints(rng, current);
@@ -465,13 +497,13 @@ describe('Per-state DB: PruneGraft on 3-leaf 01v10v1', () => {
 });
 
 describe('Per-state DB: PruneGraftAlign on 3-leaf 01v10v1', () => {
-    it('visit ratios on top-20 states match target ratios within CI', () => {
+    it('visit ratios on top-20 (topology, alignment, binned branch lengths) states match target ratios within CI', () => {
         const { h0, params, targetLogLik, leafMap, leafSet } = setupThreeLeafFixture();
         const N = 100_000;
         const BURN = 2_000;
         const result = runIsolatedChain(
             h0,
-            (h) => topoAlignKey(h, leafMap, leafSet),
+            (h) => topoAlignBranchLenKey(h, leafMap, leafSet, BL_PRECISION),
             targetLogLik,
             (rng, current) => {
                 const endpoints = pickPruneGraftEndpoints(rng, current);
