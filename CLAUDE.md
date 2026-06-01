@@ -292,6 +292,21 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
   `TreeScaling` and `BranchSliding` still return only the proposal-
   density Q-ratio and the runner adds the target ratio for them.
 
+- ~~**SBC failure on PGA / mixed AS+PG+PGA.**~~ **RESOLVED 2026-06-01.**
+  Was a test-setup manifold mismatch, not a kernel bug.  PGA and PG
+  exactly preserve the total tree branch length while varying
+  individual branches, so the chain's stationary marginal over
+  `BranchLengthMap` lives on the constant-T simplex.  The simulator
+  was pinning bls at a fixed corner of that simplex every replicate,
+  so SBC ranked the truth's logL against draws from a different
+  distribution.  Fixed by `sampleBranchLengthsPerReplicate: true`
+  on `SBCConfig` (uses `sampleUniformSimplex` in `mathutil.ts`).
+  PGA-only chi²(logL) 13.33→5.67; mixed AS+PG+PGA chi²(logL)
+  19.00→4.00 at R=30, N=5000, seedBase=20260531.  Per-state DB
+  with fine bl-binning was already passing for PGA/PG (commit
+  49d9c2a), so the kernel-correctness conclusion is robust across
+  two independent diagnostic frameworks.
+
 ### Tests Not Yet Written (commented-out placeholders in mcmc.test.ts:521-583)
 The following MCMC functions are implemented but lack dedicated test cases:
 - `AlignNodes` - integration test aligning two subtrees
