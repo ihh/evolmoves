@@ -209,6 +209,22 @@ export const enum CondPairStateIndex {
  *  {@link ComposeTriadPath} to preserve the J/I distinction. */
 export type CondPairStatePath = CondPairStateIndex[];
 
+/** Cardinality of {@link CondPairStateIndex} (= 6).  Use this anywhere
+ *  a DP needs to allocate a state-indexed table whose width is
+ *  independent of the integer values assigned to individual states. */
+export const NUM_COND_STATES: Integer = 6;
+
+/** Non-end states of the 6-state TKF92 conditional pair HMM, ordered
+ *  arbitrarily.  Convenient for `for (const s of COND_NONEND)` loops
+ *  in 2-branch DP code. */
+export const COND_NONEND: CondPairStateIndex[] = [
+    CondPairStateIndex.CondPairStateS,
+    CondPairStateIndex.CondPairStateM,
+    CondPairStateIndex.CondPairStateI,
+    CondPairStateIndex.CondPairStateD,
+    CondPairStateIndex.CondPairStateJ,
+];
+
 /**
  * Conditional pairwise HMM for the TKF92 model.
  *

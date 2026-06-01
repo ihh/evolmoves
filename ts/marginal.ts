@@ -25,7 +25,7 @@
  * multi-leaf case (Felsenstein pruning + alignment marginalisation
  * jointly) are not implemented here — both are open work.
  */
-import { TKF92CondPairHMM, CondPairStateIndex, TKF92Params } from './tkf';
+import { TKF92CondPairHMM, CondPairStateIndex, NUM_COND_STATES, COND_NONEND, TKF92Params } from './tkf';
 import { SmideForwardMatrix } from './smide';
 import { FullEnvelope } from './envelope';
 import { Real, Integer, RandomNumberGenerator } from './mathutil';
@@ -270,19 +270,15 @@ export function unaryCondForwardLogProb(
     return condForwardLogProb(params, t, seqAnc, seqDesc, 1);
 }
 
-/**
- * Cond pair HMM state indices (6-state: S, M, J, I, D, E).
- * The 6-state form matches the proper TKF92 conditional WFST; the J
- * state is the pre-immortal-link insert reachable only at k=0.
- */
+// Module-level CondPair index aliases for readability inside the 2-leaf
+// DP below.  `NUM_COND_STATES` and `COND_NONEND` are imported from `tkf.ts`
+// (single source of truth).
 const S = CondPairStateIndex.CondPairStateS;
 const M = CondPairStateIndex.CondPairStateM;
 const J = CondPairStateIndex.CondPairStateJ;
 const I = CondPairStateIndex.CondPairStateI;
 const D = CondPairStateIndex.CondPairStateD;
 const E = CondPairStateIndex.CondPairStateE;
-const COND_NONEND = [S, M, J, I, D];
-const NUM_COND_STATES = 6;
 
 /**
  * Marginal log P(seq_A, seq_B | (A:t_A, B:t_B);, params) for an
