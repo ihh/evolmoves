@@ -42,16 +42,20 @@ function main() {
 
     console.log(`# Elapsed: ${elapsed.toFixed(1)} s`);
     console.log('');
-    console.log('Replicate | mean_seq_len | n_samples | p_truth_topo | p_bl_CI | p_align_col | logL_truth');
-    console.log('----------|--------------|-----------|--------------|---------|-------------|-----------');
+    console.log('Rep | mean_len | chains | n/chain | p_topo | p_bl_CI | p_col | rHat_LL | rHat_topo | ESS_LL | logL_truth');
+    console.log('----|----------|--------|---------|--------|---------|-------|---------|-----------|--------|------------');
     for (const r of result.replicates) {
         console.log(
-            `      ${r.replicate.toString().padStart(2)} | ` +
-            `${r.truthMeanSeqLen.toFixed(1).padStart(12)} | ` +
-            `${r.nPostBurnInSamples.toString().padStart(9)} | ` +
-            `${r.pTruthTopology.toFixed(3).padStart(12)} | ` +
+            ` ${r.replicate.toString().padStart(2)} | ` +
+            `${r.truthMeanSeqLen.toFixed(1).padStart(8)} | ` +
+            `${r.nChains.toString().padStart(6)} | ` +
+            `${r.nPostBurnInSamplesPerChain.toString().padStart(7)} | ` +
+            `${r.pTruthTopology.toFixed(3).padStart(6)} | ` +
             `${r.pBranchLenCI.toFixed(3).padStart(7)} | ` +
-            `${r.pAlignColumn.toFixed(3).padStart(11)} | ` +
+            `${r.pAlignColumn.toFixed(3).padStart(5)} | ` +
+            `${r.rHatLogLikelihood.toFixed(2).padStart(7)} | ` +
+            `${r.rHatTruthTopoIndicator.toFixed(2).padStart(9)} | ` +
+            `${r.essLogLikelihood.toFixed(1).padStart(6)} | ` +
             `${r.truthLogLikelihood.toFixed(2).padStart(9)}`,
         );
     }
@@ -60,10 +64,16 @@ function main() {
     const pTopo = meanSE(result.replicates.map(x => x.pTruthTopology));
     const pBl = meanSE(result.replicates.map(x => x.pBranchLenCI));
     const pCol = meanSE(result.replicates.map(x => x.pAlignColumn));
+    const rhLL = meanSE(result.replicates.map(x => x.rHatLogLikelihood));
+    const rhTopo = meanSE(result.replicates.map(x => x.rHatTruthTopoIndicator));
+    const essLL = meanSE(result.replicates.map(x => x.essLogLikelihood));
     console.log('Aggregate (mean ± SE over replicates):');
-    console.log(`  p_truth_topology = ${pTopo.mean.toFixed(3)} ± ${pTopo.se.toFixed(3)} (n=${pTopo.n})`);
-    console.log(`  p_bl_CI          = ${pBl.mean.toFixed(3)} ± ${pBl.se.toFixed(3)} (n=${pBl.n})`);
-    console.log(`  p_align_column   = ${pCol.mean.toFixed(3)} ± ${pCol.se.toFixed(3)} (n=${pCol.n})`);
+    console.log(`  p_truth_topology     = ${pTopo.mean.toFixed(3)} ± ${pTopo.se.toFixed(3)} (n=${pTopo.n})`);
+    console.log(`  p_bl_CI              = ${pBl.mean.toFixed(3)} ± ${pBl.se.toFixed(3)} (n=${pBl.n})`);
+    console.log(`  p_align_column       = ${pCol.mean.toFixed(3)} ± ${pCol.se.toFixed(3)} (n=${pCol.n})`);
+    console.log(`  R̂(logL)             = ${rhLL.mean.toFixed(3)} ± ${rhLL.se.toFixed(3)} (n=${rhLL.n})`);
+    console.log(`  R̂(truth_topo_ind)   = ${rhTopo.mean.toFixed(3)} ± ${rhTopo.se.toFixed(3)} (n=${rhTopo.n})`);
+    console.log(`  ESS(logL) per chain  = ${essLL.mean.toFixed(1)} ± ${essLL.se.toFixed(1)} (n=${essLL.n})`);
 }
 
 main();
