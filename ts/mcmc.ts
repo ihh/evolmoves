@@ -1282,6 +1282,34 @@ export interface AlignSubtreeIterRecord {
   };
 }
 
+export type PruneGraftAlignBreakdown = {
+  /** `log p_2` — forward `\samplepaths` density on the old subtree
+   *  branches `{(i,j), (j,k), (j,x)}`. */
+  logProbSampledPathsFwd: Real;
+  /** `log p_1` — reverse `\sampledpathsprob` density on the new
+   *  subtree branches `{(l,m), (m,n), (m,x)}`. */
+  logProbSampledPathsRev: Real;
+  /** `log h_1` — forward `\splitandalign` density. */
+  logProbSplit: Real;
+  /** `log h_2` — reverse `\splitandalignprob` density. */
+  logProbSplitPrime: Real;
+  /** `log \targetdistribution(history)`. */
+  logTargetHistory: Real;
+  /** `log \targetdistribution(history')`. */
+  logTargetHistoryPrime: Real;
+};
+
+export type PruneGraftBreakdown = {
+  /** `log h_1` — forward `\samplemidpointalignprob` evaluated at h'. */
+  logProb_h1: Real;
+  /** `log h_2` — reverse `\samplemidpointalignprob` evaluated at h. */
+  logProb_h2: Real;
+  /** `log \targetdistribution(history)`. */
+  logTargetHistory: Real;
+  /** `log \targetdistribution(history')`. */
+  logTargetHistoryPrime: Real;
+};
+
 export type AlignSubtreeBreakdown = {
   /** `log P(ψ | history)` for the initial `SamplePaths` call.  This is
    *  the forward-direction Q-density factor `p_2` in the LaTeX spec
@@ -1851,7 +1879,7 @@ export function PruneGraftAlign(
   l_mx: BranchLength,
   bandWidth: Integer,
   params: TKF92Params
-): { h_prime: History; logHastingsRatio: Real } {
+): { h_prime: History; logHastingsRatio: Real; breakdown: PruneGraftAlignBreakdown } {
   // Extract components of the history
   const { branchLength, pairwise, seqLen, tree } = history;
 
@@ -1950,12 +1978,23 @@ export function PruneGraftAlign(
   // `\prunegraftalign` algorithm.  The runner does not add a further
   // target-ratio on top.
   const logTarget = makeTKFLogLikelihood(params);
+  const logTargetHistory = logTarget(history);
+  const logTargetHistoryPrime = logTarget(h_prime);
   const logHastingsRatio =
     (logProbSplitPrime - logProbSplit) +
     (logProbSampledPathsPrime - logProbSampledPaths) +
-    (logTarget(h_prime) - logTarget(history));
+    (logTargetHistoryPrime - logTargetHistory);
 
-  return { h_prime, logHastingsRatio };
+  const breakdown: PruneGraftAlignBreakdown = {
+    logProbSampledPathsFwd: logProbSampledPaths,
+    logProbSampledPathsRev: logProbSampledPathsPrime,
+    logProbSplit,
+    logProbSplitPrime,
+    logTargetHistory,
+    logTargetHistoryPrime,
+  };
+
+  return { h_prime, logHastingsRatio, breakdown };
 }
 
 
@@ -2009,10 +2048,16 @@ export function PruneGraft(
   l_lm: BranchLength,
   l_mx: BranchLength,
   params: TKF92Params
-): { h_prime: History; logHastingsRatio: Real } {
+): { h_prime: History; logHastingsRatio: Real; breakdown: PruneGraftBreakdown } {
   // Default to a null move
   let h_prime = history;
   let logHastingsRatio: Real = 0;
+  let breakdown: PruneGraftBreakdown = {
+    logProb_h1: 0,
+    logProb_h2: 0,
+    logTargetHistory: 0,
+    logTargetHistoryPrime: 0,
+  };
 
   // Extract components of the history
   const { tree, pairwise } = history;
@@ -2087,10 +2132,18 @@ export function PruneGraft(
       // Returns the FULL M-H acceptance log-ratio, matching the LaTeX
       // `\prunegraft` algorithm.
       const logTarget = makeTKFLogLikelihood(params);
+      const logTargetHistory = logTarget(history);
+      const logTargetHistoryPrime = logTarget(h_prime);
       logHastingsRatio =
-        (log_h2 - log_h1) + (logTarget(h_prime) - logTarget(history));
+        (log_h2 - log_h1) + (logTargetHistoryPrime - logTargetHistory);
+      breakdown = {
+        logProb_h1: log_h1,
+        logProb_h2: log_h2,
+        logTargetHistory,
+        logTargetHistoryPrime,
+      };
     }
   }
 
-  return { h_prime, logHastingsRatio };
+  return { h_prime, logHastingsRatio, breakdown };
 }
