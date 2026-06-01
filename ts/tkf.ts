@@ -184,16 +184,23 @@ export class TKF92JointPairHMM extends SmidePairHMM {
  * "pre-immortal-link" insert state, reachable only from S; I is the
  * "post-immortal-link" insert state, reachable from M, I, D.
  *
+ * Numbering: S, M, I, D, E mirror their {@link SmideStateIndex}
+ * counterparts (0..4) so a CondPair index accidentally cast to a Smide
+ * index keeps the same semantics for the shared five states.  J is at
+ * index 5 (non-overlapping with Smide) so any leakage of a J state
+ * through a Smide code path is detectable: Smide-sized lookup tables
+ * have length 5 and will fault or be obviously out of range.
+ *
  * See LaTeX §"TKF92 conditional pair HMM transition matrix"
  * (`\seclabel{tkfcondmatrix}`).
  */
 export const enum CondPairStateIndex {
     CondPairStateS = 0,
     CondPairStateM = 1,
-    CondPairStateJ = 2,
-    CondPairStateI = 3,
-    CondPairStateD = 4,
-    CondPairStateE = 5,
+    CondPairStateI = 2,
+    CondPairStateD = 3,
+    CondPairStateE = 4,
+    CondPairStateJ = 5,
 }
 
 /** Path through the 6-state TKF92 conditional pair HMM (S, M, J, I, D, E),
@@ -238,60 +245,53 @@ export class TKF92CondPairHMM implements PairHMM {
         const oneMinusGamma = 1 - gamma;
         const oneMinusAlpha = 1 - alpha;
 
-        // 6×6 transition matrix.  Columns/rows: S, M, J, I, D, E.
-        // Structural zeros: S cannot reach I; M, I, D cannot reach J;
-        // J → I and I → J are both 0.  See LaTeX §"TKF92 conditional
-        // pair HMM transition matrix" for the derivation.
-        const T: Real[][] = [
-            // S row: WFST entries with κ-divisor for M/D, 1-κ for E.
-            [
-                0,
-                oneMinusBeta * alpha,                                       // S → M
-                beta,                                                       // S → J
-                0,                                                          // S → I  (structural zero)
-                oneMinusBeta * oneMinusAlpha,                               // S → D
-                oneMinusBeta,                                               // S → E
-            ],
-            // M row: ν-divisor for M/D, 1 for E (= (1-r)(1-β)(1-κ)/(1-ν)).
-            [
-                0,
-                (r + oneMinusR * oneMinusBeta * kappa * alpha) / nu,        // M → M
-                0,                                                          // M → J  (structural zero)
-                oneMinusR * beta,                                           // M → I
-                (oneMinusR * oneMinusBeta * kappa * oneMinusAlpha) / nu,    // M → D
-                oneMinusBeta,                                               // M → E
-            ],
-            // J row: no κ/ν factor on M/D (κ canceled by singlet's pre-emit divisor);
-            // J → E carries factor (1-r) (from (1-κ) divisor at start).
-            [
-                0,
-                oneMinusR * oneMinusBeta * alpha,                           // J → M
-                r + oneMinusR * beta,                                       // J → J  (self-loop)
-                0,                                                          // J → I  (structural zero)
-                oneMinusR * oneMinusBeta * oneMinusAlpha,                   // J → D
-                oneMinusR * oneMinusBeta,                                   // J → E
-            ],
-            // I row: identical to standard 5-state I row.
-            [
-                0,
-                (oneMinusR * oneMinusBeta * kappa * alpha) / nu,            // I → M
-                0,                                                          // I → J  (structural zero)
-                r + oneMinusR * beta,                                       // I → I  (self-loop)
-                (oneMinusR * oneMinusBeta * kappa * oneMinusAlpha) / nu,    // I → D
-                oneMinusBeta,                                               // I → E
-            ],
-            // D row: standard, ν-divisor for M/D self-loop, 1-γ for E.
-            [
-                0,
-                (oneMinusR * oneMinusGamma * kappa * alpha) / nu,           // D → M
-                0,                                                          // D → J  (structural zero)
-                oneMinusR * gamma,                                          // D → I
-                (r + oneMinusR * oneMinusGamma * kappa * oneMinusAlpha) / nu, // D → D
-                oneMinusGamma,                                              // D → E
-            ],
-            // E row: absorbing.
-            [0, 0, 0, 0, 0, 0],
-        ];
+        // 6×6 transition matrix.  Filled by enum-name so the storage is
+        // independent of the integer values in CondPairStateIndex (the
+        // S/M/I/D/E indices mirror Smide and J is at 5 to avoid the
+        // J-vs-I confusion that historically caused bugs).  Structural
+        // zeros: S cannot reach I; M, I, D cannot reach J; J → I and
+        // I → J are both 0.  See LaTeX §"TKF92 conditional pair HMM
+        // transition matrix" for the derivation.
+        const S = CondPairStateIndex.CondPairStateS;
+        const M = CondPairStateIndex.CondPairStateM;
+        const J = CondPairStateIndex.CondPairStateJ;
+        const I = CondPairStateIndex.CondPairStateI;
+        const D = CondPairStateIndex.CondPairStateD;
+        const E = CondPairStateIndex.CondPairStateE;
+        const T: Real[][] = Array.from({ length: 6 }, () => new Array<Real>(6).fill(0));
+
+        // S row: WFST entries with κ-divisor for M/D, 1-κ for E.
+        T[S][M] = oneMinusBeta * alpha;
+        T[S][J] = beta;
+        T[S][D] = oneMinusBeta * oneMinusAlpha;
+        T[S][E] = oneMinusBeta;
+
+        // M row: ν-divisor for M/D, 1 for E (= (1-r)(1-β)(1-κ)/(1-ν)).
+        T[M][M] = (r + oneMinusR * oneMinusBeta * kappa * alpha) / nu;
+        T[M][I] = oneMinusR * beta;
+        T[M][D] = (oneMinusR * oneMinusBeta * kappa * oneMinusAlpha) / nu;
+        T[M][E] = oneMinusBeta;
+
+        // J row: no κ/ν factor on M/D (κ canceled by singlet's pre-emit divisor);
+        // J → E carries factor (1-r) (from (1-κ) divisor at start).
+        T[J][M] = oneMinusR * oneMinusBeta * alpha;
+        T[J][J] = r + oneMinusR * beta;                                     // self-loop
+        T[J][D] = oneMinusR * oneMinusBeta * oneMinusAlpha;
+        T[J][E] = oneMinusR * oneMinusBeta;
+
+        // I row: identical to standard 5-state I row.
+        T[I][M] = (oneMinusR * oneMinusBeta * kappa * alpha) / nu;
+        T[I][I] = r + oneMinusR * beta;                                     // self-loop
+        T[I][D] = (oneMinusR * oneMinusBeta * kappa * oneMinusAlpha) / nu;
+        T[I][E] = oneMinusBeta;
+
+        // D row: standard, ν-divisor for M/D self-loop, 1-γ for E.
+        T[D][M] = (oneMinusR * oneMinusGamma * kappa * alpha) / nu;
+        T[D][I] = oneMinusR * gamma;
+        T[D][D] = (r + oneMinusR * oneMinusGamma * kappa * oneMinusAlpha) / nu;
+        T[D][E] = oneMinusGamma;
+
+        // E row: absorbing (already all-zeros).
 
         this.t = T;
         this.subEmit = probs.exp_Qt;
