@@ -1,0 +1,24 @@
+{
+    "name": "eight-leaf",
+    "description": "8-leaf cell, λ=0.45/μ=0.5, tree height 2.0. Topology space is 10395 unrooted bifurcating (vs 3 for 4 leaves); 'random' baseline is ~9.6×10⁻⁵, so p_truth_topology >> that is a meaningful recovery claim.",
+    "R": 4,
+    "nLeaves": 8,
+    "treeHeight": 2.0,
+    "lambda": 0.45,
+    "mu": 0.5,
+    "r": 0.5,
+    "numIterations": 5000,
+    "burnIn": 1000,
+    "thinning": 50,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.0,
+        "branchSlide": 0.0
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.0,
+    "seedBase": 20260601
+}
