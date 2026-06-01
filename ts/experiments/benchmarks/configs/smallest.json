@@ -1,0 +1,24 @@
+{
+    "name": "smallest",
+    "description": "Smallest Tier 2.1 cell: 4-leaf, tree-height 1.0, λ=0.3 μ=0.4 r=0.5, DNA. R=4 replicates, 5000 iter, burn 1000, thin 50.",
+    "R": 4,
+    "nLeaves": 4,
+    "treeHeight": 1.0,
+    "lambda": 0.3,
+    "mu": 0.4,
+    "r": 0.5,
+    "numIterations": 5000,
+    "burnIn": 1000,
+    "thinning": 50,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.0,
+        "branchSlide": 0.0
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.0,
+    "seedBase": 20260601
+}

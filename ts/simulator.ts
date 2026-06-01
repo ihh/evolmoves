@@ -157,15 +157,16 @@ export function ForwardSampleBranch(
     // Pre-compute log T with -Infinity for zero entries.
     const logT: Real[][] = T.map(row => row.map(w => w > 0 ? Math.log(w) : -Infinity));
 
-    // logF[i][j][k] for k ∈ {S,M,J,I,D}.  E is computed separately at i=Lx.
-    // J is only reachable at i=0 (no ancestor consumed yet); other cells
-    // will have logF[i][j][J] = -Inf, which is harmless.
+    // logF[i][j][k] indexed by k ∈ CondPairStateIndex.  We allocate
+    // 6 slots (NUM_COND_STATES) so any enum value is in range — the
+    // E slot stays at -Inf throughout (E is computed separately at
+    // i=Lx) and J is only populated at i=0.
     const NEG_INF = -Infinity;
     const logF: Real[][][] = new Array(Lx + 1);
     for (let i = 0; i <= Lx; i++) {
         logF[i] = new Array(Ly + 1);
         for (let j = 0; j <= Ly; j++) {
-            logF[i][j] = [NEG_INF, NEG_INF, NEG_INF, NEG_INF, NEG_INF];
+            logF[i][j] = [NEG_INF, NEG_INF, NEG_INF, NEG_INF, NEG_INF, NEG_INF];
         }
     }
     logF[0][0][S] = 0;
