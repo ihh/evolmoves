@@ -25,16 +25,16 @@
  */
 
 import { Integer, Real, sampleUniformSimplex, logSumExp } from '../../mathutil';
-import { Node, Tree, BranchKey, BranchLengthMap, makeBranchKey, treeToNewick } from '../../tree';
+import { Node, Tree, BranchKey, BranchLengthMap, makeBranchKey, parseBranch, GetTreeNodes, degree, treeToNewick } from '../../tree';
 import { NodeNameMap, MSA, MSAColumn } from '../../msa';
-import { History, BuildMSA } from '../../history';
+import { History, BuildMSA, isValidHistory } from '../../history';
 import { TKF92Params } from '../../tkf';
 import { DenseRateMatrix } from '../../submat';
 import { Alphabet, createDummyAlphabetMapping } from '../../sequence';
 import { MCMCConfig, MCMCMoveWeights, runMCMC } from '../../mcmc-runner';
 import { SimulateHistory } from '../../simulator';
 import { robinsonFouldsDistance, effectiveSampleSize, rHat } from '../../diagnostics';
-import { makeTKFLogLikelihood } from '../../mcmc';
+import { makeTKFLogLikelihood, PruneGraftAlign } from '../../mcmc';
 import { seededRNG } from '../../rng';
 
 const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
@@ -112,6 +112,116 @@ export interface RecoveryConfig {
     seedBase: Integer;
     /** Chains per replicate.  ≥2 enables R̂; default 1 if omitted. */
     numChains?: Integer;
+    /**
+     * If > 0, apply this many random PGA moves (force-accepted on
+     * validity) to the truth history before handing it to the chain.
+     * Displaces the chain start away from truth so that recovery is a
+     * genuine test of "can the chain find truth from a wrong starting
+     * point" rather than "does the chain stay at truth".  Random PGA
+     * changes topology, branch lengths, and alignments simultaneously.
+     */
+    initPerturbationMoves?: Integer;
+}
+
+/** Reachable nodes from `start` in `tree`, NOT using `excludedEdge`.  Duplicate
+ *  of mcmc-runner's private `reachableFromExcludingEdge` — kept local to avoid
+ *  refactoring that file just to expose this helper. */
+function reachableSet(tree: Tree, start: Node, excludedEdge: BranchKey): Set<Node> {
+    const visited = new Set<Node>([start]);
+    const queue: Node[] = [start];
+    while (queue.length > 0) {
+        const u = queue.shift()!;
+        for (const bk of tree) {
+            if (bk === excludedEdge) continue;
+            const [a, b] = parseBranch(bk);
+            const v = a === u ? b : (b === u ? a : null);
+            if (v !== null && !visited.has(v)) { visited.add(v); queue.push(v); }
+        }
+    }
+    return visited;
+}
+
+/** Pick endpoints for one random PGA proposal on `h`, matching the runner's
+ *  endpoint-picking logic in `tryPruneGraftMove`.  Returns null if no valid
+ *  configuration exists from the random choices made. */
+function pickPgaEndpoints(rng: () => Real, h: History): {
+    i: Node; j: Node; x: Node; l: Node; n: Node; l_lm: Real; l_mx: Real;
+} | null {
+    const internal: Node[] = [];
+    for (const node of GetTreeNodes(h.tree)) {
+        if (degree(node, h.tree) >= 3) internal.push(node);
+    }
+    if (internal.length === 0) return null;
+    const j = internal[Math.floor(rng() * internal.length)];
+    const neighbors: Node[] = [];
+    for (const bk of h.tree) {
+        const [u, v] = parseBranch(bk);
+        if (u === j) neighbors.push(v);
+        else if (v === j) neighbors.push(u);
+    }
+    if (neighbors.length < 3) return null;
+    const x = neighbors[Math.floor(rng() * neighbors.length)];
+    const reachableFromJSansX = reachableSet(h.tree, j, makeBranchKey(j, x));
+    const candidates: BranchKey[] = [];
+    for (const bk of h.tree) {
+        const [u, v] = parseBranch(bk);
+        if (u === j || v === j) continue;
+        if (!reachableFromJSansX.has(u) || !reachableFromJSansX.has(v)) continue;
+        candidates.push(bk);
+    }
+    if (candidates.length === 0) return null;
+    const targetBranch = candidates[Math.floor(rng() * candidates.length)];
+    const [tA, tB] = parseBranch(targetBranch);
+    let i: Node | null = null;
+    for (const nb of neighbors) {
+        if (nb === x) continue;
+        const reach = reachableSet(h.tree, nb, makeBranchKey(j, nb));
+        if (reach.has(tA) || reach.has(tB)) { i = nb; break; }
+    }
+    if (i === null) return null;
+    const reachableFromJ = reachableSet(h.tree, j, targetBranch);
+    let l: Node, n: Node;
+    if (reachableFromJ.has(tA)) { l = tA; n = tB; }
+    else if (reachableFromJ.has(tB)) { l = tB; n = tA; }
+    else return null;
+    const l_ln = h.branchLength.get(targetBranch)!;
+    const u_frac = rng();
+    const l_lm = u_frac * l_ln;
+    const l_jx = h.branchLength.get(makeBranchKey(j, x))!;
+    const l_mx = l_jx;
+    return { i, j, x, l, n, l_lm, l_mx };
+}
+
+/**
+ * Apply `numMoves` random PGA moves to `start` (force-accepted on validity).
+ * Used to displace the chain's initial history from truth for NJ-style
+ * recovery experiments.  Up to 10 endpoint-pick retries per requested move
+ * to handle proposals that fail validity / picker rejection.
+ */
+export function displaceHistory(
+    rng: () => Real, start: History, numMoves: Integer, params: TKF92Params, bandWidth: Integer,
+): History {
+    let h = start;
+    let made = 0;
+    let attempts = 0;
+    const maxAttempts = numMoves * 10;
+    while (made < numMoves && attempts < maxAttempts) {
+        attempts++;
+        const ep = pickPgaEndpoints(rng, h);
+        if (!ep) continue;
+        const { i, j, x, l, n, l_lm, l_mx } = ep;
+        let prop;
+        try {
+            prop = PruneGraftAlign(rng, i, j, x, l, n, h, l_lm, l_mx, bandWidth, params);
+        } catch {
+            continue;
+        }
+        if (!isValidHistory(prop.h_prime)) continue;
+        if (!Number.isFinite(prop.logHastingsRatio)) continue;
+        h = prop.h_prime;
+        made++;
+    }
+    return h;
 }
 
 export interface RecoveryReplicate {
@@ -161,6 +271,7 @@ export function runRecovery(config: RecoveryConfig): RecoveryResult {
     const logL = makeTKFLogLikelihood(params);
 
     const numChains = config.numChains ?? 1;
+    const initPerturbMoves = config.initPerturbationMoves ?? 0;
 
     for (let r = 0; r < config.R; r++) {
         const repT0 = Date.now();
@@ -221,7 +332,19 @@ export function runRecovery(config: RecoveryConfig): RecoveryResult {
                 logScaleBound: config.logScaleBound,
                 burnIn: config.burnIn,
             };
-            const mcmcResult = runMCMC(truthHistory, mcmcConfig);
+            // Optional displacement: apply random PGA moves (force-
+            // accepted on validity) before handing the history to the
+            // chain.  Each chain gets its own displacement (different
+            // seed offset) so they start from genuinely different
+            // points and R̂ across chains is a meaningful test.
+            let chainInit = truthHistory;
+            if (initPerturbMoves > 0) {
+                const perturbRng = seededRNG(config.seedBase + 100 * r + 50 + c);
+                chainInit = displaceHistory(
+                    perturbRng, truthHistory, initPerturbMoves, params, config.bandWidth,
+                );
+            }
+            const mcmcResult = runMCMC(chainInit, mcmcConfig);
             const samples = mcmcResult.trace.sampledHistories;
             allSamples.push(samples);
 
