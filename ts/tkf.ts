@@ -583,14 +583,23 @@ export class TriadHMM implements PairHMM {
         }
 
         // Boundary-preserving r-correction at the triad transition level.
-        // Self-loop: t[i][i] ← r + (1-r) · tTKF91[i][i]   (only where the
-        //                                                  TKF91 self-loop
-        //                                                  is non-zero).
+        // Self-loop: t[i][i] ← r + (1-r) · tTKF91[i][i]   for all non-
+        //                                                  terminal states.
         // Off-diag:  t[i][j] ← (1-r) · tTKF91[i][j].
+        // SS (start) and EE (end) are exceptions — both are structural and
+        // get no self-loop r-correction.  The previous guard
+        // `tTKF91Triad[i][i] > 0` was incorrect: at extreme branch lengths
+        // some non-terminal TKF91 self-loops (e.g. MD→MD = P_joint[M][M] ·
+        // P_cond[D][D]) underflow to numerical 0 even though the structural
+        // probability is positive.  The numerical-underflow gate
+        // accidentally excluded those states from the r-correction, leaving
+        // T[MD][MD] = 0 in the resulting triad and producing path-
+        // probability NaNs in long mixed-move chains.
         this.t = Array.from({ length: N }, () => new Array<Real>(N).fill(0));
         for (let i = 0; i < N; i++) {
+            const isTerminal = i === TriadStateIndex.SS || i === TriadStateIndex.EE;
             for (let j = 0; j < N; j++) {
-                if (i === j && tTKF91Triad[i][i] > 0) {
+                if (i === j && !isTerminal) {
                     this.t[i][j] = r + (1 - r) * tTKF91Triad[i][j];
                 } else {
                     this.t[i][j] = (1 - r) * tTKF91Triad[i][j];

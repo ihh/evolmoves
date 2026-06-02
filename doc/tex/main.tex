@@ -1815,11 +1815,17 @@ the 13-state triad set,
 \[
 t^{\mbox{TKF92}}_{kk'} = \left\{
 \begin{array}{ll}
-\fragext + (1-\fragext) \, t^{\mbox{TKF91}}_{kk'} & \mbox{if $k = k'$ (self-loop)} \\
-(1-\fragext) \, t^{\mbox{TKF91}}_{kk'} & \mbox{otherwise}
+\fragext + (1-\fragext) \, t^{\mbox{TKF91}}_{kk'} & \mbox{if $k = k'$ and $k \notin \{\triadstart, \triadend\}$ (self-loop)} \\
+(1-\fragext) \, t^{\mbox{TKF91}}_{kk'} & \mbox{otherwise (including $k = k' \in \{\triadstart, \triadend\}$)}
 \end{array}
 \right.
 \]
+The two structural exceptions are the start state $\triadstart$ and the end
+state $\triadend$: $\triadstart$ has no incoming transitions (so the row is
+moot) and $\triadend$ is absorbing.  Applying the r-correction to either
+would create a non-zero self-loop where the TKF91 base has none structurally,
+breaking start/end semantics; the r-correction is therefore explicitly
+limited to the eleven non-terminal states.
 This preserves row stochasticity wherever the underlying TKF91 row was
 stochastic, and reduces to the TKF91 triad at $\fragext = 0$.  The
 remaining HMM components (state set $\states$, output alphabet $\alphabet$,
