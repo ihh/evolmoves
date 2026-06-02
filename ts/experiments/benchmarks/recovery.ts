@@ -379,6 +379,7 @@ export async function runRecovery(config: RecoveryConfig): Promise<RecoveryResul
 
     for (let r = 0; r < config.R; r++) {
         const repT0 = Date.now();
+        process.stderr.write(`[replicate ${r + 1}/${config.R}] starting\n`);
         // Seed allocation: truth uses seedBase + 100*r; chain k uses
         // seedBase + 100*r + 1 + k.  Spacing of 100 avoids collisions
         // when numChains is bumped.
@@ -506,6 +507,11 @@ export async function runRecovery(config: RecoveryConfig): Promise<RecoveryResul
             essLogLikelihood: meanEssLL,
             elapsedMs: Date.now() - repT0,
         });
+        const repSec = ((Date.now() - repT0) / 1000).toFixed(1);
+        process.stderr.write(
+            `[replicate ${r + 1}/${config.R}] done in ${repSec}s ` +
+            `(pTopo=${pTruthTopology.toFixed(3)}, rHat_LL=${rHatLL.toFixed(2)})\n`,
+        );
         void logSumExp;
     }
 
