@@ -387,6 +387,19 @@ export function ComposeSmideStatePaths(
  * both probability computation and stochastic traceback for sampling
  * alignments from the posterior distribution.
  */
+
+/**
+ * Thrown by `SmideForwardMatrix.traceback` when no positive-probability
+ * candidate cell remains.  MCMC kernels catch this at the move boundary
+ * and treat the move as a rejected proposal (`Q(h'|h) = 0` → reject).
+ */
+export class NoTracebackPathError extends Error {
+    constructor(message: string = 'No valid traceback path found') {
+        super(message);
+        this.name = 'NoTracebackPathError';
+    }
+}
+
 export class SmideForwardMatrix {
   private hmm: SmidePairHMM;
   private x: LogProfile;
@@ -541,7 +554,7 @@ export class SmideForwardMatrix {
         }
       }
       if (candidates.length === 0) {
-        throw new Error('No valid traceback path found');
+        throw new NoTracebackPathError();
       }
       // Compute normalized probabilities in log-space
       const logProbs = candidates.map(c => c.logF + c.logTrans);
