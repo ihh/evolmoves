@@ -9,8 +9,8 @@
   },
   "scripts": {
     "test": "jest",
-    "test:stat": "jest --testPathPattern='_stat_' --testPathIgnorePatterns='/node_modules/'",
-    "test:all": "jest --testPathIgnorePatterns='/node_modules/'",
+    "test:stat": "jest --testPathPattern='_stat_' --testPathIgnorePatterns='/node_modules/|/\\.claude/'",
+    "test:all": "jest --testPathIgnorePatterns='/node_modules/|/\\.claude/'",
     "evolmoves": "npx tsx ts/cli/evolmoves.ts",
     "doc": "npx typedoc --options typedoc.json"
   },
