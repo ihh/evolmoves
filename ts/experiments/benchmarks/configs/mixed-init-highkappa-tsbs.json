@@ -1,0 +1,27 @@
+{
+    "name": "mixed-init-highkappa-tsbs",
+    "description": "K80 + κ=0.98 + TreeScaling + BranchSliding added at modest weight. Same fixture as mixed-init-highkappa; tests whether continuous-only moves help bridge basins.",
+    "R": 4,
+    "nLeaves": 4,
+    "treeHeight": 1.0,
+    "lambda": 0.49,
+    "mu": 0.5,
+    "r": 0.5,
+    "numIterations": 5000,
+    "burnIn": 1000,
+    "thinning": 50,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.5,
+        "branchSlide": 0.5
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.5,
+    "seedBase": 20260601,
+    "numChains": 8,
+    "numDisplacedChains": 4,
+    "initPerturbationMoves": 5
+}
