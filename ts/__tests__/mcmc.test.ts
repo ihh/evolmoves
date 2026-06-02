@@ -7,7 +7,7 @@ import { BranchKey, makeBranchKey, Children, Parent, GetTreeNodes } from '../tre
 import { BuildMSA } from '../history';
 import { RandomNumberGenerator } from '../mathutil';
 import { historyToCigarTree } from '../cigartree';
-import { TKF92Params, TKF92IndelParams, TKF92CondPairHMM, TKF92JointPairHMM, TriadHMM, TriadElim, TriadStateIndex } from '../tkf';
+import { TKF92Params, TKF92IndelParams, TriadHMM, TriadElim, TriadStateIndex } from '../tkf';
 import { SmideStateIndex, SmideStatePath } from '../smide';
 import { DenseRateMatrix } from '../submat';
 
@@ -460,9 +460,7 @@ describe ('MCMC kernel moves', () => {
     //  Path A:  SS->MM->Dm->MM->MM->EE
     //  Path B:  SS->MM->MD->MM->MM->EE
     // We expect the posterior probability to be P(A)/(P(A)+P(B)) = 1/(1+P(B)/P(A)) = 1/(1 + P(MM->MD)*P(MD->MM)/(P(MM->Dm)*P(Dm->MM)))
-    const joint = new TKF92JointPairHMM(tkfParams, 0.99);
-    const cond = new TKF92CondPairHMM(tkfParams, 0.01);
-    const triadHMM = new TriadHMM (joint, cond);
+    const triadHMM = new TriadHMM(tkfParams, 0.99, 0.01);
     const elimHMM = TriadElim(triadHMM);
     const trans = elimHMM.getTransitionMatrix();
 

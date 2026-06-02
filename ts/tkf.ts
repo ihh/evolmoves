@@ -1168,13 +1168,12 @@ function classifyTriadGapState(k: TriadStateIndex): PairHMMStateType {
             return PairHMMStateType.StateTypeM;
         case TriadStateIndex.MD:
         case TriadStateIndex.Ds:
-        case TriadStateIndex.Dj:
         case TriadStateIndex.Dm:
         case TriadStateIndex.Di:
         case TriadStateIndex.Dd:
             return PairHMMStateType.StateTypeD;
         case TriadStateIndex.IM:
-        case TriadStateIndex.sJ:
+        case TriadStateIndex.sI:
         case TriadStateIndex.mI:
         case TriadStateIndex.iI:
             return PairHMMStateType.StateTypeI;
