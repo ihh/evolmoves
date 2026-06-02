@@ -39,12 +39,32 @@ import { seededRNG } from '../../rng';
 
 const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
 
-/** TKF92 params builder.  DNA only for now; off-diagonal substitution
- *  rate at 0.1 (matching the SBC tests' submatrix). */
-export function buildDnaTkfParams(lambda: Real, mu: Real, r: Real): TKF92Params {
+/**
+ * TKF92 params builder.  DNA with K80 (Kimura 2-parameter) substitution:
+ * transitions (A↔G, C↔T) at rate `tsRate`, transversions (the other
+ * four off-diagonal pairs) at rate `tvRate`.  Default `κ_TS/TV = 3` is
+ * the standard biological-data heuristic and gives stronger topology
+ * signal than JC69 at the same divergence — transversions saturate
+ * later than transitions, so their pattern remains informative when
+ * transitions have washed out.
+ *
+ * Equilibrium under K80 is uniform (1/4, 1/4, 1/4, 1/4).
+ */
+export function buildDnaTkfParams(
+    lambda: Real, mu: Real, r: Real,
+    tsRate: Real = 0.3, tvRate: Real = 0.1,
+): TKF92Params {
     const mapping = createDummyAlphabetMapping(dnaAlphabet);
     const matrix = new DenseRateMatrix(mapping);
-    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (i !== j) matrix.setRate(i, j, 0.1);
+    // A=0, C=1, G=2, T=3.  Transitions: 0↔2, 1↔3.  All other pairs are
+    // transversions.
+    const isTransition = (i: Integer, j: Integer): boolean =>
+        (i === 0 && j === 2) || (i === 2 && j === 0)
+     || (i === 1 && j === 3) || (i === 3 && j === 1);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+        if (i === j) continue;
+        matrix.setRate(i, j, isTransition(i, j) ? tsRate : tvRate);
+    }
     matrix.setNegativeDiagonal();
     return { sub: matrix, indel: { lambda, mu, r } };
 }
