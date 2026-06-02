@@ -31,12 +31,15 @@ import { History, BuildMSA, isValidHistory } from '../../history';
 import { TKF92Params } from '../../tkf';
 import { DenseRateMatrix } from '../../submat';
 import { Alphabet, createDummyAlphabetMapping } from '../../sequence';
-import { MCMCConfig, MCMCMoveWeights, runMCMC } from '../../mcmc-runner';
-import { runReplicaMCMC, ReplicaMCMCConfig } from '../../replica-mcmc';
+import { MCMCMoveWeights } from '../../mcmc-runner';
 import { SimulateHistory } from '../../simulator';
-import { robinsonFouldsDistance, effectiveSampleSize, rHat } from '../../diagnostics';
+import { rHat } from '../../diagnostics';
 import { makeTKFLogLikelihood, PruneGraftAlign } from '../../mcmc';
 import { seededRNG } from '../../rng';
+import { spawn } from 'child_process';
+import * as os from 'os';
+import * as fs from 'fs';
+import * as path from 'path';
 
 const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
 
@@ -310,7 +313,55 @@ function quantile(sorted: Real[], q: Real): Real {
     return sorted[lo] * (1 - frac) + sorted[hi] * frac;
 }
 
-export function runRecovery(config: RecoveryConfig): RecoveryResult {
+/** One chain's aggregated metrics, written by recovery-worker.ts. */
+interface ChainOutput {
+    replicateIdx: number;
+    chainIdx: number;
+    isDisplacedChain: boolean;
+    nSamples: number;
+    llTrace: number[];
+    topoIndicator: number[];
+    ess: number;
+    branchSamplesAtTruthTopology: Record<string, number[]>;
+    columnKeys: string[];
+}
+
+/** Spawn one `recovery-worker.ts` subprocess for chain (r, c).  Resolves
+ *  to the worker's JSON output, rejects on non-zero exit. */
+function runChainWorker(
+    config: RecoveryConfig, replicateIdx: Integer, chainIdx: Integer,
+): Promise<ChainOutput> {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'recovery-'));
+    const outputPath = path.join(tmpDir, `r${replicateIdx}-c${chainIdx}.json`);
+    const workerScript = path.resolve(__dirname, 'recovery-worker.ts');
+    const job = { config, replicateIdx, chainIdx, outputPath };
+    return new Promise((resolve, reject) => {
+        const child = spawn('npx', ['tsx', workerScript, JSON.stringify(job)], {
+            stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        let stderr = '';
+        child.stderr.on('data', d => { stderr += String(d); });
+        child.on('error', reject);
+        child.on('exit', code => {
+            if (code !== 0) {
+                reject(new Error(
+                    `chain worker r=${replicateIdx} c=${chainIdx} exited ${code}\n${stderr.slice(-500)}`,
+                ));
+                return;
+            }
+            try {
+                const result = JSON.parse(fs.readFileSync(outputPath, 'utf8')) as ChainOutput;
+                fs.unlinkSync(outputPath);
+                fs.rmdirSync(tmpDir);
+                resolve(result);
+            } catch (e) {
+                reject(e);
+            }
+        });
+    });
+}
+
+export async function runRecovery(config: RecoveryConfig): Promise<RecoveryResult> {
     const replicates: RecoveryReplicate[] = [];
     const t0 = Date.now();
     const params = buildDnaTkfParams(config.lambda, config.mu, config.r);
@@ -363,76 +414,17 @@ export function runRecovery(config: RecoveryConfig): RecoveryResult {
         const truthMSA = BuildMSA(truthHistory);
         const truthBranches = [...tree];
 
-        // Per-chain accumulators.
-        const allSamples: History[][] = [];
-        const allLogL: Real[][] = [];
-        const allTopoIndicator: Real[][] = [];
-        const allEssLogL: Real[] = [];
-
-        for (let c = 0; c < numChains; c++) {
-            const mcmcSeed = config.seedBase + 100 * r + 1 + c;
-            // Chain init: first (numChains - numDisplacedChains) chains
-            // use truth-init; the last numDisplacedChains use displaced
-            // init.  R̂ across all chains is then a mixing test.
-            const isDisplacedChain = c >= numChains - numDisplacedChains;
-            let chainInit = truthHistory;
-            if (isDisplacedChain && initPerturbMoves > 0) {
-                const perturbRng = seededRNG(config.seedBase + 100 * r + 50 + c);
-                chainInit = displaceHistory(
-                    perturbRng, truthHistory, initPerturbMoves, params, config.bandWidth,
-                );
-            }
-            let samples: History[];
-            if (config.temperatures && config.temperatures.length > 1) {
-                if (config.swapInterval === undefined || config.swapInterval <= 0) {
-                    throw new Error('temperatures requires swapInterval > 0');
-                }
-                const replicaConfig: ReplicaMCMCConfig = {
-                    seed: mcmcSeed,
-                    numIterations: config.numIterations,
-                    params,
-                    moveWeights: config.moveWeights,
-                    subtreeExpansionProb: config.subtreeExpansionProb,
-                    bandWidth: config.bandWidth,
-                    thinning: config.thinning,
-                    logScaleBound: config.logScaleBound,
-                    burnIn: config.burnIn,
-                    temperatures: config.temperatures,
-                    swapInterval: config.swapInterval,
-                };
-                const replicaResult = runReplicaMCMC(chainInit, replicaConfig);
-                samples = replicaResult.coldTrace.sampledHistories;
-            } else {
-                const mcmcConfig: MCMCConfig = {
-                    seed: mcmcSeed,
-                    numIterations: config.numIterations,
-                    params,
-                    moveWeights: config.moveWeights,
-                    subtreeExpansionProb: config.subtreeExpansionProb,
-                    bandWidth: config.bandWidth,
-                    thinning: config.thinning,
-                    logScaleBound: config.logScaleBound,
-                    burnIn: config.burnIn,
-                };
-                const mcmcResult = runMCMC(chainInit, mcmcConfig);
-                samples = mcmcResult.trace.sampledHistories;
-            }
-            allSamples.push(samples);
-
-            // Per-sample logL trace (re-evaluate at the target's params).
-            const llTrace = samples.map(h => logL(h));
-            allLogL.push(llTrace);
-            allEssLogL.push(effectiveSampleSize(llTrace));
-
-            // Per-sample 0/1 indicator: 1 if topology == truth.
-            const topoIndicator = samples.map(h => robinsonFouldsDistance(
-                tree, rootNode, nodeName.nodeToName,
-                h.tree, rootNode, h.nodeName.nodeToName,
-            ) === 0 ? 1 : 0);
-            allTopoIndicator.push(topoIndicator);
-        }
-
-        const nPerChain = allSamples.length > 0 ? allSamples[0].length : 0;
+        // Run each chain in its own subprocess.  Each worker regenerates
+        // the truth deterministically from `seedBase + 100*r` (so no
+        // History serialization across IPC) and writes a small JSON of
+        // per-chain aggregated metrics that the parent reads back.
+        const chainOutputs: ChainOutput[] = await Promise.all(
+            Array.from({ length: numChains }, (_, c) => runChainWorker(config, r, c)),
+        );
+        const allLogL: Real[][] = chainOutputs.map(co => co.llTrace);
+        const allTopoIndicator: Real[][] = chainOutputs.map(co => co.topoIndicator);
+        const allEssLogL: Real[] = chainOutputs.map(co => co.ess);
+        const nPerChain = chainOutputs.length > 0 ? chainOutputs[0].nSamples : 0;
 
         // ---- Metric (a): pooled fraction of samples matching truth. ----
         let matchTopo = 0;
@@ -453,18 +445,14 @@ export function runRecovery(config: RecoveryConfig): RecoveryResult {
         const pTruthTopologyDisplaced = totalDisp > 0 ? matchTopoDisp / totalDisp : NaN;
 
         // ---- Metric (b): per-branch 95% CI coverage of truth bl. ----
-        // Pool across chains; only count samples at truth topology.
+        // Pool across chains; workers already filtered to samples at
+        // truth topology.
         const branchSamples = new Map<BranchKey, Real[]>();
         for (const bk of truthBranches) branchSamples.set(bk, []);
-        for (let c = 0; c < numChains; c++) {
-            const samples = allSamples[c];
-            const ind = allTopoIndicator[c];
-            for (let i = 0; i < samples.length; i++) {
-                if (ind[i] !== 1) continue;
-                for (const bk of truthBranches) {
-                    const ell = samples[i].branchLength.get(bk);
-                    if (ell !== undefined) branchSamples.get(bk)!.push(ell);
-                }
+        for (const co of chainOutputs) {
+            for (const bk of truthBranches) {
+                const arr = co.branchSamplesAtTruthTopology[bk];
+                if (arr) branchSamples.get(bk)!.push(...arr);
             }
         }
         let covered = 0;
@@ -481,13 +469,10 @@ export function runRecovery(config: RecoveryConfig): RecoveryResult {
         const pBranchLenCI = countedBranches > 0 ? covered / countedBranches : NaN;
 
         // ---- Metric (c): pooled fraction of truth columns present. ----
+        // Each worker emits the set of leaf-bitvec keys it observed; union
+        // across chains.
         const sampleColKeys = new Set<string>();
-        for (const samples of allSamples) {
-            for (const h of samples) {
-                const msa = BuildMSA(h);
-                for (const col of msa) sampleColKeys.add(leafBitvecKey(col, leafSet));
-            }
-        }
+        for (const co of chainOutputs) for (const k of co.columnKeys) sampleColKeys.add(k);
         let colHits = 0;
         for (const col of truthMSA) {
             const key = leafBitvecKey(col, leafSet);
