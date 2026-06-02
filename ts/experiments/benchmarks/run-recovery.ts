@@ -21,7 +21,7 @@ function meanSE(xs: number[]): { mean: number; se: number; n: number } {
     return { mean, se: Math.sqrt(variance / n), n };
 }
 
-function main() {
+async function main() {
     const configPath = process.argv[2];
     if (!configPath) {
         console.error('Usage: run-recovery.ts <config.json>');
@@ -37,7 +37,7 @@ function main() {
     console.log('');
 
     const t0 = Date.now();
-    const result = runRecovery(config);
+    const result = await runRecovery(config);
     const elapsed = (Date.now() - t0) / 1000;
 
     console.log(`# Elapsed: ${elapsed.toFixed(1)} s`);
@@ -112,4 +112,4 @@ function main() {
     group('low_signal', lowSignal);
 }
 
-main();
+main().catch(e => { console.error(e); process.exit(1); });

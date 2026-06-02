@@ -1,0 +1,158 @@
+/**
+ * Worker entry for `recovery.ts` chain parallelization.  One invocation
+ * = one MCMC chain (or one replica-MC³ stack of chains, if temperatures
+ * are set on the config).
+ *
+ * Reads its job spec as a single JSON argument: { config, replicateIdx,
+ * chainIdx, outputPath }.  Regenerates truth deterministically from
+ * `config.seedBase + 100 * replicateIdx` (matches the in-process parent
+ * logic in recovery.ts so no truth-data IPC is needed).  Writes
+ * aggregated per-chain metrics to `outputPath` as JSON; the parent
+ * runs cross-chain post-processing (R̂, pooled pTopo, etc.) on those.
+ */
+import * as fs from 'fs';
+import { watchParent } from '../parent-watchdog';
+import { seededRNG } from '../../rng';
+import { sampleUniformSimplex } from '../../mathutil';
+import { BranchLengthMap, BranchKey } from '../../tree';
+import { History, BuildMSA } from '../../history';
+import { MSAColumn } from '../../msa';
+import { MCMCConfig, runMCMC } from '../../mcmc-runner';
+import { ReplicaMCMCConfig, runReplicaMCMC } from '../../replica-mcmc';
+import { SimulateHistory } from '../../simulator';
+import { robinsonFouldsDistance, effectiveSampleSize } from '../../diagnostics';
+import { makeTKFLogLikelihood } from '../../mcmc';
+import {
+    RecoveryConfig, buildDnaTkfParams, randomBifurcatingTree, displaceHistory,
+} from './recovery';
+
+watchParent();
+
+interface JobSpec {
+    config: RecoveryConfig;
+    replicateIdx: number;
+    chainIdx: number;
+    outputPath: string;
+}
+
+function leafBitvecKey(col: MSAColumn, leafSet: Set<number>): string {
+    const bits: string[] = [];
+    for (const leaf of [...leafSet].sort((a, b) => a - b)) {
+        bits.push(col.has(leaf) ? '1' : '0');
+    }
+    return bits.join('');
+}
+
+function main(): void {
+    const job: JobSpec = JSON.parse(process.argv[2]);
+    const { config, replicateIdx: r, chainIdx: c, outputPath } = job;
+
+    const params = buildDnaTkfParams(config.lambda, config.mu, config.r);
+    const logL = makeTKFLogLikelihood(params);
+
+    // Regenerate truth deterministically (same code as parent).
+    const truthSeed = config.seedBase + 100 * r;
+    const truthRng = seededRNG(truthSeed);
+    const { tree, nodeName, rootNode } = randomBifurcatingTree(truthRng, config.nLeaves);
+    const branchKeys = Array.from(tree);
+    const blDraw = sampleUniformSimplex(truthRng, branchKeys.length, config.treeHeight);
+    const branchLength: BranchLengthMap = new Map();
+    for (let i = 0; i < branchKeys.length; i++) branchLength.set(branchKeys[i], blDraw[i]);
+    const truthHistory = SimulateHistory(
+        truthRng, tree, branchLength, rootNode, nodeName, params,
+    );
+
+    const leafSet = new Set<number>();
+    for (let i = 0; i < config.nLeaves; i++) leafSet.add(i);
+    const truthBranches = [...tree];
+
+    const numChains = config.numChains ?? 1;
+    const initPerturbMoves = config.initPerturbationMoves ?? 0;
+    const numDisplacedChains = config.numDisplacedChains ?? (initPerturbMoves > 0 ? numChains : 0);
+    const isDisplacedChain = c >= numChains - numDisplacedChains;
+    let chainInit = truthHistory;
+    if (isDisplacedChain && initPerturbMoves > 0) {
+        const perturbRng = seededRNG(config.seedBase + 100 * r + 50 + c);
+        chainInit = displaceHistory(
+            perturbRng, truthHistory, initPerturbMoves, params, config.bandWidth,
+        );
+    }
+
+    const mcmcSeed = config.seedBase + 100 * r + 1 + c;
+    let samples: History[];
+    if (config.temperatures && config.temperatures.length > 1) {
+        if (config.swapInterval === undefined || config.swapInterval <= 0) {
+            throw new Error('temperatures requires swapInterval > 0');
+        }
+        const replicaConfig: ReplicaMCMCConfig = {
+            seed: mcmcSeed,
+            numIterations: config.numIterations,
+            params,
+            moveWeights: config.moveWeights,
+            subtreeExpansionProb: config.subtreeExpansionProb,
+            bandWidth: config.bandWidth,
+            thinning: config.thinning,
+            logScaleBound: config.logScaleBound,
+            burnIn: config.burnIn,
+            temperatures: config.temperatures,
+            swapInterval: config.swapInterval,
+        };
+        samples = runReplicaMCMC(chainInit, replicaConfig).coldTrace.sampledHistories;
+    } else {
+        const mcmcConfig: MCMCConfig = {
+            seed: mcmcSeed,
+            numIterations: config.numIterations,
+            params,
+            moveWeights: config.moveWeights,
+            subtreeExpansionProb: config.subtreeExpansionProb,
+            bandWidth: config.bandWidth,
+            thinning: config.thinning,
+            logScaleBound: config.logScaleBound,
+            burnIn: config.burnIn,
+        };
+        samples = runMCMC(chainInit, mcmcConfig).trace.sampledHistories;
+    }
+
+    // Per-chain aggregated metrics.
+    const llTrace = samples.map(h => logL(h));
+    const topoIndicator = samples.map(h => robinsonFouldsDistance(
+        tree, rootNode, nodeName.nodeToName,
+        h.tree, rootNode, h.nodeName.nodeToName,
+    ) === 0 ? 1 : 0);
+    const ess = effectiveSampleSize(llTrace);
+
+    // Per-branch length samples *at truth topology only* (matches parent's
+    // existing filtering convention).
+    const branchSamplesAtTruthTopology: Record<BranchKey, number[]> = {};
+    for (const bk of truthBranches) branchSamplesAtTruthTopology[bk] = [];
+    for (let i = 0; i < samples.length; i++) {
+        if (topoIndicator[i] !== 1) continue;
+        for (const bk of truthBranches) {
+            const ell = samples[i].branchLength.get(bk);
+            if (ell !== undefined) branchSamplesAtTruthTopology[bk].push(ell);
+        }
+    }
+
+    // Set of leaf-bitvec keys observed across this chain's MSA columns.
+    const columnKeySet = new Set<string>();
+    for (const h of samples) {
+        const msa = BuildMSA(h);
+        for (const col of msa) columnKeySet.add(leafBitvecKey(col, leafSet));
+    }
+    const columnKeys = [...columnKeySet];
+
+    const output = {
+        replicateIdx: r,
+        chainIdx: c,
+        isDisplacedChain,
+        nSamples: samples.length,
+        llTrace,
+        topoIndicator,
+        ess,
+        branchSamplesAtTruthTopology,
+        columnKeys,
+    };
+    fs.writeFileSync(outputPath, JSON.stringify(output));
+}
+
+main();
