@@ -10,10 +10,12 @@ export default {
       module: { type: 'es6' },
     }],
   },
-  // _stat_*.test.ts is the "statistical consistency" suite — long-running
-  // MCMC-based tests (DB diagnostics, multi-seed, finite-K stress, etc.)
-  // that are too slow for the per-commit `npm test` cycle.  They're
-  // excluded by default and run via `npm run test:stat` (nightly / on
-  // demand).  See ts/__tests__/STAT_TESTS.md for details.
-  testPathIgnorePatterns: ['/node_modules/', '/_stat_', '/\\.claude/'],
+  // Two tiers of long-running statistical tests, both excluded by default:
+  //   _stat_*.test.ts        — minutes-to-tens-of-minutes each, suite ~1-2h.
+  //                            Run via `npm run test:stat` (nightly / on demand).
+  //   _ultrastat_*.test.ts   — hour-plus each, suite many hours.
+  //                            Run via `npm run test:ultrastat` (weekly /
+  //                            pre-release).
+  // See ts/__tests__/STAT_TESTS.md for details.
+  testPathIgnorePatterns: ['/node_modules/', '/_stat_', '/_ultrastat_', '/\\.claude/'],
 };

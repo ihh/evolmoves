@@ -5,12 +5,21 @@ detailed-balance diagnostics, chain-vs-oracle comparisons, finite-K
 stress tests, and likelihood / proposal-density verification.
 
 These are **excluded from `npm test`** (the per-commit run) because
-each test takes minutes to hours. They run via:
+each test takes minutes to hours. They are split into two tiers:
 
 ```
-npm run test:stat      # only _stat_*.test.ts files
-npm run test:all       # everything (regular + stat)
+npm run test:stat        # _stat_*.test.ts        (≤ ~30 min each, suite ~1-2 h)
+npm run test:ultrastat   # _ultrastat_*.test.ts   (≥ 1 h each, suite many hours)
+npm run test:all         # everything (regular + stat + ultrastat)
 ```
+
+`_ultrastat_*` files were broken out 2026-06-02 to keep the routine
+`test:stat` finishable in a normal workday.  The eight files in that
+tier (`_ultrastat_sbc_long_mixed`, `_ultrastat_sbc_long`,
+`_ultrastat_db_3leaf_Kinf`, `_ultrastat_db_3leaf_finiteK`,
+`_ultrastat_chain_vs_oracle_3leaf`, `_ultrastat_per_state_db`,
+`_ultrastat_db_multichain`, `_ultrastat_db_mixed_labeled`) are
+intended for weekly / pre-release runs.
 
 ## Current suite (25 tests as of 2026-05-24)
 
