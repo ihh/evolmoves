@@ -1147,8 +1147,8 @@ export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
         ? 1 : 1 / params.temperature;
     for (const col of msa)
       logLikelihood += invT * ColumnLogProb(ColumnResidues(col,history.seqs), col, history.tree, prefels, rootNode);
-    if (Number.isNaN(logLikelihood) || !Number.isFinite(logLikelihood)) {
-      throw new Error(`makeTKFLogLikelihood returned ${Number.isNaN(logLikelihood) ? 'NaN' : 'non-finite (' + logLikelihood + ')'} for a history with ${[...history.tree].length} branches`);
+    if (Number.isNaN(logLikelihood)) {
+      throw new Error(`makeTKFLogLikelihood returned NaN for a history with ${[...history.tree].length} branches`);
     }
     return logLikelihood;
   };
