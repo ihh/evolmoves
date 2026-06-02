@@ -4,7 +4,7 @@ import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, 
 import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
 import { MSA, ColumnResidues, GetPair } from "./msa";
 import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
-import { TKF92Params, TKF92JointPairHMM, TKF92CondPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, TriadGapBlockMatrix, buildTriadGapHMM, MidAlphabetSymIndex, tkf92MarginalLengthLogProb, CondPairStateIndex } from "./tkf";
+import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, TriadGapBlockMatrix, buildTriadGapHMM, MidAlphabetSymIndex, tkf92MarginalLengthLogProb } from "./tkf";
 import { ComposeSmideStatePaths, SmideForwardMatrix, SmideStatePath, TransposeSmideStatePath, SmideStateIndex } from "./smide";
 import { ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
 
@@ -388,41 +388,29 @@ export function SampleMidpoint(
   const t_ln = h_ln.branchLength.get(makeBranchKey(l, n))!;
   const t_mn = t_ln - t_lm;
 
-  const joint = new TKF92JointPairHMM(params, t_lm);
-  const cond = new TKF92CondPairHMM(params, t_mn);
-  const triadHMM = new TriadHMM (joint, cond);
+  const triadHMM = new TriadHMM(params, t_lm, t_mn);
   const elimHMM = TriadElim(triadHMM);
+  // Joint pair HMM is constructed here only to provide a state-type function
+  // for StatePathToPairAlign and a length-extracter for DescendantLength.
+  // Either of the two branch lengths works (the state-type fn is branch-
+  // length-independent for the 5-state SMIDE alphabet).
+  const joint = new TKF92JointPairHMM(params, t_lm);
 
   const stripped = StripPath(phi_ln);
   const fwd = new TriadForwardMatrix(elimHMM, stripped);
   const { path: reducedTrace, logProb: logReducedProb } = fwd.traceback(rng);
   const { path: restoredTrace, logProb: logRestoredProb } = TriadRestoreNullState (triadHMM, reducedTrace, rng);
-  const [phi_lm, phi_mn_cond] = SplitTriadPath(restoredTrace);
-  // SplitTriadPath now returns phi_mn in 6-state CondPair (with J/I
-  // distinction preserved).  Pass it directly to StatePathToPairAlign
-  // (which works with the cond HMM's 6-state alphabet).
-  const a_lm = StatePathToPairAlign (joint, phi_lm);
-  const a_mn = StatePathToPairAlign (cond, phi_mn_cond);
+  const [phi_lm, phi_mn] = SplitTriadPath(restoredTrace);
+  // After the strip-J refactor SplitTriadPath returns both axes in the
+  // 5-state SMIDE alphabet; we can pass them straight to
+  // StatePathToPairAlign via any 5-state pair HMM's state-type function.
+  const a_lm = StatePathToPairAlign(joint, phi_lm);
+  const a_mn = StatePathToPairAlign(joint, phi_mn);
 
   const seqLen_m = DescendantLength (joint, phi_lm);
   const h_m = SplitBranch(l,m,n,h_ln,t_lm,t_mn,seqLen_m,a_lm,a_mn,nameForM);
 
   const logProb = logReducedProb + logRestoredProb; // p_1 * p_2 in the original algorithm
-
-  // Convert phi_mn back to SmideStatePath for the return value.  Callers store
-  // it in BranchPaths which is typed as SmideStatePath; the J/I distinction is
-  // lost here but is reconstructible via `smideToCondPair` when needed.
-  const phi_mn: SmideStatePath = phi_mn_cond.map(s => {
-    switch (s) {
-      case CondPairStateIndex.CondPairStateS: return SmideStateIndex.SmideStateS;
-      case CondPairStateIndex.CondPairStateM: return SmideStateIndex.SmideStateM;
-      case CondPairStateIndex.CondPairStateJ: return SmideStateIndex.SmideStateI;  // J → I (collapse)
-      case CondPairStateIndex.CondPairStateI: return SmideStateIndex.SmideStateI;
-      case CondPairStateIndex.CondPairStateD: return SmideStateIndex.SmideStateD;
-      case CondPairStateIndex.CondPairStateE: return SmideStateIndex.SmideStateE;
-      default: throw new Error(`Unexpected CondPair state ${s} in phi_mn`);
-    }
-  });
 
   return [phi_lm, phi_mn, h_m, logProb];
 }
@@ -436,14 +424,13 @@ function triadMidSymbol(s: TriadStateIndex): MidAlphabetSymIndex | null {
   switch (s) {
     case TriadStateIndex.MM:
       return MidAlphabetSymIndex.M;
-    case TriadStateIndex.sJ:
+    case TriadStateIndex.sI:
     case TriadStateIndex.mI:
     case TriadStateIndex.IM:
     case TriadStateIndex.iI:
       return MidAlphabetSymIndex.I;
     case TriadStateIndex.MD:
     case TriadStateIndex.Ds:
-    case TriadStateIndex.Dj:
     case TriadStateIndex.Dm:
     case TriadStateIndex.Di:
     case TriadStateIndex.Dd:
@@ -488,42 +475,10 @@ function triadMidSymbol(s: TriadStateIndex): MidAlphabetSymIndex | null {
  * @param params TKF92 model parameters
  * @returns Log probability of the midpoint state path split
  */
-/**
- * Promotes a SmideStatePath (5-state joint pair HMM alphabet) to a 6-state
- * conditional pair HMM path {S, M, J, I, D, E}.
- *
- * J = pre-immortal-link insert: in the conditional pair HMM, J states are
- * reachable only from S.  I = post-immortal-link insert: reachable from M, I, D.
- *
- * Given a SmideStatePath like [S, I, I, M, ...], the leading I's (before any
- * M or D) are pre-immortal and become J; subsequent I's are I.  This is the
- * inverse of `f_z` collapsing J→I in the LaTeX `\splittriadpathtojointcondpaths`
- * spec.
- */
-function smideToCondPair(p: SmideStatePath): CondPairStateIndex[] {
-  let seenMorD = false;
-  const out: CondPairStateIndex[] = [];
-  for (const s of p) {
-    switch (s) {
-      case SmideStateIndex.SmideStateS:
-        out.push(CondPairStateIndex.CondPairStateS); break;
-      case SmideStateIndex.SmideStateM:
-        seenMorD = true;
-        out.push(CondPairStateIndex.CondPairStateM); break;
-      case SmideStateIndex.SmideStateI:
-        out.push(seenMorD ? CondPairStateIndex.CondPairStateI : CondPairStateIndex.CondPairStateJ);
-        break;
-      case SmideStateIndex.SmideStateD:
-        seenMorD = true;
-        out.push(CondPairStateIndex.CondPairStateD); break;
-      case SmideStateIndex.SmideStateE:
-        out.push(CondPairStateIndex.CondPairStateE); break;
-      default:
-        throw new Error(`Unknown SmideStateIndex: ${s}`);
-    }
-  }
-  return out;
-}
+// `smideToCondPair` helper was removed in the strip-J refactor: the
+// 5-to-6-state lifting it performed (assigning J to pre-immortal-link
+// inserts) is no longer needed because the conditional WFST is itself
+// 5-state in the boundary-preserving TKF92 triad construction.
 
 export function logSampledMidpointPathProb(
   l: Node,
@@ -539,20 +494,12 @@ export function logSampledMidpointPathProb(
   const t_lm = history.branchLength.get(makeBranchKey(l, m))!;
   const t_mn = history.branchLength.get(makeBranchKey(m, n))!;
 
-  const joint = new TKF92JointPairHMM(params, t_lm);
-  const cond = new TKF92CondPairHMM(params, t_mn);
-  const triadHMM = new TriadHMM(joint, cond);
+  const triadHMM = new TriadHMM(params, t_lm, t_mn);
   const elimHMM = TriadElim(triadHMM);
 
-  // Promote phi_mn from joint SMIDE to conditional 6-state {S,M,J,I,D,E}.
-  // Per LaTeX `\composetriadpathfromjointcondpaths`: the cond path needs the
-  // J/I distinction.  J = "pre-immortal-link" insert, only reachable from S;
-  // I = "post-immortal-link" insert, reachable from M, I, D.  A SmideStatePath
-  // sampled from the joint HMM has no J/I distinction, but the cond view
-  // assigns J to any insert before the first M or D.
-  const phi_mn_cond: CondPairStateIndex[] = smideToCondPair(phi_mn);
-  // phi_1: the triad path implied by the lm and mn state paths
-  const phi_1: TriadStateIndex[] = ComposeTriadPath(phi_lm, phi_mn_cond);
+  // ComposeTriadPath now takes two SmideStatePath arrays (post strip-J
+  // refactor) and returns the triad path directly.
+  const phi_1: TriadStateIndex[] = ComposeTriadPath(phi_lm, phi_mn);
   // phi_2: phi_1 with all ID states removed (the eliminated reduction)
   const phi_2: TriadStateIndex[] = phi_1.filter(s => s !== TriadStateIndex.ID);
 
@@ -762,9 +709,7 @@ export function logSampledMidpointAlignProb(
   const t_lm = history.branchLength.get(makeBranchKey(l, m))!;
   const t_mn = history.branchLength.get(makeBranchKey(m, n))!;
 
-  const joint = new TKF92JointPairHMM(params, t_lm);
-  const cond = new TKF92CondPairHMM(params, t_mn);
-  const triadHMM = new TriadHMM(joint, cond);
+  const triadHMM = new TriadHMM(params, t_lm, t_mn);
 
   const pairwise_lm = history.pairwise.get(l, m)!;
   const pairwise_mn = history.pairwise.get(m, n)!;

@@ -8,7 +8,7 @@
  *
  * The per-branch sampler is exact: it runs the marginal-over-residues
  * Forward DP on the regularized TKF92 conditional pair HMM
- * (`TKF92CondPairHMM` in `tkf.ts`) with the ancestor profile
+ * (`TKF92JointPairHMM` in `tkf.ts`) with the ancestor profile
  * fixed and the descendant length enumerated up to `maxYLen`, then
  * stochastically tracebacks to sample `(state path, descendant
  * sequence)` jointly from `P(·, · | ancestor, ℓ, params)`.  Match-state
@@ -29,7 +29,7 @@ import { Sequence, SymIndex, NodeSeqMap, SeqLenMap } from './sequence';
 import { History } from './history';
 import { NodeNameMap } from './msa';
 import { PairwiseAlignment, PairwiseAlignmentMap } from './pairalign';
-import { TKF92Params, TKF92CondPairHMM, TKF92JointPairHMM, CondPairStateIndex } from './tkf';
+import { TKF92Params, TKF92JointPairHMM } from './tkf';
 import { SmideStateIndex } from './smide';
 import { StatePathToPairAlign } from './hmm';
 
@@ -135,8 +135,14 @@ export function ForwardSampleBranch(
     ancestor: Sequence,
     maxYLen?: Integer,
 ): { statePath: SmideStateIndex[]; descendant: Sequence } {
-    const cond = new TKF92CondPairHMM(params, branchLength);
-    const T = cond.getTransitionMatrix();
+    // Post-strip-J refactor: use the 5-state TKF92 joint pair HMM
+    // directly.  Conditioning on the ancestor sequence cancels the
+    // singlet's contribution, so the conditional distribution
+    // P(state path, Y | ancestor) sampled via stochastic traceback
+    // is the same as it would have been with the (removed) 6-state
+    // conditional pair HMM, up to an overall (ancestor-only) factor.
+    const joint = new TKF92JointPairHMM(params, branchLength);
+    const T = joint.getTransitionMatrix();
     const eqm = params.sub.getEqmProbs();
     const expQt = params.sub.exp(branchLength).toArray() as Real[][];
 
@@ -146,27 +152,24 @@ export function ForwardSampleBranch(
     // long insert excursions).
     const Ly = maxYLen ?? Math.max(50, Lx * 10 + 20);
 
-    // 6-state cond pair HMM indices: S, M, J, I, D, E.
-    const S = CondPairStateIndex.CondPairStateS;
-    const M = CondPairStateIndex.CondPairStateM;
-    const J = CondPairStateIndex.CondPairStateJ;
-    const I = CondPairStateIndex.CondPairStateI;
-    const D = CondPairStateIndex.CondPairStateD;
-    const E = CondPairStateIndex.CondPairStateE;
+    // 5-state SMIDE indices.
+    const S = SmideStateIndex.SmideStateS;
+    const M = SmideStateIndex.SmideStateM;
+    const I = SmideStateIndex.SmideStateI;
+    const D = SmideStateIndex.SmideStateD;
+    const E = SmideStateIndex.SmideStateE;
 
     // Pre-compute log T with -Infinity for zero entries.
     const logT: Real[][] = T.map(row => row.map(w => w > 0 ? Math.log(w) : -Infinity));
 
-    // logF[i][j][k] indexed by k ∈ CondPairStateIndex.  We allocate
-    // 6 slots (NUM_COND_STATES) so any enum value is in range — the
-    // E slot stays at -Inf throughout (E is computed separately at
-    // i=Lx) and J is only populated at i=0.
+    // logF[i][j][k] for k ∈ {S, M, I, D, E}.  E is computed separately
+    // at i=Lx so it stays at -Inf during the main fill.
     const NEG_INF = -Infinity;
     const logF: Real[][][] = new Array(Lx + 1);
     for (let i = 0; i <= Lx; i++) {
         logF[i] = new Array(Ly + 1);
         for (let j = 0; j <= Ly; j++) {
-            logF[i][j] = [NEG_INF, NEG_INF, NEG_INF, NEG_INF, NEG_INF, NEG_INF];
+            logF[i][j] = [NEG_INF, NEG_INF, NEG_INF, NEG_INF, NEG_INF];
         }
     }
     logF[0][0][S] = 0;
@@ -183,45 +186,32 @@ export function ForwardSampleBranch(
         for (let j = 0; j <= Ly; j++) {
             if (i === 0 && j === 0) continue; // S init only
 
-            // M: from (i-1, j-1), any predecessor in {S, M, J, I, D}.
-            // Note: J → M consumes an ancestor (i increases by 1) and
-            // emits a descendant (j increases by 1), like the other
-            // M-entering transitions.
+            // M: from (i-1, j-1), any predecessor in {S, M, I, D}.
             if (i >= 1 && j >= 1) {
                 const p = logF[i - 1][j - 1];
                 logF[i][j][M] = lseAll(
                     p[S] + logT[S][M],
                     p[M] + logT[M][M],
-                    p[J] + logT[J][M],
                     p[I] + logT[I][M],
                     p[D] + logT[D][M],
                 );
             }
-            // J: only reachable at i=0; from (0, j-1) at S or J.
-            if (i === 0 && j >= 1) {
-                const p = logF[0][j - 1];
-                logF[0][j][J] = lseAll(
-                    p[S] + logT[S][J],
-                    p[J] + logT[J][J],
-                );
-            }
-            // I: from (i, j-1), any predecessor whose I-column is non-zero.
-            // (S → I and J → I are structural zeros, so they contribute -Inf.)
+            // I: from (i, j-1), any predecessor.
             if (j >= 1) {
                 const p = logF[i][j - 1];
                 logF[i][j][I] = lseAll(
+                    p[S] + logT[S][I],
                     p[M] + logT[M][I],
                     p[I] + logT[I][I],
                     p[D] + logT[D][I],
                 );
             }
-            // D: from (i-1, j); J → D consumes an ancestor.
+            // D: from (i-1, j), any predecessor.
             if (i >= 1) {
                 const p = logF[i - 1][j];
                 logF[i][j][D] = lseAll(
                     p[S] + logT[S][D],
                     p[M] + logT[M][D],
-                    p[J] + logT[J][D],
                     p[I] + logT[I][D],
                     p[D] + logT[D][D],
                 );
@@ -229,16 +219,15 @@ export function ForwardSampleBranch(
         }
     }
 
-    // Compute E weight at (Lx, j) for every j.
-    // J → E only reachable at i=0 (since J is only at i=0).
+    // Compute E weight at (Lx, j) for every j.  At Lx=0 the only
+    // reachable predecessors are S and I; for Lx≥1 add M/D.
     const logFE: Real[] = new Array(Ly + 1);
     for (let j = 0; j <= Ly; j++) {
         const p = logF[Lx][j];
         if (Lx === 0) {
             logFE[j] = lseAll(
                 p[S] + logT[S][E],
-                p[J] + logT[J][E],
-                // M, I, D unreachable when Lx=0
+                p[I] + logT[I][E],
             );
         } else {
             logFE[j] = lseAll(
@@ -259,32 +248,18 @@ export function ForwardSampleBranch(
     }
     const sampledLy = sampleLogCategorical(rng, logFE, logZ);
 
-    // Traceback from (Lx, sampledLy, E).
-    // The path uses SmideStateIndex (5-state) for backward compatibility;
-    // J states in the 6-state DP collapse to I in the returned path
-    // (semantically identical — both emit a descendant insertion).
+    // Traceback from (Lx, sampledLy, E).  Path entries are SmideStateIndex
+    // values directly (the post-strip-J 5-state form).
     const path: SmideStateIndex[] = [SmideStateIndex.SmideStateE];
     const yResidues: SymIndex[] = new Array(sampledLy);
     let i = Lx;
     let j = sampledLy;
-    let k: CondPairStateIndex = E;
-
-    const toSmide = (s: CondPairStateIndex): SmideStateIndex => {
-        switch (s) {
-            case CondPairStateIndex.CondPairStateS: return SmideStateIndex.SmideStateS;
-            case CondPairStateIndex.CondPairStateM: return SmideStateIndex.SmideStateM;
-            case CondPairStateIndex.CondPairStateJ: return SmideStateIndex.SmideStateI;  // J collapses to I
-            case CondPairStateIndex.CondPairStateI: return SmideStateIndex.SmideStateI;
-            case CondPairStateIndex.CondPairStateD: return SmideStateIndex.SmideStateD;
-            case CondPairStateIndex.CondPairStateE: return SmideStateIndex.SmideStateE;
-        }
-    };
+    let k: SmideStateIndex = E;
 
     while (!(i === 0 && j === 0 && k === S)) {
         // Determine (i_prev, j_prev) for the step we're tracing back through.
         let di = 0, dj = 0;
         if (k === M) { di = 1; dj = 1; }
-        else if (k === J) { di = 0; dj = 1; }   // J insert step (no ancestor consumed)
         else if (k === I) { di = 0; dj = 1; }
         else if (k === D) { di = 1; dj = 0; }
         else if (k === E) { di = 0; dj = 0; }
@@ -293,16 +268,11 @@ export function ForwardSampleBranch(
         const ip = i - di;
         const jp = j - dj;
 
-        // Predecessor candidates depend on the target state's column.
-        // For each candidate kp, weight = logF[ip][jp][kp] + logT[kp][k].
-        const allStates: CondPairStateIndex[] = [S, M, J, I, D];
-        const weights: Real[] = new Array(6).fill(NEG_INF);
+        // Predecessor candidates: S (only at (0,0)), M, I, D.
+        const allStates: SmideStateIndex[] = [S, M, I, D];
+        const weights: Real[] = new Array(5).fill(NEG_INF);
         for (const kp of allStates) {
-            // S only valid at (0, 0).
             if (kp === S && !(ip === 0 && jp === 0)) continue;
-            // J only valid at i=0.
-            if (kp === J && ip !== 0) continue;
-            // M, I, D need their cell in bounds with finite F.
             if (kp === M && (ip < 1 || jp < 1)) continue;
             if (kp === I && jp < 1) continue;
             if (kp === D && ip < 1) continue;
@@ -318,12 +288,12 @@ export function ForwardSampleBranch(
                 + `predecessor logweights = ${weights}`,
             );
         }
-        const kPrev = sampleLogCategorical(rng, weights, totLogW) as CondPairStateIndex;
+        const kPrev = sampleLogCategorical(rng, weights, totLogW) as SmideStateIndex;
 
-        // Emit Y[j-1] if the step into k is an M, J, or I emission.
+        // Emit Y[j-1] if the step into k is a sub-emission.
         if (k === M) {
             yResidues[j - 1] = SampleCategorical(rng, expQt[ancestor[i - 1]]);
-        } else if (k === I || k === J) {
+        } else if (k === I) {
             yResidues[j - 1] = SampleCategorical(rng, eqm);
         }
 
@@ -331,7 +301,7 @@ export function ForwardSampleBranch(
         i = ip;
         j = jp;
         k = kPrev;
-        path.push(toSmide(k));
+        path.push(k);
     }
 
     path.reverse();
