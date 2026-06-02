@@ -11,6 +11,7 @@ import { Node, Tree, BranchKey, BranchLength, GetTreeNodes, Children, Parent, pa
 import { History, BuildMSA, isValidHistory } from './history';
 import { TKF92Params } from './tkf';
 import { SampleSubtree, AlignSubtree, PruneGraftAlign, PruneGraft, makeTKFLogLikelihood } from './mcmc';
+import { NoTracebackPathError } from './smide';
 import { robinsonFouldsDistance, alignmentDistance, branchLengthDistance, treeHeight, totalTreeLength, totalAlignmentLength } from './diagnostics';
 
 // ============================================================
@@ -282,10 +283,20 @@ function tryAlignSubtree(
     const nodes = new Set(GetTreeNodes(subtree));
     nodes.add(rootNode);
 
-    const [proposed, logHR, breakdown] = AlignSubtree(
-        rng, nodes, rootNode, filteredLeaves, history, bandWidth, params,
-        proposeEnvCoords, logEnvCoordsProposalProb,
-    );
+    let proposed: History, logHR: Real, breakdown: unknown;
+    try {
+        [proposed, logHR, breakdown] = AlignSubtree(
+            rng, nodes, rootNode, filteredLeaves, history, bandWidth, params,
+            proposeEnvCoords, logEnvCoordsProposalProb,
+        );
+    } catch (e) {
+        if (e instanceof NoTracebackPathError) {
+            // The proposal sampler had no positive-probability candidate
+            // cell (Forward DP all -∞ along some branch).  Q(h'|h) = 0 → reject.
+            return { h_prime: history, accepted: false, logHR: -Infinity };
+        }
+        throw e;
+    }
 
     // A kernel returning an invalid history is a bug — silently rejecting
     // it produces asymmetric flux that breaks detailed balance and masks
@@ -466,9 +477,18 @@ function tryPruneGraftMove(
     // `\prunegraft` algorithms).  We only fold in the topology-
     // selection length-correction here; no extra target-ratio.
     if (withAlignment) {
-        const result = PruneGraftAlign(
-            rng, i, j, x, l, n, history, l_lm, l_mx, bandWidth, params
-        );
+        let result;
+        try {
+            result = PruneGraftAlign(
+                rng, i, j, x, l, n, history, l_lm, l_mx, bandWidth, params
+            );
+        } catch (e) {
+            if (e instanceof NoTracebackPathError) {
+                // Q(h'|h) = 0 (sampler had no positive-probability cell) → reject.
+                return { h_prime: history, accepted: false, logHR: -Infinity };
+            }
+            throw e;
+        }
         if (!isValidHistory(result.h_prime)) {
             throw new Error(`PruneGraftAlign returned an invalid history (kernel bug); silent reject would break detailed balance.`);
         }
