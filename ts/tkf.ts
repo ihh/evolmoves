@@ -215,187 +215,63 @@ export class TKF92JointPairHMM extends SmidePairHMM {
     }
 }
 
-/**
- * State indices for the 6-state TKF92 conditional pair HMM.
- *
- * The 6-state structure {S, M, J, I, D, E} is required because the
- * singlet's emission weight differs between the first ancestor residue
- * (κ) and subsequent residues (ν = r + (1-r)κ).  J is the
- * "pre-immortal-link" insert state, reachable only from S; I is the
- * "post-immortal-link" insert state, reachable from M, I, D.
- *
- * Numbering: S, M, I, D, E mirror their {@link SmideStateIndex}
- * counterparts (0..4) so a CondPair index accidentally cast to a Smide
- * index keeps the same semantics for the shared five states.  J is at
- * index 5 (non-overlapping with Smide) so any leakage of a J state
- * through a Smide code path is detectable: Smide-sized lookup tables
- * have length 5 and will fault or be obviously out of range.
- *
- * See LaTeX §"TKF92 conditional pair HMM transition matrix"
- * (`\seclabel{tkfcondmatrix}`).
- */
-export const enum CondPairStateIndex {
-    CondPairStateS = 0,
-    CondPairStateM = 1,
-    CondPairStateI = 2,
-    CondPairStateD = 3,
-    CondPairStateE = 4,
-    CondPairStateJ = 5,
+// The 6-state TKF92 conditional pair HMM (with J = pre-immortal-link
+// insert distinct from I) was removed in the strip-J refactor (June
+// 2026).  Its role is now filled by the TKF91 conditional WFST
+// (`buildTKF91CondMatrix` below) plus the boundary-preserving
+// fragment-extension r-correction applied at the triad level.  See
+// `doc/proposals/triad-strip-J.md` and LaTeX §"TKF92 triad HMM" for
+// the design.
+
+/** TKF91 joint pair HMM transition matrix (5×5, rows/cols = SMIDE).
+ *  At r=0 the TKF92 joint pair HMM matrix reduces to this; we build
+ *  it directly from the (α, β, γ, κ) probabilities so the strip-J
+ *  TriadHMM constructor does not depend on the TKF92 joint pair HMM
+ *  class (which always applies its own r-correction).  See LaTeX
+ *  §"TKF91 joint pair HMM transition matrix". */
+export function buildTKF91JointMatrix(probs: TKFProbs): Real[][] {
+    const { alpha, beta, gamma, kappa } = probs;
+    const oneMinusBeta = 1 - beta;
+    const oneMinusGamma = 1 - gamma;
+    const oneMinusAlpha = 1 - alpha;
+    const oneMinusKappa = 1 - kappa;
+    // Rows: S, M, I, D, E (matching SmideStateIndex).
+    return [
+        // S row
+        [0, oneMinusBeta * kappa * alpha, beta, oneMinusBeta * kappa * oneMinusAlpha, oneMinusBeta * oneMinusKappa],
+        // M row
+        [0, oneMinusBeta * kappa * alpha, beta, oneMinusBeta * kappa * oneMinusAlpha, oneMinusBeta * oneMinusKappa],
+        // I row (identical to M in TKF91 — no fragment-extension factor)
+        [0, oneMinusBeta * kappa * alpha, beta, oneMinusBeta * kappa * oneMinusAlpha, oneMinusBeta * oneMinusKappa],
+        // D row
+        [0, oneMinusGamma * kappa * alpha, gamma, oneMinusGamma * kappa * oneMinusAlpha, oneMinusGamma * oneMinusKappa],
+        // E row (absorbing)
+        [0, 0, 0, 0, 0],
+    ];
 }
 
-/** Path through the 6-state TKF92 conditional pair HMM (S, M, J, I, D, E),
- *  with J distinct from I.  Counterpart to {@link SmideStatePath} for the
- *  5-state joint pair HMM.  Used by {@link SplitTriadPath} and
- *  {@link ComposeTriadPath} to preserve the J/I distinction. */
-export type CondPairStatePath = CondPairStateIndex[];
-
-/** Cardinality of {@link CondPairStateIndex} (= 6).  Use this anywhere
- *  a DP needs to allocate a state-indexed table whose width is
- *  independent of the integer values assigned to individual states. */
-export const NUM_COND_STATES: Integer = 6;
-
-/** Non-end states of the 6-state TKF92 conditional pair HMM, ordered
- *  arbitrarily.  Convenient for `for (const s of COND_NONEND)` loops
- *  in 2-branch DP code. */
-export const COND_NONEND: CondPairStateIndex[] = [
-    CondPairStateIndex.CondPairStateS,
-    CondPairStateIndex.CondPairStateM,
-    CondPairStateIndex.CondPairStateI,
-    CondPairStateIndex.CondPairStateD,
-    CondPairStateIndex.CondPairStateJ,
-];
-
-/**
- * Conditional pairwise HMM for the TKF92 model.
- *
- * This is the WFST `JointPairHMM / Singlet` -- the proper TKF92
- * conditional pair HMM.  It has 6 states {S, M, J, I, D, E} where J
- * and I are both insert-type states, distinguished by whether any
- * ancestor residue has been consumed yet.  J is only reachable from
- * S (and via J→J self-loop); I is reachable from M, I, D.
- *
- * The 6-state form is canonical: Singlet ∘ this WFST = JointPairHMM
- * exactly.  See LaTeX `\condpairmatrix` / `\condpairhmm`
- * (`tkfcondmatrix`, `tkfcond`).
- *
- * This HMM is used both as the proposal-density transducer in MCMC
- * moves (inside the Triad HMM) and as the per-branch model in the
- * forward simulator and the 2-leaf marginal-likelihood oracle DPs.
- * Standalone use sites (simulator.ts, marginal.ts) read its 6×6
- * transition matrix via `getTransitionMatrix()` and run their own DPs.
- */
-export class TKF92CondPairHMM implements PairHMM {
-    private alphabet: Alphabet;
-    private nStates: Integer = 6;
-    private t: Real[][];          // 6×6 transition matrix
-    private subEmit: Real[][];    // |α| × |α| match emissions (= exp(Qt))
-    private insEmit: Real[];      // |α| insert emissions (used for both J and I states)
-
-    constructor(params: TKF92Params, t: Real) {
-        const probs = ComputeTKFProbs(params, t);
-        this.alphabet = probs.alphabet;
-        const { alpha, beta, gamma, kappa, nu } = probs;
-        const r = params.indel.r;
-        const oneMinusR = 1 - r;
-        const oneMinusBeta = 1 - beta;
-        const oneMinusGamma = 1 - gamma;
-        const oneMinusAlpha = 1 - alpha;
-
-        // 6×6 transition matrix.  Filled by enum-name so the storage is
-        // independent of the integer values in CondPairStateIndex (the
-        // S/M/I/D/E indices mirror Smide and J is at 5 to avoid the
-        // J-vs-I confusion that historically caused bugs).  Structural
-        // zeros: S cannot reach I; M, I, D cannot reach J; J → I and
-        // I → J are both 0.  See LaTeX §"TKF92 conditional pair HMM
-        // transition matrix" for the derivation.
-        const S = CondPairStateIndex.CondPairStateS;
-        const M = CondPairStateIndex.CondPairStateM;
-        const J = CondPairStateIndex.CondPairStateJ;
-        const I = CondPairStateIndex.CondPairStateI;
-        const D = CondPairStateIndex.CondPairStateD;
-        const E = CondPairStateIndex.CondPairStateE;
-        const T: Real[][] = Array.from({ length: 6 }, () => new Array<Real>(6).fill(0));
-
-        // S row: WFST entries with κ-divisor for M/D, 1-κ for E.
-        T[S][M] = oneMinusBeta * alpha;
-        T[S][J] = beta;
-        T[S][D] = oneMinusBeta * oneMinusAlpha;
-        T[S][E] = oneMinusBeta;
-
-        // M row: ν-divisor for M/D, 1 for E (= (1-r)(1-β)(1-κ)/(1-ν)).
-        T[M][M] = (r + oneMinusR * oneMinusBeta * kappa * alpha) / nu;
-        T[M][I] = oneMinusR * beta;
-        T[M][D] = (oneMinusR * oneMinusBeta * kappa * oneMinusAlpha) / nu;
-        T[M][E] = oneMinusBeta;
-
-        // J row: no κ/ν factor on M/D (κ canceled by singlet's pre-emit divisor);
-        // J → E carries factor (1-r) (from (1-κ) divisor at start).
-        T[J][M] = oneMinusR * oneMinusBeta * alpha;
-        T[J][J] = r + oneMinusR * beta;                                     // self-loop
-        T[J][D] = oneMinusR * oneMinusBeta * oneMinusAlpha;
-        T[J][E] = oneMinusR * oneMinusBeta;
-
-        // I row: identical to standard 5-state I row.
-        T[I][M] = (oneMinusR * oneMinusBeta * kappa * alpha) / nu;
-        T[I][I] = r + oneMinusR * beta;                                     // self-loop
-        T[I][D] = (oneMinusR * oneMinusBeta * kappa * oneMinusAlpha) / nu;
-        T[I][E] = oneMinusBeta;
-
-        // D row: standard, ν-divisor for M/D self-loop, 1-γ for E.
-        T[D][M] = (oneMinusR * oneMinusGamma * kappa * alpha) / nu;
-        T[D][I] = oneMinusR * gamma;
-        T[D][D] = (r + oneMinusR * oneMinusGamma * kappa * oneMinusAlpha) / nu;
-        T[D][E] = oneMinusGamma;
-
-        // E row: absorbing (already all-zeros).
-
-        // Apply optional model-wide temperature.  See `TKF92Params`.
-        // At T = 1 (default) these calls return the inputs unchanged.
-        this.t = temperWeights(T, params.temperature);
-        this.subEmit = temperWeights(probs.exp_Qt, params.temperature);
-        this.insEmit = temperWeights1D(probs.pi, params.temperature);
-    }
-
-    // PairHMM interface
-
-    getNumStates(): Integer { return this.nStates; }
-    getAlphabet(): Alphabet { return this.alphabet; }
-    getTransitionMatrix(): StateTransitionMatrix { return this.t.map(row => [...row]); }
-
-    getEmissionFunction(): EmissionFunction {
-        return (state: StateIndex, anc: SymIndex | null, desc: SymIndex | null): Real => {
-            switch (state as CondPairStateIndex) {
-                case CondPairStateIndex.CondPairStateS:
-                case CondPairStateIndex.CondPairStateE:
-                    return (anc === null && desc === null) ? 1 : 0;
-                case CondPairStateIndex.CondPairStateM:
-                    return (anc !== null && desc !== null) ? this.subEmit[anc][desc] : 0;
-                case CondPairStateIndex.CondPairStateJ:
-                case CondPairStateIndex.CondPairStateI:
-                    return (anc === null && desc !== null) ? this.insEmit[desc] : 0;
-                case CondPairStateIndex.CondPairStateD:
-                    return (anc !== null && desc === null) ? 1 : 0;
-                default:
-                    return 0;
-            }
-        };
-    }
-
-    getStateTypeFunction(): StateTypeFunction {
-        return (state: StateIndex): PairHMMStateType => {
-            switch (state as CondPairStateIndex) {
-                case CondPairStateIndex.CondPairStateS: return PairHMMStateType.StateTypeS;
-                case CondPairStateIndex.CondPairStateM: return PairHMMStateType.StateTypeM;
-                case CondPairStateIndex.CondPairStateJ: return PairHMMStateType.StateTypeI;
-                case CondPairStateIndex.CondPairStateI: return PairHMMStateType.StateTypeI;
-                case CondPairStateIndex.CondPairStateD: return PairHMMStateType.StateTypeD;
-                case CondPairStateIndex.CondPairStateE: return PairHMMStateType.StateTypeE;
-                default:
-                    throw new Error(`Unknown CondPairStateIndex: ${state}`);
-            }
-        };
-    }
-
+/** TKF91 conditional WFST transition matrix (5×5, rows/cols = SMIDE).
+ *  Derived from the joint by removing the κ factor on ancestor-consuming
+ *  transitions and removing the (1-κ) factor on the → E transition (the
+ *  singlet's stopping probability).  See LaTeX §"The TKF91 conditional
+ *  WFST transition matrix". */
+export function buildTKF91CondMatrix(probs: TKFProbs): Real[][] {
+    const { alpha, beta, gamma } = probs;
+    const oneMinusBeta = 1 - beta;
+    const oneMinusGamma = 1 - gamma;
+    const oneMinusAlpha = 1 - alpha;
+    return [
+        // S row
+        [0, oneMinusBeta * alpha, beta, oneMinusBeta * oneMinusAlpha, oneMinusBeta],
+        // M row
+        [0, oneMinusBeta * alpha, beta, oneMinusBeta * oneMinusAlpha, oneMinusBeta],
+        // I row (identical to M in TKF91)
+        [0, oneMinusBeta * alpha, beta, oneMinusBeta * oneMinusAlpha, oneMinusBeta],
+        // D row
+        [0, oneMinusGamma * alpha, gamma, oneMinusGamma * oneMinusAlpha, oneMinusGamma],
+        // E row (absorbing)
+        [0, 0, 0, 0, 0],
+    ];
 }
 
 /**
@@ -460,7 +336,7 @@ export function tkf92RegularizedSingletLogProb(
  */
 export enum TriadStateIndex {
     SS = 0,
-    sJ = 1,   // (Y=Sta, Z=J) -- the pre-immortal-link insert in Z, reachable only from SS
+    sI = 1,   // (Y=Sta, Z=I) -- second-branch insert before any ancestor residue
     MM = 2,
     mI = 3,
     MD = 4,
@@ -468,11 +344,10 @@ export enum TriadStateIndex {
     iI = 6,
     ID = 7,
     Ds = 8,
-    Dj = 9,   // (Y=Del, Z=j) -- reachable from sJ via Y D-update (Z stays at J)
-    Dm = 10,
-    Di = 11,
-    Dd = 12,
-    EE = 13,
+    Dm = 9,
+    Di = 10,
+    Dd = 11,
+    EE = 12,
 }
 
 /**
@@ -503,14 +378,13 @@ export function TriadStateType(state: TriadStateIndex): PairHMMStateType {
             return PairHMMStateType.StateTypeN;
         case TriadStateIndex.MM:
             return PairHMMStateType.StateTypeM;
-        case TriadStateIndex.sJ:
+        case TriadStateIndex.sI:
         case TriadStateIndex.mI:
         case TriadStateIndex.IM:
         case TriadStateIndex.iI:
             return PairHMMStateType.StateTypeI;
         case TriadStateIndex.MD:
         case TriadStateIndex.Ds:
-        case TriadStateIndex.Dj:
         case TriadStateIndex.Dm:
         case TriadStateIndex.Di:
         case TriadStateIndex.Dd:
@@ -541,66 +415,48 @@ export function TriadStateType(state: TriadStateIndex): PairHMMStateType {
 /**
  * Maps a Triad state to its (Y, Z) components.
  *
- * Y is in the joint pair HMM (SMIDE 5-state); Z is in the conditional
- * pair HMM (CondPair 6-state, with J distinct from I).  Only sJ has
- * Z = J; Dj has Z = j (= J that did not just update); other "Ins"
- * states have Z = I (the post-immortal-link insert).
+ * Both Y and Z live in the 5-state SMIDE alphabet now (post strip-J
+ * refactor).  Y is the first-branch (X→Y) joint pair HMM component;
+ * Z is the second-branch (Y→Z) conditional WFST component.
  */
-export function TriadStateToYZ(state: TriadStateIndex): [SmideStateIndex, CondPairStateIndex] {
+export function TriadStateToYZ(state: TriadStateIndex): [SmideStateIndex, SmideStateIndex] {
     switch (state) {
         case TriadStateIndex.SS:
-            return [SmideStateIndex.SmideStateS, CondPairStateIndex.CondPairStateS];
+            return [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateS];
         case TriadStateIndex.MM:
-            return [SmideStateIndex.SmideStateM, CondPairStateIndex.CondPairStateM];
-        case TriadStateIndex.sJ:
-            return [SmideStateIndex.SmideStateS, CondPairStateIndex.CondPairStateJ];
+            return [SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateM];
+        case TriadStateIndex.sI:
+            return [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateI];
         case TriadStateIndex.mI:
-            return [SmideStateIndex.SmideStateM, CondPairStateIndex.CondPairStateI];
+            return [SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateI];
         case TriadStateIndex.IM:
-            return [SmideStateIndex.SmideStateI, CondPairStateIndex.CondPairStateM];
+            return [SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateM];
         case TriadStateIndex.iI:
-            return [SmideStateIndex.SmideStateI, CondPairStateIndex.CondPairStateI];
+            return [SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateI];
         case TriadStateIndex.MD:
-            return [SmideStateIndex.SmideStateM, CondPairStateIndex.CondPairStateD];
+            return [SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateD];
         case TriadStateIndex.ID:
-            return [SmideStateIndex.SmideStateI, CondPairStateIndex.CondPairStateD];
+            return [SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateD];
         case TriadStateIndex.Ds:
-            return [SmideStateIndex.SmideStateD, CondPairStateIndex.CondPairStateS];
-        case TriadStateIndex.Dj:
-            return [SmideStateIndex.SmideStateD, CondPairStateIndex.CondPairStateJ];
+            return [SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateS];
         case TriadStateIndex.Dm:
-            return [SmideStateIndex.SmideStateD, CondPairStateIndex.CondPairStateM];
+            return [SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateM];
         case TriadStateIndex.Di:
-            return [SmideStateIndex.SmideStateD, CondPairStateIndex.CondPairStateI];
+            return [SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateI];
         case TriadStateIndex.Dd:
-            return [SmideStateIndex.SmideStateD, CondPairStateIndex.CondPairStateD];
+            return [SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateD];
         case TriadStateIndex.EE:
-            return [SmideStateIndex.SmideStateE, CondPairStateIndex.CondPairStateE];
+            return [SmideStateIndex.SmideStateE, SmideStateIndex.SmideStateE];
         default:
             throw new Error(`Unknown TriadStateIndex: ${state}`);
     }
 }
 
-/**
- * Backwards-compatible: returns (Y SMIDE, Z SMIDE) by collapsing
- * Z=J → Z=I.  Used by callers that work with SMIDE state paths
- * (e.g., `SplitTriadPath`, `ComposeTriadPath`).  Note: this collapses
- * the pre/post-immortal-link distinction in the returned Z component;
- * use `TriadStateToYZ` if that distinction matters.
- */
+/** Alias of {@link TriadStateToYZ}.  Kept for backwards compatibility
+ *  during the strip-J refactor transition; new callers should use the
+ *  shorter name.  */
 export function TriadStateToSmideStates(state: TriadStateIndex): [SmideStateIndex, SmideStateIndex] {
-    const [y, z] = TriadStateToYZ(state);
-    const condToSmide = (c: CondPairStateIndex): SmideStateIndex => {
-        switch (c) {
-            case CondPairStateIndex.CondPairStateS: return SmideStateIndex.SmideStateS;
-            case CondPairStateIndex.CondPairStateM: return SmideStateIndex.SmideStateM;
-            case CondPairStateIndex.CondPairStateJ: return SmideStateIndex.SmideStateI;
-            case CondPairStateIndex.CondPairStateI: return SmideStateIndex.SmideStateI;
-            case CondPairStateIndex.CondPairStateD: return SmideStateIndex.SmideStateD;
-            case CondPairStateIndex.CondPairStateE: return SmideStateIndex.SmideStateE;
-        }
-    };
-    return [y, condToSmide(z)];
+    return TriadStateToYZ(state);
 }
 
 /**
@@ -635,59 +491,119 @@ export enum MidAlphabetSymIndex {
 // Exposes direct write methods on the underlying transition matrix, to allow TriadElim to modify it
 
 export class TriadHMM implements PairHMM {
-    // Number of states in TriadHMM (14 with the new sJ + Dj split; see LaTeX
-    // §"TKF92 triad HMM" for the state list).
-    static readonly NUM_STATES = 14;
+    // Number of states in TriadHMM (13 in the strip-J refactored form;
+    // see LaTeX §"The TKF91 triad HMM" / §"The TKF92 triad HMM" for the
+    // state list).
+    static readonly NUM_STATES = 13;
 
     // Transition matrix: t[from][to]
     public t: Real[][];
 
     /**
-     * Constructs a Triad HMM from constituent joint and conditional pairwise HMMs.
+     * Constructs a TKF92 Triad HMM at branch lengths `ellY` (X→Y) and
+     * `ellZ` (Y→Z).
      *
-     * Builds the 14-state Triad HMM (LaTeX §"TKF92 triad HMM") by combining
-     * the 5-state joint pair HMM (Y component) with the 6-state conditional
-     * pair HMM (Z component, with J = pre-immortal-link insert distinct from
-     * I = post-immortal-link insert).  The Z-only update rule (rule 2 in the
-     * LaTeX) allows Z to enter either J or I (both are Ins-type states); the
-     * cond pair HMM's outgoing transitions structurally enforce that S can
-     * only reach J and that M, I, D can only reach I.
+     * The 13-state TKF92 triad is built in two steps (LaTeX §3.6.8/9):
+     *
+     *   1. **TKF91 triad** = TKF91 joint pair HMM (5-state, branch ellY)
+     *      × TKF91 conditional WFST (5-state, branch ellZ).
+     *      Product gives a 13-state transition matrix indexed by
+     *      {@link TriadStateIndex}.
+     *
+     *   2. **Boundary-preserving r-correction**: every non-zero TKF91
+     *      self-loop is replaced by `r + (1-r) · t_TKF91`; every non-self-
+     *      loop transition is scaled by `(1-r)`.  At `r = 0` this reduces
+     *      to the TKF91 triad exactly; at `r > 0` the chain has a
+     *      geometric fragment-extension probability per triad state.
+     *
+     * Compared to the previous 14-state form (constructed as the
+     * TKF92JointPairHMM × TKF92CondPairHMM(6-state) product), the new
+     * form is boundary-preserving (fragment boundaries on the first
+     * branch are propagated into the second branch unchanged) and
+     * therefore a slightly less faithful proposal density relative to
+     * the GGI-like target distribution `makeTKFLogLikelihood`.  The
+     * trade-off is justified by the much simpler code (no sJ/Dj states,
+     * no J/I bookkeeping in SplitTriadPath/ComposeTriadPath, no
+     * separate 6-state conditional pair HMM class) and faster DP.
      */
-    constructor (tkfJoint: TKF92JointPairHMM, tkfCond: TKF92CondPairHMM) {
-        this.t = Array.from({ length: TriadHMM.NUM_STATES }, () =>
-            Array(TriadHMM.NUM_STATES).fill(0)
+    constructor(params: TKF92Params, ellY: Real, ellZ: Real) {
+        const probsY = ComputeTKFProbs(params, ellY);
+        const probsZ = ComputeTKFProbs(params, ellZ);
+        const r = params.indel.r;
+        const N = TriadHMM.NUM_STATES;
+
+        // Build TKF91 joint pair HMM transition matrix at ellY (= TKF92
+        // joint matrix at r=0; we duplicate the algebra here so the
+        // strip-J refactor does not depend on the joint pair HMM class
+        // having an "r=0 mode" — it always has the TKF92 r-correction
+        // applied to its own matrix).
+        const tJointTKF91 = buildTKF91JointMatrix(probsY);
+        // Build TKF91 conditional WFST transition matrix at ellZ.
+        const tCondTKF91 = buildTKF91CondMatrix(probsZ);
+
+        // Build the 13-state TKF91 triad transition matrix as the product
+        // of the joint (Y) and conditional WFST (Z) per the LaTeX rules.
+        const tTKF91Triad: Real[][] = Array.from(
+            { length: N }, () => new Array<Real>(N).fill(0),
         );
-        const tJoint = tkfJoint.getTransitionMatrix();
-        const tCond = tkfCond.getTransitionMatrix();  // 6×6
-
-        const isCondIns = (s: CondPairStateIndex): boolean =>
-            s === CondPairStateIndex.CondPairStateJ || s === CondPairStateIndex.CondPairStateI;
-
-        for (let i = 0; i < TriadHMM.NUM_STATES; i++) {
-            for (let j = 0; j < TriadHMM.NUM_STATES; j++) {
+        for (let i = 0; i < N; i++) {
+            for (let j = 0; j < N; j++) {
                 const [i1, i2] = TriadStateToYZ(i as TriadStateIndex);
                 const [j1, j2] = TriadStateToYZ(j as TriadStateIndex);
 
                 if (j === TriadStateIndex.SS || i === TriadStateIndex.EE) {
-                    this.t[i][j] = 0; // No transitions into SS or out of EE
-                } else if (i1 !== SmideStateIndex.SmideStateD && j1 === i1 && isCondIns(j2)) {
-                    // Z-only update: Y stays at i1 (which can't be D under rule 1),
-                    // Z enters an Ins-type state (J or I).  Per the LaTeX:
-                    //   t_{ik,jl} = tz_{kl}  if i ≠ D, l ∈ {J, I}, and j = toLower(i).
-                    // The cond pair HMM's structural zeros (S→I = 0, M/I/D → J = 0)
-                    // automatically suppress unreachable target J/I states.
-                    this.t[i][j] = tCond[i2][j2];
-                } else if (j === TriadStateIndex.EE
-                          || ((j1 === SmideStateIndex.SmideStateM || j1 === SmideStateIndex.SmideStateI)
-                           && (j2 === CondPairStateIndex.CondPairStateM || j2 === CondPairStateIndex.CondPairStateD))) {
-                    // Combined Y+Z update: Y → M/I (or Fin), Z → M/D (or Fin).
-                    this.t[i][j] = tJoint[i1][j1] * tCond[i2][j2];
+                    tTKF91Triad[i][j] = 0;
+                } else if (
+                    i1 !== SmideStateIndex.SmideStateD
+                    && j1 === i1
+                    && j2 === SmideStateIndex.SmideStateI
+                ) {
+                    // Rule 2 (Z-only update): Y stays at lowercase i1
+                    // (which is not D under rule 1); Z enters the insert
+                    // state.  Weight = tz[i2][j2].
+                    tTKF91Triad[i][j] = tCondTKF91[i2][j2];
+                } else if (
+                    j === TriadStateIndex.EE
+                    || (
+                        (j1 === SmideStateIndex.SmideStateM
+                          || j1 === SmideStateIndex.SmideStateI)
+                        && (j2 === SmideStateIndex.SmideStateM
+                          || j2 === SmideStateIndex.SmideStateD)
+                    )
+                ) {
+                    // Rule 3 (combined Y+Z update): Y → M/I (or Fin),
+                    // Z → M/D (or Fin).  Weight = ty[i1][j1] · tz[i2][j2].
+                    tTKF91Triad[i][j] = tJointTKF91[i1][j1] * tCondTKF91[i2][j2];
                 } else if (j1 === SmideStateIndex.SmideStateD && j2 === i2) {
-                    // Y → D with Z staying (lowercase Z in target).  No Z transition
-                    // weight contributes; only the Y-side joint weight matters.
-                    this.t[i][j] = tJoint[i1][j1];
+                    // Rule 4 (Y-only D): Y → D with Z staying.
+                    // Weight = ty[i1][j1] alone.
+                    tTKF91Triad[i][j] = tJointTKF91[i1][j1];
                 }
             }
+        }
+
+        // Boundary-preserving r-correction at the triad transition level.
+        // Self-loop: t[i][i] ← r + (1-r) · tTKF91[i][i]   (only where the
+        //                                                  TKF91 self-loop
+        //                                                  is non-zero).
+        // Off-diag:  t[i][j] ← (1-r) · tTKF91[i][j].
+        this.t = Array.from({ length: N }, () => new Array<Real>(N).fill(0));
+        for (let i = 0; i < N; i++) {
+            for (let j = 0; j < N; j++) {
+                if (i === j && tTKF91Triad[i][i] > 0) {
+                    this.t[i][j] = r + (1 - r) * tTKF91Triad[i][j];
+                } else {
+                    this.t[i][j] = (1 - r) * tTKF91Triad[i][j];
+                }
+            }
+        }
+
+        // Model-wide temperature (legacy hook; default T=1 leaves the
+        // matrix unchanged).  Applied uniformly to all triad-level
+        // transitions — this is consistent with how
+        // TKF92JointPairHMM is tempered (`p → p^(1/T)`).
+        if (params.temperature !== undefined && params.temperature !== 1) {
+            this.t = temperWeights(this.t, params.temperature);
         }
     }
 
@@ -1068,8 +984,9 @@ export function TriadRestoreNullState(
  * // conditionalPath: [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateE]
  * ```
  */
-export function SplitTriadPath(path: TriadStateIndex[]): [SmideStateIndex[], CondPairStatePath] {
-    // f_y: for joint HMM (first coordinate, 5-state SMIDE)
+export function SplitTriadPath(path: TriadStateIndex[]): [SmideStateIndex[], SmideStateIndex[]] {
+    // f_y: Y (first-branch) component, 5-state SMIDE.  Per LaTeX
+    // §"Single sequence HMM adapter" / `\splittriadpathtojointcondpaths`.
     function f_y(i: TriadStateIndex): SmideStateIndex | null {
         switch (i) {
             case TriadStateIndex.SS:
@@ -1083,42 +1000,36 @@ export function SplitTriadPath(path: TriadStateIndex[]): [SmideStateIndex[], Con
             case TriadStateIndex.ID:
                 return SmideStateIndex.SmideStateI;
             case TriadStateIndex.Ds:
-            case TriadStateIndex.Dj:
             case TriadStateIndex.Dm:
             case TriadStateIndex.Di:
             case TriadStateIndex.Dd:
                 return SmideStateIndex.SmideStateD;
             case TriadStateIndex.iI:
             case TriadStateIndex.mI:
-            case TriadStateIndex.sJ:
+            case TriadStateIndex.sI:
                 return null;
             default:
                 throw new Error(`Unknown TriadStateIndex: ${i}`);
         }
     }
-    // f_z: for conditional HMM (second coordinate, 6-state with J distinct from I).
-    // Per LaTeX `\splittriadpathtojointcondpaths` (doc/tex/main.tex, f_z definition).
-    // J = pre-immortal-link insert (only reachable from S in the cond HMM);
-    // I = post-immortal-link insert (reachable from M, I, D).
-    function f_z(i: TriadStateIndex): CondPairStateIndex | null {
+    // f_z: Z (second-branch) component, 5-state SMIDE.
+    function f_z(i: TriadStateIndex): SmideStateIndex | null {
         switch (i) {
             case TriadStateIndex.SS:
-                return CondPairStateIndex.CondPairStateS;
+                return SmideStateIndex.SmideStateS;
             case TriadStateIndex.EE:
-                return CondPairStateIndex.CondPairStateE;
+                return SmideStateIndex.SmideStateE;
             case TriadStateIndex.MM:
             case TriadStateIndex.IM:
-                return CondPairStateIndex.CondPairStateM;
-            case TriadStateIndex.sJ:
-                return CondPairStateIndex.CondPairStateJ;
+                return SmideStateIndex.SmideStateM;
+            case TriadStateIndex.sI:
             case TriadStateIndex.mI:
             case TriadStateIndex.iI:
-                return CondPairStateIndex.CondPairStateI;
+                return SmideStateIndex.SmideStateI;
             case TriadStateIndex.MD:
             case TriadStateIndex.ID:
-                return CondPairStateIndex.CondPairStateD;
+                return SmideStateIndex.SmideStateD;
             case TriadStateIndex.Ds:
-            case TriadStateIndex.Dj:
             case TriadStateIndex.Dm:
             case TriadStateIndex.Di:
             case TriadStateIndex.Dd:
@@ -1128,7 +1039,7 @@ export function SplitTriadPath(path: TriadStateIndex[]): [SmideStateIndex[], Con
         }
     }
     const y: SmideStateIndex[] = [];
-    const z: CondPairStateIndex[] = [];
+    const z: SmideStateIndex[] = [];
     for (const s of path) {
         const fy = f_y(s);
         if (fy !== null) y.push(fy);
@@ -1162,13 +1073,14 @@ export function SplitTriadPath(path: TriadStateIndex[]): [SmideStateIndex[], Con
  * // triadPath: [TriadStateIndex.SS, TriadStateIndex.MM, TriadStateIndex.EE]
  * ```
  */
-export function ComposeTriadPath(path1: SmideStateIndex[], path2: CondPairStatePath): TriadStateIndex[] {
-    // Map (Y_smide, Z_cond) to TriadStateIndex.  Uses TriadStateToYZ which
-    // preserves the J/I distinction in the Z component (unlike the older
-    // TriadStateToSmideStates which collapses J→I and produces ambiguity).
-    // Per LaTeX `\composetriadpathfromjointcondpaths` (doc/tex/main.tex,
-    // \algoref{composepaths}).
-    function triadIndex(y: SmideStateIndex, z: CondPairStateIndex): TriadStateIndex {
+export function ComposeTriadPath(path1: SmideStateIndex[], path2: SmideStateIndex[]): TriadStateIndex[] {
+    // Map (Y_smide, Z_smide) to TriadStateIndex.  Per LaTeX
+    // `\composetriadpathfromjointcondpaths` (\algoref{composepaths}).
+    // In the strip-J refactor, both Y and Z components live in the
+    // 5-state SMIDE alphabet (the 6-state J-aware cond pair HMM is
+    // gone), so the algorithm simplifies — there is no separate J
+    // case to handle in path2.
+    function triadIndex(y: SmideStateIndex, z: SmideStateIndex): TriadStateIndex {
         for (let k = 0; k < TriadHMM.NUM_STATES; ++k) {
             const [a, b] = TriadStateToYZ(k as TriadStateIndex);
             if (a === y && b === z) return k as TriadStateIndex;
@@ -1176,15 +1088,14 @@ export function ComposeTriadPath(path1: SmideStateIndex[], path2: CondPairStateP
         throw new Error(`No TriadStateIndex for (Y=${y}, Z=${z})`);
     }
     let i = 0, j = 0;
-    const n1 = path1.length, n2 = path2.length;
+    const n2 = path2.length;
     const result: TriadStateIndex[] = [];
     // Start state
     result.push(triadIndex(path1[i], path2[j]));
     while (path1[i] !== SmideStateIndex.SmideStateE) {
         if (path1[i] !== SmideStateIndex.SmideStateD) {
-            // Insert all consecutive J/I states in path2 (Z inserts; Y stays put)
-            while (j + 1 < n2 && (path2[j + 1] === CondPairStateIndex.CondPairStateJ
-                                   || path2[j + 1] === CondPairStateIndex.CondPairStateI)) {
+            // Consume any consecutive I states in path2 (Z inserts; Y stays put).
+            while (j + 1 < n2 && path2[j + 1] === SmideStateIndex.SmideStateI) {
                 j++;
                 result.push(triadIndex(path1[i], path2[j]));
             }
@@ -1196,8 +1107,8 @@ export function ComposeTriadPath(path1: SmideStateIndex[], path2: CondPairStateP
         } else if (path1[i] === SmideStateIndex.SmideStateM
                 || path1[i] === SmideStateIndex.SmideStateI) {
             j++;
-            if (path2[j] === CondPairStateIndex.CondPairStateM
-                || path2[j] === CondPairStateIndex.CondPairStateD) {
+            if (path2[j] === SmideStateIndex.SmideStateM
+                || path2[j] === SmideStateIndex.SmideStateD) {
                 result.push(triadIndex(path1[i], path2[j]));
             } else {
                 throw new Error(`Unaccepted input token in path2: ${path2[j]} at index ${j}`);
