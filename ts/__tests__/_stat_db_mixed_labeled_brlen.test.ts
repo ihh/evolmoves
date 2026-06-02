@@ -36,6 +36,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA } from '../history';
 import { parseBranch } from '../tree';
 import { runMCMC } from '../mcmc-runner';
+import { statCheckpointConfig } from './__test_helpers__/stat-checkpoint';
 import { multiLeafMatchKey } from '../../experiments/oracle/boss-dp';
 
 const FIXTURE_ROOT = path.join(
@@ -256,6 +257,9 @@ describe('Mixed-move DB with per-move-type labeling AND branch-length binning', 
             burnIn: 5000,
             logScaleBound: 0.5,
             recordPerIter: true,
+            progressInterval: 5000,
+            progressLabel: '_stat_db_mixed_labeled_brlen',
+            ...statCheckpointConfig('_stat_db_mixed_labeled_brlen', alphabet, numIter),
         });
 
         const samples = result.trace.sampledHistories;

@@ -30,6 +30,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA } from '../history';
 import { parseBranch } from '../tree';
 import { runMCMC } from '../mcmc-runner';
+import { statCheckpointConfig } from './__test_helpers__/stat-checkpoint';
 import { multiLeafMatchKey, TreeShape } from '../../experiments/oracle/boss-dp';
 
 const FIXTURE_ROOT = path.join(
@@ -157,6 +158,9 @@ describe('DB diagnostic for mixed-move chain (production config)', () => {
             thinning: 1,           // record every step for finest-grain DB counts
             burnIn: 5000,
             logScaleBound: 0.5,
+            progressInterval: 5000,
+            progressLabel: '_stat_db_mixed_moves',
+            ...statCheckpointConfig('_stat_db_mixed_moves', alphabet, numIter),
         });
 
         // Tally state-pair transition counts from the recorded chain.

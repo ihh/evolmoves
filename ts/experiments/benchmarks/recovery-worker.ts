@@ -11,6 +11,8 @@
  * runs cross-chain post-processing (R̂, pooled pTopo, etc.) on those.
  */
 import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { watchParent } from '../parent-watchdog';
 import { seededRNG } from '../../rng';
 import { sampleUniformSimplex } from '../../mathutil';
@@ -27,6 +29,8 @@ import {
 } from './recovery';
 
 watchParent();
+
+const DNA_ALPHABET = ['A', 'C', 'G', 'T'];
 
 interface JobSpec {
     config: RecoveryConfig;
@@ -81,7 +85,17 @@ function main(): void {
     const mcmcSeed = config.seedBase + 100 * r + 1 + c;
     const progressLabel = `r=${r} c=${c}${isDisplacedChain ? ' D' : ' T'}`;
     const progressInterval = Math.max(1, Math.floor(config.numIterations / 20));
-    process.stderr.write(`[${progressLabel}] starting (iter=0/${config.numIterations})\n`);
+    // Per-chain checkpoint: periodic snapshot + on-error snapshot under
+    // /tmp/recovery-ckpt-{config.name}/.  If a worker is killed mid-chain,
+    // `resumeMCMC` against the snapshot resumes from the most recent
+    // checkpoint instead of restarting.  On exception, the error snapshot
+    // captures the failing iteration's state for post-mortem inspection.
+    const ckptDir = path.join(os.tmpdir(), `recovery-ckpt-${config.name}`);
+    fs.mkdirSync(ckptDir, { recursive: true });
+    const snapshotPath = path.join(ckptDir, `r${r}-c${c}.ckpt.json`);
+    const errorSnapshotPath = path.join(ckptDir, `r${r}-c${c}.err.json`);
+    const snapshotInterval = Math.max(1, Math.floor(config.numIterations / 10));
+    process.stderr.write(`[${progressLabel}] starting (iter=0/${config.numIterations}, ckpt=${snapshotPath})\n`);
     const chainT0 = Date.now();
     let samples: History[];
     if (config.temperatures && config.temperatures.length > 1) {
@@ -115,6 +129,10 @@ function main(): void {
             burnIn: config.burnIn,
             progressInterval,
             progressLabel,
+            snapshotPath,
+            snapshotInterval,
+            errorSnapshotPath,
+            alphabet: DNA_ALPHABET,
         };
         samples = runMCMC(chainInit, mcmcConfig).trace.sampledHistories;
     }
