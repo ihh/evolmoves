@@ -1442,7 +1442,7 @@ e_k(\epsilon,\omega') \seqy_{j-1,\omega'} &  \mbox{if $\statetype(k) = \ins$ and
 This version of the Forward algorithm is presented succinctly for debugging and verification.
 In practice, two implementations should be developed.
 One implementation should be optimized for Pair HMMs with state space $\states=\smide$
-(\secref{tkfjoint} and \secref{tkfcond}) using $\alignmentbandedenvelope$:
+(\secref{tkfjoint}) using $\alignmentbandedenvelope$:
 emissions should be precomputed as much as possible
 (including premultiplying the ancestral PSWM by the substitution matrix),
 the iteration should be confined to the envelope,
@@ -2057,9 +2057,10 @@ termination condition for the $\columnprob$ recursion of \secref{felsenstein}),
 and allows MSA columns involving fewer than 2 leaf nodes
 to be omitted (since their odds ratio is always 1).
 
-A similar factorization can be performed on the conditional Pair HMM (\secref{tkfcond}),
-yielding an HMM where insert states (like delete states) have weight 1 for all
-emissions. This simplifies optimizations of the Forward algorithm (\secref{forward}).
+The same odds-ratio factorisation simplifies optimizations of the Forward
+algorithm (\secref{forward}) for any 5-state Pair HMM in which we can
+arrange for insert and delete states to share the same emission structure;
+the joint pair HMM (\secref{tkfjoint}) is the canonical case.
 
 \subsubsection{Calculations in log space}
 
@@ -2192,7 +2193,7 @@ Remove initial $\statepath_S$ and final $\statepath_E$ states from a path:
 
 Convert a path through the triad HMM (\secref{tkftriad})
 into a pair of paths through the constituent
-Pair HMMs (\secref{tkfjoint} and \secref{tkfcond})
+Pair HMMs (\secref{tkfjoint})
 
 \begin{eqnarray*}
 \splittriadpathtojointcondpaths(\statepath_1 \ldots \statepath_K) & = &
