@@ -17,14 +17,16 @@ import {
     ForwardSampleBranch,
     SimulateHistory,
 } from '../simulator';
-import { TKF92Params, TKF92IndelParams } from '../tkf';
+import { TKF92Params, TKF92IndelParams, TKF92JointPairHMM } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { Alphabet, createDummyAlphabetMapping, Sequence } from '../sequence';
 import { parseNewick } from '../tree';
 import { History, isValidHistory } from '../history';
 import { makeTKFLogLikelihood } from '../mcmc';
 import { historyToCigarTree } from '../cigartree';
-import { SmideStateIndex } from '../smide';
+import { SmideStateIndex, SmideForwardMatrix } from '../smide';
+import { FullEnvelope } from '../envelope';
+import { LogProfile } from '../felsenstein';
 import { seededRNG, mersenneTwisterRNG } from '../rng';
 import stringify from 'fast-json-stable-stringify';
 
@@ -213,9 +215,16 @@ describe('ForwardSampleBranch', () => {
 //
 // For a unary alphabet the descendant residues are fully determined by
 // length, so the empirical P(|Y| | |X|) distribution from the simulator
-// can be compared directly to the cond pair HMM Forward marginal.
-// This pins down the exact-sampler implementation: any deviation from
-// `unaryCondForwardLogProb(.., Lx, j)` shows up here.
+// can be compared directly to the TKF92 joint pair HMM Forward marginal:
+//
+//   P(|Y| = j | |X| = Lx)
+//     = P(|X| = Lx, |Y| = j) / P(|X| = Lx)
+//     = F_joint(Lx, j) / sum_k F_joint(Lx, k)
+//
+// where F_joint = exp(SmideForwardMatrix.getLogForward()) for the
+// TKF92JointPairHMM at (Lx, j) unary inputs.  This pins down the
+// exact-sampler implementation: any deviation from the joint pair HMM's
+// marginal shows up here.
 
 describe('ForwardSampleBranch exactness — unary alphabet', () => {
     function unaryParamsFor(
@@ -227,14 +236,24 @@ describe('ForwardSampleBranch exactness — unary alphabet', () => {
         return { sub: Q, indel: { lambda, mu, r } };
     }
 
+    /** Joint-pair-HMM log-prob P(|X|=Lx, |Y|=Ly) for the unary alphabet. */
+    function unaryJointLogProb(
+        params: TKF92Params, t: number, Lx: number, Ly: number,
+    ): number {
+        const jointHMM = new TKF92JointPairHMM(params, t);
+        const profX: LogProfile = Array.from({ length: Lx }, () => [0]);
+        const profY: LogProfile = Array.from({ length: Ly }, () => [0]);
+        const envelope = FullEnvelope(Lx, Ly, jointHMM.getNumStates());
+        return new SmideForwardMatrix(jointHMM, profX, profY, envelope).getLogForward();
+    }
+
     it.each([
         { lambda: 0.1, mu: 0.12, r: 0.5, t: 0.3, Lx: 2 },
         { lambda: 0.1, mu: 0.12, r: 0.5, t: 0.5, Lx: 3 },
         { lambda: 0.05, mu: 0.07, r: 0.9, t: 0.1, Lx: 2 },
     ])(
-        'empirical P(|Y| | |X|=$Lx) matches Forward marginal at λ=$lambda μ=$mu r=$r t=$t',
-        async ({ lambda, mu, r, t, Lx }) => {
-            const { unaryCondForwardLogProb } = await import('../marginal');
+        'empirical P(|Y| | |X|=$Lx) matches joint-pair-HMM Forward marginal at λ=$lambda μ=$mu r=$r t=$t',
+        ({ lambda, mu, r, t, Lx }) => {
             const params = unaryParamsFor(lambda, mu, r);
             const ancestor: Sequence = new Array(Lx).fill(0);
 
@@ -243,10 +262,10 @@ describe('ForwardSampleBranch exactness — unary alphabet', () => {
             const maxLy = Lx + 30;
             const theory: number[] = [];
             for (let j = 0; j <= maxLy; j++) {
-                theory.push(Math.exp(unaryCondForwardLogProb(params, t, Lx, j)));
+                theory.push(Math.exp(unaryJointLogProb(params, t, Lx, j)));
             }
-            // Normalise (the tail past maxLy has tiny mass; renormalise
-            // for clean comparison).
+            // Normalise: theory[j] = F_joint(Lx,j) / sum_k F_joint(Lx,k),
+            // which equals P(|Y|=j | |X|=Lx).
             const Zth = theory.reduce((a, b) => a + b, 0);
             for (let j = 0; j <= maxLy; j++) theory[j] /= Zth;
 
