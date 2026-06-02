@@ -20,11 +20,45 @@ export type TKF92IndelParams = {
 /**
  * Combined parameters for the TKF92 model including both substitution
  * and indel components.
+ *
+ * `temperature` (default 1) is used by replica-tempered MCMC kernels.  It
+ * is a "model-wide" temperature: every per-step log-probability the model
+ * contributes — transition log-weights, emission log-weights, the
+ * Felsenstein column log-probability, and the per-node marginal-length
+ * log-probability — gets scaled by `1 / temperature`.  Equivalently,
+ * each probability `p` becomes `p^(1/T)` before being multiplied into a
+ * path or history weight.  At `T = 1` (or undefined) behaviour is
+ * bit-for-bit identical to the untempered model.  At `T > 1` the model
+ * flattens, raising proposal-density probability of moves like ID-state
+ * insertion in the triad HMM, which is what lets hot chains escape
+ * empty-state traps and similar slow-mixing regions.
+ *
+ * The replica-tempered kernel in `ts/replica-mcmc.ts` runs N chains at a
+ * ladder of temperatures and swaps adjacent chains' states with the
+ * standard MC³ acceptance criterion, computed on the *untempered*
+ * target.  See `runReplicaMCMC`.
  */
 export type TKF92Params = {
     sub: RateMatrix; // substitution rate matrix
     indel: TKF92IndelParams;
+    temperature?: Real;  // default undefined ≡ 1; >= 1 means flatter
 };
+
+/** Apply model-tempering `p -> p^(1/T)` to a 2D matrix of probabilities.
+ *  At `T = 1` (or undefined) returns the input unchanged (no allocation).
+ *  Zero probabilities stay zero. */
+export function temperWeights(m: Real[][], temperature?: Real): Real[][] {
+    if (temperature === undefined || temperature === 1) return m;
+    const inv = 1 / temperature;
+    return m.map(row => row.map(p => p === 0 ? 0 : Math.pow(p, inv)));
+}
+
+/** 1D version of {@link temperWeights}, for I/D emission vectors. */
+export function temperWeights1D(v: Real[], temperature?: Real): Real[] {
+    if (temperature === undefined || temperature === 1) return v;
+    const inv = 1 / temperature;
+    return v.map(p => p === 0 ? 0 : Math.pow(p, inv));
+}
 
 /**
  * Derived probabilities for the TKF92 model computed from the basic parameters.
@@ -170,8 +204,14 @@ export class TKF92JointPairHMM extends SmidePairHMM {
              (_, i) => Array.from({ length: probs.pi.length },
                  (_, j) => probs.pi[i] * probs.exp_Qt[i][j]));
 
-        this.setTransitionMatrix(T);
-        this.setEmissionProbabilities(match, probs.pi, probs.pi);
+        // Apply optional model-wide temperature.  See `TKF92Params`.
+        // At T = 1 (default) `temperWeights` returns the input unchanged.
+        this.setTransitionMatrix(temperWeights(T, params.temperature));
+        this.setEmissionProbabilities(
+            temperWeights(match, params.temperature),
+            temperWeights1D(probs.pi, params.temperature),
+            temperWeights1D(probs.pi, params.temperature),
+        );
     }
 }
 
@@ -309,9 +349,11 @@ export class TKF92CondPairHMM implements PairHMM {
 
         // E row: absorbing (already all-zeros).
 
-        this.t = T;
-        this.subEmit = probs.exp_Qt;
-        this.insEmit = probs.pi;
+        // Apply optional model-wide temperature.  See `TKF92Params`.
+        // At T = 1 (default) these calls return the inputs unchanged.
+        this.t = temperWeights(T, params.temperature);
+        this.subEmit = temperWeights(probs.exp_Qt, params.temperature);
+        this.insEmit = temperWeights1D(probs.pi, params.temperature);
     }
 
     // PairHMM interface
@@ -370,20 +412,24 @@ export class TKF92CondPairHMM implements PairHMM {
 export function tkf92RootLengthLogProb(
     L: Integer,
     indel: TKF92IndelParams,
+    temperature?: Real,
 ): Real {
     const { lambda, mu, r } = indel;
     const kappa = lambda / mu;
     const nu = r + (1 - r) * kappa;
-    if (L === 0) return Math.log(1 - kappa);
-    return Math.log(kappa) + (L - 1) * Math.log(nu) + Math.log(1 - nu);
+    const logP = L === 0
+        ? Math.log(1 - kappa)
+        : Math.log(kappa) + (L - 1) * Math.log(nu) + Math.log(1 - nu);
+    return (temperature === undefined || temperature === 1) ? logP : logP / temperature;
 }
 
 /** Alias: `\marginallengthprob` coincides with `\rootlengthprob`. */
 export function tkf92MarginalLengthLogProb(
     L: Integer,
     indel: TKF92IndelParams,
+    temperature?: Real,
 ): Real {
-    return tkf92RootLengthLogProb(L, indel);
+    return tkf92RootLengthLogProb(L, indel, temperature);
 }
 
 /**
@@ -396,11 +442,13 @@ export function tkf92MarginalLengthLogProb(
 export function tkf92RegularizedSingletLogProb(
     L: Integer,
     indel: TKF92IndelParams,
+    temperature?: Real,
 ): Real {
     const { lambda, mu, r } = indel;
     const kappa = lambda / mu;
     const nu = r + (1 - r) * kappa;
-    return L * Math.log(nu) + Math.log(1 - nu);
+    const logP = L * Math.log(nu) + Math.log(1 - nu);
+    return (temperature === undefined || temperature === 1) ? logP : logP / temperature;
 }
 
 /**
