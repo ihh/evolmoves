@@ -1557,7 +1557,85 @@ but are re-used by TKF92 in combination with the $\fragext$ parameter.
     \tkfprobabilities(\insrate,\delrate,\ell) & = & (\alpha,\beta,\gamma)
 \end{eqnarray*}
 
+\subsubsection{The TKF91 equilibrium length distribution}
+\index{TKF91 model}
+
+The equilibrium length distribution of the TKF91 process is geometric with
+parameter $\kappa = \insrate/\delrate$:
+\begin{eqnarray*}
+P_{\mbox{TKF91}}(k,\insrate,\delrate)
+& = & \kappa^k (1-\kappa) \\
+\kappa & = & \frac{\insrate}{\delrate}
+\end{eqnarray*}
+This is the special case $\fragext = 0$ of the TKF92 equilibrium length
+distribution (\secref{tkfeqmlen}); the TKF92 case is obtained by replacing
+$\kappa$ with $\nu = \fragext + (1-\fragext)\kappa$ (so that the geometric
+ratio reflects fragment extension).
+
+\subsubsection{The TKF91 joint pair HMM transition matrix}
+\seclabel{tkf91jointmatrix}
+\index{\tkfonejointpairmatrix}
+\index{TKF91 model}
+
+This is the transition matrix for the 5-state Pair HMM that
+models the TKF91 joint distribution over pairwise alignments of
+ancestor and descendant sequences.  It is the $\fragext = 0$ specialisation
+of the TKF92 joint pair HMM (\secref{tkfjointmatrix}); the TKF92 form is
+recovered by a uniform self-loop substitution
+$t_{XX} \leftarrow \fragext + (1-\fragext) t_{XX}$ and matching off-diagonal
+rescaling $t_{XY} \leftarrow (1-\fragext) t_{XY}$.
+\begin{eqnarray*}
+\lefteqn{\tkfonejointpairmatrix(\insrate,\delrate,\ell) = } & & \\
+& & \left( \begin{array}{r|ccccc}
+   & \sta & \mat & \ins & \del & \fin \\
+\hline
+\sta & 0 & (1-\beta)\kappa\alpha & \beta & (1-\beta)\kappa(1-\alpha) & (1-\beta)(1-\kappa) \\
+\mat & 0 & (1-\beta)\kappa\alpha & \beta & (1-\beta)\kappa(1-\alpha) & (1-\beta)(1-\kappa) \\
+\ins & 0 & (1-\beta)\kappa\alpha & \beta & (1-\beta)\kappa(1-\alpha) & (1-\beta)(1-\kappa) \\
+\del & 0 & (1-\gamma)\kappa\alpha & \gamma & (1-\gamma)\kappa(1-\alpha) & (1-\gamma)(1-\kappa) \\
+\fin & 0 & 0 & 0 & 0 & 0
+   \end{array} \right)
+\end{eqnarray*}
+
+\begin{eqnarray*}
+   (\alpha,\beta,\gamma) & = & \tkfprobabilities(\insrate,\delrate,\ell) \\
+   \kappa & = & \frac{\insrate}{\delrate}
+\end{eqnarray*}
+
+\subsubsection{The TKF91 conditional WFST transition matrix}
+\seclabel{tkf91condmatrix}
+\index{\tkfonecondpairmatrix}
+\index{TKF91 model}
+
+A weighted finite-state transducer (WFST) is a finite-state automaton with
+labelled transitions whose weights need not be probabilities (row sums are
+unconstrained); WFSTs compose under standard products.  Here the TKF91
+conditional WFST is the WFST $\tkfonejointpairhmm / \rootlengthprob_{\mbox{TKF91}}$
+obtained by dividing the TKF91 joint pair HMM by the TKF91 singlet (geometric
+with parameter $\kappa$).  Because TKF91 has no fragment extension, the
+singlet emits at constant rate $\kappa$ per ancestor residue, so the divisor
+is the same for every ancestor-consuming transition; the resulting
+conditional WFST is 5-state $\{\sta,\mat,\ins,\del,\fin\}$ with no need for
+a separate ``pre-immortal-link'' insert state.
+\begin{eqnarray*}
+\lefteqn{\tkfonecondpairmatrix(\insrate,\delrate,\ell) = } & & \\
+& & \left( \begin{array}{r|ccccc}
+   & \sta & \mat & \ins & \del & \fin \\
+\hline
+\sta & 0 & (1-\beta)\alpha & \beta & (1-\beta)(1-\alpha) & (1-\beta) \\
+\mat & 0 & (1-\beta)\alpha & \beta & (1-\beta)(1-\alpha) & (1-\beta) \\
+\ins & 0 & (1-\beta)\alpha & \beta & (1-\beta)(1-\alpha) & (1-\beta) \\
+\del & 0 & (1-\gamma)\alpha & \gamma & (1-\gamma)(1-\alpha) & (1-\gamma) \\
+\fin & 0 & 0 & 0 & 0 & 0
+   \end{array} \right)
+\end{eqnarray*}
+The entries are the TKF91 joint matrix entries divided by $\kappa$ on
+ancestor-consuming transitions, leaving inserts and the singlet's stopping
+factor untouched.  Equivalently: the TKF91 joint pair HMM entries above
+without the $\kappa$ and $1-\kappa$ factors that come from the singlet.
+
 \subsubsection{The TKF92 equilibrium length distribution}
+\seclabel{tkfeqmlen}
 \index{TKF92 model}
 \index{\rootlengthprob}
 
@@ -1565,7 +1643,7 @@ but are re-used by TKF92 in combination with the $\fragext$ parameter.
 \rootlengthprob(k,\insrate,\delrate,\fragext)
 & = & \left\{ \begin{array}{ll} \frac{\insrate}{\delrate}\nu^{k-1} (1-\nu)  & \mbox{if $k>0$} \\
 1-\frac{\insrate}{\delrate} & \mbox{if $k=0$} \end{array} \right. \\
-\nu & = & \fragext + (1-\fragext)\frac{\insrate}{\delrate}    
+\nu & = & \fragext + (1-\fragext)\frac{\insrate}{\delrate}
 \end{eqnarray*}
 
 \subsubsection{The TKF92 joint pair HMM transition matrix}
