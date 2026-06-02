@@ -172,8 +172,10 @@
 \newcommand\tkfonejointpairmatrix{{\tt TKF91JointPairMatrix}}
 \newcommand\tkfonejointpairhmm{{\tt TKF91JointPairHMM}}
 \newcommand\tkfonecondpairmatrix{{\tt TKF91ConditionalPairMatrix}}
+\newcommand\tkfonetriadhmm{{\tt TKF91TriadHMM}}
 \newcommand\tkftwojointpairmatrix{{\tt TKF92JointPairMatrix}}
 \newcommand\tkftwojointpairhmm{{\tt TKF92JointPairHMM}}
+\newcommand\makeTKFLogLikelihood{{\tt makeTKFLogLikelihood}}
 \newcommand\jointpairmatrix{{\tt JointPairMatrix}}
 \newcommand\jointpairhmm{{\tt JointPairHMM}}
 \newcommand\condpairmatrix{{\tt ConditionalPairMatrix}}
@@ -1767,19 +1769,19 @@ Both insert states ($\jmp$ and $\ins$) have type \ins\ (they consume no ancestor
 
 \paragraph{Note: TKF91 hidden inside TKF92.}  The 6-state WFST $\condpairhmm$ factors as $B \circ W_{91}^{\text{link}} \circ F$, where $B$ is a per-residue ``boundary-sampler'' transducer (output: a fragment-boundary mark in $\{N, E\}$ per ancestor residue, sampled from $r/p$ and $(1-r)\kappa/p$ -- locally row-stochastic), $W_{91}^{\text{link}}$ is the standard TKF91 conditional WFST acting on fragment-level links, and $F$ is the deterministic expand-and-erase projection that inflates each TKF91 link into a $1{+}\text{Geom}(r)$-length descendant fragment of residues and discards the boundary marks.  This factorisation is the WFST-level realisation of the original TKF92 ``fragment-as-link'' view: the TKF91-like structure is exposed by the $\jmp/\ins$ split, and $\jmp$ collapses to $\ins$ at $r = 0$.  Detailed balance holds at the augmented $(x,\mathbf{b},y,\mathbf{b}')$ level (where $\mathbf{b}$ are per-residue boundary indicators), giving an exact data-augmentation scheme: sample $\mathbf{b}$ from $B$ cheaply (substitution-matrix-independent), evolve TKF91 at the link level, erase boundaries.  The Doob $h$-transform that this would generally require to make a posterior boundary-sampler locally row-stochastic is here trivial ($h \equiv 1$) because TKF92's residue identities are i.i.d.\ independent of fragment boundaries.  We do not currently exploit this factorisation in the MCMC implementation (the 6-state WFST is used directly as the proposal density in the triad HMM), but the factorisation is worth recording as it illuminates the model's structure and may be useful for future moves.
 
-\subsubsection{The TKF92 triad HMM}
-\seclabel{tkftriad}
-\index{\triadhmm}
+\subsubsection{The TKF91 triad HMM}
+\seclabel{tkf91triad}
+\index{TKF91 model}
 
 \[
-\triadhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell_1,\ell_2) = (\states,\alphabet,{\bf t},{\bf e},\statetype)
+\tkfonetriadhmm(\insrate,\delrate,\submat,\eqm,\ell_1,\ell_2) = (\states,\alphabet,{\bf t},{\bf e},\statetype)
 \]
 
 This is the HMM for the joint distribution of three sequences, reflecting two generations
-of evolutionary drift: $X \xrightarrow{\ell_1} Y \xrightarrow{\ell_2} Z$.
+of evolutionary drift: $X \xrightarrow{\ell_1} Y \xrightarrow{\ell_2} Z$ under the TKF91 model.
 Technically it is a three-sequence HMM, but we will always use it conditioned on having
-sampled a state path $\statepath$ from the posterior distribution of the HMM
-in \secref{tkfjoint}, modeling the trajectory
+sampled a state path $\statepath$ from the posterior distribution of the joint pair HMM
+on the parent-child path (\secref{tkfjoint}), modeling the trajectory
 $X \xrightarrow{\ell_1 + \ell_2} Z$.
 As such, we represent it as a single-sequence HMM whose output is $\statepath$,
 a sequence of states (minus the initial $\sta$ and final $\fin$ states).
@@ -1788,11 +1790,11 @@ however, we use the fact that a single-sequence HMM is a special case of a pair 
 and simply constrain the first sequence to be empty; a wrapper function for this purpose
 is defined in \secref{SingleHMM}.)
 
-Each state can be considered a two-component tuple comprising a joint pair HMM state from
-$X \xrightarrow{\ell_1} Y$ (\secref{tkfjoint})
-and a conditional state from
-$Y \xrightarrow{\ell_2} Z$ (\secref{tkfcond}).
-The first leg uses $\jointpairhmm$ rather than $\condpairhmm$ because $X$ has no parent in the triad: its length distribution is supplied by the implicit singlet inside the joint pair HMM.
+Each state can be considered a two-component tuple comprising a TKF91 joint pair HMM state from
+$X \xrightarrow{\ell_1} Y$ (the 5-state Pair HMM of \secref{tkf91jointmatrix})
+and a TKF91 conditional WFST state from
+$Y \xrightarrow{\ell_2} Z$ (the 5-state WFST of \secref{tkf91condmatrix}).
+The first leg uses the joint pair HMM rather than the conditional WFST because $X$ has no parent in the triad: its length distribution is supplied by the implicit singlet inside the joint pair HMM.
 The upper/lower case symbols in the state name indicate which component(s) change
 on transition into the state.
 For example, transitions into \matdel\ change both components,
@@ -1802,12 +1804,12 @@ they do not have any other effect. The transition rules can be stated
 without reference to cases, and all state names remain
 unique even if they are all converted to the same case.)
 
-The transducer update rules are as follows.  Throughout, $\ins$ and $\jmp$ are both insert-type states of the second component, and they play peer roles in the update rules (we list them explicitly together rather than collapsing them).
+The transducer update rules are as follows.
 \begin{itemize}
 \item If the second component has just been updated, then both components get a chance to update;
 otherwise (if the second component has not just been updated),
 only the first component can update.
-\item When it is the second component that is updated, it can only enter a \ins\ or \jmp\ state; the first component does not update.  (The choice between \ins\ and \jmp\ is determined by the second component's own outgoing transitions in $\condpairmatrix$: $\sta$ can only reach $\jmp$, while $\mat$, $\ins$, $\del$ can only reach $\ins$; $\jmp\to\jmp$ and $\ins\to\ins$ self-loops are both available.)
+\item When it is the second component that is updated, it can only enter the \ins\ state; the first component does not update.
 \item When it is the first component that is updated, the second component can only update
 if the first component enters a \mat, \ins, or \fin\ state.
 In the former two cases (first component goes to \mat\ or \ins) the second component must
@@ -1820,7 +1822,7 @@ Thus, the transition matrix has the general form
 \[
 t_{ik,jl} = \left\{ \begin{array}{ll}
 0 & \mbox{if $jl=\triadstart$ or $ik=\triadend$} \\
-\tz{kl} & \mbox{if $i \neq \del$, $l \in \{\jmp,\ins\}$, and $j=\toLower(i)$} \\
+\tz{kl} & \mbox{if $i \neq \del$, $l = \ins$, and $j=\toLower(i)$} \\
 \ty{ij}\tz{kl} & \mbox{if $j \in \{ \mat,\ins \}$ and $l \in \{ \mat,\del \}$} \\
 \ty{ij} & \mbox{if $j = \del$ and $l = \toLower(k)$} \\
 \ty{ij}\tz{kl} & \mbox{if $jl=\triadend$} \\
@@ -1828,41 +1830,34 @@ t_{ik,jl} = \left\{ \begin{array}{ll}
 \end{array} \right.
 \]
 
-In detail,
+In detail (rows = source, columns = target):
 
 \begin{eqnarray*}
 \lefteqn{{\bf t} = } & & \\
-& & \left( \begin{array}{r|cccccccccccccc}
-& \triadstart & \stajmp & \matmat & \matins & \matdel & \insmat & \insins & \insdel & \delsta & \deljmp & \delmat & \delins & \deldel & \triadend \\
+& & \left( \begin{array}{r|ccccccccccccc}
+& \triadstart & \stains & \matmat & \matins & \matdel & \insmat & \insins & \insdel & \delsta & \delmat & \delins & \deldel & \triadend \\
 \hline
-\triadstart & 0 & \tz{\sta\jmp} & \ty{\sta\mat}\tz{\sta\mat} & 0 & \ty{\sta\mat}\tz{\sta\del} & \ty{\sta\ins}\tz{\sta\mat} & 0 & \ty{\sta\ins}\tz{\sta\del} & \ty{\sta\del} & 0 & 0 & 0 & 0 & \ty{\sta\fin} \tz{\sta\fin}
-\\ \stajmp & 0 & \tz{\jmp\jmp} & \ty{\sta\mat}\tz{\jmp\mat} & 0 & \ty{\sta\mat}\tz{\jmp\del} & \ty{\sta\ins}\tz{\jmp\mat} & 0 & \ty{\sta\ins}\tz{\jmp\del} & 0 & \ty{\sta\del} & 0 & 0 & 0 & \ty{\sta\fin} \tz{\jmp\fin}
-\\ \matmat & 0 & 0 & \ty{\mat\mat}\tz{\mat\mat} & \tz{\mat\ins} & \ty{\mat\mat}\tz{\mat\del} & \ty{\mat\ins}\tz{\mat\mat} & 0 & \ty{\mat\ins}\tz{\mat\del} & 0 & 0 & \ty{\mat\del} & 0 & 0 & \ty{\mat\fin} \tz{\mat\fin}
-\\ \matins & 0 & 0 & \ty{\mat\mat}\tz{\ins\mat} & \tz{\ins\ins} & \ty{\mat\mat}\tz{\ins\del} & \ty{\mat\ins}\tz{\ins\mat} & 0 & \ty{\mat\ins}\tz{\ins\del} & 0 & 0 & 0 & \ty{\mat\del} & 0 & \ty{\mat\fin} \tz{\ins\fin}
-\\ \matdel & 0 & 0 & \ty{\mat\mat}\tz{\del\mat} & \tz{\del\ins} & \ty{\mat\mat}\tz{\del\del} & \ty{\mat\ins}\tz{\del\mat} & 0 & \ty{\mat\ins}\tz{\del\del} & 0 & 0 & 0 & 0 & \ty{\mat\del} & \ty{\mat\fin} \tz{\del\fin}
-\\ \insmat & 0 & 0 & \ty{\ins\mat}\tz{\mat\mat} & 0 & \ty{\ins\mat}\tz{\mat\del} & \ty{\ins\ins}\tz{\mat\mat} & \tz{\mat\ins} & \ty{\ins\ins}\tz{\mat\del} & 0 & 0 & \ty{\ins\del} & 0 & 0 & \ty{\ins\fin} \tz{\mat\fin}
-\\ \insins & 0 & 0 & \ty{\ins\mat}\tz{\ins\mat} & 0 & \ty{\ins\mat}\tz{\ins\del} & \ty{\ins\ins}\tz{\ins\mat} & \tz{\ins\ins} & \ty{\ins\ins}\tz{\ins\del} & 0 & 0 & 0 & \ty{\ins\del} & 0 & \ty{\ins\fin} \tz{\ins\fin}
-\\ \insdel & 0 & 0 & \ty{\ins\mat}\tz{\del\mat} & 0 & \ty{\ins\mat}\tz{\del\del} & \ty{\ins\ins}\tz{\del\mat} & \tz{\del\ins} & \ty{\ins\ins}\tz{\del\del} & 0 & 0 & 0 & 0 & \ty{\ins\del} & \ty{\ins\fin} \tz{\del\fin}
-\\ \delsta & 0 & 0 & \ty{\del\mat}\tz{\sta\mat} & 0 & \ty{\del\mat}\tz{\sta\del} & \ty{\del\ins}\tz{\sta\mat} & 0 & \ty{\del\ins}\tz{\sta\del} & \ty{\del\del} & 0 & 0 & 0 & 0 & \ty{\del\fin} \tz{\sta\fin}
-\\ \deljmp & 0 & 0 & \ty{\del\mat}\tz{\jmp\mat} & 0 & \ty{\del\mat}\tz{\jmp\del} & \ty{\del\ins}\tz{\jmp\mat} & 0 & \ty{\del\ins}\tz{\jmp\del} & 0 & \ty{\del\del} & 0 & 0 & 0 & \ty{\del\fin} \tz{\jmp\fin}
-\\ \delmat & 0 & 0 & \ty{\del\mat}\tz{\mat\mat} & 0 & \ty{\del\mat}\tz{\mat\del} & \ty{\del\ins}\tz{\mat\mat} & 0 & \ty{\del\ins}\tz{\mat\del} & 0 & 0 & \ty{\del\del} & 0 & 0 & \ty{\del\fin} \tz{\mat\fin}
-\\ \delins & 0 & 0 & \ty{\del\mat}\tz{\ins\mat} & 0 & \ty{\del\mat}\tz{\ins\del} & \ty{\del\ins}\tz{\ins\mat} & 0 & \ty{\del\ins}\tz{\ins\del} & 0 & 0 & 0 & \ty{\del\del} & 0 & \ty{\del\fin} \tz{\ins\fin}
-\\ \deldel & 0 & 0 & \ty{\del\mat}\tz{\del\mat} & 0 & \ty{\del\mat}\tz{\del\del} & \ty{\del\ins}\tz{\del\mat} & 0 & \ty{\del\ins}\tz{\del\del} & 0 & 0 & 0 & 0 & \ty{\del\del} & \ty{\del\fin} \tz{\del\fin}
-\\ \triadend & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0
+\triadstart & 0 & \tz{\sta\ins} & \ty{\sta\mat}\tz{\sta\mat} & 0 & \ty{\sta\mat}\tz{\sta\del} & \ty{\sta\ins}\tz{\sta\mat} & 0 & \ty{\sta\ins}\tz{\sta\del} & \ty{\sta\del} & 0 & 0 & 0 & \ty{\sta\fin} \tz{\sta\fin}
+\\ \stains & 0 & \tz{\ins\ins} & \ty{\sta\mat}\tz{\ins\mat} & 0 & \ty{\sta\mat}\tz{\ins\del} & \ty{\sta\ins}\tz{\ins\mat} & 0 & \ty{\sta\ins}\tz{\ins\del} & 0 & 0 & \ty{\sta\del} & 0 & \ty{\sta\fin} \tz{\ins\fin}
+\\ \matmat & 0 & 0 & \ty{\mat\mat}\tz{\mat\mat} & \tz{\mat\ins} & \ty{\mat\mat}\tz{\mat\del} & \ty{\mat\ins}\tz{\mat\mat} & 0 & \ty{\mat\ins}\tz{\mat\del} & 0 & \ty{\mat\del} & 0 & 0 & \ty{\mat\fin} \tz{\mat\fin}
+\\ \matins & 0 & 0 & \ty{\mat\mat}\tz{\ins\mat} & \tz{\ins\ins} & \ty{\mat\mat}\tz{\ins\del} & \ty{\mat\ins}\tz{\ins\mat} & 0 & \ty{\mat\ins}\tz{\ins\del} & 0 & 0 & \ty{\mat\del} & 0 & \ty{\mat\fin} \tz{\ins\fin}
+\\ \matdel & 0 & 0 & \ty{\mat\mat}\tz{\del\mat} & \tz{\del\ins} & \ty{\mat\mat}\tz{\del\del} & \ty{\mat\ins}\tz{\del\mat} & 0 & \ty{\mat\ins}\tz{\del\del} & 0 & 0 & 0 & \ty{\mat\del} & \ty{\mat\fin} \tz{\del\fin}
+\\ \insmat & 0 & 0 & \ty{\ins\mat}\tz{\mat\mat} & 0 & \ty{\ins\mat}\tz{\mat\del} & \ty{\ins\ins}\tz{\mat\mat} & \tz{\mat\ins} & \ty{\ins\ins}\tz{\mat\del} & 0 & \ty{\ins\del} & 0 & 0 & \ty{\ins\fin} \tz{\mat\fin}
+\\ \insins & 0 & 0 & \ty{\ins\mat}\tz{\ins\mat} & 0 & \ty{\ins\mat}\tz{\ins\del} & \ty{\ins\ins}\tz{\ins\mat} & \tz{\ins\ins} & \ty{\ins\ins}\tz{\ins\del} & 0 & 0 & \ty{\ins\del} & 0 & \ty{\ins\fin} \tz{\ins\fin}
+\\ \insdel & 0 & 0 & \ty{\ins\mat}\tz{\del\mat} & 0 & \ty{\ins\mat}\tz{\del\del} & \ty{\ins\ins}\tz{\del\mat} & \tz{\del\ins} & \ty{\ins\ins}\tz{\del\del} & 0 & 0 & 0 & \ty{\ins\del} & \ty{\ins\fin} \tz{\del\fin}
+\\ \delsta & 0 & 0 & \ty{\del\mat}\tz{\sta\mat} & 0 & \ty{\del\mat}\tz{\sta\del} & \ty{\del\ins}\tz{\sta\mat} & 0 & \ty{\del\ins}\tz{\sta\del} & \ty{\del\del} & 0 & 0 & 0 & \ty{\del\fin} \tz{\sta\fin}
+\\ \delmat & 0 & 0 & \ty{\del\mat}\tz{\mat\mat} & 0 & \ty{\del\mat}\tz{\mat\del} & \ty{\del\ins}\tz{\mat\mat} & 0 & \ty{\del\ins}\tz{\mat\del} & 0 & \ty{\del\del} & 0 & 0 & \ty{\del\fin} \tz{\mat\fin}
+\\ \delins & 0 & 0 & \ty{\del\mat}\tz{\ins\mat} & 0 & \ty{\del\mat}\tz{\ins\del} & \ty{\del\ins}\tz{\ins\mat} & 0 & \ty{\del\ins}\tz{\ins\del} & 0 & 0 & \ty{\del\del} & 0 & \ty{\del\fin} \tz{\ins\fin}
+\\ \deldel & 0 & 0 & \ty{\del\mat}\tz{\del\mat} & 0 & \ty{\del\mat}\tz{\del\del} & \ty{\del\ins}\tz{\del\mat} & 0 & \ty{\del\ins}\tz{\del\del} & 0 & 0 & 0 & \ty{\del\del} & \ty{\del\fin} \tz{\del\fin}
+\\ \triadend & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0
 \end{array} \right)
 \end{eqnarray*}
 
-\paragraph{Note on the \stajmp\ and \deljmp\ states.}
-$\stajmp$ represents the composite $(Y=\sta, Z=\jmp)$ where $Z$ is in the pre-immortal-link insert state of $\condpairhmm$: $X$ has not yet emitted any $Y$ residue, so the cond pair HMM has not yet seen an ancestor.
-The new state $\deljmp$ represents $(Y=\del, Z=\jmp)$ -- reached when $Y$ enters $\del$ from $\stajmp$ (and on subsequent $Y$ self-loops while $Z$ remains at $\jmp$).
-This state is necessary because $\jmp$ is reachable from $Y$-aware contexts only via the $\sta \to \jmp$ insert and subsequent $Y$ self-loops or $Y$-only updates that do not force $Z$ to consume an ancestor (cf.\ rule 3 below).
-By the canonical ordering enforced in rule 1 (only $Y$ updates from states where $Z$ has not just updated), the alternative path $\triadstart \to \delsta \to (d,\jmp)$ is suppressed; the equivalent alignment is enumerated via $\triadstart \to \stajmp \to \deljmp$ with the same total weight.
-
 \begin{eqnarray*}
-   \states & = & \{ \triadstart,\stajmp,\matmat,\matins,\matdel,\insmat,\insins,\insdel,\delsta,\deljmp,\delmat,\delins,\deldel,\triadend \} \\
+   \states & = & \{ \triadstart,\stains,\matmat,\matins,\matdel,\insmat,\insins,\insdel,\delsta,\delmat,\delins,\deldel,\triadend \} \\
  \alphabet & = & \{ \mat, \ins, \del \} \\
- \ymx & = & \jointpairmatrix(\insrate,\delrate,\fragext,\ell_1) \\
- \zmx & = & \condpairmatrix(\insrate,\delrate,\fragext,\ell_2) \\
+ \ymx & = & \tkfonejointpairmatrix(\insrate,\delrate,\ell_1) \\
+ \zmx & = & \tkfonecondpairmatrix(\insrate,\delrate,\ell_2) \\
  \statetype(k) & = & \left\{ \begin{array}{ll}
  \sta\ & \mbox{if $k = \triadstart$} \\
  \fin\ & \mbox{if $k = \triadend$} \\
@@ -1871,11 +1866,57 @@ By the canonical ordering enforced in rule 1 (only $Y$ updates from states where
  \end{array} \right. \\
  e_k(\omega,\omega') & = & \delta(\omega=\epsilon) \times \left\{ \begin{array}{ll}
  \delta(\omega'=\mat) & \mbox{if $k = \matmat$} \\
- \delta(\omega'=\ins) & \mbox{if $k \in \{ \stajmp,\matins,\insmat,\insins \}$} \\
- \delta(\omega'=\del) & \mbox{if $k \in \{ \matdel,\delsta,\deljmp,\delmat,\delins,\deldel \}$} \\
+ \delta(\omega'=\ins) & \mbox{if $k \in \{ \stains,\matins,\insmat,\insins \}$} \\
+ \delta(\omega'=\del) & \mbox{if $k \in \{ \matdel,\delsta,\delmat,\delins,\deldel \}$} \\
  \delta(\omega'=\epsilon) & \mbox{if $k = \insdel$}
  \end{array} \right.
 \end{eqnarray*}
+
+\subsubsection{The TKF92 triad HMM}
+\seclabel{tkftriad}
+\index{\triadhmm}
+
+\[
+\triadhmm(\insrate,\delrate,\fragext,\submat,\eqm,\ell_1,\ell_2) = (\states,\alphabet,{\bf t},{\bf e},\statetype)
+\]
+
+The TKF92 triad HMM is obtained from $\tkfonetriadhmm$ (\secref{tkf91triad})
+by applying the {\em boundary-preserving fragment-extension correction}
+uniformly to every triad transition.  For each pair of states $k, k'$ in
+the 13-state triad set,
+\[
+t^{\mbox{TKF92}}_{kk'} = \left\{
+\begin{array}{ll}
+\fragext + (1-\fragext) \, t^{\mbox{TKF91}}_{kk'} & \mbox{if $k = k'$ (self-loop)} \\
+(1-\fragext) \, t^{\mbox{TKF91}}_{kk'} & \mbox{otherwise}
+\end{array}
+\right.
+\]
+This preserves row stochasticity wherever the underlying TKF91 row was
+stochastic, and reduces to the TKF91 triad at $\fragext = 0$.  The
+remaining HMM components (state set $\states$, output alphabet $\alphabet$,
+state-type function $\statetype$, emission function $e_k$) are unchanged
+from \secref{tkf91triad}; the TKF92 model parameter $\fragext$ enters only
+through the transition-matrix correction above.
+
+\paragraph{Boundary-preserving vs.\ boundary-reparsing.}
+This construction is {\em boundary-preserving}: fragment boundaries from
+the first branch are propagated through the second branch unchanged, so
+indel events on the two branches cannot be nested or overlap relative to
+each other.  The underlying GGI model that TKF92 approximates does not
+have fragment boundaries at all, and the corresponding history likelihood
+$\makeTKFLogLikelihood$ treats each branch as an independent TKF92
+process whose conditional component re-parses fragment boundaries between
+branches (in the limit of subdividing each branch into many short
+sub-branches with TKF92 transducers acting on each, this converges to
+the GGI model).  The boundary-preserving 13-state triad above is
+therefore a slightly less faithful proposal density than a notional
+``boundary-reparsing'' alternative would be -- nested or overlapping
+indel events that the target distribution allows are disfavoured by the
+proposal.  The DP speedup, code simplification, and absence of any
+J-state-related bookkeeping more than compensate for this proposal-density
+mismatch; the chain reaches the same target distribution either way,
+just with slightly lower acceptance on nested-indel proposals.
 
 
 \subsubsection{Triad gap subgraph as a Pair HMM}
