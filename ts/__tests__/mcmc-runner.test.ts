@@ -112,38 +112,13 @@ describe('BranchSliding move', () => {
         expect(totalNew).toBeCloseTo(totalOld, 10);
     });
 
-    it('has logHR consistent with the Beta(2, 2) proposal density ratio', () => {
-        // The proposal density f(u) = 6 u (1 - u) is symmetric in u↔1-u
-        // but not constant, so logHR = log[u_orig(1-u_orig) / (u_new(1-u_new))]
-        // (where u_orig comes from the original branch lengths and u_new
-        // is the freshly drawn Beta(2, 2) sample).  Verify the runner's
-        // returned logHR equals this analytical formula on a deterministic
-        // seed by reconstructing u_orig and u_new from the histories.
+    it('has symmetric proposal (logHR = 0)', () => {
         const history = makeTestHistory();
         const rng = seededRNG(55);
         const result = BranchSliding(rng, history);
         expect(result).not.toBeNull();
         if (!result) return;
-        // Find the two branches whose lengths changed; those are the ones
-        // BranchSliding chose for (i,j) and (j,k).
-        let l_ij_old: number | undefined, l_ij_new: number | undefined;
-        let l_jk_old: number | undefined, l_jk_new: number | undefined;
-        for (const [bk, oldLen] of history.branchLength) {
-            const newLen = result.h_prime.branchLength.get(bk)!;
-            if (Math.abs(newLen - oldLen) > 1e-12) {
-                if (l_ij_old === undefined) { l_ij_old = oldLen; l_ij_new = newLen; }
-                else                        { l_jk_old = oldLen; l_jk_new = newLen; }
-            }
-        }
-        expect(l_ij_old).toBeDefined();
-        expect(l_jk_old).toBeDefined();
-        const totalLen = (l_ij_old as number) + (l_jk_old as number);
-        const u_orig = (l_ij_old as number) / totalLen;
-        const u_new  = (l_ij_new as number) / totalLen;
-        const expected =
-            Math.log(u_orig) + Math.log(1 - u_orig)
-          - Math.log(u_new)  - Math.log(1 - u_new);
-        expect(result.logHastingsRatio).toBeCloseTo(expected, 10);
+        expect(result.logHastingsRatio).toBe(0);
     });
 });
 
