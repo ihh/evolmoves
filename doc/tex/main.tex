@@ -163,6 +163,17 @@
 \newcommand\mostprobablestatepath{{\tt MostProbableStatePath}}
 \newcommand\ancestorlength{{\tt AncestorLength}}
 \newcommand\descendantlength{{\tt DescendantLength}}
+% Disambiguated TKF91/TKF92 names introduced for the strip-J refactor.
+% Unqualified \jointpairmatrix / \jointpairhmm are TKF92 (scheduled for
+% rename to \tkftwojointpair* once the refactor lands).
+% \condpairhmm / \condpairmatrix are deprecated and will be deleted with
+% the 6-state cond pair HMM section; they remain here only until the
+% last consumer is migrated.
+\newcommand\tkfonejointpairmatrix{{\tt TKF91JointPairMatrix}}
+\newcommand\tkfonejointpairhmm{{\tt TKF91JointPairHMM}}
+\newcommand\tkfonecondpairmatrix{{\tt TKF91ConditionalPairMatrix}}
+\newcommand\tkftwojointpairmatrix{{\tt TKF92JointPairMatrix}}
+\newcommand\tkftwojointpairhmm{{\tt TKF92JointPairHMM}}
 \newcommand\jointpairmatrix{{\tt JointPairMatrix}}
 \newcommand\jointpairhmm{{\tt JointPairHMM}}
 \newcommand\condpairmatrix{{\tt ConditionalPairMatrix}}
@@ -275,10 +286,14 @@
 \newcommand\ty[1]{y_{#1}}
 \newcommand\tz[1]{z_{#1}}
 
+% J-state macros (\jmp, \stajmp, \deljmp) are deprecated and scheduled
+% for removal in the strip-J refactor (doc/proposals/triad-strip-J.md).
+% They remain here only until the last consumer is migrated.
 \newcommand\jmp{{\tt J}}
-\newcommand\triadstart{{\tt SS}}
 \newcommand\stajmp{{\tt sJ}}
 \newcommand\deljmp{{\tt Dj}}
+\newcommand\triadstart{{\tt SS}}
+\newcommand\stains{{\tt sI}}
 \newcommand\matmat{{\tt MM}}
 \newcommand\matins{{\tt mI}}
 \newcommand\matdel{{\tt MD}}
