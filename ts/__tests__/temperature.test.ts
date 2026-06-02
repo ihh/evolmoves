@@ -11,7 +11,7 @@
  *   - The likelihood produced by `makeTKFLogLikelihood` is scaled by
  *     `1/T` overall (i.e., log_T = log / T) on a small synthetic history.
  */
-import { TKF92Params, TKF92JointPairHMM, TKF92CondPairHMM, TriadHMM, TriadStateIndex,
+import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadStateIndex,
          tkf92RootLengthLogProb, tkf92MarginalLengthLogProb, tkf92RegularizedSingletLogProb } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping, Alphabet } from '../sequence';
@@ -43,18 +43,9 @@ describe('Temperature: T = 1 sanity', () => {
         }
     });
 
-    it('TKF92CondPairHMM transitions match untempered', () => {
-        const t = 0.5;
-        const a = new TKF92CondPairHMM(dnaParams(0.05, 0.07, 0.3), t);
-        const b = new TKF92CondPairHMM(dnaParams(0.05, 0.07, 0.3, 1), t);
-        const ta = a.getTransitionMatrix();
-        const tb = b.getTransitionMatrix();
-        for (let i = 0; i < 5; i++) {
-            for (let j = 0; j < 5; j++) {
-                expect(tb[i][j]).toBe(ta[i][j]);
-            }
-        }
-    });
+    // TKF92CondPairHMM test removed in the strip-J refactor (the 6-state
+    // cond pair HMM class no longer exists; the TKF92 triad is now built
+    // directly from TKF91 base + r-correction).
 
     it('tkf92RootLengthLogProb at T=1 matches untempered', () => {
         const indel = { lambda: 0.05, mu: 0.07, r: 0.3 };
@@ -111,9 +102,7 @@ describe('Temperature: T > 1 flattens the HMM', () => {
     it('TriadHMM T[SS][ID] grows with temperature, raising per-call escape probability', () => {
         const t = 0.5;
         function buildTriad(temp: number) {
-            const joint = new TKF92JointPairHMM(dnaParams(0.05, 0.07, 0.3, temp), t);
-            const cond = new TKF92CondPairHMM(dnaParams(0.05, 0.07, 0.3, temp), t);
-            return new TriadHMM(joint, cond);
+            return new TriadHMM(dnaParams(0.05, 0.07, 0.3, temp), t, t);
         }
         const t1 = buildTriad(1).getTransitionMatrix();
         const t4 = buildTriad(4).getTransitionMatrix();
