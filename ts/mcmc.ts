@@ -1187,15 +1187,21 @@ export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
       const deg = degree(n, history.tree);
       if (deg <= 1) continue;
       logLikelihood -= (deg - 1) * tkf92MarginalLengthLogProb(
-        history.seqLen.get(n)!, params.indel,
+        history.seqLen.get(n)!, params.indel, params.temperature,
       );
     }
     const msa = BuildMSA(history);
     const nodes = Array.from(GetTreeNodes(history.tree));
     const rootNode = nodes[nodes.length - 1]; // Assuming the last node is the root
     const prefels = precomputeFelsensteinParams(params.sub, history.branchLength, history.tree, rootNode);
+    // Apply model-wide temperature to the Felsenstein column-prob
+    // contribution.  At T = 1 (default) `invT = 1`; at T > 1 each
+    // column's log-prob is scaled by 1/T so the substitution landscape
+    // is flattened consistently with the tempered indel HMMs above.
+    const invT = (params.temperature === undefined || params.temperature === 1)
+        ? 1 : 1 / params.temperature;
     for (const col of msa)
-      logLikelihood += ColumnLogProb(ColumnResidues(col,history.seqs), col, history.tree, prefels, rootNode);
+      logLikelihood += invT * ColumnLogProb(ColumnResidues(col,history.seqs), col, history.tree, prefels, rootNode);
     if (Number.isNaN(logLikelihood) || !Number.isFinite(logLikelihood)) {
       throw new Error(`makeTKFLogLikelihood returned ${Number.isNaN(logLikelihood) ? 'NaN' : 'non-finite (' + logLikelihood + ')'} for a history with ${[...history.tree].length} branches`);
     }
