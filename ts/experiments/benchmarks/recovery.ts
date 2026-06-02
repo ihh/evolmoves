@@ -32,6 +32,7 @@ import { TKF92Params } from '../../tkf';
 import { DenseRateMatrix } from '../../submat';
 import { Alphabet, createDummyAlphabetMapping } from '../../sequence';
 import { MCMCConfig, MCMCMoveWeights, runMCMC } from '../../mcmc-runner';
+import { runReplicaMCMC, ReplicaMCMCConfig } from '../../replica-mcmc';
 import { SimulateHistory } from '../../simulator';
 import { robinsonFouldsDistance, effectiveSampleSize, rHat } from '../../diagnostics';
 import { makeTKFLogLikelihood, PruneGraftAlign } from '../../mcmc';
@@ -151,6 +152,18 @@ export interface RecoveryConfig {
      * if R̂ ≫ 1, they're stuck in different basins.
      */
     numDisplacedChains?: Integer;
+    /**
+     * Replica-tempered MC³ ladder.  When set, each chain is run as a
+     * `runReplicaMCMC` invocation with this temperature ladder, and the
+     * cold-chain trace is taken as the chain's samples.  `temperatures[0]`
+     * must equal 1.  Recommended geometric, e.g. `[1, 2, 4, 8]`.  Cost
+     * per chain is linear in `temperatures.length`.
+     */
+    temperatures?: Real[];
+    /** Iterations between swap attempts in replica MC³.  Should divide
+     *  `numIterations`; ideally also `thinning`.  Required when
+     *  `temperatures` is set. */
+    swapInterval?: Integer;
 }
 
 /** Reachable nodes from `start` in `tree`, NOT using `excludedEdge`.  Duplicate
@@ -358,17 +371,6 @@ export function runRecovery(config: RecoveryConfig): RecoveryResult {
 
         for (let c = 0; c < numChains; c++) {
             const mcmcSeed = config.seedBase + 100 * r + 1 + c;
-            const mcmcConfig: MCMCConfig = {
-                seed: mcmcSeed,
-                numIterations: config.numIterations,
-                params,
-                moveWeights: config.moveWeights,
-                subtreeExpansionProb: config.subtreeExpansionProb,
-                bandWidth: config.bandWidth,
-                thinning: config.thinning,
-                logScaleBound: config.logScaleBound,
-                burnIn: config.burnIn,
-            };
             // Chain init: first (numChains - numDisplacedChains) chains
             // use truth-init; the last numDisplacedChains use displaced
             // init.  R̂ across all chains is then a mixing test.
@@ -380,8 +382,41 @@ export function runRecovery(config: RecoveryConfig): RecoveryResult {
                     perturbRng, truthHistory, initPerturbMoves, params, config.bandWidth,
                 );
             }
-            const mcmcResult = runMCMC(chainInit, mcmcConfig);
-            const samples = mcmcResult.trace.sampledHistories;
+            let samples: History[];
+            if (config.temperatures && config.temperatures.length > 1) {
+                if (config.swapInterval === undefined || config.swapInterval <= 0) {
+                    throw new Error('temperatures requires swapInterval > 0');
+                }
+                const replicaConfig: ReplicaMCMCConfig = {
+                    seed: mcmcSeed,
+                    numIterations: config.numIterations,
+                    params,
+                    moveWeights: config.moveWeights,
+                    subtreeExpansionProb: config.subtreeExpansionProb,
+                    bandWidth: config.bandWidth,
+                    thinning: config.thinning,
+                    logScaleBound: config.logScaleBound,
+                    burnIn: config.burnIn,
+                    temperatures: config.temperatures,
+                    swapInterval: config.swapInterval,
+                };
+                const replicaResult = runReplicaMCMC(chainInit, replicaConfig);
+                samples = replicaResult.coldTrace.sampledHistories;
+            } else {
+                const mcmcConfig: MCMCConfig = {
+                    seed: mcmcSeed,
+                    numIterations: config.numIterations,
+                    params,
+                    moveWeights: config.moveWeights,
+                    subtreeExpansionProb: config.subtreeExpansionProb,
+                    bandWidth: config.bandWidth,
+                    thinning: config.thinning,
+                    logScaleBound: config.logScaleBound,
+                    burnIn: config.burnIn,
+                };
+                const mcmcResult = runMCMC(chainInit, mcmcConfig);
+                samples = mcmcResult.trace.sampledHistories;
+            }
             allSamples.push(samples);
 
             // Per-sample logL trace (re-evaluate at the target's params).
