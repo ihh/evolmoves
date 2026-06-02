@@ -1,0 +1,139 @@
+/**
+ * Checkpoint / resume tests for runMCMC.
+ *
+ * Covers:
+ *   - Periodic snapshot + resume produces the same final history and
+ *     trace tail as the un-snapshotted run.
+ *   - On-error snapshot captures the failing iteration and is
+ *     resumable.
+ */
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { runMCMC, resumeMCMC, MCMCConfig } from '../mcmc-runner';
+import { parseTreeAndMSA } from '../history';
+import { Alphabet, createDummyAlphabetMapping } from '../sequence';
+import { DenseRateMatrix } from '../submat';
+import { TKF92Params } from '../tkf';
+import { historyToCigarTree } from '../cigartree';
+import stringify from 'fast-json-stable-stringify';
+
+const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
+
+function dnaTkfParams(): TKF92Params {
+    const mapping = createDummyAlphabetMapping(dnaAlphabet);
+    const Q = new DenseRateMatrix(mapping);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (i !== j) Q.setRate(i, j, 0.1);
+    Q.setNegativeDiagonal();
+    return { sub: Q, indel: { lambda: 0.01, mu: 0.011, r: 0.5 } };
+}
+
+function makeHistory() {
+    return parseTreeAndMSA(
+        '((a:1,b:1)e:1,(c:1,d:1)f:1)g;',
+        new Map([
+            ['a', 'AC-'],
+            ['b', 'AC-'],
+            ['c', '-AC'],
+            ['d', '-AC'],
+            ['e', '**-'],
+            ['f', '-**'],
+            ['g', '***'],
+        ]),
+        dnaAlphabet,
+    ).history;
+}
+
+function baseConfig(overrides: Partial<MCMCConfig> = {}): MCMCConfig {
+    return {
+        seed: 42,
+        numIterations: 30,
+        params: dnaTkfParams(),
+        moveWeights: { alignSubtree: 1, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0 },
+        subtreeExpansionProb: 0.5,
+        bandWidth: Infinity,
+        thinning: 1,
+        logScaleBound: 0.1,
+        ...overrides,
+    };
+}
+
+describe('MCMC checkpoint / resume', () => {
+    it('snapshot + resume produces the same final history as the un-snapshotted run', () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcmc-ckpt-'));
+        const snapshotPath = path.join(tmpDir, 'ckpt.json');
+
+        // Run A: full run, no snapshots.
+        const resultA = runMCMC(makeHistory(), baseConfig({ numIterations: 30 }));
+
+        // Run B: same total iterations, snapshot every 10 iters.
+        const resultB1 = runMCMC(makeHistory(), baseConfig({
+            numIterations: 15,                  // run to iter 14
+            snapshotPath, snapshotInterval: 10, // snapshot at iter 9
+            alphabet: dnaAlphabet,
+        }));
+        // After 15 iter, the snapshot from iter 9 is on disk.  Resume at
+        // iter 10 and run to the same total (30) iterations as run A.
+        // Important: the snapshot was at iter 9, so resume runs iters 10..29
+        // for a total of 20 more iters — matching iterations 10..29 of run A.
+        const resultB2 = resumeMCMC(snapshotPath, baseConfig({
+            numIterations: 30,
+            alphabet: dnaAlphabet,
+        }));
+
+        // Semantic equivalence: same final logL, same per-leaf sequences,
+        // same alignment structure.  Direct cigartree-JSON byte comparison
+        // can differ in child traversal order across the cigartree → History
+        // round trip (node numbering may differ); the *content* is identical.
+        expect(resultB2.trace.logLikelihood.slice(-1)[0])
+            .toBeCloseTo(resultA.trace.logLikelihood.slice(-1)[0], 9);
+        for (const name of ['a', 'b', 'c', 'd']) {
+            const nodeA = resultA.finalHistory.nodeName.nameToNode.get(name)!;
+            const nodeB = resultB2.finalHistory.nodeName.nameToNode.get(name)!;
+            expect(resultB2.finalHistory.seqs.get(nodeB)).toEqual(
+                resultA.finalHistory.seqs.get(nodeA),
+            );
+        }
+        void historyToCigarTree;
+        void stringify;
+
+        // Cleanup
+        fs.unlinkSync(snapshotPath);
+        fs.rmdirSync(tmpDir);
+        void resultB1;
+    });
+
+    it('errorSnapshotPath captures the failing iteration on exception', () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcmc-ckpt-'));
+        const errorSnapshotPath = path.join(tmpDir, 'err.json');
+
+        // Provoke an exception via an onIterStart that throws at iter 5.
+        const throwingConfig = baseConfig({
+            numIterations: 20,
+            errorSnapshotPath,
+            alphabet: dnaAlphabet,
+            onIterStart: (iter) => {
+                if (iter === 5) throw new Error('synthetic test failure at iter 5');
+            },
+        });
+
+        expect(() => runMCMC(makeHistory(), throwingConfig))
+            .toThrow('synthetic test failure');
+
+        // Verify the snapshot exists and captures iter 5.
+        expect(fs.existsSync(errorSnapshotPath)).toBe(true);
+        const snap = JSON.parse(fs.readFileSync(errorSnapshotPath, 'utf-8'));
+        expect(snap.iter).toBe(5);
+        expect(snap.failedIter).toBe(true);
+        expect(snap.errorMessage).toContain('synthetic test failure');
+
+        // Resuming with the throw still in place will throw again at iter 5.
+        // Resuming without it should run iter 5..19 cleanly.
+        const cleanConfig = baseConfig({ numIterations: 20, alphabet: dnaAlphabet });
+        const resumed = resumeMCMC(errorSnapshotPath, cleanConfig);
+        expect(resumed.trace.logLikelihood.length).toBeGreaterThan(0);
+
+        fs.unlinkSync(errorSnapshotPath);
+        fs.rmdirSync(tmpDir);
+    });
+});

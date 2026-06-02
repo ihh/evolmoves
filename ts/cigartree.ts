@@ -1,7 +1,8 @@
 import { PairwiseAlignment, PairwiseAlignmentMap } from "./pairalign";
-import { Alphabet, SeqPos, SeqLen } from "./sequence";
+import { Alphabet, SeqPos, SeqLen, Sequence, NodeSeqMap, SeqLenMap } from "./sequence";
 import { History } from "./history";
-import { Node, Parent, Children, makeBranchKey, GetTreeNodes } from "./tree";
+import { Node, Tree, BranchLengthMap, Parent, Children, makeBranchKey, GetTreeNodes } from "./tree";
+import { NodeNameMap } from "./msa";
 
 /**
  * Encodes a pairwise alignment as a succinct CIGAR string for a tree branch.
@@ -108,4 +109,136 @@ export function historyToCigarTree(history: History, rootNode?: Node, alphabet?:
         root = Math.max (...nodes);
     }
     return cigarTreeNode(history, root, root, alphabet);
+}
+
+/**
+ * Parses a CIGAR string of the form `"3M2I1D…"` into an explicit list of
+ * `(parent-pos, child-pos)` match pairs plus the implied (Lx, Ly) lengths.
+ * Convention matches `encodeCigarString`: 'M' consumes one parent and one
+ * child position; 'I' consumes one child only; 'D' consumes one parent only.
+ *
+ * Positions are 0-indexed (matching the existing `PairwiseAlignment`
+ * constructor convention).
+ */
+function decodeCigarString(cigar: string): { pairs: [SeqPos, SeqPos][]; Lx: SeqLen; Ly: SeqLen } {
+    const pairs: [SeqPos, SeqPos][] = [];
+    let x = 0, y = 0;
+    let i = 0;
+    while (i < cigar.length) {
+        // Read the run length.
+        let j = i;
+        while (j < cigar.length && cigar.charCodeAt(j) >= 0x30 && cigar.charCodeAt(j) <= 0x39) j++;
+        if (j === i) throw new Error(`Malformed CIGAR string '${cigar}' at offset ${i}`);
+        const n = parseInt(cigar.slice(i, j), 10);
+        const op = cigar[j];
+        if (op === 'M')      { for (let k = 0; k < n; k++) { pairs.push([x, y]); x++; y++; } }
+        else if (op === 'I') { y += n; }
+        else if (op === 'D') { x += n; }
+        else throw new Error(`Unknown CIGAR op '${op}' in '${cigar}'`);
+        i = j + 1;
+    }
+    return { pairs, Lx: x, Ly: y };
+}
+
+/**
+ * Inverse of `historyToCigarTree`: reconstructs a full `History` from a
+ * CIGAR-tree JSON object.  Requires sequences to be present (i.e. the
+ * source `historyToCigarTree` was called with an `alphabet`), so that the
+ * round trip preserves leaf and internal residues.
+ *
+ * Node numbering is reconstructed by depth-first traversal in the order
+ * the original `historyToCigarTree` emitted children (leaves get lower
+ * numbers, internals get higher; the root is the largest).  This matches
+ * the numerical convention used by `randomBifurcatingTree` and similar
+ * builders, but the actual numbers may differ from those in the original
+ * `History`.  Downstream code that uses `nodeName` to refer to nodes by
+ * string ID is unaffected; code that hard-codes integer node IDs is not.
+ *
+ * @param tree CIGAR-tree JSON object (as produced by `historyToCigarTree`).
+ * @param alphabet Alphabet used to encode the sequences; required for
+ *                 sequence decoding.  Must match the alphabet originally
+ *                 used.
+ * @returns Reconstructed History.
+ */
+export function cigarTreeToHistory(tree: Record<string, any>, alphabet: Alphabet): History {
+    const symToIdx = new Map<string, number>();
+    alphabet.forEach((s, i) => symToIdx.set(s, i));
+
+    // Walk the tree in two passes:
+    //   1. Assign Node integers via post-order (children first, root last),
+    //      collect parent map, branch lengths, sequences, and cigar strings.
+    //   2. Build the History fields from the collected data.
+    let nextNode = 0;
+    const nodeToName = new Map<Node, string>();
+    const nameToNode = new Map<string, Node>();
+    const parentOf = new Map<Node, Node>();
+    const branchLength: BranchLengthMap = new Map();
+    const seqs: NodeSeqMap = new Map();
+    const seqLen: SeqLenMap = new Map();
+    // For each non-root node: the cigar describing its parent→child alignment,
+    // and the branch length to its parent.
+    const childCigar = new Map<Node, string>();
+    const childDistance = new Map<Node, number>();
+
+    function visit(n: Record<string, any>, isRoot: boolean): Node {
+        const childNodes: Node[] = (n.child ?? []).map((c: Record<string, any>) => visit(c, false));
+        const me = nextNode++;
+        if (typeof n.id === 'string') {
+            nodeToName.set(me, n.id);
+            nameToNode.set(n.id, me);
+        }
+        if (typeof n.sequence === 'string') {
+            const seq: Sequence = [];
+            for (const ch of n.sequence) {
+                const idx = symToIdx.get(ch);
+                if (idx === undefined) throw new Error(`Symbol '${ch}' not in alphabet`);
+                seq.push(idx);
+            }
+            seqs.set(me, seq);
+            seqLen.set(me, seq.length);
+        }
+        for (const c of childNodes) parentOf.set(c, me);
+        // The root's `cigar` is just "<L>I" (full insertion of L symbols); we
+        // don't keep it because the root has no parent.  For non-root nodes,
+        // `cigar` and `distance` describe the parent→child branch.
+        if (!isRoot) {
+            if (typeof n.cigar !== 'string') {
+                throw new Error(`Non-root node ${me} (id ${n.id}) has no CIGAR`);
+            }
+            childCigar.set(me, n.cigar);
+            if (typeof n.distance === 'number') childDistance.set(me, n.distance);
+        }
+        return me;
+    }
+    const rootNode = visit(tree, true);
+    void rootNode; // root identified by absence in `parentOf`; not separately stored
+
+    // Build the Tree (set of branches) and finalize branchLength + pairwise.
+    const treeSet: Tree = new Set();
+    const pairwise = new PairwiseAlignmentMap();
+    for (const [child, parent] of parentOf) {
+        const bk = makeBranchKey(parent, child);
+        treeSet.add(bk);
+        const dist = childDistance.get(child);
+        if (dist !== undefined) branchLength.set(bk, dist);
+        const cigar = childCigar.get(child)!;
+        const { pairs, Lx, Ly } = decodeCigarString(cigar);
+        const lenParent = seqLen.get(parent);
+        const lenChild = seqLen.get(child);
+        if (lenParent !== undefined && lenParent !== Lx) {
+            throw new Error(`CIGAR for child ${child} (id ${nodeToName.get(child)}): parent length ${Lx} from CIGAR ≠ stored ${lenParent}`);
+        }
+        if (lenChild !== undefined && lenChild !== Ly) {
+            throw new Error(`CIGAR for child ${child} (id ${nodeToName.get(child)}): child length ${Ly} from CIGAR ≠ stored ${lenChild}`);
+        }
+        // If we have no explicit sequence (e.g., the source didn't supply an
+        // alphabet), back-fill seqLen from the CIGAR-implied lengths so the
+        // downstream kernel can still operate on the topology.
+        if (lenParent === undefined) seqLen.set(parent, Lx);
+        if (lenChild === undefined)  seqLen.set(child, Ly);
+        pairwise.set(parent, child, new PairwiseAlignment(pairs, Lx, Ly));
+    }
+
+    const nodeName: NodeNameMap = { nodeToName, nameToNode };
+    return { tree: treeSet, branchLength, seqs, seqLen, pairwise, nodeName };
 }
