@@ -155,9 +155,10 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | Root length distribution (sec "TKF92 equilibrium length distribution") | `\rootlengthprob` | Used implicitly in joint HMM normalization |
 | Joint pair HMM matrix (sec "TKF92 joint pair HMM transition matrix") | `\jointpairmatrix` | `tkf.ts`: `TKF92JointPairHMM` constructor builds transition matrix |
 | Joint pair HMM (sec "TKF92 joint pair HMM") | `\jointpairhmm` | `tkf.ts`: `TKF92JointPairHMM` class (extends `SmidePairHMM`) |
-| Conditional pair HMM matrix (sec "TKF92 conditional pair HMM transition matrix") | `\conditionalpairmatrix` | `tkf.ts`: `TKF92CondPairHMM` constructor |
-| Conditional pair HMM (sec "TKF92 parent-child transducer") | `\conditionalpairhmm` | `tkf.ts`: `TKF92CondPairHMM` class |
-| Triad HMM (sec "TKF92 triad HMM") | `\triadhmm` | `tkf.ts`: `TriadHMM` class (13 states: SS,sI,MM,mI,MD,IM,iI,ID,Ds,Dm,Di,Dd,EE) |
+| TKF91 joint pair HMM matrix (sec "The TKF91 joint pair HMM transition matrix") | `\tkfonejointpairmatrix` | `tkf.ts`: `buildTKF91JointMatrix(probs)` |
+| TKF91 conditional WFST matrix (sec "The TKF91 conditional WFST transition matrix") | `\tkfonecondpairmatrix` | `tkf.ts`: `buildTKF91CondMatrix(probs)` |
+| TKF91 triad HMM (sec "The TKF91 triad HMM") | `\tkfonetriadhmm` | `tkf.ts`: built internally by `TriadHMM` constructor at r=0 |
+| TKF92 triad HMM (sec "The TKF92 triad HMM") | `\triadhmm` | `tkf.ts`: `TriadHMM` class (13 states: SS,sI,MM,mI,MD,IM,iI,ID,Ds,Dm,Di,Dd,EE; built via TKF91 base + boundary-preserving r-correction; constructor signature `new TriadHMM(params, ellY, ellZ)`) |
 | Triad gap subgraph as Pair HMM (sec "Triad gap subgraph as a Pair HMM") | `\triadgaphmm`, `\triadgapblockprob` | `tkf.ts`: `buildTriadGapHMM()`, `TriadGapBlockMatrix`, `logTriadGapBlockProb()` |
 | Substitution matrix | `\submat`, `\eqm` | `submat.ts`: `RateMatrix` interface, `DenseRateMatrix`, `BlockyRateMatrix` |
 | Model parameters | `\params = (\insrate,\delrate,\fragext,\submat,\eqm)` | `tkf.ts`: `TKF92Params = {sub: RateMatrix, indel: TKF92IndelParams}` |
@@ -265,7 +266,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 - All primitive data structures (trees, sequences, pairwise alignments, MSAs)
 - Substitution rate matrices (dense, block-diagonal/mixture, JSON import)
 - SMIDE Pair HMM (Forward algorithm, stochastic traceback)
-- TKF92 model (joint, conditional, triad HMMs)
+- TKF92 model (joint pair HMM, 13-state boundary-preserving triad HMM built from TKF91 base + r-correction; the 6-state conditional pair HMM was removed in the strip-J refactor — see `doc/proposals/triad-strip-J.md` for the design rationale)
 - Triad gap subgraph as a Pair HMM (`tkf.ts: buildTriadGapHMM`, `TriadGapBlockMatrix`, `logTriadGapBlockProb`): a dedicated 2D forward DP that sums triad path probabilities over a gap block of size (d, s) between two anchor states. The DP matrix is reusable across all blocks sharing the same (X, Y) anchor pair (filled once over the maximum (d, s) seen in that bucket; per-block lookup is O(1)). Used by `logSampledMidpointAlignProb` for both numerator (anchor set {MM, MD, IM, ID}) and denominator (anchor set {MM}) factors. See LaTeX §"Triad gap subgraph as a Pair HMM" for the spec.
 - Felsenstein pruning algorithm
 - Alignment envelopes (full, banded, local)
