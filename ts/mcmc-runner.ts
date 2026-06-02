@@ -13,6 +13,10 @@ import { TKF92Params } from './tkf';
 import { SampleSubtree, AlignSubtree, PruneGraftAlign, PruneGraft, makeTKFLogLikelihood } from './mcmc';
 import { NoTracebackPathError } from './smide';
 import { robinsonFouldsDistance, alignmentDistance, branchLengthDistance, treeHeight, totalTreeLength, totalAlignmentLength } from './diagnostics';
+import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
+import { Alphabet } from './sequence';
+import { fastForwardRNG } from './rng';
+import * as fs from 'fs';
 
 // ============================================================
 // Types
@@ -94,7 +98,123 @@ export type MCMCConfig = {
      *  in `\alignsubtree`.  See `uniformAdmissibleLogEnvCoordsProposalProb`
      *  in `ts/envelope.ts` for the canonical default. */
     logEnvCoordsProposalProb?: (msa: import('./msa').MSA, nodeset: Set<import('./tree').Node>, envCoords: import('./history').EnvelopeCoordinates) => Real;
+    /** Periodic snapshot.  When set, writes a full chain-state JSON to
+     *  `snapshotPath` every `snapshotInterval` iterations.  See
+     *  `resumeMCMC` for the inverse operation.  `alphabet` must be set;
+     *  it's used to round-trip sequence integers ↔ characters. */
+    snapshotPath?: string;
+    snapshotInterval?: number;
+    /** On-error snapshot.  When set, runMCMC catches any exception in
+     *  the iteration loop, writes the snapshot of the last completed
+     *  iteration to this path, and then re-throws.  Pair with
+     *  `resumeMCMC(errorSnapshotPath, alphabet, { onIterStart: ... })`
+     *  to attach a diagnostic right before the failing iteration. */
+    errorSnapshotPath?: string;
+    /** Alphabet for the cigartree encoding used by snapshots; required
+     *  when `snapshotPath` or `errorSnapshotPath` is set. */
+    alphabet?: Alphabet;
+    /** Resume offset.  When set, `runMCMC` advances its internal RNG by
+     *  `resumeRngCallCount` calls before the iteration loop and starts
+     *  the loop at iteration `resumeIter`.  Used internally by
+     *  `resumeMCMC`; not normally set by callers. */
+    resumeIter?: number;
+    resumeRngCallCount?: number;
 };
+
+/**
+ * Self-contained snapshot of an MCMC chain at a single iteration.  Sufficient
+ * to deterministically resume the chain via `resumeMCMC`.
+ *
+ * Persisted as JSON.  Numeric Node identifiers in the underlying History are
+ * re-derived from `history` (cigartree) on resume; consumers that need stable
+ * node-name keys should use `nodeName` lookups, not raw node IDs.
+ */
+export interface MCMCSnapshot {
+    /** Iteration index of the last completed loop iteration (so resume
+     *  picks up at `iter + 1`).  For the on-error case this is the
+     *  iteration that was *in flight* when the exception fired. */
+    iter: number;
+    /** Full History as a cigartree-JSON object. */
+    history: Record<string, unknown>;
+    /** Cached log-target at `history`, to avoid recomputation on resume. */
+    currentLogLikelihood: number;
+    /** Seed the chain was started with. */
+    rngSeed: number;
+    /** Number of `rng()` calls made up to (and including) `iter`. */
+    rngCallCount: number;
+    /** Per-move-type accept/proposed/error counts at the snapshot time. */
+    acceptanceCounts: Record<string, { accepted: number; proposed: number }>;
+    errorCounts: Record<string, number>;
+    /** burnInRecords accounting (the trace itself isn't snapshotted). */
+    burnInRecords: number;
+    /** Alphabet used for sequence encoding. */
+    alphabet: Alphabet;
+    /** True if this snapshot was captured because the iteration loop
+     *  threw an exception.  The accompanying `errorMessage` and
+     *  `errorStack` describe what went wrong. */
+    failedIter?: boolean;
+    errorMessage?: string;
+    errorStack?: string;
+    /** Wall-clock at snapshot time, useful for elapsed-time tracking on
+     *  long resumes. */
+    timestampMs: number;
+}
+
+function writeSnapshot(
+    path: string, iter: number, current: History, currentLL: number,
+    rngSeed: number, rngCallCount: number, trace: MCMCTrace,
+    alphabet: Alphabet,
+    failedIter?: boolean, error?: Error,
+): void {
+    const snapshot: MCMCSnapshot = {
+        iter,
+        history: historyToCigarTree(current, undefined, alphabet),
+        currentLogLikelihood: currentLL,
+        rngSeed,
+        rngCallCount,
+        acceptanceCounts: Object.fromEntries(trace.acceptanceRates),
+        errorCounts: Object.fromEntries(trace.errorCounts),
+        burnInRecords: trace.burnInRecords,
+        alphabet: [...alphabet],
+        failedIter,
+        errorMessage: error?.message,
+        errorStack: error?.stack,
+        timestampMs: Date.now(),
+    };
+    fs.writeFileSync(path, JSON.stringify(snapshot));
+}
+
+/**
+ * Resume an MCMC chain from a snapshot written by `runMCMC` (either a
+ * periodic checkpoint or an `errorSnapshotPath` death snapshot).
+ *
+ * The resumed chain reseeds with the original seed and advances the RNG
+ * by `rngCallCount` calls, then starts the iteration loop at
+ * `snapshot.iter + 1` (or at `snapshot.iter` for the failed-iter case,
+ * so the failing proposal can be re-encountered with whatever
+ * diagnostic the caller attaches via `onIterStart` / `onProposal`).
+ */
+export function resumeMCMC(
+    snapshotPath: string,
+    config: MCMCConfig,
+): MCMCResult {
+    const raw = fs.readFileSync(snapshotPath, 'utf-8');
+    const snapshot: MCMCSnapshot = JSON.parse(raw);
+    const alphabet = config.alphabet ?? snapshot.alphabet;
+    if (!alphabet) {
+        throw new Error('resumeMCMC: alphabet not provided and not present in snapshot');
+    }
+    const history = cigarTreeToHistory(snapshot.history as Record<string, any>, alphabet);
+    const startIter = snapshot.failedIter ? snapshot.iter : snapshot.iter + 1;
+    const resumeConfig: MCMCConfig = {
+        ...config,
+        seed: snapshot.rngSeed,
+        resumeIter: startIter,
+        resumeRngCallCount: snapshot.rngCallCount,
+        alphabet,
+    };
+    return runMCMC(history, resumeConfig);
+}
 
 export type MCMCTrace = {
     logLikelihood: number[];
@@ -530,10 +650,25 @@ function tryPruneGraftMove(
  * @returns MCMC result with trace, final history, and timing
  */
 export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult {
-    const rng: CountedRNG = withCallCount(seededRNG(config.seed));
+    // If resuming, fast-forward the RNG to the recorded call count.  Otherwise
+    // build a fresh RNG from the seed and wrap with a counter.
+    const baseRng = config.resumeRngCallCount && config.resumeRngCallCount > 0
+        ? fastForwardRNG(config.seed, config.resumeRngCallCount)
+        : seededRNG(config.seed);
+    const rng: CountedRNG = withCallCount(baseRng);
+    // Note: rng.getCallCount() reports calls since wrapper init, NOT
+    // absolute calls since seed.  Snapshots add `config.resumeRngCallCount`
+    // to recover the absolute count.
     const logLikelihood = makeTKFLogLikelihood(config.params);
     const burnIn = Math.max(0, config.burnIn ?? 0);
     void config.strictMoves;  // accepted but ignored; see MCMCConfig.strictMoves
+    const snapshotPath = config.snapshotPath;
+    const snapshotInterval = config.snapshotInterval ?? 0;
+    const errorSnapshotPath = config.errorSnapshotPath;
+    const startIter = config.resumeIter ?? 0;
+    if ((snapshotPath || errorSnapshotPath) && !config.alphabet) {
+        throw new Error('runMCMC: snapshotPath or errorSnapshotPath requires `alphabet`');
+    }
 
     const moveTypes: MoveType[] = [
         'alignSubtree', 'pruneGraftAlign', 'pruneGraft', 'treeScale', 'branchSlide',
@@ -564,11 +699,21 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
         : undefined;
     const refNames = config.referenceHistory?.nodeName.nodeToName;
 
-    for (let iter = 0; iter < config.numIterations; iter++) {
+    // Loop is wrapped so that an exception at iter `iter` triggers a
+    // dump of `(current, currentLL, rng.getCallCount(), iter)` to
+    // `errorSnapshotPath` before the throw escapes — which lets
+    // `resumeMCMC(errorSnapshotPath, configWithDiagnostic)` re-encounter
+    // the same failure with diagnostic hooks attached.
+    let currentIter = startIter;
+    try {
+    for (let iter = startIter; iter < config.numIterations; iter++) {
+        currentIter = iter;
         // Capture rng call count BEFORE move-selection draw, so that
         // fastForwardRNG(seed, rngCallCountBefore) replays the exact
         // RNG state at the start of this proposal (move-type draw + kernel).
-        const rngCallCountBefore = rng.getCallCount();
+        // Note: when resuming, the absolute rng call count is offset by
+        // `config.resumeRngCallCount` (we re-seeded and fast-forwarded).
+        const rngCallCountBefore = rng.getCallCount() + (config.resumeRngCallCount ?? 0);
         const moveType = selectMove(rng, config.moveWeights);
         const stats = trace.acceptanceRates.get(moveType)!;
         stats.proposed++;
@@ -713,6 +858,32 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
                 trace.alignmentDistance.push(0);
             }
         }
+
+        // Periodic snapshot (after the iter is fully processed).
+        if (snapshotPath && snapshotInterval > 0 && (iter + 1) % snapshotInterval === 0) {
+            writeSnapshot(
+                snapshotPath, iter, current, currentLL,
+                config.seed, rng.getCallCount() + (config.resumeRngCallCount ?? 0),
+                trace, config.alphabet!,
+            );
+        }
+    }
+    } catch (e) {
+        if (errorSnapshotPath && config.alphabet) {
+            try {
+                writeSnapshot(
+                    errorSnapshotPath, currentIter, current, currentLL,
+                    config.seed, rng.getCallCount() + (config.resumeRngCallCount ?? 0),
+                    trace, config.alphabet,
+                    true, e instanceof Error ? e : new Error(String(e)),
+                );
+            } catch (writeErr) {
+                // Don't shadow the original error if the snapshot writer fails.
+                // eslint-disable-next-line no-console
+                console.error('Failed to write error snapshot:', writeErr);
+            }
+        }
+        throw e;
     }
 
     return {
