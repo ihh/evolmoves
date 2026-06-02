@@ -11,7 +11,6 @@ import { Node, Tree, BranchKey, BranchLength, GetTreeNodes, Children, Parent, pa
 import { History, BuildMSA, isValidHistory } from './history';
 import { TKF92Params } from './tkf';
 import { SampleSubtree, AlignSubtree, PruneGraftAlign, PruneGraft, makeTKFLogLikelihood } from './mcmc';
-import { NoTracebackPathError } from './smide';
 import { robinsonFouldsDistance, alignmentDistance, branchLengthDistance, treeHeight, totalTreeLength, totalAlignmentLength } from './diagnostics';
 
 // ============================================================
@@ -174,46 +173,16 @@ export function TreeScaling(
 // ============================================================
 
 /**
- * Sample u ~ Beta(2, 2) via rejection sampling.
- *
- * Density f(u) = 6 u (1 - u) on (0, 1).  Peaks at u = 0.5 with f(0.5) = 1.5;
- * vanishes quadratically at u = 0 and u = 1.  Acceptance rate 2/3 (so ≈ 1.5
- * uniform draws per Beta(2, 2) draw).
- */
-function sampleBeta22(rng: RandomNumberGenerator): Real {
-    while (true) {
-        const u = rng();
-        // Acceptance ratio: f(u) / max_u f(u) = 6 u (1 - u) / 1.5 = 4 u (1 - u).
-        if (rng() < 4 * u * (1 - u)) return u;
-    }
-}
-
-/**
  * Branch-sliding move: redistribute branch lengths between two adjacent branches
  * sharing an internal node.
  *
- * Samples internal node j, picks two neighbors i, k, samples u ~ Beta(2, 2)
- * (which vanishes at the endpoints u = 0 and u = 1), then sets
- * B'_{ij} = u * (B_{ij} + B_{jk}), B'_{jk} = (1 - u) * (B_{ij} + B_{jk}).
- *
- * Using Beta(2, 2) instead of Uniform(0, 1) keeps the chain away from the
- * endpoint regime where one branch becomes so small (e.g. < 10⁻¹³) that the
- * downstream substitution / alignment DP underflows to log -∞ on all cells
- * and the chain gets stuck (or, before fix, threw).  The proposal density
- * vanishes there, so we propose pathological splits much less often.
- *
- * The proposal is symmetric in (i, k) (Beta(α, α) is invariant under u↔1-u),
- * but the proposal density depends on u, so the Hastings ratio is no longer
- * zero.  The forward density is f(u_new) = 6 u_new (1 - u_new) and the
- * reverse density (from H' back to H) is f(u_orig) = 6 u_orig (1 - u_orig)
- * where u_orig = l_ij / totalLen.  The Jacobian (totalLen) cancels.
- *
- * Reform date: 2026-06-02 (replaces Uniform proposal; LaTeX/spec update
- * pending — see task #89).
+ * Samples internal node j, picks two neighbors i,k, samples u ~ uniform(0,1),
+ * then sets B'_{ij} = u * (B_{ij} + B_{jk}), B'_{jk} = (1-u) * (B_{ij} + B_{jk}).
+ * The proposal is symmetric, so the Hastings ratio is just P(H')/P(H).
  *
  * @param rng Random number generator
  * @param history Current history
- * @returns New history and log Hastings ratio
+ * @returns New history and log Hastings ratio (0, since proposal is symmetric)
  */
 export function BranchSliding(
     rng: RandomNumberGenerator,
@@ -255,26 +224,19 @@ export function BranchSliding(
     if (l_ij === undefined || l_jk === undefined) return null;
 
     const totalLen = l_ij + l_jk;
-    const u_orig = l_ij / totalLen;
-    const u_new = sampleBeta22(rng);
+    const u = rng();
 
     const newBranchLengths = new Map(history.branchLength);
-    newBranchLengths.set(bk_ij, u_new * totalLen);
-    newBranchLengths.set(bk_jk, (1 - u_new) * totalLen);
+    newBranchLengths.set(bk_ij, u * totalLen);
+    newBranchLengths.set(bk_jk, (1 - u) * totalLen);
 
     const h_prime: History = {
         ...history,
         branchLength: newBranchLengths
     };
 
-    // logHR = log(p(u_orig) / p(u_new))
-    //       = log[ u_orig (1 - u_orig) / (u_new (1 - u_new)) ]
-    // (the 6 and the Jacobian cancel between numerator and denominator).
-    const logHastingsRatio =
-        Math.log(u_orig) + Math.log(1 - u_orig)
-      - Math.log(u_new)  - Math.log(1 - u_new);
-
-    return { h_prime, logHastingsRatio };
+    // Symmetric proposal: log Hastings ratio = 0
+    return { h_prime, logHastingsRatio: 0 };
 }
 
 // ============================================================
@@ -320,22 +282,10 @@ function tryAlignSubtree(
     const nodes = new Set(GetTreeNodes(subtree));
     nodes.add(rootNode);
 
-    let proposed: History, logHR: Real, breakdown: unknown;
-    try {
-        [proposed, logHR, breakdown] = AlignSubtree(
-            rng, nodes, rootNode, filteredLeaves, history, bandWidth, params,
-            proposeEnvCoords, logEnvCoordsProposalProb,
-        );
-    } catch (e) {
-        if (e instanceof NoTracebackPathError) {
-            // The proposal sampler underflowed (e.g., a branch is so short
-            // that no alignment has positive probability under the model).
-            // Q(h'|h) = 0 → reject.  Detailed balance is preserved: the
-            // reverse direction would also have Q = 0 from the same state.
-            return { h_prime: history, accepted: false, logHR: -Infinity };
-        }
-        throw e;
-    }
+    const [proposed, logHR, breakdown] = AlignSubtree(
+        rng, nodes, rootNode, filteredLeaves, history, bandWidth, params,
+        proposeEnvCoords, logEnvCoordsProposalProb,
+    );
 
     // A kernel returning an invalid history is a bug — silently rejecting
     // it produces asymmetric flux that breaks detailed balance and masks
@@ -516,18 +466,9 @@ function tryPruneGraftMove(
     // `\prunegraft` algorithms).  We only fold in the topology-
     // selection length-correction here; no extra target-ratio.
     if (withAlignment) {
-        let result;
-        try {
-            result = PruneGraftAlign(
-                rng, i, j, x, l, n, history, l_lm, l_mx, bandWidth, params
-            );
-        } catch (e) {
-            if (e instanceof NoTracebackPathError) {
-                // Q(h'|h) = 0 (sampler underflowed) → reject.
-                return { h_prime: history, accepted: false, logHR: -Infinity };
-            }
-            throw e;
-        }
+        const result = PruneGraftAlign(
+            rng, i, j, x, l, n, history, l_lm, l_mx, bandWidth, params
+        );
         if (!isValidHistory(result.h_prime)) {
             throw new Error(`PruneGraftAlign returned an invalid history (kernel bug); silent reject would break detailed balance.`);
         }
