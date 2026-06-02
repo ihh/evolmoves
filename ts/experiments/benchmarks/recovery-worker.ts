@@ -79,6 +79,10 @@ function main(): void {
     }
 
     const mcmcSeed = config.seedBase + 100 * r + 1 + c;
+    const progressLabel = `r=${r} c=${c}${isDisplacedChain ? ' D' : ' T'}`;
+    const progressInterval = Math.max(1, Math.floor(config.numIterations / 20));
+    process.stderr.write(`[${progressLabel}] starting (iter=0/${config.numIterations})\n`);
+    const chainT0 = Date.now();
     let samples: History[];
     if (config.temperatures && config.temperatures.length > 1) {
         if (config.swapInterval === undefined || config.swapInterval <= 0) {
@@ -109,9 +113,13 @@ function main(): void {
             thinning: config.thinning,
             logScaleBound: config.logScaleBound,
             burnIn: config.burnIn,
+            progressInterval,
+            progressLabel,
         };
         samples = runMCMC(chainInit, mcmcConfig).trace.sampledHistories;
     }
+    const chainSec = ((Date.now() - chainT0) / 1000).toFixed(1);
+    process.stderr.write(`[${progressLabel}] done (${chainSec}s)\n`);
 
     // Per-chain aggregated metrics.
     const llTrace = samples.map(h => logL(h));

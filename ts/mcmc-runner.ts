@@ -119,6 +119,14 @@ export type MCMCConfig = {
      *  `resumeMCMC`; not normally set by callers. */
     resumeIter?: number;
     resumeRngCallCount?: number;
+    /** Stream progress to stderr every `progressInterval` iterations.
+     *  Each line includes iter, total, current target log-likelihood, and
+     *  pooled accept rate.  Default unset (no progress output).  Useful
+     *  for multi-hour chains where silent-until-done is bad UX. */
+    progressInterval?: number;
+    /** Optional prefix for progress lines (e.g., `"r=0 c=3"`).  Helps
+     *  disambiguate when many parallel chains share a terminal. */
+    progressLabel?: string;
 };
 
 /**
@@ -666,6 +674,8 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
     const snapshotInterval = config.snapshotInterval ?? 0;
     const errorSnapshotPath = config.errorSnapshotPath;
     const startIter = config.resumeIter ?? 0;
+    const progressInterval = config.progressInterval ?? 0;
+    const progressLabel = config.progressLabel ?? '';
     if ((snapshotPath || errorSnapshotPath) && !config.alphabet) {
         throw new Error('runMCMC: snapshotPath or errorSnapshotPath requires `alphabet`');
     }
@@ -865,6 +875,21 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
                 snapshotPath, iter, current, currentLL,
                 config.seed, rng.getCallCount() + (config.resumeRngCallCount ?? 0),
                 trace, config.alphabet!,
+            );
+        }
+        // Stream progress to stderr (bypasses jest's stdout buffering).
+        if (progressInterval > 0 && (iter + 1) % progressInterval === 0) {
+            let totalProp = 0, totalAcc = 0;
+            for (const s of trace.acceptanceRates.values()) {
+                totalProp += s.proposed; totalAcc += s.accepted;
+            }
+            const accRate = totalProp > 0 ? totalAcc / totalProp : 0;
+            const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+            const prefix = progressLabel ? `[${progressLabel}] ` : '';
+            process.stderr.write(
+                `${prefix}iter=${iter + 1}/${config.numIterations} ` +
+                `logL=${currentLL.toFixed(3)} accept=${accRate.toFixed(3)} ` +
+                `wall=${elapsed}s\n`,
             );
         }
     }
