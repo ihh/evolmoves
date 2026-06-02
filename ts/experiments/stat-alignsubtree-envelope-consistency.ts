@@ -40,6 +40,9 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA } from '../history';
 import { runMCMC, MoveType } from '../mcmc-runner';
 import { multiLeafMatchKey } from '../../experiments/oracle/boss-dp';
+import { watchParent } from './parent-watchdog';
+
+watchParent();
 
 function dnaParams(lambda: number, mu: number, r: number, alphabet: Alphabet): TKF92Params {
     const mapping = createDummyAlphabetMapping(alphabet);

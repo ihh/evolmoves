@@ -23,6 +23,9 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA } from '../history';
 import { ColumnResidues } from '../msa';
 import { runMCMC, MoveType } from '../mcmc-runner';
+import { watchParent } from './parent-watchdog';
+
+watchParent();
 
 const FIXTURE_ROOT = path.join(process.cwd(), 'experiments', 'oracle', 'fixtures', 'cases');
 
