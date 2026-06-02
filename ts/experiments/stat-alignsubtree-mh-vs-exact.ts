@@ -30,6 +30,9 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA } from '../history';
 import { runMCMC, MoveType } from '../mcmc-runner';
 import { tokensToMultiLeafPartialOrder, multiLeafMatchKey, TreeShape } from '../../experiments/oracle/boss-dp';
+import { watchParent } from './parent-watchdog';
+
+watchParent();
 
 const FIXTURE_ROOT = path.join(
     process.cwd(), 'experiments', 'oracle', 'fixtures', 'cases',
