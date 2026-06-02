@@ -347,8 +347,8 @@ export function logSampledPathsProb(
     logProb += logPathTransProb(jointHMM, statePath) - logPairAlignGapProb(jointHMM, alignment, seqLenAncestor, seqLenDescendant);
   }
 
-  if (Number.isNaN(logProb) || !Number.isFinite(logProb)) {
-    throw new Error(`logSampledPathsProb returned ${Number.isNaN(logProb) ? 'NaN' : 'non-finite (' + logProb + ')'}; ${[...subtree].length} branches in subtree`);
+  if (Number.isNaN(logProb)) {
+    throw new Error(`logSampledPathsProb returned NaN; ${[...subtree].length} branches in subtree`);
   }
   return logProb;
 }
@@ -524,12 +524,13 @@ export function logSampledMidpointPathProb(
   const logP2 = logPathProb_2 - logForwardLikelihood;
   const logP1 = logPathProb_1 - logPathProb_2;
   const result = logP1 + logP2;
-  // NaN or -Infinity in the proposal density indicates a structural bug —
-  // unenveloped Hastings ratios should be finite.  (With envelopes, -Inf
-  // can be legitimate if the path falls outside the envelope.)
-  if (Number.isNaN(result) || !Number.isFinite(result)) {
+  // NaN in the proposal density indicates a real kernel bug.  -Infinity is
+  // a legitimate value for paths the underlying emissions assign zero
+  // probability (e.g., when a branch length is so small that exp(Qt) for
+  // a substitution underflows); the M-H accept test auto-rejects on -Inf.
+  if (Number.isNaN(result)) {
     throw new Error(
-      `logSampledMidpointPathProb returned ${Number.isNaN(result) ? 'NaN' : 'non-finite (' + result + ')'}.  ` +
+      `logSampledMidpointPathProb returned NaN.  ` +
       `l=${l} m=${m} n=${n}, t_lm=${t_lm}, t_mn=${t_mn}\n` +
       `  phi_ln (len=${phi_ln.length}): [${phi_ln.join(',')}]\n` +
       `  phi_lm (len=${phi_lm.length}): [${phi_lm.join(',')}]\n` +
@@ -724,8 +725,8 @@ export function logSampledMidpointAlignProb(
 
   const result = sumGapBlockProbs(triadHMM, ANCHOR_SET_NUM, blocksNum)
                - sumGapBlockProbs(triadHMM, ANCHOR_SET_DEN, blocksDen);
-  if (Number.isNaN(result) || !Number.isFinite(result)) {
-    throw new Error(`logSampledMidpointAlignProb returned ${Number.isNaN(result) ? 'NaN' : 'non-finite (' + result + ')'}; l=${l} m=${m} n=${n}`);
+  if (Number.isNaN(result)) {
+    throw new Error(`logSampledMidpointAlignProb returned NaN; l=${l} m=${m} n=${n}`);
   }
   return result;
 }
@@ -940,11 +941,13 @@ export function logAlignNodesProb(
 
   // Return traceback probability: P(path | forward) = internal_weight / internal_forward
   const result = logTransProb + logOddsEmit - internalLogForward;
-  // Guard unenveloped paths against NaN / non-finite values; with K=Infinity
-  // envelopes are inert so the Hastings ratio should be finite.
-  if (Number.isNaN(result) || (K === Infinity && !Number.isFinite(result))) {
+  // NaN indicates a real kernel bug.  -Infinity is legitimate when emissions
+  // along the path have zero probability (e.g., when a branch length is so
+  // small that exp(Qt) for a substitution underflows); the M-H accept test
+  // auto-rejects on -Inf.
+  if (Number.isNaN(result)) {
     throw new Error(
-      `logAlignNodesProb returned ${Number.isNaN(result) ? 'NaN' : 'non-finite (' + result + ')'}.  ` +
+      `logAlignNodesProb returned NaN.  ` +
       `m=${m} x=${x}, l_mx=${l_mx}, K=${K}\n` +
       `  phi_mx (len=${phi_mx.length}): [${phi_mx.join(',')}]\n` +
       `  seqm.length=${seqm.length}, seqx.length=${seqx.length}\n` +
