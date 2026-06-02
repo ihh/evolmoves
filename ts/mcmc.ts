@@ -529,6 +529,28 @@ export function logSampledMidpointPathProb(
   // probability (e.g., when a branch length is so small that exp(Qt) for
   // a substitution underflows); the M-H accept test auto-rejects on -Inf.
   if (Number.isNaN(result)) {
+    // Walk the path transitions to identify the first zero-probability
+    // transition in each HMM.  If a transition matrix entry is exactly 0,
+    // it's either a structural zero (the HMM doesn't allow this transition,
+    // suggesting a kernel bug in path composition) or a float-collapse from
+    // a near-singular branch length.  The matrix entry's value distinguishes
+    // these cases: 0 vs e.g. 1e-309 (sub-normal float).
+    function findFirstZeroTrans(
+        pathName: string, path: number[], hmm: { getTransitionMatrix(): Real[][] },
+    ): string {
+        const T = hmm.getTransitionMatrix();
+        for (let i = 0; i < path.length - 1; i++) {
+            const a = path[i], b = path[i + 1];
+            const p = T[a][b];
+            if (p <= 0) {
+                return `  ${pathName} first zero/negative trans at step ${i}: ` +
+                       `state ${a} → ${b}, T[${a}][${b}] = ${p}`;
+            }
+        }
+        return `  ${pathName}: no zero/negative transitions (logPathTransProb may have other sources)`;
+    }
+    const diag1 = findFirstZeroTrans('phi_1', phi_1, triadHMM);
+    const diag2 = findFirstZeroTrans('phi_2', phi_2, elimHMM);
     throw new Error(
       `logSampledMidpointPathProb returned NaN.  ` +
       `l=${l} m=${m} n=${n}, t_lm=${t_lm}, t_mn=${t_mn}\n` +
@@ -539,7 +561,9 @@ export function logSampledMidpointPathProb(
       `  phi_2 (len=${phi_2.length}): [${phi_2.join(',')}]\n` +
       `  sigma (len=${sigma.length}): [${sigma.join(',')}]\n` +
       `  logForwardLikelihood=${logForwardLikelihood}, logPathProb_1=${logPathProb_1}, logPathProb_2=${logPathProb_2}\n` +
-      `  logP1=${logP1}, logP2=${logP2}`
+      `  logP1=${logP1}, logP2=${logP2}\n` +
+      diag1 + '\n' +
+      diag2
     );
   }
   return result;
