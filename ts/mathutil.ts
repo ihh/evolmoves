@@ -45,6 +45,36 @@ export function logSumExp(arr: Real[]): Real {
 }
 
 /**
+ * Numerically stable log(1 − exp(−x)) for x > 0.
+ *
+ * Two-branch implementation per Mächler (2012) "Accurately computing
+ * log(1 − exp(.))": for small x use log(−expm1(−x)) (avoids precision
+ * loss in the 1 − exp(−x) cancellation when x is small); for larger x
+ * use log1p(−exp(−x)) (cheaper and equally accurate).  Branch boundary
+ * at x = log(2) gives uniform ulp accuracy across the input range.
+ *
+ * Returns −Infinity at x = 0 (since log(0) = −∞) and NaN for x < 0.
+ */
+export function log1mexp(x: Real): Real {
+  if (x < 0) return NaN;
+  if (x === 0) return -Infinity;
+  return x < Math.LN2 ? Math.log(-Math.expm1(-x)) : Math.log1p(-Math.exp(-x));
+}
+
+/**
+ * Numerically stable log(exp(a) + exp(b)) for two arguments.  Equivalent to
+ * `logSumExp([a, b])` but doesn't allocate an array.  Either argument may be
+ * `-Infinity`; the result is the other.
+ */
+export function logAddExp(a: Real, b: Real): Real {
+  if (a === -Infinity) return b;
+  if (b === -Infinity) return a;
+  const max = a > b ? a : b;
+  const min = a > b ? b : a;
+  return max + Math.log1p(Math.exp(min - max));
+}
+
+/**
  * Computes the hypergeometric function 2F1(a,b;c;z) for non-positive integer a,b.
  * 
  * This function computes the hypergeometric series sum_{k=0}^{min(-a,-b)} ((a)_k (b)_k / (c)_k) * z^k

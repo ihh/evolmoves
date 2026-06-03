@@ -333,23 +333,36 @@ export type StatePath = StateIndex[];
  * @returns Log of the transition probability for the path.
  */
 export function logPathTransProb(hmm: PairHMM, path: StatePath): Real {
+  // Prefer the HMM's log-form matrix if it exposes one — the real-space
+  // matrix can have entries that underflow to floating-point zero (for
+  // example, the TKF92 triad's Rule 3 entries are products of two
+  // branches' transition probabilities and can be sub-normal at extreme
+  // branch lengths); reading log directly avoids that loss.
+  const withLog = hmm as { getLogTransitionMatrix?: () => Real[][] };
+  if (typeof withLog.getLogTransitionMatrix === 'function') {
+    const logT = withLog.getLogTransitionMatrix();
+    let logProb = 0;
+    for (let i = 0; i < path.length - 1; i++) {
+      const entry = logT[path[i]][path[i + 1]];
+      if (entry === -Infinity) return -Infinity;
+      logProb += entry;
+    }
+    return logProb;
+  }
+  // Fallback: real-space accumulation with Math.log.
   const transitionMatrix = hmm.getTransitionMatrix();
   let logProb = 0;
-
   for (let i = 0; i < path.length - 1; i++) {
     const currentState = path[i];
     const nextState = path[i + 1];
     const transProb = transitionMatrix[currentState][nextState];
-
     if (transProb < 0) {
       throw new Error(`Invalid transition probability from state ${currentState} to state ${nextState}`);
     }
     if (transProb == 0)
       return -Infinity;
-
     logProb += Util.log(transProb);
   }
-
   return logProb;
 }
 
