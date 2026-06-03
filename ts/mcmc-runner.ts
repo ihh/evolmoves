@@ -22,7 +22,7 @@ import * as fs from 'fs';
 // Types
 // ============================================================
 
-export type MoveType = 'alignSubtree' | 'pruneGraftAlign' | 'pruneGraft' | 'treeScale' | 'branchSlide';
+export type MoveType = 'alignSubtree' | 'pruneGraftAlign' | 'pruneGraft' | 'nniAlign' | 'nni' | 'treeScale' | 'branchSlide';
 
 export type MCMCMoveWeights = {
     alignSubtree: number;
@@ -30,6 +30,13 @@ export type MCMCMoveWeights = {
     pruneGraft: number;
     treeScale: number;
     branchSlide: number;
+    /** NNI with realignment — SPRA constrained to i=l (target branch
+     *  adjacent to one of j's non-x neighbors).  Per LaTeX §3.10.5.
+     *  Optional; defaults to 0. */
+    nniAlign?: number;
+    /** NNI without realignment — SPR constrained to i=l.  Optional;
+     *  defaults to 0. */
+    nni?: number;
 };
 
 export type MCMCConfig = {
@@ -373,8 +380,10 @@ export function BranchSliding(
 // ============================================================
 
 function selectMove(rng: RandomNumberGenerator, weights: MCMCMoveWeights): MoveType {
+    const wNniAlign = weights.nniAlign ?? 0;
+    const wNni = weights.nni ?? 0;
     const total = weights.alignSubtree + weights.pruneGraftAlign + weights.pruneGraft
-        + weights.treeScale + weights.branchSlide;
+        + wNniAlign + wNni + weights.treeScale + weights.branchSlide;
     const r = rng() * total;
     let cumulative = 0;
     cumulative += weights.alignSubtree;
@@ -383,6 +392,10 @@ function selectMove(rng: RandomNumberGenerator, weights: MCMCMoveWeights): MoveT
     if (r < cumulative) return 'pruneGraftAlign';
     cumulative += weights.pruneGraft;
     if (r < cumulative) return 'pruneGraft';
+    cumulative += wNniAlign;
+    if (r < cumulative) return 'nniAlign';
+    cumulative += wNni;
+    if (r < cumulative) return 'nni';
     cumulative += weights.treeScale;
     if (r < cumulative) return 'treeScale';
     return 'branchSlide';
@@ -515,7 +528,15 @@ function tryPruneGraftMove(
     params: TKF92Params,
     bandWidth: Integer,
     logLikelihood: (h: History) => Real,
-    withAlignment: boolean
+    withAlignment: boolean,
+    /** When true, restrict the target branch set so the resulting i equals
+     *  the lower-endpoint l of the target branch — i.e., the NNI / NNIA
+     *  special case of SPR / SPRA (LaTeX §3.10.5).  Geometrically: the
+     *  target branch must be adjacent to one of j's non-x neighbors,
+     *  excluding the back-edge to j itself.  Per LaTeX line 3253, the
+     *  proposal is symmetric so the topology-selection length correction
+     *  is omitted. */
+    nniOnly: boolean = false,
 ): { h_prime: History; accepted: boolean; proposed?: History; breakdown?: unknown; logHR?: Real } {
     const nodes = GetTreeNodes(history.tree);
 
@@ -544,14 +565,27 @@ function tryPruneGraftMove(
     const x = neighbors[xIdx];
 
     // Step 3: target branch must be in the (i, k)-subtree, i.e. reachable
-    // from j without crossing (j, x).  Build candidate set.
+    // from j without crossing (j, x).  Build candidate set.  For the NNI/
+    // NNIA case (nniOnly === true), further restrict to branches adjacent
+    // to one of j's non-x neighbors (so i = l in the resulting move; see
+    // LaTeX §3.10.5).
     const reachableFromJSansX = reachableFromExcludingEdge(history.tree, j, makeBranchKey(j, x));
+    const nonXNeighborSet: Set<Node> = nniOnly
+        ? new Set(neighbors.filter(nb => nb !== x))
+        : new Set();
     const candidateBranches: BranchKey[] = [];
     for (const bk of history.tree) {
         const [u, v] = parseBranch(bk);
         // Exclude branches adjacent to j and branches in the x-subtree.
         if (u === j || v === j) continue;
         if (!reachableFromJSansX.has(u) || !reachableFromJSansX.has(v)) continue;
+        if (nniOnly) {
+            // NNI constraint: target branch must have one endpoint in
+            // {j's non-x neighbors}.  This forces the geometrically-derived
+            // i (= the non-x neighbor of j on the path to the target) to
+            // equal l (the target's near endpoint), per LaTeX line 3156.
+            if (!nonXNeighborSet.has(u) && !nonXNeighborSet.has(v)) continue;
+        }
         candidateBranches.push(bk);
     }
     if (candidateBranches.length === 0) return { h_prime: history, accepted: false };
@@ -595,10 +629,14 @@ function tryPruneGraftMove(
     const l_mx = l_jx; // Keep x's branch length the same.
 
     // Length correction factor: l_ln / l_ik per the RJMCMC Jacobian
-    // derivation (LaTeX §"Subtree prune and regraft" / line ~3185).
+    // derivation (LaTeX §"Subtree prune and regraft" / line ~3185).  Per
+    // LaTeX line 3253, the NNI/NNIA topology selection is symmetric so the
+    // correction is omitted in that case.
     const l_ij = history.branchLength.get(makeBranchKey(i, j))!;
     const l_jk = history.branchLength.get(makeBranchKey(j, k))!;
-    const logLengthCorrection = Math.log(l_ln) - Math.log(l_ij + l_jk);
+    const logLengthCorrection = nniOnly
+        ? 0
+        : Math.log(l_ln) - Math.log(l_ij + l_jk);
 
     // PruneGraftAlign and PruneGraft both return the full M-H log
     // acceptance ratio (matching the LaTeX `\prunegraftalign` and
@@ -681,7 +719,7 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
     }
 
     const moveTypes: MoveType[] = [
-        'alignSubtree', 'pruneGraftAlign', 'pruneGraft', 'treeScale', 'branchSlide',
+        'alignSubtree', 'pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni', 'treeScale', 'branchSlide',
     ];
     const trace: MCMCTrace = {
         logLikelihood: [],
@@ -753,14 +791,28 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
             case 'pruneGraftAlign':
                 result = tryPruneGraftMove(
                     rng, current, config.params,
-                    config.bandWidth, logLikelihood, true
+                    config.bandWidth, logLikelihood, true, false,
                 );
                 break;
 
             case 'pruneGraft':
                 result = tryPruneGraftMove(
                     rng, current, config.params,
-                    config.bandWidth, logLikelihood, false
+                    config.bandWidth, logLikelihood, false, false,
+                );
+                break;
+
+            case 'nniAlign':
+                result = tryPruneGraftMove(
+                    rng, current, config.params,
+                    config.bandWidth, logLikelihood, true, true,
+                );
+                break;
+
+            case 'nni':
+                result = tryPruneGraftMove(
+                    rng, current, config.params,
+                    config.bandWidth, logLikelihood, false, true,
                 );
                 break;
 

@@ -255,3 +255,73 @@ describe('MCMC Runner', () => {
     // an internal helper to throw deterministically; defer that until we have
     // a documented fault path we want to keep regressed-against.
 });
+
+describe('NNI / NNIA (SPR/SPRA with i=l)', () => {
+    function nniWeights(withAlign: boolean): MCMCMoveWeights {
+        return {
+            alignSubtree: 0,
+            pruneGraftAlign: 0,
+            pruneGraft: 0,
+            treeScale: 0,
+            branchSlide: 0,
+            nniAlign: withAlign ? 1 : 0,
+            nni: withAlign ? 0 : 1,
+        };
+    }
+
+    it('NNI (alignment-free) produces valid histories', () => {
+        const config = makeConfig({
+            numIterations: 50,
+            seed: 31415,
+            moveWeights: nniWeights(false),
+        });
+        const history = makeTestHistory();
+        const result = runMCMC(history, config);
+
+        expect(isValidHistory(result.finalHistory)).toBe(true);
+        const stats = result.trace.acceptanceRates.get('nni')!;
+        expect(stats.proposed).toBe(50);
+        // Other moves should have 0 proposed.
+        for (const m of ['alignSubtree', 'pruneGraftAlign', 'pruneGraft', 'nniAlign', 'treeScale', 'branchSlide']) {
+            expect(result.trace.acceptanceRates.get(m)!.proposed).toBe(0);
+        }
+    });
+
+    it('NNIA (with realignment) produces valid histories', () => {
+        const config = makeConfig({
+            numIterations: 50,
+            seed: 27182,
+            moveWeights: nniWeights(true),
+        });
+        const history = makeTestHistory();
+        const result = runMCMC(history, config);
+
+        expect(isValidHistory(result.finalHistory)).toBe(true);
+        const stats = result.trace.acceptanceRates.get('nniAlign')!;
+        expect(stats.proposed).toBe(50);
+    });
+
+    it('NNI candidate set is non-empty on 4-leaf fixture', () => {
+        // For the 4-leaf test fixture, NNI candidate branches exist (e.g. from
+        // j=e with x=a, the target (g,f) is adjacent to non-x neighbor g and
+        // is not adjacent to e itself).  We verify the move runs without
+        // hitting the "empty candidate set" early-return path that would
+        // produce a uniformly-zero proposed counter.
+        //
+        // Acceptance rate is target-dependent and can legitimately be zero
+        // on a short chain at a peaked target, so we do not assert a lower
+        // bound on accepted — only that the chain ran to completion with
+        // valid finalHistory and the expected proposed-counter total.
+        const config = makeConfig({
+            numIterations: 200,
+            seed: 16180,
+            moveWeights: nniWeights(false),
+        });
+        const history = makeTestHistory();
+        const result = runMCMC(history, config);
+
+        const stats = result.trace.acceptanceRates.get('nni')!;
+        expect(stats.proposed).toBe(200);
+        expect(isValidHistory(result.finalHistory)).toBe(true);
+    });
+});
