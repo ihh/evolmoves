@@ -17,7 +17,10 @@
  */
 import * as os from 'os';
 import * as path from 'path';
+import * as fs from 'fs';
 import { Alphabet } from '../../sequence';
+import { History } from '../../history';
+import { MCMCConfig, MCMCResult, runMCMC, resumeMCMC } from '../../mcmc-runner';
 
 export function statCheckpointConfig(testName: string, alphabet: Alphabet, numIterations?: number) {
     const dir = os.tmpdir();
@@ -30,4 +33,33 @@ export function statCheckpointConfig(testName: string, alphabet: Alphabet, numIt
         errorSnapshotPath: path.join(dir, `stat-ckpt-${safe}.err.json`),
         alphabet: [...alphabet],
     };
+}
+
+/**
+ * Run-or-resume helper for long stat tests.  Checks for a periodic checkpoint
+ * at `config.snapshotPath`; if present and the recorded numIterations matches,
+ * resumes from it via `resumeMCMC` instead of starting fresh from `h0`.
+ *
+ * Always use this in long stat tests instead of bare `runMCMC` — kills and
+ * restarts (manual or accidental) then survive transparently without losing
+ * progress.
+ */
+export function runOrResumeMCMC(h0: History, config: MCMCConfig): MCMCResult {
+    const snap = config.snapshotPath;
+    if (snap && fs.existsSync(snap)) {
+        const raw = JSON.parse(fs.readFileSync(snap, 'utf-8'));
+        const snapIter: number = typeof raw.iter === 'number' ? raw.iter : -1;
+        const want = config.numIterations;
+        // Only resume if the checkpoint is meaningful (mid-run) and matches
+        // the target iteration count.  A finished checkpoint (iter+1 >= want)
+        // would start a no-op resume; better to surface that to the caller.
+        if (snapIter >= 0 && snapIter + 1 < want) {
+            process.stderr.write(
+                `[${config.progressLabel ?? 'stat-test'}] resuming from checkpoint ${snap} at iter ${snapIter + 1}/${want}\n`);
+            return resumeMCMC(snap, config);
+        }
+        process.stderr.write(
+            `[${config.progressLabel ?? 'stat-test'}] ignoring stale checkpoint at ${snap} (iter=${snapIter}, want numIter=${want})\n`);
+    }
+    return runMCMC(h0, config);
 }
