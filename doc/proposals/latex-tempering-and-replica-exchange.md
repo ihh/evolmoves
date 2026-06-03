@@ -70,6 +70,32 @@ on the same state space.  Hot chains ($T_c > 1$) explore more freely
 because the modes are flatter; the cold chain ($T_1 = 1$) is the
 target chain and its trace is "the answer".
 
+\paragraph{Tempered proposals.}  The same temperature $1/T_c$ applies
+to the per-step probabilities of the \emph{proposal} kernels as well
+as the target — specifically the joint pair HMM transition matrix
+used by \samplepaths{} and \alignnodes{}, and the triad HMM used by
+\samplemidpoint{}.  This is the natural choice because those HMMs
+are derived from $\jointpairmatrix(\branchlen)$ and inherit the
+$1/T_c$ scaling automatically: the proposal distribution
+\proposal{} on chain $c$ is the tempered target's natural Pair-HMM
+forward sampler, not the cold proposal applied to a tempered target.
+The Metropolis-Hastings acceptance ratio on chain $c$ is therefore
+computed with the tempered proposal density on both numerator and
+denominator,
+\[
+  \log \alpha
+  = \log \targetdistribution_{T_c}(\history')
+  - \log \targetdistribution_{T_c}(\history)
+  + \log \proposal_{T_c}(\history \mid \history')
+  - \log \proposal_{T_c}(\history' \mid \history),
+\]
+and each chain remains detailed-balanced for its own tempered target
+$\targetdistribution_{T_c}$.  Hot chains therefore propose
+substantially more-diverse alignments and topologies — the flatter
+tempered transition matrix has higher I, D, and short-fragment
+escape probabilities — which is exactly the mechanism by which hot
+chains bridge modes that the cold chain cannot.
+
 \paragraph{Swap proposals.}  Every \texttt{swapInterval} iterations
 we attempt all adjacent swaps $(c, c{+}1)$ for $c = 1, \dots, N{-}1$.
 Each swap exchanges the current states of chains $c$ and $c{+}1$ and

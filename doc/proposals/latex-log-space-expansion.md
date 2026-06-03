@@ -60,6 +60,10 @@ probabilities $\alpha, \beta, \gamma$ derived in
 \secref{tkftransitions} have the following log-space identities,
 valid for all $t \geq 0$:
 
+Let $\eps > 0$ be a small parameter chosen to bound the loss of
+significance in the closed-form expressions for $\gamma$ and
+$1{-}\gamma$ at small $\mu t$ (see below for choice).
+
 \begin{align*}
   \log \alpha       &= -\mu t \\
   \log (1 - \alpha) &= \log\bigl(-\expm\bigl(-\mu t\bigr)\bigr)
@@ -68,24 +72,28 @@ valid for all $t \geq 0$:
                        \;-\; \log\bigl( (\delrate - \insrate) + \insrate \cdot (-\expm(-(\delrate - \insrate) t)) \bigr) \\
   \log (1 - \beta)  &= \log(\delrate - \insrate) - \log\bigl( (\delrate - \insrate) + \insrate \cdot (-\expm(-(\delrate - \insrate) t)) \bigr) \\
   \log \gamma       &= \begin{cases}
-                        \log\bigl( 1 - (\mu \beta) / (\lambda (1 - \alpha)) \bigr)^{-1}_{\text{(see below)}} & \mu t \geq 10^{-8} \\
-                        \log \insrate + \log t - \log 2 & \mu t < 10^{-8}
+                        \log\bigl( 1 - \mu \beta / (\insrate (1 - \alpha)) \bigr) & \mu t \geq \eps \\
+                        \log \insrate + \log t - \log 2 & \mu t < \eps
                        \end{cases} \\
   \log (1 - \gamma) &= \begin{cases}
-                        \log\bigl( 1 - \gamma \bigr) & \mu t \geq 10^{-8} \\
-                        -\insrate \cdot t / 2 & \mu t < 10^{-8}
+                        \log\bigl( \mu \beta / (\insrate (1 - \alpha)) \bigr) & \mu t \geq \eps \\
+                        -\insrate \cdot t / 2 & \mu t < \eps
                        \end{cases}
 \end{align*}
 
-The Taylor regime for $\gamma$ and $1{-}\gamma$ at $\mu t < 10^{-8}$
-is necessary because the real-form $\gamma = 1 - \mu \beta / (\insrate
-(1 - \alpha))$ suffers catastrophic cancellation when both $\beta$
-and $1 - \alpha$ are small: numerator and denominator each lose
-roughly $\log_{10}(\mu t)$ digits of significance, and the difference
-$1 - \gamma$ can become numerical noise.  The small-$t$ Taylor
-expansion of the GGI generator gives $\gamma \to \insrate t / 2$ and
-$1 - \gamma \to 1 - \insrate t / 2$, both exact to first order in
-$t$.
+The Taylor regime at $\mu t < \eps$ is necessary because the closed
+form $\gamma = 1 - \mu \beta / (\insrate (1 - \alpha))$ suffers
+catastrophic cancellation when both $\beta$ and $1{-}\alpha$ are
+small: the small-$t$ Taylor expansion of the GGI generator gives
+$\gamma \to \insrate t / 2$ and $1 - \gamma \to 1 - \insrate t / 2$,
+both exact to first order in $t$.
+
+For IEEE-754 double precision, the natural choice is $\eps \approx
+\sqrt{u} = 10^{-8}$ where $u \approx 10^{-16}$ is the unit roundoff:
+this is the threshold at which the first-order cancellation in the
+real-form numerator $\insrate (1-\alpha) - \mu \beta$ destroys half
+the available significand bits, and below which the first-order
+Taylor expansion is more accurate than the closed form.
 
 Here $\expm(x) = e^x - 1$ and $\mbox{\tt log1mexp}(x) = \log(1 -
 e^{-x})$ for $x > 0$; both are stable library primitives.
@@ -148,13 +156,10 @@ unreachable under this model.
 
 ## Notes on the proposed content
 
-1. The Taylor regime threshold $\mu t < 10^{-8}$ is the
-   implementation-tested boundary, but it is exposed in the LaTeX as
-   an algorithmic threshold (the value at which the closed-form
-   becomes less accurate than the Taylor expansion).  Per the
-   "LaTeX is reference not implementation" rule it is acceptable to
-   mention threshold values since they are algorithmically
-   meaningful, but no test-file or fixture names appear.
+1. The Taylor-regime threshold is given as $\eps$ in the formulas and
+   then specified to $\sqrt{u} \approx 10^{-8}$ with the
+   half-significand-loss justification.  No test-file or fixture
+   names appear.
 
 2. The $\log Q_{\text{sum}}$ formula uses `log1mexp` directly,
    matching the math.  The conditional handling at the $q = 0$ and
@@ -163,7 +168,8 @@ unreachable under this model.
 
 3. The macro `\expm(x) = e^x - 1` and primitive `log1mexp(x)` should
    be added once at the top of the document or in the macros
-   section if not already present.
+   section if not already present.  The unit-roundoff constant $u$
+   can be referenced without a macro (it's a standard symbol).
 
 ## TypeScript that this would canonicalise
 
