@@ -230,36 +230,72 @@ export class TKF92JointPairHMM extends SmidePairHMM {
     constructor(params: TKF92Params, t: Real) {
         const probs = ComputeTKFProbs(params, t);
         super(probs.alphabet);
-        // Build the transition matrix as per the latex definition
-        // States: S, M, I, D, E (indices: 0,1,2,3,4)
-        const { alpha, beta, gamma, kappa, nu } = probs;
+        // Build the TKF92 joint pair HMM transition matrix in log space
+        // directly.  At extreme branch lengths some entries (e.g. the M→D
+        // entry, which has factor (1-α) ≈ μt at small t) are subnormal in
+        // real space but representable in log; building in log avoids the
+        // precision loss that `Math.log(realEntry)` would introduce when
+        // downstream code (logPathTransProb / SmideForwardMatrix) takes
+        // sums of logs along a path.
+        //
+        // States: S, M, I, D, E (indices 0,1,2,3,4).  The TKF92 entries are
+        // the TKF91 joint entries with a boundary-preserving r-correction:
+        //   self-loop on non-terminal state i:
+        //     logT[i][i] = logsumexp(log r, log(1-r) + logTKF91[i][i])
+        //   off-diagonal or terminal (S, E):
+        //     logT[i][j] = log(1-r) + logTKF91[i][j]
         const r = params.indel.r;
+        const NINF = -Infinity;
+        const log_r   = r === 0 ? NINF : Math.log(r);
+        const log_1mr = Math.log1p(-r);
+        const logTKF91 = buildTKF91JointMatrixLog(probs);
 
-        // Transition matrix: 5x5
-        const T = [
-            // S
-            [0, (1 - beta) * kappa * alpha, beta, (1 - beta) * kappa * (1 - alpha), (1 - beta) * (1 - kappa)],
-            // M
-            [0, r + (1 - r) * (1 - beta) * kappa * alpha, (1 - r) * beta, (1 - r) * (1 - beta) * kappa * (1 - alpha), (1 - r) * (1 - beta) * (1 - kappa)],
-            // I
-            [0, (1 - r) * (1 - beta) * kappa * alpha, r + (1 - r) * beta, (1 - r) * (1 - beta) * kappa * (1 - alpha), (1 - r) * (1 - beta) * (1 - kappa)],
-            // D
-            [0, (1 - r) * (1 - gamma) * kappa * alpha, (1 - r) * gamma, r + (1 - r) * (1 - gamma) * kappa * (1 - alpha), (1 - r) * (1 - gamma) * (1 - kappa)],
-            // E
-            [0, 0, 0, 0, 0]
-        ];
-        // Emission weight is pi * exp_Qt
-        const match = Array.from({ length: probs.pi.length },
-             (_, i) => Array.from({ length: probs.pi.length },
-                 (_, j) => probs.pi[i] * probs.exp_Qt[i][j]));
+        const logT: Real[][] = Array.from({ length: 5 }, () => new Array<Real>(5).fill(NINF));
+        for (let i = 0; i < 5; i++) {
+            const isTerminal = i === SmideStateIndex.SmideStateS || i === SmideStateIndex.SmideStateE;
+            for (let j = 0; j < 5; j++) {
+                const offDiag = logTKF91[i][j] === NINF ? NINF : log_1mr + logTKF91[i][j];
+                if (i === j && !isTerminal) {
+                    logT[i][j] = logAddExp(log_r, offDiag);
+                } else {
+                    logT[i][j] = offDiag;
+                }
+            }
+        }
+        // S-row in TKF92 is identical to TKF91 (no r-correction).  Override
+        // the above (which would have applied log(1-r) to the S row) using
+        // the raw TKF91 log values.
+        for (let j = 0; j < 5; j++) logT[SmideStateIndex.SmideStateS][j] = logTKF91[SmideStateIndex.SmideStateS][j];
 
-        // Apply optional model-wide temperature.  See `TKF92Params`.
-        // At T = 1 (default) `temperWeights` returns the input unchanged.
-        this.setTransitionMatrix(temperWeights(T, params.temperature));
-        this.setEmissionProbabilities(
-            temperWeights(match, params.temperature),
-            temperWeights1D(probs.pi, params.temperature),
-            temperWeights1D(probs.pi, params.temperature),
+        // Optional model-wide temperature: logT → logT / T.
+        if (params.temperature !== undefined && params.temperature !== 1) {
+            const invT = 1 / params.temperature;
+            for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) {
+                logT[i][j] = logT[i][j] === NINF ? NINF : logT[i][j] * invT;
+            }
+        }
+        this.setLogTransitionMatrix(logT);
+
+        // Emission log-weights are pi * exp_Qt (kept in log space).
+        // Log of zero handled by treating as -Infinity (matches the
+        // structural-zero convention everywhere else).
+        const A = probs.pi.length;
+        const logPi = probs.pi.map(p => p > 0 ? Math.log(p) : NINF);
+        const logExpQt = probs.exp_Qt.map(row => row.map(x => x > 0 ? Math.log(x) : NINF));
+        const logMatch: Real[][] = Array.from({ length: A }, (_, i) =>
+            Array.from({ length: A }, (_, j) =>
+                logPi[i] === NINF || logExpQt[i][j] === NINF ? NINF : logPi[i] + logExpQt[i][j]));
+        // Tempering: log p / T.
+        const temperLog2D = (m: Real[][]): Real[][] =>
+            params.temperature === undefined || params.temperature === 1 ? m :
+            m.map(row => row.map(x => x === NINF ? NINF : x / params.temperature!));
+        const temperLog1D = (v: Real[]): Real[] =>
+            params.temperature === undefined || params.temperature === 1 ? v :
+            v.map(x => x === NINF ? NINF : x / params.temperature!);
+        this.setLogEmissionProbabilities(
+            temperLog2D(logMatch),
+            temperLog1D(logPi),
+            temperLog1D(logPi),
         );
     }
 }
@@ -617,23 +653,6 @@ export class TriadHMM implements PairHMM {
     // extreme branch lengths.  See doc/tex/main.tex §"Calculations in
     // log space".
     public tLog: Real[][];
-    // Backward-compat shim: real-space transition matrix derived from
-    // `tLog` on each access (no cache, to keep semantics simple under
-    // `Object.create` + field-assignment in TriadElim).  Callers that
-    // care about per-call cost should hold a local reference; callers
-    // reading individual matrix entries to multiply into a product
-    // should switch to `tLog` to avoid the underflow this whole refactor
-    // was designed to prevent.
-    public get t(): Real[][] {
-        return this.tLog.map(row => row.map(x => Math.exp(x)));
-    }
-    public set t(v: Real[][]) {
-        // Accept and propagate to tLog so the two stay in sync.  Real
-        // values that are 0 become -∞ in log.  Used by callers that
-        // construct or mutate the matrix in real space (test fixtures,
-        // legacy TriadElim — now updated to log-space directly).
-        this.tLog = v.map(row => row.map(x => x > 0 ? Math.log(x) : -Infinity));
-    }
 
     /**
      * Constructs a TKF92 Triad HMM at branch lengths `ellY` (X→Y) and
@@ -772,15 +791,6 @@ export class TriadHMM implements PairHMM {
         return MidAlphabet;
     }
 
-    /**
-     * Returns a copy of the transition matrix.
-     * 
-     * @returns Deep copy of the transition probability matrix
-     */
-    getTransitionMatrix(): StateTransitionMatrix {
-        return this.t.map(row => [...row]);
-    }
-
     /** Log-space transition matrix, the canonical storage.  Entries are
      *  log-probabilities; `-Infinity` for unreachable transitions. */
     getLogTransitionMatrix(): Real[][] {
@@ -788,28 +798,26 @@ export class TriadHMM implements PairHMM {
     }
 
     /**
-     * Returns the emission function for the Triad HMM.
-     * 
-     * The emission function determines the probability of emitting a particular
-     * symbol from a given state. For the Triad HMM, emission probabilities are
-     * deterministic based on the state-symbol correspondence.
-     * 
-     * @returns Function that computes emission probabilities for state/symbol combinations
+     * Returns the log-form emission function for the Triad HMM.
+     *
+     * Emission is deterministic: a state either does or doesn't emit a given
+     * symbol.  Log values are 0 for emit, -Infinity for not emit.
+     *
+     * @returns Function returning log emission probability for state/symbol combinations
      */
-    getEmissionFunction(): EmissionFunction {
+    getLogEmissionFunction(): EmissionFunction {
         return (state: StateIndex,
                 ancestorSymbol: SymIndex | null,
                 descendantSymbol: SymIndex | null): Real => {
             if (ancestorSymbol !== null)
-                return 0;
+                return -Infinity;
             if (state === TriadStateIndex.SS || state === TriadStateIndex.EE)
-                return descendantSymbol === null ? 1 : 0;
-            // For other states, return 1 for M, I, D symbols, 0 otherwise
+                return descendantSymbol === null ? 0 : -Infinity;
             const sym = descendantSymbol as MidAlphabetSymIndex;
             return (((sym === MidAlphabetSymIndex.M && state === TriadStateIndex.MM)
                  || (sym === MidAlphabetSymIndex.I && TriadStateType(state) === PairHMMStateType.StateTypeI)
                  || (sym === MidAlphabetSymIndex.D && TriadStateType(state) === PairHMMStateType.StateTypeD))
-                   ? 1 : 0);
+                   ? 0 : -Infinity);
         };
     }
 
@@ -977,15 +985,15 @@ export class TriadForwardMatrix {
         // DP — read the HMM's log-form transition matrix directly so that
         // Rule 3 (combined Y+Z) entries don't lose precision in the
         // real → log round trip at extreme branch lengths.
-        const emitFunc = model.getEmissionFunction();
+        const logEmitFunc = model.getLogEmissionFunction();
         const logTrans = model.getLogTransitionMatrix();
         const allStates : TriadStateIndex[] = Array.from({ length: this.nStates }, (_, i) => i as TriadStateIndex);
         const allEmitStates : TriadStateIndex[] = allStates.filter(s => s !== TriadStateIndex.SS && s !== TriadStateIndex.EE && s !== TriadStateIndex.ID);
         for (let pos = 1; pos <= this.pathLength; pos++) {
             allEmitStates.forEach((j) => {
                 const sym = this.output[pos - 1];
-                const emitProb = emitFunc(j, null, sym);
-                if (emitProb == 1)
+                // log-form emit: 0 for emit, -Infinity for not emit.
+                if (logEmitFunc(j, null, sym) === 0)
                     this.logF[pos][j] = logSumExp (allStates.map((i:Integer) =>
                                          logTrans[i][j] + this.logF[pos - 1][i]));
             });
@@ -1023,7 +1031,6 @@ export class TriadForwardMatrix {
         let state: TriadStateIndex = TriadStateIndex.EE;
         path.unshift(state);
 
-        const emitFunc = this.model.getEmissionFunction();
         const logTrans = this.model.getLogTransitionMatrix();
         const allStates : TriadStateIndex[] = Array.from({ length: this.nStates }, (_, i) => i as TriadStateIndex);
 
@@ -1093,43 +1100,38 @@ export function TriadRestoreNullState(
     rng: RandomNumberGenerator
 ): { path: TriadStateIndex[], logProb: Real } {
     const INSDEL = TriadStateIndex.ID;
-    // Get original transition matrix (with null state)
-    const t = model.getTransitionMatrix();
-    // Compute geometric sum for self-loop at insdel
-    const q = t[INSDEL][INSDEL];
-    // NaN-guard (added 2026-05-24): if the triad transition matrix has
-    // a non-finite ID self-loop, the Geometric(1−q) sampler below
-    // becomes a non-terminating loop.  Throw eagerly with the failing q
-    // so the upstream caller surfaces the bug instead of hanging.
-    if (!Number.isFinite(q)) {
-        throw new Error(`TriadRestoreNullState: non-finite t[ID][ID]=${q} in triad transition matrix`);
+    const logT = model.getLogTransitionMatrix();
+    // Geometric sum for self-loop at insdel in log space:
+    //   qsum = 1 / (1 − q)   ⇒   log_qsum = −log(1 − q) = −log1mexp(−logQ)
+    const logQ = logT[INSDEL][INSDEL];
+    if (!Number.isFinite(logQ) && logQ !== -Infinity) {
+        throw new Error(`TriadRestoreNullState: non-finite logT[ID][ID]=${logQ} in triad transition matrix`);
     }
-    const qsum = q < 1 ? 1 / (1 - q) : 0;  // = sum_{k=0}^\infty (t_{ID,ID})^k
+    // logQ === -Infinity means q = 0, so log_qsum = 0; otherwise compute normally.
+    const log_qsum = logQ === -Infinity ? 0 : -log1mexp(-logQ);
 
-    // Work backwards through the reduced path, restoring null states
-    // The algorithm is as in the pseudocode: for each transition i->k in the reduced path,
-    // sample a sequence of states (possibly with insdel) connecting i to k.
-
-    // Start from the end state
     if (path.length < 2) {
         throw new Error("Path must have at least two states (start and end).");
     }
     let restored: TriadStateIndex[] = [path[path.length - 1]];
 
-    // Work backwards through the reduced path
     let logProb = 0;
     for (let p = path.length - 1; p > 0; p--) {
         const i = path[p-1];
         let k = path[p];
-        // Insert possible null states between i and k
         while (true) {
-            const pDirect = t[i][k];
-            const pIndirect = t[i][INSDEL] * qsum * t[INSDEL][k];
-            const kNext = [i, INSDEL];
-            const pK = [pDirect / (pDirect + pIndirect), pIndirect / (pDirect + pIndirect)];
-            const idx = rng() < pK[0] ? 0 : 1;
+            const log_pDirect   = logT[i][k];
+            const log_pIndirect = logT[i][INSDEL] === -Infinity || logT[INSDEL][k] === -Infinity
+                                  ? -Infinity
+                                  : logT[i][INSDEL] + log_qsum + logT[INSDEL][k];
+            const log_norm   = logAddExp(log_pDirect, log_pIndirect);
+            const log_pK0    = log_pDirect   === -Infinity ? -Infinity : log_pDirect   - log_norm;
+            const log_pK1    = log_pIndirect === -Infinity ? -Infinity : log_pIndirect - log_norm;
+            const kNext   = [i, INSDEL];
+            const pK0     = Math.exp(log_pK0);
+            const idx     = rng() < pK0 ? 0 : 1;
             k = kNext[idx];
-            logProb += Util.log(pK[idx]);
+            logProb += idx === 0 ? log_pK0 : log_pK1;
             restored.unshift(k);
             if (k === i) break;
         }
@@ -1328,8 +1330,9 @@ export type TriadGapHMM = {
     gapStates: TriadStateIndex[];
     /** State types per HMM state index. */
     stateTypes: PairHMMStateType[];
-    /** Transition matrix t[i][j] over the new state space. */
-    t: Real[][];
+    /** Log-form transition matrix tLog[i][j] = log Pr(i → j) over the new state space.
+     *  -Infinity encodes structural zeros. */
+    tLog: Real[][];
 };
 
 
@@ -1389,7 +1392,7 @@ export function buildTriadGapHMM(
 
     // Step 1: eliminate ID if it is not itself an anchor
     const elim = anchorSet.has(TriadStateIndex.ID) ? triadHMM : TriadElim(triadHMM);
-    const elimT = elim.getTransitionMatrix();
+    const elimLogT = elim.getLogTransitionMatrix();
 
     // Step 2: identify gap states (non-anchor, non-SS, non-EE; non-ID if eliminated)
     const allTriadStates: TriadStateIndex[] = Array.from(
@@ -1412,31 +1415,26 @@ export function buildTriadGapHMM(
     const triadToInternal = new Map<TriadStateIndex, Integer>();
     gapStates.forEach((k, i) => triadToInternal.set(k, i + 1));
 
-    // Allocate transition matrix
-    const t: Real[][] = Array.from({ length: numStates }, () =>
-        Array<Real>(numStates).fill(0)
+    // Allocate log-form transition matrix (default -Infinity = log 0)
+    const tLog: Real[][] = Array.from({ length: numStates }, () =>
+        Array<Real>(numStates).fill(-Infinity)
     );
 
-    // S^gap -> gap states: copy elimT[X][k] for each gap state k
     for (const k of gapStates) {
-        t[S_gap][triadToInternal.get(k)!] = elimT[X][k];
+        tLog[S_gap][triadToInternal.get(k)!] = elimLogT[X][k];
     }
-    // S^gap -> E^gap: direct (empty gap block) transition
-    t[S_gap][E_gap] = elimT[X][Y];
+    tLog[S_gap][E_gap] = elimLogT[X][Y];
 
-    // gap -> gap: copy elimT
     for (const k1 of gapStates) {
         for (const k2 of gapStates) {
-            t[triadToInternal.get(k1)!][triadToInternal.get(k2)!] = elimT[k1][k2];
+            tLog[triadToInternal.get(k1)!][triadToInternal.get(k2)!] = elimLogT[k1][k2];
         }
     }
 
-    // gap -> E^gap: copy elimT[k][Y] for each gap state k
     for (const k of gapStates) {
-        t[triadToInternal.get(k)!][E_gap] = elimT[k][Y];
+        tLog[triadToInternal.get(k)!][E_gap] = elimLogT[k][Y];
     }
 
-    // State types (reclassified for the (l, n) view)
     const stateTypes: PairHMMStateType[] = new Array<PairHMMStateType>(numStates);
     stateTypes[S_gap] = PairHMMStateType.StateTypeS;
     stateTypes[E_gap] = PairHMMStateType.StateTypeE;
@@ -1444,7 +1442,7 @@ export function buildTriadGapHMM(
         stateTypes[triadToInternal.get(k)!] = classifyTriadGapState(k);
     }
 
-    return { numStates, gapStates, stateTypes, t };
+    return { numStates, gapStates, stateTypes, tLog };
 }
 
 
@@ -1483,7 +1481,7 @@ export class TriadGapBlockMatrix {
         const N = hmm.numStates;
         const S = 0;
         const E = N - 1;
-        const logT: Real[][] = hmm.t.map(row => row.map(p => Util.log(p)));
+        const logT: Real[][] = hmm.tLog;
 
         // Allocate 3D matrix initialized to -Infinity (= log 0)
         this.logF = new Array(dMax + 1);

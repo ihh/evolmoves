@@ -142,7 +142,7 @@ export function ForwardSampleBranch(
     // is the same as it would have been with the (removed) 6-state
     // conditional pair HMM, up to an overall (ancestor-only) factor.
     const joint = new TKF92JointPairHMM(params, branchLength);
-    const T = joint.getTransitionMatrix();
+    const logT = joint.getLogTransitionMatrix();
     const eqm = params.sub.getEqmProbs();
     const expQt = params.sub.exp(branchLength).toArray() as Real[][];
 
@@ -158,9 +158,6 @@ export function ForwardSampleBranch(
     const I = SmideStateIndex.SmideStateI;
     const D = SmideStateIndex.SmideStateD;
     const E = SmideStateIndex.SmideStateE;
-
-    // Pre-compute log T with -Infinity for zero entries.
-    const logT: Real[][] = T.map(row => row.map(w => w > 0 ? Math.log(w) : -Infinity));
 
     // logF[i][j][k] for k ∈ {S, M, I, D, E}.  E is computed separately
     // at i=Lx so it stays at -Inf during the main fill.

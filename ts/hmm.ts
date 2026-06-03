@@ -59,8 +59,11 @@ export type EmissionFunction = (
 export interface PairHMM {
   getNumStates(): Integer;
   getAlphabet(): Alphabet;
-  getTransitionMatrix(): StateTransitionMatrix;
-  getEmissionFunction(): EmissionFunction;
+  /** Log-space transition matrix.  Entries are log-probabilities;
+   *  `-Infinity` for structurally zero transitions. */
+  getLogTransitionMatrix(): StateTransitionMatrix;
+  /** Log-space emission function.  Returns log P(emit | state, ancestor, descendant). */
+  getLogEmissionFunction(): EmissionFunction;
   getStateTypeFunction(): StateTypeFunction;
 };
 
@@ -175,16 +178,16 @@ export function GapProb(
     i: Integer,
     j: Integer
 ): Real {
-  const transitionMatrix = hmm.getTransitionMatrix();
-  const a = transitionMatrix[X][Y];
-  const b = transitionMatrix[X][I];
-  const c = transitionMatrix[X][D];
-  const f = transitionMatrix[I][Y];
-  const g = transitionMatrix[I][I];
-  const h = transitionMatrix[I][D];
-  const p = transitionMatrix[D][Y];
-  const q = transitionMatrix[D][I];
-  const r = transitionMatrix[D][D];
+  const logT = hmm.getLogTransitionMatrix();
+  const a = Math.exp(logT[X][Y]);
+  const b = Math.exp(logT[X][I]);
+  const c = Math.exp(logT[X][D]);
+  const f = Math.exp(logT[I][Y]);
+  const g = Math.exp(logT[I][I]);
+  const h = Math.exp(logT[I][D]);
+  const p = Math.exp(logT[D][Y]);
+  const q = Math.exp(logT[D][I]);
+  const r = Math.exp(logT[D][D]);
   const z = h*q/(g*r);
   if (i === 0) {
     return j === 0 ? a : b*Math.pow(g,j-1)*f;
@@ -221,16 +224,16 @@ export function logGapProb (
   i: Integer,
   j: Integer
 ) : Real {
-  const transitionMatrix = hmm.getTransitionMatrix();
-  const a = transitionMatrix[X][Y];
-  const b = transitionMatrix[X][I];
-  const c = transitionMatrix[X][D];
-  const f = transitionMatrix[I][Y];
-  const g = transitionMatrix[I][I];
-  const h = transitionMatrix[I][D];
-  const p = transitionMatrix[D][Y];
-  const q = transitionMatrix[D][I];
-  const r = transitionMatrix[D][D];
+  const logT = hmm.getLogTransitionMatrix();
+  const a = Math.exp(logT[X][Y]);
+  const b = Math.exp(logT[X][I]);
+  const c = Math.exp(logT[X][D]);
+  const f = Math.exp(logT[I][Y]);
+  const g = Math.exp(logT[I][I]);
+  const h = Math.exp(logT[I][D]);
+  const p = Math.exp(logT[D][Y]);
+  const q = Math.exp(logT[D][I]);
+  const r = Math.exp(logT[D][D]);
   const z = h*q/(g*r);
   if (i === 0) {
     return j === 0 ? Util.log(a) : Util.log(b*f) + (j-1) * Util.log(g);
@@ -295,8 +298,12 @@ export function initGapTracebackState(
   pDelete: () => Real;
   update: (prevState: StateIndex) => void
 } {
-  // Get transition matrix
-  const transitionMatrix = hmm.getTransitionMatrix();
+  const logT = hmm.getLogTransitionMatrix();
+  // Real-form copy of the rows we index (consistent with GapProb/logGapProb).
+  // Real-form is fine here: pDelete only ever compares ratios of small log-
+  // probabilities via logSumExp, so the exp on individual entries is just a
+  // unit-conversion, not a path product.
+  const transitionMatrix = logT.map(row => row.map(x => Math.exp(x)));
   let currentState = Y;
 
   const done : () => boolean = () => (i === 0 && j === 0);
@@ -333,35 +340,12 @@ export type StatePath = StateIndex[];
  * @returns Log of the transition probability for the path.
  */
 export function logPathTransProb(hmm: PairHMM, path: StatePath): Real {
-  // Prefer the HMM's log-form matrix if it exposes one — the real-space
-  // matrix can have entries that underflow to floating-point zero (for
-  // example, the TKF92 triad's Rule 3 entries are products of two
-  // branches' transition probabilities and can be sub-normal at extreme
-  // branch lengths); reading log directly avoids that loss.
-  const withLog = hmm as { getLogTransitionMatrix?: () => Real[][] };
-  if (typeof withLog.getLogTransitionMatrix === 'function') {
-    const logT = withLog.getLogTransitionMatrix();
-    let logProb = 0;
-    for (let i = 0; i < path.length - 1; i++) {
-      const entry = logT[path[i]][path[i + 1]];
-      if (entry === -Infinity) return -Infinity;
-      logProb += entry;
-    }
-    return logProb;
-  }
-  // Fallback: real-space accumulation with Math.log.
-  const transitionMatrix = hmm.getTransitionMatrix();
+  const logT = hmm.getLogTransitionMatrix();
   let logProb = 0;
   for (let i = 0; i < path.length - 1; i++) {
-    const currentState = path[i];
-    const nextState = path[i + 1];
-    const transProb = transitionMatrix[currentState][nextState];
-    if (transProb < 0) {
-      throw new Error(`Invalid transition probability from state ${currentState} to state ${nextState}`);
-    }
-    if (transProb == 0)
-      return -Infinity;
-    logProb += Util.log(transProb);
+    const entry = logT[path[i]][path[i + 1]];
+    if (entry === -Infinity) return -Infinity;
+    logProb += entry;
   }
   return logProb;
 }
@@ -383,40 +367,36 @@ export function logPairAlignEmitProb(
   profileX: LogProfile,
   profileY: LogProfile
 ): Real {
-  const emissionFunction = hmm.getEmissionFunction();
+  const logEmit = hmm.getLogEmissionFunction();
   const matchState = getMatchState(hmm);
   const insertState = getInsertState(hmm);
   const deleteState = getDeleteState(hmm);
 
   let logProb = 0;
-  // keep a set of visited x and y indices to avoid counting them as deletes or inserts
   const visitedX: Set<SeqPos> = new Set();
   const visitedY: Set<SeqPos> = new Set();
   for (const [x, y] of pairwise.getPairs()) {
-    // Sum over all ancestor and descendant symbols at this position
     let sum : Real[] = [];
     for (let ancestorSymbol = 0; ancestorSymbol < profileX[x].length; ancestorSymbol++)
       for (let descendantSymbol = 0; descendantSymbol < profileY[y].length; descendantSymbol++)
-        sum.push (profileX[x][ancestorSymbol] + profileY[y][descendantSymbol] + Util.log(emissionFunction(matchState, ancestorSymbol, descendantSymbol)));
+        sum.push (profileX[x][ancestorSymbol] + profileY[y][descendantSymbol] + logEmit(matchState, ancestorSymbol, descendantSymbol));
     logProb += logSumExp(sum);
     visitedX.add(x);
     visitedY.add(y);
   }
-  // Count inserts
   for (let y = 0; y < profileY.length; y++) {
     if (!visitedY.has(y)) {
     let sum : Real[] = [];
       for (let descendantSymbol = 0; descendantSymbol < profileY[y].length; descendantSymbol++)
-        sum.push (profileY[y][descendantSymbol] + Util.log(emissionFunction(insertState, null, descendantSymbol)));
+        sum.push (profileY[y][descendantSymbol] + logEmit(insertState, null, descendantSymbol));
       logProb += logSumExp(sum);
     }
   }
-  // Count deletes
   for (let x = 0; x < profileX.length; x++) {
     if (!visitedX.has(x)) {
     let sum : Real[] = [];
       for (let ancestorSymbol = 0; ancestorSymbol < profileX[x].length; ancestorSymbol++)
-        sum.push (profileX[x][ancestorSymbol] + Util.log(emissionFunction(deleteState, ancestorSymbol, null)));
+        sum.push (profileX[x][ancestorSymbol] + logEmit(deleteState, ancestorSymbol, null));
       logProb += logSumExp(sum);
     }
   }

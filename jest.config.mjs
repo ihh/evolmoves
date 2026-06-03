@@ -17,5 +17,5 @@ export default {
   //                            Run via `npm run test:ultrastat` (weekly /
   //                            pre-release).
   // See ts/__tests__/STAT_TESTS.md for details.
-  testPathIgnorePatterns: ['/node_modules/', '/_stat_', '/_ultrastat_', '/\\.claude/'],
+  testPathIgnorePatterns: ['/node_modules/', '/_stat_', '/_ultrastat_', '/\\.claude/', '/__test_helpers__/'],
 };

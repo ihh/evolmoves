@@ -166,7 +166,7 @@ describe('TKF92 Model Tests', () => {
       expect(jointHMM.getNumStates()).toBe(5);
       expect(jointHMM.getAlphabet()).toEqual(alphabet);
       
-      const transMatrix = jointHMM.getTransitionMatrix();
+      const transMatrix = jointHMM.getLogTransitionMatrix().map(row => row.map(Math.exp));
       expect(transMatrix).toHaveLength(5);
       expect(transMatrix[0]).toHaveLength(5);
       
@@ -250,7 +250,7 @@ describe('TKF92 Model Tests', () => {
       expect(triadHMM.getNumStates()).toBe(13);
       expect(triadHMM.getAlphabet()).toEqual(MidAlphabet);
 
-      const transMatrix = triadHMM.getTransitionMatrix();
+      const transMatrix = triadHMM.getLogTransitionMatrix().map(row => row.map(Math.exp));
       expect(transMatrix).toHaveLength(13);
       expect(transMatrix[0]).toHaveLength(13);
 
@@ -263,28 +263,29 @@ describe('TKF92 Model Tests', () => {
       }
     });
 
-    it('should have correct emission function', () => {
-      const emitFunc = triadHMM.getEmissionFunction();
+    it('should have correct log emission function', () => {
+      // Log-form emit: 0 means emit (real prob 1), -Infinity means not emit.
+      const emit = triadHMM.getLogEmissionFunction();
 
-      expect(emitFunc(TriadStateIndex.SS, null, null)).toBe(1);
-      expect(emitFunc(TriadStateIndex.SS, null, MidAlphabetSymIndex.M)).toBe(0);
-      expect(emitFunc(TriadStateIndex.EE, null, null)).toBe(1);
-      expect(emitFunc(TriadStateIndex.EE, null, MidAlphabetSymIndex.M)).toBe(0);
+      expect(emit(TriadStateIndex.SS, null, null)).toBe(0);
+      expect(emit(TriadStateIndex.SS, null, MidAlphabetSymIndex.M)).toBe(-Infinity);
+      expect(emit(TriadStateIndex.EE, null, null)).toBe(0);
+      expect(emit(TriadStateIndex.EE, null, MidAlphabetSymIndex.M)).toBe(-Infinity);
 
-      expect(emitFunc(TriadStateIndex.MM, null, MidAlphabetSymIndex.M)).toBe(1);
-      expect(emitFunc(TriadStateIndex.MM, null, MidAlphabetSymIndex.I)).toBe(0);
-      expect(emitFunc(TriadStateIndex.MM, null, MidAlphabetSymIndex.D)).toBe(0);
+      expect(emit(TriadStateIndex.MM, null, MidAlphabetSymIndex.M)).toBe(0);
+      expect(emit(TriadStateIndex.MM, null, MidAlphabetSymIndex.I)).toBe(-Infinity);
+      expect(emit(TriadStateIndex.MM, null, MidAlphabetSymIndex.D)).toBe(-Infinity);
 
-      expect(emitFunc(TriadStateIndex.sI, null, MidAlphabetSymIndex.I)).toBe(1);
-      expect(emitFunc(TriadStateIndex.mI, null, MidAlphabetSymIndex.I)).toBe(1);
-      expect(emitFunc(TriadStateIndex.IM, null, MidAlphabetSymIndex.I)).toBe(1);
-      expect(emitFunc(TriadStateIndex.iI, null, MidAlphabetSymIndex.I)).toBe(1);
+      expect(emit(TriadStateIndex.sI, null, MidAlphabetSymIndex.I)).toBe(0);
+      expect(emit(TriadStateIndex.mI, null, MidAlphabetSymIndex.I)).toBe(0);
+      expect(emit(TriadStateIndex.IM, null, MidAlphabetSymIndex.I)).toBe(0);
+      expect(emit(TriadStateIndex.iI, null, MidAlphabetSymIndex.I)).toBe(0);
 
-      expect(emitFunc(TriadStateIndex.MD, null, MidAlphabetSymIndex.D)).toBe(1);
-      expect(emitFunc(TriadStateIndex.Ds, null, MidAlphabetSymIndex.D)).toBe(1);
-      expect(emitFunc(TriadStateIndex.Dm, null, MidAlphabetSymIndex.D)).toBe(1);
-      expect(emitFunc(TriadStateIndex.Di, null, MidAlphabetSymIndex.D)).toBe(1);
-      expect(emitFunc(TriadStateIndex.Dd, null, MidAlphabetSymIndex.D)).toBe(1);
+      expect(emit(TriadStateIndex.MD, null, MidAlphabetSymIndex.D)).toBe(0);
+      expect(emit(TriadStateIndex.Ds, null, MidAlphabetSymIndex.D)).toBe(0);
+      expect(emit(TriadStateIndex.Dm, null, MidAlphabetSymIndex.D)).toBe(0);
+      expect(emit(TriadStateIndex.Di, null, MidAlphabetSymIndex.D)).toBe(0);
+      expect(emit(TriadStateIndex.Dd, null, MidAlphabetSymIndex.D)).toBe(0);
     });
   });
 
@@ -298,7 +299,7 @@ describe('TKF92 Model Tests', () => {
     });
 
     it('should eliminate null state transitions', () => {
-      const transMatrix = elimHMM.getTransitionMatrix();
+      const transMatrix = elimHMM.getLogTransitionMatrix().map(row => row.map(Math.exp));
       const INSDEL = TriadStateIndex.ID;
 
       // No transitions into or out of INSDEL
@@ -309,7 +310,7 @@ describe('TKF92 Model Tests', () => {
     });
 
     it('should preserve valid transition probabilities', () => {
-      const transMatrix = elimHMM.getTransitionMatrix();
+      const transMatrix = elimHMM.getLogTransitionMatrix().map(row => row.map(Math.exp));
       for (let i = 0; i < 13; i++) {
         for (let j = 0; j < 13; j++) {
           expect(transMatrix[i][j]).toBeGreaterThanOrEqual(0);
@@ -469,7 +470,7 @@ describe('TKF92 Model Tests', () => {
         MidAlphabetSymIndex.M,
         MidAlphabetSymIndex.M
       ];
-      const trans = elimHMM.getTransitionMatrix();
+      const trans = elimHMM.getLogTransitionMatrix().map(row => row.map(Math.exp));
 
       const matrix = new TriadForwardMatrix(elimHMM, output);
 
@@ -685,7 +686,7 @@ describe('TKF92 Model Tests', () => {
         });
         
         // Calculate transition probabilities using TKF probabilities
-        const transMatrix = jointHMM.getTransitionMatrix();
+        const transMatrix = jointHMM.getLogTransitionMatrix().map(row => row.map(Math.exp));
         for (let i = 0; i < stateSeq.length - 1; i++) {
           logProb += Util.log(transMatrix[stateSeq[i]][stateSeq[i + 1]]);
         }
@@ -777,7 +778,7 @@ describe('TKF92 Model Tests', () => {
       ]);
       const gapHMM = buildTriadGapHMM(triad, anchorSet, TriadStateIndex.MM, TriadStateIndex.MM);
       const mat = new TriadGapBlockMatrix(gapHMM, 0, 0);
-      const direct = Util.log(triad.getTransitionMatrix()[TriadStateIndex.MM][TriadStateIndex.MM]);
+      const direct = Util.log(triad.getLogTransitionMatrix().map(row => row.map(Math.exp))[TriadStateIndex.MM][TriadStateIndex.MM]);
       expect(mat.getLogProb(0, 0)).toBeCloseTo(direct, 12);
     });
 
@@ -787,7 +788,7 @@ describe('TKF92 Model Tests', () => {
       // gap state in the un-eliminated triad (since ID is itself an anchor
       // for the numerator anchor set, no Schur elimination happens).
       const triad = makeTriad(0.5, 0.5);
-      const t = triad.getTransitionMatrix();
+      const t = triad.getLogTransitionMatrix().map(row => row.map(Math.exp));
       const MM = TriadStateIndex.MM;
       const dStates = [TriadStateIndex.Ds, TriadStateIndex.Dm, TriadStateIndex.Di, TriadStateIndex.Dd];
 

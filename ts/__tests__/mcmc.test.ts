@@ -462,7 +462,7 @@ describe ('MCMC kernel moves', () => {
     // We expect the posterior probability to be P(A)/(P(A)+P(B)) = 1/(1+P(B)/P(A)) = 1/(1 + P(MM->MD)*P(MD->MM)/(P(MM->Dm)*P(Dm->MM)))
     const triadHMM = new TriadHMM(tkfParams, 0.99, 0.01);
     const elimHMM = TriadElim(triadHMM);
-    const trans = elimHMM.getTransitionMatrix();
+    const trans = elimHMM.getLogTransitionMatrix().map(row => row.map(Math.exp));
 
     const MM = TriadStateIndex.MM;
     const MD = TriadStateIndex.MD;
