@@ -1,0 +1,27 @@
+{
+    "name": "survey-B1-4leaf-k0.7-no-ladder",
+    "description": "Survey Phase B.1: 4-leaf DNA κ=0.7 (λ=0.35, μ=0.5), no ladder. Establishes single-chain mixing baseline at the moderate-κ counterpart to the κ=0.98 stress fixture. R=4 replicates, 8 chains (4 truth-init + 4 displaced) to expose any mode-bridging failures.",
+    "R": 4,
+    "nLeaves": 4,
+    "treeHeight": 1.0,
+    "lambda": 0.35,
+    "mu": 0.5,
+    "r": 0.5,
+    "numIterations": 5000,
+    "burnIn": 1000,
+    "thinning": 50,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.5,
+        "branchSlide": 0.5
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.5,
+    "seedBase": 20260603,
+    "numChains": 8,
+    "numDisplacedChains": 4,
+    "initPerturbationMoves": 5
+}

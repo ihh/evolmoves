@@ -1,0 +1,27 @@
+{
+    "name": "survey-B2-4leaf-k0.98-no-ladder-tsbs",
+    "description": "Survey Phase B.2: 4-leaf DNA κ=0.98 (λ=0.49, μ=0.5), NO ladder, treeScale+branchSlide enabled. Isolates the contribution of branch-length kernels on the same hard target where the previous no-tsbs baseline had pTopo~0.5, R̂~5. Decision rule in plan §2 Phase B.",
+    "R": 4,
+    "nLeaves": 4,
+    "treeHeight": 1.0,
+    "lambda": 0.49,
+    "mu": 0.5,
+    "r": 0.5,
+    "numIterations": 5000,
+    "burnIn": 1000,
+    "thinning": 50,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.5,
+        "branchSlide": 0.5
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.5,
+    "seedBase": 20260603,
+    "numChains": 8,
+    "numDisplacedChains": 4,
+    "initPerturbationMoves": 5
+}
