@@ -100,10 +100,13 @@ export interface ReplicaMCMCSnapshot {
         treeHeight: number[];
         totalTreeLength: number[];
         alignmentLength: number[];
+        totalSeqLength: number[];
+        maxSeqLength: number[];
         wallClockMs: number[];
         sampledHistoriesCigar: Record<string, unknown>[];
         acceptanceRates: Record<string, { accepted: number; proposed: number }>;
         errorCounts: Record<string, number>;
+        wallClockByMoveType: Record<string, { sumMs: number; sumMsSq: number; count: number }>;
     }[];
     swapStats: ReplicaSwapStats[];
     swapRngCallCount: number;
@@ -139,8 +142,11 @@ function makeEmptyTrace(numMoveTypes: number): MCMCTrace {
         treeHeight: [],
         totalTreeLength: [],
         alignmentLength: [],
+        totalSeqLength: [],
+        maxSeqLength: [],
         acceptanceRates: new Map(),
         errorCounts: new Map(),
+        wallClockByMoveType: new Map(),
         wallClockMs: [],
         sampledHistories: [],
         burnInRecords: 0,
@@ -154,6 +160,8 @@ function appendTrace(dst: MCMCTrace, src: MCMCTrace): void {
     dst.treeHeight.push(...src.treeHeight);
     dst.totalTreeLength.push(...src.totalTreeLength);
     dst.alignmentLength.push(...src.alignmentLength);
+    dst.totalSeqLength.push(...src.totalSeqLength);
+    dst.maxSeqLength.push(...src.maxSeqLength);
     dst.wallClockMs.push(...src.wallClockMs);
     dst.sampledHistories.push(...src.sampledHistories);
     for (const [moveType, rate] of src.acceptanceRates) {
@@ -164,6 +172,13 @@ function appendTrace(dst: MCMCTrace, src: MCMCTrace): void {
     }
     for (const [moveType, count] of src.errorCounts) {
         dst.errorCounts.set(moveType, (dst.errorCounts.get(moveType) ?? 0) + count);
+    }
+    for (const [moveType, w] of src.wallClockByMoveType) {
+        const existing = dst.wallClockByMoveType.get(moveType) ?? { sumMs: 0, sumMsSq: 0, count: 0 };
+        existing.sumMs += w.sumMs;
+        existing.sumMsSq += w.sumMsSq;
+        existing.count += w.count;
+        dst.wallClockByMoveType.set(moveType, existing);
     }
 }
 
@@ -178,6 +193,8 @@ function applyBurnIn(trace: MCMCTrace, burnInIterations: Integer, thinning: Inte
         trace.treeHeight = [];
         trace.totalTreeLength = [];
         trace.alignmentLength = [];
+        trace.totalSeqLength = [];
+        trace.maxSeqLength = [];
         trace.wallClockMs = [];
         trace.sampledHistories = [];
         trace.burnInRecords = trace.logLikelihood.length;
@@ -190,6 +207,8 @@ function applyBurnIn(trace: MCMCTrace, burnInIterations: Integer, thinning: Inte
     trace.treeHeight = trace.treeHeight.slice(burnSamples);
     trace.totalTreeLength = trace.totalTreeLength.slice(burnSamples);
     trace.alignmentLength = trace.alignmentLength.slice(burnSamples);
+    trace.totalSeqLength = trace.totalSeqLength.slice(burnSamples);
+    trace.maxSeqLength = trace.maxSeqLength.slice(burnSamples);
     trace.wallClockMs = trace.wallClockMs.slice(burnSamples);
     trace.sampledHistories = trace.sampledHistories.slice(burnSamples);
 }
@@ -323,8 +342,11 @@ function cloneTrace(t: MCMCTrace): MCMCTrace {
         treeHeight: [...t.treeHeight],
         totalTreeLength: [...t.totalTreeLength],
         alignmentLength: [...t.alignmentLength],
+        totalSeqLength: [...t.totalSeqLength],
+        maxSeqLength: [...t.maxSeqLength],
         acceptanceRates: new Map([...t.acceptanceRates].map(([k, v]) => [k, { ...v }])),
         errorCounts: new Map(t.errorCounts),
+        wallClockByMoveType: new Map([...t.wallClockByMoveType].map(([k, v]) => [k, { ...v }])),
         wallClockMs: [...t.wallClockMs],
         sampledHistories: [...t.sampledHistories],
         burnInRecords: t.burnInRecords,
@@ -350,10 +372,13 @@ function writeReplicaSnapshot(
             treeHeight: t.treeHeight,
             totalTreeLength: t.totalTreeLength,
             alignmentLength: t.alignmentLength,
+            totalSeqLength: t.totalSeqLength,
+            maxSeqLength: t.maxSeqLength,
             wallClockMs: t.wallClockMs,
             sampledHistoriesCigar: t.sampledHistories.map(h => historyToCigarTree(h, undefined, alphabet)),
             acceptanceRates: Object.fromEntries(t.acceptanceRates),
             errorCounts: Object.fromEntries(t.errorCounts),
+            wallClockByMoveType: Object.fromEntries(t.wallClockByMoveType),
         })),
         swapStats: swapStats.map(s => ({ ...s })),
         swapRngCallCount,
@@ -391,8 +416,11 @@ export function resumeReplicaMCMC(
         treeHeight: [...s.treeHeight],
         totalTreeLength: [...s.totalTreeLength],
         alignmentLength: [...s.alignmentLength],
+        totalSeqLength: [...(s.totalSeqLength ?? [])],
+        maxSeqLength: [...(s.maxSeqLength ?? [])],
         acceptanceRates: new Map(Object.entries(s.acceptanceRates).map(([k, v]) => [k, { ...v }])),
         errorCounts: new Map(Object.entries(s.errorCounts)),
+        wallClockByMoveType: new Map(Object.entries(s.wallClockByMoveType ?? {}).map(([k, v]) => [k, { ...v }])),
         wallClockMs: [...s.wallClockMs],
         sampledHistories: s.sampledHistoriesCigar.map(
             c => cigarTreeToHistory(c as Record<string, any>, alphabet)),
