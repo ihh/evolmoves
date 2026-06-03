@@ -536,15 +536,15 @@ export function logSampledMidpointPathProb(
     // a near-singular branch length.  The matrix entry's value distinguishes
     // these cases: 0 vs e.g. 1e-309 (sub-normal float).
     function findFirstZeroTrans(
-        pathName: string, path: number[], hmm: { getTransitionMatrix(): Real[][] },
+        pathName: string, path: number[], hmm: { getLogTransitionMatrix(): Real[][] },
     ): string {
-        const T = hmm.getTransitionMatrix();
+        const logT = hmm.getLogTransitionMatrix();
         for (let i = 0; i < path.length - 1; i++) {
             const a = path[i], b = path[i + 1];
-            const p = T[a][b];
-            if (p <= 0) {
+            const lp = logT[a][b];
+            if (!Number.isFinite(lp)) {
                 return `  ${pathName} first zero/negative trans at step ${i}: ` +
-                       `state ${a} → ${b}, T[${a}][${b}] = ${p}`;
+                       `state ${a} → ${b}, logT[${a}][${b}] = ${lp}`;
             }
         }
         return `  ${pathName}: no zero/negative transitions (logPathTransProb may have other sources)`;
@@ -932,11 +932,11 @@ export function logAlignNodesProb(
   // emit_M(i,j) / (emit_D(i) * emit_I(j)), and insert/delete states have no emission.
   // We must use this same convention to get the exact traceback probability.
   const alphabetSize = jointHMM.getAlphabet().length;
-  const emitFn = jointHMM.getEmissionFunction();
+  const logEmit = jointHMM.getLogEmissionFunction();
   const logSub: Real[][] = Array.from({ length: alphabetSize }, (_, i) =>
-    Array.from({ length: alphabetSize }, (_, j) => Util.log(emitFn(SmideStateIndex.SmideStateM, i, j))));
-  const logDel: Real[] = Array.from({ length: alphabetSize }, (_, i) => Util.log(emitFn(SmideStateIndex.SmideStateD, i, null)));
-  const logIns: Real[] = Array.from({ length: alphabetSize }, (_, j) => Util.log(emitFn(SmideStateIndex.SmideStateI, null, j)));
+    Array.from({ length: alphabetSize }, (_, j) => logEmit(SmideStateIndex.SmideStateM, i, j)));
+  const logDel: Real[] = Array.from({ length: alphabetSize }, (_, i) => logEmit(SmideStateIndex.SmideStateD, i, null));
+  const logIns: Real[] = Array.from({ length: alphabetSize }, (_, j) => logEmit(SmideStateIndex.SmideStateI, null, j));
   const logOdds: Real[][] = logSub.map((row, i) => row.map((v, j) => v - logDel[i] - logIns[j]));
 
   // Compute xOdds profile (same as SmideForwardMatrix's internal xOdds)

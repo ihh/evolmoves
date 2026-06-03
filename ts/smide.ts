@@ -68,10 +68,14 @@ export class SmidePairHMM implements PairHMM {
   private alphabet: string[];
   private nStates: Integer;
 
-  private trans: Real[][];  // Transition matrix, size nStates x nStates
-  private sub: Real[][];  // Emission weights for entering match state, size alphabet.length x alphabet.length
-  private ins: Real[];  // Emission weights for entering insert state, size alphabet.length
-  private del: Real[];  // Emission weights for entering delete state, size alphabet.length
+  // Log-space transition matrix is the canonical storage.  All emission /
+  // substitution / insert / delete weights are also kept in log space.
+  // Real-space values are derived via `exp` only when the caller really
+  // wants them (legacy fixture inputs, the Felsenstein column DP).
+  private transLog: Real[][];
+  private subLog:   Real[][];  // log emission weights, M-state, [anc][desc]
+  private insLog:   Real[];    // log emission weights, I-state, [desc]
+  private delLog:   Real[];    // log emission weights, D-state, [anc]
 
   /**
    * Creates a new SMIDE pairwise HMM.
@@ -81,10 +85,10 @@ export class SmidePairHMM implements PairHMM {
   constructor(alphabet: string[]) {
     this.alphabet = alphabet;
     this.nStates = 5; // S, M, I, D, E
-    this.trans = Array.from({ length: this.nStates }, () => Array(this.nStates).fill(0));
-    this.sub = Array.from({ length: this.alphabet.length }, () => Array(this.alphabet.length).fill(0));
-    this.ins = Array(this.alphabet.length).fill(0);
-    this.del = Array(this.alphabet.length).fill(0);
+    this.transLog = Array.from({ length: this.nStates }, () => Array(this.nStates).fill(-Infinity));
+    this.subLog   = Array.from({ length: this.alphabet.length }, () => Array(this.alphabet.length).fill(-Infinity));
+    this.insLog   = Array(this.alphabet.length).fill(-Infinity);
+    this.delLog   = Array(this.alphabet.length).fill(-Infinity);
   }
 
   /**
@@ -123,192 +127,111 @@ export class SmidePairHMM implements PairHMM {
    * 
    * @returns Function that computes emission probabilities for state/symbol combinations
    */
-  getEmissionFunction(): (state: StateIndex, ancestorSymbol: SeqPos | null, descendantSymbol: SeqPos | null) => Real {
+  /** Log emission function.  Returns the log-emission for the
+   *  (state, ancestorSymbol, descendantSymbol) triple; `−Infinity` for
+   *  invalid combinations or zero-probability emissions. */
+  getLogEmissionFunction(): (state: StateIndex, ancestorSymbol: SeqPos | null, descendantSymbol: SeqPos | null) => Real {
     return (state: StateIndex, ancestorSymbol: SeqPos | null, descendantSymbol: SeqPos | null): Real => {
       if (state === SmideStateIndex.SmideStateS || state === SmideStateIndex.SmideStateE) {
-        return (ancestorSymbol === null && descendantSymbol === null) ? 1 : 0;
+        return (ancestorSymbol === null && descendantSymbol === null) ? 0 : -Infinity;
       }
       if (state === SmideStateIndex.SmideStateM) {
         if (ancestorSymbol !== null && descendantSymbol !== null) {
-          return this.sub[ancestorSymbol][descendantSymbol];
+          return this.subLog[ancestorSymbol][descendantSymbol];
         }
-        return 0;
+        return -Infinity;
       }
       if (state === SmideStateIndex.SmideStateI) {
-        return ancestorSymbol === null && descendantSymbol !== null ? this.ins[descendantSymbol] : 0;
+        return ancestorSymbol === null && descendantSymbol !== null ? this.insLog[descendantSymbol] : -Infinity;
       }
       if (state === SmideStateIndex.SmideStateD) {
-        return ancestorSymbol !== null && descendantSymbol === null ? this.del[ancestorSymbol] : 0;
+        return ancestorSymbol !== null && descendantSymbol === null ? this.delLog[ancestorSymbol] : -Infinity;
       }
-      return 0; // Invalid state
+      return -Infinity;
     };
   }
 
-  /**
-   * Returns a copy of the transition matrix.
-   * 
-   * @returns Deep copy of the transition probability matrix
-   */
-  getTransitionMatrix(): Real[][] {
-      // return deep copy of this.trans
-      return this.trans.map(row => [...row]);
+  /** Log-space transition matrix.  Canonical storage. */
+  getLogTransitionMatrix(): Real[][] {
+      return this.transLog.map(row => [...row]);
   }
 
-  /**
-   * Sets a specific entry in the transition matrix.
-   * 
-   * @param fromState Source state index
-   * @param toState Target state index
-   * @param value Transition probability
-   * @throws Error if state indices are invalid
-   */
-  setTransitionMatrixEntry(fromState: StateIndex, toState: StateIndex, value: Real): void {
+  /** Sets the entire log-space transition matrix. */
+  setLogTransitionMatrix(logMatrix: Real[][]): void {
+      if (logMatrix.length !== this.nStates || logMatrix.some(row => row.length !== this.nStates)) {
+          throw new Error('Invalid log-transition matrix dimensions');
+      }
+      this.transLog = logMatrix.map(row => [...row]);
+  }
+
+  /** Sets a specific entry in the log-space transition matrix. */
+  setLogTransitionMatrixEntry(fromState: StateIndex, toState: StateIndex, logValue: Real): void {
       if (fromState < 0 || fromState >= this.nStates || toState < 0 || toState >= this.nStates) {
           throw new Error('Invalid state index');
       }
-      this.trans[fromState][toState] = value;
+      this.transLog[fromState][toState] = logValue;
   }
 
-  /**
-   * Sets the entire transition matrix.
-   * 
-   * @param matrix - 2D array of transition probabilities (nStates x nStates)
-   * @throws Error if matrix dimensions don't match the number of states
-   */
-  setTransitionMatrix(matrix: Real[][]): void {
-    if (matrix.length !== this.nStates || matrix.some(row => row.length !== this.nStates)) {
-      throw new Error('Invalid transition matrix dimensions');
-    }
-    this.trans = matrix.map(row => [...row]);
+  /** Log-space substitution matrix (`subLog[a][b] = log P(child=b | parent=a, M)`). */
+  getLogSubstitutionMatrix(): Real[][] {
+      return this.subLog.map(row => [...row]);
   }
 
-  /**
-   * Returns a copy of the substitution matrix.
-   * 
-   * @returns Deep copy of the substitution probability matrix
-   */
-  getSubstitutionMatrix(): Real[][] {
-      // return deep copy of this.sub
-      return this.sub.map(row => [...row]);
+  /** Log-space insertion-emission probabilities. */
+  getLogInsertionProbabilities(): Real[] {
+      return [...this.insLog];
   }
 
-  /**
-   * Returns a copy of the insertion probabilities.
-   * 
-   * @returns Deep copy of the insertion probability array
-   */
-  getInsertionProbabilities(): Real[] {
-      // return deep copy of this.ins
-      return [...this.ins];
+  /** Log-space deletion-emission probabilities. */
+  getLogDeletionProbabilities(): Real[] {
+      return [...this.delLog];
   }
 
-  /**
-   * Returns a copy of the deletion probabilities.
-   * 
-   * @returns Deep copy of the deletion probability array
-   */
-  getDeletionProbabilities(): Real[] {
-        // return deep copy of this.del
-        return [...this.del];
-    }
-    
-    /**
-     * Sets a specific entry in the substitution matrix.
-     * 
-     * @param ancestorSymbol - Symbol index in the ancestor sequence alphabet
-     * @param descendantSymbol - Symbol index in the descendant sequence alphabet
-     * @param value - Substitution probability for this symbol pair
-     * @throws Error if symbol indices are invalid
-     */
-    setSubstitutionMatrixEntry(ancestorSymbol: SeqPos, descendantSymbol: SeqPos, value: Real): void {
-        if (ancestorSymbol < 0 || ancestorSymbol >= this.alphabet.length ||
-            descendantSymbol < 0 || descendantSymbol >= this.alphabet.length) {
-            throw new Error('Invalid symbol index');
-        }
-        this.sub[ancestorSymbol][descendantSymbol] = value;
-    }
+  /** Sets the log-space substitution matrix. */
+  setLogSubstitutionMatrix(matrix: Real[][]): void {
+      if (matrix.length !== this.alphabet.length || matrix.some(row => row.length !== this.alphabet.length)) {
+          throw new Error('Invalid substitution matrix dimensions');
+      }
+      this.subLog = matrix.map(row => [...row]);
+  }
 
-    /**
-     * Sets the insertion probability for a specific symbol.
-     * 
-     * @param symbol - Symbol index in the alphabet
-     * @param value - Insertion probability for this symbol
-     * @throws Error if symbol index is invalid
-     */
-    setInsertionProbability(symbol: SeqPos, value: Real): void {
-        if (symbol < 0 || symbol >= this.alphabet.length) {
-            throw new Error('Invalid symbol index');
-        }
-        this.ins[symbol] = value;
-    }
+  /** Sets the log-space insertion probabilities. */
+  setLogInsertionProbabilities(probabilities: Real[]): void {
+      if (probabilities.length !== this.alphabet.length) {
+          throw new Error('Invalid insertion probabilities length');
+      }
+      this.insLog = [...probabilities];
+  }
 
-    /**
-     * Sets the deletion probability for a specific symbol.
-     * 
-     * @param symbol - Symbol index in the alphabet
-     * @param value - Deletion probability for this symbol
-     * @throws Error if symbol index is invalid
-     */
-    setDeletionProbability(symbol: SeqPos, value: Real): void {
-        if (symbol < 0 || symbol >= this.alphabet.length) {
-            throw new Error('Invalid symbol index');
-        }
-        this.del[symbol] = value;
-    }
+  /** Sets the log-space deletion probabilities. */
+  setLogDeletionProbabilities(probabilities: Real[]): void {
+      if (probabilities.length !== this.alphabet.length) {
+          throw new Error('Invalid deletion probabilities length');
+      }
+      this.delLog = [...probabilities];
+  }
 
-    /**
-     * Sets the entire substitution matrix.
-     * 
-     * @param matrix - 2D array of substitution probabilities (alphabet.length x alphabet.length)
-     * @throws Error if matrix dimensions don't match the alphabet size
-     */
-    setSubstitutionMatrix(matrix: Real[][]): void {
-        if (matrix.length !== this.alphabet.length || matrix.some(row => row.length !== this.alphabet.length)) {
-            throw new Error('Invalid substitution matrix dimensions');
-        }
-        this.sub = matrix.map(row => [...row]);
-    }
+  /** Sets all log-space emission probabilities at once. */
+  setLogEmissionProbabilities(subLog: Real[][], insLog: Real[], delLog: Real[]): void {
+      this.setLogSubstitutionMatrix(subLog);
+      this.setLogInsertionProbabilities(insLog);
+      this.setLogDeletionProbabilities(delLog);
+  }
 
-    /**
-     * Sets the entire insertion probabilities array.
-     * 
-     * @param probabilities - Array of insertion probabilities (length must equal alphabet size)
-     * @throws Error if array length doesn't match the alphabet size
-     */
-    setInsertionProbabilities(probabilities: Real[]): void {
-        if (probabilities.length !== this.alphabet.length) {
-            throw new Error('Invalid insertion probabilities length');
-        }
-        this.ins = [...probabilities];
-    }
+  /** Sets a specific entry of the log-space substitution matrix. */
+  setLogSubstitutionMatrixEntry(ancestorSymbol: SeqPos, descendantSymbol: SeqPos, logValue: Real): void {
+      this.subLog[ancestorSymbol][descendantSymbol] = logValue;
+  }
 
-    /**
-     * Sets the entire deletion probabilities array.
-     * 
-     * @param probabilities - Array of deletion probabilities (length must equal alphabet size)
-     * @throws Error if array length doesn't match the alphabet size
-     */
-    setDeletionProbabilities(probabilities: Real[]): void {
-        if (probabilities.length !== this.alphabet.length) {
-            throw new Error('Invalid deletion probabilities length');
-        }
-        this.del = [...probabilities];
-    }
+  /** Sets the log-space insertion probability for a single symbol. */
+  setLogInsertionProbability(symbol: SeqPos, logValue: Real): void {
+      this.insLog[symbol] = logValue;
+  }
 
-    /**
-     * Sets all emission probabilities (substitution, insertion, and deletion) at once.
-     * 
-     * @param sub - Substitution matrix (alphabet.length x alphabet.length)
-     * @param ins - Insertion probabilities array (length must equal alphabet size)
-     * @param del - Deletion probabilities array (length must equal alphabet size)
-     * @throws Error if any array dimensions don't match the alphabet size
-     */
-    setEmissionProbabilities(sub: Real[][], ins: Real[], del: Real[]): void {
-        this.setSubstitutionMatrix(sub);
-        this.setInsertionProbabilities(ins);
-        this.setDeletionProbabilities(del);
-    }
-
+  /** Sets the log-space deletion probability for a single symbol. */
+  setLogDeletionProbability(symbol: SeqPos, logValue: Real): void {
+      this.delLog[symbol] = logValue;
+  }
 }
 
 /**
@@ -605,7 +528,7 @@ export class SmideForwardMatrix {
     this.y = y;
     this.envelope = envelope;
 
-    this.logTrans = hmm.getTransitionMatrix().map(row => row.map(Util.log));
+    this.logTrans = hmm.getLogTransitionMatrix();
 
     const alphabetSize = hmm.getAlphabet().length;
     const alphabetSymbolIndices = Array.from({ length: alphabetSize }, (_, i) => i);
@@ -614,16 +537,13 @@ export class SmideForwardMatrix {
     this.logDel = Array(alphabetSize).fill(0);
     this.logOdds = Array.from({ length: alphabetSize }, () => Array(alphabetSize).fill(0));
 
-    // Precompute logs of substitution, insertion, and deletion probabilities
+    const logEmit = hmm.getLogEmissionFunction();
     for (let i = 0; i < alphabetSize; i++) {
       for (let j = 0; j < alphabetSize; j++) {
-        const subProb = hmm.getEmissionFunction()(SmideStateIndex.SmideStateM, i, j);
-        this.logSub[i][j] = Util.log(subProb);
+        this.logSub[i][j] = logEmit(SmideStateIndex.SmideStateM, i, j);
       }
-      const insProb = hmm.getEmissionFunction()(SmideStateIndex.SmideStateI, null, i);
-      const delProb = hmm.getEmissionFunction()(SmideStateIndex.SmideStateD, i, null);
-      this.logIns[i] = Util.log(insProb);
-      this.logDel[i] = Util.log(delProb);
+      this.logIns[i] = logEmit(SmideStateIndex.SmideStateI, null, i);
+      this.logDel[i] = logEmit(SmideStateIndex.SmideStateD, i, null);
     }
     for (let i = 0; i < alphabetSize; i++) {
       for (let j = 0; j < alphabetSize; j++) {

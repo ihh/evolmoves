@@ -24,23 +24,27 @@ function mockPairHMM(): PairHMM {
         getNumStates: () => 5,
         getAlphabet: () => ['A', 'C', 'G', 'T'],
         getStateTypeFunction: () => mockStateTypeFunction,
-        getEmissionFunction: () => (state: StateIndex,
+        getLogEmissionFunction: () => (state: StateIndex,
                                     ancestorSymbol: SymIndex | null,
                                     descendantSymbol: SymIndex | null) => {
-            // Mock emission probabilities
-            if (state === 0 || state === 4) return ancestorSymbol === null && descendantSymbol === null ? 1 : 0; // S, E
-            if (state === 1) return (ancestorSymbol === null || descendantSymbol === null ? 0 : (ancestorSymbol === descendantSymbol ? mockMatchPairProb : mockMismatchPairProb)); // M
-            if (state === 2) return (ancestorSymbol === null && descendantSymbol !== null) ? (1/4) : 0; // I
-            if (state === 3) return (ancestorSymbol !== null && descendantSymbol === null) ? (1/4) : 0; // D
-            return 0;
+            const real =
+                state === 0 || state === 4 ? (ancestorSymbol === null && descendantSymbol === null ? 1 : 0)
+                : state === 1 ? (ancestorSymbol === null || descendantSymbol === null ? 0 : (ancestorSymbol === descendantSymbol ? mockMatchPairProb : mockMismatchPairProb))
+                : state === 2 ? ((ancestorSymbol === null && descendantSymbol !== null) ? (1/4) : 0)
+                : state === 3 ? ((ancestorSymbol !== null && descendantSymbol === null) ? (1/4) : 0)
+                : 0;
+            return real > 0 ? Math.log(real) : -Infinity;
         },
-        getTransitionMatrix: () => [
-            [0, 0.3, 0.3, 0.2, 0.2],  // S -> [S, M, I, D, E]
-            [0, 0.7, 0.1, 0.1, 0.1],  // M -> [S, M, I, D, E]
-            [0, 0.2, 0.6, 0.1, 0.1],  // I -> [S, M, I, D, E]
-            [0, 0.3, 0, 0.6, 0.1],    // D -> [S, M, I, D, E]. NB D->I is 0
-            [0, 0, 0, 0, 1],          // E -> [S, M, I, D, E]
-        ], 
+        getLogTransitionMatrix: () => {
+            const realT = [
+                [0, 0.3, 0.3, 0.2, 0.2],  // S -> [S, M, I, D, E]
+                [0, 0.7, 0.1, 0.1, 0.1],  // M -> [S, M, I, D, E]
+                [0, 0.2, 0.6, 0.1, 0.1],  // I -> [S, M, I, D, E]
+                [0, 0.3, 0, 0.6, 0.1],    // D -> [S, M, I, D, E]. NB D->I is 0
+                [0, 0, 0, 0, 1],          // E -> [S, M, I, D, E]
+            ];
+            return realT.map(row => row.map(x => x > 0 ? Math.log(x) : -Infinity));
+        },
     }
 }
 describe('AlignmentEnvelope Implementations', () => {

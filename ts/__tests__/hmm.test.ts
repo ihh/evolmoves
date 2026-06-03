@@ -18,6 +18,10 @@ type GapDPMatrix = {
     I: StateIndex,
     D: StateIndex,
 };
+function realTransitionMatrix(hmm: PairHMM): number[][] {
+    return hmm.getLogTransitionMatrix().map(row => row.map(Math.exp));
+}
+
 function calcGapDPMatrix(
   hmm: PairHMM,
   X: StateIndex,
@@ -27,7 +31,7 @@ function calcGapDPMatrix(
   i: number,
   j: number
 ): GapDPMatrix {
-    const t = hmm.getTransitionMatrix();
+    const t = realTransitionMatrix(hmm);
     const mx = Array.from({length:i+1}, () => Array.from({length:j+1}, () => Array(hmm.getNumStates()).fill(0)));
     mx[0][0][X] = 1;
     for (let m : number = 0; m <= i; ++m)
@@ -76,17 +80,17 @@ describe('GapProb and GapTraceback Tests', () => {
     let X: StateIndex, Y: StateIndex, I: StateIndex, D: StateIndex;
 
     beforeEach(() => {
-        // Mock PairHMM instance
+        const realT = [
+            [0.1, 0.2, 0.3, 0.4],  // X -> [X, Y, I, D]
+            [0, 1, 0, 0],          // Y -> [X, Y, I, D]
+            [0, 0.1, 0.7, 0.2],    // I -> [X, Y, I, D]
+            [0, 0.2, 0.2, 0.6],    // D -> [X, Y, I, D]
+        ];
         hmm = {
             getNumStates: () => 4,
             getAlphabet: () => [],
-            getTransitionMatrix: () => [
-                [0.1, 0.2, 0.3, 0.4],  // X -> [X, Y, I, D]
-                [0, 1, 0, 0],          // Y -> [X, Y, I, D]
-                [0, 0.1, 0.7, 0.2],    // I -> [X, Y, I, D]
-                [0, 0.2, 0.2, 0.6],    // D -> [X, Y, I, D]
-            ],
-            getEmissionFunction: () => () => 0.5,
+            getLogTransitionMatrix: () => realT.map(row => row.map(x => x > 0 ? Math.log(x) : -Infinity)),
+            getLogEmissionFunction: () => () => Math.log(0.5),
             getStateTypeFunction: () => (state: StateIndex) => state,
         };
         X = 0;
@@ -100,14 +104,14 @@ describe('GapProb and GapTraceback Tests', () => {
         const gapMatrix = calcGapDPMatrix(hmm, X, Y, I, D, i, j);
 
         // check reference value against explicit summation
-        const t_XI = hmm.getTransitionMatrix()[X][I];
-        const t_XD = hmm.getTransitionMatrix()[X][D];
-        const t_II = hmm.getTransitionMatrix()[I][I];
-        const t_ID = hmm.getTransitionMatrix()[I][D];
-        const t_DI = hmm.getTransitionMatrix()[D][I];
-        const t_DD = hmm.getTransitionMatrix()[D][D];
-        const t_IY = hmm.getTransitionMatrix()[I][Y];
-        const t_DY = hmm.getTransitionMatrix()[D][Y];
+        const t_XI = realTransitionMatrix(hmm)[X][I];
+        const t_XD = realTransitionMatrix(hmm)[X][D];
+        const t_II = realTransitionMatrix(hmm)[I][I];
+        const t_ID = realTransitionMatrix(hmm)[I][D];
+        const t_DI = realTransitionMatrix(hmm)[D][I];
+        const t_DD = realTransitionMatrix(hmm)[D][D];
+        const t_IY = realTransitionMatrix(hmm)[I][Y];
+        const t_DY = realTransitionMatrix(hmm)[D][Y];
         expect(gapMatrix.finalProb).toBeCloseTo(  t_XI*t_II*t_ID*t_DD*t_DY  // IIDD
                                                 + t_XD*t_DD*t_DI*t_II*t_IY  // DDII
                                                 + t_XI*t_ID*t_DI*t_ID*t_DY  // IDID
@@ -134,14 +138,14 @@ describe('GapProb and GapTraceback Tests', () => {
         const pDelete_expected = calcDeleteTraceProbFromGapMatrix(gapMatrix, Y, i, j);
 
         // check reference value against explicit summation
-        const t_XI = hmm.getTransitionMatrix()[X][I];
-        const t_XD = hmm.getTransitionMatrix()[X][D];
-        const t_II = hmm.getTransitionMatrix()[I][I];
-        const t_ID = hmm.getTransitionMatrix()[I][D];
-        const t_IY = hmm.getTransitionMatrix()[I][Y];
-        const t_DI = hmm.getTransitionMatrix()[D][I];
-        const t_DD = hmm.getTransitionMatrix()[D][D];
-        const t_DY = hmm.getTransitionMatrix()[D][Y];
+        const t_XI = realTransitionMatrix(hmm)[X][I];
+        const t_XD = realTransitionMatrix(hmm)[X][D];
+        const t_II = realTransitionMatrix(hmm)[I][I];
+        const t_ID = realTransitionMatrix(hmm)[I][D];
+        const t_IY = realTransitionMatrix(hmm)[I][Y];
+        const t_DI = realTransitionMatrix(hmm)[D][I];
+        const t_DD = realTransitionMatrix(hmm)[D][D];
+        const t_DY = realTransitionMatrix(hmm)[D][Y];
         
         const qDelete = t_XI*t_II*t_ID*t_DD + t_XI*t_ID*t_DI*t_ID + t_XD*t_DI*t_II*t_ID;
         const qInsert = t_XD*t_DD*t_DI*t_II + t_XD*t_DI*t_ID*t_DI + t_XI*t_ID*t_DD*t_DI;
@@ -189,23 +193,28 @@ function mockPairHMM(t_DI: number = 0): PairHMM {
                 default: throw new Error(`Unknown state: ${state}`);
             }
         },
-        getEmissionFunction: () => (state: StateIndex,
+        getLogEmissionFunction: () => (state: StateIndex,
                                     ancestorSymbol: SymIndex | null,
                                     descendantSymbol: SymIndex | null) => {
-            // Mock emission probabilities
-            if (state === 0 || state === 4) return ancestorSymbol === null && descendantSymbol === null ? 1 : 0; // S, E
-            if (state === 1) return (ancestorSymbol === null || descendantSymbol === null ? 0 : (ancestorSymbol === descendantSymbol ? mockMatchPairProb : mockMismatchPairProb)); // M
-            if (state === 2) return (ancestorSymbol === null && descendantSymbol !== null) ? (1/4) : 0; // I
-            if (state === 3) return (ancestorSymbol !== null && descendantSymbol === null) ? (1/4) : 0; // D
-            return 0;
+            // Mock emission log-probabilities (-Infinity = log 0, 0 = log 1)
+            const real =
+                state === 0 || state === 4 ? (ancestorSymbol === null && descendantSymbol === null ? 1 : 0)
+                : state === 1 ? (ancestorSymbol === null || descendantSymbol === null ? 0 : (ancestorSymbol === descendantSymbol ? mockMatchPairProb : mockMismatchPairProb))
+                : state === 2 ? ((ancestorSymbol === null && descendantSymbol !== null) ? (1/4) : 0)
+                : state === 3 ? ((ancestorSymbol !== null && descendantSymbol === null) ? (1/4) : 0)
+                : 0;
+            return real > 0 ? Math.log(real) : -Infinity;
         },
-        getTransitionMatrix: () => [
-            [0, 0.3, 0.3, 0.2, 0.2],  // S -> [S, M, I, D, E]
-            [0, 0.7, 0.1, 0.1, 0.1],  // M -> [S, M, I, D, E]
-            [0, 0.2, 0.6, 0.1, 0.1],  // I -> [S, M, I, D, E]
-            [0, 0.3, t_DI, 0.6 - t_DI, 0.1],    // D -> [S, M, I, D, E]
-            [0, 0, 0, 0, 1],          // E -> [S, M, I, D, E]
-        ], 
+        getLogTransitionMatrix: () => {
+            const realT = [
+                [0, 0.3, 0.3, 0.2, 0.2],  // S -> [S, M, I, D, E]
+                [0, 0.7, 0.1, 0.1, 0.1],  // M -> [S, M, I, D, E]
+                [0, 0.2, 0.6, 0.1, 0.1],  // I -> [S, M, I, D, E]
+                [0, 0.3, t_DI, 0.6 - t_DI, 0.1],    // D -> [S, M, I, D, E]
+                [0, 0, 0, 0, 1],          // E -> [S, M, I, D, E]
+            ];
+            return realT.map(row => row.map(x => x > 0 ? Math.log(x) : -Infinity));
+        },
     }
 }
 
@@ -222,7 +231,7 @@ describe('logPathTransProb Tests', () => {
         path = [0, 2, 1, 4]; // S -> I -> M -> E
         const logProb = logPathTransProb(hmm, path);
 
-        const transitionMatrix = hmm.getTransitionMatrix();
+        const transitionMatrix = realTransitionMatrix(hmm);
         const expectedLogProb = Util.log(transitionMatrix[0][2]) +
                                 Util.log(transitionMatrix[2][1]) +
                                 Util.log(transitionMatrix[1][4]);
@@ -294,7 +303,7 @@ describe('logPairAlignGapProb Tests', () => {
 describe('logPairAlignProb Tests', () => {
   it('should calculate logPairAlignProb correctly', () => {
     const hmm = mockPairHMM();
-    const t = hmm.getTransitionMatrix();
+    const t = realTransitionMatrix(hmm);
     const pairwise = new PairwiseAlignment([[0, 0], [2, 2]], 3, 3);
     const profileX = [[0, -Infinity, -Infinity, -Infinity],   // A
                       [-Infinity, 0, -Infinity, -Infinity],   // C
@@ -325,7 +334,7 @@ describe('AlignTraceback Tests', () => {
   // Now try with t_DI > 0
   it('should perform AlignTraceback correctly when there is more than one path', () => {
     const hmm = mockPairHMM(0.15); // Set t_DI to a non-zero value
-    const trans = hmm.getTransitionMatrix();
+    const trans = realTransitionMatrix(hmm);
     const pairwise = new PairwiseAlignment([[0, 0], [2, 2]], 3, 3);
     const mIDm_prob = trans[1][2] * trans[2][3] * trans[3][1];
     const mDIm_prob = trans[1][3] * trans[3][2] * trans[2][1];

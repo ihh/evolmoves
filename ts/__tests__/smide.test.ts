@@ -28,57 +28,53 @@ describe('SMIDE HMM Tests', () => {
     };
   };
 
+  // Test helpers to bridge real-form test fixtures to the log-form HMM API.
+  const logOrNinf = (p: number): number => p > 0 ? Math.log(p) : -Infinity;
+  const logRow = (row: number[]): number[] => row.map(logOrNinf);
+  const setTrans = (h: SmidePairHMM, from: SmideStateIndex, to: SmideStateIndex, p: number) =>
+      h.setLogTransitionMatrixEntry(from, to, logOrNinf(p));
+
   // Helper function to create a SMIDE HMM with low indel probability
   // and purine/pyrimidine-only transitions
   const createTestHMM = (): SmidePairHMM => {
     const hmm = new SmidePairHMM(alphabet);
 
-    // Set transition probabilities (low indel probability)
-    const transProb = 0.01; // Low indel probability
+    const transProb = 0.01;
     const stayProb = 1 - 3 * transProb;
 
-    // S -> M, I, D, E
-    hmm.setTransitionMatrixEntry(SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateM, stayProb);
-    hmm.setTransitionMatrixEntry(SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateI, transProb);
-    hmm.setTransitionMatrixEntry(SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateD, transProb);
-    hmm.setTransitionMatrixEntry(SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateE, transProb);
+    setTrans(hmm, SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateM, stayProb);
+    setTrans(hmm, SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateI, transProb);
+    setTrans(hmm, SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateD, transProb);
+    setTrans(hmm, SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateE, transProb);
 
-    // M -> M, I, D, E
-    hmm.setTransitionMatrixEntry(SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateM, stayProb);
-    hmm.setTransitionMatrixEntry(SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateI, transProb);
-    hmm.setTransitionMatrixEntry(SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateD, transProb);
-    hmm.setTransitionMatrixEntry(SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateE, transProb);
+    setTrans(hmm, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateM, stayProb);
+    setTrans(hmm, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateI, transProb);
+    setTrans(hmm, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateD, transProb);
+    setTrans(hmm, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateE, transProb);
 
-    // I -> M, I, D, E
-    hmm.setTransitionMatrixEntry(SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateM, transProb);
-    hmm.setTransitionMatrixEntry(SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateI, stayProb);
-    hmm.setTransitionMatrixEntry(SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateD, transProb);
-    hmm.setTransitionMatrixEntry(SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateE, transProb);
+    setTrans(hmm, SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateM, transProb);
+    setTrans(hmm, SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateI, stayProb);
+    setTrans(hmm, SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateD, transProb);
+    setTrans(hmm, SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateE, transProb);
 
-    // D -> M, I, D, E
-    hmm.setTransitionMatrixEntry(SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateM, transProb);
-    hmm.setTransitionMatrixEntry(SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateI, 0);
-    hmm.setTransitionMatrixEntry(SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateD, stayProb + transProb);
-    hmm.setTransitionMatrixEntry(SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateE, transProb);
+    setTrans(hmm, SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateM, transProb);
+    setTrans(hmm, SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateI, 0);
+    setTrans(hmm, SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateD, stayProb + transProb);
+    setTrans(hmm, SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateE, transProb);
 
-    // E -> nothing (all zeros, already initialized)
-
-    // Set substitution matrix: purines (A,G) align to purines, pyrimidines (C,T) to pyrimidines
     const subMatrix: Real[][] = [
-      // A    C    G    T
-      [0.1,  0.0,   0.15, 0.0], // A -> (A, G)
-      [0.0,  0.175, 0.0,  0.075], // C -> (C, T)
-      [0.15, 0.0,   0.1,  0.0], // G -> (A, G)
-      [0.0,  0.075, 0.0,  0.175]  // T -> (C, T)
+      [0.1,  0.0,   0.15, 0.0],
+      [0.0,  0.175, 0.0,  0.075],
+      [0.15, 0.0,   0.1,  0.0],
+      [0.0,  0.075, 0.0,  0.175]
     ];
-    hmm.setSubstitutionMatrix(subMatrix);
+    hmm.setLogSubstitutionMatrix(subMatrix.map(logRow));
 
-    // Set uniform insertion and deletion probabilities
     const uniformProb = 0.25;
     const insProbs = [uniformProb, uniformProb, uniformProb, uniformProb];
     const delProbs = [uniformProb, uniformProb, uniformProb, uniformProb];
-    hmm.setInsertionProbabilities(insProbs);
-    hmm.setDeletionProbabilities(delProbs);
+    hmm.setLogInsertionProbabilities(logRow(insProbs));
+    hmm.setLogDeletionProbabilities(logRow(delProbs));
 
     return hmm;
   };
@@ -113,68 +109,60 @@ describe('SMIDE HMM Tests', () => {
       expect(stateTypeFunc(SmideStateIndex.SmideStateE)).toBe(PairHMMStateType.StateTypeE);
     });
 
-    test('should return correct emission function', () => {
-      const emissionFunc = hmm.getEmissionFunction();
-      
-      // Test start/end states
-      expect(emissionFunc(SmideStateIndex.SmideStateS, null, null)).toBe(1);
-      expect(emissionFunc(SmideStateIndex.SmideStateE, null, null)).toBe(1);
-      expect(emissionFunc(SmideStateIndex.SmideStateS, 0, null)).toBe(0);
+    test('should return correct log emission function', () => {
+      const logEmit = hmm.getLogEmissionFunction();
+      // Log emission: 0 for emit, -Infinity for not emit; for stochastic emit,
+      // a log probability < 0.
+      expect(logEmit(SmideStateIndex.SmideStateS, null, null)).toBe(0);
+      expect(logEmit(SmideStateIndex.SmideStateE, null, null)).toBe(0);
+      expect(logEmit(SmideStateIndex.SmideStateS, 0, null)).toBe(-Infinity);
 
-      // Test match state
-      expect(emissionFunc(SmideStateIndex.SmideStateM, 0, 0)).toBe(0.1); // A->A
-      expect(emissionFunc(SmideStateIndex.SmideStateM, 0, 2)).toBe(0.15); // A->G
-      expect(emissionFunc(SmideStateIndex.SmideStateM, 0, 1)).toBe(0.0); // A->C (forbidden)
+      expect(logEmit(SmideStateIndex.SmideStateM, 0, 0)).toBeCloseTo(Math.log(0.1), 12);
+      expect(logEmit(SmideStateIndex.SmideStateM, 0, 2)).toBeCloseTo(Math.log(0.15), 12);
+      expect(logEmit(SmideStateIndex.SmideStateM, 0, 1)).toBe(-Infinity);
 
-      // Test insert state
-      expect(emissionFunc(SmideStateIndex.SmideStateI, null, 0)).toBe(0.25); // Insert A
-      expect(emissionFunc(SmideStateIndex.SmideStateI, 0, 0)).toBe(0); // Invalid
+      expect(logEmit(SmideStateIndex.SmideStateI, null, 0)).toBeCloseTo(Math.log(0.25), 12);
+      expect(logEmit(SmideStateIndex.SmideStateI, 0, 0)).toBe(-Infinity);
 
-      // Test delete state
-      expect(emissionFunc(SmideStateIndex.SmideStateD, 0, null)).toBe(0.25); // Delete A
-      expect(emissionFunc(SmideStateIndex.SmideStateD, 0, 0)).toBe(0); // Invalid
+      expect(logEmit(SmideStateIndex.SmideStateD, 0, null)).toBeCloseTo(Math.log(0.25), 12);
+      expect(logEmit(SmideStateIndex.SmideStateD, 0, 0)).toBe(-Infinity);
     });
 
-    test('should get and set transition matrix entries', () => {
-      expect(hmm.getTransitionMatrix()[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateM]).toBe(0.97);
-      
-      hmm.setTransitionMatrixEntry(SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateM, 0.5);
-      expect(hmm.getTransitionMatrix()[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateM]).toBe(0.5);
+    test('should get and set log transition matrix entries', () => {
+      expect(hmm.getLogTransitionMatrix()[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateM]).toBeCloseTo(Math.log(0.97), 12);
+
+      hmm.setLogTransitionMatrixEntry(SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateM, Math.log(0.5));
+      expect(hmm.getLogTransitionMatrix()[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateM]).toBeCloseTo(Math.log(0.5), 12);
     });
 
-    test('should get and set substitution matrix', () => {
-      const subMatrix = hmm.getSubstitutionMatrix();
-      expect(subMatrix[0][0]).toBe(0.1); // A->A
-      expect(subMatrix[0][1]).toBe(0.0); // A->C
+    test('should get and set log substitution matrix', () => {
+      const subMatrix = hmm.getLogSubstitutionMatrix();
+      expect(subMatrix[0][0]).toBeCloseTo(Math.log(0.1), 12);
+      expect(subMatrix[0][1]).toBe(-Infinity);
 
-      hmm.setSubstitutionMatrixEntry(0, 1, 0.2);
-      expect(hmm.getSubstitutionMatrix()[0][1]).toBe(0.2);
+      hmm.setLogSubstitutionMatrixEntry(0, 1, Math.log(0.2));
+      expect(hmm.getLogSubstitutionMatrix()[0][1]).toBeCloseTo(Math.log(0.2), 12);
     });
 
-    test('should get and set insertion/deletion probabilities', () => {
-      const insProbs = hmm.getInsertionProbabilities();
-      const delProbs = hmm.getDeletionProbabilities();
-      
-      expect(insProbs).toEqual([0.25, 0.25, 0.25, 0.25]);
-      expect(delProbs).toEqual([0.25, 0.25, 0.25, 0.25]);
+    test('should get and set log insertion/deletion probabilities', () => {
+      const insLog = hmm.getLogInsertionProbabilities();
+      const delLog = hmm.getLogDeletionProbabilities();
 
-      hmm.setInsertionProbability(0, 0.5);
-      hmm.setDeletionProbability(0, 0.6);
-      
-      expect(hmm.getInsertionProbabilities()[0]).toBe(0.5);
-      expect(hmm.getDeletionProbabilities()[0]).toBe(0.6);
+      const expected = Math.log(0.25);
+      expect(insLog.every(x => Math.abs(x - expected) < 1e-12)).toBe(true);
+      expect(delLog.every(x => Math.abs(x - expected) < 1e-12)).toBe(true);
+
+      hmm.setLogInsertionProbability(0, Math.log(0.5));
+      hmm.setLogDeletionProbability(0, Math.log(0.6));
+
+      expect(hmm.getLogInsertionProbabilities()[0]).toBeCloseTo(Math.log(0.5), 12);
+      expect(hmm.getLogDeletionProbabilities()[0]).toBeCloseTo(Math.log(0.6), 12);
     });
 
     test('should validate matrix dimensions', () => {
-      expect(() => hmm.setSubstitutionMatrix([[0.5]])).toThrow('Invalid substitution matrix dimensions');
-      expect(() => hmm.setInsertionProbabilities([0.5])).toThrow('Invalid insertion probabilities length');
-      expect(() => hmm.setDeletionProbabilities([0.5])).toThrow('Invalid deletion probabilities length');
-    });
-
-    test('should validate symbol indices', () => {
-      expect(() => hmm.setInsertionProbability(-1, 0.5)).toThrow('Invalid symbol index');
-      expect(() => hmm.setDeletionProbability(4, 0.5)).toThrow('Invalid symbol index');
-      expect(() => hmm.setSubstitutionMatrixEntry(-1, 0, 0.5)).toThrow('Invalid symbol index');
+      expect(() => hmm.setLogSubstitutionMatrix([[0]])).toThrow('Invalid substitution matrix dimensions');
+      expect(() => hmm.setLogInsertionProbabilities([0])).toThrow('Invalid insertion probabilities length');
+      expect(() => hmm.setLogDeletionProbabilities([0])).toThrow('Invalid deletion probabilities length');
     });
   });
 

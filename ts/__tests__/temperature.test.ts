@@ -34,8 +34,8 @@ describe('Temperature: T = 1 sanity', () => {
         const t = 0.5;
         const a = new TKF92JointPairHMM(dnaParams(0.05, 0.07, 0.3), t);
         const b = new TKF92JointPairHMM(dnaParams(0.05, 0.07, 0.3, 1), t);
-        const ta = a.getTransitionMatrix();
-        const tb = b.getTransitionMatrix();
+        const ta = a.getLogTransitionMatrix().map(row => row.map(Math.exp));
+        const tb = b.getLogTransitionMatrix().map(row => row.map(Math.exp));
         for (let i = 0; i < 5; i++) {
             for (let j = 0; j < 5; j++) {
                 expect(tb[i][j]).toBe(ta[i][j]);
@@ -83,8 +83,8 @@ describe('Temperature: T = 1 sanity', () => {
 describe('Temperature: T > 1 flattens the HMM', () => {
     it('TKF92JointPairHMM at T=4 has flatter row entries than at T=1', () => {
         const t = 0.5;
-        const cold = new TKF92JointPairHMM(dnaParams(0.05, 0.07, 0.3, 1), t).getTransitionMatrix();
-        const hot = new TKF92JointPairHMM(dnaParams(0.05, 0.07, 0.3, 4), t).getTransitionMatrix();
+        const cold = new TKF92JointPairHMM(dnaParams(0.05, 0.07, 0.3, 1), t).getLogTransitionMatrix().map(row => row.map(Math.exp));
+        const hot = new TKF92JointPairHMM(dnaParams(0.05, 0.07, 0.3, 4), t).getLogTransitionMatrix().map(row => row.map(Math.exp));
         // Row-sum-relative variance is a simple "flatness" measure:
         // smaller variance = flatter row.
         function rowVar(row: number[]): number {
@@ -104,9 +104,9 @@ describe('Temperature: T > 1 flattens the HMM', () => {
         function buildTriad(temp: number) {
             return new TriadHMM(dnaParams(0.05, 0.07, 0.3, temp), t, t);
         }
-        const t1 = buildTriad(1).getTransitionMatrix();
-        const t4 = buildTriad(4).getTransitionMatrix();
-        const t16 = buildTriad(16).getTransitionMatrix();
+        const t1 = buildTriad(1).getLogTransitionMatrix().map(row => row.map(Math.exp));
+        const t4 = buildTriad(4).getLogTransitionMatrix().map(row => row.map(Math.exp));
+        const t16 = buildTriad(16).getLogTransitionMatrix().map(row => row.map(Math.exp));
         const SS = TriadStateIndex.SS, ID = TriadStateIndex.ID, EE = TriadStateIndex.EE;
         // The cold-chain escape probability via the indirect ID path is
         // tiny; the hot-chain version should be many times larger.
