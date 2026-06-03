@@ -4,7 +4,7 @@ import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, 
 import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
 import { MSA, ColumnResidues, GetPair } from "./msa";
 import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
-import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, TriadGapBlockMatrix, buildTriadGapHMM, MidAlphabetSymIndex, tkf92MarginalLengthLogProb } from "./tkf";
+import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, TriadGapBlockMatrix, buildTriadGapHMM, MidAlphabetSymIndex, tkf92MarginalLengthLogProb, getTempSub, getTempIndel } from "./tkf";
 import { ComposeSmideStatePaths, SmideForwardMatrix, SmideStatePath, TransposeSmideStatePath, SmideStateIndex } from "./smide";
 import { ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
 
@@ -1155,29 +1155,85 @@ export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
     // single root-prior contribution).  By TKF92 reversibility this is
     // root-independent.  See LaTeX `\marginallengthprob` /
     // `\historycorrection` in §"The likelihood function".
+    // Marginal-length contribution lives on the indel side of the
+    // likelihood; temper with T_indel (per LaTeX §"Tempered MCMC and
+    // replica exchange").
+    const T_indel = getTempIndel(params);
     for (const n of GetTreeNodes(history.tree)) {
       const deg = degree(n, history.tree);
       if (deg <= 1) continue;
       logLikelihood -= (deg - 1) * tkf92MarginalLengthLogProb(
-        history.seqLen.get(n)!, params.indel, params.temperature,
+        history.seqLen.get(n)!, params.indel, T_indel,
       );
     }
     const msa = BuildMSA(history);
     const nodes = Array.from(GetTreeNodes(history.tree));
     const rootNode = nodes[nodes.length - 1]; // Assuming the last node is the root
     const prefels = precomputeFelsensteinParams(params.sub, history.branchLength, history.tree, rootNode);
-    // Apply model-wide temperature to the Felsenstein column-prob
-    // contribution.  At T = 1 (default) `invT = 1`; at T > 1 each
-    // column's log-prob is scaled by 1/T so the substitution landscape
-    // is flattened consistently with the tempered indel HMMs above.
-    const invT = (params.temperature === undefined || params.temperature === 1)
-        ? 1 : 1 / params.temperature;
+    // Substitution-side tempering on the Felsenstein column-prob factor:
+    // scale each column's log-prob by 1/T_sub (per LaTeX).  Tempering of
+    // the joint pair HMM emissions is handled in tkf.ts:TKF92JointPairHMM.
+    const T_sub = getTempSub(params);
+    const invT_sub = T_sub === 1 ? 1 : 1 / T_sub;
     for (const col of msa)
-      logLikelihood += invT * ColumnLogProb(ColumnResidues(col,history.seqs), col, history.tree, prefels, rootNode);
+      logLikelihood += invT_sub * ColumnLogProb(ColumnResidues(col,history.seqs), col, history.tree, prefels, rootNode);
     if (Number.isNaN(logLikelihood)) {
       throw new Error(`makeTKFLogLikelihood returned NaN for a history with ${[...history.tree].length} branches`);
     }
     return logLikelihood;
+  };
+}
+
+/**
+ * Decomposes the TKF92 log-likelihood into its untempered indel and
+ * substitution components, evaluated at history `h`.
+ *
+ *   logIndel = Σ_branches log P(alignment_b | branch, indel params)
+ *            − Σ_nodes (degree(n) − 1) · log marginalLength(L_n)
+ *   logSub   = Σ_columns log ColumnProb(column | tree, branches, Q)
+ *
+ * Both are evaluated at T_sub = T_indel = 1 regardless of `params.temperature*`;
+ * the caller (e.g. replica-MC³ swap criterion) is expected to combine them
+ * with per-chain temperatures explicitly.
+ *
+ * Per LaTeX §"Tempered MCMC and replica exchange", the two components
+ * are conditionally independent given the alignment, which justifies
+ * separable tempering and a two-term swap criterion.
+ */
+export function makeTKFLogLikelihoodComponents(
+  params: TKF92Params,
+): (history: History) => { logIndel: Real, logSub: Real } {
+  // Force both temperatures to 1 for component evaluation.
+  const untempered: TKF92Params = {
+    ...params,
+    temperature: 1,
+    temperatureSub: 1,
+    temperatureIndel: 1,
+  };
+  return (history: History): { logIndel: Real, logSub: Real } => {
+    let logIndel = 0;
+    for (const [branch, alignment] of history.pairwise) {
+      const [m, n] = parseBranch(branch);
+      const jointHMM = new TKF92JointPairHMM(untempered, history.branchLength.get(branch)!);
+      const seqLen_m = history.seqLen.get(m)!;
+      const seqLen_n = history.seqLen.get(n)!;
+      logIndel += logPairAlignGapProb(jointHMM, alignment, seqLen_m, seqLen_n);
+    }
+    for (const n of GetTreeNodes(history.tree)) {
+      const deg = degree(n, history.tree);
+      if (deg <= 1) continue;
+      logIndel -= (deg - 1) * tkf92MarginalLengthLogProb(
+        history.seqLen.get(n)!, untempered.indel, 1,
+      );
+    }
+    const msa = BuildMSA(history);
+    const nodes = Array.from(GetTreeNodes(history.tree));
+    const rootNode = nodes[nodes.length - 1];
+    const prefels = precomputeFelsensteinParams(untempered.sub, history.branchLength, history.tree, rootNode);
+    let logSub = 0;
+    for (const col of msa)
+      logSub += ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, prefels, rootNode);
+    return { logIndel, logSub };
   };
 }
 

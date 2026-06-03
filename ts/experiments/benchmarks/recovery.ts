@@ -162,10 +162,19 @@ export interface RecoveryConfig {
      * Replica-tempered MC³ ladder.  When set, each chain is run as a
      * `runReplicaMCMC` invocation with this temperature ladder, and the
      * cold-chain trace is taken as the chain's samples.  `temperatures[0]`
-     * must equal 1.  Recommended geometric, e.g. `[1, 2, 4, 8]`.  Cost
-     * per chain is linear in `temperatures.length`.
+     * (or both `.sub[0]` and `.indel[0]` in the separable form) must
+     * equal 1.  Cost per chain is linear in ladder length.
+     *
+     * Two forms (see LaTeX §"Tempered MCMC and replica exchange"):
+     *   - Legacy `number[]`: applies the same temperature to both
+     *     substitution and indel sides.
+     *   - Separable `{ sub: number[]; indel: number[] }`: independent
+     *     temperatures per side.  Holding `indel: [1, 1, ...]` and
+     *     ramping `sub` only is the recommended setup for
+     *     diverged-substitution targets with bounded ancestral-sequence
+     *     length (avoids the model-wide-tempering indel-length runaway).
      */
-    temperatures?: Real[];
+    temperatures?: Real[] | { sub: Real[]; indel: Real[] };
     /** Iterations between swap attempts in replica MC³.  Should divide
      *  `numIterations`; ideally also `thinning`.  Required when
      *  `temperatures` is set. */
