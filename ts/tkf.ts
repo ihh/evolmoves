@@ -71,6 +71,17 @@ export type TKFProbs = {
     gamma: Real;
     kappa: Real;
     nu: Real;
+    /** Direct log-space values for α, 1−α, β, 1−β, γ, 1−γ.  Computed from
+     *  the model formulae rather than via `Math.log(realProb)` so that
+     *  underflow at extreme branch lengths (e.g. α rounding to 1.0 in
+     *  float when μt < machine ε) doesn't poison downstream log-form
+     *  constructions like the TKF92 triad transition matrix. */
+    logAlpha: Real;
+    log1mAlpha: Real;
+    logBeta: Real;
+    log1mBeta: Real;
+    logGamma: Real;
+    log1mGamma: Real;
     alphabet: Alphabet;  // observed alphabet
     pi: Real[]; // Insertion probabilities for each symbol
     exp_Qt: Real[][]; // exp_Qt[i][j] = P(descendant=j|ancestor=i) for 0 <= i,j < pi.size()
@@ -146,7 +157,45 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real): TKFProbs {
     const pi = params.sub.getEqmProbs();
     const exp_Qt = params.sub.exp(t).toArray() as Real[][];
 
-    return { alpha, beta, gamma, kappa, nu, alphabet, pi, exp_Qt };
+    // Log-space values, computed from the model parameters directly so they
+    // remain finite at branch lengths where the real-space probability
+    // rounds to 0 or 1.  Critical for the TKF92 triad construction —
+    // see doc/tex/main.tex §"Calculations in log space".
+    //
+    //   logα      = -μt                                  (always exact)
+    //   log(1-α)  = log1mexp(μt)                         (uses expm1 for small μt)
+    //   β         = λ·E1 / ((μ-λ) + λ·E1)  where E1 = -expm1(-(μ-λ)t)
+    //   logβ      = log(λ) + log(E1) - log((μ-λ) + λ·E1)
+    //   log(1-β)  = log(μ-λ) - log((μ-λ) + λ·E1)
+    //   γ = 1 - μβ/(λ(1-α)); at small t the direct subtraction loses all
+    //   precision (μE1 ≈ (μ-λ)E2 to O(t)), so for μt < 1e-8 we use the
+    //   Taylor expansion γ ≈ λt/2.  See doc/tex/main.tex §"Calculations
+    //   in log space" for derivation.
+    const logAlpha    = -mu * t;
+    const log1mAlpha  = mu * t === 0 ? -Infinity : log1mexp(mu * t);
+    const muMinusLam  = mu - lambda;
+    const E1          = -Math.expm1(-muMinusLam * t);
+    const denomMix    = muMinusLam + lambda * E1;
+    const logE1       = E1 === 0 ? -Infinity : Math.log(E1);
+    const logDenomMix = Math.log(denomMix);
+    const logBeta     = Math.log(lambda) + logE1 - logDenomMix;
+    const log1mBeta   = Math.log(muMinusLam) - logDenomMix;
+    let logGamma:   Real;
+    let log1mGamma: Real;
+    if (mu * t < 1e-8) {
+        // Taylor regime: γ ≈ λt/2 + O(t²).
+        logGamma   = t === 0 ? -Infinity : Math.log(lambda) + Math.log(t) - Math.LN2;
+        log1mGamma = -lambda * t / 2;  // log(1 - λt/2) ≈ -λt/2
+    } else {
+        logGamma   = gamma === 0 ? -Infinity : Math.log(gamma);
+        log1mGamma = Math.log1p(-gamma);
+    }
+
+    return {
+        alpha, beta, gamma, kappa, nu,
+        logAlpha, log1mAlpha, logBeta, log1mBeta, logGamma, log1mGamma,
+        alphabet, pi, exp_Qt,
+    };
 }
 
 /**
@@ -266,17 +315,14 @@ export function buildTKF91JointMatrix(probs: TKFProbs): Real[][] {
  * the subtraction would lose digits, and `log1mexp(μt)` for `log(1-α)`.
  */
 export function buildTKF91JointMatrixLog(probs: TKFProbs): Real[][] {
-    const { alpha, beta, gamma, kappa } = probs;
-    // alpha = exp(-μt); log(α) = -μt is exact via `Math.log(alpha)`
-    // (Math.log respects the IEEE round-trip).
+    const { kappa,
+            logAlpha, log1mAlpha, logBeta, log1mBeta, logGamma, log1mGamma } = probs;
+    // Read log-space TKF probabilities directly from `probs` (computed
+    // from the model formulae) — using `Math.log(real)` here would
+    // underflow at extreme branch lengths where α rounds to 1.0 or β
+    // rounds to 0 in IEEE double.
     const NINF = -Infinity;
-    const logAlpha    = Math.log(alpha);
-    const logBeta     = beta === 0 ? NINF : Math.log(beta);
-    const logGamma    = gamma === 0 ? NINF : Math.log(gamma);
     const logKappa    = Math.log(kappa);
-    const log1mAlpha  = log1mexp(-logAlpha);  // log(1 − e^{logAlpha}) = log(1 − α)
-    const log1mBeta   = Math.log1p(-beta);
-    const log1mGamma  = Math.log1p(-gamma);
     const log1mKappa  = Math.log1p(-kappa);
     // Repeated combinations.
     const mrowM = log1mBeta + logKappa + logAlpha;
@@ -323,14 +369,8 @@ export function buildTKF91CondMatrix(probs: TKFProbs): Real[][] {
 /** Log-space version of `buildTKF91CondMatrix`.  See `buildTKF91JointMatrixLog`
  *  for the design rationale. */
 export function buildTKF91CondMatrixLog(probs: TKFProbs): Real[][] {
-    const { alpha, beta, gamma } = probs;
+    const { logAlpha, log1mAlpha, logBeta, log1mBeta, logGamma, log1mGamma } = probs;
     const NINF = -Infinity;
-    const logAlpha    = Math.log(alpha);
-    const logBeta     = beta === 0 ? NINF : Math.log(beta);
-    const logGamma    = gamma === 0 ? NINF : Math.log(gamma);
-    const log1mAlpha  = log1mexp(-logAlpha);
-    const log1mBeta   = Math.log1p(-beta);
-    const log1mGamma  = Math.log1p(-gamma);
     const mrowM = log1mBeta + logAlpha;
     const mrowI = logBeta;
     const mrowD = log1mBeta + log1mAlpha;
