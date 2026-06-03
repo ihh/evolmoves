@@ -3341,136 +3341,8 @@ Then
 The proposal is symmetric, so the Hastings ratio is just
 $\prob{\history'} / \prob{\history}$.
 
-\subsubsection{Tempered MCMC and replica exchange}
-\seclabel{tempering}
-
-The target distribution $\targetdistribution$ concentrates probability
-mass on histories that are mutually consistent across all branches:
-across-branch alignments must compose, branch lengths must be
-plausible under the GGI prior on indel rates, and substitution paths
-must be Felsenstein-likely.  At long branch lengths and large numbers
-of leaves the modes are deep and well-separated, and single-chain
-MCMC can fail to bridge between them.
-
-We address this by running a parallel-tempering / replica-exchange
-ladder of $N$ chains.  The TKF92 likelihood factorises conditionally on
-the alignment as
-\begin{eqnarray*}
-\log \targetdistribution(\history)
-& = & \log P(\tree, \branch)
-   + \underbrace{\log P(\pairwise, \len \mid \tree, \branch, \insrate, \delrate, \fragext)}_{=: \, f_{\indelterm}(\history)} \\
-& & + \, \underbrace{\log P(\seq \mid \pairwise, \len, \tree, \branch, \submat, \eqm)}_{=: \, f_{\subterm}(\history)},
-\end{eqnarray*}
-and the indel term $f_{\indelterm}$ and substitution term
-$f_{\subterm}$ are conditionally independent given the alignment.
-Each chain $c$ is assigned two temperatures, $T_{\indelterm}^c$
-(applied to $f_{\indelterm}$) and $T_{\subterm}^c$ (applied to
-$f_{\subterm}$).  The tempered target is
-\begin{eqnarray*}
-\log \targetdistribution_{T^c}(\history)
-& = & \log P(\tree, \branch)
-   + \frac{f_{\indelterm}(\history)}{T_{\indelterm}^c}
-   + \frac{f_{\subterm}(\history)}{T_{\subterm}^c}
-   - \log Z(T^c),
-\end{eqnarray*}
-where $Z(T^c)$ is the chain-specific normalising constant.
-Concretely, on chain $c$:
-
-\begin{itemize}
-\item Each entry of the joint pair HMM transition matrix
-  $\jointpairmatrix(\ell)$ is replaced by its $1/T_{\indelterm}^c$ power
-  (these transitions are part of $f_{\indelterm}$).
-\item Each entry of the substitution matrix $\submat$, equivalently
-  each column profile in $\columnprofile$, is replaced by its
-  $1/T_{\subterm}^c$ power (substitution probabilities live in
-  $f_{\subterm}$).
-\item Each marginal-length contribution
-  $\rootlengthprob(\len_n \mid \ell, \insrate, \delrate, \fragext)$ is
-  raised to the $1/T_{\indelterm}^c$ power, since the marginal length
-  distribution is an indel-side quantity.
-\end{itemize}
-
-The cold chain has $T_{\indelterm}^1 = T_{\subterm}^1 = 1$ and is the
-target chain; its trace is ``the answer''.  Hot chains ($T^c > 1$)
-explore more freely because the corresponding likelihood factor is
-flatter.
-
-The special case $T_{\indelterm}^c = T_{\subterm}^c \equiv T_c$ on every
-chain reduces to \emph{model-wide tempering}, in which the entire
-tempered target equals $\targetdistribution(\history)^{1/T_c}$ up to a
-prior factor.
-
-\paragraph{Tempered proposals.}
-The same per-chain temperatures apply to the proposal kernels:
-$T_{\indelterm}^c$ scales the transition matrices of the joint pair HMM
-used by $\samplepaths$ and $\alignnodes$ and of the triad HMM used by
-$\samplemidpoint$, while $T_{\subterm}^c$ scales the emissions in those
-same HMMs (the per-match substitution factor) and the column
-likelihoods in $\columnprofile$.  This is the natural choice because the
-proposal distribution $\proposal$ on chain $c$ is the tempered target's
-natural Pair-HMM forward sampler, not the cold proposal applied to a
-tempered target.  The Metropolis-Hastings acceptance ratio on chain $c$
-is therefore computed with the tempered proposal density on both
-numerator and denominator,
-\begin{eqnarray*}
-  \log \alpha
-  & = & \log \targetdistribution_{T^c}(\history')
-        - \log \targetdistribution_{T^c}(\history) \\
-  &   & {} + \log \proposal_{T^c}(\history \mid \history')
-        - \log \proposal_{T^c}(\history' \mid \history),
-\end{eqnarray*}
-and each chain remains detailed-balanced for its own tempered target
-$\targetdistribution_{T^c}$.  Hot chains with $T_{\indelterm}^c > 1$
-propose more-diverse alignments (flatter indel transitions have higher
-I, D, and short-fragment escape probabilities); hot chains with
-$T_{\subterm}^c > 1$ propose more-diverse match emissions (flatter
-substitution column profiles are less peaked).
-
-\paragraph{Swap proposals.}
-Every $\mbox{\tt swapInterval}$ iterations we attempt all adjacent
-swaps $(c, c{+}1)$ for $c = 1, \dots, N{-}1$.  Each swap exchanges the
-current states of chains $c$ and $c{+}1$ and is accepted with
-log-probability
-\begin{eqnarray*}
-  \log \alpha_{\mbox{swap}}
-  & = & \left( \frac{1}{T_{\indelterm}^c} - \frac{1}{T_{\indelterm}^{c+1}} \right)
-        \bigl( f_{\indelterm}(\history_{c+1}) - f_{\indelterm}(\history_c) \bigr) \\
-  &   & {} + \left( \frac{1}{T_{\subterm}^c} - \frac{1}{T_{\subterm}^{c+1}} \right)
-        \bigl( f_{\subterm}(\history_{c+1}) - f_{\subterm}(\history_c) \bigr),
-\end{eqnarray*}
-where $f_{\indelterm}$ and $f_{\subterm}$ are the \emph{untempered}
-($T=1$) likelihood factors.  This is the standard MC${}^3$ criterion
-\cite{Geyer1991} extended to two independent tempering directions: the
-swap proposal is symmetric, and the proposal-density cross-product
-cancels independently within each factor because the indel and
-substitution components are conditionally independent given the
-alignment.  Detailed balance for the cold chain is preserved because
-(i) the swap step is detailed-balanced for the joint distribution
-$\prod_c \targetdistribution_{T^c}$, and (ii) marginalising over hot
-chains recovers $\targetdistribution_{T^1} = \targetdistribution$.
-
-\paragraph{Recommended ladders.}
-A common default is geometric in each axis,
-$T_{\indelterm}^c = \rho_{\indelterm}^{c-1}$ and
-$T_{\subterm}^c = \rho_{\subterm}^{c-1}$, with $\rho \in [2, 4]$.  The
-cost is linear in $N$ chains; with $N = 4$ rungs and $\rho = 2$ each
-iteration costs $4{\times}$ a single-chain iteration.  The
-$\mbox{\tt swapInterval}$ should ideally divide both the thinning
-interval and any other observation interval to avoid trace records
-landing at block boundaries.
-
-Two-axis tempering enables tactical ladder design.  If indel-HMM
-flattening on hot chains produces pathologically inflated ancestral
-sequences (driving up Pair-HMM DP cost as $O(\len^2)$ per branch and
-crashing swap acceptance because hot-chain typical sets are far from
-the cold's), one can set $T_{\indelterm}^c = 1$ on every chain and ramp
-$T_{\subterm}^c$ alone — recovering substitution-mode bridging at
-bounded sequence-length cost.  Conversely, if alignment topology is the
-mixing bottleneck, ramp $T_{\indelterm}^c$ but hold $T_{\subterm}^c$
-low.  Choosing $\rho_{\indelterm} = \rho_{\subterm}$ recovers the
-model-wide form.
-
 \subsubsection{Full MCMC kernel}
+\seclabel{fullMCMCkernel}
 
 The full MCMC kernel includes
 SPRA, SPR, NNIA, NNI, subtree-realignment
@@ -3545,6 +3417,148 @@ Note that the node-selection procedure described above
 will sometimes result in situations where we are trying to graft $x$ back onto the branch
 we just pruned it from, but for simplicity of presentation, we leave that move in place and just
 observe that it is equivalent to a combination of a branch-sliding and a subtree-realignment move.
+
+\subsubsection{Tempered MCMC and replica exchange}
+\seclabel{tempering}
+
+The target distribution $\targetdistribution$ concentrates probability
+mass on histories that are mutually consistent across all branches:
+across-branch alignments must compose, branch lengths must be plausible
+under the GGI prior on indel rates, and substitution paths must be
+Felsenstein-likely.  At long branch lengths and large numbers of leaves
+the modes are deep and well-separated, and the kernel of
+\secref{fullMCMCkernel}~--- run as a single chain --- can fail to
+bridge between them.
+
+We address this by running a parallel-tempering / replica-exchange
+ladder of $N$ chains.  The TKF92 likelihood factorises conditionally on
+the alignment as
+\begin{eqnarray*}
+\log \targetdistribution(\history)
+& = & \log P(\tree, \branch)
+   + \underbrace{\log P(\pairwise, \len \mid \tree, \branch, \insrate, \delrate, \fragext)}_{=: \, f_{\indelterm}(\history)} \\
+& & + \, \underbrace{\log P(\seq \mid \pairwise, \len, \tree, \branch, \submat, \eqm)}_{=: \, f_{\subterm}(\history)},
+\end{eqnarray*}
+and the indel term $f_{\indelterm}$ and substitution term
+$f_{\subterm}$ are conditionally independent given the alignment.  Each
+chain $c$ is assigned two temperatures, $T_{\indelterm}^c$ (applied to
+$f_{\indelterm}$) and $T_{\subterm}^c$ (applied to $f_{\subterm}$).  The
+tempered target is
+\begin{eqnarray*}
+\log \targetdistribution_{T^c}(\history)
+& = & \log P(\tree, \branch)
+   + \frac{f_{\indelterm}(\history)}{T_{\indelterm}^c}
+   + \frac{f_{\subterm}(\history)}{T_{\subterm}^c}
+   - \log Z(T^c),
+\end{eqnarray*}
+where $Z(T^c)$ is the chain-specific normalising constant.
+Concretely, on chain $c$:
+
+\begin{itemize}
+\item Each entry of the joint pair HMM transition matrix
+  $\jointpairmatrix(\ell)$ is replaced by its $1/T_{\indelterm}^c$ power
+  (these transitions are part of $f_{\indelterm}$).
+\item Each entry of the substitution matrix $\submat$, equivalently
+  each column profile in $\columnprofile$, is replaced by its
+  $1/T_{\subterm}^c$ power (substitution probabilities live in
+  $f_{\subterm}$).
+\item Each marginal-length contribution
+  $\rootlengthprob(\len_n \mid \ell, \insrate, \delrate, \fragext)$ is
+  raised to the $1/T_{\indelterm}^c$ power, since the marginal length
+  distribution is an indel-side quantity.
+\end{itemize}
+
+The cold chain has $T_{\indelterm}^1 = T_{\subterm}^1 = 1$ and is the
+target chain; its trace is ``the answer''.  Hot chains ($T^c > 1$)
+explore more freely because the corresponding likelihood factor is
+flatter.
+
+The special case $T_{\indelterm}^c = T_{\subterm}^c \equiv T_c$ on every
+chain reduces to \emph{model-wide tempering}, in which the entire
+tempered target equals $\targetdistribution(\history)^{1/T_c}$ up to a
+prior factor.
+
+\paragraph{Why two temperatures?}
+The two-temperature scheme generalises the standard one-temperature
+(model-wide) form, but is not introduced for generality alone.  Model-
+wide tempering at large $T_c$ has a pathological failure mode on
+strongly-indel-driven targets: the joint pair HMM's transition
+probabilities $t_{\mathtt{IM}}, t_{\mathtt{MI}}, t_{\mathtt{MD}}$ all rise toward
+$t_{\mathtt{MM}}$, so the expected geometric tail of insertions and
+deletions per branch grows super-exponentially in $T_c$.  This drives
+ancestral sequence lengths far beyond the equilibrium of the
+underlying TKF92 process; per-branch Pair-HMM dynamic-programming cost
+scales as $O(\len^2)$ in those inflated lengths, and swap acceptance
+between adjacent hot rungs crashes because their typical sets have
+diverged from the cold chain's typical set.  Holding
+$T_{\indelterm}^c = 1$ on every chain decouples substitution-mode
+bridging from this indel-length runaway, while ramping
+$T_{\indelterm}^c$ alone (with $T_{\subterm}^c \equiv 1$) is the
+appropriate choice when alignment topology is the dominant mixing
+bottleneck.
+
+\paragraph{Tempered proposals.}
+The same per-chain temperatures apply to the proposal kernels:
+$T_{\indelterm}^c$ scales the transition matrices of the joint pair HMM
+used by $\samplepaths$ and $\alignnodes$ and of the triad HMM used by
+$\samplemidpoint$, while $T_{\subterm}^c$ scales the emissions in those
+same HMMs (the per-match substitution factor) and the column
+likelihoods in $\columnprofile$.  This is the natural choice because the
+proposal distribution $\proposal$ on chain $c$ is the tempered target's
+natural Pair-HMM forward sampler, not the cold proposal applied to a
+tempered target.  The Metropolis-Hastings acceptance ratio on chain $c$
+is therefore computed with the tempered proposal density on both
+numerator and denominator,
+\begin{eqnarray*}
+  \log \alpha
+  & = & \log \targetdistribution_{T^c}(\history')
+        - \log \targetdistribution_{T^c}(\history) \\
+  &   & {} + \log \proposal_{T^c}(\history \mid \history')
+        - \log \proposal_{T^c}(\history' \mid \history),
+\end{eqnarray*}
+and each chain remains detailed-balanced for its own tempered target
+$\targetdistribution_{T^c}$.  Hot chains with $T_{\indelterm}^c > 1$
+propose more-diverse alignments (flatter indel transitions have higher
+I, D, and short-fragment escape probabilities); hot chains with
+$T_{\subterm}^c > 1$ propose more-diverse match emissions (flatter
+substitution column profiles are less peaked).
+
+\paragraph{Swap proposals.}
+Every $\mbox{\tt swapInterval}$ iterations we attempt all adjacent
+swaps $(c, c{+}1)$ for $c = 1, \dots, N{-}1$.  Each swap exchanges the
+current states of chains $c$ and $c{+}1$ and is accepted with
+log-probability
+\begin{eqnarray*}
+  \log \alpha_{\mbox{swap}}
+  & = & \left( \frac{1}{T_{\indelterm}^c} - \frac{1}{T_{\indelterm}^{c+1}} \right)
+        \bigl( f_{\indelterm}(\history_{c+1}) - f_{\indelterm}(\history_c) \bigr) \\
+  &   & {} + \left( \frac{1}{T_{\subterm}^c} - \frac{1}{T_{\subterm}^{c+1}} \right)
+        \bigl( f_{\subterm}(\history_{c+1}) - f_{\subterm}(\history_c) \bigr),
+\end{eqnarray*}
+where $f_{\indelterm}$ and $f_{\subterm}$ are the \emph{untempered}
+($T=1$) likelihood factors.  This is the standard MC${}^3$ criterion
+\cite{HukushimaNemoto1996} extended to two independent tempering
+directions: the swap proposal is symmetric, and the proposal-density
+cross-product cancels independently within each factor because the
+indel and substitution components are conditionally independent given
+the alignment.  Detailed balance for the cold chain is preserved
+because (i) the swap step is detailed-balanced for the joint
+distribution $\prod_c \targetdistribution_{T^c}$, and (ii) marginalising
+over hot chains recovers $\targetdistribution_{T^1} =
+\targetdistribution$.
+
+\paragraph{Recommended ladders.}
+A common default is geometric in each axis,
+$T_{\indelterm}^c = \rho_{\indelterm}^{c-1}$ and
+$T_{\subterm}^c = \rho_{\subterm}^{c-1}$, with $\rho \in [2, 4]$.  The
+cost is linear in $N$ chains; with $N = 4$ rungs and $\rho = 2$ each
+iteration costs $4{\times}$ a single-chain iteration.  The
+$\mbox{\tt swapInterval}$ should ideally divide both the thinning
+interval and any other observation interval to avoid trace records
+landing at block boundaries.  Choosing $\rho_{\indelterm} =
+\rho_{\subterm}$ recovers the model-wide form; choosing
+$\rho_{\indelterm} = 1$ (so $T_{\indelterm}^c \equiv 1$) recovers
+substitution-only tempering, the most cost-bounded option.
 
 
 \subsection{Forward simulation from the prior}
