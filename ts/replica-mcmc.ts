@@ -33,7 +33,7 @@ import * as fs from 'fs';
 import { Integer, Real } from './mathutil';
 import { History } from './history';
 import { TKF92Params } from './tkf';
-import { makeTKFLogLikelihood } from './mcmc';
+import { makeTKFLogLikelihoodComponents } from './mcmc';
 import {
     MCMCConfig, MCMCMoveWeights, MCMCTrace, runMCMC,
 } from './mcmc-runner';
@@ -58,8 +58,21 @@ export interface ReplicaMCMCConfig {
      * Temperature ladder.  `temperatures[0]` must equal 1 (the cold /
      * target chain).  Recommended geometric, e.g. `[1, 2, 4, 8]`.  The
      * cost is linear in `temperatures.length`.
+     *
+     * Legacy "model-wide" form: a single `number[]` applies the same
+     * temperature to both substitution and indel sides on each chain
+     * (equivalent to `T_sub = T_indel = temperatures[c]` per LaTeX
+     * §"Tempered MCMC and replica exchange").  Use this only when you
+     * want exact backward compatibility with the pre-separable scheme.
+     *
+     * Separable form: an object `{ sub, indel }` where each is a length-N
+     * array giving the substitution-side and indel-side temperatures
+     * independently per chain.  Both arrays must start with 1 (cold
+     * chain at the target).  Holding `indel: [1, ..., 1]` and ramping
+     * `sub` only is the recommended setup for diverged-substitution
+     * targets with bounded ancestral sequence length.
      */
-    temperatures: Real[];
+    temperatures: Real[] | { sub: Real[]; indel: Real[] };
     /** Iterations between swap attempts.  Should divide `numIterations`
      *  and ideally also `thinning` to avoid losing trace records at
      *  block boundaries. */
@@ -213,16 +226,29 @@ function applyBurnIn(trace: MCMCTrace, burnInIterations: Integer, thinning: Inte
     trace.sampledHistories = trace.sampledHistories.slice(burnSamples);
 }
 
+/** Normalises the union-typed `temperatures` field to two parallel arrays. */
+function resolveTemperatures(t: Real[] | { sub: Real[]; indel: Real[] }): { sub: Real[]; indel: Real[] } {
+    if (Array.isArray(t)) {
+        // Legacy form: same temperature applies to both sides.
+        return { sub: [...t], indel: [...t] };
+    }
+    return { sub: [...t.sub], indel: [...t.indel] };
+}
+
 export function runReplicaMCMC(
     initialHistory: History, config: ReplicaMCMCConfig,
 ): ReplicaMCMCResult {
-    const N = config.temperatures.length;
+    const { sub: Tsub, indel: Tind } = resolveTemperatures(config.temperatures);
+    if (Tsub.length !== Tind.length) {
+        throw new Error(`runReplicaMCMC: temperatures.sub and temperatures.indel must have equal length; got ${Tsub.length} vs ${Tind.length}`);
+    }
+    const N = Tsub.length;
     if (N < 1) {
         throw new Error('runReplicaMCMC: temperatures must be non-empty');
     }
-    if (config.temperatures[0] !== 1) {
+    if (Tsub[0] !== 1 || Tind[0] !== 1) {
         throw new Error(
-            `runReplicaMCMC: temperatures[0] must equal 1 (the cold chain); got ${config.temperatures[0]}`,
+            `runReplicaMCMC: cold chain must have T_sub = T_indel = 1; got (${Tsub[0]}, ${Tind[0]})`,
         );
     }
     if (config.swapInterval <= 0) {
@@ -257,18 +283,21 @@ export function runReplicaMCMC(
         for (let i = 0; i < N - 1; i++) swapStats.push({ i, accepted: 0, proposed: 0 });
     }
 
-    // Untempered logP target, used for swap-acceptance calculation only.
-    const untemperedLogTarget = makeTKFLogLikelihood({ ...config.params, temperature: 1 });
+    // Untempered indel and sub likelihood components, used for the two-term
+    // swap acceptance criterion (LaTeX §"Tempered MCMC and replica exchange").
+    const untemperedComponents = makeTKFLogLikelihoodComponents({ ...config.params, temperature: 1, temperatureSub: 1, temperatureIndel: 1 });
 
     let totalIterDone = config.resumeIter ?? 0;
     while (totalIterDone < config.numIterations) {
         const block = Math.min(config.swapInterval, config.numIterations - totalIterDone);
 
-        // Run each chain for `block` iterations at its temperature.
+        // Run each chain for `block` iterations at its (T_sub, T_indel) pair.
         for (let c = 0; c < N; c++) {
             const chainParams: TKF92Params = {
                 ...config.params,
-                temperature: config.temperatures[c],
+                temperature: undefined,  // override any legacy field
+                temperatureSub: Tsub[c],
+                temperatureIndel: Tind[c],
             };
             const subConfig: MCMCConfig = {
                 seed: config.seed + c * 1_000_003 + totalIterDone * 31,
@@ -292,15 +321,24 @@ export function runReplicaMCMC(
 
         // Attempt adjacent swaps.  Skip if we've finished all iterations.
         if (totalIterDone < config.numIterations + block) {
-            const untempered: Real[] = chainHistories.map(h => untemperedLogTarget(h));
+            const fInd: Real[] = new Array(N);
+            const fSub: Real[] = new Array(N);
+            for (let c = 0; c < N; c++) {
+                const { logIndel, logSub } = untemperedComponents(chainHistories[c]);
+                fInd[c] = logIndel;
+                fSub[c] = logSub;
+            }
             for (let c = 0; c < N - 1; c++) {
-                const Tc = config.temperatures[c];
-                const Tnext = config.temperatures[c + 1];
-                const logHR = (1 / Tc - 1 / Tnext) * (untempered[c + 1] - untempered[c]);
+                // Two-term swap criterion: separate cross-products for indel
+                // and sub components (LaTeX §"Tempered MCMC and replica exchange").
+                const logHR_ind = (1 / Tind[c] - 1 / Tind[c + 1]) * (fInd[c + 1] - fInd[c]);
+                const logHR_sub = (1 / Tsub[c] - 1 / Tsub[c + 1]) * (fSub[c + 1] - fSub[c]);
+                const logHR = logHR_ind + logHR_sub;
                 swapStats[c].proposed += 1;
                 if (Math.log(swapRng()) < logHR) {
                     [chainHistories[c], chainHistories[c + 1]] = [chainHistories[c + 1], chainHistories[c]];
-                    [untempered[c], untempered[c + 1]] = [untempered[c + 1], untempered[c]];
+                    [fInd[c], fInd[c + 1]] = [fInd[c + 1], fInd[c]];
+                    [fSub[c], fSub[c + 1]] = [fSub[c + 1], fSub[c]];
                     swapStats[c].accepted += 1;
                 }
             }

@@ -99,7 +99,13 @@ function main(): void {
     process.stderr.write(`[${progressLabel}] ${hasCheckpoint ? 'resuming from' : 'starting'} (iter=0/${config.numIterations}, ckpt=${snapshotPath})\n`);
     const chainT0 = Date.now();
     let samples: History[];
-    if (config.temperatures && config.temperatures.length > 1) {
+    // Detect replica mode: either legacy number[] of length > 1, or the
+    // separable { sub, indel } form (assumed to be non-trivial when set).
+    const tempsField = config.temperatures;
+    const useReplica = !!tempsField && (
+        Array.isArray(tempsField) ? tempsField.length > 1 : tempsField.sub.length > 1
+    );
+    if (useReplica) {
         if (config.swapInterval === undefined || config.swapInterval <= 0) {
             throw new Error('temperatures requires swapInterval > 0');
         }
@@ -113,7 +119,7 @@ function main(): void {
             thinning: config.thinning,
             logScaleBound: config.logScaleBound,
             burnIn: config.burnIn,
-            temperatures: config.temperatures,
+            temperatures: tempsField!,
             swapInterval: config.swapInterval,
             snapshotPath,
             snapshotInterval,

@@ -21,28 +21,63 @@ export type TKF92IndelParams = {
  * Combined parameters for the TKF92 model including both substitution
  * and indel components.
  *
- * `temperature` (default 1) is used by replica-tempered MCMC kernels.  It
- * is a "model-wide" temperature: every per-step log-probability the model
- * contributes — transition log-weights, emission log-weights, the
- * Felsenstein column log-probability, and the per-node marginal-length
- * log-probability — gets scaled by `1 / temperature`.  Equivalently,
- * each probability `p` becomes `p^(1/T)` before being multiplied into a
- * path or history weight.  At `T = 1` (or undefined) behaviour is
- * bit-for-bit identical to the untempered model.  At `T > 1` the model
- * flattens, raising proposal-density probability of moves like ID-state
- * insertion in the triad HMM, which is what lets hot chains escape
- * empty-state traps and similar slow-mixing regions.
+ * **Tempering** (see LaTeX §"Tempered MCMC and replica exchange") is
+ * controlled by two optional fields:
  *
- * The replica-tempered kernel in `ts/replica-mcmc.ts` runs N chains at a
- * ladder of temperatures and swaps adjacent chains' states with the
- * standard MC³ acceptance criterion, computed on the *untempered*
- * target.  See `runReplicaMCMC`.
+ *   - `temperatureIndel` scales every per-step probability on the
+ *     **indel side** of the likelihood: joint pair HMM transitions,
+ *     triad HMM transitions, and the marginal-length
+ *     distribution {@link tkf92RootLengthLogProb}.  At `T_ind > 1`,
+ *     transitions toward I, D, and short-fragment states become more
+ *     probable, so hot chains propose more-diverse alignments — at
+ *     the cost of inflated ancestral-sequence lengths (Pair-HMM DP
+ *     cost grows as $O(L^2)$ per branch).
+ *
+ *   - `temperatureSub` scales every per-step probability on the
+ *     **substitution side**: the substitution matrix Q (equivalently
+ *     the column profiles in Felsenstein) and the per-match
+ *     emissions in the joint pair HMM.  At `T_sub > 1`, match
+ *     emissions become less peaked, so hot chains tolerate more
+ *     divergent substitutions — without inflating sequence lengths.
+ *
+ * Both default to 1 (untempered).  The legacy `temperature` field, if
+ * set, supplies a fallback for either of the above when they are
+ * unset — i.e., `temperature: T` is equivalent to
+ * `temperatureSub: T, temperatureIndel: T` (the model-wide form).
+ *
+ * The replica-tempered kernel in `ts/replica-mcmc.ts` runs N chains at
+ * independent ladders of `(T_sub^c, T_ind^c)` and swaps adjacent chains'
+ * states with a two-term MC³ acceptance criterion computed on the
+ * untempered indel and substitution likelihood factors separately.
  */
 export type TKF92Params = {
     sub: RateMatrix; // substitution rate matrix
     indel: TKF92IndelParams;
-    temperature?: Real;  // default undefined ≡ 1; >= 1 means flatter
+    /** Substitution-side temperature; scales Q, column profiles, and
+     *  Pair-HMM match emissions.  Default 1.  See type-doc above. */
+    temperatureSub?: Real;
+    /** Indel-side temperature; scales joint pair HMM transitions, triad
+     *  HMM transitions, and marginal-length probability.  Default 1.
+     *  See type-doc above. */
+    temperatureIndel?: Real;
+    /** Legacy "model-wide" temperature — equivalent to setting both
+     *  `temperatureSub` and `temperatureIndel` to this value.  Lower
+     *  precedence than the dedicated fields (an explicit
+     *  `temperatureSub` overrides this). */
+    temperature?: Real;
 };
+
+/** Resolves the effective substitution-side temperature from a TKF92Params
+ *  object: prefers `temperatureSub`, falls back to `temperature`, else 1. */
+export function getTempSub(p: { temperatureSub?: Real; temperature?: Real }): Real {
+    return p.temperatureSub ?? p.temperature ?? 1;
+}
+
+/** Resolves the effective indel-side temperature from a TKF92Params
+ *  object: prefers `temperatureIndel`, falls back to `temperature`, else 1. */
+export function getTempIndel(p: { temperatureIndel?: Real; temperature?: Real }): Real {
+    return p.temperatureIndel ?? p.temperature ?? 1;
+}
 
 /** Apply model-tempering `p -> p^(1/T)` to a 2D matrix of probabilities.
  *  At `T = 1` (or undefined) returns the input unchanged (no allocation).
@@ -267,9 +302,10 @@ export class TKF92JointPairHMM extends SmidePairHMM {
         // the raw TKF91 log values.
         for (let j = 0; j < 5; j++) logT[SmideStateIndex.SmideStateS][j] = logTKF91[SmideStateIndex.SmideStateS][j];
 
-        // Optional model-wide temperature: logT → logT / T.
-        if (params.temperature !== undefined && params.temperature !== 1) {
-            const invT = 1 / params.temperature;
+        // Indel-side tempering on transitions: logT → logT / T_indel.
+        const T_ind = getTempIndel(params);
+        if (T_ind !== 1) {
+            const invT = 1 / T_ind;
             for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) {
                 logT[i][j] = logT[i][j] === NINF ? NINF : logT[i][j] * invT;
             }
@@ -285,13 +321,14 @@ export class TKF92JointPairHMM extends SmidePairHMM {
         const logMatch: Real[][] = Array.from({ length: A }, (_, i) =>
             Array.from({ length: A }, (_, j) =>
                 logPi[i] === NINF || logExpQt[i][j] === NINF ? NINF : logPi[i] + logExpQt[i][j]));
-        // Tempering: log p / T.
+        // Substitution-side tempering on emissions: log p / T_sub.
+        const T_sub = getTempSub(params);
         const temperLog2D = (m: Real[][]): Real[][] =>
-            params.temperature === undefined || params.temperature === 1 ? m :
-            m.map(row => row.map(x => x === NINF ? NINF : x / params.temperature!));
+            T_sub === 1 ? m :
+            m.map(row => row.map(x => x === NINF ? NINF : x / T_sub));
         const temperLog1D = (v: Real[]): Real[] =>
-            params.temperature === undefined || params.temperature === 1 ? v :
-            v.map(x => x === NINF ? NINF : x / params.temperature!);
+            T_sub === 1 ? v :
+            v.map(x => x === NINF ? NINF : x / T_sub);
         this.setLogEmissionProbabilities(
             temperLog2D(logMatch),
             temperLog1D(logPi),
@@ -760,9 +797,13 @@ export class TriadHMM implements PairHMM {
 
         // Model-wide temperature (legacy hook; default T=1 leaves the
         // matrix unchanged).  Tempering acts as `p → p^(1/T)`, i.e.
-        // `logp → logp/T`.  Apply uniformly to all triad-level transitions.
-        if (params.temperature !== undefined && params.temperature !== 1) {
-            const invT = 1 / params.temperature;
+        // Indel-side tempering at the triad transition level: logp → logp / T_indel.
+        // Triad transitions live entirely on the indel side of the likelihood —
+        // emissions are deterministic mid-alphabet symbols, not residue
+        // emissions — so no T_sub scaling enters here.
+        const T_ind_triad = getTempIndel(params);
+        if (T_ind_triad !== 1) {
+            const invT = 1 / T_ind_triad;
             for (let i = 0; i < N; i++) {
                 for (let j = 0; j < N; j++) {
                     this.tLog[i][j] = this.tLog[i][j] === NINF ? NINF : this.tLog[i][j] * invT;
