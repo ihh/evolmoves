@@ -3480,19 +3480,57 @@ prior factor.
 
 \paragraph{Why two temperatures?}
 The two-temperature scheme generalises the standard one-temperature
-(model-wide) form, but is not introduced for generality alone.  Model-
-wide tempering at large $T_c$ has a pathological failure mode on
+(model-wide) form, but is not introduced for generality alone.
+Model-wide tempering at large $T_c$ has a pathological failure mode on
 strongly-indel-driven targets: the joint pair HMM's transition
-probabilities $t_{\mathtt{IM}}, t_{\mathtt{MI}}, t_{\mathtt{MD}}$ all rise toward
-$t_{\mathtt{MM}}$, so the expected geometric tail of insertions and
-deletions per branch grows super-exponentially in $T_c$.  This drives
-ancestral sequence lengths far beyond the equilibrium of the
-underlying TKF92 process; per-branch Pair-HMM dynamic-programming cost
-scales as $O(\len^2)$ in those inflated lengths, and swap acceptance
-between adjacent hot rungs crashes because their typical sets have
-diverged from the cold chain's typical set.  Holding
-$T_{\indelterm}^c = 1$ on every chain decouples substitution-mode
-bridging from this indel-length runaway.
+probabilities $t_{\mathtt{IM}}, t_{\mathtt{MI}}, t_{\mathtt{MD}}$ all rise
+toward $t_{\mathtt{MM}}$, so the expected geometric tail of insertions
+and deletions per branch grows quickly in $T_c$.
+
+A closed-form lower bound on the inflation comes from the
+marginal-length term alone.  The TKF92 equilibrium length distribution
+is geometric in $\nu = \fragext + (1-\fragext)\kappa$ (with $\kappa =
+\insrate/\delrate$, see \secref{tkfeqmlen}), so tempering
+$\rootlengthprob$ by $1/T_{\indelterm}$ yields a re-normalised
+geometric distribution with parameter $\nu^{1/T_{\indelterm}}$ and
+expected sequence length
+\begin{eqnarray*}
+  E[\len \mid T_{\indelterm}]
+  & = & \frac{\nu^{1/T_{\indelterm}}}{1 - \nu^{1/T_{\indelterm}}}.
+\end{eqnarray*}
+For $\nu$ close to 1 (high indel rates, $\kappa \to 1$), Taylor
+expansion gives $E[\len \mid T_{\indelterm}] \approx T_{\indelterm}
+\cdot \nu / (1-\nu)$, i.e.\ expected length grows approximately
+linearly in $T_{\indelterm}$.
+
+Empirically, the realised inflation can be much larger.  Tempering the
+HMM \emph{transition matrix} on top of the marginal-length term
+amplifies the geometric tail of each match-block, because raising the
+M-self-loop weight $t_{\mathtt{MM}}^{1/T_{\indelterm}}$ towards $1$
+moves it closer to 1 disproportionately faster than the much smaller
+M$\to$E exit weight (small $x$ are far from 1, so $x^{1/T}$ rises
+faster).  On a high-$\kappa$ fixture ($\nu = 0.99$, leaves of
+length~$\sim 55$), running an MC$^3$ ladder at $T_c = [1, 2, 4, 8]$
+under model-wide tempering produced ancestral sequence lengths of
+roughly $55$, $55$, $1500$, $13000$ on the four rungs — i.e.\ a
+$\sim 200\times$ inflation factor on the $T_c = 8$ rung against a
+marginal-only prediction of $\sim 8\times$.  An empirical fit at this
+$\nu$ suggests an additional $T_{\indelterm}^{\alpha-1}$ amplification
+with $\alpha \approx 2.5$--$3$.
+
+Per-branch Pair-HMM dynamic-programming cost scales as $O(\len^2)$ in
+the inflated lengths, and swap acceptance between adjacent hot rungs
+collapses because their typical sets have diverged from the cold
+chain's typical set.  Holding $T_{\indelterm}^c = 1$ on every chain
+decouples substitution-mode bridging from this indel-length runaway.
+
+For practical ladder design, the lesson is that closed-form predictions
+based on the marginal-length term alone are only a lower bound on the
+inflation when $\nu$ is close to 1.  In that regime one should either
+(i) set $T_{\indelterm}^c \equiv 1$ and temper only on the substitution
+side, or (ii) run a short pilot at each candidate $T_{\indelterm}$ and
+admit only those rungs whose sampled $\max_n \len_n$ stays within a
+budgeted multiple of the cold-chain equilibrium length.
 
 \paragraph{Tempered proposals.}
 The same per-chain temperatures apply to the proposal kernels:
