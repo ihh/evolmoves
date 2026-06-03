@@ -124,6 +124,7 @@ function main(): void {
             snapshotPath,
             snapshotInterval,
             alphabet: DNA_ALPHABET,
+            maxInternalSeqLenRatio: config.maxInternalSeqLenRatio,
         };
         const result = hasCheckpoint
             ? resumeReplicaMCMC(snapshotPath, replicaConfig)
@@ -146,6 +147,7 @@ function main(): void {
             snapshotInterval,
             errorSnapshotPath,
             alphabet: DNA_ALPHABET,
+            maxInternalSeqLenRatio: config.maxInternalSeqLenRatio,
         };
         const result = hasCheckpoint
             ? resumeMCMC(snapshotPath, mcmcConfig)

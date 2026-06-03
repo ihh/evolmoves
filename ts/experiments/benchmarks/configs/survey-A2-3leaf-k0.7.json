@@ -1,0 +1,25 @@
+{
+    "name": "survey-A2-3leaf-k0.7",
+    "description": "Survey Phase A.2: 3-leaf DNA, κ=0.7 (λ=0.35, μ=0.5). Single-chain truth-init. Smallest fixture with measurable topology multimodality (3 unrooted 3-leaf trees).",
+    "R": 4,
+    "nLeaves": 3,
+    "treeHeight": 1.0,
+    "lambda": 0.35,
+    "mu": 0.5,
+    "r": 0.5,
+    "numIterations": 5000,
+    "burnIn": 1000,
+    "thinning": 50,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.5,
+        "branchSlide": 0.5
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.5,
+    "seedBase": 20260603,
+    "numChains": 1
+}
