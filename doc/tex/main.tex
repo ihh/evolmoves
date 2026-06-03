@@ -3584,17 +3584,38 @@ over hot chains recovers $\targetdistribution_{T^1} =
 \targetdistribution$.
 
 \paragraph{Recommended ladders.}
-A common default is geometric in each axis,
-$T_{\indelterm}^c = \rho_{\indelterm}^{c-1}$ and
-$T_{\subterm}^c = \rho_{\subterm}^{c-1}$, with $\rho \in [2, 4]$.  The
-cost is linear in $N$ chains; with $N = 4$ rungs and $\rho = 2$ each
-iteration costs $4{\times}$ a single-chain iteration.  The
+We parameterise each axis as geometric in log temperature:
+\[
+T_{\indelterm}^c \;=\; 2^{s_{\indelterm}(c-1)},
+\qquad
+T_{\subterm}^c \;=\; 2^{s_{\subterm}(c-1)},
+\]
+where $s_{\indelterm}, s_{\subterm} \geq 0$ are doublings per rung (the
+common convention; the equivalent ``rungs per doubling''
+$S_\bullet = 1/s_\bullet$ is also used in some of the project's
+experiment configs).  Setting $s_\bullet = 0$ disables tempering on
+that axis; $s_\bullet = 1$ doubles the temperature at every rung
+($T = 1, 2, 4, 8, \dots$); $s_\bullet \in (0, 0.5]$ gives gentle
+ladders ($s = 0.5$ yields $T = 1, \sqrt{2}, 2, 2\sqrt{2}, \dots$).
+The cost of running $N$ rungs is linear in $N$.  The
 $\mbox{\tt swapInterval}$ should ideally divide both the thinning
 interval and any other observation interval to avoid trace records
-landing at block boundaries.  Choosing $\rho_{\indelterm} =
-\rho_{\subterm}$ recovers the model-wide form; choosing
-$\rho_{\indelterm} = 1$ (so $T_{\indelterm}^c \equiv 1$) recovers
-substitution-only tempering, the most cost-bounded option.
+landing at block boundaries.
+
+Optimal-scaling theory \cite{AtchadeRobertsRosenthal2011} suggests
+spacing the rungs so that the average proportion of accepted
+temperature swaps is approximately $0.234$.  In the present scheme
+that gives two design knobs: $s_{\subterm}$ controls the per-rung
+substitution-likelihood gap, $s_{\indelterm}$ controls the per-rung
+indel-likelihood gap, and the two-axis swap acceptance is
+sub--indel additive (see ``Swap proposals'' above).  Practical
+recipe: start with $s_{\indelterm} = 0$ (the most cost-bounded
+option), tune $s_{\subterm}$ until per-pair swap acceptance is
+in the $0.20$--$0.30$ window; if that ladder fails to bridge known
+mode-pairs even at sensible $s_{\subterm}$, introduce a small
+$s_{\indelterm}$ with the hard sequence-length cap (next paragraph)
+as a safety net.  Choosing $s_{\indelterm} = s_{\subterm}$ recovers
+the model-wide form.
 
 \paragraph{Hard cap on internal sequence lengths.}
 As a pragmatic safety net against indel-length runaway, the MCMC
