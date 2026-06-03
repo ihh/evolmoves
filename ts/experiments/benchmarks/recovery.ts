@@ -29,7 +29,7 @@ import { Node, Tree, BranchKey, BranchLengthMap, makeBranchKey, parseBranch, Get
 import { NodeNameMap, MSA, MSAColumn } from '../../msa';
 import { History, BuildMSA, isValidHistory } from '../../history';
 import { TKF92Params } from '../../tkf';
-import { DenseRateMatrix } from '../../submat';
+import { DenseRateMatrix, denseRateMatrixFromJSON } from '../../submat';
 import { Alphabet, createDummyAlphabetMapping } from '../../sequence';
 import { MCMCMoveWeights } from '../../mcmc-runner';
 import { SimulateHistory } from '../../simulator';
@@ -74,6 +74,34 @@ export function buildDnaTkfParams(
     }
     matrix.setNegativeDiagonal();
     return { sub: matrix, indel: { lambda, mu, r } };
+}
+
+const proteinAlphabet: Alphabet = 'arndcqeghilkmfpstwyv'.split('');
+
+let _cachedLGMatrix: DenseRateMatrix | null = null;
+function loadLGRateMatrix(): DenseRateMatrix {
+    if (_cachedLGMatrix !== null) return _cachedLGMatrix;
+    // Resolve lg.json relative to this source file (ts/experiments/benchmarks/recovery.ts)
+    // → tests/__data__/lg.json is the canonical fixture used elsewhere.
+    const lgPath = path.join(__dirname, '..', '..', '__tests__', '__data__', 'lg.json');
+    const json = JSON.parse(fs.readFileSync(lgPath, 'utf-8'));
+    _cachedLGMatrix = denseRateMatrixFromJSON(json);
+    return _cachedLGMatrix;
+}
+
+/**
+ * Build TKF92Params for a protein fixture using the LG substitution
+ * matrix.  Equilibrium frequencies are LG's empirical amino-acid
+ * frequencies (loaded from `ts/__tests__/__data__/lg.json`).
+ *
+ * Caches the loaded rate matrix at module scope to amortise the JSON
+ * parse + matrix construction across `R` replicates within a single
+ * harness invocation.
+ */
+export function buildProteinTkfParams(
+    lambda: Real, mu: Real, r: Real,
+): TKF92Params {
+    return { sub: loadLGRateMatrix(), indel: { lambda, mu, r } };
 }
 
 /**
@@ -184,6 +212,11 @@ export interface RecoveryConfig {
      *  `runMCMC`/`runReplicaMCMC` config.  See `MCMCConfig.maxInternalSeqLenRatio`
      *  and LaTeX §"Hard cap on internal sequence lengths". */
     maxInternalSeqLenRatio?: number;
+    /** Substitution alphabet.  Defaults to 'dna' (K80 with `lambda`, `mu`,
+     *  `r` for indels).  Setting 'protein' loads the LG matrix from
+     *  `ts/__tests__/__data__/lg.json` and uses it with the same TKF92
+     *  indel parameters. */
+    alphabet?: 'dna' | 'protein';
 }
 
 /** Reachable nodes from `start` in `tree`, NOT using `excludedEdge`.  Duplicate
@@ -381,7 +414,9 @@ function runChainWorker(
 export async function runRecovery(config: RecoveryConfig): Promise<RecoveryResult> {
     const replicates: RecoveryReplicate[] = [];
     const t0 = Date.now();
-    const params = buildDnaTkfParams(config.lambda, config.mu, config.r);
+    const params = config.alphabet === 'protein'
+        ? buildProteinTkfParams(config.lambda, config.mu, config.r)
+        : buildDnaTkfParams(config.lambda, config.mu, config.r);
     const logL = makeTKFLogLikelihood(params);
 
     const numChains = config.numChains ?? 1;

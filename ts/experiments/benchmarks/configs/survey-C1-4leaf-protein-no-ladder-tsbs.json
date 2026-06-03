@@ -1,0 +1,28 @@
+{
+    "name": "survey-C1-4leaf-protein-no-ladder-tsbs",
+    "description": "Survey Phase C.1: 4-leaf protein (LG matrix) at moderate indel rates λ=0.04, μ=0.05 (κ=0.8). No ladder; baseline mixing test. Protein equivalent of B.1/B.2. Tests whether 20-state alphabet + LG dynamics changes the mixing landscape vs DNA.",
+    "R": 4,
+    "nLeaves": 4,
+    "treeHeight": 1.0,
+    "lambda": 0.04,
+    "mu": 0.05,
+    "r": 0.5,
+    "numIterations": 5000,
+    "burnIn": 1000,
+    "thinning": 50,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.5,
+        "branchSlide": 0.5
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.5,
+    "seedBase": 20260603,
+    "numChains": 8,
+    "numDisplacedChains": 4,
+    "initPerturbationMoves": 5,
+    "alphabet": "protein"
+}

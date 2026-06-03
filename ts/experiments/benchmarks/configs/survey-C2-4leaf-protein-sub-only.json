@@ -1,0 +1,30 @@
+{
+    "name": "survey-C2-4leaf-protein-sub-only",
+    "description": "Survey Phase C.2: 4-leaf protein, sub-only T_sub=[1,1.5,2,3] (s_sub≈0.6), T_indel=[1,1,1,1]. Protein counterpart of B.3. The hypothesis being tested: 20-state alphabet's stronger per-column substitution signal may make sub-side tempering more effective (or less needed).",
+    "R": 4,
+    "nLeaves": 4,
+    "treeHeight": 1.0,
+    "lambda": 0.04,
+    "mu": 0.05,
+    "r": 0.5,
+    "numIterations": 5000,
+    "burnIn": 1000,
+    "thinning": 50,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.5,
+        "branchSlide": 0.5
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.5,
+    "seedBase": 20260603,
+    "numChains": 8,
+    "numDisplacedChains": 4,
+    "initPerturbationMoves": 5,
+    "alphabet": "protein",
+    "temperatures": { "sub": [1, 1.5, 2, 3], "indel": [1, 1, 1, 1] },
+    "swapInterval": 50
+}

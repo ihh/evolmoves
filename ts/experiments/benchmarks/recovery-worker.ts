@@ -25,12 +25,13 @@ import { SimulateHistory } from '../../simulator';
 import { robinsonFouldsDistance, effectiveSampleSize } from '../../diagnostics';
 import { makeTKFLogLikelihood } from '../../mcmc';
 import {
-    RecoveryConfig, buildDnaTkfParams, randomBifurcatingTree, displaceHistory,
+    RecoveryConfig, buildDnaTkfParams, buildProteinTkfParams, randomBifurcatingTree, displaceHistory,
 } from './recovery';
 
 watchParent();
 
 const DNA_ALPHABET = ['A', 'C', 'G', 'T'];
+const PROTEIN_ALPHABET = 'arndcqeghilkmfpstwyv'.split('');
 
 interface JobSpec {
     config: RecoveryConfig;
@@ -51,7 +52,10 @@ function main(): void {
     const job: JobSpec = JSON.parse(process.argv[2]);
     const { config, replicateIdx: r, chainIdx: c, outputPath } = job;
 
-    const params = buildDnaTkfParams(config.lambda, config.mu, config.r);
+    const params = config.alphabet === 'protein'
+        ? buildProteinTkfParams(config.lambda, config.mu, config.r)
+        : buildDnaTkfParams(config.lambda, config.mu, config.r);
+    const ALPHABET = config.alphabet === 'protein' ? PROTEIN_ALPHABET : DNA_ALPHABET;
     const logL = makeTKFLogLikelihood(params);
 
     // Regenerate truth deterministically (same code as parent).
@@ -123,7 +127,7 @@ function main(): void {
             swapInterval: config.swapInterval,
             snapshotPath,
             snapshotInterval,
-            alphabet: DNA_ALPHABET,
+            alphabet: ALPHABET,
             maxInternalSeqLenRatio: config.maxInternalSeqLenRatio,
         };
         const result = hasCheckpoint
@@ -146,7 +150,7 @@ function main(): void {
             snapshotPath,
             snapshotInterval,
             errorSnapshotPath,
-            alphabet: DNA_ALPHABET,
+            alphabet: ALPHABET,
             maxInternalSeqLenRatio: config.maxInternalSeqLenRatio,
         };
         const result = hasCheckpoint
