@@ -155,6 +155,11 @@
 \newcommand\pairemitprob{{\tt PairAlignEmitProb}}
 \newcommand\pairprob{{\tt PairAlignProb}}
 \newcommand\eliminatestates{{\tt EliminateStates}}
+% Numerical primitives used by §"Calculations in log space".
+\newcommand\expm{\mbox{\tt expm1}}        % expm1(x) = e^x - 1
+\newcommand\logonemexp{\mbox{\tt log1mexp}} % log1mexp(x) = log(1 - exp(-x)) for x > 0
+\newcommand\logsumexpop{\mbox{\tt logsumexp}}
+\newcommand\eps{\varepsilon}
 \newcommand\forwardlikelihood{{\tt ForwardLikelihood}}
 \newcommand\forwardmatrix{{\tt ForwardMatrix}}
 \newcommand\forwardtraceback{{\tt ForwardTraceback}}
@@ -1535,6 +1540,7 @@ See \algoref{RestoreNull}.
 \subsection{The TKF91 and TKF92 models}
 
 \subsubsection{TKF91 model transition probabilities}
+\seclabel{tkftransitions}
 \index{\tkfprobabilities}
 
 These probabilities were first derived for the TKF91 model \cite{ThorneEtAl91},
@@ -1997,18 +2003,113 @@ arrange for insert and delete states to share the same emission structure;
 the joint pair HMM (\secref{tkfjoint}) is the canonical case.
 
 \subsubsection{Calculations in log space}
+\seclabel{logspace}
 
-The dynamic programming recursions in \secref{felsenstein} and \secref{forward}
-are vulnerable to underflow, and should be performed in log space.
-Indeed, all later probability calculations (i.e. model likelihoods etc)
-should stay in log space for stability.
+All probability-product computations in this document must be carried
+out in log space.  The reason is twofold: dynamic-programming
+recursions (\secref{felsenstein}, \secref{forward}) naturally
+accumulate path products whose magnitude vanishes faster than
+double-precision floating-point can represent (the familiar argument),
+and several individual matrix entries that appear inside those
+products are themselves subnormal in real-form floating-point at the
+branch lengths the MCMC kernel routinely visits.  Computing those
+entries via $\log(\text{real form})$ loses all precision; they must
+be computed directly from log-space identities.
 
-The construction of $\bf t^{\mbox{TKF92}}$ in \secref{tkftriad} also requires
-log space: each Rule 3 (combined $Y+Z$) entry is a product of TKF91 joint and
-conditional transitions, so the triad can underflow to floating-point zero
-even when neither individual branch did. Chains can therefore enter states
-that are legal under each single-branch model but whose composed triad entry
-is unrepresentable, breaking downstream path-transition products.
+\paragraph{TKF91 probabilities.}
+The base probabilities $\alpha, \beta, \gamma$ of
+\secref{tkftransitions} have the following log-space identities,
+valid for all $\ell \geq 0$.  Let $\eps > 0$ be a small parameter
+chosen to bound the loss of significance in the closed-form
+expressions for $\gamma$ and $1{-}\gamma$ at small $\delrate \ell$
+(see below for choice).
+
+\begin{eqnarray*}
+  \log \alpha       & = & -\delrate \ell \\
+  \log (1 - \alpha) & = & \log\bigl(-\expm\bigl(-\delrate \ell\bigr)\bigr)
+                          \;\;=\;\; \logonemexp(\delrate \ell) \\
+  \log \beta        & = & \log \insrate \;+\; \log\bigl(-\expm\bigl(-(\delrate - \insrate) \ell\bigr)\bigr)
+                          \;-\; \log D \\
+  \log (1 - \beta)  & = & \log(\delrate - \insrate) \;-\; \log D \\
+  \log \gamma       & = & \begin{cases}
+                          \log\bigl( 1 - \delrate \beta / (\insrate (1 - \alpha)) \bigr) & \delrate \ell \geq \eps \\
+                          \log \insrate + \log \ell - \log 2 & \delrate \ell < \eps
+                          \end{cases} \\
+  \log (1 - \gamma) & = & \begin{cases}
+                          \log\bigl( \delrate \beta / (\insrate (1 - \alpha)) \bigr) & \delrate \ell \geq \eps \\
+                          -\insrate \ell / 2 & \delrate \ell < \eps
+                          \end{cases}
+\end{eqnarray*}
+where $D = (\delrate - \insrate) + \insrate \cdot (-\expm(-(\delrate - \insrate) \ell))$
+is the denominator of the closed-form $\beta$.
+
+The Taylor regime at $\delrate \ell < \eps$ is necessary because the
+closed form $\gamma = 1 - \delrate \beta / (\insrate (1-\alpha))$
+suffers catastrophic cancellation when both $\beta$ and $1{-}\alpha$
+are small.  The small-$\ell$ Taylor expansion of the GGI generator
+gives $\gamma \to \insrate \ell / 2$ and
+$1 - \gamma \to 1 - \insrate \ell / 2$, both exact to first order in
+$\ell$.
+
+For IEEE-754 double precision the natural choice is
+$\eps \approx \sqrt{u} = 10^{-8}$ where $u \approx 10^{-16}$ is the
+unit roundoff: this is the threshold at which first-order
+cancellation in the real-form numerator
+$\insrate (1{-}\alpha) - \delrate \beta$ destroys half the available
+significand bits, and below which the first-order Taylor expansion
+is more accurate than the closed form.
+
+\paragraph{Joint pair HMM transition matrix.}
+The TKF92 joint pair HMM transition matrix $\jointpairmatrix$
+(\secref{tkfjointmatrix}) must be built in log space \emph{directly},
+not by computing the real form and then taking $\log$.  At small
+$\ell$ the M{$\to$}D entry of the underlying TKF91 joint pair HMM has
+factor $(1 - \alpha) \approx \delrate \ell$, which is subnormal in
+real-form floating-point but representable in log.  The
+boundary-preserving $r$-correction (\secref{tkftriad}) is likewise
+applied in log space:
+\begin{eqnarray*}
+  \log t^{\mbox{TKF92}}_{ii}
+  & = & \logsumexpop\bigl(\log \fragext,\; \log(1 - \fragext) + \log t^{\mbox{TKF91}}_{ii}\bigr)
+        \quad \text{for non-terminal } i \\
+  \log t^{\mbox{TKF92}}_{ij}
+  & = & \log(1 - \fragext) + \log t^{\mbox{TKF91}}_{ij}
+        \quad \text{otherwise (including $i = j \in \{\triadstart, \triadend\}$)}
+\end{eqnarray*}
+
+\paragraph{Null-state elimination.}
+The algorithm \eliminatestates{} (\secref{NullStateElimination})
+operates on the triad transition matrix in log space.  Let
+$q = t^{\mbox{TKF92}}_{\insdel,\insdel}$ be the self-loop probability
+at the eliminated state.  The geometric sum is
+\begin{eqnarray*}
+  \log Q_{\mbox{sum}}
+  & = & \begin{cases}
+          -\logonemexp(-\log q) & 0 < q < 1 \\
+          0                      & q = 0 \\
+          -\infty                & q \geq 1
+        \end{cases}
+\end{eqnarray*}
+(the log of $1 / (1 - q)$), and the updated off-diagonal entries are
+\begin{eqnarray*}
+  \log t^{\prime}_{ij}
+  & = & \logsumexpop\bigl(\log t_{ij},\;
+                         \log t_{i, \insdel}
+                         + \log Q_{\mbox{sum}}
+                         + \log t_{\insdel, j}\bigr).
+\end{eqnarray*}
+
+\paragraph{Path probabilities.}
+Given a state path $\statepath$ through a Pair HMM, the log path-transition
+probability is
+\begin{eqnarray*}
+  \log \pathtransprob(\statepath)
+  & = & \sum_{k=0}^{|\statepath|-2} \log t_{\statepath_k, \statepath_{k+1}}
+\end{eqnarray*}
+read directly from the log-space transition matrix.  Any single
+$-\infty$ entry along the path makes the entire path log-probability
+$-\infty$, signalling that the proposal is unreachable under this
+model.
 
 \subsubsection{Hastings ratios and envelopes}
 
@@ -3234,6 +3335,97 @@ Then
 \end{eqnarray*}
 The proposal is symmetric, so the Hastings ratio is just
 $\prob{\history'} / \prob{\history}$.
+
+\subsubsection{Tempered MCMC and replica exchange}
+\seclabel{tempering}
+
+The target distribution $\targetdistribution$ concentrates probability
+mass on histories that are mutually consistent across all branches:
+across-branch alignments must compose, branch lengths must be
+plausible under the GGI prior on indel rates, and substitution paths
+must be Felsenstein-likely.  At long branch lengths and large numbers
+of leaves the modes are deep and well-separated, and single-chain
+MCMC can fail to bridge between them.
+
+We address this by running a parallel-tempering / replica-exchange
+ladder of $N$ chains at temperatures $T_1 < T_2 < \dots < T_N$ with
+$T_1 = 1$.  Each chain targets a tempered copy of $\targetdistribution$
+obtained by raising every per-step probability in the model to the
+power $1/T_c$:
+
+\begin{itemize}
+\item Each entry of the joint pair HMM transition matrix
+  $\jointpairmatrix(\ell)$ is replaced by its $1/T_c$ power.
+\item Each entry of the substitution matrix $\submat$ is replaced by
+  its $1/T_c$ power (equivalently, every column profile in
+  $\columnprofile$ is taken to that power).
+\item Each marginal-length contribution
+  $\rootlengthprob(\len_n \mid \ell, \insrate, \delrate, \fragext)$
+  is raised to the $1/T_c$ power.
+\end{itemize}
+
+We call this \emph{model-wide tempering}: every term that contributes
+to $\targetdistribution$ is tempered consistently, so the resulting
+chain still targets a coherent probability distribution
+$\targetdistribution_{T_c}(\history) \propto \targetdistribution(\history)^{1/T_c}$
+on the same state space.  Hot chains ($T_c > 1$) explore more freely
+because the modes are flatter; the cold chain ($T_1 = 1$) is the
+target chain and its trace is ``the answer''.
+
+\paragraph{Tempered proposals.}
+The same temperature $1/T_c$ applies to the per-step probabilities of
+the \emph{proposal} kernels as well as the target — specifically the
+joint pair HMM transition matrix used by $\samplepaths$ and
+$\alignnodes$, and the triad HMM used by $\samplemidpoint$.  This is
+the natural choice because those HMMs are derived from
+$\jointpairmatrix(\ell)$ and inherit the $1/T_c$ scaling
+automatically: the proposal distribution $\proposal$ on chain $c$ is
+the tempered target's natural Pair-HMM forward sampler, not the cold
+proposal applied to a tempered target.  The Metropolis-Hastings
+acceptance ratio on chain $c$ is therefore computed with the tempered
+proposal density on both numerator and denominator,
+\begin{eqnarray*}
+  \log \alpha
+  & = & \log \targetdistribution_{T_c}(\history')
+        - \log \targetdistribution_{T_c}(\history) \\
+  &   & {} + \log \proposal_{T_c}(\history \mid \history')
+        - \log \proposal_{T_c}(\history' \mid \history),
+\end{eqnarray*}
+and each chain remains detailed-balanced for its own tempered target
+$\targetdistribution_{T_c}$.  Hot chains therefore propose substantially
+more-diverse alignments and topologies — the flatter tempered transition
+matrix has higher I, D, and short-fragment escape probabilities — which
+is exactly the mechanism by which hot chains bridge modes that the cold
+chain cannot.
+
+\paragraph{Swap proposals.}
+Every $\mbox{\tt swapInterval}$ iterations we attempt all adjacent swaps
+$(c, c{+}1)$ for $c = 1, \dots, N{-}1$.  Each swap exchanges the current
+states of chains $c$ and $c{+}1$ and is accepted with log-probability
+\begin{eqnarray*}
+  \log \alpha_{\mbox{swap}}
+  & = & \left( \frac{1}{T_c} - \frac{1}{T_{c+1}} \right)
+        \bigl( \log\targetdistribution(\history_{c+1})
+              - \log\targetdistribution(\history_c) \bigr),
+\end{eqnarray*}
+where $\targetdistribution$ is the \emph{untempered} ($T=1$) target
+log-probability.  This is the standard MC${}^3$ criterion
+\cite{Geyer1991}: the swap proposal is symmetric, so the acceptance
+ratio reduces to the cross-product of inverse temperatures and
+untempered targets.  Detailed balance for the cold chain is preserved
+because (i) the swap step is detailed-balanced for the joint
+distribution $\prod_c \targetdistribution_{T_c}$, and (ii)
+marginalising over hot chains recovers
+$\targetdistribution_{T_1} = \targetdistribution$.
+
+\paragraph{Recommended ladders.}
+Geometric ladders $T_c = T_1 \cdot \rho^{c-1}$ with $\rho \in [2, 4]$
+are a common default.  The cost is linear in $N$; with $N = 4$ rungs
+and $\rho = 2$ each iteration costs $4{\times}$ a single-chain
+iteration, in exchange for an exponentially better mixing rate across
+deep modes.  The $\mbox{\tt swapInterval}$ should ideally divide both
+the thinning interval and any other observation interval to avoid trace
+records landing at block boundaries.
 
 \subsubsection{Full MCMC kernel}
 
