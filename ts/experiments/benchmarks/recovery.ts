@@ -179,6 +179,11 @@ export interface RecoveryConfig {
      *  `numIterations`; ideally also `thinning`.  Required when
      *  `temperatures` is set. */
     swapInterval?: Integer;
+    /** Hard cap on internal sequence length, expressed as a multiplier
+     *  of max leaf sequence length.  Forwarded to each chain's
+     *  `runMCMC`/`runReplicaMCMC` config.  See `MCMCConfig.maxInternalSeqLenRatio`
+     *  and LaTeX §"Hard cap on internal sequence lengths". */
+    maxInternalSeqLenRatio?: number;
 }
 
 /** Reachable nodes from `start` in `tree`, NOT using `excludedEdge`.  Duplicate

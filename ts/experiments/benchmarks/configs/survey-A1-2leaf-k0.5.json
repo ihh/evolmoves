@@ -1,0 +1,25 @@
+{
+    "name": "survey-A1-2leaf-k0.5",
+    "description": "Survey Phase A.1: smallest 2-leaf DNA fixture, κ=0.5 (λ=0.25, μ=0.5). Single-chain (no tempering), truth-init. Calibrates per-move acceptance + wallClockByMoveType + (f_ind, f_sub) variance on a fixture small enough to hand-check. Move weights include treeScale & branchSlide at 0.5 each (recovers within-basin BL mixing that all previous replica configs disabled).",
+    "R": 4,
+    "nLeaves": 2,
+    "treeHeight": 1.0,
+    "lambda": 0.25,
+    "mu": 0.5,
+    "r": 0.5,
+    "numIterations": 5000,
+    "burnIn": 1000,
+    "thinning": 50,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.5,
+        "branchSlide": 0.5
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.5,
+    "seedBase": 20260603,
+    "numChains": 1
+}
