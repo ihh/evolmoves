@@ -328,6 +328,7 @@
 \tableofcontents
 
 \section*{Notation quick reference}
+\addcontentsline{toc}{section}{Notation quick reference}
 
 This is a quick reference for symbols that recur across the document.
 The full alphabetical index at the back lists every defined symbol
@@ -3594,6 +3595,49 @@ landing at block boundaries.  Choosing $\rho_{\indelterm} =
 \rho_{\subterm}$ recovers the model-wide form; choosing
 $\rho_{\indelterm} = 1$ (so $T_{\indelterm}^c \equiv 1$) recovers
 substitution-only tempering, the most cost-bounded option.
+
+\paragraph{Hard cap on internal sequence lengths.}
+As a pragmatic safety net against indel-length runaway, the MCMC
+kernel can optionally enforce a hard cap on internal-node sequence
+lengths.  Specifically, let $\mathcal{L} \subseteq \nodeset$ denote
+the leaves of the tree (whose sequence lengths are observed and
+therefore fixed across all moves), and let $c_{\len} \geq 1$ be a
+chosen cap multiplier.  Replace the target with
+\begin{eqnarray*}
+\targetdistribution^\star(\history)
+& \propto & \targetdistribution(\history) \cdot
+  \mathbf{1}\!\left[\max_{n \in \nodeset \setminus \mathcal{L}} \len_n
+  \;\leq\; c_{\len} \cdot \max_{n \in \mathcal{L}} \len_n \right],
+\end{eqnarray*}
+and have every move kernel reject any proposal $\history'$ that
+violates the indicator.  Detailed balance for
+$\targetdistribution^\star$ is automatic given any kernel that is
+detailed-balanced for $\targetdistribution$: rejecting out-of-bounds
+proposals is equivalent to multiplying the proposal density by the
+same indicator on both numerator and denominator, which cancels
+within the bounded region.
+
+The cap distorts the posterior by removing the tail mass on histories
+with very long internal sequences.  For most targets this tail mass is
+negligible: ancestors with $\len_n \gg \max_{\mathcal{L}} \len_m$ require
+each branch to host more deletions than the equilibrium indel rate
+makes plausible.  Choosing $c_{\len} = 2$ rules out essentially nothing
+under typical TKF92 parameters but stops indel-length runaway dead.
+
+There are biological settings in which the cap does cut into genuine
+posterior mass and the user should either widen $c_{\len}$ or disable the
+cap altogether.  Examples include: multiple-domain protein families
+where the leaves share only a single homologous domain (the
+ancestral protein has all the other domains and may be much longer
+than the shortest leaf), retroelement-rich genomic regions where the
+ancestor contains a transposable element absent from many leaves,
+and conserved structural RNAs where one lineage has acquired large
+non-homologous helices.  In short, any case where the prior on indel
+rates and the leaf data jointly favour an ancestor much longer than
+the longest leaf will run into the cap.  A diagnostic that
+periodically reports the fraction of proposals rejected by the cap
+makes it straightforward to detect such regimes after the fact and
+re-run with a larger $c_{\len}$.
 
 
 \subsection{Forward simulation from the prior}

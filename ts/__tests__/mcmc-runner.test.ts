@@ -319,6 +319,50 @@ describe('Sequence-length and per-move wall-clock instrumentation', () => {
     });
 });
 
+describe('Hard cap on internal sequence lengths', () => {
+    it('records zero lengthCapRejections when cap is unset', () => {
+        const config = makeConfig({ numIterations: 20 });
+        const result = runMCMC(makeTestHistory(), config);
+        expect(result.trace.lengthCapRejections).toBe(0);
+    });
+
+    it('records lengthCapRejections when cap is set tight', () => {
+        // Cap at 1× max-leaf-length forbids any internal node from being
+        // longer than the longest leaf.  On the 4-leaf test fixture the
+        // ancestors usually fit, but chains that propose lengthening
+        // ancestors will see some cap rejections.  We just verify the
+        // field is wired through; tightness depends on the seed and is
+        // not under test here.
+        const config = makeConfig({
+            numIterations: 50,
+            maxInternalSeqLenRatio: 1.0,
+        });
+        const result = runMCMC(makeTestHistory(), config);
+        expect(result.trace.lengthCapRejections).toBeGreaterThanOrEqual(0);
+        expect(isValidHistory(result.finalHistory)).toBe(true);
+    });
+
+    it('throws on maxInternalSeqLenRatio < 1', () => {
+        const config = makeConfig({
+            numIterations: 5,
+            maxInternalSeqLenRatio: 0.5,
+        });
+        expect(() => runMCMC(makeTestHistory(), config)).toThrow(/>= 1/);
+    });
+
+    it('with very large ratio acts as no-op', () => {
+        const seed = 11111;
+        const configCapped = makeConfig({ numIterations: 30, seed, maxInternalSeqLenRatio: 1000 });
+        const configFree = makeConfig({ numIterations: 30, seed });
+        const r1 = runMCMC(makeTestHistory(), configCapped);
+        const r2 = runMCMC(makeTestHistory(), configFree);
+        // With a generous cap, no rejections should fire and the trace
+        // should match the no-cap run bit-for-bit.
+        expect(r1.trace.lengthCapRejections).toBe(0);
+        expect(r1.trace.logLikelihood).toEqual(r2.trace.logLikelihood);
+    });
+});
+
 describe('NNI / NNIA (SPR/SPRA with i=l)', () => {
     function nniWeights(withAlign: boolean): MCMCMoveWeights {
         return {

@@ -92,6 +92,22 @@ export type MCMCConfig = {
      *  bookkeeping and does not need the History array.  Defaults to false
      *  (preserves existing behaviour). */
     skipSampledHistoriesStorage?: boolean;
+    /** Optional hard cap on internal-node sequence length, expressed as a
+     *  multiplier of the maximum leaf sequence length.  When set, any
+     *  proposal whose proposed history has
+     *      max_{n in internal} L_n > maxInternalSeqLenRatio · max_{n in leaves} L_n
+     *  is rejected outright (treated as Q(h'|h) = 0).  Per LaTeX
+     *  §"Tempered MCMC and replica exchange" → "Hard cap on internal
+     *  sequence lengths", this truncates the target by an indicator and
+     *  preserves detailed balance for the truncated target.
+     *
+     *  The default is `undefined`, which disables the cap.  A value of 2
+     *  rules out essentially nothing under typical TKF92 parameters but
+     *  stops indel-length runaway on aggressive tempering ladders.  Set
+     *  larger when the data plausibly contains internal sequences much
+     *  longer than the longest leaf (multi-domain protein families,
+     *  retroelement-rich loci, etc.). */
+    maxInternalSeqLenRatio?: number;
     /** Optional proposer for AlignSubtree's local-envelope coordinates.
      *  When both `proposeEnvCoords` and `logEnvCoordsProposalProb` are
      *  supplied, `tryAlignSubtree` forwards them to `AlignSubtree`,
@@ -270,6 +286,13 @@ export type MCMCTrace = {
      *  Lets you see e.g. "hot-chain AlignSubtree iter is 30× the cold
      *  chain's" without retaining a full per-iter timing array. */
     wallClockByMoveType: Map<string, MoveWallStats>;
+    /** Number of proposals rejected by `maxInternalSeqLenRatio` (per
+     *  LaTeX §"Hard cap on internal sequence lengths").  A non-zero
+     *  count indicates the chain is exploring states where internal
+     *  sequences exceed the configured cap; the user should review
+     *  whether to widen or remove the cap.  Zero when the cap is
+     *  unset. */
+    lengthCapRejections: number;
     wallClockMs: number[];
     sampledHistories: History[];
     /** Index of the first post-burn-in entry in the trace arrays.  When
@@ -760,6 +783,7 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
         acceptanceRates: new Map(moveTypes.map(m => [m, { accepted: 0, proposed: 0 }])),
         errorCounts: new Map(moveTypes.map(m => [m, 0])),
         wallClockByMoveType: new Map(moveTypes.map(m => [m, { sumMs: 0, sumMsSq: 0, count: 0 }])),
+        lengthCapRejections: 0,
         wallClockMs: [],
         sampledHistories: [],
         burnInRecords: 0,
@@ -776,6 +800,36 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
         ? Math.max(...Array.from(GetTreeNodes(config.referenceHistory.tree)))
         : undefined;
     const refNames = config.referenceHistory?.nodeName.nodeToName;
+
+    // Optional hard cap on internal-node sequence length (per LaTeX
+    // §"Hard cap on internal sequence lengths").  Pre-computed once from
+    // the initial history's leaves; leaf lengths are observation-fixed
+    // across moves, so the cap value is invariant.  When unset, lengthCap
+    // is +Infinity and every proposal passes trivially.
+    let lengthCap: number = Infinity;
+    if (config.maxInternalSeqLenRatio !== undefined) {
+        if (config.maxInternalSeqLenRatio < 1) {
+            throw new Error(`maxInternalSeqLenRatio must be >= 1; got ${config.maxInternalSeqLenRatio}`);
+        }
+        let maxLeafLen = 0;
+        for (const [n, len] of initialHistory.seqLen.entries()) {
+            if (degree(n, initialHistory.tree) === 1 && len > maxLeafLen) {
+                maxLeafLen = len;
+            }
+        }
+        lengthCap = config.maxInternalSeqLenRatio * maxLeafLen;
+    }
+    /** True iff every internal-node length in h is <= lengthCap.  When
+     *  lengthCap = Infinity (cap disabled), always true. */
+    const respectsLengthCap = (h: History): boolean => {
+        if (!Number.isFinite(lengthCap)) return true;
+        for (const [n, len] of h.seqLen.entries()) {
+            if (len > lengthCap && degree(n, h.tree) !== 1) {
+                return false;
+            }
+        }
+        return true;
+    };
 
     // Loop is wrapped so that an exception at iter `iter` triggers a
     // dump of `(current, currentLL, rng.getCallCount(), iter)` to
@@ -898,6 +952,19 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
         wallStats.sumMs += iterMs;
         wallStats.sumMsSq += iterMs * iterMs;
         wallStats.count += 1;
+
+        // Hard internal-sequence-length cap (per LaTeX §"Hard cap on
+        // internal sequence lengths").  Applied as a post-proposal
+        // override: any otherwise-accepted move whose proposed history
+        // violates the cap is reverted to rejection.  This implements
+        // the truncated-target indicator from the LaTeX without changing
+        // the per-kernel proposal density (the cap multiplies both
+        // numerator and denominator of the M-H ratio by the same
+        // indicator on the bounded region, and zeros it elsewhere).
+        if (result && result.accepted && !respectsLengthCap(result.h_prime)) {
+            result.accepted = false;
+            trace.lengthCapRejections++;
+        }
 
         if (result) {
             if (result.accepted) {
