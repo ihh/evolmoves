@@ -19,8 +19,8 @@ import { sampleUniformSimplex } from '../../mathutil';
 import { BranchLengthMap, BranchKey } from '../../tree';
 import { History, BuildMSA } from '../../history';
 import { MSAColumn } from '../../msa';
-import { MCMCConfig, runMCMC } from '../../mcmc-runner';
-import { ReplicaMCMCConfig, runReplicaMCMC } from '../../replica-mcmc';
+import { MCMCConfig, runMCMC, resumeMCMC } from '../../mcmc-runner';
+import { ReplicaMCMCConfig, runReplicaMCMC, resumeReplicaMCMC } from '../../replica-mcmc';
 import { SimulateHistory } from '../../simulator';
 import { robinsonFouldsDistance, effectiveSampleSize } from '../../diagnostics';
 import { makeTKFLogLikelihood } from '../../mcmc';
@@ -95,7 +95,8 @@ function main(): void {
     const snapshotPath = path.join(ckptDir, `r${r}-c${c}.ckpt.json`);
     const errorSnapshotPath = path.join(ckptDir, `r${r}-c${c}.err.json`);
     const snapshotInterval = Math.max(1, Math.floor(config.numIterations / 10));
-    process.stderr.write(`[${progressLabel}] starting (iter=0/${config.numIterations}, ckpt=${snapshotPath})\n`);
+    const hasCheckpoint = fs.existsSync(snapshotPath);
+    process.stderr.write(`[${progressLabel}] ${hasCheckpoint ? 'resuming from' : 'starting'} (iter=0/${config.numIterations}, ckpt=${snapshotPath})\n`);
     const chainT0 = Date.now();
     let samples: History[];
     if (config.temperatures && config.temperatures.length > 1) {
@@ -114,8 +115,14 @@ function main(): void {
             burnIn: config.burnIn,
             temperatures: config.temperatures,
             swapInterval: config.swapInterval,
+            snapshotPath,
+            snapshotInterval,
+            alphabet: DNA_ALPHABET,
         };
-        samples = runReplicaMCMC(chainInit, replicaConfig).coldTrace.sampledHistories;
+        const result = hasCheckpoint
+            ? resumeReplicaMCMC(snapshotPath, replicaConfig)
+            : runReplicaMCMC(chainInit, replicaConfig);
+        samples = result.coldTrace.sampledHistories;
     } else {
         const mcmcConfig: MCMCConfig = {
             seed: mcmcSeed,
@@ -134,7 +141,10 @@ function main(): void {
             errorSnapshotPath,
             alphabet: DNA_ALPHABET,
         };
-        samples = runMCMC(chainInit, mcmcConfig).trace.sampledHistories;
+        const result = hasCheckpoint
+            ? resumeMCMC(snapshotPath, mcmcConfig)
+            : runMCMC(chainInit, mcmcConfig);
+        samples = result.trace.sampledHistories;
     }
     const chainSec = ((Date.now() - chainT0) / 1000).toFixed(1);
     process.stderr.write(`[${progressLabel}] done (${chainSec}s)\n`);

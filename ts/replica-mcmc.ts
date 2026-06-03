@@ -29,6 +29,7 @@
  * (none lost here because block boundaries are integer multiples of
  * `thinning` whenever `swapInterval % thinning === 0`).
  */
+import * as fs from 'fs';
 import { Integer, Real } from './mathutil';
 import { History } from './history';
 import { TKF92Params } from './tkf';
@@ -36,7 +37,9 @@ import { makeTKFLogLikelihood } from './mcmc';
 import {
     MCMCConfig, MCMCMoveWeights, MCMCTrace, runMCMC,
 } from './mcmc-runner';
-import { seededRNG } from './rng';
+import { seededRNG, withCallCount } from './rng';
+import { Alphabet } from './sequence';
+import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
 
 export interface ReplicaMCMCConfig {
     seed: number;
@@ -61,6 +64,51 @@ export interface ReplicaMCMCConfig {
      *  and ideally also `thinning` to avoid losing trace records at
      *  block boundaries. */
     swapInterval: Integer;
+    /** Periodic snapshot (paired with `snapshotInterval` and `alphabet`).
+     *  See `resumeReplicaMCMC`.  When set, a JSON snapshot of the full
+     *  multi-chain state is written every `snapshotInterval` iterations.
+     *  `snapshotInterval` should be a multiple of `swapInterval` (snapshots
+     *  fire only at swap-block boundaries). */
+    snapshotPath?: string;
+    snapshotInterval?: Integer;
+    /** Alphabet for cigartree-encoding histories in snapshots.  Required
+     *  when `snapshotPath` is set. */
+    alphabet?: Alphabet;
+    /** Resume offset (set internally by `resumeReplicaMCMC`; not normally
+     *  set by callers).  When set, the loop starts at iter `resumeIter`,
+     *  the swap RNG is fast-forwarded by `resumeSwapRngCallCount`, and
+     *  per-chain accumulators are seeded with the snapshot's traces. */
+    resumeIter?: Integer;
+    resumeSwapRngCallCount?: number;
+    resumeChainHistories?: History[];
+    resumeAccumulatedTraces?: MCMCTrace[];
+    resumeSwapStats?: ReplicaSwapStats[];
+}
+
+/** Self-contained snapshot of a replica-MC³ chain at a swap-block boundary. */
+export interface ReplicaMCMCSnapshot {
+    iter: number;
+    /** chainHistories[c] as cigartrees, one per temperature. */
+    chainHistoriesCigar: Record<string, unknown>[];
+    /** Accumulated traces per chain — numeric fields and cigartree-encoded
+     *  sampledHistories.  burnIn is applied at the end so we don't need to
+     *  persist burnInRecords mid-run; it's recomputed from config.burnIn. */
+    accumulatedTraces: {
+        logLikelihood: number[];
+        treeDistance: number[];
+        alignmentDistance: number[];
+        treeHeight: number[];
+        totalTreeLength: number[];
+        alignmentLength: number[];
+        wallClockMs: number[];
+        sampledHistoriesCigar: Record<string, unknown>[];
+        acceptanceRates: Record<string, { accepted: number; proposed: number }>;
+        errorCounts: Record<string, number>;
+    }[];
+    swapStats: ReplicaSwapStats[];
+    swapRngCallCount: number;
+    alphabet: Alphabet;
+    timestampMs: number;
 }
 
 export interface ReplicaSwapStats {
@@ -161,19 +209,39 @@ export function runReplicaMCMC(
     if (config.swapInterval <= 0) {
         throw new Error(`runReplicaMCMC: swapInterval must be positive; got ${config.swapInterval}`);
     }
+    if (config.snapshotPath !== undefined) {
+        if (!config.alphabet) {
+            throw new Error('runReplicaMCMC: snapshotPath requires alphabet');
+        }
+        if (!config.snapshotInterval || config.snapshotInterval <= 0) {
+            throw new Error('runReplicaMCMC: snapshotPath requires snapshotInterval > 0');
+        }
+    }
 
-    const swapRng = seededRNG(config.seed + 0x99999);
+    const swapRngBase = seededRNG(config.seed + 0x99999);
+    const swapRng = withCallCount(swapRngBase);
+    if (config.resumeSwapRngCallCount && config.resumeSwapRngCallCount > 0) {
+        for (let i = 0; i < config.resumeSwapRngCallCount; i++) swapRng();
+    }
     const startTime = Date.now();
 
-    const chainHistories: History[] = new Array(N).fill(initialHistory);
-    const accumulatedTraces: MCMCTrace[] = new Array(N).fill(null).map(() => makeEmptyTrace(5));
-    const swapStats: ReplicaSwapStats[] = [];
-    for (let i = 0; i < N - 1; i++) swapStats.push({ i, accepted: 0, proposed: 0 });
+    const chainHistories: History[] = config.resumeChainHistories
+        ? [...config.resumeChainHistories]
+        : new Array(N).fill(initialHistory);
+    const accumulatedTraces: MCMCTrace[] = config.resumeAccumulatedTraces
+        ? config.resumeAccumulatedTraces.map(cloneTrace)
+        : new Array(N).fill(null).map(() => makeEmptyTrace(5));
+    const swapStats: ReplicaSwapStats[] = config.resumeSwapStats
+        ? config.resumeSwapStats.map(s => ({ ...s }))
+        : [];
+    if (!config.resumeSwapStats) {
+        for (let i = 0; i < N - 1; i++) swapStats.push({ i, accepted: 0, proposed: 0 });
+    }
 
     // Untempered logP target, used for swap-acceptance calculation only.
     const untemperedLogTarget = makeTKFLogLikelihood({ ...config.params, temperature: 1 });
 
-    let totalIterDone = 0;
+    let totalIterDone = config.resumeIter ?? 0;
     while (totalIterDone < config.numIterations) {
         const block = Math.min(config.swapInterval, config.numIterations - totalIterDone);
 
@@ -218,6 +286,16 @@ export function runReplicaMCMC(
                 }
             }
         }
+
+        // Periodic snapshot for mid-run resume.
+        if (config.snapshotPath && config.snapshotInterval
+            && totalIterDone % config.snapshotInterval === 0
+            && totalIterDone < config.numIterations) {
+            writeReplicaSnapshot(
+                config.snapshotPath, totalIterDone, chainHistories,
+                accumulatedTraces, swapStats, swapRng.getCallCount(), config.alphabet!,
+            );
+        }
     }
 
     // Apply burn-in (in iterations) to the accumulated traces.
@@ -235,4 +313,98 @@ export function runReplicaMCMC(
         elapsedMs: Date.now() - startTime,
         swapStats,
     };
+}
+
+function cloneTrace(t: MCMCTrace): MCMCTrace {
+    return {
+        logLikelihood: [...t.logLikelihood],
+        treeDistance: [...t.treeDistance],
+        alignmentDistance: [...t.alignmentDistance],
+        treeHeight: [...t.treeHeight],
+        totalTreeLength: [...t.totalTreeLength],
+        alignmentLength: [...t.alignmentLength],
+        acceptanceRates: new Map([...t.acceptanceRates].map(([k, v]) => [k, { ...v }])),
+        errorCounts: new Map(t.errorCounts),
+        wallClockMs: [...t.wallClockMs],
+        sampledHistories: [...t.sampledHistories],
+        burnInRecords: t.burnInRecords,
+    };
+}
+
+function writeReplicaSnapshot(
+    snapshotPath: string,
+    iter: number,
+    chainHistories: History[],
+    accumulatedTraces: MCMCTrace[],
+    swapStats: ReplicaSwapStats[],
+    swapRngCallCount: number,
+    alphabet: Alphabet,
+): void {
+    const snapshot: ReplicaMCMCSnapshot = {
+        iter,
+        chainHistoriesCigar: chainHistories.map(h => historyToCigarTree(h, undefined, alphabet)),
+        accumulatedTraces: accumulatedTraces.map(t => ({
+            logLikelihood: t.logLikelihood,
+            treeDistance: t.treeDistance,
+            alignmentDistance: t.alignmentDistance,
+            treeHeight: t.treeHeight,
+            totalTreeLength: t.totalTreeLength,
+            alignmentLength: t.alignmentLength,
+            wallClockMs: t.wallClockMs,
+            sampledHistoriesCigar: t.sampledHistories.map(h => historyToCigarTree(h, undefined, alphabet)),
+            acceptanceRates: Object.fromEntries(t.acceptanceRates),
+            errorCounts: Object.fromEntries(t.errorCounts),
+        })),
+        swapStats: swapStats.map(s => ({ ...s })),
+        swapRngCallCount,
+        alphabet: [...alphabet],
+        timestampMs: Date.now(),
+    };
+    fs.writeFileSync(snapshotPath, JSON.stringify(snapshot));
+}
+
+/**
+ * Resume a replica-MC³ chain from a snapshot written by `runReplicaMCMC`.
+ *
+ * The resumed chain restores all N chain states, accumulated traces (including
+ * per-chain sampledHistories), swap statistics, and swap-RNG call count, then
+ * continues iterating from `snapshot.iter` to `config.numIterations`.  Per-block
+ * inner-chain RNG seeds are deterministic in `(seed, c, totalIterDone)`, so no
+ * per-chain RNG state needs to be persisted.
+ */
+export function resumeReplicaMCMC(
+    snapshotPath: string,
+    config: ReplicaMCMCConfig,
+): ReplicaMCMCResult {
+    const raw = fs.readFileSync(snapshotPath, 'utf-8');
+    const snap: ReplicaMCMCSnapshot = JSON.parse(raw);
+    const alphabet = config.alphabet ?? snap.alphabet;
+    if (!alphabet) {
+        throw new Error('resumeReplicaMCMC: alphabet not provided and not present in snapshot');
+    }
+    const chainHistories = snap.chainHistoriesCigar.map(
+        c => cigarTreeToHistory(c as Record<string, any>, alphabet));
+    const accumulatedTraces: MCMCTrace[] = snap.accumulatedTraces.map(s => ({
+        logLikelihood: [...s.logLikelihood],
+        treeDistance: [...s.treeDistance],
+        alignmentDistance: [...s.alignmentDistance],
+        treeHeight: [...s.treeHeight],
+        totalTreeLength: [...s.totalTreeLength],
+        alignmentLength: [...s.alignmentLength],
+        acceptanceRates: new Map(Object.entries(s.acceptanceRates).map(([k, v]) => [k, { ...v }])),
+        errorCounts: new Map(Object.entries(s.errorCounts)),
+        wallClockMs: [...s.wallClockMs],
+        sampledHistories: s.sampledHistoriesCigar.map(
+            c => cigarTreeToHistory(c as Record<string, any>, alphabet)),
+        burnInRecords: 0,  // re-applied at end via config.burnIn
+    }));
+    return runReplicaMCMC(chainHistories[0], {
+        ...config,
+        alphabet,
+        resumeIter: snap.iter,
+        resumeSwapRngCallCount: snap.swapRngCallCount,
+        resumeChainHistories: chainHistories,
+        resumeAccumulatedTraces: accumulatedTraces,
+        resumeSwapStats: snap.swapStats,
+    });
 }

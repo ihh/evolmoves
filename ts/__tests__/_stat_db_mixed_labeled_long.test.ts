@@ -16,7 +16,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA } from '../history';
 import { parseBranch } from '../tree';
 import { runMCMC } from '../mcmc-runner';
-import { statCheckpointConfig } from './__test_helpers__/stat-checkpoint';
+import { statCheckpointConfig, runOrResumeMCMC } from './__test_helpers__/stat-checkpoint';
 import { multiLeafMatchKey, TreeShape } from '../../experiments/oracle/boss-dp';
 
 const FIXTURE_ROOT = path.join(
@@ -125,7 +125,7 @@ describe('LONG-ITER labeled DB: does mixed-move DB tighten with iters?', () => {
         const seed = 20260523;
         const numIter = 1_000_000;
 
-        const result = runMCMC(h0, {
+        const result = runOrResumeMCMC(h0, {
             seed,
             numIterations: numIter,
             params,
