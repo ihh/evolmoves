@@ -256,6 +256,69 @@ describe('MCMC Runner', () => {
     // a documented fault path we want to keep regressed-against.
 });
 
+describe('Sequence-length and per-move wall-clock instrumentation', () => {
+    it('records totalSeqLength and maxSeqLength per thinned record', () => {
+        const config = makeConfig({ numIterations: 20, thinning: 1 });
+        const history = makeTestHistory();
+        const result = runMCMC(history, config);
+
+        expect(result.trace.totalSeqLength.length).toBe(20);
+        expect(result.trace.maxSeqLength.length).toBe(20);
+        // Every entry should be finite and non-negative.  For the 4-leaf
+        // fixture (4 leaves × 3 + 3 internal × 3 = small), totalLen is
+        // bounded but non-zero.
+        for (const v of result.trace.totalSeqLength) {
+            expect(Number.isFinite(v)).toBe(true);
+            expect(v).toBeGreaterThanOrEqual(0);
+        }
+        for (const v of result.trace.maxSeqLength) {
+            expect(Number.isFinite(v)).toBe(true);
+            expect(v).toBeGreaterThanOrEqual(0);
+        }
+        // maxSeqLength ≤ totalSeqLength always.
+        for (let i = 0; i < 20; i++) {
+            expect(result.trace.maxSeqLength[i]).toBeLessThanOrEqual(result.trace.totalSeqLength[i]);
+        }
+    });
+
+    it('records per-move wall-clock statistics; counts match proposed counts', () => {
+        const config = makeConfig({ numIterations: 30 });
+        const history = makeTestHistory();
+        const result = runMCMC(history, config);
+
+        // For every move type with proposed > 0, wallClockByMoveType.count
+        // should equal acceptanceRates.proposed (both tally on every iter).
+        for (const [m, stats] of result.trace.acceptanceRates) {
+            const w = result.trace.wallClockByMoveType.get(m)!;
+            expect(w).toBeDefined();
+            expect(w.count).toBe(stats.proposed);
+            if (w.count > 0) {
+                expect(w.sumMs).toBeGreaterThanOrEqual(0);
+                expect(w.sumMsSq).toBeGreaterThanOrEqual(0);
+                // Cauchy-Schwarz on the empirical mean and 2nd moment:
+                // n · sumMsSq >= sumMs².  Loose lower bound is fine.
+                expect(w.count * w.sumMsSq).toBeGreaterThanOrEqual(w.sumMs * w.sumMs - 1e-6);
+            }
+        }
+    });
+
+    it('can derive mean and stddev from wallClockByMoveType', () => {
+        const config = makeConfig({ numIterations: 30 });
+        const history = makeTestHistory();
+        const result = runMCMC(history, config);
+
+        const w = result.trace.wallClockByMoveType.get('alignSubtree')!;
+        expect(w.count).toBe(30);
+        const mean = w.sumMs / w.count;
+        const variance = w.sumMsSq / w.count - mean * mean;
+        // Sample variance can be slightly negative due to float roundoff
+        // on tiny per-iter times; clamp to zero before sqrt.
+        const stddev = Math.sqrt(Math.max(0, variance));
+        expect(mean).toBeGreaterThanOrEqual(0);
+        expect(Number.isFinite(stddev)).toBe(true);
+    });
+});
+
 describe('NNI / NNIA (SPR/SPRA with i=l)', () => {
     function nniWeights(withAlign: boolean): MCMCMoveWeights {
         return {

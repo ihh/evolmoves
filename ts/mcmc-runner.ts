@@ -231,6 +231,19 @@ export function resumeMCMC(
     return runMCMC(history, resumeConfig);
 }
 
+/** Streaming statistics for per-move-type wall-clock cost.  Sufficient to
+ *  derive mean (sumMs / count) and stddev (sqrt(sumMsSq/count − mean²))
+ *  without storing per-iter values. */
+export interface MoveWallStats {
+    /** Sum of per-iter wall times (ms) for this move type. */
+    sumMs: number;
+    /** Sum of squared per-iter wall times (ms²) for this move type. */
+    sumMsSq: number;
+    /** Number of iters tallied (matches acceptanceRates[move].proposed
+     *  for this move type, modulo per-iter-vs-thinning timing). */
+    count: number;
+}
+
 export type MCMCTrace = {
     logLikelihood: number[];
     treeDistance: number[];
@@ -238,11 +251,25 @@ export type MCMCTrace = {
     treeHeight: number[];
     totalTreeLength: number[];
     alignmentLength: number[];
+    /** Sum of all sequence lengths in the History at this thinned record
+     *  (i.e. $\sum_n \len_n$ — leaf + internal + root).  Tracks ancestral-
+     *  sequence-length excursions that drive O(L²) Pair-HMM DP cost
+     *  fluctuations, especially relevant on hot replica chains where
+     *  tempered indel HMMs propose longer alignments. */
+    totalSeqLength: number[];
+    /** Max sequence length over all nodes in the History at this thinned
+     *  record (i.e. $\max_n \len_n$).  The single-branch DP cost driver. */
+    maxSeqLength: number[];
     acceptanceRates: Map<string, { accepted: number; proposed: number }>;
     /** Per-move-type count of proposals that raised an exception inside the
      *  proposal kernel.  Distinct from "proposed but rejected": a non-zero
      *  count usually points at a structural bug in the move. */
     errorCounts: Map<string, number>;
+    /** Per-move-type per-iter wall-clock summary.  Mean and stddev are
+     *  derived as `sumMs/count` and `sqrt(sumMsSq/count − (sumMs/count)²)`.
+     *  Lets you see e.g. "hot-chain AlignSubtree iter is 30× the cold
+     *  chain's" without retaining a full per-iter timing array. */
+    wallClockByMoveType: Map<string, MoveWallStats>;
     wallClockMs: number[];
     sampledHistories: History[];
     /** Index of the first post-burn-in entry in the trace arrays.  When
@@ -728,8 +755,11 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
         treeHeight: [],
         totalTreeLength: [],
         alignmentLength: [],
+        totalSeqLength: [],
+        maxSeqLength: [],
         acceptanceRates: new Map(moveTypes.map(m => [m, { accepted: 0, proposed: 0 }])),
         errorCounts: new Map(moveTypes.map(m => [m, 0])),
+        wallClockByMoveType: new Map(moveTypes.map(m => [m, { sumMs: 0, sumMsSq: 0, count: 0 }])),
         wallClockMs: [],
         sampledHistories: [],
         burnInRecords: 0,
@@ -778,6 +808,7 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
         // previous strictMoves: false silent-swallow path has been
         // removed; any kernel-internal throw escapes the runner.
         const h_pre = current;
+        const iterStartMs = Date.now();
         let result: { h_prime: History; accepted: boolean; proposed?: History; breakdown?: unknown; logHR?: Real } | null = null;
         switch (moveType) {
             case 'alignSubtree':
@@ -859,6 +890,15 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
             }
         }
 
+        // Per-iter wall-clock tally by move type.  Captures the kernel cost
+        // before the post-kernel bookkeeping below, so the timing reflects
+        // the actual sampling work, not the per-iter overhead.
+        const iterMs = Date.now() - iterStartMs;
+        const wallStats = trace.wallClockByMoveType.get(moveType)!;
+        wallStats.sumMs += iterMs;
+        wallStats.sumMsSq += iterMs * iterMs;
+        wallStats.count += 1;
+
         if (result) {
             if (result.accepted) {
                 stats.accepted++;
@@ -897,6 +937,15 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
             trace.treeHeight.push(treeHeight(current));
             trace.totalTreeLength.push(totalTreeLength(current));
             trace.alignmentLength.push(totalAlignmentLength(current));
+            // Sequence-length excursion tracking.  Σ_n L_n and max_n L_n.
+            // For an empty seqLen map (degenerate), default both to 0.
+            let totalLen = 0, maxLen = 0;
+            for (const len of current.seqLen.values()) {
+                totalLen += len;
+                if (len > maxLen) maxLen = len;
+            }
+            trace.totalSeqLength.push(totalLen);
+            trace.maxSeqLength.push(maxLen);
 
             // Store sampled history for split-frequency diagnostics
             if (!config.skipSampledHistoriesStorage) {
