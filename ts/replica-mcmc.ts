@@ -87,6 +87,9 @@ export interface ReplicaMCMCConfig {
     /** Alphabet for cigartree-encoding histories in snapshots.  Required
      *  when `snapshotPath` is set. */
     alphabet?: Alphabet;
+    /** Optional internal-sequence-length cap.  Forwarded to each chain's
+     *  `runMCMC` config.  See `MCMCConfig.maxInternalSeqLenRatio`. */
+    maxInternalSeqLenRatio?: number;
     /** Resume offset (set internally by `resumeReplicaMCMC`; not normally
      *  set by callers).  When set, the loop starts at iter `resumeIter`,
      *  the swap RNG is fast-forwarded by `resumeSwapRngCallCount`, and
@@ -163,6 +166,7 @@ function makeEmptyTrace(numMoveTypes: number): MCMCTrace {
         wallClockMs: [],
         sampledHistories: [],
         burnInRecords: 0,
+        lengthCapRejections: 0,
     };
 }
 
@@ -193,6 +197,7 @@ function appendTrace(dst: MCMCTrace, src: MCMCTrace): void {
         existing.count += w.count;
         dst.wallClockByMoveType.set(moveType, existing);
     }
+    dst.lengthCapRejections += src.lengthCapRejections;
 }
 
 function applyBurnIn(trace: MCMCTrace, burnInIterations: Integer, thinning: Integer): void {
@@ -311,6 +316,7 @@ export function runReplicaMCMC(
                 referenceHistory: config.referenceHistory,
                 burnIn: 0,  // burn-in is applied at the end across the accumulated trace
                 strictMoves: config.strictMoves,
+                maxInternalSeqLenRatio: config.maxInternalSeqLenRatio,
             };
             const result = runMCMC(chainHistories[c], subConfig);
             chainHistories[c] = result.finalHistory;
@@ -388,6 +394,7 @@ function cloneTrace(t: MCMCTrace): MCMCTrace {
         wallClockMs: [...t.wallClockMs],
         sampledHistories: [...t.sampledHistories],
         burnInRecords: t.burnInRecords,
+        lengthCapRejections: t.lengthCapRejections,
     };
 }
 
@@ -463,6 +470,7 @@ export function resumeReplicaMCMC(
         sampledHistories: s.sampledHistoriesCigar.map(
             c => cigarTreeToHistory(c as Record<string, any>, alphabet)),
         burnInRecords: 0,  // re-applied at end via config.burnIn
+        lengthCapRejections: 0,  // not persisted in snapshot; resets on resume
     }));
     return runReplicaMCMC(chainHistories[0], {
         ...config,
