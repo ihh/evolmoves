@@ -1595,6 +1595,100 @@ export function AlignSubtreeRecordSplits(
  * first so that earlier-peeled standard splits find their merged l-n
  * branch still present in the rebuilt history.
  */
+/**
+ * Per-iter density bundle produced by the std / deg rewind helpers.
+ * Returned by the inner kernels and consumed by the outer accumulator.
+ */
+interface StdRewindIter {
+  phi_lm: SmideStatePath;
+  phi_mn: SmideStatePath;
+  phi_mx: SmideStatePath;
+  h_mx: History;
+  log_h1: Real; log_h1_mid: Real; log_h1_align: Real;
+  log_h2: Real; log_h2_mid: Real; log_h2_align: Real;
+}
+interface DegRewindIter {
+  phi_mx: SmideStatePath;
+  h_mx: History;
+  guidepair_rev: PairwiseAlignment;
+  log_h1: Real;
+  log_h2: Real;
+}
+
+/**
+ * Single iter of \alignsubtreerewind in the standard (n ≠ BOT) case.
+ * Matches LaTeX algorithm 2988 lines 2870-2875 line-by-line.  No
+ * diagnostic instrumentation; that's added by the outer caller.
+ */
+function rewindIterStd(
+  rng: RandomNumberGenerator,
+  l: Node, m: Node, n: Node, x: Node,
+  history_0: History, history_x: History,
+  history_prime: History,
+  l_lm: BranchLength, l_mx: BranchLength,
+  guideMSA: MSA, bandWidth: Integer, envcoords: EnvelopeCoordinates,
+  params: TKF92Params,
+  /** Accumulating \statepath_{ln} from the prior iter (postRebuildPaths). */
+  phi_ln_accumulating: SmideStatePath,
+  /** ψ — the peel-time path set, used by the matched-reverse density. */
+  sampledPaths: BranchPaths,
+): StdRewindIter {
+  // Preserve m's original name across SplitBranch so nodeName stays consistent.
+  const nameForM = history_0.nodeName.nodeToName.get(m);
+  // Forward step: sample (φ_{lm}, φ_{mn}, φ_{mx}, h'') and log_h1.
+  // Per LaTeX line 2873, SplitAndAlign consumes the accumulating \statepath_{ln}.
+  const [phi_lm, phi_mn, phi_mx, h_mx, log_h1, log_h1_mid, log_h1_align] = SplitAndAlign(
+    rng, l, m, n, x,
+    history_prime, history_x, phi_ln_accumulating,
+    l_lm, l_mx,
+    guideMSA, bandWidth, envcoords, params,
+    nameForM,
+  );
+  // Matched-reverse density: log_h2 = splitandalignprob over the ψ-paths
+  // (peel-time, not accumulating).  Per LaTeX line 2843, uses BuildMSA(h_mx).
+  const [log_h2, log_h2_mid, log_h2_align] = logSplitAndAlignProbDecomposed(
+    l, m, n, x,
+    history_0, sampledPaths.get(l, n)!,
+    sampledPaths.get(l, m)!, sampledPaths.get(m, n)!, sampledPaths.get(m, x)!,
+    BuildMSA(h_mx), bandWidth, envcoords, params,
+  );
+  return { phi_lm, phi_mn, phi_mx, h_mx,
+           log_h1, log_h1_mid, log_h1_align,
+           log_h2, log_h2_mid, log_h2_align };
+}
+
+/**
+ * Single iter of \alignsubtreerewind in the degenerate (n = BOT, |sibs| = 0)
+ * case.  Matches LaTeX algorithm 2988 lines 2750-2755 line-by-line.  No
+ * diagnostic instrumentation; that's added by the outer caller.
+ */
+function rewindIterDeg(
+  rng: RandomNumberGenerator,
+  m: Node, x: Node,
+  history_0: History, history_x: History,
+  history_prime: History,
+  l_mx: BranchLength, a_mx: PairwiseAlignment,
+  bandWidth: Integer, envcoords: EnvelopeCoordinates,
+  params: TKF92Params,
+  sampledPaths: BranchPaths,
+): DegRewindIter {
+  const envcoords_mx = GetPairwiseEnvelopeCoordinates(m, x, envcoords);
+  // Forward step: sample φ_{mx} via AlignNodes and density log_h1.
+  const [phi_mx, h_mx, log_h1] = AlignNodes(
+    rng, m, x, history_prime, history_x, l_mx, a_mx,
+    bandWidth, envcoords_mx, params,
+  );
+  // Matched-reverse density: per LaTeX line 2752, the alignnodesprob guidepair
+  // is statepathtopairalign(φ_{mx}), NOT the peel-stored a_mx.
+  const jointHMM_mx = new TKF92JointPairHMM(params, l_mx);
+  const guidepair_rev = StatePathToPairAlign(jointHMM_mx, phi_mx);
+  const log_h2 = logAlignNodesProb(
+    m, x, history_0, sampledPaths.get(m, x)!, guidepair_rev,
+    bandWidth, envcoords_mx, params,
+  );
+  return { phi_mx, h_mx, guidepair_rev, log_h1, log_h2 };
+}
+
 export function AlignSubtreeRewindSplits(
   rng: RandomNumberGenerator,
   splits: AlignSubtreeSplitEntry[],
@@ -1605,206 +1699,110 @@ export function AlignSubtreeRewindSplits(
   envcoords: EnvelopeCoordinates,
   params: TKF92Params,
 ): [History, SmideStatePath, Real, BranchPaths, Real, Real, Real, Real, Real, Real, Real, Real, AlignSubtreeIterRecord[]] {
+  // --- Algorithm state (LaTeX \alignsubtreerewind) ---
+  // postRebuildPaths is \statepath as it accumulates through the rewind.
+  // Initialise with ψ; iterations overwrite for branches they touch.  Branches
+  // the rewind doesn't touch (e.g., (l,m) when a degenerate peel only deletes
+  // (m,x)) have identical alignments in h and h', so their ψ entries are valid
+  // reverse-direction paths.
   let history_prime = historyFlat;
-  let logHR: Real = 0;
-  let logHR_mid: Real = 0;
-  let logHR_align: Real = 0;
-  const iterRecords: AlignSubtreeIterRecord[] = [];
-  // Per-direction rewind density accumulators.  Per the LaTeX
-  // `\alignsubtreerewind`, each iter samples its rewind step from a
-  // forward density `h_1 = P(rewind step | h_pre_iter)` and computes
-  // the matched reverse density `h_2 = P(matched reverse step |
-  // h_post_iter)`.  rewindLogHR = sum(log_h_2 - log_h_1).  These four
-  // fields expose the per-direction sums so a diagnostic can compare
-  // (mean forward density, mean reverse density) across kernel
-  // invocations from src→tgt vs tgt→src — instead of having to back
-  // them out via algebra on a combined ratio.
-  let sumLog_h_1: Real = 0;
-  let sumLog_h_2: Real = 0;
-  let sumLog_h_1_mid: Real = 0;
-  let sumLog_h_2_mid: Real = 0;
-  let sumLog_h_1_align: Real = 0;
-  let sumLog_h_2_align: Real = 0;
   let lastStatePath: SmideStatePath = [];
-  // Accumulate the multi-branch state path produced by the rewind.
-  // Per the LaTeX `\alignsubtreerewind`, each iteration adds back state
-  // paths for the branches it creates (l-m, m-n, m-x in the standard
-  // case; m-x in the degenerate case).
-  //
-  // Initialize with ψ (sampledPaths).  Reason: in the degenerate
-  // (|sibs|=0) case, the rewind only re-creates branch (m, x) — but
-  // the subtree may contain other branches that the peel never touched
-  // (e.g. (l, m) when m has a parent l ∈ nodesToRealign).  Those
-  // branches have the SAME alignment in h and h_prime, so their ψ
-  // entries are valid reverse-direction paths.  The rewind iterations
-  // overwrite ψ for the branches it actually changes.
-  // Branches the rewind doesn't touch (e.g., (l, m) when a |sibs|=0
-  // peel of x only deletes (m, x), leaving (l, m) intact) have the
-  // SAME alignment in h and h_prime, so their ψ paths from
-  // sampledPaths are valid reverse-direction paths.  Initialize with
-  // ψ; subsequent rewind iterations overwrite for branches they
-  // actually change.
   const postRebuildPaths = new BranchPaths();
   for (const [bk, path] of sampledPaths.entries()) {
     const [a, b] = parseBranch(bk);
     postRebuildPaths.set(a, b, path);
   }
+  // H-R accumulators (LaTeX: rewindLogHR = Σ_i (log_h_2 - log_h_1)_i).
+  let logHR: Real = 0;
+  let logHR_mid: Real = 0;
+  let logHR_align: Real = 0;
 
-  // WIP-INSTRUMENTATION (composition-bug diagnosis 2026-05-29).
-  // When enabled, capture per-iter inputs for downstream recompute.
+  // --- Diagnostic instrumentation (off the hot path). ---
+  // Per-direction sums and per-iter capture for the diagnostic harnesses in
+  // ts/experiments/diag-*.ts.  Enabled by the ALIGNSUBTREE_DIAG_CAPTURE_INPUTS
+  // env var; otherwise the captureInputs branch is a no-op.  The algorithm
+  // body above is unaffected.
+  const iterRecords: AlignSubtreeIterRecord[] = [];
+  let sumLog_h_1: Real = 0, sumLog_h_2: Real = 0;
+  let sumLog_h_1_mid: Real = 0, sumLog_h_2_mid: Real = 0;
+  let sumLog_h_1_align: Real = 0, sumLog_h_2_align: Real = 0;
   const captureInputs = process.env.ALIGNSUBTREE_DIAG_CAPTURE_INPUTS === '1';
-  // Try to fetch the call count if rng supports it (best-effort; null
-  // if the rng wasn't wrapped with withCallCount).
   const tryGetCallCount = (r: RandomNumberGenerator): number | undefined => {
     const fn = r as unknown as { getCallCount?: () => number };
     return typeof fn.getCallCount === 'function' ? fn.getCallCount() : undefined;
   };
 
+  // --- Main loop (matches LaTeX \alignsubtreerewind body). ---
   for (let i = splits.length - 1; i >= 0; i--) {
     const [l, m, n, x, history_0, history_x, l_lm, l_mx, a_mx] = splits[i];
+    const history_prime_pre = captureInputs ? history_prime : undefined;
+    const rngCount_pre = captureInputs ? tryGetCallCount(rng) : undefined;
+
     if (n !== BOT) {
-      // Standard split-and-align: reattach x at midpoint m of l-n.
-      // Recover m's original name from the saved pre-peel state so
-      // SplitBranch can keep the nodeName mapping consistent (otherwise
-      // the diagnostic key serializer treats post-rewind histories as
-      // distinct from semantically-identical pre-peel ones).  history_0
-      // is the state just before this leaf was peeled and still has m
-      // in its nodeName.
-      const nameForM = history_0.nodeName.nodeToName.get(m);
-      // WIP-INSTRUMENTATION: snapshot pre-iter inputs.
-      const history_prime_pre_iter = captureInputs ? history_prime : undefined;
-      const rngCallCountStart = captureInputs ? tryGetCallCount(rng) : undefined;
-      // Per LaTeX `\alignsubtreerewind` line 2873, `SplitAndAlign`'s
-      // state-path argument is the accumulating `\statepath_{ln}` — the
-      // just-sampled (l, n) entry that the prior DEG-rewind iter set
-      // (= the matched merged-branch path).  Retrieve it from
-      // `postRebuildPaths`.  (Previously the TS passed the peel-time
-      // composed `\psi_{ln}` from splits[i], which is a different value
-      // when the prior DEG iter sampled a path that doesn't compose-
-      // equal the peel-time composition.)
-      const [phi_lm, phi_mn, phi_mx, h_mx, log_h1, log_h1_mid, log_h1_align] = SplitAndAlign(
-        rng, l, m, n, x,
-        history_prime, history_x, postRebuildPaths.get(l, n)!,
-        l_lm, l_mx,
-        guideMSA, bandWidth, envcoords, params,
-        nameForM,
+      const it = rewindIterStd(
+        rng, l, m, n, x, history_0, history_x, history_prime,
+        l_lm, l_mx, guideMSA, bandWidth, envcoords, params,
+        postRebuildPaths.get(l, n)!, sampledPaths,
       );
-      const rngCallCountEnd = captureInputs ? tryGetCallCount(rng) : undefined;
-      // Per LaTeX \alignsubtreerewind line 2843, splitandalignprob uses
-      // BuildMSA(history'') = MSA of the POST-SplitAndAlign state (h_mx),
-      // not BuildMSA(history') (= pre-state).  Empirically the
-      // distinction doesn't change behaviour on short-sequence fixtures
-      // (GetPair on an MSA-without-x returns empty pairs which compose
-      // equivalently downstream), but matching the LaTeX is correct in
-      // principle.
-      // Per LaTeX `\alignsubtreerewind` line 2874, the matched-reverse
-      // density `splitandalignprob` consults `\psi` (the input path
-      // set, with peel-composed entries for merged branches).  In TS,
-      // that's `sampledPaths` — `sampledPaths.get(l, n)` retrieves the
-      // peel-time composition `\psi_{ln}`.
-      const [log_h2, log_h2_mid, log_h2_align] = logSplitAndAlignProbDecomposed(
-        l, m, n, x,
-        history_0, sampledPaths.get(l, n)!,
-        sampledPaths.get(l, m)!,
-        sampledPaths.get(m, n)!,
-        sampledPaths.get(m, x)!,
-        BuildMSA(h_mx), bandWidth, envcoords, params,
-      );
-      logHR += log_h2 - log_h1;
-      logHR_mid += log_h2_mid - log_h1_mid;
-      logHR_align += log_h2_align - log_h1_align;
-      sumLog_h_1 += log_h1;
-      sumLog_h_2 += log_h2;
-      sumLog_h_1_mid += log_h1_mid;
-      sumLog_h_2_mid += log_h2_mid;
-      sumLog_h_1_align += log_h1_align;
-      sumLog_h_2_align += log_h2_align;
+      logHR       += it.log_h2       - it.log_h1;
+      logHR_mid   += it.log_h2_mid   - it.log_h1_mid;
+      logHR_align += it.log_h2_align - it.log_h1_align;
+      history_prime = it.h_mx;
+      lastStatePath = it.phi_mx;
+      postRebuildPaths.set(l, m, it.phi_lm);
+      postRebuildPaths.set(m, n, it.phi_mn);
+      postRebuildPaths.set(m, x, it.phi_mx);
+
+      sumLog_h_1 += it.log_h1; sumLog_h_2 += it.log_h2;
+      sumLog_h_1_mid += it.log_h1_mid; sumLog_h_2_mid += it.log_h2_mid;
+      sumLog_h_1_align += it.log_h1_align; sumLog_h_2_align += it.log_h2_align;
       iterRecords.push({
         type: 'std', l, m, n, x,
-        phi_lm: [...phi_lm], phi_mn: [...phi_mn], phi_mx: [...phi_mx],
-        log_h1_mid, log_h1_align,
-        log_h2_mid, log_h2_align,
+        phi_lm: [...it.phi_lm], phi_mn: [...it.phi_mn], phi_mx: [...it.phi_mx],
+        log_h1_mid: it.log_h1_mid, log_h1_align: it.log_h1_align,
+        log_h2_mid: it.log_h2_mid, log_h2_align: it.log_h2_align,
         _capturedInputs: captureInputs ? {
-          history_prime_pre_iter,
-          history_0,
-          history_x,
-          l_lm,
-          l_mx,
-          a_mx,
+          history_prime_pre_iter: history_prime_pre,
+          history_0, history_x, l_lm, l_mx, a_mx,
           phi_ln_for_split: postRebuildPaths.get(l, n) ? [...postRebuildPaths.get(l, n)!] : undefined,
           psi_ln: sampledPaths.get(l, n) ? [...sampledPaths.get(l, n)!] : undefined,
           psi_lm: sampledPaths.get(l, m) ? [...sampledPaths.get(l, m)!] : undefined,
           psi_mn: sampledPaths.get(m, n) ? [...sampledPaths.get(m, n)!] : undefined,
           psi_mx: sampledPaths.get(m, x) ? [...sampledPaths.get(m, x)!] : undefined,
-          h_mx_built_msa: BuildMSA(h_mx),
-          h_mx_post: h_mx,
-          rngCallCountStart,
-          rngCallCountEnd,
+          h_mx_built_msa: BuildMSA(it.h_mx),
+          h_mx_post: it.h_mx,
+          rngCallCountStart: rngCount_pre,
+          rngCallCountEnd: tryGetCallCount(rng),
         } : undefined,
       });
-      history_prime = h_mx;
-      lastStatePath = phi_mx;
-      postRebuildPaths.set(l, m, phi_lm);
-      postRebuildPaths.set(m, n, phi_mn);
-      postRebuildPaths.set(m, x, phi_mx);
     } else {
-      // Degenerate: reconnect x to the still-present m via AlignNodes.
-      const envcoords_mx = GetPairwiseEnvelopeCoordinates(m, x, envcoords);
-      // WIP-INSTRUMENTATION: snapshot pre-iter inputs.
-      const history_prime_pre_iter_deg = captureInputs ? history_prime : undefined;
-      const rngCallCountStart_deg = captureInputs ? tryGetCallCount(rng) : undefined;
-      const [phi_mx, history_prime_new, log_h1] = AlignNodes(
-        rng, m, x,
-        history_prime, history_x,
-        l_mx, a_mx,
-        bandWidth, envcoords_mx, params,
+      const it = rewindIterDeg(
+        rng, m, x, history_0, history_x, history_prime,
+        l_mx, a_mx, bandWidth, envcoords, params, sampledPaths,
       );
-      const rngCallCountEnd_deg = captureInputs ? tryGetCallCount(rng) : undefined;
-      // Per LaTeX `\alignsubtreerewind` line 2752, the reverse-direction
-      // `alignnodesprob` call uses `statepathtopairalign(\statepath_{mx})`
-      // as its guidepair — i.e., the alignment derived from the
-      // freshly-sampled state path, NOT the original peel-stored
-      // alignment a_mx.  Previous TS code passed `a_mx`, a TS-vs-LaTeX
-      // discrepancy.
-      const jointHMM_mx = new TKF92JointPairHMM(params, l_mx);
-      const guidepair_rev = StatePathToPairAlign(jointHMM_mx, phi_mx);
-      const log_h2 = logAlignNodesProb(
-        m, x,
-        history_0,
-        sampledPaths.get(m, x)!,
-        guidepair_rev,
-        bandWidth, envcoords_mx, params,
-      );
-      logHR += log_h2 - log_h1;
-      // Degenerate case has no midpoint sampling — all of the (log_h2 -
-      // log_h1) is "align" component.
-      logHR_align += log_h2 - log_h1;
-      sumLog_h_1 += log_h1;
-      sumLog_h_2 += log_h2;
-      sumLog_h_1_align += log_h1;
-      sumLog_h_2_align += log_h2;
+      logHR       += it.log_h2 - it.log_h1;
+      logHR_align += it.log_h2 - it.log_h1;   // deg case has no midpoint term
+      history_prime = it.h_mx;
+      lastStatePath = it.phi_mx;
+      postRebuildPaths.set(m, x, it.phi_mx);
+
+      sumLog_h_1 += it.log_h1; sumLog_h_2 += it.log_h2;
+      sumLog_h_1_align += it.log_h1; sumLog_h_2_align += it.log_h2;
       iterRecords.push({
         type: 'deg', l: BOT, m, n: BOT, x,
-        phi_mx: [...phi_mx],
-        log_h1_align: log_h1,
-        log_h2_align: log_h2,
+        phi_mx: [...it.phi_mx],
+        log_h1_align: it.log_h1, log_h2_align: it.log_h2,
         _capturedInputs: captureInputs ? {
-          history_prime_pre_iter: history_prime_pre_iter_deg,
-          history_0,
-          history_x,
-          l_mx,
-          a_mx,
+          history_prime_pre_iter: history_prime_pre,
+          history_0, history_x, l_mx, a_mx,
           psi_mx: sampledPaths.get(m, x) ? [...sampledPaths.get(m, x)!] : undefined,
-          h_mx_post: history_prime_new,
-          guidepair_rev,
-          envcoords_mx,
-          rngCallCountStart: rngCallCountStart_deg,
-          rngCallCountEnd: rngCallCountEnd_deg,
+          h_mx_post: it.h_mx,
+          guidepair_rev: it.guidepair_rev,
+          envcoords_mx: GetPairwiseEnvelopeCoordinates(m, x, envcoords),
+          rngCallCountStart: rngCount_pre,
+          rngCallCountEnd: tryGetCallCount(rng),
         } : undefined,
       });
-      history_prime = history_prime_new;
-      lastStatePath = phi_mx;
-      postRebuildPaths.set(m, x, phi_mx);
     }
   }
 
@@ -2027,9 +2025,15 @@ export function PruneGraft(
   l_mx: BranchLength,
   params: TKF92Params
 ): { h_prime: History; logHastingsRatio: Real; breakdown: PruneGraftBreakdown } {
-  // Default to a null move
+  // Default to a null move (rejection-by-Hastings-ratio).  Per LaTeX
+  // §3.10.4 algorithm `\prunegraft`, when the alignment-free preconditions
+  // (`|a_{jl}| = |a_{jx}|` and `|a_{mj}| = |a_{jx}|`) are not met, the move
+  // sets `h ← 0` — i.e. log-space `logHastingsRatio = -Infinity`.  Returning
+  // h_prime = history with logHR = -Infinity ensures the M-H step rejects
+  // (since log u < -Inf is impossible) without otherwise side-effecting the
+  // chain.
   let h_prime = history;
-  let logHastingsRatio: Real = 0;
+  let logHastingsRatio: Real = -Infinity;
   let breakdown: PruneGraftBreakdown = {
     logProb_h1: 0,
     logProb_h2: 0,

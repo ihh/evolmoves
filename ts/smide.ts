@@ -300,15 +300,63 @@ export function ComposeSmideStatePaths(
 
 /**
  * Implementation of the Forward dynamic programming matrix for SMIDE HMMs.
- * 
+ *
  * This class computes the forward probabilities for pairwise sequence alignment
  * using the SMIDE (Start-Match-Insert-Delete-End) HMM structure. It operates
  * on log-transformed probability profiles and supports envelope-constrained
  * alignment for computational efficiency.
- * 
+ *
  * The forward matrix stores log cumulative path probabilities and enables
  * both probability computation and stochastic traceback for sampling
  * alignments from the posterior distribution.
+ *
+ * ## Odds-ratio internal-forward convention (NON-OBVIOUS — read before touching this)
+ *
+ * Every Pair HMM path π emits every position of both sequences exactly once
+ * — every x-residue is either matched or deleted; every y-residue is either
+ * matched or inserted. Therefore the per-path emission product factorises:
+ *
+ *     pathEmitProb(π) = [Π_x e_D(x)] · [Π_y e_I(y)]
+ *                       · Π_{match cells (i,j) ∈ π} [ e_M(x_i, y_j) /
+ *                                                    (e_D(x_i) · e_I(y_j)) ]
+ *                     = `logDelTotal · logInsTotal · Π_match oddsEmit`
+ *
+ * where `logDelTotal` and `logInsTotal` are path-INDEPENDENT constants
+ * (functions only of the input sequences x, y), and the per-match
+ * **odds-ratio emission** is `oddsEmit(i, j) = e_M / (e_D · e_I)`.
+ *
+ * Consequence for the DP: the I and D states need NO per-cell emission
+ * factor inside the Forward recursion — those constants are added once at
+ * the end. This is the "internal" forward matrix below:
+ *
+ *     internalLogForward = log Σ_π [ pathTransProb(π) · Π_match oddsEmit(π) ]
+ *
+ * The "real" Forward likelihood is then recovered by:
+ *
+ *     getLogForward() = internalLogForward + logDelTotal + logInsTotal
+ *
+ * ## Consequence for traceback / proposal densities
+ *
+ * The stochastic-traceback probability of sampling a specific path π is
+ *
+ *     q(π) = pathTransProb(π) · Π_match oddsEmit(π)
+ *            / internalLogForward                                (1)
+ *
+ * Note the denominator: it is `internalLogForward` (the un-shifted DP
+ * value), NOT `getLogForward()`. The constants `logDelTotal + logInsTotal`
+ * cancel between numerator and denominator because they don't depend on π,
+ * but the cancellation is only correct if the numerator is also written in
+ * the odds-only form — the path's full emission product would re-introduce
+ * the I/D emit factors and double-count.
+ *
+ * Equivalently, q(π) = pathprob(π) / forwardLikelihood, but the
+ * internal/odds form (1) is what the code computes and is what any code
+ * computing a traceback Hastings density (e.g. `logAlignNodesProb`,
+ * `logSplitAndAlignProb`) MUST mirror exactly.
+ *
+ * If you "fix" a future "bug" by multiplying I/D emit factors back into
+ * the traceback density, the chain will silently fail detailed balance.
+ * Don't.
  */
 
 /**
