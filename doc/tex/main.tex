@@ -2003,6 +2003,13 @@ are vulnerable to underflow, and should be performed in log space.
 Indeed, all later probability calculations (i.e. model likelihoods etc)
 should stay in log space for stability.
 
+The construction of $\bf t^{\mbox{TKF92}}$ in \secref{tkftriad} also requires
+log space: each Rule 3 (combined $Y+Z$) entry is a product of TKF91 joint and
+conditional transitions, so the triad can underflow to floating-point zero
+even when neither individual branch did. Chains can therefore enter states
+that are legal under each single-branch model but whose composed triad entry
+is unrepresentable, breaking downstream path-transition products.
+
 \subsubsection{Hastings ratios and envelopes}
 
 The Hastings ratios we calculate depend on whether we can marginalize state paths

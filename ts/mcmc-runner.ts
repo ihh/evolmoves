@@ -772,10 +772,10 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
                     throw new Error(`TreeScaling returned NaN logAccept; kernel bug.`);
                 }
                 if (Math.log(rng()) < logAccept) {
-                    result = { h_prime: tsResult.h_prime, accepted: true };
+                    result = { h_prime: tsResult.h_prime, accepted: true, proposed: tsResult.h_prime, logHR: logAccept };
                     currentLL = newLL;
                 } else {
-                    result = { h_prime: current, accepted: false };
+                    result = { h_prime: current, accepted: false, proposed: tsResult.h_prime, logHR: logAccept };
                 }
                 break;
             }
@@ -798,10 +798,10 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
                     throw new Error(`BranchSliding returned NaN logAccept; kernel bug.`);
                 }
                 if (Math.log(rng()) < logAccept) {
-                    result = { h_prime: bsResult.h_prime, accepted: true };
+                    result = { h_prime: bsResult.h_prime, accepted: true, proposed: bsResult.h_prime, logHR: logAccept };
                     currentLL = newLL;
                 } else {
-                    result = { h_prime: current, accepted: false };
+                    result = { h_prime: current, accepted: false, proposed: bsResult.h_prime, logHR: logAccept };
                 }
                 break;
             }
