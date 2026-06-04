@@ -454,9 +454,12 @@ export async function runRecovery(config: RecoveryConfig): Promise<RecoveryResul
         const seqLens = Array.from(truthHistory.seqLen.entries())
             .filter(([n]) => {
                 // leaves only
-                let degree = 0;
-                for (const bk of tree) if (bk.startsWith(`${n},`) || bk.endsWith(`,${n}`)) degree++;
-                return degree === 1;
+                let deg = 0;
+                for (const bk of tree) {
+                    const [i, j] = parseBranch(bk);
+                    if (i === n || j === n) deg++;
+                }
+                return deg === 1;
             })
             .map(([, len]) => len);
         const meanSeqLen = seqLens.length > 0
