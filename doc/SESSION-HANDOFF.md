@@ -8,13 +8,16 @@ a LaTeX derivation in `doc/tex/main.tex` that assumed `|tree| = nseqs − 2`,
 which is not the actual branch count for either the rooted or unrooted
 binary tree conventions used in code.
 
-The correct formula for a *singular* multiplicative move (all branch
-lengths scaled by the same α — the chain only ever moves along a 1-dim
-ray from any starting state) is **`+1 · logα`, independent of n_branches**.
-An "augmented Jacobian" derivation that treats TS as an n-dim move in the
-full bl space introduces a phantom α^{n−2} factor that doesn't correspond
-to any physical degree of freedom; the correct path is the direct
-subspace M-H derivation.
+The correct formula is **`n · logα` where n = nBranches**.
+
+The chain's state lives in n-D branch-length space.  Even though TS is
+a singular proposal (only moves along the 1-dim diagonal ray from any
+starting state), detailed balance requires the M-H ratio to be DB-correct
+w.r.t. the n-D target.  For an iid Exp(rate)^n prior on branch lengths,
+the marginal of `total = Σ b_e` is Gamma(n, rate), whose density has an
+extra `total^{n-1}` factor compared to a single-variable exponential.
+That `n-1` exponent shows up as an α^{n-1} factor in the kernel HR
+beyond the bare q-ratio α; combined: kernel HR = n · logα.
 
 **Why missed for so long:** existing per-state DB diagnostics
 (`_ultrastat_per_state_db`, `_stat_db_mixed_labeled_brlen`, etc.) bin
@@ -23,14 +26,16 @@ The proper-prior SBC ran today (`sbc-4leaf-k0.95-r10`) exposed it
 immediately — chain consistently visited shorter bls than truths in 10/10
 reps, all 5 calibration scalars failing.
 
-**Diagnostic:** `ts/__tests__/_diag_ts_prior_marginal.test.ts` — pure-TS
-chain with constant likelihood + Exp(rate) prior; the chain's empirical
-marginal on the all-equal-bls diagonal should be Exp(n · rate).
-- With old formula `(6 − 2·n)·logα = −6·logα`: chain mean wildly off
-- With K=n (my first attempt at fix): chain converged to Gamma(n, n·rate)
-  with mean 1/rate (off by `b^{n-1}` factor)
-- With K=1 (correct): chain expected to converge to Exp(n · rate),
-  mean 1/(n·rate) (test currently running to confirm)
+**Diagnostic:** `ts/__tests__/_diag_ts_prior_marginal.test.ts` and
+`ts/experiments/diag-ts-bs-chain.ts` — pure-TS and TS+BS chains with
+~constant likelihood + Exp(rate) prior; chain should converge to iid
+Exp(rate) per branch (total ~ Gamma(n, rate)).
+- Old `(6 − 2·n)·logα = −6·logα`: SBC R=10 catastrophic.
+- K=n=nBranches (correct): TS+BS chain converges to mean(bl)=1/rate=2,
+  mean(total)=n/rate=12, 0% diagonal samples. Pure-TS-on-diagonal:
+  mean(bl)=1/rate=2 (since total ~ Gamma(n, rate) and bl=total/n).
+- K=1 was an incorrect intermediate fix; see commits dc18a62 (K=1) and
+  0c231bc (K=n correction).
 
 **LaTeX impact:** the §"Tree-scaling move" derivation needs amendment
 (the old `α^{6−2n}` formula is incorrect).  Will propose in a separate
@@ -41,6 +46,20 @@ empirical-HR tests, the survey, the SBC machinery — should be re-run
 with the fix to verify nothing regresses.  Per-state DB tests should
 still pass (TS preserves the discrete state-binning structure even with
 a wrong K — that's why they didn't catch the bug originally).
+
+**SBC R=10 result with K=n fix** (2026-06-04 ~14:30 PDT):
+
+| Scalar | Pre-K=n χ² (df=4) | Post-K=n χ² | p-value |
+|---|---|---|---|
+| logLikelihood | 7.0 | 7.0 | 0.14 |
+| meanPairwiseIdentity | **40.0** | 7.0 | 0.14 |
+| treeHeight | **31.0** | 5.0 | 0.29 |
+| totalBranchLength | **40.0** | 4.0 | 0.41 |
+| alignmentLength | **40.0** | 1.0 | 0.91 |
+
+All χ² below the α=0.05 critical value (9.49); the kernel is calibrated
+under the proper Exp prior with all 5 moves enabled.  R=1000 sharded on
+AWS is the natural next step.
 
 ---
 
