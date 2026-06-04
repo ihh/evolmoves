@@ -54,20 +54,31 @@ AMI=$(aws ec2 describe-images --region "$REGION" --owners 099720109477 \
   --query 'sort_by(Images,&CreationDate)[-1].ImageId' --output text)
 echo "AMI: $AMI"
 
-# Working-tree tarball
+# Working-tree tarball — uploaded by this script unless the caller
+# pre-uploaded one and provided its key via SHARED_TARBALL_KEY (saves
+# 30+ sec per shard when launching many shards in parallel).
 TS=$(date -u +%Y%m%dT%H%M%SZ)
-TARBALL_KEY="evolmoves/repo-bundles/evolmoves-${TS}.tar.gz"
-echo "Bundling working tree..."
-tar -C /Users/yam/evolmoves -czf - \
-  --exclude=node_modules --exclude=.git --exclude='*.tar.gz' \
-  --exclude='/tmp' --exclude='ts/experiments/benchmarks/results' \
-  . \
-  | aws s3 cp - "s3://${BUCKET}/${TARBALL_KEY}" --no-progress
+if [ -n "${SHARED_TARBALL_KEY:-}" ]; then
+  TARBALL_KEY="$SHARED_TARBALL_KEY"
+  echo "Reusing pre-uploaded tarball: s3://${BUCKET}/${TARBALL_KEY}"
+else
+  TARBALL_KEY="evolmoves/repo-bundles/evolmoves-${TS}.tar.gz"
+  echo "Bundling working tree..."
+  tar -C /Users/yam/evolmoves -czf - \
+    --exclude=node_modules --exclude=.git --exclude='*.tar.gz' \
+    --exclude='/tmp' --exclude='ts/experiments/benchmarks/results' \
+    . \
+    | aws s3 cp - "s3://${BUCKET}/${TARBALL_KEY}" --no-progress
+fi
 
 # Render a per-shard config with shardIndex overridden.  We do this on
 # the local machine and ship the rendered config in user-data so the
 # instance doesn't need to know about shard numbering.
-SHARD_CONFIG_LOCAL=$(mktemp /tmp/sbc-config-XXXXXX.json)
+# macOS mktemp requires Xs at the END of the template — putting `.json`
+# after the Xs makes the template literal and all parallel shards race
+# on the same path.  Generate without suffix, then add it.
+SHARD_CONFIG_LOCAL=$(mktemp /tmp/sbc-config-XXXXXX).json
+mv "$(echo "$SHARD_CONFIG_LOCAL" | sed 's/\.json$//')" "$SHARD_CONFIG_LOCAL" 2>/dev/null || true
 trap 'rm -f "$SHARD_CONFIG_LOCAL"' EXIT
 python3 -c "
 import json, sys
@@ -168,16 +179,28 @@ NAME="evolmoves-sbc-${CONFIG_NAME}-shard${SHARD_PAD}-${TS}"
 INSTANCE_ID=""
 for INSTANCE_TYPE in "${INSTANCE_TYPE_CANDIDATES[@]}"; do
   set +e
-  out=$(aws ec2 run-instances \
-    --region "$REGION" --image-id "$AMI" --instance-type "$INSTANCE_TYPE" \
-    --security-group-ids "$SECURITY_GROUP" \
-    --iam-instance-profile "Name=${INSTANCE_PROFILE}" \
-    --instance-initiated-shutdown-behavior terminate \
-    --instance-market-options "MarketType=spot,SpotOptions={MaxPrice=${SPOT_MAX_PRICE},InstanceInterruptionBehavior=terminate,SpotInstanceType=one-time}" \
-    --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":30,"VolumeType":"gp3","DeleteOnTermination":true}}]' \
-    --tag-specifications "ResourceType=instance,Tags=[{Key=Project,Value=evolmoves},{Key=Workload,Value=sbc},{Key=Config,Value=${CONFIG_NAME}},{Key=Shard,Value=${SHARD_INDEX}},{Key=Name,Value=${NAME}}]" \
-    --user-data "file://${USER_DATA}" \
-    --query 'Instances[0].InstanceId' --output text 2>&1)
+  if [ -n "${ON_DEMAND:-}" ]; then
+    out=$(aws ec2 run-instances \
+      --region "$REGION" --image-id "$AMI" --instance-type "$INSTANCE_TYPE" \
+      --security-group-ids "$SECURITY_GROUP" \
+      --iam-instance-profile "Name=${INSTANCE_PROFILE}" \
+      --instance-initiated-shutdown-behavior terminate \
+      --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":30,"VolumeType":"gp3","DeleteOnTermination":true}}]' \
+      --tag-specifications "ResourceType=instance,Tags=[{Key=Project,Value=evolmoves},{Key=Workload,Value=sbc},{Key=Config,Value=${CONFIG_NAME}},{Key=Shard,Value=${SHARD_INDEX}},{Key=Name,Value=${NAME}},{Key=Pricing,Value=on-demand}]" \
+      --user-data "file://${USER_DATA}" \
+      --query 'Instances[0].InstanceId' --output text 2>&1)
+  else
+    out=$(aws ec2 run-instances \
+      --region "$REGION" --image-id "$AMI" --instance-type "$INSTANCE_TYPE" \
+      --security-group-ids "$SECURITY_GROUP" \
+      --iam-instance-profile "Name=${INSTANCE_PROFILE}" \
+      --instance-initiated-shutdown-behavior terminate \
+      --instance-market-options "MarketType=spot,SpotOptions={MaxPrice=${SPOT_MAX_PRICE},InstanceInterruptionBehavior=terminate,SpotInstanceType=one-time}" \
+      --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":30,"VolumeType":"gp3","DeleteOnTermination":true}}]' \
+      --tag-specifications "ResourceType=instance,Tags=[{Key=Project,Value=evolmoves},{Key=Workload,Value=sbc},{Key=Config,Value=${CONFIG_NAME}},{Key=Shard,Value=${SHARD_INDEX}},{Key=Name,Value=${NAME}}]" \
+      --user-data "file://${USER_DATA}" \
+      --query 'Instances[0].InstanceId' --output text 2>&1)
+  fi
   rc=$?
   set -e
   if [ $rc -eq 0 ] && [[ "$out" == i-* ]]; then

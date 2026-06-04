@@ -37,6 +37,7 @@ import {
 import { SimulateHistory } from '../simulator';
 import { seededRNG } from '../rng';
 import { LogTargetTerm } from '../priors';
+import { runReplicaMCMC, ReplicaMCMCConfig } from '../replica-mcmc';
 
 /**
  * A topology + root + node-name bundle.  Used when SBC draws a
@@ -250,6 +251,16 @@ export interface SBCConfig {
      * marginal at convergence.
      */
     terms?: LogTargetTerm[];
+    /**
+     * Optional replica-exchange ladder for MCMC chains.  When provided,
+     * each replicate runs `runReplicaMCMC` with this ladder instead of
+     * a single-chain `runMCMC`.  The cold (T=1) chain's trace supplies
+     * the posterior samples.  Required at high-κ fixtures (≥0.95) where
+     * single-chain MCMC fails to bridge modes — see memory
+     * `feedback_apply_replica_exchange_lesson` and the Phase B / E
+     * survey results that established this empirically.
+     */
+    replicaLadder?: { temperatures: Real[] | { sub: Real[]; indel: Real[] }; swapInterval: Integer };
 }
 
 export interface SBCRankRecord {
@@ -361,22 +372,47 @@ export function runSBC(config: SBCConfig): SBCResult {
 
         // 3. Run MCMC starting from truth.  When `config.terms` is set,
         //    the runner adds `Σ_t term[t].logProb(state)` to the chain
-        //    target — same terms that produced the truth's bl draw.
-        const mcmcConfig: MCMCConfig = {
-            seed: mcmcSeed,
-            numIterations: config.numIterations,
-            params: config.params,
-            moveWeights: config.moveWeights,
-            subtreeExpansionProb: config.subtreeExpansionProb,
-            bandWidth: config.bandWidth,
-            thinning: config.thinning,
-            logScaleBound: config.logScaleBound,
-            burnIn: config.burnIn,
-            terms: config.terms,
-        };
-        const mcmcResult: MCMCResult = runMCMC(historyTrue, mcmcConfig);
-        const posteriorHistories = mcmcResult.trace.sampledHistories;
-        elapsedMs += mcmcResult.elapsedMs;
+        //    target.  When `config.replicaLadder` is set, runs as a
+        //    replica-exchange chain and uses the cold-chain trace —
+        //    required at κ≥0.95 fixtures where single-chain mixing fails.
+        let posteriorHistories: History[];
+        let elapsedMsThisRep: Real;
+        if (config.replicaLadder) {
+            const replicaConfig: ReplicaMCMCConfig = {
+                seed: mcmcSeed,
+                numIterations: config.numIterations,
+                params: config.params,
+                moveWeights: config.moveWeights,
+                subtreeExpansionProb: config.subtreeExpansionProb,
+                bandWidth: config.bandWidth,
+                thinning: config.thinning,
+                logScaleBound: config.logScaleBound,
+                burnIn: config.burnIn,
+                temperatures: config.replicaLadder.temperatures,
+                swapInterval: config.replicaLadder.swapInterval,
+                terms: config.terms,
+            };
+            const result = runReplicaMCMC(historyTrue, replicaConfig);
+            posteriorHistories = result.coldTrace.sampledHistories;
+            elapsedMsThisRep = result.elapsedMs;
+        } else {
+            const mcmcConfig: MCMCConfig = {
+                seed: mcmcSeed,
+                numIterations: config.numIterations,
+                params: config.params,
+                moveWeights: config.moveWeights,
+                subtreeExpansionProb: config.subtreeExpansionProb,
+                bandWidth: config.bandWidth,
+                thinning: config.thinning,
+                logScaleBound: config.logScaleBound,
+                burnIn: config.burnIn,
+                terms: config.terms,
+            };
+            const mcmcResult: MCMCResult = runMCMC(historyTrue, mcmcConfig);
+            posteriorHistories = mcmcResult.trace.sampledHistories;
+            elapsedMsThisRep = mcmcResult.elapsedMs;
+        }
+        elapsedMs += elapsedMsThisRep;
 
         const posteriorSize = posteriorHistories.length;
 

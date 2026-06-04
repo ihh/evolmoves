@@ -99,6 +99,15 @@ export interface ReplicaMCMCConfig {
     resumeChainHistories?: History[];
     resumeAccumulatedTraces?: MCMCTrace[];
     resumeSwapStats?: ReplicaSwapStats[];
+    /**
+     * Optional additive log-target terms (priors).  Same semantics as
+     * `MCMCConfig.terms`: forwarded to each chain's `runMCMC` so the
+     * accept ratio at every move includes the prior.  The swap
+     * criterion is unchanged — it tempers likelihood only (prior is
+     * not tempered), matching the LaTeX `\jointpairmatrix` /
+     * `\rootlengthprob` temperature convention.
+     */
+    terms?: import('./priors').LogTargetTerm[];
 }
 
 /** Self-contained snapshot of a replica-MC³ chain at a swap-block boundary. */
@@ -317,6 +326,7 @@ export function runReplicaMCMC(
                 burnIn: 0,  // burn-in is applied at the end across the accumulated trace
                 strictMoves: config.strictMoves,
                 maxInternalSeqLenRatio: config.maxInternalSeqLenRatio,
+                terms: config.terms,
             };
             const result = runMCMC(chainHistories[c], subConfig);
             chainHistories[c] = result.finalHistory;
