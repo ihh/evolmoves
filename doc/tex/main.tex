@@ -2038,32 +2038,46 @@ expressions for $\gamma$ and $1{-}\gamma$ at small $\delrate \ell$
                           \;-\; \log D \\
   \log (1 - \beta)  & = & \log(\delrate - \insrate) \;-\; \log D \\
   \log \gamma       & = & \begin{cases}
-                          \log\bigl( 1 - \delrate \beta / (\insrate (1 - \alpha)) \bigr) & \delrate \ell \geq \eps \\
-                          \log \insrate + \log \ell - \log 2 & \delrate \ell < \eps
+                          \log\bigl( 1 - \delrate \beta / (\insrate (1 - \alpha)) \bigr) & (\delrate - \insrate) \ell \geq \eps' \\
+                          \log \insrate + \log \ell - \log 2 \;+\; \log\bigl(1 - (5\delrate + 2\insrate)\ell/6\bigr) & (\delrate - \insrate) \ell < \eps'
                           \end{cases} \\
   \log (1 - \gamma) & = & \begin{cases}
-                          \log\bigl( \delrate \beta / (\insrate (1 - \alpha)) \bigr) & \delrate \ell \geq \eps \\
-                          -\insrate \ell / 2 & \delrate \ell < \eps
+                          \log\bigl( \delrate \beta / (\insrate (1 - \alpha)) \bigr) & (\delrate - \insrate) \ell \geq \eps' \\
+                          \logonemexp(-\log \gamma) & (\delrate - \insrate) \ell < \eps'
                           \end{cases}
 \end{eqnarray*}
 where $D = (\delrate - \insrate) + \insrate \cdot (-\expm(-(\delrate - \insrate) \ell))$
 is the denominator of the closed-form $\beta$.
 
-The Taylor regime at $\delrate \ell < \eps$ is necessary because the
-closed form $\gamma = 1 - \delrate \beta / (\insrate (1-\alpha))$
-suffers catastrophic cancellation when both $\beta$ and $1{-}\alpha$
-are small.  The small-$\ell$ Taylor expansion of the GGI generator
-gives $\gamma \to \insrate \ell / 2$ and
-$1 - \gamma \to 1 - \insrate \ell / 2$, both exact to first order in
-$\ell$.
-
-For IEEE-754 double precision the natural choice is
-$\eps \approx \sqrt{u} = 10^{-8}$ where $u \approx 10^{-16}$ is the
-unit roundoff: this is the threshold at which first-order
-cancellation in the real-form numerator
-$\insrate (1{-}\alpha) - \delrate \beta$ destroys half the available
-significand bits, and below which the first-order Taylor expansion
-is more accurate than the closed form.
+The Taylor regime is necessary because the closed form
+$\gamma = 1 - \delrate \beta / (\insrate (1-\alpha))$ suffers
+catastrophic cancellation when both $\beta$ and $1{-}\alpha$ are small.
+The numerator of $\gamma$ in the closed form,
+$\insrate(1{-}\alpha) - \delrate\beta$, is genuinely $O(\ell^2)$ while
+both terms separately are $O(\ell)$.  The relative error of the
+subtraction in IEEE-754 double precision is
+$\sim u / ((\delrate - \insrate) \ell)$, where $u \approx 10^{-16}$ is
+the unit roundoff.  At $(\delrate - \insrate)\ell \approx \sqrt{u}$ the
+closed form loses half its significant digits, and at
+$(\delrate - \insrate)\ell \lesssim 10^{-9}$ it rounds to exactly zero.
+The two-term Taylor expansion
+\[
+  \gamma \;=\; \frac{\insrate \ell}{2}
+              - \frac{\insrate(5\delrate + 2\insrate)\ell^2}{12}
+              + O(\ell^3)
+\]
+has relative error $O((\delrate + \insrate)^2 \ell^2)$.  We use the
+closed form only above the threshold $\eps' \approx 10^{-6}$, chosen so
+that the closed-form relative error
+$u / ((\delrate - \insrate) \ell) \leq u / \eps' = 10^{-10}$ is well
+below double-precision noise, and use the two-term Taylor below.  At
+the crossover the Taylor's error
+$\sim (\delrate + \insrate)^2 (\eps' / (\delrate - \insrate))^2$ is
+also comfortably below noise for typical parameters
+(e.g.\ $\delrate, \insrate \sim 0.01$--$1.0$).  Note: the threshold
+gates on $(\delrate - \insrate) \ell$, not on $\delrate \ell$, because
+the cancellation depth scales with the gap between rates, not with
+either rate alone.
 
 \paragraph{Joint pair HMM transition matrix.}
 The TKF92 joint pair HMM transition matrix $\jointpairmatrix$
