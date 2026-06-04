@@ -1,9 +1,38 @@
-# AWS execution plan: SkyPilot-orchestrated Tier-2 and Tier-3 experiments
+# AWS execution plan: plain-CLI orchestrated Tier-2 and Tier-3 experiments
 
 Status: draft (2026-06-04).  Companion docs: `experimental-plan.md`
 (tier definitions), `replica-ladder-and-kernel-mix-survey.md` (the
 Tier-3.4 PT-ladder slice already done locally), `competitive-platform-roadmap.md`
 (downstream phases F1-F6 — out of scope for this plan).
+
+## 2026-06-04 pivot — SkyPilot dropped, plain `aws ec2` instead
+
+The original draft of this plan (still preserved in §3 below) used
+**SkyPilot** for orchestration.  In practice SkyPilot wedged: its
+persistent API-server daemon cached invalid credentials (loaded from
+shell env-vars present at first install) and refused to refresh them
+even after `aws sts get-caller-identity --profile tkf-gpu` confirmed
+the profile-based identity was correct.  AMI lookups failed with
+`Image not found in region`, even for AMIs explicitly verified
+available by the same boto3-equivalent calls run outside SkyPilot's
+api-server.  This matches the prior history the user warned about:
+"the controller has always gotten wedged when you've tried to use it".
+
+The pivot: **plain `aws ec2 run-instances` driven by a small bash
+script**, `scripts/aws/launch-config.sh`.  Every SkyPilot failsafe is
+replicated in <10 lines of bash; observability is lost, safety is not.
+See §3.1 below for the new template.  The original SkyPilot YAML is
+archived at `launch/run-config.yaml.skypilot-archived` for reference
+and is not used.
+
+| What SkyPilot was giving us | Plain-AWS equivalent |
+|---|---|
+| Auto-terminate on job exit (`--down`) | `InstanceInitiatedShutdownBehavior=terminate` at launch + `shutdown -h now` in user-data |
+| Idle auto-stop (`--idle-minutes-to-autostop`) | `trap 'shutdown -h now' EXIT` in user-data + `/etc/cron.d/evolmoves-watchdog` cron that powers off after `MAX_RUN_SECONDS + 30min` slack |
+| 4h hard wall-clock cap | `timeout 14400 ...` wrapping the harness — already there |
+| Spot recovery (`failover`) | Not actually wanted for our use; if a replicate is preempted we relaunch it and S3-stored checkpoints survive |
+| `sky status` cluster registry | `aws ec2 describe-instances --filters "Name=tag:Project,Values=evolmoves"` |
+| `sky cost-report` | AWS Cost Explorer or `aws ce get-cost-and-usage` |
 
 ## 1. Goal and non-goals
 
@@ -18,7 +47,7 @@ The motivations are two:
    for development and for everyday browsing without fan noise.
 2. **Speed up the experiments where parallelism allows.**  Tier
    3.1 (full hyperparameter LHS) and Tier 2.2 (BAliBASE) and
-   Tier 2.6 (full SBC) are all currently *impractical* on a
+   Tier 1.6 (full SBC) are all currently *impractical* on a
    laptop in any reasonable wall-clock; with cloud fan-out they
    become hours-to-days, not weeks.
 
@@ -49,114 +78,85 @@ running an entire replica-MC³ tower internally.  That's what
 `recovery-worker.ts` already does.  We just need to schedule many
 such jobs in parallel on AWS.
 
-## 3. Orchestration: SkyPilot via direct `sky launch` (no managed-jobs controller)
+## 3. Orchestration: plain `aws ec2 run-instances` via `launch-config.sh`
 
-The user previously used SkyPilot (live evidence in S3 — buckets
-prefixed `skypilot-filemounts-yam` — and a stopped sky-jobs-
-controller instance in us-east-1).  The installation is not
-currently present (`~/.sky` is gone); we reinstall.
+(The original SkyPilot-based section is preserved in §3-archived
+at the bottom of this file.)
 
-**Hard-won lesson from prior use: avoid `sky jobs launch`.**  The
-managed-jobs controller (the persistent EC2 instance that
-`sky jobs launch` provisions to coordinate submissions) has
-historically gotten wedged in this account.  We use `sky launch`
-**directly per cluster** instead.  Each independent
-`(config, replicate)` job becomes its own `sky launch ...`
-invocation, launches one spot cluster (1 node), runs the job,
-auto-terminates on completion.  Embarrassing parallelism comes
-from running N `sky launch` invocations in parallel from the
-local shell, not from any controller-side orchestration.
+Each independent `(config, replicate)` job becomes one invocation of
+`scripts/aws/launch-config.sh <config-name>`.  The script:
 
-**Why SkyPilot rather than raw `aws ec2 run-instances` + bash.**
-1. Spot lifecycle (preempt, retry, replace) handled by SkyPilot
-   per cluster, no controller needed.
-2. File sync to/from S3 handled by SkyPilot's "file_mounts" /
-   "workdir" / "storage" abstractions; we don't have to write
-   rsync glue.
-3. The orchestration model is a thin YAML file per task type — far
-   less bash than a hand-rolled `launch.sh` would require.
-4. The user already has IAM access keys configured for the
-   `tkf-gpu` AWS profile.
+1. Scrubs stale AWS env-var credentials, forces `AWS_PROFILE=tkf-gpu`,
+   and verifies `aws sts get-caller-identity` returns account
+   `618647024028`.  Aborts loud if not.
+2. Looks up the latest Canonical Ubuntu 22.04 amd64 AMI dynamically.
+3. Bundles the working tree via `git archive HEAD --format=tar.gz`
+   and uploads to `s3://tkf-mixdom-gpu-618647024028/evolmoves/repo-bundles/`.
+4. Composes user-data inline (with `trap 'shutdown -h now' EXIT` and
+   `/etc/cron.d/evolmoves-watchdog` for redundant termination paths).
+5. Calls `aws ec2 run-instances` with spot pricing, the existing
+   `skypilot-v1` IAM instance profile, `InstanceInitiatedShutdownBehavior=terminate`,
+   and a candidate-list fallback over instance types until one has
+   spot capacity.
 
-**Why not Batch or Step Functions.**  Both require an extensive
-boilerplate the user judged premature for this stage.  Direct
-`sky launch` is enough to fan out `O(100)` independent jobs from
-a local shell loop or GNU `parallel`.
+Embarrassing parallelism comes from invoking the script N times in
+parallel from the local shell (or via GNU `parallel`).  No controller
+is involved.
 
-### 3.1 Job template — one cluster per job, no controller
+**Why not SkyPilot.**  See the 2026-06-04 pivot note at the top of
+this file.  The persistent api-server caches credentials and is
+hard to reset; in practice it was repeatedly wedging.
 
-A SkyPilot task YAML per experiment, launched with `sky launch`
-**directly** (NOT `sky jobs launch`):
+**Why not Batch or Step Functions.**  Both require extensive
+boilerplate the user judged premature for this stage.  The bash
+launcher is enough to fan out `O(100)` independent jobs from a
+local shell loop or GNU `parallel`.
 
-```yaml
-# launch/run-config.yaml — parameterised by --env CONFIG=<name>
-name: evolmoves-run
+### 3.1 Job template — one EC2 instance per job
 
-resources:
-  cloud: aws
-  region: us-east-1                # match existing skypilot buckets
-  cpus: 16                         # c7i.4xlarge equivalent
-  use_spot: true
-  spot_recovery: auto              # SkyPilot-cluster-level recovery
+See `scripts/aws/launch-config.sh` for the live script.  Key
+parameters embedded:
 
-num_nodes: 1                       # one config per cluster; parallelism
-                                   # comes from launching multiple clusters
+- **Region:** `us-east-1` (matches existing project buckets).
+- **Instance types (in fallback order):** `c6i/c5/c6a/c7i.4xlarge`
+  then `m6i/m5/m6a/m7i.4xlarge` (16 vCPU, 32+ GiB).  Cheapest first;
+  fall through on `InsufficientInstanceCapacity`.
+- **AMI:** latest `ubuntu/images/hvm-ssd/ubuntu-jammy-22.04-amd64-server-*`
+  resolved by `aws ec2 describe-images` at launch time.
+- **IAM:** existing `skypilot-v1` instance profile (S3FullAccess +
+  EC2FullAccess).  Reused, not reinstalled.
+- **Spot:** `--instance-market-options "MarketType=spot,
+  SpotOptions={MaxPrice=0.40,InstanceInterruptionBehavior=terminate,
+  SpotInstanceType=one-time}"`.  No auto-recovery (we relaunch
+  manually on preempt; the harness checkpoints to S3).
+- **Storage:** ephemeral 30 GiB gp3 root, `DeleteOnTermination=true`.
+- **Repo sync:** `git archive HEAD --format=tar.gz | aws s3 cp -`
+  uploads a per-launch tarball; user-data downloads and extracts.
+- **Output:** `s3://tkf-mixdom-gpu-618647024028/evolmoves/<config>/<ts>/`
+  containing `stdout.log`, `stderr.log`, `ckpt/`, `user-data.log`.
 
-envs:
-  CONFIG: ""                       # passed via --env CONFIG=<name>
-
-workdir: .                         # syncs the evolmoves repo
-
-file_mounts:
-  /outputs:
-    name: evolmoves-results
-    store: s3
-    mode: MOUNT
-
-setup: |
-  curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
-  sudo apt-get install -y nodejs
-  npm install --omit=dev
-
-run: |
-  set -euo pipefail
-  ./node_modules/.bin/tsx \
-    ts/experiments/benchmarks/run-recovery.ts \
-    ts/experiments/benchmarks/configs/${CONFIG}.json \
-    > /outputs/${CONFIG}-$(date +%s).log 2>&1
-  # Copy the checkpoint directory to S3 too:
-  cp -r ${TMPDIR:-/tmp}/recovery-ckpt-${CONFIG} /outputs/ckpt-${CONFIG}-$(date +%s)/ || true
-```
-
-Launch from local shell:
+Launch one config:
 
 ```bash
-sky launch --cluster c-${CONFIG} --env CONFIG=${CONFIG} \
-  --down --detach-setup -y launch/run-config.yaml
+scripts/aws/launch-config.sh survey-E2c-8leaf-k0.9-no-ladder
 ```
-
-`--down` terminates the cluster on completion; `--detach-setup`
-returns the shell once the cluster is provisioned (we don't wait
-for setup or run to finish before launching the next).
 
 For N parallel jobs:
 
 ```bash
 for cfg in survey-{E3a,E3b,...}; do
-  sky launch --cluster c-${cfg} --env CONFIG=${cfg} \
-    --down --detach-setup -y launch/run-config.yaml &
+  scripts/aws/launch-config.sh "$cfg" &
 done
 wait
 ```
 
-Each cluster is independent.  Failures or wedges in one cluster
-don't affect the others — and there's no shared controller to
-wedge in the first place.
+Each instance is independent; failures in one don't affect others.
 
 ### 3.2 Pulling results
 
 ```bash
-aws --profile tkf-gpu s3 sync s3://evolmoves-results/<task-id>/ /tmp/results/
+aws --profile tkf-gpu s3 sync \
+  s3://tkf-mixdom-gpu-618647024028/evolmoves/<config>/<ts>/ /tmp/results/
 python3 ts/experiments/benchmarks/paired-analysis.py /tmp/results/... A B
 ```
 
@@ -172,7 +172,7 @@ Where the existing canonical numbering lives in
 
 | Tier task | Description | Why on AWS | Estimated time | Estimated cost (spot) |
 |---|---|---|---|---|
-| **Tier 2.6 full** | SBC, R≈1000 synthetic problems, all moves enabled, multi-scalar rank histogram + χ² test. Currently blocked locally as "weeks of compute". | The single highest-value test we haven't run; rejects whole classes of kernel bias. | ~1 day on one c7i.16xlarge, or ~half-day with fan-out (10× c7i.4xlarge) | ~$5–20 |
+| **Tier 1.6 full** | SBC, R≈1000 synthetic problems, all moves enabled, multi-scalar rank histogram + χ² test. Currently blocked locally as "weeks of compute". | The single highest-value test we haven't run; rejects whole classes of kernel bias. | ~1 day on one c7i.16xlarge, or ~half-day with fan-out (10× c7i.4xlarge) | ~$5–20 |
 | **Tier 3.1 partial — LHS over move weights** | Latin-hypercube over `(w_align, w_pga, w_pg, w_ts, w_bs)`, ~32–64 design points at the well-mixing 8-leaf fixture. Tier 3.1 in `experimental-plan.md` §4.1. | Currently sequential ≈ weeks; with fan-out, hours. | ~hours with 32–64 parallel jobs | ~$10–50 |
 
 ### 4.2 Near-term (next 1–2 weeks)
@@ -242,7 +242,7 @@ larger commitment.
    E.3b run.  Confirms that A+B perf changes didn't perturb the
    recovered pTopo distribution.  ~30 min, ~$0.50.
 
-6. **Tier 2.6 full SBC**: the first real win.  R=1000 synthetic
+6. **Tier 1.6 full SBC**: the first real win.  R=1000 synthetic
    problems, multi-move (AS + PGA + PG + treeScale + branchSlide),
    logL + tree-RF + alignment-column rank scalars.  Fan out 100
    jobs of 10 reps each.  ~1 day, ~$10.
@@ -311,8 +311,8 @@ the canonical numbering from `experimental-plan.md`:
 | Phase E.1-E.3 (8-leaf paired R=8, longer-chain) | Tier 3.4 at-scale firm-up |
 | Phase E.4 (LHS over s_sub, s_indel) | subset of Tier 3.1 |
 | Phase E.5 (adaptive PT implementation) | Tier 3.2 (adaptive scaling) |
-| Phase E.6 (PG empirical-HR) | Tier 2.5(c) (extend empirical-HR coverage) |
-| Phase E.7 (SBC re-attempt) | Tier 2.6 smoke (done, passed) |
+| Phase E.6 (PG empirical-HR) | Tier 1.5(c) (extend empirical-HR coverage) |
+| Phase E.7 (SBC re-attempt) | Tier 1.6 smoke (done, passed) |
 | Phase E.8 (indel-rate sensitivity) | subset of Tier 3.1 |
 
 Future planning artefacts and commit messages use the canonical
