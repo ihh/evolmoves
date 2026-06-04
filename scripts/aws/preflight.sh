@@ -53,8 +53,6 @@ else
   fi
 fi
 
-# --- 3. Sky clusters ------------------------------------------------------
-echo "Sky cluster status:"
-sky status 2>&1 | head -30 || echo "(sky status failed; non-fatal)"
+# --- 3. (SkyPilot dropped; see launch-config.sh for the plain-AWS launcher.)
 
 echo "=== pre-flight OK ==="

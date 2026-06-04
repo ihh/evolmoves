@@ -1,0 +1,109 @@
+# SkyPilot task: run one recovery-harness config on AWS.
+#
+# Launch (single config):
+#   sky launch --cluster c-${CONFIG} --env CONFIG=${CONFIG} \
+#     --down --idle-minutes-to-autostop 15 -y launch/run-config.yaml
+#
+# Launch (parallel fan-out from local shell):
+#   for cfg in survey-Xxx survey-Yyy ...; do
+#     sky launch --cluster c-${cfg} --env CONFIG=${cfg} \
+#       --down --idle-minutes-to-autostop 15 -y launch/run-config.yaml &
+#   done
+#   wait
+#
+# IMPORTANT: NEVER use `sky jobs launch` — the managed-jobs controller
+# has historically wedged in this account.  Always use `sky launch`
+# directly; one cluster per job; the cluster auto-terminates via
+# `--down`.
+
+name: evolmoves-run
+
+resources:
+  cloud: aws
+  region: us-east-1
+  cpus: 16              # c7i.4xlarge equivalent
+  use_spot: true
+  # SkyPilot's default Ubuntu AMI ID is stale in this account/region.
+  # Pin to a current canonical Ubuntu 22.04 LTS AMI; refresh periodically
+  # via `aws ec2 describe-images --owners 099720109477 \
+  #     --filters "Name=name,Values=ubuntu/images/hvm-ssd/ubuntu-jammy-22.04-amd64-server-*"`.
+  # NB: use per-region dict syntax (SkyPilot resolves it via boto3 in the
+  # specified region; flat `image_id: ami-xxx` triggers a stale catalog lookup).
+  image_id:
+    us-east-1: ami-02013f5b15758f4d4  # ubuntu-jammy-22.04-amd64, 2026-06-02
+
+num_nodes: 1            # parallelism comes from launching many clusters,
+                        # NOT from num_nodes on a single cluster
+
+envs:
+  CONFIG: ""                       # set via --env CONFIG=<config-name>
+  MAX_RUN_SECONDS: "14400"         # 4h hard wall-clock cap inside the run script
+  RESULTS_BUCKET: "tkf-mixdom-gpu-618647024028"  # reuse existing bucket
+  RESULTS_PREFIX: "evolmoves"      # all evolmoves outputs land under this prefix
+
+workdir: .                         # sync the evolmoves repo to the cluster
+
+# NB: we deliberately do NOT use SkyPilot's file_mounts/storage abstraction
+# for outputs — it had a "private bucket you do not have access to" error
+# on an already-accessible bucket.  Instead, the run script uses `aws s3 cp`
+# directly.  Less coupling, fewer surprises.
+
+setup: |
+  set -euo pipefail
+  if ! command -v node >/dev/null 2>&1; then
+    curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+    sudo apt-get install -y nodejs
+  fi
+  node --version
+  npm install --omit=dev
+  # AWS CLI is preinstalled on SkyPilot AMIs.
+  aws --version 2>&1 | head -1
+
+run: |
+  set -euo pipefail
+  if [ -z "${CONFIG:-}" ]; then
+    echo "ERROR: CONFIG env var not set" >&2
+    exit 2
+  fi
+
+  TS=$(date -u +%Y%m%dT%H%M%SZ)
+  S3_DST="s3://${RESULTS_BUCKET}/${RESULTS_PREFIX}/${CONFIG}/${TS}"
+  LOCAL_OUT="/tmp/evolmoves-out"
+  mkdir -p "${LOCAL_OUT}"
+
+  echo "=== running ${CONFIG} at ${TS} ==="
+  echo "  results will sync to: ${S3_DST}"
+  echo "  hard wall-clock cap:  ${MAX_RUN_SECONDS}s"
+
+  # Hard wall-clock timeout — if the harness wedges, the cluster still
+  # exits and `--down` terminates it.
+  timeout "${MAX_RUN_SECONDS}" \
+    ./node_modules/.bin/tsx \
+    ts/experiments/benchmarks/run-recovery.ts \
+    ts/experiments/benchmarks/configs/${CONFIG}.json \
+    >  "${LOCAL_OUT}/stdout.log" \
+    2> "${LOCAL_OUT}/stderr.log" \
+    && status=0 || status=$?
+  echo "=== harness exit status: ${status} ==="
+
+  # Find and bundle the per-chain checkpoint directory.
+  for src in /tmp/recovery-ckpt-${CONFIG} "${TMPDIR:-/tmp}/recovery-ckpt-${CONFIG}"; do
+    if [ -d "$src" ]; then
+      cp -r "$src" "${LOCAL_OUT}/ckpt"
+      echo "checkpoints copied from $src"
+      break
+    fi
+  done
+
+  # Tail logs to SkyPilot's stdout so `sky logs` shows them.
+  echo "--- last 50 lines of stdout ---"
+  tail -50 "${LOCAL_OUT}/stdout.log" || true
+  echo "--- last 50 lines of stderr ---"
+  tail -50 "${LOCAL_OUT}/stderr.log" || true
+
+  # Sync to S3.  The cluster has AWS creds via SkyPilot's setup;
+  # `aws s3 cp` uses the default credential chain.
+  echo "=== syncing results to ${S3_DST} ==="
+  aws s3 cp "${LOCAL_OUT}" "${S3_DST}" --recursive --no-progress
+
+  exit ${status}
