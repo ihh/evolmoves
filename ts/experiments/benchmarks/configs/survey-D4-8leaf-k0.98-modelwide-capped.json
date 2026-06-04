@@ -1,0 +1,30 @@
+{
+    "name": "survey-D4-8leaf-k0.98-modelwide-capped",
+    "description": "Survey Phase D.4: 8-leaf DNA κ=0.98, model-wide T=[1,1.5,2] (3 rungs, s≈0.5), maxInternalSeqLenRatio=2. R=2 to fit budget. The decisive test for whether replica machinery earns its keep at the largest scale we can run in this survey window.",
+    "R": 2,
+    "nLeaves": 8,
+    "treeHeight": 1.0,
+    "lambda": 0.49,
+    "mu": 0.5,
+    "r": 0.5,
+    "numIterations": 5000,
+    "burnIn": 1000,
+    "thinning": 50,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.5,
+        "branchSlide": 0.5
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.5,
+    "seedBase": 20260603,
+    "numChains": 8,
+    "numDisplacedChains": 4,
+    "initPerturbationMoves": 5,
+    "temperatures": [1, 1.5, 2],
+    "swapInterval": 50,
+    "maxInternalSeqLenRatio": 2
+}
