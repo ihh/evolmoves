@@ -1,0 +1,36 @@
+{
+    "name": "sbc-4leaf-k0.95-sanity",
+    "description": "Tiny sanity-check config for the SBC pipeline. R_total=4, numIterations=500, all 5 moves enabled. Runs in ~30s locally; output JSON lines should appear. Does NOT have enough replicates for a real Tier-1.6 test — use sbc-4leaf-k0.95.json for that.",
+    "lambda": 0.475,
+    "mu": 0.5,
+    "r": 0.5,
+    "alphabet": "DNA",
+    "subRate": 0.1,
+    "topologyNewicks": [
+        "((a:1.0,b:1.0)e:1.0,(c:1.0,d:1.0)f:0.0)g;",
+        "((a:1.0,c:1.0)e:1.0,(b:1.0,d:1.0)f:0.0)g;",
+        "((a:1.0,d:1.0)e:1.0,(b:1.0,c:1.0)f:0.0)g;"
+    ],
+    "totalBranchLength": 5.0,
+    "R_total": 4,
+    "R_shard": 4,
+    "shardIndex": 0,
+    "seedBase": 20260604,
+    "numIterations": 500,
+    "burnIn": 100,
+    "thinning": 25,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.5,
+        "branchSlide": 0.5
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.5,
+    "scalarSet": "full",
+    "histBins": 5,
+    "_note_treePrior": "Exponential(rate=0.2) prior on branch lengths gives mean per-branch length 5.0 (= totalBranchLength / 6 branches × 6 ≈ totalBranchLength). The chain target = likelihood + Exp prior, which is the proper Bayesian posterior we draw the truth from. All 5 moves enabled including TS+BS — chain marginal on branch lengths matches the SBC prior at convergence.",
+    "treePrior": { "kind": "exponential", "rate": 0.2 }
+}

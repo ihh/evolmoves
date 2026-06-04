@@ -26,7 +26,7 @@
  */
 
 import { Integer, Real, RandomNumberGenerator, sampleUniformSimplex } from '../mathutil';
-import { Node, Tree, BranchKey, BranchLengthMap, degree, GetTreeNodes } from '../tree';
+import { Node, Tree, BranchKey, BranchLengthMap, degree, GetTreeNodes, Parent, makeBranchKey } from '../tree';
 import { NodeNameMap } from '../msa';
 import { History, BuildMSA } from '../history';
 import { TKF92Params } from '../tkf';
@@ -36,6 +36,20 @@ import {
 } from '../mcmc-runner';
 import { SimulateHistory } from '../simulator';
 import { seededRNG } from '../rng';
+import { LogTargetTerm } from '../priors';
+
+/**
+ * A topology + root + node-name bundle.  Used when SBC draws a
+ * topology per replicate from a finite set; each topology must be a
+ * complete labeling of the SAME leaf set so the chain's per-topology
+ * sub-marginals can be compared via topology-invariant scalars (logL,
+ * tree height, total length, alignment length).
+ */
+export interface TopologyChoice {
+    tree: Tree;
+    rootNode: Node;
+    nodeName: NodeNameMap;
+}
 
 /**
  * A scalar function of the History — anything we want to compute a
@@ -72,6 +86,58 @@ export function defaultScalars(params: TKF92Params): Record<string, Scalar> {
  * no leaf pair has any shared column (SBC then filters that
  * replicate).
  */
+/**
+ * Topology-invariant scalars for full Tier-1.6 SBC where each
+ * replicate samples its own topology + branch lengths from the prior.
+ * Augments `richScalars` with three structural scalars that have
+ * meaningful ranks regardless of which topology the truth was drawn
+ * from:
+ *   - `treeHeight`: longest root-to-leaf branch-length sum
+ *   - `totalBranchLength`: Σ branch lengths in the tree
+ *   - `alignmentLength`: number of MSA columns
+ *
+ * The first two probe `TreeScaling` and `BranchSliding` correctness;
+ * the third probes the indel kernel + the alignment-sampling moves.
+ */
+export function fullSBCScalars(params: TKF92Params): Record<string, Scalar> {
+    const rich = richScalars(params);
+    return {
+        ...rich,
+        treeHeight: (h: History) => {
+            // Root convention (matches isValidHistory): root = max node.
+            const allNodes = Array.from(GetTreeNodes(h.tree));
+            if (allNodes.length === 0) return 0;
+            const root = Math.max(...allNodes);
+            // Max root-to-leaf distance via DFS, summing branchLength.
+            let best = 0;
+            const stack: Array<[Node, Real]> = [[root, 0]];
+            while (stack.length > 0) {
+                const [n, depth] = stack.pop()!;
+                // Children = neighbours other than parent.  Use Parent() to
+                // identify direction.
+                let isLeaf = true;
+                for (const m of allNodes) {
+                    if (m === n) continue;
+                    if (Parent(m, h.tree, root) === n) {
+                        isLeaf = false;
+                        const bk = makeBranchKey(m, n);
+                        const ell = h.branchLength.get(bk) ?? 0;
+                        stack.push([m, depth + ell]);
+                    }
+                }
+                if (isLeaf && depth > best) best = depth;
+            }
+            return best;
+        },
+        totalBranchLength: (h: History) => {
+            let total = 0;
+            for (const ell of h.branchLength.values()) total += ell;
+            return total;
+        },
+        alignmentLength: (h: History) => BuildMSA(h).length,
+    };
+}
+
 export function richScalars(params: TKF92Params): Record<string, Scalar> {
     const logL = makeTKFLogLikelihood(params);
     return {
@@ -153,6 +219,37 @@ export interface SBCConfig {
      * detailed-balance correct.
      */
     sampleBranchLengthsPerReplicate?: boolean;
+    /**
+     * Per-replicate topology resampling.  When provided as a non-empty
+     * list, each replicate draws a topology uniformly from this list.
+     * Each entry is a `{tree, rootNode, nodeName}` triple — all entries
+     * MUST share the same leaf set (same leaf names) so the chain's
+     * per-topology sub-marginals can be compared via topology-invariant
+     * scalars (logL, tree height, total length, alignment length).
+     *
+     * If unset or empty, the single fixed `tree`+`rootNode`+`nodeName`
+     * at the top level of this config is used for every replicate
+     * (backward-compatible with pre-Tier-1.6 SBC tests).
+     *
+     * Branch-length resampling (controlled by
+     * `sampleBranchLengthsPerReplicate`) draws fresh bls per replicate
+     * regardless of topology; combine with this for the full §2.6
+     * Tier-1.6 SBC.
+     */
+    topologies?: TopologyChoice[];
+    /**
+     * Optional list of `LogTargetTerm`s for the chain target (e.g. tree
+     * priors).  When provided, each replicate:
+     *   - draws branch lengths via `term.sampleHistoryComponents`
+     *     (composed in order across all terms that provide it),
+     *     overriding the `sampleBranchLengthsPerReplicate` simplex path
+     *   - the chain MCMC includes the same `terms` so the target is
+     *     `likelihood(h) + Σ_t term[t].logProb(state)`
+     * This is the full Tier-1.6 SBC path: the SBC truth-draw and the
+     * chain target use the same priors, so chain marginal = SBC prior
+     * marginal at convergence.
+     */
+    terms?: LogTargetTerm[];
 }
 
 export interface SBCRankRecord {
@@ -163,6 +260,9 @@ export interface SBCRankRecord {
      *  plus 0.5 × count of ties.  Range: `[0, posteriorSize]`. */
     rank: Real;
     posteriorSize: Integer;
+    /** Index into `SBCConfig.topologies` for this replicate's truth
+     *  topology, or `-1` if topologies were not resampled. */
+    topologyIndex: Integer;
 }
 
 export interface SBCResult {
@@ -181,11 +281,13 @@ export function runSBC(config: SBCConfig): SBCResult {
     const records: SBCRankRecord[] = [];
     let elapsedMs = 0;
 
-    // Precompute total tree length once if per-replicate bl resampling
-    // is enabled; the simplex draws preserve this total exactly.
+    // Precompute total tree length once; the simplex draws preserve
+    // this total exactly across replicates and topologies.
     const totalBranchLength = Array.from(config.branchLength.values())
         .reduce((s, ell) => s + ell, 0);
-    const branchKeys = Array.from(config.branchLength.keys());
+    const topologies = config.topologies && config.topologies.length > 0
+        ? config.topologies
+        : null;
 
     for (let r = 0; r < config.R; r++) {
         const truthSeed = config.seedBase + 2 * r;
@@ -193,17 +295,62 @@ export function runSBC(config: SBCConfig): SBCResult {
 
         // 1. Sample truth from prior.
         const truthRng = seededRNG(truthSeed);
-        const branchLengthThisRep: BranchLengthMap = config.sampleBranchLengthsPerReplicate
-            ? (() => {
-                const draw = sampleUniformSimplex(truthRng, branchKeys.length, totalBranchLength);
-                const m: BranchLengthMap = new Map();
-                for (let i = 0; i < branchKeys.length; i++) m.set(branchKeys[i], draw[i]);
-                return m;
-            })()
-            : config.branchLength;
+
+        // 1a. Topology choice (uniform if topologies provided).
+        let topologyIndex = -1;
+        let treeThisRep = config.tree;
+        let rootNodeThisRep = config.rootNode;
+        let nodeNameThisRep = config.nodeName;
+        if (topologies !== null) {
+            topologyIndex = Math.floor(truthRng() * topologies.length);
+            if (topologyIndex >= topologies.length) topologyIndex = topologies.length - 1;
+            const choice = topologies[topologyIndex];
+            treeThisRep = choice.tree;
+            rootNodeThisRep = choice.rootNode;
+            nodeNameThisRep = choice.nodeName;
+        }
+
+        // 1b. Branch-length choice.  Priority order:
+        //   (i) If any term in `config.terms` provides
+        //       `sampleHistoryComponents`, compose them in order to
+        //       produce the truth's branchLength map.  The chain uses
+        //       the SAME terms, so chain marginal = SBC prior marginal.
+        //  (ii) Else if `sampleBranchLengthsPerReplicate` or topologies
+        //       were resampled, draw uniformly on the simplex with the
+        //       same total length as `config.branchLength` (legacy
+        //       Tier-1.6-without-terms path; PG/PGA preserve this).
+        // (iii) Else use the fixed `config.branchLength`.
+        let branchLengthThisRep: BranchLengthMap;
+        const termsWithBL = (config.terms ?? []).filter(t => t.sampleHistoryComponents);
+        if (termsWithBL.length > 0) {
+            // Compose contributions from each term in order; the last
+            // term to set a given key wins.
+            branchLengthThisRep = new Map();
+            for (const t of termsWithBL) {
+                const partial = t.sampleHistoryComponents!(truthRng, treeThisRep, new Map());
+                if (partial.branchLength) {
+                    for (const [bk, ell] of partial.branchLength) {
+                        branchLengthThisRep.set(bk, ell);
+                    }
+                }
+            }
+        } else if (config.sampleBranchLengthsPerReplicate || topologies !== null) {
+            const branchKeysThisRep: BranchKey[] = topologies !== null
+                ? Array.from(treeThisRep)
+                : Array.from(config.branchLength.keys());
+            const draw = sampleUniformSimplex(
+                truthRng, branchKeysThisRep.length, totalBranchLength,
+            );
+            branchLengthThisRep = new Map();
+            for (let i = 0; i < branchKeysThisRep.length; i++) {
+                branchLengthThisRep.set(branchKeysThisRep[i], draw[i]);
+            }
+        } else {
+            branchLengthThisRep = config.branchLength;
+        }
         const historyTrue = SimulateHistory(
-            truthRng, config.tree, branchLengthThisRep,
-            config.rootNode, config.nodeName, config.params,
+            truthRng, treeThisRep, branchLengthThisRep,
+            rootNodeThisRep, nodeNameThisRep, config.params,
         );
 
         // 2. Compute truth scalars.
@@ -212,7 +359,9 @@ export function runSBC(config: SBCConfig): SBCResult {
             truthScalars[name] = scalars[name](historyTrue);
         }
 
-        // 3. Run MCMC starting from truth.
+        // 3. Run MCMC starting from truth.  When `config.terms` is set,
+        //    the runner adds `Σ_t term[t].logProb(state)` to the chain
+        //    target — same terms that produced the truth's bl draw.
         const mcmcConfig: MCMCConfig = {
             seed: mcmcSeed,
             numIterations: config.numIterations,
@@ -223,6 +372,7 @@ export function runSBC(config: SBCConfig): SBCResult {
             thinning: config.thinning,
             logScaleBound: config.logScaleBound,
             burnIn: config.burnIn,
+            terms: config.terms,
         };
         const mcmcResult: MCMCResult = runMCMC(historyTrue, mcmcConfig);
         const posteriorHistories = mcmcResult.trace.sampledHistories;
@@ -250,6 +400,7 @@ export function runSBC(config: SBCConfig): SBCResult {
                 truth: truthValue,
                 rank,
                 posteriorSize: countedSamples,
+                topologyIndex,
             });
         }
     }

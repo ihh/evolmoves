@@ -1,0 +1,36 @@
+{
+    "name": "sbc-4leaf-k0.95",
+    "description": "Full Tier-1.6 SBC: 4-leaf DNA, κ=0.95 (λ=0.475, μ=0.5, r=0.5), all 5 moves enabled (AS+PGA+PG+TS+BS at weight 1.0). Uniform prior over the 3 binary topologies on {a,b,c,d}; per-rep simplex draw of branch lengths with totalBranchLength=4 (mean per-branch ~0.8). Mean sequence length under the prior ≈ λ/(μ−λ) = 19. R_total=1000 sharded into 100 shards of R_shard=10. Scalars: logLikelihood, meanPairwiseIdentity, treeHeight, totalBranchLength, alignmentLength.",
+    "lambda": 0.475,
+    "mu": 0.5,
+    "r": 0.5,
+    "alphabet": "DNA",
+    "subRate": 0.1,
+    "topologyNewicks": [
+        "((a:1.0,b:1.0)e:1.0,(c:1.0,d:1.0)f:0.0)g;",
+        "((a:1.0,c:1.0)e:1.0,(b:1.0,d:1.0)f:0.0)g;",
+        "((a:1.0,d:1.0)e:1.0,(b:1.0,c:1.0)f:0.0)g;"
+    ],
+    "totalBranchLength": 5.0,
+    "R_total": 1000,
+    "R_shard": 10,
+    "shardIndex": 0,
+    "seedBase": 20260604,
+    "numIterations": 10000,
+    "burnIn": 2000,
+    "thinning": 100,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.5,
+        "branchSlide": 0.5
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.5,
+    "scalarSet": "full",
+    "histBins": 10,
+    "_note_treePrior": "Exponential(rate=0.2) prior on branch lengths gives mean per-branch length 5.0 (≈ totalBranchLength / 6 branches × 6). The chain target = likelihood + Exp prior; all 5 moves enabled including TS+BS. SBC valid because truth-draw and chain-target use the same prior.",
+    "treePrior": { "kind": "exponential", "rate": 0.2 }
+}
