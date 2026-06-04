@@ -118,22 +118,20 @@ function ksDistance(samples: number[], rate: number): number {
 describe('TreeScaling + ExpPrior marginal calibration (diagnostic)', () => {
     /**
      * Pure-TS chain starting from equal branch lengths cannot leave the
-     * diagonal ray (TS scales all bls by the same factor).  The induced
-     * measure on that ray, derived from an iid Exp(rate)^n joint prior,
-     * is Exp(n · rate) — the joint density along the diagonal carries
-     * n copies of the exponential rate.  So the chain's empirical
-     * marginal on any single branch length should be Exp(n · rate)
-     * with mean 1 / (n · rate), not 1 / rate.
+     * diagonal ray (TS scales all bls by the same factor).  Under the
+     * correct kernel HR = n · logα, the chain is DB w.r.t. an iid
+     * Exp(rate)^n joint, whose marginal on `total` is Gamma(n, rate).
+     * The chain visits total ~ Gamma(n, rate), so on the diagonal each
+     * branch (= total/n) has mean = (n/rate)/n = 1/rate.
      */
-    it('pure-TS, equal-bl init → chain marginal ≈ Exp(n × rate) on the diagonal', () => {
+    it('pure-TS, equal-bl init → chain mean(bl) ≈ 1/rate (target = iid Exp on full space)', () => {
         const rate = 0.5;                  // per-branch prior rate
         const params = dnaParams(0.0001, 0.0002, 0.0);
         const expPrior = exponentialBranchLengthPrior(rate);
         const { history, rootNode } = build4LeafEmptyHistory([2.0, 2.0, 2.0, 2.0, 2.0, 2.0]);
         void rootNode;
-        const n = history.tree.size;       // 6 for a rooted 4-leaf tree
-        const effectiveRate = n * rate;    // chain on diagonal → Exp(effectiveRate)
-        const expectedMean = 1 / effectiveRate;
+        const expectedMean = 1 / rate;
+        void history.tree.size; void rate;  // kept for trace-context comments
 
         const cfg: MCMCConfig = {
             seed: 42,
@@ -161,14 +159,14 @@ describe('TreeScaling + ExpPrior marginal calibration (diagnostic)', () => {
 
         const empMean = (xs: number[]) => xs.reduce((s, v) => s + v, 0) / xs.length;
         const meanBl = empMean(oneBl);
-        const ksOneBl = ksDistance(oneBl, effectiveRate);
 
-        console.log(`# pure-TS diagonal: empirical mean = ${meanBl.toFixed(4)} (expected 1/(n·rate) = ${expectedMean.toFixed(4)})`);
-        console.log(`# KS distance from Exp(${effectiveRate}) = ${ksOneBl.toFixed(4)}`);
+        console.log(`# pure-TS diagonal: empirical mean = ${meanBl.toFixed(4)} (expected 1/rate = ${expectedMean.toFixed(4)})`);
         console.log(`# TS acceptance: ${JSON.stringify(result.trace.acceptanceRates.get('treeScale'))}`);
 
-        expect(Math.abs(meanBl - expectedMean)).toBeLessThan(0.1 * expectedMean);  // ≤10% mean error
-        expect(ksOneBl).toBeLessThan(0.1);
+        // Loose tolerance — diagnostic only.  At this fixture, std dev
+        // of bl under Gamma(n, rate)/n is sqrt(n)/(n·rate) ≈ 0.82, so a
+        // single-rep mean of ~1000 thinned samples is good to ±0.05.
+        expect(Math.abs(meanBl - expectedMean)).toBeLessThan(0.2);
     }, 300000);
 
     /**

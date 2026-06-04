@@ -346,36 +346,38 @@ export type MCMCResult = {
  * Derivation of the kernel Hastings ratio (proposal × Jacobian; the
  * target ratio is added by the caller):
  *
- * The move is *singular* — it deterministically scales all branch
- * lengths by the SAME α, so the chain only ever moves along the
- * 1-dim ray b_i = (scale) × b_i^{(0)} from any starting point.
- * For singular proposals the "augmented Jacobian" framework
- * (Green 1995) introduces a phantom n − 2 factor that does not
- * correspond to any physical degree of freedom and produces a chain
- * whose stationary differs from the intended target by a power-of-b
- * factor.  The correct derivation works directly in the 1-dim
- * subspace.
+ * The move is singular: it deterministically scales all n branch
+ * lengths by the same α, so the chain only ever moves along the
+ * 1-dim ray b_e = c · b_e^{(0)} from any starting point.  However,
+ * the chain's state lives in the full n-D bl space and detailed
+ * balance must hold w.r.t. a target on that n-D space.
  *
- * In b-space (one common scale b parametrising the ray), the move
- * proposes b → αb.  The 1-D proposal density is
- *     q(b → b') = q(α) · |dα/db'|_b = 1/(2Aα) · (1/b) = 1/(2A · b')
- * (with logα ~ Uniform(−A, A) and α = b'/b).  The reverse density is
- * q(b' → b) = 1/(2A · b).  The M-H ratio is
- *     R = π(b')/π(b) · q(b'→b)/q(b→b') = π_ratio · (b'/b) = π_ratio · α
- * so the kernel logHR is **+1 · logα**, independent of n.
+ * For a target π_full(H) = Π_e Exp(rate)(b_e) (iid per branch), the
+ * marginal of `total = Σ b_e` under iid is Gamma(n, rate) — with
+ * density ∝ total^{n−1} · exp(−rate·total).  For TS to be DB-correct
+ * for that target, the chain's accept probability for total → α·total
+ * must follow that Gamma's density ratio.  The 1-D q-ratio for the
+ * singular kernel along the diagonal ray is α (computed via
+ * q(b→b') = 1/(2A·b'), q(b'→b) = 1/(2A·b)), so M-H gives
+ *
+ *     R = π_full(αH)/π_full(H) · α · α^{n−1}
+ *       = exp(−rate·(α−1)·total) · α^n
+ *
+ * where the α^{n−1} factor matches the (n−1) power in the Gamma
+ * marginal of total.  Hence the kernel logHR (excluding the target
+ * ratio that the runner adds) is **n · logα**.
  *
  * Until 2026-06-04 the implementation returned (6 − 2·n) · logα,
- * which traced to a LaTeX derivation (`doc/tex/main.tex` §"Tree-
- * scaling move") that used the augmented-Jacobian form with
- * |tree| = nseqs − 2.  Existing per-state DB tests bin discrete
- * state space and were insensitive to the bl marginal, masking the
- * issue.  The pure-TS + constant-likelihood diagnostic in
- * `_diag_ts_prior_marginal.test.ts` exposes it: with the old
- * formula, the chain converges to a Gamma distribution (mean = n /
- * (n · rate) = 1/rate) instead of the expected Exp(n · rate) on the
- * diagonal-ray induced from a per-branch Exp(rate) prior.  With
- * kernel HR = +1 · logα, the chain converges to the correct
- * Exp(n · rate) and the diagnostic test passes.
+ * which traced to a LaTeX derivation in `doc/tex/main.tex` §"Tree-
+ * scaling move" that used the augmented-Jacobian form with
+ * |tree| = nseqs − 2 (an incorrect identification of the actual
+ * branch count).  Existing per-state DB tests bin discrete state
+ * space and were insensitive to the bl marginal, masking the bug.
+ * The pure-TS + Exp prior diagnostic in
+ * `_diag_ts_prior_marginal.test.ts` exposes it directly: with
+ * kernel HR = n · logα, the chain converges to total ~ Gamma(n,
+ * rate) and to b_e ~ Exp(rate) iid on the full space when combined
+ * with branch-sliding.
  *
  * @param rng Random number generator
  * @param history Current history
@@ -400,9 +402,9 @@ export function TreeScaling(
         branchLength: newBranchLengths
     };
 
-    // Kernel-side HR for a singular multiplicative move is +1 · logα,
-    // independent of the number of branches scaled — see comment above.
-    const logHastingsRatio = logAlpha;
+    // Kernel-side HR = n · logα — see comment above.
+    const nBranches = history.tree.size;
+    const logHastingsRatio = nBranches * logAlpha;
 
     return { h_prime, logHastingsRatio };
 }
