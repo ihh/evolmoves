@@ -1,3 +1,49 @@
+# Session handoff — 2026-06-04 (TS H-R bug, prior architecture, AWS migration, perf refactor, tier-doc reorg)
+
+## ⚠️ CRITICAL BUG FOUND TODAY: `TreeScaling` Hastings ratio formula
+
+The `TreeScaling` (TS) move's H-R formula has been wrong since the initial
+implementation.  The old formula `(6 − 2 · nBranches) · logα` traced to
+a LaTeX derivation in `doc/tex/main.tex` that assumed `|tree| = nseqs − 2`,
+which is not the actual branch count for either the rooted or unrooted
+binary tree conventions used in code.
+
+The correct formula for a *singular* multiplicative move (all branch
+lengths scaled by the same α — the chain only ever moves along a 1-dim
+ray from any starting state) is **`+1 · logα`, independent of n_branches**.
+An "augmented Jacobian" derivation that treats TS as an n-dim move in the
+full bl space introduces a phantom α^{n−2} factor that doesn't correspond
+to any physical degree of freedom; the correct path is the direct
+subspace M-H derivation.
+
+**Why missed for so long:** existing per-state DB diagnostics
+(`_ultrastat_per_state_db`, `_stat_db_mixed_labeled_brlen`, etc.) bin
+discrete state space and are insensitive to the branch-length marginal.
+The proper-prior SBC ran today (`sbc-4leaf-k0.95-r10`) exposed it
+immediately — chain consistently visited shorter bls than truths in 10/10
+reps, all 5 calibration scalars failing.
+
+**Diagnostic:** `ts/__tests__/_diag_ts_prior_marginal.test.ts` — pure-TS
+chain with constant likelihood + Exp(rate) prior; the chain's empirical
+marginal on the all-equal-bls diagonal should be Exp(n · rate).
+- With old formula `(6 − 2·n)·logα = −6·logα`: chain mean wildly off
+- With K=n (my first attempt at fix): chain converged to Gamma(n, n·rate)
+  with mean 1/rate (off by `b^{n-1}` factor)
+- With K=1 (correct): chain expected to converge to Exp(n · rate),
+  mean 1/(n·rate) (test currently running to confirm)
+
+**LaTeX impact:** the §"Tree-scaling move" derivation needs amendment
+(the old `α^{6−2n}` formula is incorrect).  Will propose in a separate
+edit pending user approval.
+
+**Re-validation needed:** all existing tests that involve TS — DB tests,
+empirical-HR tests, the survey, the SBC machinery — should be re-run
+with the fix to verify nothing regresses.  Per-state DB tests should
+still pass (TS preserves the discrete state-binning structure even with
+a wrong K — that's why they didn't catch the bug originally).
+
+---
+
 # Session handoff — 2026-06-04 (AWS migration + perf refactor + tier-doc reorg)
 
 This supersedes the prior 2026-05-24 AlignSubtree-investigation handoff

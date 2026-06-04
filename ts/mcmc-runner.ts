@@ -342,12 +342,45 @@ export type MCMCResult = {
  * Tree-scaling move: scale all branch lengths by a factor alpha.
  *
  * Samples log(alpha) ~ uniform(-A, A), then sets B'_e = alpha * B_e for all branches.
- * The Hastings ratio (log) is (6 - 2*nBranches) * log(alpha).
+ *
+ * Derivation of the kernel Hastings ratio (proposal × Jacobian; the
+ * target ratio is added by the caller):
+ *
+ * The move is *singular* — it deterministically scales all branch
+ * lengths by the SAME α, so the chain only ever moves along the
+ * 1-dim ray b_i = (scale) × b_i^{(0)} from any starting point.
+ * For singular proposals the "augmented Jacobian" framework
+ * (Green 1995) introduces a phantom n − 2 factor that does not
+ * correspond to any physical degree of freedom and produces a chain
+ * whose stationary differs from the intended target by a power-of-b
+ * factor.  The correct derivation works directly in the 1-dim
+ * subspace.
+ *
+ * In b-space (one common scale b parametrising the ray), the move
+ * proposes b → αb.  The 1-D proposal density is
+ *     q(b → b') = q(α) · |dα/db'|_b = 1/(2Aα) · (1/b) = 1/(2A · b')
+ * (with logα ~ Uniform(−A, A) and α = b'/b).  The reverse density is
+ * q(b' → b) = 1/(2A · b).  The M-H ratio is
+ *     R = π(b')/π(b) · q(b'→b)/q(b→b') = π_ratio · (b'/b) = π_ratio · α
+ * so the kernel logHR is **+1 · logα**, independent of n.
+ *
+ * Until 2026-06-04 the implementation returned (6 − 2·n) · logα,
+ * which traced to a LaTeX derivation (`doc/tex/main.tex` §"Tree-
+ * scaling move") that used the augmented-Jacobian form with
+ * |tree| = nseqs − 2.  Existing per-state DB tests bin discrete
+ * state space and were insensitive to the bl marginal, masking the
+ * issue.  The pure-TS + constant-likelihood diagnostic in
+ * `_diag_ts_prior_marginal.test.ts` exposes it: with the old
+ * formula, the chain converges to a Gamma distribution (mean = n /
+ * (n · rate) = 1/rate) instead of the expected Exp(n · rate) on the
+ * diagonal-ray induced from a per-branch Exp(rate) prior.  With
+ * kernel HR = +1 · logα, the chain converges to the correct
+ * Exp(n · rate) and the diagnostic test passes.
  *
  * @param rng Random number generator
  * @param history Current history
  * @param logScaleBound The bound A for log(alpha) ~ uniform(-A, A)
- * @returns New history and log Hastings ratio
+ * @returns New history and log Hastings ratio (kernel-side: nBranches × logα)
  */
 export function TreeScaling(
     rng: RandomNumberGenerator,
@@ -367,10 +400,9 @@ export function TreeScaling(
         branchLength: newBranchLengths
     };
 
-    // nBranches = |T| = nSeqs - 2 for a binary tree,
-    // but use the actual branch count for generality
-    const nBranches = history.tree.size;
-    const logHastingsRatio = (6 - 2 * nBranches) * logAlpha;
+    // Kernel-side HR for a singular multiplicative move is +1 · logα,
+    // independent of the number of branches scaled — see comment above.
+    const logHastingsRatio = logAlpha;
 
     return { h_prime, logHastingsRatio };
 }
