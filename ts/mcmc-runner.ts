@@ -11,6 +11,10 @@ import { Node, Tree, BranchKey, BranchLength, GetTreeNodes, Children, Parent, pa
 import { History, BuildMSA, isValidHistory } from './history';
 import { TKF92Params } from './tkf';
 import { SampleSubtree, AlignSubtree, PruneGraftAlign, PruneGraft, makeTKFLogLikelihood } from './mcmc';
+import {
+    LogTargetTerm, chainStateFromHistory, sumTermLogProbs, checkMoveCompatibility,
+    MoveConstraints,
+} from './priors';
 import { NoTracebackPathError } from './smide';
 import { robinsonFouldsDistance, alignmentDistance, branchLengthDistance, treeHeight, totalTreeLength, totalAlignmentLength } from './diagnostics';
 import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
@@ -150,6 +154,23 @@ export type MCMCConfig = {
     /** Optional prefix for progress lines (e.g., `"r=0 c=3"`).  Helps
      *  disambiguate when many parallel chains share a terminal. */
     progressLabel?: string;
+    /**
+     * Additive log-target terms beyond the bare TKF92 likelihood.  Each
+     * term contributes `term.logProb(state)` to the chain's log target;
+     * the M-H accept ratio at every move is adjusted accordingly.
+     *
+     * The simplest use is a branch-length prior — see
+     * `priors.exponentialBranchLengthPrior(rate)`.  Future use covers
+     * Yule / birth-death / coalescent / FBD priors (roadmap F3.1), each
+     * implementing the same `LogTargetTerm` interface.
+     *
+     * Terms with sampled internal state (e.g. skyline-Ne, relaxed-clock
+     * rates) declare it via `stateSchema` and provide their own
+     * `operators[]`; the runner schedules term-operators alongside the
+     * History operators.  When unset or empty, the chain target is just
+     * the likelihood (backward-compatible).
+     */
+    terms?: LogTargetTerm[];
 };
 
 /**
@@ -464,6 +485,13 @@ function tryAlignSubtree(
     logLikelihood: (h: History) => Real,
     proposeEnvCoords?: MCMCConfig['proposeEnvCoords'],
     logEnvCoordsProposalProb?: MCMCConfig['logEnvCoordsProposalProb'],
+    /** Additional log-target contribution from priors (sum over all
+     *  LogTargetTerms).  Defaults to zero; non-zero values are added
+     *  to the M-H accept threshold as `priorLogProb(proposed) -
+     *  priorLogProb(history)`.  AlignSubtree's reported `logHR` already
+     *  includes the likelihood ratio, so we add ONLY the prior delta
+     *  here (not a full target delta — that would double-count). */
+    priorLogProb: (h: History) => Real = () => 0,
 ): { h_prime: History; accepted: boolean; proposed?: History; breakdown?: unknown; logHR?: Real } {
     const [subtree, rootNode, leaves] = SampleSubtree(rng, history.tree, expansionProb);
     if (leaves.length < 2) return { h_prime: history, accepted: false };
@@ -509,11 +537,14 @@ function tryAlignSubtree(
     // AlignSubtree returns the full M-H log acceptance ratio
     // (proposal Q-ratio + target log-likelihood ratio), matching the
     // LaTeX `\alignsubtree` algorithm at doc/tex/main.tex:2701-2704.
-    // No further target-ratio addition is applied here.
-    if (Math.log(rng()) < logHR) {
-        return { h_prime: proposed, accepted: true, proposed, breakdown, logHR };
+    // We add ONLY the prior delta here; the likelihood ratio is
+    // already in `logHR`.
+    const priorDelta = priorLogProb(proposed) - priorLogProb(history);
+    const logAccept = logHR + priorDelta;
+    if (Math.log(rng()) < logAccept) {
+        return { h_prime: proposed, accepted: true, proposed, breakdown, logHR: logAccept };
     }
-    return { h_prime: history, accepted: false, proposed, breakdown, logHR };
+    return { h_prime: history, accepted: false, proposed, breakdown, logHR: logAccept };
 }
 
 /** Reachable nodes from `start` in `tree`, NOT using edges that pass through
@@ -589,6 +620,11 @@ function tryPruneGraftMove(
      *  proposal is symmetric so the topology-selection length correction
      *  is omitted. */
     nniOnly: boolean = false,
+    /** Additional log-target contribution from priors.  See
+     *  `tryAlignSubtree` for the semantics — PG / PGA also return the
+     *  full M-H ratio including likelihoodRatio, so we add only the
+     *  prior delta. */
+    priorLogProb: (h: History) => Real = () => 0,
 ): { h_prime: History; accepted: boolean; proposed?: History; breakdown?: unknown; logHR?: Real } {
     const nodes = GetTreeNodes(history.tree);
 
@@ -712,7 +748,8 @@ function tryPruneGraftMove(
             isValidHistory(result.h_prime, { logger: m => reasons.push(m) });
             throw new Error(`PruneGraftAlign returned an invalid history (kernel bug); silent reject would break detailed balance. Reasons: [${reasons.join('; ')}]`);
         }
-        const logAccept = result.logHastingsRatio + logLengthCorrection;
+        const priorDelta = priorLogProb(result.h_prime) - priorLogProb(history);
+        const logAccept = result.logHastingsRatio + logLengthCorrection + priorDelta;
         if (Number.isNaN(logAccept)) {
             throw new Error(`PruneGraftAlign returned NaN logHR (proposed valid history); kernel bug.`);
         }
@@ -729,7 +766,8 @@ function tryPruneGraftMove(
             isValidHistory(result.h_prime, { logger: m => reasons.push(m) });
             throw new Error(`PruneGraft returned an invalid history (kernel bug); silent reject would break detailed balance. Reasons: [${reasons.join('; ')}]`);
         }
-        const logAccept = result.logHastingsRatio + logLengthCorrection;
+        const priorDelta = priorLogProb(result.h_prime) - priorLogProb(history);
+        const logAccept = result.logHastingsRatio + logLengthCorrection + priorDelta;
         if (Number.isNaN(logAccept)) {
             throw new Error(`PruneGraft returned NaN logHR (proposed valid history); kernel bug.`);
         }
@@ -762,6 +800,31 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
     // absolute calls since seed.  Snapshots add `config.resumeRngCallCount`
     // to recover the absolute count.
     const logLikelihood = makeTKFLogLikelihood(config.params);
+    // ── Prior terms ───────────────────────────────────────────────────────
+    // Sum of all term log-probs at a given history.  When no terms are
+    // configured this is a constant-zero closure (back-compatible).  The
+    // chain target is `logLikelihood(h) + priorLogProb(h)`; move accept
+    // tests adjust accordingly (see tryAlignSubtree / tryPruneGraftMove
+    // and the TS/BS accept paths below).
+    const terms = config.terms ?? [];
+    const priorLogProb = terms.length === 0
+        ? (_h: History): Real => 0
+        : (h: History): Real => sumTermLogProbs(terms, chainStateFromHistory(h));
+    // Config-load compatibility check: every enabled History operator must
+    // preserve every constraint required by any term.  Catches e.g.
+    // enabling PG / PGA under an ultrametric tree prior.
+    if (terms.length > 0) {
+        const enabledOps: { name: string; constraints: MoveConstraints }[] = [];
+        const w = config.moveWeights;
+        if (w.alignSubtree     > 0) enabledOps.push({ name: 'alignSubtree',     constraints: { preserves: ['fixedTotalBranchLength'] } });
+        if (w.pruneGraftAlign  > 0) enabledOps.push({ name: 'pruneGraftAlign',  constraints: { preserves: ['fixedTotalBranchLength'] } });
+        if (w.pruneGraft       > 0) enabledOps.push({ name: 'pruneGraft',       constraints: { preserves: ['fixedTotalBranchLength'] } });
+        if ((w.nniAlign ?? 0)  > 0) enabledOps.push({ name: 'nniAlign',         constraints: { preserves: ['fixedTotalBranchLength'] } });
+        if ((w.nni ?? 0)       > 0) enabledOps.push({ name: 'nni',              constraints: { preserves: ['fixedTotalBranchLength'] } });
+        if (w.treeScale        > 0) enabledOps.push({ name: 'treeScale',        constraints: { preserves: [] } });
+        if (w.branchSlide      > 0) enabledOps.push({ name: 'branchSlide',      constraints: { preserves: ['fixedTotalBranchLength'] } });
+        checkMoveCompatibility(terms, enabledOps);
+    }
     const burnIn = Math.max(0, config.burnIn ?? 0);
     void config.strictMoves;  // accepted but ignored; see MCMCConfig.strictMoves
     const snapshotPath = config.snapshotPath;
@@ -799,6 +862,9 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
 
     let current = initialHistory;
     let currentLL = logLikelihood(current);
+    // Prior log-density at the current history.  Updated alongside
+    // `currentLL` after every accepted move.  Zero when terms is empty.
+    let currentPrior = priorLogProb(current);
     const startTime = Date.now();
 
     // Reference history root for RF distance
@@ -876,47 +942,51 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
                     rng, current, config.params,
                     config.subtreeExpansionProb, config.bandWidth, logLikelihood,
                     config.proposeEnvCoords, config.logEnvCoordsProposalProb,
+                    priorLogProb,
                 );
                 break;
 
             case 'pruneGraftAlign':
                 result = tryPruneGraftMove(
                     rng, current, config.params,
-                    config.bandWidth, logLikelihood, true, false,
+                    config.bandWidth, logLikelihood, true, false, priorLogProb,
                 );
                 break;
 
             case 'pruneGraft':
                 result = tryPruneGraftMove(
                     rng, current, config.params,
-                    config.bandWidth, logLikelihood, false, false,
+                    config.bandWidth, logLikelihood, false, false, priorLogProb,
                 );
                 break;
 
             case 'nniAlign':
                 result = tryPruneGraftMove(
                     rng, current, config.params,
-                    config.bandWidth, logLikelihood, true, true,
+                    config.bandWidth, logLikelihood, true, true, priorLogProb,
                 );
                 break;
 
             case 'nni':
                 result = tryPruneGraftMove(
                     rng, current, config.params,
-                    config.bandWidth, logLikelihood, false, true,
+                    config.bandWidth, logLikelihood, false, true, priorLogProb,
                 );
                 break;
 
             case 'treeScale': {
                 const tsResult = TreeScaling(rng, current, config.logScaleBound);
                 const newLL = logLikelihood(tsResult.h_prime);
-                const logAccept = tsResult.logHastingsRatio + newLL - currentLL;
+                const newPrior = priorLogProb(tsResult.h_prime);
+                const logAccept = tsResult.logHastingsRatio
+                    + (newLL - currentLL) + (newPrior - currentPrior);
                 if (Number.isNaN(logAccept)) {
                     throw new Error(`TreeScaling returned NaN logAccept; kernel bug.`);
                 }
                 if (Math.log(rng()) < logAccept) {
                     result = { h_prime: tsResult.h_prime, accepted: true, proposed: tsResult.h_prime, logHR: logAccept };
                     currentLL = newLL;
+                    currentPrior = newPrior;
                 } else {
                     result = { h_prime: current, accepted: false, proposed: tsResult.h_prime, logHR: logAccept };
                 }
@@ -936,13 +1006,16 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
                     throw new Error(`BranchSliding returned null on a tree that should have internal nodes (kernel/state invariant violation); silent reject would break detailed balance.`);
                 }
                 const newLL = logLikelihood(bsResult.h_prime);
-                const logAccept = bsResult.logHastingsRatio + newLL - currentLL;
+                const newPrior = priorLogProb(bsResult.h_prime);
+                const logAccept = bsResult.logHastingsRatio
+                    + (newLL - currentLL) + (newPrior - currentPrior);
                 if (Number.isNaN(logAccept)) {
                     throw new Error(`BranchSliding returned NaN logAccept; kernel bug.`);
                 }
                 if (Math.log(rng()) < logAccept) {
                     result = { h_prime: bsResult.h_prime, accepted: true, proposed: bsResult.h_prime, logHR: logAccept };
                     currentLL = newLL;
+                    currentPrior = newPrior;
                 } else {
                     result = { h_prime: current, accepted: false, proposed: bsResult.h_prime, logHR: logAccept };
                 }
@@ -976,9 +1049,11 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
             if (result.accepted) {
                 stats.accepted++;
                 current = result.h_prime;
-                // Update cached log-likelihood for alignment/topology moves.
+                // Update cached log-likelihood + prior for alignment/topology
+                // moves.  TS / BS update both inline in their accept blocks.
                 if (moveType !== 'treeScale' && moveType !== 'branchSlide') {
                     currentLL = logLikelihood(current);
+                    currentPrior = priorLogProb(current);
                 }
             }
         }

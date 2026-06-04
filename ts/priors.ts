@@ -1,0 +1,362 @@
+/**
+ * Prior architecture for evolmoves MCMC.
+ *
+ * The chain's log target is decomposed as
+ *
+ *     log target(state) = log likelihood(state.history)
+ *                       + Σ_t  term[t].logProb(state)
+ *
+ * Each {@link LogTargetTerm} is a stateless model definition; the
+ * sampled state it owns (if any) lives in {@link ChainState.extra},
+ * a plain `Map<string, StateSlot>` keyed by slot name.  Operators
+ * provided by a term propose changes to the term's declared slots;
+ * the runner schedules them alongside the History-mutating moves
+ * (AlignSubtree, PruneGraftAlign, etc.).
+ *
+ * Forward compatibility with `competitive-platform-roadmap.md` F3
+ * (Yule, birth-death, coalescent, FBD) and F3.4 (relaxed clock) is
+ * the design driver — those terms own additional sampled state
+ * (group sizes, rates, change points, ...) which lives in `extra`
+ * without polluting the core `History` type.
+ *
+ * This module currently implements one concrete term:
+ *   - {@link exponentialBranchLengthPrior}: iid Exp(rate) per branch
+ *     length, no sampled state, no operators.  Equivalent to a
+ *     Yule prior with birth rate λ conditioned on a fixed topology.
+ *
+ * Skyline / birth-death / FBD / relaxed-clock implementations will
+ * land in a follow-up under the same interface.
+ */
+
+import { Integer, Real, RandomNumberGenerator } from './mathutil';
+import { Tree, BranchLengthMap, BranchKey } from './tree';
+import { History } from './history';
+
+// ============================================================================
+// Tree constraints
+// ============================================================================
+
+/**
+ * Structural properties a tree state can carry.  Each constraint
+ * the tree currently satisfies must be preserved by every move
+ * that touches the tree.  Empty means "no constraints active".
+ */
+export interface TreeConstraints {
+    /** All tips at the same distance from the root (Yule, BD, coalescent). */
+    ultrametric: boolean;
+    /** Tip times pinned to specified values (subsumes ultrametric when
+     *  all tips share a time; generalises to serial sampling).  Used
+     *  by FBD and tip-dated coalescent analyses. */
+    tipDated: boolean;
+    /** Total branch length conserved across moves (PG/PGA work on this
+     *  manifold; used by certain SBC test setups). */
+    fixedTotalBranchLength: boolean;
+}
+
+/** A move's contract: which constraints it preserves. */
+export interface MoveConstraints {
+    /** Constraint flags this move guarantees to keep true if they were
+     *  true before the move.  A move is admissible iff every constraint
+     *  the current state requires is in `preserves`. */
+    preserves: (keyof TreeConstraints)[];
+}
+
+// ============================================================================
+// State
+// ============================================================================
+
+/**
+ * One element of the chain's additional state.  The `kind` tag
+ * identifies the serialization codec in {@link SLOT_CODECS}; the
+ * runtime type of `value` is narrowed by `kind`.
+ */
+export interface StateSlot {
+    kind: string;
+    value: unknown;
+}
+
+/**
+ * Whole-chain state.  Owned by the runner; passed to all pure
+ * functions.  Round-trips losslessly via the codec registry.
+ *
+ * `extra` is a `Map` (not an object) so iteration order is insertion
+ * order — useful for deterministic serialization.
+ */
+export interface ChainState {
+    history: History;
+    extra: Map<string, StateSlot>;
+}
+
+/**
+ * Build an empty extra-state map.  Convenience for the no-term case. */
+export function emptyExtraState(): Map<string, StateSlot> {
+    return new Map();
+}
+
+/**
+ * Wrap a `History` as a `ChainState` with no extra state.  Useful at
+ * the boundary with code that pre-dates the term architecture. */
+export function chainStateFromHistory(history: History): ChainState {
+    return { history, extra: emptyExtraState() };
+}
+
+// ============================================================================
+// Codec registry for state slots
+// ============================================================================
+
+export interface StateSlotCodec {
+    serialize(value: unknown): unknown;
+    deserialize(serialized: unknown): unknown;
+}
+
+const SLOT_CODECS = new Map<string, StateSlotCodec>();
+
+/** Register a codec for a slot `kind` tag.  Throws if `kind` is
+ *  already registered (to surface accidental collisions). */
+export function registerSlotCodec(kind: string, codec: StateSlotCodec): void {
+    if (SLOT_CODECS.has(kind)) {
+        throw new Error(`StateSlot codec for kind '${kind}' is already registered`);
+    }
+    SLOT_CODECS.set(kind, codec);
+}
+
+export function getSlotCodec(kind: string): StateSlotCodec {
+    const codec = SLOT_CODECS.get(kind);
+    if (!codec) throw new Error(`unknown StateSlot kind: '${kind}'`);
+    return codec;
+}
+
+/** Built-in codec for `Real[]` slot kind. */
+registerSlotCodec('RealArray', {
+    serialize: (v) => v as Real[],
+    deserialize: (s) => (s as number[]).slice(),
+});
+
+/** Built-in codec for `Integer[]` slot kind. */
+registerSlotCodec('IntegerArray', {
+    serialize: (v) => v as Integer[],
+    deserialize: (s) => (s as number[]).slice(),
+});
+
+/** Serialize a whole `ChainState.extra` map to a JSON-safe object. */
+export function serializeExtra(extra: Map<string, StateSlot>): Record<string, { kind: string; value: unknown }> {
+    const out: Record<string, { kind: string; value: unknown }> = {};
+    for (const [slotName, slot] of extra) {
+        out[slotName] = { kind: slot.kind, value: getSlotCodec(slot.kind).serialize(slot.value) };
+    }
+    return out;
+}
+
+/** Deserialize an extra-state map from its JSON-safe form. */
+export function deserializeExtra(snap: Record<string, { kind: string; value: unknown }>): Map<string, StateSlot> {
+    const m = new Map<string, StateSlot>();
+    for (const slotName of Object.keys(snap)) {
+        const { kind, value } = snap[slotName];
+        m.set(slotName, { kind, value: getSlotCodec(kind).deserialize(value) });
+    }
+    return m;
+}
+
+// ============================================================================
+// Operators
+// ============================================================================
+
+/**
+ * A move on `ChainState`.  Pure: state in → proposed state +
+ * log Hastings ratio.  The returned `proposed` is a fresh object
+ * (shallow-clones `extra`); structural sharing on `history` is fine
+ * when the move doesn't touch it.
+ *
+ * `logHR` is the proposal-density ratio (+ Jacobian if applicable),
+ * NOT including the target log-ratio — the runner adds the target
+ * ratio at the accept step.
+ */
+export interface Operator {
+    name: string;
+    constraints: MoveConstraints;
+    propose(state: ChainState, rng: RandomNumberGenerator): {
+        proposed: ChainState;
+        logHR: Real;
+    };
+}
+
+// ============================================================================
+// LogTargetTerm: composable contributions to the chain's log target
+// ============================================================================
+
+/**
+ * A model term: stateless definition of an additive contribution
+ * to the log target.  Reads only what `stateSchema` declares plus
+ * `state.history`.
+ *
+ * A term that doesn't introduce sampled state has empty `stateSchema`,
+ * empty `operators`, and an empty `sampleInitial` map; its `logProb`
+ * reads only `state.history`.  An example is
+ * {@link exponentialBranchLengthPrior}: the rate is a hyperparameter
+ * baked into the closure, not sampled.
+ *
+ * A term with sampled state (skyline coalescent, relaxed clock, ...)
+ * declares its slot schema, returns initial values from `sampleInitial`,
+ * and provides operators that propose moves on those slots.
+ */
+export interface LogTargetTerm {
+    /** Stable identifier; used in logs, trace columns, error messages. */
+    name: string;
+
+    /** Slots this term reads or writes.  Empty if the term only reads
+     *  `state.history`. */
+    stateSchema: { slotName: string; kind: string }[];
+
+    /** Pure: ChainState → log density.  Must be deterministic. */
+    logProb(state: ChainState): Real;
+
+    /** Operators on this term's slots, or joint with `history`.  Empty
+     *  when the term has no sampled state. */
+    operators: Operator[];
+
+    /** Constraints this term requires the tree state to maintain. */
+    requiredConstraints: Partial<TreeConstraints>;
+
+    /** Draw initial values for this term's own slots from the prior.
+     *  Called once per SBC replicate.  Returns a map keyed by slot
+     *  name, with values matching the declared `stateSchema` kinds. */
+    sampleInitial(rng: RandomNumberGenerator, partial: ChainState): Map<string, StateSlot>;
+
+    /** Optional: contribute components of the initial `History`.  For
+     *  terms that own pieces of the History (currently only branch
+     *  lengths — future: tip dates, node times in time-tree mode).
+     *
+     *  Called by SBC truth-draws after `sampleInitial`.  Multiple terms
+     *  may contribute; the runner composes them in `terms[]` order. */
+    sampleHistoryComponents?(
+        rng: RandomNumberGenerator,
+        tree: Tree,
+        extraSoFar: Map<string, StateSlot>,
+    ): { branchLength?: BranchLengthMap };
+}
+
+// ============================================================================
+// Composition helpers
+// ============================================================================
+
+/** Sum `term.logProb(state)` over a list of terms. */
+export function sumTermLogProbs(terms: LogTargetTerm[], state: ChainState): Real {
+    let s = 0;
+    for (const term of terms) {
+        s += term.logProb(state);
+        if (!Number.isFinite(s)) return s;
+    }
+    return s;
+}
+
+/** Compute logProb-delta between two states across all terms.  Avoids
+ *  evaluating each term twice from scratch when the caller has both
+ *  values; this is just a convenience for the runner's accept step. */
+export function termLogProbDelta(
+    terms: LogTargetTerm[],
+    oldState: ChainState,
+    newState: ChainState,
+): Real {
+    if (terms.length === 0) return 0;
+    return sumTermLogProbs(terms, newState) - sumTermLogProbs(terms, oldState);
+}
+
+/**
+ * Run a config-load compatibility check: every active constraint
+ * (the union over all `terms[i].requiredConstraints`) must be
+ * preserved by every enabled operator.
+ *
+ * Throws on incompatibility with a message listing the offending
+ * (term, operator, constraint) triples.
+ *
+ * `enabledOperators` should include every operator the runner might
+ * schedule — both History operators (AS, PGA, PG, TS, BS) and term-
+ * provided operators.
+ */
+export function checkMoveCompatibility(
+    terms: LogTargetTerm[],
+    enabledOperators: { name: string; constraints: MoveConstraints }[],
+): void {
+    const activeConstraints = new Set<keyof TreeConstraints>();
+    const sourceByConstraint = new Map<keyof TreeConstraints, string>();
+    for (const term of terms) {
+        for (const k of Object.keys(term.requiredConstraints) as (keyof TreeConstraints)[]) {
+            if (term.requiredConstraints[k]) {
+                activeConstraints.add(k);
+                if (!sourceByConstraint.has(k)) sourceByConstraint.set(k, term.name);
+            }
+        }
+    }
+    const violations: { op: string; constraint: string; requiredBy: string }[] = [];
+    for (const op of enabledOperators) {
+        for (const k of activeConstraints) {
+            if (!op.constraints.preserves.includes(k)) {
+                violations.push({ op: op.name, constraint: k, requiredBy: sourceByConstraint.get(k)! });
+            }
+        }
+    }
+    if (violations.length > 0) {
+        const lines = violations.map(v =>
+            `  - operator '${v.op}' does not preserve '${v.constraint}' (required by term '${v.requiredBy}')`,
+        );
+        throw new Error(
+            `Move-constraint compatibility check failed:\n${lines.join('\n')}\n` +
+            `Active constraints: ${Array.from(activeConstraints).join(', ')}.`,
+        );
+    }
+}
+
+// ============================================================================
+// Concrete priors
+// ============================================================================
+
+/**
+ * iid Exp(rate) prior on each branch length, independent across branches.
+ *
+ * Per branch ℓ_b, the log density contribution is
+ *     log p(ℓ_b) = log rate - rate · ℓ_b      (for ℓ_b > 0)
+ *
+ * Equivalent (conditional on a fixed topology) to:
+ *   - A pure-birth (Yule) prior with birth rate `rate` on every branch.
+ *   - A birth-death prior with death rate 0 and birth rate `rate`.
+ *
+ * Carries no sampled state; the rate is a hyperparameter baked into
+ * the returned term.  `sampleHistoryComponents` populates the
+ * `History.branchLength` map by drawing one Exp(rate) sample per
+ * branch in the tree.
+ *
+ * Used initially for Tier 1.6 SBC: combined with all 5 moves (incl.
+ * TS+BS), the chain's stationary marginal on branch lengths is
+ * proportional to likelihood × Exp(rate), against which the simulator-
+ * drawn truth has uniform rank.
+ */
+export function exponentialBranchLengthPrior(rate: Real): LogTargetTerm {
+    if (!(rate > 0) || !Number.isFinite(rate)) {
+        throw new Error(`exponentialBranchLengthPrior: rate must be positive finite, got ${rate}`);
+    }
+    const logRate = Math.log(rate);
+    return {
+        name: 'exponentialBranchLengthPrior',
+        stateSchema: [],
+        requiredConstraints: {},
+        logProb: (state: ChainState): Real => {
+            let s = 0;
+            for (const ell of state.history.branchLength.values()) {
+                if (!(ell > 0) || !Number.isFinite(ell)) return -Infinity;
+                s += logRate - rate * ell;
+            }
+            return s;
+        },
+        operators: [],
+        sampleInitial: (_rng, _partial) => new Map(),
+        sampleHistoryComponents: (rng, tree, _extra) => {
+            const branchLength: BranchLengthMap = new Map();
+            for (const bk of tree) {
+                let u = rng();
+                while (u <= 0) u = rng();
+                branchLength.set(bk as BranchKey, -Math.log(u) / rate);
+            }
+            return { branchLength };
+        },
+    };
+}

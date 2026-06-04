@@ -185,13 +185,18 @@ no longer pins them):
    The CI artifact runs one cell of the §3.1 grid; the rest of the
    grid (n_leaves × seq_len × tree_height × indel_rate × r ×
    alphabet) is unimplemented.
-3. **Empirical-HR coverage extension.**  The current
-   `empirical-hr.test.ts` exercises `AlignNodes` directly (the
-   alignment-resampling primitive that all higher-level moves build
-   on).  Extending to `PruneGraft` (topology-only) would close the
-   remaining gap, since topology proposals are not exercised by the
-   AlignNodes test.  Likely uses a 4-leaf history with discrete
-   prune+regraft outcomes binned by canonical tree.
+3. ~~**Empirical-HR coverage extension.**~~  **RESOLVED.** This
+   was satisfied by a different (strictly stronger) diagnostic than
+   the snapshot envisioned: the per-state visit-ratio DB test in
+   `ts/__tests__/_ultrastat_per_state_db.test.ts` covers `AlignSubtree`,
+   `PruneGraft`, and `PruneGraftAlign` with autocorr-adjusted 95% CIs
+   on `log(visit ratio / target ratio)`.  `TreeScaling` and
+   `BranchSliding` operate on continuous branch lengths so the
+   discrete-state visit-ratio form is inapplicable; their DB
+   regression goes through `_stat_db_mixed_labeled_brlen` (mixed-move
+   bin-resolved DB) and the existing HR-consistency tests.  Memory
+   `project_pg_pga_db_investigation_closed_2026_05_31` records PG and
+   PGA passing with 0 violations at commit 49d9c2a (2026-05-31).
 
 The JAX and Rust ports are independent of all of this and can run in
 parallel sessions; see `jax-port.md`, `rust-port.md`.
