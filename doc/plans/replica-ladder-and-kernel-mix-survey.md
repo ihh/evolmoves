@@ -599,32 +599,96 @@ Decision rule:
   Confirm this via the `wallClockByMoveType` instrumentation;
   any super-linear deviation is a kernel-side optimization target.
 
-### Phase E — Followups on whatever Phases A–D flag (≤60 min)
+### Phase E — Followups on Phase A-D findings (~6h overnight budget)
 
-Reserved for the highest-value follow-up from earlier phases.  Likely
-candidates, ranked by likely yield:
+Phases A-D outcome (recorded for context):
+- Phase B (4-leaf): tsbs (treeScale+branchSlide) is the dominant
+  intervention; ladder gives no measurable benefit on top.
+- Phase C (4-leaf protein): low-signal regime — indel rates λ=0.04,
+  μ=0.05 too small to produce phylogenetic signal.
+- **Phase D (6/8-leaf): 6 leaves shows no measurable replica benefit
+  (D.1 vs D.2 displaced pTopo 0.104 → 0.113); 8 leaves shows a 3.2×
+  lift (D.3 vs D.4: 0.033 → 0.106).**  The transition where replica
+  earns its keep is between 6 and 8 leaves.
 
-**E.1.** Bisect the ladder at a swap-acceptance bottleneck.  If
-Phase B/C revealed a pair with < 5% swap acceptance, insert an
-intermediate rung and re-run with the same total iteration budget;
-expect the cold-chain ESS_LL to improve.  This is essentially a
-manual adaptive-tempering step.
+Phase D's 8-leaf signal was based on only R=2 replicates, so Phase E's
+first job is to firm that result up.  Phase E also exposed and fixed a
+TKF92 γ catastrophic-cancellation bug at small (μ-λ)·t (commit
+3113111) — D.2 had crashed on it.  With the kernel hardened, longer
+chains and larger trees are now affordable.
 
-**E.2.** Displaced-init variant of the best surviving ladder.  Tests
-whether the cold chain can *find* a basin from a wrong start, not
-just stay near truth.  Use `numDisplacedChains = numChains / 2` per
-the mixed-init configs.  Expected behavior: pTopo_displaced should
-approach pTopo_truth at a rate driven by the ladder's
-basin-bridging ability — slow convergence is a direct measurement
-of how well the ladder mixes across topology modes.
+**E.1 — Firm up the 8-leaf signal (R=8 expansion of D.3/D.4).**
+Re-run D.3 and D.4 with R=8 (4× the original R=2) and a different
+`seedBase` (20260604) so the truths are independent draws.  Cleanest
+comparison: pair (E.1a, E.1b) share `seedBase` so each replicate
+indexes the same truth.  Decision rule: 8-leaf benefit confirmed if
+the difference `pTopo_disp(E.1b) − pTopo_disp(E.1a)` is bounded away
+from 0 at the n=8 paired-bootstrap SE level (target ≥ 2σ
+separation).  Expected wall-clock: ~3.5h (E.1a 60min, E.1b 2.5h).
 
-**E.3.** Indel-rate sensitivity at fixed κ.  Pilot A and B both used
-λ = 0.49, μ = 0.5 (κ = 0.98) which puts ν ≈ 0.99.  Try λ = 0.4, μ
-= 0.5 (κ = 0.8, ν ≈ 0.9) and λ = 0.3, μ = 0.5 (κ = 0.6, ν ≈ 0.8)
-with the same ladder structure.  The hypothesis is that the
-required indel-side tempering scales not with κ directly but with
-ν or 1 − ν; this experiment provides a single data point on the
-slope.
+**E.2 — κ-sweep at 8 leaves (basin-separation gradient).**
+Phase D used κ=0.98 (ν≈0.99).  Re-run at κ=0.7 (λ=0.35) and κ=0.9
+(λ=0.45) with µ=0.5 fixed, no-ladder vs ladder=[1,1.5,2] capped at
+ratio=2.  Four configs (E.2a-d) at R=4.  Decision rule: a smooth
+benefit-vs-κ relationship tells us where the ladder starts to help.
+Expected wall-clock: ~1.5h (κ=0.7 chains are short, κ=0.9 moderate).
+
+**E.3 — Longer-chain saturation at 8-leaf (DEFERRED — needs ~5h budget).**
+Re-run E.1b with numIterations=15000 (3× longer), R=2, to test
+whether displaced-chain pTopo saturates further with more time, or
+whether 5000 iterations is already plateaued.  Run only if E.1+E.2
+complete with budget remaining.
+
+**E.4 — 2D LHS over (s_sub, s_indel) at 8 leaves (DEFERRED).**
+Map the cold-chain ESS / displaced-pTopo surface across the
+ladder-shape design space.  16-32 Latin-hypercube points in
+(s_sub ∈ [0, 1], s_indel ∈ [0, 0.5]) with R=2 each.  Expected:
+~10h.  Out of scope this session; targeted for next overnight.
+
+**E.5 — Adaptive parallel tempering (DEFERRED implementation; OPTION).**
+Replace the hand-tuned ladder with a Robbins-Monro update on the
+inter-rung spacing s_k = log T_{k+1} − log T_k:
+
+    s_k(t+1) = s_k(t) + γ_t · (p̂_k(t) − 0.234)
+
+where p̂_k(t) is the empirical swap acceptance rate observed at
+iteration t between rungs k and k+1, 0.234 is the
+Atchadé-Roberts-Rosenthal optimum, and γ_t is a diminishing step
+size (γ_t = t^{−0.7}).  References: Atchadé/Roberts/Rosenthal 2011
+(already in refs.bib); Miasojedow/Moulines/Vihola 2013; Vousden et
+al. 2016 (`emcee` PT implementation).
+
+Detailed-balance preservation requires diminishing adaptation
+(Roberts-Rosenthal 2007).  Two practical patterns:
+(a) adapt aggressively during burn-in, then freeze the ladder and
+    collect post-burn samples — simplest, most testable;
+(b) continuous diminishing adaptation throughout — relies on the
+    theorem, but all samples are usable.
+
+For EvolMoves' separable scheme (T_sub and T_indel independent)
+we'd have two interlocked Robbins-Monro processes.  Implementation
+estimate: ~2-3h coding + ~1h testing; targeted for an interactive
+session, not unattended overnight.
+
+**E.6 — Empirical-HR coverage extension to PruneGraft (DEFERRED).**
+Per `doc/plans/experimental-plan.md`, the empirical-HR check
+currently covers AlignNodes (and transitively the alignment-side
+moves built on it).  PruneGraft (topology-only) is not directly
+exercised.  Build a discrete-outcome 4-leaf test that bins
+prune-regraft outcomes by canonical tree and asserts empirical
+frequencies match `logProb`.  Targeted for next interactive session.
+
+**E.7 — Re-attempt SBC smoke test (DEFERRED).**
+The Tier 2.6 SBC harness has been built (`ts/experiments/sbc.ts`,
+`ts/__tests__/sbc.test.ts`) but a full SBC run was blocked by
+"MCMC-kernel mixing failure on small trees" per the experimental
+plan.  Today's TKF92 γ fix (commit 3113111) may have unblocked
+this — worth a re-attempt at the SBC smoke test next session.
+
+**E.8 — Indel-rate sensitivity (the prior E.3, retained as low-priority).**
+λ ∈ {0.3, 0.4} at µ=0.5 fixed, 8-leaf, ladder.  Tests whether
+required indel-side tempering scales with ν = r + (1-r)κ rather
+than κ directly.
 
 ---
 
