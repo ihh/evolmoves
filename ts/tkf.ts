@@ -183,7 +183,13 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real): TKFProbs {
     }
 
     const one_minus_alpha = 1 - alpha;
-    const gamma = one_minus_alpha === 0 ? 0
+    // γ = 1 - μβ/(λ(1-α)).  The closed form catastrophically cancels for
+    // small (μ-λ)t; the same Taylor switch as the log-space γ below keeps
+    // both forms consistent.  See doc/tex/main.tex §"Calculations in log space".
+    const _gammaTaylorThreshold = 1e-6;
+    const gamma = (mu - lambda) * t < _gammaTaylorThreshold
+        ? clamp01((lambda * t / 2) * (1 - (5 * mu + 2 * lambda) * t / 6))
+        : one_minus_alpha === 0 ? 0
         : clamp01(1 - (mu * beta) / (lambda * one_minus_alpha));
 
     const nu = r + (1 - r) * (lambda / mu);
@@ -202,10 +208,14 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real): TKFProbs {
     //   β         = λ·E1 / ((μ-λ) + λ·E1)  where E1 = -expm1(-(μ-λ)t)
     //   logβ      = log(λ) + log(E1) - log((μ-λ) + λ·E1)
     //   log(1-β)  = log(μ-λ) - log((μ-λ) + λ·E1)
-    //   γ = 1 - μβ/(λ(1-α)); at small t the direct subtraction loses all
-    //   precision (μE1 ≈ (μ-λ)E2 to O(t)), so for μt < 1e-8 we use the
-    //   Taylor expansion γ ≈ λt/2.  See doc/tex/main.tex §"Calculations
-    //   in log space" for derivation.
+    //   γ = 1 - μβ/(λ(1-α)); the closed form suffers catastrophic
+    //   cancellation when (μ-λ)·t is small.  The relative error of the
+    //   subtraction is ~u / ((μ-λ)·t); it rounds to 0 when (μ-λ)·t ≲ 1e-9.
+    //   For (μ-λ)·t < ε' = 1e-6 we use the two-term Taylor expansion
+    //     γ = (λt/2) · (1 - (5μ + 2λ)t/6) + O(t³),
+    //   with log(1-γ) computed via log1mexp(-log γ) for stability.
+    //   See doc/tex/main.tex §"Calculations in log space" for the
+    //   derivation and threshold analysis.
     const logAlpha    = -mu * t;
     const log1mAlpha  = mu * t === 0 ? -Infinity : log1mexp(mu * t);
     const muMinusLam  = mu - lambda;
@@ -217,10 +227,20 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real): TKFProbs {
     const log1mBeta   = Math.log(muMinusLam) - logDenomMix;
     let logGamma:   Real;
     let log1mGamma: Real;
-    if (mu * t < 1e-8) {
-        // Taylor regime: γ ≈ λt/2 + O(t²).
-        logGamma   = t === 0 ? -Infinity : Math.log(lambda) + Math.log(t) - Math.LN2;
-        log1mGamma = -lambda * t / 2;  // log(1 - λt/2) ≈ -λt/2
+    const gammaTaylorThreshold = 1e-6;
+    if (muMinusLam * t < gammaTaylorThreshold) {
+        // Two-term Taylor: γ = (λt/2) · (1 - (5μ + 2λ)t/6).  The leading
+        // λt/2 is computed in log space (log λ + log t − log 2) to avoid
+        // overflow/underflow; the correction factor (1 − (5μ+2λ)t/6) is
+        // small enough to evaluate directly and feed to log1p.
+        const correction = (5 * mu + 2 * lambda) * t / 6;  // small, positive
+        if (t === 0) {
+            logGamma = -Infinity;
+        } else {
+            logGamma = Math.log(lambda) + Math.log(t) - Math.LN2
+                     + Math.log1p(-correction);
+        }
+        log1mGamma = logGamma === -Infinity ? 0 : log1mexp(-logGamma);
     } else {
         logGamma   = gamma === 0 ? -Infinity : Math.log(gamma);
         log1mGamma = Math.log1p(-gamma);
