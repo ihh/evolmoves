@@ -1,0 +1,935 @@
+# Competitive-platform roadmap: from research kernel to production sampler
+
+Status: draft, 2026-06-03.
+
+Companion documents (read first):
+- `doc/plans/experimental-plan.md` — Tier 1–3 correctness/effectiveness
+  outline (oracle harness, SBC, synthetic recovery, BAliBASE).
+- `doc/plans/jax-port.md` — strongly typed JAX/GPU port of the DP kernels.
+- `doc/plans/rust-port.md` — Rust crate workspace for CPU/WASM.
+- `doc/plans/replica-ladder-and-kernel-mix-survey.md` — current
+  tempering + kernel-mix survey across DNA/protein fixtures.
+- `doc/tex/main.tex` — algorithmic specification (do not edit without
+  explicit prior approval; see `CLAUDE.md`).
+
+This plan complements those documents. It does NOT restate per-kernel
+verification, port-level vectorisation, or the tempering survey; it
+asks the orthogonal question, *what does EvolMoves need to be a tool
+phylogeneticists choose over BEAST / BAli-Phy / RevBayes / MrBayes /
+PhyloBayes*, and lays out a multi-year delivery in phases.
+
+The user is a one-person team (with periodic help from this agent and
+sporadic contributors). Effort tiers below are accordingly honest:
+S ≈ 0.5–1 PM, M ≈ 1–3 PM, L ≈ 3–6 PM, XL ≈ 6–12+ PM. The plan is
+written assuming sub-50% sustained engineering allocation; on those
+terms it is a 3–5 year roadmap.
+
+---
+
+## 0. Where we start
+
+What EvolMoves already does well (per `CLAUDE.md` "Implementation
+Status"):
+- Joint sampling of tree topology, branch lengths, ancestral
+  sequences, and MSA under TKF92, with the proposal kernels
+  verified against Machine Boss to ≥ 7 decimals on small fixtures.
+- A LaTeX-first specification (`doc/tex/main.tex`) line-for-line
+  cross-referenced to the TS code.
+- Replica-exchange + separable-tempering (`ts/replica-mcmc.ts`)
+  with hard length-cap.
+- Diagnostics: ESS, R̂, ASDSF, RNG-replay.
+- Forward simulator (`ts/simulator.ts`) and recovery-experiment
+  harness (`ts/experiments/benchmarks/recovery.ts`).
+
+What EvolMoves does NOT do, broadly:
+- Mostly one substitution model (LG/JTT/user-supplied). No GTR
+  for DNA, no codon model, no +Γ / +I, no site-heterogeneous
+  mixtures, no partitions.
+- No coalescent / birth-death tree priors; no relaxed clock;
+  no calibration / tip-dating.
+- No marginal-likelihood estimation; no MCC tree, no consensus
+  alignment with per-column reliability, no HPD export.
+- No plugin API; no NEXUS input; no BEAST XML import; no
+  BEAST/BAli-Phy/MrBayes-compatible traces.
+- TypeScript only (JAX and Rust ports planned per their plans).
+- No GUI.
+
+The road to "drop-in alternative" is long; the plan makes that
+explicit.
+
+---
+
+## 1. Phase overview
+
+Five phases, sequential but with internal parallelism between the
+language-port track (JAX, Rust/WASM) and the algorithmic-breadth
+track (models, priors, moves):
+
+| Phase | Theme | Tier | Months | Parallelisable with |
+|---|---|---|---|---|
+| **F1** | Foundational correctness + I/O parity | L | 6–10 | — |
+| **F2** | Model breadth (subst, indel, sites, partitions) | XL | 10–18 | F3 |
+| **F3** | Tree priors + relaxed clock + dating | L | 8–12 | F2 |
+| **F4** | Posterior summaries + model comparison + adoption ecosystem | L | 6–10 | F5 (start) |
+| **F5** | Performance + plugin system + ports (JAX, Rust/WASM) | XL | 12–24 | (some pieces overlap F4) |
+| **F6** | Polish, GUI, real-world validation campaigns | M | 4–8 | — |
+
+End-to-end honest estimate: **48–82 person-months of focused work**,
+i.e. 3–5 calendar years at the user's expected allocation. The
+prioritisation heuristic in §11 says what to drop if N years isn't
+enough.
+
+Each phase below is structured: **Goal · Scope · Effort · Dependencies
+· Validation criteria**.
+
+---
+
+## 2. Phase F1 — Foundational correctness, I/O, and reproducibility
+
+**Goal.** Ship a CLI that reads standard formats, writes traces other
+tools can read, never silently fails, and whose statistical
+correctness is verified against an external oracle on a richer fixture
+set than what `experiments/oracle/` covers today.
+
+### F1.1 Standard input formats (S)
+- **NEXUS reader** (Mesquite-compatible subset): DATA, TREES,
+  CHARSET, partition definitions, taxon translation tables.
+- **FASTA reader** for unaligned input (with optional NJ initial
+  alignment via existing TS code paths).
+- **Newick** with metadata-comment extensions
+  (`[&support=…,length=…,height_95_HPD={a,b}]`) for reading BEAST /
+  TreeAnnotator output back in.
+- **BEAST XML import** (read-only, partial): "round-trip the
+  BEAST tutorial example" is the bar, not full coverage.
+
+### F1.2 Standard output formats (S–M)
+- **BEAST-compatible `.log` trace** (Tracer-compatible TSV).
+- **TreeAnnotator-compatible `.trees`** (NEXUS TREES block with
+  `[&prob=…]`).
+- **BAli-Phy-compatible MAP alignment** (FASTA + per-column
+  reliability side-car).
+- **MrBayes-compatible `.t` / `.p`** for pipeline consumers.
+- All opt-in by flag; native Stockholm stays default.
+
+### F1.3 Error-handling and reproducibility hardening (S)
+- Eliminate the remaining bare `try/catch` proposal swallowers.
+- Single config-file convention (JSON or YAML) that fully
+  determines a run; `evolmoves rerun config.yaml` produces
+  byte-identical traces from the same seed and data.
+- Seed-swept replicates as a first-class CLI mode
+  (`--replicates 8 --seed-base 20260603`); outputs go to
+  `runs/<run_id>/chain_<n>/` with a `manifest.json` recording
+  config + git sha + tool version.
+
+### F1.4 Convergence diagnostics (M)
+- **Multivariate R̂** of Vats & Knudson 2021 (improved variance
+  estimator; usable on a single chain). *Citation note: Vats &
+  Knudson, "Revisiting the Gelman–Rubin Diagnostic", Statistical
+  Science 36(4), 2021; verify quote before adding to `refs.bib`.*
+- Per-parameter and joint R̂ + ESS in the trace header.
+- **Auto burn-in detection** by Geweke-style sliding-window tests,
+  with "drop first 10%" fallback. Opt-in via `--auto-burn-in`.
+- Topology-trace ESS via symmetric-difference autocorrelation
+  (already in `diagnostics.ts`; surface it).
+- **Alignment-trace ESS** — not standard in BEAST land; a
+  distinctive value-add because joint inference makes alignment
+  ESS a first-class diagnostic.
+
+### F1.5 Oracle harness extension (M)
+- Extend `experiments/oracle/` to GTR for DNA and LG for protein,
+  plus 4- and 5-leaf topologies (emit `RateMatrix` → Machine Boss
+  JSON, then compose).
+- Resolve the SBC blocker (`SampleSubtree` / `AlignSubtree`
+  small-tree mixing failure noted in `experimental-plan.md`) and
+  run Tier 1.6 SBC on the full TKF92 4-leaf case.
+
+**Effort tier.** L (≈ 6–10 PM). I/O is mostly mechanical but BEAST
+XML import has long tails; convergence diagnostics need careful
+testing; SBC needs the kernel-mixing fix from the experimental plan.
+
+**Dependencies.** None external; the
+`experiments/oracle/` and `recovery.ts` harnesses already exist.
+
+**Validation criteria.**
+- Read in BEAST XML for the BEAST tutorial primates dataset; run
+  EvolMoves; load output `.log` in Tracer; ESS / trace plots
+  display correctly.
+- SBC histogram (`R = 1000` replicates) flat for all scalar
+  parameters at the 4-leaf cell.
+- Round-trip: NEXUS-in → run → NEXUS-out → re-read produces an
+  identical `History` value.
+- `evolmoves rerun config.yaml` produces bit-identical traces from
+  the same seed across two runs.
+
+---
+
+## 3. Phase F2 — Model breadth: substitution, indel, site classes,
+partitions
+
+**Goal.** EvolMoves should support the substitution-model menu that a
+working phylogeneticist expects in 2026, with TKF92 still as the
+indel layer (and `r → 0` recovering TKF91). Without this, no real
+biological dataset can be analysed properly.
+
+### F2.1 DNA substitution models (M)
+Full **GTR** with the standard nested subset: HKY85, F84, K80,
+K81/K3ST, JC69, F81 — each as a constraint of GTR with shared
+rates / fixed freqs. Equilibrium freqs sampled (Dirichlet, default
+α=1) or fixed via `--fix-freqs`; GTR exchangeabilities sampled as
+a Dirichlet 6-vector with one rate anchored for identifiability.
+*The matrix infrastructure already exists in `submat.ts`
+(`DenseRateMatrix` with non-uniform π); the gap is the
+parameter-sampling moves.*
+
+### F2.2 Protein substitution models (S–M)
+- Existing LG, JTT, WAG; add **Dayhoff**, **mtREV**, **HIVw**,
+  **HIVb** as standard fixtures.
+- **Empirical-frequency variants** (LG+F etc.): sample protein
+  freqs from data, keep LG exchangeabilities.
+
+### F2.3 Codon models (L)
+- **M0** (single ω = dN/dS), **M1a/M2a** (selection inference),
+  **branch-site** (foreground branches).
+- **Frame-preserving TKF92 indel mode** (mandatory): indels in
+  multiples of 3. Specify the model in codon-alphabet space
+  directly — each codon is an indel-emitting alphabet symbol;
+  the 61-codon Q matrix is tractable in `DenseRateMatrix` with
+  eigendecomposition + per-branch matrix-expm cache.
+- Ka/Ks generalises to "ω as a sampled parameter at any
+  partition level" — concretely answering the user's
+  "additional parameters and kernels for sampling them"
+  requirement.
+
+### F2.4 Site mixtures and rate heterogeneity (M)
+- **Discretised-Γ rate multipliers** (Yang 1994 quantile
+  discretisation, 4-category default); α sampled (Exp(1) prior).
+- **Invariable-sites class** `+I`. The `+I+Γ` identifiability
+  concern is warned about at config-load but not refused
+  (matches mainstream tools).
+- **Site-heterogeneous mixtures**:
+  - **C10/C20 protein profile mixtures** (Quang et al. 2008)
+    as fixed-mixture `BlockyRateMatrix`.
+  - **CAT** (PhyloBayes-style Dirichlet-process mixture) is a
+    far larger undertaking — see F2.5.
+
+### F2.5 CAT / Dirichlet-process site mixtures (XL, optional)
+Proper CAT needs per-site latent class assignment, DP
+splitting/merging moves, shared exchangeabilities across classes.
+This is PhyloBayes' moat. Options: (a) full CAT-GTR; (b)
+CAT-Poisson (uniform exchangeabilities, freq vectors only —
+captures most of CAT's empirical gain on deep phylogeny); (c)
+skip and recommend PhyloBayes. Recommended: (b) first; escalate
+to (a) only on user demand.
+
+### F2.6 Partitioned models (M)
+Partition columns (codon position, genes, structural classes)
+and assign different models, with **linked vs unlinked params**
+per partition. The target log-density factors cleanly but
+proposal kernels must respect partition boundaries. Without
+this many real-world analyses are impossible.
+
+### F2.7 Substitution-model selection (S)
+ModelFinder-style AIC/BIC/AICc sweep via ML pre-fits on a
+starting tree. Output: `evolmoves modeltest input.fasta`
+subcommand recommending a model. Cheap, reduces friction.
+
+**Effort tier.** XL (≈ 10–18 PM, depending on CAT scope). Codon
+models alone are M-to-L; partitions are M; CAT-full is L on its
+own.
+
+**Dependencies.** F1 (need config + I/O before sweeping models).
+Cross-references F5 (each model needs JAX/Rust ports if those land
+before F2 finishes).
+
+**Validation criteria.**
+- Per-model unit tests for the rate-matrix builder vs known
+  reference values from BEAST / MrBayes outputs on a single
+  fixed alignment.
+- Oracle harness (F1.5) extended to GTR+Γ on the 4-leaf cell.
+- Per-model recovery experiments (extend
+  `ts/experiments/benchmarks/recovery.ts`) at sufficient
+  sequence length that the model is identifiable.
+- For each codon model, a positive-selection test on a known
+  dataset (e.g. the Tang et al. HIV envelope alignment) reproduces
+  PAML / HyPhy's per-site ω classification.
+
+---
+
+## 4. Phase F3 — Tree priors, relaxed clock, calibration
+
+**Goal.** Time-trees, divergence-date estimation, viral phylodynamics.
+These are what BEAST is for and where BAli-Phy is weak; with
+F2 + F3 we have feature parity for the classical applications
+plus the alignment-uncertainty story BEAST cannot tell.
+
+### F3.1 Tree priors (M–L)
+- **Yule** (pure-birth, λ), **birth-death** (λ, μ, ρ-sampling),
+  **birth-death sampling** (Stadler 2010, explicit tip-sampling
+  fraction), **fossilised birth-death** (Heath, Huelsenbeck,
+  Stadler 2014 — modern default for tip-dated analyses; requires
+  sampled-ancestor moves).
+- **Coalescent priors**: constant-Ne (Kingman), exponential-
+  growth, Bayesian skyline (Drummond et al. 2005,
+  piecewise-constant), and Skygrid (Gill et al. 2013, smooth
+  temporal Ne).
+- Each prior has its own normalised `logPriorTree`; some need
+  new operators (sampled-ancestor moves for FBD; Ne / λ / μ
+  parameter-sampling moves; group-size moves for BSP).
+
+### F3.2 Time-tree representation and operators (M)
+Introduce a **time-tree mode**: node times `t_n ∈ ℝ⁺` as the
+parameter, branch lengths derived as `(t_parent − t_child) ×
+clock_rate`. New operators: **NodeSlide** (shift one internal
+node's time, respecting children ≤ node ≤ parent),
+**SubtreeSlide** (scale subtree height), **WilsonBalding**
+(time-tree SPR variant; Wilson & Balding 1998 / Mau et al. 1999),
+**TreeHeightScale** (scale all node times by α). Subs/site mode
+keeps its existing operator set; time-tree mode is opt-in.
+
+### F3.3 Calibration nodes and monophyly constraints (M)
+- **Calibration**: prior (usually lognormal or offset-gamma) on
+  the time of a specified MRCA.
+- **Monophyly constraints**: enforced at *proposal-construction*
+  time (not at acceptance) so rejected proposals don't waste
+  cycles.
+- BEAST XML import (F1.1) maps these directly.
+
+### F3.4 Relaxed clock (M)
+- **Strict clock** (baseline).
+- **UCLN** (Drummond et al. 2006): iid lognormal per-branch rates.
+- **UCED**: iid Γ per-branch rates.
+- **Random local clock** (Drummond & Suchard 2010):
+  rate-change-points sampled along the tree.
+- Local-clock operators: per-branch rate-slide, whole-clade
+  rate-slide, swap-two-branches-rates.
+
+### F3.5 Tip-dating (S–M, on top of F3.1–F3.4)
+Per-sequence sampling dates in the input. For FBD, fossil
+sequences without molecular data (morphological-character-only
+tips) need partial-data handling. Output **node-age 95% HPD**
+on the consensus tree.
+
+**Effort tier.** L (≈ 8–12 PM). Time-tree representation is the
+big architectural change; the rest plugs into the operator framework.
+
+**Dependencies.** F1 (config + I/O). F2 partially (clock models
+multiply substitution rates, so substitution models must be in
+place). F5 is independent.
+
+**Validation criteria.**
+- For each tree prior, a forward-simulation test: simulate
+  10⁴ trees from the prior, check the empirical distribution
+  of tree height / number of fossil ancestors / etc. matches
+  the analytical mean/variance.
+- For FBD specifically: replicate the result of a published
+  FBD analysis (e.g. Heath et al. 2014 penguin dataset) to
+  within MC noise.
+- For tip-dated SARS-CoV-2 phylogeny (or HIV, etc.): infer
+  root date, compare to BEAST-published estimates.
+- Time-tree operator empirical-HR tests, analogous to the
+  existing `empirical-hr.test.ts` for `AlignNodes`.
+
+---
+
+## 5. Phase F4 — Posterior summaries, model comparison, ecosystem
+
+**Goal.** Make the *output* of EvolMoves a first-class citizen of the
+phylogenetics tooling ecosystem. The MCMC chain is useless if
+nobody can extract a publishable tree, a consensus alignment, or
+a Bayes factor.
+
+### F4.1 Consensus tree (MCC) (S–M)
+TreeAnnotator-equivalent: pick the posterior-sampled tree
+maximising the product of clade posteriors. Annotate with
+per-clade posterior support, per-node age 95% HPD (time-trees),
+per-branch rate posterior + HPD (relaxed clock). Output NEXUS
+with BEAST-style `[&…]` metadata, viewable in FigTree / DensiTree.
+
+### F4.2 Posterior alignment consensus with per-column reliability (M)
+**This is the flagship distinctive output.** Joint inference
+makes the alignment posterior a first-class object; a consensus
+alignment with calibrated per-column reliability is something
+BEAST literally cannot produce. Two streams to support:
+
+- **(a) MEA / sequence-annealing consensus** (Schwartz & Pachter
+  2007, *Bioinformatics* 23(2): e24–e29): greedy MSA built
+  match-pair by match-pair, accepting merges that increase
+  expected accuracy (= sum over posterior pair-probabilities).
+  Inputs: per-pair match-posteriors from our chain.
+- **(b) MAP/consensus alignment with annotated reliability**
+  (FSA, Bradley et al. 2009, *PLOS Computational Biology* 5(5):
+  e1000392): MAP column at each position plus its posterior
+  probability; output FASTA + side-car TSV/GFF.
+
+Both computable offline from a chain trace; exposed as
+`evolmoves consensus-alignment trace.stk --method {mea,map}`.
+
+*Citations to verify before pinning in `refs.bib`*: Novák et al.
+2008 ("StatAlign", *Bioinformatics* 24(20): 2403–2404) for
+joint-inference consensus; Lunter, Miklós, Drummond, Jensen &
+Hein 2005 ("Bayesian coestimation of phylogeny and sequence
+alignment", *BMC Bioinformatics* 6:83) for the canonical
+Bayesian-coestimation framing; Bradley et al. 2009 for the
+per-column-reliability convention.
+
+### F4.3 Posterior-predictive checks (S, extends `experimental-plan.md` §3.3)
+Draw `K = 100–1000` posterior histories; simulate forward from
+each via `ts/simulator.ts`; compute summary statistics
+(alignment length, gap-column fraction, indel-length
+distribution, tree depth, mean pairwise identity); report
+Bayesian p-value per statistic. Output TSV + a static
+`posterior_predictive.html`.
+
+### F4.4 Marginal-likelihood estimation (M)
+**Stepping-stone / generalised stepping-stone** (Xie, Lewis,
+Fan, Kuo & Chen 2011, *Systematic Biology* 60(2): 150–160).
+Explicitly avoid the harmonic-mean estimator — it is
+deprecated in the field.
+
+Implementation: a power-posterior chain framework over rungs
+`β ∈ [0, 1]` interpolating prior → posterior. The existing
+replica-exchange infrastructure already does power posteriors;
+the additional work is the stepping-stone estimator +
+thermodynamic integration. Add **generalised stepping-stone**
+(Fan, Wu, Chen, Kuo, Lewis 2011) for the reference-distribution
+acceleration case. Output: log marginal likelihood with
+bootstrap SE; supports `BF = exp(logML_1 − logML_2)`.
+
+### F4.5 Standard test-suite for adoption (M)
+Cross-tool benchmarks vs **BEAST, BAli-Phy, MrBayes, RevBayes,
+PhyloBayes** on standard fixtures. "We match tool X on dataset
+Y" is what drives adoption. Candidate datasets:
+- **HIV envelope** (gp120): canonical codon-model selection
+  benchmark.
+- **Ribosomal RNA** (SILVA 18S/16S subsets): structurally
+  conserved, alignment-uncertain in loops — exactly where
+  joint inference pays off.
+- **BAliBASE RV11** subset: hand-curated truth, SP / column-
+  score ground truth.
+- **Tip-dated viruses** (SARS-CoV-2, influenza HA, HIV-1):
+  divergence-time estimation against BEAST results.
+- **Yang 1997 small mammal mt dataset**: standard
+  DNA-substitution benchmark.
+
+Each gets a Snakemake pipeline under `experiments/baselines/`;
+diagnostic-comparison scripts emit plots
+(pTopo, SP-score, log-ML gaps, wall-clock).
+
+### F4.6 Run management (S)
+**Resume from checkpoint** (already in `runOrResumeMCMC`;
+surface to CLI per user memory `feedback_always_use_
+checkpoint_resume.md`). **Trace dashboard**: simple static HTML
+post-run with trace plots, ESS, R̂, acceptance rates, per-move
+wall-clock breakdown.
+
+**Effort tier.** L (≈ 6–10 PM).
+
+**Dependencies.** F1, F2, F3 substantially — most posterior
+summaries presume the parameter has been sampled in the first
+place. F4.4 (marginal likelihood) needs the replica-exchange
+infrastructure plus power-posterior chains.
+
+**Validation criteria.**
+- Consensus alignment from a known-truth synthetic dataset has
+  per-column reliability that correlates (Pearson `r > 0.7`)
+  with the indicator "this column is in the truth alignment".
+- Stepping-stone marginal likelihood on a known model agrees
+  with BEAST's path-sampling implementation to within 2 nats
+  on a small problem.
+- Cross-tool benchmarks: EvolMoves recovers the published
+  topology with `> 0.9` posterior support on every tutorial
+  fixture in `experiments/baselines/`.
+
+---
+
+## 6. Phase F5 — Performance, plugin system, language ports
+
+**Goal.** Make EvolMoves fast enough to run real biology, and
+extensible enough that the community can plug in models without
+forking the TS source.
+
+### F5.1 JAX port (XL, mostly per `doc/plans/jax-port.md`)
+Port `smide_forward`, `triad_forward`, `triad_gap_forward`,
+`felsenstein_logprob`, `root_pswm`, `makeTKFLogLikelihood` to
+JAX with shape-aware types (jaxtyping + beartype + equinox +
+pydantic). Multi-chain via `jax.pmap` (one chain per GPU).
+Parity tests against TS reference (1e-5 in logL, 1e-9 in
+deterministic functions). Path to GPU acceleration for the
+per-likelihood hot loop.
+
+### F5.2 Rust → WASM port (XL, per `doc/plans/rust-port.md`)
+Cargo workspace: `evolmoves-core` (no_std + alloc),
+`evolmoves-cli`, `evolmoves-py` (PyO3), `evolmoves-bench`.
+Interned `Node` and `BranchKey` as `u32`; reusable DP buffers;
+SIMD log-sum-exp via `std::simd`; specialised triad-gap kernel.
+Single-binary CPU distribution + WASM module for browser-based
+analyses (unique value prop — see §9).
+
+### F5.3 BEAGLE integration evaluation (S, then decision point)
+BEAGLE (Ayres et al. 2012, *Systematic Biology* 61(1): 170–173)
+is the de-facto standard GPU/CPU/SIMD API for phylogenetic-
+likelihood computation in BEAST/MrBayes. Two options:
+- (a) Link to BEAGLE as an optional likelihood backend.
+- (b) Stay self-hosted on JAX/WebGPU/WASM per the
+  "reference algorithm" mandate.
+
+Recommended: (b) primary, (a) as low-effort opt-in via
+`--likelihood-backend=beagle`. **Decision point for user (§10).**
+
+### F5.4 Plugin system (L)
+The user's verbatim requirement: "BEAST-like plugin system for
+registering additional parameters and kernels for sampling them
+(e.g. Ka/Ks)".
+
+Design space (decision point, §10):
+- **(a) BEAST-style XML.** Most familiar to phylogeneticists,
+  but verbose and TypeScript needs an XML parser. Conventions
+  carry over but writing extensions requires Java-shaped
+  thinking.
+- **(b) RevBayes-style Rev DSL.** A custom interpreted
+  language for model specification. Powerful, but we'd be
+  building an interpreter — major scope inflation.
+- **(c) TS/JSON API.** Plugins are TypeScript modules that
+  conform to interfaces (`SubstitutionModel`, `TreePrior`,
+  `MoveKernel`, `Parameter`). Configs are JSON. Most
+  TS-native, easiest to integrate with the existing codebase,
+  but unfamiliar to BEAST users.
+
+Recommended: **(c) primary, with a (a)-to-(c) BEAST XML
+importer for adoption**.
+
+Plugin contract:
+```ts
+// New parameter type plugin (Ka/Ks omega example)
+export interface ParameterPlugin {
+  name: string;
+  type: 'continuous' | 'discrete' | 'simplex';
+  bounds?: [number, number];
+  defaultPrior: Prior;
+  // operators
+  proposals: MoveKernel[];
+  // how this parameter modifies the target log-density
+  contributeToLogTarget(state: ParameterState, history: History): number;
+}
+```
+
+Plugins register at startup via a `plugins/` directory or
+explicit `--plugin path/to/plugin.ts` flags.
+
+### F5.5 Adaptive operator scaling (S)
+Per Atchadé-Roberts-Rosenthal (cf. existing
+`AtchadeRobertsRosenthal2011` entry): adaptive during burn-in,
+fixed after (to preserve detailed balance). Target acceptance
+~0.234 for random-walk moves, ~0.44 for one-dimensional moves.
+The user already adopted 0.234 for replica swap-acceptance per
+`replica-ladder-and-kernel-mix-survey.md`.
+
+### F5.6 Auto-tuning of operator weights (M)
+Operator weights affect ESS-per-second (per `replica-ladder-
+and-kernel-mix-survey.md` §3, the figure of merit is
+`ESS_LL_per_second`). An adaptive scheme that periodically
+re-allocates weight to higher-yield operators during burn-in
+reduces the "tune your operators" friction.
+
+### F5.7 IUPAC ambiguity codes and missing data (S)
+Standard handling: leaf vector at an ambiguity-coded site is
+the indicator over compatible residues; missing data (`-`,
+`?`, `N`) is the uniform indicator (marginalises over residue).
+Felsenstein-pruning handles this naturally. Verify and complete
+the current code paths.
+
+### F5.8 Codon-aware (frame-preserving) indel mode (M, ties to F2.3)
+Per F2.3: indels in multiples of 3 codons; the TKF92 model is
+codon-alphabet. Default-off flag, with explicit "only meaningful
+for protein-coding alignments" warning.
+
+**Effort tier.** XL (≈ 12–24 PM). The ports alone are L each;
+plugin system is L; the rest are S–M.
+
+**Dependencies.** F1 (CLI/config first). F2/F3 only loosely:
+ports must keep up with new models, but the porting strategy can
+be "port the kernel, add models incrementally". F5.4 (plugins) has
+no dependency and could move earlier if a contributor needs it.
+
+**Validation criteria.**
+- JAX port matches TS to 1e-5 in log-likelihood across the
+  full oracle fixture set.
+- Rust port matches TS to 1e-9 in deterministic functions.
+- Rust → WASM build runs in the browser on the existing
+  evolmoves website fixtures (browser-native demo is a
+  marketing asset, not a research deliverable).
+- A worked plugin example (Ka/Ks codon-model parameter, full
+  with proposal kernel) registers cleanly and produces
+  posterior estimates matching a hand-coded version.
+- ESS-per-second improvement of ≥ 10× on the 8-leaf DNA fixture
+  vs the current TS implementation, on a single GPU.
+
+---
+
+## 7. Phase F6 — Polish, GUI, validation campaigns
+
+**Goal.** Reduce the activation energy for a new user to "I want to
+use EvolMoves on my data" from "read the LaTeX, understand the
+operator framework, write a config from scratch" to "click here,
+upload your FASTA, get an answer".
+
+### F6.1 GUI strategy (decision point, §10)
+Three options:
+- (a) **BEAUti-clone desktop app** (Electron + React, M–L
+  effort): familiar to BEAST users.
+- (b) **Web app at evolmoves.org**: upload data, configure,
+  run locally via Rust/WASM (per F5.2). M effort; novel for
+  the field.
+- (c) **No GUI**: CLI + good docs + example configs (S).
+
+Recommended: **(b) web app**, leveraging the WASM build for
+client-side execution of small problems. (a) is BEAST-user-
+familiar but high cost; (c) is the academic default but limits
+adoption.
+
+### F6.2 Documentation (S–M)
+- **Tutorials** for the standard use cases (DNA + GTR+Γ,
+  protein + LG+C20, FBD divergence-time, virus phylodynamics
+  with Skygrid, HIV envelope codon-model selection); each a
+  Jupyter notebook + config in `examples/`.
+- **API docs** via TypeDoc (configured) + auto-extracted spec
+  from the LaTeX (`CLAUDE.md` cross-reference table is the seed).
+- **Methodology paper** describing the joint-inference advantage,
+  positioned against BEAST / BAli-Phy / StatAlign.
+
+### F6.3 Real-world validation campaigns (M)
+Beyond `experiments/baselines/` — pick 2–3 published Bayesian
+phylogenetic analyses and reproduce end-to-end (BEAST tip-dated
+virus; BAli-Phy joint-inference reanalysis; PhyloBayes CAT if
+F2.5 lands). Solicit collaboration with a working
+phylogeneticist for each.
+
+**Effort tier.** M (≈ 4–8 PM).
+
+**Dependencies.** Everything above.
+
+**Validation criteria.**
+- A new graduate student can install EvolMoves and produce a
+  publishable phylogeny in under 4 hours from the tutorials.
+- At least one published reanalysis where EvolMoves agrees with
+  / improves upon the original.
+
+---
+
+## 8. Gap analysis per competitor
+
+### 8.1 vs BEAST 2
+
+| Capability | EvolMoves status | Closes in |
+|---|---|---|
+| Time-trees, calibration, tip-dating | absent | F3 |
+| Relaxed clock (UCLN, random local) | absent | F3.4 |
+| FBD, Yule, birth-death priors | absent | F3.1 |
+| BEAGLE-backed GPU likelihood | absent | F5.1 (own GPU stack) / F5.3 (BEAGLE opt-in) |
+| BEAUti GUI | absent | F6.1 |
+| Tracer-compatible `.log` files | absent | F1.2 |
+| BEAST XML import | absent | F1.1 |
+| Mature codon, partition, model suite | absent | F2 |
+| **Joint indel + alignment inference** | **present** | — (existing advantage) |
+| **Alignment uncertainty in output** | **present (joint MCMC)** | F4.2 surfaces it |
+
+**BEAST is the dominant Bayesian phylogenetic platform.** EvolMoves'
+distinctive value vs BEAST is the principled indel model + joint
+alignment inference. BEAST cannot give honest alignment uncertainty
+because it conditions on a fixed input alignment; this is the
+positioning we lead with.
+
+### 8.2 vs BAli-Phy (Redelings & Suchard)
+
+| Capability | EvolMoves status | Closes in |
+|---|---|---|
+| Joint MCMC over tree + alignment | **present** | — (the central feature; existing parity) |
+| Mature substitution-model suite (codon, etc.) | absent / partial | F2 |
+| Time-trees, dating | absent | F3 |
+| Tracer-compatible output | absent | F1.2 |
+| GPU acceleration | absent | F5.1 |
+| BAli-Phy command compatibility | absent | F1.2 (output side) |
+| Real-data benchmark validation | absent | F4.5 |
+| Modern type-checked codebase | **present (TypeScript + strict)** | — (advantage in maintainability) |
+| Plugin / extensibility | absent | F5.4 |
+
+**BAli-Phy is the closest competitor by methodology.** It does joint
+inference, has been validated extensively, and has codon models
+and selection inference (Redelings 2014). EvolMoves' positioning vs
+BAli-Phy is: (a) modern stack (TypeScript + JAX/Rust ports +
+GPU vs BAli-Phy's mature C++), (b) cleaner LaTeX-first spec,
+(c) extensible plugin system, (d) web-deployable via WASM.
+BAli-Phy will win on "decades of testing" for years; we win on
+"contributor-friendly architecture".
+
+### 8.3 vs RevBayes (Höhna et al.)
+
+| Capability | EvolMoves status | Closes in |
+|---|---|---|
+| Graphical model specification (Rev DSL) | absent | F5.4 (decision: TS/JSON API vs Rev DSL clone) |
+| Wide model menu (substitution, demographics) | absent / partial | F2, F3.1 |
+| Robust model-comparison via stepping-stone | absent | F4.4 |
+| Joint indel-alignment inference | **present** | — |
+| Time-trees with FBD | absent | F3 |
+| GUI | absent | F6.1 |
+| Mature ecosystem (tutorials, papers) | absent | F6 |
+
+**RevBayes is the new-generation tool focused on flexibility.** Its
+Rev DSL is genuinely powerful for users who specify exotic models,
+and it has overtaken MrBayes in many "I want to customise the
+model" niches. EvolMoves' plugin system (F5.4) is the analog;
+the decision-point is whether to clone Rev DSL syntax or stay
+TS/JSON.
+
+### 8.4 vs MrBayes
+
+| Capability | EvolMoves status | Closes in |
+|---|---|---|
+| Mature, stable, widely deployed | absent | F6.3 (validation campaigns) |
+| BEAGLE-backed GPU | absent | F5.1 / F5.3 |
+| Standard model menu | absent / partial | F2 |
+| Auto burn-in, multi-chain MCMC, swap criterion | partial (replica-exchange exists) | F1.4 + existing |
+| Convergence diagnostics | partial | F1.4 |
+| Joint indel-alignment inference | **present** | — |
+
+**MrBayes is the textbook choice for taught Bayesian phylogenetics.**
+Its position is the conservative middle-ground tool; we won't
+displace it on stability, but we beat it conceptually on
+alignment uncertainty (it conditions on a fixed alignment) and
+on time-trees + relaxed clocks (BEAST territory it lags on).
+
+### 8.5 vs PhyloBayes (Lartillot et al.)
+
+| Capability | EvolMoves status | Closes in |
+|---|---|---|
+| CAT site-heterogeneous mixture | absent | F2.5 (optional / scope-flexible) |
+| Long-branch attraction robustness | partial (CAT is the field's answer) | F2.5 |
+| Deep phylogeny (animal/plant/fungal phyla) | absent | F2.5 + F6.3 |
+| Joint indel-alignment | **present** | — |
+| Time-trees | absent | F3 |
+| Mature ecosystem | absent | F6 |
+
+**PhyloBayes has a real moat on CAT.** Their site-heterogeneous
+mixture is the field's standard for resolving deep evolutionary
+divergences where homogeneous LG/JTT models fail (long-branch
+attraction). Without F2.5, EvolMoves is not competitive for
+deep-phylogeny applications.
+
+---
+
+## 9. Strategic narrative (the elevator pitch)
+
+When a phylogeneticist evaluates a new Bayesian inference tool,
+they're trading away years of accumulated BEAST/BAli-Phy/MrBayes
+expertise, tutorial libraries, and validation papers. The new
+tool has to offer something the incumbents can't. EvolMoves'
+distinctive value, articulated after F1–F6, runs:
+
+**One: joint inference with honest alignment uncertainty.** BEAST
+and MrBayes treat the input MSA as fixed truth, even though every
+phylogeneticist knows it isn't. BAli-Phy and StatAlign attempted
+joint inference but never reached BEAST-level model breadth.
+EvolMoves combines joint inference (à la BAli-Phy) with the model
+suite and divergence-time machinery (à la BEAST). The consensus
+alignment with per-column reliability (F4.2) is the deliverable
+that no other tool can produce honestly.
+
+**Two: a modern, type-checked, contributor-friendly codebase.** The
+LaTeX-first specification + TypeScript reference + JAX/GPU port
++ Rust/WASM CPU build means every algorithmic claim has a
+machine-checked counterpart, and every model addition has a
+clean path through the pipeline. BAli-Phy's C++ and BEAST's Java
+are both mature but unwelcoming; the EvolMoves plugin system
+(F5.4) lowers the bar for adding new models from "modify the
+core" to "write a 200-line plugin".
+
+**Three: web-deployable via WASM.** A Rust→WASM build means
+small phylogenetic analyses (under a few minutes of compute)
+can run client-side in the browser, with no installation. This
+is genuinely new for the field — no Bayesian phylogenetic
+inference tool today does this.
+
+**Four: principled indel model, not affine gaps.** TKF92 and its
+GGI extensions are real evolutionary models, with the proposal
+kernels (`AlignSubtree`, `PruneGraftAlign`) and tempering
+machinery validated against an external transducer oracle
+(Machine Boss) to ≥ 7 decimals of precision on small fixtures.
+The alignment "treatment" is principled, not heuristic.
+
+**What EvolMoves cannot credibly do as well as the incumbents
+even after the full roadmap:**
+
+- **Decades of testing.** BEAST has fifteen years of
+  user-discovered bugs fixed. We won't have that body of evidence
+  for years.
+- **Mature specialised models.** RY recoding, CAT-GTR, doublet
+  RNA models, amino-acid recoding — many take years to implement
+  well. We'll have GTR+Γ+I, codon M0/M1a/M2a, LG/C10/C20; not
+  everything PhyloBayes does.
+- **GUI familiarity.** BEAUti is decades old. A great web GUI
+  still faces activation cost.
+- **Cited validation.** F6.3 starts building it; only time
+  accrues it.
+
+The honest pitch: *EvolMoves is the right choice today if you
+care about indels and alignment uncertainty; it will be the right
+choice for standard cases over the 3–5 year roadmap; don't
+abandon BEAST for tip-dated SARS-CoV-2 until F3 lands and is
+validated.*
+
+---
+
+## 10. Decision points / open questions
+
+These are choices the user has to make explicitly; the plan
+above states recommendations but the user's input may revise
+the trajectory.
+
+### 10.1 Plugin system DSL: BEAST XML vs RevBayes Rev DSL vs TS/JSON API?
+Recommendation: **TS/JSON API primary, BEAST XML importer as
+adoption ramp.** Minimises scope (no interpreter), keeps the
+codebase consistent, and lets BEAST users bring configs. A Rev
+DSL clone is seductive but multi-PM and adds nothing for users
+who don't already think in Rev. **Question**: how much weight
+on "BEAST refugee ergonomics" vs "TS-native consistency"? If
+the former wins, F5.4 becomes L → XL.
+
+### 10.2 BEAGLE integration?
+Recommendation: **self-hosted on JAX/WebGPU/WASM** per the
+reference-algorithm mandate; `--likelihood-backend=beagle` as
+low-effort opt-in (~1 PM). Requiring BEAGLE means a C-library
+dependency, its own build/version management, and a non-WASM
+backend (precluding F5.2's web-deploy story). **Question**: is
+the "BEAGLE-compatible" sticker worth the build-system
+complexity? If yes, F5.3 becomes M (~2–3 PM).
+
+### 10.3 Unified config format vs format-per-competitor?
+Recommendation: **one unified YAML/JSON config**, plus a
+one-way BEAST XML import path. Avoids format-translation hell.
+**Question**: should we also *export* BEAST XML and MrBayes
+block format for users who want to run the same model in
+multiple tools? Each adds ~1 PM to F1.2.
+
+### 10.4 GUI strategy
+Recommendation: **web app at evolmoves.org leveraging the WASM
+build (F5.2)**. Genuinely novel for the field; BEAUti-clones
+are common and don't differentiate. **Question**: is web-deploy
+a priority, or "no GUI, just good docs" (S)? Web-app is M–L.
+
+### 10.5 BEAST `Operator` taxonomy: clone or rename?
+BEAST has a large `Operator` hierarchy (SubtreeJumpOperator,
+WilsonBaldingOperator, ScaleOperator, UpDownOperator, …).
+Recommendation: **map the essential 10–15 operator types
+directly; invent fresh names for the rest.** The user is the
+expert here. **Question**: match BEAST names exactly for
+adoption, or freedom to rename (e.g. `BranchSliding` is clearer
+than `UniformOperator(branchLengths)`)?
+
+### 10.6 CAT vs CAT-Poisson vs no CAT?
+F2.5 is large; PhyloBayes' moat is real. Options: full CAT
+(XL), CAT-Poisson (L, captures most empirical gain), no CAT
+(recommend PhyloBayes). **Question**: is deep phylogeny
+(animals, fungi, plants at phylum level) a target use case, or
+are we focused on within-species / divergence-time / virus /
+alignment-uncertain use cases?
+
+### 10.7 Time-trees vs subs/site as the default mode
+F3 introduces time-trees as a parallel mode. **Question**:
+default to time-trees (BEAST convention; what most 2026
+phylogeneticists want) or subs/site (BAli-Phy / current
+EvolMoves convention)? UX call depending on target audience.
+
+---
+
+## 11. Prioritisation heuristic (~100 words)
+
+Given finite engineering time, build *in the order that
+maximises adopters per PM invested*. Three rules:
+
+1. **Ship F1 before anything else.** A tool that can't read NEXUS,
+   write `.log` for Tracer, or be `rerun config.yaml` is not
+   usable, regardless of how good the kernel is. F1 takes ~ 8 PM
+   and is the single most adoption-leveraged spend.
+2. **F2 substitution-model breadth and F4.2 alignment-consensus
+   come next**, in parallel if possible. Models unblock use
+   cases; consensus alignment is the distinctive output story.
+3. **F5 ports, F3 time-trees, F4.4 marginal-likelihood, and F6
+   polish are roughly tied** for next-priority and should be
+   ordered by which user (collaborator, reviewer, grant) is
+   making the loudest request.
+
+If the user only gets two years of focused work: aim for F1
++ F2 (GTR + Γ + LG + codon-M0) + F4.2 + F5.2 Rust/WASM. Skip
+F3 (time-trees) and tell users to use BEAST until F3 lands.
+This delivers a defensible "joint-inference alternative for
+non-time-tree analyses" — the minimum viable product.
+
+---
+
+## 12. Cross-references to existing planning
+
+| This plan section | Existing-plan reference | Relationship |
+|---|---|---|
+| F1.5 (oracle harness extension) | `experimental-plan.md` §2.2 | Extends the same harness to GTR + protein. |
+| F2.4 (rate heterogeneity) | none | Net-new. |
+| F3 (time-trees, relaxed clock) | none | Net-new. |
+| F4.2 (consensus alignment) | `experimental-plan.md` §3.2 | Extends the BAliBASE benchmark with FSA-style output. |
+| F4.4 (marginal likelihood) | none directly; reuses replica-exchange infrastructure | Stepping-stone needs power-posterior chains, which already exist. |
+| F5.1 (JAX port) | `jax-port.md` entire | Cites and adopts. |
+| F5.2 (Rust → WASM port) | `rust-port.md` entire | Cites and adopts. |
+| F5.5 (adaptive operator scaling) | `replica-ladder-and-kernel-mix-survey.md` §1bis | Adopts the same 0.234-target heuristic. |
+| F6.3 (validation campaigns) | `experimental-plan.md` §3.2 | Expands beyond BAliBASE. |
+
+The plans are mutually supporting: `experimental-plan.md`
+verifies the kernel; this plan extends the platform; the JAX
+and Rust port plans translate the kernel; the tempering survey
+tunes the operator mix; this roadmap is the umbrella that
+schedules all of them together.
+
+---
+
+## 13. Bibliography notes (verify before pinning)
+
+Citations referenced in the plan, to be added to
+`doc/tex/refs.bib` only after the global citation rule is
+satisfied (fetch paper, find quote, store in `note`). All have
+been confirmed to exist; only the supporting-quote step remains.
+
+| Proposed key | Paper |
+|---|---|
+| `NovakEtAl2008` | Novák, Miklós, Lyngsø, Hein 2008, *Bioinformatics* 24(20): 2403–2404, "StatAlign". |
+| `LunterEtAl2005` | Lunter, Miklós, Drummond, Jensen, Hein 2005, *BMC Bioinformatics* 6:83, "Bayesian coestimation of phylogeny and sequence alignment". |
+| `SchwartzPachter2007` | Schwartz & Pachter 2007, *Bioinformatics* 23(2): e24–e29, "Multiple alignment by sequence annealing". |
+| `BradleyEtAl2009` | Bradley et al. 2009, *PLOS Computational Biology* 5(5): e1000392, "Fast statistical alignment". |
+| `AyresEtAl2012` | Ayres et al. 2012, *Systematic Biology* 61(1): 170–173, "BEAGLE". |
+| `XieEtAl2011` | Xie, Lewis, Fan, Kuo, Chen 2011, *Systematic Biology* 60(2): 150–160, "Improving marginal likelihood estimation". |
+| `VatsKnudson2021` | Vats & Knudson 2021, *Statistical Science* 36(4), "Revisiting the Gelman–Rubin Diagnostic". |
+| `HeathHuelsenbeckStadler2014` | Heath, Huelsenbeck, Stadler 2014, *PNAS* 111(29): E2957–E2966, "The fossilized birth-death process". |
+| `DrummondEtAl2006` | Drummond, Ho, Phillips, Rambaut 2006, *PLOS Biology* 4(5): e88, "Relaxed phylogenetics and dating with confidence". |
+
+Existing `refs.bib` entries re-used unchanged:
+`RedelingsSuchard2005/2006/2007`, `Redelings2014/2021`,
+`HolmesBruno2001`, `WestessonEtAl2012`, `RedelingsEtAl2024`,
+`AtchadeRobertsRosenthal2011`, `HukushimaNemoto1996`,
+`ThorneEtAl91/92`, `Holmes2017/2020`, `green1995reversible`,
+`Durbin98`, `MolerVanLoan2003`, `DormandPrince1980`.
+
+---
+
+## Appendix A. Phase-by-phase deliverable matrix
+
+| Phase | New files / dirs | Modified subsystems | Net-new TS modules (approx) |
+|---|---|---|---|
+| F1 | `ts/io/nexus.ts`, `ts/io/beast-xml.ts`, `ts/diagnostics/multivariate-rhat.ts`, `experiments/oracle/cases/gtr_*.json` | `cli/evolmoves.ts`, `mcmc-runner.ts` (error handling), `diagnostics.ts` | 4–6 |
+| F2 | `ts/substmodels/gtr.ts`, `ts/substmodels/codon.ts`, `ts/substmodels/rate-het.ts`, `ts/substmodels/partition.ts`, `ts/substmodels/cat.ts` (optional) | `submat.ts`, `mcmc.ts` (likelihood), `felsenstein.ts` (rate categories) | 6–10 |
+| F3 | `ts/treepriors/yule.ts`, `ts/treepriors/birth-death.ts`, `ts/treepriors/fbd.ts`, `ts/treepriors/coalescent.ts`, `ts/clock/relaxed.ts`, `ts/calibration.ts`, `ts/timetree.ts` | `history.ts` (timetree mode), `mcmc-runner.ts` (new operators) | 8–12 |
+| F4 | `ts/posterior/mcc.ts`, `ts/posterior/consensus-align.ts`, `ts/posterior/post-pred.ts`, `ts/posterior/stepping-stone.ts`, `experiments/baselines/Snakefile` | `cli/evolmoves.ts` (new subcommands) | 4–6 |
+| F5 | `jax/evolmoves_jax/*` (per `jax-port.md`), `rust/evolmoves-*/*` (per `rust-port.md`), `ts/plugins/*` | `mcmc-runner.ts` (adaptive scaling, plugin loading) | 4–8 TS + JAX + Rust crates |
+| F6 | `web/*` (web app), `docs/tutorials/*`, `examples/*` | docs (TypeDoc), CI (web build) | 0–2 TS |
+
+Net-new TS modules total: ~30–50 across the full roadmap.
+JAX and Rust ports are tracked by their own plans.
+
+---
+
+End of plan.
