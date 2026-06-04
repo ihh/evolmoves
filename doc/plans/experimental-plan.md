@@ -135,7 +135,7 @@ no longer pins them):
 - `boss --loglike` precision patch upstreamed
   (`evoldoers/machineboss@3943b25`); fixture log-probs now have
   full IEEE-754 round-trip precision.
-- Tier 2.5(b) empirical per-move HR for the alignment-sampling
+- Tier 1.5(b) empirical per-move HR for the alignment-sampling
   primitive (`AlignNodes`): `ts/__tests__/empirical-hr.test.ts` runs
   N=20000 draws with `mersenneTwisterRNG`, bins by canonical state
   path, asserts per-cell empirical frequency within 4.5σ of
@@ -163,7 +163,7 @@ no longer pins them):
 
 **Next, in order of value/effort (current as of empirical-HR landing):**
 
-1. **Tier 2.6 — SBC.**  `R≈1000` synthetic problems from the prior;
+1. **Tier 1.6 — SBC.**  `R≈1000` synthetic problems from the prior;
    compute rank of truth in marginal posterior per scalar parameter;
    pool ranks; assert flat histogram (Talts et al. 2018).
    The simulator is now exact (Forward DP + stochastic traceback on
@@ -181,7 +181,7 @@ no longer pins them):
    subtrees more reliably; (b) hardening `AlignSubtree` so it
    produces valid histories on every input; or (c) adding an
    alignment-resampling move that doesn't depend on `SampleSubtree`.
-2. **Tier 3.1 — synthetic recovery sweep beyond the smallest cell.**
+2. **Tier 2.1 — synthetic recovery sweep beyond the smallest cell.**
    The CI artifact runs one cell of the §3.1 grid; the rest of the
    grid (n_leaves × seq_len × tree_height × indel_rate × r ×
    alphabet) is unimplemented.
@@ -257,7 +257,7 @@ cannot enumerate. The strategy is (a) forward-simulate from the prior,
 *marginal* quantities that the MCMC posterior must agree with, (c) run
 local detailed-balance checks per move type.
 
-### 2.1 `simulator.ts` — forward sampling via the TKF92 transducer
+### 2.1 / Tier 1.1 — `simulator.ts` — forward sampling via the TKF92 transducer
 A new module that draws a `History` from the prior, conditioned on a fixed
 tree topology and branch lengths.
 
@@ -289,7 +289,7 @@ Tests:
   `makeTKFLogLikelihood` of the result reproduces the conditional pair-HMM
   path probability up to numerical noise.
 
-### 2.2 Exact tests via transducer composition + Machine Boss oracle
+### 2.2 / Tier 1.2 — Exact tests via transducer composition + Machine Boss oracle
 Composing per-branch conditional pair HMMs along a tree yields a
 multi-sequence HMM whose observable outputs are the leaf sequences. Internal
 residues that go through a delete on the path to every leaf become null
@@ -402,7 +402,7 @@ Pass criteria: `|log Z_evolmoves − log Z_boss| < 1e-5` per case for
 the marginal-likelihood fixtures; alignment-posterior log probs match
 to the same tolerance.
 
-### 2.3 Stationarity test on leaf-leaf alignment marginals
+### 2.3 / Tier 1.3 — Stationarity test on leaf-leaf alignment marginals
 For a 2-leaf tree with short sequences (`L_a, L_b ≤ 8`, 2-letter alphabet,
 fixed branch lengths):
 1. Compute the exact posterior `P(alignment | seq_a, seq_b, params, tree)`
@@ -415,14 +415,14 @@ fixed branch lengths):
 Pass: L1 < 0.02; no per-cell rank statistic significant at Bonferroni-
 corrected α = 0.01. Same scheme works for 3-leaf trees.
 
-### 2.4 Ergodicity check
+### 2.4 / Tier 1.4 — Ergodicity check
 For a 4-leaf tree with 3 distinct topologies, start 3 chains each pinned at
 a different topology with high-likelihood alignments; verify all 3 chains
 visit all 3 topologies within `10^4` iterations under each of:
 `pruneGraft`-only, `pruneGraftAlign`-only, and a mixed cocktail. Catches
 "chain stuck in topology" bugs that ESS won't.
 
-### 2.5 Per-move Hastings-ratio consistency, two ways
+### 2.5 / Tier 1.5 — Per-move Hastings-ratio consistency, two ways
 For each move (`AlignSubtree`, `PruneGraftAlign`, `PruneGraft`, `TreeScale`,
 `BranchSliding`):
 
@@ -436,7 +436,7 @@ empirical proposal frequencies should match `exp(logHR_reported)` to within
 Monte Carlo error `O(1/√N)`. Catches subtle proposal-distribution bugs that
 analytical inspection misses.
 
-### 2.6 Simulation-based calibration (SBC)
+### 2.6 / Tier 1.6 — Simulation-based calibration (SBC)
 For `R = 1000` synthetic problems drawn from the prior:
 - Run MCMC for `T` post-burn-in iterations.
 - For each scalar parameter (each branch length, tree height, total length,
@@ -447,7 +447,7 @@ For `R = 1000` synthetic problems drawn from the prior:
 
 ## 3. Tier 2 — effectiveness experiments (the headline numbers)
 
-### 3.1 Synthetic recovery suite
+### 3.1 / Tier 2.1 — Synthetic recovery suite
 A new `experiments/benchmarks/` directory with replayable JSON configs.
 Per-replicate metrics computed on post-burn-in samples; mean ± SE over
 `R = 8` replicates per cell.
@@ -476,7 +476,7 @@ Per-replicate metrics:
 - **Throughput:** wall-clock per accepted sample, per ESS unit, per node,
   per alignment column.
 
-### 3.2 Real-data benchmark
+### 3.2 / Tier 2.2 — Real-data benchmark (BAliBASE)
 A curated subset of BAliBASE RV11 (~20 families with ≤ 16 sequences and
 ≤ 200 columns) where a hand-curated reference alignment exists.
 Initialize with the reference tree (or NJ) and reference alignment; run
@@ -485,14 +485,37 @@ reference, plus posterior consensus alignment. If a baseline is wanted,
 the same dataset can be run through BAli-Phy via `experiments/baselines/`
 (Snakemake recipe; user provides the binary).
 
-### 3.3 Posterior-predictive check
+The "posterior consensus alignment" produced for SP-score/column-score
+reporting (and for any other downstream consumer that needs a single
+representative MSA from a trace) is obtained via the DAG-based maximum
+expected accuracy (MEA) decoder in `ts/consensus.ts`.  The decoder
+implements Herman et al. 2015 ("Efficient representation of uncertainty
+in multiple sequence alignments using directed acyclic graphs", BMC
+Bioinformatics 16:108), which reduces to the Holmes-Durbin 1998 pairwise
+MEA algorithm in the 2-leaf case.  Given a list of post-burn-in,
+appropriately thinned `MSA` samples (`BuildMSA(record.history)` for each
+trace entry), `decodeMEA(samples)` returns a single `MSA` plus a vector
+of per-column reliability scores in [0, 1].  The reliability scores are
+the natural confidence annotation for visual inspection and for soft
+SP-score variants.
+
+All BAliBASE Tier 2.2 reporting MUST route through this decoder rather
+than picking, e.g., the maximum-a-posteriori sampled MSA: the MAP sample
+is an arbitrary point estimate that does not in general optimise
+expected per-column accuracy, whereas the MEA decoder does (this is the
+defining property of Herman-Novak's algorithm).  Future "give me a
+single MSA" use cases — interactive viewers, downstream phylogenetic
+analyses requiring a fixed alignment, etc. — should likewise use
+`decodeMEA`.
+
+### 3.3 / Tier 2.3 — Posterior-predictive check
 After burn-in, draw `K = 100` simulated histories from the posterior using
 the §2.1 simulator; compute summary statistics (alignment length, gap-column
 fraction, mean pairwise identity, mean branch length); compare empirical
 CDFs to the observed-data values. Observed values should fall in the
 interior of the posterior-predictive distribution.
 
-### 3.4 Burn-in characterization
+### 3.4 / Tier 2.4 — Burn-in characterization
 For each problem size, plot log-likelihood and tree-distance traces (against
 final consensus) for 8 chains starting from: (a) the truth, (b) random NJ,
 (c) star tree, (d) maximally-wrong tree. Define burn-in as the iteration
@@ -508,13 +531,13 @@ Hyperparameters: move weights `(w_align, w_spra, w_spr, w_scale, w_slide)`
 plus (when local realignment lands) the local-envelope-length distribution
 parameters.
 
-### 4.1 Static sweep
+### 4.1 / Tier 3.1 — Static sweep
 For each problem size in §3.1: Latin-hypercube of 64 hyperparameter configs
 × 4 replicates × `10^5` iterations. Objective: maximize
 `min(ESS_LL, ESS_topology) / wall-clock-second` subject to ASDSF < 0.01.
 Report Pareto frontier and per-axis sensitivity (PRCC).
 
-### 4.2 Adaptive proposal scaling (burn-in only)
+### 4.2 / Tier 3.2 — Adaptive proposal scaling (burn-in only)
 Robbins–Monro adaptation, off after burn-in to preserve detailed balance:
 - `logScaleBound A` → target acceptance ≈ 0.234 for `treeScale`.
 - `bandWidth K` → keep envelope-clip rate < 1% of accepted moves.
@@ -522,11 +545,11 @@ Robbins–Monro adaptation, off after burn-in to preserve detailed balance:
 
 Requires plumbing a real burn-in flag (currently stored but not respected).
 
-### 4.3 Bayesian optimization
+### 4.3 / Tier 3.3 — Bayesian optimization
 After §4.1 establishes ranges, GP-EI over 5–7 dims, 64 evaluations seeded
 with the LHS results. Compare to the LHS best.
 
-### 4.4 Parallel tempering (optional)
+### 4.4 / Tier 3.4 — Parallel tempering
 If single-chain mixing on hard problems (large `n_leaves`, large `r`) is
 poor, prototype Metropolis-coupled MCMC: 4 chains at temperatures
 `1, 1.2, 1.44, 1.73`, swap proposals every 100 iterations. Report

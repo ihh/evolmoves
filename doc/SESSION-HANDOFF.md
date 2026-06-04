@@ -1,281 +1,212 @@
-# Session handoff — AlignSubtree investigation REOPENED on direct-repeat fixture
+# Session handoff — 2026-06-04 (AWS migration + perf refactor + tier-doc reorg)
 
-**Status as of 2026-05-24.** Previously claimed resolved in 2026-05-23
-based on DB tests at K=2/4/∞ on the 01v10v1 fixture, but a new direct-
-repeat fixture exposes a stable bias. See "2026-05-24 update" below.
+This supersedes the prior 2026-05-24 AlignSubtree-investigation handoff
+(the bugs it described — AS direct-repeat bias, PG/PGA length-correction
+sign, ComposeTriadPath J/I ambiguity, TKF92 γ Taylor threshold — have
+all been resolved; the old handoff body is recoverable from git
+history).
 
-**Status as of 2026-05-23.** Continuation of the investigation
-documented in `doc/archive/SESSION-HANDOFF-2026-05-19.md`.
+## What's in flight right now (2026-06-04 ~10:30 PDT)
 
-## Resolution summary
+### 1. Phase E.3a / E.3b — DONE ✓ (2026-06-04 PDT morning)
+- E.3a (no-ladder, 10K iter): mean pTopo_T = 0.625 ± 0.046, pTopo_D = 0.072 ± 0.058
+- E.3b (ladder T=[1,1.5,2], 10K iter): mean pTopo_T = 0.578 ± 0.046, pTopo_D = 0.102 ± 0.098
+- Paired (n=6): no significant difference (Wilcoxon p=1.00 on pTopo_T, p=0.625 on pTopo_D).
+  At 10K iter with longer chains, ladder doesn't help on the 8-leaf κ=0.98 fixture.
+- Consistent with prior memory note (`project_replica_value_likely_at_scale.md`):
+  replica value likely real at larger problem sizes, not detectable here.
+- Raw output: `/private/tmp/claude-501/-Users-yam-evolmoves/.../tasks/bx4vez7rv.output`
 
-**The AlignSubtree kernel is empirically correct.** The "0.227-nat
-residual bias" and "TV=0.15 chain-vs-oracle mismatch" observations
-from the prior session were **finite-N artifacts of slow mixing on a
-small fixture**, not kernel bugs. Specifically:
+### 2. WeaveAlign DAG-MEA decoder — DONE ✓ (2026-06-04 PDT morning)
+- Agent ID: `a90e674b93b33d992`
+- Files committed: new `ts/consensus.ts` + `ts/__tests__/consensus.test.ts`
+  (20/20 tests pass, full suite still at 391/391).
+- Implementation: Herman/Novák/Lyngsø/Szabó/Miklós/Hein 2015 BMC
+  Bioinformatics 16:108, doi:10.1186/s12859-015-0516-1.  Reference
+  implementation: WeaveAlign (Java) at https://statalign.github.io/WeaveAlign
+- Used downstream for: Tier 2.2 BAliBASE benchmark + any "give me one MSA"
+  use case.  See `decodeMEA()` in `ts/consensus.ts`.
+- Subtle algorithmic choice noted in source: observed-adjacency rule for
+  edges (not paper's coordinate-encoded f_S=f_P rule) — matches WeaveAlign's
+  effective behaviour and is simpler from `MSAColumn` input.  Kahn's
+  algorithm catches cycles explicitly.
 
-- The 3-leaf 01v10v1 fixture has non-trivial mixing time (chain
-  doesn't fully equilibrate at 100k iter for many seeds, especially
-  on under-visited moderate-prob cells).
-- Different seeds + different code paths (`runMCMC` vs direct chain)
-  give different finite-N empiricals.
-- At seed 20260522 with 200k iter via direct chain, the chain
-  reaches stationary and matches target to 1.5% relErr on top-cell
-  ratio.
+### 3. AWS migration — pivoted to plain AWS CLI; smoke iterating
+- **SkyPilot dropped 2026-06-04** after its persistent api-server
+  cached invalid env-var credentials (account `410987773811`, not
+  the tkf-gpu account `618647024028`) and refused to refresh from
+  the profile.  Confirmed via `sky check aws` reporting the wrong
+  account.  Same controller-wedge phenomenon the user warned about.
+- **New approach: `scripts/aws/launch-config.sh <config-name>`**.
+  Pure bash, calls `aws ec2 run-instances` with spot pricing +
+  instance-type fallback list (c6i/c5/c6a/c7i/m-family 4xlarge).
+  Three-layer failsafe (trap+poweroff, instance-init terminate
+  behavior, cron-watchdog).  See `doc/plans/aws-execution.md`
+  §"2026-06-04 pivot" for the full justification + failsafe table.
+- Files now in tree:
+  - `scripts/aws/launch-config.sh` — main launcher
+  - `scripts/aws/preflight.sh` — spend cap + concurrent-instance cap
+  - `scripts/aws/kill-stale.sh` — watchdog (any evolmoves-tagged
+    instance > 6h old → terminate)
+  - `launch/run-config.yaml.skypilot-archived` — old YAML, kept for reference
+- AWS profile: `tkf-gpu`.  IAM user: `claude-orchestrator` in account
+  618647024028.  Instance profile reused: `skypilot-v1`
+  (S3FullAccess + EC2FullAccess; trust policy allows ec2.amazonaws.com).
+- Bucket: `s3://tkf-mixdom-gpu-618647024028/evolmoves/...`.
+- **Critical workflow rule**: always run `aws`/`sky` from a subshell
+  with `unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN;
+  export AWS_PROFILE=tkf-gpu`.  The launcher does this internally, but
+  any ad-hoc check must do it too — otherwise stale env-var creds
+  override the profile.
+- Smoke iterations (all 4 done 2026-06-04 ~11:00 PDT):
+  1. **#1 (i-0e0f3bec27b24077b)** — terminated 2 min, no S3 output.
+     Root cause: Ubuntu 22.04 base AMI has no `aws` CLI; trap
+     couldn't upload.  Fix: `apt-get install -y awscli` first.
+  2. **#2 (i-0edca91102d911480)** — `tsx: No such file or directory`
+     at harness invocation.  Root cause: `npm install --omit=dev`
+     skipped `tsx` (devDependency).  Fix: drop `--omit=dev`.
+  3. **#3 (i-0b6dbc76af2f0b459)** — `TypeError: bk.startsWith is not
+     a function` in `recovery.ts:458`.  Root cause: `git archive HEAD`
+     shipped the committed tree, but the BranchKey refactor
+     (commits 168dbe5/e9a81d0) left `recovery.ts` still using
+     string `startsWith`; the user's working tree had the fix
+     uncommitted.  Fix: ship working tree via `tar` not `git archive`.
+  4. **#4 (i-00936208464c2ab61)** — **PASSED ✓**.
+     141.3s on c6i.4xlarge, 4 reps × ~36s.  All outputs at
+     `s3://tkf-mixdom-gpu-618647024028/evolmoves/survey-E2c-8leaf-k0.9-no-ladder/20260604T175244Z/`.
+     Instance auto-terminated cleanly via the EXIT trap.
 
-This was established by the **DB-diagnostic test** that records
-`N(i→j accepted)` and `N(j→i accepted)` per state pair and per
-augmented-MH auxiliary (rootNode). DB at chain equilibrium is the
-signature `N(i→j_acc) ≈ N(j→i_acc)`. Empirically this holds at the
-1% level on top transitions, including under banded envelopes
-(K=2/4/∞ all clean).
+### 4. Security incident — IMPORTANT
+- 2026-06-04: I leaked an AWS access key + secret to chat by running
+  `env | grep AWS_` and printing the output.  The user rotated the
+  key.  The leaked credential was for a DIFFERENT IAM identity than
+  `tkf-gpu` (env-var source still unknown — somewhere in user's
+  shell startup).  Rules I'm now following:
+  1. Never run `env`, `printenv`, `set`, `cat` on credential files,
+     or `echo` of credential env vars.
+  2. Use only `aws sts get-caller-identity` (returns identity, not
+     key material) and `aws configure list` (masks secret bodies to
+     last 4 chars) for credential introspection.
+  3. Never type any portion of any access-key ID or secret in prose,
+     even prefixes.  Refer to keys by description ("the tkf-gpu key",
+     "the leaked key") only.
+- Future agents must follow the same rules.
 
-## What's now in place
+## Plans (canonical refs)
 
-### Statistical consistency test suite (`_stat_*`)
-
-Long-running tests excluded from `npm test`, run via `npm run
-test:stat` or `npm run test:all`. See `ts/__tests__/STAT_TESTS.md`
-for the full roster. Key entries:
-
-| Test | What it checks |
+| Plan | What it covers |
 |---|---|
-| `_stat_makeTKFLogLikelihood_vs_boss.test.ts` | Dedup brute-force enumeration of evolmoves Histories matches boss `--tkf92-*` oracle to ~3 mn. Establishes `makeTKFLogLikelihood` = standard TKF92. |
-| `_stat_sigma_invariance.test.ts` | `Compose(\psi_{lm}, \psi_{mn}) = Compose(\statepath_{lm}, \statepath_{mn})` as SMIDE state paths — invariant under composition direction. |
-| `_stat_kernel_q_density.test.ts` | `SamplePaths`, `SampleMidpoint`, `AlignNodes` empirical frequencies match analytical `log p`. |
-| `_stat_atomic_alignnodes_gibbs.test.ts` | Atomic single-branch `AlignNodes` Gibbs chain converges to the ν-singlet evolmoves-preset oracle. |
-| `_stat_alignsubtree_hr_consistency.test.ts` | Kernel `logHR` matches the LaTeX formula to 1e-9. |
-| `_stat_alignsubtree_always_accept.test.ts` | `AlignSubtree`-as-Gibbs (M-H disabled) → stationary close to proposal distribution. |
-| `_stat_involution_per_iter_density.test.ts` | Per-iter `log h_2` at `splits[i].history_0` equals the per-iter density at the manually-constructed matched-reverse state (Δ = 0). |
-| `_stat_db_3leaf_Kinf.test.ts` | Full DB diagnostic on 01v10v1 fixture, K=∞, 200k iter: N(i→j_acc) ≈ N(j→i_acc). |
-| `_stat_db_3leaf_finiteK.test.ts` | Length-8 binary 3-leaf, K=2/4/∞: DB ratios all close to 1 (model-free). |
-| `_stat_chain_vs_oracle_3leaf.test.ts` | Direct-chain π_emp matches target oracle on top cells + DB at top pair. |
+| `doc/plans/experimental-plan.md` | Tier framework (Tier 1 correctness, Tier 2 effectiveness, Tier 3 hyperparam-opt). The canonical "where are we" reference. |
+| `doc/plans/replica-ladder-and-kernel-mix-survey.md` | The recovery-survey Phase A–E sub-structure (= Tier 3.4 PT-ladder + part of Tier 3.1). |
+| `doc/plans/aws-execution.md` | AWS execution plan (this session). |
+| `doc/plans/competitive-platform-roadmap.md` | Long-tail BEAST/RevBayes-competitive features (F1-F6, ~48-82 PM, 3-5 calendar years).  **Currently deferred.** |
+| `doc/plans/rust-port.md` | Rust → WASM + native CLI port; reframed today to put WASM-acceleration as the immediate goal, CLI as follow-on, GPU via wgpu calling shared WGSL shaders. |
+| `doc/plans/webgpu-port.md` | WGSL/WebGPU port (new today).  4 hot kernels, three hosts (TS-browser, TS-Node, Rust+wgpu) on one shader source. |
+| `doc/plans/jax-port.md` | JAX port; **reframed today as research/extensibility port, not primary reference**.  Optional. |
 
-### Findings established by the investigation
+## Implementation tier hierarchy (project-local override of global standard)
 
-1. **`makeTKFLogLikelihood` is correct.** Matches the boss
-   `--tkf92-root × --tkf92-branch` oracle to 3 mn on dedup
-   brute-force enumeration. The previous belief that there was a
-   ~0.08 nat discrepancy was due to History deduplication (multiple
-   MSAs collapsing to the same `History` via `parseTreeAndMSA`).
+Per `CLAUDE.md` §"Implementation tier hierarchy" (committed today):
 
-2. **Per-iter `log h_2` formula is exact.** The
-   `_stat_involution_per_iter_density` test confirms the code's
-   `log h_2` at `splits[i].history_0` equals the per-iter density
-   at the manually-constructed matched-reverse state to Δ = 0.
+| Role | Implementation | Status |
+|---|---|---|
+| Definitive correctness reference | **TypeScript** | The arbiter when tiers disagree |
+| Production acceleration (paired) | **WebGPU/WGSL** + **Rust+WASM** | Planning; first kernels next |
+| Research / batch / TPU port | **JAX** | Optional; not on critical path |
+| Native-Rust CLI | (deferred) | Until a deployment niche demands |
 
-3. **σ-invariance holds.** `Compose(\psi_{lm}, \psi_{mn}) =
-   Compose(\statepath_{lm}, \statepath_{mn})` as SMIDE state paths.
-   This is what makes the augmented-MH involution work.
+**First-port kernel set (same for WebGPU and Rust)**:
+1. Felsenstein pruning (easiest; subby's `~/subby/subby/webgpu/shaders/upward_step.wgsl` is the template)
+2. SMIDE 2D Forward (machineboss anti-diagonal wavefront for Pattern A; cooperative-workgroup Pattern B for later optimisation)
+3. Triad gap-block 2D Forward (variant of SMIDE)
+4. Triad 1D Forward (Hillis-Steele prefix scan in log-semiring; machineboss `prefix-scan.wgsl` template)
 
-4. **Detailed balance at K=∞ and K<∞.** At seed 20260522, 200k iter
-   direct chain: marginal DB ratios all close to 1 (max ratio 1.07);
-   per-rootNode DB ratios all close to 1 (max 1.01). At length-8
-   3-leaf with K=2/4/∞: max |log DB-ratio| < 0.2 across all 23 top
-   transition pairs. **No K-dependent asymmetry detected.**
+## Remaining experiments
 
-5. **Chain-vs-oracle agreement on top cells.** At the same seed/iter
-   the direct chain's π_emp_A/π_emp_B = 1.36 vs target 1.34 (1.5%
-   relErr).
+Use canonical Tier-N.M numbering (NOT "Phase A-E" — that's sub-
+structure inside Tier 3.4).  Ordered by value:
 
-6. **Slow mixing is real but does not bias stationary.** Moderate-
-   probability cells (D, E, F, G in the diagnostic output) are
-   under-visited at 200k iter — they need >1M iter to converge.
-   This is a finite-N limitation of this fixture, not a kernel bug.
+### Immediate (waiting for AWS smoke to pass)
+- **Tier 1.6 full SBC**: R≈1000 synthetic problems, all moves enabled,
+  multi-scalar rank histogram.  Currently blocked locally as "weeks";
+  AWS makes it ~1 day, ~$5-20.  Smoke-test passes → kick off.
+- **Tier 3.1 partial — LHS over move weights**: 32-64 design points
+  at the 8-leaf κ=0.98 fixture.  Pareto frontier of ESS-per-second
+  against ASDSF.  AWS: hours, ~$10-50.
 
-### Test hygiene + configuration
+### Near-term (after the AWS layer stabilises)
+- Tier 3.4 cleanup: re-run Phase B/D/E configs on AWS post-A+B-perf-
+  refactor (BranchKey → number / directedMap memoise, 1.83× win).
+- Tier 2.2 BAliBASE: ~20 families × 4 chains × 10⁶ iter.  Reads
+  `balibase-bundle/` from s3://tkf-mixdom-gpu-618647024028.
+- Tier 2.3 posterior-predictive checks.
+- Tier 2.4 burn-in characterisation.
 
-- `jest.config.mjs` now has `testPathIgnorePatterns: ['/node_modules/',
-  '/_stat_']` — `npm test` skips `_stat_*` files.
-- `package.json` adds `npm run test:stat` (run only stat tests) and
-  `npm run test:all` (run everything).
-- Investigation-only diagnostic tests (`_breakdown_diagnostic`,
-  `_db_diagnostic`, `_per_iter_breakdown`, `_oracle_*` variants,
-  `_alignsubtree_hr_variants`, `_alignsubtree_runner_vs_direct`,
-  `_alignsubtree_multiseed`, `_alignsubtree_long_run`,
-  `_db_violation_K12`, `_deg_iter_minimal_repro`, `_involution_check`)
-  are removed. The useful ones were promoted to `_stat_`.
+### Later
+- Tier 3.1 full LHS sweep (64 LHS × all problem sizes).
+- Tier 3.2 adaptive proposal scaling (Roberts-Rosenthal / Atchadé).
+- Tier 3.3 BO over hyperparameters.
 
-### Other artifacts
+## Today's perf-refactor results (for context)
 
-- Target fixture `marginal_3leaf_lam008_..._01v10v1_target.json` was
-  baked via boss `--tkf92-*` preset. Used by chain-vs-oracle tests.
-- The legacy ν-singlet fixture `..._01v10v1.json` remains for
-  proposal-density tests (e.g., atomic AlignNodes Gibbs).
+- **Phase A (BranchKey: string → packed integer)**: commit `168dbe5`.
+  `parseBranch` was 22% of MCMC CPU on a 4-leaf workload; eliminated.
+- **Phase B (directedMap memoisation)**: commit `e9a81d0`.
+  `buildDirectedMap` was 16% of CPU; cached per (Tree, root) via WeakMap.
+- **Combined apples-to-apples wall-clock win**: 1.83× on 4-leaf
+  κ=0.98 numIter=2000 (41.6s → 22.7s).  Numerical kernels (SMIDE DP +
+  Felsenstein + logSumExp + exp) now ~50% of CPU; tree-traversal
+  hotspots gone.
 
-## Pending items
+## Yesterday's kernel bug fix (also relevant for the survey)
 
-### LaTeX clarification proposal (F)
+- **TKF92 γ catastrophic cancellation** at small `(μ-λ)·t`: commit
+  `3113111`, 2026-06-03.  Threshold for the Taylor regime widened
+  from `μ·t < 1e-8` to `(μ-λ)·t < 1e-6` with a two-term Taylor.
+  LaTeX §"Calculations in log space" updated.  Regression test at
+  `ts/__tests__/_diag_triad_logT_underflow.test.ts`.
 
-`doc/proposals/2026-05-23-alignsubtree-latex-invariants.md` — proposed
-amendments to `doc/tex/main.tex` to make the augmented-MH framework
-and the matched-reverse-direction invariants explicit. Awaiting
-approval per CLAUDE.md (LaTeX edits require explicit per-change
-approval).
+## Memory notes that matter
 
-### Optional future work
+- `memory/project_tier_hierarchy_override.md` — project-local
+  override of the global "reference algorithm" standard.
+- `memory/project_replica_value_likely_at_scale.md` — empirical
+  picture of replica-PT's value at scale.
+- `memory/feedback_no_wild_guess_hypotheses.md` — strict no-
+  wild-guess policy.
+- `memory/feedback_say_what_you_do.md` — never announce one action
+  then quietly take another.
+- `memory/feedback_dont_pipe_long_tasks_to_tail.md` — `| tail -N`
+  buffers stdout until producer exits.
+- `memory/feedback_always_use_checkpoint_resume.md` — every long
+  MCMC test MUST use checkpoint/resume.
 
-- **Multi-seed DB test** (`_stat_multiseed_db.test.ts`): run 5-10
-  seeds × 50k iter at length-8 3-leaf, pool DB counts. Tighter
-  DB bounds via aggregation.
-- **SBC harness** (`_stat_sbc.test.ts`): full simulation-based
-  calibration on 4-leaf. Slower; needs design work.
-- **Longer-sequence chain-vs-oracle**: bake a length-6+ 3-leaf
-  target fixture via boss + extend the chain test. Tests both DB
-  and oracle agreement at non-trivial state space size.
-- **`runMCMC` vs direct-chain reconciliation**: the production
-  `runMCMC` path uses 1 extra rng draw per iter (via `selectMove`)
-  which shifts the chain's RNG trajectory. On the small 3-leaf
-  fixture this produces meaningfully different finite-N empiricals
-  even though the kernels target the same stationary. Worth either
-  documenting as a known finite-N effect or restructuring `selectMove`
-  to advance the rng minimally.
+## Recent commits (last 24h)
 
-## What NOT to redo
+```
+a8898bd AWS execution: SkyPilot direct-cluster harness + safety scripts
+c065adc Add AWS execution plan (SkyPilot-orchestrated Tier 2/3 experiments)
+22d0958 Project-local tier hierarchy: override global "reference algorithm" standard
+f142296 Reframe Rust port + add WebGPU port plan
+571f944 Add in-process MCMC CPU-profile worker
+e9a81d0 B: directedMap memoisation for Tree navigation
+168dbe5 BranchKey: string → packed integer (Phase A of profile-driven perf fix)
+59e1194 Paired-statistics analyzer for recovery harness runs
+2b1143a Phase E.3: longer-chain saturation test at 8 leaves
+4e49ea5 Phase E: expanded plan + configs (E.1 firm-up, E.2 κ-sweep)
+bba6cf1 Add competitive platform roadmap
+16b0dd7 Add Phase D survey configs (D.1-D.4): 6/8-leaf at-scale tests
+76b3375 isValidHistory: enriched failure reasons in runner guards
+3113111 Fix TKF92 γ catastrophic cancellation at small (μ-λ)·t
+```
 
-These directions were explored during the investigation and ruled out:
+## Methodology rules (still active)
 
-- The "envelope refactor" proposed in the prior handoff: NOT needed.
-  Empirical DB at finite K shows no envelope-related asymmetry.
-- The "σ-mismatch hypothesis": refuted empirically by
-  `_stat_sigma_invariance` test.
-- The "ν-singlet vs TKF92-root" model-mismatch: was a wrong-oracle
-  issue in test fixtures, fixed by re-baking the target oracle.
-  `makeTKFLogLikelihood` was already correct.
-- The "K-dependent envelope bug": NOT confirmed. Length-8 3-leaf
-  DB stress test passes at K=2, K=4, K=∞ alike.
-
-## Methodology notes for next session
-
-1. **Statistical claims need DB diagnostics, not chain-vs-oracle TV.**
-   The DB diagnostic is model-independent and detects kernel bugs
-   sharply. Chain-vs-oracle TV is fragile to finite-N mixing.
-
-2. **Beware of single-seed conclusions.** The previous "ratio 0.80"
-   observation was reproducible at seed=hash but went away at seed
-   20260522. Always cross-check with multiple seeds + DB.
-
-3. **The augmented-MH framework is the right abstraction.** When
-   reading the H-R formula or thinking about correctness, draw the
-   forward and matched-reverse direction's aux trajectories
-   explicitly. The LaTeX proposal in F formalizes this; pending
-   approval.
-
-4. **LaTeX is primal.** Per CLAUDE.md, propose edits before applying.
-   The F proposal is the template.
-
-5. **Per-commit `npm test` should stay fast.** Statistical tests go
-   under `_stat_*`. Run `npm run test:stat` before merging anything
-   that touches the MCMC kernel.
-
----
-
-## 2026-05-24 update — DIRECT-REPEAT FIXTURE EXPOSES A STABLE BIAS
-
-A new bimodal direct-repeat test fixture (`marginal_3leaf_lam008_..._
-0101v01v01.json`) — three leaves with a duplicated motif in X (X=0101,
-Y=01, Z=01) — exposes a stable TV=0.565 mismatch between chain
-empirical and chain target, that persists at 100k iter. The previous
-01v10v1 fixture (no direct repeats) does NOT have this structure and
-its DB diagnostics passed.
-
-### Established by this session
-
-1. **The mismatch is NOT a chain-vs-boss model-definition difference.**
-   Direct brute-force on the bimodal fixture, bucketed by
-   `multiLeafMatchKey` (matched-residue-tuple-set, ≥2 leaves), gives:
-
-   | bucket | P_chain | P_boss | Δ |
-   |---|---|---|---|
-   | M1, M2 (X-motif↔BC) | 0.3553 | 0.3547 | -0.00019 |
-   | M3 (mixed)          | 0.1868 | 0.1865 | -0.00017 |
-   | M4, M5 (split B+C)  | 0.0165 | 0.0165 | -0.00156 |
-
-   Chain analytical = boss analytical to 0.001 nat per bucket on all
-   top-mass buckets. Driver:
-   `ts/experiments/diag-bimodal-perbucket-vs-boss.ts`.
-
-2. **The correct chain-vs-boss equivalence class is matched-residue-
-   tuple set** (subsets of leaves of size ≥ 2 with cursor positions),
-   NOT leaf-MSA-string. The chain's `logPairAlignGapProb` sums out
-   indel orderings via 2F1; boss enumerates them. At the
-   matched-tuple-set level these match. Driver:
-   `ts/experiments/diag-2leaf-matched-pair-equivalence.ts`. Verified
-   on 2-leaf and small 3-leaf fixtures.
-
-3. **The empty-match-set bucket has a ~0.2-1.3 nat chain-vs-boss
-   residual** that does NOT shrink with maxTotalCols. Origin
-   unknown but doesn't affect any match-rich posterior mass — only
-   the all-gap-columns bucket. Worth investigating separately.
-
-4. **MCMC kernel bug confirmed by H-R drilldown.** Driver:
-   `ts/experiments/diag-bimodal-hr-breakdown.ts`. Per-(src,tgt) bucket
-   pair logHR statistics show:
-   - Per-history Δlogπ between M1 (23 histories at logπ≈-15.5 each)
-     and M4 (1 history at logπ≈-15.6) is ~0.  The 3-nat bucket
-     ratio comes purely from cardinality.
-   - **rewindLogHR is asymmetric**: M1→M4 = -0.789, M4→M1 = +1.105
-     (sum -1.9 nat per pair, should sum to 0 for DB).
-   - **Total logHR asymmetric**: M1→M4 = -0.783, M4→M1 = +0.040
-     (sum -0.74 per pair).
-   - **M4→M1 reverse selects atypically low-mass M1 histories**
-     (mean logπ(h')=-16.7 vs typical M1 logπ=-15.5).
-
-5. **Result of cardinality structure**: M1 bucket = 23 distinct
-   histories at equal logπ; M4 bucket = ~1.18 histories. For correct
-   stationary, chain must visit M1-class histories 23× more often
-   than M4-class. Empirically it visits them at roughly equal rate.
-
-### What this means
-
-This is a regression-or-newly-discovered bug specific to fixtures
-where (a) different alignment buckets have very different cardinality
-of underlying histories, AND (b) the chain's H-R doesn't compensate.
-
-The 2026-05-23 DB diagnostic tests on 01v10v1 used a fixture without
-strong cardinality contrast across buckets, and so didn't detect this.
-
-### Open questions for next session
-
-1. **Is `rewindLogHR` correctly computed?** It currently sums per-
-   split `log_h2 - log_h1` from `AlignSubtreeRewindSplits`. The
-   asymmetry suggests it's missing a term that captures the
-   cardinality of histories per bucket. Could be a missing
-   `(degree-1) * log P_sng` factor on rewind, or similar.
-
-2. **Pick one (h_M1, h_M4) pair and verify per-pair logHR sums to 0.**
-   If MH-construction is right at the (h, h') level, the bug is in
-   how the chain explores pairs (selection bias). If MH is wrong at
-   pair level, the H-R formula has a missing term.
-
-3. **The 0.2-1.3 nat empty-match-set residual**: separate issue,
-   could indicate brute-force-side undercount or a real model
-   discrepancy. Probably not the bimodal-bias culprit.
-
-### Drivers committed this session
-
-- `ts/experiments/diag-bimodal-perbucket-vs-boss.ts` — chain
-  brute-force vs boss at multiLeafMatchKey level on bimodal fixture.
-  Decisive evidence chain target = boss target.
-- `ts/experiments/diag-bimodal-history-target-breakdown.ts` — per-
-  history `makeTKFLogLikelihood` explicit-formula verification.
-- `ts/experiments/diag-bimodal-hr-breakdown.ts` — per-(src,tgt)
-  bucket-pair logHR component statistics with onProposal hook.
-- `ts/experiments/diag-2leaf-perbucket-vs-boss.ts` and
-  `diag-3leaf-perbucket-vs-boss.ts` — leaf-MSA-string-level
-  comparison (shows the equivalence-class issue).
-- `ts/experiments/diag-2leaf-matched-pair-equivalence.ts` and
-  `diag-3leaf-multileafkey-equivalence.ts` — coarsened-by-matched-
-  tuple comparison (shows chain ≈ boss on match-rich buckets).
-- `experiments/oracle/verify_boss_phylo_composition.py` — boss
-  machine structural projection.
-
-### Methodology corrections vs prior handoff
-
-- The prior handoff's "AlignSubtree is empirically correct" claim
-  was based on the 01v10v1 fixture which lacks strong cardinality
-  contrast. Direct-repeat fixtures expose the latent issue.
-- DB diagnostic at top transition pairs (1% level) on a fixture
-  without strong cardinality contrast is NOT sufficient to verify
-  correctness. Needs fixtures with M1-class vs M4-class
-  bucket-cardinality asymmetry.
+- **LaTeX is primal.** `doc/tex/main.tex` is the authoritative spec.
+  Don't edit without explicit user permission (propose first).
+- **Don't churn production code on speculation.**  Diagnostic tests
+  go under `ts/__tests__/_*.test.ts` during investigations.
+- For MCMC convergence-failure investigations: follow
+  `doc/mcmc-diagnostic-protocol.md` — 8-phase sequential protocol.
+- No bucketing, no Eureka claims without quantitative validation,
+  NaN-guard everywhere.
