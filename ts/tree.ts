@@ -142,21 +142,36 @@ export function GetTreeNodes(T: Tree): Set<Node> {
 }
 
 /**
- * Builds a directed tree representation from an undirected tree.
- * 
- * Creates a parent-to-children mapping by performing a traversal from the root.
- * This is used internally by other tree navigation functions.
- * 
- * @param T The undirected tree
- * @param root The root node
- * @returns A map from parent nodes to their children
+ * Cached directed topology of a Tree, computed once per `(Tree, root)`
+ * pair via `getDirectedTopology` and reused across all navigation calls
+ * (Children, Parent, Descendants, ...).
+ *
+ * Profile (2026-06-04) showed the un-cached `buildDirectedMap`
+ * accounted for ~16 % of MCMC CPU; combined with the prior O(N) full
+ * BFS per `Children`/`Parent` call, the per-iteration overhead
+ * dominated at small leaf counts.
  */
-function buildDirectedMap(T: Tree, root: Node): Map<Node, Node[]> {
-  // insist root is integer
+export interface DirectedTopology {
+  children: Map<Node, Node[]>;
+  parent: Map<Node, Node>;
+}
+
+/**
+ * Per-Tree, per-root cache of the directed topology.  `WeakMap` keyed
+ * by the `Tree` (Set) so cache entries vanish when the tree is GC'd.
+ * Trees are effectively immutable in this codebase (history mutations
+ * return new Tree objects; in-place `.add` happens only during initial
+ * construction, before the Tree is used elsewhere), so the cache
+ * doesn't need invalidation.
+ */
+const _directedCache = new WeakMap<Tree, Map<Node, DirectedTopology>>();
+
+function computeDirectedTopology(T: Tree, root: Node): DirectedTopology {
   if (typeof root !== 'number' || !Number.isInteger(root) || root < 0) {
     throw new Error("Root must be a nonnegative integer Node");
-  } 
+  }
   const children = new Map<Node, Node[]>();
+  const parent = new Map<Node, Node>();
   if (T.size > 0) {
     const adj = new Map<Node, Node[]>();
     for (const b of T) {
@@ -167,13 +182,13 @@ function buildDirectedMap(T: Tree, root: Node): Map<Node, Node[]> {
       adj.get(j)!.push(i);
     }
 
-    const parent = new Map<Node, Node>();
     const stack: Node[] = [root];
     const visited = new Set<Node>([root]);
-
     while (stack.length) {
       const n = stack.pop()!;
-      for (const neighbor of adj.get(n)!) {
+      const neighbours = adj.get(n);
+      if (!neighbours) continue;  // root may not be in the tree
+      for (const neighbor of neighbours) {
         if (!visited.has(neighbor)) {
           visited.add(neighbor);
           parent.set(neighbor, n);
@@ -184,52 +199,51 @@ function buildDirectedMap(T: Tree, root: Node): Map<Node, Node[]> {
       }
     }
   }
-  return children;
+  return { children, parent };
+}
+
+/**
+ * Returns the cached directed topology for `(T, root)`, computing
+ * it on first access.  Exported for callers that need both
+ * `children` and `parent` in one access (cheaper than two separate
+ * `Children` / `Parent` calls even with the cache).
+ */
+export function getDirectedTopology(T: Tree, root: Node): DirectedTopology {
+  let byRoot = _directedCache.get(T);
+  if (!byRoot) {
+    byRoot = new Map();
+    _directedCache.set(T, byRoot);
+  }
+  let topo = byRoot.get(root);
+  if (!topo) {
+    topo = computeDirectedTopology(T, root);
+    byRoot.set(root, topo);
+  }
+  return topo;
 }
 
 /**
  * Returns the children of a node in a rooted tree.
- * 
+ *
  * @param n The node whose children to find
  * @param T The tree
  * @param root The root node
  * @returns Array of child nodes
  */
 export function Children(n: Node, T: Tree, root: Node): Node[] {
-  return buildDirectedMap(T, root).get(n) || [];
+  return getDirectedTopology(T, root).children.get(n) || [];
 }
 
 /**
  * Returns the parent of a node in a rooted tree.
- * 
+ *
  * @param n The node whose parent to find
  * @param T The tree
  * @param root The root node
  * @returns The parent node, or null if n is the root
  */
 export function Parent(n: Node, T: Tree, root: Node): Node | null {
-  const parentMap = new Map<Node, Node>();
-  const adj = new Map<Node, Node[]>();
-  for (const b of T) {
-    const [i, j] = parseBranch(b);
-    if (!adj.has(i)) adj.set(i, []);
-    if (!adj.has(j)) adj.set(j, []);
-    adj.get(i)!.push(j);
-    adj.get(j)!.push(i);
-  }
-  const stack = [root];
-  const visited = new Set<Node>([root]);
-  while (stack.length) {
-    const n_ = stack.pop()!;
-    for (const neighbor of adj.get(n_)!) {
-      if (!visited.has(neighbor)) {
-        visited.add(neighbor);
-        parentMap.set(neighbor, n_);
-        stack.push(neighbor);
-      }
-    }
-  }
-  const p = parentMap.get(n);
+  const p = getDirectedTopology(T, root).parent.get(n);
   return typeof(p) === 'undefined' ? null : p;
 }
 
@@ -245,7 +259,7 @@ export function Parent(n: Node, T: Tree, root: Node): Node | null {
  * @returns Set of all descendant nodes (including n)
  */
 export function Descendants(n: Node, T: Tree, root: Node): Set<Node> {
-  const directed = buildDirectedMap(T, root);
+  const directed = getDirectedTopology(T, root).children;
   const result = new Set<Node>();
   const stack: Node[] = [n];
   while (stack.length) {
@@ -542,7 +556,7 @@ export function treeToNewick(
   nodeNames: string[],
   root: Node
 ): string {
-  const children = buildDirectedMap(T, root);
+  const children = getDirectedTopology(T, root).children;
   const visited = new Set<Node>();
   
   function dfs(node: Node): string {
