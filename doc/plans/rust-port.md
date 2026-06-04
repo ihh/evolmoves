@@ -1,33 +1,46 @@
-# Rust port: native-CPU/WASM third-tier reference implementation
+# Rust port: WASM-first CPU acceleration tier
 
 Status: draft (revised 2026-06-04).  Companion docs:
-`experimental-plan.md`, `jax-port.md`.
+`experimental-plan.md`, `jax-port.md`, `webgpu-port.md`.
 
 ## 1. Goals and non-goals
 
 **Tier in the reference-algorithm hierarchy.**  Per the project's
-reference-algorithm standard:
+reference-algorithm standard, four implementations coexist by design,
+each with a distinct role — they are complementary, not redundant:
 
-1. **JAX** (Python) — primary reference.  Differentiable, parallel,
-   JIT-compilable.  Develop first, use as ground truth.
-2. **WebGPU** (JavaScript) — browser-native GPU acceleration; matches
-   the JAX API.
-3. **Rust → WASM + native CPU** — third tier.  Fallback when WebGPU is
-   unavailable, and the production single-binary CPU backend.
+| Tier | Role | Audience |
+|---|---|---|
+| **TS** | Primary correctness reference; runs everywhere; the read-and-port-from source | JS ecosystem users, browser default, researchers |
+| **JAX** | Differentiable training, batch jobs on TPU / Apple Silicon, gradient-based analyses | Researchers running parameter learning |
+| **Rust → WASM + native CPU** (this plan) | Faster CPU than V8 from TS; **universal CPU fallback in browsers without WebGPU**; future native CLI / server / library | Web UIs that can't use GPU; production users; embedders |
+| **WGSL / WebGPU** (separate plan: `webgpu-port.md`) | GPU acceleration via the same shader source from TS, Node, **and Rust** (`wgpu` crate) | Browser GPU users, server GPU users, Rust host calling WGSL |
 
-This document plans the **third tier**.  The Rust port validates
-against the JAX reference, not the other way around (§5).
+JAX is the "primary reference" in the global reference-algorithm
+standard, but for the MCMC kernel that EvolMoves cares about, the TS
+implementation is the **definitive correctness oracle** — it
+implements every algorithm in the LaTeX spec and is the
+de-facto-canonical implementation today.
 
-**Goal.**  A single-binary, dependency-light, high-throughput CPU
-implementation.  Target use cases:
-- Long single-chain runs on workstations without GPUs.
-- Embedded use as a library by other phylogenetics tooling.
-- Distribution as a Cargo crate and as a WebAssembly module for
-  browser-based EvolMoves UIs (mirrors the WebGPU tier's deployment
-  story).
+**Immediate goal (this plan):** WASM-acceleration callable from TS so
+the same MCMC kernel runs faster everywhere — in-browser, in Node, in
+diagnostic / benchmark scripts — without any user-facing config
+change.  The hot inner kernels (Felsenstein pruning, SMIDE 2D
+Forward, Triad 1D Forward, Triad gap-block 2D Forward) replace their
+TS implementations with WASM calls; everything else stays TS.
 
-**Non-goal.**  GPU.  That is what the JAX tier (CUDA/TPU) and the
-WebGPU tier (browser GPU) handle.
+**Eventual goal:** native CLI / library, sharing the same crate.
+Subby's pattern (`~/subby/subby/wasm/`) shows this can be a single
+Cargo crate with `crate-type = ["cdylib", "rlib"]` — the same Rust
+source compiles to WASM and to native via different cargo invocations.
+**The CLI is a downstream consumer, not the headline.**
+
+**GPU.**  Rust does not implement its own GPU kernels.  Instead, the
+Rust crate **dispatches the same WGSL shaders** that the WebGPU port
+defines, via the `wgpu` crate, when running natively with GPU access.
+The "Rust doesn't play well with GPU" assumption is outdated: modern
+Rust+GPU means *Rust host calling WGSL shaders*, not Rust-native CUDA
+kernels.  See `webgpu-port.md` §3 for the cross-host story.
 
 ## 2. What to port first (kernel priorities)
 
@@ -138,82 +151,156 @@ happens before the Rust port lands.  But:
 
 ## 4. Crate layout
 
+**Single crate, dual target** — copying subby's pattern verbatim
+(`~/subby/subby/wasm/Cargo.toml`).  Avoid a workspace until split
+publication, split dependency graphs, or split GPU host code
+demands one.  The same `.rs` source compiles to WASM via
+`wasm-pack build --target web` and to native via `cargo build
+--release`.
+
 ```
 rust/
-  Cargo.toml          [workspace]
-  evolmoves-core/     # types + algorithms; no_std + alloc where possible
-    src/
-      lib.rs
-      math.rs         # log_sum_exp (SIMD-aware), log1mexp, expm, hypergeom2F1
-      tree.rs         # Tree, Node, BranchKey, directed-cache
-      sequence.rs     # Alphabet, AlphabetMapping
-      pairalign.rs
-      msa.rs
-      submat.rs       # RateMatrix trait, Dense, Blocky
-      hmm.rs          # PairHMM trait, gap-prob helpers, alignment-traceback helpers
-      smide.rs        # SmideForwardMatrix (the §2.1 kernel); SIMD via std::simd
-      tkf.rs          # ComputeTKFProbs, TKF92JointPairHMM, TriadHMM (13-state),
-                      # buildTKF91JointMatrixLog, buildTKF91CondMatrixLog,
-                      # buildTriadGapHMM, TriadGapBlockMatrix
-      envelope.rs     # FullEnvelope, AlignmentBandedEnvelope, LocalAlignmentEnvelope
-      felsenstein.rs  # computeFelsensteinMatrix, ColumnLogProfile, ColumnLogProb,
+  Cargo.toml          # crate-type = ["cdylib", "rlib"]; wasm-bindgen behind a feature
+  README.md
+  src/
+    lib.rs            # High-level API + wasm_api module (#[wasm_bindgen]
+                      #   wrappers).  Contains both stateless free functions
+                      #   and stateful structs.  Subby's pattern: per-kernel
+                      #   functions for one-shot calls, EvolmovesSmideForward /
+                      #   EvolmovesFelsenstein structs for amortised multi-query
+                      #   workflows (e.g. AlignSubtree calls Forward.fill once
+                      #   then traces back many times from the same matrix).
+    math.rs           # log_sum_exp, log1mexp, expm, hypergeom2F1.
+                      # No third-party numerical dep (in-tree, per subby).
+    tree.rs           # Topology as a flat parent-index array; never a Tree<Node> object
+    sequence.rs       # Alphabet, AlphabetMapping
+    pairalign.rs
+    msa.rs
+    submat.rs         # RateMatrix trait, Dense, Blocky.  Eigendecomposition in-tree
+                      # (subby has a 200-line in-tree QR; the WASM-size argument
+                      # for in-tree numerics applies here too).
+    hmm.rs            # PairHMM trait, gap-prob helpers, alignment traceback
+    smide.rs          # SmideForwardMatrix (§2.1 hot kernel); SIMD via std::simd
+    tkf.rs            # ComputeTKFProbs, TKF92JointPairHMM, TriadHMM (13-state),
+                      # buildTKF91*MatrixLog, buildTriadGapHMM, TriadGapBlockMatrix
+    envelope.rs       # FullEnvelope, AlignmentBandedEnvelope, LocalAlignmentEnvelope
+    felsenstein.rs    # computeFelsensteinMatrix, ColumnLogProfile, ColumnLogProb,
                       # logRootProfile, logHistoryRootPSWM
-      history.rs      # AddBranch / DeleteBranch / SplitBranch / MergeBranches /
+    history.rs        # AddBranch / DeleteBranch / SplitBranch / MergeBranches /
                       # MakeSubtree / MakePairGuide / BuildMSA
-      mcmc.rs         # SamplePaths, SampleMidpoint, AlignNodes, SplitAndAlign,
+    mcmc.rs           # SamplePaths, SampleMidpoint, AlignNodes, SplitAndAlign,
                       # AlignSubtree, PruneGraftAlign, PruneGraft,
                       # makeTKFLogLikelihood, makeTKFLogLikelihoodComponents
-      simulator.rs    # forward TKF92 transducer simulation (mirrors ts/simulator.ts)
-      replica.rs      # MC³ ladder + swap criterion (mirrors ts/replica-mcmc.ts)
-  evolmoves-wasm/     # wasm-bindgen wrapper around evolmoves-core (third-tier reference)
-    src/lib.rs
-  evolmoves-cli/      # native binary; mirrors ts/cli/evolmoves.ts feature-for-feature
-    src/main.rs
-  evolmoves-py/       # PyO3 bindings (optional; for Tier-2 analysis notebooks
-                      # and for the Stage-1 JAX-bridge to share fixtures)
-  evolmoves-bench/    # criterion benchmarks (see §10)
+    simulator.rs      # forward TKF92 transducer simulation (mirrors ts/simulator.ts)
+    replica.rs        # MC³ ladder + swap criterion (mirrors ts/replica-mcmc.ts)
+  examples/
+    check_smide.rs    # External test driver: parse JSON fixture from stdin,
+                      #   run a kernel, print result for diff against TS oracle.
+                      #   Pattern from ~/machineboss/t/rust/check_tkf92_triad.py.
+    cli.rs            # Native CLI binary (downstream consumer; see §9).
+  tests/              # cargo test: inline property tests (subby's pattern) +
+                      # JSON-fixture parity tests against TS reference.
+  benches/            # criterion benchmarks (§10).
 ```
 
-`evolmoves-core` is `no_std + alloc` so it can be linked into the
-WASM crate without the standard-library bloat.  The native CLI and
-the WASM crate both depend on `evolmoves-core`; only the CLI adds
-`std`, `clap`, `serde_json`, `flate2`.
+```toml
+[package]
+name = "evolmoves"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+wasm = ["dep:wasm-bindgen", "dep:js-sys"]
+gpu  = ["dep:wgpu"]           # opt-in: enables Rust host dispatching WGSL kernels
+
+[dependencies]
+wasm-bindgen = { version = "0.2", optional = true }
+js-sys       = { version = "0.3", optional = true }
+wgpu         = { version = "*",   optional = true }
+serde        = { version = "1.0", features = ["derive"] }
+serde_json   = "1.0"           # only for fixture-driven equivalence tests
+
+[profile.release]
+opt-level = "s"   # size — matters for .wasm
+lto       = true
+```
+
+Builds:
+- WASM:    `wasm-pack build --target web --features wasm`
+- Native:  `cargo build --release` (no GPU)  /  `--features gpu` (with wgpu)
+- CLI:     `cargo build --release --example cli` (downstream of the lib)
+
+**No third-party numerical crate dependencies in the core.**  Subby
+gets by with zero (no `ndarray`, no `nalgebra`, no `rayon`); the
+Jacobi eigendecomposition and Lanczos gamma function are in-tree.
+This keeps `.wasm` small (subby ships at ~250 KB gzipped).  Add
+mature crates (`faer`, `nalgebra-lapack`) only when measured WASM
+size loss is acceptable for the speedup gained.
+
+**No `evolmoves-core` / `evolmoves-wasm` / `evolmoves-cli` split.**
+That's premature workspace plumbing.  Subby validates the single-crate
+form even at ~5.7k LOC with both WASM and native targets, multiple
+public APIs, and inline tests.
 
 ## 5. Cross-implementation consistency tests
 
-Per the reference-algorithm standard, all tiers must match the JAX
-reference within floating-point tolerance.  The Rust port validates
-**downstream of JAX**.  Two test modes:
+EvolMoves's reference-algorithm standard demands a **three-way diff**
+across TS, Rust+WASM, and WGSL (see `webgpu-port.md`) for every kernel.
+The TS implementation is the correctness reference (it implements every
+algorithm in the LaTeX spec).  Rust validates against TS at f64
+precision; WGSL validates against both TS and Rust at f32 precision.
 
-1. **TS-fixture parity** (until JAX exists): every Rust port of a TS
-   function gets a parity test against the TS reference output.
-   - Generate `1000` random small histories from a deterministic seed
-     using the simulator (Tier 1.1 in `experimental-plan.md`).
-   - For each, dump `History` to JSON; run the TS function via a
-     small Node script; capture output.
-   - Rust test reads the same JSON, runs Rust, asserts equivalence.
-   - Reuse the existing `ts/__tests__/__data__/*.stk` fixtures and
-     the `lg.json` rate matrix verbatim.
-   - Also reuse the **Machine Boss-derived Rust oracle** under
-     `experiments/oracle/rust-oracle/` (codegen'd exact-LSE Forward
-     binaries for `tree_AB_unary_id`, `tree_AB_binary_jc`,
-     `tree_AB_dna_jc`, `tree_ABC_binary_jc`).  These bind TS log-Z to
-     ~1e-9 already.
+Subby's Rust port has only inline property tests (no automated
+TS↔Rust diff).  Machineboss has codegen-emit + diff at `atol=1e-12`
+via `cargo build --example check` + parse stdout.  **EvolMoves
+should do better** — full three-way fixture parity, automated, in CI.
 
-2. **JAX-fixture parity** (once JAX exists): the JAX port becomes the
-   primary reference, and Rust validates against it.  Same fixture
-   harness, JAX-emitted outputs become the expected values.
+### Test architecture
 
-Tolerances per kernel class:
+Per kernel, one JSON fixture pack (e.g.
+`experiments/oracle/smide_forward_*.json`) is generated once from TS,
+frozen in the repo, and read by three runners:
 
-| Kernel | TS oracle tol | JAX oracle tol | Notes |
+1. **TS Jest** — current `_stat_*.test.ts` framework.  Reads fixture,
+   runs the TS reference, asserts the recorded outputs.
+2. **Rust `cargo test`** — reads the same JSON via `serde_json`,
+   runs the Rust port, asserts against the recorded outputs at
+   `atol=1e-12` (f64 vs f64).  Also runs against the externally-driven
+   check pattern (`cargo build --example check_smide` + Node script
+   parses stdout + diffs) for end-to-end smoke.
+3. **WGSL runner** — Playwright in Chromium for browser dispatch and
+   `node --experimental-webgpu` for native; both read the same JSON,
+   dispatch WGSL, compare to fixture at f32-appropriate tolerance.
+   See `webgpu-port.md` §4.
+
+Reuse the existing `ts/__tests__/__data__/*.stk` fixtures and the
+`lg.json` rate matrix verbatim, plus the **Machine Boss-derived Rust
+oracle** under `experiments/oracle/rust-oracle/` (codegen'd exact-LSE
+Forward binaries for `tree_AB_unary_id`, `tree_AB_binary_jc`,
+`tree_AB_dna_jc`, `tree_ABC_binary_jc`) which already bind TS log-Z
+to ~1e-9.
+
+### Tolerances per kernel class
+
+| Kernel | TS↔Rust tol (f64) | TS↔WGSL tol (f32) | Notes |
 |---|---|---|---|
-| SMIDE Forward log-Z | `< 1e-6` | `< 1e-6` | LSE ordering can flip ULPs at extreme lengths |
-| Triad transition matrix entry | `< 1e-9` | `< 1e-9` | Pure formula reads + log-sum-exp r-correction |
-| Triad gap-block log-Z | `< 1e-7` | `< 1e-7` | Same DP shape as SMIDE, smaller K |
-| Felsenstein column log-Prob | `< 1e-6` | `< 1e-6` | Postorder LSE accumulation; large MSAs amplify ULP drift |
-| Boss-oracle exact log-Z | `< 1e-9` | `< 1e-9` | Reference is Machine Boss codegen; same machine epsilon |
-| Deterministic helpers (parseBranch, postorder, BuildMSA) | bit-equal | bit-equal | Integer logic; no FP |
+| SMIDE Forward log-Z | `< 1e-9` | `< 1e-3` | LSE ordering ULPs vs f32 + log-rescale |
+| Triad transition matrix entry | `< 1e-9` | `< 1e-4` | Pure formula reads + log-sum-exp r-correction |
+| Triad gap-block log-Z | `< 1e-9` | `< 1e-3` | Same DP shape as SMIDE, smaller K |
+| Felsenstein column log-Prob | `< 1e-9` | `< 1e-3` | Postorder LSE accumulation; large MSAs amplify ULP drift |
+| Boss-oracle exact log-Z | `< 1e-9` | `< 1e-3` | Machine Boss codegen reference |
+| Deterministic helpers (parseBranch, postorder, BuildMSA) | bit-equal | n/a (no GPU port) | Integer logic |
+
+The f32 WGSL tolerance is realistic per machineboss
+`docs/webgpu.md:309` ("~0.5" for Forward with logsumexp accumulation
+in f32 over large state spaces).  For DB-sensitive M-H acceptance
+where 1e-4 errors compound across thousands of proposals, the
+**Rust+WASM CPU path is the production path; WGSL is the fast path
+for proposal-density evaluation only**.  Document this split.
 
 ## 6. Type translations
 
@@ -330,29 +417,74 @@ while removing allocations and indirections that are hot-path:
   per-chain; cache them on each chain's `LikelihoodCache` keyed on
   history version.
 
-## 9. Public API: CLI parity
+## 9. Public API: WASM-callable + future native CLI
 
-The Rust CLI (`evolmoves-cli`) reads the same `model.json` and
-Stockholm formats and accepts the same flags as `ts/cli/evolmoves.ts`.
-Output bytes should be byte-identical for deterministic seeds (modulo
-log-likelihood precision noted in §5).
+### 9.1 WASM-callable API (immediate goal)
 
-A second binary `evolmoves-simulate` (mirrors `ts/simulator.ts`)
-emits a Stockholm history given `(tree.newick, model.json, --seed N,
---root-length-mean M)`.  This is the fastest way to feed the Tier 2
-benchmark sweeps from `experimental-plan.md`.
+The primary deliverable is a `#[wasm_bindgen]` module that TS can
+import and call.  Per subby's `~/subby/subby/wasm/src/lib.rs` pattern,
+there are two granularities:
 
-Note on `mu` rescaling: the TS CLI silently rescales `mu = lambda *
-1.1` when `lambda >= mu` (`cli/evolmoves.ts:51-58`).  The Rust CLI
-should refuse with a clear error pointing at the field, matching the
-strongly-typed Python loader described in the JAX plan (§12 there).
+**Per-kernel stateless free functions** for one-shot calls.  Example:
+
+```rust
+#[wasm_bindgen]
+pub fn smide_log_forward(
+    x_log_profile: &[f64],   // (Lx * A) row-major
+    y_log_profile: &[f64],   // (Ly * A) row-major
+    trans_log:     &[f64],   // (5 * 5)
+    envelope_mask: &[u8],    // (Lx+1) * (Ly+1)
+    lx: usize, ly: usize, a: usize,
+) -> f64 { /* fill + return logZ */ }
+```
+
+**Stateful structs** for amortised multi-query workflows (AlignSubtree
+runs many tracebacks from one Forward fill; Felsenstein root-PSWM
+reuses column profiles across many AlignNodes calls).  Example:
+
+```rust
+#[wasm_bindgen]
+pub struct EvolmovesSmideForward { /* private */ }
+
+#[wasm_bindgen]
+impl EvolmovesSmideForward {
+    pub fn fill(
+        x_log_profile: &[f64], y_log_profile: &[f64],
+        trans_log: &[f64], envelope_mask: &[u8],
+        lx: usize, ly: usize, a: usize,
+    ) -> Self { /* ... */ }
+
+    pub fn get_log_forward(&self) -> f64 { /* ... */ }
+    pub fn traceback(&self, seed: u32) -> JsValue {
+        /* returns { path: Uint32Array, log_prob: f64 } */
+    }
+}
+```
+
+TS calls these via wasm-bindgen's automatic `Float64Array` /
+`Int32Array` / `Uint32Array` marshalling.  No NAPI, no Buffer
+protocol, no JSON for numerical data.  Subby's TS dispatcher
+(`~/subby/subby/webgpu/phylo_wasm.js:50-85`) is the template.
+
+### 9.2 Native CLI (follow-on, not headline)
+
+A `cargo build --release --example cli` binary is a downstream
+consumer of the same library API.  When the native CLI exists it
+should read the same `model.json` / Stockholm formats and produce
+byte-identical output to `ts/cli/evolmoves.ts` for deterministic
+seeds.  A `simulate` example binary (mirroring `ts/simulator.ts`)
+is similarly downstream.
+
+Until the immediate WASM-acceleration goal is met, the CLI is
+**deferred**.  TS already has a working CLI; duplicating it in Rust
+adds maintenance burden without speeding up the MCMC inner loop.
 
 ## 10. Benchmarks (tagged by machine architecture)
 
 Per the reference-algorithm standard, benchmarks must be tagged by
 machine architecture and reported with tables and plots.
 
-`evolmoves-bench/` uses Criterion to benchmark:
+`benches/` (Criterion benches in the single crate) covers:
 - Single-call kernel cost for each of the four §2 kernels at
   geometric sequence/MSA bin sizes `8, 16, 32, 64, 128, 256, 512,
   1024, 2048`.
@@ -474,17 +606,26 @@ kernels.
    substitution components separately, per LaTeX §"Tempered MCMC and
    replica exchange".
 9. **Simulator**: `simulator.rs`.  Mirror of `ts/simulator.ts`.
-10. **CLI**: `evolmoves-cli`.  Last, after the kernel is parity-
-    validated.
-11. **WASM wrapper**: `evolmoves-wasm`.  Wraps the same `core` API.
+10. **WASM bindings**: `lib.rs` `#[wasm_bindgen]` wrappers.  Per
+    subby's pattern these live in the same crate, not a separate
+    one.  This is the **primary deliverable** — once the four hot
+    kernels are WASM-callable from TS, the immediate goal of the
+    port is met.
+11. **GPU host (optional)**: with `--features gpu`, add `wgpu`-based
+    dispatchers that call the same WGSL shaders defined in
+    `webgpu-port.md`.  This gives the native Rust crate a GPU path
+    too, sharing the kernel source with browser+Node TS users.
+12. **CLI** (downstream of all the above): `examples/cli.rs` and
+    `examples/simulate.rs`.  Native-only.  Parity with
+    `ts/cli/evolmoves.ts` is nice-to-have but not the headline.
 
 ## 14. Open questions
 
-- The TS `BranchKey: string → number` refactor is in progress.  The
-  Rust port should commit to the packed `u64` representation from day
-  1 and not track the TS evolution.  Once the TS refactor lands, the
-  port-public type signatures stay unchanged; only the TS-internal
-  representation matches.
+- The TS `BranchKey: string → number` refactor landed 2026-06-04
+  (packed `u32 << 26 | u32`, 26 bits per node).  The Rust port should
+  use packed `u64` (`u32 << 32 | u32`, 32 bits per node) for
+  future-proofing — JS doesn't have native u64, so the FFI marshalling
+  converts via two `u32`s or via a `f64` carrying the lower 53 bits.
 - The simulator's "myopic" cursor renormalisation (see CLAUDE.md
   §"Implementation Status") is sufficient for prior-predictive checks
   but not for exact-marginal comparisons.  The Rust port should
