@@ -57,9 +57,33 @@ a wrong K — that's why they didn't catch the bug originally).
 | totalBranchLength | **40.0** | 4.0 | 0.41 |
 | alignmentLength | **40.0** | 1.0 | 0.91 |
 
-All χ² below the α=0.05 critical value (9.49); the kernel is calibrated
-under the proper Exp prior with all 5 moves enabled.  R=1000 sharded on
-AWS is the natural next step.
+All χ² below the α=0.05 critical value (9.49); kernel **appeared** calibrated.
+
+**BUT — R=910 κ=0.98 AWS SBC reveals the R=10 result was underpowered.**
+With 91 finished shards × 10 reps = R=910, all 5 scalars chi²(df=9) > 998
+(p≈0).  Histograms are bin-0 heavy: chain consistently has higher logL /
+longer bl / longer alignment than the truth.  Chain drifts AWAY from
+truth and never returns.  The R=10 κ=0.95 histograms ALSO had this
+bin-0 bias ([5,2,1,0,2] etc) — the chi² < critical "pass" was statistical
+noise at low R.
+
+**Root cause:** the SBC used `runMCMC` (single chain), not
+`runReplicaMCMC`.  At κ ≥ 0.95 — the survey's documented mixing-stress
+regime — single-chain fails to bridge posterior modes even with TS+BS,
+per memory `project_replica_value_likely_at_scale`.  See newly-saved
+memory `feedback_apply_replica_exchange_lesson`.
+
+**Current status:** RE has been wired through `runReplicaMCMC` →
+`sbc.ts` → `run-sbc.ts` (`replicaLadder` JSON field).  Two R=2 local
+pilots are running with the survey's T=[1, 1.5, 2] ladder, swapInterval
+50:
+- `sbc-4leaf-k0.95-R2-RE.json`
+- `sbc-4leaf-k0.98-R2-RE.json`
+
+If their rank histograms look healthier than the no-RE result, the
+next step is a smaller, targeted R≈40-80 AWS run with RE.  Cost: TBD
+(RE multiplies per-shard wall time by ladder length ≈ 3×).  **Do NOT
+relaunch R=1000 without confirming the pilot.**
 
 ---
 

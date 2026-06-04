@@ -91,6 +91,21 @@ interface SBCRunConfig {
         | { kind: 'exponential'; rate: number }
         | { kind: 'none' };
 
+    /**
+     * Optional replica-exchange ladder.  When present, SBC uses
+     * `runReplicaMCMC` for each replicate.  The cold (T=1) chain's
+     * trace supplies the posterior samples.  Required for κ ≥ 0.95
+     * fixtures where single-chain MCMC fails to bridge modes.
+     *   - `temperatures`: number[] (model-wide T = T_sub = T_indel) OR
+     *     {sub, indel} arrays (separable per-side tempering).
+     *   - `swapInterval`: iters between swap attempts; should divide
+     *     numIterations and thinning.
+     */
+    replicaLadder?: {
+        temperatures: number[] | { sub: number[]; indel: number[] };
+        swapInterval: number;
+    };
+
     // Output
     histBins?: number; // defaults to 10
 }
@@ -241,6 +256,7 @@ async function main() {
         sampleBranchLengthsPerReplicate: terms.length === 0,
         topologies,
         terms,
+        replicaLadder: cfg.replicaLadder,
     };
 
     console.error(`# SBC run: ${cfg.name}`);
@@ -248,6 +264,7 @@ async function main() {
     console.error(`# κ = λ/μ = ${(cfg.lambda / cfg.mu).toFixed(4)}, mean-len ≈ ${(cfg.lambda / (cfg.mu - cfg.lambda)).toFixed(1)}`);
     console.error(`# topologies = ${topologies.length}, totalBranchLength = ${cfg.totalBranchLength}`);
     console.error(`# treePrior = ${treePrior ? treePrior.name : 'none (improper)'}`);
+    console.error(`# replicaLadder = ${cfg.replicaLadder ? JSON.stringify(cfg.replicaLadder) : 'none (single chain)'}`);
     console.error(`# moveWeights = ${JSON.stringify(cfg.moveWeights)}`);
     console.error(`# shard ${cfg.shardIndex} / replicates [${start}, ${end}) of ${cfg.R_total}`);
     console.error(`# numIter=${cfg.numIterations} burnIn=${cfg.burnIn} thin=${cfg.thinning}`);
