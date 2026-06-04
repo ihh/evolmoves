@@ -115,10 +115,16 @@ describe('TreeScaling Hastings-ratio symmetry', () => {
             // Sanity: every branch was scaled by the same alpha.
             for (const r of ratios) expect(Math.abs(r / alpha - 1)).toBeLessThan(1e-12);
             const N_branches = history.tree.size;
-            const expectedFwdLogHR = (6 - 2 * N_branches) * Math.log(alpha);
+            // TS kernel HR = n_branches · log α, derived from the M-H
+            // ratio for the singular multiplicative move against an iid
+            // Exp(rate)^n target.  See ts/mcmc-runner.ts:TreeScaling and
+            // doc/tex/main.tex §"Tree-scaling move".  Replaces the old
+            // (6 − 2·n_branches) · logα formula, which was wrong; the
+            // SBC R=10 calibration failure in mid-2026-06-04 surfaced it.
+            const expectedFwdLogHR = N_branches * Math.log(alpha);
             expect(fwd.logHastingsRatio).toBeCloseTo(expectedFwdLogHR, 12);
             // Reverse: scale by 1/alpha.
-            const expectedRevLogHR = (6 - 2 * N_branches) * Math.log(1 / alpha);
+            const expectedRevLogHR = N_branches * Math.log(1 / alpha);
             expect(expectedFwdLogHR + expectedRevLogHR).toBeCloseTo(0, 12);
         }
     });
