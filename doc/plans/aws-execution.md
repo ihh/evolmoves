@@ -49,44 +49,69 @@ running an entire replica-MC³ tower internally.  That's what
 `recovery-worker.ts` already does.  We just need to schedule many
 such jobs in parallel on AWS.
 
-## 3. Orchestration: SkyPilot
+## 3. Orchestration: SkyPilot via direct `sky launch` (no managed-jobs controller)
 
 The user previously used SkyPilot (live evidence in S3 — buckets
 prefixed `skypilot-filemounts-yam` — and a stopped sky-jobs-
 controller instance in us-east-1).  The installation is not
 currently present (`~/.sky` is gone); we reinstall.
 
+**Hard-won lesson from prior use: avoid `sky jobs launch`.**  The
+managed-jobs controller (the persistent EC2 instance that
+`sky jobs launch` provisions to coordinate submissions) has
+historically gotten wedged in this account.  We use `sky launch`
+**directly per cluster** instead.  Each independent
+`(config, replicate)` job becomes its own `sky launch ...`
+invocation, launches one spot cluster (1 node), runs the job,
+auto-terminates on completion.  Embarrassing parallelism comes
+from running N `sky launch` invocations in parallel from the
+local shell, not from any controller-side orchestration.
+
 **Why SkyPilot rather than raw `aws ec2 run-instances` + bash.**
-1. Spot lifecycle (preempt, retry, replace) handled for us.
+1. Spot lifecycle (preempt, retry, replace) handled by SkyPilot
+   per cluster, no controller needed.
 2. File sync to/from S3 handled by SkyPilot's "file_mounts" /
-   "workdir" abstractions; we don't have to write rsync glue.
-3. The orchestration model is a thin YAML file per "task" — far
+   "workdir" / "storage" abstractions; we don't have to write
+   rsync glue.
+3. The orchestration model is a thin YAML file per task type — far
    less bash than a hand-rolled `launch.sh` would require.
 4. The user already has IAM access keys configured for the
    `tkf-gpu` AWS profile.
 
 **Why not Batch or Step Functions.**  Both require an extensive
-boilerplate the user judged premature for this stage.  SkyPilot's
-spot-task pattern is enough to fan out `O(100)` independent jobs.
+boilerplate the user judged premature for this stage.  Direct
+`sky launch` is enough to fan out `O(100)` independent jobs from
+a local shell loop or GNU `parallel`.
 
-### 3.1 Job template
+### 3.1 Job template — one cluster per job, no controller
 
-A SkyPilot task YAML per experiment:
+A SkyPilot task YAML per experiment, launched with `sky launch`
+**directly** (NOT `sky jobs launch`):
 
 ```yaml
-# launch/<tier-N.M-name>.yaml
-name: evolmoves-<tier-N.M>-<short-name>
+# launch/run-config.yaml — parameterised by --env CONFIG=<name>
+name: evolmoves-run
 
 resources:
   cloud: aws
   region: us-east-1                # match existing skypilot buckets
   cpus: 16                         # c7i.4xlarge equivalent
   use_spot: true
-  spot_recovery: auto
+  spot_recovery: auto              # SkyPilot-cluster-level recovery
 
-num_nodes: <N>                     # one node per parallel job
+num_nodes: 1                       # one config per cluster; parallelism
+                                   # comes from launching multiple clusters
+
+envs:
+  CONFIG: ""                       # passed via --env CONFIG=<name>
 
 workdir: .                         # syncs the evolmoves repo
+
+file_mounts:
+  /outputs:
+    name: evolmoves-results
+    store: s3
+    mode: MOUNT
 
 setup: |
   curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
@@ -94,19 +119,39 @@ setup: |
   npm install --omit=dev
 
 run: |
-  cfg=$(echo '$SKYPILOT_NODE_RANK' | jq -r '<config-mapping>')
+  set -euo pipefail
   ./node_modules/.bin/tsx \
     ts/experiments/benchmarks/run-recovery.ts \
-    ts/experiments/benchmarks/configs/${cfg}.json
-
-file_mounts:
-  /sync/results: s3://evolmoves-results
+    ts/experiments/benchmarks/configs/${CONFIG}.json \
+    > /outputs/${CONFIG}-$(date +%s).log 2>&1
+  # Copy the checkpoint directory to S3 too:
+  cp -r ${TMPDIR:-/tmp}/recovery-ckpt-${CONFIG} /outputs/ckpt-${CONFIG}-$(date +%s)/ || true
 ```
 
-Each task fans out to `num_nodes` spot instances.  Each instance
-runs one `(config, replicate)` job via the existing harness.
-Outputs land in `${TMPDIR}/recovery-ckpt-<config>/` and are synced
-to S3 at task end.
+Launch from local shell:
+
+```bash
+sky launch --cluster c-${CONFIG} --env CONFIG=${CONFIG} \
+  --down --detach-setup -y launch/run-config.yaml
+```
+
+`--down` terminates the cluster on completion; `--detach-setup`
+returns the shell once the cluster is provisioned (we don't wait
+for setup or run to finish before launching the next).
+
+For N parallel jobs:
+
+```bash
+for cfg in survey-{E3a,E3b,...}; do
+  sky launch --cluster c-${cfg} --env CONFIG=${cfg} \
+    --down --detach-setup -y launch/run-config.yaml &
+done
+wait
+```
+
+Each cluster is independent.  Failures or wedges in one cluster
+don't affect the others — and there's no shared controller to
+wedge in the first place.
 
 ### 3.2 Pulling results
 

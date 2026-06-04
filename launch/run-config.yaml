@@ -1,0 +1,90 @@
+# SkyPilot task: run one recovery-harness config on AWS.
+#
+# Launch (single config):
+#   sky launch --cluster c-${CONFIG} --env CONFIG=${CONFIG} \
+#     --down --idle-minutes-to-autostop 15 -y launch/run-config.yaml
+#
+# Launch (parallel fan-out from local shell):
+#   for cfg in survey-Xxx survey-Yyy ...; do
+#     sky launch --cluster c-${cfg} --env CONFIG=${cfg} \
+#       --down --idle-minutes-to-autostop 15 -y launch/run-config.yaml &
+#   done
+#   wait
+#
+# IMPORTANT: NEVER use `sky jobs launch` — the managed-jobs controller
+# has historically wedged in this account.  Always use `sky launch`
+# directly; one cluster per job; the cluster auto-terminates via
+# `--down`.
+
+name: evolmoves-run
+
+resources:
+  cloud: aws
+  region: us-east-1
+  cpus: 16              # c7i.4xlarge equivalent
+  use_spot: true
+  spot_recovery: auto
+
+num_nodes: 1            # parallelism comes from launching many clusters,
+                        # NOT from num_nodes on a single cluster
+
+envs:
+  CONFIG: ""            # set via --env CONFIG=<config-name>
+  MAX_RUN_SECONDS: "14400"   # 4h hard wall-clock cap inside the run script
+
+workdir: .              # sync the evolmoves repo to the cluster
+
+file_mounts:
+  /outputs:
+    name: evolmoves-results
+    store: s3
+    mode: MOUNT
+
+setup: |
+  set -euo pipefail
+  if ! command -v node >/dev/null 2>&1; then
+    curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+    sudo apt-get install -y nodejs
+  fi
+  node --version
+  npm install --omit=dev
+
+run: |
+  set -euo pipefail
+  if [ -z "${CONFIG:-}" ]; then
+    echo "ERROR: CONFIG env var not set" >&2
+    exit 2
+  fi
+
+  TS=$(date -u +%Y%m%dT%H%M%SZ)
+  LOGDIR=/outputs/${CONFIG}/${TS}
+  mkdir -p "${LOGDIR}"
+
+  echo "=== running ${CONFIG} at ${TS} (max ${MAX_RUN_SECONDS}s) ==="
+
+  # Hard wall-clock timeout — if the harness wedges, the cluster
+  # still exits and `--down` terminates it.
+  timeout "${MAX_RUN_SECONDS}" \
+    ./node_modules/.bin/tsx \
+    ts/experiments/benchmarks/run-recovery.ts \
+    ts/experiments/benchmarks/configs/${CONFIG}.json \
+    >  "${LOGDIR}/stdout.log" \
+    2> "${LOGDIR}/stderr.log" \
+    && status=0 || status=$?
+  echo "=== harness exit status: ${status} ==="
+
+  # Copy the per-chain checkpoints too (mounted S3 bucket = persistent).
+  for src in /tmp/recovery-ckpt-${CONFIG} /var/folders/*/T/recovery-ckpt-${CONFIG} "${TMPDIR:-/tmp}/recovery-ckpt-${CONFIG}"; do
+    if [ -d "$src" ]; then
+      cp -r "$src" "${LOGDIR}/ckpt/"
+      break
+    fi
+  done
+
+  # Tail the logs into the SkyPilot job stdout so `sky logs` shows them.
+  echo "--- last 50 lines of stdout ---"
+  tail -50 "${LOGDIR}/stdout.log" || true
+  echo "--- last 50 lines of stderr ---"
+  tail -50 "${LOGDIR}/stderr.log" || true
+
+  exit ${status}
