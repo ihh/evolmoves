@@ -1,0 +1,35 @@
+{
+    "name": "sbc-4leaf-k0.95-r10",
+    "description": "Modest sanity-check config: R=10 replicates, 5000 MCMC iter, burnIn 1000, thinning 50. All 5 moves enabled with Exp(rate=0.2) branch-length prior. Aim: see whether calibration begins to manifest before scaling to R=1000 sharded on AWS.",
+    "lambda": 0.475,
+    "mu": 0.5,
+    "r": 0.5,
+    "alphabet": "DNA",
+    "subRate": 0.1,
+    "topologyNewicks": [
+        "((a:1.0,b:1.0)e:1.0,(c:1.0,d:1.0)f:0.0)g;",
+        "((a:1.0,c:1.0)e:1.0,(b:1.0,d:1.0)f:0.0)g;",
+        "((a:1.0,d:1.0)e:1.0,(b:1.0,c:1.0)f:0.0)g;"
+    ],
+    "totalBranchLength": 5.0,
+    "R_total": 10,
+    "R_shard": 10,
+    "shardIndex": 0,
+    "seedBase": 20260604,
+    "numIterations": 5000,
+    "burnIn": 1000,
+    "thinning": 50,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.5,
+        "branchSlide": 0.5
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.5,
+    "scalarSet": "full",
+    "histBins": 5,
+    "treePrior": { "kind": "exponential", "rate": 0.2 }
+}

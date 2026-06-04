@@ -319,6 +319,7 @@
 \newcommand\oneminus[1]{\overline{#1}}
 \newcommand\hyperparam{\Upsilon}
 \newcommand\treehyper{\hyperparam_{\tree}}
+\newcommand\priorterms{\mathcal{T}}
 
 \newcommand\determinant{\mbox{det}}
 \newcommand\uniform{\mbox{Uniform}}
@@ -771,6 +772,26 @@ By reversibility of the TKF92 process, the formula is invariant under choice of 
 $\marginallengthprob$ is the equilibrium length distribution of the TKF92 process and coincides with $\rootlengthprob$.
 
 The substitution-related portion $\prob{\seq|\pairwise,\len,\tree,\branch,\params}$ is computed by Felsenstein pruning (\secref{felsenstein}).
+
+\paragraph{Composition of the log target.}
+The implementation composes $\log\prob{\history|\hyperparam}$ from
+additive terms:
+\begin{eqnarray*}
+\log\targetdistribution(\history) & = &
+  \log\prob{\pairwise,\len,\seq|\tree,\branch,\params}
+  + \sum_{t \in \priorterms}
+    \log\prob{\history|\hyperparam_t}
+\end{eqnarray*}
+where the per-term factors enumerate the prior on tree topologies and
+branch lengths (\secref{treeprior}) and the prior on substitution / indel
+parameters (\secref{paramprior}).  Individual terms may carry sampled
+state of their own (e.g.\ $N_e$-history under a skyline coalescent
+prior; per-branch rates under a relaxed clock); such state is part of
+the chain configuration and is included in $\history$ for the purpose
+of this formula.  When the configuration omits all priors, the chain
+target reduces to the likelihood alone (improper-uniform priors on
+tree topology, branch lengths, and parameters); see \secref{treeprior}
+for the canonical proper-prior choice in that case.
 
 
 \subsection{The substitution model}
