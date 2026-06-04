@@ -3342,24 +3342,32 @@ Assume $\submat$ is specified.
 \subsubsection{Tree-scaling move}
 \seclabel{treescale}
 
-Suppose we sample a branch scaling factor $\alpha$
-by drawing $\log \alpha \sim \uniform(-A,A)$,
-so the density for $\alpha$ is $q(\alpha) \propto \alpha^{-1}$.
-This move maps $\history \to \history'$ and specifically $B_e \to B'_e$ where $B'_e = \alpha B_e$ for $e \in \tree$.
-Since $|\tree|=\nseqs-2$, the Jacobian for this transformation has determinant
-$\determinant(J_{\mbox{fwd}}) = \alpha^{\nseqs-2}$.
-The reverse move has $\alpha' = 1/\alpha$
-so the reverse density is $q(\alpha') \propto \alpha$
-and the reverse Jacobian has determinant
-$\determinant(J_{\mbox{rev}}) = (\alpha')^{\nseqs-2} = \alpha^{2-\nseqs}$.
-The Hastings ratio is
-\begin{eqnarray*}
-h & = & \frac{q(\alpha')}{q(\alpha)} \frac{\determinant(J_{\mbox{rev}})}{\determinant(J_{\mbox{fwd}})} \frac{\prob{\history'}}{\prob{\history}}
-\\
-& = & \frac{\alpha}{1/\alpha} \frac{\alpha^{2-\nseqs}}{\alpha^{\nseqs-2}} \frac{\prob{\history'}}{\prob{\history}}
-\\
-& = & \alpha^{6-2\nseqs}\frac{\prob{\history'}}{\prob{\history}}
-\end{eqnarray*}
+Sample $\log \alpha \sim \uniform(-A, A)$ and scale every branch
+length: $B'_e = \alpha B_e$ for all $e \in \tree$.
+
+The move is singular --- from any starting state the chain only
+moves along the 1-dim ray $B_e = c \cdot B_e^{(0)}$ --- but the
+chain's state lives in the full $n$-dim branch-length space, and
+detailed balance must hold w.r.t.\ a target on that space.  Let
+$n = |\tree|$.  For an iid prior on branch lengths of the form
+$\prob{\branch | \tree, \treehyper} = \treehyper^{n} \exp(-\treehyper
+\sum_e B_e)$ (\secref{treeprior}), the marginal of
+$\branch_{\mbox{total}} = \sum_e B_e$ is $\mbox{Gamma}(n, \treehyper)$,
+with density $\propto \branch_{\mbox{total}}^{n-1}
+\exp(-\treehyper \branch_{\mbox{total}})$.  Along the 1-dim ray, the
+proposal density is $q(b \to b') = 1/(2A b')$ with reverse $1/(2A
+b)$, so the q-ratio along the ray is $b'/b = \alpha$.  The Hastings
+ratio is
+\[
+    h
+    = \frac{\prob{\history'}}{\prob{\history}}
+      \cdot \frac{q(b' \to b)}{q(b \to b')}
+      \cdot \alpha^{n-1}
+    = \alpha^{n} \cdot \frac{\prob{\history'}}{\prob{\history}},
+\]
+where the $\alpha^{n-1}$ factor accounts for the $(n-1)$ exponent in
+the Gamma marginal of $\branch_{\mbox{total}}$.  The kernel-side log
+Hastings ratio is $n \log\alpha$.
 
 \subsubsection{Branch-sliding move}
 \seclabel{branchslide}
