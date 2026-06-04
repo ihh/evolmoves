@@ -71,7 +71,7 @@ track (models, priors, moves):
 | **F2** | Model breadth (subst, indel, sites, partitions) | XL | 10–18 | F3 |
 | **F3** | Tree priors + relaxed clock + dating | L | 8–12 | F2 |
 | **F4** | Posterior summaries + model comparison + adoption ecosystem | L | 6–10 | F5 (start) |
-| **F5** | Performance + plugin system + ports (JAX, Rust/WASM) | XL | 12–24 | (some pieces overlap F4) |
+| **F5** | Performance + plugin system + ports (WebGPU + Rust/WASM; JAX optional) | XL | 12–24 | (some pieces overlap F4) |
 | **F6** | Polish, GUI, real-world validation campaigns | M | 4–8 | — |
 
 End-to-end honest estimate: **48–82 person-months of focused work**,
@@ -448,35 +448,45 @@ infrastructure plus power-posterior chains.
 extensible enough that the community can plug in models without
 forking the TS source.
 
-### F5.1 JAX port (XL, mostly per `doc/plans/jax-port.md`)
-Port `smide_forward`, `triad_forward`, `triad_gap_forward`,
-`felsenstein_logprob`, `root_pswm`, `makeTKFLogLikelihood` to
-JAX with shape-aware types (jaxtyping + beartype + equinox +
-pydantic). Multi-chain via `jax.pmap` (one chain per GPU).
-Parity tests against TS reference (1e-5 in logL, 1e-9 in
-deterministic functions). Path to GPU acceleration for the
-per-likelihood hot loop.
+### F5.1 WebGPU port (L, per `doc/plans/webgpu-port.md`)
+WGSL kernels for `smide_forward`, `triad_forward`,
+`triad_gap_forward`, `felsenstein_logprob`.  One shader source
+runs from TS-in-browser (`navigator.gpu`), TS-in-Node (`webgpu`
+npm + Dawn), and Rust natively (`wgpu` crate).  Per-row log-
+rescale at f32 precision; TS↔WGSL parity at `atol≈1e-3`.
+**Paired with F5.2** — together they are the production
+acceleration tier.
 
-### F5.2 Rust → WASM port (XL, per `doc/plans/rust-port.md`)
-Cargo workspace: `evolmoves-core` (no_std + alloc),
-`evolmoves-cli`, `evolmoves-py` (PyO3), `evolmoves-bench`.
-Interned `Node` and `BranchKey` as `u32`; reusable DP buffers;
-SIMD log-sum-exp via `std::simd`; specialised triad-gap kernel.
-Single-binary CPU distribution + WASM module for browser-based
-analyses (unique value prop — see §9).
+### F5.2 Rust → WASM + native port (L, per `doc/plans/rust-port.md`)
+Single-crate dual-target (`crate-type = ["cdylib", "rlib"]`)
+following subby's `~/subby/subby/wasm/` pattern.  Same four
+kernels as WebGPU; f64 precision; TS↔Rust parity at `atol≈1e-9`.
+WASM build = browser CPU fallback when no WebGPU + faster
+TS-equivalent everywhere.  Native build = future CLI (deferred)
++ optional GPU host via `--features gpu` calling the same WGSL
+shaders.  Paired with F5.1.
 
-### F5.3 BEAGLE integration evaluation (S, then decision point)
+### F5.3 JAX port (XL, per `doc/plans/jax-port.md`, OPTIONAL)
+**Now scoped as a research/extensibility port, not the primary
+reference** (per the project-local tier hierarchy in `CLAUDE.md`).
+Audience: TPU users, ML-extensibility researchers, gradient-
+based parameter inference.  Same kernel set as F5.1/F5.2 with
+JAX-native vectorisation (`jax.lax.scan` + `associative_scan`).
+Independent of the production acceleration path; can run in
+parallel or be deferred entirely.
+
+### F5.4 BEAGLE integration evaluation (S, then decision point)
 BEAGLE (Ayres et al. 2012, *Systematic Biology* 61(1): 170–173)
 is the de-facto standard GPU/CPU/SIMD API for phylogenetic-
 likelihood computation in BEAST/MrBayes. Two options:
 - (a) Link to BEAGLE as an optional likelihood backend.
-- (b) Stay self-hosted on JAX/WebGPU/WASM per the
-  "reference algorithm" mandate.
+- (b) Stay self-hosted on WebGPU/WASM (+ optionally JAX) per
+  the project-local tier hierarchy.
 
 Recommended: (b) primary, (a) as low-effort opt-in via
 `--likelihood-backend=beagle`. **Decision point for user (§10).**
 
-### F5.4 Plugin system (L)
+### F5.5 Plugin system (L)
 The user's verbatim requirement: "BEAST-like plugin system for
 registering additional parameters and kernels for sampling them
 (e.g. Ka/Ks)".
@@ -516,7 +526,7 @@ export interface ParameterPlugin {
 Plugins register at startup via a `plugins/` directory or
 explicit `--plugin path/to/plugin.ts` flags.
 
-### F5.5 Adaptive operator scaling (S)
+### F5.6 Adaptive operator scaling (S)
 Per Atchadé-Roberts-Rosenthal (cf. existing
 `AtchadeRobertsRosenthal2011` entry): adaptive during burn-in,
 fixed after (to preserve detailed balance). Target acceptance
@@ -524,21 +534,21 @@ fixed after (to preserve detailed balance). Target acceptance
 The user already adopted 0.234 for replica swap-acceptance per
 `replica-ladder-and-kernel-mix-survey.md`.
 
-### F5.6 Auto-tuning of operator weights (M)
+### F5.7 Auto-tuning of operator weights (M)
 Operator weights affect ESS-per-second (per `replica-ladder-
 and-kernel-mix-survey.md` §3, the figure of merit is
 `ESS_LL_per_second`). An adaptive scheme that periodically
 re-allocates weight to higher-yield operators during burn-in
 reduces the "tune your operators" friction.
 
-### F5.7 IUPAC ambiguity codes and missing data (S)
+### F5.8 IUPAC ambiguity codes and missing data (S)
 Standard handling: leaf vector at an ambiguity-coded site is
 the indicator over compatible residues; missing data (`-`,
 `?`, `N`) is the uniform indicator (marginalises over residue).
 Felsenstein-pruning handles this naturally. Verify and complete
 the current code paths.
 
-### F5.8 Codon-aware (frame-preserving) indel mode (M, ties to F2.3)
+### F5.9 Codon-aware (frame-preserving) indel mode (M, ties to F2.3)
 Per F2.3: indels in multiples of 3 codons; the TKF92 model is
 codon-alphabet. Default-off flag, with explicit "only meaningful
 for protein-coding alignments" warning.

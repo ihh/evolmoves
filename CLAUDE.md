@@ -41,6 +41,21 @@ EvolMoves implements a Markov Chain Monte Carlo (MCMC) kernel for joint Bayesian
 - Implement subtree realignment, subtree prune-and-regraft (SPR/SPRA), and other MCMC moves
 - Provide a reference implementation in TypeScript with comprehensive tests
 
+## Implementation tier hierarchy (project-local override)
+
+**The global "Reference Algorithm Implementation Standard" in `~/.claude/CLAUDE.md` lists JAX as the primary reference tier.  For EvolMoves specifically, that ordering is amended (2026-06-04).**  The rationale: EvolMoves's MCMC kernel does not need autodiff, our accessibility goal is best served by JS not Python, and Rust+`wgpu` lets a single WGSL kernel source run from TS-in-browser, TS-in-Node, AND Rust natively — collapsing the GPU-portability advantage that previously justified JAX-as-primary.
+
+**EvolMoves tier hierarchy:**
+
+| Role | Implementation | Status |
+|---|---|---|
+| **Definitive correctness reference** | **TypeScript** | The LaTeX-spec-faithful implementation.  The arbiter when tiers disagree.  Runs everywhere via Node / browser. |
+| **Production acceleration (paired)** | **WebGPU/WGSL** + **Rust+WASM** | Together they cover all hardware/browser combinations: GPU when available, CPU fallback otherwise.  Both validated against TS.  One WGSL shader source runs from all three hosts (TS-in-browser, TS-in-Node, Rust+wgpu). |
+| **Research / batch / TPU port** | **JAX** | Optional.  For users who need autograd, TPU access, or to extend the model from a Python notebook.  Not on the critical path; not the definitive reference. |
+| **Native-Rust CLI** | (deferred) | A single-binary CLI is a downstream consumer of the Rust crate if a deployment niche demands it.  Currently deferred — the BEAST/RevBayes-competitiveness roadmap eats far more engineering effort than the CLI alone. |
+
+See `doc/plans/{rust-port.md, webgpu-port.md, jax-port.md, competitive-platform-roadmap.md}` for the per-tier plans.  The project's correctness audit chain runs **TS → Rust (f64) → WGSL (f32 + log-rescale)**, not TS → JAX.
+
 ## LaTeX is the definitive specification — DO NOT EDIT WITHOUT EXPLICIT PERMISSION
 
 `doc/tex/main.tex` is the **authoritative algorithmic specification** for this
