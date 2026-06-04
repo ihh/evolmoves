@@ -1,0 +1,27 @@
+{
+    "name": "survey-E2c-8leaf-k0.9-no-ladder",
+    "description": "Survey Phase E.2c: 8-leaf DNA κ=0.9 (λ=0.45, μ=0.5), no ladder. Intermediate κ value between E.2a (0.7) and D.3 (0.98); fills in the κ-sweep.",
+    "R": 4,
+    "nLeaves": 8,
+    "treeHeight": 1.0,
+    "lambda": 0.45,
+    "mu": 0.5,
+    "r": 0.5,
+    "numIterations": 5000,
+    "burnIn": 1000,
+    "thinning": 50,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.5,
+        "branchSlide": 0.5
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.5,
+    "seedBase": 20260604,
+    "numChains": 8,
+    "numDisplacedChains": 4,
+    "initPerturbationMoves": 5
+}
