@@ -24,7 +24,7 @@ import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping, Alphabet } from '../sequence';
 import { withCallCount, fastForwardRNG } from '../rng';
 import { SampleSubtree, AlignSubtree, logAlignNodesProb, AlignNodes } from '../mcmc';
-import { GetTreeNodes } from '../tree';
+import { GetTreeNodes, makeBranchKey, parseBranch } from '../tree';
 import { logHistoryRootPSWM } from '../felsenstein';
 
 function dnaParams(lambda: number, mu: number, r: number, alphabet: Alphabet): TKF92Params {
@@ -271,7 +271,7 @@ describe('Deg-iter context-replay diagnostic', () => {
         console.log(`\nAlignments (at any shared branch like 2,4 or 1,4):`);
         const branches = new Set([...hmF_sampler.tree, ...hmF_eval.tree, ...hmR_eval.tree]);
         for (const bk of branches) {
-            const [a, b] = bk.split(',').map(Number);
+            const [a, b] = parseBranch(bk);
             const pwF_samp = hmF_sampler.pairwise.get(a, b);
             const pwF_eval = hmF_eval.pairwise.get(a, b);
             const pwR_eval = hmR_eval.pairwise.get(a, b);
@@ -294,7 +294,7 @@ describe('Deg-iter context-replay diagnostic', () => {
 
         const { StatePathToPairAlign } = require('../hmm');
         const { TKF92JointPairHMM: JJH } = require('../tkf');
-        const jhmm = new JJH(params, fwdH0.branchLength.get(`${Math.min(fwdM, fwdX)},${Math.max(fwdM, fwdX)}`));
+        const jhmm = new JJH(params, fwdH0.branchLength.get(makeBranchKey(fwdM, fwdX))!);
         const guidepair_h2 = StatePathToPairAlign(jhmm, psi_mx_init);
 
         // (a) log_h2_F = density at h^0_F (the kernel's current formula):
@@ -332,7 +332,7 @@ describe('Deg-iter context-replay diagnostic', () => {
         // history_x for C: just C as a singleton history.  Use the one from forward's deg split.
         const { DeleteBranch: DB } = require('../history');
         const [_a, history_x_C, _b, a_RC_orig] = DB(fwdM, fwdX, fwdH0);  // get the (R,C) alignment from h^0_F
-        const lmx_RC = fwdH0.branchLength.get(`${Math.min(fwdM, fwdX)},${Math.max(fwdM, fwdX)}`);
+        const lmx_RC = fwdH0.branchLength.get(makeBranchKey(fwdM, fwdX));
         // BUT for rev, we'd want (R,C) alignment from h_prime (= rev's source) NOT forward source.
         // Just use h_prime's (R,C) alignment directly.
         const a_RC_hprime = h_prime.pairwise.get(fwdM, fwdX)!;

@@ -2,7 +2,7 @@ import { GetPair, AlignedPos, MSA, MSAColumn, ColumnNodes, ColumnResidues, parse
 import { History, BuildMSA, parseTreeAndMSA } from '../history';
 import { PairwiseAlignment, PairwiseAlignmentMap } from '../pairalign';
 import { Sequence, SeqLen, SeqLenMap, NodeSymMap, symbolsToSequence, lookupSymIndex, Alphabet, SymIndex, SeqPos } from '../sequence';
-import { BranchKey, Node } from '../tree';
+import { BranchKey, Node, makeBranchKey } from '../tree';
 
 import * as path from 'path';
 import { readFileSync } from 'fs';
@@ -60,7 +60,7 @@ describe('MSA types and functions', () => {
 
   test('BuildMSA produces correct columns for ungapped, 0-based sequences', () => {
     const nodes = [1, 2, 3];
-    const tree = new Set(['1,2', '2,3']);
+    const tree = new Set([makeBranchKey(1, 2), makeBranchKey(2, 3)]);
     const lengths = new Map<number, number>([
       [1, 3],
       [2, 3],
@@ -70,8 +70,8 @@ describe('MSA types and functions', () => {
     pairwise.set(1, 2, new PairwiseAlignment([[0,0], [1,1]], 3, 2));
     pairwise.set(2, 3, new PairwiseAlignment([[0,0]], 2, 1));
     const branchLength = new Map<BranchKey, number>();
-    branchLength.set('1,2', 0.1);
-    branchLength.set('2,3', 0.2);
+    branchLength.set(makeBranchKey(1, 2), 0.1);
+    branchLength.set(makeBranchKey(2, 3), 0.2);
     const msa = BuildMSA({tree, seqLen: lengths, pairwise,
       nodeName: { nodeToName: new Map<Node,string>(), nameToNode: new Map<string,Node>() },
       seqs: new Map<Node,Sequence>(),

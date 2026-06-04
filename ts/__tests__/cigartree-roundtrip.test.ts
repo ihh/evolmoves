@@ -10,7 +10,7 @@ import { parseTreeAndMSA, isValidHistory } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { TKF92Params } from '../tkf';
-import { parseNewick } from '../tree';
+import { parseNewick, parseBranch, makeBranchKey } from '../tree';
 import { SimulateHistory } from '../simulator';
 import { seededRNG } from '../rng';
 import { makeTKFLogLikelihood } from '../mcmc';
@@ -56,12 +56,12 @@ describe('cigartree round-trip', () => {
 
         // Each branch's length and CIGAR match.
         for (const bk of original.tree) {
-            const [a, b] = bk.split(',').map(Number);
+            const [a, b] = parseBranch(bk);
             const nameA = original.nodeName.nodeToName.get(a)!;
             const nameB = original.nodeName.nodeToName.get(b)!;
             const aR = restored.nodeName.nameToNode.get(nameA)!;
             const bR = restored.nodeName.nameToNode.get(nameB)!;
-            const bkR = aR < bR ? `${aR},${bR}` : `${bR},${aR}`;
+            const bkR = makeBranchKey(aR, bR);
             expect(restored.tree.has(bkR)).toBe(true);
             expect(restored.branchLength.get(bkR)).toBeCloseTo(original.branchLength.get(bk)!, 12);
             // Pairs should match exactly.

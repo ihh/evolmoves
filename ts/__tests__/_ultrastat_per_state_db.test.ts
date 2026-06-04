@@ -182,7 +182,7 @@ function branchLengthBin(h: History, precision: number): string {
         const binned = Math.round(l / precision) * precision;
         lens.push([bk, binned]);
     }
-    lens.sort((a, b) => a[0].localeCompare(b[0]));
+    lens.sort((a, b) => a[0] - b[0]);
     return lens.map(([bk, l]) => `${bk}=${l.toFixed(4)}`).join(',');
 }
 

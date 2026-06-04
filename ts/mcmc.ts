@@ -1,6 +1,6 @@
 import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle, logSumExp, Util } from "./mathutil";
 import { PairwiseAlignment } from "./pairalign";
-import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, BranchLength, GetTreeNodes, makeBranchKey, degree  } from "./tree";
+import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, BranchLength, GetTreeNodes, makeBranchKey, serializeBranchKey, degree  } from "./tree";
 import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
 import { MSA, ColumnResidues, GetPair } from "./msa";
 import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
@@ -1511,10 +1511,10 @@ export function AlignSubtree(
 
   // Auxiliary records for the diagnostic: subtree choice + leaf
   // ordering + initial ψ paths + per-iter sub-move records.
-  const subtreeBranchesArr = [...subtreeToRealign].sort();
+  const subtreeBranchesArr = [...subtreeToRealign].sort((a, b) => a - b).map(serializeBranchKey);
   const initialSampledPathsArr: Array<[string, SmideStatePath]> = [];
   for (const [bk, path] of sampledPaths.entries()) {
-    initialSampledPathsArr.push([bk, [...path]]);
+    initialSampledPathsArr.push([serializeBranchKey(bk), [...path]]);
   }
   initialSampledPathsArr.sort((a, b) => a[0].localeCompare(b[0]));
   let nStdIters = 0, nDegIters = 0;

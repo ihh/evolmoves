@@ -17,7 +17,7 @@ import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping, Alphabet } from '../sequence';
 import { mersenneTwisterRNG } from '../rng';
-import { SubtreeBranches } from '../tree';
+import { SubtreeBranches, serializeBranchKey } from '../tree';
 
 function dnaParams(lambda: number, mu: number, r: number, alphabet: Alphabet): TKF92Params {
     const mapping = createDummyAlphabetMapping(alphabet);
@@ -29,10 +29,12 @@ function dnaParams(lambda: number, mu: number, r: number, alphabet: Alphabet): T
 }
 
 function serBranchPaths(bp: any): string {
-    // bp.paths is a Map<string, SmideStatePath>.  Serialize sorted by branch key.
+    // Serialize sorted by branch key.  Use the human-readable "lo,hi"
+    // form (via serializeBranchKey) so the per-key parsing below can
+    // reconstruct the (a, b) pair.
     const entries: string[] = [];
     for (const [bk, path] of bp.paths.entries()) {
-        entries.push(`${bk}:${[...path].join(',')}`);
+        entries.push(`${serializeBranchKey(bk)}:${[...path].join(',')}`);
     }
     return entries.sort().join('|');
 }
