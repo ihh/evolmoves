@@ -1,0 +1,27 @@
+{
+    "name": "survey-E3a-8leaf-k0.98-no-ladder-long",
+    "description": "Survey Phase E.3a: 8-leaf DNA κ=0.98, NO ladder, numIterations=10000 (2× E.1a), burnIn=2000 (2× E.1a). R=6 paired with E.3b. Tests whether displaced-chain pTopo saturates with longer mixing time — distinguishes 'kernel can mix but needs more time' from 'kernel has a fundamental mode-bridging bottleneck'.",
+    "R": 6,
+    "nLeaves": 8,
+    "treeHeight": 1.0,
+    "lambda": 0.49,
+    "mu": 0.5,
+    "r": 0.5,
+    "numIterations": 10000,
+    "burnIn": 2000,
+    "thinning": 50,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.5,
+        "branchSlide": 0.5
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.5,
+    "seedBase": 20260605,
+    "numChains": 8,
+    "numDisplacedChains": 4,
+    "initPerturbationMoves": 5
+}
