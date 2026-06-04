@@ -16,11 +16,12 @@ each with a distinct role — they are complementary, not redundant:
 | **Rust → WASM + native CPU** (this plan) | Faster CPU than V8 from TS; **universal CPU fallback in browsers without WebGPU**; future native CLI / server / library | Web UIs that can't use GPU; production users; embedders |
 | **WGSL / WebGPU** (separate plan: `webgpu-port.md`) | GPU acceleration via the same shader source from TS, Node, **and Rust** (`wgpu` crate) | Browser GPU users, server GPU users, Rust host calling WGSL |
 
-JAX is the "primary reference" in the global reference-algorithm
-standard, but for the MCMC kernel that EvolMoves cares about, the TS
-implementation is the **definitive correctness oracle** — it
-implements every algorithm in the LaTeX spec and is the
-de-facto-canonical implementation today.
+The global "reference algorithm" standard lists JAX first.  EvolMoves
+overrides that — see `CLAUDE.md` §"Implementation tier hierarchy".
+For this project the **TypeScript implementation is the definitive
+correctness reference**.  Rust validates against TS; WGSL validates
+against TS (and Rust); JAX is an optional research/extensibility
+port, not on the critical correctness path.
 
 **Immediate goal (this plan):** WASM-acceleration callable from TS so
 the same MCMC kernel runs faster everywhere — in-browser, in Node, in

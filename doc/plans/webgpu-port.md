@@ -5,20 +5,24 @@ Status: draft (2026-06-04).  Companion docs: `experimental-plan.md`,
 
 ## 1. Hierarchy and role of this tier
 
-EvolMoves now has three planned acceleration tiers in addition to the
-TypeScript reference.  Each plays a distinct role:
+Per the project-local tier hierarchy in `CLAUDE.md` §"Implementation
+tier hierarchy" (which overrides the global "reference algorithm"
+standard for this project), EvolMoves has four implementation tiers
+with distinct roles:
 
 | Tier | Role | Plan |
 |---|---|---|
-| **TypeScript** | Correctness oracle.  Line-for-line LaTeX mirror; every other tier validates against it. | (this repo, `ts/`) |
-| **JAX** | Primary reference per the global reference-algorithm standard.  Differentiable, batched, TPU/Apple-Silicon-friendly.  Use case: training, large-batch posterior-predictive sweeps, gradient-based diagnostics. | `jax-port.md` |
-| **WebGPU (this plan)** | GPU acceleration in **three hosts** sharing **one set of WGSL shader source files**: browser (`navigator.gpu`), Node (`webgpu` npm wrapping Google's Dawn), and Rust (`wgpu` crate).  Use case: per-likelihood GPU acceleration of MCMC inner loops, deployable as a browser-native demo + server-side accelerator. | this document |
-| **Rust → WASM + native CPU** | Universal CPU fallback (in-browser when no WebGPU; native CLI when no GPU).  Single-crate dual-target. | `rust-port.md` |
+| **TypeScript** | **Definitive correctness reference.**  Line-for-line LaTeX mirror; every other tier validates against it. | (this repo, `ts/`) |
+| **WebGPU (this plan)** | **Production GPU acceleration.**  Three hosts share one set of WGSL shader source files: browser (`navigator.gpu`), Node (`webgpu` npm wrapping Google's Dawn), and Rust (`wgpu` crate).  Paired with Rust+WASM (below) — together they cover all hardware/browser combinations. | this document |
+| **Rust → WASM + native CPU** | **Production CPU acceleration + universal fallback.**  Same crate compiles to WASM (in-browser CPU fallback when WebGPU absent; faster TS-equivalent everywhere) and native CLI/server (when GPU unavailable).  Single-crate dual-target. | `rust-port.md` |
+| **JAX** | **Research / extensibility port.**  Optional.  For users who need autograd, TPU access, or to extend the model from a Python notebook.  Not on the critical correctness path; not the definitive reference. | `jax-port.md` |
 
-The four tiers are complementary, not redundant.  TS stays the
-oracle; JAX is where new algorithms land and where TPU/batch
-workloads run; WebGPU is the GPU path that works everywhere; Rust is
-the fast CPU baseline + WebGPU's fallback when no GPU is present.
+The four tiers are complementary by design.  TS is the arbiter when
+tiers disagree.  WebGPU + Rust together are the **production
+acceleration** path: WebGPU when a GPU is available, Rust+WASM
+otherwise.  JAX is optional and parallel to the production path,
+serving the research/TPU/notebook audience that the production path
+doesn't naturally cover.
 
 **Why a WebGPU tier rather than CUDA-through-JAX + WebGL-through-TS?**
 Without a shared shader source the user would maintain two GPU code

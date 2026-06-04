@@ -1,27 +1,48 @@
-# JAX port: primary reference implementation, GPU-accelerated DP kernels
+# JAX port: research / extensibility implementation, GPU-accelerated DP kernels
 
 Status: draft (revised 2026-06-04).  Companion docs:
-`experimental-plan.md`, `rust-port.md`.
+`experimental-plan.md`, `rust-port.md`, `webgpu-port.md`,
+`competitive-platform-roadmap.md`.
 
-## 1. Tier in the reference-algorithm hierarchy
+## 1. Tier in the EvolMoves implementation hierarchy
 
-Per the project's reference-algorithm standard, **JAX is the primary
-reference implementation** for EvolMoves.  It is the ground truth:
-WebGPU and Rust→WASM tiers validate against JAX, not the other way
-around.
+**The project-local tier hierarchy in `CLAUDE.md` overrides the
+global "reference algorithm" standard.**  Under the global standard,
+JAX would be the primary reference.  For EvolMoves specifically,
+JAX is **not** the primary reference — TypeScript is.  The rationale
+is in `CLAUDE.md` §"Implementation tier hierarchy"; the headline:
+EvolMoves's MCMC kernel doesn't need autodiff, and Rust+`wgpu` now
+lets a single WGSL shader source run from TS-in-browser,
+TS-in-Node, and Rust natively (collapsing the GPU-portability
+advantage that previously justified JAX-as-primary).
 
-The hierarchy is:
-1. **JAX (this document)** — differentiable, parallel, JIT-compilable.
-   Use as oracle for every other tier.
-2. **WebGPU** — browser-native GPU; matches the JAX API as closely as
-   possible.
-3. **Rust → WASM + native CPU** — fallback and production single-
-   binary backend; see `rust-port.md`.
+EvolMoves's four-tier hierarchy:
 
-This is *not* an optional or third-tier port.  The JAX implementation
-is where new algorithms and bug fixes land first; TS continues to
-serve as a TypeScript reference that mirrors LaTeX line-for-line, and
-the other tiers track JAX.
+| Tier | Role | Status |
+|---|---|---|
+| **TypeScript** | Definitive correctness reference (LaTeX-spec-faithful).  Arbiter when tiers disagree. | Production-active |
+| **WebGPU/WGSL + Rust+WASM** | Production acceleration, paired.  Cover all hardware/browser combinations. | Planning + first kernels |
+| **JAX (this plan)** | Research / extensibility port.  Optional; not on the critical correctness path. | Planning |
+| Native-Rust CLI | Deferred until a deployment niche demands it. | Deferred |
+
+### When is the JAX port worth doing?
+
+1. **TPU-only users.** Researchers running large-scale MCMC on TPU
+   (Anthropic/Google etc.).  Niche but real.  Neither WebGPU nor
+   Rust+wgpu currently targets TPU.
+2. **Researchers extending the model.** New mixture models, codon
+   models, alternative indel processes — easier to prototype in a
+   JAX-friendly Colab notebook than to write WGSL.  Also easier to
+   add gradient-based parameter inference later (we don't need it
+   for the MCMC kernel, but a future variational / MAP extension
+   could).
+3. **As a sanity check.** Independent third implementation that
+   sometimes catches bugs the TS reference and the Rust port both
+   share.  Less compelling now that WebGPU + Rust + TS already give
+   us a three-way diff.
+
+The JAX port is **not** required for the production deployment of
+the MCMC kernel.  It's a parallel research/extensibility track.
 
 ## 2. What to port first (kernel priorities)
 
@@ -76,19 +97,19 @@ in tree-traversal helpers** (`parseBranch` 22 %, `buildDirectedMap`
 full-tree BFS rebuilds.  The four numerical kernels above account
 for only ~25 % at this small-tree workload.
 
-The user is in the middle of a TS-only refactor to flatten this
-(pack `BranchKey` to a number, memoise `buildDirectedMap`).  These
-changes leave the JAX port surface unchanged.  But the implication
-for the JAX port is the same as for the Rust port: at small
-sequence lengths the tree-traversal overhead dominates and the
-JAX kernels save little wall-clock.  At protein-scale lengths
+The TS tree-traversal refactor landed 2026-06-04 (`BranchKey`
+packed to a number, `buildDirectedMap` memoised — 1.83× wall-clock
+win, kernels now ~50% of CPU).  At protein-scale lengths
 (`L ≳ 300`, `M ≳ 500`), the four numerical kernels become the
-dominant cost and the JAX port becomes the primary lever.
+dominant cost and any acceleration tier (JAX, WebGPU, or
+Rust+WASM) is a meaningful lever — though the production
+acceleration path is WebGPU + Rust+WASM, not JAX (see §1).
 
-The JAX port should still proceed in parallel with the TS overhead
-fix.  The kernel-level wins are independent and complementary; the
-JAX port also delivers the reference-tier guarantees (differentiable,
-GPU-parallel, JIT-compilable) that the TS port cannot.
+The JAX port still delivers value for TPU users, ML-extensibility
+researchers, and as a sanity check.  The kernel-level wins are
+independent of and complementary to the WebGPU + Rust path; the
+JAX port also offers properties (differentiable, GPU-parallel,
+JIT-compilable, TPU-targetable) that the TS port cannot.
 
 ## 4. Typing toolchain
 
