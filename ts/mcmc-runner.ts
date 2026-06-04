@@ -495,7 +495,9 @@ function tryAlignSubtree(
     // move-rejection except for causes explicitly on our radar), surface
     // it immediately.
     if (!isValidHistory(proposed)) {
-        throw new Error(`AlignSubtree returned an invalid history (kernel bug); silent reject would break detailed balance.`);
+        const reasons: string[] = [];
+        isValidHistory(proposed, { logger: m => reasons.push(m) });
+        throw new Error(`AlignSubtree returned an invalid history (kernel bug); silent reject would break detailed balance. Reasons: [${reasons.join('; ')}]`);
     }
 
     // NaN logHR silently auto-rejects (any NaN comparison is false), which
@@ -706,7 +708,9 @@ function tryPruneGraftMove(
             throw e;
         }
         if (!isValidHistory(result.h_prime)) {
-            throw new Error(`PruneGraftAlign returned an invalid history (kernel bug); silent reject would break detailed balance.`);
+            const reasons: string[] = [];
+            isValidHistory(result.h_prime, { logger: m => reasons.push(m) });
+            throw new Error(`PruneGraftAlign returned an invalid history (kernel bug); silent reject would break detailed balance. Reasons: [${reasons.join('; ')}]`);
         }
         const logAccept = result.logHastingsRatio + logLengthCorrection;
         if (Number.isNaN(logAccept)) {
@@ -721,7 +725,9 @@ function tryPruneGraftMove(
             rng, i, j, x, l, n, history, l_lm, l_mx, params
         );
         if (!isValidHistory(result.h_prime)) {
-            throw new Error(`PruneGraft returned an invalid history (kernel bug); silent reject would break detailed balance.`);
+            const reasons: string[] = [];
+            isValidHistory(result.h_prime, { logger: m => reasons.push(m) });
+            throw new Error(`PruneGraft returned an invalid history (kernel bug); silent reject would break detailed balance. Reasons: [${reasons.join('; ')}]`);
         }
         const logAccept = result.logHastingsRatio + logLengthCorrection;
         if (Number.isNaN(logAccept)) {

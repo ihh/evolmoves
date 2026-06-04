@@ -42,9 +42,9 @@ export type History = {
  * @returns True if the History is valid, false otherwise
  */
 const defaultIsValidHistoryOpts = { requireBinaryTree: false, logWarnings: false };
-export function isValidHistory(history: History, opts: { requireBinaryTree?: boolean, logWarnings?: boolean } = {}): boolean {
+export function isValidHistory(history: History, opts: { requireBinaryTree?: boolean, logWarnings?: boolean, logger?: (msg: string) => void } = {}): boolean {
   opts = {...defaultIsValidHistoryOpts, ...opts};
-  const log = opts.logWarnings ? console.warn : () => {};
+  const log = opts.logger ? opts.logger : (opts.logWarnings ? console.warn : () => {});
   try {
     const { tree, branchLength, nodeName, seqs, seqLen, pairwise } = history;
     
