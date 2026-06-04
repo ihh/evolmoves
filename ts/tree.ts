@@ -14,14 +14,29 @@ export type Branch = [Node, Node];
 
 // We need maps from branches to some objects (branch lengths & pairwise alignments).
 // For these maps, we require that the branches are in canonical form, i.e., (i,j) where i < j.
-// JavaScript does not allow arbitrary types as key indices, so we use a string representation:
+//
+// Encoding: a BranchKey is a packed JS number, `lo * 2^26 + hi` where `lo =
+// min(i, j)` and `hi = max(i, j)`.  IEEE-754 doubles can represent integers
+// exactly up to 2^53, so 26 bits per node (67M nodes per side) leaves
+// comfortable headroom.  Numbers are value-equal Map/Set keys with hashing
+// proportional to one float compare — far cheaper than the previous "i,j"
+// string keys whose parse cost dominated MCMC wall-clock at small leaf
+// counts (profile 2026-06-04: parseBranch ~22% of CPU).
+//
+// The branded `BranchKey` type prevents arithmetic on keys at compile
+// time; if you need the components, call `parseBranch`.
+
+const NODE_BITS = 26;
+const NODE_SHIFT = 1 << NODE_BITS;     // 67108864
+const NODE_MASK = NODE_SHIFT - 1;      // 67108863
+const NODE_MAX = NODE_MASK;            // max node index supported
 
 /**
- * String representation "i,j" of an undirected branch in canonical form (that is, with i<j).
- * Example: "3,5" is the canonical representation of an undirected branch between nodes 3 and 5.
- * (And therefore, by definition, it is also the canonical representation of an undirected branch between nodes 5 and 3.)
+ * Packed-integer representation of an undirected branch in canonical
+ * form (smaller node first).  Two branches are equal iff their packed
+ * integers compare equal — works directly as a Map/Set key.
  */
-export type BranchKey = string; // string representation "i,j" of a branch in canonical form (so i<j), e.g. "3,5"
+export type BranchKey = number & { readonly __branchKeyBrand: unique symbol };
 
 /**
  * Represents a phylogenetic tree as a set of canonical-form branches.
@@ -39,28 +54,56 @@ export type BranchLength = Real; // Length of a branch, often interpreted as tim
 export type BranchLengthMap = Map<BranchKey, BranchLength>; // Maps BranchKey to branch length
 
 /**
- * Returns the canonical representation of an unordered branch.
- * 
- * Ensures that the smaller node index comes first in the string representation.
- * This is essential for consistent storage and retrieval in maps.
- * 
- * @param i First node
- * @param j Second node
- * @returns Canonical string representation of the branch
+ * Returns the canonical packed-integer representation of an unordered
+ * branch.  Smaller node index becomes the high-order bits, so two
+ * branches `(i,j)` and `(j,i)` produce the same key.
+ *
+ * @param i First node (must be in [0, 2^26-1])
+ * @param j Second node (must be in [0, 2^26-1])
+ * @returns Packed-integer BranchKey
  */
 export function makeBranchKey(i: Node, j: Node): BranchKey {
-  return i < j ? `${i},${j}` : `${j},${i}`;
+  const lo = i < j ? i : j;
+  const hi = i < j ? j : i;
+  // Bounds are checked once per construction; the alternative would be to
+  // silently truncate, which can mask phylogenetic-tree-construction bugs.
+  if (lo < 0 || hi > NODE_MAX || !Number.isInteger(lo) || !Number.isInteger(hi)) {
+    throw new Error(`makeBranchKey: node indices must be integers in [0, ${NODE_MAX}]; got (${i}, ${j})`);
+  }
+  return (lo * NODE_SHIFT + hi) as BranchKey;
 }
 
 /**
- * Parses a canonical branch string back into a Branch tuple.
- * 
- * @param b Canonical branch string (e.g., "3,5")
- * @returns Branch tuple [i, j] where i and j are node indices
+ * Decodes a BranchKey into its node-index components.
+ *
+ * @param b Packed BranchKey
+ * @returns Branch tuple [lo, hi] where lo < hi
  */
 export function parseBranch(b: BranchKey): Branch {
-  const [i, j] = b.split(",").map(Number);
-  return [i, j];
+  const lo = Math.floor(b / NODE_SHIFT);
+  const hi = b - lo * NODE_SHIFT;
+  return [lo, hi];
+}
+
+/**
+ * Serialise a BranchKey to a human-readable string `"lo,hi"`.  Used at
+ * IO boundaries (JSON snapshots, debug output) where the packed integer
+ * would be cryptic.  Inverse: `deserializeBranchKey`.
+ */
+export function serializeBranchKey(b: BranchKey): string {
+  const lo = Math.floor(b / NODE_SHIFT);
+  const hi = b - lo * NODE_SHIFT;
+  return `${lo},${hi}`;
+}
+
+/**
+ * Parse a `"lo,hi"` string back into a BranchKey.  Inverse of
+ * `serializeBranchKey`.  Tolerates either order of the two integers
+ * (re-canonicalises).
+ */
+export function deserializeBranchKey(s: string): BranchKey {
+  const [i, j] = s.split(',').map(Number);
+  return makeBranchKey(i, j);
 }
 
 /**
@@ -510,9 +553,12 @@ export function treeToNewick(
       result += '(' + childStrings.join(',') + ')';
     }
     result += nodeNames[node];
-    const length = branchLengths.get(makeBranchKey(node, Parent(node, T, root) ?? -1));
-    if (length !== undefined) {
-      result += `:${length}`;
+    const parent = Parent(node, T, root);
+    if (parent !== null) {
+      const length = branchLengths.get(makeBranchKey(node, parent));
+      if (length !== undefined) {
+        result += `:${length}`;
+      }
     }
     return result;
   }

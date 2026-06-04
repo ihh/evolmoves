@@ -24,7 +24,7 @@ test('precomputeFelsensteinParams computes log matrix exponentials and inverted 
     [makeBranchKey(2, 3), 1.0],
   ]);
 
-  const tree = new Set(['1,2', '2,3']);
+  const tree = new Set([makeBranchKey(1, 2), makeBranchKey(2, 3)]);
 
   const { branchMatrixLogExponentials, invertedObservationMap, postorderNodes } = precomputeFelsensteinParams(
     rateMatrix,
@@ -62,7 +62,7 @@ test('precomputeFelsensteinParams computes maxNode and maxSymIndex', () => {
     [makeBranchKey(2, 3), 1.0],
   ]);
 
-  const tree = new Set(['1,2', '2,3']);
+  const tree = new Set([makeBranchKey(1, 2), makeBranchKey(2, 3)]);
 
   const { maxNode, maxSymIndex } = precomputeFelsensteinParams(rateMatrix, branchLengths, tree, 1);
 
@@ -85,7 +85,7 @@ test('precomputeFelsensteinParams computes parent-to-children map', () => {
     [makeBranchKey(2, 4), 1.0],
   ]);
 
-  const tree: Tree = new Set(['1,2', '2,3', '2,4']);
+  const tree: Tree = new Set([makeBranchKey(1, 2), makeBranchKey(2, 3), makeBranchKey(2, 4)]);
 
   const { parentToChildrenMap } = precomputeFelsensteinParams(rateMatrix, branchLengths, tree, 1);
 
@@ -204,7 +204,7 @@ test('precomputeFelsensteinParams logPi matches log equilibrium probabilities', 
     [makeBranchKey(1, 2), 0.5],
     [makeBranchKey(2, 3), 1.0],
   ]);
-  const tree = new Set(['1,2', '2,3']);
+  const tree = new Set([makeBranchKey(1, 2), makeBranchKey(2, 3)]);
 
   const params = precomputeFelsensteinParams(rateMatrix, branchLengths, tree, 1);
   const eqmProbs = rateMatrix.getEqmProbs();
