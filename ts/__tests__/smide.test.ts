@@ -492,6 +492,123 @@ describe('SMIDE HMM Tests', () => {
     });
   });
 
+  describe('SmideForwardMatrix empty-sequence edge cases', () => {
+    // These are exactly the cases where subtle off-by-one bugs hide:
+    // the index ranges in the Forward recurrence are different at
+    // i = 0 (no D transitions can fire), j = 0 (no I transitions can
+    // fire), and the (0, 0) cell's S → E shortcut.  Pair-HMM
+    // implementations have historically had bugs here that show up
+    // only deep into MCMC chains.  Keep these tiny, analytic, and
+    // tied to the SMIDE conventions exactly.
+
+    /** Analytic expected log Forward for an empty pair (Lx = Ly = 0).
+     *  Only path is S → E. */
+    function expectedLogZ_empty(hmm: SmidePairHMM): Real {
+      const lt = hmm.getLogTransitionMatrix();
+      return lt[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateE];
+    }
+
+    /** Analytic expected log Forward for ancestor-only (Lx > 0, Ly = 0).
+     *  Only path is S → D^Lx → E.  Internal log F[Lx, 0, E] = log_trans[S→D] +
+     *  (Lx - 1) · log_trans[D→D] + log_trans[D→E]; total adds logDelTotal
+     *  (with one-hot x: sum of log_del[x_i]) and logInsTotal = 0. */
+    function expectedLogZ_emptyDescendant(hmm: SmidePairHMM, x: LogProfile): Real {
+      const lt = hmm.getLogTransitionMatrix();
+      const Lx = x.length;
+      if (Lx === 0) throw new Error('use expectedLogZ_empty for both-empty');
+      let internal = lt[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateD];
+      for (let i = 1; i < Lx; i++) {
+        internal += lt[SmideStateIndex.SmideStateD][SmideStateIndex.SmideStateD];
+      }
+      internal += lt[SmideStateIndex.SmideStateD][SmideStateIndex.SmideStateE];
+
+      // logDelTotal: sum_i logsumexp_k (x[i][k] + log_del[k]).  For
+      // one-hot x[i] at symbol s_i, that's log_del[s_i].
+      const logEmit = hmm.getLogEmissionFunction();
+      const alphSize = hmm.getAlphabet().length;
+      let logDelTotal = 0;
+      for (let i = 0; i < Lx; i++) {
+        // Each row of x is one-hot or a general LogProfile; reduce
+        // via the canonical logsumexp.
+        let acc = -Infinity;
+        for (let k = 0; k < alphSize; k++) {
+          const v = x[i][k] + logEmit(SmideStateIndex.SmideStateD, k, null);
+          if (v <= -Infinity) continue;
+          if (acc <= -Infinity) { acc = v; continue; }
+          const m = Math.max(acc, v);
+          acc = m + Math.log(Math.exp(acc - m) + Math.exp(v - m));
+        }
+        logDelTotal += acc;
+      }
+      return internal + logDelTotal;
+    }
+
+    /** Analytic expected log Forward for descendant-only (Lx = 0, Ly > 0).
+     *  Symmetric to expectedLogZ_emptyDescendant. */
+    function expectedLogZ_emptyAncestor(hmm: SmidePairHMM, y: LogProfile): Real {
+      const lt = hmm.getLogTransitionMatrix();
+      const Ly = y.length;
+      if (Ly === 0) throw new Error('use expectedLogZ_empty for both-empty');
+      let internal = lt[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateI];
+      for (let j = 1; j < Ly; j++) {
+        internal += lt[SmideStateIndex.SmideStateI][SmideStateIndex.SmideStateI];
+      }
+      internal += lt[SmideStateIndex.SmideStateI][SmideStateIndex.SmideStateE];
+
+      const logEmit = hmm.getLogEmissionFunction();
+      const alphSize = hmm.getAlphabet().length;
+      let logInsTotal = 0;
+      for (let j = 0; j < Ly; j++) {
+        let acc = -Infinity;
+        for (let k = 0; k < alphSize; k++) {
+          const v = y[j][k] + logEmit(SmideStateIndex.SmideStateI, null, k);
+          if (v <= -Infinity) continue;
+          if (acc <= -Infinity) { acc = v; continue; }
+          const m = Math.max(acc, v);
+          acc = m + Math.log(Math.exp(acc - m) + Math.exp(v - m));
+        }
+        logInsTotal += acc;
+      }
+      return internal + logInsTotal;
+    }
+
+    it('both empty: log Forward = log_trans[S → E]', () => {
+      const hmm = createTestHMM();
+      const x: LogProfile = [];
+      const y: LogProfile = [];
+      const env = FullEnvelope(0, 0, hmm.getNumStates());
+      const fwd = new SmideForwardMatrix(hmm, x, y, env);
+      const expected = expectedLogZ_empty(hmm);
+      expect(fwd.getLogForward()).toBeCloseTo(expected, 12);
+    });
+
+    it('empty descendant: log Forward = D-cascade + logDelTotal', () => {
+      const hmm = createTestHMM();
+      const x: LogProfile = createLogProfile([0, 1, 0]); // syms A, C, A
+      const y: LogProfile = [];
+      const env = FullEnvelope(x.length, 0, hmm.getNumStates());
+      const fwd = new SmideForwardMatrix(hmm, x, y, env);
+      const expected = expectedLogZ_emptyDescendant(hmm, x);
+      expect(fwd.getLogForward()).toBeCloseTo(expected, 12);
+      // Sanity: log Forward at (Lx, 0, M) and (Lx, 0, I) must be -∞.
+      expect(fwd.getLogF(x.length, 0, SmideStateIndex.SmideStateM)).toBe(-Infinity);
+      expect(fwd.getLogF(x.length, 0, SmideStateIndex.SmideStateI)).toBe(-Infinity);
+    });
+
+    it('empty ancestor: log Forward = I-cascade + logInsTotal', () => {
+      const hmm = createTestHMM();
+      const x: LogProfile = [];
+      const y: LogProfile = createLogProfile([2, 3]); // syms G, T
+      const env = FullEnvelope(0, y.length, hmm.getNumStates());
+      const fwd = new SmideForwardMatrix(hmm, x, y, env);
+      const expected = expectedLogZ_emptyAncestor(hmm, y);
+      expect(fwd.getLogForward()).toBeCloseTo(expected, 12);
+      // Sanity: log Forward at (0, Ly, M) and (0, Ly, D) must be -∞.
+      expect(fwd.getLogF(0, y.length, SmideStateIndex.SmideStateM)).toBe(-Infinity);
+      expect(fwd.getLogF(0, y.length, SmideStateIndex.SmideStateD)).toBe(-Infinity);
+    });
+  });
+
   describe('TransposeSmideStatePath', () => {
     it('should correctly reverse time by flipping Insert and Delete states', () => {
       const originalPath: SmideStatePath = [
