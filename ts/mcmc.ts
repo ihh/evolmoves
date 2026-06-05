@@ -8,7 +8,7 @@ import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadElim, TriadForwardMatrix
 import { ComposeSmideStatePaths, SmideForwardMatrix, SmideStatePath, TransposeSmideStatePath, SmideStateIndex } from "./smide";
 import { ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
 import { felsensteinMSALogLikelihood } from "./wasm/felsenstein-wasm";
-import { makeSmideForward } from "./wasm/smide-wasm";
+import { makeSmideForward, makeSmideForwardAsync } from "./wasm/smide-wasm";
 
 /**
  * Samples a random subtree from a given tree using a stochastic expansion process.
@@ -883,6 +883,34 @@ export function AlignNodes(
   return [statePath, updatedHistory, logProb];
 }
 
+/** Async variant of `AlignNodes` that uses `makeSmideForwardAsync` —
+ *  the WGSL > WASM > TS selector.  Identical semantics; the only
+ *  difference is the SMIDE Forward DP may run on the GPU when the
+ *  workload-size heuristic permits.  Stochastic traceback stays in TS.
+ *
+ *  Callers in async MCMC runners use this; sync callers use `AlignNodes`. */
+export async function AlignNodesAsync(
+  rng: RandomNumberGenerator,
+  m: Node,
+  x: Node,
+  hm: History,
+  hx: History,
+  lmx: BranchLength,
+  guidepair: PairwiseAlignment,
+  K: Integer,
+  envcoords: PairwiseEnvelopeCoordinates,
+  params: TKF92Params
+): Promise<[SmideStatePath, History, Real]> {
+  const seqm = logHistoryRootPSWM(hm, m, params.sub);
+  const seqx = logHistoryRootPSWM(hx, x, params.sub);
+  const jointHMM = new TKF92JointPairHMM(params, lmx);
+  const forwardMatrix = await makeSmideForwardAsync(jointHMM, seqm, seqx, guidepair, K, envcoords);
+  const { path: statePath, logProb } = forwardMatrix.traceback(rng);
+  const alignment = StatePathToPairAlign(jointHMM, statePath);
+  const updatedHistory = AddBranch(m, x, hm, hx, lmx, alignment);
+  return [statePath, updatedHistory, logProb];
+}
+
 /**
  * Computes the log probability of an alignment between two nodes.
  * 
@@ -976,6 +1004,55 @@ export function logAlignNodesProb(
       `  seqm.length=${seqm.length}, seqx.length=${seqx.length}\n` +
       `  logTransProb=${logTransProb}, logOddsEmit=${logOddsEmit}, internalLogForward=${internalLogForward}`
     );
+  }
+  return result;
+}
+
+/** Async variant of `logAlignNodesProb` — see `AlignNodesAsync` for the
+ *  rationale.  Identical semantics; awaits the Forward DP build. */
+export async function logAlignNodesProbAsync(
+  m: Node,
+  x: Node,
+  history: History,
+  phi_mx: SmideStatePath,
+  guidepair: PairwiseAlignment,
+  K: Integer,
+  envcoords: PairwiseEnvelopeCoordinates,
+  params: TKF92Params
+): Promise<Real> {
+  const [history_m, history_x, l_mx, _a] = DeleteBranch(m, x, history);
+  void _a;
+  const seqm = logHistoryRootPSWM(history_m, m, params.sub);
+  const seqx = logHistoryRootPSWM(history_x, x, params.sub);
+  const jointHMM = new TKF92JointPairHMM(params, l_mx);
+  const forwardMatrix = await makeSmideForwardAsync(jointHMM, seqm, seqx, guidepair, K, envcoords);
+  const logTransProb = logPathTransProb(jointHMM, phi_mx);
+  const alphabetSize = jointHMM.getAlphabet().length;
+  const logEmit = jointHMM.getLogEmissionFunction();
+  const logSub: Real[][] = Array.from({ length: alphabetSize }, (_, i) =>
+    Array.from({ length: alphabetSize }, (_, j) => logEmit(SmideStateIndex.SmideStateM, i, j)));
+  const logDel: Real[] = Array.from({ length: alphabetSize }, (_, i) => logEmit(SmideStateIndex.SmideStateD, i, null));
+  const logIns: Real[] = Array.from({ length: alphabetSize }, (_, j) => logEmit(SmideStateIndex.SmideStateI, null, j));
+  const logOdds: Real[][] = logSub.map((row, i) => row.map((v, j) => v - logDel[i] - logIns[j]));
+  const indices = Array.from({ length: alphabetSize }, (_, i) => i);
+  const xOdds = seqm.map((xi) => indices.map((j) =>
+    logSumExp(indices.map((k) => xi[k] + logOdds[k][j]))));
+  let logOddsEmit = 0;
+  let ix = 0, iy = 0;
+  for (const state of phi_mx) {
+    if (state === SmideStateIndex.SmideStateM) {
+      logOddsEmit += logSumExp(indices.map((k) => xOdds[ix][k] + seqx[iy][k]));
+      ix++; iy++;
+    } else if (state === SmideStateIndex.SmideStateI) {
+      iy++;
+    } else if (state === SmideStateIndex.SmideStateD) {
+      ix++;
+    }
+  }
+  const internalLogForward = forwardMatrix.getLogF(seqm.length, seqx.length, SmideStateIndex.SmideStateE);
+  const result = logTransProb + logOddsEmit - internalLogForward;
+  if (Number.isNaN(result)) {
+    throw new Error(`logAlignNodesProbAsync returned NaN; ${m}->${x}, l_mx=${l_mx}`);
   }
   return result;
 }
