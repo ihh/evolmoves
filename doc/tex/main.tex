@@ -168,6 +168,11 @@
 \newcommand\forwardlikelihood{{\tt ForwardLikelihood}}
 \newcommand\forwardmatrix{{\tt ForwardMatrix}}
 \newcommand\forwardtraceback{{\tt ForwardTraceback}}
+% Linear-space stochastic Forward sampling (\secref{linspace}).
+% Hirschberg-style divide-and-conquer with stochastic midpoint sampling.
+\newcommand\linearspacetraceback{{\tt LinearSpaceTraceback}}
+\newcommand\forwardstrip{{\tt ForwardStrip}}
+\newcommand\reversestrip{{\tt ReverseStrip}}
 \newcommand\restorestates{{\tt RestoreStates}}
 \newcommand\statepathtopairalign{{\tt StatePathToPairAlign}}
 \newcommand\mostprobablestatepath{{\tt MostProbableStatePath}}
@@ -1513,6 +1518,107 @@ $F \equiv \forwardmatrix(\seqx,\seqy,V,M)$}
 \Return $\statepath$, $p$
 \end{algorithmic}
 \end{algorithm}
+
+
+\subsubsection{Linear-space stochastic Forward sampling}
+\seclabel{linspace}
+\index{\linearspacetraceback}
+
+The traceback algorithm of \secref{fwdtrace} requires storage of the
+full Forward matrix, i.e.~$O(\smide \cdot \len_x \cdot \len_y)$
+memory.  For long sequences (proteins of $\sim 300$ residues, or
+genome-scale fragments) this becomes the binding constraint, not
+compute.  The algorithm below produces exact posterior samples from
+the same conditional distribution as \forwardtraceback, but uses only
+$O(\smide \cdot \min(\len_x, \len_y))$ memory --- at the cost of
+roughly $2\times$ compute (the Forward DP runs over each cell at most
+twice across the recursion's geometric series).
+
+Our algorithm is close in spirit to the linear-memory dynamic-
+programming framework of Mikl\'os and Meyer~\cite{MiklosMeyer2005}
+for pair HMMs.  We combine forward/reverse midpoint decompositions in
+the style of Hirschberg~\cite{Hirschberg1975} with stochastic
+traceback, recursively sampling midpoint crossings from the posterior
+distribution induced by forward and backward masses.  Mikl\'os and
+Meyer themselves observed that ``an algorithm along the lines of the
+Hirschberg algorithm cannot be applied [to Baum-Welch] as we cannot
+halve the dynamic programming table after the first recursion'' ---
+which is true of the EM update equations they treat, but \emph{not}
+of stochastic traceback over the Forward matrix, where halving works
+cleanly because each sampled midpoint crossing renders the two halves
+conditionally independent.
+
+\paragraph{Subproblems.}  A subproblem is a quadruple
+\[
+((i_0, j_0, s_0),\ (i_1, j_1, s_1))
+\]
+with $(i_0, j_0) \le (i_1, j_1)$ (componentwise) and $s_0, s_1 \in
+\smide$.  The endpoint states are fixed by the parent recursion; at
+the outermost level $(i_0, j_0, s_0) = (0, 0, \sta)$ and $(i_1, j_1,
+s_1) = (\len_x, \len_y, \fin)$.  The output is a sample of the state
+path from the conditional Forward posterior on the rectangle's
+interior, given the endpoints.
+
+\paragraph{Cut on $\{\mat, \del\}$ only.}  Pick a cut row $c_i$ midway:
+$c_i = \lfloor (i_0 + i_1) / 2 \rfloor$ if $i_1 - i_0 \ge j_1 - j_0$;
+otherwise cut by column $c_j$ symmetrically.  At the cut row, the
+path's \emph{first entry} into that row must be via state $\mat$ or
+$\del$, because $\ins$ does not advance $i$.  We sample $(c_i, j, s)$
+with $s \in \{\mat, \del\}$ as the cut cell.  Any within-row
+$\ins$-extensions after the cut belong to the lower subrectangle's
+recursion (its forward DP starts at $(c_i, j, s)$ and naturally
+integrates over them); the reverse DP at $(c_i, j, s)$ already sums
+over all such extensions.
+
+\paragraph{Strip DPs.}  Run
+$\forwardstrip(i_0, c_i)$, the standard Forward recurrence applied to
+the envelope-restricted band of rows $[i_0, c_i]$ but retaining only
+the last computed row (rolling rows; $O(\smide \cdot \len_y)$ memory).
+Symmetrically run $\reversestrip(c_i, i_1)$ from row $i_1$ back to
+row $c_i$ under the time-reversed transition kernel, retaining only
+the last computed row.  Both are envelope-respecting via the same
+$\envelopefor$.
+
+\paragraph{Cut sampling.}  Form the categorical distribution
+\[
+P\bigl((c_i, j, s) \,\bigm|\, \mbox{endpoints}\bigr)
+\;\propto\;
+\mathcal{F}(c_i, j, s)\ \cdot\ \mathcal{R}(c_i, j, s)
+\quad \mbox{for}\ s \in \{\mat, \del\},\ j \in \envelopefor[c_i]
+\]
+where $\mathcal{F}$ and $\mathcal{R}$ denote the forward and reverse
+strip masses.  Sample one $(c_i, j, s)$.
+
+\paragraph{Recurse and stitch.}  Recurse independently on the two
+subproblems
+$((i_0, j_0, s_0), (c_i, j, s))$ and $((c_i, j, s), (i_1, j_1,
+s_1))$.  Concatenate their returned state paths at the shared cut
+cell to produce the result for the parent subproblem.
+
+\paragraph{Base case: memory budget.}  Maintain a budget $B$ (cells)
+supplied by the caller.  When the current subrectangle's envelope-
+cell count $\le B$, fall back to the standard \forwardtraceback
+applied to the subrectangle's full (cached) Forward matrix.  This is
+an opt-in time/memory tradeoff: at $B = \infty$ the algorithm reduces
+to the standard one-shot \forwardtraceback.  At smaller $B$, the
+recursion descends until subproblems fit; reasonable defaults are
+device-dependent, but `$B \approx 10^6$ cells' (a few MB of f64 storage
+per axis) covers sub-kilobase sequences at the full envelope and
+several kilobases at a tight banded envelope.
+
+\paragraph{Complexity.}  Time $O(\smide \cdot |V|)$ where $|V|$ is
+the envelope-cell count, with a constant factor $\sim 2$ relative to
+the one-shot \forwardtraceback (the forward strip and reverse strip
+together cover the parent rectangle twice; summing over recursion
+levels gives a $4\times$ factor in the worst case, but only $\sim
+2\times$ for typical envelopes).  Memory $O(\smide \cdot \min(\len_x,
+\len_y))$ (strip rolling-row) plus $O(\log_2(|V| / B))$ small
+stack frames.
+
+\paragraph{Opt-in via a memory budget.}  At call sites the caller
+passes $B$; if $|V| > B$, the linear-space path activates with the
+caller's budget; if $|V| \le B$, the one-shot path is used.  The
+default $B = \infty$ preserves the legacy behaviour.
 
 
 \subsubsection{Stochastic null state restoration}

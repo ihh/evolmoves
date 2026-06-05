@@ -211,6 +211,45 @@ journal = "Journal of Molecular Evolution",
   note      = {Supporting paraphrase (verbatim text not extracted from PDF; paraphrase confirmed across multiple bibliographic sources): the paper proves that, under certain conditions, it is optimal (in terms of maximising the expected squared jumping distance) to space the temperatures so that the proportion of temperature swaps which are accepted is approximately $0.234$.  This generalises related work by physicists, and is consistent with previous work about optimal scaling of random-walk Metropolis algorithms.  Cited here as the canonical reference for the $\approx 0.234$ target swap-acceptance heuristic used in \secref{tempering}.}
 }
 
+@article{Hirschberg1975,
+  author    = "Hirschberg, D. S.",
+  title     = "A linear space algorithm for computing maximal common subsequences",
+  journal   = "Communications of the ACM",
+  volume    =  18,
+  number    =  6,
+  pages     = "341--343",
+  year      =  1975,
+  doi       = "10.1145/360825.360861",
+  note      = {Foundational reference for the linear-space divide-and-conquer
+               technique that finds the LCS / optimal alignment in
+               $O(\min(n,m))$ memory by recursively sampling a row midpoint and
+               splitting into two independent subproblems.  Cited in
+               \secref{linspace} as the algorithmic ancestor of our
+               stochastic-traceback variant.}
+}
+
+@Article{MiklosMeyer2005,
+  author    = "Mikl{\'o}s, Istv{\'a}n and Meyer, Irmtraud M.",
+  title     = "A linear memory algorithm for Baum-Welch training",
+  journal   = "BMC Bioinformatics",
+  volume    =  6,
+  pages     = "231",
+  year      =  2005,
+  doi       = "10.1186/1471-2105-6-231",
+  note      = {Supporting quote (abstract / Methods): ``Our novel algorithm
+               thus renders the memory requirement completely independent of
+               the length of the training sequences.'' \,---\, Achieved by
+               decomposing the EM update equations to enable a uni-directional
+               sequence scan, rather than the divide-and-conquer recursion of
+               Hirschberg 1975.  The paper explicitly notes that ``an
+               algorithm along the lines of the Hirschberg algorithm cannot
+               be applied [to Baum-Welch] as we cannot halve the dynamic
+               programming table after the first recursion.''  Cited in
+               \secref{linspace} as a closely adjacent (but
+               methodologically distinct) approach to linear-memory pair
+               HMM dynamic programming.}
+}
+
 @article{HukushimaNemoto1996,
   author    = "Hukushima, Koji and Nemoto, Koji",
   title     = "Exchange {M}onte {C}arlo Method and Application to Spin Glass Simulations",
