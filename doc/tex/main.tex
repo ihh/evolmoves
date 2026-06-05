@@ -173,6 +173,12 @@
 \newcommand\linearspacetraceback{{\tt LinearSpaceTraceback}}
 \newcommand\forwardstrip{{\tt ForwardStrip}}
 \newcommand\reversestrip{{\tt ReverseStrip}}
+% Linear-space Forward likelihood: the trivial-corollary algorithm
+% that runs \forwardstrip once end-to-end and reads the final-cell
+% mass.  Likelihood-only call sites (\makeTKFLogLikelihood,
+% \makeTKFLogLikelihoodComponents) can use it without the recursion +
+% dual-direction cost of \linearspacetraceback.
+\newcommand\forwardstriplikelihood{{\tt ForwardLikelihoodLinearSpace}}
 \newcommand\restorestates{{\tt RestoreStates}}
 \newcommand\statepathtopairalign{{\tt StatePathToPairAlign}}
 \newcommand\mostprobablestatepath{{\tt MostProbableStatePath}}
@@ -189,6 +195,7 @@
 \newcommand\tkftwojointpairmatrix{{\tt TKF92JointPairMatrix}}
 \newcommand\tkftwojointpairhmm{{\tt TKF92JointPairHMM}}
 \newcommand\makeTKFLogLikelihood{{\tt makeTKFLogLikelihood}}
+\newcommand\makeTKFLogLikelihoodComponents{{\tt makeTKFLogLikelihoodComponents}}
 % Unqualified \jointpairmatrix / \jointpairhmm refer to the TKF92 form.
 % Kept as the primary symbols for backward compatibility throughout the
 % MCMC algorithm pseudocode; the explicit \tkftwojointpair* aliases above
@@ -1520,6 +1527,46 @@ $F \equiv \forwardmatrix(\seqx,\seqy,V,M)$}
 \end{algorithm}
 
 
+\subsubsection{Linear-space Forward likelihood}
+\seclabel{linspacelik}
+\index{\forwardstriplikelihood}
+
+When only the Forward likelihood
+$\forwardlikelihood(F) = F(\len_x, \len_y, \fin)$ is required (no
+path sample), the full $O(\smide \cdot \len_x \cdot \len_y)$ DP table
+of $\forwardmatrix$ can be avoided.  Run the Forward recurrence
+row-by-row from $i=0$ to $i=\len_x$, retaining only the single
+just-computed row (a buffer of $\smide \cdot (\len_y + 1)$ cells);
+read the absorbing-state mass at $(\len_x, \len_y, \fin)$ off the
+final row.  Memory is $O(\smide \cdot \min(\len_x, \len_y))$ (cut the
+longer axis to be $i$); time is exactly the same as the standard
+$\forwardmatrix$ algorithm of \secref{fwdtrace} --- no constant-factor
+overhead, because each cell is still evaluated once.
+
+The same envelope $\envelopefor$ applies: cells outside the envelope
+are saturated to the additive identity ($-\infty$ in log-space) and
+do not participate.
+
+We name this primitive $\forwardstriplikelihood$ to distinguish it
+from the standard $\forwardmatrix$.  It is the trivial corollary of
+Hirschberg's 1975 linear-space insight~\cite{Hirschberg1975} applied
+to Forward summation rather than Viterbi maximisation.  The strip-DP
+helper $\forwardstrip$ used by $\linearspacetraceback$
+(\secref{linspace}) is the same primitive; the only distinguishing
+feature is that the traceback algorithm runs it twice (forward and
+reverse) per recursion level, whereas the standalone likelihood
+algorithm runs it once.
+
+Likelihood-only call sites --- the target-distribution evaluation
+$\makeTKFLogLikelihood$, the replica-swap acceptance term
+$\makeTKFLogLikelihoodComponents$, and most likelihood-only
+diagnostics --- can use this directly without paying the recursion
+plus dual-direction cost of $\linearspacetraceback$.  When the caller
+already needs $\linearspacetraceback$ (i.e.\ wants a path sample),
+the linear-space likelihood is included as a free by-product: it is
+the absorbing-state mass on the outermost recursion's forward strip.
+
+
 \subsubsection{Linear-space stochastic Forward sampling}
 \seclabel{linspace}
 \index{\linearspacetraceback}
@@ -1574,6 +1621,9 @@ over all such extensions.
 $\forwardstrip(i_0, c_i)$, the standard Forward recurrence applied to
 the envelope-restricted band of rows $[i_0, c_i]$ but retaining only
 the last computed row (rolling rows; $O(\smide \cdot \len_y)$ memory).
+This is the same primitive specified in \secref{linspacelik}:
+$\forwardstriplikelihood = \forwardstrip(0, \len_x)$, restricted to
+just the final-row read.
 Symmetrically run $\reversestrip(c_i, i_1)$ from row $i_1$ back to
 row $c_i$ under the time-reversed transition kernel, retaining only
 the last computed row.  Both are envelope-respecting via the same
