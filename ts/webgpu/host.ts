@@ -46,6 +46,54 @@ let cachedHost: WebGPUHost | null | undefined; // undefined = not yet probed
 // event-loop block crashes 0/5 without this, 5/5 with it.
 const _gpuKeepAlive: unknown[] = [];
 
+/**
+ * Release the GPU: destroy the cached device and drop the retained Dawn
+ * instance/adapter references.  Once no reference to the `create([])`
+ * instance remains and there is no pending GPU work, the Dawn-Node
+ * `AsyncRunner` stops scheduling `InstanceBase::ProcessEvents()`, the
+ * native instance is finalised cleanly, and Node can exit naturally —
+ * avoiding the post-success teardown SIGSEGV that an abrupt
+ * `process.exit()` (which frees the instance mid-teardown) provokes.
+ *
+ * For a clean exit code from a one-shot GPU script: `await` all GPU work,
+ * call `releaseHost()`, then return / set `process.exitCode` rather than
+ * calling `process.exit()`.
+ */
+export function releaseHost(): void {
+    if (cachedHost) {
+        try { cachedHost.device.destroy(); } catch { /* already gone */ }
+    }
+    cachedHost = undefined;
+    _gpuKeepAlive.length = 0;
+}
+
+let _exitPatched = false;
+/**
+ * Make `process.exit()` tear the GPU down cleanly (Node only).  An abrupt
+ * `process.exit()` frees the retained Dawn instance during V8 teardown,
+ * racing the scheduled `ProcessEvents()` → a post-success SIGSEGV (exit
+ * 139, flaky) even though the computed results are already correct.  This
+ * shim runs {@link releaseHost} (destroy the device, drop the instance +
+ * adapter references) immediately *before* the real exit, so the instance
+ * is already quiescent and unreferenced when the process tears down.
+ * Verified 10/10 clean exits with the shim vs flaky 139 without (and it
+ * needs no `--expose-gc`).  Installed once, when the first device is
+ * created, so GPU scripts get clean exit codes with no per-script change.
+ * Only patched for GPU processes (after a device exists), so non-GPU
+ * tooling — e.g. Jest workers — is unaffected.
+ */
+function patchProcessExitForCleanGpuTeardown(): void {
+    if (_exitPatched) return;
+    if (typeof process === 'undefined' || typeof process.exit !== 'function') return;
+    _exitPatched = true;
+    const realExit = process.exit.bind(process) as (code?: number) => never;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (process as any).exit = (code?: number): never => {
+        try { releaseHost(); } catch { /* best-effort cleanup */ }
+        return realExit(code);
+    };
+}
+
 /** Detect whether we're running in a browser (window + navigator.gpu present). */
 function isBrowser(): boolean {
     return typeof globalThis !== 'undefined'
@@ -93,6 +141,7 @@ export async function tryGetHost(): Promise<WebGPUHost | null> {
         const device = await adapter.requestDevice({ label: 'evolmoves-ts-wgpu' });
         if (debug) console.error('[wgpu host] device label:', device.label);
         cachedHost = { device, queue: device.queue };
+        if (!isBrowser()) patchProcessExitForCleanGpuTeardown();
         return cachedHost;
     } catch (e) {
         if (debug) console.error('[wgpu host] failed:', e);
