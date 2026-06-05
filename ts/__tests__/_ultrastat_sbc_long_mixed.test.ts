@@ -16,7 +16,7 @@
  * min in the long suite (`npm run test:stat`).
  */
 import {
-    runSBC, ranksByScalar, histogramRanks, chiSquaredUniformity, richScalars,
+    collectSBC, ranksByScalar, histogramRanks, chiSquaredUniformity, richScalars,
 } from '../experiments/sbc';
 import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
@@ -51,7 +51,7 @@ describe('SBC long — 4-leaf tree, mixed AS/PGA/PG, rich scalars', () => {
         });
         const rootNode = nameToNode.get('g')!;
 
-        const result = runSBC({
+        const result = collectSBC({
             R: 30,
             numIterations: 5000,
             burnIn: 1000,

@@ -35,8 +35,8 @@ import { NodeNameMap } from '../msa';
 import { MCMCMoveWeights } from '../mcmc-runner';
 import {
     runSBC, fullSBCScalars, richScalars, defaultScalars,
-    SBCConfig, ranksByScalar, histogramRanks, chiSquaredUniformity,
-    TopologyChoice,
+    SBCConfig, SBCRankRecord, TruthSummary, ranksByScalar, histogramRanks, chiSquaredUniformity,
+    TopologyChoice, recordKey,
 } from './sbc';
 import { LogTargetTerm, exponentialBranchLengthPrior } from '../priors';
 
@@ -105,6 +105,11 @@ interface SBCRunConfig {
         temperatures: number[] | { sub: number[]; indel: number[] };
         swapInterval: number;
     };
+
+    /** Internal-sequence-length cap as a multiple of the longest leaf
+     *  sequence.  Required at high-κ × hot-T combinations to prevent
+     *  alignment-length runaway (otherwise OOMs Node). */
+    maxInternalSeqLenRatio?: number;
 
     // Output
     histBins?: number; // defaults to 10
@@ -234,6 +239,37 @@ async function main() {
     const treePrior = makeTreePriorTerm(cfg.treePrior);
     const terms: LogTargetTerm[] = treePrior ? [treePrior] : [];
 
+    // Resume support: if records.jsonl already exists alongside this
+    // run (used when the harness was killed mid-shard), read previously
+    // completed (replicate, scalar) tuples and skip them.  The MCMC seed
+    // is deterministic per replicate, so a resumed run continues from
+    // exactly where a kill left it.
+    //
+    // The output path is fixed to records.jsonl in the current working
+    // directory of the process — matching how launch-sbc-shard.sh sets
+    // up the EC2 instance.  Callers running locally should `cd` into a
+    // per-shard scratch dir before invoking.
+    const recordsPath = path.resolve(process.env.SBC_RECORDS_PATH ?? 'records.jsonl');
+    const truthsPath = path.resolve(process.env.SBC_TRUTHS_PATH ?? 'truths.jsonl');
+    const skipRecords = new Set<string>();
+    let resumedCount = 0;
+    if (fs.existsSync(recordsPath)) {
+        for (const line of fs.readFileSync(recordsPath, 'utf8').split('\n')) {
+            const trimmed = line.trim();
+            if (!trimmed || trimmed.startsWith('#')) continue;
+            try {
+                const rec = JSON.parse(trimmed);
+                if (typeof rec.globalReplicate === 'number' && typeof rec.scalarName === 'string') {
+                    const localR = rec.globalReplicate - start;
+                    if (localR >= 0 && localR < R_this) {
+                        skipRecords.add(recordKey(localR, rec.scalarName));
+                        resumedCount++;
+                    }
+                }
+            } catch { /* skip malformed lines */ }
+        }
+    }
+
     const sbcConfig: SBCConfig = {
         R: R_this,
         numIterations: cfg.numIterations,
@@ -257,6 +293,8 @@ async function main() {
         topologies,
         terms,
         replicaLadder: cfg.replicaLadder,
+        maxInternalSeqLenRatio: cfg.maxInternalSeqLenRatio,
+        skipRecords,
     };
 
     console.error(`# SBC run: ${cfg.name}`);
@@ -268,16 +306,21 @@ async function main() {
     console.error(`# moveWeights = ${JSON.stringify(cfg.moveWeights)}`);
     console.error(`# shard ${cfg.shardIndex} / replicates [${start}, ${end}) of ${cfg.R_total}`);
     console.error(`# numIter=${cfg.numIterations} burnIn=${cfg.burnIn} thin=${cfg.thinning}`);
+    console.error(`# records.jsonl: ${recordsPath} (resuming ${resumedCount} records)`);
+    console.error(`# truths.jsonl:  ${truthsPath} (per-replicate datasets + null logL retained by default)`);
     console.error('');
 
-    const tStart = Date.now();
-    const result = runSBC(sbcConfig);
-    const elapsedS = (Date.now() - tStart) / 1000;
-
-    // Emit one JSON line per record (the authoritative output).
-    for (const rec of result.records) {
+    // Streaming sink: open records.jsonl in append mode and fsync each
+    // line as it is written.  No buffering at the harness layer — if
+    // the process is killed at any point, every emitted record has
+    // already hit disk.  Per-scalar in-memory ranks are also collected
+    // for the end-of-shard histogram + chi² summary (small payload).
+    const fd = fs.openSync(recordsPath, 'a');
+    const allRanks = new Map<string, number[]>();
+    const writeRecord = (rec: SBCRankRecord) => {
         const globalReplicate = start + rec.replicate;
-        console.log(JSON.stringify({
+        const normalisedRank = rec.posteriorSize > 0 ? rec.rank / rec.posteriorSize : null;
+        const line = JSON.stringify({
             config: cfg.name,
             shard: cfg.shardIndex,
             globalReplicate,
@@ -285,14 +328,70 @@ async function main() {
             truth: rec.truth,
             rank: rec.rank,
             posteriorSize: rec.posteriorSize,
-            normalisedRank: rec.posteriorSize > 0 ? rec.rank / rec.posteriorSize : null,
+            normalisedRank,
             topologyIndex: rec.topologyIndex,
-        }));
+        }) + '\n';
+        fs.writeSync(fd, line);
+        fs.fsyncSync(fd);
+        if (normalisedRank !== null) {
+            const arr = allRanks.get(rec.scalarName) ?? [];
+            arr.push(normalisedRank);
+            allRanks.set(rec.scalarName, arr);
+        }
+    };
+    // Pre-load the resumed records into allRanks so the end-of-shard
+    // histogram reflects the full shard, not just this resumption.
+    if (fs.existsSync(recordsPath)) {
+        for (const line of fs.readFileSync(recordsPath, 'utf8').split('\n')) {
+            const trimmed = line.trim();
+            if (!trimmed || trimmed.startsWith('#')) continue;
+            try {
+                const rec = JSON.parse(trimmed);
+                if (typeof rec.normalisedRank === 'number' && typeof rec.scalarName === 'string') {
+                    const arr = allRanks.get(rec.scalarName) ?? [];
+                    arr.push(rec.normalisedRank);
+                    allRanks.set(rec.scalarName, arr);
+                }
+            } catch { /* skip */ }
+        }
     }
+
+    // Truth-streaming sink: open truths.jsonl in append mode; fsync each
+    // line so the truth dataset is on disk BEFORE the chain runs on it.
+    // A kill anywhere after the truth is sampled preserves it for
+    // post-hoc inspection and exact reproducibility from the recorded
+    // truthSeed.
+    const fdTruth = fs.openSync(truthsPath, 'a');
+    const writeTruth = (t: TruthSummary) => {
+        const globalReplicate = start + t.replicate;
+        const line = JSON.stringify({
+            config: cfg.name,
+            shard: cfg.shardIndex,
+            globalReplicate,
+            truthSeed: t.truthSeed,
+            mcmcSeed: t.mcmcSeed,
+            topologyIndex: t.topologyIndex,
+            history: t.history,
+            truthLogL: t.truthLogL,
+            nullLogL: t.nullLogL,
+            signalGap: t.signalGap,
+        }) + '\n';
+        fs.writeSync(fdTruth, line);
+        fs.fsyncSync(fdTruth);
+        // Also surface signal estimate to stderr as a per-rep line so a
+        // human watching the run can see saturation in real time.
+        console.error(`# rep=${globalReplicate} truthSeed=${t.truthSeed} truthLogL=${t.truthLogL.toFixed(2)} nullLogL=${t.nullLogL.toFixed(2)} signalGap=${t.signalGap.toFixed(2)}`);
+    };
+
+    const tStart = Date.now();
+    const summary = runSBC(sbcConfig, writeRecord, writeTruth);
+    fs.closeSync(fd);
+    fs.closeSync(fdTruth);
+    const elapsedS = (Date.now() - tStart) / 1000;
 
     // Per-scalar histogram + chi² to stderr.
     const K = cfg.histBins ?? 10;
-    const ranks = ranksByScalar(result);
+    const ranks = allRanks;
     console.error('');
     console.error(`# elapsed = ${elapsedS.toFixed(1)} s for ${R_this} replicates`);
     for (const [scalarName, arr] of ranks) {
@@ -311,7 +410,9 @@ async function main() {
         rangeEnd: end,
         R_total: cfg.R_total,
         elapsedS,
-        nRecords: result.records.length,
+        nRecords: summary.recordsEmitted,
+        nTruths: summary.truthsEmitted,
+        nResumed: resumedCount,
     }));
 }
 

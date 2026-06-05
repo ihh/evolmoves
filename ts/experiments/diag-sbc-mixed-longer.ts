@@ -9,7 +9,7 @@
  * the bias is real and we need to narrow further.
  */
 import {
-    runSBC, ranksByScalar, histogramRanks, chiSquaredUniformity, richScalars,
+    collectSBC, ranksByScalar, histogramRanks, chiSquaredUniformity, richScalars,
 } from '../experiments/sbc';
 import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
@@ -32,7 +32,7 @@ const rootNode = nameToNode.get('g')!;
 const SEED = 20260531;
 console.log(`# Mixed AS+PG+PGA SBC at 2x chain length, seedBase=${SEED}, R=30, N=10000, burnIn=2000, thinning=100`);
 const t0 = Date.now();
-const result = runSBC({
+const result = collectSBC({
     R: 30,
     numIterations: 10000,
     burnIn: 2000,

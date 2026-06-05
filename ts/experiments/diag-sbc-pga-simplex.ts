@@ -12,7 +12,7 @@
  * failure was a manifold mismatch, not a kernel bias.
  */
 import {
-    runSBC, ranksByScalar, histogramRanks, chiSquaredUniformity, richScalars,
+    collectSBC, ranksByScalar, histogramRanks, chiSquaredUniformity, richScalars,
 } from '../experiments/sbc';
 import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
@@ -38,7 +38,7 @@ const chi2Crit = 14.86;
 
 function runPga(simplex: boolean) {
     const t0 = Date.now();
-    const result = runSBC({
+    const result = collectSBC({
         R: 30,
         numIterations: 5000,
         burnIn: 1000,

@@ -463,7 +463,7 @@ Per-replicate metrics computed on post-burn-in samples; mean ± SE over
 | `mean_seq_len` | 50, 100, 200, 500 |
 | `tree_height` (subs/site) | 0.1, 0.5, 1.0, 2.0 |
 | `indel_rate` (λ) | 0.005, 0.02, 0.1 |
-| `fragext` (r) | 0.0 (TKF91), 0.5, 0.9 |
+| `fragext` (r) | 0.5, 0.9 |
 | `alphabet` | DNA, AA (LG) |
 
 Full grid is 1440 cells; in practice, full grid for `n_leaves × seq_len`
