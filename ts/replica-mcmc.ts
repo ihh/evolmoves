@@ -258,6 +258,11 @@ function resolveTemperatures(t: Real[] | { sub: Real[]; indel: Real[] }): { sub:
     return { sub: [...t.sub], indel: [...t.indel] };
 }
 
+/**
+ * @deprecated Prefer `runReplicaMCMCAsync` (ts/replica-mcmc-async.ts).
+ * SBC harness migrated 2026-06-05; remaining callers are diagnostic /
+ * exploratory scripts that haven't been migrated yet.
+ */
 export function runReplicaMCMC(
     initialHistory: History, config: ReplicaMCMCConfig,
 ): ReplicaMCMCResult {
@@ -463,6 +468,8 @@ function writeReplicaSnapshot(
  * continues iterating from `snapshot.iter` to `config.numIterations`.  Per-block
  * inner-chain RNG seeds are deterministic in `(seed, c, totalIterDone)`, so no
  * per-chain RNG state needs to be persisted.
+ *
+ * @deprecated Prefer `resumeReplicaMCMCAsync` (ts/replica-mcmc-async.ts).
  */
 export function resumeReplicaMCMC(
     snapshotPath: string,
