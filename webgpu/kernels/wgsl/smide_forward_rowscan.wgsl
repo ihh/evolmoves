@@ -30,7 +30,7 @@
 
 override LX: u32;
 override LY: u32;
-override LY_PADDED: u32; // next power of 2 ≥ LY + 1; capped at 256
+override LY_PADDED: u32; // next power of 2 ≥ LY + 1; capped at 256 (single-workgroup scan, see #161 follow-up for Ly > 255)
 
 const NEG_INF: f32 = -3.402823466e+38f;
 
@@ -62,7 +62,8 @@ fn dp_idx(i: u32, j: u32, s: u32) -> u32 {
 
 // Shared (u_j, v_j) pairs for the Hillis-Steele scan.  After the scan,
 // `u_scan[j]` = F[i, j, I].  Buffers are double-array for ping-pong to
-// avoid races during the scan.
+// avoid races during the scan.  Single-workgroup-bound: LY_PADDED ≤
+// 256.  Larger Ly requires multi-workgroup scan (deferred — see #161).
 var<workgroup> u_scan_a: array<f32, 256>;
 var<workgroup> v_scan_a: array<f32, 256>;
 var<workgroup> u_scan_b: array<f32, 256>;

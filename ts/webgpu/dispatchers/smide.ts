@@ -70,6 +70,8 @@ async function getCachedPipeline(
             compute: {
                 module: entry.module,
                 entryPoint: 'main',
+                // WG_SIZE = LY_PADDED: one thread per j-column.  Must
+                // be ≤ device.limits.maxComputeInvocationsPerWorkgroup.
                 constants: { LX: lx, LY: ly, LY_PADDED: lyPadded },
             },
         });
@@ -77,6 +79,21 @@ async function getCachedPipeline(
     }
     return pipeline;
 }
+
+/** Hard cap on LY_PADDED.  The kernel uses a single workgroup of 256
+ *  threads with 256-element shared scan arrays; Ly + 1 > 256 requires
+ *  multi-workgroup scan (deferred — #161 follow-up). */
+const MAX_LY_PADDED = 256;
+
+/** Defensive cap on max(Lx, Ly).  Empirically, Dawn-Metal on macOS
+ *  segfaults during compute or process shutdown when both Lx and Ly
+ *  exceed ~110 with the per-row dispatch pattern.  The crash is in
+ *  GPU resource cleanup, not in our kernel (the answers we recover
+ *  before the crash match WASM at f32 tolerance), but it's still a
+ *  hard failure for production.  Capped here to a safe value;
+ *  multi-workgroup + buffer reuse refactor (#161 follow-up) should
+ *  resolve.  Falls through to WASM above the cap. */
+const MAX_LEN = 100;
 
 /** Convert a non-finite GPU value (WGSL NEG_INF sentinel) to JS
  *  -Infinity for downstream consumers. */
@@ -97,13 +114,20 @@ export async function smideForwardWebGPU(
     envCoords: PairwiseEnvelopeCoordinates,
     minLength: number = 64,
 ): Promise<SmideForwardLike | null> {
+    const debug = typeof process !== 'undefined' && process.env.EVOLMOVES_DEBUG_WGSL === '1';
+    if (debug) console.error(`[wgpu smide] entry Lx=${x.length} Ly=${y.length} K=${K} envCoords=${envCoords === null ? 'null' : 'present'}`);
     void guidepair; // banded fallback handled by caller
-    if (envCoords !== null) return null; // local not implemented in WGSL
-    if (K !== Infinity) return null; // banded not implemented in WGSL
+    if (envCoords !== null) { if (debug) console.error('[wgpu smide] skip: envCoords present (local)'); return null; }
+    if (K !== Infinity) { if (debug) console.error('[wgpu smide] skip: K finite (banded)'); return null; }
     // Workload-size heuristic: WGSL dispatch overhead amortises only
     // above ~64 cells per axis on the user's hardware.  Below that,
     // CPU (WASM) is faster.
     if (x.length < minLength && y.length < minLength) return null;
+    // Defensive Dawn-Metal cap — see MAX_LEN docstring.
+    if (x.length > MAX_LEN || y.length > MAX_LEN) {
+        if (debug) console.error(`[wgpu smide] skip: max(Lx,Ly)=${Math.max(x.length, y.length)} > MAX_LEN=${MAX_LEN}; falling through to WASM`);
+        return null;
+    }
 
     const host = await tryGetHost();
     if (!host) return null;
@@ -111,8 +135,7 @@ export async function smideForwardWebGPU(
     const alphabetSize = jointHMM.getAlphabet().length;
     const Lx = x.length;
     const Ly = y.length;
-
-    if (Ly + 1 > 256) return null; // Pattern B hard cap
+    // Ly+1 > MAX_LY_PADDED is handled below, after we compute lyPadded.
 
     // Flat 5×5 log-transition.
     const logTrans = jointHMM.getLogTransitionMatrix();
@@ -200,6 +223,12 @@ export async function smideForwardWebGPU(
     let lyPadded = 1;
     while (lyPadded < Ly + 1) lyPadded *= 2;
     if (lyPadded < 1) lyPadded = 1;
+    if (lyPadded > MAX_LY_PADDED) {
+        if (typeof process !== 'undefined' && process.env.EVOLMOVES_DEBUG_WGSL === '1') {
+            console.error(`[wgpu smide] skip: lyPadded=${lyPadded} > MAX_LY_PADDED=${MAX_LY_PADDED}; Ly > 255 requires multi-workgroup scan (#161 follow-up)`);
+        }
+        return null;
+    }
 
     const pipeline = await getCachedPipeline(host, Lx, Ly, lyPadded);
 
