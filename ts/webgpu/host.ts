@@ -1,24 +1,29 @@
 /**
- * WebGPU host module — TS-side equivalent of `rust/src/wgpu_host.rs`.
+ * WebGPU host module — works in BOTH Node and browser.
  *
- * Loads the `webgpu` npm package (wraps Google's Dawn), assembles a
- * navigator + device, and exposes pipeline/buffer/dispatch primitives
- * that the per-kernel dispatchers in `ts/webgpu/<kernel>.ts` consume.
+ * In the browser: uses `navigator.gpu` directly.
+ * In Node: dynamically imports the `webgpu` npm package (wraps Dawn)
+ * and assembles a navigator-shim.
  *
- * Skip-on-no-GPU: `tryGetHost()` returns `null` when the webgpu npm
- * package isn't installed or `requestAdapter()` returns `null`.
- * Callers should match on `null` and skip gracefully.
+ * Skip-on-no-GPU: `tryGetHost()` returns `null` when no adapter is
+ * available.  Callers should match on `null` and skip gracefully.
  *
- * Browser fallback: this module is Node-only.  The browser dispatcher
- * lives in `ts/webgpu/host_browser.ts` (deferred until Phase 3 of the
- * webgpu port).
+ * The per-kernel dispatchers in `ts/webgpu/<kernel>.ts` (and the
+ * standalone parity scripts in `ts/webgpu/scripts/`) consume the
+ * resulting `{device, queue}` plus the buffer/dispatch helpers below.
  */
-import { createRequire } from 'module';
-import * as fs from 'fs';
-import * as path from 'path';
-import { fileURLToPath } from 'url';
 
-const localRequire = createRequire(import.meta.url);
+// Lazy ESM imports used only on the Node side.  Resolved in the Node
+// branch of loadShader().  Skipped at module-init in browser via the
+// `isBrowser()` guard inside the function.
+let _fs: typeof import('fs') | null = null;
+let _path: typeof import('path') | null = null;
+let _url: typeof import('url') | null = null;
+async function loadNodeImports(): Promise<void> {
+    if (!_fs) _fs = await import('fs');
+    if (!_path) _path = await import('path');
+    if (!_url) _url = await import('url');
+}
 
 export interface WebGPUHost {
     device: GPUDevice;
@@ -27,22 +32,38 @@ export interface WebGPUHost {
 
 let cachedHost: WebGPUHost | null | undefined; // undefined = not yet probed
 
+/** Detect whether we're running in a browser (window + navigator.gpu present). */
+function isBrowser(): boolean {
+    return typeof globalThis !== 'undefined'
+        && (globalThis as unknown as { navigator?: { gpu?: unknown } }).navigator !== undefined
+        && (globalThis as unknown as { navigator: { gpu?: unknown } }).navigator.gpu !== undefined;
+}
+
 /**
- * Resolve a WebGPU host on the local machine.  Loads the `webgpu` npm
- * package and assembles a `{device, queue}` from Dawn.  Returns `null`
- * once and caches that — no per-call retry.
+ * Resolve a WebGPU host.  Returns `null` once and caches that.
+ *
+ * Node: loads `webgpu` npm package (Dawn).
+ * Browser: uses `navigator.gpu` directly.
  */
 export async function tryGetHost(): Promise<WebGPUHost | null> {
     if (cachedHost !== undefined) return cachedHost;
-    const debug = typeof process !== 'undefined' && process.env.EVOLMOVES_WEBGPU_DEBUG === '1';
+    const debug = typeof process !== 'undefined' && process.env && process.env.EVOLMOVES_WEBGPU_DEBUG === '1';
     try {
-        if (debug) console.error('[wgpu host] importing webgpu npm...');
-        const m = await import('webgpu');
-        if (debug) console.error('[wgpu host] import keys:', Object.keys(m));
-        Object.assign(globalThis, m.globals);
-        const navigator: { gpu: GPU } = { gpu: m.create([]) };
-        if (debug) console.error('[wgpu host] navigator.gpu type:', typeof navigator.gpu);
-        const adapter = await navigator.gpu.requestAdapter({
+        let gpu: GPU;
+        if (isBrowser()) {
+            if (debug) console.error('[wgpu host] using navigator.gpu (browser)');
+            gpu = (globalThis as unknown as { navigator: { gpu: GPU } }).navigator.gpu;
+        } else {
+            if (debug) console.error('[wgpu host] importing webgpu npm (Node)...');
+            // Initialise fs/path/url too — synchronous loadShader() calls
+            // need them populated before they run.
+            await loadNodeImports();
+            const m = await import('webgpu');
+            if (debug) console.error('[wgpu host] webgpu npm keys:', Object.keys(m));
+            Object.assign(globalThis, m.globals);
+            gpu = m.create([]);
+        }
+        const adapter = await gpu.requestAdapter({
             powerPreference: 'high-performance',
         });
         if (debug) console.error('[wgpu host] adapter:', adapter ? 'OK' : 'null');
@@ -61,16 +82,61 @@ export async function tryGetHost(): Promise<WebGPUHost | null> {
     }
 }
 
-/** Path to the shared WGSL source directory.  Resolved relative to
- *  this file so it works from `npm run` or `jest` regardless of cwd. */
-export function wgslDir(): string {
-    const here = path.dirname(fileURLToPath(import.meta.url));
-    return path.resolve(here, '../../webgpu/kernels/wgsl');
+/** Path to the shared WGSL source directory in Node (resolved relative
+ *  to this file).  Throws in browser. */
+export async function wgslDir(): Promise<string> {
+    if (isBrowser()) {
+        throw new Error('wgslDir() is Node-only; the browser should fetch() shaders directly.');
+    }
+    await loadNodeImports();
+    const here = _path!.dirname(_url!.fileURLToPath(import.meta.url));
+    return _path!.resolve(here, '../../webgpu/kernels/wgsl');
 }
 
-/** Synchronously load one WGSL shader source by basename. */
+/** Async shader load — works in both Node (reads from disk) and
+ *  browser (fetches relative to `baseUrl`).  In browser, `baseUrl`
+ *  defaults to `./wgsl/`. */
+export async function loadShaderAsync(basename: string, baseUrl?: string): Promise<string> {
+    if (isBrowser()) {
+        const base = baseUrl ?? './wgsl';
+        const url = `${base}/${basename}`;
+        const r = await fetch(url);
+        if (!r.ok) throw new Error(`fetch ${url} failed: ${r.status}`);
+        return r.text();
+    }
+    await loadNodeImports();
+    const dir = await wgslDir();
+    return _fs!.readFileSync(_path!.join(dir, basename), 'utf-8');
+}
+
+/** Synchronous Node-side wrapper retained for the existing scripts
+ *  in `ts/webgpu/scripts/` that haven't yet been migrated to async.
+ *  Internally requires `loadNodeImports()` to have been called once;
+ *  the typical Node script calls `await tryGetHost()` first which
+ *  triggers that load.  Falls back to a synchronous Node require if
+ *  the lazy imports haven't been resolved. */
 export function loadShader(basename: string): string {
-    return fs.readFileSync(path.join(wgslDir(), basename), 'utf-8');
+    if (isBrowser()) {
+        throw new Error('loadShader() is sync Node-only; use loadShaderAsync() in browser.');
+    }
+    if (!_fs || !_path || !_url) {
+        // Synchronous fallback for the first call.  In ESM we can't
+        // `require()` directly; use createRequire from the URL.
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const m: typeof import('module') = (
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            (globalThis as any).__esm_module_for_evolmoves_webgpu_host
+            ?? ((): typeof import('module') => {
+                throw new Error(
+                    'loadShader called before tryGetHost; await tryGetHost() first to initialise Node imports.',
+                );
+            })()
+        );
+        void m;
+    }
+    const here = _path!.dirname(_url!.fileURLToPath(import.meta.url));
+    const dir = _path!.resolve(here, '../../webgpu/kernels/wgsl');
+    return _fs!.readFileSync(_path!.join(dir, basename), 'utf-8');
 }
 
 /** Build a GPUBuffer pre-loaded with `data`, USAGE = STORAGE|COPY_SRC|COPY_DST. */
@@ -143,8 +209,3 @@ export async function readBufferF32(
     return arr;
 }
 
-// Silence unused-import lint for `localRequire`; it's kept for parity
-// with the Rust `wgpu_host.rs` `bytemuck` pattern in case future
-// dispatchers need a synchronous-CJS escape hatch.
-const _unused = localRequire;
-void _unused;

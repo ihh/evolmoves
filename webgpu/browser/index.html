@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>evolmoves WebGPU parity check (browser)</title>
+  <style>
+    body { font-family: monospace; padding: 1em; }
+    .pass { color: #0a0; }
+    .fail { color: #a00; font-weight: bold; }
+    pre  { background: #f3f3f3; padding: .5em; }
+  </style>
+</head>
+<body>
+  <h1>evolmoves WebGPU parity check (browser)</h1>
+  <p>
+    Validates that the same WGSL shaders in <code>webgpu/kernels/wgsl/</code>
+    run from a browser via <code>navigator.gpu</code> and match the CPU
+    reference at <code>atol=1e-3</code>.  Open this page over a local
+    HTTP server (Chrome 113+, Edge, or Firefox Nightly).
+  </p>
+  <p id="status">Waiting for WebGPU…</p>
+  <pre id="log"></pre>
+
+<script type="module">
+  const $status = document.getElementById('status');
+  const $log = document.getElementById('log');
+  function log(s) { $log.textContent += s + '\n'; }
+  function done(pass, msg) {
+    $status.textContent = pass ? '✓ PASS' : '✗ FAIL';
+    $status.className = pass ? 'pass' : 'fail';
+    log(msg);
+  }
+
+  if (!('gpu' in navigator)) {
+    done(false, 'navigator.gpu not available — open in Chrome 113+ / Edge / Firefox Nightly.');
+    throw new Error('no navigator.gpu');
+  }
+
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) { done(false, 'requestAdapter returned null'); throw new Error('no adapter'); }
+  const device = await adapter.requestDevice({ label: 'evolmoves-browser' });
+  log('adapter + device OK');
+
+  // Fetch the SMIDE Pattern B shader from the shared source dir.
+  const shaderResp = await fetch('../kernels/wgsl/smide_forward_rowscan.wgsl');
+  if (!shaderResp.ok) {
+    done(false, 'fetch SMIDE shader failed: ' + shaderResp.status);
+    throw new Error('shader fetch');
+  }
+  const shaderCode = await shaderResp.text();
+  log('shader loaded (' + shaderCode.length + ' bytes)');
+
+  // Fixture (same as ts/webgpu/scripts/run-smide-parity.ts).
+  const A = 2, Lx = 3, Ly = 2;
+  const NEG_INF = -3.402823466e+38;
+  const logTrans = Array.from({length: 5}, () => Array(5).fill(-Infinity));
+  logTrans[0][1] = Math.log(0.7);  logTrans[0][2] = Math.log(0.1);
+  logTrans[0][3] = Math.log(0.1);  logTrans[0][4] = Math.log(0.1);
+  logTrans[1][1] = Math.log(0.7);  logTrans[1][2] = Math.log(0.1);
+  logTrans[1][3] = Math.log(0.1);  logTrans[1][4] = Math.log(0.1);
+  logTrans[2][1] = Math.log(0.5);  logTrans[2][2] = Math.log(0.3);
+  logTrans[2][3] = Math.log(0.1);  logTrans[2][4] = Math.log(0.1);
+  logTrans[3][1] = Math.log(0.5);  logTrans[3][2] = Math.log(0.1);
+  logTrans[3][3] = Math.log(0.3);  logTrans[3][4] = Math.log(0.1);
+
+  const logSub = [[Math.log(0.5), Math.log(0.5)], [Math.log(0.5), Math.log(0.5)]];
+  const logIns = [Math.log(0.5), Math.log(0.5)];
+  const logDel = [Math.log(0.5), Math.log(0.5)];
+  const x = [[0, -Infinity], [-Infinity, 0], [0, -Infinity]]; // syms 0, 1, 0
+  const y = [[0, -Infinity], [-Infinity, 0]];                 // syms 0, 1
+
+  function lse(arr) {
+    let mx = -Infinity;
+    for (const v of arr) if (v > mx) mx = v;
+    if (mx === -Infinity) return -Infinity;
+    let s = 0;
+    for (const v of arr) s += Math.exp(v - mx);
+    return mx + Math.log(s);
+  }
+
+  // CPU SMIDE Forward (log-space, odds-ratio emission convention).
+  // logOdds[b][k] = logSub[b][k] - logDel[b] - logIns[k]
+  const logOdds = [[0,0],[0,0]];
+  for (let b = 0; b < A; b++) for (let k = 0; k < A; k++)
+    logOdds[b][k] = logSub[b][k] - logDel[b] - logIns[k];
+  // xOdds[i][k]
+  const xOdds = [];
+  for (let i = 0; i < Lx; i++) {
+    const row = [];
+    for (let k = 0; k < A; k++) {
+      const terms = [];
+      for (let b = 0; b < A; b++) terms.push(x[i][b] + logOdds[b][k]);
+      row.push(lse(terms));
+    }
+    xOdds.push(row);
+  }
+  // logMatch[i][j] = lse_k (xOdds[i][k] + y[j][k])
+  const logMatchHost = new Float32Array(Lx * Ly);
+  for (let i = 0; i < Lx; i++) for (let j = 0; j < Ly; j++) {
+    const terms = [];
+    for (let k = 0; k < A; k++) terms.push(xOdds[i][k] + y[j][k]);
+    logMatchHost[i * Ly + j] = lse(terms);
+  }
+  // CPU DP.
+  const dpCpu = new Array((Lx + 1) * (Ly + 1) * 3).fill(-Infinity);
+  const idx = (i, j, s) => (i * (Ly + 1) + j) * 3 + s;
+  for (let i = 0; i <= Lx; i++) {
+    for (let j = 0; j <= Ly; j++) {
+      if (i > 0 && j > 0) {
+        const lps = (i === 1 && j === 1) ? logTrans[0][1] : -Infinity;
+        const lpm = dpCpu[idx(i-1, j-1, 0)] + logTrans[1][1];
+        const lpi = dpCpu[idx(i-1, j-1, 1)] + logTrans[2][1];
+        const lpd = dpCpu[idx(i-1, j-1, 2)] + logTrans[3][1];
+        dpCpu[idx(i, j, 0)] = lse([lps, lpm, lpi, lpd]) + logMatchHost[(i-1) * Ly + (j-1)];
+      }
+      if (j > 0) {
+        const lps = (i === 0 && j === 1) ? logTrans[0][2] : -Infinity;
+        const lpm = dpCpu[idx(i, j-1, 0)] + logTrans[1][2];
+        const lpi = dpCpu[idx(i, j-1, 1)] + logTrans[2][2];
+        const lpd = dpCpu[idx(i, j-1, 2)] + logTrans[3][2];
+        dpCpu[idx(i, j, 1)] = lse([lps, lpm, lpi, lpd]);
+      }
+      if (i > 0) {
+        const lps = (i === 1 && j === 0) ? logTrans[0][3] : -Infinity;
+        const lpm = dpCpu[idx(i-1, j, 0)] + logTrans[1][3];
+        const lpi = dpCpu[idx(i-1, j, 1)] + logTrans[2][3];
+        const lpd = dpCpu[idx(i-1, j, 2)] + logTrans[3][3];
+        dpCpu[idx(i, j, 2)] = lse([lps, lpm, lpi, lpd]);
+      }
+    }
+  }
+  const cpuM = dpCpu[idx(Lx, Ly, 0)];
+  const cpuI = dpCpu[idx(Lx, Ly, 1)];
+  const cpuD = dpCpu[idx(Lx, Ly, 2)];
+  log(`CPU: F[Lx,Ly,M/I/D] = (${cpuM}, ${cpuI}, ${cpuD})`);
+
+  // GPU dispatch.
+  const dpSize = (Lx + 1) * (Ly + 1) * 3;
+  const dpInit = new Float32Array(dpSize).fill(NEG_INF);
+  function storageBuf(label, data) {
+    const buf = device.createBuffer({
+      label, size: data.byteLength,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(buf, 0, data);
+    return buf;
+  }
+  function uniformBuf(label, data) {
+    const buf = device.createBuffer({
+      label, size: data.byteLength,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(buf, 0, data);
+    return buf;
+  }
+  const dpBuf = storageBuf('dp', dpInit);
+  const logTransFlat = new Float32Array(25);
+  for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++)
+    logTransFlat[i * 5 + j] = logTrans[i][j];
+  const logTransBuf = storageBuf('log_trans', logTransFlat);
+  const logMatchBuf = storageBuf('log_match', logMatchHost);
+
+  let lyPadded = 1;
+  while (lyPadded < Ly + 1) lyPadded *= 2;
+
+  const module = device.createShaderModule({ label: 'smide-rowscan', code: shaderCode });
+  const pipeline = device.createComputePipeline({
+    label: 'smide-rowscan-pipeline',
+    layout: 'auto',
+    compute: { module, entryPoint: 'main', constants: { LX: Lx, LY: Ly, LY_PADDED: lyPadded } },
+  });
+
+  for (let i = 0; i <= Lx; i++) {
+    const paramsBuf = uniformBuf('row-params', new Uint32Array([i]));
+    const bg = device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: paramsBuf } },
+        { binding: 1, resource: { buffer: logTransBuf } },
+        { binding: 2, resource: { buffer: logMatchBuf } },
+        { binding: 3, resource: { buffer: dpBuf } },
+      ],
+    });
+    const enc = device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, bg);
+    pass.dispatchWorkgroups(1, 1, 1);
+    pass.end();
+    device.queue.submit([enc.finish()]);
+  }
+
+  const staging = device.createBuffer({
+    size: dpSize * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+  });
+  const enc2 = device.createCommandEncoder();
+  enc2.copyBufferToBuffer(dpBuf, 0, staging, 0, dpSize * 4);
+  device.queue.submit([enc2.finish()]);
+  await staging.mapAsync(GPUMapMode.READ);
+  const dpOut = new Float32Array(staging.getMappedRange().slice(0));
+  staging.unmap();
+
+  const gpuM = dpOut[idx(Lx, Ly, 0)];
+  const gpuI = dpOut[idx(Lx, Ly, 1)];
+  const gpuD = dpOut[idx(Lx, Ly, 2)];
+  log(`GPU: F[Lx,Ly,M/I/D] = (${gpuM}, ${gpuI}, ${gpuD})`);
+
+  const dm = Math.abs(gpuM - cpuM);
+  const di = Math.abs(gpuI - cpuI);
+  const dd = Math.abs(gpuD - cpuD);
+  log(`Diffs: M=${dm.toExponential(2)}, I=${di.toExponential(2)}, D=${dd.toExponential(2)}`);
+
+  const tol = 1e-3;
+  const pass = dm < tol && di < tol && dd < tol;
+  done(pass, pass ? `All diffs within atol=${tol}.` : `One or more diffs exceed atol=${tol}.`);
+</script>
+</body>
+</html>
