@@ -7,7 +7,7 @@ import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches,
 import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, TriadGapBlockMatrix, buildTriadGapHMM, MidAlphabetSymIndex, tkf92MarginalLengthLogProb, getTempSub, getTempIndel } from "./tkf";
 import { ComposeSmideStatePaths, SmideForwardMatrix, SmideStatePath, TransposeSmideStatePath, SmideStateIndex } from "./smide";
 import { ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
-import { felsensteinMSALogLikelihood } from "./wasm/felsenstein-wasm";
+import { felsensteinMSALogLikelihood, felsensteinMSALogLikelihoodAsync } from "./wasm/felsenstein-wasm";
 import { makeSmideForward, makeSmideForwardAsync } from "./wasm/smide-wasm";
 
 /**
@@ -1265,6 +1265,54 @@ export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
     }
     if (Number.isNaN(logLikelihood)) {
       throw new Error(`makeTKFLogLikelihood returned NaN for a history with ${[...history.tree].length} branches`);
+    }
+    return logLikelihood;
+  };
+}
+
+/** Async-aware target log-likelihood (#156). */
+export type TargetLogLikelihoodAsync = (history: History) => Promise<Real>;
+
+/**
+ * Async variant of `makeTKFLogLikelihood`.  Routes the Felsenstein
+ * column-sum step through `felsensteinMSALogLikelihoodAsync` (which
+ * forwards to WASM today and will dispatch to WGSL in a future
+ * `ts/webgpu/dispatchers/felsenstein.ts`, gated by the workload-size
+ * heuristic — see #160).  Pair-HMM and degree-correction terms stay
+ * on the CPU because they're cheap relative to the Felsenstein sum.
+ */
+export function makeTKFLogLikelihoodAsync(params: TKF92Params): TargetLogLikelihoodAsync {
+  return async (history: History): Promise<Real> => {
+    let logLikelihood = 0;
+    for (const [branch, alignment] of history.pairwise) {
+      const [m, n] = parseBranch(branch);
+      const jointHMM = new TKF92JointPairHMM(params, history.branchLength.get(branch)!);
+      const seqLen_m = history.seqLen.get(m)!;
+      const seqLen_n = history.seqLen.get(n)!;
+      logLikelihood += logPairAlignGapProb(jointHMM, alignment, seqLen_m, seqLen_n);
+    }
+    const T_indel = getTempIndel(params);
+    for (const n of GetTreeNodes(history.tree)) {
+      const deg = degree(n, history.tree);
+      if (deg <= 1) continue;
+      logLikelihood -= (deg - 1) * tkf92MarginalLengthLogProb(
+        history.seqLen.get(n)!, params.indel, T_indel,
+      );
+    }
+    const msa = BuildMSA(history);
+    const nodes = Array.from(GetTreeNodes(history.tree));
+    const rootNode = nodes[nodes.length - 1];
+    const prefels = precomputeFelsensteinParams(params.sub, history.branchLength, history.tree, rootNode);
+    const T_sub = getTempSub(params);
+    const invT_sub = T_sub === 1 ? 1 : 1 / T_sub;
+    if (typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WASM === '1') {
+      for (const col of msa)
+        logLikelihood += invT_sub * ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, prefels, rootNode);
+    } else {
+      logLikelihood += invT_sub * await felsensteinMSALogLikelihoodAsync(history, params.sub, rootNode, msa, prefels);
+    }
+    if (Number.isNaN(logLikelihood)) {
+      throw new Error(`makeTKFLogLikelihoodAsync returned NaN for a history with ${[...history.tree].length} branches`);
     }
     return logLikelihood;
   };
