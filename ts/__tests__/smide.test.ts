@@ -2,6 +2,7 @@ import {
   SmideStateIndex,
   SmidePairHMM,
   SmideForwardMatrix,
+  forwardLikelihoodLinearSpace,
   ComposeSmideStatePaths,
   MostProbableStatePath,
   TransposeSmideStatePath,
@@ -666,5 +667,31 @@ describe('SMIDE HMM Tests', () => {
       const doubleReversed = TransposeSmideStatePath(TransposeSmideStatePath(originalPath));
       expect(doubleReversed).toEqual(originalPath);
     });
+  });
+
+  describe('forwardLikelihoodLinearSpace (LaTeX §3.5.4)', () => {
+    // The rolling-row linear-space Forward likelihood must equal the full
+    // O(Lx·Ly) SmideForwardMatrix likelihood exactly (same recurrence,
+    // same logSumExp order), including the empty / single-axis boundaries.
+    const hmm = createTestHMM();
+    const cases: [number[], number[]][] = [
+      [[], []],
+      [[], [0, 1, 2]],
+      [[0, 1, 2], []],
+      [[0], [1]],
+      [[0, 1], [2, 0, 3]],
+      [[0, 1, 2, 3, 0], [1, 2, 3, 0]],
+      [[2, 0, 1, 3, 2, 0, 1, 1], [3, 1, 0, 2, 2, 0, 1]],
+    ];
+    for (const [seqX, seqY] of cases) {
+      it(`matches the full matrix likelihood for |x|=${seqX.length}, |y|=${seqY.length}`, () => {
+        const x = createLogProfile(seqX);
+        const y = createLogProfile(seqY);
+        const env = FullEnvelope(seqX.length, seqY.length, hmm.getNumStates());
+        const full = new SmideForwardMatrix(hmm, x, y, env).getLogForward();
+        const strip = forwardLikelihoodLinearSpace(hmm, x, y, env);
+        expect(strip).toBeCloseTo(full, 10);
+      });
+    }
   });
 });

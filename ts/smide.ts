@@ -673,9 +673,112 @@ export class SmideForwardMatrix {
     // Final state E
     this.logForward = logSumExp ([SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateD]
                 .map ((i) => this.getLogF(this.x.length, this.y.length, i) + this.logTrans[i][SmideStateIndex.SmideStateE])
-                .concat (x.length == 0 && y.length == 0 ? [this.logTrans[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateE]] : [])); 
+                .concat (x.length == 0 && y.length == 0 ? [this.logTrans[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateE]] : []));
 
   }
+}
+
+
+/**
+ * Linear-space Forward likelihood — `\forwardstriplikelihood`
+ * (LaTeX §3.5.4 "Linear-space Forward likelihood").
+ *
+ * Returns the total log Forward probability — identical to
+ * `new SmideForwardMatrix(hmm, x, y, envelope).getLogForward()` — but
+ * stores only two rolling rows of the DP (`O(\smide · (Ly+1))` memory)
+ * instead of the full `O(\smide · Lx · Ly)` table.  Time is unchanged:
+ * every cell is evaluated exactly once.
+ *
+ * This is the `\forwardstrip` primitive (§3.5.5) run once end-to-end and
+ * read at the absorbing state; the linear-space stochastic traceback runs
+ * the same strip twice (forward + reverse) per recursion level.
+ *
+ * Rolls over the `i` (x) axis, so the retained row has `Ly+1` cells.  For
+ * `O(\smide · min(Lx,Ly))` on inputs with `Ly > Lx`, run the column-major
+ * orientation (a follow-up; the spec's "cut the longer axis to be i").
+ *
+ * The recurrence, S-boundary handling, envelope gating, and odds-ratio
+ * emission convention are identical to {@link SmideForwardMatrix}; this is
+ * deliberately a line-for-line rolling-row mirror so the two stay in sync.
+ */
+export function forwardLikelihoodLinearSpace(
+    hmm: SmidePairHMM,
+    x: LogProfile,
+    y: LogProfile,
+    envelope: AlignmentEnvelope,
+): Real {
+    const Lx = x.length, Ly = y.length;
+    const S = SmideStateIndex.SmideStateS, M = SmideStateIndex.SmideStateM,
+          I = SmideStateIndex.SmideStateI, D = SmideStateIndex.SmideStateD,
+          E = SmideStateIndex.SmideStateE;
+    const lt = hmm.getLogTransitionMatrix();
+
+    // Precompute (mirrors the SmideForwardMatrix constructor).
+    const A = hmm.getAlphabet().length;
+    const logEmit = hmm.getLogEmissionFunction();
+    const logSub: Real[][] = [], logIns: Real[] = [], logDel: Real[] = [];
+    for (let a = 0; a < A; a++) {
+        const row: Real[] = [];
+        for (let b = 0; b < A; b++) row.push(logEmit(M, a, b));
+        logSub.push(row);
+        logIns.push(logEmit(I, null, a));
+        logDel.push(logEmit(D, a, null));
+    }
+    const logOdds: Real[][] = logSub.map((row, a) => row.map((v, b) => v - (logDel[a] + logIns[b])));
+    const logDelTotal = x.reduce((s, xi) => s + logSumExp(xi.map((v, j) => v + logDel[j])), 0);
+    const logInsTotal = y.reduce((s, yi) => s + logSumExp(yi.map((v, j) => v + logIns[j])), 0);
+    const xOdds: LogProfile = x.map((xi) =>
+        Array.from({ length: A }, (_, j) => logSumExp(xi.map((xik, k) => xik + logOdds[k][j]))));
+
+    // Two rolling rows; each row is (Ly+1) cells of [M,I,D] (state-1 indexed).
+    const newRow = (): Real[][] => Array.from({ length: Ly + 1 }, () => [-Infinity, -Infinity, -Infinity]);
+    let prev = newRow(); // row i-1 (row -1 is all -Infinity)
+    let cur = newRow();  // row i
+
+    for (let i = 0; i <= Lx; i++) {
+        for (let j = 0; j <= Ly; j++) { cur[j][0] = -Infinity; cur[j][1] = -Infinity; cur[j][2] = -Infinity; }
+        for (let j = 0; j <= Ly; j++) {
+            // Match: reads row i-1, column j-1.
+            if (i > 0 && j > 0 && envelope.visits(i, j, M)) {
+                const logMatch = logSumExp(xOdds[i - 1].map((xv, k) => xv + y[j - 1][k]));
+                const ps = (i === 1 && j === 1) ? lt[S][M] : -Infinity;
+                cur[j][M - 1] = logSumExp([
+                    ps,
+                    prev[j - 1][M - 1] + lt[M][M],
+                    prev[j - 1][I - 1] + lt[I][M],
+                    prev[j - 1][D - 1] + lt[D][M],
+                ]) + logMatch;
+            }
+            // Delete: reads row i-1, column j.
+            if (i > 0 && envelope.visits(i, j, D)) {
+                const ps = (i === 1 && j === 0) ? lt[S][D] : -Infinity;
+                cur[j][D - 1] = logSumExp([
+                    ps,
+                    prev[j][M - 1] + lt[M][D],
+                    prev[j][I - 1] + lt[I][D],
+                    prev[j][D - 1] + lt[D][D],
+                ]);
+            }
+            // Insert: reads the current row, column j-1 (so fill left→right).
+            if (j > 0 && envelope.visits(i, j, I)) {
+                const ps = (i === 0 && j === 1) ? lt[S][I] : -Infinity;
+                cur[j][I - 1] = logSumExp([
+                    ps,
+                    cur[j - 1][M - 1] + lt[M][I],
+                    cur[j - 1][I - 1] + lt[I][I],
+                    cur[j - 1][D - 1] + lt[D][I],
+                ]);
+            }
+        }
+        const tmp = prev; prev = cur; cur = tmp; // `prev` now holds row i
+    }
+
+    // `prev` holds the final row (i = Lx).  Read the absorbing-state mass.
+    const finalRow = prev;
+    const terms = [M, I, D].map((s) => finalRow[Ly][s - 1] + lt[s][E]);
+    if (Lx === 0 && Ly === 0) terms.push(lt[S][E]);
+    const logForward = logSumExp(terms);
+    return logForward + logDelTotal + logInsTotal;
 }
 
 
