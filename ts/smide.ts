@@ -371,6 +371,111 @@ export class NoTracebackPathError extends Error {
     }
 }
 
+/**
+ * Stochastic traceback over a SMIDE Forward DP.  Free-standing so the
+ * WASM-backed Forward shim can reuse it (the WASM struct exposes
+ * `getLogF`, and TS keeps the RNG-driven sampling for bit-equivalence
+ * with the in-class traceback).
+ *
+ * `getLogF(i, j, state)` returns the cell's log-Forward value.  For
+ * `state == SmideStateS` must return `0` at `(0, 0)` and `-Infinity`
+ * elsewhere; this matches `SmideForwardMatrix.getLogF`.
+ */
+export function smideTraceback(
+    Lx: Integer,
+    Ly: Integer,
+    getLogF: (i: Integer, j: Integer, state: SmideStateIndex) => Real,
+    logTrans: Real[][],
+    uniformRng: RandomNumberGenerator,
+): { path: StatePath, logProb: Real } {
+    const path: StatePath = [];
+    let i = Lx;
+    let j = Ly;
+    let k: SmideStateIndex = SmideStateIndex.SmideStateE;
+    path.unshift(k);
+
+    let logPathProb = 0;
+
+    const prevStates = (state: SmideStateIndex): { prev: SmideStateIndex, di: number, dj: number }[] => {
+      switch (state) {
+        case SmideStateIndex.SmideStateM:
+          return [
+            { prev: SmideStateIndex.SmideStateM, di: -1, dj: -1 },
+            { prev: SmideStateIndex.SmideStateI, di: -1, dj: -1 },
+            { prev: SmideStateIndex.SmideStateD, di: -1, dj: -1 },
+            { prev: SmideStateIndex.SmideStateS, di: -1, dj: -1 },
+          ];
+        case SmideStateIndex.SmideStateI:
+          return [
+            { prev: SmideStateIndex.SmideStateM, di: 0, dj: -1 },
+            { prev: SmideStateIndex.SmideStateI, di: 0, dj: -1 },
+            { prev: SmideStateIndex.SmideStateD, di: 0, dj: -1 },
+            { prev: SmideStateIndex.SmideStateS, di: 0, dj: -1 },
+          ];
+        case SmideStateIndex.SmideStateD:
+          return [
+            { prev: SmideStateIndex.SmideStateM, di: -1, dj: 0 },
+            { prev: SmideStateIndex.SmideStateI, di: -1, dj: 0 },
+            { prev: SmideStateIndex.SmideStateD, di: -1, dj: 0 },
+            { prev: SmideStateIndex.SmideStateS, di: -1, dj: 0 },
+          ];
+        case SmideStateIndex.SmideStateE:
+          return [
+            { prev: SmideStateIndex.SmideStateM, di: 0, dj: 0 },
+            { prev: SmideStateIndex.SmideStateI, di: 0, dj: 0 },
+            { prev: SmideStateIndex.SmideStateD, di: 0, dj: 0 },
+            { prev: SmideStateIndex.SmideStateS, di: 0, dj: 0 },
+          ];
+        default:
+          return [];
+      }
+    };
+
+    while (k !== SmideStateIndex.SmideStateS) {
+      const candidates: { prev: SmideStateIndex, di: number, dj: number, logF: Real, logTrans: Real }[] = [];
+      for (const { prev, di, dj } of prevStates(k)) {
+        const ni = i + di;
+        const nj = j + dj;
+        if (ni < 0 || nj < 0) continue;
+        let logF: Real;
+        if (prev === SmideStateIndex.SmideStateS) {
+          if (ni !== 0 || nj !== 0) continue;
+          logF = 0;
+        } else {
+          logF = getLogF(ni, nj, prev);
+        }
+        const lt = logTrans[prev][k];
+        if (logF > -Infinity && lt > -Infinity) {
+          candidates.push({ prev, di, dj, logF, logTrans: lt });
+        }
+      }
+      if (candidates.length === 0) {
+        throw new NoTracebackPathError();
+      }
+      const logProbs = candidates.map(c => c.logF + c.logTrans);
+      const logSum = logSumExp(logProbs);
+      const r = uniformRng();
+      let acc = 0;
+      let chosenIdx = 0;
+      for (let idx = 0; idx < candidates.length; ++idx) {
+        const prob = Util.exp(logProbs[idx] - logSum);
+        acc += prob;
+        if (r <= acc) {
+          chosenIdx = idx;
+          break;
+        }
+      }
+      const chosen = candidates[chosenIdx];
+      logPathProb += logProbs[chosenIdx] - logSum;
+      i += chosen.di;
+      j += chosen.dj;
+      k = chosen.prev;
+      path.unshift(k);
+    }
+
+    return { path, logProb: logPathProb };
+}
+
 export class SmideForwardMatrix {
   private hmm: SmidePairHMM;
   private x: LogProfile;
@@ -458,101 +563,13 @@ export class SmideForwardMatrix {
    * ```
    */
   traceback(uniformRng: RandomNumberGenerator): { path: StatePath, logProb: Real } {
-    const path: StatePath = [];
-    let i = this.x.length;
-    let j = this.y.length;
-    let k = SmideStateIndex.SmideStateE;
-    path.unshift(k);
-
-    // Compute log probability of the sampled path
-    let logPathProb = 0;
-
-    // Helper to get possible previous states and their (i',j') offsets
-    const prevStates = (state: SmideStateIndex): { prev: SmideStateIndex, di: number, dj: number }[] => {
-      switch (state) {
-        case SmideStateIndex.SmideStateM:
-          return [
-            { prev: SmideStateIndex.SmideStateM, di: -1, dj: -1 },
-            { prev: SmideStateIndex.SmideStateI, di: -1, dj: -1 },
-            { prev: SmideStateIndex.SmideStateD, di: -1, dj: -1 },
-            { prev: SmideStateIndex.SmideStateS, di: -1, dj: -1 }
-          ];
-        case SmideStateIndex.SmideStateI:
-          return [
-            { prev: SmideStateIndex.SmideStateM, di: 0, dj: -1 },
-            { prev: SmideStateIndex.SmideStateI, di: 0, dj: -1 },
-            { prev: SmideStateIndex.SmideStateD, di: 0, dj: -1 },
-            { prev: SmideStateIndex.SmideStateS, di: 0, dj: -1 }
-          ];
-        case SmideStateIndex.SmideStateD:
-          return [
-            { prev: SmideStateIndex.SmideStateM, di: -1, dj: 0 },
-            { prev: SmideStateIndex.SmideStateI, di: -1, dj: 0 },
-            { prev: SmideStateIndex.SmideStateD, di: -1, dj: 0 },
-            { prev: SmideStateIndex.SmideStateS, di: -1, dj: 0 }
-          ];
-        case SmideStateIndex.SmideStateE:
-          return [
-            { prev: SmideStateIndex.SmideStateM, di: 0, dj: 0 },
-            { prev: SmideStateIndex.SmideStateI, di: 0, dj: 0 },
-            { prev: SmideStateIndex.SmideStateD, di: 0, dj: 0 },
-            { prev: SmideStateIndex.SmideStateS, di: 0, dj: 0 }
-          ];
-        default:
-          return [];
-      }
-    };
-
-    // Start from E, walk back to S
-    while (k !== SmideStateIndex.SmideStateS) {
-      let candidates: { prev: SmideStateIndex, di: number, dj: number, logF: Real, logTrans: Real }[] = [];
-      for (const { prev, di, dj } of prevStates(k)) {
-        const ni = i + di;
-        const nj = j + dj;
-        if (ni < 0 || nj < 0) continue;
-        // Only consider valid transitions
-        let logF: Real;
-        if (prev === SmideStateIndex.SmideStateS) {
-          // Only allow S at (0,0)
-          if (ni !== 0 || nj !== 0) continue;
-          logF = 0;
-        } else {
-          logF = this.getLogF(ni, nj, prev);
-        }
-        const logTrans = this.logTrans[prev][k];
-        if (logF > -Infinity && logTrans > -Infinity) {
-          candidates.push({ prev, di, dj, logF, logTrans });
-        }
-      }
-      if (candidates.length === 0) {
-        throw new NoTracebackPathError();
-      }
-      // Compute normalized probabilities in log-space
-      const logProbs = candidates.map(c => c.logF + c.logTrans);
-      const logSum = logSumExp(logProbs);
-      // Sample previous state
-      let r = uniformRng();
-      let acc = 0;
-      let chosenIdx = 0;
-      for (let idx = 0; idx < candidates.length; ++idx) {
-        const prob = Util.exp(logProbs[idx] - logSum);
-        acc += prob;
-        if (r <= acc) {
-          chosenIdx = idx;
-          break;
-        }
-      }
-      const chosen = candidates[chosenIdx];
-      // Update logPathProb
-      logPathProb += logProbs[chosenIdx] - logSum;
-      // Step back
-      i += chosen.di;
-      j += chosen.dj;
-      k = chosen.prev;
-      path.unshift(k);
-    }
-
-    return { path, logProb: logPathProb };
+    return smideTraceback(
+      this.x.length,
+      this.y.length,
+      (i, j, s) => this.getLogF(i, j, s),
+      this.logTrans,
+      uniformRng,
+    );
   }
  
   /**

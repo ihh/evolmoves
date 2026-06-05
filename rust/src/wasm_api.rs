@@ -14,8 +14,11 @@
 
 use wasm_bindgen::prelude::*;
 
-use crate::envelope::FullEnvelope;
-use crate::felsenstein::{column_log_prob, FelsensteinParams, FelsensteinScratch};
+use crate::envelope::{
+    make_alignment_banded_envelope, CoordEnvelope, FullEnvelope, LocalAlignmentEnvelope,
+    StatePathEnvelope, STATE_D,
+};
+use crate::felsenstein::{column_log_prob, column_log_profile_into, FelsensteinParams, FelsensteinScratch};
 use crate::hmm::{LogProfile, LogTrans5};
 use crate::math::NEG_INF;
 use crate::smide::SmideForwardMatrix;
@@ -70,6 +73,205 @@ pub fn smide_log_forward_full(
     fwd.get_log_forward()
 }
 
+/// `SmideForwardMatrix` exposed across the WASM boundary.  Owns the
+/// fully-computed Forward DP; TS callers read `get_log_forward()` and
+/// per-cell `get_log_f(i, j, state)` (for stochastic traceback) without
+/// re-marshalling the DP buffer.  Construction is via the
+/// envelope-specific factory functions
+/// (`smide_forward_full_wasm`, `smide_forward_banded_wasm`,
+/// `smide_forward_local_wasm`).
+#[wasm_bindgen]
+pub struct SmideForwardMatrixWasm {
+    inner: SmideForwardMatrix,
+}
+
+#[wasm_bindgen]
+impl SmideForwardMatrixWasm {
+    /// Total log-Forward likelihood (= internal + logDelTotal + logInsTotal).
+    pub fn get_log_forward(&self) -> f64 {
+        self.inner.get_log_forward()
+    }
+
+    /// Log forward at `(i, j, state)` — bridge to TS `getLogF`.
+    pub fn get_log_f(&self, i: u32, j: u32, state: u8) -> f64 {
+        self.inner.get_log_f(i as usize, j as usize, state)
+    }
+
+    pub fn lx(&self) -> u32 {
+        self.inner.lx as u32
+    }
+    pub fn ly(&self) -> u32 {
+        self.inner.ly as u32
+    }
+}
+
+/// Helper: unpack a 5x5 flat `log_trans` row-major into the `LogTrans5`
+/// array layout used by `SmideForwardMatrix`.  Returns `None` if the
+/// length is wrong.
+fn unpack_log_trans(log_trans: &[f64]) -> Option<LogTrans5> {
+    if log_trans.len() != 25 {
+        return None;
+    }
+    let mut t: LogTrans5 = [[NEG_INF; 5]; 5];
+    for i in 0..5 {
+        for j in 0..5 {
+            t[i][j] = log_trans[i * 5 + j];
+        }
+    }
+    Some(t)
+}
+
+/// Helper: unpack a flat (length, A) profile to `LogProfile`.
+fn unpack_log_profile(buf: &[f64], length: usize, alphabet_size: usize) -> Option<LogProfile> {
+    if buf.len() != length * alphabet_size {
+        return None;
+    }
+    Some(
+        (0..length)
+            .map(|i| buf[i * alphabet_size..(i + 1) * alphabet_size].to_vec())
+            .collect(),
+    )
+}
+
+/// Build a `SmideForwardMatrixWasm` over a `FullEnvelope`.  Equivalent
+/// to `smide_log_forward_full` but returns the matrix object (so the
+/// caller can also stochastic-traceback via `get_log_f`).
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn smide_forward_full_wasm(
+    log_trans: &[f64],
+    log_sub: &[f64],
+    log_ins: &[f64],
+    log_del: &[f64],
+    x_log_profile: &[f64],
+    y_log_profile: &[f64],
+    alphabet_size: usize,
+    lx: usize,
+    ly: usize,
+) -> Option<SmideForwardMatrixWasm> {
+    let t = unpack_log_trans(log_trans)?;
+    let x = unpack_log_profile(x_log_profile, lx, alphabet_size)?;
+    let y = unpack_log_profile(y_log_profile, ly, alphabet_size)?;
+    let env = FullEnvelope::new(lx as u32, ly as u32, 5);
+    let inner = SmideForwardMatrix::new(t, log_sub, log_ins, log_del, &x, &y, &env, alphabet_size);
+    Some(SmideForwardMatrixWasm { inner })
+}
+
+/// Build a `SmideForwardMatrixWasm` over an
+/// `AlignmentBandedEnvelope(pair_xs, pair_ys, bandwidth)`.  `pair_xs` and
+/// `pair_ys` are the matched-pair positions of the guide alignment
+/// (0-indexed, ascending in both axes).  See `make_alignment_banded_envelope`.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn smide_forward_banded_wasm(
+    log_trans: &[f64],
+    log_sub: &[f64],
+    log_ins: &[f64],
+    log_del: &[f64],
+    x_log_profile: &[f64],
+    y_log_profile: &[f64],
+    alphabet_size: usize,
+    lx: usize,
+    ly: usize,
+    pair_xs: &[u32],
+    pair_ys: &[u32],
+    bandwidth: u32,
+) -> Option<SmideForwardMatrixWasm> {
+    let t = unpack_log_trans(log_trans)?;
+    let x = unpack_log_profile(x_log_profile, lx, alphabet_size)?;
+    let y = unpack_log_profile(y_log_profile, ly, alphabet_size)?;
+    if pair_xs.len() != pair_ys.len() {
+        return None;
+    }
+    let env = make_alignment_banded_envelope(
+        lx as u32, ly as u32, 5, STATE_D, pair_xs, pair_ys, bandwidth,
+    );
+    let inner = SmideForwardMatrix::new(t, log_sub, log_ins, log_del, &x, &y, &env, alphabet_size);
+    Some(SmideForwardMatrixWasm { inner })
+}
+
+/// Build a `SmideForwardMatrixWasm` over a `LocalAlignmentEnvelope`:
+/// inside `[x1, x2) × [y1, y2)`, a shifted `AlignmentBandedEnvelope`
+/// (with the LOCAL pairs); outside, a `StatePathEnvelope` over the
+/// supplied `outside_state_path`.  `outside_state_path` is the most-
+/// probable-state-path over the FULL guide alignment (the TS code
+/// computes `MostProbableStatePath(A, Lx, Ly)`).
+///
+/// SMIDE state codes: M=1, I=2, D=3.  Other state types are treated as
+/// no-advance (S, E).
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn smide_forward_local_wasm(
+    log_trans: &[f64],
+    log_sub: &[f64],
+    log_ins: &[f64],
+    log_del: &[f64],
+    x_log_profile: &[f64],
+    y_log_profile: &[f64],
+    alphabet_size: usize,
+    lx: usize,
+    ly: usize,
+    x1: u32,
+    y1: u32,
+    x2: u32,
+    y2: u32,
+    inside_pair_xs: &[u32], // matched-pair xs for the sub-region (0-indexed within sub-region)
+    inside_pair_ys: &[u32],
+    bandwidth: u32,
+    outside_state_path: &[u8], // most-probable-state-path over the FULL guide
+) -> Option<SmideForwardMatrixWasm> {
+    let t = unpack_log_trans(log_trans)?;
+    let x = unpack_log_profile(x_log_profile, lx, alphabet_size)?;
+    let y = unpack_log_profile(y_log_profile, ly, alphabet_size)?;
+    if inside_pair_xs.len() != inside_pair_ys.len() {
+        return None;
+    }
+    if x2 < x1 || y2 < y1 || x2 > lx as u32 || y2 > ly as u32 {
+        return None;
+    }
+    let banded = make_alignment_banded_envelope(
+        x2 - x1,
+        y2 - y1,
+        5,
+        STATE_D,
+        inside_pair_xs,
+        inside_pair_ys,
+        bandwidth,
+    );
+    // SMIDE state-type bool tables: M=1 is match, I=2 is insert, D=3 is delete.
+    let is_match = [false, true, false, false, false];
+    let is_insert = [false, false, true, false, false];
+    let is_delete = [false, false, false, true, false];
+    let state_path_env = StatePathEnvelope::new(
+        lx as u32,
+        ly as u32,
+        5,
+        outside_state_path,
+        &is_match,
+        &is_insert,
+        &is_delete,
+    );
+    let env = LocalAlignmentEnvelope::new(
+        lx as u32,
+        ly as u32,
+        5,
+        x1,
+        y1,
+        x2,
+        y2,
+        banded,
+        state_path_env,
+    );
+    let inner = SmideForwardMatrix::new(t, log_sub, log_ins, log_del, &x, &y, &env, alphabet_size);
+    Some(SmideForwardMatrixWasm { inner })
+}
+
+// Suppress unused-import warning for CoordEnvelope when the helpers are
+// the only direct consumers (compiler reports it incorrectly with
+// re-exports in some configurations).
+#[allow(dead_code)]
+fn _coord_envelope_used(_: &CoordEnvelope) {}
+
 /// Felsenstein column log-prob.
 ///
 /// Inputs:
@@ -107,7 +309,7 @@ pub fn felsenstein_column_log_prob(
     if log_branch_matrices.len() != n_nodes * alphabet_size * alphabet_size {
         return f64::NAN;
     }
-    if n_children.len() != n_nodes || postorder.len() != n_nodes {
+    if n_children.len() != n_nodes || postorder.len() > n_nodes {
         return f64::NAN;
     }
     if leaf_residue_nodes.len() != leaf_residue_obs.len() {
@@ -191,10 +393,16 @@ pub fn felsenstein_batch_columns_log_prob(
     n_nodes: usize,
     n_columns: usize,
 ) -> Vec<f64> {
+    // Postorder may be shorter than n_nodes (sparse trees with
+    // gaps in node-id space — happens when histories are derived from
+    // larger histories via SplitBranch/MergeBranches).  The algorithm
+    // visits only the nodes in `postorder`; absent nodes contribute
+    // nothing.  Only the per-node arrays sized by `n_nodes` need to
+    // match exactly.
     if log_pi.len() != alphabet_size
         || log_branch_matrices.len() != n_nodes * alphabet_size * alphabet_size
         || n_children.len() != n_nodes
-        || postorder.len() != n_nodes
+        || postorder.len() > n_nodes
         || column_offsets.len() != n_columns + 1
         || column_leaf_obs_offsets.len() != n_columns + 1
         || column_subtree_roots.len() != n_columns
@@ -242,8 +450,134 @@ pub fn felsenstein_batch_columns_log_prob(
     out
 }
 
+/// Batched Felsenstein per-column root-node log-profile.  Returns a
+/// flat `n_columns × alphabet_size` row-major buffer of per-symbol log
+/// probabilities at the column's subtree root.  Replaces the per-call
+/// marshalling cost of running `column_log_profile_into` once per
+/// column from the TS side — the hot path of `logHistoryRootPSWM`.
+///
+/// Inputs match `felsenstein_batch_columns_log_prob`.  Differs only in
+/// the output: instead of a `Float64Array` of `n_columns` scalars,
+/// returns `Float64Array` of `n_columns * alphabet_size` values, in
+/// `[col * A + sym]` row-major order.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn felsenstein_batch_columns_log_profile(
+    log_pi: &[f64],
+    log_branch_matrices: &[f64],
+    postorder: &[u32],
+    n_children: &[u32],
+    children_flat: &[u32],
+    column_offsets: &[u32],
+    column_nodes_flat: &[u32],
+    column_leaf_obs_offsets: &[u32],
+    column_leaf_residue_nodes_flat: &[u32],
+    column_leaf_residue_obs_flat: &[u8],
+    column_subtree_roots: &[u32],
+    alphabet_size: usize,
+    n_nodes: usize,
+    n_columns: usize,
+) -> Vec<f64> {
+    if log_pi.len() != alphabet_size
+        || log_branch_matrices.len() != n_nodes * alphabet_size * alphabet_size
+        || n_children.len() != n_nodes
+        || postorder.len() > n_nodes
+        || column_offsets.len() != n_columns + 1
+        || column_leaf_obs_offsets.len() != n_columns + 1
+        || column_subtree_roots.len() != n_columns
+    {
+        return vec![f64::NAN; n_columns * alphabet_size];
+    }
+    let mut children_of: Vec<Vec<u32>> = Vec::with_capacity(n_nodes);
+    let mut cur = 0usize;
+    for n in 0..n_nodes {
+        let cnt = n_children[n] as usize;
+        children_of.push(children_flat[cur..cur + cnt].to_vec());
+        cur += cnt;
+    }
+    let log_branch_matrix_per_child: Vec<Vec<f64>> = (0..n_nodes)
+        .map(|c| {
+            log_branch_matrices[c * alphabet_size * alphabet_size
+                ..(c + 1) * alphabet_size * alphabet_size]
+                .to_vec()
+        })
+        .collect();
+    let params = FelsensteinParams {
+        alphabet_size,
+        postorder: postorder.to_vec(),
+        children_of,
+        log_branch_matrix_per_child,
+        log_pi: log_pi.to_vec(),
+        n_nodes,
+    };
+    let mut scratch = FelsensteinScratch::new(n_nodes, alphabet_size);
+    let mut out = vec![0.0; n_columns * alphabet_size];
+    for c in 0..n_columns {
+        let n_start = column_offsets[c] as usize;
+        let n_end = column_offsets[c + 1] as usize;
+        let l_start = column_leaf_obs_offsets[c] as usize;
+        let l_end = column_leaf_obs_offsets[c + 1] as usize;
+        let column_nodes: Vec<u32> = column_nodes_flat[n_start..n_end].to_vec();
+        let leaf_residues: Vec<(u32, u8)> = column_leaf_residue_nodes_flat[l_start..l_end]
+            .iter()
+            .zip(column_leaf_residue_obs_flat[l_start..l_end].iter())
+            .map(|(&n, &s)| (n, s))
+            .collect();
+        let subtree_root = column_subtree_roots[c];
+        column_log_profile_into(&params, &column_nodes, &leaf_residues, subtree_root, &mut scratch);
+        let prof = scratch.node_profile(subtree_root);
+        out[c * alphabet_size..(c + 1) * alphabet_size].copy_from_slice(prof);
+    }
+    out
+}
+
+/// `TriadGapBlockMatrix` exposed across the WASM boundary.  Owns the
+/// fully-computed 2D Forward DP; TS callers query per-(d, s) without
+/// re-marshalling the DP buffer.  See `TriadGapBlockMatrix` in
+/// `ts/tkf.ts`.
+#[wasm_bindgen]
+pub struct TriadGapBlockMatrixWasm {
+    inner: TriadGapBlockMatrix,
+}
+
+#[wasm_bindgen]
+impl TriadGapBlockMatrixWasm {
+    pub fn get_log_prob(&self, d: u32, s: u32) -> f64 {
+        self.inner.get_log_prob(d as usize, s as usize)
+    }
+}
+
+/// Build a `TriadGapBlockMatrixWasm`.  `state_type_codes` is the array
+/// of per-state type codes:
+/// `0 = Start, 1 = End, 2 = D, 3 = I, 4 = M, 5 = N`.
+#[wasm_bindgen]
+pub fn triad_gap_block_matrix_wasm(
+    log_t: &[f64],
+    state_type_codes: &[u8],
+    d_max: usize,
+    s_max: usize,
+) -> Option<TriadGapBlockMatrixWasm> {
+    let n = state_type_codes.len();
+    if log_t.len() != n * n {
+        return None;
+    }
+    let types: Vec<GapStateType> = state_type_codes
+        .iter()
+        .map(|&c| match c {
+            0 => GapStateType::Start,
+            1 => GapStateType::End,
+            2 => GapStateType::D,
+            3 => GapStateType::I,
+            4 => GapStateType::M,
+            5 => GapStateType::N,
+            _ => GapStateType::N,
+        })
+        .collect();
+    let inner = TriadGapBlockMatrix::new(log_t, &types, d_max, s_max);
+    Some(TriadGapBlockMatrixWasm { inner })
+}
+
 /// Triad gap-block 2D Forward — fill once, batch-query many `(d, s)`
-/// blocks on the host.
 ///
 /// Inputs:
 /// - `log_t`: flat `N × N` log-transition matrix.

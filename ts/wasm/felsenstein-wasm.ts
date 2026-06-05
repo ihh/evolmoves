@@ -51,6 +51,22 @@ interface WasmModule {
         n_nodes: number,
         n_columns: number,
     ): Float64Array;
+    felsenstein_batch_columns_log_profile(
+        log_pi: Float64Array,
+        log_branch_matrices: Float64Array,
+        postorder: Uint32Array,
+        n_children: Uint32Array,
+        children_flat: Uint32Array,
+        column_offsets: Uint32Array,
+        column_nodes_flat: Uint32Array,
+        column_leaf_obs_offsets: Uint32Array,
+        column_leaf_residue_nodes_flat: Uint32Array,
+        column_leaf_residue_obs_flat: Uint8Array,
+        column_subtree_roots: Uint32Array,
+        alphabet_size: number,
+        n_nodes: number,
+        n_columns: number,
+    ): Float64Array;
 }
 
 let wasmModule: WasmModule | null = null;
@@ -118,8 +134,12 @@ export function felsensteinMSALogLikelihood(
 
     // log_branch_matrices: per-child node, A × A row-major.  For the
     // root entry (no parent), zeros suffice (the postorder traversal
-    // never reads root's branch matrix).
+    // never reads root's branch matrix).  Explicit fill(0) defends
+    // against the V8 quirk where new Float64Array can recycle a buffer
+    // that's still holding the previous call's data — observed on
+    // back-to-back makeTKFLogLikelihood calls in Node 20.
     const logBranchMatrices = new Float64Array(nNodes * alphabetSize * alphabetSize);
+    logBranchMatrices.fill(0);
     // We need parent-of-child to look up the right BranchKey.  Compute
     // from postorder + parentToChildrenMap inversion.
     const parentOf = new Array<number>(nNodes).fill(-1);
@@ -149,6 +169,7 @@ export function felsensteinMSALogLikelihood(
     // postorder + per-node children
     const postorder = new Uint32Array(fels.postorderNodes);
     const nChildren = new Uint32Array(nNodes);
+    nChildren.fill(0);
     let childrenTotal = 0;
     for (let n = 0; n < nNodes; n++) {
         const ch = fels.parentToChildrenMap.get(n) ?? [];
@@ -156,6 +177,7 @@ export function felsensteinMSALogLikelihood(
         childrenTotal += ch.length;
     }
     const childrenFlat = new Uint32Array(childrenTotal);
+    childrenFlat.fill(0);
     let cur = 0;
     for (let n = 0; n < nNodes; n++) {
         const ch = fels.parentToChildrenMap.get(n) ?? [];
@@ -185,9 +207,13 @@ export function felsensteinMSALogLikelihood(
     leafObsOffsets[nCols] = leafObsTotal;
 
     const colNodesFlat = new Uint32Array(nodesTotal);
+    colNodesFlat.fill(0);
     const leafNodesFlat = new Uint32Array(leafObsTotal);
+    leafNodesFlat.fill(0);
     const leafObsFlat = new Uint8Array(leafObsTotal);
+    leafObsFlat.fill(0);
     const colSubtreeRoots = new Uint32Array(nCols);
+    colSubtreeRoots.fill(0);
     let np = 0, lp = 0;
     for (let c = 0; c < nCols; c++) {
         for (const n of colNodesPerCol[c]) colNodesFlat[np++] = n;
@@ -202,6 +228,7 @@ export function felsensteinMSALogLikelihood(
         // ts/tree.ts and ColumnLogProfile in ts/felsenstein.ts).
         colSubtreeRoots[c] = SubtreeRoot(ColumnNodes(msa[c]), root, history.tree);
     }
+
 
     const out = mod.felsenstein_batch_columns_log_prob(
         logPi,
@@ -223,4 +250,147 @@ export function felsensteinMSALogLikelihood(
     let logL = 0;
     for (let c = 0; c < nCols; c++) logL += out[c];
     return logL;
+}
+
+/**
+ * Compute the per-column root-node log-profile (the position-specific
+ * weight matrix) across an MSA.  WASM-accelerated batch when
+ * available; bit-identical TS fallback (mirrors
+ * `ts/felsenstein.ts:logRootProfile`).
+ *
+ * Returns one entry per column where `ColumnNodes(col).has(root)`, in
+ * MSA order.  Columns without the root are skipped (matching the TS
+ * reference).
+ */
+export function felsensteinMSALogProfile(
+    history: History,
+    rateMatrix: RateMatrix,
+    root: Node,
+    msa: MSAColumn[],
+    fels: PrecomputedFelsensteinParams,
+): Array<Real[]> {
+    if (!wasmAvailable()) {
+        const logProf: Array<Real[]> = [];
+        for (const col of msa) {
+            if (!ColumnNodes(col).has(root)) continue;
+            const colResidues = ColumnResidues(col, history.seqs);
+            const { ColumnLogProfile } = require('../felsenstein');
+            logProf.push(ColumnLogProfile(colResidues, col, history.tree, fels, root));
+        }
+        return logProf;
+    }
+    const mod = tryLoadWasm()!;
+
+    const alphabetSize = rateMatrix.getSize();
+    const nNodes = fels.maxNode + 1;
+
+    // Filter to columns that include the root.
+    const filteredMsa: MSAColumn[] = [];
+    for (const col of msa) {
+        if (ColumnNodes(col).has(root)) filteredMsa.push(col);
+    }
+
+    const logPi = new Float64Array(fels.logPi);
+    const logBranchMatrices = new Float64Array(nNodes * alphabetSize * alphabetSize);
+    logBranchMatrices.fill(0);
+    const parentOf = new Array<number>(nNodes).fill(-1);
+    for (const [parent, children] of fels.parentToChildrenMap) {
+        for (const child of children) parentOf[child] = parent;
+    }
+    for (let c = 0; c < nNodes; c++) {
+        if (parentOf[c] < 0) continue;
+        const branchKey = makeBranchKey(parentOf[c], c);
+        const m = fels.branchMatrixLogExponentials.get(branchKey);
+        if (!m) continue;
+        const base = c * alphabetSize * alphabetSize;
+        for (let s = 0; s < alphabetSize; s++) {
+            for (let t = 0; t < alphabetSize; t++) {
+                logBranchMatrices[base + s * alphabetSize + t] = (m.get([s, t]) as number);
+            }
+        }
+    }
+
+    const postorder = new Uint32Array(fels.postorderNodes);
+    const nChildren = new Uint32Array(nNodes);
+    nChildren.fill(0);
+    let childrenTotal = 0;
+    for (let n = 0; n < nNodes; n++) {
+        const ch = fels.parentToChildrenMap.get(n) ?? [];
+        nChildren[n] = ch.length;
+        childrenTotal += ch.length;
+    }
+    const childrenFlat = new Uint32Array(childrenTotal);
+    childrenFlat.fill(0);
+    {
+        let cur = 0;
+        for (let n = 0; n < nNodes; n++) {
+            const ch = fels.parentToChildrenMap.get(n) ?? [];
+            for (const c of ch) childrenFlat[cur++] = c;
+        }
+    }
+
+    const nCols = filteredMsa.length;
+    const colNodesPerCol: number[][] = filteredMsa.map((col) => Array.from(col.keys()));
+    const colResiduesPerCol: Array<Array<[Node, number]>> = filteredMsa.map((col) => {
+        const r = ColumnResidues(col, history.seqs);
+        return Array.from(r.entries());
+    });
+    const columnOffsets = new Uint32Array(nCols + 1);
+    const leafObsOffsets = new Uint32Array(nCols + 1);
+    let nodesTotal = 0, leafObsTotal = 0;
+    for (let c = 0; c < nCols; c++) {
+        columnOffsets[c] = nodesTotal;
+        leafObsOffsets[c] = leafObsTotal;
+        nodesTotal += colNodesPerCol[c].length;
+        leafObsTotal += colResiduesPerCol[c].length;
+    }
+    columnOffsets[nCols] = nodesTotal;
+    leafObsOffsets[nCols] = leafObsTotal;
+    const colNodesFlat = new Uint32Array(nodesTotal);
+    colNodesFlat.fill(0);
+    const leafNodesFlat = new Uint32Array(leafObsTotal);
+    leafNodesFlat.fill(0);
+    const leafObsFlat = new Uint8Array(leafObsTotal);
+    leafObsFlat.fill(0);
+    const colSubtreeRoots = new Uint32Array(nCols);
+    colSubtreeRoots.fill(0);
+    let np = 0, lp = 0;
+    for (let c = 0; c < nCols; c++) {
+        for (const n of colNodesPerCol[c]) colNodesFlat[np++] = n;
+        for (const [n, s] of colResiduesPerCol[c]) {
+            leafNodesFlat[lp] = n;
+            leafObsFlat[lp] = s;
+            lp++;
+        }
+        // For columns that include the root, SubtreeRoot returns the
+        // chain root.  (We filtered to those columns above, so this is
+        // always `root`.  The Rust kernel still accepts a generic
+        // per-column subtree root.)
+        colSubtreeRoots[c] = root;
+    }
+
+    const out = mod.felsenstein_batch_columns_log_profile(
+        logPi,
+        logBranchMatrices,
+        postorder,
+        nChildren,
+        childrenFlat,
+        columnOffsets,
+        colNodesFlat,
+        leafObsOffsets,
+        leafNodesFlat,
+        leafObsFlat,
+        colSubtreeRoots,
+        alphabetSize,
+        nNodes,
+        nCols,
+    );
+
+    const result: Array<Real[]> = [];
+    for (let c = 0; c < nCols; c++) {
+        const row = new Array<Real>(alphabetSize);
+        for (let s = 0; s < alphabetSize; s++) row[s] = out[c * alphabetSize + s];
+        result.push(row);
+    }
+    return result;
 }

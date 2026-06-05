@@ -8,6 +8,7 @@ import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadElim, TriadForwardMatrix
 import { ComposeSmideStatePaths, SmideForwardMatrix, SmideStatePath, TransposeSmideStatePath, SmideStateIndex } from "./smide";
 import { ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
 import { felsensteinMSALogLikelihood } from "./wasm/felsenstein-wasm";
+import { makeSmideForward } from "./wasm/smide-wasm";
 
 /**
  * Samples a random subtree from a given tree using a stochastic expansion process.
@@ -864,13 +865,13 @@ export function AlignNodes(
   // Create a joint pair HMM for the branch
   const jointHMM = new TKF92JointPairHMM(params, lmx);
 
-  // Create an alignment envelope
-  const envelope = MakeEnvelope(seqm.length, seqx.length, jointHMM, guidepair, K, envcoords);
+  // Forward DP: WASM-accelerated when available (full/banded/local
+  // envelopes all covered), bit-equivalent TS fallback otherwise.
+  // Opt out by setting EVOLMOVES_DISABLE_WASM=1.
+  const forwardMatrix = makeSmideForward(jointHMM, seqm, seqx, guidepair, K, envcoords);
 
-  // Perform forward matrix computation
-  const forwardMatrix = new SmideForwardMatrix(jointHMM, seqm, seqx, envelope);
-
-  // Traceback to get the state path and its probability
+  // Traceback to get the state path and its probability.  Always
+  // executed in TS (preserves RNG bit-equivalence with any prior chains).
   const { path: statePath, logProb } = forwardMatrix.traceback(rng);
 
   // Convert the state path to a pairwise alignment
@@ -919,11 +920,8 @@ export function logAlignNodesProb(
   // Create a joint pair HMM for the branch
   const jointHMM = new TKF92JointPairHMM(params, l_mx);
 
-  // Create an alignment envelope
-  const envelope = MakeEnvelope(seqm.length, seqx.length, jointHMM, guidepair, K, envcoords);
-
-  // Perform forward matrix computation
-  const forwardMatrix = new SmideForwardMatrix(jointHMM, seqm, seqx, envelope);
+  // Forward DP: WASM-accelerated when available, TS fallback otherwise.
+  const forwardMatrix = makeSmideForward(jointHMM, seqm, seqx, guidepair, K, envcoords);
 
   // Compute the transition probability for the path
   const logTransProb = logPathTransProb(jointHMM, phi_mx);

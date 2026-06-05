@@ -4,6 +4,11 @@ import { RateMatrix } from "./submat";
 import { PairHMM, PairHMMStateType, StateIndex, StateTransitionMatrix, EmissionFunction, StateTypeFunction } from './hmm';
 import { SmidePairHMM, SmideStateIndex } from "./smide";
 import { Alphabet, SymIndex } from "./sequence";
+import { createRequire } from 'module';
+
+// Lazy ESM-compatible require for the gap-block WASM shim.  See the
+// matching pattern in `ts/felsenstein.ts`.
+const _localRequire = createRequire(import.meta.url);
 
 /**
  * Parameters for the TKF92 indel model.
@@ -1531,14 +1536,28 @@ export class TriadGapBlockMatrix {
     public hmm: TriadGapHMM;
     public dMax: Integer;
     public sMax: Integer;
-    /** logF[d][s][k] = log Pr(start at S^gap, consume d D-emissions and s I-emissions, end in state k). */
+    /** logF[d][s][k] = log Pr(start at S^gap, consume d D-emissions and s I-emissions, end in state k).
+     *  Populated only on the TS fallback path; WASM path leaves this empty and
+     *  delegates queries to `wasmMat`. */
     public logF: Real[][][];
+    private wasmMat: { get_log_prob(d: number, s: number): number } | null = null;
 
     constructor(hmm: TriadGapHMM, dMax: Integer, sMax: Integer) {
         this.hmm = hmm;
         this.dMax = dMax;
         this.sMax = sMax;
+        this.logF = [];
 
+        // WASM-accelerated path when available.  See ts/wasm/triad-gap-wasm.ts.
+        // Lazy ESM-compatible require.
+        const { makeTriadGapBlockMatrixWasm } = _localRequire('./wasm/triad-gap-wasm');
+        const wasmMat = makeTriadGapBlockMatrixWasm(hmm.tLog, hmm.stateTypes, dMax, sMax);
+        if (wasmMat) {
+            this.wasmMat = wasmMat;
+            return;
+        }
+
+        // TS fallback path.
         const N = hmm.numStates;
         const S = 0;
         const E = N - 1;
@@ -1607,6 +1626,7 @@ export class TriadGapBlockMatrix {
         if (d < 0 || d > this.dMax || s < 0 || s > this.sMax) {
             throw new Error(`Block size (${d}, ${s}) out of bounds (${this.dMax}, ${this.sMax})`);
         }
+        if (this.wasmMat) return this.wasmMat.get_log_prob(d, s);
         return this.logF[d][s][this.hmm.numStates - 1];
     }
 }
