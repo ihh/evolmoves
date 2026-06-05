@@ -201,6 +201,41 @@ function flattenProfile(prof: LogProfile, alphabetSize: number): Float64Array {
     return out;
 }
 
+/** Async variant of `makeSmideForward` that tries WGSL > WASM > TS.
+ *  WGSL only fires when (a) `EVOLMOVES_DISABLE_WGSL` is unset, (b)
+ *  envelope is full (K=∞, envCoords=null), and (c) the workload meets
+ *  a minimum-length threshold to amortise dispatch overhead.
+ *  See `webgpu-port.md §8` for the heuristic.
+ *
+ *  All callers from sync mcmc.ts code can use `makeSmideForward` (sync,
+ *  WASM-default).  New async-runner code paths use this. */
+export async function makeSmideForwardAsync(
+    jointHMM: TKF92JointPairHMM,
+    x: LogProfile,
+    y: LogProfile,
+    guidepair: PairwiseAlignment,
+    K: Integer,
+    envCoords: PairwiseEnvelopeCoordinates,
+): Promise<SmideForwardLike> {
+    const wgslDisabled = typeof process !== 'undefined'
+        && process.env.EVOLMOVES_DISABLE_WGSL === '1';
+    if (!wgslDisabled && envCoords === null && K === Infinity) {
+        try {
+            const { smideForwardWebGPU } = await import('../webgpu/dispatchers/smide');
+            const wgslResult = await smideForwardWebGPU(
+                jointHMM, x, y, guidepair, K, envCoords,
+            );
+            if (wgslResult !== null) return wgslResult;
+        } catch (e) {
+            if (typeof process !== 'undefined' && process.env.EVOLMOVES_WEBGPU_DEBUG === '1') {
+                console.error('[smide-wasm] WGSL path failed; falling back:', e);
+            }
+        }
+    }
+    // Sync WASM/TS fallback wrapped in a resolved Promise.
+    return makeSmideForward(jointHMM, x, y, guidepair, K, envCoords);
+}
+
 /**
  * Drop-in replacement for `new SmideForwardMatrix(jointHMM, x, y, MakeEnvelope(...))`.
  * Builds either a WASM-backed or TS-backed forward matrix based on
