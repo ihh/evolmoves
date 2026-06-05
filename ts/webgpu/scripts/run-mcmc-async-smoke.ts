@@ -12,6 +12,7 @@ import { DenseRateMatrix } from '../../submat';
 import { createDummyAlphabetMapping } from '../../sequence';
 import { seededRNG } from '../../rng';
 import { runMCMCAsync, resumeMCMCAsync } from '../../mcmc-runner-async';
+import { runReplicaMCMCAsync } from '../../replica-mcmc-async';
 import { isValidHistory } from '../../history';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -219,6 +220,43 @@ async function main(): Promise<void> {
         process.exit(1);
     }
     console.log(`  snapshot/resume: bit-identical at 9 decimals (refLL=${refFinalLL.toFixed(6)})`);
+
+    // #155 runReplicaMCMCAsync smoke: 3 chains, T_sub = [1, 1.5, 2.25],
+    // swap every 10 iters, 30 iters total.
+    const replicaResult = await runReplicaMCMCAsync(initialHistory, {
+        seed: 200, numIter: 30,
+        temperatures: { sub: [1, 1.5, 2.25], indel: [1, 1, 1] },
+        swapInterval: 10,
+        moveWeights: { alignSubtree: 1.0, pruneGraftAlign: 0, pruneGraft: 0 },
+        asExpansionProb: 0.6,
+        bandWidth: 12,
+        params,
+        thinning: 5,
+        maxInternalSeqLenRatio: 4,
+    });
+    if (replicaResult.finalHistories.length !== 3) {
+        console.error(`FAIL: replica finalHistories.length=${replicaResult.finalHistories.length}, expected 3`);
+        process.exit(1);
+    }
+    for (let c = 0; c < 3; c++) {
+        if (!isValidHistory(replicaResult.finalHistories[c])) {
+            console.error(`FAIL: replica chain ${c} produced invalid final history`);
+            process.exit(1);
+        }
+    }
+    if (replicaResult.swapStats.length !== 2) {
+        console.error(`FAIL: replica swapStats.length=${replicaResult.swapStats.length}, expected 2`);
+        process.exit(1);
+    }
+    const totalSwapProposed = replicaResult.swapStats.reduce((s, x) => s + x.proposed, 0);
+    if (totalSwapProposed === 0) {
+        console.error(`FAIL: replica chain proposed 0 swaps`);
+        process.exit(1);
+    }
+    const coldAccepted = replicaResult.coldResult.acceptanceCounts.alignSubtree.accepted;
+    const coldProposed = replicaResult.coldResult.acceptanceCounts.alignSubtree.proposed;
+    console.log(`  replica: 3 chains, ${totalSwapProposed} swap attempts; cold AS=${coldAccepted}/${coldProposed}`);
+    console.log(`    swap stats: ${replicaResult.swapStats.map(s => `${s.i}↔${s.i+1}: ${s.accepted}/${s.proposed}`).join(', ')}`);
 
     console.log('PASS: runMCMCAsync runs end-to-end with valid trajectories');
     process.exit(0);
