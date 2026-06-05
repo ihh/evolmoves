@@ -2271,3 +2271,261 @@ export function PruneGraft(
 
   return { h_prime, logHastingsRatio, breakdown };
 }
+
+// ====================================================================
+// Async hot-path variants (Phase 4 stage 2b).
+//
+// Mirror of the sync functions above, with `await` threaded through to
+// AlignNodesAsync / logAlignNodesProbAsync.  Used by runMCMCAsync.
+// Sync API above stays unchanged.
+// ====================================================================
+
+/** Async variant of `SplitAndAlign`.  Identical semantics. */
+export async function SplitAndAlignAsync(
+  rng: RandomNumberGenerator,
+  l: Node, m: Node, n: Node, x: Node,
+  h_ln: History, h_x: History,
+  phi_ln: SmideStatePath,
+  l_lm: BranchLength, l_mx: BranchLength,
+  guideMSA: MSA,
+  K: Integer,
+  envcoords: EnvelopeCoordinates,
+  params: TKF92Params,
+  nameForM?: string,
+): Promise<[SmideStatePath, SmideStatePath, SmideStatePath, History, Real, Real, Real]> {
+  const [phi_lm, phi_mn, h_m, logProbMid] = SampleMidpoint(rng, l, m, n, h_ln, phi_ln, l_lm, params, nameForM);
+  const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, h_m, guideMSA, envcoords);
+  const [phi_mx, h_mx, logProbAlign] = await AlignNodesAsync(rng, m, x, h_m, h_x, l_mx, guidepair, K, envcoords_mx, params);
+  const logProb = logProbMid + logProbAlign;
+  return [phi_lm, phi_mn, phi_mx, h_mx, logProb, logProbMid, logProbAlign];
+}
+
+/** Async variant of `logSplitAndAlignProb`. */
+export async function logSplitAndAlignProbAsync(
+  l: Node, m: Node, n: Node, x: Node,
+  history: History,
+  phi_ln: SmideStatePath,
+  phi_lm: SmideStatePath, phi_mn: SmideStatePath, phi_mx: SmideStatePath,
+  guideMSA: MSA, K: Integer, envcoords: EnvelopeCoordinates, params: TKF92Params,
+): Promise<Real> {
+  const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, history, guideMSA, envcoords);
+  const logProbMid = logSampledMidpointPathProb(l, m, n, history, phi_ln, phi_lm, phi_mn, params);
+  const logProbAlign = await logAlignNodesProbAsync(m, x, history, phi_mx, guidepair, K, envcoords_mx, params);
+  return logProbMid + logProbAlign;
+}
+
+/** Async variant of `logSplitAndAlignProbDecomposed`. */
+export async function logSplitAndAlignProbDecomposedAsync(
+  l: Node, m: Node, n: Node, x: Node,
+  history: History,
+  phi_ln: SmideStatePath,
+  phi_lm: SmideStatePath, phi_mn: SmideStatePath, phi_mx: SmideStatePath,
+  guideMSA: MSA, K: Integer, envcoords: EnvelopeCoordinates, params: TKF92Params,
+): Promise<[Real, Real, Real]> {
+  const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, history, guideMSA, envcoords);
+  const logProbMid = logSampledMidpointPathProb(l, m, n, history, phi_ln, phi_lm, phi_mn, params);
+  const logProbAlign = await logAlignNodesProbAsync(m, x, history, phi_mx, guidepair, K, envcoords_mx, params);
+  return [logProbMid + logProbAlign, logProbMid, logProbAlign];
+}
+
+async function rewindIterStdAsync(
+  rng: RandomNumberGenerator,
+  l: Node, m: Node, n: Node, x: Node,
+  history_0: History, history_x: History,
+  history_prime: History,
+  l_lm: BranchLength, l_mx: BranchLength,
+  guideMSA: MSA, bandWidth: Integer, envcoords: EnvelopeCoordinates,
+  params: TKF92Params,
+  phi_ln_accumulating: SmideStatePath,
+  sampledPaths: BranchPaths,
+): Promise<{
+  phi_lm: SmideStatePath; phi_mn: SmideStatePath; phi_mx: SmideStatePath; h_mx: History;
+  log_h1: Real; log_h1_mid: Real; log_h1_align: Real;
+  log_h2: Real; log_h2_mid: Real; log_h2_align: Real;
+}> {
+  const nameForM = history_0.nodeName.nodeToName.get(m);
+  const [phi_lm, phi_mn, phi_mx, h_mx, log_h1, log_h1_mid, log_h1_align] = await SplitAndAlignAsync(
+    rng, l, m, n, x, history_prime, history_x, phi_ln_accumulating,
+    l_lm, l_mx, guideMSA, bandWidth, envcoords, params, nameForM,
+  );
+  const [log_h2, log_h2_mid, log_h2_align] = await logSplitAndAlignProbDecomposedAsync(
+    l, m, n, x, history_0, sampledPaths.get(l, n)!,
+    sampledPaths.get(l, m)!, sampledPaths.get(m, n)!, sampledPaths.get(m, x)!,
+    BuildMSA(h_mx), bandWidth, envcoords, params,
+  );
+  return { phi_lm, phi_mn, phi_mx, h_mx,
+           log_h1, log_h1_mid, log_h1_align,
+           log_h2, log_h2_mid, log_h2_align };
+}
+
+async function rewindIterDegAsync(
+  rng: RandomNumberGenerator,
+  m: Node, x: Node,
+  history_0: History, history_x: History,
+  history_prime: History,
+  l_mx: BranchLength, a_mx: PairwiseAlignment,
+  bandWidth: Integer, envcoords: EnvelopeCoordinates,
+  params: TKF92Params,
+  sampledPaths: BranchPaths,
+): Promise<{
+  phi_mx: SmideStatePath; h_mx: History; guidepair_rev: PairwiseAlignment;
+  log_h1: Real; log_h2: Real;
+}> {
+  const envcoords_mx = GetPairwiseEnvelopeCoordinates(m, x, envcoords);
+  const [phi_mx, h_mx, log_h1] = await AlignNodesAsync(
+    rng, m, x, history_prime, history_x, l_mx, a_mx, bandWidth, envcoords_mx, params,
+  );
+  const jointHMM_mx = new TKF92JointPairHMM(params, l_mx);
+  const guidepair_rev = StatePathToPairAlign(jointHMM_mx, phi_mx);
+  const log_h2 = await logAlignNodesProbAsync(
+    m, x, history_0, sampledPaths.get(m, x)!, guidepair_rev, bandWidth, envcoords_mx, params,
+  );
+  return { phi_mx, h_mx, guidepair_rev, log_h1, log_h2 };
+}
+
+/** Async variant of `AlignSubtreeRewindSplits`.  Diagnostic
+ *  instrumentation omitted — the async runner doesn't currently feed
+ *  the diag-* harnesses. */
+export async function AlignSubtreeRewindSplitsAsync(
+  rng: RandomNumberGenerator,
+  splits: AlignSubtreeSplitEntry[],
+  historyFlat: History,
+  sampledPaths: BranchPaths,
+  guideMSA: MSA,
+  bandWidth: Integer,
+  envcoords: EnvelopeCoordinates,
+  params: TKF92Params,
+): Promise<[History, SmideStatePath, Real, BranchPaths, Real, Real]> {
+  let history_prime = historyFlat;
+  let lastStatePath: SmideStatePath = [];
+  const postRebuildPaths = new BranchPaths();
+  for (const [bk, path] of sampledPaths.entries()) {
+    const [a, b] = parseBranch(bk);
+    postRebuildPaths.set(a, b, path);
+  }
+  let logHR: Real = 0;
+  let logHR_mid: Real = 0;
+  let logHR_align: Real = 0;
+  for (let i = splits.length - 1; i >= 0; i--) {
+    const [l, m, n, x, history_0, history_x, l_lm, l_mx, a_mx] = splits[i];
+    if (n !== BOT) {
+      const it = await rewindIterStdAsync(
+        rng, l, m, n, x, history_0, history_x, history_prime,
+        l_lm, l_mx, guideMSA, bandWidth, envcoords, params,
+        postRebuildPaths.get(l, n)!, sampledPaths,
+      );
+      logHR       += it.log_h2       - it.log_h1;
+      logHR_mid   += it.log_h2_mid   - it.log_h1_mid;
+      logHR_align += it.log_h2_align - it.log_h1_align;
+      history_prime = it.h_mx;
+      lastStatePath = it.phi_mx;
+      postRebuildPaths.set(l, m, it.phi_lm);
+      postRebuildPaths.set(m, n, it.phi_mn);
+      postRebuildPaths.set(m, x, it.phi_mx);
+    } else {
+      const it = await rewindIterDegAsync(
+        rng, m, x, history_0, history_x, history_prime,
+        l_mx, a_mx, bandWidth, envcoords, params, sampledPaths,
+      );
+      logHR       += it.log_h2 - it.log_h1;
+      logHR_align += it.log_h2 - it.log_h1;
+      history_prime = it.h_mx;
+      lastStatePath = it.phi_mx;
+      postRebuildPaths.set(m, x, it.phi_mx);
+    }
+  }
+  return [history_prime, lastStatePath, logHR, postRebuildPaths, logHR_mid, logHR_align];
+}
+
+/** Async variant of `AlignSubtree`. Returns [history, logHR]. */
+export async function AlignSubtreeAsync(
+  rng: RandomNumberGenerator,
+  nodesToRealign: Set<Node>,
+  rootNode: Node,
+  orderedLeavesOfRealignedSubtree: Node[],
+  history: History,
+  bandWidth: Integer,
+  params: TKF92Params,
+  proposeEnvCoords?: (_rng: RandomNumberGenerator, msa: MSA, nodeset: Set<Node>) => EnvelopeCoordinates,
+  logEnvCoordsProposalProb?: (msa: MSA, nodeset: Set<Node>, envCoords: EnvelopeCoordinates) => Real,
+): Promise<[History, Real]> {
+  const subtreeToRealign = SubtreeBranches(nodesToRealign, history.tree);
+  const [sampledPaths, logProbSampledPathsFwd] = SamplePaths(rng, subtreeToRealign, rootNode, history, params);
+  const guideMSA = BuildMSA(history);
+  let envcoords: EnvelopeCoordinates = null;
+  const shouldProposeEnvCoords = proposeEnvCoords && logEnvCoordsProposalProb;
+  if (shouldProposeEnvCoords) envcoords = proposeEnvCoords(rng, guideMSA, nodesToRealign);
+  const [splits, historyFlat] = AlignSubtreeRecordSplits(
+    nodesToRealign, orderedLeavesOfRealignedSubtree, rootNode, history, sampledPaths,
+  );
+  const [history_prime, lastStatePath, logProposalRatio, postRebuildPaths] = await AlignSubtreeRewindSplitsAsync(
+    rng, splits, historyFlat, sampledPaths, guideMSA, bandWidth, envcoords, params,
+  );
+  let logHastingsRatio = logProposalRatio;
+  if (shouldProposeEnvCoords) {
+    const logEnvCoordsProposal = logEnvCoordsProposalProb(BuildMSA(history_prime), nodesToRealign, envcoords);
+    const logEnvCoordsProposalPrime = logEnvCoordsProposalProb(guideMSA, nodesToRealign, envcoords);
+    logHastingsRatio += logEnvCoordsProposalPrime - logEnvCoordsProposal;
+  }
+  const logProbSampledPathsRev = logSampledPathsProb(subtreeToRealign, rootNode, history_prime, postRebuildPaths, params);
+  logHastingsRatio += logProbSampledPathsRev - logProbSampledPathsFwd;
+  const logTarget = makeTKFLogLikelihood(params);
+  logHastingsRatio += logTarget(history_prime) - logTarget(history);
+  void lastStatePath;
+  return [history_prime, logHastingsRatio];
+}
+
+/** Async variant of `PruneGraftAlign`. */
+export async function PruneGraftAlignAsync(
+  rng: RandomNumberGenerator,
+  i: Node, j: Node, x: Node,
+  l: Node, n: Node,
+  history: History,
+  l_lm: BranchLength, l_mx: BranchLength,
+  bandWidth: Integer,
+  params: TKF92Params,
+): Promise<[History, Real]> {
+  const { branchLength, pairwise, seqLen, tree } = history;
+  const guideMSA = BuildMSA(history);
+  const k = Children(j, tree, i).find((c) => c !== x);
+  if (k === undefined) throw new Error('Sibling node k not found');
+  const tempTree = new Set<BranchKey>([
+    makeBranchKey(i, j), makeBranchKey(j, k), makeBranchKey(j, x),
+  ]);
+  const [sampledPaths, logProbSampledPaths] = SamplePaths(rng, tempTree, i, history, params);
+  const [history_j, history_x, _l_jx, _a_jx] = DeleteBranch(j, x, history);
+  const [history_ik, _l_ij, _history_j_merged] = MergeBranches(i, j, k, history_j);
+  void _l_jx; void _a_jx; void _l_ij; void _history_j_merged;
+  const m = j;
+  const jointHMM_ln = new TKF92JointPairHMM(params, branchLength.get(makeBranchKey(l, n))!);
+  const alignment_ln = pairwise.get(l, n)!;
+  const seqLen_l = seqLen.get(l)!;
+  const seqLen_n = seqLen.get(n)!;
+  const [phi_ln, _logProb_ln] = AlignTraceback(rng, jointHMM_ln, seqLen_l, seqLen_n, alignment_ln);
+  void _logProb_ln;
+  const envcoords = null;
+  const [phi_lm, phi_mn, phi_mx, h_prime, logProbSplit] = await SplitAndAlignAsync(
+    rng, l, m, n, x, history_ik, history_x, phi_ln, l_lm, l_mx,
+    guideMSA, bandWidth, envcoords, params,
+  );
+  const phi_ik = ComposeSmideStatePaths(sampledPaths.get(i, j)!, sampledPaths.get(j, k)!);
+  const logProbSplitPrime = await logSplitAndAlignProbAsync(
+    i, j, k, x, history, phi_ik,
+    sampledPaths.get(i, j)!, sampledPaths.get(j, k)!, sampledPaths.get(j, x)!,
+    BuildMSA(h_prime), bandWidth, envcoords, params,
+  );
+  const tempTreePrime = new Set<BranchKey>([
+    makeBranchKey(l, m), makeBranchKey(m, n), makeBranchKey(m, x),
+  ]);
+  const proposedPaths = new BranchPaths();
+  proposedPaths.set(l, m, phi_lm);
+  proposedPaths.set(m, n, phi_mn);
+  proposedPaths.set(m, x, phi_mx);
+  const logProbSampledPathsPrime = logSampledPathsProb(tempTreePrime, l, h_prime, proposedPaths, params);
+  const logTarget = makeTKFLogLikelihood(params);
+  const logHastingsRatio =
+    (logProbSplitPrime - logProbSplit)
+    + (logProbSampledPathsPrime - logProbSampledPaths)
+    + (logTarget(h_prime) - logTarget(history));
+  return [h_prime, logHastingsRatio];
+}
