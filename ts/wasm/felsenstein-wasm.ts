@@ -394,3 +394,40 @@ export function felsensteinMSALogProfile(
     }
     return result;
 }
+
+// ============================================================
+// Async wrappers (#157)
+// ============================================================
+
+/**
+ * Async variant of `felsensteinMSALogLikelihood`.  Currently forwards
+ * to the sync WASM/TS path; a future WGSL Felsenstein dispatcher
+ * (#160) will be plugged in here, gated on `EVOLMOVES_DISABLE_WGSL`
+ * and the workload-size heuristic.  Exposed so callers (e.g.
+ * `makeTKFLogLikelihoodAsync`) can be uniformly async-aware.
+ */
+export async function felsensteinMSALogLikelihoodAsync(
+    history: History,
+    rateMatrix: RateMatrix,
+    root: Node,
+    msa: MSAColumn[],
+    fels: PrecomputedFelsensteinParams,
+): Promise<Real> {
+    // TODO #160: try WGSL felsenstein_upward dispatch when:
+    //   - process.env.EVOLMOVES_DISABLE_WGSL !== '1'
+    //   - msa.length × alphabetSize × nNodes exceeds heuristic threshold
+    //   - host has WebGPU available
+    return felsensteinMSALogLikelihood(history, rateMatrix, root, msa, fels);
+}
+
+/** Async variant of `felsensteinMSALogProfile`. */
+export async function felsensteinMSALogProfileAsync(
+    history: History,
+    rateMatrix: RateMatrix,
+    root: Node,
+    msa: MSAColumn[],
+    fels: PrecomputedFelsensteinParams,
+): Promise<Array<Real[]>> {
+    // TODO #160: WGSL felsenstein_root_pswm path.
+    return felsensteinMSALogProfile(history, rateMatrix, root, msa, fels);
+}

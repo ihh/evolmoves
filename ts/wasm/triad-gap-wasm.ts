@@ -94,3 +94,19 @@ export function makeTriadGapBlockMatrixWasm(
     const m = mod.triad_gap_block_matrix_wasm(logTFlat, codes, dMax, sMax);
     return m ?? null;
 }
+
+/**
+ * Async variant of `makeTriadGapBlockMatrixWasm` (#157).  Currently
+ * forwards to sync; future #160 will dispatch to the
+ * `gapblock_forward_rowscan.wgsl` kernel when WebGPU is available and
+ * the workload exceeds the size heuristic.
+ */
+export async function makeTriadGapBlockMatrixWasmAsync(
+    tLog: Real[][],
+    stateTypes: PairHMMStateType[],
+    dMax: number,
+    sMax: number,
+): Promise<WasmTriadGapBlockMatrix | null> {
+    // TODO #160: WGSL gapblock_forward_rowscan dispatch.
+    return makeTriadGapBlockMatrixWasm(tLog, stateTypes, dMax, sMax);
+}
