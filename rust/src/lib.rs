@@ -48,3 +48,6 @@ pub mod wasm_api;
 
 #[cfg(feature = "gpu")]
 pub mod wgpu_host;
+
+#[cfg(feature = "gpu")]
+pub mod wgpu;
