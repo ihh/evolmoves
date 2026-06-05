@@ -34,7 +34,7 @@ const chi2Crit = 14.86;
 
 function runMixed(simplex: boolean) {
     const t0 = Date.now();
-    const result = collectSBC({
+    const result = await collectSBC({
         R: 30,
         numIterations: 5000,
         burnIn: 1000,

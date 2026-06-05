@@ -33,12 +33,13 @@ import { Sequence } from '../sequence';
 import { TKF92Params, tkf92MarginalLengthLogProb } from '../tkf';
 import { makeTKFLogLikelihood } from '../mcmc';
 import {
-    MCMCConfig, MCMCMoveWeights, MCMCResult, runMCMC,
+    MCMCMoveWeights,
 } from '../mcmc-runner';
+import { runMCMCAsync, AsyncMCMCConfig } from '../mcmc-runner-async';
 import { SimulateHistory } from '../simulator';
 import { seededRNG } from '../rng';
 import { LogTargetTerm } from '../priors';
-import { runReplicaMCMC, ReplicaMCMCConfig } from '../replica-mcmc';
+import { runReplicaMCMCAsync, ReplicaMCMCAsyncConfig } from '../replica-mcmc-async';
 
 /**
  * A topology + root + node-name bundle.  Used when SBC draws a
@@ -486,11 +487,11 @@ export interface SBCSummary {
  * call `collectSBC(config)` — it makes the in-memory buffering
  * explicit at the call site.
  */
-export function runSBC(
+export async function runSBC(
     config: SBCConfig,
     onRecord: (rec: SBCRankRecord) => void,
     onTruth: (truth: TruthSummary) => void,
-): SBCSummary {
+): Promise<SBCSummary> {
     const scalars = config.scalars ?? defaultScalars(config.params);
     const scalarNames = Object.keys(scalars);
     let recordsEmitted = 0;
@@ -600,19 +601,19 @@ export function runSBC(
         let posteriorHistories: History[];
         let elapsedMsThisRep: Real;
         if (config.replicaLadder) {
-            const replicaConfig: ReplicaMCMCConfig = {
+            const replicaConfig: ReplicaMCMCAsyncConfig = {
                 seed: mcmcSeed,
-                numIterations: config.numIterations,
+                numIter: config.numIterations,
                 params: config.params,
                 moveWeights: config.moveWeights,
-                subtreeExpansionProb: config.subtreeExpansionProb,
+                asExpansionProb: config.subtreeExpansionProb,
                 bandWidth: config.bandWidth,
                 thinning: config.thinning,
                 logScaleBound: config.logScaleBound,
                 burnIn: config.burnIn,
                 temperatures: config.replicaLadder.temperatures,
                 swapInterval: config.replicaLadder.swapInterval,
-                terms: config.terms,
+                priorTerms: config.terms,
                 // SBC: disable the ratio cap by default — the simulator
                 // doesn't apply it, so keeping it on would produce a
                 // chain target whose truncation differs from the
@@ -623,21 +624,21 @@ export function runSBC(
                 maxSeqLength: maxSeqLen,
                 maxWallClockSeconds: config.maxWallClockSeconds,
             };
-            const result = runReplicaMCMC(historyTrue, replicaConfig);
-            posteriorHistories = result.coldTrace.sampledHistories;
+            const result = await runReplicaMCMCAsync(historyTrue, replicaConfig);
+            posteriorHistories = result.coldResult.sampledHistories;
             elapsedMsThisRep = result.elapsedMs;
         } else {
-            const mcmcConfig: MCMCConfig = {
+            const mcmcConfig: AsyncMCMCConfig = {
                 seed: mcmcSeed,
-                numIterations: config.numIterations,
+                numIter: config.numIterations,
                 params: config.params,
                 moveWeights: config.moveWeights,
-                subtreeExpansionProb: config.subtreeExpansionProb,
+                asExpansionProb: config.subtreeExpansionProb,
                 bandWidth: config.bandWidth,
                 thinning: config.thinning,
                 logScaleBound: config.logScaleBound,
                 burnIn: config.burnIn,
-                terms: config.terms,
+                priorTerms: config.terms,
                 // SBC: disable the ratio cap by default — the simulator
                 // doesn't apply it, so keeping it on would produce a
                 // chain target whose truncation differs from the
@@ -648,9 +649,10 @@ export function runSBC(
                 maxSeqLength: maxSeqLen,
                 maxWallClockSeconds: config.maxWallClockSeconds,
             };
-            const mcmcResult: MCMCResult = runMCMC(historyTrue, mcmcConfig);
-            posteriorHistories = mcmcResult.trace.sampledHistories;
-            elapsedMsThisRep = mcmcResult.elapsedMs;
+            const startMs = Date.now();
+            const mcmcResult = await runMCMCAsync(historyTrue, mcmcConfig);
+            elapsedMsThisRep = Date.now() - startMs;
+            posteriorHistories = mcmcResult.sampledHistories;
         }
         elapsedMs += elapsedMsThisRep;
 
@@ -694,15 +696,15 @@ export function runSBC(
  * with streaming sinks so a kill at any point preserves all completed
  * records and truth datasets.
  */
-export function collectSBC(config: SBCConfig): {
+export async function collectSBC(config: SBCConfig): Promise<{
     config: SBCConfig;
     records: SBCRankRecord[];
     truths: TruthSummary[];
     elapsedMs: Real;
-} {
+}> {
     const records: SBCRankRecord[] = [];
     const truths: TruthSummary[] = [];
-    const summary = runSBC(
+    const summary = await runSBC(
         config,
         rec => records.push(rec),
         t => truths.push(t),

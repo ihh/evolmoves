@@ -38,7 +38,7 @@ function dnaParams(lambda: number, mu: number, r: number): TKF92Params {
 }
 
 describe('SBC long — 4-leaf tree, mixed AS/PGA/PG, rich scalars', () => {
-    it('pooled rank histograms are approximately uniform for logL and pairwise identity', () => {
+    it('pooled rank histograms are approximately uniform for logL and pairwise identity', async () => {
         const params = dnaParams(0.3, 0.4, 0.5);
         const { tree, branchLengths, nodeNames } = parseNewick(
             '((a:1.0,b:0.8)e:0.6,(c:1.2,d:0.9)f:0.5)g;',
@@ -51,7 +51,7 @@ describe('SBC long — 4-leaf tree, mixed AS/PGA/PG, rich scalars', () => {
         });
         const rootNode = nameToNode.get('g')!;
 
-        const result = collectSBC({
+        const result = await collectSBC({
             R: 30,
             numIterations: 5000,
             burnIn: 1000,
