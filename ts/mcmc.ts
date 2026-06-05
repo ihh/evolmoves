@@ -7,6 +7,7 @@ import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches,
 import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, TriadGapBlockMatrix, buildTriadGapHMM, MidAlphabetSymIndex, tkf92MarginalLengthLogProb, getTempSub, getTempIndel } from "./tkf";
 import { ComposeSmideStatePaths, SmideForwardMatrix, SmideStatePath, TransposeSmideStatePath, SmideStateIndex } from "./smide";
 import { ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
+import { felsensteinMSALogLikelihood } from "./wasm/felsenstein-wasm";
 
 /**
  * Samples a random subtree from a given tree using a stochastic expansion process.
@@ -1175,8 +1176,18 @@ export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
     // the joint pair HMM emissions is handled in tkf.ts:TKF92JointPairHMM.
     const T_sub = getTempSub(params);
     const invT_sub = T_sub === 1 ? 1 : 1 / T_sub;
-    for (const col of msa)
-      logLikelihood += invT_sub * ColumnLogProb(ColumnResidues(col,history.seqs), col, history.tree, prefels, rootNode);
+    // Substitution side: WASM-accelerated batch over MSA columns when
+    // rust/pkg/evolmoves.js is present; bit-identical TS per-column
+    // loop as fallback.  The WASM path passes SubtreeRoot per column
+    // (matching TS ColumnLogProfile semantics for columns where the
+    // chain's nominal root is not present).
+    // Opt out by setting EVOLMOVES_DISABLE_WASM=1 (forces TS).
+    if (typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WASM === '1') {
+        for (const col of msa)
+            logLikelihood += invT_sub * ColumnLogProb(ColumnResidues(col,history.seqs), col, history.tree, prefels, rootNode);
+    } else {
+        logLikelihood += invT_sub * felsensteinMSALogLikelihood(history, params.sub, rootNode, msa, prefels);
+    }
     if (Number.isNaN(logLikelihood)) {
       throw new Error(`makeTKFLogLikelihood returned NaN for a history with ${[...history.tree].length} branches`);
     }
