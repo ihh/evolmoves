@@ -3,3 +3,4 @@
 //! Feature-gated under `gpu` along with `wgpu_host`.
 
 pub mod felsenstein;
+pub mod smide;
