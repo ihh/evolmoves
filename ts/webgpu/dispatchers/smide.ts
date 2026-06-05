@@ -28,6 +28,56 @@ import { SmideForwardLike } from '../../wasm/smide-wasm';
 
 const NEG_INF_F32 = -3.402823466e+38;
 
+// ============================================================
+// Pipeline + shader-module cache (#159)
+// ============================================================
+//
+// Pipeline compilation costs ~10-50 ms per call.  MCMC chains issue
+// thousands of SMIDE Forward calls — without caching, every call would
+// rebuild the same pipeline.  The shader module is reused across all
+// sizes; pipelines are bucketed by (LX, LY, LY_PADDED) since those are
+// override constants baked at pipeline-creation time.
+//
+// The cache is keyed by the WebGPU device too, since the device
+// outlives this module (in tests we recreate the device between runs).
+
+interface PipelineCacheEntry {
+    module: GPUShaderModule;
+    pipelines: Map<string, GPUComputePipeline>;
+}
+
+const pipelineCache: WeakMap<GPUDevice, PipelineCacheEntry> = new WeakMap();
+
+async function getCachedPipeline(
+    host: WebGPUHost,
+    lx: number,
+    ly: number,
+    lyPadded: number,
+): Promise<GPUComputePipeline> {
+    let entry = pipelineCache.get(host.device);
+    if (!entry) {
+        const shaderCode = await loadShaderAsync('smide_forward_rowscan.wgsl');
+        const module = host.device.createShaderModule({ label: 'smide-rowscan', code: shaderCode });
+        entry = { module, pipelines: new Map() };
+        pipelineCache.set(host.device, entry);
+    }
+    const key = `${lx},${ly},${lyPadded}`;
+    let pipeline = entry.pipelines.get(key);
+    if (!pipeline) {
+        pipeline = host.device.createComputePipeline({
+            label: `smide-rowscan-pipeline-${key}`,
+            layout: 'auto',
+            compute: {
+                module: entry.module,
+                entryPoint: 'main',
+                constants: { LX: lx, LY: ly, LY_PADDED: lyPadded },
+            },
+        });
+        entry.pipelines.set(key, pipeline);
+    }
+    return pipeline;
+}
+
 /** Convert a non-finite GPU value (WGSL NEG_INF sentinel) to JS
  *  -Infinity for downstream consumers. */
 function gpuFloat(v: number): number {
@@ -151,17 +201,7 @@ export async function smideForwardWebGPU(
     while (lyPadded < Ly + 1) lyPadded *= 2;
     if (lyPadded < 1) lyPadded = 1;
 
-    const shaderCode = await loadShaderAsync('smide_forward_rowscan.wgsl');
-    const module = host.device.createShaderModule({ label: 'smide-rowscan', code: shaderCode });
-    const pipeline = host.device.createComputePipeline({
-        label: 'smide-rowscan-pipeline',
-        layout: 'auto',
-        compute: {
-            module,
-            entryPoint: 'main',
-            constants: { LX: Lx, LY: Ly, LY_PADDED: lyPadded },
-        },
-    });
+    const pipeline = await getCachedPipeline(host, Lx, Ly, lyPadded);
 
     for (let i = 0; i <= Lx; i++) {
         const paramsBuf = uniformBuffer(host, 'smide-row-params', new Uint32Array([i]));
