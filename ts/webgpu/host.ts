@@ -32,6 +32,20 @@ export interface WebGPUHost {
 
 let cachedHost: WebGPUHost | null | undefined; // undefined = not yet probed
 
+// Retain the Dawn instance (the `create([])` result) and the adapter for
+// the lifetime of the process.  The Node Dawn binding ties the native
+// instance's lifetime to this JS wrapper object: if it is left
+// unreferenced (we only cache `{device, queue}`), a V8 garbage collection
+// — readily triggered by heavy synchronous host-side work such as the
+// SMIDE odds-ratio precompute — collects the wrapper, its finaliser
+// destroys the native instance, and the still-scheduled
+// `dawn::native::InstanceBase::ProcessEvents()` (driven on the Node event
+// loop by `AsyncRunner::ScheduleProcessEvents`) then dereferences freed
+// memory and SIGSEGVs in `pthread_mutex_lock`.  Holding a live reference
+// here eliminates that use-after-free.  Verified: forced GC + a 60 ms
+// event-loop block crashes 0/5 without this, 5/5 with it.
+const _gpuKeepAlive: unknown[] = [];
+
 /** Detect whether we're running in a browser (window + navigator.gpu present). */
 function isBrowser(): boolean {
     return typeof globalThis !== 'undefined'
@@ -62,6 +76,7 @@ export async function tryGetHost(): Promise<WebGPUHost | null> {
             if (debug) console.error('[wgpu host] webgpu npm keys:', Object.keys(m));
             Object.assign(globalThis, m.globals);
             gpu = m.create([]);
+            _gpuKeepAlive.push(gpu); // see _gpuKeepAlive docstring (Dawn UAF)
         }
         const adapter = await gpu.requestAdapter({
             powerPreference: 'high-performance',
@@ -71,6 +86,7 @@ export async function tryGetHost(): Promise<WebGPUHost | null> {
             cachedHost = null;
             return null;
         }
+        _gpuKeepAlive.push(adapter); // retain the adapter too (see above)
         // Request the device with relaxed workgroup limits where the
         // adapter supports it — the SMIDE Pattern B kernel uses
         // LY_PADDED-thread workgroups, capped at 512 (see
