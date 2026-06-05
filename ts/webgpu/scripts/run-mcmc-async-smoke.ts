@@ -11,8 +11,11 @@ import { TKF92Params } from '../../tkf';
 import { DenseRateMatrix } from '../../submat';
 import { createDummyAlphabetMapping } from '../../sequence';
 import { seededRNG } from '../../rng';
-import { runMCMCAsync } from '../../mcmc-runner-async';
+import { runMCMCAsync, resumeMCMCAsync } from '../../mcmc-runner-async';
 import { isValidHistory } from '../../history';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 
 function dnaParams(): TKF92Params {
     const alphabet = ['A', 'C', 'G', 'T'];
@@ -175,6 +178,44 @@ async function main(): Promise<void> {
         process.exit(1);
     }
     console.log(`  trace: thinned=${result.sampledHistories.length} (burnIn=${result.burnInRecords}), perIter=${result.perIterMoveType.length}`);
+
+    // #150 snapshot/resume exercise.  Bit-identical resume requires
+    // topology-preserving moves only (AS), because cigartree round-trip
+    // may permute node IDs when topology changes via PG/PGA, which then
+    // shifts which node `internalNodes[Math.floor(rng() * len)]` selects
+    // on the resumed leg.  This is the same limitation the sync
+    // checkpoint test (mcmc-checkpoint.test.ts) operates under.
+    const snapshotPath = path.join(os.tmpdir(), `runMCMCAsync-smoke-${Date.now()}.snap`);
+    const asOnlyWeights = { alignSubtree: 1.0, pruneGraftAlign: 0, pruneGraft: 0 };
+    const refRun = await runMCMCAsync(initialHistory, {
+        seed: 500, numIter: 30, moveWeights: asOnlyWeights,
+        asExpansionProb: 0.6, bandWidth: 12, params, maxInternalSeqLenRatio: 4,
+    });
+    const split1 = await runMCMCAsync(initialHistory, {
+        seed: 500, numIter: 15, moveWeights: asOnlyWeights,
+        asExpansionProb: 0.6, bandWidth: 12, params, maxInternalSeqLenRatio: 4,
+        snapshotPath, snapshotInterval: 10, alphabet: ['A', 'C', 'G', 'T'],
+    });
+    if (!fs.existsSync(snapshotPath)) {
+        console.error(`FAIL: snapshot was not written to ${snapshotPath}`);
+        process.exit(1);
+    }
+    const split2 = await resumeMCMCAsync(snapshotPath, {
+        seed: 500, numIter: 30, moveWeights: asOnlyWeights,
+        asExpansionProb: 0.6, bandWidth: 12, params, maxInternalSeqLenRatio: 4,
+        alphabet: ['A', 'C', 'G', 'T'],
+    });
+    fs.unlinkSync(snapshotPath);
+    void split1;
+    const refFinalLL = refRun.logLikelihoods[refRun.logLikelihoods.length - 1];
+    const resumeFinalLL = split2.logLikelihoods[split2.logLikelihoods.length - 1];
+    const llDiff = Math.abs(refFinalLL - resumeFinalLL);
+    if (llDiff > 1e-9) {
+        console.error(`FAIL: snapshot/resume diverged at end of 30-iter AS-only chain`);
+        console.error(`  ref final=${refFinalLL}, resume final=${resumeFinalLL}, |diff|=${llDiff.toExponential(2)}`);
+        process.exit(1);
+    }
+    console.log(`  snapshot/resume: bit-identical at 9 decimals (refLL=${refFinalLL.toFixed(6)})`);
 
     console.log('PASS: runMCMCAsync runs end-to-end with valid trajectories');
     process.exit(0);

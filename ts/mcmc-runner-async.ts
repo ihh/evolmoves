@@ -29,10 +29,13 @@ import {
     SampleSubtree,
     makeTKFLogLikelihood,
 } from './mcmc';
-import { TreeScaling, BranchSliding } from './mcmc-runner';
+import { TreeScaling, BranchSliding, MCMCSnapshot } from './mcmc-runner';
 import { LogTargetTerm, chainStateFromHistory, sumTermLogProbs } from './priors';
 import { NoTracebackPathError } from './smide';
-import { seededRNG } from './rng';
+import { seededRNG, withCallCount, fastForwardRNG } from './rng';
+import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
+import { Alphabet } from './sequence';
+import * as fs from 'fs';
 
 export type MoveTypeAsync =
     | 'alignSubtree'
@@ -85,6 +88,23 @@ export interface AsyncMCMCConfig {
     proposeEnvCoords?: (rng: RandomNumberGenerator, msa: MSA, nodeset: Set<Node>) => EnvelopeCoordinates;
     /** Companion to `proposeEnvCoords`: log proposal density. */
     logEnvCoordsProposalProb?: (msa: MSA, nodeset: Set<Node>, envCoords: EnvelopeCoordinates) => Real;
+    /** Alphabet used for cigartree-encoded snapshots.  Required when
+     *  `snapshotPath` or `errorSnapshotPath` is set. */
+    alphabet?: Alphabet;
+    /** Periodic snapshot (#150).  When set, writes a full chain-state
+     *  JSON to `snapshotPath` every `snapshotInterval` iterations. */
+    snapshotPath?: string;
+    snapshotInterval?: number;
+    /** On-error snapshot.  When set, the runner catches any exception
+     *  in the iteration loop, writes the snapshot of the last completed
+     *  iter to this path with `failedIter: true`, and rethrows. */
+    errorSnapshotPath?: string;
+    /** Iteration index to start from on resume.  Defaults to 0 (fresh
+     *  start).  Not normally set by callers — populated by
+     *  `resumeMCMCAsync`. */
+    resumeIter?: Integer;
+    /** RNG call count to advance past on resume.  Defaults to 0. */
+    resumeRngCallCount?: Integer;
     /** Sample every `thinning` iterations into `result.sampledHistories`
      *  (and the per-thinned-record arrays `logLikelihoodThinned`,
      *  `logPriorThinned`).  Default 1 (no thinning). */
@@ -369,8 +389,22 @@ export async function runMCMCAsync(
     initialHistory: History,
     config: AsyncMCMCConfig,
 ): Promise<AsyncMCMCResult> {
-    const rng = seededRNG(config.seed);
+    const startIter = config.resumeIter ?? 0;
+    const resumeRngCallCount = config.resumeRngCallCount ?? 0;
+    const baseRng = resumeRngCallCount > 0
+        ? fastForwardRNG(config.seed, resumeRngCallCount)
+        : seededRNG(config.seed);
+    const rng = withCallCount(baseRng);
     const logLikelihood = makeTKFLogLikelihood(config.params);
+
+    // Snapshot configuration validation.
+    if (config.snapshotPath !== undefined && !config.alphabet) {
+        throw new Error('runMCMCAsync: alphabet required when snapshotPath is set');
+    }
+    if (config.errorSnapshotPath !== undefined && !config.alphabet) {
+        throw new Error('runMCMCAsync: alphabet required when errorSnapshotPath is set');
+    }
+    const snapshotInterval = config.snapshotInterval ?? 0;
 
     // Prior terms.  Mirrors mcmc-runner.ts pattern: chain target is
     // `logLikelihood(h) + priorLogProb(h)`; move-accept ratios include
@@ -464,7 +498,33 @@ export async function runMCMCAsync(
         return 'branchSlide';
     }
 
-    for (let iter = 0; iter < config.numIter; iter++) {
+    // Snapshot writer.
+    const writeSnapshotAsync = (iter: Integer, failed?: boolean, error?: Error) => {
+        const path = failed ? config.errorSnapshotPath! : config.snapshotPath!;
+        const snapshot: MCMCSnapshot = {
+            iter,
+            history: historyToCigarTree(current, undefined, config.alphabet!),
+            currentLogLikelihood: currentLL,
+            rngSeed: config.seed,
+            rngCallCount: rng.getCallCount(),
+            acceptanceCounts: Object.fromEntries(
+                Object.entries(result.acceptanceCounts),
+            ),
+            errorCounts: {},
+            burnInRecords: result.burnInRecords,
+            alphabet: [...config.alphabet!],
+            failedIter: failed,
+            errorMessage: error?.message,
+            errorStack: error?.stack,
+            timestampMs: Date.now(),
+        };
+        fs.writeFileSync(path, JSON.stringify(snapshot));
+    };
+
+    let currentIter = startIter;
+    try {
+    for (let iter = startIter; iter < config.numIter; iter++) {
+        currentIter = iter;
         if (Number.isFinite(wallClockCapMs)
             && Date.now() - wallClockStartMs > wallClockCapMs) {
             result.wallClockHit = true;
@@ -576,8 +636,47 @@ export async function runMCMCAsync(
                 + acc.treeScale.proposed + acc.branchSlide.proposed;
             config.onProgress(iter + 1, totalAccepted, totalProposed);
         }
+
+        // Periodic snapshot (#150).
+        if (config.snapshotPath && snapshotInterval > 0
+            && (iter + 1) % snapshotInterval === 0) {
+            writeSnapshotAsync(iter);
+        }
+    }
+    } catch (e) {
+        if (config.errorSnapshotPath) {
+            writeSnapshotAsync(currentIter, true, e as Error);
+        }
+        throw e;
     }
 
     result.finalHistory = current;
     return result;
+}
+
+/** Resume an MCMC chain from a snapshot written by `runMCMCAsync`
+ *  (either a periodic checkpoint or an `errorSnapshotPath` death
+ *  snapshot).  Mirrors `resumeMCMC` in mcmc-runner.ts:279. */
+export async function resumeMCMCAsync(
+    snapshotPath: string,
+    config: AsyncMCMCConfig,
+): Promise<AsyncMCMCResult> {
+    const raw = fs.readFileSync(snapshotPath, 'utf-8');
+    const snapshot: MCMCSnapshot = JSON.parse(raw);
+    const alphabet = config.alphabet ?? snapshot.alphabet;
+    if (!alphabet) {
+        throw new Error('resumeMCMCAsync: alphabet not provided and not present in snapshot');
+    }
+    const history = cigarTreeToHistory(snapshot.history as Record<string, any>, alphabet);
+    // On error snapshot, resume AT the failing iter; on periodic
+    // checkpoint, resume at iter+1.
+    const startIter = snapshot.failedIter ? snapshot.iter : snapshot.iter + 1;
+    const resumeConfig: AsyncMCMCConfig = {
+        ...config,
+        seed: snapshot.rngSeed,
+        resumeIter: startIter,
+        resumeRngCallCount: snapshot.rngCallCount,
+        alphabet,
+    };
+    return runMCMCAsync(history, resumeConfig);
 }
