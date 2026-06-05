@@ -85,15 +85,18 @@ async function getCachedPipeline(
  *  multi-workgroup scan (deferred — #161 follow-up). */
 const MAX_LY_PADDED = 256;
 
-/** Defensive cap on max(Lx, Ly).  Empirically, Dawn-Metal on macOS
- *  segfaults during compute or process shutdown when both Lx and Ly
- *  exceed ~110 with the per-row dispatch pattern.  The crash is in
- *  GPU resource cleanup, not in our kernel (the answers we recover
- *  before the crash match WASM at f32 tolerance), but it's still a
- *  hard failure for production.  Capped here to a safe value;
- *  multi-workgroup + buffer reuse refactor (#161 follow-up) should
- *  resolve.  Falls through to WASM above the cap. */
-const MAX_LEN = 100;
+// NOTE: there used to be a defensive `MAX_LEN` cap here (100 on macOS,
+// nominally to dodge a "Dawn segfaults above ~110" failure).  That crash
+// was NOT a kernel/length limit — it was a use-after-free of the Dawn
+// instance: `host.ts` cached only `{device, queue}` and let the
+// `create([])` instance be garbage-collected, after which the scheduled
+// `InstanceBase::ProcessEvents()` faulted.  GC was triggered by the heavy
+// synchronous odds-ratio precompute below, which is why it correlated with
+// length.  Fixed by retaining the instance in `host.ts`; the cap is gone.
+// The only remaining hard limit is `Ly ≤ MAX_LY_PADDED-1` (single-workgroup
+// scan), enforced via `lyPadded` below.  (At very large Lx·Ly the f32
+// Forward drifts past ~1e-3 vs the f64 reference — a precision matter for
+// the planned log-rescale, not a stability one.)
 
 /** Convert a non-finite GPU value (WGSL NEG_INF sentinel) to JS
  *  -Infinity for downstream consumers. */
@@ -123,11 +126,10 @@ export async function smideForwardWebGPU(
     // above ~64 cells per axis on the user's hardware.  Below that,
     // CPU (WASM) is faster.
     if (x.length < minLength && y.length < minLength) return null;
-    // Defensive Dawn-Metal cap — see MAX_LEN docstring.
-    if (x.length > MAX_LEN || y.length > MAX_LEN) {
-        if (debug) console.error(`[wgpu smide] skip: max(Lx,Ly)=${Math.max(x.length, y.length)} > MAX_LEN=${MAX_LEN}; falling through to WASM`);
-        return null;
-    }
+    // No length cap: the former MAX_LEN crash was a host.ts instance
+    // use-after-free, now fixed.  Ly is still bounded to a single workgroup
+    // (Ly+1 ≤ MAX_LY_PADDED) — enforced via lyPadded below (Ly > limit
+    // falls through to WASM until the multi-block scan lands).
 
     const host = await tryGetHost();
     if (!host) return null;
