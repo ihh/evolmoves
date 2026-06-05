@@ -67,6 +67,81 @@ fn prefix_scan_small_matrices_match_cpu() {
     assert!(max_diff < 1e-3, "max diff {:.2e} exceeds 1e-3", max_diff);
 }
 
+/// Empty input (L = 0): the dispatcher returns an empty Vec.  No
+/// kernel passes run.
+#[test]
+fn prefix_scan_empty_input() {
+    let host = match wgpu_host() {
+        Some(h) => h,
+        None => return,
+    };
+    let mats: Vec<f32> = Vec::new();
+    let out = matrix_prefix_scan_log(host, &mats, 0, 4).expect("dispatch ok");
+    assert_eq!(out.len(), 0, "L=0 should return empty Vec");
+}
+
+/// Single-matrix input (L = 1): prefix[0] = input[0].  No composition;
+/// the kernel must pass through unchanged.
+#[test]
+fn prefix_scan_single_matrix() {
+    let host = match wgpu_host() {
+        Some(h) => h,
+        None => return,
+    };
+    let s = 4u32;
+    let ss = (s as usize) * (s as usize);
+    let mut mats = vec![0.0_f32; ss];
+    for i in 0..s as usize {
+        for j in 0..s as usize {
+            mats[i * s as usize + j] = ((i * j) as f32 + 0.01_f32).ln();
+        }
+    }
+    let out = matrix_prefix_scan_log(host, &mats, 1, s).expect("dispatch ok");
+    assert_eq!(out.len(), ss);
+    for idx in 0..ss {
+        let d = (out[idx] - mats[idx]).abs();
+        assert!(
+            d < 1e-5,
+            "L=1 prefix[0][{}] should equal input[0][{}]: got {} vs {} (diff {})",
+            idx, idx, out[idx], mats[idx], d,
+        );
+    }
+}
+
+/// Two-matrix input (L = 2): prefix[0] = M_0; prefix[1] = M_0 @ M_1.
+/// Validates the single-pass scan logic.
+#[test]
+fn prefix_scan_two_matrices() {
+    let host = match wgpu_host() {
+        Some(h) => h,
+        None => return,
+    };
+    let s = 3u32;
+    let ss = (s as usize) * (s as usize);
+    // M_0: diagonal-ish.
+    // M_1: off-diagonal.
+    let mut mats_f64 = vec![0.0_f64; 2 * ss];
+    for i in 0..s as usize {
+        for j in 0..s as usize {
+            mats_f64[i * s as usize + j] = if i == j { (0.7_f64).ln() } else { (0.1_f64).ln() };
+            mats_f64[ss + i * s as usize + j] = if i + 1 == j { (0.5_f64).ln() } else { (0.05_f64).ln() };
+        }
+    }
+    let cpu = cpu_prefix_log(&mats_f64, 2, s as usize);
+    let mats_f32: Vec<f32> = mats_f64.iter().map(|&v| v as f32).collect();
+    let out = matrix_prefix_scan_log(host, &mats_f32, 2, s).expect("dispatch ok");
+    for idx in 0..(2 * ss) {
+        let cv = cpu[idx];
+        let gv = out[idx] as f64;
+        let d = (cv - gv).abs();
+        assert!(
+            d < 1e-3,
+            "L=2 prefix entry {} mismatch: cpu={}, gpu={}, diff={}",
+            idx, cv, gv, d
+        );
+    }
+}
+
 #[test]
 fn prefix_scan_varying_matrices_match_cpu() {
     let host = match wgpu_host() {
