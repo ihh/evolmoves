@@ -56,13 +56,14 @@ fn dp_idx(d: u32, s: u32, k: u32) -> u32 {
 fn main(@builtin(local_invocation_id) lid: vec3u) {
     let k = lid.x;
     let d = params.d;
-    if (k >= K) { return; }
-
-    let t = state_types[k];
+    // No early return: workgroupBarrier requires uniform control flow.
+    // We gate all per-state work on `k < K` inside the loop.
+    let in_range: bool = k < K;
+    let t: u32 = select(0u, state_types[min(k, K - 1u)], in_range);
 
     for (var s: u32 = 0u; s < S_MAX_PLUS_1; s = s + 1u) {
         // Phase 1: D-type update at (d, s, k_D) — read row d-1.
-        if (d > 0u && t == TYPE_D) {
+        if (in_range && d > 0u && t == TYPE_D) {
             var acc: f32 = NEG_INF;
             for (var kp: u32 = 0u; kp < K; kp = kp + 1u) {
                 let v = dp[dp_idx(d - 1u, s, kp)] + log_t[kp * K + k];
@@ -71,7 +72,7 @@ fn main(@builtin(local_invocation_id) lid: vec3u) {
             dp[dp_idx(d, s, k)] = acc;
         }
         // Phase 2: I-type update at (d, s, k_I) — read same row, s-1.
-        if (s > 0u && t == TYPE_I) {
+        if (in_range && s > 0u && t == TYPE_I) {
             var acc: f32 = NEG_INF;
             for (var kp: u32 = 0u; kp < K; kp = kp + 1u) {
                 let v = dp[dp_idx(d, s - 1u, kp)] + log_t[kp * K + k];
@@ -83,7 +84,7 @@ fn main(@builtin(local_invocation_id) lid: vec3u) {
         // Phase 3: E (silent collector at same (d, s)) — read all
         // states at (d, s).  Only the End state (typically k = K-1)
         // does this.
-        if (t == TYPE_END) {
+        if (in_range && t == TYPE_END) {
             var acc: f32 = NEG_INF;
             for (var kp: u32 = 0u; kp < K; kp = kp + 1u) {
                 let v = dp[dp_idx(d, s, kp)] + log_t[kp * K + k];
