@@ -1,38 +1,39 @@
 // SMIDE 5-state Pair-HMM Forward DP, cooperative row-scan (Pattern B
-// per doc/plans/webgpu-port.md §2.2).
+// per doc/plans/webgpu-port.md §2.2), multi-block over columns.
 //
-// One workgroup per row i ∈ [1, LX].  Threads in the workgroup are
-// indexed by j ∈ [0, LY_PADDED).  The kernel runs in three phases:
+// One workgroup per row i ∈ [1, LX].  The workgroup has 256 threads and
+// sweeps the row in 256-column CHUNKS (chunk c covers global columns
+// jg = c*256 + lid.x).  This lifts the former Ly+1 ≤ 256 single-workgroup
+// limit (#161): the I-recurrence carry is propagated across chunks in
+// shared memory, so Ly is unbounded.
 //
-//   Phase 1.  Parallel across j: compute F[i, j, M] (diagonal-from-i-1
-//             read) and F[i, j, D] (column-from-i-1 read).  Both read
-//             ONLY row i-1.
-//   Phase 2.  Parallel across j: compute u_j = "non-I contributions to
-//             F[i, j, I]" using the just-written F[i, j-1, M] and
-//             F[i, j-1, D].  workgroupBarrier between phases 1 and 2.
-//   Phase 3.  Hillis-Steele scan in shared (u, v)-pair memory to solve
-//             the affine I-recurrence
-//                 F[i, j, I] = u_j ⊕ v ⊗ F[i, j-1, I]
-//             where v = log_trans[I→I] is constant.  Compose binop:
-//                 (U_ab, V_ab) = (logaddexp(u_b, v_b + u_a), v_b + v_a)
-//             O(log₂ LY_PADDED) parallel passes.
-//   Phase 4.  Parallel across j: write F[i, j, I] = U_j.
+// Per chunk:
+//   Phase 1.  M and D for cell (i, jg) — both read ONLY row i-1.
+//   Phase 2.  u_jl = "non-I contributions to F[i, jg, I]" from the just-
+//             written F[i, jg-1, M] and F[i, jg-1, D] (jg-1 may live in
+//             the previous chunk — already in dp).  workgroupBarrier.
+//   Phase 3.  Hillis-Steele inclusive scan over the chunk's 256 affine
+//             elements (u_jl, v) solving F[jg,I] = u_jl ⊕ v ⊗ F[jg-1,I].
+//             Compose binop: (U_ab,V_ab) = (logaddexp(u_b,v_b+u_a), v_b+v_a).
+//   Phase 4.  Apply the cross-chunk carry: F[i,jg,I] = logaddexp(localU,
+//             localV + carryF), where carryF = F[i, c*256-1, I] from the
+//             previous chunk; then update carryF to this chunk's last
+//             column for the next chunk.
 //
-// The host dispatches this kernel LX times (one per row), with
-// `workgroup_size = LY_PADDED` (capped at maxComputeInvocationsPerWorkgroup,
-// typically 256).  Inter-row ordering is enforced by the dispatch
-// boundary.
+// The j=0 boundary and the jg>LY padding of the final chunk use the scan
+// identity (NEG_INF, 0), so they neither emit dp writes nor perturb the
+// carry.  Inter-row ordering is enforced by the per-row dispatch boundary.
 //
 // Implements the **odds-ratio emission convention**: insert and delete
 // states have no per-cell emission; match cells use a precomputed
-// `log_match[i-1, j-1]`; the `logDelTotal + logInsTotal` boundary term
-// is added once on the host after the DP completes.
+// `log_match[i-1, j-1]`; the `logDelTotal + logInsTotal` boundary term is
+// added once on the host after the DP completes.
 
 override LX: u32;
 override LY: u32;
-override LY_PADDED: u32; // next power of 2 ≥ LY + 1; capped at 256 (single-workgroup scan, see #161 follow-up for Ly > 255)
 
 const NEG_INF: f32 = -3.402823466e+38f;
+const CHUNK: u32 = 256u; // columns processed per workgroup pass == workgroup_size
 
 fn logaddexp(a: f32, b: f32) -> f32 {
     if (a <= NEG_INF) { return b; }
@@ -60,133 +61,119 @@ fn dp_idx(i: u32, j: u32, s: u32) -> u32 {
     return (i * (LY + 1u) + j) * 3u + s;
 }
 
-// Shared (u_j, v_j) pairs for the Hillis-Steele scan.  After the scan,
-// `u_scan[j]` = F[i, j, I].  Buffers are double-array for ping-pong to
-// avoid races during the scan.  Single-workgroup-bound: LY_PADDED ≤
-// 256.  Larger Ly requires multi-workgroup scan (deferred — see #161).
+// Shared (u, v) pairs for the Hillis-Steele scan over one chunk; double-
+// buffered (ping-pong) to avoid races.  `carry_f` holds F[i, c*256-1, I],
+// the I-recurrence carry threaded across chunks.
 var<workgroup> u_scan_a: array<f32, 256>;
 var<workgroup> v_scan_a: array<f32, 256>;
 var<workgroup> u_scan_b: array<f32, 256>;
 var<workgroup> v_scan_b: array<f32, 256>;
+var<workgroup> carry_f: f32;
 
 @compute @workgroup_size(256)
 fn main(@builtin(local_invocation_id) lid: vec3u) {
-    let j = lid.x;
+    let jl = lid.x;            // local column within the chunk
     let i = params.i;
     if (i > LX) { return; }
 
-    // ---- Phase 1: M and D for cell (i, j) ----
-    //
-    // Both require i >= 1 (they read row i-1).  Row 0 only has its
-    // I states populated, via Phase 2 below.
+    let v_const: f32 = log_trans[2u * 5u + 2u]; // I → I (constant per row)
 
-    // M cell at (i, j), for j ∈ [1, LY], i >= 1.
-    if (i > 0u && j > 0u && j <= LY) {
-        var log_prev_s: f32 = NEG_INF;
-        if (i == 1u && j == 1u) {
-            log_prev_s = log_trans[0u * 5u + 1u]; // S → M
-        }
-        let lpm = dp[dp_idx(i - 1u, j - 1u, 0u)] + log_trans[1u * 5u + 1u]; // M → M
-        let lpi = dp[dp_idx(i - 1u, j - 1u, 1u)] + log_trans[2u * 5u + 1u]; // I → M
-        let lpd = dp[dp_idx(i - 1u, j - 1u, 2u)] + log_trans[3u * 5u + 1u]; // D → M
-        let lm = log_match[(i - 1u) * LY + (j - 1u)];
-        dp[dp_idx(i, j, 0u)] = logaddexp4(log_prev_s, lpm, lpi, lpd) + lm;
-    }
-
-    // D cell at (i, j), for j ∈ [0, LY], i >= 1.
-    if (i > 0u && j <= LY) {
-        var log_prev_s: f32 = NEG_INF;
-        if (i == 1u && j == 0u) {
-            log_prev_s = log_trans[0u * 5u + 3u]; // S → D
-        }
-        let lpm = dp[dp_idx(i - 1u, j, 0u)] + log_trans[1u * 5u + 3u]; // M → D
-        let lpi = dp[dp_idx(i - 1u, j, 1u)] + log_trans[2u * 5u + 3u]; // I → D
-        let lpd = dp[dp_idx(i - 1u, j, 2u)] + log_trans[3u * 5u + 3u]; // D → D
-        dp[dp_idx(i, j, 2u)] = logaddexp4(log_prev_s, lpm, lpi, lpd);
-    }
-
-    workgroupBarrier(); // wait for all phase-1 writes to dp[i, *, M/D]
-
-    // ---- Phase 2: u_j = non-I contributions to F[i, j, I] ----
-    //
-    // F[i, j, I] = ⊕( F[i, j-1, M] + log_trans[M→I],
-    //               F[i, j-1, I] + log_trans[I→I],
-    //               F[i, j-1, D] + log_trans[D→I],
-    //               (S contribution if i == 0 && j == 1) )
-    //
-    // Split as: u_j = non-I terms, v = log_trans[I→I] (constant).
-
-    var u_j: f32 = NEG_INF;
-    if (j > 0u && j <= LY) {
-        var log_prev_s: f32 = NEG_INF;
-        if (i == 0u && j == 1u) {
-            log_prev_s = log_trans[0u * 5u + 2u]; // S → I
-        }
-        let lpm = dp[dp_idx(i, j - 1u, 0u)] + log_trans[1u * 5u + 2u]; // M → I
-        let lpd = dp[dp_idx(i, j - 1u, 2u)] + log_trans[3u * 5u + 2u]; // D → I
-        u_j = logaddexp3(log_prev_s, lpm, lpd);
-    }
-    let v: f32 = log_trans[2u * 5u + 2u]; // I → I (constant per row)
-
-    // Initialise scan: (u_buf[j], v_buf[j]) = (u_j, v).
-    // The "compose with previous F[i, j-1, I]" needs the j-1 element
-    // EXISTENT in the scan; since F[i, 0, I] = NEG_INF, we initialise
-    // u_scan[0] = NEG_INF, v_scan[0] = 0 so that compose(prev_NEG_INF,
-    // (u_j, v)) = ((u_j, v).U = logaddexp(u_j, v + NEG_INF) = u_j,
-    // (u_j, v).V = v).  Identity.
-    if (j == 0u) {
-        u_scan_a[0u] = NEG_INF;
-        v_scan_a[0u] = 0.0;
-    } else if (j < LY_PADDED) {
-        u_scan_a[j] = u_j;
-        v_scan_a[j] = v;
-    }
-
+    // F[i, -1, I] does not exist; the j=0 boundary is the scan identity.
+    if (jl == 0u) { carry_f = NEG_INF; }
     workgroupBarrier();
 
-    // ---- Phase 3: Hillis-Steele scan ----
-    //
-    // After pass k with stride s = 2^k, scan[j] = compose(scan[j-s],
-    // scan[j]).  Double-buffered to avoid races.  We ping-pong between
-    // (u_scan_a, v_scan_a) and (u_scan_b, v_scan_b).
-
-    var stride: u32 = 1u;
-    var src_a: bool = true; // if true: read A, write B; else swap
+    let nchunk = (LY + 1u + CHUNK - 1u) / CHUNK; // uniform; barriers stay uniform
+    var c: u32 = 0u;
     loop {
-        if (stride >= LY_PADDED) { break; }
-        if (src_a) {
-            if (j >= stride && j < LY_PADDED) {
-                let u_a = u_scan_a[j - stride];
-                let v_a = v_scan_a[j - stride];
-                let u_b = u_scan_a[j];
-                let v_b = v_scan_a[j];
-                u_scan_b[j] = logaddexp(u_b, v_b + u_a);
-                v_scan_b[j] = v_b + v_a;
-            } else if (j < LY_PADDED) {
-                u_scan_b[j] = u_scan_a[j];
-                v_scan_b[j] = v_scan_a[j];
-            }
-        } else {
-            if (j >= stride && j < LY_PADDED) {
-                let u_a = u_scan_b[j - stride];
-                let v_a = v_scan_b[j - stride];
-                let u_b = u_scan_b[j];
-                let v_b = v_scan_b[j];
-                u_scan_a[j] = logaddexp(u_b, v_b + u_a);
-                v_scan_a[j] = v_b + v_a;
-            } else if (j < LY_PADDED) {
-                u_scan_a[j] = u_scan_b[j];
-                v_scan_a[j] = v_scan_b[j];
-            }
-        }
-        workgroupBarrier();
-        src_a = !src_a;
-        stride = stride * 2u;
-    }
+        if (c >= nchunk) { break; }
+        let jg = c * CHUNK + jl; // global column
 
-    // ---- Phase 4: write F[i, j, I] = U_j ----
-    if (j > 0u && j <= LY) {
-        let u_final = select(u_scan_b[j], u_scan_a[j], src_a);
-        dp[dp_idx(i, j, 1u)] = u_final;
+        // ---- Phase 1: M and D for cell (i, jg) ----
+        if (i > 0u && jg > 0u && jg <= LY) {
+            var log_prev_s: f32 = NEG_INF;
+            if (i == 1u && jg == 1u) { log_prev_s = log_trans[0u * 5u + 1u]; } // S → M
+            let lpm = dp[dp_idx(i - 1u, jg - 1u, 0u)] + log_trans[1u * 5u + 1u]; // M → M
+            let lpi = dp[dp_idx(i - 1u, jg - 1u, 1u)] + log_trans[2u * 5u + 1u]; // I → M
+            let lpd = dp[dp_idx(i - 1u, jg - 1u, 2u)] + log_trans[3u * 5u + 1u]; // D → M
+            let lm = log_match[(i - 1u) * LY + (jg - 1u)];
+            dp[dp_idx(i, jg, 0u)] = logaddexp4(log_prev_s, lpm, lpi, lpd) + lm;
+        }
+        if (i > 0u && jg <= LY) {
+            var log_prev_s: f32 = NEG_INF;
+            if (i == 1u && jg == 0u) { log_prev_s = log_trans[0u * 5u + 3u]; } // S → D
+            let lpm = dp[dp_idx(i - 1u, jg, 0u)] + log_trans[1u * 5u + 3u]; // M → D
+            let lpi = dp[dp_idx(i - 1u, jg, 1u)] + log_trans[2u * 5u + 3u]; // I → D
+            let lpd = dp[dp_idx(i - 1u, jg, 2u)] + log_trans[3u * 5u + 3u]; // D → D
+            dp[dp_idx(i, jg, 2u)] = logaddexp4(log_prev_s, lpm, lpi, lpd);
+        }
+        workgroupBarrier(); // all phase-1 writes to dp[i, *, M/D] visible
+
+        // ---- Phase 2: u_jl = non-I contributions to F[i, jg, I] ----
+        var elem_u: f32 = NEG_INF; // scan identity for jg==0 and jg>LY (padding)
+        var elem_v: f32 = 0.0;
+        if (jg >= 1u && jg <= LY) {
+            var log_prev_s: f32 = NEG_INF;
+            if (i == 0u && jg == 1u) { log_prev_s = log_trans[0u * 5u + 2u]; } // S → I
+            let lpm = dp[dp_idx(i, jg - 1u, 0u)] + log_trans[1u * 5u + 2u]; // M → I
+            let lpd = dp[dp_idx(i, jg - 1u, 2u)] + log_trans[3u * 5u + 2u]; // D → I
+            elem_u = logaddexp3(log_prev_s, lpm, lpd);
+            elem_v = v_const;
+        }
+        u_scan_a[jl] = elem_u;
+        v_scan_a[jl] = elem_v;
+        workgroupBarrier();
+
+        // ---- Phase 3: Hillis-Steele inclusive scan over the chunk ----
+        var stride: u32 = 1u;
+        var src_a: bool = true;
+        loop {
+            if (stride >= CHUNK) { break; }
+            if (src_a) {
+                if (jl >= stride) {
+                    let u_a = u_scan_a[jl - stride];
+                    let v_a = v_scan_a[jl - stride];
+                    let u_b = u_scan_a[jl];
+                    let v_b = v_scan_a[jl];
+                    u_scan_b[jl] = logaddexp(u_b, v_b + u_a);
+                    v_scan_b[jl] = v_b + v_a;
+                } else {
+                    u_scan_b[jl] = u_scan_a[jl];
+                    v_scan_b[jl] = v_scan_a[jl];
+                }
+            } else {
+                if (jl >= stride) {
+                    let u_a = u_scan_b[jl - stride];
+                    let v_a = v_scan_b[jl - stride];
+                    let u_b = u_scan_b[jl];
+                    let v_b = v_scan_b[jl];
+                    u_scan_a[jl] = logaddexp(u_b, v_b + u_a);
+                    v_scan_a[jl] = v_b + v_a;
+                } else {
+                    u_scan_a[jl] = u_scan_b[jl];
+                    v_scan_a[jl] = v_scan_b[jl];
+                }
+            }
+            workgroupBarrier();
+            src_a = !src_a;
+            stride = stride * 2u;
+        }
+        let local_u = select(u_scan_b[jl], u_scan_a[jl], src_a);
+        let local_v = select(v_scan_b[jl], v_scan_a[jl], src_a);
+
+        // ---- Phase 4: apply cross-chunk carry; write F[i, jg, I] ----
+        let cf = carry_f; // F[i, c*256-1, I]; identical for all threads this chunk
+        let f_ij = logaddexp(local_u, local_v + cf);
+        if (jg >= 1u && jg <= LY) {
+            dp[dp_idx(i, jg, 1u)] = f_ij;
+        }
+        workgroupBarrier(); // finish all reads of carry_f before updating it
+        // Last thread carries F at the chunk's final slot.  For a padded
+        // final chunk that slot is identity-propagated, so it equals F at
+        // the last real column — exactly the carry the next chunk needs.
+        if (jl == CHUNK - 1u) {
+            carry_f = logaddexp(local_u, local_v + cf);
+        }
+        workgroupBarrier(); // carry_f visible to the next chunk
+        c = c + 1u;
     }
 }

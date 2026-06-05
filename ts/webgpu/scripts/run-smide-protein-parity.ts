@@ -1,16 +1,14 @@
 /**
  * Protein-scale SMIDE WGSL parity check (#163).
  *
- * The single-workgroup Pattern B rowscan kernel maxes out at Ly+1 ≤
- * 256 (per `ts/webgpu/dispatchers/smide.ts` MAX_LY_PADDED).  This
- * test verifies that:
- *   - At Lx = Ly = 200 (Ly < 256), the GPU dispatcher engages and
- *     matches WASM CPU at atol = 1e-3.
- *   - At Lx = Ly = 300 (Ly > 255), the GPU dispatcher correctly
- *     falls through to WASM (returns identical to sync WASM, so the
- *     correctness regression is captured even when GPU is bypassed).
- *
- * Multi-workgroup SMIDE for Ly > 255 is tracked as #161 follow-up.
+ * The rowscan kernel now sweeps each row in 256-column chunks (multi-block
+ * scan, #161), so Ly is unbounded.  This test verifies that:
+ *   - At Lx = Ly = 200 (1 chunk), the GPU dispatcher engages and matches
+ *     WASM CPU at atol = 1e-3.
+ *   - At Lx = Ly = 300 (2 chunks, Ly > 255), the multi-block GPU path
+ *     engages and still matches WASM at atol = 1e-3 — exercising the
+ *     cross-chunk I-recurrence carry.  (The f32 Forward drifts with L×L;
+ *     these sizes stay under 1e-3.  Larger L is validated relatively.)
  *
  * Exits 0 (PASS) or 1 (FAIL).
  */
@@ -79,16 +77,16 @@ async function main(): Promise<void> {
         process.exit(1);
     }
 
-    // Case 2: protein scale (Ly = 300 > 255).  Dispatcher falls
-    // through to WASM, so async ≡ sync exactly.
+    // Case 2: protein scale (Ly = 300 > 255).  The multi-block scan
+    // engages on GPU and must still match WASM at f32 tolerance.
     const big = await runAtScale(300, 300, hmm, A);
     console.log(`Lx=Ly=300  sync=${big.syncLZ.toFixed(6)}  async=${big.asyncLZ.toFixed(6)}  diff=${Math.abs(big.syncLZ - big.asyncLZ).toExponential(2)}  (${big.dtAsync} ms)`);
-    if (Math.abs(big.syncLZ - big.asyncLZ) > 1e-9) {
-        console.error('FAIL: Ly=300 expected exact WASM fallthrough, got non-zero diff');
+    if (Math.abs(big.syncLZ - big.asyncLZ) > 1e-3) {
+        console.error('FAIL: Ly=300 multi-block GPU drift > 1e-3');
         process.exit(1);
     }
 
-    console.log('PASS: protein-scale parity holds; Ly > 255 falls through to WASM as expected');
+    console.log('PASS: protein-scale parity holds; multi-block GPU (Ly > 255) matches WASM at atol=1e-3');
     process.exit(0);
 }
 
