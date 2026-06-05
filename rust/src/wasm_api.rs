@@ -144,6 +144,104 @@ pub fn felsenstein_column_log_prob(
     column_log_prob(&params, column_nodes, &leaf_residues, root, &mut scratch)
 }
 
+/// Batched Felsenstein column log-prob across all MSA columns for one
+/// `(tree, branch_lengths, rate_matrix)` set.  Replaces the per-call
+/// marshalling overhead of `felsenstein_column_log_prob` for the common
+/// hot path in `makeTKFLogLikelihood`: build the precomputed params
+/// once (TS side), pass them ONCE, and get back a `Float64Array` of
+/// `n_columns` log-probs.
+///
+/// Inputs:
+/// - `log_pi`: length-A equilibrium prior.
+/// - `log_branch_matrices`: flat `n_nodes × A × A` row-major.
+/// - `postorder`, `n_children`, `children_flat`: tree-shape arrays
+///   (same as `felsenstein_column_log_prob`).
+/// - `column_offsets`: length `n_columns + 1`; `column_offsets[c]` is
+///   the start index in `column_nodes_flat` / `column_leaf_obs_flat`
+///   for column `c`'s nodes.
+/// - `column_nodes_flat`: concatenation of per-column node-id lists.
+/// - `column_leaf_obs_offsets`: length `n_columns + 1`; `[c]` is the
+///   start index in `column_leaf_residue_nodes_flat` /
+///   `column_leaf_residue_obs_flat` for column `c`'s leaf residues.
+/// - `column_leaf_residue_nodes_flat`, `column_leaf_residue_obs_flat`:
+///   concatenations of per-column `(leaf_node, observed_sym)` pairs.
+/// - `root`, `alphabet_size`, `n_nodes`, `n_columns`: shape metadata.
+///
+/// Returns `Float64Array` of length `n_columns`.  Per-column ordering
+/// matches the input column indexing.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn felsenstein_batch_columns_log_prob(
+    log_pi: &[f64],
+    log_branch_matrices: &[f64],
+    postorder: &[u32],
+    n_children: &[u32],
+    children_flat: &[u32],
+    column_offsets: &[u32],
+    column_nodes_flat: &[u32],
+    column_leaf_obs_offsets: &[u32],
+    column_leaf_residue_nodes_flat: &[u32],
+    column_leaf_residue_obs_flat: &[u8],
+    // Per-column "subtree root": the node at which to read the final
+    // per-symbol log profile (TS reference's
+    // `SubtreeRoot(ColumnNodes(col), root, tree)`).  Required because
+    // the chain's nominal root may not be in every column.
+    column_subtree_roots: &[u32],
+    alphabet_size: usize,
+    n_nodes: usize,
+    n_columns: usize,
+) -> Vec<f64> {
+    if log_pi.len() != alphabet_size
+        || log_branch_matrices.len() != n_nodes * alphabet_size * alphabet_size
+        || n_children.len() != n_nodes
+        || postorder.len() != n_nodes
+        || column_offsets.len() != n_columns + 1
+        || column_leaf_obs_offsets.len() != n_columns + 1
+        || column_subtree_roots.len() != n_columns
+    {
+        return vec![f64::NAN; n_columns];
+    }
+    let mut children_of: Vec<Vec<u32>> = Vec::with_capacity(n_nodes);
+    let mut cur = 0usize;
+    for n in 0..n_nodes {
+        let cnt = n_children[n] as usize;
+        children_of.push(children_flat[cur..cur + cnt].to_vec());
+        cur += cnt;
+    }
+    let log_branch_matrix_per_child: Vec<Vec<f64>> = (0..n_nodes)
+        .map(|c| {
+            log_branch_matrices[c * alphabet_size * alphabet_size
+                ..(c + 1) * alphabet_size * alphabet_size]
+                .to_vec()
+        })
+        .collect();
+    let params = FelsensteinParams {
+        alphabet_size,
+        postorder: postorder.to_vec(),
+        children_of,
+        log_branch_matrix_per_child,
+        log_pi: log_pi.to_vec(),
+        n_nodes,
+    };
+    let mut scratch = FelsensteinScratch::new(n_nodes, alphabet_size);
+    let mut out = Vec::with_capacity(n_columns);
+    for c in 0..n_columns {
+        let n_start = column_offsets[c] as usize;
+        let n_end = column_offsets[c + 1] as usize;
+        let l_start = column_leaf_obs_offsets[c] as usize;
+        let l_end = column_leaf_obs_offsets[c + 1] as usize;
+        let column_nodes: Vec<u32> = column_nodes_flat[n_start..n_end].to_vec();
+        let leaf_residues: Vec<(u32, u8)> = column_leaf_residue_nodes_flat[l_start..l_end]
+            .iter()
+            .zip(column_leaf_residue_obs_flat[l_start..l_end].iter())
+            .map(|(&n, &s)| (n, s))
+            .collect();
+        let subtree_root = column_subtree_roots[c];
+        out.push(column_log_prob(&params, &column_nodes, &leaf_residues, subtree_root, &mut scratch));
+    }
+    out
+}
+
 /// Triad gap-block 2D Forward — fill once, batch-query many `(d, s)`
 /// blocks on the host.
 ///
