@@ -32,8 +32,13 @@
     "scalarSet": "full",
     "histBins": 5,
     "treePrior": { "kind": "exponential", "rate": 1.0 },
+    "_note_ladder": "Sub-only geometric ladder [1, √2, 2] per survey memory project_replica_value_likely_at_scale: indel-side tempering at hot rungs blows up alignment lengths 200× at high κ. Geometric spacing (ratio √2) is principled per Atchadé-Roberts intuition; survey's Phase B.4 [1, 1.25, 1.5, 2] sub-only ran cleanly.",
     "replicaLadder": {
-        "temperatures": [1, 1.5, 2],
+        "temperatures": {
+            "sub":   [1, 1.4142135623730951, 2],
+            "indel": [1, 1, 1]
+        },
         "swapInterval": 50
-    }
+    },
+    "maxInternalSeqLenRatio": 2.0
 }

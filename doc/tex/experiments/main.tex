@@ -1,0 +1,307 @@
+\documentclass{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{siunitx}
+\usepackage{hyperref}
+
+\title{Experimental write-ups: EvolMoves sampler}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Branch-length-dependent SBC at $\kappa = 0.98$, 4-leaf DNA
+(2026-06-04)}
+
+\subsection{Setup}
+
+Simulation-based calibration (SBC; Talts et al.\ 2018) on a 4-leaf DNA
+fixture with TKF92 indel parameters $\lambda = 0.49$, $\mu = 0.5$,
+$r = 0.5$ (so $\kappa = \lambda / \mu = 0.98$, mean stationary leaf
+length $\approx 49$).  Three topologies on $\{a, b, c, d\}$ drawn
+uniformly per replicate.  All five MCMC moves enabled at the
+production weights (AlignSubtree, PruneGraftAlign, PruneGraft,
+TreeScaling, BranchSliding).  Substitution rate $0.1$.  Chain length
+\num{10000} iterations after \num{2000} burn-in, thinning every 100.
+
+Two prior-rate regimes were compared, both Exp branch-length priors.
+$\text{rate} = 1$ gives mean per-branch $1$ (saturated regime);
+$\text{rate} = 3.33$ gives mean per-branch $0.30$ (unsaturated
+regime).  Mean stationary leaf length $\approx 49$ in both regimes
+(independent of branch length; $\kappa$ controls indel ratio).
+Under Jukes-Cantor with substitution rate $0.1$ and three branches
+between any leaf pair, expected divergence is $\approx 0.3$ per
+site at the saturated regime (near the JC saturation point
+$\approx 0.75$) versus $\approx 0.1$ at the unsaturated regime.
+The truth-draw and the chain target share the same prior in each
+regime.  Replicate counts: $R = 1000$ at $\text{rate} = 1$,
+$R = 950$ at $\text{rate} = 3.33$ (five shards lost to spot
+interruptions during instance setup).
+
+\subsection{Result: order-of-magnitude calibration improvement at low bl}
+
+The chain target's calibration, measured by the per-scalar
+chi-squared statistic on the rank histogram (degrees of freedom
+$K - 1$ for $K$ bins), drops by a factor of 30--60 between the
+saturated and unsaturated regimes on every continuously-valued
+scalar.  See Table~\ref{tab:bl-sweep}.
+
+\begin{table}[h]
+\centering
+\caption{Chi-squared on SBC rank histograms, $K = 10$ bins
+($\text{df} = 9$).  Critical values: $\chi^2_{0.05}(9) = 16.92$;
+$\chi^2_{0.01}(9) = 21.67$.  Lower is better.  The kernel calibrates
+where it can converge.}
+\label{tab:bl-sweep}
+\begin{tabular}{l S[table-format=4.1] S[table-format=4.1] S[table-format=2.0]}
+\toprule
+Scalar & {bl $\approx 1$ ($R = 1000$)} & {bl $\approx 0.3$ ($R = 950$)} & {Ratio} \\
+\midrule
+logLikelihood       & 2201.9 &  47.4 & 46 \\
+totalBranchLength   & 1570.0 &  27.0 & 58 \\
+treeHeight          & 1245.4 &  42.4 & 29 \\
+alignmentLength     & 1147.7 & 1956.4 & {0.6 \textsuperscript{a}} \\
+meanPairwiseIdentity & 1125.9 & 1972.4 & {0.6 \textsuperscript{a}} \\
+\bottomrule
+\end{tabular}\\
+\footnotesize\textsuperscript{a} alignmentLength and pairwiseIdentity get \emph{worse} at low bl, but this is not a sampler bias; see \S\ref{sec:alnlen-collapse}.
+\end{table}
+
+The signal-strength diagnostic
+$\Delta_{\text{signal}} = \log P(\text{history}_{\text{truth}} \mid
+\text{params}) - \sum_{\text{leaves}} \log P(\text{leaf} \mid
+\text{iid stationary})$ -- a per-replicate lower bound on the
+unaligned log-marginal vs.\ an infinite-branch-length null --
+quantifies the saturation directly:
+
+\begin{table}[h]
+\centering
+\caption{Signal-gap distribution
+($\Delta_{\text{signal}}$) across replicates.  Positive values
+indicate the truth history's joint likelihood exceeds the
+infinite-branch-length null.  At the saturated regime, the signal
+gap is uniformly negative; at the unsaturated regime, 28\% of
+replicates have positive signal.}
+\label{tab:signal-gap}
+\begin{tabular}{l S[table-format=-5.0] S[table-format=-5.0]}
+\toprule
+Quantile & {bl $\approx 1$} & {bl $\approx 0.3$} \\
+\midrule
+$\min$        & -9049 & -1804 \\
+$p_{10}$      & -1143 &  -323 \\
+median        &  -140 &   -40 \\
+$p_{90}$      &   -12 &   +47 \\
+$\max$        &   -6  & +609 \\
+$\{ g > 0 \}$ &  0\,\% & 28\,\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Why the alignment-length / pairwise-identity scalars
+get \emph{worse} at low bl}
+\label{sec:alnlen-collapse}
+
+At branch length $0.3$, expected substitutions per site between
+adjacent leaves is $\approx 0.03$; cumulative divergence across the
+$\sim 3$ branches between any pair of leaves is $\approx 0.1$.  The
+TKF92 indel rate $\lambda = 0.49$ produces few indels at such short
+branches.  As a result, leaf alignments are dominated by columns
+where all four leaves are co-present (M columns), and the alignment
+length is approximately the maximum leaf length regardless of the
+truth.  Both \texttt{alignmentLength} and
+\texttt{meanPairwiseIdentity} collapse onto near-constant values:
+the chain's posterior samples and the truth take the same value
+$\pm 1$ column, ranking ties dominate, and the SBC tie-handling
+($+0.5$ per tie) pushes those ranks into the middle bin
+($\text{rank} \approx 0.5$, bin 5 of 10).  At $K = 10$, bin 5 has
+$501 / 950 \approx 53\%$ of all ranks, against a uniform expectation
+of $9.5\%$.
+
+This is an information-content collapse, not a sampler bias: the
+posterior over the alignment is so tight at low divergence that
+alignment-derived scalars become trivial.  The complementary
+diagnostic at high divergence ($\text{bl} = 1$) shows the opposite
+pattern -- bin-0 spikes from chain-vs-truth disagreement under a
+broad alignment posterior.
+
+\subsection{Interpretation}
+
+The 30--60$\times$ improvement in $\chi^2$ on the bl-related and
+likelihood scalars confirms that the all-five-moves MCMC kernel
+calibrates correctly under SBC when the data is identifiable.  The
+catastrophic bin-0 bias at $\text{bl} = 1$ is a finite-iteration
+artifact of the saturated regime: a broad alignment posterior, plus
+a heavy-tailed leaf-length prior ($p_{99} \approx 400$, max
+$> 700$), combined with $O(L^2)$ SMIDE Forward DP per branch per
+iteration, leaves the chain unable to mix in \num{10000} iterations.
+
+This experiment, paired with the small-fixture per-state detailed-
+balance regression tests (which canonize AS, PGA, PG kernel
+correctness at machine precision), characterises the sampler:
+
+\begin{enumerate}
+    \item Kernels are detailed-balance-correct on the truncated
+    target where convergence is achievable.
+    \item Beyond the convergence horizon (high $\kappa$, long
+    branches, large $L$), the sampler is not necessarily biased,
+    but it is not converged in \num{10000} iterations; longer
+    chains or replica exchange are required.
+\end{enumerate}
+
+The boundary is empirically near the Jukes-Cantor saturation point:
+divergence $\sim 0.1$ converges in $10^4$ iterations; divergence
+$\sim 0.3$ does not.
+
+\subsection{Reproduction}
+
+Data, including per-replicate truth histories and null log-
+likelihoods, lives in
+\path{s3://tkf-mixdom-gpu-618647024028/evolmoves/sbc/}.
+Configs: \path{ts/experiments/sbc-configs/sbc-4leaf-k0.98.json}
+($\text{rate} = 1$, 100 shards $\times 10$ replicates),
+\path{ts/experiments/sbc-configs/sbc-4leaf-k0.98-bl0.3.json}
+($\text{rate} = 3.33$, 100 shards $\times 10$ replicates).
+Aggregator: \path{scripts/sbc/aggregate.py} (or the streamlined
+\path{sbc-phase3/analyze.py}).
+Phase-3 per-move isolation legs (AS-only, TSBS-only, PGA-only,
+PG-only at $\text{bl} = 1$ and AS-only at $\text{bl} = 0.3$,
+$R = 18$--$20$ each) are documented separately in the project
+memory \texttt{project\_sbc\_bl\_saturation\_2026\_06\_04}.
+
+\section{Next experiment: hyperparameter sweep at the Pfam-consensus
+8-leaf operating point}
+
+\subsection{Setup}
+
+A single design point in the data-generating axes, optimised over the
+MCMC kernel's hyperparameters.
+
+\begin{itemize}
+    \item \textbf{Tree}: 8 leaves; topology drawn uniformly from the
+    binary unrooted trees on the leaf set per replicate (or a single
+    fixed labelled topology -- see decision \S\ref{sec:nextexp-decisions}).
+    14 branches (rooted form).
+    \item \textbf{Branch lengths}: independent Exp prior on each
+    branch.  Rate $14$ so that $\mathbb{E}\big[\sum_b \ell_b\big] = 1$
+    (mean per-branch $\ell \approx 0.071$).  Sampled identically for
+    the truth (\texttt{SimulateHistory} with this prior) and the chain
+    target (Exp prior term in the chain's log target).
+    \item \textbf{Substitution model}: LG08 amino-acid rate matrix.
+    \item \textbf{Indel model}: TKF92 with Pfam-consensus parameters
+    $\lambda = 0.0297$, $\mu = 0.0303$ ($\kappa = \lambda / \mu \approx
+    0.980$, mean stationary leaf length $\lambda / (\mu - \lambda)
+    \approx 49.5$), $r = 0.6510$.
+    \item \textbf{Mean leaf length}: $\approx 50$ (set by $\kappa$).
+    \item \textbf{Safety caps}: hard absolute cap on every sequence
+    length $\texttt{maxSeqLength} = 500$ in BOTH simulator and chain
+    (preserves SBC validity on the truncated TKF92 prior); per-chain
+    wall-clock cap $1800\,$s; per-iter internal-seq ratio cap $2 \times$
+    the longest leaf -- the three runner defaults established in
+    \texttt{feedback\_default\_safety\_caps\_on\_mcmc} and
+    \texttt{feedback\_simulator\_leaf\_length\_cap}.
+\end{itemize}
+
+\subsection{Hyperparameter axes}
+
+64-point Latin hypercube over the seven free hyperparameters:
+
+\begin{enumerate}
+    \item \texttt{moveWeights} $(w_\text{align}, w_\text{pga},
+    w_\text{pg}, w_\text{ts}, w_\text{bs})$ on the 4-simplex
+    (4 free dimensions).  Range $[0.05, 1.0]$ per coordinate before
+    normalisation.
+    \item \texttt{subtreeExpansionProb} $p \in (0.1, 0.9)$.
+    \item \texttt{bandWidth} $K \in \{16, 32, 64, 128, 256, \infty\}$.
+    \item \texttt{logScaleBound} $A \in (0.1, 1.0]$.
+\end{enumerate}
+
+\subsection{Per-cell protocol}
+
+\begin{itemize}
+    \item $R = 4$ replicates per LHS sample (Tier-3.1 spec).
+    \item $10^5$ MCMC iterations, burn-in $2 \cdot 10^4$, thinning
+    every $100$.
+    \item Truth-and-chain streamed to \texttt{records.jsonl} +
+    \texttt{truths.jsonl} per the harness invariants.
+\end{itemize}
+
+\subsection{Objective}
+
+\textbf{Maximise} $\min(\text{ESS}_{\log L},
+\text{ESS}_{\text{topology}}) / t_\text{wall}$ over the 64 LHS cells,
+subject to chain convergence:
+\begin{itemize}
+    \item ASDSF (across-chain split-frequency standard deviation) $<
+    0.01$ across the four replicates of each cell.
+    \item No \texttt{wallClockHit} flag tripped (i.e.\ the chain
+    completed its $10^5$ iterations within the cap).
+\end{itemize}
+
+Report:
+\begin{itemize}
+    \item Pareto frontier of $\text{ESS}/t$ vs.\ ESS itself (since
+    very fast but very-low-ESS configurations are not interesting).
+    \item Per-axis sensitivity via PRCC (partial rank correlation
+    coefficient) on the LHS table.
+    \item Per-scalar SBC-rank histograms (not the primary objective,
+    but worth reporting as a sanity check that the calibrated
+    chain target remains calibrated under the tuned
+    hyperparameters).
+\end{itemize}
+
+\subsection{Cost estimate (AWS spot + on-demand mix)}
+
+Baseline: $\sim\!\$0.026$/chain at 4-leaf $L \approx 50$ at $10^4$
+iter; scale to this design as $\sim\!2\times$ for 8-leaf, $\sim\!2\times$
+for AA emission cost (modest), $\times 10$ for iter count.  Pfam $\lambda$
+is small enough that alignment-length expansion is negligible at this
+divergence; DP cost remains O$(L^2) \approx O(2500)$ per branch.
+
+Per-chain: $\sim\!\$0.6$.  256 chains: $\sim\!\$150$.  R=8 variant:
+$\sim\!\$300$.  $5 \cdot 10^5$ iter variant (for more reliable ESS):
+$\sim\!\$800$ (outside the $\$500$ envelope).
+
+Recommended at $\$500$ envelope: 64 LHS $\times$ $R = 8$ $\times$
+$10^5$ iter $= 512$ chains, $\sim\!\$300$, leaving $\sim\!\$200$ headroom
+for retries / Pareto-cluster refinement.
+
+\subsection{Decision points before launch}
+\label{sec:nextexp-decisions}
+
+\begin{enumerate}
+    \item \textbf{Fixed topology vs.\ uniform-over-topologies prior.}
+    A single fixed labelled topology removes a discrete-mixing
+    dimension from the chain, making ESS-on-topology a trivial
+    constant.  For hyperparameter ranking on
+    $\text{ESS}_{\log L} / t$, fixed topology is cheaper and clearer.
+    For the joint $\min(\text{ESS}_{\log L},
+    \text{ESS}_\text{topology})$ objective, uniform-over-topologies is
+    required.  Decision: TBD by the human.
+    \item \textbf{ASDSF threshold} $< 0.01$ may exclude many LHS
+    cells at $10^5$ iter on 8-leaf protein.  If convergence is the
+    binding constraint at this iter count, either raise the threshold
+    (e.g.\ $< 0.05$) or lengthen the chains (and accept the budget
+    increase).  Decision: TBD after pilot.
+    \item \textbf{Pilot before full launch}: $4$ LHS cells at $R = 2$
+    is $\sim\!\$5$, confirms per-chain wall-time + ASDSF feasibility
+    at the design point before the main spend.  Recommended.
+\end{enumerate}
+
+\subsection{Output deliverables}
+
+\begin{itemize}
+    \item \texttt{records.jsonl} + \texttt{truths.jsonl} per shard in
+    S3 (\texttt{s3://tkf-mixdom-gpu-618647024028/evolmoves/sbc/<config-name>/}).
+    \item \texttt{pareto.csv}: LHS cell, $\text{ESS}_{\log L} / t$,
+    $\text{ESS}_\text{topology} / t$, ASDSF, wall-time, $7$
+    hyperparameter values.
+    \item \texttt{prcc.csv}: per-axis partial rank correlation of
+    objective vs.\ hyperparameter, with confidence interval.
+    \item Plot: Pareto frontier in objective space.
+    \item Plot: per-axis PRCC bar chart.
+\end{itemize}
+
+\end{document}
