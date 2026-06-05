@@ -8,7 +8,7 @@
  *   failure (chi²=13.67) was due to interaction.
  */
 import {
-    runSBC, ranksByScalar, histogramRanks, chiSquaredUniformity, richScalars,
+    collectSBC, ranksByScalar, histogramRanks, chiSquaredUniformity, richScalars,
 } from '../experiments/sbc';
 import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
@@ -31,7 +31,7 @@ const rootNode = nameToNode.get('g')!;
 const SEED = 20260531;
 console.log(`# PGA-only SBC, seedBase=${SEED}, R=30, N=5000, burnIn=1000, thinning=100`);
 const t0 = Date.now();
-const result = runSBC({
+const result = collectSBC({
     R: 30,
     numIterations: 5000,
     burnIn: 1000,

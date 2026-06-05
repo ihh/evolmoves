@@ -90,6 +90,13 @@ export interface ReplicaMCMCConfig {
     /** Optional internal-sequence-length cap.  Forwarded to each chain's
      *  `runMCMC` config.  See `MCMCConfig.maxInternalSeqLenRatio`. */
     maxInternalSeqLenRatio?: number;
+    /** Optional hard absolute cap on every node's sequence length
+     *  (leaves AND internals).  Forwarded to each chain.  See
+     *  `MCMCConfig.maxSeqLength`. */
+    maxSeqLength?: number;
+    /** Optional per-chain wall-clock cap (seconds).  Forwarded to each
+     *  chain's `runMCMC` config.  See `MCMCConfig.maxWallClockSeconds`. */
+    maxWallClockSeconds?: number;
     /** Resume offset (set internally by `resumeReplicaMCMC`; not normally
      *  set by callers).  When set, the loop starts at iter `resumeIter`,
      *  the swap RNG is fast-forwarded by `resumeSwapRngCallCount`, and
@@ -176,6 +183,7 @@ function makeEmptyTrace(numMoveTypes: number): MCMCTrace {
         sampledHistories: [],
         burnInRecords: 0,
         lengthCapRejections: 0,
+        wallClockHit: false,
     };
 }
 
@@ -207,6 +215,7 @@ function appendTrace(dst: MCMCTrace, src: MCMCTrace): void {
         dst.wallClockByMoveType.set(moveType, existing);
     }
     dst.lengthCapRejections += src.lengthCapRejections;
+    dst.wallClockHit = dst.wallClockHit || src.wallClockHit;
 }
 
 function applyBurnIn(trace: MCMCTrace, burnInIterations: Integer, thinning: Integer): void {
@@ -326,6 +335,8 @@ export function runReplicaMCMC(
                 burnIn: 0,  // burn-in is applied at the end across the accumulated trace
                 strictMoves: config.strictMoves,
                 maxInternalSeqLenRatio: config.maxInternalSeqLenRatio,
+                maxSeqLength: config.maxSeqLength,
+                maxWallClockSeconds: config.maxWallClockSeconds,
                 terms: config.terms,
             };
             const result = runMCMC(chainHistories[c], subConfig);
@@ -405,6 +416,7 @@ function cloneTrace(t: MCMCTrace): MCMCTrace {
         sampledHistories: [...t.sampledHistories],
         burnInRecords: t.burnInRecords,
         lengthCapRejections: t.lengthCapRejections,
+        wallClockHit: t.wallClockHit,
     };
 }
 
@@ -480,7 +492,8 @@ export function resumeReplicaMCMC(
         sampledHistories: s.sampledHistoriesCigar.map(
             c => cigarTreeToHistory(c as Record<string, any>, alphabet)),
         burnInRecords: 0,  // re-applied at end via config.burnIn
-        lengthCapRejections: 0,  // not persisted in snapshot; resets on resume
+        lengthCapRejections: 0,
+        wallClockHit: false,  // not persisted in snapshot; resets on resume
     }));
     return runReplicaMCMC(chainHistories[0], {
         ...config,

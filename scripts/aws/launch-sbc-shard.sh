@@ -153,13 +153,20 @@ npm install 2>&1 | tail -20
 push_log
 
 echo "=== running run-sbc.ts on shard ${SHARD_INDEX} (cap ${MAX_RUN_SECONDS}s) ==="
+# run-sbc.ts streams records.jsonl + truths.jsonl directly to its CWD
+# (per the streaming refactor 2026-06-04).  cd into the output dir so
+# both land in /tmp/evolmoves-out/.  Stdout now only carries the trailing
+# summary line; redirect it to a side file rather than overwriting
+# records.jsonl.
+cd /tmp/evolmoves-out
 timeout ${MAX_RUN_SECONDS} \\
-  ./node_modules/.bin/tsx \\
-  ts/experiments/run-sbc.ts \\
+  /opt/evolmoves/node_modules/.bin/tsx \\
+  /opt/evolmoves/ts/experiments/run-sbc.ts \\
   /tmp/shard-config.json \\
-  >  /tmp/evolmoves-out/records.jsonl \\
+  >  /tmp/evolmoves-out/run-sbc.stdout \\
   2> /tmp/evolmoves-out/stderr.log
 rc=\$?
+cd /opt/evolmoves
 echo "=== run-sbc exit status: \$rc ==="
 push_log
 
@@ -167,6 +174,8 @@ echo "--- last 80 lines of stderr ---"
 tail -80 /tmp/evolmoves-out/stderr.log 2>/dev/null || true
 echo "--- record count ---"
 wc -l /tmp/evolmoves-out/records.jsonl 2>/dev/null || true
+echo "--- truth count ---"
+wc -l /tmp/evolmoves-out/truths.jsonl 2>/dev/null || true
 
 # Tag the shard config alongside the output so the run is fully self-describing.
 cp /tmp/shard-config.json /tmp/evolmoves-out/shard-config.json

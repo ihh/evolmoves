@@ -346,7 +346,48 @@ export function SimulateHistory(
     branchLength: BranchLengthMap,
     root: Node,
     nodeName: NodeNameMap,
-    params: TKF92Params
+    params: TKF92Params,
+    /** Optional hard absolute cap on EVERY node's sequence length
+     *  (leaf and internal alike).  When set, rejection-sample the
+     *  entire history until every node's seq has length ≤
+     *  `maxSeqLength`; each rejected attempt consumes more state from
+     *  `rng` (the seed remains deterministic).
+     *
+     *  Pair this with `MCMCConfig.maxSeqLength` set to THE SAME value
+     *  in the chain that conditions on the truth — then both target
+     *  the identical truncated TKF92 prior `p(history) · I{max_n L_n ≤
+     *  cap}` and SBC validity is preserved exactly (Talts theorem
+     *  applies to the truncated model).  See
+     *  [[simulator-leaf-length-cap]] for rationale.
+     *
+     *  Defaults to undefined (no cap; back-compatible). */
+    maxSeqLength?: Integer,
+    /** Optional ceiling on rejection-sampling attempts before throwing.
+     *  Default 1000; tighten if you want to surface params with crazy
+     *  acceptance fractions. */
+    maxResampleAttempts: Integer = 1000,
+): History {
+    if (maxSeqLength !== undefined) {
+        for (let attempt = 0; attempt < maxResampleAttempts; attempt++) {
+            const h = simulateHistoryOnce(rng, tree, branchLength, root, nodeName, params);
+            let ok = true;
+            for (const len of h.seqLen.values()) {
+                if (len > maxSeqLength) { ok = false; break; }
+            }
+            if (ok) return h;
+        }
+        throw new Error(`SimulateHistory: rejection-sampling for maxSeqLength=${maxSeqLength} exceeded ${maxResampleAttempts} attempts; check params for unreasonable acceptance fraction.`);
+    }
+    return simulateHistoryOnce(rng, tree, branchLength, root, nodeName, params);
+}
+
+function simulateHistoryOnce(
+    rng: RandomNumberGenerator,
+    tree: Tree,
+    branchLength: BranchLengthMap,
+    root: Node,
+    nodeName: NodeNameMap,
+    params: TKF92Params,
 ): History {
     // 1. Build adjacency for tree traversal.
     const neighbours = new Map<Node, Array<{ neighbour: Node; branch: BranchKey }>>();

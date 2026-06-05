@@ -6,7 +6,7 @@
  * AS+PGA interaction) is the source.
  */
 import {
-    runSBC, ranksByScalar, histogramRanks, chiSquaredUniformity, richScalars,
+    collectSBC, ranksByScalar, histogramRanks, chiSquaredUniformity, richScalars,
 } from '../experiments/sbc';
 import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
@@ -40,7 +40,7 @@ nodeNames.forEach((name, idx) => {
 const rootNode = nameToNode.get('g')!;
 
 console.log('Running SBC long with AS + PGA (no PG)...');
-const result = runSBC({
+const result = collectSBC({
     R: 30,
     numIterations: 5000,
     burnIn: 1000,

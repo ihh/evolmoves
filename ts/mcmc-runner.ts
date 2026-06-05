@@ -96,21 +96,51 @@ export type MCMCConfig = {
      *  bookkeeping and does not need the History array.  Defaults to false
      *  (preserves existing behaviour). */
     skipSampledHistoriesStorage?: boolean;
-    /** Optional hard cap on internal-node sequence length, expressed as a
-     *  multiplier of the maximum leaf sequence length.  When set, any
-     *  proposal whose proposed history has
+    /** Hard absolute cap on every node's sequence length (leaves and
+     *  internals alike).  When set, any proposal whose history has any
+     *  `seqLen` value exceeding `maxSeqLength` is rejected outright.
+     *
+     *  This is the SBC-validity-preserving cap: when the simulator
+     *  also uses `maxSeqLength` (`SimulateHistory(..., maxSeqLength)`),
+     *  both the truth-draw and the chain target are restricted to
+     *  the same truncated TKF92 prior `p(history) · I{max_n L_n ≤
+     *  cap}`, so Talts SBC applies exactly to the truncated model.
+     *
+     *  Defaults to undefined (no absolute cap; the ratio cap
+     *  `maxInternalSeqLenRatio` still applies independently). */
+    maxSeqLength?: number;
+    /** Wall-clock cap on a single `runMCMC` invocation, in seconds.
+     *  When the elapsed time exceeds this at the top of an iteration
+     *  the loop exits early; the trace contains whatever thinned
+     *  samples were collected up to that point.  Default 1800 (30
+     *  minutes) — chosen to survive the heavy-tail truth-length regime
+     *  (κ=0.98 4-leaf p90-rep ~6 min DP time, max-rep ~1h DP time;
+     *  30-min cap keeps the slow ~1% of reps from sinking a whole
+     *  shard).  Set explicitly to `Infinity` to disable. */
+    maxWallClockSeconds?: number;
+    /** Hard cap on internal-node sequence length, expressed as a
+     *  multiplier of the maximum leaf sequence length.  Any proposal
+     *  whose proposed history has
      *      max_{n in internal} L_n > maxInternalSeqLenRatio · max_{n in leaves} L_n
      *  is rejected outright (treated as Q(h'|h) = 0).  Per LaTeX
      *  §"Tempered MCMC and replica exchange" → "Hard cap on internal
      *  sequence lengths", this truncates the target by an indicator and
      *  preserves detailed balance for the truncated target.
      *
-     *  The default is `undefined`, which disables the cap.  A value of 2
-     *  rules out essentially nothing under typical TKF92 parameters but
-     *  stops indel-length runaway on aggressive tempering ladders.  Set
-     *  larger when the data plausibly contains internal sequences much
+     *  **Default 2** — applied unconditionally (no longer opt-in).  The
+     *  cap is cheap insurance against pathological cases that arise at
+     *  high κ regardless of tempering: TKF92's marginal leaf length has
+     *  a heavy tail (at κ=0.98, mean=49 but p99 ≈ 400, max can be
+     *  >700 — observed empirically 2026-06-04), and the chain hitting a
+     *  long-leaf truth + drifting longer in the alignment costs O(L²)
+     *  per branch per iter.  A factor-2 cap is loose enough to leave
+     *  the unaligned-marginal posterior essentially untouched (under
+     *  typical TKF92 parameters insert excursions past 2× the longest
+     *  leaf have negligible mass) but bounds wall-clock cost.  Set
+     *  larger when data plausibly contains internal sequences much
      *  longer than the longest leaf (multi-domain protein families,
-     *  retroelement-rich loci, etc.). */
+     *  retroelement-rich loci, etc.); set explicitly to a very large
+     *  value to effectively disable. */
     maxInternalSeqLenRatio?: number;
     /** Optional proposer for AlignSubtree's local-envelope coordinates.
      *  When both `proposeEnvCoords` and `logEnvCoordsProposalProb` are
@@ -314,6 +344,10 @@ export type MCMCTrace = {
      *  whether to widen or remove the cap.  Zero when the cap is
      *  unset. */
     lengthCapRejections: number;
+    /** True if the chain exited early because `maxWallClockSeconds`
+     *  was exceeded.  When set, `trace.sampledHistories.length` may be
+     *  smaller than `(numIterations - burnIn) / thinning`. */
+    wallClockHit: boolean;
     wallClockMs: number[];
     sampledHistories: History[];
     /** Index of the first post-burn-in entry in the trace arrays.  When
@@ -887,6 +921,7 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
         errorCounts: new Map(moveTypes.map(m => [m, 0])),
         wallClockByMoveType: new Map(moveTypes.map(m => [m, { sumMs: 0, sumMsSq: 0, count: 0 }])),
         lengthCapRejections: 0,
+        wallClockHit: false,
         wallClockMs: [],
         sampledHistories: [],
         burnInRecords: 0,
@@ -910,24 +945,31 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
     // Optional hard cap on internal-node sequence length (per LaTeX
     // §"Hard cap on internal sequence lengths").  Pre-computed once from
     // the initial history's leaves; leaf lengths are observation-fixed
-    // across moves, so the cap value is invariant.  When unset, lengthCap
-    // is +Infinity and every proposal passes trivially.
-    let lengthCap: number = Infinity;
-    if (config.maxInternalSeqLenRatio !== undefined) {
-        if (config.maxInternalSeqLenRatio < 1) {
-            throw new Error(`maxInternalSeqLenRatio must be >= 1; got ${config.maxInternalSeqLenRatio}`);
-        }
-        let maxLeafLen = 0;
-        for (const [n, len] of initialHistory.seqLen.entries()) {
-            if (degree(n, initialHistory.tree) === 1 && len > maxLeafLen) {
-                maxLeafLen = len;
-            }
-        }
-        lengthCap = config.maxInternalSeqLenRatio * maxLeafLen;
+    // across moves, so the cap value is invariant.  Default ratio is 2,
+    // applied unconditionally as a cheap safety net against heavy-tail
+    // truth lengths (see field doc).
+    const ratio = config.maxInternalSeqLenRatio ?? 2;
+    if (ratio < 1) {
+        throw new Error(`maxInternalSeqLenRatio must be >= 1; got ${ratio}`);
     }
-    /** True iff every internal-node length in h is <= lengthCap.  When
-     *  lengthCap = Infinity (cap disabled), always true. */
+    let maxLeafLen = 0;
+    for (const [n, len] of initialHistory.seqLen.entries()) {
+        if (degree(n, initialHistory.tree) === 1 && len > maxLeafLen) {
+            maxLeafLen = len;
+        }
+    }
+    const lengthCap: number = ratio * maxLeafLen;
+    const absSeqCap = config.maxSeqLength ?? Infinity;
+    if (Number.isFinite(absSeqCap) && absSeqCap < 1) {
+        throw new Error(`maxSeqLength must be >= 1; got ${absSeqCap}`);
+    }
+    /** True iff every node length in h is <= lengthCap (ratio cap on
+     *  internals) AND <= absSeqCap (hard absolute cap on all).  When
+     *  both caps are Infinity, always true. */
     const respectsLengthCap = (h: History): boolean => {
+        if (Number.isFinite(absSeqCap)) {
+            for (const L of h.seqLen.values()) if (L > absSeqCap) return false;
+        }
         if (!Number.isFinite(lengthCap)) return true;
         for (const [n, len] of h.seqLen.entries()) {
             if (len > lengthCap && degree(n, h.tree) !== 1) {
@@ -943,8 +985,15 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
     // `resumeMCMC(errorSnapshotPath, configWithDiagnostic)` re-encounter
     // the same failure with diagnostic hooks attached.
     let currentIter = startIter;
+    const wallClockCapMs = (config.maxWallClockSeconds ?? 1800) * 1000;
+    const wallClockStartMs = Date.now();
     try {
     for (let iter = startIter; iter < config.numIterations; iter++) {
+        if (Number.isFinite(wallClockCapMs) && Date.now() - wallClockStartMs > wallClockCapMs) {
+            trace.wallClockHit = true;
+            currentIter = iter;
+            break;
+        }
         currentIter = iter;
         // Capture rng call count BEFORE move-selection draw, so that
         // fastForwardRNG(seed, rngCallCountBefore) replays the exact

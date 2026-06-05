@@ -25,7 +25,7 @@
  * Only `AlignSubtree` is enabled (topology + branch lengths fixed).
  */
 import {
-    runSBC, ranksByScalar, histogramRanks, chiSquaredUniformity,
+    collectSBC, ranksByScalar, histogramRanks, chiSquaredUniformity,
 } from '../experiments/sbc';
 import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
@@ -61,7 +61,7 @@ describe('SBC — 4-leaf tree, AlignSubtree-only', () => {
         });
         const rootNode = nameToNode.get('g')!;
 
-        const result = runSBC({
+        const result = collectSBC({
             R: 20,
             numIterations: 1500,
             burnIn: 500,
