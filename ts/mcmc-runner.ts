@@ -275,6 +275,8 @@ function writeSnapshot(
  * `snapshot.iter + 1` (or at `snapshot.iter` for the failed-iter case,
  * so the failing proposal can be re-encountered with whatever
  * diagnostic the caller attaches via `onIterStart` / `onProposal`).
+ *
+ * @deprecated Prefer `resumeMCMCAsync` (ts/mcmc-runner-async.ts).
  */
 export function resumeMCMC(
     snapshotPath: string,
@@ -852,6 +854,13 @@ function tryPruneGraftMove(
 
 /**
  * Run an MCMC chain on an evolutionary history.
+ *
+ * @deprecated Prefer `runMCMCAsync` (ts/mcmc-runner-async.ts).  The
+ * sync runner stays available for diagnostics that explicitly want
+ * the sync MCMCTrace shape (treeDistance, alignmentDistance,
+ * wallClockMs, sampledHistories+wallClockByMoveType etc.), but
+ * production callers (CLI, SBC harness, replica orchestrator) have
+ * all migrated.  See `doc/plans/webgpu-port.md` §11.bis.
  *
  * @param initialHistory Starting history
  * @param config MCMC configuration
