@@ -64,10 +64,11 @@ async function main(): Promise<void> {
     const result = await runMCMCAsync(initialHistory, {
         seed: 100,
         numIter: 100,
-        // Exercise all five move types so #146 (AS/PGA/PG) and #147
-        // (TS/BS) are verified end-to-end through `runMCMCAsync`.
+        // Exercise all seven move types: AS/PGA/PG (#146), NNI/NNIAlign
+        // (#148), TS/BS (#147).
         moveWeights: {
-            alignSubtree: 0.4, pruneGraftAlign: 0.2, pruneGraft: 0.1,
+            alignSubtree: 0.3, pruneGraftAlign: 0.15, pruneGraft: 0.05,
+            nniAlign: 0.15, nni: 0.05,
             treeScale: 0.15, branchSlide: 0.15,
         },
         asExpansionProb: 0.6,
@@ -108,11 +109,13 @@ async function main(): Promise<void> {
         + ac.pruneGraft.accepted + ac.treeScale.accepted + ac.branchSlide.accepted;
 
     console.log(`\nFinal: ${totalAccepted}/${totalProposed} accepted in ${elapsedMs} ms`);
-    console.log(`  AS:  ${ac.alignSubtree.accepted}/${ac.alignSubtree.proposed}`);
-    console.log(`  PGA: ${ac.pruneGraftAlign.accepted}/${ac.pruneGraftAlign.proposed}`);
-    console.log(`  PG:  ${ac.pruneGraft.accepted}/${ac.pruneGraft.proposed}`);
-    console.log(`  TS:  ${ac.treeScale.accepted}/${ac.treeScale.proposed}`);
-    console.log(`  BS:  ${ac.branchSlide.accepted}/${ac.branchSlide.proposed}`);
+    console.log(`  AS:    ${ac.alignSubtree.accepted}/${ac.alignSubtree.proposed}`);
+    console.log(`  PGA:   ${ac.pruneGraftAlign.accepted}/${ac.pruneGraftAlign.proposed}`);
+    console.log(`  PG:    ${ac.pruneGraft.accepted}/${ac.pruneGraft.proposed}`);
+    console.log(`  NNIA:  ${ac.nniAlign.accepted}/${ac.nniAlign.proposed}`);
+    console.log(`  NNI:   ${ac.nni.accepted}/${ac.nni.proposed}`);
+    console.log(`  TS:    ${ac.treeScale.accepted}/${ac.treeScale.proposed}`);
+    console.log(`  BS:    ${ac.branchSlide.accepted}/${ac.branchSlide.proposed}`);
     if (result.logLikelihoods.length > 0) {
         const first = result.logLikelihoods[0];
         const last = result.logLikelihoods[result.logLikelihoods.length - 1];

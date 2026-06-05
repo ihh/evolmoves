@@ -41,6 +41,8 @@ export type MoveTypeAsync =
     | 'alignSubtree'
     | 'pruneGraftAlign'
     | 'pruneGraft'
+    | 'nniAlign'
+    | 'nni'
     | 'treeScale'
     | 'branchSlide';
 
@@ -49,12 +51,16 @@ export interface AsyncMCMCConfig {
     seed: number;
     /** Number of MCMC iterations. */
     numIter: Integer;
-    /** Per-move-type proposal weights.  AS / PGA / PG / TS / BS
-     *  implemented; NNI / NNIAlign are #148. */
+    /** Per-move-type proposal weights.  AS / PGA / PG / NNIAlign /
+     *  NNI / TS / BS all implemented. */
     moveWeights: {
         alignSubtree: number;
         pruneGraftAlign: number;
         pruneGraft: number;
+        /** NNI with realignment — PGA restricted to i=l.  Default 0. */
+        nniAlign?: number;
+        /** NNI without realignment — PG restricted to i=l.  Default 0. */
+        nni?: number;
         /** Tree-scaling.  Default 0. */
         treeScale?: number;
         /** Branch-sliding.  Default 0. */
@@ -145,6 +151,8 @@ export interface AsyncMCMCResult {
         alignSubtree: { accepted: number; proposed: number };
         pruneGraftAlign: { accepted: number; proposed: number };
         pruneGraft: { accepted: number; proposed: number };
+        nniAlign: { accepted: number; proposed: number };
+        nni: { accepted: number; proposed: number };
         treeScale: { accepted: number; proposed: number };
         branchSlide: { accepted: number; proposed: number };
     };
@@ -266,6 +274,11 @@ async function tryPruneGraftMoveAsync(
     bandWidth: Integer,
     withAlignment: boolean,
     priorLogProb: (h: History) => Real,
+    /** When true, restrict the target branch set so the resulting i
+     *  equals the lower-endpoint l of the target branch — the NNI /
+     *  NNIA special case (LaTeX §3.10.5).  Proposal is symmetric so the
+     *  length correction is omitted. */
+    nniOnly: boolean = false,
 ): Promise<MoveOutcome> {
     const nodes = GetTreeNodes(history.tree);
 
@@ -289,13 +302,18 @@ async function tryPruneGraftMoveAsync(
     // Step 2: pick x uniformly from j's three neighbours.
     const x = neighbours[Math.floor(rng() * neighbours.length)];
 
-    // Step 3: target branch from T_{ik} (no NNI restriction here).
+    // Step 3: target branch from T_{ik}.  For NNI/NNIA (nniOnly=true),
+    // further restrict to branches adjacent to one of j's non-x neighbours.
     const reachableFromJSansX = reachableFromExcludingEdge(history.tree, j, makeBranchKey(j, x));
+    const nonXNeighbourSet: Set<Node> = nniOnly
+        ? new Set(neighbours.filter(nb => nb !== x))
+        : new Set();
     const candidateBranches: BranchKey[] = [];
     for (const bk of history.tree) {
         const [u, v] = parseBranch(bk);
         if (u === j || v === j) continue;
         if (!reachableFromJSansX.has(u) || !reachableFromJSansX.has(v)) continue;
+        if (nniOnly && !nonXNeighbourSet.has(u) && !nonXNeighbourSet.has(v)) continue;
         candidateBranches.push(bk);
     }
     if (candidateBranches.length === 0) return { h_prime: history, accepted: false };
@@ -330,10 +348,14 @@ async function tryPruneGraftMoveAsync(
     const l_jx = history.branchLength.get(makeBranchKey(j, x))!;
     const l_mx = l_jx;
 
-    // Length correction l_ln / l_ik (LaTeX line ~3185).
+    // Length correction l_ln / l_ik (LaTeX line ~3185).  Per LaTeX
+    // line 3253, NNI/NNIA's topology selection is symmetric so the
+    // correction is omitted.
     const l_ij = history.branchLength.get(makeBranchKey(i, j))!;
     const l_jk = history.branchLength.get(makeBranchKey(j, k))!;
-    const logLengthCorrection = Math.log(l_ln) - Math.log(l_ij + l_jk);
+    const logLengthCorrection = nniOnly
+        ? 0
+        : Math.log(l_ln) - Math.log(l_ij + l_jk);
 
     if (withAlignment) {
         let result;
@@ -431,6 +453,8 @@ export async function runMCMCAsync(
             alignSubtree: { accepted: 0, proposed: 0 },
             pruneGraftAlign: { accepted: 0, proposed: 0 },
             pruneGraft: { accepted: 0, proposed: 0 },
+            nniAlign: { accepted: 0, proposed: 0 },
+            nni: { accepted: 0, proposed: 0 },
             treeScale: { accepted: 0, proposed: 0 },
             branchSlide: { accepted: 0, proposed: 0 },
         },
@@ -452,9 +476,11 @@ export async function runMCMCAsync(
     const wAS = config.moveWeights.alignSubtree;
     const wPGA = config.moveWeights.pruneGraftAlign;
     const wPG = config.moveWeights.pruneGraft;
+    const wNNIA = config.moveWeights.nniAlign ?? 0;
+    const wNNI = config.moveWeights.nni ?? 0;
     const wTS = config.moveWeights.treeScale ?? 0;
     const wBS = config.moveWeights.branchSlide ?? 0;
-    const totalWeight = wAS + wPGA + wPG + wTS + wBS;
+    const totalWeight = wAS + wPGA + wPG + wNNIA + wNNI + wTS + wBS;
     if (totalWeight <= 0) {
         throw new Error('runMCMCAsync: at least one move weight must be > 0');
     }
@@ -491,10 +517,12 @@ export async function runMCMCAsync(
 
     function selectMove(u: number): MoveTypeAsync {
         let acc = 0;
-        acc += wAS;  if (u < acc) return 'alignSubtree';
-        acc += wPGA; if (u < acc) return 'pruneGraftAlign';
-        acc += wPG;  if (u < acc) return 'pruneGraft';
-        acc += wTS;  if (u < acc) return 'treeScale';
+        acc += wAS;   if (u < acc) return 'alignSubtree';
+        acc += wPGA;  if (u < acc) return 'pruneGraftAlign';
+        acc += wPG;   if (u < acc) return 'pruneGraft';
+        acc += wNNIA; if (u < acc) return 'nniAlign';
+        acc += wNNI;  if (u < acc) return 'nni';
+        acc += wTS;   if (u < acc) return 'treeScale';
         return 'branchSlide';
     }
 
@@ -549,6 +577,14 @@ export async function runMCMCAsync(
         } else if (moveType === 'pruneGraft') {
             outcome = await tryPruneGraftMoveAsync(
                 rng, current, config.params, config.bandWidth, false, priorLogProb,
+            );
+        } else if (moveType === 'nniAlign') {
+            outcome = await tryPruneGraftMoveAsync(
+                rng, current, config.params, config.bandWidth, true, priorLogProb, true,
+            );
+        } else if (moveType === 'nni') {
+            outcome = await tryPruneGraftMoveAsync(
+                rng, current, config.params, config.bandWidth, false, priorLogProb, true,
             );
         } else if (moveType === 'treeScale') {
             const { h_prime, logHastingsRatio: hr } = TreeScaling(rng, current, logScaleBound);
