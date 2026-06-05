@@ -37,7 +37,6 @@ pub struct UpwardParams {
 pub struct RootPswmParams {
     pub c: u32,
     pub a: u32,
-    pub root: u32,
 }
 
 /// Per-call inputs for `felsenstein_log_col_prob`.
@@ -48,8 +47,16 @@ pub struct FelsensteinJob<'a> {
     pub n_nodes: u32,
     /// Number of MSA columns.
     pub n_columns: u32,
-    /// Root node id.
+    /// Root node id.  Used by the dispatcher to verify the postorder
+    /// puts the root last; the WGSL root-pswm shader reads at the
+    /// per-column subtree root from `col_subtree_roots[]` instead.
     pub root: u32,
+    /// Per-column subtree root.  `col_subtree_roots[c]` is the node at
+    /// which the column's log-prob should be read out — typically the
+    /// chain root, but for MSA columns missing the root this is the
+    /// highest node whose subtree contains the column's present nodes
+    /// (see `ts/tree.ts:SubtreeRoot`).  Length `n_columns`.
+    pub col_subtree_roots: &'a [u32],
     /// Equilibrium prior, length `alphabet_size`.
     pub log_pi: &'a [f32],
     /// Postorder traversal: `postorder[k]` is the k-th node to visit.
@@ -107,6 +114,13 @@ pub fn felsenstein_log_col_prob(
             r * c * a
         ));
     }
+    if job.col_subtree_roots.len() != c {
+        return Err(format!(
+            "col_subtree_roots.len() != n_columns ({} != {})",
+            job.col_subtree_roots.len(),
+            c
+        ));
+    }
 
     // GPU resources -------------------------------------------------
     let device = &host.device;
@@ -114,6 +128,7 @@ pub fn felsenstein_log_col_prob(
     let likelihood_buf = host.storage_buffer::<f32>("fels-likelihood", job.init_likelihood);
     let log_norm_u_buf = host.empty_storage_buffer::<f32>("fels-logNormU", r * c);
     let log_pi_buf = host.storage_buffer::<f32>("fels-logPi", job.log_pi);
+    let col_sr_buf = host.storage_buffer::<u32>("fels-col-sr", job.col_subtree_roots);
 
     // Per-child sub-matrix uploads.  One buffer per child node.
     // (A single big buffer + dynamic offsets would require 256-byte
@@ -219,7 +234,6 @@ pub fn felsenstein_log_col_prob(
     let root_params = RootPswmParams {
         c: job.n_columns,
         a: job.alphabet_size,
-        root: job.root,
     };
     let root_params_buf = host.uniform_buffer("fels-root-pswm-params", &root_params);
 
@@ -246,10 +260,14 @@ pub fn felsenstein_log_col_prob(
             },
             wgpu::BindGroupEntry {
                 binding: 4,
-                resource: log_col_prob_buf.as_entire_binding(),
+                resource: col_sr_buf.as_entire_binding(),
             },
             wgpu::BindGroupEntry {
                 binding: 5,
+                resource: log_col_prob_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
                 resource: log_root_pswm_buf.as_entire_binding(),
             },
         ],

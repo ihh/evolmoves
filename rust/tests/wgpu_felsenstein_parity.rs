@@ -163,12 +163,15 @@ fn felsenstein_wgpu_matches_cpu_f64_within_1e_3() {
     }
 
     let log_pi_f32: Vec<f32> = fix.log_pi.iter().map(|&v| v as f32).collect();
+    // Synthetic fixture: chain root is the same across all columns.
+    let col_subtree_roots: Vec<u32> = vec![fix.root; c];
 
     let job = FelsensteinJob {
         alphabet_size: a as u32,
         n_nodes: r as u32,
         n_columns: c as u32,
         root: fix.root,
+        col_subtree_roots: &col_subtree_roots,
         log_pi: &log_pi_f32,
         postorder: &fix.postorder,
         parent_of: &fix.parent_of,

@@ -134,7 +134,12 @@ async function main(): Promise<void> {
     });
     const logColProbBuf = emptyStorageBuffer(host, 'fels-logColProb', C * 4);
     const logRootPswmBuf = emptyStorageBuffer(host, 'fels-logRootPSWM', C * A * 4);
-    const rootParams = new Uint32Array([C, A, root]);
+    // All columns share the chain root here (synthetic 3-leaf fixture
+    // with all leaves present in every column).
+    const colSubtreeRoots = new Uint32Array(C);
+    for (let c = 0; c < C; c++) colSubtreeRoots[c] = root;
+    const colSubtreeRootsBuf = storageBuffer(host, 'fels-col-sr', colSubtreeRoots);
+    const rootParams = new Uint32Array([C, A]);
     const rootParamsBuf = uniformBuffer(host, 'fels-root-pswm-params', rootParams);
     const rootBg = host.device.createBindGroup({
         label: 'fels-root-pswm-bg',
@@ -144,8 +149,9 @@ async function main(): Promise<void> {
             { binding: 1, resource: { buffer: likelihoodBuf } },
             { binding: 2, resource: { buffer: logNormUBuf } },
             { binding: 3, resource: { buffer: logPiBuf } },
-            { binding: 4, resource: { buffer: logColProbBuf } },
-            { binding: 5, resource: { buffer: logRootPswmBuf } },
+            { binding: 4, resource: { buffer: colSubtreeRootsBuf } },
+            { binding: 5, resource: { buffer: logColProbBuf } },
+            { binding: 6, resource: { buffer: logRootPswmBuf } },
         ],
     });
     const rootEnc = host.device.createCommandEncoder({ label: 'fels-root-enc' });
