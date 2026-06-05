@@ -1,0 +1,304 @@
+//! Felsenstein pruning WGSL dispatcher.
+//!
+//! Loads `webgpu/kernels/wgsl/felsenstein_upward.wgsl` and
+//! `felsenstein_root_pswm.wgsl` and dispatches them in tree-postorder.
+//! Produces an `f32` per-column log-prob.  Caller compares against the
+//! f64 reference at `atol ≈ 1e-3` per `webgpu-port.md §4`.
+//!
+//! Linear-space arithmetic with per-row rescaling (matches subby's
+//! `upward_step.wgsl`); the log of the accumulated rescale factor is
+//! tracked in a separate `logNormU` buffer and combined with the
+//! equilibrium-weighted root profile in the final pass.
+//!
+//! Pattern note: Felsenstein is embarrassingly parallel across MSA
+//! columns; one workgroup of 64 threads per column, dispatched
+//! `ceil(C / 64)` times.  No cooperative scan needed.
+
+use bytemuck::{Pod, Zeroable};
+use wgpu::util::DeviceExt;
+
+use crate::wgpu_host::WgpuHost;
+
+const SHADER_UPWARD: &str = include_str!("../../../webgpu/kernels/wgsl/felsenstein_upward.wgsl");
+const SHADER_ROOT_PSWM: &str =
+    include_str!("../../../webgpu/kernels/wgsl/felsenstein_root_pswm.wgsl");
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct UpwardParams {
+    pub c: u32,
+    pub a: u32,
+    pub child: u32,
+    pub parent: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable, Debug)]
+pub struct RootPswmParams {
+    pub c: u32,
+    pub a: u32,
+    pub root: u32,
+}
+
+/// Per-call inputs for `felsenstein_log_col_prob`.
+pub struct FelsensteinJob<'a> {
+    /// Alphabet size (e.g. 4 for DNA).
+    pub alphabet_size: u32,
+    /// Number of nodes; node indices in `[0, n_nodes)`.
+    pub n_nodes: u32,
+    /// Number of MSA columns.
+    pub n_columns: u32,
+    /// Root node id.
+    pub root: u32,
+    /// Equilibrium prior, length `alphabet_size`.
+    pub log_pi: &'a [f32],
+    /// Postorder traversal: `postorder[k]` is the k-th node to visit.
+    /// Must include the root LAST.  Length ≤ n_nodes.
+    pub postorder: &'a [u32],
+    /// `parent_of[c]` is the parent of node c, or u32::MAX if c is the
+    /// root.  Length n_nodes.
+    pub parent_of: &'a [u32],
+    /// Branch sub-matrices, ROW-MAJOR `n_nodes × A × A`: entry
+    /// `[c * A * A + b * A + j]` = `exp(Q · ℓ)[b, j]` for the branch
+    /// from `parent_of[c]` to `c`.  Root entry ignored.  LINEAR space.
+    pub sub_matrix_per_child: &'a [f32],
+    /// Initial per-node likelihood, ROW-MAJOR `n_nodes × n_columns × A`:
+    /// leaves with observation get one-hot at the observed symbol;
+    /// every other cell = 1.0 (multiplicative identity for the
+    /// linear-space accumulator).  Length `n_nodes * n_columns * A`.
+    pub init_likelihood: &'a [f32],
+}
+
+/// Run the Felsenstein DP on the GPU and return the per-column log
+/// probability `logProb[c] = logNormU[root, c] + log Σ_b π_b ·
+/// likelihood[root, c, b]`.
+///
+/// Returns `Err(...)` if any buffer-size check fails.  The caller is
+/// responsible for catching no-GPU via `wgpu_host()` returning `None`.
+pub fn felsenstein_log_col_prob(
+    host: &WgpuHost,
+    job: &FelsensteinJob<'_>,
+) -> Result<Vec<f32>, String> {
+    let a = job.alphabet_size as usize;
+    let r = job.n_nodes as usize;
+    let c = job.n_columns as usize;
+
+    if job.log_pi.len() != a {
+        return Err(format!("log_pi.len() != A ({} != {})", job.log_pi.len(), a));
+    }
+    if job.parent_of.len() != r {
+        return Err(format!(
+            "parent_of.len() != n_nodes ({} != {})",
+            job.parent_of.len(),
+            r
+        ));
+    }
+    if job.sub_matrix_per_child.len() != r * a * a {
+        return Err(format!(
+            "sub_matrix_per_child.len() != n_nodes*A*A ({} != {})",
+            job.sub_matrix_per_child.len(),
+            r * a * a
+        ));
+    }
+    if job.init_likelihood.len() != r * c * a {
+        return Err(format!(
+            "init_likelihood.len() != n_nodes*n_columns*A ({} != {})",
+            job.init_likelihood.len(),
+            r * c * a
+        ));
+    }
+
+    // GPU resources -------------------------------------------------
+    let device = &host.device;
+
+    let likelihood_buf = host.storage_buffer::<f32>("fels-likelihood", job.init_likelihood);
+    let log_norm_u_buf = host.empty_storage_buffer::<f32>("fels-logNormU", r * c);
+    let log_pi_buf = host.storage_buffer::<f32>("fels-logPi", job.log_pi);
+
+    // Per-child sub-matrix uploads.  One buffer per child node.
+    // (A single big buffer + dynamic offsets would require 256-byte
+    // alignment per WebGPU spec; cleaner to just upload separate
+    // A*A buffers.)  Root entry is uploaded but unused.
+    let mut sub_matrix_bufs: Vec<wgpu::Buffer> = Vec::with_capacity(r);
+    for child in 0..r {
+        let slice = &job.sub_matrix_per_child[child * a * a..(child + 1) * a * a];
+        sub_matrix_bufs.push(host.storage_buffer::<f32>(
+            "fels-subMatrix",
+            slice,
+        ));
+    }
+
+    // Upward shader pipeline ---------------------------------------
+    let upward_shader = host.create_shader("fels-upward", SHADER_UPWARD);
+    let upward_pipeline =
+        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("fels-upward-pipeline"),
+            layout: None,
+            module: &upward_shader,
+            entry_point: "main",
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+
+    // The shader expects subMatrix to be A*A (one branch's worth).
+    // We bind a sliced view of `sub_matrices_buf` each dispatch via
+    // dynamic offsets; the WGSL only sees one A*A block.
+
+    // We dispatch one upward pass per non-root node in postorder.
+    let workgroups = (c as u32 + 63) / 64;
+
+    for &node in job.postorder {
+        if job.parent_of[node as usize] == u32::MAX {
+            continue; // root has no incoming branch
+        }
+        let parent = job.parent_of[node as usize];
+
+        let params = UpwardParams {
+            c: job.n_columns,
+            a: job.alphabet_size,
+            child: node,
+            parent,
+        };
+        let params_buf = host.uniform_buffer("fels-upward-params", &params);
+
+        // Bind the per-child A*A submatrix buffer.
+        let bind_group_layout = upward_pipeline.get_bind_group_layout(0);
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fels-upward-bg"),
+            layout: &bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: params_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: sub_matrix_bufs[node as usize].as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: likelihood_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: log_norm_u_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("fels-upward-encoder"),
+        });
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("fels-upward-pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&upward_pipeline);
+            pass.set_bind_group(0, &bind_group, &[]);
+            pass.dispatch_workgroups(workgroups, 1, 1);
+        }
+        host.queue.submit(Some(encoder.finish()));
+    }
+
+    // Root PSWM pass ------------------------------------------------
+    let root_shader = host.create_shader("fels-root-pswm", SHADER_ROOT_PSWM);
+    let root_pipeline =
+        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("fels-root-pswm-pipeline"),
+            layout: None,
+            module: &root_shader,
+            entry_point: "main",
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+
+    let log_col_prob_buf = host.empty_storage_buffer::<f32>("fels-logColProb", c);
+    let log_root_pswm_buf = host.empty_storage_buffer::<f32>("fels-logRootPSWM", c * a);
+
+    let root_params = RootPswmParams {
+        c: job.n_columns,
+        a: job.alphabet_size,
+        root: job.root,
+    };
+    let root_params_buf = host.uniform_buffer("fels-root-pswm-params", &root_params);
+
+    let root_bgl = root_pipeline.get_bind_group_layout(0);
+    let root_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("fels-root-pswm-bg"),
+        layout: &root_bgl,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: root_params_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: likelihood_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: log_norm_u_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: log_pi_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: log_col_prob_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: log_root_pswm_buf.as_entire_binding(),
+            },
+        ],
+    });
+
+    let mut root_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("fels-root-pswm-encoder"),
+    });
+    {
+        let mut pass = root_enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("fels-root-pswm-pass"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&root_pipeline);
+        pass.set_bind_group(0, &root_bg, &[]);
+        pass.dispatch_workgroups((c as u32 + 63) / 64, 1, 1);
+    }
+    host.queue.submit(Some(root_enc.finish()));
+
+    Ok(host.read_buffer::<f32>(&log_col_prob_buf, c))
+}
+
+// Silence the unused-import warning when bytemuck::Pod is imported
+// only at module level (clippy false-positive in some rustc versions).
+#[allow(dead_code)]
+const _: () = {
+    let _: Option<UpwardParams> = None;
+    let _: Option<RootPswmParams> = None;
+};
+
+// We need DeviceExt for create_buffer_init via wgpu_host helpers but
+// don't import it here directly.  Suppress the unused-import lint at
+// crate level instead.
+const _: fn() = || {
+    let _: Option<&dyn Fn(&wgpu::Device)> = None;
+    // Reference DeviceExt to keep the use line live in tests below.
+    let _ = wgpu::util::BufferInitDescriptor {
+        label: None,
+        contents: &[],
+        usage: wgpu::BufferUsages::STORAGE,
+    };
+};
+// Reference DeviceExt to avoid the unused-import lint on the bare
+// `use wgpu::util::DeviceExt;` above.
+#[allow(dead_code)]
+fn _device_ext_in_use(d: &wgpu::Device) {
+    let _ = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: None,
+        contents: &[0u8],
+        usage: wgpu::BufferUsages::STORAGE,
+    });
+}
