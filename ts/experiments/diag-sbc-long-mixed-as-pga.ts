@@ -40,7 +40,7 @@ nodeNames.forEach((name, idx) => {
 const rootNode = nameToNode.get('g')!;
 
 console.log('Running SBC long with AS + PGA (no PG)...');
-const result = collectSBC({
+const result = await collectSBC({
     R: 30,
     numIterations: 5000,
     burnIn: 1000,

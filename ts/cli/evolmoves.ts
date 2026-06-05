@@ -18,9 +18,11 @@ import { Alphabet } from '../sequence';
 import { History, parseStockholm, historyToStockholm, isValidHistory } from '../history';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
 import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
-import { runMCMC, MCMCConfig, MCMCMoveWeights, MCMCResult } from '../mcmc-runner';
+import { MCMCMoveWeights } from '../mcmc-runner';
+import { runMCMCAsync, AsyncMCMCConfig } from '../mcmc-runner-async';
 import { makeTKFLogLikelihood } from '../mcmc';
 import { GetTreeNodes } from '../tree';
+import { treeHeight, totalTreeLength, totalAlignmentLength } from '../diagnostics';
 
 // ============================================================
 // Model loading
@@ -144,7 +146,7 @@ program
     .option('-q, --quiet', 'Suppress progress output')
     .option('-v, --verbose', 'Print acceptance rates and diagnostics after run')
 
-    .action((opts) => {
+    .action(async (opts) => {
         // Parse options
         const inputPath = opts.input as string;
         const modelPath = opts.model as string;
@@ -217,62 +219,76 @@ program
             writeTraceHeader(traceStream);
         }
 
-        // Build MCMC config
-        const config: MCMCConfig = {
+        // Build async MCMC config
+        const config: AsyncMCMCConfig = {
             seed,
-            numIterations: iterations,
+            numIter: iterations,
             params,
             moveWeights,
-            subtreeExpansionProb: expansionProb,
+            asExpansionProb: expansionProb,
             bandWidth,
             thinning,
+            burnIn,
             logScaleBound: scaleBound,
         };
 
-        // Run
+        // Run.  `runMCMCAsync` may dispatch SMIDE Forward to WGSL on
+        // capable hosts (Node + Dawn, or browser) and falls back to
+        // WASM otherwise.
         const startTime = Date.now();
-        const result = runMCMC(initialHistory, config);
+        const result = await runMCMCAsync(initialHistory, config);
         const elapsed = Date.now() - startTime;
 
-        // Write trace
+        // Write trace.  Diagnostic fields (treeHeight, totalTreeLength,
+        // alignmentLength) are computed from sampledHistories at thinned
+        // records; distance fields stay zero (CLI has no
+        // referenceHistory plumbing, matching prior behaviour).
         if (traceStream) {
-            for (let i = 0; i < result.trace.logLikelihood.length; i++) {
+            for (let i = 0; i < result.sampledHistories.length; i++) {
+                const h = result.sampledHistories[i];
                 writeTraceRow(
                     traceStream,
-                    (i + 1) * thinning,
-                    result.trace.logLikelihood[i],
-                    result.trace.treeHeight[i],
-                    result.trace.totalTreeLength[i],
-                    result.trace.alignmentLength[i],
-                    result.trace.treeDistance[i],
-                    result.trace.alignmentDistance[i],
-                    result.trace.wallClockMs[i]
+                    (i + 1) * thinning + burnIn,
+                    result.logLikelihoodThinned[i],
+                    treeHeight(h),
+                    totalTreeLength(h),
+                    totalAlignmentLength(h),
+                    0, // treeDistance (no reference)
+                    0, // alignmentDistance (no reference)
+                    0  // wallClockMs (not tracked per-iter in async runner)
                 );
             }
             traceStream.end();
         }
 
-        // Determine which history to output (post burn-in)
         const outputHistory = result.finalHistory;
 
         if (!quiet) {
             process.stderr.write(`Done in ${(elapsed / 1000).toFixed(1)}s\n`);
-            const finalLL = result.trace.logLikelihood[result.trace.logLikelihood.length - 1];
+            const finalLL = result.logLikelihoods[result.logLikelihoods.length - 1];
             process.stderr.write(`Final log-likelihood: ${finalLL?.toFixed(4) ?? 'N/A'}\n`);
+            if (result.wallClockHit) {
+                process.stderr.write('Note: chain exited early on wall-clock cap\n');
+            }
+            if (result.lengthCapRejections > 0) {
+                process.stderr.write(`Length-cap rejections: ${result.lengthCapRejections}\n`);
+            }
         }
 
         // Print acceptance rates
         if (verbose || !quiet) {
             process.stderr.write('\nAcceptance rates:\n');
-            const moveNames: [string, string][] = [
+            const moveNames: [keyof typeof result.acceptanceCounts, string][] = [
                 ['alignSubtree', 'Subtree realignment'],
                 ['pruneGraftAlign', 'SPRA (prune-regraft+align)'],
                 ['pruneGraft', 'SPR (prune-regraft)'],
+                ['nniAlign', 'NNIA (NNI+align)'],
+                ['nni', 'NNI'],
                 ['treeScale', 'Tree scaling'],
                 ['branchSlide', 'Branch sliding'],
             ];
             for (const [key, label] of moveNames) {
-                const stats = result.trace.acceptanceRates.get(key);
+                const stats = result.acceptanceCounts[key];
                 if (!stats || stats.proposed === 0) continue;
                 const rate = (100 * stats.accepted / stats.proposed).toFixed(1);
                 process.stderr.write(

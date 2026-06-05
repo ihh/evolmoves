@@ -384,7 +384,7 @@ async function main() {
     };
 
     const tStart = Date.now();
-    const summary = runSBC(sbcConfig, writeRecord, writeTruth);
+    const summary = await runSBC(sbcConfig, writeRecord, writeTruth);
     fs.closeSync(fd);
     fs.closeSync(fdTruth);
     const elapsedS = (Date.now() - tStart) / 1000;

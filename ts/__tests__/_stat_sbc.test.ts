@@ -48,7 +48,7 @@ function dnaParams(lambda: number, mu: number, r: number): TKF92Params {
 
 // Re-enabled 2026-05-30: AS split-align bug fixed in commit 7a6db4d.
 describe('SBC — 4-leaf tree, AlignSubtree-only', () => {
-    it('pooled rank histograms are approximately uniform', () => {
+    it('pooled rank histograms are approximately uniform', async () => {
         const params = dnaParams(0.05, 0.07, 0.3);
         const { tree, branchLengths, nodeNames } = parseNewick(
             '((a:0.3,b:0.2)e:0.1,(c:0.25,d:0.15)f:0.1)g;',
@@ -61,7 +61,7 @@ describe('SBC — 4-leaf tree, AlignSubtree-only', () => {
         });
         const rootNode = nameToNode.get('g')!;
 
-        const result = collectSBC({
+        const result = await collectSBC({
             R: 20,
             numIterations: 1500,
             burnIn: 500,
