@@ -96,10 +96,10 @@ export function makeTriadGapBlockMatrixWasm(
 }
 
 /**
- * Async variant of `makeTriadGapBlockMatrixWasm` (#157).  Currently
- * forwards to sync; future #160 will dispatch to the
- * `gapblock_forward_rowscan.wgsl` kernel when WebGPU is available and
- * the workload exceeds the size heuristic.
+ * Async variant of `makeTriadGapBlockMatrixWasm` (#157 + #160).
+ * Tries WGSL > WASM > TS.  WGSL gate: workload-size heuristic in
+ * `gapBlockForwardWebGPU` (currently `(dMax+1) × (sMax+1) ≥ 256`).
+ * Opt out via `EVOLMOVES_DISABLE_WGSL=1`.
  */
 export async function makeTriadGapBlockMatrixWasmAsync(
     tLog: Real[][],
@@ -107,6 +107,18 @@ export async function makeTriadGapBlockMatrixWasmAsync(
     dMax: number,
     sMax: number,
 ): Promise<WasmTriadGapBlockMatrix | null> {
-    // TODO #160: WGSL gapblock_forward_rowscan dispatch.
+    const wgslDisabled = typeof process !== 'undefined'
+        && process.env.EVOLMOVES_DISABLE_WGSL === '1';
+    if (!wgslDisabled) {
+        try {
+            const { gapBlockForwardWebGPU } = await import('../webgpu/dispatchers/gap-block');
+            const wgslResult = await gapBlockForwardWebGPU(tLog, stateTypes, dMax, sMax);
+            if (wgslResult !== null) return wgslResult;
+        } catch (e) {
+            if (typeof process !== 'undefined' && process.env.EVOLMOVES_DEBUG_WGSL === '1') {
+                console.error('[gap-block async] WGSL dispatch failed, falling through:', e);
+            }
+        }
+    }
     return makeTriadGapBlockMatrixWasm(tLog, stateTypes, dMax, sMax);
 }

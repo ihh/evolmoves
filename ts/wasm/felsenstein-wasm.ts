@@ -400,11 +400,9 @@ export function felsensteinMSALogProfile(
 // ============================================================
 
 /**
- * Async variant of `felsensteinMSALogLikelihood`.  Currently forwards
- * to the sync WASM/TS path; a future WGSL Felsenstein dispatcher
- * (#160) will be plugged in here, gated on `EVOLMOVES_DISABLE_WGSL`
- * and the workload-size heuristic.  Exposed so callers (e.g.
- * `makeTKFLogLikelihoodAsync`) can be uniformly async-aware.
+ * Async variant of `felsensteinMSALogLikelihood`.  Tries WGSL > WASM
+ * > TS.  WGSL gate (`gpuWorthwhile` + `SubtreeRoot === chain root`)
+ * lives in the dispatcher; opt out via `EVOLMOVES_DISABLE_WGSL=1`.
  */
 export async function felsensteinMSALogLikelihoodAsync(
     history: History,
@@ -413,10 +411,19 @@ export async function felsensteinMSALogLikelihoodAsync(
     msa: MSAColumn[],
     fels: PrecomputedFelsensteinParams,
 ): Promise<Real> {
-    // TODO #160: try WGSL felsenstein_upward dispatch when:
-    //   - process.env.EVOLMOVES_DISABLE_WGSL !== '1'
-    //   - msa.length × alphabetSize × nNodes exceeds heuristic threshold
-    //   - host has WebGPU available
+    const wgslDisabled = typeof process !== 'undefined'
+        && process.env.EVOLMOVES_DISABLE_WGSL === '1';
+    if (!wgslDisabled) {
+        try {
+            const { felsensteinMSALogLikelihoodWebGPU } = await import('../webgpu/dispatchers/felsenstein');
+            const wgslResult = await felsensteinMSALogLikelihoodWebGPU(history, rateMatrix, root, msa, fels);
+            if (wgslResult !== null) return wgslResult;
+        } catch (e) {
+            if (typeof process !== 'undefined' && process.env.EVOLMOVES_DEBUG_WGSL === '1') {
+                console.error('[felsenstein async] WGSL dispatch failed, falling through:', e);
+            }
+        }
+    }
     return felsensteinMSALogLikelihood(history, rateMatrix, root, msa, fels);
 }
 
