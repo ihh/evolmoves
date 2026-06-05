@@ -1,58 +1,369 @@
 /**
- * TS shim around the Rust+WASM SMIDE Forward kernel.
+ * WASM-accelerated SMIDE Forward DP with TS fallback.
  *
- * Use:
- *   import { smideLogForwardFullWasm } from '../wasm/smide-wasm';
- *   const logZ = smideLogForwardFullWasm({ logTrans, logSub, logIns,
- *                                          logDel, x, y, A, Lx, Ly });
+ * `makeSmideForward(jointHMM, x, y, guidepair, K, envCoords)` returns a
+ * `SmideForwardLike` object that exposes the same `getLogF`,
+ * `getLogForward`, and `traceback(rng)` interface as the in-process TS
+ * `SmideForwardMatrix`.  When the rust/pkg WASM artifact is present
+ * and the envelope arguments are well-formed, the inner Forward DP
+ * runs in Rust+WASM; the stochastic traceback stays in TS via
+ * `smideTraceback` (bit-equivalent RNG semantics).
  *
- * Loads the WASM module at first call (lazy).  In Node uses
- * `require('../rust/pkg/...')`; in the browser the caller should
- * import the web-target build (`../rust/pkg-web/`) ahead of time and
- * call `initWasm(...)` with the resolved module.
+ * The three envelope variants mirror `MakeEnvelope` in
+ * `ts/history.ts`:
  *
- * The kernel matches `ts/smide.ts:SmideForwardMatrix.getLogForward()`
- * bit-for-bit at f64 precision; see `rust/tests/smide_parity.rs` for
- * the parity test suite.
+ * - `K === Infinity && envCoords === null` → `FullEnvelope`.
+ * - `K !== Infinity && envCoords === null` → `AlignmentBandedEnvelope`.
+ * - `envCoords !== null` → `LocalAlignmentEnvelope`.
+ *
+ * Opt out of WASM at runtime by setting `EVOLMOVES_DISABLE_WASM=1`.
  */
 import { createRequire } from 'module';
-const require = createRequire(import.meta.url);
+import * as path from 'path';
+import * as fs from 'fs';
 
-let wasmModule: any = null;
+import { Integer, Real, RandomNumberGenerator } from '../mathutil';
+import {
+    SmideForwardMatrix,
+    SmideStateIndex,
+    smideTraceback,
+    MostProbableStatePath,
+} from '../smide';
+import { LogProfile, StatePath } from '../hmm';
+import { TKF92JointPairHMM } from '../tkf';
+import { PairwiseAlignment } from '../pairalign';
+import { MakeEnvelope, PairwiseEnvelopeCoordinates } from '../history';
 
-function loadNodeWasm(): any {
-    if (wasmModule) return wasmModule;
-    // Node target: synchronous CJS require.
-    wasmModule = require('../../rust/pkg/evolmoves.js');
+const nodeRequire = createRequire(import.meta.url);
+
+interface WasmSmideMatrix {
+    get_log_forward(): number;
+    get_log_f(i: number, j: number, state: number): number;
+    lx(): number;
+    ly(): number;
+    free?: () => void;
+}
+
+interface WasmModule {
+    smide_forward_full_wasm(
+        log_trans: Float64Array,
+        log_sub: Float64Array,
+        log_ins: Float64Array,
+        log_del: Float64Array,
+        x_log_profile: Float64Array,
+        y_log_profile: Float64Array,
+        alphabet_size: number,
+        lx: number,
+        ly: number,
+    ): WasmSmideMatrix | undefined;
+    smide_forward_banded_wasm(
+        log_trans: Float64Array,
+        log_sub: Float64Array,
+        log_ins: Float64Array,
+        log_del: Float64Array,
+        x_log_profile: Float64Array,
+        y_log_profile: Float64Array,
+        alphabet_size: number,
+        lx: number,
+        ly: number,
+        pair_xs: Uint32Array,
+        pair_ys: Uint32Array,
+        bandwidth: number,
+    ): WasmSmideMatrix | undefined;
+    smide_forward_local_wasm(
+        log_trans: Float64Array,
+        log_sub: Float64Array,
+        log_ins: Float64Array,
+        log_del: Float64Array,
+        x_log_profile: Float64Array,
+        y_log_profile: Float64Array,
+        alphabet_size: number,
+        lx: number,
+        ly: number,
+        x1: number,
+        y1: number,
+        x2: number,
+        y2: number,
+        inside_pair_xs: Uint32Array,
+        inside_pair_ys: Uint32Array,
+        bandwidth: number,
+        outside_state_path: Uint8Array,
+    ): WasmSmideMatrix | undefined;
+}
+
+let wasmModule: WasmModule | null = null;
+let wasmTriedLoad = false;
+
+function tryLoadWasm(): WasmModule | null {
+    if (wasmTriedLoad) return wasmModule;
+    wasmTriedLoad = true;
+    try {
+        const here = path.dirname(new URL(import.meta.url).pathname);
+        const pkg = path.resolve(here, '../../rust/pkg/evolmoves.js');
+        if (!fs.existsSync(pkg)) return null;
+        wasmModule = nodeRequire(pkg) as WasmModule;
+    } catch {
+        wasmModule = null;
+    }
     return wasmModule;
 }
 
-/** Manually inject a pre-loaded module (for browser callers). */
-export function initWasm(mod: any): void {
-    wasmModule = mod;
+let forceTsFallback = false;
+export function setForceTsFallback(v: boolean): void {
+    forceTsFallback = v;
 }
 
+export function wasmAvailable(): boolean {
+    if (forceTsFallback) return false;
+    if (typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WASM === '1') return false;
+    return tryLoadWasm() !== null;
+}
+
+/** Uniform interface for either WASM-backed or TS-backed forward matrix. */
+export interface SmideForwardLike {
+    getLogF(i: Integer, j: Integer, state: SmideStateIndex): Real;
+    getLogForward(): Real;
+    traceback(rng: RandomNumberGenerator): { path: StatePath; logProb: Real };
+}
+
+class WasmBackedForward implements SmideForwardLike {
+    private wasm: WasmSmideMatrix;
+    private logTrans: Real[][];
+    private lxVal: number;
+    private lyVal: number;
+
+    constructor(wasm: WasmSmideMatrix, logTrans: Real[][]) {
+        this.wasm = wasm;
+        this.logTrans = logTrans;
+        this.lxVal = wasm.lx();
+        this.lyVal = wasm.ly();
+    }
+
+    getLogF(i: Integer, j: Integer, state: SmideStateIndex): Real {
+        return this.wasm.get_log_f(i, j, state);
+    }
+
+    getLogForward(): Real {
+        return this.wasm.get_log_forward();
+    }
+
+    traceback(rng: RandomNumberGenerator): { path: StatePath; logProb: Real } {
+        return smideTraceback(
+            this.lxVal,
+            this.lyVal,
+            (i, j, s) => this.wasm.get_log_f(i, j, s),
+            this.logTrans,
+            rng,
+        );
+    }
+}
+
+/** Pack emissions/transitions for the WASM call. */
+function packHmmEmissions(jointHMM: TKF92JointPairHMM): {
+    logTrans: Real[][];
+    logTransFlat: Float64Array;
+    logSubFlat: Float64Array;
+    logInsFlat: Float64Array;
+    logDelFlat: Float64Array;
+    alphabetSize: number;
+} {
+    const A = jointHMM.getAlphabet().length;
+    const logTrans = jointHMM.getLogTransitionMatrix();
+    const logEmit = jointHMM.getLogEmissionFunction();
+    const logTransFlat = new Float64Array(25);
+    for (let i = 0; i < 5; i++) {
+        for (let j = 0; j < 5; j++) {
+            logTransFlat[i * 5 + j] = logTrans[i][j];
+        }
+    }
+    const logSubFlat = new Float64Array(A * A);
+    for (let i = 0; i < A; i++) {
+        for (let j = 0; j < A; j++) {
+            logSubFlat[i * A + j] = logEmit(SmideStateIndex.SmideStateM, i, j);
+        }
+    }
+    const logInsFlat = new Float64Array(A);
+    const logDelFlat = new Float64Array(A);
+    for (let i = 0; i < A; i++) {
+        logInsFlat[i] = logEmit(SmideStateIndex.SmideStateI, null, i);
+        logDelFlat[i] = logEmit(SmideStateIndex.SmideStateD, i, null);
+    }
+    return { logTrans, logTransFlat, logSubFlat, logInsFlat, logDelFlat, alphabetSize: A };
+}
+
+function flattenProfile(prof: LogProfile, alphabetSize: number): Float64Array {
+    const out = new Float64Array(prof.length * alphabetSize);
+    for (let i = 0; i < prof.length; i++) {
+        for (let j = 0; j < alphabetSize; j++) {
+            out[i * alphabetSize + j] = prof[i][j];
+        }
+    }
+    return out;
+}
+
+/**
+ * Drop-in replacement for `new SmideForwardMatrix(jointHMM, x, y, MakeEnvelope(...))`.
+ * Builds either a WASM-backed or TS-backed forward matrix based on
+ * runtime WASM availability.
+ *
+ * Returns a `SmideForwardLike` exposing `getLogF`, `getLogForward`, and
+ * `traceback(rng)`.
+ */
+export function makeSmideForward(
+    jointHMM: TKF92JointPairHMM,
+    x: LogProfile,
+    y: LogProfile,
+    guidepair: PairwiseAlignment,
+    K: Integer,
+    envCoords: PairwiseEnvelopeCoordinates,
+): SmideForwardLike {
+    if (!wasmAvailable()) {
+        // TS fallback: identical to the existing call site.
+        const env = MakeEnvelope(x.length, y.length, jointHMM, guidepair, K, envCoords);
+        return new SmideForwardMatrix(jointHMM, x, y, env);
+    }
+
+    const mod = tryLoadWasm()!;
+    const lx = x.length;
+    const ly = y.length;
+    const packed = packHmmEmissions(jointHMM);
+    const xFlat = flattenProfile(x, packed.alphabetSize);
+    const yFlat = flattenProfile(y, packed.alphabetSize);
+
+    let wasm: WasmSmideMatrix | undefined;
+    if (envCoords !== null) {
+        // Local envelope — see ts/envelope.ts:LocalAlignmentEnvelope.
+        // envCoords is `[[x1, y1], [x2, y2]]`.
+        const [c1, c2] = envCoords;
+        const x1 = c1[0], y1 = c1[1], x2 = c2[0], y2 = c2[1];
+        const pairs = guidepair.getPairs();
+        const pairXs = new Uint32Array(pairs.length);
+        const pairYs = new Uint32Array(pairs.length);
+        for (let i = 0; i < pairs.length; i++) {
+            pairXs[i] = pairs[i][0];
+            pairYs[i] = pairs[i][1];
+        }
+        // Outside-sub-region uses StatePathEnvelope over the full guide's
+        // most-probable state path.
+        const mps = MostProbableStatePath(guidepair, lx, ly);
+        const mpsU8 = new Uint8Array(mps.length);
+        for (let i = 0; i < mps.length; i++) mpsU8[i] = mps[i];
+        wasm = mod.smide_forward_local_wasm(
+            packed.logTransFlat,
+            packed.logSubFlat,
+            packed.logInsFlat,
+            packed.logDelFlat,
+            xFlat,
+            yFlat,
+            packed.alphabetSize,
+            lx,
+            ly,
+            x1,
+            y1,
+            x2,
+            y2,
+            pairXs,
+            pairYs,
+            K,
+            mpsU8,
+        );
+    } else if (K !== Infinity) {
+        // Banded envelope.
+        const pairs = guidepair.getPairs();
+        const pairXs = new Uint32Array(pairs.length);
+        const pairYs = new Uint32Array(pairs.length);
+        for (let i = 0; i < pairs.length; i++) {
+            pairXs[i] = pairs[i][0];
+            pairYs[i] = pairs[i][1];
+        }
+        wasm = mod.smide_forward_banded_wasm(
+            packed.logTransFlat,
+            packed.logSubFlat,
+            packed.logInsFlat,
+            packed.logDelFlat,
+            xFlat,
+            yFlat,
+            packed.alphabetSize,
+            lx,
+            ly,
+            pairXs,
+            pairYs,
+            K,
+        );
+    } else {
+        // Full envelope.
+        wasm = mod.smide_forward_full_wasm(
+            packed.logTransFlat,
+            packed.logSubFlat,
+            packed.logInsFlat,
+            packed.logDelFlat,
+            xFlat,
+            yFlat,
+            packed.alphabetSize,
+            lx,
+            ly,
+        );
+    }
+
+    if (!wasm) {
+        // WASM rejected the inputs (shape mismatch).  Fall back to TS.
+        if (typeof process !== 'undefined' && process.env.EVOLMOVES_FELS_DEBUG === '1') {
+            console.error('SMIDE WASM rejected inputs; falling back to TS.');
+        }
+        const env = MakeEnvelope(lx, ly, jointHMM, guidepair, K, envCoords);
+        return new SmideForwardMatrix(jointHMM, x, y, env);
+    }
+    return new WasmBackedForward(wasm, packed.logTrans);
+}
+
+/**
+ * Legacy helper kept for the existing smide-wasm parity tests.  Returns
+ * just the log-Forward scalar.  See `smide_log_forward_full` in the
+ * Rust API.
+ */
 export interface SmideLogForwardInputs {
-    logTrans: number[];   // 5×5 row-major
-    logSub: number[];     // A×A row-major
-    logIns: number[];     // A
-    logDel: number[];     // A
-    x: number[];          // Lx×A row-major
-    y: number[];          // Ly×A row-major
+    logTrans: number[];
+    logSub: number[];
+    logIns: number[];
+    logDel: number[];
+    x: number[];
+    y: number[];
     A: number;
     Lx: number;
     Ly: number;
 }
 
 export function smideLogForwardFullWasm(i: SmideLogForwardInputs): number {
-    const mod = loadNodeWasm();
-    return mod.smide_log_forward_full(
+    const mod = tryLoadWasm();
+    if (!mod) {
+        throw new Error('WASM module not available');
+    }
+    const anyMod = mod as unknown as {
+        smide_log_forward_full(
+            log_trans: Float64Array,
+            log_sub: Float64Array,
+            log_ins: Float64Array,
+            log_del: Float64Array,
+            x_log_profile: Float64Array,
+            y_log_profile: Float64Array,
+            alphabet_size: number,
+            lx: number,
+            ly: number,
+        ): number;
+    };
+    return anyMod.smide_log_forward_full(
         new Float64Array(i.logTrans),
         new Float64Array(i.logSub),
         new Float64Array(i.logIns),
         new Float64Array(i.logDel),
         new Float64Array(i.x),
         new Float64Array(i.y),
-        i.A, i.Lx, i.Ly,
+        i.A,
+        i.Lx,
+        i.Ly,
     );
 }
+
+// Re-export so callers that need MPS for local-envelope inputs can
+// import it from one place (currently unused outside).
+export { MostProbableStatePath };

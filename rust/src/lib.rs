@@ -45,3 +45,6 @@ pub mod triad_gap_block;
 
 #[cfg(feature = "wasm")]
 pub mod wasm_api;
+
+#[cfg(feature = "gpu")]
+pub mod wgpu_host;

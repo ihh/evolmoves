@@ -6,6 +6,12 @@ import { MSAColumn, ColumnNodes, ColumnResidues } from './msa';
 import { History, BuildMSA } from './history';
 import { logSumExp } from './mathutil';
 import * as math from 'mathjs';
+import { createRequire } from 'module';
+
+// Lazy ESM-compatible require for the WASM shim (avoids the static-import
+// circular dependency: ts/wasm/felsenstein-wasm.ts imports types from
+// this file, but logRootProfile below wants to dispatch through it).
+const _localRequire = createRequire(import.meta.url);
 
 /**
  * Maps branches to their corresponding matrix exponentials.
@@ -227,15 +233,25 @@ export function logRootProfile(
   rateMatrix: RateMatrix
 ): LogProfile {
   const params = precomputeFelsensteinParams(rateMatrix, branchLengths, tree, root);
+  // WASM-accelerated batch when available; bit-equivalent TS fallback.
+  // Opt out by setting EVOLMOVES_DISABLE_WASM=1.
+  if (typeof process === 'undefined' || process.env.EVOLMOVES_DISABLE_WASM !== '1') {
+    // Lazy ESM-compatible require — the WASM shim has a value
+    // dependency on this file (`ColumnLogProb`), so a static import
+    // here would form a runtime circular dependency.
+    const { felsensteinMSALogProfile, wasmAvailable } = _localRequire('./wasm/felsenstein-wasm');
+    if (wasmAvailable()) {
+      const fakeHistory = { tree, branchLength: branchLengths, seqs: nodeSeqMap } as any;
+      return felsensteinMSALogProfile(fakeHistory, rateMatrix, root, msa, params);
+    }
+  }
   const logProf: LogProfile = [];
-
   for (const msaColumn of msa) {
     if (!ColumnNodes(msaColumn).has(root)) continue; // Skip columns without the root node
     const colResidues = ColumnResidues(msaColumn, nodeSeqMap);
     const rootLogProfile = ColumnLogProfile(colResidues, msaColumn, tree, params, root);
     logProf.push(rootLogProfile);
   }
-
   return logProf;
 }
 

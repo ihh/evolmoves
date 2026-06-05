@@ -12,9 +12,11 @@ default = []
 # Enables #[wasm_bindgen] FFI wrappers in src/lib.rs.  Use:
 #   wasm-pack build --target web --features wasm
 wasm = ["dep:wasm-bindgen", "dep:js-sys"]
-# Future: opt-in wgpu dispatcher (Rust host running WGSL shaders
-# defined in webgpu-port.md).  Not enabled tonight.
-gpu = []
+# Rust wgpu host running the WGSL shaders in `../webgpu/kernels/wgsl/`.
+# Enable with `--features gpu` for parity tests + native deploy paths.
+# Wasm-pack builds (for browser/Node) intentionally do NOT pull this
+# in — the browser uses navigator.gpu directly through a TS dispatcher.
+gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
 
 [dependencies]
 wasm-bindgen = { version = "0.2", optional = true }
@@ -23,6 +25,11 @@ serde        = { version = "1.0", features = ["derive"] }
 serde_json   = "1.0"
 nalgebra     = "0.33"
 rustc-hash   = "2.0"
+# `gpu` feature — wgpu's spec moves; pin a known-good version per
+# webgpu-port.md §9.3.
+wgpu      = { version = "22.1", optional = true }
+pollster  = { version = "0.4",  optional = true }
+bytemuck  = { version = "1.18", features = ["derive"], optional = true }
 
 [dev-dependencies]
 # criterion held off until benchmark task; getting kernels parity-tested first.
