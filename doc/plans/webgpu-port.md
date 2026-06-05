@@ -617,20 +617,35 @@ WebGPU:
    `prefix-scan.wgsl` + `transfer-build.wgsl`.  Specialise on
    `S = 12` (post-TriadElim).  Validate against TS reference on
    random `out ∈ {M, I, D}^T` sequences of varied length.
-4. **SMIDE 2D Forward — Pattern A first.**  Adapt machineboss's
-   `wavefront-forward.wgsl`; specialise on `S = 5` (SMIDE states).
-   Validate against TS reference at all four oracle fixture sizes.
-   This is the longest dispatch chain — measure overhead.
-5. **Triad gap-block 2D Forward — Pattern A.**  Adapt the SMIDE
-   Pattern A shader to the dummy-alphabet + smaller-K setting.
+4. **SMIDE 2D Forward — Pattern B (cooperative row-scan).**  Adapt
+   machineboss's `fused-plan7-single.wgsl` cooperative kernel idiom
+   with Hillis-Steele scan for the affine I-recurrence.  Specialise
+   on `S = 5` (SMIDE states).  Validate against TS reference at all
+   four oracle fixture sizes.  **Note:** Pattern A wavefront kernels
+   were prototyped and then replaced with Pattern B (rowscan) after
+   benchmarks showed Pattern B is consistently faster on
+   `max(Lx, Ly) ≥ 64`.  See §2.2 + the deleted Pattern A shaders in
+   git history.
+5. **Triad gap-block 2D Forward — Pattern B.**  Adapt the SMIDE
+   Pattern B shader to the dummy-alphabet + smaller-K setting.
    Validate at K=9 (numerator anchor set) and K=11 (denominator).
-6. **Pattern B (row-scan) for SMIDE and gap-block.**  Adapt
-   `fused-plan7-single.wgsl` cooperative kernel idiom.  Only
-   migrate to Pattern B once Pattern A is validated and profiling
-   data shows Pattern B is worthwhile.
-7. **Host integration.**  Wire the four (or six, with Pattern B)
-   shaders into the three host dispatchers.  TS in browser via
-   `navigator.gpu`; TS in Node via `webgpu` npm; Rust via wgpu.
+6. **Host integration.**  Wire the WGSL shaders into the three host
+   dispatchers.  TS in browser via `navigator.gpu`; TS in Node via
+   `webgpu` npm; Rust via wgpu.  As of 2026-06-05, only the **SMIDE
+   TS Node** dispatcher is production-wired
+   (`ts/webgpu/dispatchers/smide.ts`).  Felsenstein / gap-block /
+   prefix-scan TS dispatchers and browser dispatchers for all four
+   remain — tracked as follow-up items in the project task list.
+7. **Async-aware end-to-end stack (Phase 4 — completed 2026-06-05).**
+   Build `runMCMCAsync` (`ts/mcmc-runner-async.ts`) and
+   `runReplicaMCMCAsync` (`ts/replica-mcmc-async.ts`) so the per-iter
+   GPU dispatches can land.  Migrate CLI (`ts/cli/evolmoves.ts`) and
+   SBC harness (`ts/experiments/sbc.ts`) to `await` the async runners.
+   All seven MCMC move types (AS/PGA/PG/NNI/NNIAlign/TS/BS), prior
+   terms, snapshot/resume (bit-identical for AS-only), length +
+   wall-clock caps, full MCMCTrace, per-iter callbacks,
+   envelope-coords proposer, and replica-MC³ are at feature parity
+   with the sync runners.
 8. **Three-way equivalence test infrastructure.**  Per §4: nightly
    regression tests cross-validating TS reference (f64) vs Rust+WASM
    (f64) vs WGSL (f32 across all three hosts).  CI matrix runs
@@ -638,7 +653,9 @@ WebGPU:
    `cargo test` (Rust) on a Linux + macOS + Windows matrix.
 9. **CPU/GPU dispatch heuristic.**  Per §8: at dispatcher
    initialisation, run microbenchmarks on the local device to
-   determine the crossover sizes; persist thresholds.
+   determine the crossover sizes; persist thresholds.  Currently
+   hard-coded at `max(Lx, Ly) ≥ 64` for SMIDE; per-device tuning is
+   a future optimisation.
 
 ## 11. Decision points, deferred work, and open questions
 
@@ -718,6 +735,59 @@ Same shape as `rust-port.md` §13/§17 and `jax-port.md` §18.
   rather than depend on subby as a library.  Same for machineboss.
   Recommended: vendor-copy from day 1, attribute in shader headers,
   track upstream for bug fixes.
+
+## 11.bis. Phase 4 architecture (added 2026-06-05)
+
+The Phase 4 async runner stack is the integration layer that makes
+WGSL dispatches reachable from production MCMC.  Architecture:
+
+```
+                  +----------------------------------+
+                  |  ts/cli/evolmoves.ts (await)     |
+                  |  ts/experiments/sbc.ts (await)   |
+                  +-----------------+----------------+
+                                    |
+                  +-----------------v----------------+
+                  |  runMCMCAsync                    |
+                  |  runReplicaMCMCAsync             |
+                  |  (ts/mcmc-runner-async.ts,       |
+                  |   ts/replica-mcmc-async.ts)      |
+                  +-----------------+----------------+
+                                    |
+              +---------------------+---------------------+
+              |                                           |
++-------------v---------+              +------------------v-------+
+| Move kernels (async)  |              | Target distribution      |
+| AlignSubtreeAsync     |              | makeTKFLogLikelihood     |
+| PruneGraftAlignAsync  |              | (sync today; async fn    |
+|  + sync TS/BS/PG/NNI  |              |  available for #160 swap)|
++-----------+-----------+              +------------------+-------+
+            |                                             |
++-----------v--------------------------+   +--------------v---------+
+| WASM shims with async wrappers       |   | Felsenstein WASM /     |
+| ts/wasm/smide-wasm.ts                |   | gap-block WASM         |
+|   makeSmideForwardAsync ─┐           |   | (felsenstein-wasm.ts,  |
+| (WGSL > WASM > TS)        \          |   |  triad-gap-wasm.ts)    |
++----------------------------\---------+   +------------------------+
+                              \
+                               v
+                  +----------------------------------+
+                  | ts/webgpu/dispatchers/smide.ts   |
+                  | (production-wired)               |
+                  | + Felsenstein / gap-block /      |
+                  |   prefix-scan dispatchers (#160) |
+                  +----------------------------------+
+```
+
+Key invariants:
+- Async runner returns AsyncMCMCResult — semantically equivalent to
+  sync MCMCResult on the trace fields each consumer needs.
+- WGSL dispatch is gated on workload-size heuristic AND
+  `EVOLMOVES_DISABLE_WGSL` env var.  Falls through to WASM/TS cleanly.
+- M-H accept on f64 CPU; only the Forward DP read at the final cell
+  comes from WGSL (f32-converted-to-f64).
+- Snapshot/resume in async runner uses the same cigartree+rngCallCount
+  pattern as sync; bit-identical for AS-only chains.
 
 ## 12. Cross-references
 
