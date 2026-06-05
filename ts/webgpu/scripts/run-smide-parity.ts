@@ -162,9 +162,6 @@ async function main() {
     const logTransBuf = storageBuffer(host, 'smide-log-trans', logTransFlat);
     const logMatchBuf = storageBuffer(host, 'smide-log-match', logMatch);
 
-    let lyPadded = 1;
-    while (lyPadded < ly + 1) lyPadded *= 2;
-
     const shaderCode = loadShader('smide_forward_rowscan.wgsl');
     const module = host.device.createShaderModule({ label: 'smide-rowscan', code: shaderCode });
     const pipeline = host.device.createComputePipeline({
@@ -176,7 +173,6 @@ async function main() {
             constants: {
                 LX: lx,
                 LY: ly,
-                LY_PADDED: lyPadded,
             },
         },
     });

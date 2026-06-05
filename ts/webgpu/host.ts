@@ -87,12 +87,9 @@ export async function tryGetHost(): Promise<WebGPUHost | null> {
             return null;
         }
         _gpuKeepAlive.push(adapter); // retain the adapter too (see above)
-        // Request the device with relaxed workgroup limits where the
-        // adapter supports it — the SMIDE Pattern B kernel uses
-        // LY_PADDED-thread workgroups, capped at 512 (see
-        // ts/webgpu/dispatchers/smide.ts MAX_LY_PADDED).  The default
-        // limit is `maxComputeInvocationsPerWorkgroup = 256`, which
-        // blocks Ly ≥ 256 from running on GPU.
+        // Default device limits suffice: the SMIDE kernel uses a fixed
+        // 256-thread workgroup (the default maxComputeInvocationsPerWorkgroup)
+        // and sweeps arbitrary-length rows in 256-column chunks.
         const device = await adapter.requestDevice({ label: 'evolmoves-ts-wgpu' });
         if (debug) console.error('[wgpu host] device label:', device.label);
         cachedHost = { device, queue: device.queue };

@@ -35,8 +35,8 @@ const NEG_INF_F32 = -3.402823466e+38;
 // Pipeline compilation costs ~10-50 ms per call.  MCMC chains issue
 // thousands of SMIDE Forward calls — without caching, every call would
 // rebuild the same pipeline.  The shader module is reused across all
-// sizes; pipelines are bucketed by (LX, LY, LY_PADDED) since those are
-// override constants baked at pipeline-creation time.
+// sizes; pipelines are bucketed by (LX, LY) since those are the override
+// constants baked at pipeline-creation time.
 //
 // The cache is keyed by the WebGPU device too, since the device
 // outlives this module (in tests we recreate the device between runs).
@@ -52,7 +52,6 @@ async function getCachedPipeline(
     host: WebGPUHost,
     lx: number,
     ly: number,
-    lyPadded: number,
 ): Promise<GPUComputePipeline> {
     let entry = pipelineCache.get(host.device);
     if (!entry) {
@@ -61,7 +60,7 @@ async function getCachedPipeline(
         entry = { module, pipelines: new Map() };
         pipelineCache.set(host.device, entry);
     }
-    const key = `${lx},${ly},${lyPadded}`;
+    const key = `${lx},${ly}`;
     let pipeline = entry.pipelines.get(key);
     if (!pipeline) {
         pipeline = host.device.createComputePipeline({
@@ -70,20 +69,16 @@ async function getCachedPipeline(
             compute: {
                 module: entry.module,
                 entryPoint: 'main',
-                // WG_SIZE = LY_PADDED: one thread per j-column.  Must
-                // be ≤ device.limits.maxComputeInvocationsPerWorkgroup.
-                constants: { LX: lx, LY: ly, LY_PADDED: lyPadded },
+                // The kernel uses a fixed 256-thread workgroup that sweeps
+                // the row in 256-column chunks (multi-block scan), so Ly is
+                // unbounded — only LX, LY are baked as override constants.
+                constants: { LX: lx, LY: ly },
             },
         });
         entry.pipelines.set(key, pipeline);
     }
     return pipeline;
 }
-
-/** Hard cap on LY_PADDED.  The kernel uses a single workgroup of 256
- *  threads with 256-element shared scan arrays; Ly + 1 > 256 requires
- *  multi-workgroup scan (deferred — #161 follow-up). */
-const MAX_LY_PADDED = 256;
 
 // NOTE: there used to be a defensive `MAX_LEN` cap here (100 on macOS,
 // nominally to dodge a "Dawn segfaults above ~110" failure).  That crash
@@ -93,10 +88,12 @@ const MAX_LY_PADDED = 256;
 // `InstanceBase::ProcessEvents()` faulted.  GC was triggered by the heavy
 // synchronous odds-ratio precompute below, which is why it correlated with
 // length.  Fixed by retaining the instance in `host.ts`; the cap is gone.
-// The only remaining hard limit is `Ly ≤ MAX_LY_PADDED-1` (single-workgroup
-// scan), enforced via `lyPadded` below.  (At very large Lx·Ly the f32
-// Forward drifts past ~1e-3 vs the f64 reference — a precision matter for
-// the planned log-rescale, not a stability one.)
+// Ly is now unbounded too: the kernel's multi-block scan (a fixed
+// 256-thread workgroup that sweeps the row in 256-column chunks, carrying
+// the I-recurrence state across chunks) replaced the old single-workgroup
+// Ly+1 ≤ 256 limit.  (At very large Lx·Ly the f32 Forward drifts past
+// ~1e-3 vs the f64 reference — a precision matter for the planned
+// log-rescale, not a stability one.)
 
 /** Convert a non-finite GPU value (WGSL NEG_INF sentinel) to JS
  *  -Infinity for downstream consumers. */
@@ -127,9 +124,8 @@ export async function smideForwardWebGPU(
     // CPU (WASM) is faster.
     if (x.length < minLength && y.length < minLength) return null;
     // No length cap: the former MAX_LEN crash was a host.ts instance
-    // use-after-free, now fixed.  Ly is still bounded to a single workgroup
-    // (Ly+1 ≤ MAX_LY_PADDED) — enforced via lyPadded below (Ly > limit
-    // falls through to WASM until the multi-block scan lands).
+    // use-after-free (now fixed), and the multi-block scan kernel removes
+    // the old Ly ≤ 255 single-workgroup limit, so any Lx, Ly runs on GPU.
 
     const host = await tryGetHost();
     if (!host) return null;
@@ -137,7 +133,6 @@ export async function smideForwardWebGPU(
     const alphabetSize = jointHMM.getAlphabet().length;
     const Lx = x.length;
     const Ly = y.length;
-    // Ly+1 > MAX_LY_PADDED is handled below, after we compute lyPadded.
 
     // Flat 5×5 log-transition.
     const logTrans = jointHMM.getLogTransitionMatrix();
@@ -222,17 +217,7 @@ export async function smideForwardWebGPU(
     const logTransBuf = storageBuffer(host, 'smide-log-trans', logTransFlat);
     const logMatchBuf = storageBuffer(host, 'smide-log-match', logMatch);
 
-    let lyPadded = 1;
-    while (lyPadded < Ly + 1) lyPadded *= 2;
-    if (lyPadded < 1) lyPadded = 1;
-    if (lyPadded > MAX_LY_PADDED) {
-        if (typeof process !== 'undefined' && process.env.EVOLMOVES_DEBUG_WGSL === '1') {
-            console.error(`[wgpu smide] skip: lyPadded=${lyPadded} > MAX_LY_PADDED=${MAX_LY_PADDED}; Ly > 255 requires multi-workgroup scan (#161 follow-up)`);
-        }
-        return null;
-    }
-
-    const pipeline = await getCachedPipeline(host, Lx, Ly, lyPadded);
+    const pipeline = await getCachedPipeline(host, Lx, Ly);
 
     for (let i = 0; i <= Lx; i++) {
         const paramsBuf = uniformBuffer(host, 'smide-row-params', new Uint32Array([i]));
