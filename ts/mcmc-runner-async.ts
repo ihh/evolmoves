@@ -1,24 +1,27 @@
 /**
- * Async MCMC runner — Phase 4 stage 3.
+ * Async MCMC runner — Phase 4 stage 3 + 5a.
  *
- * Minimal end-to-end async dispatcher.  Calls `AlignSubtreeAsync`,
- * `PruneGraftAlignAsync`, and sync `PruneGraft` / `TreeScaling` /
- * `BranchSliding` per move-weight draw.  Tracks acceptance counts.
+ * `runMCMCAsync` awaits the WGSL-aware async kernels (AlignSubtreeAsync,
+ * PruneGraftAlignAsync) so GPU dispatches can land between iterations.
+ *
+ * Node-selection for PG/PGA mirrors `tryPruneGraftMove` in
+ * `mcmc-runner.ts` line-by-line (LaTeX `\prunegraftalign` /
+ * `\prunegraft`).  AS selection mirrors `tryAlignSubtree`.
  *
  * Differs from `runMCMC` in scope:
- *   - No snapshots / breakdown diagnostics / length caps / prior terms.
- *   - Simplified `AsyncMCMCConfig`.
- *   - Returns `AsyncMCMCResult` with the final history + acceptance
- *     counts + per-iteration logHR (for diagnostics).
+ *   - No tree-scale / branch-slide / NNI moves (parity stages 5b, 5c).
+ *   - No prior terms (5d), snapshot/resume (5e), length caps (5f),
+ *     full MCMCTrace (5g), per-iter callbacks (5h), envelope-coords
+ *     (5i), or replica-exchange (5j).
  *
  * Use this when you want GPU-accelerated MCMC and don't need
- * runMCMC's full feature set.  Full feature parity with runMCMC is a
- * separate piece of work (Phase 4 stage 3-b, deferred).
+ * runMCMC's full feature set.  Full parity is task #145.
  */
-import { History } from './history';
-import { GetTreeNodes } from './tree';
+import { History, isValidHistory, EnvelopeCoordinates } from './history';
+import { GetTreeNodes, Node, parseBranch, makeBranchKey, BranchKey, Tree, degree } from './tree';
+import { MSA } from './msa';
 import { TKF92Params } from './tkf';
-import { Real, Integer } from './mathutil';
+import { Real, Integer, RandomNumberGenerator } from './mathutil';
 import {
     AlignSubtreeAsync,
     PruneGraftAlignAsync,
@@ -26,31 +29,92 @@ import {
     SampleSubtree,
     makeTKFLogLikelihood,
 } from './mcmc';
+import { TreeScaling, BranchSliding } from './mcmc-runner';
+import { LogTargetTerm, chainStateFromHistory, sumTermLogProbs } from './priors';
 import { NoTracebackPathError } from './smide';
 import { seededRNG } from './rng';
-import { Node, parseBranch, BranchKey, Tree } from './tree';
-import { isValidHistory } from './history';
+
+export type MoveTypeAsync =
+    | 'alignSubtree'
+    | 'pruneGraftAlign'
+    | 'pruneGraft'
+    | 'treeScale'
+    | 'branchSlide';
 
 export interface AsyncMCMCConfig {
     /** RNG seed. */
     seed: number;
     /** Number of MCMC iterations. */
     numIter: Integer;
-    /** Per-move-type proposal weights.  Only AS, PGA, PG implemented. */
+    /** Per-move-type proposal weights.  AS / PGA / PG / TS / BS
+     *  implemented; NNI / NNIAlign are #148. */
     moveWeights: {
         alignSubtree: number;
         pruneGraftAlign: number;
         pruneGraft: number;
+        /** Tree-scaling.  Default 0. */
+        treeScale?: number;
+        /** Branch-sliding.  Default 0. */
+        branchSlide?: number;
     };
     /** Subtree-expansion probability for AlignSubtree's SampleSubtree. */
     asExpansionProb: number;
     /** Band width for envelope (Infinity = full). */
     bandWidth: Integer;
+    /** Log-scale bound for TreeScaling (A in LaTeX).  Default 0.5. */
+    logScaleBound?: number;
     /** TKF92 model parameters. */
     params: TKF92Params;
+    /** Optional list of prior terms (LogTargetTerms).  Their summed
+     *  log-prob is added to the M-H acceptance ratio as
+     *  `priorLogProb(proposed) - priorLogProb(current)`. */
+    priorTerms?: LogTargetTerm[];
+    /** Ratio cap on internal sequence lengths relative to max-leaf-length.
+     *  Default 2.  Any accepted proposal violating this cap is
+     *  silently reverted (counts as a rejection in
+     *  `result.lengthCapRejections`). */
+    maxInternalSeqLenRatio?: number;
+    /** Hard absolute cap on every node's sequence length (applies to
+     *  leaves too — useful for paranoid safety nets).  Default Infinity. */
+    maxSeqLength?: number;
+    /** Wall-clock cap.  Chain exits early once this is exceeded.
+     *  Default 1800 (30 min). */
+    maxWallClockSeconds?: number;
+    /** Optional envelope-coordinates proposer for AlignSubtree (#154).
+     *  When set, `logEnvCoordsProposalProb` MUST also be set. */
+    proposeEnvCoords?: (rng: RandomNumberGenerator, msa: MSA, nodeset: Set<Node>) => EnvelopeCoordinates;
+    /** Companion to `proposeEnvCoords`: log proposal density. */
+    logEnvCoordsProposalProb?: (msa: MSA, nodeset: Set<Node>, envCoords: EnvelopeCoordinates) => Real;
+    /** Sample every `thinning` iterations into `result.sampledHistories`
+     *  (and the per-thinned-record arrays `logLikelihoodThinned`,
+     *  `logPriorThinned`).  Default 1 (no thinning). */
+    thinning?: Integer;
+    /** Number of initial iterations to discard from the thinned trace.
+     *  Acceptance counts are still tallied across the full chain.
+     *  Default 0. */
+    burnIn?: Integer;
+    /** When true, records `result.perIterMoveType` and
+     *  `result.perIterAccepted`.  Default false (saves memory on long
+     *  chains). */
+    recordPerIter?: boolean;
+    /** When true, records each accepted/rejected proposal's resulting
+     *  History into `result.sampledHistories` at thinning intervals.
+     *  Default true. */
+    recordSampledHistories?: boolean;
     /** Progress callback, called every `progressInterval` iterations. */
     progressInterval?: Integer;
     onProgress?: (iter: Integer, accepted: number, total: number) => void;
+    /** Per-iteration callback called AFTER accept/reject decision.
+     *  Receives the current history (= accepted h_prime, or unchanged
+     *  if rejected), iter index, move type, and the accept flag. */
+    onSample?: (h: History, iter: Integer, moveType: MoveTypeAsync, accepted: boolean) => void;
+    /** Per-iteration callback called AFTER each proposal is drawn,
+     *  before any post-kernel bookkeeping.  Receives the pre-move
+     *  history, the proposed history, and the move outcome. */
+    onProposal?: (
+        h_pre: History, h_proposed: History | undefined,
+        iter: Integer, moveType: MoveTypeAsync, accepted: boolean,
+    ) => void;
 }
 
 export interface AsyncMCMCResult {
@@ -61,18 +125,41 @@ export interface AsyncMCMCResult {
         alignSubtree: { accepted: number; proposed: number };
         pruneGraftAlign: { accepted: number; proposed: number };
         pruneGraft: { accepted: number; proposed: number };
+        treeScale: { accepted: number; proposed: number };
+        branchSlide: { accepted: number; proposed: number };
     };
     /** Per-iteration log Hastings ratios (for trace plots). */
     logHRs: Real[];
     /** Per-iteration log likelihoods (for trace plots). */
     logLikelihoods: Real[];
+    /** Per-iteration log priors (sum over `priorTerms`).  Empty when
+     *  no `priorTerms` configured. */
+    logPriors: Real[];
+    /** Histories sampled at thinning intervals (after burn-in). */
+    sampledHistories: History[];
+    /** Log-likelihood at each thinned, post-burn-in record (parallel
+     *  to `sampledHistories`). */
+    logLikelihoodThinned: Real[];
+    /** Log-prior at each thinned, post-burn-in record. */
+    logPriorThinned: Real[];
+    /** Number of thinned records that were discarded as burn-in. */
+    burnInRecords: Integer;
+    /** Per-iteration move type that was attempted.  Length = numIter.
+     *  Populated only when `recordPerIter: true`. */
+    perIterMoveType?: MoveTypeAsync[];
+    /** Per-iteration accept/reject flag, parallel to perIterMoveType. */
+    perIterAccepted?: boolean[];
+    /** Number of otherwise-accepted moves reverted by the length cap. */
+    lengthCapRejections: Integer;
+    /** True iff the chain exited early because `maxWallClockSeconds`
+     *  was reached. */
+    wallClockHit: boolean;
 }
 
-/** Reachable nodes from `start`, not crossing `excludedEdge`. */
+/** Reachable nodes from `start` in `tree`, NOT using edges that pass through
+ *  `excludedEdge`.  Mirrors the helper in mcmc-runner.ts. */
 function reachableFromExcludingEdge(
-    tree: Tree,
-    start: Node,
-    excludedEdge: BranchKey,
+    tree: Tree, start: Node, excludedEdge: BranchKey,
 ): Set<Node> {
     const visited = new Set<Node>([start]);
     const queue: Node[] = [start];
@@ -91,6 +178,191 @@ function reachableFromExcludingEdge(
     return visited;
 }
 
+type MoveOutcome = {
+    h_prime: History;
+    accepted: boolean;
+    proposed?: History;
+    logHR?: Real;
+};
+
+/** Async parallel of `tryAlignSubtree` (mcmc-runner.ts:547). */
+async function tryAlignSubtreeAsync(
+    rng: RandomNumberGenerator,
+    history: History,
+    params: TKF92Params,
+    expansionProb: number,
+    bandWidth: Integer,
+    priorLogProb: (h: History) => Real,
+    proposeEnvCoords?: AsyncMCMCConfig['proposeEnvCoords'],
+    logEnvCoordsProposalProb?: AsyncMCMCConfig['logEnvCoordsProposalProb'],
+): Promise<MoveOutcome> {
+    const [subtree, rootNode, leaves] = SampleSubtree(rng, history.tree, expansionProb);
+    if (leaves.length < 2) return { h_prime: history, accepted: false };
+
+    const filteredLeaves = leaves.filter(l => l !== rootNode);
+    if (filteredLeaves.length < 2) return { h_prime: history, accepted: false };
+
+    const nodes = new Set(GetTreeNodes(subtree));
+    nodes.add(rootNode);
+
+    let proposed: History, logHR: Real;
+    try {
+        [proposed, logHR] = await AlignSubtreeAsync(
+            rng, nodes, rootNode, filteredLeaves, history, bandWidth, params,
+            proposeEnvCoords, logEnvCoordsProposalProb,
+        );
+    } catch (e) {
+        if (e instanceof NoTracebackPathError) {
+            return { h_prime: history, accepted: false, logHR: -Infinity };
+        }
+        throw e;
+    }
+    if (!isValidHistory(proposed)) {
+        const reasons: string[] = [];
+        isValidHistory(proposed, { logger: m => reasons.push(m) });
+        throw new Error(`AlignSubtreeAsync returned an invalid history (kernel bug). Reasons: [${reasons.join('; ')}]`);
+    }
+    if (Number.isNaN(logHR)) {
+        throw new Error(`AlignSubtreeAsync returned NaN logHR (kernel bug).`);
+    }
+    // AS reports the full M-H ratio (already includes likelihood
+    // ratio); we only add the prior delta.
+    const priorDelta = priorLogProb(proposed) - priorLogProb(history);
+    const logAccept = logHR + priorDelta;
+    if (Math.log(rng()) < logAccept) {
+        return { h_prime: proposed, accepted: true, proposed, logHR: logAccept };
+    }
+    return { h_prime: history, accepted: false, proposed, logHR: logAccept };
+}
+
+/** Async parallel of `tryPruneGraftMove` (mcmc-runner.ts:676).
+ *  `withAlignment === true` ⇒ PGA (async); `false` ⇒ PG (sync; no
+ *  SMIDE Forward call).  Node-selection is identical to the sync
+ *  runner, including the LaTeX `l_ln / l_ik` length correction. */
+async function tryPruneGraftMoveAsync(
+    rng: RandomNumberGenerator,
+    history: History,
+    params: TKF92Params,
+    bandWidth: Integer,
+    withAlignment: boolean,
+    priorLogProb: (h: History) => Real,
+): Promise<MoveOutcome> {
+    const nodes = GetTreeNodes(history.tree);
+
+    // Step 1: pick j uniformly from internal nodes (degree ≥ 3).
+    const internalNodes: Node[] = [];
+    for (const n of nodes) {
+        if (degree(n, history.tree) >= 3) internalNodes.push(n);
+    }
+    if (internalNodes.length < 1) return { h_prime: history, accepted: false };
+    const j = internalNodes[Math.floor(rng() * internalNodes.length)];
+
+    // j's neighbours.
+    const neighbours: Node[] = [];
+    for (const bk of history.tree) {
+        const [u, v] = parseBranch(bk);
+        if (u === j) neighbours.push(v);
+        else if (v === j) neighbours.push(u);
+    }
+    if (neighbours.length < 3) return { h_prime: history, accepted: false };
+
+    // Step 2: pick x uniformly from j's three neighbours.
+    const x = neighbours[Math.floor(rng() * neighbours.length)];
+
+    // Step 3: target branch from T_{ik} (no NNI restriction here).
+    const reachableFromJSansX = reachableFromExcludingEdge(history.tree, j, makeBranchKey(j, x));
+    const candidateBranches: BranchKey[] = [];
+    for (const bk of history.tree) {
+        const [u, v] = parseBranch(bk);
+        if (u === j || v === j) continue;
+        if (!reachableFromJSansX.has(u) || !reachableFromJSansX.has(v)) continue;
+        candidateBranches.push(bk);
+    }
+    if (candidateBranches.length === 0) return { h_prime: history, accepted: false };
+    const targetBranch = candidateBranches[Math.floor(rng() * candidateBranches.length)];
+
+    // Step 4: identify i geometrically — the j-neighbour whose
+    // "without-(j,nb)" reachable set intersects the target branch.
+    const [tEndA, tEndB] = parseBranch(targetBranch);
+    let i: Node | null = null;
+    for (const nb of neighbours) {
+        if (nb === x) continue;
+        const reachable = reachableFromExcludingEdge(history.tree, nb, makeBranchKey(j, nb));
+        if (reachable.has(tEndA) || reachable.has(tEndB)) {
+            i = nb;
+            break;
+        }
+    }
+    if (i === null) return { h_prime: history, accepted: false };
+    const k = neighbours.find(nb => nb !== i && nb !== x)!;
+
+    // l, n.
+    const reachableFromJ = reachableFromExcludingEdge(history.tree, j, targetBranch);
+    let l: Node, n: Node;
+    if (reachableFromJ.has(tEndA)) { l = tEndA; n = tEndB; }
+    else if (reachableFromJ.has(tEndB)) { l = tEndB; n = tEndA; }
+    else return { h_prime: history, accepted: false };
+
+    // Graft position l_lm = u * l_ln.
+    const l_ln = history.branchLength.get(targetBranch)!;
+    const u = rng();
+    const l_lm = u * l_ln;
+    const l_jx = history.branchLength.get(makeBranchKey(j, x))!;
+    const l_mx = l_jx;
+
+    // Length correction l_ln / l_ik (LaTeX line ~3185).
+    const l_ij = history.branchLength.get(makeBranchKey(i, j))!;
+    const l_jk = history.branchLength.get(makeBranchKey(j, k))!;
+    const logLengthCorrection = Math.log(l_ln) - Math.log(l_ij + l_jk);
+
+    if (withAlignment) {
+        let result;
+        try {
+            result = await PruneGraftAlignAsync(
+                rng, i, j, x, l, n, history, l_lm, l_mx, bandWidth, params,
+            );
+        } catch (e) {
+            if (e instanceof NoTracebackPathError) {
+                return { h_prime: history, accepted: false, logHR: -Infinity };
+            }
+            throw e;
+        }
+        const [h_prime, hr] = result;
+        if (!isValidHistory(h_prime)) {
+            const reasons: string[] = [];
+            isValidHistory(h_prime, { logger: m => reasons.push(m) });
+            throw new Error(`PruneGraftAlignAsync returned an invalid history. Reasons: [${reasons.join('; ')}]`);
+        }
+        const priorDelta = priorLogProb(h_prime) - priorLogProb(history);
+        const logAccept = hr + logLengthCorrection + priorDelta;
+        if (Number.isNaN(logAccept)) {
+            throw new Error(`PruneGraftAlignAsync returned NaN logHR.`);
+        }
+        if (Math.log(rng()) < logAccept) {
+            return { h_prime, accepted: true, proposed: h_prime, logHR: logAccept };
+        }
+        return { h_prime: history, accepted: false, proposed: h_prime, logHR: logAccept };
+    } else {
+        const { h_prime, logHastingsRatio: hr } = PruneGraft(
+            rng, i, j, x, l, n, history, l_lm, l_mx, params,
+        );
+        if (!isValidHistory(h_prime)) {
+            const reasons: string[] = [];
+            isValidHistory(h_prime, { logger: m => reasons.push(m) });
+            throw new Error(`PruneGraft returned an invalid history. Reasons: [${reasons.join('; ')}]`);
+        }
+        const priorDelta = priorLogProb(h_prime) - priorLogProb(history);
+        const logAccept = hr + logLengthCorrection + priorDelta;
+        if (Number.isNaN(logAccept)) {
+            throw new Error(`PruneGraft returned NaN logHR.`);
+        }
+        if (Math.log(rng()) < logAccept) {
+            return { h_prime, accepted: true, proposed: h_prime, logHR: logAccept };
+        }
+        return { h_prime: history, accepted: false, proposed: h_prime, logHR: logAccept };
+    }
+}
+
 /** Async MCMC main loop.  Awaits the per-iteration kernel calls so
  *  WGSL dispatches can land. */
 export async function runMCMCAsync(
@@ -100,165 +372,212 @@ export async function runMCMCAsync(
     const rng = seededRNG(config.seed);
     const logLikelihood = makeTKFLogLikelihood(config.params);
 
+    // Prior terms.  Mirrors mcmc-runner.ts pattern: chain target is
+    // `logLikelihood(h) + priorLogProb(h)`; move-accept ratios include
+    // only the *prior delta* (each kernel's reported HR already covers
+    // the likelihood-ratio term for AS/PGA/PG).
+    const terms = config.priorTerms ?? [];
+    const priorLogProb: (h: History) => Real = terms.length === 0
+        ? () => 0
+        : (h: History) => sumTermLogProbs(terms, chainStateFromHistory(h));
+
     let current = initialHistory;
     let currentLL = logLikelihood(current);
+    let currentPrior = priorLogProb(current);
+    const recordPerIter = config.recordPerIter ?? false;
+    const recordSampled = config.recordSampledHistories ?? true;
+    const thinning = config.thinning ?? 1;
+    if (thinning < 1) throw new Error(`thinning must be >= 1; got ${thinning}`);
+    const burnIn = config.burnIn ?? 0;
+    if (burnIn < 0) throw new Error(`burnIn must be >= 0; got ${burnIn}`);
+
     const result: AsyncMCMCResult = {
         finalHistory: current,
         acceptanceCounts: {
             alignSubtree: { accepted: 0, proposed: 0 },
             pruneGraftAlign: { accepted: 0, proposed: 0 },
             pruneGraft: { accepted: 0, proposed: 0 },
+            treeScale: { accepted: 0, proposed: 0 },
+            branchSlide: { accepted: 0, proposed: 0 },
         },
         logHRs: [],
         logLikelihoods: [],
+        logPriors: [],
+        sampledHistories: [],
+        logLikelihoodThinned: [],
+        logPriorThinned: [],
+        burnInRecords: 0,
+        lengthCapRejections: 0,
+        wallClockHit: false,
     };
+    if (recordPerIter) {
+        result.perIterMoveType = [];
+        result.perIterAccepted = [];
+    }
 
-    const totalWeight =
-        config.moveWeights.alignSubtree
-        + config.moveWeights.pruneGraftAlign
-        + config.moveWeights.pruneGraft;
+    const wAS = config.moveWeights.alignSubtree;
+    const wPGA = config.moveWeights.pruneGraftAlign;
+    const wPG = config.moveWeights.pruneGraft;
+    const wTS = config.moveWeights.treeScale ?? 0;
+    const wBS = config.moveWeights.branchSlide ?? 0;
+    const totalWeight = wAS + wPGA + wPG + wTS + wBS;
     if (totalWeight <= 0) {
         throw new Error('runMCMCAsync: at least one move weight must be > 0');
     }
+    const logScaleBound = config.logScaleBound ?? 0.5;
+
+    // Length cap.  Mirror mcmc-runner.ts §"Hard cap on internal seq
+    // lengths": ratio cap on internals (default 2× max-leaf), plus an
+    // optional absolute cap on every node.
+    const ratio = config.maxInternalSeqLenRatio ?? 2;
+    if (ratio < 1) throw new Error(`maxInternalSeqLenRatio must be >= 1; got ${ratio}`);
+    let maxLeafLen = 0;
+    for (const [n, len] of initialHistory.seqLen.entries()) {
+        if (degree(n, initialHistory.tree) === 1 && len > maxLeafLen) maxLeafLen = len;
+    }
+    const lengthCap = ratio * maxLeafLen;
+    const absSeqCap = config.maxSeqLength ?? Infinity;
+    if (Number.isFinite(absSeqCap) && absSeqCap < 1) {
+        throw new Error(`maxSeqLength must be >= 1; got ${absSeqCap}`);
+    }
+    const respectsLengthCap = (h: History): boolean => {
+        if (Number.isFinite(absSeqCap)) {
+            for (const L of h.seqLen.values()) if (L > absSeqCap) return false;
+        }
+        if (!Number.isFinite(lengthCap)) return true;
+        for (const [n, len] of h.seqLen.entries()) {
+            if (len > lengthCap && degree(n, h.tree) !== 1) return false;
+        }
+        return true;
+    };
+
+    // Wall-clock cap.
+    const wallClockCapMs = (config.maxWallClockSeconds ?? 1800) * 1000;
+    const wallClockStartMs = Date.now();
+
+    function selectMove(u: number): MoveTypeAsync {
+        let acc = 0;
+        acc += wAS;  if (u < acc) return 'alignSubtree';
+        acc += wPGA; if (u < acc) return 'pruneGraftAlign';
+        acc += wPG;  if (u < acc) return 'pruneGraft';
+        acc += wTS;  if (u < acc) return 'treeScale';
+        return 'branchSlide';
+    }
 
     for (let iter = 0; iter < config.numIter; iter++) {
-        const u = rng() * totalWeight;
-        let acc = 0;
-        let moveType: 'alignSubtree' | 'pruneGraftAlign' | 'pruneGraft';
-        acc += config.moveWeights.alignSubtree;
-        if (u < acc) moveType = 'alignSubtree';
-        else {
-            acc += config.moveWeights.pruneGraftAlign;
-            if (u < acc) moveType = 'pruneGraftAlign';
-            else moveType = 'pruneGraft';
+        if (Number.isFinite(wallClockCapMs)
+            && Date.now() - wallClockStartMs > wallClockCapMs) {
+            result.wallClockHit = true;
+            break;
         }
 
-        let proposed: History | null = null;
-        let logHR: Real = -Infinity;
+        const h_pre = current;
+        const moveType = selectMove(rng() * totalWeight);
+        result.acceptanceCounts[moveType].proposed++;
 
-        try {
-            if (moveType === 'alignSubtree') {
-                result.acceptanceCounts.alignSubtree.proposed++;
-                const [subtree, rootNode, leaves] = SampleSubtree(rng, current.tree, config.asExpansionProb);
-                if (leaves.length < 2) continue;
-                const filteredLeaves = leaves.filter(l => l !== rootNode);
-                if (filteredLeaves.length < 2) continue;
-                const nodes = new Set(GetTreeNodes(subtree));
-                nodes.add(rootNode);
-                const [h_prime, hr] = await AlignSubtreeAsync(
-                    rng, nodes, rootNode, filteredLeaves, current, config.bandWidth, config.params,
-                );
-                proposed = h_prime;
-                logHR = hr;
-            } else if (moveType === 'pruneGraftAlign') {
-                result.acceptanceCounts.pruneGraftAlign.proposed++;
-                // Simplified node-selection: same as tryPruneGraftMove
-                // (j uniform over internal degree-≥3 nodes; x uniform
-                // over j's neighbours; target branch uniform from
-                // T_{ik}).  Inlined here to keep this minimal runner
-                // self-contained.
-                const internalNodes: Node[] = [];
-                const adjacency = new Map<Node, Node[]>();
-                for (const bk of current.tree) {
-                    const [a, b] = parseBranch(bk);
-                    if (!adjacency.has(a)) adjacency.set(a, []);
-                    if (!adjacency.has(b)) adjacency.set(b, []);
-                    adjacency.get(a)!.push(b);
-                    adjacency.get(b)!.push(a);
-                }
-                for (const [n, nbrs] of adjacency) {
-                    if (nbrs.length >= 3) internalNodes.push(n);
-                }
-                if (internalNodes.length === 0) continue;
-                const j = internalNodes[Math.floor(rng() * internalNodes.length)];
-                const j_nbrs = adjacency.get(j)!;
-                const x = j_nbrs[Math.floor(rng() * j_nbrs.length)];
-                const jxKey = (j < x ? `${j},${x}` : `${x},${j}`) as BranchKey;
-                const jSide = reachableFromExcludingEdge(current.tree, j, jxKey);
-                const candidateBranches: BranchKey[] = [];
-                for (const bk of current.tree) {
-                    if (bk === jxKey) continue;
-                    const [a, b] = parseBranch(bk);
-                    if (jSide.has(a) && jSide.has(b)) candidateBranches.push(bk);
-                }
-                if (candidateBranches.length === 0) continue;
-                const targetBk = candidateBranches[Math.floor(rng() * candidateBranches.length)];
-                const [l, n] = parseBranch(targetBk);
-                // i = j's neighbour on the path to (l, n).  Find by BFS.
-                const fromJ = new Set<Node>([j]);
-                const queueBFS = [j];
-                const parentMap = new Map<Node, Node>();
-                while (queueBFS.length > 0) {
-                    const u2 = queueBFS.shift()!;
-                    if (u2 === l || u2 === n) break;
-                    for (const nbr of adjacency.get(u2)!) {
-                        if (!fromJ.has(nbr) && nbr !== x) {
-                            fromJ.add(nbr);
-                            parentMap.set(nbr, u2);
-                            queueBFS.push(nbr);
-                        }
-                    }
-                }
-                const target = fromJ.has(l) ? l : n;
-                let cursor: Node = target;
-                while (parentMap.has(cursor) && parentMap.get(cursor)! !== j) {
-                    cursor = parentMap.get(cursor)!;
-                }
-                const i = cursor;
-                // Branch lengths: l_lm = u * l_ln; l_mx = previous l_jx.
-                const l_ln = current.branchLength.get(targetBk)!;
-                const ratio = rng();
-                const l_lm = ratio * l_ln;
-                const l_mx = current.branchLength.get(jxKey)!;
-                const [h_prime, hr] = await PruneGraftAlignAsync(
-                    rng, i, j, x, l, n, current, l_lm, l_mx, config.bandWidth, config.params,
-                );
-                proposed = h_prime;
-                logHR = hr;
-            } else { // pruneGraft (sync; no SMIDE Forward call)
-                result.acceptanceCounts.pruneGraft.proposed++;
-                // Skip PG for now in this minimal runner — it requires
-                // the same node-selection plumbing as PGA but with
-                // additional "alignment-compatibility" check.  Defer.
-                continue;
+        let outcome: MoveOutcome;
+        if (moveType === 'alignSubtree') {
+            outcome = await tryAlignSubtreeAsync(
+                rng, current, config.params, config.asExpansionProb, config.bandWidth,
+                priorLogProb,
+                config.proposeEnvCoords, config.logEnvCoordsProposalProb,
+            );
+        } else if (moveType === 'pruneGraftAlign') {
+            outcome = await tryPruneGraftMoveAsync(
+                rng, current, config.params, config.bandWidth, true, priorLogProb,
+            );
+        } else if (moveType === 'pruneGraft') {
+            outcome = await tryPruneGraftMoveAsync(
+                rng, current, config.params, config.bandWidth, false, priorLogProb,
+            );
+        } else if (moveType === 'treeScale') {
+            const { h_prime, logHastingsRatio: hr } = TreeScaling(rng, current, logScaleBound);
+            const newLL = logLikelihood(h_prime);
+            const newPrior = priorLogProb(h_prime);
+            const logAccept = hr + (newLL - currentLL) + (newPrior - currentPrior);
+            if (Number.isNaN(logAccept)) throw new Error(`TreeScaling returned NaN logAccept.`);
+            if (Math.log(rng()) < logAccept) {
+                outcome = { h_prime, accepted: true, proposed: h_prime, logHR: logAccept };
+                currentLL = newLL;
+                currentPrior = newPrior;
+            } else {
+                outcome = { h_prime: current, accepted: false, proposed: h_prime, logHR: logAccept };
             }
-        } catch (e) {
-            if (e instanceof NoTracebackPathError) continue;
-            throw e;
+        } else {
+            const bsResult = BranchSliding(rng, current);
+            if (!bsResult) {
+                throw new Error(`BranchSliding returned null (kernel/state invariant violation).`);
+            }
+            const newLL = logLikelihood(bsResult.h_prime);
+            const newPrior = priorLogProb(bsResult.h_prime);
+            const logAccept = bsResult.logHastingsRatio + (newLL - currentLL) + (newPrior - currentPrior);
+            if (Number.isNaN(logAccept)) throw new Error(`BranchSliding returned NaN logAccept.`);
+            if (Math.log(rng()) < logAccept) {
+                outcome = { h_prime: bsResult.h_prime, accepted: true, proposed: bsResult.h_prime, logHR: logAccept };
+                currentLL = newLL;
+                currentPrior = newPrior;
+            } else {
+                outcome = { h_prime: current, accepted: false, proposed: bsResult.h_prime, logHR: logAccept };
+            }
         }
 
-        if (proposed === null) continue;
-        if (!isValidHistory(proposed)) {
-            throw new Error(`runMCMCAsync: ${moveType} returned invalid history`);
-        }
-        if (Number.isNaN(logHR)) {
-            throw new Error(`runMCMCAsync: ${moveType} returned NaN logHR`);
+        // Length cap as post-acceptance reversion (mirrors mcmc-runner.ts:1126-1129).
+        if (outcome.accepted && !respectsLengthCap(outcome.h_prime)) {
+            outcome.accepted = false;
+            result.lengthCapRejections++;
         }
 
-        result.logHRs.push(logHR);
-        if (Math.log(rng()) < logHR) {
-            current = proposed;
-            currentLL = logLikelihood(current);
-            if (moveType === 'alignSubtree') result.acceptanceCounts.alignSubtree.accepted++;
-            else if (moveType === 'pruneGraftAlign') result.acceptanceCounts.pruneGraftAlign.accepted++;
+        if (outcome.logHR !== undefined) result.logHRs.push(outcome.logHR);
+        if (outcome.accepted) {
+            current = outcome.h_prime;
+            // TS/BS update {LL, prior} inline above.  AS/PGA/PG: refresh
+            // both caches here.
+            if (moveType !== 'treeScale' && moveType !== 'branchSlide') {
+                currentLL = logLikelihood(current);
+                currentPrior = priorLogProb(current);
+            }
+            result.acceptanceCounts[moveType].accepted++;
         }
         result.logLikelihoods.push(currentLL);
+        result.logPriors.push(currentPrior);
+
+        if (recordPerIter) {
+            result.perIterMoveType!.push(moveType);
+            result.perIterAccepted!.push(outcome.accepted);
+        }
+
+        // Thinning + burn-in: emit a thinned record every `thinning`
+        // iterations; discard the first `burnIn` thinned records.
+        if ((iter + 1) % thinning === 0) {
+            if (iter < burnIn) {
+                result.burnInRecords++;
+            } else {
+                result.logLikelihoodThinned.push(currentLL);
+                result.logPriorThinned.push(currentPrior);
+                if (recordSampled) result.sampledHistories.push(current);
+            }
+        }
+
+        if (config.onProposal) {
+            config.onProposal(h_pre, outcome.proposed, iter, moveType, outcome.accepted);
+        }
+        if (config.onSample) {
+            config.onSample(current, iter, moveType, outcome.accepted);
+        }
 
         if (config.progressInterval && config.onProgress
             && (iter + 1) % config.progressInterval === 0) {
+            const acc = result.acceptanceCounts;
             const totalAccepted =
-                result.acceptanceCounts.alignSubtree.accepted
-                + result.acceptanceCounts.pruneGraftAlign.accepted
-                + result.acceptanceCounts.pruneGraft.accepted;
+                acc.alignSubtree.accepted + acc.pruneGraftAlign.accepted + acc.pruneGraft.accepted
+                + acc.treeScale.accepted + acc.branchSlide.accepted;
             const totalProposed =
-                result.acceptanceCounts.alignSubtree.proposed
-                + result.acceptanceCounts.pruneGraftAlign.proposed
-                + result.acceptanceCounts.pruneGraft.proposed;
+                acc.alignSubtree.proposed + acc.pruneGraftAlign.proposed + acc.pruneGraft.proposed
+                + acc.treeScale.proposed + acc.branchSlide.proposed;
             config.onProgress(iter + 1, totalAccepted, totalProposed);
         }
     }
 
     result.finalHistory = current;
-    void PruneGraft; // referenced for the deferred branch above
     return result;
 }

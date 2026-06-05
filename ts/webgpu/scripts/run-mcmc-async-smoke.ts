@@ -53,18 +53,43 @@ async function main(): Promise<void> {
         .join(', ');
     console.log(`initial history: ${seqLengths}`);
 
+    // Per-iter callback exerciser (#153): ensure onSample fires every
+    // iter with a valid (h, iter, moveType, accepted) tuple.
+    let onSampleCalls = 0;
+    let onProposalCalls = 0;
     const startMs = Date.now();
     const result = await runMCMCAsync(initialHistory, {
         seed: 100,
-        numIter: 30,
-        moveWeights: { alignSubtree: 1.0, pruneGraftAlign: 0, pruneGraft: 0 },
+        numIter: 100,
+        // Exercise all five move types so #146 (AS/PGA/PG) and #147
+        // (TS/BS) are verified end-to-end through `runMCMCAsync`.
+        moveWeights: {
+            alignSubtree: 0.4, pruneGraftAlign: 0.2, pruneGraft: 0.1,
+            treeScale: 0.15, branchSlide: 0.15,
+        },
         asExpansionProb: 0.6,
         bandWidth: 12,
+        logScaleBound: 0.3,
         params,
-        progressInterval: 10,
+        // #151 length-cap exerciser: very loose (4× max-leaf) — just
+        // confirms the cap plumbing is alive without forcing rejections.
+        maxInternalSeqLenRatio: 4,
+        // #151 wall-clock cap exerciser.  Smoke runs in ~1s, so 60s is
+        // a non-trigger guard.
+        maxWallClockSeconds: 60,
+        // #152 trace plumbing: thin every 5 iters, discard records
+        // emitted before iter 10 (= the first 2 thinned records, at
+        // iter 4 and iter 9, since `iter < burnIn` is iteration-level
+        // per the sync runner's convention).
+        thinning: 5,
+        burnIn: 10,
+        recordPerIter: true,
+        progressInterval: 25,
         onProgress: (iter, acc, total) => {
             console.log(`  iter ${iter}: ${acc}/${total} accepted (${(acc/total*100).toFixed(1)}%)`);
         },
+        onSample: (_h, _iter, _mt, _acc) => { onSampleCalls++; },
+        onProposal: (_pre, _post, _iter, _mt, _acc) => { onProposalCalls++; },
     });
     const elapsedMs = Date.now() - startMs;
 
@@ -73,16 +98,18 @@ async function main(): Promise<void> {
         process.exit(1);
     }
 
-    const totalProposed = result.acceptanceCounts.alignSubtree.proposed
-        + result.acceptanceCounts.pruneGraftAlign.proposed
-        + result.acceptanceCounts.pruneGraft.proposed;
-    const totalAccepted = result.acceptanceCounts.alignSubtree.accepted
-        + result.acceptanceCounts.pruneGraftAlign.accepted
-        + result.acceptanceCounts.pruneGraft.accepted;
+    const ac = result.acceptanceCounts;
+    const totalProposed = ac.alignSubtree.proposed + ac.pruneGraftAlign.proposed
+        + ac.pruneGraft.proposed + ac.treeScale.proposed + ac.branchSlide.proposed;
+    const totalAccepted = ac.alignSubtree.accepted + ac.pruneGraftAlign.accepted
+        + ac.pruneGraft.accepted + ac.treeScale.accepted + ac.branchSlide.accepted;
 
     console.log(`\nFinal: ${totalAccepted}/${totalProposed} accepted in ${elapsedMs} ms`);
-    console.log(`  AS:  ${result.acceptanceCounts.alignSubtree.accepted}/${result.acceptanceCounts.alignSubtree.proposed}`);
-    console.log(`  PGA: ${result.acceptanceCounts.pruneGraftAlign.accepted}/${result.acceptanceCounts.pruneGraftAlign.proposed}`);
+    console.log(`  AS:  ${ac.alignSubtree.accepted}/${ac.alignSubtree.proposed}`);
+    console.log(`  PGA: ${ac.pruneGraftAlign.accepted}/${ac.pruneGraftAlign.proposed}`);
+    console.log(`  PG:  ${ac.pruneGraft.accepted}/${ac.pruneGraft.proposed}`);
+    console.log(`  TS:  ${ac.treeScale.accepted}/${ac.treeScale.proposed}`);
+    console.log(`  BS:  ${ac.branchSlide.accepted}/${ac.branchSlide.proposed}`);
     if (result.logLikelihoods.length > 0) {
         const first = result.logLikelihoods[0];
         const last = result.logLikelihoods[result.logLikelihoods.length - 1];
@@ -101,6 +128,53 @@ async function main(): Promise<void> {
             process.exit(1);
         }
     }
+
+    // #153 callback validation.
+    if (onSampleCalls !== 100 || onProposalCalls !== 100) {
+        console.error(`FAIL: callback counts (onSample=${onSampleCalls}, onProposal=${onProposalCalls}); expected 100 each`);
+        process.exit(1);
+    }
+    // #149 prior-trace presence.
+    if (result.logPriors.length !== 100) {
+        console.error(`FAIL: logPriors length ${result.logPriors.length}; expected 100`);
+        process.exit(1);
+    }
+    // #151 length-cap + wall-clock plumbing alive.
+    if (typeof result.lengthCapRejections !== 'number') {
+        console.error('FAIL: lengthCapRejections missing');
+        process.exit(1);
+    }
+    if (result.wallClockHit !== false) {
+        console.error(`FAIL: wallClockHit=${result.wallClockHit}; expected false in smoke`);
+        process.exit(1);
+    }
+    console.log(`  callbacks: onSample=${onSampleCalls}, onProposal=${onProposalCalls}, lengthCapRejections=${result.lengthCapRejections}`);
+
+    // #152 thinning + burnIn + recordPerIter validation.
+    // thinning=5, numIter=100 → 20 thinned records.  burnIn=2 → first 2
+    // discarded → 18 in sampledHistories + logLikelihoodThinned + logPriorThinned.
+    const expectedThinned = Math.floor(100 / 5) - 2;
+    if (result.sampledHistories.length !== expectedThinned) {
+        console.error(`FAIL: sampledHistories.length=${result.sampledHistories.length}, expected ${expectedThinned}`);
+        process.exit(1);
+    }
+    if (result.logLikelihoodThinned.length !== expectedThinned) {
+        console.error(`FAIL: logLikelihoodThinned.length=${result.logLikelihoodThinned.length}, expected ${expectedThinned}`);
+        process.exit(1);
+    }
+    if (result.burnInRecords !== 2) {
+        console.error(`FAIL: burnInRecords=${result.burnInRecords}, expected 2`);
+        process.exit(1);
+    }
+    if (!result.perIterMoveType || result.perIterMoveType.length !== 100) {
+        console.error(`FAIL: perIterMoveType.length=${result.perIterMoveType?.length}, expected 100`);
+        process.exit(1);
+    }
+    if (!result.perIterAccepted || result.perIterAccepted.length !== 100) {
+        console.error(`FAIL: perIterAccepted.length=${result.perIterAccepted?.length}, expected 100`);
+        process.exit(1);
+    }
+    console.log(`  trace: thinned=${result.sampledHistories.length} (burnIn=${result.burnInRecords}), perIter=${result.perIterMoveType.length}`);
 
     console.log('PASS: runMCMCAsync runs end-to-end with valid trajectories');
     process.exit(0);
