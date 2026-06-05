@@ -56,12 +56,20 @@ pub fn smide_log_forward_internal(
     if job.log_trans.len() != 25 {
         return Err(format!("log_trans.len() != 25 ({})", job.log_trans.len()));
     }
-    if job.log_match.len() != (job.lx as usize) * (job.ly as usize) {
+    // log_match has shape Lx × Ly; when either is 0, the kernel never
+    // reads it and the buffer can be any size ≥ 1 (wgpu rejects
+    // zero-sized buffers).  When both are positive, exact match
+    // required.
+    let log_match_expected = (job.lx as usize) * (job.ly as usize);
+    if log_match_expected > 0 && job.log_match.len() != log_match_expected {
         return Err(format!(
             "log_match.len() != lx*ly ({} != {})",
             job.log_match.len(),
-            (job.lx as usize) * (job.ly as usize)
+            log_match_expected
         ));
+    }
+    if log_match_expected == 0 && job.log_match.is_empty() {
+        return Err("log_match must be ≥ 1 element (wgpu rejects zero-sized buffers)".to_string());
     }
     if job.ly + 1 > WORKGROUP_SIZE {
         return Err(format!(

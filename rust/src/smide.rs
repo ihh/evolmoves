@@ -288,6 +288,101 @@ mod tests {
         assert_eq!(fwd.get_log_forward(), 0.0);
     }
 
+    /// Empty descendant (Ly = 0).  Only valid path is S → D^Lx → E.
+    /// Internal F[Lx, 0, E] = log_trans[S→D] + (Lx-1)·log_trans[D→D]
+    /// + log_trans[D→E].  Total adds logDelTotal (= Σ log_del[x_i] for
+    /// one-hot x) and logInsTotal = 0.
+    ///
+    /// This is exactly the boundary where i > 0 branches of the
+    /// recurrence fire but j > 0 branches don't — a classic spot for
+    /// off-by-one bugs in Pair-HMM Forward DPs.
+    #[test]
+    fn empty_descendant_path_is_S_to_Dx_to_E() {
+        let alphabet_size = 2;
+        let mut log_trans = [[NEG_INF; 5]; 5];
+        log_trans[STATE_S as usize][STATE_D as usize] = (0.1_f64).ln();
+        log_trans[STATE_D as usize][STATE_D as usize] = (0.3_f64).ln();
+        log_trans[STATE_D as usize][STATE_E as usize] = (0.1_f64).ln();
+        let log_sub = vec![(0.5_f64).ln(); alphabet_size * alphabet_size];
+        let log_ins = vec![(0.5_f64).ln(); alphabet_size];
+        let log_del = vec![(0.5_f64).ln(); alphabet_size];
+        let x: LogProfile = vec![
+            vec![0.0, NEG_INF], // sym 0
+            vec![NEG_INF, 0.0], // sym 1
+            vec![0.0, NEG_INF], // sym 0
+        ];
+        let y: LogProfile = Vec::new();
+        let env = FullEnvelope::new(3, 0, 5);
+        let fwd = SmideForwardMatrix::new(
+            log_trans,
+            &log_sub,
+            &log_ins,
+            &log_del,
+            &x,
+            &y,
+            &env,
+            alphabet_size,
+        );
+        // Internal: log(0.1) + 2·log(0.3) + log(0.1).
+        let expected_internal = (0.1_f64).ln() + 2.0 * (0.3_f64).ln() + (0.1_f64).ln();
+        // logDelTotal: 3 × log(0.5).
+        let expected_log_del_total = 3.0 * (0.5_f64).ln();
+        let expected = expected_internal + expected_log_del_total;
+        let got = fwd.get_log_forward();
+        assert!(
+            (got - expected).abs() < 1e-12,
+            "got {got}, expected {expected}, diff {}",
+            (got - expected).abs(),
+        );
+        // Sanity: F[Lx, 0, M] and F[Lx, 0, I] must be -∞.
+        assert_eq!(fwd.get_log_f(3, 0, STATE_M), NEG_INF);
+        assert_eq!(fwd.get_log_f(3, 0, STATE_I), NEG_INF);
+    }
+
+    /// Empty ancestor (Lx = 0).  Only valid path is S → I^Ly → E.
+    /// Symmetric to `empty_descendant_*` — guards the j > 0 branches.
+    #[test]
+    fn empty_ancestor_path_is_S_to_Iy_to_E() {
+        let alphabet_size = 2;
+        let mut log_trans = [[NEG_INF; 5]; 5];
+        log_trans[STATE_S as usize][STATE_I as usize] = (0.1_f64).ln();
+        log_trans[STATE_I as usize][STATE_I as usize] = (0.3_f64).ln();
+        log_trans[STATE_I as usize][STATE_E as usize] = (0.1_f64).ln();
+        let log_sub = vec![(0.5_f64).ln(); alphabet_size * alphabet_size];
+        let log_ins = vec![(0.5_f64).ln(); alphabet_size];
+        let log_del = vec![(0.5_f64).ln(); alphabet_size];
+        let x: LogProfile = Vec::new();
+        let y: LogProfile = vec![
+            vec![0.0, NEG_INF], // sym 0
+            vec![NEG_INF, 0.0], // sym 1
+        ];
+        let env = FullEnvelope::new(0, 2, 5);
+        let fwd = SmideForwardMatrix::new(
+            log_trans,
+            &log_sub,
+            &log_ins,
+            &log_del,
+            &x,
+            &y,
+            &env,
+            alphabet_size,
+        );
+        // Internal: log(0.1) + log(0.3) + log(0.1) (= S→I + I→I + I→E).
+        let expected_internal = (0.1_f64).ln() + (0.3_f64).ln() + (0.1_f64).ln();
+        // logInsTotal: 2 × log(0.5).
+        let expected_log_ins_total = 2.0 * (0.5_f64).ln();
+        let expected = expected_internal + expected_log_ins_total;
+        let got = fwd.get_log_forward();
+        assert!(
+            (got - expected).abs() < 1e-12,
+            "got {got}, expected {expected}, diff {}",
+            (got - expected).abs(),
+        );
+        // Sanity: F[0, Ly, M] and F[0, Ly, D] must be -∞.
+        assert_eq!(fwd.get_log_f(0, 2, STATE_M), NEG_INF);
+        assert_eq!(fwd.get_log_f(0, 2, STATE_D), NEG_INF);
+    }
+
     /// Tiny 1×1 case: a single match with deterministic emissions.  The
     /// Forward should equal the path probability.
     #[test]
