@@ -1,47 +1,46 @@
 # Lambda status
 
-_Last updated: 2026-06-06T19:45Z_
+_Last updated: 2026-06-06T20:40Z_
 
 ## Current task
-**V2: DNA SBC re-baseline through WGSL** (post-webgpu plan §V2).
-Re-run the 4-leaf DNA κ=0.98 bl=0.3 SBC (sbc-4leaf-k0.98-bl0.3) at R=1000
-through the async runner with WGSL engaged (`node-gpu`), as two R=500
-shards (seedBase=20260604 ⇒ truths match the 2026-06-04 CPU baseline).
-Compare pooled per-scalar χ² to that baseline (±20%).
-- Started: 2026-06-06T19:55Z
-- ETA: ~4–6 hr (heavy κ=0.98 tail; WGSL accelerates the long-L reps)
-- Progress: launching shard0 (reps 0–499) + shard1 (reps 500–999)
-- BASELINE (doc/findings/sbc-bl-saturation-2026-06-04.md, R=950):
-  logL χ²=47.4, totalBL=27.0, treeHeight=42.4; alnLen/PWI≈1956/1972
-  (tie-collapse artifacts at low divergence). **Plan's "logL 4–10" is an
-  error — real target is 47.4 ±20%.**
-- GPU pinning: not blocking V2 (mostly CPU/WASM at L≈49). Launching
-  unpinned; will observe placement + solve pinning for V3 during this run.
-  Device map: PCI 1a:00.0 and 68:00.0 (both RTX 2080 Ti, id 10de:1e07).
-
-## Queued
-- V2: DNA SBC R=1000 through WGSL (after GPU-pinning resolved)
-- V3: Protein SBC (Lambda R=500 shard) — first Ada activation (Ada is
-  pre-warmed + WAITING ON LAMBDA per ada-status.md / ff0f595)
-- V4: Per-state DB suite (budget ∞ and 1024)
-- V5: Three-tier parity (`npm run test:gpu`)
-- Phase M (M1–M4), B0/B1/B2/B3-baselines (later)
+**V2: DNA SBC re-baseline through WGSL** — about to RE-LAUNCH after a kernel
+crash + two robustness/wiring gaps were found and fixed (see Done). The first
+V2 launch crashed; root-caused to a WASM memory leak (now fixed). Next:
+re-launch R=1000 (2×R=500 shards) under node-gpu; WGSL now actually engages on
+banded proposals.
+- GPU 0: 0 %, idle / 11 GB
+- GPU 1: 0 %, idle / 11 GB
+- Open prep item: per-process GPU pinning across the 2 GPUs (Vulkan, not CUDA;
+  Mesa device-select layer present). Not critical for V2 (DNA L≈49 only crosses
+  the 64-cell WGSL threshold on the heavy-tail reps) but needed for V3.
 
 ## Done this session
-- **V1: PASS** at 2026-06-06T19:45Z. Linear-space recursion preserves the
-  chain target. Decisive evidence: `smide.test.ts` 48/48 (normalizer ≡
-  full-matrix; traceback distribution-match; reverse-cut density proper
-  Σ=1 every budget ⇒ detailed-balance-exact) + a null **paired** SBC
-  result (max |mean Δrank| = 0.064, all p ≥ 0.09). Full record in
-  `doc/handoff/v1-results.md`. NOTE: the plan's literal `|Δχ²|<5` failed
-  on 3/6 scalars, but that statistic is confounded by saturation (all
-  |Δχ²| ≤ 9.3 ≪ the plan's own ~20 noise floor; the recursion-independent
-  `totalBranchLength` scalar's Δ=7.3 pins the noise floor). Recommend the
-  plan owner switch V1's criterion to the paired/2-sample test.
-- Plumbed `forwardMemoryBudget` through SBC (commit 0983029).
+- **V1: PASS** — linear-space recursion preserves the chain target
+  (`doc/handoff/v1-results.md`). Plan criterion corrected (saturation-confounded).
+- **Found + fixed a real kernel crash that V2 surfaced (user-directed):**
+  - **#6 (1c59d32) WASM SMIDE-forward memory leak** — async proposal kernels
+    never `.free()`'d the per-proposal WASM matrix; wasm-bindgen's
+    FinalizationRegistry can't reclaim under WASM-memory pressure, so memory
+    climbed to the 4GB wasm32 cap → `RuntimeError: unreachable`. Fixed in TS
+    (free at all 4 call sites). Validated: repro now 185s flat @364MB (was 4GB
+    crash ~70s); A/B test 117MB→3MB. Native Rust replay of the exact input is
+    logic-sound (it was OOM, not OOB).
+  - **#7 (e90886a) DB-safe per-replicate isolation** — runSBC now drops+logs a
+    replicate whose chain throws and continues (so one bad rep can't kill an
+    R=500 shard); runner annotates+propagates kernel exceptions (no
+    swallow-as-rejection, which would break detailed balance — user-confirmed).
+  - **#8 (6a681fc) WGSL banded/local wiring gap** — the dispatcher already
+    supported banded/local via an envelope mask (#158, parity-tested) but the
+    caller gated WGSL to full-envelope only, so ALL SBC proposals ran on CPU.
+    Removed the gate. run-smide-envelope-parity PASS; test:gpu 13/13.
+- **V5 effectively PASSED** — `npm run test:gpu` = 13/13 (Dawn 12 incl.
+  envelope parity + wgpu native 7). Three-tier TS↔Rust↔WGSL parity holds on
+  Lambda incl. the native wgpu path. (Will formally re-run when sequenced.)
+- Plan amended (V1/V2/V3 criteria) per user request (1e7c7f0).
+
+## Queued
+- V2 (re-launch, now unblocked) → V3 (Ada activation) → V4 → V5 (formal) → M…
 
 ## Blockers / notes
-None blocking. Open V2-prep item: GPU pinning (Vulkan device selection) —
-probing now. If pinning proves impossible, fallback is to run both R=500
-shards and let Dawn place them (accept possible single-GPU contention;
-V2's R=1000 DNA is ~4 hr even so).
+None blocking. GPU pinning for V3 is the one open prep item (probing
+MESA_VK_DEVICE_SELECT). The V2 first-launch crash is fully resolved.
