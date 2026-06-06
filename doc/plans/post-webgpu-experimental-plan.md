@@ -154,13 +154,63 @@ experiment — re-run after every kernel change.
 If V3 fails specifically at protein scale, fix the bug and re-run
 V1–V5 in order.
 
-## Phase M — Tuning the mixing  (~1 week, **$0 AWS**)
+## Phase M — Tuning the mixing  (~24 hr wall-clock with both boxes, **$0 AWS**)
 
-Two parallel tracks: replica/length-cap followups on Lambda, LHS
-hyperparam sweep on Ada.  No dependency between them; they can run
-concurrently.
+Three sub-phases.  M1 (diagnostic upgrades) is code-only and gates
+M3 (the hyperparam screen) — you can't tune for "fast convergence"
+if your convergence test under-detects non-convergence.  M2
+(replica-ladder protein followup) and the M1 code work run in
+parallel: M1 doesn't tie up the GPU, so the Lambda agent can
+interleave it with M2 or with V-phase tasks running in the
+background.
 
-### M1. Replica-ladder Phase E protein followups  (Lambda, ~12 hr)
+**The figure of merit throughout Phase M is ESS_LL/sec** —
+effective sample size of the log-likelihood trace divided by
+wall-clock seconds.  Combines mixing rate (numerator) with per-iter
+cost (denominator) into a single number.  The mcmc-runner already
+tracks `wallClockByMoveType` (sum + sumOfSquares per move), so we
+can decompose ESS_LL/sec into per-move-type contributions: faster
+moves get more iterations per second; higher-impact moves
+contribute more samples per iteration; the product is what
+matters.
+
+### M1. Burn-in + convergence diagnostic upgrades  (any agent, ~1 day, no compute)
+
+**Goal.** Make the convergence diagnostics trustworthy enough that
+M3's tuning results are interpretable.  Without this, M3 risks
+selecting hyperparameter settings that *look* converged but aren't.
+
+**Procedure.** Add to `ts/diagnostics.ts`:
+
+- **Geweke sliding-window burn-in test.**  For each scalar trace,
+  compare the mean of the first 10% to the mean of the last 50%
+  via a t-statistic; flag the trace as not-yet-stationary if
+  `|t| > 2` (per Geweke 1992; equivalent BEAST diagnostic).
+- **Vats-Knudson 2021 multivariate R̂.**  Replaces the existing
+  1992 Gelman-Rubin variance estimator.  Single-chain-usable and
+  more reliable on heavy-tailed posteriors than the classical
+  form.  Per `competitive-platform-roadmap.md` §F1.4.
+- **Auto-burn-in.**  Chop the trace at the first iteration where
+  Geweke says "stationary from here forward".  Falls back to
+  `drop first 10%` if no stationary region detected.  Opt-in via
+  `--auto-burn-in`.
+- **Alignment-trace ESS** as a first-class diagnostic output.
+  Existing `diagnostics.ts` has the symmetric-difference-
+  autocorrelation primitive; just needs to be wired through the
+  trace + reported per chain.
+
+Validate against the existing 4-leaf DNA κ=0.98 fixture (where we
+know what the converged answer looks like) and on the bimodal
+direct-repeat fixture (where we know what *non*-convergence looks
+like).
+
+**Pass criterion.** Geweke flags non-convergence on a chain that's
+been deliberately truncated mid-burn-in; clears it on a chain past
+the known stationary point.  Vats-Knudson R̂ matches the classical
+form to within ~5% on well-mixed chains and diverges (higher value)
+on heavy-tailed cases where the classical form is over-optimistic.
+
+### M2. Replica-ladder Phase E protein followups  (Lambda, ~12 hr)
 
 **Goal.** Resume the paused Phase E (task #96, in_progress) at
 protein scale, now that GPU kernels make it affordable.  Test
@@ -189,43 +239,135 @@ the same as memory `project_replica_value_likely_at_scale` predicted:
 replica machinery is overhead-only at this scale too.  E.4 should
 match E.1 within Monte Carlo noise.
 
-### M2. LHS hyperparam sweep over move weights + envelope  (Ada, ~36 hr)
+### M3. Multi-stage hyperparam screen on simulated controls  (Ada or Lambda, ~10-12 hr; depends on M1)
 
-**Goal.** Find the hyperparameter setting that maximises
-ESS-per-second on a representative 8-leaf protein fixture, before
-running BAliBASE.
+**Goal.** Find the hyperparameter setting that maximises ESS_LL/sec
+across a span of fixture sizes, with explicit universality checks.
 
-**Procedure.** Latin hypercube design over:
+Simulated controls beat real-data fixtures here because the
+simulator gives us truth, so we can score pTopo (posterior
+probability on the true topology) directly and don't need to
+proxy via BAli-Phy posterior.  BAliBASE and Pfam stay held-out
+for Phases B0 and B.
 
-- `weight-align` ∈ [1, 10]
-- `weight-spra` ∈ [0.5, 5]
-- `weight-spr` ∈ [0.5, 5]
-- `weight-scale` ∈ [0.25, 2]
-- `weight-slide` ∈ [0.5, 4]
-- `expansion-prob` ∈ [0.4, 0.8]
-- `band-width` ∈ {12, 20, 32, 48}
+**Fixture set (all 4-leaf protein LG simulations unless noted):**
 
-64 design points × R=4 chains × 5000 iter each.  Fixture: 8-leaf
-protein, treeHeight 1.5, L_leaf simulator-drawn ≤ 200.
+| Fixture | $L_{\mathrm{leaf}}$ | treeHeight | nLeaves | Role |
+|---|---|---|---|---|
+| F-easy   | ~80   | 0.5 | 4  | Sanity baseline |
+| F-std    | ~150  | 1.0 | 4  | Main discriminating fixture |
+| F-hard   | ~250  | 2.0 | 4  | Stress: heavy indels, multimodal alignments |
+| F-big    | ~150  | 1.0 | 8  | Tree-size interaction (see also #7 below) |
+| F-holdout (Stage 3 only) | ~150 | 1.0 | 12 | Universality check |
 
-Run 4 chains per design point in parallel on Ada (2 GPUs × 2 jobs
-per GPU = 4 concurrent).  64 design × 4 chains = 256 chains; at ~30
-min per chain → 64 chain-hours per GPU = 32 hours.
+**Stage 1 — coarse screen (~2 hr).**  Plackett-Burman-style
+fractional factorial: **12 design points** at the 7 hyperparameters,
+each at high/low.  Fixture: F-std only.  R=2 chains × 2000 iter
+(short).  Output: marginal effect per axis, sorted by |effect| /
+chain-to-chain noise.  Throw out dimensions whose effect on
+ESS_LL/sec is within the noise floor.  Typically reduces 7 axes to
+2-3.  **Subtree-expansion × tree-size interaction** (question 7) is
+captured automatically: if `subtreeExpansionProb` survives Stage 1
+on F-std, it goes into Stage 2 and gets tested across F-easy,
+F-std, F-hard, F-big — the latter being the 8-leaf fixture that
+should reveal any "bigger-tree benefit" of expanded subtrees.
 
-**Output.** Pareto frontier of ESS_LL/sec vs ASDSF.  Top 3 design
-points carried forward to Phase B.
+**Stage 2 — focused sweep (~6-8 hr).**  On the 2-3 surviving axes,
+a 5×5 (or 4×4×4) grid.  R=4 chains × 5000 iter each.  Run on F-easy
++ F-std + F-hard + F-big.  Output ranked by ESS_LL/sec **and** by
+pTopo against simulator truth; take top 3 candidates on the joint
+Pareto frontier (no dominated points).
 
-### M3. Adaptive operator scaling (deferred)
+**Stage 3 — robustness check (~2-4 hr).**  Top 3 finalists on
+F-holdout (12-leaf).  Pass criterion: the ranking shouldn't change.
+If it does, hyperparams are NOT universal; flag explicitly, pick
+the most robust (smallest variance in rank across fixtures), and
+mark "tuning is fixture-sensitive at this scale; adaptive M-extension
+worth doing" as a deferred task.
 
-The Roberts-Rosenthal adaptive-scaling pass (F5.6 in
-`competitive-platform-roadmap.md`) is genuinely new work and not
-required for Phase B.  Skip for now; revisit after BAliBASE results
-land.
+### M4. DEG-exclusion test  (Lambda or Ada, ~half day code + ~4 hr experiment)
+
+**Goal.** Test the hypothesis that the DEG variant of AlignSubtree
+— aligning to a dangling internal node with no siblings, whose
+parent is informed only by random evolution from the grandparent
+— is mixing-fragile enough to be worth excluding.  Concern raised
+in memory `project_deg_iter_log_h2_mismatch_2026_05_29` (root-caused
+2026-05-30, fix landed) but the *productivity* of DEG iterations
+in the chain was never directly measured post-fix.
+
+**Procedure.**
+
+1. Add `excludeDegRewindCuts: boolean` to MCMC config; when true,
+   `AlignSubtreeRewindSplits` skips DEG cuts and rejects the
+   proposal if no STD cut is available for the sampled subtree.
+2. Verify DB still holds: re-run the existing per-state DB
+   diagnostic suite (`ts/__tests__/_stat_per_state_db.test.ts`) on
+   the bimodal direct-repeat fixture with `excludeDegRewindCuts =
+   true`.  Pass = zero visit-ratio violations.
+3. Run the comparison: F-std + F-hard, each at R=4 chains × 5000
+   iter, default vs DEG-excluded.  Report ESS_LL/sec, pTopo, and
+   the rejection-rate increase (DEG-only-subtrees become rejects).
+
+**Interpretation.**
+
+- If DEG-excluded mixes *faster* on F-hard (where the concern is
+  sharpest), the fragility hypothesis is supported; either keep
+  DEG-excluded as default, or develop a more careful DEG variant.
+- If DEG-excluded mixes *slower* or wastes too many proposals
+  via the rejection path, DEG is paying its way and the worry is
+  unfounded.
+- If neutral, document and move on.
+
+Cost is small relative to the rest of Phase M and the answer is
+useful regardless of direction.  Schedule after M3 so we know which
+hyperparameter setting to use for the comparison.
 
 ---
 
-**Phase M gate: M1 finished + M2 top-3 hyperparameter sets
-identified.**  Phase B uses those settings.
+**Phase M gate: M1 + M2 done; M3 top-3 hyperparameter sets
+identified; M4 result documented.**  Phase B0 (intermediate Pfam
+check) and Phase B (BAliBASE) use the top-3 settings.
+
+## Phase B0 — Intermediate Pfam validation  (Ada or Lambda, ~6-8 hr, **$0 AWS**)
+
+**Goal.** Bridge the simulated-control tuning of Phase M to the
+real-data accuracy benchmark of Phase B *without* spending BAliBASE
+evaluation budget.  Pfam answers "does the M3-tuned setting
+transfer to real protein domains" using a clan-aware split whose
+training subset deliberately excludes any sequence with BAliBASE
+overlap.
+
+**Resource.** `~/bio-datasets/data/pfam/seed/splits/v1.json` on
+ada and lambda; this is a clan-aware Pfam-Seed split whose
+training partition excludes BAliBASE-overlapping families.  The
+manifest is local to this repo too; the actual sequence data is
+fetched by `~/bio-datasets/scripts/` rather than tracked in this
+repo.
+
+**Procedure.**
+
+1. Sample 8-12 Pfam families from the training-split manifest
+   spanning small (L≈80) / medium (L≈150) / large (L≈250) and
+   shallow / deep clans.
+2. For each family, run M3's top hyperparameter setting at 4
+   chains × 10⁶ iter.
+3. Score against Pfam's existing seed-alignment annotation (SP /
+   CS, same metrics as BAliBASE).  Use as a baseline-quality check
+   only — not a definitive accuracy claim.
+
+**Pass criterion (informative).** SP score on the held-out Pfam
+families should be in the same ballpark (≥ 0.7 of the SP achieved
+on simulated F-std at the same hyperparameter setting).  Big drops
+flag a simulator/real-data mismatch we'd otherwise discover only
+when Phase B numbers came in.
+
+**Fall-through.** If the M3 setting visibly underperforms on Pfam,
+that's information *before* committing to BAliBASE: either the
+M3 fixture set was unrepresentative (in which case re-run M3 Stage
+2 with a Pfam-derived fixture instead of F-std, then re-Stage-3 on
+the same holdout), or there's a real-vs-simulated artifact in the
+likelihood model (e.g. LG matrix being a worse fit on diverged
+Pfam clans than on the simulator).  Diagnose before launching B.
 
 ## Phase B — BAliBASE alignment accuracy  (~5 days, **$0 AWS**)
 
@@ -357,34 +499,67 @@ if patient (use Lambda + Ada), **$15–50** if hurried (g5 fan-out).
 ## Sequencing summary
 
 ```
-Day 0 (Lambda):     V1 V2     (~5 hr)
-Day 1 (Lambda):     V3 V4 V5  (~30 hr; mostly V3 overnight)
-Day 2 (Lambda):     M1        (~12 hr)
-Day 2 (Ada starts): M2        (~36 hr in parallel with M1)
-Day 4 (Ada):        B1        (~1 day)
-Day 5 (both):       B2        (~1.5 days, split across both boxes)
-Day 7 (Ada):        B3        (~3 days)
-Day 10 (macOS):     B4        (~1 day, writeup)
+Day 0 (Lambda):     V1 V2                          (~5 hr)
+Day 1 (Lambda):     V3 V4 V5                       (~30 hr; mostly V3 overnight)
+Day 2 (Lambda):     M2 (~12 hr) + M1 code in parallel
+Day 2 (Ada starts): M1 finalisation + Pfam fetch   (~1 day; M1 code is shared)
+Day 3 (Ada):        M3 stages 1+2 (~8-10 hr)       (Lambda picks up M4 ~half day)
+Day 4 (Ada):        M3 stage 3 + B0 (~6-8 hr each, sequential)
+Day 5 (Ada):        B1 (~1 day, no compute)
+Day 6 (both):       B2                              (~1.5 days, split across both)
+Day 8 (Ada):        B3                              (~3 days)
+Day 11 (macOS):     B4                              (~1 day, writeup)
 ```
 
-**Total: ~11 days end-to-end, $0 AWS budget consumed**, assuming
-both boxes are running and no rerun is required.  Rerun budget:
-add ~3 days for one V3 or M2 do-over.
+**Total: ~12 days end-to-end, $0 AWS budget consumed**, with both
+boxes running.  Single-box (Lambda only) variant: ~22 days because
+M3 / B2 / B3 go serial.  Rerun budget: add ~3 days for one V3 or
+M3 do-over.
 
-## Open questions for the user (please flag before starting)
+## Agent ownership matrix (clear separation per user §1)
 
-1. Is `ada` reachable as a host the user can ssh into and start a
-   Claude session?  If not, all work goes serial on Lambda and the
-   total wall-clock doubles (~22 days) but the plan is otherwise
-   unchanged.
-2. Pfam vs BAliBASE for Phase B: the original plan mentioned a
-   "Pfam 8-leaf hyperparam sweep" (task #120).  Pfam is a domain
-   database; BAliBASE is a structural-alignment benchmark.  This
-   plan does BAliBASE because that's the standard alignment-
-   accuracy benchmark.  If the user wanted Pfam specifically for
-   the hyperparam sweep (M2), let me know — the harness is
-   different.
-3. The protein substitution matrix choice (LG, WAG, JTT) for Phase
-   V3 and M.  LG is the modern default; the existing code path uses
-   it via `experiments/oracle/` infrastructure (memory
-   `feedback_apply_replica_exchange_lesson`).  Confirm before V3.
+| Phase | Owner | Why this owner |
+|---|---|---|
+| V1–V5 | **Lambda** | GPU-validated, dev-loop muscle memory, has tkf-gpu creds |
+| M1 (diagnostics code) | **Lambda OR macOS** | Code-only, no compute; can interleave with M2 or run on macOS |
+| M2 (replica-ladder) | **Lambda** | Continues V-phase momentum |
+| M3 (hyperparam screen) | **Ada** | Memory-heavy (8-leaf, 12-leaf protein); 48 GB VRAM matters |
+| M4 (DEG-exclusion) | **Lambda** | Self-contained, small scale; fits Lambda's stride |
+| B0 (Pfam intermediate) | **Ada** | Already has Pfam data + manifest |
+| B1 (BAliBASE harness) | **Ada** | Code-only; setup work |
+| B2 (RV11 4-leaf) | **Lambda + Ada split** | Families distribute trivially |
+| B3 (RV12 full) | **Ada** | Long chains; needs A6000 VRAM |
+| B4 (writeup) | **macOS** | No compute; aggregation + plotting |
+
+**Non-overlap rule.** Any compute task in this matrix is owned by
+exactly one agent at a time.  Code-only tasks (M1, B1, B4) can be
+done by any agent, but the owner *of record* claims the task before
+starting via the project task system (`owner: lambda` etc.).
+
+## Resolved questions
+
+1. **Is `ada` reachable?** Yes — `ada.biowiki.org`, 2FA-gated, has
+   Claude installed; user starts a session locally there.  Plan
+   accommodates both-boxes-active.
+2. **Pfam vs BAliBASE.** BAliBASE is for accuracy benchmarking only
+   (Phase B; held-out).  Pfam is used for the intermediate Phase B0
+   validation (real-data sanity check on the M3-tuned setting).
+   Hyperparameter tuning (M3) uses simulated controls — that's the
+   regime where we have truth.
+3. **Protein matrix.** LG is the default everywhere (V3, M, B0, B).
+   No further confirmation needed.
+
+## Notes on questions raised during plan revision
+
+- **ESS_LL/sec is the M3 figure of merit.**  Numerator: ESS of the
+  log-likelihood trace (already in `diagnostics.ts`).  Denominator:
+  wall-clock seconds.  Per-move-type decomposition available via
+  `trace.wallClockByMoveType` × per-move acceptance rate × the
+  contribution of that move to the LL-trace autocorrelation.
+- **Subtree-expansion × tree-size interaction** is captured in M3
+  Stage 2 by including F-big (8-leaf) alongside the 4-leaf
+  fixtures.  If `subtreeExpansionProb` survives Stage 1 screening,
+  Stage 2 reveals whether its optimum shifts with nLeaves.
+- **DEG-exclusion** is its own small experiment (M4) rather than
+  baked into M3, because the DB-validity check (`per_state_db.test.ts`
+  re-run) must precede any chain-level claim.
