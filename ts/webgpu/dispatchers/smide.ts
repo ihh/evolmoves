@@ -101,10 +101,12 @@ function gpuFloat(v: number): number {
     return v < -1e30 ? -Infinity : v;
 }
 
-/** SMIDE Forward via WGSL Pattern B.  Full envelope only (banded/local
- *  fall through to the WASM path).  Returns null when WGSL is
- *  unavailable, the workload is below the dispatch-amortisation
- *  threshold (per webgpu-port.md §8), or the envelope is banded/local. */
+/** SMIDE Forward via WGSL Pattern B.  Handles full, banded AND local
+ *  envelopes (#158): full keeps the use_mask=0 fast path (no mask reads);
+ *  banded/local build an exact per-(i,j,state) mask from MakeEnvelope
+ *  (parity: run-smide-envelope-parity.ts).  Returns null when WGSL is
+ *  unavailable or the workload is below the dispatch-amortisation
+ *  threshold (per webgpu-port.md §8), so the caller falls back to WASM/TS. */
 export async function smideForwardWebGPU(
     jointHMM: TKF92JointPairHMM,
     x: LogProfile,
