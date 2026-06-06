@@ -324,3 +324,49 @@ gapBlockFixture('numerator_8x8', 0.2, 0.21, 0.6, 0.3, 0.4, numeratorAnchors, Tri
 // Denominator anchor set {MM} (ID Schur-eliminated by TriadElim).
 const denominatorAnchors = new Set<TriadStateIndex>([TriadStateIndex.MM]);
 gapBlockFixture('denominator_5x5', 0.1, 0.105, 0.5, 0.4, 0.5, denominatorAnchors, TriadStateIndex.SS, TriadStateIndex.MM, 5, 5);
+
+// --- TKF92 triad transition matrix (#175) ----------------------------
+// The full 13×13 log-transition matrix of `new TriadHMM(params, ellY, ellZ)`,
+// the f64 reference for the Rust port (rust/src/tkf92.rs) + #162 WGSL kernel.
+function triadTransitionFixture(
+    caseName: string, lambda: number, mu: number, r: number,
+    ellY: number, ellZ: number, tempIndel?: number,
+) {
+    const dna: Alphabet = ['A', 'C', 'G', 'T'];
+    const mapping = createDummyAlphabetMapping(dna);
+    const sub = new DenseRateMatrix(mapping);
+    for (let i = 0; i < 4; i++)
+        for (let j = 0; j < 4; j++)
+            if (i !== j) sub.setRate(i, j, 0.1);
+    sub.setNegativeDiagonal();
+    const params = { sub, indel: { lambda, mu, r }, temperatureIndel: tempIndel } as TKF92Params;
+    const triad = new TriadHMM(params, ellY, ellZ);
+    const N = 13;
+    const tLog: number[] = [];
+    for (let i = 0; i < N; i++)
+        for (let j = 0; j < N; j++)
+            tLog.push(triad.tLog[i][j]);
+    const fixture = {
+        kernel: 'tkf92_triad',
+        case: caseName,
+        params: { lambda, mu, r, ellY, ellZ, tempIndel: tempIndel ?? 1, numStates: N },
+        outputs: { tLog },
+    };
+    const replacer = (_k: string, v: unknown): unknown => {
+        if (typeof v !== 'number') return v;
+        if (v === -Infinity) return '-Infinity';
+        if (v === Infinity) return 'Infinity';
+        if (Number.isNaN(v)) return 'NaN';
+        return v;
+    };
+    const out = path.join(OUT_DIR, `tkf92_triad__${caseName}.json`);
+    fs.writeFileSync(out, JSON.stringify(fixture, replacer, 2));
+    console.log(`wrote ${out}  (tLog[MM][MM]=${triad.tLog[2][2].toFixed(4)})`);
+}
+
+triadTransitionFixture('basic', 0.1, 0.105, 0.5, 0.4, 0.5);
+triadTransitionFixture('r0', 0.1, 0.105, 0.0, 0.3, 0.7);
+triadTransitionFixture('highr', 0.2, 0.25, 0.8, 0.6, 0.2);
+triadTransitionFixture('tempered', 0.1, 0.12, 0.4, 0.5, 0.5, 1.5);
+triadTransitionFixture('tiny_t', 0.1, 0.105, 0.5, 1e-7, 1e-7);
+triadTransitionFixture('asymmetric', 0.15, 0.3, 0.3, 0.1, 2.0);

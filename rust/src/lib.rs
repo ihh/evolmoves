@@ -40,6 +40,7 @@ pub mod math;
 pub mod sequence;
 pub mod smide;
 pub mod submat;
+pub mod tkf92;
 pub mod tree;
 pub mod triad_gap_block;
 
