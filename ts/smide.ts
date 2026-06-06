@@ -551,9 +551,16 @@ export class SmideForwardMatrix {
    * states based on their forward probabilities and transition probabilities.
    * 
    * @param uniformRng - Random number generator for sampling
+   * @param opts.memoryBudget - When finite, sample the path in linear strip
+   *   memory via {@link smideForwardTracebackLinearSpace} instead of reading
+   *   off this full O(SMIDE·Lx·Ly) matrix: subrectangles of ≤ `memoryBudget`
+   *   envelope cells fall back to a one-shot traceback, larger ones are M/D
+   *   row-cut and recursed.  The default (`Infinity`) keeps the legacy full-
+   *   matrix traceback, which is bit-identical for SBC reproducibility.
+   *   Both draw from the same conditional posterior over paths.
    * @returns Object containing the sampled state path and its log probability
    * @throws Error if no valid traceback path is found
-   * 
+   *
    * @example
    * ```typescript
    * const rng = () => Math.random();
@@ -562,14 +569,18 @@ export class SmideForwardMatrix {
    * console.log('Log probability:', result.logProb);
    * ```
    */
-  traceback(uniformRng: RandomNumberGenerator): { path: StatePath, logProb: Real } {
-    return smideTraceback(
-      this.x.length,
-      this.y.length,
-      (i, j, s) => this.getLogF(i, j, s),
-      this.logTrans,
-      uniformRng,
-    );
+  traceback(uniformRng: RandomNumberGenerator, opts?: { memoryBudget?: number }): { path: StatePath, logProb: Real } {
+    const budget = opts?.memoryBudget ?? Infinity;
+    if (budget === Infinity) {
+      return smideTraceback(
+        this.x.length,
+        this.y.length,
+        (i, j, s) => this.getLogF(i, j, s),
+        this.logTrans,
+        uniformRng,
+      );
+    }
+    return smideForwardTracebackLinearSpace(this.hmm, this.x, this.y, this.envelope, uniformRng, budget);
   }
  
   /**
@@ -779,6 +790,275 @@ export function forwardLikelihoodLinearSpace(
     if (Lx === 0 && Ly === 0) terms.push(lt[S][E]);
     const logForward = logSumExp(terms);
     return logForward + logDelTotal + logInsTotal;
+}
+
+
+// ============================================================
+// Linear-space stochastic Forward sampling — \linearspacetraceback
+// (LaTeX §3.5.5).  Exact posterior path samples (same conditional
+// distribution as smideTraceback) in O(SMIDE · min(Lx,Ly)) rolling-strip
+// memory + O(budget) base-case memory, via Hirschberg-style M/D-cut divide
+// and conquer.  The recursion itself only ever cuts by row; the spec's
+// "cut the longer axis" is obtained by orienting the longer sequence onto
+// the row axis once at the top (transposeSmideHMM), so the row-cut strips
+// always roll over the shorter axis — no separate column-strip DP needed.
+// ============================================================
+
+const _S = SmideStateIndex.SmideStateS, _M = SmideStateIndex.SmideStateM,
+      _I = SmideStateIndex.SmideStateI, _D = SmideStateIndex.SmideStateD,
+      _E = SmideStateIndex.SmideStateE;
+
+interface SmideLinSpaceCtx {
+    Lx: Integer; Ly: Integer;
+    lt: Real[][];                              // log transition matrix
+    env: AlignmentEnvelope;
+    lm: (i: Integer, j: Integer) => Real;      // log-match emission of M at (i+1,j+1)
+}
+
+// Precompute shared by all strip/subrect DPs (mirrors SmideForwardMatrix).
+function makeSmideLinSpaceCtx(hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope): SmideLinSpaceCtx {
+    const lt = hmm.getLogTransitionMatrix();
+    const A = hmm.getAlphabet().length;
+    const logEmit = hmm.getLogEmissionFunction();
+    const logSub: Real[][] = [], logIns: Real[] = [], logDel: Real[] = [];
+    for (let a = 0; a < A; a++) {
+        const row: Real[] = [];
+        for (let b = 0; b < A; b++) row.push(logEmit(_M, a, b));
+        logSub.push(row);
+        logIns.push(logEmit(_I, null, a));
+        logDel.push(logEmit(_D, a, null));
+    }
+    const logOdds = logSub.map((row, a) => row.map((v, b) => v - (logDel[a] + logIns[b])));
+    const xOdds = x.map((xi) => Array.from({ length: A }, (_, j) => logSumExp(xi.map((xik, k) => xik + logOdds[k][j]))));
+    const lm = (i: Integer, j: Integer): Real => logSumExp(xOdds[i].map((xv, k) => xv + y[j][k]));
+    return { Lx: x.length, Ly: y.length, lt, env: envelope, lm };
+}
+
+// Full forward DP over the subrectangle [i0,i1]×[j0,j1], seeded so the path
+// is in state s0 at (i0,j0) (s0 ∈ {S,M,D}; S only at (0,0)).  The seed cell
+// carries mass 1 with no re-emission (its emission is counted by the parent
+// cut).  Returns F[i-i0][j-j0][state-1].  Used by the base case.
+function smideForwardSubrect(c: SmideLinSpaceCtx, i0: Integer, j0: Integer, s0: SmideStateIndex, i1: Integer, j1: Integer): Real[][][] {
+    const lt = c.lt;
+    const F = Array.from({ length: i1 - i0 + 1 }, () => Array.from({ length: j1 - j0 + 1 }, () => [-Infinity, -Infinity, -Infinity]));
+    for (let i = i0; i <= i1; i++) {
+        for (let j = j0; j <= j1; j++) {
+            const ri = i - i0, rj = j - j0;
+            if (i > i0 && j > j0 && c.env.visits(i, j, _M)) {
+                const ps = (s0 === _S && i === i0 + 1 && j === j0 + 1) ? lt[_S][_M] : -Infinity;
+                F[ri][rj][_M - 1] = logSumExp([ps, F[ri - 1][rj - 1][_M - 1] + lt[_M][_M], F[ri - 1][rj - 1][_I - 1] + lt[_I][_M], F[ri - 1][rj - 1][_D - 1] + lt[_D][_M]]) + c.lm(i - 1, j - 1);
+            }
+            if (i > i0 && c.env.visits(i, j, _D)) {
+                const ps = (s0 === _S && i === i0 + 1 && j === j0) ? lt[_S][_D] : -Infinity;
+                F[ri][rj][_D - 1] = logSumExp([ps, F[ri - 1][rj][_M - 1] + lt[_M][_D], F[ri - 1][rj][_I - 1] + lt[_I][_D], F[ri - 1][rj][_D - 1] + lt[_D][_D]]);
+            }
+            if (j > j0 && c.env.visits(i, j, _I)) {
+                const ps = (s0 === _S && i === i0 && j === j0 + 1) ? lt[_S][_I] : -Infinity;
+                F[ri][rj][_I - 1] = logSumExp([ps, F[ri][rj - 1][_M - 1] + lt[_M][_I], F[ri][rj - 1][_I - 1] + lt[_I][_I], F[ri][rj - 1][_D - 1] + lt[_D][_I]]);
+            }
+            if (i === i0 && j === j0 && s0 !== _S) F[ri][rj][s0 - 1] = logSumExp([F[ri][rj][s0 - 1], 0]); // seed mass
+        }
+    }
+    return F;
+}
+
+// Forward strip: the same recurrence but rolling two rows, returning only
+// row iCut as [j-j0][state-1].  O(SMIDE·(j1-j0+1)) memory.
+function smideForwardStripLastRow(c: SmideLinSpaceCtx, i0: Integer, j0: Integer, s0: SmideStateIndex, iCut: Integer, j1: Integer): Real[][] {
+    const lt = c.lt, Cn = j1 - j0 + 1;
+    const newRow = (): Real[][] => Array.from({ length: Cn }, () => [-Infinity, -Infinity, -Infinity]);
+    let prev = newRow(), cur = newRow();
+    for (let i = i0; i <= iCut; i++) {
+        for (let rj = 0; rj < Cn; rj++) { cur[rj][0] = -Infinity; cur[rj][1] = -Infinity; cur[rj][2] = -Infinity; }
+        for (let j = j0; j <= j1; j++) {
+            const rj = j - j0;
+            if (i > i0 && j > j0 && c.env.visits(i, j, _M)) {
+                const ps = (s0 === _S && i === i0 + 1 && j === j0 + 1) ? lt[_S][_M] : -Infinity;
+                cur[rj][_M - 1] = logSumExp([ps, prev[rj - 1][_M - 1] + lt[_M][_M], prev[rj - 1][_I - 1] + lt[_I][_M], prev[rj - 1][_D - 1] + lt[_D][_M]]) + c.lm(i - 1, j - 1);
+            }
+            if (i > i0 && c.env.visits(i, j, _D)) {
+                const ps = (s0 === _S && i === i0 + 1 && j === j0) ? lt[_S][_D] : -Infinity;
+                cur[rj][_D - 1] = logSumExp([ps, prev[rj][_M - 1] + lt[_M][_D], prev[rj][_I - 1] + lt[_I][_D], prev[rj][_D - 1] + lt[_D][_D]]);
+            }
+            if (j > j0 && c.env.visits(i, j, _I)) {
+                const ps = (s0 === _S && i === i0 && j === j0 + 1) ? lt[_S][_I] : -Infinity;
+                cur[rj][_I - 1] = logSumExp([ps, cur[rj - 1][_M - 1] + lt[_M][_I], cur[rj - 1][_I - 1] + lt[_I][_I], cur[rj - 1][_D - 1] + lt[_D][_I]]);
+            }
+            if (i === i0 && j === j0 && s0 !== _S) cur[rj][s0 - 1] = logSumExp([cur[rj][s0 - 1], 0]);
+        }
+        const t = prev; prev = cur; cur = t;
+    }
+    return prev; // row iCut
+}
+
+// Reverse strip: backward mass over [iCut,i1]×[j0,j1], seeded so the path
+// ends at state s1 at (i1,j1) (s1 ∈ {M,D,E}; E only at (Lx,Ly)).  Rolling two
+// rows; returns row iCut as [j-j0][state-1].
+function smideReverseStripLastRow(c: SmideLinSpaceCtx, iCut: Integer, j0: Integer, i1: Integer, j1: Integer, s1: SmideStateIndex): Real[][] {
+    const lt = c.lt, Cn = j1 - j0 + 1;
+    const newRow = (): Real[][] => Array.from({ length: Cn }, () => [-Infinity, -Infinity, -Infinity]);
+    let next = newRow(), cur = newRow();
+    const calc = (i: Integer, j: Integer, s: SmideStateIndex, curR: Real[][], nextR: Real[][]): Real => {
+        const rj = j - j0, terms: Real[] = [];
+        if (i === i1 && j === j1 && s === s1) terms.push(0);
+        if (s1 === _E && i === c.Lx && j === c.Ly) terms.push(lt[s][_E]);
+        if (i < i1 && j < j1 && c.env.visits(i + 1, j + 1, _M)) terms.push(lt[s][_M] + c.lm(i, j) + nextR[rj + 1][_M - 1]);
+        if (j < j1 && c.env.visits(i, j + 1, _I)) terms.push(lt[s][_I] + curR[rj + 1][_I - 1]);
+        if (i < i1 && c.env.visits(i + 1, j, _D)) terms.push(lt[s][_D] + nextR[rj][_D - 1]);
+        return logSumExp(terms);
+    };
+    for (let i = i1; i >= iCut; i--) {
+        for (let rj = 0; rj < Cn; rj++) { cur[rj][0] = -Infinity; cur[rj][1] = -Infinity; cur[rj][2] = -Infinity; }
+        for (let j = j1; j >= j0; j--) {
+            const rj = j - j0;
+            cur[rj][_M - 1] = calc(i, j, _M, cur, next);
+            cur[rj][_I - 1] = calc(i, j, _I, cur, next);
+            cur[rj][_D - 1] = calc(i, j, _D, cur, next);
+        }
+        const t = next; next = cur; cur = t;
+    }
+    return next; // row iCut
+}
+
+// Base case: full subrect Forward + stochastic backward sampling from
+// s1@(i1,j1) to s0@(i0,j0).  Returns the states s0…(excluding s1) and the
+// log sampling probability.
+function smideBaseSubrectTraceback(c: SmideLinSpaceCtx, i0: Integer, j0: Integer, s0: SmideStateIndex, i1: Integer, j1: Integer, s1: SmideStateIndex, rng: RandomNumberGenerator): { states: SmideStateIndex[], logProb: Real } {
+    const F = smideForwardSubrect(c, i0, j0, s0, i1, j1);
+    const states: SmideStateIndex[] = [];
+    let i = i1, j = j1, k: SmideStateIndex = s1; states.push(k);
+    let logProb = 0;
+    while (!(i === i0 && j === j0 && k === s0)) {
+        const prevs: [SmideStateIndex, number, number][] =
+            k === _M ? [[_M, -1, -1], [_I, -1, -1], [_D, -1, -1], [_S, -1, -1]] :
+            k === _I ? [[_M, 0, -1], [_I, 0, -1], [_D, 0, -1], [_S, 0, -1]] :
+            k === _D ? [[_M, -1, 0], [_I, -1, 0], [_D, -1, 0], [_S, -1, 0]] :
+            k === _E ? [[_M, 0, 0], [_I, 0, 0], [_D, 0, 0], [_S, 0, 0]] : [];
+        const cands: { p: SmideStateIndex, ni: number, nj: number, lp: Real }[] = [];
+        for (const [p, di, dj] of prevs) {
+            const ni = i + di, nj = j + dj;
+            if (ni < i0 || nj < j0) continue;
+            let lf: Real;
+            if (p === _S) { if (!(ni === i0 && nj === j0 && s0 === _S)) continue; lf = 0; }
+            else lf = F[ni - i0][nj - j0][p - 1];
+            const ltpk = c.lt[p][k];
+            if (lf > -Infinity && ltpk > -Infinity) cands.push({ p, ni, nj, lp: lf + ltpk });
+        }
+        if (cands.length === 0) throw new NoTracebackPathError();
+        const lz = logSumExp(cands.map((x) => x.lp));
+        const r = rng(); let acc = 0; let chosen = cands[0];
+        for (const cd of cands) { acc += Util.exp(cd.lp - lz); if (r <= acc) { chosen = cd; break; } }
+        logProb += chosen.lp - lz;
+        i = chosen.ni; j = chosen.nj; k = chosen.p; states.push(k);
+    }
+    states.reverse();   // s0 … s1
+    states.pop();       // drop s1 (the recursion is inclusive of s0, exclusive of s1)
+    return { states, logProb };
+}
+
+// Recursion over a subproblem ((i0,j0,s0),(i1,j1,s1)).  Returns the states
+// s0…(excluding s1) and the accumulated log sampling probability.
+function smideLinSpaceTracebackRec(c: SmideLinSpaceCtx, i0: Integer, j0: Integer, s0: SmideStateIndex, i1: Integer, j1: Integer, s1: SmideStateIndex, budget: Real, rng: RandomNumberGenerator): { states: SmideStateIndex[], logProb: Real } {
+    const cells = (i1 - i0 + 1) * (j1 - j0 + 1);
+    if (cells <= budget || i1 - i0 <= 1) {
+        return smideBaseSubrectTraceback(c, i0, j0, s0, i1, j1, s1, rng);
+    }
+    const cut = Math.floor((i0 + i1) / 2);
+    const Fr = smideForwardStripLastRow(c, i0, j0, s0, cut, j1);
+    const Rr = smideReverseStripLastRow(c, cut, j0, i1, j1, s1);
+    // Sample the first-entry cut cell (cut, j, s∈{M,D}) ∝ F·R.
+    const opts: { j: number, s: SmideStateIndex, lp: Real }[] = [];
+    for (let j = j0; j <= j1; j++) {
+        const rj = j - j0;
+        for (const s of [_M, _D] as SmideStateIndex[]) {
+            const lf = Fr[rj][s - 1], lr = Rr[rj][s - 1];
+            if (lf > -Infinity && lr > -Infinity && c.env.visits(cut, j, s)) opts.push({ j, s, lp: lf + lr });
+        }
+    }
+    if (opts.length === 0) throw new NoTracebackPathError();
+    const lz = logSumExp(opts.map((o) => o.lp));
+    const r = rng(); let acc = 0; let chosen = opts[0];
+    for (const o of opts) { acc += Util.exp(o.lp - lz); if (r <= acc) { chosen = o; break; } }
+    const upper = smideLinSpaceTracebackRec(c, i0, j0, s0, cut, chosen.j, chosen.s, budget, rng);
+    const lower = smideLinSpaceTracebackRec(c, cut, chosen.j, chosen.s, i1, j1, s1, budget, rng);
+    return { states: upper.states.concat(lower.states), logProb: (chosen.lp - lz) + upper.logProb + lower.logProb };
+}
+
+/**
+ * Transpose a SMIDE HMM: swap the Insert/Delete lanes so that running the
+ * Forward DP on the swapped pair `(y, x)` under `transposeSmideHMM(hmm)` is
+ * equivalent to running it on `(x, y)` under `hmm`, up to the I↔D relabelling
+ * of {@link TransposeSmideStatePath}.  Because SMIDE's I and D lanes are
+ * asymmetric (insertion rate λ vs deletion rate μ), this is a genuine model
+ * transform — not merely a relabelling of the sequence pair:
+ *   - transitions  `tᵀ[a][b] = t[π(a)][π(b)]`, π swapping I↔D (S/M/E fixed);
+ *   - substitution `subᵀ[a][b] = sub[b][a]` (matrix transpose);
+ *   - emissions    `insᵀ = del`, `delᵀ = ins`.
+ * {@link smideForwardTracebackLinearSpace} uses it to orient the longer
+ * sequence onto the row axis, so the row-cut strips roll over the shorter
+ * axis — the spec's longer-axis cut, giving O(SMIDE·min(Lx,Ly)) memory with
+ * no separate column-strip DP.
+ */
+export function transposeSmideHMM(hmm: SmidePairHMM): SmidePairHMM {
+    const swap = (s: SmideStateIndex): SmideStateIndex => (s === _I ? _D : (s === _D ? _I : s));
+    const t = new SmidePairHMM(hmm.getAlphabet());
+    const lt = hmm.getLogTransitionMatrix();
+    const n = hmm.getNumStates();
+    for (let a = 0; a < n; a++)
+        for (let b = 0; b < n; b++)
+            t.setLogTransitionMatrixEntry(a, b, lt[swap(a)][swap(b)]);
+    const sub = hmm.getLogSubstitutionMatrix();
+    t.setLogSubstitutionMatrix(sub.map((_row, a) => sub.map((row) => row[a]))); // subᵀ[a][b] = sub[b][a]
+    t.setLogInsertionProbabilities(hmm.getLogDeletionProbabilities());
+    t.setLogDeletionProbabilities(hmm.getLogInsertionProbabilities());
+    return t;
+}
+
+// Transpose an envelope to match transposeSmideHMM: visitsᵀ(i,j,s) =
+// visits(j,i,π(s)) with π swapping I↔D.  The strip/subrect DPs touch the
+// envelope only through `.visits`, so this thin wrapper suffices.
+function transposeSmideEnvelope(env: AlignmentEnvelope): AlignmentEnvelope {
+    const swap = (s: StateIndex): StateIndex => (s === _I ? _D : (s === _D ? _I : s));
+    return { visits: (i: SeqPos, j: SeqPos, s: StateIndex) => env.visits(j, i, swap(s)) };
+}
+
+/**
+ * Linear-space stochastic Forward traceback — `\linearspacetraceback`
+ * (LaTeX §3.5.5).  Samples a state path from the same conditional posterior
+ * as {@link smideTraceback}, but in O(SMIDE · min(Lx,Ly)) rolling-strip
+ * memory plus O(`memoryBudget`) for the base case, instead of the full
+ * O(SMIDE · Lx · Ly) Forward matrix.
+ *
+ * `memoryBudget` is a cell count: subrectangles with ≤ that many envelope
+ * cells fall back to a one-shot constrained traceback; larger ones are
+ * halved (M/D cut) and recursed.  At `Infinity` it degenerates to a single
+ * base case over the whole rectangle.  Returns the path (S … E) and its log
+ * sampling probability, matching `smideTraceback`'s contract.
+ *
+ * The recursion only ever cuts by row, so its strips roll over the column
+ * (Ly) extent.  To realise the spec's longer-axis cut — and hence the
+ * min(Lx,Ly) memory bound — we orient the longer sequence onto the row axis
+ * once here: when Ly > Lx we transpose the HMM (see {@link transposeSmideHMM}),
+ * swap the sequence profiles and envelope, sample on `(y, x)`, and map the
+ * path back with {@link TransposeSmideStatePath}.  The sampling distribution
+ * and logProb are invariant under this transpose (the model transform exactly
+ * relabels I↔D and i↔j), so no separate column-strip DP is needed.
+ */
+export function smideForwardTracebackLinearSpace(
+    hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope,
+    rng: RandomNumberGenerator, memoryBudget: Real = Infinity,
+): { path: StatePath, logProb: Real } {
+    if (y.length > x.length) {
+        // Orient longer-on-rows: recurse on the transposed problem (its y is
+        // the old x, so the guard is false on re-entry — terminates at once).
+        const r = smideForwardTracebackLinearSpace(
+            transposeSmideHMM(hmm), y, x, transposeSmideEnvelope(envelope), rng, memoryBudget,
+        );
+        return { path: TransposeSmideStatePath(r.path as SmideStatePath) as StatePath, logProb: r.logProb };
+    }
+    const c = makeSmideLinSpaceCtx(hmm, x, y, envelope);
+    const res = smideLinSpaceTracebackRec(c, 0, 0, _S, c.Lx, c.Ly, _E, memoryBudget, rng);
+    return { path: res.states.concat([_E]) as StatePath, logProb: res.logProb };
 }
 
 
