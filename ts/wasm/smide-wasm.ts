@@ -302,7 +302,14 @@ export async function makeSmideForwardAsync(
     }
     const wgslDisabled = typeof process !== 'undefined'
         && process.env.EVOLMOVES_DISABLE_WGSL === '1';
-    if (!wgslDisabled && envCoords === null && K === Infinity) {
+    // WGSL handles full, banded AND local envelopes: the dispatcher builds an
+    // exact per-(i,j,state) mask from MakeEnvelope for banded/local (#158,
+    // parity-tested by run-smide-envelope-parity.ts) and keeps a use_mask=0
+    // fast path for full.  It returns null below the dispatch-amortisation
+    // threshold or when no adapter is present, falling through to WASM/TS.
+    // (Previously this was gated to full-envelope only — a wiring gap that left
+    // every banded/local proposal, i.e. all of SBC, on the CPU.)
+    if (!wgslDisabled) {
         try {
             const { smideForwardWebGPU } = await import('../webgpu/dispatchers/smide');
             const wgslResult = await smideForwardWebGPU(
