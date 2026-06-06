@@ -474,6 +474,11 @@ export interface SBCSummary {
     /** Number of truth datasets emitted (replicates run, excluding
      *  fully-skipped resumed ones). */
     truthsEmitted: Integer;
+    /** Number of replicates whose chain threw and were dropped (DB-safe
+     *  per-replicate isolation — a kernel exception in one replicate must
+     *  not kill the whole shard).  The truth is still emitted; only the
+     *  rank records are skipped.  Non-zero here means a kernel bug to chase. */
+    chainErrors: Integer;
 }
 
 /**
@@ -507,6 +512,7 @@ export async function runSBC(
     let recordsEmitted = 0;
     let truthsEmitted = 0;
     let elapsedMs = 0;
+    let chainErrors = 0;
 
     // Precompute total tree length once; the simplex draws preserve
     // this total exactly across replicates and topologies.
@@ -610,6 +616,7 @@ export async function runSBC(
         //    required at κ≥0.95 fixtures where single-chain mixing fails.
         let posteriorHistories: History[];
         let elapsedMsThisRep: Real;
+        try {
         if (config.replicaLadder) {
             const replicaConfig: ReplicaMCMCAsyncConfig = {
                 seed: mcmcSeed,
@@ -666,6 +673,19 @@ export async function runSBC(
             elapsedMsThisRep = Date.now() - startMs;
             posteriorHistories = mcmcResult.sampledHistories;
         }
+        } catch (e) {
+            // DB-safe per-replicate isolation (user-confirmed 2026-06-06): a
+            // kernel exception in one replicate's chain must NOT kill the whole
+            // shard.  Drop this replicate (its truth is already emitted at the
+            // onTruth call above), count it, and continue.  Dropping a whole
+            // replicate is detailed-balance-neutral — unlike swallowing a
+            // single move as a rejection, which the runner rightly refuses to
+            // do (mcmc-runner.ts:1035).
+            chainErrors++;
+            const msg = e instanceof Error ? (e.stack ?? e.message) : String(e);
+            console.error(`# CHAIN ERROR rep=${r} truthSeed=${truthSeed} (dropped, shard continues):\n${msg}`);
+            continue;
+        }
         elapsedMs += elapsedMsThisRep;
 
         const posteriorSize = posteriorHistories.length;
@@ -698,7 +718,7 @@ export async function runSBC(
         }
     }
 
-    return { config, elapsedMs, recordsEmitted, truthsEmitted };
+    return { config, elapsedMs, recordsEmitted, truthsEmitted, chainErrors };
 }
 
 /**

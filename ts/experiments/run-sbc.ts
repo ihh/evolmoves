@@ -420,6 +420,7 @@ async function main() {
         nRecords: summary.recordsEmitted,
         nTruths: summary.truthsEmitted,
         nResumed: resumedCount,
+        nChainErrors: summary.chainErrors,
     }));
 }
 

@@ -574,6 +574,7 @@ export async function runMCMCAsync(
         result.acceptanceCounts[moveType].proposed++;
 
         let outcome: MoveOutcome;
+        try {
         if (moveType === 'alignSubtree') {
             outcome = await tryAlignSubtreeAsync(
                 rng, current, config.params, config.asExpansionProb, config.bandWidth,
@@ -625,6 +626,17 @@ export async function runMCMCAsync(
             } else {
                 outcome = { h_prime: current, accepted: false, proposed: bsResult.h_prime, logHR: logAccept };
             }
+        }
+        } catch (e) {
+            // DB-safe (user-confirmed 2026-06-06): a kernel exception is a bug,
+            // not a legitimate rejection — swallowing it as a rejection would
+            // break detailed balance (see mcmc-runner.ts:1035).  So PROPAGATE
+            // it, annotated with iter+moveType for diagnosis; the outer catch
+            // writes the error snapshot, and the SBC harness isolates per
+            // replicate so one bad chain doesn't kill the whole shard.
+            const err = e instanceof Error ? e : new Error(String(e));
+            err.message = `[runMCMCAsync iter ${iter} move ${moveType}] ${err.message}`;
+            throw err;
         }
 
         // Length cap as post-acceptance reversion (mirrors mcmc-runner.ts:1126-1129).
