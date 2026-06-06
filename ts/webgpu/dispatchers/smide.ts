@@ -193,16 +193,20 @@ export async function smideForwardWebGPU(
         xOdds.push(row);
     }
 
-    // log_match[i, j] = lse_k(xOdds[i][k] + y[j][k]).
+    // log_match[i, j] = lse_k(xOdds[i][k] + y[j][k]).  Filled below, FUSED with
+    // the envelope-mask build so the O(A) lse runs ONLY on in-band M cells
+    // (banded/local) instead of the full Lx*Ly matrix — this was the dominant
+    // cost for protein forwards.  Inlined (no per-cell terms array).
     const logMatchSize = Math.max(1, Lx * Ly);
     const logMatch = new Float32Array(logMatchSize);
-    for (let i = 0; i < Lx; i++) {
-        for (let j = 0; j < Ly; j++) {
-            const terms: number[] = [];
-            for (let k = 0; k < alphabetSize; k++) terms.push(xOdds[i][k] + y[j][k]);
-            logMatch[i * Ly + j] = lse(terms);
-        }
-    }
+    const lseXY = (xo: number[], yj: number[]): number => {
+        let mx = -Infinity;
+        for (let k = 0; k < alphabetSize; k++) { const t = xo[k] + yj[k]; if (t > mx) mx = t; }
+        if (mx === -Infinity) return NEG_INF_F32;
+        let s = 0;
+        for (let k = 0; k < alphabetSize; k++) s += Math.exp(xo[k] + yj[k] - mx);
+        return mx + Math.log(s);
+    };
 
     // logDelTotal / logInsTotal — needed for getLogForward().
     let logDelTotal = 0;
@@ -226,15 +230,26 @@ export async function smideForwardWebGPU(
     let envMaskArr: Uint32Array;
     if (isFullEnvelope) {
         envMaskArr = new Uint32Array(3); // dummy; unused when use_mask=0
+        // Every M cell visited ⇒ fill the whole logMatch.
+        for (let i = 0; i < Lx; i++) {
+            const xo = xOdds[i];
+            for (let j = 0; j < Ly; j++) logMatch[i * Ly + j] = lseXY(xo, y[j]);
+        }
     } else {
         const env = MakeEnvelope(Lx, Ly, jointHMM, guidepair, K, envCoords);
         envMaskArr = new Uint32Array((Lx + 1) * (Ly + 1) * 3);
         for (let i = 0; i <= Lx; i++) {
             for (let j = 0; j <= Ly; j++) {
                 const base = (i * (Ly + 1) + j) * 3;
-                envMaskArr[base + 0] = env.visits(i, j, SmideStateIndex.SmideStateM) ? 1 : 0;
+                const mVis = env.visits(i, j, SmideStateIndex.SmideStateM) ? 1 : 0;
+                envMaskArr[base + 0] = mVis;
                 envMaskArr[base + 1] = env.visits(i, j, SmideStateIndex.SmideStateI) ? 1 : 0;
                 envMaskArr[base + 2] = env.visits(i, j, SmideStateIndex.SmideStateD) ? 1 : 0;
+                // The kernel reads log_match[i-1][j-1] ONLY for visited M cells,
+                // so fill exactly those — band-limiting the O(A) lse.
+                if (mVis === 1 && i >= 1 && j >= 1) {
+                    logMatch[(i - 1) * Ly + (j - 1)] = lseXY(xOdds[i - 1], y[j - 1]);
+                }
             }
         }
     }
