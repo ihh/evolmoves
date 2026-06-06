@@ -1657,13 +1657,27 @@ per axis) covers sub-kilobase sequences at the full envelope and
 several kilobases at a tight banded envelope.
 
 \paragraph{Complexity.}  Time $O(\smide \cdot |V|)$ where $|V|$ is
-the envelope-cell count, with a constant factor $\sim 2$ relative to
-the one-shot \forwardtraceback (the forward strip and reverse strip
-together cover the parent rectangle twice; summing over recursion
-levels gives a $4\times$ factor in the worst case, but only $\sim
-2\times$ for typical envelopes).  Memory $O(\smide \cdot \min(\len_x,
-\len_y))$ (strip rolling-row) plus $O(\log_2(|V| / B))$ small
-stack frames.
+the envelope-cell count, with a tight constant factor of exactly $2$
+relative to the one-shot \forwardtraceback.  Derivation: the per-call
+strip cost is $T_{\mbox{\scriptsize strip}}(n, m) = c \cdot n \cdot m$
+(forward strip covers $n/2$ rows over all $m$ columns; reverse strip
+covers the other $n/2$ rows; both at the standard per-cell DP cost
+$c$).  The recurrence is
+\[
+T(n, m) \;=\; c\,n\,m \;+\; T(n/2,\,k) \;+\; T(n/2,\,m-k),
+\]
+where the two recursive children partition the $m$ columns at the
+sampled cut.  By induction $T(n, m) \le 2cnm$: the geometric series
+$1 + \tfrac{1}{2} + \tfrac{1}{4} + \cdots$ over recursion levels sums
+to $2$, because each level halves the row count while preserving the
+column count across siblings.  The cut-sampling step is
+$O(|\envelopefor[c_i]|) = O(m)$ per level, dominated by the strip cost.
+This matches the constant Hirschberg~\cite{Hirschberg1975} derives for
+Viterbi linear-space alignment; no logarithmic factor arises because
+the geometric series telescopes.
+
+Memory is $O(\smide \cdot \min(\len_x, \len_y))$ (strip rolling-row)
+plus $O(\log_2(|V| / B))$ small recursion-stack frames.
 
 \paragraph{Opt-in via a memory budget.}  At call sites the caller
 passes $B$; if $|V| > B$, the linear-space path activates with the
