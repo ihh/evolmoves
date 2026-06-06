@@ -1,6 +1,6 @@
-import { precomputeFelsensteinParams, computeFelsensteinMatrix, logRootProfile } from '../felsenstein';
+import { precomputeFelsensteinParams, computeFelsensteinMatrix, logRootProfile, ColumnLogProb } from '../felsenstein';
 import { BuildMSA, parseStockholm } from '../history';
-import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
+import { DenseRateMatrix, BlockyRateMatrix, denseRateMatrixFromJSON } from '../submat';
 import { BranchLengthMap, makeBranchKey, Tree } from '../tree';
 import { createDummyAlphabetMapping, NodeSymMap } from '../sequence';
 import { MSAColumn } from '../msa';
@@ -283,5 +283,49 @@ test('Amino acid reconstruction using LG08 rate matrix matches Historian', () =>
       for (const [symbol, prob] of expectedProfile.entries())
         expect(expLogProfile.get(symbol)).toBeCloseTo(prob, 5);
     }
+  }
+});
+
+// Site-class substitution mixtures (immutable classes): the block-aware O(C·A²)
+// Felsenstein over a BlockyRateMatrix must equal the weighted mixture
+// Σ_c w_c · P_c, where P_c is the single-class (C=1) pruning under block c alone.
+// This pins both the efficiency refactor (blockMembers restriction) and the
+// mixture semantics (LaTeX §"Blockwise matrix exponential for immutable site
+// classes": the column likelihood is Σ_c w_c L^{(c)}).
+test('BlockyRateMatrix: ColumnLogProb equals the weighted per-class mixture', () => {
+  const alphabet = ['A', 'C', 'G', 'T'];
+  const am = createDummyAlphabetMapping(alphabet);
+
+  // Two classes with distinct rates AND distinct equilibria (Q_ij = r·π_j gives
+  // π as the stationary distribution).
+  const mkBlock = (r: number, eqm: number[]): DenseRateMatrix => {
+    const Q = new DenseRateMatrix(am, eqm);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (i !== j) Q.setRate(i, j, r * eqm[j]);
+    Q.setNegativeDiagonal();
+    return Q;
+  };
+  const Q1 = mkBlock(1.0, [0.4, 0.3, 0.2, 0.1]);
+  const Q2 = mkBlock(0.4, [0.1, 0.2, 0.3, 0.4]);
+  const w = [0.3, 0.7];
+  const blocky = new BlockyRateMatrix([Q1, Q2], w);
+
+  const tree: Tree = new Set([makeBranchKey(3, 1), makeBranchKey(3, 2)]); // root 3, leaves 1,2
+  const branchLengths: BranchLengthMap = new Map([
+    [makeBranchKey(3, 1), 0.2],
+    [makeBranchKey(3, 2), 0.5],
+  ]);
+  const msaColumn: MSAColumn = new Map([[1, 0], [2, 0], [3, 0]]);
+
+  const blockyParams = precomputeFelsensteinParams(blocky, branchLengths, tree, 3);
+  const perClassParams = [Q1, Q2].map((Qc) => precomputeFelsensteinParams(Qc, branchLengths, tree, 3));
+
+  for (const [ra, rb] of [[0, 0], [0, 3], [2, 1], [3, 3]] as number[][]) {
+    const colResidues: NodeSymMap = new Map([[1, ra], [2, rb]]);
+    const got = ColumnLogProb(colResidues, msaColumn, tree, blockyParams, 3);
+    // Σ_c w_c · P_c (each P_c via the single-class pruning under block c alone).
+    const reference = logSumExp(
+      perClassParams.map((p, c) => Math.log(w[c]) + ColumnLogProb(colResidues, msaColumn, tree, p, 3))
+    );
+    expect(got).toBeCloseTo(reference, 10);
   }
 });

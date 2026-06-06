@@ -37,6 +37,13 @@ export type PrecomputedFelsensteinParams = {
   maxSymIndex: SymIndex;
   parentToChildrenMap: Map<Node, Node[]>; // Map from parent Node to list of child Nodes
   logPi: Real[]; // Log equilibrium probabilities
+  // Block-diagonal pruning support (site-class mixtures): blockMembers[s] is the
+  // set of child states reachable from source state s — i.e. the connected
+  // component (substitution block) containing s.  For a single-class
+  // (irreducible) matrix this is all states; for a C-block mixture it is the
+  // A states of s's class, making the pruning O(C·A²) instead of O((C·A)²).
+  // Cross-block transitions are -∞ so restricting to the block is exact.
+  blockMembers: SymIndex[][];
 };
 
 /**
@@ -85,6 +92,16 @@ export function precomputeFelsensteinParams(
   const eqmProbs = rateMatrix.getEqmProbs();
   const logPi = eqmProbs.map(p => Util.log(p));
 
+  // Block-diagonal pruning map: each state's reachable child states are confined
+  // to its connected component (substitution block).  getConnectedComponents()
+  // returns one component (all states) for a dense/irreducible matrix and one
+  // per class for a BlockyRateMatrix mixture.
+  const components = rateMatrix.getConnectedComponents();
+  const blockMembers: SymIndex[][] = Array.from({ length: maxSymIndex + 1 }, () => []);
+  for (const comp of components) {
+    for (const s of comp) blockMembers[s] = comp;
+  }
+
   return {
     branchMatrixLogExponentials,
     invertedObservationMap,
@@ -93,6 +110,7 @@ export function precomputeFelsensteinParams(
     maxSymIndex,
     parentToChildrenMap,
     logPi,
+    blockMembers,
   };
 }
 
@@ -122,7 +140,7 @@ export function computeFelsensteinMatrix(
   msaColumn: MSAColumn,
   colResidues: NodeSymMap
 ): FelsensteinMatrix {
-  const { maxNode, maxSymIndex, invertedObservationMap, postorderNodes, parentToChildrenMap, branchMatrixLogExponentials } = params;
+  const { maxNode, maxSymIndex, invertedObservationMap, postorderNodes, parentToChildrenMap, branchMatrixLogExponentials, blockMembers } = params;
 
   // Initialize the FelsensteinMatrix with dimensions [maxNode+1][maxSymIndex+1] and fill with -Infinity
   const felsensteinMatrix: FelsensteinMatrix = Array.from({ length: maxNode + 1 }, (_, node) =>
@@ -152,8 +170,12 @@ export function computeFelsensteinMatrix(
 
         if (!logTransitionMatrix) continue;
 
+        // Site-class blocks are independent: only child states in the SAME
+        // block as `symIndex` can have finite transition probability, so we
+        // restrict the inner sum to that block — O(C·A²) over the whole DP
+        // rather than O((C·A)²).  Exact (cross-block transitions are -∞).
         let childLogLikelihoods: Real[] = [];
-        for (let childSymIndex = 0; childSymIndex <= maxSymIndex; childSymIndex++) {
+        for (const childSymIndex of blockMembers[symIndex]) {
           const logTransitionProb = logTransitionMatrix.get([symIndex, childSymIndex]) || -Infinity;
           const cll = felsensteinMatrix[child][childSymIndex] + logTransitionProb;
           childLogLikelihoods.push(cll);
