@@ -1052,6 +1052,85 @@ mod tests {
             .collect()
     }
 
+    /// Reproducer for the V2 crash: `smide_forward_banded_wasm` panicked
+    /// ("RuntimeError: unreachable") on a long-sequence banded forward
+    /// during an MCMC PGA proposal (shard1 rep500, L near the 500 cap).
+    /// Sweep long / asymmetric / degenerate banded guides; none may panic.
+    #[test]
+    fn repro_banded_long_inputs_no_panic() {
+        let (lt, log_sub, log_ins, log_del) = ls_fixture();
+        let a = 4usize;
+        let dims: [(usize, usize); 12] = [
+            (450, 450), (500, 500), (450, 50), (50, 450),
+            (300, 320), (500, 1), (1, 500), (500, 0),
+            (0, 500), (200, 480), (480, 200), (511, 511),
+        ];
+        for &(lx, ly) in dims.iter() {
+            let xs: Vec<usize> = (0..lx).map(|i| i % a).collect();
+            let ys: Vec<usize> = (0..ly).map(|j| j % a).collect();
+            let x = delta(&xs, a);
+            let y = delta(&ys, a);
+            for guide_kind in 0..5u32 {
+                let (pxs, pys): (Vec<u32>, Vec<u32>) = match guide_kind {
+                    0 => {
+                        let n = lx.min(ly);
+                        ((0..n).map(|k| (k * lx / n.max(1)) as u32).collect(),
+                         (0..n).map(|k| (k * ly / n.max(1)) as u32).collect())
+                    }
+                    1 => (vec![], vec![]),
+                    2 => if lx > 0 && ly > 0 { (vec![0], vec![0]) } else { (vec![], vec![]) },
+                    3 => {
+                        let n = lx.min(ly) / 4;
+                        ((0..n).map(|k| k as u32).collect(), (0..n).map(|k| k as u32).collect())
+                    }
+                    _ => if lx > 0 && ly > 0 { (vec![(lx - 1) as u32], vec![(ly - 1) as u32]) }
+                         else { (vec![], vec![]) },
+                };
+                for &bw in &[2u32, 20u32, 40u32] {
+                    let env = crate::envelope::make_alignment_banded_envelope(
+                        lx as u32, ly as u32, 5, STATE_D, &pxs, &pys, bw,
+                    );
+                    let fwd = SmideForwardMatrix::new(
+                        lt, &log_sub, &log_ins, &log_del, &x, &y, &env, a,
+                    );
+                    let lf = fwd.get_log_forward();
+                    assert!(lf.is_finite() || lf == NEG_INF,
+                        "lx={lx} ly={ly} guide_kind={guide_kind} bw={bw} lf={lf}");
+                }
+            }
+        }
+    }
+
+    /// Exact captured input from V2 shard1 rep500 (PGA→AlignNodes banded
+    /// forward): lx=172, ly=223, bw=20, irregular guide with steep indel
+    /// jumps.  WASM raised "RuntimeError: unreachable" on this input, but it
+    /// is logic-SOUND in native Rust (this test passes) — the trap was NOT an
+    /// out-of-bounds here, it was WASM linear-memory exhaustion from unfreed
+    /// per-proposal matrices (root-caused 2026-06-06; fixed in TS via
+    /// SmideForwardLike.free()).  Kept as banded-forward coverage on a real
+    /// irregular guide.
+    #[test]
+    fn banded_forward_irregular_long_guide_is_finite() {
+        let (lt, log_sub, log_ins, log_del) = ls_fixture();
+        let a = 4usize;
+        let lx = 172usize;
+        let ly = 223usize;
+        let bw = 20u32;
+        let pxs: Vec<u32> = vec![0,1,6,7,8,9,11,12,13,14,15,16,18,19,20,23,24,25,26,28,29,30,35,36,37,41,42,43,44,49,61,62,63,64,67,68,69,70,71,74,75,76,77,78,79,80,81,82,83,86,87,89,90,91,92,96,97,98,99,100,101,102,103,105,106,107,108,110,114,115,118,119,123,124,125,129,130,132,133,134,135,136,137,138,139,143,144,145,146,147,148,149,150,151,152,153,154,155,156,162,163,164];
+        let pys: Vec<u32> = vec![0,1,2,3,16,21,22,23,24,25,26,31,34,35,36,38,42,43,44,45,46,47,50,51,52,53,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,77,78,82,83,86,94,95,96,98,105,106,107,108,109,110,111,121,122,123,124,127,128,132,136,137,138,145,146,148,149,150,157,158,159,162,163,165,166,167,170,171,172,173,176,177,178,181,185,186,192,194,197,198,199,200,201,205,210,211,212,215];
+        let xs: Vec<usize> = (0..lx).map(|i| i % a).collect();
+        let ys: Vec<usize> = (0..ly).map(|j| j % a).collect();
+        let x = delta(&xs, a);
+        let y = delta(&ys, a);
+        let env = crate::envelope::make_alignment_banded_envelope(
+            lx as u32, ly as u32, 5, STATE_D, &pxs, &pys, bw,
+        );
+        let fwd = SmideForwardMatrix::new(lt, &log_sub, &log_ins, &log_del, &x, &y, &env, a);
+        let lf = fwd.get_log_forward();
+        println!("repro_banded_crash_exact: lf = {lf}");
+        assert!(lf.is_finite() || lf == NEG_INF);
+    }
+
     /// The sampler must draw π with probability exp(logProb): empirical
     /// frequency ≈ exp(logProb) for well-sampled paths, and Σ exp(logProb) ≤ 1.
     fn check_self_consistent(xs: &[usize], ys: &[usize], budget: f64, seed: u64) {

@@ -140,6 +140,14 @@ export interface SmideForwardLike {
     getLogF(i: Integer, j: Integer, state: SmideStateIndex): Real;
     getLogForward(): Real;
     traceback(rng: RandomNumberGenerator): { path: StatePath; logProb: Real };
+    /** Release any backing native/WASM memory immediately.  REQUIRED in
+     *  hot loops (MCMC proposals): the wasm-bindgen FinalizationRegistry only
+     *  reclaims WASM linear memory when the JS GC runs, and the GC triggers on
+     *  JS-heap pressure — NOT on WASM-memory pressure — so per-proposal WASM
+     *  matrices accumulate until `memory.grow` fails ("RuntimeError:
+     *  unreachable").  Callers MUST `free?.()` after the last read.  No-op for
+     *  pure-TS backings. */
+    free?(): void;
 }
 
 class WasmBackedForward implements SmideForwardLike {
@@ -171,6 +179,12 @@ class WasmBackedForward implements SmideForwardLike {
             this.logTrans,
             rng,
         );
+    }
+
+    /** Release the wasm-bindgen matrix's WASM linear memory now.  Idempotent
+     *  (wasm-bindgen `free()` nulls the ptr).  See SmideForwardLike.free. */
+    free(): void {
+        this.wasm.free?.();
     }
 }
 
