@@ -21,6 +21,26 @@ tier (`_ultrastat_sbc_long_mixed`, `_ultrastat_sbc_long`,
 `_ultrastat_db_multichain`, `_ultrastat_db_mixed_labeled`) are
 intended for weekly / pre-release runs.
 
+## Linear-space traceback — 3-tier distributional parity (#173)
+
+Unlike everything else in this document these are **fast** tests (part of each
+tier's routine suite, **not** `test:stat`); they are catalogued here because
+they are empirical distributional-correctness checks.  Together they establish
+that the linear-space stochastic traceback (`\linearspacetraceback`, LaTeX
+§linspace) samples from the SAME conditional posterior as the full-matrix
+Forward traceback in all three implementation tiers, and — via the
+reverse-cut-replay score — is a detailed-balance-exact MCMC proposal.
+
+| Tier | Where (command) | What it checks |
+|---|---|---|
+| **TS (f64)** | `ts/__tests__/smide.test.ts` (`npm test`) | Sampler draws π w.p. `exp(logProb)` (self-consistent) at budgets ∞/1; per-path `logProb` matches the full-matrix traceback to 9 dp + two-sample χ² distribution match; transpose orientation. DB-grade: `score(sample)==logProb` bit-identical, `Σ exp(score)==1` over the enumerated support, unreachable→−∞. |
+| **Rust (f64)** | `rust/src/smide.rs` tests (`cargo test`) | Self-consistent at budgets ∞/1 + transpose; budget-invariant `logProb`; `logProb` equals the analytic full-matrix posterior `pathprob/forward` to 1e-9 (`linspace_logprob_matches_analytic_posterior`). |
+| **WGSL (f32)** | `ts/webgpu/scripts/run-smide-linspace-parity.ts` (`npm run test:gpu`) | `score(sample)==logProb` (f32, maxDiff 0); `Σ exp(score)==1` (8.9e-16); f32-GPU vs f64-CPU path distribution χ²/dof 0.57; 280×300 chunk-swept end-to-end. |
+
+All three pin the **same** analytic posterior, so the tiers agree with each
+other.  The Rust tier is validated **natively** (`cargo test`) — a WASM build
+was unnecessary for the distributional claim.
+
 ## Current suite (25 tests as of 2026-05-24)
 
 Organised by category. "Status" = empirical outcome at the seed/iter
