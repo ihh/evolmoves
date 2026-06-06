@@ -3,6 +3,7 @@ import {
   SmidePairHMM,
   SmideForwardMatrix,
   forwardLikelihoodLinearSpace,
+  smideForwardTracebackLinearSpace,
   ComposeSmideStatePaths,
   MostProbableStatePath,
   TransposeSmideStatePath,
@@ -13,6 +14,7 @@ import { PairwiseAlignment } from '../pairalign';
 import { FullEnvelope } from '../envelope';
 import { LogProfile } from '../felsenstein';
 import { Real } from '../mathutil';
+import { mersenneTwisterRNG } from '../rng';
 
 describe('SMIDE HMM Tests', () => {
   // Test alphabet: DNA
@@ -693,5 +695,149 @@ describe('SMIDE HMM Tests', () => {
         expect(strip).toBeCloseTo(full, 10);
       });
     }
+  });
+
+  describe('smideForwardTracebackLinearSpace (LaTeX §3.5.5)', () => {
+    // The linear-space stochastic traceback must draw paths from the SAME
+    // conditional posterior as the full-matrix SmideForwardMatrix.traceback,
+    // for every memory budget.  `memoryBudget` is a cell count: subrects of
+    // ≤budget envelope cells fall back to a one-shot constrained traceback,
+    // larger ones are M/D row-cut and recursed (Infinity ⇒ a single base
+    // case over the whole rectangle; 1 ⇒ maximal recursion).  A path's
+    // sampling probability is path-determined — P(π|F) = pathscore(π)/F(E),
+    // independent of how the matrix is decomposed — so (a) both methods must
+    // report the same logProb for any path either can produce, and (b) the
+    // linear-space sampler must draw π with probability exp(logProb).
+    const hmm = createTestHMM();
+    // A G C  vs  T A C: a mix of allowed (A·A, G·A, C·C, C·T) and forbidden
+    // (A·T, G·T, …) match cells (the test sub-matrix zeroes purine↔pyrimidine),
+    // so the pure diagonal is barred and the posterior spreads over many
+    // indel-bearing paths — a non-degenerate distribution to match, and it
+    // exercises −∞ emission handling.
+    const seqX = [0, 2, 1];
+    const seqY = [3, 0, 1];
+    const x = createLogProfile(seqX);
+    const y = createLogProfile(seqY);
+    const env = FullEnvelope(seqX.length, seqY.length, hmm.getNumStates());
+    const matrix = new SmideForwardMatrix(hmm, x, y, env);
+    const N = 6000;
+
+    // Draw N paths; bucket counts + reported logProb keyed by path string.
+    const sample = (draw: () => { path: SmideStatePath, logProb: Real }) => {
+      const count = new Map<string, number>();
+      const lp = new Map<string, Real>();
+      for (let n = 0; n < N; n++) {
+        const r = draw();
+        const key = r.path.join('');
+        count.set(key, (count.get(key) ?? 0) + 1);
+        lp.set(key, r.logProb);
+      }
+      return { count, lp };
+    };
+
+    // exp(logProb) over the distinct sampled paths is a subset of a valid
+    // distribution: it must not exceed 1 (a correct sampler never over-counts
+    // mass), and with a peaked-but-spread posterior the sampled subset should
+    // capture nearly all of it.  Empirical frequency must track exp(logProb)
+    // for every well-populated bucket (the defining contract of the sampler).
+    const assertSelfConsistent = (s: { count: Map<string, number>, lp: Map<string, Real> }) => {
+      let total = 0;
+      for (const v of s.lp.values()) total += Math.exp(v);
+      expect(total).toBeLessThanOrEqual(1 + 1e-9);
+      expect(total).toBeGreaterThan(0.95);
+      for (const [key, n] of s.count) {
+        if (n < 50) continue;
+        const p = Math.exp(s.lp.get(key)!);
+        const se = Math.sqrt(p * (1 - p) / N);
+        expect(Math.abs(n / N - p)).toBeLessThan(6 * se);
+      }
+    };
+
+    it('budget=Infinity (single base case): draws π with probability exp(logProb)', () => {
+      const rng = mersenneTwisterRNG(20260605);
+      assertSelfConsistent(sample(() => smideForwardTracebackLinearSpace(hmm, x, y, env, rng, Infinity)));
+    });
+
+    it('budget=1 (maximal M/D-cut recursion): draws π with probability exp(logProb)', () => {
+      const rng = mersenneTwisterRNG(20260606);
+      assertSelfConsistent(sample(() => smideForwardTracebackLinearSpace(hmm, x, y, env, rng, 1)));
+    });
+
+    it('matches the full-matrix traceback: same path-determined logProb and same distribution', () => {
+      const rngFull = mersenneTwisterRNG(101);
+      const rngLin = mersenneTwisterRNG(202);
+      const full = sample(() => matrix.traceback(rngFull));
+      const lin = sample(() => smideForwardTracebackLinearSpace(hmm, x, y, env, rngLin, 1));
+      // logProb is a function of the path alone ⇒ identical wherever both
+      // methods produced the same path.
+      let shared = 0;
+      for (const [key, v] of lin.lp) {
+        if (full.lp.has(key)) { expect(v).toBeCloseTo(full.lp.get(key)!, 9); shared++; }
+      }
+      expect(shared).toBeGreaterThan(3);
+      // Two-sample chi² over shared, well-populated buckets ⇒ same marginal
+      // path distribution (≈1 for a match; fixed seeds ⇒ deterministic).
+      const keys = new Set([...full.count.keys(), ...lin.count.keys()]);
+      let chi2 = 0, dof = 0;
+      for (const key of keys) {
+        const a = full.count.get(key) ?? 0;
+        const b = lin.count.get(key) ?? 0;
+        if (a + b < 25) continue;          // pool only well-populated buckets
+        chi2 += (a - b) * (a - b) / (a + b);
+        dof++;
+      }
+      expect(dof).toBeGreaterThan(3);
+      expect(chi2 / dof).toBeLessThan(3);
+    });
+
+    it('orients the longer axis onto rows (Ly > Lx ⇒ transpose path): matches the full-matrix traceback', () => {
+      // Ancestor shorter than descendant ⇒ the sampler transposes the HMM
+      // (swapping the asymmetric I/D lanes), samples on (y, x), and maps the
+      // path back.  It must still match the untransposed full-matrix traceback
+      // in both marginal distribution and per-path logProb — the end-to-end
+      // proof that transposeSmideHMM + the back-map are exact.
+      const sx = [0, 2];          // A G          (|x| = 2)
+      const sy = [0, 2, 0];       // A G A        (|y| = 3 > |x|)
+      // All-purine: every residue can match every other (A·A, A·G, G·A, G·G
+      // are all non-zero), so many alignments compete ⇒ a spread distribution
+      // both samplers populate, not one dominant path.
+      const px = createLogProfile(sx);
+      const py = createLogProfile(sy);
+      const e = FullEnvelope(sx.length, sy.length, hmm.getNumStates());
+      const m = new SmideForwardMatrix(hmm, px, py, e);
+      const rngFull = mersenneTwisterRNG(808);
+      const rngLin = mersenneTwisterRNG(909);
+      const full = sample(() => m.traceback(rngFull));
+      const lin = sample(() => smideForwardTracebackLinearSpace(hmm, px, py, e, rngLin, 1));
+      assertSelfConsistent(lin);
+      // path-determined logProb identical across the two methods
+      let shared = 0;
+      for (const [key, v] of lin.lp) {
+        if (full.lp.has(key)) { expect(v).toBeCloseTo(full.lp.get(key)!, 9); shared++; }
+      }
+      expect(shared).toBeGreaterThan(3);
+      // two-sample chi² ⇒ same marginal path distribution
+      const keys = new Set([...full.count.keys(), ...lin.count.keys()]);
+      let chi2 = 0, dof = 0;
+      for (const key of keys) {
+        const a = full.count.get(key) ?? 0;
+        const b = lin.count.get(key) ?? 0;
+        if (a + b < 25) continue;
+        chi2 += (a - b) * (a - b) / (a + b);
+        dof++;
+      }
+      expect(dof).toBeGreaterThan(3);
+      expect(chi2 / dof).toBeLessThan(3);
+    });
+
+    it('SmideForwardMatrix.traceback dispatches to the linear-space sampler under a finite budget', () => {
+      const rng = mersenneTwisterRNG(505);
+      const s = sample(() => matrix.traceback(rng, { memoryBudget: 4 }));
+      assertSelfConsistent(s);
+      for (const key of s.count.keys()) {
+        expect(key.startsWith(String(SmideStateIndex.SmideStateS))).toBe(true);
+        expect(key.endsWith(String(SmideStateIndex.SmideStateE))).toBe(true);
+      }
+    });
   });
 });
