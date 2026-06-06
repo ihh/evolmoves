@@ -103,6 +103,7 @@ fn make_columns() -> Vec<[u8; 3]> {
 fn cpu_oracle(fix: &Fixture3Leaf, cols: &[[u8; 3]]) -> Vec<f64> {
     let params = FelsensteinParams {
         alphabet_size: fix.a,
+        block_size: fix.a, // single-class fixture
         postorder: fix.postorder.clone(),
         children_of: fix.children_of.clone(),
         log_branch_matrix_per_child: fix.log_branch_matrix_per_child.clone(),

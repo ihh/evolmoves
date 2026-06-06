@@ -41,6 +41,28 @@ All three pin the **same** analytic posterior, so the tiers agree with each
 other.  The Rust tier is validated **natively** (`cargo test`) — a WASM build
 was unnecessary for the distributional claim.
 
+## Site-class substitution mixtures — multi-tier parity (doc/plans/site-class-mixtures.md)
+
+Fast tests (not `test:stat`).  Validate that immutable site-class mixtures
+(`BlockyRateMatrix`: `C` classes, weights `w_c`, per-class `A×A` rate matrices)
+are computed correctly AND efficiently — pruning confined to the source state's
+class block, **O(C·A²)** not O((C·A)²) — across all tiers, with a zero-overhead
+C=1 shim (`getConnectedComponents().length == 1`).
+
+| Tier | Where (command) | What it checks |
+|---|---|---|
+| **TS (f64)** | `ts/__tests__/felsenstein.test.ts` (`npm test`) | `BlockyRateMatrix` `ColumnLogProb` == `Σ_c w_c · P_c` (C=2 vs independent per-class pruning); existing C=1 (JC, LG08-vs-Historian) are bit-equivalent regressions of the block-aware loop. |
+| **Rust (f64, native)** | `cargo test --lib felsenstein` | block-aware pruning + cross-class leaf expansion; C=1 fixtures bit-equivalent. |
+| **WASM (f64)** | `felsenstein.test.ts` "C=2: WASM batched Felsenstein matches the TS fallback" | the batched Rust/WASM kernel (`block_size` threading + leaf expansion) == TS fallback for C=2; LG08 C=1 now runs through the rebuilt wasm. |
+| **WGSL (f32)** | `ts/webgpu/scripts/run-felsenstein-parity.ts` (`npm run test:gpu`) | single-class + C=2 block-diagonal mixture match the CPU oracle (atol 1e-3). |
+
+Latent bug fixed en route: the wasm/WGSL leaf init previously set only the
+class-0 augmented state (wrong for mixtures — pinned every leaf to class 0);
+it now expands the observed residue to its local state in every class block,
+matching the TS inverted-observation map.  Native `rust/src/wgpu` Felsenstein is
+single-class for now (block_size == A); the mixture-capable WGSL path is the TS
+dispatcher.
+
 ## Current suite (25 tests as of 2026-05-24)
 
 Organised by category. "Status" = empirical outcome at the seed/iter

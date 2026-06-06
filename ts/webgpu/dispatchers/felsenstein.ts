@@ -85,6 +85,9 @@ export async function felsensteinMSALogLikelihoodWebGPU(
     fels: PrecomputedFelsensteinParams,
 ): Promise<Real | null> {
     const alphabetSize = rateMatrix.getSize();
+    // Site-class block size: augmented alphabet = C equal contiguous blocks.
+    // Single class ⇒ blockSize == alphabetSize (kernel inner loop covers all A).
+    const blockSize = alphabetSize / rateMatrix.getConnectedComponents().length;
     const nNodes = fels.maxNode + 1;
     const nCols = msa.length;
 
@@ -142,7 +145,9 @@ export async function felsensteinMSALogLikelihoodWebGPU(
             for (const [n, s] of residues) {
                 const base = n * nCols * alphabetSize + c * alphabetSize;
                 for (let a = 0; a < alphabetSize; a++) likelihoodInit[base + a] = 0;
-                likelihoodInit[base + s] = 1.0;
+                // The observed residue s is consistent with local state s in EVERY
+                // class block (site-class mixture); single class ⇒ just base+s.
+                for (let blk = 0; blk < alphabetSize; blk += blockSize) likelihoodInit[base + blk + s] = 1.0;
             }
         }
 
@@ -168,7 +173,7 @@ export async function felsensteinMSALogLikelihoodWebGPU(
         for (const node of fels.postorderNodes) {
             if (parentOf[node] < 0) continue; // root has no upward step
             const parent = parentOf[node];
-            const params = new Uint32Array([nCols, alphabetSize, node, parent]);
+            const params = new Uint32Array([nCols, alphabetSize, node, parent, blockSize]);
             const paramsBuf = uniformBuffer(host, 'fels-up-params', params);
             const bg = host.device.createBindGroup({
                 label: 'fels-up-bg',

@@ -111,6 +111,7 @@ fn run_one(name: &str) {
         .collect();
     let params = FelsensteinParams {
         alphabet_size: a,
+        block_size: a, // single-class fixture
         postorder: fx.inputs.postorder,
         children_of,
         log_branch_matrix_per_child,
