@@ -1144,4 +1144,54 @@ mod tests {
         }
         assert!(shared > 3, "too few shared paths ({shared})");
     }
+
+    /// #173 Rust-tier distributional parity: the linear-space logProb equals the
+    /// analytic full-matrix conditional posterior `pathprob(π)/forward`,
+    /// deterministically (1e-9), not just self-consistently.  This is the Rust
+    /// counterpart of the TS "matches the full-matrix traceback logProb" check
+    /// and the WGSL f32-vs-f64 χ², pinning all three tiers to the SAME posterior.
+    #[test]
+    fn linspace_logprob_matches_analytic_posterior() {
+        let (lt, log_sub, log_ins, log_del) = ls_fixture();
+        let a = 4usize;
+        let xs = [0usize, 2, 1];
+        let ys = [3usize, 0, 1];
+        let x = delta(&xs, a);
+        let y = delta(&ys, a);
+        let env = FullEnvelope::new(xs.len() as u32, ys.len() as u32, 5);
+        let fwd = SmideForwardMatrix::new(lt, &log_sub, &log_ins, &log_del, &x, &y, &env, a);
+        // internalForward (odds convention) = getLogForward − logDelTotal − logInsTotal.
+        let log_del_total: f64 = xs.iter().map(|&xi| log_del[xi]).sum();
+        let log_ins_total: f64 = ys.iter().map(|&yj| log_ins[yj]).sum();
+        let internal = fwd.get_log_forward() - log_del_total - log_ins_total;
+        // Conditional log-posterior of a path: Σ transitions + Σ_M odds(x_i,y_j) − internalForward.
+        let analytic = |path: &[u8]| -> f64 {
+            let (mut i, mut j) = (0usize, 0usize);
+            let mut s = 0.0;
+            for w in path.windows(2) {
+                s += lt[w[0] as usize][w[1] as usize];
+                if w[1] == STATE_M {
+                    s += log_sub[xs[i] * a + ys[j]] - log_del[xs[i]] - log_ins[ys[j]];
+                    i += 1;
+                    j += 1;
+                } else if w[1] == STATE_I {
+                    j += 1;
+                } else if w[1] == STATE_D {
+                    i += 1;
+                }
+            }
+            s - internal
+        };
+        let mut rng = lcg(7);
+        for _ in 0..2000 {
+            let (path, lp) = smide_forward_traceback_linear_space(
+                &lt, &log_sub, &log_ins, &log_del, &x, &y, &env, a, 1.0, &mut rng,
+            );
+            let got = analytic(&path);
+            assert!(
+                (lp - got).abs() < 1e-9,
+                "logProb {lp} vs analytic posterior {got} for {path:?}"
+            );
+        }
+    }
 }
