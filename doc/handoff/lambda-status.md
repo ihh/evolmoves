@@ -2,7 +2,25 @@
 
 _Last updated: 2026-06-06T22:12:22Z_
 
-## Current task
+## Current task (REPRIORITIZED by user: GPU perf > V-campaign)
+**Optimize WGSL SMIDE forward — "purge every microsecond"** (task #9).
+Profiled WGSL was 5–12× SLOWER than WASM. Fixed, parity-preserved cross-tier
+(TS prod + TS parity + Rust wgpu, all PASS):
+- B (commit 3bf7a51): one dispatch for all rows (was 1 submit/row) — dispatch
+  21ms→0.2ms @300².
+- C (commit b5b2022): band-limit + inline the JS logMatch precompute —
+  precompute 40ms→7.2ms @300².
+- Net: WGSL 64.6→10.8ms @ protein 300² (6× faster); now ~2× WASM.
+Remaining (the path below ~2× WASM needs a band-space rewrite): O(Lx·Ly)
+envMask build (~2ms), dp-init upload (~1ms), readback (~3ms) — all eliminated
+by a band-compact dp layout (couples to traceback). Also: WGSL per-call GPU
+buffers aren't destroyed (leak, like the WASM one — must fix before any long
+GPU run). And the linear-space strip kernels are not yet optimized.
+Honest ceiling: GPU can plausibly beat WASM at protein L≳300 after band-space;
+at campaign L≈100 the fixed GPU overhead floor (~2ms) likely keeps WASM ahead.
+V2 (DNA SBC, WASM) still running in background, unaffected.
+
+## (paused) V-campaign task
 **V2: DNA SBC re-baseline (R=1000)** — RUNNING on WASM, **resumed** from the
 v2b checkpoint (~64 reps already computed; shard0 resumed 228 records, shard1
 161). User decision: WGSL is ~30% SLOWER than WASM for small DNA (~144 vs
