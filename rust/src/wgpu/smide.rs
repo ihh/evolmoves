@@ -25,10 +25,11 @@ const WORKGROUP_SIZE: u32 = 256;
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 pub struct RowParams {
-    pub i: u32,
     /// #158: 0 ⇒ full envelope (the kernel skips all mask reads); 1 ⇒ gate on
     /// the envmask buffer.  The native path runs full-envelope only, so 0.
     pub use_mask: u32,
+    /// Pad to 16 bytes (uniform-buffer min binding size / alignment).
+    pub _pad: [u32; 3],
 }
 
 /// Per-call inputs to `smide_log_forward_internal`.
@@ -128,55 +129,51 @@ pub fn smide_log_forward_internal(
 
     let bind_group_layout = pipeline.get_bind_group_layout(0);
 
-    // Dispatch one workgroup per row.  Start at i=0 so the kernel
-    // can populate row-0 I states (F[0, j, I] = S→I cascading via the
-    // scan); rows i >= 1 then have valid F[0, j-1, I] reads when the
-    // M state at (i, j) traverses I → M from row i-1.
-    for i in 0..=job.lx {
-        let params = RowParams { i, use_mask: 0 };
-        let params_buf = host.uniform_buffer("smide-row-params", &params);
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("smide-row-bg"),
-            layout: &bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: params_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: log_trans_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: log_match_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: dp_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: envmask_buf.as_entire_binding(),
-                },
-            ],
-        });
+    // Single dispatch: the kernel's one workgroup sweeps ALL rows i ∈ [0, LX]
+    // internally (one submit), with an end-of-row storageBarrier enforcing the
+    // row dependency.  (Was one dispatch+submit per row.)
+    let params = RowParams { use_mask: 0, _pad: [0; 3] };
+    let params_buf = host.uniform_buffer("smide-params", &params);
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("smide-bg"),
+        layout: &bind_group_layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: params_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: log_trans_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: log_match_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: dp_buf.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: envmask_buf.as_entire_binding(),
+            },
+        ],
+    });
 
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("smide-row-encoder"),
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("smide-encoder"),
+    });
+    {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("smide-pass"),
+            timestamp_writes: None,
         });
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("smide-row-pass"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&pipeline);
-            pass.set_bind_group(0, &bind_group, &[]);
-            // One workgroup of WORKGROUP_SIZE threads — covers j ∈ [0, LY] (≤ 255).
-            pass.dispatch_workgroups(1, 1, 1);
-        }
-        host.queue.submit(Some(encoder.finish()));
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &bind_group, &[]);
+        pass.dispatch_workgroups(1, 1, 1);
     }
+    host.queue.submit(Some(encoder.finish()));
 
     let dp = host.read_buffer::<f32>(&dp_buf, dp_size);
     let last = (job.lx as usize) * (job.ly as usize + 1) * 3 + (job.ly as usize) * 3;

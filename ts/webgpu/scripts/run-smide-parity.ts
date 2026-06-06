@@ -179,30 +179,30 @@ async function main() {
         },
     });
 
-    for (let i = 0; i <= lx; i++) {
-        const params = new Uint32Array([i, 0]); // use_mask=0 (full envelope)
-        const paramsBuf = uniformBuffer(host, 'smide-row-params', params);
-        const bg = host.device.createBindGroup({
-            label: 'smide-row-bg',
-            layout: pipeline.getBindGroupLayout(0),
-            entries: [
-                { binding: 0, resource: { buffer: paramsBuf } },
-                { binding: 1, resource: { buffer: logTransBuf } },
-                { binding: 2, resource: { buffer: logMatchBuf } },
-                { binding: 3, resource: { buffer: dpBuf } },
-                { binding: 4, resource: { buffer: envMaskBuf } },
-            ],
-        });
-        const enc = host.device.createCommandEncoder({ label: 'smide-row-enc' });
-        {
-            const pass = enc.beginComputePass({ label: 'smide-row-pass' });
-            pass.setPipeline(pipeline);
-            pass.setBindGroup(0, bg);
-            pass.dispatchWorkgroups(1, 1, 1);
-            pass.end();
-        }
-        host.queue.submit([enc.finish()]);
+    // Single dispatch: the kernel sweeps all rows internally (use_mask=0,
+    // padded to 16 bytes for uniform alignment).
+    const params = new Uint32Array([0, 0, 0, 0]); // use_mask=0 (full envelope)
+    const paramsBuf = uniformBuffer(host, 'smide-params', params);
+    const bg = host.device.createBindGroup({
+        label: 'smide-bg',
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [
+            { binding: 0, resource: { buffer: paramsBuf } },
+            { binding: 1, resource: { buffer: logTransBuf } },
+            { binding: 2, resource: { buffer: logMatchBuf } },
+            { binding: 3, resource: { buffer: dpBuf } },
+            { binding: 4, resource: { buffer: envMaskBuf } },
+        ],
+    });
+    const enc = host.device.createCommandEncoder({ label: 'smide-enc' });
+    {
+        const pass = enc.beginComputePass({ label: 'smide-pass' });
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(1, 1, 1);
+        pass.end();
     }
+    host.queue.submit([enc.finish()]);
 
     const dp = await readBufferF32(host, dpBuf, dpSize);
     const last = lx * (ly + 1) * 3 + ly * 3;
