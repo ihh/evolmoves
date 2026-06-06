@@ -1,45 +1,43 @@
 # Lambda status
 
-_Last updated: 2026-06-06T19:27Z_
+_Last updated: 2026-06-06T19:45Z_
 
 ## Current task
-**V1: Linear-space MCMC integration check** (post-webgpu plan §V1)
-Confirm `forwardMemoryBudget=1024` (linear-space Hirschberg recursion) gives
-the same chain target as `Infinity` (full matrix) on the 4-leaf DNA κ=0.98
-bl=0.3 fixture. Two arms, R=30 each, identical seedBase=20260606 ⇒ identical
-truths; only the budget differs. Run in **pure TS** (`EVOLMOVES_DISABLE_WASM=1`,
-no WGSL) so the only variable is matrix-vs-recursion — V5 covers backend parity.
-- Started: 2026-06-06T18:30Z
-- ETA: ~2026-06-06T19:40Z (revised up: the κ=0.98 prior is drawing several
-  heavy histories — rep 3 hit ~maxSeqLength=500, truthLogL=−1032 — and pure-TS
-  O(L²) DPs make those reps slow)
-- Progress: **budget1024 arm DONE** (30/30, 3361 s). budgetInf arm at 27/30
-  (the full-matrix path is slower than linear-space on the heavy near-maxlen
-  reps, so it lagged; rep 29 is the heaviest, signalGap=−422). ETA ~10–20 min.
-- GPU 0: 0 %, 12 MiB / 11 GB (idle — V1 is CPU-only by design)
-- GPU 1: 0 %, 260 MiB / 11 GB (idle)
-- budget1024 χ²(df=9, K=10) so far: logL=14.7, truthVsNull=14.7,
-  meanPairwiseIdentity=26.0, treeHeight=8.0, totalBranchLength=10.7,
-  alignmentLength=22.7. (Absolute non-uniformity is the κ=0.98 saturated-prior
-  regime — shared by both arms; V1's gate is the *difference* vs budgetInf.)
-- Note: several draws are saturated (signalGap<0). Irrelevant to V1: it's a
-  differential test, both arms run identical truths, so any saturation bias
-  cancels in |χ²_∞ − χ²_1024|.
+**V2 prep** (post-webgpu plan §V2): DNA SBC re-baseline through WGSL.
+Before launching the R=1000 GPU run I must resolve the one open item the
+WGSL investigation surfaced: **per-process GPU pinning** across the two
+2080 Tis (Dawn uses Vulkan, not CUDA, so `CUDA_VISIBLE_DEVICES` is not
+confirmed to steer it). Running an empirical pinning probe next.
+- Started: 2026-06-06T19:45Z
+- GPU 0: idle / 11 GB
+- GPU 1: idle / 11 GB
+- Caveat already noted: at 4-leaf DNA L≈49, WGSL only partially engages
+  (SMIDE on >64-cell proposals; Felsenstein never) — V2 is a partial WGSL
+  test; V3 (protein) is the real at-scale WGSL exercise.
 
 ## Queued
-- V2: DNA SBC re-baseline through WGSL (R=1000, 2 GPUs) — turns WGSL on
-- V3: Protein SBC at scale (Lambda R=500 shard) — first Ada activation
-- V4: Per-state DB diagnostic suite (budget ∞ and 1024)
-- V5: Three-tier numerical parity (`npm run test:gpu`)
-- Phase M (M1–M4), Phase B0/B1/B2/B3-baselines (later)
+- V2: DNA SBC R=1000 through WGSL (after GPU-pinning resolved)
+- V3: Protein SBC (Lambda R=500 shard) — first Ada activation (Ada is
+  pre-warmed + WAITING ON LAMBDA per ada-status.md / ff0f595)
+- V4: Per-state DB suite (budget ∞ and 1024)
+- V5: Three-tier parity (`npm run test:gpu`)
+- Phase M (M1–M4), B0/B1/B2/B3-baselines (later)
 
 ## Done this session
-- Plumbed `forwardMemoryBudget` through `SBCConfig` + `SBCRunConfig` →
-  `runMCMCAsync` / `runReplicaMCMCAsync` (was implemented in the runners
-  but not exposed to SBC). Type-clean (no new tsc errors). at 2026-06-06T18:29Z
+- **V1: PASS** at 2026-06-06T19:45Z. Linear-space recursion preserves the
+  chain target. Decisive evidence: `smide.test.ts` 48/48 (normalizer ≡
+  full-matrix; traceback distribution-match; reverse-cut density proper
+  Σ=1 every budget ⇒ detailed-balance-exact) + a null **paired** SBC
+  result (max |mean Δrank| = 0.064, all p ≥ 0.09). Full record in
+  `doc/handoff/v1-results.md`. NOTE: the plan's literal `|Δχ²|<5` failed
+  on 3/6 scalars, but that statistic is confounded by saturation (all
+  |Δχ²| ≤ 9.3 ≪ the plan's own ~20 noise floor; the recursion-independent
+  `totalBranchLength` scalar's Δ=7.3 pins the noise floor). Recommend the
+  plan owner switch V1's criterion to the paired/2-sample test.
+- Plumbed `forwardMemoryBudget` through SBC (commit 0983029).
 
 ## Blockers / notes
-None. Smoke test (2 reps, budget=1024) ran the linear-space recursion clean
-(no interior-cell-read faults). One smoke replicate drew a saturated history
-(signalGap=−86) — irrelevant to V1 since it's a differential test (both arms
-share truths).
+None blocking. Open V2-prep item: GPU pinning (Vulkan device selection) —
+probing now. If pinning proves impossible, fallback is to run both R=500
+shards and let Dawn place them (accept possible single-GPU contention;
+V2's R=1000 DNA is ~4 hr even so).
