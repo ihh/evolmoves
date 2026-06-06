@@ -22,6 +22,14 @@ use crate::tree::Node;
 /// combination, reuse across MSA columns.
 pub struct FelsensteinParams {
     pub alphabet_size: usize,
+    /// Per-class block size for site-class mixtures (immutable classes).
+    /// The augmented alphabet is `C` contiguous blocks of `block_size`
+    /// states; a source state `s` can only transition within its block
+    /// `[⌊s/block_size⌋·block_size, +block_size)` (cross-block entries are
+    /// −∞).  Restricting the pruning inner sum to the block makes it
+    /// O(C·A²) instead of O((C·A)²).  For a single-class (irreducible)
+    /// matrix this equals `alphabet_size` (one block) and is a no-op.
+    pub block_size: usize,
     /// Per-node postorder ranking.  `postorder[i]` is the i-th node
     /// to visit (leaves first, root last).
     pub postorder: Vec<Node>,
@@ -66,19 +74,26 @@ impl FelsensteinScratch {
     /// postorder accumulator works) and `-∞` for nodes NOT in the
     /// column (so they don't contribute).  Then write observation
     /// indicators for leaves with observed residues.
-    pub fn reset_for_column(&mut self, column_nodes: &[Node], leaf_residues: &[(Node, u8)]) {
+    pub fn reset_for_column(&mut self, column_nodes: &[Node], leaf_residues: &[(Node, u8)], block_size: usize) {
         // Set ALL cells to 0 first (so internal nodes start neutral).
         for v in self.matrix.iter_mut() {
             *v = 0.0;
         }
-        // For leaves with observations, force log P(obs | leaf=s) = 0
-        // for s == obs and -∞ otherwise.
+        // For leaves with observations, force log P(obs | leaf=s) = 0 for the
+        // states consistent with the observed residue, −∞ otherwise.  Under a
+        // site-class mixture the observed residue maps to its local state in
+        // EVERY class block (the augmented alphabet is `n_blocks` contiguous
+        // blocks of `block_size`), mirroring the TS inverted-observation map.
+        // Single-class ⇒ n_blocks = 1 ⇒ just `base + obs`, as before.
+        let n_blocks = self.alphabet_size / block_size;
         for &(leaf, obs) in leaf_residues {
             let base = (leaf as usize) * self.alphabet_size;
             for s in 0..self.alphabet_size {
                 self.matrix[base + s] = f64::NEG_INFINITY;
             }
-            self.matrix[base + obs as usize] = 0.0;
+            for c in 0..n_blocks {
+                self.matrix[base + obs as usize + c * block_size] = 0.0;
+            }
         }
         // Nodes NOT in this column should leave their contribution as
         // 0 (acts as identity under multiplication = logSumExp+0 in
@@ -130,7 +145,7 @@ pub fn column_log_profile_into(
     _root: Node,
     scratch: &mut FelsensteinScratch,
 ) {
-    scratch.reset_for_column(column_nodes, leaf_residues);
+    scratch.reset_for_column(column_nodes, leaf_residues, params.block_size);
 
     let a = params.alphabet_size;
     // Postorder traversal: visit leaves first, then internal nodes.
@@ -156,12 +171,16 @@ pub fn column_log_profile_into(
                 }
                 let lbm = &params.log_branch_matrix_per_child[child as usize];
                 let child_base = (child as usize) * a;
-                for t in 0..a {
-                    // P_branch(s → t).  Row s, column t, row-major.
-                    let log_trans = lbm[s * a + t];
-                    scratch.child_buf[t] = scratch.matrix[child_base + t] + log_trans;
+                // Confine the sum to s's block (site-class mixtures): cross-block
+                // transitions are −∞, so this is exact and makes pruning O(C·A²).
+                // Single-class ⇒ block_size == a ⇒ identical to the dense loop.
+                let bs = params.block_size;
+                let block_start = (s / bs) * bs;
+                for k in 0..bs {
+                    let t = block_start + k;
+                    scratch.child_buf[k] = scratch.matrix[child_base + t] + lbm[s * a + t];
                 }
-                log_likelihood_for_s += log_sum_exp(&scratch.child_buf);
+                log_likelihood_for_s += log_sum_exp(&scratch.child_buf[0..bs]);
             }
             scratch.matrix[base_node + s] += log_likelihood_for_s;
         }
@@ -179,6 +198,7 @@ mod tests {
         let a = 4;
         let params = FelsensteinParams {
             alphabet_size: a,
+            block_size: a,
             postorder: vec![0],
             children_of: vec![vec![]],
             log_branch_matrix_per_child: vec![vec![]],
@@ -226,6 +246,7 @@ mod tests {
         }
         let params = FelsensteinParams {
             alphabet_size: a,
+            block_size: a,
             postorder: vec![0, 1, 2],
             children_of: vec![vec![], vec![], vec![0, 1]],
             log_branch_matrix_per_child: vec![log_id.clone(), log_id, vec![]],

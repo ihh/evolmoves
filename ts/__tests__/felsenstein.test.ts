@@ -6,6 +6,7 @@ import { createDummyAlphabetMapping, NodeSymMap } from '../sequence';
 import { MSAColumn } from '../msa';
 import { Util, logSumExp } from '../mathutil';
 import { historyToCigarTree } from '../cigartree';
+import { setForceTsFallback, wasmAvailable } from '../wasm/felsenstein-wasm';
 
 import { readFileSync } from 'fs';
 import * as path from 'path';
@@ -327,5 +328,46 @@ test('BlockyRateMatrix: ColumnLogProb equals the weighted per-class mixture', ()
       perClassParams.map((p, c) => Math.log(w[c]) + ColumnLogProb(colResidues, msaColumn, tree, p, 3))
     );
     expect(got).toBeCloseTo(reference, 10);
+  }
+});
+
+// Site-class mixture, WASM tier: the batched Rust/WASM Felsenstein (block-aware
+// inner loop + observed→all-classes leaf expansion, Phase 3) must equal the TS
+// fallback for a C=2 BlockyRateMatrix.  Native cargo tests cover only C=1, so
+// this is the only check of the wasm C>1 leaf-expansion + block_size threading.
+// Skips when rust/pkg isn't built (wasm inactive).
+test('BlockyRateMatrix C=2: WASM batched Felsenstein matches the TS fallback (logRootProfile)', () => {
+  if (!wasmAvailable()) { console.warn('WASM not available; skipping C=2 wasm parity'); return; }
+  const am = createDummyAlphabetMapping(['A', 'C', 'G', 'T']);
+  const mkBlock = (r: number, eqm: number[]): DenseRateMatrix => {
+    const Q = new DenseRateMatrix(am, eqm);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (i !== j) Q.setRate(i, j, r * eqm[j]);
+    Q.setNegativeDiagonal();
+    return Q;
+  };
+  const blocky = new BlockyRateMatrix(
+    [mkBlock(1.0, [0.4, 0.3, 0.2, 0.1]), mkBlock(0.5, [0.1, 0.2, 0.3, 0.4])],
+    [0.35, 0.65],
+  );
+  const tree: Tree = new Set([makeBranchKey(3, 1), makeBranchKey(3, 2)]); // root 3 (=max), leaves 1,2
+  const branchLengths: BranchLengthMap = new Map([[makeBranchKey(3, 1), 0.2], [makeBranchKey(3, 2), 0.5]]);
+  const seqs = new Map<number, number[]>([[1, [0, 2]], [2, [1, 3]], [3, [0, 0]]]); // 2 columns
+  const msa: MSAColumn[] = [new Map([[1, 0], [2, 0], [3, 0]]), new Map([[1, 1], [2, 1], [3, 1]])];
+
+  setForceTsFallback(true);
+  const tsProf = logRootProfile(seqs, msa, tree, branchLengths, 3, blocky);
+  setForceTsFallback(false);
+  const wasmProf = logRootProfile(seqs, msa, tree, branchLengths, 3, blocky);
+
+  expect(wasmProf.length).toBe(tsProf.length);
+  expect(wasmProf.length).toBeGreaterThan(0);
+  for (let c = 0; c < tsProf.length; c++) {
+    expect(wasmProf[c].length).toBe(tsProf[c].length);
+    for (let s = 0; s < tsProf[c].length; s++) {
+      const a = tsProf[c][s], b = wasmProf[c][s];
+      if (a === -Infinity && b === -Infinity) continue;
+      expect(Number.isFinite(a)).toBe(Number.isFinite(b));
+      if (Number.isFinite(a)) expect(b).toBeCloseTo(a, 9);
+    }
   }
 });
