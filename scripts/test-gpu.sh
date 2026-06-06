@@ -52,6 +52,7 @@ for s in \
     run-prefix-scan-parity.ts \
     run-triad-transfer-parity.ts \
     run-smide-strip-parity.ts \
+    run-smide-linspace-parity.ts \
     run-mcmc-async-smoke.ts ; do
     run_dawn "$s"
 done

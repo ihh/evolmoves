@@ -4,6 +4,8 @@ import {
   SmideForwardMatrix,
   forwardLikelihoodLinearSpace,
   smideForwardTracebackLinearSpace,
+  smideForwardTracebackLinearSpaceWithProvider,
+  smideLinearSpaceScoreWithProvider,
   ComposeSmideStatePaths,
   MostProbableStatePath,
   TransposeSmideStatePath,
@@ -837,6 +839,110 @@ describe('SMIDE HMM Tests', () => {
       for (const key of s.count.keys()) {
         expect(key.startsWith(String(SmideStateIndex.SmideStateS))).toBe(true);
         expect(key.endsWith(String(SmideStateIndex.SmideStateE))).toBe(true);
+      }
+    });
+  });
+
+  // Detailed-balance-grade SAMPLE-OR-SCORE replay (LaTeX §linspace, "Scoring a
+  // path: reverse-cut replay").  These exercise the shared async recursion
+  // (smideForwardTracebackLinearSpaceWithProvider / smideLinearSpaceScore
+  // WithProvider) on the default CPU (f64) provider — the same recursion the
+  // WebGPU f32 provider reuses.  The contract is: the constrained replay of a
+  // path is the proposal density the sampler actually used, so (a) scoring a
+  // freshly drawn sample returns its own logProb to the last bit, and (b) the
+  // density sums to 1 over the full path support — the two facts that make an
+  // f32/GPU linear-space traceback a detailed-balance-exact MH proposal.
+  describe('linSpaceSampleOrScore — reverse-cut replay density (LaTeX §linspace)', () => {
+    const hmm = createTestHMM();
+    const M = SmideStateIndex.SmideStateM, I = SmideStateIndex.SmideStateI,
+          D = SmideStateIndex.SmideStateD, S = SmideStateIndex.SmideStateS,
+          E = SmideStateIndex.SmideStateE;
+
+    // Every geometrically valid SMIDE path S…E over an Lx×Ly rectangle (all
+    // monotone lattice walks) — the full support of the sampler.
+    const enumeratePaths = (Lx: number, Ly: number): SmideStatePath[] => {
+      const out: SmideStatePath[] = [];
+      const walk = (i: number, j: number, acc: SmideStateIndex[]) => {
+        if (i === Lx && j === Ly) { out.push([S, ...acc, E]); return; }
+        if (i < Lx && j < Ly) walk(i + 1, j + 1, [...acc, M]);
+        if (j < Ly) walk(i, j + 1, [...acc, I]);
+        if (i < Lx) walk(i + 1, j, [...acc, D]);
+      };
+      walk(0, 0, []);
+      return out;
+    };
+
+    it('score(π) === the sampler’s reported logProb, every budget (telescoping identity)', async () => {
+      const seqX = [0, 2, 1, 3], seqY = [3, 0, 1];   // 4×3, mixed allowed/forbidden cells
+      const x = createLogProfile(seqX), y = createLogProfile(seqY);
+      const env = FullEnvelope(seqX.length, seqY.length, hmm.getNumStates());
+      for (const budget of [Infinity, 4, 1]) {
+        const rng = mersenneTwisterRNG(424242);
+        for (let n = 0; n < 150; n++) {
+          const s = await smideForwardTracebackLinearSpaceWithProvider(hmm, x, y, env, rng, budget);
+          const scored = await smideLinearSpaceScoreWithProvider(hmm, x, y, env, s.path as SmideStatePath, budget);
+          expect(scored).toBeCloseTo(s.logProb, 12);   // CPU f64 ⇒ bit-identical
+        }
+      }
+    });
+
+    it('Σ_π exp(score(π)) === 1 over the full path support, every budget (proper density)', async () => {
+      const seqX = [0, 2, 1], seqY = [3, 0];   // 3×2: small enough to enumerate
+      const x = createLogProfile(seqX), y = createLogProfile(seqY);
+      const env = FullEnvelope(seqX.length, seqY.length, hmm.getNumStates());
+      const paths = enumeratePaths(seqX.length, seqY.length);
+      for (const budget of [Infinity, 2, 1]) {
+        let total = 0;
+        for (const p of paths) {
+          const lp = await smideLinearSpaceScoreWithProvider(hmm, x, y, env, p, budget);
+          if (lp > -Infinity) total += Math.exp(lp);
+        }
+        expect(total).toBeCloseTo(1, 9);
+      }
+    });
+
+    it('unreachable paths score −∞ (zero forward–reverse mass)', async () => {
+      // D→I is barred (t=0) in the test HMM, so any path with a D immediately
+      // followed by I has zero mass and must score −∞.
+      const seqX = [0, 2], seqY = [3, 0];
+      const x = createLogProfile(seqX), y = createLogProfile(seqY);
+      const env = FullEnvelope(seqX.length, seqY.length, hmm.getNumStates());
+      const bad: SmideStatePath = [S, D, I, M, E];   // D→I forbidden; D@(1,0), I@(1,1), M@(2,2)
+      const lp = await smideLinearSpaceScoreWithProvider(hmm, x, y, env, bad, 1);
+      expect(lp).toBe(-Infinity);
+    });
+
+    it('provider-based async sampler draws π with probability exp(logProb)', async () => {
+      const seqX = [0, 2, 1], seqY = [3, 0, 1];
+      const x = createLogProfile(seqX), y = createLogProfile(seqY);
+      const env = FullEnvelope(seqX.length, seqY.length, hmm.getNumStates());
+      const N = 6000;
+      const rng = mersenneTwisterRNG(20260606);
+      const count = new Map<string, number>(); const lp = new Map<string, Real>();
+      for (let n = 0; n < N; n++) {
+        const r = await smideForwardTracebackLinearSpaceWithProvider(hmm, x, y, env, rng, 1);
+        const key = (r.path as SmideStatePath).join('');
+        count.set(key, (count.get(key) ?? 0) + 1); lp.set(key, r.logProb);
+      }
+      let total = 0; for (const v of lp.values()) total += Math.exp(v);
+      expect(total).toBeLessThanOrEqual(1 + 1e-9);
+      expect(total).toBeGreaterThan(0.95);
+      for (const [key, n] of count) {
+        if (n < 50) continue;
+        const p = Math.exp(lp.get(key)!); const se = Math.sqrt(p * (1 - p) / N);
+        expect(Math.abs(n / N - p)).toBeLessThan(6 * se);
+      }
+    });
+
+    it('transpose orientation (Ly > Lx): score(π) === sampler logProb', async () => {
+      const seqX = [0, 2], seqY = [0, 2, 0];   // Ly > Lx ⇒ the sampler transposes
+      const x = createLogProfile(seqX), y = createLogProfile(seqY);
+      const env = FullEnvelope(seqX.length, seqY.length, hmm.getNumStates());
+      const rng = mersenneTwisterRNG(99);
+      for (let n = 0; n < 100; n++) {
+        const s = await smideForwardTracebackLinearSpaceWithProvider(hmm, x, y, env, rng, 1);
+        const scored = await smideLinearSpaceScoreWithProvider(hmm, x, y, env, s.path as SmideStatePath, 1);
+        expect(scored).toBeCloseTo(s.logProb, 12);
       }
     });
   });

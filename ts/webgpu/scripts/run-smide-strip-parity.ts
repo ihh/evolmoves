@@ -64,20 +64,40 @@ function buildLogMatch(h: SmidePairHMM, x: LogProfile, y: LogProfile): Float32Ar
     return lm;
 }
 
+// On-the-fly emission inputs: xOdds[i][b] = lse_k(x[i][k] + odds[k][b]) (Lx×A,
+// flattened i*A+b) and the raw descendant profile y (Ly×A, j*A+k).  The kernel
+// computes lm(i,j) = lse_k(xOdds[i][k] + y[j][k]) per cell — no log_match table.
+const ALPH = 4;
+function buildXOddsF32(h: SmidePairHMM, x: LogProfile): Float32Array {
+    const emit = h.getLogEmissionFunction();
+    const sub: number[][] = [], ins: number[] = [], del: number[] = [];
+    for (let a = 0; a < ALPH; a++) { const row: number[] = []; for (let b = 0; b < ALPH; b++) row.push(emit(SmideStateIndex.SmideStateM, a, b)); sub.push(row); ins.push(emit(SmideStateIndex.SmideStateI, null, a)); del.push(emit(SmideStateIndex.SmideStateD, a, null)); }
+    const odds = sub.map((row, a) => row.map((v, b) => v - del[a] - ins[b]));
+    const out = new Float32Array(Math.max(1, x.length * ALPH));
+    for (let i = 0; i < x.length; i++) for (let b = 0; b < ALPH; b++) out[i * ALPH + b] = lse(x[i].map((xv, k) => xv + odds[k][b]));
+    return out;
+}
+function yProfF32(y: LogProfile): Float32Array {
+    const out = new Float32Array(Math.max(1, y.length * ALPH));
+    for (let j = 0; j < y.length; j++) for (let k = 0; k < ALPH; k++) out[j * ALPH + k] = y[j][k];
+    return out;
+}
+
 async function gpuStrip(host: WebGPUHost, h: SmidePairHMM, x: LogProfile, y: LogProfile, i0: number, i1: number, j0: number, j1: number, s0: number): Promise<number[][]> {
-    const Lx = x.length, Ly = y.length;
+    const Ly = y.length;
     const ltFlat = new Float32Array(25);
     const lt = h.getLogTransitionMatrix();
     for (let a = 0; a < 5; a++) for (let b = 0; b < 5; b++) ltFlat[a * 5 + b] = lt[a][b];
-    const lm = buildLogMatch(h, x, y);
     const paramsBuf = uniformBuffer(host, 'strip-params', new Uint32Array([i0, i1, j0, j1, s0]));
     const ltBuf = storageBuffer(host, 'strip-lt', ltFlat);
-    const lmBuf = storageBuffer(host, 'strip-lm', lm);
-    const outBuf = emptyStorageBuffer(host, 'strip-out', (Ly + 1) * 3 * 4);
+    const xBuf = storageBuffer(host, 'strip-xodds', buildXOddsF32(h, x));
+    const yBuf = storageBuffer(host, 'strip-y', yProfF32(y));
+    const rowsBuf = emptyStorageBuffer(host, 'strip-rows', 2 * (Ly + 1) * 3 * 4);
+    const outBuf = emptyStorageBuffer(host, 'strip-out', Math.max(Ly + 1, 256) * 3 * 4);
     const module = host.device.createShaderModule({ label: 'smide-strip', code: loadShader('smide_forward_strip.wgsl') });
-    const pipeline = host.device.createComputePipeline({ label: 'smide-strip-pipe', layout: 'auto', compute: { module, entryPoint: 'main', constants: { LY: Ly, LMATCH_LY: Ly } } });
+    const pipeline = host.device.createComputePipeline({ label: 'smide-strip-pipe', layout: 'auto', compute: { module, entryPoint: 'main', constants: { LY: Ly, A: ALPH } } });
     const bg = host.device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [
-        { binding: 0, resource: { buffer: paramsBuf } }, { binding: 1, resource: { buffer: ltBuf } }, { binding: 2, resource: { buffer: lmBuf } }, { binding: 3, resource: { buffer: outBuf } },
+        { binding: 0, resource: { buffer: paramsBuf } }, { binding: 1, resource: { buffer: ltBuf } }, { binding: 2, resource: { buffer: xBuf } }, { binding: 3, resource: { buffer: yBuf } }, { binding: 4, resource: { buffer: rowsBuf } }, { binding: 5, resource: { buffer: outBuf } },
     ] });
     const enc = host.device.createCommandEncoder();
     { const p = enc.beginComputePass(); p.setPipeline(pipeline); p.setBindGroup(0, bg); p.dispatchWorkgroups(1, 1, 1); p.end(); }
@@ -85,7 +105,6 @@ async function gpuStrip(host: WebGPUHost, h: SmidePairHMM, x: LogProfile, y: Log
     const flat = await readBufferF32(host, outBuf, (Ly + 1) * 3);
     const row: number[][] = [];
     for (let j = 0; j <= Ly; j++) row.push([gpuF(flat[j * 3 + 0]), gpuF(flat[j * 3 + 1]), gpuF(flat[j * 3 + 2])]);
-    void Lx;
     return row; // row[j] = [M, I, D]
 }
 
@@ -117,15 +136,16 @@ async function gpuReverseStrip(host: WebGPUHost, h: SmidePairHMM, x: LogProfile,
     const ltFlat = new Float32Array(25);
     const lt = h.getLogTransitionMatrix();
     for (let a = 0; a < 5; a++) for (let b = 0; b < 5; b++) ltFlat[a * 5 + b] = lt[a][b];
-    const lm = buildLogMatch(h, x, y);
     const paramsBuf = uniformBuffer(host, 'rstrip-params', new Uint32Array([icut, i1, j0, j1, s1, Lx, Ly, 0]));
     const ltBuf = storageBuffer(host, 'rstrip-lt', ltFlat);
-    const lmBuf = storageBuffer(host, 'rstrip-lm', lm);
-    const outBuf = emptyStorageBuffer(host, 'rstrip-out', (Ly + 1) * 3 * 4);
+    const xBuf = storageBuffer(host, 'rstrip-xodds', buildXOddsF32(h, x));
+    const yBuf = storageBuffer(host, 'rstrip-y', yProfF32(y));
+    const rowsBuf = emptyStorageBuffer(host, 'rstrip-rows', 2 * (Ly + 1) * 3 * 4);
+    const outBuf = emptyStorageBuffer(host, 'rstrip-out', Math.max(Ly + 1, 256) * 3 * 4);
     const module = host.device.createShaderModule({ label: 'smide-rstrip', code: loadShader('smide_reverse_strip.wgsl') });
-    const pipeline = host.device.createComputePipeline({ label: 'smide-rstrip-pipe', layout: 'auto', compute: { module, entryPoint: 'main', constants: { LY: Ly, LMATCH_LY: Ly } } });
+    const pipeline = host.device.createComputePipeline({ label: 'smide-rstrip-pipe', layout: 'auto', compute: { module, entryPoint: 'main', constants: { LY: Ly, A: ALPH } } });
     const bg = host.device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [
-        { binding: 0, resource: { buffer: paramsBuf } }, { binding: 1, resource: { buffer: ltBuf } }, { binding: 2, resource: { buffer: lmBuf } }, { binding: 3, resource: { buffer: outBuf } },
+        { binding: 0, resource: { buffer: paramsBuf } }, { binding: 1, resource: { buffer: ltBuf } }, { binding: 2, resource: { buffer: xBuf } }, { binding: 3, resource: { buffer: yBuf } }, { binding: 4, resource: { buffer: rowsBuf } }, { binding: 5, resource: { buffer: outBuf } },
     ] });
     const enc = host.device.createCommandEncoder();
     { const p = enc.beginComputePass(); p.setPipeline(pipeline); p.setBindGroup(0, bg); p.dispatchWorkgroups(1, 1, 1); p.end(); }
@@ -200,6 +220,19 @@ async function main() {
         ok = cmp(`seeded s0=${s0} [${i0},${i1}]×[${j0},${j1}]`, gpu, cpu, j0, j1) && ok;
     }
 
+    // (2b) NO Ly CAP: top-level forward strip with Ly > 255 (multi-chunk column
+    // sweep + on-the-fly emission) must equal the full-matrix row Lx.
+    {
+        const xb = deltaProfile([0, 2, 1, 3, 0]);                                  // Lx = 5
+        const yb = deltaProfile(Array.from({ length: 300 }, (_, k) => k % 4));     // Ly = 300 > 255
+        const Lxb = xb.length, Lyb = yb.length;
+        const gpu = await gpuStrip(host, h, xb, yb, 0, Lxb, 0, Lyb, SmideStateIndex.SmideStateS);
+        const fwdb = new SmideForwardMatrix(h, xb, yb, FullEnvelope(Lxb, Lyb, h.getNumStates()));
+        const cpu: number[][] = [];
+        for (let j = 0; j <= Lyb; j++) cpu.push([fwdb.getLogF(Lxb, j, SmideStateIndex.SmideStateM), fwdb.getLogF(Lxb, j, SmideStateIndex.SmideStateI), fwdb.getLogF(Lxb, j, SmideStateIndex.SmideStateD)]);
+        ok = cmp(`no-cap forward Ly=${Lyb}`, gpu, cpu, 0, Lyb) && ok;
+    }
+
     // (3) REVERSE strip: top-level (s1=E at the global end) + seeded M/D sub-strips.
     for (const iCut of [Lx - 1, 3, 0]) {
         const gpu = await gpuReverseStrip(host, h, x, y, iCut, Lx, 0, Ly, SmideStateIndex.SmideStateE);
@@ -210,6 +243,18 @@ async function main() {
         const gpu = await gpuReverseStrip(host, h, x, y, icut, i1, j0, j1, s1);
         const cpu = cpuReverseRow(h, x, y, icut, i1, j0, j1, s1);
         ok = cmp(`reverse seeded s1=${s1} [${icut},${i1}]×[${j0},${j1}]`, gpu, cpu, j0, j1) && ok;
+    }
+
+    // (3b) NO Ly CAP: reverse top-level strip with Ly > 255 (multi-chunk reverse sweep).
+    {
+        const xb = deltaProfile([0, 2, 1, 3, 0]);
+        const yb = deltaProfile(Array.from({ length: 300 }, (_, k) => k % 4));
+        const Lxb = xb.length, Lyb = yb.length;
+        for (const iCut of [Lxb - 1, 0]) {
+            const gpu = await gpuReverseStrip(host, h, xb, yb, iCut, Lxb, 0, Lyb, SmideStateIndex.SmideStateE);
+            const cpu = cpuReverseRow(h, xb, yb, iCut, Lxb, 0, Lyb, SmideStateIndex.SmideStateE);
+            ok = cmp(`no-cap reverse Ly=${Lyb}, iCut=${iCut}`, gpu, cpu, 0, Lyb) && ok;
+        }
     }
 
     if (ok) console.log('PASS: WebGPU SMIDE forward+reverse strips match the TS reference at atol=1e-3');

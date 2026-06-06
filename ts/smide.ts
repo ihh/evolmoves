@@ -814,15 +814,21 @@ const _S = SmideStateIndex.SmideStateS, _M = SmideStateIndex.SmideStateM,
       _I = SmideStateIndex.SmideStateI, _D = SmideStateIndex.SmideStateD,
       _E = SmideStateIndex.SmideStateE;
 
-interface SmideLinSpaceCtx {
+export interface SmideLinSpaceCtx {
     Lx: Integer; Ly: Integer;
     lt: Real[][];                              // log transition matrix
     env: AlignmentEnvelope;
     lm: (i: Integer, j: Integer) => Real;      // log-match emission of M at (i+1,j+1)
+    // On-the-fly emission inputs (for the GPU strips, which compute lm(i,j) =
+    // logSumExp_k(xOdds[i][k] + yProf[j][k]) per cell instead of materialising
+    // an O(Lx·Ly) log_match table — the genome-scale linear-space path).
+    xOdds: Real[][];                           // Lx × A: ancestral odds-ratio profile
+    yProf: Real[][];                           // Ly × A: descendant log profile (= y)
+    A: Integer;                                // alphabet size
 }
 
 // Precompute shared by all strip/subrect DPs (mirrors SmideForwardMatrix).
-function makeSmideLinSpaceCtx(hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope): SmideLinSpaceCtx {
+export function makeSmideLinSpaceCtx(hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope): SmideLinSpaceCtx {
     const lt = hmm.getLogTransitionMatrix();
     const A = hmm.getAlphabet().length;
     const logEmit = hmm.getLogEmissionFunction();
@@ -837,7 +843,7 @@ function makeSmideLinSpaceCtx(hmm: SmidePairHMM, x: LogProfile, y: LogProfile, e
     const logOdds = logSub.map((row, a) => row.map((v, b) => v - (logDel[a] + logIns[b])));
     const xOdds = x.map((xi) => Array.from({ length: A }, (_, j) => logSumExp(xi.map((xik, k) => xik + logOdds[k][j]))));
     const lm = (i: Integer, j: Integer): Real => logSumExp(xOdds[i].map((xv, k) => xv + y[j][k]));
-    return { Lx: x.length, Ly: y.length, lt, env: envelope, lm };
+    return { Lx: x.length, Ly: y.length, lt, env: envelope, lm, xOdds, yProf: y, A };
 }
 
 // Full forward DP over the subrectangle [i0,i1]×[j0,j1], seeded so the path
@@ -1065,6 +1071,248 @@ export function smideForwardTracebackLinearSpace(
     const c = makeSmideLinSpaceCtx(hmm, x, y, envelope);
     const res = smideLinSpaceTracebackRec(c, 0, 0, _S, c.Lx, c.Ly, _E, memoryBudget, rng);
     return { path: res.states.concat([_E]) as StatePath, logProb: res.logProb };
+}
+
+
+// ============================================================
+// Shared SAMPLE-OR-SCORE linear-space traceback (detailed-balance grade)
+// ============================================================
+//
+// The functions above SAMPLE a path and report its logProb.  To use a
+// linear-space traceback as an MCMC *proposal*, the Metropolis-Hastings ratio
+// also needs the proposal density of the REVERSE move — i.e. the probability
+// that the SAME sampler, run on the other history, would produce the current
+// alignment.  Detailed balance is exact iff the density plugged into the ratio
+// equals the true law of the mechanism that drew the sample.  That is NOT a
+// statement about float precision: it requires the reverse density to be the
+// SAME computation (same cut schedule, same strips, same arithmetic) as the
+// sampler — only the per-cut "choose" step differs (draw vs. force-to-path).
+//
+// `linSpaceSampleOrScore` is that one computation.  In `sample` mode it draws
+// each cut/base choice with the RNG; in `score` mode it forces each choice to
+// the supplied path and accumulates the identical log-prob terms.  Because the
+// strip/forward tableaux depend only on the (fixed) sequences + model — never
+// on the current alignment — scoring the reverse path reads the same tableau
+// the forward sample read, so the two densities are mutually consistent to the
+// last bit (given a deterministic provider).  This is what makes an f32/GPU
+// linear-space proposal detailed-balance-exact: pair the f32 sampler with an
+// f32 score from the SAME {@link LinSpaceStripProvider}; do NOT mix it with the
+// whole-matrix density (a different decomposition — equal only in exact
+// arithmetic, ~1e-3 apart in f32 over long sequences).
+//
+// The recursion is async so a GPU provider can await readbacks; the CPU
+// provider resolves synchronously.  Both the sampler and the scorer here are
+// independent of the sync `smideForwardTracebackLinearSpace` above (which
+// remains the fast path for the f64 in-process budget traceback); this block
+// is the DB-grade machinery shared by the WebGPU dispatcher.
+
+/**
+ * The three DP primitives the linear-space recursion needs, abstracted so the
+ * identical control flow runs on CPU (f64) or GPU (f32).  Rows are
+ * `(j - j0)`-indexed: `row[rj] = [M, I, D]` in the odds-ratio convention,
+ * matching {@link smideForwardStripLastRow} / {@link smideReverseStripLastRow};
+ * `baseForward` returns `F[i-i0][j-j0][state-1]` like {@link smideForwardSubrect}.
+ */
+export interface LinSpaceStripProvider {
+    forwardRow(i0: Integer, j0: Integer, s0: SmideStateIndex, iCut: Integer, j1: Integer): Promise<Real[][]>;
+    reverseRow(iCut: Integer, j0: Integer, i1: Integer, j1: Integer, s1: SmideStateIndex): Promise<Real[][]>;
+    baseForward(i0: Integer, j0: Integer, s0: SmideStateIndex, i1: Integer, j1: Integer): Promise<Real[][][]>;
+}
+
+/** CPU (f64) provider: thin async wrappers over the in-process strip/subrect DPs. */
+export function makeCpuStripProvider(c: SmideLinSpaceCtx): LinSpaceStripProvider {
+    return {
+        forwardRow: (i0, j0, s0, iCut, j1) => Promise.resolve(smideForwardStripLastRow(c, i0, j0, s0, iCut, j1)),
+        reverseRow: (iCut, j0, i1, j1, s1) => Promise.resolve(smideReverseStripLastRow(c, iCut, j0, i1, j1, s1)),
+        baseForward: (i0, j0, s0, i1, j1) => Promise.resolve(smideForwardSubrect(c, i0, j0, s0, i1, j1)),
+    };
+}
+
+/** A path element annotated with its DP coordinates (for score mode). */
+interface LinSpaceAnn { s: SmideStateIndex; i: Integer; j: Integer; }
+
+type LinSpaceMode =
+    | { kind: 'sample'; rng: RandomNumberGenerator }
+    | { kind: 'score'; slice: LinSpaceAnn[] };   // (i0,j0,s0) … (i1,j1,s1) inclusive
+
+/**
+ * Annotate a full state path `S … E` with its `(i, j)` DP coordinates, starting
+ * at the origin.  The result is the top-level `score`-mode slice: element 0 is
+ * `S@(0,0)`, the last is `E@(Lx,Ly)`.
+ */
+function annotateLinSpacePath(path: SmideStatePath): LinSpaceAnn[] {
+    const ann: LinSpaceAnn[] = [];
+    let i = 0, j = 0;
+    for (let k = 0; k < path.length; k++) {
+        const s = path[k];
+        if (k > 0) { if (s === _M) { i++; j++; } else if (s === _I) { j++; } else if (s === _D) { i++; } }
+        ann.push({ s, i, j });
+    }
+    return ann;
+}
+
+// Base case: full subrect Forward, then a backward walk that either samples
+// each predecessor (sample mode) or forces it to the slice (score mode).  The
+// per-step log-prob arithmetic is identical to {@link smideBaseSubrectTraceback};
+// score mode returns logProb = −∞ for a path the sampler cannot produce.
+async function linSpaceBaseGeneric(
+    c: SmideLinSpaceCtx, provider: LinSpaceStripProvider,
+    i0: Integer, j0: Integer, s0: SmideStateIndex, i1: Integer, j1: Integer, s1: SmideStateIndex,
+    mode: LinSpaceMode,
+): Promise<{ states: SmideStateIndex[], logProb: Real }> {
+    const F = await provider.baseForward(i0, j0, s0, i1, j1);
+    const states: SmideStateIndex[] = [];
+    let i = i1, j = j1, k: SmideStateIndex = s1; states.push(k);
+    let logProb = 0;
+    let t = mode.kind === 'score' ? mode.slice.length - 1 : -1;  // slice cursor at (i1,j1,s1)
+    while (!(i === i0 && j === j0 && k === s0)) {
+        const prevs: [SmideStateIndex, number, number][] =
+            k === _M ? [[_M, -1, -1], [_I, -1, -1], [_D, -1, -1], [_S, -1, -1]] :
+            k === _I ? [[_M, 0, -1], [_I, 0, -1], [_D, 0, -1], [_S, 0, -1]] :
+            k === _D ? [[_M, -1, 0], [_I, -1, 0], [_D, -1, 0], [_S, -1, 0]] :
+            k === _E ? [[_M, 0, 0], [_I, 0, 0], [_D, 0, 0], [_S, 0, 0]] : [];
+        const cands: { p: SmideStateIndex, ni: number, nj: number, lp: Real }[] = [];
+        for (const [p, di, dj] of prevs) {
+            const ni = i + di, nj = j + dj;
+            if (ni < i0 || nj < j0) continue;
+            let lf: Real;
+            if (p === _S) { if (!(ni === i0 && nj === j0 && s0 === _S)) continue; lf = 0; }
+            else lf = F[ni - i0][nj - j0][p - 1];
+            const ltpk = c.lt[p][k];
+            if (lf > -Infinity && ltpk > -Infinity) cands.push({ p, ni, nj, lp: lf + ltpk });
+        }
+        if (cands.length === 0) {
+            if (mode.kind === 'score') return { states: [], logProb: -Infinity };
+            throw new NoTracebackPathError();
+        }
+        const lz = logSumExp(cands.map((x) => x.lp));
+        let chosen: { p: SmideStateIndex, ni: number, nj: number, lp: Real };
+        if (mode.kind === 'sample') {
+            const r = mode.rng(); let acc = 0; chosen = cands[0];
+            for (const cd of cands) { acc += Util.exp(cd.lp - lz); if (r <= acc) { chosen = cd; break; } }
+        } else {
+            const pred = mode.slice[t - 1];
+            const found = cands.find((cd) => cd.p === pred.s && cd.ni === pred.i && cd.nj === pred.j);
+            if (!found) return { states: [], logProb: -Infinity };
+            chosen = found; t -= 1;
+        }
+        logProb += chosen.lp - lz;
+        i = chosen.ni; j = chosen.nj; k = chosen.p; states.push(k);
+    }
+    states.reverse();   // s0 … s1
+    states.pop();       // drop s1 (inclusive of s0, exclusive of s1)
+    return { states, logProb };
+}
+
+/**
+ * Generic linear-space stochastic traceback over the subproblem
+ * `((i0,j0,s0) → (i1,j1,s1))`, driven by a {@link LinSpaceStripProvider}.  In
+ * `sample` mode it draws a path; in `score` mode it computes the log sampling
+ * probability of the supplied path (−∞ if unreachable).  Both modes share the
+ * cut schedule and arithmetic exactly — the detailed-balance guarantee.
+ */
+export async function linSpaceSampleOrScore(
+    c: SmideLinSpaceCtx, provider: LinSpaceStripProvider,
+    i0: Integer, j0: Integer, s0: SmideStateIndex, i1: Integer, j1: Integer, s1: SmideStateIndex,
+    budget: Real, mode: LinSpaceMode,
+): Promise<{ states: SmideStateIndex[], logProb: Real }> {
+    const cells = (i1 - i0 + 1) * (j1 - j0 + 1);
+    if (cells <= budget || i1 - i0 <= 1) {
+        return linSpaceBaseGeneric(c, provider, i0, j0, s0, i1, j1, s1, mode);
+    }
+    const cut = Math.floor((i0 + i1) / 2);
+    const Fr = await provider.forwardRow(i0, j0, s0, cut, j1);
+    const Rr = await provider.reverseRow(cut, j0, i1, j1, s1);
+    const opts: { j: number, s: SmideStateIndex, lp: Real }[] = [];
+    for (let j = j0; j <= j1; j++) {
+        const rj = j - j0;
+        for (const s of [_M, _D] as SmideStateIndex[]) {
+            const lf = Fr[rj][s - 1], lr = Rr[rj][s - 1];
+            if (lf > -Infinity && lr > -Infinity && c.env.visits(cut, j, s)) opts.push({ j, s, lp: lf + lr });
+        }
+    }
+    if (opts.length === 0) {
+        if (mode.kind === 'score') return { states: [], logProb: -Infinity };
+        throw new NoTracebackPathError();
+    }
+    const lz = logSumExp(opts.map((o) => o.lp));
+    let chosen: { j: number, s: SmideStateIndex, lp: Real };
+    let upperMode: LinSpaceMode, lowerMode: LinSpaceMode;
+    if (mode.kind === 'sample') {
+        const r = mode.rng(); let acc = 0; chosen = opts[0];
+        for (const o of opts) { acc += Util.exp(o.lp - lz); if (r <= acc) { chosen = o; break; } }
+        upperMode = mode; lowerMode = mode;   // same RNG stream, like the sync recursion
+    } else {
+        // The cut cell is the first slice element at row `cut` (entered via M/D).
+        let idx = -1;
+        for (let t = 0; t < mode.slice.length; t++) {
+            const a = mode.slice[t];
+            if (a.i === cut && (a.s === _M || a.s === _D)) { idx = t; break; }
+        }
+        if (idx < 0) return { states: [], logProb: -Infinity };
+        const cell = mode.slice[idx];
+        const found = opts.find((o) => o.j === cell.j && o.s === cell.s);
+        if (!found) return { states: [], logProb: -Infinity };
+        chosen = found;
+        upperMode = { kind: 'score', slice: mode.slice.slice(0, idx + 1) };
+        lowerMode = { kind: 'score', slice: mode.slice.slice(idx) };
+    }
+    const upper = await linSpaceSampleOrScore(c, provider, i0, j0, s0, cut, chosen.j, chosen.s, budget, upperMode);
+    if (upper.logProb === -Infinity) return { states: [], logProb: -Infinity };
+    const lower = await linSpaceSampleOrScore(c, provider, cut, chosen.j, chosen.s, i1, j1, s1, budget, lowerMode);
+    if (lower.logProb === -Infinity) return { states: [], logProb: -Infinity };
+    return { states: upper.states.concat(lower.states), logProb: (chosen.lp - lz) + upper.logProb + lower.logProb };
+}
+
+/**
+ * Sample a path via {@link linSpaceSampleOrScore} with a caller-supplied
+ * provider (CPU by default), orienting the longer sequence onto the row axis
+ * exactly as {@link smideForwardTracebackLinearSpace} does.  Async twin of that
+ * function; used by the WebGPU dispatcher (GPU provider) and by tests.
+ */
+export async function smideForwardTracebackLinearSpaceWithProvider(
+    hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope,
+    rng: RandomNumberGenerator, memoryBudget: Real,
+    makeProvider?: (c: SmideLinSpaceCtx) => LinSpaceStripProvider | Promise<LinSpaceStripProvider>,
+): Promise<{ path: StatePath, logProb: Real }> {
+    if (y.length > x.length) {
+        const r = await smideForwardTracebackLinearSpaceWithProvider(
+            transposeSmideHMM(hmm), y, x, transposeSmideEnvelope(envelope), rng, memoryBudget, makeProvider,
+        );
+        return { path: TransposeSmideStatePath(r.path as SmideStatePath) as StatePath, logProb: r.logProb };
+    }
+    const c = makeSmideLinSpaceCtx(hmm, x, y, envelope);
+    const provider = await (makeProvider ?? makeCpuStripProvider)(c);
+    const res = await linSpaceSampleOrScore(c, provider, 0, 0, _S, c.Lx, c.Ly, _E, memoryBudget, { kind: 'sample', rng });
+    return { path: res.states.concat([_E]) as StatePath, logProb: res.logProb };
+}
+
+/**
+ * Score (compute the log sampling probability of) a given path under the
+ * linear-space sampler — the reverse-density companion of
+ * {@link smideForwardTracebackLinearSpaceWithProvider}.  Returns −∞ if the
+ * sampler cannot produce `path`.  Uses the SAME provider/decomposition as the
+ * sampler, so `score(sampled path) === sampled logProb` to the last bit (with a
+ * deterministic provider) — the detailed-balance guarantee for an MCMC
+ * proposal.  Orients the longer axis onto rows like the sampler (transposing
+ * the path too).
+ */
+export async function smideLinearSpaceScoreWithProvider(
+    hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope,
+    path: SmideStatePath, memoryBudget: Real,
+    makeProvider?: (c: SmideLinSpaceCtx) => LinSpaceStripProvider | Promise<LinSpaceStripProvider>,
+): Promise<Real> {
+    if (y.length > x.length) {
+        return smideLinearSpaceScoreWithProvider(
+            transposeSmideHMM(hmm), y, x, transposeSmideEnvelope(envelope),
+            TransposeSmideStatePath(path), memoryBudget, makeProvider,
+        );
+    }
+    const c = makeSmideLinSpaceCtx(hmm, x, y, envelope);
+    const provider = await (makeProvider ?? makeCpuStripProvider)(c);
+    const slice = annotateLinSpacePath(path);
+    const res = await linSpaceSampleOrScore(c, provider, 0, 0, _S, c.Lx, c.Ly, _E, memoryBudget, { kind: 'score', slice });
+    return res.logProb;
 }
 
 
