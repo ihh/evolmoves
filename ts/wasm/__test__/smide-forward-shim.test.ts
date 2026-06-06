@@ -272,3 +272,53 @@ describe('SMIDE Forward linear-space budget path (#174)', () => {
         });
     }
 });
+
+describe('WASM SMIDE forward: explicit free() prevents the linear-memory leak (root-caused 2026-06-06)', () => {
+    // The async MCMC proposal kernels created a WASM-backed forward per
+    // proposal and never .free()'d it.  wasm-bindgen's FinalizationRegistry
+    // reclaims WASM linear memory only when the JS GC runs, and the GC triggers
+    // on JS-heap pressure — NOT on WASM-memory pressure — so per-proposal
+    // matrices accumulated until `memory.grow` failed (Rust alloc handler →
+    // "RuntimeError: unreachable").  Crashed V2 (4-leaf DNA SBC, async runner)
+    // at ~70s.  Fix: SmideForwardLike.free() + free?.() at every kernel call
+    // site.  This A/B guards the mechanism: same workload, RSS climbs without
+    // free() and stays flat with it.  RSS is a coarse but one-directional proxy
+    // here (WASM linear memory only grows; the JS heap stays tiny).
+    afterEach(() => setForceTsFallback(false));
+    it('create-without-free grows process memory; create-with-free stays bounded', () => {
+        if (!wasmAvailable()) { console.warn('WASM unavailable; skipping leak test'); return; }
+        const params = makeTestParams();
+        const hmm = new TKF92JointPairHMM(params, 0.3);
+        const L = 160; // full matrix ≈ (L+1)^2 * 3 * 8 ≈ 0.62 MB per forward
+        const x = deltaPSWM(Array.from({ length: L }, (_, i) => i % 4), 4);
+        const y = deltaPSWM(Array.from({ length: L }, (_, j) => (j * 3 + 1) % 4), 4);
+        const guide = new PairwiseAlignment([], L, L);
+        const N = 250; // ≈ 155 MB if leaked
+        // Warm up (load WASM, settle the allocator).
+        makeSmideForward(hmm, x, y, guide, Infinity, null).free?.();
+        const mb = () => process.memoryUsage().rss / 1048576;
+
+        const beforeNoFree = mb();
+        for (let n = 0; n < N; n++) {
+            const f = makeSmideForward(hmm, x, y, guide, Infinity, null);
+            void f.getLogForward();
+            // intentionally NOT freed — reproduces the leak
+        }
+        const grewNoFree = mb() - beforeNoFree;
+
+        const beforeFree = mb();
+        for (let n = 0; n < N; n++) {
+            const f = makeSmideForward(hmm, x, y, guide, Infinity, null);
+            void f.getLogForward();
+            f.free?.();
+        }
+        const grewFree = mb() - beforeFree;
+
+        // eslint-disable-next-line no-console
+        console.log(`leak A/B: no-free grew ${grewNoFree.toFixed(0)} MB, with-free grew ${grewFree.toFixed(0)} MB (N=${N}, L=${L})`);
+        // The fix: with free(), N same-size forwards reuse freed blocks → bounded.
+        expect(grewFree).toBeLessThan(40);
+        // And freeing must be what makes the difference (guards the leak class).
+        expect(grewNoFree).toBeGreaterThan(grewFree + 50);
+    });
+});

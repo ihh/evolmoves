@@ -873,6 +873,7 @@ export function AlignNodes(
   // Traceback to get the state path and its probability.  Always
   // executed in TS (preserves RNG bit-equivalence with any prior chains).
   const { path: statePath, logProb } = forwardMatrix.traceback(rng);
+  forwardMatrix.free?.();  // release WASM matrix promptly (hot loop) — see SmideForwardLike.free
 
   // Convert the state path to a pairwise alignment
   const alignment = StatePathToPairAlign(jointHMM, statePath);
@@ -906,6 +907,7 @@ export async function AlignNodesAsync(
   const jointHMM = new TKF92JointPairHMM(params, lmx);
   const forwardMatrix = await makeSmideForwardAsync(jointHMM, seqm, seqx, guidepair, K, envcoords);
   const { path: statePath, logProb } = forwardMatrix.traceback(rng);
+  forwardMatrix.free?.();  // release WASM matrix promptly (hot loop) — see SmideForwardLike.free
   const alignment = StatePathToPairAlign(jointHMM, statePath);
   const updatedHistory = AddBranch(m, x, hm, hx, lmx, alignment);
   return [statePath, updatedHistory, logProb];
@@ -989,6 +991,7 @@ export function logAlignNodesProb(
 
   // Get the internal forward normalizer (this.logForward, without logDelTotal/logInsTotal)
   const internalLogForward = forwardMatrix.getLogF(seqm.length, seqx.length, SmideStateIndex.SmideStateE);
+  forwardMatrix.free?.();  // release WASM matrix promptly (hot loop) — see SmideForwardLike.free
 
   // Return traceback probability: P(path | forward) = internal_weight / internal_forward
   const result = logTransProb + logOddsEmit - internalLogForward;
@@ -1050,6 +1053,7 @@ export async function logAlignNodesProbAsync(
     }
   }
   const internalLogForward = forwardMatrix.getLogF(seqm.length, seqx.length, SmideStateIndex.SmideStateE);
+  forwardMatrix.free?.();  // release WASM matrix promptly (hot loop) — see SmideForwardLike.free
   const result = logTransProb + logOddsEmit - internalLogForward;
   if (Number.isNaN(result)) {
     throw new Error(`logAlignNodesProbAsync returned NaN; ${m}->${x}, l_mx=${l_mx}`);
