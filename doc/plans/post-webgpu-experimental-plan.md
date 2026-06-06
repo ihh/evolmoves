@@ -30,32 +30,36 @@ in that order.
    alignments, score SP and CS, compare to BAli-Phy / MAFFT.  This
    is the headline benchmark for the writeup.
 
-## Hardware inventory
+## Hardware inventory and the default-allocation rule
 
-| Box | GPU(s) | VRAM | Owns which phase |
+| Box | GPU(s) | VRAM | Role |
 |---|---|---|---|
-| `lambda.biowiki.org` | 2 × RTX 2080 Ti | 11 GB each | Phase V (verification), Phase M Part 1 (replica-ladder) |
-| `ada` (host TBD) | 2 × RTX A6000 | 48 GB each | Phase M Part 2 (LHS sweep), Phase B (BAliBASE) |
-| `macOS dev` (host the user is on) | Apple GPU via Metal | — | Plans, LaTeX (with permission), small bug fixes; never running benchmarks |
+| `lambda.biowiki.org` | 2 × RTX 2080 Ti | 11 GB each | **Default worker.**  All compute lands here unless the plan explicitly says otherwise. |
+| `ada.biowiki.org` | 2 × RTX A6000 | 48 GB each | **Auxiliary worker.**  Activated only for tasks the plan flags as `[ada]`: parallel splits of long-running phases (V3, B2), or workloads whose VRAM requirement exceeds what Lambda offers (B3). |
+| `macOS dev` (user's local) | Apple GPU via Metal | — | **Plans + LaTeX + writeup only.**  No compute on long-running experiments. |
 
-Total available parallelism: 4 GPUs without touching AWS.  Per-axis
-allocation rationale:
+**Rule.** Every task in this plan is tagged `[lambda]`, `[ada]`, or
+`[macos]`.  No task is tagged "either box".  When two boxes
+collaborate (V3, B2), the plan splits the work into separate tagged
+sub-tasks (`[lambda]: R=500` + `[ada]: R=500`).
 
-- **Lambda** has been exercising the WGSL stack and is known-working
-  through Vulkan.  It already has the tkf-gpu AWS profile + the
-  current dev-loop muscle memory.  Owns the smaller-VRAM workloads
-  (4-leaf DNA, 4-leaf protein up to L≈300).
-- **Ada** has 4× the VRAM per GPU.  Owns workloads where individual
-  jobs need more memory — 8-leaf protein, BAliBASE families that
-  push past L≈500, persistent buffer caches across long MCMC chains.
-- **macOS** is the planning host.  No long-running compute on it.
+## Single-site-class constraint
 
-## Phase V — Verification of correctness  (~1 week, **$0 AWS**)
+**All experiments below use a single site class** (i.e. dense rate
+matrix, no Γ-distributed rate variation or mixture-class
+substitution model).  The site-class mixture machinery shipped in
+`d8b3205`/`278af3c`/`971b3a8`/`e6b0f93` is backward-compatible with
+the single-class path (verified by the existing tests), so no code
+freeze is required — single-class is reached by setting
+`nClasses = 1` (the existing default).  Multi-class adoption is
+deferred until after the first BAliBASE evaluation in Phase B.
 
-Sequential mini-experiments, each unlocks the next.  Owner: Lambda
-agent.
+## Phase V — Verification of correctness  (~36 hr wall-clock with Ada parallel split at V3, **$0 AWS**)
 
-### V1. Linear-space MCMC integration check  (Lambda, ~30 min)
+Sequential mini-experiments, each unlocks the next.  All steps run
+on Lambda except for the V3 parallel split (`[ada]` sub-task).
+
+### V1. Linear-space MCMC integration check  `[lambda]`  (~30 min)
 
 **Goal.** Confirm that setting `forwardMemoryBudget < |envelope|`
 produces the same chain target as `forwardMemoryBudget = ∞`.
@@ -82,7 +86,7 @@ linear-space MCMC plumbing (#174) — not in the kernel parity (which
 matching between paths, or seed-dependent cut sampling drifting in
 the recursion.
 
-### V2. DNA SBC re-baseline through WGSL  (Lambda, ~4 hr)
+### V2. DNA SBC re-baseline through WGSL  `[lambda]`  (~4 hr)
 
 **Goal.** Confirm the WGSL path doesn't shift the SBC histogram for
 the existing 4-leaf DNA κ=0.98 case (where the chain target should
@@ -98,17 +102,28 @@ previous CPU-only result (memory `project_sbc_bl_saturation_2026_06_04`
 documents the previous outcome).  Specifically chi² for logL should
 remain in the 4-10 range; outside that, regress.
 
-### V3. Protein SBC at scale  (Lambda + Ada, ~30 hr)
+### V3. Protein SBC at scale  `[lambda + ada]`  (~15 hr wall-clock; first activation of Ada)
 
 **Goal.** First-ever SBC at protein scale.  Validates the entire
 stack — WGSL kernels at L≥256 (multi-block scan), linear-space
 recursion (use `forwardMemoryBudget = 1e5` to actually exercise it),
 triad transfer-build, Felsenstein at A=20.
 
-**Procedure.** R=1000, 4-leaf LG-protein, L_leaf ≈ 100, treeHeight
-1.5 (moderate divergence, not the κ=0.98 stress regime which is a
-different question).  Split: R=500 on Lambda (2 × 2080 Ti), R=500 on
-Ada (2 × A6000).  Each box runs two shards in parallel.
+**Procedure.** R=1000, 4-leaf LG-protein (single site class),
+L_leaf ≈ 100, treeHeight 1.5 (moderate divergence, not the κ=0.98
+stress regime which is a different question).
+
+Split:
+- `[lambda]` shard `R=500` (shardIndex 0, seedBase 20260606): two
+  GPUs in parallel via the existing SBC fan-out pattern.
+- `[ada]` shard `R=500` (shardIndex 1, seedBase 20260606): two
+  GPUs in parallel.
+
+Both shards push their `records.jsonl` + `truths.jsonl` to S3
+`s3://tkf-mixdom-gpu-618647024028/evolmoves/sbc/v3-protein-r1000/`
+(existing pattern from memory `feedback_check_s3_before_declaring_data_gone`).
+Lambda aggregates the two shard outputs at the end and computes the
+pooled chi².
 
 `forwardMemoryBudget = 1e5` cells.  This forces linear-space at the
 larger protein envelopes (200² = 40K cells fits, 300² = 90K does
@@ -125,7 +140,7 @@ If THAT fails too, the linear-space recursion has a bug; if THAT
 passes, the bug is protein-specific (LG matrix, A=20 Felsenstein
 GPU path) and #160's Felsenstein dispatcher needs a closer look.
 
-### V4. Per-state DB diagnostic suite  (Lambda, ~1 hr)
+### V4. Per-state DB diagnostic suite  `[lambda]`  (~1 hr)
 
 **Goal.** All five move types pass per-state DB on the bimodal
 direct-repeat fixture under both `forwardMemoryBudget` settings.
@@ -137,7 +152,7 @@ five moves.  Re-run twice: once with budget Infinity, once with
 **Pass criterion.** Zero visit-ratio violations on every move ×
 every state.
 
-### V5. Three-tier numerical parity  (Lambda, ~30 min)
+### V5. Three-tier numerical parity  `[lambda]`  (~30 min)
 
 **Goal.** TS f64 ↔ Rust+WASM f64 ↔ WGSL f32 agree on the kernel
 outputs across the standard fixture set.
@@ -174,7 +189,7 @@ moves get more iterations per second; higher-impact moves
 contribute more samples per iteration; the product is what
 matters.
 
-### M1. Burn-in + convergence diagnostic upgrades  (any agent, ~1 day, no compute)
+### M1. Burn-in + convergence diagnostic upgrades  `[lambda]`  (~1 day, code-only)
 
 **Goal.** Make the convergence diagnostics trustworthy enough that
 M3's tuning results are interpretable.  Without this, M3 risks
@@ -210,7 +225,7 @@ the known stationary point.  Vats-Knudson R̂ matches the classical
 form to within ~5% on well-mixed chains and diverges (higher value)
 on heavy-tailed cases where the classical form is over-optimistic.
 
-### M2. Replica-ladder Phase E protein followups  (Lambda, ~12 hr)
+### M2. Replica-ladder Phase E protein followups  `[lambda]`  (~12 hr)
 
 **Goal.** Resume the paused Phase E (task #96, in_progress) at
 protein scale, now that GPU kernels make it affordable.  Test
@@ -239,7 +254,12 @@ the same as memory `project_replica_value_likely_at_scale` predicted:
 replica machinery is overhead-only at this scale too.  E.4 should
 match E.1 within Monte Carlo noise.
 
-### M3. Multi-stage hyperparam screen on simulated controls  (Ada or Lambda, ~10-12 hr; depends on M1)
+### M3. Multi-stage hyperparam screen on simulated controls  `[lambda]`  (~10-12 hr; depends on M1)
+
+Runs on Lambda's two GPUs in parallel.  At 4-leaf protein and 8-leaf
+F-big, 11 GB VRAM is sufficient.  The 12-leaf F-holdout in Stage 3
+is small (~4 finalist points × 1 fixture); fits Lambda.  Ada is
+NOT needed for M3.
 
 **Goal.** Find the hyperparameter setting that maximises ESS_LL/sec
 across a span of fixture sizes, with explicit universality checks.
@@ -285,7 +305,7 @@ the most robust (smallest variance in rank across fixtures), and
 mark "tuning is fixture-sensitive at this scale; adaptive M-extension
 worth doing" as a deferred task.
 
-### M4. DEG-exclusion test  (Lambda or Ada, ~half day code + ~4 hr experiment)
+### M4. DEG-exclusion test  `[lambda]`  (~half day code + ~4 hr experiment)
 
 **Goal.** Test the hypothesis that the DEG variant of AlignSubtree
 — aligning to a dangling internal node with no siblings, whose
@@ -328,7 +348,7 @@ hyperparameter setting to use for the comparison.
 identified; M4 result documented.**  Phase B0 (intermediate Pfam
 check) and Phase B (BAliBASE) use the top-3 settings.
 
-## Phase B0 — Intermediate Pfam validation  (Ada or Lambda, ~6-8 hr, **$0 AWS**)
+## Phase B0 — Intermediate Pfam validation  `[lambda]`  (~6-8 hr, **$0 AWS**)
 
 **Goal.** Bridge the simulated-control tuning of Phase M to the
 real-data accuracy benchmark of Phase B *without* spending BAliBASE
@@ -371,7 +391,7 @@ Pfam clans than on the simulator).  Diagnose before launching B.
 
 ## Phase B — BAliBASE alignment accuracy  (~5 days, **$0 AWS**)
 
-### B1. Harness setup  (Ada, ~1 day, no compute)
+### B1. Harness setup  `[lambda]`  (~1 day, code-only)
 
 - Download BAliBASE 3.0 reference set, RV11 (4-leaf representative
   subset) and RV12 (full multi-leaf).
@@ -380,23 +400,32 @@ Pfam clans than on the simulator).  Diagnose before launching B.
   TS.  Live in `ts/experiments/balibase.ts`.
 - Implement BAliBASE-input → EvolMoves-Stockholm conversion.
 
-### B2. Run on RV11 (4-leaf subselection)  (Lambda + Ada split, ~1.5 days)
+### B2. Run on RV11 (4-leaf subselection)  `[lambda + ada]`  (~1 day with Ada split, ~2 days Lambda-only)
 
 For each of ~20 RV11 families:
 
 - Pick 4 most-divergent sequences (per BAliBASE family annotation).
-- Run 4 chains × 10⁶ iter × top-3 hyperparameter set from M2.
+- Run 4 chains × 10⁶ iter × top-3 hyperparameter set from M3 (single
+  site class, LG matrix).
 - Output MAP alignment + posterior-marginal column reliability.
 - Score SP/CS against the BAliBASE reference.
 
-Split: 10 families on Lambda (2 chains per GPU × 2 GPUs = 4
-chains in parallel, all 4 chains for one family at a time), 10
-families on Ada (same pattern but A6000s).
+Split:
+- `[lambda]` shard: 10 families (RV11 indices 0–9), 2 chains per
+  GPU × 2 GPUs = 4 chains in parallel, all 4 chains for one family
+  at a time.
+- `[ada]` shard: 10 families (RV11 indices 10–19), same parallelism
+  pattern.
 
 ~20 families × 1.5 hr per family × 4-way parallelism per box = ~7.5
-hr per box → 1 day with overhead.
+hr per box → ~1 day with overhead, both boxes active.
 
-### B3. Run on RV12 (full multi-leaf, 8-12 sequences)  (Ada, ~3 days)
+### B3. Run on RV12 (full multi-leaf, 8-12 sequences)  `[ada]`  (~3 days)
+
+This is the only phase Ada owns exclusively.  Lambda is **NOT**
+used here — the 11 GB VRAM is insufficient for the 8-12-leaf
+trees with longer alignments + persistent buffer caches needed
+to keep the per-chain wall-clock reasonable.
 
 For each of ~20 RV12 families:
 
@@ -406,10 +435,12 @@ For each of ~20 RV12 families:
 - Score SP/CS against reference.
 
 Ada only (more VRAM needed for the longer chains and 8–12-leaf
-trees).  Lambda runs Phase B comparison code (MAFFT / BAli-Phy /
-consensus) in parallel.
+trees).  While B3 runs on Ada, the `[lambda]` agent runs the
+comparison-tool baselines (MAFFT / BAli-Phy / BAliBASE consensus)
+on RV11 + RV12 families in parallel, so that B4's comparison table
+has all rows ready when EvolMoves' B3 finishes.
 
-### B4. Compare and write up  (macOS, ~1 day, no compute)
+### B4. Compare and write up  `[macos]`  (~1 day, no compute)
 
 For each family, comparison table:
 
@@ -499,42 +530,66 @@ if patient (use Lambda + Ada), **$15–50** if hurried (g5 fan-out).
 ## Sequencing summary
 
 ```
-Day 0 (Lambda):     V1 V2                          (~5 hr)
-Day 1 (Lambda):     V3 V4 V5                       (~30 hr; mostly V3 overnight)
-Day 2 (Lambda):     M2 (~12 hr) + M1 code in parallel
-Day 2 (Ada starts): M1 finalisation + Pfam fetch   (~1 day; M1 code is shared)
-Day 3 (Ada):        M3 stages 1+2 (~8-10 hr)       (Lambda picks up M4 ~half day)
-Day 4 (Ada):        M3 stage 3 + B0 (~6-8 hr each, sequential)
-Day 5 (Ada):        B1 (~1 day, no compute)
-Day 6 (both):       B2                              (~1.5 days, split across both)
-Day 8 (Ada):        B3                              (~3 days)
-Day 11 (macOS):     B4                              (~1 day, writeup)
+Day 0 [lambda]:        V1 V2                                 (~5 hr)
+Day 1 [lambda]:        V3 dispatch  (R=500 on Lambda shard)
+Day 1 [ada] starts:    V3 shard  (R=500 on Ada shard)         ← FIRST ADA ACTIVATION
+Day 1 [lambda]:        V4 V5  while V3 runs                   (~2 hr)
+Day 2 [lambda]:        V3 aggregation + M1 code               (~1 day)
+Day 3 [lambda]:        M2 replica-ladder                      (~12 hr)
+Day 3 [ada]:           IDLE (V3 done; next call-in is B2)
+Day 4 [lambda]:        M3 stages 1-3 + M4                     (~14-16 hr)
+Day 5 [lambda]:        B0 Pfam validation                     (~6-8 hr)
+Day 6 [lambda]:        B1 BAliBASE harness setup              (~1 day)
+Day 7 [lambda + ada]:  B2 RV11 (10 families each)             (~1 day)
+Day 8 [ada]:           B3 RV12 starts                         (~3 days)
+Day 8 [lambda]:        Comparison-baselines (MAFFT, BAli-Phy) (~1-2 days)
+Day 11 [macos]:        B4 writeup                             (~1 day)
 ```
 
 **Total: ~12 days end-to-end, $0 AWS budget consumed**, with both
-boxes running.  Single-box (Lambda only) variant: ~22 days because
-M3 / B2 / B3 go serial.  Rerun budget: add ~3 days for one V3 or
-M3 do-over.
+boxes running.  Lambda-only variant: ~16 days (V3 serial: 30 hr
+instead of 15; B2 serial: 2 days instead of 1; B3 has no Lambda
+fallback — would need to truncate to 6-leaf, accepting a worse
+benchmark).  Rerun budget: add ~3 days for one V3 or M3 do-over.
 
-## Agent ownership matrix (clear separation per user §1)
+**When to spin up each agent:**
 
-| Phase | Owner | Why this owner |
+- **Lambda: immediately.**  Start the agent now, claim V1, begin.
+- **Ada: when Lambda is half-way through V2 (~2 hr in).**  Ada
+  pre-warms by pulling, running `npm run test:gpu` for its own
+  sanity check, fetching Pfam data via `~/bio-datasets/scripts/`,
+  then waits for V3 to be ready.  Ada's first compute task is the
+  V3 R=500 shard; everything before that is setup.
+- Ada then sits idle from end-of-V3 (~Day 1 end) until B2 starts
+  (~Day 7).  Either keep it running or shut down + bring back up
+  at B2.  Long idle periods incur no cost (GPU box is owned, not
+  rented), so simpler to keep running.
+
+## Agent assignments — definitive table
+
+| Phase | Owner | Reason |
 |---|---|---|
-| V1–V5 | **Lambda** | GPU-validated, dev-loop muscle memory, has tkf-gpu creds |
-| M1 (diagnostics code) | **Lambda OR macOS** | Code-only, no compute; can interleave with M2 or run on macOS |
-| M2 (replica-ladder) | **Lambda** | Continues V-phase momentum |
-| M3 (hyperparam screen) | **Ada** | Memory-heavy (8-leaf, 12-leaf protein); 48 GB VRAM matters |
-| M4 (DEG-exclusion) | **Lambda** | Self-contained, small scale; fits Lambda's stride |
-| B0 (Pfam intermediate) | **Ada** | Already has Pfam data + manifest |
-| B1 (BAliBASE harness) | **Ada** | Code-only; setup work |
-| B2 (RV11 4-leaf) | **Lambda + Ada split** | Families distribute trivially |
-| B3 (RV12 full) | **Ada** | Long chains; needs A6000 VRAM |
-| B4 (writeup) | **macOS** | No compute; aggregation + plotting |
+| V1 | `[lambda]` | First check; smallest dependencies; warm Lambda's task tracker |
+| V2 | `[lambda]` | DNA SBC re-baseline; verifies the existing 4-leaf path under WGSL |
+| V3 | `[lambda]` (R=500) + `[ada]` (R=500) | Protein SBC R=1000 split for 2× wall-clock; first Ada activation |
+| V4 | `[lambda]` | Per-state DB on bimodal fixture; small |
+| V5 | `[lambda]` | `npm run test:gpu` — kernel parity smoke |
+| M1 | `[lambda]` | Code-only (Geweke / Vats-Knudson / auto-burn-in / alignment ESS); no GPU contention with M2 running in background |
+| M2 | `[lambda]` | Replica-ladder Phase E follow-ups |
+| M3 | `[lambda]` | Hyperparam screen; Lambda's 2 × 2080 Ti is enough VRAM for all M3 fixtures (4-leaf, 8-leaf, 12-leaf protein with single site class fit comfortably in 11 GB) |
+| M4 | `[lambda]` | DEG-exclusion; small experiment + per-state-DB re-run |
+| B0 | `[lambda]` | Pfam intermediate validation; data available at `~/bio-datasets/data/pfam/seed/splits/v1.json` on Lambda |
+| B1 | `[lambda]` | BAliBASE harness code; no compute |
+| B2 | `[lambda]` (RV11 0-9) + `[ada]` (RV11 10-19) | Family-parallel; Ada call-in #2 |
+| B3 | `[ada]` | 8-12-leaf full RV12; needs A6000 VRAM |
+| B3-baselines | `[lambda]` | MAFFT / BAli-Phy / consensus on RV11+RV12, in parallel with Ada's B3 |
+| B4 | `[macos]` | Aggregation + plotting + writeup |
 
-**Non-overlap rule.** Any compute task in this matrix is owned by
-exactly one agent at a time.  Code-only tasks (M1, B1, B4) can be
-done by any agent, but the owner *of record* claims the task before
-starting via the project task system (`owner: lambda` etc.).
+**Non-overlap rule.** Every compute task above is owned by exactly
+one agent.  No task is shared in the "either box could do it" sense;
+when two boxes collaborate (V3, B2), the work is decomposed into
+distinct tagged sub-tasks with disjoint inputs (R-shards, family-
+index shards).
 
 ## Resolved questions
 
