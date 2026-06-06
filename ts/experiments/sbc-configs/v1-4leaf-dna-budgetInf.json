@@ -1,0 +1,35 @@
+{
+    "name": "v1-4leaf-dna-budgetInf",
+    "description": "V1 linear-space integration check — BASELINE arm. 4-leaf DNA k=0.98 (lambda=0.49, mu=0.5, r=0.5) bl=0.3 unsaturated fixture (same model/topologies/prior as sbc-4leaf-k0.98-bl0.3), R=30, all 5 moves. forwardMemoryBudget OMITTED => Infinity => full-matrix Forward path (WGSL>WASM>TS; here WASM/TS on CPU, no node-gpu wrapper). Paired with v1-4leaf-dna-budget1024 (identical seedBase=20260606 => identical truths) to test that the linear-space recursion preserves the chain target. Pass: per-scalar |chi2_inf - chi2_1024| < 5.",
+    "lambda": 0.49,
+    "mu": 0.5,
+    "r": 0.5,
+    "alphabet": "DNA",
+    "subRate": 0.1,
+    "topologyNewicks": [
+        "((a:0.3,b:0.3)e:0.3,(c:0.3,d:0.3)f:0.0)g;",
+        "((a:0.3,c:0.3)e:0.3,(b:0.3,d:0.3)f:0.0)g;",
+        "((a:0.3,d:0.3)e:0.3,(b:0.3,c:0.3)f:0.0)g;"
+    ],
+    "totalBranchLength": 1.8,
+    "R_total": 30,
+    "R_shard": 30,
+    "shardIndex": 0,
+    "seedBase": 20260606,
+    "numIterations": 10000,
+    "burnIn": 2000,
+    "thinning": 100,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.5,
+        "branchSlide": 0.5
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.5,
+    "scalarSet": "full",
+    "histBins": 10,
+    "treePrior": { "kind": "exponential", "rate": 3.3333333333333335 }
+}

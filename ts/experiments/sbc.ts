@@ -347,6 +347,16 @@ export interface SBCConfig {
      *  which is O(L²).  Set explicitly to a very large value to
      *  effectively disable. */
     maxSeqLength?: Integer;
+    /** Forward-DP memory budget (envelope-cell count) forwarded to the
+     *  chain runner via `AsyncMCMCConfig.forwardMemoryBudget` (and the
+     *  replica runner's equivalent).  When finite and smaller than an
+     *  alignment proposal's envelope, the SMIDE Forward uses the
+     *  linear-space Hirschberg recursion instead of materialising the full
+     *  O(Lx·Ly) matrix; the sampled path + reverse-move normaliser are read
+     *  from the recursion.  Unset (Infinity) preserves the full-matrix
+     *  WGSL>WASM>TS path bit-for-bit.  Exercised by the V1 linear-space
+     *  integration check (post-WebGPU experimental plan §V1). */
+    forwardMemoryBudget?: number;
     /** Optional set of `(replicate, scalarName)` tuples to skip.  Used to
      *  resume a partially-completed shard: read the existing records.jsonl,
      *  build the set, pass it here; `runSBC` will skip those (replicate,
@@ -623,6 +633,7 @@ export async function runSBC(
                 maxInternalSeqLenRatio: config.maxInternalSeqLenRatio ?? Infinity,
                 maxSeqLength: maxSeqLen,
                 maxWallClockSeconds: config.maxWallClockSeconds,
+                forwardMemoryBudget: config.forwardMemoryBudget,
             };
             const result = await runReplicaMCMCAsync(historyTrue, replicaConfig);
             posteriorHistories = result.coldResult.sampledHistories;
@@ -648,6 +659,7 @@ export async function runSBC(
                 maxInternalSeqLenRatio: config.maxInternalSeqLenRatio ?? Infinity,
                 maxSeqLength: maxSeqLen,
                 maxWallClockSeconds: config.maxWallClockSeconds,
+                forwardMemoryBudget: config.forwardMemoryBudget,
             };
             const startMs = Date.now();
             const mcmcResult = await runMCMCAsync(historyTrue, mcmcConfig);

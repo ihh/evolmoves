@@ -111,6 +111,12 @@ interface SBCRunConfig {
      *  alignment-length runaway (otherwise OOMs Node). */
     maxInternalSeqLenRatio?: number;
 
+    /** Forward-DP memory budget (envelope-cell count).  Finite values force
+     *  the linear-space Hirschberg recursion on alignment proposals whose
+     *  envelope exceeds the budget; omit (→ Infinity) for the full-matrix
+     *  path.  Used by the V1 linear-space integration check. */
+    forwardMemoryBudget?: number;
+
     // Output
     histBins?: number; // defaults to 10
 }
@@ -294,6 +300,7 @@ async function main() {
         terms,
         replicaLadder: cfg.replicaLadder,
         maxInternalSeqLenRatio: cfg.maxInternalSeqLenRatio,
+        forwardMemoryBudget: cfg.forwardMemoryBudget,
         skipRecords,
     };
 
