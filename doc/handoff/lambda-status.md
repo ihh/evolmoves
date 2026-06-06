@@ -1,18 +1,25 @@
 # Lambda status
 
-_Last updated: 2026-06-06T20:40Z_
+_Last updated: 2026-06-06T22:12:22Z_
 
 ## Current task
-**V2: DNA SBC re-baseline through WGSL** — about to RE-LAUNCH after a kernel
-crash + two robustness/wiring gaps were found and fixed (see Done). The first
-V2 launch crashed; root-caused to a WASM memory leak (now fixed). Next:
-re-launch R=1000 (2×R=500 shards) under node-gpu; WGSL now actually engages on
-banded proposals.
-- GPU 0: 0 %, idle / 11 GB
-- GPU 1: 0 %, idle / 11 GB
-- Open prep item: per-process GPU pinning across the 2 GPUs (Vulkan, not CUDA;
-  Mesa device-select layer present). Not critical for V2 (DNA L≈49 only crosses
-  the 64-cell WGSL threshold on the heavy-tail reps) but needed for V3.
+**V2: DNA SBC re-baseline (R=1000)** — RUNNING on WASM, **resumed** from the
+v2b checkpoint (~64 reps already computed; shard0 resumed 228 records, shard1
+161). User decision: WGSL is ~30% SLOWER than WASM for small DNA (~144 vs
+~112 s/rep) and adds no correctness (banded/local WGSL parity is proven exactly
+by run-smide-envelope-parity), so V2 runs on WASM. ~7–8 hr remaining.
+- Records: /tmp/evolmoves-v2b/shard{0,1}/records.jsonl (DO NOT wipe — resume
+  target). Run logs: run-wasm.log.
+- GPU: idle by design (WASM path); 2 shards on CPU (20 cores).
+- Pass: pooled per-scalar χ² within ±20% of the 2026-06-04 CPU baseline
+  (logL≈47.4, totalBL≈27.0, treeHeight≈42.4; alnLen/PWI tie-artifacts).
+- **GPU pinning is an env DEAD-END here** (tested: Dawn ignores
+  CUDA_VISIBLE_DEVICES and the Mesa device-select pci- form — always lands on
+  PCI 68, GPU 0 idle). So V3 runs ONE process/box on the default GPU; 2-GPU
+  parallelism needs a deeper Dawn-adapter fix (deferred). See memory
+  webgpu-execution-on-lambda.
+- Resumability: ALWAYS reuse the existing records.jsonl on restart (run-sbc.ts
+  skips done reps); never fresh dirs. (User-flagged; memory saved.)
 
 ## Done this session
 - **V1: PASS** — linear-space recursion preserves the chain target
