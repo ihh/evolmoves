@@ -133,6 +133,11 @@ export async function smideForwardWebGPU(
     const host = await tryGetHost();
     if (!host) return null;
 
+    // TEMP profiling (env SMIDE_PROF=1); revert after.
+    const _PROF = typeof process !== 'undefined' && process.env.SMIDE_PROF === '1';
+    const _pn = (): number => (globalThis as { performance?: { now(): number } }).performance?.now?.() ?? Date.now();
+    const _ta = _PROF ? _pn() : 0;
+
     const alphabetSize = jointHMM.getAlphabet().length;
     const Lx = x.length;
     const Ly = y.length;
@@ -244,31 +249,35 @@ export async function smideForwardWebGPU(
 
     const pipeline = await getCachedPipeline(host, Lx, Ly);
 
-    for (let i = 0; i <= Lx; i++) {
-        const paramsBuf = uniformBuffer(host, 'smide-row-params', new Uint32Array([i, useMask]));
-        const bg = host.device.createBindGroup({
-            label: 'smide-row-bg',
-            layout: pipeline.getBindGroupLayout(0),
-            entries: [
-                { binding: 0, resource: { buffer: paramsBuf } },
-                { binding: 1, resource: { buffer: logTransBuf } },
-                { binding: 2, resource: { buffer: logMatchBuf } },
-                { binding: 3, resource: { buffer: dpBuf } },
-                { binding: 4, resource: { buffer: envMaskBuf } },
-            ],
-        });
-        const enc = host.device.createCommandEncoder({ label: 'smide-row-enc' });
-        {
-            const pass = enc.beginComputePass({ label: 'smide-row-pass' });
-            pass.setPipeline(pipeline);
-            pass.setBindGroup(0, bg);
-            pass.dispatchWorkgroups(1, 1, 1);
-            pass.end();
-        }
-        host.queue.submit([enc.finish()]);
+    const _tb = _PROF ? _pn() : 0;
+    // Single dispatch: the kernel's one workgroup sweeps ALL rows internally
+    // (one queue.submit instead of Lx+1).  params carries only use_mask now;
+    // padded to 16 bytes for uniform-buffer alignment.
+    const paramsBuf = uniformBuffer(host, 'smide-params', new Uint32Array([useMask, 0, 0, 0]));
+    const bg = host.device.createBindGroup({
+        label: 'smide-bg',
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [
+            { binding: 0, resource: { buffer: paramsBuf } },
+            { binding: 1, resource: { buffer: logTransBuf } },
+            { binding: 2, resource: { buffer: logMatchBuf } },
+            { binding: 3, resource: { buffer: dpBuf } },
+            { binding: 4, resource: { buffer: envMaskBuf } },
+        ],
+    });
+    const enc = host.device.createCommandEncoder({ label: 'smide-enc' });
+    {
+        const pass = enc.beginComputePass({ label: 'smide-pass' });
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, bg);
+        pass.dispatchWorkgroups(1, 1, 1);
+        pass.end();
     }
+    host.queue.submit([enc.finish()]);
 
+    const _tc = _PROF ? _pn() : 0;
     const dpOut = await readBufferF32(host, dpBuf, dpSize);
+    if (_PROF) console.error(`[prof Lx=${Lx} Ly=${Ly} A=${alphabetSize}] precompute+bufs=${(_tb - _ta).toFixed(1)} dispatch(${Lx + 1} submits)=${(_tc - _tb).toFixed(1)} readback=${(_pn() - _tc).toFixed(1)} ms`);
 
     // SmideForwardLike implementation backed by the marshalled DP.
     const dpIdx = (i: number, j: number, s: number): number =>
