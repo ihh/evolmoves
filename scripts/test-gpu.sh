@@ -50,6 +50,7 @@ for s in \
     run-felsenstein-prod-parity.ts \
     run-gap-block-parity.ts \
     run-prefix-scan-parity.ts \
+    run-triad-transfer-parity.ts \
     run-mcmc-async-smoke.ts ; do
     run_dawn "$s"
 done
