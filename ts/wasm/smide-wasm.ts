@@ -28,8 +28,11 @@ import {
     SmideStateIndex,
     smideTraceback,
     MostProbableStatePath,
+    forwardLikelihoodLinearSpace,
+    smideForwardTracebackLinearSpace,
 } from '../smide';
 import { LogProfile, StatePath } from '../hmm';
+import { AlignmentEnvelope } from '../envelope';
 import { TKF92JointPairHMM } from '../tkf';
 import { PairwiseAlignment } from '../pairalign';
 import { MakeEnvelope, PairwiseEnvelopeCoordinates } from '../history';
@@ -113,6 +116,19 @@ export function setForceTsFallback(v: boolean): void {
     forceTsFallback = v;
 }
 
+// SMIDE Forward memory budget (envelope-cell count).  When finite,
+// makeSmideForward / makeSmideForwardAsync return a linear-space-backed
+// forward (O(SMIDE·min(Lx,Ly)) rolling-strip memory) instead of materializing
+// the full O(Lx·Ly) matrix: the alignment path is sampled by
+// smideForwardTracebackLinearSpace and the reverse-move normalizer is read
+// from forwardLikelihoodLinearSpace.  Infinity (default) preserves the
+// WGSL > WASM > TS full-matrix path bit-for-bit.  This is a run-scoped knob,
+// like setForceTsFallback: the MCMC runners set it from
+// MCMCConfig.forwardMemoryBudget and restore it in a finally.
+let forwardMemoryBudget = Infinity;
+export function setForwardMemoryBudget(b: number): void { forwardMemoryBudget = b; }
+export function getForwardMemoryBudget(): number { return forwardMemoryBudget; }
+
 export function wasmAvailable(): boolean {
     if (forceTsFallback) return false;
     if (typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WASM === '1') return false;
@@ -155,6 +171,53 @@ class WasmBackedForward implements SmideForwardLike {
             this.logTrans,
             rng,
         );
+    }
+}
+
+/**
+ * Linear-space SMIDE Forward — never materializes the O(Lx·Ly) matrix.
+ *
+ * Returned by makeSmideForward / makeSmideForwardAsync when a finite
+ * forwardMemoryBudget is set.  `traceback(rng)` samples a path from the same
+ * conditional posterior as the full-matrix traceback via
+ * smideForwardTracebackLinearSpace (O(SMIDE·min(Lx,Ly)) strip memory +
+ * O(budget) base case); `getLogF(Lx,Ly,E)` returns the internal odds-
+ * convention Forward normalizer (what logAlignNodesProb divides by) via
+ * forwardLikelihoodLinearSpace.  Interior-cell reads are intentionally
+ * unsupported — they would defeat the linear-memory guarantee — so the proposal
+ * kernels' two access patterns (sample, and read the absorbing-state
+ * normalizer) are covered while a stray O(Lx·Ly) read fails loudly.
+ */
+class LinearSpaceBackedForward implements SmideForwardLike {
+    constructor(
+        private hmm: TKF92JointPairHMM,
+        private x: LogProfile,
+        private y: LogProfile,
+        private env: AlignmentEnvelope,
+        private budget: number,
+    ) {}
+
+    getLogForward(): Real {
+        return forwardLikelihoodLinearSpace(this.hmm, this.x, this.y, this.env);
+    }
+
+    getLogF(i: Integer, j: Integer, state: SmideStateIndex): Real {
+        const Lx = this.x.length, Ly = this.y.length;
+        if (state === SmideStateIndex.SmideStateE)
+            return (i === Lx && j === Ly)
+                ? forwardLikelihoodLinearSpace(this.hmm, this.x, this.y, this.env, { internal: true })
+                : -Infinity;
+        if (state === SmideStateIndex.SmideStateS)
+            return (i === 0 && j === 0) ? 0 : -Infinity;
+        throw new Error(
+            'LinearSpaceBackedForward.getLogF: interior (M/I/D) cell reads are not supported '
+            + 'under a finite forwardMemoryBudget (only the absorbing E normalizer and the S '
+            + 'origin).  Set the budget to Infinity to materialize the full matrix.',
+        );
+    }
+
+    traceback(rng: RandomNumberGenerator): { path: StatePath; logProb: Real } {
+        return smideForwardTracebackLinearSpace(this.hmm, this.x, this.y, this.env, rng, this.budget);
     }
 }
 
@@ -216,7 +279,13 @@ export async function makeSmideForwardAsync(
     guidepair: PairwiseAlignment,
     K: Integer,
     envCoords: PairwiseEnvelopeCoordinates,
+    memoryBudget: number = forwardMemoryBudget,
 ): Promise<SmideForwardLike> {
+    if (Number.isFinite(memoryBudget)) {
+        // Linear-space path: skip WGSL/WASM/TS full-matrix construction.
+        const env = MakeEnvelope(x.length, y.length, jointHMM, guidepair, K, envCoords);
+        return new LinearSpaceBackedForward(jointHMM, x, y, env, memoryBudget);
+    }
     const wgslDisabled = typeof process !== 'undefined'
         && process.env.EVOLMOVES_DISABLE_WGSL === '1';
     if (!wgslDisabled && envCoords === null && K === Infinity) {
@@ -251,7 +320,15 @@ export function makeSmideForward(
     guidepair: PairwiseAlignment,
     K: Integer,
     envCoords: PairwiseEnvelopeCoordinates,
+    memoryBudget: number = forwardMemoryBudget,
 ): SmideForwardLike {
+    if (Number.isFinite(memoryBudget)) {
+        // Linear-space path: skip the full Lx·Ly matrix (WASM/WGSL/TS) entirely.
+        // The proposal kernels only sample a path and read the E normalizer,
+        // both of which LinearSpaceBackedForward serves in O(SMIDE·min) memory.
+        const env = MakeEnvelope(x.length, y.length, jointHMM, guidepair, K, envCoords);
+        return new LinearSpaceBackedForward(jointHMM, x, y, env, memoryBudget);
+    }
     if (!wasmAvailable()) {
         // TS fallback: identical to the existing call site.
         const env = MakeEnvelope(x.length, y.length, jointHMM, guidepair, K, envCoords);

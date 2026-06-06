@@ -16,6 +16,7 @@ import {
     MoveConstraints,
 } from './priors';
 import { NoTracebackPathError } from './smide';
+import { getForwardMemoryBudget, setForwardMemoryBudget } from './wasm/smide-wasm';
 import { robinsonFouldsDistance, alignmentDistance, branchLengthDistance, treeHeight, totalTreeLength, totalAlignmentLength } from './diagnostics';
 import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
 import { Alphabet } from './sequence';
@@ -56,6 +57,15 @@ export type MCMCConfig = {
     /** Number of initial iterations to discard from the trace.  Acceptance
      *  counters tally pre- and post-burn-in proposals separately. */
     burnIn?: number;
+    /** #174: cap the SMIDE Forward working memory (envelope-cell count).  When
+     *  finite, the alignment-proposal kernels (AlignNodes / SplitAndAlign and
+     *  their reverse-density twins) sample and score via O(SMIDE·min(Lx,Ly))
+     *  linear-space strips instead of materializing the full Lx·Ly Forward
+     *  matrix — trading ~2× compute for a large memory cut at protein/genome
+     *  scale.  The proposal distribution (hence the stationary target) is
+     *  unchanged; only per-proposal memory differs.  Default Infinity preserves
+     *  the WGSL>WASM>TS full-matrix path bit-for-bit. */
+    forwardMemoryBudget?: number;
     /** @deprecated No-op since 2026-05-24: kernel exceptions are now
      *  always propagated.  Retained as an accepted (but ignored) field
      *  so existing callers that pass `strictMoves: true` continue to
@@ -996,6 +1006,10 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
     let currentIter = startIter;
     const wallClockCapMs = (config.maxWallClockSeconds ?? 1800) * 1000;
     const wallClockStartMs = Date.now();
+    // #174: route proposal-kernel SMIDE Forwards through linear-space strips for
+    // this run when a finite budget is configured; restored in the finally below.
+    const prevForwardMemoryBudget = getForwardMemoryBudget();
+    setForwardMemoryBudget(config.forwardMemoryBudget ?? Infinity);
     try {
     for (let iter = startIter; iter < config.numIterations; iter++) {
         if (Number.isFinite(wallClockCapMs) && Date.now() - wallClockStartMs > wallClockCapMs) {
@@ -1250,6 +1264,8 @@ export function runMCMC(initialHistory: History, config: MCMCConfig): MCMCResult
             }
         }
         throw e;
+    } finally {
+        setForwardMemoryBudget(prevForwardMemoryBudget);
     }
 
     return {

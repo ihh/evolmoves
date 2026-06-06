@@ -42,6 +42,9 @@ export interface ReplicaMCMCAsyncConfig {
     maxInternalSeqLenRatio?: number;
     maxSeqLength?: number;
     maxWallClockSeconds?: number;
+    /** #174: SMIDE Forward memory budget, forwarded to each chain. See
+     *  `AsyncMCMCConfig.forwardMemoryBudget`. */
+    forwardMemoryBudget?: number;
     proposeEnvCoords?: AsyncMCMCConfig['proposeEnvCoords'];
     logEnvCoordsProposalProb?: AsyncMCMCConfig['logEnvCoordsProposalProb'];
     /** Temperature ladder.  Same union form as sync ReplicaMCMCConfig:
@@ -284,6 +287,7 @@ export async function runReplicaMCMCAsync(
                 maxWallClockSeconds: config.maxWallClockSeconds,
                 proposeEnvCoords: config.proposeEnvCoords,
                 logEnvCoordsProposalProb: config.logEnvCoordsProposalProb,
+                forwardMemoryBudget: config.forwardMemoryBudget,
             };
             const blockResult = await runMCMCAsync(chainHistories[c], subConfig);
             chainHistories[c] = blockResult.finalHistory;

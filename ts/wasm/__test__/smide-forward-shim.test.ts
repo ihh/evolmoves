@@ -16,6 +16,8 @@ import {
     wasmAvailable,
 } from '../smide-wasm';
 import { LogProfile } from '../../hmm';
+import { SmideStateIndex } from '../../smide';
+import { mersenneTwisterRNG } from '../../rng';
 
 function makeTestParams(): TKF92Params {
     const alphabet = ['A', 'C', 'G', 'T'];
@@ -187,4 +189,86 @@ describe('SMIDE Forward WASM shim parity', () => {
         const ts = makeSmideForward(hmm, x, y, guide, K, envCoords);
         expect(wasm.getLogForward()).toBeCloseTo(ts.getLogForward(), 10);
     });
+});
+
+describe('SMIDE Forward linear-space budget path (#174)', () => {
+    // A finite forwardMemoryBudget routes makeSmideForward to
+    // LinearSpaceBackedForward, which never builds the Lx·Ly matrix.  It must
+    // agree with the full-matrix forward on the two reads the proposal kernels
+    // perform: the internal odds-convention normalizer getLogF(Lx,Ly,E) (what
+    // logAlignNodesProb divides by) and getLogForward() — and must sample the
+    // same path distribution.  Checked across full/banded/local envelopes and
+    // both orientations (Ly>Lx exercises the envelope transpose).  The budget
+    // path is always TS linear-space regardless of WASM; the reference is the
+    // forced-TS full matrix, so this is f64-vs-f64.
+    afterEach(() => setForceTsFallback(false));
+    const params = makeTestParams();
+
+    const E = SmideStateIndex.SmideStateE;
+    function refAndLin(
+        xs: number[], ys: number[], guidePairs: [number, number][],
+        K: number, envCoords: [[number, number], [number, number]] | null,
+    ) {
+        const hmm = new TKF92JointPairHMM(params, 0.3);
+        const x = deltaPSWM(xs, 4), y = deltaPSWM(ys, 4);
+        const guide = new PairwiseAlignment(guidePairs, x.length, y.length);
+        setForceTsFallback(true);                                     // full matrix in TS
+        const full = makeSmideForward(hmm, x, y, guide, K, envCoords, Infinity);
+        const lin = makeSmideForward(hmm, x, y, guide, K, envCoords, 1); // budget=1: max recursion
+        return { x, y, full, lin };
+    }
+
+    // Deterministic: the normalizer + full Forward are budget-invariant scalars.
+    const normalizerCases: [string, number[], number[], [number, number][], number, [[number, number], [number, number]] | null][] = [
+        ['full, Lx>Ly',           [0, 1, 2, 0, 1],          [0, 1, 1, 0],          [],                                              Infinity, null],
+        ['full, Ly>Lx (transpose)', [0, 1, 2],              [0, 1, 1, 0, 2],       [],                                              Infinity, null],
+        ['banded, Lx>Ly',         [0, 1, 2, 0, 1],          [0, 1, 1, 0],          [[0, 0], [1, 1], [2, 2], [4, 3]],                3,        null],
+        ['banded, Ly>Lx (transpose)', [0, 1, 2, 0],         [0, 1, 2, 0, 1, 3],    [[0, 0], [1, 1], [2, 2], [3, 3]],                3,        null],
+        ['local',                 [0, 1, 2, 0, 1, 3, 2, 0], [0, 1, 2, 0, 3, 2, 0], [[0, 0], [1, 1], [2, 2], [3, 3], [5, 4], [6, 5], [7, 6]], 2, [[2, 2], [6, 5]]],
+    ];
+    for (const [label, xs, ys, gp, K, ec] of normalizerCases) {
+        it(`normalizer + full Forward match the full matrix: ${label}`, () => {
+            const { x, y, full, lin } = refAndLin(xs, ys, gp, K, ec);
+            // getLogF(Lx,Ly,E) is the odds-convention normalizer logAlignNodesProb uses.
+            expect(lin.getLogF(x.length, y.length, E)).toBeCloseTo(full.getLogF(x.length, y.length, E), 9);
+            expect(lin.getLogForward()).toBeCloseTo(full.getLogForward(), 9);
+        });
+    }
+
+    it('interior getLogF reads throw under a finite budget (linear-memory guard)', () => {
+        const { lin } = refAndLin([0, 1, 2], [0, 1, 1, 0, 2], [], Infinity, null);
+        expect(() => lin.getLogF(1, 1, SmideStateIndex.SmideStateM)).toThrow(/interior/);
+    });
+
+    // Distributional: same conditional path posterior (two-sample chi²).  Run
+    // for one direct and one transpose case, full + banded.
+    const distCases: [string, number[], number[], [number, number][], number][] = [
+        ['full, Ly>Lx (transpose)', [0, 1, 2], [0, 1, 1, 0, 2], [], Infinity],
+        ['banded, Lx>Ly',           [0, 1, 2, 0], [0, 1, 0], [[0, 0], [1, 1], [3, 2]], 2],
+    ];
+    for (const [label, xs, ys, gp, K] of distCases) {
+        it(`traceback samples the same distribution: ${label}`, () => {
+            const { full, lin } = refAndLin(xs, ys, gp, K, null);
+            const N = 6000;
+            const sample = (fwd: { traceback: (r: () => number) => { path: number[] } }, seed: number) => {
+                const rng = mersenneTwisterRNG(seed);
+                const c = new Map<string, number>();
+                for (let n = 0; n < N; n++) {
+                    const p = fwd.traceback(rng).path.join(',');
+                    c.set(p, (c.get(p) ?? 0) + 1);
+                }
+                return c;
+            };
+            const cf = sample(full, 31), cl = sample(lin, 47);
+            const keys = new Set([...cf.keys(), ...cl.keys()]);
+            let chi2 = 0, dof = 0;
+            for (const k of keys) {
+                const a = cf.get(k) ?? 0, b = cl.get(k) ?? 0;
+                if (a + b < 25) continue;
+                chi2 += ((a - b) * (a - b)) / (a + b); dof++;
+            }
+            expect(dof).toBeGreaterThan(2);
+            expect(chi2 / dof).toBeLessThan(3);
+        });
+    }
 });
