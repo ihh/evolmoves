@@ -900,6 +900,24 @@ In this case the matrix exponential will also have a blockwise structure
 
 The recursions in \secref{felsenstein} can be optimized accordingly.
 
+Each block $\submat^{(c)}$ has its own equilibrium distribution
+$\eqm^{(c)}$.  Because the blocks never interconvert, the augmented
+generator is \emph{reducible}: its stationary distribution is not
+unique, but is any mixture $\sum_c w_c \eqm^{(c)}$ on the class simplex.
+The mixing weights $w_c$ --- the prior probability that a site belongs
+to class $c$, with $\sum_c w_c = 1$ --- are therefore \emph{not}
+determined by the rates and must be supplied as additional model
+parameters.  The equilibrium over the augmented alphabet that roots the
+recursion of \secref{felsenstein} (and hence the root profile
+$\rootprofile$) is then $\eqm_{(c,i)} = w_c\,\eqm^{(c)}_i$, and the
+column likelihood is the finite mixture $\sum_c w_c L^{(c)}$, where
+$L^{(c)}$ is the Felsenstein pruning likelihood under block
+$\submat^{(c)}$ alone.  Because the blocks are independent, this is
+evaluated in $O(C A^2)$ time --- one $A$-state pruning per class,
+combined at the root --- rather than the $O((C A)^2)$ of a dense pass
+over the $C A$-state augmented alphabet ($C$ classes, $A$ states per
+class).
+
 
 \subsection{Pair HMMs}
 \subsubsection{Pair HMM definitions}
@@ -1482,7 +1500,7 @@ In practice, two implementations should be developed.
 One implementation should be optimized for Pair HMMs with state space $\states=\smide$
 (\secref{tkfjoint}) using $\alignmentbandedenvelope$:
 emissions should be precomputed as much as possible
-(including premultiplying the ancestral PSWM by the substitution matrix),
+(including premultiplying the ancestral PSWM by the substitution matrix and working in odds-ratio space to keep insertion/deletion emissions out of the hot loop),
 the iteration should be confined to the envelope,
 the dynamic programming matrix should be stored sparsely using the envelope to minimize memory usage,
 and as many calculations as possible moved outside the inner recursion
