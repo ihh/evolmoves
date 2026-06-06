@@ -26,6 +26,9 @@ const WORKGROUP_SIZE: u32 = 256;
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 pub struct RowParams {
     pub i: u32,
+    /// #158: 0 ⇒ full envelope (the kernel skips all mask reads); 1 ⇒ gate on
+    /// the envmask buffer.  The native path runs full-envelope only, so 0.
+    pub use_mask: u32,
 }
 
 /// Per-call inputs to `smide_log_forward_internal`.
@@ -89,6 +92,9 @@ pub fn smide_log_forward_internal(
 
     let log_trans_buf = host.storage_buffer::<f32>("smide-log-trans", job.log_trans);
     let log_match_buf = host.storage_buffer::<f32>("smide-log-match", job.log_match);
+    // #158: full-envelope native path ⇒ use_mask=0; a 3-elem dummy envmask
+    // the kernel never reads (wgpu rejects zero-sized buffers).
+    let envmask_buf = host.storage_buffer::<u32>("smide-envmask", &[0u32, 0u32, 0u32]);
 
     // Compile the kernel with override constants LX, LY, LY_PADDED.
     // LY_PADDED = next pow2 ≥ LY+1, capped at 256.
@@ -127,7 +133,7 @@ pub fn smide_log_forward_internal(
     // scan); rows i >= 1 then have valid F[0, j-1, I] reads when the
     // M state at (i, j) traverses I → M from row i-1.
     for i in 0..=job.lx {
-        let params = RowParams { i };
+        let params = RowParams { i, use_mask: 0 };
         let params_buf = host.uniform_buffer("smide-row-params", &params);
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("smide-row-bg"),
@@ -148,6 +154,10 @@ pub fn smide_log_forward_internal(
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: dp_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: envmask_buf.as_entire_binding(),
                 },
             ],
         });
