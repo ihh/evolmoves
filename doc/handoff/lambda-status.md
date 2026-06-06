@@ -1,6 +1,6 @@
 # Lambda status
 
-_Last updated: 2026-06-06T18:35Z_
+_Last updated: 2026-06-06T19:27Z_
 
 ## Current task
 **V1: Linear-space MCMC integration check** (post-webgpu plan §V1)
@@ -13,10 +13,15 @@ no WGSL) so the only variable is matrix-vs-recursion — V5 covers backend parit
 - ETA: ~2026-06-06T19:40Z (revised up: the κ=0.98 prior is drawing several
   heavy histories — rep 3 hit ~maxSeqLength=500, truthLogL=−1032 — and pure-TS
   O(L²) DPs make those reps slow)
-- Progress: 3/30 reps complete on both arms, in lockstep (identical truths
-  per rep ⇒ comparison is properly controlled)
+- Progress: **budget1024 arm DONE** (30/30, 3361 s). budgetInf arm at 27/30
+  (the full-matrix path is slower than linear-space on the heavy near-maxlen
+  reps, so it lagged; rep 29 is the heaviest, signalGap=−422). ETA ~10–20 min.
 - GPU 0: 0 %, 12 MiB / 11 GB (idle — V1 is CPU-only by design)
 - GPU 1: 0 %, 260 MiB / 11 GB (idle)
+- budget1024 χ²(df=9, K=10) so far: logL=14.7, truthVsNull=14.7,
+  meanPairwiseIdentity=26.0, treeHeight=8.0, totalBranchLength=10.7,
+  alignmentLength=22.7. (Absolute non-uniformity is the κ=0.98 saturated-prior
+  regime — shared by both arms; V1's gate is the *difference* vs budgetInf.)
 - Note: several draws are saturated (signalGap<0). Irrelevant to V1: it's a
   differential test, both arms run identical truths, so any saturation bias
   cancels in |χ²_∞ − χ²_1024|.
