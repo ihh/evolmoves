@@ -48,6 +48,7 @@ interface WasmModule {
         column_leaf_residue_obs_flat: Uint8Array,
         column_subtree_roots: Uint32Array,
         alphabet_size: number,
+        block_size: number,
         n_nodes: number,
         n_columns: number,
     ): Float64Array;
@@ -64,6 +65,7 @@ interface WasmModule {
         column_leaf_residue_obs_flat: Uint8Array,
         column_subtree_roots: Uint32Array,
         alphabet_size: number,
+        block_size: number,
         n_nodes: number,
         n_columns: number,
     ): Float64Array;
@@ -127,6 +129,10 @@ export function felsensteinMSALogLikelihood(
     const mod = tryLoadWasm()!;
 
     const alphabetSize = rateMatrix.getSize();
+    // Site-class block size: augmented alphabet = C equal contiguous blocks.
+    // C=1 (single class) ⇒ blockSize = alphabetSize (the kernel's inner loop
+    // then covers the whole alphabet, identical to the dense path).
+    const blockSize = alphabetSize / rateMatrix.getConnectedComponents().length;
     const nNodes = fels.maxNode + 1;
 
     // log_pi
@@ -243,6 +249,7 @@ export function felsensteinMSALogLikelihood(
         leafObsFlat,
         colSubtreeRoots,
         alphabetSize,
+        blockSize,
         nNodes,
         nCols,
     );
@@ -282,6 +289,10 @@ export function felsensteinMSALogProfile(
     const mod = tryLoadWasm()!;
 
     const alphabetSize = rateMatrix.getSize();
+    // Site-class block size: augmented alphabet = C equal contiguous blocks.
+    // C=1 (single class) ⇒ blockSize = alphabetSize (the kernel's inner loop
+    // then covers the whole alphabet, identical to the dense path).
+    const blockSize = alphabetSize / rateMatrix.getConnectedComponents().length;
     const nNodes = fels.maxNode + 1;
 
     // Filter to columns that include the root.
@@ -382,6 +393,7 @@ export function felsensteinMSALogProfile(
         leafObsFlat,
         colSubtreeRoots,
         alphabetSize,
+        blockSize,
         nNodes,
         nCols,
     );

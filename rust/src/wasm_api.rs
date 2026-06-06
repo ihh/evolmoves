@@ -331,6 +331,7 @@ pub fn felsenstein_column_log_prob(
         .collect();
     let params = FelsensteinParams {
         alphabet_size,
+        block_size: alphabet_size, // single-column entry: single-class (one block)
         postorder: postorder.to_vec(),
         children_of,
         log_branch_matrix_per_child,
@@ -390,6 +391,7 @@ pub fn felsenstein_batch_columns_log_prob(
     // the chain's nominal root may not be in every column.
     column_subtree_roots: &[u32],
     alphabet_size: usize,
+    block_size: usize,
     n_nodes: usize,
     n_columns: usize,
 ) -> Vec<f64> {
@@ -425,6 +427,7 @@ pub fn felsenstein_batch_columns_log_prob(
         .collect();
     let params = FelsensteinParams {
         alphabet_size,
+        block_size,
         postorder: postorder.to_vec(),
         children_of,
         log_branch_matrix_per_child,
@@ -475,6 +478,7 @@ pub fn felsenstein_batch_columns_log_profile(
     column_leaf_residue_obs_flat: &[u8],
     column_subtree_roots: &[u32],
     alphabet_size: usize,
+    block_size: usize,
     n_nodes: usize,
     n_columns: usize,
 ) -> Vec<f64> {
@@ -504,6 +508,7 @@ pub fn felsenstein_batch_columns_log_profile(
         .collect();
     let params = FelsensteinParams {
         alphabet_size,
+        block_size,
         postorder: postorder.to_vec(),
         children_of,
         log_branch_matrix_per_child,
