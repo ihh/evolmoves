@@ -1684,6 +1684,62 @@ passes $B$; if $|V| > B$, the linear-space path activates with the
 caller's budget; if $|V| \le B$, the one-shot path is used.  The
 default $B = \infty$ preserves the legacy behaviour.
 
+\paragraph{Scoring a path: reverse-cut replay.}  Used as an MCMC
+proposal, \linearspacetraceback\ must report not only a sample but its
+proposal density, and --- for the Metropolis--Hastings acceptance ratio
+--- the density of the \emph{reverse} move: the probability that the
+same sampler, run on the proposed history, would emit the current path.
+Both follow from \emph{replaying} the recursion above in a scoring mode.
+Given a target path $\statepath$, descend with the identical cut
+schedule.  At each cut row $c_i$, rather than sampling from the
+cut-sampling categorical above, read off the cell $(c_i, j, s)$ at which
+$\statepath$ first enters row $c_i$ --- necessarily with $s \in \{\mat,
+\del\}$, by the argument of the cut step --- and accumulate its
+log-probability
+\[
+\log \mathcal{F}(c_i, j, s) + \log \mathcal{R}(c_i, j, s) - \log Z_{c_i},
+\qquad
+Z_{c_i} = \!\!\!\sum_{\substack{s' \in \{\mat,\del\}\\ j' \in \envelopefor[c_i]}}\!\!\!
+          \mathcal{F}(c_i, j', s')\,\mathcal{R}(c_i, j', s'),
+\]
+then split $\statepath$ at that cell and recurse on the two halves.  In a
+base-case subrectangle, replace the stochastic \forwardtraceback\ by its
+forced analogue: walk $\statepath$ backwards through the cached Forward
+matrix, at each step selecting the predecessor that $\statepath$ takes
+and accumulating the same conditional log-probability the sampler would
+have drawn.  Should $\statepath$ ever select a cell of zero
+forward--reverse mass --- a path the sampler cannot produce --- the
+density is $0$.
+
+The accumulated cut and base log-probabilities telescope to
+\[
+\prob{\statepath \mid \seqx, \seqy, V, M}
+= \pathprob(\statepath, \seqx, \seqy, M) \,/\, \forwardlikelihood(F),
+\]
+a function of $\statepath$ alone, independent of how the rectangle was
+decomposed.  Hence the replayed score of any path the sampler can
+produce equals the density the sampler itself reports for it
+(equivalently, scoring a freshly drawn sample returns its own reported
+log-probability).
+
+\paragraph{Detailed balance in reduced precision.}  In exact arithmetic
+this cut-replay density equals the direct whole-matrix density
+$\pathprob(\statepath)/\forwardlikelihood(F)$ of \secref{fwdtrace}; the
+two are nevertheless distinct floating-point computations, and the
+distinction is load-bearing once the strip DPs run in reduced precision
+(e.g.\ a single-precision GPU).  Detailed balance requires the density
+used in the acceptance ratio to equal the true law of the mechanism that
+drew the sample --- not any particular precision, but the \emph{same}
+computation for the forward and reverse densities.  The whole-matrix and
+cut-replay densities coincide only in the real-number limit; in $f_{32}$
+over long sequences they may differ by $\sim\!10^{-3}$, enough to bias an
+otherwise exact sampler.  We therefore pair an $f_{32}$ linear-space
+sample with the $f_{32}$ cut-replay score computed from the \emph{same}
+(deterministic) strip evaluations, so that
+$\proposal_{\mathrm{used}} = \proposal_{\mathrm{actual}}$ to the last
+bit; pairing an $f_{32}$ sample with an $f_{64}$ density, or with the
+whole-matrix density at any precision, is not detailed-balance-exact.
+
 
 \subsubsection{Stochastic null state restoration}
 \seclabel{hmmrestore}
