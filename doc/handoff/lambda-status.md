@@ -3,17 +3,21 @@
 _Last updated: 2026-06-06T19:45Z_
 
 ## Current task
-**V2 prep** (post-webgpu plan §V2): DNA SBC re-baseline through WGSL.
-Before launching the R=1000 GPU run I must resolve the one open item the
-WGSL investigation surfaced: **per-process GPU pinning** across the two
-2080 Tis (Dawn uses Vulkan, not CUDA, so `CUDA_VISIBLE_DEVICES` is not
-confirmed to steer it). Running an empirical pinning probe next.
-- Started: 2026-06-06T19:45Z
-- GPU 0: idle / 11 GB
-- GPU 1: idle / 11 GB
-- Caveat already noted: at 4-leaf DNA L≈49, WGSL only partially engages
-  (SMIDE on >64-cell proposals; Felsenstein never) — V2 is a partial WGSL
-  test; V3 (protein) is the real at-scale WGSL exercise.
+**V2: DNA SBC re-baseline through WGSL** (post-webgpu plan §V2).
+Re-run the 4-leaf DNA κ=0.98 bl=0.3 SBC (sbc-4leaf-k0.98-bl0.3) at R=1000
+through the async runner with WGSL engaged (`node-gpu`), as two R=500
+shards (seedBase=20260604 ⇒ truths match the 2026-06-04 CPU baseline).
+Compare pooled per-scalar χ² to that baseline (±20%).
+- Started: 2026-06-06T19:55Z
+- ETA: ~4–6 hr (heavy κ=0.98 tail; WGSL accelerates the long-L reps)
+- Progress: launching shard0 (reps 0–499) + shard1 (reps 500–999)
+- BASELINE (doc/findings/sbc-bl-saturation-2026-06-04.md, R=950):
+  logL χ²=47.4, totalBL=27.0, treeHeight=42.4; alnLen/PWI≈1956/1972
+  (tie-collapse artifacts at low divergence). **Plan's "logL 4–10" is an
+  error — real target is 47.4 ±20%.**
+- GPU pinning: not blocking V2 (mostly CPU/WASM at L≈49). Launching
+  unpinned; will observe placement + solve pinning for V3 during this run.
+  Device map: PCI 1a:00.0 and 68:00.0 (both RTX 2080 Ti, id 10de:1e07).
 
 ## Queued
 - V2: DNA SBC R=1000 through WGSL (after GPU-pinning resolved)
