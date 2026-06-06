@@ -161,6 +161,8 @@ async function main() {
     const dpBuf = storageBuffer(host, 'smide-dp', dpInit);
     const logTransBuf = storageBuffer(host, 'smide-log-trans', logTransFlat);
     const logMatchBuf = storageBuffer(host, 'smide-log-match', logMatch);
+    // #158: full-envelope parity ⇒ use_mask=0; a dummy mask the kernel never reads.
+    const envMaskBuf = storageBuffer(host, 'smide-envmask', new Uint32Array(3));
 
     const shaderCode = loadShader('smide_forward_rowscan.wgsl');
     const module = host.device.createShaderModule({ label: 'smide-rowscan', code: shaderCode });
@@ -178,7 +180,7 @@ async function main() {
     });
 
     for (let i = 0; i <= lx; i++) {
-        const params = new Uint32Array([i]);
+        const params = new Uint32Array([i, 0]); // use_mask=0 (full envelope)
         const paramsBuf = uniformBuffer(host, 'smide-row-params', params);
         const bg = host.device.createBindGroup({
             label: 'smide-row-bg',
@@ -188,6 +190,7 @@ async function main() {
                 { binding: 1, resource: { buffer: logTransBuf } },
                 { binding: 2, resource: { buffer: logMatchBuf } },
                 { binding: 3, resource: { buffer: dpBuf } },
+                { binding: 4, resource: { buffer: envMaskBuf } },
             ],
         });
         const enc = host.device.createCommandEncoder({ label: 'smide-row-enc' });

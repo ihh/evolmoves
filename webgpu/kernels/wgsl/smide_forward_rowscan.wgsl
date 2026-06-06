@@ -50,15 +50,26 @@ fn logaddexp4(a: f32, b: f32, c: f32, d: f32) -> f32 {
     return logaddexp(logaddexp(a, b), logaddexp(c, d));
 }
 
-struct RowParams { i: u32 }
+struct RowParams { i: u32, use_mask: u32 }
 
 @group(0) @binding(0) var<uniform> params: RowParams;
 @group(0) @binding(1) var<storage, read>       log_trans: array<f32>;  // 5*5
 @group(0) @binding(2) var<storage, read>       log_match: array<f32>;  // Lx*Ly
 @group(0) @binding(3) var<storage, read_write> dp: array<f32>;         // (Lx+1)*(Ly+1)*3
+// #158 envelope mask: one u32 (0/1) per (i, j, k), k = state-1 ∈ {M=0, I=1, D=2},
+// built host-side from MakeEnvelope(...).visits().  When params.use_mask==0
+// (full envelope) it is a dummy buffer that is never read.
+@group(0) @binding(4) var<storage, read>       envmask: array<u32>;    // (Lx+1)*(Ly+1)*3
 
 fn dp_idx(i: u32, j: u32, s: u32) -> u32 {
     return (i * (LY + 1u) + j) * 3u + s;
+}
+
+// Envelope membership for emitting state k = state-1 (M=0, I=1, D=2).
+// use_mask==0 ⇒ full envelope: every in-bounds cell is visited.
+fn visits(i: u32, j: u32, k: u32) -> bool {
+    if (params.use_mask == 0u) { return true; }
+    return envmask[(i * (LY + 1u) + j) * 3u + k] != 0u;
 }
 
 // Shared (u, v) pairs for the Hillis-Steele scan over one chunk; double-
@@ -89,7 +100,7 @@ fn main(@builtin(local_invocation_id) lid: vec3u) {
         let jg = c * CHUNK + jl; // global column
 
         // ---- Phase 1: M and D for cell (i, jg) ----
-        if (i > 0u && jg > 0u && jg <= LY) {
+        if (i > 0u && jg > 0u && jg <= LY && visits(i, jg, 0u)) {
             var log_prev_s: f32 = NEG_INF;
             if (i == 1u && jg == 1u) { log_prev_s = log_trans[0u * 5u + 1u]; } // S → M
             let lpm = dp[dp_idx(i - 1u, jg - 1u, 0u)] + log_trans[1u * 5u + 1u]; // M → M
@@ -98,7 +109,7 @@ fn main(@builtin(local_invocation_id) lid: vec3u) {
             let lm = log_match[(i - 1u) * LY + (jg - 1u)];
             dp[dp_idx(i, jg, 0u)] = logaddexp4(log_prev_s, lpm, lpi, lpd) + lm;
         }
-        if (i > 0u && jg <= LY) {
+        if (i > 0u && jg <= LY && visits(i, jg, 2u)) {
             var log_prev_s: f32 = NEG_INF;
             if (i == 1u && jg == 0u) { log_prev_s = log_trans[0u * 5u + 3u]; } // S → D
             let lpm = dp[dp_idx(i - 1u, jg, 0u)] + log_trans[1u * 5u + 3u]; // M → D
@@ -109,15 +120,24 @@ fn main(@builtin(local_invocation_id) lid: vec3u) {
         workgroupBarrier(); // all phase-1 writes to dp[i, *, M/D] visible
 
         // ---- Phase 2: u_jl = non-I contributions to F[i, jg, I] ----
-        var elem_u: f32 = NEG_INF; // scan identity for jg==0 and jg>LY (padding)
+        // jg==0 / jg>LY use the (NEG_INF, 0) boundary identity (carry passes
+        // through).  Out-of-band I cells (jg∈[1,LY] but !visits) use
+        // (NEG_INF, NEG_INF) so the affine I-carry is KILLED across the band
+        // gap — a (NEG_INF, 0) identity would wrongly leak I-mass past the
+        // band's trailing edge.  Gated cells then scan to NEG_INF (Phase 4).
+        var elem_u: f32 = NEG_INF;
         var elem_v: f32 = 0.0;
         if (jg >= 1u && jg <= LY) {
-            var log_prev_s: f32 = NEG_INF;
-            if (i == 0u && jg == 1u) { log_prev_s = log_trans[0u * 5u + 2u]; } // S → I
-            let lpm = dp[dp_idx(i, jg - 1u, 0u)] + log_trans[1u * 5u + 2u]; // M → I
-            let lpd = dp[dp_idx(i, jg - 1u, 2u)] + log_trans[3u * 5u + 2u]; // D → I
-            elem_u = logaddexp3(log_prev_s, lpm, lpd);
-            elem_v = v_const;
+            if (visits(i, jg, 1u)) {
+                var log_prev_s: f32 = NEG_INF;
+                if (i == 0u && jg == 1u) { log_prev_s = log_trans[0u * 5u + 2u]; } // S → I
+                let lpm = dp[dp_idx(i, jg - 1u, 0u)] + log_trans[1u * 5u + 2u]; // M → I
+                let lpd = dp[dp_idx(i, jg - 1u, 2u)] + log_trans[3u * 5u + 2u]; // D → I
+                elem_u = logaddexp3(log_prev_s, lpm, lpd);
+                elem_v = v_const;
+            } else {
+                elem_v = NEG_INF;
+            }
         }
         u_scan_a[jl] = elem_u;
         v_scan_a[jl] = elem_v;
