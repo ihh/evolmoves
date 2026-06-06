@@ -20,7 +20,7 @@
 
 use crate::envelope::{Envelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
 use crate::hmm::{LogProfile, LogTrans5};
-use crate::math::{log_sum_exp, NEG_INF};
+use crate::math::{log_add_exp, log_sum_exp, NEG_INF};
 
 /// Forward matrix + the log-Z total.  Holds enough state for both
 /// `get_log_forward()` and stochastic traceback.
@@ -52,9 +52,9 @@ impl SmideForwardMatrix {
     /// `ts/smide.ts:573-661` line-for-line.
     pub fn new<E: Envelope>(
         log_trans: LogTrans5,
-        log_sub: &[f64],    // alphabet_size × alphabet_size row-major
-        log_ins: &[f64],    // alphabet_size
-        log_del: &[f64],    // alphabet_size
+        log_sub: &[f64], // alphabet_size × alphabet_size row-major
+        log_ins: &[f64], // alphabet_size
+        log_del: &[f64], // alphabet_size
         x_log_profile: &LogProfile,
         y_log_profile: &LogProfile,
         envelope: &E,
@@ -145,12 +145,12 @@ impl SmideForwardMatrix {
                     } else {
                         NEG_INF
                     };
-                    let log_prev_m = log_f[idx(i - 1, j - 1, 0)]
-                        + log_trans[STATE_M as usize][STATE_M as usize];
-                    let log_prev_i = log_f[idx(i - 1, j - 1, 1)]
-                        + log_trans[STATE_I as usize][STATE_M as usize];
-                    let log_prev_d = log_f[idx(i - 1, j - 1, 2)]
-                        + log_trans[STATE_D as usize][STATE_M as usize];
+                    let log_prev_m =
+                        log_f[idx(i - 1, j - 1, 0)] + log_trans[STATE_M as usize][STATE_M as usize];
+                    let log_prev_i =
+                        log_f[idx(i - 1, j - 1, 1)] + log_trans[STATE_I as usize][STATE_M as usize];
+                    let log_prev_d =
+                        log_f[idx(i - 1, j - 1, 2)] + log_trans[STATE_D as usize][STATE_M as usize];
                     log_f[idx(i, j, 0)] =
                         log_sum_exp(&[log_prev_start, log_prev_m, log_prev_i, log_prev_d])
                             + log_match;
@@ -196,8 +196,8 @@ impl SmideForwardMatrix {
         // plus an empty-empty S→E shortcut when both sequences are length 0.
         let mut e_terms = Vec::with_capacity(4);
         for (state_minus_one, state) in [(0usize, STATE_M), (1usize, STATE_I), (2usize, STATE_D)] {
-            let v = log_f[idx(lx, ly, state_minus_one)]
-                + log_trans[state as usize][STATE_E as usize];
+            let v =
+                log_f[idx(lx, ly, state_minus_one)] + log_trans[state as usize][STATE_E as usize];
             e_terms.push(v);
         }
         if lx == 0 && ly == 0 {
@@ -251,6 +251,567 @@ impl SmideForwardMatrix {
             _ => NEG_INF,
         }
     }
+}
+
+// ============================================================
+// Linear-space stochastic Forward sampling (LaTeX §3.5.5), mirroring
+// `ts/smide.ts: smideForwardTracebackLinearSpace` (#170/#171).
+//
+// Exact posterior path samples — same conditional distribution as a full-
+// matrix stochastic traceback — in O(SMIDE·min(Lx,Ly)) rolling-strip memory
+// + O(budget) base-case memory, via Hirschberg-style M/D row-cut divide and
+// conquer.  The recursion only ever cuts by row; the spec's "cut the longer
+// axis" is obtained by orienting the longer sequence onto the row axis once
+// at the top (transpose), so the row-cut strips roll over the shorter axis.
+//
+// Array layout for a cell's emitting states is `[M, I, D]` = state-1 indexed
+// (M=index 0, I=1, D=2), matching the full `SmideForwardMatrix::log_f`.
+// ============================================================
+
+const TB_M: usize = 0; // STATE_M - 1
+const TB_I: usize = 1; // STATE_I - 1
+const TB_D: usize = 2; // STATE_D - 1
+
+/// Envelope adapter implementing `visits^T(i,j,s) = visits(j,i,π(s))` with π
+/// swapping I↔D (S/M/E fixed).  Pairs with the transposed HMM so the row-cut
+/// recursion realises the longer-axis cut without a separate column-strip DP.
+struct TransposedEnvelope<'a> {
+    inner: &'a dyn Envelope,
+}
+impl<'a> Envelope for TransposedEnvelope<'a> {
+    #[inline]
+    fn visits(&self, i: u32, j: u32, state: u8) -> bool {
+        let s = match state {
+            STATE_I => STATE_D,
+            STATE_D => STATE_I,
+            other => other,
+        };
+        self.inner.visits(j, i, s)
+    }
+    #[inline]
+    fn lx(&self) -> u32 {
+        self.inner.ly()
+    }
+    #[inline]
+    fn ly(&self) -> u32 {
+        self.inner.lx()
+    }
+}
+
+/// Precompute shared by all strip/subrect DPs — the odds-convention emission
+/// (`lm`) and the log-transition matrix.  No logDel/InsTotal: the traceback
+/// works entirely in the internal odds domain, where those path-independent
+/// factors cancel out of the conditional path probability.
+struct SmideLinSpaceCtx<'a> {
+    lx: usize,
+    ly: usize,
+    alphabet_size: usize,
+    log_trans: LogTrans5,
+    x_odds: Vec<f64>,        // lx × A row-major
+    y_log_profile: Vec<f64>, // ly × A row-major
+    env: &'a dyn Envelope,
+}
+
+impl<'a> SmideLinSpaceCtx<'a> {
+    fn new(
+        log_trans: LogTrans5,
+        log_sub: &[f64],
+        log_ins: &[f64],
+        log_del: &[f64],
+        x_log_profile: &LogProfile,
+        y_log_profile: &LogProfile,
+        envelope: &'a dyn Envelope,
+        alphabet_size: usize,
+    ) -> Self {
+        let a = alphabet_size;
+        let lx = x_log_profile.len();
+        let ly = y_log_profile.len();
+        let mut log_odds = vec![0.0; a * a];
+        for i in 0..a {
+            for j in 0..a {
+                log_odds[i * a + j] = log_sub[i * a + j] - log_del[i] - log_ins[j];
+            }
+        }
+        let mut x_odds = vec![NEG_INF; lx * a];
+        let mut row = vec![NEG_INF; a];
+        for i in 0..lx {
+            for j in 0..a {
+                for k in 0..a {
+                    row[k] = x_log_profile[i][k] + log_odds[k * a + j];
+                }
+                x_odds[i * a + j] = log_sum_exp(&row);
+            }
+        }
+        let mut y_flat = vec![0.0; ly * a];
+        for i in 0..ly {
+            for j in 0..a {
+                y_flat[i * a + j] = y_log_profile[i][j];
+            }
+        }
+        Self {
+            lx,
+            ly,
+            alphabet_size: a,
+            log_trans,
+            x_odds,
+            y_log_profile: y_flat,
+            env: envelope,
+        }
+    }
+
+    /// Odds-convention match emission of an M step landing at (i+1, j+1).
+    #[inline]
+    fn lm(&self, i: usize, j: usize) -> f64 {
+        let a = self.alphabet_size;
+        let mut buf = vec![0.0; a];
+        for k in 0..a {
+            buf[k] = self.x_odds[i * a + k] + self.y_log_profile[j * a + k];
+        }
+        log_sum_exp(&buf)
+    }
+}
+
+/// Full Forward DP over the subrectangle `[i0,i1]×[j0,j1]`, seeded so the path
+/// is in state `s0` at `(i0,j0)` (`s0 ∈ {S,M,D}`; S only at the global origin).
+/// Returns `F[i-i0][j-j0] = [M,I,D]`.  Used by the base case.
+fn forward_subrect(
+    c: &SmideLinSpaceCtx,
+    i0: usize,
+    j0: usize,
+    s0: u8,
+    i1: usize,
+    j1: usize,
+) -> Vec<Vec<[f64; 3]>> {
+    let lt = &c.log_trans;
+    let rows = i1 - i0 + 1;
+    let cols = j1 - j0 + 1;
+    let mut f = vec![vec![[NEG_INF; 3]; cols]; rows];
+    let (s, m, ii, d) = (
+        STATE_S as usize,
+        STATE_M as usize,
+        STATE_I as usize,
+        STATE_D as usize,
+    );
+    for i in i0..=i1 {
+        for j in j0..=j1 {
+            let ri = i - i0;
+            let rj = j - j0;
+            if i > i0 && j > j0 && c.env.visits(i as u32, j as u32, STATE_M) {
+                let ps = if s0 == STATE_S && i == i0 + 1 && j == j0 + 1 {
+                    lt[s][m]
+                } else {
+                    NEG_INF
+                };
+                f[ri][rj][TB_M] = log_sum_exp(&[
+                    ps,
+                    f[ri - 1][rj - 1][TB_M] + lt[m][m],
+                    f[ri - 1][rj - 1][TB_I] + lt[ii][m],
+                    f[ri - 1][rj - 1][TB_D] + lt[d][m],
+                ]) + c.lm(i - 1, j - 1);
+            }
+            if i > i0 && c.env.visits(i as u32, j as u32, STATE_D) {
+                let ps = if s0 == STATE_S && i == i0 + 1 && j == j0 {
+                    lt[s][d]
+                } else {
+                    NEG_INF
+                };
+                f[ri][rj][TB_D] = log_sum_exp(&[
+                    ps,
+                    f[ri - 1][rj][TB_M] + lt[m][d],
+                    f[ri - 1][rj][TB_I] + lt[ii][d],
+                    f[ri - 1][rj][TB_D] + lt[d][d],
+                ]);
+            }
+            if j > j0 && c.env.visits(i as u32, j as u32, STATE_I) {
+                let ps = if s0 == STATE_S && i == i0 && j == j0 + 1 {
+                    lt[s][ii]
+                } else {
+                    NEG_INF
+                };
+                f[ri][rj][TB_I] = log_sum_exp(&[
+                    ps,
+                    f[ri][rj - 1][TB_M] + lt[m][ii],
+                    f[ri][rj - 1][TB_I] + lt[ii][ii],
+                    f[ri][rj - 1][TB_D] + lt[d][ii],
+                ]);
+            }
+            if i == i0 && j == j0 && s0 != STATE_S {
+                let si = (s0 - 1) as usize;
+                f[ri][rj][si] = log_add_exp(f[ri][rj][si], 0.0); // seed mass
+            }
+        }
+    }
+    f
+}
+
+/// Forward strip: same recurrence, rolling two rows, returning only row `icut`
+/// as `[j-j0] = [M,I,D]`.  O(SMIDE·(j1-j0+1)) memory.
+fn forward_strip_last_row(
+    c: &SmideLinSpaceCtx,
+    i0: usize,
+    j0: usize,
+    s0: u8,
+    icut: usize,
+    j1: usize,
+) -> Vec<[f64; 3]> {
+    let lt = &c.log_trans;
+    let cn = j1 - j0 + 1;
+    let mut prev = vec![[NEG_INF; 3]; cn];
+    let mut cur = vec![[NEG_INF; 3]; cn];
+    let (s, m, ii, d) = (
+        STATE_S as usize,
+        STATE_M as usize,
+        STATE_I as usize,
+        STATE_D as usize,
+    );
+    for i in i0..=icut {
+        for cell in cur.iter_mut() {
+            *cell = [NEG_INF; 3];
+        }
+        for j in j0..=j1 {
+            let rj = j - j0;
+            if i > i0 && j > j0 && c.env.visits(i as u32, j as u32, STATE_M) {
+                let ps = if s0 == STATE_S && i == i0 + 1 && j == j0 + 1 {
+                    lt[s][m]
+                } else {
+                    NEG_INF
+                };
+                cur[rj][TB_M] = log_sum_exp(&[
+                    ps,
+                    prev[rj - 1][TB_M] + lt[m][m],
+                    prev[rj - 1][TB_I] + lt[ii][m],
+                    prev[rj - 1][TB_D] + lt[d][m],
+                ]) + c.lm(i - 1, j - 1);
+            }
+            if i > i0 && c.env.visits(i as u32, j as u32, STATE_D) {
+                let ps = if s0 == STATE_S && i == i0 + 1 && j == j0 {
+                    lt[s][d]
+                } else {
+                    NEG_INF
+                };
+                cur[rj][TB_D] = log_sum_exp(&[
+                    ps,
+                    prev[rj][TB_M] + lt[m][d],
+                    prev[rj][TB_I] + lt[ii][d],
+                    prev[rj][TB_D] + lt[d][d],
+                ]);
+            }
+            if j > j0 && c.env.visits(i as u32, j as u32, STATE_I) {
+                let ps = if s0 == STATE_S && i == i0 && j == j0 + 1 {
+                    lt[s][ii]
+                } else {
+                    NEG_INF
+                };
+                cur[rj][TB_I] = log_sum_exp(&[
+                    ps,
+                    cur[rj - 1][TB_M] + lt[m][ii],
+                    cur[rj - 1][TB_I] + lt[ii][ii],
+                    cur[rj - 1][TB_D] + lt[d][ii],
+                ]);
+            }
+            if i == i0 && j == j0 && s0 != STATE_S {
+                let si = (s0 - 1) as usize;
+                cur[rj][si] = log_add_exp(cur[rj][si], 0.0);
+            }
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev // row icut (after the final swap)
+}
+
+/// Reverse strip: backward mass over `[icut,i1]×[j0,j1]`, ending at `s1` at
+/// `(i1,j1)` (`s1 ∈ {M,D,E}`; E only at the global end).  Returns row `icut`.
+fn reverse_strip_last_row(
+    c: &SmideLinSpaceCtx,
+    icut: usize,
+    j0: usize,
+    i1: usize,
+    j1: usize,
+    s1: u8,
+) -> Vec<[f64; 3]> {
+    let lt = &c.log_trans;
+    let cn = j1 - j0 + 1;
+    let mut next = vec![[NEG_INF; 3]; cn];
+    let mut cur = vec![[NEG_INF; 3]; cn];
+    let calc = |i: usize, j: usize, s: u8, cur: &[[f64; 3]], next: &[[f64; 3]]| -> f64 {
+        let rj = j - j0;
+        let su = s as usize;
+        let mut terms: Vec<f64> = Vec::with_capacity(5);
+        if i == i1 && j == j1 && s == s1 {
+            terms.push(0.0);
+        }
+        if s1 == STATE_E && i == c.lx && j == c.ly {
+            terms.push(lt[su][STATE_E as usize]);
+        }
+        if i < i1 && j < j1 && c.env.visits((i + 1) as u32, (j + 1) as u32, STATE_M) {
+            terms.push(lt[su][STATE_M as usize] + c.lm(i, j) + next[rj + 1][TB_M]);
+        }
+        if j < j1 && c.env.visits(i as u32, (j + 1) as u32, STATE_I) {
+            terms.push(lt[su][STATE_I as usize] + cur[rj + 1][TB_I]);
+        }
+        if i < i1 && c.env.visits((i + 1) as u32, j as u32, STATE_D) {
+            terms.push(lt[su][STATE_D as usize] + next[rj][TB_D]);
+        }
+        log_sum_exp(&terms)
+    };
+    for i in (icut..=i1).rev() {
+        for cell in cur.iter_mut() {
+            *cell = [NEG_INF; 3];
+        }
+        for j in (j0..=j1).rev() {
+            let rj = j - j0;
+            let mv = calc(i, j, STATE_M, &cur, &next);
+            let iv = calc(i, j, STATE_I, &cur, &next);
+            let dv = calc(i, j, STATE_D, &cur, &next);
+            cur[rj] = [mv, iv, dv];
+        }
+        std::mem::swap(&mut next, &mut cur);
+    }
+    next // row icut
+}
+
+/// Sample one entry from a categorical given by `log_weights`, returning the
+/// chosen index and `log(weight / Σ weights)`.  Mirrors the TS inverse-CDF walk.
+fn sample_categorical<R: FnMut() -> f64>(log_weights: &[f64], rng: &mut R) -> (usize, f64) {
+    let lz = log_sum_exp(log_weights);
+    let r = rng();
+    let mut acc = 0.0;
+    let mut chosen = 0;
+    for (idx, &lw) in log_weights.iter().enumerate() {
+        acc += (lw - lz).exp();
+        chosen = idx;
+        if r <= acc {
+            break;
+        }
+    }
+    (chosen, log_weights[chosen] - lz)
+}
+
+/// Base case: full subrect Forward + stochastic backward sampling from
+/// `s1@(i1,j1)` to `s0@(i0,j0)`.  Returns the states `s0 … (excluding s1)` and
+/// the accumulated log sampling probability.
+fn base_subrect_traceback<R: FnMut() -> f64>(
+    c: &SmideLinSpaceCtx,
+    i0: usize,
+    j0: usize,
+    s0: u8,
+    i1: usize,
+    j1: usize,
+    s1: u8,
+    rng: &mut R,
+) -> (Vec<u8>, f64) {
+    let f = forward_subrect(c, i0, j0, s0, i1, j1);
+    let lt = &c.log_trans;
+    let mut states: Vec<u8> = vec![s1];
+    let (mut i, mut j, mut k) = (i1, j1, s1);
+    let mut log_prob = 0.0;
+    while !(i == i0 && j == j0 && k == s0) {
+        let prevs: &[(u8, i64, i64)] = match k {
+            STATE_M => &[
+                (STATE_M, -1, -1),
+                (STATE_I, -1, -1),
+                (STATE_D, -1, -1),
+                (STATE_S, -1, -1),
+            ],
+            STATE_I => &[
+                (STATE_M, 0, -1),
+                (STATE_I, 0, -1),
+                (STATE_D, 0, -1),
+                (STATE_S, 0, -1),
+            ],
+            STATE_D => &[
+                (STATE_M, -1, 0),
+                (STATE_I, -1, 0),
+                (STATE_D, -1, 0),
+                (STATE_S, -1, 0),
+            ],
+            STATE_E => &[
+                (STATE_M, 0, 0),
+                (STATE_I, 0, 0),
+                (STATE_D, 0, 0),
+                (STATE_S, 0, 0),
+            ],
+            _ => &[],
+        };
+        let mut cand: Vec<(u8, usize, usize, f64)> = Vec::with_capacity(4);
+        for &(p, di, dj) in prevs {
+            let ni = i as i64 + di;
+            let nj = j as i64 + dj;
+            if ni < i0 as i64 || nj < j0 as i64 {
+                continue;
+            }
+            let (ni, nj) = (ni as usize, nj as usize);
+            let lf = if p == STATE_S {
+                if !(ni == i0 && nj == j0 && s0 == STATE_S) {
+                    continue;
+                }
+                0.0
+            } else {
+                f[ni - i0][nj - j0][(p - 1) as usize]
+            };
+            let ltpk = lt[p as usize][k as usize];
+            if lf > NEG_INF && ltpk > NEG_INF {
+                cand.push((p, ni, nj, lf + ltpk));
+            }
+        }
+        assert!(
+            !cand.is_empty(),
+            "linear-space traceback: no predecessor path"
+        );
+        let weights: Vec<f64> = cand.iter().map(|c| c.3).collect();
+        let (chosen, lp) = sample_categorical(&weights, rng);
+        log_prob += lp;
+        let (p, ni, nj, _) = cand[chosen];
+        i = ni;
+        j = nj;
+        k = p;
+        states.push(k);
+    }
+    states.reverse(); // s0 … s1
+    states.pop(); // drop s1 (inclusive of s0, exclusive of s1)
+    (states, log_prob)
+}
+
+/// Recursion over a subproblem `((i0,j0,s0),(i1,j1,s1))`.  Returns the states
+/// `s0 … (excluding s1)` and the accumulated log sampling probability.
+fn linspace_rec<R: FnMut() -> f64>(
+    c: &SmideLinSpaceCtx,
+    i0: usize,
+    j0: usize,
+    s0: u8,
+    i1: usize,
+    j1: usize,
+    s1: u8,
+    budget: f64,
+    rng: &mut R,
+) -> (Vec<u8>, f64) {
+    let cells = ((i1 - i0 + 1) * (j1 - j0 + 1)) as f64;
+    if cells <= budget || i1 - i0 <= 1 {
+        return base_subrect_traceback(c, i0, j0, s0, i1, j1, s1, rng);
+    }
+    let cut = (i0 + i1) / 2;
+    let fr = forward_strip_last_row(c, i0, j0, s0, cut, j1);
+    let rr = reverse_strip_last_row(c, cut, j0, i1, j1, s1);
+    // Sample the first-entry cut cell (cut, j, s∈{M,D}) ∝ F·R.
+    let mut opts: Vec<(usize, u8, f64)> = Vec::new();
+    for j in j0..=j1 {
+        let rj = j - j0;
+        for &(s, si) in &[(STATE_M, TB_M), (STATE_D, TB_D)] {
+            let lf = fr[rj][si];
+            let lr = rr[rj][si];
+            if lf > NEG_INF && lr > NEG_INF && c.env.visits(cut as u32, j as u32, s) {
+                opts.push((j, s, lf + lr));
+            }
+        }
+    }
+    assert!(!opts.is_empty(), "linear-space traceback: no cut cell");
+    let weights: Vec<f64> = opts.iter().map(|o| o.2).collect();
+    let (chosen, lp) = sample_categorical(&weights, rng);
+    let (cj, cs, _) = opts[chosen];
+    let (mut upper, ulp) = linspace_rec(c, i0, j0, s0, cut, cj, cs, budget, rng);
+    let (lower, llp) = linspace_rec(c, cut, cj, cs, i1, j1, s1, budget, rng);
+    upper.extend(lower);
+    (upper, lp + ulp + llp)
+}
+
+#[inline]
+fn transpose_trans(lt: &LogTrans5) -> LogTrans5 {
+    let swap = |s: usize| -> usize {
+        match s as u8 {
+            STATE_I => STATE_D as usize,
+            STATE_D => STATE_I as usize,
+            _ => s,
+        }
+    };
+    let mut t = [[NEG_INF; 5]; 5];
+    for a in 0..5 {
+        for b in 0..5 {
+            t[a][b] = lt[swap(a)][swap(b)];
+        }
+    }
+    t
+}
+
+#[inline]
+fn transpose_sub(log_sub: &[f64], a: usize) -> Vec<f64> {
+    let mut t = vec![0.0; a * a];
+    for i in 0..a {
+        for j in 0..a {
+            t[i * a + j] = log_sub[j * a + i];
+        }
+    }
+    t
+}
+
+#[inline]
+fn transpose_path(path: &[u8]) -> Vec<u8> {
+    path.iter()
+        .map(|&s| match s {
+            STATE_I => STATE_D,
+            STATE_D => STATE_I,
+            other => other,
+        })
+        .collect()
+}
+
+/// Linear-space stochastic Forward traceback — `\linearspacetraceback`
+/// (LaTeX §3.5.5).  Samples a state path (S … E) from the same conditional
+/// posterior as a full-matrix stochastic traceback, in O(SMIDE·min(Lx,Ly))
+/// strip memory + O(`memory_budget`) base case.  Returns `(path, log_prob)`
+/// where `log_prob = log P(path | Forward)`.  `rng` yields uniforms in [0,1).
+///
+/// `memory_budget` is an envelope-cell count: subrectangles of ≤ that many
+/// cells fall back to a one-shot constrained traceback, larger ones are M/D
+/// row-cut and recursed.  `f64::INFINITY` ⇒ a single base case over the whole
+/// rectangle.  When `Ly > Lx` the problem is transposed (longer axis onto
+/// rows) so the strips roll over the shorter axis; the sampled distribution
+/// and log_prob are invariant under that transpose.
+#[allow(clippy::too_many_arguments)]
+pub fn smide_forward_traceback_linear_space<R: FnMut() -> f64>(
+    log_trans: &LogTrans5,
+    log_sub: &[f64],
+    log_ins: &[f64],
+    log_del: &[f64],
+    x_log_profile: &LogProfile,
+    y_log_profile: &LogProfile,
+    envelope: &dyn Envelope,
+    alphabet_size: usize,
+    memory_budget: f64,
+    rng: &mut R,
+) -> (Vec<u8>, f64) {
+    if y_log_profile.len() > x_log_profile.len() {
+        // Orient longer-on-rows: recurse on the transposed problem (its y is
+        // the old x, so the guard is false on re-entry — terminates at once).
+        let lt_t = transpose_trans(log_trans);
+        let sub_t = transpose_sub(log_sub, alphabet_size);
+        let env_t = TransposedEnvelope { inner: envelope };
+        let (path_t, lp) = smide_forward_traceback_linear_space(
+            &lt_t,
+            &sub_t,
+            log_del, // insᵀ = del
+            log_ins, // delᵀ = ins
+            y_log_profile,
+            x_log_profile,
+            &env_t,
+            alphabet_size,
+            memory_budget,
+            rng,
+        );
+        return (transpose_path(&path_t), lp);
+    }
+    let c = SmideLinSpaceCtx::new(
+        *log_trans,
+        log_sub,
+        log_ins,
+        log_del,
+        x_log_profile,
+        y_log_profile,
+        envelope,
+        alphabet_size,
+    );
+    let (mut states, lp) = linspace_rec(&c, 0, 0, STATE_S, c.lx, c.ly, STATE_E, memory_budget, rng);
+    states.push(STATE_E);
+    (states, lp)
 }
 
 #[cfg(test)]
@@ -423,5 +984,164 @@ mod tests {
             "got {got}, expected {expected}, diff {}",
             (got - expected).abs()
         );
+    }
+
+    // ---- Linear-space stochastic traceback (#171) ----
+
+    /// Tiny SplitMix-style LCG (no external dep) yielding f64 in [0, 1).
+    fn lcg(seed: u64) -> impl FnMut() -> f64 {
+        let mut state = seed;
+        move || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 11) as f64) / ((1u64 << 53) as f64)
+        }
+    }
+
+    /// SMIDE-ish 5×5 log-transition + DNA emissions (purine/pyrimidine sub).
+    fn ls_fixture() -> ([[f64; 5]; 5], Vec<f64>, Vec<f64>, Vec<f64>) {
+        let mut lt = [[NEG_INF; 5]; 5];
+        let tp = 0.05_f64;
+        let stay = 1.0 - 3.0 * tp;
+        let (s, m, ii, d, e) = (
+            STATE_S as usize,
+            STATE_M as usize,
+            STATE_I as usize,
+            STATE_D as usize,
+            STATE_E as usize,
+        );
+        lt[s][m] = stay.ln();
+        lt[s][ii] = tp.ln();
+        lt[s][d] = tp.ln();
+        lt[s][e] = tp.ln();
+        lt[m][m] = stay.ln();
+        lt[m][ii] = tp.ln();
+        lt[m][d] = tp.ln();
+        lt[m][e] = tp.ln();
+        lt[ii][m] = tp.ln();
+        lt[ii][ii] = stay.ln();
+        lt[ii][d] = tp.ln();
+        lt[ii][e] = tp.ln();
+        lt[d][m] = tp.ln();
+        lt[d][d] = (stay + tp).ln(); // D→I disallowed
+        lt[d][e] = tp.ln();
+        let sub: [f64; 16] = [
+            0.1, 0.0, 0.15, 0.0, //
+            0.0, 0.175, 0.0, 0.075, //
+            0.15, 0.0, 0.1, 0.0, //
+            0.0, 0.075, 0.0, 0.175,
+        ];
+        let log_sub: Vec<f64> = sub
+            .iter()
+            .map(|&v| if v > 0.0 { v.ln() } else { NEG_INF })
+            .collect();
+        let log_ins = vec![(0.25_f64).ln(); 4];
+        let log_del = vec![(0.25_f64).ln(); 4];
+        (lt, log_sub, log_ins, log_del)
+    }
+
+    fn delta(symbols: &[usize], a: usize) -> LogProfile {
+        symbols
+            .iter()
+            .map(|&s| {
+                let mut r = vec![NEG_INF; a];
+                r[s] = 0.0;
+                r
+            })
+            .collect()
+    }
+
+    /// The sampler must draw π with probability exp(logProb): empirical
+    /// frequency ≈ exp(logProb) for well-sampled paths, and Σ exp(logProb) ≤ 1.
+    fn check_self_consistent(xs: &[usize], ys: &[usize], budget: f64, seed: u64) {
+        use std::collections::HashMap;
+        let (lt, log_sub, log_ins, log_del) = ls_fixture();
+        let a = 4;
+        let x = delta(xs, a);
+        let y = delta(ys, a);
+        let env = FullEnvelope::new(xs.len() as u32, ys.len() as u32, 5);
+        let mut rng = lcg(seed);
+        let n = 20000usize;
+        let mut counts: HashMap<Vec<u8>, u32> = HashMap::new();
+        let mut lps: HashMap<Vec<u8>, f64> = HashMap::new();
+        for _ in 0..n {
+            let (path, lp) = smide_forward_traceback_linear_space(
+                &lt, &log_sub, &log_ins, &log_del, &x, &y, &env, a, budget, &mut rng,
+            );
+            // every path is a well-formed S … E path
+            assert_eq!(path.first(), Some(&STATE_S));
+            assert_eq!(path.last(), Some(&STATE_E));
+            *counts.entry(path.clone()).or_insert(0) += 1;
+            lps.insert(path, lp);
+        }
+        let total: f64 = lps.values().map(|lp| lp.exp()).sum();
+        assert!(total <= 1.0 + 1e-9, "Σ exp(logProb) = {total} > 1");
+        assert!(total > 0.9, "Σ exp(logProb) = {total} too small (coverage)");
+        for (p, &cnt) in counts.iter() {
+            if cnt < 100 {
+                continue;
+            }
+            let prob = lps[p].exp();
+            let freq = cnt as f64 / n as f64;
+            let se = (prob * (1.0 - prob) / n as f64).sqrt();
+            assert!(
+                (freq - prob).abs() < 6.0 * se,
+                "freq {freq} vs exp(logProb) {prob} (cnt {cnt}, 6se {})",
+                6.0 * se
+            );
+        }
+    }
+
+    #[test]
+    fn linspace_self_consistent_budget1() {
+        check_self_consistent(&[0, 2, 1], &[3, 0, 1], 1.0, 12345);
+    }
+
+    #[test]
+    fn linspace_self_consistent_budget_inf() {
+        check_self_consistent(&[0, 2, 1], &[3, 0, 1], f64::INFINITY, 222);
+    }
+
+    #[test]
+    fn linspace_self_consistent_transpose_ly_gt_lx() {
+        // Ly > Lx ⇒ exercises the transpose-orientation path.
+        check_self_consistent(&[0, 2], &[0, 2, 0], 1.0, 999);
+    }
+
+    /// logProb is path-determined: budget=1 (full recursion) and budget=∞
+    /// (single base case) must assign the SAME logProb to any shared path.
+    #[test]
+    fn linspace_logprob_budget_invariant() {
+        use std::collections::HashMap;
+        let (lt, log_sub, log_ins, log_del) = ls_fixture();
+        let a = 4;
+        let x = delta(&[0, 2, 1], a);
+        let y = delta(&[3, 0, 1], a);
+        let env = FullEnvelope::new(3, 3, 5);
+        let collect = |budget: f64, seed: u64| -> HashMap<Vec<u8>, f64> {
+            let mut rng = lcg(seed);
+            let mut map = HashMap::new();
+            for _ in 0..4000 {
+                let (p, lp) = smide_forward_traceback_linear_space(
+                    &lt, &log_sub, &log_ins, &log_del, &x, &y, &env, a, budget, &mut rng,
+                );
+                map.insert(p, lp);
+            }
+            map
+        };
+        let m1 = collect(1.0, 1);
+        let m_inf = collect(f64::INFINITY, 2);
+        let mut shared = 0;
+        for (p, &lp1) in m1.iter() {
+            if let Some(&lpi) = m_inf.get(p) {
+                assert!(
+                    (lp1 - lpi).abs() < 1e-9,
+                    "budget logProb mismatch for {p:?}: {lp1} vs {lpi}"
+                );
+                shared += 1;
+            }
+        }
+        assert!(shared > 3, "too few shared paths ({shared})");
     }
 }
