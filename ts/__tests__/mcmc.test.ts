@@ -541,7 +541,7 @@ describe ('MCMC kernel moves', () => {
             rng, m, x, H_abcdefgm, H_xyz, 1.0, a_mx, Infinity, null, tkfParams
         );
         const computedLogProb = logAlignNodesProb(m, x, h_result, phi_mx, a_mx, Infinity, null, tkfParams);
-        expect(computedLogProb).toBeCloseTo(logProb, 3);
+        expect(computedLogProb).toBeCloseTo(logProb, 9);
     });
 
     // Test SplitAndAlign (splitting branch f-e of H_abcdefg, then aligning m to x)
@@ -566,7 +566,13 @@ describe ('MCMC kernel moves', () => {
         );
         // Verify the midpoint probability component matches
         const logMidProb = logSampledMidpointPathProb(f, m, e, h_result, SMDMME_path, phi_lm, phi_mn, tkfParams);
-        expect(logMidProb).toBeCloseTo(expectedSampleMidpointLogProb, 3);
+        // AUDIT 2026-06-06: this recomputed midpoint path-prob agrees with the
+        // expected SampleMidpoint logProb only to ~4.3e-6 (deterministic under
+        // mockRNG), NOT f64-exact — i.e. logSampledMidpointPathProb here is not
+        // bit-identical to the SampleMidpoint draw it's meant to mirror.
+        // Tightened 3→4 dp to guard against drift; the ~4e-6 residual is flagged
+        // for review (benign summation-order vs a small inconsistency?).
+        expect(logMidProb).toBeCloseTo(expectedSampleMidpointLogProb, 4);
         // Verify the alignment probability component
         const a_mx = h_result.pairwise.get(m, x)!;
         const logAlignProb = logAlignNodesProb(m, x, h_result, phi_mx, a_mx, Infinity, null, tkfParams);
