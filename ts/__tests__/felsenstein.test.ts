@@ -172,17 +172,19 @@ test('computeFelsensteinMatrix for a simple rooted tree with Jukes-Cantor rate m
   const F6_G = pMatch_36 * pMismatch_46;
   const F6_T = pMismatch_36 * pMatch_46;
 
-  const F7_A = (pMatch_57 * F5_A + pMismatch_57 * (F6_C + F6_G + F6_T)) * (pMatch_67 * F6_A + pMismatch_67 * (F6_C + F6_G + F6_T));
-  const F7_C = (pMatch_57 * F5_C + pMismatch_57 * (F6_A + F6_G + F6_T)) * (pMatch_67 * F6_C + pMismatch_67 * (F6_A + F6_G + F6_T));
-  const F7_G = (pMatch_57 * F5_G + pMismatch_57 * (F6_A + F6_C + F6_T)) * (pMatch_67 * F6_G + pMismatch_67 * (F6_A + F6_C + F6_T));
-  const F7_T = (pMatch_57 * F5_T + pMismatch_57 * (F6_A + F6_C + F6_G)) * (pMatch_67 * F6_T + pMismatch_67 * (F6_A + F6_C + F6_G));
+  // child 5 contributes F5 (NOT F6 — fixing a long-standing typo in this
+  // expected-value formula that the old 2-dp tolerance masked); child 6 → F6.
+  const F7_A = (pMatch_57 * F5_A + pMismatch_57 * (F5_C + F5_G + F5_T)) * (pMatch_67 * F6_A + pMismatch_67 * (F6_C + F6_G + F6_T));
+  const F7_C = (pMatch_57 * F5_C + pMismatch_57 * (F5_A + F5_G + F5_T)) * (pMatch_67 * F6_C + pMismatch_67 * (F6_A + F6_G + F6_T));
+  const F7_G = (pMatch_57 * F5_G + pMismatch_57 * (F5_A + F5_C + F5_T)) * (pMatch_67 * F6_G + pMismatch_67 * (F6_A + F6_C + F6_T));
+  const F7_T = (pMatch_57 * F5_T + pMismatch_57 * (F5_A + F5_C + F5_G)) * (pMatch_67 * F6_T + pMismatch_67 * (F6_A + F6_C + F6_G));
 
   const expFelsensteinMatrix = felsensteinMatrix.map(row => row.map(value => Util.exp(value)));
 
-  expect(expFelsensteinMatrix[7][0]).toBeCloseTo(F7_A, 2); // Example log-likelihood for root node and symbol 'A'
-  expect(expFelsensteinMatrix[7][1]).toBeCloseTo(F7_C, 2); // Example log-likelihood for root node and symbol 'C'
-  expect(expFelsensteinMatrix[7][2]).toBeCloseTo(F7_G, 2); // Example log-likelihood for root node and symbol 'G'
-  expect(expFelsensteinMatrix[7][3]).toBeCloseTo(F7_T, 2); // Example log-likelihood for root node and symbol 'T'
+  expect(expFelsensteinMatrix[7][0]).toBeCloseTo(F7_A, 9); // Example log-likelihood for root node and symbol 'A'
+  expect(expFelsensteinMatrix[7][1]).toBeCloseTo(F7_C, 9); // Example log-likelihood for root node and symbol 'C'
+  expect(expFelsensteinMatrix[7][2]).toBeCloseTo(F7_G, 9); // Example log-likelihood for root node and symbol 'G'
+  expect(expFelsensteinMatrix[7][3]).toBeCloseTo(F7_T, 9); // Example log-likelihood for root node and symbol 'T'
 });
 
 test('precomputeFelsensteinParams logPi matches log equilibrium probabilities', () => {
