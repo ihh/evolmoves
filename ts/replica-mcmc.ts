@@ -97,6 +97,9 @@ export interface ReplicaMCMCConfig {
     /** Optional per-chain wall-clock cap (seconds).  Forwarded to each
      *  chain's `runMCMC` config.  See `MCMCConfig.maxWallClockSeconds`. */
     maxWallClockSeconds?: number;
+    /** #174: SMIDE Forward memory budget, forwarded to each chain's `runMCMC`.
+     *  See `MCMCConfig.forwardMemoryBudget`. */
+    forwardMemoryBudget?: number;
     /** Resume offset (set internally by `resumeReplicaMCMC`; not normally
      *  set by callers).  When set, the loop starts at iter `resumeIter`,
      *  the swap RNG is fast-forwarded by `resumeSwapRngCallCount`, and
@@ -343,6 +346,7 @@ export function runReplicaMCMC(
                 maxSeqLength: config.maxSeqLength,
                 maxWallClockSeconds: config.maxWallClockSeconds,
                 terms: config.terms,
+                forwardMemoryBudget: config.forwardMemoryBudget,
             };
             const result = runMCMC(chainHistories[c], subConfig);
             chainHistories[c] = result.finalHistory;

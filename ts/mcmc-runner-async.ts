@@ -32,6 +32,7 @@ import {
 import { TreeScaling, BranchSliding, MCMCSnapshot } from './mcmc-runner';
 import { LogTargetTerm, chainStateFromHistory, sumTermLogProbs } from './priors';
 import { NoTracebackPathError } from './smide';
+import { getForwardMemoryBudget, setForwardMemoryBudget } from './wasm/smide-wasm';
 import { seededRNG, withCallCount, fastForwardRNG } from './rng';
 import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
 import { Alphabet } from './sequence';
@@ -89,6 +90,12 @@ export interface AsyncMCMCConfig {
     /** Wall-clock cap.  Chain exits early once this is exceeded.
      *  Default 1800 (30 min). */
     maxWallClockSeconds?: number;
+    /** #174: cap the SMIDE Forward working memory (envelope-cell count).  Finite
+     *  ⇒ the alignment-proposal kernels sample/score via O(SMIDE·min(Lx,Ly))
+     *  linear-space strips instead of the full Lx·Ly matrix (same proposal
+     *  distribution, ~2× compute, far less memory).  Default Infinity preserves
+     *  the WGSL>WASM>TS full-matrix path. */
+    forwardMemoryBudget?: number;
     /** Optional envelope-coordinates proposer for AlignSubtree (#154).
      *  When set, `logEnvCoordsProposalProb` MUST also be set. */
     proposeEnvCoords?: (rng: RandomNumberGenerator, msa: MSA, nodeset: Set<Node>) => EnvelopeCoordinates;
@@ -550,6 +557,9 @@ export async function runMCMCAsync(
     };
 
     let currentIter = startIter;
+    // #174: linear-space SMIDE Forward for this run when a finite budget is set.
+    const prevForwardMemoryBudget = getForwardMemoryBudget();
+    setForwardMemoryBudget(config.forwardMemoryBudget ?? Infinity);
     try {
     for (let iter = startIter; iter < config.numIter; iter++) {
         currentIter = iter;
@@ -684,6 +694,8 @@ export async function runMCMCAsync(
             writeSnapshotAsync(currentIter, true, e as Error);
         }
         throw e;
+    } finally {
+        setForwardMemoryBudget(prevForwardMemoryBudget);
     }
 
     result.finalHistory = current;

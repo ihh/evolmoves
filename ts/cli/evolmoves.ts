@@ -141,6 +141,7 @@ program
     .option('--expansion-prob <p>', 'Subtree expansion probability for SampleSubtree', '0.5')
     .option('--band-width <k>', 'Band width for alignment envelopes (Infinity for full)', 'Infinity')
     .option('--scale-bound <a>', 'Log-scaling factor bound A for tree-scaling move', '0.1')
+    .option('--forward-memory-budget <cells>', 'Cap SMIDE Forward memory: subrectangles above this envelope-cell count use linear-space strips instead of the full Lx*Ly matrix (Infinity = full matrix)', 'Infinity')
 
     // Display
     .option('-q, --quiet', 'Suppress progress output')
@@ -170,6 +171,8 @@ program
         const expansionProb = parseFloat(opts.expansionProb);
         const bandWidth = opts.bandWidth === 'Infinity' ? Infinity : parseInt(opts.bandWidth, 10);
         const scaleBound = parseFloat(opts.scaleBound);
+        const forwardMemoryBudget = opts.forwardMemoryBudget === 'Infinity'
+            ? Infinity : parseInt(opts.forwardMemoryBudget, 10);
 
         // Validate
         if (!fs.existsSync(inputPath)) {
@@ -230,6 +233,7 @@ program
             thinning,
             burnIn,
             logScaleBound: scaleBound,
+            forwardMemoryBudget,
         };
 
         // Run.  `runMCMCAsync` may dispatch SMIDE Forward to WGSL on

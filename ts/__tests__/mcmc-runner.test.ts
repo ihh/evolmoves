@@ -2,6 +2,7 @@
  * Tests for the configurable MCMC kernel runner.
  */
 import { runMCMC, TreeScaling, BranchSliding, MCMCConfig, MCMCMoveWeights } from '../mcmc-runner';
+import { getForwardMemoryBudget, setForwardMemoryBudget } from '../wasm/smide-wasm';
 import { parseTreeAndMSA, isValidHistory } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
@@ -430,5 +431,40 @@ describe('NNI / NNIA (SPR/SPRA with i=l)', () => {
         const stats = result.trace.acceptanceRates.get('nni')!;
         expect(stats.proposed).toBe(200);
         expect(isValidHistory(result.finalHistory)).toBe(true);
+    });
+});
+
+describe('forwardMemoryBudget (#174): linear-space proposal Forwards', () => {
+    afterEach(() => setForwardMemoryBudget(Infinity));
+
+    it('runs AlignSubtree chains end-to-end under a finite budget; trace stays finite and valid', () => {
+        // makeConfig defaults to alignSubtree-only, so every iteration exercises
+        // AlignNodes / SplitAndAlign → makeSmideForward on the linear-space path.
+        const history = makeTestHistory();
+        const config = makeConfig({ numIterations: 20, forwardMemoryBudget: 1 });
+        const result = runMCMC(history, config);
+        expect(result.trace.logLikelihood.length).toBe(20);
+        for (const ll of result.trace.logLikelihood) expect(Number.isFinite(ll)).toBe(true);
+        expect(isValidHistory(result.finalHistory)).toBe(true);
+    });
+
+    it('is deterministic for a fixed seed + budget', () => {
+        const history = makeTestHistory();
+        const config = makeConfig({ numIterations: 12, forwardMemoryBudget: 1 });
+        const r1 = runMCMC(history, config);
+        const r2 = runMCMC(history, config);
+        expect(r1.trace.logLikelihood).toEqual(r2.trace.logLikelihood);
+        expect(historiesAreEqual(r1.finalHistory, r2.finalHistory)).toBe(true);
+    });
+
+    it('is run-scoped: restores the pre-run budget in the finally', () => {
+        setForwardMemoryBudget(123);                       // sentinel "outer" value
+        runMCMC(makeTestHistory(), makeConfig({ numIterations: 3, forwardMemoryBudget: 1 }));
+        expect(getForwardMemoryBudget()).toBe(123);        // restored, not left at 1
+    });
+
+    it('default config leaves the budget at Infinity (full-matrix path)', () => {
+        runMCMC(makeTestHistory(), makeConfig({ numIterations: 3 }));
+        expect(getForwardMemoryBudget()).toBe(Infinity);
     });
 });

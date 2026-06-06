@@ -717,6 +717,7 @@ export function forwardLikelihoodLinearSpace(
     x: LogProfile,
     y: LogProfile,
     envelope: AlignmentEnvelope,
+    opts?: { internal?: boolean },
 ): Real {
     const Lx = x.length, Ly = y.length;
     const S = SmideStateIndex.SmideStateS, M = SmideStateIndex.SmideStateM,
@@ -789,7 +790,12 @@ export function forwardLikelihoodLinearSpace(
     const terms = [M, I, D].map((s) => finalRow[Ly][s - 1] + lt[s][E]);
     if (Lx === 0 && Ly === 0) terms.push(lt[S][E]);
     const logForward = logSumExp(terms);
-    return logForward + logDelTotal + logInsTotal;
+    // `internal:true` returns the odds-convention Forward — exactly
+    // SmideForwardMatrix's `this.logForward` / `getLogF(Lx,Ly,E)`, WITHOUT the
+    // logDelTotal/logInsTotal factors.  Callers that score a path in the same
+    // odds convention (e.g. logAlignNodesProb's normalizer) need this.  The
+    // default returns the full log Forward, identical to getLogForward().
+    return opts?.internal ? logForward : logForward + logDelTotal + logInsTotal;
 }
 
 
