@@ -30,6 +30,10 @@ pub struct UpwardParams {
     pub a: u32,
     pub child: u32,
     pub parent: u32,
+    /// Site-class block size; must match the WGSL kernel's Params.  The
+    /// native path is single-class, so this is always `a` (one block); the
+    /// mixture-capable WGSL path is the TS dispatcher (ts/webgpu/dispatchers).
+    pub block_size: u32,
 }
 
 #[repr(C)]
@@ -173,6 +177,7 @@ pub fn felsenstein_log_col_prob(
             a: job.alphabet_size,
             child: node,
             parent,
+            block_size: job.alphabet_size, // native path is single-class (one block)
         };
         let params_buf = host.uniform_buffer("fels-upward-params", &params);
 

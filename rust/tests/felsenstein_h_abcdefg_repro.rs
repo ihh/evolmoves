@@ -60,6 +60,7 @@ fn h_abcdefg_col0_does_not_return_nan() {
 
     let params = FelsensteinParams {
         alphabet_size: a,
+        block_size: a, // single-class fixture
         postorder,
         children_of,
         log_branch_matrix_per_child,

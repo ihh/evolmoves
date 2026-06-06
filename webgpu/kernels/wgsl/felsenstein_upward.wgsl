@@ -18,10 +18,11 @@
 //                          c's likelihood at node r.
 
 struct Params {
-    C: u32,        // number of MSA columns
-    A: u32,        // alphabet size
-    child: u32,    // index of child node
-    parent: u32,   // index of parent node
+    C: u32,          // number of MSA columns
+    A: u32,          // alphabet size (augmented = C_classes · block_size)
+    child: u32,      // index of child node
+    parent: u32,     // index of parent node
+    block_size: u32, // site-class block size; == A for a single class
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -42,10 +43,15 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let parent_base = parent * params.C * A + c * A;
 
     // child_contrib[b] = Σ_j subMatrix[b, j] * likelihood[child, c, j]
-    // parent[c, b] *= child_contrib[b]
+    // parent[c, b] *= child_contrib[b].  Site-class mixtures are immutable
+    // blocks: a parent state b only transitions within its class block, so the
+    // inner sum is confined to [block_start, block_start+block_size) — O(C·A²)
+    // rather than O((C·A)²).  Single class ⇒ block_size == A ⇒ full sum.
+    let bs = params.block_size;
     for (var b = 0u; b < A; b = b + 1u) {
         var s: f32 = 0.0;
-        for (var j = 0u; j < A; j = j + 1u) {
+        let block_start = (b / bs) * bs;
+        for (var j = block_start; j < block_start + bs; j = j + 1u) {
             s += subMatrix[b * A + j] * likelihood[child_base + j];
         }
         likelihood[parent_base + b] *= s;
