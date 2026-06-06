@@ -566,13 +566,14 @@ describe ('MCMC kernel moves', () => {
         );
         // Verify the midpoint probability component matches
         const logMidProb = logSampledMidpointPathProb(f, m, e, h_result, SMDMME_path, phi_lm, phi_mn, tkfParams);
-        // AUDIT 2026-06-06: this recomputed midpoint path-prob agrees with the
-        // expected SampleMidpoint logProb only to ~4.3e-6 (deterministic under
-        // mockRNG), NOT f64-exact — i.e. logSampledMidpointPathProb here is not
-        // bit-identical to the SampleMidpoint draw it's meant to mirror.
-        // Tightened 3→4 dp to guard against drift; the ~4e-6 residual is flagged
-        // for review (benign summation-order vs a small inconsistency?).
-        expect(logMidProb).toBeCloseTo(expectedSampleMidpointLogProb, 4);
+        // Agreement with the closed-form `expectedSampleMidpointLogProb` is ~5
+        // digits — the analytical-vs-numerical gap in the TriadHMM transition-
+        // matrix construction (same limit as lines 487/503).  This is NOT a
+        // sampler/scorer mismatch: logSampledMidpointPathProb matches
+        // SampleMidpoint's own logProb to 12 dp on the same draw (see "computes
+        // correct log probability for sampled midpoint" above).  Tightened from
+        // the original 3 dp to 5 dp, consistent with the other analytic checks.
+        expect(logMidProb).toBeCloseTo(expectedSampleMidpointLogProb, 5);
         // Verify the alignment probability component
         const a_mx = h_result.pairwise.get(m, x)!;
         const logAlignProb = logAlignNodesProb(m, x, h_result, phi_mx, a_mx, Infinity, null, tkfParams);
