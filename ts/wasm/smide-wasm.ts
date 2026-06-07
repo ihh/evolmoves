@@ -294,6 +294,7 @@ export async function makeSmideForwardAsync(
     K: Integer,
     envCoords: PairwiseEnvelopeCoordinates,
     memoryBudget: number = forwardMemoryBudget,
+    scalarOnly: boolean = false,
 ): Promise<SmideForwardLike> {
     if (Number.isFinite(memoryBudget)) {
         // Linear-space path: skip WGSL/WASM/TS full-matrix construction.
@@ -313,7 +314,7 @@ export async function makeSmideForwardAsync(
         try {
             const { smideForwardWebGPU } = await import('../webgpu/dispatchers/smide');
             const wgslResult = await smideForwardWebGPU(
-                jointHMM, x, y, guidepair, K, envCoords,
+                jointHMM, x, y, guidepair, K, envCoords, undefined /* minLength default */, scalarOnly,
             );
             if (wgslResult !== null) return wgslResult;
         } catch (e) {

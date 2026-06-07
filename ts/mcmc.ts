@@ -1028,7 +1028,10 @@ export async function logAlignNodesProbAsync(
   const seqm = logHistoryRootPSWM(history_m, m, params.sub);
   const seqx = logHistoryRootPSWM(history_x, x, params.sub);
   const jointHMM = new TKF92JointPairHMM(params, l_mx);
-  const forwardMatrix = await makeSmideForwardAsync(jointHMM, seqm, seqx, guidepair, K, envcoords);
+  // scalarOnly: this function reads ONLY getLogF(Lx,Ly,E) (the normaliser),
+  // never an interior cell or a traceback — so the WGSL path can skip the
+  // multi-MB full-matrix readback and fetch just the 3-float final cell.
+  const forwardMatrix = await makeSmideForwardAsync(jointHMM, seqm, seqx, guidepair, K, envcoords, undefined /* memoryBudget default */, true /* scalarOnly */);
   const logTransProb = logPathTransProb(jointHMM, phi_mx);
   const alphabetSize = jointHMM.getAlphabet().length;
   const logEmit = jointHMM.getLogEmissionFunction();
