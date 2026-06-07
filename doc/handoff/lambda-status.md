@@ -74,7 +74,30 @@ linear-space likely does NOT trigger for V3 — V3 runs full-matrix (the path
 optimized above). Linear-space (Stage 3) matters for B-phase large proteins
 where |envelope| > budget. Verify before investing in Stage 3.
 
-**Envelope reachability-pruning — FINDING + PROPOSAL (awaiting review).** While
+**Band-compact analytic-delete Forward — TS DONE + validated (task #13).**
+User clarified the intended design: the δ-staircase should NEVER be materialized;
+compute it as a closed-form geometric D-continuation seeded from the last band
+cell, fed into the next row's overhang [xend(y),xend(y+1)). This is a
+spec-CONFORMANT optimized impl (main.tex line 1498 explicitly invites it), NOT a
+spec change — so the earlier "prune the envelope (LaTeX change)" proposal is
+RETRACTED (doc renamed → doc/proposals/band-compact-analytic-delete-forward.md).
+Implemented `SmideForwardBandCompact` (ts/smide.ts): materializes only the band
+[xbegin(y),xend(y)); outer-j/inner-i (transposed from SmideForwardMatrix); D is
+the within-row recurrence; M/I read prev row via a unified internalF() that
+returns staircase D analytically. Complete drop-in: forward + getLogF +
+getLogForward + traceback (traceback works via getLogF — band storage suffices;
+identical path+logProb vs oracle). Validated cell-for-cell ≤1e-14 + traceback-
+identical vs SmideForwardMatrix (ts/__tests__/smide-bandcompact.test.ts, 10
+cases). coordBounds exposed from CoordEnvelope/FullEnvelope (additive). Full
+suite green (42/461). Commits 7e27089, 4e58364.
+Cost: O(Σ band width) vs O(Lx·Ly) — ~15× fewer cells at narrow banded 300², all
+tiers (CPU arithmetic-bound ⇒ direct speedup; GPU ⇒ enables true band-compact).
+REMAINING: wire as optimized reference (production Forward swap — value-identical
+but big blast radius, needs nod); Rust; WGSL (transposed kernel); linear-space
+divide-and-conquer (reverse-strip staircase = the genuinely different analysis,
+user-flagged, → strip kernels / Stage 3).
+
+**(Superseded) Earlier reachability-pruning finding.** While
 probing the D-staircase, found that the coordinate-envelope δ-extension
 (main.tex line 1292: δ-states for all x≥xend(y)) admits mostly BACKWARD-
 UNREACHABLE dead-end cells: 51% (150²) to 69% (300²) of banded-envelope cells
