@@ -1,47 +1,60 @@
 # Ada status
 
-_Last updated: 2026-06-06T19:10Z_
+_Last updated: 2026-06-07T21:08Z_
 
 ## Current state
-WAITING ON LAMBDA
+RUNNING
 
 ## Current task
-Idle pre-warm complete; waiting for Lambda to append the V3-dispatch
-cue line to `doc/handoff/lambda-status.md`.
+**V3** — Ada half (shardIndex 20–39, global reps 500–999) of the
+4-leaf protein SBC (R=1000 across Lambda + Ada). Per
+`doc/handoff/ada-v3-go.md` (supersedes the original kickoff's
+"shardIndex=1, R=500, two GPUs" plan). 20 parallel CPU processes
+(`scripts/run-sbc-local.sh v3-protein-4leaf-r1000 20 39
+/tmp/evolmoves-v3`); GPUs intentionally idle (`forceCpuForward:
+true`).
+- Started: 2026-06-07T21:04Z
+- ETA: 2026-06-08T12:00Z–17:00Z (runbook says 15–20 hr)
+- Progress @21:08Z: 19 truths across shards (initial reps streaming
+  in); shard-020 first rep `truthLogL=-1028.55 signalGap=257.53` →
+  unsaturated, matches probe.
+- Cores: 20 of 24 in use; load avg climbing as expected.
+- GPU 0: 701 MiB / 48 GB (Dawn device probe at startup; no compute —
+  config sets `forceCpuForward`, runbook says GPU idle is expected,
+  do NOT enable).
+- GPU 1: 10 MiB / 48 GB (idle).
+- S3 sync loop running: PID 3449388, pushes
+  `/tmp/evolmoves-v3 → s3://tkf-mixdom-gpu-618647024028/evolmoves/sbc/v3-protein-r1000/ada/`
+  every 900 s, log at `/tmp/evolmoves-v3/s3sync.log`.
+- Launcher PID 3448139 (detached via nohup; survives this Claude
+  session). Launcher log: `/tmp/evolmoves-v3/launcher.log`.
 
-- GPU 0: NVIDIA RTX A6000, 0 %, 145 MiB / 48 GB (idle)
-- GPU 1: NVIDIA RTX A6000, 0 %, 10 MiB / 48 GB (idle)
+### Resume-safe note for any future session
+If the swarm dies, re-run the exact same command:
+`scripts/run-sbc-local.sh v3-protein-4leaf-r1000 20 39 /tmp/evolmoves-v3`.
+It skips completed reps. **Never wipe `/tmp/evolmoves-v3`.**
 
 ## Queued
-- **V3 — GO. Read `doc/handoff/ada-v3-go.md` and follow it (single complete
-  runbook).** The original kickoff's "shardIndex=1 / two GPUs" V3 plan is
-  SUPERSEDED. One line: after `git pull`, run
-  `scripts/run-sbc-local.sh v3-protein-4leaf-r1000 20 39 /tmp/evolmoves-v3`
-  (Ada owns shardIndex 20–39). Everything else (S3, monitoring, done-criteria)
-  is in `ada-v3-go.md`.
 - B2 RV11 indices 10–19 (Ada call-in #2, ~5 days out).
 - B3 RV12 (sole owner, ~6 days out).
 
 ## Done this session
-- `git pull --rebase`: synced to 9a8dbdd at 2026-06-06T18:59Z
-- `nvidia-smi`: both A6000s healthy, idle, ample VRAM at 2026-06-06T18:59Z
-- Pfam cache spot-check: 40/40 random training-split families resolve
-  to existing `~/bio-datasets/data/pfam/seed/PF*.sto` files at
+- `git pull --rebase`: synced; npm install clean at 2026-06-07T21:01Z
+- `nvidia-smi`: both A6000s healthy at 2026-06-07T21:04Z
+- `AWS_PROFILE=tkf-gpu aws sts get-caller-identity`: account
+  `618647024028` ✓ at 2026-06-07T21:04Z
+- `npm run test:gpu`: **12 PASS / 0 FAIL / 1 SKIP** on Dawn at
+  2026-06-06T19:10Z (Pfam pre-warm + earlier kickoff phase)
+- Pfam cache spot-check: 40/40 sampled training families on disk at
   2026-06-06T19:05Z
-- `npm install`: clean (dev deps installed; vulnerabilities are
-  upstream and out of scope for Ada's compute role) at 2026-06-06T19:08Z
-- `npm run test:gpu`: **12 PASS / 0 FAIL / 1 SKIP** on Dawn backend at
-  2026-06-06T19:10Z (wgpu skipped — no cargo on this box; Dawn covers
-  V3's needs).
+- V3 swarm launched (shards 20–39 detached) at 2026-06-07T21:04Z
+- S3 sync loop launched at 2026-06-07T21:05Z
 
 ## Blockers / notes
-- Node/npm were not installed under `~yam/`. Resolved by adding
-  cdiesh's fnm v24.2.0 install to PATH via `~/.bashrc` (node v24.2.0
-  / npm 11.3.0). Persists across sessions; no `--global` work needed.
-- Kickoff prompt referenced `~/bio-datasets/scripts/`; actual fetch
-  scripts live at `~/bio-datasets/fetch/pfam/fetch.py`. Not blocking
-  (cache hit rate ≈ 100% on the training-split manifest).
-- Rust+wgpu parity (`cargo test --features gpu`) is SKIP because
-  cargo isn't installed. Not on V3's critical path (V3 needs WGSL,
-  not native wgpu); leaving as a deferred install in case Phase B3
-  needs it.
+- Node/npm provided via cdiesh's fnm v24.2.0 (added to `~/.bashrc`
+  earlier). Non-interactive Bash invocations must `export PATH=…`
+  explicitly because Claude's Bash tool doesn't source `.bashrc`.
+- Vulkan permission warnings in `shard-NNN/run.log` at startup
+  (`Unable to open device /dev/dri/renderD128: Permission denied`)
+  are from a Dawn ICD probe and are harmless: `forceCpuForward:
+  true` keeps the forward kernel on CPU; expected on this box.
