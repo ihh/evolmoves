@@ -871,9 +871,27 @@ export class SmideForwardBandCompact {
     return this.logForward + this.logDelTotal + this.logInsTotal;
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  traceback(_uniformRng: RandomNumberGenerator): { path: StatePath, logProb: Real } {
-    throw new Error('SmideForwardBandCompact.traceback not yet implemented (backward pass needs analytic delete-run sampling); use SmideForwardMatrix for traceback');
+  /**
+   * Stochastic traceback.  The band-only storage suffices: {@link getLogF}
+   * answers staircase `D` cells analytically, so the standard backward walk
+   * samples correctly *through* delete-runs (cell-by-cell, each an O(1)
+   * closed-form lookup).  Because `getLogF` is cell-for-cell equal to
+   * {@link SmideForwardMatrix}, the sampled-path distribution is identical
+   * (given the same RNG stream, the same path).
+   *
+   * A long delete-run is walked one cell at a time here; drawing the run
+   * length in O(1) from its geometric weights is a possible optimization,
+   * not needed for correctness — and distinct from the linear-space
+   * divide-and-conquer reverse-strip analysis (deferred to the strip kernels).
+   */
+  traceback(uniformRng: RandomNumberGenerator): { path: StatePath, logProb: Real } {
+    return smideTraceback(
+      this.Lx,
+      this.Ly,
+      (i, j, s) => this.getLogF(i, j, s),
+      this.logTrans,
+      uniformRng,
+    );
   }
 }
 

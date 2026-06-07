@@ -115,6 +115,26 @@ describe('SmideForwardBandCompact matches SmideForwardMatrix oracle', () => {
     compare('full', oracle, bc, Lx, Ly);
   });
 
+  test('traceback matches oracle (identical path + logProb under same RNG)', () => {
+    const A = 4, Lx = 50, Ly = 46, K = 6;
+    const hmm = new TKF92JointPairHMM(makeParams(A), 0.35);
+    const rng0 = seededRNG(123);
+    const xs = Array.from({ length: Lx }, () => Math.floor(rng0() * A));
+    const ys = Array.from({ length: Ly }, () => Math.floor(rng0() * A));
+    const x = deltaPSWM(xs, A), y = deltaPSWM(ys, A);
+    const guide = indelGuide(Lx, Ly, 321);
+    const env = MakeEnvelope(Lx, Ly, hmm, guide, K, null);
+    const oracle = new SmideForwardMatrix(hmm, x, y, env);
+    const bc = new SmideForwardBandCompact(hmm, x, y, env);
+    // Same seeded RNG stream + cell-equal getLogF ⇒ identical sampled path.
+    for (const seed of [1, 7, 42, 100, 2024]) {
+      const o = oracle.traceback(seededRNG(seed));
+      const b = bc.traceback(seededRNG(seed));
+      expect(b.path).toEqual(o.path);
+      expect(Math.abs(b.logProb - o.logProb)).toBeLessThan(1e-9);
+    }
+  });
+
   test('degenerate Ly=0 (all-delete) and Lx=0 (all-insert)', () => {
     const A = 4;
     const hmm = new TKF92JointPairHMM(makeParams(A), 0.3);
