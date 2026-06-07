@@ -13,16 +13,12 @@ cue line to `doc/handoff/lambda-status.md`.
 - GPU 1: NVIDIA RTX A6000, 0 %, 10 MiB / 48 GB (idle)
 
 ## Queued
-- **V3 — REVISED PLAN (2026-06-07), cue is now LIVE.** The original
-  "shardIndex=1, R=500, two A6000s" instructions are SUPERSEDED. The
-  full revised plan is in `doc/handoff/lambda-status.md` (top section).
-  Summary: protein LG, κ=0.95/r=0.9 (L≈141), **full envelope, CPU
-  (not GPU — 1 usable GPU/box can't beat the cores; GPUs idle for V3)**,
-  config `v3-protein-4leaf-r1000`, R_shard=25 (40 shards). **Ada runs
-  shardIndex 20–39** (reps 500–999). After `git pull`:
+- **V3 — GO. Read `doc/handoff/ada-v3-go.md` and follow it (single complete
+  runbook).** The original kickoff's "shardIndex=1 / two GPUs" V3 plan is
+  SUPERSEDED. One line: after `git pull`, run
   `scripts/run-sbc-local.sh v3-protein-4leaf-r1000 20 39 /tmp/evolmoves-v3`
-  (~15–20 hr; resume-safe). Then
-  `aws s3 sync /tmp/evolmoves-v3 s3://tkf-mixdom-gpu-618647024028/evolmoves/sbc/v3-protein-r1000/$(hostname -s)/`.
+  (Ada owns shardIndex 20–39). Everything else (S3, monitoring, done-criteria)
+  is in `ada-v3-go.md`.
 - B2 RV11 indices 10–19 (Ada call-in #2, ~5 days out).
 - B3 RV12 (sole owner, ~6 days out).
 
