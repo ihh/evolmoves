@@ -21,6 +21,20 @@ export type AlignmentEnvelopeIndicator = (x: SeqPos, y: SeqPos, state: StateInde
  */
 export interface AlignmentEnvelope {
     visits: AlignmentEnvelopeIndicator;
+    /**
+     * Optional per-descendant-row band bounds, when the envelope is
+     * coordinate-based (full / banded).  `xbegin[y]..xend[y]` is the
+     * materialized $i$-band for descendant row $y$ (right-open: $i \in
+     * [\,\xbegin[y], \xend[y])$); $\del$-states extend to the right of
+     * $\xend[y]$ (the trailing-delete staircase, LaTeX line 1292).  Both
+     * arrays have length $\len_y+1$.  Present iff the envelope reduces to a
+     * coordinate band (`CoordEnvelope`, `FullEnvelope`,
+     * `AlignmentBandedEnvelope`); absent for `StatePathEnvelope` /
+     * `LocalAlignmentEnvelope`'s path region.  Consumed by the band-compact
+     * analytic-delete Forward, which materializes only the band and computes
+     * the staircase D-continuation in closed form.
+     */
+    coordBounds?: { xbegin: SeqPos[]; xend: SeqPos[] };
 }
 
 /**
@@ -99,6 +113,11 @@ export function CoordEnvelope(params: CoordEnvelopeParams, nStates: StateIndex, 
     };
     return {
         visits,
+        // Expose the band bounds for the band-compact analytic-delete Forward.
+        coordBounds: {
+            xbegin: params.map(p => p.begin),
+            xend: params.map(p => p.end),
+        },
     };
 }
 
@@ -116,6 +135,13 @@ export function CoordEnvelope(params: CoordEnvelopeParams, nStates: StateIndex, 
 export function FullEnvelope(Lx: SeqLen, Ly: SeqLen, N: StateIndex): AlignmentEnvelope {
     return {
         visits: (x, y, state) => x >= 0 && x <= Lx && y >= 0 && y <= Ly && state >= 0 && state < N,
+        // Full envelope = coordinate band with xbegin(y)=0, xend(y)=Lx+1
+        // (LaTeX §"Full envelope").  No staircase savings, but lets the
+        // band-compact Forward handle it uniformly (and validate against it).
+        coordBounds: {
+            xbegin: new Array(Ly + 1).fill(0),
+            xend: new Array(Ly + 1).fill(Lx + 1),
+        },
     };
 }
 
