@@ -15,8 +15,8 @@
 // Requires the 'subgroups' device feature.  The dispatcher uses this kernel
 // only when device.features.has('subgroups'); otherwise it falls back to the
 // portable barrier kernel (smide_forward_rowscan.wgsl).  Both are validated
-// cell-for-cell against the TS reference (run-smide-{parity,envelope-parity,
-// scalar-parity,protein-parity}).
+// cell-for-cell against the TS reference (run-smide-{parity,scalar-parity,
+// protein-parity}).
 //
 // Correctness note: the cross-subgroup combine assumes the de-facto linear
 // lane↔lid mapping (subgroup index = lid.x / subgroup_size, lane = lid.x %
@@ -48,21 +48,14 @@ fn logaddexp4(a: f32, b: f32, c: f32, d: f32) -> f32 {
     return logaddexp(logaddexp(a, b), logaddexp(c, d));
 }
 
-struct RowParams { use_mask: u32 }
-
-@group(0) @binding(0) var<uniform> params: RowParams;
-@group(0) @binding(1) var<storage, read>       log_trans: array<f32>;  // 5*5
-@group(0) @binding(2) var<storage, read>       log_match: array<f32>;  // Lx*Ly
-@group(0) @binding(3) var<storage, read_write> dp: array<f32>;         // (Lx+1)*(Ly+1)*3
-@group(0) @binding(4) var<storage, read>       envmask: array<u32>;    // (Lx+1)*(Ly+1)*3
+// Full envelope only (banded/local go to CPU; the #158 envmask was removed
+// when GPU was made full-only).
+@group(0) @binding(0) var<storage, read>       log_trans: array<f32>;  // 5*5
+@group(0) @binding(1) var<storage, read>       log_match: array<f32>;  // Lx*Ly
+@group(0) @binding(2) var<storage, read_write> dp: array<f32>;         // (Lx+1)*(Ly+1)*3
 
 fn dp_idx(i: u32, j: u32, s: u32) -> u32 {
     return (i * (LY + 1u) + j) * 3u + s;
-}
-
-fn visits(i: u32, j: u32, k: u32) -> bool {
-    if (params.use_mask == 0u) { return true; }
-    return envmask[(i * (LY + 1u) + j) * 3u + k] != 0u;
 }
 
 // Per-subgroup affine totals and exclusive prefixes for the cross-subgroup
@@ -97,7 +90,7 @@ fn main(@builtin(local_invocation_id) lid: vec3u,
             let jg = c * CHUNK + jl; // global column
 
             // ---- Phase 1: M and D for cell (i, jg) ----
-            if (i > 0u && jg > 0u && jg <= LY && visits(i, jg, 0u)) {
+            if (i > 0u && jg > 0u && jg <= LY) {
                 var log_prev_s: f32 = NEG_INF;
                 if (i == 1u && jg == 1u) { log_prev_s = log_trans[0u * 5u + 1u]; } // S → M
                 let lpm = dp[dp_idx(i - 1u, jg - 1u, 0u)] + log_trans[1u * 5u + 1u]; // M → M
@@ -106,7 +99,7 @@ fn main(@builtin(local_invocation_id) lid: vec3u,
                 let lm = log_match[(i - 1u) * LY + (jg - 1u)];
                 dp[dp_idx(i, jg, 0u)] = logaddexp4(log_prev_s, lpm, lpi, lpd) + lm;
             }
-            if (i > 0u && jg <= LY && visits(i, jg, 2u)) {
+            if (i > 0u && jg <= LY) {
                 var log_prev_s: f32 = NEG_INF;
                 if (i == 1u && jg == 0u) { log_prev_s = log_trans[0u * 5u + 3u]; } // S → D
                 let lpm = dp[dp_idx(i - 1u, jg, 0u)] + log_trans[1u * 5u + 3u]; // M → D
@@ -118,22 +111,16 @@ fn main(@builtin(local_invocation_id) lid: vec3u,
             workgroupBarrier();
 
             // ---- Phase 2: affine element (u, v) for F[i, jg, I] ----
-            // jg==0 / jg>LY use the (NEG_INF, 0) scan identity; out-of-band I
-            // cells use (NEG_INF, NEG_INF) so the I-carry is killed across the
-            // band gap (a (NEG_INF, 0) identity would leak I-mass past the band).
+            // jg==0 / jg>LY use the (NEG_INF, 0) scan identity.
             var elem_u: f32 = NEG_INF;
             var elem_v: f32 = 0.0;
             if (jg >= 1u && jg <= LY) {
-                if (visits(i, jg, 1u)) {
-                    var log_prev_s: f32 = NEG_INF;
-                    if (i == 0u && jg == 1u) { log_prev_s = log_trans[0u * 5u + 2u]; } // S → I
-                    let lpm = dp[dp_idx(i, jg - 1u, 0u)] + log_trans[1u * 5u + 2u]; // M → I
-                    let lpd = dp[dp_idx(i, jg - 1u, 2u)] + log_trans[3u * 5u + 2u]; // D → I
-                    elem_u = logaddexp3(log_prev_s, lpm, lpd);
-                    elem_v = v_const;
-                } else {
-                    elem_v = NEG_INF;
-                }
+                var log_prev_s: f32 = NEG_INF;
+                if (i == 0u && jg == 1u) { log_prev_s = log_trans[0u * 5u + 2u]; } // S → I
+                let lpm = dp[dp_idx(i, jg - 1u, 0u)] + log_trans[1u * 5u + 2u]; // M → I
+                let lpd = dp[dp_idx(i, jg - 1u, 2u)] + log_trans[3u * 5u + 2u]; // D → I
+                elem_u = logaddexp3(log_prev_s, lpm, lpd);
+                elem_v = v_const;
             }
 
             // ---- Phase 3: two-level subgroup inclusive scan ----

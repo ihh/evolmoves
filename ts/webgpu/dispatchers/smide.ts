@@ -14,7 +14,6 @@ import {
     tryGetHost,
     storageBuffer,
     emptyStorageBuffer,
-    uniformBuffer,
     readBufferF32,
     loadShaderAsync,
     WebGPUHost,
@@ -22,9 +21,7 @@ import {
 import { Real, RandomNumberGenerator, Integer } from '../../mathutil';
 import { LogProfile, StatePath } from '../../hmm';
 import { TKF92JointPairHMM } from '../../tkf';
-import { PairwiseAlignment } from '../../pairalign';
 import { SmideStateIndex, smideTraceback } from '../../smide';
-import { MakeEnvelope, PairwiseEnvelopeCoordinates } from '../../history';
 import { SmideForwardLike } from '../../wasm/smide-wasm';
 
 const NEG_INF_F32 = -3.402823466e+38;
@@ -197,12 +194,13 @@ function gpuFloat(v: number): number {
     return v < -1e30 ? -Infinity : v;
 }
 
-/** SMIDE Forward via WGSL Pattern B.  Handles full, banded AND local
- *  envelopes (#158): full keeps the use_mask=0 fast path (no mask reads);
- *  banded/local build an exact per-(i,j,state) mask from MakeEnvelope
- *  (parity: run-smide-envelope-parity.ts).  Returns null when WGSL is
- *  unavailable or the workload is below the dispatch-amortisation
- *  threshold (per webgpu-port.md §8), so the caller falls back to WASM/TS.
+/** SMIDE Forward via WGSL Pattern B (cooperative row-scan), FULL envelope
+ *  only.  Banded/local envelopes go to the CPU (WASM band-compact) — the GPU
+ *  wins the unconstrained O(Lx·Ly) DP but loses narrow bands (idle lanes +
+ *  dispatch overhead); see doc/findings/gpu-smide-forward-benchmarks.  Returns
+ *  null when WGSL is unavailable or the workload is below the dispatch-
+ *  amortisation threshold (per webgpu-port.md §8), so the caller falls back to
+ *  WASM/TS.
  *
  *  `scalarOnly`: when true, read back ONLY the final DP cell (3 floats)
  *  rather than the whole (Lx+1)(Ly+1)×3 matrix.  This is the dominant cost
@@ -216,18 +214,11 @@ export async function smideForwardWebGPU(
     jointHMM: TKF92JointPairHMM,
     x: LogProfile,
     y: LogProfile,
-    guidepair: PairwiseAlignment,
-    K: Integer,
-    envCoords: PairwiseEnvelopeCoordinates,
     minLength: number = 64,
     scalarOnly: boolean = false,
 ): Promise<SmideForwardLike | null> {
     const debug = typeof process !== 'undefined' && process.env.EVOLMOVES_DEBUG_WGSL === '1';
-    if (debug) console.error(`[wgpu smide] entry Lx=${x.length} Ly=${y.length} K=${K} envCoords=${envCoords === null ? 'null' : 'present'}`);
-    // #158: banded/local envelopes now run on GPU via an envelope mask (built
-    // below from MakeEnvelope — exact parity with the TS per-(i,j,state)
-    // `visits` gating).  Full envelope keeps use_mask=0, the prior fast path
-    // byte-for-byte (no mask reads).
+    if (debug) console.error(`[wgpu smide] entry Lx=${x.length} Ly=${y.length} (full envelope)`);
     // Workload-size heuristic: WGSL dispatch overhead amortises only
     // above ~64 cells per axis on the user's hardware.  Below that,
     // CPU (WASM) is faster.
@@ -327,32 +318,7 @@ export async function smideForwardWebGPU(
         logInsTotal += lse(terms);
     }
 
-    // #158 envelope mask.  Full envelope ⇒ use_mask=0 + a dummy buffer the
-    // kernel never reads.  Banded/local ⇒ build the per-(i,j,state) mask from
-    // the real envelope so GPU gating is exactly the TS recurrence's.  (The
-    // log_match values are computed on-GPU for ALL cells in [0,Lx)×[0,Ly);
-    // out-of-band ones are simply never read by the gated row-scan, so no
-    // band-limiting of the emission precompute is needed.)
     const _t2 = _PROF ? _pn() : 0; // after del/ins totals
-    const isFullEnvelope = K === Infinity && envCoords === null;
-    const useMask = isFullEnvelope ? 0 : 1;
-    let envMaskArr: Uint32Array;
-    if (isFullEnvelope) {
-        envMaskArr = new Uint32Array(3); // dummy; unused when use_mask=0
-    } else {
-        const env = MakeEnvelope(Lx, Ly, jointHMM, guidepair, K, envCoords);
-        envMaskArr = new Uint32Array((Lx + 1) * (Ly + 1) * 3);
-        for (let i = 0; i <= Lx; i++) {
-            for (let j = 0; j <= Ly; j++) {
-                const base = (i * (Ly + 1) + j) * 3;
-                envMaskArr[base + 0] = env.visits(i, j, SmideStateIndex.SmideStateM) ? 1 : 0;
-                envMaskArr[base + 1] = env.visits(i, j, SmideStateIndex.SmideStateI) ? 1 : 0;
-                envMaskArr[base + 2] = env.visits(i, j, SmideStateIndex.SmideStateD) ? 1 : 0;
-            }
-        }
-    }
-
-    const _t3 = _PROF ? _pn() : 0; // after envMask build
     // Allocate dp buffer (NEG_INF-initialised).
     const dpSize = (Lx + 1) * (Ly + 1) * 3;
     const dpInit = new Float32Array(dpSize).fill(NEG_INF_F32);
@@ -366,7 +332,6 @@ export async function smideForwardWebGPU(
     const logOddsBuf = storageBuffer(host, 'smide-logodds', logOddsFlat);
     const xOddsBuf = emptyStorageBuffer(host, 'smide-xodds', xOddsSize * 4);
     const yProfBuf = storageBuffer(host, 'smide-yprof', yFlat);
-    const envMaskBuf = storageBuffer(host, 'smide-envmask', envMaskArr);
 
     const pipeline = await getCachedPipeline(host, Lx, Ly);
     const xoPipeline = await getCachedXOddsPipeline(host, Lx, Ly, alphabetSize);
@@ -394,17 +359,14 @@ export async function smideForwardWebGPU(
         ],
     });
     // Pass B (row-scan): one workgroup sweeps ALL rows internally (one
-    // queue.submit).  params carries only use_mask, padded to 16 bytes.
-    const paramsBuf = uniformBuffer(host, 'smide-params', new Uint32Array([useMask, 0, 0, 0]));
+    // queue.submit).  Full-envelope only ⇒ no params/mask bindings.
     const bg = host.device.createBindGroup({
         label: 'smide-bg',
         layout: pipeline.getBindGroupLayout(0),
         entries: [
-            { binding: 0, resource: { buffer: paramsBuf } },
-            { binding: 1, resource: { buffer: logTransBuf } },
-            { binding: 2, resource: { buffer: logMatchBuf } },
-            { binding: 3, resource: { buffer: dpBuf } },
-            { binding: 4, resource: { buffer: envMaskBuf } },
+            { binding: 0, resource: { buffer: logTransBuf } },
+            { binding: 1, resource: { buffer: logMatchBuf } },
+            { binding: 2, resource: { buffer: dpBuf } },
         ],
     });
     const enc = host.device.createCommandEncoder({ label: 'smide-enc' });
@@ -447,7 +409,7 @@ export async function smideForwardWebGPU(
     const dpOut = scalarOnly
         ? await readBufferF32(host, dpBuf, 3, lastCellBase)
         : await readBufferF32(host, dpBuf, dpSize);
-    if (_PROF) console.error(`[prof Lx=${Lx} Ly=${Ly} A=${alphabetSize}${scalarOnly ? ' scalar' : ''}] xOdds=${(_t1 - _ta).toFixed(1)} delIns=${(_t2 - _t1).toFixed(1)} envMask=${(_t3 - _t2).toFixed(1)} bufs=${(_tb - _t3).toFixed(1)} | precompute+bufs=${(_tb - _ta).toFixed(1)} dispatch=${(_tc - _tb).toFixed(1)} readback=${(_pn() - _tc).toFixed(1)} ms`);
+    if (_PROF) console.error(`[prof Lx=${Lx} Ly=${Ly} A=${alphabetSize}${scalarOnly ? ' scalar' : ''}] xOdds=${(_t1 - _ta).toFixed(1)} delIns=${(_t2 - _t1).toFixed(1)} bufs=${(_tb - _t2).toFixed(1)} | precompute+bufs=${(_tb - _ta).toFixed(1)} dispatch=${(_tc - _tb).toFixed(1)} readback=${(_pn() - _tc).toFixed(1)} ms`);
 
     // Deterministic GPU-buffer free: don't rely on GC/FinalizationRegistry to
     // reclaim per-proposal buffers (keeps GPU memory + GC churn flat across a
@@ -459,8 +421,6 @@ export async function smideForwardWebGPU(
     logOddsBuf.destroy();
     xOddsBuf.destroy();
     yProfBuf.destroy();
-    envMaskBuf.destroy();
-    paramsBuf.destroy();
 
     // SmideForwardLike implementation backed by the marshalled DP.  In
     // scalarOnly mode `dpOut` holds ONLY the 3-float final cell (index 0/1/2

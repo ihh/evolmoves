@@ -1,6 +1,6 @@
 /**
  * SMIDE Forward perf benchmark: WGSL (smideForwardWebGPU) vs WASM
- * (makeSmideForward), banded envelope, across DNA/protein sizes.
+ * (makeSmideForward), FULL envelope, across DNA/protein sizes.
  *
  * Goal: find where the WGSL path's time goes (host precompute vs GPU
  * dispatch/submit vs readback) so the optimization is data-driven.
@@ -47,7 +47,7 @@ function hostPrecomputeCost(x: LogProfile, y: LogProfile, A: number): number {
     return now() - t0;
 }
 
-async function bench(Lx: number, Ly: number, A: number, band: number, N: number) {
+async function bench(Lx: number, Ly: number, A: number, N: number) {
     const p = makeParams(A);
     const hmm = new TKF92JointPairHMM(p, 0.3);
     const x = deltaPSWM(seq(Lx, A, 11), A);
@@ -56,23 +56,23 @@ async function bench(Lx: number, Ly: number, A: number, band: number, N: number)
     for (let k = 0; k < Math.min(Lx, Ly); k++) pairs.push([k, k]);
     const guide = new PairwiseAlignment(pairs, Lx, Ly);
 
-    // WGSL (force GPU via minLength=0)
+    // WGSL (force GPU via minLength=0), full envelope.
     setForceTsFallback(false);
     let gpuOk = true;
-    const warm = await smideForwardWebGPU(hmm, x, y, guide, band, null, 0);
+    const warm = await smideForwardWebGPU(hmm, x, y, 0);
     if (!warm) { gpuOk = false; }
     const tg: number[] = [];
-    if (gpuOk) for (let n = 0; n < N; n++) { const t0 = now(); const f = await smideForwardWebGPU(hmm, x, y, guide, band, null, 0); f!.getLogForward(); tg.push(now() - t0); }
+    if (gpuOk) for (let n = 0; n < N; n++) { const t0 = now(); const f = await smideForwardWebGPU(hmm, x, y, 0); f!.getLogForward(); tg.push(now() - t0); }
 
-    // WASM
+    // WASM (full envelope: K=Infinity, envCoords=null).
     const tw: number[] = [];
-    for (let n = 0; n < N; n++) { const t0 = now(); const f = makeSmideForward(hmm, x, y, guide, band, null); f.getLogForward(); (f as any).free?.(); tw.push(now() - t0); }
+    for (let n = 0; n < N; n++) { const t0 = now(); const f = makeSmideForward(hmm, x, y, guide, Infinity, null); f.getLogForward(); (f as any).free?.(); tw.push(now() - t0); }
 
     const hp = hostPrecomputeCost(x, y, A);
     const wgsl = gpuOk ? median(tg) : NaN;
     const wasm = median(tw);
     console.log(
-        `Lx=${Lx} Ly=${Ly} A=${A} band=${band} | WGSL=${wgsl.toFixed(2)}ms WASM=${wasm.toFixed(2)}ms ratio=${(wgsl / wasm).toFixed(2)} | host-logMatch≈${hp.toFixed(2)}ms (${(100 * hp / wgsl).toFixed(0)}% of WGSL)`
+        `Lx=${Lx} Ly=${Ly} A=${A} full | WGSL=${wgsl.toFixed(2)}ms WASM=${wasm.toFixed(2)}ms ratio=${(wgsl / wasm).toFixed(2)} | host-logMatch≈${hp.toFixed(2)}ms (${(100 * hp / wgsl).toFixed(0)}% of WGSL)`
     );
 }
 
@@ -80,11 +80,11 @@ async function main() {
     const host = await tryGetHost();
     console.log(host ? 'WebGPU adapter: OK' : 'WebGPU adapter: NULL (WGSL will be N/A)');
     const N = 20;
-    console.log(`\n=== SMIDE Forward bench (median of ${N}, banded) ===`);
-    await bench(100, 100, 4, 20, N);   // DNA-ish
-    await bench(150, 150, 20, N > 0 ? 20 : 20, N); // protein medium
-    await bench(300, 300, 20, 20, N);  // protein large
-    await bench(150, 150, 20, 60, N);  // wider band
+    console.log(`\n=== SMIDE Forward bench (median of ${N}, full envelope) ===`);
+    await bench(100, 100, 4, N);   // DNA-ish
+    await bench(150, 150, 20, N);  // protein medium
+    await bench(300, 300, 20, N);  // protein large
+    await bench(500, 500, 20, N);  // protein large+
     process.exit(0);
 }
 main().catch((e) => { console.error(e); process.exit(1); });
