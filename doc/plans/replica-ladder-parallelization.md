@@ -129,10 +129,47 @@ saturate the cores; one-core-per-rung on top would oversubscribe.
 ## Phases
 
 1. **Switches + serial default + campaign config** (low risk; no behaviour
-   change at `rungConcurrency = 1`).  Force-CPU plumbing.
+   change at `rungConcurrency = 1`).  Force-CPU plumbing — **DONE** (#20,
+   commit b819ca1): `forceCpuForward` flows AsyncMCMCConfig →
+   ReplicaMCMCAsyncConfig → SBCConfig → run-sbc (campaign default true).
 2. **Worker pool (model b)**: persistent `worker_threads` owning per-rung
    `ChainState`; label-swap on the main thread; positional seeds; index-ordered
    reduce.  (Fall back to model (a) only if a worker-lifecycle issue forces it.)
 3. **Validation**: (i) determinism — parallel(seed) trace === serial(seed) trace
    for several seeds/ladders; (ii) SBC still passes; (iii) perf — few-replicate
    deep-ladder speedup vs serial.
+
+## Worker-loading — DE-RISKED (2026-06-07)
+
+The central implementation hazard (caveat 1) is **how a `worker_threads` worker
+loads the project's TS modules**.  Probed empirically (tsx 4.21, node 20):
+
+- `new Worker(file.ts)` fails — `ERR_UNKNOWN_FILE_EXTENSION` for `.ts`.
+- `execArgv: ['--import', 'tsx']` / `['--import', 'tsx/esm']` on the worker —
+  still fails; the loader is NOT injected into the worker by `--import` on main,
+  nor by the `tsx` CLI's main-thread patch.
+- **WORKS:** spawn a tiny `.mjs` BOOTSTRAP worker that registers the loader in
+  the worker thread, then dynamically imports the real `.ts` worker:
+  ```js
+  // worker-boot.mjs
+  import { register } from 'tsx/esm/api';
+  register();
+  await import('./rung-worker.ts');
+  ```
+  `new Worker(new URL('./worker-boot.mjs', import.meta.url), { workerData })`.
+  Verified: the worker loaded a project module (`ts/rng.ts`) and `seededRNG(7)`
+  produced a **bit-identical** first draw to the main thread — confirming the
+  cross-thread RNG determinism phase-2 relies on (caveat 2/3).
+
+Implications for the build:
+- Ship a `.mjs` worker bootstrap + a `.ts` rung worker (whose body runs one
+  inter-swap block via `runMCMCAsync`, seeded positionally).
+- **Determinism test as a tsx SCRIPT, not jest.**  Jest uses `@swc/jest` (a
+  different loader), and jest + `worker_threads` + TS is its own headache.  The
+  existing GPU parity scripts (`run-smide-*-parity.ts`) are tsx scripts gated by
+  `scripts/test-gpu.sh`; add `run-replica-parallel-determinism.ts` the same way
+  (assert parallel(seed) trace === serial(seed) trace).  This sidesteps the
+  jest-worker problem entirely.
+- Production callers must run under tsx (the campaign already does); a Node-only
+  consumer would need the bootstrap to register its own loader (or a prebuilt
+  JS worker).  Note in the runner's docs.
