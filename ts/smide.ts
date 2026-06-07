@@ -691,6 +691,194 @@ export class SmideForwardMatrix {
 
 
 /**
+ * Band-compact, analytic-delete Forward — the *optimized* form of the
+ * envelope Forward.  LaTeX §"Forward algorithm with envelope" explicitly
+ * invites this: its cell-by-cell recurrence is "presented succinctly for
+ * debugging and verification", with the optimized implementation expected to
+ * differ (line 1498-1503).  This computes the identical `F(i,j,k)` and
+ * `ForwardLikelihood` as {@link SmideForwardMatrix}, but materializes ONLY
+ * the coordinate band `[xbegin(y), xend(y))` per descendant row; the
+ * trailing-delete staircase (`i >= xend(y)`, LaTeX line 1292) is NEVER
+ * stored — its geometric D-continuation
+ *   `F(i,y,D) = F(xend(y), y, D) · t_DD^{i - xend(y)}`
+ * is computed in closed form, on demand, only where it feeds the next row's
+ * overhang cells `[xend(y), xend(y+1))`.
+ *
+ * Orientation: outer over descendant rows `j`, inner over ancestor band `i`
+ * (transposed from {@link SmideForwardMatrix}'s `i`-outer loop), because `D`
+ * recurs *within* a row (`D[i,j] <- (i-1,j)`) while `M`/`I` read the previous
+ * row.  Design follows the JAX reference sketch.
+ *
+ * Requires `envelope.coordBounds` (set by `CoordEnvelope` / `FullEnvelope` /
+ * `AlignmentBandedEnvelope`).  Throws for envelopes without it (e.g.
+ * `LocalAlignmentEnvelope`'s path region) — the caller should fall back to
+ * {@link SmideForwardMatrix}.
+ *
+ * `getLogF(i,j,k)` answers any cell — band cells from storage, staircase `D`
+ * cells from the closed form — so it is cell-for-cell comparable to the
+ * materialize-everything oracle.  `traceback` is NOT yet implemented: the
+ * backward pass needs analytic delete-run sampling (a separate analysis).
+ */
+export class SmideForwardBandCompact {
+  private hmm: SmidePairHMM;
+  private x: LogProfile;
+  private y: LogProfile;
+  private Lx: Integer;
+  private Ly: Integer;
+  private logTrans: Real[][];
+  private logIns: Real[];
+  private logDel: Real[];
+  private xOdds: LogProfile;
+  private logDelTotal: Real;
+  private logInsTotal: Real;
+  private xbegin: SeqPos[];
+  private xend: SeqPos[];
+  // band[j][i - xbegin[j]] = [F(i,j,M), F(i,j,I), F(i,j,D)] for the band only.
+  private band: Real[][][];
+  // logDseed[j] = log F(xend[j], j, D), the first staircase cell of row j;
+  // F(i,j,D) for i >= xend[j] is logDseed[j] + (i - xend[j]) * logTrans[D][D].
+  private logDseed: Real[];
+  private logForward: Real; // internal (odds-ratio) normaliser, sans del/ins totals
+
+  constructor(hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope) {
+    if (!envelope.coordBounds) {
+      throw new Error('SmideForwardBandCompact requires envelope.coordBounds (CoordEnvelope/FullEnvelope/banded); use SmideForwardMatrix for path/local envelopes');
+    }
+    this.hmm = hmm;
+    this.x = x;
+    this.y = y;
+    this.Lx = x.length;
+    this.Ly = y.length;
+    this.logTrans = hmm.getLogTransitionMatrix();
+
+    const A = hmm.getAlphabet().length;
+    const idx = Array.from({ length: A }, (_, i) => i);
+    const logEmit = hmm.getLogEmissionFunction();
+    const logSub: Real[][] = Array.from({ length: A }, () => Array(A).fill(0));
+    this.logIns = Array(A).fill(0);
+    this.logDel = Array(A).fill(0);
+    for (let a = 0; a < A; a++) {
+      for (let b = 0; b < A; b++) logSub[a][b] = logEmit(SmideStateIndex.SmideStateM, a, b);
+      this.logIns[a] = logEmit(SmideStateIndex.SmideStateI, null, a);
+      this.logDel[a] = logEmit(SmideStateIndex.SmideStateD, a, null);
+    }
+    const logOdds: Real[][] = Array.from({ length: A }, () => Array(A).fill(0));
+    for (let a = 0; a < A; a++) for (let b = 0; b < A; b++) logOdds[a][b] = logSub[a][b] - (this.logDel[a] + this.logIns[b]);
+    this.logDelTotal = x.reduce((s, xi) => s + logSumExp(xi.map((v, b) => v + this.logDel[b])), 0);
+    this.logInsTotal = y.reduce((s, yi) => s + logSumExp(yi.map((v, b) => v + this.logIns[b])), 0);
+    this.xOdds = x.map((xi) => idx.map((b) => logSumExp(idx.map((k) => xi[k] + logOdds[k][b]))));
+
+    this.xbegin = envelope.coordBounds.xbegin;
+    this.xend = envelope.coordBounds.xend;
+    if (this.xbegin.length !== this.Ly + 1 || this.xend.length !== this.Ly + 1) {
+      throw new Error(`coordBounds length ${this.xbegin.length}/${this.xend.length} != Ly+1=${this.Ly + 1}`);
+    }
+
+    const S = SmideStateIndex.SmideStateS, M = SmideStateIndex.SmideStateM,
+      I = SmideStateIndex.SmideStateI, D = SmideStateIndex.SmideStateD, E = SmideStateIndex.SmideStateE;
+    const t = this.logTrans;
+    this.band = new Array(this.Ly + 1);
+    this.logDseed = new Array(this.Ly + 1).fill(-Infinity);
+
+    for (let j = 0; j <= this.Ly; j++) {
+      const xb = this.xbegin[j], xe = this.xend[j];
+      const width = Math.max(0, Math.min(xe, this.Lx + 1) - xb);
+      const row: Real[][] = Array.from({ length: width }, () => [-Infinity, -Infinity, -Infinity]);
+      this.band[j] = row;
+      for (let i = xb; i < xe && i <= this.Lx; i++) {
+        const w = i - xb;
+        // M[i][j] <- (i-1, j-1); odds-ratio match emission.
+        let logM = -Infinity;
+        if (i > 0 && j > 0) {
+          const terms: Real[] = [];
+          if (i === 1 && j === 1) terms.push(t[S][M]);
+          terms.push(this.internalF(i - 1, j - 1, M) + t[M][M]);
+          terms.push(this.internalF(i - 1, j - 1, I) + t[I][M]);
+          terms.push(this.internalF(i - 1, j - 1, D) + t[D][M]);
+          const logMatch = logSumExp(this.xOdds[i - 1].map((xo, k) => xo + this.y[j - 1][k]));
+          logM = logSumExp(terms) + logMatch;
+        }
+        // I[i][j] <- (i, j-1); no emission (odds-ratio).
+        let logI = -Infinity;
+        if (j > 0) {
+          const terms: Real[] = [];
+          if (i === 0 && j === 1) terms.push(t[S][I]);
+          terms.push(this.internalF(i, j - 1, M) + t[M][I]);
+          terms.push(this.internalF(i, j - 1, I) + t[I][I]);
+          terms.push(this.internalF(i, j - 1, D) + t[D][I]);
+          logI = logSumExp(terms);
+        }
+        // Write M/I before D so the same-row D-recurrence reads the just-set cell.
+        row[w][M - 1] = logM;
+        row[w][I - 1] = logI;
+        // D[i][j] <- (i-1, j) SAME row; no emission.
+        let logD = -Infinity;
+        if (i > 0) {
+          const terms: Real[] = [];
+          if (i === 1 && j === 0) terms.push(t[S][D]);
+          terms.push(this.internalF(i - 1, j, M) + t[M][D]);
+          terms.push(this.internalF(i - 1, j, I) + t[I][D]);
+          terms.push(this.internalF(i - 1, j, D) + t[D][D]);
+          logD = logSumExp(terms);
+        }
+        row[w][D - 1] = logD;
+      }
+      // Seed the staircase from this row's last band cell (xend[j]-1).
+      const lastI = Math.min(xe, this.Lx + 1) - 1;
+      if (lastI >= xb && lastI <= this.Lx) {
+        const last = row[lastI - xb];
+        this.logDseed[j] = logSumExp([last[M - 1] + t[M][D], last[I - 1] + t[I][D], last[D - 1] + t[D][D]]);
+      }
+    }
+
+    const terms: Real[] = [
+      this.internalF(this.Lx, this.Ly, M) + t[M][E],
+      this.internalF(this.Lx, this.Ly, I) + t[I][E],
+      this.internalF(this.Lx, this.Ly, D) + t[D][E],
+    ];
+    if (this.Lx === 0 && this.Ly === 0) terms.push(t[S][E]);
+    this.logForward = logSumExp(terms);
+  }
+
+  /** F(i,j,state) for M/I/D — band cell from storage, staircase D from the
+   *  closed form, else -Infinity.  Used both by the recurrence (reading the
+   *  previous row / the just-filled same-row cells) and by `getLogF`. */
+  private internalF(i: Integer, j: Integer, state: SmideStateIndex): Real {
+    if (j < 0 || j > this.Ly || i < 0 || i > this.Lx) return -Infinity;
+    const xb = this.xbegin[j], xe = this.xend[j];
+    if (i >= xb && i < xe) {
+      const row = this.band[j];
+      const w = i - xb;
+      if (w < row.length) return row[w][state - 1];
+      return -Infinity;
+    }
+    if (i >= xe && state === SmideStateIndex.SmideStateD) {
+      const seed = this.logDseed[j];
+      if (seed === -Infinity) return -Infinity;
+      return seed + (i - xe) * this.logTrans[SmideStateIndex.SmideStateD][SmideStateIndex.SmideStateD];
+    }
+    return -Infinity;
+  }
+
+  getLogF(i: Integer, j: Integer, state: SmideStateIndex): Real {
+    if (i < 0 || i > this.Lx || j < 0 || j > this.Ly || state < 0 || state > this.hmm.getNumStates()) return -Infinity;
+    if (state === SmideStateIndex.SmideStateS) return i === 0 && j === 0 ? 0 : -Infinity;
+    if (state === SmideStateIndex.SmideStateE) return i === this.Lx && j === this.Ly ? this.logForward : -Infinity;
+    return this.internalF(i, j, state);
+  }
+
+  getLogForward(): Real {
+    return this.logForward + this.logDelTotal + this.logInsTotal;
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  traceback(_uniformRng: RandomNumberGenerator): { path: StatePath, logProb: Real } {
+    throw new Error('SmideForwardBandCompact.traceback not yet implemented (backward pass needs analytic delete-run sampling); use SmideForwardMatrix for traceback');
+  }
+}
+
+
+/**
  * Linear-space Forward likelihood — `\forwardstriplikelihood`
  * (LaTeX §3.5.4 "Linear-space Forward likelihood").
  *
