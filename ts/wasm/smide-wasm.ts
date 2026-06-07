@@ -36,6 +36,7 @@ import { AlignmentEnvelope } from '../envelope';
 import { TKF92JointPairHMM } from '../tkf';
 import { PairwiseAlignment } from '../pairalign';
 import { MakeEnvelope, PairwiseEnvelopeCoordinates } from '../history';
+import { getForwardThresholds } from '../forward-thresholds';
 
 const nodeRequire = createRequire(import.meta.url);
 
@@ -296,26 +297,50 @@ export async function makeSmideForwardAsync(
     memoryBudget: number = forwardMemoryBudget,
     scalarOnly: boolean = false,
 ): Promise<SmideForwardLike> {
-    if (Number.isFinite(memoryBudget)) {
-        // Linear-space path: skip WGSL/WASM/TS full-matrix construction.
-        const env = MakeEnvelope(x.length, y.length, jointHMM, guidepair, K, envCoords);
-        return new LinearSpaceBackedForward(jointHMM, x, y, env, memoryBudget);
-    }
+    const Lx = x.length, Ly = y.length;
+    // GPU is FULL-envelope only (see doc/findings/gpu-smide-forward-benchmarks):
+    // it wins the unconstrained O(L²) DP because every causal step saturates its
+    // lanes, but LOSES narrow bands (idle lanes + dispatch overhead), where the
+    // WASM band-compact is fastest.  So: full ⇒ GPU-eligible; banded/local ⇒ CPU.
+    const isFull = K === Infinity && envCoords === null;
     const wgslDisabled = typeof process !== 'undefined'
         && process.env.EVOLMOVES_DISABLE_WGSL === '1';
-    // GPU is FULL-envelope only (see doc/findings/gpu-smide-forward-benchmarks).
-    // The GPU wins the full O(L²) DP (~8× the CPU at L≤800) because every
-    // causal step then saturates its lanes; but it LOSES narrow bands (only ~K
-    // cells per step ⇒ idle lanes + dispatch overhead), where the WASM
-    // band-compact is fastest.  So: full ⇒ GPU; banded/local ⇒ WASM.
-    const isFull = K === Infinity && envCoords === null;
-    if (!wgslDisabled && isFull) {
+    const gpuEligible = !wgslDisabled && isFull;
+    const th = getForwardThresholds();
+
+    // (1) Explicit linear-space opt-in: a finite forwardMemoryBudget forces the
+    // rolling-strip path with that base case, regardless of size or device.
+    if (Number.isFinite(memoryBudget)) {
+        const env = MakeEnvelope(Lx, Ly, jointHMM, guidepair, K, envCoords);
+        return new LinearSpaceBackedForward(jointHMM, x, y, env, memoryBudget);
+    }
+
+    // (2) Auto memory threshold: a quadratic DP larger than the platform's cell
+    // limit uses linear-space.  The GPU limit applies to a full envelope when
+    // WGSL is live (VRAM-bound); otherwise the CPU limit (heap-bound).  Both
+    // default to Infinity (off).  NB: the backing is the SYNC CPU/TS recursion
+    // (LinearSpaceBackedForward); the GPU linear-space strips (smide-linspace.ts)
+    // are built + parity-tested but expose an ASYNC sample/score API that the
+    // sync SmideForwardLike.traceback (used by the proposal kernels) does not
+    // consume yet — wiring that is a separate, proposal-path change.
+    const cellCount = (Lx + 1) * (Ly + 1);
+    const cellLimit = gpuEligible ? th.gpuQuadraticCellLimit : th.cpuQuadraticCellLimit;
+    if (cellCount > cellLimit) {
+        const env = MakeEnvelope(Lx, Ly, jointHMM, guidepair, K, envCoords);
+        return new LinearSpaceBackedForward(jointHMM, x, y, env, th.linSpaceBaseCaseCells);
+    }
+
+    // (3) Full envelope on GPU: row-scan (short) vs anti-diagonal (long), gated
+    // by the geometric-mean GPU-eligibility threshold.
+    const geoMean = Math.sqrt(Lx * Ly);
+    if (gpuEligible && geoMean >= th.gpuMinGeoMean) {
         try {
-            const { smideForwardWebGPU } = await import('../webgpu/dispatchers/smide');
-            // Full envelope only ⇒ the dispatcher ignores guidepair/K/envCoords.
-            const wgslResult = await smideForwardWebGPU(
-                jointHMM, x, y, undefined /* minLength default */, scalarOnly,
-            );
+            const { smideForwardWebGPU, smideForwardAntidiagWebGPU } = await import('../webgpu/dispatchers/smide');
+            const dispatch = geoMean >= th.rowscanAntidiagGeoMean
+                ? smideForwardAntidiagWebGPU
+                : smideForwardWebGPU;
+            // minLength=0: the size gate is decided here (geoMean ≥ gpuMinGeoMean).
+            const wgslResult = await dispatch(jointHMM, x, y, 0, scalarOnly);
             if (wgslResult !== null) return wgslResult;
         } catch (e) {
             if (typeof process !== 'undefined' && process.env.EVOLMOVES_WEBGPU_DEBUG === '1') {
@@ -323,8 +348,9 @@ export async function makeSmideForwardAsync(
             }
         }
     }
-    // WASM/TS: banded/local use the band-compact path (smide_forward_banded_wasm);
-    // full falls back here only when the GPU is unavailable.
+
+    // (4) CPU: banded/local band-compact, or full when GPU is ineligible /
+    // unavailable / below the geo-mean threshold.
     return makeSmideForward(jointHMM, x, y, guidepair, K, envCoords);
 }
 
