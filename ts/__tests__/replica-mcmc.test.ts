@@ -45,6 +45,12 @@ function fourLeafTreeAndRoot() {
     };
 }
 
+// These are FAST MECHANISM tests, not statistical validations — they assert
+// trace shape and that swaps are proposed/accepted at all, NOT acceptance-rate
+// values.  Iteration counts are therefore sized minimally (each iter builds a
+// SMIDE Forward DP per proposal, ×N temperature chains, so large counts cost
+// minutes — they used to stall the default `npm test` for 5–17 min).  Keep them
+// small; if you need statistical coverage of the ladder, add a `_stat_` test.
 describe('runReplicaMCMC', () => {
     it('single-temperature replica matches runMCMC trace length / acceptance shape', () => {
         const params = dnaParams(0.05, 0.07, 0.3);
@@ -53,20 +59,21 @@ describe('runReplicaMCMC', () => {
 
         const result = runReplicaMCMC(truthH, {
             seed: 100,
-            numIterations: 200,
+            numIterations: 40,
             params,
             moveWeights: { alignSubtree: 1.0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0 },
             subtreeExpansionProb: 0.6,
             bandWidth: 12,
-            thinning: 10,
+            thinning: 2,
             logScaleBound: 0.0,
             temperatures: [1],
             swapInterval: 50,
         });
+        // numIterations / thinning = 40 / 2 = 20 thinned records.
         expect(result.coldTrace.logLikelihood.length).toBe(20);
         expect(result.coldTrace.sampledHistories.length).toBe(20);
         expect(result.swapStats).toHaveLength(0);
-    }, 120000);
+    }, 30000);
 
     it('multi-temperature replica swaps and accepts', () => {
         const params = dnaParams(0.05, 0.07, 0.3);
@@ -75,27 +82,27 @@ describe('runReplicaMCMC', () => {
 
         const result = runReplicaMCMC(truthH, {
             seed: 200,
-            numIterations: 1000,
+            numIterations: 80,
             params,
             moveWeights: { alignSubtree: 1.0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0 },
             subtreeExpansionProb: 0.6,
             bandWidth: 12,
-            thinning: 50,
+            thinning: 20,
             logScaleBound: 0.0,
             temperatures: [1, 2, 4, 8],
-            swapInterval: 50,
+            swapInterval: 20,
         });
         // eslint-disable-next-line no-console
         console.log(`Swap stats: ${JSON.stringify(result.swapStats)}`);
         const coldAccept = result.coldTrace.acceptanceRates.get('alignSubtree')!;
         // eslint-disable-next-line no-console
         console.log(`Cold chain alignSubtree: ${coldAccept.accepted}/${coldAccept.proposed} accepted`);
-        // 4 adjacent pairs → 3 swap-stats entries; each attempts numIterations/swapInterval - 1 swaps.
+        // 4 adjacent pairs → 3 swap-stats entries; each attempts ≈ numIterations/swapInterval swaps.
         expect(result.swapStats).toHaveLength(3);
         expect(result.swapStats[0].proposed).toBeGreaterThan(0);
         // Cold chain has internal acceptances even though it accepts fewer raw moves due to T=1 stiffness.
         expect(coldAccept.proposed).toBeGreaterThan(0);
-    }, 300000);
+    }, 30000);
 
     it('empty-history starting state: cold chain visits non-empty states via swaps', () => {
         const params = dnaParams(0.05, 0.07, 0.3);
@@ -115,15 +122,18 @@ describe('runReplicaMCMC', () => {
 
         const result = runReplicaMCMC(truthH, {
             seed: 300,
-            numIterations: 2000,
+            numIterations: 120,
             params,
             moveWeights: { alignSubtree: 1.0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0 },
             subtreeExpansionProb: 0.6,
             bandWidth: 12,
-            thinning: 50,
+            thinning: 25,
             logScaleBound: 0.0,
-            temperatures: [1, 2, 4, 8],
-            swapInterval: 50,
+            // Slightly tighter ladder than [1,2,4,8] so adjacent-temperature swaps
+            // accept often enough that `totalAccepted > 0` is reliable at this
+            // (small) iteration count — the assertion is "swaps accept at all".
+            temperatures: [1, 1.7, 2.9, 5],
+            swapInterval: 20,
         });
 
         // What we want to assert post-AS-H-R-fix: swaps happen and produce
@@ -149,5 +159,5 @@ describe('runReplicaMCMC', () => {
         }
         const totalAccepted = result.swapStats.reduce((sum, s) => sum + s.accepted, 0);
         expect(totalAccepted).toBeGreaterThan(0);
-    }, 600000);
+    }, 60000);
 });
