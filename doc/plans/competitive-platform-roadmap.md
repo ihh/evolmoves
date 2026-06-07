@@ -880,6 +880,40 @@ Doing F1/F3 in this shape *before* opening F5.5 to third
 parties ensures the contract is exercised by in-tree terms
 with full test coverage before external authors depend on it.
 
+#### Implementation notes (synthesis, 2026-06-07)
+
+Reconciling this design with the in-tree code and the replica-ladder
+parallelization plan:
+
+- **The `onHistoryProposed` injection seam is now stubbed in code.**
+  `ts/priors.ts` carries the optional `LogTargetTerm.onHistoryProposed` field
+  and a pure `applyHistoryProposedHooks(terms, oldState, proposedHistory, rng)
+  → { extra, logHR }` helper (walks terms in registration order, merges
+  `extraPatch`es copy-on-write, sums `logHR`).  It is a **no-op for every
+  current term** (none defines the hook) and is **not yet called from
+  `mcmc.ts`** — the structural moves still operate on `History`, not
+  `ChainState`.  `PruneGraft` / `PruneGraftAlign` carry a marked
+  FORWARD-COMPAT INJECTION POINT comment at their return showing exactly where
+  the call lands once they thread a `ChainState` (the F1.x refactor).
+- **Hastings accounting for dimension-changing moves (resolve + test at F3.4).**
+  When a move both CREATES and DESTROYS branches (SPR conserves the count but
+  swaps *which* branches exist), `onHistoryProposed.logHR` must include the
+  reverse move's proposal density of the auxiliary state it DESTROYS (e.g. the
+  rates on removed branches), not only `−log q` of the auxiliary state it
+  creates — the standard rjMCMC dimension-matching.  Worked example 3 above
+  shows the `−log q(new)` leg; the `+log q(removed)` leg (the reverse
+  proposal's density) must be added for detailed balance.  The existing
+  per-move HR-consistency tests, extended to cover the coupled state, are the
+  acceptance bar.
+- **Determinism.** The hook consumes `rng`, so the runner walks terms in fixed
+  registration order; RNG-replay diagnostics then reproduce augmented moves.
+- **Replica ladder.** The unit the ladder carries per rung is the whole
+  `ChainState` (history + `extra`), not just `History`
+  (`replica-ladder-parallelization.md` caveat 9).  `onHistoryProposed` fires on
+  MOVES (which change the history), never on a replica SWAP — a swap exchanges
+  states/labels and leaves each history intact — so the parallel ladder design
+  is orthogonal to this hook.
+
 ### F5.6 Adaptive operator scaling (S)
 Per Atchadé-Roberts-Rosenthal (cf. existing
 `AtchadeRobertsRosenthal2011` entry): adaptive during burn-in,

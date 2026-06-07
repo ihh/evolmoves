@@ -233,6 +233,34 @@ export interface LogTargetTerm {
         tree: Tree,
         extraSoFar: Map<string, StateSlot>,
     ): { branchLength?: BranchLengthMap };
+
+    /** Optional forward-compat hook (roadmap F5.5 "pure functions on
+     *  first-class state"): when a core topology/branch-structure move
+     *  (PruneGraft, PruneGraftAlign, NodeSlide, …) proposes a new
+     *  `History`, a state-expanding term may need to patch its own slots —
+     *  e.g. a relaxed clock sampling a fresh rate at a reattachment point.
+     *  Returns the patch to merge into `extra` and the log-Hastings
+     *  contribution to fold into the move's `logHR` before M-H acceptance.
+     *
+     *  Hastings accounting (nail down + test at F3.4): `logHR` must account
+     *  for the reverse move's proposal density of any auxiliary state the
+     *  forward move DESTROYS (branches removed), not only the forward
+     *  density of auxiliary state it CREATES (branches added) — the
+     *  standard rjMCMC dimension-matching.  The hook consumes `rng`, so the
+     *  runner must call it in a fixed (registration) order for RNG-replay
+     *  determinism.  Constraint-gating is automatic: a term is only loaded
+     *  when its `requiredConstraints` hold, so the hook never fires in a
+     *  mode where it doesn't apply.
+     *
+     *  NOT yet wired: the structural move kernels still operate on `History`
+     *  (not `ChainState`), so {@link applyHistoryProposedHooks} is the
+     *  tested injection point those moves will call once they thread a
+     *  `ChainState` (the F1.x refactor).  No in-tree term defines this yet. */
+    onHistoryProposed?(
+        oldState: ChainState,
+        proposedHistory: History,
+        rng: RandomNumberGenerator,
+    ): { extraPatch: Map<string, StateSlot>; logHR: Real };
 }
 
 // ============================================================================
@@ -259,6 +287,47 @@ export function termLogProbDelta(
 ): Real {
     if (terms.length === 0) return 0;
     return sumTermLogProbs(terms, newState) - sumTermLogProbs(terms, oldState);
+}
+
+/**
+ * Injection point for {@link LogTargetTerm.onHistoryProposed} (roadmap F5.5).
+ * When a core structural move proposes a new `History`, walk the terms,
+ * apply each one's `onHistoryProposed` patch to the extra-state, and sum the
+ * log-Hastings contributions the move must fold into its `logHR`.
+ *
+ * Returns the (possibly new) `extra` map and the summed `logHR`.  Copy-on-
+ * first-write: `oldState.extra` is never mutated, and when no term patches
+ * anything the SAME map reference is returned (no allocation).
+ *
+ * FORWARD-COMPAT STUB: no in-tree term defines `onHistoryProposed` yet (the
+ * relaxed clock will be the first — roadmap F3.4/F5.5), and the structural
+ * move kernels are not yet `ChainState`-aware, so this is not yet called from
+ * `mcmc.ts`.  It is the tested seam those moves will call once they thread a
+ * `ChainState`.  Until then it is a no-op for every existing term (all of
+ * which leave `onHistoryProposed` undefined): `logHR = 0`, `extra` unchanged.
+ *
+ * Terms are walked in `terms[]` (registration) order so the `rng` draws are
+ * deterministic for RNG-replay.
+ */
+export function applyHistoryProposedHooks(
+    terms: LogTargetTerm[],
+    oldState: ChainState,
+    proposedHistory: History,
+    rng: RandomNumberGenerator,
+): { extra: Map<string, StateSlot>; logHR: Real } {
+    let extra = oldState.extra;
+    let copied = false;
+    let logHR = 0;
+    for (const term of terms) {
+        if (!term.onHistoryProposed) continue;
+        const { extraPatch, logHR: dHR } = term.onHistoryProposed(oldState, proposedHistory, rng);
+        logHR += dHR;
+        if (extraPatch.size > 0) {
+            if (!copied) { extra = new Map(extra); copied = true; }
+            for (const [slotName, slot] of extraPatch) extra.set(slotName, slot);
+        }
+    }
+    return { extra, logHR };
 }
 
 /**
