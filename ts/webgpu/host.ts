@@ -274,6 +274,7 @@ export async function readBufferF32(
     await staging.mapAsync(GPUMapMode.READ);
     const arr = new Float32Array(staging.getMappedRange().slice(0));
     staging.unmap();
+    staging.destroy(); // deterministic free; don't lean on GC/FinalizationRegistry
     return arr;
 }
 
