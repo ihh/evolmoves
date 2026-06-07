@@ -256,11 +256,16 @@ export function emptyStorageBuffer(
     });
 }
 
-/** Read a `Float32Array` of `n` elements back from a storage buffer. */
+/** Read a `Float32Array` of `n` elements back from a storage buffer,
+ *  starting at `offsetElems` f32 elements into `buf` (default 0).  A small
+ *  `n` (e.g. the 3-float final DP cell) skips the multi-MB transfer that a
+ *  full-matrix readback would pay — the dominant cost of prob-only SMIDE
+ *  Forward calls (see dispatchers/smide.ts scalarOnly). */
 export async function readBufferF32(
     host: WebGPUHost,
     buf: GPUBuffer,
     n: number,
+    offsetElems: number = 0,
 ): Promise<Float32Array> {
     const size = n * 4;
     const staging = host.device.createBuffer({
@@ -269,7 +274,7 @@ export async function readBufferF32(
         usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
     });
     const encoder = host.device.createCommandEncoder({ label: 'readback' });
-    encoder.copyBufferToBuffer(buf, 0, staging, 0, size);
+    encoder.copyBufferToBuffer(buf, offsetElems * 4, staging, 0, size);
     host.queue.submit([encoder.finish()]);
     await staging.mapAsync(GPUMapMode.READ);
     const arr = new Float32Array(staging.getMappedRange().slice(0));

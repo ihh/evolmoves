@@ -153,7 +153,16 @@ function gpuFloat(v: number): number {
  *  banded/local build an exact per-(i,j,state) mask from MakeEnvelope
  *  (parity: run-smide-envelope-parity.ts).  Returns null when WGSL is
  *  unavailable or the workload is below the dispatch-amortisation
- *  threshold (per webgpu-port.md §8), so the caller falls back to WASM/TS. */
+ *  threshold (per webgpu-port.md §8), so the caller falls back to WASM/TS.
+ *
+ *  `scalarOnly`: when true, read back ONLY the final DP cell (3 floats)
+ *  rather than the whole (Lx+1)(Ly+1)×3 matrix.  This is the dominant cost
+ *  of prob-only callers (`logAlignNodesProb`, which reads just
+ *  `getLogF(Lx,Ly,E)`): the full-matrix readback is a multi-MB blocking
+ *  transfer (~3 ms at protein 300²) vs ~0.9 ms for 3 floats.  In this mode
+ *  the returned wrapper supports `getLogForward()` and `getLogF` at the
+ *  final cell / the (0,0) S boundary; any other cell access or `traceback()`
+ *  throws (those callers must pass scalarOnly=false). */
 export async function smideForwardWebGPU(
     jointHMM: TKF92JointPairHMM,
     x: LogProfile,
@@ -162,6 +171,7 @@ export async function smideForwardWebGPU(
     K: Integer,
     envCoords: PairwiseEnvelopeCoordinates,
     minLength: number = 64,
+    scalarOnly: boolean = false,
 ): Promise<SmideForwardLike | null> {
     const debug = typeof process !== 'undefined' && process.env.EVOLMOVES_DEBUG_WGSL === '1';
     if (debug) console.error(`[wgpu smide] entry Lx=${x.length} Ly=${y.length} K=${K} envCoords=${envCoords === null ? 'null' : 'present'}`);
@@ -255,6 +265,7 @@ export async function smideForwardWebGPU(
         for (let k = 0; k < alphabetSize; k++) yFlat[base + k] = y[j][k];
     }
     const logMatchSize = Math.max(1, Lx * Ly);
+    const _t1 = _PROF ? _pn() : 0; // after xOdds+yFlat
 
     // logDelTotal / logInsTotal — needed for getLogForward().
     let logDelTotal = 0;
@@ -276,6 +287,7 @@ export async function smideForwardWebGPU(
     // log_match values are computed on-GPU for ALL cells in [0,Lx)×[0,Ly);
     // out-of-band ones are simply never read by the gated row-scan, so no
     // band-limiting of the emission precompute is needed.)
+    const _t2 = _PROF ? _pn() : 0; // after del/ins totals
     const isFullEnvelope = K === Infinity && envCoords === null;
     const useMask = isFullEnvelope ? 0 : 1;
     let envMaskArr: Uint32Array;
@@ -294,6 +306,7 @@ export async function smideForwardWebGPU(
         }
     }
 
+    const _t3 = _PROF ? _pn() : 0; // after envMask build
     // Allocate dp buffer (NEG_INF-initialised).
     const dpSize = (Lx + 1) * (Ly + 1) * 3;
     const dpInit = new Float32Array(dpSize).fill(NEG_INF_F32);
@@ -358,8 +371,14 @@ export async function smideForwardWebGPU(
     host.queue.submit([enc.finish()]);
 
     const _tc = _PROF ? _pn() : 0;
-    const dpOut = await readBufferF32(host, dpBuf, dpSize);
-    if (_PROF) console.error(`[prof Lx=${Lx} Ly=${Ly} A=${alphabetSize}] precompute+bufs=${(_tb - _ta).toFixed(1)} dispatch(logmatch+rowscan)=${(_tc - _tb).toFixed(1)} readback=${(_pn() - _tc).toFixed(1)} ms`);
+    // Final DP cell base index (Lx, Ly, M).  scalarOnly reads just these 3
+    // floats (the E-normaliser source) instead of the whole matrix — the
+    // multi-MB full readback is the dominant cost of prob-only callers.
+    const lastCellBase = (Lx * (Ly + 1) + Ly) * 3;
+    const dpOut = scalarOnly
+        ? await readBufferF32(host, dpBuf, 3, lastCellBase)
+        : await readBufferF32(host, dpBuf, dpSize);
+    if (_PROF) console.error(`[prof Lx=${Lx} Ly=${Ly} A=${alphabetSize}${scalarOnly ? ' scalar' : ''}] xOdds=${(_t1 - _ta).toFixed(1)} delIns=${(_t2 - _t1).toFixed(1)} envMask=${(_t3 - _t2).toFixed(1)} bufs=${(_tb - _t3).toFixed(1)} | precompute+bufs=${(_tb - _ta).toFixed(1)} dispatch=${(_tc - _tb).toFixed(1)} readback=${(_pn() - _tc).toFixed(1)} ms`);
 
     // Deterministic GPU-buffer free: don't rely on GC/FinalizationRegistry to
     // reclaim per-proposal buffers (keeps GPU memory + GC churn flat across a
@@ -372,21 +391,23 @@ export async function smideForwardWebGPU(
     envMaskBuf.destroy();
     paramsBuf.destroy();
 
-    // SmideForwardLike implementation backed by the marshalled DP.
+    // SmideForwardLike implementation backed by the marshalled DP.  In
+    // scalarOnly mode `dpOut` holds ONLY the 3-float final cell (index 0/1/2
+    // = M/I/D); otherwise it is the full matrix and dpIdx addresses it.
     const dpIdx = (i: number, j: number, s: number): number =>
         (i * (Ly + 1) + j) * 3 + s;
+    const fmFinal = gpuFloat(dpOut[scalarOnly ? 0 : lastCellBase + 0]);
+    const fiFinal = gpuFloat(dpOut[scalarOnly ? 1 : lastCellBase + 1]);
+    const fdFinal = gpuFloat(dpOut[scalarOnly ? 2 : lastCellBase + 2]);
 
     const logForwardInternal = (() => {
         // Sum over M/I/D at (Lx, Ly), each with their E-transition.
         // Plus S→E shortcut when both are 0.
         const lt = logTrans;
-        const fm = gpuFloat(dpOut[dpIdx(Lx, Ly, 0)]);
-        const fi = gpuFloat(dpOut[dpIdx(Lx, Ly, 1)]);
-        const fd = gpuFloat(dpOut[dpIdx(Lx, Ly, 2)]);
         const terms = [
-            fm + lt[SmideStateIndex.SmideStateM][SmideStateIndex.SmideStateE],
-            fi + lt[SmideStateIndex.SmideStateI][SmideStateIndex.SmideStateE],
-            fd + lt[SmideStateIndex.SmideStateD][SmideStateIndex.SmideStateE],
+            fmFinal + lt[SmideStateIndex.SmideStateM][SmideStateIndex.SmideStateE],
+            fiFinal + lt[SmideStateIndex.SmideStateI][SmideStateIndex.SmideStateE],
+            fdFinal + lt[SmideStateIndex.SmideStateD][SmideStateIndex.SmideStateE],
         ];
         if (Lx === 0 && Ly === 0) {
             terms.push(lt[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateE]);
@@ -394,9 +415,32 @@ export async function smideForwardWebGPU(
         return lse(terms);
     })();
 
+    const finalCellMID = (state: SmideStateIndex): Real =>
+        state === SmideStateIndex.SmideStateM ? fmFinal
+            : state === SmideStateIndex.SmideStateI ? fiFinal : fdFinal;
+
     const wrapper: SmideForwardLike = {
         getLogF(i: Integer, j: Integer, state: SmideStateIndex): Real {
             if (i < 0 || i > Lx || j < 0 || j > Ly) return -Infinity;
+            if (scalarOnly) {
+                // Only the final cell (M/I/D/E) and the (0,0) S boundary are
+                // recoverable from a 3-float readback.
+                switch (state) {
+                    case SmideStateIndex.SmideStateS:
+                        return i === 0 && j === 0 ? 0 : -Infinity;
+                    case SmideStateIndex.SmideStateE:
+                        return i === Lx && j === Ly ? logForwardInternal : -Infinity;
+                    case SmideStateIndex.SmideStateM:
+                    case SmideStateIndex.SmideStateI:
+                    case SmideStateIndex.SmideStateD:
+                        if (i === Lx && j === Ly) return finalCellMID(state);
+                        throw new Error(
+                            'smideForwardWebGPU(scalarOnly): only final-cell / (0,0) getLogF is available; pass scalarOnly=false for arbitrary cells',
+                        );
+                    default:
+                        return -Infinity;
+                }
+            }
             switch (state) {
                 case SmideStateIndex.SmideStateS:
                     return i === 0 && j === 0 ? 0 : -Infinity;
@@ -416,6 +460,11 @@ export async function smideForwardWebGPU(
             return logForwardInternal + logDelTotal + logInsTotal;
         },
         traceback(rng: RandomNumberGenerator): { path: StatePath; logProb: Real } {
+            if (scalarOnly) {
+                throw new Error(
+                    'smideForwardWebGPU(scalarOnly): traceback unavailable; pass scalarOnly=false',
+                );
+            }
             return smideTraceback(
                 Lx,
                 Ly,
