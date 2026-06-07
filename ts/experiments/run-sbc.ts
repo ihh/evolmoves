@@ -27,8 +27,9 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
+import { fileURLToPath } from 'url';
 import { TKF92Params } from '../tkf';
-import { DenseRateMatrix } from '../submat';
+import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { parseNewick, Tree, Node, BranchLengthMap } from '../tree';
 import { NodeNameMap } from '../msa';
@@ -57,7 +58,13 @@ interface SBCRunConfig {
     mu: number;
     r: number;
     alphabet: 'DNA' | 'AA' | string[]; // string[] for custom alphabets
-    /** Off-diagonal substitution rate (Jukes-Cantor-style flat matrix). */
+    /** Substitution model.  'jc' (default) = flat Jukes-Cantor matrix at
+     *  `subRate`.  'lg' = the empirical LG amino-acid matrix + its equilibrium
+     *  frequencies (from ts/__tests__/__data__/lg.json); requires `alphabet:
+     *  'AA'` and ignores `subRate`.  Single site class either way (nClasses=1). */
+    subModel?: 'jc' | 'lg';
+    /** Off-diagonal substitution rate (Jukes-Cantor-style flat matrix).  Ignored
+     *  when `subModel: 'lg'`. */
     subRate: number;
 
     // Topology prior: a list of Newick strings to draw uniformly from.
@@ -144,6 +151,33 @@ function jcRateMatrix(alphabet: Alphabet, rate: number): DenseRateMatrix {
     return Q;
 }
 
+/** Empirical LG amino-acid rate matrix + equilibrium, from the canonical
+ *  fixture (ts/__tests__/__data__/lg.json — the same one recovery.ts uses), a
+ *  single dense matrix (nClasses=1).  Re-homed onto the caller's `alphabet`
+ *  (must be the 20 AA in LG order, case-insensitive) so the matrix's mapping is
+ *  consistent with the rest of the SBC pipeline. */
+function lgRateMatrix(alphabet: Alphabet): DenseRateMatrix {
+    // run-sbc.ts is ts/experiments/run-sbc.ts → ../__tests__/__data__/lg.json.
+    const lgPath = path.join(
+        path.dirname(fileURLToPath(import.meta.url)), '..', '__tests__', '__data__', 'lg.json');
+    const lgJson = JSON.parse(fs.readFileSync(lgPath, 'utf-8'));
+    const lgAlph: string[] = (lgJson.alphabet as string).split('');
+    if (lgAlph.length !== alphabet.length
+        || !lgAlph.every((s, i) => s.toUpperCase() === alphabet[i].toUpperCase())) {
+        throw new Error(
+            `subModel 'lg' requires alphabet matching the LG fixture order `
+            + `("${lgJson.alphabet}"); got "${alphabet.join('')}"`);
+    }
+    const built = denseRateMatrixFromJSON(lgJson);
+    const m = built.getMatrix().toArray() as number[][];
+    const Q = new DenseRateMatrix(createDummyAlphabetMapping(alphabet), built.getEqmProbs());
+    for (let i = 0; i < alphabet.length; i++) for (let j = 0; j < alphabet.length; j++) {
+        if (i !== j) Q.setRate(i, j, m[i][j]);
+    }
+    Q.setNegativeDiagonal();
+    return Q;
+}
+
 function resolveAlphabet(spec: 'DNA' | 'AA' | string[]): Alphabet {
     if (Array.isArray(spec)) return spec;
     if (spec === 'DNA') return ['A', 'C', 'G', 'T'];
@@ -181,7 +215,9 @@ async function main() {
     );
 
     const alphabet = resolveAlphabet(cfg.alphabet);
-    const sub = jcRateMatrix(alphabet, cfg.subRate);
+    const sub = cfg.subModel === 'lg'
+        ? lgRateMatrix(alphabet)
+        : jcRateMatrix(alphabet, cfg.subRate);
     const params: TKF92Params = { sub, indel: { lambda: cfg.lambda, mu: cfg.mu, r: cfg.r } };
     const topologies = cfg.topologyNewicks.map(parseTopology);
     if (topologies.length === 0) {
