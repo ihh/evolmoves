@@ -1,6 +1,6 @@
 # Lambda status
 
-_Last updated: 2026-06-07T15:58Z_
+_Last updated: 2026-06-07T16:49Z_
 
 ## Current status (2026-06-07): GPU finalization complete
 
@@ -21,6 +21,13 @@ pushed; all validated (npm test 462/462; scripts/test-gpu.sh 14/14):
 GPU is full-envelope only (banded/local → WASM band-compact).  The GPU
 linear-space strips exist + are parity-tested but are NOT wired into the proposal
 path (needs an async traceback) — deferred.
+
+**Parallelism wrap-up plan (post-compaction, START HERE):**
+`doc/plans/parallelism-wrapup-post-compaction.md` consolidates the remaining
+parallelism builds for a fresh context — #21 (ladder), #22 (GPU linspace on the
+proposal path), #11 (strip-kernel perf), each turnkey-specced with acceptance
+bars + a before-V3 checklist.  #20 force-CPU is DONE; the campaign defaults to it.
+None of the three blocks V3 (V3 runs CPU-forced).
 
 ## Note for Ada — replica-ladder parallelization (when to parallelize, when not)
 
