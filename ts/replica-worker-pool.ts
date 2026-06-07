@@ -85,6 +85,18 @@ export class ReplicaWorkerPool {
             this.config.initialHistory, undefined, this.alphabet);
         let readyCount = 0;
         const readyPromise = new Promise<void>((resolve, reject) => {
+            // Convert a silent worker-startup hang into a loud error.  Startup
+            // (tsx register + WASM load) is run-length-independent and takes a
+            // few seconds even loaded; 60 s is a generous ceiling.  unref() so
+            // the timer itself never keeps the process alive.
+            const timer = setTimeout(() => reject(new Error(
+                `replica-worker-pool: only ${readyCount}/${this.N} workers became ready `
+                + `within 60s (worker startup hang?)`)), 60_000);
+            if (typeof (timer as { unref?: () => void }).unref === 'function') {
+                (timer as { unref: () => void }).unref();
+            }
+            const settleResolve = () => { clearTimeout(timer); resolve(); };
+            const settleReject = (e: Error) => { clearTimeout(timer); reject(e); };
             for (let w = 0; w < this.N; w++) {
                 const workerData: ReplicaWorkerData = {
                     workerId: w,
@@ -98,24 +110,36 @@ export class ReplicaWorkerPool {
                 const worker = new Worker(bootPath, { workerData });
                 worker.on('message', (reply: ReplicaWorkerReply) => {
                     if (reply.type === 'ready') {
-                        if (++readyCount === this.N) resolve();
+                        if (++readyCount === this.N) settleResolve();
                         return;
                     }
                     this.onReply(reply);
                 });
                 worker.on('error', (err: Error) => {
                     this.fail(err);
-                    reject(err);
+                    settleReject(err);  // no-op once readyPromise has settled
                 });
                 worker.on('exit', (code: number) => {
                     if (!this.shuttingDown && code !== 0) {
-                        this.fail(new Error(`rung worker ${w} exited with code ${code}`));
+                        const e = new Error(`rung worker ${w} exited with code ${code}`);
+                        this.fail(e);
+                        settleReject(e);  // unblocks init if a worker dies during startup
                     }
                 });
                 this.workers.push(worker);
             }
         });
-        await readyPromise;
+        try {
+            await readyPromise;
+        } catch (e) {
+            // Pool creation is outside the caller's try/finally, so terminate any
+            // workers spawned before the failure here — otherwise they leak and
+            // keep the event loop alive (process won't exit).
+            this.shuttingDown = true;
+            await Promise.all(this.workers.map(w => w.terminate().catch(() => undefined)));
+            this.workers = [];
+            throw e;
+        }
     }
 
     private fail(err: Error): void {
