@@ -138,7 +138,15 @@ export async function tryGetHost(): Promise<WebGPUHost | null> {
         // Default device limits suffice: the SMIDE kernel uses a fixed
         // 256-thread workgroup (the default maxComputeInvocationsPerWorkgroup)
         // and sweeps arbitrary-length rows in 256-column chunks.
-        const device = await adapter.requestDevice({ label: 'evolmoves-ts-wgpu' });
+        // Request the 'subgroups' feature when the adapter exposes it: the
+        // SMIDE row-scan has a subgroup fast path (smide_forward_rowscan_sg.wgsl)
+        // that replaces the barrier-synced Hillis-Steele I-recurrence scan with
+        // register-based subgroup shuffles.  Falls back to the portable
+        // barrier kernel when absent (browser/other GPUs).  Detected downstream
+        // via `device.features.has('subgroups')`.
+        const requiredFeatures: GPUFeatureName[] = [];
+        if (adapter.features.has('subgroups')) requiredFeatures.push('subgroups' as GPUFeatureName);
+        const device = await adapter.requestDevice({ label: 'evolmoves-ts-wgpu', requiredFeatures });
         if (debug) console.error('[wgpu host] device label:', device.label);
         cachedHost = { device, queue: device.queue };
         if (!isBrowser()) patchProcessExitForCleanGpuTeardown();

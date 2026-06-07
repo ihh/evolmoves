@@ -49,6 +49,15 @@ interface PipelineCacheEntry {
 
 const pipelineCache: WeakMap<GPUDevice, PipelineCacheEntry> = new WeakMap();
 
+/** Choose the subgroup row-scan fast path when the device exposes the
+ *  'subgroups' feature (validated cell-for-cell by the parity suite).  The
+ *  env escape hatch EVOLMOVES_DISABLE_SUBGROUPS=1 forces the portable barrier
+ *  kernel (debugging / hosts whose subgroup impl misbehaves). */
+function useSubgroupKernel(host: WebGPUHost): boolean {
+    if (typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_SUBGROUPS === '1') return false;
+    return host.device.features.has('subgroups');
+}
+
 async function getCachedPipeline(
     host: WebGPUHost,
     lx: number,
@@ -56,8 +65,10 @@ async function getCachedPipeline(
 ): Promise<GPUComputePipeline> {
     let entry = pipelineCache.get(host.device);
     if (!entry) {
-        const shaderCode = await loadShaderAsync('smide_forward_rowscan.wgsl');
-        const module = host.device.createShaderModule({ label: 'smide-rowscan', code: shaderCode });
+        const sg = useSubgroupKernel(host);
+        const shaderFile = sg ? 'smide_forward_rowscan_sg.wgsl' : 'smide_forward_rowscan.wgsl';
+        const shaderCode = await loadShaderAsync(shaderFile);
+        const module = host.device.createShaderModule({ label: sg ? 'smide-rowscan-sg' : 'smide-rowscan', code: shaderCode });
         entry = { module, pipelines: new Map() };
         pipelineCache.set(host.device, entry);
     }
