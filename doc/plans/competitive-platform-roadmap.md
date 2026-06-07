@@ -316,6 +316,38 @@ Hastings-ratio terms.  Validating this hook with the relaxed
 clock as the first non-trivial user is a deliberate F3-stage
 milestone before F5.5 opens to external plugins.
 
+**Auxiliary-rate proposal distribution: UCLN vs autocorrelated.**
+The choice of `q` inside `onHistoryProposed` depends on the
+clock model.  Under **UCLN** (iid lognormal per-branch),
+adjacent-branch rates are independent under the prior, so
+drawing a new branch's rate from the marginal prior is
+*Gibbs-optimal*: the proposal density exactly matches the
+target factor for that auxiliary, and the rate piece of the
+M-H ratio reduces to 1 by construction (the prior-cancellation
+shown in F5.5 worked example 3).  Acceptance for the move
+becomes governed by the topology piece alone — the principled
+behaviour, and what BEAST's continuous-rate IGR-style clocks
+implement.  (BEAST's *default* UCLN further discretises rates
+into N quantile categories per Drummond & Suchard 2008 and
+sidesteps the question by permuting category assignments via
+separate operators rather than resampling on topology change;
+the continuous-rate version here is closer to MrBayes' IGR and
+to BEAST 2's continuous-rate parameterisations.)  Under
+**autocorrelated clocks** (Kishino & Thorne 2001; Thorne-Kishino
+BM-on-log-rate; PhyloBayes' autocorrelated lognormal;
+MULTIDIVTIME), the prior couples rates at adjacent
+nodes/branches, so the marginal prior on a new node's rate is
+much broader than the conditional given its neighbours.
+Sampling from the marginal prior would tank acceptance.  The
+principled `q` is the **Brownian-bridge full conditional** at
+the new interior node — Gaussian (in log-rate) with mean
+weighted by the bridge times `(t_mid − t_parent)/(t_child −
+t_parent)` and variance reduced accordingly.  This is
+Gibbs-optimal under the autocorrelated prior, restoring the
+same cancellation property in F5.5 worked example 3.  Either
+way the architecture is unchanged: only the inner `q` and the
+matching target factor differ.
+
 ### F3.5 Tip-dating (S–M, on top of F3.1–F3.4)
 Per-sequence sampling dates in the input. For FBD, fossil
 sequences without molecular data (morphological-character-only
@@ -745,6 +777,19 @@ own slot and contributes the corresponding Hastings density.
 The core SPR / SPRA kernel in `mcmc.ts` stays agnostic about
 which plugins are loaded.
 
+The example as written is the **UCLN (iid lognormal per-branch
+rate) case** — adjacent-branch rates are independent under the
+prior, so the Gibbs-optimal auxiliary proposal is to sample new
+rates from the marginal prior itself.  The autocorrelated
+relaxed-clock case (Kishino & Thorne 2001; Thorne-Kishino BM in
+log-rate; PhyloBayes-style autocorrelated lognormal) needs the
+*conditional* prior given the rates at the surrounding endpoints
+— typically the Brownian-bridge full conditional `log r_mid |
+log r_parent, log r_child, t_parent, t_mid, t_child ∼
+Normal(weighted mean, reduced variance)`.  The architecture is
+the same; only the inner `q` changes.  See F3.4 for the
+distinction.
+
 ```ts
 function uclnRelaxedClock(sigma: Real): LogTargetTerm {
   return {
@@ -777,19 +822,29 @@ function uclnRelaxedClock(sigma: Real): LogTargetTerm {
       const newBranches = setDiff(proposedHistory.tree, oldState.history.tree);
       const removed     = setDiff(oldState.history.tree, proposedHistory.tree);
       const newRates = new Map(oldRates);
-      for (const b of removed) newRates.delete(b);
       let logHRcontrib = 0;
+
+      // Reverse-move proposal density of the auxiliary rates that
+      // are DESTROYED in the forward move (i.e. would have to be
+      // re-sampled by the reverse SPR to recreate the removed
+      // branches).  Enters logHR with a plus sign.
+      for (const b of removed) {
+        const rOld = oldRates.get(b)!;
+        logHRcontrib += logLognormalPdf(rOld, 0, sigma);
+        newRates.delete(b);
+      }
+
+      // Forward-move proposal density of the auxiliary rates that
+      // are CREATED at new branches.  Enters logHR with a minus
+      // sign.  Together with the +log q(removed) leg above this is
+      // the standard Green (1995) rjMCMC accounting for an
+      // auxiliary-variable embedding.
       for (const b of newBranches) {
         const r = sampleLognormal(0, sigma, rng);
         newRates.set(b, r);
-        // Forward proposal density of the auxiliary rate at the
-        // new branch enters logHR with a minus sign; the reverse
-        // move's analogous density enters with a plus sign and
-        // is supplied by the reverse-direction call.  Net effect
-        // mirrors the standard rjMCMC accounting for auxiliary
-        // variables created/destroyed under dimension change.
         logHRcontrib -= logLognormalPdf(r, 0, sigma);
       }
+
       const patch = new Map<string, StateSlot>();
       patch.set('clock.branchRates', { kind: 'RealMap', value: newRates });
       return { extraPatch: patch, logHR: logHRcontrib };
@@ -803,6 +858,25 @@ topology, walks the registered terms and calls
 `onHistoryProposed` on each, accumulating `extraPatch`es into
 the proposed `state.extra` and summing `logHR` contributions
 into the operator's returned `logHR`.
+
+**Prior-cancellation property (a sanity check, not an
+assumption).**  Because the UCLN auxiliary is drawn from the
+*marginal prior itself*, the rate piece of the M-H ratio cancels
+exactly with the target ratio the runner adds:
+
+- Target gain from new branches: `+Σ_{b ∈ A} log p_Lognormal(r_b^new)`
+- Target loss from removed branches: `−Σ_{b ∈ B} log p_Lognormal(r_b^old)`
+- `onHistoryProposed.logHR` (above): `+Σ_{b ∈ B} log p_Lognormal(r_b^old) − Σ_{b ∈ A} log p_Lognormal(r_b^new)`
+
+Sum: zero.  The acceptance probability reduces to the topology
+piece alone (the core SPR's `logHR`), which is the principled
+Gibbs-from-prior behaviour for UCLN.  This is exactly the
+identity the per-move HR-consistency test should check, and is
+the acceptance bar referenced in the F3.4 milestone.  An
+autocorrelated clock with `q` = Brownian-bridge conditional
+satisfies the analogous cancellation against the conditional
+prior — the structural identity is the same, only the `q` and
+the matching target factor change.
 
 #### Comparison
 
@@ -895,16 +969,21 @@ parallelization plan:
   `ChainState`.  `PruneGraft` / `PruneGraftAlign` carry a marked
   FORWARD-COMPAT INJECTION POINT comment at their return showing exactly where
   the call lands once they thread a `ChainState` (the F1.x refactor).
-- **Hastings accounting for dimension-changing moves (resolve + test at F3.4).**
-  When a move both CREATES and DESTROYS branches (SPR conserves the count but
-  swaps *which* branches exist), `onHistoryProposed.logHR` must include the
-  reverse move's proposal density of the auxiliary state it DESTROYS (e.g. the
-  rates on removed branches), not only `−log q` of the auxiliary state it
-  creates — the standard rjMCMC dimension-matching.  Worked example 3 above
-  shows the `−log q(new)` leg; the `+log q(removed)` leg (the reverse
-  proposal's density) must be added for detailed balance.  The existing
-  per-move HR-consistency tests, extended to cover the coupled state, are the
-  acceptance bar.
+- **Hastings accounting for dimension-changing moves — RESOLVED 2026-06-07
+  (test still at F3.4).**  When a move both CREATES and DESTROYS branches (SPR
+  conserves the count but swaps *which* branches exist),
+  `onHistoryProposed.logHR` must include the reverse move's proposal density
+  of the auxiliary state it DESTROYS (e.g. the rates on removed branches),
+  not only `−log q` of the auxiliary state it creates — the standard rjMCMC
+  dimension-matching.  Worked example 3 above now carries both legs (`+log
+  q(removed)` and `−log q(new)`), together with a prior-cancellation sanity
+  check that the rate piece of the M-H ratio collapses to zero against the
+  target's `Σ log p_Lognormal` contributions — the principled
+  Gibbs-from-prior behaviour for UCLN, and the identity the F3.4 per-move
+  HR-consistency test will check.  F3.4 also distinguishes UCLN (iid;
+  marginal-prior auxiliary is Gibbs-optimal) from autocorrelated clocks
+  (Kishino-Thorne and friends; the Gibbs-optimal `q` is the Brownian-bridge
+  *conditional* given neighbouring rates) — same architecture, different `q`.
 - **Determinism.** The hook consumes `rng`, so the runner walks terms in fixed
   registration order; RNG-replay diagnostics then reproduce augmented moves.
 - **Replica ladder.** The unit the ladder carries per rung is the whole
