@@ -201,7 +201,12 @@ the profiled sizes. **Effort:** S–M. Lowest priority of the three (perf only).
 - [x] Force-CPU for the swarm (#20) — done; campaign defaults to it.
 - [x] GPU findings doc + prototype cleanup — done (`edadc81`).
 - [x] Plugin-state seam reconciled with the other agent (`e4d417d`).
-- [ ] #21 ladder parallelism (this doc).
+- [x] **#21 ladder parallelism — DONE 2026-06-07.**  `rungConcurrency` knob +
+      persistent worker pool (model b) + `tkf-params-codec` + determinism script
+      (bit-identical to serial, 2 seeds/ladders incl. PG/NNI-heavy).  Campaign
+      stays serial (`rungConcurrency=1`); the feature is for few-replicate
+      deep-ladder production.  See `replica-ladder-parallelization.md` §"What
+      shipped".
 - [ ] #22 GPU linspace on the proposal path (this doc).
 - [ ] #11 strip-kernel perf (this doc; optional before V3).
 
