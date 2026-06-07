@@ -13,6 +13,7 @@
 import {
     tryGetHost,
     storageBuffer,
+    emptyStorageBuffer,
     uniformBuffer,
     readBufferF32,
     loadShaderAsync,
@@ -73,6 +74,52 @@ async function getCachedPipeline(
                 // the row in 256-column chunks (multi-block scan), so Ly is
                 // unbounded — only LX, LY are baked as override constants.
                 constants: { LX: lx, LY: ly },
+            },
+        });
+        entry.pipelines.set(key, pipeline);
+    }
+    return pipeline;
+}
+
+// ------------------------------------------------------------
+// log_match precompute pipeline cache (smide_logmatch.wgsl)
+// ------------------------------------------------------------
+// The O(Lx·Ly·A) emission log-sum-exp used to run host-side in JS and
+// dominated the WGSL Forward wall-clock (bench-smide.ts).  It now runs as
+// a separate GPU pass before the row-scan.  Keyed by (Lx, Ly, A) — the
+// override constants baked at pipeline creation (A is constant per model
+// but included for correctness across alphabets).
+
+interface LogMatchPipelineCacheEntry {
+    module: GPUShaderModule;
+    pipelines: Map<string, GPUComputePipeline>;
+}
+
+const logMatchPipelineCache: WeakMap<GPUDevice, LogMatchPipelineCacheEntry> = new WeakMap();
+
+async function getCachedLogMatchPipeline(
+    host: WebGPUHost,
+    lx: number,
+    ly: number,
+    a: number,
+): Promise<GPUComputePipeline> {
+    let entry = logMatchPipelineCache.get(host.device);
+    if (!entry) {
+        const shaderCode = await loadShaderAsync('smide_logmatch.wgsl');
+        const module = host.device.createShaderModule({ label: 'smide-logmatch', code: shaderCode });
+        entry = { module, pipelines: new Map() };
+        logMatchPipelineCache.set(host.device, entry);
+    }
+    const key = `${lx},${ly},${a}`;
+    let pipeline = entry.pipelines.get(key);
+    if (!pipeline) {
+        pipeline = host.device.createComputePipeline({
+            label: `smide-logmatch-pipeline-${key}`,
+            layout: 'auto',
+            compute: {
+                module: entry.module,
+                entryPoint: 'main',
+                constants: { LX: lx, LY: ly, A: a },
             },
         });
         entry.pipelines.set(key, pipeline);
@@ -181,32 +228,33 @@ export async function smideForwardWebGPU(
         return mx + Math.log(s);
     }
 
-    // xOdds[i][k] = lse_b(x[i][b] + logOdds[b][k]).
-    const xOdds: number[][] = [];
+    // xOdds[i][k] = lse_b(x[i][b] + logOdds[b][k]).  Kept host-side (f64) for
+    // the alphabet reduction's precision, then flattened to f32 and uploaded.
+    // The EXPENSIVE part — log_match[i,j] = lse_k(xOdds[i][k] + y[j][k]),
+    // O(Lx·Ly·A) — is no longer computed here: it ran in interpreted JS and
+    // dominated the WGSL Forward wall-clock (100–800% of it at protein scale;
+    // see bench-smide.ts).  It now runs ON-GPU (smide_logmatch.wgsl) as a
+    // pass before the row-scan.  Upload is xOdds (Lx·A) + y (Ly·A), far
+    // smaller than the Lx·Ly log_match matrix it replaces.
+    const xOddsFlat = new Float32Array(Math.max(1, Lx * alphabetSize));
     for (let i = 0; i < Lx; i++) {
-        const row: number[] = [];
+        const base = i * alphabetSize;
         for (let k = 0; k < alphabetSize; k++) {
-            const terms: number[] = [];
-            for (let b = 0; b < alphabetSize; b++) terms.push(x[i][b] + logOdds[b][k]);
-            row.push(lse(terms));
+            let mx = -Infinity;
+            for (let b = 0; b < alphabetSize; b++) { const t = x[i][b] + logOdds[b][k]; if (t > mx) mx = t; }
+            if (mx === -Infinity) { xOddsFlat[base + k] = NEG_INF_F32; continue; }
+            let s = 0;
+            for (let b = 0; b < alphabetSize; b++) s += Math.exp(x[i][b] + logOdds[b][k] - mx);
+            xOddsFlat[base + k] = mx + Math.log(s);
         }
-        xOdds.push(row);
     }
-
-    // log_match[i, j] = lse_k(xOdds[i][k] + y[j][k]).  Filled below, FUSED with
-    // the envelope-mask build so the O(A) lse runs ONLY on in-band M cells
-    // (banded/local) instead of the full Lx*Ly matrix — this was the dominant
-    // cost for protein forwards.  Inlined (no per-cell terms array).
+    // Descendant profile y, flattened to f32 (Ly·A) for the GPU log_match pass.
+    const yFlat = new Float32Array(Math.max(1, Ly * alphabetSize));
+    for (let j = 0; j < Ly; j++) {
+        const base = j * alphabetSize;
+        for (let k = 0; k < alphabetSize; k++) yFlat[base + k] = y[j][k];
+    }
     const logMatchSize = Math.max(1, Lx * Ly);
-    const logMatch = new Float32Array(logMatchSize);
-    const lseXY = (xo: number[], yj: number[]): number => {
-        let mx = -Infinity;
-        for (let k = 0; k < alphabetSize; k++) { const t = xo[k] + yj[k]; if (t > mx) mx = t; }
-        if (mx === -Infinity) return NEG_INF_F32;
-        let s = 0;
-        for (let k = 0; k < alphabetSize; k++) s += Math.exp(xo[k] + yj[k] - mx);
-        return mx + Math.log(s);
-    };
 
     // logDelTotal / logInsTotal — needed for getLogForward().
     let logDelTotal = 0;
@@ -224,32 +272,24 @@ export async function smideForwardWebGPU(
 
     // #158 envelope mask.  Full envelope ⇒ use_mask=0 + a dummy buffer the
     // kernel never reads.  Banded/local ⇒ build the per-(i,j,state) mask from
-    // the real envelope so GPU gating is exactly the TS recurrence's.
+    // the real envelope so GPU gating is exactly the TS recurrence's.  (The
+    // log_match values are computed on-GPU for ALL cells in [0,Lx)×[0,Ly);
+    // out-of-band ones are simply never read by the gated row-scan, so no
+    // band-limiting of the emission precompute is needed.)
     const isFullEnvelope = K === Infinity && envCoords === null;
     const useMask = isFullEnvelope ? 0 : 1;
     let envMaskArr: Uint32Array;
     if (isFullEnvelope) {
         envMaskArr = new Uint32Array(3); // dummy; unused when use_mask=0
-        // Every M cell visited ⇒ fill the whole logMatch.
-        for (let i = 0; i < Lx; i++) {
-            const xo = xOdds[i];
-            for (let j = 0; j < Ly; j++) logMatch[i * Ly + j] = lseXY(xo, y[j]);
-        }
     } else {
         const env = MakeEnvelope(Lx, Ly, jointHMM, guidepair, K, envCoords);
         envMaskArr = new Uint32Array((Lx + 1) * (Ly + 1) * 3);
         for (let i = 0; i <= Lx; i++) {
             for (let j = 0; j <= Ly; j++) {
                 const base = (i * (Ly + 1) + j) * 3;
-                const mVis = env.visits(i, j, SmideStateIndex.SmideStateM) ? 1 : 0;
-                envMaskArr[base + 0] = mVis;
+                envMaskArr[base + 0] = env.visits(i, j, SmideStateIndex.SmideStateM) ? 1 : 0;
                 envMaskArr[base + 1] = env.visits(i, j, SmideStateIndex.SmideStateI) ? 1 : 0;
                 envMaskArr[base + 2] = env.visits(i, j, SmideStateIndex.SmideStateD) ? 1 : 0;
-                // The kernel reads log_match[i-1][j-1] ONLY for visited M cells,
-                // so fill exactly those — band-limiting the O(A) lse.
-                if (mVis === 1 && i >= 1 && j >= 1) {
-                    logMatch[(i - 1) * Ly + (j - 1)] = lseXY(xOdds[i - 1], y[j - 1]);
-                }
             }
         }
     }
@@ -259,15 +299,29 @@ export async function smideForwardWebGPU(
     const dpInit = new Float32Array(dpSize).fill(NEG_INF_F32);
     const dpBuf = storageBuffer(host, 'smide-dp', dpInit);
     const logTransBuf = storageBuffer(host, 'smide-log-trans', logTransFlat);
-    const logMatchBuf = storageBuffer(host, 'smide-log-match', logMatch);
+    // log_match is the GPU-resident output of smide_logmatch.wgsl (Pass A,
+    // below) — allocate empty; the kernel writes every cell.
+    const logMatchBuf = emptyStorageBuffer(host, 'smide-log-match', logMatchSize * 4);
+    const xOddsBuf = storageBuffer(host, 'smide-xodds', xOddsFlat);
+    const yProfBuf = storageBuffer(host, 'smide-yprof', yFlat);
     const envMaskBuf = storageBuffer(host, 'smide-envmask', envMaskArr);
 
     const pipeline = await getCachedPipeline(host, Lx, Ly);
+    const lmPipeline = await getCachedLogMatchPipeline(host, Lx, Ly, alphabetSize);
 
     const _tb = _PROF ? _pn() : 0;
-    // Single dispatch: the kernel's one workgroup sweeps ALL rows internally
-    // (one queue.submit instead of Lx+1).  params carries only use_mask now;
-    // padded to 16 bytes for uniform-buffer alignment.
+    // Pass A (smide_logmatch.wgsl): fill log_match[Lx×Ly] on-GPU from xOdds, y.
+    const lmBg = host.device.createBindGroup({
+        label: 'smide-lm-bg',
+        layout: lmPipeline.getBindGroupLayout(0),
+        entries: [
+            { binding: 0, resource: { buffer: xOddsBuf } },
+            { binding: 1, resource: { buffer: yProfBuf } },
+            { binding: 2, resource: { buffer: logMatchBuf } },
+        ],
+    });
+    // Pass B (row-scan): one workgroup sweeps ALL rows internally (one
+    // queue.submit).  params carries only use_mask, padded to 16 bytes.
     const paramsBuf = uniformBuffer(host, 'smide-params', new Uint32Array([useMask, 0, 0, 0]));
     const bg = host.device.createBindGroup({
         label: 'smide-bg',
@@ -281,18 +335,31 @@ export async function smideForwardWebGPU(
         ],
     });
     const enc = host.device.createCommandEncoder({ label: 'smide-enc' });
+    // Pass A: log_match precompute.  Skipped when degenerate (Lx==0 || Ly==0):
+    // no M cells exist, the row-scan never reads log_match, and a
+    // dispatchWorkgroups(0) would be invalid.  Separate compute passes in one
+    // encoder are implicitly ordered with a memory barrier, so A's writes are
+    // visible to B's reads with no explicit barrier.
+    if (Lx > 0 && Ly > 0) {
+        const passA = enc.beginComputePass({ label: 'smide-lm-pass' });
+        passA.setPipeline(lmPipeline);
+        passA.setBindGroup(0, lmBg);
+        passA.dispatchWorkgroups(Math.ceil((Lx * Ly) / 256), 1, 1);
+        passA.end();
+    }
+    // Pass B: row-scan.
     {
-        const pass = enc.beginComputePass({ label: 'smide-pass' });
-        pass.setPipeline(pipeline);
-        pass.setBindGroup(0, bg);
-        pass.dispatchWorkgroups(1, 1, 1);
-        pass.end();
+        const passB = enc.beginComputePass({ label: 'smide-pass' });
+        passB.setPipeline(pipeline);
+        passB.setBindGroup(0, bg);
+        passB.dispatchWorkgroups(1, 1, 1);
+        passB.end();
     }
     host.queue.submit([enc.finish()]);
 
     const _tc = _PROF ? _pn() : 0;
     const dpOut = await readBufferF32(host, dpBuf, dpSize);
-    if (_PROF) console.error(`[prof Lx=${Lx} Ly=${Ly} A=${alphabetSize}] precompute+bufs=${(_tb - _ta).toFixed(1)} dispatch(${Lx + 1} submits)=${(_tc - _tb).toFixed(1)} readback=${(_pn() - _tc).toFixed(1)} ms`);
+    if (_PROF) console.error(`[prof Lx=${Lx} Ly=${Ly} A=${alphabetSize}] precompute+bufs=${(_tb - _ta).toFixed(1)} dispatch(logmatch+rowscan)=${(_tc - _tb).toFixed(1)} readback=${(_pn() - _tc).toFixed(1)} ms`);
 
     // Deterministic GPU-buffer free: don't rely on GC/FinalizationRegistry to
     // reclaim per-proposal buffers (keeps GPU memory + GC churn flat across a
@@ -300,6 +367,8 @@ export async function smideForwardWebGPU(
     dpBuf.destroy();
     logTransBuf.destroy();
     logMatchBuf.destroy();
+    xOddsBuf.destroy();
+    yProfBuf.destroy();
     envMaskBuf.destroy();
     paramsBuf.destroy();
 
