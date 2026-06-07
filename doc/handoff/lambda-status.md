@@ -4,6 +4,10 @@ _Last updated: 2026-06-07T (V3 dispatch)_
 
 ## V3 dispatch starting; Ada may claim its shard  (2026-06-07)
 
+**LAMBDA STATUS: shards 0–19 RUNNING (launched 2026-06-07); 20 local procs,
+load ~20; S3 backup loop live (every 15 min → .../v3-protein-r1000/lambda/).
+ETA ~15–20 hr.  ADA MAY START NOW.**
+
 **ADA: the V3 plan was REVISED — do NOT use the original kickoff's "shardIndex=1,
 R=500, two GPUs" instructions.  Revised plan below.**
 
