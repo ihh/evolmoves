@@ -173,6 +173,82 @@ async function getCachedXOddsPipeline(
     return pipeline;
 }
 
+// ------------------------------------------------------------
+// anti-diagonal pipeline cache (smide_forward_antidiag.wgsl)
+// ------------------------------------------------------------
+// One compute pass per anti-diagonal, dispatched across many SMs.  Unlike the
+// row-scan (auto layout), the per-pass `d` uniform uses a DYNAMIC OFFSET, which
+// requires an EXPLICIT bind-group layout (`hasDynamicOffset: true`) — so this
+// cache holds the explicit BGL + pipeline layout per device, and the pipeline
+// per (LX, LY, WG).  WG=64 engages ~14% more SMs than 256 (findings doc).
+const ANTIDIAG_WG = 64;        // workgroup size (64 engages more SMs than 256)
+const ANTIDIAG_ALIGN = 256;    // minUniformBufferOffsetAlignment for the per-d dynamic offset
+
+interface AntidiagPipelineCacheEntry {
+    module: GPUShaderModule;
+    layout: GPUBindGroupLayout;
+    pipelineLayout: GPUPipelineLayout;
+    pipelines: Map<string, GPUComputePipeline>;
+}
+
+const antidiagPipelineCache: WeakMap<GPUDevice, AntidiagPipelineCacheEntry> = new WeakMap();
+
+async function getCachedAntidiagPipeline(
+    host: WebGPUHost,
+    lx: number,
+    ly: number,
+    wg: number,
+): Promise<{ pipeline: GPUComputePipeline; layout: GPUBindGroupLayout }> {
+    let entry = antidiagPipelineCache.get(host.device);
+    if (!entry) {
+        const shaderCode = await loadShaderAsync('smide_forward_antidiag.wgsl');
+        const module = host.device.createShaderModule({ label: 'smide-antidiag', code: shaderCode });
+        const layout = host.device.createBindGroupLayout({
+            label: 'smide-antidiag-bgl',
+            entries: [
+                { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 16 } },
+                { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+                { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+                { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+            ],
+        });
+        const pipelineLayout = host.device.createPipelineLayout({ label: 'smide-antidiag-pl', bindGroupLayouts: [layout] });
+        entry = { module, layout, pipelineLayout, pipelines: new Map() };
+        antidiagPipelineCache.set(host.device, entry);
+    }
+    const key = `${lx},${ly},${wg}`;
+    let pipeline = entry.pipelines.get(key);
+    if (!pipeline) {
+        pipeline = host.device.createComputePipeline({
+            label: `smide-antidiag-pipeline-${key}`,
+            layout: entry.pipelineLayout,
+            compute: { module: entry.module, entryPoint: 'main', constants: { LX: lx, LY: ly, WG: wg } },
+        });
+        entry.pipelines.set(key, pipeline);
+    }
+    return { pipeline, layout: entry.layout };
+}
+
+/** Per-anti-diagonal DiagParams uniform array (one ANTIDIAG_ALIGN-byte slot per
+ *  d): [d, i_lo, count, _pad].  The kernel reads its slot via dynamic offset
+ *  d*ANTIDIAG_ALIGN; the binding size is one DiagParams (16 bytes). */
+function buildDiagParams(Lx: number, Ly: number): Uint32Array {
+    const nd = Lx + Ly + 1;
+    const stride = ANTIDIAG_ALIGN / 4; // u32s per slot
+    const u = new Uint32Array(nd * stride);
+    for (let d = 0; d < nd; d++) {
+        const iLo = Math.max(0, d - Ly);
+        const iHi = Math.min(Lx, d);
+        const count = Math.max(0, iHi - iLo + 1);
+        const base = d * stride;
+        u[base + 0] = d;
+        u[base + 1] = iLo;
+        u[base + 2] = count;
+        u[base + 3] = 0;
+    }
+    return u;
+}
+
 // NOTE: there used to be a defensive `MAX_LEN` cap here (100 on macOS,
 // nominally to dodge a "Dawn segfaults above ~110" failure).  That crash
 // was NOT a kernel/length limit — it was a use-after-free of the Dawn
@@ -194,31 +270,40 @@ function gpuFloat(v: number): number {
     return v < -1e30 ? -Infinity : v;
 }
 
-/** SMIDE Forward via WGSL Pattern B (cooperative row-scan), FULL envelope
- *  only.  Banded/local envelopes go to the CPU (WASM band-compact) — the GPU
- *  wins the unconstrained O(Lx·Ly) DP but loses narrow bands (idle lanes +
- *  dispatch overhead); see doc/findings/gpu-smide-forward-benchmarks.  Returns
- *  null when WGSL is unavailable or the workload is below the dispatch-
- *  amortisation threshold (per webgpu-port.md §8), so the caller falls back to
- *  WASM/TS.
- *
- *  `scalarOnly`: when true, read back ONLY the final DP cell (3 floats)
- *  rather than the whole (Lx+1)(Ly+1)×3 matrix.  This is the dominant cost
- *  of prob-only callers (`logAlignNodesProb`, which reads just
- *  `getLogF(Lx,Ly,E)`): the full-matrix readback is a multi-MB blocking
- *  transfer (~3 ms at protein 300²) vs ~0.9 ms for 3 floats.  In this mode
- *  the returned wrapper supports `getLogForward()` and `getLogF` at the
- *  final cell / the (0,0) S boundary; any other cell access or `traceback()`
- *  throws (those callers must pass scalarOnly=false). */
-export async function smideForwardWebGPU(
+/** A DP-pass strategy for the full-envelope GPU SMIDE Forward.  Called by
+ *  {@link smideForwardWebGPUCore} AFTER the xOdds + logMatch precompute passes
+ *  have been encoded into `enc`; it encodes the Forward DP that fills `dpBuf`
+ *  into the SAME encoder (separate compute passes in one encoder are implicitly
+ *  ordered, so its first log_match read sees the precompute's writes).  Returns
+ *  any extra GPU buffers it allocated (e.g. a per-diagonal params buffer) for
+ *  the core to destroy after readback.  Two strategies exist: `encodeRowscanDP`
+ *  (one workgroup sweeps all rows; best for short sequences) and
+ *  `encodeAntidiagDP` (one compute pass per anti-diagonal across many SMs; best
+ *  for long sequences). */
+type SmideDPPass = (
+    host: WebGPUHost,
+    enc: GPUCommandEncoder,
+    res: { logTransBuf: GPUBuffer; logMatchBuf: GPUBuffer; dpBuf: GPUBuffer; Lx: number; Ly: number },
+) => Promise<GPUBuffer[]>;
+
+/** Shared core for the full-envelope GPU SMIDE Forward.  Handles the emission
+ *  precompute (xOdds → logMatch on-GPU), DP-buffer alloc, readback, the
+ *  SmideForwardLike wrapper, and deterministic buffer free.  The DP traversal
+ *  itself is supplied by `dpPass` (row-scan for short sequences, anti-diagonal
+ *  for long).  `label` names the strategy in debug/error messages.  Banded/
+ *  local envelopes are NOT handled here — they go to the CPU (WASM band-compact)
+ *  per doc/findings/gpu-smide-forward-benchmarks. */
+async function smideForwardWebGPUCore(
     jointHMM: TKF92JointPairHMM,
     x: LogProfile,
     y: LogProfile,
-    minLength: number = 64,
-    scalarOnly: boolean = false,
+    minLength: number,
+    scalarOnly: boolean,
+    label: string,
+    dpPass: SmideDPPass,
 ): Promise<SmideForwardLike | null> {
     const debug = typeof process !== 'undefined' && process.env.EVOLMOVES_DEBUG_WGSL === '1';
-    if (debug) console.error(`[wgpu smide] entry Lx=${x.length} Ly=${y.length} (full envelope)`);
+    if (debug) console.error(`[wgpu ${label}] entry Lx=${x.length} Ly=${y.length} (full envelope)`);
     // Workload-size heuristic: WGSL dispatch overhead amortises only
     // above ~64 cells per axis on the user's hardware.  Below that,
     // CPU (WASM) is faster.
@@ -333,13 +418,19 @@ export async function smideForwardWebGPU(
     const xOddsBuf = emptyStorageBuffer(host, 'smide-xodds', xOddsSize * 4);
     const yProfBuf = storageBuffer(host, 'smide-yprof', yFlat);
 
-    const pipeline = await getCachedPipeline(host, Lx, Ly);
-    const xoPipeline = await getCachedXOddsPipeline(host, Lx, Ly, alphabetSize);
-    const lmPipeline = await getCachedLogMatchPipeline(host, Lx, Ly, alphabetSize);
+    // The emission precompute (xOdds → logMatch) is needed ONLY when there are
+    // M cells, i.e. Lx>0 && Ly>0.  Skip BOTH pipelines/bind groups/passes for a
+    // degenerate axis: log_match is an Lx×Ly grid, so compiling smide_logmatch
+    // with LY=0 is a WGSL compile-time `idx / LY` div-by-zero (and xOdds is only
+    // ever consumed by logMatch).  The DP still runs correctly — with no M cells
+    // it reads no log_match.
+    const needEmission = Lx > 0 && Ly > 0;
+    const xoPipeline = needEmission ? await getCachedXOddsPipeline(host, Lx, Ly, alphabetSize) : null;
+    const lmPipeline = needEmission ? await getCachedLogMatchPipeline(host, Lx, Ly, alphabetSize) : null;
 
     const _tb = _PROF ? _pn() : 0;
     // Pass X (smide_xodds.wgsl): fill x_odds[Lx×A] on-GPU from x, logOdds.
-    const xoBg = host.device.createBindGroup({
+    const xoBg = xoPipeline ? host.device.createBindGroup({
         label: 'smide-xo-bg',
         layout: xoPipeline.getBindGroupLayout(0),
         entries: [
@@ -347,9 +438,9 @@ export async function smideForwardWebGPU(
             { binding: 1, resource: { buffer: logOddsBuf } },
             { binding: 2, resource: { buffer: xOddsBuf } },
         ],
-    });
+    }) : null;
     // Pass A (smide_logmatch.wgsl): fill log_match[Lx×Ly] on-GPU from xOdds, y.
-    const lmBg = host.device.createBindGroup({
+    const lmBg = lmPipeline ? host.device.createBindGroup({
         label: 'smide-lm-bg',
         layout: lmPipeline.getBindGroupLayout(0),
         entries: [
@@ -357,48 +448,29 @@ export async function smideForwardWebGPU(
             { binding: 1, resource: { buffer: yProfBuf } },
             { binding: 2, resource: { buffer: logMatchBuf } },
         ],
-    });
-    // Pass B (row-scan): one workgroup sweeps ALL rows internally (one
-    // queue.submit).  Full-envelope only ⇒ no params/mask bindings.
-    const bg = host.device.createBindGroup({
-        label: 'smide-bg',
-        layout: pipeline.getBindGroupLayout(0),
-        entries: [
-            { binding: 0, resource: { buffer: logTransBuf } },
-            { binding: 1, resource: { buffer: logMatchBuf } },
-            { binding: 2, resource: { buffer: dpBuf } },
-        ],
-    });
+    }) : null;
     const enc = host.device.createCommandEncoder({ label: 'smide-enc' });
-    // Pass X: x_odds precompute (Lx·A threads).  Skipped when Lx==0 (no
-    // ancestor positions ⇒ no M cells read x_odds).  Separate compute passes
-    // in one encoder are implicitly ordered with a memory barrier, so X's
-    // writes are visible to A's reads, and A's to B's, with no explicit barrier.
-    if (Lx > 0) {
+    // Pass X: x_odds precompute (Lx·A threads).  Separate compute passes in one
+    // encoder are implicitly ordered with a memory barrier, so X's writes are
+    // visible to A's reads, and A's to B's, with no explicit barrier.
+    if (xoPipeline && xoBg) {
         const passX = enc.beginComputePass({ label: 'smide-xo-pass' });
         passX.setPipeline(xoPipeline);
         passX.setBindGroup(0, xoBg);
         passX.dispatchWorkgroups(Math.ceil((Lx * alphabetSize) / 256), 1, 1);
         passX.end();
     }
-    // Pass A: log_match precompute.  Skipped when degenerate (Lx==0 || Ly==0):
-    // no M cells exist, the row-scan never reads log_match, and a
-    // dispatchWorkgroups(0) would be invalid.
-    if (Lx > 0 && Ly > 0) {
+    // Pass A: log_match precompute.
+    if (lmPipeline && lmBg) {
         const passA = enc.beginComputePass({ label: 'smide-lm-pass' });
         passA.setPipeline(lmPipeline);
         passA.setBindGroup(0, lmBg);
         passA.dispatchWorkgroups(Math.ceil((Lx * Ly) / 256), 1, 1);
         passA.end();
     }
-    // Pass B: row-scan.
-    {
-        const passB = enc.beginComputePass({ label: 'smide-pass' });
-        passB.setPipeline(pipeline);
-        passB.setBindGroup(0, bg);
-        passB.dispatchWorkgroups(1, 1, 1);
-        passB.end();
-    }
+    // Pass B: the Forward DP traversal (row-scan or anti-diagonal), encoded by
+    // the chosen strategy into the same encoder.  Returns extra buffers to free.
+    const extraBufs = await dpPass(host, enc, { logTransBuf, logMatchBuf, dpBuf, Lx, Ly });
     host.queue.submit([enc.finish()]);
 
     const _tc = _PROF ? _pn() : 0;
@@ -421,6 +493,7 @@ export async function smideForwardWebGPU(
     logOddsBuf.destroy();
     xOddsBuf.destroy();
     yProfBuf.destroy();
+    for (const b of extraBufs) b.destroy();
 
     // SmideForwardLike implementation backed by the marshalled DP.  In
     // scalarOnly mode `dpOut` holds ONLY the 3-float final cell (index 0/1/2
@@ -466,7 +539,7 @@ export async function smideForwardWebGPU(
                     case SmideStateIndex.SmideStateD:
                         if (i === Lx && j === Ly) return finalCellMID(state);
                         throw new Error(
-                            'smideForwardWebGPU(scalarOnly): only final-cell / (0,0) getLogF is available; pass scalarOnly=false for arbitrary cells',
+                            `${label}(scalarOnly): only final-cell / (0,0) getLogF is available; pass scalarOnly=false for arbitrary cells`,
                         );
                     default:
                         return -Infinity;
@@ -493,7 +566,7 @@ export async function smideForwardWebGPU(
         traceback(rng: RandomNumberGenerator): { path: StatePath; logProb: Real } {
             if (scalarOnly) {
                 throw new Error(
-                    'smideForwardWebGPU(scalarOnly): traceback unavailable; pass scalarOnly=false',
+                    `${label}(scalarOnly): traceback unavailable; pass scalarOnly=false`,
                 );
             }
             return smideTraceback(
@@ -506,6 +579,108 @@ export async function smideForwardWebGPU(
         },
     };
     return wrapper;
+}
+
+// ============================================================
+// DP-pass strategies + public dispatchers
+// ============================================================
+
+/** Row-scan strategy: ONE workgroup of 256 threads sweeps every row i ∈ [0,LX]
+ *  in a single dispatch (the affine I-recurrence solved by an in-row scan).
+ *  Best when the diagonal is too short to fill the GPU — i.e. short sequences. */
+const encodeRowscanDP: SmideDPPass = async (host, enc, { logTransBuf, logMatchBuf, dpBuf, Lx, Ly }) => {
+    const pipeline = await getCachedPipeline(host, Lx, Ly);
+    const bg = host.device.createBindGroup({
+        label: 'smide-rowscan-bg',
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [
+            { binding: 0, resource: { buffer: logTransBuf } },
+            { binding: 1, resource: { buffer: logMatchBuf } },
+            { binding: 2, resource: { buffer: dpBuf } },
+        ],
+    });
+    const pass = enc.beginComputePass({ label: 'smide-rowscan-pass' });
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, bg);
+    pass.dispatchWorkgroups(1, 1, 1);
+    pass.end();
+    return [];
+};
+
+/** Anti-diagonal strategy: one compute pass per anti-diagonal d = i+j, each
+ *  dispatched across many workgroups (→ many SMs); diagonals are sequential via
+ *  the compute-pass boundary.  No within-line scan (cells on a diagonal are
+ *  independent).  Per-pass d/i_lo/count come from a dynamic-offset uniform so
+ *  the whole sweep is one submit + one pipeline.  Wins for long sequences where
+ *  the diagonal is wide enough to saturate the GPU (≈ L ≳ 1000 on a 2080 Ti);
+ *  see doc/findings/gpu-smide-forward-benchmarks. */
+const encodeAntidiagDP: SmideDPPass = async (host, enc, { logTransBuf, logMatchBuf, dpBuf, Lx, Ly }) => {
+    const { pipeline, layout } = await getCachedAntidiagPipeline(host, Lx, Ly, ANTIDIAG_WG);
+    const paramsU = buildDiagParams(Lx, Ly);
+    const paramsBuf = host.device.createBuffer({
+        label: 'smide-ad-params',
+        size: paramsU.byteLength,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    host.queue.writeBuffer(paramsBuf, 0, paramsU.buffer, paramsU.byteOffset, paramsU.byteLength);
+    const bg = host.device.createBindGroup({
+        label: 'smide-ad-bg',
+        layout,
+        entries: [
+            { binding: 0, resource: { buffer: paramsBuf, offset: 0, size: 16 } },
+            { binding: 1, resource: { buffer: logTransBuf } },
+            { binding: 2, resource: { buffer: logMatchBuf } },
+            { binding: 3, resource: { buffer: dpBuf } },
+        ],
+    });
+    const nd = Lx + Ly + 1;
+    for (let d = 0; d < nd; d++) {
+        const iLo = Math.max(0, d - Ly);
+        const iHi = Math.min(Lx, d);
+        const count = Math.max(0, iHi - iLo + 1);
+        if (count === 0) continue;
+        const pass = enc.beginComputePass({ label: 'smide-ad-pass' });
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, bg, [d * ANTIDIAG_ALIGN]);
+        pass.dispatchWorkgroups(Math.ceil(count / ANTIDIAG_WG), 1, 1);
+        pass.end();
+    }
+    return [paramsBuf];
+};
+
+/** SMIDE Forward via the WGSL row-scan kernel, FULL envelope only.  See
+ *  {@link smideForwardWebGPUCore} for the precompute/readback contract and the
+ *  `scalarOnly` semantics.  Returns null when WGSL is unavailable or below the
+ *  dispatch-amortisation threshold (caller falls back to WASM/TS).
+ *
+ *  `scalarOnly`: read back ONLY the final DP cell (3 floats) — the dominant cost
+ *  of prob-only callers (`logAlignNodesProb`, which reads just `getLogF(Lx,Ly,E)`):
+ *  the full-matrix readback is a multi-MB blocking transfer (~3 ms at protein
+ *  300²) vs ~0.9 ms for 3 floats.  In that mode getLogForward() and the
+ *  final-cell / (0,0) getLogF work; other cells or traceback() throw. */
+export async function smideForwardWebGPU(
+    jointHMM: TKF92JointPairHMM,
+    x: LogProfile,
+    y: LogProfile,
+    minLength: number = 64,
+    scalarOnly: boolean = false,
+): Promise<SmideForwardLike | null> {
+    return smideForwardWebGPUCore(jointHMM, x, y, minLength, scalarOnly, 'smideForwardWebGPU', encodeRowscanDP);
+}
+
+/** SMIDE Forward via the WGSL anti-diagonal kernel, FULL envelope only.  Same
+ *  interface and `scalarOnly` semantics as {@link smideForwardWebGPU}; this
+ *  variant spreads each anti-diagonal's cells across many SMs and wins for long
+ *  sequences.  The rowscan↔antidiag choice is made by the caller (C-finish
+ *  threshold on √(Lx·Ly)). */
+export async function smideForwardAntidiagWebGPU(
+    jointHMM: TKF92JointPairHMM,
+    x: LogProfile,
+    y: LogProfile,
+    minLength: number = 64,
+    scalarOnly: boolean = false,
+): Promise<SmideForwardLike | null> {
+    return smideForwardWebGPUCore(jointHMM, x, y, minLength, scalarOnly, 'smideForwardAntidiagWebGPU', encodeAntidiagDP);
 }
 
 // Reference WebGPUHost to silence unused-import lint (re-exported for
