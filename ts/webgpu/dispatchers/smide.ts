@@ -127,6 +127,44 @@ async function getCachedLogMatchPipeline(
     return pipeline;
 }
 
+// ------------------------------------------------------------
+// xOdds precompute pipeline cache (smide_xodds.wgsl)
+// ------------------------------------------------------------
+// xOdds[i,k] = lse_b(x[i,b] + logOdds[b,k]) — used to run host-side in JS
+// (O(Lx·A²), ~1.5 ms at protein 300²).  Now a GPU pass before logMatch.
+
+const xOddsPipelineCache: WeakMap<GPUDevice, LogMatchPipelineCacheEntry> = new WeakMap();
+
+async function getCachedXOddsPipeline(
+    host: WebGPUHost,
+    lx: number,
+    ly: number,
+    a: number,
+): Promise<GPUComputePipeline> {
+    let entry = xOddsPipelineCache.get(host.device);
+    if (!entry) {
+        const shaderCode = await loadShaderAsync('smide_xodds.wgsl');
+        const module = host.device.createShaderModule({ label: 'smide-xodds', code: shaderCode });
+        entry = { module, pipelines: new Map() };
+        xOddsPipelineCache.set(host.device, entry);
+    }
+    const key = `${lx},${ly},${a}`;
+    let pipeline = entry.pipelines.get(key);
+    if (!pipeline) {
+        pipeline = host.device.createComputePipeline({
+            label: `smide-xodds-pipeline-${key}`,
+            layout: 'auto',
+            compute: {
+                module: entry.module,
+                entryPoint: 'main',
+                constants: { LX: lx, LY: ly, A: a },
+            },
+        });
+        entry.pipelines.set(key, pipeline);
+    }
+    return pipeline;
+}
+
 // NOTE: there used to be a defensive `MAX_LEN` cap here (100 on macOS,
 // nominally to dodge a "Dawn segfaults above ~110" failure).  That crash
 // was NOT a kernel/length limit — it was a use-after-free of the Dawn
@@ -238,34 +276,31 @@ export async function smideForwardWebGPU(
         return mx + Math.log(s);
     }
 
-    // xOdds[i][k] = lse_b(x[i][b] + logOdds[b][k]).  Kept host-side (f64) for
-    // the alphabet reduction's precision, then flattened to f32 and uploaded.
-    // The EXPENSIVE part — log_match[i,j] = lse_k(xOdds[i][k] + y[j][k]),
-    // O(Lx·Ly·A) — is no longer computed here: it ran in interpreted JS and
-    // dominated the WGSL Forward wall-clock (100–800% of it at protein scale;
-    // see bench-smide.ts).  It now runs ON-GPU (smide_logmatch.wgsl) as a
-    // pass before the row-scan.  Upload is xOdds (Lx·A) + y (Ly·A), far
-    // smaller than the Lx·Ly log_match matrix it replaces.
-    const xOddsFlat = new Float32Array(Math.max(1, Lx * alphabetSize));
+    // GPU emission precompute inputs.  Both the xOdds reduction
+    // (xOdds[i,k] = lse_b(x[i,b] + logOdds[b,k]), O(Lx·A²)) and the log_match
+    // reduction (log_match[i,j] = lse_k(xOdds[i,k] + y[j,k]), O(Lx·Ly·A)) run
+    // ON-GPU now (smide_xodds.wgsl → smide_logmatch.wgsl), as passes before
+    // the row-scan.  They used to run in interpreted JS and dominated the WGSL
+    // Forward wall-clock (see bench-smide.ts / SMIDE_PROF).  The host now only
+    // flattens the small inputs: x (Lx·A), logOdds (A·A), y (Ly·A).
+    const xInFlat = new Float32Array(Math.max(1, Lx * alphabetSize));
     for (let i = 0; i < Lx; i++) {
         const base = i * alphabetSize;
-        for (let k = 0; k < alphabetSize; k++) {
-            let mx = -Infinity;
-            for (let b = 0; b < alphabetSize; b++) { const t = x[i][b] + logOdds[b][k]; if (t > mx) mx = t; }
-            if (mx === -Infinity) { xOddsFlat[base + k] = NEG_INF_F32; continue; }
-            let s = 0;
-            for (let b = 0; b < alphabetSize; b++) s += Math.exp(x[i][b] + logOdds[b][k] - mx);
-            xOddsFlat[base + k] = mx + Math.log(s);
-        }
+        for (let b = 0; b < alphabetSize; b++) xInFlat[base + b] = x[i][b];
     }
-    // Descendant profile y, flattened to f32 (Ly·A) for the GPU log_match pass.
+    const logOddsFlat = new Float32Array(alphabetSize * alphabetSize);
+    for (let b = 0; b < alphabetSize; b++) {
+        const base = b * alphabetSize;
+        for (let k = 0; k < alphabetSize; k++) logOddsFlat[base + k] = logOdds[b][k];
+    }
     const yFlat = new Float32Array(Math.max(1, Ly * alphabetSize));
     for (let j = 0; j < Ly; j++) {
         const base = j * alphabetSize;
         for (let k = 0; k < alphabetSize; k++) yFlat[base + k] = y[j][k];
     }
+    const xOddsSize = Math.max(1, Lx * alphabetSize);
     const logMatchSize = Math.max(1, Lx * Ly);
-    const _t1 = _PROF ? _pn() : 0; // after xOdds+yFlat
+    const _t1 = _PROF ? _pn() : 0; // after input flatten
 
     // logDelTotal / logInsTotal — needed for getLogForward().
     let logDelTotal = 0;
@@ -312,17 +347,31 @@ export async function smideForwardWebGPU(
     const dpInit = new Float32Array(dpSize).fill(NEG_INF_F32);
     const dpBuf = storageBuffer(host, 'smide-dp', dpInit);
     const logTransBuf = storageBuffer(host, 'smide-log-trans', logTransFlat);
-    // log_match is the GPU-resident output of smide_logmatch.wgsl (Pass A,
-    // below) — allocate empty; the kernel writes every cell.
+    // log_match and x_odds are GPU-resident outputs of the precompute passes
+    // (smide_xodds → smide_logmatch, below) — allocate empty; the kernels
+    // write every cell.  x_in / log_odds / y_prof are the small uploads.
     const logMatchBuf = emptyStorageBuffer(host, 'smide-log-match', logMatchSize * 4);
-    const xOddsBuf = storageBuffer(host, 'smide-xodds', xOddsFlat);
+    const xInBuf = storageBuffer(host, 'smide-xin', xInFlat);
+    const logOddsBuf = storageBuffer(host, 'smide-logodds', logOddsFlat);
+    const xOddsBuf = emptyStorageBuffer(host, 'smide-xodds', xOddsSize * 4);
     const yProfBuf = storageBuffer(host, 'smide-yprof', yFlat);
     const envMaskBuf = storageBuffer(host, 'smide-envmask', envMaskArr);
 
     const pipeline = await getCachedPipeline(host, Lx, Ly);
+    const xoPipeline = await getCachedXOddsPipeline(host, Lx, Ly, alphabetSize);
     const lmPipeline = await getCachedLogMatchPipeline(host, Lx, Ly, alphabetSize);
 
     const _tb = _PROF ? _pn() : 0;
+    // Pass X (smide_xodds.wgsl): fill x_odds[Lx×A] on-GPU from x, logOdds.
+    const xoBg = host.device.createBindGroup({
+        label: 'smide-xo-bg',
+        layout: xoPipeline.getBindGroupLayout(0),
+        entries: [
+            { binding: 0, resource: { buffer: xInBuf } },
+            { binding: 1, resource: { buffer: logOddsBuf } },
+            { binding: 2, resource: { buffer: xOddsBuf } },
+        ],
+    });
     // Pass A (smide_logmatch.wgsl): fill log_match[Lx×Ly] on-GPU from xOdds, y.
     const lmBg = host.device.createBindGroup({
         label: 'smide-lm-bg',
@@ -348,11 +397,20 @@ export async function smideForwardWebGPU(
         ],
     });
     const enc = host.device.createCommandEncoder({ label: 'smide-enc' });
+    // Pass X: x_odds precompute (Lx·A threads).  Skipped when Lx==0 (no
+    // ancestor positions ⇒ no M cells read x_odds).  Separate compute passes
+    // in one encoder are implicitly ordered with a memory barrier, so X's
+    // writes are visible to A's reads, and A's to B's, with no explicit barrier.
+    if (Lx > 0) {
+        const passX = enc.beginComputePass({ label: 'smide-xo-pass' });
+        passX.setPipeline(xoPipeline);
+        passX.setBindGroup(0, xoBg);
+        passX.dispatchWorkgroups(Math.ceil((Lx * alphabetSize) / 256), 1, 1);
+        passX.end();
+    }
     // Pass A: log_match precompute.  Skipped when degenerate (Lx==0 || Ly==0):
     // no M cells exist, the row-scan never reads log_match, and a
-    // dispatchWorkgroups(0) would be invalid.  Separate compute passes in one
-    // encoder are implicitly ordered with a memory barrier, so A's writes are
-    // visible to B's reads with no explicit barrier.
+    // dispatchWorkgroups(0) would be invalid.
     if (Lx > 0 && Ly > 0) {
         const passA = enc.beginComputePass({ label: 'smide-lm-pass' });
         passA.setPipeline(lmPipeline);
@@ -386,6 +444,8 @@ export async function smideForwardWebGPU(
     dpBuf.destroy();
     logTransBuf.destroy();
     logMatchBuf.destroy();
+    xInBuf.destroy();
+    logOddsBuf.destroy();
     xOddsBuf.destroy();
     yProfBuf.destroy();
     envMaskBuf.destroy();
