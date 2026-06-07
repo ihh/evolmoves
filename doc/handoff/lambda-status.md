@@ -49,8 +49,13 @@ A `rungConcurrency` knob for `runReplicaMCMCAsync` is being added (plan:
   with `npm run profile:forward`.  If parallel rungs are ever enabled, force CPU
   inside the workers (they share cores; one GPU can't serve N rungs).
 
-(The rung-parallel feature isn't merged yet — this is forward guidance so the V3
-launch defaults to serial + the right backend.)
+**The rung-parallel feature is now MERGED (2026-06-07).**  `rungConcurrency`
+defaults to 1 (serial), so the V3 launch is unaffected — keep it at 1 for the
+swarm.  Use `rungConcurrency > 1` only for a few-replicate deep-ladder run on an
+idle many-core box; it spawns a worker pool that forces CPU forward and is
+bit-identical to serial (validated by `npm run test:replica-parallel`).  Note: it
+does not yet support resume or `priorTerms`/`proposeEnvCoords`, and requires
+`alphabet` on the config.  See `doc/plans/replica-ladder-parallelization.md`.
 
 ## Current task (REPRIORITIZED by user: GPU perf > V-campaign)
 **Optimize WGSL SMIDE forward — "purge every microsecond"** (tasks #9/#10/#11).

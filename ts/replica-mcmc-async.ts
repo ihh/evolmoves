@@ -49,6 +49,21 @@ export interface ReplicaMCMCAsyncConfig {
      *  Forwarded to each rung's `runMCMCAsync`.  See
      *  `AsyncMCMCConfig.forceCpuForward`. */
     forceCpuForward?: boolean;
+    /** #21: number of ladder rungs to run concurrently between swap attempts.
+     *  `1` (default) = the historical SERIAL path, byte-for-byte unchanged.
+     *  `> 1` fans the rungs across persistent `worker_threads` (model (b):
+     *  each worker owns one chain's state, a swap exchanges only the
+     *  position LABEL — temperature + seed-key + reporting index — so the
+     *  result is bit-identical to serial; see
+     *  `doc/plans/replica-ladder-parallelization.md`).  Use ONLY when FEW
+     *  replicates run on a MANY-core box (a single deep-ladder inference);
+     *  the SBC swarm keeps this at 1 (replicate-level parallelism already
+     *  saturates the cores).  Each worker forces CPU forward (N rungs can't
+     *  share one GPU).  Requires running under the tsx loader (the campaign
+     *  does); `priorTerms` / `proposeEnvCoords` (function-valued config) are
+     *  not yet supported across the worker boundary and throw if set with
+     *  `rungConcurrency > 1`. */
+    rungConcurrency?: Integer;
     proposeEnvCoords?: AsyncMCMCConfig['proposeEnvCoords'];
     logEnvCoordsProposalProb?: AsyncMCMCConfig['logEnvCoordsProposalProb'];
     /** Temperature ladder.  Same union form as sync ReplicaMCMCConfig:
@@ -155,7 +170,15 @@ function appendAcceptance(
     }
 }
 
-function appendResult(dst: AccumulatedAsyncResult, src: AsyncMCMCResult): void {
+/** The subset of `AsyncMCMCResult` that `appendResult` consumes.  Both a full
+ *  `AsyncMCMCResult` (serial path) and the pool's decoded block result (parallel
+ *  path) satisfy this, so one accumulator serves both. */
+export type AppendableResult = Pick<AsyncMCMCResult,
+    'acceptanceCounts' | 'logHRs' | 'logLikelihoods' | 'logPriors'
+    | 'sampledHistories' | 'logLikelihoodThinned' | 'logPriorThinned'
+    | 'lengthCapRejections' | 'wallClockHit'>;
+
+function appendResult(dst: AccumulatedAsyncResult, src: AppendableResult): void {
     appendAcceptance(dst.acceptanceCounts, src.acceptanceCounts);
     dst.logHRs.push(...src.logHRs);
     dst.logLikelihoods.push(...src.logLikelihoods);
@@ -201,6 +224,63 @@ function writeReplicaSnapshotAsync(
         timestampMs: Date.now(),
     };
     fs.writeFileSync(snapshotPath, JSON.stringify(snapshot));
+}
+
+/** Build the `AsyncMCMCConfig` for rung `c`'s inter-swap block.  The seed is
+ *  POSITIONAL — `config.seed + c*1_000_003 + totalIterDone*31` — so it depends
+ *  only on the ladder position `c` and the block start, never on completion
+ *  order.  This is what makes the parallel path bit-identical to serial. */
+function buildRungSubConfig(
+    config: ReplicaMCMCAsyncConfig,
+    Tsub: Real[], Tind: Real[],
+    c: number, totalIterDone: number, block: number,
+): AsyncMCMCConfig {
+    const chainParams: TKF92Params = {
+        ...config.params,
+        temperature: undefined,
+        temperatureSub: Tsub[c],
+        temperatureIndel: Tind[c],
+    };
+    return {
+        seed: config.seed + c * 1_000_003 + totalIterDone * 31,
+        numIter: block,
+        params: chainParams,
+        moveWeights: config.moveWeights,
+        asExpansionProb: config.asExpansionProb,
+        bandWidth: config.bandWidth,
+        thinning: config.thinning,
+        burnIn: 0,  // burn-in applied at the end across accumulated trace
+        logScaleBound: config.logScaleBound,
+        priorTerms: config.priorTerms,
+        maxInternalSeqLenRatio: config.maxInternalSeqLenRatio,
+        maxSeqLength: config.maxSeqLength,
+        maxWallClockSeconds: config.maxWallClockSeconds,
+        proposeEnvCoords: config.proposeEnvCoords,
+        logEnvCoordsProposalProb: config.logEnvCoordsProposalProb,
+        forwardMemoryBudget: config.forwardMemoryBudget,
+        forceCpuForward: config.forceCpuForward,
+    };
+}
+
+/** Run one inter-swap block for all `N` rungs SERIALLY and return their block
+ *  results in ladder-position order (index `c` = position `c`): rung `c` starts
+ *  from `chainHistories[c]` and runs `runMCMCAsync` with `buildSubConfig(c)`,
+ *  one at a time — byte-for-byte identical to the pre-#21 loop.  Each rung block
+ *  only reads/writes its own state, so collecting all N then applying is
+ *  equivalent to the old update-as-you-go loop.  Parallel execution
+ *  (`rungConcurrency > 1`) goes through the worker pool instead (see
+ *  `runReplicaMCMCAsync`). */
+async function runRungBlocks(
+    N: number,
+    _rungConcurrency: number,
+    chainHistories: History[],
+    buildSubConfig: (c: number) => AsyncMCMCConfig,
+): Promise<AsyncMCMCResult[]> {
+    const results: AsyncMCMCResult[] = new Array(N);
+    for (let c = 0; c < N; c++) {
+        results[c] = await runMCMCAsync(chainHistories[c], buildSubConfig(c));
+    }
+    return results;
 }
 
 export async function runReplicaMCMCAsync(
@@ -259,64 +339,108 @@ export async function runReplicaMCMCAsync(
 
     // Untempered indel + sub likelihood components for the two-term swap
     // acceptance criterion (LaTeX §"Tempered MCMC and replica exchange").
+    // Used only on the serial path; the parallel path's workers compute their
+    // own untempered components in-worker (the state lives there).
     const untemperedComponents = makeTKFLogLikelihoodComponents({
         ...config.params, temperature: 1, temperatureSub: 1, temperatureIndel: 1,
     });
 
-    let totalIterDone = config.resumeIter ?? 0;
-    while (totalIterDone < config.numIter) {
-        const block = Math.min(config.swapInterval, config.numIter - totalIterDone);
-
-        // Run each chain `block` iters at its (T_sub, T_indel) pair.
-        for (let c = 0; c < N; c++) {
-            const chainParams: TKF92Params = {
-                ...config.params,
-                temperature: undefined,
-                temperatureSub: Tsub[c],
-                temperatureIndel: Tind[c],
-            };
-            const subConfig: AsyncMCMCConfig = {
-                seed: config.seed + c * 1_000_003 + totalIterDone * 31,
-                numIter: block,
-                params: chainParams,
+    // #21: parallel rung execution.  rungConcurrency=1 (default) keeps the
+    // serial path untouched.  >1 spawns a persistent worker pool (model (b));
+    // see ts/replica-worker-pool.ts and doc/plans/replica-ladder-parallelization.md.
+    const rungConcurrency = config.rungConcurrency ?? 1;
+    type Pool = import('./replica-worker-pool').ReplicaWorkerPool;
+    let pool: Pool | null = null;
+    if (rungConcurrency > 1) {
+        if (config.resumeIter || config.resumeChainHistories || config.resumeAccumulatedResults) {
+            throw new Error(
+                'runReplicaMCMCAsync: rungConcurrency > 1 does not support resume yet '
+                + '(run with rungConcurrency=1 to resume a snapshot)');
+        }
+        if (!config.alphabet) {
+            throw new Error(
+                'runReplicaMCMCAsync: rungConcurrency > 1 requires `alphabet` '
+                + '(workers transport state via cigar encoding)');
+        }
+        if (config.priorTerms && config.priorTerms.length > 0) {
+            throw new Error(
+                'runReplicaMCMCAsync: rungConcurrency > 1 does not support priorTerms yet '
+                + '(function-valued config cannot cross the worker boundary)');
+        }
+        if (config.proposeEnvCoords || config.logEnvCoordsProposalProb) {
+            throw new Error(
+                'runReplicaMCMCAsync: rungConcurrency > 1 does not support proposeEnvCoords yet '
+                + '(function-valued config cannot cross the worker boundary)');
+        }
+        const { createReplicaWorkerPool } = await import('./replica-worker-pool');
+        const { serializeTKF92Params } = await import('./tkf-params-codec');
+        pool = await createReplicaWorkerPool({
+            N, rungConcurrency,
+            initialHistory,
+            alphabet: config.alphabet,
+            baseSeed: config.seed,
+            Tsub, Tind,
+            blockConfig: {
+                paramsSpec: serializeTKF92Params(config.params),
                 moveWeights: config.moveWeights,
                 asExpansionProb: config.asExpansionProb,
                 bandWidth: config.bandWidth,
                 thinning: config.thinning,
-                burnIn: 0,  // burn-in applied at the end across accumulated trace
                 logScaleBound: config.logScaleBound,
-                priorTerms: config.priorTerms,
                 maxInternalSeqLenRatio: config.maxInternalSeqLenRatio,
                 maxSeqLength: config.maxSeqLength,
                 maxWallClockSeconds: config.maxWallClockSeconds,
-                proposeEnvCoords: config.proposeEnvCoords,
-                logEnvCoordsProposalProb: config.logEnvCoordsProposalProb,
                 forwardMemoryBudget: config.forwardMemoryBudget,
-                forceCpuForward: config.forceCpuForward,
-            };
-            const blockResult = await runMCMCAsync(chainHistories[c], subConfig);
-            chainHistories[c] = blockResult.finalHistory;
-            appendResult(accumulated[c], blockResult);
-        }
+            },
+        });
+    }
 
-        totalIterDone += block;
+    let totalIterDone = config.resumeIter ?? 0;
+    try {
+    while (totalIterDone < config.numIter) {
+        const block = Math.min(config.swapInterval, config.numIter - totalIterDone);
 
-        // Swap attempts (skip if final block).
-        if (totalIterDone < config.numIter + block) {
-            const fInd: Real[] = new Array(N);
-            const fSub: Real[] = new Array(N);
+        // Run each chain `block` iters at its (T_sub, T_indel) pair, then read
+        // off each position's untempered (logIndel, logSub) for the swap test.
+        const fInd: Real[] = new Array(N);
+        const fSub: Real[] = new Array(N);
+        if (pool) {
+            // Parallel: workers own their state; outcomes are indexed by position
+            // and carry worker-computed untempered components.
+            const outcomes = await pool.runBlock(totalIterDone, block);
             for (let c = 0; c < N; c++) {
+                appendResult(accumulated[c], outcomes[c].blockResult);
+                fInd[c] = outcomes[c].untempered.logIndel;
+                fSub[c] = outcomes[c].untempered.logSub;
+            }
+        } else {
+            const blockResults = await runRungBlocks(
+                N, 1, chainHistories,
+                (c) => buildRungSubConfig(config, Tsub, Tind, c, totalIterDone, block),
+            );
+            for (let c = 0; c < N; c++) {
+                chainHistories[c] = blockResults[c].finalHistory;
+                appendResult(accumulated[c], blockResults[c]);
                 const { logIndel, logSub } = untemperedComponents(chainHistories[c]);
                 fInd[c] = logIndel;
                 fSub[c] = logSub;
             }
+        }
+
+        totalIterDone += block;
+
+        // Swap attempts.  Identical Metropolis test + swapRng draws on both
+        // paths; on accept the serial path swaps states, the parallel path
+        // relabels workers (no state crosses the wire) — equivalent.
+        if (totalIterDone < config.numIter + block) {
             for (let c = 0; c < N - 1; c++) {
                 const logHR_ind = (1 / Tind[c] - 1 / Tind[c + 1]) * (fInd[c + 1] - fInd[c]);
                 const logHR_sub = (1 / Tsub[c] - 1 / Tsub[c + 1]) * (fSub[c + 1] - fSub[c]);
                 const logHR = logHR_ind + logHR_sub;
                 swapStats[c].proposed += 1;
                 if (Math.log(swapRng()) < logHR) {
-                    [chainHistories[c], chainHistories[c + 1]] = [chainHistories[c + 1], chainHistories[c]];
+                    if (pool) pool.applySwap(c);
+                    else [chainHistories[c], chainHistories[c + 1]] = [chainHistories[c + 1], chainHistories[c]];
                     [fInd[c], fInd[c + 1]] = [fInd[c + 1], fInd[c]];
                     [fSub[c], fSub[c + 1]] = [fSub[c + 1], fSub[c]];
                     swapStats[c].accepted += 1;
@@ -328,11 +452,21 @@ export async function runReplicaMCMCAsync(
         if (config.snapshotPath && config.snapshotInterval
             && totalIterDone % config.snapshotInterval === 0
             && totalIterDone < config.numIter) {
+            const snapStates = pool ? await pool.getStates() : chainHistories;
             writeReplicaSnapshotAsync(
-                config.snapshotPath, totalIterDone, chainHistories,
+                config.snapshotPath, totalIterDone, snapStates,
                 accumulated, swapStats, swapRng.getCallCount(), config.alphabet!,
             );
         }
+    }
+
+    // Pull final per-position states out of the workers for the result.
+    if (pool) {
+        const finalStates = await pool.getStates();
+        for (let c = 0; c < N; c++) chainHistories[c] = finalStates[c];
+    }
+    } finally {
+        if (pool) await pool.shutdown();
     }
 
     // Apply burn-in (iter-based) to accumulated traces.

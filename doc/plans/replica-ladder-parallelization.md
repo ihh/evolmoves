@@ -1,8 +1,42 @@
 # Replica-ladder parallelization plan
 
-Status: planning (requested 2026-06-07).  Goal: optionally run the rungs of a
-replica-tempered (MC³) ladder in parallel between swap attempts, **caller-
-selectable**, defaulting to the current **serial** behaviour.
+Status: **IMPLEMENTED 2026-06-07** (all 3 phases).  Goal: optionally run the
+rungs of a replica-tempered (MC³) ladder in parallel between swap attempts,
+**caller-selectable**, defaulting to the current **serial** behaviour.
+
+## What shipped (2026-06-07)
+
+`ReplicaMCMCAsyncConfig.rungConcurrency` (default 1 = serial, untouched).  At
+`> 1`, `runReplicaMCMCAsync` spawns a persistent `worker_threads` pool
+(**model (b)**): each worker owns one chain's `History` for the whole run; a swap
+exchanges only the position LABEL (temperature + positional seed + reporting
+index), so **no chain state crosses the wire on a swap**.  Files:
+
+- `ts/replica-worker.ts` — the worker (owns state, runs one block per message,
+  computes its own untempered components, always forces CPU forward).
+- `ts/replica-worker-boot.mjs` — the tsx-register bootstrap (de-risked pattern).
+- `ts/replica-worker-pool.ts` — main-thread pool: spawn/ready, bounded-concurrency
+  `runBlock` (outcomes by position), `applySwap` (relabel), `getStates`
+  (snapshot/final), loud error propagation, `shutdown`.
+- `ts/tkf-params-codec.ts` (+ test) — serializes `TKF92Params` (Dense + Blocky)
+  across the boundary; the `RateMatrix` class can't be structured-cloned (its
+  `AlphabetMapping.observedSym` is a function).
+- `ts/replica-mcmc-async.ts` — config knob + serial-seam refactor (`runRungBlocks`,
+  `buildRungSubConfig`, `AppendableResult`) + the parallel branch.
+- `ts/webgpu/scripts/run-replica-parallel-determinism.ts` — the acceptance test
+  (in `scripts/test-gpu.sh` + `npm run test:replica-parallel`).
+
+**Validated:** the determinism script proves parallel(rungConcurrency=N) is
+**bit-identical** to serial on the cold-chain scalar trace (logL / logHR /
+logPrior + thinned series) + per-rung thinned logL + acceptance counts + swap
+stats, across two seeds/ladders incl. a PG/NNI-heavy (topology-churning)
+scenario.  The serial reference is run on the same cigar-/codec-round-tripped
+inputs the workers hold (see CORRECTNESS SUBTLETIES below); transported History
+objects match to tolerance (cigar round-trip is ULP-lossy on FP fields, and
+relabels node IDs — both irrelevant to the relabel-invariant summaries inference
+consumes).  Limitations (throw under `rungConcurrency > 1`): no resume, no
+`priorTerms`/`proposeEnvCoords` (function-valued config can't cross the
+boundary), no Blocky-via-non-identity-alphabet; `alphabet` is required.
 
 ## Current state (serial)
 
@@ -129,15 +163,21 @@ saturate the cores; one-core-per-rung on top would oversubscribe.
 ## Phases
 
 1. **Switches + serial default + campaign config** (low risk; no behaviour
-   change at `rungConcurrency = 1`).  Force-CPU plumbing — **DONE** (#20,
-   commit b819ca1): `forceCpuForward` flows AsyncMCMCConfig →
-   ReplicaMCMCAsyncConfig → SBCConfig → run-sbc (campaign default true).
-2. **Worker pool (model b)**: persistent `worker_threads` owning per-rung
-   `ChainState`; label-swap on the main thread; positional seeds; index-ordered
-   reduce.  (Fall back to model (a) only if a worker-lifecycle issue forces it.)
-3. **Validation**: (i) determinism — parallel(seed) trace === serial(seed) trace
-   for several seeds/ladders; (ii) SBC still passes; (iii) perf — few-replicate
-   deep-ladder speedup vs serial.
+   change at `rungConcurrency = 1`) — **DONE**.  Force-CPU plumbing (#20, commit
+   b819ca1) + the `rungConcurrency` knob + the `runRungBlocks`/`buildRungSubConfig`
+   serial-seam refactor (zero-diff at 1).
+2. **Worker pool (model b)** — **DONE**.  Persistent `worker_threads` owning each
+   rung's state; label-swap on the main thread; positional seeds; outcomes
+   collected by position.  (Model (a) was NOT needed; see subtleties.)  Params
+   cross via the new `tkf-params-codec`; state never crosses on a swap.
+3. **Validation** — **DONE (i, iii)**.  (i) determinism: `run-replica-parallel-
+   determinism.ts` shows parallel===serial bit-for-bit on the cold scalar trace
+   for 2 seeds/ladders (incl. PG/NNI-heavy); (iii) perf: parallel already beats
+   serial wall-clock at N=3–4 even on short runs (worker-startup amortizes
+   further on long/deep ladders).  (ii) SBC: campaign stays serial
+   (`rungConcurrency=1`), so the existing SBC pass is unaffected; a parallel-vs-
+   serial SBC equivalence run is left for whoever first uses `rungConcurrency>1`
+   in anger (the determinism guarantee already implies identical law).
 
 ## Worker-loading — DE-RISKED (2026-06-07)
 
