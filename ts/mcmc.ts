@@ -2167,6 +2167,11 @@ export function PruneGraftAlign(
     logTargetHistoryPrime,
   };
 
+  // FORWARD-COMPAT INJECTION POINT (roadmap F5.5, not yet wired): topology
+  // changes here too, so a state-expanding term (relaxed clock, …) will patch
+  // its slots + add a Hastings term via `applyHistoryProposedHooks` once this
+  // move threads a `ChainState`.  No-op until a term defines `onHistoryProposed`;
+  // see ts/priors.ts.
   return { h_prime, logHastingsRatio, breakdown };
 }
 
@@ -2324,6 +2329,13 @@ export function PruneGraft(
     }
   }
 
+  // FORWARD-COMPAT INJECTION POINT (roadmap F5.5, not yet wired): this move
+  // changes the topology (introduces/removes branches), so once it threads a
+  // `ChainState`, a state-expanding term (e.g. relaxed clock) must patch its
+  // per-branch slots and add a Hastings term here via
+  // `applyHistoryProposedHooks(terms, oldState, h_prime.<history>, rng)` —
+  // folding that `logHR` into `logHastingsRatio`.  No-op until a term defines
+  // `onHistoryProposed`; see ts/priors.ts.
   return { h_prime, logHastingsRatio, breakdown };
 }
 
