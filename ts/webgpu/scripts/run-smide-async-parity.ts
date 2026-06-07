@@ -1,8 +1,15 @@
 /**
- * Parity check for `makeSmideForwardAsync` — confirms the WGSL > WASM
- * > TS selector produces the same final-cell log-Forward as the sync
- * `makeSmideForward` (WASM path) on a fixture sized to exceed the
- * workload-size heuristic.
+ * Parity check for `makeSmideForwardAsync` — confirms the threshold-driven
+ * selector (CPU vs GPU; row-scan vs anti-diagonal) produces the same final-cell
+ * log-Forward as the sync `makeSmideForward` (WASM path).
+ *
+ * Both GPU routes are exercised at a small (fast) 80² fixture by overriding the
+ * thresholds (ts/forward-thresholds.ts): once with the anti-diag threshold above
+ * 80 (→ row-scan GPU) and once below it (→ anti-diagonal GPU).  On a host with
+ * no WebGPU adapter both fall back to WASM, so the check still passes (the GPU
+ * kernels' own correctness is covered by run-smide-{parity,antidiag-parity}).
+ *
+ * Run: node-gpu --import tsx ts/webgpu/scripts/run-smide-async-parity.ts
  */
 import { TKF92JointPairHMM, TKF92Params } from '../../tkf';
 import { DenseRateMatrix } from '../../submat';
@@ -12,6 +19,7 @@ import {
     makeSmideForward,
     makeSmideForwardAsync,
 } from '../../wasm/smide-wasm';
+import { setForwardThresholds, resetForwardThresholds } from '../../forward-thresholds';
 import { LogProfile } from '../../hmm';
 
 function makeParams(): TKF92Params {
@@ -33,42 +41,57 @@ function deltaPSWM(symbols: number[], A: number): LogProfile {
     });
 }
 
+async function checkRoute(
+    label: string,
+    hmm: TKF92JointPairHMM,
+    x: LogProfile,
+    y: LogProfile,
+    guide: PairwiseAlignment,
+    syncLZ: number,
+): Promise<boolean> {
+    const asyncFwd = await makeSmideForwardAsync(hmm, x, y, guide, Infinity, null);
+    const asyncLZ = asyncFwd.getLogForward();
+    const diff = Math.abs(syncLZ - asyncLZ);
+    const ok = diff < 1e-3;
+    console.log(`  ${label}: async log Z = ${asyncLZ.toFixed(6)}, |diff|=${diff.toExponential(2)} ${ok ? 'OK' : 'FAIL'}`);
+    return ok;
+}
+
 async function main(): Promise<void> {
     const params = makeParams();
     const hmm = new TKF92JointPairHMM(params, 0.3);
 
-    // L = 80 cells per axis — well above the 64-cell workload-size
-    // heuristic.  Inputs random-ish but reproducible.
-    const Lx = 80;
-    const Ly = 80;
-    const xSyms: number[] = [];
-    const ySyms: number[] = [];
+    // 80² fixture (small + fast); inputs random-ish but reproducible.
+    const Lx = 80, Ly = 80;
+    const xSyms: number[] = [], ySyms: number[] = [];
     let seed = 12345;
-    const rand = () => {
-        seed = (seed * 1664525 + 1013904223) & 0xffffffff;
-        return ((seed >>> 0) / 0x100000000);
-    };
+    const rand = () => { seed = (seed * 1664525 + 1013904223) & 0xffffffff; return ((seed >>> 0) / 0x100000000); };
     for (let i = 0; i < Lx; i++) xSyms.push(Math.floor(rand() * 4));
     for (let j = 0; j < Ly; j++) ySyms.push(Math.floor(rand() * 4));
     const x = deltaPSWM(xSyms, 4);
     const y = deltaPSWM(ySyms, 4);
     const guide = new PairwiseAlignment([], x.length, y.length);
 
-    const syncFwd = makeSmideForward(hmm, x, y, guide, Infinity, null);
-    const syncLZ = syncFwd.getLogForward();
-    console.log(`sync (WASM) log Z = ${syncLZ}`);
+    const syncLZ = makeSmideForward(hmm, x, y, guide, Infinity, null).getLogForward();
+    console.log(`sync (WASM) log Z = ${syncLZ.toFixed(6)}`);
 
-    const asyncFwd = await makeSmideForwardAsync(hmm, x, y, guide, Infinity, null);
-    const asyncLZ = asyncFwd.getLogForward();
-    console.log(`async log Z = ${asyncLZ}`);
+    let ok = true;
+    try {
+        // Route via row-scan GPU: geo-mean 80 ≥ gpuMinGeoMean 0, < antidiag 1e9.
+        setForwardThresholds({ gpuMinGeoMean: 0, rowscanAntidiagGeoMean: 1e9 });
+        ok = (await checkRoute('row-scan GPU route', hmm, x, y, guide, syncLZ)) && ok;
+        // Route via anti-diagonal GPU: antidiag threshold dropped below geo-mean 80.
+        setForwardThresholds({ gpuMinGeoMean: 0, rowscanAntidiagGeoMean: 0 });
+        ok = (await checkRoute('anti-diag GPU route', hmm, x, y, guide, syncLZ)) && ok;
+    } finally {
+        resetForwardThresholds();
+    }
 
-    const diff = Math.abs(syncLZ - asyncLZ);
-    console.log(`|diff| = ${diff.toExponential(2)}`);
-    if (diff < 1e-3) {
-        console.log('PASS: async path agrees with sync WASM at atol=1e-3');
+    if (ok) {
+        console.log('PASS: makeSmideForwardAsync selector (row-scan + anti-diag routes) agrees with sync WASM at atol=1e-3');
         process.exit(0);
     } else {
-        console.error(`FAIL: |diff| = ${diff} exceeds 1e-3`);
+        console.error('FAIL: async selector disagrees with sync WASM');
         process.exit(1);
     }
 }
