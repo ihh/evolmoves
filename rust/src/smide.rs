@@ -18,7 +18,7 @@
 //!
 //! Bit-for-bit parity with TS at f64 precision is required.
 
-use crate::envelope::{Envelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
+use crate::envelope::{CoordEnvelope, Envelope, STATE_D, STATE_E, STATE_I, STATE_M, STATE_S};
 use crate::hmm::{LogProfile, LogTrans5};
 use crate::math::{log_add_exp, log_sum_exp, NEG_INF};
 
@@ -248,6 +248,284 @@ impl SmideForwardMatrix {
                     NEG_INF
                 }
             }
+            _ => NEG_INF,
+        }
+    }
+}
+
+// ============================================================
+// Band-compact, analytic-delete Forward (mirrors
+// `ts/smide.ts:SmideForwardBandCompact`).  The OPTIMIZED form of the envelope
+// Forward: materializes only the coordinate band `[xbegin(y), xend(y))` per
+// descendant row; the trailing-delete staircase (`i >= xend(y)`, LaTeX line
+// 1292) is computed as a closed-form geometric D-continuation
+// `F(i,y,D) = F(xend(y), y, D) · t_DD^{i-xend(y)}`, seeded by the last band
+// cell, and fed into the next row's overhang `[xend(y), xend(y+1))`.  Computes
+// the IDENTICAL F(i,j,k) / ForwardLikelihood as `SmideForwardMatrix` — an
+// implementation optimization, not a spec change (LaTeX line 1498 invites it).
+//
+// Orientation: outer over descendant rows `j`, inner over ancestor band `i`
+// (transposed from `SmideForwardMatrix`), because `D` recurs WITHIN a row
+// (`D[i,j] <- (i-1,j)`) while `M`/`I` read the previous row.  Requires a
+// `CoordEnvelope` (banded/full); for path/local envelopes use
+// `SmideForwardMatrix`.
+// ============================================================
+
+/// Band-compact analytic-delete Forward.  See module-level note above.
+pub struct SmideForwardBandCompact {
+    pub lx: usize,
+    pub ly: usize,
+    log_trans: LogTrans5,
+    log_del_total: f64,
+    log_ins_total: f64,
+    xbegin: Vec<u32>,
+    xend: Vec<u32>,
+    /// band[j] is a flat `width_j * 3` buffer, `[M,I,D]` per cell at
+    /// `i - xbegin[j]`.  The staircase is never stored.
+    band: Vec<Vec<f64>>,
+    /// log_dseed[j] = log F(xend[j], j, D), the first staircase cell of row j.
+    log_dseed: Vec<f64>,
+    log_forward_internal: f64,
+}
+
+impl SmideForwardBandCompact {
+    /// `F(i,j,state-1)` for a completed (or previous) row: band cell from
+    /// storage, staircase `D` from the closed form, else `-inf`.
+    #[inline]
+    fn internal_f(
+        band: &[Vec<f64>],
+        xbegin: &[u32],
+        xend: &[u32],
+        log_dseed: &[f64],
+        log_trans: &LogTrans5,
+        lx: usize,
+        ly: usize,
+        i: usize,
+        j: usize,
+        sm1: usize,
+    ) -> f64 {
+        if j > ly || i > lx {
+            return NEG_INF;
+        }
+        let xb = xbegin[j] as usize;
+        let xe = xend[j] as usize;
+        if i >= xb && i < xe {
+            let pos = (i - xb) * 3 + sm1;
+            let rowj = &band[j];
+            if pos < rowj.len() {
+                return rowj[pos];
+            }
+            return NEG_INF;
+        }
+        if i >= xe && sm1 == 2 {
+            let seed = log_dseed[j];
+            if seed == NEG_INF {
+                return NEG_INF;
+            }
+            return seed + ((i - xe) as f64) * log_trans[STATE_D as usize][STATE_D as usize];
+        }
+        NEG_INF
+    }
+
+    pub fn new(
+        log_trans: LogTrans5,
+        log_sub: &[f64],
+        log_ins: &[f64],
+        log_del: &[f64],
+        x_log_profile: &LogProfile,
+        y_log_profile: &LogProfile,
+        coord: &CoordEnvelope,
+        alphabet_size: usize,
+    ) -> Self {
+        let lx = x_log_profile.len();
+        let ly = y_log_profile.len();
+        assert_eq!(log_sub.len(), alphabet_size * alphabet_size);
+        assert_eq!(log_ins.len(), alphabet_size);
+        assert_eq!(log_del.len(), alphabet_size);
+
+        // logOdds, path-independent totals, xOdds (identical to SmideForwardMatrix).
+        let mut log_odds = vec![0.0; alphabet_size * alphabet_size];
+        for i in 0..alphabet_size {
+            for j in 0..alphabet_size {
+                log_odds[i * alphabet_size + j] =
+                    log_sub[i * alphabet_size + j] - log_del[i] - log_ins[j];
+            }
+        }
+        let mut log_del_total = 0.0;
+        for xi in x_log_profile.iter() {
+            let mut buf = vec![0.0; alphabet_size];
+            for j in 0..alphabet_size {
+                buf[j] = xi[j] + log_del[j];
+            }
+            log_del_total += log_sum_exp(&buf);
+        }
+        let mut log_ins_total = 0.0;
+        for yi in y_log_profile.iter() {
+            let mut buf = vec![0.0; alphabet_size];
+            for j in 0..alphabet_size {
+                buf[j] = yi[j] + log_ins[j];
+            }
+            log_ins_total += log_sum_exp(&buf);
+        }
+        let mut x_odds = vec![NEG_INF; lx * alphabet_size];
+        {
+            let mut row = vec![NEG_INF; alphabet_size];
+            for i in 0..lx {
+                for j in 0..alphabet_size {
+                    for k in 0..alphabet_size {
+                        row[k] = x_log_profile[i][k] + log_odds[k * alphabet_size + j];
+                    }
+                    x_odds[i * alphabet_size + j] = log_sum_exp(&row);
+                }
+            }
+        }
+        let mut y_flat = vec![0.0; ly * alphabet_size];
+        for i in 0..ly {
+            for j in 0..alphabet_size {
+                y_flat[i * alphabet_size + j] = y_log_profile[i][j];
+            }
+        }
+
+        let xbegin = coord.params_begin.clone();
+        let xend = coord.params_end.clone();
+        assert_eq!(xbegin.len(), ly + 1);
+        assert_eq!(xend.len(), ly + 1);
+
+        let s = STATE_S as usize;
+        let m = STATE_M as usize;
+        let ins = STATE_I as usize;
+        let d = STATE_D as usize;
+        let e = STATE_E as usize;
+        let t = log_trans;
+
+        let mut band: Vec<Vec<f64>> = vec![Vec::new(); ly + 1];
+        let mut log_dseed = vec![NEG_INF; ly + 1];
+
+        for j in 0..=ly {
+            let xb = xbegin[j] as usize;
+            let xe = xend[j] as usize;
+            let xe_clamped = xe.min(lx + 1);
+            let width = if xe_clamped > xb { xe_clamped - xb } else { 0 };
+            let mut rowv = vec![NEG_INF; width * 3];
+            let mut i = xb;
+            while i < xe && i <= lx {
+                let w = i - xb;
+                // M[i][j] <- (i-1, j-1) (previous row), + odds-ratio match emission.
+                let mut log_m = NEG_INF;
+                if i > 0 && j > 0 {
+                    let mut terms: Vec<f64> = Vec::with_capacity(4);
+                    if i == 1 && j == 1 {
+                        terms.push(t[s][m]);
+                    }
+                    terms.push(Self::internal_f(&band, &xbegin, &xend, &log_dseed, &t, lx, ly, i - 1, j - 1, 0) + t[m][m]);
+                    terms.push(Self::internal_f(&band, &xbegin, &xend, &log_dseed, &t, lx, ly, i - 1, j - 1, 1) + t[ins][m]);
+                    terms.push(Self::internal_f(&band, &xbegin, &xend, &log_dseed, &t, lx, ly, i - 1, j - 1, 2) + t[d][m]);
+                    let mut buf = vec![0.0; alphabet_size];
+                    for k in 0..alphabet_size {
+                        buf[k] = x_odds[(i - 1) * alphabet_size + k] + y_flat[(j - 1) * alphabet_size + k];
+                    }
+                    log_m = log_sum_exp(&terms) + log_sum_exp(&buf);
+                }
+                // I[i][j] <- (i, j-1) (previous row).
+                let mut log_i = NEG_INF;
+                if j > 0 {
+                    let mut terms: Vec<f64> = Vec::with_capacity(4);
+                    if i == 0 && j == 1 {
+                        terms.push(t[s][ins]);
+                    }
+                    terms.push(Self::internal_f(&band, &xbegin, &xend, &log_dseed, &t, lx, ly, i, j - 1, 0) + t[m][ins]);
+                    terms.push(Self::internal_f(&band, &xbegin, &xend, &log_dseed, &t, lx, ly, i, j - 1, 1) + t[ins][ins]);
+                    terms.push(Self::internal_f(&band, &xbegin, &xend, &log_dseed, &t, lx, ly, i, j - 1, 2) + t[d][ins]);
+                    log_i = log_sum_exp(&terms);
+                }
+                // D[i][j] <- (i-1, j) (SAME row, just-filled previous cell w-1).
+                let (pm, pi, pd) = if i > xb {
+                    let base = (i - 1 - xb) * 3;
+                    (rowv[base], rowv[base + 1], rowv[base + 2])
+                } else {
+                    (NEG_INF, NEG_INF, NEG_INF)
+                };
+                let mut log_d = NEG_INF;
+                if i > 0 {
+                    let mut terms: Vec<f64> = Vec::with_capacity(4);
+                    if i == 1 && j == 0 {
+                        terms.push(t[s][d]);
+                    }
+                    terms.push(pm + t[m][d]);
+                    terms.push(pi + t[ins][d]);
+                    terms.push(pd + t[d][d]);
+                    log_d = log_sum_exp(&terms);
+                }
+                rowv[w * 3] = log_m;
+                rowv[w * 3 + 1] = log_i;
+                rowv[w * 3 + 2] = log_d;
+                i += 1;
+            }
+            band[j] = rowv;
+            // Seed this row's staircase from its last band cell (xend[j]-1).
+            if xe_clamped > xb {
+                let last_w = xe_clamped - 1 - xb;
+                let base = last_w * 3;
+                let rowj = &band[j];
+                log_dseed[j] = log_sum_exp(&[
+                    rowj[base] + t[m][d],
+                    rowj[base + 1] + t[ins][d],
+                    rowj[base + 2] + t[d][d],
+                ]);
+            }
+        }
+
+        let mut e_terms = vec![
+            Self::internal_f(&band, &xbegin, &xend, &log_dseed, &t, lx, ly, lx, ly, 0) + t[m][e],
+            Self::internal_f(&band, &xbegin, &xend, &log_dseed, &t, lx, ly, lx, ly, 1) + t[ins][e],
+            Self::internal_f(&band, &xbegin, &xend, &log_dseed, &t, lx, ly, lx, ly, 2) + t[d][e],
+        ];
+        if lx == 0 && ly == 0 {
+            e_terms.push(t[s][e]);
+        }
+        let log_forward_internal = log_sum_exp(&e_terms);
+
+        Self {
+            lx,
+            ly,
+            log_trans,
+            log_del_total,
+            log_ins_total,
+            xbegin,
+            xend,
+            band,
+            log_dseed,
+            log_forward_internal,
+        }
+    }
+
+    #[inline]
+    pub fn get_log_forward(&self) -> f64 {
+        self.log_forward_internal + self.log_del_total + self.log_ins_total
+    }
+
+    pub fn get_log_f(&self, i: usize, j: usize, state: u8) -> f64 {
+        if i > self.lx || j > self.ly {
+            return NEG_INF;
+        }
+        match state {
+            s if s == STATE_S => {
+                if i == 0 && j == 0 {
+                    0.0
+                } else {
+                    NEG_INF
+                }
+            }
+            s if s == STATE_E => {
+                if i == self.lx && j == self.ly {
+                    self.log_forward_internal
+                } else {
+                    NEG_INF
+                }
+            }
+            s if s == STATE_M => Self::internal_f(&self.band, &self.xbegin, &self.xend, &self.log_dseed, &self.log_trans, self.lx, self.ly, i, j, 0),
+            s if s == STATE_I => Self::internal_f(&self.band, &self.xbegin, &self.xend, &self.log_dseed, &self.log_trans, self.lx, self.ly, i, j, 1),
+            s if s == STATE_D => Self::internal_f(&self.band, &self.xbegin, &self.xend, &self.log_dseed, &self.log_trans, self.lx, self.ly, i, j, 2),
             _ => NEG_INF,
         }
     }
@@ -817,7 +1095,102 @@ pub fn smide_forward_traceback_linear_space<R: FnMut() -> f64>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::envelope::FullEnvelope;
+    use crate::envelope::{make_alignment_banded_envelope, CoordEnvelope, FullEnvelope};
+
+    // ---- Band-compact (SmideForwardBandCompact) vs oracle (SmideForwardMatrix) ----
+
+    fn toy_hmm() -> [[f64; 5]; 5] {
+        let mut t = [[NEG_INF; 5]; 5];
+        let (s, m, i, d, e) = (
+            STATE_S as usize, STATE_M as usize, STATE_I as usize, STATE_D as usize, STATE_E as usize,
+        );
+        t[s][m] = (0.6f64).ln(); t[s][i] = (0.2f64).ln(); t[s][d] = (0.15f64).ln(); t[s][e] = (0.05f64).ln();
+        t[m][m] = (0.7f64).ln(); t[m][i] = (0.1f64).ln(); t[m][d] = (0.1f64).ln(); t[m][e] = (0.1f64).ln();
+        t[i][m] = (0.6f64).ln(); t[i][i] = (0.2f64).ln(); t[i][d] = (0.1f64).ln(); t[i][e] = (0.1f64).ln();
+        t[d][m] = (0.6f64).ln(); t[d][i] = (0.1f64).ln(); t[d][d] = (0.2f64).ln(); t[d][e] = (0.1f64).ln();
+        t
+    }
+    fn one_hot(syms: &[usize], a: usize) -> LogProfile {
+        syms.iter().map(|&s| { let mut v = vec![NEG_INF; a]; v[s] = 0.0; v }).collect()
+    }
+    fn cmp_all(oracle: &SmideForwardMatrix, bc: &SmideForwardBandCompact, lx: usize, ly: usize) {
+        for i in 0..=lx {
+            for j in 0..=ly {
+                for st in [STATE_M, STATE_I, STATE_D] {
+                    let av = oracle.get_log_f(i, j, st);
+                    let bv = bc.get_log_f(i, j, st);
+                    assert_eq!(av.is_finite(), bv.is_finite(), "finiteness ({i},{j},{st}) oracle={av} bc={bv}");
+                    if av.is_finite() {
+                        let dd = (av - bv).abs();
+                        assert!(dd < 1e-9, "cell ({i},{j},{st}) oracle={av} bc={bv} d={dd}");
+                    }
+                }
+            }
+        }
+        let lo = oracle.get_log_forward();
+        let lb = bc.get_log_forward();
+        assert!((lo - lb).abs() < 1e-9, "logZ oracle={lo} bc={lb}");
+    }
+    fn sub_ins_del(a: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+        let mut log_sub = vec![0.0; a * a];
+        for i in 0..a {
+            for j in 0..a {
+                log_sub[i * a + j] = (if i == j { 0.7 } else { 0.1f64 }).ln();
+            }
+        }
+        (log_sub, vec![(0.25f64).ln(); a], vec![(0.25f64).ln(); a])
+    }
+
+    #[test]
+    fn band_compact_matches_oracle_banded_with_indels() {
+        let t = toy_hmm();
+        let a = 4;
+        let (log_sub, log_ins, log_del) = sub_ins_del(a);
+        let (lx, ly) = (24usize, 20usize);
+        let xs: Vec<usize> = (0..lx).map(|i| (i * 7 + 3) % a).collect();
+        let ys: Vec<usize> = (0..ly).map(|j| (j * 5 + 1) % a).collect();
+        let x = one_hot(&xs, a);
+        let y = one_hot(&ys, a);
+        // Guide with deletions (x advances faster than y) so the band shifts
+        // row-to-row → exercises the analytic overhang bridge.
+        let pair_xs = [0u32, 1, 2, 4, 5, 6, 9, 10, 12, 14];
+        let pair_ys = [0u32, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+        for &bw in &[4u32, 6, 10] {
+            let coord = make_alignment_banded_envelope(lx as u32, ly as u32, 5, STATE_D, &pair_xs, &pair_ys, bw);
+            let oracle = SmideForwardMatrix::new(t, &log_sub, &log_ins, &log_del, &x, &y, &coord, a);
+            let bc = SmideForwardBandCompact::new(t, &log_sub, &log_ins, &log_del, &x, &y, &coord, a);
+            cmp_all(&oracle, &bc, lx, ly);
+            assert!(bc.get_log_forward().is_finite(), "bw={bw}: logForward should be finite (connected band)");
+        }
+    }
+
+    #[test]
+    fn band_compact_matches_oracle_full_and_degenerate() {
+        let t = toy_hmm();
+        let a = 4;
+        let (log_sub, log_ins, log_del) = sub_ins_del(a);
+        // Full envelope via explicit CoordEnvelope (xbegin=0, xend=lx+1).
+        let (lx, ly) = (10usize, 8usize);
+        let x = one_hot(&(0..lx).map(|i| i % a).collect::<Vec<_>>(), a);
+        let y = one_hot(&(0..ly).map(|j| (j + 1) % a).collect::<Vec<_>>(), a);
+        let coord = CoordEnvelope::new(
+            lx as u32, ly as u32, 5, STATE_D,
+            vec![0u32; ly + 1], vec![(lx + 1) as u32; ly + 1],
+        );
+        let oracle = SmideForwardMatrix::new(t, &log_sub, &log_ins, &log_del, &x, &y, &coord, a);
+        let bc = SmideForwardBandCompact::new(t, &log_sub, &log_ins, &log_del, &x, &y, &coord, a);
+        cmp_all(&oracle, &bc, lx, ly);
+
+        // Degenerate Ly=0 (all-delete), Lx=0 (all-insert), and empty-empty.
+        for &(lx, ly) in &[(7usize, 0usize), (0, 6), (0, 0)] {
+            let x = one_hot(&(0..lx).map(|i| i % a).collect::<Vec<_>>(), a);
+            let y = one_hot(&(0..ly).map(|j| j % a).collect::<Vec<_>>(), a);
+            let coord = make_alignment_banded_envelope(lx as u32, ly as u32, 5, STATE_D, &[], &[], 4);
+            let oracle = SmideForwardMatrix::new(t, &log_sub, &log_ins, &log_del, &x, &y, &coord, a);
+            let bc = SmideForwardBandCompact::new(t, &log_sub, &log_ins, &log_del, &x, &y, &coord, a);
+            cmp_all(&oracle, &bc, lx, ly);
+        }
+    }
 
     /// Sanity check: empty-empty alignment with a simple log-transition
     /// matrix.  At `lx = ly = 0`, the only contribution to `logForward`
