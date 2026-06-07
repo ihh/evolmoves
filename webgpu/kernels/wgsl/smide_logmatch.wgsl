@@ -18,11 +18,10 @@
 // Precision.  The reduction is f32 here vs f64 on the host previously.  The
 // row-scan DP it feeds is already all-f32, so this adds at most a few ULP of
 // f32 rounding per emission — well inside the established atol=1e-3 forward
-// tolerance (verified by run-smide-envelope-parity / run-smide-protein-parity).
+// tolerance (verified by run-smide-scalar-parity / run-smide-protein-parity).
 //
-// Out-of-band cells are computed too; the row-scan's envelope gating simply
-// never reads them, so band-limiting this pass is unnecessary (GPU compute
-// here is microseconds — the win is purely getting it off the JS host).
+// The GPU Forward is full-envelope only, so every cell in [0,LX)×[0,LY) is
+// read by the row-scan; this pass fills all of them.
 
 override LX: u32;
 override LY: u32;

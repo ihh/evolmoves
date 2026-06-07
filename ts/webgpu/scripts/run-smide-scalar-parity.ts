@@ -7,8 +7,8 @@
  * logMatch + row-scan kernels as scalarOnly=false, so getLogForward() and
  * getLogF(Lx,Ly,E) must agree to f32 precision with both the full-matrix
  * GPU read AND the TS CPU reference.  This script drives the production
- * dispatcher across full / banded / local envelopes at DNA (A=4) and
- * protein (A=20) scale.
+ * dispatcher at DNA (A=4) and protein (A=20) scale.  The GPU is full-envelope
+ * only (banded/local go to the CPU), so all cases here are full.
  *
  * Run: node-gpu --import tsx ts/webgpu/scripts/run-smide-scalar-parity.ts
  * Judge by the printed PASS/FAIL sentinel (teardown may SIGSEGV post-success).
@@ -16,7 +16,7 @@
 import { tryGetHost } from '../host';
 import { smideForwardWebGPU } from '../dispatchers/smide';
 import { SmideForwardMatrix, SmideStateIndex } from '../../smide';
-import { MakeEnvelope, PairwiseEnvelopeCoordinates } from '../../history';
+import { MakeEnvelope } from '../../history';
 import { TKF92JointPairHMM, TKF92Params } from '../../tkf';
 import { DenseRateMatrix } from '../../submat';
 import { createDummyAlphabetMapping } from '../../sequence';
@@ -59,8 +59,7 @@ function softPSWM(symbols: number[], A: number, sd: number): LogProfile {
 }
 
 async function runCase(
-    label: string, A: number, Lx: number, Ly: number, K: number,
-    envCoords: PairwiseEnvelopeCoordinates, soft = false,
+    label: string, A: number, Lx: number, Ly: number, soft = false,
 ): Promise<boolean> {
     const hmm = new TKF92JointPairHMM(makeParams(A), 0.3);
     const x = soft ? softPSWM(seq(Lx, A, 11), A, 7) : deltaPSWM(seq(Lx, A, 11), A);
@@ -69,10 +68,11 @@ async function runCase(
     for (let k = 0; k < Math.min(Lx, Ly); k++) pairs.push([k, k]);
     const guide = new PairwiseAlignment(pairs, Lx, Ly);
 
-    const env = MakeEnvelope(Lx, Ly, hmm, guide, K, envCoords);
+    // GPU is full-envelope only; MakeEnvelope(...,Infinity,null) ⇒ FullEnvelope.
+    const env = MakeEnvelope(Lx, Ly, hmm, guide, Infinity, null);
     const cpu = new SmideForwardMatrix(hmm, x, y, env);
-    const gpuFull = await smideForwardWebGPU(hmm, x, y, guide, K, envCoords, 0, false);
-    const gpuScalar = await smideForwardWebGPU(hmm, x, y, guide, K, envCoords, 0, true);
+    const gpuFull = await smideForwardWebGPU(hmm, x, y, 0, false);
+    const gpuScalar = await smideForwardWebGPU(hmm, x, y, 0, true);
     if (!gpuFull || !gpuScalar) { console.log(`SKIP ${label}: dispatcher returned null`); return true; }
 
     const E = SmideStateIndex.SmideStateE;
@@ -103,18 +103,16 @@ async function main() {
     if (!host) { console.log('SKIP: no WebGPU adapter available'); return; }
     let ok = true;
     // DNA (A=4)
-    ok = (await runCase('DNA full   100²', 4, 100, 100, Infinity, null)) && ok;
-    ok = (await runCase('DNA banded 100² K=8', 4, 100, 96, 8, null)) && ok;
-    ok = (await runCase('DNA local  100² [10,10]-[80,76] K=6', 4, 100, 96, 6, [[10, 10], [80, 76]])) && ok;
+    ok = (await runCase('DNA full   100²', 4, 100, 100)) && ok;
+    ok = (await runCase('DNA full   100×96', 4, 100, 96)) && ok;
     // protein (A=20)
-    ok = (await runCase('PRO full   150²', 20, 150, 150, Infinity, null)) && ok;
-    ok = (await runCase('PRO banded 300² K=20', 20, 300, 300, 20, null)) && ok;
-    ok = (await runCase('PRO full   300²', 20, 300, 300, Infinity, null)) && ok;
+    ok = (await runCase('PRO full   150²', 20, 150, 150)) && ok;
+    ok = (await runCase('PRO full   300²', 20, 300, 300)) && ok;
     // Multi-residue (soft) profiles — stress the f32 on-GPU xOdds reduction
     // (delta-PSWMs above make that reduction a single exact term).
-    ok = (await runCase('PRO soft full   150²', 20, 150, 150, Infinity, null, true)) && ok;
-    ok = (await runCase('PRO soft banded 200² K=16', 20, 200, 200, 16, null, true)) && ok;
-    ok = (await runCase('DNA soft full   100²', 4, 100, 100, Infinity, null, true)) && ok;
+    ok = (await runCase('PRO soft full   150²', 20, 150, 150, true)) && ok;
+    ok = (await runCase('PRO soft full   200²', 20, 200, 200, true)) && ok;
+    ok = (await runCase('DNA soft full   100²', 4, 100, 100, true)) && ok;
 
     if (ok) {
         console.log('PASS: WGSL SMIDE scalarOnly readback matches full-matrix GPU + TS CPU (atol 1e-4 GPU, 1e-3 CPU) and traceback guards');

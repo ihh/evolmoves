@@ -189,10 +189,10 @@ async function main() {
         for (let n = 0; n < N; n++) { const t = now(); const o = await runner.run(); o.fm; tad.push(now() - t); }
         runner.destroy();
         setForceTsFallback(false);
-        await smideForwardWebGPU(hmm, x, y, g, Infinity, null, 0);
+        await smideForwardWebGPU(hmm, x, y, 0);
         const trs: number[] = [], tw: number[] = [];
         for (let n = 0; n < N; n++) {
-            let t = now(); const f = await smideForwardWebGPU(hmm, x, y, g, Infinity, null, 0); f!.getLogForward(); trs.push(now() - t);
+            let t = now(); const f = await smideForwardWebGPU(hmm, x, y, 0); f!.getLogForward(); trs.push(now() - t);
             t = now(); const f3 = makeSmideForward(hmm, x, y, g, Infinity, null); f3.getLogForward(); (f3 as unknown as { free?: () => void }).free?.(); tw.push(now() - t);
         }
         console.log(`  ${L}x${L} FULL: antidiag(traversal+readback)=${med(tad).toFixed(2)} rowscan=${med(trs).toFixed(2)} WASM=${med(tw).toFixed(2)}ms | ad/rowscan=${(med(tad) / med(trs)).toFixed(2)}x  (host-logMatch≈${pc.hostLogMatchMs.toFixed(1)}ms, would move on-GPU)`);

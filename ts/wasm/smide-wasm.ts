@@ -312,8 +312,9 @@ export async function makeSmideForwardAsync(
     if (!wgslDisabled && isFull) {
         try {
             const { smideForwardWebGPU } = await import('../webgpu/dispatchers/smide');
+            // Full envelope only ⇒ the dispatcher ignores guidepair/K/envCoords.
             const wgslResult = await smideForwardWebGPU(
-                jointHMM, x, y, guidepair, K, envCoords, undefined /* minLength default */, scalarOnly,
+                jointHMM, x, y, undefined /* minLength default */, scalarOnly,
             );
             if (wgslResult !== null) return wgslResult;
         } catch (e) {

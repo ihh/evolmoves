@@ -43,7 +43,6 @@ run_dawn() {  # $1 = script basename (without dir)
 # --- Dawn (TS-in-Node) parity scripts ------------------------------------
 for s in \
     run-smide-parity.ts \
-    run-smide-envelope-parity.ts \
     run-smide-scalar-parity.ts \
     run-smide-async-parity.ts \
     run-smide-protein-parity.ts \

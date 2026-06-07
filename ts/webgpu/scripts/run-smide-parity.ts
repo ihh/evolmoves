@@ -16,8 +16,6 @@
 import {
     tryGetHost,
     storageBuffer,
-    emptyStorageBuffer,
-    uniformBuffer,
     readBufferF32,
     loadShader,
 } from '../host';
@@ -161,8 +159,6 @@ async function main() {
     const dpBuf = storageBuffer(host, 'smide-dp', dpInit);
     const logTransBuf = storageBuffer(host, 'smide-log-trans', logTransFlat);
     const logMatchBuf = storageBuffer(host, 'smide-log-match', logMatch);
-    // #158: full-envelope parity ⇒ use_mask=0; a dummy mask the kernel never reads.
-    const envMaskBuf = storageBuffer(host, 'smide-envmask', new Uint32Array(3));
 
     const shaderCode = loadShader('smide_forward_rowscan.wgsl');
     const module = host.device.createShaderModule({ label: 'smide-rowscan', code: shaderCode });
@@ -179,19 +175,15 @@ async function main() {
         },
     });
 
-    // Single dispatch: the kernel sweeps all rows internally (use_mask=0,
-    // padded to 16 bytes for uniform alignment).
-    const params = new Uint32Array([0, 0, 0, 0]); // use_mask=0 (full envelope)
-    const paramsBuf = uniformBuffer(host, 'smide-params', params);
+    // Single dispatch: the kernel sweeps all rows internally.  Full-envelope
+    // only ⇒ three bindings (log_trans, log_match, dp).
     const bg = host.device.createBindGroup({
         label: 'smide-bg',
         layout: pipeline.getBindGroupLayout(0),
         entries: [
-            { binding: 0, resource: { buffer: paramsBuf } },
-            { binding: 1, resource: { buffer: logTransBuf } },
-            { binding: 2, resource: { buffer: logMatchBuf } },
-            { binding: 3, resource: { buffer: dpBuf } },
-            { binding: 4, resource: { buffer: envMaskBuf } },
+            { binding: 0, resource: { buffer: logTransBuf } },
+            { binding: 1, resource: { buffer: logMatchBuf } },
+            { binding: 2, resource: { buffer: dpBuf } },
         ],
     });
     const enc = host.device.createCommandEncoder({ label: 'smide-enc' });
