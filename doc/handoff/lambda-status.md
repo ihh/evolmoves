@@ -27,23 +27,38 @@ Validated: envelope parity maxAbs 1.8e-5; protein parity diff 1.8e-4/2.7e-4;
 test:gpu 13/13 incl. Rust wgpu. (Those end-to-end scripts go THROUGH the new
 kernel, so they ARE its regression guard.)
 
-**Stage 2 — IN PROGRESS (task #10): band-space dp.** Post-Stage-1 profiling
-(300² banded, warm): precompute+bufs=4.2, dispatch=0.2, **readback=3.1** ms.
-GPU compute is negligible now; the remaining cost is the O(Lx·Ly) full-matrix
-readback + dp-init upload + envMask build. Kill via: scalar-only readback for
-prob-only call sites (3 floats not 1MB — biggest, lowest-risk), band-descriptor
-gating (no full envMask buffer), GPU-side dp-init, band-compact dp for traceback.
-This is the user's original "band-space rewrite" choice — the data now confirms
-it's correctly the NEXT step (Stage 1 had to come first; band-space wouldn't have
-touched the host logsumexp).
+**Stage 2 — PARTIAL (task #10): xOdds→GPU + scalarOnly done; band-compact deferred.**
+- xOdds→GPU (be00f81): NEW smide_xodds.wgsl moves the last host logsumexp
+  (xOdds[i,k]=lse_b(x[i,b]+logOdds[b,k]), O(Lx·A²), ~1.5ms@300²) onto the GPU.
+  Three ordered passes/encoder: xodds→logmatch→rowscan. Validated incl.
+  multi-residue ("soft") profile parity (f32 xOdds vs f64 CPU, drift ~1e-5).
+- scalarOnly readback (f44e2e1): prob-only callers (logAlignNodesProb) read just
+  the 3-float final cell. HONEST: gain ~0.1ms only — the "readback" time is
+  WAITING for the single-workgroup row-scan to finish, NOT the 1MB transfer
+  (scalar readback 3.0ms ≈ full 3.2ms @300²). Kept for PCIe/staging-churn + as a
+  building block. NEW run-smide-scalar-parity guards it (scalar≡full GPU, d=0).
 
-**Stage 3 — QUEUED (task #11): linear-space strip kernels** (user wants these
-optimized too; currently untouched).
+Stage-2 result (banded, warm): full progression at 300² band20: 10.57(start)→
+8.06(S1)→7.01(xOdds). 150² band20: 3.98→2.17 (TIED WASM 2.16). 150² band60:
+5.18→2.10 (0.51× WASM, 2× faster). test:gpu 14/14.
 
-Honest ceiling: GPU already beats WASM at protein with wide bands; Stage 2 should
-push narrow-band protein under WASM too. At campaign DNA L≈100/A=4 the fixed GPU
-overhead floor (~2ms readback+bufs) likely keeps WASM ahead even after Stage 2.
-V2 (DNA SBC, WASM) still running in background, unaffected.
+**Remaining 300² floor is the D-extension trailing-delete staircase.** A banded
+envelope marks ~HALF the matrix D-visited (trailing deletes, x≤xMax for D), so
+envMask build (~2.1ms host) AND row-scan GPU-exec (~3.1ms, the "readback" wait)
+AND readback all scale with that staircase, not the band width (confirmed:
+band20 2.17 ≈ band60 2.10 @150² — exec ~independent of band). Killing it needs
+the **band-compact dp rewrite** (user's deferred #1 choice) — intricate because
+the D-tail staircase couples into the in-band I-recurrence — or kernel
+barrier/subgroup work on the single-workgroup row-scan. Both higher-risk;
+awaiting user steer (cost landscape shifted since the original band-space choice).
+
+**Stage 3 — QUEUED (task #11): linear-space strip kernels.** Now MORE relevant:
+V3 (protein) uses forwardMemoryBudget=1e5, so the linear-space path is exercised.
+Currently unoptimized.
+
+Honest ceiling: GPU ties/beats WASM at campaign L≈100-150 (V3 scale) NOW; wins
+2× at wide bands. The 300²+ narrow-band floor (B-phase real proteins) needs the
+intricate band-compact rewrite. V2 (DNA SBC, WASM) running in background, unaffected.
 
 ## (paused) V-campaign task
 **V2: DNA SBC re-baseline (R=1000)** — RUNNING on WASM, **resumed** from the
