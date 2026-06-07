@@ -156,7 +156,8 @@ happens before the Rust port lands.  But:
 (`~/subby/subby/wasm/Cargo.toml`).  Avoid a workspace until split
 publication, split dependency graphs, or split GPU host code
 demands one.  The same `.rs` source compiles to WASM via
-`wasm-pack build --target web` and to native via `cargo build
+`wasm-pack build --target nodejs` (the Node TS loader uses `require()`;
+see the build-commands section below) and to native via `cargo build
 --release`.
 
 ```
@@ -231,7 +232,11 @@ lto       = true
 ```
 
 Builds:
-- WASM:    `wasm-pack build --target web --features wasm`
+- WASM:    `wasm-pack build rust --target nodejs --features wasm`
+  (out-dir = `rust/pkg`, gitignored.  **Must be `--target nodejs`**, NOT
+  `--target web`: the TS loader `ts/wasm/*-wasm.ts` uses CommonJS `require()`
+  on `rust/pkg/evolmoves.js`; a `--target web` build emits an ESM module that
+  `require()` cannot load → silent "WASM module not available" + TS fallback.)
 - Native:  `cargo build --release` (no GPU)  /  `--features gpu` (with wgpu)
 - CLI:     `cargo build --release --example cli` (downstream of the lib)
 

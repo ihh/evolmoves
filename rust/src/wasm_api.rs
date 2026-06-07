@@ -21,7 +21,7 @@ use crate::envelope::{
 use crate::felsenstein::{column_log_prob, column_log_profile_into, FelsensteinParams, FelsensteinScratch};
 use crate::hmm::{LogProfile, LogTrans5};
 use crate::math::NEG_INF;
-use crate::smide::SmideForwardMatrix;
+use crate::smide::{SmideForwardBandCompact, SmideForwardMatrix};
 use crate::triad_gap_block::{GapStateType, TriadGapBlockMatrix};
 
 /// SMIDE log-Forward likelihood over a full (unbanded) envelope.
@@ -80,28 +80,50 @@ pub fn smide_log_forward_full(
 /// envelope-specific factory functions
 /// (`smide_forward_full_wasm`, `smide_forward_banded_wasm`,
 /// `smide_forward_local_wasm`).
+/// Backing for `SmideForwardMatrixWasm`: the materialize-everything
+/// `SmideForwardMatrix` (full / local envelopes), or the band-compact
+/// analytic-delete `SmideForwardBandCompact` (banded / coordinate envelopes).
+/// Both expose the same `get_log_forward` / `get_log_f` / lx / ly, so the TS
+/// boundary is identical regardless of which is used.
+enum SmideFwdInner {
+    Full(SmideForwardMatrix),
+    Band(SmideForwardBandCompact),
+}
+
 #[wasm_bindgen]
 pub struct SmideForwardMatrixWasm {
-    inner: SmideForwardMatrix,
+    inner: SmideFwdInner,
 }
 
 #[wasm_bindgen]
 impl SmideForwardMatrixWasm {
     /// Total log-Forward likelihood (= internal + logDelTotal + logInsTotal).
     pub fn get_log_forward(&self) -> f64 {
-        self.inner.get_log_forward()
+        match &self.inner {
+            SmideFwdInner::Full(m) => m.get_log_forward(),
+            SmideFwdInner::Band(m) => m.get_log_forward(),
+        }
     }
 
     /// Log forward at `(i, j, state)` — bridge to TS `getLogF`.
     pub fn get_log_f(&self, i: u32, j: u32, state: u8) -> f64 {
-        self.inner.get_log_f(i as usize, j as usize, state)
+        match &self.inner {
+            SmideFwdInner::Full(m) => m.get_log_f(i as usize, j as usize, state),
+            SmideFwdInner::Band(m) => m.get_log_f(i as usize, j as usize, state),
+        }
     }
 
     pub fn lx(&self) -> u32 {
-        self.inner.lx as u32
+        match &self.inner {
+            SmideFwdInner::Full(m) => m.lx as u32,
+            SmideFwdInner::Band(m) => m.lx as u32,
+        }
     }
     pub fn ly(&self) -> u32 {
-        self.inner.ly as u32
+        match &self.inner {
+            SmideFwdInner::Full(m) => m.ly as u32,
+            SmideFwdInner::Band(m) => m.ly as u32,
+        }
     }
 }
 
@@ -153,7 +175,9 @@ pub fn smide_forward_full_wasm(
     let x = unpack_log_profile(x_log_profile, lx, alphabet_size)?;
     let y = unpack_log_profile(y_log_profile, ly, alphabet_size)?;
     let env = FullEnvelope::new(lx as u32, ly as u32, 5);
-    let inner = SmideForwardMatrix::new(t, log_sub, log_ins, log_del, &x, &y, &env, alphabet_size);
+    let inner = SmideFwdInner::Full(SmideForwardMatrix::new(
+        t, log_sub, log_ins, log_del, &x, &y, &env, alphabet_size,
+    ));
     Some(SmideForwardMatrixWasm { inner })
 }
 
@@ -186,7 +210,12 @@ pub fn smide_forward_banded_wasm(
     let env = make_alignment_banded_envelope(
         lx as u32, ly as u32, 5, STATE_D, pair_xs, pair_ys, bandwidth,
     );
-    let inner = SmideForwardMatrix::new(t, log_sub, log_ins, log_del, &x, &y, &env, alphabet_size);
+    // Banded ⇒ coordinate envelope ⇒ band-compact analytic-delete Forward
+    // (materializes only the band; value-identical to SmideForwardMatrix,
+    // validated cell-for-cell in rust/src/smide.rs tests).
+    let inner = SmideFwdInner::Band(SmideForwardBandCompact::new(
+        t, log_sub, log_ins, log_del, &x, &y, &env, alphabet_size,
+    ));
     Some(SmideForwardMatrixWasm { inner })
 }
 
@@ -262,7 +291,9 @@ pub fn smide_forward_local_wasm(
         banded,
         state_path_env,
     );
-    let inner = SmideForwardMatrix::new(t, log_sub, log_ins, log_del, &x, &y, &env, alphabet_size);
+    let inner = SmideFwdInner::Full(SmideForwardMatrix::new(
+        t, log_sub, log_ins, log_del, &x, &y, &env, alphabet_size,
+    ));
     Some(SmideForwardMatrixWasm { inner })
 }
 
