@@ -1,0 +1,37 @@
+{
+    "name": "v3-protein-4leaf-r1000",
+    "description": "V3: first protein-scale SBC. 4-leaf LG protein (single site class, nClasses=1). Option-A regime (2026-06-07): kappa=0.95 (lambda=0.475, mu=0.5), r=0.9 -> mean leaf L~141 (max ~485), treeHeight 1.0 via Exp(rate 6.0) branch-length prior -> UNSATURATED (R=30 probe: 0% signalGap<0). Full envelope (bandWidth omitted = Infinity; protein indels at r=0.9 must not be clipped). forwardMemoryBudget=1e5 -> linear-space recursion on the large reps. CPU (forceCpuForward): SBC is a swarm; 1 usable GPU/box can't beat ~20 cores. R_total=1000, R_shard=25 -> 40 shards; Lambda runs shardIndex 0-19 (reps 0-499), Ada runs 20-39 (reps 500-999), launched via scripts/run-sbc-local.sh. seedBase 20260606 shared so truths are paired across boxes. Aggregate both boxes' records with scripts/sbc/aggregate.py. Pass: pooled chi2 for logL <= 10 (check the per-rep signalGap distribution first per the saturation caveat).",
+    "lambda": 0.475,
+    "mu": 0.5,
+    "r": 0.9,
+    "alphabet": "AA",
+    "subModel": "lg",
+    "subRate": 0.1,
+    "topologyNewicks": [
+        "((a:0.3,b:0.3)e:0.3,(c:0.3,d:0.3)f:0.0)g;",
+        "((a:0.3,c:0.3)e:0.3,(b:0.3,d:0.3)f:0.0)g;",
+        "((a:0.3,d:0.3)e:0.3,(b:0.3,c:0.3)f:0.0)g;"
+    ],
+    "totalBranchLength": 1.0,
+    "R_total": 1000,
+    "R_shard": 25,
+    "shardIndex": 0,
+    "seedBase": 20260606,
+    "numIterations": 10000,
+    "burnIn": 2000,
+    "thinning": 100,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.5,
+        "branchSlide": 0.5
+    },
+    "subtreeExpansionProb": 0.6,
+    "logScaleBound": 0.5,
+    "scalarSet": "full",
+    "histBins": 10,
+    "treePrior": { "kind": "exponential", "rate": 6.0 },
+    "forwardMemoryBudget": 100000,
+    "forceCpuForward": true
+}

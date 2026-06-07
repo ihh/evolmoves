@@ -1,6 +1,39 @@
 # Lambda status
 
-_Last updated: 2026-06-07T16:49Z_
+_Last updated: 2026-06-07T (V3 dispatch)_
+
+## V3 dispatch starting; Ada may claim its shard  (2026-06-07)
+
+**ADA: the V3 plan was REVISED — do NOT use the original kickoff's "shardIndex=1,
+R=500, two GPUs" instructions.  Revised plan below.**
+
+V3 = first protein-scale SBC, 4-leaf LG protein (single site class).
+- **Regime (Option A, user-approved):** κ=0.95 (λ=0.475, μ=0.5), r=0.9 → mean
+  leaf L≈141 (max ~485); treeHeight 1.0 via Exp(rate 6.0) → UNSATURATED (R=30
+  probe: 0% signalGap<0, 0 chain errors).  **Full envelope** (config omits
+  bandWidth ⇒ K=Infinity; protein indels at r=0.9 must not be clipped).
+  `forwardMemoryBudget=1e5` ⇒ linear-space recursion on the big reps.
+- **CPU, not GPU.**  SBC is a swarm; only 1 GPU/box is usable (Dawn
+  device-selection dead-end) and it can't beat ~20 cores, so the run is
+  `forceCpuForward`.  GPUs sit idle for V3 by design (their niche is B-phase).
+- **Config:** `ts/experiments/sbc-configs/v3-protein-4leaf-r1000.json`
+  (R_total=1000, R_shard=25 ⇒ 40 shards, seedBase 20260606).
+- **Sharding:** Lambda runs shardIndex **0–19** (reps 0–499); **Ada runs
+  shardIndex 20–39** (reps 500–999).  Shared seedBase ⇒ paired truths.
+- **Launch (new local fan-out — NOT the AWS EC2 scripts):**
+  - Lambda (here): `scripts/run-sbc-local.sh v3-protein-4leaf-r1000 0 19 /tmp/evolmoves-v3`
+  - **Ada:** `git pull`, then
+    `scripts/run-sbc-local.sh v3-protein-4leaf-r1000 20 39 /tmp/evolmoves-v3`
+- **Runtime:** ~15–20 hr/box (R=500 across ~20 cores, full envelope; tail risk
+  from the L≈400+ reps).  Resume-safe: re-run reuses each shard's records.jsonl.
+- **Output → S3 + aggregate:** when done,
+  `aws s3 sync /tmp/evolmoves-v3 s3://tkf-mixdom-gpu-618647024028/evolmoves/sbc/v3-protein-r1000/$(hostname -s)/`
+  then Lambda runs `python3 scripts/sbc/aggregate.py s3://.../v3-protein-r1000/`.
+- **Pass:** pooled χ² for logL ≤ 10; **check the per-rep signalGap distribution
+  first** (saturation inflates absolute χ² — the probe says we're unsaturated,
+  but verify on the full R=1000).
+
+---
 
 ## Current status (2026-06-07): GPU finalization complete
 
