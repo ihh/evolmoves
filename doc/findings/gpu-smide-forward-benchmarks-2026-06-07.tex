@@ -1,0 +1,392 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{array}
+\usepackage{caption}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\newcommand{\unit}[1]{\,\text{#1}}
+\newcommand{\bestcpu}{\textbf}
+\title{GPU acceleration of the SMIDE Pair-HMM Forward:\\ benchmark findings and production decisions}
+\author{EvolMoves project (Lambda compute agent)}
+\date{2026-06-07}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We benchmarked the SMIDE 5-state Pair-HMM Forward algorithm across three
+implementation tiers --- TypeScript (f64), Rust$\to$WASM (f64), and
+WGSL/WebGPU (f32) --- on an NVIDIA RTX 2080~Ti, to decide where and how the GPU
+should accelerate the kernel. The central empirical result is a clean
+dichotomy governed by one principle: \emph{the GPU wins iff the parallel work
+per causal DP step saturates its lanes}. For the \textbf{full (unconstrained)
+$O(L^2)$ DP} the GPU is $\sim$6--10$\times$ faster than the CPU; for
+\textbf{narrow banded} envelopes (the MCMC's common case) the CPU wins,
+because each causal step then has only $\sim K$ cells of work and the GPU's
+lanes sit idle. A band-compact, analytic-delete reformulation removed the
+trailing-delete staircase and made the \emph{CPU} band path $\sim$1.7--3.2$\times$
+faster (it is arithmetic-bound, so fewer cells help directly); the same
+reformulation on the GPU did not beat the CPU (still narrow). The
+anti-diagonal wavefront ties the single-workgroup row-scan up to $L\approx800$
+and pulls ahead only for $L\gtrsim1000$ (1.4--2.1$\times$ at $L=1000$--$2000$),
+where the diagonal is wide enough to engage many SMs. We give all measured
+numbers and the resulting production wiring.
+\end{abstract}
+
+\section{Hardware, software, methodology}
+\label{sec:method}
+
+\begin{itemize}
+  \item \textbf{GPU:} NVIDIA GeForce RTX 2080~Ti (Turing, 68 SMs), subgroup
+  size $32$, driven through Dawn/Vulkan via the \texttt{webgpu} npm binding
+  (the \texttt{node-gpu} wrapper). f32 throughout the GPU path, with
+  log-space arithmetic.
+  \item \textbf{CPU:} the same box; WASM = Rust compiled with
+  \texttt{wasm-pack --target nodejs}; TS = Node~20. f64 throughout.
+  \item \textbf{Timing:} wall-clock per call (\texttt{process.hrtime}), median
+  of $N$ iterations ($N\in[3,20]$ depending on size) after one warm-up call
+  (so pipeline compilation / first-touch is excluded). Numbers are
+  single-session medians on a shared box; expect $\pm10$--$20\%$ run-to-run
+  variance, larger when another job (e.g.\ a background SBC run) was resident.
+  \item \textbf{Workload:} TKF92 joint Pair-HMM. ``A'' is the alphabet size
+  (4 = DNA, 20 = protein). ``$L^2$'' means $L_x=L_y=L$. ``band $K$'' is the
+  \texttt{AlignmentBandedEnvelope} width; ``full'' is the unconstrained
+  envelope. Times include the host-side emission precompute unless noted.
+  \item \textbf{Correctness:} every GPU kernel discussed here was validated
+  cell-for-cell against the TS \texttt{SmideForwardMatrix} oracle at
+  $\mathrm{atol}=10^{-3}$ (f32 drift); the band-compact reformulation was
+  validated to $\le10^{-14}$ vs the materialize-everything oracle in f64
+  (TS and Rust).
+\end{itemize}
+
+The DP shape that matters throughout: the SMIDE Forward has a \emph{causal}
+(sequential) dimension of length $\sim L$ and a \emph{parallel} dimension equal
+to the line width (a row's columns, or an anti-diagonal's cells). A single
+WebGPU workgroup of 256 threads sweeps the causal dimension; there is no
+inter-workgroup barrier within a dispatch, so a causal sweep is confined to one
+workgroup (= one SM) unless restructured.
+
+\section{Optimizing the GPU row-scan (banded)}
+\label{sec:rowscan}
+
+The starting point was a single-dispatch row-scan kernel (one workgroup sweeps
+all rows; the affine I-recurrence solved by a Hillis--Steele scan over columns)
+whose wall-clock was dominated not by GPU compute ($\sim0.2\unit{ms}$) but by
+\emph{host-side} work. Profiling a $300^2$ protein banded ($K{=}20$) forward,
+warm:
+
+\begin{center}
+\begin{tabular}{lr}
+\hline
+sub-step & ms \\
+\hline
+host xOdds ($O(L_xA^2)$ lse) & 1.5 \\
+host del/ins totals & 0.2 \\
+host envMask build ($\sim$810k \texttt{visits()} calls) & 2.1 \\
+buffer creation + uploads & 0.4 \\
+GPU dispatch (compute) & 0.2 \\
+readback (1\,MB, blocking) & 3.1 \\
+\hline
+\end{tabular}
+\end{center}
+
+Two host log-sum-exp loops dominated. Moving them onto the (idle) GPU:
+
+\begin{center}
+\begin{tabular}{lrrr|r}
+\hline
+\multicolumn{1}{l}{$L^2$, $A$, band} & start & +on-GPU \texttt{logMatch} & +xOdds$\to$GPU & WASM \\
+\hline
+$150^2$, 20, $K20$ & 3.98 & 3.10 & 2.17 & \bestcpu{2.16} \\
+$300^2$, 20, $K20$ & 10.57 & 8.06 & 7.01 & \bestcpu{5.95} \\
+$150^2$, 20, $K60$ & 5.18 & 2.79 & \textbf{2.10} & 4.12 \\
+$100^2$, 4, $K20$ & 2.91 & 2.82 & 2.60 & \bestcpu{0.77} \\
+\hline
+\end{tabular}
+\captionof{table}{Row-scan WGSL forward (ms, banded, warm) as the host
+log-sum-exp loops move on-GPU. The on-GPU \texttt{logMatch} pass
+(\texttt{smide\_logmatch.wgsl}) computes $\log\sum_k x_{\mathrm{odds}}[i,k]+y[j,k]$;
+\texttt{xOdds}$\to$GPU (\texttt{smide\_xodds.wgsl}) removes the last host lse.
+DNA ($A{=}4$) barely changes: a 4-term lse was never the bottleneck.}
+\end{center}
+
+Further GPU-side tuning of the same single-workgroup kernel gave only small
+gains, confirming the row-scan is \emph{not} barrier-bound:
+\begin{itemize}
+  \item \textbf{Subgroup scan} (replace the barrier-synced Hillis--Steele
+  I-recurrence with \texttt{subgroupShuffleUp}): $300^2$ $7.20\to6.99\unit{ms}$,
+  $150^2$ $2.36\to2.17\unit{ms}$ ($\sim$3--8\%).
+  \item \textbf{Removing both \texttt{storageBarrier}s} (timing probe only):
+  $300^2$ $7.20\to6.32\unit{ms}$ ($\sim$12\%).
+  \item \textbf{scalarOnly readback} (read the 3-float final cell instead of
+  the full matrix for prob-only callers): negligible, because at $300^2$ the
+  ``readback'' time is dominated by \emph{waiting for the single-workgroup
+  compute to finish}, not the transfer (scalar readback $3.0\unit{ms}\approx$
+  full $3.2\unit{ms}$).
+\end{itemize}
+The residual $\sim$2--3\unit{ms} of ``readback'' at $300^2$ is the
+single-workgroup, memory-latency-bound execution: one SM, poor latency hiding,
+which is structural for a narrow band (few cells per causal step).
+
+\section{Band-compact analytic-delete reformulation}
+\label{sec:bandcompact}
+
+The coordinate-envelope $\delta$-extension admits a delete-state at every
+$x\ge\mathit{xend}(y)$ --- the ``trailing-delete staircase.'' For a banded
+envelope this is $\sim$51--69\% of the visited cells (and most are
+backward-unreachable from the end cell, so contribute $0$ to the likelihood):
+
+\begin{center}
+\begin{tabular}{lrrr}
+\hline
+$L^2$, $K$ & visited cells & end-reachable & staircase (\% visited) \\
+\hline
+$150^2$, 20 & 19{,}053 & 49\% & $\sim$51\% \\
+$300^2$, 20 & 60{,}828 & 31\% & $\sim$69\% \\
+\hline
+\end{tabular}
+\end{center}
+
+The band-compact Forward (\texttt{SmideForwardBandCompact}) materializes only
+the band $[\mathit{xbegin}(y),\mathit{xend}(y))$ per descendant row and computes
+the staircase's delete chain as a closed-form geometric continuation
+$F(i,y,D)=F(\mathit{xend}(y),y,D)\cdot t_{DD}^{\,i-\mathit{xend}(y)}$, fed into
+the next row's overhang. It computes the \emph{identical} $F(i,j,k)$ (validated
+$\le10^{-14}$ vs the oracle).
+
+\paragraph{On the CPU (arithmetic-bound) it is a direct win.} TS speedups vs
+the materialize-everything oracle:
+
+\begin{center}
+\begin{tabular}{lr}
+\hline
+$L^2$, $A$, $K$ & band-compact speedup (TS) \\
+\hline
+$300^2$, 4, $K20$ & 3.19$\times$ \\
+$300^2$, 20, $K20$ & 2.70$\times$ \\
+$150^2$, 20, $K20$ & 1.70$\times$ \\
+$100^2$, 4, $K20$ & 1.85$\times$ \\
+\hline
+\end{tabular}
+\end{center}
+
+This reformulation was landed on all three CPU-side tiers (TS, Rust, and the
+WASM banded path), since the WASM band-compact is the fastest path for the
+banded MCMC workload.
+
+\paragraph{On the GPU it does not beat the CPU.} Band-compact WGSL (transposed
+kernel: outer over descendant rows, inner over the ancestor band, $D$ as the
+within-row affine scan) vs.\ the row-scan WGSL vs.\ the band-compact WASM:
+
+\begin{center}
+\begin{tabular}{lrrr}
+\hline
+$L^2$, $A$, $K$ & band-compact GPU & row-scan GPU & \bestcpu{band-compact WASM} \\
+\hline
+$100^2$, 4, $K20$ & 1.83 & 2.58 & \bestcpu{0.77} \\
+$150^2$, 20, $K20$ & 4.70 & 2.08 & \bestcpu{1.90} \\
+$300^2$, 20, $K20$ & 5.98 & 5.69 & \bestcpu{3.76} \\
+$300^2$, 20, $K40$ & 6.08 & 5.74 & \bestcpu{6.28} \\
+\hline
+\end{tabular}
+\captionof{table}{Banded forward (ms, warm). The CPU (WASM band-compact) is
+fastest at every banded size: a narrow band leaves $\sim224$ of the GPU's 256
+lanes idle per causal step, and the GPU pays dispatch + readback overhead.}
+\end{center}
+
+At larger $L$ the band-compact GPU does overtake the (single-workgroup,
+$O(L^2)$) row-scan GPU --- because the band-compact's exec scales with the band,
+not the full width --- but it still never beats the CPU:
+
+\begin{center}
+\begin{tabular}{lrrr}
+\hline
+$L^2$, $K$ & band-compact GPU & row-scan GPU & \bestcpu{band-compact WASM} \\
+\hline
+$200^2$, 20 & 6.41 & 3.70 & \bestcpu{2.58} \\
+$400^2$, 20 & 8.45 & 9.51 & \bestcpu{5.01} \\
+$600^2$, 20 & 12.33 & 24.73 & \bestcpu{7.59} \\
+$800^2$, 24 & 15.73 & 43.01 & \bestcpu{11.29} \\
+\hline
+\end{tabular}
+\end{center}
+
+\section{The full (unconstrained) DP: the GPU win}
+\label{sec:full}
+
+When the envelope is full, each causal step has $\sim L$ cells of independent
+work --- the 256 lanes saturate and the on-GPU emission precompute is
+massively parallel. Row-scan WGSL vs.\ the full-matrix CPU
+(\texttt{SmideForwardMatrix} on WASM):
+
+\begin{center}
+\begin{tabular}{lrrr}
+\hline
+$L^2$ ($A{=}20$, full) & \textbf{row-scan GPU} & WASM full & GPU speedup \\
+\hline
+$200^2$ & \textbf{2.97} & 16.90 & 5.7$\times$ \\
+$400^2$ & \textbf{6.71} & 64.98 & 9.7$\times$ \\
+$600^2$ & \textbf{16.97} & 145.81 & 8.6$\times$ \\
+$800^2$ & \textbf{30.34} & 258.77 & 8.5$\times$ \\
+\hline
+\end{tabular}
+\captionof{table}{Full-envelope forward (ms). The GPU is $\sim$6--10$\times$
+the CPU. Even single-workgroup, one SM running 256 wide beats one CPU core
+running sequentially when there is enough per-step work. (For reference, the
+host-side full \texttt{logMatch} alone, in JS, was 34/83/332\,ms at
+$200^2/400^2/800^2$.)}
+\end{center}
+
+\section{Anti-diagonal wavefront}
+\label{sec:antidiag}
+
+On an anti-diagonal $d=i+j$ every cell depends only on $d{-}1$ (I,D) and
+$d{-}2$ (M), so a diagonal's cells are fully independent --- \emph{no within-row
+scan at all} --- and can spread across many workgroups/SMs. Each diagonal is
+one compute pass; diagonals are sequential (the compute-pass boundary is the
+inter-diagonal barrier); the per-pass $d$ is supplied by a dynamic-offset
+uniform so the whole sweep is one submit and one pipeline.
+
+\paragraph{It does not help at $L\le800$.} The catch: at any instant only one
+diagonal is live ($d\leftarrow d{-}1,d{-}2$), of width $\le\min(L_x,L_y)$, so it
+occupies $\lceil\text{width}/\text{wg}\rceil$ workgroups --- only $\sim$4 SMs at
+$L=800$, wg$=256$. Per-pass overhead ($L_x+L_y$ passes; 1600 at $800^2$) plus
+strided memory access eat that small advantage:
+
+\begin{center}
+\begin{tabular}{lrrr}
+\hline
+$L^2$ (full) & anti-diag (wg256) & row-scan & WASM full \\
+\hline
+$200^2$ & 4.65 & \textbf{2.93} & 16.72 \\
+$400^2$ & 9.31 & \textbf{6.51} & 65.27 \\
+$600^2$ & 16.71 & 16.98 & 145.18 \\
+$800^2$ & 38.52 & 38.64 & 256.87 \\
+\hline
+\end{tabular}
+\end{center}
+
+Smaller workgroups engage more SMs per diagonal (wg$=64\Rightarrow\sim$13 SMs at
+$L=800$), a modest $\sim$14\% gain: $800^2$ $26.0\to22.4\unit{ms}$, $400^2$
+$9.86\to9.35\unit{ms}$ (wg256$\to$wg64).
+
+\paragraph{It wins for $L\gtrsim1000$.} Above the crossover the diagonal is wide
+enough that the multi-SM parallelism dominates while the row-scan's single
+workgroup scales $O(L^2)$:
+
+\begin{center}
+\begin{tabular}{lrrr}
+\hline
+$L^2$ (full) & \textbf{anti-diag (wg64)} & row-scan & anti-diag speedup \\
+\hline
+$1000^2$ & \textbf{32.4} & 44.3 & 1.4$\times$ \\
+$1500^2$ & \textbf{44.7} & 81.4 & 1.8$\times$ \\
+$2000^2$ & \textbf{74.0} & 157.7 & 2.1$\times$ \\
+\hline
+\end{tabular}
+\captionof{table}{Full-envelope forward (ms). Crossover at $L\approx1000$; the
+gap grows with $L$. To saturate all 68 SMs the diagonal must exceed
+$68\times\text{wg}$ cells, i.e.\ $L\gtrsim4000$ (wg64).}
+\end{center}
+
+\section{Hybrid: GPU-precompute the match emissions, DP on CPU}
+\label{sec:idea3}
+
+A decomposition that applies in any scenario: offload only the embarrassingly
+parallel match emissions ($\log_{\!}\mathrm{match}$, $O(L_xL_yA)$) to the GPU,
+keep the causal DP on the CPU. Measured on banded forwards (band-limited GPU
+\texttt{logMatch} + the TS band-compact DP, vs.\ the pure-TS band-compact;
+correctness verified):
+
+\begin{center}
+\begin{tabular}{lrrr}
+\hline
+$L^2$, $K$ & pure CPU (TS) & GPU-logMatch + CPU-DP & speedup \\
+\hline
+$200^2$, 20 & 11.12 & 8.72 & 1.27$\times$ \\
+$300^2$, 24 & 11.18 & 8.92 & 1.25$\times$ \\
+$400^2$, 28 & 16.21 & 12.27 & 1.32$\times$ \\
+$500^2$, 32 & 22.15 & 16.39 & 1.35$\times$ \\
+\hline
+\end{tabular}
+\end{center}
+
+A real $\sim$1.25--1.35$\times$ (growing with $L$), but: (i) measured against the
+\emph{TS} band-compact --- against the faster \emph{WASM} band-compact (Rust
+logMatch) the win shrinks, as the fixed per-forward GPU dispatch+readback
+($\sim1\unit{ms}$) becomes a larger fraction; (ii) at the campaign's $L\approx100$
+it is at/below break-even. Niche: medium banded forwards where the CPU forward
+is used but $\log_{\!}\mathrm{match}$ is large enough to amortize the overhead.
+
+\section{Synthesis}
+\label{sec:synthesis}
+
+\paragraph{The governing principle.}
+\emph{The GPU wins iff the parallel work per causal step saturates its lanes.}
+The SMIDE Forward always has a length-$\sim L$ causal dimension and a
+width-$=$line parallel dimension; row vs.\ anti-diagonal only swaps which axis
+is which.
+\begin{itemize}
+  \item \textbf{Full / wide} (width $\sim L$): lanes saturated $\Rightarrow$ GPU
+  wins, $\sim$8$\times$ at $L\le800$ (row-scan), 1.4--2.1$\times$ more on top via
+  anti-diagonal at $L\ge1000$.
+  \item \textbf{Narrow band} (width $\sim K$, the MCMC's case): $\sim$200+ of 256
+  lanes idle per step $\Rightarrow$ CPU wins; no orientation (row or
+  anti-diagonal envelope) changes this, because both keep a narrow parallel
+  dimension.
+\end{itemize}
+
+\paragraph{The single-workgroup floor and the diagonal-width cap.} A causal
+sweep is one workgroup (one SM) in WebGPU. Subgroups/barriers tune within that
+SM ($\le$12\%). The anti-diagonal escapes to multiple SMs but is capped by the
+live-diagonal width ($\le\min(L_x,L_y)$), so its multi-SM advantage only
+materializes at $L\gtrsim1000$. The only way to break the causal bottleneck for
+narrow bands is to batch \emph{independent} forwards (parallel across forwards),
+a different architecture not pursued here.
+
+\paragraph{Where the value actually landed.} The high-value outcome was not a
+GPU kernel but the \emph{band-compact analytic-delete reformulation}, which made
+the CPU band path $\sim$1.7--3.2$\times$ faster (TS) and removed the staircase;
+this is the fastest path for the banded MCMC workload and is live on TS/Rust/WASM.
+
+\section{Production decisions and wiring}
+\label{sec:production}
+
+\begin{enumerate}
+  \item \textbf{Envelope model:} keep the row-based envelope (the anti-diagonal
+  envelope is cleaner in principle but offers no GPU speedup for narrow bands;
+  see \S\ref{sec:synthesis}).
+  \item \textbf{GPU is full-envelope only.} Banded/local stay on the WASM
+  band-compact (the CPU wins those, \S\ref{sec:bandcompact}).
+  \item \textbf{Full GPU Forward:} row-scan for effective length below a
+  threshold, anti-diagonal at/above it. Effective length $=\sqrt{L_xL_y}$;
+  default threshold $\approx1000$ (the crossover, \S\ref{sec:antidiag}).
+  \item \textbf{Linear-space GPU:} row-scan strips (not an anti-diagonal-cut
+  Hirschberg). Rationale: a match hop $d\to d{+}2$ means the Hirschberg cut at
+  an anti-diagonal is sometimes an \emph{edge} (a match jumping the cut), not a
+  cell, so the cut-combine and recursion would have to handle both cases --- a
+  real complication, and linear-space is only a memory fallback (the quadratic
+  anti-diagonal already covers the long-but-fits case).
+  \item \textbf{Thresholds are settable}, with a profiling routine that runs
+  quick benchmarks to choose them per platform: (a) the row-scan$\leftrightarrow$
+  anti-diagonal length threshold (full GPU); (b) the quadratic$\leftrightarrow$
+  linear-space \emph{memory} threshold --- \emph{separate} for CPU and GPU
+  (GPU VRAM $\gg$ the CPU per-forward budget, so the GPU's crossover sits higher).
+  \item \textbf{Felsenstein / profile construction} already exploit full column
+  parallelism: \texttt{felsenstein\_upward.wgsl} and
+  \texttt{felsenstein\_root\_pswm.wgsl} dispatch one GPU thread per MSA column;
+  the tree postorder is the only sequential outer loop.
+\end{enumerate}
+
+\section*{Caveats}
+All numbers are single-session medians on one RTX 2080~Ti, with run-to-run
+variance of $\pm$10--20\% (worse under concurrent load --- some large-$L$ rows
+were taken while an SBC job was resident). GPU is f32 with log-rescaling; CPU is
+f64; cross-tier agreement was held to $\mathrm{atol}=10^{-3}$ at these sizes.
+Absolute crossovers (notably the $L\approx1000$ row-scan/anti-diagonal point and
+the GPU/CPU memory threshold) are platform-dependent and should be re-measured
+by the profiling routine on each new machine.
+
+\end{document}
