@@ -125,7 +125,22 @@ already settled:
 
 ## #22 — wire the GPU linear-space Forward into the MCMC proposal path
 
-**Status:** the kernels + dispatcher + DB-grade parity already EXIST
+**Status: DONE 2026-06-07.**  Shipped as designed below.  `SmideForwardLike` got
+optional async `sampleAsync(rng)` / `scoreAsync(path)`; `GpuLinSpaceBackedForward`
+(ts/wasm/smide-wasm.ts) implements them over `smideForwardTracebackLinearSpaceWebGPU`
+/ `smideLinearSpaceScoreWebGPU`.  `makeSmideForwardAsync`'s two linear-space
+branches now route through `makeLinSpaceForwardAsync`, which picks the GPU backing
+when WGSL is live + a host is available + the envelope is full (strips are
+full-only), else the sync CPU `LinearSpaceBackedForward`.  `AlignNodesAsync`
+prefers `sampleAsync`; `logAlignNodesProbAsync` prefers `scoreAsync` (the f32
+reverse-cut replay — NOT the f64 `logTransProb+logOddsEmit−getLogF(E)` formula,
+which would break DB on the GPU path).  Validated: `run-linspace-proposal-parity`
+(routing switch + kernel-level DB-pairing `sample.logProb===score(path)` +
+end-to-end AS chain), test-gpu.sh 16/16, full jest suite green.  Follow-up: GPU
+buffer teardown in smide-linspace.ts (see checklist note).  The original design
+notes are retained below for reference.
+
+**Status (original):** the kernels + dispatcher + DB-grade parity already EXIST
 (`smide_forward_strip.wgsl`, `smide_reverse_strip.wgsl`,
 `ts/webgpu/dispatchers/smide-linspace.ts`, `run-smide-linspace-parity`). Only
 the *wiring* is missing.
@@ -207,8 +222,20 @@ the profiled sizes. **Effort:** S–M. Lowest priority of the three (perf only).
       stays serial (`rungConcurrency=1`); the feature is for few-replicate
       deep-ladder production.  See `replica-ladder-parallelization.md` §"What
       shipped".
-- [ ] #22 GPU linspace on the proposal path (this doc).
+- [x] **#22 GPU linspace on the proposal path — DONE 2026-06-07.**  Optional
+      async `sampleAsync`/`scoreAsync` on `SmideForwardLike`; `GpuLinSpaceBackedForward`
+      routed from `makeSmideForwardAsync`'s linspace branches (full env + WGSL +
+      finite/auto budget); `AlignNodesAsync` samples, `logAlignNodesProbAsync`
+      scores via the f32 reverse-cut replay (DB-exact, `Q_used==Q_actual`).
+      Validated by `npm run test:linspace-proposal` (routing + kernel DB-pairing +
+      end-to-end AS chain) + test-gpu.sh 16/16.
 - [ ] #11 strip-kernel perf (this doc; optional before V3).
+
+**Follow-up surfaced by #22 (not blocking):** the GPU linear-space dispatcher
+(`smide-linspace.ts`) allocates fresh GPU buffers per strip evaluation and relies
+on GC to reclaim them (no explicit `.destroy()`), like the WASM matrix before #6.
+Negligible for the smoke / short runs, but a sustained B-phase production run on
+the GPU linspace path should add explicit buffer teardown (fold into #11).
 
 V3 itself only needs the CPU path (forced), which is validated. These three are
 "finish the parallelism chapter" items; do #21 and #22 before relying on either

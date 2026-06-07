@@ -26,12 +26,14 @@ import { Integer, Real, RandomNumberGenerator } from '../mathutil';
 import {
     SmideForwardMatrix,
     SmideStateIndex,
+    SmideStatePath,
     smideTraceback,
     MostProbableStatePath,
     forwardLikelihoodLinearSpace,
     smideForwardTracebackLinearSpace,
 } from '../smide';
 import { LogProfile, StatePath } from '../hmm';
+import type { WebGPUHost } from '../webgpu/host';
 import { AlignmentEnvelope } from '../envelope';
 import { TKF92JointPairHMM } from '../tkf';
 import { PairwiseAlignment } from '../pairalign';
@@ -149,6 +151,21 @@ export interface SmideForwardLike {
      *  unreachable").  Callers MUST `free?.()` after the last read.  No-op for
      *  pure-TS backings. */
     free?(): void;
+    /** #22: async stochastic sample, present ONLY on the GPU linear-space
+     *  backing (whose true sampler is async — it awaits GPU strip read-backs).
+     *  Returns the path AND its proposal log-density from the SAME f32 mechanism,
+     *  so it pairs with {@link scoreAsync} to the last bit (DB-exact).  Async
+     *  proposal kernels MUST prefer this over the sync {@link traceback} when it
+     *  is present (mixing an f32 sample with an f64 score breaks detailed
+     *  balance — Q_used != Q_actual). */
+    sampleAsync?(rng: RandomNumberGenerator): Promise<{ path: StatePath; logProb: Real }>;
+    /** #22: async reverse-move density — the log probability that
+     *  {@link sampleAsync} produces `path`, via the reverse-cut-replay over the
+     *  same f32 GPU strips.  Present iff `sampleAsync` is.  `scoreAsync(sampled)
+     *  === sampled.logProb` to f32 tolerance (proven by run-smide-linspace-parity).
+     *  Replaces the full-matrix `logTransProb + logOddsEmit − getLogF(E)` formula
+     *  on the GPU linear-space path. */
+    scoreAsync?(path: SmideStatePath): Promise<Real>;
 }
 
 class WasmBackedForward implements SmideForwardLike {
@@ -236,6 +253,71 @@ class LinearSpaceBackedForward implements SmideForwardLike {
     }
 }
 
+/**
+ * GPU (f32) linear-space SMIDE Forward — the async analog of
+ * {@link LinearSpaceBackedForward} (#22).  Samples and scores alignment paths
+ * via the WebGPU rolling-strip recursion (ts/webgpu/dispatchers/smide-linspace),
+ * whose sampler is inherently async (it awaits GPU strip read-backs).  Returned
+ * by makeSmideForwardAsync only for FULL envelopes when WGSL is live and a
+ * (finite-or-auto-threshold) memory budget selects linear-space; otherwise the
+ * sync CPU LinearSpaceBackedForward is used.
+ *
+ * The DB-exact MH pair is {@link sampleAsync} (forward proposal) +
+ * {@link scoreAsync} (reverse density), both over the SAME f32 strips so
+ * `Q_used == Q_actual` (proven by run-smide-linspace-parity).  The async
+ * proposal kernels (AlignNodesAsync / logAlignNodesProbAsync) consume exactly
+ * these.
+ *
+ * Sync reads (getLogForward / getLogF at E,S) delegate to the f64 CPU
+ * linear-space normalizer for interface completeness; the sync `traceback`
+ * THROWS, because an f64 sync sample paired with an f32 async score would
+ * silently break detailed balance — any sync sample on this backing is a bug.
+ */
+class GpuLinSpaceBackedForward implements SmideForwardLike {
+    constructor(
+        private host: WebGPUHost,
+        private hmm: TKF92JointPairHMM,
+        private x: LogProfile,
+        private y: LogProfile,
+        private env: AlignmentEnvelope,
+        private budget: number,
+    ) {}
+
+    async sampleAsync(rng: RandomNumberGenerator): Promise<{ path: StatePath; logProb: Real }> {
+        const { smideForwardTracebackLinearSpaceWebGPU } = await import('../webgpu/dispatchers/smide-linspace');
+        return smideForwardTracebackLinearSpaceWebGPU(this.host, this.hmm, this.x, this.y, this.env, rng, this.budget);
+    }
+
+    async scoreAsync(path: SmideStatePath): Promise<Real> {
+        const { smideLinearSpaceScoreWebGPU } = await import('../webgpu/dispatchers/smide-linspace');
+        return smideLinearSpaceScoreWebGPU(this.host, this.hmm, this.x, this.y, this.env, path, this.budget);
+    }
+
+    getLogForward(): Real {
+        return forwardLikelihoodLinearSpace(this.hmm, this.x, this.y, this.env);
+    }
+
+    getLogF(i: Integer, j: Integer, state: SmideStateIndex): Real {
+        const Lx = this.x.length, Ly = this.y.length;
+        if (state === SmideStateIndex.SmideStateE)
+            return (i === Lx && j === Ly)
+                ? forwardLikelihoodLinearSpace(this.hmm, this.x, this.y, this.env, { internal: true })
+                : -Infinity;
+        if (state === SmideStateIndex.SmideStateS)
+            return (i === 0 && j === 0) ? 0 : -Infinity;
+        throw new Error(
+            'GpuLinSpaceBackedForward.getLogF: interior (M/I/D) cell reads are not supported '
+            + 'on the linear-space backing.');
+    }
+
+    traceback(): { path: StatePath; logProb: Real } {
+        throw new Error(
+            'GpuLinSpaceBackedForward: sync traceback is unsupported — the GPU sampler is async. '
+            + 'Async proposal kernels must call sampleAsync() (paired with scoreAsync() to keep the '
+            + 'MH proposal detailed-balance-exact).');
+    }
+}
+
 /** Pack emissions/transitions for the WASM call. */
 function packHmmEmissions(jointHMM: TKF92JointPairHMM): {
     logTrans: Real[][];
@@ -279,6 +361,24 @@ function flattenProfile(prof: LogProfile, alphabetSize: number): Float64Array {
     return out;
 }
 
+/** Select the linear-space SMIDE Forward backing for an async caller (#22): the
+ *  GPU (f32) rolling-strip recursion when WGSL is live, a GPU host is available,
+ *  and the envelope is full (the strip kernels are full-only); otherwise the
+ *  sync CPU/TS recursion.  Both expose the same SmideForwardLike — the GPU one
+ *  additionally carries the async `sampleAsync`/`scoreAsync` DB-exact pair the
+ *  async proposal kernels prefer. */
+async function makeLinSpaceForwardAsync(
+    jointHMM: TKF92JointPairHMM, x: LogProfile, y: LogProfile,
+    env: AlignmentEnvelope, budget: number, gpuEligible: boolean,
+): Promise<SmideForwardLike> {
+    if (gpuEligible) {
+        const { tryGetHost } = await import('../webgpu/host');
+        const host = await tryGetHost();
+        if (host) return new GpuLinSpaceBackedForward(host, jointHMM, x, y, env, budget);
+    }
+    return new LinearSpaceBackedForward(jointHMM, x, y, env, budget);
+}
+
 /** Async variant of `makeSmideForward` that tries WGSL > WASM > TS.
  *  WGSL only fires when (a) `EVOLMOVES_DISABLE_WGSL` is unset, (b)
  *  envelope is full (K=∞, envCoords=null), and (c) the workload meets
@@ -312,22 +412,21 @@ export async function makeSmideForwardAsync(
     // rolling-strip path with that base case, regardless of size or device.
     if (Number.isFinite(memoryBudget)) {
         const env = MakeEnvelope(Lx, Ly, jointHMM, guidepair, K, envCoords);
-        return new LinearSpaceBackedForward(jointHMM, x, y, env, memoryBudget);
+        return makeLinSpaceForwardAsync(jointHMM, x, y, env, memoryBudget, gpuEligible);
     }
 
     // (2) Auto memory threshold: a quadratic DP larger than the platform's cell
     // limit uses linear-space.  The GPU limit applies to a full envelope when
     // WGSL is live (VRAM-bound); otherwise the CPU limit (heap-bound).  Both
-    // default to Infinity (off).  NB: the backing is the SYNC CPU/TS recursion
-    // (LinearSpaceBackedForward); the GPU linear-space strips (smide-linspace.ts)
-    // are built + parity-tested but expose an ASYNC sample/score API that the
-    // sync SmideForwardLike.traceback (used by the proposal kernels) does not
-    // consume yet — wiring that is a separate, proposal-path change.
+    // default to Infinity (off).  Backing is the GPU (f32) rolling-strip
+    // recursion when gpuEligible + a host is available (#22 — the async
+    // sampleAsync/scoreAsync pair the proposal kernels consume), else the sync
+    // CPU/TS LinearSpaceBackedForward.
     const cellCount = (Lx + 1) * (Ly + 1);
     const cellLimit = gpuEligible ? th.gpuQuadraticCellLimit : th.cpuQuadraticCellLimit;
     if (cellCount > cellLimit) {
         const env = MakeEnvelope(Lx, Ly, jointHMM, guidepair, K, envCoords);
-        return new LinearSpaceBackedForward(jointHMM, x, y, env, th.linSpaceBaseCaseCells);
+        return makeLinSpaceForwardAsync(jointHMM, x, y, env, th.linSpaceBaseCaseCells, gpuEligible);
     }
 
     // (3) Full envelope on GPU: row-scan (short) vs anti-diagonal (long), gated
