@@ -18,6 +18,7 @@
 
 override LX: u32;
 override LY: u32;
+override WG: u32 = 256u; // workgroup size (sweep 64 vs 256 to engage more SMs)
 
 const NEG_INF: f32 = -3.402823466e+38f;
 
@@ -44,7 +45,7 @@ struct DiagParams {
 fn t_(a: u32, b: u32) -> f32 { return log_trans[a * 5u + b]; }
 fn dp_idx(i: u32, j: u32, s: u32) -> u32 { return (i * (LY + 1u) + j) * 3u + s; }
 
-@compute @workgroup_size(256)
+@compute @workgroup_size(WG)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
     let idx = gid.x;
     if (idx >= P.count) { return; }
