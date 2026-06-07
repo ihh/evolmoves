@@ -44,6 +44,7 @@ run_dawn() {  # $1 = script basename (without dir)
 for s in \
     run-smide-parity.ts \
     run-smide-scalar-parity.ts \
+    run-smide-antidiag-parity.ts \
     run-smide-async-parity.ts \
     run-smide-protein-parity.ts \
     run-felsenstein-parity.ts \
