@@ -303,6 +303,19 @@ keeps its existing operator set; time-tree mode is opt-in.
 - Local-clock operators: per-branch rate-slide, whole-clade
   rate-slide, swap-two-branches-rates.
 
+**Architectural role.**  The relaxed clock is the canonical
+worked example of a state-expanding `LogTargetTerm` under the
+plugin contract in F5.5: per-branch rates live as a `RealMap`
+slot in `ChainState.extra`, term-local operators
+(`mvClockRateSlide`, `mvClockRateSwap`) propose moves on that
+slot, and the term's `onHistoryProposed` hook fires whenever a
+core topology-changing move (PruneGraft, PruneGraftAlign,
+NodeSlide) introduces or removes branches — sampling fresh
+rates at new branches and contributing the corresponding
+Hastings-ratio terms.  Validating this hook with the relaxed
+clock as the first non-trivial user is a deliberate F3-stage
+milestone before F5.5 opens to external plugins.
+
 ### F3.5 Tip-dating (S–M, on top of F3.1–F3.4)
 Per-sequence sampling dates in the input. For FBD, fossil
 sequences without molecular data (morphological-character-only
@@ -486,12 +499,12 @@ likelihood computation in BEAST/MrBayes. Two options:
 Recommended: (b) primary, (a) as low-effort opt-in via
 `--likelihood-backend=beagle`. **Decision point for user (§10).**
 
-### F5.5 Plugin system (L)
+### F5.5 Plugin system: pure functions on first-class state (L)
 The user's verbatim requirement: "BEAST-like plugin system for
 registering additional parameters and kernels for sampling them
 (e.g. Ka/Ks)".
 
-Design space (decision point, §10):
+#### Design space (decision point, §10)
 - **(a) BEAST-style XML.** Most familiar to phylogeneticists,
   but verbose and TypeScript needs an XML parser. Conventions
   carry over but writing extensions requires Java-shaped
@@ -500,31 +513,372 @@ Design space (decision point, §10):
   language for model specification. Powerful, but we'd be
   building an interpreter — major scope inflation.
 - **(c) TS/JSON API.** Plugins are TypeScript modules that
-  conform to interfaces (`SubstitutionModel`, `TreePrior`,
-  `MoveKernel`, `Parameter`). Configs are JSON. Most
-  TS-native, easiest to integrate with the existing codebase,
-  but unfamiliar to BEAST users.
+  conform to interfaces.  Configs are JSON.  Most TS-native,
+  easiest to integrate with the existing codebase, but
+  unfamiliar to BEAST users.
 
 Recommended: **(c) primary, with a (a)-to-(c) BEAST XML
 importer for adoption**.
 
-Plugin contract:
+#### Architectural commitment: pure functions on first-class state
+
+Plugins extend the chain by introducing **state** (new
+parameters / latent variables), **likelihood terms** that read
+that state, **operators** that propose state changes, and
+**proposal densities** so the runner can compute Hastings ratios.
+Plugin state must round-trip losslessly through JSON for trace
+output, checkpoint/resume, and replica-swap fork semantics.
+
+We considered, and rejected, a closure-over-state design (each
+term carries its own `_value` and exposes `getValue()` /
+`propose()` methods).  Rejected because closures don't serialise,
+chains can't be cleanly forked for replica exchange (closures
+alias hidden state), term and state are entangled (you can't
+unit-test the logProb without instantiating the closure), and
+the same term cannot be applied to multiple `ChainState`s.
+
+The committed design: **stateless `LogTargetTerm` objects acting
+on a first-class JSON-serialisable `ChainState`**.
+
 ```ts
-// New parameter type plugin (Ka/Ks omega example)
-export interface ParameterPlugin {
+/** Whole-chain state.  Owned by the runner; passed by value to
+ *  all pure functions.  Serialises losslessly as JSON. */
+interface ChainState {
+  history: History;
+  /** Term-introduced state, keyed by slot name.  Each value
+   *  carries its `kind` tag so deserialisation knows how to
+   *  reconstruct it. */
+  extra: Map<string, StateSlot>;
+}
+
+interface StateSlot {
+  kind: string;       // e.g. 'NeArray', 'BranchRates', 'ChangePoints'
+  value: unknown;     // narrowed by `kind` via SLOT_CODECS
+}
+
+/** Stateless definition of a log-density contribution + the
+ *  operators that modify its state slots.  Re-applicable to any
+ *  ChainState — no captured per-chain state. */
+interface LogTargetTerm {
   name: string;
-  type: 'continuous' | 'discrete' | 'simplex';
-  bounds?: [number, number];
-  defaultPrior: Prior;
-  // operators
-  proposals: MoveKernel[];
-  // how this parameter modifies the target log-density
-  contributeToLogTarget(state: ParameterState, history: History): number;
+
+  /** Static schema: which state slots this term reads or writes.
+   *  Empty when the term reads only `state.history`. */
+  stateSchema: { slotName: string; kind: string }[];
+
+  /** Pure: ChainState → Real.  Reads `state.history` and the
+   *  slots declared in `stateSchema`. */
+  logProb(state: ChainState): Real;
+
+  /** Operators contributed by this term.  Registered alongside
+   *  the core operator pool. */
+  operators: Operator[];
+
+  /** Draw initial values for this term's `extra` slots, given
+   *  any state already populated by upstream terms. */
+  sampleInitial(
+    rng: RandomNumberGenerator,
+    partial: ChainState
+  ): Map<string, StateSlot>;
+
+  /** Optional: contribute to drawing the initial History.
+   *  Multiple terms may contribute different pieces; the runner
+   *  composes them in a deterministic order (e.g. a
+   *  branch-length prior fills in `branchLength`, then
+   *  `SimulateHistory` fills in the alignment/sequences). */
+  sampleHistoryComponents?: (
+    rng: RandomNumberGenerator,
+    partial: Partial<History>
+  ) => Partial<History>;
+
+  /** Constraints this term *requires* the tree state to
+   *  maintain (e.g. `ultrametric: true` for the coalescent).
+   *  The runner validates these at startup. */
+  requiredConstraints: Partial<TreeConstraints>;
+
+  /** Optional forward-compat hook: when a core move changes the
+   *  topology / branch structure of `state.history` (PruneGraft,
+   *  PruneGraftAlign, NodeSlide, …), term-introduced state may
+   *  need to be patched — e.g. a relaxed clock must sample a
+   *  fresh rate at a reattachment point.  Returns the patch
+   *  applied to `extra` and the Hastings-ratio contribution that
+   *  goes alongside it.  The runner sums these contributions
+   *  into the core move's `logHR` before M-H acceptance. */
+  onHistoryProposed?: (
+    oldState: ChainState,
+    proposedHistory: History,
+    rng: RandomNumberGenerator
+  ) => { extraPatch: Map<string, StateSlot>; logHR: Real };
+}
+
+interface Operator {
+  name: string;
+  constraints: MoveConstraints;
+
+  /** Pure: state in → proposed state + M-H log Hastings ratio.
+   *  `proposed` is a fresh object (no shared references with
+   *  `state` beyond immutable sub-objects).  `logHR` is the
+   *  proposal-density log-ratio + Jacobian; the runner adds the
+   *  full target log-ratio (sum of `term.logProb` differences)
+   *  on top. */
+  propose(
+    state: ChainState,
+    rng: RandomNumberGenerator
+  ): { proposed: ChainState; logHR: Real };
+}
+
+/** Registry: `kind` → (serialise, deserialise) pair.  The trace
+ *  logger, checkpoint loader, and replica-swap protocol all use
+ *  this to round-trip arbitrary slot values without having to
+ *  know about specific plugins. */
+const SLOT_CODECS: Map<string, {
+  serialize(value: unknown): unknown;
+  deserialize(serialized: unknown): unknown;
+}>;
+```
+
+#### Worked example 1: branch-length prior (no `extra` state)
+
+```ts
+function exponentialBranchLengthPrior(rate: Real): LogTargetTerm {
+  return {
+    name: 'exponentialBL',
+    stateSchema: [],   // rate is a hyperparameter, not a slot
+    logProb: (state) => {
+      let s = 0;
+      for (const ell of state.history.branchLength.values()) {
+        if (ell <= 0) return -Infinity;
+        s += Math.log(rate) - rate * ell;
+      }
+      return s;
+    },
+    operators: [],     // existing TreeScaling/BranchSliding mutate bls
+    sampleInitial: () => new Map(),
+    sampleHistoryComponents: (rng, partial) => {
+      const bl = new Map<BranchKey, Real>();
+      for (const b of partial.tree!) {
+        bl.set(b, sampleExponential(rate, rng));
+      }
+      return { branchLength: bl };
+    },
+    requiredConstraints: {},
+  };
 }
 ```
 
+Branch lengths live in `state.history.branchLength`, not in
+`state.extra`, so the term contributes via
+`sampleHistoryComponents` (used by SBC and chain init), not via
+`sampleInitial`.  The existing `TreeScaling` and `BranchSliding`
+operators already mutate the relevant slice of
+`history.branchLength`; this term adds the log-density that
+anchors those moves' M-H acceptance ratio.  Until this term
+lands, the chain's implicit prior on branch lengths is uniform
+on positive reals, which is improper.
+
+#### Worked example 2: skyline coalescent (term-introduced state)
+
+```ts
+function skylineCoalescent(
+  opts: { K: int; NeHyperprior: ScalarPrior }
+): LogTargetTerm {
+  return {
+    name: 'skylineCoalescent',
+    stateSchema: [
+      { slotName: 'skyline.Ne',           kind: 'RealArray' },
+      { slotName: 'skyline.changePoints', kind: 'RealArray' },
+    ],
+    logProb: (state) => {
+      const Ne  = state.extra.get('skyline.Ne')!.value as Real[];
+      const cps = state.extra.get('skyline.changePoints')!.value as Real[];
+      return skylineLogDensity(state.history, Ne, cps);
+    },
+    operators: [
+      mvSkylineNeSlide(opts),
+      mvSkylineSplitInterval(opts),
+      mvSkylineMergeInterval(opts),
+    ],
+    sampleInitial: (rng, partial) => {
+      const K  = opts.K;
+      const Ne  = Array.from({ length: K },     () => opts.NeHyperprior.sample(rng));
+      const cps = Array.from({ length: K - 1 }, () => /* draw from prior */ 0);
+      const m = new Map<string, StateSlot>();
+      m.set('skyline.Ne',           { kind: 'RealArray', value: Ne });
+      m.set('skyline.changePoints', { kind: 'RealArray', value: cps });
+      return m;
+    },
+    requiredConstraints: { ultrametric: true, tipDated: true },
+  };
+}
+
+function mvSkylineNeSlide(opts): Operator {
+  return {
+    name: 'skylineNeSlide',
+    constraints: { preserves: [
+      'ultrametric', 'tipDated',
+      'fixedTotalBranchLength', 'rooted', 'binary',
+    ]},
+    propose: (state, rng) => {
+      const Ne = state.extra.get('skyline.Ne')!.value as Real[];
+      const k     = Math.floor(rng() * Ne.length);
+      const delta = (rng() - 0.5) * 2;
+      const NeNew = Ne.slice();
+      NeNew[k] = Math.exp(Math.log(Ne[k]) + delta);
+      const extraNew = new Map(state.extra);
+      extraNew.set('skyline.Ne', { kind: 'RealArray', value: NeNew });
+      return {
+        proposed: { history: state.history, extra: extraNew },
+        logHR: 0,   // symmetric log-uniform step
+      };
+    },
+  };
+}
+```
+
+#### Worked example 3: relaxed clock composing with PruneGraft
+
+This is the canonical case for the `onHistoryProposed` hook.  A
+UCLN relaxed clock (per F3.4) keeps a per-branch rate slot; when
+`PruneGraft` (or any topology-changing core move) introduces
+new branches and removes others, the clock plugin patches its
+own slot and contributes the corresponding Hastings density.
+The core SPR / SPRA kernel in `mcmc.ts` stays agnostic about
+which plugins are loaded.
+
+```ts
+function uclnRelaxedClock(sigma: Real): LogTargetTerm {
+  return {
+    name: 'uclnRelaxedClock',
+    stateSchema: [{ slotName: 'clock.branchRates', kind: 'RealMap' }],
+    logProb: (state) => {
+      const r = state.extra.get('clock.branchRates')!.value
+        as Map<BranchKey, Real>;
+      let s = 0;
+      for (const rate of r.values()) {
+        s += logLognormalPdf(rate, /*mu=*/0, sigma);
+      }
+      return s;
+    },
+    operators: [ mvClockRateSlide(), mvClockRateSwap() ],
+    sampleInitial: (rng, partial) => {
+      const rates = new Map<BranchKey, Real>();
+      for (const b of partial.history.tree) {
+        rates.set(b, sampleLognormal(0, sigma, rng));
+      }
+      const m = new Map<string, StateSlot>();
+      m.set('clock.branchRates', { kind: 'RealMap', value: rates });
+      return m;
+    },
+    requiredConstraints: { tipDated: true },
+
+    onHistoryProposed: (oldState, proposedHistory, rng) => {
+      const oldRates = oldState.extra.get('clock.branchRates')!.value
+        as Map<BranchKey, Real>;
+      const newBranches = setDiff(proposedHistory.tree, oldState.history.tree);
+      const removed     = setDiff(oldState.history.tree, proposedHistory.tree);
+      const newRates = new Map(oldRates);
+      for (const b of removed) newRates.delete(b);
+      let logHRcontrib = 0;
+      for (const b of newBranches) {
+        const r = sampleLognormal(0, sigma, rng);
+        newRates.set(b, r);
+        // Forward proposal density of the auxiliary rate at the
+        // new branch enters logHR with a minus sign; the reverse
+        // move's analogous density enters with a plus sign and
+        // is supplied by the reverse-direction call.  Net effect
+        // mirrors the standard rjMCMC accounting for auxiliary
+        // variables created/destroyed under dimension change.
+        logHRcontrib -= logLognormalPdf(r, 0, sigma);
+      }
+      const patch = new Map<string, StateSlot>();
+      patch.set('clock.branchRates', { kind: 'RealMap', value: newRates });
+      return { extraPatch: patch, logHR: logHRcontrib };
+    },
+  };
+}
+```
+
+The runner's `PruneGraft` operator, after sampling the new
+topology, walks the registered terms and calls
+`onHistoryProposed` on each, accumulating `extraPatch`es into
+the proposed `state.extra` and summing `logHR` contributions
+into the operator's returned `logHR`.
+
+#### Comparison
+
+| Property | This design (pure on first-class state) | Closure-over-state (rejected) | BEAST (stateful `Parameter`) | RevBayes (stateful DAG) |
+|---|---|---|---|---|
+| `ChainState` is JSON-serialisable | ✓ trivially | ✗ closures can't serialise | heavyweight Java serialisation | heavyweight DAG snapshot |
+| Fork a chain (replica exchange) | structural clone of one `Map` | undefined; closures alias | `Parameter.clone()` | DAG copy |
+| Term and state independently testable | ✓ | ✗ entangled | ~ (Parameter ↔ Operator coupled) | ~ (DagNode ↔ value coupled) |
+| Same term reusable across multiple `ChainState`s | ✓ (stateless) | ✗ one closure = one chain | ~ (operators are state-bound) | ~ |
+| Operators see whole state; joint moves clean | ✓ | awkward | ~ | DAG-mediated |
+| Serialisation localised | ✓ (`SLOT_CODECS` registry) | scattered across each term | per-`Parameter` `write()` | per-`DagNode` |
+| Joint moves over history + plugin state | ✓ (`onHistoryProposed` hook) | awkward | n/a (no alignment state) | n/a (no alignment state) |
+
+RevBayes' DAG is more expressive than what we need — it caches
+derived quantities and auto-invalidates on dependency changes.
+Our terms read directly from `state.history` and their own
+slots; we have no derived-quantity-caching problem and so we
+choose the simpler design deliberately.
+
+**Cost.** Every operator structurally clones the
+`Map<string, StateSlot>`.  For realistic plugin counts (a few
+dozen terms, slot values typically `Real` or `Real[]`), the
+clone is < 1 µs per `propose` — negligible against an O(L²)
+Forward DP per branch.
+
+#### Registration mechanics
+
 Plugins register at startup via a `plugins/` directory or
-explicit `--plugin path/to/plugin.ts` flags.
+explicit `--plugin path/to/plugin.ts` flags.  The runner:
+
+1. Calls each term's `sampleHistoryComponents` in deterministic
+   order to compose the initial `history` (topology, branch
+   lengths, alignment, sequences).
+2. Calls each term's `sampleInitial` in deterministic order
+   (later terms see earlier-populated slots) to compose the
+   initial `extra`.
+3. Validates the union of `requiredConstraints` against the
+   constructed `history`.
+4. Builds the operator pool from
+   `core_operators ∪ ⋃term.operators`.
+5. Runs MCMC.  On every `propose`:
+   a. Operator returns `{ proposed, logHR }`.
+   b. If `proposed.history !== state.history`, the runner
+      walks registered terms with `onHistoryProposed`,
+      merging `extraPatch`es into `proposed.extra` and
+      summing the per-term `logHR` contributions.
+   c. Computes `Δ(Σ term.logProb)` between `proposed` and
+      `state`; that is the target log-ratio added on top of
+      `logHR` for the M-H decision.
+6. Serialises `ChainState` via `SLOT_CODECS` for trace,
+   checkpoint, and replica swap.
+
+#### Forward-compatibility status
+
+The pure-functions-on-first-class-state architecture is
+designed to land incrementally.  In rough order:
+
+- **F1.x — `ChainState` introduction.**  Refactor
+  `mcmc-runner.ts` to thread a `ChainState` by value instead
+  of the current ad-hoc `History` + per-call args.  Cost:
+  bounded; existing kernels already accept a `History`.
+- **F1.x — first `LogTargetTerm`: `exponentialBranchLengthPrior`.**
+  Lands the term machinery against a stateless example.  Closes
+  the improper-prior gap on branch lengths.
+- **F3.x — first non-trivial `onHistoryProposed`: relaxed clock.**
+  Per-branch rates as a `RealMap` slot, with the topology hook
+  resampling rates on new branches under PruneGraft / NodeSlide.
+  Validates the forward-compat hook before any external plugin
+  has to use it.
+- **F5.5 — harden + open.**  Codify the registry, write the
+  contract docs, build the BEAST XML importer, ship a worked
+  third-party plugin example (Ka/Ks codon-omega) end-to-end.
+
+Doing F1/F3 in this shape *before* opening F5.5 to third
+parties ensures the contract is exercised by in-tree terms
+with full test coverage before external authors depend on it.
 
 ### F5.6 Adaptive operator scaling (S)
 Per Atchadé-Roberts-Rosenthal (cf. existing
