@@ -739,18 +739,8 @@ export class SmideForwardBandCompact {
   // F(i,j,D) for i >= xend[j] is logDseed[j] + (i - xend[j]) * logTrans[D][D].
   private logDseed: Real[];
   private logForward: Real; // internal (odds-ratio) normaliser, sans del/ins totals
-  // Optional GPU-precomputed band match emissions (idea-3 hybrid): when set,
-  // the M cell reads pcLogMatch[j*pcLogMatchW + (i - xbegin[j])] instead of the
-  // O(A) lse inline.  pcLogMatchW is the band-compact line stride W.
-  private pcLogMatch?: Float32Array;
-  private pcLogMatchW: number = 0;
 
-  constructor(
-    hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope,
-    opts?: { precomputedLogMatchBand?: Float32Array; logMatchW?: number },
-  ) {
-    this.pcLogMatch = opts?.precomputedLogMatchBand;
-    this.pcLogMatchW = opts?.logMatchW ?? 0;
+  constructor(hmm: SmidePairHMM, x: LogProfile, y: LogProfile, envelope: AlignmentEnvelope) {
     if (!envelope.coordBounds) {
       throw new Error('SmideForwardBandCompact requires envelope.coordBounds (CoordEnvelope/FullEnvelope/banded); use SmideForwardMatrix for path/local envelopes');
     }
@@ -776,11 +766,7 @@ export class SmideForwardBandCompact {
     for (let a = 0; a < A; a++) for (let b = 0; b < A; b++) logOdds[a][b] = logSub[a][b] - (this.logDel[a] + this.logIns[b]);
     this.logDelTotal = x.reduce((s, xi) => s + logSumExp(xi.map((v, b) => v + this.logDel[b])), 0);
     this.logInsTotal = y.reduce((s, yi) => s + logSumExp(yi.map((v, b) => v + this.logIns[b])), 0);
-    // xOdds is only needed for the inline match-emission lse; skip it when the
-    // band match emissions are GPU-precomputed (idea-3 hybrid).
-    this.xOdds = this.pcLogMatch !== undefined
-      ? []
-      : x.map((xi) => idx.map((b) => logSumExp(idx.map((k) => xi[k] + logOdds[k][b]))));
+    this.xOdds = x.map((xi) => idx.map((b) => logSumExp(idx.map((k) => xi[k] + logOdds[k][b]))));
 
     this.xbegin = envelope.coordBounds.xbegin;
     this.xend = envelope.coordBounds.xend;
@@ -809,9 +795,7 @@ export class SmideForwardBandCompact {
           terms.push(this.internalF(i - 1, j - 1, M) + t[M][M]);
           terms.push(this.internalF(i - 1, j - 1, I) + t[I][M]);
           terms.push(this.internalF(i - 1, j - 1, D) + t[D][M]);
-          const logMatch = this.pcLogMatch !== undefined
-            ? this.pcLogMatch[j * this.pcLogMatchW + w]
-            : logSumExp(this.xOdds[i - 1].map((xo, k) => xo + this.y[j - 1][k]));
+          const logMatch = logSumExp(this.xOdds[i - 1].map((xo, k) => xo + this.y[j - 1][k]));
           logM = logSumExp(terms) + logMatch;
         }
         // I[i][j] <- (i, j-1); no emission (odds-ratio).
