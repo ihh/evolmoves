@@ -74,6 +74,25 @@ linear-space likely does NOT trigger for V3 — V3 runs full-matrix (the path
 optimized above). Linear-space (Stage 3) matters for B-phase large proteins
 where |envelope| > budget. Verify before investing in Stage 3.
 
+**Envelope reachability-pruning — FINDING + PROPOSAL (awaiting review).** While
+probing the D-staircase, found that the coordinate-envelope δ-extension
+(main.tex line 1292: δ-states for all x≥xend(y)) admits mostly BACKWARD-
+UNREACHABLE dead-end cells: 51% (150²) to 69% (300²) of banded-envelope cells
+can't reach (Lx,Ly) and contribute exactly 0 to the Forward. Pruning to the
+end-reachable subenvelope is VALIDATED value-preserving (lzFull==lzPruned to
+1e-9 across 8 cases incl. 300²; traceback only ever visits reachable cells ⇒
+MCMC-invariant). Potential ~2-3× FEWER CELLS across ALL tiers — biggest for
+TS/WASM (arithmetic-bound; e.g. the WASM-based V2/campaign path), and the
+enabler for a GPU band-compact layout. It touches the spec-defined envelope, so
+per the methodology I did NOT change code/LaTeX — wrote
+**doc/proposals/envelope-reachability-pruning.md** (quotes the LaTeX, proof,
+empirical table, code-impact, resumability caveat) + evidence test
+`ts/__tests__/_envelope_reachability_pruning.test.ts`. **User chose "propose
+LaTeX tightening" — awaiting review before any implementation.**
+(Correction to an earlier note: the prunable fraction is 51–69% scale-dependent,
+NOT a flat 99%; the "1% reachable" sub-number was an indexing bug in the probe,
+fixed.)
+
 **Stage 3 — QUEUED (task #11): linear-space strip kernels.** Untouched; relevance
 pending the budget-vs-envelope check above.
 
