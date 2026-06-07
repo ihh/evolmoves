@@ -39,14 +39,32 @@ function seq(n: number, A: number, sd: number): number[] {
     for (let i = 0; i < n; i++) { s = (s * 1103515245 + 12345) & 0x7fffffff; out.push(s % A); }
     return out;
 }
+// Multi-residue (soft) log-profiles: every letter gets nonzero mass, so
+// xOdds[i,k] = lse_b(x[i,b]+logOdds[b,k]) is a genuine A-term reduction —
+// this is what stresses the f32 on-GPU xOdds vs the f64 host/TS reference
+// (delta-PSWMs make that reduction a single exact term).  Models the
+// Felsenstein root PSWMs the MCMC actually feeds the Forward.
+function softPSWM(symbols: number[], A: number, sd: number): LogProfile {
+    let s = sd >>> 0;
+    return symbols.map((dom) => {
+        const probs = new Array<number>(A);
+        let tot = 0;
+        for (let k = 0; k < A; k++) {
+            s = (s * 1103515245 + 12345) & 0x7fffffff;
+            const w = (k === dom ? 4 : 0) + 0.05 + (s % 1000) / 1000; // dominant + spread
+            probs[k] = w; tot += w;
+        }
+        return probs.map((w) => Math.log(w / tot));
+    });
+}
 
 async function runCase(
     label: string, A: number, Lx: number, Ly: number, K: number,
-    envCoords: PairwiseEnvelopeCoordinates,
+    envCoords: PairwiseEnvelopeCoordinates, soft = false,
 ): Promise<boolean> {
     const hmm = new TKF92JointPairHMM(makeParams(A), 0.3);
-    const x = deltaPSWM(seq(Lx, A, 11), A);
-    const y = deltaPSWM(seq(Ly, A, 29), A);
+    const x = soft ? softPSWM(seq(Lx, A, 11), A, 7) : deltaPSWM(seq(Lx, A, 11), A);
+    const y = soft ? softPSWM(seq(Ly, A, 29), A, 13) : deltaPSWM(seq(Ly, A, 29), A);
     const pairs: [number, number][] = [];
     for (let k = 0; k < Math.min(Lx, Ly); k++) pairs.push([k, k]);
     const guide = new PairwiseAlignment(pairs, Lx, Ly);
@@ -92,6 +110,11 @@ async function main() {
     ok = (await runCase('PRO full   150²', 20, 150, 150, Infinity, null)) && ok;
     ok = (await runCase('PRO banded 300² K=20', 20, 300, 300, 20, null)) && ok;
     ok = (await runCase('PRO full   300²', 20, 300, 300, Infinity, null)) && ok;
+    // Multi-residue (soft) profiles — stress the f32 on-GPU xOdds reduction
+    // (delta-PSWMs above make that reduction a single exact term).
+    ok = (await runCase('PRO soft full   150²', 20, 150, 150, Infinity, null, true)) && ok;
+    ok = (await runCase('PRO soft banded 200² K=16', 20, 200, 200, 16, null, true)) && ok;
+    ok = (await runCase('DNA soft full   100²', 4, 100, 100, Infinity, null, true)) && ok;
 
     if (ok) {
         console.log('PASS: WGSL SMIDE scalarOnly readback matches full-matrix GPU + TS CPU (atol 1e-4 GPU, 1e-3 CPU) and traceback guards');
