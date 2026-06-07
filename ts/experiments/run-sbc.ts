@@ -85,7 +85,11 @@ interface SBCRunConfig {
     thinning: number;
     moveWeights: MCMCMoveWeights;
     subtreeExpansionProb: number;
-    bandWidth: number;
+    /** Envelope band width.  Positive N = banded (±N around the guide).
+     *  OMIT (or set <= 0) for a FULL envelope (K = Infinity) — JSON has no
+     *  Infinity literal, so omission is the idiom.  V3 omits it (protein indels
+     *  at r=0.9 must not be clipped). */
+    bandWidth?: number;
     logScaleBound: number;
 
     // Scalars
@@ -330,7 +334,11 @@ async function main() {
         params,
         moveWeights: cfg.moveWeights,
         subtreeExpansionProb: cfg.subtreeExpansionProb,
-        bandWidth: cfg.bandWidth,
+        // OMITTED (undefined) or <= 0 => FULL envelope (K = Infinity); JSON has
+        // no Infinity literal, so omission is the idiom.  `undefined > 0` is
+        // false, so this also covers omission.  V3 omits it so protein indels
+        // (r=0.9) are never clipped by a band.
+        bandWidth: (cfg.bandWidth ?? 0) > 0 ? cfg.bandWidth! : Infinity,
         logScaleBound: cfg.logScaleBound,
         seedBase,
         scalars,
