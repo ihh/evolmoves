@@ -294,6 +294,15 @@ export async function smideForwardWebGPU(
     const dpOut = await readBufferF32(host, dpBuf, dpSize);
     if (_PROF) console.error(`[prof Lx=${Lx} Ly=${Ly} A=${alphabetSize}] precompute+bufs=${(_tb - _ta).toFixed(1)} dispatch(${Lx + 1} submits)=${(_tc - _tb).toFixed(1)} readback=${(_pn() - _tc).toFixed(1)} ms`);
 
+    // Deterministic GPU-buffer free: don't rely on GC/FinalizationRegistry to
+    // reclaim per-proposal buffers (keeps GPU memory + GC churn flat across a
+    // long MCMC run).  dpOut is a JS copy, so every GPU buffer is now dead.
+    dpBuf.destroy();
+    logTransBuf.destroy();
+    logMatchBuf.destroy();
+    envMaskBuf.destroy();
+    paramsBuf.destroy();
+
     // SmideForwardLike implementation backed by the marshalled DP.
     const dpIdx = (i: number, j: number, s: number): number =>
         (i * (Ly + 1) + j) * 3 + s;
