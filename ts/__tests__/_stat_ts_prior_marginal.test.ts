@@ -11,10 +11,15 @@
  * assumption, this test will show the chain converging to a shifted
  * distribution (not Exp(rate)).
  *
- * Lives in `_diag_*.test.ts` (excluded by default; included in
- * `npm run test:stat` and explicit `--testPathIgnorePatterns='[]'`)
- * because (a) it's a diagnostic, not a regression test yet, and (b) it
- * runs N≈50k MCMC iterations which take ~10s.
+ * Lives in `_stat_*.test.ts` — EXCLUDED from the per-commit `npm test` and run
+ * by `npm run test:stat` — because it is a statistical calibration check (KS /
+ * mean of the branch-length marginal) that needs many samples: 100k (TS-only)
+ * and 200k (TS+BS) MCMC iterations, ~8 min total.  Shrinking the iteration count
+ * would weaken the KS bound, so it belongs in the slow suite rather than being
+ * sized down.  (Previously named `_diag_*` with a header claiming it was excluded
+ * by default + "~10s"; neither was true — jest.config only excludes
+ * `_stat_`/`_ultrastat_`, and the counts had grown to 100k/200k — so it silently
+ * stalled `npm test` for ~8 min.  Renamed to `_stat_` 2026-06-07 to fix that.)
  */
 import { runMCMC, MCMCConfig } from '../mcmc-runner';
 import { TKF92Params } from '../tkf';
