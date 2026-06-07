@@ -92,10 +92,24 @@ cases). coordBounds exposed from CoordEnvelope/FullEnvelope (additive). Full
 suite green (42/461). Commits 7e27089, 4e58364.
 Cost: O(Σ band width) vs O(Lx·Ly) — ~15× fewer cells at narrow banded 300², all
 tiers (CPU arithmetic-bound ⇒ direct speedup; GPU ⇒ enables true band-compact).
-REMAINING: wire as optimized reference (production Forward swap — value-identical
-but big blast radius, needs nod); Rust; WGSL (transposed kernel); linear-space
-divide-and-conquer (reverse-strip staircase = the genuinely different analysis,
-user-flagged, → strip kernels / Stage 3).
+**TS + Rust + WASM all DONE + validated.** Rust SmideForwardBandCompact
+(763642a, 29/29 lib tests vs Rust oracle). WASM wired (e74e174): wasm_api enum
+routes banded→band-compact; full TS suite 42 suites/462 tests green through the
+band-compact WASM banded path (incl. smide-forward-shim WASM-vs-TS at 10-12dp).
+So the CPU tiers — incl. the WASM path the campaign runs on — now use the
+band-compact (~2-3× fewer cells at protein scale). **Build gotcha (memory'd):**
+rebuild rust/pkg with `wasm-pack build rust --target nodejs --features wasm`
+(NOT --target web; the Node loader uses require()).
+REMAINING: WGSL port (transposed kernel — the GPU "main trip"); linear-space
+divide-and-conquer reverse strip (the genuinely different analysis, user-flagged
+→ Stage 3).
+
+## V2 — DONE: PASS (R=1000 DNA SBC re-baseline)
+Pooled χ²(df=9) within ±20% of the 2026-06-04 CPU baseline: logL 52.5 (base
+47.4), treeHeight 41.2 (42.4), totalBL 27.7 (27.0). 2×R=500 shards (WASM),
+nChainErrors=0. meanPairID/alnLen are DNA tie-artifacts (excluded). Validates
+WASM SMIDE Forward == CPU baseline (chain target preserved). doc/handoff/
+v2-results.md. **Unblocks V3 (protein SBC, lambda+ada).**
 
 **(Superseded) Earlier reachability-pruning finding.** While
 probing the D-staircase, found that the coordinate-envelope δ-extension
