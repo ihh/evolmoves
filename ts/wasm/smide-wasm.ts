@@ -303,14 +303,13 @@ export async function makeSmideForwardAsync(
     }
     const wgslDisabled = typeof process !== 'undefined'
         && process.env.EVOLMOVES_DISABLE_WGSL === '1';
-    // WGSL handles full, banded AND local envelopes: the dispatcher builds an
-    // exact per-(i,j,state) mask from MakeEnvelope for banded/local (#158,
-    // parity-tested by run-smide-envelope-parity.ts) and keeps a use_mask=0
-    // fast path for full.  It returns null below the dispatch-amortisation
-    // threshold or when no adapter is present, falling through to WASM/TS.
-    // (Previously this was gated to full-envelope only — a wiring gap that left
-    // every banded/local proposal, i.e. all of SBC, on the CPU.)
-    if (!wgslDisabled) {
+    // GPU is FULL-envelope only (see doc/findings/gpu-smide-forward-benchmarks).
+    // The GPU wins the full O(L²) DP (~8× the CPU at L≤800) because every
+    // causal step then saturates its lanes; but it LOSES narrow bands (only ~K
+    // cells per step ⇒ idle lanes + dispatch overhead), where the WASM
+    // band-compact is fastest.  So: full ⇒ GPU; banded/local ⇒ WASM.
+    const isFull = K === Infinity && envCoords === null;
+    if (!wgslDisabled && isFull) {
         try {
             const { smideForwardWebGPU } = await import('../webgpu/dispatchers/smide');
             const wgslResult = await smideForwardWebGPU(
@@ -323,7 +322,8 @@ export async function makeSmideForwardAsync(
             }
         }
     }
-    // Sync WASM/TS fallback wrapped in a resolved Promise.
+    // WASM/TS: banded/local use the band-compact path (smide_forward_banded_wasm);
+    // full falls back here only when the GPU is unavailable.
     return makeSmideForward(jointHMM, x, y, guidepair, K, envCoords);
 }
 
