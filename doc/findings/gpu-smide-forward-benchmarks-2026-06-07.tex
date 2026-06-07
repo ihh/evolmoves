@@ -380,6 +380,70 @@ this is the fastest path for the banded MCMC workload and is live on TS/Rust/WAS
   the tree postorder is the only sequential outer loop.
 \end{enumerate}
 
+\section{Finalization (implemented 2026-06-07)}
+\label{sec:finalization}
+
+The production decisions above shipped as committed (\texttt{[lambda]} commits
+\texttt{8265863} D-strip, \texttt{9d846ac} anti-diagonal dispatcher,
+\texttt{e5400f4} thresholds + profiler):
+
+\begin{itemize}
+  \item \textbf{GPU is full-envelope only.} The row-scan kernel + dispatcher
+  dropped the \#158 envelope mask across all three tiers (TS, Rust, WGSL;
+  bindings renumbered to $0/1/2$). Banded/local go to the WASM band-compact.
+  \item \textbf{Anti-diagonal productionized:}
+  \texttt{smideForwardAntidiagWebGPU} shares the emission precompute, read-back,
+  and \texttt{SmideForwardLike} wrapper with the row-scan via one core
+  (\texttt{smideForwardWebGPUCore} + a \texttt{SmideDPPass} strategy);
+  \texttt{run-smide-antidiag-parity} checks it cell-for-cell vs the row-scan and
+  $\log Z$ vs the f64 oracle, including a $1000^2$ case.
+  \item \textbf{Three settable thresholds} live in
+  \texttt{ts/forward-thresholds.ts}: \texttt{gpuMinGeoMean} (GPU-vs-CPU
+  eligibility --- the knob not previously called out), \texttt{rowscanAntidiagGeoMean}
+  (row-scan vs anti-diagonal), and separate \texttt{cpu/gpuQuadraticCellLimit}
+  (quadratic vs linear-space memory). \texttt{makeSmideForwardAsync} routes on
+  $\sqrt{L_xL_y}$ and the DP cell count.
+  \item \textbf{Profiler:} \texttt{profileForwardThresholds()}
+  (\texttt{npm run profile:forward}) warm-benchmarks the three backends and
+  recommends the two crossovers + a VRAM-derived GPU cell limit.
+\end{itemize}
+
+Shipped defaults (deliberately conservative for the GPU; the profiler calibrates
+per platform): \texttt{gpuMinGeoMean}${=}200$,
+\texttt{rowscanAntidiagGeoMean}${=}1000$, both memory limits ${=}\infty$
+(auto linear-space off). The conservative \texttt{gpuMinGeoMean} keeps small
+workloads --- and the SBC swarm --- on the CPU.
+
+Profiler output on this box (RTX 2080~Ti, $A{=}20$ protein, median ms/call):
+
+\begin{center}
+\begin{tabular}{rrrr}
+$\sqrt{L_xL_y}$ & WASM & row-scan & anti-diag \\ \hline
+64   & 2.36  & 1.42  & 2.39 \\
+100  & 4.38  & 1.22  & 3.16 \\
+200  & 16.50 & 1.68  & 4.92 \\
+500  & 101.5 & 8.19  & 13.30 \\
+800  & 258.3 & 52.27 & 27.65 \\
+1200 & ---   & 46.95 & 52.79 \\
+2000 & ---   & 121.4 & 95.04 \\
+\end{tabular}
+\end{center}
+
+\noindent At $A{=}20$ the GPU row-scan beats WASM from $\sqrt{L_xL_y}\approx64$,
+and the anti-diagonal overtakes the single-workgroup row-scan near $800$ (the
+profiler's recommended \texttt{rowscanAntidiagGeoMean} for protein on this GPU;
+the $1200$ row inverts due to $\pm$10--20\% run-to-run noise at few reps). The
+default of $200$ for \texttt{gpuMinGeoMean} is intentionally above the $A{=}20$
+crossover --- DNA ($A{=}4$) crosses later, and the swarm wants the CPU anyway
+(\texttt{forceCpuForward}; one GPU cannot serve many parallel chains).
+
+\paragraph{Not wired (deferred).} The GPU linear-space strips
+(\texttt{smide\_forward\_strip} / \texttt{reverse\_strip}, parity-tested via
+\texttt{run-smide-linspace-parity}) are not yet on the MCMC proposal path:
+\texttt{SmideForwardLike.traceback} is synchronous but GPU linear-space sampling
+is async, so wiring it needs an async sample/score interface in the proposal
+kernels.
+
 \section*{Caveats}
 All numbers are single-session medians on one RTX 2080~Ti, with run-to-run
 variance of $\pm$10--20\% (worse under concurrent load --- some large-$L$ rows
