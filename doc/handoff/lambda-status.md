@@ -1,6 +1,49 @@
 # Lambda status
 
-_Last updated: 2026-06-06T18:30Z_
+_Last updated: 2026-06-07T15:58Z_
+
+## Current status (2026-06-07): GPU finalization complete
+
+The GPU SMIDE-Forward finalization (user's 9-point directive) is committed +
+pushed; all validated (npm test 462/462; scripts/test-gpu.sh 14/14):
+- **D-strip (8265863):** row-scan kernel + dispatcher are FULL-envelope only;
+  the #158 envmask is removed across TS + Rust + WGSL (bindings renumbered to
+  0/1/2).
+- **B (9d846ac):** anti-diagonal full-Forward dispatcher
+  (`smideForwardAntidiagWebGPU`) on a shared core with row-scan; new
+  `run-smide-antidiag-parity` (cell-for-cell vs row-scan + logZ vs oracle +
+  1000²) + a latent Ly=0 div-by-zero fix.
+- **C-finish (e5400f4):** settable `ForwardThresholds`
+  (`ts/forward-thresholds.ts`), geo-mean rowscan↔antidiag switch in
+  `makeSmideForwardAsync`, and a profiler (`npm run profile:forward`).  This box
+  (A=20): row-scan beats WASM from geoMean 64; anti-diag overtakes ~800.
+
+GPU is full-envelope only (banded/local → WASM band-compact).  The GPU
+linear-space strips exist + are parity-tested but are NOT wired into the proposal
+path (needs an async traceback) — deferred.
+
+## Note for Ada — replica-ladder parallelization (when to parallelize, when not)
+
+A `rungConcurrency` knob for `runReplicaMCMCAsync` is being added (plan:
+`doc/plans/replica-ladder-parallelization.md`).  Guidance for the campaign:
+
+- **V3 swarm (R=500, many replicates filling the cores) → keep rungs SERIAL**
+  (`rungConcurrency = 1`, the default).  Replicate-level parallelism already
+  saturates the box; parallelizing each replicate's ladder on top oversubscribes
+  cores.
+- **Parallelize the ladder (`rungConcurrency > 1`) only** when FEW replicates run
+  on a MANY-core box (e.g. a single deep-ladder production inference) — i.e. when
+  cores would otherwise sit idle.
+- **Forward backend is settable** (`setForwardThresholds`).  A swarm can't share
+  one GPU across replicates; force CPU if cores are the bottleneck —
+  `setForwardThresholds({ gpuMinGeoMean: Infinity })` or
+  `EVOLMOVES_DISABLE_WGSL=1`.  But your A6000s are far faster than this box: if
+  you run ≤ #GPUs processes with one GPU per chain, keep GPU on and calibrate
+  with `npm run profile:forward`.  If parallel rungs are ever enabled, force CPU
+  inside the workers (they share cores; one GPU can't serve N rungs).
+
+(The rung-parallel feature isn't merged yet — this is forward guidance so the V3
+launch defaults to serial + the right backend.)
 
 ## Current task (REPRIORITIZED by user: GPU perf > V-campaign)
 **Optimize WGSL SMIDE forward — "purge every microsecond"** (tasks #9/#10/#11).
