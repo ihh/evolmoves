@@ -52,9 +52,30 @@ the D-tail staircase couples into the in-band I-recurrence — or kernel
 barrier/subgroup work on the single-workgroup row-scan. Both higher-risk;
 awaiting user steer (cost landscape shifted since the original band-space choice).
 
-**Stage 3 — QUEUED (task #11): linear-space strip kernels.** Now MORE relevant:
-V3 (protein) uses forwardMemoryBudget=1e5, so the linear-space path is exercised.
-Currently unoptimized.
+**Row-scan subgroup fast path — DONE (28d4670, user-chosen).** NEW
+smide_forward_rowscan_sg.wgsl: the affine I-recurrence scan uses a two-level
+subgroup scan (subgroupShuffleUp, no barriers) instead of barrier-synced
+Hillis-Steele. Feature-gated (device.features.has('subgroups'); escape hatch
+EVOLMOVES_DISABLE_SUBGROUPS=1); portable barrier kernel retained as fallback;
+Rust path unchanged. Validated cell-for-cell (14/14 test:gpu, maxAbs 1.8e-5).
+**Honest finding: only 3-8% (150² 2.36→2.17; 300² 7.20→6.99).** Diagnostics:
+the single-workgroup row-scan exec floor is NOT barrier-bound — subgroups save
+~0.2ms (scan workgroupBarriers); removing BOTH storageBarriers saves only ~0.9ms
+@300². The ~2ms residual is single-workgroup MEMORY-LATENCY-bound (1 workgroup =
+1 SM, poor latency hiding), structurally forced by row-sequential DP + no WebGPU
+inter-workgroup sync + no-anti-diagonal. Can't be purged further without more
+parallelism (anti-diagonal, excluded) or fewer cells (band-compact dp, to kill
+the D-staircase that fills ~half the matrix). **Row-scan is at its structural
+floor within the constraints.**
+
+**NOTE re Stage 3 / linear-space:** V3 uses forwardMemoryBudget=1e5 but at
+L_leaf≈100 the envelope (~100×40 banded, ~100² full) is FAR below 1e5, so
+linear-space likely does NOT trigger for V3 — V3 runs full-matrix (the path
+optimized above). Linear-space (Stage 3) matters for B-phase large proteins
+where |envelope| > budget. Verify before investing in Stage 3.
+
+**Stage 3 — QUEUED (task #11): linear-space strip kernels.** Untouched; relevance
+pending the budget-vs-envelope check above.
 
 Honest ceiling: GPU ties/beats WASM at campaign L≈100-150 (V3 scale) NOW; wins
 2× at wide bands. The 300²+ narrow-band floor (B-phase real proteins) needs the
