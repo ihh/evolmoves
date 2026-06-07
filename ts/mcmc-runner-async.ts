@@ -33,6 +33,7 @@ import { TreeScaling, BranchSliding, MCMCSnapshot } from './mcmc-runner';
 import { LogTargetTerm, chainStateFromHistory, sumTermLogProbs } from './priors';
 import { NoTracebackPathError } from './smide';
 import { getForwardMemoryBudget, setForwardMemoryBudget } from './wasm/smide-wasm';
+import { getForwardThresholds, setForwardThresholds } from './forward-thresholds';
 import { seededRNG, withCallCount, fastForwardRNG } from './rng';
 import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
 import { Alphabet } from './sequence';
@@ -96,6 +97,12 @@ export interface AsyncMCMCConfig {
      *  distribution, ~2× compute, far less memory).  Default Infinity preserves
      *  the WGSL>WASM>TS full-matrix path. */
     forwardMemoryBudget?: number;
+    /** Force the SMIDE Forward onto the CPU (WASM/TS) for this run by setting
+     *  the GPU-eligibility threshold to Infinity — see `ts/forward-thresholds.ts`.
+     *  Use for many-chains-in-parallel workloads (SBC swarms): the GPU can't be
+     *  shared across the swarm, so CPU parallelism wins.  Run-scoped: restored in
+     *  a `finally`.  Default false (respect the configured thresholds). */
+    forceCpuForward?: boolean;
     /** Optional envelope-coordinates proposer for AlignSubtree (#154).
      *  When set, `logEnvCoordsProposalProb` MUST also be set. */
     proposeEnvCoords?: (rng: RandomNumberGenerator, msa: MSA, nodeset: Set<Node>) => EnvelopeCoordinates;
@@ -560,6 +567,10 @@ export async function runMCMCAsync(
     // #174: linear-space SMIDE Forward for this run when a finite budget is set.
     const prevForwardMemoryBudget = getForwardMemoryBudget();
     setForwardMemoryBudget(config.forwardMemoryBudget ?? Infinity);
+    // Force the Forward onto the CPU when requested (swarm workloads): raise the
+    // GPU-eligibility threshold so makeSmideForwardAsync never picks the GPU.
+    const prevGpuMinGeoMean = getForwardThresholds().gpuMinGeoMean;
+    if (config.forceCpuForward) setForwardThresholds({ gpuMinGeoMean: Infinity });
     try {
     for (let iter = startIter; iter < config.numIter; iter++) {
         currentIter = iter;
@@ -708,6 +719,7 @@ export async function runMCMCAsync(
         throw e;
     } finally {
         setForwardMemoryBudget(prevForwardMemoryBudget);
+        if (config.forceCpuForward) setForwardThresholds({ gpuMinGeoMean: prevGpuMinGeoMean });
     }
 
     result.finalHistory = current;

@@ -14,6 +14,7 @@ import { seededRNG } from '../../rng';
 import { runMCMCAsync, resumeMCMCAsync } from '../../mcmc-runner-async';
 import { runReplicaMCMCAsync } from '../../replica-mcmc-async';
 import { isValidHistory } from '../../history';
+import { getForwardThresholds } from '../../forward-thresholds';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -257,6 +258,27 @@ async function main(): Promise<void> {
     const coldProposed = replicaResult.coldResult.acceptanceCounts.alignSubtree.proposed;
     console.log(`  replica: 3 chains, ${totalSwapProposed} swap attempts; cold AS=${coldAccepted}/${coldProposed}`);
     console.log(`    swap stats: ${replicaResult.swapStats.map(s => `${s.i}↔${s.i+1}: ${s.accepted}/${s.proposed}`).join(', ')}`);
+
+    // #20 forceCpuForward exercise: a run with forceCpuForward:true must run
+    // end-to-end and restore the global GPU-eligibility threshold afterward
+    // (the finally in runMCMCAsync).  On a GPU box this also routes the Forward
+    // to WASM; here we assert the plumbing is alive + leak-free.
+    const thBefore = getForwardThresholds().gpuMinGeoMean;
+    const cpuForced = await runMCMCAsync(initialHistory, {
+        seed: 700, numIter: 20, moveWeights: asOnlyWeights,
+        asExpansionProb: 0.6, bandWidth: 12, params, maxInternalSeqLenRatio: 4,
+        forceCpuForward: true,
+    });
+    const thAfter = getForwardThresholds().gpuMinGeoMean;
+    if (thAfter !== thBefore) {
+        console.error(`FAIL: forceCpuForward did not restore gpuMinGeoMean (${thBefore} → ${thAfter})`);
+        process.exit(1);
+    }
+    if (!isValidHistory(cpuForced.finalHistory)) {
+        console.error('FAIL: forceCpuForward run produced invalid final history');
+        process.exit(1);
+    }
+    console.log(`  forceCpuForward: ran + restored gpuMinGeoMean=${thAfter}`);
 
     console.log('PASS: runMCMCAsync runs end-to-end with valid trajectories');
     process.exit(0);

@@ -357,6 +357,12 @@ export interface SBCConfig {
      *  WGSL>WASM>TS path bit-for-bit.  Exercised by the V1 linear-space
      *  integration check (post-WebGPU experimental plan §V1). */
     forwardMemoryBudget?: number;
+    /** Force the SMIDE Forward onto the CPU (WASM/TS) for every chain.  SBC runs
+     *  many replicate chains in parallel; the GPU can't be shared across the
+     *  swarm (and at SBC sizes its win is small/negative), so CPU parallelism
+     *  wins.  Forwarded to the chain / replica runner as `forceCpuForward`.
+     *  Default false; the campaign launcher (run-sbc.ts) opts in. */
+    forceCpuForward?: boolean;
     /** Optional set of `(replicate, scalarName)` tuples to skip.  Used to
      *  resume a partially-completed shard: read the existing records.jsonl,
      *  build the set, pass it here; `runSBC` will skip those (replicate,
@@ -641,6 +647,7 @@ export async function runSBC(
                 maxSeqLength: maxSeqLen,
                 maxWallClockSeconds: config.maxWallClockSeconds,
                 forwardMemoryBudget: config.forwardMemoryBudget,
+                forceCpuForward: config.forceCpuForward,
             };
             const result = await runReplicaMCMCAsync(historyTrue, replicaConfig);
             posteriorHistories = result.coldResult.sampledHistories;
@@ -667,6 +674,7 @@ export async function runSBC(
                 maxSeqLength: maxSeqLen,
                 maxWallClockSeconds: config.maxWallClockSeconds,
                 forwardMemoryBudget: config.forwardMemoryBudget,
+                forceCpuForward: config.forceCpuForward,
             };
             const startMs = Date.now();
             const mcmcResult = await runMCMCAsync(historyTrue, mcmcConfig);

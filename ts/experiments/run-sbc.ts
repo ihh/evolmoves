@@ -117,6 +117,12 @@ interface SBCRunConfig {
      *  path.  Used by the V1 linear-space integration check. */
     forwardMemoryBudget?: number;
 
+    /** Force every chain's SMIDE Forward onto the CPU (WASM/TS).  SBC runs a
+     *  swarm of replicate chains; the GPU can't be shared across them, so CPU
+     *  parallelism wins.  Defaults to TRUE for the campaign (override per-run
+     *  with `EVOLMOVES_SBC_FORCE_CPU=0`, or set this field explicitly). */
+    forceCpuForward?: boolean;
+
     // Output
     histBins?: number; // defaults to 10
 }
@@ -301,6 +307,9 @@ async function main() {
         replicaLadder: cfg.replicaLadder,
         maxInternalSeqLenRatio: cfg.maxInternalSeqLenRatio,
         forwardMemoryBudget: cfg.forwardMemoryBudget,
+        // Campaign default: force CPU (swarm of chains can't share one GPU).
+        // Opt out with EVOLMOVES_SBC_FORCE_CPU=0, or set cfg.forceCpuForward.
+        forceCpuForward: cfg.forceCpuForward ?? (process.env.EVOLMOVES_SBC_FORCE_CPU !== '0'),
         skipRecords,
     };
 
@@ -310,6 +319,7 @@ async function main() {
     console.error(`# topologies = ${topologies.length}, totalBranchLength = ${cfg.totalBranchLength}`);
     console.error(`# treePrior = ${treePrior ? treePrior.name : 'none (improper)'}`);
     console.error(`# replicaLadder = ${cfg.replicaLadder ? JSON.stringify(cfg.replicaLadder) : 'none (single chain)'}`);
+    console.error(`# forceCpuForward = ${sbcConfig.forceCpuForward} (swarm ⇒ CPU; override EVOLMOVES_SBC_FORCE_CPU=0)`);
     console.error(`# moveWeights = ${JSON.stringify(cfg.moveWeights)}`);
     console.error(`# shard ${cfg.shardIndex} / replicates [${start}, ${end}) of ${cfg.R_total}`);
     console.error(`# numIter=${cfg.numIterations} burnIn=${cfg.burnIn} thin=${cfg.thinning}`);
