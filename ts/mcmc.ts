@@ -906,7 +906,13 @@ export async function AlignNodesAsync(
   const seqx = logHistoryRootPSWM(hx, x, params.sub);
   const jointHMM = new TKF92JointPairHMM(params, lmx);
   const forwardMatrix = await makeSmideForwardAsync(jointHMM, seqm, seqx, guidepair, K, envcoords);
-  const { path: statePath, logProb } = forwardMatrix.traceback(rng);
+  // #22: on the GPU linear-space backing the true sampler is async (it awaits GPU
+  // strip read-backs); prefer it so the proposal density pairs bit-for-bit with
+  // logAlignNodesProbAsync's scoreAsync (DB-exact).  Other backings use the sync
+  // traceback (full-matrix or CPU linear-space).
+  const { path: statePath, logProb } = forwardMatrix.sampleAsync
+    ? await forwardMatrix.sampleAsync(rng)
+    : forwardMatrix.traceback(rng);
   forwardMatrix.free?.();  // release WASM matrix promptly (hot loop) — see SmideForwardLike.free
   const alignment = StatePathToPairAlign(jointHMM, statePath);
   const updatedHistory = AddBranch(m, x, hm, hx, lmx, alignment);
@@ -1032,6 +1038,19 @@ export async function logAlignNodesProbAsync(
   // never an interior cell or a traceback — so the WGSL path can skip the
   // multi-MB full-matrix readback and fetch just the 3-float final cell.
   const forwardMatrix = await makeSmideForwardAsync(jointHMM, seqm, seqx, guidepair, K, envcoords, undefined /* memoryBudget default */, true /* scalarOnly */);
+  // #22: on the GPU linear-space backing, score via the reverse-cut replay over
+  // the SAME f32 strips the sampler used — scoreAsync(π) === the sampler's logProb
+  // for π to the last bit (Q_used == Q_actual), so the MH proposal stays
+  // detailed-balance-exact.  The f64 full-matrix formula below would be a
+  // DIFFERENT number (f32-vs-f64) and silently break DB on the GPU path.
+  if (forwardMatrix.scoreAsync) {
+    const result = await forwardMatrix.scoreAsync(phi_mx);
+    forwardMatrix.free?.();
+    if (Number.isNaN(result)) {
+      throw new Error(`logAlignNodesProbAsync (GPU linspace) returned NaN; ${m}->${x}, l_mx=${l_mx}`);
+    }
+    return result;
+  }
   const logTransProb = logPathTransProb(jointHMM, phi_mx);
   const alphabetSize = jointHMM.getAlphabet().length;
   const logEmit = jointHMM.getLogEmissionFunction();

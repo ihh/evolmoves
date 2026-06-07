@@ -18,6 +18,7 @@
     "test:webgpu:browser": "playwright test",
     "test:gpu": "bash scripts/test-gpu.sh",
     "test:replica-parallel": "node --import tsx ts/webgpu/scripts/run-replica-parallel-determinism.ts",
+    "test:linspace-proposal": "node --import tsx ts/webgpu/scripts/run-linspace-proposal-parity.ts",
     "profile:forward": "node --import tsx ts/webgpu/scripts/run-profile-forward.ts"
   },
   "author": "",

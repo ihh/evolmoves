@@ -54,6 +54,7 @@ for s in \
     run-triad-transfer-parity.ts \
     run-smide-strip-parity.ts \
     run-smide-linspace-parity.ts \
+    run-linspace-proposal-parity.ts \
     run-mcmc-async-smoke.ts \
     run-replica-parallel-determinism.ts ; do
     run_dawn "$s"

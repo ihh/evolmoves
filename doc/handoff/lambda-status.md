@@ -19,8 +19,13 @@ pushed; all validated (npm test 462/462; scripts/test-gpu.sh 14/14):
   (A=20): row-scan beats WASM from geoMean 64; anti-diag overtakes ~800.
 
 GPU is full-envelope only (banded/local → WASM band-compact).  The GPU
-linear-space strips exist + are parity-tested but are NOT wired into the proposal
-path (needs an async traceback) — deferred.
+linear-space strips are now WIRED into the proposal path (#22, 2026-06-07): under
+a finite forwardMemoryBudget on a full envelope with WGSL live,
+`makeSmideForwardAsync` returns the GPU `sampleAsync`/`scoreAsync` backing that
+`AlignNodesAsync`/`logAlignNodesProbAsync` consume (DB-exact f32 reverse-cut
+replay).  Validated by `npm run test:linspace-proposal`.  NB V3 at L≈100 keeps
+the envelope below the budget, so V3 still runs full-matrix — #22 matters for
+B-phase large proteins where |envelope| > budget.
 
 **Parallelism wrap-up plan (post-compaction, START HERE):**
 `doc/plans/parallelism-wrapup-post-compaction.md` consolidates the remaining
