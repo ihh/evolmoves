@@ -26,11 +26,12 @@ nohup bash -c 'while true; do sleep 900; AWS_PROFILE=tkf-gpu aws s3 sync /tmp/ev
 
 ## 3. While it runs
 
-- `nvidia-smi` once: the **GPUs will be idle — that is expected and now
-  enforced**. The fan-out exports `EVOLMOVES_DISABLE_WGSL=1`, which forces SMIDE
-  *and* Felsenstein *and* triad-gap onto CPU/WASM (the config's `forceCpuForward`
-  only covers the SMIDE Forward). An SBC swarm can't share one Dawn device, so
-  all-CPU is intentional. Do **not** enable GPU.
+- `nvidia-smi` once. This box's node has a Dawn adapter, so you'll likely see
+  **GPU 0 with some Dawn memory + low util (0–13%)** — that's Felsenstein/triad
+  offloading to the otherwise-idle GPU. **This is fine** (f32, parity-tested →
+  SBC-valid; appears help-or-neutral). `forceCpuForward` only gates the SMIDE
+  Forward, not these. Only force all-CPU (`export EVOLMOVES_DISABLE_WGSL=1` +
+  relaunch) if GPU mem climbs toward the card limit under the 20 processes.
 - Maintain `doc/handoff/ada-status.md`: set state RUNNING + start time; every
   ~30 min update progress:
   `cat /tmp/evolmoves-v3/shard-*/truths.jsonl | wc -l`  (target **500**).
@@ -40,14 +41,13 @@ nohup bash -c 'while true; do sleep 900; AWS_PROFILE=tkf-gpu aws s3 sync /tmp/ev
 
 ## If your run is ALREADY going (GPU showing activity)
 
-The fan-out now sets `EVOLMOVES_DISABLE_WGSL=1`, but that only takes effect on a
-**fresh launch**. If your swarm is already running and `nvidia-smi` shows Dawn
-memory/util on GPU 0, that's Felsenstein/triad on the GPU (f32, parity-tested —
-**SBC-valid**; Lambda's half runs f64 on CPU because its node lacks a WebGPU
-adapter). **Do NOT restart to pick up the env var:** the run is correct, and a
-resume would mix f32 (already-done reps) with f64 (new reps) inside one shard.
-Let it finish as-is. (Watch GPU mem: at <~1 GiB/hr on a 48 GB card it won't OOM;
-if it climbs alarmingly, then stop + relaunch fresh with the new fan-out.)
+If your swarm is already running with GPU activity (Dawn mem/util on GPU 0),
+that's Felsenstein/triad offloading to the idle GPU — **fine and SBC-valid** (f32,
+parity-tested; Lambda's half runs f64 on CPU since its node lacks a Dawn adapter,
+and pooling disjoint replicate ranges across f32/f64 is OK). **Let it run.** Only
+force all-CPU (`export EVOLMOVES_DISABLE_WGSL=1` + relaunch fresh) if GPU mem
+climbs toward the card limit — and note a *resume* after that mixes f32/f64 within
+a shard, so only do it if actually needed.
 
 ## 4. When done
 
