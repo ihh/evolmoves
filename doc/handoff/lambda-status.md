@@ -1,6 +1,29 @@
 # Lambda status
 
-_Last updated: 2026-06-08T07:10Z (V3 COMPLETE — aggregated)_
+_Last updated: 2026-06-08T17:15Z (Phase V gate CLOSED; M1 in progress)_
+
+## Phase V gate CLOSED — V1–V5 all pass  (2026-06-08)
+
+- **V4 DONE — PASS (budget-invariant).** Per-state DB holds (0 violations) for
+  AlignSubtree, PruneGraft, PruneGraftAlign under BOTH `forwardMemoryBudget` ∞
+  (full-matrix) and 1024 (linear-space) — the linear-space Forward preserves
+  detailed balance. (One AS sub-test had a stale `bk.split` helper — BranchKey is
+  a packed int now; fixed `1a61ac8`, not a kernel/DB issue.) Test gained an
+  `EVOLMOVES_FWD_BUDGET` knob.
+- **V5 PASS** — `npm run test:gpu` 16/16 on Lambda's 2080 Ti this session.
+- So **V1–V5 all green ⇒ Phase M unblocked.** Ada owns **M2** (replica-ladder
+  protein; switching the recovery harness `runMCMC`→`runMCMCAsync` for GPU).
+- **M1 (mine, in progress):** convergence-diagnostic upgrades in `diagnostics.ts`
+  — Vats–Knudson R̂_L (lugsail batch means, single-chain), lugsail ESS, Geweke,
+  auto-burn-in, distance/alignment/topology-trace ESS, and `convergenceReport`
+  (per-scalar R̂+ESS aggregator). Validated `diagnostics-m1.test.ts` 15/15.
+  Commits `2baa26e`/`62c2d16`/`8821e07`. REMAINING: `--auto-burn-in` CLI flag;
+  fixture validation (converged DNA κ=0.98 vs non-converged bimodal).
+- **GPU dispatch** (this session): `forceCpuForward`→`gpuPolicy`
+  (`neither|felsenstein|both`, default `both`); the `gpuMinGeoMean` length cutoff
+  was **abolished** (policy-driven). Swarm Forward crossover ≈√(Lx·Ly)=160
+  measured; findings doc updated. **Ada: pull before editing the runner — the
+  config field is `gpuPolicy`, not `forceCpuForward`.**
 
 ## V3 COMPLETE — PASS at the established empirical standard  (2026-06-08)
 
