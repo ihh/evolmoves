@@ -358,6 +358,12 @@ export interface RecoveryReplicate {
     rHatTruthTopoIndicator: Real;
     essLogLikelihood: Real;        // mean across chains
     elapsedMs: Real;
+    /** Replica-only: per-pair swap acceptance averaged across the replicate's
+     *  chains.  Empty array on single-chain runs. */
+    swapStatsAvg: { pair: number; T_sub_lo: number; T_sub_hi: number; meanRate: number; totalProposed: number }[];
+    /** Replica-only: per-rung length stats averaged across the replicate's
+     *  chains.  Empty array on single-chain runs. */
+    perRungAvg: { rung: number; T_sub: number; T_indel: number; meanMaxBranch: number; maxMaxBranch: number; meanInternalSeqLen: number; maxInternalSeqLen: number }[];
 }
 
 export interface RecoveryResult {
@@ -395,6 +401,11 @@ interface ChainOutput {
     ess: number;
     branchSamplesAtTruthTopology: Record<string, number[]>;
     columnKeys: string[];
+    /** Replica-only: per-pair swap acceptance.  Empty array on single-chain. */
+    swapStats: { pair: number; T_sub_lo: number; T_sub_hi: number; accepted: number; proposed: number; rate: number }[];
+    /** Replica-only: per-rung length stats over the post-burn-in trace.
+     *  Empty array on single-chain. */
+    perRung: { rung: number; T_sub: number; T_indel: number; meanMaxBranch: number; maxMaxBranch: number; meanInternalSeqLen: number; maxInternalSeqLen: number }[];
 }
 
 /** Spawn one `recovery-worker.ts` subprocess for chain (r, c).  Resolves
@@ -562,6 +573,43 @@ export async function runRecovery(config: RecoveryConfig): Promise<RecoveryResul
         const rHatTopo = numChains >= 2 ? rHat(allTopoIndicator) : NaN;
         const meanEssLL = allEssLogL.reduce((s, v) => s + v, 0) / allEssLogL.length;
 
+        // ---- Replica-only diagnostics: average swap acceptance + per-rung length
+        // stats across the replicate's chains (each chain ran its own ladder). ----
+        const sampleCo = chainOutputs[0];
+        let swapStatsAvg: RecoveryReplicate['swapStatsAvg'] = [];
+        let perRungAvg: RecoveryReplicate['perRungAvg'] = [];
+        if (sampleCo && sampleCo.swapStats.length > 0) {
+            const nPairs = sampleCo.swapStats.length;
+            swapStatsAvg = Array.from({ length: nPairs }, (_, p) => {
+                const accs = chainOutputs.map(co => co.swapStats[p]);
+                const totalProposed = accs.reduce((s, x) => s + x.proposed, 0);
+                const totalAccepted = accs.reduce((s, x) => s + x.accepted, 0);
+                return {
+                    pair: accs[0].pair,
+                    T_sub_lo: accs[0].T_sub_lo,
+                    T_sub_hi: accs[0].T_sub_hi,
+                    meanRate: totalProposed > 0 ? totalAccepted / totalProposed : NaN,
+                    totalProposed,
+                };
+            });
+        }
+        if (sampleCo && sampleCo.perRung.length > 0) {
+            const nRungs = sampleCo.perRung.length;
+            const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+            const max = (xs: number[]) => Math.max(...xs);
+            perRungAvg = Array.from({ length: nRungs }, (_, ri) => {
+                const rs = chainOutputs.map(co => co.perRung[ri]);
+                return {
+                    rung: ri,
+                    T_sub: rs[0].T_sub,
+                    T_indel: rs[0].T_indel,
+                    meanMaxBranch: mean(rs.map(r => r.meanMaxBranch)),
+                    maxMaxBranch:  max(rs.map(r => r.maxMaxBranch)),
+                    meanInternalSeqLen: mean(rs.map(r => r.meanInternalSeqLen)),
+                    maxInternalSeqLen:  max(rs.map(r => r.maxInternalSeqLen)),
+                };
+            });
+        }
         replicates.push({
             replicate: r,
             truthNewick,
@@ -579,6 +627,8 @@ export async function runRecovery(config: RecoveryConfig): Promise<RecoveryResul
             rHatTruthTopoIndicator: rHatTopo,
             essLogLikelihood: meanEssLL,
             elapsedMs: Date.now() - repT0,
+            swapStatsAvg,
+            perRungAvg,
         });
         const repSec = ((Date.now() - repT0) / 1000).toFixed(1);
         process.stderr.write(
