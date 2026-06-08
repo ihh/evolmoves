@@ -523,13 +523,23 @@ export function logSampledMidpointPathProb(
   const logPathProb_1 = logPathTransProb(triadHMM, phi_1);
   const logPathProb_2 = logPathTransProb(elimHMM, phi_2);
 
+  // Algebraically, the decomposition `(logPathProb_1 − logPathProb_2)
+  // + (logPathProb_2 − logForwardLikelihood)` collapses to
+  // `logPathProb_1 − logForwardLikelihood`.  The two-term form was
+  // useful for debugging the p_1 / p_2 split, but it introduces a
+  // numerical-robustness hazard: when logPathProb_1 = logPathProb_2
+  // = −∞ (a legitimate outcome — the path's transition matrix entries
+  // have underflowed to 0, e.g. at very large or very small branch
+  // lengths), `−∞ − (−∞) = NaN` poisons the result.  Using the direct
+  // formula avoids the degeneracy: a path with zero transition
+  // probability returns −∞, which the M-H accept test correctly
+  // auto-rejects.
+  const result = logPathProb_1 - logForwardLikelihood;
+  // Diagnostic-only intermediates (kept around for the NaN-path error
+  // dump below in case `result` is NaN from logForwardLikelihood being
+  // NaN — which IS a kernel bug worth reporting).
   const logP2 = logPathProb_2 - logForwardLikelihood;
   const logP1 = logPathProb_1 - logPathProb_2;
-  const result = logP1 + logP2;
-  // NaN in the proposal density indicates a real kernel bug.  -Infinity is
-  // a legitimate value for paths the underlying emissions assign zero
-  // probability (e.g., when a branch length is so small that exp(Qt) for
-  // a substitution underflows); the M-H accept test auto-rejects on -Inf.
   if (Number.isNaN(result)) {
     // Walk the path transitions to identify the first zero-probability
     // transition in each HMM.  If a transition matrix entry is exactly 0,

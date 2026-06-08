@@ -80,14 +80,29 @@ export interface AsyncMCMCConfig {
      *  log-prob is added to the M-H acceptance ratio as
      *  `priorLogProb(proposed) - priorLogProb(current)`. */
     priorTerms?: LogTargetTerm[];
-    /** Ratio cap on internal sequence lengths relative to max-leaf-length.
-     *  Default 2.  Any accepted proposal violating this cap is
-     *  silently reverted (counts as a rejection in
-     *  `result.lengthCapRejections`). */
+    /** Hard cap on internal sequence lengths, expressed as a multiplier of
+     *  max-leaf-length.  Default 2.  Mathematically this IS a prior: it places
+     *  zero probability mass on histories with `max_internal L > ratio ·
+     *  max_leaf L` and renormalises everything else.  Operationally enforced
+     *  as a post-acceptance reversion; the simulator must respect the same
+     *  cap for the chain target and the truth distribution to coincide.  Any
+     *  accepted proposal violating this cap is silently reverted and counted
+     *  in `result.lengthCapRejections`. */
     maxInternalSeqLenRatio?: number;
     /** Hard absolute cap on every node's sequence length (applies to
-     *  leaves too — useful for paranoid safety nets).  Default Infinity. */
+     *  leaves too — useful for paranoid safety nets).  Default Infinity.
+     *  Same prior-style semantics as `maxInternalSeqLenRatio`. */
     maxSeqLength?: number;
+    /** Hard cap on every individual branch length.  Same prior-style semantics
+     *  as `maxInternalSeqLenRatio`: places zero mass on histories with any
+     *  branch length > this value; operationally enforced as a post-
+     *  acceptance reversion.  Default Infinity (no cap, uniform improper
+     *  on positive reals — which lets TreeScaling drift the chain into
+     *  numerically pathological branch-length regimes at high T_sub, where
+     *  triad-HMM transition matrices underflow and the proposal-density
+     *  arithmetic degenerates).  The simulator must respect the same cap
+     *  for the chain target and the truth distribution to coincide. */
+    maxBranchLength?: number;
     /** Wall-clock cap.  Chain exits early once this is exceeded.
      *  Default 1800 (30 min). */
     maxWallClockSeconds?: number;
@@ -516,9 +531,16 @@ export async function runMCMCAsync(
     if (Number.isFinite(absSeqCap) && absSeqCap < 1) {
         throw new Error(`maxSeqLength must be >= 1; got ${absSeqCap}`);
     }
+    const branchLengthCap = config.maxBranchLength ?? Infinity;
+    if (Number.isFinite(branchLengthCap) && branchLengthCap <= 0) {
+        throw new Error(`maxBranchLength must be > 0; got ${branchLengthCap}`);
+    }
     const respectsLengthCap = (h: History): boolean => {
         if (Number.isFinite(absSeqCap)) {
             for (const L of h.seqLen.values()) if (L > absSeqCap) return false;
+        }
+        if (Number.isFinite(branchLengthCap)) {
+            for (const t of h.branchLength.values()) if (t > branchLengthCap) return false;
         }
         if (!Number.isFinite(lengthCap)) return true;
         for (const [n, len] of h.seqLen.entries()) {
