@@ -1,0 +1,39 @@
+{
+  "kernel": "fsa_bionj",
+  "case": "two_taxa",
+  "inputs": {
+    "distances": [
+      [
+        0,
+        0.3
+      ],
+      [
+        0.3,
+        0
+      ]
+    ],
+    "taxonNames": [
+      "A",
+      "B"
+    ]
+  },
+  "outputs": {
+    "branches": [
+      {
+        "i": 0,
+        "j": 1,
+        "bl": 0.3
+      }
+    ],
+    "names": [
+      {
+        "node": 0,
+        "name": "A"
+      },
+      {
+        "node": 1,
+        "name": "B"
+      }
+    ]
+  }
+}

@@ -21,6 +21,7 @@
 import { Real } from '../mathutil';
 import { logSumExp } from '../mathutil';
 import * as math from 'mathjs';
+import { chiAndDerivs } from './derivatives';
 
 const S = 0, M = 1, I = 2, D = 3, E = 4;
 const NEG_INF = -Infinity;
@@ -68,8 +69,6 @@ export function buildPairHMMParams(args: {
   lambda: Real; mu: Real; r: Real; tau: Real;
   Qsub: Real[][]; pi: Real[];
 }): PairHMMParams {
-  // Re-import chiAndDerivs lazily to avoid a circular import.
-  const { chiAndDerivs } = require('./derivatives');
   const { chi } = chiAndDerivs(args.lambda, args.mu, args.r, args.tau);
   const P = expmQtau(args.Qsub, args.tau);
   return { chi, P, pi: args.pi };
