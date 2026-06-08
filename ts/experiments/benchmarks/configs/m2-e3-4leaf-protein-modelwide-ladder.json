@@ -25,6 +25,7 @@
     "numDisplacedChains": 2,
     "initPerturbationMoves": 5,
     "alphabet": "protein",
+    "gpuPolicy": "felsenstein",
     "temperatures": [1, 1.5, 2],
     "swapInterval": 50,
     "maxInternalSeqLenRatio": 2

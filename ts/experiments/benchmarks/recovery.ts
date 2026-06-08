@@ -32,6 +32,7 @@ import { TKF92Params } from '../../tkf';
 import { DenseRateMatrix, denseRateMatrixFromJSON } from '../../submat';
 import { Alphabet, createDummyAlphabetMapping } from '../../sequence';
 import { MCMCMoveWeights } from '../../mcmc-runner';
+import { GpuPolicy } from '../../gpu-policy';
 import { SimulateHistory } from '../../simulator';
 import { rHat } from '../../diagnostics';
 import { makeTKFLogLikelihood, PruneGraftAlign } from '../../mcmc';
@@ -219,9 +220,18 @@ export interface RecoveryConfig {
     alphabet?: 'dna' | 'protein';
     /** SMIDE Forward cell-count threshold above which the per-call CPU
      *  matrix is replaced by the linear-space (rolling-strip) recursion.
-     *  Forwarded to each chain's `runMCMC`/`runReplicaMCMC` config.  See
-     *  `MCMCConfig.forwardMemoryBudget`.  `undefined` ⇒ no cap (full matrix). */
+     *  Forwarded to each chain's `runMCMCAsync`/`runReplicaMCMCAsync` config.
+     *  See `AsyncMCMCConfig.forwardMemoryBudget`.  `undefined` ⇒ no cap
+     *  (full matrix). */
     forwardMemoryBudget?: number;
+    /** GPU dispatch policy for the chain's DP engines (Forward, Felsenstein,
+     *  triad-gap).  Forwarded to each chain's `runMCMCAsync` /
+     *  `runReplicaMCMCAsync` config.  See `ts/gpu-policy.ts`:
+     *  `'neither'` (all CPU), `'felsenstein'` (Felsenstein+gap-block on GPU,
+     *  Forward on CPU — the SBC swarm choice), `'both'` (full GPU).
+     *  `undefined` ⇒ library default `'both'`.  `EVOLMOVES_DISABLE_WGSL=1`
+     *  in the env overrides to `'neither'` regardless. */
+    gpuPolicy?: GpuPolicy;
 }
 
 /** Reachable nodes from `start` in `tree`, NOT using `excludedEdge`.  Duplicate

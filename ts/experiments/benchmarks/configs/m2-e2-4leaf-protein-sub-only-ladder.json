@@ -25,6 +25,7 @@
     "numDisplacedChains": 2,
     "initPerturbationMoves": 5,
     "alphabet": "protein",
+    "gpuPolicy": "felsenstein",
     "temperatures": { "sub": [1, 1.5, 2.25, 3.4], "indel": [1, 1, 1, 1] },
     "swapInterval": 50
 }

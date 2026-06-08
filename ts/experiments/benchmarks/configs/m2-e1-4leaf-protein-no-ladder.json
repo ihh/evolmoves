@@ -1,6 +1,6 @@
 {
     "name": "m2-e1-4leaf-protein-no-ladder",
-    "description": "M2.E.1 of post-webgpu plan (Phase E protein follow-up): 4-leaf protein (LG) at V3-calibrated regime (lambda=0.475, mu=0.5, r=0.9 -> mean leaf L~141, treeHeight 1.0), no replica ladder. Baseline against which E.2/E.3 are scored on pTopo and Rhat_LL. Kernel mix AS:PGA:PG:TS:BS = 1:1:1:0.5:0.5. R=4 truths x numChains=4 (2 truth-init + 2 displaced-init) ⇒ 16 chains spawned. Banded envelope bandWidth=20. Forwarded to runMCMC (sync; no async/GPU on the recovery harness). Reassigned from Lambda to Ada 2026-06-08; ada-only.",
+    "description": "M2.E.1 of post-webgpu plan (Phase E protein follow-up): 4-leaf protein (LG) at V3-calibrated regime (lambda=0.475, mu=0.5, r=0.9 -> mean leaf L~141, treeHeight 1.0), no replica ladder. Baseline against which E.2/E.3 are scored on pTopo and Rhat_LL. Kernel mix AS:PGA:PG:TS:BS = 1:1:1:0.5:0.5. R=4 truths x numChains=4 (2 truth-init + 2 displaced-init) ⇒ 16 chains spawned. Banded envelope bandWidth=20. Async runner (runMCMCAsync) with gpuPolicy='felsenstein': 4 chain workers per replicate contend for the A6000, and per Lambda's measured swarm crossover (~sqrt(Lx*Ly)=160 on a 2080 Ti) the Forward LOSES on a contended GPU at protein L~141. Felsenstein/triad-gap GPU is the free win regardless. Reassigned from Lambda to Ada 2026-06-08; ada-only.",
     "R": 4,
     "nLeaves": 4,
     "treeHeight": 1.0,
@@ -24,5 +24,6 @@
     "numChains": 4,
     "numDisplacedChains": 2,
     "initPerturbationMoves": 5,
-    "alphabet": "protein"
+    "alphabet": "protein",
+    "gpuPolicy": "felsenstein"
 }
