@@ -1,0 +1,31 @@
+Please pull again then proceed with the parallel items:
+
+1. F1.1 readers
+2. F1.2 writers
+3. F2.2 protein-matrix fixtures
+4. F4.1 MCC tree (post-processing)
+5. F4.2 posterior alignment consensus
+6. F4.3 posterior-predictive checks
+
+I would also like you to add one other feature, a fairly substantial one: code to perform an initial multiple alignment and phylogenetic reconstruction, in the event that a user supplies only unaligned sequences. This needs to be both fast and accurate. The process for this should be as follows:
+A) Make a multiple alignment using sequence annealing. The algorithm for this is outlined below
+B) Estimate a distance matrix from the MSA, using the same technique as described below for measuring pairwise distances prior to FB alignment for sequence annealing (i.e. construct an expected log-likelihood, this time using the actual pairwise alignment embedded in the MSA rather than expected counts from Forward-Backward; then maximize this expected log-likelihood w.r.t. tau to get the distances)
+C) Estimate a tree from the distance matrix using BioNJ
+D) Given the MSA and the tree, impute the presence/absence profile of ancestral sequences using Fitch parsimony
+
+If a user supplies an MSA but not a tree, the code can skip to step B; if an MSA and tree are supplied but no ancestral sequences, it can skip to step D.
+
+
+The sequence annealing algo is as follows: do Forward-Backward on each (selected) pair to get expected state and transition counts, construct a posterior-expected log-likelihood function that's a function of time with other parameters held constant (of the form \sum_{i,j} nTrans_{ij} \log t_{ij}(tau) + \sum_{i,k} nEmit_{ik} \log e_{ik}(tau)), maximize that with respect to tau via a fixed number of Newton-Raphson iterations (for which you'll need analytic derivatives of the log likelihood as noted below), do one more Forward-Backward at the optimal tau value to get posterior residue alignment probabilities (so ONLY two FB passes per seq pair), then do sequence annealing per AMAP/FSA (Bradley et al). For large numbers of sequences (above a certain threshold), the algorithm only considers O(N log N) random pairs, constituting an Erdos-Renyi random graph.
+
+This algorithm has been implemented in Jax in ~/tkf-mixdom, so you can use that as a guide. However, Jax has autodiff and Rust/TypeScript don't, so you'll need to perform analytic 1st and 2nd derivatives of the emission and transition log-probs in order to do Newton-Raphson.
+
+For the GPU implementation of all this, you can parallelize across sequence-pairs (suitably padded, perhaps sorted into similar-length bins). This includes parallelizing the NR step (if you do a fixed number of iterations).
+
+For the *linear space* GPU implementation, you'll need Meyer and Miklos's linear-space Pair HMM Forward-Backward algorithms. You will need to set a threshold for posterior probability reporting, obviously, otherwise you will end up with a dense O(L^2) posterior probability matrix regardless of what implementation lies underneath. You'll want a sparse matrix instead, yielding only posterior probabilities above some threshold epsilon (e.g. epsilon=10^-2 or whatever).
+
+Follow the same implementation strategy we followed for the MCMC kernels. Start with a TypeScript implementation as a clean dependency-free reference; follow with a Rust port and a WASM compilation; then a WebGPU version. Then wire everything in to a TypeScript wrapper that delegates to WebGPU if available and WASM if not.
+
+Please read the guidance note at ~/tkf-mixdom/FSA_PORTING_NOTES.md for advice on the sequence annealing.
+
+Frontload any questions that I need to answer, so that you can proceed as autonomously as possible after that (though you should still surface any questions with nonobvious answers requiring design decisions).

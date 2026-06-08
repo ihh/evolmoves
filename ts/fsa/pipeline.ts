@@ -1,0 +1,273 @@
+/**
+ * Top-level initial-alignment pipeline.
+ *
+ * Given a set of input sequences (and optionally an MSA and/or a tree), this
+ * module produces a complete `History` suitable for MCMC initialization.
+ *
+ * The pipeline has four steps, executed conditionally:
+ *   A) Sequence annealing → MSA           (skipped if user supplies an MSA)
+ *   B) Distance estimation from the MSA   (skipped if user supplies a tree)
+ *   C) BioNJ → tree topology + branch lengths
+ *   D) Fitch parsimony → presence/absence of ancestral residues per MSA column
+ * Steps B, C, D are gated by whether the user supplied an MSA, a tree, and/or
+ * ancestral-presence information.  Step A always runs unless an MSA is given.
+ *
+ * Reference: `doc/plans/isolated-roadmap-improvements.txt`.
+ *
+ * The output `History` has:
+ *   - `tree`             — from BioNJ (or user)
+ *   - `branchLength`     — from BioNJ (or user)
+ *   - `nodeName`         — synthesised from input `names` + internal anc IDs
+ *   - `seqs`             — leaf sequences from input; internal nodes get empty
+ *                          sequences (MCMC samples them).  Internal-node
+ *                          presence is encoded in the pairwise alignments and
+ *                          the MSA columns.
+ *   - `seqLen`           — from sequences and Fitch-inferred internal lengths
+ *   - `pairwise`         — derived from the MSA via `GetPairwiseAlignmentMap`,
+ *                          which projects the MSA onto every branch of the tree
+ */
+
+import { Real, RandomNumberGenerator } from '../mathutil';
+import { Tree, Node, BranchLengthMap, GetTreeNodes } from '../tree';
+import { NodeNameMap, MSA, MSAColumn, MSALengths } from '../msa';
+import { NodeSeqMap, SeqLenMap, Sequence } from '../sequence';
+import { History, GetPairwiseAlignmentMap } from '../history';
+import { PairPosterior, sequenceAnnealing } from './amap';
+import { pairPosteriors } from './pair_posteriors';
+import { selectPairs } from './pair_selection';
+import { distancesFromMSA } from './distance';
+import { bionj } from './bionj';
+import { fitchPresence } from './fitch';
+
+export interface FSAModelParams {
+  lambda: Real;
+  mu: Real;
+  r: Real;
+  Qsub: Real[][];
+  pi: Real[];
+}
+
+export interface FSAPipelineInput {
+  /** Leaf sequences as alphabet-index arrays. */
+  sequences: number[][];
+  /** Leaf names (same length as `sequences`). */
+  names: string[];
+  /** TKF92 + substitution model parameters. */
+  params: FSAModelParams;
+  /** Optional: skip AMAP if provided.  Encoded as colAssignments (column index per residue). */
+  msa?: { colAssignments: number[][]; nCols: number };
+  /** Optional: skip BioNJ if provided. */
+  tree?: { tree: Tree; branchLength: BranchLengthMap; nodeName: NodeNameMap };
+  /** Optional FSA controls. */
+  tauInit?: Real;
+  posteriorThreshold?: Real;
+  nNewtonIters?: Real;
+  pairStrategy?: 'full' | 'erdos_renyi' | 'auto';
+  gapFactor?: Real;
+  rng?: RandomNumberGenerator;
+}
+
+export interface FSAPipelineOutput {
+  history: History;
+  /** MSA (column representation) produced by AMAP, or the user-supplied one. */
+  msa: MSA;
+  /** Per-pair τ from FSA if AMAP was run. */
+  taus?: Map<string, Real>;
+  /** Distance matrix from step B, if it was run. */
+  distances?: Real[][];
+}
+
+/**
+ * Convert AMAP `colAssignments` + leaf sequences (and an optional internal-
+ * node presence boolean[col][node]) into an `MSA` of the project's
+ * `MSAColumn[]` shape.  Nodes 0..nLeaves-1 are leaves; internal nodes are
+ * nLeaves..nLeaves+nInternals-1.  Leaf `i` carries residue `k` (0-indexed)
+ * in any column it's present at according to `colAssignments[i]`.  Internal
+ * nodes are added per `internalPresence` (if provided); their per-column
+ * residue indices are derived from the cumulative count of present columns
+ * (so the implied internal-node sequence runs 0, 1, 2, …).
+ */
+function buildMSAFromColAssignments(
+  colAssignments: number[][],
+  nCols: number,
+  internalNodes: Node[],
+  internalPresence?: boolean[][],   // [col][nodeIdx] — nodeIdx indexes into internalNodes
+): MSA {
+  const msa: MSA = Array.from({ length: nCols }, () => new Map<Node, number>());
+  // Leaves
+  for (let si = 0; si < colAssignments.length; si++) {
+    for (let k = 0; k < colAssignments[si].length; k++) {
+      const col = colAssignments[si][k];
+      msa[col].set(si as Node, k);
+    }
+  }
+  // Internal nodes
+  if (internalPresence) {
+    const internalPos = new Array<number>(internalNodes.length).fill(0);
+    for (let col = 0; col < nCols; col++) {
+      for (let ni = 0; ni < internalNodes.length; ni++) {
+        if (internalPresence[col][internalNodes[ni]]) {
+          msa[col].set(internalNodes[ni], internalPos[ni]);
+          internalPos[ni]++;
+        }
+      }
+    }
+  }
+  return msa;
+}
+
+/**
+ * Postorder traversal of a tree rooted at `root` using `Children`.
+ * Returns nodes with children before parents.  Internal nodes only.
+ */
+function postorderInternal(tree: Tree, root: Node, leaves: Set<Node>): Node[] {
+  const order: Node[] = [];
+  const visited = new Set<Node>();
+  const dfs = (n: Node) => {
+    if (visited.has(n)) return;
+    visited.add(n);
+    // Need access to Children — import lazily
+    const { Children } = require('../tree');
+    for (const c of Children(n, tree, root)) dfs(c as Node);
+    if (!leaves.has(n)) order.push(n);
+  };
+  dfs(root);
+  return order;
+}
+
+export function initialAlignmentPipeline(input: FSAPipelineInput): FSAPipelineOutput {
+  const nSeqs = input.sequences.length;
+  if (nSeqs !== input.names.length) {
+    throw new Error('initialAlignmentPipeline: sequences and names must be same length');
+  }
+
+  // ----- Step A: AMAP (unless MSA supplied) -----
+  let colAssignments: number[][];
+  let nCols: number;
+  let taus: Map<string, Real> | undefined;
+
+  if (input.msa) {
+    colAssignments = input.msa.colAssignments;
+    nCols = input.msa.nCols;
+  } else {
+    const rng = input.rng ?? (() => Math.random());
+    const pairs = selectPairs({
+      nSeqs,
+      rng,
+      strategy: input.pairStrategy ?? 'auto',
+    });
+    const pairPosteriorMap = new Map<string, PairPosterior>();
+    taus = new Map();
+    for (const [i, j] of pairs) {
+      const pp = pairPosteriors({
+        X: input.sequences[i],
+        Y: input.sequences[j],
+        lambda: input.params.lambda,
+        mu: input.params.mu,
+        r: input.params.r,
+        Qsub: input.params.Qsub,
+        pi: input.params.pi,
+        tauInit: input.tauInit,
+        threshold: input.posteriorThreshold ?? 1e-2,
+        nNewtonIters: input.nNewtonIters,
+      });
+      pairPosteriorMap.set(`${i},${j}`, {
+        Li: input.sequences[i].length,
+        Lj: input.sequences[j].length,
+        matches: pp.matchPost,
+      });
+      taus.set(`${i},${j}`, pp.tauStar);
+    }
+    const annealed = sequenceAnnealing({
+      seqLengths: input.sequences.map(s => s.length),
+      pairPosteriors: pairPosteriorMap,
+      gapFactor: input.gapFactor ?? 1.0,
+    });
+    colAssignments = annealed.colAssignments;
+    nCols = annealed.nCols;
+  }
+
+  // ----- Step B + C: distances + BioNJ (unless tree supplied) -----
+  let tree: Tree;
+  let branchLength: BranchLengthMap;
+  let nodeName: NodeNameMap;
+  let distances: Real[][] | undefined;
+
+  if (input.tree) {
+    tree = input.tree.tree;
+    branchLength = input.tree.branchLength;
+    nodeName = input.tree.nodeName;
+  } else {
+    const dist = distancesFromMSA({
+      sequences: input.sequences,
+      colAssignments,
+      nCols,
+      lambda: input.params.lambda,
+      mu: input.params.mu,
+      r: input.params.r,
+      Qsub: input.params.Qsub,
+      pi: input.params.pi,
+      tauInit: input.tauInit,
+      nNewtonIters: input.nNewtonIters,
+    });
+    distances = dist.d;
+    const built = bionj({ distances: dist.d, taxonNames: input.names });
+    tree = built.tree;
+    branchLength = built.branchLengths;
+    nodeName = built.nodeNames;
+  }
+
+  // ----- Step D: Fitch parsimony for internal-node presence -----
+  // Determine internal nodes from the tree.
+  const allNodes = GetTreeNodes(tree);
+  const leafNodes: Node[] = Array.from({ length: nSeqs }, (_, i) => i as Node);
+  const leafSet = new Set(leafNodes);
+  // Root: by project convention, the max node ID.
+  const root = Math.max(...Array.from(allNodes)) as Node;
+  const internalOrder = postorderInternal(tree, root, leafSet);
+
+  // Leaf presence per column: true iff leaf has a residue at that column.
+  const leafPresence: boolean[][] = Array.from({ length: nCols }, () => new Array(nSeqs).fill(false));
+  for (let si = 0; si < nSeqs; si++) {
+    for (const col of colAssignments[si]) leafPresence[col][si] = true;
+  }
+  const fitchResult = fitchPresence({
+    leafPresence,
+    leafNodes,
+    internalNodes: internalOrder,
+    tree,
+    root,
+  });
+
+  // ----- Assemble History -----
+  // Build the MSA with leaves + internal-node presence
+  const msa: MSA = buildMSAFromColAssignments(
+    colAssignments,
+    nCols,
+    [...internalOrder, root],          // include the root
+    fitchResult.presence,
+  );
+
+  // Leaf sequences as Sequence (= number[]).  Internal-node sequences are
+  // intentionally NOT stored here per the project's History convention
+  // (isValidHistory requires `seqs` to be exactly the leaf set; internal-node
+  // sequences are sampled by MCMC).
+  const seqs: NodeSeqMap = new Map();
+  for (let si = 0; si < nSeqs; si++) {
+    seqs.set(si as Node, input.sequences[si] as Sequence);
+  }
+
+  const seqLen: SeqLenMap = MSALengths(msa);
+  const pairwise = GetPairwiseAlignmentMap(msa, tree);
+
+  const history: History = {
+    pairwise,
+    tree,
+    branchLength,
+    nodeName,
+    seqs,
+    seqLen,
+  };
+
+  return { history, msa, taus, distances };
+}
