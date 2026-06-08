@@ -1,0 +1,232 @@
+/**
+ * M3 hyperparameter screen — design module.
+ *
+ * Shared by the Stage-1 coarse screen (Plackett-Burman) and the Stage-2/3
+ * grid sweeps.  Defines:
+ *   - the 7 screen factors (4 free move-weight dims relative to a fixed
+ *     branchSlide pivot + subtreeExpansionProb + bandWidth + logScaleBound),
+ *   - the Plackett-Burman 12-run design matrix,
+ *   - the simulated-control fixtures (calibrated regimes; see M3a probe),
+ *   - `buildRecoveryConfig`, which materializes a `RecoveryConfig` (the
+ *     unmodified Tier-2.1 recovery harness's config) from a fixture + a
+ *     setting of the 7 factors + run sizing.
+ *
+ * IMPORTANT: this module does NOT modify the shared recovery harness
+ * (recovery.ts / recovery-worker.ts).  It only imports `RecoveryConfig` and
+ * `MCMCMoveWeights` and constructs configs.  The harness is being used
+ * concurrently by Ada (M2); M3 stays purely additive.
+ */
+import { RecoveryConfig } from '../recovery';
+import { MCMCMoveWeights } from '../../../mcmc-runner';
+import { GpuPolicy } from '../../../gpu-policy';
+
+// ----------------------------------------------------------------------------
+// Factors
+// ----------------------------------------------------------------------------
+
+/** One screen axis with its low/high settings.  `kind` says where the value
+ *  goes in the RecoveryConfig.  Move-weight factors set one entry of
+ *  `moveWeights`; the un-screened `branchSlide` weight is the fixed pivot
+ *  (BRANCH_SLIDE_PIVOT) that resolves the move-weight normalization
+ *  redundancy (5 weights → 4 free dims). */
+export interface Factor {
+    /** Short axis name used in tables and effect reports. */
+    name: string;
+    /** Human-readable description. */
+    desc: string;
+    /** Low (−1) level value. */
+    low: number;
+    /** High (+1) level value. */
+    high: number;
+    /** Which config field this factor drives. */
+    kind: 'weight' | 'subtreeExpansionProb' | 'bandWidth' | 'logScaleBound';
+    /** For kind==='weight', which move's weight. */
+    weightOf?: keyof MCMCMoveWeights;
+}
+
+/** The fixed branchSlide weight (pivot move).  All move-weight factors are
+ *  "free relative to" this value, so a setting of the other four weights spans
+ *  the normalized move-mix simplex. */
+export const BRANCH_SLIDE_PIVOT = 0.5;
+
+/**
+ * The 7 screen factors, in canonical order (column assignment for the PB
+ * design).  Levels chosen for the F-std protein regime (mean leaf L ~150,
+ * treeHeight 1.0):
+ *   - move weights: low/high span ~8x dynamic range around the pivot 0.5;
+ *   - subtreeExpansionProb: 0.3 (small subtrees) vs 0.8 (large subtrees) —
+ *     the tree-size-interaction axis (question 7);
+ *   - bandWidth: 24 vs 64 — both safe at L~150 (M2 ran banded=20 cleanly);
+ *     the band follows the current alignment, so this bounds per-step
+ *     alignment excursion, the canonical speed/mixing lever;
+ *   - logScaleBound: 0.25 vs 1.0 — treeScale step size (acceptance vs reach).
+ */
+export const FACTORS: Factor[] = [
+    { name: 'wAlign', desc: 'alignSubtree weight',        low: 0.5,  high: 4.0, kind: 'weight', weightOf: 'alignSubtree' },
+    { name: 'wPGA',   desc: 'pruneGraftAlign weight',     low: 0.25, high: 2.0, kind: 'weight', weightOf: 'pruneGraftAlign' },
+    { name: 'wPG',    desc: 'pruneGraft weight',          low: 0.25, high: 2.0, kind: 'weight', weightOf: 'pruneGraft' },
+    { name: 'wTS',    desc: 'treeScale weight',           low: 0.25, high: 2.0, kind: 'weight', weightOf: 'treeScale' },
+    { name: 'subExp', desc: 'subtreeExpansionProb',       low: 0.3,  high: 0.8, kind: 'subtreeExpansionProb' },
+    { name: 'band',   desc: 'bandWidth',                  low: 24,   high: 64,  kind: 'bandWidth' },
+    { name: 'logScl', desc: 'logScaleBound (treeScale A)', low: 0.25, high: 1.0, kind: 'logScaleBound' },
+];
+
+// ----------------------------------------------------------------------------
+// Plackett-Burman 12-run design
+// ----------------------------------------------------------------------------
+
+/**
+ * Plackett-Burman N=12 design (Plackett & Burman 1946).  12 runs × 11
+ * orthogonal ±1 columns; we assign the 7 real factors to columns 0..6 and
+ * leave columns 7..10 as PHANTOM (unassigned) columns whose computed "effects"
+ * estimate the noise floor of an inert axis.
+ *
+ * Generator (cyclic) vector, length 11:
+ *   + + − + + + − − − + −
+ * Run r (0..10): column c = g[(c − r + 11) mod 11].  Run 11: all −1.
+ * Each column is balanced (six +1, six −1); every pair of columns is
+ * orthogonal (the defining PB property).
+ */
+const PB12_GENERATOR = [+1, +1, -1, +1, +1, +1, -1, -1, -1, +1, -1];
+
+/** The 12×11 PB design as ±1.  `pb12Design()[run][col]`. */
+export function pb12Design(): number[][] {
+    const rows: number[][] = [];
+    for (let r = 0; r < 11; r++) {
+        const row: number[] = [];
+        for (let c = 0; c < 11; c++) row.push(PB12_GENERATOR[(c - r + 11) % 11]);
+        rows.push(row);
+    }
+    rows.push(new Array(11).fill(-1)); // 12th run: all low
+    return rows;
+}
+
+/** A single screen design point: the ±1 level of each of the 7 factors. */
+export type DesignPoint = number[]; // length 7, each ±1
+
+/** The 12 PB design points (first 7 columns of the PB-12 matrix). */
+export function pb12DesignPoints(): DesignPoint[] {
+    return pb12Design().map(row => row.slice(0, FACTORS.length));
+}
+
+// ----------------------------------------------------------------------------
+// Fixtures
+// ----------------------------------------------------------------------------
+
+/** A simulated-control fixture: a protein LG regime + tree size whose mean
+ *  leaf length is calibrated to a target (see M3a probe / fixture-calibration
+ *  finding).  `maxBranchLength` is the hard-support branch-length prior
+ *  (= 10×treeHeight, a strict superset of the simulator's per-branch support,
+ *  so it never biases recovery but blocks treeScale-driven runaway NaNs). */
+export interface Fixture {
+    label: string;
+    lambda: number;
+    mu: number;
+    r: number;
+    treeHeight: number;
+    nLeaves: number;
+    maxBranchLength: number;
+    /** Documented mean leaf length from the M3a calibration probe. */
+    meanLeafLen: number;
+}
+
+/**
+ * The five M3 fixtures.  r values are set from the M3a calibration probe to
+ * hit the plan's mean-leaf-L targets (F-easy~80, F-std~150, F-hard~250); the
+ * 8/12-leaf fixtures reuse the F-std length regime (length is ~independent of
+ * tree size) at larger nLeaves.  FILLED FROM CALIBRATION — see
+ * doc/findings/m3-fixture-calibration.md.
+ */
+export const FIXTURES: Record<string, Fixture> = {
+    'F-easy':    { label: 'F-easy',    lambda: 0.475, mu: 0.5, r: 0.80, treeHeight: 0.5, nLeaves: 4,  maxBranchLength: 5,  meanLeafLen: 101 },
+    'F-std':     { label: 'F-std',     lambda: 0.475, mu: 0.5, r: 0.90, treeHeight: 1.0, nLeaves: 4,  maxBranchLength: 10, meanLeafLen: 174 },
+    'F-hard':    { label: 'F-hard',    lambda: 0.475, mu: 0.5, r: 0.92, treeHeight: 2.0, nLeaves: 4,  maxBranchLength: 20, meanLeafLen: 249 },
+    'F-big':     { label: 'F-big',     lambda: 0.475, mu: 0.5, r: 0.90, treeHeight: 1.0, nLeaves: 8,  maxBranchLength: 10, meanLeafLen: 174 },
+    'F-holdout': { label: 'F-holdout', lambda: 0.475, mu: 0.5, r: 0.90, treeHeight: 1.0, nLeaves: 12, maxBranchLength: 10, meanLeafLen: 174 },
+};
+
+// ----------------------------------------------------------------------------
+// Config materialization
+// ----------------------------------------------------------------------------
+
+/** Run-sizing knobs that vary by stage (Stage 1 short, Stage 2/3 longer). */
+export interface Sizing {
+    R: number;                 // replicates (truths)
+    numChains: number;
+    numIterations: number;
+    burnIn: number;
+    thinning: number;
+    seedBase: number;
+    gpuPolicy: GpuPolicy;
+    /** Optional displaced-init chains (recovery-from-wrong-start). 0 = all
+     *  truth-init (pure stationarity/mixing test, the Stage-1 default). */
+    numDisplacedChains?: number;
+    initPerturbationMoves?: number;
+}
+
+/** Resolve a factor's value at a ±1 level. */
+function levelValue(f: Factor, level: number): number {
+    return level > 0 ? f.high : f.low;
+}
+
+/** Build a RecoveryConfig for one (fixture, design point, sizing).  The 4
+ *  screened move weights + fixed branchSlide pivot form `moveWeights`; the
+ *  remaining three factors set subtreeExpansionProb / bandWidth / logScaleBound.
+ *  Everything else (protein alphabet, maxBranchLength prior, no replica ladder)
+ *  is fixed across the screen so factor effects are clean. */
+export function buildRecoveryConfig(
+    name: string, fixture: Fixture, point: DesignPoint, sizing: Sizing,
+): RecoveryConfig {
+    // Defaults; move-weight factors overwrite their entry, branchSlide stays pivot.
+    const moveWeights: MCMCMoveWeights = {
+        alignSubtree: BRANCH_SLIDE_PIVOT,
+        pruneGraftAlign: BRANCH_SLIDE_PIVOT,
+        pruneGraft: BRANCH_SLIDE_PIVOT,
+        treeScale: BRANCH_SLIDE_PIVOT,
+        branchSlide: BRANCH_SLIDE_PIVOT,
+    };
+    let subtreeExpansionProb = 0.6;
+    let bandWidth = 32;
+    let logScaleBound = 0.5;
+
+    for (let i = 0; i < FACTORS.length; i++) {
+        const f = FACTORS[i];
+        const v = levelValue(f, point[i]);
+        switch (f.kind) {
+            case 'weight': moveWeights[f.weightOf!] = v; break;
+            case 'subtreeExpansionProb': subtreeExpansionProb = v; break;
+            case 'bandWidth': bandWidth = v; break;
+            case 'logScaleBound': logScaleBound = v; break;
+        }
+    }
+
+    return {
+        name,
+        description: `M3 screen point on ${fixture.label}`,
+        R: sizing.R,
+        nLeaves: fixture.nLeaves,
+        treeHeight: fixture.treeHeight,
+        lambda: fixture.lambda,
+        mu: fixture.mu,
+        r: fixture.r,
+        numIterations: sizing.numIterations,
+        burnIn: sizing.burnIn,
+        thinning: sizing.thinning,
+        moveWeights,
+        subtreeExpansionProb,
+        bandWidth,
+        logScaleBound,
+        seedBase: sizing.seedBase,
+        numChains: sizing.numChains,
+        numDisplacedChains: sizing.numDisplacedChains ?? 0,
+        initPerturbationMoves: sizing.initPerturbationMoves ?? 0,
+        alphabet: 'protein',
+        maxBranchLength: fixture.maxBranchLength,
+        gpuPolicy: sizing.gpuPolicy,
+    };
+}
+
+/** Pretty one-line summary of a design point's factor levels. */
+export function describePoint(point: DesignPoint): string {
+    return FACTORS.map((f, i) => `${f.name}=${levelValue(f, point[i])}`).join(' ');
+}
