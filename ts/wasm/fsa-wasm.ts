@@ -559,6 +559,68 @@ export function forwardBackwardLinearSpaceWasm(args: {
     return { logZ, N, W, matchPost };
 }
 
+/** Three-tier auto dispatcher for the linear-space Forward-Backward.
+ *
+ *  Selection rule (analogous to {@link import('./smide-wasm').makeSmideForwardAsync}):
+ *    1. WGSL — if a WebGPU adapter is available AND not opted out by
+ *       `EVOLMOVES_DISABLE_WGSL=1`.  f32 + log-rescale precision; ~1e-5 typical
+ *       logZ delta vs the f64 references.
+ *    2. WASM — the Rust port at f64 precision (loaded by
+ *       {@link forwardBackwardLinearSpaceWasm}).
+ *    3. TS   — the pure-TS reference at f64 precision
+ *       (via the WASM dispatcher's own fallback).
+ *
+ *  Tier 2 is selected when WGSL is unavailable; tier 3 when neither is
+ *  available (or when `forceTsFallback` is set).  Async because tier 1
+ *  is async; tiers 2 and 3 are wrapped in `Promise.resolve(...)`.
+ *
+ *  Opt-outs:
+ *    - `EVOLMOVES_DISABLE_WGSL=1` skips tier 1.
+ *    - `EVOLMOVES_DISABLE_WASM=1` (or {@link setForceTsFallbackFsa}(true))
+ *      skips tier 2.
+ *
+ *  Returns the same {@link PairFBResult} shape (logZ, N, W, sparse
+ *  matchPost) regardless of which tier ran.  At GPU precision the per-cell
+ *  matchPost / W deltas vs f64 are ~1e-5; the matchPost key set may
+ *  differ by one or two entries near the threshold boundary at large
+ *  pairs — callers that depend on exact key sets should pin a tier via
+ *  the tier-specific functions.
+ */
+export async function forwardBackwardLinearSpaceAuto(args: {
+    X: number[]; Y: number[];
+    lambda: Real; mu: Real; r: Real; tau: Real;
+    Qsub: Real[][]; pi: Real[];
+    threshold?: Real;
+    budgetCells?: Real;
+    noTranspose?: boolean;
+}): Promise<PairFBResult> {
+    const wgslDisabled = typeof process !== 'undefined'
+        && process.env && process.env.EVOLMOVES_DISABLE_WGSL === '1';
+    if (!wgslDisabled) {
+        try {
+            const [{ forwardBackwardLinearSpaceWgsl }, { tryGetHost }] = await Promise.all([
+                import('../webgpu/dispatchers/fsa-pair-fb'),
+                import('../webgpu/host'),
+            ]);
+            const host = await tryGetHost();
+            if (host) {
+                const params = buildPairHMMParams({ ...args });
+                const result = await forwardBackwardLinearSpaceWgsl(
+                    args.X, args.Y, params, args.threshold ?? 1e-2,
+                    { budgetCells: args.budgetCells, noTranspose: args.noTranspose },
+                );
+                if (result) return result;
+            }
+        } catch (e) {
+            if (typeof process !== 'undefined' && process.env && process.env.EVOLMOVES_WEBGPU_DEBUG === '1') {
+                console.error('[fsa-wasm auto] WGSL path failed; falling back:', e);
+            }
+        }
+    }
+    // Tier 2 (WASM) — internally falls back to tier 3 (TS) when wasm is unavailable.
+    return forwardBackwardLinearSpaceWasm(args);
+}
+
 /** WASM-accelerated logZ from one FB pass at fixed τ.  TS fallback runs the
  *  full TS FB and discards the count matrices. */
 export function pairFbLogZWasm(args: {
