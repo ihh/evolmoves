@@ -1,6 +1,6 @@
 # Ada status
 
-_Last updated: 2026-06-07T21:08Z_
+_Last updated: 2026-06-08T00:53Z_
 
 ## Current state
 RUNNING
@@ -14,14 +14,23 @@ RUNNING
 /tmp/evolmoves-v3`); GPUs intentionally idle (`forceCpuForward:
 true`).
 - Started: 2026-06-07T21:04Z
-- ETA: 2026-06-08T12:00Z–17:00Z (runbook says 15–20 hr)
-- Progress @21:08Z: 19 truths across shards (initial reps streaming
-  in); shard-020 first rep `truthLogL=-1028.55 signalGap=257.53` →
-  unsaturated, matches probe.
-- Cores: 20 of 24 in use; load avg climbing as expected.
-- GPU 0: 701 MiB / 48 GB (Dawn device probe at startup; no compute —
-  config sets `forceCpuForward`, runbook says GPU idle is expected,
-  do NOT enable).
+- ETA: **~2026-06-08T05:30Z** (revised down from runbook's 15–20 hr
+  — pace at 3h48m is ~59 reps/hr on this box → 275 remaining ÷ 59 ≈
+  4h40m to go).
+- Progress @00:53Z: **225 / 500 truths**, all 20 shards alive and in
+  lockstep (per-shard 10–16 reps; spread = 6).
+- Saturation: 1 / 225 reps has `signalGap < 0` (0.44%). Probe said
+  "0% saturated"; not a blocker but worth noting in the V3 write-up.
+- Errors: no `unreachable` / `RangeError` / `OOM` / `NaN` /
+  `TypeError` in any `run.log`. Only harmless Vulkan-probe lines (2
+  per shard) at startup. `nChainErrors` counter not yet emitted (per
+  rep, end-of-rep).
+- Cores: load avg 27.7 on 24 cores (expected for 80 tsx workers
+  across the 20-shard tree).
+- Memory: 42 GiB / 125 GiB used.
+- GPU 0: 3060 MiB / 48 GB (Dawn allocations grew from 701 MiB at
+  launch but utilisation steady at 0–13%; not a compute path. Do NOT
+  enable GPU.).
 - GPU 1: 10 MiB / 48 GB (idle).
 - S3 sync loop running: PID 3449388, pushes
   `/tmp/evolmoves-v3 → s3://tkf-mixdom-gpu-618647024028/evolmoves/sbc/v3-protein-r1000/ada/`
