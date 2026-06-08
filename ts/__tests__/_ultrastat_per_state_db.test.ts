@@ -45,6 +45,16 @@ import {
 } from '../tree';
 import { mersenneTwisterRNG } from '../rng';
 import { multiLeafMatchKey } from '../../experiments/oracle/boss-dp';
+import { setForwardMemoryBudget } from '../wasm/smide-wasm';
+
+// V4 (post-WebGPU plan): exercise per-state DB under BOTH Forward paths.  Default
+// Infinity (full-matrix); EVOLMOVES_FWD_BUDGET=1024 forces the linear-space
+// recursion at every alignment proposal.  DB must hold identically either way.
+const FWD_BUDGET = process.env.EVOLMOVES_FWD_BUDGET
+    ? Number(process.env.EVOLMOVES_FWD_BUDGET) : Infinity;
+setForwardMemoryBudget(FWD_BUDGET);
+// eslint-disable-next-line no-console
+console.log(`[per-state-DB] forwardMemoryBudget = ${FWD_BUDGET}`);
 
 const FIXTURE_ROOT = path.join(
     __dirname, '..', '..', 'experiments', 'oracle', 'fixtures', 'cases',

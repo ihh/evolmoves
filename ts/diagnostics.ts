@@ -520,3 +520,171 @@ export function perParameterESS(samples: History[]): Map<string, number> {
 
     return result;
 }
+
+// ============================================================
+// M1: upgraded convergence diagnostics
+//   - Vats & Knudson 2021 R̂_L (lugsail batch means; single-chain-capable)
+//   - Geweke 1992 sliding-window stationarity test
+//   - auto burn-in detection
+//   - distance-trace (alignment / topology) ESS
+// Ref: Vats & Knudson, "Revisiting the Gelman–Rubin Diagnostic",
+//      Statistical Science 36(4), 2021.  Geweke, "Evaluating the accuracy of
+//      sampling-based approaches…", Bayesian Statistics 4, 1992.
+// ============================================================
+
+/**
+ * Lugsail batch-means estimate of the asymptotic variance τ̂²_L of the sample
+ * mean (the spectral density at frequency 0), pooled across `chains`.
+ *
+ * Vats & Knudson 2021 eq (5): τ̂²_L = 2·τ̂²_b − τ̂²_{b/3}, with the replicated
+ * batch-means base τ̂²_b = (b / (a·m − 1)) · Σ_i Σ_k (Ȳ_ik − μ̂)²  (a batches of
+ * size b per chain, Ȳ_ik the k-th batch mean of chain i, μ̂ the grand mean).
+ * The lugsail combination of two batch sizes reduces the downward bias of plain
+ * batch means.  `batchSize` defaults to ⌊√n⌋ (n = min chain length).  Works on a
+ * single chain (m = 1).  Falls back to plain τ̂²_b if the lugsail value is
+ * non-positive (can happen at small n).
+ */
+export function lugsailBatchMeansVariance(chains: number[][], batchSize?: number): number {
+    const m = chains.length;
+    if (m === 0) return NaN;
+    const n = Math.min(...chains.map(c => c.length));
+    if (n < 4) return NaN;
+    const trunc = chains.map(c => c.slice(0, n));
+
+    let grand = 0;
+    for (const c of trunc) for (const x of c) grand += x;
+    const muHat = grand / (m * n);
+
+    // τ̂²_b for a given batch size b.
+    const tauB = (b: number): number => {
+        if (b < 1) return NaN;
+        const a = Math.floor(n / b); // batches per chain
+        if (a < 1) return NaN;
+        let ss = 0;
+        for (const c of trunc) {
+            for (let k = 0; k < a; k++) {
+                let bs = 0;
+                for (let t = 0; t < b; t++) bs += c[k * b + t];
+                const ybar = bs / b;
+                ss += (ybar - muHat) * (ybar - muHat);
+            }
+        }
+        const denom = a * m - 1;
+        if (denom <= 0) return NaN;
+        return (b / denom) * ss;
+    };
+
+    const b1 = Math.max(1, batchSize ?? Math.floor(Math.sqrt(n)));
+    const b2 = Math.max(1, Math.floor(b1 / 3));
+    const t1 = tauB(b1);
+    const t2 = tauB(b2);
+    const lug = 2 * t1 - t2;
+    return Number.isFinite(lug) && lug > 0 ? lug : t1;
+}
+
+/** Within-chain sample variance averaged over chains (the classical W / s²). */
+function pooledWithinVariance(chains: number[][], n: number): number {
+    const m = chains.length;
+    let W = 0;
+    for (const c of chains) {
+        const cc = c.slice(0, n);
+        const mu = cc.reduce((s, x) => s + x, 0) / n;
+        W += cc.reduce((s, x) => s + (x - mu) * (x - mu), 0) / (n - 1);
+    }
+    return W / m;
+}
+
+/**
+ * Improved (Vats & Knudson 2021) Gelman–Rubin R̂_L.  Eq (7):
+ *   R̂_L = √(σ̂²_L / s²),   σ̂²_L = ((n−1)/n)·s² + τ̂²_L / n
+ *        = √( (n−1)/n + τ̂²_L / (n·s²) ),
+ * where s² is the average within-chain sample variance and τ̂²_L the lugsail
+ * batch-means asymptotic variance.  Unlike the classical {@link rHat} this (a)
+ * accounts for within-chain autocorrelation and (b) is usable on a SINGLE chain.
+ * Converged ⇒ ≈1; the paper's principled threshold is ≈1.01 (much tighter than
+ * the classical 1.1).
+ */
+export function vatsKnudsonRHat(chains: number[][], batchSize?: number): number {
+    const m = chains.length;
+    if (m < 1) return NaN;
+    const n = Math.min(...chains.map(c => c.length));
+    if (n < 4) return NaN;
+    const trunc = chains.map(c => c.slice(0, n));
+    const s2 = pooledWithinVariance(trunc, n);
+    if (s2 === 0) return 1;
+    const tauL = lugsailBatchMeansVariance(trunc, batchSize);
+    if (!Number.isFinite(tauL)) return NaN;
+    return Math.sqrt(Math.max((n - 1) / n + tauL / (n * s2), 0));
+}
+
+/**
+ * Effective sample size via the lugsail batch-means estimator (Vats & Knudson
+ * 2021, from eq (12) R̂² ≈ 1 + m/ESS): ESS = m·n·s² / τ̂²_L.  Single-chain-capable
+ * and autocorrelation-aware; complements the Geyer-1992 {@link effectiveSampleSize}.
+ */
+export function lugsailESS(chains: number[][], batchSize?: number): number {
+    const m = chains.length;
+    if (m < 1) return NaN;
+    const n = Math.min(...chains.map(c => c.length));
+    if (n < 4) return n * m;
+    const trunc = chains.map(c => c.slice(0, n));
+    const s2 = pooledWithinVariance(trunc, n);
+    if (s2 === 0) return m * n;
+    const tauL = lugsailBatchMeansVariance(trunc, batchSize);
+    if (!Number.isFinite(tauL) || tauL <= 0) return m * n;
+    return Math.max(1, (m * n * s2) / tauL);
+}
+
+/**
+ * Geweke (1992) sliding-window stationarity z-statistic.  Compares the mean of
+ * the first `fracA` of the trace (window A) to the mean of the last `fracB`
+ * (window B), standardised by each window's spectral density at 0 (estimated by
+ * the lugsail batch-means τ̂²):
+ *   z = (x̄_A − x̄_B) / √( τ̂²_A/n_A + τ̂²_B/n_B ).
+ * Under stationarity z ~ N(0,1); |z| > 2 flags the trace as not-yet-stationary.
+ * Default windows are the first 10% vs the last 50% (Geweke's recommendation).
+ */
+export function geweke(samples: number[], fracA = 0.1, fracB = 0.5): { z: number; stationary: boolean } {
+    const n = samples.length;
+    const nA = Math.max(2, Math.floor(n * fracA));
+    const nB = Math.max(2, Math.floor(n * fracB));
+    if (n < 8 || nA + nB > n) return { z: NaN, stationary: true };
+    const A = samples.slice(0, nA);
+    const B = samples.slice(n - nB);
+    const meanA = A.reduce((s, x) => s + x, 0) / nA;
+    const meanB = B.reduce((s, x) => s + x, 0) / nB;
+    const sA = lugsailBatchMeansVariance([A]);
+    const sB = lugsailBatchMeansVariance([B]);
+    const varA = Number.isFinite(sA) ? sA : 0;
+    const varB = Number.isFinite(sB) ? sB : 0;
+    const se = Math.sqrt(varA / nA + varB / nB);
+    if (se === 0) return { z: 0, stationary: true };
+    const z = (meanA - meanB) / se;
+    return { z, stationary: Math.abs(z) < 2 };
+}
+
+/**
+ * Auto burn-in: the smallest prefix to drop so the remaining trace passes the
+ * Geweke stationarity test.  Scans candidate fractions 0, `step`, 2·`step`, …,
+ * `maxFrac`; returns the first cut whose suffix is Geweke-stationary, else the
+ * "drop first 10%" fallback (BEAST-style).  Opt-in at the runner via
+ * `--auto-burn-in`.
+ */
+export function autoBurnIn(samples: number[], maxFrac = 0.5, step = 0.05):
+    { burnIn: number; stationary: boolean; z: number } {
+    const n = samples.length;
+    for (let f = 0; f <= maxFrac + 1e-9; f += step) {
+        const cut = Math.floor(n * f);
+        const g = geweke(samples.slice(cut));
+        if (g.stationary) return { burnIn: cut, stationary: true, z: g.z };
+    }
+    const fallback = Math.floor(n * 0.1);
+    return { burnIn: fallback, stationary: false, z: geweke(samples.slice(fallback)).z };
+}
+
+// NOTE: distance-trace (alignment / topology) ESS — the symmetric-difference
+// autocorrelation estimator — is the remaining M1 piece.  A first cut here had a
+// biased d̄∞ normalisation (recovered far-too-low ESS on a known-white trace), so
+// it is deferred until the distance-autocorrelation normalisation is validated
+// against the scalar ESS on synthetic traces.  The scalar diagnostics above
+// (Vats–Knudson R̂_L, lugsail ESS, Geweke, auto-burn-in) are the M3-gating ones.
