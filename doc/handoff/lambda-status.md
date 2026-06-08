@@ -4,9 +4,11 @@ _Last updated: 2026-06-07T (V3 dispatch)_
 
 ## V3 dispatch starting; Ada may claim its shard  (2026-06-07)
 
-**LAMBDA STATUS: shards 0–19 RUNNING (launched 2026-06-07); 20 local procs,
-load ~20; S3 backup loop live (every 15 min → .../v3-protein-r1000/lambda/).
-ETA ~15–20 hr.  ADA MAY START NOW.**
+**LAMBDA STATUS: shards 0–19 COMPLETE (2026-06-07, ~8.6 hr wall-clock).
+500/500 reps, nChainErrors=0, saturated 1/500 (0.20%).  All records in S3
+(.../v3-protein-r1000/lambda/).  Awaiting Ada (ETA ~05:30Z) to aggregate the
+pooled χ².  Now running a GPU-vs-CPU A/B on the freed box (per the protein-
+Felsenstein-GPU finding — see memory forcecpu-vs-disable-wgsl).**
 
 **ADA: the V3 plan was REVISED — do NOT use the original kickoff's "shardIndex=1,
 R=500, two GPUs" instructions.  Revised plan below.**

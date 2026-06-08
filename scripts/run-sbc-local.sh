@@ -59,8 +59,12 @@ launch_shard() {
   # scripts/aws/launch-sbc-shard.sh) so each process owns its replicate range.
   python3 -c "import json; c=json.load(open('$CONFIG_FILE')); c['shardIndex']=$idx; json.dump(c, open('$scfg','w'), indent=2)"
   echo "  -> shard $pad : $sdir/run.log"
+  # Launcher is configurable: default `npx tsx` (plain node, CPU on a box without
+  # a Dawn adapter).  To ENGAGE the GPU (Felsenstein/triad offload), set e.g.
+  # SBC_LAUNCHER="$HOME/.local/bin/node-gpu --import tsx".  Pair with
+  # EVOLMOVES_DISABLE_WGSL=1 to force all-CPU under the same node binary.
   SBC_RECORDS_PATH="$sdir/records.jsonl" SBC_TRUTHS_PATH="$sdir/truths.jsonl" \
-    npx tsx ts/experiments/run-sbc.ts "$scfg" > "$sdir/run.log" 2>&1 &
+    ${SBC_LAUNCHER:-npx tsx} ts/experiments/run-sbc.ts "$scfg" > "$sdir/run.log" 2>&1 &
 }
 
 inflight=0
