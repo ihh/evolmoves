@@ -682,9 +682,71 @@ export function autoBurnIn(samples: number[], maxFrac = 0.5, step = 0.05):
     return { burnIn: fallback, stationary: false, z: geweke(samples.slice(fallback)).z };
 }
 
-// NOTE: distance-trace (alignment / topology) ESS — the symmetric-difference
-// autocorrelation estimator — is the remaining M1 piece.  A first cut here had a
-// biased d̄∞ normalisation (recovered far-too-low ESS on a known-white trace), so
-// it is deferred until the distance-autocorrelation normalisation is validated
-// against the scalar ESS on synthetic traces.  The scalar diagnostics above
-// (Vats–Knudson R̂_L, lugsail ESS, Geweke, auto-burn-in) are the M3-gating ones.
+/**
+ * ESS of a trace under a symmetric-difference distance metric — the alignment-
+ * or topology-trace ESS that scalar summaries can't capture for joint inference.
+ * The lag-t autocorrelation is recovered from mean pairwise distances:
+ *   ρ(t) = 1 − d̄(t) / d̄_∞,
+ * where d̄(t) is the mean distance between samples t apart and d̄_∞ ≈ E[d(X,X')]
+ * for independent X,X'.  (For a squared-error distance this is exactly the scalar
+ * autocorrelation; for a discrete symmetric-difference metric it is the standard
+ * tree/alignment-ESS estimator.)  d̄_∞ is estimated from the LARGE-LAG TAIL of
+ * d̄(t) — where the autocorrelation has decayed so d̄(t)→d̄_∞ — which is
+ * self-consistent with the numerator's sampling (a separate ½-trace-apart
+ * estimate biased every ρ(t) and over-accumulated).  ESS = N/(1 + 2·Σ_{t≥1} ρ(t))
+ * with the Geyer initial-positive-sequence truncation; costs bounded by `maxLag`
+ * and a per-lag averaging `cap`.
+ */
+export function distanceTraceESS<T>(
+    samples: T[],
+    dist: (a: T, b: T) => number,
+    opts?: { maxLag?: number; cap?: number },
+): number {
+    const N = samples.length;
+    if (N < 8) return N;
+    const maxLag = Math.max(2, Math.min(opts?.maxLag ?? Math.floor(N / 3), Math.floor(N / 2)));
+    const cap = opts?.cap ?? 1000;
+
+    // d̄(t): mean distance between samples t apart (strided to bound cost).
+    const dt: number[] = new Array(maxLag + 1).fill(0);
+    for (let t = 1; t <= maxLag; t++) {
+        const stride = Math.max(1, Math.floor((N - t) / cap));
+        let s = 0, c = 0;
+        for (let i = 0; i + t < N; i += stride) { s += dist(samples[i], samples[i + t]); c++; }
+        dt[t] = c > 0 ? s / c : 0;
+    }
+    // d̄_∞: mean of d̄(t) over the large-lag tail (autocorrelation ≈ decayed there).
+    const tailStart = Math.max(1, Math.floor(maxLag * 0.5));
+    let dInf = 0, dInfN = 0;
+    for (let t = tailStart; t <= maxLag; t++) { dInf += dt[t]; dInfN++; }
+    dInf = dInfN > 0 ? dInf / dInfN : dt[maxLag];
+    if (dInf <= 0) return N; // no detectable variation
+
+    // ρ(t) = 1 − d̄(t)/d̄_∞; Geyer initial positive sequence.
+    let sumRho = 0;
+    for (let k = 1; k + 1 <= maxLag; k += 2) {
+        const pair = (1 - dt[k] / dInf) + (1 - dt[k + 1] / dInf);
+        if (pair <= 0) break;
+        sumRho += pair;
+    }
+    return Math.max(1, Math.min(N, N / (1 + 2 * sumRho)));
+}
+
+/** Alignment-trace ESS — {@link distanceTraceESS} under {@link alignmentDistance}. */
+export function alignmentTraceESS(samples: History[], opts?: { maxLag?: number; cap?: number }): number {
+    return distanceTraceESS(samples, alignmentDistance, opts);
+}
+
+/** Robinson–Foulds (symmetric bipartition difference) between two histories' trees. */
+function rfDistance(h1: History, h2: History): number {
+    const s1 = historySplits(h1), s2 = historySplits(h2);
+    let d = 0;
+    for (const b of s1) if (!s2.has(b)) d++;
+    for (const b of s2) if (!s1.has(b)) d++;
+    return d;
+}
+
+/** Topology-trace ESS — {@link distanceTraceESS} under the Robinson–Foulds metric. */
+export function topologyTraceESS(samples: History[], opts?: { maxLag?: number; cap?: number }): number {
+    return distanceTraceESS(samples, rfDistance, opts);
+}
