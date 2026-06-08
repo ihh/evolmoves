@@ -3,11 +3,12 @@
  *
  * `profileForwardThresholds()` runs quick warm benchmarks of the three
  * full-envelope backends — WASM (CPU), the GPU row-scan kernel, and the GPU
- * anti-diagonal kernel — across a geometric size series, and reports the two
- * speed crossovers as recommended {@link ForwardThresholds}:
- *   - gpuMinGeoMean        = smallest √(Lx·Ly) where the faster GPU kernel beats
- *                            WASM (below it, stay on the CPU);
+ * anti-diagonal kernel — across a geometric size series, and reports the
+ * row-scan↔anti-diagonal crossover as a recommended {@link ForwardThresholds}:
  *   - rowscanAntidiagGeoMean = smallest √(Lx·Ly) where anti-diag beats row-scan.
+ * (The CPU↔GPU choice is no longer a threshold — it is driven by `gpuPolicy`;
+ * `gpuMinGeoMean` was abolished.  The WASM column is still reported so you can
+ * see the single-call GPU-vs-CPU crossover, which sits near √(Lx·Ly)≈64.)
  * It also reports the device's max storage-buffer size as guidance for the
  * VRAM-bound `gpuQuadraticCellLimit`.
  *
@@ -115,13 +116,6 @@ export async function profileForwardThresholds(opts?: {
         rows.push({ geoMean: L, wasmMs, rowscanMs, antidiagMs });
     }
 
-    // gpuMinGeoMean: smallest geo-mean where the faster GPU kernel beats WASM.
-    let gpuMin: number | undefined;
-    for (const r of rows) {
-        if (r.wasmMs == null) continue;
-        const g = Math.min(r.rowscanMs ?? Infinity, r.antidiagMs ?? Infinity);
-        if (g < r.wasmMs) { gpuMin = r.geoMean; break; }
-    }
     // rowscanAntidiagGeoMean: smallest geo-mean where anti-diag beats row-scan.
     let raMin: number | undefined;
     for (const r of rows) {
@@ -133,7 +127,6 @@ export async function profileForwardThresholds(opts?: {
     const suggestedGpuCellLimit = maxStore != null ? Math.floor((maxStore * 0.8) / (3 * 4)) : null;
 
     const recommended: Partial<ForwardThresholds> = {};
-    if (gpuMin != null) recommended.gpuMinGeoMean = gpuMin;
     if (raMin != null) recommended.rowscanAntidiagGeoMean = raMin;
     if (suggestedGpuCellLimit != null) recommended.gpuQuadraticCellLimit = suggestedGpuCellLimit;
 

@@ -44,9 +44,7 @@ async function main(): Promise<void> {
     console.log('');
     console.log('Recommended thresholds (apply via setForwardThresholds or MCMC config):');
     console.log('  ' + JSON.stringify(res.recommended));
-    if (res.recommended.gpuMinGeoMean == null) {
-        console.log('  (GPU did not beat WASM in the tested range at this alphabet — keep CPU, or test larger sizes.)');
-    }
+    console.log('  (CPU↔GPU is policy-driven now — gpuPolicy, not a length cutoff.)');
 }
 
 main()

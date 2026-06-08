@@ -12,12 +12,13 @@
  *   - `'neither'`     — all CPU (WASM/TS).  No engine touches the GPU.
  *   - `'felsenstein'` — Felsenstein (and the triad-gap block DP) may use the
  *                       GPU; the SMIDE Forward stays on the CPU.
- *   - `'both'`        — additionally the SMIDE Forward may use the GPU — still
- *                       subject to its LENGTH THRESHOLD (`ForwardThresholds.
- *                       gpuMinGeoMean`, √(Lx·Ly) ≥ cutoff) and the full-envelope
- *                       capability gate.  (We will probably always want length
- *                       thresholding on the Forward, but the crossover is still
- *                       under investigation — hence a clean on/off here.)
+ *   - `'both'`        — additionally the SMIDE Forward uses the GPU,
+ *                       UNCONDITIONALLY (subject only to the full-envelope
+ *                       capability gate).  There is no length cutoff: the
+ *                       single-call GPU win starts at √(Lx·Ly)≈64 (negligible),
+ *                       and the swarm — the only regime where a higher cutoff
+ *                       would help — selects `'felsenstein'` instead.
+ *                       (`gpuMinGeoMean` abolished 2026-06-08.)
  *
  * Triad-gap is grouped WITH Felsenstein: historically both were gated only by
  * `EVOLMOVES_DISABLE_WGSL` (the Forward was the one with the separate, broken
@@ -84,8 +85,8 @@ export function validateGpuPolicy(p: GpuPolicy): GpuPolicy {
 
 // --- per-engine derived gates (the dispatchers consult these) ---------------
 
-/** Forward DP on GPU?  Only under `'both'` (still length-thresholded + full-
- *  envelope by the dispatcher). */
+/** Forward DP on GPU?  Only under `'both'` (full-envelope gate in the
+ *  dispatcher; no length cutoff). */
 export function forwardGpuEnabled(): boolean {
     return getGpuPolicy() === 'both';
 }

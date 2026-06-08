@@ -31,8 +31,8 @@ cd "$(dirname "$0")/.."
 #   'neither'     :  export EVOLMOVES_GPU_POLICY=neither   (or config gpuPolicy)
 #   'felsenstein' :  export EVOLMOVES_GPU_POLICY=felsenstein
 #   'both'        :  (default)
-# To force the Forward onto the GPU below its 200 length threshold (e.g. protein
-# L≈141), export EVOLMOVES_FORWARD_GPU_MIN_GEOMEAN=0 (or config forwardGpuMinGeoMean).
+# 'both' puts the Forward on the GPU unconditionally (no length cutoff — that was
+# abolished 2026-06-08; the single-call GPU win starts at √(Lx·Ly)≈64).
 # NB plain `npx tsx` (Lambda) has no Dawn adapter, so everything runs CPU/WASM
 # regardless of policy; to ENGAGE the GPU launch under `node-gpu --import tsx` (set
 # SBC_LAUNCHER).  EVOLMOVES_DISABLE_WGSL=1 is the global hard kill (forces 'neither').

@@ -453,4 +453,66 @@ Absolute crossovers (notably the $L\approx1000$ row-scan/anti-diagonal point and
 the GPU/CPU memory threshold) are platform-dependent and should be re-measured
 by the profiling routine on each new machine.
 
+\section{Policy-driven dispatch; the swarm crossover; cutoff abolished (2026-06-08)}
+\label{sec:policy-2026-06-08}
+
+The \texttt{gpuMinGeoMean} length cutoff above (\S\ref{sec:finalization},
+default $200$) was a \emph{single-process} number. The MCMC campaign instead runs
+a \emph{swarm} --- $N$ parallel single-thread chains, one per core --- and a
+follow-up measurement showed the swarm changes the picture enough to retire the
+cutoff entirely in favour of an explicit policy.
+
+\paragraph{The dispatch was also broken.} \texttt{forceCpuForward} only set
+\texttt{gpuMinGeoMean}${=}\infty$, which gated the threshold path \emph{only}; a
+finite \texttt{forwardMemoryBudget} routes the proposal Forward through the
+linear-space path, which keyed on \texttt{gpuEligible} (WGSL-on $\wedge$
+full-envelope) alone --- so a ``\texttt{forceCpuForward}'' run on a GPU box still
+ran the Forward on the GPU. It is replaced by one program-wide \texttt{gpuPolicy}
+$\in\{$\texttt{neither}, \texttt{felsenstein}, \texttt{both}$\}$
+(\texttt{ts/gpu-policy.ts}), applied to \emph{both} paths.
+
+\paragraph{Three-point swarm decomposition} (protein $L\approx141$, $20$ procs,
+paired reps, mean s/rep): \texttt{neither} (all CPU) $253.6$, \texttt{felsenstein}
+(Felsenstein${+}$triad on GPU, Forward on CPU) $249.4$, \texttt{both} ($+$Forward
+on GPU) $302.5$. Per-shard: Felsenstein-on-GPU is neutral (faster in $15/20$,
+ratio $0.99$); \textbf{Forward-on-GPU is a $\sim$20\% loss} (slower in $19/20$).
+The earlier ``all-GPU $1.25\times$ slower'' was a small Felsenstein gain swamped
+by the Forward loss --- Felsenstein-GPU is \emph{not} the culprit.
+
+\paragraph{The swarm Forward crossover.} A $20$-way concurrent Forward
+micro-benchmark (full-matrix \texttt{getLogForward}, $A{=}20$, CPU vs GPU swarm
+throughput, calls/s summed over $20$ procs):
+
+\begin{center}
+\begin{tabular}{rrrr}
+$\sqrt{L_xL_y}$ & cpu/s & gpu/s & gpu/cpu \\ \hline
+120  & 1870 & 1402 & 0.75 \\
+150  & 1237 & 1166 & 0.94 \\
+165  & 1027 & 1066 & 1.04 \\
+200  &  705 &  902 & 1.28 \\
+250  &  464 &  644 & 1.39 \\
+800  &   46 &   80 & 1.74 \\
+1131 &   23 &   67 & 2.86 \\
+\end{tabular}
+\end{center}
+
+\noindent\textbf{Swarm crossover} $\approx\sqrt{L_xL_y}=160$. Single-call the GPU
+is $\sim$6.6$\times$ the CPU at $G{=}200$, but the swarm erodes it: $20$ cores
+scale $\sim$11.5$\times$ while one GPU serves $20$ contending streams at only
+$\sim$2.2$\times$ its single-proc rate ($K{\approx}2.2$), so the GPU needs a
+$\gtrsim 20/K\approx9\times$ per-call lead to win, reached at $G{\approx}160$.
+This is \emph{Forward-isolated} (no concurrent Felsenstein on the GPU); in real
+\texttt{both} mode Felsenstein shares the card, so the end-to-end crossover is
+higher (consistent with the $L\approx141$ $20$\% loss).
+
+\paragraph{Decision: abolish the cutoff.} The \emph{single-chain} crossover is
+$\sqrt{L_xL_y}\approx64$ (the profiler number) --- low enough to be practically
+irrelevant, as real sequences are longer. The only regime where the higher
+($\sim$160$+$) swarm crossover matters is the SBC swarm, a niche that simply
+selects \texttt{gpuPolicy:'felsenstein'}. So \texttt{gpuMinGeoMean} is
+\textbf{removed}: \texttt{'both'} puts the Forward on the GPU unconditionally
+(full-envelope only), and the CPU$\leftrightarrow$GPU choice \emph{is} the policy,
+not a length threshold. \texttt{rowscanAntidiagGeoMean} and the
+quadratic$\leftrightarrow$linear-space memory limits remain.
+
 \end{document}
