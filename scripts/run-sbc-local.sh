@@ -20,12 +20,16 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-# Bulletproof all-CPU.  The config's forceCpuForward only gates the SMIDE Forward
-# (gpuMinGeoMean); Felsenstein + triad-gap GPU dispatch are gated by THIS env var
-# instead.  An SBC swarm of N processes can't share one Dawn device, so disable
-# WGSL entirely here -> everything runs WASM/TS on CPU.  Removes any dependence on
-# which code paths happen to be sync-vs-async-wired.
-export EVOLMOVES_DISABLE_WGSL=1
+# GPU policy (opt-in CPU-lock).  This fan-out does NOT force WGSL off.  Where the
+# node has a Dawn adapter (e.g. Ada) the Felsenstein/triad-gap kernels offload to
+# the otherwise-idle GPU (appears help-or-neutral); plain `npx tsx` (Lambda) has
+# no adapter so everything runs CPU/WASM regardless.  To FORCE all-CPU — for
+# precision-uniform shards, or a small-VRAM card at OOM risk under N processes —
+# `export EVOLMOVES_DISABLE_WGSL=1` before launching.  (NB: config.forceCpuForward
+# gates ONLY the SMIDE Forward, not Felsenstein/triad — see
+# doc handoff / memory forcecpu-vs-disable-wgsl.)  To actually ENGAGE the GPU on a
+# box that needs the wrapper, launch under `node-gpu --import tsx` (TODO: make the
+# launcher configurable; currently hardcoded to `npx tsx`).
 
 CONFIG_NAME="${1:?usage: run-sbc-local.sh <config-name> <start> <end> <outdir> [concurrency]}"
 START="${2:?need start shard index}"
