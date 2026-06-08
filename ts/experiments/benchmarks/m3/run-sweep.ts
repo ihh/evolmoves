@@ -52,8 +52,13 @@ interface SweepSpec {
 // is the plan's Stage-2 length; gpuPolicy='neither' keeps per-setting cost timing
 // clean (the ESS/sec denominator).
 const STAGE2_SIZING: Sizing = {
+    // seedBase 20260612: rep-0 truths all non-degenerate AND near target
+    // (F-easy 175, F-std 196, F-hard 129, F-big 89 mean leaf L) — medium signal,
+    // the sweet spot for displaced-pTopo discrimination.  Picked via pick-seed.ts
+    // because the TKF92 length distribution is heavy-tailed, so a careless seed
+    // draws a degenerate L≈10 truth (20260610 did — caught at first-cell check).
     R: 1, numChains: 4, numIterations: 5000, burnIn: 1000, thinning: 25,
-    seedBase: 20260610, gpuPolicy: 'neither',
+    seedBase: 20260612, gpuPolicy: 'neither',
     numDisplacedChains: 2, initPerturbationMoves: 5,
 };
 
@@ -67,9 +72,11 @@ const SWEEPS: Record<string, SweepSpec> = {
     stage2: {
         axes: ['wAlign', 'subExp'],
         held: { wPGA: 0.5, wTS: 1.0, wPG: 0.5, band: 24, logScl: 0.5 },
-        // F-std then F-hard first: F-hard is the fixture where displaced-pTopo is
-        // expected to discriminate, so surface that early (run is resumable).
-        fixtures: ['F-std', 'F-hard', 'F-easy', 'F-big'],
+        // F-hard first: hardest topology recovery ⇒ the fixture most likely to
+        // make displaced-pTopo discriminate across settings; surface that early
+        // (cells 0-3 sweep wAlign at subExp=0.2). Run is fully resumable, so if
+        // pTopo saturates I stop, strengthen the displacement, and relaunch.
+        fixtures: ['F-hard', 'F-std', 'F-big', 'F-easy'],
         sizing: STAGE2_SIZING,
     },
     stage3: {
