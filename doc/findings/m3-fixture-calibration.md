@@ -62,8 +62,8 @@ axes.
 | F-easy    | 0.475 | 0.5 | 0.80 | 0.5 | 4  | 5  | 101 (median 80) |
 | F-std     | 0.475 | 0.5 | 0.90 | 1.0 | 4  | 10 | 174 |
 | F-hard    | 0.475 | 0.5 | 0.92 | 2.0 | 4  | 20 | 249 |
-| F-big     | 0.475 | 0.5 | 0.90 | 1.0 | 8  | 10 | ~174 (per-leaf length ⇒ ≈ F-std; confirm pre-Stage-2) |
-| F-holdout | 0.475 | 0.5 | 0.90 | 1.0 | 12 | 10 | ~174 (per-leaf length ⇒ ≈ F-std; confirm pre-Stage-2) |
+| F-big     | 0.475 | 0.5 | 0.90 | 1.0 | 8  | 10 | 182 (confirmed: per-leaf length ⇒ ≈ F-std) |
+| F-holdout | 0.475 | 0.5 | 0.90 | 1.0 | 12 | 10 | 188 (confirmed: per-leaf length ⇒ ≈ F-std) |
 
 ### Decisions / deviations
 

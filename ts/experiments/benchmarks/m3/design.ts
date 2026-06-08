@@ -169,15 +169,21 @@ function levelValue(f: Factor, level: number): number {
     return level > 0 ? f.high : f.low;
 }
 
-/** Build a RecoveryConfig for one (fixture, design point, sizing).  The 4
- *  screened move weights + fixed branchSlide pivot form `moveWeights`; the
- *  remaining three factors set subtreeExpansionProb / bandWidth / logScaleBound.
- *  Everything else (protein alphabet, maxBranchLength prior, no replica ladder)
- *  is fixed across the screen so factor effects are clean. */
-export function buildRecoveryConfig(
-    name: string, fixture: Fixture, point: DesignPoint, sizing: Sizing,
+/** A factor → explicit value assignment (factor `name` → value).  Unspecified
+ *  factors fall back to the screen baseline (pivot weights, subExp 0.6, band 32,
+ *  logScaleBound 0.5).  Used by the Stage-2/3 grid sweeps, which set explicit
+ *  values on the surviving axes rather than ±1 levels. */
+export type FactorValueMap = Partial<Record<string, number>>;
+
+const FACTOR_BY_NAME: Record<string, Factor> = Object.fromEntries(FACTORS.map(f => [f.name, f]));
+
+/** Build a RecoveryConfig from an explicit factor→value map (the general path).
+ *  Move-weight factors set one entry of `moveWeights` (branchSlide stays the
+ *  pivot); the other three factors set subtreeExpansionProb / bandWidth /
+ *  logScaleBound.  Unspecified factors keep the baseline. */
+export function buildConfigFromValues(
+    name: string, fixture: Fixture, values: FactorValueMap, sizing: Sizing,
 ): RecoveryConfig {
-    // Defaults; move-weight factors overwrite their entry, branchSlide stays pivot.
     const moveWeights: MCMCMoveWeights = {
         alignSubtree: BRANCH_SLIDE_PIVOT,
         pruneGraftAlign: BRANCH_SLIDE_PIVOT,
@@ -189,9 +195,10 @@ export function buildRecoveryConfig(
     let bandWidth = 32;
     let logScaleBound = 0.5;
 
-    for (let i = 0; i < FACTORS.length; i++) {
-        const f = FACTORS[i];
-        const v = levelValue(f, point[i]);
+    for (const [fname, v] of Object.entries(values)) {
+        if (v === undefined) continue;
+        const f = FACTOR_BY_NAME[fname];
+        if (!f) throw new Error(`unknown factor '${fname}'`);
         switch (f.kind) {
             case 'weight': moveWeights[f.weightOf!] = v; break;
             case 'subtreeExpansionProb': subtreeExpansionProb = v; break;
@@ -202,7 +209,7 @@ export function buildRecoveryConfig(
 
     return {
         name,
-        description: `M3 screen point on ${fixture.label}`,
+        description: `M3 sweep point on ${fixture.label}`,
         R: sizing.R,
         nLeaves: fixture.nLeaves,
         treeHeight: fixture.treeHeight,
@@ -224,6 +231,43 @@ export function buildRecoveryConfig(
         maxBranchLength: fixture.maxBranchLength,
         gpuPolicy: sizing.gpuPolicy,
     };
+}
+
+/** Per-factor grid levels for the Stage-2 focused sweep (used for whichever
+ *  axes survive Stage 1).  Each spans the Stage-1 low→high range in ~4-5 steps. */
+export const GRID_LEVELS: Record<string, number[]> = {
+    wAlign: [0.5, 1.0, 2.0, 4.0],
+    wPGA:   [0.25, 0.5, 1.0, 2.0],
+    wPG:    [0.25, 0.5, 1.0, 2.0],
+    wTS:    [0.25, 0.5, 1.0, 2.0],
+    subExp: [0.2, 0.4, 0.6, 0.8],
+    band:   [16, 24, 32, 48, 64],
+    logScl: [0.25, 0.5, 0.75, 1.0],
+};
+
+/** Full-factorial grid over the named axes, each crossed with `held` (the
+ *  baseline values for non-swept axes, e.g. Stage-1 winners).  Returns one
+ *  FactorValueMap per grid cell. */
+export function gridValueMaps(axisNames: string[], held: FactorValueMap = {}): FactorValueMap[] {
+    let combos: FactorValueMap[] = [{ ...held }];
+    for (const name of axisNames) {
+        const levels = GRID_LEVELS[name];
+        if (!levels) throw new Error(`no GRID_LEVELS for factor '${name}'`);
+        const next: FactorValueMap[] = [];
+        for (const c of combos) for (const lv of levels) next.push({ ...c, [name]: lv });
+        combos = next;
+    }
+    return combos;
+}
+
+/** Build a RecoveryConfig for one (fixture, ±1 design point, sizing) — the
+ *  Stage-1 Plackett-Burman path.  Thin wrapper over `buildConfigFromValues`. */
+export function buildRecoveryConfig(
+    name: string, fixture: Fixture, point: DesignPoint, sizing: Sizing,
+): RecoveryConfig {
+    const values: FactorValueMap = {};
+    FACTORS.forEach((f, i) => { values[f.name] = levelValue(f, point[i]); });
+    return buildConfigFromValues(name, fixture, values, sizing);
 }
 
 /** Pretty one-line summary of a design point's factor levels. */
