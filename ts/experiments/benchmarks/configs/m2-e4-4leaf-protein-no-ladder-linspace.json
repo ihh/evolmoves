@@ -25,5 +25,6 @@
     "numDisplacedChains": 2,
     "initPerturbationMoves": 5,
     "alphabet": "protein",
+    "gpuPolicy": "felsenstein",
     "forwardMemoryBudget": 2000
 }

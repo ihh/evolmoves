@@ -19,8 +19,8 @@ import { sampleUniformSimplex } from '../../mathutil';
 import { BranchLengthMap, BranchKey } from '../../tree';
 import { History, BuildMSA } from '../../history';
 import { MSAColumn } from '../../msa';
-import { MCMCConfig, runMCMC, resumeMCMC } from '../../mcmc-runner';
-import { ReplicaMCMCConfig, runReplicaMCMC, resumeReplicaMCMC } from '../../replica-mcmc';
+import { AsyncMCMCConfig, runMCMCAsync, resumeMCMCAsync } from '../../mcmc-runner-async';
+import { ReplicaMCMCAsyncConfig, runReplicaMCMCAsync, resumeReplicaMCMCAsync } from '../../replica-mcmc-async';
 import { SimulateHistory } from '../../simulator';
 import { robinsonFouldsDistance, effectiveSampleSize } from '../../diagnostics';
 import { makeTKFLogLikelihood } from '../../mcmc';
@@ -48,7 +48,7 @@ function leafBitvecKey(col: MSAColumn, leafSet: Set<number>): string {
     return bits.join('');
 }
 
-function main(): void {
+async function main(): Promise<void> {
     const job: JobSpec = JSON.parse(process.argv[2]);
     const { config, replicateIdx: r, chainIdx: c, outputPath } = job;
 
@@ -113,12 +113,12 @@ function main(): void {
         if (config.swapInterval === undefined || config.swapInterval <= 0) {
             throw new Error('temperatures requires swapInterval > 0');
         }
-        const replicaConfig: ReplicaMCMCConfig = {
+        const replicaConfig: ReplicaMCMCAsyncConfig = {
             seed: mcmcSeed,
-            numIterations: config.numIterations,
+            numIter: config.numIterations,
             params,
             moveWeights: config.moveWeights,
-            subtreeExpansionProb: config.subtreeExpansionProb,
+            asExpansionProb: config.subtreeExpansionProb,
             bandWidth: config.bandWidth,
             thinning: config.thinning,
             logScaleBound: config.logScaleBound,
@@ -130,35 +130,43 @@ function main(): void {
             alphabet: ALPHABET,
             maxInternalSeqLenRatio: config.maxInternalSeqLenRatio,
             forwardMemoryBudget: config.forwardMemoryBudget,
+            gpuPolicy: config.gpuPolicy,
+            maxWallClockSeconds: 7200,
         };
         const result = hasCheckpoint
-            ? resumeReplicaMCMC(snapshotPath, replicaConfig)
-            : runReplicaMCMC(chainInit, replicaConfig);
-        samples = result.coldTrace.sampledHistories;
+            ? await resumeReplicaMCMCAsync(snapshotPath, replicaConfig)
+            : await runReplicaMCMCAsync(chainInit, replicaConfig);
+        samples = result.coldResult.sampledHistories;
     } else {
-        const mcmcConfig: MCMCConfig = {
+        const mcmcConfig: AsyncMCMCConfig = {
             seed: mcmcSeed,
-            numIterations: config.numIterations,
+            numIter: config.numIterations,
             params,
             moveWeights: config.moveWeights,
-            subtreeExpansionProb: config.subtreeExpansionProb,
+            asExpansionProb: config.subtreeExpansionProb,
             bandWidth: config.bandWidth,
             thinning: config.thinning,
             logScaleBound: config.logScaleBound,
             burnIn: config.burnIn,
             progressInterval,
-            progressLabel,
+            onProgress: (iter, accepted, total) => {
+                process.stderr.write(
+                    `[${progressLabel}] iter=${iter}/${config.numIterations}` +
+                    ` accept=${total > 0 ? (accepted / total).toFixed(3) : '0'}\n`);
+            },
             snapshotPath,
             snapshotInterval,
             errorSnapshotPath,
             alphabet: ALPHABET,
             maxInternalSeqLenRatio: config.maxInternalSeqLenRatio,
             forwardMemoryBudget: config.forwardMemoryBudget,
+            gpuPolicy: config.gpuPolicy,
+            maxWallClockSeconds: 7200,
         };
         const result = hasCheckpoint
-            ? resumeMCMC(snapshotPath, mcmcConfig)
-            : runMCMC(chainInit, mcmcConfig);
-        samples = result.trace.sampledHistories;
+            ? await resumeMCMCAsync(snapshotPath, mcmcConfig)
+            : await runMCMCAsync(chainInit, mcmcConfig);
+        samples = result.sampledHistories;
     }
     const chainSec = ((Date.now() - chainT0) / 1000).toFixed(1);
     process.stderr.write(`[${progressLabel}] done (${chainSec}s)\n`);
@@ -205,4 +213,7 @@ function main(): void {
     fs.writeFileSync(outputPath, JSON.stringify(output));
 }
 
-main();
+main().catch(err => {
+    process.stderr.write(`worker error: ${err?.stack ?? err}\n`);
+    process.exit(1);
+});
