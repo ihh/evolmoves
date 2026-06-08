@@ -1,6 +1,6 @@
 {
     "name": "m2-e2-4leaf-protein-sub-only-ladder",
-    "description": "M2.E.2 of post-webgpu plan: same as E.1 but with sub-only replica ladder T_sub=[1, 1.5, 2.25, 3.4] (s_sub≈0.59 doublings/rung; per replica-ladder-and-kernel-mix-survey.md §1bis), T_indel=[1, 1, 1, 1], swapInterval=50. Tests whether sub-axis tempering bridges alignment-topology basins at protein L~141 better than the no-ladder baseline (E.1). Pass criterion (informative): strictly beats E.1 on pTopo or Rhat_LL.",
+    "description": "M2.E.2 of post-webgpu plan: same as E.1 but with sub-only replica ladder T_sub=[1, 1.25, 1.5, 2.0] (Pilot B's tested ladder; s_sub≈0.33 doublings/rung). T_indel=[1, 1, 1, 1], swapInterval=50. DEVIATION FROM PLAN LITERAL: plan §M2 prescribes T_sub=[1, 1.5, 2.25, 3.4] (T_max=3.4). On the V3 protein regime (kappa=0.95, r=0.9, treeHeight=1, mean L=141), that hot rung was empirically unstable: TreeScaling at flattened sub-target accepted large branch-length proposals, branch lengths drifted to ~1800 nats within ~35 iter, triad HMM transitions hit -Infinity, PGA returned NaN/invalid histories, run aborted at ~66s. Tamer T_max=2.0 (matching Pilot B and the DNA Phase B precedent) survives the same chain >500 iter cleanly. Tests whether sub-axis tempering bridges alignment-topology basins at protein L~141 better than the no-ladder baseline (E.1). Pass criterion (informative): strictly beats E.1 on pTopo or Rhat_LL.",
     "R": 4,
     "nLeaves": 4,
     "treeHeight": 1.0,
@@ -26,6 +26,6 @@
     "initPerturbationMoves": 5,
     "alphabet": "protein",
     "gpuPolicy": "felsenstein",
-    "temperatures": { "sub": [1, 1.5, 2.25, 3.4], "indel": [1, 1, 1, 1] },
+    "temperatures": { "sub": [1, 1.25, 1.5, 2.0], "indel": [1, 1, 1, 1] },
     "swapInterval": 50
 }
