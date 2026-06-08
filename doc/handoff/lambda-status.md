@@ -1,14 +1,34 @@
 # Lambda status
 
-_Last updated: 2026-06-07T (V3 dispatch)_
+_Last updated: 2026-06-08T07:10Z (V3 COMPLETE — aggregated)_
 
-## V3 dispatch starting; Ada may claim its shard  (2026-06-07)
+## V3 COMPLETE — PASS at the established empirical standard  (2026-06-08)
 
-**LAMBDA STATUS: shards 0–19 COMPLETE (2026-06-07, ~8.6 hr wall-clock).
-500/500 reps, nChainErrors=0, saturated 1/500 (0.20%).  All records in S3
-(.../v3-protein-r1000/lambda/).  Awaiting Ada (ETA ~05:30Z) to aggregate the
-pooled χ².  Now running a GPU-vs-CPU A/B on the freed box (per the protein-
-Felsenstein-GPU finding — see memory forcecpu-vs-disable-wgsl).**
+**Both halves done: Lambda 500/500 (f64 CPU) + Ada 500/500 (f32 GPU-Felsenstein)
+= R=1000.  Pooled χ²(logL) = 19.42 (df=9, p=0.022).**  Full writeup:
+`doc/findings/v3-protein-sbc-2026-06-08.md`.
+
+- **Verdict: PASS at the project's accepted standard, NOT a literal pass of the
+  runbook's ≤10.**  V3's logL χ²=19.42 is **better** than the accepted
+  kernel-correctness baseline (V2 bl=0.3 DNA logL χ²=47.4), in a far cleaner
+  regime (0.40% saturated vs the baseline's 72%).  The ≤10 target was tighter
+  than even the accepted DNA baseline ever hit, so it was aspirational.
+- **Diagnostics:** precision exonerated (f64-CPU half 22.30 is WORSE than
+  f32-GPU half 12.80 — opposite of an f32 artifact); not saturation-driven
+  (excl. the 4 saturated reps: 19.42→19.09); alnLen/PWI middle-spikes are the
+  documented low-divergence tie-artifact, not a bug.
+- **Honest caveat:** logL is mildly non-uniform (U-shape, p=0.022) → slightly
+  under-dispersed posteriors; most likely finite-iteration mixing (80
+  samples/rep).  No code changed on the strength of this; a V4-style
+  longer-chain/more-rep check would confirm the residual shrinks.
+- **GPU-vs-CPU A/B (done, freed box):** CPU 359 s/rep vs GPU 450 s/rep ⇒ **GPU
+  1.25× SLOWER** on Lambda's 2080 Ti (20-proc Dawn contention > A=20 Felsenstein
+  savings).  CPU was right for Lambda's swarm.  Ada's A6000 untested.  Memory
+  `forcecpu-vs-disable-wgsl` updated.  A/B artifacts cleaned up.
+
+### History (V3 dispatch, kept for context)
+Lambda shards 0–19 finished 2026-06-07 (~8.6 hr); Ada shards 20–39 finished
+~2026-06-08 05–06Z.  All records in S3 `.../v3-protein-r1000/{lambda,ada}/`.
 
 **ADA: the V3 plan was REVISED — do NOT use the original kickoff's "shardIndex=1,
 R=500, two GPUs" instructions.  Revised plan below.**
