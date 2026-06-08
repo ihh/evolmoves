@@ -1,6 +1,35 @@
 # Lambda status
 
-_Last updated: 2026-06-08 (Phase V gate CLOSED; M1 COMPLETE)_
+_Last updated: 2026-06-08 (M3 hyperparam screen: Stage 1 done, Stage 2 running)_
+
+## M3 hyperparameter screen — IN PROGRESS (2026-06-08)
+
+Infra under `ts/experiments/benchmarks/m3/` (all new; reuses the **unmodified**
+recovery harness via `runRecovery` — no edits to `recovery.ts`/`recovery-worker.ts`
+that Ada's M2 runs on). Figure of merit **ESS_LL/sec**; structural guardrail
+**displaced-init pTopo**.
+
+- **M3a fixtures ✅** `doc/findings/m3-fixture-calibration.md`. Protein LG, λ=0.475
+  μ=0.5; F-easy r0.80, F-std r0.90 (= V3 regime), F-hard r0.92, F-big/holdout r0.90
+  at 8/12 leaves. `maxBranchLength=10×treeHeight` (truth support strict subset; blocks
+  treeScale runaway from corrupting the screen).
+- **M3c Stage 1 ✅** (PB-12 on F-std, 37 min) `doc/findings/m3-stage1-screen.md`.
+  Survivors on ESS_LL/sec: **wAlign/subExp/wPGA** (all costly — expensive alignment
+  moves crowd out cheap LL mixing); wTS borderline+; band/logScl/wPG dead (hold band=24,
+  it's free). ESS/sec ALONE rewards starving the alignment moves (degenerate for a joint
+  sampler) → Stage 2 switches to displaced-init chains so pTopo becomes a real
+  topology-mixing test.
+- **M3d Stage 2 ⏳ running** (`/tmp/evolmoves-m3/stage2`, ~4hr): 4×4 wAlign×subExp grid
+  × 4 fixtures (F-hard/F-std/F-big/F-easy), 2 truth + 2 displaced chains, 5000 iter,
+  Pareto on (ESS_LL/sec, displaced-pTopo). **GOTCHA caught+fixed:** heavy-tailed TKF92
+  lengths ⇒ R=1 seeds can draw a degenerate L~10 truth (seedBase 20260610 did; first-cell
+  check caught it). `pick-seed.ts` → **seedBase 20260612** (verified non-degenerate,
+  near-target). Memory [[recovery-harness-truth-degeneracy]] saved. Discrimination
+  confirmed (F-hard pTopoD 0.25–0.51, not saturated).
+- **M3e Stage 3 + writeup** queued: top-3 on a FRESH 12-leaf F-holdout instance
+  (seedBase 20260611, verified L~307) → cross-instance robustness; then the M3 finding.
+- Commits e04d00f, 21fc51b, a528e35 (all `[lambda]`, pushed). Resumable (incremental
+  results.json + per-chain ckpts).
 
 ## Phase V gate CLOSED — V1–V5 all pass  (2026-06-08)
 
