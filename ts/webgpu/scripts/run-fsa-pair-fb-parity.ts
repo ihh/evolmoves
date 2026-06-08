@@ -14,7 +14,10 @@
  *      node --import tsx ts/webgpu/scripts/run-fsa-pair-fb-parity.ts )
  */
 import { buildPairHMMParams, forwardBackward } from '../../fsa/pair_fb';
-import { pairFbLogZWgsl } from '../dispatchers/fsa-pair-fb';
+import {
+    pairFbLogZWgsl, pairFbLogZWgslViaBackward,
+    forwardBackwardLinearSpaceWgsl,
+} from '../dispatchers/fsa-pair-fb';
 import { tryGetHost, releaseHost } from '../host';
 
 function buildF81Q(pi: number[]): number[][] {
@@ -75,24 +78,70 @@ async function main(): Promise<void> {
             Qsub: Q, pi: c.pi,
         });
         const cpuLogZ = forwardBackward(c.X, c.Y, params, 1e-6).logZ;
-        const gpuLogZ = await pairFbLogZWgsl(c.X, c.Y, params);
-        if (gpuLogZ === null) {
-            console.error(`[${c.name}] GPU returned null (no host?)`);
+        const gpuFwd = await pairFbLogZWgsl(c.X, c.Y, params);
+        const gpuRev = await pairFbLogZWgslViaBackward(c.X, c.Y, params);
+        if (gpuFwd === null || gpuRev === null) {
+            console.error(`[${c.name}] GPU returned null`);
             failed++;
             continue;
         }
-        const diff = Math.abs(gpuLogZ - cpuLogZ);
-        const ok = diff < ATOL;
-        const label = ok ? 'OK ' : 'FAIL';
-        console.log(`[${label}] ${c.name.padEnd(24)} cpu=${cpuLogZ.toFixed(6)}  gpu=${gpuLogZ.toFixed(6)}  |Δ|=${diff.toExponential(2)}`);
+        const dF = Math.abs(gpuFwd - cpuLogZ);
+        const dR = Math.abs(gpuRev - cpuLogZ);
+        const dFR = Math.abs(gpuFwd - gpuRev);
+        const okF = dF < ATOL, okR = dR < ATOL, okFR = dFR < ATOL;
+        const lab = (okF && okR && okFR) ? 'OK ' : 'FAIL';
+        console.log(`[${lab}] ${c.name.padEnd(24)} cpu=${cpuLogZ.toFixed(6)}  fwd=${gpuFwd.toFixed(6)} (|Δcpu|=${dF.toExponential(1)})  bwd=${gpuRev.toFixed(6)} (|Δcpu|=${dR.toExponential(1)})  |fwd-bwd|=${dFR.toExponential(1)}`);
+        if (!okF || !okR || !okFR) failed++;
+    }
+    console.log('\n--- full FB (linear-space D&C, GPU strips + CPU base) ---');
+    const ATOL_FULL = 5e-3;   // strict for f32: |Δ logZ| + per-cell N/W deltas
+    for (const c of CASES) {
+        const Q = buildF81Q(c.pi);
+        const params = buildPairHMMParams({
+            lambda: LAMBDA, mu: MU, r: R, tau: c.tau,
+            Qsub: Q, pi: c.pi,
+        });
+        const cpu = forwardBackward(c.X, c.Y, params, 1e-2);
+        // budgetCells small enough to force the D&C recursion (otherwise
+        // the test degenerates to a single leaf == essentially the dense FB).
+        const gpu = await forwardBackwardLinearSpaceWgsl(c.X, c.Y, params, 1e-2,
+            { budgetCells: 4 * (c.Y.length + 1) });
+        if (!gpu) {
+            console.error(`[${c.name}] full-FB GPU returned null`); failed++; continue;
+        }
+        const dZ = Math.abs(gpu.logZ - cpu.logZ);
+        let maxDN = 0;
+        for (let s = 0; s < 5; s++) for (let t = 0; t < 5; t++) {
+            const d = Math.abs(gpu.N[s][t] - cpu.N[s][t]);
+            if (d > maxDN) maxDN = d;
+        }
+        let maxDW = 0;
+        for (let a = 0; a < c.pi.length; a++) for (let b = 0; b < c.pi.length; b++) {
+            const d = Math.abs(gpu.W[a][b] - cpu.W[a][b]);
+            if (d > maxDW) maxDW = d;
+        }
+        const keysCpu = Array.from(cpu.matchPost.keys()).sort();
+        const keysGpu = Array.from(gpu.matchPost.keys()).sort();
+        let keyAgree = keysCpu.length === keysGpu.length;
+        let maxDP = 0;
+        for (const k of keysCpu) {
+            const v = gpu.matchPost.get(k);
+            if (v === undefined) { keyAgree = false; break; }
+            const d = Math.abs(v - cpu.matchPost.get(k)!);
+            if (d > maxDP) maxDP = d;
+        }
+        const ok = dZ < ATOL_FULL && maxDN < ATOL_FULL && maxDW < ATOL_FULL && keyAgree && maxDP < ATOL_FULL;
+        const lab = ok ? 'OK ' : 'FAIL';
+        console.log(`[${lab}] ${c.name.padEnd(24)} |Δ logZ|=${dZ.toExponential(1)}  max|ΔN|=${maxDN.toExponential(1)}  max|ΔW|=${maxDW.toExponential(1)}  matchPost: ${keysCpu.length} keys ${keyAgree ? 'agree' : 'DIFFER'}, max|Δp|=${maxDP.toExponential(1)}`);
         if (!ok) failed++;
     }
+
     releaseHost();
     if (failed > 0) {
-        console.error(`\n${failed} case(s) failed at atol ${ATOL}`);
+        console.error(`\n${failed} case(s) failed`);
         process.exitCode = 1;
     } else {
-        console.log(`\nall ${CASES.length} cases pass at atol ${ATOL}`);
+        console.log(`\nall cases pass`);
         process.exitCode = 0;
     }
 }
