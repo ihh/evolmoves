@@ -2583,6 +2583,12 @@ export async function PruneGraftAlignAsync(
   const [history_ik, _l_ij, _history_j_merged] = MergeBranches(i, j, k, history_j);
   void _l_jx; void _a_jx; void _l_ij; void _history_j_merged;
   const m = j;
+  // Preserve m's original name across SplitBranch so nodeName stays consistent
+  // (matches the sync PruneGraftAlign at line ~2300 and rewindIterStdAsync
+  // at line ~2432; without this, isValidHistory occasionally rejects h_prime
+  // because the post-PGA nodeName ends up size-mismatched after the AddBranch
+  // merges in SplitBranch).
+  const nameForM_pg = history.nodeName.nodeToName.get(m);
   const jointHMM_ln = new TKF92JointPairHMM(params, branchLength.get(makeBranchKey(l, n))!);
   const alignment_ln = pairwise.get(l, n)!;
   const seqLen_l = seqLen.get(l)!;
@@ -2592,7 +2598,7 @@ export async function PruneGraftAlignAsync(
   const envcoords = null;
   const [phi_lm, phi_mn, phi_mx, h_prime, logProbSplit] = await SplitAndAlignAsync(
     rng, l, m, n, x, history_ik, history_x, phi_ln, l_lm, l_mx,
-    guideMSA, bandWidth, envcoords, params,
+    guideMSA, bandWidth, envcoords, params, nameForM_pg,
   );
   const phi_ik = ComposeSmideStatePaths(sampledPaths.get(i, j)!, sampledPaths.get(j, k)!);
   const logProbSplitPrime = await logSplitAndAlignProbAsync(
