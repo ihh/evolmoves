@@ -109,7 +109,7 @@ function fixedTopologyKey(h: History): string {
     const tb = [...h.tree].sort();
     const pw: string[] = [];
     for (const bk of tb) {
-        const [a, b] = bk.split(',').map(Number);
+        const [a, b] = parseBranch(bk); // BranchKey is a packed int now (was a "min,max" string)
         const p = h.pairwise.get(a, b);
         if (!p) continue;
         pw.push(`${bk}:${p.getPairs().map(pp => `${pp[0]}-${pp[1]}`).join(';')}`);
