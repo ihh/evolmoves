@@ -26,6 +26,7 @@ import {
     treeHeight, totalTreeLength, totalAlignmentLength,
     autoBurnIn, convergenceReport,
 } from '../diagnostics';
+import { releaseHost } from '../webgpu/host';
 
 // ============================================================
 // Model loading
@@ -355,6 +356,22 @@ program
         } else {
             process.stdout.write(outputStk);
         }
+
+        // Release the GPU and request a clean Node exit.  Without this the
+        // Dawn-Node binding's `AsyncRunner::ScheduleProcessEvents` keeps
+        // re-arming itself on the event loop (visible in `sample` as a hot
+        // `napi_create_function` spin) after the CLI's main work completes,
+        // pegging a CPU core and preventing Node from exiting naturally.
+        // When the parent of the child is a `spawnSync` with non-`inherit`
+        // stdio (the default — and what `cli.test.ts` uses), the only way to
+        // notice the child is finished is to actually exit; with no exit, the
+        // test hangs indefinitely.  See `ts/webgpu/host.ts` for the related
+        // UAF/teardown discussion.  `releaseHost()` destroys the device and
+        // drops the retained Dawn instance/adapter references, letting the
+        // AsyncRunner quiesce; setting `process.exitCode` and returning lets
+        // the event loop drain naturally rather than racing teardown.
+        releaseHost();
+        process.exitCode = 0;
     });
 
 program.parse(process.argv);
