@@ -1,7 +1,7 @@
 import { describe, it, expect } from '@jest/globals';
 import { Real } from '../mathutil';
 import { mersenneTwisterRNG } from '../rng';
-import { buildPairHMMParams, forwardBackward } from '../fsa/pair_fb';
+import { buildPairHMMParams, forwardBackward, forwardBackwardLinearSpace } from '../fsa/pair_fb';
 import { newtonOnLogTau } from '../fsa/newton';
 
 /**
@@ -139,6 +139,118 @@ describe('FSA Forward-Backward on TKF92 joint pair HMM', () => {
     expect(fb2.logZ).toBeGreaterThan(fb1.logZ - 1e-6);
     // For nearly-identical sequences, τ* should be small (~0.1) not τ_init=1.
     expect(nr.tau).toBeLessThan(1.0);
+  });
+
+  it('linear-space FB matches dense FB outputs at f64 (small fixed-Lx-Ly case)', () => {
+    // Force budget recursion: budgetCells = 4 · (Ly+1) makes most strips
+    // < 4 rows tall, so the D&C cuts repeatedly.
+    const rng = mersenneTwisterRNG(20260612);
+    const A = 4;
+    const pi = [0.27, 0.23, 0.28, 0.22];
+    const Q = buildF81Q(pi);
+    const X = randomSeq(13, A, rng);
+    const Y = randomSeq(11, A, rng);
+    const params = buildPairHMMParams({
+      lambda: PFAM_LAMBDA, mu: PFAM_MU, r: PFAM_R,
+      tau: 0.7, Qsub: Q, pi,
+    });
+    const dense = forwardBackward(X, Y, params, 1e-4);
+    const linsp = forwardBackwardLinearSpace(X, Y, params, 1e-4,
+      { budgetCells: 4 * (Y.length + 1) });
+    expect(linsp.logZ).toBeCloseTo(dense.logZ, 10);
+    for (let s = 0; s < 5; s++) for (let t = 0; t < 5; t++) {
+      expect(linsp.N[s][t]).toBeCloseTo(dense.N[s][t], 10);
+    }
+    for (let a = 0; a < A; a++) for (let b = 0; b < A; b++) {
+      expect(linsp.W[a][b]).toBeCloseTo(dense.W[a][b], 10);
+    }
+    // matchPost: same keys (since threshold is the same), same values.
+    const keysD = Array.from(dense.matchPost.keys()).sort();
+    const keysL = Array.from(linsp.matchPost.keys()).sort();
+    expect(keysL).toEqual(keysD);
+    for (const k of keysD) {
+      expect(linsp.matchPost.get(k)!).toBeCloseTo(dense.matchPost.get(k)!, 10);
+    }
+  });
+
+  it('linear-space FB matches dense FB when Ly > Lx (orientation transpose)', () => {
+    const rng = mersenneTwisterRNG(20260613);
+    const A = 4;
+    const pi = [0.25, 0.25, 0.25, 0.25];
+    const Q = buildF81Q(pi);
+    const X = randomSeq(8, A, rng);  // shorter
+    const Y = randomSeq(15, A, rng); // longer — triggers Ly > Lx transposition
+    const params = buildPairHMMParams({
+      lambda: PFAM_LAMBDA, mu: PFAM_MU, r: PFAM_R,
+      tau: 0.5, Qsub: Q, pi,
+    });
+    const dense = forwardBackward(X, Y, params, 1e-4);
+    const linsp = forwardBackwardLinearSpace(X, Y, params, 1e-4,
+      { budgetCells: 4 * (X.length + 1) });
+    expect(linsp.logZ).toBeCloseTo(dense.logZ, 10);
+    for (let s = 0; s < 5; s++) for (let t = 0; t < 5; t++) {
+      expect(linsp.N[s][t]).toBeCloseTo(dense.N[s][t], 10);
+    }
+    for (let a = 0; a < A; a++) for (let b = 0; b < A; b++) {
+      expect(linsp.W[a][b]).toBeCloseTo(dense.W[a][b], 10);
+    }
+    const keysD = Array.from(dense.matchPost.keys()).sort();
+    const keysL = Array.from(linsp.matchPost.keys()).sort();
+    expect(keysL).toEqual(keysD);
+    for (const k of keysD) {
+      expect(linsp.matchPost.get(k)!).toBeCloseTo(dense.matchPost.get(k)!, 10);
+    }
+  });
+
+  it('linear-space FB with budgetCells=Infinity degenerates to a single base case (== dense)', () => {
+    const rng = mersenneTwisterRNG(20260614);
+    const A = 4;
+    const pi = [0.25, 0.25, 0.25, 0.25];
+    const Q = buildF81Q(pi);
+    const X = randomSeq(7, A, rng);
+    const Y = randomSeq(9, A, rng);
+    const params = buildPairHMMParams({
+      lambda: PFAM_LAMBDA, mu: PFAM_MU, r: PFAM_R,
+      tau: 1.0, Qsub: Q, pi,
+    });
+    const dense = forwardBackward(X, Y, params, 1e-2);
+    const linsp = forwardBackwardLinearSpace(X, Y, params, 1e-2,
+      { budgetCells: Infinity, noTranspose: true });
+    expect(linsp.logZ).toBeCloseTo(dense.logZ, 12);
+    for (let s = 0; s < 5; s++) for (let t = 0; t < 5; t++) {
+      expect(linsp.N[s][t]).toBeCloseTo(dense.N[s][t], 12);
+    }
+  });
+
+  it('threshold reporting is identical between dense and linear-space FB', () => {
+    // The FSA-paper threshold convention: matchPost filters by `threshold`;
+    // W accumulates full posterior mass.  Both DP layouts must honour this.
+    const rng = mersenneTwisterRNG(20260615);
+    const A = 4;
+    const pi = [0.25, 0.25, 0.25, 0.25];
+    const Q = buildF81Q(pi);
+    const X = randomSeq(10, A, rng);
+    const Y = randomSeq(10, A, rng);
+    const params = buildPairHMMParams({
+      lambda: PFAM_LAMBDA, mu: PFAM_MU, r: PFAM_R,
+      tau: 0.5, Qsub: Q, pi,
+    });
+    // High threshold ⇒ very few matchPost entries (or none); W still summed.
+    for (const t of [1e-2, 1e-4, 0.5]) {
+      const d = forwardBackward(X, Y, params, t);
+      const l = forwardBackwardLinearSpace(X, Y, params, t,
+        { budgetCells: 4 * (Y.length + 1) });
+      expect(l.matchPost.size).toEqual(d.matchPost.size);
+      let sumWd = 0, sumWl = 0;
+      for (let a = 0; a < A; a++) for (let b = 0; b < A; b++) {
+        sumWd += d.W[a][b]; sumWl += l.W[a][b];
+      }
+      // Both should equal Σ_s N[s][M] — the FSA convention.
+      let sumNm = 0;
+      for (let s = 0; s < 5; s++) sumNm += d.N[s][1];
+      expect(sumWd).toBeCloseTo(sumNm, 9);
+      expect(sumWl).toBeCloseTo(sumNm, 9);
+    }
   });
 
   it('identical sequences at small τ have most match posterior on the diagonal', () => {
