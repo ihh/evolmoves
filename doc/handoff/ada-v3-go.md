@@ -26,8 +26,11 @@ nohup bash -c 'while true; do sleep 900; AWS_PROFILE=tkf-gpu aws s3 sync /tmp/ev
 
 ## 3. While it runs
 
-- `nvidia-smi` once: the **GPUs will be idle — that is expected** (V3 is a CPU
-  swarm; one usable GPU/box can't beat the cores). Do **not** try to enable GPU.
+- `nvidia-smi` once: the **GPUs will be idle — that is expected and now
+  enforced**. The fan-out exports `EVOLMOVES_DISABLE_WGSL=1`, which forces SMIDE
+  *and* Felsenstein *and* triad-gap onto CPU/WASM (the config's `forceCpuForward`
+  only covers the SMIDE Forward). An SBC swarm can't share one Dawn device, so
+  all-CPU is intentional. Do **not** enable GPU.
 - Maintain `doc/handoff/ada-status.md`: set state RUNNING + start time; every
   ~30 min update progress:
   `cat /tmp/evolmoves-v3/shard-*/truths.jsonl | wc -l`  (target **500**).
