@@ -24,7 +24,10 @@ import {
     pairPosteriors as tsPairPosteriors,
     PairPosteriorsResult as TsPairPosteriorsResult,
 } from '../fsa/pair_posteriors';
-import { buildPairHMMParams, forwardBackward } from '../fsa/pair_fb';
+import {
+    buildPairHMMParams, forwardBackward, forwardBackwardLinearSpace,
+    PairFBResult, ForwardBackwardLinearSpaceOpts,
+} from '../fsa/pair_fb';
 import { newtonOnLogTau } from '../fsa/newton';
 import { distancesFromMSA, DistanceMatrix } from '../fsa/distance';
 import { bionj as tsBionj, BioNJResult } from '../fsa/bionj';
@@ -61,6 +64,17 @@ interface FsaAmapResultWasm {
     free?(): void;
 }
 
+interface FsaPairFbResultWasm {
+    log_z(): number;
+    n_flat(): Float64Array;
+    w_flat(): Float64Array;
+    match_post_is(): Uint32Array;
+    match_post_js(): Uint32Array;
+    match_post_ps(): Float64Array;
+    n_match_post(): number;
+    free?(): void;
+}
+
 interface FsaWasmModule {
     fsa_pair_posteriors_wasm(
         x: Uint32Array,
@@ -88,6 +102,21 @@ interface FsaWasmModule {
         aSize: number,
         threshold: number,
     ): number;
+
+    fsa_pair_fb_linear_space_wasm(
+        x: Uint32Array,
+        y: Uint32Array,
+        lambda: number,
+        mu: number,
+        r: number,
+        tau: number,
+        qsubFlat: Float64Array,
+        pi: Float64Array,
+        aSize: number,
+        threshold: number,
+        budgetCells: number,   // 0 = library default
+        noTranspose: boolean,
+    ): FsaPairFbResultWasm | undefined;
 
     fsa_newton_log_tau_wasm(
         lambda: number,
@@ -457,6 +486,78 @@ export function sequenceAnnealingWasm(args: {
 // ============================================================================
 // Standalone helpers (logZ-only FB, NR-only).  Useful for tests and tools.
 // ============================================================================
+
+/** WASM-accelerated linear-space Forward-Backward.  Returns the same
+ *  outputs as the dense {@link forwardBackward} (logZ, N, W, sparse
+ *  matchPost) — peak DP memory O((Ly+1)·5·log Lx) instead of O(Lx·Ly·5).
+ *  TS fallback delegates to {@link forwardBackwardLinearSpace}.
+ *
+ *  `budgetCells` controls the base-case strip size:
+ *    `undefined` ⇒ library default (`max(256, 8·(Ly+1))`)
+ *    `Infinity`  ⇒ single base case (equivalent to dense FB)
+ */
+export function forwardBackwardLinearSpaceWasm(args: {
+    X: number[]; Y: number[];
+    lambda: Real; mu: Real; r: Real; tau: Real;
+    Qsub: Real[][]; pi: Real[];
+    threshold?: Real;
+    budgetCells?: Real;
+    noTranspose?: boolean;
+}): PairFBResult {
+    const threshold = args.threshold ?? 1e-2;
+    const opts: ForwardBackwardLinearSpaceOpts = {
+        budgetCells: args.budgetCells,
+        noTranspose: args.noTranspose,
+    };
+    if (!fsaWasmAvailable()) {
+        const params = buildPairHMMParams({ ...args });
+        return forwardBackwardLinearSpace(args.X, args.Y, params, threshold, opts);
+    }
+    const mod = tryLoadWasm()!;
+    const A = args.pi.length;
+    const qsubFlat = new Float64Array(A * A);
+    for (let i = 0; i < A; i++)
+        for (let j = 0; j < A; j++)
+            qsubFlat[i * A + j] = args.Qsub[i][j];
+
+    // Encode the budget: undefined → 0 ("default"); finite → its value clamped to
+    // u32 range; Infinity → 0xFFFFFFFF (forces a single base case in Rust, matching
+    // `Infinity`'s effect in TS).
+    let budgetU32 = 0;
+    if (args.budgetCells !== undefined) {
+        if (!isFinite(args.budgetCells)) budgetU32 = 0xFFFFFFFF;
+        else budgetU32 = Math.min(0xFFFFFFFE, Math.max(1, Math.floor(args.budgetCells)));
+    }
+    const noTranspose = !!args.noTranspose;
+
+    const res = mod.fsa_pair_fb_linear_space_wasm(
+        new Uint32Array(args.X), new Uint32Array(args.Y),
+        args.lambda, args.mu, args.r, args.tau,
+        qsubFlat, new Float64Array(args.pi), A, threshold,
+        budgetU32, noTranspose,
+    );
+    if (!res) {
+        // Argument-shape failure inside Rust (caller bug) — fall back loudly to TS.
+        const params = buildPairHMMParams({ ...args });
+        return forwardBackwardLinearSpace(args.X, args.Y, params, threshold, opts);
+    }
+
+    // Unpack flat outputs back into the TS interface shape.
+    const nFlat = res.n_flat();
+    const N: Real[][] = Array.from({ length: 5 }, (_, s) =>
+        Array.from({ length: 5 }, (_, t) => nFlat[s * 5 + t]));
+    const wFlat = res.w_flat();
+    const W: Real[][] = Array.from({ length: A }, (_, a) =>
+        Array.from({ length: A }, (_, b) => wFlat[a * A + b]));
+    const is = res.match_post_is();
+    const js = res.match_post_js();
+    const ps = res.match_post_ps();
+    const matchPost = new Map<string, Real>();
+    for (let k = 0; k < is.length; k++) matchPost.set(`${is[k]},${js[k]}`, ps[k]);
+    const logZ = res.log_z();
+    res.free?.();
+    return { logZ, N, W, matchPost };
+}
 
 /** WASM-accelerated logZ from one FB pass at fixed τ.  TS fallback runs the
  *  full TS FB and discards the count matrices. */

@@ -43,6 +43,7 @@ maybeDescribe('FSA WASM parity', () => {
     let fitchPresenceWasm: typeof import('../fsa-wasm').fitchPresenceWasm;
     let sequenceAnnealingWasm: typeof import('../fsa-wasm').sequenceAnnealingWasm;
     let pairFbLogZWasm: typeof import('../fsa-wasm').pairFbLogZWasm;
+    let forwardBackwardLinearSpaceWasm: typeof import('../fsa-wasm').forwardBackwardLinearSpaceWasm;
     let newtonOnLogTauWasm: typeof import('../fsa-wasm').newtonOnLogTauWasm;
     let fsaWasmAvailable: typeof import('../fsa-wasm').fsaWasmAvailable;
 
@@ -54,6 +55,7 @@ maybeDescribe('FSA WASM parity', () => {
         fitchPresenceWasm = shim.fitchPresenceWasm;
         sequenceAnnealingWasm = shim.sequenceAnnealingWasm;
         pairFbLogZWasm = shim.pairFbLogZWasm;
+        forwardBackwardLinearSpaceWasm = shim.forwardBackwardLinearSpaceWasm;
         newtonOnLogTauWasm = shim.newtonOnLogTauWasm;
         fsaWasmAvailable = shim.fsaWasmAvailable;
     });
@@ -72,6 +74,45 @@ maybeDescribe('FSA WASM parity', () => {
         const tsZ = forwardBackward(X, Y, params, 1e-6).logZ;
         const wZ = pairFbLogZWasm({ X, Y, lambda: 0.03, mu: 0.032, r: 0.65, tau, Qsub: Q, pi, threshold: 1e-6 });
         expect(Math.abs(wZ - tsZ)).toBeLessThan(1e-9);
+    });
+
+    // -------- linear-space FB (full result) --------
+
+    test.each([
+        { name: 'small_dna_balanced', X: [0, 1, 2, 3, 0, 1, 2, 3, 0, 2, 1, 3, 0], Y: [0, 1, 2, 0, 1, 3, 2, 0, 3, 1, 2], budget: 4 * 12 },
+        { name: 'Ly_gt_Lx_transpose', X: [0, 1, 2, 3, 0, 1, 2, 3], Y: [0, 1, 2, 0, 1, 3, 2, 0, 3, 1, 2, 0, 3, 1, 2], budget: 4 * 9 },
+    ])('linear-space FB matches dense TS on $name', ({ X, Y, budget }) => {
+        const params = buildPairHMMParams({ lambda: 0.03, mu: 0.032, r: 0.65, tau: 0.7, Qsub: Q_DNA, pi: PI_DNA });
+        const tsDense = forwardBackward(X, Y, params, 1e-4);
+        const wRes = forwardBackwardLinearSpaceWasm({
+            X, Y, lambda: 0.03, mu: 0.032, r: 0.65, tau: 0.7,
+            Qsub: Q_DNA, pi: PI_DNA, threshold: 1e-4, budgetCells: budget,
+        });
+        expect(Math.abs(wRes.logZ - tsDense.logZ)).toBeLessThan(1e-9);
+        for (let s = 0; s < 5; s++) for (let t = 0; t < 5; t++) {
+            expect(Math.abs(wRes.N[s][t] - tsDense.N[s][t])).toBeLessThan(1e-9);
+        }
+        for (let a = 0; a < PI_DNA.length; a++) for (let b = 0; b < PI_DNA.length; b++) {
+            expect(Math.abs(wRes.W[a][b] - tsDense.W[a][b])).toBeLessThan(1e-9);
+        }
+        const tsKeys = Array.from(tsDense.matchPost.keys()).sort();
+        const wKeys = Array.from(wRes.matchPost.keys()).sort();
+        expect(wKeys).toEqual(tsKeys);
+        for (const k of tsKeys) {
+            expect(Math.abs(wRes.matchPost.get(k)! - tsDense.matchPost.get(k)!)).toBeLessThan(1e-9);
+        }
+    });
+
+    test('linear-space FB with budgetCells=Infinity matches dense', () => {
+        const X = [0, 1, 2, 3, 0, 2];
+        const Y = [0, 2, 1, 3, 2, 0, 1];
+        const params = buildPairHMMParams({ lambda: 0.03, mu: 0.032, r: 0.65, tau: 1.0, Qsub: Q_DNA, pi: PI_DNA });
+        const tsDense = forwardBackward(X, Y, params, 1e-2);
+        const wRes = forwardBackwardLinearSpaceWasm({
+            X, Y, lambda: 0.03, mu: 0.032, r: 0.65, tau: 1.0,
+            Qsub: Q_DNA, pi: PI_DNA, threshold: 1e-2, budgetCells: Infinity, noTranspose: true,
+        });
+        expect(Math.abs(wRes.logZ - tsDense.logZ)).toBeLessThan(1e-12);
     });
 
     // -------- Newton on log(τ) --------
