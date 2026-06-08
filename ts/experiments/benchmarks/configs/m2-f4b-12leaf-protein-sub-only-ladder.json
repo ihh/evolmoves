@@ -1,0 +1,32 @@
+{
+    "name": "m2-f4b-12leaf-protein-sub-only-ladder",
+    "description": "M2-F Phase F.4b (ladder side): 12-leaf protein, paired against m2-f4a. Sub-only ladder T_sub=[1, 1.5, 2.25, 3.4]. maxBranchLength=20.",
+    "R": 8,
+    "nLeaves": 12,
+    "treeHeight": 2.0,
+    "lambda": 0.475,
+    "mu": 0.5,
+    "r": 0.9,
+    "numIterations": 10000,
+    "burnIn": 2000,
+    "thinning": 50,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.5,
+        "branchSlide": 0.5
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.5,
+    "seedBase": 20260608,
+    "numChains": 4,
+    "numDisplacedChains": 2,
+    "initPerturbationMoves": 10,
+    "alphabet": "protein",
+    "gpuPolicy": "felsenstein",
+    "temperatures": { "sub": [1, 1.5, 2.25, 3.4], "indel": [1, 1, 1, 1] },
+    "swapInterval": 50,
+    "maxBranchLength": 20
+}

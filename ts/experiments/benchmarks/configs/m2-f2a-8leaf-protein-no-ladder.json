@@ -1,0 +1,29 @@
+{
+    "name": "m2-f2a-8leaf-protein-no-ladder",
+    "description": "M2-F Phase F.2a (no-ladder side): 8-leaf protein, V3-derived regime scaled up (lambda=0.475, mu=0.5, r=0.9, treeHeight=2.0). Paired against m2-f2b (sub-only ladder). THIS IS THE KEY PAIR: DNA-side Phase D showed 3.2× lift at 8 leaves (pTopo 0.033→0.106). F.2 tests whether protein matches.",
+    "R": 8,
+    "nLeaves": 8,
+    "treeHeight": 2.0,
+    "lambda": 0.475,
+    "mu": 0.5,
+    "r": 0.9,
+    "numIterations": 10000,
+    "burnIn": 2000,
+    "thinning": 50,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.5,
+        "branchSlide": 0.5
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.5,
+    "seedBase": 20260608,
+    "numChains": 4,
+    "numDisplacedChains": 2,
+    "initPerturbationMoves": 10,
+    "alphabet": "protein",
+    "gpuPolicy": "felsenstein"
+}

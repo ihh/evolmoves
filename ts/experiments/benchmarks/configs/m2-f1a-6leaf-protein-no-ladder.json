@@ -1,0 +1,29 @@
+{
+    "name": "m2-f1a-6leaf-protein-no-ladder",
+    "description": "M2-F Phase F.1a (no-ladder side): 6-leaf protein (LG), V3-derived regime scaled up (lambda=0.475, mu=0.5, r=0.9, treeHeight=1.5). Paired against m2-f1b (sub-only ladder). The DNA-side Phase D found 6 leaves NEUTRAL between ladder/no-ladder (pTopo 0.104→0.113). F.1 tests whether protein's higher per-column substitution info changes that. R=8 replicates (4x M2's noise floor; matches Phase E.1 precedent for firming up 8-leaf signal). numIter=10000 (M2's 5000 left Rhat_LL ~10 across the board). initPerturbationMoves=10 (vs M2's 5 — at 6 leaves topology space is much bigger and 5 PGAs barely displace).",
+    "R": 8,
+    "nLeaves": 6,
+    "treeHeight": 1.5,
+    "lambda": 0.475,
+    "mu": 0.5,
+    "r": 0.9,
+    "numIterations": 10000,
+    "burnIn": 2000,
+    "thinning": 50,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.5,
+        "branchSlide": 0.5
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.5,
+    "seedBase": 20260608,
+    "numChains": 4,
+    "numDisplacedChains": 2,
+    "initPerturbationMoves": 10,
+    "alphabet": "protein",
+    "gpuPolicy": "felsenstein"
+}
