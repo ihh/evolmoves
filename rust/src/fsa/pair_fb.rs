@@ -236,6 +236,449 @@ pub fn forward_backward(
     PairFBResult { log_z, n, w, match_post }
 }
 
+// ============================================================
+// Linear-space Forward-Backward (Meyer & Miklós 2005)
+// ============================================================
+//
+// Port of `ts/fsa/pair_fb.ts: forwardBackwardLinearSpace`.  Same outputs
+// as `forward_backward` (log_z, n, w, sparse match_post) at f64 precision,
+// but O((ly+1)·5·log lx) peak DP memory instead of O(lx·ly·5) via the
+// Hirschberg-style divide-and-conquer described in the TS module banner.
+//
+// Responsibility split (no double counting):
+//   Strip [i0..i1] handles transitions whose TAIL is in rows [i0..i1-1].
+//   If i1 == lx it additionally handles transitions with tail in row lx —
+//   s→I stays and the s→E at (lx, ly).
+//   Strip [i0..i1] handles M-state cells (i, j, M) for i ∈ [i0+1..i1].
+//
+// Reversible-Q caveat: the optional transpose for Ly > Lx assumes that
+// π[a]·P[a][b] is symmetric in (a, b).  True for every standard nucleotide
+// / amino-acid rate matrix; if you supply a non-reversible Q, set
+// `no_transpose: true`.
+
+type StateRow = [Real; 5];
+
+#[derive(Clone)]
+struct FBLinCtx<'a> {
+    x: &'a [u32],
+    y: &'a [u32],
+    lx: usize,
+    ly: usize,
+    a_size: usize,
+    log_chi: [[Real; 5]; 5],
+    log_emit_m: Vec<Vec<Real>>, // lx × ly
+    log_emit_i: Vec<Real>,      // ly
+    log_emit_d: Vec<Real>,      // lx
+}
+
+#[inline]
+fn empty_row(ly: usize) -> Vec<StateRow> {
+    vec![[NEG_INF; 5]; ly + 1]
+}
+
+#[inline]
+fn reset_row(row: &mut [StateRow]) {
+    for cell in row.iter_mut() { *cell = [NEG_INF; 5]; }
+}
+
+#[inline]
+fn copy_row(src: &[StateRow]) -> Vec<StateRow> {
+    src.to_vec()
+}
+
+/// Forward I-recurrence within row 0: F[0][0][S] = 0 (seeded by caller),
+/// then F[0][j][I] for j ∈ [1..ly].
+fn propagate_forward_i(ctx: &FBLinCtx, row: &mut [StateRow]) {
+    for j in 1..=ctx.ly {
+        let prev = row[j - 1];
+        let terms = [
+            prev[0] + ctx.log_chi[0][I],
+            prev[1] + ctx.log_chi[1][I],
+            prev[2] + ctx.log_chi[2][I],
+            prev[3] + ctx.log_chi[3][I],
+            prev[4] + ctx.log_chi[4][I],
+        ];
+        row[j][I] = lse_arr(&terms) + ctx.log_emit_i[j - 1];
+    }
+}
+
+/// Build B at the absorbing row Lx: row[Ly][E] = 0, row[Ly][s≠E] =
+/// log_chi[s][E]; then I-stays propagate right-to-left.
+fn build_boundary_b_at_last_row(ctx: &FBLinCtx) -> Vec<StateRow> {
+    let mut row = empty_row(ctx.ly);
+    row[ctx.ly][E] = 0.0;
+    for s in 0..5 {
+        if s != E { row[ctx.ly][s] = ctx.log_chi[s][E]; }
+    }
+    for j in (0..ctx.ly).rev() {
+        for s in 0..5 {
+            // Only s→I is possible from (Lx, j) with j < Ly.
+            row[j][s] = ctx.log_chi[s][I] + ctx.log_emit_i[j] + row[j + 1][I];
+        }
+    }
+    row
+}
+
+/// Rolling-row Forward strip: F[i0] in → F[i1] out.
+fn strip_forward(ctx: &FBLinCtx, i0: usize, i1: usize, f_i0: &[StateRow]) -> Vec<StateRow> {
+    if i1 == i0 { return copy_row(f_i0); }
+    let mut prev = copy_row(f_i0);
+    let mut cur = empty_row(ctx.ly);
+    for i in (i0 + 1)..=i1 {
+        reset_row(&mut cur);
+        let e_d_i = ctx.log_emit_d[i - 1];
+        for j in 0..=ctx.ly {
+            // M: tail prev[j-1]
+            if j >= 1 {
+                let p = prev[j - 1];
+                let terms = [
+                    p[0] + ctx.log_chi[0][M],
+                    p[1] + ctx.log_chi[1][M],
+                    p[2] + ctx.log_chi[2][M],
+                    p[3] + ctx.log_chi[3][M],
+                    p[4] + ctx.log_chi[4][M],
+                ];
+                cur[j][M] = lse_arr(&terms) + ctx.log_emit_m[i - 1][j - 1];
+            }
+            // D: tail prev[j]
+            {
+                let p = prev[j];
+                let terms = [
+                    p[0] + ctx.log_chi[0][D],
+                    p[1] + ctx.log_chi[1][D],
+                    p[2] + ctx.log_chi[2][D],
+                    p[3] + ctx.log_chi[3][D],
+                    p[4] + ctx.log_chi[4][D],
+                ];
+                cur[j][D] = lse_arr(&terms) + e_d_i;
+            }
+            // I: tail cur[j-1]
+            if j >= 1 {
+                let p = cur[j - 1];
+                let terms = [
+                    p[0] + ctx.log_chi[0][I],
+                    p[1] + ctx.log_chi[1][I],
+                    p[2] + ctx.log_chi[2][I],
+                    p[3] + ctx.log_chi[3][I],
+                    p[4] + ctx.log_chi[4][I],
+                ];
+                cur[j][I] = lse_arr(&terms) + ctx.log_emit_i[j - 1];
+            }
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev
+}
+
+/// Rolling-row Backward strip: B[i1] in → B[i0] out.
+fn strip_backward(ctx: &FBLinCtx, i0: usize, i1: usize, b_i1: &[StateRow]) -> Vec<StateRow> {
+    if i1 == i0 { return copy_row(b_i1); }
+    let mut next = copy_row(b_i1);
+    let mut cur = empty_row(ctx.ly);
+    for i in (i0..i1).rev() {
+        reset_row(&mut cur);
+        let e_d_i = ctx.log_emit_d[i];
+        for j in (0..=ctx.ly).rev() {
+            for s in 0..5 {
+                let mut terms: [Real; 3] = [NEG_INF; 3];
+                let mut nk = 0usize;
+                if j + 1 <= ctx.ly {
+                    terms[nk] = ctx.log_chi[s][M] + ctx.log_emit_m[i][j] + next[j + 1][M];
+                    nk += 1;
+                    terms[nk] = ctx.log_chi[s][I] + ctx.log_emit_i[j] + cur[j + 1][I];
+                    nk += 1;
+                }
+                terms[nk] = ctx.log_chi[s][D] + e_d_i + next[j][D];
+                nk += 1;
+                // s→E only at (Lx, Ly); never inside a strip with i < i1 ≤ Lx.
+                cur[j][s] = lse_arr(&terms[..nk]);
+            }
+        }
+        std::mem::swap(&mut next, &mut cur);
+    }
+    next
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fb_base_case(
+    ctx: &FBLinCtx,
+    i0: usize, i1: usize,
+    f_i0: &[StateRow], b_i1: &[StateRow],
+    log_z: Real, threshold: Real,
+    n: &mut [[Real; 5]; 5],
+    w: &mut [Vec<Real>],
+    match_post: &mut FxHashMap<(usize, usize), Real>,
+) {
+    let lx = ctx.lx;
+    let ly = ctx.ly;
+    let n_rows = i1 - i0 + 1;
+    let mut f: Vec<Vec<StateRow>> = (0..n_rows).map(|_| empty_row(ly)).collect();
+    let mut b: Vec<Vec<StateRow>> = (0..n_rows).map(|_| empty_row(ly)).collect();
+    // Seed boundaries.
+    for j in 0..=ly { f[0][j] = f_i0[j]; b[n_rows - 1][j] = b_i1[j]; }
+    // Forward fill F[1..n_rows-1].
+    for i in (i0 + 1)..=i1 {
+        let ri = i - i0;
+        let e_d_i = ctx.log_emit_d[i - 1];
+        for j in 0..=ly {
+            if j >= 1 {
+                let p = f[ri - 1][j - 1];
+                let terms = [
+                    p[0] + ctx.log_chi[0][M],
+                    p[1] + ctx.log_chi[1][M],
+                    p[2] + ctx.log_chi[2][M],
+                    p[3] + ctx.log_chi[3][M],
+                    p[4] + ctx.log_chi[4][M],
+                ];
+                f[ri][j][M] = lse_arr(&terms) + ctx.log_emit_m[i - 1][j - 1];
+            }
+            {
+                let p = f[ri - 1][j];
+                let terms = [
+                    p[0] + ctx.log_chi[0][D],
+                    p[1] + ctx.log_chi[1][D],
+                    p[2] + ctx.log_chi[2][D],
+                    p[3] + ctx.log_chi[3][D],
+                    p[4] + ctx.log_chi[4][D],
+                ];
+                f[ri][j][D] = lse_arr(&terms) + e_d_i;
+            }
+            if j >= 1 {
+                let p = f[ri][j - 1];
+                let terms = [
+                    p[0] + ctx.log_chi[0][I],
+                    p[1] + ctx.log_chi[1][I],
+                    p[2] + ctx.log_chi[2][I],
+                    p[3] + ctx.log_chi[3][I],
+                    p[4] + ctx.log_chi[4][I],
+                ];
+                f[ri][j][I] = lse_arr(&terms) + ctx.log_emit_i[j - 1];
+            }
+        }
+    }
+    // Backward fill B[0..n_rows-2].
+    for i in (i0..i1).rev() {
+        let ri = i - i0;
+        let e_d_i = ctx.log_emit_d[i];
+        for j in (0..=ly).rev() {
+            for s in 0..5 {
+                let mut terms: [Real; 4] = [NEG_INF; 4];
+                let mut nk = 0usize;
+                if i + 1 <= lx && j + 1 <= ly {
+                    terms[nk] = ctx.log_chi[s][M] + ctx.log_emit_m[i][j] + b[ri + 1][j + 1][M];
+                    nk += 1;
+                }
+                if j + 1 <= ly {
+                    terms[nk] = ctx.log_chi[s][I] + ctx.log_emit_i[j] + b[ri][j + 1][I];
+                    nk += 1;
+                }
+                if i + 1 <= lx {
+                    terms[nk] = ctx.log_chi[s][D] + e_d_i + b[ri + 1][j][D];
+                    nk += 1;
+                }
+                if i == lx && j == ly {
+                    terms[nk] = ctx.log_chi[s][E];
+                    nk += 1;
+                }
+                b[ri][j][s] = lse_arr(&terms[..nk]);
+            }
+        }
+    }
+    // Aggregate transitions with tail in rows [i0..i1-1].
+    for i in i0..i1 {
+        let ri = i - i0;
+        for j in 0..=ly {
+            for s in 0..5 {
+                let fsij = f[ri][j][s];
+                if fsij == NEG_INF { continue; }
+                if i + 1 <= lx && j + 1 <= ly {
+                    let c = fsij + ctx.log_chi[s][M] + ctx.log_emit_m[i][j] + b[ri + 1][j + 1][M] - log_z;
+                    if c > NEG_INF { n[s][M] += c.exp(); }
+                }
+                if j + 1 <= ly {
+                    let c = fsij + ctx.log_chi[s][I] + ctx.log_emit_i[j] + b[ri][j + 1][I] - log_z;
+                    if c > NEG_INF { n[s][I] += c.exp(); }
+                }
+                if i + 1 <= lx {
+                    let c = fsij + ctx.log_chi[s][D] + ctx.log_emit_d[i] + b[ri + 1][j][D] - log_z;
+                    if c > NEG_INF { n[s][D] += c.exp(); }
+                }
+            }
+        }
+    }
+    // Row-Lx tail (I and E) when this is the rightmost leaf.
+    if i1 == lx {
+        let ri = lx - i0;
+        for j in 0..=ly {
+            for s in 0..5 {
+                let fsij = f[ri][j][s];
+                if fsij == NEG_INF { continue; }
+                if j + 1 <= ly {
+                    let c = fsij + ctx.log_chi[s][I] + ctx.log_emit_i[j] + b[ri][j + 1][I] - log_z;
+                    if c > NEG_INF { n[s][I] += c.exp(); }
+                }
+                if j == ly {
+                    let c = fsij + ctx.log_chi[s][E] - log_z;
+                    if c > NEG_INF { n[s][E] += c.exp(); }
+                }
+            }
+        }
+    }
+    // M-state posteriors at rows [i0+1..i1].
+    for i in (i0 + 1)..=i1 {
+        let ri = i - i0;
+        for j in 1..=ly {
+            let lp = f[ri][j][M] + b[ri][j][M] - log_z;
+            if lp == NEG_INF { continue; }
+            let p = lp.exp();
+            if p < 1e-15 { continue; }
+            let xi = ctx.x[i - 1] as usize;
+            let yj = ctx.y[j - 1] as usize;
+            w[xi][yj] += p;
+            if p >= threshold { match_post.insert((i, j), p); }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fb_recurse(
+    ctx: &FBLinCtx,
+    i0: usize, i1: usize,
+    f_i0: &[StateRow], b_i1: &[StateRow],
+    log_z: Real, threshold: Real, budget_cells: usize,
+    n: &mut [[Real; 5]; 5],
+    w: &mut [Vec<Real>],
+    match_post: &mut FxHashMap<(usize, usize), Real>,
+) {
+    let n_cells = (i1 - i0 + 1) * (ctx.ly + 1);
+    if n_cells <= budget_cells || (i1 - i0) <= 1 {
+        fb_base_case(ctx, i0, i1, f_i0, b_i1, log_z, threshold, n, w, match_post);
+        return;
+    }
+    let i_cut = (i0 + i1) / 2;
+    let f_at_cut = strip_forward(ctx, i0, i_cut, f_i0);
+    let b_at_cut = strip_backward(ctx, i_cut, i1, b_i1);
+    fb_recurse(ctx, i0, i_cut, f_i0, &b_at_cut, log_z, threshold, budget_cells, n, w, match_post);
+    fb_recurse(ctx, i_cut, i1, &f_at_cut, b_i1, log_z, threshold, budget_cells, n, w, match_post);
+}
+
+fn build_boundary_f_at_first_row(ctx: &FBLinCtx) -> Vec<StateRow> {
+    let mut row = empty_row(ctx.ly);
+    row[0][S] = 0.0;
+    propagate_forward_i(ctx, &mut row);
+    row
+}
+
+/// One rolling-row Forward sweep to obtain log_z prior to the D&C recursion.
+fn compute_log_z(ctx: &FBLinCtx, f0: &[StateRow]) -> Real {
+    let f_lx = strip_forward(ctx, 0, ctx.lx, f0);
+    let terms: [Real; 5] = [
+        f_lx[ctx.ly][0] + ctx.log_chi[0][E],
+        f_lx[ctx.ly][1] + ctx.log_chi[1][E],
+        f_lx[ctx.ly][2] + ctx.log_chi[2][E],
+        f_lx[ctx.ly][3] + ctx.log_chi[3][E],
+        f_lx[ctx.ly][4] + ctx.log_chi[4][E],
+    ];
+    lse_arr(&terms)
+}
+
+fn transpose_pair_hmm_params(p: &PairHMMParams) -> PairHMMParams {
+    let swap = |s: usize| -> usize { if s == I { D } else if s == D { I } else { s } };
+    let mut new_chi = [[0.0; 5]; 5];
+    for s in 0..5 {
+        for t in 0..5 {
+            new_chi[swap(s)][swap(t)] = p.chi[s][t];
+        }
+    }
+    // For reversible Q, joint(a, b) = π[a]·P[a][b] is symmetric — P is unchanged.
+    PairHMMParams { chi: new_chi, p: p.p.clone(), pi: p.pi.clone() }
+}
+
+fn untranspose_fb_result(result: PairFBResult, a_size: usize) -> PairFBResult {
+    let swap = |s: usize| -> usize { if s == I { D } else if s == D { I } else { s } };
+    let mut n = [[0.0; 5]; 5];
+    for s in 0..5 {
+        for t in 0..5 {
+            n[swap(s)][swap(t)] = result.n[s][t];
+        }
+    }
+    let mut w = vec![vec![0.0_f64; a_size]; a_size];
+    for a in 0..a_size {
+        for b in 0..a_size {
+            w[b][a] = result.w[a][b];
+        }
+    }
+    let mut match_post: FxHashMap<(usize, usize), Real> = FxHashMap::default();
+    for (&(i, j), &p) in result.match_post.iter() {
+        match_post.insert((j, i), p);
+    }
+    PairFBResult { log_z: result.log_z, n, w, match_post }
+}
+
+/// Tuning knobs for {@link forward_backward_linear_space}.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ForwardBackwardLinearSpaceOpts {
+    /// Maximum cells (rows × (ly+1)) per base-case strip.  `None` ⇒
+    /// `max(256, 8 · (ly + 1))`.  `Some(usize::MAX)` degenerates to a single
+    /// base case (equivalent to `forward_backward`).
+    pub budget_cells: Option<usize>,
+    /// If true, skip the Ly > Lx transposition.  Set when Q is non-reversible.
+    pub no_transpose: bool,
+}
+
+/// Linear-space Forward-Backward — same outputs as `forward_backward` at
+/// f64 precision, but O((ly+1)·5·log lx) peak DP memory.  See the module
+/// banner above `FBLinCtx` for the algorithm and responsibility split.
+pub fn forward_backward_linear_space(
+    x: &[u32],
+    y: &[u32],
+    params: &PairHMMParams,
+    threshold: Real,
+    opts: ForwardBackwardLinearSpaceOpts,
+) -> PairFBResult {
+    if !opts.no_transpose && y.len() > x.len() {
+        let params_t = transpose_pair_hmm_params(params);
+        let mut inner_opts = opts;
+        inner_opts.no_transpose = true;
+        let result = forward_backward_linear_space(y, x, &params_t, threshold, inner_opts);
+        return untranspose_fb_result(result, params.pi.len());
+    }
+
+    let lx = x.len();
+    let ly = y.len();
+    let a_size = params.pi.len();
+    let budget_cells = opts.budget_cells.unwrap_or_else(|| 256.max(8 * (ly + 1)));
+
+    let log_emit_i: Vec<Real> = y.iter().map(|&yj| params.pi[yj as usize].ln()).collect();
+    let log_emit_d: Vec<Real> = x.iter().map(|&xi| params.pi[xi as usize].ln()).collect();
+    let log_emit_m: Vec<Vec<Real>> = x.iter().map(|&xi| {
+        let xi_u = xi as usize;
+        y.iter().map(|&yj| {
+            let yj_u = yj as usize;
+            (params.pi[xi_u] * params.p[(xi_u, yj_u)]).ln()
+        }).collect()
+    }).collect();
+    let mut log_chi = [[NEG_INF; 5]; 5];
+    for i in 0..5 {
+        for j in 0..5 {
+            log_chi[i][j] = if params.chi[i][j] > 0.0 { params.chi[i][j].ln() } else { NEG_INF };
+        }
+    }
+
+    let ctx = FBLinCtx { x, y, lx, ly, a_size, log_chi, log_emit_m, log_emit_i, log_emit_d };
+    let f0 = build_boundary_f_at_first_row(&ctx);
+    let bl = build_boundary_b_at_last_row(&ctx);
+    let log_z = compute_log_z(&ctx, &f0);
+
+    let mut n = [[0.0; 5]; 5];
+    let mut w = vec![vec![0.0_f64; a_size]; a_size];
+    let mut match_post: FxHashMap<(usize, usize), Real> = FxHashMap::default();
+
+    fb_recurse(&ctx, 0, lx, &f0, &bl, log_z, threshold, budget_cells, &mut n, &mut w, &mut match_post);
+
+    PairFBResult { log_z, n, w, match_post }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,5 +711,92 @@ mod tests {
         let total_w: Real = res.w.iter().flat_map(|r| r.iter()).sum();
         let total_n_m: Real = (0..5).map(|s| res.n[s][M]).sum();
         assert!((total_w - total_n_m).abs() < 1e-9, "W vs N consistency: {} vs {}", total_w, total_n_m);
+    }
+
+    fn build_params() -> (PairHMMParams, Vec<u32>, Vec<u32>) {
+        // F81-like Q over a 4-letter alphabet.
+        let pi = vec![0.27, 0.23, 0.28, 0.22];
+        let a = pi.len();
+        let mut q_rows = vec![vec![0.0; a]; a];
+        let mut total_rate = 0.0;
+        for ai in 0..a {
+            let mut row_sum = 0.0;
+            for bi in 0..a {
+                if ai != bi { q_rows[ai][bi] = pi[bi]; row_sum += pi[bi]; }
+            }
+            q_rows[ai][ai] = -row_sum;
+            total_rate += pi[ai] * row_sum;
+        }
+        if total_rate > 0.0 {
+            for ai in 0..a { for bi in 0..a { q_rows[ai][bi] /= total_rate; } }
+        }
+        let params = build_pair_hmm_params(0.03, 0.032, 0.65, 0.7, &q_rows, &pi);
+        let x: Vec<u32> = vec![0, 2, 1, 3, 0, 1, 2, 0, 3, 2, 1, 0, 2];
+        let y: Vec<u32> = vec![0, 2, 0, 3, 1, 2, 0, 3, 2, 0, 2];
+        (params, x, y)
+    }
+
+    fn assert_fb_results_close(a: &PairFBResult, b: &PairFBResult, atol: Real) {
+        assert!((a.log_z - b.log_z).abs() < atol, "log_z: {} vs {}", a.log_z, b.log_z);
+        for s in 0..5 {
+            for t in 0..5 {
+                assert!((a.n[s][t] - b.n[s][t]).abs() < atol,
+                    "N[{},{}]: {} vs {}", s, t, a.n[s][t], b.n[s][t]);
+            }
+        }
+        assert_eq!(a.w.len(), b.w.len(), "W shape");
+        for (ra, rb) in a.w.iter().zip(b.w.iter()) {
+            for (va, vb) in ra.iter().zip(rb.iter()) {
+                assert!((va - vb).abs() < atol, "W: {} vs {}", va, vb);
+            }
+        }
+        // matchPost should have identical keys when threshold is identical.
+        let keys_a: std::collections::BTreeSet<_> = a.match_post.keys().copied().collect();
+        let keys_b: std::collections::BTreeSet<_> = b.match_post.keys().copied().collect();
+        assert_eq!(keys_a, keys_b, "match_post key sets differ");
+        for k in keys_a {
+            let va = a.match_post[&k];
+            let vb = b.match_post[&k];
+            assert!((va - vb).abs() < atol, "match_post[{:?}]: {} vs {}", k, va, vb);
+        }
+    }
+
+    #[test]
+    fn linear_space_matches_dense_small_strip() {
+        let (params, x, y) = build_params();
+        let dense = forward_backward(&x, &y, &params, 1e-4);
+        let linsp = forward_backward_linear_space(&x, &y, &params, 1e-4,
+            ForwardBackwardLinearSpaceOpts {
+                budget_cells: Some(4 * (y.len() + 1)),
+                no_transpose: false,
+            });
+        assert_fb_results_close(&dense, &linsp, 1e-10);
+    }
+
+    #[test]
+    fn linear_space_matches_dense_when_ly_gt_lx() {
+        // Force the Ly > Lx transpose branch.
+        let (params, _, _) = build_params();
+        let x: Vec<u32> = vec![0, 1, 2, 0, 3, 1, 2, 0];      // shorter
+        let y: Vec<u32> = vec![0, 2, 1, 3, 0, 2, 1, 0, 3, 0, 2, 1, 3, 2, 0]; // longer
+        let dense = forward_backward(&x, &y, &params, 1e-4);
+        let linsp = forward_backward_linear_space(&x, &y, &params, 1e-4,
+            ForwardBackwardLinearSpaceOpts {
+                budget_cells: Some(4 * (x.len() + 1)),
+                no_transpose: false,
+            });
+        assert_fb_results_close(&dense, &linsp, 1e-10);
+    }
+
+    #[test]
+    fn linear_space_with_infinite_budget_equals_dense() {
+        let (params, x, y) = build_params();
+        let dense = forward_backward(&x, &y, &params, 1e-2);
+        let linsp = forward_backward_linear_space(&x, &y, &params, 1e-2,
+            ForwardBackwardLinearSpaceOpts {
+                budget_cells: Some(usize::MAX),
+                no_transpose: true,
+            });
+        assert_fb_results_close(&dense, &linsp, 1e-12);
     }
 }

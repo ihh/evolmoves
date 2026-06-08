@@ -24,7 +24,10 @@ use crate::fsa::bionj::bionj;
 use crate::fsa::distance::distances_from_msa;
 use crate::fsa::fitch::fitch_presence;
 use crate::fsa::newton::newton_on_log_tau;
-use crate::fsa::pair_fb::{build_pair_hmm_params, forward_backward};
+use crate::fsa::pair_fb::{
+    build_pair_hmm_params, forward_backward,
+    forward_backward_linear_space, ForwardBackwardLinearSpaceOpts,
+};
 use crate::fsa::pair_posteriors::pair_posteriors;
 use crate::hmm::{LogProfile, LogTrans5};
 use crate::math::NEG_INF;
@@ -791,6 +794,85 @@ pub fn fsa_pair_fb_logz_wasm(
     if pi.len() != a_size { return f64::NAN; }
     let params = build_pair_hmm_params(lambda, mu, r, tau, &qsub, pi);
     forward_backward(x, y, &params, threshold).log_z
+}
+
+/// Full Forward-Backward result for the linear-space FB WASM binding.
+/// Returns logZ, the 5×5 transition counts (row-major), the A×A match
+/// counts (row-major), and three parallel arrays for the sparse residue
+/// posteriors.
+#[wasm_bindgen]
+pub struct FsaPairFbResultWasm {
+    log_z: f64,
+    n_flat: Vec<f64>,   // 25 entries: row-major 5×5
+    w_flat: Vec<f64>,   // a_size² entries: row-major A×A
+    is: Vec<u32>,
+    js: Vec<u32>,
+    ps: Vec<f64>,
+}
+
+#[wasm_bindgen]
+impl FsaPairFbResultWasm {
+    pub fn log_z(&self) -> f64 { self.log_z }
+    /// Row-major 5×5 transition counts.  Length always 25.
+    pub fn n_flat(&self) -> Vec<f64> { self.n_flat.clone() }
+    /// Row-major A×A match counts.  Length `a_size²`.
+    pub fn w_flat(&self) -> Vec<f64> { self.w_flat.clone() }
+    /// 1-indexed i-positions of sparse residue posteriors (sorted ascending).
+    pub fn match_post_is(&self) -> Vec<u32> { self.is.clone() }
+    pub fn match_post_js(&self) -> Vec<u32> { self.js.clone() }
+    pub fn match_post_ps(&self) -> Vec<f64> { self.ps.clone() }
+    pub fn n_match_post(&self) -> u32 { self.is.len() as u32 }
+}
+
+/// Linear-space Forward-Backward (Meyer & Miklós 2005).  Same outputs as a
+/// dense FB at f64 precision, peak memory O((Ly+1)·5·log Lx) instead of
+/// O(Lx·Ly·5).  Returns `None` on argument-shape errors.
+///
+/// `budget_cells = 0` means "library default" (`max(256, 8·(Ly+1))`); use
+/// `u32::MAX` to force a single base case (equivalent to dense FB).
+/// `no_transpose = true` skips the Ly > Lx orientation transposition (set
+/// only when Q is non-reversible).
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn fsa_pair_fb_linear_space_wasm(
+    x: &[u32],
+    y: &[u32],
+    lambda: f64,
+    mu: f64,
+    r: f64,
+    tau: f64,
+    qsub_flat: &[f64],
+    pi: &[f64],
+    a_size: usize,
+    threshold: f64,
+    budget_cells: u32,
+    no_transpose: bool,
+) -> Option<FsaPairFbResultWasm> {
+    let qsub = unpack_2d_row_major(qsub_flat, a_size, a_size)?;
+    if pi.len() != a_size { return None; }
+    let params = build_pair_hmm_params(lambda, mu, r, tau, &qsub, pi);
+    let opts = ForwardBackwardLinearSpaceOpts {
+        budget_cells: if budget_cells == 0 { None } else { Some(budget_cells as usize) },
+        no_transpose,
+    };
+    let res = forward_backward_linear_space(x, y, &params, threshold, opts);
+
+    // Flatten N (5×5) row-major.
+    let mut n_flat: Vec<f64> = Vec::with_capacity(25);
+    for s in 0..5 { for t in 0..5 { n_flat.push(res.n[s][t]); } }
+    // Flatten W (a×a) row-major.
+    let mut w_flat: Vec<f64> = Vec::with_capacity(a_size * a_size);
+    for a in 0..a_size { for b in 0..a_size { w_flat.push(res.w[a][b]); } }
+    // Sort sparse posteriors by (i, j) for deterministic output.
+    let mut entries: Vec<(u32, u32, f64)> = res.match_post.iter()
+        .map(|(&(i, j), &p)| (i as u32, j as u32, p))
+        .collect();
+    entries.sort_by_key(|&(i, j, _)| (i, j));
+    let is: Vec<u32> = entries.iter().map(|&(i, _, _)| i).collect();
+    let js: Vec<u32> = entries.iter().map(|&(_, j, _)| j).collect();
+    let ps: Vec<f64> = entries.iter().map(|&(_, _, p)| p).collect();
+
+    Some(FsaPairFbResultWasm { log_z: res.log_z, n_flat, w_flat, is, js, ps })
 }
 
 /// Newton-Raphson on log(τ) standalone (no FB).  Caller supplies N and W.
