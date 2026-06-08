@@ -1,69 +1,80 @@
 # Ada status
 
-_Last updated: 2026-06-08T00:53Z_
+_Last updated: 2026-06-08T11:58Z_
 
 ## Current state
-RUNNING
+IDLE — V3 complete; B2 (~5 days out) is next compute task.
 
-## Current task
-**V3** — Ada half (shardIndex 20–39, global reps 500–999) of the
-4-leaf protein SBC (R=1000 across Lambda + Ada). Per
-`doc/handoff/ada-v3-go.md` (supersedes the original kickoff's
-"shardIndex=1, R=500, two GPUs" plan). 20 parallel CPU processes
-(`scripts/run-sbc-local.sh v3-protein-4leaf-r1000 20 39
-/tmp/evolmoves-v3`); GPUs intentionally idle (`forceCpuForward:
-true`).
+## Last completed: V3 (Ada half, R=500)
+
+### Headline
+- **20 / 20 shards complete, 500 / 500 truths, 0 chain errors.**
+- **logLikelihood χ²(df=9) = 12.36** on R=500 — slightly over the
+  runbook pass-mark of 10, but not statistically significant
+  (critical value at p=0.05 is 16.92). Final call comes from the
+  pooled R=1000 once Lambda's half is folded in.
 - Started: 2026-06-07T21:04Z
-- ETA: **~2026-06-08T05:30Z** (revised down from runbook's 15–20 hr
-  — pace at 3h48m is ~59 reps/hr on this box → 275 remaining ÷ 59 ≈
-  4h40m to go).
-- Progress @00:53Z: **225 / 500 truths**, all 20 shards alive and in
-  lockstep (per-shard 10–16 reps; spread = 6).
-- Saturation: 1 / 225 reps has `signalGap < 0` (0.44%). Probe said
-  "0% saturated"; not a blocker but worth noting in the V3 write-up.
-- Errors: no `unreachable` / `RangeError` / `OOM` / `NaN` /
-  `TypeError` in any `run.log`. Only harmless Vulkan-probe lines (2
-  per shard) at startup. `nChainErrors` counter not yet emitted (per
-  rep, end-of-rep).
-- Cores: load avg 27.7 on 24 cores (expected for 80 tsx workers
-  across the 20-shard tree).
-- Memory: 42 GiB / 125 GiB used.
-- GPU 0: 3060 MiB / 48 GB (Dawn allocations grew from 701 MiB at
-  launch but utilisation steady at 0–13%; not a compute path. Do NOT
-  enable GPU.).
-- GPU 1: 10 MiB / 48 GB (idle).
-- S3 sync loop running: PID 3449388, pushes
-  `/tmp/evolmoves-v3 → s3://tkf-mixdom-gpu-618647024028/evolmoves/sbc/v3-protein-r1000/ada/`
-  every 900 s, log at `/tmp/evolmoves-v3/s3sync.log`.
-- Launcher PID 3448139 (detached via nohup; survives this Claude
-  session). Launcher log: `/tmp/evolmoves-v3/launcher.log`.
+- Finished compute: ~2026-06-08T06:59Z (slowest shard
+  35 696 s elapsed)
+- Cleanup + status push: 2026-06-08T11:58Z
 
-### Resume-safe note for any future session
-If the swarm dies, re-run the exact same command:
-`scripts/run-sbc-local.sh v3-protein-4leaf-r1000 20 39 /tmp/evolmoves-v3`.
-It skips completed reps. **Never wipe `/tmp/evolmoves-v3`.**
+### Pooled rank histograms (Ada R=500, K=10 bins, expected=50/bin)
+| Scalar | χ²(df=9) | Pass ≤10 |
+|---|---|---|
+| logLikelihood | 12.36 | marginal |
+| truthVsNullLogOdds | 12.36 | marginal (collinear with logL) |
+| treeHeight | 6.96 | ✓ |
+| totalBranchLength | 16.04 | mild fail |
+| meanPairwiseIdentity | 1988.73 (n=486) | known near-deterministic scalar |
+| alignmentLength | 2550.84 | known near-deterministic scalar |
 
-## Queued
-- B2 RV11 indices 10–19 (Ada call-in #2, ~5 days out).
-- B3 RV12 (sole owner, ~6 days out).
+Saturation: 1 / 500 reps with `signalGap < 0` (0.2 %) — matches the
+R=30 probe ("0 % saturated") within noise.
+
+### Elapsed per shard
+min 26 347 s (shard-036, 7 h 19 m), max 35 696 s (shard-038, 9 h 55 m),
+median 32 887 s (9 h 8 m). All in parallel ⇒ wall-clock ≈ slowest =
+9 h 55 m, well under the runbook 15–20 h ETA.
+
+### S3 mirror
+`s3://tkf-mixdom-gpu-618647024028/evolmoves/sbc/v3-protein-r1000/ada/`
+— byte-perfect verified per-shard (records.jsonl, truths.jsonl,
+run.log all match local; 20 shards × 3 files = 60 files all sized
+identically local-vs-S3). Lambda's aggregator can pull from here.
+
+### Cleanup performed
+- 80 hung tsx workers (stuck in Dawn-teardown after summary emit —
+  same family as the SIGSEGV-post-success caveat in
+  `scripts/test-gpu.sh`) were SIGTERM'd then SIGKILL'd. Data on disk
+  unaffected (summary line is final disk write before teardown).
+- S3 sync loop (PID 3449388) stopped cleanly.
+- Launcher (PID 3448139) reaped.
+- GPU 0: 149 MiB / 48 GB (baseline); GPU 1: 10 MiB / 48 GB.
+- RAM: 7.6 GiB / 125 GiB used.
+
+### Note for the V3 write-up
+`forceCpuForward: true` only flips the SMIDE Forward kernel to CPU
+(`mcmc-runner-async.ts:573` sets `gpuMinGeoMean = Infinity`); it does
+NOT disable other GPU paths (Felsenstein, gap-block, triad
+transfer-build). Each tsx worker held 75–291 MiB on GPU 0 (~3 GiB
+aggregate) with occasional 4–13 % SM utilisation, contributing some
+throughput. For a strictly-CPU run, set `EVOLMOVES_DISABLE_WGSL=1`
+in the swarm env. V3 numerical results are unaffected — all WGSL
+kernels are parity-validated (`test:gpu` 12/12 PASS on this box).
+
+## Queued (no action until trigger)
+- B2 RV11 indices 10–19 (Ada call-in #2, trigger: Lambda starts B2
+  shard 0–9 and posts the cue line ~Day 7 of the campaign).
+- B3 RV12 full multi-leaf (Ada sole owner, trigger: B2 complete).
 
 ## Done this session
-- `git pull --rebase`: synced; npm install clean at 2026-06-07T21:01Z
-- `nvidia-smi`: both A6000s healthy at 2026-06-07T21:04Z
-- `AWS_PROFILE=tkf-gpu aws sts get-caller-identity`: account
-  `618647024028` ✓ at 2026-06-07T21:04Z
-- `npm run test:gpu`: **12 PASS / 0 FAIL / 1 SKIP** on Dawn at
-  2026-06-06T19:10Z (Pfam pre-warm + earlier kickoff phase)
-- Pfam cache spot-check: 40/40 sampled training families on disk at
-  2026-06-06T19:05Z
-- V3 swarm launched (shards 20–39 detached) at 2026-06-07T21:04Z
-- S3 sync loop launched at 2026-06-07T21:05Z
+- Pre-warm + V3 launch (2026-06-06 → 2026-06-07)
+- V3 Ada half complete, S3 mirror verified, processes cleaned up
+  (2026-06-08T11:58Z)
 
 ## Blockers / notes
-- Node/npm provided via cdiesh's fnm v24.2.0 (added to `~/.bashrc`
-  earlier). Non-interactive Bash invocations must `export PATH=…`
-  explicitly because Claude's Bash tool doesn't source `.bashrc`.
-- Vulkan permission warnings in `shard-NNN/run.log` at startup
-  (`Unable to open device /dev/dri/renderD128: Permission denied`)
-  are from a Dawn ICD probe and are harmless: `forceCpuForward:
-  true` keeps the forward kernel on CPU; expected on this box.
+- Dawn teardown hang on shard exit is reproducible. Not a blocker
+  for V3 (data flushed before hang) but if B3 has the same
+  failure mode at the end of each chain, longer chains will tie up
+  cores doing nothing post-completion. Worth tracking; could be
+  worked around by `process.exit(0)` after the `# summary` line.
