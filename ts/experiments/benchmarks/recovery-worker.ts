@@ -129,6 +129,7 @@ function main(): void {
             snapshotInterval,
             alphabet: ALPHABET,
             maxInternalSeqLenRatio: config.maxInternalSeqLenRatio,
+            forwardMemoryBudget: config.forwardMemoryBudget,
         };
         const result = hasCheckpoint
             ? resumeReplicaMCMC(snapshotPath, replicaConfig)
@@ -152,6 +153,7 @@ function main(): void {
             errorSnapshotPath,
             alphabet: ALPHABET,
             maxInternalSeqLenRatio: config.maxInternalSeqLenRatio,
+            forwardMemoryBudget: config.forwardMemoryBudget,
         };
         const result = hasCheckpoint
             ? resumeMCMC(snapshotPath, mcmcConfig)

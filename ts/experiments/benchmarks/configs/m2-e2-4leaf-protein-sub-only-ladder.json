@@ -1,0 +1,30 @@
+{
+    "name": "m2-e2-4leaf-protein-sub-only-ladder",
+    "description": "M2.E.2 of post-webgpu plan: same as E.1 but with sub-only replica ladder T_sub=[1, 1.5, 2.25, 3.4] (s_sub≈0.59 doublings/rung; per replica-ladder-and-kernel-mix-survey.md §1bis), T_indel=[1, 1, 1, 1], swapInterval=50. Tests whether sub-axis tempering bridges alignment-topology basins at protein L~141 better than the no-ladder baseline (E.1). Pass criterion (informative): strictly beats E.1 on pTopo or Rhat_LL.",
+    "R": 4,
+    "nLeaves": 4,
+    "treeHeight": 1.0,
+    "lambda": 0.475,
+    "mu": 0.5,
+    "r": 0.9,
+    "numIterations": 5000,
+    "burnIn": 1000,
+    "thinning": 50,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.5,
+        "branchSlide": 0.5
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.5,
+    "seedBase": 20260608,
+    "numChains": 4,
+    "numDisplacedChains": 2,
+    "initPerturbationMoves": 5,
+    "alphabet": "protein",
+    "temperatures": { "sub": [1, 1.5, 2.25, 3.4], "indel": [1, 1, 1, 1] },
+    "swapInterval": 50
+}

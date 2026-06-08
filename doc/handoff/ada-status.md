@@ -1,80 +1,88 @@
 # Ada status
 
-_Last updated: 2026-06-08T11:58Z_
+_Last updated: 2026-06-08T16:23Z_
 
 ## Current state
-IDLE — V3 complete; B2 (~5 days out) is next compute task.
+RUNNING
 
-## Last completed: V3 (Ada half, R=500)
+## Current task
+**M2** — replica-ladder Phase E protein follow-ups
+(post-webgpu plan §M2). **Reassigned from Lambda to Ada 2026-06-08
+by user** ("In the plan it is assigned to lambda, but I'm
+reassigning it to you. I'll tell lambda."). Four configs back-to-back
+on the recovery harness (CPU; harness uses sync `runMCMC` —
+GPU/forceCpuForward don't apply here):
 
-### Headline
-- **20 / 20 shards complete, 500 / 500 truths, 0 chain errors.**
-- **logLikelihood χ²(df=9) = 12.36** on R=500 — slightly over the
-  runbook pass-mark of 10, but not statistically significant
-  (critical value at p=0.05 is 16.92). Final call comes from the
-  pooled R=1000 once Lambda's half is folded in.
-- Started: 2026-06-07T21:04Z
-- Finished compute: ~2026-06-08T06:59Z (slowest shard
-  35 696 s elapsed)
-- Cleanup + status push: 2026-06-08T11:58Z
+- **E.1 — 4-leaf protein, no replica.** Baseline.
+- **E.2 — same + sub-only ladder T_sub=[1, 1.5, 2.25, 3.4]**,
+  T_indel=[1,1,1,1], swapInterval=50.
+- **E.3 — same + model-wide ladder T=[1, 1.5, 2]** +
+  maxInternalSeqLenRatio=2.
+- **E.4 — same as E.1 + forwardMemoryBudget=2000** (literal plan
+  value 1e5 documented as a no-op on banded harness; 2000 actually
+  exercises linear-space on every alignment proposal — see config
+  description for rationale).
 
-### Pooled rank histograms (Ada R=500, K=10 bins, expected=50/bin)
-| Scalar | χ²(df=9) | Pass ≤10 |
-|---|---|---|
-| logLikelihood | 12.36 | marginal |
-| truthVsNullLogOdds | 12.36 | marginal (collinear with logL) |
-| treeHeight | 6.96 | ✓ |
-| totalBranchLength | 16.04 | mild fail |
-| meanPairwiseIdentity | 1988.73 (n=486) | known near-deterministic scalar |
-| alignmentLength | 2550.84 | known near-deterministic scalar |
+All four use V3-calibrated protein regime (λ=0.475, μ=0.5, r=0.9,
+LG matrix, treeHeight=1.0, nLeaves=4) → mean leaf L ≈ 141. Kernel
+mix AS:PGA:PG:TS:BS = 1:1:1:0.5:0.5; R=4 truths × numChains=4 (2
+truth-init + 2 displaced-init); numIterations=5000, burnIn=1000,
+thin=50; bandWidth=20; seedBase=20260608.
 
-Saturation: 1 / 500 reps with `signalGap < 0` (0.2 %) — matches the
-R=30 probe ("0 % saturated") within noise.
+- Started: 2026-06-08T16:18Z
+- ETA: ~2026-06-08T22:00Z–2026-06-09T01:00Z (estimate ~6–8 hr for
+  the 4-config sequence; ladder configs E.2/E.3 dominate at 4×/3×
+  chain-walls of E.1).
+- Progress @16:23Z: E.1 running, replicate 0 of 4 (4 chain workers
+  spawned).
+- Runner PID 3570240 (`scripts/run-m2-sequential.sh`); per-config
+  logs at `/tmp/evolmoves-m2/<config-name>/run.log`.
+- Output (per config): per-replicate JSON + console table to
+  `/tmp/evolmoves-m2/<config>/result.json` + `run.log`.
+- GPUs: idle (recovery harness uses sync `runMCMC`; no GPU dispatch
+  path on this harness).
+- AWS: NOT used (M2 is local on-box; budgeted $0).
 
-### Elapsed per shard
-min 26 347 s (shard-036, 7 h 19 m), max 35 696 s (shard-038, 9 h 55 m),
-median 32 887 s (9 h 8 m). All in parallel ⇒ wall-clock ≈ slowest =
-9 h 55 m, well under the runbook 15–20 h ETA.
+### Diagnostics planned for the M2 write-up
+- pTopo (truth-init and displaced; from `RecoveryReplicateResult`)
+- R̂_LL (Gelman-Rubin on logL across chains within replicate)
+- Swap acceptance per adjacent rung pair (E.2/E.3 only)
+- ESS_LL_per_second (from per-chain runtime + ESS)
+- Per-move wall-clock from `wallClockByMoveType` (the cost side of
+  ESS-per-second)
 
-### S3 mirror
-`s3://tkf-mixdom-gpu-618647024028/evolmoves/sbc/v3-protein-r1000/ada/`
-— byte-perfect verified per-shard (records.jsonl, truths.jsonl,
-run.log all match local; 20 shards × 3 files = 60 files all sized
-identically local-vs-S3). Lambda's aggregator can pull from here.
+### Pass criterion (informative, not gating)
+E.2 or E.3 strictly beats E.1 on pTopo OR R̂_LL ⇒ replica machinery
+pays off at protein L~141. If neither does ⇒ same conclusion as
+DNA: replica is overhead-only at this scale. E.4 should match E.1
+within MC noise (linear-space doesn't degrade mixing).
 
-### Cleanup performed
-- 80 hung tsx workers (stuck in Dawn-teardown after summary emit —
-  same family as the SIGSEGV-post-success caveat in
-  `scripts/test-gpu.sh`) were SIGTERM'd then SIGKILL'd. Data on disk
-  unaffected (summary line is final disk write before teardown).
-- S3 sync loop (PID 3449388) stopped cleanly.
-- Launcher (PID 3448139) reaped.
-- GPU 0: 149 MiB / 48 GB (baseline); GPU 1: 10 MiB / 48 GB.
-- RAM: 7.6 GiB / 125 GiB used.
+### Resume-safe note
+The recovery harness writes per-chain snapshots; re-running
+`scripts/run-m2-sequential.sh /tmp/evolmoves-m2` resumes incomplete
+chains. **Never wipe `/tmp/evolmoves-m2`.**
 
-### Note for the V3 write-up
-`forceCpuForward: true` only flips the SMIDE Forward kernel to CPU
-(`mcmc-runner-async.ts:573` sets `gpuMinGeoMean = Infinity`); it does
-NOT disable other GPU paths (Felsenstein, gap-block, triad
-transfer-build). Each tsx worker held 75–291 MiB on GPU 0 (~3 GiB
-aggregate) with occasional 4–13 % SM utilisation, contributing some
-throughput. For a strictly-CPU run, set `EVOLMOVES_DISABLE_WGSL=1`
-in the swarm env. V3 numerical results are unaffected — all WGSL
-kernels are parity-validated (`test:gpu` 12/12 PASS on this box).
-
-## Queued (no action until trigger)
-- B2 RV11 indices 10–19 (Ada call-in #2, trigger: Lambda starts B2
-  shard 0–9 and posts the cue line ~Day 7 of the campaign).
-- B3 RV12 full multi-leaf (Ada sole owner, trigger: B2 complete).
+## Queued
+- M2 aggregation + write-up (Ada, after run finishes)
+- B2 RV11 indices 10–19 (~5 days out)
+- B3 RV12 (~6 days out)
 
 ## Done this session
-- Pre-warm + V3 launch (2026-06-06 → 2026-06-07)
-- V3 Ada half complete, S3 mirror verified, processes cleaned up
-  (2026-06-08T11:58Z)
+- V3 Ada half complete (R=500, logL χ²=12.36, 0 chain errors;
+  pooled with Lambda's half: χ²=19.42 — V3 PASSED at empirical
+  standard; see Lambda's writeup at
+  `doc/findings/v3-protein-sbc-2026-06-08.md`) at 2026-06-08T11:58Z
+- M2 infra: added `forwardMemoryBudget?` to RecoveryConfig +
+  recovery-worker.ts pass-through at 2026-06-08T16:15Z
+- M2 launched at 2026-06-08T16:18Z
 
 ## Blockers / notes
-- Dawn teardown hang on shard exit is reproducible. Not a blocker
-  for V3 (data flushed before hang) but if B3 has the same
-  failure mode at the end of each chain, longer chains will tie up
-  cores doing nothing post-completion. Worth tracking; could be
-  worked around by `process.exit(0)` after the `# summary` line.
+- Pre-existing tsc errors in `ts/webgpu/` (import.meta module
+  config, unexported `LogProfile`) — unrelated to M2; harness uses
+  tsx (loose) and runs fine. Flagging for Lambda's awareness if they
+  haven't already noticed.
+- Deviation from plan literal text: M2.E.4 sets
+  `forwardMemoryBudget=2000` (not 1e5). Rationale embedded in the
+  E.4 config description: banded envelope at L=141 has only ~5640
+  cells, so 1e5 would never trigger linear-space. 2000 forces it on
+  every alignment proposal, honoring the plan's intent.

@@ -217,6 +217,11 @@ export interface RecoveryConfig {
      *  `ts/__tests__/__data__/lg.json` and uses it with the same TKF92
      *  indel parameters. */
     alphabet?: 'dna' | 'protein';
+    /** SMIDE Forward cell-count threshold above which the per-call CPU
+     *  matrix is replaced by the linear-space (rolling-strip) recursion.
+     *  Forwarded to each chain's `runMCMC`/`runReplicaMCMC` config.  See
+     *  `MCMCConfig.forwardMemoryBudget`.  `undefined` ⇒ no cap (full matrix). */
+    forwardMemoryBudget?: number;
 }
 
 /** Reachable nodes from `start` in `tree`, NOT using `excludedEdge`.  Duplicate

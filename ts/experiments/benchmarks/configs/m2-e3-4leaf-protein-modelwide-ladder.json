@@ -1,0 +1,31 @@
+{
+    "name": "m2-e3-4leaf-protein-modelwide-ladder",
+    "description": "M2.E.3 of post-webgpu plan: same as E.1 but with model-wide replica ladder T=[1, 1.5, 2] (both sub and indel axes tempered together; single-axis form per RecoveryConfig.temperatures), swapInterval=50, AND maxInternalSeqLenRatio=2 (length-cap safety net per LaTeX §\"Hard cap on internal sequence lengths\"; Pilot A's model-wide ladder blew up to ~13000-residue ancestors at kappa=0.98 ν≈0.99 without a cap). Tests model-wide tempering at protein. Pass criterion (informative): strictly beats E.1 on pTopo or Rhat_LL.",
+    "R": 4,
+    "nLeaves": 4,
+    "treeHeight": 1.0,
+    "lambda": 0.475,
+    "mu": 0.5,
+    "r": 0.9,
+    "numIterations": 5000,
+    "burnIn": 1000,
+    "thinning": 50,
+    "moveWeights": {
+        "alignSubtree": 1.0,
+        "pruneGraftAlign": 1.0,
+        "pruneGraft": 1.0,
+        "treeScale": 0.5,
+        "branchSlide": 0.5
+    },
+    "subtreeExpansionProb": 0.6,
+    "bandWidth": 20,
+    "logScaleBound": 0.5,
+    "seedBase": 20260608,
+    "numChains": 4,
+    "numDisplacedChains": 2,
+    "initPerturbationMoves": 5,
+    "alphabet": "protein",
+    "temperatures": [1, 1.5, 2],
+    "swapInterval": 50,
+    "maxInternalSeqLenRatio": 2
+}
