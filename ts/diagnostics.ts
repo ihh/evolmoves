@@ -750,3 +750,43 @@ function rfDistance(h1: History, h2: History): number {
 export function topologyTraceESS(samples: History[], opts?: { maxLag?: number; cap?: number }): number {
     return distanceTraceESS(samples, rfDistance, opts);
 }
+
+/** Per-scalar convergence summary (the "R̂ + ESS in the trace header" of M1). */
+export interface ScalarConvergence {
+    n: number;            // samples per chain (min across chains)
+    chains: number;
+    rHatClassical: number; // Gelman–Rubin 1992 (NaN for a single chain)
+    rHatVK: number;        // Vats & Knudson 2021 (single-chain-capable)
+    essGeyer: number;      // Geyer 1992, summed over chains
+    essLugsail: number;    // Vats & Knudson 2021, combined
+    geweke: { z: number; stationary: boolean };  // first chain
+    autoBurnIn: number;    // suggested burn-in (first chain)
+}
+
+/**
+ * Per-scalar convergence report for an MCMC trace — one entry per scalar, each a
+ * set of per-chain traces.  Aggregates the classical + Vats–Knudson R̂, the Geyer
+ * + lugsail ESS, and the first chain's Geweke / auto-burn-in.  Pure over the
+ * trace (no runner coupling); a runner / CLI / experiment harness calls it on the
+ * scalar traces it already collects (e.g. `{ logLikelihood: [...chains] }`) and
+ * prints the result, and M3 reads ESS for its ESS_LL/sec figure of merit.
+ */
+export function convergenceReport(
+    chainsByScalar: Record<string, number[][]>,
+): Record<string, ScalarConvergence> {
+    const out: Record<string, ScalarConvergence> = {};
+    for (const [name, chains] of Object.entries(chainsByScalar)) {
+        if (chains.length === 0 || chains[0].length === 0) continue;
+        out[name] = {
+            n: Math.min(...chains.map(c => c.length)),
+            chains: chains.length,
+            rHatClassical: chains.length >= 2 ? rHat(chains) : NaN,
+            rHatVK: vatsKnudsonRHat(chains),
+            essGeyer: chains.reduce((s, c) => s + effectiveSampleSize(c), 0),
+            essLugsail: lugsailESS(chains),
+            geweke: geweke(chains[0]),
+            autoBurnIn: autoBurnIn(chains[0]).burnIn,
+        };
+    }
+    return out;
+}

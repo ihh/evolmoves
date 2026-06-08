@@ -7,7 +7,7 @@
 import { seededRNG } from '../rng';
 import {
     vatsKnudsonRHat, lugsailESS, lugsailBatchMeansVariance,
-    geweke, autoBurnIn, effectiveSampleSize, distanceTraceESS,
+    geweke, autoBurnIn, effectiveSampleSize, distanceTraceESS, convergenceReport,
 } from '../diagnostics';
 
 /** Box–Muller standard normal from a [0,1) RNG. */
@@ -129,5 +129,31 @@ describe('M1 diagnostics: distance-trace ESS', () => {
         const d = (a: number, b: number) => (a === b ? 0 : 1);
         expect(distanceTraceESS(flips, d)).toBeGreaterThan(0.3 * N);
         expect(distanceTraceESS(sticky, d)).toBeLessThan(0.1 * N);
+    });
+});
+
+describe('M1 diagnostics: convergenceReport', () => {
+    it('well-mixed scalar: R̂≈1, high ESS, stationary', () => {
+        const r = convergenceReport({ logL: [whiteNoise(N, 20), whiteNoise(N, 21)] });
+        expect(r.logL.rHatVK).toBeLessThan(1.05);
+        expect(r.logL.rHatClassical).toBeLessThan(1.1);
+        expect(r.logL.essLugsail).toBeGreaterThan(0.3 * N);
+        // Geweke has a ~5% |z|>2 false-positive rate on a single random chain, so
+        // assert a robust bound (|z|<3.5 fails ~0.05%) rather than strict stationarity.
+        expect(Math.abs(r.logL.geweke.z)).toBeLessThan(3.5);
+    });
+
+    it('non-mixed scalar: R̂ above the VK threshold, ESS tiny', () => {
+        const r = convergenceReport({ logL: [whiteNoise(N, 22, 0), whiteNoise(N, 23, 5)] });
+        expect(r.logL.rHatVK).toBeGreaterThan(1.05);
+        expect(r.logL.essLugsail).toBeLessThan(0.05 * N);
+    });
+
+    it('single chain: classical R̂ is NaN; VK R̂ + ESS still computed', () => {
+        const r = convergenceReport({ logL: [ar1(N, 0.8, 24)] });
+        expect(Number.isNaN(r.logL.rHatClassical)).toBe(true);
+        expect(Number.isFinite(r.logL.rHatVK)).toBe(true);
+        expect(r.logL.essLugsail).toBeLessThan(N);   // autocorrelated ⇒ < N
+        expect(r.logL.chains).toBe(1);
     });
 });
