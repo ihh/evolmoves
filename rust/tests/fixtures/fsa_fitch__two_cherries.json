@@ -1,0 +1,95 @@
+{
+  "kernel": "fsa_fitch",
+  "case": "two_cherries",
+  "inputs": {
+    "treeBranches": [
+      [
+        0,
+        4
+      ],
+      [
+        1,
+        4
+      ],
+      [
+        4,
+        6
+      ],
+      [
+        2,
+        5
+      ],
+      [
+        3,
+        5
+      ],
+      [
+        5,
+        6
+      ]
+    ],
+    "leafNodes": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "internalNodesPostorder": [
+      4,
+      5,
+      6
+    ],
+    "root": 6,
+    "leafPresence": [
+      [
+        true,
+        true,
+        false,
+        false
+      ],
+      [
+        false,
+        false,
+        true,
+        true
+      ],
+      [
+        true,
+        false,
+        true,
+        false
+      ]
+    ]
+  },
+  "outputs": {
+    "presence": [
+      [
+        true,
+        true,
+        false,
+        false,
+        true,
+        false,
+        true
+      ],
+      [
+        false,
+        false,
+        true,
+        true,
+        false,
+        true,
+        true
+      ],
+      [
+        true,
+        false,
+        true,
+        false,
+        true,
+        true,
+        true
+      ]
+    ]
+  }
+}

@@ -35,6 +35,7 @@
 
 pub mod envelope;
 pub mod felsenstein;
+pub mod fsa;
 pub mod hmm;
 pub mod math;
 pub mod sequence;
