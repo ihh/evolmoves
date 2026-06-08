@@ -1,0 +1,518 @@
+/**
+ * WASM-accelerated FSA initial-alignment kernels with TS fallback.
+ *
+ * Mirrors the per-function TS API in `ts/fsa/` exactly.  When the
+ * `rust/pkg/evolmoves.js` WASM artifact is present, calls into Rust;
+ * otherwise (e.g. fresh checkout without `wasm-pack build`) falls back
+ * to the in-process TS implementation.
+ *
+ * Opt out of WASM at runtime by setting `EVOLMOVES_DISABLE_WASM=1`.
+ *
+ * Marshalling convention (matches `rust/src/wasm_api.rs` FSA bindings):
+ *
+ * - 2D `f64` matrices cross the boundary row-major.
+ * - 5×5 transition-count matrices are flat length-25 row-major.
+ * - Sequence / column lists cross as CSR-flat `Uint32Array` + offsets.
+ * - Sparse posteriors come back as three parallel arrays.
+ */
+import { createRequire } from 'module';
+import * as path from 'path';
+import * as fs from 'fs';
+
+import { Real } from '../mathutil';
+import {
+    pairPosteriors as tsPairPosteriors,
+    PairPosteriorsResult as TsPairPosteriorsResult,
+} from '../fsa/pair_posteriors';
+import { buildPairHMMParams, forwardBackward } from '../fsa/pair_fb';
+import { newtonOnLogTau } from '../fsa/newton';
+import { distancesFromMSA, DistanceMatrix } from '../fsa/distance';
+import { bionj as tsBionj, BioNJResult } from '../fsa/bionj';
+import { fitchPresence } from '../fsa/fitch';
+import { sequenceAnnealing, AnnealingResult, PairPosterior } from '../fsa/amap';
+import { Tree, Node, BranchLengthMap, makeBranchKey } from '../tree';
+import { NodeNameMap } from '../msa';
+
+const nodeRequire = createRequire(import.meta.url);
+
+interface FsaPairPosteriorsResultWasm {
+    tau_star(): number;
+    log_z(): number;
+    log_z_init(): number;
+    match_post_is(): Uint32Array;
+    match_post_js(): Uint32Array;
+    match_post_ps(): Float64Array;
+    n_match_post(): number;
+    free?(): void;
+}
+
+interface FsaBionjResultWasm {
+    branch_endpoints(): Uint32Array;
+    branch_lengths(): Float64Array;
+    node_names_joined(): string;
+    n_branches(): number;
+    free?(): void;
+}
+
+interface FsaAmapResultWasm {
+    col_assignments_flat(): Uint32Array;
+    col_offsets(): Uint32Array;
+    n_cols(): number;
+    free?(): void;
+}
+
+interface FsaWasmModule {
+    fsa_pair_posteriors_wasm(
+        x: Uint32Array,
+        y: Uint32Array,
+        lambda: number,
+        mu: number,
+        r: number,
+        qsubFlat: Float64Array,
+        pi: Float64Array,
+        aSize: number,
+        tauInit: number,
+        threshold: number,
+        nNewtonIters: number,
+    ): FsaPairPosteriorsResultWasm | undefined;
+
+    fsa_pair_fb_logz_wasm(
+        x: Uint32Array,
+        y: Uint32Array,
+        lambda: number,
+        mu: number,
+        r: number,
+        tau: number,
+        qsubFlat: Float64Array,
+        pi: Float64Array,
+        aSize: number,
+        threshold: number,
+    ): number;
+
+    fsa_newton_log_tau_wasm(
+        lambda: number,
+        mu: number,
+        r: number,
+        tauInit: number,
+        qsubFlat: Float64Array,
+        nFlat: Float64Array,
+        wFlat: Float64Array,
+        aSize: number,
+        nIters: number,
+    ): number;
+
+    fsa_distances_from_msa_wasm(
+        sequencesFlat: Uint32Array,
+        seqOffsets: Uint32Array,
+        colAssignmentsFlat: Uint32Array,
+        colOffsets: Uint32Array,
+        nCols: number,
+        lambda: number,
+        mu: number,
+        r: number,
+        qsubFlat: Float64Array,
+        pi: Float64Array,
+        aSize: number,
+        tauInit: number,
+        nNewtonIters: number,
+    ): Float64Array;
+
+    fsa_bionj_wasm(
+        distancesFlat: Float64Array,
+        n: number,
+        taxonNamesJoined: string,
+    ): FsaBionjResultWasm | undefined;
+
+    fsa_fitch_presence_wasm(
+        treeEndpointsFlat: Uint32Array,
+        leafNodes: Uint32Array,
+        internalPostorder: Uint32Array,
+        root: number,
+        leafPresenceFlat: Uint8Array,
+        nCols: number,
+        nLeaves: number,
+        nNodes: number,
+    ): Uint8Array;
+
+    fsa_amap_wasm(
+        seqLengths: Uint32Array,
+        posteriorKeysFlat: Uint32Array,
+        posteriorLiLjFlat: Uint32Array,
+        matchOffsets: Uint32Array,
+        matchKeysFlat: Uint32Array,
+        matchProbsFlat: Float64Array,
+        gapFactor: number,
+        edgeWeightThreshold: number,
+    ): FsaAmapResultWasm | undefined;
+}
+
+let wasmModule: FsaWasmModule | null = null;
+let wasmTriedLoad = false;
+let forceTsFallback = false;
+
+export function setForceTsFallbackFsa(v: boolean): void { forceTsFallback = v; }
+
+function tryLoadWasm(): FsaWasmModule | null {
+    if (wasmTriedLoad) return wasmModule;
+    wasmTriedLoad = true;
+    try {
+        const here = path.dirname(new URL(import.meta.url).pathname);
+        const pkg = path.resolve(here, '../../rust/pkg/evolmoves.js');
+        if (!fs.existsSync(pkg)) return null;
+        wasmModule = nodeRequire(pkg) as FsaWasmModule;
+    } catch {
+        wasmModule = null;
+    }
+    return wasmModule;
+}
+
+export function fsaWasmAvailable(): boolean {
+    if (forceTsFallback) return false;
+    if (typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WASM === '1') return false;
+    return tryLoadWasm() !== null;
+}
+
+// ============================================================================
+// Pair posteriors: WASM-accelerated FB → NR → FB
+// ============================================================================
+
+export function pairPosteriorsWasm(args: {
+    X: number[];
+    Y: number[];
+    lambda: Real;
+    mu: Real;
+    r: Real;
+    Qsub: Real[][];
+    pi: Real[];
+    tauInit?: Real;
+    threshold?: Real;
+    nNewtonIters?: Real;
+}): TsPairPosteriorsResult {
+    const tauInit = args.tauInit ?? 1.0;
+    const threshold = args.threshold ?? 1e-2;
+    const nIters = (args.nNewtonIters ?? 5) as number;
+    if (!fsaWasmAvailable()) {
+        return tsPairPosteriors({ ...args, tauInit, threshold, nNewtonIters: nIters });
+    }
+    const mod = tryLoadWasm()!;
+    const A = args.pi.length;
+    const qsubFlat = new Float64Array(A * A);
+    for (let i = 0; i < A; i++)
+        for (let j = 0; j < A; j++)
+            qsubFlat[i * A + j] = args.Qsub[i][j];
+    const piArr = new Float64Array(args.pi);
+    const x = new Uint32Array(args.X);
+    const y = new Uint32Array(args.Y);
+    const res = mod.fsa_pair_posteriors_wasm(
+        x, y, args.lambda, args.mu, args.r, qsubFlat, piArr, A, tauInit, threshold, nIters,
+    );
+    if (!res) {
+        return tsPairPosteriors({ ...args, tauInit, threshold, nNewtonIters: nIters });
+    }
+    const is = res.match_post_is();
+    const js = res.match_post_js();
+    const ps = res.match_post_ps();
+    const matchPost = new Map<string, Real>();
+    for (let k = 0; k < is.length; k++) matchPost.set(`${is[k]},${js[k]}`, ps[k]);
+    const out: TsPairPosteriorsResult = {
+        matchPost,
+        tauStar: res.tau_star(),
+        logZ: res.log_z(),
+        logZInit: res.log_z_init(),
+    };
+    res.free?.();
+    return out;
+}
+
+// ============================================================================
+// Distances from MSA: WASM-accelerated
+// ============================================================================
+
+export function distancesFromMSAWasm(args: {
+    sequences: number[][];
+    colAssignments: number[][];
+    nCols: number;
+    lambda: Real;
+    mu: Real;
+    r: Real;
+    Qsub: Real[][];
+    pi: Real[];
+    tauInit?: Real;
+    nNewtonIters?: Real;
+}): DistanceMatrix {
+    const tauInit = args.tauInit ?? 1.0;
+    const nIters = (args.nNewtonIters ?? 5) as number;
+    if (!fsaWasmAvailable()) {
+        return distancesFromMSA({ ...args, tauInit, nNewtonIters: nIters });
+    }
+    const mod = tryLoadWasm()!;
+    const n = args.sequences.length;
+    const A = args.pi.length;
+
+    // CSR-flatten sequences and column assignments
+    const seqOffsets = new Uint32Array(n + 1);
+    const colOffsets = new Uint32Array(n + 1);
+    let cumSeq = 0, cumCol = 0;
+    for (let i = 0; i < n; i++) {
+        seqOffsets[i] = cumSeq;
+        colOffsets[i] = cumCol;
+        cumSeq += args.sequences[i].length;
+        cumCol += args.colAssignments[i].length;
+    }
+    seqOffsets[n] = cumSeq;
+    colOffsets[n] = cumCol;
+    const seqFlat = new Uint32Array(cumSeq);
+    const colFlat = new Uint32Array(cumCol);
+    for (let i = 0; i < n; i++) {
+        seqFlat.set(args.sequences[i], seqOffsets[i]);
+        colFlat.set(args.colAssignments[i], colOffsets[i]);
+    }
+    const qsubFlat = new Float64Array(A * A);
+    for (let i = 0; i < A; i++)
+        for (let j = 0; j < A; j++)
+            qsubFlat[i * A + j] = args.Qsub[i][j];
+    const piArr = new Float64Array(args.pi);
+
+    const dFlat = mod.fsa_distances_from_msa_wasm(
+        seqFlat, seqOffsets, colFlat, colOffsets, args.nCols,
+        args.lambda, args.mu, args.r, qsubFlat, piArr, A, tauInit, nIters,
+    );
+    const d: Real[][] = Array.from({ length: n }, () => new Array<Real>(n).fill(0));
+    for (let i = 0; i < n; i++)
+        for (let j = 0; j < n; j++)
+            d[i][j] = dFlat[i * n + j];
+    return { d, Qstar: d };
+}
+
+// ============================================================================
+// BioNJ: WASM-accelerated
+// ============================================================================
+
+export function bionjWasm(args: { distances: Real[][]; taxonNames: string[] }): BioNJResult {
+    if (!fsaWasmAvailable()) {
+        return tsBionj(args);
+    }
+    const mod = tryLoadWasm()!;
+    const n = args.distances.length;
+    const dFlat = new Float64Array(n * n);
+    for (let i = 0; i < n; i++)
+        for (let j = 0; j < n; j++)
+            dFlat[i * n + j] = args.distances[i][j];
+    const namesJoined = args.taxonNames.join('\n');
+    const res = mod.fsa_bionj_wasm(dFlat, n, namesJoined);
+    if (!res) return tsBionj(args);
+
+    const eps = res.branch_endpoints();
+    const bls = res.branch_lengths();
+    const tree: Tree = new Set();
+    const branchLengths: BranchLengthMap = new Map();
+    for (let k = 0; k < bls.length; k++) {
+        const lo = eps[k * 2], hi = eps[k * 2 + 1];
+        const key = makeBranchKey(lo, hi);
+        tree.add(key);
+        branchLengths.set(key, bls[k]);
+    }
+    const nodeToName = new Map<Node, string>();
+    const nameToNode = new Map<string, Node>();
+    const nameLines = res.node_names_joined().split('\n');
+    for (let nid = 0; nid < nameLines.length; nid++) {
+        if (nameLines[nid].length === 0) continue;
+        nodeToName.set(nid as Node, nameLines[nid]);
+        nameToNode.set(nameLines[nid], nid as Node);
+    }
+    res.free?.();
+    return { tree, branchLengths, nodeNames: { nodeToName, nameToNode } };
+}
+
+// ============================================================================
+// Fitch parsimony: WASM-accelerated
+// ============================================================================
+
+export function fitchPresenceWasm(args: {
+    leafPresence: boolean[][];
+    leafNodes: Node[];
+    internalNodes: Node[];
+    tree: Tree;
+    root: Node;
+}): { presence: boolean[][] } {
+    if (!fsaWasmAvailable()) {
+        return fitchPresence(args);
+    }
+    const mod = tryLoadWasm()!;
+    const nCols = args.leafPresence.length;
+    const nLeaves = args.leafNodes.length;
+
+    // n_nodes = max node id + 1
+    let maxId = args.root;
+    for (const n of args.leafNodes) if (n > maxId) maxId = n;
+    for (const n of args.internalNodes) if (n > maxId) maxId = n;
+    const nNodes = (maxId as number) + 1;
+
+    // Tree as flat endpoints
+    const endpoints = new Uint32Array(args.tree.size * 2);
+    let k = 0;
+    for (const b of args.tree) {
+        // Parse the packed BranchKey via dynamic import to avoid TS↔node circular imports.
+        // The branch key is `(min << 32) | max`; we use ts/tree's parseBranch helper.
+        const { parseBranch } = require('../tree');
+        const [lo, hi] = parseBranch(b);
+        endpoints[k * 2] = lo;
+        endpoints[k * 2 + 1] = hi;
+        k++;
+    }
+    const leafNodesU = new Uint32Array(args.leafNodes as unknown as number[]);
+    const internalsU = new Uint32Array(args.internalNodes as unknown as number[]);
+    const lp = new Uint8Array(nCols * nLeaves);
+    for (let c = 0; c < nCols; c++)
+        for (let li = 0; li < nLeaves; li++)
+            lp[c * nLeaves + li] = args.leafPresence[c][li] ? 1 : 0;
+
+    const out = mod.fsa_fitch_presence_wasm(
+        endpoints, leafNodesU, internalsU, args.root as number, lp, nCols, nLeaves, nNodes,
+    );
+    const presence: boolean[][] = Array.from({ length: nCols }, () => new Array<boolean>(nNodes).fill(false));
+    for (let c = 0; c < nCols; c++)
+        for (let n = 0; n < nNodes; n++)
+            presence[c][n] = out[c * nNodes + n] !== 0;
+    return { presence };
+}
+
+// ============================================================================
+// AMAP: WASM-accelerated
+// ============================================================================
+
+export function sequenceAnnealingWasm(args: {
+    seqLengths: number[];
+    pairPosteriors: Map<string, PairPosterior>;
+    gapFactor?: Real;
+    edgeWeightThreshold?: Real;
+}): AnnealingResult {
+    const gapFactor = args.gapFactor ?? 1.0;
+    const edgeWeightThreshold = args.edgeWeightThreshold ?? 0.0;
+    if (!fsaWasmAvailable()) {
+        return sequenceAnnealing(args);
+    }
+    const mod = tryLoadWasm()!;
+    const nSeqs = args.seqLengths.length;
+    const seqLengthsU = new Uint32Array(args.seqLengths);
+
+    // CSR pack the pair posteriors
+    const pairs: { i: number; j: number; li: number; lj: number; matches: [number, number, number][] }[] = [];
+    for (const [key, post] of args.pairPosteriors) {
+        const [ii, jj] = key.split(',').map(Number);
+        const m: [number, number, number][] = [];
+        for (const [mk, mp] of post.matches) {
+            const [a, b] = mk.split(',').map(Number);
+            m.push([a, b, mp]);
+        }
+        // TS PairPosterior uses Li/Lj (uppercase); Rust uses li/lj.
+        pairs.push({ i: ii, j: jj, li: post.Li, lj: post.Lj, matches: m });
+    }
+    const nPairs = pairs.length;
+    const posteriorKeys = new Uint32Array(nPairs * 2);
+    const posteriorLiLj = new Uint32Array(nPairs * 2);
+    const matchOffsets = new Uint32Array(nPairs + 1);
+    let totMatch = 0;
+    for (let p = 0; p < nPairs; p++) {
+        posteriorKeys[p * 2] = pairs[p].i;
+        posteriorKeys[p * 2 + 1] = pairs[p].j;
+        posteriorLiLj[p * 2] = pairs[p].li;
+        posteriorLiLj[p * 2 + 1] = pairs[p].lj;
+        matchOffsets[p] = totMatch;
+        totMatch += pairs[p].matches.length;
+    }
+    matchOffsets[nPairs] = totMatch;
+    const matchKeys = new Uint32Array(totMatch * 2);
+    const matchProbs = new Float64Array(totMatch);
+    let mi = 0;
+    for (const p of pairs) {
+        for (const [a, b, prob] of p.matches) {
+            matchKeys[mi * 2] = a;
+            matchKeys[mi * 2 + 1] = b;
+            matchProbs[mi] = prob;
+            mi++;
+        }
+    }
+
+    const res = mod.fsa_amap_wasm(
+        seqLengthsU, posteriorKeys, posteriorLiLj, matchOffsets, matchKeys, matchProbs,
+        gapFactor, edgeWeightThreshold,
+    );
+    if (!res) return sequenceAnnealing(args);
+    const flat = res.col_assignments_flat();
+    const offsets = res.col_offsets();
+    const colAssignments: number[][] = [];
+    for (let i = 0; i < nSeqs; i++) {
+        const start = offsets[i];
+        const end = offsets[i + 1];
+        const row: number[] = new Array(end - start);
+        for (let k = 0; k < row.length; k++) row[k] = flat[start + k];
+        colAssignments.push(row);
+    }
+    const nCols = res.n_cols();
+    res.free?.();
+    return { colAssignments, nCols };
+}
+
+// ============================================================================
+// Standalone helpers (logZ-only FB, NR-only).  Useful for tests and tools.
+// ============================================================================
+
+/** WASM-accelerated logZ from one FB pass at fixed τ.  TS fallback runs the
+ *  full TS FB and discards the count matrices. */
+export function pairFbLogZWasm(args: {
+    X: number[]; Y: number[];
+    lambda: Real; mu: Real; r: Real; tau: Real;
+    Qsub: Real[][]; pi: Real[];
+    threshold?: Real;
+}): Real {
+    const threshold = args.threshold ?? 1e-6;
+    if (!fsaWasmAvailable()) {
+        const params = buildPairHMMParams({ ...args });
+        return forwardBackward(args.X, args.Y, params, threshold).logZ;
+    }
+    const mod = tryLoadWasm()!;
+    const A = args.pi.length;
+    const qsubFlat = new Float64Array(A * A);
+    for (let i = 0; i < A; i++)
+        for (let j = 0; j < A; j++)
+            qsubFlat[i * A + j] = args.Qsub[i][j];
+    return mod.fsa_pair_fb_logz_wasm(
+        new Uint32Array(args.X), new Uint32Array(args.Y),
+        args.lambda, args.mu, args.r, args.tau,
+        qsubFlat, new Float64Array(args.pi), A, threshold,
+    );
+}
+
+/** WASM-accelerated NR on log(τ).  TS fallback delegates to `newtonOnLogTau`. */
+export function newtonOnLogTauWasm(args: {
+    lambda: Real; mu: Real; r: Real;
+    tauInit: Real;
+    Qsub: Real[][];
+    N: Real[][];   // 5×5
+    W: Real[][];   // A×A
+    nIters?: Real;
+}): Real {
+    const nIters = (args.nIters ?? 5) as number;
+    if (!fsaWasmAvailable()) {
+        return newtonOnLogTau({ ...args, nIters }).tau;
+    }
+    const mod = tryLoadWasm()!;
+    const A = args.W.length;
+    const qsubFlat = new Float64Array(A * A);
+    for (let i = 0; i < A; i++)
+        for (let j = 0; j < A; j++)
+            qsubFlat[i * A + j] = args.Qsub[i][j];
+    const nFlat = new Float64Array(25);
+    for (let i = 0; i < 5; i++)
+        for (let j = 0; j < 5; j++)
+            nFlat[i * 5 + j] = args.N[i][j];
+    const wFlat = new Float64Array(A * A);
+    for (let i = 0; i < A; i++)
+        for (let j = 0; j < A; j++)
+            wFlat[i * A + j] = args.W[i][j];
+    return mod.fsa_newton_log_tau_wasm(
+        args.lambda, args.mu, args.r, args.tauInit,
+        qsubFlat, nFlat, wFlat, A, nIters,
+    );
+}

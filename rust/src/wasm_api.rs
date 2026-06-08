@@ -19,10 +19,19 @@ use crate::envelope::{
     StatePathEnvelope, STATE_D,
 };
 use crate::felsenstein::{column_log_prob, column_log_profile_into, FelsensteinParams, FelsensteinScratch};
+use crate::fsa::amap::{sequence_annealing, AnnealingArgs, PairPosterior as FsaPairPost};
+use crate::fsa::bionj::bionj;
+use crate::fsa::distance::distances_from_msa;
+use crate::fsa::fitch::fitch_presence;
+use crate::fsa::newton::newton_on_log_tau;
+use crate::fsa::pair_fb::{build_pair_hmm_params, forward_backward};
+use crate::fsa::pair_posteriors::pair_posteriors;
 use crate::hmm::{LogProfile, LogTrans5};
 use crate::math::NEG_INF;
 use crate::smide::{SmideForwardBandCompact, SmideForwardMatrix};
+use crate::tree::{parse_branch, Tree, make_branch_key};
 use crate::triad_gap_block::{GapStateType, TriadGapBlockMatrix};
+use rustc_hash::FxHashMap;
 
 /// SMIDE log-Forward likelihood over a full (unbanded) envelope.
 ///
@@ -658,4 +667,405 @@ pub fn triad_gap_block_log_probs(
         .zip(s_queries.iter())
         .map(|(&d, &s)| dp.get_log_prob(d as usize, s as usize))
         .collect()
+}
+
+// ============================================================================
+// FSA initial-alignment pipeline — WASM bindings
+// ============================================================================
+//
+// The TS shim is in `ts/wasm/fsa-wasm.ts` (TS↔WASM-↔TS-fallback dispatcher).
+// Marshalling convention for the FSA bindings:
+//
+// - 2D `f64` matrices cross the boundary row-major (length = nrows * ncols).
+// - 5×5 transition-count matrices are flat length-25 row-major (state order
+//   S, M, I, D, E).
+// - Sequence/column lists cross as parallel `Uint32Array` flat buffer +
+//   `Uint32Array` of CSR-style offsets (one entry per sequence/column + a
+//   sentinel at `length` for the total).
+// - Sparse match posteriors are returned as 3 parallel arrays: `Uint32Array`
+//   of i-positions, `Uint32Array` of j-positions, `Float64Array` of probs.
+// - Tree topologies are returned as 2 parallel arrays: `Uint32Array` of
+//   branch endpoints (length = 2 * n_branches, [lo0,hi0,lo1,hi1,…]) +
+//   `Float64Array` of branch lengths (length = n_branches).
+//
+// Memory budget: the FSA hot path does FB → NR → FB.  The temporary
+// scratch is allocated on the Rust heap; we don't expose stateful structs
+// since the pipeline is one-shot per call.
+
+fn unpack_2d_row_major(buf: &[f64], nrows: usize, ncols: usize) -> Option<Vec<Vec<f64>>> {
+    if buf.len() != nrows * ncols { return None; }
+    Some((0..nrows).map(|i| buf[i * ncols..(i + 1) * ncols].to_vec()).collect())
+}
+
+/// Result of `fsa_pair_posteriors_wasm` — opaque WASM struct.  TS callers
+/// read scalars via getters and the sparse match posterior via the three
+/// `match_post_*` accessors (which return `Float64Array` / `Uint32Array`).
+#[wasm_bindgen]
+pub struct FsaPairPosteriorsResultWasm {
+    tau_star: f64,
+    log_z: f64,
+    log_z_init: f64,
+    is: Vec<u32>,
+    js: Vec<u32>,
+    ps: Vec<f64>,
+}
+
+#[wasm_bindgen]
+impl FsaPairPosteriorsResultWasm {
+    pub fn tau_star(&self) -> f64 { self.tau_star }
+    pub fn log_z(&self) -> f64 { self.log_z }
+    pub fn log_z_init(&self) -> f64 { self.log_z_init }
+    /// Sorted-ascending i-indices of the sparse posterior entries (1-indexed
+    /// residue position in X).
+    pub fn match_post_is(&self) -> Vec<u32> { self.is.clone() }
+    pub fn match_post_js(&self) -> Vec<u32> { self.js.clone() }
+    pub fn match_post_ps(&self) -> Vec<f64> { self.ps.clone() }
+    pub fn n_match_post(&self) -> u32 { self.is.len() as u32 }
+}
+
+/// FSA pair posteriors: FB → NR on log(τ) → FB.
+///
+/// Inputs:
+/// - `x`, `y`: alphabet-indexed sequences (length `lx`, `ly`).
+/// - `lambda`, `mu`, `r`: TKF92 parameters.
+/// - `qsub_flat`: row-major A×A rate matrix.
+/// - `pi`: equilibrium distribution of length `a_size`.
+/// - `tau_init`, `threshold`, `n_newton_iters`: FSA controls.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn fsa_pair_posteriors_wasm(
+    x: &[u32],
+    y: &[u32],
+    lambda: f64,
+    mu: f64,
+    r: f64,
+    qsub_flat: &[f64],
+    pi: &[f64],
+    a_size: usize,
+    tau_init: f64,
+    threshold: f64,
+    n_newton_iters: usize,
+) -> Option<FsaPairPosteriorsResultWasm> {
+    let qsub = unpack_2d_row_major(qsub_flat, a_size, a_size)?;
+    if pi.len() != a_size { return None; }
+    let res = pair_posteriors(
+        x, y, lambda, mu, r, &qsub, pi, tau_init, threshold, n_newton_iters,
+    );
+    // Sort sparse posterior by (i, j) for deterministic output.
+    let mut entries: Vec<(u32, u32, f64)> = res.match_post.iter()
+        .map(|(&(i, j), &p)| (i as u32, j as u32, p))
+        .collect();
+    entries.sort_by_key(|&(i, j, _)| (i, j));
+    let is: Vec<u32> = entries.iter().map(|&(i, _, _)| i).collect();
+    let js: Vec<u32> = entries.iter().map(|&(_, j, _)| j).collect();
+    let ps: Vec<f64> = entries.iter().map(|&(_, _, p)| p).collect();
+    Some(FsaPairPosteriorsResultWasm {
+        tau_star: res.tau_star,
+        log_z: res.log_z,
+        log_z_init: res.log_z_init,
+        is, js, ps,
+    })
+}
+
+/// One Forward-Backward pass at given τ — used by callers that already have
+/// a τ they want to score under.  Returns logZ as a scalar.  N + W matrices
+/// would require an additional struct (deferred).
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn fsa_pair_fb_logz_wasm(
+    x: &[u32],
+    y: &[u32],
+    lambda: f64,
+    mu: f64,
+    r: f64,
+    tau: f64,
+    qsub_flat: &[f64],
+    pi: &[f64],
+    a_size: usize,
+    threshold: f64,
+) -> f64 {
+    let qsub = match unpack_2d_row_major(qsub_flat, a_size, a_size) {
+        Some(q) => q,
+        None => return f64::NAN,
+    };
+    if pi.len() != a_size { return f64::NAN; }
+    let params = build_pair_hmm_params(lambda, mu, r, tau, &qsub, pi);
+    forward_backward(x, y, &params, threshold).log_z
+}
+
+/// Newton-Raphson on log(τ) standalone (no FB).  Caller supplies N and W.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn fsa_newton_log_tau_wasm(
+    lambda: f64,
+    mu: f64,
+    r: f64,
+    tau_init: f64,
+    qsub_flat: &[f64],
+    n_flat: &[f64],     // 5×5 row-major
+    w_flat: &[f64],     // A×A row-major
+    a_size: usize,
+    n_iters: usize,
+) -> f64 {
+    let qsub = match unpack_2d_row_major(qsub_flat, a_size, a_size) {
+        Some(q) => q,
+        None => return f64::NAN,
+    };
+    if n_flat.len() != 25 { return f64::NAN; }
+    let mut n: [[f64; 5]; 5] = [[0.0; 5]; 5];
+    for i in 0..5 { for j in 0..5 { n[i][j] = n_flat[i * 5 + j]; } }
+    let w = match unpack_2d_row_major(w_flat, a_size, a_size) {
+        Some(w) => w,
+        None => return f64::NAN,
+    };
+    newton_on_log_tau(lambda, mu, r, tau_init, &qsub, &n, &w, n_iters).tau
+}
+
+/// Distances from MSA: returns a flat `Float64Array` of length `n_seqs²`,
+/// row-major (`d[i][j] = out[i * n_seqs + j]`).  Symmetric, zero diagonal.
+///
+/// Inputs:
+/// - `sequences_flat`, `seq_offsets`: CSR-flattened input sequences.
+/// - `col_assignments_flat`, `col_offsets`: CSR-flattened column assignments.
+/// - `n_cols`: total number of MSA columns.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn fsa_distances_from_msa_wasm(
+    sequences_flat: &[u32],
+    seq_offsets: &[u32],
+    col_assignments_flat: &[u32],
+    col_offsets: &[u32],
+    n_cols: u32,
+    lambda: f64,
+    mu: f64,
+    r: f64,
+    qsub_flat: &[f64],
+    pi: &[f64],
+    a_size: usize,
+    tau_init: f64,
+    n_newton_iters: usize,
+) -> Vec<f64> {
+    let n_seqs = seq_offsets.len().saturating_sub(1);
+    if col_offsets.len() != seq_offsets.len() { return vec![]; }
+    if n_seqs == 0 { return vec![]; }
+    let qsub = match unpack_2d_row_major(qsub_flat, a_size, a_size) {
+        Some(q) => q,
+        None => return vec![f64::NAN; n_seqs * n_seqs],
+    };
+    if pi.len() != a_size { return vec![f64::NAN; n_seqs * n_seqs]; }
+    let mut sequences: Vec<Vec<u32>> = Vec::with_capacity(n_seqs);
+    let mut col_assignments: Vec<Vec<u32>> = Vec::with_capacity(n_seqs);
+    for i in 0..n_seqs {
+        let s0 = seq_offsets[i] as usize;
+        let s1 = seq_offsets[i + 1] as usize;
+        sequences.push(sequences_flat[s0..s1].to_vec());
+        let c0 = col_offsets[i] as usize;
+        let c1 = col_offsets[i + 1] as usize;
+        col_assignments.push(col_assignments_flat[c0..c1].to_vec());
+    }
+    let res = distances_from_msa(
+        &sequences, &col_assignments, n_cols,
+        lambda, mu, r, &qsub, pi, tau_init, n_newton_iters,
+    );
+    let mut out = vec![0.0_f64; n_seqs * n_seqs];
+    for i in 0..n_seqs {
+        for j in 0..n_seqs {
+            out[i * n_seqs + j] = res.d[i][j];
+        }
+    }
+    out
+}
+
+/// Result of `fsa_bionj_wasm` — opaque WASM struct.  Branches are flattened
+/// as `[lo0, hi0, lo1, hi1, …]`; branch lengths in same order.  Node names
+/// are returned via `node_names_flat` (concatenated null-terminated strings)
+/// and `node_name_offsets` (one entry per node + a sentinel at `length`).
+#[wasm_bindgen]
+pub struct FsaBionjResultWasm {
+    branch_endpoints: Vec<u32>,
+    branch_lengths: Vec<f64>,
+    // Node names returned as a single newline-separated string the TS shim
+    // splits — strings as a `Vec<String>` aren't directly supported by
+    // wasm-bindgen.  Index = node id.  Missing slots are empty lines.
+    node_names_joined: String,
+}
+
+#[wasm_bindgen]
+impl FsaBionjResultWasm {
+    pub fn branch_endpoints(&self) -> Vec<u32> { self.branch_endpoints.clone() }
+    pub fn branch_lengths(&self) -> Vec<f64> { self.branch_lengths.clone() }
+    pub fn node_names_joined(&self) -> String { self.node_names_joined.clone() }
+    pub fn n_branches(&self) -> u32 { self.branch_lengths.len() as u32 }
+}
+
+/// BioNJ: `distances_flat` is row-major `n × n`; `taxon_names_joined` is a
+/// newline-separated string of taxon labels (one per leaf, in input order).
+#[wasm_bindgen]
+pub fn fsa_bionj_wasm(
+    distances_flat: &[f64],
+    n: usize,
+    taxon_names_joined: &str,
+) -> Option<FsaBionjResultWasm> {
+    if distances_flat.len() != n * n { return None; }
+    let distances = unpack_2d_row_major(distances_flat, n, n)?;
+    let taxon_names: Vec<String> = taxon_names_joined.split('\n').map(|s| s.to_string()).collect();
+    if taxon_names.len() != n { return None; }
+    let res = bionj(&distances, &taxon_names);
+    // Branches as (lo, hi) sorted; branch lengths in same order.
+    let mut pairs: Vec<(u32, u32, f64)> = res.tree.iter().map(|&b| {
+        let (lo, hi) = parse_branch(b);
+        let bl = *res.branch_lengths.get(&b).unwrap();
+        (lo, hi, bl)
+    }).collect();
+    pairs.sort_by_key(|&(lo, hi, _)| (lo, hi));
+    let mut branch_endpoints = Vec::with_capacity(pairs.len() * 2);
+    let mut branch_lengths = Vec::with_capacity(pairs.len());
+    for (lo, hi, bl) in &pairs {
+        branch_endpoints.push(*lo);
+        branch_endpoints.push(*hi);
+        branch_lengths.push(*bl);
+    }
+    // Node names: by node id, ascending, joined with '\n'.  Missing ids are
+    // empty.
+    let max_id: u32 = res.node_names.node_to_name.keys().copied().max().unwrap_or(0);
+    let mut name_lines: Vec<String> = Vec::with_capacity((max_id + 1) as usize);
+    for i in 0..=max_id {
+        match res.node_names.node_to_name.get(&i) {
+            Some(name) => name_lines.push(name.clone()),
+            None => name_lines.push(String::new()),
+        }
+    }
+    Some(FsaBionjResultWasm {
+        branch_endpoints,
+        branch_lengths,
+        node_names_joined: name_lines.join("\n"),
+    })
+}
+
+/// Fitch parsimony: returns flat `Uint8Array` of length `n_cols * n_nodes`,
+/// row-major, where `1` = present, `0` = absent at that (column, node).
+///
+/// `tree_endpoints_flat` is `[lo0, hi0, lo1, hi1, …]`; `leaf_presence_flat`
+/// is `n_cols × n_leaves` row-major (1=present, 0=absent); `n_nodes` =
+/// `max(node_id) + 1`.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn fsa_fitch_presence_wasm(
+    tree_endpoints_flat: &[u32],
+    leaf_nodes: &[u32],
+    internal_postorder: &[u32],
+    root: u32,
+    leaf_presence_flat: &[u8],
+    n_cols: usize,
+    n_leaves: usize,
+    n_nodes: usize,
+) -> Vec<u8> {
+    if tree_endpoints_flat.len() % 2 != 0 {
+        return vec![0; n_cols * n_nodes];
+    }
+    if leaf_presence_flat.len() != n_cols * n_leaves {
+        return vec![0; n_cols * n_nodes];
+    }
+    if leaf_nodes.len() != n_leaves {
+        return vec![0; n_cols * n_nodes];
+    }
+    let mut tree = Tree::default();
+    for chunk in tree_endpoints_flat.chunks(2) {
+        tree.insert(make_branch_key(chunk[0], chunk[1]));
+    }
+    let leaf_presence: Vec<Vec<bool>> = (0..n_cols).map(|c| {
+        (0..n_leaves).map(|li| leaf_presence_flat[c * n_leaves + li] != 0).collect()
+    }).collect();
+    let leaf_nodes_vec: Vec<u32> = leaf_nodes.to_vec();
+    let internal_vec: Vec<u32> = internal_postorder.to_vec();
+    let res = fitch_presence(&leaf_presence, &leaf_nodes_vec, &internal_vec, &tree, root);
+    let mut out = vec![0u8; n_cols * n_nodes];
+    for col in 0..n_cols {
+        // res.presence is sized by max node id + 1; copy that prefix.
+        let width = res.presence[col].len().min(n_nodes);
+        for n_ in 0..width {
+            if res.presence[col][n_] { out[col * n_nodes + n_] = 1; }
+        }
+    }
+    out
+}
+
+/// Result of `fsa_amap_wasm` — opaque WASM struct.  Column assignments are
+/// returned via the same CSR-style packing the input uses (concatenated
+/// per-sequence column indices + offsets).  `n_cols` is the total number
+/// of columns in the produced MSA.
+#[wasm_bindgen]
+pub struct FsaAmapResultWasm {
+    col_assignments_flat: Vec<u32>,
+    col_offsets: Vec<u32>,
+    n_cols: u32,
+}
+
+#[wasm_bindgen]
+impl FsaAmapResultWasm {
+    pub fn col_assignments_flat(&self) -> Vec<u32> { self.col_assignments_flat.clone() }
+    pub fn col_offsets(&self) -> Vec<u32> { self.col_offsets.clone() }
+    pub fn n_cols(&self) -> u32 { self.n_cols }
+}
+
+/// AMAP sequence annealing.  The pair-posteriors input is in CSR form:
+/// `posterior_keys_flat` is `[i0, j0, i1, j1, …]` of sequence-pair keys,
+/// `posterior_lengths` is the parallel `(li, lj)` array,
+/// `match_keys_offsets` gives the start index in `match_keys_flat` /
+/// `match_probs_flat` for each pair (one entry per pair + a sentinel at
+/// `n_pairs`), and `match_keys_flat` is `[a0, b0, a1, b1, …]` of 1-indexed
+/// residue positions.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn fsa_amap_wasm(
+    seq_lengths: &[u32],
+    posterior_keys_flat: &[u32],    // [(i, j), ...] = pair sequence indices, lo<hi
+    posterior_li_lj_flat: &[u32],   // [(li, lj), ...] = per-pair sequence lengths
+    match_offsets: &[u32],          // length n_pairs + 1
+    match_keys_flat: &[u32],        // [(a, b), ...] = 1-indexed pair positions
+    match_probs_flat: &[f64],       // parallel array of probabilities
+    gap_factor: f64,
+    edge_weight_threshold: f64,
+) -> Option<FsaAmapResultWasm> {
+    let n_pairs = posterior_keys_flat.len() / 2;
+    if posterior_keys_flat.len() != n_pairs * 2 { return None; }
+    if posterior_li_lj_flat.len() != n_pairs * 2 { return None; }
+    if match_offsets.len() != n_pairs + 1 { return None; }
+    if match_keys_flat.len() != match_probs_flat.len() * 2 { return None; }
+    let seq_lengths_usize: Vec<usize> = seq_lengths.iter().map(|&v| v as usize).collect();
+    let mut pp: FxHashMap<(u32, u32), FsaPairPost> = FxHashMap::default();
+    for p in 0..n_pairs {
+        let i = posterior_keys_flat[p * 2];
+        let j = posterior_keys_flat[p * 2 + 1];
+        let li = posterior_li_lj_flat[p * 2] as usize;
+        let lj = posterior_li_lj_flat[p * 2 + 1] as usize;
+        let m0 = match_offsets[p] as usize;
+        let m1 = match_offsets[p + 1] as usize;
+        let mut matches: FxHashMap<(usize, usize), f64> = FxHashMap::default();
+        for k in m0..m1 {
+            let a = match_keys_flat[k * 2] as usize;
+            let b = match_keys_flat[k * 2 + 1] as usize;
+            matches.insert((a, b), match_probs_flat[k]);
+        }
+        pp.insert((i, j), FsaPairPost { li, lj, matches });
+    }
+    let res = sequence_annealing(AnnealingArgs {
+        seq_lengths: &seq_lengths_usize,
+        pair_posteriors: &pp,
+        gap_factor,
+        edge_weight_threshold,
+    });
+    // Flatten output CSR
+    let mut col_assignments_flat: Vec<u32> = Vec::new();
+    let mut col_offsets: Vec<u32> = Vec::with_capacity(seq_lengths.len() + 1);
+    col_offsets.push(0);
+    for row in &res.col_assignments {
+        col_assignments_flat.extend_from_slice(row);
+        col_offsets.push(col_assignments_flat.len() as u32);
+    }
+    Some(FsaAmapResultWasm {
+        col_assignments_flat,
+        col_offsets,
+        n_cols: res.n_cols,
+    })
 }

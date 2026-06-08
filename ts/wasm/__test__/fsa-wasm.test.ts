@@ -1,0 +1,241 @@
+/**
+ * TS ↔ WASM parity test: run each FSA module through both the TS
+ * reference and the WASM-accelerated path; assert results agree at
+ * `atol = 1e-9` for FB-derived scalars and 1e-12 for NR-derived τ.
+ *
+ * Skipped if the WASM artifact at `rust/pkg/evolmoves.js` is missing
+ * (e.g. fresh checkout before `wasm-pack build` has run).
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+
+import { pairPosteriors as tsPairPosteriors } from '../../fsa/pair_posteriors';
+import { buildPairHMMParams, forwardBackward } from '../../fsa/pair_fb';
+import { newtonOnLogTau } from '../../fsa/newton';
+import { distancesFromMSA } from '../../fsa/distance';
+import { bionj as tsBionj } from '../../fsa/bionj';
+import { fitchPresence } from '../../fsa/fitch';
+import { sequenceAnnealing, PairPosterior } from '../../fsa/amap';
+import { makeBranchKey, parseBranch, Tree, Node } from '../../tree';
+
+const WASM_PKG = path.resolve(__dirname, '../../../rust/pkg/evolmoves.js');
+const WASM_AVAILABLE = fs.existsSync(WASM_PKG);
+const maybeDescribe = WASM_AVAILABLE ? describe : describe.skip;
+
+// Toy parameter sets used across tests
+const Q_BIN = [[-1.0, 1.0], [1.0, -1.0]];
+const PI_BIN = [0.5, 0.5];
+const Q_DNA = (() => {
+    const s = 1.0 / 3.0;
+    return [
+        [-1.0, s, s, s],
+        [s, -1.0, s, s],
+        [s, s, -1.0, s],
+        [s, s, s, -1.0],
+    ];
+})();
+const PI_DNA = [0.25, 0.25, 0.25, 0.25];
+
+maybeDescribe('FSA WASM parity', () => {
+    let pairPosteriorsWasm: typeof import('../fsa-wasm').pairPosteriorsWasm;
+    let distancesFromMSAWasm: typeof import('../fsa-wasm').distancesFromMSAWasm;
+    let bionjWasm: typeof import('../fsa-wasm').bionjWasm;
+    let fitchPresenceWasm: typeof import('../fsa-wasm').fitchPresenceWasm;
+    let sequenceAnnealingWasm: typeof import('../fsa-wasm').sequenceAnnealingWasm;
+    let pairFbLogZWasm: typeof import('../fsa-wasm').pairFbLogZWasm;
+    let newtonOnLogTauWasm: typeof import('../fsa-wasm').newtonOnLogTauWasm;
+    let fsaWasmAvailable: typeof import('../fsa-wasm').fsaWasmAvailable;
+
+    beforeAll(async () => {
+        const shim = await import('../fsa-wasm');
+        pairPosteriorsWasm = shim.pairPosteriorsWasm;
+        distancesFromMSAWasm = shim.distancesFromMSAWasm;
+        bionjWasm = shim.bionjWasm;
+        fitchPresenceWasm = shim.fitchPresenceWasm;
+        sequenceAnnealingWasm = shim.sequenceAnnealingWasm;
+        pairFbLogZWasm = shim.pairFbLogZWasm;
+        newtonOnLogTauWasm = shim.newtonOnLogTauWasm;
+        fsaWasmAvailable = shim.fsaWasmAvailable;
+    });
+
+    test('WASM module loads', () => {
+        expect(fsaWasmAvailable()).toBe(true);
+    });
+
+    // -------- pair FB logZ --------
+
+    test.each([
+        { name: 'identical_bin', X: [0, 1, 0, 1, 1], Y: [0, 1, 0, 1, 1], tau: 0.5, Q: Q_BIN, pi: PI_BIN },
+        { name: 'diverged_dna', X: [0, 1, 2, 3, 0], Y: [3, 2, 1, 0, 1], tau: 1.2, Q: Q_DNA, pi: PI_DNA },
+    ])('pair FB logZ matches TS on $name', ({ X, Y, tau, Q, pi }) => {
+        const params = buildPairHMMParams({ lambda: 0.03, mu: 0.032, r: 0.65, tau, Qsub: Q, pi });
+        const tsZ = forwardBackward(X, Y, params, 1e-6).logZ;
+        const wZ = pairFbLogZWasm({ X, Y, lambda: 0.03, mu: 0.032, r: 0.65, tau, Qsub: Q, pi, threshold: 1e-6 });
+        expect(Math.abs(wZ - tsZ)).toBeLessThan(1e-9);
+    });
+
+    // -------- Newton on log(τ) --------
+
+    test('newton matches TS on basic 5-iter run', () => {
+        const N = [
+            [0, 1, 0, 0, 0],
+            [0, 3, 1, 0, 1],
+            [0, 1, 0, 0, 0],
+            [0, 0, 0, 0, 0],
+            [0, 0, 0, 0, 0],
+        ];
+        const W = [[2, 1], [1, 2]];
+        const tsTau = newtonOnLogTau({
+            lambda: 0.03, mu: 0.032, r: 0.65, tauInit: 1.0,
+            Qsub: Q_BIN, N, W, nIters: 5,
+        }).tau;
+        const wTau = newtonOnLogTauWasm({
+            lambda: 0.03, mu: 0.032, r: 0.65, tauInit: 1.0,
+            Qsub: Q_BIN, N, W, nIters: 5,
+        });
+        expect(Math.abs(wTau - tsTau)).toBeLessThan(1e-12);
+    });
+
+    // -------- pair posteriors (FB→NR→FB) --------
+
+    test.each([
+        { name: 'identical_bin', X: [0, 1, 0, 1, 0, 1], Y: [0, 1, 0, 1, 0, 1], Q: Q_BIN, pi: PI_BIN },
+        { name: 'diverged_dna', X: [0, 1, 2, 3, 0, 1], Y: [3, 2, 1, 0, 1, 2], Q: Q_DNA, pi: PI_DNA },
+    ])('pair posteriors match TS on $name', ({ X, Y, Q, pi }) => {
+        const ts = tsPairPosteriors({
+            X, Y, lambda: 0.03, mu: 0.032, r: 0.65,
+            Qsub: Q, pi, tauInit: 1.0, threshold: 1e-2, nNewtonIters: 5,
+        });
+        const w = pairPosteriorsWasm({
+            X, Y, lambda: 0.03, mu: 0.032, r: 0.65,
+            Qsub: Q, pi, tauInit: 1.0, threshold: 1e-2, nNewtonIters: 5,
+        });
+        expect(Math.abs(w.tauStar - ts.tauStar)).toBeLessThan(1e-12);
+        expect(Math.abs(w.logZ - ts.logZ)).toBeLessThan(1e-9);
+        expect(Math.abs(w.logZInit - ts.logZInit)).toBeLessThan(1e-9);
+        // Sparse match posterior: same keys and values
+        expect(w.matchPost.size).toBe(ts.matchPost.size);
+        for (const [k, p] of ts.matchPost) {
+            expect(w.matchPost.has(k)).toBe(true);
+            expect(Math.abs((w.matchPost.get(k) ?? -1) - p)).toBeLessThan(1e-9);
+        }
+    });
+
+    // -------- distance matrix --------
+
+    test('distance matrix matches TS on 3-seq DNA', () => {
+        const sequences = [[0, 1, 2, 3, 0], [0, 1, 2, 3, 1], [0, 2, 2, 3, 0]];
+        const col = [[0, 1, 2, 3, 4], [0, 1, 2, 3, 4], [0, 1, 2, 3, 4]];
+        const ts = distancesFromMSA({
+            sequences, colAssignments: col, nCols: 5,
+            lambda: 0.05, mu: 0.06, r: 0.55, Qsub: Q_DNA, pi: PI_DNA,
+            tauInit: 1.0, nNewtonIters: 5,
+        });
+        const w = distancesFromMSAWasm({
+            sequences, colAssignments: col, nCols: 5,
+            lambda: 0.05, mu: 0.06, r: 0.55, Qsub: Q_DNA, pi: PI_DNA,
+            tauInit: 1.0, nNewtonIters: 5,
+        });
+        for (let i = 0; i < 3; i++)
+            for (let j = 0; j < 3; j++)
+                expect(Math.abs(w.d[i][j] - ts.d[i][j])).toBeLessThan(1e-12);
+    });
+
+    // -------- BioNJ --------
+
+    test('BioNJ matches TS on 4-taxon cherry', () => {
+        const distances = [
+            [0.0, 0.1, 0.5, 0.5],
+            [0.1, 0.0, 0.5, 0.5],
+            [0.5, 0.5, 0.0, 0.1],
+            [0.5, 0.5, 0.1, 0.0],
+        ];
+        const taxonNames = ['A', 'B', 'C', 'D'];
+        const ts = tsBionj({ distances, taxonNames });
+        const w = bionjWasm({ distances, taxonNames });
+        // Branch sets equal
+        expect(w.tree.size).toBe(ts.tree.size);
+        for (const b of ts.tree) {
+            expect(w.tree.has(b)).toBe(true);
+            const tsBl = ts.branchLengths.get(b)!;
+            const wBl = w.branchLengths.get(b)!;
+            expect(Math.abs(wBl - tsBl)).toBeLessThan(1e-12);
+        }
+        // Node-name maps agree
+        for (const [node, name] of ts.nodeNames.nodeToName) {
+            expect(w.nodeNames.nodeToName.get(node)).toBe(name);
+        }
+    });
+
+    // -------- Fitch --------
+
+    test('Fitch presence matches TS on 2-cherry topology', () => {
+        const tree: Tree = new Set();
+        tree.add(makeBranchKey(0, 4));
+        tree.add(makeBranchKey(1, 4));
+        tree.add(makeBranchKey(4, 6));
+        tree.add(makeBranchKey(2, 5));
+        tree.add(makeBranchKey(3, 5));
+        tree.add(makeBranchKey(5, 6));
+        const leafNodes: Node[] = [0 as Node, 1 as Node, 2 as Node, 3 as Node];
+        const internalNodes: Node[] = [4 as Node, 5 as Node, 6 as Node];
+        const root = 6 as Node;
+        const leafPresence: boolean[][] = [
+            [true, true, false, false],
+            [false, false, true, true],
+            [true, false, true, false],
+        ];
+        const ts = fitchPresence({ leafPresence, leafNodes, internalNodes, tree, root });
+        const w = fitchPresenceWasm({ leafPresence, leafNodes, internalNodes, tree, root });
+        expect(w.presence.length).toBe(ts.presence.length);
+        for (let c = 0; c < ts.presence.length; c++) {
+            expect(w.presence[c].length).toBe(ts.presence[c].length);
+            for (let n = 0; n < ts.presence[c].length; n++) {
+                expect(w.presence[c][n]).toBe(ts.presence[c][n]);
+            }
+        }
+    });
+
+    // -------- AMAP --------
+
+    test('AMAP matches TS on identical 4-residue seqs', () => {
+        const matches = new Map<string, number>();
+        for (let k = 1; k <= 4; k++) matches.set(`${k},${k}`, 1.0);
+        const pp = new Map<string, PairPosterior>([['0,1', { Li: 4, Lj: 4, matches }]]);
+        const ts = sequenceAnnealing({ seqLengths: [4, 4], pairPosteriors: pp, gapFactor: 1.0 });
+        const w = sequenceAnnealingWasm({ seqLengths: [4, 4], pairPosteriors: pp, gapFactor: 1.0 });
+        expect(w.nCols).toBe(ts.nCols);
+        expect(w.colAssignments.length).toBe(ts.colAssignments.length);
+        for (let i = 0; i < ts.colAssignments.length; i++) {
+            expect(w.colAssignments[i].length).toBe(ts.colAssignments[i].length);
+            for (let k = 0; k < ts.colAssignments[i].length; k++) {
+                expect(w.colAssignments[i][k]).toBe(ts.colAssignments[i][k]);
+            }
+        }
+    });
+});
+
+// Smoke-check the shim's TS fallback when WASM is forced off
+describe('FSA WASM fallback to TS', () => {
+    test('pairPosteriorsWasm falls back when WASM disabled', async () => {
+        const shim = await import('../fsa-wasm');
+        shim.setForceTsFallbackFsa(true);
+        try {
+            const X = [0, 1, 0, 1];
+            const Y = [0, 1, 0, 1];
+            const ts = tsPairPosteriors({
+                X, Y, lambda: 0.03, mu: 0.032, r: 0.65,
+                Qsub: Q_BIN, pi: PI_BIN, tauInit: 1.0, threshold: 1e-2, nNewtonIters: 5,
+            });
+            const w = shim.pairPosteriorsWasm({
+                X, Y, lambda: 0.03, mu: 0.032, r: 0.65,
+                Qsub: Q_BIN, pi: PI_BIN, tauInit: 1.0, threshold: 1e-2, nNewtonIters: 5,
+            });
+            expect(w.tauStar).toBe(ts.tauStar);
+            expect(w.logZ).toBe(ts.logZ);
+            expect(w.matchPost.size).toBe(ts.matchPost.size);
+        } finally {
+            shim.setForceTsFallbackFsa(false);
+        }
+    });
+});
