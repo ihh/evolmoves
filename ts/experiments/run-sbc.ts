@@ -34,7 +34,8 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { parseNewick, Tree, Node, BranchLengthMap } from '../tree';
 import { NodeNameMap } from '../msa';
 import { MCMCMoveWeights } from '../mcmc-runner';
-import { GpuPolicy } from '../gpu-policy';
+import { GpuPolicy, validateGpuPolicy } from '../gpu-policy';
+import { setForwardThresholds, getForwardThresholds } from '../forward-thresholds';
 import {
     runSBC, fullSBCScalars, richScalars, defaultScalars,
     SBCConfig, SBCRankRecord, TruthSummary, ranksByScalar, histogramRanks, chiSquaredUniformity,
@@ -129,13 +130,19 @@ interface SBCRunConfig {
      *  path.  Used by the V1 linear-space integration check. */
     forwardMemoryBudget?: number;
 
-    /** Program-wide GPU policy (`'neither' | 'felsenstein' | 'both'`).  SBC runs a
-     *  swarm of replicate chains; the GPU can't be shared across them, so the
-     *  Forward stays on CPU.  Defaults to `'felsenstein'` for the campaign
-     *  (Forward CPU; Felsenstein/triad on GPU where a host exists).  Override
-     *  per-run with `EVOLMOVES_SBC_FORCE_CPU=0` (⇒ `'both'`) or set this field
-     *  explicitly (e.g. `'neither'` for a precision-uniform all-CPU shard). */
+    /** Program-wide GPU policy (`'neither' | 'felsenstein' | 'both'`).  Defaults
+     *  to `'both'` (use the GPU for all engines).  Choose `'felsenstein'` (Forward
+     *  on CPU; the lower-GPU-usage mode) or `'neither'` (all CPU) deliberately
+     *  when running a many-parallel-chains swarm on one box.  Override per-run with
+     *  `EVOLMOVES_GPU_POLICY=neither|felsenstein|both` or set this field. */
     gpuPolicy?: GpuPolicy;
+
+    /** Override the SMIDE Forward's GPU length threshold (`gpuMinGeoMean`,
+     *  √(Lx·Ly) ≥ cutoff) for this run.  Default (omitted) keeps the platform
+     *  default (200).  Set 0 to push the Forward onto the GPU at every size (e.g.
+     *  to benchmark Forward-on-GPU at sub-200 protein scales under `gpuPolicy:
+     *  'both'`).  Also settable via `EVOLMOVES_FORWARD_GPU_MIN_GEOMEAN`. */
+    forwardGpuMinGeoMean?: number;
 
     // Output
     histBins?: number; // defaults to 10
@@ -211,6 +218,12 @@ function parseTopology(newick: string): TopologyChoice {
     };
 }
 
+/** Read EVOLMOVES_GPU_POLICY (neither|felsenstein|both) if set & valid. */
+function envGpuPolicy(): GpuPolicy | undefined {
+    const v = process.env.EVOLMOVES_GPU_POLICY;
+    return v ? validateGpuPolicy(v as GpuPolicy) : undefined;
+}
+
 async function main() {
     const configPath = process.argv[2];
     if (!configPath) {
@@ -220,6 +233,17 @@ async function main() {
     const cfg: SBCRunConfig = JSON.parse(
         fs.readFileSync(path.resolve(configPath), 'utf-8'),
     );
+
+    // Optional SMIDE Forward GPU length-threshold override (benchmark/tuning):
+    // cfg.forwardGpuMinGeoMean, or EVOLMOVES_FORWARD_GPU_MIN_GEOMEAN.  Set 0 to
+    // push the Forward onto the GPU at every size.  The runner no longer touches
+    // gpuMinGeoMean, so this global persists for every chain.
+    const fwdMinEnv = process.env.EVOLMOVES_FORWARD_GPU_MIN_GEOMEAN;
+    const fwdMin = cfg.forwardGpuMinGeoMean
+        ?? (fwdMinEnv !== undefined && fwdMinEnv !== '' ? Number(fwdMinEnv) : undefined);
+    if (fwdMin !== undefined && Number.isFinite(fwdMin)) {
+        setForwardThresholds({ gpuMinGeoMean: fwdMin });
+    }
 
     const alphabet = resolveAlphabet(cfg.alphabet);
     const sub = cfg.subModel === 'lg'
@@ -354,10 +378,10 @@ async function main() {
         replicaLadder: cfg.replicaLadder,
         maxInternalSeqLenRatio: cfg.maxInternalSeqLenRatio,
         forwardMemoryBudget: cfg.forwardMemoryBudget,
-        // Campaign default 'felsenstein': Forward on CPU (a swarm can't share one
-        // GPU), Felsenstein/triad on GPU where a host exists.  EVOLMOVES_SBC_FORCE_CPU=0
-        // ⇒ 'both' (also try the Forward on GPU); or set cfg.gpuPolicy explicitly.
-        gpuPolicy: cfg.gpuPolicy ?? (process.env.EVOLMOVES_SBC_FORCE_CPU === '0' ? 'both' : 'felsenstein'),
+        // Default 'both' (GPU for all engines).  Opt DOWN to 'felsenstein'
+        // (Forward on CPU) or 'neither' (all CPU) deliberately for a
+        // many-parallel-chains swarm — via cfg.gpuPolicy or EVOLMOVES_GPU_POLICY.
+        gpuPolicy: cfg.gpuPolicy ?? envGpuPolicy() ?? 'both',
         skipRecords,
     };
 
@@ -367,7 +391,7 @@ async function main() {
     console.error(`# topologies = ${topologies.length}, totalBranchLength = ${cfg.totalBranchLength}`);
     console.error(`# treePrior = ${treePrior ? treePrior.name : 'none (improper)'}`);
     console.error(`# replicaLadder = ${cfg.replicaLadder ? JSON.stringify(cfg.replicaLadder) : 'none (single chain)'}`);
-    console.error(`# gpuPolicy = ${sbcConfig.gpuPolicy} (swarm ⇒ Forward on CPU; EVOLMOVES_SBC_FORCE_CPU=0 ⇒ both)`);
+    console.error(`# gpuPolicy = ${sbcConfig.gpuPolicy} (default both; EVOLMOVES_GPU_POLICY/cfg overrides) | forward gpuMinGeoMean = ${getForwardThresholds().gpuMinGeoMean}`);
     console.error(`# moveWeights = ${JSON.stringify(cfg.moveWeights)}`);
     console.error(`# shard ${cfg.shardIndex} / replicates [${start}, ${end}) of ${cfg.R_total}`);
     console.error(`# numIter=${cfg.numIterations} burnIn=${cfg.burnIn} thin=${cfg.thinning}`);
