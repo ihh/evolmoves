@@ -44,6 +44,7 @@ maybeDescribe('FSA WASM parity', () => {
     let sequenceAnnealingWasm: typeof import('../fsa-wasm').sequenceAnnealingWasm;
     let pairFbLogZWasm: typeof import('../fsa-wasm').pairFbLogZWasm;
     let forwardBackwardLinearSpaceWasm: typeof import('../fsa-wasm').forwardBackwardLinearSpaceWasm;
+    let forwardBackwardLinearSpaceAuto: typeof import('../fsa-wasm').forwardBackwardLinearSpaceAuto;
     let newtonOnLogTauWasm: typeof import('../fsa-wasm').newtonOnLogTauWasm;
     let fsaWasmAvailable: typeof import('../fsa-wasm').fsaWasmAvailable;
 
@@ -56,6 +57,7 @@ maybeDescribe('FSA WASM parity', () => {
         sequenceAnnealingWasm = shim.sequenceAnnealingWasm;
         pairFbLogZWasm = shim.pairFbLogZWasm;
         forwardBackwardLinearSpaceWasm = shim.forwardBackwardLinearSpaceWasm;
+        forwardBackwardLinearSpaceAuto = shim.forwardBackwardLinearSpaceAuto;
         newtonOnLogTauWasm = shim.newtonOnLogTauWasm;
         fsaWasmAvailable = shim.fsaWasmAvailable;
     });
@@ -113,6 +115,50 @@ maybeDescribe('FSA WASM parity', () => {
             Qsub: Q_DNA, pi: PI_DNA, threshold: 1e-2, budgetCells: Infinity, noTranspose: true,
         });
         expect(Math.abs(wRes.logZ - tsDense.logZ)).toBeLessThan(1e-12);
+    });
+
+    // -------- 3-tier auto dispatcher (WGSL > WASM > TS) --------
+
+    test('auto dispatcher returns a valid PairFBResult matching the CPU reference', async () => {
+        // f32-tolerant atol: WGSL may run when a device is present (Dawn /
+        // browser); WASM otherwise.  Both produce results within f32 +
+        // log-rescale tol of the f64 dense reference.
+        const X = [0, 1, 2, 3, 0, 1, 2, 3, 0, 1];
+        const Y = [0, 2, 1, 3, 0, 2, 3, 1, 0];
+        const params = buildPairHMMParams({ lambda: 0.03, mu: 0.032, r: 0.65, tau: 0.7, Qsub: Q_DNA, pi: PI_DNA });
+        const cpu = forwardBackward(X, Y, params, 1e-2);
+        const auto = await forwardBackwardLinearSpaceAuto({
+            X, Y, lambda: 0.03, mu: 0.032, r: 0.65, tau: 0.7,
+            Qsub: Q_DNA, pi: PI_DNA, threshold: 1e-2,
+        });
+        expect(Math.abs(auto.logZ - cpu.logZ)).toBeLessThan(5e-3);
+        // N shape and sum invariants hold under either tier.
+        expect(auto.N.length).toBe(5);
+        for (const row of auto.N) expect(row.length).toBe(5);
+        let sumW = 0, sumNm = 0;
+        for (let a = 0; a < PI_DNA.length; a++) for (let b = 0; b < PI_DNA.length; b++) sumW += auto.W[a][b];
+        for (let s = 0; s < 5; s++) sumNm += auto.N[s][1];
+        expect(Math.abs(sumW - sumNm)).toBeLessThan(5e-3);
+    });
+
+    test('auto dispatcher with EVOLMOVES_DISABLE_WGSL skips WGSL tier (WASM path)', async () => {
+        const prev = process.env.EVOLMOVES_DISABLE_WGSL;
+        process.env.EVOLMOVES_DISABLE_WGSL = '1';
+        try {
+            const X = [0, 1, 2, 3, 0, 2];
+            const Y = [0, 2, 1, 3, 1, 2, 0];
+            const params = buildPairHMMParams({ lambda: 0.03, mu: 0.032, r: 0.65, tau: 0.5, Qsub: Q_DNA, pi: PI_DNA });
+            const cpu = forwardBackward(X, Y, params, 1e-2);
+            const auto = await forwardBackwardLinearSpaceAuto({
+                X, Y, lambda: 0.03, mu: 0.032, r: 0.65, tau: 0.5,
+                Qsub: Q_DNA, pi: PI_DNA, threshold: 1e-2,
+            });
+            // With WGSL disabled the path is WASM (f64); should match much tighter.
+            expect(Math.abs(auto.logZ - cpu.logZ)).toBeLessThan(1e-9);
+        } finally {
+            if (prev === undefined) delete process.env.EVOLMOVES_DISABLE_WGSL;
+            else process.env.EVOLMOVES_DISABLE_WGSL = prev;
+        }
     });
 
     // -------- Newton on log(τ) --------
@@ -277,6 +323,32 @@ describe('FSA WASM fallback to TS', () => {
             expect(w.matchPost.size).toBe(ts.matchPost.size);
         } finally {
             shim.setForceTsFallbackFsa(false);
+        }
+    });
+});
+
+describe('FSA auto dispatcher (WGSL off, WASM off → TS fallback)', () => {
+    test('falls through WGSL→WASM→TS when both upper tiers are unavailable', async () => {
+        const shim = await import('../fsa-wasm');
+        const prevWgsl = process.env.EVOLMOVES_DISABLE_WGSL;
+        process.env.EVOLMOVES_DISABLE_WGSL = '1';
+        shim.setForceTsFallbackFsa(true);
+        try {
+            const X = [0, 1, 0, 1, 1];
+            const Y = [0, 1, 0, 1, 1];
+            const auto = await shim.forwardBackwardLinearSpaceAuto({
+                X, Y, lambda: 0.03, mu: 0.032, r: 0.65, tau: 0.5,
+                Qsub: [[-1.0, 1.0], [1.0, -1.0]], pi: [0.5, 0.5], threshold: 1e-2,
+            });
+            // TS f64 reference is exact: logZ must be finite and N/W shapes correct.
+            expect(Number.isFinite(auto.logZ)).toBe(true);
+            expect(auto.logZ).toBeLessThanOrEqual(0);
+            expect(auto.N.length).toBe(5);
+            expect(auto.W.length).toBe(2);
+        } finally {
+            shim.setForceTsFallbackFsa(false);
+            if (prevWgsl === undefined) delete process.env.EVOLMOVES_DISABLE_WGSL;
+            else process.env.EVOLMOVES_DISABLE_WGSL = prevWgsl;
         }
     });
 });
