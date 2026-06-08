@@ -1,0 +1,102 @@
+/**
+ * Program-wide GPU dispatch policy — ONE switch deciding which DP engines may
+ * use the GPU.
+ *
+ * Replaces the previous tangle of `forceCpuForward` (which only set
+ * `gpuMinGeoMean = Infinity`, and was *silently bypassed* by the linear-space
+ * Forward path — so a "forceCpuForward" run could still land the Forward on the
+ * GPU), plus three duplicated `EVOLMOVES_DISABLE_WGSL` env checks.  That mess
+ * made it impossible to cleanly benchmark Forward-on-GPU vs not; this single
+ * policy gives three well-defined points on one box.
+ *
+ *   - `'neither'`     — all CPU (WASM/TS).  No engine touches the GPU.
+ *   - `'felsenstein'` — Felsenstein (and the triad-gap block DP) may use the
+ *                       GPU; the SMIDE Forward stays on the CPU.
+ *   - `'both'`        — additionally the SMIDE Forward may use the GPU — still
+ *                       subject to its LENGTH THRESHOLD (`ForwardThresholds.
+ *                       gpuMinGeoMean`, √(Lx·Ly) ≥ cutoff) and the full-envelope
+ *                       capability gate.  (We will probably always want length
+ *                       thresholding on the Forward, but the crossover is still
+ *                       under investigation — hence a clean on/off here.)
+ *
+ * Triad-gap is grouped WITH Felsenstein: historically both were gated only by
+ * `EVOLMOVES_DISABLE_WGSL` (the Forward was the one with the separate, broken
+ * `forceCpuForward`).  If the triad-gap block ever wants to track the Forward
+ * instead, split it out here.
+ *
+ * Run-scoped, like `setForwardThresholds` / `setForwardMemoryBudget`: the MCMC
+ * runners snapshot the policy, apply `config.gpuPolicy`, and restore in a
+ * `finally`.
+ *
+ * `EVOLMOVES_DISABLE_WGSL=1` survives as the single GLOBAL ops/test kill-switch:
+ * when set it forces the effective policy to `'neither'` regardless of what was
+ * configured.  It is the env-level override; `setGpuPolicy` is the programmatic
+ * control.
+ */
+
+export type GpuPolicy = 'neither' | 'felsenstein' | 'both';
+
+export const GPU_POLICIES: readonly GpuPolicy[] = ['neither', 'felsenstein', 'both'];
+
+/** Library default.  Faithful to the pre-refactor *intent*: the GPU is eligible
+ *  (subject to per-engine thresholds) unless a caller opts out.  The SBC swarm
+ *  harness overrides this to `'felsenstein'` (Forward forced to CPU — a swarm of
+ *  small chains can't beat N CPU cores with one shared GPU). */
+const DEFAULT_POLICY: GpuPolicy = 'both';
+
+let current: GpuPolicy = DEFAULT_POLICY;
+
+/** True when the global env kill-switch is set (forces `'neither'`). */
+function wgslGloballyDisabled(): boolean {
+    return typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WGSL === '1';
+}
+
+/** The active policy, honouring the global kill-switch. */
+export function getGpuPolicy(): GpuPolicy {
+    return wgslGloballyDisabled() ? 'neither' : current;
+}
+
+/** Set the program-wide policy.  Run-scoped: callers that change it for a region
+ *  should snapshot via {@link getGpuPolicyRaw} and restore in a `finally`. */
+export function setGpuPolicy(p: GpuPolicy): void {
+    current = validateGpuPolicy(p);
+}
+
+/** The configured policy IGNORING the env kill-switch — for snapshot/restore so a
+ *  `finally` puts back exactly what was set, not the env-masked value. */
+export function getGpuPolicyRaw(): GpuPolicy {
+    return current;
+}
+
+/** Restore the library default. */
+export function resetGpuPolicy(): void {
+    current = DEFAULT_POLICY;
+}
+
+/** Validate / normalise a policy string that may have come from a JSON config. */
+export function validateGpuPolicy(p: GpuPolicy): GpuPolicy {
+    if (p !== 'neither' && p !== 'felsenstein' && p !== 'both') {
+        throw new Error(
+            `invalid gpuPolicy: ${JSON.stringify(p)} (expected 'neither' | 'felsenstein' | 'both')`);
+    }
+    return p;
+}
+
+// --- per-engine derived gates (the dispatchers consult these) ---------------
+
+/** Forward DP on GPU?  Only under `'both'` (still length-thresholded + full-
+ *  envelope by the dispatcher). */
+export function forwardGpuEnabled(): boolean {
+    return getGpuPolicy() === 'both';
+}
+
+/** Felsenstein on GPU?  Under `'felsenstein'` or `'both'` (still subject to the
+ *  dispatcher's workload heuristic). */
+export function felsensteinGpuEnabled(): boolean {
+    return getGpuPolicy() !== 'neither';
+}
+
+/** Triad-gap block DP on GPU?  Grouped with Felsenstein. */
+export function triadGapGpuEnabled(): boolean {
+    return getGpuPolicy() !== 'neither';
+}

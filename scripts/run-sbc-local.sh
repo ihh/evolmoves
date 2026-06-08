@@ -20,16 +20,20 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-# GPU policy (opt-in CPU-lock).  This fan-out does NOT force WGSL off.  Where the
-# node has a Dawn adapter (e.g. Ada) the Felsenstein/triad-gap kernels offload to
-# the otherwise-idle GPU (appears help-or-neutral); plain `npx tsx` (Lambda) has
-# no adapter so everything runs CPU/WASM regardless.  To FORCE all-CPU — for
-# precision-uniform shards, or a small-VRAM card at OOM risk under N processes —
-# `export EVOLMOVES_DISABLE_WGSL=1` before launching.  (NB: config.forceCpuForward
-# gates ONLY the SMIDE Forward, not Felsenstein/triad — see
-# doc handoff / memory forcecpu-vs-disable-wgsl.)  To actually ENGAGE the GPU on a
-# box that needs the wrapper, launch under `node-gpu --import tsx` (TODO: make the
-# launcher configurable; currently hardcoded to `npx tsx`).
+# GPU policy.  ONE program-wide knob (config `gpuPolicy`, or the env shims below)
+# decides which DP engines may use the GPU:
+#   'neither'     — all CPU (WASM/TS).
+#   'felsenstein' — Felsenstein + triad-gap on GPU; SMIDE Forward on CPU.
+#   'both'        — + the Forward on GPU (still length-thresholded by gpuMinGeoMean).
+# The SBC launcher (run-sbc.ts) DEFAULTS to 'felsenstein': a swarm can't share one
+# GPU for the per-iter-hot Forward, but Felsenstein/triad offload is help-or-neutral
+# where a Dawn adapter exists.  Clean per-box benchmark points (same reps, one box):
+#   'neither'     :  export EVOLMOVES_DISABLE_WGSL=1   (or config gpuPolicy:"neither")
+#   'felsenstein' :  (default)
+#   'both'        :  export EVOLMOVES_SBC_FORCE_CPU=0  (or config gpuPolicy:"both")
+# NB plain `npx tsx` (Lambda) has no Dawn adapter, so everything runs CPU/WASM
+# regardless of policy; to ENGAGE the GPU launch under `node-gpu --import tsx` (set
+# SBC_LAUNCHER).  EVOLMOVES_DISABLE_WGSL=1 is the global hard kill (forces 'neither').
 
 CONFIG_NAME="${1:?usage: run-sbc-local.sh <config-name> <start> <end> <outdir> [concurrency]}"
 START="${2:?need start shard index}"

@@ -12,6 +12,7 @@ import * as fs from 'fs';
 
 import { Real } from '../mathutil';
 import { PairHMMStateType } from '../hmm';
+import { triadGapGpuEnabled } from '../gpu-policy';
 
 const nodeRequire = createRequire(import.meta.url);
 
@@ -97,9 +98,11 @@ export function makeTriadGapBlockMatrixWasm(
 
 /**
  * Async variant of `makeTriadGapBlockMatrixWasm` (#157 + #160).
- * Tries WGSL > WASM > TS.  WGSL gate: workload-size heuristic in
- * `gapBlockForwardWebGPU` (currently `(dMax+1) × (sMax+1) ≥ 256`).
- * Opt out via `EVOLMOVES_DISABLE_WGSL=1`.
+ * Tries WGSL > WASM > TS.  WGSL fires only when the program-wide GPU policy
+ * enables it (`triadGapGpuEnabled()`, grouped with Felsenstein: `'felsenstein'`
+ * or `'both'`); the per-call workload heuristic (`(dMax+1) × (sMax+1) ≥ 256`)
+ * then lives in `gapBlockForwardWebGPU`.  `EVOLMOVES_DISABLE_WGSL=1` is the
+ * global kill (see gpu-policy).
  */
 export async function makeTriadGapBlockMatrixWasmAsync(
     tLog: Real[][],
@@ -107,9 +110,7 @@ export async function makeTriadGapBlockMatrixWasmAsync(
     dMax: number,
     sMax: number,
 ): Promise<WasmTriadGapBlockMatrix | null> {
-    const wgslDisabled = typeof process !== 'undefined'
-        && process.env.EVOLMOVES_DISABLE_WGSL === '1';
-    if (!wgslDisabled) {
+    if (triadGapGpuEnabled()) {
         try {
             const { gapBlockForwardWebGPU } = await import('../webgpu/dispatchers/gap-block');
             const wgslResult = await gapBlockForwardWebGPU(tLog, stateTypes, dMax, sMax);

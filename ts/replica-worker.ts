@@ -132,7 +132,7 @@ function buildSubConfig(label: number, totalIterDone: number, block: number): As
         maxSeqLength: bc.maxSeqLength,
         maxWallClockSeconds: bc.maxWallClockSeconds,
         forwardMemoryBudget: bc.forwardMemoryBudget,
-        forceCpuForward: true,  // N rungs share cores; never the GPU
+        gpuPolicy: 'neither',  // N rungs share cores; never the GPU
     };
 }
 

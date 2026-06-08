@@ -39,6 +39,7 @@ import { TKF92JointPairHMM } from '../tkf';
 import { PairwiseAlignment } from '../pairalign';
 import { MakeEnvelope, PairwiseEnvelopeCoordinates } from '../history';
 import { getForwardThresholds } from '../forward-thresholds';
+import { forwardGpuEnabled } from '../gpu-policy';
 
 const nodeRequire = createRequire(import.meta.url);
 
@@ -380,10 +381,12 @@ async function makeLinSpaceForwardAsync(
 }
 
 /** Async variant of `makeSmideForward` that tries WGSL > WASM > TS.
- *  WGSL only fires when (a) `EVOLMOVES_DISABLE_WGSL` is unset, (b)
- *  envelope is full (K=∞, envCoords=null), and (c) the workload meets
- *  a minimum-length threshold to amortise dispatch overhead.
- *  See `webgpu-port.md §8` for the heuristic.
+ *  WGSL only fires when (a) the program-wide GPU policy enables the Forward
+ *  (`forwardGpuEnabled()`, i.e. `'both'`; `EVOLMOVES_DISABLE_WGSL=1` forces it
+ *  off), (b) the envelope is full (K=∞, envCoords=null), and (c) the workload
+ *  meets the length threshold √(Lx·Ly) ≥ `gpuMinGeoMean` to amortise dispatch
+ *  overhead.  This `useGpu` decision is applied uniformly to the threshold AND
+ *  linear-space paths.  See `webgpu-port.md §8` for the heuristic.
  *
  *  All callers from sync mcmc.ts code can use `makeSmideForward` (sync,
  *  WASM-default).  New async-runner code paths use this. */
@@ -403,16 +406,21 @@ export async function makeSmideForwardAsync(
     // lanes, but LOSES narrow bands (idle lanes + dispatch overhead), where the
     // WASM band-compact is fastest.  So: full ⇒ GPU-eligible; banded/local ⇒ CPU.
     const isFull = K === Infinity && envCoords === null;
-    const wgslDisabled = typeof process !== 'undefined'
-        && process.env.EVOLMOVES_DISABLE_WGSL === '1';
-    const gpuEligible = !wgslDisabled && isFull;
     const th = getForwardThresholds();
+    // Program-wide GPU policy ('both' ⇒ Forward may use the GPU), AND the
+    // capability gate (the GPU SMIDE kernels are full-envelope only — banded/
+    // local always fall to the WASM band-compact), AND the length threshold.
+    // Computed ONCE and applied to BOTH the linear-space and the threshold paths
+    // below — closing the old gap where a finite forwardMemoryBudget routed the
+    // Forward to the GPU regardless of the size gate (the forceCpuForward bypass).
+    const geoMean = Math.sqrt(Lx * Ly);
+    const useGpu = isFull && forwardGpuEnabled() && geoMean >= th.gpuMinGeoMean;
 
     // (1) Explicit linear-space opt-in: a finite forwardMemoryBudget forces the
     // rolling-strip path with that base case, regardless of size or device.
     if (Number.isFinite(memoryBudget)) {
         const env = MakeEnvelope(Lx, Ly, jointHMM, guidepair, K, envCoords);
-        return makeLinSpaceForwardAsync(jointHMM, x, y, env, memoryBudget, gpuEligible);
+        return makeLinSpaceForwardAsync(jointHMM, x, y, env, memoryBudget, useGpu);
     }
 
     // (2) Auto memory threshold: a quadratic DP larger than the platform's cell
@@ -423,16 +431,15 @@ export async function makeSmideForwardAsync(
     // sampleAsync/scoreAsync pair the proposal kernels consume), else the sync
     // CPU/TS LinearSpaceBackedForward.
     const cellCount = (Lx + 1) * (Ly + 1);
-    const cellLimit = gpuEligible ? th.gpuQuadraticCellLimit : th.cpuQuadraticCellLimit;
+    const cellLimit = useGpu ? th.gpuQuadraticCellLimit : th.cpuQuadraticCellLimit;
     if (cellCount > cellLimit) {
         const env = MakeEnvelope(Lx, Ly, jointHMM, guidepair, K, envCoords);
-        return makeLinSpaceForwardAsync(jointHMM, x, y, env, th.linSpaceBaseCaseCells, gpuEligible);
+        return makeLinSpaceForwardAsync(jointHMM, x, y, env, th.linSpaceBaseCaseCells, useGpu);
     }
 
     // (3) Full envelope on GPU: row-scan (short) vs anti-diagonal (long), gated
     // by the geometric-mean GPU-eligibility threshold.
-    const geoMean = Math.sqrt(Lx * Ly);
-    if (gpuEligible && geoMean >= th.gpuMinGeoMean) {
+    if (useGpu) {
         try {
             const { smideForwardWebGPU, smideForwardAntidiagWebGPU } = await import('../webgpu/dispatchers/smide');
             const dispatch = geoMean >= th.rowscanAntidiagGeoMean
