@@ -1,6 +1,6 @@
 # Lambda status
 
-_Last updated: 2026-06-08T17:15Z (Phase V gate CLOSED; M1 in progress)_
+_Last updated: 2026-06-08 (Phase V gate CLOSED; M1 COMPLETE)_
 
 ## Phase V gate CLOSED — V1–V5 all pass  (2026-06-08)
 
@@ -13,12 +13,25 @@ _Last updated: 2026-06-08T17:15Z (Phase V gate CLOSED; M1 in progress)_
 - **V5 PASS** — `npm run test:gpu` 16/16 on Lambda's 2080 Ti this session.
 - So **V1–V5 all green ⇒ Phase M unblocked.** Ada owns **M2** (replica-ladder
   protein; switching the recovery harness `runMCMC`→`runMCMCAsync` for GPU).
-- **M1 (mine, in progress):** convergence-diagnostic upgrades in `diagnostics.ts`
+- **M1 (mine, COMPLETE):** convergence-diagnostic upgrades in `diagnostics.ts`
   — Vats–Knudson R̂_L (lugsail batch means, single-chain), lugsail ESS, Geweke,
   auto-burn-in, distance/alignment/topology-trace ESS, and `convergenceReport`
-  (per-scalar R̂+ESS aggregator). Validated `diagnostics-m1.test.ts` 15/15.
-  Commits `2baa26e`/`62c2d16`/`8821e07`. REMAINING: `--auto-burn-in` CLI flag;
-  fixture validation (converged DNA κ=0.98 vs non-converged bimodal).
+  (per-scalar R̂+ESS aggregator). Validated `diagnostics-m1.test.ts` 15/15
+  (synthetic estimators) + `_stat_m1_fixture_validation.test.ts` 3/3 (the SAME
+  estimators on real runner traces: convergenceReport on real logL, topology/
+  alignment-trace ESS on real History objects, Geweke+autoBurnIn removing a real
+  within-chain transient). Commits `2baa26e`/`62c2d16`/`8821e07` + this session.
+  - **`--auto-burn-in` CLI flag** (`ts/cli/evolmoves.ts`): post-run Geweke-based
+    burn-in detection on the thinned logL trace; cuts the trace output and feeds
+    `convergenceReport` (verbose prints VK R̂ + Geyer/lugsail ESS + Geweke). Wired
+    purely as a post-run op on the returned trace — **no runner-call-site change**
+    (no collision with Ada's `runMCMCAsync` edits). `cli.test.ts` 17/17.
+  - **Empirical finding for M3:** on short real chains, **R̂classical and lugsail
+    ESS discriminate non-convergence sharply, but R̂VK is conservative** — its
+    lugsail batch-means variance dampens autocorrelated within-chain wandering, so
+    it departs from 1 only when chain *means* genuinely separate. Prefer
+    R̂classical for between-chain stop-criteria at small n; trust R̂VK's single-
+    chain ESS for the M3 ESS_LL/sec figure of merit.
 - **GPU dispatch** (this session): `forceCpuForward`→`gpuPolicy`
   (`neither|felsenstein|both`, default `both`); the `gpuMinGeoMean` length cutoff
   was **abolished** (policy-driven). Swarm Forward crossover ≈√(Lx·Ly)=160

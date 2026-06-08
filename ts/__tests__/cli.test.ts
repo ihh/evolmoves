@@ -184,4 +184,50 @@ describe('evolmoves CLI', () => {
         expect(stderr).toContain('adjusted delrate');
         expect(stderr).toContain('TKF92 requires lambda < mu');
     });
+
+    it('--help lists --auto-burn-in', () => {
+        const { stdout } = runCLI(['--help']);
+        expect(stdout).toContain('--auto-burn-in');
+    });
+
+    it('--auto-burn-in detects a burn-in prefix and cuts the trace to match', () => {
+        const traceFile = tmpFile('.tsv');
+        try {
+            const { stdout, stderr } = runCLI([
+                '-i', STK_FILE, '-m', MODEL_FILE,
+                '-n', '100', '-t', '5', '-s', '42',
+                '--auto-burn-in', '--trace', traceFile,
+            ]);
+            // stderr reports the cut as "discarding first <cut> of <total> thinned records"
+            const m = stderr.match(/Auto burn-in: discarding first (\d+) of (\d+) thinned records/);
+            expect(m).not.toBeNull();
+            const cut = parseInt(m![1], 10), total = parseInt(m![2], 10);
+            expect(total).toBe(20);                       // 100 iterations / 5 thinning
+            expect(cut).toBeGreaterThanOrEqual(0);
+            expect(cut).toBeLessThanOrEqual(total);
+            // the trace file holds exactly the post-cut records (+ header row)
+            const lines = fs.readFileSync(traceFile, 'utf-8').trim().split('\n');
+            expect(lines.length).toBe(1 + (total - cut));
+            // first kept record's iteration = (cut + 1) * thinning
+            if (cut < total) {
+                expect(parseInt(lines[1].split('\t')[0], 10)).toBe((cut + 1) * 5);
+            }
+            // output is still valid Stockholm
+            expect(stdout).toContain('# STOCKHOLM 1.0');
+        } finally {
+            if (fs.existsSync(traceFile)) fs.unlinkSync(traceFile);
+        }
+    });
+
+    it('--verbose prints the convergence (Vats-Knudson R-hat + ESS) report', () => {
+        const { stderr } = runCLI([
+            '-i', STK_FILE, '-m', MODEL_FILE,
+            '-n', '100', '-t', '5', '-v',
+        ]);
+        expect(stderr).toContain('Convergence (log-likelihood');
+        expect(stderr).toContain('R-hat (Vats-Knudson)');
+        expect(stderr).toContain('ESS (Geyer)');
+        expect(stderr).toContain('ESS (lugsail)');
+        expect(stderr).toContain('Geweke z');
+    });
 });

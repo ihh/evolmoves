@@ -22,7 +22,10 @@ import { MCMCMoveWeights } from '../mcmc-runner';
 import { runMCMCAsync, AsyncMCMCConfig } from '../mcmc-runner-async';
 import { makeTKFLogLikelihood } from '../mcmc';
 import { GetTreeNodes } from '../tree';
-import { treeHeight, totalTreeLength, totalAlignmentLength } from '../diagnostics';
+import {
+    treeHeight, totalTreeLength, totalAlignmentLength,
+    autoBurnIn, convergenceReport,
+} from '../diagnostics';
 
 // ============================================================
 // Model loading
@@ -129,6 +132,7 @@ program
     .option('-s, --seed <n>', 'Random seed', '42')
     .option('-t, --thinning <n>', 'Record trace every N iterations', '10')
     .option('-b, --burn-in <n>', 'Discard first N iterations as burn-in (output uses post-burn-in state)', '0')
+    .option('--auto-burn-in', 'Auto-detect burn-in from the log-likelihood trace (Geweke-based) and discard it from trace output + diagnostics (applied on top of any fixed --burn-in)')
 
     // Move weights
     .option('--weight-align <w>', 'Weight for subtree realignment moves', '5')
@@ -159,6 +163,7 @@ program
         const burnIn = parseInt(opts.burnIn, 10);
         const quiet = !!opts.quiet;
         const verbose = !!opts.verbose;
+        const autoBurn = !!opts.autoBurnIn;
 
         const moveWeights: MCMCMoveWeights = {
             alignSubtree: parseFloat(opts.weightAlign),
@@ -243,12 +248,33 @@ program
         const result = await runMCMCAsync(initialHistory, config);
         const elapsed = Date.now() - startTime;
 
+        // Auto burn-in: detect a stationarity cut on the thinned log-likelihood
+        // trace (Geweke-based) and discard the pre-cut records from the trace
+        // output + diagnostics.  Operates purely on the returned trace, so it
+        // adds no runner coupling; `abCut` is a record index into the thinned
+        // arrays (0 = keep everything).  Stacks on top of any fixed --burn-in.
+        let abCut = 0;
+        if (autoBurn) {
+            const ab = autoBurnIn(result.logLikelihoodThinned);
+            abCut = Math.min(ab.burnIn, result.logLikelihoodThinned.length);
+            if (!quiet) {
+                const iterAtCut = (abCut + 1) * thinning + burnIn;
+                process.stderr.write(
+                    `Auto burn-in: discarding first ${abCut} of ` +
+                    `${result.logLikelihoodThinned.length} thinned records ` +
+                    `(post-cut chain starts at iteration ${iterAtCut}); ` +
+                    `Geweke z=${ab.z.toFixed(3)}, stationary=${ab.stationary}` +
+                    `${ab.stationary ? '' : ' (no stationary cut found — used 10% fallback)'}\n`
+                );
+            }
+        }
+
         // Write trace.  Diagnostic fields (treeHeight, totalTreeLength,
         // alignmentLength) are computed from sampledHistories at thinned
         // records; distance fields stay zero (CLI has no
         // referenceHistory plumbing, matching prior behaviour).
         if (traceStream) {
-            for (let i = 0; i < result.sampledHistories.length; i++) {
+            for (let i = abCut; i < result.sampledHistories.length; i++) {
                 const h = result.sampledHistories[i];
                 writeTraceRow(
                     traceStream,
@@ -300,6 +326,25 @@ program
                 );
             }
             process.stderr.write('\n');
+        }
+
+        // Convergence diagnostics (verbose): single-chain R̂ + ESS on the
+        // post-burn-in thinned log-likelihood trace.  R̂ is Vats–Knudson
+        // (single-chain-capable); classical Gelman–Rubin is NaN for one chain.
+        // ESS is in thinned-record units.
+        if (verbose) {
+            const post = result.logLikelihoodThinned.slice(abCut);
+            if (post.length >= 8) {
+                const c = convergenceReport({ logLikelihood: [post] }).logLikelihood;
+                process.stderr.write('Convergence (log-likelihood, post-burn-in, record units):\n');
+                process.stderr.write(`  samples            ${c.n}\n`);
+                process.stderr.write(`  R-hat (Vats-Knudson) ${c.rHatVK.toFixed(4)}\n`);
+                process.stderr.write(`  ESS (Geyer)        ${c.essGeyer.toFixed(1)}\n`);
+                process.stderr.write(`  ESS (lugsail)      ${c.essLugsail.toFixed(1)}\n`);
+                process.stderr.write(`  Geweke z           ${c.geweke.z.toFixed(3)} (stationary=${c.geweke.stationary})\n\n`);
+            } else {
+                process.stderr.write(`Convergence: only ${post.length} post-burn-in records (need >=8 for diagnostics)\n\n`);
+            }
         }
 
         // Output Stockholm
