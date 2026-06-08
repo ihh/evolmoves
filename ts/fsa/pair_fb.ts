@@ -301,9 +301,14 @@ export function forwardBackward(
 // nucleotide / amino-acid model: JC, K2P, F81, HKY, GTR, JTT, WAG, LG).
 
 const STATES_VEC: [number, number, number, number, number] = [0, 1, 2, 3, 4];
-type StateRow = Real[];
+/** A `(Ly+1)·5` row of log F or B values.  Exported so the WGSL dispatcher
+ *  can feed GPU-computed boundary rows back into the CPU base case. */
+export type StateRow = Real[];
 
-interface FBLinCtx {
+/** Shared context for the linear-space FB.  Holds the precomputed
+ *  log-emission tables and log-χ.  Exported so the WGSL dispatcher can
+ *  build one and pass it to {@link fbBaseCase}. */
+export interface FBLinCtx {
   X: number[];
   Y: number[];
   Lx: number;
@@ -369,7 +374,7 @@ function propagateForwardI(ctx: FBLinCtx, row: StateRow[]): void {
  * logEmitI[j] + row[j+1][I])` for j < Ly.  All M/D transitions out of
  * row Lx are impossible (i+1 > Lx).
  */
-function buildBoundaryB_atLastRow(ctx: FBLinCtx): StateRow[] {
+export function buildBoundaryB_atLastRow(ctx: FBLinCtx): StateRow[] {
   const row = emptyRow(ctx.Ly);
   const Ly = ctx.Ly;
   const logChi = ctx.logChi;
@@ -467,8 +472,12 @@ function stripBackward(ctx: FBLinCtx, i0: number, i1: number, Bi1: StateRow[]): 
  * Materialise the full FB on a small strip [i0..i1] and aggregate
  * contributions into the running N / W / matchPost accumulators.  Allocates
  * O((i1-i0+1) · Ly · 5) scratch — bounded by `budgetCells` at the call site.
+ *
+ * Exported so async dispatchers (WGSL, future WASM-async) that handle the
+ * D&C recursion themselves can delegate the leaf strip's full FB pass + N/W
+ * aggregation to the same CPU code path used internally.
  */
-function fbBaseCase(
+export function fbBaseCase(
   ctx: FBLinCtx,
   i0: number, i1: number,
   Fi0: StateRow[], Bi1: StateRow[],
@@ -605,7 +614,7 @@ function fbRecurse(
  * Build the F-boundary at row 0: F[0][0][S] = 0; F[0][j][I] for j ≥ 1
  * propagated via the within-row I-recurrence; all other entries NEG_INF.
  */
-function buildBoundaryF_atFirstRow(ctx: FBLinCtx): StateRow[] {
+export function buildBoundaryF_atFirstRow(ctx: FBLinCtx): StateRow[] {
   const row = emptyRow(ctx.Ly);
   row[0][S] = 0;
   propagateForwardI(ctx, row);
@@ -684,6 +693,19 @@ export interface ForwardBackwardLinearSpaceOpts {
  * applied to N or W.  Given identical (X, Y, params, threshold), the two
  * functions return identical results up to f64 floating-point noise.
  */
+/** Build the {@link FBLinCtx} shared between every strip/base-case call
+ *  for a single (X, Y, params) triple — precomputes log-emission tables
+ *  and log-χ in f64.  Exported so async dispatchers (e.g. WGSL) can
+ *  reuse the same context. */
+export function buildFBLinCtx(X: number[], Y: number[], params: PairHMMParams): FBLinCtx {
+  const Lx = X.length, Ly = Y.length, A = params.pi.length;
+  const logEmitI: Real[] = Y.map(y => Math.log(params.pi[y]));
+  const logEmitD: Real[] = X.map(x => Math.log(params.pi[x]));
+  const logEmitM: Real[][] = X.map(x => Y.map(y => Math.log(params.pi[x] * params.P[x][y])));
+  const logChi: Real[][] = params.chi.map(row => row.map(v => v > 0 ? Math.log(v) : NEG_INF));
+  return { X, Y, Lx, Ly, A, logChi, logEmitM, logEmitI, logEmitD };
+}
+
 export function forwardBackwardLinearSpace(
   X: number[],
   Y: number[],
@@ -702,12 +724,7 @@ export function forwardBackwardLinearSpace(
   const A = params.pi.length;
   const budgetCells = opts.budgetCells ?? Math.max(256, 8 * (Ly + 1));
 
-  const logEmitI: Real[] = Y.map(y => Math.log(params.pi[y]));
-  const logEmitD: Real[] = X.map(x => Math.log(params.pi[x]));
-  const logEmitM: Real[][] = X.map(x => Y.map(y => Math.log(params.pi[x] * params.P[x][y])));
-  const logChi: Real[][] = params.chi.map(row => row.map(v => v > 0 ? Math.log(v) : NEG_INF));
-
-  const ctx: FBLinCtx = { X, Y, Lx, Ly, A, logChi, logEmitM, logEmitI, logEmitD };
+  const ctx = buildFBLinCtx(X, Y, params);
 
   const F0 = buildBoundaryF_atFirstRow(ctx);
   const BL = buildBoundaryB_atLastRow(ctx);
