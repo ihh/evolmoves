@@ -110,6 +110,42 @@ async function main() {
     console.log(`Stratified by signal (threshold mean_seq_len ≥ ${SIGNAL_THRESHOLD}):`);
     group('has_signal', hasSignal);
     group('low_signal', lowSignal);
+
+    // Replica diagnostics, when present.  These come per-chain (each chain runs
+    // a full ladder); the aggregation here averages over replicates and chains.
+    const firstWithReplica = result.replicates.find(r => r.swapStatsAvg.length > 0);
+    if (firstWithReplica) {
+        console.log('');
+        console.log('Replica diagnostics — averaged over chains × replicates:');
+        // Swap acceptance per pair.
+        const nPairs = firstWithReplica.swapStatsAvg.length;
+        console.log('  Swap acceptance per adjacent rung pair:');
+        for (let p = 0; p < nPairs; p++) {
+            const rates = result.replicates
+                .filter(r => r.swapStatsAvg.length > p)
+                .map(r => r.swapStatsAvg[p].meanRate)
+                .filter(x => Number.isFinite(x));
+            const m = meanSE(rates);
+            const Tlo = firstWithReplica.swapStatsAvg[p].T_sub_lo;
+            const Thi = firstWithReplica.swapStatsAvg[p].T_sub_hi;
+            const targetHit = m.mean >= 0.15 && m.mean <= 0.35 ? '  [in 15-35% target]' : '';
+            console.log(`    pair ${p} (T_sub ${Tlo} ↔ ${Thi}): ${(m.mean * 100).toFixed(1)}% ± ${(m.se * 100).toFixed(1)}% ` +
+                        `(n=${m.n})${targetHit}`);
+        }
+        // Per-rung length diagnostics.
+        const nRungs = firstWithReplica.perRungAvg.length;
+        console.log('  Per-rung max-branch & max-internal-seq-len (mean of per-iter max, max overall):');
+        for (let ri = 0; ri < nRungs; ri++) {
+            const T = firstWithReplica.perRungAvg[ri];
+            const mmb = meanSE(result.replicates.map(r => r.perRungAvg[ri]?.meanMaxBranch).filter(x => Number.isFinite(x)));
+            const mxb = meanSE(result.replicates.map(r => r.perRungAvg[ri]?.maxMaxBranch).filter(x => Number.isFinite(x)));
+            const mil = meanSE(result.replicates.map(r => r.perRungAvg[ri]?.meanInternalSeqLen).filter(x => Number.isFinite(x)));
+            console.log(`    rung ${ri} (T_sub=${T.T_sub}, T_ind=${T.T_indel}): ` +
+                        `meanMaxBr=${mmb.mean.toFixed(2)}±${mmb.se.toFixed(2)} ` +
+                        `maxMaxBr=${mxb.mean.toFixed(2)}±${mxb.se.toFixed(2)} ` +
+                        `meanIntLen=${mil.mean.toFixed(0)}±${mil.se.toFixed(0)}`);
+        }
+    }
 }
 
 main().catch(e => { console.error(e); process.exit(1); });

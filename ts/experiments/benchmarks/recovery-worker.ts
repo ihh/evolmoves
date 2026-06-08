@@ -16,7 +16,7 @@ import * as path from 'path';
 import { watchParent } from '../parent-watchdog';
 import { seededRNG } from '../../rng';
 import { sampleUniformSimplex } from '../../mathutil';
-import { BranchLengthMap, BranchKey } from '../../tree';
+import { BranchLengthMap, BranchKey, parseBranch } from '../../tree';
 import { History, BuildMSA } from '../../history';
 import { MSAColumn } from '../../msa';
 import { AsyncMCMCConfig, runMCMCAsync, resumeMCMCAsync } from '../../mcmc-runner-async';
@@ -109,9 +109,21 @@ async function main(): Promise<void> {
     const useReplica = !!tempsField && (
         Array.isArray(tempsField) ? tempsField.length > 1 : tempsField.sub.length > 1
     );
+    let swapStatsOut: { pair: number; T_sub_lo: number; T_sub_hi: number; accepted: number; proposed: number; rate: number }[] = [];
+    let perRungOut: { rung: number; T_sub: number; T_indel: number; meanMaxBranch: number; maxMaxBranch: number; meanInternalSeqLen: number; maxInternalSeqLen: number }[] = [];
     if (useReplica) {
         if (config.swapInterval === undefined || config.swapInterval <= 0) {
             throw new Error('temperatures requires swapInterval > 0');
+        }
+        if (!Number.isFinite(config.maxBranchLength ?? Infinity)) {
+            // Already finite — fine
+        }
+        if (config.maxBranchLength === undefined) {
+            throw new Error(
+                'Replica configs (temperatures set) require an explicit `maxBranchLength` '
+                + '— without it, the hot rung at high T_sub flattens the substitution target '
+                + 'and TreeScaling drives branch lengths to numerically pathological values. '
+                + 'Set maxBranchLength to ~10× treeHeight (generous but bounded).');
         }
         const replicaConfig: ReplicaMCMCAsyncConfig = {
             seed: mcmcSeed,
@@ -138,6 +150,50 @@ async function main(): Promise<void> {
             ? await resumeReplicaMCMCAsync(snapshotPath, replicaConfig)
             : await runReplicaMCMCAsync(chainInit, replicaConfig);
         samples = result.coldResult.sampledHistories;
+        // Surface per-pair swap acceptance + per-rung length stats so the
+        // F-phase can verify the ladder is actually working as intended.
+        const Tsub_ = Array.isArray(tempsField) ? tempsField : tempsField!.sub;
+        const Tind_ = Array.isArray(tempsField) ? tempsField : tempsField!.indel;
+        swapStatsOut = result.swapStats.map((s, idx) => ({
+            pair: s.i,
+            T_sub_lo: Tsub_[s.i],
+            T_sub_hi: Tsub_[s.i + 1],
+            accepted: s.accepted,
+            proposed: s.proposed,
+            rate: s.proposed > 0 ? s.accepted / s.proposed : NaN,
+        }));
+        perRungOut = result.allResults.map((acc, idx) => {
+            const hists = acc.sampledHistories;
+            // Per-iteration: max internal branch + max internal seq length.
+            const maxBrPerIter: number[] = [];
+            const maxIntLenPerIter: number[] = [];
+            for (const h of hists) {
+                let mb = 0; for (const t of h.branchLength.values()) if (t > mb) mb = t;
+                maxBrPerIter.push(mb);
+                let mil = 0;
+                for (const [n, L] of h.seqLen.entries()) {
+                    // internals have degree >= 2 (tree-internal); leaves degree 1
+                    let deg = 0;
+                    for (const bk of h.tree) {
+                        const [u, v] = parseBranch(bk);
+                        if (u === n || v === n) deg++;
+                    }
+                    if (deg >= 2 && L > mil) mil = L;
+                }
+                maxIntLenPerIter.push(mil);
+            }
+            const meanOf = (xs: number[]) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN;
+            const maxOf  = (xs: number[]) => xs.length ? Math.max(...xs) : NaN;
+            return {
+                rung: idx,
+                T_sub: Tsub_[idx],
+                T_indel: Tind_[idx],
+                meanMaxBranch: meanOf(maxBrPerIter),
+                maxMaxBranch:  maxOf(maxBrPerIter),
+                meanInternalSeqLen: meanOf(maxIntLenPerIter),
+                maxInternalSeqLen:  maxOf(maxIntLenPerIter),
+            };
+        });
     } else {
         const mcmcConfig: AsyncMCMCConfig = {
             seed: mcmcSeed,
@@ -211,6 +267,9 @@ async function main(): Promise<void> {
         ess,
         branchSamplesAtTruthTopology,
         columnKeys,
+        // Replica-only diagnostics: empty arrays for single-chain runs.
+        swapStats: swapStatsOut,
+        perRung: perRungOut,
     };
     fs.writeFileSync(outputPath, JSON.stringify(output));
 }
