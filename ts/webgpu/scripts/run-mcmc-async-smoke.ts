@@ -14,7 +14,7 @@ import { seededRNG } from '../../rng';
 import { runMCMCAsync, resumeMCMCAsync } from '../../mcmc-runner-async';
 import { runReplicaMCMCAsync } from '../../replica-mcmc-async';
 import { isValidHistory } from '../../history';
-import { getForwardThresholds } from '../../forward-thresholds';
+import { getGpuPolicyRaw } from '../../gpu-policy';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -259,26 +259,26 @@ async function main(): Promise<void> {
     console.log(`  replica: 3 chains, ${totalSwapProposed} swap attempts; cold AS=${coldAccepted}/${coldProposed}`);
     console.log(`    swap stats: ${replicaResult.swapStats.map(s => `${s.i}↔${s.i+1}: ${s.accepted}/${s.proposed}`).join(', ')}`);
 
-    // #20 forceCpuForward exercise: a run with forceCpuForward:true must run
-    // end-to-end and restore the global GPU-eligibility threshold afterward
-    // (the finally in runMCMCAsync).  On a GPU box this also routes the Forward
-    // to WASM; here we assert the plumbing is alive + leak-free.
-    const thBefore = getForwardThresholds().gpuMinGeoMean;
+    // gpuPolicy exercise: a run with gpuPolicy:'neither' must run end-to-end and
+    // restore the program-wide policy afterward (the finally in runMCMCAsync).
+    // 'neither' also routes every engine to CPU; here we assert the plumbing is
+    // alive + leak-free.
+    const policyBefore = getGpuPolicyRaw();
     const cpuForced = await runMCMCAsync(initialHistory, {
         seed: 700, numIter: 20, moveWeights: asOnlyWeights,
         asExpansionProb: 0.6, bandWidth: 12, params, maxInternalSeqLenRatio: 4,
-        forceCpuForward: true,
+        gpuPolicy: 'neither',
     });
-    const thAfter = getForwardThresholds().gpuMinGeoMean;
-    if (thAfter !== thBefore) {
-        console.error(`FAIL: forceCpuForward did not restore gpuMinGeoMean (${thBefore} → ${thAfter})`);
+    const policyAfter = getGpuPolicyRaw();
+    if (policyAfter !== policyBefore) {
+        console.error(`FAIL: gpuPolicy not restored (${policyBefore} → ${policyAfter})`);
         process.exit(1);
     }
     if (!isValidHistory(cpuForced.finalHistory)) {
-        console.error('FAIL: forceCpuForward run produced invalid final history');
+        console.error('FAIL: gpuPolicy:neither run produced invalid final history');
         process.exit(1);
     }
-    console.log(`  forceCpuForward: ran + restored gpuMinGeoMean=${thAfter}`);
+    console.log(`  gpuPolicy: ran 'neither' + restored '${policyAfter}'`);
 
     console.log('PASS: runMCMCAsync runs end-to-end with valid trajectories');
     process.exit(0);

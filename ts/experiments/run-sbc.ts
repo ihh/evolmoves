@@ -34,6 +34,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { parseNewick, Tree, Node, BranchLengthMap } from '../tree';
 import { NodeNameMap } from '../msa';
 import { MCMCMoveWeights } from '../mcmc-runner';
+import { GpuPolicy } from '../gpu-policy';
 import {
     runSBC, fullSBCScalars, richScalars, defaultScalars,
     SBCConfig, SBCRankRecord, TruthSummary, ranksByScalar, histogramRanks, chiSquaredUniformity,
@@ -128,11 +129,13 @@ interface SBCRunConfig {
      *  path.  Used by the V1 linear-space integration check. */
     forwardMemoryBudget?: number;
 
-    /** Force every chain's SMIDE Forward onto the CPU (WASM/TS).  SBC runs a
-     *  swarm of replicate chains; the GPU can't be shared across them, so CPU
-     *  parallelism wins.  Defaults to TRUE for the campaign (override per-run
-     *  with `EVOLMOVES_SBC_FORCE_CPU=0`, or set this field explicitly). */
-    forceCpuForward?: boolean;
+    /** Program-wide GPU policy (`'neither' | 'felsenstein' | 'both'`).  SBC runs a
+     *  swarm of replicate chains; the GPU can't be shared across them, so the
+     *  Forward stays on CPU.  Defaults to `'felsenstein'` for the campaign
+     *  (Forward CPU; Felsenstein/triad on GPU where a host exists).  Override
+     *  per-run with `EVOLMOVES_SBC_FORCE_CPU=0` (⇒ `'both'`) or set this field
+     *  explicitly (e.g. `'neither'` for a precision-uniform all-CPU shard). */
+    gpuPolicy?: GpuPolicy;
 
     // Output
     histBins?: number; // defaults to 10
@@ -351,9 +354,10 @@ async function main() {
         replicaLadder: cfg.replicaLadder,
         maxInternalSeqLenRatio: cfg.maxInternalSeqLenRatio,
         forwardMemoryBudget: cfg.forwardMemoryBudget,
-        // Campaign default: force CPU (swarm of chains can't share one GPU).
-        // Opt out with EVOLMOVES_SBC_FORCE_CPU=0, or set cfg.forceCpuForward.
-        forceCpuForward: cfg.forceCpuForward ?? (process.env.EVOLMOVES_SBC_FORCE_CPU !== '0'),
+        // Campaign default 'felsenstein': Forward on CPU (a swarm can't share one
+        // GPU), Felsenstein/triad on GPU where a host exists.  EVOLMOVES_SBC_FORCE_CPU=0
+        // ⇒ 'both' (also try the Forward on GPU); or set cfg.gpuPolicy explicitly.
+        gpuPolicy: cfg.gpuPolicy ?? (process.env.EVOLMOVES_SBC_FORCE_CPU === '0' ? 'both' : 'felsenstein'),
         skipRecords,
     };
 
@@ -363,7 +367,7 @@ async function main() {
     console.error(`# topologies = ${topologies.length}, totalBranchLength = ${cfg.totalBranchLength}`);
     console.error(`# treePrior = ${treePrior ? treePrior.name : 'none (improper)'}`);
     console.error(`# replicaLadder = ${cfg.replicaLadder ? JSON.stringify(cfg.replicaLadder) : 'none (single chain)'}`);
-    console.error(`# forceCpuForward = ${sbcConfig.forceCpuForward} (swarm ⇒ CPU; override EVOLMOVES_SBC_FORCE_CPU=0)`);
+    console.error(`# gpuPolicy = ${sbcConfig.gpuPolicy} (swarm ⇒ Forward on CPU; EVOLMOVES_SBC_FORCE_CPU=0 ⇒ both)`);
     console.error(`# moveWeights = ${JSON.stringify(cfg.moveWeights)}`);
     console.error(`# shard ${cfg.shardIndex} / replicates [${start}, ${end}) of ${cfg.R_total}`);
     console.error(`# numIter=${cfg.numIterations} burnIn=${cfg.burnIn} thin=${cfg.thinning}`);

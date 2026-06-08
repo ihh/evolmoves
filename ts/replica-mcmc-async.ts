@@ -21,6 +21,7 @@ import { Integer, Real } from './mathutil';
 import { History } from './history';
 import { TKF92Params } from './tkf';
 import { makeTKFLogLikelihoodComponents } from './mcmc';
+import { GpuPolicy } from './gpu-policy';
 import {
     runMCMCAsync, AsyncMCMCConfig, AsyncMCMCResult,
 } from './mcmc-runner-async';
@@ -45,10 +46,10 @@ export interface ReplicaMCMCAsyncConfig {
     /** #174: SMIDE Forward memory budget, forwarded to each chain. See
      *  `AsyncMCMCConfig.forwardMemoryBudget`. */
     forwardMemoryBudget?: number;
-    /** Force the SMIDE Forward onto the CPU for every rung (swarm workloads).
-     *  Forwarded to each rung's `runMCMCAsync`.  See
-     *  `AsyncMCMCConfig.forceCpuForward`. */
-    forceCpuForward?: boolean;
+    /** Program-wide GPU policy for every rung (swarm workloads typically pin the
+     *  Forward to CPU via `'felsenstein'`/`'neither'`).  Forwarded to each rung's
+     *  `runMCMCAsync`.  See `AsyncMCMCConfig.gpuPolicy`. */
+    gpuPolicy?: GpuPolicy;
     /** #21: number of ladder rungs to run concurrently between swap attempts.
      *  `1` (default) = the historical SERIAL path, byte-for-byte unchanged.
      *  `> 1` fans the rungs across persistent `worker_threads` (model (b):
@@ -258,7 +259,7 @@ function buildRungSubConfig(
         proposeEnvCoords: config.proposeEnvCoords,
         logEnvCoordsProposalProb: config.logEnvCoordsProposalProb,
         forwardMemoryBudget: config.forwardMemoryBudget,
-        forceCpuForward: config.forceCpuForward,
+        gpuPolicy: config.gpuPolicy,
     };
 }
 

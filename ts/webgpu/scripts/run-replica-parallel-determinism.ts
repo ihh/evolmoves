@@ -126,7 +126,7 @@ async function runScenario(sc: Scenario): Promise<string[]> {
         temperatures: sc.temperatures,
         swapInterval: sc.swapInterval,
         alphabet: DNA_ALPHABET,
-        forceCpuForward: true,
+        gpuPolicy: 'neither',
         maxInternalSeqLenRatio: 3,
     };
 

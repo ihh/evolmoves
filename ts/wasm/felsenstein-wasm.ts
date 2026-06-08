@@ -31,6 +31,7 @@ import { ColumnNodes } from '../msa';
 import { RateMatrix } from '../submat';
 import { MSAColumn, ColumnResidues } from '../msa';
 import { Real } from '../mathutil';
+import { felsensteinGpuEnabled } from '../gpu-policy';
 
 const nodeRequire = createRequire(import.meta.url);
 
@@ -413,8 +414,10 @@ export function felsensteinMSALogProfile(
 
 /**
  * Async variant of `felsensteinMSALogLikelihood`.  Tries WGSL > WASM
- * > TS.  WGSL gate (`gpuWorthwhile` + `SubtreeRoot === chain root`)
- * lives in the dispatcher; opt out via `EVOLMOVES_DISABLE_WGSL=1`.
+ * > TS.  WGSL fires only when the program-wide GPU policy enables Felsenstein
+ * (`felsensteinGpuEnabled()`, i.e. `'felsenstein'` or `'both'`); the per-call
+ * `gpuWorthwhile` + `SubtreeRoot === chain root` gate then lives in the
+ * dispatcher.  `EVOLMOVES_DISABLE_WGSL=1` is the global kill (see gpu-policy).
  */
 export async function felsensteinMSALogLikelihoodAsync(
     history: History,
@@ -423,9 +426,7 @@ export async function felsensteinMSALogLikelihoodAsync(
     msa: MSAColumn[],
     fels: PrecomputedFelsensteinParams,
 ): Promise<Real> {
-    const wgslDisabled = typeof process !== 'undefined'
-        && process.env.EVOLMOVES_DISABLE_WGSL === '1';
-    if (!wgslDisabled) {
+    if (felsensteinGpuEnabled()) {
         try {
             const { felsensteinMSALogLikelihoodWebGPU } = await import('../webgpu/dispatchers/felsenstein');
             const wgslResult = await felsensteinMSALogLikelihoodWebGPU(history, rateMatrix, root, msa, fels);

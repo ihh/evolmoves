@@ -33,5 +33,5 @@
     "histBins": 10,
     "treePrior": { "kind": "exponential", "rate": 6.0 },
     "forwardMemoryBudget": 100000,
-    "forceCpuForward": true
+    "gpuPolicy": "felsenstein"
 }
