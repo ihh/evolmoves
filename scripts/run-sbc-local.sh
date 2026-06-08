@@ -20,6 +20,13 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
+# Bulletproof all-CPU.  The config's forceCpuForward only gates the SMIDE Forward
+# (gpuMinGeoMean); Felsenstein + triad-gap GPU dispatch are gated by THIS env var
+# instead.  An SBC swarm of N processes can't share one Dawn device, so disable
+# WGSL entirely here -> everything runs WASM/TS on CPU.  Removes any dependence on
+# which code paths happen to be sync-vs-async-wired.
+export EVOLMOVES_DISABLE_WGSL=1
+
 CONFIG_NAME="${1:?usage: run-sbc-local.sh <config-name> <start> <end> <outdir> [concurrency]}"
 START="${2:?need start shard index}"
 END="${3:?need end shard index}"
