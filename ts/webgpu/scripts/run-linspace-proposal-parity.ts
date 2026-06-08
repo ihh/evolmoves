@@ -37,6 +37,8 @@ import { runMCMCAsync } from '../../mcmc-runner-async';
 import {
     makeSmideForwardAsync, setForwardMemoryBudget, getForwardMemoryBudget,
 } from '../../wasm/smide-wasm';
+import { setForwardThresholds, getForwardThresholds } from '../../forward-thresholds';
+import { setGpuPolicy, getGpuPolicyRaw } from '../../gpu-policy';
 
 const DNA = ['A', 'C', 'G', 'T'];
 
@@ -66,8 +68,18 @@ async function main(): Promise<void> {
         { nameToNode, nodeToName }, params, 200);
 
     const prevBudget = getForwardMemoryBudget();
+    const prevThresh = getForwardThresholds().gpuMinGeoMean;
+    const prevPolicy = getGpuPolicyRaw();
     let ok = true;
     try {
+        // Force the GPU Forward path regardless of the test's small (~100) seqs:
+        // policy 'both' enables the Forward on GPU, gpuMinGeoMean 0 drops the
+        // length gate so these short fixtures still exercise the GPU linspace
+        // backing (the post-refactor useGpu = isFull && forwardGpuEnabled() &&
+        // geoMean ≥ gpuMinGeoMean now honours that gate on the linspace path too).
+        setGpuPolicy('both');
+        setForwardThresholds({ gpuMinGeoMean: 0 });
+
         const BUDGET = 256;  // < Lx·Ly for the ~100-length nodes ⇒ GPU strips cut
 
         // (A) routing: finite budget + full envelope ⇒ GPU linspace backing.
@@ -134,6 +146,8 @@ async function main(): Promise<void> {
         }
     } finally {
         setForwardMemoryBudget(prevBudget);
+        setForwardThresholds({ gpuMinGeoMean: prevThresh });
+        setGpuPolicy(prevPolicy);
     }
 
     if (ok) {
