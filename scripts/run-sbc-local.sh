@@ -25,12 +25,14 @@ cd "$(dirname "$0")/.."
 #   'neither'     — all CPU (WASM/TS).
 #   'felsenstein' — Felsenstein + triad-gap on GPU; SMIDE Forward on CPU.
 #   'both'        — + the Forward on GPU (still length-thresholded by gpuMinGeoMean).
-# The SBC launcher (run-sbc.ts) DEFAULTS to 'felsenstein': a swarm can't share one
-# GPU for the per-iter-hot Forward, but Felsenstein/triad offload is help-or-neutral
-# where a Dawn adapter exists.  Clean per-box benchmark points (same reps, one box):
-#   'neither'     :  export EVOLMOVES_DISABLE_WGSL=1   (or config gpuPolicy:"neither")
-#   'felsenstein' :  (default)
-#   'both'        :  export EVOLMOVES_SBC_FORCE_CPU=0  (or config gpuPolicy:"both")
+# The SBC launcher (run-sbc.ts) DEFAULTS to 'both'.  Opt DOWN to 'felsenstein'
+# (Forward on CPU; lower GPU usage) or 'neither' (all CPU) deliberately for a
+# many-parallel-chains swarm.  Clean per-box benchmark points (same reps, one box):
+#   'neither'     :  export EVOLMOVES_GPU_POLICY=neither   (or config gpuPolicy)
+#   'felsenstein' :  export EVOLMOVES_GPU_POLICY=felsenstein
+#   'both'        :  (default)
+# To force the Forward onto the GPU below its 200 length threshold (e.g. protein
+# L≈141), export EVOLMOVES_FORWARD_GPU_MIN_GEOMEAN=0 (or config forwardGpuMinGeoMean).
 # NB plain `npx tsx` (Lambda) has no Dawn adapter, so everything runs CPU/WASM
 # regardless of policy; to ENGAGE the GPU launch under `node-gpu --import tsx` (set
 # SBC_LAUNCHER).  EVOLMOVES_DISABLE_WGSL=1 is the global hard kill (forces 'neither').
