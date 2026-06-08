@@ -7,7 +7,7 @@
 import { seededRNG } from '../rng';
 import {
     vatsKnudsonRHat, lugsailESS, lugsailBatchMeansVariance,
-    geweke, autoBurnIn, effectiveSampleSize,
+    geweke, autoBurnIn, effectiveSampleSize, distanceTraceESS,
 } from '../diagnostics';
 
 /** Box–Muller standard normal from a [0,1) RNG. */
@@ -101,5 +101,33 @@ describe('M1 diagnostics: Geweke + auto-burn-in', () => {
 
     it('auto-burn-in: burn-in 0 for an already-stationary trace', () => {
         expect(autoBurnIn(whiteNoise(N, 12)).burnIn).toBe(0);
+    });
+});
+
+describe('M1 diagnostics: distance-trace ESS', () => {
+    it('squared-error distance recovers the scalar ESS (white noise)', () => {
+        const x = whiteNoise(N, 13);
+        const dESS = distanceTraceESS(x, (a, b) => (a - b) * (a - b));
+        const sESS = effectiveSampleSize(x);
+        expect(dESS).toBeGreaterThan(0.5 * sESS);   // same ballpark as the scalar estimator
+        expect(dESS).toBeLessThan(2.0 * sESS);
+    });
+
+    it('autocorrelated trace ⇒ distance ESS ≪ N (and tracks AR(1) IACT)', () => {
+        const x = ar1(N, 0.9, 14);
+        const dESS = distanceTraceESS(x, (a, b) => (a - b) * (a - b));
+        expect(dESS).toBeLessThan(0.2 * N);          // IACT≈19 ⇒ ESS≈105
+        expect(dESS).toBeGreaterThan(0.01 * N);
+    });
+
+    it('discrete (0/1) symmetric-difference metric: white ⇒ high ESS, sticky ⇒ low', () => {
+        const g = seededRNG(15);
+        const flips = Array.from({ length: N }, () => (g() < 0.5 ? 0 : 1));            // iid bits
+        const sticky: number[] = []; let s = 0;                                        // flips rarely
+        const g2 = seededRNG(16);
+        for (let i = 0; i < N; i++) { if (g2() < 0.02) s = 1 - s; sticky.push(s); }
+        const d = (a: number, b: number) => (a === b ? 0 : 1);
+        expect(distanceTraceESS(flips, d)).toBeGreaterThan(0.3 * N);
+        expect(distanceTraceESS(sticky, d)).toBeLessThan(0.1 * N);
     });
 });
