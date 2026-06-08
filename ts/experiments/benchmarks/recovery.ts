@@ -209,10 +209,16 @@ export interface RecoveryConfig {
      *  `temperatures` is set. */
     swapInterval?: Integer;
     /** Hard cap on internal sequence length, expressed as a multiplier
-     *  of max leaf sequence length.  Forwarded to each chain's
-     *  `runMCMC`/`runReplicaMCMC` config.  See `MCMCConfig.maxInternalSeqLenRatio`
-     *  and LaTeX §"Hard cap on internal sequence lengths". */
+     *  of max leaf sequence length.  Mathematically a prior with hard
+     *  support (zero mass outside the cap; uniform inside).  Forwarded
+     *  to each chain's `runMCMCAsync` / `runReplicaMCMCAsync` config.
+     *  See `AsyncMCMCConfig.maxInternalSeqLenRatio` and LaTeX §"Hard cap
+     *  on internal sequence lengths". */
     maxInternalSeqLenRatio?: number;
+    /** Hard cap on every individual branch length.  Same prior framing
+     *  as `maxInternalSeqLenRatio`.  Forwarded to each chain's runner.
+     *  See `AsyncMCMCConfig.maxBranchLength`. */
+    maxBranchLength?: number;
     /** Substitution alphabet.  Defaults to 'dna' (K80 with `lambda`, `mu`,
      *  `r` for indels).  Setting 'protein' loads the LG matrix from
      *  `ts/__tests__/__data__/lg.json` and uses it with the same TKF92

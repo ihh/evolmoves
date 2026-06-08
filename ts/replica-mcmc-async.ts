@@ -42,6 +42,10 @@ export interface ReplicaMCMCAsyncConfig {
     priorTerms?: AsyncMCMCConfig['priorTerms'];
     maxInternalSeqLenRatio?: number;
     maxSeqLength?: number;
+    /** Hard cap on every branch length.  Forwarded to each rung.  See
+     *  `AsyncMCMCConfig.maxBranchLength` for the prior framing.  Default
+     *  Infinity. */
+    maxBranchLength?: number;
     maxWallClockSeconds?: number;
     /** #174: SMIDE Forward memory budget, forwarded to each chain. See
      *  `AsyncMCMCConfig.forwardMemoryBudget`. */
@@ -255,6 +259,7 @@ function buildRungSubConfig(
         priorTerms: config.priorTerms,
         maxInternalSeqLenRatio: config.maxInternalSeqLenRatio,
         maxSeqLength: config.maxSeqLength,
+        maxBranchLength: config.maxBranchLength,
         maxWallClockSeconds: config.maxWallClockSeconds,
         proposeEnvCoords: config.proposeEnvCoords,
         logEnvCoordsProposalProb: config.logEnvCoordsProposalProb,
