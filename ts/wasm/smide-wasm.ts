@@ -383,10 +383,9 @@ async function makeLinSpaceForwardAsync(
 /** Async variant of `makeSmideForward` that tries WGSL > WASM > TS.
  *  WGSL only fires when (a) the program-wide GPU policy enables the Forward
  *  (`forwardGpuEnabled()`, i.e. `'both'`; `EVOLMOVES_DISABLE_WGSL=1` forces it
- *  off), (b) the envelope is full (K=∞, envCoords=null), and (c) the workload
- *  meets the length threshold √(Lx·Ly) ≥ `gpuMinGeoMean` to amortise dispatch
- *  overhead.  This `useGpu` decision is applied uniformly to the threshold AND
- *  linear-space paths.  See `webgpu-port.md §8` for the heuristic.
+ *  off) and (b) the envelope is full (K=∞, envCoords=null).  There is no length
+ *  cutoff (gpuMinGeoMean abolished 2026-06-08).  This `useGpu` decision is
+ *  applied uniformly to the threshold AND linear-space paths.
  *
  *  All callers from sync mcmc.ts code can use `makeSmideForward` (sync,
  *  WASM-default).  New async-runner code paths use this. */
@@ -407,14 +406,14 @@ export async function makeSmideForwardAsync(
     // WASM band-compact is fastest.  So: full ⇒ GPU-eligible; banded/local ⇒ CPU.
     const isFull = K === Infinity && envCoords === null;
     const th = getForwardThresholds();
-    // Program-wide GPU policy ('both' ⇒ Forward may use the GPU), AND the
-    // capability gate (the GPU SMIDE kernels are full-envelope only — banded/
-    // local always fall to the WASM band-compact), AND the length threshold.
-    // Computed ONCE and applied to BOTH the linear-space and the threshold paths
-    // below — closing the old gap where a finite forwardMemoryBudget routed the
-    // Forward to the GPU regardless of the size gate (the forceCpuForward bypass).
-    const geoMean = Math.sqrt(Lx * Ly);
-    const useGpu = isFull && forwardGpuEnabled() && geoMean >= th.gpuMinGeoMean;
+    // CPU↔GPU is driven by the program-wide GPU policy ('both' ⇒ Forward on GPU)
+    // plus the capability gate (the GPU SMIDE kernels are full-envelope only —
+    // banded/local always fall to the WASM band-compact).  There is NO length
+    // cutoff: the single-call GPU win starts at √(Lx·Ly)≈64 (negligible), and the
+    // swarm case selects 'felsenstein' instead (gpuMinGeoMean abolished 2026-06-08).
+    // `useGpu` is applied to BOTH the linear-space and the threshold paths below.
+    const geoMean = Math.sqrt(Lx * Ly);   // still used for the rowscan↔antidiag choice
+    const useGpu = isFull && forwardGpuEnabled();
 
     // (1) Explicit linear-space opt-in: a finite forwardMemoryBudget forces the
     // rolling-strip path with that base case, regardless of size or device.
@@ -445,7 +444,7 @@ export async function makeSmideForwardAsync(
             const dispatch = geoMean >= th.rowscanAntidiagGeoMean
                 ? smideForwardAntidiagWebGPU
                 : smideForwardWebGPU;
-            // minLength=0: the size gate is decided here (geoMean ≥ gpuMinGeoMean).
+            // minLength=0: GPU eligibility was already decided by the policy (useGpu).
             const wgslResult = await dispatch(jointHMM, x, y, 0, scalarOnly);
             if (wgslResult !== null) return wgslResult;
         } catch (e) {

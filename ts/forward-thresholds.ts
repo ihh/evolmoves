@@ -1,8 +1,13 @@
 /**
  * Tunable thresholds for SMIDE Forward dispatch — the knobs that decide, per
- * call, between CPU (WASM/TS) and GPU (WGSL), between the row-scan and the
- * anti-diagonal GPU kernels, and between the quadratic full matrix and
- * linear-space (rolling-strip) memory.
+ * call, between the row-scan and the anti-diagonal GPU kernels, and between the
+ * quadratic full matrix and linear-space (rolling-strip) memory.  The CPU↔GPU
+ * choice itself is NOT here: it is driven entirely by the program-wide
+ * `gpuPolicy` (`'both'` ⇒ Forward on GPU; see ts/gpu-policy.ts).  The old length
+ * cutoff `gpuMinGeoMean` was ABOLISHED (2026-06-08): the single-call GPU win
+ * starts at √(Lx·Ly)≈64 — low enough to be practically irrelevant — and the only
+ * regime where a higher cutoff helps (the many-parallel-chains SBC swarm, where
+ * one GPU can't beat N cores) is a niche that simply selects `'felsenstein'`.
  *
  * Why this exists: the GPU↔CPU crossover and the rowscan↔antidiag crossover are
  * PLATFORM-specific (GPU model, driver, alphabet size).  Rather than hardcode a
@@ -15,21 +20,12 @@
  * rectangular DP, the metric the user specified for the rowscan↔antidiag switch.
  * Memory is measured as the DP cell count (Lx+1)(Ly+1).
  *
- * Defaults are deliberately conservative for the GPU (engage it only where its
- * full-envelope win is unambiguous per doc/findings/gpu-smide-forward-
- * benchmarks): an async caller at small sizes stays on the CPU — which also
- * matches how the SBC campaign runs (a swarm of small chains, where N-way CPU
- * parallelism beats one shared GPU).
+ * The remaining defaults are the rowscan↔antidiag crossover (≈1000 on a 2080 Ti
+ * at A=20) and the quadratic↔linear-space memory limits (∞ = off); calibrate per
+ * platform with `profileForwardThresholds()`.
  */
 
 export interface ForwardThresholds {
-    /** √(Lx·Ly) BELOW this ⇒ the GPU dispatch/readback overhead isn't amortised
-     *  (and a swarm of such calls is better served by CPU parallelism); use the
-     *  CPU.  AT/ABOVE ⇒ the full-envelope GPU is eligible.  Default 200: the
-     *  findings show the GPU's full-envelope win is clear at 200² (≈5.7× at
-     *  A=20) and absent/negative below ~150; `profileForwardThresholds()`
-     *  refines it per platform/alphabet. */
-    gpuMinGeoMean: number;
     /** √(Lx·Ly) AT/ABOVE this ⇒ use the anti-diagonal kernel (wide diagonals
      *  spread across many SMs); BELOW ⇒ the single-workgroup row-scan.  Default
      *  1000: anti-diag ties row-scan ≤800 and wins from ~1000 (1.4× at 1000²,
@@ -52,7 +48,6 @@ export interface ForwardThresholds {
 }
 
 const DEFAULTS: ForwardThresholds = {
-    gpuMinGeoMean: 200,
     rowscanAntidiagGeoMean: 1000,
     cpuQuadraticCellLimit: Infinity,
     gpuQuadraticCellLimit: Infinity,

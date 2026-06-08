@@ -35,7 +35,6 @@ import { parseNewick, Tree, Node, BranchLengthMap } from '../tree';
 import { NodeNameMap } from '../msa';
 import { MCMCMoveWeights } from '../mcmc-runner';
 import { GpuPolicy, validateGpuPolicy } from '../gpu-policy';
-import { setForwardThresholds, getForwardThresholds } from '../forward-thresholds';
 import {
     runSBC, fullSBCScalars, richScalars, defaultScalars,
     SBCConfig, SBCRankRecord, TruthSummary, ranksByScalar, histogramRanks, chiSquaredUniformity,
@@ -137,13 +136,6 @@ interface SBCRunConfig {
      *  `EVOLMOVES_GPU_POLICY=neither|felsenstein|both` or set this field. */
     gpuPolicy?: GpuPolicy;
 
-    /** Override the SMIDE Forward's GPU length threshold (`gpuMinGeoMean`,
-     *  √(Lx·Ly) ≥ cutoff) for this run.  Default (omitted) keeps the platform
-     *  default (200).  Set 0 to push the Forward onto the GPU at every size (e.g.
-     *  to benchmark Forward-on-GPU at sub-200 protein scales under `gpuPolicy:
-     *  'both'`).  Also settable via `EVOLMOVES_FORWARD_GPU_MIN_GEOMEAN`. */
-    forwardGpuMinGeoMean?: number;
-
     // Output
     histBins?: number; // defaults to 10
 }
@@ -234,16 +226,6 @@ async function main() {
         fs.readFileSync(path.resolve(configPath), 'utf-8'),
     );
 
-    // Optional SMIDE Forward GPU length-threshold override (benchmark/tuning):
-    // cfg.forwardGpuMinGeoMean, or EVOLMOVES_FORWARD_GPU_MIN_GEOMEAN.  Set 0 to
-    // push the Forward onto the GPU at every size.  The runner no longer touches
-    // gpuMinGeoMean, so this global persists for every chain.
-    const fwdMinEnv = process.env.EVOLMOVES_FORWARD_GPU_MIN_GEOMEAN;
-    const fwdMin = cfg.forwardGpuMinGeoMean
-        ?? (fwdMinEnv !== undefined && fwdMinEnv !== '' ? Number(fwdMinEnv) : undefined);
-    if (fwdMin !== undefined && Number.isFinite(fwdMin)) {
-        setForwardThresholds({ gpuMinGeoMean: fwdMin });
-    }
 
     const alphabet = resolveAlphabet(cfg.alphabet);
     const sub = cfg.subModel === 'lg'
@@ -391,7 +373,7 @@ async function main() {
     console.error(`# topologies = ${topologies.length}, totalBranchLength = ${cfg.totalBranchLength}`);
     console.error(`# treePrior = ${treePrior ? treePrior.name : 'none (improper)'}`);
     console.error(`# replicaLadder = ${cfg.replicaLadder ? JSON.stringify(cfg.replicaLadder) : 'none (single chain)'}`);
-    console.error(`# gpuPolicy = ${sbcConfig.gpuPolicy} (default both; EVOLMOVES_GPU_POLICY/cfg overrides) | forward gpuMinGeoMean = ${getForwardThresholds().gpuMinGeoMean}`);
+    console.error(`# gpuPolicy = ${sbcConfig.gpuPolicy} (default both; EVOLMOVES_GPU_POLICY/cfg overrides)`);
     console.error(`# moveWeights = ${JSON.stringify(cfg.moveWeights)}`);
     console.error(`# shard ${cfg.shardIndex} / replicates [${start}, ${end}) of ${cfg.R_total}`);
     console.error(`# numIter=${cfg.numIterations} burnIn=${cfg.burnIn} thin=${cfg.thinning}`);

@@ -77,11 +77,12 @@ async function main(): Promise<void> {
 
     let ok = true;
     try {
-        // Route via row-scan GPU: geo-mean 80 ≥ gpuMinGeoMean 0, < antidiag 1e9.
-        setForwardThresholds({ gpuMinGeoMean: 0, rowscanAntidiagGeoMean: 1e9 });
+        // Route via row-scan GPU (default policy 'both' ⇒ Forward on GPU; no
+        // length cutoff): geo-mean 80 < antidiag threshold 1e9 ⇒ row-scan.
+        setForwardThresholds({ rowscanAntidiagGeoMean: 1e9 });
         ok = (await checkRoute('row-scan GPU route', hmm, x, y, guide, syncLZ)) && ok;
         // Route via anti-diagonal GPU: antidiag threshold dropped below geo-mean 80.
-        setForwardThresholds({ gpuMinGeoMean: 0, rowscanAntidiagGeoMean: 0 });
+        setForwardThresholds({ rowscanAntidiagGeoMean: 0 });
         ok = (await checkRoute('anti-diag GPU route', hmm, x, y, guide, syncLZ)) && ok;
     } finally {
         resetForwardThresholds();
