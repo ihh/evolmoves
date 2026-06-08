@@ -38,6 +38,17 @@ nohup bash -c 'while true; do sleep 900; AWS_PROFILE=tkf-gpu aws s3 sync /tmp/ev
   (DB-safe). **Blocker** = `nChainErrors` climbing across shards, or any
   `unreachable`/OOM/NaN in a `run.log` → stop and report.
 
+## If your run is ALREADY going (GPU showing activity)
+
+The fan-out now sets `EVOLMOVES_DISABLE_WGSL=1`, but that only takes effect on a
+**fresh launch**. If your swarm is already running and `nvidia-smi` shows Dawn
+memory/util on GPU 0, that's Felsenstein/triad on the GPU (f32, parity-tested —
+**SBC-valid**; Lambda's half runs f64 on CPU because its node lacks a WebGPU
+adapter). **Do NOT restart to pick up the env var:** the run is correct, and a
+resume would mix f32 (already-done reps) with f64 (new reps) inside one shard.
+Let it finish as-is. (Watch GPU mem: at <~1 GiB/hr on a 48 GB card it won't OOM;
+if it climbs alarmingly, then stop + relaunch fresh with the new fan-out.)
+
 ## 4. When done
 
 Note completion in `doc/handoff/ada-status.md`. Lambda (running shards 0–19,
