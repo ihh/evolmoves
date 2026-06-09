@@ -3,10 +3,17 @@
 // Computes  log_match[a*LY + b] = log Σ_k exp(x_odds[a*A + k] + y_prof[b*A + k])
 // for every ancestor position a ∈ [0, LX) and descendant position b ∈ [0, LY).
 //
+// PROFILE-LEVEL ODDS.  x_odds carries −logExD[a] and y_prof carries −logEyI[b]
+// (folded host-side; see smide_xodds.wgsl), so this lse yields the profile-level
+// odds[E] = E_M/(E_D·E_I) emission that ts/smide.ts SmideForwardMatrix uses — NOT
+// the per-residue E[odds] (the bug that froze protein alignment mixing).  The
+// folded backgrounds are each constant across k, so they pass straight through
+// the log-sum-exp; this kernel is unchanged.
+//
 // WHY THIS EXISTS.  The SMIDE row-scan Forward reads a precomputed
-// `log_match[(i-1)*LY + (j-1)]` at each M cell (odds-ratio emission
-// convention).  That matrix was previously filled HOST-SIDE in JS — an
-// O(LX·LY·A) log-sum-exp over the alphabet.  Profiling (bench-smide.ts)
+// `log_match[(i-1)*LY + (j-1)]` at each M cell.  That matrix was previously
+// filled HOST-SIDE in JS — an O(LX·LY·A) log-sum-exp over the alphabet.
+// Profiling (bench-smide.ts)
 // showed that interpreted-JS loop was 100–800% of the entire WGSL Forward
 // wall-clock at protein scale (A = 20), while the GPU row-scan itself was
 // ~0.2 ms: the host log-sum-exp, not the kernel, was the bottleneck.  This

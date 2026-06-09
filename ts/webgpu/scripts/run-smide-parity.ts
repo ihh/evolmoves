@@ -109,46 +109,47 @@ async function main() {
             logTransFlat[i * 5 + j] = logTrans[i][j];
         }
     }
-    // logOdds[b][k] = sub[b][k] - del[b] - ins[k]
-    const logOdds = new Array(alphabetSize).fill(0).map(() => new Array(alphabetSize).fill(0));
-    for (let b = 0; b < alphabetSize; b++) {
-        for (let k = 0; k < alphabetSize; k++) {
-            logOdds[b][k] = logSub[b][k] - logDel[b] - logIns[k];
-        }
-    }
-    // xOdds[i][k] = logsumexp_b (x[i][b] + logOdds[b][k])
+    // Profile-level odds[E] match emission (matches the fixed SmideForwardMatrix):
+    // xOdds premultiplies the ancestral PSWM by the substitution matrix, and the
+    // logExD/logEyI single-sequence backgrounds are subtracted in logMatch.  The
+    // per-residue E[odds] this replaced (logOdds = sub − del − ins, then summed
+    // over the profile) was wrong for soft profiles at non-uniform π.
+    const addexp = (acc: number, v: number): number => {
+        if (v === -Infinity) return acc;
+        if (acc === -Infinity) return v;
+        const m = Math.max(acc, v);
+        return m + Math.log(Math.exp(acc - m) + Math.exp(v - m));
+    };
+    // xOdds[i][k] = logsumexp_b (x[i][b] + logSub[b][k])  (premultiply by sub)
     const xOdds: number[][] = [];
     for (let i = 0; i < lx; i++) {
         const row: number[] = [];
         for (let k = 0; k < alphabetSize; k++) {
             let acc = -Infinity;
-            for (let b = 0; b < alphabetSize; b++) {
-                const v = x[i][b] + logOdds[b][k];
-                if (v === -Infinity) continue;
-                if (acc === -Infinity) acc = v;
-                else {
-                    const m = Math.max(acc, v);
-                    acc = m + Math.log(Math.exp(acc - m) + Math.exp(v - m));
-                }
-            }
+            for (let b = 0; b < alphabetSize; b++) acc = addexp(acc, x[i][b] + logSub[b][k]);
             row.push(acc);
         }
         xOdds.push(row);
+    }
+    // logExD[i] = logsumexp_b (x[i][b] + logDel[b]); logEyI[j] = logsumexp_k (y[j][k] + logIns[k])
+    const logExD: number[] = [];
+    for (let i = 0; i < lx; i++) {
+        let acc = -Infinity;
+        for (let b = 0; b < alphabetSize; b++) acc = addexp(acc, x[i][b] + logDel[b]);
+        logExD.push(acc);
+    }
+    const logEyI: number[] = [];
+    for (let j = 0; j < ly; j++) {
+        let acc = -Infinity;
+        for (let k = 0; k < alphabetSize; k++) acc = addexp(acc, y[j][k] + logIns[k]);
+        logEyI.push(acc);
     }
     const logMatch = new Float32Array(lx * ly);
     for (let i = 0; i < lx; i++) {
         for (let j = 0; j < ly; j++) {
             let acc = -Infinity;
-            for (let k = 0; k < alphabetSize; k++) {
-                const v = xOdds[i][k] + y[j][k];
-                if (v === -Infinity) continue;
-                if (acc === -Infinity) acc = v;
-                else {
-                    const m = Math.max(acc, v);
-                    acc = m + Math.log(Math.exp(acc - m) + Math.exp(v - m));
-                }
-            }
-            logMatch[i * ly + j] = acc;
+            for (let k = 0; k < alphabetSize; k++) acc = addexp(acc, xOdds[i][k] + y[j][k]);
+            logMatch[i * ly + j] = acc - logExD[i] - logEyI[j];
         }
     }
 

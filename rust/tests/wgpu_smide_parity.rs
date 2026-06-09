@@ -93,48 +93,65 @@ fn smide_pattern_b_matches_cpu_f64_within_1e_3() {
 
     // Build GPU inputs.  We need:
     //   - log_trans flat
-    //   - log_match[i, j] = log Σ_k x_odds[i, k] + y[j, k]
-    //     where x_odds[i, k] = log Σ_b x[i][b] · sub[b][k] / (del[b] · ins[k]).
+    //   - log_match[i, j] = profile-level odds[E] match emission =
+    //       lse_k(x_odds[i,k] + y[j,k]) - log_ex_d[i] - log_ey_i[j],
+    //     where x_odds[i,k] = lse_b(x[i,b] + log_sub[b,k]) PREMULTIPLIES the
+    //     ancestral PSWM by the substitution matrix.  This matches the fixed CPU
+    //     SmideForwardMatrix; the per-residue E[odds] it replaced (logOdds =
+    //     sub - del - ins, then summed over the profile) was wrong for soft
+    //     Felsenstein profiles at non-uniform π.
     let log_trans_flat: Vec<f32> = (0..5)
         .flat_map(|i| (0..5).map(move |j| log_trans[i][j] as f32))
         .collect();
 
-    // logOdds[b][k] = log_sub[b][k] - log_del[b] - log_ins[k]
-    let mut log_odds = vec![0.0_f64; alphabet_size * alphabet_size];
-    for b in 0..alphabet_size {
-        for k in 0..alphabet_size {
-            log_odds[b * alphabet_size + k] =
-                log_sub[b * alphabet_size + k] - log_del[b] - log_ins[k];
+    let logaddexp = |a: f64, b: f64| -> f64 {
+        if a <= NEG_INF {
+            b
+        } else if b <= NEG_INF {
+            a
+        } else {
+            let m = a.max(b);
+            m + ((a - m).exp() + (b - m).exp()).ln()
         }
-    }
-    // xOdds[i][k] = logaddexp_b (x[i][b] + log_odds[b][k])
+    };
+    // x_odds[i][k] = lse_b (x[i][b] + log_sub[b][k])  (premultiply by substitution matrix)
     let mut x_odds = vec![NEG_INF; lx * alphabet_size];
     for i in 0..lx {
         for k in 0..alphabet_size {
             let mut acc = NEG_INF;
             for b in 0..alphabet_size {
-                let v = x[i][b] + log_odds[b * alphabet_size + k];
-                acc = if acc <= NEG_INF { v } else if v <= NEG_INF { acc } else {
-                    let m = acc.max(v);
-                    m + ((acc - m).exp() + (v - m).exp()).ln()
-                };
+                acc = logaddexp(acc, x[i][b] + log_sub[b * alphabet_size + k]);
             }
             x_odds[i * alphabet_size + k] = acc;
         }
     }
-    // log_match[i][j] = logaddexp_k (x_odds[i][k] + y[j][k])
+    // Single-sequence backgrounds: log_ex_d[i] = lse_b (x[i][b] + log_del[b]),
+    // log_ey_i[j] = lse_k (y[j][k] + log_ins[k]).
+    let mut log_ex_d = vec![NEG_INF; lx];
+    for i in 0..lx {
+        let mut acc = NEG_INF;
+        for b in 0..alphabet_size {
+            acc = logaddexp(acc, x[i][b] + log_del[b]);
+        }
+        log_ex_d[i] = acc;
+    }
+    let mut log_ey_i = vec![NEG_INF; ly];
+    for j in 0..ly {
+        let mut acc = NEG_INF;
+        for k in 0..alphabet_size {
+            acc = logaddexp(acc, y[j][k] + log_ins[k]);
+        }
+        log_ey_i[j] = acc;
+    }
+    // log_match[i][j] = lse_k (x_odds[i][k] + y[j][k]) - log_ex_d[i] - log_ey_i[j]
     let mut log_match = vec![NEG_INF; lx * ly];
     for i in 0..lx {
         for j in 0..ly {
             let mut acc = NEG_INF;
             for k in 0..alphabet_size {
-                let v = x_odds[i * alphabet_size + k] + y[j][k];
-                acc = if acc <= NEG_INF { v } else if v <= NEG_INF { acc } else {
-                    let m = acc.max(v);
-                    m + ((acc - m).exp() + (v - m).exp()).ln()
-                };
+                acc = logaddexp(acc, x_odds[i * alphabet_size + k] + y[j][k]);
             }
-            log_match[i * ly + j] = acc;
+            log_match[i * ly + j] = acc - log_ex_d[i] - log_ey_i[j];
         }
     }
     let log_match_f32: Vec<f32> = log_match.iter().map(|&v| v as f32).collect();

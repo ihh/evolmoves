@@ -5,6 +5,62 @@ empirical bottleneck (`m3-topology-mixing.md` Batch 8 + `m3-alignment-recovery-p
 empirical update), the BAli-Phy source review (`baliphy-mcmc-kernel-guide.md`), and
 the recommended next step. New diagnostics: `ts/experiments/benchmarks/m3/diag-{gap-decompose,recover-trajectory,as-reject-decompose}.ts`._
 
+---
+
+## ⚠️ RESOLVED 2026-06-09 — the root cause was a KERNEL BUG, not the move architecture
+
+**Read this banner first; the analysis below it (from earlier the same night) reached the
+WRONG causal conclusion and is kept only for its empirical data.** The ~0% alignment-move
+acceptance was **not** an architectural limitation of single-branch/whole-subtree resampling,
+and the BAli-Phy around-a-node CLV move is **not required** to fix alignment mixing. The
+actual cause was a localized bug in the SMIDE Forward's **match emission**:
+
+- The kernel computed a **per-residue odds ratio** `logOdds[κ][k] = logSub[κ][k] − logDel[κ]
+  − logIns[k]`, then summed it against the profiles — i.e. `E[odds]` = `Σ X·(e_M/(e_D·e_I))·Y`.
+  The correct quantity (and what `main.tex` §"Forward algorithm with envelope" specifies) is
+  the **profile-level** `odds[E] = E_M(i,j)/(E_D(i)·E_I(j))`. The two are equal only for
+  **one-hot profiles or uniform π**; they diverge by **~5 nats/match** for the soft
+  Felsenstein-CLV profiles at non-uniform π (LG) that **every internal node** carries.
+- That distortion made the sampled alignment conditional wrong, so the single-branch resample
+  (which **is** true Gibbs at full band) rejected ~100% at protein scale (single-branch logHR
+  ≈ −1100 at the 12-leaf truth, not 0).
+
+**The fix** (`fix/odds-emission-pswm`): premultiply the ancestral PSWM by the substitution
+matrix `xOdds[i][k] = logSumExp_κ(x[i][κ] + logSub[κ][k])`, and subtract the profile-level
+single-sequence backgrounds `logExD[i] = logSumExp_κ(x[i][κ]+logDel[κ])`, `logEyI[j] =
+logSumExp_k(y[j][k]+logIns[k])` in `logMatch`. Applied to **all three production tiers**:
+TS (`smide.ts` 4 Forward variants + `mcmc.ts` AlignNodes recomputations), Rust/WASM
+(`smide.rs` 3 variants), and WGSL (both GPU dispatchers fold the backgrounds host-side into
+the uploaded `x_in`/`y_prof`; the kernels are unchanged — the backgrounds are constant across
+the reduced axis, so they pass through the log-sum-exp).
+
+**Validated:**
+- Single-branch `alignBranch` `logHR → 0` at full band, **100% accept** (was −83 at L=418,
+  −1100 at 12-leaf); DB intact (`_alignnodes_sample_vs_density` passes — this is a
+  Gibbs/efficiency repair, NOT a DB-correctness fix; the old code was self-consistent so DB
+  always held, only mixing suffered).
+- **Three-tier parity green** on soft Felsenstein profiles at non-uniform π: TS↔WGSL
+  (`run-smide-{scalar,strip,antidiag,}-parity`, diffs ≤ 2e-6) and Rust(f64)↔WGSL
+  (`cargo test --features gpu wgpu_smide_parity`, 4/4, diffs ≤ 1.7e-7).
+- **Live payoff** (12-leaf D=1 protein, band-24, all-WASM `branchNode` mix): `alignBranch`
+  accept **92.2%**, `alignNode` **44.1%** (both were ~0%); substitution-gap recovers from
+  −315 (iter 25) → −44 (iter 1475); `alnDist` stays low (~0.04) instead of frozen at ~0.13.
+
+**What remains the open frontier:** **topology** mixing, not alignment. RF-to-truth still
+wanders 2–9 with `nni`/`nniAlign` accepting only ~3–10%, and the residual chain-logL gap
+tracks RF, not `alnDist`. That is task M3's standing problem (replica exchange /
+better topology moves — see `m3-topology-mixing.md`), **independent of this emission fix**.
+
+**Therefore, below this banner:** the "architectural root cause" (§ high-entropy single-branch
+conditional) and the ranked-fix recommendation (§ "add a 3-way around-a-node CLV resample…
+spec change") **misattributed the cause**. The around-a-node CLV move (`sample_node` analog)
+and the canonical `alignBranch`/`alignNode` moves are still genuine improvements worth having,
+but they were **not** the alignment-mixing fix and are **not** gated prerequisites for it. The
+empirical measurements below (the ~0% accept counts, the substitution-term displacement, the
+length-dependence) are real and were correctly measured — only their explanation was wrong.
+
+---
+
 ## The diagnosis (pinned, quantitative)
 
 The 12-leaf protein chain reaches the right topology but sits hundreds of nats below

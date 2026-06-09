@@ -13,6 +13,8 @@
 //     higher col), so each row computes R(i,·,I) FIRST (a REVERSE scan), then
 //     R(i,·,M/D) from it.  Ly is unbounded, not the former Ly ≤ 255.
 //   - Emissions computed ON THE FLY: lm(i,j) = logSumExp_k(xOdds[i][k]+yProf[j][k]).
+//     Host folds −logExD[i]/−logEyI[j] into xOdds/yProf (constant across k), so
+//     this is the profile-level odds[E] emission matching ts/smide.ts.
 //
 //   R(i,j,s) = ⊕ {  0                              if (i,j,s)=(i1,j1,s1)   [seed]
 //                   lt[s][E]                       if s1=E ∧ (i,j)=(Lx,Ly) [end]
