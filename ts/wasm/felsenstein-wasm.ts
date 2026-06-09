@@ -28,6 +28,7 @@ import {
 } from '../felsenstein';
 import { Tree, BranchLengthMap, Node, makeBranchKey, SubtreeRoot } from '../tree';
 import { ColumnNodes } from '../msa';
+import { recordTier } from '../tier-usage';
 import { RateMatrix } from '../submat';
 import { MSAColumn, ColumnResidues } from '../msa';
 import { Real } from '../mathutil';
@@ -120,6 +121,7 @@ export function felsensteinMSALogLikelihood(
     fels: PrecomputedFelsensteinParams,
 ): Real {
     if (!wasmAvailable()) {
+        recordTier('felsenstein', 'ts');
         // TS fallback path: bit-identical to makeTKFLogLikelihood.
         let logL = 0;
         for (const col of msa) {
@@ -127,6 +129,7 @@ export function felsensteinMSALogLikelihood(
         }
         return logL;
     }
+    recordTier('felsenstein', 'wasm');
     const mod = tryLoadWasm()!;
 
     const alphabetSize = rateMatrix.getSize();
@@ -430,7 +433,7 @@ export async function felsensteinMSALogLikelihoodAsync(
         try {
             const { felsensteinMSALogLikelihoodWebGPU } = await import('../webgpu/dispatchers/felsenstein');
             const wgslResult = await felsensteinMSALogLikelihoodWebGPU(history, rateMatrix, root, msa, fels);
-            if (wgslResult !== null) return wgslResult;
+            if (wgslResult !== null) { recordTier('felsenstein', 'gpu'); return wgslResult; }
         } catch (e) {
             if (typeof process !== 'undefined' && process.env.EVOLMOVES_DEBUG_WGSL === '1') {
                 console.error('[felsenstein async] WGSL dispatch failed, falling through:', e);

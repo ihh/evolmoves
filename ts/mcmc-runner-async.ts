@@ -34,6 +34,7 @@ import { LogTargetTerm, chainStateFromHistory, sumTermLogProbs } from './priors'
 import { NoTracebackPathError } from './smide';
 import { getForwardMemoryBudget, setForwardMemoryBudget } from './wasm/smide-wasm';
 import { GpuPolicy, getGpuPolicyRaw, setGpuPolicy } from './gpu-policy';
+import { resetTierUsage, getTierUsage, TierUsage } from './tier-usage';
 import { seededRNG, withCallCount, fastForwardRNG } from './rng';
 import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
 import { Alphabet } from './sequence';
@@ -213,6 +214,11 @@ export interface AsyncMCMCResult {
     /** True iff the chain exited early because `maxWallClockSeconds`
      *  was reached. */
     wallClockHit: boolean;
+    /** Which compute tier (gpu/wasm/ts) each DP engine actually used during
+     *  this run — behaviour-neutral observability (ts/tier-usage.ts). Counts are
+     *  per-call dispatches: forward ≈ #alignment-DP builds, felsenstein ≈
+     *  #likelihood evals.  Exact for one chain per process (the campaign layout). */
+    tierUsage?: TierUsage;
 }
 
 /** Reachable nodes from `start` in `tree`, NOT using edges that pass through
@@ -449,6 +455,7 @@ export async function runMCMCAsync(
         : seededRNG(config.seed);
     const rng = withCallCount(baseRng);
     const logLikelihood = makeTKFLogLikelihood(config.params);
+    resetTierUsage(); // run-scoped tier tally (one chain per worker process in the campaign)
 
     // Snapshot configuration validation.
     if (config.snapshotPath !== undefined && !config.alphabet) {
@@ -747,6 +754,7 @@ export async function runMCMCAsync(
     }
 
     result.finalHistory = current;
+    result.tierUsage = getTierUsage();
     return result;
 }
 
