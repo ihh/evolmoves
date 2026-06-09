@@ -160,11 +160,14 @@ describe('M1 fixture validation: diagnostics on real MCMC traces', () => {
     });
 
     it('geweke + autoBurnIn flag a within-chain transient and clear it after the suggested cut', async () => {
-        // A chain started heavily over-diverged (bl ×6, branch-length moves ON)
+        // A chain started heavily over-diverged (bl ×10, branch-length moves ON)
         // relaxes toward equilibrium, so its logL trends upward across the run — a
         // genuine within-chain non-stationarity.  (Geweke is a WITHIN-chain test,
         // so unlike the between-chain R̂ above this needs a real per-chain trend.)
-        const transient = (await runChain(scaleBls(makeH0(), 6.0), { seed: 21 })).logL;
+        // NOTE: the (scale, seed) pair is hand-picked to land a geweke-detectable
+        // transient that still settles within 400 iters; it was re-tuned (×6 s21 →
+        // ×10 s22, |z|≈13) when the canonical-sampler RNG order shifted the trace.
+        const transient = (await runChain(scaleBls(makeH0(), 10.0), { seed: 22 })).logL;
 
         const gFull = geweke(transient);
         const ab = autoBurnIn(transient);
