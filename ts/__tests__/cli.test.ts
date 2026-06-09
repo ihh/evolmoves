@@ -227,6 +227,38 @@ describe('evolmoves CLI', () => {
         }
     });
 
+    it('consensus-alignment subcommand emits FASTA + reliabilities from a tiny trace', () => {
+        // Build a 3-record Stockholm trace by running mcmc for ~3 outputs.
+        const traceStk = tmpFile('.stk');
+        const outPrefix = tmpFile('');
+        try {
+            // Generate a posterior trace via repeated mcmc runs (each one
+            // outputs a single Stockholm record).  3 runs concatenated.
+            const runs: string[] = [];
+            for (let s = 1; s <= 3; s++) {
+                const { stdout } = runCLI(['-i', STK_FILE, '-m', MODEL_FILE, '-n', '5', '-s', String(s), '-q']);
+                runs.push(stdout);
+            }
+            fs.writeFileSync(traceStk, runs.join('\n'));
+            const { stderr, status } = runCLI([
+                'consensus-alignment', '-i', traceStk, '-m', MODEL_FILE,
+                '-o', outPrefix, '--method', 'mea',
+            ]);
+            expect(status).toBe(0);
+            expect(stderr).toContain('Loaded 3 posterior samples');
+            expect(fs.existsSync(`${outPrefix}.fasta`)).toBe(true);
+            expect(fs.existsSync(`${outPrefix}.reliabilities.tsv`)).toBe(true);
+            const fasta = fs.readFileSync(`${outPrefix}.fasta`, 'utf-8');
+            expect(fasta).toContain('>');
+            const tsv = fs.readFileSync(`${outPrefix}.reliabilities.tsv`, 'utf-8');
+            expect(tsv.split('\n')[0]).toBe('column\treliability');
+        } finally {
+            for (const f of [traceStk, `${outPrefix}.fasta`, `${outPrefix}.reliabilities.tsv`]) {
+                if (fs.existsSync(f)) fs.unlinkSync(f);
+            }
+        }
+    });
+
     it('mcmc --help lists --auto-burn-in', () => {
         const { stdout } = runCLI(['mcmc', '--help']);
         expect(stdout).toContain('--auto-burn-in');
