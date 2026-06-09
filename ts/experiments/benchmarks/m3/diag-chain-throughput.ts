@@ -39,7 +39,7 @@ async function main() {
         seed: 77, numIter, params, moveWeights: NNI, asExpansionProb: 0.2,
         bandWidth: BAND, logScaleBound: 0.5, burnIn: 0, thinning: 1,
         alphabet: PROTEIN, maxBranchLength: 10, gpuPolicy: policy, maxWallClockSeconds: 3600,
-        recordSampledHistories: false,
+        recordSampledHistories: false, useAsyncLikelihood,
     };
     const t0 = Date.now();
     const res = await runMCMCAsync(start, cfg);
