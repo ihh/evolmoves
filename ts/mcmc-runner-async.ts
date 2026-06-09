@@ -43,6 +43,8 @@ import * as fs from 'fs';
 
 export type MoveTypeAsync =
     | 'alignSubtree'
+    | 'alignBranch'
+    | 'alignNode'
     | 'pruneGraftAlign'
     | 'pruneGraft'
     | 'nniAlign'
@@ -59,6 +61,17 @@ export interface AsyncMCMCConfig {
      *  NNI / TS / BS all implemented. */
     moveWeights: {
         alignSubtree: number;
+        /** Single-branch alignment Gibbs resample (Holmes-Bruno 2001): pick a
+         *  uniform random branch and resample its pairwise alignment via the
+         *  AlignSubtree kernel.  Unlike `alignSubtree` (random SampleSubtree,
+         *  which discards single-branch neighbourhoods via a leaves>=2 guard),
+         *  this ALWAYS fires the single-branch move.  Default 0. */
+        alignBranch?: number;
+        /** Three-branch around-a-node alignment resample (Redelings-Suchard /
+         *  BAli-Phy sample_node): pick a uniform random degree-3 internal node
+         *  and jointly resample its three incident pairwise alignments via the
+         *  AlignSubtree kernel.  Default 0. */
+        alignNode?: number;
         pruneGraftAlign: number;
         pruneGraft: number;
         /** NNI with realignment — PGA restricted to i=l.  Default 0. */
@@ -202,6 +215,8 @@ export interface AsyncMCMCResult {
     /** Per-move-type acceptance counts. */
     acceptanceCounts: {
         alignSubtree: { accepted: number; proposed: number };
+        alignBranch: { accepted: number; proposed: number };
+        alignNode: { accepted: number; proposed: number };
         pruneGraftAlign: { accepted: number; proposed: number };
         pruneGraft: { accepted: number; proposed: number };
         nniAlign: { accepted: number; proposed: number };
@@ -320,6 +335,104 @@ async function tryAlignSubtreeAsync(
         return { h_prime: proposed, accepted: true, proposed, logHR: logAccept };
     }
     return { h_prime: history, accepted: false, proposed, logHR: logAccept };
+}
+
+/** Shared accept step for a CHOSEN AlignSubtree neighbourhood: run the
+ *  AlignSubtreeAsync kernel on (nodes, rootNode, orderedLeaves) and apply the
+ *  M-H accept.  Used by the single-branch (Holmes-Bruno) and 3-branch
+ *  around-a-node (Redelings-Suchard) flavours.  The kernel's H-R already
+ *  includes the target ratio; the neighbourhood-SELECTION probability cancels
+ *  because AlignSubtree leaves the topology unchanged (same symmetry argument
+ *  as NNI/PG), so every flavour shares this identical accept. */
+async function proposeAlignSubtreeAsync(
+    rng: RandomNumberGenerator,
+    nodes: Set<Node>,
+    rootNode: Node,
+    orderedLeaves: Node[],
+    history: History,
+    params: TKF92Params,
+    bandWidth: Integer,
+    priorLogProb: (h: History) => Real,
+    useAsyncLikelihood: boolean,
+): Promise<MoveOutcome> {
+    let proposed: History, logHR: Real;
+    try {
+        [proposed, logHR] = await AlignSubtreeAsync(
+            rng, nodes, rootNode, orderedLeaves, history, bandWidth, params,
+            undefined, undefined, useAsyncLikelihood,
+        );
+    } catch (e) {
+        if (e instanceof NoTracebackPathError) {
+            return { h_prime: history, accepted: false, logHR: -Infinity };
+        }
+        throw e;
+    }
+    if (!isValidHistory(proposed)) {
+        const reasons: string[] = [];
+        isValidHistory(proposed, { logger: m => reasons.push(m) });
+        throw new Error(`AlignSubtreeAsync returned an invalid history (kernel bug). Reasons: [${reasons.join('; ')}]`);
+    }
+    if (Number.isNaN(logHR)) {
+        throw new Error(`AlignSubtreeAsync returned NaN logHR (kernel bug).`);
+    }
+    const priorDelta = priorLogProb(proposed) - priorLogProb(history);
+    const logAccept = logHR + priorDelta;
+    if (Math.log(rng()) < logAccept) {
+        return { h_prime: proposed, accepted: true, proposed, logHR: logAccept };
+    }
+    return { h_prime: history, accepted: false, proposed, logHR: logAccept };
+}
+
+/** Single-branch alignment Gibbs resample (Holmes-Bruno 2001).  Picks a
+ *  uniform random branch (u,v) and resamples its pairwise alignment via the
+ *  AlignSubtree kernel (profile-vs-profile Forward).  No SampleSubtree — this
+ *  ALWAYS fires the single-branch neighbourhood, which the random-subtree path
+ *  (`tryAlignSubtreeAsync`) discards via its `leaves >= 2` guard. */
+async function tryAlignBranchAsync(
+    rng: RandomNumberGenerator,
+    history: History,
+    params: TKF92Params,
+    bandWidth: Integer,
+    priorLogProb: (h: History) => Real,
+    useAsyncLikelihood: boolean,
+): Promise<MoveOutcome> {
+    const branches = Array.from(history.tree);
+    if (branches.length === 0) return { h_prime: history, accepted: false };
+    const [u, v] = parseBranch(branches[Math.floor(rng() * branches.length)]);
+    return proposeAlignSubtreeAsync(
+        rng, new Set([u, v]), u, [v], history, params, bandWidth, priorLogProb, useAsyncLikelihood,
+    );
+}
+
+/** Three-branch around-a-node alignment resample (Redelings-Suchard /
+ *  BAli-Phy `sample_node`).  Picks a uniform random degree-3 internal node m
+ *  and jointly resamples the three pairwise alignments incident to m via the
+ *  AlignSubtree kernel (m's residues marginalised through the Felsenstein
+ *  profiles).  No SampleSubtree — this ALWAYS fires the 3-branch star. */
+async function tryAlignNodeAsync(
+    rng: RandomNumberGenerator,
+    history: History,
+    params: TKF92Params,
+    bandWidth: Integer,
+    priorLogProb: (h: History) => Real,
+    useAsyncLikelihood: boolean,
+): Promise<MoveOutcome> {
+    const internal: Node[] = [];
+    for (const n of GetTreeNodes(history.tree)) {
+        if (degree(n, history.tree) === 3) internal.push(n);
+    }
+    if (internal.length === 0) return { h_prime: history, accepted: false };
+    const m = internal[Math.floor(rng() * internal.length)];
+    const nb: Node[] = [];
+    for (const bk of history.tree) {
+        const [a, b] = parseBranch(bk);
+        if (a === m) nb.push(b); else if (b === m) nb.push(a);
+    }
+    if (nb.length !== 3) return { h_prime: history, accepted: false };
+    const [a, b, c] = nb;
+    return proposeAlignSubtreeAsync(
+        rng, new Set([m, a, b, c]), a, [b, c], history, params, bandWidth, priorLogProb, useAsyncLikelihood,
+    );
 }
 
 /** Async parallel of `tryPruneGraftMove` (mcmc-runner.ts:676).
@@ -541,6 +654,8 @@ export async function runMCMCAsync(
         finalHistory: current,
         acceptanceCounts: {
             alignSubtree: { accepted: 0, proposed: 0 },
+            alignBranch: { accepted: 0, proposed: 0 },
+            alignNode: { accepted: 0, proposed: 0 },
             pruneGraftAlign: { accepted: 0, proposed: 0 },
             pruneGraft: { accepted: 0, proposed: 0 },
             nniAlign: { accepted: 0, proposed: 0 },
@@ -564,13 +679,15 @@ export async function runMCMCAsync(
     }
 
     const wAS = config.moveWeights.alignSubtree;
+    const wAB = config.moveWeights.alignBranch ?? 0;
+    const wAN = config.moveWeights.alignNode ?? 0;
     const wPGA = config.moveWeights.pruneGraftAlign;
     const wPG = config.moveWeights.pruneGraft;
     const wNNIA = config.moveWeights.nniAlign ?? 0;
     const wNNI = config.moveWeights.nni ?? 0;
     const wTS = config.moveWeights.treeScale ?? 0;
     const wBS = config.moveWeights.branchSlide ?? 0;
-    const totalWeight = wAS + wPGA + wPG + wNNIA + wNNI + wTS + wBS;
+    const totalWeight = wAS + wAB + wAN + wPGA + wPG + wNNIA + wNNI + wTS + wBS;
     if (totalWeight <= 0) {
         throw new Error('runMCMCAsync: at least one move weight must be > 0');
     }
@@ -615,6 +732,8 @@ export async function runMCMCAsync(
     function selectMove(u: number): MoveTypeAsync {
         let acc = 0;
         acc += wAS;   if (u < acc) return 'alignSubtree';
+        acc += wAB;   if (u < acc) return 'alignBranch';
+        acc += wAN;   if (u < acc) return 'alignNode';
         acc += wPGA;  if (u < acc) return 'pruneGraftAlign';
         acc += wPG;   if (u < acc) return 'pruneGraft';
         acc += wNNIA; if (u < acc) return 'nniAlign';
@@ -674,6 +793,14 @@ export async function runMCMCAsync(
                 rng, current, config.params, config.asExpansionProb, config.bandWidth,
                 priorLogProb, useAsyncLikelihood,
                 config.proposeEnvCoords, config.logEnvCoordsProposalProb,
+            );
+        } else if (moveType === 'alignBranch') {
+            outcome = await tryAlignBranchAsync(
+                rng, current, config.params, config.bandWidth, priorLogProb, useAsyncLikelihood,
+            );
+        } else if (moveType === 'alignNode') {
+            outcome = await tryAlignNodeAsync(
+                rng, current, config.params, config.bandWidth, priorLogProb, useAsyncLikelihood,
             );
         } else if (moveType === 'pruneGraftAlign') {
             outcome = await tryPruneGraftMoveAsync(

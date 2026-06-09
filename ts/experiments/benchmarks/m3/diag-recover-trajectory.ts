@@ -35,6 +35,11 @@ const MIXES: Record<string, W> = {
     nni: { ...LEAN, nniAlign: 2, nni: 2 },
     nniHeavy: { ...LEAN, nniAlign: 4, nni: 4, alignSubtree: 2 },
     alignHeavy: { ...LEAN, alignSubtree: 6, nniAlign: 2, nni: 2 },
+    // Canonical Holmes-Bruno single-branch + Redelings-Suchard 3-branch moves,
+    // isolated (no random-subtree alignSubtree, no SPR).
+    branch: { alignSubtree: 0, alignBranch: 4, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 1, branchSlide: 0.5 },
+    node:   { alignSubtree: 0, alignNode: 4, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 1, branchSlide: 0.5 },
+    branchNode: { alignSubtree: 0, alignBranch: 2, alignNode: 2, pruneGraftAlign: 0, pruneGraft: 0, nniAlign: 2, nni: 2, treeScale: 1, branchSlide: 0.5 },
 };
 
 async function main() {
@@ -103,7 +108,7 @@ async function main() {
     const acc = res.acceptanceCounts;
     const rate = (m: string) => (acc as any)[m]?.proposed ? `${((acc as any)[m].accepted / (acc as any)[m].proposed).toFixed(3)}(${(acc as any)[m].accepted}/${(acc as any)[m].proposed})` : '—';
     const summary = `# DONE iters=${res.logLikelihoods.length} wallHit=${res.wallClockHit} elapsed=${((Date.now() - t0) / 1000).toFixed(0)}s\n`
-        + `# acc: ${['alignSubtree', 'pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni', 'treeScale', 'branchSlide'].map(m => `${m}=${rate(m)}`).join(' ')}\n`
+        + `# acc: ${['alignSubtree', 'alignBranch', 'alignNode', 'pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni', 'treeScale', 'branchSlide'].map(m => `${m}=${rate(m)}`).join(' ')}\n`
         + `# tierUsage: ${JSON.stringify(res.tierUsage)}\n`;
     fs.appendFileSync(outFile, summary);
     process.stdout.write(summary);
