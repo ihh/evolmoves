@@ -118,12 +118,17 @@ robust alternate (marginally better large-tree topology stability). pt8 is
 carried as the third Stage-2 finalist but is robustly dominated at 12-leaf —
 **do not raise alignSubtree weight at scale.**
 
-**B-phase caveat (independent of the move-mix tuning):** at large trees,
-topology recovery from a wrong start is infeasible at 5000 iter regardless of
-hyperparameters. Phase B will need substantially longer chains and/or
-replica-tempering / better large-tree topology moves to mix topology at 12+
-leaves. The move-weight tuning here optimises per-step efficiency; it does not
-remove the large-tree topology-mixing barrier.
+**B-phase caveat — UPDATED (2026-06-08, later).** The Stage-3 pTopoD=0 was first
+read as "topology recovery infeasible at scale." That was wrong: it failed because
+the M3 move mix had **no NNI move** (`RecoveryConfig.moveWeights` can't express
+`nni`/`nniAlign`, so they were weight 0). **Adding NNI restores topology mixing at
+12 leaves** — the displaced chain recovers the true topology and the truth-init
+chain mixes around it (see `doc/findings/m3-topology-mixing{,-plan}.md`). So the
+B-phase recommendation is: **lean mix + NNI** (moderate weight ~2; NNI+SPR beats
+either alone), and `RecoveryConfig`/the SBC harness should expose the NNI weights.
+Longer chains help (concentration climbs with length) but replica-tempering is NOT
+needed. The move-weight screen here still stands for per-step efficiency; NNI is
+the missing structural move it couldn't include.
 
 ## Caveats
 

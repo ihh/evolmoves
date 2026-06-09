@@ -2,6 +2,19 @@
 
 _2026-06-08 · Lambda · follow-up to the M3 Stage-3 result (pTopoD=0 at 12 leaves)._
 
+> ### ⚠ CORRECTION (2026-06-08, later) — the "needs replica exchange / hard open
+> ### problem" conclusion below was WRONG.
+> The acceptance-collapse **diagnosis** is correct, but the **fix is simple: add
+> NNI moves** (local nearest-neighbour topology changes with localized
+> realignment — BAli-Phy's primary mechanism). M3 never used NNI because
+> `RecoveryConfig.moveWeights` is a 5-move type that can't express `nni`/`nniAlign`,
+> so every run had NNI weight 0. With NNI added, the displaced 12-leaf chain
+> recovers the true topology (RF 16→0, concentration climbs with length) and the
+> truth-init chain mixes around truth instead of freezing. Replica exchange is NOT
+> needed (and the sub-only/model-wide ladders below don't help). See
+> `doc/findings/m3-topology-mixing-plan.md` for the experiments. The replica
+> material below is retained for the record.
+
 ## The symptom
 
 M3 Stage 3 (top-3 finalists on the 12-leaf F-holdout) returned **displaced-init
