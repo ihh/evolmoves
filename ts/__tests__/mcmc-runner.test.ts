@@ -1,7 +1,8 @@
 /**
  * Tests for the configurable MCMC kernel runner.
  */
-import { runMCMC, TreeScaling, BranchSliding, MCMCConfig, MCMCMoveWeights } from '../mcmc-runner';
+import { runMCMC, MCMCConfig, MCMCMoveWeights } from '../mcmc-runner';
+import { TreeScaling, BranchSliding } from '../mcmc';
 import { getForwardMemoryBudget, setForwardMemoryBudget } from '../wasm/smide-wasm';
 import { parseTreeAndMSA, isValidHistory } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';

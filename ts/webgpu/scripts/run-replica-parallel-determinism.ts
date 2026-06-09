@@ -1,7 +1,7 @@
 /**
  * #21 determinism + perf check for the parallel replica ladder.
  *
- * Asserts that `runReplicaMCMCAsync` with `rungConcurrency = N` (persistent
+ * Asserts that `runReplicaMCMC` with `rungConcurrency = N` (persistent
  * worker pool, model (b)) produces a cold-chain trace BIT-IDENTICAL to the
  * serial path (`rungConcurrency = 1`).
  *
@@ -29,8 +29,8 @@ import { History } from '../../history';
 import { historyToCigarTree, cigarTreeToHistory } from '../../cigartree';
 import { serializeTKF92Params, deserializeTKF92Params } from '../../tkf-params-codec';
 import {
-    runReplicaMCMCAsync, ReplicaMCMCAsyncConfig, AccumulatedAsyncResult, ReplicaSwapStats,
-} from '../../replica-mcmc-async';
+    runReplicaMCMC, ReplicaMCMCAsyncConfig, AccumulatedAsyncResult, ReplicaSwapStats,
+} from '../../replica-mcmc';
 import { buildDnaTkfParams, randomBifurcatingTree } from '../../experiments/benchmarks/recovery';
 import { SimulateHistory } from '../../simulator';
 
@@ -138,13 +138,13 @@ async function runScenario(sc: Scenario): Promise<string[]> {
     const rtParams = deserializeTKF92Params(serializeTKF92Params(params));
 
     const tSerial0 = Date.now();
-    const serial = await runReplicaMCMCAsync(rtInitial, {
+    const serial = await runReplicaMCMC(rtInitial, {
         ...baseConfig, params: rtParams, rungConcurrency: 1,
     });
     const serialMs = Date.now() - tSerial0;
 
     const tPar0 = Date.now();
-    const parallel = await runReplicaMCMCAsync(initialHistory, {
+    const parallel = await runReplicaMCMC(initialHistory, {
         ...baseConfig, rungConcurrency: N,
     });
     const parMs = Date.now() - tPar0;

@@ -3,7 +3,7 @@
  * actually used during a run.  Behaviour-neutral observability: the dispatchers
  * call `recordTier()` at their leaf branch points; a runner calls
  * `resetTierUsage()` at the start and `getTierUsage()` at the end and surfaces
- * the result as metadata (e.g. `AsyncMCMCResult.tierUsage`).
+ * the result as metadata (e.g. `MCMCResult.tierUsage`).
  *
  * Run-scoped like `setForwardThresholds` / `setForwardMemoryBudget`: a single
  * module-level accumulator, reset per run.  (Multiple concurrent runs in ONE

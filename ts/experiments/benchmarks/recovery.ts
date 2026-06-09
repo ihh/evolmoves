@@ -211,13 +211,13 @@ export interface RecoveryConfig {
     /** Hard cap on internal sequence length, expressed as a multiplier
      *  of max leaf sequence length.  Mathematically a prior with hard
      *  support (zero mass outside the cap; uniform inside).  Forwarded
-     *  to each chain's `runMCMCAsync` / `runReplicaMCMCAsync` config.
-     *  See `AsyncMCMCConfig.maxInternalSeqLenRatio` and LaTeX §"Hard cap
+     *  to each chain's `runMCMC` / `runReplicaMCMC` config.
+     *  See `MCMCConfig.maxInternalSeqLenRatio` and LaTeX §"Hard cap
      *  on internal sequence lengths". */
     maxInternalSeqLenRatio?: number;
     /** Hard cap on every individual branch length.  Same prior framing
      *  as `maxInternalSeqLenRatio`.  Forwarded to each chain's runner.
-     *  See `AsyncMCMCConfig.maxBranchLength`. */
+     *  See `MCMCConfig.maxBranchLength`. */
     maxBranchLength?: number;
     /** Substitution alphabet.  Defaults to 'dna' (K80 with `lambda`, `mu`,
      *  `r` for indels).  Setting 'protein' loads the LG matrix from
@@ -226,13 +226,13 @@ export interface RecoveryConfig {
     alphabet?: 'dna' | 'protein';
     /** SMIDE Forward cell-count threshold above which the per-call CPU
      *  matrix is replaced by the linear-space (rolling-strip) recursion.
-     *  Forwarded to each chain's `runMCMCAsync`/`runReplicaMCMCAsync` config.
-     *  See `AsyncMCMCConfig.forwardMemoryBudget`.  `undefined` ⇒ no cap
+     *  Forwarded to each chain's `runMCMC`/`runReplicaMCMC` config.
+     *  See `MCMCConfig.forwardMemoryBudget`.  `undefined` ⇒ no cap
      *  (full matrix). */
     forwardMemoryBudget?: number;
     /** GPU dispatch policy for the chain's DP engines (Forward, Felsenstein,
-     *  triad-gap).  Forwarded to each chain's `runMCMCAsync` /
-     *  `runReplicaMCMCAsync` config.  See `ts/gpu-policy.ts`:
+     *  triad-gap).  Forwarded to each chain's `runMCMC` /
+     *  `runReplicaMCMC` config.  See `ts/gpu-policy.ts`:
      *  `'neither'` (all CPU), `'felsenstein'` (Felsenstein+gap-block on GPU,
      *  Forward on CPU — the SBC swarm choice), `'both'` (full GPU).
      *  `undefined` ⇒ library default `'both'`.  `EVOLMOVES_DISABLE_WGSL=1`

@@ -46,7 +46,7 @@ import {
 import { TKF92Params, TKF92IndelParams, TKF92JointPairHMM } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { seededRNG, mersenneTwisterRNG } from '../rng';
-import { TreeScaling, BranchSliding } from '../mcmc-runner';
+import { TreeScaling, BranchSliding } from '../mcmc';
 import { makeBranchKey, parseBranch, GetTreeNodes } from '../tree';
 import { SmideForwardMatrix, SmideStatePath, SmideStateIndex } from '../smide';
 import { logHistoryRootPSWM } from '../felsenstein';

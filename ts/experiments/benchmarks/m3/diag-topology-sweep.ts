@@ -12,14 +12,14 @@ import { History } from '../../../history';
 import { SimulateHistory } from '../../../simulator';
 import { seededRNG } from '../../../rng';
 import { robinsonFouldsDistance } from '../../../diagnostics';
-import { runMCMCAsync, AsyncMCMCConfig } from '../../../mcmc-runner-async';
-import { runReplicaMCMCAsync, ReplicaMCMCAsyncConfig } from '../../../replica-mcmc-async';
+import { runMCMC, MCMCConfig } from '../../../mcmc-runner';
+import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../../../replica-mcmc';
 import { makeTKFLogLikelihood } from '../../../mcmc';
 
 const PROTEIN = 'arndcqeghilkmfpstwyv'.split('');
 const ROOT = 2 * 12 - 2;
 const DENSE = [1, 1.25, 1.5, 1.75, 2.0];
-type W = AsyncMCMCConfig['moveWeights'];
+type W = MCMCConfig['moveWeights'];
 const LEAN: W = { alignSubtree: 0.5, pruneGraftAlign: 0.5, pruneGraft: 0.5, treeScale: 1.0, branchSlide: 0.5 };
 
 interface Exp {
@@ -96,11 +96,11 @@ async function main() {
             ...common, temperatures: exp.temperatures, swapInterval: exp.swapInterval!,
             rungConcurrency: exp.rungConcurrency, maxInternalSeqLenRatio: exp.maxIntLenRatio,
         };
-        const res = await runReplicaMCMCAsync(start, cfg);
+        const res = await runReplicaMCMC(start, cfg);
         samples = res.coldResult.sampledHistories; acc = res.coldResult.acceptanceCounts;
         console.log(`# swap accept: ${res.swapStats.map((s: any) => `${s.accepted ?? '?'}/${s.proposed ?? '?'}`).join(' ')}`);
     } else {
-        const res = await runMCMCAsync(start, common as AsyncMCMCConfig);
+        const res = await runMCMC(start, common as MCMCConfig);
         samples = res.sampledHistories; acc = res.acceptanceCounts;
     }
 

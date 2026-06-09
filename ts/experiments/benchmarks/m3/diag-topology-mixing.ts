@@ -20,7 +20,7 @@ import { History } from '../../../history';
 import { SimulateHistory } from '../../../simulator';
 import { seededRNG } from '../../../rng';
 import { robinsonFouldsDistance, topologyTraceESS } from '../../../diagnostics';
-import { runMCMCAsync, AsyncMCMCConfig, MoveTypeAsync } from '../../../mcmc-runner-async';
+import { runMCMC, MCMCConfig, MoveType } from '../../../mcmc-runner';
 import { MCMCMoveWeights } from '../../../mcmc-runner';
 import { randomBifurcatingTree, buildProteinTkfParams, displaceHistory } from '../recovery';
 
@@ -43,12 +43,12 @@ async function runOne(
     const rfTraj: { iter: number; rf: number }[] = [];
     let cur = init;
 
-    const cfg: AsyncMCMCConfig = {
+    const cfg: MCMCConfig = {
         seed, numIter, params: buildProteinTkfParams(0.475, 0.5, 0.90), moveWeights: LEAN,
         asExpansionProb: 0.2, bandWidth: 24, logScaleBound: 0.5, burnIn: Math.floor(numIter * 0.2),
         thinning: 25, alphabet: PROTEIN, maxBranchLength: 10, gpuPolicy: 'neither',
         maxWallClockSeconds: 3600,
-        onProposal: (h_pre, h_prop, iter, mv: MoveTypeAsync, acc) => {
+        onProposal: (h_pre, h_prop, iter, mv: MoveType, acc) => {
             attempts[mv] = (attempts[mv] ?? 0) + 1;
             if (acc) accepts[mv] = (accepts[mv] ?? 0) + 1;
             if ((mv === 'pruneGraftAlign' || mv === 'pruneGraft') && h_prop) {
@@ -62,7 +62,7 @@ async function runOne(
             if (iter % 50 === 0) rfTraj.push({ iter, rf: rfTo(h, truth) });
         },
     };
-    const res = await runMCMCAsync(init, cfg);
+    const res = await runMCMC(init, cfg);
     const samples = res.sampledHistories;
 
     // Distinct topologies among post-burn-in samples (RF-dedup).

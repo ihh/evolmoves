@@ -8,7 +8,7 @@
  * label + the per-block scalar trace + untempered (logIndel, logSub).  This is
  * what makes the parallel ladder bit-identical to the serial one.
  *
- * Loaded LAZILY (dynamic import) by `runReplicaMCMCAsync` only when
+ * Loaded LAZILY (dynamic import) by `runReplicaMCMC` only when
  * `rungConcurrency > 1`, so jest (which never sets that) never parses this
  * module's `import.meta` / `worker_threads`.  Requires the tsx loader (the
  * campaign + the determinism script run under tsx); a plain-Node consumer would
@@ -21,7 +21,7 @@ import { History } from './history';
 import { Alphabet } from './sequence';
 import { Real } from './mathutil';
 import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
-import { AppendableResult } from './replica-mcmc-async';
+import { AppendableResult } from './replica-mcmc';
 import {
     ReplicaWorkerData, ReplicaWorkerMsg, ReplicaWorkerReply,
     ReplicaWorkerBlockConfig, SerializedBlockResult,

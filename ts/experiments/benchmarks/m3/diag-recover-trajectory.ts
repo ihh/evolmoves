@@ -23,12 +23,12 @@ import { History } from '../../../history';
 import { SimulateHistory } from '../../../simulator';
 import { seededRNG } from '../../../rng';
 import { robinsonFouldsDistance, alignmentDistance } from '../../../diagnostics';
-import { runMCMCAsync, AsyncMCMCConfig } from '../../../mcmc-runner-async';
+import { runMCMC, MCMCConfig } from '../../../mcmc-runner';
 import { makeTKFLogLikelihood, makeTKFLogLikelihoodComponents } from '../../../mcmc';
 import * as fs from 'fs';
 
 const PROTEIN = 'arndcqeghilkmfpstwyv'.split('');
-type W = AsyncMCMCConfig['moveWeights'];
+type W = MCMCConfig['moveWeights'];
 const LEAN: W = { alignSubtree: 0.5, pruneGraftAlign: 0.5, pruneGraft: 0.5, treeScale: 1.0, branchSlide: 0.5 };
 const MIXES: Record<string, W> = {
     lean: LEAN,
@@ -90,7 +90,7 @@ async function main() {
     process.stdout.write(header);
 
     const t0 = Date.now();
-    const cfg: AsyncMCMCConfig = {
+    const cfg: MCMCConfig = {
         seed: chainSeed, numIter, params, moveWeights: weights, asExpansionProb: subExp,
         bandWidth: BAND, logScaleBound: 0.5, burnIn: 0, thinning: 1,
         alphabet: PROTEIN, maxBranchLength: 10, gpuPolicy, maxWallClockSeconds: maxWallSec,
@@ -104,7 +104,7 @@ async function main() {
             fs.appendFileSync(outFile, line);
         },
     };
-    const res = await runMCMCAsync(start, cfg);
+    const res = await runMCMC(start, cfg);
     const acc = res.acceptanceCounts;
     const rate = (m: string) => (acc as any)[m]?.proposed ? `${((acc as any)[m].accepted / (acc as any)[m].proposed).toFixed(3)}(${(acc as any)[m].accepted}/${(acc as any)[m].proposed})` : '—';
     const summary = `# DONE iters=${res.logLikelihoods.length} wallHit=${res.wallClockHit} elapsed=${((Date.now() - t0) / 1000).toFixed(0)}s\n`

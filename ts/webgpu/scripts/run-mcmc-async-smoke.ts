@@ -1,5 +1,5 @@
 /**
- * Working smoke test for `runMCMCAsync`.  Builds a 4-leaf history via
+ * Working smoke test for `runMCMC`.  Builds a 4-leaf history via
  * SimulateHistory, runs 30 async iterations, verifies the chain
  * produces valid trajectories and non-zero acceptance.
  *
@@ -11,8 +11,8 @@ import { TKF92Params } from '../../tkf';
 import { DenseRateMatrix } from '../../submat';
 import { createDummyAlphabetMapping } from '../../sequence';
 import { seededRNG } from '../../rng';
-import { runMCMCAsync, resumeMCMCAsync } from '../../mcmc-runner-async';
-import { runReplicaMCMCAsync } from '../../replica-mcmc-async';
+import { runMCMC, resumeMCMC } from '../../mcmc-runner';
+import { runReplicaMCMC } from '../../replica-mcmc';
 import { isValidHistory } from '../../history';
 import { getGpuPolicyRaw } from '../../gpu-policy';
 import * as fs from 'fs';
@@ -63,7 +63,7 @@ async function main(): Promise<void> {
     let onSampleCalls = 0;
     let onProposalCalls = 0;
     const startMs = Date.now();
-    const result = await runMCMCAsync(initialHistory, {
+    const result = await runMCMC(initialHistory, {
         seed: 100,
         numIter: 100,
         // Exercise all seven move types: AS/PGA/PG (#146), NNI/NNIAlign
@@ -100,7 +100,7 @@ async function main(): Promise<void> {
     const elapsedMs = Date.now() - startMs;
 
     if (!isValidHistory(result.finalHistory)) {
-        console.error('FAIL: runMCMCAsync produced an invalid final history');
+        console.error('FAIL: runMCMC produced an invalid final history');
         process.exit(1);
     }
 
@@ -190,13 +190,13 @@ async function main(): Promise<void> {
     // shifts which node `internalNodes[Math.floor(rng() * len)]` selects
     // on the resumed leg.  This is the same limitation the sync
     // checkpoint test (mcmc-checkpoint.test.ts) operates under.
-    const snapshotPath = path.join(os.tmpdir(), `runMCMCAsync-smoke-${Date.now()}.snap`);
+    const snapshotPath = path.join(os.tmpdir(), `runMCMC-smoke-${Date.now()}.snap`);
     const asOnlyWeights = { alignSubtree: 1.0, pruneGraftAlign: 0, pruneGraft: 0 };
-    const refRun = await runMCMCAsync(initialHistory, {
+    const refRun = await runMCMC(initialHistory, {
         seed: 500, numIter: 30, moveWeights: asOnlyWeights,
         asExpansionProb: 0.6, bandWidth: 12, params, maxInternalSeqLenRatio: 4,
     });
-    const split1 = await runMCMCAsync(initialHistory, {
+    const split1 = await runMCMC(initialHistory, {
         seed: 500, numIter: 15, moveWeights: asOnlyWeights,
         asExpansionProb: 0.6, bandWidth: 12, params, maxInternalSeqLenRatio: 4,
         snapshotPath, snapshotInterval: 10, alphabet: ['A', 'C', 'G', 'T'],
@@ -205,7 +205,7 @@ async function main(): Promise<void> {
         console.error(`FAIL: snapshot was not written to ${snapshotPath}`);
         process.exit(1);
     }
-    const split2 = await resumeMCMCAsync(snapshotPath, {
+    const split2 = await resumeMCMC(snapshotPath, {
         seed: 500, numIter: 30, moveWeights: asOnlyWeights,
         asExpansionProb: 0.6, bandWidth: 12, params, maxInternalSeqLenRatio: 4,
         alphabet: ['A', 'C', 'G', 'T'],
@@ -222,9 +222,9 @@ async function main(): Promise<void> {
     }
     console.log(`  snapshot/resume: bit-identical at 9 decimals (refLL=${refFinalLL.toFixed(6)})`);
 
-    // #155 runReplicaMCMCAsync smoke: 3 chains, T_sub = [1, 1.5, 2.25],
+    // #155 runReplicaMCMC smoke: 3 chains, T_sub = [1, 1.5, 2.25],
     // swap every 10 iters, 30 iters total.
-    const replicaResult = await runReplicaMCMCAsync(initialHistory, {
+    const replicaResult = await runReplicaMCMC(initialHistory, {
         seed: 200, numIter: 30,
         temperatures: { sub: [1, 1.5, 2.25], indel: [1, 1, 1] },
         swapInterval: 10,
@@ -260,11 +260,11 @@ async function main(): Promise<void> {
     console.log(`    swap stats: ${replicaResult.swapStats.map(s => `${s.i}↔${s.i+1}: ${s.accepted}/${s.proposed}`).join(', ')}`);
 
     // gpuPolicy exercise: a run with gpuPolicy:'neither' must run end-to-end and
-    // restore the program-wide policy afterward (the finally in runMCMCAsync).
+    // restore the program-wide policy afterward (the finally in runMCMC).
     // 'neither' also routes every engine to CPU; here we assert the plumbing is
     // alive + leak-free.
     const policyBefore = getGpuPolicyRaw();
-    const cpuForced = await runMCMCAsync(initialHistory, {
+    const cpuForced = await runMCMC(initialHistory, {
         seed: 700, numIter: 20, moveWeights: asOnlyWeights,
         asExpansionProb: 0.6, bandWidth: 12, params, maxInternalSeqLenRatio: 4,
         gpuPolicy: 'neither',
@@ -280,7 +280,7 @@ async function main(): Promise<void> {
     }
     console.log(`  gpuPolicy: ran 'neither' + restored '${policyAfter}'`);
 
-    console.log('PASS: runMCMCAsync runs end-to-end with valid trajectories');
+    console.log('PASS: runMCMC runs end-to-end with valid trajectories');
     process.exit(0);
 }
 
