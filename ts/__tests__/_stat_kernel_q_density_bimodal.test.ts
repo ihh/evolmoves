@@ -184,14 +184,14 @@ interface ProposalRecord {
  *  Subtree selection is itself random (depends on rng), so the
  *  empirical Q(h'|h) includes the marginal over subtree choices —
  *  matching what the chain actually samples. */
-function sampleProposalsFrom(
+async function sampleProposalsFrom(
     sourceHistory: History,
     leafMap: Map<string, number>,
     params: TKF92Params,
     rngSeedBase: number,
     N: number,
     bandWidth: number,
-): { sourceKey: string; records: ProposalRecord[]; nValid: number; nInvalid: number; nSkipped: number } {
+): Promise<{ sourceKey: string; records: ProposalRecord[]; nValid: number; nInvalid: number; nSkipped: number }> {
     const sourceKey = historyToKey(sourceHistory, leafMap);
     const records: ProposalRecord[] = [];
     let nValid = 0, nInvalid = 0, nSkipped = 0;
@@ -234,7 +234,7 @@ function sampleProposalsFrom(
  *  proposals.  Returns the FIRST proposal achieving the key (the chain
  *  may sample multiple; using one is fine for our purposes).  We
  *  re-run a single AlignSubtree to materialize the History object. */
-function materializeKeyMatch(
+async function materializeKeyMatch(
     sourceHistory: History,
     targetKey: string,
     leafMap: Map<string, number>,
@@ -242,7 +242,7 @@ function materializeKeyMatch(
     rngSeedBase: number,
     maxAttempts: number,
     bandWidth: number,
-): History | null {
+): Promise<History | null> {
     for (let i = 0; i < maxAttempts; i++) {
         const rng = mersenneTwisterRNG(rngSeedBase + i);
         const [subtree, subtreeRoot, leaves] = SampleSubtree(rng, sourceHistory.tree, 0.6);
@@ -287,7 +287,7 @@ describe('Kernel proposal-density checks', () => {
         // eslint-disable-next-line no-console
         console.log(`Drawing N=${N} forward proposals from h.`);
 
-        const fwd = sampleProposalsFrom(
+        const fwd = await sampleProposalsFrom(
             h_source, leafMap, params, /*seed*/ 100000, N, bandWidth,
         );
         const sourceKey = fwd.sourceKey;
@@ -335,7 +335,7 @@ describe('Kernel proposal-density checks', () => {
         //      then run N proposals starting from it. ----
         // eslint-disable-next-line no-console
         console.log(`Materializing a representative h'…`);
-        const h_target = materializeKeyMatch(
+        const h_target = await materializeKeyMatch(
             h_source, targetKey, leafMap, params, /*seed*/ 200000, 10000, bandWidth,
         );
         if (h_target === null) {
@@ -347,7 +347,7 @@ describe('Kernel proposal-density checks', () => {
         // eslint-disable-next-line no-console
         console.log(`Materialized.  Drawing N=${N} reverse proposals from h'.`);
 
-        const rev = sampleProposalsFrom(
+        const rev = await sampleProposalsFrom(
             h_target, leafMap, params, /*seed*/ 300000, N, bandWidth,
         );
         // eslint-disable-next-line no-console

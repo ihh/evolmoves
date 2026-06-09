@@ -214,15 +214,15 @@ interface ChainResult {
  * resulting history.  It must call the move kernel internally and
  * either return the accepted history or the unchanged `current`.
  */
-function runIsolatedChain(
+async function runIsolatedChain(
     h0: History,
     keyFn: (h: History) => string,
-    logPi: (h: History) => number,
-    proposeFn: (rng: () => number, h: History) => History,
+    logPi: (h: History) => number | Promise<number>,
+    proposeFn: (rng: () => number, h: History) => History | Promise<History>,
     N: number,
     BURN: number,
     seedBase: number,
-): ChainResult {
+): Promise<ChainResult> {
     const visits = new Map<string, number>();
     const visits_logPi = new Map<string, number>();
     const keyTraj: string[] = [];
@@ -232,12 +232,12 @@ function runIsolatedChain(
     for (let i = -BURN; i < N; i++) {
         const rng = mersenneTwisterRNG(seedBase + (i < 0 ? -i + 100000 : i));
         try {
-            current = proposeFn(rng, current);
+            current = await proposeFn(rng, current);
         } catch (_e) { /* swallow per-iter move errors during burn-in */ }
         currentKey = keyFn(current);
         if (i >= 0) {
             visits.set(currentKey, (visits.get(currentKey) ?? 0) + 1);
-            if (!visits_logPi.has(currentKey)) visits_logPi.set(currentKey, logPi(current));
+            if (!visits_logPi.has(currentKey)) visits_logPi.set(currentKey, await logPi(current));
             keyTraj.push(currentKey);
         }
     }
@@ -320,18 +320,18 @@ describe('Per-state DB: AlignSubtree on bimodal 3-leaf 0101v01v01', () => {
         const alphabet: Alphabet = ['0', '1'];
         const params = dnaParams(c.params['insRate'], c.params['delRate'], c.params['r'], alphabet);
         const newick = `((A:${c.params['t[A]']},B:${c.params['t[B]']})P:${c.params['t[P]']},C:${c.params['t[C]']})R;`;
-        const targetLogLik = await makeTKFLogLikelihood(params);
+        const targetLogLik = makeTKFLogLikelihood(params);
         const h_start = parseTreeAndMSA(newick, new Map([
             ['A', '0101'], ['B', '01--'], ['C', '01--'], ['P', '****'], ['R', '****'],
         ]), alphabet).history;
 
         const N = 200_000;
         const BURN = 2_000;
-        const result = runIsolatedChain(
+        const result = await runIsolatedChain(
             h_start,
             fixedTopologyKey,
             targetLogLik,
-            (rng, current) => {
+            async (rng, current) => {
                 const [subtree, subtreeRoot, leaves] = SampleSubtree(rng, current.tree, 0.6);
                 if (leaves.length < 2) return current;
                 const filtered = leaves.filter(l => l !== subtreeRoot);
@@ -462,7 +462,7 @@ function setupThreeLeafFixture(): {
         ['A', padA], ['B', padB], ['C', padC],
         ['P', '*'.repeat(L)], ['R', '*'.repeat(L)],
     ]), alphabet).history;
-    const targetLogLik = await makeTKFLogLikelihood(params);
+    const targetLogLik = makeTKFLogLikelihood(params);
     const leafMap = new Map([['A', 0], ['B', 1], ['C', 2]]);
     const leafSet = new Set<number>();
     for (const name of ['A', 'B', 'C']) leafSet.add(h0.nodeName.nameToNode.get(name)!);
@@ -483,11 +483,11 @@ describe('Per-state DB: PruneGraft on 3-leaf 01v10v1', () => {
         const { h0, params, targetLogLik, leafMap, leafSet } = setupThreeLeafFixture();
         const N = 100_000;
         const BURN = 2_000;
-        const result = runIsolatedChain(
+        const result = await runIsolatedChain(
             h0,
             (h) => topoAlignBranchLenKey(h, leafMap, leafSet, BL_PRECISION),
             targetLogLik,
-            (rng, current) => {
+            async (rng, current) => {
                 const endpoints = pickPruneGraftEndpoints(rng, current);
                 if (!endpoints) return current;
                 const { i, j, x, k, l, n, l_lm, l_mx } = endpoints;
@@ -511,11 +511,11 @@ describe('Per-state DB: PruneGraftAlign on 3-leaf 01v10v1', () => {
         const { h0, params, targetLogLik, leafMap, leafSet } = setupThreeLeafFixture();
         const N = 100_000;
         const BURN = 2_000;
-        const result = runIsolatedChain(
+        const result = await runIsolatedChain(
             h0,
             (h) => topoAlignBranchLenKey(h, leafMap, leafSet, BL_PRECISION),
             targetLogLik,
-            (rng, current) => {
+            async (rng, current) => {
                 const endpoints = pickPruneGraftEndpoints(rng, current);
                 if (!endpoints) return current;
                 const { i, j, x, k, l, n, l_lm, l_mx } = endpoints;

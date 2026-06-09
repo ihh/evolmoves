@@ -82,16 +82,16 @@ function historyToPartialOrderKey(h: History, leafMap: Map<string, number>): str
     return multiLeafMatchKey(matches);
 }
 
-function runChainDB(
+async function runChainDB(
     seed: number, K: number, numIter: number,
     h0: History, params: TKF92Params, leafMap: Map<string, number>,
-): {
+): Promise<{
     timeInState: Map<string, number>;
     accepted: Map<string, number>;
     proposed: Map<string, number>;
     proposedTotal: number;
     acceptedTotal: number;
-} {
+}> {
     const rng = mersenneTwisterRNG(seed);
     const timeInState = new Map<string, number>();
     const accepted = new Map<string, number>();
@@ -162,7 +162,7 @@ describe('Finite-K DB stress: 3-leaf length-8 binary, K=2 vs K=4 vs K=∞', () =
         }> = [];
 
         for (const { K, label } of Ks) {
-            const r = runChainDB(seed, K, numIter, h0, params, leafMap);
+            const r = await runChainDB(seed, K, numIter, h0, params, leafMap);
 
             // Top-N most-visited cells.
             const topCells = [...r.timeInState.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
