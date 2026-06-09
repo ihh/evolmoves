@@ -57,6 +57,11 @@ Ranked fixes (matching our evidence):
   come from #1. (NOT the fix: a bigger band, parallel tempering alone, or marginalizing
   alignments in topology moves — we already find the right topology.)
 
+_Source-verified (not hallucinated): `dp-matrix.cc:435 total += m1[t]*m2[t]` (CLV
+dot-product match emission), `src/mcmc/sample-node.cc` + `sample-tri.cc` (the
+around-a-node moves), and `sample-tri.cc:618 std::abort()` (the abandoned
+band-around-path branch) all confirmed against the cloned `bredelings/BAli-Phy`._
+
 ## Implementation reality (honest)
 
 This is a **new MCMC move and a new DP**, and a **spec change**. Caveat to the review's
