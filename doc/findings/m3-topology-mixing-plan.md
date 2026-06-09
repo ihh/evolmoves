@@ -103,3 +103,21 @@ not because joint mixing is infeasible.
 
 Next: convergence test (displaced + truth-init @60k — do they meet?); classify
 AlignSubtree 0% (structural bug vs scale); consider faster topology mixing.
+
+## Batch 4+5 — convergence is an ALIGNMENT-recovery problem, not a DB bug
+
+Convergence test (nni, displaced vs truth-init): the chains do NOT meet — displaced
+frac@truth DECREASES with length (0.077@15k → 0.005@60k) while truth-init is stable
+at 0.16. Looked like a bias. The logL check settles it:
+- truth(init) logL = -3219.2; NO sample (either chain) beats it ⇒ **truth IS the
+  posterior mode** (frac logL>truth = 0).
+- The displaced chain, EVEN at the truth topology (RF=0), sits at logL ≈ -4008 —
+  ~790 nats below truth. Same topology, BAD alignment.
+⇒ NNI recovers the TOPOLOGY but the ALIGNMENT stays stuck near the bad
+displaced start. The chains disagree because the displaced chain is trapped at a
+bad ALIGNMENT, NOT because of any detailed-balance bias (nothing prefers worse
+states). Realistic (good-alignment / truth-init) use mixes fine; it's RECOVERY of
+a badly-displaced alignment that fails. Bottleneck = AlignSubtree's low acceptance
+(0% optimal, ~2.5% sub-optimal) + possibly the harsh force-accepted-PGA
+displacement creating a pathologically bad alignment. Batch 5: does heavier/bigger
+realignment climb the 790-nat gap?
