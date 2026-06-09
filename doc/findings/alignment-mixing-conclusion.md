@@ -90,5 +90,10 @@ chain's likelihood evals were all **sync** (the async port covered the Forward, 
 Felsenstein). Added an opt-in `useAsyncLikelihood` flag (default OFF) that routes **every**
 accept-path eval through the GPU-capable async likelihood, **consistently** (f32 DB-safe —
 the whole chain is one tier). Validated: parity 3.0e-4 at f32, 561 tests green flag-off,
-`felsenstein.gpu>0` in-chain, logL matches. Per-eval GPU Felsenstein is **1.46×**; clean
-end-to-end number pending a quiet box (main-tree flag-off baseline 6.6 it/s).
+`felsenstein.gpu>0` in-chain, logL matches. **But the realistic end-to-end gain on the
+12-leaf banded-protein workload is only ~1.06×** (7.1→7.5 it/s; `felsenstein gpu:572`):
+per-eval GPU Felsenstein is 1.46×, but against the real WASM-Forward baseline the band-24
+Forward stays on WASM and the CPU-side GPU-buffer marshalling (per-node sub-matrices + CLV
+arrays, rebuilt each eval) dominates — the GPU only accelerates the matmul. (The worktree's
+1.78× was an artifact: that baseline ran TS-Forward, not WASM.) Worth more on larger
+trees / full-envelope configs; a correct, harmless, default-off option here.
