@@ -25,6 +25,7 @@ const LEAN: W = { alignSubtree: 0.5, pruneGraftAlign: 0.5, pruneGraft: 0.5, tree
 interface Exp {
     weights: W; subExp: number;
     init?: 'truth' | 'displaced';
+    bandWidth?: number;
     temperatures?: { sub: number[]; indel: number[] }; swapInterval?: number;
     rungConcurrency?: number; maxIntLenRatio?: number;
 }
@@ -48,6 +49,10 @@ const EXPERIMENTS: Record<string, Exp> = {
     alignHeavyNni:{ weights: { ...LEAN, alignSubtree: 6, nniAlign: 2, nni: 2 }, subExp: 0.2 },
     // higher subExp (bigger realignment subtrees) — does a less-local realign climb the 790-nat gap?
     bigSubNni:    { weights: { ...LEAN, alignSubtree: 4, nniAlign: 2, nni: 2 }, subExp: 0.7 },
+    // Batch 6: BAND WIDTH — is the narrow band=24 the alignment-recovery trap?
+    nniBand64:    { weights: { ...LEAN, nniAlign: 2, nni: 2 }, subExp: 0.2, bandWidth: 64 },
+    nniBand128:   { weights: { ...LEAN, nniAlign: 2, nni: 2 }, subExp: 0.2, bandWidth: 128 },
+    nniFull:      { weights: { ...LEAN, nniAlign: 2, nni: 2 }, subExp: 0.2, bandWidth: Infinity },
 };
 
 function rfTo(a: History, b: History): number {
@@ -75,8 +80,8 @@ async function main() {
     console.log(`# 12-leaf init RF-to-truth=${initRF}, numIter=${numIter}`);
 
     const common = {
-        seed: 20260611 + 77, numIter, params, moveWeights: exp.weights, asExpansionProb: exp.subExp,
-        bandWidth: 24, logScaleBound: 0.5, burnIn: Math.floor(numIter * 0.2), thinning: 25,
+        seed: 20260611 + (Number(process.argv[4]) || 77), numIter, params, moveWeights: exp.weights, asExpansionProb: exp.subExp,
+        bandWidth: exp.bandWidth ?? 24, logScaleBound: 0.5, burnIn: Math.floor(numIter * 0.2), thinning: 25,
         alphabet: PROTEIN, maxBranchLength: 10, gpuPolicy: 'neither' as const, maxWallClockSeconds: 3600,
     };
 
