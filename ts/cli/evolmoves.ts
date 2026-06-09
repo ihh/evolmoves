@@ -28,10 +28,15 @@ import {
 } from '../diagnostics';
 import { releaseHost } from '../webgpu/host';
 import { initialAlignmentPipelineAuto } from '../wasm/fsa-wasm';
-import { decodeMEA, decodeMAP, ConsensusResult } from '../consensus';
+import { decodeMEA, ConsensusResult } from '../consensus';
 import { BuildMSA } from '../history';
 import { ColumnResidues } from '../msa';
 import { renderBaliPhyMAP } from '../io/writers';
+import {
+    posteriorPredictiveCheck, renderPosteriorPredictiveTSV,
+    renderPosteriorPredictiveHTML,
+} from '../postproc/posterior-predictive';
+import { mersenneTwisterRNG } from '../rng';
 
 // ============================================================
 // Model loading
@@ -599,22 +604,16 @@ program.command('init')
 // ============================================================
 
 program.command('consensus-alignment')
-    .description('Build a consensus alignment from a posterior trace of histories (F4.2)')
+    .description('Build a consensus alignment from a posterior trace of histories via the Herman et al. 2015 column-DAG MEA decoder (F4.2)')
     .requiredOption('-i, --input <stk>', 'Multi-record Stockholm trace file')
     .requiredOption('-m, --model <file>', 'Model JSON (for alphabet)')
     .option('-o, --output <prefix>', 'Output file prefix (writes <prefix>.fasta + <prefix>.reliabilities.tsv)')
-    .option('--method <m>', 'Consensus method: mea | map', 'mea')
     .option('-q, --quiet', 'Suppress progress output')
     .action((opts) => {
         const quiet = !!opts.quiet;
         const inputPath = opts.input as string;
         const modelPath = opts.model as string;
         const outputPrefix = (opts.output as string | undefined);
-        const method = (opts.method as string).toLowerCase();
-        if (method !== 'mea' && method !== 'map') {
-            process.stderr.write(`Error: --method must be 'mea' or 'map' (got '${method}')\n`);
-            process.exit(1);
-        }
         if (!fs.existsSync(inputPath)) {
             process.stderr.write(`Error: Input trace not found: ${inputPath}\n`);
             process.exit(1);
@@ -639,12 +638,9 @@ program.command('consensus-alignment')
             return { history, msa: BuildMSA(history) };
         });
         const msas = sampleMSAs.map(s => s.msa);
-        const consensus: ConsensusResult = method === 'mea'
-            ? decodeMEA(msas)
-            : decodeMAP(msas);
+        const consensus: ConsensusResult = decodeMEA(msas);
         if (!quiet) {
-            const tag = method === 'mea' ? 'MEA score' : 'log-MAP score';
-            process.stderr.write(`Consensus: ${consensus.consensus.length} columns, ${tag} = ${consensus.meaScore.toFixed(4)}\n`);
+            process.stderr.write(`Consensus: ${consensus.consensus.length} columns, MEA score = ${consensus.meaScore.toFixed(4)}\n`);
         }
         // Render the consensus MSA as FASTA rows (one per leaf).
         const firstHistory = sampleMSAs[0].history;
@@ -675,6 +671,73 @@ program.command('consensus-alignment')
             // Stream FASTA to stdout; TSV to stderr (so they're separable).
             process.stdout.write(fasta);
             if (!quiet) process.stderr.write('\n--- per-column reliabilities ---\n' + tsv);
+        }
+        process.exitCode = 0;
+    });
+
+// ============================================================
+// Subcommand: posterior-predictive — F4.3
+//
+// Reads (1) an "observed" Stockholm file with the truth/data and
+// (2) a posterior trace (multi-record Stockholm).  Draws K samples
+// from the trace, simulates a new dataset from each via the existing
+// forward TKF92 simulator, computes summary statistics on the
+// simulated histories, and reports two-sided Bayesian p-values plus
+// posterior medians and 95% CIs.
+// ============================================================
+
+program.command('posterior-predictive')
+    .description('Posterior-predictive check: simulate forward from posterior samples, compare summary statistics (F4.3)')
+    .requiredOption('--observed <stk>', 'Observed (truth) history in Stockholm format')
+    .requiredOption('--posterior <stk>', 'Posterior trace (multi-record Stockholm)')
+    .requiredOption('-m, --model <file>', 'Model JSON for simulator (TKF92 + sub matrix)')
+    .option('-o, --output <prefix>', 'Output prefix (writes <prefix>.tsv + <prefix>.html); default: stdout TSV only')
+    .option('-K, --num-samples <K>', 'Number of posterior samples to use (default: all)', '0')
+    .option('-s, --seed <n>', 'RNG seed for the simulator', '42')
+    .option('--max-leaf-length <L>', 'Reject-resample if any simulated leaf exceeds this length', '500')
+    .option('-q, --quiet', 'Suppress progress output')
+    .action((opts) => {
+        const quiet = !!opts.quiet;
+        const observedPath = opts.observed as string;
+        const posteriorPath = opts.posterior as string;
+        const modelPath = opts.model as string;
+        const outPrefix = opts.output as string | undefined;
+        const seed = parseInt(opts.seed, 10);
+        const Karg = parseInt(opts.numSamples, 10);
+        const maxLen = parseInt(opts.maxLeafLength, 10);
+        for (const [p, label] of [[observedPath, 'observed'], [posteriorPath, 'posterior'], [modelPath, 'model']] as const) {
+            if (!fs.existsSync(p)) {
+                process.stderr.write(`Error: ${label} file not found: ${p}\n`);
+                process.exit(1);
+            }
+        }
+        const { params, alphabet } = loadModel(modelPath);
+        const { history: observed } = parseStockholm(fs.readFileSync(observedPath, 'utf-8'), alphabet);
+        const traceText = fs.readFileSync(posteriorPath, 'utf-8');
+        const records = traceText.split(/^\/\/\s*$/m).map(r => r.trim()).filter(r => r.length > 0);
+        if (records.length === 0) {
+            process.stderr.write('Error: no Stockholm records in posterior trace\n');
+            process.exit(1);
+        }
+        const histories = records.map(r =>
+            parseStockholm(r + '\n//\n', alphabet).history,
+        );
+        const K = Karg > 0 ? Math.min(Karg, histories.length) : histories.length;
+        const subset = histories.slice(0, K);
+        if (!quiet) process.stderr.write(`Running posterior-predictive on ${K} samples (rng seed=${seed})\n`);
+        const summary = posteriorPredictiveCheck({
+            observed, posteriorHistories: subset,
+            paramsPerSample: params,
+            rng: mersenneTwisterRNG(seed),
+            maxSeqLength: maxLen,
+        });
+        const tsv = renderPosteriorPredictiveTSV(summary);
+        if (outPrefix) {
+            fs.writeFileSync(`${outPrefix}.tsv`, tsv);
+            fs.writeFileSync(`${outPrefix}.html`, renderPosteriorPredictiveHTML(summary));
+            if (!quiet) process.stderr.write(`Wrote ${outPrefix}.tsv and ${outPrefix}.html\n`);
+        } else {
+            process.stdout.write(tsv);
         }
         process.exitCode = 0;
     });

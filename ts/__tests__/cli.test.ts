@@ -227,6 +227,50 @@ describe('evolmoves CLI', () => {
         }
     });
 
+    it('posterior-predictive subcommand emits a per-statistic TSV report', () => {
+        const traceStk = tmpFile('.stk');
+        const outPrefix = tmpFile('');
+        try {
+            // Build a tiny trace + use a single sample as the "observed".
+            const { stdout: obs } = runCLI(['-i', STK_FILE, '-m', MODEL_FILE, '-n', '5', '-s', '1', '-q']);
+            const obsFile = tmpFile('.stk');
+            fs.writeFileSync(obsFile, obs);
+            const runs: string[] = [];
+            for (let s = 2; s <= 4; s++) {
+                const { stdout } = runCLI(['-i', STK_FILE, '-m', MODEL_FILE, '-n', '5', '-s', String(s), '-q']);
+                runs.push(stdout);
+            }
+            fs.writeFileSync(traceStk, runs.join('\n'));
+            const { stderr, status } = runCLI([
+                'posterior-predictive',
+                '--observed', obsFile,
+                '--posterior', traceStk,
+                '-m', MODEL_FILE,
+                '-o', outPrefix,
+                '--max-leaf-length', '200',
+                '-q',
+            ]);
+            try {
+                expect(status).toBe(0);
+                expect(fs.existsSync(`${outPrefix}.tsv`)).toBe(true);
+                expect(fs.existsSync(`${outPrefix}.html`)).toBe(true);
+                const tsv = fs.readFileSync(`${outPrefix}.tsv`, 'utf-8');
+                expect(tsv).toContain('statistic');
+                expect(tsv).toContain('p_value');
+                expect(tsv).toContain('alignmentLength');
+                expect(tsv).toContain('treeHeight');
+                const html = fs.readFileSync(`${outPrefix}.html`, 'utf-8');
+                expect(html).toContain('Posterior-predictive');
+            } finally {
+                for (const f of [obsFile, `${outPrefix}.tsv`, `${outPrefix}.html`]) {
+                    if (fs.existsSync(f)) fs.unlinkSync(f);
+                }
+            }
+        } finally {
+            if (fs.existsSync(traceStk)) fs.unlinkSync(traceStk);
+        }
+    });
+
     it('consensus-alignment subcommand emits FASTA + reliabilities from a tiny trace', () => {
         // Build a 3-record Stockholm trace by running mcmc for ~3 outputs.
         const traceStk = tmpFile('.stk');
@@ -242,7 +286,7 @@ describe('evolmoves CLI', () => {
             fs.writeFileSync(traceStk, runs.join('\n'));
             const { stderr, status } = runCLI([
                 'consensus-alignment', '-i', traceStk, '-m', MODEL_FILE,
-                '-o', outPrefix, '--method', 'mea',
+                '-o', outPrefix,
             ]);
             expect(status).toBe(0);
             expect(stderr).toContain('Loaded 3 posterior samples');
