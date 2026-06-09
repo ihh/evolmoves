@@ -1,0 +1,85 @@
+# Achieving topology+alignment mixing at 12 leaves — systematic plan
+
+_2026-06-08 · Lambda · overnight investigation. Joint tree+alignment sampling
+DOES mix (BAli-Phy/Redelings–Suchard proves it); the task is to find the regime._
+
+## What we know failed (and why the earlier attempts were bad)
+
+- **Lean mix, single cold chain:** acceptance of every bold move collapses
+  (AlignSubtree 0/863, SPRA 0/820, SPR 1/810 at truth-init). Displaced chain
+  traps at RF≈11.
+- **Sub-only ladder T_sub=[1..32]:** badly chosen — T=32 is absurd (campaign norm
+  is ~2), ×2 spacing gave 1–6% swaps. Didn't help.
+- **Model-wide T=[1..32]:** length runaway (hot rung → 920-residue seqs, crawls).
+
+## What was MISSED (the real levers)
+
+1. **NNI is implemented but was NEVER used.** `nni`/`nniAlign` move types exist in
+   the async runner (`nniOnly` = prune-graft restricted to nearest-neighbour
+   regrafts = a LOCAL topology move, à la BAli-Phy). `RecoveryConfig.moveWeights`
+   is the 5-move type that can't express them, so every M3 run had nni weight 0.
+   **This is the single most likely fix.**
+2. **Single-branch realignment** = AlignSubtree with `subtreeExpansionProb=0`
+   (SampleSubtree starts from one branch, expands only with prob p). Never
+   isolated at subExp=0.
+3. **Mild, dense tempering** never tried (T up to ~2, ×1.25 spacing → ~25% swaps).
+4. **Rejection decomposition** never measured — AlignSubtree's logHR exposes
+   `logProposalRatio` vs `logTarget(History/Prime)`; we never measured WHETHER the
+   0% acceptance is a likelihood gap or a proposal/target mismatch, nor HOW MANY
+   nats. (Hundreds was an assumption.)
+
+## Experiment matrix (metric: RF-to-truth recovery from a 5-PGA-displaced 12-leaf
+## init, + per-move acceptance + distinct topologies)
+
+Harness `diag-topology-sweep.ts` (parameterized, parallelizable — these are
+mixing diagnostics, not timing, so many run concurrently on the 20-core box).
+
+| # | name | lever |
+|---|---|---|
+| 0 | baseline | lean mix, reproduce the failure |
+| 1 | nni | lean + heavy nni/nniAlign (local topology) |
+| 2 | nniInstead | nni/nniAlign replace SPR (PGA/PG=0) |
+| 3 | singleBranch | subExp=0, heavy AlignSubtree (pure local realign) |
+| 4 | mildSubTemper | dense sub ladder [1,1.25,1.5,1.75,2] |
+| 5 | mildModelwide | dense model-wide ladder + tight len cap |
+| 6 | nniTemper | nni + dense sub ladder |
+| D | decompose | instrument logHR components of rejected AlignSubtree/SPRA |
+
+## Pass criterion
+
+Displaced 12-leaf chain reaches RF-to-truth 0 (or near) and spends a non-trivial
+fraction of post-burn-in samples at/near truth — i.e. genuine topology recovery,
+not a stall. Then identify the minimal mix that achieves it and recommend it for
+Phase B.
+
+## Method note
+
+Iterate: run a batch in parallel → read results → form the next batch from what
+moved the needle. Write every batch's numbers into this file. Do NOT stop at the
+first negative; the space (NNI weight, subExp, ladder density/height, indel
+tempering, proposal locality) is large and BAli-Phy is the existence proof.
+
+## Batch 1 results — NNI IS THE FIX (5000 iter, displaced init RF=16)
+
+| exp | RF min | mean | final | frac@truth | frac@RF≤2 | distinct topos | notes |
+|---|---|---|---|---|---|---|---|
+| baseline (lean) | 4 | 6.8 | 4 | 0.000 | 0.000 | 8 | stalls, never reaches truth |
+| **nni** (lean + nni/nniAlign=2) | **0** | 4.8 | 2 | **0.019** | **0.294** | 29 | **reaches truth, mixes near it** |
+| nniInstead (NNI, no SPR) | 3 | 5.7 | 7 | 0.000 | 0.000 | 20 | close but no truth — SPR helps |
+| singleBranch (subExp=0) | 8 | 10.3 | 8 | 0.000 | 0.000 | 6 | worst |
+
+- **Adding NNI recovers the true topology** (min RF 0; 29% of samples within RF≤2)
+  where the M3 lean mix stalls. NNI = local topology move with localized
+  realignment (BAli-Phy's mechanism). `nniAlign` accept 3.9%, `nni` 1.4%.
+- **NNI + SPR > NNI alone** (`nni` beat `nniInstead`): local refinement + occasional
+  bold jumps complement each other.
+- **AlignSubtree is BROKEN for mixing:** even single-branch (subExp=0) it accepts
+  0/2638 (exactly 0%). Not Gibbs behaviour — a proposal/target defect. Alignment
+  still mixes via NNIA's localized realignment, but the dedicated AlignSubtree
+  realign move contributes nothing. → separate decomposition task.
+
+Conclusion so far: **the M3 "lean mix" should include NNI.** The earlier
+"topology mixing fails / replica exchange needed" conclusion was WRONG — it failed
+because NNI was absent (RecoveryConfig couldn't express it), not because joint
+mixing is infeasible. Batch 2: confirm convergence (longer run), test whether NNI
+un-freezes the truth-init chain, push NNI weight + add mild tempering.

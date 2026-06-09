@@ -1,0 +1,102 @@
+/**
+ * Parameterized topology-mixing sweep.  Runs ONE named experiment (a move mix
+ * +/- a temperature ladder) on the 5-PGA-displaced 12-leaf F-holdout instance
+ * and reports per-move acceptance + RF-to-truth recovery + distinct topologies.
+ * These are mixing diagnostics (not timing), so many run concurrently.
+ *
+ *   npx tsx ts/experiments/benchmarks/m3/diag-topology-sweep.ts <expName> [numIter]
+ */
+import { sampleUniformSimplex } from '../../../mathutil';
+import { BranchLengthMap } from '../../../tree';
+import { History } from '../../../history';
+import { SimulateHistory } from '../../../simulator';
+import { seededRNG } from '../../../rng';
+import { robinsonFouldsDistance } from '../../../diagnostics';
+import { runMCMCAsync, AsyncMCMCConfig } from '../../../mcmc-runner-async';
+import { runReplicaMCMCAsync, ReplicaMCMCAsyncConfig } from '../../../replica-mcmc-async';
+
+const PROTEIN = 'arndcqeghilkmfpstwyv'.split('');
+const ROOT = 2 * 12 - 2;
+const DENSE = [1, 1.25, 1.5, 1.75, 2.0];
+type W = AsyncMCMCConfig['moveWeights'];
+const LEAN: W = { alignSubtree: 0.5, pruneGraftAlign: 0.5, pruneGraft: 0.5, treeScale: 1.0, branchSlide: 0.5 };
+
+interface Exp {
+    weights: W; subExp: number;
+    init?: 'truth' | 'displaced';
+    temperatures?: { sub: number[]; indel: number[] }; swapInterval?: number;
+    rungConcurrency?: number; maxIntLenRatio?: number;
+}
+const EXPERIMENTS: Record<string, Exp> = {
+    baseline:     { weights: LEAN, subExp: 0.2 },
+    nni:          { weights: { ...LEAN, nniAlign: 2, nni: 2 }, subExp: 0.2 },
+    nniInstead:   { weights: { alignSubtree: 0.5, pruneGraftAlign: 0, pruneGraft: 0, nniAlign: 2, nni: 2, treeScale: 1.0, branchSlide: 0.5 }, subExp: 0.2 },
+    singleBranch: { weights: { ...LEAN, alignSubtree: 3 }, subExp: 0.0 },
+    mildSubTemper:  { weights: LEAN, subExp: 0.2, temperatures: { sub: DENSE, indel: DENSE.map(() => 1) }, swapInterval: 50, rungConcurrency: 5 },
+    mildModelwide:  { weights: LEAN, subExp: 0.2, temperatures: { sub: DENSE, indel: DENSE }, swapInterval: 50, rungConcurrency: 5, maxIntLenRatio: 1.5 },
+    nniTemper:      { weights: { ...LEAN, nniAlign: 2, nni: 2 }, subExp: 0.2, temperatures: { sub: DENSE, indel: DENSE.map(() => 1) }, swapInterval: 50, rungConcurrency: 5 },
+    // Batch 2: confirm + strengthen NNI
+    nniHeavy:     { weights: { ...LEAN, nniAlign: 6, nni: 6 }, subExp: 0.2 },
+    nniTruth:     { weights: { ...LEAN, nniAlign: 2, nni: 2 }, subExp: 0.2, init: 'truth' },
+    baselineTruth:{ weights: LEAN, subExp: 0.2, init: 'truth' },
+};
+
+function rfTo(a: History, b: History): number {
+    return robinsonFouldsDistance(a.tree, ROOT, a.nodeName.nodeToName, b.tree, ROOT, b.nodeName.nodeToName);
+}
+
+async function main() {
+    const name = process.argv[2];
+    const numIter = Number(process.argv[3] ?? 5000);
+    const exp = EXPERIMENTS[name];
+    if (!exp) { console.error(`unknown exp '${name}'. known: ${Object.keys(EXPERIMENTS).join(', ')}`); process.exit(1); }
+
+    const { buildProteinTkfParams, randomBifurcatingTree, displaceHistory } = await import('../recovery');
+    const params = buildProteinTkfParams(0.475, 0.5, 0.90);
+    const truthRng = seededRNG(20260611);
+    const { tree, nodeName, rootNode } = randomBifurcatingTree(truthRng, 12);
+    const bk = Array.from(tree); const bl: BranchLengthMap = new Map();
+    const d = sampleUniformSimplex(truthRng, bk.length, 1.0); bk.forEach((k, i) => bl.set(k, d[i]));
+    const truth = SimulateHistory(truthRng, tree, bl, rootNode, nodeName, params);
+    const dispRng = seededRNG(20260611 + 52);
+    const displaced = displaceHistory(dispRng, truth, 5, params, 24);
+    const start = exp.init === 'truth' ? truth : displaced;
+    const initRF = rfTo(start, truth);
+    console.log(`# EXP ${name}: weights=${JSON.stringify(exp.weights)} subExp=${exp.subExp} init=${exp.init ?? 'displaced'}${exp.temperatures ? ` T_sub=[${exp.temperatures.sub}] T_indel=[${exp.temperatures.indel}]` : ''}`);
+    console.log(`# 12-leaf init RF-to-truth=${initRF}, numIter=${numIter}`);
+
+    const common = {
+        seed: 20260611 + 77, numIter, params, moveWeights: exp.weights, asExpansionProb: exp.subExp,
+        bandWidth: 24, logScaleBound: 0.5, burnIn: Math.floor(numIter * 0.2), thinning: 25,
+        alphabet: PROTEIN, maxBranchLength: 10, gpuPolicy: 'neither' as const, maxWallClockSeconds: 3600,
+    };
+
+    let samples: History[]; let acc: any;
+    if (exp.temperatures) {
+        const cfg: ReplicaMCMCAsyncConfig = {
+            ...common, temperatures: exp.temperatures, swapInterval: exp.swapInterval!,
+            rungConcurrency: exp.rungConcurrency, maxInternalSeqLenRatio: exp.maxIntLenRatio,
+        };
+        const res = await runReplicaMCMCAsync(start, cfg);
+        samples = res.coldResult.sampledHistories; acc = res.coldResult.acceptanceCounts;
+        console.log(`# swap accept: ${res.swapStats.map((s: any) => `${s.accepted ?? '?'}/${s.proposed ?? '?'}`).join(' ')}`);
+    } else {
+        const res = await runMCMCAsync(start, common as AsyncMCMCConfig);
+        samples = res.sampledHistories; acc = res.acceptanceCounts;
+    }
+
+    // Per-move acceptance.
+    const rate = (m: string) => acc[m] && acc[m].proposed ? `${(acc[m].accepted / acc[m].proposed).toFixed(3)} (${acc[m].accepted}/${acc[m].proposed})` : '—';
+    console.log('## acceptance:', ['alignSubtree', 'pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni', 'treeScale', 'branchSlide'].map(m => `${m}=${rate(m)}`).join('  '));
+
+    // Topology recovery.
+    const reps: History[] = []; let atTruth = 0, near = 0; const rfs: number[] = [];
+    for (const s of samples) {
+        const r = rfTo(s, truth); rfs.push(r); if (r === 0) atTruth++; if (r <= 2) near++;
+        if (!reps.some(rep => rfTo(s, rep) === 0)) reps.push(s);
+    }
+    const mean = rfs.reduce((a, b) => a + b, 0) / Math.max(1, rfs.length);
+    console.log(`## RECOVERY  initRF=${initRF}  min=${Math.min(...rfs)}  mean=${mean.toFixed(1)}  final=${rfs[rfs.length - 1]}  frac@truth=${(atTruth / samples.length).toFixed(3)}  frac@RF<=2=${(near / samples.length).toFixed(3)}  distinctTopos=${reps.length}/${samples.length}`);
+}
+
+main().then(() => process.exit(0)).catch(e => { console.error(e); process.exit(1); });
