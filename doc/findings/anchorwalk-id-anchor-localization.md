@@ -74,21 +74,46 @@ an artifact of phi being finer than the density; e.g. phi counts 1774+814 merge
 into the one `Lm=3` matched-pairs bucket of count 2588.)
 
 **Conclusion: `logSampledMidpointAlignProb` under-counts `ID`-anchor phantom-m
-splits by ~0.40 nats.** Mechanism (from the deterministic probe): the gap-block
-for the `ID→MM`, `d=1` block sums only `ID→Dd→MM` and drops the `ID→MD→MM`
-realization (0.539 nats at the block level; ~0.40 net after the denominator),
-because `MD` is excluded as a numerator anchor — but the `SampleMidpoint` sampler
-*does* produce that realization of the same `PairwiseAlignment`-level split.
+splits by ~0.40 nats.**
+
+**Mechanism — VALIDATED to +0.368 vs empirical +0.374 (a deterministic probe).**
+Around a phantom-m (`ID`) anchor, an adjacent `l`-only deletion (or `n`-only
+insertion) can be attributed to the gap block *before* the phantom (`SS→ID`) OR
+*after* it (`ID→MM`): both are valid triad-path families producing the **same**
+`PairwiseAlignment` (which is gap-order/multiplicity-agnostic). `anchorWalkLM`
+deterministically attributes it to ONE block (here `ID→MM`, `d=1`), so
+`logSampledMidpointAlignProb` sums only that attribution. Summing BOTH
+attributions —
+`[SS→ID(d=0),ID→MM(d=1)]` (`exp=8.72e-6`) `⊕` `[SS→ID(d=1),ID→MM(d=0)]`
+(`exp=3.88e-6`) = `1.26e-5` — gives ratio **1.4453 (Δlog +0.3683)**, matching the
+empirical under-count **+0.374** to ~0.006 nats. (NB: `SS→Dd = −∞`; the
+alt-attribution paths route through other `D`-emitters in the `(SS,ID)` block, so
+the earlier "`ID→MD→MM`" guess was wrong — `MD` would give `Lm=4`, a different
+bucket.)
 
 ## Fix is spec-level → needs a LaTeX amendment PROPOSED first (CLAUDE.md)
 
-The TS faithfully implements the LaTeX anchor-decomposition (`anchorWalkLM` +
-`ANCHOR_SET_NUM={MM,MD,IM,ID}` + `buildTriadGapHMM`), and the under-count is
-inherent to that decomposition (an anchor-pinned `ID` cannot carry the
-`MD`-routed deletion that yields the same matched-pairs split). So this is an
-**algorithm bug in `\samplemidpointalignprob` / `\triadgaphmm`, not a TS↔LaTeX
-divergence** — pending a read of `doc/tex/main.tex` §"Triad gap subgraph as a
-Pair HMM" to confirm, then a written LaTeX-amendment proposal (no unilateral
-edit). Impact is bounded: §7 notes production `PruneGraft` uses this for BOTH
-`h_1` and `h_2` (partial fwd/rev cancellation) and its per-state DB passes, so
-this is a latent ~0.4-nat bias on rare phantom splits, not a gross DB break.
+The TS faithfully implements the LaTeX anchor-decomposition. `doc/tex/main.tex`
+line 3013 (`\algoref{samplemidpointalignprob}`) specifies
+`\anchorset_{\mbox{num}} = \{\matmat,\matdel,\insmat,\insdel\}` and the claim that
+the numerator is "summed over **all** triad paths consistent with both
+alignments" — but the deterministic single-`(d,s)`-attribution `anchorWalkLM`
+(\algoref{anchorwalklm}) feeds it does NOT realize that sum when a phantom `\insdel`
+anchor sits between blocks whose emissions could be re-attributed across it. So
+this is an **algorithm bug in `\samplemidpointalignprob`/`\anchorwalklm`, not a
+TS↔LaTeX divergence.**
+
+**Proposed fix direction (for a LaTeX amendment — NOT yet applied, needs the
+author's approval per CLAUDE.md):** sum the numerator over the ways to distribute
+each maximal run of `l`-only/`n`-only emissions among the gap blocks separated
+only by phantom `\insdel` anchors (which emit nothing in the `(l,n)` view). The
+`Lm` (phantom count) stays pinned; only the `(d,s)` partition is marginalized.
+Equivalently: collapse consecutive `\insdel`-flanked blocks and let the gap-block
+DP carry the emissions across the phantom. Needs care so the denominator and the
+non-phantom anchors are untouched, and so the `\triadgaphmm` DP still amortises.
+
+Impact is bounded: §7 notes production `PruneGraft` uses this for BOTH `h_1` and
+`h_2` (partial fwd/rev cancellation) and its per-state DB passes, so this is a
+latent ~0.4-nat bias on rare phantom splits, not a gross DB break. Confirm the
+fix with the same empirical arbiter (freq vs density per alignment bucket should
+collapse to |z|<3 everywhere).
