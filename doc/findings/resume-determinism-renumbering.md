@@ -52,33 +52,37 @@ trajectory diverges. **The fix exposed this; it did not cause it.** Confirmed
 reproducing with `EVOLMOVES_DISABLE_WASM=1` (pure-TS path), so it is unrelated to
 the WASM/GPU tiers.
 
-## Options (a human decision — not actioned)
+## Resolution (2026-06-09, commit ce79b10) — node-identity preservation + canonical sampler
 
-1. **Relax the test to semantic equivalence.** Bit-exact trajectory reproduction
-   across a cigartree-based snapshot is *fundamentally impossible* while the
-   round-trip renumbers nodes and the sampler is node-identity-sensitive. The test
-   only ever passed because moves were silent. Assert instead: resume yields a
-   valid `History`, continues the chain, and (over a longer run) the right
-   stationary distribution — not a 9-dp trajectory match. Cheapest; honest about
-   what cigartree snapshots guarantee (posterior-correct resume, not bit-replay).
-2. **Make snapshots node-identity-preserving.** Store the `Node`→name (and node
-   integers) alongside the cigartree, and have resume rebuild with the original
-   numbering, so the post-resume sampler sees identical node ids → bit-replay.
-   More work; touches the snapshot schema (and likely `resumeMCMCAsync`, which is
-   cigartree-based too).
-3. **Make move selection invariant to node renumbering** (canonical node order
-   keyed by leaf-set / name, not integer id). Most principled but the largest
-   blast radius (touches the sampler, shared-harness territory).
+Both were needed, and there turned out to be a SECOND order-sensitive factor
+beyond renumbering:
 
-`resumeMCMC` is `@deprecated` in favour of `resumeMCMCAsync`; whichever option is
-chosen should be applied to the async path too. Diagnostics:
-`ts/experiments/benchmarks/m3/diag-{cigar-roundtrip,resume-traj}.ts`.
+1. **Node-identity-preserving snapshots.** `historyToCigarTree` now emits each
+   node's integer id (`node` field); `cigarTreeToHistory` honours those exact ids
+   when every node carries one (back-compat: fresh post-order numbering when any
+   is missing). So the round trip no longer renumbers.
 
-## Bearing on the odds-emission merge
+2. **Canonical sampler enumeration.** Node-id preservation alone did NOT fix it:
+   the round trip ALSO permutes the `tree` Set's *iteration order* (JS
+   Sets/Maps iterate in insertion order), and `SampleSubtree`'s branch draw,
+   unvisited-node draw, neighbour expansion, and peripheral shuffle all read that
+   order. Confirmed by `diag-resume-traj` (reordering `tree` alone restored
+   bit-replay) and `diag-resume-mech` (passing the exact pre-round-trip History
+   object reproduced the full run — proving the resume *mechanism* and
+   `fastForwardRNG` were already correct, and the round trip was the sole cause).
+   `SampleSubtree` now sorts each Set by id/key before the rng draw, making the
+   proposal a pure function of the tree's logical content. Selection stays uniform
+   and consumes the same rng draws → proposal distribution, M-H ratio, and
+   rng-call accounting unchanged.
 
-The odds-emission fix itself is complete and validated across all three tiers
-(TS, Rust/WASM, WGSL) with three-tier parity green and the live alignment-mixing
-payoff (`alignment-mixing-conclusion.md`). This checkpoint failure is the **only**
-red test, is pre-existing, and is independent of the emission change. Merging the
-branch to `main` would land this one red test until one of the options above is
-taken — hence the merge is held for a human call.
+Result: full-run and snapshot+resume bit-replay (identical logL trajectories);
+whole suite **583/583 with zero re-baseline** (every other MCMC test asserts a
+distribution/identity, invariant to the rng→branch relabelling). This is a
+latent-reproducibility fix, not just a test repair — any serialization path
+(incl. `resumeMCMCAsync`) gets deterministic resume for free.
+
+Not yet canonicalized: runner-level move selection (NNI / PG / branchSlide in
+`mcmc-runner{,-async}.ts`) has the same latent order-sensitivity but is not
+exercised by any resume test; it is being canonicalized on the surviving async
+runner as part of the sync→async rollup (the sync runner is being deleted).
+Diagnostics: `ts/experiments/benchmarks/m3/diag-{cigar-roundtrip,resume-traj}.ts`.
