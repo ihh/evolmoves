@@ -178,3 +178,84 @@ tempering** the primary ladder variant (the rejecting term is indel, not sub);
 trace); do NOT use `pAlignColumn` (monotone-increasing set-membership = useless as a
 recovery clock) — use windowed SP-score of the current MSA vs truth; enforce ≥3
 truths for HEADLINE conditions, not just Phase A.
+
+## EMPIRICAL UPDATE (2026-06-09 — first measurements, this session)
+
+Two cheap pre-harness diagnostics (no relaxation-time machinery yet) already
+constrain the problem and partly settle Phase D and P1-7. Harness (all under
+`ts/experiments/benchmarks/m3/`): `diag-gap-decompose.ts` (displaced-START gap
+decomposition, no MCMC); `diag-recover-trajectory.ts` (single-chain recovery
+trajectory, **separate clocks**, burn-in 0); `diag-gap-decompose` uses
+`makeTKFLogLikelihoodComponents` to split logL into {indel, sub}.
+
+### Finding 1 — the displaced gap is ~80% SUBSTITUTION-side, not indel-side
+
+Each D-PGA-displaced START's gap-to-truth, decomposed (12-leaf fixture,
+λ0.475/μ0.5/r0.9, treeHeight 1.0; 3 displacement seeds; gap = start − truth):
+
+| D | mean ΔlogL | ~Δindel | ~Δsub | maxInternalL (truth 361) |
+|---|---|---|---|---|
+| 1 | −698  | −130 | −569  | 361 |
+| 2 | −1147 | −253 | −894  | ≤439 |
+| 3 | −1701 | −393 | −1307 | ≤439 |
+| 5 | −2385 | −528 | −1856 | ≤439 |
+| 8 | −2876 | −700 | −2176 | ≤361 |
+
+- **~76–82% of the gap is the substitution (Felsenstein) term.** "Bad
+  alignment" = **mis-paired residues** (wrong columns stacked, low column
+  substitution prob), NOT bad gap structure — the displaced alignment's
+  indel-path probability stays within ~20% of the gap. ⇒ the alignment-recovery
+  clock must track the SUBSTITUTION-side gap (dSub) / leaf SP-distance, not the
+  indel path. **(Answers Phase D ahead of schedule:** the −800-nat gap is
+  overwhelmingly leaf-residue mis-pairing, not internal-seq length or indel
+  ordering.)
+- **No length blow-up:** max internal sequence length ≈ truth (361–439 vs 361).
+  Kills the spurious-insertion-runaway hypothesis.
+- **Severity is a NOISY function of D** (D=8/seed54 milder than D=5/seed52).
+  Confirms P1-7: D is only a generator; x-axis must be MEASURED severity
+  (realized RF + logL-gap), displacement seed as a random effect.
+
+### Finding 2 — even D=1 freezes the alignment clock (onset is at/below D=1)
+
+Single-chain recovery from the D=1 displaced start (nni mix, band 24, burn-in 0,
+separate clocks), ~3200 iters / ~9 min in:
+
+| start | RF | alnDist (leaf SP-dist) | dSub |
+|---|---|---|---|
+| D=1 / c77 | 4 → 5 (NOT →0) | 0.161 → 0.130 | −734 → −565 |
+| D=1 / c78 | 4 (stuck) | 0.161 → 0.138 | −734 → −604 |
+| D=1 / s53 | 6 → 2 | 0.291 → 0.290 (frozen) | −446 → −455 |
+
+- The **substitution/alignment clock is the stuck one.** Topology wanders NEAR
+  truth (RF 2–7) but the leaf SP-distance barely moves and dSub crawls /
+  plateaus hundreds of nats below truth. Reproduces & quantifies the "reaches
+  truth topology, stuck at bad alignment" report — now with clean separate
+  clocks.
+- **Implication for the study's spine.** The hard-regime ONSET is already at
+  (or below) D=1 on this 12-leaf / L≈307 / short-branch fixture — there is no
+  gentle low-D region to climb out of before a distant D\*. So at the HEADLINE
+  regime the binding question is NOT "sweep D up to locate D\*"; it is "**can ANY
+  lever un-stick the D=1 alignment gap at all?**" The D-sweep / τ(D) curve stays
+  the right tool for the *regime axes* (shorter L, longer branches, smaller
+  trees) where an easy region should exist — but the immediate test is a lever
+  screen at fixed D=1.
+
+### Running now — the D=1 lever screen (does stronger realignment un-stick it?)
+
+All from the same D=1 / seed-52 start, separate clocks, burn-in 0:
+- band 24 (baseline) · **full band** (unbounded envelope; Forward on GPU) ·
+  **bigger subtrees** (subExp 0.7) · **heavy realignment** (alignSubtree wt 6, band 64).
+
+Read-out: does dSub → ~0 and alnDist → ~0? **If a lever recovers** ⇒
+envelope/subtree-locality was the trap (config fix). **If none recover** ⇒ a
+free-energy barrier no single-subtree banded resample can cross ⇒ a new move
+(block-shift / full-tree realign / **alignment annealing** — note the earlier
+"tempering fails" verdict is VOID; swaps were 2–6%, the ladder never
+communicated).
+
+### Refines P0-2: track THREE clocks
+
+τ_topo (RF band), τ_align (leaf SP-distance / alnDist), τ_sub (substitution-gap
+dSub). Findings 1–2 show τ_align/τ_sub carry ~80% of the recovery signal and are
+the bottleneck; τ_topo recovers fastest. g_∞ for each from truth-init's own
+equilibrium band.
