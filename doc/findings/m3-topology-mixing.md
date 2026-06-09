@@ -136,3 +136,61 @@ per-step-efficiency default); the mixing fix (carefully co-tuned tempering and/o
 new proposals) is the orthogonal, harder half of scaling and warrants its own
 Phase-B work item. The M3 figure of merit (ESS_LL/sec) cannot see this barrier
 because the alignment/topology weren't moving at scale regardless.
+
+## Batch 8 (2026-06-09) — the bottleneck is pinned: alignment moves accept ~0% because every proposal is worse
+
+New diagnostics (`diag-recover-trajectory.ts` with SEPARATE topo/align/sub clocks
++ burn-in 0; `diag-as-reject-decompose.ts`; `diag-gap-decompose.ts`). This
+confirms and QUANTIFIES the Batch-6/7 hypothesis (point 4).
+
+**(a) Per-move acceptance on the 30-min D=1 chains (consistent across 4 chains):**
+
+| move | accept | | move | accept |
+|---|---|---|---|---|
+| alignSubtree | **0 / 777** | | nni (no realign) | 56 / 3119 (1.8%) |
+| pruneGraftAlign | **0 / 785** | | treeScale | 300 / 1520 (20%) |
+| nniAlign | **1 / 3108** | | branchSlide | 243 / 786 (31%) |
+
+EVERY alignment-changing move (AlignSubtree, PGA, NNIAlign) accepts ~0%; only
+branch-length moves and alignment-free NNI accept. ⇒ the leaf alignment is FROZEN
+because nothing that resamples it is ever accepted. The dSub gain that does happen
+(D=1: −734 → ~−549 over 30 min) is **branch-length re-fitting of the fixed bad
+alignment** (TS/BS), not alignment repair; the residual ~550 nats is mis-paired
+residues no accepted move can touch. `alnDist`-to-truth stays ~0.13 (frozen).
+
+**(b) WHY ~0%: every proposal is worse** (`diag-as-reject-decompose`, 250 AlignSubtree
+proposals from the D=1 stuck state; logHR split into Target = logL(h')−logL(h),
+Q_rewind, Q_paths):
+
+| band | accept | Target mean / median / **BEST** | frac(Target>0) | frac(proposed dSub better) |
+|---|---|---|---|---|
+| 24 | 0 / 63 | −755 / −679 / **−334** | 0.000 | 0.000 (best subGain −196) |
+| ∞ (full) | 0 / 65 | −729 / −692 / **−205** | 0.000 | 0.000 (best subGain −89) |
+
+Not ONE of 128 proposals (both bands) improved the likelihood OR the substitution
+term. The single least-bad proposal is still 205–334 nats worse. So it is NOT a
+proposal-density (Q) artifact — **the proposal distribution itself only generates
+worse alignments.** Full band barely helps (best −205 vs −334) ⇒ envelope width is
+not the trap.
+
+**(c) No tuning lever un-sticks it** (D=1 lever screen, same start): full band,
+bigger subtrees (subExp 0.7), and heavy alignSubtree weight (6) all leave `alnDist`
+frozen (~0.13–0.15) exactly like baseline; full band even drifts topology worse
+(RF 4→8). ⇒ the limitation is the MOVE, not its tuning.
+
+**Mechanism.** At 307-residue protein length the alignment-conditional is
+HIGH-ENTROPY, and AlignSubtree/PGA/NNIAlign resample the ENTIRE subtree (= whole
+pairwise) alignment in one shot. A fresh draw from a high-entropy conditional is a
+*typical* sample, which essentially never beats the current branch-length-optimized
+alignment → Target ≪ 0 → reject. The move is CORRECT (H-R validated by
+`_stat_alignsubtree_mh_vs_exact`; on short fixtures the conditional is low-entropy
+and it mixes) but **too global to be efficient at protein length**. This is the
+classic reason naive whole-alignment resampling fails to mix.
+
+**Implied fix (to be confirmed against the BAli-Phy kernel review):** the missing
+capability is a **LOCAL / windowed alignment move** — resample a small contiguous
+block of columns (low entropy ⇒ high acceptance ⇒ incremental repair), not the
+whole subtree alignment — and/or **marginalize the alignment** inside the topology
+move so it doesn't condition on one fixed bad alignment (BAli-Phy's mechanism). A
+BAli-Phy MCMC-kernel guide is being written (`baliphy-mcmc-kernel-guide.md`) to
+pin down exactly which moves it uses and rank the highest-leverage one to add here.
