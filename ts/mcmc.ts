@@ -844,74 +844,13 @@ function sumGapBlockProbs(
   return logSum;
 }
 
-/**
- * Aligns two nodes using a TKF92 Pair HMM with envelope constraints.
- * 
- * This function performs pairwise alignment between two nodes using their
- * root position-specific weight matrices (PSWMs). It employs the Forward
- * algorithm with stochastic traceback for Pair HMMs, with optional envelope
- * constraints to limit the search space.
- * 
- * The function extracts PSWMs from the evolutionary histories, creates
- * an alignment envelope, and performs stochastic traceback to sample
- * an alignment and its probability.
- * 
- * @param rng Random number generator
- * @param m First node
- * @param x Second node
- * @param hm History containing node m
- * @param hx History containing node x
- * @param lmx Branch length between m and x
- * @param guidepair Guide pairwise alignment
- * @param K Band width for envelope (use Infinity for full envelope)
- * @param envcoords Pairwise envelope coordinates
- * @param params TKF92 model parameters
- * @returns Tuple containing [state_path, updated_history, log_probability]
- */
-export function AlignNodes(
-  rng: RandomNumberGenerator,
-  m: Node,
-  x: Node,
-  hm: History,
-  hx: History,
-  lmx: BranchLength,
-  guidepair: PairwiseAlignment,
-  K: Integer,
-  envcoords: PairwiseEnvelopeCoordinates,
-  params: TKF92Params
-): [SmideStatePath, History, Real] {
-  // Extract root position-specific weight matrices (PSWMs) for nodes m and x
-  const seqm = logHistoryRootPSWM(hm,m,params.sub);
-  const seqx = logHistoryRootPSWM(hx,x,params.sub);
-  // Create a joint pair HMM for the branch
-  const jointHMM = new TKF92JointPairHMM(params, lmx);
-
-  // Forward DP: WASM-accelerated when available (full/banded/local
-  // envelopes all covered), bit-equivalent TS fallback otherwise.
-  // Opt out by setting EVOLMOVES_DISABLE_WASM=1.
-  const forwardMatrix = makeSmideForward(jointHMM, seqm, seqx, guidepair, K, envcoords);
-
-  // Traceback to get the state path and its probability.  Always
-  // executed in TS (preserves RNG bit-equivalence with any prior chains).
-  const { path: statePath, logProb } = forwardMatrix.traceback(rng);
-  forwardMatrix.free?.();  // release WASM matrix promptly (hot loop) — see SmideForwardLike.free
-
-  // Convert the state path to a pairwise alignment
-  const alignment = StatePathToPairAlign(jointHMM, statePath);
-
-  // Add the branch to the history
-  const updatedHistory = AddBranch(m, x, hm, hx, lmx, alignment);
-
-  return [statePath, updatedHistory, logProb];
-}
-
-/** Async variant of `AlignNodes` that uses `makeSmideForwardAsync` —
+/** `AlignNodes` that uses `makeSmideForwardAsync` —
  *  the WGSL > WASM > TS selector.  Identical semantics; the only
  *  difference is the SMIDE Forward DP may run on the GPU when the
  *  workload-size heuristic permits.  Stochastic traceback stays in TS.
  *
  *  Callers in async MCMC runners use this; sync callers use `AlignNodes`. */
-export async function AlignNodesAsync(
+export async function AlignNodes(
   rng: RandomNumberGenerator,
   m: Node,
   x: Node,
@@ -929,7 +868,7 @@ export async function AlignNodesAsync(
   const forwardMatrix = await makeSmideForwardAsync(jointHMM, seqm, seqx, guidepair, K, envcoords);
   // #22: on the GPU linear-space backing the true sampler is async (it awaits GPU
   // strip read-backs); prefer it so the proposal density pairs bit-for-bit with
-  // logAlignNodesProbAsync's scoreAsync (DB-exact).  Other backings use the sync
+  // logAlignNodesProb's scoreAsync (DB-exact).  Other backings use the sync
   // traceback (full-matrix or CPU linear-space).
   const { path: statePath, logProb } = forwardMatrix.sampleAsync
     ? await forwardMatrix.sampleAsync(rng)
@@ -940,109 +879,9 @@ export async function AlignNodesAsync(
   return [statePath, updatedHistory, logProb];
 }
 
-/**
- * Computes the log probability of an alignment between two nodes.
- * 
- * This function calculates the probability of sampling a specific state path
- * when aligning two nodes, given envelope constraints.
- * It's used in computing Hastings ratios for MCMC moves.
- * 
- * @param m First node
- * @param x Second node
- * @param history History containing both nodes
- * @param phi_mx State path for the alignment between m and x
- * @param guidepair Guide pairwise alignment
- * @param K Band width for envelope
- * @param envcoords Pairwise envelope coordinates
- * @param params TKF92 model parameters
- * @returns Log probability of the alignment
- */
-export function logAlignNodesProb(
-  m: Node,
-  x: Node,
-  history: History,
-  phi_mx: SmideStatePath,
-  guidepair: PairwiseAlignment,
-  K: Integer,
-  envcoords: PairwiseEnvelopeCoordinates,
-  params: TKF92Params
-): Real {
-  // Remove the branch (m, x) from the history
-  const [history_m, history_x, l_mx, a] = DeleteBranch(m, x, history);
-
-  // Extract root position-specific weight matrices (PSWMs) for nodes m and x
-  const seqm = logHistoryRootPSWM (history_m, m, params.sub);
-  const seqx = logHistoryRootPSWM (history_x, x, params.sub);
-
-  // Create a joint pair HMM for the branch
-  const jointHMM = new TKF92JointPairHMM(params, l_mx);
-
-  // Forward DP: WASM-accelerated when available, TS fallback otherwise.
-  const forwardMatrix = makeSmideForward(jointHMM, seqm, seqx, guidepair, K, envcoords);
-
-  // Compute the transition probability for the path
-  const logTransProb = logPathTransProb(jointHMM, phi_mx);
-
-  // Compute odds-ratio match emissions, matching the SmideForwardMatrix convention.
-  // The forward matrix uses an odds-ratio factorization where match emissions are
-  // emit_M(i,j) / (emit_D(i) * emit_I(j)), and insert/delete states have no emission.
-  // We must use this same convention to get the exact traceback probability.
-  const alphabetSize = jointHMM.getAlphabet().length;
-  const logEmit = jointHMM.getLogEmissionFunction();
-  const logSub: Real[][] = Array.from({ length: alphabetSize }, (_, i) =>
-    Array.from({ length: alphabetSize }, (_, j) => logEmit(SmideStateIndex.SmideStateM, i, j)));
-  const logDel: Real[] = Array.from({ length: alphabetSize }, (_, i) => logEmit(SmideStateIndex.SmideStateD, i, null));
-  const logIns: Real[] = Array.from({ length: alphabetSize }, (_, j) => logEmit(SmideStateIndex.SmideStateI, null, j));
-  // Premultiply the ancestral profile by the substitution matrix and use the
-  // PROFILE-level odds E_M/(E_D·E_I); mirrors SmideForwardMatrix exactly so the
-  // reverse density matches the forward sampler's (detailed balance).
-  const indices = Array.from({ length: alphabetSize }, (_, i) => i);
-  const xOdds = seqm.map((xi) => indices.map((j) =>
-    logSumExp(indices.map((k) => xi[k] + logSub[k][j]))));
-  const logExD = seqm.map((xi) => logSumExp(xi.map((xik, k) => xik + logDel[k])));
-  const logEyI = seqx.map((yj) => logSumExp(yj.map((yjk, k) => yjk + logIns[k])));
-
-  // Walk the state path and accumulate profile-level odds match emissions
-  let logOddsEmit = 0;
-  let ix = 0, iy = 0;
-  for (const state of phi_mx) {
-    if (state === SmideStateIndex.SmideStateM) {
-      logOddsEmit += logSumExp(indices.map((k) => xOdds[ix][k] + seqx[iy][k])) - logExD[ix] - logEyI[iy];
-      ix++;
-      iy++;
-    } else if (state === SmideStateIndex.SmideStateI) {
-      iy++;
-    } else if (state === SmideStateIndex.SmideStateD) {
-      ix++;
-    }
-    // S and E don't advance positions
-  }
-
-  // Get the internal forward normalizer (this.logForward, without logDelTotal/logInsTotal)
-  const internalLogForward = forwardMatrix.getLogF(seqm.length, seqx.length, SmideStateIndex.SmideStateE);
-  forwardMatrix.free?.();  // release WASM matrix promptly (hot loop) — see SmideForwardLike.free
-
-  // Return traceback probability: P(path | forward) = internal_weight / internal_forward
-  const result = logTransProb + logOddsEmit - internalLogForward;
-  // NaN indicates a real kernel bug.  -Infinity is legitimate when emissions
-  // along the path have zero probability (e.g., when a branch length is so
-  // small that exp(Qt) for a substitution underflows); the M-H accept test
-  // auto-rejects on -Inf.
-  if (Number.isNaN(result)) {
-    throw new Error(
-      `logAlignNodesProb returned NaN.  ` +
-      `m=${m} x=${x}, l_mx=${l_mx}, K=${K}\n` +
-      `  phi_mx (len=${phi_mx.length}): [${phi_mx.join(',')}]\n` +
-      `  seqm.length=${seqm.length}, seqx.length=${seqx.length}\n` +
-      `  logTransProb=${logTransProb}, logOddsEmit=${logOddsEmit}, internalLogForward=${internalLogForward}`
-    );
-  }
-  return result;
-}
-
-/** Async variant of `logAlignNodesProb` — see `AlignNodesAsync` for the
+/** `logAlignNodesProb` — see `AlignNodes` for the
  *  rationale.  Identical semantics; awaits the Forward DP build. */
-export async function logAlignNodesProbAsync(
+export async function logAlignNodesProb(
   m: Node,
   x: Node,
   history: History,
@@ -1070,7 +909,7 @@ export async function logAlignNodesProbAsync(
     const result = await forwardMatrix.scoreAsync(phi_mx);
     forwardMatrix.free?.();
     if (Number.isNaN(result)) {
-      throw new Error(`logAlignNodesProbAsync (GPU linspace) returned NaN; ${m}->${x}, l_mx=${l_mx}`);
+      throw new Error(`logAlignNodesProb (GPU linspace) returned NaN; ${m}->${x}, l_mx=${l_mx}`);
     }
     return result;
   }
@@ -1104,146 +943,9 @@ export async function logAlignNodesProbAsync(
   forwardMatrix.free?.();  // release WASM matrix promptly (hot loop) — see SmideForwardLike.free
   const result = logTransProb + logOddsEmit - internalLogForward;
   if (Number.isNaN(result)) {
-    throw new Error(`logAlignNodesProbAsync returned NaN; ${m}->${x}, l_mx=${l_mx}`);
+    throw new Error(`logAlignNodesProb returned NaN; ${m}->${x}, l_mx=${l_mx}`);
   }
   return result;
-}
-
-/**
- * Performs split-and-align operation for phylogenetic MCMC.
- * 
- * This function combines midpoint sampling with node alignment in a single
- * operation. It first samples a midpoint m on branch (l,n), then aligns
- * the midpoint with node x (the root of a separate subtree)
- * using a guide MSA and envelope constraints.
- * It returns the new history (plus state paths for branches lm, mn, mx)
- * and the log of the probability of sampling this configuration.
- * 
- * This is a fundamental operation in phylogenetic MCMC, allowing the
- * algorithm to propose changes to both tree topology and alignments
- * simultaneously.
- * 
- * @param rng Random number generator
- * @param l First terminal node
- * @param m Midpoint node to insert
- * @param n Second terminal node
- * @param x Node to align with the midpoint
- * @param h_ln History containing the original (l,n) branch
- * @param h_x History containing node x
- * @param phi_ln Original state path for branch (l,n)
- * @param l_lm Branch length from l to m
- * @param l_mx Branch length from m to x
- * @param guideMSA Guide multiple sequence alignment
- * @param K Band width for envelope constraints
- * @param envcoords MSA envelope coordinates
- * @param params TKF92 model parameters
- * @returns Tuple containing [phi_lm, phi_mn, phi_mx, updated_history, log_probability]
- */
-export function SplitAndAlign(
-  rng: RandomNumberGenerator,
-  l: Node,
-  m: Node,
-  n: Node,
-  x: Node,
-  h_ln: History,
-  h_x: History,
-  phi_ln: SmideStatePath,
-  l_lm: BranchLength,
-  l_mx: BranchLength,
-  guideMSA: MSA,
-  K: Integer,
-  envcoords: EnvelopeCoordinates,
-  params: TKF92Params,
-  nameForM?: string,
-): [SmideStatePath, SmideStatePath, SmideStatePath, History, Real, Real, Real] {
-  // Sample the midpoint state paths and history
-  const [phi_lm, phi_mn, h_m, logProbMid] = SampleMidpoint(rng, l, m, n, h_ln, phi_ln, l_lm, params, nameForM);
-
-  // Generate guide pair alignment and envelope coordinates for (m, x)
-  const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, h_m, guideMSA, envcoords);
-
-  // Align nodes (m, x) and update history
-  const [phi_mx, h_mx, logProbAlign] = AlignNodes(rng, m, x, h_m, h_x, l_mx, guidepair, K, envcoords_mx, params);
-
-  // Compute the combined log probability.  We also return the
-  // mid/align decomposition for diagnostic purposes (callers that only
-  // need the total destructure the first 5 elements).
-  const logProb = logProbMid + logProbAlign;
-
-  return [phi_lm, phi_mn, phi_mx, h_mx, logProb, logProbMid, logProbAlign];
-}
-
-/**
- * Computes the log probability of a split-and-align operation.
- * 
- * This function calculates the probability of a specific split-and-align
- * configuration, combining the probabilities of midpoint sampling and
- * node alignment. It's used in computing Hastings ratios for MCMC moves.
- * 
- * @param l First terminal node
- * @param m Midpoint node
- * @param n Second terminal node
- * @param x Node aligned with the midpoint
- * @param history History containing the split-and-align configuration
- * @param phi_ln Original state path for branch (l,n)
- * @param phi_lm State path for branch (l,m)
- * @param phi_mn State path for branch (m,n)
- * @param phi_mx State path for branch (m,x)
- * @param guideMSA Guide multiple sequence alignment
- * @param K Band width for envelope constraints
- * @param envcoords MSA envelope coordinates
- * @param params TKF92 model parameters
- * @returns Log probability of the split-and-align configuration
- */
-export function logSplitAndAlignProb(
-  l: Node,
-  m: Node,
-  n: Node,
-  x: Node,
-  history: History,
-  phi_ln: SmideStatePath,
-  phi_lm: SmideStatePath,
-  phi_mn: SmideStatePath,
-  phi_mx: SmideStatePath,
-  guideMSA: MSA,
-  K: Integer,
-  envcoords: EnvelopeCoordinates,
-  params: TKF92Params
-): Real {
-  // Generate guide pair alignment and envelope coordinates for (m, x)
-  const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, history, guideMSA, envcoords);
-
-  // Compute the probability of the midpoint sampling
-  const logProbMid = logSampledMidpointPathProb(l, m, n, history, phi_ln, phi_lm, phi_mn, params);
-
-  // Compute the probability of the alignment for (m, x)
-  const logProbAlign = logAlignNodesProb(m, x, history, phi_mx, guidepair, K, envcoords_mx, params);
-
-  // Combine the probabilities
-  return logProbMid + logProbAlign;
-}
-
-/** Decomposed version: returns [total, mid, align].  Used for
- *  diagnostic decomposition of rewindLogHR into mid/align components. */
-export function logSplitAndAlignProbDecomposed(
-  l: Node,
-  m: Node,
-  n: Node,
-  x: Node,
-  history: History,
-  phi_ln: SmideStatePath,
-  phi_lm: SmideStatePath,
-  phi_mn: SmideStatePath,
-  phi_mx: SmideStatePath,
-  guideMSA: MSA,
-  K: Integer,
-  envcoords: EnvelopeCoordinates,
-  params: TKF92Params
-): [Real, Real, Real] {
-  const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, history, guideMSA, envcoords);
-  const logProbMid = logSampledMidpointPathProb(l, m, n, history, phi_ln, phi_lm, phi_mn, params);
-  const logProbAlign = logAlignNodesProb(m, x, history, phi_mx, guidepair, K, envcoords_mx, params);
-  return [logProbMid + logProbAlign, logProbMid, logProbAlign];
 }
 
 /**
@@ -1253,87 +955,17 @@ export function logSplitAndAlignProbDecomposed(
  * an evolutionary history under a specific model. It's used as the target
  * distribution for MCMC sampling.
  */
-export type TargetLogLikelihood = (history: History) => Real;
+export type TargetLogLikelihood = (history: History) => Promise<Real>;
 
 /**
- * Creates a TKF92 log-likelihood function for MCMC sampling.
- * 
- * This function returns a target log-likelihood function that evaluates
- * evolutionary histories under the TKF92 model. The likelihood combines
- * alignment probabilities for all branches with column probabilities
- * computed using the Felsenstein algorithm.
- * 
- * @param params TKF92 model parameters
- * @returns Target log-likelihood function for MCMC sampling
- */
-export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
-  return (history: History): Real => {
-    let logLikelihood = 0;
-    for (const [branch, alignment] of history.pairwise) {
-      const [m, n] = parseBranch(branch);
-      const jointHMM = new TKF92JointPairHMM(params, history.branchLength.get(branch)!);
-      const seqLen_m = history.seqLen.get(m)!;
-      const seqLen_n = history.seqLen.get(n)!;
-      logLikelihood += logPairAlignGapProb(jointHMM, alignment, seqLen_m, seqLen_n);
-    }
-    // Per-branch joint pair HMM walks each contribute one factor of
-    // MarginalLengthProb(L_anc); summed over an undirected tree, node n
-    // is counted degree(n) times.  Subtract (degree(n) - 1) factors per
-    // node so exactly one factor remains across the tree (the
-    // single root-prior contribution).  By TKF92 reversibility this is
-    // root-independent.  See LaTeX `\marginallengthprob` /
-    // `\historycorrection` in §"The likelihood function".
-    // Marginal-length contribution lives on the indel side of the
-    // likelihood; temper with T_indel (per LaTeX §"Tempered MCMC and
-    // replica exchange").
-    const T_indel = getTempIndel(params);
-    for (const n of GetTreeNodes(history.tree)) {
-      const deg = degree(n, history.tree);
-      if (deg <= 1) continue;
-      logLikelihood -= (deg - 1) * tkf92MarginalLengthLogProb(
-        history.seqLen.get(n)!, params.indel, T_indel,
-      );
-    }
-    const msa = BuildMSA(history);
-    const nodes = Array.from(GetTreeNodes(history.tree));
-    const rootNode = nodes[nodes.length - 1]; // Assuming the last node is the root
-    const prefels = precomputeFelsensteinParams(params.sub, history.branchLength, history.tree, rootNode);
-    // Substitution-side tempering on the Felsenstein column-prob factor:
-    // scale each column's log-prob by 1/T_sub (per LaTeX).  Tempering of
-    // the joint pair HMM emissions is handled in tkf.ts:TKF92JointPairHMM.
-    const T_sub = getTempSub(params);
-    const invT_sub = T_sub === 1 ? 1 : 1 / T_sub;
-    // Substitution side: WASM-accelerated batch over MSA columns when
-    // rust/pkg/evolmoves.js is present; bit-identical TS per-column
-    // loop as fallback.  The WASM path passes SubtreeRoot per column
-    // (matching TS ColumnLogProfile semantics for columns where the
-    // chain's nominal root is not present).
-    // Opt out by setting EVOLMOVES_DISABLE_WASM=1 (forces TS).
-    if (typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WASM === '1') {
-        for (const col of msa)
-            logLikelihood += invT_sub * ColumnLogProb(ColumnResidues(col,history.seqs), col, history.tree, prefels, rootNode);
-    } else {
-        logLikelihood += invT_sub * felsensteinMSALogLikelihood(history, params.sub, rootNode, msa, prefels);
-    }
-    if (Number.isNaN(logLikelihood)) {
-      throw new Error(`makeTKFLogLikelihood returned NaN for a history with ${[...history.tree].length} branches`);
-    }
-    return logLikelihood;
-  };
-}
-
-/** Async-aware target log-likelihood (#156). */
-export type TargetLogLikelihoodAsync = (history: History) => Promise<Real>;
-
-/**
- * Async variant of `makeTKFLogLikelihood`.  Routes the Felsenstein
+ * `makeTKFLogLikelihood`.  Routes the Felsenstein
  * column-sum step through `felsensteinMSALogLikelihoodAsync` (which
  * forwards to WASM today and will dispatch to WGSL in a future
  * `ts/webgpu/dispatchers/felsenstein.ts`, gated by the workload-size
  * heuristic — see #160).  Pair-HMM and degree-correction terms stay
  * on the CPU because they're cheap relative to the Felsenstein sum.
  */
-export function makeTKFLogLikelihoodAsync(params: TKF92Params): TargetLogLikelihoodAsync {
+export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
   return async (history: History): Promise<Real> => {
     let logLikelihood = 0;
     for (const [branch, alignment] of history.pairwise) {
@@ -1364,7 +996,7 @@ export function makeTKFLogLikelihoodAsync(params: TKF92Params): TargetLogLikelih
       logLikelihood += invT_sub * await felsensteinMSALogLikelihoodAsync(history, params.sub, rootNode, msa, prefels);
     }
     if (Number.isNaN(logLikelihood)) {
-      throw new Error(`makeTKFLogLikelihoodAsync returned NaN for a history with ${[...history.tree].length} branches`);
+      throw new Error(`makeTKFLogLikelihood returned NaN for a history with ${[...history.tree].length} branches`);
     }
     return logLikelihood;
   };
@@ -1589,152 +1221,6 @@ export type AlignSubtreeBreakdown = {
   initialSampledPaths?: Array<[string, SmideStatePath]>;
 };
 
-export function AlignSubtree(
-  rng: RandomNumberGenerator,
-  nodesToRealign: Set<Node>,
-  rootNode: Node,
-  orderedLeavesOfRealignedSubtree: Node[],
-  history: History,
-  bandWidth: Integer,
-  params: TKF92Params,
-  proposeEnvCoords?: (_rng: RandomNumberGenerator, msa: MSA, nodeset: Set<Node>) => EnvelopeCoordinates,
-  logEnvCoordsProposalProb?: (msa: MSA, nodeset: Set<Node>, envCoords: EnvelopeCoordinates) => Real
-): [History, Real, AlignSubtreeBreakdown] {
-
-  // Snapshot orderedLeavesOfRealignedSubtree BEFORE AlignSubtreeRecordSplits
-  // mutates it (the peel loop does `orderedLeaves.pop()`).  Used to populate
-  // the breakdown's `orderedLeaves` field.
-  const orderedLeavesSnapshot = [...orderedLeavesOfRealignedSubtree];
-
-  // Sample state paths for the subtree
-  const subtreeToRealign = SubtreeBranches(nodesToRealign, history.tree);
-  const [sampledPaths, logProbSampledPathsFwd] = SamplePaths(rng, subtreeToRealign, rootNode, history, params);
-
-  // Build a guide MSA from the history
-  const guideMSA = BuildMSA(history);
-
-  // Default to using global envelopes
-  let envcoords: EnvelopeCoordinates = null;
-
-  // Check if a proposal function for envelope coordinates is provided
-  const shouldProposeEnvCoords = proposeEnvCoords && logEnvCoordsProposalProb;
-  if (shouldProposeEnvCoords) {
-    envcoords = proposeEnvCoords(rng, guideMSA, nodesToRealign);
-  }
-
-  // Peel phase: record each leaf's deletion + (optional) merge into a
-  // splits list, returning the fully-peeled history.
-  const [splits, historyFlat] = AlignSubtreeRecordSplits(
-    nodesToRealign,
-    orderedLeavesOfRealignedSubtree,
-    rootNode,
-    history,
-    sampledPaths,
-  );
-
-  // Rewind phase: replay splits in REVERSE to rebuild the history.
-  // Reverse order matters: a |sibs|=0 peel deletes a branch that an
-  // earlier-peeled standard split's replay expects to find.  Iterating
-  // in reverse guarantees the deleted branch is re-attached (by the
-  // later-peeled degenerate replay) before the earlier-peeled replay
-  // tries to split it.
-  const [history_prime, lastStatePath, logProposalRatio, postRebuildPaths, rewindLogHR_mid, rewindLogHR_align,
-         sumLog_h_1, sumLog_h_2, sumLog_h_1_mid, sumLog_h_2_mid, sumLog_h_1_align, sumLog_h_2_align,
-         iterRecords] = AlignSubtreeRewindSplits(
-    rng,
-    splits,
-    historyFlat,
-    sampledPaths,
-    guideMSA,
-    bandWidth,
-    envcoords,
-    params,
-  );
-
-  let logHastingsRatio = logProposalRatio;
-  let rewindLogHR = logProposalRatio;
-
-  if (shouldProposeEnvCoords) {
-    const logEnvCoordsProposal = logEnvCoordsProposalProb(BuildMSA(history_prime), nodesToRealign, envcoords);
-    const logEnvCoordsProposalPrime = logEnvCoordsProposalProb(guideMSA, nodesToRealign, envcoords);
-    logHastingsRatio += logEnvCoordsProposal - logEnvCoordsProposalPrime;
-    rewindLogHR = logHastingsRatio;
-  }
-
-  // The returned Hastings ratio is the FULL M-H acceptance log-ratio,
-  //   logHR = log Q(h | h') + log P(h') - log Q(h' | h) - log P(h),
-  // matching the LaTeX `\alignsubtree` algorithm.  The runner accepts
-  // directly via `log(u) < logHR` and must NOT add a target-likelihood
-  // ratio on top.
-  const logTarget = makeTKFLogLikelihood(params);
-  const logTargetHistory = logTarget(history);
-  const logTargetHistoryPrime = logTarget(history_prime);
-  // Per the LaTeX `\alignsubtree` (doc/tex/main.tex):
-  //   p_2 = P(ψ | history)         — forward Q-density on the SamplePaths step
-  //   p_1 = P(statepath | history')— reverse Q-density on the SamplePaths step
-  //   h *= p_1 / p_2 * π(h') / π(h)
-  // where `statepath` is the multi-branch path set produced by the
-  // rewind (the `postRebuildPaths` accumulated in
-  // `AlignSubtreeRewindSplits`).  Earlier code used ψ in place of
-  // `statepath` for the reverse density and discarded the forward
-  // density entirely — both bugs.  See `_alignsubtree_hr_consistency.test.ts`
-  // for the empirical evidence that pinned this down.
-  // Keep the old (buggy) `usingPsi` value populated for the diagnostic
-  // breakdown — it lets the consistency test verify the old behavior
-  // is gone — but the kernel's logHastingsRatio uses the correct one.
-  // postRebuildPaths is guaranteed to cover every subtree branch:
-  // either the rewind populated it, or it was carried over from ψ
-  // (for unchanged branches where the alignment didn't change between
-  // h and h_prime).
-  const logSampledPathsProbRev_usingPsi =
-    logSampledPathsProb(subtreeToRealign, rootNode, history_prime, sampledPaths, params);
-  const logSampledPathsProbRev_usingPostRebuild =
-    logSampledPathsProb(subtreeToRealign, rootNode, history_prime, postRebuildPaths, params);
-  logHastingsRatio += logSampledPathsProbRev_usingPostRebuild
-                        - logProbSampledPathsFwd
-                        + logTargetHistoryPrime
-                        - logTargetHistory;
-
-  // Auxiliary records for the diagnostic: subtree choice + leaf
-  // ordering + initial ψ paths + per-iter sub-move records.
-  const subtreeBranchesArr = [...subtreeToRealign].sort((a, b) => a - b).map(serializeBranchKey);
-  const initialSampledPathsArr: Array<[string, SmideStatePath]> = [];
-  for (const [bk, path] of sampledPaths.entries()) {
-    initialSampledPathsArr.push([serializeBranchKey(bk), [...path]]);
-  }
-  initialSampledPathsArr.sort((a, b) => a[0].localeCompare(b[0]));
-  let nStdIters = 0, nDegIters = 0;
-  for (const r of iterRecords) {
-    if (r.type === 'std') nStdIters++;
-    else nDegIters++;
-  }
-  const breakdown: AlignSubtreeBreakdown = {
-    logProbSampledPathsFwd,
-    postRebuildPaths,
-    rewindLogHR,
-    logSampledPathsProbRev_usingPsi,
-    logSampledPathsProbRev_usingPostRebuild,
-    logTargetHistory,
-    logTargetHistoryPrime,
-    rewindLogHR_mid,
-    rewindLogHR_align,
-    sumLog_h_1,
-    sumLog_h_2,
-    sumLog_h_1_mid,
-    sumLog_h_2_mid,
-    sumLog_h_1_align,
-    sumLog_h_2_align,
-    iterRecords,
-    subtreeBranches: subtreeBranchesArr,
-    orderedLeaves: orderedLeavesSnapshot,
-    nStdIters,
-    nDegIters,
-    initialSampledPaths: initialSampledPathsArr,
-  };
-
-  return [history_prime, logHastingsRatio, breakdown];
-}
-
 // Sentinel for the degenerate (|sibs|=0) case in a splits-list entry: the
 // standard case stores a Node here, but when m had x as its sole child
 // we have no `l` / `n` to merge with, so we mark those slots `BOT`.
@@ -1857,369 +1343,6 @@ interface DegRewindIter {
   log_h2: Real;
 }
 
-/**
- * Single iter of \alignsubtreerewind in the standard (n ≠ BOT) case.
- * Matches LaTeX algorithm 2988 lines 2870-2875 line-by-line.  No
- * diagnostic instrumentation; that's added by the outer caller.
- */
-function rewindIterStd(
-  rng: RandomNumberGenerator,
-  l: Node, m: Node, n: Node, x: Node,
-  history_0: History, history_x: History,
-  history_prime: History,
-  l_lm: BranchLength, l_mx: BranchLength,
-  guideMSA: MSA, bandWidth: Integer, envcoords: EnvelopeCoordinates,
-  params: TKF92Params,
-  /** Accumulating \statepath_{ln} from the prior iter (postRebuildPaths). */
-  phi_ln_accumulating: SmideStatePath,
-  /** ψ — the peel-time path set, used by the matched-reverse density. */
-  sampledPaths: BranchPaths,
-): StdRewindIter {
-  // Preserve m's original name across SplitBranch so nodeName stays consistent.
-  const nameForM = history_0.nodeName.nodeToName.get(m);
-  // Forward step: sample (φ_{lm}, φ_{mn}, φ_{mx}, h'') and log_h1.
-  // Per LaTeX line 2873, SplitAndAlign consumes the accumulating \statepath_{ln}.
-  const [phi_lm, phi_mn, phi_mx, h_mx, log_h1, log_h1_mid, log_h1_align] = SplitAndAlign(
-    rng, l, m, n, x,
-    history_prime, history_x, phi_ln_accumulating,
-    l_lm, l_mx,
-    guideMSA, bandWidth, envcoords, params,
-    nameForM,
-  );
-  // Matched-reverse density: log_h2 = splitandalignprob over the ψ-paths
-  // (peel-time, not accumulating).  Per LaTeX line 2843, uses BuildMSA(h_mx).
-  const [log_h2, log_h2_mid, log_h2_align] = logSplitAndAlignProbDecomposed(
-    l, m, n, x,
-    history_0, sampledPaths.get(l, n)!,
-    sampledPaths.get(l, m)!, sampledPaths.get(m, n)!, sampledPaths.get(m, x)!,
-    BuildMSA(h_mx), bandWidth, envcoords, params,
-  );
-  return { phi_lm, phi_mn, phi_mx, h_mx,
-           log_h1, log_h1_mid, log_h1_align,
-           log_h2, log_h2_mid, log_h2_align };
-}
-
-/**
- * Single iter of \alignsubtreerewind in the degenerate (n = BOT, |sibs| = 0)
- * case.  Matches LaTeX algorithm 2988 lines 2750-2755 line-by-line.  No
- * diagnostic instrumentation; that's added by the outer caller.
- */
-function rewindIterDeg(
-  rng: RandomNumberGenerator,
-  m: Node, x: Node,
-  history_0: History, history_x: History,
-  history_prime: History,
-  l_mx: BranchLength, a_mx: PairwiseAlignment,
-  bandWidth: Integer, envcoords: EnvelopeCoordinates,
-  params: TKF92Params,
-  sampledPaths: BranchPaths,
-): DegRewindIter {
-  const envcoords_mx = GetPairwiseEnvelopeCoordinates(m, x, envcoords);
-  // Forward step: sample φ_{mx} via AlignNodes and density log_h1.
-  const [phi_mx, h_mx, log_h1] = AlignNodes(
-    rng, m, x, history_prime, history_x, l_mx, a_mx,
-    bandWidth, envcoords_mx, params,
-  );
-  // Matched-reverse density: per LaTeX line 2752, the alignnodesprob guidepair
-  // is statepathtopairalign(φ_{mx}), NOT the peel-stored a_mx.
-  const jointHMM_mx = new TKF92JointPairHMM(params, l_mx);
-  const guidepair_rev = StatePathToPairAlign(jointHMM_mx, phi_mx);
-  const log_h2 = logAlignNodesProb(
-    m, x, history_0, sampledPaths.get(m, x)!, guidepair_rev,
-    bandWidth, envcoords_mx, params,
-  );
-  return { phi_mx, h_mx, guidepair_rev, log_h1, log_h2 };
-}
-
-export function AlignSubtreeRewindSplits(
-  rng: RandomNumberGenerator,
-  splits: AlignSubtreeSplitEntry[],
-  historyFlat: History,
-  sampledPaths: BranchPaths,
-  guideMSA: MSA,
-  bandWidth: Integer,
-  envcoords: EnvelopeCoordinates,
-  params: TKF92Params,
-): [History, SmideStatePath, Real, BranchPaths, Real, Real, Real, Real, Real, Real, Real, Real, AlignSubtreeIterRecord[]] {
-  // --- Algorithm state (LaTeX \alignsubtreerewind) ---
-  // postRebuildPaths is \statepath as it accumulates through the rewind.
-  // Initialise with ψ; iterations overwrite for branches they touch.  Branches
-  // the rewind doesn't touch (e.g., (l,m) when a degenerate peel only deletes
-  // (m,x)) have identical alignments in h and h', so their ψ entries are valid
-  // reverse-direction paths.
-  let history_prime = historyFlat;
-  let lastStatePath: SmideStatePath = [];
-  const postRebuildPaths = new BranchPaths();
-  for (const [bk, path] of sampledPaths.entries()) {
-    const [a, b] = parseBranch(bk);
-    postRebuildPaths.set(a, b, path);
-  }
-  // H-R accumulators (LaTeX: rewindLogHR = Σ_i (log_h_2 - log_h_1)_i).
-  let logHR: Real = 0;
-  let logHR_mid: Real = 0;
-  let logHR_align: Real = 0;
-
-  // --- Diagnostic instrumentation (off the hot path). ---
-  // Per-direction sums and per-iter capture for the diagnostic harnesses in
-  // ts/experiments/diag-*.ts.  Enabled by the ALIGNSUBTREE_DIAG_CAPTURE_INPUTS
-  // env var; otherwise the captureInputs branch is a no-op.  The algorithm
-  // body above is unaffected.
-  const iterRecords: AlignSubtreeIterRecord[] = [];
-  let sumLog_h_1: Real = 0, sumLog_h_2: Real = 0;
-  let sumLog_h_1_mid: Real = 0, sumLog_h_2_mid: Real = 0;
-  let sumLog_h_1_align: Real = 0, sumLog_h_2_align: Real = 0;
-  const captureInputs = process.env.ALIGNSUBTREE_DIAG_CAPTURE_INPUTS === '1';
-  const tryGetCallCount = (r: RandomNumberGenerator): number | undefined => {
-    const fn = r as unknown as { getCallCount?: () => number };
-    return typeof fn.getCallCount === 'function' ? fn.getCallCount() : undefined;
-  };
-
-  // --- Main loop (matches LaTeX \alignsubtreerewind body). ---
-  for (let i = splits.length - 1; i >= 0; i--) {
-    const [l, m, n, x, history_0, history_x, l_lm, l_mx, a_mx] = splits[i];
-    const history_prime_pre = captureInputs ? history_prime : undefined;
-    const rngCount_pre = captureInputs ? tryGetCallCount(rng) : undefined;
-
-    if (n !== BOT) {
-      const it = rewindIterStd(
-        rng, l, m, n, x, history_0, history_x, history_prime,
-        l_lm, l_mx, guideMSA, bandWidth, envcoords, params,
-        postRebuildPaths.get(l, n)!, sampledPaths,
-      );
-      logHR       += it.log_h2       - it.log_h1;
-      logHR_mid   += it.log_h2_mid   - it.log_h1_mid;
-      logHR_align += it.log_h2_align - it.log_h1_align;
-      history_prime = it.h_mx;
-      lastStatePath = it.phi_mx;
-      postRebuildPaths.set(l, m, it.phi_lm);
-      postRebuildPaths.set(m, n, it.phi_mn);
-      postRebuildPaths.set(m, x, it.phi_mx);
-
-      sumLog_h_1 += it.log_h1; sumLog_h_2 += it.log_h2;
-      sumLog_h_1_mid += it.log_h1_mid; sumLog_h_2_mid += it.log_h2_mid;
-      sumLog_h_1_align += it.log_h1_align; sumLog_h_2_align += it.log_h2_align;
-      iterRecords.push({
-        type: 'std', l, m, n, x,
-        phi_lm: [...it.phi_lm], phi_mn: [...it.phi_mn], phi_mx: [...it.phi_mx],
-        log_h1_mid: it.log_h1_mid, log_h1_align: it.log_h1_align,
-        log_h2_mid: it.log_h2_mid, log_h2_align: it.log_h2_align,
-        _capturedInputs: captureInputs ? {
-          history_prime_pre_iter: history_prime_pre,
-          history_0, history_x, l_lm, l_mx, a_mx,
-          phi_ln_for_split: postRebuildPaths.get(l, n) ? [...postRebuildPaths.get(l, n)!] : undefined,
-          psi_ln: sampledPaths.get(l, n) ? [...sampledPaths.get(l, n)!] : undefined,
-          psi_lm: sampledPaths.get(l, m) ? [...sampledPaths.get(l, m)!] : undefined,
-          psi_mn: sampledPaths.get(m, n) ? [...sampledPaths.get(m, n)!] : undefined,
-          psi_mx: sampledPaths.get(m, x) ? [...sampledPaths.get(m, x)!] : undefined,
-          h_mx_built_msa: BuildMSA(it.h_mx),
-          h_mx_post: it.h_mx,
-          rngCallCountStart: rngCount_pre,
-          rngCallCountEnd: tryGetCallCount(rng),
-        } : undefined,
-      });
-    } else {
-      const it = rewindIterDeg(
-        rng, m, x, history_0, history_x, history_prime,
-        l_mx, a_mx, bandWidth, envcoords, params, sampledPaths,
-      );
-      logHR       += it.log_h2 - it.log_h1;
-      logHR_align += it.log_h2 - it.log_h1;   // deg case has no midpoint term
-      history_prime = it.h_mx;
-      lastStatePath = it.phi_mx;
-      postRebuildPaths.set(m, x, it.phi_mx);
-
-      sumLog_h_1 += it.log_h1; sumLog_h_2 += it.log_h2;
-      sumLog_h_1_align += it.log_h1; sumLog_h_2_align += it.log_h2;
-      iterRecords.push({
-        type: 'deg', l: BOT, m, n: BOT, x,
-        phi_mx: [...it.phi_mx],
-        log_h1_align: it.log_h1, log_h2_align: it.log_h2,
-        _capturedInputs: captureInputs ? {
-          history_prime_pre_iter: history_prime_pre,
-          history_0, history_x, l_mx, a_mx,
-          psi_mx: sampledPaths.get(m, x) ? [...sampledPaths.get(m, x)!] : undefined,
-          h_mx_post: it.h_mx,
-          guidepair_rev: it.guidepair_rev,
-          envcoords_mx: GetPairwiseEnvelopeCoordinates(m, x, envcoords),
-          rngCallCountStart: rngCount_pre,
-          rngCallCountEnd: tryGetCallCount(rng),
-        } : undefined,
-      });
-    }
-  }
-
-  return [history_prime, lastStatePath, logHR, postRebuildPaths, logHR_mid, logHR_align,
-          sumLog_h_1, sumLog_h_2, sumLog_h_1_mid, sumLog_h_2_mid, sumLog_h_1_align, sumLog_h_2_align,
-          iterRecords];
-}
-
-/**
- * Performs prune-and-regraft with alignment (SPRA) move.
- * 
- * This function implements the Subtree Prune and Regraft with Alignment
- * (SPRA) move, which is a sophisticated MCMC operation that combines
- * tree rearrangement with alignment resampling.
- * 
- * Specifically, suppose that ((x,k)j)i is a subtree of the original tree,
- * where j is the parent of siblings x and k, and i is the parent of j.
- * Further suppose that l-n is a branch in the original tree.
- * 
- * The algorithm:
- * 1. Prunes node x from its current position (child of j)
- * 2. Deletes node j and merges the branches (i,j) and (j,k) into (i,k)
- * 3. Inserts a new midpoint m on branch (l,n) (we re-use the index of j)
- * 4. Regrafts x to its new position (child of new node m, in between l and n)
- * 5. Realigns the affected sequences using split-and-align
- * 6. Computes the Hastings ratio for the move
- * 
- * @param rng Random number generator
- * @param i Parent of node j in the original tree
- * @param j Original parent of node x
- * @param x Node to be pruned and regrafted
- * @param l First node of the target branch
- * @param n Second node of the target branch
- * @param history Current evolutionary history
- * @param l_lm Branch length from l to new midpoint m
- * @param l_mx Branch length from new midpoint m to x
- * @param bandWidth Band width for envelope constraints
- * @param params TKF92 model parameters
- * @returns Object containing the proposed history and log Hastings ratio
- */
-export function PruneGraftAlign(
-  rng: RandomNumberGenerator,
-  i: Node,
-  j: Node,
-  x: Node,
-  l: Node,
-  n: Node,
-  history: History,
-  l_lm: BranchLength,
-  l_mx: BranchLength,
-  bandWidth: Integer,
-  params: TKF92Params
-): { h_prime: History; logHastingsRatio: Real; breakdown: PruneGraftAlignBreakdown } {
-  // Extract components of the history
-  const { branchLength, pairwise, seqLen, tree } = history;
-
-  // Build a guide MSA from the history
-  const guideMSA = BuildMSA(history);
-
-  // Find sibling of x
-  const k = Children(j, tree, i).find((child) => child !== x);
-  if (k === undefined) throw new Error("Sibling node k not found");
-
-  // Create a temporary subtree for sampling
-  const tempTree = new Set<BranchKey>([
-    makeBranchKey(i, j),
-    makeBranchKey(j, k),
-    makeBranchKey(j, x),
-  ]);
-
-  // Sample state paths for the temporary subtree
-  const [sampledPaths, logProbSampledPaths] = SamplePaths(rng, tempTree, i, history, params);
-
-  // Delete the branch (j, x) from the history
-  const [history_j, history_x, l_jx, a_jx] = DeleteBranch(j, x, history);
-
-  // Merge branches (i, j) and (j, k) into (i, k)
-  const [history_ik, l_ij, history_j_merged] = MergeBranches(i, j, k, history_j);
-
-  // Reuse the index of the deleted node j for the new midpoint m
-  const m = j;
-
-  // Extract the alignment for (l, n)
-  const jointHMM_ln = new TKF92JointPairHMM(params, branchLength.get(makeBranchKey(l, n))!);
-  const alignment_ln = pairwise.get(l, n)!;
-  const seqLen_l = seqLen.get(l)!;;
-  const seqLen_n = seqLen.get(n)!;
-  const [phi_ln, logProb_ln] = AlignTraceback(rng, jointHMM_ln, seqLen_l, seqLen_n, alignment_ln);
-
-  // Use global envelope coordinates for SPRA moves
-  const envcoords = null;
-
-  // Perform split-and-align for the new branches
-  const [phi_lm, phi_mn, phi_mx, h_prime, logProbSplit] = SplitAndAlign(
-    rng,
-    l,
-    m,
-    n,
-    x,
-    history_ik,
-    history_x,
-    phi_ln,
-    l_lm,
-    l_mx,
-    guideMSA,
-    bandWidth,
-    envcoords,
-    params
-  );
-
-  // Build the updated MSA from the new history
-  const msa_prime = BuildMSA(h_prime);
-
-  // Compute the reverse-move probability using original sampled paths
-  const phi_ik = ComposeSmideStatePaths(sampledPaths.get(i, j)!, sampledPaths.get(j, k)!);
-  const logProbSplitPrime = logSplitAndAlignProb(
-    i,
-    j,
-    k,
-    x,
-    history,
-    phi_ik,
-    sampledPaths.get(i, j)!,
-    sampledPaths.get(j, k)!,
-    sampledPaths.get(j, x)!,
-    BuildMSA(h_prime),
-    bandWidth,
-    envcoords,
-    params
-  );
-
-  // Create a new temporary subtree for the updated history
-  const tempTreePrime = new Set<BranchKey>([
-    makeBranchKey(l, m),
-    makeBranchKey(m, n),
-    makeBranchKey(m, x),
-  ]);
-
-  // Compute the probability of the sampled paths for the updated history
-  // Use the newly proposed state paths (not the original sampledPaths which are for different branches)
-  const proposedPaths = new BranchPaths();
-  proposedPaths.set(l, m, phi_lm);
-  proposedPaths.set(m, n, phi_mn);
-  proposedPaths.set(m, x, phi_mx);
-  const logProbSampledPathsPrime = logSampledPathsProb(tempTreePrime, l, h_prime, proposedPaths, params);
-
-  // Returns the FULL M-H acceptance log-ratio (proposal Q-ratio +
-  // target log-likelihood ratio), matching the LaTeX
-  // `\prunegraftalign` algorithm.  The runner does not add a further
-  // target-ratio on top.
-  const logTarget = makeTKFLogLikelihood(params);
-  const logTargetHistory = logTarget(history);
-  const logTargetHistoryPrime = logTarget(h_prime);
-  const logHastingsRatio =
-    (logProbSplitPrime - logProbSplit) +
-    (logProbSampledPathsPrime - logProbSampledPaths) +
-    (logTargetHistoryPrime - logTargetHistory);
-
-  const breakdown: PruneGraftAlignBreakdown = {
-    logProbSampledPathsFwd: logProbSampledPaths,
-    logProbSampledPathsRev: logProbSampledPathsPrime,
-    logProbSplit,
-    logProbSplitPrime,
-    logTargetHistory,
-    logTargetHistoryPrime,
-  };
-
-  // FORWARD-COMPAT INJECTION POINT (roadmap F5.5, not yet wired): topology
-  // changes here too, so a state-expanding term (relaxed clock, …) will patch
-  // its slots + add a Hastings term via `applyHistoryProposedHooks` once this
-  // move threads a `ChainState`.  No-op until a term defines `onHistoryProposed`;
-  // see ts/priors.ts.
-  return { h_prime, logHastingsRatio, breakdown };
-}
-
 
 
 /**
@@ -2260,7 +1383,7 @@ export function PruneGraftAlign(
  * @param params TKF92 model parameters
  * @returns Object containing the proposed history and log Hastings ratio
  */
-export function PruneGraft(
+export async function PruneGraft(
   rng: RandomNumberGenerator,
   i: Node,
   j: Node,
@@ -2271,7 +1394,7 @@ export function PruneGraft(
   l_lm: BranchLength,
   l_mx: BranchLength,
   params: TKF92Params
-): { h_prime: History; logHastingsRatio: Real; breakdown: PruneGraftBreakdown } {
+): Promise<{ h_prime: History; logHastingsRatio: Real; breakdown: PruneGraftBreakdown }> {
   // Default to a null move (rejection-by-Hastings-ratio).  Per LaTeX
   // §3.10.4 algorithm `\prunegraft`, when the alignment-free preconditions
   // (`|a_{jl}| = |a_{jx}|` and `|a_{mj}| = |a_{jx}|`) are not met, the move
@@ -2361,8 +1484,8 @@ export function PruneGraft(
       // Returns the FULL M-H acceptance log-ratio, matching the LaTeX
       // `\prunegraft` algorithm.
       const logTarget = makeTKFLogLikelihood(params);
-      const logTargetHistory = logTarget(history);
-      const logTargetHistoryPrime = logTarget(h_prime);
+      const logTargetHistory = await logTarget(history);
+      const logTargetHistoryPrime = await logTarget(h_prime);
       logHastingsRatio =
         (log_h2 - log_h1) + (logTargetHistoryPrime - logTargetHistory);
       breakdown = {
@@ -2388,12 +1511,12 @@ export function PruneGraft(
 // Async hot-path variants (Phase 4 stage 2b).
 //
 // Mirror of the sync functions above, with `await` threaded through to
-// AlignNodesAsync / logAlignNodesProbAsync.  Used by runMCMCAsync.
+// AlignNodes / logAlignNodesProb.  Used by runMCMCAsync.
 // Sync API above stays unchanged.
 // ====================================================================
 
-/** Async variant of `SplitAndAlign`.  Identical semantics. */
-export async function SplitAndAlignAsync(
+/** `SplitAndAlign`.  Identical semantics. */
+export async function SplitAndAlign(
   rng: RandomNumberGenerator,
   l: Node, m: Node, n: Node, x: Node,
   h_ln: History, h_x: History,
@@ -2407,13 +1530,13 @@ export async function SplitAndAlignAsync(
 ): Promise<[SmideStatePath, SmideStatePath, SmideStatePath, History, Real, Real, Real]> {
   const [phi_lm, phi_mn, h_m, logProbMid] = SampleMidpoint(rng, l, m, n, h_ln, phi_ln, l_lm, params, nameForM);
   const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, h_m, guideMSA, envcoords);
-  const [phi_mx, h_mx, logProbAlign] = await AlignNodesAsync(rng, m, x, h_m, h_x, l_mx, guidepair, K, envcoords_mx, params);
+  const [phi_mx, h_mx, logProbAlign] = await AlignNodes(rng, m, x, h_m, h_x, l_mx, guidepair, K, envcoords_mx, params);
   const logProb = logProbMid + logProbAlign;
   return [phi_lm, phi_mn, phi_mx, h_mx, logProb, logProbMid, logProbAlign];
 }
 
-/** Async variant of `logSplitAndAlignProb`. */
-export async function logSplitAndAlignProbAsync(
+/** `logSplitAndAlignProb`. */
+export async function logSplitAndAlignProb(
   l: Node, m: Node, n: Node, x: Node,
   history: History,
   phi_ln: SmideStatePath,
@@ -2422,12 +1545,12 @@ export async function logSplitAndAlignProbAsync(
 ): Promise<Real> {
   const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, history, guideMSA, envcoords);
   const logProbMid = logSampledMidpointPathProb(l, m, n, history, phi_ln, phi_lm, phi_mn, params);
-  const logProbAlign = await logAlignNodesProbAsync(m, x, history, phi_mx, guidepair, K, envcoords_mx, params);
+  const logProbAlign = await logAlignNodesProb(m, x, history, phi_mx, guidepair, K, envcoords_mx, params);
   return logProbMid + logProbAlign;
 }
 
-/** Async variant of `logSplitAndAlignProbDecomposed`. */
-export async function logSplitAndAlignProbDecomposedAsync(
+/** `logSplitAndAlignProbDecomposed`. */
+export async function logSplitAndAlignProbDecomposed(
   l: Node, m: Node, n: Node, x: Node,
   history: History,
   phi_ln: SmideStatePath,
@@ -2436,11 +1559,11 @@ export async function logSplitAndAlignProbDecomposedAsync(
 ): Promise<[Real, Real, Real]> {
   const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, history, guideMSA, envcoords);
   const logProbMid = logSampledMidpointPathProb(l, m, n, history, phi_ln, phi_lm, phi_mn, params);
-  const logProbAlign = await logAlignNodesProbAsync(m, x, history, phi_mx, guidepair, K, envcoords_mx, params);
+  const logProbAlign = await logAlignNodesProb(m, x, history, phi_mx, guidepair, K, envcoords_mx, params);
   return [logProbMid + logProbAlign, logProbMid, logProbAlign];
 }
 
-async function rewindIterStdAsync(
+async function rewindIterStd(
   rng: RandomNumberGenerator,
   l: Node, m: Node, n: Node, x: Node,
   history_0: History, history_x: History,
@@ -2456,11 +1579,11 @@ async function rewindIterStdAsync(
   log_h2: Real; log_h2_mid: Real; log_h2_align: Real;
 }> {
   const nameForM = history_0.nodeName.nodeToName.get(m);
-  const [phi_lm, phi_mn, phi_mx, h_mx, log_h1, log_h1_mid, log_h1_align] = await SplitAndAlignAsync(
+  const [phi_lm, phi_mn, phi_mx, h_mx, log_h1, log_h1_mid, log_h1_align] = await SplitAndAlign(
     rng, l, m, n, x, history_prime, history_x, phi_ln_accumulating,
     l_lm, l_mx, guideMSA, bandWidth, envcoords, params, nameForM,
   );
-  const [log_h2, log_h2_mid, log_h2_align] = await logSplitAndAlignProbDecomposedAsync(
+  const [log_h2, log_h2_mid, log_h2_align] = await logSplitAndAlignProbDecomposed(
     l, m, n, x, history_0, sampledPaths.get(l, n)!,
     sampledPaths.get(l, m)!, sampledPaths.get(m, n)!, sampledPaths.get(m, x)!,
     BuildMSA(h_mx), bandWidth, envcoords, params,
@@ -2470,7 +1593,7 @@ async function rewindIterStdAsync(
            log_h2, log_h2_mid, log_h2_align };
 }
 
-async function rewindIterDegAsync(
+async function rewindIterDeg(
   rng: RandomNumberGenerator,
   m: Node, x: Node,
   history_0: History, history_x: History,
@@ -2484,21 +1607,21 @@ async function rewindIterDegAsync(
   log_h1: Real; log_h2: Real;
 }> {
   const envcoords_mx = GetPairwiseEnvelopeCoordinates(m, x, envcoords);
-  const [phi_mx, h_mx, log_h1] = await AlignNodesAsync(
+  const [phi_mx, h_mx, log_h1] = await AlignNodes(
     rng, m, x, history_prime, history_x, l_mx, a_mx, bandWidth, envcoords_mx, params,
   );
   const jointHMM_mx = new TKF92JointPairHMM(params, l_mx);
   const guidepair_rev = StatePathToPairAlign(jointHMM_mx, phi_mx);
-  const log_h2 = await logAlignNodesProbAsync(
+  const log_h2 = await logAlignNodesProb(
     m, x, history_0, sampledPaths.get(m, x)!, guidepair_rev, bandWidth, envcoords_mx, params,
   );
   return { phi_mx, h_mx, guidepair_rev, log_h1, log_h2 };
 }
 
-/** Async variant of `AlignSubtreeRewindSplits`.  Diagnostic
+/** `AlignSubtreeRewindSplits`.  Diagnostic
  *  instrumentation omitted — the async runner doesn't currently feed
  *  the diag-* harnesses. */
-export async function AlignSubtreeRewindSplitsAsync(
+export async function AlignSubtreeRewindSplits(
   rng: RandomNumberGenerator,
   splits: AlignSubtreeSplitEntry[],
   historyFlat: History,
@@ -2521,7 +1644,7 @@ export async function AlignSubtreeRewindSplitsAsync(
   for (let i = splits.length - 1; i >= 0; i--) {
     const [l, m, n, x, history_0, history_x, l_lm, l_mx, a_mx] = splits[i];
     if (n !== BOT) {
-      const it = await rewindIterStdAsync(
+      const it = await rewindIterStd(
         rng, l, m, n, x, history_0, history_x, history_prime,
         l_lm, l_mx, guideMSA, bandWidth, envcoords, params,
         postRebuildPaths.get(l, n)!, sampledPaths,
@@ -2535,7 +1658,7 @@ export async function AlignSubtreeRewindSplitsAsync(
       postRebuildPaths.set(m, n, it.phi_mn);
       postRebuildPaths.set(m, x, it.phi_mx);
     } else {
-      const it = await rewindIterDegAsync(
+      const it = await rewindIterDeg(
         rng, m, x, history_0, history_x, history_prime,
         l_mx, a_mx, bandWidth, envcoords, params, sampledPaths,
       );
@@ -2549,17 +1672,12 @@ export async function AlignSubtreeRewindSplitsAsync(
   return [history_prime, lastStatePath, logHR, postRebuildPaths, logHR_mid, logHR_align];
 }
 
-/** Async variant of `AlignSubtree`. Returns [history, logHR].
- *
- *  `useAsyncLikelihood` (default false → byte-for-byte identical to the
- *  prior behaviour, using the sync f64 `makeTKFLogLikelihood` for the
- *  M-H target ratio).  When true, the target ratio is evaluated through
- *  `makeTKFLogLikelihoodAsync`, whose Felsenstein column-sum can run on
- *  the GPU (f32) when `gpuPolicy` enables it.  Detailed-balance note:
- *  GPU Felsenstein is f32 vs WASM f64, so the flag must be set
- *  CONSISTENTLY across every likelihood-eval site in a chain — see
- *  `AsyncMCMCConfig.useAsyncLikelihood`. */
-export async function AlignSubtreeAsync(
+/** Realign a subtree (\alignsubtree).  Returns [history, logHR].  The M-H
+ *  target ratio is evaluated through `makeTKFLogLikelihood`, whose Felsenstein
+ *  column-sum runs on the GPU (f32) or CPU/WASM (f64) per the program-wide
+ *  `gpuPolicy`.  Detailed-balance note: GPU Felsenstein is f32 vs WASM f64, so a
+ *  chain runs end-to-end under one policy (the sampler and scorer share a tier). */
+export async function AlignSubtree(
   rng: RandomNumberGenerator,
   nodesToRealign: Set<Node>,
   rootNode: Node,
@@ -2569,7 +1687,6 @@ export async function AlignSubtreeAsync(
   params: TKF92Params,
   proposeEnvCoords?: (_rng: RandomNumberGenerator, msa: MSA, nodeset: Set<Node>) => EnvelopeCoordinates,
   logEnvCoordsProposalProb?: (msa: MSA, nodeset: Set<Node>, envCoords: EnvelopeCoordinates) => Real,
-  useAsyncLikelihood: boolean = false,
 ): Promise<[History, Real]> {
   const subtreeToRealign = SubtreeBranches(nodesToRealign, history.tree);
   const [sampledPaths, logProbSampledPathsFwd] = SamplePaths(rng, subtreeToRealign, rootNode, history, params);
@@ -2580,7 +1697,7 @@ export async function AlignSubtreeAsync(
   const [splits, historyFlat] = AlignSubtreeRecordSplits(
     nodesToRealign, orderedLeavesOfRealignedSubtree, rootNode, history, sampledPaths,
   );
-  const [history_prime, lastStatePath, logProposalRatio, postRebuildPaths] = await AlignSubtreeRewindSplitsAsync(
+  const [history_prime, lastStatePath, logProposalRatio, postRebuildPaths] = await AlignSubtreeRewindSplits(
     rng, splits, historyFlat, sampledPaths, guideMSA, bandWidth, envcoords, params,
   );
   let logHastingsRatio = logProposalRatio;
@@ -2591,25 +1708,17 @@ export async function AlignSubtreeAsync(
   }
   const logProbSampledPathsRev = logSampledPathsProb(subtreeToRealign, rootNode, history_prime, postRebuildPaths, params);
   logHastingsRatio += logProbSampledPathsRev - logProbSampledPathsFwd;
-  if (useAsyncLikelihood) {
-    const logTargetAsync = makeTKFLogLikelihoodAsync(params);
-    logHastingsRatio += (await logTargetAsync(history_prime)) - (await logTargetAsync(history));
-  } else {
-    const logTarget = makeTKFLogLikelihood(params);
-    logHastingsRatio += logTarget(history_prime) - logTarget(history);
-  }
+  const logTarget = makeTKFLogLikelihood(params);
+  logHastingsRatio += (await logTarget(history_prime)) - (await logTarget(history));
   void lastStatePath;
   return [history_prime, logHastingsRatio];
 }
 
-/** Async variant of `PruneGraftAlign`.
- *
- *  `useAsyncLikelihood` (default false → byte-for-byte identical to the
- *  prior behaviour, sync f64 target ratio).  When true, the M-H target
- *  ratio is evaluated through `makeTKFLogLikelihoodAsync` (GPU-capable
- *  Felsenstein).  Same f32/f64 detailed-balance caveat as
- *  `AlignSubtreeAsync` — set the flag consistently chain-wide. */
-export async function PruneGraftAlignAsync(
+/** Subtree prune-and-regraft with realignment (\prunegraftalign).  The M-H
+ *  target ratio is evaluated through `makeTKFLogLikelihood`, whose Felsenstein
+ *  column-sum runs on GPU (f32) or CPU/WASM (f64) per the program-wide
+ *  `gpuPolicy`; a chain runs end-to-end under one tier (sampler == scorer). */
+export async function PruneGraftAlign(
   rng: RandomNumberGenerator,
   i: Node, j: Node, x: Node,
   l: Node, n: Node,
@@ -2617,7 +1726,6 @@ export async function PruneGraftAlignAsync(
   l_lm: BranchLength, l_mx: BranchLength,
   bandWidth: Integer,
   params: TKF92Params,
-  useAsyncLikelihood: boolean = false,
 ): Promise<[History, Real]> {
   const { branchLength, pairwise, seqLen, tree } = history;
   const guideMSA = BuildMSA(history);
@@ -2632,7 +1740,7 @@ export async function PruneGraftAlignAsync(
   void _l_jx; void _a_jx; void _l_ij; void _history_j_merged;
   const m = j;
   // Preserve m's original name across SplitBranch so nodeName stays consistent
-  // (matches the sync PruneGraftAlign at line ~2300 and rewindIterStdAsync
+  // (matches the sync PruneGraftAlign at line ~2300 and rewindIterStd
   // at line ~2432; without this, isValidHistory occasionally rejects h_prime
   // because the post-PGA nodeName ends up size-mismatched after the AddBranch
   // merges in SplitBranch).
@@ -2644,12 +1752,12 @@ export async function PruneGraftAlignAsync(
   const [phi_ln, _logProb_ln] = AlignTraceback(rng, jointHMM_ln, seqLen_l, seqLen_n, alignment_ln);
   void _logProb_ln;
   const envcoords = null;
-  const [phi_lm, phi_mn, phi_mx, h_prime, logProbSplit] = await SplitAndAlignAsync(
+  const [phi_lm, phi_mn, phi_mx, h_prime, logProbSplit] = await SplitAndAlign(
     rng, l, m, n, x, history_ik, history_x, phi_ln, l_lm, l_mx,
     guideMSA, bandWidth, envcoords, params, nameForM_pg,
   );
   const phi_ik = ComposeSmideStatePaths(sampledPaths.get(i, j)!, sampledPaths.get(j, k)!);
-  const logProbSplitPrime = await logSplitAndAlignProbAsync(
+  const logProbSplitPrime = await logSplitAndAlignProb(
     i, j, k, x, history, phi_ik,
     sampledPaths.get(i, j)!, sampledPaths.get(j, k)!, sampledPaths.get(j, x)!,
     BuildMSA(h_prime), bandWidth, envcoords, params,
@@ -2662,17 +1770,106 @@ export async function PruneGraftAlignAsync(
   proposedPaths.set(m, n, phi_mn);
   proposedPaths.set(m, x, phi_mx);
   const logProbSampledPathsPrime = logSampledPathsProb(tempTreePrime, l, h_prime, proposedPaths, params);
-  let logTargetRatio: Real;
-  if (useAsyncLikelihood) {
-    const logTargetAsync = makeTKFLogLikelihoodAsync(params);
-    logTargetRatio = (await logTargetAsync(h_prime)) - (await logTargetAsync(history));
-  } else {
-    const logTarget = makeTKFLogLikelihood(params);
-    logTargetRatio = logTarget(h_prime) - logTarget(history);
-  }
+  const logTarget = makeTKFLogLikelihood(params);
+  const logTargetRatio = (await logTarget(h_prime)) - (await logTarget(history));
   const logHastingsRatio =
     (logProbSplitPrime - logProbSplit)
     + (logProbSampledPathsPrime - logProbSampledPaths)
     + logTargetRatio;
   return [h_prime, logHastingsRatio];
+}
+
+// ============================================================
+// Tree-length moves (branch-length proposals).  Moved here from the runner so
+// all MCMC moves live in one module.  These return only the proposal-density
+// Q-ratio; the runner adds the target log-likelihood ratio.
+// ============================================================
+
+/**
+ * Tree-scaling move: multiply every branch length by α = exp(U(−A, A)).
+ * Kernel-side Hastings ratio is n·logα (n = #branches); the runner adds the
+ * target ratio.  See LaTeX §"Tree scaling".
+ */
+export function TreeScaling(
+    rng: RandomNumberGenerator,
+    history: History,
+    logScaleBound: number
+): { h_prime: History; logHastingsRatio: Real } {
+    const logAlpha = (rng() * 2 - 1) * logScaleBound;
+    const alpha = Math.exp(logAlpha);
+
+    const newBranchLengths = new Map(history.branchLength);
+    for (const [bk, len] of newBranchLengths) {
+        newBranchLengths.set(bk, len * alpha);
+    }
+
+    const h_prime: History = {
+        ...history,
+        branchLength: newBranchLengths
+    };
+
+    const nBranches = history.tree.size;
+    const logHastingsRatio = nBranches * logAlpha;
+
+    return { h_prime, logHastingsRatio };
+}
+
+/**
+ * Branch-sliding move: redistribute length between two adjacent branches sharing
+ * an internal node.  Samples internal node j, two neighbours i,k, and u~U(0,1),
+ * then B'_{ij}=u·(B_{ij}+B_{jk}), B'_{jk}=(1−u)·(B_{ij}+B_{jk}).  Symmetric, so
+ * the proposal Hastings ratio is 0.  Node/neighbour enumeration is canonical
+ * (sorted by id) so the proposal is invariant to Set insertion order — required
+ * for bit-exact snapshot/resume (see SampleSubtree).
+ */
+export function BranchSliding(
+    rng: RandomNumberGenerator,
+    history: History
+): { h_prime: History; logHastingsRatio: Real } | null {
+    const nodes = GetTreeNodes(history.tree);
+    const internalNodes: Node[] = [];
+    for (const n of nodes) {
+        if (degree(n, history.tree) >= 2) {
+            internalNodes.push(n);
+        }
+    }
+    if (internalNodes.length === 0) return null;
+    internalNodes.sort((a, b) => a - b);
+
+    const j = internalNodes[Math.floor(rng() * internalNodes.length)];
+
+    const neighbors: Node[] = [];
+    for (const bk of history.tree) {
+        const [u, v] = parseBranch(bk);
+        if (u === j) neighbors.push(v);
+        else if (v === j) neighbors.push(u);
+    }
+    if (neighbors.length < 2) return null;
+    neighbors.sort((a, b) => a - b);
+
+    const idx1 = Math.floor(rng() * neighbors.length);
+    let idx2 = Math.floor(rng() * (neighbors.length - 1));
+    if (idx2 >= idx1) idx2++;
+    const i = neighbors[idx1];
+    const k = neighbors[idx2];
+
+    const bk_ij = makeBranchKey(i, j);
+    const bk_jk = makeBranchKey(j, k);
+    const l_ij = history.branchLength.get(bk_ij);
+    const l_jk = history.branchLength.get(bk_jk);
+    if (l_ij === undefined || l_jk === undefined) return null;
+
+    const totalLen = l_ij + l_jk;
+    const u = rng();
+
+    const newBranchLengths = new Map(history.branchLength);
+    newBranchLengths.set(bk_ij, u * totalLen);
+    newBranchLengths.set(bk_jk, (1 - u) * totalLen);
+
+    const h_prime: History = {
+        ...history,
+        branchLength: newBranchLengths
+    };
+
+    return { h_prime, logHastingsRatio: 0 };
 }

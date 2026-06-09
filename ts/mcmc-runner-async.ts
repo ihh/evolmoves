@@ -1,8 +1,8 @@
 /**
  * Async MCMC runner — Phase 4 stage 3 + 5a.
  *
- * `runMCMCAsync` awaits the WGSL-aware async kernels (AlignSubtreeAsync,
- * PruneGraftAlignAsync) so GPU dispatches can land between iterations.
+ * `runMCMC` awaits the WGSL-aware async kernels (AlignSubtree,
+ * PruneGraftAlign) so GPU dispatches can land between iterations.
  *
  * Node-selection for PG/PGA mirrors `tryPruneGraftMove` in
  * `mcmc-runner.ts` line-by-line (LaTeX `\prunegraftalign` /
@@ -23,14 +23,14 @@ import { MSA } from './msa';
 import { TKF92Params } from './tkf';
 import { Real, Integer, RandomNumberGenerator } from './mathutil';
 import {
-    AlignSubtreeAsync,
-    PruneGraftAlignAsync,
+    AlignSubtree,
+    PruneGraftAlign,
     PruneGraft,
     SampleSubtree,
     makeTKFLogLikelihood,
-    makeTKFLogLikelihoodAsync,
+    TreeScaling,
+    BranchSliding,
 } from './mcmc';
-import { TreeScaling, BranchSliding, MCMCSnapshot } from './mcmc-runner';
 import { LogTargetTerm, chainStateFromHistory, sumTermLogProbs } from './priors';
 import { NoTracebackPathError } from './smide';
 import { getForwardMemoryBudget, setForwardMemoryBudget } from './wasm/smide-wasm';
@@ -41,7 +41,34 @@ import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
 import { Alphabet } from './sequence';
 import * as fs from 'fs';
 
-export type MoveTypeAsync =
+/**
+ * Self-contained snapshot of an MCMC chain at a single iteration.  Sufficient
+ * to deterministically resume the chain via `resumeMCMC`.  Persisted as JSON;
+ * the History is cigartree-encoded (node ids preserved for bit-exact resume).
+ */
+export interface MCMCSnapshot {
+    /** Iteration index of the last completed loop iteration (resume picks up at
+     *  `iter + 1`; for the on-error case this is the in-flight iteration). */
+    iter: number;
+    /** Full History as a cigartree-JSON object. */
+    history: Record<string, unknown>;
+    /** Cached log-target at `history`, to avoid recomputation on resume. */
+    currentLogLikelihood: number;
+    rngSeed: number;
+    /** Number of `rng()` calls made up to (and including) `iter`. */
+    rngCallCount: number;
+    acceptanceCounts: Record<string, { accepted: number; proposed: number }>;
+    errorCounts: Record<string, number>;
+    burnInRecords: number;
+    alphabet: Alphabet;
+    /** True if captured because the iteration loop threw. */
+    failedIter?: boolean;
+    errorMessage?: string;
+    errorStack?: string;
+    timestampMs: number;
+}
+
+export type MoveType =
     | 'alignSubtree'
     | 'alignBranch'
     | 'alignNode'
@@ -52,11 +79,11 @@ export type MoveTypeAsync =
     | 'treeScale'
     | 'branchSlide';
 
-export interface AsyncMCMCConfig {
+export interface MCMCConfig {
     /** RNG seed. */
     seed: number;
     /** Number of MCMC iterations. */
-    numIter: Integer;
+    numIterations: Integer;
     /** Per-move-type proposal weights.  AS / PGA / PG / NNIAlign /
      *  NNI / TS / BS all implemented. */
     moveWeights: {
@@ -84,7 +111,7 @@ export interface AsyncMCMCConfig {
         branchSlide?: number;
     };
     /** Subtree-expansion probability for AlignSubtree's SampleSubtree. */
-    asExpansionProb: number;
+    subtreeExpansionProb: number;
     /** Band width for envelope (Infinity = full). */
     bandWidth: Integer;
     /** Log-scale bound for TreeScaling (A in LaTeX).  Default 0.5. */
@@ -135,26 +162,6 @@ export interface AsyncMCMCConfig {
      *  so CPU parallelism wins for the Forward.  Run-scoped: restored in a
      *  `finally`.  When omitted, the ambient policy is left unchanged. */
     gpuPolicy?: GpuPolicy;
-    /** Route EVERY likelihood-eval in the chain through the async
-     *  `makeTKFLogLikelihoodAsync` instead of the sync
-     *  `makeTKFLogLikelihood`.  Default false → current sync behaviour
-     *  (Felsenstein column-sum via WASM f64; byte-for-byte unchanged).
-     *  True → the Felsenstein column-sum can dispatch to WGSL (f32) when
-     *  `gpuPolicy` enables it and the workload is large enough.
-     *
-     *  DETAILED-BALANCE HAZARD: GPU Felsenstein is f32 while WASM is f64.
-     *  If a chain scored some histories with f32 and others with f64
-     *  within a single acceptance decision, detailed balance could break.
-     *  This flag therefore switches ALL of the chain's likelihood-eval
-     *  sites at once — the runner init `currentLL`, the TreeScaling /
-     *  BranchSliding accept-eval, the post-accept `currentLL` refresh, AND
-     *  the AS/PGA kernels' internal M-H target ratios (threaded via
-     *  `AlignSubtreeAsync` / `PruneGraftAlignAsync`'s `useAsyncLikelihood`
-     *  parameter) — so a given chain is consistently f32 or consistently
-     *  f64 at every accept-path likelihood eval.  Only meaningful together
-     *  with `gpuPolicy: 'felsenstein' | 'both'`; with `gpuPolicy: 'neither'`
-     *  it routes through the async wrapper but still lands on WASM f64. */
-    useAsyncLikelihood?: boolean;
     /** Optional envelope-coordinates proposer for AlignSubtree (#154).
      *  When set, `logEnvCoordsProposalProb` MUST also be set. */
     proposeEnvCoords?: (rng: RandomNumberGenerator, msa: MSA, nodeset: Set<Node>) => EnvelopeCoordinates;
@@ -173,7 +180,7 @@ export interface AsyncMCMCConfig {
     errorSnapshotPath?: string;
     /** Iteration index to start from on resume.  Defaults to 0 (fresh
      *  start).  Not normally set by callers — populated by
-     *  `resumeMCMCAsync`. */
+     *  `resumeMCMC`. */
     resumeIter?: Integer;
     /** RNG call count to advance past on resume.  Defaults to 0. */
     resumeRngCallCount?: Integer;
@@ -199,17 +206,17 @@ export interface AsyncMCMCConfig {
     /** Per-iteration callback called AFTER accept/reject decision.
      *  Receives the current history (= accepted h_prime, or unchanged
      *  if rejected), iter index, move type, and the accept flag. */
-    onSample?: (h: History, iter: Integer, moveType: MoveTypeAsync, accepted: boolean) => void;
+    onSample?: (h: History, iter: Integer, moveType: MoveType, accepted: boolean) => void;
     /** Per-iteration callback called AFTER each proposal is drawn,
      *  before any post-kernel bookkeeping.  Receives the pre-move
      *  history, the proposed history, and the move outcome. */
     onProposal?: (
         h_pre: History, h_proposed: History | undefined,
-        iter: Integer, moveType: MoveTypeAsync, accepted: boolean,
+        iter: Integer, moveType: MoveType, accepted: boolean,
     ) => void;
 }
 
-export interface AsyncMCMCResult {
+export interface MCMCResult {
     /** Final history at the end of the chain. */
     finalHistory: History;
     /** Per-move-type acceptance counts. */
@@ -240,9 +247,9 @@ export interface AsyncMCMCResult {
     logPriorThinned: Real[];
     /** Number of thinned records that were discarded as burn-in. */
     burnInRecords: Integer;
-    /** Per-iteration move type that was attempted.  Length = numIter.
+    /** Per-iteration move type that was attempted.  Length = numIterations.
      *  Populated only when `recordPerIter: true`. */
-    perIterMoveType?: MoveTypeAsync[];
+    perIterMoveType?: MoveType[];
     /** Per-iteration accept/reject flag, parallel to perIterMoveType. */
     perIterAccepted?: boolean[];
     /** Number of otherwise-accepted moves reverted by the length cap. */
@@ -287,16 +294,15 @@ type MoveOutcome = {
 };
 
 /** Async parallel of `tryAlignSubtree` (mcmc-runner.ts:547). */
-async function tryAlignSubtreeAsync(
+async function tryAlignSubtree(
     rng: RandomNumberGenerator,
     history: History,
     params: TKF92Params,
     expansionProb: number,
     bandWidth: Integer,
     priorLogProb: (h: History) => Real,
-    useAsyncLikelihood: boolean,
-    proposeEnvCoords?: AsyncMCMCConfig['proposeEnvCoords'],
-    logEnvCoordsProposalProb?: AsyncMCMCConfig['logEnvCoordsProposalProb'],
+    proposeEnvCoords?: MCMCConfig['proposeEnvCoords'],
+    logEnvCoordsProposalProb?: MCMCConfig['logEnvCoordsProposalProb'],
 ): Promise<MoveOutcome> {
     const [subtree, rootNode, leaves] = SampleSubtree(rng, history.tree, expansionProb);
     if (leaves.length < 2) return { h_prime: history, accepted: false };
@@ -309,9 +315,9 @@ async function tryAlignSubtreeAsync(
 
     let proposed: History, logHR: Real;
     try {
-        [proposed, logHR] = await AlignSubtreeAsync(
+        [proposed, logHR] = await AlignSubtree(
             rng, nodes, rootNode, filteredLeaves, history, bandWidth, params,
-            proposeEnvCoords, logEnvCoordsProposalProb, useAsyncLikelihood,
+            proposeEnvCoords, logEnvCoordsProposalProb,
         );
     } catch (e) {
         if (e instanceof NoTracebackPathError) {
@@ -322,10 +328,10 @@ async function tryAlignSubtreeAsync(
     if (!isValidHistory(proposed)) {
         const reasons: string[] = [];
         isValidHistory(proposed, { logger: m => reasons.push(m) });
-        throw new Error(`AlignSubtreeAsync returned an invalid history (kernel bug). Reasons: [${reasons.join('; ')}]`);
+        throw new Error(`AlignSubtree returned an invalid history (kernel bug). Reasons: [${reasons.join('; ')}]`);
     }
     if (Number.isNaN(logHR)) {
-        throw new Error(`AlignSubtreeAsync returned NaN logHR (kernel bug).`);
+        throw new Error(`AlignSubtree returned NaN logHR (kernel bug).`);
     }
     // AS reports the full M-H ratio (already includes likelihood
     // ratio); we only add the prior delta.
@@ -338,13 +344,13 @@ async function tryAlignSubtreeAsync(
 }
 
 /** Shared accept step for a CHOSEN AlignSubtree neighbourhood: run the
- *  AlignSubtreeAsync kernel on (nodes, rootNode, orderedLeaves) and apply the
+ *  AlignSubtree kernel on (nodes, rootNode, orderedLeaves) and apply the
  *  M-H accept.  Used by the single-branch (Holmes-Bruno) and 3-branch
  *  around-a-node (Redelings-Suchard) flavours.  The kernel's H-R already
  *  includes the target ratio; the neighbourhood-SELECTION probability cancels
  *  because AlignSubtree leaves the topology unchanged (same symmetry argument
  *  as NNI/PG), so every flavour shares this identical accept. */
-async function proposeAlignSubtreeAsync(
+async function proposeAlignSubtree(
     rng: RandomNumberGenerator,
     nodes: Set<Node>,
     rootNode: Node,
@@ -353,13 +359,12 @@ async function proposeAlignSubtreeAsync(
     params: TKF92Params,
     bandWidth: Integer,
     priorLogProb: (h: History) => Real,
-    useAsyncLikelihood: boolean,
 ): Promise<MoveOutcome> {
     let proposed: History, logHR: Real;
     try {
-        [proposed, logHR] = await AlignSubtreeAsync(
+        [proposed, logHR] = await AlignSubtree(
             rng, nodes, rootNode, orderedLeaves, history, bandWidth, params,
-            undefined, undefined, useAsyncLikelihood,
+            undefined, undefined,
         );
     } catch (e) {
         if (e instanceof NoTracebackPathError) {
@@ -370,10 +375,10 @@ async function proposeAlignSubtreeAsync(
     if (!isValidHistory(proposed)) {
         const reasons: string[] = [];
         isValidHistory(proposed, { logger: m => reasons.push(m) });
-        throw new Error(`AlignSubtreeAsync returned an invalid history (kernel bug). Reasons: [${reasons.join('; ')}]`);
+        throw new Error(`AlignSubtree returned an invalid history (kernel bug). Reasons: [${reasons.join('; ')}]`);
     }
     if (Number.isNaN(logHR)) {
-        throw new Error(`AlignSubtreeAsync returned NaN logHR (kernel bug).`);
+        throw new Error(`AlignSubtree returned NaN logHR (kernel bug).`);
     }
     const priorDelta = priorLogProb(proposed) - priorLogProb(history);
     const logAccept = logHR + priorDelta;
@@ -387,20 +392,19 @@ async function proposeAlignSubtreeAsync(
  *  uniform random branch (u,v) and resamples its pairwise alignment via the
  *  AlignSubtree kernel (profile-vs-profile Forward).  No SampleSubtree — this
  *  ALWAYS fires the single-branch neighbourhood, which the random-subtree path
- *  (`tryAlignSubtreeAsync`) discards via its `leaves >= 2` guard. */
-async function tryAlignBranchAsync(
+ *  (`tryAlignSubtree`) discards via its `leaves >= 2` guard. */
+async function tryAlignBranch(
     rng: RandomNumberGenerator,
     history: History,
     params: TKF92Params,
     bandWidth: Integer,
     priorLogProb: (h: History) => Real,
-    useAsyncLikelihood: boolean,
 ): Promise<MoveOutcome> {
     const branches = Array.from(history.tree);
     if (branches.length === 0) return { h_prime: history, accepted: false };
     const [u, v] = parseBranch(branches[Math.floor(rng() * branches.length)]);
-    return proposeAlignSubtreeAsync(
-        rng, new Set([u, v]), u, [v], history, params, bandWidth, priorLogProb, useAsyncLikelihood,
+    return proposeAlignSubtree(
+        rng, new Set([u, v]), u, [v], history, params, bandWidth, priorLogProb,
     );
 }
 
@@ -409,13 +413,12 @@ async function tryAlignBranchAsync(
  *  and jointly resamples the three pairwise alignments incident to m via the
  *  AlignSubtree kernel (m's residues marginalised through the Felsenstein
  *  profiles).  No SampleSubtree — this ALWAYS fires the 3-branch star. */
-async function tryAlignNodeAsync(
+async function tryAlignNode(
     rng: RandomNumberGenerator,
     history: History,
     params: TKF92Params,
     bandWidth: Integer,
     priorLogProb: (h: History) => Real,
-    useAsyncLikelihood: boolean,
 ): Promise<MoveOutcome> {
     const internal: Node[] = [];
     for (const n of GetTreeNodes(history.tree)) {
@@ -430,8 +433,8 @@ async function tryAlignNodeAsync(
     }
     if (nb.length !== 3) return { h_prime: history, accepted: false };
     const [a, b, c] = nb;
-    return proposeAlignSubtreeAsync(
-        rng, new Set([m, a, b, c]), a, [b, c], history, params, bandWidth, priorLogProb, useAsyncLikelihood,
+    return proposeAlignSubtree(
+        rng, new Set([m, a, b, c]), a, [b, c], history, params, bandWidth, priorLogProb,
     );
 }
 
@@ -439,14 +442,13 @@ async function tryAlignNodeAsync(
  *  `withAlignment === true` ⇒ PGA (async); `false` ⇒ PG (sync; no
  *  SMIDE Forward call).  Node-selection is identical to the sync
  *  runner, including the LaTeX `l_ln / l_ik` length correction. */
-async function tryPruneGraftMoveAsync(
+async function tryPruneGraftMove(
     rng: RandomNumberGenerator,
     history: History,
     params: TKF92Params,
     bandWidth: Integer,
     withAlignment: boolean,
     priorLogProb: (h: History) => Real,
-    useAsyncLikelihood: boolean,
     /** When true, restrict the target branch set so the resulting i
      *  equals the lower-endpoint l of the target branch — the NNI /
      *  NNIA special case (LaTeX §3.10.5).  Proposal is symmetric so the
@@ -533,9 +535,8 @@ async function tryPruneGraftMoveAsync(
     if (withAlignment) {
         let result;
         try {
-            result = await PruneGraftAlignAsync(
+            result = await PruneGraftAlign(
                 rng, i, j, x, l, n, history, l_lm, l_mx, bandWidth, params,
-                useAsyncLikelihood,
             );
         } catch (e) {
             if (e instanceof NoTracebackPathError) {
@@ -547,19 +548,19 @@ async function tryPruneGraftMoveAsync(
         if (!isValidHistory(h_prime)) {
             const reasons: string[] = [];
             isValidHistory(h_prime, { logger: m => reasons.push(m) });
-            throw new Error(`PruneGraftAlignAsync returned an invalid history. Reasons: [${reasons.join('; ')}]`);
+            throw new Error(`PruneGraftAlign returned an invalid history. Reasons: [${reasons.join('; ')}]`);
         }
         const priorDelta = priorLogProb(h_prime) - priorLogProb(history);
         const logAccept = hr + logLengthCorrection + priorDelta;
         if (Number.isNaN(logAccept)) {
-            throw new Error(`PruneGraftAlignAsync returned NaN logHR.`);
+            throw new Error(`PruneGraftAlign returned NaN logHR.`);
         }
         if (Math.log(rng()) < logAccept) {
             return { h_prime, accepted: true, proposed: h_prime, logHR: logAccept };
         }
         return { h_prime: history, accepted: false, proposed: h_prime, logHR: logAccept };
     } else {
-        const { h_prime, logHastingsRatio: hrSync, breakdown } = PruneGraft(
+        const { h_prime, logHastingsRatio: hr } = await PruneGraft(
             rng, i, j, x, l, n, history, l_lm, l_mx, params,
         );
         if (!isValidHistory(h_prime)) {
@@ -567,23 +568,10 @@ async function tryPruneGraftMoveAsync(
             isValidHistory(h_prime, { logger: m => reasons.push(m) });
             throw new Error(`PruneGraft returned an invalid history. Reasons: [${reasons.join('; ')}]`);
         }
-        // PruneGraft is a SYNC kernel; its returned HR embeds a sync
-        // (WASM f64) target-likelihood ratio.  When the chain is running
-        // in async-likelihood mode we must NOT leave that sync eval in
-        // the accept path (f32/f64 DB hazard).  PruneGraft's `breakdown`
-        // exposes the exact two target evals it used, so we swap them for
-        // async ones evaluated at the same two histories — keeping every
-        // accept-path likelihood eval on the same (f32-or-f64) tier.
-        // Only swap when a real proposal was made: the precondition-fail
-        // null move returns hr = -Infinity with an all-zero breakdown,
-        // which must stay a rejection.
-        let hr = hrSync;
-        if (useAsyncLikelihood && Number.isFinite(hrSync)) {
-            const logTargetAsync = makeTKFLogLikelihoodAsync(params);
-            const syncTargetRatio = breakdown.logTargetHistoryPrime - breakdown.logTargetHistory;
-            const asyncTargetRatio = (await logTargetAsync(h_prime)) - (await logTargetAsync(history));
-            hr = hrSync - syncTargetRatio + asyncTargetRatio;
-        }
+        // PruneGraft's reported HR already embeds the target-likelihood ratio,
+        // evaluated through the unified async `makeTKFLogLikelihood` (gpuPolicy-
+        // routed) — same tier as every other accept-path eval, so detailed
+        // balance is preserved with no f32/f64 swap needed.
         const priorDelta = priorLogProb(h_prime) - priorLogProb(history);
         const logAccept = hr + logLengthCorrection + priorDelta;
         if (Number.isNaN(logAccept)) {
@@ -598,36 +586,29 @@ async function tryPruneGraftMoveAsync(
 
 /** Async MCMC main loop.  Awaits the per-iteration kernel calls so
  *  WGSL dispatches can land. */
-export async function runMCMCAsync(
+export async function runMCMC(
     initialHistory: History,
-    config: AsyncMCMCConfig,
-): Promise<AsyncMCMCResult> {
+    config: MCMCConfig,
+): Promise<MCMCResult> {
     const startIter = config.resumeIter ?? 0;
     const resumeRngCallCount = config.resumeRngCallCount ?? 0;
     const baseRng = resumeRngCallCount > 0
         ? fastForwardRNG(config.seed, resumeRngCallCount)
         : seededRNG(config.seed);
     const rng = withCallCount(baseRng);
+    // The target likelihood is async: its Felsenstein column-sum runs on GPU
+    // (f32) or CPU/WASM (f64) per the program-wide `gpuPolicy`, so the whole
+    // chain scores on one tier (sampler == scorer; detailed balance preserved).
     const logLikelihood = makeTKFLogLikelihood(config.params);
-    // When `useAsyncLikelihood` is set, route EVERY chain likelihood eval
-    // through the async (GPU-capable) variant — runner init, TS/BS, and the
-    // post-accept refresh below, plus the AS/PGA/PG kernels' internal target
-    // ratios (threaded via the helper calls).  `evalLL` is the one knob the
-    // loop reads, so the f32/f64 tier is consistent across the accept path.
-    const useAsyncLikelihood = config.useAsyncLikelihood ?? false;
-    const logLikelihoodAsync = useAsyncLikelihood
-        ? makeTKFLogLikelihoodAsync(config.params)
-        : null;
-    const evalLL = (h: History): Promise<Real> =>
-        logLikelihoodAsync ? logLikelihoodAsync(h) : Promise.resolve(logLikelihood(h));
+    const evalLL = (h: History): Promise<Real> => logLikelihood(h);
     resetTierUsage(); // run-scoped tier tally (one chain per worker process in the campaign)
 
     // Snapshot configuration validation.
     if (config.snapshotPath !== undefined && !config.alphabet) {
-        throw new Error('runMCMCAsync: alphabet required when snapshotPath is set');
+        throw new Error('runMCMC: alphabet required when snapshotPath is set');
     }
     if (config.errorSnapshotPath !== undefined && !config.alphabet) {
-        throw new Error('runMCMCAsync: alphabet required when errorSnapshotPath is set');
+        throw new Error('runMCMC: alphabet required when errorSnapshotPath is set');
     }
     const snapshotInterval = config.snapshotInterval ?? 0;
 
@@ -650,7 +631,7 @@ export async function runMCMCAsync(
     const burnIn = config.burnIn ?? 0;
     if (burnIn < 0) throw new Error(`burnIn must be >= 0; got ${burnIn}`);
 
-    const result: AsyncMCMCResult = {
+    const result: MCMCResult = {
         finalHistory: current,
         acceptanceCounts: {
             alignSubtree: { accepted: 0, proposed: 0 },
@@ -689,7 +670,7 @@ export async function runMCMCAsync(
     const wBS = config.moveWeights.branchSlide ?? 0;
     const totalWeight = wAS + wAB + wAN + wPGA + wPG + wNNIA + wNNI + wTS + wBS;
     if (totalWeight <= 0) {
-        throw new Error('runMCMCAsync: at least one move weight must be > 0');
+        throw new Error('runMCMC: at least one move weight must be > 0');
     }
     const logScaleBound = config.logScaleBound ?? 0.5;
 
@@ -729,7 +710,7 @@ export async function runMCMCAsync(
     const wallClockCapMs = (config.maxWallClockSeconds ?? 1800) * 1000;
     const wallClockStartMs = Date.now();
 
-    function selectMove(u: number): MoveTypeAsync {
+    function selectMove(u: number): MoveType {
         let acc = 0;
         acc += wAS;   if (u < acc) return 'alignSubtree';
         acc += wAB;   if (u < acc) return 'alignBranch';
@@ -774,7 +755,7 @@ export async function runMCMCAsync(
     const prevGpuPolicy = getGpuPolicyRaw();
     if (config.gpuPolicy) setGpuPolicy(config.gpuPolicy);
     try {
-    for (let iter = startIter; iter < config.numIter; iter++) {
+    for (let iter = startIter; iter < config.numIterations; iter++) {
         currentIter = iter;
         if (Number.isFinite(wallClockCapMs)
             && Date.now() - wallClockStartMs > wallClockCapMs) {
@@ -789,34 +770,34 @@ export async function runMCMCAsync(
         let outcome: MoveOutcome;
         try {
         if (moveType === 'alignSubtree') {
-            outcome = await tryAlignSubtreeAsync(
-                rng, current, config.params, config.asExpansionProb, config.bandWidth,
-                priorLogProb, useAsyncLikelihood,
+            outcome = await tryAlignSubtree(
+                rng, current, config.params, config.subtreeExpansionProb, config.bandWidth,
+                priorLogProb,
                 config.proposeEnvCoords, config.logEnvCoordsProposalProb,
             );
         } else if (moveType === 'alignBranch') {
-            outcome = await tryAlignBranchAsync(
-                rng, current, config.params, config.bandWidth, priorLogProb, useAsyncLikelihood,
+            outcome = await tryAlignBranch(
+                rng, current, config.params, config.bandWidth, priorLogProb,
             );
         } else if (moveType === 'alignNode') {
-            outcome = await tryAlignNodeAsync(
-                rng, current, config.params, config.bandWidth, priorLogProb, useAsyncLikelihood,
+            outcome = await tryAlignNode(
+                rng, current, config.params, config.bandWidth, priorLogProb,
             );
         } else if (moveType === 'pruneGraftAlign') {
-            outcome = await tryPruneGraftMoveAsync(
-                rng, current, config.params, config.bandWidth, true, priorLogProb, useAsyncLikelihood,
+            outcome = await tryPruneGraftMove(
+                rng, current, config.params, config.bandWidth, true, priorLogProb,
             );
         } else if (moveType === 'pruneGraft') {
-            outcome = await tryPruneGraftMoveAsync(
-                rng, current, config.params, config.bandWidth, false, priorLogProb, useAsyncLikelihood,
+            outcome = await tryPruneGraftMove(
+                rng, current, config.params, config.bandWidth, false, priorLogProb,
             );
         } else if (moveType === 'nniAlign') {
-            outcome = await tryPruneGraftMoveAsync(
-                rng, current, config.params, config.bandWidth, true, priorLogProb, useAsyncLikelihood, true,
+            outcome = await tryPruneGraftMove(
+                rng, current, config.params, config.bandWidth, true, priorLogProb, true,
             );
         } else if (moveType === 'nni') {
-            outcome = await tryPruneGraftMoveAsync(
-                rng, current, config.params, config.bandWidth, false, priorLogProb, useAsyncLikelihood, true,
+            outcome = await tryPruneGraftMove(
+                rng, current, config.params, config.bandWidth, false, priorLogProb, true,
             );
         } else if (moveType === 'treeScale') {
             const { h_prime, logHastingsRatio: hr } = TreeScaling(rng, current, logScaleBound);
@@ -856,7 +837,7 @@ export async function runMCMCAsync(
             // writes the error snapshot, and the SBC harness isolates per
             // replicate so one bad chain doesn't kill the whole shard.
             const err = e instanceof Error ? e : new Error(String(e));
-            err.message = `[runMCMCAsync iter ${iter} move ${moveType}] ${err.message}`;
+            err.message = `[runMCMC iter ${iter} move ${moveType}] ${err.message}`;
             throw err;
         }
 
@@ -937,29 +918,29 @@ export async function runMCMCAsync(
     return result;
 }
 
-/** Resume an MCMC chain from a snapshot written by `runMCMCAsync`
+/** Resume an MCMC chain from a snapshot written by `runMCMC`
  *  (either a periodic checkpoint or an `errorSnapshotPath` death
  *  snapshot).  Mirrors `resumeMCMC` in mcmc-runner.ts:279. */
-export async function resumeMCMCAsync(
+export async function resumeMCMC(
     snapshotPath: string,
-    config: AsyncMCMCConfig,
-): Promise<AsyncMCMCResult> {
+    config: MCMCConfig,
+): Promise<MCMCResult> {
     const raw = fs.readFileSync(snapshotPath, 'utf-8');
     const snapshot: MCMCSnapshot = JSON.parse(raw);
     const alphabet = config.alphabet ?? snapshot.alphabet;
     if (!alphabet) {
-        throw new Error('resumeMCMCAsync: alphabet not provided and not present in snapshot');
+        throw new Error('resumeMCMC: alphabet not provided and not present in snapshot');
     }
     const history = cigarTreeToHistory(snapshot.history as Record<string, any>, alphabet);
     // On error snapshot, resume AT the failing iter; on periodic
     // checkpoint, resume at iter+1.
     const startIter = snapshot.failedIter ? snapshot.iter : snapshot.iter + 1;
-    const resumeConfig: AsyncMCMCConfig = {
+    const resumeConfig: MCMCConfig = {
         ...config,
         seed: snapshot.rngSeed,
         resumeIter: startIter,
         resumeRngCallCount: snapshot.rngCallCount,
         alphabet,
     };
-    return runMCMCAsync(history, resumeConfig);
+    return runMCMC(history, resumeConfig);
 }
