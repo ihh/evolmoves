@@ -66,12 +66,59 @@ the right first cut — the sharp signal that rejects the moves is the substitut
 likelihood, and sub-only tempering avoids the model-wide indel-length runaway
 (see Ada's M2.E.2). `maxBranchLength` caps the hot rungs.
 
-### Empirical test
+### Empirical test — substitution-only ladder is NOT sufficient
 
-_(Running: replica ladder T_sub=[1,2,4,8], swapInterval 50, on the same
-displaced 12-leaf instance. Measuring per-rung SPR/realign acceptance and whether
-the cold chain reaches the true topology. Results to follow.)_
+`diag-topology-replica.ts`, sub-only ladder `T_sub=[1,2,4,8,16,32]`, `T_indel=1`,
+swapInterval 50, on the same displaced 12-leaf instance (parallel rungs):
 
-This is the strongest near-term lever for Phase B at 8+ leaves; the M2
-replica-ladder follow-ups (Ada) are directly relevant. It is orthogonal to the
-move-weight tuning — keep the lean mix, add tempering.
+| rung | T_sub | alignSubtree | SPRA | SPR | treeScale |
+|---|---|---|---|---|---|
+| 0 (cold) | 1  | 0.008 | 0.010 | 0.000 | 0.186 |
+| 5 (hot)  | 32 | 0.000 | 0.000 | 0.002 | 0.343 |
+
+**Tempering the substitution likelihood did NOT restore the bold-move acceptance
+— it slightly lowered it** (only `treeScale`, a branch-length move, rose with T).
+The cold chain improved (RF-to-truth 11→6, closer than the single-chain baseline)
+but **still never reached truth** (fraction 0.000); swap acceptance was only
+1–6% (ladder too sparse).
+
+**Diagnosis:** the bold moves are NOT rejected by the substitution term. The
+likely mechanism: on a hot rung the (substitution-tempered) Forward proposes
+*wilder* alignments, which the *untempered* indel/alignment likelihood then
+rejects even harder. So the rejecting term is the **indel/alignment likelihood
+(and/or the proposal mismatch)**, not substitution.
+
+### Empirical test 2 — model-wide tempering re-creates the length runaway
+
+Same `[1,2,4,8,16,32]` ladder but with `T_indel` tempered too (+ a hard
+`maxInternalSeqLenRatio=3` cap). Result: **impractical at this T_max.** Tempering
+the indel surface to T=32 makes the hot rung immediately balloon its internal
+sequences to the cap (~920 residues for this L≈307 truth), where each Forward DP
+crawls (~1.2 s/iter, ~10× the cold rate); the parallel rungs barrier-wait on it at
+every swap. Killed after 98 min without completing. So model-wide tempering
+**re-creates the very indel-length runaway sub-only was meant to avoid** — making
+it practical needs a much lower `T_max` and a tight length cap, a delicate
+co-tuning rather than a drop-in.
+
+### Implication for the recommendation
+
+"Add replica exchange" is too glib — **neither configuration tested is a working
+drop-in:**
+1. **Sub-only** tempering doesn't raise the bold-move acceptance (wrong term
+   tempered) — only modest cold-chain improvement (RF 11→6, no recovery).
+2. **Model-wide** tempering at T=32 triggers the length runaway and is
+   impractical; a low-`T_max` + tight-cap version might work but is delicate.
+3. A **denser ladder** is needed regardless (×2 spacing gave 1–6% swap
+   acceptance; want ~20–40%).
+4. **Proposal redesign** is the likely real fix — the bold whole-subtree moves
+   (AlignSubtree, SPRA) are fundamentally low-acceptance at 12-leaf scale;
+   more-local / guided variants (NNI, single-branch realignment, guided SPR
+   toward high-likelihood regrafts) would raise acceptance *directly*, which
+   tempering can only do indirectly and (as shown) fragilely.
+
+**Bottom line:** restoring topology/alignment mixing at 12+ leaves is a
+non-trivial open problem here — not a config knob. Keep the M3 lean mix (the right
+per-step-efficiency default); the mixing fix (carefully co-tuned tempering and/or
+new proposals) is the orthogonal, harder half of scaling and warrants its own
+Phase-B work item. The M3 figure of merit (ESS_LL/sec) cannot see this barrier
+because the alignment/topology weren't moving at scale regardless.
