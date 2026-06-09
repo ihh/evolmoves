@@ -82,6 +82,24 @@ tempering, proposal locality) is large and BAli-Phy is the existence proof.
 
 Conclusion so far: **the M3 "lean mix" should include NNI.** The earlier
 "topology mixing fails / replica exchange needed" conclusion was WRONG — it failed
-because NNI was absent (RecoveryConfig couldn't express it), not because joint
-mixing is infeasible. Batch 2: confirm convergence (longer run), test whether NNI
-un-freezes the truth-init chain, push NNI weight + add mild tempering.
+because NNI weights were never SET (the fields exist; the screen omitted them),
+not because joint mixing is infeasible.
+
+## Batch 2+3 — NNI weight optimum + convergence is slow
+
+- **Weight optimum ≈ 2** (frac@RF≤2 at 5k: w1=0, w2=0.294, w3=0.10, w4=0, w6=0.12).
+  Too low ⇒ doesn't reach truth; too high ⇒ over-explores, won't concentrate.
+- **Tempering on top of NNI: no benefit** (nniTemper frac@RF≤2 0.156 < nni 0.294;
+  swaps still 2-5%). NNI is the fix, not tempering.
+- **NNI un-freezes truth-init:** baseline truth-init visits 2 topologies (glued);
+  nniTruth visits 11–25 and returns to near-truth ~53% — healthy exploration.
+- **But convergence is SLOW.** displaced @30k frac@truth 0.023 / frac@RF≤2 0.239
+  vs truth-init @30k 0.160 / 0.530 — the two chains have NOT met; displaced trace
+  non-monotone (0.077@15k → 0.023@30k). NNI gives qualitative mixing (un-frozen,
+  reaches truth both directions) but the topology autocorrelation at 12-leaf
+  L≈307 is long. A normal efficiency matter, NOT infeasibility.
+- **AlignSubtree is low/zero acceptance** (0% at optimum & single-branch; 2-3%
+  displaced multi-branch) — separate defect; alignment mixes via NNIA instead.
+
+Next: convergence test (displaced + truth-init @60k — do they meet?); classify
+AlignSubtree 0% (structural bug vs scale); consider faster topology mixing.
