@@ -1,0 +1,868 @@
+{
+ "frontier": [
+  {
+   "pointIndex": 0,
+   "values": {
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5,
+    "wAlign": 0.5,
+    "subExp": 0.2
+   },
+   "meanEssPerSec": 0.15162152158192654,
+   "minEssPerSec": 0.09432310594030087,
+   "meanPTopoDisp": 0.59375,
+   "minPTopoDisp": 0.221875,
+   "meanPTopoTruth": 0.80078125,
+   "perFixture": {
+    "F-hard": {
+     "essPerSec": 0.11943521122699884,
+     "pTopoDisp": 0.45,
+     "pTopoTruth": 1,
+     "rHatLL": 6.722246141526907
+    },
+    "F-std": {
+     "essPerSec": 0.20005145896462997,
+     "pTopoDisp": 0.828125,
+     "pTopoTruth": 1,
+     "rHatLL": 20.989082804850625
+    },
+    "F-big": {
+     "essPerSec": 0.09432310594030087,
+     "pTopoDisp": 0.221875,
+     "pTopoTruth": 0.203125,
+     "rHatLL": 4.105958262213642
+    },
+    "F-easy": {
+     "essPerSec": 0.1926763101957765,
+     "pTopoDisp": 0.875,
+     "pTopoTruth": 1,
+     "rHatLL": 13.750703788876274
+    }
+   }
+  }
+ ],
+ "top3": [
+  {
+   "pointIndex": 0,
+   "values": {
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5,
+    "wAlign": 0.5,
+    "subExp": 0.2
+   },
+   "meanEssPerSec": 0.15162152158192654,
+   "minEssPerSec": 0.09432310594030087,
+   "meanPTopoDisp": 0.59375,
+   "minPTopoDisp": 0.221875,
+   "meanPTopoTruth": 0.80078125,
+   "perFixture": {
+    "F-hard": {
+     "essPerSec": 0.11943521122699884,
+     "pTopoDisp": 0.45,
+     "pTopoTruth": 1,
+     "rHatLL": 6.722246141526907
+    },
+    "F-std": {
+     "essPerSec": 0.20005145896462997,
+     "pTopoDisp": 0.828125,
+     "pTopoTruth": 1,
+     "rHatLL": 20.989082804850625
+    },
+    "F-big": {
+     "essPerSec": 0.09432310594030087,
+     "pTopoDisp": 0.221875,
+     "pTopoTruth": 0.203125,
+     "rHatLL": 4.105958262213642
+    },
+    "F-easy": {
+     "essPerSec": 0.1926763101957765,
+     "pTopoDisp": 0.875,
+     "pTopoTruth": 1,
+     "rHatLL": 13.750703788876274
+    }
+   }
+  },
+  {
+   "pointIndex": 5,
+   "values": {
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5,
+    "wAlign": 1,
+    "subExp": 0.4
+   },
+   "meanEssPerSec": 0.10083216083701708,
+   "minEssPerSec": 0.03645675192441265,
+   "meanPTopoDisp": 0.5,
+   "minPTopoDisp": 0,
+   "meanPTopoTruth": 0.76015625,
+   "perFixture": {
+    "F-hard": {
+     "essPerSec": 0.10650427332418744,
+     "pTopoDisp": 0.284375,
+     "pTopoTruth": 1,
+     "rHatLL": 4.219192624747758
+    },
+    "F-std": {
+     "essPerSec": 0.1398617420022307,
+     "pTopoDisp": 0.89375,
+     "pTopoTruth": 1,
+     "rHatLL": 22.744443605016624
+    },
+    "F-big": {
+     "essPerSec": 0.03645675192441265,
+     "pTopoDisp": 0,
+     "pTopoTruth": 0.040625,
+     "rHatLL": 3.936422721238204
+    },
+    "F-easy": {
+     "essPerSec": 0.12050587609723756,
+     "pTopoDisp": 0.821875,
+     "pTopoTruth": 1,
+     "rHatLL": 9.970112808492226
+    }
+   }
+  },
+  {
+   "pointIndex": 8,
+   "values": {
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5,
+    "wAlign": 2,
+    "subExp": 0.2
+   },
+   "meanEssPerSec": 0.1099314202817539,
+   "minEssPerSec": 0.06186559019411064,
+   "meanPTopoDisp": 0.465625,
+   "minPTopoDisp": 0,
+   "meanPTopoTruth": 0.8890625,
+   "perFixture": {
+    "F-hard": {
+     "essPerSec": 0.18116717666571053,
+     "pTopoDisp": 0.415625,
+     "pTopoTruth": 1,
+     "rHatLL": 7.6778944766631785
+    },
+    "F-std": {
+     "essPerSec": 0.09074117048550216,
+     "pTopoDisp": 0.5,
+     "pTopoTruth": 1,
+     "rHatLL": 7.790459853883267
+    },
+    "F-big": {
+     "essPerSec": 0.06186559019411064,
+     "pTopoDisp": 0,
+     "pTopoTruth": 0.55625,
+     "rHatLL": 4.789621948598963
+    },
+    "F-easy": {
+     "essPerSec": 0.10595174378169223,
+     "pTopoDisp": 0.946875,
+     "pTopoTruth": 1,
+     "rHatLL": 8.205663904504801
+    }
+   }
+  }
+ ],
+ "agg": [
+  {
+   "pointIndex": 0,
+   "values": {
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5,
+    "wAlign": 0.5,
+    "subExp": 0.2
+   },
+   "meanEssPerSec": 0.15162152158192654,
+   "minEssPerSec": 0.09432310594030087,
+   "meanPTopoDisp": 0.59375,
+   "minPTopoDisp": 0.221875,
+   "meanPTopoTruth": 0.80078125,
+   "perFixture": {
+    "F-hard": {
+     "essPerSec": 0.11943521122699884,
+     "pTopoDisp": 0.45,
+     "pTopoTruth": 1,
+     "rHatLL": 6.722246141526907
+    },
+    "F-std": {
+     "essPerSec": 0.20005145896462997,
+     "pTopoDisp": 0.828125,
+     "pTopoTruth": 1,
+     "rHatLL": 20.989082804850625
+    },
+    "F-big": {
+     "essPerSec": 0.09432310594030087,
+     "pTopoDisp": 0.221875,
+     "pTopoTruth": 0.203125,
+     "rHatLL": 4.105958262213642
+    },
+    "F-easy": {
+     "essPerSec": 0.1926763101957765,
+     "pTopoDisp": 0.875,
+     "pTopoTruth": 1,
+     "rHatLL": 13.750703788876274
+    }
+   }
+  },
+  {
+   "pointIndex": 1,
+   "values": {
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5,
+    "wAlign": 0.5,
+    "subExp": 0.4
+   },
+   "meanEssPerSec": 0.11149315853212802,
+   "minEssPerSec": 0.0489619961486625,
+   "meanPTopoDisp": 0.41953125,
+   "minPTopoDisp": 0,
+   "meanPTopoTruth": 0.78359375,
+   "perFixture": {
+    "F-hard": {
+     "essPerSec": 0.18176144615339604,
+     "pTopoDisp": 0.278125,
+     "pTopoTruth": 1,
+     "rHatLL": 2.6641424455474243
+    },
+    "F-std": {
+     "essPerSec": 0.10866887376357622,
+     "pTopoDisp": 0.5,
+     "pTopoTruth": 1,
+     "rHatLL": 7.407521196368307
+    },
+    "F-big": {
+     "essPerSec": 0.0489619961486625,
+     "pTopoDisp": 0,
+     "pTopoTruth": 0.134375,
+     "rHatLL": 6.099176649093975
+    },
+    "F-easy": {
+     "essPerSec": 0.10658031806287735,
+     "pTopoDisp": 0.9,
+     "pTopoTruth": 1,
+     "rHatLL": 3.8495112819441153
+    }
+   }
+  },
+  {
+   "pointIndex": 2,
+   "values": {
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5,
+    "wAlign": 0.5,
+    "subExp": 0.6
+   },
+   "meanEssPerSec": 0.0936759021106634,
+   "minEssPerSec": 0.05471722120398713,
+   "meanPTopoDisp": 0.44140625,
+   "minPTopoDisp": 0,
+   "meanPTopoTruth": 0.8390625,
+   "perFixture": {
+    "F-hard": {
+     "essPerSec": 0.09123082829696025,
+     "pTopoDisp": 0.265625,
+     "pTopoTruth": 1,
+     "rHatLL": 5.3498841609774255
+    },
+    "F-std": {
+     "essPerSec": 0.09135993976031967,
+     "pTopoDisp": 1,
+     "pTopoTruth": 1,
+     "rHatLL": 25.60708298772806
+    },
+    "F-big": {
+     "essPerSec": 0.05471722120398713,
+     "pTopoDisp": 0,
+     "pTopoTruth": 0.35625,
+     "rHatLL": 11.847966128918554
+    },
+    "F-easy": {
+     "essPerSec": 0.1373956191813865,
+     "pTopoDisp": 0.5,
+     "pTopoTruth": 1,
+     "rHatLL": 45.88484388806691
+    }
+   }
+  },
+  {
+   "pointIndex": 3,
+   "values": {
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5,
+    "wAlign": 0.5,
+    "subExp": 0.8
+   },
+   "meanEssPerSec": 0.06264217158941246,
+   "minEssPerSec": 0.01847030677030729,
+   "meanPTopoDisp": 0.584375,
+   "minPTopoDisp": 0.246875,
+   "meanPTopoTruth": 0.83515625,
+   "perFixture": {
+    "F-hard": {
+     "essPerSec": 0.06809350695479778,
+     "pTopoDisp": 0.246875,
+     "pTopoTruth": 1,
+     "rHatLL": 4.926676827329798
+    },
+    "F-std": {
+     "essPerSec": 0.06218440547733274,
+     "pTopoDisp": 0.6,
+     "pTopoTruth": 1,
+     "rHatLL": 14.35517813405473
+    },
+    "F-big": {
+     "essPerSec": 0.01847030677030729,
+     "pTopoDisp": 0.490625,
+     "pTopoTruth": 0.340625,
+     "rHatLL": 8.710305748234559
+    },
+    "F-easy": {
+     "essPerSec": 0.10182046715521201,
+     "pTopoDisp": 1,
+     "pTopoTruth": 1,
+     "rHatLL": 8.49877105231622
+    }
+   }
+  },
+  {
+   "pointIndex": 4,
+   "values": {
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5,
+    "wAlign": 1,
+    "subExp": 0.2
+   },
+   "meanEssPerSec": 0.09737641546683032,
+   "minEssPerSec": 0.04137785610155851,
+   "meanPTopoDisp": 0.48906249999999996,
+   "minPTopoDisp": 0,
+   "meanPTopoTruth": 0.8328125,
+   "perFixture": {
+    "F-hard": {
+     "essPerSec": 0.1486573422477654,
+     "pTopoDisp": 0.50625,
+     "pTopoTruth": 1,
+     "rHatLL": 25.97154338055954
+    },
+    "F-std": {
+     "essPerSec": 0.11161501536738858,
+     "pTopoDisp": 0.7875,
+     "pTopoTruth": 1,
+     "rHatLL": 12.689495518178834
+    },
+    "F-big": {
+     "essPerSec": 0.04137785610155851,
+     "pTopoDisp": 0,
+     "pTopoTruth": 0.33125,
+     "rHatLL": 9.585253281266269
+    },
+    "F-easy": {
+     "essPerSec": 0.08785544815060874,
+     "pTopoDisp": 0.6625,
+     "pTopoTruth": 1,
+     "rHatLL": 12.598143462001651
+    }
+   }
+  },
+  {
+   "pointIndex": 5,
+   "values": {
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5,
+    "wAlign": 1,
+    "subExp": 0.4
+   },
+   "meanEssPerSec": 0.10083216083701708,
+   "minEssPerSec": 0.03645675192441265,
+   "meanPTopoDisp": 0.5,
+   "minPTopoDisp": 0,
+   "meanPTopoTruth": 0.76015625,
+   "perFixture": {
+    "F-hard": {
+     "essPerSec": 0.10650427332418744,
+     "pTopoDisp": 0.284375,
+     "pTopoTruth": 1,
+     "rHatLL": 4.219192624747758
+    },
+    "F-std": {
+     "essPerSec": 0.1398617420022307,
+     "pTopoDisp": 0.89375,
+     "pTopoTruth": 1,
+     "rHatLL": 22.744443605016624
+    },
+    "F-big": {
+     "essPerSec": 0.03645675192441265,
+     "pTopoDisp": 0,
+     "pTopoTruth": 0.040625,
+     "rHatLL": 3.936422721238204
+    },
+    "F-easy": {
+     "essPerSec": 0.12050587609723756,
+     "pTopoDisp": 0.821875,
+     "pTopoTruth": 1,
+     "rHatLL": 9.970112808492226
+    }
+   }
+  },
+  {
+   "pointIndex": 6,
+   "values": {
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5,
+    "wAlign": 1,
+    "subExp": 0.6
+   },
+   "meanEssPerSec": 0.09291428658587753,
+   "minEssPerSec": 0.035747505116417916,
+   "meanPTopoDisp": 0.36796875000000007,
+   "minPTopoDisp": 0.1375,
+   "meanPTopoTruth": 0.76328125,
+   "perFixture": {
+    "F-hard": {
+     "essPerSec": 0.12277596916430301,
+     "pTopoDisp": 0.1375,
+     "pTopoTruth": 1,
+     "rHatLL": 7.790740602651617
+    },
+    "F-std": {
+     "essPerSec": 0.08452101292048853,
+     "pTopoDisp": 0.49375,
+     "pTopoTruth": 1,
+     "rHatLL": 4.620282144357758
+    },
+    "F-big": {
+     "essPerSec": 0.035747505116417916,
+     "pTopoDisp": 0.175,
+     "pTopoTruth": 0.053125,
+     "rHatLL": 8.627539111534414
+    },
+    "F-easy": {
+     "essPerSec": 0.12861265914230063,
+     "pTopoDisp": 0.665625,
+     "pTopoTruth": 1,
+     "rHatLL": 7.759110066766975
+    }
+   }
+  },
+  {
+   "pointIndex": 7,
+   "values": {
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5,
+    "wAlign": 1,
+    "subExp": 0.8
+   },
+   "meanEssPerSec": 0.056380419792650904,
+   "minEssPerSec": 0.017856123814600586,
+   "meanPTopoDisp": 0.4515625,
+   "minPTopoDisp": 0,
+   "meanPTopoTruth": 0.7890625,
+   "perFixture": {
+    "F-hard": {
+     "essPerSec": 0.10832623292401608,
+     "pTopoDisp": 0.334375,
+     "pTopoTruth": 1,
+     "rHatLL": 24.041379670981485
+    },
+    "F-std": {
+     "essPerSec": 0.041738702147726535,
+     "pTopoDisp": 0.55625,
+     "pTopoTruth": 1,
+     "rHatLL": 11.981149373307717
+    },
+    "F-big": {
+     "essPerSec": 0.017856123814600586,
+     "pTopoDisp": 0,
+     "pTopoTruth": 0.15625,
+     "rHatLL": 5.315589135506757
+    },
+    "F-easy": {
+     "essPerSec": 0.057600620284260426,
+     "pTopoDisp": 0.915625,
+     "pTopoTruth": 1,
+     "rHatLL": 6.14932807835099
+    }
+   }
+  },
+  {
+   "pointIndex": 8,
+   "values": {
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5,
+    "wAlign": 2,
+    "subExp": 0.2
+   },
+   "meanEssPerSec": 0.1099314202817539,
+   "minEssPerSec": 0.06186559019411064,
+   "meanPTopoDisp": 0.465625,
+   "minPTopoDisp": 0,
+   "meanPTopoTruth": 0.8890625,
+   "perFixture": {
+    "F-hard": {
+     "essPerSec": 0.18116717666571053,
+     "pTopoDisp": 0.415625,
+     "pTopoTruth": 1,
+     "rHatLL": 7.6778944766631785
+    },
+    "F-std": {
+     "essPerSec": 0.09074117048550216,
+     "pTopoDisp": 0.5,
+     "pTopoTruth": 1,
+     "rHatLL": 7.790459853883267
+    },
+    "F-big": {
+     "essPerSec": 0.06186559019411064,
+     "pTopoDisp": 0,
+     "pTopoTruth": 0.55625,
+     "rHatLL": 4.789621948598963
+    },
+    "F-easy": {
+     "essPerSec": 0.10595174378169223,
+     "pTopoDisp": 0.946875,
+     "pTopoTruth": 1,
+     "rHatLL": 8.205663904504801
+    }
+   }
+  },
+  {
+   "pointIndex": 9,
+   "values": {
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5,
+    "wAlign": 2,
+    "subExp": 0.4
+   },
+   "meanEssPerSec": 0.07445041301775357,
+   "minEssPerSec": 0.018949167775237325,
+   "meanPTopoDisp": 0.434375,
+   "minPTopoDisp": 0,
+   "meanPTopoTruth": 0.875,
+   "perFixture": {
+    "F-hard": {
+     "essPerSec": 0.10629200650802051,
+     "pTopoDisp": 0.21875,
+     "pTopoTruth": 1,
+     "rHatLL": 6.207868801106949
+    },
+    "F-std": {
+     "essPerSec": 0.11223737497333915,
+     "pTopoDisp": 0.703125,
+     "pTopoTruth": 1,
+     "rHatLL": 7.659022056702679
+    },
+    "F-big": {
+     "essPerSec": 0.018949167775237325,
+     "pTopoDisp": 0,
+     "pTopoTruth": 0.5,
+     "rHatLL": 15.287885248422603
+    },
+    "F-easy": {
+     "essPerSec": 0.06032310281441727,
+     "pTopoDisp": 0.815625,
+     "pTopoTruth": 1,
+     "rHatLL": 5.3562846163341575
+    }
+   }
+  },
+  {
+   "pointIndex": 10,
+   "values": {
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5,
+    "wAlign": 2,
+    "subExp": 0.6
+   },
+   "meanEssPerSec": 0.07494619509620123,
+   "minEssPerSec": 0.02407932798086624,
+   "meanPTopoDisp": 0.52421875,
+   "minPTopoDisp": 0,
+   "meanPTopoTruth": 0.79609375,
+   "perFixture": {
+    "F-hard": {
+     "essPerSec": 0.14029935739782895,
+     "pTopoDisp": 0.5,
+     "pTopoTruth": 1,
+     "rHatLL": 10.107345706382166
+    },
+    "F-std": {
+     "essPerSec": 0.06295002020846707,
+     "pTopoDisp": 0.596875,
+     "pTopoTruth": 1,
+     "rHatLL": 13.655132691598173
+    },
+    "F-big": {
+     "essPerSec": 0.02407932798086624,
+     "pTopoDisp": 0,
+     "pTopoTruth": 0.184375,
+     "rHatLL": 14.795036255592255
+    },
+    "F-easy": {
+     "essPerSec": 0.07245607479764267,
+     "pTopoDisp": 1,
+     "pTopoTruth": 1,
+     "rHatLL": 11.74502744183405
+    }
+   }
+  },
+  {
+   "pointIndex": 11,
+   "values": {
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5,
+    "wAlign": 2,
+    "subExp": 0.8
+   },
+   "meanEssPerSec": 0.03481658034046053,
+   "minEssPerSec": 0.015673340967877068,
+   "meanPTopoDisp": 0.371875,
+   "minPTopoDisp": 0,
+   "meanPTopoTruth": 0.7984375,
+   "perFixture": {
+    "F-hard": {
+     "essPerSec": 0.03185358367897033,
+     "pTopoDisp": 0.228125,
+     "pTopoTruth": 1,
+     "rHatLL": 6.326914643308883
+    },
+    "F-std": {
+     "essPerSec": 0.043193542322306204,
+     "pTopoDisp": 0.70625,
+     "pTopoTruth": 1,
+     "rHatLL": 11.815091344509119
+    },
+    "F-big": {
+     "essPerSec": 0.015673340967877068,
+     "pTopoDisp": 0,
+     "pTopoTruth": 0.19375,
+     "rHatLL": 4.2267329913825575
+    },
+    "F-easy": {
+     "essPerSec": 0.04854585439268853,
+     "pTopoDisp": 0.553125,
+     "pTopoTruth": 1,
+     "rHatLL": 6.713874426031885
+    }
+   }
+  },
+  {
+   "pointIndex": 12,
+   "values": {
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5,
+    "wAlign": 4,
+    "subExp": 0.2
+   },
+   "meanEssPerSec": 0.0636543099108999,
+   "minEssPerSec": 0.03467065728912071,
+   "meanPTopoDisp": 0.15234375,
+   "minPTopoDisp": 0,
+   "meanPTopoTruth": 0.7875,
+   "perFixture": {
+    "F-hard": {
+     "essPerSec": 0.10394922730258552,
+     "pTopoDisp": 0.203125,
+     "pTopoTruth": 1,
+     "rHatLL": 6.205455918011586
+    },
+    "F-std": {
+     "essPerSec": 0.06357608824581515,
+     "pTopoDisp": 0,
+     "pTopoTruth": 1,
+     "rHatLL": 35.79508841678002
+    },
+    "F-big": {
+     "essPerSec": 0.03467065728912071,
+     "pTopoDisp": 0,
+     "pTopoTruth": 0.15,
+     "rHatLL": 3.826066451759813
+    },
+    "F-easy": {
+     "essPerSec": 0.05242126680607825,
+     "pTopoDisp": 0.40625,
+     "pTopoTruth": 1,
+     "rHatLL": 5.68314984370031
+    }
+   }
+  },
+  {
+   "pointIndex": 13,
+   "values": {
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5,
+    "wAlign": 4,
+    "subExp": 0.4
+   },
+   "meanEssPerSec": 0.04908954179245752,
+   "minEssPerSec": 0.01341959206453281,
+   "meanPTopoDisp": 0.15234375,
+   "minPTopoDisp": 0,
+   "meanPTopoTruth": 0.76328125,
+   "perFixture": {
+    "F-hard": {
+     "essPerSec": 0.0681865617606627,
+     "pTopoDisp": 0.371875,
+     "pTopoTruth": 1,
+     "rHatLL": 4.416959549004726
+    },
+    "F-std": {
+     "essPerSec": 0.06419042563006555,
+     "pTopoDisp": 0,
+     "pTopoTruth": 1,
+     "rHatLL": 10.350623359420092
+    },
+    "F-big": {
+     "essPerSec": 0.01341959206453281,
+     "pTopoDisp": 0,
+     "pTopoTruth": 0.053125,
+     "rHatLL": 5.885169463310356
+    },
+    "F-easy": {
+     "essPerSec": 0.050561587714569006,
+     "pTopoDisp": 0.2375,
+     "pTopoTruth": 1,
+     "rHatLL": 4.708042787759467
+    }
+   }
+  },
+  {
+   "pointIndex": 14,
+   "values": {
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5,
+    "wAlign": 4,
+    "subExp": 0.6
+   },
+   "meanEssPerSec": 0.035806644463565164,
+   "minEssPerSec": 0.014927935469410963,
+   "meanPTopoDisp": 0.55390625,
+   "minPTopoDisp": 0.084375,
+   "meanPTopoTruth": 0.984375,
+   "perFixture": {
+    "F-hard": {
+     "essPerSec": 0.059345542955654126,
+     "pTopoDisp": 0.084375,
+     "pTopoTruth": 1,
+     "rHatLL": 7.81929703590554
+    },
+    "F-std": {
+     "essPerSec": 0.04453815900040192,
+     "pTopoDisp": 0.871875,
+     "pTopoTruth": 1,
+     "rHatLL": 21.34586737589813
+    },
+    "F-big": {
+     "essPerSec": 0.014927935469410963,
+     "pTopoDisp": 0.259375,
+     "pTopoTruth": 0.9375,
+     "rHatLL": 6.960459400523032
+    },
+    "F-easy": {
+     "essPerSec": 0.02441494042879366,
+     "pTopoDisp": 1,
+     "pTopoTruth": 1,
+     "rHatLL": 8.608080547685475
+    }
+   }
+  },
+  {
+   "pointIndex": 15,
+   "values": {
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5,
+    "wAlign": 4,
+    "subExp": 0.8
+   },
+   "meanEssPerSec": 0.025227917181300345,
+   "minEssPerSec": 0.01325249245252678,
+   "meanPTopoDisp": 0.28515625,
+   "minPTopoDisp": 0.003125,
+   "meanPTopoTruth": 0.79453125,
+   "perFixture": {
+    "F-hard": {
+     "essPerSec": 0.021534770072463006,
+     "pTopoDisp": 0.003125,
+     "pTopoTruth": 1,
+     "rHatLL": 3.8326961326648354
+    },
+    "F-std": {
+     "essPerSec": 0.030863736008685996,
+     "pTopoDisp": 0.5,
+     "pTopoTruth": 1,
+     "rHatLL": 10.312294301475577
+    },
+    "F-big": {
+     "essPerSec": 0.01325249245252678,
+     "pTopoDisp": 0.1375,
+     "pTopoTruth": 0.178125,
+     "rHatLL": 4.576321184867264
+    },
+    "F-easy": {
+     "essPerSec": 0.0352606701915256,
+     "pTopoDisp": 0.5,
+     "pTopoTruth": 1,
+     "rHatLL": 20.010769102851615
+    }
+   }
+  }
+ ]
+}

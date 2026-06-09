@@ -1,8 +1,18 @@
 # Lambda status
 
-_Last updated: 2026-06-08 (M3 hyperparam screen: Stage 1 done, Stage 2 running)_
+_Last updated: 2026-06-08 (M3 hyperparam screen COMPLETE — top-3 identified)_
 
-## M3 hyperparameter screen — IN PROGRESS (2026-06-08)
+## M3 hyperparameter screen — COMPLETE (2026-06-08)
+
+**Result `doc/findings/m3-hyperparam-screen.md`. Recommended B-phase mix (the
+"lean mix"): alignSubtree=0.5, pruneGraftAlign=0.5, pruneGraft=0.5, treeScale=1.0,
+branchSlide=0.5, subtreeExpansionProb=0.2, bandWidth=24, logScaleBound=0.5
+(= pt0). Robust alternate pt5 (alignSubtree=1.0, subExp=0.4). DO NOT raise
+alignSubtree weight at scale (pt8 robustly worst at 12-leaf). B-phase caveat:
+topology mixing is the scaling bottleneck — at 12 leaves NO setting recovers
+topology from a wrong start in 5000 iter; needs longer chains / tempering,
+independent of the move-mix tuning.**
+
 
 Infra under `ts/experiments/benchmarks/m3/` (all new; reuses the **unmodified**
 recovery harness via `runRecovery` — no edits to `recovery.ts`/`recovery-worker.ts`
@@ -19,17 +29,21 @@ that Ada's M2 runs on). Figure of merit **ESS_LL/sec**; structural guardrail
   it's free). ESS/sec ALONE rewards starving the alignment moves (degenerate for a joint
   sampler) → Stage 2 switches to displaced-init chains so pTopo becomes a real
   topology-mixing test.
-- **M3d Stage 2 ⏳ running** (`/tmp/evolmoves-m3/stage2`, ~4hr): 4×4 wAlign×subExp grid
-  × 4 fixtures (F-hard/F-std/F-big/F-easy), 2 truth + 2 displaced chains, 5000 iter,
-  Pareto on (ESS_LL/sec, displaced-pTopo). **GOTCHA caught+fixed:** heavy-tailed TKF92
-  lengths ⇒ R=1 seeds can draw a degenerate L~10 truth (seedBase 20260610 did; first-cell
-  check caught it). `pick-seed.ts` → **seedBase 20260612** (verified non-degenerate,
-  near-target). Memory [[recovery-harness-truth-degeneracy]] saved. Discrimination
-  confirmed (F-hard pTopoD 0.25–0.51, not saturated).
-- **M3e Stage 3 + writeup** queued: top-3 on a FRESH 12-leaf F-holdout instance
-  (seedBase 20260611, verified L~307) → cross-instance robustness; then the M3 finding.
-- Commits e04d00f, 21fc51b, a528e35 (all `[lambda]`, pushed). Resumable (incremental
-  results.json + per-chain ckpts).
+- **M3d Stage 2 ✅** (4×4 wAlign×subExp × 4 fixtures, 2 truth + 2 displaced chains,
+  5000 iter, seedBase 20260612; 5.4 hr, 0 fail). Winner **wAlign=0.5, subExp=0.2**
+  (sole strict Pareto point: top ESS/sec 0.152 AND top displaced-pTopo 0.594). ↑wAlign
+  hurts BOTH (starves PGA/treeScale + burns time); ↑subExp hurts ESS/sec. Low-wAlign
+  optimum is NOT degenerate — pTopoD stays high (held wPGA=0.5 + wTS=1 supply mixing).
+  **GOTCHA caught+fixed:** heavy-tailed TKF92 lengths ⇒ R=1 seeds can draw a degenerate
+  L~10 truth (20260610 did; first-cell check caught it) → `pick-seed.ts` → seedBase
+  20260612. Memory [[recovery-harness-truth-degeneracy]].
+- **M3e Stage 3 ✅** (top-3 on FRESH 12-leaf F-holdout, seedBase 20260611, L~307).
+  displaced-pTopo saturates to 0 (12-leaf topology recovery infeasible in 5000 iter —
+  ~10⁷ topologies; a key B-phase finding). R̂/pTopoT confirm the ranking: pt8 (high
+  wAlign) robustly WORST (R̂ 11.2 vs ~6.5); pt0/pt5 co-optimal. Lean-mix conclusion holds
+  across 4/8/12 leaves.
+- Commits e04d00f, 21fc51b, a528e35, cf89346 + this (all `[lambda]`, pushed). Infra
+  `ts/experiments/benchmarks/m3/`; raw artifacts `doc/findings/m3-data/`.
 
 ## Phase V gate CLOSED — V1–V5 all pass  (2026-06-08)
 
