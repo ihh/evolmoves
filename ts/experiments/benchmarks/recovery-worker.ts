@@ -19,9 +19,9 @@ import { sampleUniformSimplex } from '../../mathutil';
 import { BranchLengthMap, BranchKey, parseBranch } from '../../tree';
 import { History, BuildMSA } from '../../history';
 import { MSAColumn } from '../../msa';
-import { AsyncMCMCConfig, runMCMCAsync, resumeMCMCAsync } from '../../mcmc-runner-async';
+import { MCMCConfig, runMCMC, resumeMCMC } from '../../mcmc-runner';
 import { summarizeTierUsage } from '../../tier-usage';
-import { ReplicaMCMCAsyncConfig, runReplicaMCMCAsync, resumeReplicaMCMCAsync } from '../../replica-mcmc-async';
+import { ReplicaMCMCAsyncConfig, runReplicaMCMC, resumeReplicaMCMC } from '../../replica-mcmc';
 import { SimulateHistory } from '../../simulator';
 import { robinsonFouldsDistance, effectiveSampleSize } from '../../diagnostics';
 import { makeTKFLogLikelihood } from '../../mcmc';
@@ -148,8 +148,8 @@ async function main(): Promise<void> {
             maxWallClockSeconds: 7200,
         };
         const result = hasCheckpoint
-            ? await resumeReplicaMCMCAsync(snapshotPath, replicaConfig)
-            : await runReplicaMCMCAsync(chainInit, replicaConfig);
+            ? await resumeReplicaMCMC(snapshotPath, replicaConfig)
+            : await runReplicaMCMC(chainInit, replicaConfig);
         samples = result.coldResult.sampledHistories;
         // Surface per-pair swap acceptance + per-rung length stats so the
         // F-phase can verify the ladder is actually working as intended.
@@ -196,7 +196,7 @@ async function main(): Promise<void> {
             };
         });
     } else {
-        const mcmcConfig: AsyncMCMCConfig = {
+        const mcmcConfig: MCMCConfig = {
             seed: mcmcSeed,
             numIter: config.numIterations,
             params,
@@ -223,8 +223,8 @@ async function main(): Promise<void> {
             maxWallClockSeconds: 7200,
         };
         const result = hasCheckpoint
-            ? await resumeMCMCAsync(snapshotPath, mcmcConfig)
-            : await runMCMCAsync(chainInit, mcmcConfig);
+            ? await resumeMCMC(snapshotPath, mcmcConfig)
+            : await runMCMC(chainInit, mcmcConfig);
         samples = result.sampledHistories;
         if (result.tierUsage) process.stderr.write(`[${progressLabel}] tiers: ${summarizeTierUsage(result.tierUsage)}\n`);
     }

@@ -12,11 +12,11 @@ import { sampleUniformSimplex } from '../../../mathutil';
 import { BranchLengthMap } from '../../../tree';
 import { SimulateHistory } from '../../../simulator';
 import { seededRNG } from '../../../rng';
-import { runMCMCAsync, AsyncMCMCConfig } from '../../../mcmc-runner-async';
+import { runMCMC, MCMCConfig } from '../../../mcmc-runner';
 import { GpuPolicy } from '../../../gpu-policy';
 
 const PROTEIN = 'arndcqeghilkmfpstwyv'.split('');
-type W = AsyncMCMCConfig['moveWeights'];
+type W = MCMCConfig['moveWeights'];
 const NNI: W = { alignSubtree: 0.5, pruneGraftAlign: 0.5, pruneGraft: 0.5, nniAlign: 2, nni: 2, treeScale: 1.0, branchSlide: 0.5 };
 
 async function main() {
@@ -35,14 +35,14 @@ async function main() {
     const truth = SimulateHistory(truthRng, tree, bl, rootNode, nodeName, params);
     const start = D === 0 ? truth : displaceHistory(seededRNG(truthSeed + 52), truth, D, params, BAND);
 
-    const cfg: AsyncMCMCConfig = {
+    const cfg: MCMCConfig = {
         seed: 77, numIter, params, moveWeights: NNI, asExpansionProb: 0.2,
         bandWidth: BAND, logScaleBound: 0.5, burnIn: 0, thinning: 1,
         alphabet: PROTEIN, maxBranchLength: 10, gpuPolicy: policy, maxWallClockSeconds: 3600,
         recordSampledHistories: false, useAsyncLikelihood,
     };
     const t0 = Date.now();
-    const res = await runMCMCAsync(start, cfg);
+    const res = await runMCMC(start, cfg);
     const sec = (Date.now() - t0) / 1000;
     console.log(`policy=${policy} numIter=${numIter} D=${D}: ${sec.toFixed(1)}s = ${(res.logLikelihoods.length / sec).toFixed(1)} iters/sec`);
     console.log(`  tierUsage=${JSON.stringify(res.tierUsage)}`);

@@ -19,7 +19,7 @@ import { History, parseStockholm, historyToStockholm, isValidHistory } from '../
 import { TKF92Params, TKF92IndelParams } from '../tkf';
 import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
 import { MCMCMoveWeights } from '../mcmc-runner';
-import { runMCMCAsync, AsyncMCMCConfig } from '../mcmc-runner-async';
+import { runMCMC, MCMCConfig } from '../mcmc-runner';
 import { makeTKFLogLikelihood } from '../mcmc';
 import { GetTreeNodes } from '../tree';
 import {
@@ -241,7 +241,7 @@ program.command('mcmc', { isDefault: true })
         }
 
         // Build async MCMC config
-        const config: AsyncMCMCConfig = {
+        const config: MCMCConfig = {
             seed,
             numIter: iterations,
             params,
@@ -254,11 +254,11 @@ program.command('mcmc', { isDefault: true })
             forwardMemoryBudget,
         };
 
-        // Run.  `runMCMCAsync` may dispatch SMIDE Forward to WGSL on
+        // Run.  `runMCMC` may dispatch SMIDE Forward to WGSL on
         // capable hosts (Node + Dawn, or browser) and falls back to
         // WASM otherwise.
         const startTime = Date.now();
-        const result = await runMCMCAsync(initialHistory, config);
+        const result = await runMCMC(initialHistory, config);
         const elapsed = Date.now() - startTime;
 
         // Auto burn-in: detect a stationarity cut on the thinned log-likelihood

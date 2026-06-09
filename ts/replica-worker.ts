@@ -23,24 +23,24 @@
  *   | { type:'error', seq, workerId, message, stack }.
  *
  * The worker always forces CPU forward (N rungs share cores; one GPU can't
- * serve them all — see the force-CPU flag in `mcmc-runner-async.ts`).
+ * serve them all — see the force-CPU flag in `mcmc-runner.ts`).
  */
 import { parentPort, workerData } from 'worker_threads';
 import { History } from './history';
 import { Alphabet } from './sequence';
 import { TKF92Params } from './tkf';
 import { Real } from './mathutil';
-import { runMCMCAsync, AsyncMCMCConfig, AsyncMCMCResult } from './mcmc-runner-async';
+import { runMCMC, MCMCConfig, MCMCResult } from './mcmc-runner';
 import { makeTKFLogLikelihoodComponents } from './mcmc';
 import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
 import { TKF92ParamsSpec, deserializeTKF92Params } from './tkf-params-codec';
 
-/** The JSON-safe subset of AsyncMCMCConfig the worker needs to run a block.
+/** The JSON-safe subset of MCMCConfig the worker needs to run a block.
  *  Function-valued fields (priorTerms, proposeEnvCoords) are intentionally
  *  absent — they cannot cross the boundary and are rejected by the pool. */
 export interface ReplicaWorkerBlockConfig {
     paramsSpec: TKF92ParamsSpec;
-    moveWeights: AsyncMCMCConfig['moveWeights'];
+    moveWeights: MCMCConfig['moveWeights'];
     asExpansionProb: number;
     bandWidth: number;
     thinning?: number;
@@ -61,9 +61,9 @@ export interface ReplicaWorkerData {
     blockConfig: ReplicaWorkerBlockConfig;
 }
 
-/** AsyncMCMCResult with the History objects cigar-encoded for transport. */
+/** MCMCResult with the History objects cigar-encoded for transport. */
 export interface SerializedBlockResult {
-    acceptanceCounts: AsyncMCMCResult['acceptanceCounts'];
+    acceptanceCounts: MCMCResult['acceptanceCounts'];
     logHRs: Real[];
     logLikelihoods: Real[];
     logPriors: Real[];
@@ -108,7 +108,7 @@ const untemperedComponents = makeTKFLogLikelihoodComponents({
     ...baseParams, temperature: 1, temperatureSub: 1, temperatureIndel: 1,
 });
 
-function buildSubConfig(label: number, totalIterDone: number, block: number): AsyncMCMCConfig {
+function buildSubConfig(label: number, totalIterDone: number, block: number): MCMCConfig {
     const bc = data.blockConfig;
     const params: TKF92Params = {
         ...baseParams,
@@ -136,7 +136,7 @@ function buildSubConfig(label: number, totalIterDone: number, block: number): As
     };
 }
 
-function serializeResult(r: AsyncMCMCResult): SerializedBlockResult {
+function serializeResult(r: MCMCResult): SerializedBlockResult {
     return {
         acceptanceCounts: r.acceptanceCounts,
         logHRs: r.logHRs,
@@ -153,7 +153,7 @@ function serializeResult(r: AsyncMCMCResult): SerializedBlockResult {
 port.on('message', async (msg: ReplicaWorkerMsg) => {
     try {
         if (msg.cmd === 'block') {
-            const result = await runMCMCAsync(myState, buildSubConfig(msg.label, msg.totalIterDone, msg.block));
+            const result = await runMCMC(myState, buildSubConfig(msg.label, msg.totalIterDone, msg.block));
             myState = result.finalHistory;
             const untempered = untemperedComponents(myState);
             const reply: ReplicaWorkerReply = {

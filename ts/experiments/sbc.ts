@@ -35,12 +35,12 @@ import { makeTKFLogLikelihood } from '../mcmc';
 import {
     MCMCMoveWeights,
 } from '../mcmc-runner';
-import { runMCMCAsync, AsyncMCMCConfig } from '../mcmc-runner-async';
+import { runMCMC, MCMCConfig } from '../mcmc-runner';
 import { GpuPolicy } from '../gpu-policy';
 import { SimulateHistory } from '../simulator';
 import { seededRNG } from '../rng';
 import { LogTargetTerm } from '../priors';
-import { runReplicaMCMCAsync, ReplicaMCMCAsyncConfig } from '../replica-mcmc-async';
+import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../replica-mcmc';
 
 /**
  * A topology + root + node-name bundle.  Used when SBC draws a
@@ -349,7 +349,7 @@ export interface SBCConfig {
      *  effectively disable. */
     maxSeqLength?: Integer;
     /** Forward-DP memory budget (envelope-cell count) forwarded to the
-     *  chain runner via `AsyncMCMCConfig.forwardMemoryBudget` (and the
+     *  chain runner via `MCMCConfig.forwardMemoryBudget` (and the
      *  replica runner's equivalent).  When finite and smaller than an
      *  alignment proposal's envelope, the SMIDE Forward uses the
      *  linear-space Hirschberg recursion instead of materialising the full
@@ -651,11 +651,11 @@ export async function runSBC(
                 forwardMemoryBudget: config.forwardMemoryBudget,
                 gpuPolicy: config.gpuPolicy,
             };
-            const result = await runReplicaMCMCAsync(historyTrue, replicaConfig);
+            const result = await runReplicaMCMC(historyTrue, replicaConfig);
             posteriorHistories = result.coldResult.sampledHistories;
             elapsedMsThisRep = result.elapsedMs;
         } else {
-            const mcmcConfig: AsyncMCMCConfig = {
+            const mcmcConfig: MCMCConfig = {
                 seed: mcmcSeed,
                 numIter: config.numIterations,
                 params: config.params,
@@ -679,7 +679,7 @@ export async function runSBC(
                 gpuPolicy: config.gpuPolicy,
             };
             const startMs = Date.now();
-            const mcmcResult = await runMCMCAsync(historyTrue, mcmcConfig);
+            const mcmcResult = await runMCMC(historyTrue, mcmcConfig);
             elapsedMsThisRep = Date.now() - startMs;
             posteriorHistories = mcmcResult.sampledHistories;
         }

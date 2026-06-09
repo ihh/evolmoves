@@ -1511,7 +1511,7 @@ export async function PruneGraft(
 // Async hot-path variants (Phase 4 stage 2b).
 //
 // Mirror of the sync functions above, with `await` threaded through to
-// AlignNodes / logAlignNodesProb.  Used by runMCMCAsync.
+// AlignNodes / logAlignNodesProb.  Used by runMCMC.
 // Sync API above stays unchanged.
 // ====================================================================
 

@@ -19,7 +19,7 @@ import { History } from '../../../history';
 import { SimulateHistory } from '../../../simulator';
 import { seededRNG } from '../../../rng';
 import { robinsonFouldsDistance } from '../../../diagnostics';
-import { runReplicaMCMCAsync, ReplicaMCMCAsyncConfig } from '../../../replica-mcmc-async';
+import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../../../replica-mcmc';
 import { MCMCMoveWeights } from '../../../mcmc-runner';
 import { randomBifurcatingTree, buildProteinTkfParams, displaceHistory } from '../recovery';
 
@@ -61,7 +61,7 @@ async function main() {
         maxInternalSeqLenRatio: maxIntLenRatio,
         rungConcurrency: TSUB.length, maxWallClockSeconds: 3600,
     };
-    const res = await runReplicaMCMCAsync(displaced, cfg);
+    const res = await runReplicaMCMC(displaced, cfg);
 
     // Per-rung acceptance of the bold moves.
     console.log('\n## Per-rung acceptance (rung 0 = cold T=1)');

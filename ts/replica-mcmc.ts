@@ -1,152 +1,106 @@
 /**
- * Replica-tempered MCMC (Metropolis-Coupled MCMC, "MC³"; parallel
- * tempering).
+ * Async replica-tempered MCMC ("MC³"; parallel tempering) — Phase 4
+ * stage 5j.  Mirrors `runReplicaMCMC` (replica-mcmc.ts) but each
+ * per-chain block uses `runMCMC` so WGSL/GPU dispatches land
+ * between iterations.
  *
- * Runs N chains in parallel at temperatures `T_1, T_2, ..., T_N` (with
- * `T_1 = 1` being the "cold" target chain), each targeting
- * `P(history|leaves, params)^{1/T_i}` via a tempered copy of
- * `TKF92Params`.  Every `swapInterval` iterations, attempts adjacent
- * swaps `(c, c+1)` using the standard MC³ acceptance criterion:
- *
- *   log α_swap = (1/T_c − 1/T_{c+1}) × (logP(h_{c+1}) − logP(h_c))
- *
- * where `logP` is the *untempered* (T=1) target log-likelihood evaluated
- * on each chain's current state.  This is symmetric in the swap
- * proposal, so detailed balance only requires the inverse-temperature
- * cross-product of untempered targets.
- *
- * The cold chain's trace is the result.  Hot chains explore freely
- * (their indel HMMs are flatter, so they routinely visit regions like
- * non-empty internal sequences that the cold chain can't reach
- * unaided); accepted swaps inject those samples into the cold chain.
- *
- * Implementation: this orchestrator calls `runMCMC` once per chain per
- * inter-swap block (of length `swapInterval`), then attempts swaps,
- * then loops.  Trace fields are concatenated across blocks per chain.
- * The per-chain `MCMCResult.trace` accumulates exactly the same things
- * `runMCMC` would record in a single uninterrupted run, minus any
- * trace records that fell on iterations exactly at block boundaries
- * (none lost here because block boundaries are integer multiples of
- * `thinning` whenever `swapInterval % thinning === 0`).
+ * Differences from sync runReplicaMCMC, by design:
+ *   - The accumulated per-chain "trace" is the streamlined
+ *     `MCMCResult` shape (logLikelihoodThinned, sampledHistories,
+ *     logPriorThinned, acceptanceCounts, length-cap & wall-clock
+ *     fields).  Distance fields (treeDistance, alignmentDistance,
+ *     ...) are NOT computed in the async path — they live in the
+ *     sync `MCMCTrace` because `referenceHistory` plumbing is sync-
+ *     only.  When you need those, run the sync orchestrator.
+ *   - Move kernels are the seven that `runMCMC` supports
+ *     (AS/PGA/PG/NNIAlign/NNI/TS/BS).  NNI/NNIA, prior terms, length
+ *     caps, snapshot/resume etc. are all forwarded.
  */
 import * as fs from 'fs';
 import { Integer, Real } from './mathutil';
 import { History } from './history';
 import { TKF92Params } from './tkf';
 import { makeTKFLogLikelihoodComponents } from './mcmc';
+import { GpuPolicy } from './gpu-policy';
 import {
-    MCMCConfig, MCMCMoveWeights, MCMCTrace, runMCMC,
+    runMCMC, MCMCConfig, MCMCResult,
 } from './mcmc-runner';
 import { seededRNG, withCallCount } from './rng';
 import { Alphabet } from './sequence';
 import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
 
-export interface ReplicaMCMCConfig {
+export interface ReplicaMCMCAsyncConfig {
     seed: number;
-    numIterations: Integer;
-    /** Base parameters; per-chain temperature is overlaid on top of these. */
+    numIter: Integer;
     params: TKF92Params;
-    moveWeights: MCMCMoveWeights;
-    subtreeExpansionProb: number;
+    moveWeights: MCMCConfig['moveWeights'];
+    asExpansionProb: number;
     bandWidth: Integer;
-    thinning: number;
-    logScaleBound: number;
-    referenceHistory?: History;
-    burnIn?: number;
-    strictMoves?: boolean;
-    /**
-     * Temperature ladder.  `temperatures[0]` must equal 1 (the cold /
-     * target chain).  Recommended geometric, e.g. `[1, 2, 4, 8]`.  The
-     * cost is linear in `temperatures.length`.
-     *
-     * Legacy "model-wide" form: a single `number[]` applies the same
-     * temperature to both substitution and indel sides on each chain
-     * (equivalent to `T_sub = T_indel = temperatures[c]` per LaTeX
-     * §"Tempered MCMC and replica exchange").  Use this only when you
-     * want exact backward compatibility with the pre-separable scheme.
-     *
-     * Separable form: an object `{ sub, indel }` where each is a length-N
-     * array giving the substitution-side and indel-side temperatures
-     * independently per chain.  Both arrays must start with 1 (cold
-     * chain at the target).  Holding `indel: [1, ..., 1]` and ramping
-     * `sub` only is the recommended setup for diverged-substitution
-     * targets with bounded ancestral sequence length.
-     */
+    thinning?: Integer;
+    burnIn?: Integer;
+    logScaleBound?: number;
+    priorTerms?: MCMCConfig['priorTerms'];
+    maxInternalSeqLenRatio?: number;
+    maxSeqLength?: number;
+    /** Hard cap on every branch length.  Forwarded to each rung.  See
+     *  `MCMCConfig.maxBranchLength` for the prior framing.  Default
+     *  Infinity. */
+    maxBranchLength?: number;
+    maxWallClockSeconds?: number;
+    /** #174: SMIDE Forward memory budget, forwarded to each chain. See
+     *  `MCMCConfig.forwardMemoryBudget`. */
+    forwardMemoryBudget?: number;
+    /** Program-wide GPU policy for every rung (swarm workloads typically pin the
+     *  Forward to CPU via `'felsenstein'`/`'neither'`).  Forwarded to each rung's
+     *  `runMCMC`.  See `MCMCConfig.gpuPolicy`. */
+    gpuPolicy?: GpuPolicy;
+    /** #21: number of ladder rungs to run concurrently between swap attempts.
+     *  `1` (default) = the historical SERIAL path, byte-for-byte unchanged.
+     *  `> 1` fans the rungs across persistent `worker_threads` (model (b):
+     *  each worker owns one chain's state, a swap exchanges only the
+     *  position LABEL — temperature + seed-key + reporting index — so the
+     *  result is bit-identical to serial; see
+     *  `doc/plans/replica-ladder-parallelization.md`).  Use ONLY when FEW
+     *  replicates run on a MANY-core box (a single deep-ladder inference);
+     *  the SBC swarm keeps this at 1 (replicate-level parallelism already
+     *  saturates the cores).  Each worker forces CPU forward (N rungs can't
+     *  share one GPU).  Requires running under the tsx loader (the campaign
+     *  does); `priorTerms` / `proposeEnvCoords` (function-valued config) are
+     *  not yet supported across the worker boundary and throw if set with
+     *  `rungConcurrency > 1`. */
+    rungConcurrency?: Integer;
+    proposeEnvCoords?: MCMCConfig['proposeEnvCoords'];
+    logEnvCoordsProposalProb?: MCMCConfig['logEnvCoordsProposalProb'];
+    /** Temperature ladder.  Same union form as sync ReplicaMCMCConfig:
+     *  either a single `Real[]` (legacy: same T for sub + indel) or
+     *  `{ sub, indel }` separable form.  Both arrays start with 1. */
     temperatures: Real[] | { sub: Real[]; indel: Real[] };
-    /** Iterations between swap attempts.  Should divide `numIterations`
-     *  and ideally also `thinning` to avoid losing trace records at
-     *  block boundaries. */
+    /** Iterations between swap attempts.  Should divide `numIter`. */
     swapInterval: Integer;
-    /** Periodic snapshot (paired with `snapshotInterval` and `alphabet`).
-     *  See `resumeReplicaMCMC`.  When set, a JSON snapshot of the full
-     *  multi-chain state is written every `snapshotInterval` iterations.
-     *  `snapshotInterval` should be a multiple of `swapInterval` (snapshots
-     *  fire only at swap-block boundaries). */
+    /** Periodic snapshot path (cigartree-encoded per-chain state). */
     snapshotPath?: string;
     snapshotInterval?: Integer;
-    /** Alphabet for cigartree-encoding histories in snapshots.  Required
-     *  when `snapshotPath` is set. */
     alphabet?: Alphabet;
-    /** Optional internal-sequence-length cap.  Forwarded to each chain's
-     *  `runMCMC` config.  See `MCMCConfig.maxInternalSeqLenRatio`. */
-    maxInternalSeqLenRatio?: number;
-    /** Optional hard absolute cap on every node's sequence length
-     *  (leaves AND internals).  Forwarded to each chain.  See
-     *  `MCMCConfig.maxSeqLength`. */
-    maxSeqLength?: number;
-    /** Optional per-chain wall-clock cap (seconds).  Forwarded to each
-     *  chain's `runMCMC` config.  See `MCMCConfig.maxWallClockSeconds`. */
-    maxWallClockSeconds?: number;
-    /** #174: SMIDE Forward memory budget, forwarded to each chain's `runMCMC`.
-     *  See `MCMCConfig.forwardMemoryBudget`. */
-    forwardMemoryBudget?: number;
-    /** Resume offset (set internally by `resumeReplicaMCMC`; not normally
-     *  set by callers).  When set, the loop starts at iter `resumeIter`,
-     *  the swap RNG is fast-forwarded by `resumeSwapRngCallCount`, and
-     *  per-chain accumulators are seeded with the snapshot's traces. */
+    /** Resume offsets (set internally by `resumeReplicaMCMC`). */
     resumeIter?: Integer;
     resumeSwapRngCallCount?: number;
     resumeChainHistories?: History[];
-    resumeAccumulatedTraces?: MCMCTrace[];
+    resumeAccumulatedResults?: AccumulatedAsyncResult[];
     resumeSwapStats?: ReplicaSwapStats[];
-    /**
-     * Optional additive log-target terms (priors).  Same semantics as
-     * `MCMCConfig.terms`: forwarded to each chain's `runMCMC` so the
-     * accept ratio at every move includes the prior.  The swap
-     * criterion is unchanged — it tempers likelihood only (prior is
-     * not tempered), matching the LaTeX `\jointpairmatrix` /
-     * `\rootlengthprob` temperature convention.
-     */
-    terms?: import('./priors').LogTargetTerm[];
 }
 
-/** Self-contained snapshot of a replica-MC³ chain at a swap-block boundary. */
-export interface ReplicaMCMCSnapshot {
-    iter: number;
-    /** chainHistories[c] as cigartrees, one per temperature. */
-    chainHistoriesCigar: Record<string, unknown>[];
-    /** Accumulated traces per chain — numeric fields and cigartree-encoded
-     *  sampledHistories.  burnIn is applied at the end so we don't need to
-     *  persist burnInRecords mid-run; it's recomputed from config.burnIn. */
-    accumulatedTraces: {
-        logLikelihood: number[];
-        treeDistance: number[];
-        alignmentDistance: number[];
-        treeHeight: number[];
-        totalTreeLength: number[];
-        alignmentLength: number[];
-        totalSeqLength: number[];
-        maxSeqLength: number[];
-        wallClockMs: number[];
-        sampledHistoriesCigar: Record<string, unknown>[];
-        acceptanceRates: Record<string, { accepted: number; proposed: number }>;
-        errorCounts: Record<string, number>;
-        wallClockByMoveType: Record<string, { sumMs: number; sumMsSq: number; count: number }>;
-    }[];
-    swapStats: ReplicaSwapStats[];
-    swapRngCallCount: number;
-    alphabet: Alphabet;
-    timestampMs: number;
+/** Per-chain accumulator across swap-block boundaries.  Each chain has
+ *  one of these; trace fields are pushed at the end of every block. */
+export interface AccumulatedAsyncResult {
+    acceptanceCounts: MCMCResult['acceptanceCounts'];
+    logHRs: Real[];
+    logLikelihoods: Real[];
+    logPriors: Real[];
+    sampledHistories: History[];
+    logLikelihoodThinned: Real[];
+    logPriorThinned: Real[];
+    lengthCapRejections: Integer;
+    wallClockHit: boolean;
 }
 
 export interface ReplicaSwapStats {
@@ -156,134 +110,200 @@ export interface ReplicaSwapStats {
     proposed: number;
 }
 
-export interface ReplicaMCMCResult {
-    /** Trace from the T=1 chain — this is "the answer". */
-    coldTrace: MCMCTrace;
-    /** All chains' traces, for diagnostics. */
-    allTraces: MCMCTrace[];
-    /** Final histories per chain. */
+export interface ReplicaMCMCAsyncResult {
+    /** Trace from the T=1 chain. */
+    coldResult: AccumulatedAsyncResult;
+    /** All N chains' accumulated traces. */
+    allResults: AccumulatedAsyncResult[];
+    /** Final history per chain. */
     finalHistories: History[];
-    config: ReplicaMCMCConfig;
+    config: ReplicaMCMCAsyncConfig;
     elapsedMs: Real;
     /** Swap acceptance counts per adjacent pair. */
     swapStats: ReplicaSwapStats[];
 }
 
-function makeEmptyTrace(numMoveTypes: number): MCMCTrace {
+interface ReplicaMCMCAsyncSnapshot {
+    iter: number;
+    chainHistoriesCigar: Record<string, unknown>[];
+    accumulatedResults: {
+        acceptanceCounts: MCMCResult['acceptanceCounts'];
+        logHRs: Real[];
+        logLikelihoods: Real[];
+        logPriors: Real[];
+        sampledHistoriesCigar: Record<string, unknown>[];
+        logLikelihoodThinned: Real[];
+        logPriorThinned: Real[];
+        lengthCapRejections: Integer;
+        wallClockHit: boolean;
+    }[];
+    swapStats: ReplicaSwapStats[];
+    swapRngCallCount: number;
+    alphabet: Alphabet;
+    timestampMs: number;
+}
+
+function makeEmptyAccumulated(): AccumulatedAsyncResult {
     return {
-        logLikelihood: [],
-        treeDistance: [],
-        alignmentDistance: [],
-        treeHeight: [],
-        totalTreeLength: [],
-        alignmentLength: [],
-        totalSeqLength: [],
-        maxSeqLength: [],
-        acceptanceRates: new Map(),
-        errorCounts: new Map(),
-        wallClockByMoveType: new Map(),
-        wallClockMs: [],
+        acceptanceCounts: {
+            alignSubtree: { accepted: 0, proposed: 0 },
+            pruneGraftAlign: { accepted: 0, proposed: 0 },
+            pruneGraft: { accepted: 0, proposed: 0 },
+            nniAlign: { accepted: 0, proposed: 0 },
+            nni: { accepted: 0, proposed: 0 },
+            treeScale: { accepted: 0, proposed: 0 },
+            branchSlide: { accepted: 0, proposed: 0 },
+        },
+        logHRs: [],
+        logLikelihoods: [],
+        logPriors: [],
         sampledHistories: [],
-        burnInRecords: 0,
+        logLikelihoodThinned: [],
+        logPriorThinned: [],
         lengthCapRejections: 0,
         wallClockHit: false,
     };
 }
 
-function appendTrace(dst: MCMCTrace, src: MCMCTrace): void {
-    dst.logLikelihood.push(...src.logLikelihood);
-    dst.treeDistance.push(...src.treeDistance);
-    dst.alignmentDistance.push(...src.alignmentDistance);
-    dst.treeHeight.push(...src.treeHeight);
-    dst.totalTreeLength.push(...src.totalTreeLength);
-    dst.alignmentLength.push(...src.alignmentLength);
-    dst.totalSeqLength.push(...src.totalSeqLength);
-    dst.maxSeqLength.push(...src.maxSeqLength);
-    dst.wallClockMs.push(...src.wallClockMs);
+function appendAcceptance(
+    dst: MCMCResult['acceptanceCounts'],
+    src: MCMCResult['acceptanceCounts'],
+): void {
+    for (const k of Object.keys(dst) as Array<keyof typeof dst>) {
+        dst[k].accepted += src[k].accepted;
+        dst[k].proposed += src[k].proposed;
+    }
+}
+
+/** The subset of `MCMCResult` that `appendResult` consumes.  Both a full
+ *  `MCMCResult` (serial path) and the pool's decoded block result (parallel
+ *  path) satisfy this, so one accumulator serves both. */
+export type AppendableResult = Pick<MCMCResult,
+    'acceptanceCounts' | 'logHRs' | 'logLikelihoods' | 'logPriors'
+    | 'sampledHistories' | 'logLikelihoodThinned' | 'logPriorThinned'
+    | 'lengthCapRejections' | 'wallClockHit'>;
+
+function appendResult(dst: AccumulatedAsyncResult, src: AppendableResult): void {
+    appendAcceptance(dst.acceptanceCounts, src.acceptanceCounts);
+    dst.logHRs.push(...src.logHRs);
+    dst.logLikelihoods.push(...src.logLikelihoods);
+    dst.logPriors.push(...src.logPriors);
     dst.sampledHistories.push(...src.sampledHistories);
-    for (const [moveType, rate] of src.acceptanceRates) {
-        const existing = dst.acceptanceRates.get(moveType) ?? { accepted: 0, proposed: 0 };
-        existing.accepted += rate.accepted;
-        existing.proposed += rate.proposed;
-        dst.acceptanceRates.set(moveType, existing);
-    }
-    for (const [moveType, count] of src.errorCounts) {
-        dst.errorCounts.set(moveType, (dst.errorCounts.get(moveType) ?? 0) + count);
-    }
-    for (const [moveType, w] of src.wallClockByMoveType) {
-        const existing = dst.wallClockByMoveType.get(moveType) ?? { sumMs: 0, sumMsSq: 0, count: 0 };
-        existing.sumMs += w.sumMs;
-        existing.sumMsSq += w.sumMsSq;
-        existing.count += w.count;
-        dst.wallClockByMoveType.set(moveType, existing);
-    }
+    dst.logLikelihoodThinned.push(...src.logLikelihoodThinned);
+    dst.logPriorThinned.push(...src.logPriorThinned);
     dst.lengthCapRejections += src.lengthCapRejections;
     dst.wallClockHit = dst.wallClockHit || src.wallClockHit;
 }
 
-function applyBurnIn(trace: MCMCTrace, burnInIterations: Integer, thinning: Integer): void {
-    if (burnInIterations <= 0) return;
-    const burnSamples = Math.floor(burnInIterations / thinning);
-    if (burnSamples >= trace.logLikelihood.length) {
-        // All samples are burned; clear.
-        trace.logLikelihood = [];
-        trace.treeDistance = [];
-        trace.alignmentDistance = [];
-        trace.treeHeight = [];
-        trace.totalTreeLength = [];
-        trace.alignmentLength = [];
-        trace.totalSeqLength = [];
-        trace.maxSeqLength = [];
-        trace.wallClockMs = [];
-        trace.sampledHistories = [];
-        trace.burnInRecords = trace.logLikelihood.length;
-        return;
-    }
-    trace.burnInRecords = burnSamples;
-    trace.logLikelihood = trace.logLikelihood.slice(burnSamples);
-    trace.treeDistance = trace.treeDistance.slice(burnSamples);
-    trace.alignmentDistance = trace.alignmentDistance.slice(burnSamples);
-    trace.treeHeight = trace.treeHeight.slice(burnSamples);
-    trace.totalTreeLength = trace.totalTreeLength.slice(burnSamples);
-    trace.alignmentLength = trace.alignmentLength.slice(burnSamples);
-    trace.totalSeqLength = trace.totalSeqLength.slice(burnSamples);
-    trace.maxSeqLength = trace.maxSeqLength.slice(burnSamples);
-    trace.wallClockMs = trace.wallClockMs.slice(burnSamples);
-    trace.sampledHistories = trace.sampledHistories.slice(burnSamples);
-}
-
-/** Normalises the union-typed `temperatures` field to two parallel arrays. */
 function resolveTemperatures(t: Real[] | { sub: Real[]; indel: Real[] }): { sub: Real[]; indel: Real[] } {
-    if (Array.isArray(t)) {
-        // Legacy form: same temperature applies to both sides.
-        return { sub: [...t], indel: [...t] };
-    }
+    if (Array.isArray(t)) return { sub: [...t], indel: [...t] };
     return { sub: [...t.sub], indel: [...t.indel] };
 }
 
-/**
- * @deprecated Prefer `runReplicaMCMCAsync` (ts/replica-mcmc-async.ts).
- * SBC harness migrated 2026-06-05; remaining callers are diagnostic /
- * exploratory scripts that haven't been migrated yet.
- */
-export function runReplicaMCMC(
-    initialHistory: History, config: ReplicaMCMCConfig,
-): ReplicaMCMCResult {
+function writeReplicaSnapshotAsync(
+    snapshotPath: string,
+    iter: number,
+    chainHistories: History[],
+    accumulated: AccumulatedAsyncResult[],
+    swapStats: ReplicaSwapStats[],
+    swapRngCallCount: number,
+    alphabet: Alphabet,
+): void {
+    const snapshot: ReplicaMCMCAsyncSnapshot = {
+        iter,
+        chainHistoriesCigar: chainHistories.map(h => historyToCigarTree(h, undefined, alphabet)),
+        accumulatedResults: accumulated.map(a => ({
+            acceptanceCounts: a.acceptanceCounts,
+            logHRs: a.logHRs,
+            logLikelihoods: a.logLikelihoods,
+            logPriors: a.logPriors,
+            sampledHistoriesCigar: a.sampledHistories.map(h => historyToCigarTree(h, undefined, alphabet)),
+            logLikelihoodThinned: a.logLikelihoodThinned,
+            logPriorThinned: a.logPriorThinned,
+            lengthCapRejections: a.lengthCapRejections,
+            wallClockHit: a.wallClockHit,
+        })),
+        swapStats: swapStats.map(s => ({ ...s })),
+        swapRngCallCount,
+        alphabet: [...alphabet],
+        timestampMs: Date.now(),
+    };
+    fs.writeFileSync(snapshotPath, JSON.stringify(snapshot));
+}
+
+/** Build the `MCMCConfig` for rung `c`'s inter-swap block.  The seed is
+ *  POSITIONAL — `config.seed + c*1_000_003 + totalIterDone*31` — so it depends
+ *  only on the ladder position `c` and the block start, never on completion
+ *  order.  This is what makes the parallel path bit-identical to serial. */
+function buildRungSubConfig(
+    config: ReplicaMCMCAsyncConfig,
+    Tsub: Real[], Tind: Real[],
+    c: number, totalIterDone: number, block: number,
+): MCMCConfig {
+    const chainParams: TKF92Params = {
+        ...config.params,
+        temperature: undefined,
+        temperatureSub: Tsub[c],
+        temperatureIndel: Tind[c],
+    };
+    return {
+        seed: config.seed + c * 1_000_003 + totalIterDone * 31,
+        numIter: block,
+        params: chainParams,
+        moveWeights: config.moveWeights,
+        asExpansionProb: config.asExpansionProb,
+        bandWidth: config.bandWidth,
+        thinning: config.thinning,
+        burnIn: 0,  // burn-in applied at the end across accumulated trace
+        logScaleBound: config.logScaleBound,
+        priorTerms: config.priorTerms,
+        maxInternalSeqLenRatio: config.maxInternalSeqLenRatio,
+        maxSeqLength: config.maxSeqLength,
+        maxBranchLength: config.maxBranchLength,
+        maxWallClockSeconds: config.maxWallClockSeconds,
+        proposeEnvCoords: config.proposeEnvCoords,
+        logEnvCoordsProposalProb: config.logEnvCoordsProposalProb,
+        forwardMemoryBudget: config.forwardMemoryBudget,
+        gpuPolicy: config.gpuPolicy,
+    };
+}
+
+/** Run one inter-swap block for all `N` rungs SERIALLY and return their block
+ *  results in ladder-position order (index `c` = position `c`): rung `c` starts
+ *  from `chainHistories[c]` and runs `runMCMC` with `buildSubConfig(c)`,
+ *  one at a time — byte-for-byte identical to the pre-#21 loop.  Each rung block
+ *  only reads/writes its own state, so collecting all N then applying is
+ *  equivalent to the old update-as-you-go loop.  Parallel execution
+ *  (`rungConcurrency > 1`) goes through the worker pool instead (see
+ *  `runReplicaMCMC`). */
+async function runRungBlocks(
+    N: number,
+    _rungConcurrency: number,
+    chainHistories: History[],
+    buildSubConfig: (c: number) => MCMCConfig,
+): Promise<MCMCResult[]> {
+    const results: MCMCResult[] = new Array(N);
+    for (let c = 0; c < N; c++) {
+        results[c] = await runMCMC(chainHistories[c], buildSubConfig(c));
+    }
+    return results;
+}
+
+export async function runReplicaMCMC(
+    initialHistory: History,
+    config: ReplicaMCMCAsyncConfig,
+): Promise<ReplicaMCMCAsyncResult> {
     const { sub: Tsub, indel: Tind } = resolveTemperatures(config.temperatures);
     if (Tsub.length !== Tind.length) {
-        throw new Error(`runReplicaMCMC: temperatures.sub and temperatures.indel must have equal length; got ${Tsub.length} vs ${Tind.length}`);
+        throw new Error(`runReplicaMCMC: temperatures.sub and .indel must have equal length`);
     }
     const N = Tsub.length;
-    if (N < 1) {
-        throw new Error('runReplicaMCMC: temperatures must be non-empty');
-    }
+    if (N < 1) throw new Error('runReplicaMCMC: temperatures must be non-empty');
     if (Tsub[0] !== 1 || Tind[0] !== 1) {
-        throw new Error(
-            `runReplicaMCMC: cold chain must have T_sub = T_indel = 1; got (${Tsub[0]}, ${Tind[0]})`,
-        );
+        throw new Error(`runReplicaMCMC: cold chain must have T_sub = T_indel = 1`);
     }
     if (config.swapInterval <= 0) {
-        throw new Error(`runReplicaMCMC: swapInterval must be positive; got ${config.swapInterval}`);
+        throw new Error(`runReplicaMCMC: swapInterval must be positive`);
     }
     if (config.snapshotPath !== undefined) {
         if (!config.alphabet) {
@@ -304,9 +324,18 @@ export function runReplicaMCMC(
     const chainHistories: History[] = config.resumeChainHistories
         ? [...config.resumeChainHistories]
         : new Array(N).fill(initialHistory);
-    const accumulatedTraces: MCMCTrace[] = config.resumeAccumulatedTraces
-        ? config.resumeAccumulatedTraces.map(cloneTrace)
-        : new Array(N).fill(null).map(() => makeEmptyTrace(5));
+    const accumulated: AccumulatedAsyncResult[] = config.resumeAccumulatedResults
+        ? config.resumeAccumulatedResults.map(a => ({
+            ...a,
+            logHRs: [...a.logHRs],
+            logLikelihoods: [...a.logLikelihoods],
+            logPriors: [...a.logPriors],
+            sampledHistories: [...a.sampledHistories],
+            logLikelihoodThinned: [...a.logLikelihoodThinned],
+            logPriorThinned: [...a.logPriorThinned],
+            acceptanceCounts: { ...a.acceptanceCounts },
+        }))
+        : new Array(N).fill(null).map(() => makeEmptyAccumulated());
     const swapStats: ReplicaSwapStats[] = config.resumeSwapStats
         ? config.resumeSwapStats.map(s => ({ ...s }))
         : [];
@@ -314,65 +343,110 @@ export function runReplicaMCMC(
         for (let i = 0; i < N - 1; i++) swapStats.push({ i, accepted: 0, proposed: 0 });
     }
 
-    // Untempered indel and sub likelihood components, used for the two-term
-    // swap acceptance criterion (LaTeX §"Tempered MCMC and replica exchange").
-    const untemperedComponents = makeTKFLogLikelihoodComponents({ ...config.params, temperature: 1, temperatureSub: 1, temperatureIndel: 1 });
+    // Untempered indel + sub likelihood components for the two-term swap
+    // acceptance criterion (LaTeX §"Tempered MCMC and replica exchange").
+    // Used only on the serial path; the parallel path's workers compute their
+    // own untempered components in-worker (the state lives there).
+    const untemperedComponents = makeTKFLogLikelihoodComponents({
+        ...config.params, temperature: 1, temperatureSub: 1, temperatureIndel: 1,
+    });
 
-    let totalIterDone = config.resumeIter ?? 0;
-    while (totalIterDone < config.numIterations) {
-        const block = Math.min(config.swapInterval, config.numIterations - totalIterDone);
-
-        // Run each chain for `block` iterations at its (T_sub, T_indel) pair.
-        for (let c = 0; c < N; c++) {
-            const chainParams: TKF92Params = {
-                ...config.params,
-                temperature: undefined,  // override any legacy field
-                temperatureSub: Tsub[c],
-                temperatureIndel: Tind[c],
-            };
-            const subConfig: MCMCConfig = {
-                seed: config.seed + c * 1_000_003 + totalIterDone * 31,
-                numIterations: block,
-                params: chainParams,
+    // #21: parallel rung execution.  rungConcurrency=1 (default) keeps the
+    // serial path untouched.  >1 spawns a persistent worker pool (model (b));
+    // see ts/replica-worker-pool.ts and doc/plans/replica-ladder-parallelization.md.
+    const rungConcurrency = config.rungConcurrency ?? 1;
+    type Pool = import('./replica-worker-pool').ReplicaWorkerPool;
+    let pool: Pool | null = null;
+    if (rungConcurrency > 1) {
+        if (config.resumeIter || config.resumeChainHistories || config.resumeAccumulatedResults) {
+            throw new Error(
+                'runReplicaMCMC: rungConcurrency > 1 does not support resume yet '
+                + '(run with rungConcurrency=1 to resume a snapshot)');
+        }
+        if (!config.alphabet) {
+            throw new Error(
+                'runReplicaMCMC: rungConcurrency > 1 requires `alphabet` '
+                + '(workers transport state via cigar encoding)');
+        }
+        if (config.priorTerms && config.priorTerms.length > 0) {
+            throw new Error(
+                'runReplicaMCMC: rungConcurrency > 1 does not support priorTerms yet '
+                + '(function-valued config cannot cross the worker boundary)');
+        }
+        if (config.proposeEnvCoords || config.logEnvCoordsProposalProb) {
+            throw new Error(
+                'runReplicaMCMC: rungConcurrency > 1 does not support proposeEnvCoords yet '
+                + '(function-valued config cannot cross the worker boundary)');
+        }
+        const { createReplicaWorkerPool } = await import('./replica-worker-pool');
+        const { serializeTKF92Params } = await import('./tkf-params-codec');
+        pool = await createReplicaWorkerPool({
+            N, rungConcurrency,
+            initialHistory,
+            alphabet: config.alphabet,
+            baseSeed: config.seed,
+            Tsub, Tind,
+            blockConfig: {
+                paramsSpec: serializeTKF92Params(config.params),
                 moveWeights: config.moveWeights,
-                subtreeExpansionProb: config.subtreeExpansionProb,
+                asExpansionProb: config.asExpansionProb,
                 bandWidth: config.bandWidth,
                 thinning: config.thinning,
                 logScaleBound: config.logScaleBound,
-                referenceHistory: config.referenceHistory,
-                burnIn: 0,  // burn-in is applied at the end across the accumulated trace
-                strictMoves: config.strictMoves,
                 maxInternalSeqLenRatio: config.maxInternalSeqLenRatio,
                 maxSeqLength: config.maxSeqLength,
                 maxWallClockSeconds: config.maxWallClockSeconds,
-                terms: config.terms,
                 forwardMemoryBudget: config.forwardMemoryBudget,
-            };
-            const result = runMCMC(chainHistories[c], subConfig);
-            chainHistories[c] = result.finalHistory;
-            appendTrace(accumulatedTraces[c], result.trace);
-        }
+            },
+        });
+    }
 
-        totalIterDone += block;
+    let totalIterDone = config.resumeIter ?? 0;
+    try {
+    while (totalIterDone < config.numIter) {
+        const block = Math.min(config.swapInterval, config.numIter - totalIterDone);
 
-        // Attempt adjacent swaps.  Skip if we've finished all iterations.
-        if (totalIterDone < config.numIterations + block) {
-            const fInd: Real[] = new Array(N);
-            const fSub: Real[] = new Array(N);
+        // Run each chain `block` iters at its (T_sub, T_indel) pair, then read
+        // off each position's untempered (logIndel, logSub) for the swap test.
+        const fInd: Real[] = new Array(N);
+        const fSub: Real[] = new Array(N);
+        if (pool) {
+            // Parallel: workers own their state; outcomes are indexed by position
+            // and carry worker-computed untempered components.
+            const outcomes = await pool.runBlock(totalIterDone, block);
             for (let c = 0; c < N; c++) {
+                appendResult(accumulated[c], outcomes[c].blockResult);
+                fInd[c] = outcomes[c].untempered.logIndel;
+                fSub[c] = outcomes[c].untempered.logSub;
+            }
+        } else {
+            const blockResults = await runRungBlocks(
+                N, 1, chainHistories,
+                (c) => buildRungSubConfig(config, Tsub, Tind, c, totalIterDone, block),
+            );
+            for (let c = 0; c < N; c++) {
+                chainHistories[c] = blockResults[c].finalHistory;
+                appendResult(accumulated[c], blockResults[c]);
                 const { logIndel, logSub } = untemperedComponents(chainHistories[c]);
                 fInd[c] = logIndel;
                 fSub[c] = logSub;
             }
+        }
+
+        totalIterDone += block;
+
+        // Swap attempts.  Identical Metropolis test + swapRng draws on both
+        // paths; on accept the serial path swaps states, the parallel path
+        // relabels workers (no state crosses the wire) — equivalent.
+        if (totalIterDone < config.numIter + block) {
             for (let c = 0; c < N - 1; c++) {
-                // Two-term swap criterion: separate cross-products for indel
-                // and sub components (LaTeX §"Tempered MCMC and replica exchange").
                 const logHR_ind = (1 / Tind[c] - 1 / Tind[c + 1]) * (fInd[c + 1] - fInd[c]);
                 const logHR_sub = (1 / Tsub[c] - 1 / Tsub[c + 1]) * (fSub[c + 1] - fSub[c]);
                 const logHR = logHR_ind + logHR_sub;
                 swapStats[c].proposed += 1;
                 if (Math.log(swapRng()) < logHR) {
-                    [chainHistories[c], chainHistories[c + 1]] = [chainHistories[c + 1], chainHistories[c]];
+                    if (pool) pool.applySwap(c);
+                    else [chainHistories[c], chainHistories[c + 1]] = [chainHistories[c + 1], chainHistories[c]];
                     [fInd[c], fInd[c + 1]] = [fInd[c + 1], fInd[c]];
                     [fSub[c], fSub[c + 1]] = [fSub[c + 1], fSub[c]];
                     swapStats[c].accepted += 1;
@@ -380,27 +454,47 @@ export function runReplicaMCMC(
             }
         }
 
-        // Periodic snapshot for mid-run resume.
+        // Periodic snapshot.
         if (config.snapshotPath && config.snapshotInterval
             && totalIterDone % config.snapshotInterval === 0
-            && totalIterDone < config.numIterations) {
-            writeReplicaSnapshot(
-                config.snapshotPath, totalIterDone, chainHistories,
-                accumulatedTraces, swapStats, swapRng.getCallCount(), config.alphabet!,
+            && totalIterDone < config.numIter) {
+            const snapStates = pool ? await pool.getStates() : chainHistories;
+            writeReplicaSnapshotAsync(
+                config.snapshotPath, totalIterDone, snapStates,
+                accumulated, swapStats, swapRng.getCallCount(), config.alphabet!,
             );
         }
     }
 
-    // Apply burn-in (in iterations) to the accumulated traces.
+    // Pull final per-position states out of the workers for the result.
+    if (pool) {
+        const finalStates = await pool.getStates();
+        for (let c = 0; c < N; c++) chainHistories[c] = finalStates[c];
+    }
+    } finally {
+        if (pool) await pool.shutdown();
+    }
+
+    // Apply burn-in (iter-based) to accumulated traces.
     if (config.burnIn && config.burnIn > 0) {
-        for (const t of accumulatedTraces) {
-            applyBurnIn(t, config.burnIn, config.thinning);
+        const thinning = config.thinning ?? 1;
+        const burnSamples = Math.floor(config.burnIn / thinning);
+        for (const a of accumulated) {
+            if (burnSamples >= a.logLikelihoodThinned.length) {
+                a.sampledHistories = [];
+                a.logLikelihoodThinned = [];
+                a.logPriorThinned = [];
+            } else {
+                a.sampledHistories = a.sampledHistories.slice(burnSamples);
+                a.logLikelihoodThinned = a.logLikelihoodThinned.slice(burnSamples);
+                a.logPriorThinned = a.logPriorThinned.slice(burnSamples);
+            }
         }
     }
 
     return {
-        coldTrace: accumulatedTraces[0],
-        allTraces: accumulatedTraces,
+        coldResult: accumulated[0],
+        allResults: accumulated,
         finalHistories: chainHistories,
         config,
         elapsedMs: Date.now() - startTime,
@@ -408,103 +502,30 @@ export function runReplicaMCMC(
     };
 }
 
-function cloneTrace(t: MCMCTrace): MCMCTrace {
-    return {
-        logLikelihood: [...t.logLikelihood],
-        treeDistance: [...t.treeDistance],
-        alignmentDistance: [...t.alignmentDistance],
-        treeHeight: [...t.treeHeight],
-        totalTreeLength: [...t.totalTreeLength],
-        alignmentLength: [...t.alignmentLength],
-        totalSeqLength: [...t.totalSeqLength],
-        maxSeqLength: [...t.maxSeqLength],
-        acceptanceRates: new Map([...t.acceptanceRates].map(([k, v]) => [k, { ...v }])),
-        errorCounts: new Map(t.errorCounts),
-        wallClockByMoveType: new Map([...t.wallClockByMoveType].map(([k, v]) => [k, { ...v }])),
-        wallClockMs: [...t.wallClockMs],
-        sampledHistories: [...t.sampledHistories],
-        burnInRecords: t.burnInRecords,
-        lengthCapRejections: t.lengthCapRejections,
-        wallClockHit: t.wallClockHit,
-    };
-}
-
-function writeReplicaSnapshot(
+/** Resume a replica-MC³ chain from a snapshot. */
+export async function resumeReplicaMCMC(
     snapshotPath: string,
-    iter: number,
-    chainHistories: History[],
-    accumulatedTraces: MCMCTrace[],
-    swapStats: ReplicaSwapStats[],
-    swapRngCallCount: number,
-    alphabet: Alphabet,
-): void {
-    const snapshot: ReplicaMCMCSnapshot = {
-        iter,
-        chainHistoriesCigar: chainHistories.map(h => historyToCigarTree(h, undefined, alphabet)),
-        accumulatedTraces: accumulatedTraces.map(t => ({
-            logLikelihood: t.logLikelihood,
-            treeDistance: t.treeDistance,
-            alignmentDistance: t.alignmentDistance,
-            treeHeight: t.treeHeight,
-            totalTreeLength: t.totalTreeLength,
-            alignmentLength: t.alignmentLength,
-            totalSeqLength: t.totalSeqLength,
-            maxSeqLength: t.maxSeqLength,
-            wallClockMs: t.wallClockMs,
-            sampledHistoriesCigar: t.sampledHistories.map(h => historyToCigarTree(h, undefined, alphabet)),
-            acceptanceRates: Object.fromEntries(t.acceptanceRates),
-            errorCounts: Object.fromEntries(t.errorCounts),
-            wallClockByMoveType: Object.fromEntries(t.wallClockByMoveType),
-        })),
-        swapStats: swapStats.map(s => ({ ...s })),
-        swapRngCallCount,
-        alphabet: [...alphabet],
-        timestampMs: Date.now(),
-    };
-    fs.writeFileSync(snapshotPath, JSON.stringify(snapshot));
-}
-
-/**
- * Resume a replica-MC³ chain from a snapshot written by `runReplicaMCMC`.
- *
- * The resumed chain restores all N chain states, accumulated traces (including
- * per-chain sampledHistories), swap statistics, and swap-RNG call count, then
- * continues iterating from `snapshot.iter` to `config.numIterations`.  Per-block
- * inner-chain RNG seeds are deterministic in `(seed, c, totalIterDone)`, so no
- * per-chain RNG state needs to be persisted.
- *
- * @deprecated Prefer `resumeReplicaMCMCAsync` (ts/replica-mcmc-async.ts).
- */
-export function resumeReplicaMCMC(
-    snapshotPath: string,
-    config: ReplicaMCMCConfig,
-): ReplicaMCMCResult {
+    config: ReplicaMCMCAsyncConfig,
+): Promise<ReplicaMCMCAsyncResult> {
     const raw = fs.readFileSync(snapshotPath, 'utf-8');
-    const snap: ReplicaMCMCSnapshot = JSON.parse(raw);
+    const snap: ReplicaMCMCAsyncSnapshot = JSON.parse(raw);
     const alphabet = config.alphabet ?? snap.alphabet;
     if (!alphabet) {
         throw new Error('resumeReplicaMCMC: alphabet not provided and not present in snapshot');
     }
     const chainHistories = snap.chainHistoriesCigar.map(
         c => cigarTreeToHistory(c as Record<string, any>, alphabet));
-    const accumulatedTraces: MCMCTrace[] = snap.accumulatedTraces.map(s => ({
-        logLikelihood: [...s.logLikelihood],
-        treeDistance: [...s.treeDistance],
-        alignmentDistance: [...s.alignmentDistance],
-        treeHeight: [...s.treeHeight],
-        totalTreeLength: [...s.totalTreeLength],
-        alignmentLength: [...s.alignmentLength],
-        totalSeqLength: [...(s.totalSeqLength ?? [])],
-        maxSeqLength: [...(s.maxSeqLength ?? [])],
-        acceptanceRates: new Map(Object.entries(s.acceptanceRates).map(([k, v]) => [k, { ...v }])),
-        errorCounts: new Map(Object.entries(s.errorCounts)),
-        wallClockByMoveType: new Map(Object.entries(s.wallClockByMoveType ?? {}).map(([k, v]) => [k, { ...v }])),
-        wallClockMs: [...s.wallClockMs],
+    const accumulated: AccumulatedAsyncResult[] = snap.accumulatedResults.map(s => ({
+        acceptanceCounts: s.acceptanceCounts,
+        logHRs: [...s.logHRs],
+        logLikelihoods: [...s.logLikelihoods],
+        logPriors: [...s.logPriors],
         sampledHistories: s.sampledHistoriesCigar.map(
             c => cigarTreeToHistory(c as Record<string, any>, alphabet)),
-        burnInRecords: 0,  // re-applied at end via config.burnIn
-        lengthCapRejections: 0,
-        wallClockHit: false,  // not persisted in snapshot; resets on resume
+        logLikelihoodThinned: [...s.logLikelihoodThinned],
+        logPriorThinned: [...s.logPriorThinned],
+        lengthCapRejections: s.lengthCapRejections,
+        wallClockHit: false,
     }));
     return runReplicaMCMC(chainHistories[0], {
         ...config,
@@ -512,7 +533,7 @@ export function resumeReplicaMCMC(
         resumeIter: snap.iter,
         resumeSwapRngCallCount: snap.swapRngCallCount,
         resumeChainHistories: chainHistories,
-        resumeAccumulatedTraces: accumulatedTraces,
+        resumeAccumulatedResults: accumulated,
         resumeSwapStats: snap.swapStats,
     });
 }

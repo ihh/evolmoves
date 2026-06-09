@@ -17,7 +17,7 @@
  *       with Infinity it does NOT (full-matrix path).
  *   (B) DB-pairing — AlignNodesAsync's sampled logProb === logAlignNodesProbAsync
  *       of that path, to f32 tolerance, over several branches/seeds.
- *   (C) end-to-end — a short AS-only runMCMCAsync with a finite budget + full
+ *   (C) end-to-end — a short AS-only runMCMC with a finite budget + full
  *       envelope completes with valid histories and finite log-likelihoods
  *       (the kernels' GPU sample+score actually drive a chain).
  *
@@ -33,7 +33,7 @@ import { seededRNG } from '../../rng';
 import { AlignNodesAsync, logAlignNodesProbAsync } from '../../mcmc';
 import { logHistoryRootPSWM } from '../../felsenstein';
 import { DeleteBranch, isValidHistory, History } from '../../history';
-import { runMCMCAsync } from '../../mcmc-runner-async';
+import { runMCMC } from '../../mcmc-runner';
 import {
     makeSmideForwardAsync, setForwardMemoryBudget, getForwardMemoryBudget,
 } from '../../wasm/smide-wasm';
@@ -122,7 +122,7 @@ async function main(): Promise<void> {
 
         // (C) end-to-end: AS-only chain on the GPU linear-space proposal path.
         {
-            const result = await runMCMCAsync(initialHistory, {
+            const result = await runMCMC(initialHistory, {
                 seed: 314, numIter: 25,
                 moveWeights: { alignSubtree: 1.0, pruneGraftAlign: 0, pruneGraft: 0 },
                 asExpansionProb: 0.6,
