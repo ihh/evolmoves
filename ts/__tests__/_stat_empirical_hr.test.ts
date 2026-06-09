@@ -139,7 +139,7 @@ describe('AlignNodes proposal density vs analytical (SMIDE-joint, two TS code pa
         'marginal_dna_lam008_mu013_r037_tA025_tB055_ACGTvGTAC.json',
     ];
 
-    test.each(fixtures)('analytical vs empirical for %s', (fixtureName: string) => {
+    test.each(fixtures)('analytical vs empirical for %s', async (fixtureName: string) => {
         const c = JSON.parse(fs.readFileSync(
             path.join(FIXTURE_ROOT, 'cases', fixtureName), 'utf8',
         )) as MarginalCase;

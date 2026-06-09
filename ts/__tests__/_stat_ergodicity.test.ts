@@ -118,7 +118,7 @@ describe('Tier 1.4 ergodicity: 4-leaf chain visits all 3 topologies', () => {
         Object.entries(MOVE_MODES).flatMap(
             ([mode, w]) => TOPOLOGIES.map(top => [`${mode} from ${top}`, w, top] as const),
         ),
-    )('%s visits all 3 topologies', (
+    )('%s visits all 3 topologies', async (
         label: string,
         weights: Partial<MCMCMoveWeights>,
         startTopo: 'AB|CD' | 'AC|BD' | 'AD|BC',

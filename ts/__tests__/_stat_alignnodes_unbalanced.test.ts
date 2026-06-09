@@ -32,7 +32,7 @@ function dnaParams(lambda: number, mu: number, r: number, alphabet: Alphabet): T
 function pathKey(p: SmideStatePath): string { return p.join(','); }
 
 describe('AlignNodes Q-consistency, balanced vs unbalanced', () => {
-    function runCase(label: string, m_seq: string, x_seq: string, t_mx: number, lambda: number, mu: number, r: number, N: number): { chi2: number; dof: number; maxRealDiff: number } {
+    async function runCase(label: string, m_seq: string, x_seq: string, t_mx: number, lambda: number, mu: number, r: number, N: number): Promise<{ chi2: number; dof: number; maxRealDiff: number }> {
         const alphabet: Alphabet = ['A', 'C', 'G', 'T'];
         const params = dnaParams(lambda, mu, r, alphabet);
 
@@ -115,8 +115,8 @@ describe('AlignNodes Q-consistency, balanced vs unbalanced', () => {
         const lambda = 0.08, mu = 0.11, r = 0.37;
         const N = 30000;
 
-        const balanced = runCase('BALANCED: m=AC, x=AC', 'AC', 'AC', 0.55, lambda, mu, r, N);
-        const unbalanced = runCase('UNBALANCED: m=ACGT, x=AC', 'ACGT', 'AC', 0.55, lambda, mu, r, N);
+        const balanced = await runCase('BALANCED: m=AC, x=AC', 'AC', 'AC', 0.55, lambda, mu, r, N);
+        const unbalanced = await runCase('UNBALANCED: m=ACGT, x=AC', 'ACGT', 'AC', 0.55, lambda, mu, r, N);
 
         // eslint-disable-next-line no-console
         console.log(`\nSUMMARY:`);

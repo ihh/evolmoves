@@ -98,7 +98,7 @@ function stateKey(h: History, leafMap: Map<string, number>, leafSet: Set<number>
 }
 
 describe('LONG-ITER labeled DB: does mixed-move DB tighten with iters?', () => {
-    it('runs production config at 1M iter; reports DB at checkpoints', () => {
+    it('runs production config at 1M iter; reports DB at checkpoints', async () => {
         const c = JSON.parse(fs.readFileSync(
             path.join(FIXTURE_ROOT,
                 'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1_target.json'),

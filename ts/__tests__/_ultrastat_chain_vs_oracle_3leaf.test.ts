@@ -154,7 +154,7 @@ describe('MCMC vs oracle: AlignSubtree empirical π and detailed balance', () =>
         'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1_target.json',
     ];
 
-    test.each(fixtures)('fixture %s', (fixtureName: string) => {
+    test.each(fixtures)('fixture %s', async (fixtureName: string) => {
         const c = JSON.parse(fs.readFileSync(
             path.join(FIXTURE_ROOT, fixtureName), 'utf8',
         )) as ThreeLeafCase;

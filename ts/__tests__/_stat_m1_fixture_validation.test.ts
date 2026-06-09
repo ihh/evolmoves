@@ -88,29 +88,34 @@ function baseConfig(overrides: Partial<MCMCConfig> = {}): MCMCConfig {
 }
 
 /** Run a chain and return its parallel (thinned logL, thinned History) traces. */
-function runChain(start: History, cfg: Partial<MCMCConfig>): { logL: number[]; hist: History[] } {
+async function runChain(start: History, cfg: Partial<MCMCConfig>): Promise<{ logL: number[]; hist: History[] }> {
     const { trace } = await runMCMC(start, baseConfig(cfg));
     return { logL: trace.logLikelihood, hist: trace.sampledHistories };
 }
 
 describe('M1 fixture validation: diagnostics on real MCMC traces', () => {
-    // One shared converged ensemble (3 chains, same start, all moves) reused for
-    // both the R̂ check and the real-History distance-ESS check.
-    const converged = [1, 2, 3].map(seed => runChain(makeH0(), { seed }));
-
-    // Disagreement ensemble: 3 chains frozen at very different divergence levels
-    // (branch-length moves off; bl-scales 0.05× / 0.2× / 8× span ~11 nats of logL).
-    // Each chain still re-aligns (alignSubtree on), so these are real autocorrelated
-    // traces — they just sit at grossly different logL levels and cannot reconcile.
-    // The wide spread matters: logL is NON-monotone in divergence (a substitution-
-    // vs-indel trade-off peaks near bl×1–5), so scales clustered there would land
-    // chains at the SAME logL and look "converged".
-    const frozen = (scale: number, seed: number) =>
-        runChain(scaleBls(makeH0(), scale), {
-            seed,
-            moveWeights: { alignSubtree: 4, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0 },
-        });
-    const disagree = [[0.05, 11], [0.2, 12], [8.0, 13]].map(([s, seed]) => frozen(s, seed));
+    // Shared ensembles, materialised once in beforeAll (runChain is async now,
+    // and a describe body cannot await).  `converged`: one ensemble (3 chains,
+    // same start, all moves) reused for both the R̂ check and the real-History
+    // distance-ESS check.  `disagree`: 3 chains frozen at very different
+    // divergence levels (branch-length moves off; bl-scales 0.05× / 0.2× / 8×
+    // span ~11 nats of logL).  Each chain still re-aligns (alignSubtree on), so
+    // these are real autocorrelated traces — they just sit at grossly different
+    // logL levels and cannot reconcile.  The wide spread matters: logL is
+    // NON-monotone in divergence (a substitution-vs-indel trade-off peaks near
+    // bl×1–5), so scales clustered there would land chains at the SAME logL and
+    // look "converged".
+    let converged: { logL: number[]; hist: History[] }[];
+    let disagree: { logL: number[]; hist: History[] }[];
+    beforeAll(async () => {
+        converged = await Promise.all([1, 2, 3].map(seed => runChain(makeH0(), { seed })));
+        const frozen = (scale: number, seed: number) =>
+            runChain(scaleBls(makeH0(), scale), {
+                seed,
+                moveWeights: { alignSubtree: 4, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0 },
+            });
+        disagree = await Promise.all([[0.05, 11], [0.2, 12], [8.0, 13]].map(([s, seed]) => frozen(s, seed)));
+    });
 
     it('convergenceReport: agreeing chains give R̂≈1; trapped chains give R̂≫1 + collapsed ESS', async () => {
         const cvg = convergenceReport({ logL: converged.map(c => c.logL) }).logL;
@@ -159,7 +164,7 @@ describe('M1 fixture validation: diagnostics on real MCMC traces', () => {
         // relaxes toward equilibrium, so its logL trends upward across the run — a
         // genuine within-chain non-stationarity.  (Geweke is a WITHIN-chain test,
         // so unlike the between-chain R̂ above this needs a real per-chain trend.)
-        const transient = runChain(scaleBls(makeH0(), 6.0), { seed: 21 }).logL;
+        const transient = (await runChain(scaleBls(makeH0(), 6.0), { seed: 21 })).logL;
 
         const gFull = geweke(transient);
         const ab = autoBurnIn(transient);
