@@ -27,8 +27,14 @@ export function SampleSubtree(
   tree: Tree,
   p: Real
 ): [Tree, Node, Node[]] {
-  // Sample a random branch uniformly from the tree
-  const branches = Array.from(tree);
+  // Sample a random branch uniformly from the tree.  Enumerate in CANONICAL
+  // (sorted-by-branch-key) order so the proposal is a pure function of the
+  // tree's logical content, not of Set insertion order: a History and its
+  // snapshot/cigartree round trip have the same branches but different Map/Set
+  // iteration order, and without this the same rng would pick a different
+  // branch after a resume (breaking bit-exact replay).  The selection stays
+  // uniform over branches; only the rng→branch labelling is pinned.
+  const branches = Array.from(tree).sort((a, b) => a - b);
   const randomBranch = branches[Math.floor(rng() * branches.length)];
   const [i, j] = parseBranch(randomBranch);
 
@@ -41,8 +47,9 @@ export function SampleSubtree(
 
   // Expand the subtree
   while (unvisitedNodes.size > 0) {
-    // sample a random unvisited node
-    const currentNode = Array.from(unvisitedNodes)[Math.floor(rng() * unvisitedNodes.size)];
+    // sample a random unvisited node (canonical sorted order; see the branch
+    // selection above — same bit-replay reasoning).
+    const currentNode = Array.from(unvisitedNodes).sort((a, b) => a - b)[Math.floor(rng() * unvisitedNodes.size)];
 
     if (rng() < p) {
       const neighbors = Array.from(tree)
@@ -51,7 +58,10 @@ export function SampleSubtree(
           const [u, v] = branch;
           return (u === currentNode || v === currentNode) && !sampledNodes.has(u === currentNode ? v : u);
         })
-        .map((branch) => (branch[0] === currentNode ? branch[1] : branch[0]));
+        .map((branch) => (branch[0] === currentNode ? branch[1] : branch[0]))
+        // Canonical order so the set-insertion order below (which feeds the
+        // peripheral shuffle's rng draws) is content-determined, not Map-order.
+        .sort((a, b) => a - b);
 
       for (const neighbor of neighbors) {
         sampledNodes.add(neighbor);
@@ -73,8 +83,9 @@ export function SampleSubtree(
     }
   }
 
-  // Randomly permute the root and leaf order
-  const peripheralArray = fisherYatesShuffle (rng, Array.from(peripheralNodes));
+  // Randomly permute the root and leaf order (shuffle a canonically-ordered
+  // array so the rng→permutation map is content-determined, not Set-order).
+  const peripheralArray = fisherYatesShuffle (rng, Array.from(peripheralNodes).sort((a, b) => a - b));
   const rootNode = peripheralArray[0];
   const leafSet =  peripheralArray.slice(1);
 
