@@ -25,6 +25,7 @@ const LEAN: W = { alignSubtree: 0.5, pruneGraftAlign: 0.5, pruneGraft: 0.5, tree
 interface Exp {
     weights: W; subExp: number;
     init?: 'truth' | 'displaced';
+    initMoves?: number;       // # force-accepted PGA moves for the displaced start (default 5)
     bandWidth?: number;
     temperatures?: { sub: number[]; indel: number[] }; swapInterval?: number;
     rungConcurrency?: number; maxIntLenRatio?: number;
@@ -53,6 +54,10 @@ const EXPERIMENTS: Record<string, Exp> = {
     nniBand64:    { weights: { ...LEAN, nniAlign: 2, nni: 2 }, subExp: 0.2, bandWidth: 64 },
     nniBand128:   { weights: { ...LEAN, nniAlign: 2, nni: 2 }, subExp: 0.2, bandWidth: 128 },
     nniFull:      { weights: { ...LEAN, nniAlign: 2, nni: 2 }, subExp: 0.2, bandWidth: Infinity },
+    // Batch 7: displacement severity — is the harsh 5-PGA start the artifact?
+    nniDisp1:     { weights: { ...LEAN, nniAlign: 2, nni: 2 }, subExp: 0.2, initMoves: 1 },
+    nniDisp2:     { weights: { ...LEAN, nniAlign: 2, nni: 2 }, subExp: 0.2, initMoves: 2 },
+    nniDisp3:     { weights: { ...LEAN, nniAlign: 2, nni: 2 }, subExp: 0.2, initMoves: 3 },
 };
 
 function rfTo(a: History, b: History): number {
@@ -73,7 +78,7 @@ async function main() {
     const d = sampleUniformSimplex(truthRng, bk.length, 1.0); bk.forEach((k, i) => bl.set(k, d[i]));
     const truth = SimulateHistory(truthRng, tree, bl, rootNode, nodeName, params);
     const dispRng = seededRNG(20260611 + 52);
-    const displaced = displaceHistory(dispRng, truth, 5, params, 24);
+    const displaced = displaceHistory(dispRng, truth, exp.initMoves ?? 5, params, 24);
     const start = exp.init === 'truth' ? truth : displaced;
     const initRF = rfTo(start, truth);
     console.log(`# EXP ${name}: weights=${JSON.stringify(exp.weights)} subExp=${exp.subExp} init=${exp.init ?? 'displaced'}${exp.temperatures ? ` T_sub=[${exp.temperatures.sub}] T_indel=[${exp.temperatures.indel}]` : ''}`);

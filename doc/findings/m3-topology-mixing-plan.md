@@ -121,3 +121,32 @@ a badly-displaced alignment that fails. Bottleneck = AlignSubtree's low acceptan
 (0% optimal, ~2.5% sub-optimal) + possibly the harsh force-accepted-PGA
 displacement creating a pathologically bad alignment. Batch 5: does heavier/bigger
 realignment climb the 790-nat gap?
+
+## Batch 6+7 + agreement test — what's settled, what's still open
+
+**Setup correction:** the fixture is ONE 12-leaf truth (seed 20260611) with rootLen
+308 ⇒ leaf L≈307 — a ~1.8× HIGH tail draw; the param mean (λ=0.475,μ=0.5,r=0.9) is
+E[len]=λ/(μ−λ)·1/(1−r)=19·10=**190** (50-truth sample mean 165). Short branches
+(treeHeight 1.0 / 22 br ≈ 0.045) ⇒ similar sequences, weak topology signal (truth
+posterior ≈14%), easy true alignment.
+
+**SETTLED (good):**
+- Two independent good-start (truth-init) chains AGREE: frac@truth 0.142 vs 0.133,
+  logL −3225.7 vs −3227.6, exploring 22/31 topologies ⇒ **the joint sampler mixes
+  correctly & reproducibly from a reasonable start** (logL ≈ truth−6, frac>truth=0).
+- NNI fixes topology mixing (weight ≈2).
+
+**Levers RULED OUT for the displaced-recovery failure:**
+- bandWidth (24/64/128/full all plateau ~−4000; topology recovers, alignment
+  doesn't, independent of band).
+- replica tempering (sub-only & model-wide, hot & mild — none help).
+- realignment weight / subtree size (alignHeavy, bigSub — no climb).
+- detailed-balance bias (truth IS the mode; NO sample beats it).
+
+**STILL OPEN (the displaced-alignment-recovery trap):** even a 2-PGA displaced
+start leaves the alignment 600–800 nats below truth and the chain can't undo the
+spurious gaps. Single-chain diagnostics are too NOISY for the fine levers
+(displacement severity inconclusive). Needs multi-chain/replicate rigor + the
+untested levers: re-aligned start (isolate bad-alignment-as-trap), mild indel-only
+tempering (T_indel≈1.2–1.5), AlignSubtree H-R correctness (the documented
+investigation), simulated annealing, and a harder/longer-branch regime.
