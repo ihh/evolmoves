@@ -447,7 +447,7 @@ describe('AlignSubtree logHastingsRatio convention', () => {
         const z = history.nodeName.nameToNode.get('z')!;
         const b = history.nodeName.nameToNode.get('b')!;
         const rng = seededRNG(8888);
-        const { h_prime, logHastingsRatio: logHR } = await PruneGraftAlign(
+        const [h_prime, logHR] = await PruneGraftAlign(
             rng, m, x, z, f, b, history, 0.9, 0.3, Infinity, params
         );
         const logTarget = await makeTKFLogLikelihood(params);

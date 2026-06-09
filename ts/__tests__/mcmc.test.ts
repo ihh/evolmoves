@@ -638,7 +638,7 @@ describe ('MCMC kernel moves', () => {
         const z = H_abcdefgmxyz.nodeName.nameToNode.get('z')!;
         // ((x,k)j)i = ((z,y)x)m, so i=m, j=x, x=z (the pruned node)
         // attachment branch l-n = f-b, l_lm=0.9, l_mx=0.3
-        const { h_prime, logHastingsRatio } = await PruneGraftAlign(
+        const [h_prime, logHastingsRatio] = await PruneGraftAlign(
             rng, m, x, z, f, b, H_abcdefgmxyz, 0.9, 0.3, Infinity, tkfParams
         );
         expect(isValidHistory(h_prime, {logWarnings: true})).toBe(true);

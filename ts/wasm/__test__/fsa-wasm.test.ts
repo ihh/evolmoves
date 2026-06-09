@@ -62,7 +62,7 @@ maybeDescribe('FSA WASM parity', () => {
         fsaWasmAvailable = shim.fsaWasmAvailable;
     });
 
-    test('WASM module loads', () => {
+    test('WASM module loads', async () => {
         expect(fsaWasmAvailable()).toBe(true);
     });
 
@@ -105,7 +105,7 @@ maybeDescribe('FSA WASM parity', () => {
         }
     });
 
-    test('linear-space FB with budgetCells=Infinity matches dense', () => {
+    test('linear-space FB with budgetCells=Infinity matches dense', async () => {
         const X = [0, 1, 2, 3, 0, 2];
         const Y = [0, 2, 1, 3, 2, 0, 1];
         const params = buildPairHMMParams({ lambda: 0.03, mu: 0.032, r: 0.65, tau: 1.0, Qsub: Q_DNA, pi: PI_DNA });
@@ -163,7 +163,7 @@ maybeDescribe('FSA WASM parity', () => {
 
     // -------- Newton on log(τ) --------
 
-    test('newton matches TS on basic 5-iter run', () => {
+    test('newton matches TS on basic 5-iter run', async () => {
         const N = [
             [0, 1, 0, 0, 0],
             [0, 3, 1, 0, 1],
@@ -210,7 +210,7 @@ maybeDescribe('FSA WASM parity', () => {
 
     // -------- distance matrix --------
 
-    test('distance matrix matches TS on 3-seq DNA', () => {
+    test('distance matrix matches TS on 3-seq DNA', async () => {
         const sequences = [[0, 1, 2, 3, 0], [0, 1, 2, 3, 1], [0, 2, 2, 3, 0]];
         const col = [[0, 1, 2, 3, 4], [0, 1, 2, 3, 4], [0, 1, 2, 3, 4]];
         const ts = distancesFromMSA({
@@ -230,7 +230,7 @@ maybeDescribe('FSA WASM parity', () => {
 
     // -------- BioNJ --------
 
-    test('BioNJ matches TS on 4-taxon cherry', () => {
+    test('BioNJ matches TS on 4-taxon cherry', async () => {
         const distances = [
             [0.0, 0.1, 0.5, 0.5],
             [0.1, 0.0, 0.5, 0.5],
@@ -256,7 +256,7 @@ maybeDescribe('FSA WASM parity', () => {
 
     // -------- Fitch --------
 
-    test('Fitch presence matches TS on 2-cherry topology', () => {
+    test('Fitch presence matches TS on 2-cherry topology', async () => {
         const tree: Tree = new Set();
         tree.add(makeBranchKey(0, 4));
         tree.add(makeBranchKey(1, 4));
@@ -285,7 +285,7 @@ maybeDescribe('FSA WASM parity', () => {
 
     // -------- AMAP --------
 
-    test('AMAP matches TS on identical 4-residue seqs', () => {
+    test('AMAP matches TS on identical 4-residue seqs', async () => {
         const matches = new Map<string, number>();
         for (let k = 1; k <= 4; k++) matches.set(`${k},${k}`, 1.0);
         const pp = new Map<string, PairPosterior>([['0,1', { Li: 4, Lj: 4, matches }]]);

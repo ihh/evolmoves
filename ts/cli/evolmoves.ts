@@ -224,7 +224,7 @@ program.command('mcmc', { isDefault: true })
 
         // Compute initial log-likelihood
         const logLikelihood = makeTKFLogLikelihood(params);
-        const initialLL = logLikelihood(initialHistory);
+        const initialLL = await logLikelihood(initialHistory);
         if (!quiet) {
             const nNodes = GetTreeNodes(initialHistory.tree).size;
             const nBranches = initialHistory.tree.size;

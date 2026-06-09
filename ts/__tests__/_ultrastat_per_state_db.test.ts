@@ -519,7 +519,7 @@ describe('Per-state DB: PruneGraftAlign on 3-leaf 01v10v1', () => {
                 const endpoints = pickPruneGraftEndpoints(rng, current);
                 if (!endpoints) return current;
                 const { i, j, x, k, l, n, l_lm, l_mx } = endpoints;
-                const { h_prime, logHastingsRatio } = await PruneGraftAlign(
+                const [h_prime, logHastingsRatio] = await PruneGraftAlign(
                     rng, i, j, x, l, n, current, l_lm, l_mx, 50, params,
                 );
                 if (!isValidHistory(h_prime) || !Number.isFinite(logHastingsRatio)) return current;
