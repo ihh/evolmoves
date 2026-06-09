@@ -20,6 +20,7 @@ import { BranchLengthMap, BranchKey, parseBranch } from '../../tree';
 import { History, BuildMSA } from '../../history';
 import { MSAColumn } from '../../msa';
 import { AsyncMCMCConfig, runMCMCAsync, resumeMCMCAsync } from '../../mcmc-runner-async';
+import { summarizeTierUsage } from '../../tier-usage';
 import { ReplicaMCMCAsyncConfig, runReplicaMCMCAsync, resumeReplicaMCMCAsync } from '../../replica-mcmc-async';
 import { SimulateHistory } from '../../simulator';
 import { robinsonFouldsDistance, effectiveSampleSize } from '../../diagnostics';
@@ -225,6 +226,7 @@ async function main(): Promise<void> {
             ? await resumeMCMCAsync(snapshotPath, mcmcConfig)
             : await runMCMCAsync(chainInit, mcmcConfig);
         samples = result.sampledHistories;
+        if (result.tierUsage) process.stderr.write(`[${progressLabel}] tiers: ${summarizeTierUsage(result.tierUsage)}\n`);
     }
     const chainSec = ((Date.now() - chainT0) / 1000).toFixed(1);
     process.stderr.write(`[${progressLabel}] done (${chainSec}s)\n`);

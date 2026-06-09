@@ -40,6 +40,7 @@ import { PairwiseAlignment } from '../pairalign';
 import { MakeEnvelope, PairwiseEnvelopeCoordinates } from '../history';
 import { getForwardThresholds } from '../forward-thresholds';
 import { forwardGpuEnabled } from '../gpu-policy';
+import { recordTier } from '../tier-usage';
 
 const nodeRequire = createRequire(import.meta.url);
 
@@ -446,7 +447,7 @@ export async function makeSmideForwardAsync(
                 : smideForwardWebGPU;
             // minLength=0: GPU eligibility was already decided by the policy (useGpu).
             const wgslResult = await dispatch(jointHMM, x, y, 0, scalarOnly);
-            if (wgslResult !== null) return wgslResult;
+            if (wgslResult !== null) { recordTier('forward', 'gpu'); return wgslResult; }
         } catch (e) {
             if (typeof process !== 'undefined' && process.env.EVOLMOVES_WEBGPU_DEBUG === '1') {
                 console.error('[smide-wasm] WGSL path failed; falling back:', e);
@@ -484,11 +485,13 @@ export function makeSmideForward(
         return new LinearSpaceBackedForward(jointHMM, x, y, env, memoryBudget);
     }
     if (!wasmAvailable()) {
+        recordTier('forward', 'ts');
         // TS fallback: identical to the existing call site.
         const env = MakeEnvelope(x.length, y.length, jointHMM, guidepair, K, envCoords);
         return new SmideForwardMatrix(jointHMM, x, y, env);
     }
 
+    recordTier('forward', 'wasm');
     const mod = tryLoadWasm()!;
     const lx = x.length;
     const ly = y.length;
