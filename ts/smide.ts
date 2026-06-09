@@ -487,13 +487,18 @@ export class SmideForwardMatrix {
   private logSub: Real[][];  // logSub[i][j] = log(sub[i][j])
   private logIns: Real[];  // logIns[i] = log(ins[i])
   private logDel: Real[];  // logDel[i] = log(del[i])
-  private logOdds: Real[][]; // logOdds[i][j] = log(sub[i][j]) - log(del[i]) - log(ins[j])
 
-  // Precomputed log_x_odds matrix for x, and log_y for y
-  // The log odds emit score for position (i,j) is log(sum_{k in alphabet} exp(logXSub[i][k] + logY[k][j]))
-  private xOdds: LogProfile;  // logXOdds[i][j] = log(sum_{k in alphabet} exp(log(x[i][k]) + logSub[k][j]))
-  private logDelTotal: Real;  // logDelTotal = sum_{position i in x} log(sum_{j in alphabet} exp(log(x[i][j]) + logDel[j]))
-  private logInsTotal: Real;  // logInsTotal = sum_{position i in y} log(sum_{j in alphabet} exp(log(y[i][j]) + logIns[j]))
+  // Ancestral PSWM premultiplied by the substitution matrix:
+  //   xOdds[i][k] = log Σ_κ x[i][κ] e_M(κ,k).
+  // The match emission is the PROFILE-level odds E_M(i,j)/(E_D(i)·E_I(j)); the
+  // E_D(i)/E_I(j) backgrounds are subtracted per-cell in logMatch.  NB this is
+  // NOT a per-residue odds e_M/(e_D·e_I) summed over the profile — that form is
+  // only exact for one-hot profiles or uniform equilibrium (see diag-odds-emission).
+  private xOdds: LogProfile;
+  private logExD: Real[];     // logExD[i] = log Σ_κ x[i][κ] e_D(κ)   (per ancestor position)
+  private logEyI: Real[];     // logEyI[j] = log Σ_k  y[j][k] e_I(k)   (per descendant position)
+  private logDelTotal: Real;  // = Σ_i logExD[i]   (path-independent)
+  private logInsTotal: Real;  // = Σ_j logEyI[j]   (path-independent)
 
   private logF: Real[][][];  // (Lx,Ly,3) 3D matrix for log cumulative path totals for M, I, D cells
   private logForward: Real;  // log of final Forward probability, minus logInsTotal and logDelTotal
@@ -611,7 +616,6 @@ export class SmideForwardMatrix {
     this.logSub = Array.from({ length: alphabetSize }, () => Array(alphabetSize).fill(0));
     this.logIns = Array(alphabetSize).fill(0);
     this.logDel = Array(alphabetSize).fill(0);
-    this.logOdds = Array.from({ length: alphabetSize }, () => Array(alphabetSize).fill(0));
 
     const logEmit = hmm.getLogEmissionFunction();
     for (let i = 0; i < alphabetSize; i++) {
@@ -621,18 +625,16 @@ export class SmideForwardMatrix {
       this.logIns[i] = logEmit(SmideStateIndex.SmideStateI, null, i);
       this.logDel[i] = logEmit(SmideStateIndex.SmideStateD, i, null);
     }
-    for (let i = 0; i < alphabetSize; i++) {
-      for (let j = 0; j < alphabetSize; j++) {
-          this.logOdds[i][j] = this.logSub[i][j] - (this.logDel[i] + this.logIns[j]);
-      }
-    }
 
-    // Precompute baseline total log probabilities for insertions and deletions
-    this.logDelTotal = x.reduce((sum, xi) => sum + logSumExp(xi.map((xij, j) => xij + this.logDel[j])), 0);
-    this.logInsTotal = y.reduce((sum, yi) => sum + logSumExp(yi.map((yij, j) => yij + this.logIns[j])), 0);
-    // Precompute logXOdds matrix
-    this.xOdds = x.map((xi) => alphabetSymbolIndices.map((j) => 
-        logSumExp (alphabetSymbolIndices.map((k) => xi[k] + this.logOdds[k][j]))));
+    // Per-position single-sequence backgrounds E_D(i), E_I(j) and their
+    // (path-independent) totals.
+    this.logExD = x.map((xi) => logSumExp(xi.map((xik, k) => xik + this.logDel[k])));
+    this.logEyI = y.map((yj) => logSumExp(yj.map((yjk, k) => yjk + this.logIns[k])));
+    this.logDelTotal = this.logExD.reduce((s, v) => s + v, 0);
+    this.logInsTotal = this.logEyI.reduce((s, v) => s + v, 0);
+    // Premultiply the ancestral PSWM by the substitution matrix: xOdds[i][k] = log Σ_κ x[i][κ] e_M(κ,k).
+    this.xOdds = x.map((xi) => alphabetSymbolIndices.map((k) =>
+        logSumExp(alphabetSymbolIndices.map((kap) => xi[kap] + this.logSub[kap][k]))));
 
     // Initialize the Forward matrix with -Infinity
     this.logF = Array.from({ length: this.x.length + 1 }, () =>
@@ -644,7 +646,8 @@ export class SmideForwardMatrix {
       for (let j = 0; j <= this.y.length; j++) {
         // Match state
         if (i > 0 && j > 0 && this.envelope.visits(i, j, SmideStateIndex.SmideStateM)) {
-          const logMatch = logSumExp (this.xOdds[i-1].map((xi,k) => xi + this.y[j-1][k]));
+          const logMatch = logSumExp (this.xOdds[i-1].map((xik,k) => xik + this.y[j-1][k]))
+                           - this.logExD[i-1] - this.logEyI[j-1];
           const logPrevStart = (i == 1 && j == 1   // Start state only at (0,0)
                                  ? this.logTrans[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateM]
                                  : -Infinity);
@@ -762,11 +765,14 @@ export class SmideForwardBandCompact {
       this.logIns[a] = logEmit(SmideStateIndex.SmideStateI, null, a);
       this.logDel[a] = logEmit(SmideStateIndex.SmideStateD, a, null);
     }
-    const logOdds: Real[][] = Array.from({ length: A }, () => Array(A).fill(0));
-    for (let a = 0; a < A; a++) for (let b = 0; b < A; b++) logOdds[a][b] = logSub[a][b] - (this.logDel[a] + this.logIns[b]);
-    this.logDelTotal = x.reduce((s, xi) => s + logSumExp(xi.map((v, b) => v + this.logDel[b])), 0);
-    this.logInsTotal = y.reduce((s, yi) => s + logSumExp(yi.map((v, b) => v + this.logIns[b])), 0);
-    this.xOdds = x.map((xi) => idx.map((b) => logSumExp(idx.map((k) => xi[k] + logOdds[k][b]))));
+    // Profile-level odds: premultiply ancestral PSWM by the substitution matrix and
+    // subtract per-cell E_D/E_I backgrounds in logMatch (NOT per-residue odds, which
+    // is only exact for one-hot profiles / uniform equilibrium).
+    const logExD = x.map((xi) => logSumExp(xi.map((v, b) => v + this.logDel[b])));
+    const logEyI = y.map((yi) => logSumExp(yi.map((v, b) => v + this.logIns[b])));
+    this.logDelTotal = logExD.reduce((s, v) => s + v, 0);
+    this.logInsTotal = logEyI.reduce((s, v) => s + v, 0);
+    this.xOdds = x.map((xi) => idx.map((b) => logSumExp(idx.map((k) => xi[k] + logSub[k][b]))));
 
     this.xbegin = envelope.coordBounds.xbegin;
     this.xend = envelope.coordBounds.xend;
@@ -795,7 +801,7 @@ export class SmideForwardBandCompact {
           terms.push(this.internalF(i - 1, j - 1, M) + t[M][M]);
           terms.push(this.internalF(i - 1, j - 1, I) + t[I][M]);
           terms.push(this.internalF(i - 1, j - 1, D) + t[D][M]);
-          const logMatch = logSumExp(this.xOdds[i - 1].map((xo, k) => xo + this.y[j - 1][k]));
+          const logMatch = logSumExp(this.xOdds[i - 1].map((xo, k) => xo + this.y[j - 1][k])) - logExD[i - 1] - logEyI[j - 1];
           logM = logSumExp(terms) + logMatch;
         }
         // I[i][j] <- (i, j-1); no emission (odds-ratio).
@@ -942,11 +948,13 @@ export function forwardLikelihoodLinearSpace(
         logIns.push(logEmit(I, null, a));
         logDel.push(logEmit(D, a, null));
     }
-    const logOdds: Real[][] = logSub.map((row, a) => row.map((v, b) => v - (logDel[a] + logIns[b])));
-    const logDelTotal = x.reduce((s, xi) => s + logSumExp(xi.map((v, j) => v + logDel[j])), 0);
-    const logInsTotal = y.reduce((s, yi) => s + logSumExp(yi.map((v, j) => v + logIns[j])), 0);
+    // Profile-level odds (premultiply by substitution matrix; per-cell E_D/E_I in logMatch).
+    const logExD = x.map((xi) => logSumExp(xi.map((v, j) => v + logDel[j])));
+    const logEyI = y.map((yi) => logSumExp(yi.map((v, j) => v + logIns[j])));
+    const logDelTotal = logExD.reduce((s, v) => s + v, 0);
+    const logInsTotal = logEyI.reduce((s, v) => s + v, 0);
     const xOdds: LogProfile = x.map((xi) =>
-        Array.from({ length: A }, (_, j) => logSumExp(xi.map((xik, k) => xik + logOdds[k][j]))));
+        Array.from({ length: A }, (_, j) => logSumExp(xi.map((xik, k) => xik + logSub[k][j]))));
 
     // Two rolling rows; each row is (Ly+1) cells of [M,I,D] (state-1 indexed).
     const newRow = (): Real[][] => Array.from({ length: Ly + 1 }, () => [-Infinity, -Infinity, -Infinity]);
@@ -958,7 +966,7 @@ export function forwardLikelihoodLinearSpace(
         for (let j = 0; j <= Ly; j++) {
             // Match: reads row i-1, column j-1.
             if (i > 0 && j > 0 && envelope.visits(i, j, M)) {
-                const logMatch = logSumExp(xOdds[i - 1].map((xv, k) => xv + y[j - 1][k]));
+                const logMatch = logSumExp(xOdds[i - 1].map((xv, k) => xv + y[j - 1][k])) - logExD[i - 1] - logEyI[j - 1];
                 const ps = (i === 1 && j === 1) ? lt[S][M] : -Infinity;
                 cur[j][M - 1] = logSumExp([
                     ps,
@@ -1028,9 +1036,14 @@ export interface SmideLinSpaceCtx {
     // On-the-fly emission inputs (for the GPU strips, which compute lm(i,j) =
     // logSumExp_k(xOdds[i][k] + yProf[j][k]) per cell instead of materialising
     // an O(Lx·Ly) log_match table — the genome-scale linear-space path).
-    xOdds: Real[][];                           // Lx × A: ancestral odds-ratio profile
+    xOdds: Real[][];                           // Lx × A: ancestral profile × substitution matrix (log Σ_κ x[i][κ] e_M(κ,k))
     yProf: Real[][];                           // Ly × A: descendant log profile (= y)
     A: Integer;                                // alphabet size
+    // Per-position single-sequence backgrounds; the on-the-fly match emission is
+    //   lm(i,j) = logSumExp_k(xOdds[i][k] + yProf[j][k]) - logExD[i] - logEyI[j]
+    // (profile-level odds; GPU strips MUST subtract these too).
+    logExD: Real[];                            // Lx: log Σ_κ x[i][κ] e_D(κ)
+    logEyI: Real[];                            // Ly: log Σ_k  y[j][k] e_I(k)
 }
 
 // Precompute shared by all strip/subrect DPs (mirrors SmideForwardMatrix).
@@ -1046,10 +1059,11 @@ export function makeSmideLinSpaceCtx(hmm: SmidePairHMM, x: LogProfile, y: LogPro
         logIns.push(logEmit(_I, null, a));
         logDel.push(logEmit(_D, a, null));
     }
-    const logOdds = logSub.map((row, a) => row.map((v, b) => v - (logDel[a] + logIns[b])));
-    const xOdds = x.map((xi) => Array.from({ length: A }, (_, j) => logSumExp(xi.map((xik, k) => xik + logOdds[k][j]))));
-    const lm = (i: Integer, j: Integer): Real => logSumExp(xOdds[i].map((xv, k) => xv + y[j][k]));
-    return { Lx: x.length, Ly: y.length, lt, env: envelope, lm, xOdds, yProf: y, A };
+    const logExD = x.map((xi) => logSumExp(xi.map((v, b) => v + logDel[b])));
+    const logEyI = y.map((yi) => logSumExp(yi.map((v, b) => v + logIns[b])));
+    const xOdds = x.map((xi) => Array.from({ length: A }, (_, j) => logSumExp(xi.map((xik, k) => xik + logSub[k][j]))));
+    const lm = (i: Integer, j: Integer): Real => logSumExp(xOdds[i].map((xv, k) => xv + y[j][k])) - logExD[i] - logEyI[j];
+    return { Lx: x.length, Ly: y.length, lt, env: envelope, lm, xOdds, yProf: y, A, logExD, logEyI };
 }
 
 // Full forward DP over the subrectangle [i0,i1]×[j0,j1], seeded so the path

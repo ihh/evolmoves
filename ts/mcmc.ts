@@ -982,19 +982,21 @@ export function logAlignNodesProb(
     Array.from({ length: alphabetSize }, (_, j) => logEmit(SmideStateIndex.SmideStateM, i, j)));
   const logDel: Real[] = Array.from({ length: alphabetSize }, (_, i) => logEmit(SmideStateIndex.SmideStateD, i, null));
   const logIns: Real[] = Array.from({ length: alphabetSize }, (_, j) => logEmit(SmideStateIndex.SmideStateI, null, j));
-  const logOdds: Real[][] = logSub.map((row, i) => row.map((v, j) => v - logDel[i] - logIns[j]));
-
-  // Compute xOdds profile (same as SmideForwardMatrix's internal xOdds)
+  // Premultiply the ancestral profile by the substitution matrix and use the
+  // PROFILE-level odds E_M/(E_D·E_I); mirrors SmideForwardMatrix exactly so the
+  // reverse density matches the forward sampler's (detailed balance).
   const indices = Array.from({ length: alphabetSize }, (_, i) => i);
   const xOdds = seqm.map((xi) => indices.map((j) =>
-    logSumExp(indices.map((k) => xi[k] + logOdds[k][j]))));
+    logSumExp(indices.map((k) => xi[k] + logSub[k][j]))));
+  const logExD = seqm.map((xi) => logSumExp(xi.map((xik, k) => xik + logDel[k])));
+  const logEyI = seqx.map((yj) => logSumExp(yj.map((yjk, k) => yjk + logIns[k])));
 
-  // Walk the state path and accumulate odds match emissions
+  // Walk the state path and accumulate profile-level odds match emissions
   let logOddsEmit = 0;
   let ix = 0, iy = 0;
   for (const state of phi_mx) {
     if (state === SmideStateIndex.SmideStateM) {
-      logOddsEmit += logSumExp(indices.map((k) => xOdds[ix][k] + seqx[iy][k]));
+      logOddsEmit += logSumExp(indices.map((k) => xOdds[ix][k] + seqx[iy][k])) - logExD[ix] - logEyI[iy];
       ix++;
       iy++;
     } else if (state === SmideStateIndex.SmideStateI) {
@@ -1068,15 +1070,18 @@ export async function logAlignNodesProbAsync(
     Array.from({ length: alphabetSize }, (_, j) => logEmit(SmideStateIndex.SmideStateM, i, j)));
   const logDel: Real[] = Array.from({ length: alphabetSize }, (_, i) => logEmit(SmideStateIndex.SmideStateD, i, null));
   const logIns: Real[] = Array.from({ length: alphabetSize }, (_, j) => logEmit(SmideStateIndex.SmideStateI, null, j));
-  const logOdds: Real[][] = logSub.map((row, i) => row.map((v, j) => v - logDel[i] - logIns[j]));
+  // Profile-level odds (premultiply by substitution matrix; per-cell E_D/E_I);
+  // mirrors SmideForwardMatrix and the sync logAlignNodesProb exactly.
   const indices = Array.from({ length: alphabetSize }, (_, i) => i);
   const xOdds = seqm.map((xi) => indices.map((j) =>
-    logSumExp(indices.map((k) => xi[k] + logOdds[k][j]))));
+    logSumExp(indices.map((k) => xi[k] + logSub[k][j]))));
+  const logExD = seqm.map((xi) => logSumExp(xi.map((xik, k) => xik + logDel[k])));
+  const logEyI = seqx.map((yj) => logSumExp(yj.map((yjk, k) => yjk + logIns[k])));
   let logOddsEmit = 0;
   let ix = 0, iy = 0;
   for (const state of phi_mx) {
     if (state === SmideStateIndex.SmideStateM) {
-      logOddsEmit += logSumExp(indices.map((k) => xOdds[ix][k] + seqx[iy][k]));
+      logOddsEmit += logSumExp(indices.map((k) => xOdds[ix][k] + seqx[iy][k])) - logExD[ix] - logEyI[iy];
       ix++; iy++;
     } else if (state === SmideStateIndex.SmideStateI) {
       iy++;
