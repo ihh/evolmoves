@@ -10,7 +10,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 
 describe('Detailed Balance Report generator', () => {
-    it('regenerates ./db-report.md from a 200k-iter chain on the bimodal fixture', () => {
+    it('regenerates ./db-report.md from a 200k-iter chain on the bimodal fixture', async () => {
         const scriptPath = path.join(__dirname, '..', 'experiments', 'diag-db-report.ts');
         const reportPath = path.join(__dirname, '..', '..', 'db-report.md');
         const env = {

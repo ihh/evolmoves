@@ -77,7 +77,7 @@ function historiesAreEqual(h1: any, h2: any): boolean {
 // --- Tests ---
 
 describe('TreeScaling move', () => {
-    it('scales all branch lengths by the same factor', () => {
+    it('scales all branch lengths by the same factor', async () => {
         const history = makeTestHistory();
         const rng = seededRNG(42);
         const { h_prime } = TreeScaling(rng, history, 0.5);
@@ -91,7 +91,7 @@ describe('TreeScaling move', () => {
         expect(ratios.size).toBe(1); // All ratios are the same
     });
 
-    it('produces a valid history', () => {
+    it('produces a valid history', async () => {
         const history = makeTestHistory();
         const rng = seededRNG(99);
         const { h_prime } = TreeScaling(rng, history, 0.3);
@@ -100,7 +100,7 @@ describe('TreeScaling move', () => {
 });
 
 describe('BranchSliding move', () => {
-    it('conserves total length on the path', () => {
+    it('conserves total length on the path', async () => {
         const history = makeTestHistory();
         const rng = seededRNG(77);
         const result = BranchSliding(rng, history);
@@ -114,7 +114,7 @@ describe('BranchSliding move', () => {
         expect(totalNew).toBeCloseTo(totalOld, 10);
     });
 
-    it('has symmetric proposal (logHR = 0)', () => {
+    it('has symmetric proposal (logHR = 0)', async () => {
         const history = makeTestHistory();
         const rng = seededRNG(55);
         const result = BranchSliding(rng, history);
@@ -125,34 +125,34 @@ describe('BranchSliding move', () => {
 });
 
 describe('MCMC Runner', () => {
-    it('produces valid traces with correct length', () => {
+    it('produces valid traces with correct length', async () => {
         const config = makeConfig({ numIterations: 10, thinning: 1 });
         const history = makeTestHistory();
-        const result = runMCMC(history, config);
+        const result = await runMCMC(history, config);
 
         expect(result.trace.logLikelihood.length).toBe(10);
         expect(result.trace.wallClockMs.length).toBe(10);
         expect(isValidHistory(result.finalHistory)).toBe(true);
     });
 
-    it('produces deterministic results with same seed', () => {
+    it('produces deterministic results with same seed', async () => {
         const history = makeTestHistory();
         const config = makeConfig({ numIterations: 5 });
 
-        const result1 = runMCMC(history, config);
-        const result2 = runMCMC(history, config);
+        const result1 = await runMCMC(history, config);
+        const result2 = await runMCMC(history, config);
 
         expect(result1.trace.logLikelihood).toEqual(result2.trace.logLikelihood);
         expect(historiesAreEqual(result1.finalHistory, result2.finalHistory)).toBe(true);
     });
 
-    it('produces different results with different seeds', () => {
+    it('produces different results with different seeds', async () => {
         const history = makeTestHistory();
         const config1 = makeConfig({ numIterations: 20, seed: 111 });
         const config2 = makeConfig({ numIterations: 20, seed: 222 });
 
-        const result1 = runMCMC(history, config1);
-        const result2 = runMCMC(history, config2);
+        const result1 = await runMCMC(history, config1);
+        const result2 = await runMCMC(history, config2);
 
         // At least one log-likelihood value should differ (different random paths)
         const same = result1.trace.logLikelihood.every(
@@ -164,10 +164,10 @@ describe('MCMC Runner', () => {
         expect(isValidHistory(result2.finalHistory)).toBe(true);
     });
 
-    it('tracks acceptance rates correctly', () => {
+    it('tracks acceptance rates correctly', async () => {
         const config = makeConfig({ numIterations: 10 });
         const history = makeTestHistory();
-        const result = runMCMC(history, config);
+        const result = await runMCMC(history, config);
 
         // All moves should be alignSubtree (weights are 1,0,0,0,0)
         const stats = result.trace.acceptanceRates.get('alignSubtree')!;
@@ -181,15 +181,15 @@ describe('MCMC Runner', () => {
         }
     });
 
-    it('applies thinning correctly', () => {
+    it('applies thinning correctly', async () => {
         const config = makeConfig({ numIterations: 20, thinning: 5 });
         const history = makeTestHistory();
-        const result = runMCMC(history, config);
+        const result = await runMCMC(history, config);
 
         expect(result.trace.logLikelihood.length).toBe(4); // 20 / 5 = 4
     });
 
-    it('runs with tree-scale and branch-slide moves', () => {
+    it('runs with tree-scale and branch-slide moves', async () => {
         const config = makeConfig({
             numIterations: 10,
             moveWeights: {
@@ -201,7 +201,7 @@ describe('MCMC Runner', () => {
             },
         });
         const history = makeTestHistory();
-        const result = runMCMC(history, config);
+        const result = await runMCMC(history, config);
 
         expect(isValidHistory(result.finalHistory)).toBe(true);
         const tsStats = result.trace.acceptanceRates.get('treeScale')!;
@@ -209,7 +209,7 @@ describe('MCMC Runner', () => {
         expect(tsStats.proposed + bsStats.proposed).toBe(10);
     });
 
-    it('runs with mixed moves', () => {
+    it('runs with mixed moves', async () => {
         const config = makeConfig({
             numIterations: 10,
             moveWeights: {
@@ -221,24 +221,24 @@ describe('MCMC Runner', () => {
             },
         });
         const history = makeTestHistory();
-        const result = runMCMC(history, config);
+        const result = await runMCMC(history, config);
         expect(isValidHistory(result.finalHistory)).toBe(true);
     });
 
-    it('initialises errorCounts to zero for every move type', () => {
+    it('initialises errorCounts to zero for every move type', async () => {
         const config = makeConfig({ numIterations: 5 });
         const history = makeTestHistory();
-        const result = runMCMC(history, config);
+        const result = await runMCMC(history, config);
         for (const move of ['alignSubtree', 'pruneGraftAlign', 'pruneGraft', 'treeScale', 'branchSlide']) {
             expect(result.trace.errorCounts.has(move)).toBe(true);
             expect(result.trace.errorCounts.get(move)).toBe(0);
         }
     });
 
-    it('discards burn-in records from the trace but keeps full acceptance counts', () => {
+    it('discards burn-in records from the trace but keeps full acceptance counts', async () => {
         const config = makeConfig({ numIterations: 20, thinning: 1, burnIn: 10 });
         const history = makeTestHistory();
-        const result = runMCMC(history, config);
+        const result = await runMCMC(history, config);
 
         // 20 iterations, thinning=1 => 20 thinned records produced; first 10 are burn-in.
         expect(result.trace.burnInRecords).toBe(10);
@@ -259,10 +259,10 @@ describe('MCMC Runner', () => {
 });
 
 describe('Sequence-length and per-move wall-clock instrumentation', () => {
-    it('records totalSeqLength and maxSeqLength per thinned record', () => {
+    it('records totalSeqLength and maxSeqLength per thinned record', async () => {
         const config = makeConfig({ numIterations: 20, thinning: 1 });
         const history = makeTestHistory();
-        const result = runMCMC(history, config);
+        const result = await runMCMC(history, config);
 
         expect(result.trace.totalSeqLength.length).toBe(20);
         expect(result.trace.maxSeqLength.length).toBe(20);
@@ -283,10 +283,10 @@ describe('Sequence-length and per-move wall-clock instrumentation', () => {
         }
     });
 
-    it('records per-move wall-clock statistics; counts match proposed counts', () => {
+    it('records per-move wall-clock statistics; counts match proposed counts', async () => {
         const config = makeConfig({ numIterations: 30 });
         const history = makeTestHistory();
-        const result = runMCMC(history, config);
+        const result = await runMCMC(history, config);
 
         // For every move type with proposed > 0, wallClockByMoveType.count
         // should equal acceptanceRates.proposed (both tally on every iter).
@@ -304,10 +304,10 @@ describe('Sequence-length and per-move wall-clock instrumentation', () => {
         }
     });
 
-    it('can derive mean and stddev from wallClockByMoveType', () => {
+    it('can derive mean and stddev from wallClockByMoveType', async () => {
         const config = makeConfig({ numIterations: 30 });
         const history = makeTestHistory();
-        const result = runMCMC(history, config);
+        const result = await runMCMC(history, config);
 
         const w = result.trace.wallClockByMoveType.get('alignSubtree')!;
         expect(w.count).toBe(30);
@@ -322,13 +322,13 @@ describe('Sequence-length and per-move wall-clock instrumentation', () => {
 });
 
 describe('Hard cap on internal sequence lengths', () => {
-    it('records zero lengthCapRejections when cap is unset', () => {
+    it('records zero lengthCapRejections when cap is unset', async () => {
         const config = makeConfig({ numIterations: 20 });
-        const result = runMCMC(makeTestHistory(), config);
+        const result = await runMCMC(makeTestHistory(), config);
         expect(result.trace.lengthCapRejections).toBe(0);
     });
 
-    it('records lengthCapRejections when cap is set tight', () => {
+    it('records lengthCapRejections when cap is set tight', async () => {
         // Cap at 1× max-leaf-length forbids any internal node from being
         // longer than the longest leaf.  On the 4-leaf test fixture the
         // ancestors usually fit, but chains that propose lengthening
@@ -339,25 +339,25 @@ describe('Hard cap on internal sequence lengths', () => {
             numIterations: 50,
             maxInternalSeqLenRatio: 1.0,
         });
-        const result = runMCMC(makeTestHistory(), config);
+        const result = await runMCMC(makeTestHistory(), config);
         expect(result.trace.lengthCapRejections).toBeGreaterThanOrEqual(0);
         expect(isValidHistory(result.finalHistory)).toBe(true);
     });
 
-    it('throws on maxInternalSeqLenRatio < 1', () => {
+    it('throws on maxInternalSeqLenRatio < 1', async () => {
         const config = makeConfig({
             numIterations: 5,
             maxInternalSeqLenRatio: 0.5,
         });
-        expect(() => runMCMC(makeTestHistory(), config)).toThrow(/>= 1/);
+        await expect(runMCMC(makeTestHistory(), config)).rejects.toThrow(/>= 1/);
     });
 
-    it('with very large ratio acts as no-op', () => {
+    it('with very large ratio acts as no-op', async () => {
         const seed = 11111;
         const configCapped = makeConfig({ numIterations: 30, seed, maxInternalSeqLenRatio: 1000 });
         const configFree = makeConfig({ numIterations: 30, seed });
-        const r1 = runMCMC(makeTestHistory(), configCapped);
-        const r2 = runMCMC(makeTestHistory(), configFree);
+        const r1 = await runMCMC(makeTestHistory(), configCapped);
+        const r2 = await runMCMC(makeTestHistory(), configFree);
         // With a generous cap, no rejections should fire and the trace
         // should match the no-cap run bit-for-bit.
         expect(r1.trace.lengthCapRejections).toBe(0);
@@ -378,14 +378,14 @@ describe('NNI / NNIA (SPR/SPRA with i=l)', () => {
         };
     }
 
-    it('NNI (alignment-free) produces valid histories', () => {
+    it('NNI (alignment-free) produces valid histories', async () => {
         const config = makeConfig({
             numIterations: 50,
             seed: 31415,
             moveWeights: nniWeights(false),
         });
         const history = makeTestHistory();
-        const result = runMCMC(history, config);
+        const result = await runMCMC(history, config);
 
         expect(isValidHistory(result.finalHistory)).toBe(true);
         const stats = result.trace.acceptanceRates.get('nni')!;
@@ -396,21 +396,21 @@ describe('NNI / NNIA (SPR/SPRA with i=l)', () => {
         }
     });
 
-    it('NNIA (with realignment) produces valid histories', () => {
+    it('NNIA (with realignment) produces valid histories', async () => {
         const config = makeConfig({
             numIterations: 50,
             seed: 27182,
             moveWeights: nniWeights(true),
         });
         const history = makeTestHistory();
-        const result = runMCMC(history, config);
+        const result = await runMCMC(history, config);
 
         expect(isValidHistory(result.finalHistory)).toBe(true);
         const stats = result.trace.acceptanceRates.get('nniAlign')!;
         expect(stats.proposed).toBe(50);
     });
 
-    it('NNI candidate set is non-empty on 4-leaf fixture', () => {
+    it('NNI candidate set is non-empty on 4-leaf fixture', async () => {
         // For the 4-leaf test fixture, NNI candidate branches exist (e.g. from
         // j=e with x=a, the target (g,f) is adjacent to non-x neighbor g and
         // is not adjacent to e itself).  We verify the move runs without
@@ -427,7 +427,7 @@ describe('NNI / NNIA (SPR/SPRA with i=l)', () => {
             moveWeights: nniWeights(false),
         });
         const history = makeTestHistory();
-        const result = runMCMC(history, config);
+        const result = await runMCMC(history, config);
 
         const stats = result.trace.acceptanceRates.get('nni')!;
         expect(stats.proposed).toBe(200);
@@ -438,34 +438,34 @@ describe('NNI / NNIA (SPR/SPRA with i=l)', () => {
 describe('forwardMemoryBudget (#174): linear-space proposal Forwards', () => {
     afterEach(() => setForwardMemoryBudget(Infinity));
 
-    it('runs AlignSubtree chains end-to-end under a finite budget; trace stays finite and valid', () => {
+    it('runs AlignSubtree chains end-to-end under a finite budget; trace stays finite and valid', async () => {
         // makeConfig defaults to alignSubtree-only, so every iteration exercises
         // AlignNodes / SplitAndAlign → makeSmideForward on the linear-space path.
         const history = makeTestHistory();
         const config = makeConfig({ numIterations: 20, forwardMemoryBudget: 1 });
-        const result = runMCMC(history, config);
+        const result = await runMCMC(history, config);
         expect(result.trace.logLikelihood.length).toBe(20);
         for (const ll of result.trace.logLikelihood) expect(Number.isFinite(ll)).toBe(true);
         expect(isValidHistory(result.finalHistory)).toBe(true);
     });
 
-    it('is deterministic for a fixed seed + budget', () => {
+    it('is deterministic for a fixed seed + budget', async () => {
         const history = makeTestHistory();
         const config = makeConfig({ numIterations: 12, forwardMemoryBudget: 1 });
-        const r1 = runMCMC(history, config);
-        const r2 = runMCMC(history, config);
+        const r1 = await runMCMC(history, config);
+        const r2 = await runMCMC(history, config);
         expect(r1.trace.logLikelihood).toEqual(r2.trace.logLikelihood);
         expect(historiesAreEqual(r1.finalHistory, r2.finalHistory)).toBe(true);
     });
 
-    it('is run-scoped: restores the pre-run budget in the finally', () => {
+    it('is run-scoped: restores the pre-run budget in the finally', async () => {
         setForwardMemoryBudget(123);                       // sentinel "outer" value
-        runMCMC(makeTestHistory(), makeConfig({ numIterations: 3, forwardMemoryBudget: 1 }));
+        await runMCMC(makeTestHistory(), makeConfig({ numIterations: 3, forwardMemoryBudget: 1 }));
         expect(getForwardMemoryBudget()).toBe(123);        // restored, not left at 1
     });
 
-    it('default config leaves the budget at Infinity (full-matrix path)', () => {
-        runMCMC(makeTestHistory(), makeConfig({ numIterations: 3 }));
+    it('default config leaves the budget at Infinity (full-matrix path)', async () => {
+        await runMCMC(makeTestHistory(), makeConfig({ numIterations: 3 }));
         expect(getForwardMemoryBudget()).toBe(Infinity);
     });
 });

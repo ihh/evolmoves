@@ -53,7 +53,7 @@ function buildAllPairPosts(seqs: number[][]): Map<string, PairPosterior> {
 }
 
 describe('AMAP sequence annealing', () => {
-  it('identical short sequences align perfectly', () => {
+  it('identical short sequences align perfectly', async () => {
     const X = [0, 1, 2, 3, 0, 1];
     const Y = X.slice();
     const pps = buildAllPairPosts([X, Y]);
@@ -76,7 +76,7 @@ describe('AMAP sequence annealing', () => {
     }
   });
 
-  it('three sequences (A, A, B) align the identical pair into shared columns', () => {
+  it('three sequences (A, A, B) align the identical pair into shared columns', async () => {
     const A = [0, 1, 2, 0, 1, 2];
     const B = [3, 2, 1, 0, 3, 2];
     const pps = buildAllPairPosts([A, A.slice(), B]);
@@ -97,7 +97,7 @@ describe('AMAP sequence annealing', () => {
     }
   });
 
-  it('random unrelated sequences produce a valid (column-ordered) MSA', () => {
+  it('random unrelated sequences produce a valid (column-ordered) MSA', async () => {
     const rng = mersenneTwisterRNG(20260608);
     const seqs = [
       Array.from({ length: 8 }, () => Math.floor(rng() * 4)),

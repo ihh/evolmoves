@@ -83,12 +83,12 @@ function geyerTau(rho: Float64Array): number {
 }
 
 describe('AlignSubtree DB visit-ratio regression on bimodal fixture', () => {
-    it('Visit ratios match target ratios within autocorr-adjusted CI', () => {
+    it('Visit ratios match target ratios within autocorr-adjusted CI', async () => {
         const c = JSON.parse(fs.readFileSync(path.join(FIXTURE_ROOT, FIXTURE), 'utf8'));
         const alphabet: Alphabet = ['0', '1'];
         const params = dnaParams(c.params['insRate'], c.params['delRate'], c.params['r'], alphabet);
         const newick = `((A:${c.params['t[A]']},B:${c.params['t[B]']})P:${c.params['t[P]']},C:${c.params['t[C]']})R;`;
-        const targetLogLik = makeTKFLogLikelihood(params);
+        const targetLogLik = await makeTKFLogLikelihood(params);
 
         // Start at the canonical alignment (highest-π state).
         const h_start = parseTreeAndMSA(newick, new Map([
@@ -103,7 +103,7 @@ describe('AlignSubtree DB visit-ratio regression on bimodal fixture', () => {
         const keyTraj: string[] = [];
         let current = h_start;
         let currentKey = historyKey(current);
-        let logPiCurrent = targetLogLik(current);
+        let logPiCurrent = await targetLogLik(current);
 
         for (let i = -BURN; i < N; i++) {
             const rng = mersenneTwisterRNG(190_000_000 + (i < 0 ? -i + 100000 : i));
@@ -114,7 +114,7 @@ describe('AlignSubtree DB visit-ratio regression on bimodal fixture', () => {
                     if (filtered.length >= 2) {
                         const nodesToRealign = new Set(GetTreeNodes(subtree));
                         nodesToRealign.add(subtreeRoot);
-                        const [h_prime, logHR] = AlignSubtree(
+                        const [h_prime, logHR] = await AlignSubtree(
                             rng, nodesToRealign, subtreeRoot, filtered, current, 50, params,
                         );
                         if (isValidHistory(h_prime) && Number.isFinite(logHR)) {
@@ -122,7 +122,7 @@ describe('AlignSubtree DB visit-ratio regression on bimodal fixture', () => {
                             if (Math.log(u) < logHR) {
                                 current = h_prime;
                                 currentKey = historyKey(h_prime);
-                                logPiCurrent = targetLogLik(h_prime);
+                                logPiCurrent = await targetLogLik(h_prime);
                             }
                         }
                     }

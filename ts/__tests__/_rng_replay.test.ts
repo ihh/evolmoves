@@ -54,7 +54,7 @@ function computeLogHRFromBreakdown(bd: any): number {
 }
 
 describe('RNG-replay infrastructure (task #54)', () => {
-    test('fast-forwarded fresh RNG reproduces bit-identical logHR for each AS proposal', () => {
+    test('fast-forwarded fresh RNG reproduces bit-identical logHR for each AS proposal', async () => {
         const fixPath = path.join(__dirname, '..', '..', 'experiments', 'oracle', 'fixtures', 'cases',
             'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json');
         const c = JSON.parse(fs.readFileSync(fixPath, 'utf8'));
@@ -74,7 +74,7 @@ describe('RNG-replay infrastructure (task #54)', () => {
         // Pass 1: capture.
         type Capture = { iter: number; rngCallCountBefore: number; h_pre: any; logHR: number; accepted: boolean };
         const captures: Capture[] = [];
-        runMCMC(h0, {
+        await runMCMC(h0, {
             seed: SEED, numIterations: 30, params,
             moveWeights, subtreeExpansionProb: 0.6, bandWidth: Infinity,
             thinning: 1, burnIn: 0, logScaleBound: 0.5,
@@ -103,7 +103,7 @@ describe('RNG-replay infrastructure (task #54)', () => {
             // Skip structural-reject captures; the original wouldn't have produced a breakdown there.
             expect(filteredLeaves.length).toBeGreaterThanOrEqual(2);
             const nodes = new Set(GetTreeNodes(subtree)); nodes.add(rootNode);
-            const [, logHR_replay] = AlignSubtree(rng2, nodes, rootNode, filteredLeaves, target.h_pre, Infinity, params);
+            const [, logHR_replay] = await AlignSubtree(rng2, nodes, rootNode, filteredLeaves, target.h_pre, Infinity, params);
             const diff = Math.abs(logHR_replay - target.logHR);
             expect(diff).toBeLessThan(1e-12);
         }

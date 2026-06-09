@@ -313,14 +313,14 @@ function assertVisitRatios(
 /* ------------------------------------------------------------------ */
 
 describe('Per-state DB: AlignSubtree on bimodal 3-leaf 0101v01v01', () => {
-    it('visit ratios on top-20 states match target ratios within CI', () => {
+    it('visit ratios on top-20 states match target ratios within CI', async () => {
         const c = JSON.parse(fs.readFileSync(path.join(FIXTURE_ROOT,
             'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json'),
             'utf8'));
         const alphabet: Alphabet = ['0', '1'];
         const params = dnaParams(c.params['insRate'], c.params['delRate'], c.params['r'], alphabet);
         const newick = `((A:${c.params['t[A]']},B:${c.params['t[B]']})P:${c.params['t[P]']},C:${c.params['t[C]']})R;`;
-        const targetLogLik = makeTKFLogLikelihood(params);
+        const targetLogLik = await makeTKFLogLikelihood(params);
         const h_start = parseTreeAndMSA(newick, new Map([
             ['A', '0101'], ['B', '01--'], ['C', '01--'], ['P', '****'], ['R', '****'],
         ]), alphabet).history;
@@ -338,7 +338,7 @@ describe('Per-state DB: AlignSubtree on bimodal 3-leaf 0101v01v01', () => {
                 if (filtered.length < 2) return current;
                 const nodesToRealign = new Set(GetTreeNodes(subtree));
                 nodesToRealign.add(subtreeRoot);
-                const [h_prime, logHR] = AlignSubtree(
+                const [h_prime, logHR] = await AlignSubtree(
                     rng, nodesToRealign, subtreeRoot, filtered, current, 50, params,
                 );
                 if (!isValidHistory(h_prime) || !Number.isFinite(logHR)) return current;
@@ -462,7 +462,7 @@ function setupThreeLeafFixture(): {
         ['A', padA], ['B', padB], ['C', padC],
         ['P', '*'.repeat(L)], ['R', '*'.repeat(L)],
     ]), alphabet).history;
-    const targetLogLik = makeTKFLogLikelihood(params);
+    const targetLogLik = await makeTKFLogLikelihood(params);
     const leafMap = new Map([['A', 0], ['B', 1], ['C', 2]]);
     const leafSet = new Set<number>();
     for (const name of ['A', 'B', 'C']) leafSet.add(h0.nodeName.nameToNode.get(name)!);
@@ -479,7 +479,7 @@ function setupThreeLeafFixture(): {
 const BL_PRECISION = 0.01;
 
 describe('Per-state DB: PruneGraft on 3-leaf 01v10v1', () => {
-    it('visit ratios on top-20 (topology, alignment, binned branch lengths) states match target ratios within CI', () => {
+    it('visit ratios on top-20 (topology, alignment, binned branch lengths) states match target ratios within CI', async () => {
         const { h0, params, targetLogLik, leafMap, leafSet } = setupThreeLeafFixture();
         const N = 100_000;
         const BURN = 2_000;
@@ -491,7 +491,7 @@ describe('Per-state DB: PruneGraft on 3-leaf 01v10v1', () => {
                 const endpoints = pickPruneGraftEndpoints(rng, current);
                 if (!endpoints) return current;
                 const { i, j, x, k, l, n, l_lm, l_mx } = endpoints;
-                const { h_prime, logHastingsRatio } = PruneGraft(
+                const { h_prime, logHastingsRatio } = await PruneGraft(
                     rng, i, j, x, l, n, current, l_lm, l_mx, params,
                 );
                 if (!isValidHistory(h_prime) || !Number.isFinite(logHastingsRatio)) return current;
@@ -507,7 +507,7 @@ describe('Per-state DB: PruneGraft on 3-leaf 01v10v1', () => {
 });
 
 describe('Per-state DB: PruneGraftAlign on 3-leaf 01v10v1', () => {
-    it('visit ratios on top-20 (topology, alignment, binned branch lengths) states match target ratios within CI', () => {
+    it('visit ratios on top-20 (topology, alignment, binned branch lengths) states match target ratios within CI', async () => {
         const { h0, params, targetLogLik, leafMap, leafSet } = setupThreeLeafFixture();
         const N = 100_000;
         const BURN = 2_000;
@@ -519,7 +519,7 @@ describe('Per-state DB: PruneGraftAlign on 3-leaf 01v10v1', () => {
                 const endpoints = pickPruneGraftEndpoints(rng, current);
                 if (!endpoints) return current;
                 const { i, j, x, k, l, n, l_lm, l_mx } = endpoints;
-                const { h_prime, logHastingsRatio } = PruneGraftAlign(
+                const { h_prime, logHastingsRatio } = await PruneGraftAlign(
                     rng, i, j, x, l, n, current, l_lm, l_mx, 50, params,
                 );
                 if (!isValidHistory(h_prime) || !Number.isFinite(logHastingsRatio)) return current;

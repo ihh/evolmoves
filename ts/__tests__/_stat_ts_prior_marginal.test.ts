@@ -129,7 +129,7 @@ describe('TreeScaling + ExpPrior marginal calibration (diagnostic)', () => {
      * The chain visits total ~ Gamma(n, rate), so on the diagonal each
      * branch (= total/n) has mean = (n/rate)/n = 1/rate.
      */
-    it('pure-TS, equal-bl init → chain mean(bl) ≈ 1/rate (target = iid Exp on full space)', () => {
+    it('pure-TS, equal-bl init → chain mean(bl) ≈ 1/rate (target = iid Exp on full space)', async () => {
         const rate = 0.5;                  // per-branch prior rate
         const params = dnaParams(0.0001, 0.0002, 0.0);
         const expPrior = exponentialBranchLengthPrior(rate);
@@ -153,7 +153,7 @@ describe('TreeScaling + ExpPrior marginal calibration (diagnostic)', () => {
             burnIn: 20000,
             terms: [expPrior],
         };
-        const result = runMCMC(history, cfg);
+        const result = await runMCMC(history, cfg);
 
         const branchKeys = Array.from(history.tree).sort((a, b) => a - b);
         const probeKey = branchKeys[0];
@@ -180,7 +180,7 @@ describe('TreeScaling + ExpPrior marginal calibration (diagnostic)', () => {
      * lets the chain escape the equal-bl diagonal.  The full chain
      * stationary on each branch length should then be Exp(rate).
      */
-    it('TS + BS, equal-bl init → chain marginal ≈ Exp(rate) per branch', () => {
+    it('TS + BS, equal-bl init → chain marginal ≈ Exp(rate) per branch', async () => {
         const rate = 0.5;
         const params = dnaParams(0.0001, 0.0002, 0.0);
         const expPrior = exponentialBranchLengthPrior(rate);
@@ -202,7 +202,7 @@ describe('TreeScaling + ExpPrior marginal calibration (diagnostic)', () => {
             burnIn: 40000,
             terms: [expPrior],
         };
-        const result = runMCMC(history, cfg);
+        const result = await runMCMC(history, cfg);
 
         const branchKeys = Array.from(history.tree).sort((a, b) => a - b);
         const probeKey = branchKeys[0];

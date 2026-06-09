@@ -25,7 +25,7 @@ describe('TriadHMM logT[Dm][IM] underflow diagnostic', () => {
         return triad.getLogTransition(TriadStateIndex.Dm, TriadStateIndex.IM);
     }
 
-    it('reports logT[Dm→IM] across decreasing t scale', () => {
+    it('reports logT[Dm→IM] across decreasing t scale', async () => {
         const scales = [1, 0.1, 0.01, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9, 1e-10];
         console.log('       t_lm            t_mn        logT[Dm→IM]');
         for (const s of scales) {
@@ -38,7 +38,7 @@ describe('TriadHMM logT[Dm][IM] underflow diagnostic', () => {
         expect(true).toBe(true); // diagnostic only
     });
 
-    it('reports all transitions from Dm at the crash-site t', () => {
+    it('reports all transitions from Dm at the crash-site t', async () => {
         const t_lm = 2.09e-7;
         const t_mn = 7.76e-8;
         const triad = new TriadHMM(params, t_lm, t_mn);
@@ -57,7 +57,7 @@ describe('TriadHMM logT[Dm][IM] underflow diagnostic', () => {
         expect(true).toBe(true);
     });
 
-    it('sweeps ratio at fixed t_lm to find where logT[Dm→IM] goes to -Inf', () => {
+    it('sweeps ratio at fixed t_lm to find where logT[Dm→IM] goes to -Inf', async () => {
         const t_lm = 2.09e-7;
         console.log(`Fixed t_lm = ${t_lm}, sweep t_mn / t_lm ratio:`);
         for (const ratio of [1.0, 0.5, 0.371, 0.371293, 0.3713, 0.3714, 0.4, 0.1, 1e-3, 2.0, 5.0]) {
@@ -68,7 +68,7 @@ describe('TriadHMM logT[Dm][IM] underflow diagnostic', () => {
         expect(true).toBe(true);
     });
 
-    it('sweeps ratio at larger t_lm=1e-3 for comparison', () => {
+    it('sweeps ratio at larger t_lm=1e-3 for comparison', async () => {
         const t_lm = 1e-3;
         console.log(`Fixed t_lm = ${t_lm}, sweep t_mn / t_lm ratio:`);
         for (const ratio of [1.0, 0.5, 0.371, 0.371293, 0.3713, 0.3714, 0.4, 0.1, 1e-3, 2.0, 5.0]) {
@@ -79,7 +79,7 @@ describe('TriadHMM logT[Dm][IM] underflow diagnostic', () => {
         expect(true).toBe(true);
     });
 
-    it('fine sweep of symmetric t to find the underflow threshold', () => {
+    it('fine sweep of symmetric t to find the underflow threshold', async () => {
         const ts = [1e-9, 5e-8, 1e-7, 1.5e-7, 1.8e-7, 1.9e-7, 1.95e-7, 1.99e-7, 2e-7, 2.05e-7, 2.09e-7, 2.5e-7, 5e-7, 1e-6];
         console.log('Symmetric t sweep, logT[Dm→IM]:');
         for (const t of ts) {
@@ -89,7 +89,7 @@ describe('TriadHMM logT[Dm][IM] underflow diagnostic', () => {
         expect(true).toBe(true);
     });
 
-    it('reports all transitions from Dm at a SAFE t for contrast', () => {
+    it('reports all transitions from Dm at a SAFE t for contrast', async () => {
         const t_lm = 1.0;
         const t_mn = 1.0;
         const triad = new TriadHMM(params, t_lm, t_mn);

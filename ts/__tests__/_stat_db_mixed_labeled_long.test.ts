@@ -125,7 +125,7 @@ describe('LONG-ITER labeled DB: does mixed-move DB tighten with iters?', () => {
         const seed = 20260523;
         const numIter = 1_000_000;
 
-        const result = runOrResumeMCMC(h0, {
+        const result = await runOrResumeMCMC(h0, {
             seed,
             numIterations: numIter,
             params,

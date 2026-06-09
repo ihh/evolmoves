@@ -162,7 +162,7 @@ describe('multi-leaf DP at N=2 reduces to the 2-leaf constrainedForward', () => 
         right: { kind: 'leaf', leaf: 1 },
     };
 
-    test('2-leaf binary 01v10 with one match at (0,0)', () => {
+    test('2-leaf binary 01v10 with one match at (0,0)', async () => {
         const c = JSON.parse(fs.readFileSync(
             path.join(
                 FIXTURE_ROOT, 'cases',
@@ -219,7 +219,7 @@ describe('multi-leaf DP at N=2 reduces to the 2-leaf constrainedForward', () => 
 });
 
 describe('multi-leaf token parser', () => {
-    test('parses 3-leaf tokens for the ((A,B), C) tree shape', () => {
+    test('parses 3-leaf tokens for the ((A,B), C) tree shape', async () => {
         const cases: Array<[string, Record<number, string>]> = [
             ['{0:1}:0', { 0: '0', 1: '1', 2: '0' }],
             ['{0:}:',   { 0: '0' }],

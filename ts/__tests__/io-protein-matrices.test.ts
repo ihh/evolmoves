@@ -49,14 +49,14 @@ function checkValidQMatrix(json: any, atol = 1e-6) {
 
 describe('built-in protein matrices', () => {
     for (const name of ALL) {
-        it(`builds a valid Q matrix for ${name}`, () => {
+        it(`builds a valid Q matrix for ${name}`, async () => {
             const json = buildBuiltInMatrix(name);
             checkValidQMatrix(json);
             expect(json.alphabet).toBe('arndcqeghilkmfpstwyv');
         });
     }
 
-    it('applyEmpiricalFrequencies rebuilds a valid Q with the new π', () => {
+    it('applyEmpiricalFrequencies rebuilds a valid Q with the new π', async () => {
         const base = buildBuiltInMatrix('wag');
         // Simulate empirical frequencies (slightly biased away from defaults)
         const empirical = new Array(20).fill(1 / 20);
@@ -73,14 +73,14 @@ describe('built-in protein matrices', () => {
         }
     });
 
-    it('Dayhoff fixture has the expected π_a (matching PAML dat/dayhoff.dat)', () => {
+    it('Dayhoff fixture has the expected π_a (matching PAML dat/dayhoff.dat)', async () => {
         // PAML's Dayhoff π[0] = 0.087127 (Ala).  After we re-emit as JSON
         // the equilibrium freq for "a" should match.
         const json = buildBuiltInMatrix('dayhoff');
         expect(json.rootprob['a']).toBeCloseTo(0.087127, 6);
     });
 
-    it('WAG fixture has the expected π_a (matching PAML dat/wag.dat)', () => {
+    it('WAG fixture has the expected π_a (matching PAML dat/wag.dat)', async () => {
         const json = buildBuiltInMatrix('wag');
         expect(json.rootprob['a']).toBeCloseTo(0.0866279, 6);
     });

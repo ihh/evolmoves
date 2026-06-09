@@ -28,7 +28,7 @@ function dnaTkfParams(): TKF92Params {
 }
 
 describe('cigartree round-trip', () => {
-    it('parsed MSA → cigarTree → history preserves tree, branches, seqs, alignments', () => {
+    it('parsed MSA → cigarTree → history preserves tree, branches, seqs, alignments', async () => {
         const original = parseTreeAndMSA(
             '((a:0.3,b:0.2)e:0.1,(c:0.25,d:0.15)f:0.1)g;',
             new Map([
@@ -80,7 +80,7 @@ describe('cigartree round-trip', () => {
         }
     });
 
-    it('simulated history → cigarTree → history yields the same target log-likelihood', () => {
+    it('simulated history → cigarTree → history yields the same target log-likelihood', async () => {
         const params = dnaTkfParams();
         const { tree, branchLengths, nodeNames } = parseNewick('((a:0.3,b:0.2)e:0.1,(c:0.25,d:0.15)f:0.1)g;');
         const nameToNode = new Map<string, number>();
@@ -91,7 +91,7 @@ describe('cigartree round-trip', () => {
             { nameToNode, nodeToName }, params);
         const ct = historyToCigarTree(original, undefined, dnaAlphabet);
         const restored = cigarTreeToHistory(ct, dnaAlphabet);
-        const logL = makeTKFLogLikelihood(params);
-        expect(logL(restored)).toBeCloseTo(logL(original), 9);
+        const logL = await makeTKFLogLikelihood(params);
+        expect(await logL(restored)).toBeCloseTo(await logL(original), 9);
     });
 });

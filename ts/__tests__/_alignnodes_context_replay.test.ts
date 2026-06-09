@@ -47,7 +47,7 @@ function selectMove(rng: any, w: Weights): string {
 }
 
 describe('Deg-iter context-replay diagnostic', () => {
-    test('capture a deg-iter AS call, replay, inspect log_h1 vs log_h2 inputs', () => {
+    test('capture a deg-iter AS call, replay, inspect log_h1 vs log_h2 inputs', async () => {
         const fixPath = path.join(__dirname, '..', '..', 'experiments', 'oracle', 'fixtures', 'cases',
             'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json');
         const c = JSON.parse(fs.readFileSync(fixPath, 'utf8'));
@@ -65,7 +65,7 @@ describe('Deg-iter context-replay diagnostic', () => {
 
         // Pass 1: find a forward AS call with nDeg=1 and large rewindLogHR_F.
         let target: any = null;
-        runMCMC(h0, {
+        await runMCMC(h0, {
             seed: SEED, numIterations: 500, params,
             moveWeights, subtreeExpansionProb: 0.6, bandWidth: Infinity,
             thinning: 1, burnIn: 0, logScaleBound: 0.5,
@@ -183,7 +183,7 @@ describe('Deg-iter context-replay diagnostic', () => {
             // (We need the guideMSA: use BuildMSA of target.h_pre as a stand-in;
             // at K=Infinity the envelope is inert.)
             const guideMSA = BuildMSA(target.h_pre);
-            const [, , , h_mx_iter] = SplitAndAlign(
+            const [, , , h_mx_iter] = await SplitAndAlign(
                 rng2 as any, l, m, n, x,
                 history_prime, history_x, sampledPaths.get(l, n)!,
                 l_lm, l_mx, guideMSA, Infinity, null, params,
@@ -203,7 +203,7 @@ describe('Deg-iter context-replay diagnostic', () => {
         console.log(`  vs target.breakdown.orderedLeaves=${target.breakdown.orderedLeaves.join(',')}, expected rootNode (peripheral not in orderedLeaves)`);
         const nodes3 = new Set(GetTreeNodes(subtree3)); nodes3.add(root3);
         const fLeaves3_copy = [...fLeaves3];  // AlignSubtree mutates the leaf array
-        const [h_prime, , ] = AlignSubtree(rng3 as any, nodes3, root3, fLeaves3_copy, target.h_pre, Infinity, params);
+        const [h_prime, , ] = await AlignSubtree(rng3 as any, nodes3, root3, fLeaves3_copy, target.h_pre, Infinity, params);
 
         // Now peel h_prime with reversed leaves and find its deg iter's h^0_R.
         const revLeaves = [...fLeaves3].reverse();
@@ -298,7 +298,7 @@ describe('Deg-iter context-replay diagnostic', () => {
         const guidepair_h2 = StatePathToPairAlign(jhmm, psi_mx_init);
 
         // (a) log_h2_F = density at h^0_F (the kernel's current formula):
-        const log_h2_F = logAlignNodesProb(
+        const log_h2_F = await logAlignNodesProb(
             fwdM, fwdX, fwdH0, psi_mx_init, guidepair_h2, Infinity, null, params,
         );
         console.log(`  log_h2_F = logAlignNodesProb at fwd h^0    = ${log_h2_F.toFixed(6)}`);
@@ -340,7 +340,7 @@ describe('Deg-iter context-replay diagnostic', () => {
         const historyFlatR_with_RC = AddBranch(fwdM, fwdX, historyFlatR, history_x_C, lmx_RC, a_RC_hprime);
         console.log(`  historyFlatR with (R,C) tree=[${[...historyFlatR_with_RC.tree].sort().join(' ')}]`);
 
-        const log_h1_R_eq = logAlignNodesProb(
+        const log_h1_R_eq = await logAlignNodesProb(
             fwdM, fwdX, historyFlatR_with_RC, psi_mx_init, guidepair_h2, Infinity, null, params,
         );
         console.log(`  log_h1_R (density at rev's historyFlat+RC) = ${log_h1_R_eq.toFixed(6)}`);
@@ -353,7 +353,7 @@ describe('Deg-iter context-replay diagnostic', () => {
         // rev's historyFlat + (R,C) which we used above.
         // The alignment for (R, C) in this constructed state doesn't matter (DeleteBranch removes it).
         const historyFlatF_with_RC = AddBranch(fwdM, fwdX, historyFlat, history_x_C, lmx_RC, a_RC_orig);
-        const log_h2_F_proposed_fix = logAlignNodesProb(
+        const log_h2_F_proposed_fix = await logAlignNodesProb(
             fwdM, fwdX, historyFlatF_with_RC, psi_mx_init, guidepair_h2, Infinity, null, params,
         );
         console.log(`\n  CANDIDATE FIX: log_h2_F using historyFlat+RC instead of h^0 = ${log_h2_F_proposed_fix.toFixed(6)}`);

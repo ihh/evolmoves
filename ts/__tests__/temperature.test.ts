@@ -30,7 +30,7 @@ function dnaParams(lambda: number, mu: number, r: number, temperature?: number):
 }
 
 describe('Temperature: T = 1 sanity', () => {
-    it('TKF92JointPairHMM transitions and emissions match untempered (T=1 vs default)', () => {
+    it('TKF92JointPairHMM transitions and emissions match untempered (T=1 vs default)', async () => {
         const t = 0.5;
         const a = new TKF92JointPairHMM(dnaParams(0.05, 0.07, 0.3), t);
         const b = new TKF92JointPairHMM(dnaParams(0.05, 0.07, 0.3, 1), t);
@@ -47,7 +47,7 @@ describe('Temperature: T = 1 sanity', () => {
     // cond pair HMM class no longer exists; the TKF92 triad is now built
     // directly from TKF91 base + r-correction).
 
-    it('tkf92RootLengthLogProb at T=1 matches untempered', () => {
+    it('tkf92RootLengthLogProb at T=1 matches untempered', async () => {
         const indel = { lambda: 0.05, mu: 0.07, r: 0.3 };
         for (const L of [0, 1, 2, 5, 10]) {
             const untempered = tkf92RootLengthLogProb(L, indel);
@@ -56,7 +56,7 @@ describe('Temperature: T = 1 sanity', () => {
         }
     });
 
-    it('tkf92RegularizedSingletLogProb at T=1 matches untempered', () => {
+    it('tkf92RegularizedSingletLogProb at T=1 matches untempered', async () => {
         const indel = { lambda: 0.05, mu: 0.07, r: 0.3 };
         for (const L of [0, 1, 2, 5]) {
             expect(tkf92RegularizedSingletLogProb(L, indel, 1)).toBe(
@@ -64,7 +64,7 @@ describe('Temperature: T = 1 sanity', () => {
         }
     });
 
-    it('makeTKFLogLikelihood at T=1 matches untempered on a simulated history', () => {
+    it('makeTKFLogLikelihood at T=1 matches untempered on a simulated history', async () => {
         const params = dnaParams(0.05, 0.07, 0.3);
         const paramsT1 = dnaParams(0.05, 0.07, 0.3, 1);
         const { tree, branchLengths, nodeNames } = parseNewick('((a:0.3,b:0.2)e:0.1,(c:0.25,d:0.15)f:0.1)g;');
@@ -74,14 +74,14 @@ describe('Temperature: T = 1 sanity', () => {
         const rootNode = nameToNode.get('g')!;
         const h = SimulateHistory(seededRNG(2026), tree, branchLengths, rootNode,
             { nameToNode, nodeToName }, params);
-        const llUntempered = makeTKFLogLikelihood(params)(h);
-        const llT1 = makeTKFLogLikelihood(paramsT1)(h);
+        const llUntempered = await makeTKFLogLikelihood(params)(h);
+        const llT1 = await makeTKFLogLikelihood(paramsT1)(h);
         expect(llT1).toBe(llUntempered);
     });
 });
 
 describe('Temperature: T > 1 flattens the HMM', () => {
-    it('TKF92JointPairHMM at T=4 has flatter row entries than at T=1', () => {
+    it('TKF92JointPairHMM at T=4 has flatter row entries than at T=1', async () => {
         const t = 0.5;
         const cold = new TKF92JointPairHMM(dnaParams(0.05, 0.07, 0.3, 1), t).getLogTransitionMatrix().map(row => row.map(Math.exp));
         const hot = new TKF92JointPairHMM(dnaParams(0.05, 0.07, 0.3, 4), t).getLogTransitionMatrix().map(row => row.map(Math.exp));
@@ -99,7 +99,7 @@ describe('Temperature: T > 1 flattens the HMM', () => {
         expect(hotVar).toBeLessThan(coldVar);
     });
 
-    it('TriadHMM T[SS][ID] grows with temperature, raising per-call escape probability', () => {
+    it('TriadHMM T[SS][ID] grows with temperature, raising per-call escape probability', async () => {
         const t = 0.5;
         function buildTriad(temp: number) {
             return new TriadHMM(dnaParams(0.05, 0.07, 0.3, temp), t, t);

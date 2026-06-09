@@ -15,7 +15,7 @@ import { bionj } from '../fsa/bionj';
  */
 
 describe('BioNJ', () => {
-  it('recovers a cherry-grouped 4-taxon balanced topology', () => {
+  it('recovers a cherry-grouped 4-taxon balanced topology', async () => {
     // Tree: ((A:0.1, B:0.1):0.2, (C:0.1, D:0.1):0.2)
     // Leaf-leaf distances under additive metric:
     //   d(A,B) = 0.2, d(C,D) = 0.2
@@ -71,7 +71,7 @@ describe('BioNJ', () => {
     expect(tree.has(makeBranchKey(leafD, cNeighbour!))).toBe(true);
   });
 
-  it('produces non-negative branch lengths on random distance matrices', () => {
+  it('produces non-negative branch lengths on random distance matrices', async () => {
     // A random symmetric matrix with non-negative entries (not necessarily
     // additive): just checks BioNJ doesn't crash and clips negatives.
     const n = 6;

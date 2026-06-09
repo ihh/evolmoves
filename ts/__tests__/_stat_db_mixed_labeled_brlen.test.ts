@@ -214,7 +214,7 @@ function reportDB(
 }
 
 describe('Mixed-move DB with per-move-type labeling AND branch-length binning', () => {
-    it('reports both (topo,align) and (topo,align,blbin) projections', () => {
+    it('reports both (topo,align) and (topo,align,blbin) projections', async () => {
         const c = JSON.parse(fs.readFileSync(
             path.join(FIXTURE_ROOT,
                 'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1_target.json'),
@@ -240,7 +240,7 @@ describe('Mixed-move DB with per-move-type labeling AND branch-length binning', 
 
         const seed = 20260523;
         const numIter = 100000;
-        const result = runMCMC(h0, {
+        const result = await runMCMC(h0, {
             seed,
             numIterations: numIter,
             params,

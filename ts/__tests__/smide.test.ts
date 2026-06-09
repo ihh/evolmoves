@@ -100,12 +100,12 @@ describe('SMIDE HMM Tests', () => {
       hmm = createTestHMM();
     });
 
-    test('should initialize with correct alphabet and state count', () => {
+    test('should initialize with correct alphabet and state count', async () => {
       expect(hmm.getAlphabet()).toEqual(alphabet);
       expect(hmm.getNumStates()).toBe(5);
     });
 
-    test('should return correct state type function', () => {
+    test('should return correct state type function', async () => {
       const stateTypeFunc = hmm.getStateTypeFunction();
       expect(stateTypeFunc(SmideStateIndex.SmideStateS)).toBe(PairHMMStateType.StateTypeS);
       expect(stateTypeFunc(SmideStateIndex.SmideStateM)).toBe(PairHMMStateType.StateTypeM);
@@ -114,7 +114,7 @@ describe('SMIDE HMM Tests', () => {
       expect(stateTypeFunc(SmideStateIndex.SmideStateE)).toBe(PairHMMStateType.StateTypeE);
     });
 
-    test('should return correct log emission function', () => {
+    test('should return correct log emission function', async () => {
       const logEmit = hmm.getLogEmissionFunction();
       // Log emission: 0 for emit, -Infinity for not emit; for stochastic emit,
       // a log probability < 0.
@@ -133,14 +133,14 @@ describe('SMIDE HMM Tests', () => {
       expect(logEmit(SmideStateIndex.SmideStateD, 0, 0)).toBe(-Infinity);
     });
 
-    test('should get and set log transition matrix entries', () => {
+    test('should get and set log transition matrix entries', async () => {
       expect(hmm.getLogTransitionMatrix()[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateM]).toBeCloseTo(Math.log(0.97), 12);
 
       hmm.setLogTransitionMatrixEntry(SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateM, Math.log(0.5));
       expect(hmm.getLogTransitionMatrix()[SmideStateIndex.SmideStateS][SmideStateIndex.SmideStateM]).toBeCloseTo(Math.log(0.5), 12);
     });
 
-    test('should get and set log substitution matrix', () => {
+    test('should get and set log substitution matrix', async () => {
       const subMatrix = hmm.getLogSubstitutionMatrix();
       expect(subMatrix[0][0]).toBeCloseTo(Math.log(0.1), 12);
       expect(subMatrix[0][1]).toBe(-Infinity);
@@ -149,7 +149,7 @@ describe('SMIDE HMM Tests', () => {
       expect(hmm.getLogSubstitutionMatrix()[0][1]).toBeCloseTo(Math.log(0.2), 12);
     });
 
-    test('should get and set log insertion/deletion probabilities', () => {
+    test('should get and set log insertion/deletion probabilities', async () => {
       const insLog = hmm.getLogInsertionProbabilities();
       const delLog = hmm.getLogDeletionProbabilities();
 
@@ -164,7 +164,7 @@ describe('SMIDE HMM Tests', () => {
       expect(hmm.getLogDeletionProbabilities()[0]).toBeCloseTo(Math.log(0.6), 12);
     });
 
-    test('should validate matrix dimensions', () => {
+    test('should validate matrix dimensions', async () => {
       expect(() => hmm.setLogSubstitutionMatrix([[0]])).toThrow('Invalid substitution matrix dimensions');
       expect(() => hmm.setLogInsertionProbabilities([0])).toThrow('Invalid insertion probabilities length');
       expect(() => hmm.setLogDeletionProbabilities([0])).toThrow('Invalid deletion probabilities length');
@@ -172,7 +172,7 @@ describe('SMIDE HMM Tests', () => {
   });
 
   describe('ComposeSmideStatePaths', () => {
-    test('should compose simple paths correctly', () => {
+    test('should compose simple paths correctly', async () => {
       const path1 = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateE];
       const path2 = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateE];
       const composed = ComposeSmideStatePaths(path1, path2);
@@ -184,7 +184,7 @@ describe('SMIDE HMM Tests', () => {
       ]);
     });
 
-    test('should handle insertions in second path', () => {
+    test('should handle insertions in second path', async () => {
       const path1 = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateE];
       const path2 = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateI, SmideStateIndex.SmideStateE];
       const composed = ComposeSmideStatePaths(path1, path2);
@@ -198,7 +198,7 @@ describe('SMIDE HMM Tests', () => {
       ]);
     });
 
-    test('should handle deletions in first path', () => {
+    test('should handle deletions in first path', async () => {
       const path1 = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateD, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateE];
       const path2 = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateE];
       const composed = ComposeSmideStatePaths(path1, path2);
@@ -211,7 +211,7 @@ describe('SMIDE HMM Tests', () => {
       ]);
     });
 
-    test('should handle complex composition', () => {
+    test('should handle complex composition', async () => {
       const path1 = [
         SmideStateIndex.SmideStateS,
         SmideStateIndex.SmideStateM,
@@ -240,7 +240,7 @@ describe('SMIDE HMM Tests', () => {
   });
 
   describe('MostProbableStatePath', () => {
-    test('should convert perfect alignment to match states', () => {
+    test('should convert perfect alignment to match states', async () => {
       const alignment = new PairwiseAlignment([[0, 0], [1, 1], [2, 2]], 3, 3);
       const path = MostProbableStatePath(alignment, 3, 3);
       
@@ -253,7 +253,7 @@ describe('SMIDE HMM Tests', () => {
       ]);
     });
 
-    test('should handle insertions', () => {
+    test('should handle insertions', async () => {
       const alignment = new PairwiseAlignment([[0, 0], [1, 2]], 2, 3);
       const path = MostProbableStatePath(alignment, 2, 3);
       
@@ -266,7 +266,7 @@ describe('SMIDE HMM Tests', () => {
       ]);
     });
 
-    test('should handle deletions', () => {
+    test('should handle deletions', async () => {
       const alignment = new PairwiseAlignment([[0, 0], [2, 1]], 3, 2);
       const path = MostProbableStatePath(alignment, 3, 2);
       
@@ -279,7 +279,7 @@ describe('SMIDE HMM Tests', () => {
       ]);
     });
 
-    test('should handle trailing insertions and deletions', () => {
+    test('should handle trailing insertions and deletions', async () => {
       const alignment = new PairwiseAlignment([[0, 0]], 2, 3);
       const path = MostProbableStatePath(alignment, 2, 3);
       
@@ -301,7 +301,7 @@ describe('SMIDE HMM Tests', () => {
       hmm = createTestHMM();
     });
 
-    test('should compute forward probabilities for simple case', () => {
+    test('should compute forward probabilities for simple case', async () => {
       // Test sequences: A->A (should have high probability path)
       const seqX = [0]; // A
       const seqY = [0]; // A
@@ -320,7 +320,7 @@ describe('SMIDE HMM Tests', () => {
       expect(matrix.getLogF(0, -1, SmideStateIndex.SmideStateM)).toBe(-Infinity);
     });
 
-    test('should compute correct forward probability for A->A alignment', () => {
+    test('should compute correct forward probability for A->A alignment', async () => {
       // Simple case: A aligns to A
       const seqX = [0]; // A
       const seqY = [0]; // A
@@ -339,7 +339,7 @@ describe('SMIDE HMM Tests', () => {
       expect(logForward).toBeLessThan(0); // Should be a log probability (≤ 0)
     });
 
-    test('should compute forward probability for purine-purine alignment', () => {
+    test('should compute forward probability for purine-purine alignment', async () => {
       // Test A->G alignment (allowed purine transition)
       const seqX = [0]; // A
       const seqY = [2]; // G
@@ -354,7 +354,7 @@ describe('SMIDE HMM Tests', () => {
       expect(logForward).toBeLessThan(0);
     });
 
-    test('should have lower probability for purine-pyrimidine alignment', () => {
+    test('should have lower probability for purine-pyrimidine alignment', async () => {
       // Test A->C alignment (forbidden transition)
       const seqX = [0]; // A
       const seqY = [1]; // C
@@ -368,7 +368,7 @@ describe('SMIDE HMM Tests', () => {
       expect(logForward).toBeLessThan(-5); // Should be much lower probability
     });
 
-    test('should perform stochastic traceback correctly', () => {
+    test('should perform stochastic traceback correctly', async () => {
       // Create a simple case where there's clearly one best path
       const seqX = [0, 2]; // A, G (purines)
       const seqY = [0, 2]; // A, G (purines)
@@ -395,7 +395,7 @@ describe('SMIDE HMM Tests', () => {
       expect(result.logProb).toBeGreaterThan(-Infinity);
     });
 
-    test('should handle boundary conditions in traceback', () => {
+    test('should handle boundary conditions in traceback', async () => {
       // Single position case
       const seqX = [0]; // A
       const seqY = [0]; // A
@@ -416,7 +416,7 @@ describe('SMIDE HMM Tests', () => {
       ]);
     });
 
-    test('should throw error for out of bounds setLogF', () => {
+    test('should throw error for out of bounds setLogF', async () => {
       const seqX = [0];
       const seqY = [0];
       const profileX = createLogProfile(seqX);
@@ -430,7 +430,7 @@ describe('SMIDE HMM Tests', () => {
       }).toThrow('Out of bounds');
     });
 
-    test('should calculate specific forward probability manually', () => {
+    test('should calculate specific forward probability manually', async () => {
       // Test case: single A->A alignment
       // Manual calculation for verification
       const seqX = [0]; // A
@@ -453,7 +453,7 @@ describe('SMIDE HMM Tests', () => {
       expect(logFMatch).toBeCloseTo(Math.log(0.97 * 0.1 / (0.25*0.25)), 5);
     });
 
-    test('should handle longer sequences with mixed purines/pyrimidines', () => {
+    test('should handle longer sequences with mixed purines/pyrimidines', async () => {
       // Test: AG -> AG (purine-purine alignments)
       const seqX = [0, 2]; // A, G
       const seqY = [0, 2]; // A, G
@@ -577,7 +577,7 @@ describe('SMIDE HMM Tests', () => {
       return internal + logInsTotal;
     }
 
-    it('both empty: log Forward = log_trans[S → E]', () => {
+    it('both empty: log Forward = log_trans[S → E]', async () => {
       const hmm = createTestHMM();
       const x: LogProfile = [];
       const y: LogProfile = [];
@@ -587,7 +587,7 @@ describe('SMIDE HMM Tests', () => {
       expect(fwd.getLogForward()).toBeCloseTo(expected, 12);
     });
 
-    it('empty descendant: log Forward = D-cascade + logDelTotal', () => {
+    it('empty descendant: log Forward = D-cascade + logDelTotal', async () => {
       const hmm = createTestHMM();
       const x: LogProfile = createLogProfile([0, 1, 0]); // syms A, C, A
       const y: LogProfile = [];
@@ -600,7 +600,7 @@ describe('SMIDE HMM Tests', () => {
       expect(fwd.getLogF(x.length, 0, SmideStateIndex.SmideStateI)).toBe(-Infinity);
     });
 
-    it('empty ancestor: log Forward = I-cascade + logInsTotal', () => {
+    it('empty ancestor: log Forward = I-cascade + logInsTotal', async () => {
       const hmm = createTestHMM();
       const x: LogProfile = [];
       const y: LogProfile = createLogProfile([2, 3]); // syms G, T
@@ -615,7 +615,7 @@ describe('SMIDE HMM Tests', () => {
   });
 
   describe('TransposeSmideStatePath', () => {
-    it('should correctly reverse time by flipping Insert and Delete states', () => {
+    it('should correctly reverse time by flipping Insert and Delete states', async () => {
       const originalPath: SmideStatePath = [
         SmideStateIndex.SmideStateS,
         SmideStateIndex.SmideStateM,
@@ -642,13 +642,13 @@ describe('SMIDE HMM Tests', () => {
       expect(reversedPath).toEqual(expectedReversed);
     });
 
-    it('should handle path with only Start and End states', () => {
+    it('should handle path with only Start and End states', async () => {
       const path: SmideStatePath = [SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateE];
       const reversed = TransposeSmideStatePath(path);
       expect(reversed).toEqual(path);
     });
 
-    it('should handle path with only Match states', () => {
+    it('should handle path with only Match states', async () => {
       const path: SmideStatePath = [
         SmideStateIndex.SmideStateS,
         SmideStateIndex.SmideStateM,
@@ -659,7 +659,7 @@ describe('SMIDE HMM Tests', () => {
       expect(reversed).toEqual(path);
     });
 
-    it('should be its own inverse', () => {
+    it('should be its own inverse', async () => {
       const originalPath: SmideStatePath = [
         SmideStateIndex.SmideStateS,
         SmideStateIndex.SmideStateI,
@@ -688,7 +688,7 @@ describe('SMIDE HMM Tests', () => {
       [[2, 0, 1, 3, 2, 0, 1, 1], [3, 1, 0, 2, 2, 0, 1]],
     ];
     for (const [seqX, seqY] of cases) {
-      it(`matches the full matrix likelihood for |x|=${seqX.length}, |y|=${seqY.length}`, () => {
+      it(`matches the full matrix likelihood for |x|=${seqX.length}, |y|=${seqY.length}`, async () => {
         const x = createLogProfile(seqX);
         const y = createLogProfile(seqY);
         const env = FullEnvelope(seqX.length, seqY.length, hmm.getNumStates());
@@ -755,17 +755,17 @@ describe('SMIDE HMM Tests', () => {
       }
     };
 
-    it('budget=Infinity (single base case): draws π with probability exp(logProb)', () => {
+    it('budget=Infinity (single base case): draws π with probability exp(logProb)', async () => {
       const rng = mersenneTwisterRNG(20260605);
       assertSelfConsistent(sample(() => smideForwardTracebackLinearSpace(hmm, x, y, env, rng, Infinity)));
     });
 
-    it('budget=1 (maximal M/D-cut recursion): draws π with probability exp(logProb)', () => {
+    it('budget=1 (maximal M/D-cut recursion): draws π with probability exp(logProb)', async () => {
       const rng = mersenneTwisterRNG(20260606);
       assertSelfConsistent(sample(() => smideForwardTracebackLinearSpace(hmm, x, y, env, rng, 1)));
     });
 
-    it('matches the full-matrix traceback: same path-determined logProb and same distribution', () => {
+    it('matches the full-matrix traceback: same path-determined logProb and same distribution', async () => {
       const rngFull = mersenneTwisterRNG(101);
       const rngLin = mersenneTwisterRNG(202);
       const full = sample(() => matrix.traceback(rngFull));
@@ -792,7 +792,7 @@ describe('SMIDE HMM Tests', () => {
       expect(chi2 / dof).toBeLessThan(3);
     });
 
-    it('orients the longer axis onto rows (Ly > Lx ⇒ transpose path): matches the full-matrix traceback', () => {
+    it('orients the longer axis onto rows (Ly > Lx ⇒ transpose path): matches the full-matrix traceback', async () => {
       // Ancestor shorter than descendant ⇒ the sampler transposes the HMM
       // (swapping the asymmetric I/D lanes), samples on (y, x), and maps the
       // path back.  It must still match the untransposed full-matrix traceback
@@ -832,7 +832,7 @@ describe('SMIDE HMM Tests', () => {
       expect(chi2 / dof).toBeLessThan(3);
     });
 
-    it('SmideForwardMatrix.traceback dispatches to the linear-space sampler under a finite budget', () => {
+    it('SmideForwardMatrix.traceback dispatches to the linear-space sampler under a finite budget', async () => {
       const rng = mersenneTwisterRNG(505);
       const s = sample(() => matrix.traceback(rng, { memoryBudget: 4 }));
       assertSelfConsistent(s);

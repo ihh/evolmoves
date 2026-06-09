@@ -55,7 +55,7 @@ const PFAM_MU     = 0.0303;
 const PFAM_R      = 0.651;
 
 describe('FSA Forward-Backward on TKF92 joint pair HMM', () => {
-  it('logZ is finite and the match posteriors form a partial doubly-stochastic shape', () => {
+  it('logZ is finite and the match posteriors form a partial doubly-stochastic shape', async () => {
     const rng = mersenneTwisterRNG(20260608);
     const A = 4;
     const pi = [0.25, 0.25, 0.25, 0.25];
@@ -84,7 +84,7 @@ describe('FSA Forward-Backward on TKF92 joint pair HMM', () => {
     for (const s of colSum) expect(s).toBeLessThanOrEqual(1 + 1e-9);
   });
 
-  it('expected match-emission counts ΣW equal Σ_s N[s][M] (every match transition emits one match)', () => {
+  it('expected match-emission counts ΣW equal Σ_s N[s][M] (every match transition emits one match)', async () => {
     const rng = mersenneTwisterRNG(20260609);
     const A = 4;
     const pi = [0.3, 0.2, 0.3, 0.2];
@@ -103,7 +103,7 @@ describe('FSA Forward-Backward on TKF92 joint pair HMM', () => {
     expect(sumW).toBeCloseTo(sumNm, 9);
   });
 
-  it('two-FB-pass invariant: NR-on-τ does not decrease the logZ', () => {
+  it('two-FB-pass invariant: NR-on-τ does not decrease the logZ', async () => {
     const rng = mersenneTwisterRNG(20260610);
     const A = 4;
     const pi = [0.25, 0.25, 0.25, 0.25];
@@ -141,7 +141,7 @@ describe('FSA Forward-Backward on TKF92 joint pair HMM', () => {
     expect(nr.tau).toBeLessThan(1.0);
   });
 
-  it('linear-space FB matches dense FB outputs at f64 (small fixed-Lx-Ly case)', () => {
+  it('linear-space FB matches dense FB outputs at f64 (small fixed-Lx-Ly case)', async () => {
     // Force budget recursion: budgetCells = 4 · (Ly+1) makes most strips
     // < 4 rows tall, so the D&C cuts repeatedly.
     const rng = mersenneTwisterRNG(20260612);
@@ -173,7 +173,7 @@ describe('FSA Forward-Backward on TKF92 joint pair HMM', () => {
     }
   });
 
-  it('linear-space FB matches dense FB when Ly > Lx (orientation transpose)', () => {
+  it('linear-space FB matches dense FB when Ly > Lx (orientation transpose)', async () => {
     const rng = mersenneTwisterRNG(20260613);
     const A = 4;
     const pi = [0.25, 0.25, 0.25, 0.25];
@@ -202,7 +202,7 @@ describe('FSA Forward-Backward on TKF92 joint pair HMM', () => {
     }
   });
 
-  it('linear-space FB with budgetCells=Infinity degenerates to a single base case (== dense)', () => {
+  it('linear-space FB with budgetCells=Infinity degenerates to a single base case (== dense)', async () => {
     const rng = mersenneTwisterRNG(20260614);
     const A = 4;
     const pi = [0.25, 0.25, 0.25, 0.25];
@@ -222,7 +222,7 @@ describe('FSA Forward-Backward on TKF92 joint pair HMM', () => {
     }
   });
 
-  it('threshold reporting is identical between dense and linear-space FB', () => {
+  it('threshold reporting is identical between dense and linear-space FB', async () => {
     // The FSA-paper threshold convention: matchPost filters by `threshold`;
     // W accumulates full posterior mass.  Both DP layouts must honour this.
     const rng = mersenneTwisterRNG(20260615);
@@ -253,7 +253,7 @@ describe('FSA Forward-Backward on TKF92 joint pair HMM', () => {
     }
   });
 
-  it('identical sequences at small τ have most match posterior on the diagonal', () => {
+  it('identical sequences at small τ have most match posterior on the diagonal', async () => {
     const rng = mersenneTwisterRNG(20260611);
     const A = 4;
     const pi = [0.25, 0.25, 0.25, 0.25];

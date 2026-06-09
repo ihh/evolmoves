@@ -8,13 +8,13 @@ import { NodeNameMap } from '../msa';
 
 describe('CIGAR Tree', () => {
   describe('encodeCigarString', () => {
-    test('should encode simple match alignment', () => {
+    test('should encode simple match alignment', async () => {
       const alignment = new PairwiseAlignment([[0, 0], [1, 1], [2, 2]], 3, 3);
       const cigar = encodeCigarString(alignment, 3, 3, 0, 1);
       expect(cigar).toBe('3M');
     });
 
-    test('should encode alignment with insertions', () => {
+    test('should encode alignment with insertions', async () => {
       // Parent: ABC (length 3), Child: ABXC (length 4)
       // Alignment: A-A, B-B, C-C (positions 0-0, 1-1, 2-3)
       const alignment = new PairwiseAlignment([[0, 0], [1, 1], [2, 3]], 3, 4);
@@ -22,7 +22,7 @@ describe('CIGAR Tree', () => {
       expect(cigar).toBe('2M1I1M');
     });
 
-    test('should encode alignment with deletions', () => {
+    test('should encode alignment with deletions', async () => {
       // Parent: ABXC (length 4), Child: ABC (length 3)
       // Alignment: A-A, B-B, C-C (positions 0-0, 1-1, 3-2)
       const alignment = new PairwiseAlignment([[0, 0], [1, 1], [3, 2]], 4, 3);
@@ -30,26 +30,26 @@ describe('CIGAR Tree', () => {
       expect(cigar).toBe('2M1D1M');
     });
 
-    test('should encode complex alignment with mixed operations', () => {
+    test('should encode complex alignment with mixed operations', async () => {
       // More complex alignment with multiple I/D/M operations
       const alignment = new PairwiseAlignment([[0, 1], [2, 3], [4, 4]], 5, 5);
       const cigar = encodeCigarString(alignment, 5, 5, 0, 1);
       expect(cigar).toBe('1I1M1I1D1M1D1M');
     });
 
-    test('should handle empty alignment (all insertions)', () => {
+    test('should handle empty alignment (all insertions)', async () => {
       const alignment = new PairwiseAlignment([], 0, 3);
       const cigar = encodeCigarString(alignment, 0, 3, 0, 1);
       expect(cigar).toBe('3I');
     });
 
-    test('should handle empty alignment (all deletions)', () => {
+    test('should handle empty alignment (all deletions)', async () => {
       const alignment = new PairwiseAlignment([], 3, 0);
       const cigar = encodeCigarString(alignment, 3, 0, 0, 1);
       expect(cigar).toBe('3D');
     });
 
-    test('should run-length encode consecutive operations', () => {
+    test('should run-length encode consecutive operations', async () => {
       // Multiple consecutive insertions and deletions
       const alignment = new PairwiseAlignment([[3, 0], [4, 1]], 5, 2);
       const cigar = encodeCigarString(alignment, 5, 2, 0, 1);
@@ -105,7 +105,7 @@ describe('CIGAR Tree', () => {
       alphabet = ['A', 'B', 'C', 'X'];
     });
 
-    test('should create CIGAR tree with root node', () => {
+    test('should create CIGAR tree with root node', async () => {
       const cigarTree = historyToCigarTree(simpleHistory, 0, alphabet);
       
       expect(cigarTree.id).toBe('root');
@@ -114,7 +114,7 @@ describe('CIGAR Tree', () => {
       expect(cigarTree.child).toHaveLength(1);
     });
 
-    test('should encode child nodes with distance and CIGAR', () => {
+    test('should encode child nodes with distance and CIGAR', async () => {
       const cigarTree = historyToCigarTree(simpleHistory, 0, alphabet);
       
       const child1 = cigarTree.child[0];
@@ -132,7 +132,7 @@ describe('CIGAR Tree', () => {
       expect(child2.child).toBeUndefined(); // Leaf node has no children
     });
 
-    test('should work without alphabet (no sequences)', () => {
+    test('should work without alphabet (no sequences)', async () => {
       const cigarTree = historyToCigarTree(simpleHistory, 0);
       
       expect(cigarTree.id).toBe('root');
@@ -143,7 +143,7 @@ describe('CIGAR Tree', () => {
       expect(child1.sequence).toBeUndefined();
     });
 
-    test('should work without node names', () => {
+    test('should work without node names', async () => {
       const historyNoNames = {
         ...simpleHistory,
         nodeName: { nodeToName: new Map(), nameToNode: new Map() }
@@ -156,7 +156,7 @@ describe('CIGAR Tree', () => {
       expect(cigarTree.sequence).toBe('ABC');
     });
 
-    test('should default to largest node as root', () => {
+    test('should default to largest node as root', async () => {
       const cigarTree = historyToCigarTree(simpleHistory, undefined, alphabet);
       
       // Should use node 2 (largest) as root
@@ -164,7 +164,7 @@ describe('CIGAR Tree', () => {
       expect(cigarTree.cigar).toBe('3I'); // Root encoding
     });
 
-    test('should throw error for empty tree', () => {
+    test('should throw error for empty tree', async () => {
       const emptyHistory: History = {
         tree: new Set(),
         branchLength: new Map(),
@@ -177,7 +177,7 @@ describe('CIGAR Tree', () => {
       expect(() => historyToCigarTree(emptyHistory)).toThrow('Empty tree');
     });
 
-    test('should handle single node tree', () => {
+    test('should handle single node tree', async () => {
       const singleNodeHistory: History = {
         tree: new Set(),
         branchLength: new Map(),
@@ -197,7 +197,7 @@ describe('CIGAR Tree', () => {
       expect(cigarTree.child).toBeUndefined();
     });
 
-    test('should handle tree with multiple children', () => {
+    test('should handle tree with multiple children', async () => {
       // Create a tree with root 0 and two children 1, 2
       const tree = new Set([makeBranchKey(0, 1), makeBranchKey(0, 2)]);
       

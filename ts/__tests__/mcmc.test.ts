@@ -66,7 +66,7 @@ describe('BranchPaths', () => {
         branchPaths = new BranchPaths();
     });
 
-    it('should handle basic get and set operations', () => {
+    it('should handle basic get and set operations', async () => {
         const path: SmideStatePath = stringToStatePath("SMIME");
         
         branchPaths.set(1, 2, path);
@@ -74,7 +74,7 @@ describe('BranchPaths', () => {
         expect(branchPaths.has(1, 2)).toBe(true);
     });
 
-    it('should handle ancestor/descendant label flipping', () => {
+    it('should handle ancestor/descendant label flipping', async () => {
         const originalPath: SmideStatePath = stringToStatePath("SMIDE");
         const expectedReversed: SmideStatePath = stringToStatePath("SMDIE");
         
@@ -88,7 +88,7 @@ describe('BranchPaths', () => {
         expect(branchPaths.get(1, 3)).toEqual(expectedReversed);
     });
 
-    it('should provide consistent key-based access', () => {
+    it('should provide consistent key-based access', async () => {
         const path: SmideStatePath = stringToStatePath("SME");
         
         branchPaths.set(1, 2, path);
@@ -96,7 +96,7 @@ describe('BranchPaths', () => {
         expect(branchPaths.has(1, 2)).toBe(true);
     });
 
-    it('should handle deletion operations', () => {
+    it('should handle deletion operations', async () => {
         const path: SmideStatePath = stringToStatePath("SE");
         
         branchPaths.set(1, 2, path);
@@ -109,7 +109,7 @@ describe('BranchPaths', () => {
 });
 
 describe('isBranchPathsConsistentWithSeqLen', () => {
-    it('should validate consistent branch paths', () => {
+    it('should validate consistent branch paths', async () => {
         const branchPaths = new BranchPaths();
         const seqLen = new Map([[1, 2], [2, 3]]);
         const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
@@ -121,7 +121,7 @@ describe('isBranchPathsConsistentWithSeqLen', () => {
         expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(true);
     });
 
-    it('should reject inconsistent ancestor length', () => {
+    it('should reject inconsistent ancestor length', async () => {
         const branchPaths = new BranchPaths();
         const seqLen = new Map([[1, 3], [2, 2]]); // ancestor should have length 3
         const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
@@ -133,7 +133,7 @@ describe('isBranchPathsConsistentWithSeqLen', () => {
         expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(false);
     });
 
-    it('should reject inconsistent descendant length', () => {
+    it('should reject inconsistent descendant length', async () => {
         const branchPaths = new BranchPaths();
         const seqLen = new Map([[1, 2], [2, 4]]); // descendant should have length 4
         const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
@@ -145,7 +145,7 @@ describe('isBranchPathsConsistentWithSeqLen', () => {
         expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(false);
     });
 
-    it('should handle paths with deletions', () => {
+    it('should handle paths with deletions', async () => {
         const branchPaths = new BranchPaths();
         const seqLen = new Map([[1, 3], [2, 2]]);
         const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
@@ -157,7 +157,7 @@ describe('isBranchPathsConsistentWithSeqLen', () => {
         expect(isBranchPathsConsistentWithSeqLen(branchPaths, tree, seqLen)).toBe(true);
     });
 
-    it('should reject missing sequence lengths', () => {
+    it('should reject missing sequence lengths', async () => {
         const branchPaths = new BranchPaths();
         const seqLen = new Map([[1, 2]]); // missing length for node 2
         const tree = new Set<BranchKey>([makeBranchKey(1, 2)]);
@@ -180,7 +180,7 @@ describe('SampleSubtree', () => {
         };
     };
     
-    it('samples a subtree from a given tree', () => {
+    it('samples a subtree from a given tree', async () => {
         const history = mockHistory();
         const rng = mockRNG();
         const p = 0.5; // probability of expansion
@@ -205,7 +205,7 @@ describe('SampleSubtree', () => {
         }
     });
 
-    it('expands subtree with higher probability', () => {
+    it('expands subtree with higher probability', async () => {
         const history = mockHistory();
         const rng1 = mockRNG();
         const rng2 = mockRNG();
@@ -413,7 +413,7 @@ describe ('MCMC kernel moves', () => {
     const [H_abcdefg, l_fm, H_m] = MergeBranches(f, m, e, H_abcdefgm);
 
     // Test that H_abcdefg is the expected History
-    it('constructs test history H_abcdefg and valid intermediate histories', () => {
+    it('constructs test history H_abcdefg and valid intermediate histories', async () => {
         expect(isValidHistory(H_abcdefgmxyz)).toBe(true);
         expect(isValidHistory(H_abcdefgm)).toBe(true);
         expect(isValidHistory(H_abcdefg)).toBe(true);
@@ -435,7 +435,7 @@ describe ('MCMC kernel moves', () => {
     const ef_subtree = new Set<BranchKey>([ef_key]);
     const SMIMME_path = stringToStatePath("SMIMME");
     const tkfParams = mockTKF92Params();
-    it('samples correct path on branch e-f of H_abcdefg', () => {
+    it('samples correct path on branch e-f of H_abcdefg', async () => {
         const rng = mockRNG();
         const [paths, logP] = SamplePaths(rng, ef_subtree, e, H_abcdefg, tkfParams);
         expect(paths.size).toBe(1);
@@ -444,7 +444,7 @@ describe ('MCMC kernel moves', () => {
     });
 
     // Test logSampledPathsProb for the SamplePaths example yields the same log-probability as returned by SamplePaths
-    it('computes correct log probability for SamplePaths', () => {
+    it('computes correct log probability for SamplePaths', async () => {
         const paths = new BranchPaths();
         paths.set(e, f, SMIMME_path);
         const logP = logSampledPathsProb(ef_subtree, e, H_abcdefg, paths, tkfParams);
@@ -470,7 +470,7 @@ describe ('MCMC kernel moves', () => {
 
     const expectedSampleMidpointLogProb = -Math.log(1 + trans[MM][MD] * trans[MD][MM] / (trans[MM][Dm] * trans[Dm][MM]));
 
-    it('samples midpoint m on branch f-e of H_abcdefg', () => {
+    it('samples midpoint m on branch f-e of H_abcdefg', async () => {
         const rng = mockRNG();
         const [phi_fm, phi_me, H_m, logProb] = SampleMidpoint(rng, f, m, e, H_abcdefg, SMDMME_path, 0.99, tkfParams);
 
@@ -488,7 +488,7 @@ describe ('MCMC kernel moves', () => {
     });
 
     // Test logSampledMidpointPathProb for the SampleMidpoint example yields the same log-probability as returned by SampleMidpoint
-    it('computes correct log probability for sampled midpoint', () => {
+    it('computes correct log probability for sampled midpoint', async () => {
         const rng = mockRNG();
         const [phi_fm, phi_me, H_m, logProb] = SampleMidpoint(rng, f, m, e, H_abcdefg, SMDMME_path, 0.99, tkfParams);
         const computedLogProb = logSampledMidpointPathProb(f, m, e, H_m, SMDMME_path, phi_fm, phi_me, tkfParams);
@@ -504,7 +504,7 @@ describe ('MCMC kernel moves', () => {
     });
 
     // Test logSampledMidpointAlignProb for the SampleMidpoint example yields a log-probability close to the log-probability returned by SampleMidpoint
-    it('computes correct log probability for sampled midpoint pair', () => {
+    it('computes correct log probability for sampled midpoint pair', async () => {
         const rng = mockRNG();
         const [phi_fm, phi_me, H_m, logProb] = SampleMidpoint(rng, f, m, e, H_abcdefg, SMDMME_path, 0.99, tkfParams);
         
@@ -521,10 +521,10 @@ describe ('MCMC kernel moves', () => {
     });
 
     // Test AlignNodes (aligning H_xyz via x to H_abcdefgm via m) produces valid history and finite log-probability
-    it('aligns H_xyz via x to H_abcdefgm via m using AlignNodes', () => {
+    it('aligns H_xyz via x to H_abcdefgm via m using AlignNodes', async () => {
         const rng = mockRNG();
         const a_mx = H_abcdefgmxyz.pairwise.get(m, x)!;
-        const [phi_mx, h_result, logProb] = AlignNodes(
+        const [phi_mx, h_result, logProb] = await AlignNodes(
             rng, m, x, H_abcdefgm, H_xyz, 1.0, a_mx, Infinity, null, tkfParams
         );
         expect(isValidHistory(h_result, {logWarnings: true})).toBe(true);
@@ -534,21 +534,21 @@ describe ('MCMC kernel moves', () => {
     });
 
     // Test logAlignNodesProb for the AlignNodes example yields the same log-probability as returned by AlignNodes
-    it('computes correct log probability for AlignNodes', () => {
+    it('computes correct log probability for AlignNodes', async () => {
         const rng = mockRNG();
         const a_mx = H_abcdefgmxyz.pairwise.get(m, x)!;
-        const [phi_mx, h_result, logProb] = AlignNodes(
+        const [phi_mx, h_result, logProb] = await AlignNodes(
             rng, m, x, H_abcdefgm, H_xyz, 1.0, a_mx, Infinity, null, tkfParams
         );
-        const computedLogProb = logAlignNodesProb(m, x, h_result, phi_mx, a_mx, Infinity, null, tkfParams);
+        const computedLogProb = await logAlignNodesProb(m, x, h_result, phi_mx, a_mx, Infinity, null, tkfParams);
         expect(computedLogProb).toBeCloseTo(logProb, 9);
     });
 
     // Test SplitAndAlign (splitting branch f-e of H_abcdefg, then aligning m to x)
-    it('performs SplitAndAlign on branch f-e of H_abcdefg', () => {
+    it('performs SplitAndAlign on branch f-e of H_abcdefg', async () => {
         const rng = mockRNG();
         const guideMSA = BuildMSA(H_abcdefgmxyz);
-        const [phi_lm, phi_mn, phi_mx, h_result, logProb] = SplitAndAlign(
+        const [phi_lm, phi_mn, phi_mx, h_result, logProb] = await SplitAndAlign(
             rng, f, m, e, x, H_abcdefg, H_xyz, SMDMME_path, 0.99, 1.0, guideMSA, Infinity, null, tkfParams
         );
         expect(isValidHistory(h_result, {logWarnings: true})).toBe(true);
@@ -558,10 +558,10 @@ describe ('MCMC kernel moves', () => {
 
     // Test logSplitAndAlignProb for the SplitAndAlign example
     // Verify the midpoint and alignment probability components separately
-    it('computes correct log probability for SplitAndAlign', () => {
+    it('computes correct log probability for SplitAndAlign', async () => {
         const rng = mockRNG();
         const guideMSA = BuildMSA(H_abcdefgmxyz);
-        const [phi_lm, phi_mn, phi_mx, h_result, logProb] = SplitAndAlign(
+        const [phi_lm, phi_mn, phi_mx, h_result, logProb] = await SplitAndAlign(
             rng, f, m, e, x, H_abcdefg, H_xyz, SMDMME_path, 0.99, 1.0, guideMSA, Infinity, null, tkfParams
         );
         // Verify the midpoint probability component matches
@@ -576,7 +576,7 @@ describe ('MCMC kernel moves', () => {
         expect(logMidProb).toBeCloseTo(expectedSampleMidpointLogProb, 5);
         // Verify the alignment probability component
         const a_mx = h_result.pairwise.get(m, x)!;
-        const logAlignProb = logAlignNodesProb(m, x, h_result, phi_mx, a_mx, Infinity, null, tkfParams);
+        const logAlignProb = await logAlignNodesProb(m, x, h_result, phi_mx, a_mx, Infinity, null, tkfParams);
         expect(Number.isFinite(logAlignProb)).toBe(true);
         expect(logAlignProb).toBeLessThanOrEqual(0);
         // Combined probability should be finite and negative
@@ -586,13 +586,13 @@ describe ('MCMC kernel moves', () => {
     });
 
     // Test makeTKFLogLikelihood computes finite, negative log-likelihood
-    it('computes finite log-likelihood for mock history', () => {
-        const logLikelihood = makeTKFLogLikelihood(tkfParams);
-        const ll = logLikelihood(H_abcdefgmxyz);
+    it('computes finite log-likelihood for mock history', async () => {
+        const logLikelihood = await makeTKFLogLikelihood(tkfParams);
+        const ll = await logLikelihood(H_abcdefgmxyz);
         expect(Number.isFinite(ll)).toBe(true);
         expect(ll).toBeLessThan(0);
         // Also test on the simpler history
-        const ll2 = logLikelihood(H_abcdefg);
+        const ll2 = await logLikelihood(H_abcdefg);
         expect(Number.isFinite(ll2)).toBe(true);
         expect(ll2).toBeLessThan(0);
     });
@@ -600,14 +600,14 @@ describe ('MCMC kernel moves', () => {
     // Test AlignSubtree on H_abcdefgmxyz
     // Subtree {g,f,m,x,y,z} has branches g-f,f-m,m-x,x-y,x-z
     // Subtree leaves (degree 1, not root) are y and z
-    it('performs AlignSubtree on subtree {g,f,m,x,y,z}', () => {
+    it('performs AlignSubtree on subtree {g,f,m,x,y,z}', async () => {
         const rng = mockRNG();
         const g = H_abcdefgmxyz.nodeName.nameToNode.get('g')!;
         const y = H_abcdefgmxyz.nodeName.nameToNode.get('y')!;
         const z = H_abcdefgmxyz.nodeName.nameToNode.get('z')!;
         const nodesToRealign = new Set([g, f, m, x, y, z]);
         const orderedLeaves = [y, z];
-        const [h_result, logHastingsRatio] = AlignSubtree(
+        const [h_result, logHastingsRatio] = await AlignSubtree(
             rng, nodesToRealign, g, orderedLeaves, H_abcdefgmxyz, Infinity, tkfParams
         );
         expect(isValidHistory(h_result, {logWarnings: true})).toBe(true);
@@ -617,13 +617,13 @@ describe ('MCMC kernel moves', () => {
     });
 
     // Test PruneGraft where ((d,c)e)m is pruned and regrafted onto m-x
-    it('performs PruneGraft: prune (d,c)e from m, regraft onto m-x', () => {
+    it('performs PruneGraft: prune (d,c)e from m, regraft onto m-x', async () => {
         const rng = mockRNG();
         const d = H_abcdefgmxyz.nodeName.nameToNode.get('d')!;
         const c = H_abcdefgmxyz.nodeName.nameToNode.get('c')!;
         // ((x,k)j)i = ((d,c)e)m, so i=m, j=e, x=d (the pruned node)
         // attachment branch l-n = m-x, l_lm=0.6, l_mx=0.3
-        const { h_prime, logHastingsRatio } = PruneGraft(
+        const { h_prime, logHastingsRatio } = await PruneGraft(
             rng, m, e, d, m, x, H_abcdefgmxyz, 0.6, 0.3, tkfParams
         );
         expect(isValidHistory(h_prime, {logWarnings: true})).toBe(true);
@@ -631,14 +631,14 @@ describe ('MCMC kernel moves', () => {
     });
 
     // Test PruneGraftAlign where ((z,y)x)m is pruned and regrafted onto f-b
-    it('performs PruneGraftAlign: prune (z,y)x from m, regraft onto f-b', () => {
+    it('performs PruneGraftAlign: prune (z,y)x from m, regraft onto f-b', async () => {
         const rng = mockRNG();
         const b = H_abcdefgmxyz.nodeName.nameToNode.get('b')!;
         const y = H_abcdefgmxyz.nodeName.nameToNode.get('y')!;
         const z = H_abcdefgmxyz.nodeName.nameToNode.get('z')!;
         // ((x,k)j)i = ((z,y)x)m, so i=m, j=x, x=z (the pruned node)
         // attachment branch l-n = f-b, l_lm=0.9, l_mx=0.3
-        const { h_prime, logHastingsRatio } = PruneGraftAlign(
+        const { h_prime, logHastingsRatio } = await PruneGraftAlign(
             rng, m, x, z, f, b, H_abcdefgmxyz, 0.9, 0.3, Infinity, tkfParams
         );
         expect(isValidHistory(h_prime, {logWarnings: true})).toBe(true);

@@ -14,7 +14,7 @@ import {
 } from '../io/writers';
 
 describe('renderBeastLog (Tracer-compatible)', () => {
-    it('emits header + tab-delimited rows', () => {
+    it('emits header + tab-delimited rows', async () => {
         const out = renderBeastLog({
             columns: ['posterior', 'tree.height'],
             rows: [
@@ -28,7 +28,7 @@ describe('renderBeastLog (Tracer-compatible)', () => {
         expect(lines[2]).toBe('1000\t-1230.1\t0.14');
     });
 
-    it('emits NA for non-finite values and prepends banner lines as comments', () => {
+    it('emits NA for non-finite values and prepends banner lines as comments', async () => {
         const out = renderBeastLog({
             banner: ['EvolMoves v1.0 trace', 'seed=42'],
             columns: ['x'],
@@ -46,7 +46,7 @@ describe('renderBeastLog (Tracer-compatible)', () => {
 });
 
 describe('renderTreeAnnotatorNexus', () => {
-    it('emits NEXUS TREES block with TRANSLATE and per-sample tree statements', () => {
+    it('emits NEXUS TREES block with TRANSLATE and per-sample tree statements', async () => {
         const out = renderTreeAnnotatorNexus({
             trees: [
                 { state: 0, newick: '((A:0.1,B:0.2):0.05,C:0.3)' },
@@ -68,7 +68,7 @@ describe('renderTreeAnnotatorNexus', () => {
         expect(out).toContain('END;');
     });
 
-    it('falls back to TREE_<i> labels when no state index is given', () => {
+    it('falls back to TREE_<i> labels when no state index is given', async () => {
         const out = renderTreeAnnotatorNexus({
             trees: [{ newick: '(A:0.1,B:0.2)' }],
         });
@@ -77,7 +77,7 @@ describe('renderTreeAnnotatorNexus', () => {
 });
 
 describe('renderBaliPhyMAP', () => {
-    it('emits FASTA + side-car TSV', () => {
+    it('emits FASTA + side-car TSV', async () => {
         const out = renderBaliPhyMAP({
             rows: [
                 { name: 'A', sequence: 'ACGT-ACG' },
@@ -94,7 +94,7 @@ describe('renderBaliPhyMAP', () => {
         expect(tsvLines[4]).toBe('3\t0.500000');
     });
 
-    it('wraps long FASTA lines', () => {
+    it('wraps long FASTA lines', async () => {
         const out = renderBaliPhyMAP({
             rows: [{ name: 'A', sequence: 'A'.repeat(120) }],
             reliabilities: new Array(120).fill(1.0),
@@ -109,7 +109,7 @@ describe('renderBaliPhyMAP', () => {
 });
 
 describe('renderMrBayesT and renderMrBayesP', () => {
-    it('renders a NEXUS trees file with translate and gen.NNN tree lines', () => {
+    it('renders a NEXUS trees file with translate and gen.NNN tree lines', async () => {
         const out = renderMrBayesT({
             samples: [
                 { generation: 0, newick: '(A:0.1,B:0.2)' },
@@ -124,7 +124,7 @@ describe('renderMrBayesT and renderMrBayesP', () => {
         expect(out).toContain('end;');
     });
 
-    it('renders a parameter trace with Gen + per-column values', () => {
+    it('renders a parameter trace with Gen + per-column values', async () => {
         const out = renderMrBayesP({
             columns: ['LnL', 'kappa'],
             rows: [

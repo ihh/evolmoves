@@ -78,7 +78,7 @@ function historyKey(h: History): string {
 // ============================================================
 
 describe('SampleRootLength', () => {
-    it('respects the kappa cutoff: P(L=0) ≈ 1 - λ/μ', () => {
+    it('respects the kappa cutoff: P(L=0) ≈ 1 - λ/μ', async () => {
         const params = dnaParams({ lambda: 0.05, mu: 0.10, r: 0.5 });
         const rng = mersenneTwisterRNG(42);
         const N = 20000;
@@ -90,7 +90,7 @@ describe('SampleRootLength', () => {
         expect(Math.abs(empiricalZeroFrac - expectedZeroFrac)).toBeLessThan(0.014);
     });
 
-    it('matches the analytic geometric tail mean for L > 0', () => {
+    it('matches the analytic geometric tail mean for L > 0', async () => {
         // P(L = k | L > 0) = ν^{k-1}(1-ν), so E[L | L > 0] = 1/(1-ν).
         const params = dnaParams({ lambda: 0.05, mu: 0.06, r: 0.5 });
         const rng = mersenneTwisterRNG(123);
@@ -110,7 +110,7 @@ describe('SampleRootLength', () => {
         expect(Math.abs(empiricalMean - expectedMean)).toBeLessThan(1.0);
     });
 
-    it('rejects parameters outside the TKF92 admissible region', () => {
+    it('rejects parameters outside the TKF92 admissible region', async () => {
         const ok = dnaParams({ lambda: 0.05, mu: 0.10 });
         const rng = seededRNG(1);
         // lambda >= mu must throw at simulation time, not silently re-scale.
@@ -125,14 +125,14 @@ describe('SampleRootLength', () => {
 // ============================================================
 
 describe('SampleEqmSequence', () => {
-    it('returns a sequence of the requested length', () => {
+    it('returns a sequence of the requested length', async () => {
         const eqm = [0.25, 0.25, 0.25, 0.25];
         const rng = seededRNG(7);
         expect(SampleEqmSequence(rng, 0, eqm)).toEqual([]);
         expect(SampleEqmSequence(rng, 17, eqm).length).toBe(17);
     });
 
-    it('marginal frequencies converge to the equilibrium', () => {
+    it('marginal frequencies converge to the equilibrium', async () => {
         const eqm = [0.4, 0.3, 0.2, 0.1];
         const rng = mersenneTwisterRNG(99);
         const seq = SampleEqmSequence(rng, 50000, eqm);
@@ -150,7 +150,7 @@ describe('SampleEqmSequence', () => {
 // ============================================================
 
 describe('ForwardSampleBranch', () => {
-    it('degenerates to the identity transducer at ℓ=0 with r=0', () => {
+    it('degenerates to the identity transducer at ℓ=0 with r=0', async () => {
         // At ℓ=0 the substitution matrix is the identity; with r=0 the
         // joint HMM has only S→M / M→M / M→E transitions when sampling
         // conditional on consuming the ancestor.  Descendant must equal
@@ -169,7 +169,7 @@ describe('ForwardSampleBranch', () => {
         expect(statePath.length - 2).toBe(ancestor.length); // # M states
     });
 
-    it('descendant length equals the path’s M+I count', () => {
+    it('descendant length equals the path’s M+I count', async () => {
         const params = dnaParams({ lambda: 0.02, mu: 0.04, r: 0.5 });
         const rng = mersenneTwisterRNG(2025);
         const ancestor = SampleEqmSequence(rng, 25, params.sub.getEqmProbs());
@@ -183,7 +183,7 @@ describe('ForwardSampleBranch', () => {
         }
     });
 
-    it('mean descendant length grows reasonably with branch length', () => {
+    it('mean descendant length grows reasonably with branch length', async () => {
         // Sanity-only test: longer branches should not systematically shrink
         // the descendant.  We don’t pin the analytic mean here because our
         // cursor-restricted step-wise sampler is a myopic approximation; we
@@ -308,7 +308,7 @@ describe('SimulateHistory', () => {
         return { tree, branchLengths, nodeName, root };
     }
 
-    it('produces a structurally valid history', () => {
+    it('produces a structurally valid history', async () => {
         const params = dnaParams({ lambda: 0.02, mu: 0.025, r: 0.4 });
         const { tree, branchLengths, nodeName, root } = fourLeafTree();
         const rng = seededRNG(2024);
@@ -320,7 +320,7 @@ describe('SimulateHistory', () => {
         expect(seqLeaves).toEqual(leafNames);
     });
 
-    it('produces deterministic output with the same seed', () => {
+    it('produces deterministic output with the same seed', async () => {
         const params = dnaParams({ lambda: 0.02, mu: 0.025, r: 0.4 });
         const { tree, branchLengths, nodeName, root } = fourLeafTree();
         const h1 = SimulateHistory(seededRNG(31337), tree, branchLengths, root, nodeName, params);
@@ -339,15 +339,15 @@ describe('SimulateHistory', () => {
         expect(divergent).toBeGreaterThan(0);
     });
 
-    it('yields a finite, non-positive log-likelihood under makeTKFLogLikelihood', () => {
+    it('yields a finite, non-positive log-likelihood under makeTKFLogLikelihood', async () => {
         const params = dnaParams({ lambda: 0.02, mu: 0.025, r: 0.4 });
         const { tree, branchLengths, nodeName, root } = fourLeafTree();
-        const logL = makeTKFLogLikelihood(params);
+        const logL = await makeTKFLogLikelihood(params);
         // Several seeds in case any one happens to draw an empty root sequence.
         let nonTrivial = 0;
         for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
             const h = SimulateHistory(seededRNG(seed), tree, branchLengths, root, nodeName, params);
-            const ll = logL(h);
+            const ll = await logL(h);
             expect(Number.isFinite(ll)).toBe(true);
             // Likelihood is a product of probabilities ≤ 1, so ≤ 0 modulo
             // numerical noise (small positive values are acceptable for the
@@ -358,7 +358,7 @@ describe('SimulateHistory', () => {
         expect(nonTrivial).toBeGreaterThan(0);
     });
 
-    it('records consistent sequence lengths and pairwise alignment endpoints', () => {
+    it('records consistent sequence lengths and pairwise alignment endpoints', async () => {
         const params = dnaParams({ lambda: 0.02, mu: 0.025, r: 0.4 });
         const { tree, branchLengths, nodeName, root } = fourLeafTree();
         const rng = seededRNG(8675309);

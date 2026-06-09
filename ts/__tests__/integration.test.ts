@@ -64,7 +64,7 @@ function historiesAreEqual(h1: History, h2: History): boolean {
 }
 
 /** Attempt an AlignSubtree move on a history */
-function tryAlignSubtreeMove(
+async function tryAlignSubtreeMove(
     rng: RandomNumberGenerator,
     history: History,
     params: TKF92Params
@@ -82,7 +82,7 @@ function tryAlignSubtreeMove(
         const nodes = new Set(GetTreeNodes(subtree));
         nodes.add(rootNode);
 
-        const [proposed, logHR] = AlignSubtree(
+        const [proposed, logHR] = await AlignSubtree(
             rng, nodes, rootNode, filteredLeaves, history, Infinity, params
         );
 
@@ -105,7 +105,7 @@ function tryAlignSubtreeMove(
 describe('Integration tests', () => {
 
     // Test 1: Parse Stockholm → run MCMC moves → validate
-    it('parses Stockholm file and runs MCMC moves producing valid histories', () => {
+    it('parses Stockholm file and runs MCMC moves producing valid histories', async () => {
         const stkContent = fs.readFileSync(
             path.join(__dirname, '__data__', 'test.stk'), 'utf-8'
         );
@@ -119,7 +119,7 @@ describe('Integration tests', () => {
         let current = history;
         let successfulMoves = 0;
         for (let i = 0; i < 10; i++) {
-            const result = tryAlignSubtreeMove(rng, current, params);
+            const result = await tryAlignSubtreeMove(rng, current, params);
             if (result.accepted || result.history !== current) {
                 expect(isValidHistory(result.history, { logWarnings: true })).toBe(true);
                 successfulMoves++;
@@ -130,7 +130,7 @@ describe('Integration tests', () => {
     }, 30000);
 
     // Test 2: Round-trip serialization
-    it('round-trips history through Stockholm format', () => {
+    it('round-trips history through Stockholm format', async () => {
         const { params, alphabet } = dnaTKFParams();
         const history = parseTreeAndMSA(
             '((a:1,(b:1,(c:1,d:1)e:1)f:1)g;',
@@ -160,7 +160,7 @@ describe('Integration tests', () => {
     });
 
     // Test 3: MCMC chain validity - every accepted state is valid
-    it('runs a 20-step AlignSubtree chain with all states valid', () => {
+    it('runs a 20-step AlignSubtree chain with all states valid', async () => {
         const { params, alphabet } = dnaTKFParams();
         const history = parseTreeAndMSA(
             '((a:1,(b:1,(c:1,d:1)e:0.01)f:1)g;',
@@ -181,7 +181,7 @@ describe('Integration tests', () => {
         let accepted = 0;
 
         for (let step = 0; step < 20; step++) {
-            const result = tryAlignSubtreeMove(rng, current, params);
+            const result = await tryAlignSubtreeMove(rng, current, params);
             expect(isValidHistory(result.history, { logWarnings: true })).toBe(true);
             if (result.accepted) accepted++;
             current = result.history;
@@ -194,7 +194,7 @@ describe('Integration tests', () => {
     }, 60000);
 
     // Test 4: Mixed-move chain with acceptance tracking
-    it('runs a mixed-move chain with validity checks', () => {
+    it('runs a mixed-move chain with validity checks', async () => {
         const { params, alphabet } = dnaTKFParams();
         const history = parseTreeAndMSA(
             '((a:1,(b:1,((y:1,z:1)x:1,(c:1,d:1)e:0.01)m:0.99)f:1)g;',
@@ -217,14 +217,14 @@ describe('Integration tests', () => {
         const rng = seededRNG(456);
         let current = history;
         const moveStats = { alignSubtree: { proposed: 0, accepted: 0 }, pruneGraft: { proposed: 0, accepted: 0 } };
-        const logLikelihood = makeTKFLogLikelihood(params);
+        const logLikelihood = await makeTKFLogLikelihood(params);
 
         for (let step = 0; step < 10; step++) {
             const moveType = rng() < 0.7 ? 'alignSubtree' : 'pruneGraft';
 
             if (moveType === 'alignSubtree') {
                 moveStats.alignSubtree.proposed++;
-                const result = tryAlignSubtreeMove(rng, current, params);
+                const result = await tryAlignSubtreeMove(rng, current, params);
                 expect(isValidHistory(result.history)).toBe(true);
                 if (result.accepted) {
                     moveStats.alignSubtree.accepted++;
@@ -266,7 +266,7 @@ describe('Integration tests', () => {
                 const k = neighbors[2];
 
                 try {
-                    const { h_prime, logHastingsRatio } = PruneGraft(
+                    const { h_prime, logHastingsRatio } = await PruneGraft(
                         rng, i, j, x, i, k, current, 0.5, 0.5, params
                     );
                     expect(isValidHistory(h_prime)).toBe(true);
@@ -289,7 +289,7 @@ describe('Integration tests', () => {
     }, 60000);
 
     // Test 5: Deterministic reproducibility with same seed
-    it('produces identical results with the same seed', () => {
+    it('produces identical results with the same seed', async () => {
         const { params, alphabet } = dnaTKFParams();
         const history = parseTreeAndMSA(
             '((a:1,(b:1,(c:1,d:1)e:1)f:1)g;',
@@ -309,7 +309,7 @@ describe('Integration tests', () => {
             const rng = seededRNG(seed);
             let current = history;
             for (let i = 0; i < 5; i++) {
-                const result = tryAlignSubtreeMove(rng, current, params);
+                const result = await tryAlignSubtreeMove(rng, current, params);
                 current = result.history;
             }
             return current;

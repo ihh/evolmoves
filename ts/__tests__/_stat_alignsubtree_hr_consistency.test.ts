@@ -63,7 +63,7 @@ function deriveOldBuggyTSLogHR(b: AlignSubtreeBreakdown): number {
 }
 
 describe('AlignSubtree H-R consistency vs LaTeX spec', () => {
-    it('reports kernel vs LaTeX-spec logHR for a sample of moves', () => {
+    it('reports kernel vs LaTeX-spec logHR for a sample of moves', async () => {
         // Larger λ/μ → longer expected sequences → meaningful logHR.
         // Branch lengths also bumped up to encourage non-trivial alignments.
         const params = dnaParams(0.5, 0.7, 0.5);
@@ -118,7 +118,7 @@ describe('AlignSubtree H-R consistency vs LaTeX spec', () => {
 
             let kernelResult;
             try {
-                kernelResult = AlignSubtree(
+                kernelResult = await AlignSubtree(
                     moveRng, nodesToRealign, subtreeRoot, filteredLeaves,
                     initial, /*bandWidth*/ 12, params,
                 );

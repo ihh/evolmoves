@@ -18,21 +18,21 @@ function col(entries: Record<number, number>): MSAColumn {
 }
 
 describe('columnKey canonicalisation', () => {
-  test('produces stable keys regardless of Map insertion order', () => {
+  test('produces stable keys regardless of Map insertion order', async () => {
     const c1: MSAColumn = new Map([[3 as Node, 0], [1, 0], [2, 0]]);
     const c2: MSAColumn = new Map([[1 as Node, 0], [2, 0], [3, 0]]);
     expect(columnKey(c1)).toBe(columnKey(c2));
   });
-  test('distinguishes different residue positions', () => {
+  test('distinguishes different residue positions', async () => {
     expect(columnKey(col({ 1: 0, 2: 0 }))).not.toBe(columnKey(col({ 1: 0, 2: 1 })));
   });
-  test('distinguishes different node sets', () => {
+  test('distinguishes different node sets', async () => {
     expect(columnKey(col({ 1: 0 }))).not.toBe(columnKey(col({ 2: 0 })));
   });
 });
 
 describe('buildColumnDAG basics', () => {
-  test('SOURCE and SINK sentinels exist', () => {
+  test('SOURCE and SINK sentinels exist', async () => {
     const m1: MSA = [col({ 1: 0, 2: 0 })];
     const dag = buildColumnDAG([m1]);
     expect(dag.nodes.has(SOURCE_KEY)).toBe(true);
@@ -40,7 +40,7 @@ describe('buildColumnDAG basics', () => {
     expect(dag.numSamples).toBe(1);
   });
 
-  test('weights normalise to count / K', () => {
+  test('weights normalise to count / K', async () => {
     // K = 3, one column appears in all 3, another in 1.
     const c_a = col({ 1: 0, 2: 0 });
     const c_b = col({ 1: 0, 2: 1 });
@@ -50,27 +50,27 @@ describe('buildColumnDAG basics', () => {
     expect(dag.nodes.get(columnKey(c_b))!.weight).toBeCloseTo(1 / 3, 10);
   });
 
-  test('SOURCE -> X if X contains position 0 of some leaf', () => {
+  test('SOURCE -> X if X contains position 0 of some leaf', async () => {
     const c0 = col({ 1: 0, 2: 0 });
     const dag = buildColumnDAG([[c0]]);
     expect(dag.successors.get(SOURCE_KEY)!.has(columnKey(c0))).toBe(true);
   });
 
-  test('X -> SINK if X contains last position of some leaf', () => {
+  test('X -> SINK if X contains last position of some leaf', async () => {
     // Single sample of two leaves length 1: only column is {1:0, 2:0}.
     const c0 = col({ 1: 0, 2: 0 });
     const dag = buildColumnDAG([[c0]]);
     expect(dag.successors.get(columnKey(c0))!.has(SINK_KEY)).toBe(true);
   });
 
-  test('edge X -> X\' added when X is observed immediately before X\' in some sample', () => {
+  test('edge X -> X\' added when X is observed immediately before X\' in some sample', async () => {
     const X  = col({ 1: 0, 2: 0 });
     const Xp = col({ 1: 1, 2: 1 });
     const dag = buildColumnDAG([[X, Xp]]);
     expect(dag.successors.get(columnKey(X))!.has(columnKey(Xp))).toBe(true);
   });
 
-  test('no edge between columns never observed adjacent in any sample', () => {
+  test('no edge between columns never observed adjacent in any sample', async () => {
     // Columns X and X' appear in separate samples, never consecutively, so
     // no edge X -> X' should exist.
     const X  = col({ 1: 0, 2: 0 });
@@ -79,7 +79,7 @@ describe('buildColumnDAG basics', () => {
     expect(dag.successors.get(columnKey(X))!.has(columnKey(Xp))).toBe(false);
   });
 
-  test('parallel observed edges are deduplicated', () => {
+  test('parallel observed edges are deduplicated', async () => {
     // The same X -> X' edge observed in two samples must collapse to a
     // single entry in the successor set.
     const X  = col({ 1: 0, 2: 0 });
@@ -93,7 +93,7 @@ describe('buildColumnDAG basics', () => {
 });
 
 describe('decodeConsensus — trivial input', () => {
-  test('all K samples identical -> consensus equals the sample, reliabilities all 1.0', () => {
+  test('all K samples identical -> consensus equals the sample, reliabilities all 1.0', async () => {
     // 3 leaves, alignment is 3 columns long, all matched.
     const m: MSA = [
       col({ 1: 0, 2: 0, 3: 0 }),
@@ -110,7 +110,7 @@ describe('decodeConsensus — trivial input', () => {
     expect(meaScore).toBeCloseTo(3.0, 10);
   });
 
-  test('empty input -> empty consensus, MEA score 0', () => {
+  test('empty input -> empty consensus, MEA score 0', async () => {
     const { consensus, columnReliabilities, meaScore } = decodeMEA([]);
     expect(consensus).toEqual([]);
     expect(columnReliabilities).toEqual([]);
@@ -134,7 +134,7 @@ describe('decodeConsensus — 2-leaf reduction matches Holmes & Durbin 1998', ()
   // has posterior 4/4 = 1.0 (appears in all four), (1,1) has 3/4 = 0.75,
   // and the gap columns of B have 1/4 = 0.25 each.  Optimum path is A:
   // score 1.0 + 0.75 = 1.75 vs B: 1.0 + 0.25 + 0.25 = 1.5.
-  test('picks the highest-weight path on a small mix', () => {
+  test('picks the highest-weight path on a small mix', async () => {
     const A: MSA = [
       col({ 1: 0, 2: 0 }),
       col({ 1: 1, 2: 1 }),
@@ -154,7 +154,7 @@ describe('decodeConsensus — 2-leaf reduction matches Holmes & Durbin 1998', ()
     expect(meaScore).toBeCloseTo(4 / 4 + 3 / 4, 10);
   });
 
-  test('hand-computed Holmes-Durbin 1998 grid: 2 leaves, both length 2, single sample', () => {
+  test('hand-computed Holmes-Durbin 1998 grid: 2 leaves, both length 2, single sample', async () => {
     // K = 1 sample: A as above (two matched columns).
     // Every column has weight 1/1 = 1.0.  Decoder MUST recover A exactly.
     const A: MSA = [
@@ -169,7 +169,7 @@ describe('decodeConsensus — 2-leaf reduction matches Holmes & Durbin 1998', ()
     expect(meaScore).toBe(2.0);
   });
 
-  test('selects matched columns over gap columns when both are sampled with equal frequency', () => {
+  test('selects matched columns over gap columns when both are sampled with equal frequency', async () => {
     // Equal weight on match vs gap path?  Both 1 sample each:
     //   A: (0,0) match, (1,1) match -- score 1+1 = 2
     //   C: (0,_) ins, (_,0) del, (1,1) match -- score 1+1+1 = 3
@@ -200,7 +200,7 @@ describe('decodeConsensus — 2-leaf reduction matches Holmes & Durbin 1998', ()
 });
 
 describe('decodeConsensus — multi-leaf', () => {
-  test('4-leaf consensus on identical samples', () => {
+  test('4-leaf consensus on identical samples', async () => {
     // 4 leaves, length 3.  All matched (no gaps).
     const m: MSA = [
       col({ 1: 0, 2: 0, 3: 0, 4: 0 }),
@@ -217,7 +217,7 @@ describe('decodeConsensus — multi-leaf', () => {
     expect(meaScore).toBeCloseTo(3.0, 10);
   });
 
-  test('4-leaf with a contested middle column produces a valid MSA', () => {
+  test('4-leaf with a contested middle column produces a valid MSA', async () => {
     // 4 leaves, length 3.  Two competing alignments for the middle column:
     //   m1: middle col = {1:1, 2:1, 3:1, 4:1}
     //   m2: middle col splits to gap layout
@@ -253,7 +253,7 @@ describe('decodeConsensus — multi-leaf', () => {
     }
   });
 
-  test('preserves all residues of each leaf', () => {
+  test('preserves all residues of each leaf', async () => {
     // For any consensus, the union of (node, pos) pairs across its columns
     // must cover every residue position 0..L-1 for each leaf seen in the
     // input.  (This holds for any valid MSA on those leaves.)
@@ -276,7 +276,7 @@ describe('decodeConsensus — multi-leaf', () => {
 });
 
 describe('buildColumnDAG / decodeConsensus separation', () => {
-  test('decodeConsensus can be called repeatedly on the same DAG without mutation', () => {
+  test('decodeConsensus can be called repeatedly on the same DAG without mutation', async () => {
     const m: MSA = [col({ 1: 0, 2: 0 }), col({ 1: 1, 2: 1 })];
     const dag = buildColumnDAG([m, m]);
     const r1 = decodeConsensus(dag);
@@ -286,7 +286,7 @@ describe('buildColumnDAG / decodeConsensus separation', () => {
     expect(columnKey(r1.consensus[0])).toBe(columnKey(r2.consensus[0]));
   });
 
-  test('mutating result MSA does not affect DAG-stored columns', () => {
+  test('mutating result MSA does not affect DAG-stored columns', async () => {
     const m: MSA = [col({ 1: 0, 2: 0 }), col({ 1: 1, 2: 1 })];
     const dag = buildColumnDAG([m]);
     const { consensus } = decodeConsensus(dag);

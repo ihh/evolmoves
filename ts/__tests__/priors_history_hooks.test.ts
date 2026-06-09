@@ -46,7 +46,7 @@ function hookTerm(name: string, slot: string, hr: number): LogTargetTerm {
 }
 
 describe('applyHistoryProposedHooks', () => {
-    test('no-op when no term defines the hook (same extra reference, logHR 0)', () => {
+    test('no-op when no term defines the hook (same extra reference, logHR 0)', async () => {
         const state = chainStateFromHistory(dummyHistory);
         const { extra, logHR } = applyHistoryProposedHooks(
             [noHookTerm('a'), noHookTerm('b')], state, dummyHistory, seededRNG(1));
@@ -66,7 +66,7 @@ describe('applyHistoryProposedHooks', () => {
         expect(state.extra.has('clock.rates')).toBe(false); // original untouched
     });
 
-    test('two terms: both patches applied, logHRs summed', () => {
+    test('two terms: both patches applied, logHRs summed', async () => {
         const state = chainStateFromHistory(dummyHistory);
         const { extra, logHR } = applyHistoryProposedHooks(
             [hookTerm('a', 'a.slot', -1), hookTerm('b', 'b.slot', -2)],
@@ -76,7 +76,7 @@ describe('applyHistoryProposedHooks', () => {
         expect(extra.has('b.slot')).toBe(true);
     });
 
-    test('walks terms in registration order (deterministic rng draws)', () => {
+    test('walks terms in registration order (deterministic rng draws)', async () => {
         // Reference draws from an independent generator with the same seed.
         const ref = seededRNG(42);
         const firstDraw = ref();

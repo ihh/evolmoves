@@ -85,7 +85,7 @@ function historyToKey(h: History, leafMap: Map<string, number>): string {
 }
 
 describe('Direct DB-violation diagnostic on AlignSubtree chain', () => {
-    it('records transition counts i→j, inspects DB at finite-N', () => {
+    it('records transition counts i→j, inspects DB at finite-N', async () => {
         const cTarget = JSON.parse(fs.readFileSync(
             path.join(FIXTURE_ROOT,
                 'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1_target.json'),
@@ -144,7 +144,7 @@ describe('Direct DB-violation diagnostic on AlignSubtree chain', () => {
             const nodes = new Set(GetTreeNodes(subtree));
             nodes.add(rootNode);
             try {
-                const [h_prime, logHR] = AlignSubtree(rng, nodes, rootNode, filtered, h, Infinity, params);
+                const [h_prime, logHR] = await AlignSubtree(rng, nodes, rootNode, filtered, h, Infinity, params);
                 if (isValidHistory(h_prime)) {
                     const proposedState = historyToKey(h_prime, leafMap);
                     const transitionKey = `${currentState}→${proposedState}`;

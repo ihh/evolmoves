@@ -52,12 +52,12 @@ function fourLeafTreeAndRoot() {
 // minutes — they used to stall the default `npm test` for 5–17 min).  Keep them
 // small; if you need statistical coverage of the ladder, add a `_stat_` test.
 describe('runReplicaMCMC', () => {
-    it('single-temperature replica matches runMCMC trace length / acceptance shape', () => {
+    it('single-temperature replica matches runMCMC trace length / acceptance shape', async () => {
         const params = dnaParams(0.05, 0.07, 0.3);
         const { tree, branchLengths, nodeName, rootNode } = fourLeafTreeAndRoot();
         const truthH = SimulateHistory(seededRNG(7), tree, branchLengths, rootNode, nodeName, params);
 
-        const result = runReplicaMCMC(truthH, {
+        const result = await runReplicaMCMC(truthH, {
             seed: 100,
             numIterations: 40,
             params,
@@ -75,12 +75,12 @@ describe('runReplicaMCMC', () => {
         expect(result.swapStats).toHaveLength(0);
     }, 30000);
 
-    it('multi-temperature replica swaps and accepts', () => {
+    it('multi-temperature replica swaps and accepts', async () => {
         const params = dnaParams(0.05, 0.07, 0.3);
         const { tree, branchLengths, nodeName, rootNode } = fourLeafTreeAndRoot();
         const truthH = SimulateHistory(seededRNG(7), tree, branchLengths, rootNode, nodeName, params);
 
-        const result = runReplicaMCMC(truthH, {
+        const result = await runReplicaMCMC(truthH, {
             seed: 200,
             numIterations: 80,
             params,
@@ -104,7 +104,7 @@ describe('runReplicaMCMC', () => {
         expect(coldAccept.proposed).toBeGreaterThan(0);
     }, 30000);
 
-    it('empty-history starting state: cold chain visits non-empty states via swaps', () => {
+    it('empty-history starting state: cold chain visits non-empty states via swaps', async () => {
         const params = dnaParams(0.05, 0.07, 0.3);
         const { tree, branchLengths, nodeName, rootNode } = fourLeafTreeAndRoot();
 
@@ -120,7 +120,7 @@ describe('runReplicaMCMC', () => {
         // eslint-disable-next-line no-console
         console.log(`Using seed=${seed} for empty truth.`);
 
-        const result = runReplicaMCMC(truthH, {
+        const result = await runReplicaMCMC(truthH, {
             seed: 300,
             numIterations: 120,
             params,

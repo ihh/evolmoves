@@ -27,7 +27,7 @@ function dnaParams(lambda: number, mu: number, r: number): TKF92Params {
 }
 
 describe('TKF91 log-space transition matrices', () => {
-    it('logJoint matches log(realJoint) at moderate t', () => {
+    it('logJoint matches log(realJoint) at moderate t', async () => {
         const probs = ComputeTKFProbs(dnaParams(0.05, 0.07, 0.5), 0.3);
         const real = buildTKF91JointMatrix(probs);
         const logM = buildTKF91JointMatrixLog(probs);
@@ -40,7 +40,7 @@ describe('TKF91 log-space transition matrices', () => {
         }
     });
 
-    it('logCond matches log(realCond) at moderate t', () => {
+    it('logCond matches log(realCond) at moderate t', async () => {
         const probs = ComputeTKFProbs(dnaParams(0.05, 0.07, 0.5), 0.3);
         const real = buildTKF91CondMatrix(probs);
         const logM = buildTKF91CondMatrixLog(probs);

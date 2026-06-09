@@ -2,31 +2,31 @@ import { Util, logSumExp, hypergeom2F1, logHypergeom2F1, sampleUniformSimplex } 
 import { seededRNG } from '../rng';
 
 describe('logSumExp', () => {
-  test('calculates log-sum-exp for positive numbers', () => {
+  test('calculates log-sum-exp for positive numbers', async () => {
     const arr = [1, 2, 3];
     const result = logSumExp(arr);
     expect(result).toBeCloseTo(Util.log(Util.exp(1) + Util.exp(2) + Util.exp(3)), 5);
   });
 
-  test('calculates log-sum-exp for negative numbers', () => {
+  test('calculates log-sum-exp for negative numbers', async () => {
     const arr = [-1, -2, -3];
     const result = logSumExp(arr);
     expect(result).toBeCloseTo(Util.log(Util.exp(-1) + Util.exp(-2) + Util.exp(-3)), 5);
   });
 
-  test('calculates log-sum-exp for an array with zeros', () => {
+  test('calculates log-sum-exp for an array with zeros', async () => {
     const arr = [0, 0, 0];
     const result = logSumExp(arr);
     expect(result).toBeCloseTo(Util.log(Util.exp(0) + Util.exp(0) + Util.exp(0)), 5);
   });
 
-  test('returns -Infinity for an empty array', () => {
+  test('returns -Infinity for an empty array', async () => {
     const arr: number[] = [];
     const result = logSumExp(arr);
     expect(result).toBe(-Infinity);
   });
 
-  test('calculates log-sum-exp for a single-element array', () => {
+  test('calculates log-sum-exp for a single-element array', async () => {
     const arr = [5];
     const result = logSumExp(arr);
     expect(result).toBeCloseTo(5, 5);
@@ -34,14 +34,14 @@ describe('logSumExp', () => {
 });
 
 describe('Hypergeometric 2F1', () => {
-  test('calculates hypergeometric function for small negative integers', () => {
+  test('calculates hypergeometric function for small negative integers', async () => {
     const i = 3, j = 2, z = 0.12345;
     const result = hypergeom2F1(-i, -j, 1, z);
     const expected = 1 + 3*2*z + 3*z*z;
     expect(result).toBeCloseTo(expected, 5);
   });
 
-  test('throws error for positive or noninteger args', () => {
+  test('throws error for positive or noninteger args', async () => {
     expect(() => hypergeom2F1(-1, 2, 1, 0.5)).toThrow();
     expect(() => hypergeom2F1(2, -1, 1, 0.5)).toThrow();
     expect(() => hypergeom2F1(2, 2, .3, 0.5)).toThrow();
@@ -49,14 +49,14 @@ describe('Hypergeometric 2F1', () => {
 });
 
 describe('Log of hypergeometric 2F1', () => {
-  test('calculates log of hypergeometric function for small negative integers', () => {
+  test('calculates log of hypergeometric function for small negative integers', async () => {
     const i = 3, j = 2, z = 0.12345;
     const result = logHypergeom2F1(-i, -j, 1, z);
     const expected = Util.log(1 + 3*2*z + 3*z*z);
     expect(result).toBeCloseTo(expected, 5);
   });
 
-  test('throws error for positive or noninteger args', () => {
+  test('throws error for positive or noninteger args', async () => {
     expect(() => hypergeom2F1(-1, 2, 1, 0.5)).toThrow();
     expect(() => hypergeom2F1(2, -1, 1, 0.5)).toThrow();
     expect(() => hypergeom2F1(2, 2, .3, 0.5)).toThrow();
@@ -64,7 +64,7 @@ describe('Log of hypergeometric 2F1', () => {
 });
 
 describe('sampleUniformSimplex', () => {
-  test('returns k non-negative values summing to T', () => {
+  test('returns k non-negative values summing to T', async () => {
     const rng = seededRNG(42);
     const k = 5;
     const T = 3.7;
@@ -75,7 +75,7 @@ describe('sampleUniformSimplex', () => {
     expect(sum).toBeCloseTo(T, 10);
   });
 
-  test('marginal mean of each coordinate ≈ T/k', () => {
+  test('marginal mean of each coordinate ≈ T/k', async () => {
     const rng = seededRNG(1234);
     const k = 4;
     const T = 1.0;
@@ -95,7 +95,7 @@ describe('sampleUniformSimplex', () => {
     }
   });
 
-  test('throws for invalid k or T', () => {
+  test('throws for invalid k or T', async () => {
     const rng = seededRNG(1);
     expect(() => sampleUniformSimplex(rng, 0, 1)).toThrow();
     expect(() => sampleUniformSimplex(rng, -1, 1)).toThrow();

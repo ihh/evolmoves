@@ -4,7 +4,7 @@
  *
  * Sample AlignNodes N times from a fixed input (m, x) with known
  * lengths.  For each unique output phi_mx, compare empirical
- * P_emp = count/N to claimed exp(logAlignNodesProb(...)) density.
+ * P_emp = count/N to claimed exp(await logAlignNodesProb(...)) density.
  *
  * If sampler matches calculator: χ² small.  Realized-vs-thy diff at
  * machine precision.
@@ -58,7 +58,7 @@ describe('AlignNodes Q-consistency, balanced vs unbalanced', () => {
         const exampleResults = new Map<string, { phi_mx: SmideStatePath }>();
         for (let i = 0; i < N; i++) {
             const rng = mersenneTwisterRNG(800000 + i);
-            const [phi_mx, , logProb] = AlignNodes(rng, M, X, hm_sub, hx_sub, l_mx_recovered, guidepair, Infinity, null, params);
+            const [phi_mx, , logProb] = await AlignNodes(rng, M, X, hm_sub, hx_sub, l_mx_recovered, guidepair, Infinity, null, params);
             const k = pathKey(phi_mx);
             empirical.set(k, (empirical.get(k) ?? 0) + 1);
             if (!exampleResults.has(k)) exampleResults.set(k, { phi_mx });
@@ -71,7 +71,7 @@ describe('AlignNodes Q-consistency, balanced vs unbalanced', () => {
         let sumThy = 0;
         for (const [k, n] of empirical) {
             const ex = exampleResults.get(k)!;
-            const logThy = logAlignNodesProb(M, X, h, ex.phi_mx, guidepair, Infinity, null, params);
+            const logThy = await logAlignNodesProb(M, X, h, ex.phi_mx, guidepair, Infinity, null, params);
             sumThy += Math.exp(logThy);
             rows.push({ n, logEmp: Math.log(n / N), logThy, diff: Math.log(n / N) - logThy, key: k });
         }
@@ -88,7 +88,7 @@ describe('AlignNodes Q-consistency, balanced vs unbalanced', () => {
         let maxRealDiff = 0;
         for (const [k, lps] of realizedLogProbs) {
             const ex = exampleResults.get(k)!;
-            const logThy = logAlignNodesProb(M, X, h, ex.phi_mx, guidepair, Infinity, null, params);
+            const logThy = await logAlignNodesProb(M, X, h, ex.phi_mx, guidepair, Infinity, null, params);
             for (const lp of lps) {
                 const d = Math.abs(lp - logThy);
                 if (d > maxRealDiff) maxRealDiff = d;
@@ -111,7 +111,7 @@ describe('AlignNodes Q-consistency, balanced vs unbalanced', () => {
         return { chi2, dof, maxRealDiff };
     }
 
-    it('AlignNodes Q-consistency: balanced vs unbalanced', () => {
+    it('AlignNodes Q-consistency: balanced vs unbalanced', async () => {
         const lambda = 0.08, mu = 0.11, r = 0.37;
         const N = 30000;
 

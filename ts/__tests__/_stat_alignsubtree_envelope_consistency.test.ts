@@ -50,7 +50,7 @@ interface StatResult {
 }
 
 describe('AlignSubtree envelope: bandWidth=K vs ∞ consistency on reachable cells', () => {
-    it('tvConditional is within MC noise after MH', () => {
+    it('tvConditional is within MC noise after MH', async () => {
         const stdout = execFileSync('npx', ['tsx', SCRIPT], {
             cwd: REPO_ROOT,
             encoding: 'utf8',

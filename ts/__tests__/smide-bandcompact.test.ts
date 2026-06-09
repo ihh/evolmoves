@@ -102,7 +102,7 @@ describe('SmideForwardBandCompact matches SmideForwardMatrix oracle', () => {
     compare(label, oracle, bc, Lx, Ly);
   });
 
-  test('full envelope (no staircase savings, must still match)', () => {
+  test('full envelope (no staircase savings, must still match)', async () => {
     const A = 4, Lx = 20, Ly = 18;
     const hmm = new TKF92JointPairHMM(makeParams(A), 0.3);
     const rng = seededRNG(4242);
@@ -115,7 +115,7 @@ describe('SmideForwardBandCompact matches SmideForwardMatrix oracle', () => {
     compare('full', oracle, bc, Lx, Ly);
   });
 
-  test('traceback matches oracle (identical path + logProb under same RNG)', () => {
+  test('traceback matches oracle (identical path + logProb under same RNG)', async () => {
     const A = 4, Lx = 50, Ly = 46, K = 6;
     const hmm = new TKF92JointPairHMM(makeParams(A), 0.35);
     const rng0 = seededRNG(123);
@@ -135,7 +135,7 @@ describe('SmideForwardBandCompact matches SmideForwardMatrix oracle', () => {
     }
   });
 
-  test('degenerate Ly=0 (all-delete) and Lx=0 (all-insert)', () => {
+  test('degenerate Ly=0 (all-delete) and Lx=0 (all-insert)', async () => {
     const A = 4;
     const hmm = new TKF92JointPairHMM(makeParams(A), 0.3);
     for (const [Lx, Ly] of [[7, 0], [0, 6], [0, 0]] as Array<[number, number]>) {

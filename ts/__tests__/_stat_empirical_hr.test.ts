@@ -213,7 +213,7 @@ describe('AlignNodes proposal density vs analytical (SMIDE-joint, two TS code pa
         const counts = new Map<string, number>();
         const reportedLog = new Map<string, number>();
         for (let i = 0; i < N; i++) {
-            const [phi, , logProb] = AlignNodes(
+            const [phi, , logProb] = await AlignNodes(
                 rng, a_node, b_node, hist_a, hist_b, lmx,
                 emptyGuide, Infinity, null, params,
             );

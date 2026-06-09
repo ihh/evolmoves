@@ -200,7 +200,7 @@ describe('MCMC vs oracle: AlignSubtree empirical π and detailed balance', () =>
             nodes.add(rootNode);
             const filteredCopy = filtered.slice();
             try {
-                const [h_prime, logHR] = AlignSubtree(rng, nodes, rootNode, filteredCopy, h, K, params);
+                const [h_prime, logHR] = await AlignSubtree(rng, nodes, rootNode, filteredCopy, h, K, params);
                 if (!isValidHistory(h_prime)) continue;
                 proposed_total++;
                 const proposedKey = historyToPartialOrderKey(h_prime, leafMap);

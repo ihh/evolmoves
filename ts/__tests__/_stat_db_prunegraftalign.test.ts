@@ -113,7 +113,7 @@ function stateKey(h: History, leafMap: Map<string, number>, leafSet: Set<number>
 }
 
 describe('DB diagnostic for PruneGraftAlign on 3-leaf 01v10v1', () => {
-    it('runs PruneGraftAlign-only chain, checks DB at top transition pairs', () => {
+    it('runs PruneGraftAlign-only chain, checks DB at top transition pairs', async () => {
         const c = JSON.parse(fs.readFileSync(
             path.join(FIXTURE_ROOT,
                 'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1_target.json'),
@@ -233,7 +233,7 @@ describe('DB diagnostic for PruneGraftAlign on 3-leaf 01v10v1', () => {
 
             attempted++;
             try {
-                const result = PruneGraftAlign(rng, i_node, j, x, l, n, h, l_lm, l_mx, Infinity, params);
+                const result = await PruneGraftAlign(rng, i_node, j, x, l, n, h, l_lm, l_mx, Infinity, params);
                 if (!isValidHistory(result.h_prime)) continue;
                 const proposedKey = stateKey(result.h_prime, leafMap, leafSet);
                 const transKey = `${currentKey}→${proposedKey}`;

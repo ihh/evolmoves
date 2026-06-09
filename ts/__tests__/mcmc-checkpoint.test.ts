@@ -59,15 +59,15 @@ function baseConfig(overrides: Partial<MCMCConfig> = {}): MCMCConfig {
 }
 
 describe('MCMC checkpoint / resume', () => {
-    it('snapshot + resume produces the same final history as the un-snapshotted run', () => {
+    it('snapshot + resume produces the same final history as the un-snapshotted run', async () => {
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcmc-ckpt-'));
         const snapshotPath = path.join(tmpDir, 'ckpt.json');
 
         // Run A: full run, no snapshots.
-        const resultA = runMCMC(makeHistory(), baseConfig({ numIterations: 30 }));
+        const resultA = await runMCMC(makeHistory(), baseConfig({ numIterations: 30 }));
 
         // Run B: same total iterations, snapshot every 10 iters.
-        const resultB1 = runMCMC(makeHistory(), baseConfig({
+        const resultB1 = await runMCMC(makeHistory(), baseConfig({
             numIterations: 15,                  // run to iter 14
             snapshotPath, snapshotInterval: 10, // snapshot at iter 9
             alphabet: dnaAlphabet,
@@ -76,7 +76,7 @@ describe('MCMC checkpoint / resume', () => {
         // iter 10 and run to the same total (30) iterations as run A.
         // Important: the snapshot was at iter 9, so resume runs iters 10..29
         // for a total of 20 more iters — matching iterations 10..29 of run A.
-        const resultB2 = resumeMCMC(snapshotPath, baseConfig({
+        const resultB2 = await resumeMCMC(snapshotPath, baseConfig({
             numIterations: 30,
             alphabet: dnaAlphabet,
         }));
@@ -103,7 +103,7 @@ describe('MCMC checkpoint / resume', () => {
         void resultB1;
     });
 
-    it('errorSnapshotPath captures the failing iteration on exception', () => {
+    it('errorSnapshotPath captures the failing iteration on exception', async () => {
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcmc-ckpt-'));
         const errorSnapshotPath = path.join(tmpDir, 'err.json');
 
@@ -117,8 +117,7 @@ describe('MCMC checkpoint / resume', () => {
             },
         });
 
-        expect(() => runMCMC(makeHistory(), throwingConfig))
-            .toThrow('synthetic test failure');
+        await expect(runMCMC(makeHistory(), throwingConfig)).rejects.toThrow('synthetic test failure');
 
         // Verify the snapshot exists and captures iter 5.
         expect(fs.existsSync(errorSnapshotPath)).toBe(true);
@@ -130,7 +129,7 @@ describe('MCMC checkpoint / resume', () => {
         // Resuming with the throw still in place will throw again at iter 5.
         // Resuming without it should run iter 5..19 cleanly.
         const cleanConfig = baseConfig({ numIterations: 20, alphabet: dnaAlphabet });
-        const resumed = resumeMCMC(errorSnapshotPath, cleanConfig);
+        const resumed = await resumeMCMC(errorSnapshotPath, cleanConfig);
         expect(resumed.trace.logLikelihood.length).toBeGreaterThan(0);
 
         fs.unlinkSync(errorSnapshotPath);

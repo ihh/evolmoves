@@ -11,7 +11,7 @@ import { setForceTsFallback, wasmAvailable } from '../wasm/felsenstein-wasm';
 import { readFileSync } from 'fs';
 import * as path from 'path';
 
-test('precomputeFelsensteinParams computes log matrix exponentials and inverted observation map', () => {
+test('precomputeFelsensteinParams computes log matrix exponentials and inverted observation map', async () => {
   const alphabet = ['A', 'B'];
   const alphabetMapping = createDummyAlphabetMapping(alphabet);
 
@@ -49,7 +49,7 @@ test('precomputeFelsensteinParams computes log matrix exponentials and inverted 
   expect(postorderNodes.map(node => node.toString())).toEqual(['3', '2', '1']);
 });
 
-test('precomputeFelsensteinParams computes maxNode and maxSymIndex', () => {
+test('precomputeFelsensteinParams computes maxNode and maxSymIndex', async () => {
   const alphabet = ['A', 'B'];
   const alphabetMapping = createDummyAlphabetMapping(alphabet);
 
@@ -71,7 +71,7 @@ test('precomputeFelsensteinParams computes maxNode and maxSymIndex', () => {
   expect(maxSymIndex).toBe(1);
 });
 
-test('precomputeFelsensteinParams computes parent-to-children map', () => {
+test('precomputeFelsensteinParams computes parent-to-children map', async () => {
   const alphabet = ['A', 'B'];
   const alphabetMapping = createDummyAlphabetMapping(alphabet);
 
@@ -95,7 +95,7 @@ test('precomputeFelsensteinParams computes parent-to-children map', () => {
   expect(parentToChildrenMap.get(3)).toEqual([]);
 });
 
-test('computeFelsensteinMatrix for a simple rooted tree with Jukes-Cantor rate matrix', () => {
+test('computeFelsensteinMatrix for a simple rooted tree with Jukes-Cantor rate matrix', async () => {
   const alphabet = ['A', 'C', 'G', 'T'];
   const alphabetMapping = createDummyAlphabetMapping(alphabet);
 
@@ -187,7 +187,7 @@ test('computeFelsensteinMatrix for a simple rooted tree with Jukes-Cantor rate m
   expect(expFelsensteinMatrix[7][3]).toBeCloseTo(F7_T, 9); // Example log-likelihood for root node and symbol 'T'
 });
 
-test('precomputeFelsensteinParams logPi matches log equilibrium probabilities', () => {
+test('precomputeFelsensteinParams logPi matches log equilibrium probabilities', async () => {
   const alphabet = ['A', 'B', 'C'];
   const alphabetMapping = createDummyAlphabetMapping(alphabet);
 
@@ -215,7 +215,7 @@ test('precomputeFelsensteinParams logPi matches log equilibrium probabilities', 
   expect(params.logPi).toEqual(expectedLogPi);
 });
 
-test('DenseRateMatrix setProb sets equilibrium probabilities correctly', () => {
+test('DenseRateMatrix setProb sets equilibrium probabilities correctly', async () => {
   const alphabet = ['A', 'B', 'C'];
   const alphabetMapping = createDummyAlphabetMapping(alphabet);
   const rateMatrix = new DenseRateMatrix(alphabetMapping);
@@ -229,7 +229,7 @@ test('DenseRateMatrix setProb sets equilibrium probabilities correctly', () => {
   expect(rateMatrix.getEqmProbs()).toEqual([0.2, 0.3, 0.5]);
 });
 
-test('Amino acid reconstruction using LG08 rate matrix matches Historian', () => {
+test('Amino acid reconstruction using LG08 rate matrix matches Historian', async () => {
   const lgPath = path.join(__dirname, '__data__', 'lg.json');
   const lgJson = JSON.parse(readFileSync(lgPath, 'utf8'));
   const dense = denseRateMatrixFromJSON(lgJson);
@@ -295,7 +295,7 @@ test('Amino acid reconstruction using LG08 rate matrix matches Historian', () =>
 // This pins both the efficiency refactor (blockMembers restriction) and the
 // mixture semantics (LaTeX §"Blockwise matrix exponential for immutable site
 // classes": the column likelihood is Σ_c w_c L^{(c)}).
-test('BlockyRateMatrix: ColumnLogProb equals the weighted per-class mixture', () => {
+test('BlockyRateMatrix: ColumnLogProb equals the weighted per-class mixture', async () => {
   const alphabet = ['A', 'C', 'G', 'T'];
   const am = createDummyAlphabetMapping(alphabet);
 
@@ -338,7 +338,7 @@ test('BlockyRateMatrix: ColumnLogProb equals the weighted per-class mixture', ()
 // fallback for a C=2 BlockyRateMatrix.  Native cargo tests cover only C=1, so
 // this is the only check of the wasm C>1 leaf-expansion + block_size threading.
 // Skips when rust/pkg isn't built (wasm inactive).
-test('BlockyRateMatrix C=2: WASM batched Felsenstein matches the TS fallback (logRootProfile)', () => {
+test('BlockyRateMatrix C=2: WASM batched Felsenstein matches the TS fallback (logRootProfile)', async () => {
   if (!wasmAvailable()) { console.warn('WASM not available; skipping C=2 wasm parity'); return; }
   const am = createDummyAlphabetMapping(['A', 'C', 'G', 'T']);
   const mkBlock = (r: number, eqm: number[]): DenseRateMatrix => {

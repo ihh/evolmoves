@@ -17,7 +17,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 
 describe('Detailed Balance Report multi-seed parallel generator', () => {
-    it('regenerates ./db-report.md from N_SEEDS independent chains', () => {
+    it('regenerates ./db-report.md from N_SEEDS independent chains', async () => {
         const scriptPath = path.join(__dirname, '..', 'experiments', 'diag-db-report-multi.ts');
         const reportPath = path.join(__dirname, '..', '..', 'db-report.md');
         const numCores = os.cpus().length;

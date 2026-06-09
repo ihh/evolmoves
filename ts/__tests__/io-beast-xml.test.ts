@@ -46,7 +46,7 @@ const PRIMATES_LIKE = `<?xml version="1.0"?>
 </beast>`;
 
 describe('parseBeastXML', () => {
-    it('reads taxa, alignment, starting tree, and HKY model from a primates-like fragment', () => {
+    it('reads taxa, alignment, starting tree, and HKY model from a primates-like fragment', async () => {
         const out = parseBeastXML(PRIMATES_LIKE);
         // Taxa
         expect(out.taxa.map(t => t.id)).toEqual(['Human', 'Chimp', 'Gorilla']);
@@ -78,7 +78,7 @@ describe('parseBeastXML', () => {
         expect(freqs![1]).toEqual([0.25, 0.25, 0.25, 0.25]);
     });
 
-    it('strips XML comments and processing instructions', () => {
+    it('strips XML comments and processing instructions', async () => {
         const src = `<?xml version="1.0"?>
 <beast>
   <!-- comment with <fake tag> and 1 < 2 -->
@@ -90,7 +90,7 @@ describe('parseBeastXML', () => {
         expect(out.taxa.map(t => t.id)).toEqual(['A']);
     });
 
-    it('decodes the standard XML entities in attribute values', () => {
+    it('decodes the standard XML entities in attribute values', async () => {
         const src = `<beast>
   <taxa id="x">
     <taxon id="A&amp;B"/>
