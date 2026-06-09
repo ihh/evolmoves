@@ -72,41 +72,30 @@ impl SmideForwardMatrix {
             assert_eq!(prof.len(), alphabet_size);
         }
 
-        // logOdds[i][j] = logSub[i][j] - logDel[i] - logIns[j]
-        let mut log_odds = vec![0.0; alphabet_size * alphabet_size];
-        for i in 0..alphabet_size {
-            for j in 0..alphabet_size {
-                log_odds[i * alphabet_size + j] =
-                    log_sub[i * alphabet_size + j] - log_del[i] - log_ins[j];
-            }
-        }
-
-        // Path-independent totals.
-        // logDelTotal = Σ_{position i in x} log Σ_j (x[i][j] + logDel[j])
-        let mut log_del_total = 0.0;
-        for xi in x_log_profile.iter() {
+        // Profile-level odds: premultiply ancestral PSWM by the substitution matrix
+        // (xOdds below) and subtract per-cell E_D(i)/E_I(j) backgrounds in logMatch.
+        // NOT a per-residue odds e_M/(e_D·e_I), which is only exact for one-hot
+        // profiles or uniform pi.  Per-position single-sequence backgrounds:
+        let log_ex_d: Vec<f64> = x_log_profile.iter().map(|xi| {
             let mut buf = vec![0.0; alphabet_size];
-            for j in 0..alphabet_size {
-                buf[j] = xi[j] + log_del[j];
-            }
-            log_del_total += log_sum_exp(&buf);
-        }
-        let mut log_ins_total = 0.0;
-        for yi in y_log_profile.iter() {
+            for j in 0..alphabet_size { buf[j] = xi[j] + log_del[j]; }
+            log_sum_exp(&buf)
+        }).collect();
+        let log_ey_i: Vec<f64> = y_log_profile.iter().map(|yi| {
             let mut buf = vec![0.0; alphabet_size];
-            for j in 0..alphabet_size {
-                buf[j] = yi[j] + log_ins[j];
-            }
-            log_ins_total += log_sum_exp(&buf);
-        }
+            for j in 0..alphabet_size { buf[j] = yi[j] + log_ins[j]; }
+            log_sum_exp(&buf)
+        }).collect();
+        let log_del_total: f64 = log_ex_d.iter().sum();
+        let log_ins_total: f64 = log_ey_i.iter().sum();
 
-        // xOdds[i][j] = log Σ_k (x[i][k] + logOdds[k][j])
+        // xOdds[i][k] = log Σ_κ (x[i][κ] + logSub[κ][k])   (ancestral PSWM × substitution matrix)
         let mut x_odds = vec![NEG_INF; lx * alphabet_size];
         let mut row = vec![NEG_INF; alphabet_size];
         for i in 0..lx {
             for j in 0..alphabet_size {
                 for k in 0..alphabet_size {
-                    row[k] = x_log_profile[i][k] + log_odds[k * alphabet_size + j];
+                    row[k] = x_log_profile[i][k] + log_sub[k * alphabet_size + j];
                 }
                 x_odds[i * alphabet_size + j] = log_sum_exp(&row);
             }
@@ -138,7 +127,7 @@ impl SmideForwardMatrix {
                         buf[k] = x_odds[(i - 1) * alphabet_size + k]
                             + y_log_profile_flat[(j - 1) * alphabet_size + k];
                     }
-                    let log_match = log_sum_exp(&buf);
+                    let log_match = log_sum_exp(&buf) - log_ex_d[i - 1] - log_ey_i[j - 1];
 
                     let log_prev_start = if i == 1 && j == 1 {
                         log_trans[STATE_S as usize][STATE_M as usize]
@@ -343,37 +332,27 @@ impl SmideForwardBandCompact {
         assert_eq!(log_ins.len(), alphabet_size);
         assert_eq!(log_del.len(), alphabet_size);
 
-        // logOdds, path-independent totals, xOdds (identical to SmideForwardMatrix).
-        let mut log_odds = vec![0.0; alphabet_size * alphabet_size];
-        for i in 0..alphabet_size {
-            for j in 0..alphabet_size {
-                log_odds[i * alphabet_size + j] =
-                    log_sub[i * alphabet_size + j] - log_del[i] - log_ins[j];
-            }
-        }
-        let mut log_del_total = 0.0;
-        for xi in x_log_profile.iter() {
+        // Profile-level odds (identical to SmideForwardMatrix): premultiply ancestral
+        // PSWM by the substitution matrix; subtract per-cell E_D/E_I in logMatch.
+        let log_ex_d: Vec<f64> = x_log_profile.iter().map(|xi| {
             let mut buf = vec![0.0; alphabet_size];
-            for j in 0..alphabet_size {
-                buf[j] = xi[j] + log_del[j];
-            }
-            log_del_total += log_sum_exp(&buf);
-        }
-        let mut log_ins_total = 0.0;
-        for yi in y_log_profile.iter() {
+            for j in 0..alphabet_size { buf[j] = xi[j] + log_del[j]; }
+            log_sum_exp(&buf)
+        }).collect();
+        let log_ey_i: Vec<f64> = y_log_profile.iter().map(|yi| {
             let mut buf = vec![0.0; alphabet_size];
-            for j in 0..alphabet_size {
-                buf[j] = yi[j] + log_ins[j];
-            }
-            log_ins_total += log_sum_exp(&buf);
-        }
+            for j in 0..alphabet_size { buf[j] = yi[j] + log_ins[j]; }
+            log_sum_exp(&buf)
+        }).collect();
+        let log_del_total: f64 = log_ex_d.iter().sum();
+        let log_ins_total: f64 = log_ey_i.iter().sum();
         let mut x_odds = vec![NEG_INF; lx * alphabet_size];
         {
             let mut row = vec![NEG_INF; alphabet_size];
             for i in 0..lx {
                 for j in 0..alphabet_size {
                     for k in 0..alphabet_size {
-                        row[k] = x_log_profile[i][k] + log_odds[k * alphabet_size + j];
+                        row[k] = x_log_profile[i][k] + log_sub[k * alphabet_size + j];
                     }
                     x_odds[i * alphabet_size + j] = log_sum_exp(&row);
                 }
@@ -424,7 +403,7 @@ impl SmideForwardBandCompact {
                     for k in 0..alphabet_size {
                         buf[k] = x_odds[(i - 1) * alphabet_size + k] + y_flat[(j - 1) * alphabet_size + k];
                     }
-                    log_m = log_sum_exp(&terms) + log_sum_exp(&buf);
+                    log_m = log_sum_exp(&terms) + log_sum_exp(&buf) - log_ex_d[i - 1] - log_ey_i[j - 1];
                 }
                 // I[i][j] <- (i, j-1) (previous row).
                 let mut log_i = NEG_INF;
@@ -585,8 +564,10 @@ struct SmideLinSpaceCtx<'a> {
     ly: usize,
     alphabet_size: usize,
     log_trans: LogTrans5,
-    x_odds: Vec<f64>,        // lx × A row-major
+    x_odds: Vec<f64>,        // lx × A row-major: ancestral PSWM × substitution matrix
     y_log_profile: Vec<f64>, // ly × A row-major
+    log_ex_d: Vec<f64>,      // lx: per-position log E_D(i)
+    log_ey_i: Vec<f64>,      // ly: per-position log E_I(j)
     env: &'a dyn Envelope,
 }
 
@@ -604,18 +585,23 @@ impl<'a> SmideLinSpaceCtx<'a> {
         let a = alphabet_size;
         let lx = x_log_profile.len();
         let ly = y_log_profile.len();
-        let mut log_odds = vec![0.0; a * a];
-        for i in 0..a {
-            for j in 0..a {
-                log_odds[i * a + j] = log_sub[i * a + j] - log_del[i] - log_ins[j];
-            }
-        }
+        let log_ex_d: Vec<f64> = x_log_profile.iter().map(|xi| {
+            let mut buf = vec![0.0; a];
+            for j in 0..a { buf[j] = xi[j] + log_del[j]; }
+            log_sum_exp(&buf)
+        }).collect();
+        let log_ey_i: Vec<f64> = y_log_profile.iter().map(|yi| {
+            let mut buf = vec![0.0; a];
+            for j in 0..a { buf[j] = yi[j] + log_ins[j]; }
+            log_sum_exp(&buf)
+        }).collect();
+        // xOdds[i][k] = log Σ_κ (x[i][κ] + logSub[κ][k]); per-cell E_D/E_I subtracted in lm().
         let mut x_odds = vec![NEG_INF; lx * a];
         let mut row = vec![NEG_INF; a];
         for i in 0..lx {
             for j in 0..a {
                 for k in 0..a {
-                    row[k] = x_log_profile[i][k] + log_odds[k * a + j];
+                    row[k] = x_log_profile[i][k] + log_sub[k * a + j];
                 }
                 x_odds[i * a + j] = log_sum_exp(&row);
             }
@@ -633,11 +619,13 @@ impl<'a> SmideLinSpaceCtx<'a> {
             log_trans,
             x_odds,
             y_log_profile: y_flat,
+            log_ex_d,
+            log_ey_i,
             env: envelope,
         }
     }
 
-    /// Odds-convention match emission of an M step landing at (i+1, j+1).
+    /// Profile-level odds match emission of an M step landing at (i+1, j+1).
     #[inline]
     fn lm(&self, i: usize, j: usize) -> f64 {
         let a = self.alphabet_size;
@@ -645,7 +633,7 @@ impl<'a> SmideLinSpaceCtx<'a> {
         for k in 0..a {
             buf[k] = self.x_odds[i * a + k] + self.y_log_profile[j * a + k];
         }
-        log_sum_exp(&buf)
+        log_sum_exp(&buf) - self.log_ex_d[i] - self.log_ey_i[j]
     }
 }
 
