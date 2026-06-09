@@ -53,6 +53,12 @@ export function encodeCigarString (a:PairwiseAlignment, Lx:SeqLen, Ly:SeqLen, nx
  */
 const cigarTreeNode = (history: History, rootNode: Node, n: Node, alphabet?: Alphabet): Record<string, any> => {
     let result = {} as Record<string, any>;
+    // Original integer Node id.  Lets cigarTreeToHistory reconstruct the exact
+    // node numbering (not just a fresh post-order relabelling), which is what
+    // makes a snapshot/resume round trip node-identity-preserving — required
+    // for bit-exact MCMC resume, since the sampler's node selection is
+    // identity-sensitive.  Harmless extra field for visualization consumers.
+    result['node'] = n;
     // Add node identifier if available
     if (history.nodeName && history.nodeName.nodeToName.has(n))
         result['id'] = history.nodeName.nodeToName.get(n);
@@ -146,13 +152,15 @@ function decodeCigarString(cigar: string): { pairs: [SeqPos, SeqPos][]; Lx: SeqL
  * source `historyToCigarTree` was called with an `alphabet`), so that the
  * round trip preserves leaf and internal residues.
  *
- * Node numbering is reconstructed by depth-first traversal in the order
- * the original `historyToCigarTree` emitted children (leaves get lower
- * numbers, internals get higher; the root is the largest).  This matches
- * the numerical convention used by `randomBifurcatingTree` and similar
- * builders, but the actual numbers may differ from those in the original
- * `History`.  Downstream code that uses `nodeName` to refer to nodes by
- * string ID is unaffected; code that hard-codes integer node IDs is not.
+ * Node numbering: if every node carries its original integer id (the `node`
+ * field emitted by `historyToCigarTree`), the original numbering is restored
+ * EXACTLY, so the round trip is node-identity-preserving (required for
+ * bit-exact MCMC resume — the sampler's node selection is identity-sensitive).
+ * If any `node` field is missing (e.g. a hand-authored or legacy cigar tree),
+ * it falls back to a fresh depth-first post-order numbering (leaves get lower
+ * numbers, internals higher, root largest — the `randomBifurcatingTree`
+ * convention), in which case the integers may differ from the original but
+ * `nodeName`-keyed access is unaffected.
  *
  * @param tree CIGAR-tree JSON object (as produced by `historyToCigarTree`).
  * @param alphabet Alphabet used to encode the sequences; required for
@@ -164,9 +172,20 @@ export function cigarTreeToHistory(tree: Record<string, any>, alphabet: Alphabet
     const symToIdx = new Map<string, number>();
     alphabet.forEach((s, i) => symToIdx.set(s, i));
 
+    // If EVERY node carries its original integer id (`node`, emitted by
+    // historyToCigarTree), reconstruct with those exact ids so the round trip
+    // preserves node identity (bit-exact MCMC resume).  All-or-nothing: mixing
+    // stored ids with a fresh counter could collide, so any missing `node`
+    // field falls back to fresh post-order numbering for the whole tree.
+    const allHaveNodeId = (n: Record<string, any>): boolean =>
+        typeof n.node === 'number'
+        && (n.child ?? []).every((c: Record<string, any>) => allHaveNodeId(c));
+    const useStoredIds = allHaveNodeId(tree);
+
     // Walk the tree in two passes:
-    //   1. Assign Node integers via post-order (children first, root last),
-    //      collect parent map, branch lengths, sequences, and cigar strings.
+    //   1. Assign Node integers (stored ids when present, else fresh post-order:
+    //      children first, root last), collect parent map, branch lengths,
+    //      sequences, and cigar strings.
     //   2. Build the History fields from the collected data.
     let nextNode = 0;
     const nodeToName = new Map<Node, string>();
@@ -182,7 +201,7 @@ export function cigarTreeToHistory(tree: Record<string, any>, alphabet: Alphabet
 
     function visit(n: Record<string, any>, isRoot: boolean): Node {
         const childNodes: Node[] = (n.child ?? []).map((c: Record<string, any>) => visit(c, false));
-        const me = nextNode++;
+        const me = useStoredIds ? (n.node as Node) : nextNode++;
         if (typeof n.id === 'string') {
             nodeToName.set(me, n.id);
             nameToNode.set(n.id, me);
