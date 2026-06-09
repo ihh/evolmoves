@@ -176,7 +176,11 @@ not the trap.
 **(c) No tuning lever un-sticks it** (D=1 lever screen, same start): full band,
 bigger subtrees (subExp 0.7), and heavy alignSubtree weight (6) all leave `alnDist`
 frozen (~0.13–0.15) exactly like baseline; full band even drifts topology worse
-(RF 4→8). ⇒ the limitation is the MOVE, not its tuning.
+(RF 4→8). ⇒ the limitation is the MOVE, not its tuning. Final AlignSubtree
+acceptance over the full 30-min runs is **exactly zero** under every lever:
+bigsub **0/664**, full-band **0/723** (with `forward gpu:7110` — the GPU full-Forward
+genuinely engaged, so this is a real full-envelope resample, still 0%), and
+alignSubtree-weight-6 **0/5404** (5404 proposals, zero accepted). Airtight.
 
 **Mechanism.** At 307-residue protein length the alignment-conditional is
 HIGH-ENTROPY, and AlignSubtree/PGA/NNIAlign resample the ENTIRE subtree (= whole
