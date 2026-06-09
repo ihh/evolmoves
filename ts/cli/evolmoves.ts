@@ -243,10 +243,10 @@ program.command('mcmc', { isDefault: true })
         // Build async MCMC config
         const config: MCMCConfig = {
             seed,
-            numIter: iterations,
+            numIterations: iterations,
             params,
             moveWeights,
-            asExpansionProb: expansionProb,
+            subtreeExpansionProb: expansionProb,
             bandWidth,
             thinning,
             burnIn,

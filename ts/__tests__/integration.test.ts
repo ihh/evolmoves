@@ -305,7 +305,7 @@ describe('Integration tests', () => {
             alphabet
         ).history;
 
-        function runChain(seed: number): History {
+        async function runChain(seed: number): Promise<History> {
             const rng = seededRNG(seed);
             let current = history;
             for (let i = 0; i < 5; i++) {
@@ -315,9 +315,9 @@ describe('Integration tests', () => {
             return current;
         }
 
-        const result1 = runChain(999);
-        const result2 = runChain(999);
-        const result3 = runChain(12345);
+        const result1 = await runChain(999);
+        const result2 = await runChain(999);
+        const result3 = await runChain(12345);
 
         // Same seed should produce identical trajectories
         expect(historiesAreEqual(result1, result2)).toBe(true);

@@ -31,6 +31,7 @@ import {
     TreeScaling,
     BranchSliding,
 } from './mcmc';
+import type { AlignSubtreeBreakdown } from './mcmc';
 import { LogTargetTerm, chainStateFromHistory, sumTermLogProbs } from './priors';
 import { NoTracebackPathError } from './smide';
 import { getForwardMemoryBudget, setForwardMemoryBudget } from './wasm/smide-wasm';
@@ -339,6 +340,10 @@ type MoveOutcome = {
     accepted: boolean;
     proposed?: History;
     logHR?: Real;
+    /** AlignSubtree-family moves only: the rich HR-component breakdown the
+     *  diagnostic harnesses (`_rng_replay`, `_alignnodes_context_replay`,
+     *  `_stat_kernel_q_density*`) consume via `onProposal`. */
+    breakdown?: AlignSubtreeBreakdown;
 };
 
 /** Async parallel of `tryAlignSubtree` (mcmc-runner.ts:547). */
@@ -361,9 +366,9 @@ async function tryAlignSubtree(
     const nodes = new Set(GetTreeNodes(subtree));
     nodes.add(rootNode);
 
-    let proposed: History, logHR: Real;
+    let proposed: History, logHR: Real, breakdown: AlignSubtreeBreakdown;
     try {
-        [proposed, logHR] = await AlignSubtree(
+        [proposed, logHR, breakdown] = await AlignSubtree(
             rng, nodes, rootNode, filteredLeaves, history, bandWidth, params,
             proposeEnvCoords, logEnvCoordsProposalProb,
         );
@@ -386,9 +391,9 @@ async function tryAlignSubtree(
     const priorDelta = priorLogProb(proposed) - priorLogProb(history);
     const logAccept = logHR + priorDelta;
     if (Math.log(rng()) < logAccept) {
-        return { h_prime: proposed, accepted: true, proposed, logHR: logAccept };
+        return { h_prime: proposed, accepted: true, proposed, logHR: logAccept, breakdown };
     }
-    return { h_prime: history, accepted: false, proposed, logHR: logAccept };
+    return { h_prime: history, accepted: false, proposed, logHR: logAccept, breakdown };
 }
 
 /** Shared accept step for a CHOSEN AlignSubtree neighbourhood: run the
@@ -408,9 +413,9 @@ async function proposeAlignSubtree(
     bandWidth: Integer,
     priorLogProb: (h: History) => Real,
 ): Promise<MoveOutcome> {
-    let proposed: History, logHR: Real;
+    let proposed: History, logHR: Real, breakdown: AlignSubtreeBreakdown;
     try {
-        [proposed, logHR] = await AlignSubtree(
+        [proposed, logHR, breakdown] = await AlignSubtree(
             rng, nodes, rootNode, orderedLeaves, history, bandWidth, params,
             undefined, undefined,
         );
@@ -431,9 +436,9 @@ async function proposeAlignSubtree(
     const priorDelta = priorLogProb(proposed) - priorLogProb(history);
     const logAccept = logHR + priorDelta;
     if (Math.log(rng()) < logAccept) {
-        return { h_prime: proposed, accepted: true, proposed, logHR: logAccept };
+        return { h_prime: proposed, accepted: true, proposed, logHR: logAccept, breakdown };
     }
-    return { h_prime: history, accepted: false, proposed, logHR: logAccept };
+    return { h_prime: history, accepted: false, proposed, logHR: logAccept, breakdown };
 }
 
 /** Single-branch alignment Gibbs resample (Holmes-Bruno 2001).  Picks a
@@ -949,7 +954,7 @@ export async function runMCMC(
         }
 
         if (config.onProposal) {
-            config.onProposal(h_pre, outcome.proposed, iter, moveType, outcome.accepted, undefined, rngCallCountBefore);
+            config.onProposal(h_pre, outcome.proposed, iter, moveType, outcome.accepted, outcome.breakdown, rngCallCountBefore);
         }
         if (config.onSample) {
             config.onSample(current, iter, moveType, outcome.accepted);

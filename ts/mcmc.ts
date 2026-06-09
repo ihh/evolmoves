@@ -1618,9 +1618,15 @@ async function rewindIterDeg(
   return { phi_mx, h_mx, guidepair_rev, log_h1, log_h2 };
 }
 
-/** `AlignSubtreeRewindSplits`.  Diagnostic
- *  instrumentation omitted — the async runner doesn't currently feed
- *  the diag-* harnesses. */
+/** `AlignSubtreeRewindSplits`.  Replays the peel splits in reverse to
+ *  rebuild the realigned history, returning the rebuilt history, the last
+ *  sampled state path, the proposal-density log-H-R, the accumulated
+ *  `postRebuildPaths`, the mid/align decomposition of that H-R, the six
+ *  per-direction density sums, and the per-iter `iterRecords` used by the
+ *  diagnostic harnesses (`_rng_replay`, `_alignnodes_context_replay`, the
+ *  `_stat_kernel_q_density*` probes).  The per-iter `_capturedInputs` are
+ *  populated only when the `ALIGNSUBTREE_DIAG_CAPTURE_INPUTS` env-var is set,
+ *  so production overhead is zero. */
 export async function AlignSubtreeRewindSplits(
   rng: RandomNumberGenerator,
   splits: AlignSubtreeSplitEntry[],
@@ -1630,7 +1636,8 @@ export async function AlignSubtreeRewindSplits(
   bandWidth: Integer,
   envcoords: EnvelopeCoordinates,
   params: TKF92Params,
-): Promise<[History, SmideStatePath, Real, BranchPaths, Real, Real]> {
+): Promise<[History, SmideStatePath, Real, BranchPaths, Real, Real,
+            Real, Real, Real, Real, Real, Real, AlignSubtreeIterRecord[]]> {
   let history_prime = historyFlat;
   let lastStatePath: SmideStatePath = [];
   const postRebuildPaths = new BranchPaths();
@@ -1641,8 +1648,26 @@ export async function AlignSubtreeRewindSplits(
   let logHR: Real = 0;
   let logHR_mid: Real = 0;
   let logHR_align: Real = 0;
+
+  // --- Diagnostic instrumentation (off the hot path). ---
+  // Per-direction sums and per-iter capture for the diagnostic harnesses.
+  // The `_capturedInputs` branch is a no-op unless ALIGNSUBTREE_DIAG_CAPTURE_INPUTS
+  // is set; the algorithm body is unaffected either way.
+  const iterRecords: AlignSubtreeIterRecord[] = [];
+  let sumLog_h_1: Real = 0, sumLog_h_2: Real = 0;
+  let sumLog_h_1_mid: Real = 0, sumLog_h_2_mid: Real = 0;
+  let sumLog_h_1_align: Real = 0, sumLog_h_2_align: Real = 0;
+  const captureInputs = process.env.ALIGNSUBTREE_DIAG_CAPTURE_INPUTS === '1';
+  const tryGetCallCount = (r: RandomNumberGenerator): number | undefined => {
+    const fn = r as unknown as { getCallCount?: () => number };
+    return typeof fn.getCallCount === 'function' ? fn.getCallCount() : undefined;
+  };
+
   for (let i = splits.length - 1; i >= 0; i--) {
     const [l, m, n, x, history_0, history_x, l_lm, l_mx, a_mx] = splits[i];
+    const history_prime_pre = captureInputs ? history_prime : undefined;
+    const rngCount_pre = captureInputs ? tryGetCallCount(rng) : undefined;
+
     if (n !== BOT) {
       const it = await rewindIterStd(
         rng, l, m, n, x, history_0, history_x, history_prime,
@@ -1657,19 +1682,63 @@ export async function AlignSubtreeRewindSplits(
       postRebuildPaths.set(l, m, it.phi_lm);
       postRebuildPaths.set(m, n, it.phi_mn);
       postRebuildPaths.set(m, x, it.phi_mx);
+
+      sumLog_h_1 += it.log_h1; sumLog_h_2 += it.log_h2;
+      sumLog_h_1_mid += it.log_h1_mid; sumLog_h_2_mid += it.log_h2_mid;
+      sumLog_h_1_align += it.log_h1_align; sumLog_h_2_align += it.log_h2_align;
+      iterRecords.push({
+        type: 'std', l, m, n, x,
+        phi_lm: [...it.phi_lm], phi_mn: [...it.phi_mn], phi_mx: [...it.phi_mx],
+        log_h1_mid: it.log_h1_mid, log_h1_align: it.log_h1_align,
+        log_h2_mid: it.log_h2_mid, log_h2_align: it.log_h2_align,
+        _capturedInputs: captureInputs ? {
+          history_prime_pre_iter: history_prime_pre,
+          history_0, history_x, l_lm, l_mx, a_mx,
+          phi_ln_for_split: postRebuildPaths.get(l, n) ? [...postRebuildPaths.get(l, n)!] : undefined,
+          psi_ln: sampledPaths.get(l, n) ? [...sampledPaths.get(l, n)!] : undefined,
+          psi_lm: sampledPaths.get(l, m) ? [...sampledPaths.get(l, m)!] : undefined,
+          psi_mn: sampledPaths.get(m, n) ? [...sampledPaths.get(m, n)!] : undefined,
+          psi_mx: sampledPaths.get(m, x) ? [...sampledPaths.get(m, x)!] : undefined,
+          h_mx_built_msa: BuildMSA(it.h_mx),
+          h_mx_post: it.h_mx,
+          rngCallCountStart: rngCount_pre,
+          rngCallCountEnd: tryGetCallCount(rng),
+        } : undefined,
+      });
     } else {
       const it = await rewindIterDeg(
         rng, m, x, history_0, history_x, history_prime,
         l_mx, a_mx, bandWidth, envcoords, params, sampledPaths,
       );
       logHR       += it.log_h2 - it.log_h1;
-      logHR_align += it.log_h2 - it.log_h1;
+      logHR_align += it.log_h2 - it.log_h1;   // deg case has no midpoint term
       history_prime = it.h_mx;
       lastStatePath = it.phi_mx;
       postRebuildPaths.set(m, x, it.phi_mx);
+
+      sumLog_h_1 += it.log_h1; sumLog_h_2 += it.log_h2;
+      sumLog_h_1_align += it.log_h1; sumLog_h_2_align += it.log_h2;
+      iterRecords.push({
+        type: 'deg', l: BOT, m, n: BOT, x,
+        phi_mx: [...it.phi_mx],
+        log_h1_align: it.log_h1, log_h2_align: it.log_h2,
+        _capturedInputs: captureInputs ? {
+          history_prime_pre_iter: history_prime_pre,
+          history_0, history_x, l_mx, a_mx,
+          psi_mx: sampledPaths.get(m, x) ? [...sampledPaths.get(m, x)!] : undefined,
+          h_mx_post: it.h_mx,
+          guidepair_rev: it.guidepair_rev,
+          envcoords_mx: GetPairwiseEnvelopeCoordinates(m, x, envcoords),
+          rngCallCountStart: rngCount_pre,
+          rngCallCountEnd: tryGetCallCount(rng),
+        } : undefined,
+      });
     }
   }
-  return [history_prime, lastStatePath, logHR, postRebuildPaths, logHR_mid, logHR_align];
+
+  return [history_prime, lastStatePath, logHR, postRebuildPaths, logHR_mid, logHR_align,
+          sumLog_h_1, sumLog_h_2, sumLog_h_1_mid, sumLog_h_2_mid, sumLog_h_1_align, sumLog_h_2_align,
+          iterRecords];
 }
 
 /** Realign a subtree (\alignsubtree).  Returns [history, logHR].  The M-H
@@ -1687,7 +1756,12 @@ export async function AlignSubtree(
   params: TKF92Params,
   proposeEnvCoords?: (_rng: RandomNumberGenerator, msa: MSA, nodeset: Set<Node>) => EnvelopeCoordinates,
   logEnvCoordsProposalProb?: (msa: MSA, nodeset: Set<Node>, envCoords: EnvelopeCoordinates) => Real,
-): Promise<[History, Real]> {
+): Promise<[History, Real, AlignSubtreeBreakdown]> {
+  // Snapshot orderedLeavesOfRealignedSubtree BEFORE AlignSubtreeRecordSplits
+  // mutates it (the peel loop does `orderedLeaves.pop()`).  Used to populate
+  // the breakdown's `orderedLeaves` field.
+  const orderedLeavesSnapshot = [...orderedLeavesOfRealignedSubtree];
+
   const subtreeToRealign = SubtreeBranches(nodesToRealign, history.tree);
   const [sampledPaths, logProbSampledPathsFwd] = SamplePaths(rng, subtreeToRealign, rootNode, history, params);
   const guideMSA = BuildMSA(history);
@@ -1697,21 +1771,83 @@ export async function AlignSubtree(
   const [splits, historyFlat] = AlignSubtreeRecordSplits(
     nodesToRealign, orderedLeavesOfRealignedSubtree, rootNode, history, sampledPaths,
   );
-  const [history_prime, lastStatePath, logProposalRatio, postRebuildPaths] = await AlignSubtreeRewindSplits(
+  const [history_prime, lastStatePath, logProposalRatio, postRebuildPaths,
+         rewindLogHR_mid, rewindLogHR_align,
+         sumLog_h_1, sumLog_h_2, sumLog_h_1_mid, sumLog_h_2_mid, sumLog_h_1_align, sumLog_h_2_align,
+         iterRecords] = await AlignSubtreeRewindSplits(
     rng, splits, historyFlat, sampledPaths, guideMSA, bandWidth, envcoords, params,
   );
+
   let logHastingsRatio = logProposalRatio;
+  let rewindLogHR = logProposalRatio;
   if (shouldProposeEnvCoords) {
     const logEnvCoordsProposal = logEnvCoordsProposalProb(BuildMSA(history_prime), nodesToRealign, envcoords);
     const logEnvCoordsProposalPrime = logEnvCoordsProposalProb(guideMSA, nodesToRealign, envcoords);
-    logHastingsRatio += logEnvCoordsProposalPrime - logEnvCoordsProposal;
+    logHastingsRatio += logEnvCoordsProposal - logEnvCoordsProposalPrime;
+    rewindLogHR = logHastingsRatio;
   }
-  const logProbSampledPathsRev = logSampledPathsProb(subtreeToRealign, rootNode, history_prime, postRebuildPaths, params);
-  logHastingsRatio += logProbSampledPathsRev - logProbSampledPathsFwd;
+
+  // The returned Hastings ratio is the FULL M-H acceptance log-ratio,
+  //   logHR = log Q(h | h') + log P(h') - log Q(h' | h) - log P(h),
+  // matching the LaTeX `\alignsubtree` algorithm.  The runner accepts
+  // directly via `log(u) < logHR` and must NOT add a target-likelihood
+  // ratio on top.  Per the LaTeX:
+  //   p_2 = P(ψ | history)          — forward Q-density (SamplePaths step)
+  //   p_1 = P(statepath | history') — reverse Q-density (post-rebuild paths)
+  //   h *= p_1 / p_2 * π(h') / π(h)
+  // `usingPsi` keeps the old (buggy) reverse density populated for the
+  // diagnostic; the kernel uses `usingPostRebuild`.
   const logTarget = makeTKFLogLikelihood(params);
-  logHastingsRatio += (await logTarget(history_prime)) - (await logTarget(history));
+  const logTargetHistory = await logTarget(history);
+  const logTargetHistoryPrime = await logTarget(history_prime);
+  const logSampledPathsProbRev_usingPsi =
+    logSampledPathsProb(subtreeToRealign, rootNode, history_prime, sampledPaths, params);
+  const logSampledPathsProbRev_usingPostRebuild =
+    logSampledPathsProb(subtreeToRealign, rootNode, history_prime, postRebuildPaths, params);
+  logHastingsRatio += logSampledPathsProbRev_usingPostRebuild
+                        - logProbSampledPathsFwd
+                        + logTargetHistoryPrime
+                        - logTargetHistory;
+
+  // Auxiliary records for the diagnostic: subtree choice + leaf ordering +
+  // initial ψ paths + per-iter sub-move records.
+  const subtreeBranchesArr = [...subtreeToRealign].sort((a, b) => a - b).map(serializeBranchKey);
+  const initialSampledPathsArr: Array<[string, SmideStatePath]> = [];
+  for (const [bk, path] of sampledPaths.entries()) {
+    initialSampledPathsArr.push([serializeBranchKey(bk), [...path]]);
+  }
+  initialSampledPathsArr.sort((a, b) => a[0].localeCompare(b[0]));
+  let nStdIters = 0, nDegIters = 0;
+  for (const r of iterRecords) {
+    if (r.type === 'std') nStdIters++;
+    else nDegIters++;
+  }
+  const breakdown: AlignSubtreeBreakdown = {
+    logProbSampledPathsFwd,
+    postRebuildPaths,
+    rewindLogHR,
+    logSampledPathsProbRev_usingPsi,
+    logSampledPathsProbRev_usingPostRebuild,
+    logTargetHistory,
+    logTargetHistoryPrime,
+    rewindLogHR_mid,
+    rewindLogHR_align,
+    sumLog_h_1,
+    sumLog_h_2,
+    sumLog_h_1_mid,
+    sumLog_h_2_mid,
+    sumLog_h_1_align,
+    sumLog_h_2_align,
+    iterRecords,
+    subtreeBranches: subtreeBranchesArr,
+    orderedLeaves: orderedLeavesSnapshot,
+    nStdIters,
+    nDegIters,
+    initialSampledPaths: initialSampledPathsArr,
+  };
+
   void lastStatePath;
-  return [history_prime, logHastingsRatio];
+  return [history_prime, logHastingsRatio, breakdown];
 }
 
 /** Subtree prune-and-regraft with realignment (\prunegraftalign).  The M-H
