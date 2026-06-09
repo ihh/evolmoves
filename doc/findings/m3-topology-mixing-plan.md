@@ -17,7 +17,9 @@ DOES mix (BAli-Phy/Redelings–Suchard proves it); the task is to find the regim
 1. **NNI is implemented but was NEVER used.** `nni`/`nniAlign` move types exist in
    the async runner (`nniOnly` = prune-graft restricted to nearest-neighbour
    regrafts = a LOCAL topology move, à la BAli-Phy). `RecoveryConfig.moveWeights`
-   is the 5-move type that can't express them, so every M3 run had nni weight 0.
+   has had optional `nniAlign`/`nni` fields all along and the async harness
+   dispatches them — the M3 screen just never SET them, so every run had nni
+   weight 0. (Fix = set the weights; no code change.)
    **This is the single most likely fix.**
 2. **Single-branch realignment** = AlignSubtree with `subtreeExpansionProb=0`
    (SampleSubtree starts from one branch, expands only with prob p). Never

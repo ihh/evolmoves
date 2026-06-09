@@ -120,12 +120,14 @@ carried as the third Stage-2 finalist but is robustly dominated at 12-leaf —
 
 **B-phase caveat — UPDATED (2026-06-08, later).** The Stage-3 pTopoD=0 was first
 read as "topology recovery infeasible at scale." That was wrong: it failed because
-the M3 move mix had **no NNI move** (`RecoveryConfig.moveWeights` can't express
-`nni`/`nniAlign`, so they were weight 0). **Adding NNI restores topology mixing at
+the M3 move mix never **set** the NNI weights — `MCMCMoveWeights` has had optional
+`nniAlign`/`nni` fields all along and the async harness dispatches them; the M3
+screen just left them at the default 0. **Adding NNI restores topology mixing at
 12 leaves** — the displaced chain recovers the true topology and the truth-init
 chain mixes around it (see `doc/findings/m3-topology-mixing{,-plan}.md`). So the
 B-phase recommendation is: **lean mix + NNI** (moderate weight ~2; NNI+SPR beats
-either alone), and `RecoveryConfig`/the SBC harness should expose the NNI weights.
+either alone), and the campaign configs should just SET the NNI weights (no code
+change — the fields already exist and the async harness dispatches them).
 Longer chains help (concentration climbs with length) but replica-tempering is NOT
 needed. The move-weight screen here still stands for per-step efficiency; NNI is
 the missing structural move it couldn't include.
