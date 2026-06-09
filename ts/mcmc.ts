@@ -2533,7 +2533,16 @@ export async function AlignSubtreeRewindSplitsAsync(
   return [history_prime, lastStatePath, logHR, postRebuildPaths, logHR_mid, logHR_align];
 }
 
-/** Async variant of `AlignSubtree`. Returns [history, logHR]. */
+/** Async variant of `AlignSubtree`. Returns [history, logHR].
+ *
+ *  `useAsyncLikelihood` (default false → byte-for-byte identical to the
+ *  prior behaviour, using the sync f64 `makeTKFLogLikelihood` for the
+ *  M-H target ratio).  When true, the target ratio is evaluated through
+ *  `makeTKFLogLikelihoodAsync`, whose Felsenstein column-sum can run on
+ *  the GPU (f32) when `gpuPolicy` enables it.  Detailed-balance note:
+ *  GPU Felsenstein is f32 vs WASM f64, so the flag must be set
+ *  CONSISTENTLY across every likelihood-eval site in a chain — see
+ *  `AsyncMCMCConfig.useAsyncLikelihood`. */
 export async function AlignSubtreeAsync(
   rng: RandomNumberGenerator,
   nodesToRealign: Set<Node>,
@@ -2544,6 +2553,7 @@ export async function AlignSubtreeAsync(
   params: TKF92Params,
   proposeEnvCoords?: (_rng: RandomNumberGenerator, msa: MSA, nodeset: Set<Node>) => EnvelopeCoordinates,
   logEnvCoordsProposalProb?: (msa: MSA, nodeset: Set<Node>, envCoords: EnvelopeCoordinates) => Real,
+  useAsyncLikelihood: boolean = false,
 ): Promise<[History, Real]> {
   const subtreeToRealign = SubtreeBranches(nodesToRealign, history.tree);
   const [sampledPaths, logProbSampledPathsFwd] = SamplePaths(rng, subtreeToRealign, rootNode, history, params);
@@ -2565,13 +2575,24 @@ export async function AlignSubtreeAsync(
   }
   const logProbSampledPathsRev = logSampledPathsProb(subtreeToRealign, rootNode, history_prime, postRebuildPaths, params);
   logHastingsRatio += logProbSampledPathsRev - logProbSampledPathsFwd;
-  const logTarget = makeTKFLogLikelihood(params);
-  logHastingsRatio += logTarget(history_prime) - logTarget(history);
+  if (useAsyncLikelihood) {
+    const logTargetAsync = makeTKFLogLikelihoodAsync(params);
+    logHastingsRatio += (await logTargetAsync(history_prime)) - (await logTargetAsync(history));
+  } else {
+    const logTarget = makeTKFLogLikelihood(params);
+    logHastingsRatio += logTarget(history_prime) - logTarget(history);
+  }
   void lastStatePath;
   return [history_prime, logHastingsRatio];
 }
 
-/** Async variant of `PruneGraftAlign`. */
+/** Async variant of `PruneGraftAlign`.
+ *
+ *  `useAsyncLikelihood` (default false → byte-for-byte identical to the
+ *  prior behaviour, sync f64 target ratio).  When true, the M-H target
+ *  ratio is evaluated through `makeTKFLogLikelihoodAsync` (GPU-capable
+ *  Felsenstein).  Same f32/f64 detailed-balance caveat as
+ *  `AlignSubtreeAsync` — set the flag consistently chain-wide. */
 export async function PruneGraftAlignAsync(
   rng: RandomNumberGenerator,
   i: Node, j: Node, x: Node,
@@ -2580,6 +2601,7 @@ export async function PruneGraftAlignAsync(
   l_lm: BranchLength, l_mx: BranchLength,
   bandWidth: Integer,
   params: TKF92Params,
+  useAsyncLikelihood: boolean = false,
 ): Promise<[History, Real]> {
   const { branchLength, pairwise, seqLen, tree } = history;
   const guideMSA = BuildMSA(history);
@@ -2624,10 +2646,17 @@ export async function PruneGraftAlignAsync(
   proposedPaths.set(m, n, phi_mn);
   proposedPaths.set(m, x, phi_mx);
   const logProbSampledPathsPrime = logSampledPathsProb(tempTreePrime, l, h_prime, proposedPaths, params);
-  const logTarget = makeTKFLogLikelihood(params);
+  let logTargetRatio: Real;
+  if (useAsyncLikelihood) {
+    const logTargetAsync = makeTKFLogLikelihoodAsync(params);
+    logTargetRatio = (await logTargetAsync(h_prime)) - (await logTargetAsync(history));
+  } else {
+    const logTarget = makeTKFLogLikelihood(params);
+    logTargetRatio = logTarget(h_prime) - logTarget(history);
+  }
   const logHastingsRatio =
     (logProbSplitPrime - logProbSplit)
     + (logProbSampledPathsPrime - logProbSampledPaths)
-    + (logTarget(h_prime) - logTarget(history));
+    + logTargetRatio;
   return [h_prime, logHastingsRatio];
 }
