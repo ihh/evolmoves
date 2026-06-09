@@ -21,7 +21,7 @@
  *   npx tsx diag-as-reject-decompose.ts [D] [nProp] [subExp]
  */
 import { sampleUniformSimplex } from '../../../mathutil';
-import { BranchLengthMap, GetTreeNodes } from '../../../tree';
+import { BranchLengthMap, GetTreeNodes, degree } from '../../../tree';
 import { History } from '../../../history';
 import { SimulateHistory } from '../../../simulator';
 import { seededRNG } from '../../../rng';
@@ -31,10 +31,13 @@ async function main() {
     const D = Number(process.argv[2] ?? 1);
     const nProp = Number(process.argv[3] ?? 300);
     const subExp = Number(process.argv[4] ?? 0.2);
-    const nLeaves = 12, truthSeed = 20260611, dispSeed = 52;
+    const r = Number(process.argv[5] ?? 0.90);
+    const nLeaves = Number(process.argv[6] ?? 12);
+    const truthSeed = Number(process.argv[7] ?? 20260611);
+    const dispSeed = 52;
 
     const { buildProteinTkfParams, randomBifurcatingTree, displaceHistory } = await import('../recovery');
-    const params = buildProteinTkfParams(0.475, 0.5, 0.90);
+    const params = buildProteinTkfParams(0.475, 0.5, r);
     const logL = makeTKFLogLikelihood(params);
     const comp = makeTKFLogLikelihoodComponents(params);
 
@@ -47,7 +50,9 @@ async function main() {
 
     const start = D === 0 ? truth : displaceHistory(seededRNG(truthSeed + dispSeed), truth, D, params, 24);
     const startSub = comp(start).logSub;
-    console.log(`# D=${D} stuck start: logL=${logL(start).toFixed(1)} dSub(start−truth)=${(startSub - truthSub).toFixed(1)} subExp=${subExp} nProp=${nProp}`);
+    const leafLens = Array.from(start.seqLen.entries()).filter(([n]) => degree(n, start.tree) === 1).map(([, L]) => L);
+    const meanLeafL = leafLens.reduce((a, b) => a + b, 0) / Math.max(1, leafLens.length);
+    console.log(`# nLeaves=${nLeaves} r=${r} meanLeafL=${meanLeafL.toFixed(0)} D=${D} start: logL=${logL(start).toFixed(1)} dSub(start−truth)=${(startSub - truthSub).toFixed(1)} subExp=${subExp} nProp=${nProp}`);
 
     for (const band of [24, Infinity]) {
         const rng = seededRNG(909);

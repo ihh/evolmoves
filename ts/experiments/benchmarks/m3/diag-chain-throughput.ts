@@ -23,6 +23,7 @@ async function main() {
     const policy = (process.argv[2] ?? 'neither') as GpuPolicy;
     const numIter = Number(process.argv[3] ?? 1000);
     const D = Number(process.argv[4] ?? 1);
+    const useAsyncLikelihood = (process.argv[5] ?? '0') === '1';
     const nLeaves = 12, truthSeed = 20260611, BAND = 24;
 
     const { buildProteinTkfParams, randomBifurcatingTree, displaceHistory } = await import('../recovery');
