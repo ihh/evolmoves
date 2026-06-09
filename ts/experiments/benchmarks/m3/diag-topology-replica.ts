@@ -34,6 +34,13 @@ function rfTo(a: History, b: History): number {
 
 async function main() {
     const numIter = Number(process.argv[2] ?? 5000);
+    // mode: 'sub' (default) tempers substitution only; 'modelwide' tempers indel
+    // too (flattens the alignment surface) with a hard internal-length cap to
+    // control the indel-length runaway that model-wide tempering invites.
+    const mode = process.argv[3] ?? 'sub';
+    const indelLadder = mode === 'modelwide' ? TSUB : TSUB.map(() => 1);
+    const maxIntLenRatio = mode === 'modelwide' ? 3 : undefined;
+    console.log(`# mode=${mode}: T_indel=[${indelLadder}]${maxIntLenRatio ? `, maxInternalSeqLenRatio=${maxIntLenRatio}` : ''}`);
     const params = buildProteinTkfParams(0.475, 0.5, 0.90);
     const truthRng = seededRNG(20260611);
     const { tree, nodeName, rootNode } = randomBifurcatingTree(truthRng, 12);
@@ -50,7 +57,8 @@ async function main() {
         seed: 20260611 + 99, numIter, params, moveWeights: LEAN, asExpansionProb: 0.2,
         bandWidth: 24, logScaleBound: 0.5, burnIn: Math.floor(numIter * 0.2), thinning: 25,
         alphabet: PROTEIN, maxBranchLength: 10, gpuPolicy: 'neither',
-        temperatures: { sub: TSUB, indel: TSUB.map(() => 1) }, swapInterval: 50,
+        temperatures: { sub: TSUB, indel: indelLadder }, swapInterval: 50,
+        maxInternalSeqLenRatio: maxIntLenRatio,
         rungConcurrency: TSUB.length, maxWallClockSeconds: 3600,
     };
     const res = await runReplicaMCMCAsync(displaced, cfg);
