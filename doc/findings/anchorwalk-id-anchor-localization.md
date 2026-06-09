@@ -56,3 +56,39 @@ Reusable probe skeleton (reverted from tree): import `TriadHMM`,
 `TriadStateIndex`, `buildTriadGapHMM`, `logTriadGapBlockProb` from `ts/tkf`;
 `logSumExp` from `ts/mathutil`. The 1-step localization is just `T[from][k] +
 T[k][to]` lookups vs `getLogProb(d,s)`.
+
+## RESOLVED — the bug is REAL (empirical arbiter, z=15.9, N=300k)
+
+Decisive test: on the fixture, fix `phi_ln` (a_ln = `[[1,0],[2,1]]`), run
+`SampleMidpoint` N=300k times, bucket by the **alignment** the density actually
+sees (matched-pairs of `(a_lm,a_mn)` + `Lm`; `PairwiseAlignment` is gap-order /
+multiplicity-agnostic, so this is the exact granularity of `anchorWalkLM`), and
+compare each bucket's empirical frequency to `exp(logSampledMidpointAlignProb)`.
+
+Result: **most buckets match (|z|<3); a structured family of phantom-m buckets —
+one per `Lm=3..8` — has `freq > density` by a near-constant +0.40 nats** (Δlog
+≈ +0.37…+0.44; z up to **15.9**). The sign and ~0.40-nat magnitude match §7's
+`0.0088` (truth) vs `0.0059` (gap-block) exactly. (An earlier run bucketed by the
+finer `(phi_lm,phi_mn)` and showed the mirror-image `freq < density` at z=−34 —
+an artifact of phi being finer than the density; e.g. phi counts 1774+814 merge
+into the one `Lm=3` matched-pairs bucket of count 2588.)
+
+**Conclusion: `logSampledMidpointAlignProb` under-counts `ID`-anchor phantom-m
+splits by ~0.40 nats.** Mechanism (from the deterministic probe): the gap-block
+for the `ID→MM`, `d=1` block sums only `ID→Dd→MM` and drops the `ID→MD→MM`
+realization (0.539 nats at the block level; ~0.40 net after the denominator),
+because `MD` is excluded as a numerator anchor — but the `SampleMidpoint` sampler
+*does* produce that realization of the same `PairwiseAlignment`-level split.
+
+## Fix is spec-level → needs a LaTeX amendment PROPOSED first (CLAUDE.md)
+
+The TS faithfully implements the LaTeX anchor-decomposition (`anchorWalkLM` +
+`ANCHOR_SET_NUM={MM,MD,IM,ID}` + `buildTriadGapHMM`), and the under-count is
+inherent to that decomposition (an anchor-pinned `ID` cannot carry the
+`MD`-routed deletion that yields the same matched-pairs split). So this is an
+**algorithm bug in `\samplemidpointalignprob` / `\triadgaphmm`, not a TS↔LaTeX
+divergence** — pending a read of `doc/tex/main.tex` §"Triad gap subgraph as a
+Pair HMM" to confirm, then a written LaTeX-amendment proposal (no unilateral
+edit). Impact is bounded: §7 notes production `PruneGraft` uses this for BOTH
+`h_1` and `h_2` (partial fwd/rev cancellation) and its per-state DB passes, so
+this is a latent ~0.4-nat bias on rare phantom splits, not a gross DB break.
