@@ -112,3 +112,50 @@ per-iter accumulation appears doubled — check the block accumulation).
 
 Then: `npm run test:stat` validation pass (the 32 `_stat_/_ultrastat_` files are
 migrated mechanically but UNVERIFIED; expect a few more await/breakdown fixes).
+
+## DONE — breakdown restored + suite green (2026-06-09, commits 20acee7, 922d334)
+
+**Breakdown restoration (the crux) — complete.**  The async `AlignSubtree` /
+`AlignSubtreeRewindSplits` now collect `iterRecords` + the six `sumLog_h_*` sums +
+the env-gated `_capturedInputs`, assemble the full `AlignSubtreeBreakdown`, and
+return the 3-tuple `[history_prime, logHR, breakdown]` (ported verbatim from the
+sync version that lived only in `main` git history — retrieved read-only via
+`git show main:ts/mcmc.ts`, NOT reverted into the tree; the tree always had just
+the one base-named async copy).  Threaded through `MoveOutcome.breakdown` →
+runner `onProposal(..., outcome.breakdown, ...)`.  NOTE: while porting I found and
+FIXED a latent sign flip in the async env-coords correction (`+= proposal −
+proposalPrime`, opposite the LaTeX-faithful sync); with global envelopes (the test
+regime) that branch is dead, so no currently-passing test changed — but the async
+kernel's logHR is now byte-identical to the validated sync logHR.
+
+**Validated:** `_stat_alignsubtree_hr_consistency` PASSES with `kernel == latex`
+on every trial and `logP(post|h') ≤ 0` for 0/100 violators — i.e. the restored
+breakdown's logHR is the LaTeX-correct value end-to-end.
+
+**Fast suite GREEN: 583/583, 59/59 suites.**  The 5 remaining stragglers were:
+- `integration.test.ts` — nested sync `runChain` helper had `await` (await-migration
+  only touched `it`/`test` callbacks, not nested named helpers).
+- 3× `cli.test.ts` — CLI config still used the OLD field names `numIter` /
+  `asExpansionProb`; the unified runner reads `numIterations` / `subtreeExpansionProb`,
+  so it ran 0 iterations → empty trace.  Fixed in `ts/cli/evolmoves.ts`.
+- `replica-mcmc.test.ts` — `coldTrace.logLikelihood` projected the per-iter
+  `logLikelihoods` (len = numIterations) instead of `logLikelihoodThinned`
+  (len = numIterations/thinning).
+
+**Stat-test migration — all 35 `_stat_/_ultrastat_` files now transform clean.**
+Found the load-time `await`-in-sync-fn stragglers in seconds by running each file
+through `@swc/core.transformSync` (NOT a 30-min serial jest run; the heuristic
+grep has an object-return-type blind spot — `{` inside `Promise<{…}>` fools brace
+matching).  10 files fixed: 2 q_density (helper fns `sampleProposalsFrom` /
+`materializeKeyMatch` → async), + 8 more — `function` helpers (`runCase`,
+`runChain`, `runChainDB`) → async+Promise; un-async'd `it`/`test.each` callbacks;
+and the `_ultrastat_per_state_db` `runIsolatedChain` harness (now awaits both
+`proposeFn` AND `logPi` — the latter is the async likelihood, previously stored a
+Promise).  Also dropped a spurious `await makeTKFLogLikelihood(params)` (it's a
+SYNC factory).  `_stat_m1_fixture_validation` needed a structural fix: its
+describe-body `converged`/`disagree` ensembles moved into a `beforeAll` (a describe
+body cannot await).
+
+**Remaining:** run `npm run test:stat` (+ `test:ultrastat`) to confirm the
+migrated files PASS at runtime, then merge `refactor/async-unification` → `main`.
+Then: AnchorWalkLM/MN investigation; then NNI/NNIA topology mixing.
