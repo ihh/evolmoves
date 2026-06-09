@@ -41,7 +41,9 @@ cheap). This replaces "pick a D and a step count, declare failure."
 **Wall-clock cap: keep it, but SCALE it with D.** A bound is good (a non-recovering
 chain must terminate). The bug tonight was a FIXED 7200 s cap that silently
 truncated large-D/large-numIter runs. Instead set the budget ∝ the expected
-T(D)·per-step-cost (grow it as D rises). A chain that exhausts its D-scaled budget
+T(D)·per-step-cost: **start small — ~1800 s (30 min) at D=1**, where recovery
+should be fast — and grow it as D rises (a censored D=1 at 1800 s is itself a
+strong red flag worth chasing immediately). A chain that exhausts its D-scaled budget
 records **T(D) > budget** — a right-censored data point on the curve, explicitly
 flagged, not a silent failure. (Censoring is itself signal: if T(D) is censored
 for D ≥ D\* at every affordable budget, that locates the barrier.)
