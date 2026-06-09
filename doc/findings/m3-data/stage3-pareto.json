@@ -1,0 +1,183 @@
+{
+ "frontier": [
+  {
+   "pointIndex": 1,
+   "values": {
+    "wAlign": 1,
+    "subExp": 0.4,
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5
+   },
+   "meanEssPerSec": 0.014333075442049042,
+   "minEssPerSec": 0.014333075442049042,
+   "meanPTopoDisp": 0,
+   "minPTopoDisp": 0,
+   "meanPTopoTruth": 0.665625,
+   "perFixture": {
+    "F-holdout": {
+     "essPerSec": 0.014333075442049042,
+     "pTopoDisp": 0,
+     "pTopoTruth": 0.665625,
+     "rHatLL": 6.77439466223397
+    }
+   }
+  }
+ ],
+ "top3": [
+  {
+   "pointIndex": 0,
+   "values": {
+    "wAlign": 0.5,
+    "subExp": 0.2,
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5
+   },
+   "meanEssPerSec": 0.012574846628935526,
+   "minEssPerSec": 0.012574846628935526,
+   "meanPTopoDisp": 0,
+   "minPTopoDisp": 0,
+   "meanPTopoTruth": 0.478125,
+   "perFixture": {
+    "F-holdout": {
+     "essPerSec": 0.012574846628935526,
+     "pTopoDisp": 0,
+     "pTopoTruth": 0.478125,
+     "rHatLL": 6.381123845436205
+    }
+   }
+  },
+  {
+   "pointIndex": 1,
+   "values": {
+    "wAlign": 1,
+    "subExp": 0.4,
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5
+   },
+   "meanEssPerSec": 0.014333075442049042,
+   "minEssPerSec": 0.014333075442049042,
+   "meanPTopoDisp": 0,
+   "minPTopoDisp": 0,
+   "meanPTopoTruth": 0.665625,
+   "perFixture": {
+    "F-holdout": {
+     "essPerSec": 0.014333075442049042,
+     "pTopoDisp": 0,
+     "pTopoTruth": 0.665625,
+     "rHatLL": 6.77439466223397
+    }
+   }
+  },
+  {
+   "pointIndex": 2,
+   "values": {
+    "wAlign": 2,
+    "subExp": 0.2,
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5
+   },
+   "meanEssPerSec": 0.012445202056947751,
+   "minEssPerSec": 0.012445202056947751,
+   "meanPTopoDisp": 0,
+   "minPTopoDisp": 0,
+   "meanPTopoTruth": 0.334375,
+   "perFixture": {
+    "F-holdout": {
+     "essPerSec": 0.012445202056947751,
+     "pTopoDisp": 0,
+     "pTopoTruth": 0.334375,
+     "rHatLL": 11.227935427013746
+    }
+   }
+  }
+ ],
+ "agg": [
+  {
+   "pointIndex": 0,
+   "values": {
+    "wAlign": 0.5,
+    "subExp": 0.2,
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5
+   },
+   "meanEssPerSec": 0.012574846628935526,
+   "minEssPerSec": 0.012574846628935526,
+   "meanPTopoDisp": 0,
+   "minPTopoDisp": 0,
+   "meanPTopoTruth": 0.478125,
+   "perFixture": {
+    "F-holdout": {
+     "essPerSec": 0.012574846628935526,
+     "pTopoDisp": 0,
+     "pTopoTruth": 0.478125,
+     "rHatLL": 6.381123845436205
+    }
+   }
+  },
+  {
+   "pointIndex": 1,
+   "values": {
+    "wAlign": 1,
+    "subExp": 0.4,
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5
+   },
+   "meanEssPerSec": 0.014333075442049042,
+   "minEssPerSec": 0.014333075442049042,
+   "meanPTopoDisp": 0,
+   "minPTopoDisp": 0,
+   "meanPTopoTruth": 0.665625,
+   "perFixture": {
+    "F-holdout": {
+     "essPerSec": 0.014333075442049042,
+     "pTopoDisp": 0,
+     "pTopoTruth": 0.665625,
+     "rHatLL": 6.77439466223397
+    }
+   }
+  },
+  {
+   "pointIndex": 2,
+   "values": {
+    "wAlign": 2,
+    "subExp": 0.2,
+    "wPGA": 0.5,
+    "wTS": 1,
+    "wPG": 0.5,
+    "band": 24,
+    "logScl": 0.5
+   },
+   "meanEssPerSec": 0.012445202056947751,
+   "minEssPerSec": 0.012445202056947751,
+   "meanPTopoDisp": 0,
+   "minPTopoDisp": 0,
+   "meanPTopoTruth": 0.334375,
+   "perFixture": {
+    "F-holdout": {
+     "essPerSec": 0.012445202056947751,
+     "pTopoDisp": 0,
+     "pTopoTruth": 0.334375,
+     "rHatLL": 11.227935427013746
+    }
+   }
+  }
+ ]
+}
