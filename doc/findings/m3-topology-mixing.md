@@ -7,8 +7,9 @@ _2026-06-08 · Lambda · follow-up to the M3 Stage-3 result (pTopoD=0 at 12 leav
 > The acceptance-collapse **diagnosis** is correct, but the **fix is simple: add
 > NNI moves** (local nearest-neighbour topology changes with localized
 > realignment — BAli-Phy's primary mechanism). M3 never used NNI because
-> `RecoveryConfig.moveWeights` is a 5-move type that can't express `nni`/`nniAlign`,
-> so every run had NNI weight 0. With NNI added, the displaced 12-leaf chain
+> its move mix simply never SET `nniAlign`/`nni` (they default to 0) —
+> `MCMCMoveWeights` has had those fields all along and the async harness dispatches
+> them, so the fix is trivial: set the weights, no code change. With NNI the displaced 12-leaf chain
 > recovers the true topology (RF 16→0, concentration climbs with length) and the
 > truth-init chain mixes around truth instead of freezing. Replica exchange is NOT
 > needed (and the sub-only/model-wide ladders below don't help). See

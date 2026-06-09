@@ -39,6 +39,10 @@ const EXPERIMENTS: Record<string, Exp> = {
     nniHeavy:     { weights: { ...LEAN, nniAlign: 6, nni: 6 }, subExp: 0.2 },
     nniTruth:     { weights: { ...LEAN, nniAlign: 2, nni: 2 }, subExp: 0.2, init: 'truth' },
     baselineTruth:{ weights: LEAN, subExp: 0.2, init: 'truth' },
+    // Batch 3: NNI-weight optimum (nni=weight 2 is the reference)
+    nniW1:        { weights: { ...LEAN, nniAlign: 1, nni: 1 }, subExp: 0.2 },
+    nniW3:        { weights: { ...LEAN, nniAlign: 3, nni: 3 }, subExp: 0.2 },
+    nniW4:        { weights: { ...LEAN, nniAlign: 4, nni: 4 }, subExp: 0.2 },
 };
 
 function rfTo(a: History, b: History): number {
