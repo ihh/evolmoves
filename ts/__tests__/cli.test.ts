@@ -37,10 +37,24 @@ describe('evolmoves CLI', () => {
     it('prints help with --help', () => {
         const { stdout } = runCLI(['--help']);
         expect(stdout).toContain('MCMC sampler');
+        // Options live on subcommands now.
+        expect(stdout).toContain('mcmc');
+        expect(stdout).toContain('init');
+    });
+
+    it('mcmc subcommand --help lists MCMC options', () => {
+        const { stdout } = runCLI(['mcmc', '--help']);
         expect(stdout).toContain('--input');
         expect(stdout).toContain('--model');
         expect(stdout).toContain('--iterations');
         expect(stdout).toContain('--seed');
+    });
+
+    it('init subcommand --help describes the warm-start pipeline', () => {
+        const { stdout } = runCLI(['init', '--help']);
+        expect(stdout).toContain('--input');
+        expect(stdout).toContain('--model');
+        expect(stdout).toContain('warm-start');
     });
 
     it('prints version with --version', () => {
@@ -185,8 +199,36 @@ describe('evolmoves CLI', () => {
         expect(stderr).toContain('TKF92 requires lambda < mu');
     });
 
-    it('--help lists --auto-burn-in', () => {
-        const { stdout } = runCLI(['--help']);
+    it('init subcommand produces a structurally valid Stockholm from unaligned FASTA', () => {
+        const fastaFile = tmpFile('.fa');
+        const modelFile = tmpFile('.json');
+        try {
+            fs.writeFileSync(fastaFile, '>A\nACGTACGT\n>B\nACGTACGT\n>C\nACGTGCGT\n>D\nACGTACGA\n');
+            fs.writeFileSync(modelFile, JSON.stringify({
+                alphabet: 'ACGT',
+                insrate: 0.01, delrate: 0.012, insextprob: 0.5,
+                subrate: {
+                    A: { C: 0.33, G: 0.33, T: 0.33 },
+                    C: { A: 0.33, G: 0.33, T: 0.33 },
+                    G: { A: 0.33, C: 0.33, T: 0.33 },
+                    T: { A: 0.33, C: 0.33, G: 0.33 },
+                },
+            }));
+            const { stdout, status } = runCLI(['init', '-i', fastaFile, '-m', modelFile, '-q']);
+            expect(status).toBe(0);
+            expect(stdout).toContain('# STOCKHOLM 1.0');
+            expect(stdout).toContain('#=GF NH');
+            expect(stdout).toContain('A ');
+            expect(stdout).toContain('D ');
+            expect(stdout).toContain('//');
+        } finally {
+            if (fs.existsSync(fastaFile)) fs.unlinkSync(fastaFile);
+            if (fs.existsSync(modelFile)) fs.unlinkSync(modelFile);
+        }
+    });
+
+    it('mcmc --help lists --auto-burn-in', () => {
+        const { stdout } = runCLI(['mcmc', '--help']);
         expect(stdout).toContain('--auto-burn-in');
     });
 

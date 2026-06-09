@@ -27,6 +27,7 @@ import {
     autoBurnIn, convergenceReport,
 } from '../diagnostics';
 import { releaseHost } from '../webgpu/host';
+import { initialAlignmentPipelineAuto } from '../wasm/fsa-wasm';
 
 // ============================================================
 // Model loading
@@ -118,9 +119,11 @@ const program = new Command();
 program
     .name('evolmoves')
     .description('MCMC sampler for joint phylogenetic alignment and tree estimation under the TKF92 indel model')
-    .version('1.0.0')
+    .version('1.0.0');
 
-    // Required inputs
+program.command('mcmc', { isDefault: true })
+    .description('Run an MCMC chain on a pre-aligned Stockholm input (the default action)')
+
     .requiredOption('-i, --input <file>', 'Input Stockholm alignment file (with #=GF NH tree)')
     .requiredOption('-m, --model <file>', 'Model parameters JSON file (alphabet, subrate, insrate, delrate, insextprob)')
 
@@ -370,6 +373,213 @@ program
         // drops the retained Dawn instance/adapter references, letting the
         // AsyncRunner quiesce; setting `process.exitCode` and returning lets
         // the event loop drain naturally rather than racing teardown.
+        releaseHost();
+        process.exitCode = 0;
+    });
+
+// ============================================================
+// Subcommand: init — FSA warm-start (Fitch + BioNJ + sequence
+// annealing + distance-tuned τ) for unaligned sequences.
+//
+// Builds a complete History (tree + alignment + branch lengths)
+// directly from unaligned or partially-prepared input.  Stages:
+//   A) sequence annealing → MSA            (skipped if --msa or
+//                                           input FASTA is aligned)
+//   B) distances from MSA + τ optimisation (skipped if --newick)
+//   C) BioNJ tree-build                    (skipped if --newick)
+//   D) Fitch parsimony for internal nodes  (always runs)
+// ============================================================
+
+interface ParsedFasta {
+    names: string[];
+    seqs: string[];
+}
+
+function parseFasta(s: string): ParsedFasta {
+    const names: string[] = [];
+    const seqs: string[] = [];
+    let cur = '';
+    for (const raw of s.split(/\r?\n/)) {
+        const line = raw.trim();
+        if (line.length === 0) continue;
+        if (line.startsWith('>')) {
+            names.push(line.slice(1).trim().split(/\s+/)[0]);
+            seqs.push('');
+        } else if (names.length > 0) {
+            seqs[seqs.length - 1] += line;
+        }
+    }
+    return { names, seqs };
+}
+
+function isAligned(seqs: string[]): boolean {
+    if (seqs.length < 2) return false;
+    const L = seqs[0].length;
+    return seqs.every(s => s.length === L) && seqs.some(s => s.includes('-'));
+}
+
+function encodeWithGaps(s: string, alphabet: Alphabet, gapChar: string): {
+    residues: number[]; colMap: number[];
+} {
+    const residues: number[] = [];
+    const colMap: number[] = [];
+    for (let k = 0; k < s.length; k++) {
+        const c = s[k];
+        if (c === gapChar || c === '.') continue;
+        const idx = alphabet.indexOf(c);
+        if (idx < 0) throw new Error(`Symbol '${c}' not in alphabet ${alphabet.join('')}`);
+        residues.push(idx);
+        colMap.push(k);
+    }
+    return { residues, colMap };
+}
+
+program.command('init')
+    .description('Build an initial History from unaligned (or partially-prepared) sequences via the FSA warm-start pipeline')
+    .requiredOption('-i, --input <fasta>', 'Input FASTA file (unaligned or pre-aligned; gaps detected automatically)')
+    .requiredOption('-m, --model <file>', 'Model parameters JSON file (alphabet + TKF92 + sub matrix)')
+    .option('-o, --output <file>', 'Output Stockholm file with #=GF NH tree (default: stdout)')
+    .option('--newick <file>', 'Optional Newick tree; if given, skip BioNJ and go from step B to D directly')
+    .option('-s, --seed <n>', 'Random seed for AMAP pair selection', '42')
+    .option('--tau-init <tau>', 'Initial τ for per-pair Newton-Raphson distance fit', '1.0')
+    .option('--posterior-threshold <eps>', 'Sparse-match-posterior reporting threshold', '0.01')
+    .option('--gap-factor <g>', 'Gap factor for sequence annealing (larger ⇒ more conservative)', '1.0')
+    .option('--newton-iters <n>', 'Number of Newton-Raphson iterations per pair', '5')
+    .option('--pair-strategy <s>', 'Pair selection strategy: full | erdos_renyi | auto', 'auto')
+    .option('-q, --quiet', 'Suppress progress output')
+    .action(async (opts) => {
+        const quiet = !!opts.quiet;
+        const inputPath = opts.input as string;
+        const modelPath = opts.model as string;
+        const outputPath = opts.output as string | undefined;
+        const newickPath = opts.newick as string | undefined;
+
+        if (!fs.existsSync(inputPath)) {
+            process.stderr.write(`Error: Input FASTA not found: ${inputPath}\n`);
+            process.exit(1);
+        }
+        if (!fs.existsSync(modelPath)) {
+            process.stderr.write(`Error: Model file not found: ${modelPath}\n`);
+            process.exit(1);
+        }
+        if (newickPath !== undefined && !fs.existsSync(newickPath)) {
+            process.stderr.write(`Error: Newick file not found: ${newickPath}\n`);
+            process.exit(1);
+        }
+
+        if (!quiet) process.stderr.write('Loading model...\n');
+        const { params: tkfParams, alphabet } = loadModel(modelPath);
+
+        if (!quiet) process.stderr.write('Parsing input FASTA...\n');
+        const fasta = parseFasta(fs.readFileSync(inputPath, 'utf-8'));
+        if (fasta.names.length === 0) {
+            process.stderr.write('Error: no sequences found in FASTA input\n');
+            process.exit(1);
+        }
+
+        // Detect pre-aligned input: equal lengths + at least one gap.
+        const aligned = isAligned(fasta.seqs);
+        const sequences: number[][] = [];
+        let presupMSA: { colAssignments: number[][]; nCols: number } | undefined;
+        if (aligned) {
+            if (!quiet) process.stderr.write('Input is pre-aligned — skipping sequence annealing (step A)\n');
+            const colAssignments: number[][] = [];
+            let nCols = 0;
+            for (const s of fasta.seqs) {
+                const { residues, colMap } = encodeWithGaps(s, alphabet, '-');
+                sequences.push(residues);
+                colAssignments.push(colMap);
+                if (s.length > nCols) nCols = s.length;
+            }
+            presupMSA = { colAssignments, nCols };
+        } else {
+            for (const s of fasta.seqs) {
+                const { residues } = encodeWithGaps(s, alphabet, '-');
+                sequences.push(residues);
+            }
+        }
+
+        // Build FSAModelParams.  The pipeline takes (lambda, mu, r) + dense Q + π,
+        // matching the per-pair FB convention.  Pull Q rows + π from the loaded
+        // RateMatrix via the standard `getMatrix` + `getEqmProbs` interface.
+        const A = alphabet.length;
+        const qMat = tkfParams.sub.getMatrix();
+        const Qsub: number[][] = Array.from({ length: A }, (_, i) =>
+            Array.from({ length: A }, (_, j) => qMat.get([i, j]) as number));
+        const pi: number[] = tkfParams.sub.getEqmProbs();
+
+        let presupTree: { tree: any; branchLength: any; nodeName: any } | undefined;
+        if (newickPath !== undefined) {
+            if (!quiet) process.stderr.write('Loading tree (skipping BioNJ)\n');
+            const newick = fs.readFileSync(newickPath, 'utf-8');
+            const { tree, branchLengths, nodeNames } = (await import('../tree')).parseNewick(newick);
+            const nodeToName = new Map<number, string>();
+            const nameToNode = new Map<string, number>();
+            nodeNames.forEach((nm, idx) => {
+                nodeToName.set(idx, nm);
+                nameToNode.set(nm, idx);
+            });
+            presupTree = {
+                tree,
+                branchLength: branchLengths,
+                nodeName: { nodeToName, nameToNode },
+            };
+        }
+
+        const seed = parseInt(opts.seed, 10);
+        const tauInit = parseFloat(opts.tauInit);
+        const posteriorThreshold = parseFloat(opts.posteriorThreshold);
+        const gapFactor = parseFloat(opts.gapFactor);
+        const newtonIters = parseInt(opts.newtonIters, 10);
+        const pairStrategy = opts.pairStrategy as 'full' | 'erdos_renyi' | 'auto';
+
+        if (!quiet) {
+            const stages: string[] = [];
+            if (!presupMSA) stages.push('A (annealing)');
+            if (!presupTree) stages.push('B+C (distances+BioNJ)');
+            stages.push('D (Fitch)');
+            process.stderr.write(`Running FSA pipeline: ${stages.join(', ')} (${fasta.names.length} sequences)\n`);
+        }
+
+        // Use a deterministic seeded RNG so --seed is reproducible.
+        const { mersenneTwisterRNG } = await import('../rng');
+        const rng = mersenneTwisterRNG(seed);
+
+        const startTime = Date.now();
+        const result = initialAlignmentPipelineAuto({
+            sequences,
+            names: fasta.names,
+            params: {
+                lambda: tkfParams.indel.lambda,
+                mu: tkfParams.indel.mu,
+                r: tkfParams.indel.r,
+                Qsub, pi,
+            },
+            msa: presupMSA,
+            tree: presupTree,
+            tauInit,
+            posteriorThreshold,
+            nNewtonIters: newtonIters,
+            pairStrategy,
+            gapFactor,
+            rng,
+        });
+        const elapsed = Date.now() - startTime;
+
+        if (!quiet) {
+            process.stderr.write(`Done in ${(elapsed / 1000).toFixed(2)}s. ` +
+                `Tree has ${result.history.tree.size} branches; ` +
+                `MSA has ${result.msa.length} columns\n`);
+        }
+
+        const stk = historyToStockholm(result.history, alphabet);
+        if (outputPath) {
+            fs.writeFileSync(outputPath, stk);
+            if (!quiet) process.stderr.write(`Output written to ${outputPath}\n`);
+        } else {
+            process.stdout.write(stk);
+        }
+
         releaseHost();
         process.exitCode = 0;
     });

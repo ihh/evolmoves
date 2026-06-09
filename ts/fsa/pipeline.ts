@@ -28,16 +28,18 @@
  */
 
 import { Real, RandomNumberGenerator } from '../mathutil';
-import { Tree, Node, BranchLengthMap, GetTreeNodes } from '../tree';
+import { Tree, Node, BranchLengthMap, GetTreeNodes, Children } from '../tree';
 import { NodeNameMap, MSA, MSAColumn, MSALengths } from '../msa';
 import { NodeSeqMap, SeqLenMap, Sequence } from '../sequence';
 import { History, GetPairwiseAlignmentMap } from '../history';
-import { PairPosterior, sequenceAnnealing } from './amap';
-import { pairPosteriors } from './pair_posteriors';
+import {
+  PairPosterior, sequenceAnnealing as tsSequenceAnnealing, AnnealingResult,
+} from './amap';
+import { pairPosteriors as tsPairPosteriors, PairPosteriorsResult } from './pair_posteriors';
 import { selectPairs } from './pair_selection';
-import { distancesFromMSA } from './distance';
-import { bionj } from './bionj';
-import { fitchPresence } from './fitch';
+import { distancesFromMSA as tsDistancesFromMSA, DistanceMatrix } from './distance';
+import { bionj as tsBionj, BioNJResult } from './bionj';
+import { fitchPresence as tsFitchPresence } from './fitch';
 
 export interface FSAModelParams {
   lambda: Real;
@@ -46,6 +48,30 @@ export interface FSAModelParams {
   Qsub: Real[][];
   pi: Real[];
 }
+
+/**
+ * Pluggable backend for the warm-start pipeline.  Each function has a
+ * default TypeScript implementation; the WASM-accelerated wrappers in
+ * `ts/wasm/fsa-wasm.ts` swap in Rust ports via `wasmFsaBackend`.
+ *
+ * Both backends produce bit-equivalent results when the WASM build is
+ * present (the Rust ports are f64-strict mirrors of the TS reference).
+ */
+export interface FSAPipelineBackend {
+  pairPosteriors: typeof tsPairPosteriors;
+  sequenceAnnealing: typeof tsSequenceAnnealing;
+  distancesFromMSA: typeof tsDistancesFromMSA;
+  bionj: typeof tsBionj;
+  fitchPresence: typeof tsFitchPresence;
+}
+
+export const defaultFsaBackend: FSAPipelineBackend = {
+  pairPosteriors: tsPairPosteriors,
+  sequenceAnnealing: tsSequenceAnnealing,
+  distancesFromMSA: tsDistancesFromMSA,
+  bionj: tsBionj,
+  fitchPresence: tsFitchPresence,
+};
 
 export interface FSAPipelineInput {
   /** Leaf sequences as alphabet-index arrays. */
@@ -65,6 +91,8 @@ export interface FSAPipelineInput {
   pairStrategy?: 'full' | 'erdos_renyi' | 'auto';
   gapFactor?: Real;
   rng?: RandomNumberGenerator;
+  /** Defaults to the pure-TS backend. */
+  backend?: FSAPipelineBackend;
 }
 
 export interface FSAPipelineOutput {
@@ -126,8 +154,6 @@ function postorderInternal(tree: Tree, root: Node, leaves: Set<Node>): Node[] {
   const dfs = (n: Node) => {
     if (visited.has(n)) return;
     visited.add(n);
-    // Need access to Children — import lazily
-    const { Children } = require('../tree');
     for (const c of Children(n, tree, root)) dfs(c as Node);
     if (!leaves.has(n)) order.push(n);
   };
@@ -136,6 +162,7 @@ function postorderInternal(tree: Tree, root: Node, leaves: Set<Node>): Node[] {
 }
 
 export function initialAlignmentPipeline(input: FSAPipelineInput): FSAPipelineOutput {
+  const backend = input.backend ?? defaultFsaBackend;
   const nSeqs = input.sequences.length;
   if (nSeqs !== input.names.length) {
     throw new Error('initialAlignmentPipeline: sequences and names must be same length');
@@ -159,7 +186,7 @@ export function initialAlignmentPipeline(input: FSAPipelineInput): FSAPipelineOu
     const pairPosteriorMap = new Map<string, PairPosterior>();
     taus = new Map();
     for (const [i, j] of pairs) {
-      const pp = pairPosteriors({
+      const pp = backend.pairPosteriors({
         X: input.sequences[i],
         Y: input.sequences[j],
         lambda: input.params.lambda,
@@ -178,7 +205,7 @@ export function initialAlignmentPipeline(input: FSAPipelineInput): FSAPipelineOu
       });
       taus.set(`${i},${j}`, pp.tauStar);
     }
-    const annealed = sequenceAnnealing({
+    const annealed = backend.sequenceAnnealing({
       seqLengths: input.sequences.map(s => s.length),
       pairPosteriors: pairPosteriorMap,
       gapFactor: input.gapFactor ?? 1.0,
@@ -198,7 +225,7 @@ export function initialAlignmentPipeline(input: FSAPipelineInput): FSAPipelineOu
     branchLength = input.tree.branchLength;
     nodeName = input.tree.nodeName;
   } else {
-    const dist = distancesFromMSA({
+    const dist = backend.distancesFromMSA({
       sequences: input.sequences,
       colAssignments,
       nCols,
@@ -211,7 +238,7 @@ export function initialAlignmentPipeline(input: FSAPipelineInput): FSAPipelineOu
       nNewtonIters: input.nNewtonIters,
     });
     distances = dist.d;
-    const built = bionj({ distances: dist.d, taxonNames: input.names });
+    const built = backend.bionj({ distances: dist.d, taxonNames: input.names });
     tree = built.tree;
     branchLength = built.branchLengths;
     nodeName = built.nodeNames;
@@ -231,7 +258,7 @@ export function initialAlignmentPipeline(input: FSAPipelineInput): FSAPipelineOu
   for (let si = 0; si < nSeqs; si++) {
     for (const col of colAssignments[si]) leafPresence[col][si] = true;
   }
-  const fitchResult = fitchPresence({
+  const fitchResult = backend.fitchPresence({
     leafPresence,
     leafNodes,
     internalNodes: internalOrder,
