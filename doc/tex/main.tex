@@ -336,6 +336,23 @@
 \newcommand\determinant{\mbox{det}}
 \newcommand\uniform{\mbox{Uniform}}
 
+% FSA warm-start appendix macros (\secref{warmstart}).
+\newcommand\fbcheckpoint{{\tt FbCheckpoint}}
+\newcommand\fbstrip{{\tt ForwardStripFB}}
+\newcommand\fbstripback{{\tt BackwardStripFB}}
+\newcommand\fbq{Q^{\mbox{\tiny FB}}}
+\newcommand\initialalignmentpipeline{{\tt InitialAlignmentPipeline}}
+\newcommand\forwardbackwarddense{{\tt ForwardBackwardDense}}
+\newcommand\newtonontau{{\tt NewtonOnTau}}
+\newcommand\sequenceannealing{{\tt SequenceAnnealing}}
+\newcommand\distancesfrommsa{{\tt DistancesFromMSA}}
+\newcommand\bionj{{\tt BioNJ}}
+\newcommand\fitchpresence{{\tt FitchPresence}}
+\newcommand\pairposteriors{{\tt PairPosteriors}}
+\newcommand\matchpost{P^{\mbox{\tiny match}}}
+\newcommand\matrixT{{\bf N}}
+\newcommand\matrixE{{\bf W}}
+
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
 \tableofcontents
@@ -4055,6 +4072,687 @@ and I-step residues drawn from $\eqm$.
 Only the leaf entries of $\seq$ are stored in the returned $\history$
 (matching the $\history$ data structure of \secref{likelihood};
 internal-node residues do not affect the likelihood and are not exposed).
+
+\appendix
+\section{Initial alignment and tree from unaligned sequences (FSA warm-start)}
+\seclabel{warmstart}
+\index{\initialalignmentpipeline}
+
+The MCMC kernel of the main body samples from
+$\prob{\history \mid \seq}$ starting from an arbitrary initial
+$\history$.  In practice the chain mixes far faster when the initial
+$\history$ is a reasonable guess — close to the posterior mode in
+both tree topology and alignment.  This appendix specifies a
+preprocessing pipeline that, given only the unaligned leaf sequences
+$\seq_1, \ldots, \seq_\nseqs$ and the model parameters
+$\params = (\insrate, \delrate, \fragext, \submat, \eqm)$, produces
+a complete $\history$ ready for the kernel.
+
+The pipeline has four stages, each gated by what the user has
+already supplied:
+\begin{itemize}
+\item[(A)] Sequence-annealing MSA construction from per-pair
+  posterior match probabilities (\secref{warmstart-amap}; skipped if
+  the user supplies an MSA).
+\item[(B,C)] Pairwise evolutionary distance estimation from the MSA
+  (\secref{warmstart-distance}), followed by BioNJ tree
+  construction (\secref{warmstart-bionj}; both skipped if the user
+  supplies a tree).
+\item[(D)] Fitch parsimony to impute internal-node sequence
+  membership at each MSA column (\secref{warmstart-fitch}).
+\end{itemize}
+The conceptual origin is the FSA program of \cite{BradleyEtAl2009},
+which frames MSA construction as a posterior-decoding problem over
+per-pair match probabilities.  The sequence-annealing core
+(\secref{warmstart-amap}) is due to \cite{SchwartzPachter2007};
+the linear-space Forward-Backward DP (\secref{warmstart-meyer-miklos})
+is the central subroutine that makes the pair-posterior step
+affordable at scale.
+
+For input cardinalities $\nseqs$ above a threshold (default $\nseqs
+\ge 50$), the pipeline subsamples pairs via an Erd\H{o}s--R\'enyi
+random graph of $O(\nseqs \log \nseqs)$ edges rather than evaluating
+all $\binom{\nseqs}{2}$ pairs, with the sequence-annealing step using
+only those subsampled pair posteriors.  The substitution rate matrix
+$\submat$ is assumed reversible throughout, as is usual for the TKF92
+model, so pairwise distances are symmetric and the BioNJ output is
+well-defined.
+
+\subsection{Pair-HMM Forward-Backward with sparse posterior decoding}
+\seclabel{warmstart-fb}
+\index{\forwardbackwarddense}
+\index{\pairposteriors}
+
+Given two sequences $X = (x_1, \ldots, x_{\len_x}) \in
+\seqalph^{\len_x}$ and $Y = (y_1, \ldots, y_{\len_y}) \in
+\seqalph^{\len_y}$, a branch length $\tau$, and TKF92 parameters
+$\params$, the pair-posterior step computes (i) the marginal
+likelihood $\fbq(\tau) = \log \prob{X, Y \mid \tau, \params}$, (ii)
+the sparse matrix of posterior pair-match probabilities
+$\matchpost_{ij} = \prob{\text{state }\mat\text{ aligned to }(x_i, y_j) \mid X, Y, \tau, \params}$
+for those $(i, j)$ with $\matchpost_{ij} > \eps$, and (iii) the
+posterior-expected counts $\matrixT_{st} = E[\#(s \to t)]$ and
+$\matrixE_{ab} = E[\#\text{M emits }(a, b)]$ of state transitions
+and aligned-residue pairs, both needed by the $\tau$-optimiser of
+\secref{warmstart-nr}.
+
+The DP runs on $\jointpairhmm$ (\secref{tkfjoint}).  The dense
+Forward $F$ and Backward $B$ tables are defined by
+\begin{align*}
+F_s(0, 0) &= \delta(s = \sta) \\
+F_s(i, j) &= \sum_t F_t(i - \Delta_{\mat\del}(s), j - \Delta_{\mat\ins}(s)) \cdot \chi_{ts} \cdot e_s(x_i, y_j) \\
+B_s(\len_x, \len_y) &= \chi_{s, \fin} \\
+B_s(i, j) &= \sum_t \chi_{st} \cdot e_t(x_{i + \Delta_{\mat\del}(t)}, y_{j + \Delta_{\mat\ins}(t)}) \cdot B_t(i + \Delta_{\mat\del}(t), j + \Delta_{\mat\ins}(t))
+\end{align*}
+where $\chi$ is the joint pair HMM transition matrix, $e_s$ is the
+per-state emission, and $\Delta_{\mat\del}(s)$, $\Delta_{\mat\ins}(s)$
+are the standard $(x, y)$ advance indicators of \secref{PairHMMdefs}.
+All quantities are stored in log space per \secref{logspace}.
+
+The outputs follow directly:
+\begin{align*}
+\fbq(\tau) &= \log F_\fin(\len_x, \len_y) \\
+\gamma_s(i, j) &= F_s(i, j) \cdot B_s(i, j) / F_\fin(\len_x, \len_y) \\
+\matchpost_{ij} &= \gamma_\mat(i, j) \quad \text{when} \quad \gamma_\mat(i, j) > \eps \\
+\matrixT_{st} &= \sum_{i, j} F_s(i, j) \cdot \chi_{st} \cdot e_t(\ldots) \cdot B_t(\ldots) / F_\fin(\len_x, \len_y) \\
+\matrixE_{ab} &= \sum_{(i, j) : x_i = a, y_j = b} \gamma_\mat(i, j)
+\end{align*}
+Storing the full $F$ and $B$ tables requires
+$O(\len_x \len_y |\states|)$ memory; the next subsection reduces
+this to $O(\len_y |\states| \log \len_x)$ at the cost of a $\log
+\len_x$ time penalty.
+
+\begin{algorithm}
+\caption{$\forwardbackwarddense(X, Y, \tau, \params, \eps)$}
+\alglabel{forwardbackwarddense}
+\index{\forwardbackwarddense}
+\algrequire{Sequences $X \in \seqalph^{\len_x}$, $Y \in \seqalph^{\len_y}$, branch length $\tau$, parameters $\params$, posterior threshold $\eps$}
+\algensure{$\fbq$, sparse $\matchpost$, dense $\matrixT \in \mathbb{R}^{|\states| \times |\states|}$, dense $\matrixE \in \mathbb{R}^{|\seqalph| \times |\seqalph|}$}
+\begin{algorithmic}[1]
+\State Build $\jointpairhmm(\insrate, \delrate, \fragext, \submat, \eqm, \tau)$
+\State Fill the Forward table $\alpha_s(i, j)$ for $i = 0..\len_x$, $j = 0..\len_y$, $s \in \states$ in row-major order
+\State $\fbq \gets \log \alpha_\fin(\len_x, \len_y)$
+\State Fill the Backward table $\beta_s(i, j)$ in reverse row-major order
+\State Initialise $\matrixT \gets 0$, $\matrixE \gets 0$, $\matchpost \gets \emptyset$
+\For{each cell $(i, j)$}
+  \For{each state pair $(s, t)$ with a non-zero transition}
+    \State Accumulate the posterior $\alpha_s(i, j) \chi_{st} e_t(\ldots) \beta_t(\ldots) / \exp(\fbq)$ into $\matrixT_{st}$
+  \EndFor
+  \If{$\gamma_\mat(i, j) > \eps$}
+    \State $\matchpost_{ij} \gets \gamma_\mat(i, j)$
+    \State $\matrixE_{x_i, y_j} \gets \matrixE_{x_i, y_j} + \gamma_\mat(i, j)$
+  \EndIf
+\EndFor
+\\
+\Return $\fbq$, $\matchpost$, $\matrixT$, $\matrixE$
+\end{algorithmic}
+\end{algorithm}
+
+The wrapper used by the warm-start pipeline does two FB passes per
+sequence pair, one before and one after the $\tau$-optimiser:
+\begin{algorithm}
+\caption{$\pairposteriors(X, Y, \tau_0, \params, \eps, n_{\text{NR}})$}
+\alglabel{pairposteriors}
+\index{\pairposteriors}
+\algrequire{Sequences $X, Y$; initial branch length $\tau_0$; parameters $\params$; threshold $\eps$; Newton iteration count $n_{\text{NR}}$}
+\algensure{Optimised $\tau^* > 0$ and posterior-decoded $\matchpost$ at $\tau^*$}
+\begin{algorithmic}[1]
+\State $\_, \_, \matrixT, \matrixE \gets \forwardbackwarddense(X, Y, \tau_0, \params, \eps)$
+\State $\tau^* \gets \newtonontau(\matrixT, \matrixE, \tau_0, \params, n_{\text{NR}})$
+\State ${\fbq}^*, {\matchpost}^*, \_, \_ \gets \forwardbackwarddense(X, Y, \tau^*, \params, \eps)$
+\\
+\Return $\tau^*, {\matchpost}^*, {\fbq}^*$
+\end{algorithmic}
+\end{algorithm}
+
+Only two FB passes per pair are required: a first pass at $\tau_0$
+yields the counts that drive the Newton iterations, and a second
+pass at $\tau^*$ yields the final $\matchpost$.  The Newton step
+itself reuses the counts from the first pass and does not invoke
+FB again.
+
+\subsection{Linear-space Forward-Backward via divide and conquer}
+\seclabel{warmstart-meyer-miklos}
+\index{\fbcheckpoint}
+
+For long sequence pairs $(\seq_x, \seq_y)$ the dense Forward-Backward
+matrix of $\jointpairhmm$ has $O(\len_x \cdot \len_y \cdot
+|\states|)$ cells, which exceeds practical memory budgets when
+$\len_x, \len_y$ run into the thousands.  We compute the same outputs
+($\fbq$, $\matrixT$, $\matrixE$, sparse $\matchpost$ above threshold
+$\eps$) in $O(\len_y \cdot |\states| \cdot \log \len_x)$ memory by
+a Hirschberg-style divide-and-conquer (\cite{Hirschberg1975})
+applied to the FB recursion.
+
+Let $\fbstrip$ denote a one-strip Forward pass over rows
+$[i_0, i_1]$ that takes the boundary row $\alpha(i_0, \cdot)$ as
+input and returns only the final row $\alpha(i_1, \cdot)$ in
+$O(\len_y \cdot |\states|)$ memory.  Let $\fbstripback$ be the
+symmetric Backward strip.  The recursive procedure is:
+
+\begin{algorithm}
+\caption{$\fbcheckpoint(i_0, i_1, \alpha(i_0, \cdot), \beta(i_1, \cdot))$}
+\alglabel{fbcheckpoint}
+\index{\fbcheckpoint}
+\algrequire{Row range $[i_0, i_1]$, boundary rows $\alpha(i_0, \cdot)$ and $\beta(i_1, \cdot)$, parameters $\params$, posterior threshold $\eps$, base-case cell budget $C$}
+\algensure{Accumulates contributions to global $\matrixT$, $\matrixE$, and sparse $\matchpost$ above $\eps$ from the strip $[i_0, i_1]$.  Returns nothing.}
+\begin{algorithmic}[1]
+\If{$(i_1 - i_0)(\len_y + 1) \le C$}
+  \State Materialise full FB on $[i_0, i_1]$ using $\alpha(i_0, \cdot)$ and $\beta(i_1, \cdot)$ as boundaries
+  \State Aggregate per-cell posteriors into $\matrixT$, $\matrixE$, $\matchpost$
+  \State \Return
+\EndIf
+\State $i_{\text{cut}} \gets \lfloor (i_0 + i_1) / 2 \rfloor$
+\State $\alpha(i_{\text{cut}}, \cdot) \gets \fbstrip(\alpha(i_0, \cdot), i_0, i_{\text{cut}})$ \Comment{covers rows $[i_0, i_{\text{cut}}]$}
+\State $\beta(i_{\text{cut}}, \cdot) \gets \fbstripback(\beta(i_1, \cdot), i_{\text{cut}}, i_1)$ \Comment{covers rows $[i_{\text{cut}}, i_1]$}
+\State $\fbcheckpoint(i_0, i_{\text{cut}}, \alpha(i_0, \cdot), \beta(i_{\text{cut}}, \cdot))$
+\State $\fbcheckpoint(i_{\text{cut}}, i_1, \alpha(i_{\text{cut}}, \cdot), \beta(i_1, \cdot))$
+\end{algorithmic}
+\end{algorithm}
+
+The top-level call is $\fbcheckpoint(0, \len_x, \alpha_{\text{init}},
+\beta_{\text{init}})$ where $\alpha_{\text{init}}$ has only the
+start-state entry set to $1$ and $\beta_{\text{init}}$ has only the
+end-state entry set to $1$ (both in log space, with $\log 1 = 0$
+and other entries at $-\infty$).  $\fbq = \log \alpha_\fin(\len_x,\len_y)$
+falls out of the very first strip pass and is materialised
+before any recursion.  Reversibility of $\submat$ permits a free
+transposition: when $\len_y > \len_x$ we swap roles of $X$ and $Y$
+before invoking $\fbcheckpoint$ so the recursion always runs over
+the longer axis.
+
+\subsubsection*{Complexity}
+
+The recurrence for total work in the strip computation is
+$T(\len) = \len + 2T(\len/2)$, which solves to $T(\len) =
+O(\len \log \len)$ at leading constant $1$.  Each unit of work
+costs $O(\len_y \cdot |\states| \cdot T_{\max})$ cell operations
+(the per-row DP cost), so
+$$
+T_{\fbcheckpoint} = O(\len_x \cdot \len_y \cdot |\states| \cdot T_{\max} \cdot \log \len_x).
+$$
+The recursion depth is $\log_2 \len_x$, and each stack frame holds
+two boundary rows of size $O(\len_y \cdot |\states|)$ (passed by
+reference from parent frames where appropriate).  The maximum
+number of simultaneously-live unique rows is bounded by $2 \log_2
+\len_x$, giving memory
+$$
+M_{\fbcheckpoint} = O(\len_y \cdot |\states| \cdot \log \len_x).
+$$
+The leading constant of the time bound is $1$, not $2$: at each
+recursive call, $\fbstrip$ covers rows $[i_0, i_{\text{cut}}]$
+and $\fbstripback$ covers rows $[i_{\text{cut}}, i_1]$; the two
+row ranges are disjoint and together cover $[i_0, i_1]$ exactly
+once.  A reader who substitutes $T(\len) = 2\len + 2T(\len/2)$
+obtains $T(\len) = 2\len \log \len$, off by a factor of $2$ from
+the true bound.
+
+\subsubsection*{Relation to prior work}
+
+\textbf{Hirschberg's original D\&C} (\cite{Hirschberg1975}) finds
+the cell on the midpoint row through which the OPTIMAL alignment
+passes (argmax of $\alpha(i_{\text{cut}}, j) + \beta(i_{\text{cut}},
+j)$) and recurses on two strictly smaller subproblems.  This trick
+fails for sum-product FB because there is no single optimal path:
+every cell's posterior matters, so the bottom half cannot be
+restricted to columns beyond the midpoint column.  $\fbcheckpoint$
+does not use Hirschberg's optimal-cell trick; it splits at the
+midpoint ROW and pays a $\log \len_x$ time penalty in exchange for
+the memory saving.
+
+\textbf{Tarnas \& Hughey 1998} (\cite{TarnasHughey1998}) achieve
+the same $O(M \log L)$ memory and the same $O(L \log L)$ time as
+$\fbcheckpoint$ via a structurally different approach:
+\emph{embedded checkpointing}.  Forward stores $O(L^{1/k})$
+checkpoint rows up front; Backward streams right to left through
+$L^{(k-1)/k}$-long fields; when Backward enters a field, the
+Forward values within it are recomputed from the left checkpoint,
+with the recomputation itself using embedded checkpointing at the
+next level (recursion depth $k = \log L$).  Tarnas \& Hughey
+explicitly note that ``Complete forward-backward (Baum-Welch)
+hidden Markov model training cannot take advantage of the linear
+space, divide-and-conquer sequence alignment algorithms because of
+the examination of all possible paths rather than the single best
+path''; this should be read as a statement about Hirschberg's
+optimal-cell trick (which truly does not apply) rather than D\&C
+in the looser sense of $\fbcheckpoint$ above, which works fine but
+pays the $\log L$ time penalty that Hirschberg's original avoids.
+
+The two algorithms have equal sequential work $W = O(L \log L)$
+and equal memory but differ in their parallel structure.  Treating
+each Forward or Backward strip as a unit-cost operation:
+$\fbcheckpoint$'s within-frame strips and post-recursion
+subproblems are pairwise independent, giving span (critical-path
+depth) $S = O(L)$ and parallel speedup $W/S = O(\log L)$.
+Tarnas-Hughey's embedded checkpointing sequentialises both the
+Forward checkpoint pass and the right-to-left chain of recursive
+segment calls, giving span $S = O(L \log L)$ and parallel speedup
+$W/S = O(1)$.  On a sequential machine the two are
+indistinguishable; on a many-core / GPU device, $\fbcheckpoint$'s
+tree-shaped dependency graph extracts the $\log L$ factor that
+TH's chain-shaped graph leaves on the table.
+
+\textbf{Mikl\'os \& Meyer 2005} (\cite{MiklosMeyer2005}) achieve
+a strictly tighter bound of $O(M)$ memory for the
+summary-statistics-only regime by augmenting the Forward recursion
+with one extra value per transition-pair $(i, j)$ being counted,
+in such a way that the expected count of $(i, j)$ transitions is
+read off at the end as a single scalar.  Their algorithm is not
+applicable to the $\matchpost$ output of $\fbcheckpoint$ because
+$\matchpost$ is a sparse $\eps$-thresholded per-cell quantity
+rather than a scalar summary: extracting individual cell posteriors
+from the Mikl\'os-Meyer augmentation would require one augmented
+Forward per cell of interest, which is $\Omega(\len_x \len_y)$
+augmentations.  Both Mikl\'os \& Meyer's and Tarnas \& Hughey's
+results are stated for plain HMMs; the extension to pair HMMs is
+straightforward and (in both cases) preserves the relative
+complexity gap.
+
+\subsection{Posterior-expected log-likelihood and the $\tau$-optimiser}
+\seclabel{warmstart-nr}
+\index{\newtonontau}
+
+After the first FB pass yields the count matrices $\matrixT$ and
+$\matrixE$ at a starting branch length $\tau_0$, we obtain a
+posterior-expected branch-length estimate $\tau^*$ by maximising
+the posterior-expected log-likelihood
+$$
+Q(\tau) = \sum_{s, t} \matrixT_{st} \log \chi_{st}(\tau) + \sum_{a, b} \matrixE_{ab} \log E_{ab}(\tau)
+$$
+where $\chi_{st}(\tau)$ is the joint pair HMM transition probability
+from state $s$ to state $t$ at branch length $\tau$ and $E_{ab}(\tau)
+= \eqm_a [\exp(\submat \tau)]_{ab}$ is the joint $\mat$-state emission
+probability for ancestor symbol $a$ and descendant symbol $b$.
+$Q(\tau)$ is the posterior-mean Baum-Welch surrogate for the
+log-likelihood: it equals $\log \prob{X, Y \mid \tau}$ in
+expectation under the posterior at $\tau_0$, and a single Newton
+step toward its maximum is an EM update for the branch length.
+Iterating Newton until convergence on $Q(\tau)$ would constitute
+EM; we instead run a fixed small number of iterations $n_{\text{NR}}$
+(default $5$) and accept the resulting $\tau^*$ without convergence
+testing.  The downstream pipeline (the second FB pass, then
+sequence annealing) tolerates small imperfections in $\tau^*$.
+
+We reparametrise as $\tau = e^u$ so the Newton update runs on
+$u \in \mathbb{R}$ (and $\tau$ stays positive), and define
+$\tilde Q(u) = Q(e^u)$.  The chain rule gives
+\begin{align*}
+\frac{d\tilde Q}{du} &= \tau \cdot \frac{dQ}{d\tau} \\
+\frac{d^2 \tilde Q}{du^2} &= \tau^2 \cdot \frac{d^2 Q}{d\tau^2} + \tau \cdot \frac{dQ}{d\tau}.
+\end{align*}
+The Newton step is $u \gets u - (d\tilde Q / du) / (d^2 \tilde Q / du^2)$.
+
+\subsubsection*{Closed-form derivatives}
+
+The TKF92 transition matrix $\chi(\tau)$ is built from the standard
+TKF probabilities $\alpha, \beta, \gamma$ and the fragment-extension
+parameter $\fragext$ of \secref{tkfjoint}.  Writing $A(\tau) :=
+\exp(-\insrate \tau)$ for the partner of $\alpha(\tau) =
+\exp(-\delrate \tau)$, and recalling
+$\beta = \insrate(A - \alpha) / (\delrate A - \insrate \alpha)$ and
+$\gamma = 1 - \delrate \beta / (\insrate (1 - \alpha))$, the first
+derivatives are
+\begin{align*}
+\frac{d\alpha}{d\tau} &= -\delrate \, \alpha \\
+\frac{d\beta}{d\tau}  &= \frac{\insrate \, \bigl[ (\delrate \alpha - \insrate A) + \delrate \beta (A - \alpha) \bigr]}{\delrate A - \insrate \alpha} \\
+\frac{d\gamma}{d\tau} &= -\frac{\delrate}{\insrate} \cdot \frac{\frac{d\beta}{d\tau}(1 - \alpha) - \delrate \alpha \beta}{(1 - \alpha)^2}
+\end{align*}
+and the second derivatives are
+\begin{align*}
+\frac{d^2\alpha}{d\tau^2} &= \delrate^2 \, \alpha \\
+\frac{d^2\beta}{d\tau^2}  &= \frac{\insrate \, \bigl[ (\insrate^2 A - \delrate^2 \alpha) + 2 \delrate \, \tfrac{d\beta}{d\tau} (A - \alpha) - \delrate \beta (\insrate A - \delrate \alpha) \bigr]}{\delrate A - \insrate \alpha} \\
+\frac{d^2\gamma}{d\tau^2} &= -\frac{\delrate}{\insrate} \cdot \frac{\bigl( \tfrac{d^2\beta}{d\tau^2}(1 - \alpha) + \delrate^2 \alpha \beta \bigr)(1 - \alpha) - 2 \delrate \alpha \bigl( \tfrac{d\beta}{d\tau}(1 - \alpha) - \delrate \alpha \beta \bigr)}{(1 - \alpha)^3}
+\end{align*}
+The TKF92 fragment-extension correction $\fragext$ enters $\chi_{st}$
+as a $\tau$-independent constant (it parametrises only the geometric
+fragment-length distribution), so $d\chi_{st}/d\tau$ and
+$d^2\chi_{st}/d\tau^2$ follow by chain rule from the six derivatives
+above using the explicit polynomial-in-$(\alpha, \beta, \gamma)$ form
+of $\chi_{st}$.  We omit the elementary book-keeping here; the
+implementation derives $d\chi_{st}/d\tau$ and $d^2\chi_{st}/d\tau^2$
+symbolically from this template.
+
+The emission derivatives use the standard matrix-calculus identity
+for the derivative of a matrix exponential of a scalar argument:
+since $\submat$ is independent of $\tau$,
+\begin{align*}
+\frac{dE_{ab}}{d\tau} &= \eqm_a \, [\submat \exp(\submat \tau)]_{ab}, &
+\frac{d^2 E_{ab}}{d\tau^2} &= \eqm_a \, [\submat^2 \exp(\submat \tau)]_{ab}.
+\end{align*}
+These three matrices --- $\exp(\submat \tau)$, $\submat \exp(\submat
+\tau)$, $\submat^2 \exp(\submat \tau)$ --- are computed once per
+Newton iteration via the eigendecomposition of $\submat$ (recall
+$\submat$ is reversible) and shared across all $(a, b)$.
+
+\begin{algorithm}
+\caption{$\newtonontau(\matrixT, \matrixE, \tau_0, \params, n_{\text{NR}})$}
+\alglabel{newtonontau}
+\index{\newtonontau}
+\algrequire{Posterior count matrices $\matrixT, \matrixE$; initial branch length $\tau_0$; parameters $\params$; number of Newton iterations $n_{\text{NR}}$}
+\algensure{Optimised branch length $\tau^*$}
+\begin{algorithmic}[1]
+\State $u \gets \log \tau_0$
+\For{$k = 1$ to $n_{\text{NR}}$}
+  \State $\tau \gets e^u$
+  \State Compute $\chi(\tau), d\chi/d\tau, d^2\chi/d\tau^2$ via the $\alpha, \beta, \gamma$ derivatives
+  \State Compute $\exp(\submat \tau), \submat \exp(\submat \tau), \submat^2 \exp(\submat \tau)$ via $\submat$'s eigendecomposition
+  \State Compute $dQ/d\tau \gets \sum_{s,t} \matrixT_{st} (d\chi_{st}/d\tau) / \chi_{st} + \sum_{a,b} \matrixE_{ab} (dE_{ab}/d\tau) / E_{ab}$
+  \State Compute $d^2 Q / d\tau^2$ analogously
+  \State Compute $d\tilde Q/du, d^2\tilde Q/du^2$ by chain rule
+  \State $u \gets u - (d\tilde Q/du) / (d^2 \tilde Q/du^2)$
+\EndFor
+\\
+\Return $\tau^* \gets e^u$
+\end{algorithmic}
+\end{algorithm}
+
+The fixed iteration count avoids a convergence test and bounds the
+worst-case cost per pair at $n_{\text{NR}}$ eigendecompositions plus
+$O(n_{\text{NR}} |\states|^2 |\seqalph|^2)$ scalar arithmetic.  At
+$n_{\text{NR}} = 5$ the iteration is well past the linear-convergence
+regime of Newton on the smooth, log-concave $Q(\tau)$ for the
+parameter regime we use, and the resulting $\tau^*$ is well within
+the tolerance the sequence-annealing step requires.
+
+\subsection{Sequence annealing for the multiple alignment}
+\seclabel{warmstart-amap}
+\index{\sequenceannealing}
+
+Given the per-pair posterior match maps
+$\{{\matchpost}^{(p, q)} : 1 \le p < q \le \nseqs\}$ from
+$\pairposteriors$, sequence annealing builds a multiple alignment
+by greedy merging.  The algorithm is due to \cite{SchwartzPachter2007};
+the $\nseqs$-leaf generalisation we use is the maximum-expected-accuracy
+form of \cite{BradleyEtAl2009}.
+
+\subsubsection*{Data structure}
+
+A partial multiple alignment is represented as a partition of the
+leaf-residue set $\{(p, k) : 1 \le p \le \nseqs, 1 \le k \le
+\len_p\}$ into columns.  Two invariants are maintained throughout:
+\begin{itemize}
+\item \textbf{No-duplicate-within-column.}  Each column contains at
+  most one $(p, k)$ per sequence $p$.
+\item \textbf{Per-sequence ordering.}  For each sequence $p$, if
+  $(p, k_1) \in C_a$ and $(p, k_2) \in C_b$ with $k_1 < k_2$, then
+  in the column ordering of the partial alignment, $C_a$ precedes
+  $C_b$.
+\end{itemize}
+The columns and their ordering are stored as a DAG: vertices are
+columns, edges from $C_a$ to $C_b$ whenever $C_a$ contains some
+$(p, k)$ and $C_b$ contains $(p, k+1)$.  A merge of two columns
+$C_a$ and $C_b$ contracts the two vertices into one and unions
+their incident edges; the invariants are preserved iff the merge
+does not introduce a cycle and does not place two residues from the
+same sequence into one column.
+
+\subsubsection*{Objective and greedy ordering}
+
+The MEA objective is the sum-of-pairs expected accuracy:
+$$
+\text{score}(\msa) = \sum_{1 \le p < q \le \nseqs} \sum_{(i, j) \in {\matchpost}^{(p, q)} : \text{aligned in }\msa} {\matchpost}^{(p, q)}_{ij} - g \cdot \#(\text{induced gap columns})
+$$
+where ``aligned in $\msa$'' means $(p, i)$ and $(q, j)$ share a
+column, and $g > 0$ is a configurable gap weight (default $g = 1$).
+Greedy annealing initialises each $(p, k)$ in its own column and
+repeatedly selects the merge that increases the score by the
+largest amount.  Equivalent to ranking candidate merges by the
+posterior pair-match they would realise, since each merge
+contributes its $\matchpost$ value to the score and adjusts the
+gap-column count by a small bounded number.
+
+\begin{algorithm}
+\caption{$\sequenceannealing(\{{\matchpost}^{(p, q)}\}, \len_1, \ldots, \len_\nseqs, g)$}
+\alglabel{sequenceannealing}
+\index{\sequenceannealing}
+\algrequire{Sparse pair-posterior maps ${\matchpost}^{(p, q)}$ for the selected pairs; leaf sequence lengths $\len_p$; gap weight $g$}
+\algensure{Column-assignment map $C : (p, k) \mapsto c \in \{1, \ldots, N_{\text{cols}}\}$ and total column count $N_{\text{cols}}$}
+\begin{algorithmic}[1]
+\State Initialise $C(p, k) \gets$ a fresh column for each $(p, k)$; column-DAG has one vertex per $(p, k)$ with per-sequence consecutive edges
+\State Build a max-heap $H$ of candidate merges keyed by ${\matchpost}^{(p, q)}_{ij} - g \cdot \Delta(\text{induced gaps})$
+\While{$H$ is non-empty}
+  \State Pop the highest-scoring candidate $(C_a, C_b)$
+  \If{merging $C_a$ and $C_b$ violates an invariant or would cycle the DAG}
+    \State Discard
+  \Else
+    \State Merge $C_a, C_b$ via union-find; contract DAG vertices and edges
+  \EndIf
+\EndWhile
+\State Topologically sort the final DAG to obtain $C$ and $N_{\text{cols}}$
+\\
+\Return $C$, $N_{\text{cols}}$
+\end{algorithmic}
+\end{algorithm}
+
+The cycle check uses an incremental topological ordering structure;
+amortised cost per accepted merge is $O(\sqrt{V} \log V)$ where $V$
+is the current vertex count.  Total cost for the
+sum-of-pairs-thresholded annealing is dominated by the number of
+candidate match pairs, which is $O(\nseqs^2 \cdot (\len_x +
+\len_y))$ for the diagonal-band sparse matchPost we obtain at
+$\eps = 10^{-2}$.
+
+\subsubsection*{Pair subsampling}
+
+For $\nseqs$ above a threshold (default $50$), we sample
+$O(\nseqs \log \nseqs)$ pairs uniformly at random (an
+Erd\H{o}s--R\'enyi $G(\nseqs, p)$ with $p = c \log \nseqs / \nseqs$
+for $c \approx 4$) and run $\pairposteriors$ only on those.  This
+preserves the connectedness of the sum-of-pairs scoring with high
+probability, at $O(\nseqs \log \nseqs)$ rather than $\binom{\nseqs}{2}$
+total FB invocations.
+
+\subsection{Distance matrix from the MSA}
+\seclabel{warmstart-distance}
+\index{\distancesfrommsa}
+
+Once the MSA is fixed, the pairwise distance matrix
+$D \in \mathbb{R}^{\nseqs \times \nseqs}$ is obtained by re-using
+the $\tau$-optimiser of \secref{warmstart-nr}, but with the count
+matrices $\matrixT$ and $\matrixE$ extracted from the MSA-induced
+deterministic pairwise alignment rather than from a posterior.
+
+\begin{algorithm}
+\caption{$\distancesfrommsa(\msa, \seq_1, \ldots, \seq_\nseqs, \params, \tau_0, n_{\text{NR}})$}
+\alglabel{distancesfrommsa}
+\index{\distancesfrommsa}
+\algrequire{Multiple alignment $\msa$ in column-assignment form; leaf sequences; parameters $\params$; Newton init $\tau_0$; iteration count $n_{\text{NR}}$}
+\algensure{Symmetric distance matrix $D \in \mathbb{R}^{\nseqs \times \nseqs}$ with $D_{pp} = 0$}
+\begin{algorithmic}[1]
+\State $D \gets 0$
+\For{$1 \le p < q \le \nseqs$}
+  \State Project $\msa$ to its two-row sub-alignment on $(p, q)$, dropping fully-gap columns
+  \State From the sub-alignment, count $\matrixT^{(pq)}$ (transitions) and $\matrixE^{(pq)}$ (matched-residue pairs)
+  \State $\tau^*_{pq} \gets \newtonontau(\matrixT^{(pq)}, \matrixE^{(pq)}, \tau_0, \params, n_{\text{NR}})$
+  \State $D_{pq} \gets D_{qp} \gets \tau^*_{pq}$
+\EndFor
+\\
+\Return $D$
+\end{algorithmic}
+\end{algorithm}
+
+The transition-count matrix $\matrixT^{(pq)}$ has integer entries
+read directly off the sub-alignment: each adjacent column pair
+contributes one transition between the corresponding pair-HMM
+states.  The emission-count matrix $\matrixE^{(pq)}$ has integer
+entries equal to the number of $\mat$-state columns with each
+$(a, b)$ ancestor-descendant residue pair.  No FB pass is required
+here; the alignment supplies the counts in $O(\text{MSA length})$
+time per pair.
+
+\subsection{BioNJ topology + branch-length build}
+\seclabel{warmstart-bionj}
+\index{\bionj}
+
+Given the distance matrix $D$ from $\distancesfrommsa$, we build a
+binary tree and branch-length map via the BioNJ algorithm of
+\cite{Gascuel1997}.  BioNJ is the standard neighbour-joining
+agglomerative algorithm of Saitou \& Nei augmented by a
+first-order model of pairwise distance variances, which improves
+topological accuracy when substitution rates vary across lineages.
+
+The algorithm maintains, alongside the working distance matrix
+$D$, a working variance matrix $V$ initialised to $V_{ij} = D_{ij}$.
+At each iteration:
+\begin{enumerate}
+\item Form the standard NJ Q-matrix $Q_{ij} = (n - 2) D_{ij} - \sum_k D_{ik} - \sum_k D_{jk}$ over the $n$ active taxa.
+\item Pick the pair $(i, j)$ minimising $Q_{ij}$.
+\item Create a new internal node $u$ joining $i$ and $j$, with branch lengths to $i$ and $j$ derived from the standard NJ formulae.
+\item Reduce the distance matrix by replacing rows / columns for $i, j$ with a single row / column for $u$, using the BioNJ-specific update
+$$
+D_{u, k} = \lambda \, D_{i, k} + (1 - \lambda) \, D_{j, k} - \lambda \, D_{i, u} - (1 - \lambda) \, D_{j, u}
+$$
+where $\lambda \in [0, 1]$ is chosen to minimise the variance of $D_{u, k}$:
+$$
+\lambda = \frac{1}{2} + \frac{\sum_{k \ne i, j} (V_{j, k} - V_{i, k})}{2 (n - 2) V_{i, j}}
+$$
+(clamped to $[0, 1]$).
+\item Update $V$ analogously by the Gascuel reduction $V_{u, k} = \lambda V_{i, k} + (1 - \lambda) V_{j, k} - \lambda (1 - \lambda) V_{i, j}$.
+\end{enumerate}
+The iteration terminates when $n = 3$, at which point the last
+three pendant edges are connected via the standard NJ closure to a
+final unrooted three-way join.
+
+\begin{algorithm}
+\caption{$\bionj(D, \text{labels})$}
+\alglabel{bionj}
+\index{\bionj}
+\algrequire{Symmetric distance matrix $D \in \mathbb{R}^{\nseqs \times \nseqs}$; ordered leaf labels}
+\algensure{An unrooted binary tree $(\nodeset, \tree)$ with branch lengths $\branch$ and node labels}
+\begin{algorithmic}[1]
+\State $V \gets D$ (variance matrix initialisation)
+\State Active set $\mathcal{A} \gets \{1, \ldots, \nseqs\}$; current size $n \gets \nseqs$
+\State $\nodeset \gets \mathcal{A}$, $\tree \gets \emptyset$, $\branch \gets \emptyset$
+\While{$n > 3$}
+  \State Compute $Q_{ij} = (n - 2) D_{ij} - \sum_{k \in \mathcal{A}} D_{ik} - \sum_{k \in \mathcal{A}} D_{jk}$
+  \State $(i, j) \gets \argmin_{i, j \in \mathcal{A}, i \ne j} Q_{ij}$
+  \State Allocate a fresh internal node $u$; add to $\nodeset$
+  \State $\branch_{(i, u)} \gets \frac{1}{2} D_{i, j} + \frac{1}{2 (n - 2)} (\sum_k D_{i, k} - \sum_k D_{j, k})$
+  \State $\branch_{(j, u)} \gets D_{i, j} - \branch_{(i, u)}$
+  \State Add edges $(i, u), (j, u)$ to $\tree$
+  \State Compute $\lambda$ from the Gascuel variance-minimisation formula above
+  \For{$k \in \mathcal{A} \setminus \{i, j\}$}
+    \State $D_{u, k} \gets \lambda D_{i, k} + (1 - \lambda) D_{j, k} - \lambda \, \branch_{(i, u)} - (1 - \lambda) \, \branch_{(j, u)}$
+    \State $V_{u, k} \gets \lambda V_{i, k} + (1 - \lambda) V_{j, k} - \lambda (1 - \lambda) V_{i, j}$
+    \State Symmetric: $D_{k, u} \gets D_{u, k}$, $V_{k, u} \gets V_{u, k}$
+  \EndFor
+  \State $\mathcal{A} \gets (\mathcal{A} \setminus \{i, j\}) \cup \{u\}$; $n \gets n - 1$
+\EndWhile
+\State Connect the final three active taxa via the standard NJ closure
+\\
+\Return $(\nodeset, \tree, \branch)$
+\end{algorithmic}
+\end{algorithm}
+
+The total cost is $O(\nseqs^3)$ scalar operations and $O(\nseqs^2)$
+memory.  By our root-naming convention (the node with the maximum
+integer id is the root), the output tree is then rooted accordingly.
+
+\subsection{Fitch parsimony for internal-node presence/absence}
+\seclabel{warmstart-fitch}
+\index{\fitchpresence}
+
+After the MSA and tree are fixed, the final step imputes for each
+MSA column $c$ and each internal node $n$ a boolean indicator
+$P_{c, n} \in \{0, 1\}$ giving whether $n$'s sequence has a
+residue at column $c$.  The leaf indicators $P_{c, p}$ are known
+directly from the MSA (a leaf has a residue at $c$ iff the leaf's
+row at $c$ is non-gap).  We resolve the internal-node indicators by
+small parsimony (\cite{Fitch1971}), treating presence/absence as
+a binary character with unit cost per change.
+
+\begin{algorithm}
+\caption{$\fitchpresence(\msa, \tree, \rootnode, \nseqs)$}
+\alglabel{fitchpresence}
+\index{\fitchpresence}
+\algrequire{Multiple alignment $\msa$ (column-assignment form); rooted tree $\tree$ with root $\rootnode$; leaf count $\nseqs$}
+\algensure{Presence matrix $P \in \{0, 1\}^{N_{\text{cols}} \times |\nodeset|}$ with leaf entries set from $\msa$ and internal-node entries imputed}
+\begin{algorithmic}[1]
+\For{each MSA column $c$}
+  \For{each leaf $p$}
+    \State $P_{c, p} \gets 1$ if $\msa$ assigns a residue of sequence $p$ to column $c$, else $0$
+  \EndFor
+\EndFor
+\For{each MSA column $c$}
+  \For{each internal node $n$ in postorder from $\rootnode$}
+    \State Let $(\ell, r)$ be the children of $n$
+    \State $S_\ell \gets \{P_{c, \ell}\}$ and similarly $S_r$ if $\ell, r$ are leaves; else use $S_\ell, S_r$ from the postorder visit
+    \If{$S_\ell \cap S_r \ne \emptyset$}
+      \State $S_n \gets S_\ell \cap S_r$
+    \Else
+      \State $S_n \gets S_\ell \cup S_r$
+    \EndIf
+  \EndFor
+  \State Set $P_{c, \rootnode}$ to an arbitrary element of $S_{\rootnode}$ (we choose $1$ when both are present)
+  \For{each internal node $n$ in preorder from $\rootnode$ excluding $\rootnode$}
+    \State If $P_{c, \parent(n)} \in S_n$: $P_{c, n} \gets P_{c, \parent(n)}$; else $P_{c, n} \gets$ any element of $S_n$
+  \EndFor
+\EndFor
+\\
+\Return $P$
+\end{algorithmic}
+\end{algorithm}
+
+Fitch's algorithm minimises the total number of presence/absence
+state changes along the tree, given the leaf observations.  When
+multiple parsimony-optimal assignments exist (as happens whenever
+the postorder intersection is non-empty at some internal node and
+the preorder rule has a choice), we resolve in favour of presence;
+this is the same convention used by FSA's internal-node
+imputation (\cite{BradleyEtAl2009}) and biases toward
+``contiguous lineage'' rather than ``residue lost then regained''
+explanations.
+
+Cost: $O(N_{\text{cols}} \cdot |\nodeset|)$ scalar operations,
+streaming-friendly across columns.
+
+\subsection{Assembling the History}
+\seclabel{warmstart-assemble}
+\index{\initialalignmentpipeline}
+
+The final step combines the outputs of stages A--D into a complete
+$\history$ matching the data structure of \secref{likelihood}.  Leaf
+sequences come from the input; the tree and branch lengths come from
+$\bionj$ (or the user); the MSA comes from $\sequenceannealing$ (or
+the user), augmented with the internal-node presence indicators from
+$\fitchpresence$; the pairwise alignments $\pairwise_{ij}$ come from
+projecting the MSA onto each branch via $\getpair$.
+
+\begin{algorithm}
+\caption{$\initialalignmentpipeline(\seq_1, \ldots, \seq_\nseqs, \params, \tau_0, \eps, g, n_{\text{NR}})$}
+\alglabel{initialalignmentpipeline}
+\index{\initialalignmentpipeline}
+\algrequire{Leaf sequences; parameters $\params$; Newton init $\tau_0$; posterior threshold $\eps$; gap weight $g$; Newton iteration count $n_{\text{NR}}$}
+\algensure{A history $\history$ suitable for MCMC initialisation}
+\begin{algorithmic}[1]
+\If{user supplied no MSA}
+  \State Select pair set $\mathcal{P}$ (all pairs or Erd\H{o}s--R\'enyi sample)
+  \For{$(p, q) \in \mathcal{P}$}
+    \State $\tau^*_{pq}, {\matchpost}^{(p, q)}, \_ \gets \pairposteriors(\seq_p, \seq_q, \tau_0, \params, \eps, n_{\text{NR}})$
+  \EndFor
+  \State $\msa, N_{\text{cols}} \gets \sequenceannealing(\{{\matchpost}^{(p, q)}\}, |\seq_1|, \ldots, |\seq_\nseqs|, g)$
+\EndIf
+\If{user supplied no tree}
+  \State $D \gets \distancesfrommsa(\msa, \seq_1, \ldots, \seq_\nseqs, \params, \tau_0, n_{\text{NR}})$
+  \State $(\nodeset, \tree, \branch) \gets \bionj(D, \text{leaf labels})$
+\EndIf
+\State $P \gets \fitchpresence(\msa, \tree, \rootnode, \nseqs)$
+\State Construct the full MSA with both leaf and internal-node entries from $\msa$ and $P$
+\State $\pairwise \gets \{(i, j) \to \getpair(\msa, i, j) : (i, j) \in \tree\}$
+\State $\len \gets \{n \to \sum_c P_{c, n} : n \in \nodeset\}$
+\State $\history \gets (\nodeset, \tree, \branch, \len, \pairwise)$
+\\
+\Return $\history$
+\end{algorithmic}
+\end{algorithm}
+
+The output $\history$ satisfies the validity contract of
+\secref{likelihood}: every branch has a length, every leaf has the
+expected sequence, every internal node has a length consistent with
+the MSA-induced sequence at that node, and every branch carries a
+pairwise alignment derived from the MSA.  The MCMC kernel of
+\secref{treeprior} can be invoked directly on this $\history$.
+
 
 
 \printbibliography[heading=bibintoc]
