@@ -30,22 +30,22 @@ describe('MSA types and functions', () => {
     [1, 6],
     [2, 6]
   ]);
-  test('GetPair returns correct pairs', () => {
+  test('GetPair returns correct pairs', async () => {
     expect(GetPair(msa, 1, 2).getPairs()).toEqual([[3, 5]]);
     expect(GetPair(msa, 2, 1).getPairs()).toEqual([[5, 3]]);
   });
 
-  test('AlignedPos finds aligned position', () => {
+  test('AlignedPos finds aligned position', async () => {
     expect(AlignedPos(msa, 1, 2, 3)).toBe(5);
     expect(AlignedPos(msa, 2, 1, 5)).toBe(3);
     expect(AlignedPos(msa, 1, 2, 2)).toBeNull();
   });
 
-  test('ColumnNodes infers node set from column', () => {
+  test('ColumnNodes infers node set from column', async () => {
     expect(ColumnNodes(col)).toEqual(new Set([1, 2]));
   });
 
-  test('ColumnResidues returns correct residues', () => {
+  test('ColumnResidues returns correct residues', async () => {
     const DNA: Alphabet = ['A', 'C', 'G', 'T'];
     const seq = new Map<number, number[]>([
       [1, symbolsToSequence(DNA, ['A', 'C', 'G', 'T', 'C'])!],
@@ -58,7 +58,7 @@ describe('MSA types and functions', () => {
     expect(ColumnResidues(col, seq)).toEqual(expected);
   });
 
-  test('BuildMSA produces correct columns for ungapped, 0-based sequences', () => {
+  test('BuildMSA produces correct columns for ungapped, 0-based sequences', async () => {
     const nodes = [1, 2, 3];
     const tree = new Set([makeBranchKey(1, 2), makeBranchKey(2, 3)]);
     const lengths = new Map<number, number>([
@@ -88,7 +88,7 @@ describe('MSA types and functions', () => {
     expect(cols[2].get(1)).toBe(2);
   });
 
-  test('BuildMSA returns empty array for empty input', () => {
+  test('BuildMSA returns empty array for empty input', async () => {
     expect(BuildMSA({tree:new Set(), branchLength: new Map(), seqLen: new Map(),
        seqs: new Map(), pairwise: new PairwiseAlignmentMap(),
         nodeName: { nameToNode: new Map(), nodeToName: new Map() }}).length).toBe(0);
@@ -111,7 +111,7 @@ describe('GetPair and AlignedPos', () => {
     [1, 3]
   ]);
 
-  test('GetPair returns all aligned pairs', () => {
+  test('GetPair returns all aligned pairs', async () => {
     expect(GetPair(msa, 0, 1).getPairs()).toEqual([
       [0, 0],
       [1, 1],
@@ -124,7 +124,7 @@ describe('GetPair and AlignedPos', () => {
     ]);
   });
 
-  test('AlignedPos finds aligned position', () => {
+  test('AlignedPos finds aligned position', async () => {
     expect(AlignedPos(msa, 0, 1, 0)).toBe(0);
     expect(AlignedPos(msa, 0, 1, 1)).toBe(1);
     expect(AlignedPos(msa, 0, 1, 2)).toBe(2);
@@ -136,7 +136,7 @@ describe('GetPair and AlignedPos', () => {
     expect(AlignedPos(msa, 1, 0, 3)).toBeNull();
   });
 
-  test('GetPair and AlignedPos with missing columns', () => {
+  test('GetPair and AlignedPos with missing columns', async () => {
     // MSA with a gap: [0,0], [1], [1,2]
     const msa2: MSA = [
       new Map([[0, 0], [1, 0]]),
@@ -155,7 +155,7 @@ describe('GetPair and AlignedPos', () => {
 
 describe('parseMSA', () => {
   const alphabet = ['A', 'C', 'G', 'T'];
-  it('parses a simple MSA and filters out rows without alphabet chars', () => {
+  it('parses a simple MSA and filters out rows without alphabet chars', async () => {
     // Node 0: ACGT
     // Node 1: A-GT
     // Node 2: **** (invalid, * not in alphabet)
@@ -181,12 +181,12 @@ describe('parseMSA', () => {
 
 
 describe('isValidNodeNameMap', () => {
-    it('should validate consistent node name map', () => {
+    it('should validate consistent node name map', async () => {
         const history = mockHistory();
         expect(isValidNodeNameMap(history.nodeName)).toBe(true);
     });
 
-    it('should accept empty node name map', () => {
+    it('should accept empty node name map', async () => {
         const emptyNodeName = {
             nodeToName: new Map<Node, string>(),
             nameToNode: new Map<string, Node>()
@@ -194,7 +194,7 @@ describe('isValidNodeNameMap', () => {
         expect(isValidNodeNameMap(emptyNodeName)).toBe(true);
     });
 
-    it('should reject node name map with size mismatch', () => {
+    it('should reject node name map with size mismatch', async () => {
         const inconsistentNodeName = {
             nodeToName: new Map<Node, string>([[1, 'a']]),
             nameToNode: new Map<string, Node>() // Missing the reverse mapping
@@ -202,7 +202,7 @@ describe('isValidNodeNameMap', () => {
         expect(isValidNodeNameMap(inconsistentNodeName)).toBe(false);
     });
 
-    it('should reject node name map with inconsistent forward mapping', () => {
+    it('should reject node name map with inconsistent forward mapping', async () => {
         const inconsistentNodeName = {
             nodeToName: new Map<Node, string>([[1, 'a']]),
             nameToNode: new Map<string, Node>([['a', 2]]) // Wrong node for 'a'
@@ -210,7 +210,7 @@ describe('isValidNodeNameMap', () => {
         expect(isValidNodeNameMap(inconsistentNodeName)).toBe(false);
     });
 
-    it('should reject node name map with inconsistent reverse mapping', () => {
+    it('should reject node name map with inconsistent reverse mapping', async () => {
         const inconsistentNodeName = {
             nodeToName: new Map<Node, string>([[1, 'a']]),
             nameToNode: new Map<string, Node>([['b', 1]]) // Wrong name for node 1

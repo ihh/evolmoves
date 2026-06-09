@@ -26,7 +26,7 @@ const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
 // --- Distance measures ---
 
 describe('Robinson-Foulds distance', () => {
-    it('returns 0 for identical topologies', () => {
+    it('returns 0 for identical topologies', async () => {
         const h = parseTreeAndMSA(
             '((a:1,b:1)e:1,(c:1,d:1)f:1)r;',
             new Map([
@@ -40,7 +40,7 @@ describe('Robinson-Foulds distance', () => {
         expect(robinsonFouldsDistance(h.tree, root, names, h.tree, root, names)).toBe(0);
     });
 
-    it('detects topological differences', () => {
+    it('detects topological differences', async () => {
         // Tree 1: ((a,b),(c,d))
         const h1 = parseTreeAndMSA(
             '((a:1,b:1)e:1,(c:1,d:1)f:1)r;',
@@ -68,7 +68,7 @@ describe('Robinson-Foulds distance', () => {
         expect(dist).toBeGreaterThan(0);
     });
 
-    it('returns 0 for a trivial 2-leaf tree', () => {
+    it('returns 0 for a trivial 2-leaf tree', async () => {
         const h = parseTreeAndMSA(
             '(a:1,b:1)r;',
             new Map([['a', 'A'], ['b', 'A'], ['r', '*']]),
@@ -81,7 +81,7 @@ describe('Robinson-Foulds distance', () => {
 });
 
 describe('Alignment distance', () => {
-    it('returns 0 for identical histories', () => {
+    it('returns 0 for identical histories', async () => {
         const h = parseTreeAndMSA(
             '(a:1,b:1)r;',
             new Map([['a', 'AC'], ['b', 'AC'], ['r', '**']]),
@@ -90,7 +90,7 @@ describe('Alignment distance', () => {
         expect(alignmentDistance(h, h)).toBe(0);
     });
 
-    it('returns positive distance for different alignments', () => {
+    it('returns positive distance for different alignments', async () => {
         const h1 = parseTreeAndMSA(
             '(a:1,b:1)r;',
             new Map([['a', 'AC'], ['b', 'AC'], ['r', '**']]),
@@ -106,7 +106,7 @@ describe('Alignment distance', () => {
 });
 
 describe('Branch length distance', () => {
-    it('returns 0 for identical histories', () => {
+    it('returns 0 for identical histories', async () => {
         const h = parseTreeAndMSA(
             '(a:1,b:1)r;',
             new Map([['a', 'A'], ['b', 'A'], ['r', '*']]),
@@ -115,7 +115,7 @@ describe('Branch length distance', () => {
         expect(branchLengthDistance(h, h)).toBe(0);
     });
 
-    it('returns correct L2 distance', () => {
+    it('returns correct L2 distance', async () => {
         const h1 = parseTreeAndMSA(
             '(a:1,b:1)r;',
             new Map([['a', 'A'], ['b', 'A'], ['r', '*']]),
@@ -133,7 +133,7 @@ describe('Branch length distance', () => {
 });
 
 describe('Ancestral accuracy', () => {
-    it('returns 1 for identical histories', () => {
+    it('returns 1 for identical histories', async () => {
         const h = parseTreeAndMSA(
             '((a:1,b:1)e:1,c:1)r;',
             new Map([
@@ -149,18 +149,18 @@ describe('Ancestral accuracy', () => {
 // --- MCMC diagnostics ---
 
 describe('Autocorrelation', () => {
-    it('returns 1 at lag 0', () => {
+    it('returns 1 at lag 0', async () => {
         const samples = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
         const acf = autocorrelation(samples);
         expect(acf[0]).toBeCloseTo(1, 10);
     });
 
-    it('returns all 1s for constant samples', () => {
+    it('returns all 1s for constant samples', async () => {
         const acf = autocorrelation([5, 5, 5, 5, 5]);
         expect(acf.every(v => v === 1)).toBe(true);
     });
 
-    it('computes correct values for a known series', () => {
+    it('computes correct values for a known series', async () => {
         // Alternating series: high negative autocorrelation at lag 1
         const samples = [1, -1, 1, -1, 1, -1, 1, -1, 1, -1];
         const acf = autocorrelation(samples, 2);
@@ -168,7 +168,7 @@ describe('Autocorrelation', () => {
         expect(acf[1]).toBeLessThan(0); // Should be negative
     });
 
-    it('respects maxLag parameter', () => {
+    it('respects maxLag parameter', async () => {
         const samples = Array.from({ length: 100 }, (_, i) => Math.sin(i));
         const acf = autocorrelation(samples, 5);
         expect(acf.length).toBe(6); // lags 0..5
@@ -176,7 +176,7 @@ describe('Autocorrelation', () => {
 });
 
 describe('Effective sample size', () => {
-    it('returns n for independent samples', () => {
+    it('returns n for independent samples', async () => {
         // Create pseudo-independent samples using a deterministic formula
         const n = 1000;
         const samples: number[] = [];
@@ -190,7 +190,7 @@ describe('Effective sample size', () => {
         expect(ess).toBeGreaterThan(n * 0.5);
     });
 
-    it('returns low ESS for highly correlated samples', () => {
+    it('returns low ESS for highly correlated samples', async () => {
         // Random walk: highly autocorrelated
         const n = 1000;
         const samples: number[] = [0];
@@ -204,13 +204,13 @@ describe('Effective sample size', () => {
         expect(ess).toBeLessThan(n * 0.5);
     });
 
-    it('returns at least 1', () => {
+    it('returns at least 1', async () => {
         expect(effectiveSampleSize([1, 1, 1])).toBeGreaterThanOrEqual(1);
     });
 });
 
 describe('R-hat', () => {
-    it('returns ~1 for converged chains', () => {
+    it('returns ~1 for converged chains', async () => {
         // Multiple chains sampling from the same distribution
         const chains: number[][] = [];
         for (let c = 0; c < 4; c++) {
@@ -226,7 +226,7 @@ describe('R-hat', () => {
         expect(rhat).toBeCloseTo(1, 0); // Should be near 1
     });
 
-    it('returns > 1 for non-converged chains', () => {
+    it('returns > 1 for non-converged chains', async () => {
         // Chains with very different means (not mixed)
         const chains = [
             Array(100).fill(0).map((_, i) => i * 0.01),        // Trend up from 0
@@ -236,7 +236,7 @@ describe('R-hat', () => {
         expect(rhat).toBeGreaterThan(1.1);
     });
 
-    it('returns NaN for a single chain', () => {
+    it('returns NaN for a single chain', async () => {
         expect(rHat([[1, 2, 3]])).toBeNaN();
     });
 });
@@ -244,7 +244,7 @@ describe('R-hat', () => {
 // --- Split-frequency diagnostics ---
 
 describe('historySplits', () => {
-    it('extracts bipartitions from a 4-leaf tree', () => {
+    it('extracts bipartitions from a 4-leaf tree', async () => {
         // ((a,b),(c,d)) — includes leaf splits and internal splits a|b, c|d
         const h = parseTreeAndMSA(
             '((a:1,b:1)e:1,(c:1,d:1)f:1)r;',
@@ -260,7 +260,7 @@ describe('historySplits', () => {
         expect(splits.has('c|d')).toBe(true);
     });
 
-    it('returns few splits for a 2-leaf tree', () => {
+    it('returns few splits for a 2-leaf tree', async () => {
         const h = parseTreeAndMSA(
             '(a:1,b:1)r;',
             new Map([['a', 'A'], ['b', 'A'], ['r', '*']]),
@@ -274,7 +274,7 @@ describe('historySplits', () => {
 });
 
 describe('splitFrequencies', () => {
-    it('returns frequency 1 for identical samples', () => {
+    it('returns frequency 1 for identical samples', async () => {
         const h = parseTreeAndMSA(
             '((a:1,b:1)e:1,(c:1,d:1)f:1)r;',
             new Map([
@@ -291,7 +291,7 @@ describe('splitFrequencies', () => {
 });
 
 describe('averageStdDevSplitFrequencies', () => {
-    it('returns 0 for identical chains', () => {
+    it('returns 0 for identical chains', async () => {
         const h = parseTreeAndMSA(
             '((a:1,b:1)e:1,(c:1,d:1)f:1)r;',
             new Map([
@@ -305,7 +305,7 @@ describe('averageStdDevSplitFrequencies', () => {
         expect(asdsf).toBe(0);
     });
 
-    it('returns NaN for a single chain', () => {
+    it('returns NaN for a single chain', async () => {
         const h = parseTreeAndMSA(
             '(a:1,b:1)r;',
             new Map([['a', 'A'], ['b', 'A'], ['r', '*']]),
@@ -314,7 +314,7 @@ describe('averageStdDevSplitFrequencies', () => {
         expect(averageStdDevSplitFrequencies([[h]])).toBeNaN();
     });
 
-    it('returns positive value for different topologies', () => {
+    it('returns positive value for different topologies', async () => {
         const h1 = parseTreeAndMSA(
             '((a:1,b:1)e:1,(c:1,d:1)f:1)r;',
             new Map([
@@ -339,7 +339,7 @@ describe('averageStdDevSplitFrequencies', () => {
 // --- Per-parameter summary statistics ---
 
 describe('treeHeight', () => {
-    it('computes correct height for a simple tree', () => {
+    it('computes correct height for a simple tree', async () => {
         // (a:2, b:3)r — height is max(2, 3) = 3
         const h = parseTreeAndMSA(
             '(a:2,b:3)r;',
@@ -349,7 +349,7 @@ describe('treeHeight', () => {
         expect(treeHeight(h)).toBeCloseTo(3, 5);
     });
 
-    it('computes correct height for a deeper tree', () => {
+    it('computes correct height for a deeper tree', async () => {
         // ((a:1,b:1)e:2, c:4)r — paths: a=1+2=3, b=1+2=3, c=4; height=4
         const h = parseTreeAndMSA(
             '((a:1,b:1)e:2,c:4)r;',
@@ -364,7 +364,7 @@ describe('treeHeight', () => {
 });
 
 describe('totalTreeLength', () => {
-    it('sums all branch lengths', () => {
+    it('sums all branch lengths', async () => {
         // (a:1, b:2)r — total = 1 + 2 = 3
         const h = parseTreeAndMSA(
             '(a:1,b:2)r;',
@@ -376,7 +376,7 @@ describe('totalTreeLength', () => {
 });
 
 describe('totalAlignmentLength', () => {
-    it('returns number of MSA columns', () => {
+    it('returns number of MSA columns', async () => {
         // 2 columns
         const h = parseTreeAndMSA(
             '(a:1,b:1)r;',
@@ -386,7 +386,7 @@ describe('totalAlignmentLength', () => {
         expect(totalAlignmentLength(h)).toBe(2);
     });
 
-    it('counts gap columns', () => {
+    it('counts gap columns', async () => {
         // 3 columns (with gaps)
         const h = parseTreeAndMSA(
             '(a:1,b:1)r;',
@@ -398,7 +398,7 @@ describe('totalAlignmentLength', () => {
 });
 
 describe('perParameterESS', () => {
-    it('returns ESS for each parameter', () => {
+    it('returns ESS for each parameter', async () => {
         const h = parseTreeAndMSA(
             '(a:1,b:1)r;',
             new Map([['a', 'A'], ['b', 'A'], ['r', '*']]),
@@ -410,7 +410,7 @@ describe('perParameterESS', () => {
         expect(ess.has('alignmentLength')).toBe(true);
     });
 
-    it('returns sample count for fewer than 4 samples', () => {
+    it('returns sample count for fewer than 4 samples', async () => {
         const h = parseTreeAndMSA(
             '(a:1,b:1)r;',
             new Map([['a', 'A'], ['b', 'A'], ['r', '*']]),
@@ -420,7 +420,7 @@ describe('perParameterESS', () => {
         expect(ess.get('treeHeight')).toBe(2);
     });
 
-    it('includes per-branch ESS for common branches', () => {
+    it('includes per-branch ESS for common branches', async () => {
         const h = parseTreeAndMSA(
             '(a:1,b:2)r;',
             new Map([['a', 'A'], ['b', 'A'], ['r', '*']]),

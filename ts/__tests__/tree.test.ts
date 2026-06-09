@@ -23,18 +23,18 @@ function treeOf(pairs: Array<[number, number]>): Tree {
   return T;
 }
 
-test("canonicalBranch orders correctly", () => {
+test("canonicalBranch orders correctly", async () => {
   expect(makeBranchKey(3, 1)).toBe(makeBranchKey(1, 3));
   expect(makeBranchKey(2, 2)).toBe(makeBranchKey(2, 2));
 });
 
-test("degree counts correctly", () => {
+test("degree counts correctly", async () => {
   const T = treeOf([[1, 2], [1, 3], [1, 4]]);
   expect(degree(1, T)).toBe(3);
   expect(degree(2, T)).toBe(1);
 });
 
-test("Children and Parent in binary tree", () => {
+test("Children and Parent in binary tree", async () => {
   const T = treeOf([[1, 2], [1, 3], [3, 4]]);
   expect(Children(1, T, 1).sort()).toEqual([2, 3]);
   expect(Children(3, T, 1)).toEqual([4]);
@@ -42,33 +42,33 @@ test("Children and Parent in binary tree", () => {
   expect(Parent(1, T, 1)).toBeNull();
 });
 
-test("Descendants and Leaves", () => {
+test("Descendants and Leaves", async () => {
   const T = treeOf([[1, 2], [1, 3], [3, 4], [4, 5]]);
   expect([...Descendants(3, T, 1)].sort()).toEqual([3, 4, 5]);
   expect([...Leaves(1, T, 1)].sort()).toEqual([2, 5]);
 });
 
-test("Anc and Desc of branch", () => {
+test("Anc and Desc of branch", async () => {
   const T = treeOf([[1, 2], [1, 3], [3, 4]]);
   const b = [3, 4] as [number, number];
   expect(Anc(b, 1, T)).toBe(3);
   expect(Desc(b, 1, T)).toBe(4);
 });
 
-test("SubtreeBranches and SubtreeRoot", () => {
+test("SubtreeBranches and SubtreeRoot", async () => {
   const T = treeOf([[1, 2], [1, 3], [3, 4], [2, 5]]);
   const r = new Set([2, 5]);
   expect(SubtreeBranches(r, T)).toEqual(new Set([makeBranchKey(2, 5)]));
   expect(SubtreeRoot(r, 1, T)).toBe(2);
 });
 
-test("postorderTraversal returns nodes in postorder", () => {
+test("postorderTraversal returns nodes in postorder", async () => {
   const T = treeOf([[1, 2], [1, 3], [3, 4], [4, 5]]);
   const root = 1;
   expect(postorderTraversal(T, root)).toEqual([2, 5, 4, 3, 1]);
 });
 
-test("parseNewick parses a simple tree", () => {
+test("parseNewick parses a simple tree", async () => {
   // (A:0.1,B:0.2)R;
   const newick = "(A:0.1,B:0.2)R;";
   const { tree, branchLengths, nodeNames } = parseNewick(newick);
@@ -85,7 +85,7 @@ test("parseNewick parses a simple tree", () => {
   expect(nodeNames[2]).toBe("R");
 });
 
-test("parseNewick parses a tree with internal nodes", () => {
+test("parseNewick parses a tree with internal nodes", async () => {
   // ((A:0.1,B:0.2)X:0.3,C:0.4)R;
   const newick = "((A:0.1,B:0.2)X:0.3,C:0.4)R;";
   const { tree, branchLengths, nodeNames } = parseNewick(newick);
@@ -108,7 +108,7 @@ test("parseNewick parses a tree with internal nodes", () => {
   expect(nodeNames[4]).toBe("R");
 });
 
-test("parseNewick parses a deeper tree with more nesting", () => {
+test("parseNewick parses a deeper tree with more nesting", async () => {
   // (((A:0.1,B:0.2)X:0.3,C:0.4)Y:0.5,D:0.6)R;
   const newick = "(((A:0.1,B:0.2)X:0.3,C:0.4)Y:0.5,D:0.6)R;";
   const { tree, branchLengths, nodeNames } = parseNewick(newick);
@@ -137,7 +137,7 @@ test("parseNewick parses a deeper tree with more nesting", () => {
   expect(nodeNames[6]).toBe("R");
 });
 
-test("parseNewick parses a non-binary tree", () => {
+test("parseNewick parses a non-binary tree", async () => {
   // (A:0.1,B:0.2,C:0.3,D:0.4)R;
   const newick = "(A:0.1,B:0.2,C:0.3,D:0.4)R;";
   const { tree, branchLengths, nodeNames } = parseNewick(newick);
@@ -157,7 +157,7 @@ test("parseNewick parses a non-binary tree", () => {
   expect(nodeNames[4]).toBe("R");
 });
 
-test("parseNewick parses a tree with an unnamed internal node", () => {
+test("parseNewick parses a tree with an unnamed internal node", async () => {
   // ((A:0.1,B:0.2):0.3,C:0.4)R;
   const newick = "((A:0.1,B:0.2):0.3,C:0.4)R;";
   const { tree, branchLengths, nodeNames } = parseNewick(newick);

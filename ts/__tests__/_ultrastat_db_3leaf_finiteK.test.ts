@@ -110,7 +110,7 @@ function runChainDB(
         nodes.add(rootNode);
         const filteredCopy = filtered.slice();
         try {
-            const [h_prime, logHR] = AlignSubtree(rng, nodes, rootNode, filteredCopy, h, K, params);
+            const [h_prime, logHR] = await AlignSubtree(rng, nodes, rootNode, filteredCopy, h, K, params);
             if (!isValidHistory(h_prime)) continue;
             proposedTotal++;
             const proposedKey = historyToPartialOrderKey(h_prime, leafMap);
@@ -128,7 +128,7 @@ function runChainDB(
 }
 
 describe('Finite-K DB stress: 3-leaf length-8 binary, K=2 vs K=4 vs K=∞', () => {
-    it('checks DB ratios at top-visited cell pairs under each K', () => {
+    it('checks DB ratios at top-visited cell pairs under each K', async () => {
         const alphabet: Alphabet = ['0', '1'];
         const params: TKF92Params = dnaParams(0.08, 0.11, 0.37, alphabet);
         const seqA = '01101001';

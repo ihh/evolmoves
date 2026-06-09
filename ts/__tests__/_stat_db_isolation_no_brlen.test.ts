@@ -96,7 +96,7 @@ function stateKey(h: History, leafMap: Map<string, number>, leafSet: Set<number>
 }
 
 describe('DB isolation: mixed DISCRETE-state moves only (no treeScale/branchSlide)', () => {
-    it('runs alignSubtree + pruneGraftAlign + pruneGraft chain, checks DB', () => {
+    it('runs alignSubtree + pruneGraftAlign + pruneGraft chain, checks DB', async () => {
         const c = JSON.parse(fs.readFileSync(
             path.join(FIXTURE_ROOT,
                 'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1_target.json'),
@@ -123,7 +123,7 @@ describe('DB isolation: mixed DISCRETE-state moves only (no treeScale/branchSlid
 
         const seed = 20260523;
         const numIter = 100000;
-        const result = runMCMC(h0, {
+        const result = await runMCMC(h0, {
             seed,
             numIterations: numIter,
             params,

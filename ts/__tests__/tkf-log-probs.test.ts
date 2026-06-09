@@ -73,7 +73,7 @@ describe('TKFProbs log-form robustness', () => {
         expect(p.logGamma).toBeCloseTo(Math.log(lambda) + lnT - Math.LN2, 4);
     });
 
-    it('log-form at t = 0 gives the right degenerate-state values', () => {
+    it('log-form at t = 0 gives the right degenerate-state values', async () => {
         const p = ComputeTKFProbs(params, 0);
         // Use toBeCloseTo rather than toBe because the small-t formulas yield -0,
         // which Jest's .toBe (Object.is) distinguishes from +0.
@@ -85,7 +85,7 @@ describe('TKFProbs log-form robustness', () => {
         expect(p.log1mGamma).toBeCloseTo(0, 30);         // 1-γ = 1
     });
 
-    it('log-form at very large t approaches equilibrium limits', () => {
+    it('log-form at very large t approaches equilibrium limits', async () => {
         // t = 100 / (μ-λ) → equilibrium: β = κ = λ/μ, γ = ?.
         const t = 100 / (mu - lambda);
         const p = ComputeTKFProbs(params, t);

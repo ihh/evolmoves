@@ -37,7 +37,7 @@ function maxAbsDiff(a: number[][], b: number[][]): number {
 }
 
 describe('tkf-params-codec', () => {
-    test('Dense round-trip preserves matrix, eqm, and exp(t)', () => {
+    test('Dense round-trip preserves matrix, eqm, and exp(t)', async () => {
         const eqm = [0.1, 0.2, 0.3, 0.4];
         const orig = buildDnaDense(0.3, 0.1, eqm);
         const round = deserializeRateMatrix(serializeRateMatrix(orig)) as DenseRateMatrix;
@@ -56,7 +56,7 @@ describe('tkf-params-codec', () => {
         }
     });
 
-    test('Blocky round-trip preserves blocks, weights, eqm, and exp(t)', () => {
+    test('Blocky round-trip preserves blocks, weights, eqm, and exp(t)', async () => {
         // Two distinct blocks with non-uniform weights — exercises weight
         // recovery from the combined (weighted) equilibrium vector.
         const blockA = buildDnaDense(0.3, 0.1, [0.1, 0.2, 0.3, 0.4]);
@@ -81,7 +81,7 @@ describe('tkf-params-codec', () => {
         }
     });
 
-    test('full TKF92Params round-trip preserves indel + temperatures', () => {
+    test('full TKF92Params round-trip preserves indel + temperatures', async () => {
         const p: TKF92Params = {
             sub: buildDnaDense(0.3, 0.1, [0.1, 0.2, 0.3, 0.4]),
             indel: { lambda: 0.04, mu: 0.05, r: 0.7 },
@@ -99,7 +99,7 @@ describe('tkf-params-codec', () => {
         )).toBeLessThan(1e-12);
     });
 
-    test('serialized spec is JSON-safe (no functions survive a JSON round-trip)', () => {
+    test('serialized spec is JSON-safe (no functions survive a JSON round-trip)', async () => {
         const orig = buildDnaDense(0.3, 0.1, [0.1, 0.2, 0.3, 0.4]);
         const spec = serializeRateMatrix(orig);
         const viaJson = JSON.parse(JSON.stringify(spec));

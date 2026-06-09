@@ -112,7 +112,7 @@ function stateKey(h: History, leafMap: Map<string, number>, leafSet: Set<number>
 }
 
 describe('DB diagnostic for mixed-move chain (production config)', () => {
-    it('runs full move-mix chain, checks DB at top transition pairs', () => {
+    it('runs full move-mix chain, checks DB at top transition pairs', async () => {
         const c = JSON.parse(fs.readFileSync(
             path.join(FIXTURE_ROOT,
                 'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1_target.json'),
@@ -142,7 +142,7 @@ describe('DB diagnostic for mixed-move chain (production config)', () => {
         // DB needs to test the joint behavior of all moves together.
         const seed = 20260523;
         const numIter = 100000;
-        const result = runMCMC(h0, {
+        const result = await runMCMC(h0, {
             seed,
             numIterations: numIter,
             params,

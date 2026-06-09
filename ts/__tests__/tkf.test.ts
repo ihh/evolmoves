@@ -79,7 +79,7 @@ describe('TKF92 Model Tests', () => {
   });
 
   describe('ComputeTKFProbs', () => {
-    it('should compute TKF probabilities correctly', () => {
+    it('should compute TKF probabilities correctly', async () => {
       const t = 1.0;
       const probs = ComputeTKFProbs(tkf92Params, t);
 
@@ -91,7 +91,7 @@ describe('TKF92 Model Tests', () => {
       expect(probs.exp_Qt).toHaveLength(alphabet.length);
     });
 
-    it('should have valid probability values', () => {
+    it('should have valid probability values', async () => {
       const t = 0.5;
       const probs = ComputeTKFProbs(tkf92Params, t);
 
@@ -115,7 +115,7 @@ describe('TKF92 Model Tests', () => {
     // The fix is to substitute the L'Hopital limits (gamma → 0 as
     // t → 0, beta → 0 as t → 0).  Test that ComputeTKFProbs returns
     // finite values across the full t spectrum: 0, tiny, normal, huge.
-    it('returns finite gamma and beta across the full t spectrum', () => {
+    it('returns finite gamma and beta across the full t spectrum', async () => {
       const ts = [0, 1e-300, 1e-200, 1e-100, 1e-50, 1e-20, 1e-15, 1e-10, 1e-5,
                   0.01, 0.1, 1.0, 10.0, 100.0, 1000.0, 10000.0];
       for (const t of ts) {
@@ -132,7 +132,7 @@ describe('TKF92 Model Tests', () => {
       }
     });
 
-    it('beta and gamma match their L\'Hopital limits at t → 0 and t → ∞', () => {
+    it('beta and gamma match their L\'Hopital limits at t → 0 and t → ∞', async () => {
       const kappa = tkf92indelParams.lambda / tkf92indelParams.mu;
 
       // t = 0 exactly: limits hit on the dot.
@@ -159,7 +159,7 @@ describe('TKF92 Model Tests', () => {
   });
 
   describe('TKF92JointPairHMM', () => {
-    it('should create a valid joint pair HMM', () => {
+    it('should create a valid joint pair HMM', async () => {
       const t = 1.0;
       const jointHMM = new TKF92JointPairHMM(tkf92Params, t);
 
@@ -190,7 +190,7 @@ describe('TKF92 Model Tests', () => {
   // doc/proposals/triad-strip-J.md.
 
   describe('TriadStateType', () => {
-    it('should correctly classify triad states', () => {
+    it('should correctly classify triad states', async () => {
       expect(TriadStateType(TriadStateIndex.SS)).toBe(PairHMMStateType.StateTypeS);
       expect(TriadStateType(TriadStateIndex.EE)).toBe(PairHMMStateType.StateTypeE);
       expect(TriadStateType(TriadStateIndex.MM)).toBe(PairHMMStateType.StateTypeM);
@@ -208,7 +208,7 @@ describe('TKF92 Model Tests', () => {
   });
 
   describe('TriadStateToSmideStates', () => {
-    it('should correctly decompose triad states', () => {
+    it('should correctly decompose triad states', async () => {
       expect(TriadStateToSmideStates(TriadStateIndex.SS)).toEqual([SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateS]);
       expect(TriadStateToSmideStates(TriadStateIndex.MM)).toEqual([SmideStateIndex.SmideStateM, SmideStateIndex.SmideStateM]);
       expect(TriadStateToSmideStates(TriadStateIndex.sI)).toEqual([SmideStateIndex.SmideStateS, SmideStateIndex.SmideStateI]);
@@ -226,11 +226,11 @@ describe('TKF92 Model Tests', () => {
   });
 
   describe('MidAlphabet', () => {
-    it('should have correct alphabet', () => {
+    it('should have correct alphabet', async () => {
       expect(MidAlphabet).toEqual(['N', 'M', 'I', 'D']);
     });
 
-    it('should have correct symbol indices', () => {
+    it('should have correct symbol indices', async () => {
       expect(MidAlphabetSymIndex.M).toBe(1);
       expect(MidAlphabetSymIndex.I).toBe(2);
       expect(MidAlphabetSymIndex.D).toBe(3);
@@ -244,7 +244,7 @@ describe('TKF92 Model Tests', () => {
       triadHMM = new TriadHMM(tkf92Params, 0.5, 0.3);
     });
 
-    it('should create a valid triad HMM', () => {
+    it('should create a valid triad HMM', async () => {
       // 13 states after strip-J: SS, sI, MM, mI, MD, IM, iI, ID, Ds,
       // Dm, Di, Dd, EE.
       expect(triadHMM.getNumStates()).toBe(13);
@@ -263,7 +263,7 @@ describe('TKF92 Model Tests', () => {
       }
     });
 
-    it('should have correct log emission function', () => {
+    it('should have correct log emission function', async () => {
       // Log-form emit: 0 means emit (real prob 1), -Infinity means not emit.
       const emit = triadHMM.getLogEmissionFunction();
 
@@ -298,7 +298,7 @@ describe('TKF92 Model Tests', () => {
       elimHMM = TriadElim(triadHMM);
     });
 
-    it('should eliminate null state transitions', () => {
+    it('should eliminate null state transitions', async () => {
       const transMatrix = elimHMM.getLogTransitionMatrix().map(row => row.map(Math.exp));
       const INSDEL = TriadStateIndex.ID;
 
@@ -309,7 +309,7 @@ describe('TKF92 Model Tests', () => {
       }
     });
 
-    it('should preserve valid transition probabilities', () => {
+    it('should preserve valid transition probabilities', async () => {
       const transMatrix = elimHMM.getLogTransitionMatrix().map(row => row.map(Math.exp));
       for (let i = 0; i < 13; i++) {
         for (let j = 0; j < 13; j++) {
@@ -321,7 +321,7 @@ describe('TKF92 Model Tests', () => {
   });
 
   describe('SplitTriadPath', () => {
-    it('should correctly split a simple triad path', () => {
+    it('should correctly split a simple triad path', async () => {
       const triadPath: TriadStateIndex[] = [
         TriadStateIndex.SS,
         TriadStateIndex.MM,
@@ -346,7 +346,7 @@ describe('TKF92 Model Tests', () => {
       ]);
     });
 
-    it('should handle complex triad paths with inserts and deletes', () => {
+    it('should handle complex triad paths with inserts and deletes', async () => {
       const triadPath: TriadStateIndex[] = [
         TriadStateIndex.SS,
         TriadStateIndex.sI,
@@ -383,7 +383,7 @@ describe('TKF92 Model Tests', () => {
   });
 
   describe('ComposeTriadPath', () => {
-    it('should correctly compose simple joint/cond paths', () => {
+    it('should correctly compose simple joint/cond paths', async () => {
       const path1: SmideStateIndex[] = [
         SmideStateIndex.SmideStateS,
         SmideStateIndex.SmideStateI,
@@ -417,7 +417,7 @@ describe('TKF92 Model Tests', () => {
       ]);
     });
 
-    it('should handle insertions correctly', () => {
+    it('should handle insertions correctly', async () => {
       const path1: SmideStateIndex[] = [
         SmideStateIndex.SmideStateS,
         SmideStateIndex.SmideStateM,
@@ -441,7 +441,7 @@ describe('TKF92 Model Tests', () => {
       ]);
     });
 
-    it('should handle a valid decomposable path', () => {
+    it('should handle a valid decomposable path', async () => {
       const originalPath: TriadStateIndex[] = [
         TriadStateIndex.SS,
         TriadStateIndex.MM,
@@ -465,7 +465,7 @@ describe('TKF92 Model Tests', () => {
       elimHMM = TriadElim(triadHMM);
     });
 
-    it('should compute forward probabilities correctly', () => {
+    it('should compute forward probabilities correctly', async () => {
       const output: MidAlphabetSymIndex[] = [
         MidAlphabetSymIndex.M,
         MidAlphabetSymIndex.M
@@ -483,7 +483,7 @@ describe('TKF92 Model Tests', () => {
       expect(matrix.logF[output.length][TriadStateIndex.EE]).toBeCloseTo(expectedLogLike);
     });
 
-    it('should support traceback', () => {
+    it('should support traceback', async () => {
       const output: MidAlphabetSymIndex[] = [
         MidAlphabetSymIndex.M,
         MidAlphabetSymIndex.M
@@ -503,7 +503,7 @@ describe('TKF92 Model Tests', () => {
     // the 13-state triad transition probabilities are exactly the products
     // of TKF91 joint × TKF91 cond entries.  Marginalising out the middle
     // node should reproduce P(α-β) directly under joint(t1+t2).
-    it('matches direct joint(t1+t2) likelihood at r=0', () => {
+    it('matches direct joint(t1+t2) likelihood at r=0', async () => {
       const t1 = 0.3;
       const t2 = 0.2;
       const totalTime = t1 + t2;
@@ -537,14 +537,14 @@ describe('TKF92 Model Tests', () => {
   });
 
   describe('Additional Utility Functions', () => {
-    it('should handle edge cases in SplitTriadPath', () => {
+    it('should handle edge cases in SplitTriadPath', async () => {
       const emptyPath: TriadStateIndex[] = [];
       const [path1, path2] = SplitTriadPath(emptyPath);
       expect(path1).toEqual([]);
       expect(path2).toEqual([]);
     });
 
-    it('should handle minimal paths in ComposeTriadPath', () => {
+    it('should handle minimal paths in ComposeTriadPath', async () => {
       const minPath1: SmideStateIndex[] = [
         SmideStateIndex.SmideStateS,
         SmideStateIndex.SmideStateE
@@ -561,7 +561,7 @@ describe('TKF92 Model Tests', () => {
       ]);
     });
 
-    it('should validate triad state types are consistent', () => {
+    it('should validate triad state types are consistent', async () => {
       // Test that all triad states map to valid PairHMM state types
       for (let i = 0; i < 13; i++) {
         const stateType = TriadStateType(i as TriadStateIndex);
@@ -576,7 +576,7 @@ describe('TKF92 Model Tests', () => {
       }
     });
 
-    it('should validate triad state decomposition is complete', () => {
+    it('should validate triad state decomposition is complete', async () => {
       // Test that all triad states can be decomposed to SMIDE states
       for (let i = 0; i < 13; i++) {
         const [state1, state2] = TriadStateToSmideStates(i as TriadStateIndex);
@@ -599,7 +599,7 @@ describe('TKF92 Model Tests', () => {
   });
 
   describe('Jukes-Cantor Forward Matrix vs Manual Enumeration', () => {
-    it('should match manually enumerated path probabilities for AC->CG', () => {
+    it('should match manually enumerated path probabilities for AC->CG', async () => {
       // Set up Jukes-Cantor substitution model
       const alpha = 0.1; // substitution rate
       const t = 0.5; // evolutionary time
@@ -740,7 +740,7 @@ describe('TKF92 Model Tests', () => {
       return new TriadHMM(tkf92Params, t1, t2);
     }
 
-    it('builds a numerator gap HMM with the expected non-anchor states', () => {
+    it('builds a numerator gap HMM with the expected non-anchor states', async () => {
       const triad = makeTriad(0.5, 0.5);
       const anchorSet: ReadonlySet<TriadStateIndex> = new Set([
         TriadStateIndex.MM, TriadStateIndex.MD, TriadStateIndex.IM, TriadStateIndex.ID,
@@ -755,7 +755,7 @@ describe('TKF92 Model Tests', () => {
       ].sort());
     });
 
-    it('builds a denominator gap HMM that promotes MD, IM, and ID-eliminated to gap states', () => {
+    it('builds a denominator gap HMM that promotes MD, IM, and ID-eliminated to gap states', async () => {
       const triad = makeTriad(0.5, 0.5);
       const anchorSet: ReadonlySet<TriadStateIndex> = new Set([TriadStateIndex.MM]);
       const gapHMM = buildTriadGapHMM(triad, anchorSet, TriadStateIndex.SS, TriadStateIndex.EE);
@@ -768,7 +768,7 @@ describe('TKF92 Model Tests', () => {
       expect(gapHMM.gapStates).not.toContain(TriadStateIndex.ID);
     });
 
-    it('TriadGapBlockMatrix(d=0, s=0) equals the no-gap S^gap -> E^gap transition', () => {
+    it('TriadGapBlockMatrix(d=0, s=0) equals the no-gap S^gap -> E^gap transition', async () => {
       const triad = makeTriad(0.5, 0.5);
       // With ID in the anchor set, buildTriadGapHMM does NOT Schur-eliminate
       // ID, so the (0, 0) block probability equals t[MM][MM] in the original
@@ -782,7 +782,7 @@ describe('TKF92 Model Tests', () => {
       expect(mat.getLogProb(0, 0)).toBeCloseTo(direct, 12);
     });
 
-    it('TriadGapBlockMatrix(d=2, s=0) sums over D-only paths in the un-eliminated triad', () => {
+    it('TriadGapBlockMatrix(d=2, s=0) sums over D-only paths in the un-eliminated triad', async () => {
       // For an MM -> MM block of size (d=2, s=0), the gap-block sum equals
       // the marginal over MM -> X1 -> X2 -> MM where each Xi is a D-emitting
       // gap state in the un-eliminated triad (since ID is itself an anchor
@@ -807,7 +807,7 @@ describe('TKF92 Model Tests', () => {
       expect(blockLog).toBeCloseTo(directLog, 10);
     });
 
-    it('TriadGapBlockMatrix is reusable across many (d, s) values', () => {
+    it('TriadGapBlockMatrix is reusable across many (d, s) values', async () => {
       const triad = makeTriad(0.5, 0.5);
       const anchorSet: ReadonlySet<TriadStateIndex> = new Set([
         TriadStateIndex.MM, TriadStateIndex.MD, TriadStateIndex.IM, TriadStateIndex.ID,

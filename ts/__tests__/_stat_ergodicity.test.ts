@@ -133,7 +133,7 @@ describe('Tier 1.4 ergodicity: 4-leaf chain visits all 3 topologies', () => {
             N_ITERS,
             weights,
         );
-        const result = runMCMC(start.history, config);
+        const result = await runMCMC(start.history, config);
 
         // Topology trace: hash each sampled history's bipartition set.
         const visited = new Set<string>();

@@ -10,12 +10,12 @@ describe('DenseRateMatrix', () => {
     alphabetMapping = createDummyAlphabetMapping(['A', 'C', 'G', 'T']);
   });
 
-  it('should create a matrix of the correct size', () => {
+  it('should create a matrix of the correct size', async () => {
     const rateMatrix = new DenseRateMatrix(alphabetMapping);
     expect(rateMatrix.getSize()).toBe(4);
   });
 
-  it('should set and get matrix elements correctly', () => {
+  it('should set and get matrix elements correctly', async () => {
     const rateMatrix = new DenseRateMatrix(alphabetMapping);
     rateMatrix.setRate(0, 1, 0.1);
     rateMatrix.setRate(1, 2, 0.2);
@@ -28,7 +28,7 @@ describe('DenseRateMatrix', () => {
     expect(matrix.get([3, 0])).toBeCloseTo(0.4);
   });
 
-  it('should adjust diagonal elements correctly', () => {
+  it('should adjust diagonal elements correctly', async () => {
     const rateMatrix = new DenseRateMatrix(alphabetMapping);
     rateMatrix.setRate(0, 1, 0.1);
     rateMatrix.setRate(1, 2, 0.2);
@@ -42,7 +42,7 @@ describe('DenseRateMatrix', () => {
     expect(matrix.get([3, 3])).toBeCloseTo(-0.4);
   });
 
-  it('should exponentiate the matrix correctly', () => {
+  it('should exponentiate the matrix correctly', async () => {
     const rateMatrix = new DenseRateMatrix(alphabetMapping);
     rateMatrix.setRate(0, 1, 0.1);
     rateMatrix.setRate(1, 2, 0.2);
@@ -56,7 +56,7 @@ describe('DenseRateMatrix', () => {
     expect(resultMatrix.get([3, 0])).toBeCloseTo(0.31269606679464046);
   });
 
-  it('should match Jukes-Cantor model exponential closed form', () => {
+  it('should match Jukes-Cantor model exponential closed form', async () => {
     // Jukes-Cantor model: all off-diagonal rates equal
     // This is one of the few models with a known closed-form matrix exponential,
     // making it ideal for testing numerical matrix exponentiation accuracy
@@ -108,7 +108,7 @@ describe('DenseRateMatrix', () => {
     }
   });
 
-  it('setProb and getEqmProbs work', () => {
+  it('setProb and getEqmProbs work', async () => {
     const alphabet = ['A', 'C', 'G', 'T'];
     const mapping = { observedAlph: alphabet, augmentedAlph: alphabet, observedSym: (i: number) => i };
     const dense = new (require('../submat').DenseRateMatrix)(mapping);
@@ -142,12 +142,12 @@ describe('BlockyRateMatrix', () => {
     denseMatrices[1].setNegativeDiagonal();
   });
 
-  it('should create a blocky matrix of the correct size', () => {
+  it('should create a blocky matrix of the correct size', async () => {
     const rateMatrix = new BlockyRateMatrix(denseMatrices, [0.5, 0.5]);
     expect(rateMatrix.getSize()).toBe(8);
   });
 
-  it('should return the correct partition', () => {
+  it('should return the correct partition', async () => {
     const rateMatrix = new BlockyRateMatrix(denseMatrices, [0.5, 0.5]);
     const partition = rateMatrix.getConnectedComponents();
     expect(partition.length).toBe(2);
@@ -155,7 +155,7 @@ describe('BlockyRateMatrix', () => {
     expect(partition[1]).toEqual([4, 5, 6, 7]);
   });
 
-  it('should create the correct observation map from augmented to latent alphabet', () => {
+  it('should create the correct observation map from augmented to latent alphabet', async () => {
     const rateMatrix = new BlockyRateMatrix(denseMatrices, [0.5, 0.5]);
     const alphabetMapping = rateMatrix.getAlphabetMapping();
     expect(alphabetMapping.observedAlph).toEqual(['A', 'C', 'G', 'T']);
@@ -170,7 +170,7 @@ describe('BlockyRateMatrix', () => {
     expect(alphabetMapping.observedSym(7)).toBe(3); // T2
   });
 
-  it('should exponentiate the blocky matrix correctly', () => {
+  it('should exponentiate the blocky matrix correctly', async () => {
     const rateMatrix = new BlockyRateMatrix(denseMatrices, [0.5, 0.5]);
     const resultMatrix = rateMatrix.exp(1.0);
     expect(resultMatrix.get([0, 1])).toBeCloseTo(0.0861082766607653);
@@ -187,7 +187,7 @@ describe('BlockyRateMatrix', () => {
     expect(resultMatrix.get([7, 3])).toBeCloseTo(0);
   });
 
-  it('getEqmProbs is weighted sum', () => {
+  it('getEqmProbs is weighted sum', async () => {
     const alphabet = ['A', 'C'];
     const mapping = { observedAlph: alphabet, augmentedAlph: alphabet, observedSym: (i: number) => i };
     const d1 = new (require('../submat').DenseRateMatrix)(mapping, [0.8, 0.2]);
@@ -199,7 +199,7 @@ describe('BlockyRateMatrix', () => {
 });
 
 describe('RateMatrix JSON import', () => {
-  test('denseRateMatrixFromJSON reads LG matrix and eqmProbs correctly', () => {
+  test('denseRateMatrixFromJSON reads LG matrix and eqmProbs correctly', async () => {
     const lgPath = path.join(__dirname, '__data__', 'lg.json');
     const lgJson = JSON.parse(fs.readFileSync(lgPath, 'utf8'));
     const dense = denseRateMatrixFromJSON(lgJson);
@@ -215,7 +215,7 @@ describe('RateMatrix JSON import', () => {
     expect(dense.getEqmProbs()[rIdx]).toBeCloseTo(lgJson.rootprob['r']);
   });
 
-  test('blockyRateMatrixFromJSON reads prot1-4 matrix and eqmProbs correctly', () => {
+  test('blockyRateMatrixFromJSON reads prot1-4 matrix and eqmProbs correctly', async () => {
     const protPath = path.join(__dirname, '__data__', 'prot1-4.json');
     const protJson = JSON.parse(fs.readFileSync(protPath, 'utf8'));
     const blocky = blockyRateMatrixFromJSON(protJson);

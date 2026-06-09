@@ -83,7 +83,7 @@ describe('Anc/desc heuristic vs true tree topology on bimodal-style branches', (
      * So one branch (A-P) gets WRONG direction when rootNode=A.
      */
 
-    it('logPathTransProb differs under anc/desc swap on asymmetric I-only vs D-only paths', () => {
+    it('logPathTransProb differs under anc/desc swap on asymmetric I-only vs D-only paths', async () => {
         // Take a hypothetical (A, P) branch with t=0.25 and a state path having 2 matches + 2 inserts.
         // This is the (A=0101, P with 2 unaligned residues) configuration from the bimodal fixture.
         const t = 0.25;
@@ -121,7 +121,7 @@ describe('Anc/desc heuristic vs true tree topology on bimodal-style branches', (
         expect(Number.isFinite(lp_short_anc)).toBe(true);
     });
 
-    it('logPairAlignGapProb is direction-invariant (sanity, by TKF reversibility)', () => {
+    it('logPairAlignGapProb is direction-invariant (sanity, by TKF reversibility)', async () => {
         const t = 0.25;
         const pair_long_x = new PairwiseAlignment([[0, 0], [1, 1]], 4, 2);
         const pair_short_x = new PairwiseAlignment([[0, 0], [1, 1]], 2, 4);
@@ -132,7 +132,7 @@ describe('Anc/desc heuristic vs true tree topology on bimodal-style branches', (
         expect(lp_long).toBeCloseTo(lp_short, 10);
     });
 
-    it('quantify heuristic bias on bimodal-A-P branch: rootNode=A vs rootNode=R', () => {
+    it('quantify heuristic bias on bimodal-A-P branch: rootNode=A vs rootNode=R', async () => {
         // Branch (A=0, P=2), t=0.25.  Tree root is R (4); true parent of A is P.
         // CASE 1: rootNode = R (4).  Heuristic: m=0, n=2, neither rootNode → anc=n=2=P. CORRECT.
         // CASE 2: rootNode = A (0).  Heuristic: m=0===rootNode → anc=0=A. WRONG.
@@ -190,7 +190,7 @@ describe('Anc/desc heuristic vs true tree topology on bimodal-style branches', (
         // Quantify the magnitude — if |Δ| is several nats per branch, this explains the 4× bias.
     });
 
-    it('NON-UNIQUE PATH: interleaved I and D between matches reveals direction-sensitivity', () => {
+    it('NON-UNIQUE PATH: interleaved I and D between matches reveals direction-sensitivity', async () => {
         // Branch with t=0.25.  Alignment with interior gaps: X=4, Y=4 with
         // X[0]↔Y[0], X[3]↔Y[3], and X[1], X[2], Y[1], Y[2] all unaligned.
         // There are 6 paths through this alignment (orderings of 2 D and 2 I).
@@ -238,7 +238,7 @@ describe('Anc/desc heuristic vs true tree topology on bimodal-style branches', (
         console.log(`  match? ${Math.abs(totalProb - Math.exp(gapProb)) / Math.exp(gapProb) < 1e-10 ? 'YES' : 'NO'}`);
     });
 
-    it('quantify heuristic bias on bimodal-P-R internal branch', () => {
+    it('quantify heuristic bias on bimodal-P-R internal branch', async () => {
         // Branch (P=2, R=4) is internal.  True parent of P is R.
         // For most rootNode choices, the heuristic picks anc=4=R (CORRECT).
         // The heuristic FAILS only when rootNode=P=2:

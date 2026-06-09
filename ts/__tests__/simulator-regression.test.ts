@@ -57,9 +57,9 @@ describe('Simulator regression: ForwardSampleBranch handles all (Lx, branchLengt
 });
 
 describe('Simulator regression: SimulateHistory yields valid history with finite logL', () => {
-    test('4-leaf tree at varied branch-length scales', () => {
+    test('4-leaf tree at varied branch-length scales', async () => {
         const params = dnaParams(0.3, 0.4, 0.5);
-        const logL = makeTKFLogLikelihood(params);
+        const logL = await makeTKFLogLikelihood(params);
         const { tree, branchLengths, nodeNames } = parseNewick(
             '((a:0.05,b:1.2)e:0.3,(c:0.1,d:0.8)f:0.4)g;',
         );
@@ -70,6 +70,6 @@ describe('Simulator regression: SimulateHistory yields valid history with finite
         const rng = seededRNG(20260601);
         const h = SimulateHistory(rng, tree, branchLengths, rootNode, { nameToNode, nodeToName }, params);
         expect(isValidHistory(h)).toBe(true);
-        expect(Number.isFinite(logL(h))).toBe(true);
+        expect(Number.isFinite(await logL(h))).toBe(true);
     });
 });

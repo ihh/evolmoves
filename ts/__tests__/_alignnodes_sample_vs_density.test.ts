@@ -34,7 +34,7 @@ function serPath(p: SmideStatePath): string {
 }
 
 describe('AlignNodes sampler vs logAlignNodesProb density agreement', () => {
-    it('AlignNodes empirical histogram matches exp(logAlignNodesProb), bimodal m=01, x=01', () => {
+    it('AlignNodes empirical histogram matches exp(logAlignNodesProb), bimodal m=01, x=01', async () => {
         // Build a 2-leaf history: m and x as leaves, sequences m="01", x="01", branch length 0.25.
         // This is the simplest bimodal-relevant setup.
         const alphabet: Alphabet = ['0', '1'];
@@ -70,7 +70,7 @@ describe('AlignNodes sampler vs logAlignNodesProb density agreement', () => {
         const claimedProbFromDensity: Map<string, number> = new Map();
 
         for (let i = 0; i < N; i++) {
-            const [phi_mx, _hmx, logProbFromSampler] = AlignNodes(
+            const [phi_mx, _hmx, logProbFromSampler] = await AlignNodes(
                 rng, m, x, hm, hx, l_mx_from_history, guidepair, K, envcoords, params,
             );
             const key = serPath(phi_mx);
@@ -78,7 +78,7 @@ describe('AlignNodes sampler vs logAlignNodesProb density agreement', () => {
             if (!claimedProbFromAlignNodes.has(key)) {
                 claimedProbFromAlignNodes.set(key, logProbFromSampler);
                 // Now ask the density evaluator the same question:
-                const logProbFromDensity = logAlignNodesProb(
+                const logProbFromDensity = await logAlignNodesProb(
                     m, x, history, phi_mx, guidepair, K, envcoords, params,
                 );
                 claimedProbFromDensity.set(key, logProbFromDensity);

@@ -18,7 +18,7 @@ function fromNewick(newick: string): PosteriorTree {
 }
 
 describe('maximumCladeCredibility', () => {
-    it('picks the tree whose clades have the highest joint posterior support', () => {
+    it('picks the tree whose clades have the highest joint posterior support', async () => {
         // 4 leaves: A, B, C, D.  Two competing topologies:
         //   T1 = ((A,B),(C,D))     — appears 7×
         //   T2 = ((A,C),(B,D))     — appears 2×
@@ -40,7 +40,7 @@ describe('maximumCladeCredibility', () => {
         expect(probs[0]).toBeCloseTo(0.7, 6);
     });
 
-    it('mccToNewick emits [&prob=…] annotations on internal nodes', () => {
+    it('mccToNewick emits [&prob=…] annotations on internal nodes', async () => {
         const samples: PosteriorTree[] = [];
         for (let i = 0; i < 10; i++) samples.push(fromNewick('((A:0.1,B:0.1)c1:0.05,(C:0.1,D:0.1)c2:0.05)root;'));
         const mcc = maximumCladeCredibility(samples);
@@ -49,14 +49,14 @@ describe('maximumCladeCredibility', () => {
         expect(newick).toContain('[&prob=1.0000]');
     });
 
-    it('handles a single-sample posterior degenerately (every clade is at 100%)', () => {
+    it('handles a single-sample posterior degenerately (every clade is at 100%)', async () => {
         const samples = [fromNewick('((A:0.1,B:0.1):0.05,(C:0.1,D:0.1):0.05);')];
         const mcc = maximumCladeCredibility(samples);
         expect(mcc.sampleIndex).toBe(0);
         for (const p of mcc.cladeProbs.values()) expect(p).toBe(1);
     });
 
-    it('throws on empty input', () => {
+    it('throws on empty input', async () => {
         expect(() => maximumCladeCredibility([])).toThrow();
     });
 });

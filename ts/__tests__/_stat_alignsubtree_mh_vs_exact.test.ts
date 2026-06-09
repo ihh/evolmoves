@@ -42,7 +42,7 @@ interface StatResult {
 }
 
 describe('AlignSubtree M-H chain converges to exact alignment posterior', () => {
-    it('TV(empirical, exact) and max single-cell deviation are within MC-noise tolerance', () => {
+    it('TV(empirical, exact) and max single-cell deviation are within MC-noise tolerance', async () => {
         const stdout = execFileSync('npx', ['tsx', SCRIPT], {
             cwd: REPO_ROOT,
             encoding: 'utf8',

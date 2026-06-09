@@ -68,12 +68,12 @@ function historyKey(h: History): string {
 }
 
 describe('AS-only chain bias verification on bimodal fixture', () => {
-    it('Restricted (S1, S3) chain: do we observe the 5x bias?', () => {
+    it('Restricted (S1, S3) chain: do we observe the 5x bias?', async () => {
         const { S3, S1, params } = loadFixture();
         const allNodes = new Set<number>(S3.nodeName.nodeToName.keys());
-        const logTarget = makeTKFLogLikelihood(params);
-        const lp_S3 = logTarget(S3);
-        const lp_S1 = logTarget(S1);
+        const logTarget = await makeTKFLogLikelihood(params);
+        const lp_S3 = await logTarget(S3);
+        const lp_S1 = await logTarget(S1);
         const target_ratio = Math.exp(lp_S3 - lp_S1);
 
         const keyS3 = historyKey(S3);
@@ -101,7 +101,7 @@ describe('AS-only chain bias verification on bimodal fixture', () => {
                 if (filtered.length >= 2) {
                     const nodes = new Set(GetTreeNodes(subtree));
                     nodes.add(rootNode);
-                    const [proposed, logHR, /*breakdown*/] = AlignSubtree(
+                    const [proposed, logHR, /*breakdown*/] = await AlignSubtree(
                         rng, nodes, rootNode, filtered, current, Infinity, params,
                     );
                     nAS++;

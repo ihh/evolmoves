@@ -89,7 +89,7 @@ function baseConfig(overrides: Partial<MCMCConfig> = {}): MCMCConfig {
 
 /** Run a chain and return its parallel (thinned logL, thinned History) traces. */
 function runChain(start: History, cfg: Partial<MCMCConfig>): { logL: number[]; hist: History[] } {
-    const { trace } = runMCMC(start, baseConfig(cfg));
+    const { trace } = await runMCMC(start, baseConfig(cfg));
     return { logL: trace.logLikelihood, hist: trace.sampledHistories };
 }
 
@@ -112,7 +112,7 @@ describe('M1 fixture validation: diagnostics on real MCMC traces', () => {
         });
     const disagree = [[0.05, 11], [0.2, 12], [8.0, 13]].map(([s, seed]) => frozen(s, seed));
 
-    it('convergenceReport: agreeing chains give R̂≈1; trapped chains give R̂≫1 + collapsed ESS', () => {
+    it('convergenceReport: agreeing chains give R̂≈1; trapped chains give R̂≫1 + collapsed ESS', async () => {
         const cvg = convergenceReport({ logL: converged.map(c => c.logL) }).logL;
         const dis = convergenceReport({ logL: disagree.map(c => c.logL) }).logL;
 
@@ -140,7 +140,7 @@ describe('M1 fixture validation: diagnostics on real MCMC traces', () => {
         expect(dis.essLugsail).toBeLessThan(cvg.essLugsail);
     });
 
-    it('topologyTraceESS + alignmentTraceESS run on real History traces (finite, in [1,N])', () => {
+    it('topologyTraceESS + alignmentTraceESS run on real History traces (finite, in [1,N])', async () => {
         const hist = converged[0].hist;
         const N = hist.length;
         expect(N).toBeGreaterThanOrEqual(8);
@@ -154,7 +154,7 @@ describe('M1 fixture validation: diagnostics on real MCMC traces', () => {
         }
     });
 
-    it('geweke + autoBurnIn flag a within-chain transient and clear it after the suggested cut', () => {
+    it('geweke + autoBurnIn flag a within-chain transient and clear it after the suggested cut', async () => {
         // A chain started heavily over-diverged (bl ×6, branch-length moves ON)
         // relaxes toward equilibrium, so its logL trends upward across the run — a
         // genuine within-chain non-stationarity.  (Geweke is a WITHIN-chain test,

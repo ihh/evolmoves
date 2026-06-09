@@ -75,7 +75,7 @@ function runParseMSATest(pairwise : PairwiseAlignmentMap, tree : Tree, branchLen
 }
 
 describe('parseStockholm', () => {
-  it('parses test.stk and returns correct mappings', () => {
+  it('parses test.stk and returns correct mappings', async () => {
     const fileContents = readFileSync(__dirname + '/__data__/test.stk', 'utf8');
     const alphabet = ['a','c','d','e','f','g','h','i','k','l','m','n','p','q','r','s','t','v'];
     const { history, msa } = parseStockholm(fileContents, alphabet);
@@ -86,7 +86,7 @@ describe('parseStockholm', () => {
 });
 
 describe('parseFASTA', () => {
-  it('parses test.newick and test.fa and returns correct mappings', () => {
+  it('parses test.newick and test.fa and returns correct mappings', async () => {
     const fastaFileContents = readFileSync(__dirname + '/__data__/test.fa', 'utf8');
     const newickFileContents = readFileSync(__dirname + '/__data__/test.newick', 'utf8');
     const alphabet = ['a','c','d','e','f','g','h','i','k','l','m','n','p','q','r','s','t','v'];
@@ -97,7 +97,7 @@ describe('parseFASTA', () => {
 });
 
 describe('historyToStockholm', () => {
-    it('prints out a history back to Stockholm format after parsing it in', () => {
+    it('prints out a history back to Stockholm format after parsing it in', async () => {
         const { history } = parseTreeAndMSA ('(a:0.1,b:0.3)c;', new Map ([['a', 'acds'], ['b', 'a-ds'], ['c', '*-**']]), proteinAlphabet);
         const stock = historyToStockholm(history, proteinAlphabet);
         expect(stock).toMatch("# STOCKHOLM 1.0\n#=GF NH (a:0.1,b:0.3)c;\na acds\nc *-**\nb a-ds\n//\n");
@@ -114,7 +114,7 @@ function mockHistory(): History {
 }
 
 describe('DeleteBranch', () => {
-    it('deletes a branch and updates the history correctly', () => {
+    it('deletes a branch and updates the history correctly', async () => {
         const history = mockHistory();
         const [history_c, history_g, t_cg, a_cg] = DeleteBranch(2, 6, history);
 
@@ -124,7 +124,7 @@ describe('DeleteBranch', () => {
 });
 
 describe('AddBranch', () => {
-    it('adds a branch and updates the history correctly', () => {
+    it('adds a branch and updates the history correctly', async () => {
         const history = mockHistory();
         const [history_c, history_g, t_cg, a_cg] = DeleteBranch(2, 6, history);
 
@@ -135,7 +135,7 @@ describe('AddBranch', () => {
 });
 
 describe('SplitBranch', () => {
-    it('splits a branch and updates the history correctly', () => {
+    it('splits a branch and updates the history correctly', async () => {
         const history = mockHistory();
         const m = Math.max(...GetTreeNodes(history.tree).values()) + 1;
         const m_name = `Node${m}`;
@@ -149,7 +149,7 @@ describe('SplitBranch', () => {
 });
 
 describe('MergeBranches', () => {
-    it('merges two branches and updates the history correctly', () => {
+    it('merges two branches and updates the history correctly', async () => {
         const history = mockHistory();
         const m = Math.max(...GetTreeNodes(history.tree).values()) + 1;
         const m_name = `Node${m}`;
@@ -166,7 +166,7 @@ describe('MergeBranches', () => {
 
 // Test MakeSubtree
 describe('MakeSubtree', () => {
-    it('creates a subtree containing only specified nodes', () => {
+    it('creates a subtree containing only specified nodes', async () => {
         const history = mockHistory();
         const nodeset = new Set<Node>([0, 1, 2]); // nodes a, b, c
         
@@ -198,7 +198,7 @@ describe('MakeSubtree', () => {
         expect(subtree.nodeName.nodeToName.get(2)).toBe('c');
     });
     
-    it('handles empty nodeset', () => {
+    it('handles empty nodeset', async () => {
         const history = mockHistory();
         const nodeset = new Set<Node>();
         
@@ -210,7 +210,7 @@ describe('MakeSubtree', () => {
         expect(subtree.branchLength.size).toBe(0);
     });
     
-    it('handles single node', () => {
+    it('handles single node', async () => {
         const history = mockHistory();
         const nodeset = new Set<Node>([0]); // just node a
         
@@ -225,7 +225,7 @@ describe('MakeSubtree', () => {
 
 // Test MakePairGuide
 describe('MakePairGuide', () => {
-    it('creates a guide pairwise alignment', () => {
+    it('creates a guide pairwise alignment', async () => {
         const history = mockHistory();
         const guideMSA = BuildMSA(history);
         
@@ -250,7 +250,7 @@ describe('MakePairGuide', () => {
         expect(guideAlignment.getPairs().length).toBeGreaterThan(0);
     });
     
-    it('handles envelope coordinates', () => {
+    it('handles envelope coordinates', async () => {
         const history = mockHistory();
         const guideMSA = BuildMSA(history);
         
@@ -291,7 +291,7 @@ describe('MakeEnvelope', () => {
         return rateMatrix;
     }
 
-    it('creates a full envelope when K is Infinity', () => {
+    it('creates a full envelope when K is Infinity', async () => {
         const Lx = 5;
         const Ly = 4;
         const indelParams: TKF92IndelParams = { lambda: 0.1, mu: 0.1, r: 0.5 };
@@ -315,7 +315,7 @@ describe('MakeEnvelope', () => {
         expect(envelope.visits(Lx, Ly, 0)).toBe(true);
     });
     
-    it('creates a banded envelope when K is finite', () => {
+    it('creates a banded envelope when K is finite', async () => {
         const Lx = 5;
         const Ly = 4;
         const indelParams: TKF92IndelParams = { lambda: 0.1, mu: 0.1, r: 0.5 };
@@ -341,7 +341,7 @@ describe('MakeEnvelope', () => {
         expect(envelope.visits(Lx, 0, 0)).toBe(false);
     });
     
-    it('creates a local envelope when coordinates are provided', () => {
+    it('creates a local envelope when coordinates are provided', async () => {
         const Lx = 5;
         const Ly = 4;
         const indelParams: TKF92IndelParams = { lambda: 0.1, mu: 0.1, r: 0.5 };
@@ -368,7 +368,7 @@ describe('MakeEnvelope', () => {
 });
 
 describe('isValidHistory', () => {
-    it('should validate a correct history', () => {
+    it('should validate a correct history', async () => {
         const history = mockHistory();
         const allNodes = GetTreeNodes(history.tree);
         
@@ -391,7 +391,7 @@ describe('isValidHistory', () => {
         expect(result).toBe(true);
     });
 
-    it('should reject history with missing branch lengths', () => {
+    it('should reject history with missing branch lengths', async () => {
         const history = mockHistory();
         // Remove a branch length
         const firstBranch = Array.from(history.branchLength.keys())[0];
@@ -399,7 +399,7 @@ describe('isValidHistory', () => {
         expect(isValidHistory(history)).toBe(false);
     });
 
-    it('should reject history with negative branch length', () => {
+    it('should reject history with negative branch length', async () => {
         const history = mockHistory();
         // Set negative branch length
         const firstBranch = Array.from(history.branchLength.keys())[0];
@@ -407,7 +407,7 @@ describe('isValidHistory', () => {
         expect(isValidHistory(history)).toBe(false);
     });
 
-    it('should reject history with missing sequence for leaf node', () => {
+    it('should reject history with missing sequence for leaf node', async () => {
         const history = mockHistory();
         // Remove a sequence
         const firstLeaf = Array.from(history.seqs.keys())[0];
@@ -415,7 +415,7 @@ describe('isValidHistory', () => {
         expect(isValidHistory(history)).toBe(false);
     });
 
-    it('should reject history with missing sequence length', () => {
+    it('should reject history with missing sequence length', async () => {
         const history = mockHistory();
         // Remove a sequence length
         const firstNode = Array.from(history.seqLen.keys())[0];
@@ -423,7 +423,7 @@ describe('isValidHistory', () => {
         expect(isValidHistory(history)).toBe(false);
     });
 
-    it('should reject history with missing pairwise alignment', () => {
+    it('should reject history with missing pairwise alignment', async () => {
         const history = mockHistory();
         // Remove a pairwise alignment
         const firstBranch = Array.from(history.pairwise.keys())[0];

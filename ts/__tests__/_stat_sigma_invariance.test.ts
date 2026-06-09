@@ -67,7 +67,7 @@ function decodePath(p: SmideStatePath): string {
 
 describe('σ-invariance: phi_ln preserved by SampleMidpoint+Compose', () => {
 
-    it('a specific 2-leaf history: SampleMidpoint output recomposes to original phi_ln', () => {
+    it('a specific 2-leaf history: SampleMidpoint output recomposes to original phi_ln', async () => {
         // Set up a 2-leaf history that admits multiple non-trivial state
         // paths between root r and leaf a (so phi_ln has a non-trivial
         // M/I/D structure — i.e. at least one gap block that can be

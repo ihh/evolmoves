@@ -48,7 +48,7 @@ function mockPairHMM(): PairHMM {
     }
 }
 describe('AlignmentEnvelope Implementations', () => {
-    test('StatePathEnvelope visits() indicator', () => {
+    test('StatePathEnvelope visits() indicator', async () => {
         const hmm = mockPairHMM();
 
         const statePath = [0, 1, 2, 3, 4];
@@ -63,7 +63,7 @@ describe('AlignmentEnvelope Implementations', () => {
 
     });
 
-    test('CoordEnvelope visits() indicator', () => {
+    test('CoordEnvelope visits() indicator', async () => {
         const params = [
             { begin: 0, end: 2 },
             { begin: 1, end: 4 },
@@ -94,7 +94,7 @@ describe('AlignmentEnvelope Implementations', () => {
         expect(envelope.visits(0, 2, 0)).toBe(false);
     });
 
-    test('FullEnvelope visits() indicator', () => {
+    test('FullEnvelope visits() indicator', async () => {
         const Lx = 2;
         const Ly = 2;
         const N = 2;
@@ -105,7 +105,7 @@ describe('AlignmentEnvelope Implementations', () => {
         expect(envelope.visits(2, 2, 2)).toBe(false);
     });
 
-    test('AlignmentBandedEnvelope visits() indicator', () => {
+    test('AlignmentBandedEnvelope visits() indicator', async () => {
         const Lx = 5;
         const Ly = 5;
         const N = 3;
@@ -135,7 +135,7 @@ describe('AlignmentEnvelope Implementations', () => {
 
     });
 
-    test('AlignmentBandedEnvelope satisfies xend(Ly)=Lx+1 with skewed trailing region', () => {
+    test('AlignmentBandedEnvelope satisfies xend(Ly)=Lx+1 with skewed trailing region', async () => {
         // Regression test for the long-SBC AlignSubtree traceback bug:
         // when the last matched pair in the guide is far from (Lx, Ly)
         // and the trailing region is highly skewed (many residues in
@@ -166,7 +166,7 @@ describe('AlignmentEnvelope Implementations', () => {
         expect(envelope.visits(Lx, Ly, 3)).toBe(true);  // 3 = D state in mock HMM
     });
 
-    test('AlignmentBandedEnvelope handles empty guidepair with Ly=0', () => {
+    test('AlignmentBandedEnvelope handles empty guidepair with Ly=0', async () => {
         // Regression test for the second long-SBC failure class
         // (2026-05-30 fix #2): when the guidepair is empty and Ly=0
         // (descendant has zero residues), the `while (y < yNext)`
@@ -191,7 +191,7 @@ describe('AlignmentEnvelope Implementations', () => {
         }
     });
 
-    test('LocalAlignmentEnvelope visits and iterator', () => {
+    test('LocalAlignmentEnvelope visits and iterator', async () => {
         const hmm = mockPairHMM();
         const Lx = 5;
         const Ly = 5;

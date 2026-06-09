@@ -24,7 +24,7 @@ BEGIN TREES;
 END;`;
 
 describe('parseNexus', () => {
-    it('reads TAXA, DATA, and TREES blocks of a minimal primates fixture', () => {
+    it('reads TAXA, DATA, and TREES blocks of a minimal primates fixture', async () => {
         const out = parseNexus(SIMPLE_DNA);
         expect(out.taxa).toEqual(['Human', 'Chimp', 'Gorilla']);
         expect(out.datatype).toBe('DNA');
@@ -40,7 +40,7 @@ describe('parseNexus', () => {
         expect(out.trees[0].newick).toContain('Gorilla');
     });
 
-    it('handles CHARSET definitions in an ASSUMPTIONS block', () => {
+    it('handles CHARSET definitions in an ASSUMPTIONS block', async () => {
         const src = `#NEXUS
 BEGIN TAXA;
   DIMENSIONS NTAX=2;
@@ -60,7 +60,7 @@ END;`;
         expect(firstHalf.ranges).toEqual([{ start: 0, end: 15 }]);
     });
 
-    it('strips top-level NEXUS comments [...] but preserves BEAST metadata in tree statements', () => {
+    it('strips top-level NEXUS comments [...] but preserves BEAST metadata in tree statements', async () => {
         const src = `#NEXUS
 [This is a NEXUS comment that should be stripped.]
 BEGIN TAXA;
@@ -78,7 +78,7 @@ END;`;
         expect(out.trees[0].newick).toContain('[&prob=0.95]');
     });
 
-    it('handles INTERLEAVE matrices by concatenating per-taxon rows across blocks', () => {
+    it('handles INTERLEAVE matrices by concatenating per-taxon rows across blocks', async () => {
         const src = `#NEXUS
 BEGIN DATA;
   DIMENSIONS NTAX=2 NCHAR=10;
@@ -96,7 +96,7 @@ END;`;
         expect(out.rows.get('B')).toBe('AGGTACCTAC');
     });
 
-    it('strips a leading [&R] / [&U] rooting marker from tree payloads', () => {
+    it('strips a leading [&R] / [&U] rooting marker from tree payloads', async () => {
         const src = `#NEXUS
 BEGIN TREES;
   TREE t = [&R] (A:0.1,B:0.2);

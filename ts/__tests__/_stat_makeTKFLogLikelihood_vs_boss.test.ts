@@ -128,7 +128,7 @@ function makeTarget(
 }
 
 describe('Deduplicated brute-force log_z', () => {
-    it('enumerates MSAs, deduplicates Histories, sums makeTKFLogLikelihood', () => {
+    it('enumerates MSAs, deduplicates Histories, sums makeTKFLogLikelihood', async () => {
         const alphabet: Alphabet = ['0', '1'];
         const params = dnaParams(0.08, 0.11, 0.37, alphabet);
         const newick = '((A:0.25,B:0.55)P:0.12,C:0.80)R;';

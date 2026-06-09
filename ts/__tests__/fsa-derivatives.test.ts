@@ -111,7 +111,7 @@ function makeCase(rng: () => Real, A: number, equalRates: boolean) {
 // ----- tests -----
 
 describe('FSA τ-derivative closed forms', () => {
-  it('g(x) limits and well-conditioned values', () => {
+  it('g(x) limits and well-conditioned values', async () => {
     // Spot-check known limits: g(0) = 1, g'(0) = 1/2, g''(0) = 1/3
     const z = gAndDerivs(0);
     expect(z.g).toBeCloseTo(1, 12);
@@ -136,7 +136,7 @@ describe('FSA τ-derivative closed forms', () => {
     // branch were wrong, the χ-derivative tests would fail.
   });
 
-  it('β and γ agree with textbook formulas away from λ=μ', () => {
+  it('β and γ agree with textbook formulas away from λ=μ', async () => {
     const lambda = 0.6, mu = 0.9, tau = 1.5;
     const a = chiAtoms(lambda, mu, tau);
     // Textbook: β = λ(η−α)/(μη−λα), η = e^{−λτ}, α = e^{−μτ}
@@ -149,7 +149,7 @@ describe('FSA τ-derivative closed forms', () => {
     expect(a.gamma).toBeCloseTo(gammaRef, 12);
   });
 
-  it('β at λ=μ matches the L\'Hôpital limit s/(1+s), s=μτ', () => {
+  it('β at λ=μ matches the L\'Hôpital limit s/(1+s), s=μτ', async () => {
     const mu = 1.0, tau = 0.7;
     const a = chiAtoms(mu, mu, tau);  // λ = μ
     const s = mu * tau;
@@ -160,7 +160,7 @@ describe('FSA τ-derivative closed forms', () => {
     expect(Number.isFinite(a.beta2)).toBe(true);
   });
 
-  it('χ rows of {S, M, I, D} sum to 1 (transition-matrix property)', () => {
+  it('χ rows of {S, M, I, D} sum to 1 (transition-matrix property)', async () => {
     const { chi } = chiAndDerivs(0.5, 0.7, 0.4, 1.2);
     for (const i of [0, 1, 2, 3]) {
       const rowSum = chi[i].reduce((a, b) => a + b, 0);
@@ -168,7 +168,7 @@ describe('FSA τ-derivative closed forms', () => {
     }
   });
 
-  it('central-difference of objective VALUE matches analytic ĝ (~1e-7)', () => {
+  it('central-difference of objective VALUE matches analytic ĝ (~1e-7)', async () => {
     const rng = mersenneTwisterRNG(20260608);
     for (let c = 0; c < 6; c++) {
       const equal = c >= 4;
@@ -191,7 +191,7 @@ describe('FSA τ-derivative closed forms', () => {
     }
   });
 
-  it('central-difference of analytic ĝ matches analytic ĥ (~1e-10)', () => {
+  it('central-difference of analytic ĝ matches analytic ĥ (~1e-10)', async () => {
     const rng = mersenneTwisterRNG(20260608);
     for (let c = 0; c < 6; c++) {
       const equal = c >= 4;
@@ -212,7 +212,7 @@ describe('FSA τ-derivative closed forms', () => {
 });
 
 describe('FSA Newton-Raphson on log(τ)', () => {
-  it('converges to a stationary point in 5 iters', () => {
+  it('converges to a stationary point in 5 iters', async () => {
     const rng = mersenneTwisterRNG(20260608);
     for (let c = 0; c < 4; c++) {
       const cs = makeCase(rng, 4, false);
@@ -229,7 +229,7 @@ describe('FSA Newton-Raphson on log(τ)', () => {
     }
   });
 
-  it('respects τ ∈ [1e-4, 10] clip', () => {
+  it('respects τ ∈ [1e-4, 10] clip', async () => {
     const rng = mersenneTwisterRNG(20260609);
     const cs = makeCase(rng, 4, false);
     // Start at the boundary

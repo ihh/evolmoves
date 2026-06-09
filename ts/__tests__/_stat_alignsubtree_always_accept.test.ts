@@ -73,7 +73,7 @@ function historyToKey(h: History, leafMap: Map<string, number>): string {
 }
 
 describe('AlignSubtree chain with logHR=0 (always accept)', () => {
-    it('shows where the AlignSubtree stochastic kernel converges to', () => {
+    it('shows where the AlignSubtree stochastic kernel converges to', async () => {
         const fixturePath = path.join(FIXTURE_ROOT,
             'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1.json');
         const c = JSON.parse(fs.readFileSync(fixturePath, 'utf8'));
@@ -145,7 +145,7 @@ describe('AlignSubtree chain with logHR=0 (always accept)', () => {
             attempted++;
             let proposed: History;
             try {
-                [proposed] = AlignSubtree(rng, nodes, rootNode, filtered, h, Infinity, params);
+                [proposed] = await AlignSubtree(rng, nodes, rootNode, filtered, h, Infinity, params);
             } catch { invalid++; continue; }
             if (!isValidHistory(proposed)) { invalid++; continue; }
             // ALWAYS ACCEPT (force logHR = 0).

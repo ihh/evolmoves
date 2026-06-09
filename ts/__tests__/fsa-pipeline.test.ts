@@ -39,7 +39,7 @@ const PI = [0.25, 0.25, 0.25, 0.25];
 const Q = buildF81Q(PI);
 
 describe('FSA initial-alignment pipeline (end-to-end)', () => {
-  it('produces a structurally valid History on 4 short sequences', () => {
+  it('produces a structurally valid History on 4 short sequences', async () => {
     const rng = mersenneTwisterRNG(20260608);
     const sequences = [
       [0, 1, 2, 3, 0, 1, 2],
@@ -91,7 +91,7 @@ describe('FSA initial-alignment pipeline (end-to-end)', () => {
     expect(result.taus!.size).toBeGreaterThan(0);
   });
 
-  it('respects the skip-MSA flag (B+C+D only)', () => {
+  it('respects the skip-MSA flag (B+C+D only)', async () => {
     // Pre-build a trivial MSA for two identical sequences.
     const sequences = [[0, 1, 2, 3], [0, 1, 2, 3]];
     const colAssignments = [[0, 1, 2, 3], [0, 1, 2, 3]];

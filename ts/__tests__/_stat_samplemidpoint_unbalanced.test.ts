@@ -122,7 +122,7 @@ describe('SampleMidpoint Q-consistency, balanced vs unbalanced', () => {
         return { chi2, dof, maxRealDiff, sumThy, topRows: rows.slice(0, 10) };
     }
 
-    it('SampleMidpoint Q-consistency: balanced vs unbalanced', () => {
+    it('SampleMidpoint Q-consistency: balanced vs unbalanced', async () => {
         const lambda = 0.08, mu = 0.11, r = 0.37;
         const N = 30000;
 

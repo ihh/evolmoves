@@ -40,7 +40,7 @@ function serBranchPaths(bp: any): string {
 }
 
 describe('SamplePaths sampler vs logSampledPathsProb density', () => {
-    test('empirical histogram matches exp(logSampledPathsProb) on bimodal fixture', () => {
+    test('empirical histogram matches exp(logSampledPathsProb) on bimodal fixture', async () => {
         const fixPath = path.join(__dirname, '..', '..', 'experiments', 'oracle', 'fixtures', 'cases',
             'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json');
         const c = JSON.parse(fs.readFileSync(fixPath, 'utf8'));

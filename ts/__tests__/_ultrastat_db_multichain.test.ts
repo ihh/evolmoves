@@ -100,7 +100,7 @@ function stateKey(h: History, leafMap: Map<string, number>, leafSet: Set<number>
 }
 
 describe('Multi-chain convergence: 4 chains × 50k iter, mixed-move', () => {
-    it('compares per-state π_emp + per-pair DB across chains', () => {
+    it('compares per-state π_emp + per-pair DB across chains', async () => {
         const c = JSON.parse(fs.readFileSync(
             path.join(FIXTURE_ROOT,
                 'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1_target.json'),
@@ -136,7 +136,7 @@ describe('Multi-chain convergence: 4 chains × 50k iter, mixed-move', () => {
         }> = [];
 
         for (const seed of seeds) {
-            const result = runMCMC(h0, {
+            const result = await runMCMC(h0, {
                 seed,
                 numIterations: numIter,
                 params,

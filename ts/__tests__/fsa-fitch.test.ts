@@ -15,7 +15,7 @@ import { fitchPresence } from '../fsa/fitch';
  */
 
 describe('Fitch parsimony — presence/absence', () => {
-  it('infers ancestral state by minimum-change rule on a 4-leaf tree', () => {
+  it('infers ancestral state by minimum-change rule on a 4-leaf tree', async () => {
     // Tree topology:
     //         6 (root)
     //        / \
@@ -62,7 +62,7 @@ describe('Fitch parsimony — presence/absence', () => {
     expect(presence[2][6]).toBe(true);
   });
 
-  it('handles entirely-present column (all internal nodes are present)', () => {
+  it('handles entirely-present column (all internal nodes are present)', async () => {
     const tree: Tree = new Set();
     tree.add(makeBranchKey(0 as Node, 2 as Node));
     tree.add(makeBranchKey(1 as Node, 2 as Node));

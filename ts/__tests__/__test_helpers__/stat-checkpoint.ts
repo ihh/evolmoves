@@ -3,7 +3,7 @@
  * checkpointing.  Returns an `MCMCConfig` fragment to spread into the
  * test's runMCMC config:
  *
- *     const result = runMCMC(h0, {
+ *     const result = await runMCMC(h0, {
  *         seed, numIterations, params, …,
  *         ...statCheckpointConfig('_stat_db_mixed_labeled_long', dnaAlphabet),
  *     });
@@ -44,7 +44,7 @@ export function statCheckpointConfig(testName: string, alphabet: Alphabet, numIt
  * restarts (manual or accidental) then survive transparently without losing
  * progress.
  */
-export function runOrResumeMCMC(h0: History, config: MCMCConfig): MCMCResult {
+export async function runOrResumeMCMC(h0: History, config: MCMCConfig): Promise<MCMCResult> {
     const snap = config.snapshotPath;
     if (snap && fs.existsSync(snap)) {
         const raw = JSON.parse(fs.readFileSync(snap, 'utf-8'));
@@ -56,10 +56,10 @@ export function runOrResumeMCMC(h0: History, config: MCMCConfig): MCMCResult {
         if (snapIter >= 0 && snapIter + 1 < want) {
             process.stderr.write(
                 `[${config.progressLabel ?? 'stat-test'}] resuming from checkpoint ${snap} at iter ${snapIter + 1}/${want}\n`);
-            return resumeMCMC(snap, config);
+            return await resumeMCMC(snap, config);
         }
         process.stderr.write(
             `[${config.progressLabel ?? 'stat-test'}] ignoring stale checkpoint at ${snap} (iter=${snapIter}, want numIter=${want})\n`);
     }
-    return runMCMC(h0, config);
+    return await runMCMC(h0, config);
 }

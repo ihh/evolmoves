@@ -7,7 +7,7 @@
  *   1.  Pick a random branch (m, x) of the realigned subtree (here = full
  *       4-branch tree).
  *   2.  DeleteBranch(m, x, history) → (h_m, h_x, l_mx, _).
- *   3.  AlignNodes(rng, m, x, h_m, h_x, l_mx, K=∞, envcoords=null, params).
+ *   3.  await AlignNodes(rng, m, x, h_m, h_x, l_mx, K=∞, envcoords=null, params).
  *       This samples a new SMIDE state path on (m, x) conditional on the
  *       Felsenstein-derived PSWMs at m and x.
  *   4.  Reattach via AddBranch with the new state path's induced alignment.
@@ -105,7 +105,7 @@ function historyToKey(h: History, leafMap: Map<string, number>): string {
 }
 
 describe('Atomic-move chain: single-branch AlignNodes Gibbs only', () => {
-    it('compares chain empirical to BOTH target and proposal oracles', () => {
+    it('compares chain empirical to BOTH target and proposal oracles', async () => {
         // Load existing fixture for the proposal oracle (ν-singlet) and the
         // fixture's params/leaves/etc.
         const fixturePath = path.join(FIXTURE_ROOT,
@@ -163,7 +163,7 @@ describe('Atomic-move chain: single-branch AlignNodes Gibbs only', () => {
                 const [h_m, h_x, l_mx, a_mx_orig] = DeleteBranch(a, b, h);
                 // Use the original alignment as the guidepair (with K=∞ it's
                 // inert; here just for completeness).
-                const [statePath, , ] = AlignNodes(
+                const [statePath, , ] = await AlignNodes(
                     rng, a, b, h_m, h_x, l_mx, a_mx_orig,
                     Infinity, null, params,
                 );

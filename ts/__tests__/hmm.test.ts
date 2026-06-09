@@ -99,7 +99,7 @@ describe('GapProb and GapTraceback Tests', () => {
         D = 3;
     });
 
-    it('reference for GapProb matches explicit calculation', () => {
+    it('reference for GapProb matches explicit calculation', async () => {
         const i = 2, j = 2;
         const gapMatrix = calcGapDPMatrix(hmm, X, Y, I, D, i, j);
 
@@ -121,7 +121,7 @@ describe('GapProb and GapTraceback Tests', () => {
                                                 , 5);
         });
 
-    it('should calculate GapProb and logGapProb correctly', () => {
+    it('should calculate GapProb and logGapProb correctly', async () => {
         const i = 2, j = 2;
         const gapMatrix = calcGapDPMatrix(hmm, X, Y, I, D, i, j);
 
@@ -132,7 +132,7 @@ describe('GapProb and GapTraceback Tests', () => {
         expect(lgp).toBeCloseTo(Util.log(gapMatrix.finalProb), 5);
     });
 
-    it('reference for GapTraceback->pDelete matches explicit calculation', () => {
+    it('reference for GapTraceback->pDelete matches explicit calculation', async () => {
         const i = 2, j = 2;
         const gapMatrix = calcGapDPMatrix(hmm, X, Y, I, D, i, j);
         const pDelete_expected = calcDeleteTraceProbFromGapMatrix(gapMatrix, Y, i, j);
@@ -152,7 +152,7 @@ describe('GapProb and GapTraceback Tests', () => {
         expect(pDelete_expected).toBeCloseTo(qDelete*t_DY / (qDelete*t_DY + qInsert*t_IY), 5);
     });
 
-    it('should calculate pDelete correctly at start of GapTraceback', () => {
+    it('should calculate pDelete correctly at start of GapTraceback', async () => {
         const i = 2, j = 2;
         const gapMatrix = calcGapDPMatrix(hmm, X, Y, I, D, i, j);
         const pDelete_expected = calcDeleteTraceProbFromGapMatrix(gapMatrix, Y, i, j);
@@ -161,7 +161,7 @@ describe('GapProb and GapTraceback Tests', () => {
         expect(tracebackState.pDelete()).toBeCloseTo(pDelete_expected, 5);
     });
 
-    it('should update pDelete correctly after first D in GapTraceback', () => {
+    it('should update pDelete correctly after first D in GapTraceback', async () => {
         let i = 2, j = 2;
         const gapMatrix = calcGapDPMatrix(hmm, X, Y, I, D, i, j);
         const tracebackState = initGapTracebackState(hmm, X, Y, I, D, i, j);
@@ -227,7 +227,7 @@ describe('logPathTransProb Tests', () => {
         hmm = mockPairHMM();
     });
 
-    it('should calculate logPathTransProb correctly for a valid path', () => {
+    it('should calculate logPathTransProb correctly for a valid path', async () => {
         path = [0, 2, 1, 4]; // S -> I -> M -> E
         const logProb = logPathTransProb(hmm, path);
 
@@ -239,7 +239,7 @@ describe('logPathTransProb Tests', () => {
         expect(logProb).toBeCloseTo(expectedLogProb, 5);
     });
 
-    it('should return 0 for a path with no transitions', () => {
+    it('should return 0 for a path with no transitions', async () => {
         path = [0]; // Single state path
         const logProb = logPathTransProb(hmm, path);
 
@@ -250,7 +250,7 @@ describe('logPathTransProb Tests', () => {
 // Fixing tests for the newly implemented functions in hmm.ts
 
 describe('logPairAlignEmitProb Tests', () => {
-  it('should calculate logPairAlignEmitProb correctly', () => {
+  it('should calculate logPairAlignEmitProb correctly', async () => {
     const hmm = mockPairHMM();
     const pairwise = new PairwiseAlignment([[0, 0], [1, 1]], 2, 2);
     const profileX = [[0, -Infinity, -Infinity, -Infinity], [0, -Infinity, -Infinity, -Infinity]];  // AA
@@ -262,7 +262,7 @@ describe('logPairAlignEmitProb Tests', () => {
 });
 
 describe('StatePathToPairAlign Tests', () => {
-  it('should convert StatePath to PairwiseAlignment correctly', () => {
+  it('should convert StatePath to PairwiseAlignment correctly', async () => {
     const hmm = mockPairHMM();
     const path = [0, 1, 2, 1, 3, 1, 4]; // S -> M -> I -> M -> D -> M -> E
 
@@ -272,7 +272,7 @@ describe('StatePathToPairAlign Tests', () => {
 });
 
 describe('logPathEmitProb Tests', () => {
-  it('should calculate logPathEmitProb correctly', () => {
+  it('should calculate logPathEmitProb correctly', async () => {
     const hmm = mockPairHMM();
     const path = [0, 1, 2, 3, 1, 4]; // S -> M -> I -> D -> M -> E
     const profileX = [[0, -Infinity, -Infinity, -Infinity],   // A
@@ -288,7 +288,7 @@ describe('logPathEmitProb Tests', () => {
 });
 
 describe('logPairAlignGapProb Tests', () => {
-  it('should calculate logPairAlignGapProb correctly', () => {
+  it('should calculate logPairAlignGapProb correctly', async () => {
     const hmm = mockPairHMM();
     const pairwise = new PairwiseAlignment([[0, 0], [2, 2]], 3, 3);
 
@@ -301,7 +301,7 @@ describe('logPairAlignGapProb Tests', () => {
 });
 
 describe('logPairAlignProb Tests', () => {
-  it('should calculate logPairAlignProb correctly', () => {
+  it('should calculate logPairAlignProb correctly', async () => {
     const hmm = mockPairHMM();
     const t = realTransitionMatrix(hmm);
     const pairwise = new PairwiseAlignment([[0, 0], [2, 2]], 3, 3);
@@ -319,7 +319,7 @@ describe('logPairAlignProb Tests', () => {
 });
 
 describe('AlignTraceback Tests', () => {
-  it('should perform AlignTraceback correctly when there is only one path', () => {
+  it('should perform AlignTraceback correctly when there is only one path', async () => {
     const hmm = mockPairHMM();
     const pairwise = new PairwiseAlignment([[0, 0], [2, 2]], 3, 3);
     // The point of this test is that the model has no D -> I transition,
@@ -332,7 +332,7 @@ describe('AlignTraceback Tests', () => {
   });
 
   // Now try with t_DI > 0
-  it('should perform AlignTraceback correctly when there is more than one path', () => {
+  it('should perform AlignTraceback correctly when there is more than one path', async () => {
     const hmm = mockPairHMM(0.15); // Set t_DI to a non-zero value
     const trans = realTransitionMatrix(hmm);
     const pairwise = new PairwiseAlignment([[0, 0], [2, 2]], 3, 3);
@@ -353,7 +353,7 @@ describe('AlignTraceback Tests', () => {
 });
 
 describe('AncestorLength Tests', () => {
-  it('should calculate AncestorLength correctly', () => {
+  it('should calculate AncestorLength correctly', async () => {
     const hmm = mockPairHMM();
     const path = [0, 1, 2, 1, 2, 3, 4]; // S -> M -> I -> M -> I -> D -> E
 
@@ -363,7 +363,7 @@ describe('AncestorLength Tests', () => {
 });
 
 describe('DescendantLength Tests', () => {
-  it('should calculate DescendantLength correctly', () => {
+  it('should calculate DescendantLength correctly', async () => {
     const hmm = mockPairHMM();
     const path = [0, 1, 2, 1, 2, 1, 4]; // S -> M -> I -> M -> I -> M -> E
 
@@ -373,7 +373,7 @@ describe('DescendantLength Tests', () => {
 });
 
 describe('MostProbableStatePath Tests', () => {
-  it('should calculate MostProbableStatePath correctly', () => {
+  it('should calculate MostProbableStatePath correctly', async () => {
     const hmm = mockPairHMM();
     const pairwise = new PairwiseAlignment([[0, 0], [2, 2]], 3, 3);
 

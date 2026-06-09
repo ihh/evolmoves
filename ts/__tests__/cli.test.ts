@@ -34,7 +34,7 @@ function tmpFile(ext: string): string {
 
 describe('evolmoves CLI', () => {
 
-    it('prints help with --help', () => {
+    it('prints help with --help', async () => {
         const { stdout } = runCLI(['--help']);
         expect(stdout).toContain('MCMC sampler');
         // Options live on subcommands now.
@@ -42,7 +42,7 @@ describe('evolmoves CLI', () => {
         expect(stdout).toContain('init');
     });
 
-    it('mcmc subcommand --help lists MCMC options', () => {
+    it('mcmc subcommand --help lists MCMC options', async () => {
         const { stdout } = runCLI(['mcmc', '--help']);
         expect(stdout).toContain('--input');
         expect(stdout).toContain('--model');
@@ -50,34 +50,34 @@ describe('evolmoves CLI', () => {
         expect(stdout).toContain('--seed');
     });
 
-    it('init subcommand --help describes the warm-start pipeline', () => {
+    it('init subcommand --help describes the warm-start pipeline', async () => {
         const { stdout } = runCLI(['init', '--help']);
         expect(stdout).toContain('--input');
         expect(stdout).toContain('--model');
         expect(stdout).toContain('warm-start');
     });
 
-    it('prints version with --version', () => {
+    it('prints version with --version', async () => {
         const { stdout } = runCLI(['--version']);
         expect(stdout.trim()).toMatch(/^\d+\.\d+\.\d+$/);
     });
 
-    it('exits with error when required options are missing', () => {
+    it('exits with error when required options are missing', async () => {
         const { stderr } = runCLI([]);
         expect(stderr).toContain('required');
     });
 
-    it('exits with error for nonexistent input file', () => {
+    it('exits with error for nonexistent input file', async () => {
         const { stderr } = runCLI(['-i', '/nonexistent.stk', '-m', MODEL_FILE, '-n', '1']);
         expect(stderr).toContain('not found');
     });
 
-    it('exits with error for nonexistent model file', () => {
+    it('exits with error for nonexistent model file', async () => {
         const { stderr } = runCLI(['-i', STK_FILE, '-m', '/nonexistent.json', '-n', '1']);
         expect(stderr).toContain('not found');
     });
 
-    it('runs a short chain and outputs Stockholm to stdout', () => {
+    it('runs a short chain and outputs Stockholm to stdout', async () => {
         const { stdout, stderr } = runCLI([
             '-i', STK_FILE, '-m', MODEL_FILE,
             '-n', '10', '-s', '42',
@@ -92,7 +92,7 @@ describe('evolmoves CLI', () => {
         expect(stdout).toContain('//');
     });
 
-    it('writes output to file with -o', () => {
+    it('writes output to file with -o', async () => {
         const outFile = tmpFile('.stk');
         try {
             const { stderr } = runCLI([
@@ -108,7 +108,7 @@ describe('evolmoves CLI', () => {
         }
     });
 
-    it('writes trace TSV with --trace', () => {
+    it('writes trace TSV with --trace', async () => {
         const traceFile = tmpFile('.tsv');
         try {
             runCLI([
@@ -132,7 +132,7 @@ describe('evolmoves CLI', () => {
         }
     });
 
-    it('respects --quiet flag', () => {
+    it('respects --quiet flag', async () => {
         const { stderr } = runCLI([
             '-i', STK_FILE, '-m', MODEL_FILE,
             '-n', '5', '-q',
@@ -143,7 +143,7 @@ describe('evolmoves CLI', () => {
         expect(stderr).not.toContain('Done in');
     });
 
-    it('shows acceptance rates with --verbose', () => {
+    it('shows acceptance rates with --verbose', async () => {
         const { stderr } = runCLI([
             '-i', STK_FILE, '-m', MODEL_FILE,
             '-n', '20', '-v',
@@ -151,7 +151,7 @@ describe('evolmoves CLI', () => {
         expect(stderr).toContain('Acceptance rates');
     });
 
-    it('produces deterministic output with same seed', () => {
+    it('produces deterministic output with same seed', async () => {
         const run = (seed: string) => runCLI([
             '-i', STK_FILE, '-m', MODEL_FILE,
             '-n', '10', '-s', seed, '-q',
@@ -161,7 +161,7 @@ describe('evolmoves CLI', () => {
         expect(result1.stdout).toBe(result2.stdout);
     });
 
-    it('produces different output with different seeds', () => {
+    it('produces different output with different seeds', async () => {
         const run = (seed: string) => runCLI([
             '-i', STK_FILE, '-m', MODEL_FILE,
             '-n', '50', '-s', seed, '-q',
@@ -175,7 +175,7 @@ describe('evolmoves CLI', () => {
         expect(result2.stdout).toContain('# STOCKHOLM 1.0');
     });
 
-    it('respects custom move weights', () => {
+    it('respects custom move weights', async () => {
         const { stderr } = runCLI([
             '-i', STK_FILE, '-m', MODEL_FILE,
             '-n', '20',
@@ -189,7 +189,7 @@ describe('evolmoves CLI', () => {
         expect(stderr).not.toContain('Subtree realignment');
     });
 
-    it('warns when insrate >= delrate', () => {
+    it('warns when insrate >= delrate', async () => {
         // lg.json has insrate == delrate == 0.01
         const { stderr } = runCLI([
             '-i', STK_FILE, '-m', MODEL_FILE,
@@ -199,7 +199,7 @@ describe('evolmoves CLI', () => {
         expect(stderr).toContain('TKF92 requires lambda < mu');
     });
 
-    it('init subcommand produces a structurally valid Stockholm from unaligned FASTA', () => {
+    it('init subcommand produces a structurally valid Stockholm from unaligned FASTA', async () => {
         const fastaFile = tmpFile('.fa');
         const modelFile = tmpFile('.json');
         try {
@@ -227,7 +227,7 @@ describe('evolmoves CLI', () => {
         }
     });
 
-    it('posterior-predictive subcommand emits a per-statistic TSV report', () => {
+    it('posterior-predictive subcommand emits a per-statistic TSV report', async () => {
         const traceStk = tmpFile('.stk');
         const outPrefix = tmpFile('');
         try {
@@ -271,7 +271,7 @@ describe('evolmoves CLI', () => {
         }
     });
 
-    it('consensus-alignment subcommand emits FASTA + reliabilities from a tiny trace', () => {
+    it('consensus-alignment subcommand emits FASTA + reliabilities from a tiny trace', async () => {
         // Build a 3-record Stockholm trace by running mcmc for ~3 outputs.
         const traceStk = tmpFile('.stk');
         const outPrefix = tmpFile('');
@@ -303,12 +303,12 @@ describe('evolmoves CLI', () => {
         }
     });
 
-    it('mcmc --help lists --auto-burn-in', () => {
+    it('mcmc --help lists --auto-burn-in', async () => {
         const { stdout } = runCLI(['mcmc', '--help']);
         expect(stdout).toContain('--auto-burn-in');
     });
 
-    it('--auto-burn-in detects a burn-in prefix and cuts the trace to match', () => {
+    it('--auto-burn-in detects a burn-in prefix and cuts the trace to match', async () => {
         const traceFile = tmpFile('.tsv');
         try {
             const { stdout, stderr } = runCLI([
@@ -337,7 +337,7 @@ describe('evolmoves CLI', () => {
         }
     });
 
-    it('--verbose prints the convergence (Vats-Knudson R-hat + ESS) report', () => {
+    it('--verbose prints the convergence (Vats-Knudson R-hat + ESS) report', async () => {
         const { stderr } = runCLI([
             '-i', STK_FILE, '-m', MODEL_FILE,
             '-n', '100', '-t', '5', '-v',

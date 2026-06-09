@@ -31,7 +31,7 @@ function makeJC4(): DenseRateMatrix {
 }
 
 describe('posteriorPredictiveCheck', () => {
-    it('produces well-calibrated p-values when truth is drawn from the same model as the posterior', () => {
+    it('produces well-calibrated p-values when truth is drawn from the same model as the posterior', async () => {
         const params: TKF92Params = {
             sub: makeJC4(),
             indel: { lambda: 0.02, mu: 0.022, r: 0.5 },
@@ -79,7 +79,7 @@ describe('posteriorPredictiveCheck', () => {
         }
     });
 
-    it('renderPosteriorPredictiveTSV emits a tab-delimited table with one row per summary', () => {
+    it('renderPosteriorPredictiveTSV emits a tab-delimited table with one row per summary', async () => {
         const summary = {
             pValues: { x: 0.4, y: 0.95 },
             observed: { x: 12, y: 4 },
@@ -96,7 +96,7 @@ describe('posteriorPredictiveCheck', () => {
         expect(lines[2]).toContain('y');
     });
 
-    it('renderPosteriorPredictiveHTML produces a single static HTML document with a table', () => {
+    it('renderPosteriorPredictiveHTML produces a single static HTML document with a table', async () => {
         const summary = {
             pValues: { x: 0.99 },
             observed: { x: 100 },

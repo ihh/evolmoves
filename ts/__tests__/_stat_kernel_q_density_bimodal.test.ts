@@ -207,7 +207,7 @@ function sampleProposalsFrom(
         nodesToRealign.add(subtreeRoot);
         let proposed: History, logHR: number, breakdown: AlignSubtreeBreakdown;
         try {
-            [proposed, logHR, breakdown] = AlignSubtree(
+            [proposed, logHR, breakdown] = await AlignSubtree(
                 rng, nodesToRealign, subtreeRoot, filtered, sourceHistory,
                 bandWidth, params,
             );
@@ -252,7 +252,7 @@ function materializeKeyMatch(
         const nodesToRealign = new Set(GetTreeNodes(subtree));
         nodesToRealign.add(subtreeRoot);
         try {
-            const [proposed, logHR] = AlignSubtree(
+            const [proposed, logHR] = await AlignSubtree(
                 rng, nodesToRealign, subtreeRoot, filtered, sourceHistory,
                 bandWidth, params,
             );
@@ -274,7 +274,7 @@ function pathKey(p: SmideStatePath): string {
 
 describe('Kernel proposal-density checks', () => {
 
-    it('Measurement 1 — empirical Q_emp(h\'|h) vs kernel-claimed Q-ratio', () => {
+    it('Measurement 1 — empirical Q_emp(h\'|h) vs kernel-claimed Q-ratio', async () => {
         const { history: h_source, params, leafMap } = buildFixtureHistory();
         const bandWidth = 12;
         const N = 20000;
@@ -421,7 +421,7 @@ describe('Kernel proposal-density checks', () => {
         expect(true).toBe(true);  // diagnostic: never hard-fails.
     }, 600000);
 
-    it('Measurement 2a — SamplePaths empirical vs analytical Gibbs density', () => {
+    it('Measurement 2a — SamplePaths empirical vs analytical Gibbs density', async () => {
         // Use a synthetic 2-leaf history with a GAP-containing alignment
         // on the (r, a) branch — both rows have unique gap blocks (so
         // the pairwise alignment has gap blocks with gap_x > 0 AND
@@ -545,7 +545,7 @@ describe('Kernel proposal-density checks', () => {
         expect(true).toBe(true);
     }, 600000);
 
-    it('Measurement 2b — SampleMidpoint empirical vs logSampledMidpointPathProb', () => {
+    it('Measurement 2b — SampleMidpoint empirical vs logSampledMidpointPathProb', async () => {
         // Use the same synthetic 2-leaf history as Measurement 2a; pick
         // a state path through the (r,a) branch as our phi_ln (mid-
         // alphabet sequence will have multiple states, giving the Triad

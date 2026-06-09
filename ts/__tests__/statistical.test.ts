@@ -94,7 +94,7 @@ function fourLeafHistory(): History {
 // ============================================================
 
 describe('TreeScaling Hastings-ratio symmetry', () => {
-    it('logHR(forward α) + logHR(reverse 1/α) = 0', () => {
+    it('logHR(forward α) + logHR(reverse 1/α) = 0', async () => {
         const params = dnaParams();
         const history = fourLeafHistory();
         const A = 0.4;
@@ -129,7 +129,7 @@ describe('TreeScaling Hastings-ratio symmetry', () => {
         }
     });
 
-    it('proposes log α uniformly in [-A, A]', () => {
+    it('proposes log α uniformly in [-A, A]', async () => {
         const params = dnaParams();
         const history = fourLeafHistory();
         const A = 0.5;
@@ -159,7 +159,7 @@ describe('TreeScaling Hastings-ratio symmetry', () => {
 // ============================================================
 
 describe('BranchSliding proposal symmetry', () => {
-    it('logHR is exactly 0 for every successful proposal', () => {
+    it('logHR is exactly 0 for every successful proposal', async () => {
         const history = fourLeafHistory();
         for (let trial = 0; trial < 50; trial++) {
             const rng = seededRNG(2000 + trial);
@@ -170,7 +170,7 @@ describe('BranchSliding proposal symmetry', () => {
         }
     });
 
-    it('preserves the sum of the two affected branches exactly', () => {
+    it('preserves the sum of the two affected branches exactly', async () => {
         const history = fourLeafHistory();
         for (let trial = 0; trial < 50; trial++) {
             const rng = seededRNG(3000 + trial);
@@ -200,7 +200,7 @@ describe('BranchSliding proposal symmetry', () => {
 // ============================================================
 
 describe('Forward likelihood marginalises over alignments', () => {
-    it('logForward ≥ logPathProb for any single state path consistent with the leaves', () => {
+    it('logForward ≥ logPathProb for any single state path consistent with the leaves', async () => {
         const params = dnaParams({ lambda: 0.05, mu: 0.06, r: 0.3 });
         // Simple 2-leaf history: r → a, r → b, both with single residue.
         const history = parseTreeAndMSA(
@@ -243,7 +243,7 @@ describe('Forward likelihood marginalises over alignments', () => {
 // ============================================================
 
 describe('logSampledPathsProb consistency', () => {
-    it('agrees with the per-path log-probability returned by SamplePaths', () => {
+    it('agrees with the per-path log-probability returned by SamplePaths', async () => {
         const params = dnaParams({ lambda: 0.02, mu: 0.025, r: 0.5 });
         const history = parseTreeAndMSA(
             '(a:0.5,b:0.5)r;',
@@ -278,15 +278,15 @@ describe('AlignNodes <-> logAlignNodesProb tight consistency', () => {
         return { params, history, r, a };
     }
 
-    it('logAlignNodesProb on the sampled path equals the AlignNodes log-prob to 8 decimals', () => {
+    it('logAlignNodesProb on the sampled path equals the AlignNodes log-prob to 8 decimals', async () => {
         const { params, history, r, a } = setup();
         for (const seed of [101, 202, 303, 404, 505]) {
             const rng = seededRNG(seed);
             const [hist_r, hist_a, l_ra, a_ra] = DeleteBranch(r, a, history);
-            const [phi_mx, h_prime, logProb] = AlignNodes(
+            const [phi_mx, h_prime, logProb] = await AlignNodes(
                 rng, r, a, hist_r, hist_a, l_ra, a_ra, Infinity, null, params
             );
-            const computed = logAlignNodesProb(r, a, h_prime, phi_mx, a_ra, Infinity, null, params);
+            const computed = await logAlignNodesProb(r, a, h_prime, phi_mx, a_ra, Infinity, null, params);
             // 8-decimal match: well past floating-point noise — if this
             // ever loosens, suspect that AlignNodes and logAlignNodesProb
             // diverged in their internal HMM construction.
@@ -323,7 +323,7 @@ describe('SplitAndAlign <-> logSplitAndAlignProb', () => {
         ).history;
     }
 
-    it('logSplitAndAlignProb tightly recovers SplitAndAlign log-prob at r > 0', () => {
+    it('logSplitAndAlignProb tightly recovers SplitAndAlign log-prob at r > 0', async () => {
         const params = dnaParams({ lambda: 0.02, mu: 0.025, r: 0.5 });
         const history = fiveLeafHistory();
         const f = history.nodeName.nameToNode.get('f')!;
@@ -347,13 +347,13 @@ describe('SplitAndAlign <-> logSplitAndAlignProb', () => {
 
             const m = Math.max(...Array.from(GetTreeNodes(history_fb.tree)),
                                ...Array.from(GetTreeNodes(history_xyz.tree))) + 1;
-            const [phi_lm, phi_mn, phi_mx, h_result, logProb] = SplitAndAlign(
+            const [phi_lm, phi_mn, phi_mx, h_result, logProb] = await SplitAndAlign(
                 rng, f, m, b, x,
                 history_fb, history_xyz, phi_fb,
                 0.5, l_fx, sharedGuideMSA,
                 Infinity, null, params
             );
-            const computed = logSplitAndAlignProb(
+            const computed = await logSplitAndAlignProb(
                 f, m, b, x, h_result, phi_fb, phi_lm, phi_mn, phi_mx,
                 sharedGuideMSA, Infinity, null, params
             );
@@ -404,7 +404,7 @@ describe('AlignSubtree logHastingsRatio convention', () => {
         ).history;
     }
 
-    it('AlignSubtree returns the proposal-density ratio without the target ratio', () => {
+    it('AlignSubtree returns the proposal-density ratio without the target ratio', async () => {
         const params = dnaParams({ lambda: 0.02, mu: 0.025, r: 0.5 });
         const history = deepHistory();
         const g = history.nodeName.nameToNode.get('g')!;
@@ -417,11 +417,11 @@ describe('AlignSubtree logHastingsRatio convention', () => {
         const nodesToRealign = new Set([g, f, m, x, y, z]);
         const orderedLeaves = [y, z];
         const rng = seededRNG(7777);
-        const [h_prime, logHR] = AlignSubtree(
+        const [h_prime, logHR] = await AlignSubtree(
             rng, nodesToRealign, g, orderedLeaves, history, Infinity, params
         );
-        const logTarget = makeTKFLogLikelihood(params);
-        const targetRatio = logTarget(h_prime) - logTarget(history);
+        const logTarget = await makeTKFLogLikelihood(params);
+        const targetRatio = await logTarget(h_prime) - await logTarget(history);
         expect(Number.isFinite(logHR)).toBe(true);
         expect(Number.isFinite(targetRatio)).toBe(true);
 
@@ -438,7 +438,7 @@ describe('AlignSubtree logHastingsRatio convention', () => {
         expect(Math.abs(proposalOnly)).toBeLessThan(200);
     });
 
-    it('PruneGraftAlign returns the proposal-density ratio without the target ratio', () => {
+    it('PruneGraftAlign returns the proposal-density ratio without the target ratio', async () => {
         const params = dnaParams({ lambda: 0.02, mu: 0.025, r: 0.5 });
         const history = deepHistory();
         const f = history.nodeName.nameToNode.get('f')!;
@@ -447,11 +447,11 @@ describe('AlignSubtree logHastingsRatio convention', () => {
         const z = history.nodeName.nameToNode.get('z')!;
         const b = history.nodeName.nameToNode.get('b')!;
         const rng = seededRNG(8888);
-        const { h_prime, logHastingsRatio: logHR } = PruneGraftAlign(
+        const { h_prime, logHastingsRatio: logHR } = await PruneGraftAlign(
             rng, m, x, z, f, b, history, 0.9, 0.3, Infinity, params
         );
-        const logTarget = makeTKFLogLikelihood(params);
-        const targetRatio = logTarget(h_prime) - logTarget(history);
+        const logTarget = await makeTKFLogLikelihood(params);
+        const targetRatio = await logTarget(h_prime) - await logTarget(history);
         expect(Number.isFinite(logHR)).toBe(true);
         expect(Number.isFinite(targetRatio)).toBe(true);
         expect(Math.abs(logHR)).toBeLessThan(200);
@@ -464,7 +464,7 @@ describe('AlignSubtree logHastingsRatio convention', () => {
 // ============================================================
 
 describe('makeTKFLogLikelihood ranks alignments sensibly', () => {
-    it('prefers a tight alignment to a gap-heavy one when indel rates are low', () => {
+    it('prefers a tight alignment to a gap-heavy one when indel rates are low', async () => {
         // Identical sequences, low indel rate, modest branch length: the
         // tight (no-gap) alignment should beat a forced offset alignment.
         const params = dnaParams({ lambda: 0.005, mu: 0.006, r: 0.3 });
@@ -478,7 +478,7 @@ describe('makeTKFLogLikelihood ranks alignments sensibly', () => {
             new Map([['a', 'ACGT--'], ['b', '--ACGT'], ['r', '******']]),
             dnaAlphabet
         ).history;
-        const logL = makeTKFLogLikelihood(params);
-        expect(logL(aligned)).toBeGreaterThan(logL(offset));
+        const logL = await makeTKFLogLikelihood(params);
+        expect(await logL(aligned)).toBeGreaterThan(await logL(offset));
     });
 });

@@ -29,32 +29,32 @@ describe('gpu-policy', () => {
         resetGpuPolicy();
     });
 
-    it('defaults to "both" (library default)', () => {
+    it('defaults to "both" (library default)', async () => {
         expect(getGpuPolicy()).toBe('both');
     });
 
-    it('"neither" disables every engine', () => {
+    it('"neither" disables every engine', async () => {
         setGpuPolicy('neither');
         expect(forwardGpuEnabled()).toBe(false);
         expect(felsensteinGpuEnabled()).toBe(false);
         expect(triadGapGpuEnabled()).toBe(false);
     });
 
-    it('"felsenstein" enables Felsenstein + triad-gap, NOT the Forward', () => {
+    it('"felsenstein" enables Felsenstein + triad-gap, NOT the Forward', async () => {
         setGpuPolicy('felsenstein');
         expect(forwardGpuEnabled()).toBe(false);
         expect(felsensteinGpuEnabled()).toBe(true);
         expect(triadGapGpuEnabled()).toBe(true);
     });
 
-    it('"both" enables all three engines', () => {
+    it('"both" enables all three engines', async () => {
         setGpuPolicy('both');
         expect(forwardGpuEnabled()).toBe(true);
         expect(felsensteinGpuEnabled()).toBe(true);
         expect(triadGapGpuEnabled()).toBe(true);
     });
 
-    it('EVOLMOVES_DISABLE_WGSL=1 forces effective "neither" regardless of policy', () => {
+    it('EVOLMOVES_DISABLE_WGSL=1 forces effective "neither" regardless of policy', async () => {
         setGpuPolicy('both');
         process.env.EVOLMOVES_DISABLE_WGSL = '1';
         expect(getGpuPolicy()).toBe('neither');
@@ -65,7 +65,7 @@ describe('gpu-policy', () => {
         expect(getGpuPolicyRaw()).toBe('both');
     });
 
-    it('EVOLMOVES_DISABLE_WGSL set to anything other than "1" does NOT disable', () => {
+    it('EVOLMOVES_DISABLE_WGSL set to anything other than "1" does NOT disable', async () => {
         setGpuPolicy('both');
         process.env.EVOLMOVES_DISABLE_WGSL = '0';
         expect(getGpuPolicy()).toBe('both');
@@ -73,7 +73,7 @@ describe('gpu-policy', () => {
         expect(getGpuPolicy()).toBe('both');
     });
 
-    it('snapshot/restore (run-scoping) puts back exactly what was set', () => {
+    it('snapshot/restore (run-scoping) puts back exactly what was set', async () => {
         setGpuPolicy('felsenstein');
         const saved = getGpuPolicyRaw();
         setGpuPolicy('both');
@@ -82,18 +82,18 @@ describe('gpu-policy', () => {
         expect(getGpuPolicy()).toBe('felsenstein');
     });
 
-    it('validateGpuPolicy accepts the three valid values', () => {
+    it('validateGpuPolicy accepts the three valid values', async () => {
         for (const p of ['neither', 'felsenstein', 'both'] as GpuPolicy[]) {
             expect(validateGpuPolicy(p)).toBe(p);
         }
     });
 
-    it('validateGpuPolicy throws on an invalid value (e.g. from a bad JSON config)', () => {
+    it('validateGpuPolicy throws on an invalid value (e.g. from a bad JSON config)', async () => {
         expect(() => validateGpuPolicy('gpu' as unknown as GpuPolicy)).toThrow(/invalid gpuPolicy/);
         expect(() => setGpuPolicy('always' as unknown as GpuPolicy)).toThrow(/invalid gpuPolicy/);
     });
 
-    it('resetGpuPolicy restores the "both" default', () => {
+    it('resetGpuPolicy restores the "both" default', async () => {
         setGpuPolicy('neither');
         resetGpuPolicy();
         expect(getGpuPolicy()).toBe('both');

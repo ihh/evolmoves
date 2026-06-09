@@ -32,7 +32,7 @@ import * as fs from 'fs';
 import * as glob from 'glob';
 
 describe('AlignNodes context-mismatch diagnostic', () => {
-    it('flags whether sampler vs density evaluator agree across rewind iter contexts', () => {
+    it('flags whether sampler vs density evaluator agree across rewind iter contexts', async () => {
         // Sanity placeholder.
         expect(true).toBe(true);
     });

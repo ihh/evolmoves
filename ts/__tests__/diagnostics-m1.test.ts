@@ -33,20 +33,20 @@ function ar1(n: number, rho: number, seed: number): number[] {
 const N = 2000;
 
 describe('M1 diagnostics: Vats–Knudson R̂_L + lugsail ESS', () => {
-    it('white noise: R̂ ≈ 1 (multi-chain and single-chain)', () => {
+    it('white noise: R̂ ≈ 1 (multi-chain and single-chain)', async () => {
         const a = whiteNoise(N, 1), b = whiteNoise(N, 2);
         expect(vatsKnudsonRHat([a, b])).toBeGreaterThan(0.95);
         expect(vatsKnudsonRHat([a, b])).toBeLessThan(1.06);
         expect(vatsKnudsonRHat([a])).toBeLessThan(1.06);       // single-chain capable
     });
 
-    it('white noise: lugsail ESS ≈ N (iid ⇒ τ̂²_L ≈ s²)', () => {
+    it('white noise: lugsail ESS ≈ N (iid ⇒ τ̂²_L ≈ s²)', async () => {
         const ess = lugsailESS([whiteNoise(N, 3)]);
         expect(ess).toBeGreaterThan(0.4 * N);
         expect(ess).toBeLessThan(3.0 * N);   // lugsail is a noisy ESS estimator for iid
     });
 
-    it('AR(1) ρ=0.9: ESS ≪ N and consistent with Geyer ESS', () => {
+    it('AR(1) ρ=0.9: ESS ≪ N and consistent with Geyer ESS', async () => {
         const x = ar1(N, 0.9, 4);
         const essLug = lugsailESS([x]);
         const essGeyer = effectiveSampleSize(x);
@@ -58,7 +58,7 @@ describe('M1 diagnostics: Vats–Knudson R̂_L + lugsail ESS', () => {
         expect(vatsKnudsonRHat([x, ar1(N, 0.9, 5)])).toBeLessThan(1.1);
     });
 
-    it('two non-mixed modes: flagged at the VK threshold (≈1.01), ESS tiny', () => {
+    it('two non-mixed modes: flagged at the VK threshold (≈1.01), ESS tiny', async () => {
         const a = whiteNoise(N, 6, 0), b = whiteNoise(N, 7, 5);  // means 0 vs 5
         // R̂_L ≈ √(1 + m/ESS): with m=2 and a tiny ESS this is only ≈1.1, NOT >1.5
         // — but the VK termination threshold is ≈1.01, so 1.1 IS "non-converged".
@@ -66,7 +66,7 @@ describe('M1 diagnostics: Vats–Knudson R̂_L + lugsail ESS', () => {
         expect(lugsailESS([a, b])).toBeLessThan(0.05 * N);       // chains barely inform the target
     });
 
-    it('lugsail variance is finite and positive on a real trace', () => {
+    it('lugsail variance is finite and positive on a real trace', async () => {
         const v = lugsailBatchMeansVariance([ar1(N, 0.7, 8)]);
         expect(Number.isFinite(v)).toBe(true);
         expect(v).toBeGreaterThan(0);
@@ -74,18 +74,18 @@ describe('M1 diagnostics: Vats–Knudson R̂_L + lugsail ESS', () => {
 });
 
 describe('M1 diagnostics: Geweke + auto-burn-in', () => {
-    it('stationary trace: Geweke does not flag', () => {
+    it('stationary trace: Geweke does not flag', async () => {
         expect(geweke(whiteNoise(N, 9)).stationary).toBe(true);
     });
 
-    it('trending trace: Geweke flags non-stationarity', () => {
+    it('trending trace: Geweke flags non-stationarity', async () => {
         const drift = whiteNoise(N, 10).map((x, i) => x + (5 * i) / N); // linear drift 0→5
         const g = geweke(drift);
         expect(g.stationary).toBe(false);
         expect(Math.abs(g.z)).toBeGreaterThan(2);
     });
 
-    it('auto-burn-in: finds a cut for a burn-in-then-stationary trace', () => {
+    it('auto-burn-in: finds a cut for a burn-in-then-stationary trace', async () => {
         // first 30% ramps 5→0, then stationary white noise around 0
         const burn = Math.floor(N * 0.3);
         const tail = whiteNoise(N - burn, 11, 0);
@@ -99,13 +99,13 @@ describe('M1 diagnostics: Geweke + auto-burn-in', () => {
         expect(geweke(trace.slice(r.burnIn)).stationary).toBe(true);
     });
 
-    it('auto-burn-in: burn-in 0 for an already-stationary trace', () => {
+    it('auto-burn-in: burn-in 0 for an already-stationary trace', async () => {
         expect(autoBurnIn(whiteNoise(N, 12)).burnIn).toBe(0);
     });
 });
 
 describe('M1 diagnostics: distance-trace ESS', () => {
-    it('squared-error distance recovers the scalar ESS (white noise)', () => {
+    it('squared-error distance recovers the scalar ESS (white noise)', async () => {
         const x = whiteNoise(N, 13);
         const dESS = distanceTraceESS(x, (a, b) => (a - b) * (a - b));
         const sESS = effectiveSampleSize(x);
@@ -113,14 +113,14 @@ describe('M1 diagnostics: distance-trace ESS', () => {
         expect(dESS).toBeLessThan(2.0 * sESS);
     });
 
-    it('autocorrelated trace ⇒ distance ESS ≪ N (and tracks AR(1) IACT)', () => {
+    it('autocorrelated trace ⇒ distance ESS ≪ N (and tracks AR(1) IACT)', async () => {
         const x = ar1(N, 0.9, 14);
         const dESS = distanceTraceESS(x, (a, b) => (a - b) * (a - b));
         expect(dESS).toBeLessThan(0.2 * N);          // IACT≈19 ⇒ ESS≈105
         expect(dESS).toBeGreaterThan(0.01 * N);
     });
 
-    it('discrete (0/1) symmetric-difference metric: white ⇒ high ESS, sticky ⇒ low', () => {
+    it('discrete (0/1) symmetric-difference metric: white ⇒ high ESS, sticky ⇒ low', async () => {
         const g = seededRNG(15);
         const flips = Array.from({ length: N }, () => (g() < 0.5 ? 0 : 1));            // iid bits
         const sticky: number[] = []; let s = 0;                                        // flips rarely
@@ -133,7 +133,7 @@ describe('M1 diagnostics: distance-trace ESS', () => {
 });
 
 describe('M1 diagnostics: convergenceReport', () => {
-    it('well-mixed scalar: R̂≈1, high ESS, stationary', () => {
+    it('well-mixed scalar: R̂≈1, high ESS, stationary', async () => {
         const r = convergenceReport({ logL: [whiteNoise(N, 20), whiteNoise(N, 21)] });
         expect(r.logL.rHatVK).toBeLessThan(1.05);
         expect(r.logL.rHatClassical).toBeLessThan(1.1);
@@ -143,7 +143,7 @@ describe('M1 diagnostics: convergenceReport', () => {
         expect(Math.abs(r.logL.geweke.z)).toBeLessThan(3.5);
     });
 
-    it('non-mixed scalar: R̂ above the VK threshold, ESS tiny', () => {
+    it('non-mixed scalar: R̂ above the VK threshold, ESS tiny', async () => {
         const r = convergenceReport({ logL: [whiteNoise(N, 22, 0), whiteNoise(N, 23, 5)] });
         expect(r.logL.rHatVK).toBeGreaterThan(1.05);
         expect(r.logL.essLugsail).toBeLessThan(0.05 * N);
