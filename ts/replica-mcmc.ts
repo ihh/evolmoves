@@ -113,6 +113,14 @@ export interface ReplicaSwapStats {
 export interface ReplicaMCMCAsyncResult {
     /** Trace from the T=1 chain. */
     coldResult: AccumulatedAsyncResult;
+    /** Sync-API-compatible trace view of the cold (T=1) chain (a projection of
+     *  `coldResult`): per-iter log-likelihoods, thinned sampled histories, and a
+     *  per-move acceptance Map. */
+    coldTrace: {
+        logLikelihood: Real[];
+        sampledHistories: History[];
+        acceptanceRates: Map<string, { accepted: number; proposed: number }>;
+    };
     /** All N chains' accumulated traces. */
     allResults: AccumulatedAsyncResult[];
     /** Final history per chain. */
@@ -496,6 +504,11 @@ export async function runReplicaMCMC(
 
     return {
         coldResult: accumulated[0],
+        coldTrace: {
+            logLikelihood: accumulated[0].logLikelihoods,
+            sampledHistories: accumulated[0].sampledHistories,
+            acceptanceRates: new Map(Object.entries(accumulated[0].acceptanceCounts)),
+        },
         allResults: accumulated,
         finalHistories: chainHistories,
         config,

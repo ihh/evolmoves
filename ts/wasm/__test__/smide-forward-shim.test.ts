@@ -54,7 +54,7 @@ function deltaPSWM(symbols: number[], A: number): LogProfile {
 describe('SMIDE Forward WASM shim parity', () => {
     afterEach(() => setForceTsFallback(false));
 
-    it('full envelope: log-Forward matches TS', () => {
+    it('full envelope: log-Forward matches TS', async () => {
         if (!wasmAvailable()) {
             console.warn('WASM not available; skipping');
             return;
@@ -72,7 +72,7 @@ describe('SMIDE Forward WASM shim parity', () => {
         expect(wasmLZ).toBeCloseTo(ts.getLogForward(), 10);
     });
 
-    it('full envelope: per-cell getLogF matches TS for every (i, j, state)', () => {
+    it('full envelope: per-cell getLogF matches TS for every (i, j, state)', async () => {
         if (!wasmAvailable()) return;
         const params = makeTestParams();
         const hmm = new TKF92JointPairHMM(params, 0.3);
@@ -99,7 +99,7 @@ describe('SMIDE Forward WASM shim parity', () => {
         }
     });
 
-    it('banded envelope: log-Forward matches TS', () => {
+    it('banded envelope: log-Forward matches TS', async () => {
         if (!wasmAvailable()) return;
         const params = makeTestParams();
         const hmm = new TKF92JointPairHMM(params, 0.3);
@@ -117,7 +117,7 @@ describe('SMIDE Forward WASM shim parity', () => {
         expect(wasm.getLogForward()).toBeCloseTo(ts.getLogForward(), 10);
     });
 
-    it('banded envelope: per-cell getLogF matches TS', () => {
+    it('banded envelope: per-cell getLogF matches TS', async () => {
         if (!wasmAvailable()) return;
         const params = makeTestParams();
         const hmm = new TKF92JointPairHMM(params, 0.3);
@@ -145,7 +145,7 @@ describe('SMIDE Forward WASM shim parity', () => {
         }
     });
 
-    it('banded envelope: traceback produces valid path matching TS distribution', () => {
+    it('banded envelope: traceback produces valid path matching TS distribution', async () => {
         if (!wasmAvailable()) return;
         const params = makeTestParams();
         const hmm = new TKF92JointPairHMM(params, 0.3);
@@ -171,7 +171,7 @@ describe('SMIDE Forward WASM shim parity', () => {
         expect(r1.logProb).toBe(r2.logProb);
     });
 
-    it('local envelope: log-Forward matches TS', () => {
+    it('local envelope: log-Forward matches TS', async () => {
         if (!wasmAvailable()) return;
         const params = makeTestParams();
         const hmm = new TKF92JointPairHMM(params, 0.3);
@@ -227,7 +227,7 @@ describe('SMIDE Forward linear-space budget path (#174)', () => {
         ['local',                 [0, 1, 2, 0, 1, 3, 2, 0], [0, 1, 2, 0, 3, 2, 0], [[0, 0], [1, 1], [2, 2], [3, 3], [5, 4], [6, 5], [7, 6]], 2, [[2, 2], [6, 5]]],
     ];
     for (const [label, xs, ys, gp, K, ec] of normalizerCases) {
-        it(`normalizer + full Forward match the full matrix: ${label}`, () => {
+        it(`normalizer + full Forward match the full matrix: ${label}`, async () => {
             const { x, y, full, lin } = refAndLin(xs, ys, gp, K, ec);
             // getLogF(Lx,Ly,E) is the odds-convention normalizer logAlignNodesProb uses.
             expect(lin.getLogF(x.length, y.length, E)).toBeCloseTo(full.getLogF(x.length, y.length, E), 9);
@@ -235,7 +235,7 @@ describe('SMIDE Forward linear-space budget path (#174)', () => {
         });
     }
 
-    it('interior getLogF reads throw under a finite budget (linear-memory guard)', () => {
+    it('interior getLogF reads throw under a finite budget (linear-memory guard)', async () => {
         const { lin } = refAndLin([0, 1, 2], [0, 1, 1, 0, 2], [], Infinity, null);
         expect(() => lin.getLogF(1, 1, SmideStateIndex.SmideStateM)).toThrow(/interior/);
     });
@@ -247,7 +247,7 @@ describe('SMIDE Forward linear-space budget path (#174)', () => {
         ['banded, Lx>Ly',           [0, 1, 2, 0], [0, 1, 0], [[0, 0], [1, 1], [3, 2]], 2],
     ];
     for (const [label, xs, ys, gp, K] of distCases) {
-        it(`traceback samples the same distribution: ${label}`, () => {
+        it(`traceback samples the same distribution: ${label}`, async () => {
             const { full, lin } = refAndLin(xs, ys, gp, K, null);
             const N = 6000;
             const sample = (fwd: { traceback: (r: () => number) => { path: number[] } }, seed: number) => {

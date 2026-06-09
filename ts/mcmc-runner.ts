@@ -674,6 +674,11 @@ export async function runMCMC(
     let currentPrior = priorLogProb(current);
     const recordPerIter = config.recordPerIter ?? false;
     const recordSampled = config.recordSampledHistories ?? !(config.skipSampledHistoriesStorage ?? false);
+    const wallByMove = new Map<string, MoveWallStats>(
+        (['alignSubtree', 'alignBranch', 'alignNode', 'pruneGraftAlign', 'pruneGraft',
+          'nniAlign', 'nni', 'treeScale', 'branchSlide'] as const)
+            .map((k) => [k, { sumMs: 0, sumMsSq: 0, count: 0 }]),
+    );
     const thinning = config.thinning ?? 1;
     if (thinning < 1) throw new Error(`thinning must be >= 1; got ${thinning}`);
     const burnIn = config.burnIn ?? 0;
@@ -824,6 +829,7 @@ export async function runMCMC(
         const moveType = selectMove(rng() * totalWeight);
         if (config.onIterStart) config.onIterStart(iter, moveType, current);
         result.acceptanceCounts[moveType].proposed++;
+        const _moveT0 = Date.now();
 
         let outcome: MoveOutcome;
         try {
@@ -898,6 +904,12 @@ export async function runMCMC(
             err.message = `[runMCMC iter ${iter} move ${moveType}] ${err.message}`;
             throw err;
         }
+
+        // Per-move wall-clock tally (sync-API trace parity).
+        const _moveDt = Date.now() - _moveT0;
+        const _ws = wallByMove.get(moveType) ?? { sumMs: 0, sumMsSq: 0, count: 0 };
+        _ws.sumMs += _moveDt; _ws.sumMsSq += _moveDt * _moveDt; _ws.count += 1;
+        wallByMove.set(moveType, _ws);
 
         // Length cap as post-acceptance reversion (mirrors mcmc-runner.ts:1126-1129).
         if (outcome.accepted && !respectsLengthCap(outcome.h_prime)) {
@@ -980,7 +992,7 @@ export async function runMCMC(
         logLikelihood: result.logLikelihoodThinned,
         acceptanceRates: new Map(moveKeys.map((k) => [k, result.acceptanceCounts[k]])),
         errorCounts: new Map(moveKeys.map((k) => [k, 0])),
-        wallClockByMoveType: new Map(),
+        wallClockByMoveType: wallByMove,
         sampledHistories: result.sampledHistories,
         // Populated from config.referenceHistory in a follow-up (the recovery /
         // tree-mixing harness currently computes these externally); cheap to add.

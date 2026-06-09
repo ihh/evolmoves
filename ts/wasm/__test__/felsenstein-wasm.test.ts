@@ -87,7 +87,7 @@ maybeDescribe('Felsenstein WASM parity', () => {
         return { history, rateMatrix: sub, root: 6 };
     }
 
-    test('WASM batch matches TS per-column loop', () => {
+    test('WASM batch matches TS per-column loop', async () => {
         const { history, rateMatrix, root } = makeFixture();
         const fels = precomputeFelsensteinParams(rateMatrix, history.branchLength, history.tree, root);
         const msa: MSAColumn[] = BuildMSA(history);
@@ -147,7 +147,7 @@ maybeDescribe('Felsenstein WASM parity', () => {
         const { history: h0, rateMatrix, root } = makeFixture();
         // Apply a few iterations of AlignSubtree-only MCMC to mutate the alignment.
         const { runMCMC } = await import('../../mcmc-runner');
-        const result = runMCMC(h0, {
+        const result = await runMCMC(h0, {
             seed: 42,
             numIterations: 15,
             params: { sub: rateMatrix, indel: { lambda: 0.1, mu: 0.105, r: 0.5 } },
