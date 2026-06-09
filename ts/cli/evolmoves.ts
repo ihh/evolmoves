@@ -28,6 +28,10 @@ import {
 } from '../diagnostics';
 import { releaseHost } from '../webgpu/host';
 import { initialAlignmentPipelineAuto } from '../wasm/fsa-wasm';
+import { decodeMEA, decodeMAP, ConsensusResult } from '../consensus';
+import { BuildMSA } from '../history';
+import { ColumnResidues } from '../msa';
+import { renderBaliPhyMAP } from '../io/writers';
 
 // ============================================================
 // Model loading
@@ -581,6 +585,97 @@ program.command('init')
         }
 
         releaseHost();
+        process.exitCode = 0;
+    });
+
+// ============================================================
+// Subcommand: consensus-alignment — F4.2 posterior MSA consensus
+//
+// Reads a multi-record Stockholm trace (one `# STOCKHOLM 1.0` block
+// per posterior sample, separated by `//`), extracts each sample's
+// MSA, runs either MEA (longest weighted path through the column DAG)
+// or MAP (highest log-product), and writes a FASTA consensus plus a
+// per-column reliability TSV side-car (BAli-Phy convention).
+// ============================================================
+
+program.command('consensus-alignment')
+    .description('Build a consensus alignment from a posterior trace of histories (F4.2)')
+    .requiredOption('-i, --input <stk>', 'Multi-record Stockholm trace file')
+    .requiredOption('-m, --model <file>', 'Model JSON (for alphabet)')
+    .option('-o, --output <prefix>', 'Output file prefix (writes <prefix>.fasta + <prefix>.reliabilities.tsv)')
+    .option('--method <m>', 'Consensus method: mea | map', 'mea')
+    .option('-q, --quiet', 'Suppress progress output')
+    .action((opts) => {
+        const quiet = !!opts.quiet;
+        const inputPath = opts.input as string;
+        const modelPath = opts.model as string;
+        const outputPrefix = (opts.output as string | undefined);
+        const method = (opts.method as string).toLowerCase();
+        if (method !== 'mea' && method !== 'map') {
+            process.stderr.write(`Error: --method must be 'mea' or 'map' (got '${method}')\n`);
+            process.exit(1);
+        }
+        if (!fs.existsSync(inputPath)) {
+            process.stderr.write(`Error: Input trace not found: ${inputPath}\n`);
+            process.exit(1);
+        }
+        if (!fs.existsSync(modelPath)) {
+            process.stderr.write(`Error: Model file not found: ${modelPath}\n`);
+            process.exit(1);
+        }
+        const { alphabet } = loadModel(modelPath);
+        const traceText = fs.readFileSync(inputPath, 'utf-8');
+        // Split on `//` (end-of-record marker in Stockholm).
+        const records = traceText.split(/^\/\/\s*$/m).map(r => r.trim()).filter(r => r.length > 0);
+        if (records.length === 0) {
+            process.stderr.write('Error: no Stockholm records found in input\n');
+            process.exit(1);
+        }
+        if (!quiet) process.stderr.write(`Loaded ${records.length} posterior samples\n`);
+        // Extract one MSA per record.
+        const sampleMSAs = records.map(r => {
+            const stkPlusFooter = r + '\n//\n';
+            const { history } = parseStockholm(stkPlusFooter, alphabet);
+            return { history, msa: BuildMSA(history) };
+        });
+        const msas = sampleMSAs.map(s => s.msa);
+        const consensus: ConsensusResult = method === 'mea'
+            ? decodeMEA(msas)
+            : decodeMAP(msas);
+        if (!quiet) {
+            const tag = method === 'mea' ? 'MEA score' : 'log-MAP score';
+            process.stderr.write(`Consensus: ${consensus.consensus.length} columns, ${tag} = ${consensus.meaScore.toFixed(4)}\n`);
+        }
+        // Render the consensus MSA as FASTA rows (one per leaf).
+        const firstHistory = sampleMSAs[0].history;
+        const leafNodeIds = Array.from(firstHistory.seqs.keys()).sort((a, b) => a - b);
+        const rows: { name: string; sequence: string }[] = [];
+        for (const node of leafNodeIds) {
+            const name = firstHistory.nodeName.nodeToName.get(node) ?? `Node${node}`;
+            let seq = '';
+            for (const col of consensus.consensus) {
+                const residues = ColumnResidues(col, firstHistory.seqs);
+                if (residues.has(node)) {
+                    const sym = residues.get(node)!;
+                    seq += alphabet[sym];
+                } else {
+                    seq += '-';
+                }
+            }
+            rows.push({ name, sequence: seq });
+        }
+        const { fasta, tsv } = renderBaliPhyMAP({
+            rows, reliabilities: consensus.columnReliabilities,
+        });
+        if (outputPrefix) {
+            fs.writeFileSync(`${outputPrefix}.fasta`, fasta);
+            fs.writeFileSync(`${outputPrefix}.reliabilities.tsv`, tsv);
+            if (!quiet) process.stderr.write(`Wrote ${outputPrefix}.fasta and ${outputPrefix}.reliabilities.tsv\n`);
+        } else {
+            // Stream FASTA to stdout; TSV to stderr (so they're separable).
+            process.stdout.write(fasta);
+            if (!quiet) process.stderr.write('\n--- per-column reliabilities ---\n' + tsv);
+        }
         process.exitCode = 0;
     });
 

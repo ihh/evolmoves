@@ -366,3 +366,77 @@ export function decodeMEA(samples: MSA[]): ConsensusResult {
   const dag = buildColumnDAG(samples);
   return decodeConsensus(dag);
 }
+
+/**
+ * Decodes the maximum-a-posteriori (MAP) / FSA-style consensus from the
+ * column DAG.  Differs from {@link decodeConsensus} (MEA) in the per-
+ * column score:
+ *
+ *   - MEA chooses the path maximising Σ w_k  (linear in the per-column
+ *     posterior weights).  Tolerant of low-weight columns when the sum
+ *     compensates.
+ *   - MAP chooses the path maximising Σ log w_k  (= log of product).
+ *     Penalises low-weight columns harshly; matches the FSA convention
+ *     of Bradley et al. 2009 (`PLOS Comput. Biol.` 5(5):e1000392) where
+ *     the per-column reliability is the posterior of that exact column.
+ *
+ * The per-column reliabilities returned are the same posterior weights
+ * either way — only the scoring differs.  Zero-weight columns (which
+ * cannot appear in a path) are filtered by the DAG construction; if
+ * any path-feasible column has w = 0 we treat log(0) as −∞ and refuse
+ * to include it in the MAP path.
+ */
+export function decodeMAP(samples: MSA[]): ConsensusResult {
+  const dag = buildColumnDAG(samples);
+  const order = topologicalOrder(dag);
+  const score = new Map<ColumnKey, number>();
+  const parent = new Map<ColumnKey, ColumnKey | null>();
+  for (const k of order) {
+    const node = dag.nodes.get(k)!;
+    let best = -Infinity;
+    let bestParent: ColumnKey | null = null;
+    const preds = dag.predecessors.get(k)!;
+    if (preds.size === 0) {
+      best = 0;
+      bestParent = null;
+    } else {
+      for (const p of preds) {
+        const ps = score.get(p);
+        if (ps === undefined) continue;
+        if (ps > best) {
+          best = ps;
+          bestParent = p;
+        }
+      }
+    }
+    // log-weight contribution; SOURCE / SINK carry weight 0, which is
+    // exactly the right neutral element for the additive log-score
+    // (log 1 = 0).  Interior columns with weight 0 collapse to −∞.
+    const w = (k === SOURCE_KEY || k === SINK_KEY) ? 0
+      : (node.weight > 0 ? Math.log(node.weight) : -Infinity);
+    score.set(k, best + w);
+    parent.set(k, bestParent);
+  }
+  const path: ColumnKey[] = [];
+  let cur: ColumnKey | null = SINK_KEY;
+  while (cur !== null && cur !== SOURCE_KEY) {
+    if (cur !== SINK_KEY) path.push(cur);
+    cur = parent.get(cur) ?? null;
+  }
+  path.reverse();
+  const consensus: MSA = [];
+  const columnReliabilities: number[] = [];
+  for (const k of path) {
+    const node = dag.nodes.get(k)!;
+    consensus.push(new Map(node.column));
+    columnReliabilities.push(node.weight);
+  }
+  return {
+    consensus,
+    columnReliabilities,
+    // For MAP we report the log-product (the actual score being
+    // optimised); callers can `Math.exp(meaScore)` to recover the
+    // raw posterior probability product if they want.
+    meaScore: score.get(SINK_KEY) ?? -Infinity,
+  };
+}
