@@ -14,6 +14,9 @@
 //     Ly is unbounded, not the former Ly ≤ 255.
 //   - Emissions are computed ON THE FLY: lm(i,j) = logSumExp_k(xOdds[i][k] +
 //     yProf[j][k]), so no O(Lx·Ly) log_match table is uploaded (genome-scale).
+//     The host folds the −logExD[i]/−logEyI[j] single-sequence backgrounds into
+//     xOdds/yProf (each constant across k ⇒ passes through the lse), so this is
+//     the profile-level odds[E] emission matching ts/smide.ts — no kernel term.
 //
 // Odds-ratio convention: M at (i,j) uses lm(i-1,j-1); I/D have no per-cell
 // emission.  Full envelope only (banded/local strips: a #158-style mask is a

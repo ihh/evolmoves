@@ -51,35 +51,54 @@ function deltaProfile(syms: number[]): LogProfile {
     return syms.map((s) => { const r = new Array(4).fill(-Infinity); r[s] = 0; return r; });
 }
 
-// log_match[i*Ly + j] = odds-ratio match emission of M at (i+1, j+1).
+// log_match[i*Ly + j] = profile-level odds[E] match emission of M at (i+1, j+1)
+// (matches the fixed SmideForwardMatrix): premultiply x by the substitution
+// matrix, then divide by the per-position deletion/insertion backgrounds.
 function buildLogMatch(h: SmidePairHMM, x: LogProfile, y: LogProfile): Float32Array {
     const A = 4, Lx = x.length, Ly = y.length;
     const emit = h.getLogEmissionFunction();
     const sub: number[][] = [], ins: number[] = [], del: number[] = [];
     for (let a = 0; a < A; a++) { const row: number[] = []; for (let b = 0; b < A; b++) row.push(emit(SmideStateIndex.SmideStateM, a, b)); sub.push(row); ins.push(emit(SmideStateIndex.SmideStateI, null, a)); del.push(emit(SmideStateIndex.SmideStateD, a, null)); }
-    const odds = sub.map((row, a) => row.map((v, b) => v - del[a] - ins[b]));
-    const xOdds = x.map((xi) => Array.from({ length: A }, (_, b) => lse(xi.map((xv, k) => xv + odds[k][b]))));
+    const xOdds = x.map((xi) => Array.from({ length: A }, (_, b) => lse(xi.map((xv, k) => xv + sub[k][b]))));
+    const logExD = x.map((xi) => lse(xi.map((xv, k) => xv + del[k])));
+    const logEyI = y.map((yj) => lse(yj.map((yv, k) => yv + ins[k])));
     const lm = new Float32Array(Math.max(1, Lx * Ly));
-    for (let i = 0; i < Lx; i++) for (let j = 0; j < Ly; j++) lm[i * Ly + j] = lse(xOdds[i].map((xv, k) => xv + y[j][k]));
+    for (let i = 0; i < Lx; i++) for (let j = 0; j < Ly; j++) lm[i * Ly + j] = lse(xOdds[i].map((xv, k) => xv + y[j][k])) - logExD[i] - logEyI[j];
     return lm;
 }
 
-// On-the-fly emission inputs: xOdds[i][b] = lse_k(x[i][k] + odds[k][b]) (Lx×A,
-// flattened i*A+b) and the raw descendant profile y (Ly×A, j*A+k).  The kernel
-// computes lm(i,j) = lse_k(xOdds[i][k] + y[j][k]) per cell — no log_match table.
+// On-the-fly emission inputs for the strip kernels, profile-level odds[E].  The
+// kernel computes lm(i,j) = lse_k(xOdds[i][k] + y[j][k]); to get odds[E] the host
+// premultiplies x by the substitution matrix and folds the −logExD[i]/−logEyI[j]
+// single-sequence backgrounds into xOdds/yProf (each constant across the reduced
+// letter ⇒ passes straight through the kernel's lse).
 const ALPH = 4;
 function buildXOddsF32(h: SmidePairHMM, x: LogProfile): Float32Array {
     const emit = h.getLogEmissionFunction();
-    const sub: number[][] = [], ins: number[] = [], del: number[] = [];
-    for (let a = 0; a < ALPH; a++) { const row: number[] = []; for (let b = 0; b < ALPH; b++) row.push(emit(SmideStateIndex.SmideStateM, a, b)); sub.push(row); ins.push(emit(SmideStateIndex.SmideStateI, null, a)); del.push(emit(SmideStateIndex.SmideStateD, a, null)); }
-    const odds = sub.map((row, a) => row.map((v, b) => v - del[a] - ins[b]));
+    const sub: number[][] = [], del: number[] = [];
+    for (let a = 0; a < ALPH; a++) { const row: number[] = []; for (let b = 0; b < ALPH; b++) row.push(emit(SmideStateIndex.SmideStateM, a, b)); sub.push(row); del.push(emit(SmideStateIndex.SmideStateD, a, null)); }
     const out = new Float32Array(Math.max(1, x.length * ALPH));
-    for (let i = 0; i < x.length; i++) for (let b = 0; b < ALPH; b++) out[i * ALPH + b] = lse(x[i].map((xv, k) => xv + odds[k][b]));
+    for (let i = 0; i < x.length; i++) {
+        const logExD = lse(x[i].map((xv, k) => xv + del[k]));
+        for (let b = 0; b < ALPH; b++) {
+            const xo = lse(x[i].map((xv, k) => xv + sub[k][b]));
+            out[i * ALPH + b] = xo === -Infinity ? xo : xo - logExD;
+        }
+    }
     return out;
 }
-function yProfF32(y: LogProfile): Float32Array {
+function yProfF32(h: SmidePairHMM, y: LogProfile): Float32Array {
+    const emit = h.getLogEmissionFunction();
+    const ins: number[] = [];
+    for (let a = 0; a < ALPH; a++) ins.push(emit(SmideStateIndex.SmideStateI, null, a));
     const out = new Float32Array(Math.max(1, y.length * ALPH));
-    for (let j = 0; j < y.length; j++) for (let k = 0; k < ALPH; k++) out[j * ALPH + k] = y[j][k];
+    for (let j = 0; j < y.length; j++) {
+        const logEyI = lse(y[j].map((yv, k) => yv + ins[k]));
+        for (let k = 0; k < ALPH; k++) {
+            const yv = y[j][k];
+            out[j * ALPH + k] = yv === -Infinity ? yv : yv - logEyI;
+        }
+    }
     return out;
 }
 
@@ -91,7 +110,7 @@ async function gpuStrip(host: WebGPUHost, h: SmidePairHMM, x: LogProfile, y: Log
     const paramsBuf = uniformBuffer(host, 'strip-params', new Uint32Array([i0, i1, j0, j1, s0]));
     const ltBuf = storageBuffer(host, 'strip-lt', ltFlat);
     const xBuf = storageBuffer(host, 'strip-xodds', buildXOddsF32(h, x));
-    const yBuf = storageBuffer(host, 'strip-y', yProfF32(y));
+    const yBuf = storageBuffer(host, 'strip-y', yProfF32(h, y));
     const rowsBuf = emptyStorageBuffer(host, 'strip-rows', 2 * (Ly + 1) * 3 * 4);
     const outBuf = emptyStorageBuffer(host, 'strip-out', Math.max(Ly + 1, 256) * 3 * 4);
     const module = host.device.createShaderModule({ label: 'smide-strip', code: loadShader('smide_forward_strip.wgsl') });
@@ -139,7 +158,7 @@ async function gpuReverseStrip(host: WebGPUHost, h: SmidePairHMM, x: LogProfile,
     const paramsBuf = uniformBuffer(host, 'rstrip-params', new Uint32Array([icut, i1, j0, j1, s1, Lx, Ly, 0]));
     const ltBuf = storageBuffer(host, 'rstrip-lt', ltFlat);
     const xBuf = storageBuffer(host, 'rstrip-xodds', buildXOddsF32(h, x));
-    const yBuf = storageBuffer(host, 'rstrip-y', yProfF32(y));
+    const yBuf = storageBuffer(host, 'rstrip-y', yProfF32(h, y));
     const rowsBuf = emptyStorageBuffer(host, 'rstrip-rows', 2 * (Ly + 1) * 3 * 4);
     const outBuf = emptyStorageBuffer(host, 'rstrip-out', Math.max(Ly + 1, 256) * 3 * 4);
     const module = host.device.createShaderModule({ label: 'smide-rstrip', code: loadShader('smide_reverse_strip.wgsl') });

@@ -40,10 +40,11 @@ function seq(n: number, A: number, sd: number): number[] {
     return out;
 }
 // Multi-residue (soft) log-profiles: every letter gets nonzero mass, so
-// xOdds[i,k] = lse_b(x[i,b]+logOdds[b,k]) is a genuine A-term reduction —
+// xOdds[i,k] = lse_b(x[i,b]+logSub[b,k]) is a genuine A-term reduction —
 // this is what stresses the f32 on-GPU xOdds vs the f64 host/TS reference
 // (delta-PSWMs make that reduction a single exact term).  Models the
-// Felsenstein root PSWMs the MCMC actually feeds the Forward.
+// Felsenstein root PSWMs the MCMC actually feeds the Forward, where the
+// per-residue vs profile-level odds distinction (the fixed bug) actually bites.
 function softPSWM(symbols: number[], A: number, sd: number): LogProfile {
     let s = sd >>> 0;
     return symbols.map((dom) => {

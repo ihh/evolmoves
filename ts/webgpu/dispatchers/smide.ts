@@ -138,7 +138,7 @@ async function getCachedLogMatchPipeline(
 // ------------------------------------------------------------
 // xOdds precompute pipeline cache (smide_xodds.wgsl)
 // ------------------------------------------------------------
-// xOdds[i,k] = lse_b(x[i,b] + logOdds[b,k]) — used to run host-side in JS
+// xOdds[i,k] = lse_κ(x[i,κ] + logSub[κ,k]) — used to run host-side in JS
 // (O(Lx·A²), ~1.5 ms at protein 300²).  Now a GPU pass before logMatch.
 
 const xOddsPipelineCache: WeakMap<GPUDevice, LogMatchPipelineCacheEntry> = new WeakMap();
@@ -334,7 +334,18 @@ async function smideForwardWebGPUCore(
     }
     const logEmit = jointHMM.getLogEmissionFunction();
 
-    // logOdds[b][k] = logSub[b][k] - logDel[b] - logIns[k].
+    // Profile-level odds match emission (matches SmideForwardMatrix / the
+    // TS+rust reference exactly): the M emission at (i,j) is the profile-level
+    // odds[E] = E_M(i,j)/(E_D(i)·E_I(j)), NOT the per-residue E[odds] (the two
+    // agree only for one-hot profiles or uniform π; they diverge ~5 nats/match
+    // for soft Felsenstein-CLV profiles at non-uniform π — the bug that froze
+    // protein alignment mixing; see doc/findings/alignment-mixing-conclusion.md).
+    // We upload logSub so the xOdds pass premultiplies the ancestral PSWM by the
+    // substitution matrix, then fold the two single-sequence backgrounds
+    // host-side: −logExD[i] into x_in and −logEyI[j] into y_prof.  Each is
+    // constant across the axis the kernel reduces over, so it factors out of the
+    // log-sum-exp — algebraically identical to subtracting them in logMatch, but
+    // needs no shader change.
     const logSub: number[][] = [];
     const logIns = new Array<number>(alphabetSize);
     const logDel = new Array<number>(alphabetSize);
@@ -346,13 +357,6 @@ async function smideForwardWebGPUCore(
         logIns[i] = logEmit(SmideStateIndex.SmideStateI, null, i);
         logDel[i] = logEmit(SmideStateIndex.SmideStateD, i, null);
     }
-    const logOdds: number[][] = [];
-    for (let b = 0; b < alphabetSize; b++) {
-        logOdds.push(new Array(alphabetSize));
-        for (let k = 0; k < alphabetSize; k++) {
-            logOdds[b][k] = logSub[b][k] - logDel[b] - logIns[k];
-        }
-    }
 
     function lse(arr: number[]): number {
         let mx = -Infinity;
@@ -363,45 +367,73 @@ async function smideForwardWebGPUCore(
         return mx + Math.log(s);
     }
 
+    // Per-ancestor / per-descendant single-sequence backgrounds (summed over the
+    // whole profile, the profile-level quantity — NOT a per-residue ratio):
+    //   logExD[i] = log Σ_κ x[i][κ] e_D(κ);   logEyI[j] = log Σ_k y[j][k] e_I(k).
+    const logExD: number[] = new Array(x.length);
+    for (let i = 0; i < x.length; i++) {
+        const terms: number[] = [];
+        for (let k = 0; k < alphabetSize; k++) terms.push(x[i][k] + logDel[k]);
+        logExD[i] = lse(terms);
+    }
+    const logEyI: number[] = new Array(y.length);
+    for (let j = 0; j < y.length; j++) {
+        const terms: number[] = [];
+        for (let k = 0; k < alphabetSize; k++) terms.push(y[j][k] + logIns[k]);
+        logEyI[j] = lse(terms);
+    }
+
     // GPU emission precompute inputs.  Both the xOdds reduction
-    // (xOdds[i,k] = lse_b(x[i,b] + logOdds[b,k]), O(Lx·A²)) and the log_match
+    // (xOdds[i,k] = lse_κ(x[i,κ] + logSub[κ,k]), O(Lx·A²)) and the log_match
     // reduction (log_match[i,j] = lse_k(xOdds[i,k] + y[j,k]), O(Lx·Ly·A)) run
     // ON-GPU now (smide_xodds.wgsl → smide_logmatch.wgsl), as passes before
     // the row-scan.  They used to run in interpreted JS and dominated the WGSL
     // Forward wall-clock (see bench-smide.ts / SMIDE_PROF).  The host now only
-    // flattens the small inputs: x (Lx·A), logOdds (A·A), y (Ly·A).
+    // flattens the small inputs: x (Lx·A, with −logExD folded), logSub (A·A),
+    // y (Ly·A, with −logEyI folded).
+    //
+    // x_in carries −logExD[i] folded in.  Since logExD[i] is constant across the
+    // residue index b that the xOdds pass reduces over, it factors straight out:
+    //   x_odds[i,k] = lse_κ((x[i,κ]−logExD[i]) + logSub[κ,k])
+    //              = log Σ_κ x[i][κ] e_M(κ,k) − logExD[i].
     const xInFlat = new Float32Array(Math.max(1, Lx * alphabetSize));
     for (let i = 0; i < Lx; i++) {
         const base = i * alphabetSize;
-        for (let b = 0; b < alphabetSize; b++) xInFlat[base + b] = x[i][b];
+        const exd = logExD[i];
+        for (let b = 0; b < alphabetSize; b++) {
+            const xv = x[i][b];
+            // Dead residue (−∞) stays −∞ (−∞ − finite background would be −∞
+            // anyway); guarding avoids a −∞ − (−∞) = NaN on a degenerate column.
+            xInFlat[base + b] = xv === -Infinity ? xv : xv - exd;
+        }
     }
-    const logOddsFlat = new Float32Array(alphabetSize * alphabetSize);
+    const logSubFlat = new Float32Array(alphabetSize * alphabetSize);
     for (let b = 0; b < alphabetSize; b++) {
         const base = b * alphabetSize;
-        for (let k = 0; k < alphabetSize; k++) logOddsFlat[base + k] = logOdds[b][k];
+        for (let k = 0; k < alphabetSize; k++) logSubFlat[base + k] = logSub[b][k];
     }
+    // y_prof carries −logEyI[j] folded in (constant across k ⇒ factors out of the
+    // logMatch lse), completing the profile-level odds together with x_odds's
+    // −logExD[i]: log_match[i,j] = lse_k(xOdds[i,k]+y[j,k]) − logExD[i] − logEyI[j].
     const yFlat = new Float32Array(Math.max(1, Ly * alphabetSize));
     for (let j = 0; j < Ly; j++) {
         const base = j * alphabetSize;
-        for (let k = 0; k < alphabetSize; k++) yFlat[base + k] = y[j][k];
+        const eyi = logEyI[j];
+        for (let k = 0; k < alphabetSize; k++) {
+            const yv = y[j][k];
+            yFlat[base + k] = yv === -Infinity ? yv : yv - eyi;
+        }
     }
     const xOddsSize = Math.max(1, Lx * alphabetSize);
     const logMatchSize = Math.max(1, Lx * Ly);
     const _t1 = _PROF ? _pn() : 0; // after input flatten
 
-    // logDelTotal / logInsTotal — needed for getLogForward().
+    // logDelTotal / logInsTotal — needed for getLogForward().  These are exactly
+    // Σ_i logExD[i] and Σ_j logEyI[j] (the per-position backgrounds folded above).
     let logDelTotal = 0;
-    for (let i = 0; i < Lx; i++) {
-        const terms: number[] = [];
-        for (let k = 0; k < alphabetSize; k++) terms.push(x[i][k] + logDel[k]);
-        logDelTotal += lse(terms);
-    }
+    for (let i = 0; i < Lx; i++) logDelTotal += logExD[i];
     let logInsTotal = 0;
-    for (let j = 0; j < Ly; j++) {
-        const terms: number[] = [];
-        for (let k = 0; k < alphabetSize; k++) terms.push(y[j][k] + logIns[k]);
-        logInsTotal += lse(terms);
-    }
+    for (let j = 0; j < Ly; j++) logInsTotal += logEyI[j];
 
     const _t2 = _PROF ? _pn() : 0; // after del/ins totals
     // Allocate dp buffer (NEG_INF-initialised).
@@ -411,10 +443,10 @@ async function smideForwardWebGPUCore(
     const logTransBuf = storageBuffer(host, 'smide-log-trans', logTransFlat);
     // log_match and x_odds are GPU-resident outputs of the precompute passes
     // (smide_xodds → smide_logmatch, below) — allocate empty; the kernels
-    // write every cell.  x_in / log_odds / y_prof are the small uploads.
+    // write every cell.  x_in / log_sub / y_prof are the small uploads.
     const logMatchBuf = emptyStorageBuffer(host, 'smide-log-match', logMatchSize * 4);
     const xInBuf = storageBuffer(host, 'smide-xin', xInFlat);
-    const logOddsBuf = storageBuffer(host, 'smide-logodds', logOddsFlat);
+    const logSubBuf = storageBuffer(host, 'smide-logsub', logSubFlat);
     const xOddsBuf = emptyStorageBuffer(host, 'smide-xodds', xOddsSize * 4);
     const yProfBuf = storageBuffer(host, 'smide-yprof', yFlat);
 
@@ -429,13 +461,13 @@ async function smideForwardWebGPUCore(
     const lmPipeline = needEmission ? await getCachedLogMatchPipeline(host, Lx, Ly, alphabetSize) : null;
 
     const _tb = _PROF ? _pn() : 0;
-    // Pass X (smide_xodds.wgsl): fill x_odds[Lx×A] on-GPU from x, logOdds.
+    // Pass X (smide_xodds.wgsl): fill x_odds[Lx×A] on-GPU from x, logSub.
     const xoBg = xoPipeline ? host.device.createBindGroup({
         label: 'smide-xo-bg',
         layout: xoPipeline.getBindGroupLayout(0),
         entries: [
             { binding: 0, resource: { buffer: xInBuf } },
-            { binding: 1, resource: { buffer: logOddsBuf } },
+            { binding: 1, resource: { buffer: logSubBuf } },
             { binding: 2, resource: { buffer: xOddsBuf } },
         ],
     }) : null;
@@ -490,7 +522,7 @@ async function smideForwardWebGPUCore(
     logTransBuf.destroy();
     logMatchBuf.destroy();
     xInBuf.destroy();
-    logOddsBuf.destroy();
+    logSubBuf.destroy();
     xOddsBuf.destroy();
     yProfBuf.destroy();
     for (const b of extraBufs) b.destroy();

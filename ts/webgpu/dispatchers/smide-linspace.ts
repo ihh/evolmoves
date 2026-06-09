@@ -23,7 +23,9 @@
  * Scope: full envelope only (the strip kernels do not yet carry the #158
  * envelope mask).  TRUE linear space at genome scale: emissions are computed
  * on the fly from the xOdds/yProf profiles (O((Lx+Ly)·A) upload, never an
- * O(Lx·Ly) log_match table), and the GPU rolls only two rows in a storage
+ * O(Lx·Ly) log_match table) — the uploaded profiles carry the −logExD/−logEyI
+ * single-sequence backgrounds folded in, so the kernel's lse gives the
+ * profile-level odds[E] emission — and the GPU rolls only two rows in a storage
  * buffer (O(SMIDE·Ly)).  Ly is unbounded — each strip sweeps the row in
  * 256-column chunks, threading the I-recurrence carry across chunks (the
  * #161 rowscan technique), so the former Ly ≤ 255 single-workgroup cap is gone.
@@ -114,11 +116,29 @@ async function buildGpuStripContext(host: WebGPUHost, c: SmideLinSpaceCtx): Prom
     const { Lx, Ly, A } = c;
     const ltFlat = new Float32Array(25);
     for (let a = 0; a < 5; a++) for (let b = 0; b < 5; b++) ltFlat[a * 5 + b] = c.lt[a][b];
-    // On-the-fly emission inputs (O((Lx+Ly)·A), not O(Lx·Ly)).
+    // On-the-fly emission inputs (O((Lx+Ly)·A), not O(Lx·Ly)).  The strip kernels
+    // compute lm(i,j) = lse_k(xFlat[i,k] + yFlat[j,k]); for the profile-level odds
+    // (odds[E], matching SmideForwardMatrix) they must carry the single-sequence
+    // backgrounds.  We fold −logExD[i] into xFlat and −logEyI[j] into yFlat (each
+    // constant across k ⇒ factors out of the lse), so the kernel needs no change:
+    //   lm(i,j) = lse_k(xOdds[i,k]+y[j,k]) − logExD[i] − logEyI[j].
+    // (The ctx interface flags this: "GPU strips MUST subtract these too.")
     const xFlat = new Float32Array(Math.max(1, Lx * A));
-    for (let i = 0; i < Lx; i++) for (let k = 0; k < A; k++) xFlat[i * A + k] = c.xOdds[i][k];
+    for (let i = 0; i < Lx; i++) {
+        const exd = c.logExD[i];
+        for (let k = 0; k < A; k++) {
+            const xv = c.xOdds[i][k];
+            xFlat[i * A + k] = xv === -Infinity ? xv : xv - exd;
+        }
+    }
     const yFlat = new Float32Array(Math.max(1, Ly * A));
-    for (let j = 0; j < Ly; j++) for (let k = 0; k < A; k++) yFlat[j * A + k] = c.yProf[j][k];
+    for (let j = 0; j < Ly; j++) {
+        const eyi = c.logEyI[j];
+        for (let k = 0; k < A; k++) {
+            const yv = c.yProf[j][k];
+            yFlat[j * A + k] = yv === -Infinity ? yv : yv - eyi;
+        }
+    }
     const ltBuf = storageBuffer(host, 'linspace-lt', ltFlat);
     const xBuf = storageBuffer(host, 'linspace-xodds', xFlat);
     const yBuf = storageBuffer(host, 'linspace-y', yFlat);
