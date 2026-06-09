@@ -38,6 +38,14 @@ incrementing** — D = 1, 2, 3, 4, … — measuring T(D) at each (multi-chain, 
 enough to actually recover at that D; for small D recovery is fast, so this is
 cheap). This replaces "pick a D and a step count, declare failure."
 
+**Wall-clock cap: keep it, but SCALE it with D.** A bound is good (a non-recovering
+chain must terminate). The bug tonight was a FIXED 7200 s cap that silently
+truncated large-D/large-numIter runs. Instead set the budget ∝ the expected
+T(D)·per-step-cost (grow it as D rises). A chain that exhausts its D-scaled budget
+records **T(D) > budget** — a right-censored data point on the curve, explicitly
+flagged, not a silent failure. (Censoring is itself signal: if T(D) is censored
+for D ≥ D\* at every affordable budget, that locates the barrier.)
+
 The SHAPE of T(D) is the answer:
 - **Gentle (linear/polynomial in D)** ⇒ recovery is feasible, just costs steps;
   extrapolate to the compute needed, and report it. An EFFICIENCY result.
