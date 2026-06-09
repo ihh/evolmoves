@@ -31,10 +31,10 @@ import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
 
 export interface ReplicaMCMCAsyncConfig {
     seed: number;
-    numIter: Integer;
+    numIterations: Integer;
     params: TKF92Params;
     moveWeights: MCMCConfig['moveWeights'];
-    asExpansionProb: number;
+    subtreeExpansionProb: number;
     bandWidth: Integer;
     thinning?: Integer;
     burnIn?: Integer;
@@ -75,7 +75,7 @@ export interface ReplicaMCMCAsyncConfig {
      *  either a single `Real[]` (legacy: same T for sub + indel) or
      *  `{ sub, indel }` separable form.  Both arrays start with 1. */
     temperatures: Real[] | { sub: Real[]; indel: Real[] };
-    /** Iterations between swap attempts.  Should divide `numIter`. */
+    /** Iterations between swap attempts.  Should divide `numIterations`. */
     swapInterval: Integer;
     /** Periodic snapshot path (cigartree-encoded per-chain state). */
     snapshotPath?: string;
@@ -147,6 +147,8 @@ function makeEmptyAccumulated(): AccumulatedAsyncResult {
     return {
         acceptanceCounts: {
             alignSubtree: { accepted: 0, proposed: 0 },
+            alignBranch: { accepted: 0, proposed: 0 },
+            alignNode: { accepted: 0, proposed: 0 },
             pruneGraftAlign: { accepted: 0, proposed: 0 },
             pruneGraft: { accepted: 0, proposed: 0 },
             nniAlign: { accepted: 0, proposed: 0 },
@@ -248,10 +250,10 @@ function buildRungSubConfig(
     };
     return {
         seed: config.seed + c * 1_000_003 + totalIterDone * 31,
-        numIter: block,
+        numIterations: block,
         params: chainParams,
         moveWeights: config.moveWeights,
-        asExpansionProb: config.asExpansionProb,
+        subtreeExpansionProb: config.subtreeExpansionProb,
         bandWidth: config.bandWidth,
         thinning: config.thinning,
         burnIn: 0,  // burn-in applied at the end across accumulated trace
@@ -389,7 +391,7 @@ export async function runReplicaMCMC(
             blockConfig: {
                 paramsSpec: serializeTKF92Params(config.params),
                 moveWeights: config.moveWeights,
-                asExpansionProb: config.asExpansionProb,
+                subtreeExpansionProb: config.subtreeExpansionProb,
                 bandWidth: config.bandWidth,
                 thinning: config.thinning,
                 logScaleBound: config.logScaleBound,
@@ -403,8 +405,8 @@ export async function runReplicaMCMC(
 
     let totalIterDone = config.resumeIter ?? 0;
     try {
-    while (totalIterDone < config.numIter) {
-        const block = Math.min(config.swapInterval, config.numIter - totalIterDone);
+    while (totalIterDone < config.numIterations) {
+        const block = Math.min(config.swapInterval, config.numIterations - totalIterDone);
 
         // Run each chain `block` iters at its (T_sub, T_indel) pair, then read
         // off each position's untempered (logIndel, logSub) for the swap test.
@@ -438,7 +440,7 @@ export async function runReplicaMCMC(
         // Swap attempts.  Identical Metropolis test + swapRng draws on both
         // paths; on accept the serial path swaps states, the parallel path
         // relabels workers (no state crosses the wire) — equivalent.
-        if (totalIterDone < config.numIter + block) {
+        if (totalIterDone < config.numIterations + block) {
             for (let c = 0; c < N - 1; c++) {
                 const logHR_ind = (1 / Tind[c] - 1 / Tind[c + 1]) * (fInd[c + 1] - fInd[c]);
                 const logHR_sub = (1 / Tsub[c] - 1 / Tsub[c + 1]) * (fSub[c + 1] - fSub[c]);
@@ -457,7 +459,7 @@ export async function runReplicaMCMC(
         // Periodic snapshot.
         if (config.snapshotPath && config.snapshotInterval
             && totalIterDone % config.snapshotInterval === 0
-            && totalIterDone < config.numIter) {
+            && totalIterDone < config.numIterations) {
             const snapStates = pool ? await pool.getStates() : chainHistories;
             writeReplicaSnapshotAsync(
                 config.snapshotPath, totalIterDone, snapStates,

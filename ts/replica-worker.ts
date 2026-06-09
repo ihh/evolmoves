@@ -41,7 +41,7 @@ import { TKF92ParamsSpec, deserializeTKF92Params } from './tkf-params-codec';
 export interface ReplicaWorkerBlockConfig {
     paramsSpec: TKF92ParamsSpec;
     moveWeights: MCMCConfig['moveWeights'];
-    asExpansionProb: number;
+    subtreeExpansionProb: number;
     bandWidth: number;
     thinning?: number;
     logScaleBound?: number;
@@ -120,10 +120,10 @@ function buildSubConfig(label: number, totalIterDone: number, block: number): MC
         // POSITIONAL seed — identical to the serial path's
         // `config.seed + c*1_000_003 + totalIterDone*31`.
         seed: data.baseSeed + label * 1_000_003 + totalIterDone * 31,
-        numIter: block,
+        numIterations: block,
         params,
         moveWeights: bc.moveWeights,
-        asExpansionProb: bc.asExpansionProb,
+        subtreeExpansionProb: bc.subtreeExpansionProb,
         bandWidth: bc.bandWidth,
         thinning: bc.thinning,
         burnIn: 0,
