@@ -110,3 +110,71 @@ Then a concrete recommendation (compute budget, or a new proposal to build).
 - Reuse the recovery harness (`runRecovery`) — it already does multi-chain R̂
   (rHatLogLikelihood, rHatTruthTopoIndicator) and supports nni weights — rather
   than rolling new multi-chain logic.
+
+## REVIEW-DRIVEN REVISIONS (design review, 2026-06-09 — supersedes above where conflicting)
+
+A skeptical stats/design review found the plan as written would reproduce the
+original error. Adopt these BEFORE running (P0 = blocking):
+
+**P0-1. Wrong estimand.** First-passage T(D) is dominated by the RARITY of the
+recovered set (truth-init chains sit at the true topology only ~14% of the time at
+stationarity), not by recovery difficulty. → Use an ENSEMBLE **relaxation time
+τ_relax(D)**: track the ensemble mean of a recovery observable g_t vs step t, fit
+E[g_t]−g_∞ ∝ exp(−t/τ) (2-exp since topology & alignment have different rates).
+g_∞ = the truth-init chains' equilibrium level (which already bakes in the 6-nat
+MAP offset). Preregister the rule.
+
+**P0-2. ε vs the MAP offset.** NEVER measure ε to the truth's point logL (a perfect
+chain is structurally ~6 nats short → recovery never declared = the original bug).
+→ Calibrate ε to the truth-init chains' OWN logL fluctuations: target band
+logL_t ≥ μ_TI − k·σ_TI (k≈2–3). Likewise topology: the truth-init chains are NOT at
+RF=0, so don't demand it — use their RF fluctuation band. Track **τ_topo and
+τ_align as SEPARATE clocks** (don't AND two timescales into one scalar).
+
+**P0-3. Circular censoring budget.** Budget ∝ expected T(D) reads the unknown and
+manufactures a fake barrier. → EXOGENOUS budget: fixed compute envelope per chain,
+or M·τ_TI where τ_TI is the truth-init autocorrelation time measured in a cheap
+pilot; freeze it, preregister it. Analyze with **Kaplan–Meier + recovery-probability-
+within-budget** (a sigmoid in D whose inflection = D*), NOT mean-of-observed-T.
+Report the per-D censoring rate (= the barrier read-out).
+
+**P0-4. Efficiency-vs-fundamental not identifiable from T(D) shape** (a censored tail
+hides the blow-up; super-exp ≈ high-degree poly on any finite window). → Recast as a
+FALSIFIABLE scalability test at a FIXED just-hard D: does recovery-prob rise toward 1
+as compute (iters / working-ladder rungs / chains) grows? Efficiency ⟺ →1; Fundamental
+⟺ plateau <1 even with a working ladder + indel tempering. Preregister thresholds
+(e.g. plateau across ≥16× iters AND ≥3 truths). Frame D* as a property of the CURRENT
+MOVE SET, not the model (BAli-Phy proves the model mixes).
+
+**P1-5. R̂ on a binary topology indicator FALSE-PASSES.** `rHat` is plain (not split)
+and returns **1.0 when W=0** — i.e. reports "converged" when all chains are uniformly
+STUCK away from truth (`diagnostics.ts:350`). → Use split-R̂ on CONTINUOUS observables
+(logL, RF), plus **ASDSF** (`diagnostics.ts:401`) + **topologyTraceESS** (line 750) +
+**lugsailESS** (625) — all already implemented, all unused by the plan. Guard the
+W=0⇒1 path. Report per-chain recovery fractions + spread (not just a pooled mean,
+which hides bimodality).
+
+**P1-6. The recovering move isn't the validated one.** Recovery is carried by NNI;
+AlignSubtree (the move with the `_stat_alignsubtree_mh_vs_exact` pedigree) accepts
+~0%. → Run the SAME mh-vs-exact + hr-consistency battery on **nni/nniAlign** before
+trusting any curve; report which move accepts the recovering transitions. Decompose
+AlignSubtree's ~0%-acceptance rejected-logHR (low-acceptance proposal = efficiency
+problem, NOT fundamental) before any "fundamental" claim.
+
+**P1-7. D is not a clean axis.** Force-accepted PGA displacements confound
+topology+brlen+alignment, can partially cancel (non-monotone — the "disp1 beat disp5"
+noise), land on atypical low-prob alignments, and the retry logic can realize FEWER
+than D moves unrecorded. → Plot recovery vs **measured** initial severity (RF(start,
+truth) and logL-gap(start,truth)), with D only as a generator; record realized
+displacement; multiple displacement seeds as a random effect. Keep the re-aligned-
+start control (isolates bad-alignment-trap from bad-topology).
+
+**P2 (do also):** bisection not grid (cheaper; pilot signalGap@R≈30 to pre-select
+regimes); report T in BOTH steps and wall-clock (per-step cost varies ~10× across
+L/tree-size) and ESS-normalized; validate replica swap-move DB + make **indel
+tempering** the primary ladder variant (the rejecting term is indel, not sub);
+**burn-in MUST be 0** for the relaxation fit (the transient IS the signal —
+`runRecovery` currently discards exactly it; take g_∞ from truth-init's burned
+trace); do NOT use `pAlignColumn` (monotone-increasing set-membership = useless as a
+recovery clock) — use windowed SP-score of the current MSA vs truth; enforce ≥3
+truths for HEADLINE conditions, not just Phase A.
