@@ -80,13 +80,20 @@ const SWEEPS: Record<string, SweepSpec> = {
         sizing: STAGE2_SIZING,
     },
     stage3: {
-        // F-holdout (12-leaf) robustness; axes/onlyPoints filled with Stage-2
-        // top-3 before launch.
+        // F-holdout (12-leaf) robustness: the Stage-2 top-3 by joint
+        // (ESS/sec, displaced-pTopo) rank-sum.  onlyPoints bypasses the grid +
+        // held-merge, so each is a COMPLETE 7-factor map (held values inlined).
+        // seedBase 20260611 is a FRESH instance (F-holdout mean leaf L≈307,
+        // non-degenerate) ⇒ a genuine cross-instance check, not the Stage-2 seed.
         axes: [],
-        held: { wPGA: 0.5, wTS: 1.0, wPG: 0.5, band: 24, logScl: 0.5 },
+        held: {},
         fixtures: ['F-holdout'],
         sizing: { ...STAGE2_SIZING, seedBase: 20260611 },
-        onlyPoints: [],                 // <-- fill with Stage-2 top-3
+        onlyPoints: [
+            { wAlign: 0.5, subExp: 0.2, wPGA: 0.5, wTS: 1.0, wPG: 0.5, band: 24, logScl: 0.5 }, // pt0 winner
+            { wAlign: 1.0, subExp: 0.4, wPGA: 0.5, wTS: 1.0, wPG: 0.5, band: 24, logScl: 0.5 }, // pt5 balanced
+            { wAlign: 2.0, subExp: 0.2, wPGA: 0.5, wTS: 1.0, wPG: 0.5, band: 24, logScl: 0.5 }, // pt8 higher-align
+        ],
     },
     // Tiny end-to-end validation of the sweep path (grid gen + displaced-pTopo
     // collection + Pareto + markdown).  ~1 min.
@@ -231,7 +238,11 @@ function analyze(cells: CellResult[], outDir: string, spec: SweepSpec): string {
     const byEss = [...agg].sort((a, b) => b.meanEssPerSec - a.meanEssPerSec);
     const byTopo = [...agg].sort((a, b) => b.meanPTopoDisp - a.meanPTopoDisp);
     const rank = (p: AggPoint) => byEss.indexOf(p) + byTopo.indexOf(p);
-    const top3 = [...frontier].sort((a, b) => rank(a) - rank(b)).slice(0, 3);
+    // Top-3 by joint (ESS/sec, displaced-pTopo) rank-sum over ALL grid points —
+    // NOT restricted to the strict Pareto frontier, which can collapse to a
+    // single dominating point (it did in Stage 2).  The frontier is still ★'d in
+    // the per-point table above.
+    const top3 = [...agg].sort((a, b) => rank(a) - rank(b)).slice(0, 3);
 
     const L: string[] = [];
     L.push(`# M3 sweep — focused grid (${spec.fixtures.join(', ')})`);
