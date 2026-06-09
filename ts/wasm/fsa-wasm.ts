@@ -33,8 +33,12 @@ import { distancesFromMSA, DistanceMatrix } from '../fsa/distance';
 import { bionj as tsBionj, BioNJResult } from '../fsa/bionj';
 import { fitchPresence } from '../fsa/fitch';
 import { sequenceAnnealing, AnnealingResult, PairPosterior } from '../fsa/amap';
-import { Tree, Node, BranchLengthMap, makeBranchKey } from '../tree';
+import { Tree, Node, BranchLengthMap, makeBranchKey, parseBranch } from '../tree';
 import { NodeNameMap } from '../msa';
+import {
+    FSAPipelineBackend, FSAPipelineInput, FSAPipelineOutput,
+    initialAlignmentPipeline, defaultFsaBackend,
+} from '../fsa/pipeline';
 
 const nodeRequire = createRequire(import.meta.url);
 
@@ -381,9 +385,6 @@ export function fitchPresenceWasm(args: {
     const endpoints = new Uint32Array(args.tree.size * 2);
     let k = 0;
     for (const b of args.tree) {
-        // Parse the packed BranchKey via dynamic import to avoid TS↔node circular imports.
-        // The branch key is `(min << 32) | max`; we use ts/tree's parseBranch helper.
-        const { parseBranch } = require('../tree');
         const [lo, hi] = parseBranch(b);
         endpoints[k * 2] = lo;
         endpoints[k * 2 + 1] = hi;
@@ -619,6 +620,32 @@ export async function forwardBackwardLinearSpaceAuto(args: {
     }
     // Tier 2 (WASM) — internally falls back to tier 3 (TS) when wasm is unavailable.
     return forwardBackwardLinearSpaceWasm(args);
+}
+
+// ============================================================================
+// Warm-start pipeline backends (Fitch + BioNJ + AMAP + distances + pair-FB).
+// ============================================================================
+
+/** Backend that routes every kernel call through the WASM port (with each
+ *  individual wrapper falling back to TS when the WASM module is absent).
+ *  Suitable for {@link FSAPipelineInput.backend}. */
+export const wasmFsaBackend: FSAPipelineBackend = {
+    pairPosteriors: pairPosteriorsWasm,
+    sequenceAnnealing: sequenceAnnealingWasm,
+    distancesFromMSA: distancesFromMSAWasm,
+    bionj: bionjWasm,
+    fitchPresence: fitchPresenceWasm,
+};
+
+/** Run the initial-alignment pipeline with WASM acceleration when available,
+ *  falling back to the pure-TS reference path otherwise.  Returns a complete
+ *  `History` ready for MCMC initialisation.  Sync because every component is
+ *  sync at the WASM tier — per-pair WGSL acceleration is deferred (would
+ *  require routing the FB tier into `pairPosteriorsWasm`, which is one
+ *  Rust call today). */
+export function initialAlignmentPipelineAuto(input: FSAPipelineInput): FSAPipelineOutput {
+    const backend = fsaWasmAvailable() ? wasmFsaBackend : defaultFsaBackend;
+    return initialAlignmentPipeline({ ...input, backend: input.backend ?? backend });
 }
 
 /** WASM-accelerated logZ from one FB pass at fixed τ.  TS fallback runs the

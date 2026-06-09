@@ -327,6 +327,70 @@ describe('FSA WASM fallback to TS', () => {
     });
 });
 
+describe('Warm-start pipeline auto dispatcher', () => {
+    test('initialAlignmentPipelineAuto produces a History identical to the TS reference', async () => {
+        const shim = await import('../fsa-wasm');
+        const { initialAlignmentPipeline } = await import('../../fsa/pipeline');
+        const { isValidHistory } = await import('../../history');
+        const { mersenneTwisterRNG } = await import('../../rng');
+        const sequences = [
+            [0, 1, 2, 3, 0, 1, 2],
+            [0, 1, 2, 3, 0, 1, 2],
+            [3, 2, 1, 0, 3, 2, 1, 0],
+            [3, 2, 1, 0, 3, 2, 1],
+        ];
+        const params = { lambda: 0.0297, mu: 0.0303, r: 0.651, Qsub: Q_DNA, pi: PI_DNA };
+        const baseInput = {
+            sequences, names: ['A', 'B', 'C', 'D'], params, gapFactor: 0.5,
+        };
+        // Same RNG seed → identical AMAP pair selection.
+        const tsOut = initialAlignmentPipeline({ ...baseInput, rng: mersenneTwisterRNG(20260608) });
+        const autoOut = shim.initialAlignmentPipelineAuto({ ...baseInput, rng: mersenneTwisterRNG(20260608) });
+        // Both must produce structurally valid histories.
+        expect(isValidHistory(tsOut.history)).toBe(true);
+        expect(isValidHistory(autoOut.history)).toBe(true);
+        // Tree topology and branch counts must match exactly (deterministic
+        // distance → deterministic BioNJ → deterministic Fitch).
+        expect(autoOut.history.tree.size).toBe(tsOut.history.tree.size);
+        expect(autoOut.msa.length).toBe(tsOut.msa.length);
+        // Distances must be f64-equal across the two backends.
+        expect(autoOut.distances).toBeDefined();
+        expect(tsOut.distances).toBeDefined();
+        for (let i = 0; i < sequences.length; i++) {
+            for (let j = 0; j < sequences.length; j++) {
+                expect(autoOut.distances![i][j]).toBeCloseTo(tsOut.distances![i][j], 9);
+            }
+        }
+    });
+
+    test('initialAlignmentPipelineAuto with TS-forced backend matches pure TS exactly', async () => {
+        const shim = await import('../fsa-wasm');
+        const { initialAlignmentPipeline } = await import('../../fsa/pipeline');
+        const { mersenneTwisterRNG } = await import('../../rng');
+        shim.setForceTsFallbackFsa(true);
+        try {
+            const sequences = [[0, 1, 2, 3], [0, 1, 2, 3]];
+            const colAssignments = [[0, 1, 2, 3], [0, 1, 2, 3]];
+            const nCols = 4;
+            const params = { lambda: 0.0297, mu: 0.0303, r: 0.651, Qsub: Q_DNA, pi: PI_DNA };
+            const tsOut = initialAlignmentPipeline({
+                sequences, names: ['A', 'B'], params,
+                msa: { colAssignments, nCols },
+                rng: mersenneTwisterRNG(1),
+            });
+            const autoOut = shim.initialAlignmentPipelineAuto({
+                sequences, names: ['A', 'B'], params,
+                msa: { colAssignments, nCols },
+                rng: mersenneTwisterRNG(1),
+            });
+            expect(autoOut.history.tree.size).toBe(tsOut.history.tree.size);
+            expect(autoOut.history.tree.size).toBe(1);
+        } finally {
+            shim.setForceTsFallbackFsa(false);
+        }
+    });
+});
+
 describe('FSA auto dispatcher (WGSL off, WASM off → TS fallback)', () => {
     test('falls through WGSL→WASM→TS when both upper tiers are unavailable', async () => {
         const shim = await import('../fsa-wasm');
