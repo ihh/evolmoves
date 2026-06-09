@@ -29,7 +29,27 @@ hard regime and probing scalability there — with multi-chain rigor._
    swap** (geometric, ~8–12 rungs, T_max ~2–4) and **always report swap
    acceptance per run**. Until swaps are ~25%, tempering is untested.
 
-## The onset study (the core)
+## CORE protocol — the recovery-time curve T(D)
+
+The central object is **T(D) = number of MCMC steps to undo D forced displacement
+moves** (return to within ε of the truth-init equilibrium: logL gap < ε AND topology
+RF=0, sustained, agreed across chains). Build it by **starting at D=1 and
+incrementing** — D = 1, 2, 3, 4, … — measuring T(D) at each (multi-chain, run long
+enough to actually recover at that D; for small D recovery is fast, so this is
+cheap). This replaces "pick a D and a step count, declare failure."
+
+The SHAPE of T(D) is the answer:
+- **Gentle (linear/polynomial in D)** ⇒ recovery is feasible, just costs steps;
+  extrapolate to the compute needed, and report it. An EFFICIENCY result.
+- **Blow-up past some D\*** (T(D) jumps by orders of magnitude) ⇒ a real barrier at
+  D\*; recovery beyond D\* needs a NEW move, not more steps. A FUNDAMENTAL result.
+
+Then characterise **how D\* (and the slope) shift with regime** — sequence length
+L, branch length / divergence, tree size — and whether a WORKING ladder (≈25%
+swaps) or new proposals push D\* higher. Same axes as below, but always read
+through T(D), not a single (D, nSteps) point.
+
+## The regime axes (read through T(D))
 
 **Hypothesis:** there is an easy regime (short L, long branches / strong signal,
 small tree, mild displacement) where the displaced chain recovers, and the
