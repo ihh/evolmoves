@@ -69,3 +69,46 @@ result shape = Option B (async runner gets a compat `.trace`, a true superset)._
 The deleter `/tmp/del_fns.py` and config-diff files are ephemeral; the deleter
 logic (brace-match skipping object return-types `): {…} {body}`) is the reusable
 piece if more sync functions need removing.
+
+## UPDATE — fast suite 571/578; the crux is `AlignSubtree`'s dropped breakdown
+
+The async `AlignSubtree` was a SIMPLIFIED reimplementation, not a clean twin:
+- Sync returned `[History, Real, AlignSubtreeBreakdown]` (20+ fields); async
+  returned `[History, Real]` — the breakdown was DROPPED.
+- The async also computes a DIFFERENT logHR: it SUBTRACTS `logProbSampledPathsFwd`
+  (the LaTeX-correct factor); the sync left it out (the "suspected omission" the
+  breakdown comment documents). So the async is the MORE CORRECT kernel — keep it.
+
+Stat tests rely on the breakdown CRITICALLY (so do NOT rewrite to logHR):
+`_stat_kernel_q_density{,_bimodal}` (logProbSampledPathsFwd / rewindLogHR /
+logSampledPathsProbRev_usingPostRebuild / logTargetHistory{,Prime}),
+`_stat_alignsubtree_hr_consistency` (logSampledPathsProbRev_usingPsi),
+`_alignnodes_context_replay` (iterRecords / subtreeBranches / orderedLeaves),
+`_rng_replay` (computeLogHRFromBreakdown).
+
+**Restoration (moderate, sampler-core — do carefully):** the async rewind ALREADY
+computes every per-iter `log_h1/log_h2/mid/align` (StdRewindIter/DegRewindIter);
+it just doesn't collect them. So:
+1. `AlignSubtreeRewindSplits` (async): also aggregate `iterRecords` + the six
+   `sumLog_h_*` sums and RETURN them (extend the tuple; sync ref:
+   `git show main:ts/mcmc.ts` ~AlignSubtreeRewindSplits return).
+2. `AlignSubtree` (async): destructure them; compute
+   `usingPsi = logSampledPathsProb(subtreeToRealign, rootNode, history_prime,
+   sampledPaths, params)` (sampledPaths is in scope) and
+   `usingPostRebuild = logSampledPathsProb(... postRebuildPaths ...)`; split the
+   target into logTargetHistory{,Prime}; assemble subtreeBranchesArr /
+   initialSampledPathsArr / nStdIters/nDegIters; build the breakdown; return
+   `[history_prime, logHastingsRatio, breakdown]`. KEEP the async logHR (with the
+   fwd subtraction — it's correct). `AlignSubtreeBreakdown` type still lives in
+   mcmc.ts. Sync assembly ref: `git show main:ts/mcmc.ts` lines ~1620-1735.
+3. Thread `breakdown` out through `tryAlignSubtree` → `MoveOutcome` → the runner's
+   `onProposal(..., breakdown, rngCallCountBefore)` call (currently passes
+   undefined) so `_rng_replay`/`_alignnodes_context_replay` capture it.
+
+Other fast-suite stragglers (independent of the breakdown): CLI `--trace` writes
+only a header (`result.sampledHistories` empty in the CLI path — investigate the
+CLI config); replica `coldTrace.logLikelihood.length` 40 vs 20 (cold-chain
+per-iter accumulation appears doubled — check the block accumulation).
+
+Then: `npm run test:stat` validation pass (the 32 `_stat_/_ultrastat_` files are
+migrated mechanically but UNVERIFIED; expect a few more await/breakdown fixes).
