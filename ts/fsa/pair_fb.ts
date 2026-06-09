@@ -266,12 +266,25 @@ export function forwardBackward(
 
 
 // ============================================================
-// Linear-space Forward-Backward (Meyer & Miklós 2005)
+// Linear-space Forward-Backward (Hirschberg-style D&C applied to FB)
 // ============================================================
 //
 // Same outputs as {@link forwardBackward} (logZ, N, W, matchPost) at f64
 // precision, but the DP storage drops from O(Lx · Ly · 5) to
 // O((Ly + 1) · 5 · log Lx) plus an O(budgetCells) base-case strip.
+//
+// Citation note.  The earlier "Meyer & Miklós 2005" header was a
+// misattribution: Miklós & Meyer 2005 explicitly avoid Hirschberg-style
+// D&C ("an algorithm along the lines of the Hirschberg algorithm cannot
+// be applied") because they target SUMMARY STATISTICS only (expected
+// transition + emission counts) and achieve O(M) memory by augmented-
+// Forward propagation without ever materialising per-cell posteriors.
+// Our algorithm DOES materialise per-cell posteriors (we need sparse
+// matchPost above ε for the second FB pass of each pair in the
+// FSA warm-start), and that's incompatible with the M-M aggregation
+// trick.  See doc/tex/main.tex appendix "FSA warm-start" §"Linear-space
+// FB via D&C" for the full discussion.  Algorithmic ancestor:
+// Hirschberg 1975 (linear-space LCS via D&C).
 //
 // Algorithm: Hirschberg-style divide and conquer.  At each level we
 // (a) roll a Forward strip from row i0 to a midpoint row iCut,

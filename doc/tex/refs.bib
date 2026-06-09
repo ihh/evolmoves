@@ -250,6 +250,129 @@ journal = "Journal of Molecular Evolution",
                HMM dynamic programming.}
 }
 
+@article{TarnasHughey1998,
+  author    = "Tarnas, C. and Hughey, R.",
+  title     = "Reduced space hidden {M}arkov model training",
+  journal   = "Bioinformatics",
+  volume    =  14,
+  number    =  5,
+  pages     = "401--406",
+  year      =  1998,
+  doi       = "10.1093/bioinformatics/14.5.401",
+  note      = {Supporting quote (abstract): ``Complete forward-backward
+               (Baum-Welch) hidden Markov model training cannot take
+               advantage of the linear space, divide-and-conquer
+               sequence alignment algorithms because of the
+               examination of all possible paths rather than the single
+               best path. \,[\ldots]\, [Our] checkpoint-based approach
+               that reduced memory from $O(mn)$ to $O(m\sqrt{n})$ with
+               only a 10\% slowdown for small $m$ and $n$.''  The
+               recursive embedded-checkpoint variant achieves
+               $O(M\log L)$ memory and $O((\log L+1) L M T_{\max})$
+               time, the same complexity envelope as our row-split
+               D\&C of \secref{warmstart-meyer-miklos}.  Tarnas \&
+               Hughey's ``cannot take advantage'' refers specifically
+               to Hirschberg's split-at-the-optimal-cell trick (which
+               has no analogue in sum-product FB).  Cited as the
+               canonical prior result for linear-space FB; we adopt
+               their complexity bound and credit them with the
+               achievement, and adopt a structurally distinct D\&C
+               presentation whose recursive-tree dispatch exposes more
+               parallelism than TH's sequentially-chained
+               right-to-left segment processing.}
+}
+
+@article{BradleyEtAl2009,
+  author    = "Bradley, Robert K. and Roberts, Adam and Smoot, Michael
+               and Juvekar, Sudeep and Do, Jaeyoung and Dewey, Colin
+               and Holmes, Ian and Pachter, Lior",
+  title     = "{F}ast {S}tatistical {A}lignment",
+  journal   = "PLOS Computational Biology",
+  volume    =  5,
+  number    =  5,
+  pages     = "e1000392",
+  year      =  2009,
+  doi       = "10.1371/journal.pcbi.1000392",
+  note      = {Supporting quote (abstract): ``We describe a new
+               program for the alignment of multiple biological
+               sequences that is both statistically motivated and
+               fast enough for problem sizes that arise in practice.
+               \,[\ldots]\, [FSA produces] alignments accompanied by
+               estimates of the alignment accuracy and uncertainty
+               for every column and character of the alignment.''
+               Cited in \secref{warmstart} as the framing of MSA
+               construction as a posterior-decoding problem driven
+               by per-pair match probabilities, which underpins the
+               FSA warm-start we use.}
+}
+
+@article{SchwartzPachter2007,
+  author    = "Schwartz, Ariel S. and Pachter, Lior",
+  title     = "Multiple alignment by sequence annealing",
+  journal   = "Bioinformatics",
+  volume    =  23,
+  number    =  2,
+  pages     = "e24--e29",
+  year      =  2007,
+  doi       = "10.1093/bioinformatics/btl311",
+  note      = {Supporting quote (abstract): ``We introduce a novel
+               approach to multiple alignment that is based on an
+               algorithm for rapidly checking whether single matches
+               are consistent with a partial multiple alignment.
+               This leads to a sequence annealing algorithm, which is
+               an incremental method for building multiple sequence
+               alignments one match at a time.''  Cited in
+               \secref{warmstart-amap} as the source of the
+               sequence-annealing algorithm: greedily merge the
+               highest-posterior pair-match column candidates,
+               maintaining a partial multiple alignment via
+               union-find on (sequence, residue) leaves and rejecting
+               merges that would cycle the column DAG.}
+}
+
+@article{Gascuel1997,
+  author    = "Gascuel, O.",
+  title     = "{BIONJ}: an improved version of the {NJ} algorithm
+               based on a simple model of sequence data",
+  journal   = "Molecular Biology and Evolution",
+  volume    =  14,
+  number    =  7,
+  pages     = "685--695",
+  year      =  1997,
+  doi       = "10.1093/oxfordjournals.molbev.a025808",
+  note      = {Supporting quote (abstract): ``We propose an improved
+               version of the neighbor-joining (NJ) algorithm of
+               Saitou and Nei.  This new algorithm, BIONJ, follows
+               the same agglomerative scheme as NJ.''  Distinguishing
+               feature: BIONJ tracks a simple first-order model of
+               the variances and covariances of the pairwise distance
+               estimates, which improves topological accuracy when
+               substitution rates vary across lineages.  Cited in
+               \secref{warmstart-bionj} as the tree-build step of the
+               warm-start pipeline.}
+}
+
+@article{Fitch1971,
+  author    = "Fitch, W. M.",
+  title     = "Toward defining the course of evolution: minimum
+               change for a specified tree topology",
+  journal   = "Systematic Zoology",
+  volume    =  20,
+  number    =  4,
+  pages     = "406--416",
+  year      =  1971,
+  doi       = "10.2307/2412116",
+  note      = {Supporting quote (introducing minimum-change scoring):
+               ``Trees are scored (evaluated) by using a simple
+               algorithm to determine how many `steps' (evolutionary
+               transitions) are required to explain the distribution
+               of each character.''  Cited in \secref{warmstart-fitch}
+               for the canonical postorder--preorder small-parsimony
+               algorithm, here applied to the boolean
+               presence-vs-absence character at each MSA column to
+               impute internal-node sequence membership.}
+}
+
 @article{HukushimaNemoto1996,
   author    = "Hukushima, Koji and Nemoto, Koji",
   title     = "Exchange {M}onte {C}arlo Method and Application to Spin Glass Simulations",
