@@ -505,7 +505,10 @@ export async function runReplicaMCMC(
     return {
         coldResult: accumulated[0],
         coldTrace: {
-            logLikelihood: accumulated[0].logLikelihoods,
+            // Thinned, to match runMCMC's `.trace.logLikelihood` (and the
+            // already-thinned `sampledHistories` below): one record per
+            // `thinning` iterations, not one per iteration.
+            logLikelihood: accumulated[0].logLikelihoodThinned,
             sampledHistories: accumulated[0].sampledHistories,
             acceptanceRates: new Map(Object.entries(accumulated[0].acceptanceCounts)),
         },
