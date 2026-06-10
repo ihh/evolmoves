@@ -86,7 +86,7 @@ function historyToKey(h: History, leafMap: Map<string, number>): string {
     return multiLeafMatchKey(matches);
 }
 
-function main() {
+async function main() {
     const NUM_ITER = parseInt(process.env.STAT_NUM_ITER ?? '100000', 10);
     const BURN_IN = parseInt(process.env.STAT_BURN_IN ?? '5000', 10);
     const THINNING = parseInt(process.env.STAT_THINNING ?? '10', 10);
@@ -149,7 +149,7 @@ function main() {
         }
     };
 
-    runMCMC(h0, {
+    await runMCMC(h0, {
         seed: SEED,
         numIterations: NUM_ITER,
         params,
@@ -214,4 +214,4 @@ function main() {
     process.stdout.write('---STAT-RESULT--- ' + JSON.stringify(result) + '\n');
 }
 
-main();
+main().catch((e) => { console.error(e); process.exit(1); });
