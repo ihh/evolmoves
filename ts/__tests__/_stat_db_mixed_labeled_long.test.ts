@@ -16,6 +16,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA } from '../history';
 import { parseBranch } from '../tree';
 import { runMCMC } from '../mcmc-runner';
+import { exponentialBranchLengthPrior } from '../priors';
 import { statCheckpointConfig, runOrResumeMCMC } from './__test_helpers__/stat-checkpoint';
 import { multiLeafMatchKey, TreeShape } from '../../experiments/oracle/boss-dp';
 
@@ -141,6 +142,8 @@ describe('LONG-ITER labeled DB: does mixed-move DB tighten with iters?', () => {
             thinning: 1,
             burnIn: 5000,
             logScaleBound: 0.5,
+            maxBranchLength: 100,
+            priorTerms: [exponentialBranchLengthPrior(1)],
             recordPerIter: true,
             progressInterval: 10000,
             ...statCheckpointConfig('_stat_db_mixed_labeled_long', alphabet, numIter),

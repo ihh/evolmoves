@@ -30,6 +30,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA } from '../history';
 import { parseBranch } from '../tree';
 import { runMCMC } from '../mcmc-runner';
+import { exponentialBranchLengthPrior } from '../priors';
 import { statCheckpointConfig } from './__test_helpers__/stat-checkpoint';
 import { multiLeafMatchKey, TreeShape } from '../../experiments/oracle/boss-dp';
 
@@ -158,6 +159,15 @@ describe('DB diagnostic for mixed-move chain (production config)', () => {
             thinning: 1,           // record every step for finest-grain DB counts
             burnIn: 5000,
             logScaleBound: 0.5,
+            // Weak exponential branch-length prior (mean 1) + hard cap.  On this
+            // tiny (1-2 residue) fixture an improper bl prior lets TS/BS random-
+            // walk branches to ~10^4, where the TKF92 pair-HMM path/gap probs
+            // underflow to log -Infinity (NaN H-R).  The prior pulls the walk
+            // back; the cap is the hard numerical safety net (well below the
+            // ~10^3 underflow onset).  In-kernel forward-underflow guards in
+            // mcmc.ts are the defence-in-depth.
+            maxBranchLength: 100,
+            priorTerms: [exponentialBranchLengthPrior(1)],
             progressInterval: 5000,
             ...statCheckpointConfig('_stat_db_mixed_moves', alphabet, numIter),
         });

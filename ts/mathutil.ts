@@ -75,6 +75,26 @@ export function logAddExp(a: Real, b: Real): Real {
 }
 
 /**
+ * Safe log-space subtraction `a - b` of two log-probabilities (a log-ratio).
+ *
+ * Plain `a - b` is NaN when BOTH operands underflow to `-Infinity`
+ * (IEEE `(-∞) - (-∞) = NaN`).  This arises for log-probability ratios such as
+ * `logPathTransProb - logPairAlignGapProb` or `logPathProb - logForwardLikelihood`
+ * when the path/joint probability AND its marginal both underflow to 0 — e.g. at
+ * very large or very small branch lengths where TKF92 pair-HMM transition entries
+ * round to 0.  For that numerically zero-probability event we return `-Infinity`,
+ * so the Metropolis-Hastings ratio rejects it rather than propagating NaN.  Every
+ * other case is the exact difference, so a GENUINE NaN summand (a real kernel bug)
+ * passes through and still trips the caller's NaN guard.  (`finite - (-∞) = +∞` is
+ * left as-is: it cannot occur for a true conditional probability, since the
+ * marginal dominates the joint.)
+ */
+export function safeLogSub(a: Real, b: Real): Real {
+  if (a === -Infinity && b === -Infinity) return -Infinity;
+  return a - b;
+}
+
+/**
  * Computes the hypergeometric function 2F1(a,b;c;z) for non-positive integer a,b.
  * 
  * This function computes the hypergeometric series sum_{k=0}^{min(-a,-b)} ((a)_k (b)_k / (c)_k) * z^k
