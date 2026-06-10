@@ -134,6 +134,28 @@ export interface MCMCConfig {
      *  log-prob is added to the M-H acceptance ratio as
      *  `priorLogProb(proposed) - priorLogProb(current)`. */
     priorTerms?: LogTargetTerm[];
+    /** Roadmap F4.4 — stepping-stone β-power.  When set, the chain targets
+     *  the power posterior `π_β(θ) ∝ p(D|θ)^β · p(θ)` by scaling the
+     *  untempered TKF92 log-likelihood by `β` before adding the prior:
+     *
+     *      logTarget_β(h) = β · logL(h) + Σ_t term[t].logProb(state)
+     *
+     *  `β = 1` (default) is the untempered posterior, identical to leaving
+     *  this field unset.  `β = 0` is the prior (likelihood term drops out).
+     *
+     *  The `logLikelihoods` / `logLikelihoodThinned` recorded in
+     *  `MCMCResult` store the **scaled** value `β · logL(h)`; divide by
+     *  β to recover the untempered likelihood (β=0 is degenerate — the
+     *  stored value is always 0 and the caller must re-evaluate
+     *  `makeTKFLogLikelihood(params)(h)` to recover untempered logL).
+     *
+     *  Distinct from `temperatureSub` / `temperatureIndel` on `params`
+     *  (per-component model tempering, not a linear β-power on the total
+     *  likelihood).  Setting both is rejected — the two knobs serve
+     *  different sampling regimes (replica exchange vs stepping-stone
+     *  marginal-likelihood) and combining them is almost certainly a
+     *  configuration mistake. */
+    betaPower?: Real;
     /** Hard cap on internal sequence lengths, expressed as a multiplier of
      *  max-leaf-length.  Default 2.  Mathematically this IS a prior: it places
      *  zero probability mass on histories with `max_internal L > ratio ·
@@ -682,7 +704,32 @@ export async function runMCMC(
     // (f32) or CPU/WASM (f64) per the program-wide `gpuPolicy`, so the whole
     // chain scores on one tier (sampler == scorer; detailed balance preserved).
     const logLikelihood = makeTKFLogLikelihood(config.params);
-    const evalLL = (h: History): Promise<Real> => logLikelihood(h);
+    // F4.4 stepping-stone β-power: scale the untempered likelihood by β so
+    // the chain targets π_β(θ) ∝ p(D|θ)^β · p(θ).  β=1 (or unset) is the
+    // posterior — no-op.  β=0 is the prior — likelihood drops out.  Forbid
+    // combining with `params.temperature*` (different sampling regime).
+    const betaPower = config.betaPower ?? 1;
+    if (!(betaPower >= 0 && betaPower <= 1 && Number.isFinite(betaPower))) {
+        throw new Error(`runMCMC: betaPower must be in [0, 1], got ${betaPower}`);
+    }
+    if (betaPower !== 1) {
+        const tSub = config.params.temperatureSub ?? config.params.temperature ?? 1;
+        const tInd = config.params.temperatureIndel ?? config.params.temperature ?? 1;
+        if (tSub !== 1 || tInd !== 1) {
+            throw new Error(
+                `runMCMC: betaPower=${betaPower} cannot be combined with non-trivial ` +
+                `params.temperature*/temperatureSub/temperatureIndel (=${tSub}/${tInd}).  ` +
+                `Use one tempering mechanism at a time — betaPower is the F4.4 linear ` +
+                `β-power on the total likelihood, temperatureSub/Indel are per-component ` +
+                `model tempering for replica exchange.`,
+            );
+        }
+    }
+    const evalLL: (h: History) => Promise<Real> = betaPower === 1
+        ? (h: History) => logLikelihood(h)
+        : betaPower === 0
+            ? async (_h: History) => 0
+            : async (h: History) => betaPower * await logLikelihood(h);
     resetTierUsage(); // run-scoped tier tally (one chain per worker process in the campaign)
 
     // Snapshot configuration validation.
