@@ -148,3 +148,67 @@ build. Recommend that be the next focused block.
    → re-green `_stat_db_mixed_*`. ~30 min.
 2. Re-run `npm run test:stat` to confirm db_report + db_mixed are green; triage `_stat_sbc`.
 3. Design session for the **3-way sum-out-node alignment move** (#36) — LaTeX spec first.
+
+---
+
+# Session continuation (2026-06-10, post-compaction)
+
+_Picks up after the compaction. Fixed the PG NaN (the "one open issue" above), then
+caught a bigger fish, then answered the #36 mixing question. **Correction to item 3
+above: the "3-way sum-out-node move" recommendation was wrong** — that's the O(L³) cube;
+the Redelings-Suchard workhorse (`alignNode`) already exists, and the finding below is
+that it **was never broken, just never weighted**._
+
+## Commits this session (on `refactor/async-unification`)
+
+| Commit | What | Validation |
+|---|---|---|
+| `4ed688f` | **Forward-density underflow fix** — `safeLogSub` (mathutil) + forward-only `-Inf` guards on PruneGraft / PruneGraftAlign / AlignSubtree + `maxBranchLength:100`/`exponentialBranchLengthPrior(1)` in the 3 mixed-move DB tests | **`_stat_db_mixed_moves` PASS (751s, maxDev<0.5)**; other 2 DB + asexact-300k in flight |
+| `38b9259` | **displaceHistory async no-op regression fix** + migrate 11 callers to `await` | before: D=3→RF=0 (no-op); after: D=3→RF=12, dSub=-1099 |
+| `df70448` | **CLI: enable alignBranch + alignNode by default** (`--weight-branch 3`, `--weight-node 3`); runner `?? 0` left intact (controlled experiments stay exact) | smoke: alignNode 30% accept |
+| `a16e2cb` | **Footgun safety** — throw-guard the dead `diag-recovery-replica.ts`; fix sync-`logL` in 3 sibling diagnostics | throw fires; gap-decompose prints logL=-3219.2 |
+
+## The PG NaN (item above) — RESOLVED
+
+Root cause confirmed empirically: on tiny fixtures an improper bl prior lets TS/BS
+random-walk a branch to ~10⁴, where TKF92 pair-HMM path/gap probs underflow to log
+`-∞`; a ratio of two underflows is `(-∞)-(-∞)=NaN`. Multi-site (PG @807, AlignSubtree
+@808, logSampledPathsProb @827). Fixed exactly as the morning briefing recommended —
+`safeLogSub` at the path-density sources + forward-only guards (TARGET NaN still surfaces
+loud) + test-level cap+prior. `_stat_db_mixed_moves` validated.
+
+## The bigger fish: displaceHistory was a silent no-op since the async rollup
+
+`displaceHistory` (recovery harness) called the now-async, now-tuple-returning
+`PruneGraftAlign` as if it were sync and object-returning (`prop.h_prime`). So `prop`
+was an un-awaited Promise, `prop.h_prime` was `undefined`, every attempt was skipped, and
+it **returned `start` (=truth) unchanged**. Every "displaced" chain in any post-rollup
+recovery / topology-mixing experiment actually started at truth.
+
+**Implication:** conclusions from post-rollup displaced-init runs (incl. any displaced
+topology-mixing diagnosis, #34's premise) should be revisited — they measured
+exploration-from-truth, not recovery-from-displacement. Fixed + verified.
+
+## #36 — does the Redelings-Suchard kernel mix?  YES.
+
+The premise that launched #36 ("AlignSubtree accepts ~0%") does **not** reproduce:
+- **AlignSubtree** from a D=1 protein start: **42–45% acceptance** (band 24 / ∞).
+- **alignNode (R-S)** isolated, exploring from truth: **30% acceptance (80/267)**, alignment
+  visibly explores (alnDist 0→0.04). **alignBranch (Holmes-Bruno)** likewise explores.
+
+So R-S / Holmes-Bruno are not broken — they were simply weighted 0 in every prior run, so
+"0 R-S moves accepted" meant "0 R-S moves *proposed*." Now enabled by default (`df70448`).
+
+**In flight (will append):** real-displacement recovery batch (lean vs branchNode vs nni
+× D=1/2) comparing the canonical branch+node+nni mix against the **`lean` baseline**
+(= the diag's control mix `alignSubtree 0.5 / PGA 0.5 / PG 0.5 / treeScale 1.0 /
+branchSlide 0.5` — NOT the CLI production weights) on topology+alignment recovery;
+per-iter the pure local movers are ~2.6× slower and relax dLogL further below truth than
+`lean` — an efficiency question the recovery curves will settle.
+
+## Held back (pending validation, not yet committed)
+
+- `_stat_alignsubtree_mh_vs_exact.test.ts` STAT_NUM_ITER 100k→300k (pending the 300k run
+  clearing maxDev<0.03; math predicts ~0.018).
+- `diag-as-reject-decompose.ts` size-stratification (await-fixed; one report line needs a
+  confirming re-run — an earlier log showed an anomalous `size=0` bucket).
