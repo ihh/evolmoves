@@ -487,7 +487,7 @@ export async function runRecovery(config: RecoveryConfig): Promise<RecoveryResul
         const nodeNameArr: string[] = [];
         for (const [n, name] of nodeName.nodeToName) nodeNameArr[n] = name;
         const truthNewick = treeToNewick(tree, branchLength, nodeNameArr, rootNode);
-        const truthLL = logL(truthHistory);
+        const truthLL = await logL(truthHistory);   // logL is async (async rollup)
         const seqLens = Array.from(truthHistory.seqLen.entries())
             .filter(([n]) => {
                 // leaves only
