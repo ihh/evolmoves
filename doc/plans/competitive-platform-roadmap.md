@@ -59,6 +59,73 @@ explicit.
 
 ---
 
+## 0bis. Progress as of 2026-06-10
+
+The §0 "Where we start" snapshot above is dated; the table below is the
+audited current state per a code+memory pass on 2026-06-10.  Status
+codes: ✓ done, ~ partial, ✗ not started.
+
+| Phase | Sub-item | Status | Evidence |
+|---|---|---|---|
+| F1.1 | NEXUS reader | ✓ | `ts/io/nexus.ts` (TAXA, DATA/CHARACTERS, TREES+TRANSLATE+metadata, CHARSET); `io-nexus.test.ts`. |
+| F1.1 | BEAST XML import (partial) | ✓ | `ts/io/beast-xml.ts` covers the BEAST-tutorial taxa/alignment/subst/site/clock shape; `io-beast-xml.test.ts`. |
+| F1.1 | Newick + BEAST `[&…]` metadata | ✓ | `ts/io/newick-meta.ts`; `io-newick-meta.test.ts`. |
+| F1.1 | FASTA | ✓ | CLI `parseFasta` in `ts/cli/evolmoves.ts`. |
+| F1.2 | Tracer `.log` writer | ✓ | `renderBeastLog` in `ts/io/writers.ts`. |
+| F1.2 | TreeAnnotator `.trees` | ✓ | `renderTreeAnnotatorNexus`. |
+| F1.2 | BAli-Phy MAP alignment + reliability side-car | ✓ | `renderBaliPhyMAP`. |
+| F1.2 | MrBayes `.t` / `.p` | ✓ | `renderMrBayesT`, `renderMrBayesP`. |
+| F1.3 | Silent-failure elimination | ✓ | Forward-density underflow guard (`4ed688f`); `displaceHistory` async no-op fix (`38b9259`); recovery + SBC stale-key fixes (`afcdc26`, `20c79ef`, `db3de6d`); strict-moves + `errorCounts`. |
+| F1.3 | Single config-file + `evolmoves rerun config.yaml` + `manifest.json` | ✗ | CLI has no subcommand structure, no rerun verb, no manifest write. |
+| F1.3 | Seed-swept replicates as first-class CLI mode | ✗ | Done in experiments harnesses; not surfaced as CLI flag. |
+| F1.4 | ESS, R̂, autocorrelation, ASDSF, alignment-trace ESS | ✓ | `diagnostics.ts` (`effectiveSampleSize`, `rHat`, `autocorrelation`, `averageStdDevSplitFrequencies`, `alignmentTraceESS`). |
+| F1.4 | Multivariate R̂ (Vats-Knudson 2021) | ✓ | `vatsKnudsonRHat`, `lugsailBatchMeansVariance`, `lugsailESS` in `diagnostics.ts`. |
+| F1.4 | Auto burn-in (Geweke) | ✓ | `geweke`, `autoBurnIn`, `convergenceReport` in `diagnostics.ts`. |
+| F1.4 | Topology-trace ESS | ✓ | `topologyTraceESS`, `distanceTraceESS`. |
+| F1.5 | TKF92 oracle harness + 4-leaf SBC | ✓ | bl-saturation closure 2026-06-04; M3 mixing investigation now resolved (AlignSubtree 42-45 %, alignNode 30 % per `overnight-2026-06-10-status.md`). |
+| F1.5 | GTR oracle case | ✗ | No `*gtr*` fixture; depends on F2.1. |
+| F2.1 | GTR for DNA (Dirichlet exchange + freq ops) | ✗ | `DenseRateMatrix` supports non-uniform π; no GTR parameter-sampling moves. |
+| F2.2 | Protein matrices (LG, JTT, WAG, Dayhoff, mtREV24, HIVb, HIVw) | ✓ | `ts/io/protein-matrices.ts` + `applyEmpiricalFrequencies` for `+F` variants. |
+| F2.3 | Codon models (M0/M1a/M2a/branch-site) | ✗ | — |
+| F2.4 | +Γ rate categories, +I | ✗ | — |
+| F2.5 | CAT (PhyloBayes-style) | ✗ | — |
+| F2.6 | Partitioned models | ✗ | — |
+| F2.7 | ModelFinder-style sweep | ✗ | — |
+| F3 | Time-trees, relaxed clock, FBD/Yule/birth-death, calibration, tip-dating | ✗ | No `treepriors/`, `clock/`, `calibration.ts`, `timetree.ts`. |
+| F4.1 | MCC tree (TreeAnnotator-equivalent) | ✓ | `ts/postproc/mcc.ts` (`maximumCladeCredibility`, `mccToNewick` with BEAST `[&prob=…]`); `postproc-mcc.test.ts`. |
+| F4.2 | Consensus MSA with per-column reliability | ✓ | `ts/consensus.ts` is a DAG-MEA decoder (Herman, Novák, Lyngsø, Szabó, Miklós & Hein 2015, *BMC Bioinformatics* 16:108, DOI 10.1186/s12859-015-0516-1) generalising the pairwise MEA decoder of Holmes & Durbin (1998, *J Comput Biol* 5(3): 493–504, DOI 10.1089/cmb.1998.5.493). Plus `ts/fsa/*` = full FSA-style pipeline (BioNJ + Fitch + pair-FB + AMAP + derivatives). |
+| F4.3 | Posterior-predictive checks | ✓ | `ts/postproc/posterior-predictive.ts` — 7 default summary stats, two-sided Bayesian p-values, TSV + static HTML; `postproc-posterior-predictive.test.ts`. |
+| F4.4 | Stepping-stone marginal-likelihood | ✗ | Replica-exchange / power-posterior infra exists; estimator not wired. |
+| F4.5 | Cross-tool benchmark suite (Snakemake) | ✗ | — |
+| F4.6 | Checkpoint/resume (runner infra) | ✓ | `runOrResumeMCMC` + periodic checkpoint / death-snapshot in `mcmc-runner.ts`. |
+| F4.6 | CLI surface for checkpoint/resume | ~ | Infra exists; CLI flag wiring not yet verified end-to-end. |
+| F5.1 | WGSL SMIDE Forward (strip / xodds / logmatch / reverse) | ✓ | `webgpu/kernels/wgsl/smide_*.wgsl`; production default for SMIDE per `project_rust_port_initial_2026_06_04.md`. |
+| F5.1 | WGSL Felsenstein + gap-block + prefix-scan | ✗ | Deferred to issue #160. |
+| F5.2 | Rust→WASM SMIDE + Felsenstein column + PSWM | ✓ | Production WASM defaults; same memory pointer. |
+| F5.2 | Rust→WASM remaining kernels (triad gap, triad forward) | ~ | Triad-gap retired entirely in PG Pass-2 (`fbd0f9e`/`56464b5`); only SMIDE + Felsenstein survive. |
+| F5.3 | JAX port | ✗ | Deferred per project-local tier hierarchy (`project_tier_hierarchy_override.md`). |
+| F5.4 | BEAGLE opt-in backend | ✗ | Decision point §10.2 unresolved. |
+| F5.5 | Plugin-system architecture (`LogTargetTerm`, `ChainState`, `applyHistoryProposedHooks`) | ✓ | `ts/priors.ts` — typed interface, hook helper, codec registry sketch; first concrete term `exponentialBranchLengthPrior`. |
+| F5.5 | Wire `onHistoryProposed` into the runner | ✗ | FORWARD-COMPAT INJECTION POINT comment at `ts/mcmc.ts:1273`; no live call site. Unblocks F3.4. |
+| F5.5 | BEAST XML → plugin importer | ✗ | — |
+| F5.5 | Worked third-party plugin example (Ka/Ks) | ✗ | — |
+| F5.6 | Adaptive operator scaling (Atchadé-Roberts-Rosenthal) | ~ | Replica-swap targets 0.234 already adopted; per-operator step-size adaptation not generalised. |
+| F5.7 | Auto-tune operator weights | ~ | M3 hyperparameter screen in flight on Lambda + Ada boxes (`doc/ada-m3-kickoff.md`, `doc/findings/m3-stage1-screen.md`); 9 PB factors × 4 fixtures. |
+| F5.8 | IUPAC ambiguity + missing data | ? | Not audited this pass. |
+| F5.9 | Codon-aware frame-preserving indels | ✗ | Ties to F2.3. |
+| F6 | GUI / docs / validation campaigns | ✗ | — |
+
+**Roll-up.**  Shipped: F1.1, F1.2, F1.4, F4.1, F4.2, F4.3, F4.6 runner-side, F5.1 SMIDE, F5.2 SMIDE + Felsenstein, F2.2 (protein); plus the F5.5 plugin architecture stubbed.  In progress: F5.7 (M3 screen).  Highest-leverage residual NEXT items, ranked by leverage-per-PM:
+
+1. **Wire the F5.5 `onHistoryProposed` hook into the runner** — the architecture is paid for and the injection point is already marked in `mcmc.ts:1273`.  Unblocks F3.4 relaxed clock as the first non-trivial user; closes the F5.5 contract before any external plugin author touches it.
+2. **F4.4 stepping-stone marginal-likelihood estimator** — replica-exchange power-posterior infra already exists; need the estimator + bootstrap SE on top, then Bayes-factor output.  One of the loudest user asks on the BEAST/MrBayes side.
+3. **F2.1 GTR for DNA (parameter-sampling moves)** — `DenseRateMatrix` already takes non-uniform π; gap is Dirichlet operators on exchangeabilities + frequencies as `LogTargetTerm`s.  Unblocks F1.5 GTR oracle case and the whole DNA-side adoption story.
+4. **F1.3 CLI consolidation** (single `config.yaml` convention, `evolmoves rerun`, `manifest.json` with git sha + tool version, `--replicates 8 --seed-base ...`) — small, high adoption-leverage.
+
+The Phases F2.3 (codon), F2.5 (CAT), F2.6 (partitions), F3 (time-trees + relaxed clock), F6 (GUI / docs / validation) remain at zero progress and dominate the residual PM count.
+
+---
+
 ## 1. Phase overview
 
 Five phases, sequential but with internal parallelism between the
@@ -396,15 +463,29 @@ makes the alignment posterior a first-class object; a consensus
 alignment with calibrated per-column reliability is something
 BEAST literally cannot produce. Two streams to support:
 
-- **(a) MEA / sequence-annealing consensus** (Schwartz & Pachter
-  2007, *Bioinformatics* 23(2): e24–e29): greedy MSA built
-  match-pair by match-pair, accepting merges that increase
-  expected accuracy (= sum over posterior pair-probabilities).
-  Inputs: per-pair match-posteriors from our chain.
+- **(a) DAG-MEA consensus** (Herman, Novák, Lyngsø, Szabó,
+  Miklós & Hein 2015, *BMC Bioinformatics* 16:108, DOI
+  10.1186/s12859-015-0516-1, generalising the pairwise MEA
+  decoder of Holmes & Durbin 1998, *J Comput Biol* 5(3):
+  493–504, DOI 10.1089/cmb.1998.5.493): for K posterior-sampled
+  MSAs, build a column-DAG (columns merged by residue-mapping
+  equivalence, edges from sampled column adjacencies), run the
+  longest-weighted-path DP over weights = posterior column
+  frequencies, traceback yields the consensus MSA with per-column
+  reliability ∈ [0, 1] as the node weight.  **SHIPPED** at
+  `ts/consensus.ts` (`buildColumnDAG`, `decodeConsensus`,
+  `decodeMEA`).  The 2-leaf reduction recovers the Holmes &
+  Durbin (1998) pairwise grid recursion exactly.
 - **(b) MAP/consensus alignment with annotated reliability**
   (FSA, Bradley et al. 2009, *PLOS Computational Biology* 5(5):
   e1000392): MAP column at each position plus its posterior
-  probability; output FASTA + side-car TSV/GFF.
+  probability; output FASTA + side-car TSV/GFF.  Not yet
+  shipped — and per `feedback_no_invented_algorithm_variants.md`,
+  do NOT manufacture a "MAP via log-product of MEA weights" shim
+  and attribute it to Bradley et al.; the published FSA method
+  is computed offline from per-pair posteriors (the machinery
+  `ts/fsa/pair_posteriors.ts` already supplies) and should be
+  implemented as such or skipped.
 
 Both computable offline from a chain trace; exposed as
 `evolmoves consensus-alignment trace.stk --method {mea,map}`.
@@ -414,8 +495,10 @@ Both computable offline from a chain trace; exposed as
 joint-inference consensus; Lunter, Miklós, Drummond, Jensen &
 Hein 2005 ("Bayesian coestimation of phylogeny and sequence
 alignment", *BMC Bioinformatics* 6:83) for the canonical
-Bayesian-coestimation framing; Bradley et al. 2009 for the
-per-column-reliability convention.
+Bayesian-coestimation framing; Herman et al. 2015 and Holmes &
+Durbin 1998 for the DAG-MEA decoder actually shipped at
+`ts/consensus.ts`; Bradley et al. 2009 for the per-column-
+reliability convention.
 
 ### F4.3 Posterior-predictive checks (S, extends `experimental-plan.md` §3.3)
 Draw `K = 100–1000` posterior histories; simulate forward from
@@ -1376,7 +1459,8 @@ been confirmed to exist; only the supporting-quote step remains.
 |---|---|
 | `NovakEtAl2008` | Novák, Miklós, Lyngsø, Hein 2008, *Bioinformatics* 24(20): 2403–2404, "StatAlign". |
 | `LunterEtAl2005` | Lunter, Miklós, Drummond, Jensen, Hein 2005, *BMC Bioinformatics* 6:83, "Bayesian coestimation of phylogeny and sequence alignment". |
-| `SchwartzPachter2007` | Schwartz & Pachter 2007, *Bioinformatics* 23(2): e24–e29, "Multiple alignment by sequence annealing". |
+| `HermanEtAl2015` | Herman, Novák, Lyngsø, Szabó, Miklós & Hein 2015, *BMC Bioinformatics* 16:108 (DOI 10.1186/s12859-015-0516-1), "Efficient representation of uncertainty in multiple sequence alignments using directed acyclic graphs". |
+| `HolmesDurbin1998` | Holmes & Durbin 1998, *J Comput Biol* 5(3): 493–504 (DOI 10.1089/cmb.1998.5.493), "Dynamic programming alignment accuracy". |
 | `BradleyEtAl2009` | Bradley et al. 2009, *PLOS Computational Biology* 5(5): e1000392, "Fast statistical alignment". |
 | `AyresEtAl2012` | Ayres et al. 2012, *Systematic Biology* 61(1): 170–173, "BEAGLE". |
 | `XieEtAl2011` | Xie, Lewis, Fan, Kuo, Chen 2011, *Systematic Biology* 60(2): 150–160, "Improving marginal likelihood estimation". |
