@@ -31,7 +31,7 @@ import { NodeNameMap } from '../msa';
 import { History, BuildMSA } from '../history';
 import { Sequence } from '../sequence';
 import { TKF92Params, tkf92MarginalLengthLogProb } from '../tkf';
-import { makeTKFLogLikelihood } from '../mcmc';
+import { makeTKFLogLikelihoodComponents } from '../mcmc';
 import {
     MCMCMoveWeights,
 } from '../mcmc-runner';
@@ -63,6 +63,23 @@ export interface TopologyChoice {
 export type Scalar = (h: History) => Real;
 
 /**
+ * Sync joint log-likelihood scalar for SBC ranking.
+ *
+ * `makeTKFLogLikelihood` is async (async rollup) and CANNOT be used as a sync
+ * `Scalar`: passed directly it returns a `Promise`, and the rank loop's
+ * `Number.isFinite(truthValue)` guard then silently SKIPS it — emptying the
+ * `logLikelihood` rank histogram, which is the primary SBC metric (so a
+ * post-rollup SBC run reports nothing for logL).  `makeTKFLogLikelihoodComponents`
+ * forces T=1 and returns the joint logL components; their sum IS the untempered
+ * joint logL == the old sync `makeTKFLogLikelihood` value at T=1 (the temperature
+ * SBC samples at), and stays synchronous.
+ */
+function jointLogLScalar(params: TKF92Params): Scalar {
+    const comp = makeTKFLogLikelihoodComponents(params);
+    return (h: History) => { const c = comp(h); return c.logIndel + c.logSub; };
+}
+
+/**
  * Default scalar set: just the joint log-likelihood at the true
  * params.  Discrete scalars (sequence length, MSA column count) and
  * even ratio-based "continuous" scalars (e.g.\ pairwise identity)
@@ -77,7 +94,7 @@ export type Scalar = (h: History) => Real;
  * informative.
  */
 export function defaultScalars(params: TKF92Params): Record<string, Scalar> {
-    const logL = makeTKFLogLikelihood(params);
+    const logL = jointLogLScalar(params);
     return { logLikelihood: logL };
 }
 
@@ -155,7 +172,7 @@ export function nullLeavesLogProb(h: History, params: TKF92Params): Real {
 
 export function fullSBCScalars(params: TKF92Params): Record<string, Scalar> {
     const rich = richScalars(params);
-    const logL = makeTKFLogLikelihood(params);
+    const logL = jointLogLScalar(params);
     return {
         ...rich,
         /** Per-truth signal diagnostic: log-odds of the truth history
@@ -202,7 +219,7 @@ export function fullSBCScalars(params: TKF92Params): Record<string, Scalar> {
 }
 
 export function richScalars(params: TKF92Params): Record<string, Scalar> {
-    const logL = makeTKFLogLikelihood(params);
+    const logL = jointLogLScalar(params);
     return {
         logLikelihood: logL,
         meanPairwiseIdentity: (h: History) => {
@@ -453,7 +470,7 @@ export function makeTruthSummary(
     rootNode: Node,
     params: TKF92Params,
 ): TruthSummary {
-    const logL = makeTKFLogLikelihood(params)(history);
+    const logL = jointLogLScalar(params)(history);
     const nullL = nullLeavesLogProb(history, params);
     return {
         replicate, truthSeed, mcmcSeed, topologyIndex,
