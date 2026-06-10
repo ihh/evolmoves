@@ -20,7 +20,7 @@ import {
 import { TKF92Params, TKF92IndelParams, TKF92JointPairHMM } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { Alphabet, createDummyAlphabetMapping, Sequence } from '../sequence';
-import { parseNewick } from '../tree';
+import { parseNewick, parseBranch } from '../tree';
 import { History, isValidHistory } from '../history';
 import { makeTKFLogLikelihood } from '../mcmc';
 import { historyToCigarTree } from '../cigartree';
@@ -368,7 +368,7 @@ describe('SimulateHistory', () => {
         for (const bk of history.tree) {
             const align = (history.pairwise as { get: (m: number, n: number) => unknown }).get;
             // Iterate the canonical branch, reusing makeBranchKey ordering.
-            const [u, v] = bk.split(',').map(Number);
+            const [u, v] = parseBranch(bk);
             const a = (history.pairwise as unknown as { get(m: number, n: number): { getPairs(): [number, number][] } | undefined }).get(u, v);
             expect(a).toBeDefined();
             const Lu = history.seqLen.get(u)!;

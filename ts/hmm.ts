@@ -3,6 +3,7 @@ import { Alphabet, SymIndex, SeqPos, SeqLen } from './sequence';
 import { hypergeom2F1, logHypergeom2F1, logSumExp } from './mathutil';
 import { PairwiseAlignment } from './pairalign';
 import { LogProfile } from './felsenstein';
+export type { LogProfile } from './felsenstein';
 
 /**
  * Enumeration for Pair HMM state types.

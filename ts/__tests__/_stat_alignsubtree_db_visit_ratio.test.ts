@@ -26,7 +26,7 @@ import { DenseRateMatrix } from '../submat';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { parseTreeAndMSA, History, isValidHistory } from '../history';
 import { AlignSubtree, SampleSubtree, makeTKFLogLikelihood } from '../mcmc';
-import { GetTreeNodes } from '../tree';
+import { GetTreeNodes, parseBranch } from '../tree';
 import { mersenneTwisterRNG } from '../rng';
 
 const FIXTURE_ROOT = path.join(__dirname, '..', '..', 'experiments', 'oracle', 'fixtures', 'cases');
@@ -45,7 +45,7 @@ function historyKey(h: History): string {
     const tb = [...h.tree].sort();
     const pw: string[] = [];
     for (const bk of tb) {
-        const [a, b] = bk.split(',').map(Number);
+        const [a, b] = parseBranch(bk);
         const p = h.pairwise.get(a, b);
         if (!p) continue;
         pw.push(`${bk}:${p.getPairs().map(pp => `${pp[0]}-${pp[1]}`).join(';')}`);

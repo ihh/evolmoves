@@ -12,7 +12,7 @@ import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { parseTreeAndMSA } from '../history';
-import { makeBranchKey } from '../tree';
+import { makeBranchKey, BranchKey } from '../tree';
 import { mersenneTwisterRNG } from '../rng';
 import { SamplePaths, SampleMidpoint, logSampledMidpointPathProb } from '../mcmc';
 import { SmideStatePath } from '../smide';
@@ -52,7 +52,7 @@ describe('SampleMidpoint Q-consistency, balanced vs unbalanced', () => {
         ]), alphabet).history;
         const L = h.nodeName.nameToNode.get('r')!;    // R = "l" in SampleMidpoint
         const N_NODE = h.nodeName.nameToNode.get('a')!; // A = "n" in SampleMidpoint
-        const phi_ln_subtree = new Set<string>([makeBranchKey(L, N_NODE)]);
+        const phi_ln_subtree = new Set<BranchKey>([makeBranchKey(L, N_NODE)]);
         const [pathSample] = SamplePaths(mersenneTwisterRNG(700000 + r_seq.length * 17 + a_seq.length), phi_ln_subtree, L, h, params);
         const phi_ln = pathSample.get(L, N_NODE)!;
         const t_lm = t_rm;  // alias for clarity below

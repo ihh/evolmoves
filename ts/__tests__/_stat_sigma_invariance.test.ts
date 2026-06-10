@@ -36,7 +36,7 @@ import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { parseTreeAndMSA } from '../history';
-import { makeBranchKey } from '../tree';
+import { makeBranchKey, BranchKey } from '../tree';
 import { mersenneTwisterRNG } from '../rng';
 import { SmideStateIndex, ComposeSmideStatePaths, SmideStatePath } from '../smide';
 import { SamplePaths, SampleMidpoint } from '../mcmc';
@@ -88,7 +88,7 @@ describe('σ-invariance: phi_ln preserved by SampleMidpoint+Compose', () => {
         // Sample a phi_ln on (r, a) — this is the "fixed input" to
         // SampleMidpoint, analogous to phi_ln stored in splits[i].
         const branchKey = makeBranchKey(r, a);
-        const subtree = new Set<string>([branchKey]);
+        const subtree = new Set<BranchKey>([branchKey]);
         const sampleRng = mersenneTwisterRNG(12345);
         const [paths] = SamplePaths(sampleRng, subtree, r, h, params);
         const phi_ln_orig = paths.get(r, a)!;

@@ -17,7 +17,7 @@ import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping, Alphabet } from '../sequence';
 import { mersenneTwisterRNG } from '../rng';
-import { SubtreeBranches, serializeBranchKey } from '../tree';
+import { SubtreeBranches, serializeBranchKey, BranchKey } from '../tree';
 
 function dnaParams(lambda: number, mu: number, r: number, alphabet: Alphabet): TKF92Params {
     const mapping = createDummyAlphabetMapping(alphabet);
@@ -54,7 +54,7 @@ describe('SamplePaths sampler vs logSampledPathsProb density', () => {
         const params = dnaParams(c.params['insRate'], c.params['delRate'], c.params['r'], alphabet);
 
         // Fix a (subtree, rootNode).  Use all 4 branches, rootNode=R=4.
-        const allBranches: Set<string> = new Set(h0.tree);
+        const allBranches: Set<BranchKey> = new Set(h0.tree);
         const nodesInSubtree: Set<number> = new Set([0, 1, 2, 3, 4]);
         const subtree = SubtreeBranches(nodesInSubtree, h0.tree);
         const rootNode = 4;

@@ -159,7 +159,6 @@ describe('DB diagnostic for mixed-move chain (production config)', () => {
             burnIn: 5000,
             logScaleBound: 0.5,
             progressInterval: 5000,
-            progressLabel: '_stat_db_mixed_moves',
             ...statCheckpointConfig('_stat_db_mixed_moves', alphabet, numIter),
         });
 

@@ -61,7 +61,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import {
     History, BuildMSA, parseTreeAndMSA, isValidHistory,
 } from '../history';
-import { GetTreeNodes, makeBranchKey } from '../tree';
+import { GetTreeNodes, makeBranchKey, BranchKey } from '../tree';
 import { logPathTransProb, logPairAlignGapProb, StripPath } from '../hmm';
 import {
     SmideStatePath, SmideStateIndex,
@@ -452,7 +452,7 @@ describe('Kernel proposal-density checks', () => {
         const A = a;
         const P = r;
         const branchKey = makeBranchKey(P, A);
-        const subtree = new Set<string>([branchKey]);
+        const subtree = new Set<BranchKey>([branchKey]);
 
         const N = 30000;
         const empirical = new Map<string, number>();
@@ -565,7 +565,7 @@ describe('Kernel proposal-density checks', () => {
         const P = h_source.nodeName.nameToNode.get('a')!;  // descendant of the (r, a) branch (treated as "n")
         const t_ln = h_source.branchLength.get(makeBranchKey(R, P))!;
         // Sample one specific phi_ln to use as fixed input.
-        const phi_ln_subtree = new Set<string>([makeBranchKey(R, P)]);
+        const phi_ln_subtree = new Set<BranchKey>([makeBranchKey(R, P)]);
         const [pathSample] = SamplePaths(mersenneTwisterRNG(700000), phi_ln_subtree, R, h_source, params);
         const phi_ln = pathSample.get(R, P)!;
         // Pick t_lm = half of t_ln; m gets a fresh node index.

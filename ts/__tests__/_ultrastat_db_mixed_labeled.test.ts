@@ -148,7 +148,6 @@ describe('Mixed-move DB with per-move-type labeling', () => {
             logScaleBound: 0.5,
             recordPerIter: true,
             progressInterval: 5000,
-            progressLabel: '_ultrastat_db_mixed_labeled',
             ...statCheckpointConfig('_ultrastat_db_mixed_labeled', alphabet, numIter),
         });
 
