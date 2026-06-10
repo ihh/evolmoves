@@ -62,13 +62,15 @@ export const BRANCH_SLIDE_PIVOT = 0.5;
  *   - logScaleBound: 0.25 vs 1.0 — treeScale step size (acceptance vs reach).
  */
 export const FACTORS: Factor[] = [
-    { name: 'wAlign', desc: 'alignSubtree weight',        low: 0.5,  high: 4.0, kind: 'weight', weightOf: 'alignSubtree' },
-    { name: 'wPGA',   desc: 'pruneGraftAlign weight',     low: 0.25, high: 2.0, kind: 'weight', weightOf: 'pruneGraftAlign' },
-    { name: 'wPG',    desc: 'pruneGraft weight',          low: 0.25, high: 2.0, kind: 'weight', weightOf: 'pruneGraft' },
-    { name: 'wTS',    desc: 'treeScale weight',           low: 0.25, high: 2.0, kind: 'weight', weightOf: 'treeScale' },
-    { name: 'subExp', desc: 'subtreeExpansionProb',       low: 0.3,  high: 0.8, kind: 'subtreeExpansionProb' },
-    { name: 'band',   desc: 'bandWidth',                  low: 24,   high: 64,  kind: 'bandWidth' },
-    { name: 'logScl', desc: 'logScaleBound (treeScale A)', low: 0.25, high: 1.0, kind: 'logScaleBound' },
+    { name: 'wAlign',  desc: 'alignSubtree weight',         low: 0.5,  high: 4.0, kind: 'weight', weightOf: 'alignSubtree' },
+    { name: 'wBranch', desc: 'alignBranch weight (HB Gibbs)', low: 0.5, high: 4.0, kind: 'weight', weightOf: 'alignBranch' },
+    { name: 'wNode',   desc: 'alignNode weight (R-S)',      low: 0.5,  high: 4.0, kind: 'weight', weightOf: 'alignNode' },
+    { name: 'wPGA',    desc: 'pruneGraftAlign weight',      low: 0.25, high: 2.0, kind: 'weight', weightOf: 'pruneGraftAlign' },
+    { name: 'wPG',     desc: 'pruneGraft weight',           low: 0.25, high: 2.0, kind: 'weight', weightOf: 'pruneGraft' },
+    { name: 'wTS',     desc: 'treeScale weight',            low: 0.25, high: 2.0, kind: 'weight', weightOf: 'treeScale' },
+    { name: 'subExp',  desc: 'subtreeExpansionProb',        low: 0.2,  high: 0.8, kind: 'subtreeExpansionProb' },
+    { name: 'band',    desc: 'bandWidth',                   low: 24,   high: 64,  kind: 'bandWidth' },
+    { name: 'logScl',  desc: 'logScaleBound (treeScale A)', low: 0.25, high: 1.0, kind: 'logScaleBound' },
 ];
 
 // ----------------------------------------------------------------------------
@@ -186,6 +188,8 @@ export function buildConfigFromValues(
 ): RecoveryConfig {
     const moveWeights: MCMCMoveWeights = {
         alignSubtree: BRANCH_SLIDE_PIVOT,
+        alignBranch: BRANCH_SLIDE_PIVOT,
+        alignNode: BRANCH_SLIDE_PIVOT,
         pruneGraftAlign: BRANCH_SLIDE_PIVOT,
         pruneGraft: BRANCH_SLIDE_PIVOT,
         treeScale: BRANCH_SLIDE_PIVOT,
@@ -237,6 +241,8 @@ export function buildConfigFromValues(
  *  axes survive Stage 1).  Each spans the Stage-1 low→high range in ~4-5 steps. */
 export const GRID_LEVELS: Record<string, number[]> = {
     wAlign: [0.5, 1.0, 2.0, 4.0],
+    wBranch: [0.5, 1.0, 2.0, 4.0],
+    wNode:  [0.5, 1.0, 2.0, 4.0],
     wPGA:   [0.25, 0.5, 1.0, 2.0],
     wPG:    [0.25, 0.5, 1.0, 2.0],
     wTS:    [0.25, 0.5, 1.0, 2.0],
