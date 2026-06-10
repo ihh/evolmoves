@@ -127,6 +127,10 @@ export const TKF92_SLOT_SPECS = {
         kind: 'RealArray',
         doc: 'IID discretized-Γ rate mixture: number of rate categories K (length-1 RealArray, integer-valued).  Fixed for the chain.  MUST be paired with `rates.gammaAlpha`.',
     },
+    'rates.invariantFraction': {
+        kind: 'RealArray',
+        doc: 'Fraction of columns that are invariable (zero-rate class): scalar p_inv ∈ [0, 1) (length-1 RealArray).  When present, the Q matrix is augmented with a zero-rate block at weight p_inv; the remaining (1 - p_inv) is distributed across the Γ rate classes if `rates.gammaAlpha` is also set, or assigned to the single standard-rate block otherwise.  This is the +I (invariable-sites) class of standard phylogenetic Bayesian inference; combines cleanly with +Γ as +Γ+I.',
+    },
 } as const satisfies Record<string, TKF92SlotSpec>;
 
 /** Type of a canonical TKF92 slot name; useful for term authors who want
@@ -236,51 +240,106 @@ export function tkf92ParamsFromState(
         );
     }
 
-    // IID discretized-Γ rate mixture: Q ← BlockyRateMatrix of K
-    // rate-scaled copies of the (post-GTR) base Q, weights = 1/K
-    // (uniform per-category rate prior).
+    // Rate-mixture fold: composes +Γ (Yang 1994 IID discretized-Γ) and
+    // +I (invariable-sites class) on the (post-GTR) base Q.  When either
+    // slot family is present, the resulting Q is a BlockyRateMatrix with
+    // one block per rate class:
+    //
+    //   • +Γ alone: K Γ-quantile blocks with uniform weights 1/K.
+    //   • +I alone: invariant block at weight p_inv, single base-rate
+    //     block at weight 1 − p_inv.
+    //   • +Γ+I: invariant block at p_inv, K Γ-quantile blocks each at
+    //     weight (1 − p_inv)/K.
+    //   • Neither slot: no-op (returns the post-GTR p by identity for
+    //     legacy/non-mixture chains).
+    //
+    // Invariant block: a zero-rate DenseRateMatrix (no substitutions over
+    // any branch length), inheriting the base alphabet mapping and
+    // equilibrium freqs.  The Felsenstein column DP under this block
+    // gives π_x at the root for the unique residue x shared by all
+    // leaves, or −∞ if any leaf differs (the invariant-class likelihood
+    // contribution to the marginal column likelihood).
     const gAlphaSlot = extra.get('rates.gammaAlpha');
     const gKSlot = extra.get('rates.gammaK');
-    if (gAlphaSlot && gKSlot) {
-        const alpha = (gAlphaSlot.value as Real[])[0];
-        const Kfloat = (gKSlot.value as Real[])[0];
-        const K = Math.round(Kfloat);
-        if (!(K >= 1) || Math.abs(K - Kfloat) > 1e-9) {
-            throw new Error(
-                `rates.gammaK must be a positive integer-valued RealArray of length 1, got ${Kfloat}`,
-            );
-        }
-        if (!(alpha > 0) || !Number.isFinite(alpha)) {
-            throw new Error(`rates.gammaAlpha must be positive finite, got ${alpha}`);
-        }
-        if (K > 1) {
-            // Lazy-import to avoid pulling the Γ-rate machinery into chains
-            // that don't use it; the require call resolves at first invocation.
-            // eslint-disable-next-line @typescript-eslint/no-require-imports
-            const { yangGammaRates } = require('./substmodels/gamma') as typeof import('./substmodels/gamma');
-            const rates = yangGammaRates(K, alpha);
-            // Base Q must be DenseRateMatrix for rate scaling — composition
-            // over an already-blocky Q (e.g. Γ + CAT) is a v2 feature.
-            if (!(p.sub instanceof DenseRateMatrix)) {
-                throw new Error(
-                    'IID Γ rate mixture currently requires baseParams.sub (after GTR overlay) to be a DenseRateMatrix; ' +
-                    'composition over an existing BlockyRateMatrix is not yet supported.',
-                );
-            }
-            const blocks = rates.map(r => scaleDenseRateMatrix(p.sub as DenseRateMatrix, r));
-            const weights = new Array(K).fill(1 / K);
-            p = { ...p, sub: new BlockyRateMatrix(blocks, weights) };
-        }
-        // K == 1 ⇒ degenerate single-rate mixture, no-op.
-    } else if (gAlphaSlot || gKSlot) {
+    const pInvSlot = extra.get('rates.invariantFraction');
+    if ((gAlphaSlot && !gKSlot) || (!gAlphaSlot && gKSlot)) {
         throw new Error(
             'IID Γ rate mixture canonical slot present without its mate: ' +
             (gAlphaSlot ? '`rates.gammaAlpha` present without `rates.gammaK`' :
                           '`rates.gammaK` present without `rates.gammaAlpha`'),
         );
     }
+    if (gAlphaSlot || pInvSlot) {
+        // Decode +Γ.
+        let gammaRates: Real[] = [1.0];
+        let K = 1;
+        if (gAlphaSlot && gKSlot) {
+            const alpha = (gAlphaSlot.value as Real[])[0];
+            const Kfloat = (gKSlot.value as Real[])[0];
+            K = Math.round(Kfloat);
+            if (!(K >= 1) || Math.abs(K - Kfloat) > 1e-9) {
+                throw new Error(
+                    `rates.gammaK must be a positive integer-valued RealArray of length 1, got ${Kfloat}`,
+                );
+            }
+            if (!(alpha > 0) || !Number.isFinite(alpha)) {
+                throw new Error(`rates.gammaAlpha must be positive finite, got ${alpha}`);
+            }
+            if (K > 1) {
+                // eslint-disable-next-line @typescript-eslint/no-require-imports
+                const { yangGammaRates } = require('./substmodels/gamma') as typeof import('./substmodels/gamma');
+                gammaRates = yangGammaRates(K, alpha);
+            }
+        }
+        // Decode +I.
+        let pInv = 0;
+        if (pInvSlot) {
+            pInv = (pInvSlot.value as Real[])[0];
+            if (!(pInv >= 0 && pInv < 1) || !Number.isFinite(pInv)) {
+                throw new Error(
+                    `rates.invariantFraction must be in [0, 1), got ${pInv}`,
+                );
+            }
+        }
+        // Bail out for the degenerate single-rate no-mixture case.
+        const isPureGammaK1 = K === 1 && !pInvSlot;
+        if (isPureGammaK1) return p;
+        // Base Q must be DenseRateMatrix for rate scaling.
+        if (!(p.sub instanceof DenseRateMatrix)) {
+            throw new Error(
+                'Rate mixture (+Γ / +I) requires baseParams.sub (after GTR overlay) to be a DenseRateMatrix; ' +
+                'composition over an existing BlockyRateMatrix is not yet supported.',
+            );
+        }
+        const blocks: DenseRateMatrix[] = [];
+        const weights: Real[] = [];
+        if (pInvSlot) {
+            blocks.push(buildZeroRateMatrix(p.sub));
+            weights.push(pInv);
+        }
+        const perGammaWeight = (1 - pInv) / gammaRates.length;
+        for (const r of gammaRates) {
+            blocks.push(scaleDenseRateMatrix(p.sub as DenseRateMatrix, r));
+            weights.push(perGammaWeight);
+        }
+        p = { ...p, sub: new BlockyRateMatrix(blocks, weights) };
+    }
 
     return p;
+}
+
+/** Build a zero-rate `DenseRateMatrix` (no substitutions over any
+ *  branch length) inheriting `baseDense`'s alphabet mapping and
+ *  equilibrium frequencies.  Used by the +I (invariable-sites) class
+ *  of the rate-mixture fold. */
+function buildZeroRateMatrix(baseDense: DenseRateMatrix): DenseRateMatrix {
+    const mapping = baseDense.getAlphabetMapping();
+    const eqm = baseDense.getEqmProbs();
+    // Off-diagonals default to 0 in the constructor; setNegativeDiagonal
+    // then makes the diagonal 0 (row sum is already 0).
+    const zero = new DenseRateMatrix(mapping, eqm);
+    zero.setNegativeDiagonal();
+    return zero;
 }
 
 /** Resolves the effective substitution-side temperature from a TKF92Params
