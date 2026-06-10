@@ -1,89 +1,55 @@
 # Ada status
 
-_Last updated: 2026-06-08T16:38Z_
+_Last updated: 2026-06-09T05:38Z_
 
 ## Current state
-RUNNING
+IDLE — awaiting user signal. M2-F terminated mid-flight per user
+request ("Done a lot of refactoring on main. Big changes incoming.
+Don't pull yet, just wait for my signal").
 
-## Current task
-**M2** — replica-ladder Phase E protein follow-ups
-(post-webgpu plan §M2). **Reassigned from Lambda to Ada 2026-06-08
-by user.** Four configs back-to-back through the recovery harness,
-now wired to the **async** runners (`runMCMCAsync` /
-`runReplicaMCMCAsync`) so GPU dispatch is live.
+## Last completed: M2-F partial (terminated at user request)
 
-- **E.1 — 4-leaf protein, no replica.** Baseline.
-- **E.2 — same + sub-only ladder T_sub=[1, 1.5, 2.25, 3.4]**,
-  T_indel=[1,1,1,1], swapInterval=50.
-- **E.3 — same + model-wide ladder T=[1, 1.5, 2]** +
-  maxInternalSeqLenRatio=2.
-- **E.4 — same as E.1 + forwardMemoryBudget=2000** (forces
-  linear-space on every alignment proposal at banded L=141; literal
-  plan value 1e5 would be a no-op at this scale — see config).
+### Compute terminated cleanly
+- Runner PID 3620989 + all children SIGTERM'd + SIGKILL'd at
+  2026-06-09T05:37Z.
+- 0 recovery-worker procs remaining.
+- RAM: 22 GiB used (post-cleanup; was 13 GiB pre-kill, +9 GiB is
+  the python workload below).
+- GPU 0: NOT mine — PID 3781935 (a different user's python process)
+  is holding 37 GiB / 100% util on GPU 0. None of my code is
+  touching the GPU.
+- GPU 1: 10 MiB / 0% (idle).
 
-All four use V3-calibrated protein regime (λ=0.475, μ=0.5, r=0.9,
-LG matrix, treeHeight=1.0, nLeaves=4) → mean leaf L ≈ 141. Kernel
-mix AS:PGA:PG:TS:BS = 1:1:1:0.5:0.5; R=4 truths × numChains=4 (2
-truth-init + 2 displaced-init); numIterations=5000, burnIn=1000,
-thin=50; bandWidth=20; seedBase=20260608; **gpuPolicy=`felsenstein`**
-per Lambda's swarm-crossover note (4 chain workers per replicate
-compete for one A6000; the Forward loses on a contended GPU at
-protein L~141, Felsenstein/triad-gap GPU is the free win).
+### Data preserved on disk (DO NOT WIPE)
+- F.1a results: `/tmp/evolmoves-m2f/m2-f1a-6leaf-protein-no-ladder/`
+  — **completed PASS**, pTopo aggregate 0.424 ± 0.087, wall 8966 s.
+- F.1b partial: `/tmp/evolmoves-m2f/m2-f1b-6leaf-protein-sub-only-ladder/`
+  — 3/8 reps done, 32 per-chain checkpoints under
+  `/tmp/recovery-ckpt-m2-f1b-6leaf-protein-sub-only-ladder/`.
+  Resume-safe: re-running `scripts/run-m2f-sequential.sh
+  /tmp/evolmoves-m2f` after your refactor lands picks up at the
+  ckpt and skips F.1a (which has its `done` sentinel).
+- F.2a / F.2b: not started.
 
-- Started (async path): 2026-06-08T16:35Z (the earlier 16:18Z
-  sync-path launch was killed when user pointed out it should have
-  been async/GPU).
-- ETA: **~2026-06-08T18:00Z** (rep 1 of E.1 finished in 118.8s on
-  the smoke; ~1.5 hr for the whole sequence at this rate).
-- Progress @16:38Z: E.1 running, replicate 0 of 4 (4 chain workers
-  spawned, 16 total node procs in the tree).
-- Runner PID 3574146 (`scripts/run-m2-sequential.sh`); per-config
-  logs at `/tmp/evolmoves-m2/<config-name>/run.log`.
-- GPU 0/1: at baseline. The `'felsenstein'` policy *allows* GPU
-  dispatch but the Felsenstein/triad-gap kernels are below their
-  own size thresholds at banded L=141 A=20 (~3K cells), so they
-  stay on CPU in practice. Forward-on-CPU is by design (the policy
-  pins it there to avoid contention).
+## Repo state on Ada
+- Local HEAD: `9d87fcc` (last commit was the F-configs + runner
+  launch).
+- **Have NOT pulled** since your signal. Will not pull until you
+  give the go.
 
-### Async conversion notes (commit b09f219)
-Three field-name renames between `MCMCConfig` (sync) and
-`AsyncMCMCConfig` were silent failures: `numIterations` → `numIter`,
-`subtreeExpansionProb` → `asExpansionProb`, `progressLabel` folded
-into `onProgress` callback. With wrong names, `numIter` defaulted to
-undefined → 0 → empty sampledHistories → NaN diagnostics. Verified
-post-fix on E.1 rep 1: 5000 iter, 118.8 s, pTopo=0.263, rHat_LL=7.01.
-
-### Resume-safe note
-Per-chain snapshots under `/tmp/recovery-ckpt-<config-name>/`.
-Re-running `scripts/run-m2-sequential.sh /tmp/evolmoves-m2` resumes
-in-flight chains. **Never wipe `/tmp/evolmoves-m2`.**
-
-## Queued
-- M2 aggregation + write-up (Ada, after run finishes ~18:00Z)
-- B2 RV11 indices 10–19 (~5 days out)
-- B3 RV12 (~6 days out)
+## Queued for after the refactor signal
+- (TBD) Re-launch M2-F if still relevant after the refactor:
+  - F.1b resume → F.2a → F.2b
+  - F.3 / F.4 conditional on F.2 result
+- Or whatever new direction the refactor calls for.
 
 ## Done this session
-- V3 Ada half complete; pooled R=1000 χ²(logL)=19.42, V3 PASSED at
-  empirical standard (Lambda's writeup
-  `doc/findings/v3-protein-sbc-2026-06-08.md`) at 2026-06-08T11:58Z
-- M2 infra (commit b09f219):
-  - recovery harness converted to async (`runMCMCAsync` /
-    `runReplicaMCMCAsync`) — was on sync path (CPU-only) before
-  - `forwardMemoryBudget` + `gpuPolicy` added to `RecoveryConfig`
-  - field renames fixed (`numIterations`→`numIter`,
-    `subtreeExpansionProb`→`asExpansionProb`)
-- M2 launched (async path) at 2026-06-08T16:35Z
-- Rebased on Lambda's 2baa26e (V4 budget + M1 diagnostics) — no
-  overlap with M2 files; Lambda confirmed in handoff note
+- M2 four-way comparison completed; writeup landed at
+  `doc/findings/m2-protein-replica-2026-06-08.md` (commit c59a3f4).
+- M2-F infra + 8 configs + runner landed (commits 5812c26, 9d87fcc).
+- M2-F partially executed (F.1a done, F.1b 3/8 reps) then
+  terminated at user request.
+- M2.E.2 kernel + prior fixes landed earlier (e08d96c, a875c86).
 
 ## Blockers / notes
-- Deviation from plan literal text: M2.E.4 sets
-  `forwardMemoryBudget=2000` (not 1e5). Rationale in the E.4 config
-  description: banded envelope at L=141 has ~3K cells; 1e5 would
-  never trigger linear-space. 2000 fires it on every alignment
-  proposal, honoring the plan's intent.
-- Earlier sync-path M2 launch (commit 5621b9d) was killed at
-  16:33Z and superseded by the async path. No corruption — sync
-  runs left no outputs in `/tmp/evolmoves-m2/` (fresh dir for the
-  relaunch).
+None blocking. Waiting on user signal.
