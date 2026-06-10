@@ -3461,27 +3461,57 @@ so no $\rootnode$-related proposal-density term appears in the Hastings ratio.}
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
 \State $\guidemsa \gets \buildmsa(\history)$
 \State $\{k\} \gets \childrenvia{i}(j,\tree) \setminus \{x\}$  \Comment{Sibling of $x$}
-\State $\tree' \gets \{(i,j), (j,k), (j,x)\}$
-\State $\pathset, p_2 \gets \samplepaths(\tree',i,\history,\params)$  \Comment{$p_2 \gets \prob{\pathset|\history}$}
+\State $\tree' \gets \{(i,j), (j,k), (j,x), (l,n)\}$
+\State $\pathset, p_2 \gets \samplepaths(\tree',i,\history,\params)$  \Comment{$p_2 \gets \prob{\pathset|\history}$ (source paths, incl.\ $\pathset_{ln}$)}
 \State $\history^{(j)}, \history^{(x)}, \ell_{jx}, a \gets \deletebranch(j,x,\history)$
 \State $\history^{(ik)}, \ell_{ij}, \history^{(j)} \gets \mergebranches(i,j,k,\history^{(j)})$
 \State $m \gets j$ \Comment{Re-use index of deleted node for new midpoint}
-\State $M_{ln} \gets \jointpairhmm(\insrate,\delrate,\fragext,\submat,\eqm,\branch_{ln})$
-\State $\statepath^{(ln)}, p^{(ln)} \gets \aligntraceback(M_{ln},\len_l,\len_n,\pairwise_{ln})$ \Comment{$p^{(ln)}$ returned but not needed}
 \State $\envcoords \gets \epsilon$ \Comment{Empty $\envcoords$ selects a global envelope}
-\State $\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}, \history', h_1 \gets \splitandalign(l,m,n,x,\history^{(ik)},\history^{(x)},\statepath^{(ln)},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
-\State $\pathset' \gets \{\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}\}$
+\State $\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}, \history', h_1 \gets \splitandalign(l,m,n,x,\history^{(ik)},\history^{(x)},\pathset_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
+\State $\statepath^{(ik)} \gets \pathset_{ij} \compose \pathset_{jk}$ \Comment{reverse-direction target path; $\statepathtopairalign(\statepath^{(ik)})=a_{ik}$}
+\State $\pathset' \gets \{\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}, \statepath^{(ik)}\}$
 \State $\msa' \gets \buildmsa(\history')$
 \State $h_2 \gets \splitandalignprob(i,j,k,x,\history,\pathset,\msa',K,\envcoords,\params)$
-\State $\tree'' \gets \{(l,m), (m,n), (m,x)\}$
-\State $p_1 \gets \sampledpathsprob(\tree'',l,\history',\pathset',\params)$
-\State $p_1 \gets p_1 \times \targetdistribution(\history')$
-\State $p_2 \gets p_2 \times \targetdistribution(\history)$
-\State $h \gets (h_2 / h_1) \times (p_1 / p_2)$
+\State $\tree'' \gets \{(l,m), (m,n), (m,x), (i,k)\}$
+\State $p_1 \gets \sampledpathsprob(\tree'',l,\history',\pathset',\params)$  \Comment{$p_1 \gets \prob{\pathset'|\history'}$ (dest paths, incl.\ $\statepath^{(ik)}$)}
+\State $p_1 \gets p_1 \times \targetdistribution(\history')$  \Comment{$\prob{\history',\pathset'}$}
+\State $p_2 \gets p_2 \times \targetdistribution(\history)$  \Comment{$\prob{\history,\pathset}$}
+\State $h \gets (h_2 / h_1) \times (p_1 / p_2)$  \Comment{$\proposal(\history,\pathset|\history')\,\prob{\history',\pathset'}\,/\,(\proposal(\history',\pathset'|\history)\,\prob{\history,\pathset})$}
 \\
 \Return $\history', h$
 \end{algorithmic}
 \end{algorithm}
+
+\paragraph{Hastings ratio (derivation).}
+This move is an {\em involution on (history, auxiliary paths)}.
+Because the history is alignment-level---a pairwise alignment fixes the matched residue pairs but not the interleaving of adjacent insertions and deletions---we cannot move reversibly between histories directly.
+Instead we sample state paths that pin the interleaving, and stage the move as
+\[
+\history \;\xrightarrow{\text{sample auxiliary paths}}\; (\pathset,\pathset') \;\xrightarrow{\text{deterministic}}\; \history',
+\]
+where $\pathset$ are the paths on the {\em source} branches $\tree'=\{(i,j),(j,k),(j,x),(l,n)\}$ and $\pathset'$ the paths on the {\em destination} branches $\tree''=\{(l,m),(m,n),(m,x),(i,k)\}$.
+Each history is read off its paths deterministically ($\pairwise_b = \statepathtopairalign(\cdot)$), so {\em both} projections $(\pathset,\pathset')\mapsto\history$ and $(\pathset,\pathset')\mapsto\history'$ are deterministic.
+The reverse move samples the same auxiliary set and exchanges the two roles: it is the order-2 permutation $\matchedrev(\history,\pathset,\pathset') = (\history',\pathset',\pathset)$, with $\matchedrev\circ\matchedrev = \mathrm{id}$.
+For a discrete state space (unit Jacobian) the augmented Metropolis-Hastings acceptance ratio is therefore
+\[
+h \;=\; \frac{\proposal(\pathset,\pathset'\mid\history')\,\targetdistribution(\history')}{\proposal(\pathset,\pathset'\mid\history)\,\targetdistribution(\history)},
+\]
+and the remainder is the evaluation of the two augmented proposal densities.
+
+The forward density factorises over the branches, using $\statepath^{(ln)}=\statepath^{(lm)}\compose\statepath^{(mn)}$ (the unique consistent composition collapses the sum over $\statepath^{(ln)}$):
+\begin{align*}
+\proposal(\pathset,\pathset'\mid\history)
+={}& \underbrace{\prob{\pathset_{ij}|\pairwise_{ij}}\,\prob{\pathset_{jk}|\pairwise_{jk}}\,\prob{\pathset_{jx}|\pairwise_{jx}}\,\prob{\pathset_{ln}|\pairwise_{ln}}}_{\textstyle p_2}\\
+&\times \underbrace{\prob{\statepath^{(lm)},\statepath^{(mn)}\mid\pathset_{ln}}\,\prob{\statepath^{(mx)}\mid\ancseq_m,\ancseq_x}}_{\textstyle h_1},
+\end{align*}
+and the reverse density, symmetrically, using $\statepath^{(ik)}=\pathset_{ij}\compose\pathset_{jk}$:
+\begin{align*}
+\proposal(\pathset,\pathset'\mid\history')
+={}& \underbrace{\prob{\statepath^{(lm)}|\pairwise_{lm}}\,\prob{\statepath^{(mn)}|\pairwise_{mn}}\,\prob{\statepath^{(mx)}|\pairwise_{mx}}\,\prob{\statepath^{(ik)}|\pairwise_{ik}}}_{\textstyle p_1}\\
+&\times \underbrace{\prob{\pathset_{ij},\pathset_{jk}\mid\statepath^{(ik)}}\,\prob{\pathset_{jx}\mid\ancseq_j,\ancseq_x}}_{\textstyle h_2}.
+\end{align*}
+Each $\prob{\statepath|\pairwise}$ factor is the $\pathtransprob/\pairaligngapprob$ ratio computed by $\samplepaths$ (for $\pathset$, into $p_2$) and $\sampledpathsprob$ (for $\pathset'$, into $p_1$); $h_1$ and $h_2$ are the $\splitandalign$ and $\splitandalignprob$ densities.
+The two factors easily overlooked are the {\em target-branch lifts} $\prob{\pathset_{ln}|\pairwise_{ln}}$ (in $p_2$) and $\prob{\statepath^{(ik)}|\pairwise_{ik}}$ (in $p_1$): the involution requires the source path on $(l,n)$ and the destination path on the merged branch $(i,k)$ to be sampled and scored on their respective sides, which is why $(l,n)\in\tree'$ and $(i,k)\in\tree''$ in the pseudocode above.
 
 \subsubsection{Subtree prune and regraft without alignment (SPR)}
 \seclabel{prunegraft}
