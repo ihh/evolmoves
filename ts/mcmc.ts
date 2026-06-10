@@ -758,12 +758,19 @@ export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
         }
       } else {
         const { ColumnCache } = await import('./cache/column-cache');
-        const { canonicalizeTree, columnDataHash, columnCoordsHash } = await import('./cache/canonical-hash');
+        const { canonicalizeTree, columnDataHash } = await import('./cache/canonical-hash');
         const colCache = new ColumnCache<Real>(msa.length);
         const canon = canonicalizeTree(history.tree, rootNode, history.nodeName?.nodeToName);
+        // Cache key is the column-DATA hash ONLY.  Column position in
+        // the MSA is irrelevant to Felsenstein column likelihood — only
+        // the residue pattern at each leaf matters.  Including a
+        // position-keyed `columnCoordsHash` here would over-specify
+        // and produce zero cache hits on alignments where the same
+        // residue pattern recurs at different MSA positions (the
+        // typical regime for conserved sites).
         for (const col of msa) {
           const colResidues = ColumnResidues(col, history.seqs);
-          const key = columnDataHash(colResidues, canon) + ':' + columnCoordsHash(col, canon);
+          const key = columnDataHash(colResidues, canon);
           let v = colCache.lookup(key);
           if (v === undefined) {
             v = ColumnLogProb(colResidues, col, history.tree, prefels, rootNode);
