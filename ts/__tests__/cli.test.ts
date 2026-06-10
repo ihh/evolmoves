@@ -262,6 +262,55 @@ describe('evolmoves CLI', () => {
         expect(stderr).toContain('not found');
     });
 
+    // ========================================================================
+    // F4.4 — marginal-likelihood (stepping-stone) subcommand
+    // ========================================================================
+
+    it('marginal-likelihood subcommand --help lists stepping-stone options', async () => {
+        const { stdout } = runCLI(['marginal-likelihood', '--help']);
+        expect(stdout).toContain('--rungs');
+        expect(stdout).toContain('--alpha');
+        expect(stdout).toContain('--num-iter-per-rung');
+        expect(stdout).toContain('--bootstrap-replicates');
+        expect(stdout).toContain('stepping-stone');
+    });
+
+    it('marginal-likelihood runs a tiny ladder and emits a numeric log p(D)', async () => {
+        const { stdout, status } = runCLI([
+            'marginal-likelihood',
+            '-i', STK_FILE, '-m', MODEL_FILE,
+            '-K', '3', '--alpha', '0.5',
+            '--num-iter-per-rung', '30', '--burn-in-per-rung', '10',
+            '-s', '20260610', '--bootstrap-replicates', '20', '-q',
+        ], { timeout: 120000 });
+        expect(status).toBe(0);
+        // Expect a line like "log p(D) = -123.4567 ± 0.5432 (bootstrap SE, ...)".
+        expect(stdout).toMatch(/log p\(D\) = -?\d+\.\d+/);
+        expect(stdout).toMatch(/bootstrap SE/);
+    }, 150000);
+
+    it('marginal-likelihood --json emits a JSON object with all fields', async () => {
+        const { stdout, status } = runCLI([
+            'marginal-likelihood',
+            '-i', STK_FILE, '-m', MODEL_FILE,
+            '-K', '2', '--alpha', '0.5',
+            '--num-iter-per-rung', '20', '--burn-in-per-rung', '5',
+            '-s', '42', '--bootstrap-replicates', '10', '--json', '-q',
+        ], { timeout: 120000 });
+        expect(status).toBe(0);
+        const j = JSON.parse(stdout);
+        expect(typeof j.logMarginalLikelihood).toBe('number');
+        expect(Number.isFinite(j.logMarginalLikelihood)).toBe(true);
+        expect(typeof j.logSE).toBe('number');
+        expect(j.K).toBe(2);
+        expect(j.alpha).toBe(0.5);
+        expect(j.betas.length).toBe(3);     // K+1 ladder points
+        expect(j.betas[0]).toBe(0);
+        expect(j.betas[2]).toBe(1);
+        expect(j.logIncrements.length).toBe(2);
+        expect(j.perRungAcceptanceTotals.length).toBe(3);
+    }, 150000);
+
     it('rerun errors when manifestVersion is unsupported', async () => {
         const manifestFile = tmpFile('.manifest.json');
         try {
