@@ -1427,6 +1427,15 @@ export async function PruneGraft(
   // Get the pairwise alignment between j and l
   const a_jl = GetPair(msa, j, l);
 
+  // Forward auxiliary paths on the source branches, sampled BEFORE the
+  // delete/merge (while (i,j) and (j,k) still exist).  SamplePaths books
+  // their lifts — including the (l,n) target lift — into logProbSampledPaths
+  // (the forward p_2); see the \prunegraft Hastings-ratio derivation.
+  const tempTree = new Set<BranchKey>([
+    makeBranchKey(i, j), makeBranchKey(j, k), makeBranchKey(l, n),
+  ]);
+  const [sampledPaths, logProbSampledPaths] = SamplePaths(rng, tempTree, i, history, params);
+
   // Delete the branch (j, x) from the history
   const [history_j, history_x, l_jx, a_jx] = DeleteBranch(j, x, history);
 
@@ -1436,36 +1445,16 @@ export async function PruneGraft(
     // Merge branches (i, j) and (j, k) into (i, k)
     const [history_ik] = MergeBranches(i, j, k, history_j);
 
-    // Sample state paths for the branch (l, n)
-    const [sampledPaths, logProbSampledPaths] = SamplePaths(
-      rng,
-      new Set<BranchKey>([makeBranchKey(l, n)]),
-      l,
-      history_ik,
-      params
-    );
-
-    // Sample the midpoint state paths and history.  Pass m's name from
-    // the pre-merge history so the new midpoint preserves the j (= m)
-    // node's name in the resulting history's nodeName.
+    // Sample the midpoint state paths and history (using the (l,n) path from
+    // SamplePaths above).  Pass m's name from the pre-merge history so the new
+    // midpoint preserves the j (= m) node's name in the resulting nodeName.
     const nameForM_pg = history.nodeName.nodeToName.get(m);
     const [phi_lm, phi_mn, h_m, logProbMid] = SampleMidpoint(
-      rng,
-      l,
-      m,
-      n,
-      history_ik,
-      sampledPaths.get(l, n)!,
-      l_lm,
-      params,
-      nameForM_pg,
+      rng, l, m, n, history_ik, sampledPaths.get(l, n)!, l_lm, params, nameForM_pg,
     );
 
     // Convert the state path to a pairwise alignment
-    const a_lm = StatePathToPairAlign(
-      new TKF92JointPairHMM(params, l_lm),
-      phi_lm
-    );
+    const a_lm = StatePathToPairAlign(new TKF92JointPairHMM(params, l_lm), phi_lm);
 
     // Compose the alignments
     const a_mj = a_jl.compose(a_lm).transpose();
@@ -1477,17 +1466,32 @@ export async function PruneGraft(
       // Add the branch (m, x) to the history
       h_prime = AddBranch(m, x, h_m, history_x, l_mx, a_mx);
 
-      // Compute the proposal probabilities
-      const log_h1 = logSampledMidpointAlignProb(l, m, n, h_prime, params);
-      const log_h2 = logSampledMidpointAlignProb(i, j, k, history, params);
+      // Augmented path-form Hastings ratio (replaces the buggy
+      // logSampledMidpointAlignProb).  h_1 = P(phi_lm,phi_mn | phi_ln) from
+      // SampleMidpoint; h_2 = P(phi_ij,phi_jk | phi_ik) the reverse split;
+      // p_2/p_1 are the forward/reverse path-set lift densities (incl. the
+      // (l,n) and (i,k) target-branch lifts).  See the \prunegraft derivation.
+      const phi_ik = ComposeSmideStatePaths(sampledPaths.get(i, j)!, sampledPaths.get(j, k)!);
+      const log_h1 = logProbMid;
+      const log_h2 = logSampledMidpointPathProb(
+        i, j, k, history, phi_ik, sampledPaths.get(i, j)!, sampledPaths.get(j, k)!, params,
+      );
+      const tempTreePrime = new Set<BranchKey>([
+        makeBranchKey(l, m), makeBranchKey(m, n), makeBranchKey(i, k),
+      ]);
+      const proposedPaths = new BranchPaths();
+      proposedPaths.set(l, m, phi_lm);
+      proposedPaths.set(m, n, phi_mn);
+      proposedPaths.set(i, k, phi_ik);
+      const logProbSampledPathsPrime = logSampledPathsProb(tempTreePrime, l, h_prime, proposedPaths, params);
 
-      // Returns the FULL M-H acceptance log-ratio, matching the LaTeX
-      // `\prunegraft` algorithm.
       const logTarget = makeTKFLogLikelihood(params);
       const logTargetHistory = await logTarget(history);
       const logTargetHistoryPrime = await logTarget(h_prime);
       logHastingsRatio =
-        (log_h2 - log_h1) + (logTargetHistoryPrime - logTargetHistory);
+        (log_h2 - log_h1)
+        + (logProbSampledPathsPrime - logProbSampledPaths)
+        + (logTargetHistoryPrime - logTargetHistory);
       breakdown = {
         logProb_h1: log_h1,
         logProb_h2: log_h2,
