@@ -1,3 +1,9 @@
+// @ts-nocheck — see the FOOTGUN GUARD `throw new Error(...)` below.  This
+// one-off diagnostic predates the async unification and is intentionally
+// NOT migrated; it throws at module-load to fail loud rather than silently
+// producing garbage from un-awaited Promises.  Once revived (await runMCMC /
+// runReplicaMCMC / logL, BranchKey→number, MCMCConfig.numIterations etc.),
+// remove this directive and the throw together.
 /**
  * One-off diagnostic: does replica-tempered MCMC (MC³) help bridge the
  * truth-init vs displaced-init basins on the K80 + high-κ recovery

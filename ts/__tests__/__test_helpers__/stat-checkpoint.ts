@@ -55,11 +55,11 @@ export async function runOrResumeMCMC(h0: History, config: MCMCConfig): Promise<
         // would start a no-op resume; better to surface that to the caller.
         if (snapIter >= 0 && snapIter + 1 < want) {
             process.stderr.write(
-                `[${config.progressLabel ?? 'stat-test'}] resuming from checkpoint ${snap} at iter ${snapIter + 1}/${want}\n`);
+                `[${snap ? path.basename(snap).replace(/^stat-ckpt-(.+)\.ckpt\.json$/, '$1') : 'stat-test'}] resuming from checkpoint ${snap} at iter ${snapIter + 1}/${want}\n`);
             return await resumeMCMC(snap, config);
         }
         process.stderr.write(
-            `[${config.progressLabel ?? 'stat-test'}] ignoring stale checkpoint at ${snap} (iter=${snapIter}, want numIter=${want})\n`);
+            `[${snap ? path.basename(snap).replace(/^stat-ckpt-(.+)\.ckpt\.json$/, '$1') : 'stat-test'}] ignoring stale checkpoint at ${snap} (iter=${snapIter}, want numIter=${want})\n`);
     }
     return await runMCMC(h0, config);
 }

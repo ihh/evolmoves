@@ -43,7 +43,6 @@ async function main() {
     bls.forEach((p, i) => branchScaled.set(branchKeys[i], p));
 
     const params = buildDnaTkfParams(lambda, mu, r);
-    const logL = makeTKFLogLikelihood(params);
 
     const truth = SimulateHistory(rng, tree, branchScaled, rootNode, nodeName, params);
 
@@ -54,10 +53,10 @@ async function main() {
     process.stderr.write(`[profile] nLeaves=${nLeaves} mean_len=${meanLen.toFixed(1)} numIter=${numIter}\n`);
 
     const mcmcConfig: MCMCConfig = {
+        seed: seedBase + 1,
         numIterations: numIter,
         burnIn: Math.floor(numIter / 4),
         thinning: 50,
-        rng: seededRNG(seedBase + 1),
         moveWeights: {
             alignSubtree: 1.0,
             pruneGraftAlign: 1.0,
@@ -71,9 +70,7 @@ async function main() {
         subtreeExpansionProb: 0.6,
         bandWidth: 20,
         logScaleBound: 0.5,
-        logLikelihood: logL,
         strictMoves: false,
-        respectLengthCap: true,
         maxInternalSeqLenRatio: 4,
     };
 
@@ -89,7 +86,7 @@ async function main() {
     await post('Profiler.start');
     const t0 = Date.now();
 
-    runMCMC(truth, mcmcConfig);
+    await runMCMC(truth, mcmcConfig);
 
     const elapsed = (Date.now() - t0) / 1000;
     const { profile } = await post('Profiler.stop') as any;

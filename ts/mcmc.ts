@@ -1266,13 +1266,12 @@ export async function PruneGraft(
     }
   }
 
-  // FORWARD-COMPAT INJECTION POINT (roadmap F5.5, not yet wired): this move
-  // changes the topology (introduces/removes branches), so once it threads a
-  // `ChainState`, a state-expanding term (e.g. relaxed clock) must patch its
-  // per-branch slots and add a Hastings term here via
-  // `applyHistoryProposedHooks(terms, oldState, h_prime.<history>, rng)` —
-  // folding that `logHR` into `logHastingsRatio`.  No-op until a term defines
-  // `onHistoryProposed`; see ts/priors.ts.
+  // Roadmap F5.5: the `onHistoryProposed` hook for state-expanding terms
+  // (e.g. relaxed clock) is wired at the RUNNER level in
+  // `mcmc-runner.ts::tryPruneGraftMove`, not here — the kernel only proposes
+  // the structural change, and the augmented-MH accept-ratio is the
+  // runner's responsibility.  Stage-1 wire-up discards extra-state patches;
+  // Stage-2 (F3.4 prerequisite) adds extra-state tracking + checkpoint/resume.
   return { h_prime, logHastingsRatio, breakdown };
 }
 

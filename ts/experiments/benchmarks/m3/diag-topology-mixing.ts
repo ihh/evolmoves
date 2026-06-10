@@ -44,8 +44,8 @@ async function runOne(
     let cur = init;
 
     const cfg: MCMCConfig = {
-        seed, numIter, params: buildProteinTkfParams(0.475, 0.5, 0.90), moveWeights: LEAN,
-        asExpansionProb: 0.2, bandWidth: 24, logScaleBound: 0.5, burnIn: Math.floor(numIter * 0.2),
+        seed, numIterations: numIter, params: buildProteinTkfParams(0.475, 0.5, 0.90), moveWeights: LEAN,
+        subtreeExpansionProb: 0.2, bandWidth: 24, logScaleBound: 0.5, burnIn: Math.floor(numIter * 0.2),
         thinning: 25, alphabet: PROTEIN, maxBranchLength: 10, gpuPolicy: 'neither',
         maxWallClockSeconds: 3600,
         onProposal: (h_pre, h_prop, iter, mv: MoveType, acc) => {

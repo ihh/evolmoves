@@ -32,7 +32,7 @@ import {
     BranchSliding,
 } from './mcmc';
 import type { AlignSubtreeBreakdown } from './mcmc';
-import { LogTargetTerm, chainStateFromHistory, sumTermLogProbs } from './priors';
+import { LogTargetTerm, chainStateFromHistory, sumTermLogProbs, applyHistoryProposedHooks } from './priors';
 import { NoTracebackPathError } from './smide';
 import { getForwardMemoryBudget, setForwardMemoryBudget } from './wasm/smide-wasm';
 import { GpuPolicy, getGpuPolicyRaw, setGpuPolicy } from './gpu-policy';
@@ -507,6 +507,12 @@ async function tryPruneGraftMove(
      *  NNIA special case (LaTeX §3.10.5).  Proposal is symmetric so the
      *  length correction is omitted. */
     nniOnly: boolean = false,
+    /** Roadmap F5.5: registered LogTargetTerms.  After the kernel proposes
+     *  a new history, any term defining `onHistoryProposed` patches its
+     *  per-branch slots and contributes a Hastings density (e.g. relaxed
+     *  clock sampling fresh rates at reattachment points).  No-op when
+     *  empty or when no term defines the hook. */
+    terms: LogTargetTerm[] = [],
 ): Promise<MoveOutcome> {
     const nodes = GetTreeNodes(history.tree);
 
@@ -604,7 +610,15 @@ async function tryPruneGraftMove(
             throw new Error(`PruneGraftAlign returned an invalid history. Reasons: [${reasons.join('; ')}]`);
         }
         const priorDelta = priorLogProb(h_prime) - priorLogProb(history);
-        const logAccept = hr + logLengthCorrection + priorDelta;
+        // Roadmap F5.5: walk `terms` for `onHistoryProposed` hooks.  No-op when
+        // no term defines the hook (zero rng consumption, zero allocation).
+        // Stage 1: extra-state patches are silently discarded — only the
+        // returned logHR contributes.  Stage 2 will track `extra` through the
+        // runner + snapshot; until then a term that owns extra-state alongside
+        // hooks (e.g. relaxed clock — F3.4) cannot use this seam correctly,
+        // and the runner-level extra-state plumbing is the F3.4 prerequisite.
+        const hook = applyHistoryProposedHooks(terms, chainStateFromHistory(history), h_prime, rng);
+        const logAccept = hr + logLengthCorrection + priorDelta + hook.logHR;
         if (Number.isNaN(logAccept)) {
             throw new Error(`PruneGraftAlign returned NaN logHR.`);
         }
@@ -626,7 +640,9 @@ async function tryPruneGraftMove(
         // routed) — same tier as every other accept-path eval, so detailed
         // balance is preserved with no f32/f64 swap needed.
         const priorDelta = priorLogProb(h_prime) - priorLogProb(history);
-        const logAccept = hr + logLengthCorrection + priorDelta;
+        // Roadmap F5.5: see PGA branch above.
+        const hook = applyHistoryProposedHooks(terms, chainStateFromHistory(history), h_prime, rng);
+        const logAccept = hr + logLengthCorrection + priorDelta + hook.logHR;
         if (Number.isNaN(logAccept)) {
             throw new Error(`PruneGraft returned NaN logHR.`);
         }
@@ -854,19 +870,19 @@ export async function runMCMC(
             );
         } else if (moveType === 'pruneGraftAlign') {
             outcome = await tryPruneGraftMove(
-                rng, current, config.params, config.bandWidth, true, priorLogProb,
+                rng, current, config.params, config.bandWidth, true, priorLogProb, false, terms,
             );
         } else if (moveType === 'pruneGraft') {
             outcome = await tryPruneGraftMove(
-                rng, current, config.params, config.bandWidth, false, priorLogProb,
+                rng, current, config.params, config.bandWidth, false, priorLogProb, false, terms,
             );
         } else if (moveType === 'nniAlign') {
             outcome = await tryPruneGraftMove(
-                rng, current, config.params, config.bandWidth, true, priorLogProb, true,
+                rng, current, config.params, config.bandWidth, true, priorLogProb, true, terms,
             );
         } else if (moveType === 'nni') {
             outcome = await tryPruneGraftMove(
-                rng, current, config.params, config.bandWidth, false, priorLogProb, true,
+                rng, current, config.params, config.bandWidth, false, priorLogProb, true, terms,
             );
         } else if (moveType === 'treeScale') {
             const { h_prime, logHastingsRatio: hr } = TreeScaling(rng, current, logScaleBound);

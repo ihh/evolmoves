@@ -43,6 +43,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 
+// @ts-expect-error — tsconfig is module=commonjs but the runtime
+// (`type: module` + tsx) actually evaluates this file as ESM, where
+// `import.meta.url` is the canonical source of the file URL.  The cast
+// at the host runtime succeeds; tsc's type-check sees the wrong module shape.
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];

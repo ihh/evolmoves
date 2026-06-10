@@ -54,7 +54,7 @@ async function main() {
     console.log(`# displaced init RF-to-truth = ${rfTo(displaced, truth)}; numIter=${numIter} per rung`);
 
     const cfg: ReplicaMCMCAsyncConfig = {
-        seed: 20260611 + 99, numIter, params, moveWeights: LEAN, asExpansionProb: 0.2,
+        seed: 20260611 + 99, numIterations: numIter, params, moveWeights: LEAN, subtreeExpansionProb: 0.2,
         bandWidth: 24, logScaleBound: 0.5, burnIn: Math.floor(numIter * 0.2), thinning: 25,
         alphabet: PROTEIN, maxBranchLength: 10, gpuPolicy: 'neither',
         temperatures: { sub: TSUB, indel: indelLadder }, swapInterval: 50,

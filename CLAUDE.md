@@ -101,12 +101,26 @@ for a future proposed cleanup, not acted on unilaterally.
 
 ```bash
 npm install
-npm test          # default fast suite (~45 s, excludes _stat_*)
-npm run test:stat # long-running statistical suite (~30+ min, _stat_* only)
-npm run test:all  # everything
-npm run doc       # builds TypeDoc documentation
+npm run build:wasm  # REBUILD WASM after any rust/src/ commit (see warning below)
+npm test            # default fast suite (~45 s, excludes _stat_*)
+npm run test:stat   # long-running statistical suite (~30+ min, _stat_* only)
+npm run test:all    # everything
+npm run doc         # builds TypeDoc documentation
 cd doc/tex && make  # rebuilds LaTeX documentation PDF
 ```
+
+**⚠ WASM is gitignored — rebuild after any `rust/src/` pull.** The compiled
+`rust/pkg/evolmoves_bg.wasm` is excluded from git (see `rust/.gitignore`).
+Any new commit touching `rust/src/` requires `npm run build:wasm` before
+running tests — otherwise the WASM-backed Forward / Felsenstein paths use a
+stale binary while the TS reference is current, and consistency tests like
+`mcmc.test.ts` (AlignNodes/SplitAndAlign) silently disagree.  The fast suite
+caught one such drift on 2026-06-10 (commit `7f156b2` "Odds-emission fix:
+rust (WASM) tier" had landed but `rust/pkg/` was not rebuilt locally).  The
+new `ts/__tests__/_diag_wasm_getlogf_parity.test.ts` is a tighter regression
+than the shim test (which only checked `getLogForward`, not the
+odds-internal `getLogF(Lx, Ly, E)` that the proposal kernels actually
+subtract).
 
 See `ts/__tests__/STAT_TESTS.md` for what's in the statistical suite and why.
 

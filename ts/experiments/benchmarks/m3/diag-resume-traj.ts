@@ -27,26 +27,30 @@ function base(o: Partial<MCMCConfig> = {}): MCMCConfig {
         subtreeExpansionProb: 0.5, bandWidth: Infinity, thinning: 1, logScaleBound: 0.1, ...o };
 }
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-'));
-const snap = path.join(tmp, 'c.json');
+async function main() {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-'));
+    const snap = path.join(tmp, 'c.json');
 
-const A = runMCMC(makeHistory(), base({ numIterations: 30 }));
-const B1 = runMCMC(makeHistory(), base({ numIterations: 15, snapshotPath: snap, snapshotInterval: 10, alphabet: dna }));
-const B2 = resumeMCMC(snap, base({ numIterations: 30, alphabet: dna }));
+    const A = await runMCMC(makeHistory(), base({ numIterations: 30 }));
+    const B1 = await runMCMC(makeHistory(), base({ numIterations: 15, snapshotPath: snap, snapshotInterval: 10, alphabet: dna }));
+    const B2 = await resumeMCMC(snap, base({ numIterations: 30, alphabet: dna }));
 
-const la = A.trace.logLikelihood, lb = B2.trace.logLikelihood;
-console.log(`A.len=${la.length} B2.len=${lb.length}  (snapshot at iter 9, resume runs iters 10..29)`);
-console.log(`A.last=${la[la.length - 1]}  B2.last=${lb[lb.length - 1]}`);
-// The traces are indexed differently (A is full 0..29, B2 is 10..29).  Align by tail.
-const n = Math.min(la.length, lb.length);
-console.log(`\niter  A(full)            B2(resume)         match?`);
-for (let k = 0; k < n; k++) {
-    const a = la[la.length - n + k], b = lb[lb.length - n + k];
-    const m = Math.abs(a - b) < 1e-9 ? 'ok' : '<-- DIVERGE';
-    console.log(`tail-${String(n - k).padStart(2)} ${a.toFixed(10)}  ${b.toFixed(10)}  ${m}`);
+    const la = A.trace.logLikelihood, lb = B2.trace.logLikelihood;
+    console.log(`A.len=${la.length} B2.len=${lb.length}  (snapshot at iter 9, resume runs iters 10..29)`);
+    console.log(`A.last=${la[la.length - 1]}  B2.last=${lb[lb.length - 1]}`);
+    // The traces are indexed differently (A is full 0..29, B2 is 10..29).  Align by tail.
+    const n = Math.min(la.length, lb.length);
+    console.log(`\niter  A(full)            B2(resume)         match?`);
+    for (let k = 0; k < n; k++) {
+        const a = la[la.length - n + k], b = lb[lb.length - n + k];
+        const m = Math.abs(a - b) < 1e-9 ? 'ok' : '<-- DIVERGE';
+        console.log(`tail-${String(n - k).padStart(2)} ${a.toFixed(10)}  ${b.toFixed(10)}  ${m}`);
+    }
+    // Snapshot accounting.
+    const s = JSON.parse(fs.readFileSync(snap, 'utf-8'));
+    console.log(`\nsnapshot: iter=${s.iter} rngCallCount=${s.rngCallCount} currentLL=${s.currentLogLikelihood}`);
+    console.log(`B1.last (iter14) = ${B1.trace.logLikelihood.slice(-1)[0]}`);
+    fs.rmSync(tmp, { recursive: true, force: true });
 }
-// Snapshot accounting.
-const s = JSON.parse(fs.readFileSync(snap, 'utf-8'));
-console.log(`\nsnapshot: iter=${s.iter} rngCallCount=${s.rngCallCount} currentLL=${s.currentLogLikelihood}`);
-console.log(`B1.last (iter14) = ${B1.trace.logLikelihood.slice(-1)[0]}`);
-fs.rmSync(tmp, { recursive: true, force: true });
+
+main().then(() => process.exit(0)).catch(e => { console.error(e); process.exit(1); });
