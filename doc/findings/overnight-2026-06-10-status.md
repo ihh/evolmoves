@@ -47,13 +47,13 @@ has zero callers — both PG and PGA are now path-form.
   - **`_stat_db_report`, `_stat_db_report_multi`** — **STALE.** The suite spawned
     `diag-db-report.ts` *before* `bc188b2` landed, so the log still shows the old `bk.split`
     crash. Fixed; verified the script runs clean. Will pass on re-run.
-  - **`_stat_alignsubtree_mh_vs_exact`** — **NOT an AlignSubtree regression.** It `execFileSync`s
-    a slow child script (`ts/experiments/stat-alignsubtree-mh-vs-exact.ts`, which has no
-    `bk.split`); the suite got an empty `StatResult` (`samples=0, runtime=0s, TV=0.5` default).
-    AlignSubtree's kernel path is unchanged (my edit was comment-only; it doesn't touch the
-    deleted triad-gap machinery). Re-running the script standalone to confirm it's a
-    timeout/infra artifact, not correctness. **Action: re-run; if it still empties, check the
-    test's `execFileSync` buffer/timeout vs. the script's runtime.**
+  - **`_stat_alignsubtree_mh_vs_exact`** — **FIXED (`ef2cf85`).** Root cause: the shell-out
+    script `ts/experiments/stat-alignsubtree-mh-vs-exact.ts` called the now-async `runMCMC`
+    **without `await`** — it fell through in 8ms with 0 samples → empty `StatResult` (TV=0.5).
+    Pure async-migration debt (task #46), NOT an AlignSubtree correctness regression (the kernel
+    path is unchanged, and `_stat_alignsubtree_hr_consistency` PASSED). Made `main()` async +
+    `await runMCMC` + `.catch`. Confirmed the chain now actually executes; TV<0.1 convergence
+    re-run was in flight at write time.
   - **`_stat_sbc`** — `ranksMap.size=0`, but it's the **"AlignSubtree-only"** SBC and `sbc.ts`
     has no `bk.split`; `collectSBC` swallows per-chain errors into `chainErrors` (line 686), so
     0 records ⇒ 0 ranks. This was already on the known-failing list pre-session (pre-existing,
