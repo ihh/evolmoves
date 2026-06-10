@@ -212,7 +212,7 @@ function analyze(points: PointResult[], outDir: string, fixture: Fixture, sizing
     // Effect table.
     L.push('## Marginal effects on ESS_LL/sec (ranked by |effect| / noise)');
     L.push('');
-    L.push(`Noise floor (RMS of 4 phantom-column effects) = **${noiseRMS.toFixed(4)}**; ` +
+    L.push(`Noise floor (RMS of ${11 - FACTORS.length} phantom-column effects) = **${noiseRMS.toFixed(4)}**; ` +
         `max |phantom| = ${phantomMaxAbs.toFixed(4)}.`);
     L.push('');
     L.push('| factor | low→high | Δ ESS/sec | Δ log ESS/sec | Δ pTopo | \\|Δ\\|/noise | survives? |');
