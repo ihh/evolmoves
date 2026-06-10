@@ -161,6 +161,123 @@ describe('evolmoves CLI', () => {
         expect(result1.stdout).toBe(result2.stdout);
     });
 
+    // ========================================================================
+    // F1.3 — run manifest + `evolmoves rerun`
+    // ========================================================================
+
+    it('--manifest writes a JSON manifest with required fields', async () => {
+        const manifestFile = tmpFile('.manifest.json');
+        const outputFile = tmpFile('.stk');
+        try {
+            const { status } = runCLI([
+                '-i', STK_FILE, '-m', MODEL_FILE,
+                '-n', '5', '-s', '42', '-o', outputFile,
+                '--manifest', manifestFile, '-q',
+            ]);
+            expect(status).toBe(0);
+            expect(fs.existsSync(manifestFile)).toBe(true);
+            const m = JSON.parse(fs.readFileSync(manifestFile, 'utf-8'));
+            expect(m.manifestVersion).toBe(1);
+            expect(m.command).toBe('mcmc');
+            expect(typeof m.evolmovesVersion).toBe('string');
+            expect(typeof m.timestamp).toBe('string');
+            expect(new Date(m.timestamp).toString()).not.toBe('Invalid Date');
+            // gitSha may be null when not in a git repo; if non-null, must be 40 hex.
+            if (m.gitSha !== null) expect(m.gitSha).toMatch(/^[0-9a-f]{40}$/);
+            // Inputs / outputs resolved to absolute paths.
+            expect(path.isAbsolute(m.inputs.inputAbsPath)).toBe(true);
+            expect(path.isAbsolute(m.inputs.modelAbsPath)).toBe(true);
+            expect(path.isAbsolute(m.outputs.outputAbsPath)).toBe(true);
+            expect(m.outputs.traceAbsPath).toBe(null);
+            // Options captured.
+            expect(m.options.seed).toBe('42');
+            expect(m.options.iterations).toBe('5');
+        } finally {
+            if (fs.existsSync(manifestFile)) fs.unlinkSync(manifestFile);
+            if (fs.existsSync(outputFile)) fs.unlinkSync(outputFile);
+        }
+    });
+
+    it('rerun reproduces the original Stockholm output bit-for-bit', async () => {
+        const manifestFile = tmpFile('.manifest.json');
+        const outputFile1 = tmpFile('.stk');
+        const outputFile2 = tmpFile('.stk');
+        try {
+            // First run: write manifest + capture output.
+            const r1 = runCLI([
+                '-i', STK_FILE, '-m', MODEL_FILE,
+                '-n', '8', '-s', '99', '-o', outputFile1,
+                '--manifest', manifestFile, '-q',
+            ]);
+            expect(r1.status).toBe(0);
+            const out1 = fs.readFileSync(outputFile1, 'utf-8');
+
+            // Rerun: dispatch off the manifest, redirect output to a fresh path.
+            // To verify bit-identity we need to capture the rerun's output to a
+            // different file (the manifest records the original outputAbsPath,
+            // which we overwrite by re-running anyway — but we want both files
+            // to compare).  Manifest stores outputs.outputAbsPath = outputFile1;
+            // rerun will overwrite outputFile1.  Read THAT back and compare.
+            const r2 = runCLI(['rerun', manifestFile]);
+            expect(r2.status).toBe(0);
+            const out2 = fs.readFileSync(outputFile1, 'utf-8');
+            // After rerun, the original output file has been REWRITTEN to the
+            // exact same content (deterministic chain from same seed + inputs).
+            expect(out2).toBe(out1);
+            void outputFile2;  // unused on this code path; keep declared for symmetry.
+        } finally {
+            if (fs.existsSync(manifestFile)) fs.unlinkSync(manifestFile);
+            if (fs.existsSync(outputFile1)) fs.unlinkSync(outputFile1);
+            if (fs.existsSync(outputFile2)) fs.unlinkSync(outputFile2);
+        }
+    });
+
+    it('rerun reproduces the trace TSV bit-for-bit', async () => {
+        const manifestFile = tmpFile('.manifest.json');
+        const traceFile = tmpFile('.tsv');
+        const outputFile = tmpFile('.stk');
+        try {
+            const r1 = runCLI([
+                '-i', STK_FILE, '-m', MODEL_FILE,
+                '-n', '12', '-s', '7', '-t', '1', '-o', outputFile,
+                '--trace', traceFile, '--manifest', manifestFile, '-q',
+            ]);
+            expect(r1.status).toBe(0);
+            const trace1 = fs.readFileSync(traceFile, 'utf-8');
+            // Overwrite via rerun.
+            const r2 = runCLI(['rerun', manifestFile]);
+            expect(r2.status).toBe(0);
+            const trace2 = fs.readFileSync(traceFile, 'utf-8');
+            expect(trace2).toBe(trace1);
+        } finally {
+            if (fs.existsSync(manifestFile)) fs.unlinkSync(manifestFile);
+            if (fs.existsSync(traceFile)) fs.unlinkSync(traceFile);
+            if (fs.existsSync(outputFile)) fs.unlinkSync(outputFile);
+        }
+    });
+
+    it('rerun errors clearly on a nonexistent manifest', async () => {
+        const { stderr, status } = runCLI(['rerun', '/nonexistent.manifest.json']);
+        expect(status).toBe(1);
+        expect(stderr).toContain('not found');
+    });
+
+    it('rerun errors when manifestVersion is unsupported', async () => {
+        const manifestFile = tmpFile('.manifest.json');
+        try {
+            fs.writeFileSync(manifestFile, JSON.stringify({
+                manifestVersion: 999, command: 'mcmc',
+                options: {}, inputs: { inputAbsPath: '/x', modelAbsPath: '/y' },
+                outputs: { outputAbsPath: null, traceAbsPath: null },
+            }));
+            const { stderr, status } = runCLI(['rerun', manifestFile]);
+            expect(status).toBe(1);
+            expect(stderr).toContain('manifestVersion');
+        } finally {
+            if (fs.existsSync(manifestFile)) fs.unlinkSync(manifestFile);
+        }
+    });
+
     it('produces different output with different seeds', async () => {
         const run = (seed: string) => runCLI([
             '-i', STK_FILE, '-m', MODEL_FILE,

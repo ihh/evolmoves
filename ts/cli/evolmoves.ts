@@ -14,6 +14,7 @@
 import { Command } from 'commander';
 import * as fs from 'fs';
 import * as path from 'path';
+import { execSync } from 'child_process';
 import { Alphabet } from '../sequence';
 import { History, parseStockholm, historyToStockholm, isValidHistory } from '../history';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
@@ -120,6 +121,112 @@ function progressBar(current: number, total: number, width: number = 30): string
 }
 
 // ============================================================
+// Run manifest (F1.3): a JSON record sufficient to re-run an
+// `evolmoves mcmc` invocation bit-identically.  Captures the CLI
+// options, tool version, git SHA (when in a git repo), and
+// resolved absolute input/output paths.  Written when the user
+// passes `--manifest <file>`; consumed by `evolmoves rerun`.
+//
+// Schema is deliberately small and self-describing — third-party
+// pipelines (Snakemake, Nextflow) can read it without an evolmoves
+// dependency.
+// ============================================================
+
+interface RunManifest {
+    /** Format-version of THIS manifest schema (bump when fields are
+     *  renamed or semantics change). */
+    manifestVersion: 1;
+    /** evolmoves tool version (from package.json). */
+    evolmovesVersion: string;
+    /** `git rev-parse HEAD` if the CLI is invoked inside a git repo;
+     *  `null` when not in one or git is unavailable. */
+    gitSha: string | null;
+    /** ISO-8601 timestamp at which the run STARTED.  Informational
+     *  only — `rerun` does not use it. */
+    timestamp: string;
+    /** Name of the subcommand that wrote the manifest. */
+    command: 'mcmc';
+    /** The parsed CLI option object exactly as commander produced it.
+     *  All values are JSON-safe (numbers, strings, booleans).  Loaded
+     *  verbatim into `rerun`'s dispatch — paths re-resolved through
+     *  `inputs`/`outputs` so the manifest stays relocatable when run
+     *  from a different cwd. */
+    options: Record<string, unknown>;
+    /** Resolved absolute paths to input files at write time. */
+    inputs: {
+        inputAbsPath: string;
+        modelAbsPath: string;
+    };
+    /** Resolved absolute paths to output files at write time (null
+     *  when the flag was not set). */
+    outputs: {
+        outputAbsPath: string | null;
+        traceAbsPath: string | null;
+    };
+}
+
+function readEvolmovesVersion(): string {
+    try {
+        const pkgPath = path.resolve(__dirname, '..', '..', 'package.json');
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+        return typeof pkg.version === 'string' ? pkg.version : '0.0.0';
+    } catch {
+        return '0.0.0';
+    }
+}
+
+function readGitSha(): string | null {
+    try {
+        const sha = execSync('git rev-parse HEAD', {
+            cwd: process.cwd(),
+            stdio: ['ignore', 'pipe', 'ignore'],
+        }).toString().trim();
+        if (/^[0-9a-f]{40}$/.test(sha)) return sha;
+        return null;
+    } catch {
+        return null;
+    }
+}
+
+function writeManifest(
+    manifestPath: string,
+    opts: Record<string, unknown>,
+    inputs: RunManifest['inputs'],
+    outputs: RunManifest['outputs'],
+): void {
+    const manifest: RunManifest = {
+        manifestVersion: 1,
+        evolmovesVersion: readEvolmovesVersion(),
+        gitSha: readGitSha(),
+        timestamp: new Date().toISOString(),
+        command: 'mcmc',
+        options: opts,
+        inputs,
+        outputs,
+    };
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+}
+
+function readManifest(manifestPath: string): RunManifest {
+    if (!fs.existsSync(manifestPath)) {
+        throw new Error(`Manifest not found: ${manifestPath}`);
+    }
+    const raw = fs.readFileSync(manifestPath, 'utf-8');
+    const parsed = JSON.parse(raw);
+    if (parsed.manifestVersion !== 1) {
+        throw new Error(
+            `Manifest at ${manifestPath} has manifestVersion=${parsed.manifestVersion}, expected 1`,
+        );
+    }
+    if (parsed.command !== 'mcmc') {
+        throw new Error(
+            `Manifest at ${manifestPath} has command='${parsed.command}', only 'mcmc' supported`,
+        );
+    }
+    return parsed as RunManifest;
+}
+
+// ============================================================
 // Main
 // ============================================================
 
@@ -139,6 +246,7 @@ program.command('mcmc', { isDefault: true })
     // Output
     .option('-o, --output <file>', 'Output Stockholm file for final history (default: stdout)')
     .option('--trace <file>', 'Write per-iteration trace to TSV file')
+    .option('--manifest <file>', 'Write a JSON run-manifest (CLI options + git SHA + tool version) suitable for `evolmoves rerun`')
 
     // MCMC parameters
     .option('-n, --iterations <n>', 'Number of MCMC iterations', '1000')
@@ -166,12 +274,20 @@ program.command('mcmc', { isDefault: true })
     .option('-q, --quiet', 'Suppress progress output')
     .option('-v, --verbose', 'Print acceptance rates and diagnostics after run')
 
-    .action(async (opts) => {
+    .action(executeMcmcRun);
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- commander
+// hands back the parsed-options object as `any`; downstream parseInt /
+// parseFloat enforce field-by-field validity.  Tightening to a typed
+// shape would require 40-line `as string` casts at every use site for no
+// runtime benefit.
+async function executeMcmcRun(opts: any): Promise<void> {
         // Parse options
         const inputPath = opts.input as string;
         const modelPath = opts.model as string;
         const outputPath = opts.output as string | undefined;
         const tracePath = opts.trace as string | undefined;
+        const manifestPath = opts.manifest as string | undefined;
         const iterations = parseInt(opts.iterations, 10);
         const seed = parseInt(opts.seed, 10);
         const thinning = parseInt(opts.thinning, 10);
@@ -212,6 +328,22 @@ program.command('mcmc', { isDefault: true })
         if (thinning <= 0) {
             process.stderr.write(`Error: --thinning must be positive\n`);
             process.exit(1);
+        }
+
+        // F1.3 run manifest.  Written BEFORE the chain starts so an
+        // interrupted run still leaves a re-runnable record.
+        if (manifestPath) {
+            const inputAbsPath = path.resolve(process.cwd(), inputPath);
+            const modelAbsPath = path.resolve(process.cwd(), modelPath);
+            const outputAbsPath = outputPath ? path.resolve(process.cwd(), outputPath) : null;
+            const traceAbsPath = tracePath ? path.resolve(process.cwd(), tracePath) : null;
+            writeManifest(
+                path.resolve(process.cwd(), manifestPath),
+                opts,
+                { inputAbsPath, modelAbsPath },
+                { outputAbsPath, traceAbsPath },
+            );
+            if (!quiet) process.stderr.write(`Wrote run manifest to ${manifestPath}\n`);
         }
 
         // Load model and input
@@ -390,6 +522,42 @@ program.command('mcmc', { isDefault: true })
         // the event loop drain naturally rather than racing teardown.
         releaseHost();
         process.exitCode = 0;
+}
+
+// ============================================================
+// Subcommand: rerun — re-execute a manifest.json from a prior
+// `evolmoves mcmc --manifest` invocation.  Bit-identical chain
+// output is the contract (deterministic RNG + same seed + same
+// input files at the recorded absolute paths).
+// ============================================================
+
+program.command('rerun')
+    .description('Re-run a previous `evolmoves mcmc` invocation from its run-manifest JSON file (bit-identical)')
+    .argument('<manifest>', 'Path to the manifest.json written by `evolmoves mcmc --manifest`')
+    .action(async (manifestArg: string) => {
+        const manifestPath = path.resolve(process.cwd(), manifestArg);
+        let manifest: RunManifest;
+        try {
+            manifest = readManifest(manifestPath);
+        } catch (e) {
+            process.stderr.write(`Error: ${(e as Error).message}\n`);
+            process.exit(1);
+        }
+        // Re-resolve input/output paths from the manifest's absolute
+        // paths so the cwd at rerun time doesn't matter.  The original
+        // option object had relative paths (whatever the user typed);
+        // we substitute the manifest's resolved absolutes.
+        const opts: Record<string, unknown> = {
+            ...manifest.options,
+            input: manifest.inputs.inputAbsPath,
+            model: manifest.inputs.modelAbsPath,
+        };
+        if (manifest.outputs.outputAbsPath !== null) opts.output = manifest.outputs.outputAbsPath;
+        if (manifest.outputs.traceAbsPath !== null) opts.trace = manifest.outputs.traceAbsPath;
+        // Do not re-write a manifest by default on rerun (the original
+        // one is already the source of truth).
+        delete opts.manifest;
+        await executeMcmcRun(opts);
     });
 
 // ============================================================

@@ -76,7 +76,7 @@ codes: ✓ done, ~ partial, ✗ not started.
 | F1.2 | BAli-Phy MAP alignment + reliability side-car | ✓ | `renderBaliPhyMAP`. |
 | F1.2 | MrBayes `.t` / `.p` | ✓ | `renderMrBayesT`, `renderMrBayesP`. |
 | F1.3 | Silent-failure elimination | ✓ | Forward-density underflow guard (`4ed688f`); `displaceHistory` async no-op fix (`38b9259`); recovery + SBC stale-key fixes (`afcdc26`, `20c79ef`, `db3de6d`); strict-moves + `errorCounts`. |
-| F1.3 | Single config-file + `evolmoves rerun config.yaml` + `manifest.json` | ✗ | CLI has no subcommand structure, no rerun verb, no manifest write. |
+| F1.3 | `manifest.json` writer + `evolmoves rerun <manifest>` | ✓ | `ts/cli/evolmoves.ts` — `--manifest <file>` option on `mcmc` writes a `RunManifest` (manifestVersion, evolmovesVersion, gitSha, timestamp, options, resolved input/output absolute paths); new `rerun` subcommand dispatches verbatim and produces bit-identical Stockholm + trace TSV.  5 new fast tests under `cli.test.ts`. |
 | F1.3 | Seed-swept replicates as first-class CLI mode | ✗ | Done in experiments harnesses; not surfaced as CLI flag. |
 | F1.4 | ESS, R̂, autocorrelation, ASDSF, alignment-trace ESS | ✓ | `diagnostics.ts` (`effectiveSampleSize`, `rHat`, `autocorrelation`, `averageStdDevSplitFrequencies`, `alignmentTraceESS`). |
 | F1.4 | Multivariate R̂ (Vats-Knudson 2021) | ✓ | `vatsKnudsonRHat`, `lugsailBatchMeansVariance`, `lugsailESS` in `diagnostics.ts`. |
@@ -119,8 +119,9 @@ codes: ✓ done, ~ partial, ✗ not started.
 
 1. **Wire the F5.5 `onHistoryProposed` hook into the runner** — the architecture is paid for and the injection point is already marked in `mcmc.ts:1273`.  Unblocks F3.4 relaxed clock as the first non-trivial user; closes the F5.5 contract before any external plugin author touches it.
 2. ~~**F4.4 stepping-stone marginal-likelihood estimator**~~ — SHIPPED 2026-06-10 in `ts/posterior/stepping-stone.ts` (estimator + bootstrap SE + β-power runner + driver + 16 tests).  Generalised stepping-stone (Fan 2011) and CLI surface are the residual sub-items.
-3. **F2.1 GTR for DNA (parameter-sampling moves)** — `DenseRateMatrix` already takes non-uniform π; gap is Dirichlet operators on exchangeabilities + frequencies as `LogTargetTerm`s.  Unblocks F1.5 GTR oracle case and the whole DNA-side adoption story.
-4. **F1.3 CLI consolidation** (single `config.yaml` convention, `evolmoves rerun`, `manifest.json` with git sha + tool version, `--replicates 8 --seed-base ...`) — small, high adoption-leverage.
+3. ~~**F1.3 `manifest.json` + `evolmoves rerun`**~~ — SHIPPED 2026-06-10.  `--manifest <file>` on `mcmc` writes a `RunManifest`; new `rerun` subcommand dispatches verbatim with bit-identical Stockholm + trace TSV.  `--replicates N --seed-base S` flag is the remaining F1.3 residual.
+4. **F5.5 Stage 2 — `ChainState.extra` tracking through runner + snapshot/resume** — unblocks F2.1 GTR parameter sampling AND F3.4 relaxed clock.  The architecture is paid for in `ts/priors.ts`; Stage-1 wired the `onHistoryProposed` hook but the runner discards the returned `extra` patch.  Stage 2 threads `extra` through accept/reject, snapshot/resume, and term-operator scheduling.
+5. **F2.1 GTR for DNA (parameter-sampling moves)** — `DenseRateMatrix` already takes non-uniform π; gap is Dirichlet operators on exchangeabilities + frequencies as `LogTargetTerm`s with `stateSchema` slots.  Blocked on F5.5 Stage 2.  Unblocks F1.5 GTR oracle case and the whole DNA-side adoption story.
 
 The Phases F2.3 (codon), F2.5 (CAT), F2.6 (partitions), F3 (time-trees + relaxed clock), F6 (GUI / docs / validation) remain at zero progress and dominate the residual PM count.
 
