@@ -311,6 +311,89 @@ describe('evolmoves CLI', () => {
         expect(j.perRungAcceptanceTotals.length).toBe(3);
     }, 150000);
 
+    // ========================================================================
+    // F2.1 / F2.4 / F5.10 — sampling-term CLI flags
+    // ========================================================================
+
+    it('--gtr enables the GTR substitution prior; chain runs without error', async () => {
+        const { stderr, status } = runCLI([
+            '-i', STK_FILE, '-m', MODEL_FILE,
+            '-n', '6', '-s', '42', '--gtr',
+        ], { timeout: 60000 });
+        expect(status).toBe(0);
+        expect(stderr).toContain('Registered GTR substitution-model prior');
+    }, 90000);
+
+    it('--gamma 4 enables the +Γ IID rate mixture', async () => {
+        const { stderr, status } = runCLI([
+            '-i', STK_FILE, '-m', MODEL_FILE,
+            '-n', '6', '-s', '42', '--gamma', '4',
+        ], { timeout: 60000 });
+        expect(status).toBe(0);
+        expect(stderr).toContain('Registered +Γ IID rate mixture (K=4 categories)');
+    }, 90000);
+
+    it('--invariable enables the +I class', async () => {
+        const { stderr, status } = runCLI([
+            '-i', STK_FILE, '-m', MODEL_FILE,
+            '-n', '6', '-s', '42', '--invariable',
+        ], { timeout: 60000 });
+        expect(status).toBe(0);
+        expect(stderr).toContain('Registered +I invariable-sites class');
+    }, 90000);
+
+    it('--bl-prior-rate registers the Exp branch-length prior', async () => {
+        const { stderr, status } = runCLI([
+            '-i', STK_FILE, '-m', MODEL_FILE,
+            '-n', '6', '-s', '42', '--bl-prior-rate', '0.5',
+        ], { timeout: 60000 });
+        expect(status).toBe(0);
+        expect(stderr).toContain('Registered Exp(0.5) per-branch length prior');
+    }, 90000);
+
+    it('--tabulate-time-grid registers the F5.10 tabulated likelihood', async () => {
+        const { stderr, status } = runCLI([
+            '-i', STK_FILE, '-m', MODEL_FILE,
+            '-n', '6', '-s', '42', '--tabulate-time-grid', '1e-4:1.414:20',
+        ], { timeout: 60000 });
+        expect(status).toBe(0);
+        expect(stderr).toContain('Registered F5.10 tabulated likelihood');
+    }, 90000);
+
+    it('combined --gtr --gamma 4 --invariable runs (no slot conflicts)', async () => {
+        const { stderr, status } = runCLI([
+            '-i', STK_FILE, '-m', MODEL_FILE,
+            '-n', '4', '-s', '42', '--gtr', '--gamma', '4', '--invariable',
+        ], { timeout: 60000 });
+        expect(status).toBe(0);
+        // Three "Registered" lines fire — confirms validator passes too.
+        const registered = (stderr.match(/Registered/g) || []).length;
+        expect(registered).toBe(3);
+    }, 90000);
+
+    it('rerun preserves --gtr --gamma flags via the manifest', async () => {
+        const manifestFile = tmpFile('.manifest.json');
+        const out1 = tmpFile('.stk');
+        try {
+            const r1 = runCLI([
+                '-i', STK_FILE, '-m', MODEL_FILE,
+                '-n', '5', '-s', '7', '-o', out1,
+                '--gtr', '--gamma', '4',
+                '--manifest', manifestFile, '-q',
+            ], { timeout: 60000 });
+            expect(r1.status).toBe(0);
+            const stk1 = fs.readFileSync(out1, 'utf-8');
+            // Rerun writes back to out1.
+            const r2 = runCLI(['rerun', manifestFile], { timeout: 60000 });
+            expect(r2.status).toBe(0);
+            const stk2 = fs.readFileSync(out1, 'utf-8');
+            expect(stk2).toBe(stk1);
+        } finally {
+            if (fs.existsSync(manifestFile)) fs.unlinkSync(manifestFile);
+            if (fs.existsSync(out1)) fs.unlinkSync(out1);
+        }
+    }, 90000);
+
     it('rerun errors when manifestVersion is unsupported', async () => {
         const manifestFile = tmpFile('.manifest.json');
         try {

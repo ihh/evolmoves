@@ -748,19 +748,29 @@ export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
       // cost for duplicates.  Useful on conserved-region-rich alignments.
       // Cross-evaluation caching (across iterations) is the v2 follow-on
       // gated by MCMCConfig.useColumnCache.
-      const { ColumnCache } = await import('./cache/column-cache');
-      const { canonicalizeTree, columnDataHash, columnCoordsHash } = await import('./cache/canonical-hash');
-      const colCache = new ColumnCache<Real>(msa.length);
-      const canon = canonicalizeTree(history.tree, rootNode, history.nodeName?.nodeToName);
-      for (const col of msa) {
-        const colResidues = ColumnResidues(col, history.seqs);
-        const key = columnDataHash(colResidues, canon) + ':' + columnCoordsHash(col, canon);
-        let v = colCache.lookup(key);
-        if (v === undefined) {
-          v = ColumnLogProb(colResidues, col, history.tree, prefels, rootNode);
-          colCache.store(key, v);
+      //
+      // Disable via EVOLMOVES_DISABLE_COLUMN_CACHE=1 for benchmarking.
+      const cacheDisabled = typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_COLUMN_CACHE === '1';
+      if (cacheDisabled) {
+        for (const col of msa) {
+          const colResidues = ColumnResidues(col, history.seqs);
+          logLikelihood += invT_sub * ColumnLogProb(colResidues, col, history.tree, prefels, rootNode);
         }
-        logLikelihood += invT_sub * v;
+      } else {
+        const { ColumnCache } = await import('./cache/column-cache');
+        const { canonicalizeTree, columnDataHash, columnCoordsHash } = await import('./cache/canonical-hash');
+        const colCache = new ColumnCache<Real>(msa.length);
+        const canon = canonicalizeTree(history.tree, rootNode, history.nodeName?.nodeToName);
+        for (const col of msa) {
+          const colResidues = ColumnResidues(col, history.seqs);
+          const key = columnDataHash(colResidues, canon) + ':' + columnCoordsHash(col, canon);
+          let v = colCache.lookup(key);
+          if (v === undefined) {
+            v = ColumnLogProb(colResidues, col, history.tree, prefels, rootNode);
+            colCache.store(key, v);
+          }
+          logLikelihood += invT_sub * v;
+        }
       }
     } else {
       logLikelihood += invT_sub * await felsensteinMSALogLikelihoodAsync(history, params.sub, rootNode, msa, prefels);

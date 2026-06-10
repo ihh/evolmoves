@@ -1,4 +1,4 @@
-import { Real } from './mathutil';
+import { Real, Integer } from './mathutil';
 import * as math from 'mathjs';
 import { Alphabet, SymIndex, AlphabetMapping } from './sequence';
 
@@ -283,6 +283,169 @@ export class BlockyRateMatrix implements RateMatrix {
   getAlphabetMapping(): AlphabetMapping {
     return this.alphabetMapping;
   }
+}
+
+/**
+ * Grid specification for `TabulatedRateMatrix`.  `points` is the
+ * sorted strictly-increasing list of branch lengths at which
+ * `exp(Q·ℓ_k)` is precomputed.  The lookup mode is
+ * `'piecewise-constant'` (nearest-neighbor) or `'piecewise-linear'`
+ * (linear interpolation between adjacent grid points).
+ */
+export interface GridSpec {
+  /** Sorted, strictly increasing branch-length grid points (ℓ_k > 0
+   *  for all k).  Reasonable default: a geometric series from a small
+   *  cMin (e.g. 1e-4) by a constant ratio (e.g. √2) for K points. */
+  points: Real[];
+  /** Interpolation mode for `exp(t)` at non-grid `t`.  Piecewise-
+   *  constant gives O(K) precompute + O(log K) lookup with derivative
+   *  identically 0 within cells; piecewise-linear gives the same
+   *  precompute cost + lookup but a non-trivial derivative
+   *  (piecewise-constant on cells), useful for gradient-aware MCMC. */
+  mode: 'piecewise-constant' | 'piecewise-linear';
+}
+
+/** Construct a geometric grid `[cMin, cMin·ratio, cMin·ratio², …]`
+ *  with `K` points; convenience over hand-specifying `points`. */
+export function makeGeometricGrid(cMin: Real, ratio: Real, K: Integer): Real[] {
+  if (!(cMin > 0)) throw new Error(`makeGeometricGrid: cMin must be > 0, got ${cMin}`);
+  if (!(ratio > 1)) throw new Error(`makeGeometricGrid: ratio must be > 1, got ${ratio}`);
+  if (!(K >= 2) || !Number.isInteger(K)) {
+    throw new Error(`makeGeometricGrid: K must be an integer ≥ 2, got ${K}`);
+  }
+  const out: Real[] = new Array(K);
+  for (let k = 0; k < K; k++) out[k] = cMin * Math.pow(ratio, k);
+  return out;
+}
+
+/**
+ * `RateMatrix` wrapper that caches matrix exponentials at a fixed
+ * branch-length grid and approximates `exp(Q·ℓ)` at non-grid `ℓ` via
+ * nearest-neighbour or linear interpolation.  See the design
+ * discussion in `doc/plans/competitive-platform-roadmap.md` §F5.10
+ * Tabulated Likelihood — the chain state stays continuous, only the
+ * likelihood evaluator is replaced with a tabulated approximation.
+ *
+ * `getMatrix`, `getEqmProbs`, `getConnectedComponents`, and
+ * `getAlphabetMapping` pass through to the wrapped Q — `TabulatedRateMatrix`
+ * is a behaviour-modifier on `exp(t)` only.  Composable with
+ * `BlockyRateMatrix` (wrap the mixture; the block-diagonal structure
+ * is preserved in the tabulated `exp` because each `exp(Q·ℓ_k)` is
+ * also block-diagonal).
+ */
+export class TabulatedRateMatrix implements RateMatrix {
+  private readonly base: RateMatrix;
+  private readonly gridPoints: Real[];
+  private readonly gridExps: math.Matrix[];
+  private readonly mode: GridSpec['mode'];
+
+  constructor(base: RateMatrix, spec: GridSpec) {
+    if (spec.points.length < 2) {
+      throw new Error(`TabulatedRateMatrix: grid must have ≥ 2 points`);
+    }
+    for (let k = 1; k < spec.points.length; k++) {
+      if (!(spec.points[k] > spec.points[k - 1])) {
+        throw new Error(`TabulatedRateMatrix: grid points must be strictly increasing`);
+      }
+    }
+    if (!(spec.points[0] > 0)) {
+      throw new Error(`TabulatedRateMatrix: grid points must be > 0`);
+    }
+    this.base = base;
+    this.gridPoints = [...spec.points];
+    this.mode = spec.mode;
+    // Precompute exp(Q·ℓ_k) at every grid point.  This is the bulk of
+    // the cost; subsequent exp(t) calls are O(log K) + O(A²) for the
+    // matrix copy/interpolation.
+    this.gridExps = this.gridPoints.map(t => base.exp(t));
+  }
+
+  getSize(): SymIndex { return this.base.getSize(); }
+  getConnectedComponents(): SymIndex[][] { return this.base.getConnectedComponents(); }
+  getAlphabetMapping(): AlphabetMapping { return this.base.getAlphabetMapping(); }
+  getMatrix(): math.Matrix { return this.base.getMatrix(); }
+  getEqmProbs(): Real[] { return this.base.getEqmProbs(); }
+
+  /** Tabulated `exp(Q·t)` — nearest-neighbour or linear interpolation
+   *  per `spec.mode`.  Out-of-range `t` clamps to the nearest grid
+   *  endpoint (caller should make sure the grid covers the chain's
+   *  expected branch-length range).
+   *
+   *  Returns a FRESH `math.Matrix` per call so callers can safely
+   *  mutate; the precomputed table is never handed out by reference. */
+  exp(time: Real): math.Matrix {
+    if (!(time >= 0) || !Number.isFinite(time)) {
+      throw new Error(`TabulatedRateMatrix.exp: time must be non-negative finite, got ${time}`);
+    }
+    const idx = this.lowerBoundIndex(time);
+    if (this.mode === 'piecewise-constant') {
+      // Nearest neighbour: choose the closer of grid[idx] and grid[idx+1].
+      const nearestIdx = this.nearestIndex(time, idx);
+      return math.clone(this.gridExps[nearestIdx]) as math.Matrix;
+    }
+    // Piecewise linear: interpolate between idx and idx+1.
+    if (idx < 0) return math.clone(this.gridExps[0]) as math.Matrix;
+    if (idx >= this.gridPoints.length - 1) {
+      return math.clone(this.gridExps[this.gridPoints.length - 1]) as math.Matrix;
+    }
+    const t0 = this.gridPoints[idx];
+    const t1 = this.gridPoints[idx + 1];
+    const w = (time - t0) / (t1 - t0);  // weight for the right point
+    return math.add(
+      math.multiply(this.gridExps[idx], 1 - w),
+      math.multiply(this.gridExps[idx + 1], w),
+    ) as math.Matrix;
+  }
+
+  /** Return the grid index `i` such that `gridPoints[i] ≤ time` and
+   *  `gridPoints[i+1] > time` (or `-1` if `time` is below the grid,
+   *  `gridPoints.length - 1` if at/above the top).  Bisection. */
+  private lowerBoundIndex(time: Real): Integer {
+    if (time < this.gridPoints[0]) return -1;
+    if (time >= this.gridPoints[this.gridPoints.length - 1]) return this.gridPoints.length - 1;
+    let lo = 0;
+    let hi = this.gridPoints.length - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (this.gridPoints[mid] <= time) lo = mid;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  /** Round to the closer of `gridPoints[idx]` and `gridPoints[idx+1]`
+   *  by absolute distance.  Used by piecewise-constant lookup. */
+  private nearestIndex(time: Real, lo: Integer): Integer {
+    if (lo < 0) return 0;
+    if (lo >= this.gridPoints.length - 1) return this.gridPoints.length - 1;
+    const dLo = time - this.gridPoints[lo];
+    const dHi = this.gridPoints[lo + 1] - time;
+    return dLo <= dHi ? lo : lo + 1;
+  }
+
+  /** Map a continuous `time` to its tabulation cell index in
+   *  `[0, gridPoints.length - 1]`.  Two times in the same cell
+   *  produce the same lookup under piecewise-constant mode (and the
+   *  same `(t0, t1)` interpolation endpoints under piecewise-linear).
+   *  Exposed for cache-key construction (`gridTreeHash`). */
+  gridIndexFor(time: Real): Integer {
+    if (this.mode === 'piecewise-constant') {
+      return this.nearestIndex(time, this.lowerBoundIndex(time));
+    }
+    // Piecewise-linear: the cell is between idx and idx+1.  Two times
+    // in the SAME cell have the same interpolation endpoints, but
+    // DIFFERENT interpolation weights — so they produce DIFFERENT
+    // exp(t).  For caching, the cell index is sufficient only under
+    // piecewise-constant; piecewise-linear's per-call exp(t) varies
+    // within a cell and cannot be cached at coarser-than-time
+    // granularity.  Callers should use piecewise-constant mode when
+    // cross-iteration cache hits are the primary goal.
+    return Math.max(0, this.lowerBoundIndex(time));
+  }
+
+  /** Grid spec accessor for `gridTreeHash` / cache integration. */
+  getGridPoints(): Real[] { return [...this.gridPoints]; }
+  getMode(): GridSpec['mode'] { return this.mode; }
 }
 
 // Construct a DenseRateMatrix from a JSON object as in lg.json or prot1-4.json

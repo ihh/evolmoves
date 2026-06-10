@@ -270,6 +270,22 @@ program.command('mcmc', { isDefault: true })
     .option('--scale-bound <a>', 'Log-scaling factor bound A for tree-scaling move', '0.1')
     .option('--forward-memory-budget <cells>', 'Cap SMIDE Forward memory: subrectangles above this envelope-cell count use linear-space strips instead of the full Lx*Ly matrix (Infinity = full matrix)', 'Infinity')
 
+    // Sampling-term flags (F2.1 GTR / F2.4 +Γ / +I / F5.10 tabulated likelihood / Exp BL prior).
+    // Each flag registers a LogTargetTerm + its operators when set; the chain's
+    // M-H sampler picks them up via Stage 2B's term-operator scheduling.
+    .option('--gtr', 'Register GTR substitution-model prior (Dirichlet exchangeabilities + frequencies; F2.1)')
+    .option('--gamma <K>', 'Register +Γ IID rate mixture with K rate categories (F2.4; Yang 1994 median method)')
+    .option('--invariable', 'Register +I (invariable-sites) class (F2.4)')
+    .option('--bl-prior-rate <rate>', 'Register iid Exp(rate) per-branch length prior')
+    .option('--tabulate-time-grid <spec>',
+        'Register the F5.10 tabulated-likelihood approximator: spec is "cMin:ratio:K" (e.g. 1e-4:1.414:30). ' +
+        'Tabulates both exp(Q·t) AND α/β/γ(t) on the shared geometric grid; piecewise-constant lookup. ' +
+        'Combined with cross-eval caching (v2), gives cache hits on iterations where branch lengths stay in the same cells.')
+    .option('--weight-gtr-exch <w>', 'Selection weight of the GTR exchangeabilities Dirichlet operator', '1')
+    .option('--weight-gtr-freq <w>', 'Selection weight of the GTR frequencies Dirichlet operator', '1')
+    .option('--weight-gamma-alpha <w>', 'Selection weight of the +Γ alphaSlide operator', '1')
+    .option('--weight-invariable-pinv <w>', 'Selection weight of the +I pInvSlide operator', '1')
+
     // Display
     .option('-q, --quiet', 'Suppress progress output')
     .option('-v, --verbose', 'Print acceptance rates and diagnostics after run')
@@ -376,6 +392,60 @@ async function executeMcmcRun(opts: any): Promise<void> {
             writeTraceHeader(traceStream);
         }
 
+        // Sampling-term registration (F2.1 GTR, F2.4 +Γ/+I, F5.10 tabulated,
+        // Exp BL prior).  Each --flag adds a LogTargetTerm to priorTerms;
+        // Stage 2B's term-operator scheduling picks up the corresponding
+        // operators alongside the built-in moves.
+        const priorTerms: any[] = [];
+        if (opts.gtr) {
+            const { gtrSubstitutionPrior } = await import('../substmodels/gtr');
+            priorTerms.push(gtrSubstitutionPrior({
+                alphabetSize: alphabet.length,
+                exchOpWeight: parseFloat(opts.weightGtrExch),
+                freqOpWeight: parseFloat(opts.weightGtrFreq),
+            }));
+            if (!quiet) process.stderr.write(`Registered GTR substitution-model prior (alphabet size ${alphabet.length}).\n`);
+        }
+        if (opts.gamma) {
+            const K = parseInt(opts.gamma, 10);
+            const { gammaIidRateMixture } = await import('../substmodels/gamma');
+            priorTerms.push(gammaIidRateMixture({
+                K,
+                alphaOpWeight: parseFloat(opts.weightGammaAlpha),
+            }));
+            if (!quiet) process.stderr.write(`Registered +Γ IID rate mixture (K=${K} categories).\n`);
+        }
+        if (opts.invariable) {
+            const { invariableSitesPrior } = await import('../substmodels/invariable');
+            priorTerms.push(invariableSitesPrior({
+                pInvOpWeight: parseFloat(opts.weightInvariablePinv),
+            }));
+            if (!quiet) process.stderr.write(`Registered +I invariable-sites class.\n`);
+        }
+        if (opts.blPriorRate !== undefined) {
+            const rate = parseFloat(opts.blPriorRate);
+            if (!(rate > 0)) {
+                process.stderr.write(`Error: --bl-prior-rate must be > 0\n`);
+                process.exit(1);
+            }
+            const { exponentialBranchLengthPrior } = await import('../priors');
+            priorTerms.push(exponentialBranchLengthPrior(rate));
+            if (!quiet) process.stderr.write(`Registered Exp(${rate}) per-branch length prior.\n`);
+        }
+        if (opts.tabulateTimeGrid) {
+            const parts = String(opts.tabulateTimeGrid).split(':');
+            if (parts.length !== 3) {
+                process.stderr.write(`Error: --tabulate-time-grid expects "cMin:ratio:K" (e.g. 1e-4:1.414:30)\n`);
+                process.exit(1);
+            }
+            const cMin = parseFloat(parts[0]);
+            const ratio = parseFloat(parts[1]);
+            const K = parseInt(parts[2], 10);
+            const { tabulatedLikelihoodApproximator } = await import('../substmodels/tabulated-likelihood');
+            priorTerms.push(tabulatedLikelihoodApproximator({ cMin, ratio, K, mode: 'piecewise-constant' }));
+            if (!quiet) process.stderr.write(`Registered F5.10 tabulated likelihood (cMin=${cMin}, ratio=${ratio}, K=${K} grid points, piecewise-constant).\n`);
+        }
+
         // Build async MCMC config
         const config: MCMCConfig = {
             seed,
@@ -388,6 +458,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             burnIn,
             logScaleBound: scaleBound,
             forwardMemoryBudget,
+            priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
         };
 
         // Run.  `runMCMC` may dispatch SMIDE Forward to WGSL on
