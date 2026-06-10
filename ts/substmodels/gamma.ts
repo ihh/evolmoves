@@ -33,8 +33,10 @@ import { LogTargetTerm, ChainState, StateSlot } from '../priors';
 // ============================================================================
 
 /** Stirling-Lanczos approximation to ln Γ(z) for z > 0.  Accurate to
- *  ~1e-14 over the range relevant to phylogenetic α (~0.05 to 50). */
-function logGamma(z: Real): Real {
+ *  ~1e-14 over the range relevant to phylogenetic α (~0.05 to 50).
+ *  Exported for reuse by other substitution-model terms (e.g.
+ *  `ts/substmodels/gtr.ts` needs it for log-Dirichlet densities). */
+export function logGamma(z: Real): Real {
     const p = [
         0.99999999999980993, 676.5203681218851, -1259.1392167224028,
         771.32342877765313, -176.61502916214059, 12.507343278686905,
