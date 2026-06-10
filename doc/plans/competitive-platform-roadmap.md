@@ -87,8 +87,9 @@ codes: ✓ done, ~ partial, ✗ not started.
 | F2.1 | GTR for DNA (Dirichlet exchange + freq ops) | ✗ | `DenseRateMatrix` supports non-uniform π; no GTR parameter-sampling moves. |
 | F2.2 | Protein matrices (LG, JTT, WAG, Dayhoff, mtREV24, HIVb, HIVw) | ✓ | `ts/io/protein-matrices.ts` + `applyEmpiricalFrequencies` for `+F` variants. |
 | F2.3 | Codon models (M0/M1a/M2a/branch-site) | ✗ | — |
-| F2.4 | +Γ rate categories, +I | ✗ | — |
-| F2.5 | CAT (PhyloBayes-style) | ✗ | — |
+| F2.4 | +Γ rate categories, +I | ✗ | Per-rate-category Felsenstein columns benefit ~K× from F5.10's column cache. |
+| F2.5 | CAT (PhyloBayes-style) | ✗ | Per-(class, column) Felsenstein needs F5.10's column cache to make DP reassignment moves O(1) per column. |
+| F2.5b | Dirichlet-process column clustering (incl. coevolution) | ✗ | New item — user has prior work in `~/tkfdp` to port.  Architecturally a `LogTargetTerm` over per-column class assignments + per-class params; the proposal kernels (split, merge, swap) all require F5.10's per-(class, column) likelihood cache to be tractable.  Captures observed coevolution between columns via shared class assignments. |
 | F2.6 | Partitioned models | ✗ | — |
 | F2.7 | ModelFinder-style sweep | ✗ | — |
 | F3 | Time-trees, relaxed clock, FBD/Yule/birth-death, calibration, tip-dating | ✗ | No `treepriors/`, `clock/`, `calibration.ts`, `timetree.ts`. |
@@ -116,6 +117,7 @@ codes: ✓ done, ~ partial, ✗ not started.
 | F5.7 | Auto-tune operator weights | ~ | M3 hyperparameter screen in flight on Lambda + Ada boxes (`doc/ada-m3-kickoff.md`, `doc/findings/m3-stage1-screen.md`); 9 PB factors × 4 fixtures. |
 | F5.8 | IUPAC ambiguity + missing data | ? | Not audited this pass. |
 | F5.9 | Codon-aware frame-preserving indels | ✗ | Ties to F2.3. |
+| F5.10 | Content-addressable column + tree cache | ✗ | User-specified 2026-06-10.  Two column hash families (coordinates + data, gaps by omission) + tree hash with canonical 1,2,3 node IDs.  Unblocks efficient F2.4/F2.5/F2.5b (per-rate / per-class column lookups); speeds up alignments with repeated columns (conserved sites, gap-flap boundaries); enables porting `~/tkfdp` DP-clustering work. |
 | F6 | GUI / docs / validation campaigns | ✗ | — |
 
 **Roll-up.**  Shipped: F1.1, F1.2, F1.4, F4.1, F4.2, F4.3, F4.6 runner-side, F5.1 SMIDE, F5.2 SMIDE + Felsenstein, F2.2 (protein); plus the F5.5 plugin architecture stubbed.  In progress: F5.7 (M3 screen).  Highest-leverage residual NEXT items, ranked by leverage-per-PM:
@@ -126,7 +128,9 @@ codes: ✓ done, ~ partial, ✗ not started.
 4. ~~**F5.5 Stage 2 — `ChainState.extra` tracking through runner + snapshot/resume**~~ — SHIPPED 2026-06-10.  `currentExtra` threaded through runner, persisted in `MCMCSnapshot.extra` via the codec registry, restored on `resumeMCMC`.  4 fast tests.
 5. ~~**F5.5 Phase 3a — `paramsOverlay` (sampled params fold into TKF92Params)**~~ — SHIPPED 2026-06-10.  `LogTargetTerm.paramsOverlay`, `assembleParams`, runner threading + accept-time rebuild.  6 fast tests.  Unblocks F2.1 GTR (Q matrix as sampled state), F3.4 relaxed clock (per-branch rates in substitution probabilities), site-heterogeneous mixtures, codon ω.
 6. ~~**F5.5 Stage 2B — scheduling term-provided operators alongside built-in move types**~~ — SHIPPED 2026-06-10.  `Operator.weight`, term-op flatten in runner, M-H dispatch with target delta, lumped + per-op acceptance counts.  4 fast tests under `priors-term-operators.test.ts`.  This was the LAST piece of F5.5 plumbing.
-7. **F2.1 GTR for DNA (parameter-sampling moves)** — now a single-file addition.  Define `gtrSubstitutionPrior(K)` in `ts/substmodels/gtr.ts` with: `stateSchema: [exchangeabilities, frequencies]`, `sampleInitial` drawing Dirichlet, `logProb` summing Dirichlet log-densities, `paramsOverlay` assembling a `DenseRateMatrix` from the slots, `operators: [mvExchangeabilitySlide, mvFrequencyDelta]` (Dirichlet random-walk).  Unblocks F1.5 GTR oracle case and the entire DNA-side adoption story.
+7. **F5.10 Content-addressable column + tree cache** — *user-prioritised 2026-06-10*.  Two column hash families (`Map<Node, SeqPos>` for coordinates, `Map<Node, Character>` for data, gaps by omission) + a tree hash, all canonicalised by relabelling nodes to `1, 2, 3, …` in a fixed traversal.  Memoises Felsenstein column likelihoods keyed by `(tree_hash, column_hash)`; bit-exact equivalence with the no-cache path (option-b float-exact branch lengths).  Unblocks efficient F2.4 +Γ (per-rate-category column scoring), F2.5 CAT, and F2.5b Dirichlet-process column clustering (the user's `~/tkfdp` prior work).  See §F5.10 for the full design.
+8. **F2.5b Dirichlet-process column clustering (incl. coevolution)** — new item, depends on F5.10.  Port the user's `~/tkfdp` DP-clustering work into the EvolMoves plugin architecture; class assignments live in `ChainState.extra` as a `Map<ColumnId, ClassId>` slot, per-class params are paramsOverlay-folded into TKF92Params, and split/merge/swap operators propose reassignments using F5.10's per-(class, column) cache for tractable proposal scoring.
+9. **F2.1 GTR for DNA (parameter-sampling moves)** — now a single-file addition.  Define `gtrSubstitutionPrior(K)` in `ts/substmodels/gtr.ts` with: `stateSchema: [exchangeabilities, frequencies]`, `sampleInitial` drawing Dirichlet, `logProb` summing Dirichlet log-densities, `paramsOverlay` assembling a `DenseRateMatrix` from the slots, `operators: [mvExchangeabilitySlide, mvFrequencyDelta]` (Dirichlet random-walk).  Unblocks F1.5 GTR oracle case and the entire DNA-side adoption story.
 
 The Phases F2.3 (codon), F2.5 (CAT), F2.6 (partitions), F3 (time-trees + relaxed clock), F6 (GUI / docs / validation) remain at zero progress and dominate the residual PM count.
 
@@ -293,6 +297,31 @@ CAT-Poisson (uniform exchangeabilities, freq vectors only —
 captures most of CAT's empirical gain on deep phylogeny); (c)
 skip and recommend PhyloBayes. Recommended: (b) first; escalate
 to (a) only on user demand.
+
+Implementation prerequisite: **F5.10** (content-addressable
+column + tree cache) — without it, every DP split/merge proposal
+re-Felsensteins every column in the affected classes; with it,
+proposals score in O(1) per column lookup.
+
+### F2.5b Dirichlet-process column clustering for coevolution (XL, depends on F5.10)
+
+_Specified by user 2026-06-10._
+
+A distinct DP-mixture model from F2.5 CAT: the latent classes are
+COLUMN-WISE clusters (groups of columns whose joint posterior reflects
+covariation), not pure substitution-class assignments.  Each cluster
+shares a per-cluster parameter set (substitution params, +Γ rate, ...);
+the assignment posterior captures observed coevolution between columns.
+
+The user's prior implementation lives in `~/tkfdp` and predates the
+EvolMoves codebase; the port consists of (a) factoring out the
+canonical-hash + cache layer (F5.10), (b) defining a
+`columnDpClusteringTerm` `LogTargetTerm` whose `stateSchema` includes
+the column-to-class assignment slot and the per-class params slots,
+(c) writing the standard DP split/merge/swap operators on the
+assignment slot, (d) `paramsOverlay` returning a partition-tagged
+TKF92Params whose Felsenstein consumer reads the per-class params at
+each column.
 
 ### F2.6 Partitioned models (M)
 Partition columns (codon position, genes, structural classes)
@@ -1108,6 +1137,129 @@ the current code paths.
 Per F2.3: indels in multiples of 3 codons; the TKF92 model is
 codon-alphabet. Default-off flag, with explicit "only meaningful
 for protein-coding alignments" warning.
+
+### F5.10 Content-addressable column + tree cache (M)
+
+_Specified by user 2026-06-10.  High-leverage infrastructure for
+site-class mixtures (F2.4 +Γ, F2.5 CAT), Dirichlet-process column
+clustering, and Felsenstein speedups on alignments with repeated
+column content._
+
+**Goal.**  Memoise per-column likelihoods (and other tree+column-valued
+quantities) by `(tree_hash, column_hash)` so that repeated lookups
+across rungs, chains, classes, and DP cluster reassignments cost
+O(1) instead of an O(N_nodes · |Q|²) Felsenstein pruning pass.
+
+**Hash design (user-specified).**
+
+Two distinct hashes per column, both over `Map<Node, X>` shapes where
+gaps are encoded by *omission* of that node's entry from the map (the
+user prefers omission over an explicit gap symbol — it's faster to
+construct, and the natural canonical form for any per-column subset of
+nodes):
+
+| Hash | Domain | Use |
+|---|---|---|
+| Column-coordinates hash | `Map<Node, SeqPos>` — which leaves/internals have a residue at which sequence position | Indel-pattern caching (which leaves have a residue here); column-equivalence for MSA-DAG operations (`ts/consensus.ts:columnKey` is a string-keyed precursor) |
+| Column-data hash | `Map<Node, Character>` — what residue at each non-gap node | Substitution-likelihood caching (Felsenstein column-prob given a tree); CAT / DP-class assignment scoring |
+
+A **tree hash** lives alongside (one per (topology, branch-length-bucket)
+key — branch lengths must be quantised or hashed as float bits, see
+"Branch-length sensitivity" below).
+
+**Canonicalisation.**  All three hashes use canonical node-ID
+relabelling: integers `1, 2, 3, …` assigned in a fixed traversal order
+of the tree (e.g. post-order from the root, breaking ties by leaf-name
+when relevant).  This makes the hash *content-addressable* — two
+columns with the same residue pattern under the same tree topology
+hash identically regardless of the project-specific node numbering.
+
+**Use cases.**
+
+1. **F2.4 +Γ rate categories** — cache `Felsenstein(tree, branch_lengths
+   × γ_k, column)` per rate-category `k`.  Saves a factor of `K_γ` on
+   column scoring per likelihood eval.
+2. **F2.5 CAT mixtures** — per-class Felsenstein likelihoods cached
+   keyed on `(tree, class_id, column)`.  DP class-reassignment moves
+   become O(N_columns · K) lookups instead of full recomputes.
+3. **Dirichlet-process column clustering for coevolution** — per the
+   user's prior work in `~/tkfdp`, sample column-class assignments
+   under a DP prior, with per-(class, column) likelihoods cached by
+   (tree, column-content) hash.  Cluster splits/merges reassign
+   columns between classes; the cache makes the proposal step O(1)
+   per column.
+4. **Within-chain Felsenstein speedup** — biological alignments
+   commonly have many identical or near-identical columns (conserved
+   sites, all-gap columns at insertion-flap boundaries).  Caching
+   collapses those to a single computation per (tree, column).
+5. **Stepping-stone + replica exchange** — multiple chains / β values
+   visit the same (tree, column) pairs frequently when the data
+   dominates; cache hits cut the per-rung cost.
+
+**Branch-length sensitivity.**  Likelihoods depend on continuous
+branch lengths.  Two design options:
+
+- **(a) Quantise** branch lengths into a small number of bins per branch
+  (e.g. log-scale buckets ~10⁻³ apart) before hashing; cache entries
+  share across bins.  Lossy but fast.
+- **(b) Bit-exact** branch-length hashing (float bits in IEEE 754).
+  Lossless; cache hits only when the chain returns to identical
+  numerical state.  Lower hit rate but no approximation.
+
+The user's prior `tkfdp` work uses option (b) — exact branch-length
+keys are fine when the chain stays on a discrete grid of operator
+proposals.  Default to (b); offer (a) as a `--cache-quantise <bins>`
+flag for users who prefer the speedup.
+
+**Invalidation.**  Cache slots are keyed by tree-hash so any topology
+or branch-length change invalidates only the entries for the previous
+tree.  Substitution-model parameter changes invalidate the substitution
+slice but not the indel slice (separate hash spaces).  An LRU eviction
+policy with a configurable budget bounds memory.
+
+**Implementation order.**
+
+1. `ts/cache/canonical-hash.ts` — `canonicaliseTree(tree, root) →
+   { canonicalTree, nodeIdMap }`; `columnCoordsHash(map, nodeIdMap)`;
+   `columnDataHash(map, nodeIdMap)`; `treeHash(canonicalTree,
+   branchLength, mode)`.  Pure, no side effects.  Use a fast non-
+   cryptographic hash (xxhash, FNV-1a, or just multiplicative
+   string-hash) — security isn't a concern, only collision rate.
+2. `ts/cache/column-cache.ts` — `ColumnCache<V>` map class with LRU
+   eviction.  Generic over the cached value `V` (column log-prob,
+   per-class breakdown, etc.).  `lookup(treeKey, columnKey) → V | undefined`,
+   `store(treeKey, columnKey, value)`.
+3. **Felsenstein wrapper**: `ts/felsenstein.ts: ColumnLogProb` gains
+   an optional `cache` parameter; when set, look up before computing,
+   store after.
+4. **Validation**: a parity test — Felsenstein with cache disabled
+   matches Felsenstein with cache enabled to bit-equality on a chain
+   trace.
+5. **Benchmark**: end-to-end ESS/sec on a fixture with many duplicate
+   columns; expect a sizeable speedup (factor depends on alignment).
+
+**Effort tier.**  M (~ 2–3 PM).  The hash + cache plumbing is small;
+the integration with Felsenstein + benchmark validation is the bulk
+of the work.
+
+**Dependencies.**  F5.5 Stage 2 (extra-state tracking) — cache itself
+lives outside `ChainState` (it's a run-scoped accelerator, not chain
+state), but if the cache surface area grows to include
+parameter-conditioned slices (per-class likelihoods), those slices
+will be keyed off term-extra-state slot values that already round-trip
+via Stage 2.
+
+**Validation criteria.**
+
+- Bit-exact equivalence with the no-cache code path on a chain trace
+  (sufficient correctness; the cache is a memoiser, not an
+  approximator — option (b) above).
+- Measured ESS-per-second speedup on a representative dataset with
+  duplicated columns (e.g. 100-leaf 16S rRNA where conserved positions
+  dominate).
+- Prior-art parity: column likelihoods match those produced by the
+  user's `~/tkfdp` cache on overlapping inputs (sanity check that
+  canonicalisation conventions agree).
 
 **Effort tier.** XL (≈ 12–24 PM). The ports alone are L each;
 plugin system is L; the rest are S–M.
