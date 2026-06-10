@@ -1,6 +1,6 @@
 
 import { Integer, Real, Util, logSumExp, log1mexp, logAddExp, RandomNumberGenerator } from "./mathutil";
-import { RateMatrix, DenseRateMatrix } from "./submat";
+import { RateMatrix, DenseRateMatrix, BlockyRateMatrix } from "./submat";
 import { PairHMM, PairHMMStateType, StateIndex, StateTransitionMatrix, EmissionFunction, StateTypeFunction } from './hmm';
 import { SmidePairHMM, SmideStateIndex } from "./smide";
 import { Alphabet, SymIndex } from "./sequence";
@@ -119,6 +119,14 @@ export const TKF92_SLOT_SPECS = {
         kind: 'RealArray',
         doc: 'GTR equilibrium base frequencies, length k.  Should sum to 1 (not enforced — caller responsibility).  MUST be paired with `gtr.exchangeabilities`.',
     },
+    'rates.gammaAlpha': {
+        kind: 'RealArray',
+        doc: 'IID discretized-Γ rate mixture (Yang 1994): shape parameter α (length-1 RealArray).  When present, the Q matrix is rebuilt as a BlockyRateMatrix of K rate-scaled copies of the base Q (one per Γ category).  MUST be paired with `rates.gammaK`.',
+    },
+    'rates.gammaK': {
+        kind: 'RealArray',
+        doc: 'IID discretized-Γ rate mixture: number of rate categories K (length-1 RealArray, integer-valued).  Fixed for the chain.  MUST be paired with `rates.gammaAlpha`.',
+    },
 } as const satisfies Record<string, TKF92SlotSpec>;
 
 /** Type of a canonical TKF92 slot name; useful for term authors who want
@@ -158,6 +166,26 @@ function buildGtrRateMatrix(
     }
     Q.setNegativeDiagonal();
     return Q;
+}
+
+/** Build a fresh `DenseRateMatrix` whose off-diagonal rates are
+ *  `scale × baseDense`'s, with the diagonal set so each row sums to
+ *  zero.  Equilibrium probs and alphabet mapping are inherited.  Used
+ *  by the IID-Γ mixture fold to construct K rate-scaled blocks of a
+ *  base Q. */
+function scaleDenseRateMatrix(baseDense: DenseRateMatrix, scale: Real): DenseRateMatrix {
+    const mapping = baseDense.getAlphabetMapping();
+    const eqm = baseDense.getEqmProbs();
+    const size = baseDense.getSize();
+    const baseMatrix = baseDense.getMatrix();
+    const scaled = new DenseRateMatrix(mapping, eqm);
+    for (let i = 0; i < size; i++) {
+        for (let j = 0; j < size; j++) {
+            if (i !== j) scaled.setRate(i, j, (baseMatrix.get([i, j]) as Real) * scale);
+        }
+    }
+    scaled.setNegativeDiagonal();
+    return scaled;
 }
 
 /** Fold canonical TKF92 slots from `extra` into `baseParams`.  Returns
@@ -205,6 +233,50 @@ export function tkf92ParamsFromState(
             'GTR canonical slot present without its mate: ' +
             (xchSlot ? '`gtr.exchangeabilities` present without `gtr.frequencies`' :
                        '`gtr.frequencies` present without `gtr.exchangeabilities`'),
+        );
+    }
+
+    // IID discretized-Γ rate mixture: Q ← BlockyRateMatrix of K
+    // rate-scaled copies of the (post-GTR) base Q, weights = 1/K
+    // (uniform per-category rate prior).
+    const gAlphaSlot = extra.get('rates.gammaAlpha');
+    const gKSlot = extra.get('rates.gammaK');
+    if (gAlphaSlot && gKSlot) {
+        const alpha = (gAlphaSlot.value as Real[])[0];
+        const Kfloat = (gKSlot.value as Real[])[0];
+        const K = Math.round(Kfloat);
+        if (!(K >= 1) || Math.abs(K - Kfloat) > 1e-9) {
+            throw new Error(
+                `rates.gammaK must be a positive integer-valued RealArray of length 1, got ${Kfloat}`,
+            );
+        }
+        if (!(alpha > 0) || !Number.isFinite(alpha)) {
+            throw new Error(`rates.gammaAlpha must be positive finite, got ${alpha}`);
+        }
+        if (K > 1) {
+            // Lazy-import to avoid pulling the Γ-rate machinery into chains
+            // that don't use it; the require call resolves at first invocation.
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
+            const { yangGammaRates } = require('./substmodels/gamma') as typeof import('./substmodels/gamma');
+            const rates = yangGammaRates(K, alpha);
+            // Base Q must be DenseRateMatrix for rate scaling — composition
+            // over an already-blocky Q (e.g. Γ + CAT) is a v2 feature.
+            if (!(p.sub instanceof DenseRateMatrix)) {
+                throw new Error(
+                    'IID Γ rate mixture currently requires baseParams.sub (after GTR overlay) to be a DenseRateMatrix; ' +
+                    'composition over an existing BlockyRateMatrix is not yet supported.',
+                );
+            }
+            const blocks = rates.map(r => scaleDenseRateMatrix(p.sub as DenseRateMatrix, r));
+            const weights = new Array(K).fill(1 / K);
+            p = { ...p, sub: new BlockyRateMatrix(blocks, weights) };
+        }
+        // K == 1 ⇒ degenerate single-rate mixture, no-op.
+    } else if (gAlphaSlot || gKSlot) {
+        throw new Error(
+            'IID Γ rate mixture canonical slot present without its mate: ' +
+            (gAlphaSlot ? '`rates.gammaAlpha` present without `rates.gammaK`' :
+                          '`rates.gammaK` present without `rates.gammaAlpha`'),
         );
     }
 
