@@ -24,7 +24,7 @@ import { History } from '../../../history';
 import { SimulateHistory } from '../../../simulator';
 import { seededRNG } from '../../../rng';
 import { robinsonFouldsDistance, alignmentDistance } from '../../../diagnostics';
-import { makeTKFLogLikelihood, makeTKFLogLikelihoodComponents } from '../../../mcmc';
+import { makeTKFLogLikelihoodComponents } from '../../../mcmc';
 
 async function main() {
     const nLeaves = Number(process.argv[2] ?? 12);
@@ -36,8 +36,10 @@ async function main() {
 
     const { buildProteinTkfParams, randomBifurcatingTree, displaceHistory } = await import('../recovery');
     const params = buildProteinTkfParams(0.475, 0.5, 0.90);
-    const logL = makeTKFLogLikelihood(params);
+    // makeTKFLogLikelihood is async; use the sync component sum logIndel+logSub
+    // (= logL at T=1) for these scalar diagnostics.
     const comp = makeTKFLogLikelihoodComponents(params);
+    const llOf = (h: History) => { const c = comp(h); return c.logIndel + c.logSub; };
 
     const truthRng = seededRNG(truthSeed);
     const { tree, nodeName, rootNode } = randomBifurcatingTree(truthRng, nLeaves);
@@ -53,7 +55,7 @@ async function main() {
         .filter(([n]) => degree(n, h.tree) > 1).map(([, L]) => L));
     const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
 
-    const truthLL = logL(truth);
+    const truthLL = llOf(truth);
     const truthC = comp(truth);
     const truthLeafLens = leafLens(truth).sort((a, b) => a - b);
     console.log(`# TRUTH ${nLeaves}-leaf seed=${truthSeed}: logL=${truthLL.toFixed(1)} (indel=${truthC.logIndel.toFixed(1)} sub=${truthC.logSub.toFixed(1)})`);
@@ -69,8 +71,8 @@ async function main() {
             const start = D === 0 ? truth : await displaceHistory(dispRng, truth, D, params, BAND);
             const rf = rfTo(start, truth);
             const aln = alignmentDistance(start, truth);
-            const ll = logL(start);
             const c = comp(start);
+            const ll = c.logIndel + c.logSub;
             gaps.push(ll - truthLL);
             rows.push(`${String(D).padStart(2)} ${String(ds).padStart(4)} | ${String(rf).padStart(2)}  ${aln.toFixed(3)} | ${(ll - truthLL).toFixed(1).padStart(8)} ${(c.logIndel - truthC.logIndel).toFixed(1).padStart(8)} ${(c.logSub - truthC.logSub).toFixed(1).padStart(8)} | ${String(maxInternalLen(start)).padStart(6)} ${mean(leafLens(start)).toFixed(0).padStart(7)}`);
             if (D === 0) break; // D=0 is the truth itself; one row suffices
