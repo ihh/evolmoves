@@ -24,7 +24,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA } from '../history';
 import { runMCMC, MoveType } from '../mcmc-runner';
 import { tokensToMultiLeafPartialOrder, multiLeafMatchKey, TreeShape } from '../../experiments/oracle/boss-dp';
-import { makeTKFLogLikelihood } from '../mcmc';
+import { makeTKFLogLikelihoodComponents } from '../mcmc';
 
 const FIXTURE_ROOT = path.join(process.cwd(), 'experiments', 'oracle', 'fixtures', 'cases');
 const ABC_TREE_SHAPE: TreeShape = {
@@ -124,7 +124,10 @@ async function main() {
     ]), alphabet).history;
     const leafMap = new Map([['A', 0], ['B', 1], ['C', 2]]);
 
-    const logLikelihood = makeTKFLogLikelihood(params);
+    // Sync log-pi companion: onSample is a synchronous (=> void) runner callback,
+    // so it must NOT be async (an awaited async likelihood would float a promise
+    // past the runner).  At temperature 1, logIndel+logSub == makeTKFLogLikelihood.
+    const logPi = makeTKFLogLikelihoodComponents(params);
 
     // Per-bucket: full-history-hash → visit count
     const bucketHistVisits = new Map<string, Map<string, number>>();
@@ -136,7 +139,7 @@ async function main() {
     process.stderr.write(`\n`);
 
     let samples = 0;
-    const onSample = async (h: History, iter: number, _moveType: MoveType, _accepted: boolean) => {
+    const onSample = (h: History, iter: number, _moveType: MoveType, _accepted: boolean) => {
         if (iter < BURN_IN) return;
         const bucket = labelOf(bucketOfHistory(h, leafMap));
         if (!bucketHistVisits.has(bucket)) bucketHistVisits.set(bucket, new Map());
@@ -145,7 +148,7 @@ async function main() {
         const bm = bucketHistVisits.get(bucket)!;
         bm.set(histKey, (bm.get(histKey) ?? 0) + 1);
         const lm = bucketHistLogPi.get(bucket)!;
-        if (!lm.has(histKey)) lm.set(histKey, await logLikelihood(h));
+        if (!lm.has(histKey)) { const c = logPi(h); lm.set(histKey, c.logIndel + c.logSub); }
         samples++;
     };
 
