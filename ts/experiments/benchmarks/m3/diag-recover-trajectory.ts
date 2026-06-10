@@ -24,7 +24,7 @@ import { SimulateHistory } from '../../../simulator';
 import { seededRNG } from '../../../rng';
 import { robinsonFouldsDistance, alignmentDistance } from '../../../diagnostics';
 import { runMCMC, MCMCConfig } from '../../../mcmc-runner';
-import { makeTKFLogLikelihood, makeTKFLogLikelihoodComponents } from '../../../mcmc';
+import { makeTKFLogLikelihoodComponents } from '../../../mcmc';
 import * as fs from 'fs';
 
 const PROTEIN = 'arndcqeghilkmfpstwyv'.split('');
@@ -63,7 +63,8 @@ async function main() {
 
     const { buildProteinTkfParams, randomBifurcatingTree, displaceHistory } = await import('../recovery');
     const params = buildProteinTkfParams(0.475, 0.5, 0.90);
-    const logL = makeTKFLogLikelihood(params);
+    // logL is async now; this scout only needs the (sync) untempered component
+    // sum logIndel+logSub (= logL at T=1), so use makeTKFLogLikelihoodComponents.
     const comp = makeTKFLogLikelihoodComponents(params);
 
     const truthRng = seededRNG(truthSeed);
@@ -71,27 +72,27 @@ async function main() {
     const bk = Array.from(tree); const bl: BranchLengthMap = new Map();
     const dd = sampleUniformSimplex(truthRng, bk.length, 1.0); bk.forEach((k, i) => bl.set(k, dd[i]));
     const truth = SimulateHistory(truthRng, tree, bl, rootNode, nodeName, params);
-    const truthLL = logL(truth);
     const truthC = comp(truth);
+    const truthLL = truthC.logIndel + truthC.logSub;
 
     const rfTo = (a: History) =>
         robinsonFouldsDistance(a.tree, ROOT, a.nodeName.nodeToName, truth.tree, ROOT, truth.nodeName.nodeToName);
 
     const dispRng = seededRNG(truthSeed + dispSeed);
-    const start = D === 0 ? truth : displaceHistory(dispRng, truth, D, params, BAND);
+    const start = D === 0 ? truth : await displaceHistory(dispRng, truth, D, params, BAND);
     const startRF = rfTo(start), startAln = alignmentDistance(start, truth);
     const startC = comp(start);
 
     const header = `# ${nLeaves}-leaf D=${D} dispSeed=${dispSeed} mix=${mixName} band=${BAND} gpu=${gpuPolicy} subExp=${subExp} numIter=${numIter} maxWall=${maxWallSec}s chainSeed=${chainSeed}\n`
         + `# truth logL=${truthLL.toFixed(1)} (indel=${truthC.logIndel.toFixed(1)} sub=${truthC.logSub.toFixed(1)})\n`
-        + `# start RF=${startRF} alnDist=${startAln.toFixed(3)} dLogL=${(logL(start) - truthLL).toFixed(1)} dIndel=${(startC.logIndel - truthC.logIndel).toFixed(1)} dSub=${(startC.logSub - truthC.logSub).toFixed(1)}\n`
+        + `# start RF=${startRF} alnDist=${startAln.toFixed(3)} dLogL=${((startC.logIndel + startC.logSub) - truthLL).toFixed(1)} dIndel=${(startC.logIndel - truthC.logIndel).toFixed(1)} dSub=${(startC.logSub - truthC.logSub).toFixed(1)}\n`
         + `iter\telapsedSec\tRF\talnDist\tdLogL\tdIndel\tdSub\tcurLogL\n`;
     fs.writeFileSync(outFile, header);
     process.stdout.write(header);
 
     const t0 = Date.now();
     const cfg: MCMCConfig = {
-        seed: chainSeed, numIter, params, moveWeights: weights, asExpansionProb: subExp,
+        seed: chainSeed, numIterations: numIter, params, moveWeights: weights, subtreeExpansionProb: subExp,
         bandWidth: BAND, logScaleBound: 0.5, burnIn: 0, thinning: 1,
         alphabet: PROTEIN, maxBranchLength: 10, gpuPolicy, maxWallClockSeconds: maxWallSec,
         recordSampledHistories: false,

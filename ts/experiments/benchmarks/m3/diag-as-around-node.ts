@@ -39,7 +39,7 @@ async function main() {
     const bkk = Array.from(tree); const bl: BranchLengthMap = new Map();
     const dd = sampleUniformSimplex(truthRng, bkk.length, 1.0); bkk.forEach((k, i) => bl.set(k, dd[i]));
     const truth = SimulateHistory(truthRng, tree, bl, rootNode, nodeName, params);
-    const start = D === 0 ? truth : displaceHistory(seededRNG(truthSeed + dispSeed), truth, D, params, 24);
+    const start = D === 0 ? truth : await displaceHistory(seededRNG(truthSeed + dispSeed), truth, D, params, 24);
     const startSub = comp(start).logSub;
     console.log(`# D=${D} stuck start: logL=${logL(start).toFixed(1)} dSub=${(startSub - comp(truth).logSub).toFixed(1)} nPerNode=${nPerNode}`);
 

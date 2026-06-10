@@ -91,7 +91,7 @@ async function main() {
     const bkk = Array.from(tree); const bl: BranchLengthMap = new Map();
     const dd = sampleUniformSimplex(truthRng, bkk.length, 1.0); bkk.forEach((k, i) => bl.set(k, dd[i]));
     const truth = SimulateHistory(truthRng, tree, bl, rootNode, nodeName, params);
-    const displaced = D === 0 ? truth : displaceHistory(seededRNG(truthSeed + dispSeed), truth, D, params, 24);
+    const displaced = D === 0 ? truth : await displaceHistory(seededRNG(truthSeed + dispSeed), truth, D, params, 24);
     const bands = bandArg === 'both' ? [24, Infinity] : [bandArg === 'inf' ? Infinity : Number(bandArg)];
     console.log(`# single-branch AlignSubtree: Gibbs ⇒ logHR≡0 ⇒ 100% accept; nPerBranch=${nPer}`);
     for (const band of bands) {

@@ -33,7 +33,7 @@ async function main() {
     const bk = Array.from(tree); const bl: BranchLengthMap = new Map();
     const dd = sampleUniformSimplex(truthRng, bk.length, 1.0); bk.forEach((k, i) => bl.set(k, dd[i]));
     const truth = SimulateHistory(truthRng, tree, bl, rootNode, nodeName, params);
-    const start = D === 0 ? truth : displaceHistory(seededRNG(truthSeed + 52), truth, D, params, BAND);
+    const start = D === 0 ? truth : await displaceHistory(seededRNG(truthSeed + 52), truth, D, params, BAND);
 
     const cfg: MCMCConfig = {
         seed: 77, numIter, params, moveWeights: NNI, asExpansionProb: 0.2,

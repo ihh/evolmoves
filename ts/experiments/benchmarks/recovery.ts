@@ -315,9 +315,9 @@ function pickPgaEndpoints(rng: () => Real, h: History): {
  * recovery experiments.  Up to 10 endpoint-pick retries per requested move
  * to handle proposals that fail validity / picker rejection.
  */
-export function displaceHistory(
+export async function displaceHistory(
     rng: () => Real, start: History, numMoves: Integer, params: TKF92Params, bandWidth: Integer,
-): History {
+): Promise<History> {
     let h = start;
     let made = 0;
     let attempts = 0;
@@ -327,15 +327,20 @@ export function displaceHistory(
         const ep = pickPgaEndpoints(rng, h);
         if (!ep) continue;
         const { i, j, x, l, n, l_lm, l_mx } = ep;
-        let prop;
+        // PruneGraftAlign is async and returns a tuple [h_prime, logHR] (async
+        // rollup).  The pre-migration object-return form (prop.h_prime) silently
+        // read undefined off an un-awaited Promise -> isValidHistory(undefined)
+        // false -> every attempt skipped -> displaceHistory was a NO-OP (returned
+        // truth unchanged).  Await + destructure.
+        let h_prime: History, logHastingsRatio: Real;
         try {
-            prop = PruneGraftAlign(rng, i, j, x, l, n, h, l_lm, l_mx, bandWidth, params);
+            [h_prime, logHastingsRatio] = await PruneGraftAlign(rng, i, j, x, l, n, h, l_lm, l_mx, bandWidth, params);
         } catch {
             continue;
         }
-        if (!isValidHistory(prop.h_prime)) continue;
-        if (!Number.isFinite(prop.logHastingsRatio)) continue;
-        h = prop.h_prime;
+        if (!isValidHistory(h_prime)) continue;
+        if (!Number.isFinite(logHastingsRatio)) continue;
+        h = h_prime;
         made++;
     }
     return h;

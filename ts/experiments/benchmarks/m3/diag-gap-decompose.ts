@@ -66,7 +66,7 @@ async function main() {
         const gaps: number[] = [];
         for (const ds of dispSeeds) {
             const dispRng = seededRNG(truthSeed + ds);
-            const start = D === 0 ? truth : displaceHistory(dispRng, truth, D, params, BAND);
+            const start = D === 0 ? truth : await displaceHistory(dispRng, truth, D, params, BAND);
             const rf = rfTo(start, truth);
             const aln = alignmentDistance(start, truth);
             const ll = logL(start);

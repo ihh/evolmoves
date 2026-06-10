@@ -156,7 +156,7 @@ for (let r = 0; r < R; r++) {
     for (let c = 0; c < N_CHAINS_PER_INIT; c++) chainInits.push(truthHistory);  // truth-init
     for (let c = 0; c < N_CHAINS_PER_INIT; c++) {
         const perturbRng = seededRNG(SEED_BASE + 100 * r + 50 + c);
-        chainInits.push(displaceHistory(perturbRng, truthHistory, INIT_PERTURB_MOVES, params, BAND_WIDTH));
+        chainInits.push(await displaceHistory(perturbRng, truthHistory, INIT_PERTURB_MOVES, params, BAND_WIDTH));
     }
 
     for (const useReplica of [false, true] as const) {
