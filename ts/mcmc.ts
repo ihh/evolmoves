@@ -1863,12 +1863,15 @@ export async function PruneGraftAlign(
   bandWidth: Integer,
   params: TKF92Params,
 ): Promise<[History, Real]> {
-  const { branchLength, pairwise, seqLen, tree } = history;
+  const { tree } = history;
   const guideMSA = BuildMSA(history);
   const k = Children(j, tree, i).find((c) => c !== x);
   if (k === undefined) throw new Error('Sibling node k not found');
+  // Forward auxiliary paths. (l,n) is included so SamplePaths returns the
+  // source target-branch lift P(phi_ln | a_ln) into logProbSampledPaths
+  // (the forward p_2); see \prunegraftalign Hastings-ratio derivation.
   const tempTree = new Set<BranchKey>([
-    makeBranchKey(i, j), makeBranchKey(j, k), makeBranchKey(j, x),
+    makeBranchKey(i, j), makeBranchKey(j, k), makeBranchKey(j, x), makeBranchKey(l, n),
   ]);
   const [sampledPaths, logProbSampledPaths] = SamplePaths(rng, tempTree, i, history, params);
   const [history_j, history_x, _l_jx, _a_jx] = DeleteBranch(j, x, history);
@@ -1881,12 +1884,10 @@ export async function PruneGraftAlign(
   // because the post-PGA nodeName ends up size-mismatched after the AddBranch
   // merges in SplitBranch).
   const nameForM_pg = history.nodeName.nodeToName.get(m);
-  const jointHMM_ln = new TKF92JointPairHMM(params, branchLength.get(makeBranchKey(l, n))!);
-  const alignment_ln = pairwise.get(l, n)!;
-  const seqLen_l = seqLen.get(l)!;
-  const seqLen_n = seqLen.get(n)!;
-  const [phi_ln, _logProb_ln] = AlignTraceback(rng, jointHMM_ln, seqLen_l, seqLen_n, alignment_ln);
-  void _logProb_ln;
+  // phi_ln now comes from SamplePaths (which placed it in sampledPaths and
+  // booked its density into logProbSampledPaths above), replacing the old
+  // standalone AlignTraceback whose density was discarded.
+  const phi_ln = sampledPaths.get(l, n)!;
   const envcoords = null;
   const [phi_lm, phi_mn, phi_mx, h_prime, logProbSplit] = await SplitAndAlign(
     rng, l, m, n, x, history_ik, history_x, phi_ln, l_lm, l_mx,
@@ -1898,13 +1899,18 @@ export async function PruneGraftAlign(
     sampledPaths.get(i, j)!, sampledPaths.get(j, k)!, sampledPaths.get(j, x)!,
     BuildMSA(h_prime), bandWidth, envcoords, params,
   );
+  // Reverse auxiliary paths. (i,k) is included — with its path the composite
+  // phi_ik = phi_ij ∘ phi_jk — so logSampledPathsProb returns the destination
+  // merged-branch lift P(phi_ik | a_ik) into the reverse p_1; see the
+  // \prunegraftalign Hastings-ratio derivation.
   const tempTreePrime = new Set<BranchKey>([
-    makeBranchKey(l, m), makeBranchKey(m, n), makeBranchKey(m, x),
+    makeBranchKey(l, m), makeBranchKey(m, n), makeBranchKey(m, x), makeBranchKey(i, k),
   ]);
   const proposedPaths = new BranchPaths();
   proposedPaths.set(l, m, phi_lm);
   proposedPaths.set(m, n, phi_mn);
   proposedPaths.set(m, x, phi_mx);
+  proposedPaths.set(i, k, phi_ik);
   const logProbSampledPathsPrime = logSampledPathsProb(tempTreePrime, l, h_prime, proposedPaths, params);
   const logTarget = makeTKFLogLikelihood(params);
   const logTargetRatio = (await logTarget(h_prime)) - (await logTarget(history));
