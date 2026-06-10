@@ -175,6 +175,11 @@ export function deserializeExtra(snap: Record<string, { kind: string; value: unk
 export interface Operator {
     name: string;
     constraints: MoveConstraints;
+    /** Proposal weight in the runner's move-selection pool (default 1).
+     *  Aggregated with the built-in `moveWeights` totals so a user can,
+     *  e.g., put a Dirichlet-on-Q operator at weight 0.5 against the
+     *  built-in alignment + topology moves' totals. */
+    weight?: Real;
     propose(state: ChainState, rng: RandomNumberGenerator): {
         proposed: ChainState;
         logHR: Real;
