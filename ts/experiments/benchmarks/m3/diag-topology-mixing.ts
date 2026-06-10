@@ -110,7 +110,7 @@ async function main() {
     await runOne('TRUTH-INIT', truth, truth, 20260611 + 1, numIter);
     // Displaced init (5 forced PGA moves off truth — the Stage-3 displacement).
     const dispRng = seededRNG(20260611 + 50 + 2);
-    const displaced = displaceHistory(dispRng, truth, 5, params, 24);
+    const displaced = await displaceHistory(dispRng, truth, 5, params, 24);
     await runOne('DISPLACED-INIT (5 PGA)', displaced, truth, 20260611 + 1 + 2, numIter);
 }
 

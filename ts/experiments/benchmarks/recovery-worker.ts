@@ -82,7 +82,7 @@ async function main(): Promise<void> {
     let chainInit = truthHistory;
     if (isDisplacedChain && initPerturbMoves > 0) {
         const perturbRng = seededRNG(config.seedBase + 100 * r + 50 + c);
-        chainInit = displaceHistory(
+        chainInit = await displaceHistory(
             perturbRng, truthHistory, initPerturbMoves, params, config.bandWidth,
         );
     }

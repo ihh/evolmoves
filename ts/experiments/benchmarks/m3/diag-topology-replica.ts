@@ -49,7 +49,7 @@ async function main() {
     const truth = SimulateHistory(truthRng, tree, bl, rootNode, nodeName, params);
 
     const dispRng = seededRNG(20260611 + 50 + 2);
-    const displaced = displaceHistory(dispRng, truth, 5, params, 24);
+    const displaced = await displaceHistory(dispRng, truth, 5, params, 24);
     console.log(`# 12-leaf replica-exchange demo (lean mix, T_sub=[${TSUB}], indel all 1, swapInterval 50)`);
     console.log(`# displaced init RF-to-truth = ${rfTo(displaced, truth)}; numIter=${numIter} per rung`);
 

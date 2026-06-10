@@ -78,7 +78,7 @@ async function main() {
     const d = sampleUniformSimplex(truthRng, bk.length, 1.0); bk.forEach((k, i) => bl.set(k, d[i]));
     const truth = SimulateHistory(truthRng, tree, bl, rootNode, nodeName, params);
     const dispRng = seededRNG(20260611 + 52);
-    const displaced = displaceHistory(dispRng, truth, exp.initMoves ?? 5, params, 24);
+    const displaced = await displaceHistory(dispRng, truth, exp.initMoves ?? 5, params, 24);
     const start = exp.init === 'truth' ? truth : displaced;
     const initRF = rfTo(start, truth);
     console.log(`# EXP ${name}: weights=${JSON.stringify(exp.weights)} subExp=${exp.subExp} init=${exp.init ?? 'displaced'}${exp.temperatures ? ` T_sub=[${exp.temperatures.sub}] T_indel=[${exp.temperatures.indel}]` : ''}`);
