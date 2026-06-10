@@ -3298,6 +3298,33 @@ $\splitandalign$ call is determined by the just-rewound subtree and
 is identical in forward and matched-reverse directions; this is
 what makes $\matchedrev$ well-defined.
 
+\paragraph{Structural preconditions.}
+The per-iteration argument relies on two structural facts about
+\algoref{alignsubtreerecord} and \algoref{alignsubtreerewind}, both of which hold for
+the vertex-induced subtree $(\nodeset',\tree')$ that \algoref{samplesubtree} produces.
+(\algoref{samplesubtree} forms $\tree'$ from $\subtreeBranches$ --- the branches with
+{\em both} endpoints in $\nodeset'$ --- so $\tree'$ routinely contains {\em degree-2}
+internal nodes, e.g.\ an induced path $L_1\!-\!A\!-\!B\!-\!L_3$.)
+{\em (i) DEG-first.} The ordered list $\leafset'$ contains only genuine degree-1
+leaves of $\tree'$, so a degree-2 internal node is never popped. A popped leaf's
+sibling must itself lie in $\nodeset'$ (the sibling test
+$\sibs=\children(m,\tree)\cap\nodeset'$ in \algoref{alignsubtreerecord}); by the final
+pop every such sibling has already been deleted (a $\tree'$-leaf sibling, popped
+earlier) or merged out (an internal $\nodeset'$ node, removed by the merge that
+follows the pop of one of its children). Hence the last-peeled leaf has no surviving
+$\nodeset'$-sibling, $|\sibs|=0$, and is degenerate. This is {\em not} a ``proper
+binary subtree'' assumption (which is false for the vertex-induced $\tree'$); it is the
+weaker statement that degree-2 nodes are never peeled, which suffices.
+{\em (ii) Once-over cover.} Because \algoref{alignsubtreerewind} replays $\splits$ in
+{\em reverse} --- the exact inverse of the peel --- each peeled branch's target
+$(l,n)$ is restored to $\pathset'$ before the step that re-splits it, so the
+$\pathset'_{ln}$ read by each standard-branch step is always populated by a
+strictly-earlier replay step (the degenerate step seeds the chain with the first
+$(m,x)$, which needs no prerequisite). The replay therefore visits each {\em peeled}
+branch exactly once and rebuilds all of $\pathset'$; the un-peeled root-spine branches
+are covered zero times, and their path densities appear identically in $p_1$ and $p_2$
+and cancel.
+
 \paragraph{Empirical correctness signature.}
 At chain stationary $\pi$ satisfying detailed balance,
 \[
@@ -3317,21 +3344,21 @@ excluding $\rootnode$, that are leaves of $\tree'$ (albeit not necessarily leave
 and realignment parameters. For local envelopes, provide a proposal distribution $\proposal_\envcoords(\envcoords|\msa,\nodeset')$ for subsequence coordinates $\envcoords \in \{\epsilon\} \cup \{[a_1,a_2]: \exists r_1,r_2 \supseteq \nodeset': (r_1,a_1), (r_2,a_2) \in \msa, (r_1,a_1)<(r_2,a_2)$\}, along with a way to sample from this distribution}
 \algensure{The realigned history, and a Hastings ratio}
 \begin{algorithmic}[1]
-\State $\pathset, p_2 \gets \samplepaths(\tree',\rootnode,\history,\params)$
+\State $\pathset, p_2 \gets \samplepaths(\tree',\rootnode,\history,\params)$  \Comment{$p_2 \gets \prob{\pathset\mid\history}$; peel-time source paths $\pathset$ (forward auxiliaries $\psi$)}
 \State $\guidemsa \gets \buildmsa(\history)$
-\State $\envcoords \gets \epsilon$
+\State $\envcoords \gets \epsilon$  \Comment{Empty $\envcoords$ selects a global envelope}
 \State \If{$\proposal_\envcoords$ was supplied}
 \State $\envcoords \gets \envcoords' \sim \proposal_\envcoords(\envcoords'|\guidemsa,\nodeset')$
 \EndIf
-\State $\splits, \pathset, \history^\flat \gets \alignsubtreerecord(\nodeset',\leafset',\rootnode,\history,\pathset)$
-\State $\history', \pathset', h \gets \alignsubtreerewind(\splits,\history^\flat,\pathset,\guidemsa,K,\envcoords,\params)$
+\State $\splits, \pathset, \history^\flat \gets \alignsubtreerecord(\nodeset',\leafset',\rootnode,\history,\pathset)$  \Comment{Peel: record per-leaf splits; extend $\pathset$ with composed merged-branch paths}
+\State $\history', \pathset', h \gets \alignsubtreerewind(\splits,\history^\flat,\pathset,\guidemsa,K,\envcoords,\params)$  \Comment{Rebuild: $\pathset'$ = destination paths ($\phi$); $h = \prod_i h_2^{(i)}/h_1^{(i)} = \proposal(\pathset\mid\history')\,/\,\proposal(\pathset'\mid\history)$}
 \State \If{$\proposal_\envcoords$ was supplied}
-\State $h \gets h \times \proposal_\envcoords(\envcoords|\buildmsa(\history'),\nodeset')\ /\  \proposal_\envcoords(\envcoords|\guidemsa,\nodeset')$
+\State $h \gets h \times \proposal_\envcoords(\envcoords|\buildmsa(\history'),\nodeset')\ /\  \proposal_\envcoords(\envcoords|\guidemsa,\nodeset')$  \Comment{Local-envelope coordinate-proposal correction}
 \EndIf
-\State $p_1 \gets \sampledpathsprob(\tree',\rootnode,\history',\pathset',\params)$
-\State $p_1 \gets p_1 \times \targetdistribution(\history')$
-\State $p_2 \gets p_2 \times \targetdistribution(\history)$
-\State $h \gets h \times p_1\ /\ p_2$
+\State $p_1 \gets \sampledpathsprob(\tree',\rootnode,\history',\pathset',\params)$  \Comment{$p_1 \gets \prob{\pathset'\mid\history'}$; destination paths $\pathset'$}
+\State $p_1 \gets p_1 \times \targetdistribution(\history')$  \Comment{$\prob{\history',\pathset'}$}
+\State $p_2 \gets p_2 \times \targetdistribution(\history)$  \Comment{$\prob{\history,\pathset}$}
+\State $h \gets h \times p_1\ /\ p_2$  \Comment{augmented-MH ratio $\proposal(\pathset|\history')\,\prob{\history',\pathset'}\,/\,(\proposal(\pathset'|\history)\,\prob{\history,\pathset})$}
 \\
 \Return $\history', h$
 \end{algorithmic}
@@ -3400,15 +3427,15 @@ caller does not provide its own $\proposal_\envcoords$.
 \State $\history' \gets \history^\flat$
 \For{$(l,m,n,x,\history^0,\history^{(x)},\ell_{lm},\ell_{mx},a_{mx})$ in $\splits$, iterated in reverse}
 \If{$n \neq \bot$}
-\State $\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}, \history'', h_1 \gets \splitandalign(l,m,n,x,\history',\history^{(x)},\pathset'_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$
-\State $h_2 \gets \splitandalignprob(l,m,n,x,\history^0,\pathset,\buildmsa(\history''),K,\envcoords,\params)$
+\State $\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(mx)}, \history'', h_1 \gets \splitandalign(l,m,n,x,\history',\history^{(x)},\pathset'_{ln},\ell_{lm},\ell_{mx},\guidemsa,K,\envcoords,\params)$  \Comment{$h_1$: forward density of $\pi_i=(\statepath^{(lm)},\statepath^{(mn)},\statepath^{(mx)})$}
+\State $h_2 \gets \splitandalignprob(l,m,n,x,\history^0,\pathset,\buildmsa(\history''),K,\envcoords,\params)$  \Comment{$h_2$: density of $\matchedrev(\pi_i)$ under the reverse iteration}
 \State $\pathset' \gets \left(\pathset' \setminus \{\pathset'_{ln}\}\right) \cup \{\statepath^{(lm)},\statepath^{(mn)},\statepath^{(mx)}\}$
 \Else
-\State $\statepath^{(mx)}, \history'', h_1 \gets \alignnodes(m,x,\history',\history^{(x)},\ell_{mx},a_{mx},K,\envcoords,\params)$
-\State $h_2 \gets \alignnodesprob(m,x,\history^0,\pathset_{mx},\statepathtopairalign(\statepath^{(mx)}),K,\envcoords,\params)$
+\State $\statepath^{(mx)}, \history'', h_1 \gets \alignnodes(m,x,\history',\history^{(x)},\ell_{mx},a_{mx},K,\envcoords,\params)$  \Comment{degenerate branch ($n=\bot$): $h_1$ forward density of $\pi_i=\statepath^{(mx)}$}
+\State $h_2 \gets \alignnodesprob(m,x,\history^0,\pathset_{mx},\statepathtopairalign(\statepath^{(mx)}),K,\envcoords,\params)$  \Comment{$h_2$: reverse density}
 \State $\pathset' \gets \pathset' \cup \{\statepath^{(mx)}\}$
 \EndIf
-\State $h \gets h \times h_2 / h_1$
+\State $h \gets h \times h_2 / h_1$  \Comment{accumulate per-iteration $h_2/h_1$}
 \State $\history' \gets \history''$
 \EndFor
 \\
@@ -3575,7 +3602,7 @@ guards in the algorithm body check).}
 \State $\history' \gets \addbranch(m,x,\history^{(m)},\history^{(x)},\ell_{mx},a_{mx})$
 \State $\statepath^{(ik)} \gets \pathset_{ij} \compose \pathset_{jk}$ \Comment{$\statepathtopairalign(\statepath^{(ik)})=a_{ik}$}
 \State $\pathset' \gets \{\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(ik)}\}$
-\State $h_2 \gets \samplemidpointpathprob(i,j,k,\history,\statepath^{(ik)},\pathset_{ij},\pathset_{jk},\params)$ \Comment{$h_2 = \prob{\pathset_{ij},\pathset_{jk}\mid\statepath^{(ik)}}$}
+\State $h_2 \gets \samplemidpointpathprob(i,j,k,\history,\pathset,\params)$ \Comment{$h_2 = \prob{\pathset_{ij},\pathset_{jk}\mid\statepath^{(ik)}}$; \algoref{samplemidpointpathprob} recomposes $\statepath^{(ik)}=\pathset_{ij}\compose\pathset_{jk}$ internally}
 \State $\tree'' \gets \{(l,m), (m,n), (i,k)\}$
 \State $p_1 \gets \sampledpathsprob(\tree'',l,\history',\pathset',\params)$  \Comment{$p_1 \gets \prob{\pathset'|\history'}$ (dest paths, incl.\ $\statepath^{(ik)}$)}
 \State $p_1 \gets p_1 \times \targetdistribution(\history')$  \Comment{$\prob{\history',\pathset'}$}
