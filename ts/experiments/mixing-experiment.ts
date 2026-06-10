@@ -70,10 +70,10 @@ export type MixingExperimentResult = {
  * @param config Experiment configuration
  * @returns Structured results with diagnostics
  */
-export function runMixingExperiment(
+export async function runMixingExperiment(
     initialHistory: History,
     config: MixingExperimentConfig
-): MixingExperimentResult {
+): Promise<MixingExperimentResult> {
     const weightConfigResults: WeightConfigResult[] = [];
 
     for (const wc of config.weightConfigs) {
@@ -92,7 +92,7 @@ export function runMixingExperiment(
                 logScaleBound: config.logScaleBound,
             };
 
-            const result = runMCMC(initialHistory, mcmcConfig);
+            const result = await runMCMC(initialHistory, mcmcConfig);
             chains.push({
                 seed,
                 trace: result.trace,

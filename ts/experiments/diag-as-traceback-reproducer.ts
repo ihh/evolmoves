@@ -77,7 +77,7 @@ const mcmcConfig: MCMCConfig = {
 };
 
 try {
-    runMCMC(historyTrue, mcmcConfig);
+    await runMCMC(historyTrue, mcmcConfig);
     console.log('No failure (run completed).');
 } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);

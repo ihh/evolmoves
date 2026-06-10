@@ -40,7 +40,7 @@ function minBranch(h: History): number {
     return m;
 }
 
-function main() {
+async function main() {
     const maxIter = parseInt(process.argv[2] ?? '100000', 10);
 
     const FIXTURE = process.env.STAT_FIXTURE
@@ -124,7 +124,7 @@ function main() {
         },
     };
     try {
-        runMCMC(h0, config);
+        await runMCMC(h0, config);
         process.stderr.write(`Ran ${maxIter} iter cleanly.\n`);
     } catch (e) {
         process.stderr.write(`Failed at iter (unknown): ${(e as Error).message.split('\n')[0]}\n`);
@@ -133,4 +133,4 @@ function main() {
     process.stderr.write(`Log written to ${logPath}\n`);
 }
 
-main();
+await main();

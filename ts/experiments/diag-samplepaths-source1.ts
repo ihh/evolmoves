@@ -45,7 +45,7 @@ function fullHistoryKey(h: History): string {
     return parts.join('||');
 }
 
-function main() {
+async function main() {
     const FIXTURE = 'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json';
     const c = JSON.parse(fs.readFileSync(path.join(FIXTURE_ROOT, FIXTURE), 'utf8'));
     const alphabet: Alphabet = ['0', '1'];
@@ -63,7 +63,7 @@ function main() {
     // Source #1 from focused-probe key (|z|-rank 2):
     const targetSubstr = '0,2:1-0;2-1;3-2|1,2:1-3|2,4:0-0;1-1;2-2;3-3|3,4:0-0;1-1';
     let snapshot: History | null = null;
-    runMCMC(h0, {
+    await runMCMC(h0, {
         seed: 20260524, numIterations: 200000, params,
         moveWeights: { alignSubtree: 1.0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0 },
         subtreeExpansionProb: 0.6, bandWidth: Infinity,
@@ -148,4 +148,4 @@ function main() {
     }
 }
 
-main();
+await main();

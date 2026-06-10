@@ -54,7 +54,7 @@ function fullHistoryKey(h: History): string {
     return parts.join('||');
 }
 
-function main() {
+async function main() {
     const STATE_79_PW = '0,2:0-0;1-1;2-2;3-3|1,2:1-0|2,4:0-0;1-1;2-2;3-3|3,4:0-0;1-3';
     const STATE_1_PW = '0,2:0-0;1-1;2-2;3-3|1,2:1-0|2,4:0-0;2-1;3-2;4-3|3,4:0-0;1-2';
 
@@ -74,7 +74,7 @@ function main() {
 
     let foundCount = 0;
 
-    runMCMC(h0, {
+    await runMCMC(h0, {
         seed: 20260524, numIterations: 200000, params,
         moveWeights: { alignSubtree: 1.0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0 },
         subtreeExpansionProb: 0.6, bandWidth: Infinity,
@@ -145,4 +145,4 @@ function main() {
     console.log(`\nTotal 79 → 1 transitions found: ${foundCount}`);
 }
 
-main();
+await main();

@@ -60,7 +60,7 @@ const cfg: MCMCConfig = {
     terms: [expPrior],
 };
 const t0 = Date.now();
-const result = runMCMC(history, cfg);
+const result = await runMCMC(history, cfg);
 const elapsed = (Date.now() - t0) / 1000;
 
 const probeKey = branchKeys[0];

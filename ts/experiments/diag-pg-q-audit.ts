@@ -203,7 +203,7 @@ const targetLogLik = makeTKFLogLikelihood(params);
 const N = 50_000;
 
 // Discover the 3 topologies by running a normal chain briefly.
-function discoverTopologies(): History[] {
+async function discoverTopologies(): Promise<History[]> {
     const topos = new Map<string, History>();
     let current = h0;
     topos.set(stateKey(current, leafMap, leafSet), current);
@@ -213,7 +213,7 @@ function discoverTopologies(): History[] {
         if (!ep) continue;
         const { i: ni, j, x, l, n, l_lm, l_mx } = ep;
         try {
-            const res = PruneGraft(rng, ni, j, x, l, n, current, l_lm, l_mx, params);
+            const res = await PruneGraft(rng, ni, j, x, l, n, current, l_lm, l_mx, params);
             if (!isValidHistory(res.h_prime) || !Number.isFinite(res.logHastingsRatio)) continue;
             const corr = logLengthCorrection(current, ep.i, ep.j, ep.k, ep.l, ep.n);
             const logAccept = res.logHastingsRatio + corr;
@@ -226,7 +226,7 @@ function discoverTopologies(): History[] {
     }
     return [...topos.values()];
 }
-const sources = discoverTopologies();
+const sources = await discoverTopologies();
 console.log(`# Discovered ${sources.length} topologies\n`);
 
 console.log(`# Per-source Q-vs-claimed audit for PG on 3-leaf 01v10v1`);
@@ -234,7 +234,7 @@ console.log(`# N=${N} per source, sign-corrected logLengthCorrection (= log(l_ln
 
 for (const h_s of sources) {
     const srcKey = stateKey(h_s, leafMap, leafSet);
-    const srcLogPi = targetLogLik(h_s);
+    const srcLogPi = await targetLogLik(h_s);
     console.log(`\n## Source: ${srcKey.slice(0, 60)}...`);
     console.log(`   logπ(source) = ${srcLogPi.toFixed(4)}`);
 
@@ -251,7 +251,7 @@ for (const h_s of sources) {
         let h_prime: History;
         let logHR: number;
         try {
-            const res = PruneGraft(rng, i, j, x, l, n, h_s, l_lm, l_mx, params);
+            const res = await PruneGraft(rng, i, j, x, l, n, h_s, l_lm, l_mx, params);
             h_prime = res.h_prime;
             logHR = res.logHastingsRatio;
         } catch (_e) { invalidCount++; continue; }
@@ -263,7 +263,7 @@ for (const h_s of sources) {
 
         const lengthCorr = logLengthCorrection(h_s, ep.i, ep.j, ep.k, ep.l, ep.n);
         const logAccept = logHR + lengthCorr;
-        const propLogPi = targetLogLik(h_prime);
+        const propLogPi = await targetLogLik(h_prime);
         const accepted = Math.log(rng()) < logAccept;
 
         const rec = proposalCount.get(propKey) ?? { propose: 0, accept: 0, logHRSum: 0, logHRMin: Infinity, logHRMax: -Infinity, logPi: propLogPi };

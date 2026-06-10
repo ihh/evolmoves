@@ -68,7 +68,7 @@ for (let r = 0; r < R; r++) {
 
     const t0 = Date.now();
     try {
-        runMCMC(historyTrue, mcmcConfig);
+        await runMCMC(historyTrue, mcmcConfig);
         console.log(`r=${r}: OK in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
     } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);

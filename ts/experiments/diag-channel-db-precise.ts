@@ -41,7 +41,7 @@ function fullHistoryKey(h: History): string {
     return 'PW=' + pwKeys.join('|');
 }
 
-function main() {
+async function main() {
     const FIXTURE = 'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json';
     const c = JSON.parse(fs.readFileSync(path.join(FIXTURE_ROOT, FIXTURE), 'utf8'));
     const alphabet: Alphabet = ['0', '1'];
@@ -77,7 +77,7 @@ function main() {
         for (let k = 0; k < N; k++) {
             const rng = mersenneTwisterRNG(1000 + k);
             try {
-                const [proposed, logHR] = AlignSubtree(
+                const [proposed, logHR] = await AlignSubtree(
                     rng, nodes, tp.root, [...tp.leaves], S3_msa, bandWidth, params,
                 );
                 n_S3_total++;
@@ -95,7 +95,7 @@ function main() {
         for (let k = 0; k < N; k++) {
             const rng = mersenneTwisterRNG(2000 + k);
             try {
-                const [proposed, logHR] = AlignSubtree(
+                const [proposed, logHR] = await AlignSubtree(
                     rng, nodes, tp.root, [...tp.leaves], S1_msa, bandWidth, params,
                 );
                 n_S1_total++;

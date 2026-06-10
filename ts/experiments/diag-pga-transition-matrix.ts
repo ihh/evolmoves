@@ -203,7 +203,7 @@ for (let iter = -BURN; iter < N; iter++) {
         const ep = pickEndpoints(rng, current);
         if (ep) {
             const { i, j, x, k, l, n, l_lm, l_mx } = ep;
-            const res = PruneGraftAlign(rng, i, j, x, l, n, current, l_lm, l_mx, 50, params);
+            const res = await PruneGraftAlign(rng, i, j, x, l, n, current, l_lm, l_mx, 50, params);
             if (isValidHistory(res.h_prime) && Number.isFinite(res.logHastingsRatio)) {
                 const lc = logLengthCorrection(current, i, j, k, l, n);
                 const logAccept = res.logHastingsRatio + lc;

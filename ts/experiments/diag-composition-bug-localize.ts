@@ -88,7 +88,7 @@ function pathSummary(p: SmideStatePath | undefined): string {
     return `[${p.map(s => SmideStateIndex[s] ?? s).join(',')}]`;
 }
 
-function main() {
+async function main() {
     if (process.env.ALIGNSUBTREE_DIAG_CAPTURE_INPUTS !== '1') {
         process.stderr.write(`WARNING: ALIGNSUBTREE_DIAG_CAPTURE_INPUTS env var not set; _capturedInputs will be missing.\n`);
         process.stderr.write(`Re-run with: ALIGNSUBTREE_DIAG_CAPTURE_INPUTS=1 npx ts-node ...\n`);
@@ -171,7 +171,7 @@ function main() {
         nodes.add(rootNode);
 
         try {
-            const [proposed, logHR, breakdown] = AlignSubtree(
+            const [proposed, logHR, breakdown] = await AlignSubtree(
                 seedRng, nodes, rootNode, filteredLeaves, S3_msa, bandWidth, params,
             );
             if (!isValidHistory(proposed)) continue;
@@ -256,7 +256,7 @@ function main() {
         if (rec.type === 'std') {
             // Recompute log_h2 via logSplitAndAlignProbDecomposed.
             const guideMSA = BuildMSA(S3_msa);  // = history at start
-            const [log_h2_recomp, log_h2_mid_recomp, log_h2_align_recomp] = logSplitAndAlignProbDecomposed(
+            const [log_h2_recomp, log_h2_mid_recomp, log_h2_align_recomp] = await logSplitAndAlignProbDecomposed(
                 rec.l, rec.m, rec.n, rec.x,
                 ci.history_0!, ci.phi_ln_input!,
                 ci.psi_lm!, ci.psi_mn!, ci.psi_mx!,
@@ -279,7 +279,7 @@ function main() {
             for (let k = 0; k < N_EMP; k++) {
                 const emprng = mersenneTwisterRNG(100000 + k);
                 try {
-                    const [phi_lm_s, phi_mn_s, phi_mx_s] = SplitAndAlign(
+                    const [phi_lm_s, phi_mn_s, phi_mx_s] = await SplitAndAlign(
                         emprng, rec.l, rec.m, rec.n, rec.x,
                         ci.history_prime_pre_iter!, ci.history_x!, ci.phi_ln_input!,
                         ci.l_lm!, ci.l_mx!,
@@ -302,7 +302,7 @@ function main() {
         } else {
             // DEG iter
             // Recompute log_h2 via logAlignNodesProb at history_0 with sampledPaths.get(m, x) and guidepair_rev.
-            const log_h2_recomp = logAlignNodesProb(
+            const log_h2_recomp = await logAlignNodesProb(
                 rec.m, rec.x,
                 ci.history_0!,
                 ci.psi_mx!,
@@ -320,7 +320,7 @@ function main() {
             for (let k = 0; k < N_EMP; k++) {
                 const emprng = mersenneTwisterRNG(200000 + k);
                 try {
-                    const [phi_mx_s] = AlignNodes(
+                    const [phi_mx_s] = await AlignNodes(
                         emprng, rec.m, rec.x,
                         ci.history_prime_pre_iter!, ci.history_x!,
                         ci.l_mx!, ci.a_mx!,
@@ -349,4 +349,4 @@ function main() {
     process.stderr.write(`rewindLogHR = ${foundBreakdown.rewindLogHR.toFixed(6)}\n`);
 }
 
-main();
+await main();

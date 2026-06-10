@@ -95,7 +95,7 @@ function historyToKey(h: History, leafMap: Map<string, number>): string {
     return multiLeafMatchKey(matches);
 }
 
-function runChain(
+async function runChain(
     h0: History,
     params: TKF92Params,
     leafMap: Map<string, number>,
@@ -105,7 +105,7 @@ function runChain(
     seed: number,
     label: string,
     useLocalEnvelope: boolean,
-): Map<string, number> {
+): Promise<Map<string, number>> {
     const empirical = new Map<string, number>();
     let acceptCount = 0;
     const startMs = Date.now();
@@ -126,7 +126,7 @@ function runChain(
         }
     };
 
-    runMCMC(h0, {
+    await runMCMC(h0, {
         seed,
         numIterations: numIter,
         params,
@@ -162,7 +162,7 @@ function tvOver(a: Map<string, number>, b: Map<string, number>): number {
     return tv / 2;
 }
 
-function main() {
+async function main() {
     const NUM_ITER = parseInt(process.env.STAT_NUM_ITER ?? '100000', 10);
     const BURN_IN = parseInt(process.env.STAT_BURN_IN ?? '5000', 10);
     const THINNING = parseInt(process.env.STAT_THINNING ?? '1', 10);
@@ -189,8 +189,8 @@ function main() {
     process.stderr.write(`AlignSubtree LOCAL envelope consistency on length-${L} 3-leaf binary:\n`);
     process.stderr.write(`  ${NUM_ITER} iter, burnIn=${BURN_IN}, thin=${THINNING}\n`);
 
-    const empA = runChain(h0, params, leafMap, NUM_ITER, BURN_IN, THINNING, SEED_A, 'noEnv',  false);
-    const empB = runChain(h0, params, leafMap, NUM_ITER, BURN_IN, THINNING, SEED_B, 'local', true);
+    const empA = await runChain(h0, params, leafMap, NUM_ITER, BURN_IN, THINNING, SEED_A, 'noEnv',  false);
+    const empB = await runChain(h0, params, leafMap, NUM_ITER, BURN_IN, THINNING, SEED_B, 'local', true);
 
     const piA = normalise(empA);
     const piB = normalise(empB);
@@ -238,4 +238,4 @@ function main() {
     process.stdout.write('---STAT-RESULT--- ' + JSON.stringify(result) + '\n');
 }
 
-main();
+void main();

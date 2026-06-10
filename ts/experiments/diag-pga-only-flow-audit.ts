@@ -65,7 +65,7 @@ function bucket(h: History, leafMap: Map<string, number>, bucketKeys: Map<string
     return `${topo}|${mLabel}`;
 }
 
-function main() {
+async function main() {
     const NUM_ITER = parseInt(process.env.STAT_NUM_ITER ?? '200000', 10);
     const SEED = parseInt(process.env.STAT_SEED ?? '20260524', 10);
     const FIXTURE = 'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json';
@@ -123,7 +123,7 @@ function main() {
         }
     };
 
-    runMCMC(h0, {
+    await runMCMC(h0, {
         seed: SEED, numIterations: NUM_ITER, params,
         moveWeights: { alignSubtree: 0, pruneGraftAlign: 1.0, pruneGraft: 0, treeScale: 0, branchSlide: 0 },
         subtreeExpansionProb: 0.6, bandWidth: Infinity, thinning: 1, burnIn: 0, logScaleBound: 0.5,
@@ -202,4 +202,4 @@ function main() {
     }
 }
 
-main();
+await main();

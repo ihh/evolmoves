@@ -28,7 +28,7 @@ function dnaParams(lambda: number, mu: number, r: number, alphabet: Alphabet): T
     return { sub: Q, indel: { lambda, mu, r } };
 }
 
-function main() {
+async function main() {
     const NUM_ITER = parseInt(process.env.NUM_ITER ?? '20000', 10);
     const SEED = parseInt(process.env.SEED ?? '20260523', 10);
     const PROGRESS_LOG = process.env.PROGRESS_LOG ?? '/tmp/bare-progress.log';
@@ -126,7 +126,7 @@ function main() {
     };
 
     const t0 = Date.now();
-    const result = runMCMC(h0, {
+    const result = await runMCMC(h0, {
         seed: SEED,
         numIterations: NUM_ITER,
         params,
@@ -171,4 +171,4 @@ function main() {
     }
 }
 
-main();
+void main();

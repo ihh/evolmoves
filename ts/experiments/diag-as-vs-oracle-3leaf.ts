@@ -109,7 +109,7 @@ for (let iter = -BURN; iter < N; iter++) {
             if (filtered.length >= 2) {
                 const nodes = new Set(GetTreeNodes(subtree));
                 nodes.add(subtreeRoot);
-                const [h_prime, logHR] = AlignSubtree(rng, nodes, subtreeRoot, filtered, current, Infinity, params);
+                const [h_prime, logHR] = await AlignSubtree(rng, nodes, subtreeRoot, filtered, current, Infinity, params);
                 if (isValidHistory(h_prime) && Number.isFinite(logHR) && Math.log(rng()) < logHR) {
                     current = h_prime;
                 }

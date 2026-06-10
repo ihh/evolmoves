@@ -57,16 +57,16 @@ function fullHistoryKey(h: History): string {
     return parts.join('||');
 }
 
-function findProposal(
+async function findProposal(
     src: History, tgtKey: string, nodes: Set<number>, rootNode: number,
     leavesPop: number[], bandWidth: number, params: TKF92Params,
     seedStart: number, maxAttempts: number,
-): { seed: number, logHR: number, breakdown: AlignSubtreeBreakdown, proposed: History } | null {
+): Promise<{ seed: number, logHR: number, breakdown: AlignSubtreeBreakdown, proposed: History } | null> {
     for (let k = 0; k < maxAttempts; k++) {
         const seed = seedStart + k;
         const rng = mersenneTwisterRNG(seed);
         try {
-            const [proposed, logHR, breakdown] = AlignSubtree(
+            const [proposed, logHR, breakdown] = await AlignSubtree(
                 rng, nodes, rootNode, [...leavesPop], src, bandWidth, params,
             );
             if (!isValidHistory(proposed) || Number.isNaN(logHR)) continue;
@@ -82,7 +82,7 @@ function pathSummary(p: SmideStatePath | undefined): string {
     return `[${p.map(s => SmideStateIndex[s] ?? s).join(',')}]`;
 }
 
-function main() {
+async function main() {
     const FIXTURE = 'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json';
     const c = JSON.parse(fs.readFileSync(path.join(FIXTURE_ROOT, FIXTURE), 'utf8'));
     const alphabet: Alphabet = ['0', '1'];
@@ -107,7 +107,7 @@ function main() {
     process.stderr.write(`Probing the violating tuple: root=${rootNode}, leaves=${leaves}\n\n`);
 
     // Capture forward S3→S1.
-    const fwd = findProposal(S3_msa, S1_key, nodes, rootNode, leaves, bandWidth, params, 1, 50000);
+    const fwd = await findProposal(S3_msa, S1_key, nodes, rootNode, leaves, bandWidth, params, 1, 50000);
     if (!fwd) { process.stderr.write(`No S3→S1 proposal.\n`); return; }
     process.stderr.write(`Found S3→S1 at seed=${fwd.seed}, logHR=${fwd.logHR.toFixed(4)}\n`);
 
@@ -233,4 +233,4 @@ function main() {
     }
 }
 
-main();
+await main();

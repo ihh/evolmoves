@@ -122,7 +122,7 @@ function alignmentKey(h: History, leafMap: Map<string, number>): string {
     return multiLeafMatchKey(matches);
 }
 
-function main() {
+async function main() {
     const NUM_ITER = parseInt(process.env.NUM_ITER ?? '100000', 10);
     const SEED = parseInt(process.env.SEED ?? '20260523', 10);
     const BURN_IN = Math.min(5000, Math.floor(NUM_ITER / 20));
@@ -225,7 +225,7 @@ function main() {
 
     // ---- Run chain ----
     const t0 = Date.now();
-    const result = runMCMC(h0, {
+    const result = await runMCMC(h0, {
         seed: SEED,
         numIterations: NUM_ITER,
         params,
@@ -321,4 +321,4 @@ function reportDB(
     }
 }
 
-main();
+void main();

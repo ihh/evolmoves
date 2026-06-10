@@ -72,10 +72,10 @@ interface ProposalRec {
     proposed: History;
 }
 
-function sampleProposalsFrom(
+async function sampleProposalsFrom(
     sourceHistory: History, leafMap: Map<string, number>, params: TKF92Params,
     rngSeedBase: number, N: number,
-): { sourceKey: string; records: ProposalRec[]; nValid: number; nSkipped: number } {
+): Promise<{ sourceKey: string; records: ProposalRec[]; nValid: number; nSkipped: number }> {
     const sourceKey = historyKey(sourceHistory, leafMap);
     const records: ProposalRec[] = [];
     let nValid = 0, nSkipped = 0;
@@ -88,7 +88,7 @@ function sampleProposalsFrom(
         const nodesToRealign = new Set(GetTreeNodes(subtree));
         nodesToRealign.add(subtreeRoot);
         try {
-            const [proposed, logHR, breakdown] = AlignSubtree(
+            const [proposed, logHR, breakdown] = await AlignSubtree(
                 rng, nodesToRealign, subtreeRoot, filtered, sourceHistory, Infinity, params,
             );
             if (!isValidHistory(proposed) || !Number.isFinite(logHR)) { nSkipped++; continue; }
@@ -106,7 +106,7 @@ function sampleProposalsFrom(
     return { sourceKey, records, nValid, nSkipped };
 }
 
-function main() {
+async function main() {
     const N = parseInt(process.env.N_SAMPLES ?? '20000', 10);
     const FIXTURE = 'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json';
     const c = JSON.parse(fs.readFileSync(path.join(FIXTURE_ROOT, FIXTURE), 'utf8'));
@@ -125,7 +125,7 @@ function main() {
     process.stderr.write(`Source h0 key: ${historyKey(h0, leafMap)}\n`);
     process.stderr.write(`Sampling N=${N} AlignSubtree proposals from h0...\n`);
 
-    const fwd = sampleProposalsFrom(h0, leafMap, params, 100000, N);
+    const fwd = await sampleProposalsFrom(h0, leafMap, params, 100000, N);
     process.stderr.write(`  Valid: ${fwd.nValid}, skipped: ${fwd.nSkipped}\n`);
 
     // Bucket destinations
@@ -161,7 +161,7 @@ function main() {
     process.stderr.write(`\n=== Reverse-direction check ===\n`);
     process.stderr.write(`From the most-frequent non-self destination key: ${topKey}\n`);
     process.stderr.write(`Sampling N=${N} AlignSubtree proposals from h_dest...\n`);
-    const rev = sampleProposalsFrom(topEntry.representative, leafMap, params, 300000, N);
+    const rev = await sampleProposalsFrom(topEntry.representative, leafMap, params, 300000, N);
     process.stderr.write(`  Valid: ${rev.nValid}, skipped: ${rev.nSkipped}\n`);
 
     // Count proposals from h_dest that return to source key

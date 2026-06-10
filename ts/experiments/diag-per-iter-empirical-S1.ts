@@ -58,16 +58,16 @@ function fullHistoryKey(h: History): string {
     return parts.join('||');
 }
 
-function findProposal(
+async function findProposal(
     src: History, tgtKey: string, nodes: Set<number>, rootNode: number,
     leavesPop: number[], bandWidth: number, params: TKF92Params,
     seedStart: number, maxAttempts: number,
-): { seed: number, logHR: number, breakdown: AlignSubtreeBreakdown } | null {
+): Promise<{ seed: number, logHR: number, breakdown: AlignSubtreeBreakdown } | null> {
     for (let k = 0; k < maxAttempts; k++) {
         const seed = seedStart + k;
         const rng = mersenneTwisterRNG(seed);
         try {
-            const [proposed, logHR, breakdown] = AlignSubtree(
+            const [proposed, logHR, breakdown] = await AlignSubtree(
                 rng, nodes, rootNode, [...leavesPop], src, bandWidth, params,
             );
             if (!isValidHistory(proposed) || Number.isNaN(logHR)) continue;
@@ -78,7 +78,7 @@ function findProposal(
     return null;
 }
 
-function main() {
+async function main() {
     if (process.env.ALIGNSUBTREE_DIAG_CAPTURE_INPUTS !== '1') {
         process.stderr.write(`Set ALIGNSUBTREE_DIAG_CAPTURE_INPUTS=1\n`);
         return;
@@ -106,9 +106,9 @@ function main() {
     const leaves = [1, 0];
 
     // Get forward and reverse breakdowns.
-    const fwd = findProposal(S3_msa, S1_key, nodes, rootNode, leaves, bandWidth, params, 1, 50000);
+    const fwd = await findProposal(S3_msa, S1_key, nodes, rootNode, leaves, bandWidth, params, 1, 50000);
     if (!fwd) { process.stderr.write(`No S3→S1.\n`); return; }
-    const rev = findProposal(S1_msa, S3_key, nodes, rootNode, leaves, bandWidth, params, 1, 50000);
+    const rev = await findProposal(S1_msa, S3_key, nodes, rootNode, leaves, bandWidth, params, 1, 50000);
     if (!rev) { process.stderr.write(`No S1→S3.\n`); return; }
 
     // === Empirical check on REVERSE direction iter 0 (DEG) ===
@@ -131,7 +131,7 @@ function main() {
     for (let k = 0; k < N; k++) {
         const emprng = mersenneTwisterRNG(300000 + k);
         try {
-            const [phi_mx_s] = AlignNodes(
+            const [phi_mx_s] = await AlignNodes(
                 emprng, revIter0.m, revIter0.x,
                 ci_rev0.history_prime_pre_iter!, ci_rev0.history_x!,
                 ci_rev0.l_mx!, ci_rev0.a_mx!,
@@ -179,4 +179,4 @@ function main() {
     process.stderr.write(`log_h1_rev reported: ${log_h1_rev_claim.toFixed(4)}, observed log = ${Math.log(nMatch_rev/N).toFixed(4)}\n`);
 }
 
-main();
+await main();

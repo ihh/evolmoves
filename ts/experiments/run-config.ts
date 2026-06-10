@@ -106,7 +106,7 @@ function parseArgs(): { configPath: string; outPath: string } {
     return { configPath, outPath };
 }
 
-function main(): void {
+async function main(): Promise<void> {
     const { configPath, outPath } = parseArgs();
     const cfgJson = JSON.parse(
         fs.readFileSync(configPath, 'utf8'),
@@ -120,7 +120,7 @@ function main(): void {
         params,
         bandWidth: cfgJson.bandWidth === -1 ? Infinity : cfgJson.bandWidth,
     };
-    const result = runMixingExperiment(history, expConfig);
+    const result = await runMixingExperiment(history, expConfig);
 
     // Strip large arrays before serialising — the trace's
     // sampledHistories blow up the JSON; the diagnostics already
@@ -166,4 +166,4 @@ function main(): void {
     console.log(`Wrote ${outPath}`);
 }
 
-main();
+void main();

@@ -33,7 +33,7 @@ function dnaParams(lambda: number, mu: number, r: number, alphabet: Alphabet): T
     return { sub: Q, indel: { lambda, mu, r } };
 }
 
-function main() {
+async function main() {
     const ckpt = process.argv[2];
     if (!ckpt) {
         console.error('Usage: diag-trace-to-nan.ts <checkpoint.json>');
@@ -111,7 +111,7 @@ function main() {
         },
     };
     try {
-        const result = resumeMCMC(ckpt, config);
+        const result = await resumeMCMC(ckpt, config);
         process.stderr.write(`Resume completed cleanly; final iter=${result.trace.logLikelihood.length}\n`);
     } catch (e) {
         process.stderr.write(`Resume failed: ${(e as Error).message.split('\n')[0]}\n`);
@@ -120,4 +120,4 @@ function main() {
     process.stderr.write(`Per-iter log written to ${logPath}\n`);
 }
 
-main();
+void main();

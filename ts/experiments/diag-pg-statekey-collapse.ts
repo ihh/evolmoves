@@ -206,7 +206,7 @@ for (let i = -BURN; i < N; i++) {
         const ep = pickEndpoints(rng, current);
         if (ep) {
             const { i: ni, j, x, l, n, l_lm, l_mx, k: kk } = ep;
-            const res = PruneGraft(rng, ni, j, x, l, n, current, l_lm, l_mx, params);
+            const res = await PruneGraft(rng, ni, j, x, l, n, current, l_lm, l_mx, params);
             if (isValidHistory(res.h_prime) && Number.isFinite(res.logHastingsRatio)) {
                 const lc = logLengthCorrection(current, ni, j, kk, l, n);
                 const logAccept = res.logHastingsRatio + lc;
@@ -220,7 +220,7 @@ for (let i = -BURN; i < N; i++) {
     if (i >= 0) {
         const rec = visits.get(currentKey) ?? { count: 0, logPiSamples: [], brlenSamples: new Set() };
         rec.count += 1;
-        rec.logPiSamples.push(targetLogLik(current));
+        rec.logPiSamples.push(await targetLogLik(current));
         rec.brlenSamples.add(branchLensFingerprint(current));
         visits.set(currentKey, rec);
     }

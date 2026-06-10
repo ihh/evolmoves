@@ -48,7 +48,7 @@ function historyToKey(h: History, leafMap: Map<string, number>): string {
     return multiLeafMatchKey(matches);
 }
 
-function main() {
+async function main() {
     const cTarget = JSON.parse(fs.readFileSync(
         path.join(FIXTURE_ROOT,
             'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v10v1_target.json'),
@@ -77,7 +77,7 @@ function main() {
         bareIterCount++;
     };
     const t0 = Date.now();
-    runMCMC(h0, {
+    await runMCMC(h0, {
         seed: 20260524,
         numIterations: NUM_ITER,
         params,
@@ -122,7 +122,7 @@ function main() {
         keyAccumTotalMs += Date.now() - t2;
     };
     const t3 = Date.now();
-    runMCMC(h0, {
+    await runMCMC(h0, {
         seed: 20260524,
         numIterations: NUM_ITER,
         params,
@@ -158,4 +158,4 @@ function main() {
     console.log(`  ${tStandalone} ms over ${calls} calls = ${(tStandalone/calls*1000).toFixed(1)} µs/call`);
 }
 
-main();
+void main();
