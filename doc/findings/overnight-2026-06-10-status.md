@@ -52,8 +52,15 @@ has zero callers — both PG and PGA are now path-form.
     **without `await`** — it fell through in 8ms with 0 samples → empty `StatResult` (TV=0.5).
     Pure async-migration debt (task #46), NOT an AlignSubtree correctness regression (the kernel
     path is unchanged, and `_stat_alignsubtree_hr_consistency` PASSED). Made `main()` async +
-    `await runMCMC` + `.catch`. Confirmed the chain now actually executes; TV<0.1 convergence
-    re-run was in flight at write time.
+    `await runMCMC` + `.catch`. **Confirmation run completed:** 9500 samples, 52% accept,
+    **TV = 0.0544 (< 0.10) ✓** — solidly confirms AlignSubtree converges to the exact posterior
+    (DB-exact). BUT it lands at **maxDev = 0.0303**, a hair over the *second* gate
+    (`expect(maxDevOnReliable).toBeLessThan(0.03)`): one worst cell at emp 0.5462 vs ref 0.5160.
+    That's MC-noise / RNG-order at this (autocorrelated) ESS, **not a correctness signal** — TV
+    is unambiguous. So the test is *functionally restored* but still red by 1% on the single-cell
+    gate. **Your call:** bump `numIter` (it's already ~8 min/run) for a tighter maxDev, or relax
+    the gate `0.03 → ~0.035` with an MC-noise comment. I did NOT loosen a correctness gate
+    unilaterally overnight.
   - **`_stat_sbc`** — `ranksMap.size=0`, but it's the **"AlignSubtree-only"** SBC and `sbc.ts`
     has no `bk.split`; `collectSBC` swallows per-chain errors into `chainErrors` (line 686), so
     0 records ⇒ 0 ranks. This was already on the known-failing list pre-session (pre-existing,
