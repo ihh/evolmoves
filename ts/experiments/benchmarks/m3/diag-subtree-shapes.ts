@@ -6,12 +6,12 @@
  *   npx tsx diag-subtree-shapes.ts [nLeaves]
  */
 import { sampleUniformSimplex } from '../../../mathutil';
-import { BranchLengthMap, parseBranch, Node, GetTreeNodes } from '../../../tree';
+import { BranchLengthMap, BranchKey, parseBranch, Node, GetTreeNodes } from '../../../tree';
 import { SimulateHistory } from '../../../simulator';
 import { seededRNG } from '../../../rng';
 import { SampleSubtree } from '../../../mcmc';
 
-function classify(subtree: Set<string>): string {
+function classify(subtree: Set<BranchKey>): string {
     const n = subtree.size;
     if (n === 0) return 'empty';
     if (n === 1) return 'single-branch';

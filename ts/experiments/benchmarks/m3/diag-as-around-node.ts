@@ -13,13 +13,13 @@
  *   npx tsx diag-as-around-node.ts [D] [nPerNode]
  */
 import { sampleUniformSimplex } from '../../../mathutil';
-import { BranchLengthMap, degree, parseBranch, Node } from '../../../tree';
+import { BranchLengthMap, degree, parseBranch, Node, BranchKey } from '../../../tree';
 import { History } from '../../../history';
 import { SimulateHistory } from '../../../simulator';
 import { seededRNG } from '../../../rng';
 import { AlignSubtree, makeTKFLogLikelihoodComponents } from '../../../mcmc';
 
-function neighbours(m: Node, tree: Set<string>): Node[] {
+function neighbours(m: Node, tree: Set<BranchKey>): Node[] {
     const ns: Node[] = [];
     for (const bk of tree) { const [u, v] = parseBranch(bk); if (u === m) ns.push(v); else if (v === m) ns.push(u); }
     return ns;
@@ -60,7 +60,7 @@ async function main() {
             const nodesToRealign = new Set<Node>([m, a, b, c]);
             for (let p = 0; p < nPerNode; p++) {
                 let h2: History, logHR: number, bd: any;
-                try { [h2, logHR, bd] = AlignSubtree(rngA, nodesToRealign, a, [b, c], start, band, params); }
+                try { [h2, logHR, bd] = await AlignSubtree(rngA, nodesToRealign, a, [b, c], start, band, params); }
                 catch { continue; }
                 aValid++;
                 const target = bd.logTargetHistoryPrime - bd.logTargetHistory;
@@ -75,7 +75,7 @@ async function main() {
             const [u, v] = parseBranch(bk);
             for (let p = 0; p < nPerNode; p++) {
                 let h2: History, logHR: number, bd: any;
-                try { [h2, logHR, bd] = AlignSubtree(rngS, new Set([u, v]), u, [v], start, band, params); }
+                try { [h2, logHR, bd] = await AlignSubtree(rngS, new Set([u, v]), u, [v], start, band, params); }
                 catch { continue; }
                 sValid++;
                 const target = bd.logTargetHistoryPrime - bd.logTargetHistory;

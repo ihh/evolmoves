@@ -85,7 +85,7 @@ async function main() {
     console.log(`# 12-leaf init RF-to-truth=${initRF}, numIter=${numIter}`);
 
     const common = {
-        seed: 20260611 + (Number(process.argv[4]) || 77), numIter, params, moveWeights: exp.weights, asExpansionProb: exp.subExp,
+        seed: 20260611 + (Number(process.argv[4]) || 77), numIterations: numIter, params, moveWeights: exp.weights, subtreeExpansionProb: exp.subExp,
         bandWidth: exp.bandWidth ?? 24, logScaleBound: 0.5, burnIn: Math.floor(numIter * 0.2), thinning: 25,
         alphabet: PROTEIN, maxBranchLength: 10, gpuPolicy: 'neither' as const, maxWallClockSeconds: 3600,
     };

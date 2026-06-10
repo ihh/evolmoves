@@ -50,7 +50,7 @@ async function run(start: History, label: string, band: number, nPer: number, pa
         const cur = alnPairs(start, u, v);
         for (let p = 0; p < nPer; p++) {
             let h2: History, logHR: number, bd: any;
-            try { [h2, logHR, bd] = AlignSubtree(rng, new Set([u, v]), u, [v], start, band, params); }
+            try { [h2, logHR, bd] = await AlignSubtree(rng, new Set([u, v]), u, [v], start, band, params); }
             catch { continue; }
             recs.push({
                 logHR,

@@ -252,10 +252,14 @@ export interface LogTargetTerm {
      *  when its `requiredConstraints` hold, so the hook never fires in a
      *  mode where it doesn't apply.
      *
-     *  NOT yet wired: the structural move kernels still operate on `History`
-     *  (not `ChainState`), so {@link applyHistoryProposedHooks} is the
-     *  tested injection point those moves will call once they thread a
-     *  `ChainState` (the F1.x refactor).  No in-tree term defines this yet. */
+     *  Wired at the runner level in
+     *  {@link import('./mcmc-runner').tryPruneGraftMove}, which calls
+     *  {@link applyHistoryProposedHooks} after the structural kernel returns
+     *  a proposed history and folds the summed `logHR` into the move's
+     *  M-H accept ratio.  Stage-1 wire-up discards `extraPatch` (no runner
+     *  extra-state tracking yet); Stage 2 (F3.4 prerequisite) will track
+     *  `extra` through the runner + snapshot so terms that own sampled
+     *  extra-state alongside hooks (e.g. relaxed clock) work end-to-end. */
     onHistoryProposed?(
         oldState: ChainState,
         proposedHistory: History,
@@ -299,15 +303,17 @@ export function termLogProbDelta(
  * first-write: `oldState.extra` is never mutated, and when no term patches
  * anything the SAME map reference is returned (no allocation).
  *
- * FORWARD-COMPAT STUB: no in-tree term defines `onHistoryProposed` yet (the
- * relaxed clock will be the first — roadmap F3.4/F5.5), and the structural
- * move kernels are not yet `ChainState`-aware, so this is not yet called from
- * `mcmc.ts`.  It is the tested seam those moves will call once they thread a
- * `ChainState`.  Until then it is a no-op for every existing term (all of
- * which leave `onHistoryProposed` undefined): `logHR = 0`, `extra` unchanged.
+ * Called from {@link import('./mcmc-runner').tryPruneGraftMove} after the
+ * structural kernel (`PruneGraft` / `PruneGraftAlign`) returns a proposed
+ * history.  Walk order = `terms[]` registration order, so the `rng` draws
+ * are deterministic for RNG-replay.
  *
- * Terms are walked in `terms[]` (registration) order so the `rng` draws are
- * deterministic for RNG-replay.
+ * STAGE-1 LIMITATION: the runner currently discards the returned `extra` map.
+ * Any term that owns sampled extra-state alongside hooks (e.g. relaxed clock —
+ * roadmap F3.4) is not yet correctly supported; Stage 2 will add runner-side
+ * `extra` tracking + checkpoint/resume.  Until then the seam is a no-op for
+ * every existing term (all of which leave `onHistoryProposed` undefined):
+ * `logHR = 0`, `extra` unchanged.
  */
 export function applyHistoryProposedHooks(
     terms: LogTargetTerm[],

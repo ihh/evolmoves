@@ -10,7 +10,7 @@ import { sampleUniformSimplex } from '../../../mathutil';
 import { BranchLengthMap } from '../../../tree';
 import { SimulateHistory } from '../../../simulator';
 import { seededRNG } from '../../../rng';
-import { makeTKFLogLikelihood, makeTKFLogLikelihoodAsync } from '../../../mcmc';
+import { makeTKFLogLikelihood } from '../../../mcmc';
 import { setGpuPolicy, GpuPolicy } from '../../../gpu-policy';
 import { resetTierUsage, getTierUsage } from '../../../tier-usage';
 
@@ -38,17 +38,18 @@ async function main() {
     const dd = sampleUniformSimplex(truthRng, bk.length, 1.0); bk.forEach((k, i) => bl.set(k, dd[i]));
     const truth = SimulateHistory(truthRng, tree, bl, rootNode, nodeName, params);
 
-    const llSync = makeTKFLogLikelihood(params);
-    const llAsync = makeTKFLogLikelihoodAsync(params);
+    // Post sync/async-unification: there's a single async factory that routes
+    // CPU/WASM/GPU via the program-wide `gpuPolicy`.  The A/B here is policy,
+    // not factory.
+    const ll = makeTKFLogLikelihood(params);
     console.log(`# ${nLeaves}-leaf protein truth, ${nEvals} evals/condition`);
 
     setGpuPolicy('neither' as GpuPolicy);
-    await timeIt("sync (WASM)", nEvals, () => llSync(truth));
-    await timeIt("async @ neither", nEvals, () => llAsync(truth));
+    await timeIt("policy=neither (CPU/WASM)", nEvals, () => ll(truth));
     setGpuPolicy('felsenstein' as GpuPolicy);
-    await timeIt("async @ felsenstein (GPU)", nEvals, () => llAsync(truth));
+    await timeIt("policy=felsenstein (GPU)", nEvals, () => ll(truth));
     setGpuPolicy('both' as GpuPolicy);
-    await timeIt("async @ both (GPU)", nEvals, () => llAsync(truth));
+    await timeIt("policy=both (GPU)", nEvals, () => ll(truth));
 }
 
 main().then(() => process.exit(0)).catch(e => { console.error(e); process.exit(1); });

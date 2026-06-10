@@ -21,9 +21,8 @@ const NNI: W = { alignSubtree: 0.5, pruneGraftAlign: 0.5, pruneGraft: 0.5, nniAl
 
 async function main() {
     const policy = (process.argv[2] ?? 'neither') as GpuPolicy;
-    const numIter = Number(process.argv[3] ?? 1000);
+    const numIterations = Number(process.argv[3] ?? 1000);
     const D = Number(process.argv[4] ?? 1);
-    const useAsyncLikelihood = (process.argv[5] ?? '0') === '1';
     const nLeaves = 12, truthSeed = 20260611, BAND = 24;
 
     const { buildProteinTkfParams, randomBifurcatingTree, displaceHistory } = await import('../recovery');
@@ -36,15 +35,15 @@ async function main() {
     const start = D === 0 ? truth : await displaceHistory(seededRNG(truthSeed + 52), truth, D, params, BAND);
 
     const cfg: MCMCConfig = {
-        seed: 77, numIter, params, moveWeights: NNI, asExpansionProb: 0.2,
+        seed: 77, numIterations, params, moveWeights: NNI, subtreeExpansionProb: 0.2,
         bandWidth: BAND, logScaleBound: 0.5, burnIn: 0, thinning: 1,
         alphabet: PROTEIN, maxBranchLength: 10, gpuPolicy: policy, maxWallClockSeconds: 3600,
-        recordSampledHistories: false, useAsyncLikelihood,
+        recordSampledHistories: false,
     };
     const t0 = Date.now();
     const res = await runMCMC(start, cfg);
     const sec = (Date.now() - t0) / 1000;
-    console.log(`policy=${policy} numIter=${numIter} D=${D}: ${sec.toFixed(1)}s = ${(res.logLikelihoods.length / sec).toFixed(1)} iters/sec`);
+    console.log(`policy=${policy} numIterations=${numIterations} D=${D}: ${sec.toFixed(1)}s = ${(res.logLikelihoods.length / sec).toFixed(1)} iters/sec`);
     console.log(`  tierUsage=${JSON.stringify(res.tierUsage)}`);
 }
 

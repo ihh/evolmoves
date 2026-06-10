@@ -9,6 +9,7 @@
   },
   "scripts": {
     "test": "jest",
+    "build:wasm": "cd rust && wasm-pack build --target nodejs --features wasm",
     "test:stat": "jest --testPathPattern='_stat_' --testPathIgnorePatterns='/node_modules/|/_ultrastat_|/\\.claude/'",
     "test:ultrastat": "jest --testPathPattern='_ultrastat_' --testPathIgnorePatterns='/node_modules/|/\\.claude/'",
     "test:all": "jest --testPathIgnorePatterns='/node_modules/|/\\.claude/'",
