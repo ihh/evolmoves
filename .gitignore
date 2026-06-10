@@ -20,3 +20,5 @@ doc/typedoc
 # macOS metadata
 .DS_Store
 **/.DS_Store
+# session scratch — local working notes, never commit (was accidentally tracked in 38d5391)
+doc/grind-progress.md
