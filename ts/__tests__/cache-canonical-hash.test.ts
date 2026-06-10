@@ -326,7 +326,6 @@ describe('F5.10 intra-eval cache integration in makeTKFLogLikelihood (TS path)',
         const path = await import('path');
         const { parseTreeAndMSA } = await import('../history');
         const { makeTKFLogLikelihood } = await import('../mcmc');
-        const { TKF92Params } = await import('../tkf');
         const fixPath = path.join(__dirname, '..', '..', 'experiments', 'oracle', 'fixtures', 'cases',
             'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json');
         const c = JSON.parse(fs.readFileSync(fixPath, 'utf8'));

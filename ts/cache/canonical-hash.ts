@@ -31,6 +31,7 @@
  * lengths (the roadmap's option-(a) `--cache-quantise` mode).  All
  * branch-length comparisons here are bit-exact (option (b)).
  */
+import { Real, Integer } from '../mathutil';
 import { BranchLength, BranchLengthMap, BranchKey, Node, Tree, parseBranch, postorderTraversal } from '../tree';
 import { SymIndex } from '../sequence';
 import { NodeSymMap } from '../sequence';
@@ -349,6 +350,73 @@ export function paramsHash(rateMatrix: RateMatrix): string {
                 h = fnvAppendF64(h, m.get([i, j]) as number);
             }
         }
+    }
+    return fnvDigest(h);
+}
+
+// ============================================================================
+// Grid-quantised tree hash (F5.10 tabulated likelihood)
+// ============================================================================
+
+/**
+ * Variant of {@link treeHash} that quantises each branch length to its
+ * cell index on a fixed grid before hashing.  Two trees whose
+ * branches all fall in the same grid cells (per the supplied
+ * `gridPoints`) hash identically — the cross-iteration cache hit
+ * condition for the F5.10 tabulated likelihood.
+ *
+ * Out-of-range branch lengths clamp to the nearest grid endpoint (so
+ * extremely long or short branches still hash deterministically; the
+ * caller is responsible for choosing a grid that covers the chain's
+ * expected branch-length range).
+ */
+export function gridTreeHash(
+    tree: Tree,
+    branchLengths: BranchLengthMap,
+    canonicalIds: Map<Node, number>,
+    gridPoints: Real[],
+): string {
+    if (gridPoints.length < 2) {
+        throw new Error(`gridTreeHash: gridPoints must have ≥ 2 entries`);
+    }
+    // Bisection-based nearest-neighbour quantiser (inlined to avoid
+    // pulling in submat.ts here).
+    function quantise(t: Real): Integer {
+        if (t < gridPoints[0]) return 0;
+        if (t >= gridPoints[gridPoints.length - 1]) return gridPoints.length - 1;
+        let lo = 0;
+        let hi = gridPoints.length - 1;
+        while (hi - lo > 1) {
+            const mid = (lo + hi) >> 1;
+            if (gridPoints[mid] <= t) lo = mid;
+            else hi = mid;
+        }
+        const dLo = t - gridPoints[lo];
+        const dHi = gridPoints[lo + 1] - t;
+        return dLo <= dHi ? lo : lo + 1;
+    }
+    const triples: { p: number; c: number; k: Integer }[] = [];
+    for (const bk of tree) {
+        const [u, v] = parseBranch(bk);
+        const cu = canonicalIds.get(u);
+        const cv = canonicalIds.get(v);
+        if (cu === undefined || cv === undefined) continue;
+        const p = Math.min(cu, cv);
+        const c = Math.max(cu, cv);
+        triples.push({ p, c, k: quantise(branchLengths.get(bk) ?? 0) });
+    }
+    triples.sort((a, b) => a.p - b.p || a.c - b.c);
+    let h = fnvInit();
+    h = fnvAppendString(h, 'gridTree:');
+    h = fnvAppendInt(h, triples.length);
+    h = fnvAppendInt(h, gridPoints.length);
+    // Salt with the grid so two trees on different grids hash differently
+    // (defensive — caller bug if the same cache is fed grids of different sizes).
+    for (const g of gridPoints) h = fnvAppendF64(h, g);
+    for (const t of triples) {
+        h = fnvAppendInt(h, t.p);
+        h = fnvAppendInt(h, t.c);
+        h = fnvAppendInt(h, t.k);
     }
     return fnvDigest(h);
 }

@@ -1,6 +1,7 @@
 
 import { Integer, Real, Util, logSumExp, log1mexp, logAddExp, RandomNumberGenerator } from "./mathutil";
-import { RateMatrix, DenseRateMatrix, BlockyRateMatrix } from "./submat";
+import { RateMatrix, DenseRateMatrix, BlockyRateMatrix, TabulatedRateMatrix } from "./submat";
+import { yangGammaRates } from "./substmodels/gamma";
 import { PairHMM, PairHMMStateType, StateIndex, StateTransitionMatrix, EmissionFunction, StateTypeFunction } from './hmm';
 import { SmidePairHMM, SmideStateIndex } from "./smide";
 import { Alphabet, SymIndex } from "./sequence";
@@ -50,9 +51,37 @@ export type TKF92IndelParams = {
  * states with a two-term MC³ acceptance criterion computed on the
  * untempered indel and substitution likelihood factors separately.
  */
+/** F5.10 Tabulated likelihood — a `TKF92Params` may carry an optional
+ *  tabulation of `ComputeTKFProbs(params, t)` at a fixed branch-length
+ *  grid.  When present, `ComputeTKFProbs` short-circuits to a
+ *  lookup/interpolation against this table instead of evaluating the
+ *  α/β/γ formulae on the raw `t`.  Combined with a `TabulatedRateMatrix`
+ *  in `sub` over the SAME grid, both sides of the time-dependent
+ *  likelihood (substitution exp(Q·t) and indel α/β/γ(t)) use a
+ *  consistent discrete-time approximation — so the cache's
+ *  `gridTreeHash` (which quantises branch lengths to grid indices)
+ *  produces real cross-iteration hits regardless of which side of the
+ *  evaluation chain the call passes through. */
+export interface TKFProbsTabulation {
+    /** Sorted, strictly-increasing grid of branch-length points at
+     *  which the table is populated.  Should match the grid used by
+     *  the substitution-side `TabulatedRateMatrix` for consistency. */
+    gridPoints: Real[];
+    /** Lookup semantics: piecewise-constant uses the nearest grid
+     *  point; piecewise-linear interpolates between adjacent points. */
+    mode: 'piecewise-constant' | 'piecewise-linear';
+    /** Precomputed `ComputeTKFProbs(baseParams, gridPoints[k])` results,
+     *  one per grid point.  Built once at term/factory construction
+     *  via {@link buildTKFProbsTabulation}. */
+    table: TKFProbs[];
+}
+
 export type TKF92Params = {
     sub: RateMatrix; // substitution rate matrix
     indel: TKF92IndelParams;
+    /** F5.10 — optional tabulation of TKF92 indel-side probabilities
+     *  at a fixed branch-length grid.  See {@link TKFProbsTabulation}. */
+    tkfProbsTabulation?: TKFProbsTabulation;
     /** Substitution-side temperature; scales Q, column profiles, and
      *  Pair-HMM match emissions.  Default 1.  See type-doc above. */
     temperatureSub?: Real;
@@ -130,6 +159,14 @@ export const TKF92_SLOT_SPECS = {
     'rates.invariantFraction': {
         kind: 'RealArray',
         doc: 'Fraction of columns that are invariable (zero-rate class): scalar p_inv ∈ [0, 1) (length-1 RealArray).  When present, the Q matrix is augmented with a zero-rate block at weight p_inv; the remaining (1 - p_inv) is distributed across the Γ rate classes if `rates.gammaAlpha` is also set, or assigned to the single standard-rate block otherwise.  This is the +I (invariable-sites) class of standard phylogenetic Bayesian inference; combines cleanly with +Γ as +Γ+I.',
+    },
+    'time.gridPoints': {
+        kind: 'RealArray',
+        doc: 'F5.10 Tabulated likelihood — branch-length grid points (sorted, strictly increasing, all > 0) at which both the substitution exp(Q·t) AND the indel α/β/γ(t) are tabulated.  When set, paired with `time.gridMode`, tkf92ParamsFromState wraps params.sub in a TabulatedRateMatrix AND populates params.tkfProbsTabulation on the same grid — both halves of the time-dependent likelihood agree on the discretized t.',
+    },
+    'time.gridMode': {
+        kind: 'RealArray',
+        doc: 'F5.10 — interpolation mode for the time tabulation: length-1 RealArray with value 0 (piecewise-constant; gives cross-iteration cache hits whenever bls stay in the same cell) or 1 (piecewise-linear; per-cell variation, no cache benefit but constant-derivative for gradient-aware MCMC).  Paired with `time.gridPoints`.',
     },
 } as const satisfies Record<string, TKF92SlotSpec>;
 
@@ -286,8 +323,6 @@ export function tkf92ParamsFromState(
                 throw new Error(`rates.gammaAlpha must be positive finite, got ${alpha}`);
             }
             if (K > 1) {
-                // eslint-disable-next-line @typescript-eslint/no-require-imports
-                const { yangGammaRates } = require('./substmodels/gamma') as typeof import('./substmodels/gamma');
                 gammaRates = yangGammaRates(K, alpha);
             }
         }
@@ -323,6 +358,36 @@ export function tkf92ParamsFromState(
             weights.push(perGammaWeight);
         }
         p = { ...p, sub: new BlockyRateMatrix(blocks, weights) };
+    }
+
+    // F5.10 Tabulated likelihood — wraps the FINAL post-mixture sub Q
+    // in a TabulatedRateMatrix AND populates tkfProbsTabulation on the
+    // same grid.  Must come AFTER the rate-mixture fold so the
+    // tabulation captures the mixture's block-diagonal exp(Q·t) too.
+    const tGridSlot = extra.get('time.gridPoints');
+    const tModeSlot = extra.get('time.gridMode');
+    if ((tGridSlot && !tModeSlot) || (!tGridSlot && tModeSlot)) {
+        throw new Error(
+            'Tabulated-likelihood canonical slot present without its mate: ' +
+            (tGridSlot ? '`time.gridPoints` present without `time.gridMode`' :
+                         '`time.gridMode` present without `time.gridPoints`'),
+        );
+    }
+    if (tGridSlot && tModeSlot) {
+        const gridPoints = tGridSlot.value as Real[];
+        const modeFloat = (tModeSlot.value as Real[])[0];
+        if (gridPoints.length < 2) {
+            throw new Error(`time.gridPoints must have ≥ 2 entries, got ${gridPoints.length}`);
+        }
+        let mode: 'piecewise-constant' | 'piecewise-linear';
+        if (modeFloat === 0) mode = 'piecewise-constant';
+        else if (modeFloat === 1) mode = 'piecewise-linear';
+        else throw new Error(
+            `time.gridMode must be 0 (piecewise-constant) or 1 (piecewise-linear), got ${modeFloat}`,
+        );
+        const subTab = new TabulatedRateMatrix(p.sub, { points: gridPoints, mode });
+        const tkfProbsTabulation = buildTKFProbsTabulation(p, gridPoints, mode);
+        p = { ...p, sub: subTab, tkfProbsTabulation };
     }
 
     return p;
@@ -418,6 +483,15 @@ export type TKFProbs = {
  * ```
  */
 export function ComputeTKFProbs(params: TKF92Params, t: Real): TKFProbs {
+    // F5.10 — tabulated short-circuit.  When `params.tkfProbsTabulation`
+    // is populated, the indel-side α/β/γ + exp_Qt are looked up from a
+    // precomputed table at the same grid the substitution-side
+    // `TabulatedRateMatrix.exp(t)` uses.  Both halves of the time-
+    // dependent likelihood agree on the discretized t at any branch,
+    // so the cache's `gridTreeHash` produces cross-iteration hits.
+    if (params.tkfProbsTabulation) {
+        return lookupTKFProbsTabulation(params.tkfProbsTabulation, t);
+    }
     const { lambda, mu, r } = params.indel;
     const exp_neg_mu_t = Util.exp(-mu * t);
     const exp_neg_lambda_t = Util.exp(-lambda * t);
@@ -526,6 +600,142 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real): TKFProbs {
         logAlpha, log1mAlpha, logBeta, log1mBeta, logGamma, log1mGamma,
         alphabet, pi, exp_Qt,
     };
+}
+
+// ============================================================================
+// F5.10 — TKFProbs tabulation lookup + factory
+// ============================================================================
+
+/** Precompute a `TKFProbsTabulation` over `gridPoints` by evaluating
+ *  the exact `ComputeTKFProbs` at each grid point.  The resulting
+ *  `TKF92Params` (= baseParams + populated tabulation) makes future
+ *  `ComputeTKFProbs(params, t)` calls short-circuit to a table lookup.
+ *
+ *  Pair with `new TabulatedRateMatrix(baseParams.sub, gridSpec)` to
+ *  tabulate the substitution side on the same grid; both halves of
+ *  the time-dependent likelihood then agree on the quantised t. */
+export function buildTKFProbsTabulation(
+    baseParams: TKF92Params,
+    gridPoints: Real[],
+    mode: 'piecewise-constant' | 'piecewise-linear',
+): TKFProbsTabulation {
+    if (gridPoints.length < 2) {
+        throw new Error(`buildTKFProbsTabulation: grid must have ≥ 2 points`);
+    }
+    for (let k = 1; k < gridPoints.length; k++) {
+        if (!(gridPoints[k] > gridPoints[k - 1])) {
+            throw new Error(`buildTKFProbsTabulation: grid must be strictly increasing`);
+        }
+    }
+    if (!(gridPoints[0] > 0)) {
+        throw new Error(`buildTKFProbsTabulation: grid points must be > 0`);
+    }
+    // Defensive: strip any tabulation from baseParams so the precompute
+    // routes through the exact formulae, not a (potentially different)
+    // tabulation already in scope.
+    const exactParams: TKF92Params = { ...baseParams, tkfProbsTabulation: undefined };
+    const table = gridPoints.map(t => ComputeTKFProbs(exactParams, t));
+    return { gridPoints: [...gridPoints], mode, table };
+}
+
+/** Binary-search index `i` such that `gridPoints[i] ≤ t < gridPoints[i+1]`
+ *  (or `-1` if `t < gridPoints[0]`, `gridPoints.length - 1` if at/above top). */
+function tkfTabLowerBound(tab: TKFProbsTabulation, t: Real): Integer {
+    const pts = tab.gridPoints;
+    if (t < pts[0]) return -1;
+    if (t >= pts[pts.length - 1]) return pts.length - 1;
+    let lo = 0;
+    let hi = pts.length - 1;
+    while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (pts[mid] <= t) lo = mid;
+        else hi = mid;
+    }
+    return lo;
+}
+
+/** Round to the nearer of `gridPoints[lo]` and `gridPoints[lo+1]`. */
+function tkfTabNearest(tab: TKFProbsTabulation, t: Real, lo: Integer): Integer {
+    const pts = tab.gridPoints;
+    if (lo < 0) return 0;
+    if (lo >= pts.length - 1) return pts.length - 1;
+    const dLo = t - pts[lo];
+    const dHi = pts[lo + 1] - t;
+    return dLo <= dHi ? lo : lo + 1;
+}
+
+/** Look up `TKFProbs` at continuous time `t` from a tabulation.  Returns
+ *  the exact table entry (PC mode = nearest neighbour) or a per-field
+ *  linear interpolation (PL mode) between adjacent grid points.
+ *
+ *  Logs are interpolated in log-space; `exp_Qt[i][j]` is interpolated
+ *  per-element (the interpolant is NOT exactly `exp(Q · t)` mid-cell
+ *  but is the same approximation order as the rest of the lookup). */
+function lookupTKFProbsTabulation(tab: TKFProbsTabulation, t: Real): TKFProbs {
+    const lo = tkfTabLowerBound(tab, t);
+    if (tab.mode === 'piecewise-constant') {
+        return tab.table[tkfTabNearest(tab, t, lo)];
+    }
+    // Piecewise-linear.  Clamp at the boundaries.
+    if (lo < 0) return tab.table[0];
+    if (lo >= tab.gridPoints.length - 1) return tab.table[tab.gridPoints.length - 1];
+    const t0 = tab.gridPoints[lo];
+    const t1 = tab.gridPoints[lo + 1];
+    const w = (t - t0) / (t1 - t0);
+    const a = tab.table[lo];
+    const b = tab.table[lo + 1];
+    const lerp = (x: Real, y: Real) => (1 - w) * x + w * y;
+    const lerpLog = (lx: Real, ly: Real) => {
+        // Linear interpolation in log-space.  -Infinity sentinels are
+        // propagated (interpolation with -Infinity ⇒ -Infinity) which
+        // is the right behaviour: log α = -∞ at one endpoint means
+        // α=0 there, and a finite-fraction linear interpolation
+        // produces α=0 (i.e. log α=-∞) on that side of the cell.
+        if (!Number.isFinite(lx) || !Number.isFinite(ly)) {
+            return w < 0.5 ? lx : ly;
+        }
+        return (1 - w) * lx + w * ly;
+    };
+    const aQt = a.exp_Qt;
+    const bQt = b.exp_Qt;
+    const n = aQt.length;
+    const exp_Qt: Real[][] = new Array(n);
+    for (let i = 0; i < n; i++) {
+        exp_Qt[i] = new Array(n);
+        for (let j = 0; j < n; j++) exp_Qt[i][j] = lerp(aQt[i][j], bQt[i][j]);
+    }
+    return {
+        alpha: lerp(a.alpha, b.alpha),
+        beta:  lerp(a.beta,  b.beta),
+        gamma: lerp(a.gamma, b.gamma),
+        kappa: a.kappa,  // λ/μ — constant in t.
+        nu:    a.nu,
+        logAlpha:    lerpLog(a.logAlpha,    b.logAlpha),
+        log1mAlpha:  lerpLog(a.log1mAlpha,  b.log1mAlpha),
+        logBeta:     lerpLog(a.logBeta,     b.logBeta),
+        log1mBeta:   lerpLog(a.log1mBeta,   b.log1mBeta),
+        logGamma:    lerpLog(a.logGamma,    b.logGamma),
+        log1mGamma:  lerpLog(a.log1mGamma,  b.log1mGamma),
+        alphabet: a.alphabet,
+        pi: a.pi,
+        exp_Qt,
+    };
+}
+
+/** Quantise a continuous branch length to the nearest grid point of
+ *  `tab`.  Exposed for `gridTreeHash` / cache-key construction — two
+ *  branch lengths that map to the same grid point produce identical
+ *  hashes, hence cache hits across iterations within the same cell. */
+export function quantizeToTKFGrid(tab: TKFProbsTabulation, t: Real): Real {
+    if (tab.mode !== 'piecewise-constant') {
+        // Piecewise-linear has per-cell variation; the cache must use
+        // the cell index, not a single quantised value.  Caller's
+        // responsibility — we return the nearest grid point as a best
+        // effort.
+    }
+    const lo = tkfTabLowerBound(tab, t);
+    const idx = tkfTabNearest(tab, t, lo);
+    return tab.gridPoints[idx];
 }
 
 /**
