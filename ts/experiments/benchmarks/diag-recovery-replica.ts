@@ -22,7 +22,7 @@ import {
     randomBifurcatingTree, displaceHistory, buildDnaTkfParams,
 } from './recovery';
 import { sampleUniformSimplex } from '../../mathutil';
-import { BranchLengthMap } from '../../tree';
+import { BranchLengthMap, Tree } from '../../tree';
 import { History, BuildMSA } from '../../history';
 import { MCMCConfig, MCMCMoveWeights, runMCMC } from '../../mcmc-runner';
 import { runReplicaMCMC } from '../../replica-mcmc';
@@ -73,8 +73,13 @@ async function runOne(initialHistory: History, seed: number, useReplica: boolean
         });
         return { coldSamples: result.coldTrace.sampledHistories, elapsedMs: result.elapsedMs, swapStats: result.swapStats };
     } else {
+        // AsyncMCMCResult exposes no scalar elapsed field (only a per-iter
+        // wallClockMs[] that is frequently zero-filled), so measure wall time
+        // here.  Pure timing readout for the RE-vs-plain cost line; never fed
+        // back into the chain, so not a determinism context.
+        const t0 = Date.now();
         const result = await runMCMC(initialHistory, mcmcConfig);
-        return { coldSamples: result.trace.sampledHistories, elapsedMs: result.elapsedMs };
+        return { coldSamples: result.trace.sampledHistories, elapsedMs: Date.now() - t0 };
     }
 }
 
@@ -89,7 +94,7 @@ interface CellResult {
     swapStats?: unknown;
 }
 
-async function metricsFor(samples: History[][], truthTree: Set<string>): Promise<CellResult> {
+async function metricsFor(samples: History[][], truthTree: Tree): Promise<CellResult> {
     // p_truth_topology per chain
     const truthBranches = new Set([...truthTree]);
     const perChainPTopo: number[] = [];
