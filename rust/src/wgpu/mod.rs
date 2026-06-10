@@ -4,5 +4,4 @@
 
 pub mod felsenstein;
 pub mod smide;
-pub mod triad_gap_block;
 pub mod triad_prefix_scan;

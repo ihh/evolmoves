@@ -4,7 +4,7 @@ import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, 
 import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
 import { MSA, ColumnResidues, GetPair } from "./msa";
 import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
-import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, TriadGapBlockMatrix, buildTriadGapHMM, MidAlphabetSymIndex, tkf92MarginalLengthLogProb, getTempSub, getTempIndel } from "./tkf";
+import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, MidAlphabetSymIndex, tkf92MarginalLengthLogProb, getTempSub, getTempIndel } from "./tkf";
 import { ComposeSmideStatePaths, SmideForwardMatrix, SmideStatePath, TransposeSmideStatePath, SmideStateIndex } from "./smide";
 import { ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
 import { felsensteinMSALogLikelihood, felsensteinMSALogLikelihoodAsync } from "./wasm/felsenstein-wasm";
@@ -476,7 +476,6 @@ function triadMidSymbol(s: TriadStateIndex): MidAlphabetSymIndex | null {
  * HMM-based) formulation suffered from.
  *
  * @see SampleMidpoint
- * @see TriadGapBlockMatrix (for the alignment-level analogue)
  *
  * @param l First terminal node
  * @param m Midpoint node
@@ -590,258 +589,6 @@ export function logSampledMidpointPathProb(
     );
   }
   return result;
-}
-
-
-/**
- * One entry of the anchor walk: the triad anchor state at this position
- * and the (d, s) gap-block size in the alignment segment leading up to it.
- */
-export type AnchorBlock = {
-  anchor: TriadStateIndex;
-  d: Integer; // # l-only columns of pairwise_lm in the preceding gap block
-  s: Integer; // # n-only columns of pairwise_mn in the preceding gap block
-};
-
-
-/**
- * Walks pairwise_lm and pairwise_mn jointly to produce the triad anchor
- * sequence implied by the two alignments.
- *
- * Each m-residue contributes one anchor (in m-position order):
- *   - MM: matched in both pairwise_lm and pairwise_mn
- *   - MD: matched in pairwise_lm, m-only (D-column) in pairwise_mn
- *   - IM: m-only (I-column) in pairwise_lm, matched in pairwise_mn
- *   - ID: m-only in both (a phantom m-residue)
- *
- * The (d, s) counts attached to each entry are the l-only / n-only column
- * counts in the segment leading up to that anchor (since the previous m-
- * residue, or the start of the alignment for the first m-residue). A trailing
- * EE entry captures the l-only / n-only counts after the last m-residue.
- *
- * Convention: l-only D-columns are attached to the next M_lm anchor (and to
- * the trailing EE if no M_lm anchor follows). Similarly for n-only I-columns
- * with respect to M_mn anchors. Per-block (d, s) are zero for I_lm anchors
- * (no l-residue consumed) and zero for D_mn anchors (no n-residue consumed).
- *
- * @see anchorWalkLN for the simpler walk used by the denominator
- */
-export function anchorWalkLM(
-  pairwise_lm: PairwiseAlignment,
-  pairwise_mn: PairwiseAlignment,
-  seqLen_l: Integer,
-  seqLen_m: Integer,
-  seqLen_n: Integer
-): AnchorBlock[] {
-  const blocks: AnchorBlock[] = [];
-  // Pairs use 0-indexed positions (0..seqLen-1); cursor starts at -1 so
-  // that the first match pushes a gap of (li, ni) (0 if li or ni equal 0).
-  let l_cursor = -1;
-  let n_cursor = -1;
-
-  for (let mi = 0; mi < seqLen_m; mi++) {
-    const li_lm = pairwise_lm.get_x_for_y(mi); // l-position matched to m-position mi (or null = I_lm)
-    const ni_mn = pairwise_mn.get_y_for_x(mi); // n-position matched to m-position mi (or null = D_mn)
-
-    const d_block = li_lm !== null ? (li_lm - l_cursor - 1) : 0;
-    const s_block = ni_mn !== null ? (ni_mn - n_cursor - 1) : 0;
-
-    let anchor: TriadStateIndex;
-    if (li_lm !== null && ni_mn !== null) anchor = TriadStateIndex.MM;
-    else if (li_lm !== null && ni_mn === null) anchor = TriadStateIndex.MD;
-    else if (li_lm === null && ni_mn !== null) anchor = TriadStateIndex.IM;
-    else anchor = TriadStateIndex.ID;
-
-    blocks.push({ anchor, d: d_block, s: s_block });
-
-    if (li_lm !== null) l_cursor = li_lm;
-    if (ni_mn !== null) n_cursor = ni_mn;
-  }
-
-  // Trailing block to EE: any unconsumed l- and n-residues after the last m-residue
-  blocks.push({
-    anchor: TriadStateIndex.EE,
-    d: seqLen_l - l_cursor - 1,
-    s: seqLen_n - n_cursor - 1,
-  });
-  return blocks;
-}
-
-
-/**
- * Walks an l-to-n pairwise alignment to produce the triad MM-anchor
- * sequence implied by the matched columns.
- *
- * Each matched column contributes one MM anchor, with (d, s) = the
- * counts of l-only and n-only columns in the segment immediately before
- * it. A trailing EE entry captures the residues after the last match.
- *
- * @see anchorWalkLM for the more involved numerator walk
- */
-export function anchorWalkLN(
-  pairwise_ln: PairwiseAlignment,
-  seqLen_l: Integer,
-  seqLen_n: Integer
-): AnchorBlock[] {
-  const blocks: AnchorBlock[] = [];
-  // Pairs use 0-indexed positions; cursor starts at -1 so that the first
-  // match pushes a gap of (li, ni) (zero if li or ni equal 0).
-  let l_cursor = -1;
-  let n_cursor = -1;
-  for (const [li, ni] of pairwise_ln.getPairs()) {
-    blocks.push({
-      anchor: TriadStateIndex.MM,
-      d: li - l_cursor - 1,
-      s: ni - n_cursor - 1,
-    });
-    l_cursor = li;
-    n_cursor = ni;
-  }
-  blocks.push({
-    anchor: TriadStateIndex.EE,
-    d: seqLen_l - l_cursor - 1,
-    s: seqLen_n - n_cursor - 1,
-  });
-  return blocks;
-}
-
-
-/**
- * Anchor sets used by logSampledMidpointAlignProb.
- *
- * - Numerator anchor set pins every m-residue (one anchor per m-residue),
- *   so gap blocks contain only l-only and n-only emissions.
- * - Denominator anchor set pins only l-n match columns (m-residues are
- *   unobserved in pairwise_ln), so gap blocks contain a strictly larger
- *   set of states (including the demoted MD, IM, and the m-only emitters).
- */
-const ANCHOR_SET_NUM: ReadonlySet<TriadStateIndex> = new Set([
-  TriadStateIndex.MM,
-  TriadStateIndex.MD,
-  TriadStateIndex.IM,
-  TriadStateIndex.ID,
-]);
-const ANCHOR_SET_DEN: ReadonlySet<TriadStateIndex> = new Set([
-  TriadStateIndex.MM,
-]);
-
-
-/**
- * Computes log Pr(pairwise_lm, pairwise_mn | pairwise_ln) under the triad
- * HMM at branch lengths (t_lm, t_mn), where pairwise_ln = pairwise_lm
- * composed with pairwise_mn.
- *
- * Numerator: anchor set {MM, MD, IM, ID} pins every m-residue. Walk
- * (pairwise_lm, pairwise_mn) jointly via anchorWalkLM and multiply per-
- * block TriadGapBlockProb's.
- *
- * Denominator: anchor set {MM} pins only l-n match columns. Walk
- * pairwise_ln via anchorWalkLN and multiply per-block TriadGapBlockProb's.
- *
- * For efficiency, gap-block DP matrices are cached per (X, Y) anchor pair:
- * a single matrix is filled once over the maximum (d, s) seen in that
- * (X, Y) bucket, and per-block lookups are O(1). For numerator anchor set
- * (4 anchors plus SS/EE), at most ~25 distinct (X, Y) pairs occur; for
- * denominator (1 anchor plus SS/EE), at most 4.
- *
- * @see TriadGapBlockMatrix
- * @see anchorWalkLM, anchorWalkLN
- */
-export function logSampledMidpointAlignProb(
-  l: Node,
-  m: Node,
-  n: Node,
-  history: History,
-  params: TKF92Params
-): Real {
-  const t_lm = history.branchLength.get(makeBranchKey(l, m))!;
-  const t_mn = history.branchLength.get(makeBranchKey(m, n))!;
-
-  const triadHMM = new TriadHMM(params, t_lm, t_mn);
-
-  const pairwise_lm = history.pairwise.get(l, m)!;
-  const pairwise_mn = history.pairwise.get(m, n)!;
-  const pairwise_ln = pairwise_lm.compose(pairwise_mn);
-
-  const seqLen_l = history.seqLen.get(l)!;
-  const seqLen_m = history.seqLen.get(m)!;
-  const seqLen_n = history.seqLen.get(n)!;
-
-  const blocksNum = anchorWalkLM(pairwise_lm, pairwise_mn, seqLen_l, seqLen_m, seqLen_n);
-  const blocksDen = anchorWalkLN(pairwise_ln, seqLen_l, seqLen_n);
-
-  const result = sumGapBlockProbs(triadHMM, ANCHOR_SET_NUM, blocksNum)
-               - sumGapBlockProbs(triadHMM, ANCHOR_SET_DEN, blocksDen);
-  if (Number.isNaN(result)) {
-    throw new Error(`logSampledMidpointAlignProb returned NaN; l=${l} m=${m} n=${n}`);
-  }
-  return result;
-}
-
-
-/**
- * Sums log gap-block probabilities along an anchor walk. Caches the gap-
- * block DP matrix per (X, Y) anchor pair, sized to the maximum (d, s) seen
- * in that bucket so that all blocks with the same (X, Y) share one fill.
- */
-function sumGapBlockProbs(
-  triadHMM: TriadHMM,
-  anchorSet: ReadonlySet<TriadStateIndex>,
-  blocks: AnchorBlock[]
-): Real {
-  // Precompute max (d, s) per (X, Y) bucket
-  const maxByPair = new Map<string, { dMax: Integer, sMax: Integer }>();
-  let prev: TriadStateIndex = TriadStateIndex.SS;
-  for (const block of blocks) {
-    const key = `${prev},${block.anchor}`;
-    const cur = maxByPair.get(key);
-    if (cur === undefined) {
-      maxByPair.set(key, { dMax: block.d, sMax: block.s });
-    } else {
-      if (block.d > cur.dMax) cur.dMax = block.d;
-      if (block.s > cur.sMax) cur.sMax = block.s;
-    }
-    prev = block.anchor;
-  }
-
-  // Permanent safeguard: negative dMax or sMax indicates an upstream
-  // bug producing an out-of-range pairwise alignment.  Pre-fix this
-  // happened when SampleMidpoint fed a SmideStateIndex path to a
-  // 6-state CondPairHMM, causing index reinterpretation and y-positions
-  // exceeding seqLen_n (see commit message for the iter-16629 / dMax<0
-  // fix, 2026-05-24).  Keep this throw so any future regression
-  // surfaces cleanly rather than crashing inside TriadGapBlockMatrix's
-  // empty-array indexing.
-  for (const [key, { dMax, sMax }] of maxByPair) {
-    if (dMax < 0 || sMax < 0) {
-      const offending = blocks.map(b => `(d=${b.d},s=${b.s},anchor=${b.anchor})`).join(', ');
-      throw new Error(
-        `sumGapBlockProbs: negative dMax/sMax for bucket ${key}: dMax=${dMax}, sMax=${sMax}. ` +
-        `All blocks: [${offending}]`
-      );
-    }
-  }
-
-  // Build matrices once per bucket
-  const matrices = new Map<string, TriadGapBlockMatrix>();
-  for (const [key, { dMax, sMax }] of maxByPair) {
-    const [Xs, Ys] = key.split(",");
-    const X = Number(Xs) as TriadStateIndex;
-    const Y = Number(Ys) as TriadStateIndex;
-    const hmm = buildTriadGapHMM(triadHMM, anchorSet, X, Y);
-    matrices.set(key, new TriadGapBlockMatrix(hmm, dMax, sMax));
-  }
-
-  // Sum per-block log probabilities
-  let logSum = 0;
-  prev = TriadStateIndex.SS;
-  for (const block of blocks) {
-    const key = `${prev},${block.anchor}`;
-    const mat = matrices.get(key)!;
-    logSum += mat.getLogProb(block.d, block.s);
-    prev = block.anchor;
-  }
-  return logSum;
 }
 
 /** `AlignNodes` that uses `makeSmideForwardAsync` —
@@ -1466,8 +1213,9 @@ export async function PruneGraft(
       // Add the branch (m, x) to the history
       h_prime = AddBranch(m, x, h_m, history_x, l_mx, a_mx);
 
-      // Augmented path-form Hastings ratio (replaces the buggy
-      // logSampledMidpointAlignProb).  h_1 = P(phi_lm,phi_mn | phi_ln) from
+      // Augmented path-form Hastings ratio (the exact, O(1) path-density
+      // form; superseded the buggy align-marginal approach).  h_1 =
+      // P(phi_lm,phi_mn | phi_ln) from
       // SampleMidpoint; h_2 = P(phi_ij,phi_jk | phi_ik) the reverse split;
       // p_2/p_1 are the forward/reverse path-set lift densities (incl. the
       // (l,n) and (i,k) target-branch lifts).  See the \prunegraft derivation.
