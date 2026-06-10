@@ -1,119 +1,108 @@
-# Proposed LaTeX amendment — revert `\prunegraft` to the augmented path-form; delete the triad-gap-block machinery
+# Proposed LaTeX amendment — `\prunegraft` (SPR): align-form → augmented path-form; delete the triad-gap machinery
 
-_2026-06-09 · Lambda · awaiting author approval before any `doc/tex/main.tex` edit._
+_2026-06-09 · Lambda · awaiting author "approved" before editing `doc/tex/main.tex`.
+SUPERSEDES the earlier draft of this file (which omitted the branch lifts — the
+`math-verifier` ERROR-FOUND). The corrected path-form here mirrors the
+approved/landed `\prunegraftalign` fix, minus the x-realignment terms._
 
-## 1. Why (evidence)
+## 1. The bug
 
-`\samplemidpointalignprob` (the collapsed/marginal midpoint density) **under-counts
-phantom-`\insdel` splits by ~0.40 nats** — proven empirically (`SampleMidpoint`
-frequency vs the function, z=15.9 at N=300k, sign/magnitude consistent across
-`Lm=3..8`) and mechanistically (the deterministic `(d,s)`-attribution in
-`\anchorwalklm` counts only one interleaving of an `l`/`n`-only deletion around a
-phantom anchor; summing both attributions recovers exactly the missing +0.368
-nats). See `doc/findings/anchorwalk-id-anchor-localization.md`.
+`\algoref{prunegraft}` (alignment-free SPR) uses `\samplemidpointalignprob` for its
+proposal densities `h_1,h_2`. That function (the collapsed alignment marginal, via
+the `\triadgaphmm`/anchor-walk machinery) **under-counts phantom-`\insdel` splits by
+~0.40 nats** — proven empirically (z=15.9, N=300k) and mechanistically (the
+deterministic `(d,s)`-attribution in `\anchorwalklm` counts only one interleaving of
+an `l`/`n`-only deletion around a phantom anchor). The exact marginal costs `O(p)`.
 
-Computing the marginal *correctly* costs `O(p)` (sum over phantom interleavings) —
-unacceptable. But the marginal was never required: the history is **alignment-level**
-(`PairwiseAlignment` stores matched pairs only), and branch-splitting proposals are
-**augmented** — they sample auxiliary state-paths to pin the ins/del interleaving,
-and those auxiliary densities belong **in** the Hastings ratio. `\prunegraftalign`
-already does exactly this (path-form, `\samplemidpointpathprob` + `\sampledpathsprob`,
-DB-tested). `\prunegraft` is the only kernel still on the marginal form. Reverting it
-to the augmented path-form is exact, `O(1)`, and DB-equivalent (proven kernel-equal
-in `math-review-auxpath-elimination.md` §3). See
-`doc/findings/prunegraft-augmented-mh-derivation.md` for the full derivation.
+It is not needed: like the other moves, SPR is an **augmented** proposal. The
+history is alignment-level (matched pairs only), so we sample state paths that pin
+the ins/del interleaving, and the path densities enter the Hastings ratio. Using the
+path form is exact, `O(1)`, and removes the buggy machinery entirely.
 
-Provenance: the align-form in `\prunegraft` and its `q_1`/`q_2` "returned but not
-needed" comments are agent-authored (the latter `3e6e3d4`, 2026-06-01, ~4 weeks
-after the align refactor); they are not author design. `\samplepaths` is stochastic
-(`\aligntraceback`; deterministic only when no ins/del are adjacent), so the path
-densities are not 1 and do belong in the ratio.
+## 2. Worked derivation — to FOLD INTO `main.tex` prose (after \algoref{prunegraft})
 
-## 2. Passage to change — `\algoref{prunegraft}` (`doc/tex/main.tex` ~3527–3553)
+> **Hastings ratio (derivation).** As for `\prunegraftalign`, this is an
+> {\em involution on (history, auxiliary paths)}:
+> ```
+>   \history --(sample aux. paths)--> (\pathset, \pathset') --(deterministic)--> \history'
+> ```
+> Here `\pathset` are the source paths on `\tree'=\{(i,j),(j,k),(l,n)\}` and
+> `\pathset'` the destination paths on `\tree''=\{(l,m),(m,n),(i,k)\}`. The move is
+> **alignment-free** — `x`'s alignment is *preserved* (`a_{mx}=a_{mj}\compose a_{jx}`,
+> deterministic), so no `(j,x)`/`(m,x)` path is resampled: its lift density is identical
+> on both sides and cancels, and there is no `\alignnodes` factor (this is the only
+> difference from `\prunegraftalign`). Each history is read off its paths deterministically,
+> so the reverse move is the order-2 swap `\matchedrev(\history,\pathset,\pathset')=(\history',\pathset',\pathset)`,
+> `\matchedrev\circ\matchedrev=\mathrm{id}`, and (discrete, unit Jacobian)
+> `h = \proposal(\pathset,\pathset'\mid\history')\targetdistribution(\history') / [\proposal(\pathset,\pathset'\mid\history)\targetdistribution(\history)]`.
+>
+> Forward (using `\statepath^{(ln)}=\statepath^{(lm)}\compose\statepath^{(mn)}`):
+> ```
+> P(\pathset,\pathset'|\history) = [P(\pathset_{ij}|a_{ij})P(\pathset_{jk}|a_{jk})P(\pathset_{ln}|a_{ln})]_{p_2} × [P(\statepath^{(lm)},\statepath^{(mn)}|\pathset_{ln})]_{h_1}
+> ```
+> Reverse (using `\statepath^{(ik)}=\pathset_{ij}\compose\pathset_{jk}`):
+> ```
+> P(\pathset,\pathset'|\history') = [P(\statepath^{(lm)}|a_{lm})P(\statepath^{(mn)}|a_{mn})P(\statepath^{(ik)}|a_{ik})]_{p_1} × [P(\pathset_{ij},\pathset_{jk}|\statepath^{(ik)})]_{h_2}
+> ```
+> `P(\cdot|a)` are `\pathtransprob/\pairaligngapprob` terms from `\samplepaths`/`\sampledpathsprob`;
+> `h_1`,`h_2` are `\samplemidpoint`/`\samplemidpointpathprob`. The two easily-missed lifts are
+> `P(\pathset_{ln}|a_{ln})` (in `p_2`) and `P(\statepath^{(ik)}|a_{ik})` (in `p_1`), hence
+> `(l,n)\in\tree'` and `(i,k)\in\tree''`.
 
-**Current** (the proposal-density and H-R lines):
+## 3. Algorithm change — `\algoref{prunegraft}` body (current 3557–3579)
+
+Replace the body from `\{k\}` through `h \gets (h_2/h_1)(p_1/p_2)` with:
 ```latex
-\State $\statepath, q_1 \gets \samplepaths(\{(l,n)\},l,\history^{(ik)},\params)$ \Comment{$q_1$ returned but not needed}
-\State $\statepath^{(lm)}, \statepath^{(mn)}, \history^{(m)}, q_2 \gets \samplemidpoint(l,m,n,\history^{(ik)},\statepath^{(ln)},\ell_{lm},\params)$ \Comment{$q_2$ returned but not needed}
-...
-\State $h_1 \gets \samplemidpointalignprob(l,m,n,\history',\params)$ \Comment{$\proposal(\history'|\history)$}
-\State $h_2 \gets \samplemidpointalignprob(i,j,k,\history,\params)$ \Comment{$\proposal(\history|\history')$}
-\State $p_1 \gets \targetdistribution(\history')$
-\State $p_2 \gets \targetdistribution(\history)$
-\State $h \gets (h_2 / h_1) \times (p_1 / p_2)$
+\State $\{k\} \gets \childrenvia{i}(j,\tree) \setminus \{x\}$  \Comment{Sibling of $x$}
+\State $m \gets j$ \Comment{Re-use index of deleted node for new midpoint}
+\State $\msa \gets \buildmsa(\history)$
+\State $a_{jl} \gets \getpair_{jl}(\msa)$
+\State $\tree' \gets \{(i,j), (j,k), (l,n)\}$
+\State $\pathset, p_2 \gets \samplepaths(\tree',i,\history,\params)$  \Comment{$p_2 \gets \prob{\pathset|\history}$ (source paths, incl.\ $\pathset_{ln}$)}
+\State $\history^{(j)}, \history^{(x)}, \ell_{jx}, a_{jx} \gets \deletebranch(j,x,\history)$
+\State \If{$|a_{jl}| = |a_{jx}|$}
+\State $\history^{(ik)} \gets \mergebranches(i,j,k,\history^{(j)})$
+\State $\statepath^{(lm)}, \statepath^{(mn)}, \history^{(m)}, h_1 \gets \samplemidpoint(l,m,n,\history^{(ik)},\pathset_{ln},\ell_{lm},\params)$ \Comment{$h_1 = \prob{\statepath^{(lm)},\statepath^{(mn)}\mid\pathset_{ln}}$}
+\State $a_{lm} \gets \statepathtopairalign(\statepath^{(lm)})$
+\State $a_{mj} \gets \left( a_{jl} \compose a_{lm} \right)^T$
+\State \If{$|a_{mj}| = |a_{jx}|$}
+\State $a_{mx} \gets a_{mj} \compose a_{jx}$
+\State $\history' \gets \addbranch(m,x,\history^{(m)},\history^{(x)},\ell_{mx},a_{mx})$
+\State $\statepath^{(ik)} \gets \pathset_{ij} \compose \pathset_{jk}$  \Comment{$\statepathtopairalign(\statepath^{(ik)})=a_{ik}$}
+\State $\pathset' \gets \{\statepath^{(lm)}, \statepath^{(mn)}, \statepath^{(ik)}\}$
+\State $h_2 \gets \samplemidpointpathprob(i,j,k,\history,\statepath^{(ik)},\pathset_{ij},\pathset_{jk},\params)$ \Comment{$h_2 = \prob{\pathset_{ij},\pathset_{jk}\mid\statepath^{(ik)}}$}
+\State $\tree'' \gets \{(l,m), (m,n), (i,k)\}$
+\State $p_1 \gets \sampledpathsprob(\tree'',l,\history',\pathset',\params)$  \Comment{$p_1 \gets \prob{\pathset'|\history'}$ (dest paths, incl.\ $\statepath^{(ik)}$)}
+\State $p_1 \gets p_1 \times \targetdistribution(\history')$  \Comment{$\prob{\history',\pathset'}$}
+\State $p_2 \gets p_2 \times \targetdistribution(\history)$  \Comment{$\prob{\history,\pathset}$}
+\State $h \gets (h_2 / h_1) \times (p_1 / p_2)$  \Comment{$\proposal(\history,\pathset|\history')\,\prob{\history',\pathset'}\,/\,(\proposal(\history',\pathset'|\history)\,\prob{\history,\pathset})$}
 ```
+This also fixes the `\statepath`/`\statepath^{(ln)}` naming slip (now `\pathset_{ln}`
+consistently) the reviewer flagged. `\samplemidpointpathprob` here is the 7-arg
+path-density form `\samplemidpointpathprob(l,m,n,\history,\statepath^{(ln)},\statepath^{(lm)},\statepath^{(mn)},\params)`
+already used by `\splitandalignprob` — applied to `(i,j,k)` with input `\statepath^{(ik)}`.
 
-**Proposed** (augmented path-form; structure mirrors `\algoref{prunegraftalign}`'s
-`\sampledpathsprob` + split-density pattern, with the alignment-free midpoint
-density `\samplemidpointpathprob` in place of `\splitandalignprob`):
-```latex
-\State $\statepath^{(ln)}, q_1 \gets \samplepaths(\{(l,n)\},l,\history^{(ik)},\params)$ \Comment{fwd auxiliary: target-branch path lift}
-\State $\statepath^{(lm)}, \statepath^{(mn)}, \history^{(m)}, q_2 \gets \samplemidpoint(l,m,n,\history^{(ik)},\statepath^{(ln)},\ell_{lm},\params)$ \Comment{fwd auxiliary: midpoint split density}
-...                                                              % (construct \history' exactly as now)
-\State \Comment{Reverse auxiliaries on the old branches $(i,j),(j,k)$ (the move's matched reverse):}
-\State $\statepath^{(ij)}, \_ \gets \aligntraceback(M_{ij},\len_i,\len_j,\pairwise_{ij})$
-\State $\statepath^{(jk)}, \_ \gets \aligntraceback(M_{jk},\len_j,\len_k,\pairwise_{jk})$
-\State $\statepath^{(ik)} \gets \statepath^{(ij)} \compose \statepath^{(jk)}$ \Comment{$\sigma$-invariance: reverse target path}
-\State $q_1' \gets \sampledpathsprob(\{(i,k)\},i,\history,\{\statepath^{(ik)}\},\params)$ \Comment{rev auxiliary: target-branch path density}
-\State $q_2' \gets \samplemidpointpathprob(i,j,k,\history,\statepath^{(ik)},\statepath^{(ij)},\statepath^{(jk)},\params)$ \Comment{rev auxiliary: midpoint split density}
-\State $p_1 \gets \targetdistribution(\history')$
-\State $p_2 \gets \targetdistribution(\history)$
-\State $h \gets \dfrac{q_1' \, q_2'}{q_1 \, q_2} \times \dfrac{p_1}{p_2}$ \Comment{$\dfrac{\proposal(\history|\history')\,\prob{\history'}}{\proposal(\history'|\history)\,\prob{\history}}$ at the augmented level}
-```
-i.e. the proposal ratio is the **ratio of augmented-auxiliary densities**
-(`samplepaths` lift × `samplemidpoint` split, each direction), not the marginal
-`\samplemidpointalignprob`. Forward `q_1, q_2` are already computed (today they are
-discarded). σ-invariance (`\statepath^{(lm)}\compose\statepath^{(mn)}=\statepath^{(ln)}`)
-is what makes the reverse target path `\statepath^{(ik)}` the composition of the
-old-branch paths, so the forward/reverse auxiliaries pair consistently.
+## 4. Deletions (now dead — `\samplemidpointalignprob` had only this one caller)
 
-**Prose to update:** §"Subtree prune and regraft without alignment" (~3487–3508)
-currently motivates the marginal `\samplemidpointalignprob`; rewrite to state the
-augmented path-form (auxiliary state-paths resolve the ins/del ordering; their
-densities enter the ratio), cross-referencing `\prunegraftalign`.
+LaTeX: subsubsection **"Triad gap subgraph as a Pair HMM"** (incl. `\algoref{triadgaphmm}`,
+`\triadgapblockprob`); `\algoref{samplemidpointalignprob}` + preamble; `\algoref{anchorwalklm}`,
+`\algoref{anchorwalkln}`; `\newcommand`s `\triadgaphmm`,`\triadgapblockprob`,`\samplemidpointalignprob`,
+`\anchorwalklm`,`\anchorwalkln` (and `\index`/cross-refs).
 
-## 3. Deletions (all dead once §2 lands)
+TS: `logSampledMidpointAlignProb`, `sumGapBlockProbs`, `anchorWalkLM`, `anchorWalkLN`,
+`AnchorBlock`, `ANCHOR_SET_NUM`, `ANCHOR_SET_DEN` (`mcmc.ts`); `buildTriadGapHMM`,
+`TriadGapHMM`, `TriadGapBlockMatrix`, `logTriadGapBlockProb`, `classifyTriadGapState`
+(`tkf.ts`); `ts/wasm/triad-gap-wasm.ts`, the Rust `triad-gap` kernel, the WGSL gap-block
+kernel + `run-gap-block-parity.ts`; the `tkf.test.ts` TriadGapHMM/Matrix cases.
 
-LaTeX (`doc/tex/main.tex`):
-- The entire subsubsection **"Triad gap subgraph as a Pair HMM"** (~2150–2240),
-  incl. `\algoref{triadgaphmm}` and the `\triadgapblockprob` definition.
-- `\algoref{samplemidpointalignprob}` (~3003–3033) and its preamble (~2835–2870).
-- `\algoref{anchorwalklm}`, `\algoref{anchorwalkln}` (~2949–2999) and the line
-  (~2949) introducing them.
-- `\newcommand` macros (~213–226): `\triadgaphmm`, `\triadgapblockprob`,
-  `\samplemidpointalignprob`, `\anchorwalklm`, `\anchorwalkln` — and any
-  `\index{}`/cross-refs to them.
+## 5. Downstream TS for §3 (after approval)
 
-TypeScript (`ts/`):
-- `mcmc.ts`: `logSampledMidpointAlignProb`, `sumGapBlockProbs`, `anchorWalkLM`,
-  `anchorWalkLN`, `AnchorBlock`, `ANCHOR_SET_NUM`, `ANCHOR_SET_DEN`.
-- `tkf.ts`: `buildTriadGapHMM`, `TriadGapHMM`, `TriadGapBlockMatrix`,
-  `logTriadGapBlockProb`, `classifyTriadGapState`.
-- Ports: `ts/wasm/triad-gap-wasm.ts`, the Rust `triad-gap` kernel, the WGSL
-  gap-block kernel + its parity script (`run-gap-block-parity.ts`).
-- Tests: the `tkf.test.ts` TriadGapHMM/TriadGapBlockMatrix cases; any
-  `logSampledMidpointAlignProb` references.
-
-## 4. TS implementation of §2 (after approval)
-
-`PruneGraft` already computes `logProbSampledPaths` (=`q_1`) and `logProbMid`
-(=`q_2`). Add the reverse auxiliaries exactly as `PruneGraftAlign` does:
-`φ_ij,φ_jk ← AlignTraceback(a_ij), AlignTraceback(a_jk)`;
-`φ_ik = ComposeSmideStatePaths(φ_ij,φ_jk)`;
-`q_1' = logSampledPathsProb({(i,k)}, i, history, {φ_ik}, params)`;
-`q_2' = logSampledMidpointPathProb(i,j,k, history, φ_ik, φ_ij, φ_jk, params)`;
-`logHR = (q_1'+q_2') − (q_1+q_2) + (logπ' − logπ)`. Replaces lines 96–97 (the
-`logSampledMidpointAlignProb` calls).
-
-## 5. Sequencing / validation gate
-
-1. Land §2 (H-R change) **first**; keep the gap-block machinery temporarily.
-2. **DB-validate**: run the `_stat_*db_prunegraft*` per-state flux test on the
-   path-form H-R. Symmetric accepted-flux (`N(i→j)≈N(j→i)`) confirms DB-exactness
-   and empirically settles the `q_1` inclusion (the open point in
-   `prunegraft-augmented-mh-derivation.md` §3). The phantom-`ID` arbiter buckets
-   should also stop showing the +0.40-nat bias (that function is gone from the path).
-3. Only **after** the flux test passes, execute §3 deletions.
-
-This avoids the `O(p)` fix entirely and removes ~5 LaTeX algorithms + ~10 TS
-symbols + 3 port kernels as dead code.
+`PruneGraft`: `tempTree = {(i,j),(j,k),(l,n)}` for the forward `SamplePaths` (its
+density becomes the forward H-R term, not discarded); `phi_lm,phi_mn,_,h1 =
+SampleMidpoint(l,m,n, history_ik, sampledPaths.get(l,n), l_lm)`; after the guards,
+`phi_ik = ComposeSmideStatePaths(sampledPaths.get(i,j), sampledPaths.get(j,k))`;
+`h2 = logSampledMidpointPathProb(i,j,k, history, phi_ik, sampledPaths.get(i,j), sampledPaths.get(j,k))`;
+`tempTreePrime = {(l,m),(m,n),(i,k)}` with `proposedPaths = {lm,mn,(i,k)=phi_ik}`;
+`logHR = (h2 - h1) + (logSampledPathsProb(tempTreePrime,...) - p2) + (logπ' - logπ)`.
+The two `logSampledMidpointAlignProb` calls (and the function) go away. Then the
+§4 deletions; then DB-validate alongside the PGA adjacent-ins/del test.
