@@ -64,14 +64,22 @@ async function main() {
         // the Redelings-Suchard-equivalent 3-node neighbourhood; the question is
         // whether acceptance is healthy there and collapses with size (=> the
         // 0% aggregate is a too-global tail), or is ~0 even at size 2.
-        const bySize = new Map<number, { n: number; acc: number; tPos: number; sPos: number; bestT: number; bestS: number; sumT: number }>();
+        const bySize = new Map<number, { n: number; acc: number; tPos: number; sPos: number; bestT: number; bestS: number; sumT: number; sumInternal: number }>();
         for (let p = 0; p < nProp; p++) {
             const [subtree, sRoot, leaves] = SampleSubtree(rng, start.tree, subExp);
             const filtered = leaves.filter(l => l !== sRoot);
             if (filtered.length < 2) continue;
             const nodes = new Set(GetTreeNodes(subtree)); nodes.add(sRoot);
+            // Capture sizes BEFORE the AlignSubtree call: it mutates the `filtered`
+            // leaf array in place, which left filtered.length==0 by the time the size
+            // key was read below (the "everything in size=0" bug).  |leafset'| = #leaves;
+            // internalNodes = subtree nodes with subtree-degree >= 2 (the # of midpoint
+            // samplings the augmented-MH does — the hypothesised acceptance driver).
+            const sz = filtered.length;
+            let internalNodes = 0;
+            for (const nd of nodes) if (degree(nd, subtree) >= 2) internalNodes++;
             let h2: History, logHR: number, bd: any;
-            try { [h2, logHR, bd] = await AlignSubtree(rng, nodes, sRoot, filtered, start, band, params); }
+            try { [h2, logHR, bd] = await AlignSubtree(rng, nodes, sRoot, [...filtered], start, band, params); }
             catch { continue; }
             nValid++;
             const target = bd.logTargetHistoryPrime - bd.logTargetHistory;
@@ -84,10 +92,9 @@ async function main() {
             if (subGain > 0) nSubImproved++;
             bestTarget = Math.max(bestTarget, target);
             bestSubGain = Math.max(bestSubGain, subGain);
-            const sz = filtered.length;   // |leafset'|
             let sb = bySize.get(sz);
-            if (!sb) { sb = { n: 0, acc: 0, tPos: 0, sPos: 0, bestT: -Infinity, bestS: -Infinity, sumT: 0 }; bySize.set(sz, sb); }
-            sb.n++; sb.sumT += target; sb.bestT = Math.max(sb.bestT, target); sb.bestS = Math.max(sb.bestS, subGain);
+            if (!sb) { sb = { n: 0, acc: 0, tPos: 0, sPos: 0, bestT: -Infinity, bestS: -Infinity, sumT: 0, sumInternal: 0 }; bySize.set(sz, sb); }
+            sb.n++; sb.sumT += target; sb.sumInternal += internalNodes; sb.bestT = Math.max(sb.bestT, target); sb.bestS = Math.max(sb.bestS, subGain);
             if (target > 0) sb.tPos++;
             if (subGain > 0) sb.sPos++;
             if (Math.log(rng()) < logHR) { nAcc++; sb.acc++; }
@@ -102,7 +109,7 @@ async function main() {
         console.log(`   accept-vs-size (|leafset'|; size=2 is the R-S 3-node neighbourhood):`);
         for (const sz of [...bySize.keys()].sort((a, b) => a - b)) {
             const s = bySize.get(sz)!;
-            console.log(`     size=${sz}: n=${s.n} accept=${s.acc} (${(100 * s.acc / s.n).toFixed(1)}%) meanTarget=${(s.sumT / s.n).toFixed(1)} bestTarget=${s.bestT.toFixed(1)} frac(sub>0)=${(s.sPos / s.n).toFixed(2)}`);
+            console.log(`     leaves=${sz} internalNodes~${(s.sumInternal / s.n).toFixed(1)}: n=${s.n} accept=${s.acc} (${(100 * s.acc / s.n).toFixed(1)}%) meanTarget=${(s.sumT / s.n).toFixed(1)} bestTarget=${s.bestT.toFixed(1)} frac(sub>0)=${(s.sPos / s.n).toFixed(2)}`);
         }
     }
 }
