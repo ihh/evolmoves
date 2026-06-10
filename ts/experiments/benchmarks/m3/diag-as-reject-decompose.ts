@@ -48,11 +48,11 @@ async function main() {
     const truth = SimulateHistory(truthRng, tree, bl, rootNode, nodeName, params);
     const truthSub = comp(truth).logSub;
 
-    const start = D === 0 ? truth : displaceHistory(seededRNG(truthSeed + dispSeed), truth, D, params, 24);
+    const start = D === 0 ? truth : await displaceHistory(seededRNG(truthSeed + dispSeed), truth, D, params, 24);
     const startSub = comp(start).logSub;
     const leafLens = Array.from(start.seqLen.entries()).filter(([n]) => degree(n, start.tree) === 1).map(([, L]) => L);
     const meanLeafL = leafLens.reduce((a, b) => a + b, 0) / Math.max(1, leafLens.length);
-    console.log(`# nLeaves=${nLeaves} r=${r} meanLeafL=${meanLeafL.toFixed(0)} D=${D} start: logL=${logL(start).toFixed(1)} dSub(start−truth)=${(startSub - truthSub).toFixed(1)} subExp=${subExp} nProp=${nProp}`);
+    console.log(`# nLeaves=${nLeaves} r=${r} meanLeafL=${meanLeafL.toFixed(0)} D=${D} start: logL=${(await logL(start)).toFixed(1)} dSub(start−truth)=${(startSub - truthSub).toFixed(1)} subExp=${subExp} nProp=${nProp}`);
 
     for (const band of [24, Infinity]) {
         const rng = seededRNG(909);
@@ -60,13 +60,18 @@ async function main() {
         let sumTarget = 0, sumQrewind = 0, sumQpaths = 0;
         let bestTarget = -Infinity, bestSubGain = -Infinity;
         const targets: number[] = [];
+        // Stratify acceptance by resampled-subtree size |leafset'|.  size=2 is
+        // the Redelings-Suchard-equivalent 3-node neighbourhood; the question is
+        // whether acceptance is healthy there and collapses with size (=> the
+        // 0% aggregate is a too-global tail), or is ~0 even at size 2.
+        const bySize = new Map<number, { n: number; acc: number; tPos: number; sPos: number; bestT: number; bestS: number; sumT: number }>();
         for (let p = 0; p < nProp; p++) {
             const [subtree, sRoot, leaves] = SampleSubtree(rng, start.tree, subExp);
             const filtered = leaves.filter(l => l !== sRoot);
             if (filtered.length < 2) continue;
             const nodes = new Set(GetTreeNodes(subtree)); nodes.add(sRoot);
             let h2: History, logHR: number, bd: any;
-            try { [h2, logHR, bd] = AlignSubtree(rng, nodes, sRoot, filtered, start, band, params); }
+            try { [h2, logHR, bd] = await AlignSubtree(rng, nodes, sRoot, filtered, start, band, params); }
             catch { continue; }
             nValid++;
             const target = bd.logTargetHistoryPrime - bd.logTargetHistory;
@@ -79,7 +84,13 @@ async function main() {
             if (subGain > 0) nSubImproved++;
             bestTarget = Math.max(bestTarget, target);
             bestSubGain = Math.max(bestSubGain, subGain);
-            if (Math.log(rng()) < logHR) nAcc++;
+            const sz = filtered.length;   // |leafset'|
+            let sb = bySize.get(sz);
+            if (!sb) { sb = { n: 0, acc: 0, tPos: 0, sPos: 0, bestT: -Infinity, bestS: -Infinity, sumT: 0 }; bySize.set(sz, sb); }
+            sb.n++; sb.sumT += target; sb.bestT = Math.max(sb.bestT, target); sb.bestS = Math.max(sb.bestS, subGain);
+            if (target > 0) sb.tPos++;
+            if (subGain > 0) sb.sPos++;
+            if (Math.log(rng()) < logHR) { nAcc++; sb.acc++; }
         }
         const mean = (s: number) => (s / Math.max(1, nValid));
         targets.sort((a, b) => a - b);
@@ -88,6 +99,11 @@ async function main() {
         console.log(`   Target: mean=${mean(sumTarget).toFixed(1)} median=${med.toFixed(1)} BEST=${bestTarget.toFixed(1)}  frac(Target>0)=${(nTargetPos / Math.max(1, nValid)).toFixed(3)}`);
         console.log(`   Q_rewind: mean=${mean(sumQrewind).toFixed(1)}   Q_paths: mean=${mean(sumQpaths).toFixed(1)}`);
         console.log(`   substitution: frac(proposed dSub better)=${(nSubImproved / Math.max(1, nValid)).toFixed(3)}  BEST subGain=${bestSubGain.toFixed(1)}`);
+        console.log(`   accept-vs-size (|leafset'|; size=2 is the R-S 3-node neighbourhood):`);
+        for (const sz of [...bySize.keys()].sort((a, b) => a - b)) {
+            const s = bySize.get(sz)!;
+            console.log(`     size=${sz}: n=${s.n} accept=${s.acc} (${(100 * s.acc / s.n).toFixed(1)}%) meanTarget=${(s.sumT / s.n).toFixed(1)} bestTarget=${s.bestT.toFixed(1)} frac(sub>0)=${(s.sPos / s.n).toFixed(2)}`);
+        }
     }
 }
 

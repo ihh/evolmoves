@@ -1,35 +1,45 @@
 # CLAUDE.md - EvolMoves Project Guide
 
-## ⚠️ Active session handoff — READ FIRST
+## Current state (last updated 2026-06-10)
 
-If you are resuming work on the AlignSubtree H-R / envelope refactor
-investigation, **read `doc/SESSION-HANDOFF.md` before doing anything
-else.**  It contains:
-- Summary of bugs fixed in the prior session and current test status
-  (including which `_`-prefix diagnostic tests exist).
-- Why an envelope refactor was proposed (precompute envelopes from
-  leaf-leaf alignments at the top of `\alignsubtree`).
-- How the refactor was planned, and complications that need user
-  resolution before proceeding.
-- Specific decision points awaiting the human's review.
+The MCMC kernel is validated and the fast suite is green.  Recent landmarks
+(do **not** re-open these as if open — they are done):
 
-There is also a residual 0.227-nat MCMC bias on the 3-leaf 01v10v1
-fixture (in `rewindLogHR` composition, NOT in the envelope per recent
-empirical verification).  The handoff doc explains the σ-mismatch
-hypothesis for it.
+- **AlignSubtree augmented-MH** is derived, validated, and DB-correct (the old
+  "AlignSubtree H-R / envelope refactor investigation" and the "0.227-nat
+  rewindLogHR bias" are RESOLVED — ignore any older note that frames them as open).
+  - `alignBranch` (Holmes-Bruno single-branch) is a verified **Gibbs** move:
+    100% acceptance at full envelope, 91.7% at band-24 (the gap is pure envelope
+    incompatibility).
+  - `alignNode` (Redelings-Suchard 3-star) is a DB-correct **MH** move (~43% at
+    full envelope — it routes through AlignSubtree rooted at a leaf, so it is not
+    the exact symmetric Gibbs `sample_node`; this is accepted, not a bug).
+  - Both `alignBranch` and `alignNode` are now **default-on** in the CLI.
+- **Forward-density underflow** (`(−∞)−(−∞)=NaN` at extreme branch lengths) is
+  fixed via `mathutil.safeLogSub` + forward-only reject guards in
+  PruneGraft / PruneGraftAlign / AlignSubtree.  All three `_stat_db_*` mixed-move
+  DB tests pass.
+- **odds-emission PSWM bug** fixed (had caused ~100% alignment-move rejection at
+  protein scale).
+- The **async-unification rollup is complete**: `makeTKFLogLikelihood`, `runMCMC`,
+  `PruneGraftAlign`, `displaceHistory`, the replica runner, etc. are all `async`.
+  `makeTKFLogLikelihoodComponents` is the SYNC `(h)→{logIndel,logSub}` companion.
 
-Methodology rules in `doc/agent-debugging-guide.md` apply:
-- LaTeX is primal; ask before editing.
-- Don't churn production code on speculation.
-- Write test code under `ts/__tests__/_*.test.ts`, not production
-  changes, during investigation.
+**⚠️ Stale-results caveat:** the M3 hyperparameter-screen results (and any older
+"best move weights" recommendation) **predate the above kernel fixes and are stale**
+— the screen is being redone, this time including `alignBranch`, `alignNode`, and
+`subExp` (subtree-expansion prob) as tuned hyperparameters.
 
-For MCMC convergence-failure investigations specifically, follow
-`doc/mcmc-diagnostic-protocol.md` — a sequential 8-phase protocol
-(establish symptom → confirm not noise → isolate move → per-(src,tgt)
-asymmetry → proposal vs acceptance bug → localize helper → trace line
-→ validate fix) plus standing rules (no bucketing, no Eureka claims
-without quantitative validation, NaN-guard everywhere).
+Methodology rules (still in force):
+- **LaTeX (`doc/tex/main.tex`) is the definitive spec** — propose before editing
+  (see the dedicated section below).
+- Don't churn production code on speculation; investigate via
+  `ts/__tests__/_*.test.ts` diagnostics, not production edits.
+- For MCMC convergence-failure investigations, follow `doc/mcmc-diagnostic-protocol.md`
+  (8-phase protocol; no bucketing; no Eureka claims without quantitative validation;
+  NaN-guard everywhere).  General debugging methodology: `doc/agent-debugging-guide.md`.
+- Footgun safety: stale code (e.g. a sync call of a now-async fn) gets migrated
+  immediately or a `throw` right before it — never just noted.
 
 ## Project Summary
 
@@ -282,51 +292,51 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 - History manipulation (add/delete/split/merge branches, build MSA)
 - MCMC components: SamplePaths, SampleMidpoint, logSampledMidpointPathProb. The midpoint-prob function mirrors the SampleMidpoint construction exactly (forward DP on the eliminated triad HMM + the RestoreNull identity).
 - MCMC components: AlignNodes, logAlignNodesProb, SplitAndAlign, logSplitAndAlignProb
-- MCMC moves: AlignSubtree, PruneGraftAlign, PruneGraft
+- MCMC moves: AlignSubtree (random-subtree realignment), `alignBranch` (Holmes-Bruno single-branch Gibbs), `alignNode` (Redelings-Suchard 3-star MH), PruneGraftAlign (SPRA), PruneGraft (SPR), NNI/NNIA (topology), TreeScaling, BranchSliding. The runner (`mcmc-runner.ts`) is the production dispatcher; `alignBranch`/`alignNode` are default-on in the CLI (`--weight-branch`/`--weight-node`).
+- Forward-density underflow safety: `mathutil.safeLogSub` (returns −∞ only when BOTH operands are −∞, else exact, so genuine NaN still surfaces) at the path-density sources, plus forward-only reject guards in PruneGraft/PruneGraftAlign/AlignSubtree. Prevents `(−∞)−(−∞)=NaN` H-R at extreme branch lengths.
+- odds-emission PSWM fix: SMIDE Forward match emission uses profile-level odds `E_M/(E_D·E_I)`, not per-residue `E[odds]` (the old bug caused ~100% alignment-move rejection on soft CLV profiles at protein scale).
+- Async likelihood/runner: `makeTKFLogLikelihood` and all proposal kernels / runners are `async`; `makeTKFLogLikelihoodComponents` is the sync `(h)→{logIndel,logSub}` companion (sum = logL at temperature 1).
 - CIGAR tree encoding
 - File I/O: Newick, FASTA, Stockholm formats
 - Forward TKF92 simulator (`ts/simulator.ts`): root length from `\rootlengthprob`, then per-branch **exact** joint sampling of `(state path, descendant sequence)` conditional on the parent sequence — via marginal-over-residues Forward DP on the regularized TKF92 conditional pair HMM followed by stochastic traceback. M-step traversals sample `Y[j-1] ~ exp(Qℓ)[X[i-1], ·]`; I-step traversals sample `Y[j-1] ~ eqm`. The per-branch draw is exact (no myopic step-wise renormalisation); composing per-branch draws top-down over a tree yields an exact joint history draw under the TKF92 generative model. Suitable for SBC and exact-marginal comparisons. (Earlier versions of this note described an older myopic implementation that has since been replaced; the live spec is at `ts/simulator.ts:9-12`.)
 - Shared seeded RNG (`ts/rng.ts`): one `seededRNG` (LCG) used everywhere instead of four copy-pasted LCGs. `mersenneTwisterRNG` is available for new statistical work.
 - MCMC runner safety: `runMCMC` no longer swallows exceptions silently. `MCMCConfig.strictMoves: true` re-throws errors raised inside a proposal kernel; otherwise they are tallied per-move-type in `MCMCTrace.errorCounts`. `MCMCConfig.burnIn` actually slices the trace now (previously stored, never honoured), with `MCMCTrace.burnInRecords` reporting how many thinned records were discarded.
 
-### Open issues surfaced by the new tests
+### Recently resolved (do NOT re-open as if open)
 
-- ~~**MH-acceptance double-count.**~~ **RESOLVED.** Per the LaTeX
-  `\alignsubtree`, `\prunegraftalign`, and `\prunegraft` algorithms,
-  the returned `logHastingsRatio` is the FULL M-H log acceptance
-  ratio (proposal Q-ratio + target log-likelihood ratio).  The
-  runner accepts directly via `log(u) < logHR` and does NOT add a
-  further target-ratio for these moves.  (The bug had been the
-  runner adding it twice; an earlier code-side fix mistakenly went
-  the other way and was reverted to align with the LaTeX.)
-  `TreeScaling` and `BranchSliding` still return only the proposal-
-  density Q-ratio and the runner adds the target ratio for them.
+No open kernel-correctness issues as of 2026-06-10.  The following were real and
+are fixed — listed so a stale note elsewhere doesn't send you chasing a zombie:
 
-- ~~**SBC failure on PGA / mixed AS+PG+PGA.**~~ **RESOLVED 2026-06-01.**
-  Was a test-setup manifold mismatch, not a kernel bug.  PGA and PG
-  exactly preserve the total tree branch length while varying
-  individual branches, so the chain's stationary marginal over
-  `BranchLengthMap` lives on the constant-T simplex.  The simulator
-  was pinning bls at a fixed corner of that simplex every replicate,
-  so SBC ranked the truth's logL against draws from a different
-  distribution.  Fixed by `sampleBranchLengthsPerReplicate: true`
-  on `SBCConfig` (uses `sampleUniformSimplex` in `mathutil.ts`).
-  PGA-only chi²(logL) 13.33→5.67; mixed AS+PG+PGA chi²(logL)
-  19.00→4.00 at R=30, N=5000, seedBase=20260531.  Per-state DB
-  with fine bl-binning was already passing for PGA/PG (commit
-  49d9c2a), so the kernel-correctness conclusion is robust across
-  two independent diagnostic frameworks.
+- **MH-acceptance convention.** The `logHastingsRatio` returned by AlignSubtree /
+  PruneGraftAlign / PruneGraft is the FULL M-H log acceptance ratio (Q-ratio +
+  target ratio); the runner accepts via `log(u) < logHR` and adds nothing more.
+  `TreeScaling` / `BranchSliding` return only the proposal Q-ratio and the runner
+  adds the target ratio for them.
+- **SBC on PGA / mixed AS+PG+PGA** — was a test-setup manifold mismatch (constant-T
+  simplex), not a kernel bug; fixed by `sampleBranchLengthsPerReplicate` on `SBCConfig`.
+- **PruneGraft / AlignSubtree NaN H-R** — forward-density underflow; fixed by
+  `safeLogSub` + forward-only guards (see "Complete and Tested" above).
+- **displaceHistory no-op** — the recovery harness silently applied ZERO displacement
+  after the async rollup (called async/tuple `PruneGraftAlign` as sync/object); fixed
+  2026-06-10.  Any recovery / topology-mixing conclusion drawn from displaced-init runs
+  *between the async rollup and that fix* measured exploration-from-truth and is suspect.
 
-### Tests Not Yet Written (commented-out placeholders in mcmc.test.ts:521-583)
-The following MCMC functions are implemented but lack dedicated test cases:
-- `AlignNodes` - integration test aligning two subtrees
-- `logAlignNodesProb` - verifying probability matches AlignNodes output
-- `SplitAndAlign` - combined midpoint + alignment test
-- `logSplitAndAlignProb` - probability consistency check
-- `makeTKFLogLikelihood` - log-likelihood computation test
-- `AlignSubtree` - full subtree realignment test
-- `PruneGraft` - alignment-free SPR test
-- `PruneGraftAlign` - SPR with realignment test
+### Test coverage (the moves ARE tested now)
+The MCMC moves have substantial coverage — do not re-add "write a test for X" for these:
+- **AlignSubtree** — `_stat_alignsubtree_mh_vs_exact` (M-H chain vs exact enumerated
+  alignment posterior, TV gate) + the mixed-move DB tests.
+- **PruneGraft / PruneGraftAlign** — per-state DB diagnostics + `_stat_db_mixed_moves`,
+  `_stat_db_mixed_labeled_{long,brlen}`, plus the PGA adjacent-ins/del targeted DB test.
+- **alignBranch / alignNode** — validated via the full-envelope Gibbs invariant
+  (alignBranch=100% accept) and DB-inheritance from AlignSubtree.  (A *permanent*
+  isolated DB/exact test for these on a non-degenerate fixture is still a nice-to-have;
+  the 3-leaf `01v10v1` fixture is too peaked to exercise them — its conditional is
+  near-deterministic.)
+- **makeTKFLogLikelihood** — exercised by every stat/SBC test; SBC validates the whole
+  target end-to-end.
+
+Genuinely thinner: `AlignNodes`/`SplitAndAlign` have prob-consistency coverage via the
+moves that call them but no standalone unit test.
 
 ### Not Yet Implemented
 - Parameter-sampling MCMC moves (indel rates, substitution model parameters)
