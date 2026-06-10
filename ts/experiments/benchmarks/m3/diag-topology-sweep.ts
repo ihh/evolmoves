@@ -14,7 +14,7 @@ import { seededRNG } from '../../../rng';
 import { robinsonFouldsDistance } from '../../../diagnostics';
 import { runMCMC, MCMCConfig } from '../../../mcmc-runner';
 import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../../../replica-mcmc';
-import { makeTKFLogLikelihood } from '../../../mcmc';
+import { makeTKFLogLikelihoodComponents } from '../../../mcmc';
 
 const PROTEIN = 'arndcqeghilkmfpstwyv'.split('');
 const ROOT = 2 * 12 - 2;
@@ -120,13 +120,16 @@ async function main() {
     // Is the generating truth actually the posterior mode?  If the sampled
     // histories have HIGHER logL than the truth, "frac@truth" is the wrong
     // yardstick — the chain is correctly leaving a sub-optimal truth.
-    const logL = makeTKFLogLikelihood(params);
-    const truthLL = logL(truth);
-    const lls = samples.map(s => logL(s));
+    // makeTKFLogLikelihood is async; use the sync component sum logIndel+logSub
+    // (= logL at T=1) so these scalar comparisons stay synchronous.
+    const comp = makeTKFLogLikelihoodComponents(params);
+    const llOf = (h: History) => { const c = comp(h); return c.logIndel + c.logSub; };
+    const truthLL = llOf(truth);
+    const lls = samples.map(s => llOf(s));
     const meanLL = lls.reduce((a, b) => a + b, 0) / lls.length;
     const fracAbove = lls.filter(l => l > truthLL).length / lls.length;
     // logL among the post-burn-in samples AT the truth topology (rf==0), if any:
-    const atTruthLLs = samples.filter(s => rfTo(s, truth) === 0).map(s => logL(s));
+    const atTruthLLs = samples.filter(s => rfTo(s, truth) === 0).map(s => llOf(s));
     const truthTopoMeanLL = atTruthLLs.length ? (atTruthLLs.reduce((a, b) => a + b, 0) / atTruthLLs.length) : NaN;
     console.log(`## LOGL  truth(init)=${truthLL.toFixed(1)}  samples: mean=${meanLL.toFixed(1)} min=${Math.min(...lls).toFixed(1)} max=${Math.max(...lls).toFixed(1)}  frac(sample logL > truth logL)=${fracAbove.toFixed(3)}  meanLL@truth-topo=${truthTopoMeanLL.toFixed(1)}`);
 }

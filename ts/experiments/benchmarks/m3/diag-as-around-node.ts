@@ -17,7 +17,7 @@ import { BranchLengthMap, degree, parseBranch, Node } from '../../../tree';
 import { History } from '../../../history';
 import { SimulateHistory } from '../../../simulator';
 import { seededRNG } from '../../../rng';
-import { AlignSubtree, makeTKFLogLikelihood, makeTKFLogLikelihoodComponents } from '../../../mcmc';
+import { AlignSubtree, makeTKFLogLikelihoodComponents } from '../../../mcmc';
 
 function neighbours(m: Node, tree: Set<string>): Node[] {
     const ns: Node[] = [];
@@ -32,8 +32,10 @@ async function main() {
 
     const { buildProteinTkfParams, randomBifurcatingTree, displaceHistory } = await import('../recovery');
     const params = buildProteinTkfParams(0.475, 0.5, 0.90);
-    const logL = makeTKFLogLikelihood(params);
+    // makeTKFLogLikelihood is async; this scout only needs the sync component sum
+    // logIndel+logSub (= logL at T=1).
     const comp = makeTKFLogLikelihoodComponents(params);
+    const llOf = (h: History) => { const c = comp(h); return c.logIndel + c.logSub; };
     const truthRng = seededRNG(truthSeed);
     const { tree, nodeName, rootNode } = randomBifurcatingTree(truthRng, nLeaves);
     const bkk = Array.from(tree); const bl: BranchLengthMap = new Map();
@@ -41,7 +43,7 @@ async function main() {
     const truth = SimulateHistory(truthRng, tree, bl, rootNode, nodeName, params);
     const start = D === 0 ? truth : await displaceHistory(seededRNG(truthSeed + dispSeed), truth, D, params, 24);
     const startSub = comp(start).logSub;
-    console.log(`# D=${D} stuck start: logL=${logL(start).toFixed(1)} dSub=${(startSub - comp(truth).logSub).toFixed(1)} nPerNode=${nPerNode}`);
+    console.log(`# D=${D} stuck start: logL=${llOf(start).toFixed(1)} dSub=${(startSub - comp(truth).logSub).toFixed(1)} nPerNode=${nPerNode}`);
 
     const internalNodes = Array.from(new Set(Array.from(start.tree).flatMap(bk => parseBranch(bk))))
         .filter(n => degree(n, start.tree) === 3);

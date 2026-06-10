@@ -139,6 +139,19 @@ function makeTruth(r: number) {
     return { tree, rootNode, nodeName, branchLength, truthHistory, meanSeqLen };
 }
 
+// FOOTGUN GUARD (async-rollup debt).  This one-off diagnostic predates the async
+// migration and is NOT migrated: makeTKFLogLikelihood, runMCMC and runReplicaMCMC
+// are all async now, but `logL` is called synchronously (lines 106, 151) and
+// `runOne` uses runMCMC/runReplicaMCMC synchronously (lines 69, 76).  Run as-is it
+// would silently poison every chain with Promises (NaN logL, `Promise.toFixed`
+// crash) rather than failing.  Fail LOUD instead of producing garbage.
+//   To revive: await logL throughout (make `metricsFor` async + await it), make
+//   `runOne` async (await runMCMC / runReplicaMCMC), and await runOne in the loop.
+throw new Error(
+    'diag-recovery-replica.ts is not async-migrated (async-rollup debt). ' +
+    'See the guard comment above for the exact revive steps before removing this throw.',
+);
+
 console.log('# Replica-MCMC vs plain runMCMC on K80 + high-κ recovery fixture');
 console.log(`# R=${R}, nLeaves=${NLEAVES}, treeHeight=${TREE_HEIGHT}, λ=0.49 μ=0.5 r=0.5 (K80, κ_TS/TV=3)`);
 console.log(`# numIter=${NUM_ITER} burnIn=${BURN_IN} thinning=${THINNING}`);
