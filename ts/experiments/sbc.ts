@@ -645,10 +645,10 @@ export async function runSBC(
         if (config.replicaLadder) {
             const replicaConfig: ReplicaMCMCAsyncConfig = {
                 seed: mcmcSeed,
-                numIter: config.numIterations,
+                numIterations: config.numIterations,
                 params: config.params,
                 moveWeights: config.moveWeights,
-                asExpansionProb: config.subtreeExpansionProb,
+                subtreeExpansionProb: config.subtreeExpansionProb,
                 bandWidth: config.bandWidth,
                 thinning: config.thinning,
                 logScaleBound: config.logScaleBound,
@@ -674,10 +674,10 @@ export async function runSBC(
         } else {
             const mcmcConfig: MCMCConfig = {
                 seed: mcmcSeed,
-                numIter: config.numIterations,
+                numIterations: config.numIterations,
                 params: config.params,
                 moveWeights: config.moveWeights,
-                asExpansionProb: config.subtreeExpansionProb,
+                subtreeExpansionProb: config.subtreeExpansionProb,
                 bandWidth: config.bandWidth,
                 thinning: config.thinning,
                 logScaleBound: config.logScaleBound,
