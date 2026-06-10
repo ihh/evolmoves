@@ -1,0 +1,128 @@
+# Overnight session status — 2026-06-09 → 06-10 (branch `refactor/async-unification`)
+
+_Autonomous run after you approved the LaTeX batch (A/B/C) and went to bed.
+This is the morning briefing: what landed, what's green, and the **one open
+issue in my committed work** (a PruneGraft NaN) that I deliberately did NOT
+rush-fix at 3am (numerical-correctness change → wants your eyes / fresh context;
+it fails **loudly**, so it can't silently corrupt a chain)._
+
+## TL;DR
+
+- **All three approved LaTeX changes (A, B, C) landed + validated.** Plus the PG
+  Pass-2 code deletion across **all four tiers** (TS/Rust/WGSL/wasm), the DB-harness
+  unblock, the PGA adjacent-ins/del test, and the BranchKey/config test compile sweep.
+- **Fast suite green throughout: 59 suites / 577 tests.** `cargo check` default+wasm+gpu
+  all = 0. LaTeX builds (84 pp, was 89 — the triad-gap subsubsection + 3 floats removed).
+- **One real open issue:** path-form `PruneGraft` throws `NaN logHR` at a specific
+  state in mixed-move chains (the `_stat_db_mixed_*` trio). Characterized below;
+  recommended a *proven* targeted guard, not yet applied.
+
+## Commits this session (in order)
+
+| Commit | What | Validation |
+|---|---|---|
+| `24eb6f9` | **PG Pass 1** — revert `\prunegraft` to augmented path-form (TS+LaTeX), involution-plain, `(l,n)`/`(i,k)` lifts | fast suite 583; LaTeX 89pp |
+| `d220d55` | **A+C** — fix `samplemidpointpathprob` to canonical 6-arg sig; restore AlignSubtree ψ/φ comments + Structural-preconditions ¶ | LaTeX 89pp, no undefined refs |
+| `e03ba55` | DB-harness unblock (PG/PGA `_stat_db_*` BranchKey + PGA tuple-return) | **DB: PG maxDev=0.000, PGA=0.041** |
+| `fbd0f9e` | **PG Pass 2 (LaTeX)** — delete triad-gap subsubsection + anchorwalk/samplemidpointalignprob floats + macros | LaTeX **84pp**, clean |
+| `56464b5` | **PG Pass 2 (code)** — delete triad-gap machinery in TS (`mcmc.ts`,`tkf.ts`), Rust (2 kernels+2 tests+3 fixtures+wasm_api), WGSL, wasm; CLAUDE.md + package.json | **fast 59/577; cargo default+wasm+gpu=0** |
+| `d0296b6` | **PGA adjacent-ins/del DB test** | **1966 lift-nontrivial moves, maxDev=0.081<0.5** |
+| `95426ea` | **BranchKey/config test compile sweep** (18 files: `.split`→`parseBranch`, `Set<string>`→`Set<BranchKey>`, `terms`→`priorTerms`, drop `progressLabel`, async likelihood, LogProfile re-export, glob shim) | tsc test-files clean (446→401); fast 59/577 |
+| `bc188b2` | Fix `bk.split` crash in `diag-db-report.ts` | runs clean `STAT_N_CHAIN=300` |
+
+The PG Pass-2 deletion was cross-ref-audited (every doomed macro confined to the deleted
+regions, no dangling `\algoref`) and the cutover is complete: `logSampledMidpointAlignProb`
+has zero callers — both PG and PGA are now path-form.
+
+## Test-suite state
+
+- **Fast suite (`npm test`): GREEN, 59/577.** (577 vs the old 583 = the 6 deleted triad-gap
+  test cases.)
+- **Stat suite (`npm run test:stat`):** 10 pass / 6 fail when I sampled it. Of the 6 fails:
+  - **`_stat_db_report`, `_stat_db_report_multi`** — FIXED by `bc188b2` (`bk.split` in the
+    spawned `diag-db-report.ts`; the multi test forks workers running the same script).
+    Should pass on a re-run; I verified the script runs clean.
+  - **`_stat_db_mixed_moves`, `_stat_db_mixed_labeled_long`, `_stat_db_mixed_labeled_brlen`**
+    — all fail on the **same** `PruneGraft returned NaN logHR` at **iter 807** (see below).
+  - **`_stat_sbc`** — `ranksMap.size` is 0 (SBC produced no ranks). Pre-existing / not
+    investigated this session; likely unrelated to the PG/PGA work.
+  - The sweep made several previously-broken stat tests runtime-green (`_stat_sigma_invariance`,
+    `_stat_simulator`, `_stat_alignsubtree_bias_quick_chain`, `_stat_samplemidpoint_unbalanced`).
+
+## ⚠ KEY OPEN ITEM — PruneGraft `NaN logHR` in mixed chains (my Pass-1 code)
+
+**Symptom (deterministic).** `_stat_db_mixed_*` (3-leaf 01v10v1 fixture, seed 20260523,
+move-mix AS+PGA+PG+TS+BS) throws `[runMCMC iter 807 move pruneGraft] PruneGraft returned
+NaN logHR` at iter 807. The PG-**only** DB chain on the same fixture is perfect (maxDev
+0.000) — so the NaN needs a state the mix reaches (TS/BS having moved branch lengths,
+AS/PGA having moved the alignment) that PG-only never visits.
+
+**Root-cause hypothesis (strong, not yet confirmed by isolated repro).** The path-form
+H-R is `logHR = (log_h2 − log_h1) + (logProbSampledPathsPrime − logProbSampledPaths)
++ (logTargetHistoryPrime − logTargetHistory)`. The runner's NaN check fires (not
+`logSampledMidpointPathProb`'s own NaN guard), so the NaN is in the **composition**, i.e.
+a `(−∞) − (−∞)` between a forward and a reverse log-density. Most likely culprit:
+`log_h1 = logProbMid` (the `SampleMidpoint` density) underflows to `−∞` when the sampled
+midpoint split branch is near-zero length — `l_lm = u·l_ln` with `u = rng()` occasionally
+≈0 or ≈1, and/or `l_ln` driven extreme by a preceding TreeScale/BranchSlide. This is the
+**exact** underflow mode already documented in `logSampledMidpointPathProb`
+(`mcmc.ts:537-547`: "logPathProb_1 = logPathProb_2 = −∞ … −∞ − (−∞) = NaN" at very large
+or very small branch lengths).
+
+**Why it's safe to leave overnight:** the runner throws **loudly** (`mcmc-runner.ts:631`),
+so it cannot silently mis-sample — a real user chain would crash, not corrupt. It is a
+numerical-robustness gap, not a detected-balance error (the move's H-R is correct; PG-DB
+and the PGA adjacent test both pass).
+
+**Recommended fix (principled, targeted — NOT a blanket `NaN→−∞`):** reject (logHR = −∞)
+only when a **forward** proposal-density component underflows, i.e. `if (log_h1 === −∞ ||
+logProbSampledPaths === −∞) logHR = −∞`. A forward proposal generated with numerically-zero
+density is degenerate and rejecting it is DB-preserving (measure-~0 event). This does NOT
+mask genuine bugs: a NaN from the **target** likelihood still surfaces loudly. PruneGraftAlign
+should get the symmetric guard (it has the same composition shape).
+
+**Proof step before applying (the "no numerics without proof" gate):** write
+`ts/__tests__/_diag_pg_nan.test.ts` that calls `PruneGraft` directly on a small history with
+the target branch length scaled extreme AND `l_lm` swept toward 0 / `l_ln`, and confirms
+(a) NaN reproduces, (b) the offending component is `log_h1 = −∞` (read the returned
+`breakdown.logProb_h1`). Then apply the guard and re-run the 3 `_stat_db_mixed_*` tests to
+prove green. I did not do this tonight to avoid rushing a correctness change at 3am.
+
+## #36 — 12-leaf topology+alignment mixing: diagnosis is pinned; needs a design session
+
+The prior batches (1–8, the latest dated today) + the source-grounded `baliphy-mcmc-kernel-guide.md`
+are airtight. Synthesis:
+- The odds-emission kernel bug is **already fixed** in this branch (`63ac6ec`/`7f156b2`/`1cd625d`),
+  and alignBranch/alignNode moves exist (`46e7178`). The moves are correct Gibbs.
+- **The remaining stall is purely structural:** at 307-residue protein length the alignment
+  conditional is high-entropy, and AlignSubtree/PGA/NNIAlign (and alignBranch) resample a
+  **whole pairwise alignment** in one shot — a typical draw never beats the branch-length-optimized
+  current alignment → Target ≪ 0 → **exactly 0% acceptance** (0/5404 proposals, airtight). The
+  move is correct, just too global.
+- **Highest-leverage missing capability (BAli-Phy guide, ranked):** (i) a **3-way `sample_node`**
+  equivalent — resample all pairwise alignments around one internal node while **summing the node
+  out** (Felsenstein CLVs as the DP match-emissions, integrating internal residues *and* alignment
+  columns in one DP); (ii) a 5-way `sample_A5` / NNI-that-resamples-its-own-local-alignment;
+  (iii) the `sum_out_A` SPR option. EvolMoves' current `alignNode` only *reuses the conditioning
+  AlignSubtree kernel* per branch — it is **not** the sum-out-node DP.
+
+**This is a new algorithm → it needs a LaTeX-first spec + an augmented-MH H-R derivation +
+your approval before implementation.** It's a design session, not an overnight unapproved
+build. Recommend that be the next focused block.
+
+## Residual (lower priority)
+
+- **Experiment-tool BranchKey debt:** ~20 `ts/experiments/diag-*.ts` scripts still have
+  `bk.split(',')` (only `diag-db-report.ts` was needed for the test suite and is fixed).
+  These are throwaway diagnostics; sweep or `tsconfig`-exclude when convenient. The real
+  tools (`sbc.ts`, `run-sbc.ts`, `recovery*.ts`) also carry it.
+- **`_stat_sbc` ranks=0** — not investigated; likely independent of this session's work.
+- `doc/grind-progress.md` is stale scratch from a prior session (its own header says
+  "do NOT commit") — left untracked.
+
+## Suggested next steps (in order)
+
+1. Confirm + apply the PruneGraft (and PGA) forward-underflow guard per the proof step above
+   → re-green `_stat_db_mixed_*`. ~30 min.
+2. Re-run `npm run test:stat` to confirm db_report + db_mixed are green; triage `_stat_sbc`.
+3. Design session for the **3-way sum-out-node alignment move** (#36) — LaTeX spec first.
