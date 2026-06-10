@@ -83,6 +83,7 @@ export async function felsensteinMSALogLikelihoodWebGPU(
     root: Node,
     msa: MSAColumn[],
     fels: PrecomputedFelsensteinParams,
+    columnMultipliers?: number[],
 ): Promise<Real | null> {
     const alphabetSize = rateMatrix.getSize();
     // Site-class block size: augmented alphabet = C equal contiguous blocks.
@@ -228,7 +229,11 @@ export async function felsensteinMSALogLikelihoodWebGPU(
 
         const gpuLogColProb = await readBufferF32(host, logColProbBuf, nCols);
         let logL = 0;
-        for (let c = 0; c < nCols; c++) logL += gpuLogColProb[c];
+        if (columnMultipliers) {
+            for (let c = 0; c < nCols; c++) logL += columnMultipliers[c] * gpuLogColProb[c];
+        } else {
+            for (let c = 0; c < nCols; c++) logL += gpuLogColProb[c];
+        }
 
         // Defensive: if any column produced NaN or -Inf-saturated f32,
         // fall back rather than poison the chain.

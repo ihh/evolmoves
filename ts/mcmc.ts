@@ -717,6 +717,21 @@ export type TargetLogLikelihood = (history: History) => Promise<Real>;
  * on the CPU because they're cheap relative to the Felsenstein sum.
  */
 export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
+  // F5.10 v2.1 precompute cache.  The branch-matrix exponentials
+  // `exp(Q·ℓ_b)` dominate per-eval cost for protein/codon-sized
+  // alphabets — measured 222ms / 8 calls on protein L=16, vs ~37ms
+  // for the Felsenstein column kernel itself.  Alignment-only MCMC
+  // moves (AlignSubtree, AlignNode, SplitAndAlign) don't change the
+  // tree or branch lengths, so the precompute result is bit-identical
+  // across consecutive iterations of an alignment-only chain.  This
+  // tiny LRU keyed by (treeHash, paramsHash) skips the recompute.
+  //
+  // Sized at 4 because chains typically only need the current
+  // tree+params and (during proposed-move rollback) the previous one.
+  // Disable via `EVOLMOVES_DISABLE_PREFELS_CACHE=1`.
+  const PREFELS_CACHE_SIZE = 4;
+  const prefelsCache = new Map<string, ReturnType<typeof precomputeFelsensteinParams>>();
+  let paramsHashCached: string | undefined = undefined;
   return async (history: History): Promise<Real> => {
     let logLikelihood = 0;
     for (const [branch, alignment] of history.pairwise) {
@@ -737,7 +752,32 @@ export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
     const msa = BuildMSA(history);
     const nodes = Array.from(GetTreeNodes(history.tree));
     const rootNode = nodes[nodes.length - 1];
-    const prefels = precomputeFelsensteinParams(params.sub, history.branchLength, history.tree, rootNode);
+    const cacheDisabled = typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_PREFELS_CACHE === '1';
+    let prefels: ReturnType<typeof precomputeFelsensteinParams>;
+    if (cacheDisabled) {
+      prefels = precomputeFelsensteinParams(params.sub, history.branchLength, history.tree, rootNode);
+    } else {
+      const { canonicalizeTree, treeHash, paramsHash } = await import('./cache/canonical-hash');
+      if (paramsHashCached === undefined) {
+        paramsHashCached = paramsHash(params.sub);
+      }
+      const canon = canonicalizeTree(history.tree, rootNode, history.nodeName?.nodeToName);
+      const key = treeHash(history.tree, history.branchLength, canon) + ':' + paramsHashCached;
+      const hit = prefelsCache.get(key);
+      if (hit !== undefined) {
+        // LRU move-to-end on hit.
+        prefelsCache.delete(key);
+        prefelsCache.set(key, hit);
+        prefels = hit;
+      } else {
+        prefels = precomputeFelsensteinParams(params.sub, history.branchLength, history.tree, rootNode);
+        prefelsCache.set(key, prefels);
+        while (prefelsCache.size > PREFELS_CACHE_SIZE) {
+          const oldest = prefelsCache.keys().next().value;
+          if (oldest !== undefined) prefelsCache.delete(oldest);
+        }
+      }
+    }
     const T_sub = getTempSub(params);
     const invT_sub = T_sub === 1 ? 1 : 1 / T_sub;
     if (typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WASM === '1') {
