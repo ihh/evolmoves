@@ -25,7 +25,7 @@ import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA, isValidHistory } from '../history';
-import { GetTreeNodes, parseBranch, degree, makeBranchKey } from '../tree';
+import { GetTreeNodes, parseBranch, degree, makeBranchKey, type BranchKey } from '../tree';
 import { PruneGraftAlign } from '../mcmc';
 import { mersenneTwisterRNG } from '../rng';
 import { multiLeafMatchKey, TreeShape } from '../../experiments/oracle/boss-dp';
@@ -196,7 +196,7 @@ describe('DB diagnostic for PruneGraftAlign on 3-leaf 01v10v1', () => {
             const x = remaining[xIdx];
             const k = remaining[1 - xIdx];
 
-            const candidateBranches: string[] = [];
+            const candidateBranches: BranchKey[] = [];
             for (const bk of h.tree) {
                 const [u, v] = parseBranch(bk);
                 if (u !== j && v !== j) candidateBranches.push(bk);
@@ -233,14 +233,14 @@ describe('DB diagnostic for PruneGraftAlign on 3-leaf 01v10v1', () => {
 
             attempted++;
             try {
-                const result = await PruneGraftAlign(rng, i_node, j, x, l, n, h, l_lm, l_mx, Infinity, params);
-                if (!isValidHistory(result.h_prime)) continue;
-                const proposedKey = stateKey(result.h_prime, leafMap, leafSet);
+                const [pgaHist, pgaLogHR] = await PruneGraftAlign(rng, i_node, j, x, l, n, h, l_lm, l_mx, Infinity, params);
+                if (!isValidHistory(pgaHist)) continue;
+                const proposedKey = stateKey(pgaHist, leafMap, leafSet);
                 const transKey = `${currentKey}→${proposedKey}`;
-                const logAccept = result.logHastingsRatio + logLengthCorrection;
+                const logAccept = pgaLogHR + logLengthCorrection;
                 if (Math.log(rng()) < logAccept) {
                     accepted.set(transKey, (accepted.get(transKey) ?? 0) + 1);
-                    h = result.h_prime;
+                    h = pgaHist;
                     currentKey = proposedKey;
                     acceptedTotal++;
                 } else {

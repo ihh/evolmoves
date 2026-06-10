@@ -23,7 +23,7 @@ import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA, isValidHistory } from '../history';
-import { GetTreeNodes, parseBranch, degree, makeBranchKey } from '../tree';
+import { GetTreeNodes, parseBranch, degree, makeBranchKey, type BranchKey } from '../tree';
 import { PruneGraft } from '../mcmc';
 import { mersenneTwisterRNG } from '../rng';
 import { multiLeafMatchKey, TreeShape } from '../../experiments/oracle/boss-dp';
@@ -194,7 +194,7 @@ describe('DB diagnostic for PruneGraft on 3-leaf 01v10v1', () => {
             const x = remaining[xIdx];
             const k = remaining[1 - xIdx];
 
-            const candidateBranches: string[] = [];
+            const candidateBranches: BranchKey[] = [];
             for (const bk of h.tree) {
                 const [u, v] = parseBranch(bk);
                 if (u !== j && v !== j) candidateBranches.push(bk);
