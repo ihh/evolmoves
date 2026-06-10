@@ -916,4 +916,149 @@ program.command('posterior-predictive')
         process.exitCode = 0;
     });
 
+// ============================================================
+// Subcommand: marginal-likelihood — F4.4 stepping-stone (Xie 2011)
+//
+// Estimates log p(D) for the TKF92 model on a given alignment +
+// tree input, by running K+1 power-posterior MCMC chains over the
+// Beta(α, 1.0) quantile ladder β_k = (k/K)^{1/α} and applying the
+// stepping-stone product (`ts/posterior/stepping-stone.ts`).
+// Reports log-ML + bootstrap SE.  Use case: Bayes-factor model
+// comparison (e.g. GTR vs HKY85 once F2.1 ships).
+// ============================================================
+
+program.command('marginal-likelihood')
+    .description('Estimate log p(D) via Xie 2011 stepping-stone marginal-likelihood (F4.4)')
+    .requiredOption('-i, --input <file>', 'Input Stockholm alignment file')
+    .requiredOption('-m, --model <file>', 'Model parameters JSON file')
+    .option('-K, --rungs <K>', 'Number of stepping-stone increments (ladder has K+1 points)', '50')
+    .option('--alpha <a>', 'Beta(α, 1.0) ladder shape (denser near β=0; smaller α → denser)', '0.3')
+    .option('--num-iter-per-rung <n>', 'MCMC iterations PER RUNG (post-burnIn)', '500')
+    .option('--burn-in-per-rung <n>', 'Burn-in iterations discarded BEFORE the sample window', '200')
+    .option('-s, --seed <n>', 'Random seed (per-rung seed is seed + k * 1000003)', '20260610')
+    .option('--bootstrap-replicates <n>', 'Bootstrap replicates for SE (0 to skip)', '200')
+    .option('--prior-rate <rate>', 'Rate for the iid Exp(rate) per-branch prior (REQUIRED proper for β=0)', '1.0')
+    // Move weights (kept simple — the chains target the power posterior,
+    // not the posterior, so default weights are tuned to mix the prior
+    // contribution as well as the data contribution; identical to mcmc).
+    .option('--weight-align <w>', 'Weight for subtree realignment moves', '5')
+    .option('--weight-spra <w>', 'Weight for SPRA moves', '1')
+    .option('--weight-spr <w>', 'Weight for SPR moves', '1')
+    .option('--weight-scale <w>', 'Weight for tree-scaling moves', '2')
+    .option('--weight-slide <w>', 'Weight for branch-sliding moves', '3')
+    .option('--band-width <k>', 'Band width for alignment envelopes (Infinity = full)', 'Infinity')
+    .option('--expansion-prob <p>', 'Subtree expansion probability for SampleSubtree', '0.5')
+    .option('--scale-bound <a>', 'Log-scaling factor bound A for tree-scaling move', '0.1')
+    .option('--json', 'Output result as JSON instead of human-readable text')
+    .option('-q, --quiet', 'Suppress progress output (per-rung dots)')
+    .action(async (opts) => {
+        const inputPath = opts.input as string;
+        const modelPath = opts.model as string;
+        const K = parseInt(opts.rungs, 10);
+        const alpha = parseFloat(opts.alpha);
+        const numIterationsPerRung = parseInt(opts.numIterPerRung, 10);
+        const burnInPerRung = parseInt(opts.burnInPerRung, 10);
+        const seed = parseInt(opts.seed, 10);
+        const bootstrapReplicates = parseInt(opts.bootstrapReplicates, 10);
+        const priorRate = parseFloat(opts.priorRate);
+        const bandWidth = opts.bandWidth === 'Infinity' ? Infinity : parseInt(opts.bandWidth, 10);
+        const expansionProb = parseFloat(opts.expansionProb);
+        const scaleBound = parseFloat(opts.scaleBound);
+        const wantJson = !!opts.json;
+        const quiet = !!opts.quiet;
+
+        if (!fs.existsSync(inputPath)) {
+            process.stderr.write(`Error: Input file not found: ${inputPath}\n`);
+            process.exit(1);
+        }
+        if (!fs.existsSync(modelPath)) {
+            process.stderr.write(`Error: Model file not found: ${modelPath}\n`);
+            process.exit(1);
+        }
+        if (!(K >= 1)) {
+            process.stderr.write(`Error: -K must be >= 1\n`);
+            process.exit(1);
+        }
+        if (!(numIterationsPerRung > 0)) {
+            process.stderr.write(`Error: --num-iter-per-rung must be > 0\n`);
+            process.exit(1);
+        }
+
+        const { exponentialBranchLengthPrior } = await import('../priors');
+        const { runSteppingStone } = await import('../posterior/stepping-stone');
+
+        if (!quiet) process.stderr.write('Loading model and parsing input...\n');
+        const { params, alphabet } = loadModel(modelPath);
+        const stkContent = fs.readFileSync(inputPath, 'utf-8');
+        const { history: initialHistory } = parseStockholm(stkContent, alphabet);
+
+        if (!quiet) {
+            process.stderr.write(
+                `Running stepping-stone with K=${K} rungs, α=${alpha}, ` +
+                `${numIterationsPerRung} iter/rung (post burn-in ${burnInPerRung}), ` +
+                `seed=${seed}.\n`,
+            );
+        }
+
+        const t0 = Date.now();
+        const res = await runSteppingStone(initialHistory, {
+            seed,            // placeholder — runSteppingStone overrides per-rung
+            numIterations: 0, // placeholder — overridden per-rung
+            params,
+            moveWeights: {
+                alignSubtree: parseFloat(opts.weightAlign),
+                pruneGraftAlign: parseFloat(opts.weightSpra),
+                pruneGraft: parseFloat(opts.weightSpr),
+                treeScale: parseFloat(opts.weightScale),
+                branchSlide: parseFloat(opts.weightSlide),
+            },
+            subtreeExpansionProb: expansionProb,
+            bandWidth,
+            logScaleBound: scaleBound,
+            priorTerms: [exponentialBranchLengthPrior(priorRate)],
+        }, {
+            K, alpha,
+            numIterationsPerRung,
+            burnInPerRung,
+            rngSeedBase: seed,
+            bootstrapReplicates,
+            bootstrapSeed: seed + 0x12345,
+        });
+        const elapsedSec = (Date.now() - t0) / 1000;
+
+        if (wantJson) {
+            process.stdout.write(JSON.stringify({
+                logMarginalLikelihood: res.logMarginalLikelihood,
+                logSE: res.logSE,
+                K, alpha,
+                numIterationsPerRung, burnInPerRung,
+                seed, priorRate, bootstrapReplicates,
+                elapsedSec,
+                perRungAcceptanceTotals: res.perRungResults.map(r => {
+                    const a = r.acceptanceCounts;
+                    let acc = 0, prop = 0;
+                    for (const counts of Object.values(a)) {
+                        acc += counts.accepted;
+                        prop += counts.proposed;
+                    }
+                    return { accepted: acc, proposed: prop };
+                }),
+                logIncrements: res.logIncrements,
+                betas: res.betas,
+            }, null, 2) + '\n');
+        } else {
+            process.stdout.write(`log p(D) = ${res.logMarginalLikelihood.toFixed(4)}`);
+            if (Number.isFinite(res.logSE)) {
+                process.stdout.write(` ± ${res.logSE.toFixed(4)} (bootstrap SE, ${bootstrapReplicates} replicates)`);
+            }
+            process.stdout.write('\n');
+            if (!quiet) {
+                process.stderr.write(`Elapsed: ${elapsedSec.toFixed(1)}s\n`);
+            }
+        }
+
+        releaseHost();
+        process.exitCode = 0;
+    });
+
 program.parse(process.argv);
