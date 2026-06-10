@@ -79,7 +79,7 @@ function fullHistoryKey(h: History): string {
     return parts.join('||');
 }
 
-function main() {
+async function main() {
     const FIXTURE = 'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json';
     const c = JSON.parse(fs.readFileSync(path.join(FIXTURE_ROOT, FIXTURE), 'utf8'));
     const alphabet: Alphabet = ['0', '1'];
@@ -172,7 +172,7 @@ function main() {
     for (let k = 0; k < N; k++) {
         const rng = mersenneTwisterRNG(1000000 + k);
         try {
-            const [proposed, logHR] = AlignSubtree(
+            const [proposed, logHR] = await AlignSubtree(
                 rng, nodes, rootNode, [...filteredLeaves_pop],  // make copy because pop mutates
                 S3_msa, bandWidth, params,
             );
@@ -206,7 +206,7 @@ function main() {
     for (let k = 0; k < N; k++) {
         const rng = mersenneTwisterRNG(2000000 + k);
         try {
-            const [proposed, logHR] = AlignSubtree(
+            const [proposed, logHR] = await AlignSubtree(
                 rng, nodes, rootNode, [...filteredLeaves_pop],
                 S1_msa, bandWidth, params,
             );
@@ -265,4 +265,4 @@ function main() {
     // by involution, but actually the kernel reports something else for S1→S3, we'll see it here.
 }
 
-main();
+await main();

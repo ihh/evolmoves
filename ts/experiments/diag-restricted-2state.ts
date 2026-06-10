@@ -64,7 +64,7 @@ function fullHistoryKey(h: History): string {
     return parts.join('||');
 }
 
-function main() {
+async function main() {
     const FIXTURE = 'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json';
     const c = JSON.parse(fs.readFileSync(path.join(FIXTURE_ROOT, FIXTURE), 'utf8'));
     const alphabet: Alphabet = ['0', '1'];
@@ -194,7 +194,7 @@ function main() {
         let proposed: History;
         let logHR: number;
         try {
-            const [_proposed, _logHR] = AlignSubtree(
+            const [_proposed, _logHR] = await AlignSubtree(
                 rng, nodes, rootNode, filteredLeaves, h_cur, bandWidth, params,
             );
             proposed = _proposed;
@@ -265,4 +265,4 @@ function main() {
     process.stderr.write(`  off-channel proposed: ${n_propose_other}\n`);
 }
 
-main();
+await main();

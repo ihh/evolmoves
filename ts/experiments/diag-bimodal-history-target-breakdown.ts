@@ -137,7 +137,7 @@ function explicitTargetBreakdown(h: History, params: TKF92Params) {
     };
 }
 
-function main() {
+async function main() {
     const NUM_ITER = parseInt(process.env.STAT_NUM_ITER ?? '30000', 10);
     const SEED = parseInt(process.env.STAT_SEED ?? '20260524', 10);
     const FIXTURE = 'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json';
@@ -194,7 +194,7 @@ function main() {
         }
     };
 
-    runMCMC(h0, {
+    await runMCMC(h0, {
         seed: SEED,
         numIterations: NUM_ITER,
         params,
@@ -214,7 +214,7 @@ function main() {
     const breakdowns: Record<string, unknown> = {};
     for (const [bucket, h] of [...captured.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
         const bkd = explicitTargetBreakdown(h, params);
-        const fromMake = logTarget(h);
+        const fromMake = await logTarget(h);
         const bossExact = topRef.find(([k]) => bucketKeys.get(k) === bucket)?.[1];
         const bossLogP = bossExact !== undefined ? Math.log(bossExact) : NaN;
 
@@ -266,4 +266,4 @@ function main() {
     process.stdout.write('---DIAG-RESULT--- ' + JSON.stringify(breakdowns) + '\n');
 }
 
-main();
+await main();

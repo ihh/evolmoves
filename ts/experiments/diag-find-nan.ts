@@ -50,7 +50,7 @@ interface BD {
     rewindLogHR_align?: number;
 }
 
-function main() {
+async function main() {
     const NUM_ITER = parseInt(process.env.STAT_NUM_ITER ?? '500000', 10);
     const SEED = parseInt(process.env.STAT_SEED ?? '20260524', 10);
     const FIXTURE = 'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json';
@@ -108,7 +108,7 @@ function main() {
     };
 
     process.stderr.write(`Running ${NUM_ITER} AS-only iter, watching for NaN in breakdown components\n`);
-    runMCMC(h0, {
+    await runMCMC(h0, {
         seed: SEED,
         numIterations: NUM_ITER,
         params,
@@ -142,4 +142,4 @@ function main() {
     }
 }
 
-main();
+await main();

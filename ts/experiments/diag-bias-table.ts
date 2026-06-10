@@ -66,7 +66,7 @@ function newPairStat(): PairStat {
     return { nProposed: 0, nAccepted: 0, sumLogHR: 0, sumAlphaPred: 0, minLogHR: Infinity, maxLogHR: -Infinity };
 }
 
-function main() {
+async function main() {
     const N_CHAIN = parseInt(process.env.STAT_N_CHAIN ?? '200000', 10);
     const SEED = parseInt(process.env.STAT_SEED ?? '20260524', 10);
     const TOP_K = parseInt(process.env.STAT_TOP_K ?? '20', 10);
@@ -131,7 +131,7 @@ function main() {
     };
 
     process.stderr.write(`Running chain ${N_CHAIN} iter (seed=${SEED})...\n`);
-    runMCMC(h0, {
+    await runMCMC(h0, {
         seed: SEED, numIterations: N_CHAIN, params,
         moveWeights: { alignSubtree: 1.0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0 },
         subtreeExpansionProb: 0.6, bandWidth: Infinity,
@@ -342,4 +342,4 @@ function main() {
     }
 }
 
-main();
+await main();

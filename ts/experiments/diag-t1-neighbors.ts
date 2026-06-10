@@ -43,7 +43,7 @@ const h_T1 = parseTreeAndMSA(newick, new Map([
 ]), alphabet).history;
 
 const targetLogLik = makeTKFLogLikelihood(params);
-const logPi_T1 = targetLogLik(h_T1);
+const logPi_T1 = await targetLogLik(h_T1);
 
 function historyKey(h: History): string {
     const tb = [...h.tree].sort();
@@ -74,14 +74,14 @@ for (let i = 0; i < N1; i++) {
         if (filtered.length < 2) continue;
         const nodesToRealign = new Set(GetTreeNodes(subtree));
         nodesToRealign.add(subtreeRoot);
-        const [h_prime, logHR] = AlignSubtree(
+        const [h_prime, logHR] = await AlignSubtree(
             rng, nodesToRealign, subtreeRoot, filtered, h_T1, 50, params,
         );
         if (!isValidHistory(h_prime) || !Number.isFinite(logHR)) continue;
         const key = historyKey(h_prime);
         if (key === k_T1) { staysAtSelf++; continue; }
         if (!neighborCounts.has(key)) {
-            neighborCounts.set(key, { count: 0, history: h_prime, logPi: targetLogLik(h_prime) });
+            neighborCounts.set(key, { count: 0, history: h_prime, logPi: await targetLogLik(h_prime) });
         }
         neighborCounts.get(key)!.count++;
     } catch (_e) { /* */ }
@@ -103,10 +103,10 @@ console.log(`\n=== Step 2: Integrated DB rate vs T1 for top neighbors, N=${N2} f
 console.log(`\n  ${'logπ'.padStart(8)} ${'Δπ'.padStart(8)} ${'F (T1→other)'.padStart(14)} ${'R (other→T1)'.padStart(14)} ${'F/R'.padStart(12)} ${'DB target'.padStart(12)} ${'DB nat'.padStart(10)} ${'95% CI nat'.padStart(20)}  key`);
 console.log('  ' + '-'.repeat(160));
 
-function measureEdge(src: History, target_key: string, N: number, seedBase: number): {
+async function measureEdge(src: History, target_key: string, N: number, seedBase: number): Promise<{
     nReach: number;
     sumAlpha: number;
-} {
+}> {
     let reached = 0, sum_alpha = 0;
     for (let i = 0; i < N; i++) {
         const rng = mersenneTwisterRNG(seedBase + i);
@@ -117,7 +117,7 @@ function measureEdge(src: History, target_key: string, N: number, seedBase: numb
             if (filtered.length < 2) continue;
             const nodesToRealign = new Set(GetTreeNodes(subtree));
             nodesToRealign.add(subtreeRoot);
-            const [h_prime, logHR] = AlignSubtree(
+            const [h_prime, logHR] = await AlignSubtree(
                 rng, nodesToRealign, subtreeRoot, filtered, src, 50, params,
             );
             if (!isValidHistory(h_prime) || !Number.isFinite(logHR)) continue;
@@ -133,8 +133,8 @@ const interesting: Array<{ key: string; info: typeof sorted[0][1]; dbNat: number
 for (const [key, info] of sorted.slice(0, 12)) {
     if (info.count < 30) continue;  // too rare for meaningful DB test
     const dPi = info.logPi - logPi_T1;
-    const fwd = measureEdge(h_T1, key, N2, 130_000_000);
-    const rev = measureEdge(info.history, k_T1, N2, 140_000_000);
+    const fwd = await measureEdge(h_T1, key, N2, 130_000_000);
+    const rev = await measureEdge(info.history, k_T1, N2, 140_000_000);
     if (fwd.nReach < 5 || rev.nReach < 5) {
         console.log(`  ${info.logPi.toFixed(3).padStart(8)} ${dPi.toFixed(3).padStart(8)} ${('('+fwd.nReach+', '+rev.nReach+' reach)').padStart(28)}  (insufficient)  "${key.slice(0, 50)}"`);
         continue;

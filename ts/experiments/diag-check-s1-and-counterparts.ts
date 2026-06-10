@@ -54,8 +54,8 @@ function historyKey(h: History): string {
 const k_S3 = historyKey(h_S3);
 const k_S1 = historyKey(h_S1);
 const logTarget = makeTKFLogLikelihood(params);
-const lp_S3 = logTarget(h_S3);
-const lp_S1 = logTarget(h_S1);
+const lp_S3 = await logTarget(h_S3);
+const lp_S1 = await logTarget(h_S1);
 
 console.log(`S1 key: ${k_S1}`);
 console.log(`S3 key: ${k_S3}`);
@@ -75,7 +75,7 @@ for (let i = 0; i < N; i++) {
         if (filtered.length >= 2) {
             const nodes = new Set(GetTreeNodes(subtree));
             nodes.add(rootNode);
-            const [proposed, logHR] = AlignSubtree(
+            const [proposed, logHR] = await AlignSubtree(
                 rng, nodes, rootNode, filtered, current, Infinity, params,
             );
             if (isValidHistory(proposed) && !Number.isNaN(logHR) && Math.log(rng()) < logHR) {
@@ -85,7 +85,7 @@ for (let i = 0; i < N; i++) {
     }
     const ck = historyKey(current);
     visits.set(ck, (visits.get(ck) ?? 0) + 1);
-    if (!logPi.has(ck)) logPi.set(ck, logTarget(current));
+    if (!logPi.has(ck)) logPi.set(ck, await logTarget(current));
     if ((i+1) % 20000 === 0) {
         const v_S1 = visits.get(k_S1) ?? 0;
         const v_S3 = visits.get(k_S3) ?? 0;

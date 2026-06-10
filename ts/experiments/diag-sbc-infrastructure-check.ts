@@ -59,7 +59,7 @@ const truthTotalLen = [...historyTrue.branchLength.values()].reduce((a, b) => a 
 console.log(`  total branch length: ${truthTotalLen.toFixed(4)}`);
 
 const logLikFn = makeTKFLogLikelihood(params);
-const truthLogL = logLikFn(historyTrue);
+const truthLogL = await logLikFn(historyTrue);
 console.log(`truth's logLikelihood = ${truthLogL.toFixed(4)}`);
 
 // Run PGA-only chain
@@ -76,7 +76,7 @@ const mcmcConfig: MCMCConfig = {
 };
 
 console.log('\n=== Running PGA-only chain ===');
-const mcmcResult = runMCMC(historyTrue, mcmcConfig);
+const mcmcResult = await runMCMC(historyTrue, mcmcConfig);
 const samples = mcmcResult.trace.sampledHistories;
 console.log(`# posterior samples: ${samples.length}`);
 
@@ -131,7 +131,7 @@ for (const h of samples) {
     }
     const tb = [...h.tree].sort().join(';');
     configKeys.add(`${tb}|cols=${colsCount}|${internalLens.sort().join(',')}`);
-    logLs.push(logLikFn(h));
+    logLs.push(await logLikFn(h));
 }
 console.log(`distinct (tree, MSA cols, internal seqLen) configs: ${configKeys.size}`);
 const logLMin = Math.min(...logLs);
@@ -143,5 +143,5 @@ console.log(`truth's logL position in sorted posterior: ${logLs.filter(l => l < 
 
 // Check 5: truth's logL via same code path?
 console.log('\n=== Sanity check 6: truth logL recomputed ===');
-const truthLogL2 = logLikFn(historyTrue);
+const truthLogL2 = await logLikFn(historyTrue);
 console.log(`truth logL (recompute): ${truthLogL2.toFixed(4)} (delta: ${(truthLogL2 - truthLogL).toExponential(2)})`);

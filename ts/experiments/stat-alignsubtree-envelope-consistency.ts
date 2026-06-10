@@ -75,7 +75,7 @@ function historyToKey(h: History, leafMap: Map<string, number>): string {
     return multiLeafMatchKey(matches);
 }
 
-function runChain(
+async function runChain(
     h0: History,
     params: TKF92Params,
     bandWidth: number,
@@ -85,7 +85,7 @@ function runChain(
     thinning: number,
     seed: number,
     label: string,
-): Map<string, number> {
+): Promise<Map<string, number>> {
     const empirical = new Map<string, number>();
     let acceptCount = 0;
     const startMs = Date.now();
@@ -106,7 +106,7 @@ function runChain(
         }
     };
 
-    runMCMC(h0, {
+    await runMCMC(h0, {
         seed,
         numIterations: numIter,
         params,
@@ -140,7 +140,7 @@ function tvOver(a: Map<string, number>, b: Map<string, number>): number {
     return tv / 2;
 }
 
-function main() {
+async function main() {
     const NUM_ITER = parseInt(process.env.STAT_NUM_ITER ?? '100000', 10);
     const BURN_IN = parseInt(process.env.STAT_BURN_IN ?? '5000', 10);
     const THINNING = parseInt(process.env.STAT_THINNING ?? '10', 10);
@@ -172,8 +172,8 @@ function main() {
     // Two chains.  Different seeds so we get two independent samples
     // of the chain process (not just two different histograms of the
     // same MC noise pattern).
-    const empInf = runChain(h0, params, Infinity, leafMap, NUM_ITER, BURN_IN, THINNING, SEED_INF, 'K=inf');
-    const empK = runChain(h0, params, K_FINITE, leafMap, NUM_ITER, BURN_IN, THINNING, SEED_K, `K=${K_FINITE}`);
+    const empInf = await runChain(h0, params, Infinity, leafMap, NUM_ITER, BURN_IN, THINNING, SEED_INF, 'K=inf');
+    const empK = await runChain(h0, params, K_FINITE, leafMap, NUM_ITER, BURN_IN, THINNING, SEED_K, `K=${K_FINITE}`);
 
     const piInf = normalise(empInf);
     const piK = normalise(empK);
@@ -227,4 +227,4 @@ function main() {
     process.stdout.write('---STAT-RESULT--- ' + JSON.stringify(result) + '\n');
 }
 
-main();
+void main();

@@ -46,8 +46,8 @@ const h_T1 = parseTreeAndMSA(newick, new Map([
 ]), alphabet).history;
 
 const targetLogLik = makeTKFLogLikelihood(params);
-const logPi_S3 = targetLogLik(h_S3);
-const logPi_T1 = targetLogLik(h_T1);
+const logPi_S3 = await targetLogLik(h_S3);
+const logPi_T1 = await targetLogLik(h_T1);
 const logPiRatio = logPi_T1 - logPi_S3;
 console.log(`logπ(S3) = ${logPi_S3.toFixed(4)},  logπ(T1) = ${logPi_T1.toFixed(4)},  Δπ = ${logPiRatio.toFixed(4)}`);
 console.log(`Target µ(T1)/(µ(T1)+µ(S3)) = ${(Math.exp(logPi_T1)/(Math.exp(logPi_S3)+Math.exp(logPi_T1))).toExponential(4)}\n`);
@@ -67,7 +67,7 @@ function historyKey(h: History): string {
 const k_S3 = historyKey(h_S3);
 const k_T1 = historyKey(h_T1);
 
-function runRestrictedChain(N: number, seedBase: number, startAt: History): Int8Array {
+async function runRestrictedChain(N: number, seedBase: number, startAt: History): Promise<Int8Array> {
     // trajectory[t] = 0 (S3), 1 (T1)
     const traj = new Int8Array(N);
     let current = startAt;
@@ -87,7 +87,7 @@ function runRestrictedChain(N: number, seedBase: number, startAt: History): Int8
             }
             const nodesToRealign = new Set(GetTreeNodes(subtree));
             nodesToRealign.add(subtreeRoot);
-            const [h_prime, logHR] = AlignSubtree(
+            const [h_prime, logHR] = await AlignSubtree(
                 rng, nodesToRealign, subtreeRoot, filtered, current, 50, params,
             );
             if (!isValidHistory(h_prime) || !Number.isFinite(logHR)) {
@@ -156,7 +156,7 @@ function integratedAutocorr(rho: Float64Array, method: 'geyer' | 'simple' = 'gey
 
 const N = 100000;
 console.log(`Running restricted (S3, T1) chain, N=${N} iterations, starting at S3.`);
-const traj = runRestrictedChain(N, 50_000_000, h_S3);
+const traj = await runRestrictedChain(N, 50_000_000, h_S3);
 let nT1 = 0;
 for (let i = 0; i < N; i++) if (traj[i] === 1) nT1++;
 const nS3 = N - nT1;

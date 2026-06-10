@@ -101,7 +101,7 @@ async function runOneSeed(seed: number, outPath: string, nChain: number) {
 
     const dumps: any[] = [];
     let nHit = 0, nTotal = 0;
-    runMCMC(h0, {
+    await runMCMC(h0, {
         seed, numIterations: nChain, params,
         moveWeights: { alignSubtree: 1.0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0 },
         subtreeExpansionProb: 0.6, bandWidth: Infinity,

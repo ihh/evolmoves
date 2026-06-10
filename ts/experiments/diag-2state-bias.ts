@@ -55,7 +55,7 @@ function historyKey(h: History): string {
 const k_S3 = historyKey(h_S3);
 const k_S1 = historyKey(h_S1);
 const logTarget = makeTKFLogLikelihood(params);
-const target_ratio = Math.exp(logTarget(h_S3) - logTarget(h_S1));
+const target_ratio = Math.exp(await logTarget(h_S3) - await logTarget(h_S1));
 
 console.log(`Target π(S3)/π(S1) = ${target_ratio.toFixed(2)}`);
 
@@ -72,7 +72,7 @@ for (let i = 0; i < N; i++) {
         if (filtered.length >= 2) {
             const nodes = new Set(GetTreeNodes(subtree));
             nodes.add(rootNode);
-            const [proposed, logHR] = AlignSubtree(
+            const [proposed, logHR] = await AlignSubtree(
                 rng, nodes, rootNode, filtered, current, Infinity, params,
             );
             n_attempted++;

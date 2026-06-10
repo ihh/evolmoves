@@ -72,17 +72,17 @@ const nodeP = h_S3.nodeName.nameToNode.get('P')!;
 const nodeR = h_S3.nodeName.nameToNode.get('R')!;
 const allNodes = new Set([nodeA, nodeB, nodeC, nodeP, nodeR]);
 
-function measureChannel(
+async function measureChannel(
     src: History, target_key: string,
     rootNode: number, orderedLeaves: number[], nodes: Set<number>,
     N: number,
-): { reached: number; meanRewindLogHR: number; meanLogHR: number; iterRecordsExample?: unknown } {
+): Promise<{ reached: number; meanRewindLogHR: number; meanLogHR: number; iterRecordsExample?: unknown }> {
     let reached = 0;
     let sumRewindLogHR = 0;
     let sumLogHR = 0;
     for (let trial = 0; trial < N; trial++) {
         const rng = mersenneTwisterRNG(91000000 + trial);
-        const [h_prime, logHR, breakdown] = AlignSubtree(
+        const [h_prime, logHR, breakdown] = await AlignSubtree(
             rng, nodes, rootNode, [...orderedLeaves], src, 50, params,
         );
         if (historyKey(h_prime) !== target_key) continue;
@@ -118,8 +118,8 @@ const channels: Array<{ name: string; rootNode: number; leaves: number[]; subtre
 console.log(`${'Channel'.padEnd(42)} ${'fwd reach'.padStart(10)} ${'rev reach'.padStart(10)} ${'fwd_rewLHR'.padStart(11)} ${'rev_rewLHR'.padStart(11)} ${'sum (σ-inv)'.padStart(12)}`);
 console.log('-'.repeat(100));
 for (const ch of channels) {
-    const fwd = measureChannel(h_S3, k_S1, ch.rootNode, ch.leaves, ch.subtreeNodes, N);
-    const rev = measureChannel(h_S1, k_S3, ch.rootNode, ch.leaves, ch.subtreeNodes, N);
+    const fwd = await measureChannel(h_S3, k_S1, ch.rootNode, ch.leaves, ch.subtreeNodes, N);
+    const rev = await measureChannel(h_S1, k_S3, ch.rootNode, ch.leaves, ch.subtreeNodes, N);
     const sigmaSum = fwd.meanRewindLogHR + rev.meanRewindLogHR;
     console.log(
         `${ch.name.padEnd(42)} ${String(fwd.reached).padStart(10)} ${String(rev.reached).padStart(10)} `

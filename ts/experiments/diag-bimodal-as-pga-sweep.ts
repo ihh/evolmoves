@@ -60,7 +60,7 @@ function historyToKey(h: History, leafMap: Map<string, number>): string {
     return multiLeafMatchKey(matches);
 }
 
-function main() {
+async function main() {
     const NUM_ITER = parseInt(process.env.STAT_NUM_ITER ?? '40000', 10);
     const SEED = parseInt(process.env.STAT_SEED ?? '20260524', 10);
     const FIXTURE = 'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json';
@@ -115,7 +115,7 @@ function main() {
             bucketCounts.set(b, (bucketCounts.get(b) ?? 0) + 1);
             samples++;
         };
-        runMCMC(h0, {
+        await runMCMC(h0, {
             seed: SEED,
             numIterations: NUM_ITER,
             params,
@@ -144,4 +144,4 @@ function main() {
     }
 }
 
-main();
+await main();

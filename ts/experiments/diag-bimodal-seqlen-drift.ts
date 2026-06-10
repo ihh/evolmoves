@@ -41,7 +41,7 @@ function seqLensSig(h: History): string {
     return e.map(([n, l]) => `${n}:${l}`).join(',');
 }
 
-function main() {
+async function main() {
     const NUM_ITER = parseInt(process.env.STAT_NUM_ITER ?? '100000', 10);
     const SEED = parseInt(process.env.STAT_SEED ?? '20260524', 10);
     const AS_WEIGHT = parseFloat(process.env.AS_WEIGHT ?? '0.5');
@@ -81,7 +81,7 @@ function main() {
         }
     };
 
-    runMCMC(h0, {
+    await runMCMC(h0, {
         seed: SEED,
         numIterations: NUM_ITER,
         params,

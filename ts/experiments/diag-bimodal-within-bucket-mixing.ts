@@ -88,7 +88,7 @@ function fullHistoryHash(h: History): string {
     return parts.join('|');
 }
 
-function main() {
+async function main() {
     const NUM_ITER = parseInt(process.env.STAT_NUM_ITER ?? '100000', 10);
     const BURN_IN = parseInt(process.env.STAT_BURN_IN ?? '5000', 10);
     const SEED = parseInt(process.env.STAT_SEED ?? '20260524', 10);
@@ -136,7 +136,7 @@ function main() {
     process.stderr.write(`\n`);
 
     let samples = 0;
-    const onSample = (h: History, iter: number, _moveType: MoveType, _accepted: boolean) => {
+    const onSample = async (h: History, iter: number, _moveType: MoveType, _accepted: boolean) => {
         if (iter < BURN_IN) return;
         const bucket = labelOf(bucketOfHistory(h, leafMap));
         if (!bucketHistVisits.has(bucket)) bucketHistVisits.set(bucket, new Map());
@@ -145,11 +145,11 @@ function main() {
         const bm = bucketHistVisits.get(bucket)!;
         bm.set(histKey, (bm.get(histKey) ?? 0) + 1);
         const lm = bucketHistLogPi.get(bucket)!;
-        if (!lm.has(histKey)) lm.set(histKey, logLikelihood(h));
+        if (!lm.has(histKey)) lm.set(histKey, await logLikelihood(h));
         samples++;
     };
 
-    runMCMC(h0, {
+    await runMCMC(h0, {
         seed: SEED,
         numIterations: NUM_ITER,
         params,

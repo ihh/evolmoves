@@ -160,7 +160,7 @@ for (let iter = 0; iter < N; iter++) {
     const { i, j, x, k, l, n, l_lm, l_mx, l_ln } = ep_f;
     let res_f;
     try {
-        res_f = PruneGraft(rng_f, i, j, x, l, n, h0, l_lm, l_mx, params);
+        res_f = await PruneGraft(rng_f, i, j, x, l, n, h0, l_lm, l_mx, params);
     } catch (_e) { continue; }
     if (!isValidHistory(res_f.h_prime) || !Number.isFinite(res_f.logHastingsRatio)) continue;
     const h_t = res_f.h_prime;
@@ -180,7 +180,7 @@ for (let iter = 0; iter < N; iter++) {
     // l_lm_rev = original l_ij (the position where j was on the merged branch).
     let res_r;
     try {
-        res_r = PruneGraft(rng_f, l, m, x, i, k, h_t, original_l_ij, l_jx, params);
+        res_r = await PruneGraft(rng_f, l, m, x, i, k, h_t, original_l_ij, l_jx, params);
     } catch (_e) { continue; }
     if (!isValidHistory(res_r.h_prime) || !Number.isFinite(res_r.logHastingsRatio)) continue;
 

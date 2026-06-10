@@ -73,7 +73,7 @@ function multiLeafKey(h: History, leafMap: Map<string, number>): string {
     return multiLeafMatchKey(matches);
 }
 
-function runFixture(fixtureFile: string, NUM_ITER: number, SEED: number): { tv: number; sibsDesc: string } {
+async function runFixture(fixtureFile: string, NUM_ITER: number, SEED: number): Promise<{ tv: number; sibsDesc: string }> {
     const cTarget = JSON.parse(fs.readFileSync(path.join(FIXTURE_ROOT, fixtureFile), 'utf8'));
     const alphabet: Alphabet = ['0', '1'];
     const params = dnaParams(cTarget.params['insRate'], cTarget.params['delRate'], cTarget.params['r'], alphabet);
@@ -108,7 +108,7 @@ function runFixture(fixtureFile: string, NUM_ITER: number, SEED: number): { tv: 
         samples++;
         bc.set(labelOf(multiLeafKey(h, leafMap)), (bc.get(labelOf(multiLeafKey(h, leafMap))) ?? 0) + 1);
     };
-    runMCMC(h0, {
+    await runMCMC(h0, {
         seed: SEED, numIterations: NUM_ITER, params,
         moveWeights: { alignSubtree: 1.0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0 },
         subtreeExpansionProb: 0.6, bandWidth: Infinity, thinning: 1, burnIn: 0, logScaleBound: 0.5,
@@ -125,7 +125,7 @@ function runFixture(fixtureFile: string, NUM_ITER: number, SEED: number): { tv: 
     return { tv: tv / 2, sibsDesc: `|A|=${cTarget.seq_A.length} |B|=${cTarget.seq_B.length}` };
 }
 
-function main() {
+async function main() {
     const NUM_ITER = parseInt(process.env.STAT_NUM_ITER ?? '50000', 10);
     const SEED = parseInt(process.env.STAT_SEED ?? '20260524', 10);
 
@@ -137,7 +137,7 @@ function main() {
     process.stderr.write(`AS-only TV across 3-leaf fixtures with varying sibling balance:\n\n`);
     process.stderr.write(`  Fixture                                    Siblings    TV (${NUM_ITER} iter)\n`);
     for (const fix of fixtures) {
-        const { tv, sibsDesc } = runFixture(fix, NUM_ITER, SEED);
+        const { tv, sibsDesc } = await runFixture(fix, NUM_ITER, SEED);
         const shortName = fix.replace(/marginal_3leaf_lam008.*tP012_tC080_/, '').replace('.json', '');
         process.stderr.write(`  ${shortName.padEnd(40)} ${sibsDesc.padEnd(12)} ${tv.toFixed(4)}\n`);
     }

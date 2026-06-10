@@ -66,16 +66,16 @@ function pathSummary(p: SmideStatePath | undefined): string {
     return `[${p.map(s => SmideStateIndex[s] ?? s).join(',')}]`;
 }
 
-function findProposal(
+async function findProposal(
     src: History, tgtKey: string, nodes: Set<number>, rootNode: number,
     leavesPop: number[], bandWidth: number, params: TKF92Params,
     seedStart: number, maxAttempts: number,
-): { seed: number, logHR: number, breakdown: AlignSubtreeBreakdown, proposed: History } | null {
+): Promise<{ seed: number, logHR: number, breakdown: AlignSubtreeBreakdown, proposed: History } | null> {
     for (let k = 0; k < maxAttempts; k++) {
         const seed = seedStart + k;
         const rng = mersenneTwisterRNG(seed);
         try {
-            const [proposed, logHR, breakdown] = AlignSubtree(
+            const [proposed, logHR, breakdown] = await AlignSubtree(
                 rng, nodes, rootNode, [...leavesPop], src, bandWidth, params,
             );
             if (!isValidHistory(proposed) || Number.isNaN(logHR)) continue;
@@ -116,7 +116,7 @@ function dumpBreakdown(label: string, br: AlignSubtreeBreakdown, logHR: number) 
     }
 }
 
-function main() {
+async function main() {
     const FIXTURE = 'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json';
     const c = JSON.parse(fs.readFileSync(path.join(FIXTURE_ROOT, FIXTURE), 'utf8'));
     const alphabet: Alphabet = ['0', '1'];
@@ -147,13 +147,13 @@ function main() {
     const leaves = [3, 0];  // pop order
 
     process.stderr.write(`Searching for S3→S1 proposal...\n`);
-    const fwd = findProposal(S3_msa, S1_key, nodes, rootNode, leaves, bandWidth, params, 1, 200000);
+    const fwd = await findProposal(S3_msa, S1_key, nodes, rootNode, leaves, bandWidth, params, 1, 200000);
     if (!fwd) { process.stderr.write(`No S3→S1 proposal.\n`); return; }
     process.stderr.write(`Found at seed=${fwd.seed}\n`);
     dumpBreakdown(`S3 → S1`, fwd.breakdown, fwd.logHR);
 
     process.stderr.write(`\n\nSearching for S1→S3 proposal...\n`);
-    const rev = findProposal(S1_msa, S3_key, nodes, rootNode, leaves, bandWidth, params, 1, 200000);
+    const rev = await findProposal(S1_msa, S3_key, nodes, rootNode, leaves, bandWidth, params, 1, 200000);
     if (!rev) { process.stderr.write(`No S1→S3 proposal.\n`); return; }
     process.stderr.write(`Found at seed=${rev.seed}\n`);
     dumpBreakdown(`S1 → S3`, rev.breakdown, rev.logHR);
@@ -181,4 +181,4 @@ function main() {
     process.stderr.write(`rewind align: fwd=${fwd.breakdown.rewindLogHR_align!.toFixed(4)} rev=${rev.breakdown.rewindLogHR_align!.toFixed(4)} sum=${(fwd.breakdown.rewindLogHR_align! + rev.breakdown.rewindLogHR_align!).toFixed(4)}\n`);
 }
 
-main();
+await main();

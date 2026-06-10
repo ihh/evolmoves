@@ -66,7 +66,7 @@ for (let i = 0; i < N; i++) {
         if (filtered.length >= 2) {
             const nodes = new Set(GetTreeNodes(subtree));
             nodes.add(rootNode);
-            const [proposed, logHR] = AlignSubtree(
+            const [proposed, logHR] = await AlignSubtree(
                 rng, nodes, rootNode, filtered, current, Infinity, params,
             );
             if (isValidHistory(proposed) && !Number.isNaN(logHR) && Math.log(rng()) < logHR) {
@@ -77,7 +77,7 @@ for (let i = 0; i < N; i++) {
     const ck = historyKey(current);
     visits.set(ck, (visits.get(ck) ?? 0) + 1);
     if (!logPi.has(ck)) {
-        logPi.set(ck, logTarget(current));
+        logPi.set(ck, await logTarget(current));
         historyByKey.set(ck, current);
     }
 }

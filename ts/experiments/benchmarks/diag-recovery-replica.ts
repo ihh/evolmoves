@@ -1,9 +1,3 @@
-// @ts-nocheck — see the FOOTGUN GUARD `throw new Error(...)` below.  This
-// one-off diagnostic predates the async unification and is intentionally
-// NOT migrated; it throws at module-load to fail loud rather than silently
-// producing garbage from un-awaited Promises.  Once revived (await runMCMC /
-// runReplicaMCMC / logL, BranchKey→number, MCMCConfig.numIterations etc.),
-// remove this directive and the throw together.
 /**
  * One-off diagnostic: does replica-tempered MCMC (MC³) help bridge the
  * truth-init vs displaced-init basins on the K80 + high-κ recovery
@@ -59,7 +53,7 @@ const moveWeights: MCMCMoveWeights = {
     treeScale: 0.0, branchSlide: 0.0,
 };
 
-function runOne(initialHistory: History, seed: number, useReplica: boolean) {
+async function runOne(initialHistory: History, seed: number, useReplica: boolean) {
     const mcmcConfig: MCMCConfig = {
         seed,
         numIterations: NUM_ITER,
@@ -72,14 +66,14 @@ function runOne(initialHistory: History, seed: number, useReplica: boolean) {
         burnIn: BURN_IN,
     };
     if (useReplica) {
-        const result = runReplicaMCMC(initialHistory, {
+        const result = await runReplicaMCMC(initialHistory, {
             ...mcmcConfig,
             temperatures: TEMPERATURES,
             swapInterval: SWAP_INTERVAL,
         });
         return { coldSamples: result.coldTrace.sampledHistories, elapsedMs: result.elapsedMs, swapStats: result.swapStats };
     } else {
-        const result = runMCMC(initialHistory, mcmcConfig);
+        const result = await runMCMC(initialHistory, mcmcConfig);
         return { coldSamples: result.trace.sampledHistories, elapsedMs: result.elapsedMs };
     }
 }
@@ -95,7 +89,7 @@ interface CellResult {
     swapStats?: unknown;
 }
 
-function metricsFor(samples: History[][], truthTree: Set<string>): CellResult {
+async function metricsFor(samples: History[][], truthTree: Set<string>): Promise<CellResult> {
     // p_truth_topology per chain
     const truthBranches = new Set([...truthTree]);
     const perChainPTopo: number[] = [];
@@ -109,7 +103,7 @@ function metricsFor(samples: History[][], truthTree: Set<string>): CellResult {
             const hBranches = new Set([...h.tree]);
             let same = hBranches.size === truthBranches.size;
             for (const bk of hBranches) if (!truthBranches.has(bk)) { same = false; break; }
-            ll.push(logL(h));
+            ll.push(await logL(h));
             topo.push(same ? 1 : 0);
             if (same) match++;
         }
@@ -145,19 +139,6 @@ function makeTruth(r: number) {
     return { tree, rootNode, nodeName, branchLength, truthHistory, meanSeqLen };
 }
 
-// FOOTGUN GUARD (async-rollup debt).  This one-off diagnostic predates the async
-// migration and is NOT migrated: makeTKFLogLikelihood, runMCMC and runReplicaMCMC
-// are all async now, but `logL` is called synchronously (lines 106, 151) and
-// `runOne` uses runMCMC/runReplicaMCMC synchronously (lines 69, 76).  Run as-is it
-// would silently poison every chain with Promises (NaN logL, `Promise.toFixed`
-// crash) rather than failing.  Fail LOUD instead of producing garbage.
-//   To revive: await logL throughout (make `metricsFor` async + await it), make
-//   `runOne` async (await runMCMC / runReplicaMCMC), and await runOne in the loop.
-throw new Error(
-    'diag-recovery-replica.ts is not async-migrated (async-rollup debt). ' +
-    'See the guard comment above for the exact revive steps before removing this throw.',
-);
-
 console.log('# Replica-MCMC vs plain runMCMC on K80 + high-κ recovery fixture');
 console.log(`# R=${R}, nLeaves=${NLEAVES}, treeHeight=${TREE_HEIGHT}, λ=0.49 μ=0.5 r=0.5 (K80, κ_TS/TV=3)`);
 console.log(`# numIter=${NUM_ITER} burnIn=${BURN_IN} thinning=${THINNING}`);
@@ -167,7 +148,7 @@ console.log('');
 
 for (let r = 0; r < R; r++) {
     const { tree, truthHistory, meanSeqLen } = makeTruth(r);
-    const truthLL = logL(truthHistory);
+    const truthLL = await logL(truthHistory);
     console.log(`# Rep ${r}: mean_seq_len=${meanSeqLen.toFixed(1)} truth_logL=${truthLL.toFixed(2)}`);
 
     // Build chain inits.
@@ -185,11 +166,11 @@ for (let r = 0; r < R; r++) {
         let swapStatsAll: unknown[] = [];
         for (let c = 0; c < chainInits.length; c++) {
             const seed = SEED_BASE + 100 * r + 1 + c + (useReplica ? 100000 : 0);
-            const out = runOne(chainInits[c], seed, useReplica);
+            const out = await runOne(chainInits[c], seed, useReplica);
             allSamples.push(out.coldSamples);
             if (useReplica && 'swapStats' in out) swapStatsAll.push(out.swapStats);
         }
-        const m = metricsFor(allSamples, tree);
+        const m = await metricsFor(allSamples, tree);
         m.truthMeanSeqLen = meanSeqLen;
         m.truthLogLikelihood = truthLL;
         m.elapsedMs = Date.now() - t0;

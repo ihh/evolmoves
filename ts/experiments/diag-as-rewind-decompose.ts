@@ -78,9 +78,9 @@ interface ProposalRec {
     proposed: History;
 }
 
-function sampleProposals(
+async function sampleProposals(
     source: History, leafMap: Map<string, number>, params: TKF92Params, seedBase: number, N: number,
-): { records: ProposalRec[]; nValid: number; sourceKey: string } {
+): Promise<{ records: ProposalRec[]; nValid: number; sourceKey: string }> {
     const records: ProposalRec[] = [];
     const sourceKey = historyKey(source, leafMap);
     let nValid = 0;
@@ -93,7 +93,7 @@ function sampleProposals(
         const nodesToRealign = new Set(GetTreeNodes(subtree));
         nodesToRealign.add(subtreeRoot);
         try {
-            const [proposed, logHR, breakdown] = AlignSubtree(
+            const [proposed, logHR, breakdown] = await AlignSubtree(
                 rng, nodesToRealign, subtreeRoot, filtered, source, Infinity, params,
             );
             if (!isValidHistory(proposed) || !Number.isFinite(logHR)) continue;
@@ -117,7 +117,7 @@ function stderr(xs: number[]): number {
     return Math.sqrt(v / xs.length);
 }
 
-function runFixture(name: string, fixtureName: string, N: number): void {
+async function runFixture(name: string, fixtureName: string, N: number): Promise<void> {
     process.stderr.write(`\n=== Fixture: ${name} ===\n`);
     const c = JSON.parse(fs.readFileSync(path.join(FIXTURE_ROOT, fixtureName), 'utf8'));
     const alphabet: Alphabet = ['0', '1'];
@@ -133,7 +133,7 @@ function runFixture(name: string, fixtureName: string, N: number): void {
     const leafMap = new Map([['A', 0], ['B', 1], ['C', 2]]);
 
     process.stderr.write(`Sampling ${N} proposals from h0=${historyKey(h0, leafMap)} ...\n`);
-    const fwd = sampleProposals(h0, leafMap, params, 100000, N);
+    const fwd = await sampleProposals(h0, leafMap, params, 100000, N);
     process.stderr.write(`  Valid: ${fwd.nValid}\n`);
 
     const byKey = new Map<string, ProposalRec[]>();
@@ -160,7 +160,7 @@ function runFixture(name: string, fixtureName: string, N: number): void {
     for (const [destKey, recs] of top) {
         if (destKey === fwd.sourceKey) continue;
         const dest = recs[0].proposed;
-        const rev = sampleProposals(dest, leafMap, params, 200000 + nChecked * 1000, N);
+        const rev = await sampleProposals(dest, leafMap, params, 200000 + nChecked * 1000, N);
         const revToSource = rev.records.filter(r => r.targetKey === fwd.sourceKey);
         if (revToSource.length < 50) continue;
 
@@ -202,11 +202,11 @@ function runFixture(name: string, fixtureName: string, N: number): void {
     }
 }
 
-function main() {
+async function main() {
     const N = parseInt(process.env.N_SAMPLES ?? '30000', 10);
-    runFixture('SYMMETRIC (control, A=B=C=01)',
+    await runFixture('SYMMETRIC (control, A=B=C=01)',
         'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_01v01v01.json', N);
-    runFixture('UNBALANCED (bimodal, A=0101, B=C=01)',
+    await runFixture('UNBALANCED (bimodal, A=0101, B=C=01)',
         'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json', N);
 }
 

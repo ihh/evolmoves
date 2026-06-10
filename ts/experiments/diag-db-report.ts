@@ -120,7 +120,7 @@ function renderTree(h: History): string {
 
 interface PairStat { nProposed: number; nAccepted: number; }
 
-function main() {
+async function main() {
     const N_CHAIN = parseInt(process.env.STAT_N_CHAIN ?? '200000', 10);
     const SEED = parseInt(process.env.STAT_SEED ?? '20260524', 10);
     const REPORT_PATH = process.env.STAT_REPORT_PATH ?? './db-report.md';
@@ -175,7 +175,7 @@ function main() {
     };
 
     process.stderr.write(`Running chain ${N_CHAIN} iter (seed=${SEED})...\n`);
-    runMCMC(h0, {
+    await runMCMC(h0, {
         seed: SEED, numIterations: N_CHAIN, params,
         moveWeights: { alignSubtree: 1.0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0 },
         subtreeExpansionProb: 0.6, bandWidth: Infinity,
@@ -353,4 +353,4 @@ function main() {
     process.stderr.write(`\nReport written to ${REPORT_PATH}\n`);
 }
 
-main();
+await main();

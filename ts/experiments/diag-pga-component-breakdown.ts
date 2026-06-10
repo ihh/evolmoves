@@ -55,7 +55,7 @@ const truthSeed = 20260531;
 const truth = SimulateHistory(mersenneTwisterRNG(truthSeed), tree, branchLengths, rootNode, { nameToNode, nodeToName }, params);
 
 const logL = makeTKFLogLikelihood(params);
-const truthLogL = logL(truth);
+const truthLogL = await logL(truth);
 
 function reachableSet(h: History, start: Node, blockedEdge: string): Set<Node> {
     const visited = new Set<Node>([start]);
@@ -144,7 +144,7 @@ for (let iter = -BURN; iter < N; iter++) {
     let proposedLogL: number;
     let h_prime: History;
     try {
-        const result = PruneGraftAlign(rng, i, j, x, l, n, current, l_lm, l_mx, 20, params);
+        const result = await PruneGraftAlign(rng, i, j, x, l, n, current, l_lm, l_mx, 20, params);
         h_prime = result.h_prime;
         if (!isValidHistory(h_prime) || !Number.isFinite(result.logHastingsRatio)) continue;
 
@@ -164,8 +164,8 @@ for (let iter = -BURN; iter < N; iter++) {
         // We don't easily get the individual h_1, h_2 from PruneGraftAlign without
         // modifying it.  For now, record the total logHR.
         const totalLogHR = result.logHastingsRatio;
-        const targetDiff = logL(h_prime) - currentLogL;
-        proposedLogL = logL(h_prime);
+        const targetDiff = await logL(h_prime) - currentLogL;
+        proposedLogL = await logL(h_prime);
 
         // Per the LaTeX, totalLogHR = (h_2 - h_1) + (p_1 - p_2) + targetDiff.
         // We can compute p_1 separately:

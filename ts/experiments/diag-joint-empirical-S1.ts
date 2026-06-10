@@ -44,7 +44,7 @@ function fullHistoryKey(h: History): string {
     return parts.join('||');
 }
 
-function main() {
+async function main() {
     const FIXTURE = 'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json';
     const c = JSON.parse(fs.readFileSync(path.join(FIXTURE_ROOT, FIXTURE), 'utf8'));
     const alphabet: Alphabet = ['0', '1'];
@@ -77,7 +77,7 @@ function main() {
     for (let k = 0; k < N; k++) {
         const rng = mersenneTwisterRNG(50000 + k);
         try {
-            const [proposed, logHR, br] = AlignSubtree(
+            const [proposed, logHR, br] = await AlignSubtree(
                 rng, nodes, rootNode, [...leaves], S1_msa, bandWidth, params,
             );
             if (!isValidHistory(proposed) || Number.isNaN(logHR)) { nError++; continue; }
@@ -101,7 +101,7 @@ function main() {
     for (let k = 0; k < N; k++) {
         const rng = mersenneTwisterRNG(60000 + k);
         try {
-            const [proposed, logHR, br] = AlignSubtree(
+            const [proposed, logHR, br] = await AlignSubtree(
                 rng, nodes, rootNode, [...leaves], S3_msa, bandWidth, params,
             );
             if (!isValidHistory(proposed) || Number.isNaN(logHR)) { nErrorF++; continue; }
@@ -142,4 +142,4 @@ function main() {
     process.stderr.write(`  mean: ${(sumLogHR_S1_to_S3/Math.max(nS3,1)).toFixed(4)}\n`);
 }
 
-main();
+await main();
