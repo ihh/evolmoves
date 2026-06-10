@@ -33,7 +33,7 @@ import {
 } from './mcmc';
 import type { AlignSubtreeBreakdown } from './mcmc';
 import {
-    LogTargetTerm, ChainState, StateSlot,
+    LogTargetTerm, ChainState, StateSlot, Operator,
     chainStateFromHistory, sumTermLogProbs, applyHistoryProposedHooks,
     emptyExtraState, serializeExtra, deserializeExtra,
     assembleParams, anyParamsOverlay,
@@ -90,7 +90,12 @@ export type MoveType =
     | 'nniAlign'
     | 'nni'
     | 'treeScale'
-    | 'branchSlide';
+    | 'branchSlide'
+    /** F5.5 Stage 2B — a term-provided Operator picked from `term.operators[]`.
+     *  Per-operator detail is recorded in `MCMCResult.termOpAcceptanceCounts`
+     *  (keyed by `${termName}.${opName}`); this lumped tag is what wall-clock
+     *  + `perIterMoveType` use. */
+    | 'termOperator';
 
 export interface MCMCConfig {
     /** RNG seed. */
@@ -322,10 +327,18 @@ export interface MCMCResult {
         pruneGraftAlign: { accepted: number; proposed: number };
         pruneGraft: { accepted: number; proposed: number };
         nniAlign: { accepted: number; proposed: number };
+        /** F5.5 Stage 2B — lumped count across all term-provided operators.
+         *  Per-operator breakdown is in `termOpAcceptanceCounts`. */
+        termOperator: { accepted: number; proposed: number };
         nni: { accepted: number; proposed: number };
         treeScale: { accepted: number; proposed: number };
         branchSlide: { accepted: number; proposed: number };
     };
+    /** F5.5 Stage 2B — per-term-operator acceptance counts, keyed by
+     *  `${termName}.${opName}` (the operator's stable identifier).  Empty
+     *  when no term provides operators.  Use alongside `acceptanceCounts.termOperator`
+     *  (the lumped total) to spot a single stuck operator in a multi-op term. */
+    termOpAcceptanceCounts: Map<string, { accepted: number; proposed: number }>;
     /** Per-iteration log Hastings ratios (for trace plots). */
     logHRs: Real[];
     /** Per-iteration log likelihoods (for trace plots). */
@@ -832,7 +845,7 @@ export async function runMCMC(
     const wallByMove = new Map<string, MoveWallStats>(
         (['alignSubtree', 'alignBranch', 'alignNode', 'alignBranchFull', 'alignNodeFull',
           'pruneGraftAlign', 'pruneGraft',
-          'nniAlign', 'nni', 'treeScale', 'branchSlide'] as const)
+          'nniAlign', 'nni', 'treeScale', 'branchSlide', 'termOperator'] as const)
             .map((k) => [k, { sumMs: 0, sumMsSq: 0, count: 0 }]),
     );
     const thinning = config.thinning ?? 1;
@@ -854,7 +867,9 @@ export async function runMCMC(
             nni: { accepted: 0, proposed: 0 },
             treeScale: { accepted: 0, proposed: 0 },
             branchSlide: { accepted: 0, proposed: 0 },
+            termOperator: { accepted: 0, proposed: 0 },
         },
+        termOpAcceptanceCounts: new Map(),
         logHRs: [],
         logLikelihoods: [],
         logPriors: [],
@@ -889,7 +904,19 @@ export async function runMCMC(
     const wNNI = config.moveWeights.nni ?? 0;
     const wTS = config.moveWeights.treeScale ?? 0;
     const wBS = config.moveWeights.branchSlide ?? 0;
-    const totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTS + wBS;
+    // F5.5 Stage 2B — flatten term-provided operators into the move pool.
+    // Each operator (e.g. `mvSkylineNeSlide`, a Dirichlet-on-exchangeabilities
+    // proposal) carries an optional `weight` field (default 1); we sum these
+    // alongside the built-in move weights so the user can balance kernel-mix
+    // and term-introduced moves through a single weighting scheme.
+    const termOps: { termName: string; op: Operator; weight: Real }[] = [];
+    for (const t of terms) {
+        for (const op of t.operators) {
+            termOps.push({ termName: t.name, op, weight: op.weight ?? 1 });
+        }
+    }
+    const wTermOps = termOps.reduce((s, { weight }) => s + weight, 0);
+    const totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTS + wBS + wTermOps;
     if (totalWeight <= 0) {
         throw new Error('runMCMC: at least one move weight must be > 0');
     }
@@ -931,19 +958,34 @@ export async function runMCMC(
     const wallClockCapMs = (config.maxWallClockSeconds ?? 1800) * 1000;
     const wallClockStartMs = Date.now();
 
-    function selectMove(u: number): MoveType {
+    type MoveSelection =
+        | { kind: 'builtin'; type: MoveType }
+        | { kind: 'termOp'; index: Integer };
+    function selectMove(u: number): MoveSelection {
         let acc = 0;
-        acc += wAS;   if (u < acc) return 'alignSubtree';
-        acc += wAB;   if (u < acc) return 'alignBranch';
-        acc += wAN;   if (u < acc) return 'alignNode';
-        acc += wABF;  if (u < acc) return 'alignBranchFull';
-        acc += wANF;  if (u < acc) return 'alignNodeFull';
-        acc += wPGA;  if (u < acc) return 'pruneGraftAlign';
-        acc += wPG;   if (u < acc) return 'pruneGraft';
-        acc += wNNIA; if (u < acc) return 'nniAlign';
-        acc += wNNI;  if (u < acc) return 'nni';
-        acc += wTS;   if (u < acc) return 'treeScale';
-        return 'branchSlide';
+        acc += wAS;   if (u < acc) return { kind: 'builtin', type: 'alignSubtree' };
+        acc += wAB;   if (u < acc) return { kind: 'builtin', type: 'alignBranch' };
+        acc += wAN;   if (u < acc) return { kind: 'builtin', type: 'alignNode' };
+        acc += wABF;  if (u < acc) return { kind: 'builtin', type: 'alignBranchFull' };
+        acc += wANF;  if (u < acc) return { kind: 'builtin', type: 'alignNodeFull' };
+        acc += wPGA;  if (u < acc) return { kind: 'builtin', type: 'pruneGraftAlign' };
+        acc += wPG;   if (u < acc) return { kind: 'builtin', type: 'pruneGraft' };
+        acc += wNNIA; if (u < acc) return { kind: 'builtin', type: 'nniAlign' };
+        acc += wNNI;  if (u < acc) return { kind: 'builtin', type: 'nni' };
+        acc += wTS;   if (u < acc) return { kind: 'builtin', type: 'treeScale' };
+        acc += wBS;   if (u < acc) return { kind: 'builtin', type: 'branchSlide' };
+        // F5.5 Stage 2B — term-provided operator.  Cumulative pass through
+        // termOps in declaration order; numerical rounding at the tail end
+        // safely falls into the last termOp (or branchSlide if termOps is
+        // empty, since wBS + wTermOps == 0 means we never reach this branch).
+        for (let i = 0; i < termOps.length; i++) {
+            acc += termOps[i].weight;
+            if (u < acc) return { kind: 'termOp', index: i };
+        }
+        // Numerical fallback (rounding at the right edge of totalWeight).
+        return termOps.length > 0
+            ? { kind: 'termOp', index: termOps.length - 1 }
+            : { kind: 'builtin', type: 'branchSlide' };
     }
 
     // Snapshot writer.
@@ -991,14 +1033,70 @@ export async function runMCMC(
 
         const h_pre = current;
         const rngCallCountBefore = rng.getCallCount() + resumeRngCallCount;
-        const moveType = selectMove(rng() * totalWeight);
+        const sel = selectMove(rng() * totalWeight);
+        // For wall-clock + perIterMoveType + onProposal callbacks, lumped
+        // term-ops report as `'termOperator'`; per-op detail goes into
+        // `result.termOpAcceptanceCounts` keyed by `${termName}.${opName}`.
+        const moveType: MoveType = sel.kind === 'builtin' ? sel.type : 'termOperator';
         if (config.onIterStart) config.onIterStart(iter, moveType, current);
         result.acceptanceCounts[moveType].proposed++;
         const _moveT0 = Date.now();
 
         let outcome: MoveOutcome;
         try {
-        if (moveType === 'alignSubtree') {
+        if (sel.kind === 'termOp') {
+            // F5.5 Stage 2B — term-provided operator dispatch.  The operator
+            // returns a fresh ChainState + log-Hastings ratio.  M-H accept
+            // adds the target delta:
+            //    logAccept = op.logHR
+            //              + (newLL - currentLL)
+            //              + (newPrior - currentPrior).
+            // newLL re-evaluates with newParams = assembleParams(proposed.extra)
+            // — so an op that changes a paramsOverlay slot (e.g. GTR Q matrix
+            // entries) sees its likelihood change correctly.
+            const { termName, op } = termOps[sel.index];
+            const opKey = `${termName}.${op.name}`;
+            if (!result.termOpAcceptanceCounts.has(opKey)) {
+                result.termOpAcceptanceCounts.set(opKey, { accepted: 0, proposed: 0 });
+            }
+            result.termOpAcceptanceCounts.get(opKey)!.proposed++;
+
+            const { proposed: proposedState, logHR: opLogHR } =
+                op.propose({ history: current, extra: currentExtra }, rng);
+            const newParams = hasParamsOverlay
+                ? assembleParams(proposedState, config.params, terms)
+                : config.params;
+            const newLogLikelihood = newParams === currentParams
+                ? logLikelihood
+                : makeTKFLogLikelihood(newParams);
+            const newLL = await (betaPower === 1
+                ? newLogLikelihood(proposedState.history)
+                : betaPower === 0
+                    ? Promise.resolve(0)
+                    : (async () => betaPower * await newLogLikelihood(proposedState.history))());
+            const newPrior = sumTermLogProbs(terms, proposedState);
+            const logAccept = opLogHR + (newLL - currentLL) + (newPrior - currentPrior);
+            if (Number.isNaN(logAccept)) {
+                throw new Error(`Term operator '${opKey}' produced NaN logAccept.`);
+            }
+            if (Math.log(rng()) < logAccept) {
+                outcome = {
+                    h_prime: proposedState.history,
+                    accepted: true,
+                    proposed: proposedState.history,
+                    logHR: logAccept,
+                    proposedExtra: proposedState.extra,
+                };
+                result.termOpAcceptanceCounts.get(opKey)!.accepted++;
+            } else {
+                outcome = {
+                    h_prime: current,
+                    accepted: false,
+                    proposed: proposedState.history,
+                    logHR: logAccept,
+                };
+            }
+        } else if (moveType === 'alignSubtree') {
             outcome = await tryAlignSubtree(
                 rng, current, currentParams, config.subtreeExpansionProb, config.bandWidth,
                 priorLogProb,
