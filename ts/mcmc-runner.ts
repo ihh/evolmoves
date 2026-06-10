@@ -32,7 +32,11 @@ import {
     BranchSliding,
 } from './mcmc';
 import type { AlignSubtreeBreakdown } from './mcmc';
-import { LogTargetTerm, chainStateFromHistory, sumTermLogProbs, applyHistoryProposedHooks } from './priors';
+import {
+    LogTargetTerm, ChainState, StateSlot,
+    chainStateFromHistory, sumTermLogProbs, applyHistoryProposedHooks,
+    emptyExtraState, serializeExtra, deserializeExtra,
+} from './priors';
 import { NoTracebackPathError } from './smide';
 import { getForwardMemoryBudget, setForwardMemoryBudget } from './wasm/smide-wasm';
 import { GpuPolicy, getGpuPolicyRaw, setGpuPolicy } from './gpu-policy';
@@ -67,6 +71,11 @@ export interface MCMCSnapshot {
     errorMessage?: string;
     errorStack?: string;
     timestampMs: number;
+    /** F5.5 Stage 2 — serialized `ChainState.extra`.  Omitted (legacy
+     *  shape) when no term has populated extra-state.  Round-trips via
+     *  `serializeExtra` / `deserializeExtra` (slot-codec registry in
+     *  `ts/priors.ts`). */
+    extra?: Record<string, { kind: string; value: unknown }>;
 }
 
 export type MoveType =
@@ -218,6 +227,11 @@ export interface MCMCConfig {
     resumeIter?: Integer;
     /** RNG call count to advance past on resume.  Defaults to 0. */
     resumeRngCallCount?: Integer;
+    /** F5.5 Stage 2 — `ChainState.extra` to restore on resume.  When set,
+     *  skips the initial `term.sampleInitial` walk and adopts this map
+     *  verbatim.  Populated by `resumeMCMC` from the snapshot.  Not
+     *  intended for external callers. */
+    resumeExtra?: Map<string, StateSlot>;
     /** Sample every `thinning` iterations into `result.sampledHistories`
      *  (and the per-thinned-record arrays `logLikelihoodThinned`,
      *  `logPriorThinned`).  Default 1 (no thinning). */
@@ -379,6 +393,11 @@ type MoveOutcome = {
      *  diagnostic harnesses (`_rng_replay`, `_alignnodes_context_replay`,
      *  `_stat_kernel_q_density*`) consume via `onProposal`. */
     breakdown?: AlignSubtreeBreakdown;
+    /** F5.5 Stage 2: patched `ChainState.extra` to adopt on accept.  Only
+     *  populated by topology-changing moves (PG/PGA/NNI/NNIA) when a
+     *  registered term's `onHistoryProposed` hook returned a patch.  The
+     *  runner assigns this to `currentExtra` if and only if `accepted=true`. */
+    proposedExtra?: Map<string, StateSlot>;
 };
 
 /** Async parallel of `tryAlignSubtree` (mcmc-runner.ts:547). */
@@ -548,6 +567,10 @@ async function tryPruneGraftMove(
      *  clock sampling fresh rates at reattachment points).  No-op when
      *  empty or when no term defines the hook. */
     terms: LogTargetTerm[] = [],
+    /** F5.5 Stage 2: current `ChainState.extra` map.  Read at hook time so
+     *  the term's onHistoryProposed sees the live state.  Defaults to empty
+     *  for legacy callers. */
+    currentExtra: Map<string, StateSlot> = emptyExtraState(),
 ): Promise<MoveOutcome> {
     const nodes = GetTreeNodes(history.tree);
 
@@ -645,20 +668,24 @@ async function tryPruneGraftMove(
             throw new Error(`PruneGraftAlign returned an invalid history. Reasons: [${reasons.join('; ')}]`);
         }
         const priorDelta = priorLogProb(h_prime) - priorLogProb(history);
-        // Roadmap F5.5: walk `terms` for `onHistoryProposed` hooks.  No-op when
-        // no term defines the hook (zero rng consumption, zero allocation).
-        // Stage 1: extra-state patches are silently discarded — only the
-        // returned logHR contributes.  Stage 2 will track `extra` through the
-        // runner + snapshot; until then a term that owns extra-state alongside
-        // hooks (e.g. relaxed clock — F3.4) cannot use this seam correctly,
-        // and the runner-level extra-state plumbing is the F3.4 prerequisite.
-        const hook = applyHistoryProposedHooks(terms, chainStateFromHistory(history), h_prime, rng);
+        // Roadmap F5.5 Stage 2: walk `terms` for `onHistoryProposed` hooks.
+        // Zero rng consumption / zero allocation when no term defines the
+        // hook.  Hook contributes to the M-H acceptance ratio via `hook.logHR`
+        // and patches `extra` via `hook.extra`; the patch is applied to the
+        // runner's tracked `currentExtra` ONLY on accept (returned via
+        // `proposedExtra` on the MoveOutcome).
+        const hook = applyHistoryProposedHooks(
+            terms, { history, extra: currentExtra }, h_prime, rng,
+        );
         const logAccept = hr + logLengthCorrection + priorDelta + hook.logHR;
         if (Number.isNaN(logAccept)) {
             throw new Error(`PruneGraftAlign returned NaN logHR.`);
         }
         if (Math.log(rng()) < logAccept) {
-            return { h_prime, accepted: true, proposed: h_prime, logHR: logAccept };
+            return {
+                h_prime, accepted: true, proposed: h_prime, logHR: logAccept,
+                proposedExtra: hook.extra === currentExtra ? undefined : hook.extra,
+            };
         }
         return { h_prime: history, accepted: false, proposed: h_prime, logHR: logAccept };
     } else {
@@ -675,14 +702,19 @@ async function tryPruneGraftMove(
         // routed) — same tier as every other accept-path eval, so detailed
         // balance is preserved with no f32/f64 swap needed.
         const priorDelta = priorLogProb(h_prime) - priorLogProb(history);
-        // Roadmap F5.5: see PGA branch above.
-        const hook = applyHistoryProposedHooks(terms, chainStateFromHistory(history), h_prime, rng);
+        // Roadmap F5.5 Stage 2: see PGA branch above.
+        const hook = applyHistoryProposedHooks(
+            terms, { history, extra: currentExtra }, h_prime, rng,
+        );
         const logAccept = hr + logLengthCorrection + priorDelta + hook.logHR;
         if (Number.isNaN(logAccept)) {
             throw new Error(`PruneGraft returned NaN logHR.`);
         }
         if (Math.log(rng()) < logAccept) {
-            return { h_prime, accepted: true, proposed: h_prime, logHR: logAccept };
+            return {
+                h_prime, accepted: true, proposed: h_prime, logHR: logAccept,
+                proposedExtra: hook.extra === currentExtra ? undefined : hook.extra,
+            };
         }
         return { h_prime: history, accepted: false, proposed: h_prime, logHR: logAccept };
     }
@@ -746,9 +778,27 @@ export async function runMCMC(
     // only the *prior delta* (each kernel's reported HR already covers
     // the likelihood-ratio term for AS/PGA/PG).
     const terms = config.priorTerms ?? [];
+    // F5.5 Stage 2: track `extra` (term-introduced sampled state) through the
+    // chain.  Initialize by walking each term's `sampleInitial` in registration
+    // order so later terms can read earlier-populated slots.  No-op for terms
+    // with empty `stateSchema` (the only in-tree term today,
+    // exponentialBranchLengthPrior, returns an empty Map).
+    let currentExtra: Map<string, StateSlot> = emptyExtraState();
+    if (config.resumeExtra !== undefined) {
+        currentExtra = config.resumeExtra;
+    } else {
+        for (const term of terms) {
+            const partial: ChainState = { history: initialHistory, extra: currentExtra };
+            const slots = term.sampleInitial(rng, partial);
+            for (const [name, slot] of slots) currentExtra.set(name, slot);
+        }
+    }
+    // priorLogProb reads `currentExtra` via closure — when the runner accepts
+    // a topology move whose `onHistoryProposed` hook patched extra-state, the
+    // assignment below propagates to subsequent prior evaluations naturally.
     const priorLogProb: (h: History) => Real = terms.length === 0
         ? () => 0
-        : (h: History) => sumTermLogProbs(terms, chainStateFromHistory(h));
+        : (h: History) => sumTermLogProbs(terms, { history: h, extra: currentExtra });
 
     let current = initialHistory;
     let currentLL = await evalLL(current);
@@ -891,6 +941,9 @@ export async function runMCMC(
             errorMessage: error?.message,
             errorStack: error?.stack,
             timestampMs: Date.now(),
+            // F5.5 Stage 2: persist `ChainState.extra` iff any term has
+            // populated it (avoids a no-op field on every legacy snapshot).
+            extra: currentExtra.size > 0 ? serializeExtra(currentExtra) : undefined,
         };
         fs.writeFileSync(path, JSON.stringify(snapshot));
     };
@@ -948,19 +1001,19 @@ export async function runMCMC(
             );
         } else if (moveType === 'pruneGraftAlign') {
             outcome = await tryPruneGraftMove(
-                rng, current, config.params, config.bandWidth, true, priorLogProb, false, terms,
+                rng, current, config.params, config.bandWidth, true, priorLogProb, false, terms, currentExtra,
             );
         } else if (moveType === 'pruneGraft') {
             outcome = await tryPruneGraftMove(
-                rng, current, config.params, config.bandWidth, false, priorLogProb, false, terms,
+                rng, current, config.params, config.bandWidth, false, priorLogProb, false, terms, currentExtra,
             );
         } else if (moveType === 'nniAlign') {
             outcome = await tryPruneGraftMove(
-                rng, current, config.params, config.bandWidth, true, priorLogProb, true, terms,
+                rng, current, config.params, config.bandWidth, true, priorLogProb, true, terms, currentExtra,
             );
         } else if (moveType === 'nni') {
             outcome = await tryPruneGraftMove(
-                rng, current, config.params, config.bandWidth, false, priorLogProb, true, terms,
+                rng, current, config.params, config.bandWidth, false, priorLogProb, true, terms, currentExtra,
             );
         } else if (moveType === 'treeScale') {
             const { h_prime, logHastingsRatio: hr } = TreeScaling(rng, current, logScaleBound);
@@ -1019,6 +1072,14 @@ export async function runMCMC(
         if (outcome.logHR !== undefined) result.logHRs.push(outcome.logHR);
         if (outcome.accepted) {
             current = outcome.h_prime;
+            // F5.5 Stage 2: adopt the term-hook's patched extra-state, IF the
+            // move returned one (only PG/PGA do today, and only when a
+            // registered term defined `onHistoryProposed`).  Assignment
+            // BEFORE the prior refresh below so the new `currentPrior` reads
+            // the post-patch extra.
+            if (outcome.proposedExtra !== undefined) {
+                currentExtra = outcome.proposedExtra;
+            }
             // TS/BS update {LL, prior} inline above.  AS/PGA/PG: refresh
             // both caches here.
             if (moveType !== 'treeScale' && moveType !== 'branchSlide') {
@@ -1131,6 +1192,12 @@ export async function resumeMCMC(
         seed: snapshot.rngSeed,
         resumeIter: startIter,
         resumeRngCallCount: snapshot.rngCallCount,
+        // F5.5 Stage 2: restore `ChainState.extra`.  Legacy snapshots without
+        // an `extra` field fall through (runMCMC will re-walk `term.sampleInitial`
+        // for the active terms, matching pre-Stage-2 behaviour).
+        resumeExtra: snapshot.extra !== undefined
+            ? deserializeExtra(snapshot.extra)
+            : undefined,
         alphabet,
     };
     return runMCMC(history, resumeConfig);
