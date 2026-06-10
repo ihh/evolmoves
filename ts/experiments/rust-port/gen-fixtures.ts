@@ -253,78 +253,7 @@ felsensteinFixture('all_T', [3, 3, 3, 3]);
 felsensteinFixture('mixed', [0, 1, 2, 3]);
 felsensteinFixture('two_pairs', [0, 0, 2, 2]);
 
-// --- Case 3: Triad gap-block 2D Forward -------------------------------
-
-import { TKF92Params, TriadHMM, TriadStateIndex, buildTriadGapHMM, TriadGapBlockMatrix } from '../../tkf';
-import { PairHMMStateType } from '../../hmm';
-
-function gapBlockFixture(caseName: string, lambda: number, mu: number, r: number, ellY: number, ellZ: number, anchorSet: Set<TriadStateIndex>, X: TriadStateIndex, Y: TriadStateIndex, dMax: number, sMax: number) {
-    const dna: Alphabet = ['A', 'C', 'G', 'T'];
-    const mapping = createDummyAlphabetMapping(dna);
-    const sub = new DenseRateMatrix(mapping);
-    for (let i = 0; i < 4; i++)
-        for (let j = 0; j < 4; j++)
-            if (i !== j) sub.setRate(i, j, 0.1);
-    sub.setNegativeDiagonal();
-    const params: TKF92Params = { sub, indel: { lambda, mu, r } };
-    const triadHMM = new TriadHMM(params, ellY, ellZ);
-    const gapHMM = buildTriadGapHMM(triadHMM, anchorSet, X, Y);
-    const dpMat = new TriadGapBlockMatrix(gapHMM, dMax, sMax);
-
-    // Collect per-(d, s) log-probs to compare against Rust.
-    const queries: Array<{ d: number; s: number; logProb: number }> = [];
-    for (let d = 0; d <= dMax; d++)
-        for (let s = 0; s <= sMax; s++)
-            queries.push({ d, s, logProb: dpMat.getLogProb(d, s) });
-
-    // Flatten the input log-trans matrix + per-state types.
-    const N = gapHMM.numStates;
-    const logT: number[] = [];
-    for (let i = 0; i < N; i++)
-        for (let j = 0; j < N; j++)
-            logT.push(gapHMM.tLog[i][j]);
-    // State types: 0 = Start, N-1 = End; middle ones D / I / M / N.
-    const stateTypes: string[] = gapHMM.stateTypes.map((t, idx) => {
-        if (idx === 0) return 'Start';
-        if (idx === N - 1) return 'End';
-        switch (t) {
-            case PairHMMStateType.StateTypeM: return 'M';
-            case PairHMMStateType.StateTypeI: return 'I';
-            case PairHMMStateType.StateTypeD: return 'D';
-            case PairHMMStateType.StateTypeN: return 'N';
-            default: return 'M';
-        }
-    });
-
-    const fixture = {
-        kernel: 'triad_gap_block',
-        case: caseName,
-        params: { lambda, mu, r, ellY, ellZ, anchorSet: Array.from(anchorSet), X, Y, dMax, sMax, numStates: N },
-        inputs: { logT, stateTypes },
-        outputs: { queries },
-    };
-    const replacer = (_k: string, v: unknown): unknown => {
-        if (typeof v !== 'number') return v;
-        if (v === -Infinity) return '-Infinity';
-        if (v === Infinity) return 'Infinity';
-        if (Number.isNaN(v)) return 'NaN';
-        return v;
-    };
-    const out = path.join(OUT_DIR, `triad_gap_block__${caseName}.json`);
-    fs.writeFileSync(out, JSON.stringify(fixture, replacer, 2));
-    console.log(`wrote ${out}  (N=${N}, queries=${queries.length}, sample logProb(0,0)=${queries[0].logProb.toFixed(4)})`);
-}
-
-// Numerator anchor set used by logSampledMidpointAlignProb (per CLAUDE.md):
-//   {MM, MD, IM, ID}.  X = SS (virtual entry), Y = MM.
-const numeratorAnchors = new Set<TriadStateIndex>([TriadStateIndex.MM, TriadStateIndex.MD, TriadStateIndex.IM, TriadStateIndex.ID]);
-gapBlockFixture('numerator_5x5', 0.1, 0.105, 0.5, 0.4, 0.5, numeratorAnchors, TriadStateIndex.SS, TriadStateIndex.MM, 5, 5);
-gapBlockFixture('numerator_8x8', 0.2, 0.21, 0.6, 0.3, 0.4, numeratorAnchors, TriadStateIndex.SS, TriadStateIndex.MM, 8, 8);
-
-// Denominator anchor set {MM} (ID Schur-eliminated by TriadElim).
-const denominatorAnchors = new Set<TriadStateIndex>([TriadStateIndex.MM]);
-gapBlockFixture('denominator_5x5', 0.1, 0.105, 0.5, 0.4, 0.5, denominatorAnchors, TriadStateIndex.SS, TriadStateIndex.MM, 5, 5);
-
+import { TKF92Params, TriadHMM } from '../../tkf';
 // --- TKF92 triad transition matrix (#175) ----------------------------
 // The full 13×13 log-transition matrix of `new TriadHMM(params, ellY, ellZ)`,
 // the f64 reference for the Rust port (rust/src/tkf92.rs) + #162 WGSL kernel.

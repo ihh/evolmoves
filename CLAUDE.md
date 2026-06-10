@@ -135,7 +135,6 @@ The DP algorithms in this code, with the dimensions that matter for vectorizatio
 | **SMIDE Forward** | 2D over `(L_x+1) × (L_y+1)`, 5 states | `smide.ts: SmideForwardMatrix` (used by joint and conditional TKF92 PairHMMs) | Outer axis: rows `i=0..L_x` (sequential). Inner axis: cols `j=0..L_y` — within a row, M and D depend only on row `i-1` (parallel across `j`); I has an affine within-row dependence `I(i,j) = α_j + β_j · I(i,j-1)` that is solvable as an associative scan. | Use `jax.lax.scan` over rows wrapping `jax.lax.associative_scan` over columns for the I-recurrence. |
 | **Triad Forward** | 1D over the input mid-alphabet sequence (length = `len(statepath)`), 13 states (one is null/eliminated) | `tkf.ts: TriadForwardMatrix`. The triad HMM is *not* 3D DP — although it models 3 sequences, it is conditioned on a sampled state path through the joint pair HMM, then run as a single-sequence HMM whose output is that path's mid-alphabet symbols. See `doc/tex/main.tex` §"TKF92 triad HMM" and §"Single sequence HMM adapter". | Sequential over the input symbols, but the per-step transition update is a constant-shape matrix-vector product: solvable as a 1D associative scan with `(M, b) → (M' M, M' b)` semiring composition. | Use `jax.lax.associative_scan`. |
 | **Felsenstein pruning** | Tree-postorder × 1 column; per node: vector of length `|seqalph|`. Vectorize across `M` MSA columns simultaneously: shape `(N_nodes, M_cols, |alph|)`. | `felsenstein.ts: ColumnLogProfile`, `ColumnLogProb`, `logRootProfile` | Sequential over postorder tree levels (typically `O(log N)` for balanced, `O(N)` worst case). Within a level, parallel across nodes × columns × alphabet. | Use a static postorder schedule per `History`, batched matmul per branch via `jnp.einsum`; recompile only when topology changes. |
-| **Triad gap-block 2D Forward** | 2D over `(d+1) × (s+1)`, ≤9 emitting gap states + S^gap + E^gap (≤11 total). Dummy alphabet (no PSWM, no emission factor). | `tkf.ts: TriadGapBlockMatrix` (used by `logSampledMidpointAlignProb` for both numerator anchor set `{MM, MD, IM, ID}` and denominator anchor set `{MM}`). | Outer axis: rows `d=0..d_max` (sequential). Inner axis: cols `s=0..s_max` — within a row, D-type emitting states depend only on row `d-1` (parallel across `s`); I-type emitters have an affine within-row dependence solvable as an associative scan; the E^gap state is computed at every `(d, s)` from the same-`(d, s)` emitting states. No M-type emitter (MM is always an anchor). | Same JAX pattern as SMIDE Forward (`jax.lax.scan` over rows wrapping `jax.lax.associative_scan` over columns), but with a different (smaller, dummy-alphabet) state set. The 2D matrix is reusable: per `(X, Y)` anchor pair, fill once over the maximum `(d, s)` seen in the alignment, then look up O(1) per gap block. |
 | **BuildMSA** | `O(L_msa)` traversal; not numerically expensive | `history.ts: BuildMSA` | Sequential. | Stays on host (called once per likelihood eval); the alignment is a small integer structure. |
 
 Bin/mask conventions for vectorized ports:
@@ -174,7 +173,6 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | TKF91 conditional WFST matrix (sec "The TKF91 conditional WFST transition matrix") | `\tkfonecondpairmatrix` | `tkf.ts`: `buildTKF91CondMatrix(probs)` |
 | TKF91 triad HMM (sec "The TKF91 triad HMM") | `\tkfonetriadhmm` | `tkf.ts`: built internally by `TriadHMM` constructor at r=0 |
 | TKF92 triad HMM (sec "The TKF92 triad HMM") | `\triadhmm` | `tkf.ts`: `TriadHMM` class (13 states: SS,sI,MM,mI,MD,IM,iI,ID,Ds,Dm,Di,Dd,EE; built via TKF91 base + boundary-preserving r-correction; constructor signature `new TriadHMM(params, ellY, ellZ)`) |
-| Triad gap subgraph as Pair HMM (sec "Triad gap subgraph as a Pair HMM") | `\triadgaphmm`, `\triadgapblockprob` | `tkf.ts`: `buildTriadGapHMM()`, `TriadGapBlockMatrix`, `logTriadGapBlockProb()` |
 | Substitution matrix | `\submat`, `\eqm` | `submat.ts`: `RateMatrix` interface, `DenseRateMatrix`, `BlockyRateMatrix` |
 | Model parameters | `\params = (\insrate,\delrate,\fragext,\submat,\eqm)` | `tkf.ts`: `TKF92Params = {sub: RateMatrix, indel: TKF92IndelParams}` |
 
@@ -243,9 +241,6 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | **Sampled paths prob** (Alg samplepathsprob) | `\sampledpathsprob` | `mcmc.ts`: `logSampledPathsProb()` |
 | **Sample midpoint** (Alg samplemid) | `\samplemidpoint` | `mcmc.ts`: `SampleMidpoint()` |
 | **Sampled midpoint path prob** (Alg samplemidprob) | `\samplemidpointpathprob` | `mcmc.ts`: `logSampledMidpointPathProb()` |
-| **Sampled midpoint align prob** (Alg samplemidpairprob) | `\samplemidpointalignprob` | `mcmc.ts`: `logSampledMidpointAlignProb()` |
-| **Anchor walk (LM)** (Alg anchorwalklm) | `\anchorwalklm` | `mcmc.ts`: `anchorWalkLM()` |
-| **Anchor walk (LN)** (Alg anchorwalkln) | `\anchorwalkln` | `mcmc.ts`: `anchorWalkLN()` |
 | **Sample subtree** (Alg samplesubtree) | `\samplesubtree` | `mcmc.ts`: `SampleSubtree()` |
 | **Align nodes** (sec "Align node to node", Alg alignnodes) | `\alignnodes` | `mcmc.ts`: `AlignNodes()` |
 | **Align nodes prob** (Alg alignnodesprob) | `\alignnodesprob` | `mcmc.ts`: `logAlignNodesProb()` |
@@ -282,11 +277,10 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 - Substitution rate matrices (dense, block-diagonal/mixture, JSON import)
 - SMIDE Pair HMM (Forward algorithm, stochastic traceback)
 - TKF92 model (joint pair HMM, 13-state boundary-preserving triad HMM built from TKF91 base + r-correction; the 6-state conditional pair HMM was removed in the strip-J refactor — see `doc/proposals/triad-strip-J.md` for the design rationale)
-- Triad gap subgraph as a Pair HMM (`tkf.ts: buildTriadGapHMM`, `TriadGapBlockMatrix`, `logTriadGapBlockProb`): a dedicated 2D forward DP that sums triad path probabilities over a gap block of size (d, s) between two anchor states. The DP matrix is reusable across all blocks sharing the same (X, Y) anchor pair (filled once over the maximum (d, s) seen in that bucket; per-block lookup is O(1)). Used by `logSampledMidpointAlignProb` for both numerator (anchor set {MM, MD, IM, ID}) and denominator (anchor set {MM}) factors. See LaTeX §"Triad gap subgraph as a Pair HMM" for the spec.
 - Felsenstein pruning algorithm
 - Alignment envelopes (full, banded, local)
 - History manipulation (add/delete/split/merge branches, build MSA)
-- MCMC components: SamplePaths, SampleMidpoint, logSampledMidpointPathProb, logSampledMidpointAlignProb. The midpoint-prob functions now mirror SampleMidpoint's construction exactly via the TriadGapHMM machinery (no more composability-gap bug).
+- MCMC components: SamplePaths, SampleMidpoint, logSampledMidpointPathProb. The midpoint-prob function mirrors the SampleMidpoint construction exactly (forward DP on the eliminated triad HMM + the RestoreNull identity).
 - MCMC components: AlignNodes, logAlignNodesProb, SplitAndAlign, logSplitAndAlignProb
 - MCMC moves: AlignSubtree, PruneGraftAlign, PruneGraft
 - CIGAR tree encoding
@@ -346,7 +340,7 @@ The following MCMC functions are implemented but lack dedicated test cases:
 - **Canonical branch keys**: Branches stored as `"min,max"` strings; `makeBranchKey()` ensures canonical ordering
 - **Deterministic testing**: Tests use the shared `seededRNG` from `ts/rng.ts` (a Numerical-Recipes-style LCG) with fixed seeds for reproducibility. New statistical work that needs better-quality draws should use `mersenneTwisterRNG` from the same module.
 - **Node indices**: Nodes are integers (`Node = Integer`); node names stored separately in `NodeNameMap`
-- **0-indexed alignment positions**: `PairwiseAlignment` pairs use 0-based sequence positions (the first matched residue is `(0, 0)`). Sequence-length-aware code that walks pairs (e.g., `anchorWalkLM`, `logPairAlignGapProb`) initialises cursors at `-1` so that the leading gap is `li - (-1) - 1 = li`.
+- **0-indexed alignment positions**: `PairwiseAlignment` pairs use 0-based sequence positions (the first matched residue is `(0, 0)`). Sequence-length-aware code that walks pairs (e.g., `logPairAlignGapProb`) initialises cursors at `-1` so that the leading gap is `li - (-1) - 1 = li`.
 - **State paths include S and E**: Full state paths start with SmideStateS and end with SmideStateE
 - **History is immutable-ish**: Operations like `AddBranch`, `DeleteBranch` return new History objects
 - **LaTeX as spec**: The LaTeX document is the definitive algorithm specification; code should match it

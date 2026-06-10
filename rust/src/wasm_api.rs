@@ -33,7 +33,6 @@ use crate::hmm::{LogProfile, LogTrans5};
 use crate::math::NEG_INF;
 use crate::smide::{SmideForwardBandCompact, SmideForwardMatrix};
 use crate::tree::{parse_branch, Tree, make_branch_key};
-use crate::triad_gap_block::{GapStateType, TriadGapBlockMatrix};
 use rustc_hash::FxHashMap;
 
 /// SMIDE log-Forward likelihood over a full (unbanded) envelope.
@@ -577,99 +576,6 @@ pub fn felsenstein_batch_columns_log_profile(
         out[c * alphabet_size..(c + 1) * alphabet_size].copy_from_slice(prof);
     }
     out
-}
-
-/// `TriadGapBlockMatrix` exposed across the WASM boundary.  Owns the
-/// fully-computed 2D Forward DP; TS callers query per-(d, s) without
-/// re-marshalling the DP buffer.  See `TriadGapBlockMatrix` in
-/// `ts/tkf.ts`.
-#[wasm_bindgen]
-pub struct TriadGapBlockMatrixWasm {
-    inner: TriadGapBlockMatrix,
-}
-
-#[wasm_bindgen]
-impl TriadGapBlockMatrixWasm {
-    pub fn get_log_prob(&self, d: u32, s: u32) -> f64 {
-        self.inner.get_log_prob(d as usize, s as usize)
-    }
-}
-
-/// Build a `TriadGapBlockMatrixWasm`.  `state_type_codes` is the array
-/// of per-state type codes:
-/// `0 = Start, 1 = End, 2 = D, 3 = I, 4 = M, 5 = N`.
-#[wasm_bindgen]
-pub fn triad_gap_block_matrix_wasm(
-    log_t: &[f64],
-    state_type_codes: &[u8],
-    d_max: usize,
-    s_max: usize,
-) -> Option<TriadGapBlockMatrixWasm> {
-    let n = state_type_codes.len();
-    if log_t.len() != n * n {
-        return None;
-    }
-    let types: Vec<GapStateType> = state_type_codes
-        .iter()
-        .map(|&c| match c {
-            0 => GapStateType::Start,
-            1 => GapStateType::End,
-            2 => GapStateType::D,
-            3 => GapStateType::I,
-            4 => GapStateType::M,
-            5 => GapStateType::N,
-            _ => GapStateType::N,
-        })
-        .collect();
-    let inner = TriadGapBlockMatrix::new(log_t, &types, d_max, s_max);
-    Some(TriadGapBlockMatrixWasm { inner })
-}
-
-/// Triad gap-block 2D Forward — fill once, batch-query many `(d, s)`
-///
-/// Inputs:
-/// - `log_t`: flat `N × N` log-transition matrix.
-/// - `state_type_codes`: length `N`, each entry one of
-///   `0 = Start, 1 = End, 2 = D, 3 = I, 4 = M, 5 = N`.
-/// - `d_max`, `s_max`: matrix dimensions.
-/// - `d_queries`, `s_queries`: parallel arrays of `(d, s)` to read.
-///
-/// Returns a `Float64Array` of log-prob values, one per query, in the
-/// same order as the input arrays.
-#[wasm_bindgen]
-pub fn triad_gap_block_log_probs(
-    log_t: &[f64],
-    state_type_codes: &[u8],
-    d_max: usize,
-    s_max: usize,
-    d_queries: &[u32],
-    s_queries: &[u32],
-) -> Vec<f64> {
-    if d_queries.len() != s_queries.len() {
-        return vec![f64::NAN];
-    }
-    let n = state_type_codes.len();
-    if log_t.len() != n * n {
-        return vec![f64::NAN];
-    }
-    let types: Vec<GapStateType> = state_type_codes
-        .iter()
-        .map(|&c| match c {
-            0 => GapStateType::Start,
-            1 => GapStateType::End,
-            2 => GapStateType::D,
-            3 => GapStateType::I,
-            4 => GapStateType::M,
-            5 => GapStateType::N,
-            _ => GapStateType::N, // treat unknown as null
-        })
-        .collect();
-    let dp = TriadGapBlockMatrix::new(log_t, &types, d_max, s_max);
-    d_queries
-        .iter()
-        .zip(s_queries.iter())
-        .map(|(&d, &s)| dp.get_log_prob(d as usize, s as usize))
-        .collect()
 }
 
 // ============================================================================
