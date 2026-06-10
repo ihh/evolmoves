@@ -119,13 +119,16 @@ export function felsensteinMSALogLikelihood(
     root: Node,
     msa: MSAColumn[],
     fels: PrecomputedFelsensteinParams,
+    columnMultipliers?: number[],
 ): Real {
     if (!wasmAvailable()) {
         recordTier('felsenstein', 'ts');
         // TS fallback path: bit-identical to makeTKFLogLikelihood.
         let logL = 0;
-        for (const col of msa) {
-            logL += ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, fels, root);
+        for (let i = 0; i < msa.length; i++) {
+            const col = msa[i];
+            const m = columnMultipliers ? columnMultipliers[i] : 1;
+            logL += m * ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, fels, root);
         }
         return logL;
     }
@@ -259,7 +262,11 @@ export function felsensteinMSALogLikelihood(
     );
 
     let logL = 0;
-    for (let c = 0; c < nCols; c++) logL += out[c];
+    if (columnMultipliers) {
+        for (let c = 0; c < nCols; c++) logL += columnMultipliers[c] * out[c];
+    } else {
+        for (let c = 0; c < nCols; c++) logL += out[c];
+    }
     return logL;
 }
 
@@ -421,7 +428,24 @@ export function felsensteinMSALogProfile(
  * (`felsensteinGpuEnabled()`, i.e. `'felsenstein'` or `'both'`); the per-call
  * `gpuWorthwhile` + `SubtreeRoot === chain root` gate then lives in the
  * dispatcher.  `EVOLMOVES_DISABLE_WGSL=1` is the global kill (see gpu-policy).
+ *
+ * F5.10 v2 column dedup (auto-gated by alphabet block size): for
+ * protein/codon alphabets on conserved-region-rich alignments,
+ * hashing MSA columns to skip duplicate kernel work pays off
+ * (~15–20% on protein L=16).  But the per-column FNV-1a hash +
+ * canonicalisation costs ~10–20μs per column, which exceeds the
+ * per-column WASM kernel work for small alphabets (DNA k=4): we
+ * measured a 3.2× SLOWDOWN at DNA k=4 cols=2000.
+ *
+ * So dedup auto-fires when the largest connected component of the
+ * rate matrix is ≥ {@link DEDUP_MIN_BLOCK_SIZE}: catches protein
+ * (block 20), codon (block 61), and amino-acid +Γ mixtures (block
+ * 20 per class).  DNA (block 4) and DNA+Γ (block 4 per class) skip
+ * dedup.  Override via `EVOLMOVES_DISABLE_WASM_DEDUP=1` or force-on
+ * via `EVOLMOVES_FORCE_WASM_DEDUP=1`.
  */
+const DEDUP_MIN_BLOCK_SIZE = 16;
+
 export async function felsensteinMSALogLikelihoodAsync(
     history: History,
     rateMatrix: RateMatrix,
@@ -429,10 +453,46 @@ export async function felsensteinMSALogLikelihoodAsync(
     msa: MSAColumn[],
     fels: PrecomputedFelsensteinParams,
 ): Promise<Real> {
+    let kernelMsa: MSAColumn[] = msa;
+    let kernelMultipliers: number[] | undefined = undefined;
+    const env = typeof process !== 'undefined' ? process.env : {} as NodeJS.ProcessEnv;
+    let dedupEnabled = false;
+    if (env.EVOLMOVES_DISABLE_WASM_DEDUP !== '1') {
+        if (env.EVOLMOVES_FORCE_WASM_DEDUP === '1') {
+            dedupEnabled = true;
+        } else {
+            // Largest connected component = largest substitution block
+            // = inner-loop length in the WASM Felsenstein kernel.
+            let maxBlock = 0;
+            for (const comp of rateMatrix.getConnectedComponents()) {
+                if (comp.length > maxBlock) maxBlock = comp.length;
+            }
+            dedupEnabled = maxBlock >= DEDUP_MIN_BLOCK_SIZE;
+        }
+    }
+    if (dedupEnabled && msa.length > 1) {
+        const { canonicalizeTree, columnDataHash } = await import('../cache/canonical-hash');
+        const canon = canonicalizeTree(history.tree, root, history.nodeName?.nodeToName);
+        const groups = new Map<string, { rep: MSAColumn; count: number }>();
+        for (const col of msa) {
+            const key = columnDataHash(ColumnResidues(col, history.seqs), canon);
+            const g = groups.get(key);
+            if (g) { g.count++; }
+            else { groups.set(key, { rep: col, count: 1 }); }
+        }
+        if (groups.size < msa.length) {
+            const reps: MSAColumn[] = [];
+            const mults: number[] = [];
+            for (const g of groups.values()) { reps.push(g.rep); mults.push(g.count); }
+            kernelMsa = reps;
+            kernelMultipliers = mults;
+        }
+    }
+
     if (felsensteinGpuEnabled()) {
         try {
             const { felsensteinMSALogLikelihoodWebGPU } = await import('../webgpu/dispatchers/felsenstein');
-            const wgslResult = await felsensteinMSALogLikelihoodWebGPU(history, rateMatrix, root, msa, fels);
+            const wgslResult = await felsensteinMSALogLikelihoodWebGPU(history, rateMatrix, root, kernelMsa, fels, kernelMultipliers);
             if (wgslResult !== null) { recordTier('felsenstein', 'gpu'); return wgslResult; }
         } catch (e) {
             if (typeof process !== 'undefined' && process.env.EVOLMOVES_DEBUG_WGSL === '1') {
@@ -440,7 +500,7 @@ export async function felsensteinMSALogLikelihoodAsync(
             }
         }
     }
-    return felsensteinMSALogLikelihood(history, rateMatrix, root, msa, fels);
+    return felsensteinMSALogLikelihood(history, rateMatrix, root, kernelMsa, fels, kernelMultipliers);
 }
 
 /** Async variant of `felsensteinMSALogProfile`. */
