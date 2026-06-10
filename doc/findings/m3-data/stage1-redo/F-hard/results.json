@@ -1,0 +1,662 @@
+[
+ {
+  "runIndex": 0,
+  "name": "m3-stage1-F-hard-pb00",
+  "levels": [
+   1,
+   1,
+   -1,
+   1,
+   1,
+   1,
+   -1,
+   -1,
+   -1
+  ],
+  "factorValues": {
+   "wAlign": 4,
+   "wBranch": 4,
+   "wNode": 0.5,
+   "wPGA": 2,
+   "wPG": 2,
+   "wTS": 2,
+   "subExp": 0.2,
+   "band": 24,
+   "logScl": 0.25
+  },
+  "essPerSec": [
+   0.21141951343688337,
+   0.12969416008213552
+  ],
+  "pTopo": [
+   0.8033333333333333,
+   1
+  ],
+  "rHatLL": [
+   2.0189312854475565,
+   1.1694540554560022
+  ],
+  "essLL": [
+   10.903538566480385,
+   6.8486298172972475
+  ],
+  "elapsedSec": [
+   51.573,
+   52.806
+  ],
+  "meanSeqLen": [
+   127.25,
+   126
+  ],
+  "meanEssPerSec": 0.17055683675950944,
+  "seEssPerSec": 0.04086267667737392,
+  "meanPTopo": 0.9016666666666666,
+  "meanRHatLL": 1.5941926704517795,
+  "failed": false
+ },
+ {
+  "runIndex": 1,
+  "name": "m3-stage1-F-hard-pb01",
+  "levels": [
+   -1,
+   1,
+   1,
+   -1,
+   1,
+   1,
+   1,
+   -1,
+   -1
+  ],
+  "factorValues": {
+   "wAlign": 0.5,
+   "wBranch": 4,
+   "wNode": 4,
+   "wPGA": 0.25,
+   "wPG": 2,
+   "wTS": 2,
+   "subExp": 0.8,
+   "band": 24,
+   "logScl": 0.25
+  },
+  "essPerSec": [
+   0.10818159624085702,
+   0.2303174177633904
+  ],
+  "pTopo": [
+   1,
+   1
+  ],
+  "rHatLL": [
+   1.7001718336298113,
+   1.6509564256162195
+  ],
+  "essLL": [
+   8.15451236144332,
+   17.362939172928712
+  ],
+  "elapsedSec": [
+   75.378,
+   75.387
+  ],
+  "meanSeqLen": [
+   127.25,
+   126
+  ],
+  "meanEssPerSec": 0.1692495070021237,
+  "seEssPerSec": 0.06106791076126669,
+  "meanPTopo": 1,
+  "meanRHatLL": 1.6755641296230155,
+  "failed": false
+ },
+ {
+  "runIndex": 2,
+  "name": "m3-stage1-F-hard-pb02",
+  "levels": [
+   1,
+   -1,
+   1,
+   1,
+   -1,
+   1,
+   1,
+   1,
+   -1
+  ],
+  "factorValues": {
+   "wAlign": 4,
+   "wBranch": 0.5,
+   "wNode": 4,
+   "wPGA": 2,
+   "wPG": 0.25,
+   "wTS": 2,
+   "subExp": 0.8,
+   "band": 64,
+   "logScl": 0.25
+  },
+  "essPerSec": [
+   0.1288794877742068,
+   0.2694819480628164
+  ],
+  "pTopo": [
+   0.94,
+   1
+  ],
+  "rHatLL": [
+   1.0123614417213,
+   1.0145011355176348
+  ],
+  "essLL": [
+   11.854464164959316,
+   25.65279508194368
+  ],
+  "elapsedSec": [
+   91.981,
+   95.193
+  ],
+  "meanSeqLen": [
+   127.25,
+   126
+  ],
+  "meanEssPerSec": 0.1991807179185116,
+  "seEssPerSec": 0.0703012301443048,
+  "meanPTopo": 0.97,
+  "meanRHatLL": 1.0134312886194674,
+  "failed": false
+ },
+ {
+  "runIndex": 3,
+  "name": "m3-stage1-F-hard-pb03",
+  "levels": [
+   -1,
+   1,
+   -1,
+   1,
+   1,
+   -1,
+   1,
+   1,
+   1
+  ],
+  "factorValues": {
+   "wAlign": 0.5,
+   "wBranch": 4,
+   "wNode": 0.5,
+   "wPGA": 2,
+   "wPG": 2,
+   "wTS": 0.25,
+   "subExp": 0.8,
+   "band": 64,
+   "logScl": 1
+  },
+  "essPerSec": [
+   0.12596111120415002,
+   0.37311445348564265
+  ],
+  "pTopo": [
+   1,
+   1
+  ],
+  "rHatLL": [
+   1.2546532325577584,
+   1.0742085785595499
+  ],
+  "essLL": [
+   9.471771718107265,
+   27.360109759648687
+  ],
+  "elapsedSec": [
+   75.196,
+   73.329
+  ],
+  "meanSeqLen": [
+   127.25,
+   126
+  ],
+  "meanEssPerSec": 0.24953778234489632,
+  "seEssPerSec": 0.12357667114074632,
+  "meanPTopo": 1,
+  "meanRHatLL": 1.1644309055586541,
+  "failed": false
+ },
+ {
+  "runIndex": 4,
+  "name": "m3-stage1-F-hard-pb04",
+  "levels": [
+   -1,
+   -1,
+   1,
+   -1,
+   1,
+   1,
+   -1,
+   1,
+   1
+  ],
+  "factorValues": {
+   "wAlign": 0.5,
+   "wBranch": 0.5,
+   "wNode": 4,
+   "wPGA": 0.25,
+   "wPG": 2,
+   "wTS": 2,
+   "subExp": 0.2,
+   "band": 64,
+   "logScl": 1
+  },
+  "essPerSec": [
+   0.19194923878759676,
+   0.3158825243766133
+  ],
+  "pTopo": [
+   1,
+   1
+  ],
+  "rHatLL": [
+   1.1955397327202024,
+   1.0985267848096463
+  ],
+  "essLL": [
+   12.914920633345874,
+   21.68217647321074
+  ],
+  "elapsedSec": [
+   67.283,
+   68.64
+  ],
+  "meanSeqLen": [
+   127.25,
+   126
+  ],
+  "meanEssPerSec": 0.25391588158210504,
+  "seEssPerSec": 0.06196664279450827,
+  "meanPTopo": 1,
+  "meanRHatLL": 1.1470332587649243,
+  "failed": false
+ },
+ {
+  "runIndex": 5,
+  "name": "m3-stage1-F-hard-pb05",
+  "levels": [
+   -1,
+   -1,
+   -1,
+   1,
+   -1,
+   1,
+   1,
+   -1,
+   1
+  ],
+  "factorValues": {
+   "wAlign": 0.5,
+   "wBranch": 0.5,
+   "wNode": 0.5,
+   "wPGA": 2,
+   "wPG": 0.25,
+   "wTS": 2,
+   "subExp": 0.8,
+   "band": 24,
+   "logScl": 1
+  },
+  "essPerSec": [
+   0.07890454716347711,
+   0.20761682785511062
+  ],
+  "pTopo": [
+   0.9666666666666667,
+   1
+  ],
+  "rHatLL": [
+   1.1751181408025169,
+   1.4493170884622195
+  ],
+  "essLL": [
+   4.839136972988888,
+   13.283532262997833
+  ],
+  "elapsedSec": [
+   61.329,
+   63.981
+  ],
+  "meanSeqLen": [
+   127.25,
+   126
+  ],
+  "meanEssPerSec": 0.14326068750929388,
+  "seEssPerSec": 0.06435614034581676,
+  "meanPTopo": 0.9833333333333334,
+  "meanRHatLL": 1.312217614632368,
+  "failed": false
+ },
+ {
+  "runIndex": 6,
+  "name": "m3-stage1-F-hard-pb06",
+  "levels": [
+   1,
+   -1,
+   -1,
+   -1,
+   1,
+   -1,
+   1,
+   1,
+   -1
+  ],
+  "factorValues": {
+   "wAlign": 4,
+   "wBranch": 0.5,
+   "wNode": 0.5,
+   "wPGA": 0.25,
+   "wPG": 2,
+   "wTS": 0.25,
+   "subExp": 0.8,
+   "band": 64,
+   "logScl": 0.25
+  },
+  "essPerSec": [
+   0.2519631695983126,
+   0.2348293492801571
+  ],
+  "pTopo": [
+   1,
+   1
+  ],
+  "rHatLL": [
+   1.264831625068836,
+   1.0450087107101207
+  ],
+  "essLL": [
+   21.587700444844227,
+   20.39962557196725
+  ],
+  "elapsedSec": [
+   85.678,
+   86.87
+  ],
+  "meanSeqLen": [
+   127.25,
+   126
+  ],
+  "meanEssPerSec": 0.24339625943923487,
+  "seEssPerSec": 0.008566910159077748,
+  "meanPTopo": 1,
+  "meanRHatLL": 1.1549201678894785,
+  "failed": false
+ },
+ {
+  "runIndex": 7,
+  "name": "m3-stage1-F-hard-pb07",
+  "levels": [
+   1,
+   1,
+   -1,
+   -1,
+   -1,
+   1,
+   -1,
+   1,
+   1
+  ],
+  "factorValues": {
+   "wAlign": 4,
+   "wBranch": 4,
+   "wNode": 0.5,
+   "wPGA": 0.25,
+   "wPG": 0.25,
+   "wTS": 2,
+   "subExp": 0.2,
+   "band": 64,
+   "logScl": 1
+  },
+  "essPerSec": [
+   0.3177862758617205,
+   0.6924042164703449
+  ],
+  "pTopo": [
+   1,
+   1
+  ],
+  "rHatLL": [
+   1.0528570018431518,
+   1.0046919597301147
+  ],
+  "essLL": [
+   18.81580760749661,
+   40.61089210441867
+  ],
+  "elapsedSec": [
+   59.209,
+   58.652
+  ],
+  "meanSeqLen": [
+   127.25,
+   126
+  ],
+  "meanEssPerSec": 0.5050952461660327,
+  "seEssPerSec": 0.1873089703043122,
+  "meanPTopo": 1,
+  "meanRHatLL": 1.0287744807866332,
+  "failed": false
+ },
+ {
+  "runIndex": 8,
+  "name": "m3-stage1-F-hard-pb08",
+  "levels": [
+   1,
+   1,
+   1,
+   -1,
+   -1,
+   -1,
+   1,
+   -1,
+   1
+  ],
+  "factorValues": {
+   "wAlign": 4,
+   "wBranch": 4,
+   "wNode": 4,
+   "wPGA": 0.25,
+   "wPG": 0.25,
+   "wTS": 0.25,
+   "subExp": 0.8,
+   "band": 24,
+   "logScl": 1
+  },
+  "essPerSec": [
+   0.07228700981929599,
+   0.06843639692273051
+  ],
+  "pTopo": [
+   0.805,
+   1
+  ],
+  "rHatLL": [
+   1.7212528524732251,
+   1.5531150953975668
+  ],
+  "essLL": [
+   7.2364356919802635,
+   6.993994456312291
+  ],
+  "elapsedSec": [
+   100.107,
+   102.197
+  ],
+  "meanSeqLen": [
+   127.25,
+   126
+  ],
+  "meanEssPerSec": 0.07036170337101325,
+  "seEssPerSec": 0.001925306448282739,
+  "meanPTopo": 0.9025000000000001,
+  "meanRHatLL": 1.637183973935396,
+  "failed": false
+ },
+ {
+  "runIndex": 9,
+  "name": "m3-stage1-F-hard-pb09",
+  "levels": [
+   -1,
+   1,
+   1,
+   1,
+   -1,
+   -1,
+   -1,
+   1,
+   -1
+  ],
+  "factorValues": {
+   "wAlign": 0.5,
+   "wBranch": 4,
+   "wNode": 4,
+   "wPGA": 2,
+   "wPG": 0.25,
+   "wTS": 0.25,
+   "subExp": 0.2,
+   "band": 64,
+   "logScl": 0.25
+  },
+  "essPerSec": [
+   0.09079683313402054,
+   0.3060168154834082
+  ],
+  "pTopo": [
+   1,
+   1
+  ],
+  "rHatLL": [
+   1.4180268408262349,
+   1.0442691428532205
+  ],
+  "essLL": [
+   8.547795464902961,
+   29.343952436704015
+  ],
+  "elapsedSec": [
+   94.142,
+   95.89
+  ],
+  "meanSeqLen": [
+   127.25,
+   126
+  ],
+  "meanEssPerSec": 0.19840682430871437,
+  "seEssPerSec": 0.10760999117469383,
+  "meanPTopo": 1,
+  "meanRHatLL": 1.2311479918397277,
+  "failed": false
+ },
+ {
+  "runIndex": 10,
+  "name": "m3-stage1-F-hard-pb10",
+  "levels": [
+   1,
+   -1,
+   1,
+   1,
+   1,
+   -1,
+   -1,
+   -1,
+   1
+  ],
+  "factorValues": {
+   "wAlign": 4,
+   "wBranch": 0.5,
+   "wNode": 4,
+   "wPGA": 2,
+   "wPG": 2,
+   "wTS": 0.25,
+   "subExp": 0.2,
+   "band": 24,
+   "logScl": 1
+  },
+  "essPerSec": [
+   0.1850459793473409,
+   0.17834625288199624
+  ],
+  "pTopo": [
+   1,
+   1
+  ],
+  "rHatLL": [
+   1.4204214013339733,
+   1.7165144868512447
+  ],
+  "essLL": [
+   11.301868234618194,
+   11.126130986043336
+  ],
+  "elapsedSec": [
+   61.076,
+   62.385
+  ],
+  "meanSeqLen": [
+   127.25,
+   126
+  ],
+  "meanEssPerSec": 0.18169611611466857,
+  "seEssPerSec": 0.0033498632326723343,
+  "meanPTopo": 1,
+  "meanRHatLL": 1.568467944092609,
+  "failed": false
+ },
+ {
+  "runIndex": 11,
+  "name": "m3-stage1-F-hard-pb11",
+  "levels": [
+   -1,
+   -1,
+   -1,
+   -1,
+   -1,
+   -1,
+   -1,
+   -1,
+   -1
+  ],
+  "factorValues": {
+   "wAlign": 0.5,
+   "wBranch": 0.5,
+   "wNode": 0.5,
+   "wPGA": 0.25,
+   "wPG": 0.25,
+   "wTS": 0.25,
+   "subExp": 0.2,
+   "band": 24,
+   "logScl": 0.25
+  },
+  "essPerSec": [
+   0.2730028738501168,
+   0.21823703049144091
+  ],
+  "pTopo": [
+   0.9866666666666667,
+   1
+  ],
+  "rHatLL": [
+   2.0718265504753273,
+   1.3603915888255707
+  ],
+  "essLL": [
+   15.545875648521053,
+   13.416339686491822
+  ],
+  "elapsedSec": [
+   56.944,
+   61.476
+  ],
+  "meanSeqLen": [
+   127.25,
+   126
+  ],
+  "meanEssPerSec": 0.24561995217077887,
+  "seEssPerSec": 0.027382921679337938,
+  "meanPTopo": 0.9933333333333334,
+  "meanRHatLL": 1.7161090696504488,
+  "failed": false
+ }
+]
