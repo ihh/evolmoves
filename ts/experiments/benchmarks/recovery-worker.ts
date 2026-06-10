@@ -128,10 +128,10 @@ async function main(): Promise<void> {
         }
         const replicaConfig: ReplicaMCMCAsyncConfig = {
             seed: mcmcSeed,
-            numIter: config.numIterations,
+            numIterations: config.numIterations,
             params,
             moveWeights: config.moveWeights,
-            asExpansionProb: config.subtreeExpansionProb,
+            subtreeExpansionProb: config.subtreeExpansionProb,
             bandWidth: config.bandWidth,
             thinning: config.thinning,
             logScaleBound: config.logScaleBound,
@@ -198,10 +198,10 @@ async function main(): Promise<void> {
     } else {
         const mcmcConfig: MCMCConfig = {
             seed: mcmcSeed,
-            numIter: config.numIterations,
+            numIterations: config.numIterations,
             params,
             moveWeights: config.moveWeights,
-            asExpansionProb: config.subtreeExpansionProb,
+            subtreeExpansionProb: config.subtreeExpansionProb,
             bandWidth: config.bandWidth,
             thinning: config.thinning,
             logScaleBound: config.logScaleBound,
@@ -231,8 +231,10 @@ async function main(): Promise<void> {
     const chainSec = ((Date.now() - chainT0) / 1000).toFixed(1);
     process.stderr.write(`[${progressLabel}] done (${chainSec}s)\n`);
 
-    // Per-chain aggregated metrics.
-    const llTrace = samples.map(h => logL(h));
+    // Per-chain aggregated metrics.  logL is async (async rollup) — without the
+    // await/Promise.all this mapped to Promises, so ESS/rHat below were NaN garbage
+    // and every recovery/M3 metric was silently corrupted.
+    const llTrace = await Promise.all(samples.map(h => logL(h)));
     const topoIndicator = samples.map(h => robinsonFouldsDistance(
         tree, rootNode, nodeName.nodeToName,
         h.tree, rootNode, h.nodeName.nodeToName,
