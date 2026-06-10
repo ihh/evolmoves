@@ -22,7 +22,7 @@ import { BranchLengthMap, degree } from '../../../tree';
 import { History } from '../../../history';
 import { SimulateHistory } from '../../../simulator';
 import { seededRNG } from '../../../rng';
-import { robinsonFouldsDistance, alignmentDistance } from '../../../diagnostics';
+import { robinsonFouldsDistance, alignmentDistance, effectiveSampleSize } from '../../../diagnostics';
 import { runMCMC, MCMCConfig } from '../../../mcmc-runner';
 import { makeTKFLogLikelihoodComponents } from '../../../mcmc';
 import * as fs from 'fs';
@@ -111,7 +111,9 @@ async function main() {
     const res = await runMCMC(start, cfg);
     const acc = res.acceptanceCounts;
     const rate = (m: string) => (acc as any)[m]?.proposed ? `${((acc as any)[m].accepted / (acc as any)[m].proposed).toFixed(3)}(${(acc as any)[m].accepted}/${(acc as any)[m].proposed})` : '—';
-    const summary = `# DONE iters=${res.logLikelihoods.length} wallHit=${res.wallClockHit} elapsed=${((Date.now() - t0) / 1000).toFixed(0)}s\n`
+    const elapsedSec = (Date.now() - t0) / 1000;
+    const ess = effectiveSampleSize(res.logLikelihoods);
+    const summary = `# DONE iters=${res.logLikelihoods.length} ESS=${ess.toFixed(1)} ESS/sec=${(ess / Math.max(elapsedSec, 1e-9)).toFixed(3)} wallHit=${res.wallClockHit} elapsed=${elapsedSec.toFixed(0)}s\n`
         + `# acc: ${['alignSubtree', 'alignBranch', 'alignNode', 'alignBranchFull', 'alignNodeFull', 'pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni', 'treeScale', 'branchSlide'].map(m => `${m}=${rate(m)}`).join(' ')}\n`
         + `# tierUsage: ${JSON.stringify(res.tierUsage)}\n`;
     fs.appendFileSync(outFile, summary);
