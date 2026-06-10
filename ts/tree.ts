@@ -334,7 +334,7 @@ export function Desc(b: Branch, root: Node, T: Tree): Node {
  * @returns The set of branches internal to the subtree
  */
 export function SubtreeBranches(r: Set<Node>, T: Tree): Tree {
-  const result = new Set<string>();
+  const result: Tree = new Set();
   for (const b of T) {
     const [i, j] = parseBranch(b);
     if (r.has(i) && r.has(j)) result.add(b);

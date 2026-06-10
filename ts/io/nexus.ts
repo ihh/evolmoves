@@ -327,5 +327,5 @@ export function parseNexus(s: string): NexusData {
             charSets = charSets.concat(parseAssumptionsBlock(b.body));
         }
     }
-    return { taxa, rows, datatype, gap, missing, match, trees, charSets };
+    return { taxa, rows, datatype, gapChar: gap, missingChar: missing, matchChar: match, trees, charSets };
 }
