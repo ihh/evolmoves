@@ -151,7 +151,7 @@ describe('TreeScaling + ExpPrior marginal calibration (diagnostic)', () => {
             thinning: 100,
             logScaleBound: 0.5,
             burnIn: 20000,
-            terms: [expPrior],
+            priorTerms: [expPrior],
         };
         const result = await runMCMC(history, cfg);
 
@@ -200,7 +200,7 @@ describe('TreeScaling + ExpPrior marginal calibration (diagnostic)', () => {
             thinning: 100,
             logScaleBound: 0.5,
             burnIn: 40000,
-            terms: [expPrior],
+            priorTerms: [expPrior],
         };
         const result = await runMCMC(history, cfg);
 

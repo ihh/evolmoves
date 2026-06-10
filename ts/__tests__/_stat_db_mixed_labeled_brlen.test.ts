@@ -258,7 +258,6 @@ describe('Mixed-move DB with per-move-type labeling AND branch-length binning', 
             logScaleBound: 0.5,
             recordPerIter: true,
             progressInterval: 5000,
-            progressLabel: '_stat_db_mixed_labeled_brlen',
             ...statCheckpointConfig('_stat_db_mixed_labeled_brlen', alphabet, numIter),
         });
 

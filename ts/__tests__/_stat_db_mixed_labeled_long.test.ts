@@ -143,7 +143,6 @@ describe('LONG-ITER labeled DB: does mixed-move DB tighten with iters?', () => {
             logScaleBound: 0.5,
             recordPerIter: true,
             progressInterval: 10000,
-            progressLabel: '_stat_db_mixed_labeled_long',
             ...statCheckpointConfig('_stat_db_mixed_labeled_long', alphabet, numIter),
         });
 

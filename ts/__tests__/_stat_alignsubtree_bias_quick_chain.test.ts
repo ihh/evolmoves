@@ -15,7 +15,7 @@ import { DenseRateMatrix } from '../submat';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, parseTreeAndMSA, isValidHistory, BuildMSA } from '../history';
 import { AlignSubtree, makeTKFLogLikelihood } from '../mcmc';
-import { GetTreeNodes } from '../tree';
+import { GetTreeNodes, parseBranch } from '../tree';
 import { seededRNG } from '../rng';
 
 const FIXTURE_ROOT = path.join(__dirname, '..', '..', 'experiments', 'oracle', 'fixtures', 'cases');
@@ -51,7 +51,7 @@ function historyKey(h: History): string {
     const treeBranches = [...h.tree].sort();
     const pwKeys: string[] = [];
     for (const bk of treeBranches) {
-        const [a, b] = bk.split(',').map(Number);
+        const [a, b] = parseBranch(bk);
         const pw = h.pairwise.get(a, b);
         if (!pw) continue;
         const pairs = pw.getPairs();

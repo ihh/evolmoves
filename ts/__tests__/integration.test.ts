@@ -68,7 +68,7 @@ async function tryAlignSubtreeMove(
     rng: RandomNumberGenerator,
     history: History,
     params: TKF92Params
-): { history: History; accepted: boolean } {
+): Promise<{ history: History; accepted: boolean }> {
     try {
         // Sample a subtree
         const [subtree, rootNode, leaves] = SampleSubtree(rng, history.tree, 0.5);

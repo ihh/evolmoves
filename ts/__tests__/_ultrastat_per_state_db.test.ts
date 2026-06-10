@@ -38,10 +38,10 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA, isValidHistory } from '../history';
 import {
     AlignSubtree, PruneGraft, PruneGraftAlign, SampleSubtree,
-    makeTKFLogLikelihood,
+    makeTKFLogLikelihood, TargetLogLikelihood,
 } from '../mcmc';
 import {
-    GetTreeNodes, parseBranch, degree, makeBranchKey, Node,
+    GetTreeNodes, parseBranch, degree, makeBranchKey, Node, BranchKey,
 } from '../tree';
 import { mersenneTwisterRNG } from '../rng';
 import { multiLeafMatchKey } from '../../experiments/oracle/boss-dp';
@@ -186,13 +186,13 @@ function topoAlignKey(h: History, leafMap: Map<string, number>, leafSet: Set<num
  * adequate on small fixtures.
  */
 function branchLengthBin(h: History, precision: number): string {
-    const lens: [string, number][] = [];
+    const lens: [BranchKey, number][] = [];
     for (const bk of h.tree) {
         const l = h.branchLength.get(bk)!;
         const binned = Math.round(l / precision) * precision;
         lens.push([bk, binned]);
     }
-    lens.sort((a, b) => a[0] - b[0]);
+    lens.sort((a, b) => Number(a[0]) - Number(b[0]));
     return lens.map(([bk, l]) => `${bk}=${l.toFixed(4)}`).join(',');
 }
 
@@ -356,7 +356,7 @@ describe('Per-state DB: AlignSubtree on bimodal 3-leaf 0101v01v01', () => {
 /*  PruneGraft and PruneGraftAlign: 3-leaf fixture                    */
 /* ------------------------------------------------------------------ */
 
-function reachableSet(h: History, start: Node, blockedEdge: string): Set<Node> {
+function reachableSet(h: History, start: Node, blockedEdge: BranchKey): Set<Node> {
     const visited = new Set<Node>([start]);
     const stack = [start];
     while (stack.length > 0) {
@@ -393,7 +393,7 @@ function pickPruneGraftEndpoints(
     if (neighbors.length < 3) return null;
     const x = neighbors[Math.floor(rng() * neighbors.length)];
     const reachableFromJSansX = reachableSet(h, j, makeBranchKey(j, x));
-    const candidates: string[] = [];
+    const candidates: BranchKey[] = [];
     for (const bk of h.tree) {
         const [u, v] = parseBranch(bk);
         if (u === j || v === j) continue;
@@ -444,7 +444,7 @@ function logLengthCorrection(h: History, i: Node, j: Node, k: Node, l: Node, n: 
 function setupThreeLeafFixture(): {
     h0: History;
     params: TKF92Params;
-    targetLogLik: (h: History) => number;
+    targetLogLik: TargetLogLikelihood;
     leafMap: Map<string, number>;
     leafSet: Set<number>;
 } {

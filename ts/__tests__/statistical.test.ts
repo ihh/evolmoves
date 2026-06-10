@@ -47,7 +47,7 @@ import { TKF92Params, TKF92IndelParams, TKF92JointPairHMM } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { seededRNG, mersenneTwisterRNG } from '../rng';
 import { TreeScaling, BranchSliding } from '../mcmc';
-import { makeBranchKey, parseBranch, GetTreeNodes } from '../tree';
+import { makeBranchKey, parseBranch, GetTreeNodes, BranchKey } from '../tree';
 import { SmideForwardMatrix, SmideStatePath, SmideStateIndex } from '../smide';
 import { logHistoryRootPSWM } from '../felsenstein';
 import { logPathProb, logPairAlignGapProb } from '../hmm';
@@ -177,7 +177,7 @@ describe('BranchSliding proposal symmetry', () => {
             const result = BranchSliding(rng, history);
             if (!result) continue;
             // Find the two branches that changed.
-            const changed: { bk: string; oldLen: number; newLen: number }[] = [];
+            const changed: { bk: BranchKey; oldLen: number; newLen: number }[] = [];
             for (const [bk, oldLen] of history.branchLength) {
                 const newLen = result.h_prime.branchLength.get(bk)!;
                 if (Math.abs(newLen - oldLen) > 1e-12) {
