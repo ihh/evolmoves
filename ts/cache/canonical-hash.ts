@@ -1,0 +1,357 @@
+/**
+ * F5.10 v1 — canonical hashes for trees and columns.  Enables
+ * content-addressable caching of column likelihoods (and other
+ * tree+column-valued quantities) across MCMC iterations: two columns
+ * with the same residue pattern at the same set of leaves under the
+ * same tree-topology + branch-length-bit pattern hash identically,
+ * regardless of the project-specific `Node` numbering.
+ *
+ * Three hash families (all return 16-hex-char strings):
+ *
+ *   - {@link canonicalizeTree}: produces a `canonicalIds: Map<Node, number>`
+ *     assigning 1, 2, 3, … in a fixed traversal order; the tree's
+ *     observed-node ids become irrelevant to downstream hashes.
+ *
+ *   - {@link columnDataHash}: hashes `Map<Node, SymIndex>` (the
+ *     residue at each non-gap node) using the canonical ids; gaps are
+ *     encoded by omission, matching the project's `NodeSymMap`
+ *     convention.
+ *
+ *   - {@link treeHash}: hashes `(canonicalParent, canonicalChild,
+ *     branchLengthBits)` triples.  Bit-exact: same trees with
+ *     numerically-different branch lengths hash differently.  Same
+ *     trees with bit-identical lengths hash the same.
+ *
+ * The hash function is FNV-1a 64-bit (non-cryptographic, fast,
+ * adequate collision rate for cache keys).  We don't need
+ * cryptographic strength here — only false-collision avoidance at the
+ * cache layer.
+ *
+ * NOT YET in this v1: cross-tree caching with quantised branch
+ * lengths (the roadmap's option-(a) `--cache-quantise` mode).  All
+ * branch-length comparisons here are bit-exact (option (b)).
+ */
+import { BranchLength, BranchLengthMap, BranchKey, Node, Tree, parseBranch, postorderTraversal } from '../tree';
+import { SymIndex } from '../sequence';
+import { NodeSymMap } from '../sequence';
+import { RateMatrix } from '../submat';
+
+// ============================================================================
+// FNV-1a 64-bit hash
+// ============================================================================
+
+// Two 32-bit halves to keep arithmetic exact in JS (no BigInt overhead).
+// FNV offset basis (64-bit): 0xcbf29ce484222325 = (0xcbf29ce4 << 32) | 0x84222325
+// FNV prime (64-bit):        0x100000001b3      = (0x00000001 << 32) | 0x000001b3
+const FNV_OFFSET_LO = 0x84222325;
+const FNV_OFFSET_HI = 0xcbf29ce4;
+const FNV_PRIME_LO  = 0x000001b3;
+const FNV_PRIME_HI  = 0x00000001;
+
+interface Fnv64 { lo: number; hi: number; }
+
+function fnvInit(): Fnv64 { return { lo: FNV_OFFSET_LO, hi: FNV_OFFSET_HI }; }
+
+/** Multiply 64-bit (h.hi, h.lo) by 64-bit (FNV_PRIME_HI, FNV_PRIME_LO),
+ *  modulo 2^64.  Implemented as a 4-way 32-bit multiplication chain. */
+function fnvMulPrime(h: Fnv64): Fnv64 {
+    // (hi · 2^32 + lo) · (PRIME_HI · 2^32 + PRIME_LO)
+    //   = hi · PRIME_HI · 2^64                       (drops mod 2^64)
+    //   + hi · PRIME_LO · 2^32
+    //   + lo · PRIME_HI · 2^32
+    //   + lo · PRIME_LO
+    const a = Math.imul(h.lo, FNV_PRIME_LO) >>> 0;          // 32-bit
+    const b = Math.imul(h.lo, FNV_PRIME_HI) >>> 0;          // 32-bit
+    const c = Math.imul(h.hi, FNV_PRIME_LO) >>> 0;          // 32-bit
+    // Carry from full multiplication of lo · PRIME_LO into the high half.
+    // (Using Math.imul gives only the low 32 bits; we recompute the high
+    //  via unsigned multiplication-then-shift in floating point — exact
+    //  for products up to 2^53.)
+    const carry = Math.floor((h.lo * FNV_PRIME_LO) / 0x100000000);
+    const newHi = (b + c + carry) >>> 0;
+    return { lo: a, hi: newHi };
+}
+
+function fnvXorByte(h: Fnv64, byte: number): Fnv64 {
+    return { lo: (h.lo ^ (byte & 0xff)) >>> 0, hi: h.hi };
+}
+
+function fnvAppendString(h: Fnv64, s: string): Fnv64 {
+    for (let i = 0; i < s.length; i++) {
+        // UTF-16 code units; we just hash the low byte and high byte
+        // separately.  ASCII (the common case for our inputs) hashes
+        // one byte per code unit.
+        const c = s.charCodeAt(i);
+        h = fnvXorByte(h, c & 0xff);
+        h = fnvMulPrime(h);
+        if (c > 0xff) {
+            h = fnvXorByte(h, (c >> 8) & 0xff);
+            h = fnvMulPrime(h);
+        }
+    }
+    return h;
+}
+
+function fnvAppendInt(h: Fnv64, x: number): Fnv64 {
+    // Append a 32-bit signed/unsigned integer in little-endian bytes.
+    const v = x | 0;
+    for (let b = 0; b < 4; b++) {
+        h = fnvXorByte(h, (v >> (b * 8)) & 0xff);
+        h = fnvMulPrime(h);
+    }
+    return h;
+}
+
+function fnvAppendF64(h: Fnv64, x: number): Fnv64 {
+    // Bit-exact float64 hash: write to an 8-byte buffer and hash bytes.
+    const buf = new ArrayBuffer(8);
+    new Float64Array(buf)[0] = x;
+    const bytes = new Uint8Array(buf);
+    for (let i = 0; i < 8; i++) {
+        h = fnvXorByte(h, bytes[i]);
+        h = fnvMulPrime(h);
+    }
+    return h;
+}
+
+function fnvDigest(h: Fnv64): string {
+    return h.hi.toString(16).padStart(8, '0') + h.lo.toString(16).padStart(8, '0');
+}
+
+// ============================================================================
+// Tree canonicalisation
+// ============================================================================
+
+/**
+ * Assign canonical ids 1, 2, 3, … to nodes.  Leaves come first (sorted
+ * by leaf NAME if provided, else by `Node` id) so leaf identity is
+ * preserved across hash calls — critical for column caching, where
+ * "which leaf has residue X" determines the column likelihood.
+ * Internal nodes get canonical ids `numLeaves+1, …, numNodes` in
+ * post-order from `root`.
+ *
+ * @param tree       The tree topology (set of branch keys).
+ * @param root       Root node for the post-order traversal.
+ * @param leafNames  Optional name map for leaves.  When provided,
+ *                   leaves are sorted by `(name, nodeId)` (name primary,
+ *                   nodeId tiebreak) — so two trees with the same leaf
+ *                   names but different observed `Node` ids produce the
+ *                   same canonical labelling for those leaves.  When
+ *                   omitted, leaves are sorted by `Node` id (stable for
+ *                   intra-chain caching where ids don't change between
+ *                   iterations).
+ */
+export function canonicalizeTree(
+    tree: Tree,
+    root: Node,
+    leafNames?: Map<Node, string>,
+): Map<Node, number> {
+    const adjacency = new Map<Node, Node[]>();
+    for (const bk of tree) {
+        const [u, v] = parseBranch(bk);
+        if (!adjacency.has(u)) adjacency.set(u, []);
+        if (!adjacency.has(v)) adjacency.set(v, []);
+        adjacency.get(u)!.push(v);
+        adjacency.get(v)!.push(u);
+    }
+    // Identify leaves (degree 1) and internal nodes; root may or may
+    // not be a leaf (single-node trees / pendant roots).
+    const leaves: Node[] = [];
+    for (const [n, neigh] of adjacency) {
+        if (neigh.length === 1) leaves.push(n);
+    }
+    // Single-node corner case: the root with no branches.
+    if (leaves.length === 0 && adjacency.size === 0) {
+        return new Map([[root, 1]]);
+    }
+    // Sort leaves: by name primary if provided, else by Node id.
+    const cmp = leafNames
+        ? (a: Node, b: Node) => {
+            const na = leafNames.get(a) ?? '';
+            const nb = leafNames.get(b) ?? '';
+            if (na < nb) return -1;
+            if (na > nb) return 1;
+            return a - b;
+        }
+        : (a: Node, b: Node) => a - b;
+    leaves.sort(cmp);
+    const canonical = new Map<Node, number>();
+    let nextId = 1;
+    for (const leaf of leaves) canonical.set(leaf, nextId++);
+    // Internal nodes: post-order from root, skipping leaves already labelled.
+    function visit(n: Node, parent: Node | null): void {
+        const children = (adjacency.get(n) ?? []).filter(nb => nb !== parent);
+        for (const c of children) visit(c, n);
+        if (!canonical.has(n)) canonical.set(n, nextId++);
+    }
+    visit(root, null);
+    return canonical;
+}
+
+// ============================================================================
+// Column hashes
+// ============================================================================
+
+/**
+ * Hash a column of residues (`NodeSymMap` = `Map<Node, SymIndex>`)
+ * keyed by canonical node ids.  Two columns with the same residue
+ * pattern at the same canonical nodes hash identically.  Gaps are
+ * encoded by node omission (matching the project's `NodeSymMap`
+ * convention).
+ */
+export function columnDataHash(
+    colResidues: NodeSymMap,
+    canonicalIds: Map<Node, number>,
+): string {
+    // Build a sorted list of (canonicalId, symIndex) pairs.  Sorting by
+    // canonical id makes the hash insensitive to map iteration order.
+    const entries: { id: number; sym: SymIndex }[] = [];
+    for (const [node, sym] of colResidues) {
+        const cid = canonicalIds.get(node);
+        // Nodes outside the tree (shouldn't happen but be defensive):
+        // skip them rather than crash.
+        if (cid === undefined) continue;
+        entries.push({ id: cid, sym });
+    }
+    entries.sort((a, b) => a.id - b.id);
+    let h = fnvInit();
+    h = fnvAppendString(h, 'col:');
+    h = fnvAppendInt(h, entries.length);
+    for (const e of entries) {
+        h = fnvAppendInt(h, e.id);
+        h = fnvAppendInt(h, e.sym);
+    }
+    return fnvDigest(h);
+}
+
+/**
+ * Hash a column's coordinate map (`Map<Node, SeqPos>` — which nodes
+ * have a residue at which sequence position).  Two columns with the
+ * same node-set and matching positions hash identically.  Gaps are
+ * by omission.  Used by indel-pattern caching and column-DAG
+ * operations (see `ts/consensus.ts:columnKey` for a string-keyed
+ * precursor).
+ */
+export function columnCoordsHash(
+    colCoords: Map<Node, number>,
+    canonicalIds: Map<Node, number>,
+): string {
+    const entries: { id: number; pos: number }[] = [];
+    for (const [node, pos] of colCoords) {
+        const cid = canonicalIds.get(node);
+        if (cid === undefined) continue;
+        entries.push({ id: cid, pos });
+    }
+    entries.sort((a, b) => a.id - b.id);
+    let h = fnvInit();
+    h = fnvAppendString(h, 'coords:');
+    h = fnvAppendInt(h, entries.length);
+    for (const e of entries) {
+        h = fnvAppendInt(h, e.id);
+        h = fnvAppendInt(h, e.pos);
+    }
+    return fnvDigest(h);
+}
+
+// ============================================================================
+// Tree hash
+// ============================================================================
+
+/**
+ * Hash a tree (topology + branch lengths) using canonical node ids.
+ * Branches hash as `(canonicalParent, canonicalChild, branchLengthBits)`
+ * triples, sorted by `(canonicalParent, canonicalChild)` for
+ * iteration-order independence.  Bit-exact in branch lengths: two
+ * trees differing only in branch-length rounding hash differently.
+ *
+ * @param tree           The tree (set of canonical-form branch keys).
+ * @param branchLengths  Per-branch lengths.
+ * @param canonicalIds   Mapping from `Node` ids to canonical ids 1..n.
+ */
+export function treeHash(
+    tree: Tree,
+    branchLengths: BranchLengthMap,
+    canonicalIds: Map<Node, number>,
+): string {
+    const triples: { p: number; c: number; l: BranchLength }[] = [];
+    for (const bk of tree) {
+        const [u, v] = parseBranch(bk);
+        const cu = canonicalIds.get(u);
+        const cv = canonicalIds.get(v);
+        if (cu === undefined || cv === undefined) continue;
+        // Order each pair (smaller, larger) so the hash is invariant
+        // to which endpoint we call "parent" — the tree itself is
+        // undirected at the BranchKey level.
+        const p = Math.min(cu, cv);
+        const c = Math.max(cu, cv);
+        triples.push({ p, c, l: branchLengths.get(bk) ?? 0 });
+    }
+    triples.sort((a, b) => a.p - b.p || a.c - b.c);
+    let h = fnvInit();
+    h = fnvAppendString(h, 'tree:');
+    h = fnvAppendInt(h, triples.length);
+    for (const t of triples) {
+        h = fnvAppendInt(h, t.p);
+        h = fnvAppendInt(h, t.c);
+        h = fnvAppendF64(h, t.l);
+    }
+    return fnvDigest(h);
+}
+
+// ============================================================================
+// Parameter hash
+// ============================================================================
+
+/**
+ * Hash a substitution `RateMatrix` (Dense, Blocky, or any
+ * implementation).  Captures the substitution-side parameters that
+ * affect the column likelihood — the entries of Q, the equilibrium
+ * frequencies, the alphabet size, and the connected-components
+ * partition (so a `BlockyRateMatrix` whose blocks change rates produces
+ * a different hash even though the topology stays C blocks of size A).
+ *
+ * Bit-exact in f64 entries.  For block-diagonal Q (mixture/CAT) only
+ * the within-block entries are hashed — off-block entries are
+ * guaranteed zero by the BlockyRateMatrix construction so hashing them
+ * is wasted work for codon (k=61) × mixture (K=4..8) sizes.
+ *
+ * **Note**: this hash covers `params.sub` ONLY.  The TKF92 indel
+ * parameters (`λ`, `μ`, `r`) affect the per-pair pair-HMM term in
+ * `makeTKFLogLikelihood` but NOT the column Felsenstein — so for
+ * column-level caching, hashing just `sub` is sufficient.  Per-pair-
+ * level caching (a F5.10 follow-on) would also hash the indel params.
+ */
+export function paramsHash(rateMatrix: RateMatrix): string {
+    let h = fnvInit();
+    h = fnvAppendString(h, 'params:');
+    const size = rateMatrix.getSize();
+    h = fnvAppendInt(h, size);
+    // Connected-components partition.
+    const components = rateMatrix.getConnectedComponents();
+    h = fnvAppendInt(h, components.length);
+    for (const c of components) {
+        h = fnvAppendInt(h, c.length);
+        // Sort for iteration-order independence.
+        const sorted = [...c].sort((a, b) => a - b);
+        for (const s of sorted) h = fnvAppendInt(h, s);
+    }
+    // Equilibrium frequencies (one per augmented state).
+    const eqm = rateMatrix.getEqmProbs();
+    h = fnvAppendInt(h, eqm.length);
+    for (const p of eqm) h = fnvAppendF64(h, p);
+    // Within-block rate-matrix entries.  We grab the whole matrix once
+    // (the getMatrix() call is the per-call expense) then iterate.
+    const m = rateMatrix.getMatrix();
+    for (const block of components) {
+        const sorted = [...block].sort((a, b) => a - b);
+        for (const i of sorted) {
+            for (const j of sorted) {
+                h = fnvAppendF64(h, m.get([i, j]) as number);
+            }
+        }
+    }
+    return fnvDigest(h);
+}
+
+// Re-export for external use (e.g. tests).
+export { postorderTraversal };

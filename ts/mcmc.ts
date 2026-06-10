@@ -741,8 +741,27 @@ export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
     const T_sub = getTempSub(params);
     const invT_sub = T_sub === 1 ? 1 : 1 / T_sub;
     if (typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WASM === '1') {
-      for (const col of msa)
-        logLikelihood += invT_sub * ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, prefels, rootNode);
+      // F5.10 v1 intra-eval column cache (TS path).  Two columns with the
+      // same residue + coordinate pattern produce identical Felsenstein
+      // column logProbs (tree + params are fixed within a single evalLL
+      // call), so a content-addressed lookup avoids the per-column DP
+      // cost for duplicates.  Useful on conserved-region-rich alignments.
+      // Cross-evaluation caching (across iterations) is the v2 follow-on
+      // gated by MCMCConfig.useColumnCache.
+      const { ColumnCache } = await import('./cache/column-cache');
+      const { canonicalizeTree, columnDataHash, columnCoordsHash } = await import('./cache/canonical-hash');
+      const colCache = new ColumnCache<Real>(msa.length);
+      const canon = canonicalizeTree(history.tree, rootNode, history.nodeName?.nodeToName);
+      for (const col of msa) {
+        const colResidues = ColumnResidues(col, history.seqs);
+        const key = columnDataHash(colResidues, canon) + ':' + columnCoordsHash(col, canon);
+        let v = colCache.lookup(key);
+        if (v === undefined) {
+          v = ColumnLogProb(colResidues, col, history.tree, prefels, rootNode);
+          colCache.store(key, v);
+        }
+        logLikelihood += invT_sub * v;
+      }
     } else {
       logLikelihood += invT_sub * await felsensteinMSALogLikelihoodAsync(history, params.sub, rootNode, msa, prefels);
     }
