@@ -95,7 +95,7 @@ codes: ✓ done, ~ partial, ✗ not started.
 | F4.1 | MCC tree (TreeAnnotator-equivalent) | ✓ | `ts/postproc/mcc.ts` (`maximumCladeCredibility`, `mccToNewick` with BEAST `[&prob=…]`); `postproc-mcc.test.ts`. |
 | F4.2 | Consensus MSA with per-column reliability | ✓ | `ts/consensus.ts` is a DAG-MEA decoder (Herman, Novák, Lyngsø, Szabó, Miklós & Hein 2015, *BMC Bioinformatics* 16:108, DOI 10.1186/s12859-015-0516-1) generalising the pairwise MEA decoder of Holmes & Durbin (1998, *J Comput Biol* 5(3): 493–504, DOI 10.1089/cmb.1998.5.493). Plus `ts/fsa/*` = full FSA-style pipeline (BioNJ + Fitch + pair-FB + AMAP + derivatives). |
 | F4.3 | Posterior-predictive checks | ✓ | `ts/postproc/posterior-predictive.ts` — 7 default summary stats, two-sided Bayesian p-values, TSV + static HTML; `postproc-posterior-predictive.test.ts`. |
-| F4.4 | Stepping-stone marginal-likelihood | ✗ | Replica-exchange / power-posterior infra exists; estimator not wired. |
+| F4.4 | Stepping-stone marginal-likelihood (Xie 2011) | ✓ | `ts/posterior/stepping-stone.ts` — `betaLadder`, `steppingStoneEstimator`, `steppingStoneBootstrapSE`, `runSteppingStone`.  Runner gained `MCMCConfig.betaPower` so each rung targets the power posterior `π_β(θ) ∝ p(D|θ)^β · p(θ)`.  16 fast tests under `posterior-stepping-stone.test.ts` (analytical constant-logL case; ladder properties; bootstrap SE; betaPower=0/0.5/1 branch behaviour; end-to-end smoke).  Generalised stepping-stone (Fan 2011) and a CLI subcommand are the residual follow-ups. |
 | F4.5 | Cross-tool benchmark suite (Snakemake) | ✗ | — |
 | F4.6 | Checkpoint/resume (runner infra) | ✓ | `runOrResumeMCMC` + periodic checkpoint / death-snapshot in `mcmc-runner.ts`. |
 | F4.6 | CLI surface for checkpoint/resume | ~ | Infra exists; CLI flag wiring not yet verified end-to-end. |
@@ -118,7 +118,7 @@ codes: ✓ done, ~ partial, ✗ not started.
 **Roll-up.**  Shipped: F1.1, F1.2, F1.4, F4.1, F4.2, F4.3, F4.6 runner-side, F5.1 SMIDE, F5.2 SMIDE + Felsenstein, F2.2 (protein); plus the F5.5 plugin architecture stubbed.  In progress: F5.7 (M3 screen).  Highest-leverage residual NEXT items, ranked by leverage-per-PM:
 
 1. **Wire the F5.5 `onHistoryProposed` hook into the runner** — the architecture is paid for and the injection point is already marked in `mcmc.ts:1273`.  Unblocks F3.4 relaxed clock as the first non-trivial user; closes the F5.5 contract before any external plugin author touches it.
-2. **F4.4 stepping-stone marginal-likelihood estimator** — replica-exchange power-posterior infra already exists; need the estimator + bootstrap SE on top, then Bayes-factor output.  One of the loudest user asks on the BEAST/MrBayes side.
+2. ~~**F4.4 stepping-stone marginal-likelihood estimator**~~ — SHIPPED 2026-06-10 in `ts/posterior/stepping-stone.ts` (estimator + bootstrap SE + β-power runner + driver + 16 tests).  Generalised stepping-stone (Fan 2011) and CLI surface are the residual sub-items.
 3. **F2.1 GTR for DNA (parameter-sampling moves)** — `DenseRateMatrix` already takes non-uniform π; gap is Dirichlet operators on exchangeabilities + frequencies as `LogTargetTerm`s.  Unblocks F1.5 GTR oracle case and the whole DNA-side adoption story.
 4. **F1.3 CLI consolidation** (single `config.yaml` convention, `evolmoves rerun`, `manifest.json` with git sha + tool version, `--replicates 8 --seed-base ...`) — small, high adoption-leverage.
 
