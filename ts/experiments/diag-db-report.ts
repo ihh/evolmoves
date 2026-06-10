@@ -21,6 +21,7 @@ import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA } from '../history';
+import { parseBranch } from '../tree';
 import { ColumnResidues } from '../msa';
 import { runMCMC, MoveType } from '../mcmc-runner';
 import { watchParent } from './parent-watchdog';
@@ -44,7 +45,7 @@ function fullHistoryKey(h: History): string {
     const treeBranches = [...h.tree].sort();
     const pwKeys: string[] = [];
     for (const bk of treeBranches) {
-        const [a, b] = bk.split(',').map(Number);
+        const [a, b] = parseBranch(bk);
         const pw = h.pairwise.get(a, b);
         if (!pw) continue;
         const pairs = pw.getPairs();
@@ -108,7 +109,7 @@ function renderTree(h: History): string {
     const branches = [...h.tree].sort();
     lines.push(`Branches (canonical \`min,max\`):`);
     for (const bk of branches) {
-        const [a, b] = bk.split(',').map(Number);
+        const [a, b] = parseBranch(bk);
         const t = h.branchLength.get(bk);
         const aName = nameByNode.get(a) ?? `n${a}`;
         const bName = nameByNode.get(b) ?? `n${b}`;
