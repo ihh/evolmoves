@@ -112,6 +112,26 @@ function stateKey(h: History, leafMap: Map<string, number>, leafSet: Set<number>
     return `${topologyKey(h, leafSet)}::${alignmentKey(h, leafMap)}`;
 }
 
+/** True iff the (l, n) pairwise alignment implied by the MSA carries an
+ *  adjacent insertion/deletion: among the columns where l or n is present, a
+ *  column with only l (a deletion w.r.t. n) sits immediately next to one with
+ *  only n (an insertion), or vice versa.  Such a gap block admits >1 state
+ *  path for the same pairwise alignment, so the SamplePaths lift
+ *  P(phi_ln | a_ln) = PathTransProb/PairAlignGapProb is < 1 — exactly the
+ *  factor the PGA two-term Hastings-ratio fix restores (and which the
+ *  01v10v1 fixture only rarely exercises). */
+function hasAdjacentInsDelLN(msa: ReturnType<typeof BuildMSA>, l: number, n: number): boolean {
+    let prev: 'M' | 'D' | 'I' | null = null;
+    for (const col of msa) {
+        const lp = col.has(l), np = col.has(n);
+        if (!lp && !np) continue;
+        const cur: 'M' | 'D' | 'I' = (lp && np) ? 'M' : (lp ? 'D' : 'I');
+        if ((prev === 'D' && cur === 'I') || (prev === 'I' && cur === 'D')) return true;
+        prev = cur;
+    }
+    return false;
+}
+
 describe('DB diagnostic for PruneGraftAlign on 3-leaf 01v10v1', () => {
     it('runs PruneGraftAlign-only chain, checks DB at top transition pairs', async () => {
         const c = JSON.parse(fs.readFileSync(
@@ -315,6 +335,153 @@ describe('DB diagnostic for PruneGraftAlign on 3-leaf 01v10v1', () => {
             console.log(`  (no reliable pairs at this iter count; relax to threshold check)`);
         }
         // Always assert chain produced some output.
+        expect(acceptedTotal).toBeGreaterThan(100);
+    }, 3600000);
+});
+
+describe('DB diagnostic for PruneGraftAlign — adjacent-ins/del fixture', () => {
+    it('DB holds when the (l,n) target branch frequently carries adjacent ins/del', async () => {
+        // High indel rates + divergent length-5 sequences make the resampled
+        // (l,n)/(i,k) alignments frequently carry adjacent ins/del, so the two
+        // restored path-lift terms P(phi_ln|a_ln), P(phi_ik|a_ik) are < 1 most
+        // of the time.  This stresses the two-term Hastings fix far harder than
+        // the 01v10v1 fixture (which left maxDev=0.041); DB must still hold.
+        const alphabet: Alphabet = ['0', '1'];
+        const params = dnaParams(0.25, 0.30, 0.5, alphabet);
+        const L = 5;
+        const newick = `((A:0.4,B:0.4)P:0.3,C:0.6)R;`;
+        const h0 = parseTreeAndMSA(newick, new Map([
+            ['A', '01010'], ['B', '10101'], ['C', '00110'],
+            ['P', '*'.repeat(L)], ['R', '*'.repeat(L)],
+        ]), alphabet).history;
+        const leafMap = new Map([['A', 0], ['B', 1], ['C', 2]]);
+        const leafSet = new Set<number>();
+        for (const name of ['A', 'B', 'C']) leafSet.add(h0.nodeName.nameToNode.get(name)!);
+
+        const seed = 20260609;
+        const numIter = Number(process.env.PGA_ADJ_ITERS) || 50000;
+        const rng = mersenneTwisterRNG(seed);
+
+        const timeInState = new Map<string, number>();
+        const accepted = new Map<string, number>();
+        const rejected = new Map<string, number>();
+        let attempted = 0, acceptedTotal = 0, skippedTopology = 0;
+        let adjacentLnMoves = 0;   // moves whose (l,n) target branch carried adjacent ins/del
+
+        let h = h0;
+        let currentKey = stateKey(h, leafMap, leafSet);
+
+        for (let iter = 0; iter < numIter; iter++) {
+            timeInState.set(currentKey, (timeInState.get(currentKey) ?? 0) + 1);
+            const nodes = GetTreeNodes(h.tree);
+            const internalNodes: number[] = [];
+            for (const node of nodes) if (degree(node, h.tree) >= 3) internalNodes.push(node);
+            if (internalNodes.length < 1) { skippedTopology++; continue; }
+            const j = internalNodes[Math.floor(rng() * internalNodes.length)];
+            const neighbors: number[] = [];
+            for (const bk of h.tree) {
+                const [u, v] = parseBranch(bk);
+                if (u === j) neighbors.push(v); else if (v === j) neighbors.push(u);
+            }
+            if (neighbors.length < 3) { skippedTopology++; continue; }
+            const rootNode = Math.max(...Array.from(GetTreeNodes(h.tree)));
+            let i_node: number | null = null;
+            for (const nb of neighbors) {
+                const visited = new Set<number>([nb]); const stack = [nb];
+                const exclude = makeBranchKey(j, nb);
+                while (stack.length > 0) {
+                    const u_node = stack.pop()!;
+                    for (const bk of h.tree) {
+                        if (bk === exclude) continue;
+                        const [a, b] = parseBranch(bk);
+                        const v_node = a === u_node ? b : (b === u_node ? a : null);
+                        if (v_node !== null && !visited.has(v_node)) { visited.add(v_node); stack.push(v_node); }
+                    }
+                }
+                if (visited.has(rootNode)) { i_node = nb; break; }
+            }
+            if (i_node === null) { skippedTopology++; continue; }
+            const remaining = neighbors.filter(nb => nb !== i_node);
+            const xIdx = Math.floor(rng() * remaining.length);
+            const x = remaining[xIdx]; const k = remaining[1 - xIdx];
+            const candidateBranches: BranchKey[] = [];
+            for (const bk of h.tree) {
+                const [u, v] = parseBranch(bk);
+                if (u !== j && v !== j) candidateBranches.push(bk);
+            }
+            if (candidateBranches.length === 0) { skippedTopology++; continue; }
+            const targetBranch = candidateBranches[Math.floor(rng() * candidateBranches.length)];
+            const [uEnd, vEnd] = parseBranch(targetBranch);
+            const reachableFromJ_set = new Set<number>([j]); const stack2 = [j];
+            while (stack2.length > 0) {
+                const u_node = stack2.pop()!;
+                for (const bk of h.tree) {
+                    if (bk === targetBranch) continue;
+                    const [a, b] = parseBranch(bk);
+                    const v_node = a === u_node ? b : (b === u_node ? a : null);
+                    if (v_node !== null && !reachableFromJ_set.has(v_node)) { reachableFromJ_set.add(v_node); stack2.push(v_node); }
+                }
+            }
+            const l = reachableFromJ_set.has(uEnd) ? uEnd : vEnd;
+            const n = (l === uEnd) ? vEnd : uEnd;
+
+            // Diagnostic: does the (l,n) target branch carry adjacent ins/del
+            // *before* the move?  This is exactly when P(phi_ln | a_ln) < 1.
+            if (hasAdjacentInsDelLN(BuildMSA(h), l, n)) adjacentLnMoves++;
+
+            const l_ln = h.branchLength.get(targetBranch)!;
+            const l_lm = rng() * l_ln;
+            const l_jx = h.branchLength.get(makeBranchKey(j, x))!;
+            const l_mx = l_jx;
+            const l_ij = h.branchLength.get(makeBranchKey(i_node, j))!;
+            const l_jk = h.branchLength.get(makeBranchKey(j, k))!;
+            const logLengthCorrection = Math.log(l_ln) - Math.log(l_ij + l_jk);
+
+            attempted++;
+            try {
+                const [pgaHist, pgaLogHR] = await PruneGraftAlign(rng, i_node, j, x, l, n, h, l_lm, l_mx, Infinity, params);
+                if (!isValidHistory(pgaHist)) continue;
+                const proposedKey = stateKey(pgaHist, leafMap, leafSet);
+                const transKey = `${currentKey}→${proposedKey}`;
+                const logAccept = pgaLogHR + logLengthCorrection;
+                if (Math.log(rng()) < logAccept) {
+                    accepted.set(transKey, (accepted.get(transKey) ?? 0) + 1);
+                    h = pgaHist; currentKey = proposedKey; acceptedTotal++;
+                } else {
+                    rejected.set(transKey, (rejected.get(transKey) ?? 0) + 1);
+                }
+            } catch { /* ignore */ }
+        }
+        timeInState.set(currentKey, (timeInState.get(currentKey) ?? 0) + 1);
+
+        // eslint-disable-next-line no-console
+        console.log(`\n=== PGA adjacent-ins/del DB, ${numIter} iter, seed=${seed} ===`);
+        // eslint-disable-next-line no-console
+        console.log(`Attempted: ${attempted}, accepted: ${acceptedTotal} (${(acceptedTotal * 100 / Math.max(attempted, 1)).toFixed(1)}%), (l,n) adjacent-ins/del moves: ${adjacentLnMoves}`);
+
+        const top = [...timeInState.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
+        const stateNames = new Map<string, string>();
+        let stateIdx = 0;
+        for (const [key] of top) { stateNames.set(key, `state_${String.fromCharCode(65 + stateIdx)}`); stateIdx++; }
+        const dbRatios: Array<{ nij: number; nji: number; ratio: number }> = [];
+        const minCount = 30;
+        const topKeys = top.map(([k,]) => k);
+        for (let ii = 0; ii < topKeys.length; ii++) {
+            for (let jj = ii + 1; jj < topKeys.length; jj++) {
+                const nij = accepted.get(`${topKeys[ii]}→${topKeys[jj]}`) ?? 0;
+                const nji = accepted.get(`${topKeys[jj]}→${topKeys[ii]}`) ?? 0;
+                if (nij >= minCount && nji >= minCount) dbRatios.push({ nij, nji, ratio: nij / Math.max(nji, 1) });
+            }
+        }
+        const maxDev = dbRatios.reduce((m, x) => Math.max(m, Math.abs(Math.log(x.ratio))), 0);
+        // eslint-disable-next-line no-console
+        console.log(`Reliable DB pairs: ${dbRatios.length}, Max |log DB-ratio|: ${maxDev.toFixed(3)}`);
+
+        // Non-vacuity: the fixture must actually exercise the path-lift terms.
+        // (3k-iter probe gave 137; ~2.3k expected at 50k — gate well below that.)
+        expect(adjacentLnMoves).toBeGreaterThan(800);
+        // DB must hold even though the lifts are frequently non-trivial.
+        if (dbRatios.length > 0) expect(maxDev).toBeLessThan(0.5);
         expect(acceptedTotal).toBeGreaterThan(100);
     }, 3600000);
 });
