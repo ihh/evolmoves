@@ -36,6 +36,7 @@ import {
     LogTargetTerm, ChainState, StateSlot,
     chainStateFromHistory, sumTermLogProbs, applyHistoryProposedHooks,
     emptyExtraState, serializeExtra, deserializeExtra,
+    assembleParams, anyParamsOverlay,
 } from './priors';
 import { NoTracebackPathError } from './smide';
 import { getForwardMemoryBudget, setForwardMemoryBudget } from './wasm/smide-wasm';
@@ -735,7 +736,15 @@ export async function runMCMC(
     // The target likelihood is async: its Felsenstein column-sum runs on GPU
     // (f32) or CPU/WASM (f64) per the program-wide `gpuPolicy`, so the whole
     // chain scores on one tier (sampler == scorer; detailed balance preserved).
-    const logLikelihood = makeTKFLogLikelihood(config.params);
+    //
+    // F5.5 Phase 3a — sampled parameters: `currentParams` is the live
+    // TKF92Params after walking any `term.paramsOverlay` over `currentExtra`.
+    // For legacy chains (no term defines paramsOverlay) `currentParams ===
+    // config.params` by identity and `logLikelihood` is never rebuilt;
+    // otherwise the runner reassembles + rebuilds after every accepted move
+    // whose `proposedExtra` may have touched a parameter-owning slot.
+    let currentParams = config.params;
+    let logLikelihood = makeTKFLogLikelihood(currentParams);
     // F4.4 stepping-stone β-power: scale the untempered likelihood by β so
     // the chain targets π_β(θ) ∝ p(D|θ)^β · p(θ).  β=1 (or unset) is the
     // posterior — no-op.  β=0 is the prior — likelihood drops out.  Forbid
@@ -791,6 +800,21 @@ export async function runMCMC(
             const partial: ChainState = { history: initialHistory, extra: currentExtra };
             const slots = term.sampleInitial(rng, partial);
             for (const [name, slot] of slots) currentExtra.set(name, slot);
+        }
+    }
+    // F5.5 Phase 3a — sampled parameters: assemble `currentParams` by walking
+    // term-provided `paramsOverlay` over the initial `currentExtra`.  No-op
+    // (object identity) when no term defines `paramsOverlay`; the rebuild of
+    // `logLikelihood` below is correspondingly skipped.  The closure on `evalLL`
+    // above is `let`-bound and sees the new `logLikelihood` automatically.
+    const hasParamsOverlay = anyParamsOverlay(terms);
+    if (hasParamsOverlay) {
+        const assembled = assembleParams(
+            { history: initialHistory, extra: currentExtra }, config.params, terms,
+        );
+        if (assembled !== currentParams) {
+            currentParams = assembled;
+            logLikelihood = makeTKFLogLikelihood(currentParams);
         }
     }
     // priorLogProb reads `currentExtra` via closure — when the runner accepts
@@ -976,44 +1000,44 @@ export async function runMCMC(
         try {
         if (moveType === 'alignSubtree') {
             outcome = await tryAlignSubtree(
-                rng, current, config.params, config.subtreeExpansionProb, config.bandWidth,
+                rng, current, currentParams, config.subtreeExpansionProb, config.bandWidth,
                 priorLogProb,
                 config.proposeEnvCoords, config.logEnvCoordsProposalProb,
             );
         } else if (moveType === 'alignBranch') {
             outcome = await tryAlignBranch(
-                rng, current, config.params, config.bandWidth, priorLogProb,
+                rng, current, currentParams, config.bandWidth, priorLogProb,
             );
         } else if (moveType === 'alignNode') {
             outcome = await tryAlignNode(
-                rng, current, config.params, config.bandWidth, priorLogProb,
+                rng, current, currentParams, config.bandWidth, priorLogProb,
             );
         } else if (moveType === 'alignBranchFull') {
             // Unbanded (full-envelope) Holmes-Bruno: forces Infinity regardless of
             // config.bandWidth, so it's a true Gibbs move (~100% accept) that
             // resamples the whole alignment, not just a +-band excursion.
             outcome = await tryAlignBranch(
-                rng, current, config.params, Infinity, priorLogProb,
+                rng, current, currentParams, Infinity, priorLogProb,
             );
         } else if (moveType === 'alignNodeFull') {
             outcome = await tryAlignNode(
-                rng, current, config.params, Infinity, priorLogProb,
+                rng, current, currentParams, Infinity, priorLogProb,
             );
         } else if (moveType === 'pruneGraftAlign') {
             outcome = await tryPruneGraftMove(
-                rng, current, config.params, config.bandWidth, true, priorLogProb, false, terms, currentExtra,
+                rng, current, currentParams, config.bandWidth, true, priorLogProb, false, terms, currentExtra,
             );
         } else if (moveType === 'pruneGraft') {
             outcome = await tryPruneGraftMove(
-                rng, current, config.params, config.bandWidth, false, priorLogProb, false, terms, currentExtra,
+                rng, current, currentParams, config.bandWidth, false, priorLogProb, false, terms, currentExtra,
             );
         } else if (moveType === 'nniAlign') {
             outcome = await tryPruneGraftMove(
-                rng, current, config.params, config.bandWidth, true, priorLogProb, true, terms, currentExtra,
+                rng, current, currentParams, config.bandWidth, true, priorLogProb, true, terms, currentExtra,
             );
         } else if (moveType === 'nni') {
             outcome = await tryPruneGraftMove(
-                rng, current, config.params, config.bandWidth, false, priorLogProb, true, terms, currentExtra,
+                rng, current, currentParams, config.bandWidth, false, priorLogProb, true, terms, currentExtra,
             );
         } else if (moveType === 'treeScale') {
             const { h_prime, logHastingsRatio: hr } = TreeScaling(rng, current, logScaleBound);
@@ -1077,8 +1101,25 @@ export async function runMCMC(
             // registered term defined `onHistoryProposed`).  Assignment
             // BEFORE the prior refresh below so the new `currentPrior` reads
             // the post-patch extra.
+            //
+            // F5.5 Phase 3a: when any term defines `paramsOverlay`, the patch
+            // MIGHT have touched a parameter-owning slot — reassemble
+            // `currentParams` and rebuild `logLikelihood` (the closure on
+            // `evalLL` sees the new factory via the `let` binding).  Object-
+            // identity compare on the assembled result skips the rebuild
+            // when the overlay produced the same params object (e.g. the
+            // patch only changed slots no `paramsOverlay` reads).
             if (outcome.proposedExtra !== undefined) {
                 currentExtra = outcome.proposedExtra;
+                if (hasParamsOverlay) {
+                    const reassembled = assembleParams(
+                        { history: current, extra: currentExtra }, config.params, terms,
+                    );
+                    if (reassembled !== currentParams) {
+                        currentParams = reassembled;
+                        logLikelihood = makeTKFLogLikelihood(currentParams);
+                    }
+                }
             }
             // TS/BS update {LL, prior} inline above.  AS/PGA/PG: refresh
             // both caches here.
