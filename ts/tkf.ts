@@ -1,6 +1,6 @@
 
 import { Integer, Real, Util, logSumExp, log1mexp, logAddExp, RandomNumberGenerator } from "./mathutil";
-import { RateMatrix } from "./submat";
+import { RateMatrix, DenseRateMatrix } from "./submat";
 import { PairHMM, PairHMMStateType, StateIndex, StateTransitionMatrix, EmissionFunction, StateTypeFunction } from './hmm';
 import { SmidePairHMM, SmideStateIndex } from "./smide";
 import { Alphabet, SymIndex } from "./sequence";
@@ -66,6 +66,150 @@ export type TKF92Params = {
      *  `temperatureSub` overrides this). */
     temperature?: Real;
 };
+
+// ============================================================================
+// F5.5 Phase 3a (refactored) — canonical sampled-parameter slot registry.
+//
+// `TKF92_SLOT_SPECS` is the public contract: a `LogTargetTerm` whose
+// `stateSchema` declares one of these slot names tells `tkf92ParamsFromState`
+// (below) how to fold the slot's value into `TKF92Params` at chain-evaluation
+// time.  The registry replaces the `paramsOverlay` term-method (deleted) and
+// the `assembleParams` reduce-walk: slot-fold logic lives here, not on terms.
+//
+// Pros over the deleted paramsOverlay:
+//   - Slot ownership detectable at chain start (one term per canonical slot).
+//   - Kind validation: registry encodes `kind`; mismatched stateSchema
+//     declarations are flagged at chain start.
+//   - Discoverable for external plugin authors writing terms.
+//   - Self-documenting (the `doc` field).
+//
+// Cost: TKF92 takes responsibility for hardcoding which slot names it
+// consumes.  Other data models (future codon, CAT) bring their own
+// registries; the runner is model-agnostic, calls whichever model's
+// `*ParamsFromState` matches its `evalLL` builder.
+//
+// Structural slot bag — equal to `Map<string, StateSlot>` from priors.ts
+// (inlined to break the tkf ⇄ priors import cycle).
+type SlotBag = Map<string, { kind: string; value: unknown }>;
+
+/** Spec for a canonical TKF92 parameter slot.  `kind` is the StateSlot kind
+ *  the term must declare on its `stateSchema`; `doc` is the human-readable
+ *  explanation surfaced in the slot-registry. */
+export interface TKF92SlotSpec {
+    kind: string;
+    doc: string;
+}
+
+/** The canonical TKF92 parameter slots a `LogTargetTerm` may own.  When a
+ *  term lists one of these slot names in its `stateSchema` and the slot is
+ *  present in `state.extra`, {@link tkf92ParamsFromState} folds the slot's
+ *  value into the assembled `TKF92Params`.  Plug-in term authors should
+ *  reference these slot names verbatim (or import the keys via
+ *  `keyof typeof TKF92_SLOT_SPECS` for typo safety). */
+export const TKF92_SLOT_SPECS = {
+    'indel.multiplier': {
+        kind: 'RealArray',
+        doc: 'Length-1 scalar multiplier on `indel.lambda` and `indel.mu`.  Value `[1]` is the identity.',
+    },
+    'gtr.exchangeabilities': {
+        kind: 'RealArray',
+        doc: 'GTR symmetric exchangeability rates, flattened upper-triangular for alphabet size k.  Length k(k-1)/2.  MUST be paired with `gtr.frequencies` — present alone throws.',
+    },
+    'gtr.frequencies': {
+        kind: 'RealArray',
+        doc: 'GTR equilibrium base frequencies, length k.  Should sum to 1 (not enforced — caller responsibility).  MUST be paired with `gtr.exchangeabilities`.',
+    },
+} as const satisfies Record<string, TKF92SlotSpec>;
+
+/** Type of a canonical TKF92 slot name; useful for term authors who want
+ *  `slotName: TKF92SlotName` typo safety. */
+export type TKF92SlotName = keyof typeof TKF92_SLOT_SPECS;
+
+/** Build a GTR Q matrix from exchangeabilities (length k(k-1)/2) and
+ *  frequencies (length k), inheriting the alphabet mapping from
+ *  `baseSub`.  Symmetric: Q[i][j] = exch[(i,j)] * pi[j] for i != j;
+ *  diagonal is set by row-sum.  Returns a fresh DenseRateMatrix. */
+function buildGtrRateMatrix(
+    exchangeabilities: Real[],
+    frequencies: Real[],
+    baseSub: RateMatrix,
+): DenseRateMatrix {
+    const mapping = baseSub.getAlphabetMapping();
+    const k = mapping.observedAlph.length;
+    const expectedLen = (k * (k - 1)) / 2;
+    if (exchangeabilities.length !== expectedLen) {
+        throw new Error(
+            `gtr.exchangeabilities: expected length ${expectedLen} for alphabet size ${k}, got ${exchangeabilities.length}`,
+        );
+    }
+    if (frequencies.length !== k) {
+        throw new Error(
+            `gtr.frequencies: expected length ${k} for alphabet size ${k}, got ${frequencies.length}`,
+        );
+    }
+    const Q = new DenseRateMatrix(mapping, frequencies);
+    let idx = 0;
+    for (let i = 0; i < k; i++) {
+        for (let j = i + 1; j < k; j++) {
+            const e = exchangeabilities[idx++];
+            Q.setRate(i, j, e * frequencies[j]);
+            Q.setRate(j, i, e * frequencies[i]);
+        }
+    }
+    Q.setNegativeDiagonal();
+    return Q;
+}
+
+/** Fold canonical TKF92 slots from `extra` into `baseParams`.  Returns
+ *  `baseParams` by identity (zero-cost fast path) when no canonical slot is
+ *  present — the legacy chain pays no extra cost.  When a canonical slot is
+ *  present its value is woven into the returned struct via a fresh object.
+ *
+ *  Slot semantics (must agree with `TKF92_SLOT_SPECS`):
+ *
+ *  - `indel.multiplier` (`[m]`): scale `indel.lambda` and `indel.mu` by `m`.
+ *    Skipped when `m == 1` for object-identity preservation.
+ *
+ *  - `gtr.exchangeabilities` + `gtr.frequencies` (both required, paired):
+ *    rebuild the substitution rate matrix Q as the GTR form
+ *    `Q[i][j] = exch[(i,j)] * pi[j]` for i ≠ j, diagonal by row-sum.
+ *
+ *  Throws if a canonical slot is present with the wrong shape (e.g.
+ *  exchangeabilities and frequencies whose lengths disagree with the
+ *  alphabet), or if a paired slot is missing its mate. */
+export function tkf92ParamsFromState(
+    extra: SlotBag,
+    baseParams: TKF92Params,
+): TKF92Params {
+    let p = baseParams;
+
+    const mSlot = extra.get('indel.multiplier');
+    if (mSlot) {
+        const m = (mSlot.value as Real[])[0];
+        if (m !== 1) {
+            p = { ...p, indel: { ...p.indel, lambda: p.indel.lambda * m, mu: p.indel.mu * m } };
+        }
+    }
+
+    const xchSlot = extra.get('gtr.exchangeabilities');
+    const freqSlot = extra.get('gtr.frequencies');
+    if (xchSlot && freqSlot) {
+        const Q = buildGtrRateMatrix(
+            xchSlot.value as Real[],
+            freqSlot.value as Real[],
+            baseParams.sub,
+        );
+        p = { ...p, sub: Q };
+    } else if (xchSlot || freqSlot) {
+        throw new Error(
+            'GTR canonical slot present without its mate: ' +
+            (xchSlot ? '`gtr.exchangeabilities` present without `gtr.frequencies`' :
+                       '`gtr.frequencies` present without `gtr.exchangeabilities`'),
+        );
+    }
+
+    return p;
+}
 
 /** Resolves the effective substitution-side temperature from a TKF92Params
  *  object: prefers `temperatureSub`, falls back to `temperature`, else 1. */

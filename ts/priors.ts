@@ -31,7 +31,7 @@
 import { Integer, Real, RandomNumberGenerator } from './mathutil';
 import { Tree, BranchLengthMap, BranchKey } from './tree';
 import { History } from './history';
-import { TKF92Params } from './tkf';
+// TKF92Params import was needed by the deleted paramsOverlay method.
 
 // ============================================================================
 // Tree constraints
@@ -272,25 +272,15 @@ export interface LogTargetTerm {
         rng: RandomNumberGenerator,
     ): { extraPatch: Map<string, StateSlot>; logHR: Real };
 
-    /** Optional: overlay sampled-state slots onto the model parameters before
-     *  the data likelihood is evaluated.  Terms that own parameter components
-     *  (GTR Dirichlet exchangeabilities + frequencies; iid Γ rate categories;
-     *  indel rate priors; codon ω; …) implement this to fold their `extra`
-     *  slots into the TKF92Params struct.  Called by the runner each time
-     *  `extra` may have changed (init + after every accepted move that
-     *  returned a `proposedExtra`).
-     *
-     *  Pure: `(state, baseParams) → newParams`.  The returned object is
-     *  treated by reference for change-detection — to signal "no change",
-     *  return `baseParams` unchanged (object identity).  Otherwise return a
-     *  fresh object with the overlaid fields.  When multiple terms define
-     *  `paramsOverlay`, the runner calls them in registration order so each
-     *  later term sees earlier terms' contributions; conflicts on the same
-     *  field are last-writer-wins (terms must coordinate on slot ownership).
-     *
-     *  Until any term defines this method, the runner short-circuits the
-     *  assembly step entirely — zero overhead for legacy chains. */
-    paramsOverlay?(state: ChainState, baseParams: TKF92Params): TKF92Params;
+    // F5.5 Phase 3a was originally a `paramsOverlay?(state, baseParams) →
+    // TKF92Params` method on this interface; it was refactored OUT in favour
+    // of the model-specific slot registry in `ts/tkf.ts: TKF92_SLOT_SPECS`
+    // and the reader `tkf92ParamsFromState`.  Terms that own sampled
+    // parameters now just declare canonical slot names in their
+    // `stateSchema`; the data-likelihood factory reads those slots directly.
+    // The change eliminates the order-dependent last-writer-wins semantics
+    // of paramsOverlay and the object-identity short-circuit contract —
+    // see `validateCanonicalSlotOwnership` below for the chain-start check.
 }
 
 // ============================================================================
@@ -341,29 +331,56 @@ export function termLogProbDelta(
  * every existing term (all of which leave `onHistoryProposed` undefined):
  * `logHR = 0`, `extra` unchanged.
  */
-/** True when at least one term defines `paramsOverlay`.  Used by the runner
- *  to short-circuit `assembleParams` (and the evalLL rebuild it triggers)
- *  for legacy chains where no term owns TKF92Params slots — zero overhead
- *  in the common case. */
-export function anyParamsOverlay(terms: LogTargetTerm[]): boolean {
-    for (const t of terms) if (t.paramsOverlay) return true;
-    return false;
-}
-
-/** Walk `terms` in registration order, applying each one's `paramsOverlay`
- *  (when defined) to assemble the current TKF92Params.  Returns
- *  `baseParams` unchanged (object identity) when no term overlays — which
- *  the runner uses to skip the evalLL rebuild. */
-export function assembleParams(
-    state: ChainState,
-    baseParams: TKF92Params,
+/** F5.5 Phase 3a (registry version) — chain-start validation that no two
+ *  registered terms claim ownership of the same canonical parameter slot,
+ *  and that each canonical-slot `stateSchema` declaration agrees with the
+ *  registry's expected `kind`.  Catches the order-dependence footgun that
+ *  the deleted `paramsOverlay` had no way to detect.
+ *
+ *  `registry` is model-specific: pass `TKF92_SLOT_SPECS` from `ts/tkf.ts`
+ *  when running a TKF92 chain.  Future models bring their own registries.
+ *  Private slots (declared on a `stateSchema` but absent from `registry`)
+ *  are ignored — they're the term's private state and don't conflict.
+ *
+ *  Throws an `Error` on violation; returns void otherwise. */
+export function validateCanonicalSlotOwnership(
     terms: LogTargetTerm[],
-): TKF92Params {
-    let current = baseParams;
-    for (const t of terms) {
-        if (t.paramsOverlay) current = t.paramsOverlay(state, current);
+    registry: Record<string, { kind: string; doc: string }>,
+): void {
+    const producers = new Map<string, string[]>(); // canonical slot → list of term names
+    const kindMismatches: { term: string; slot: string; declaredKind: string; canonicalKind: string }[] = [];
+    for (const term of terms) {
+        for (const entry of term.stateSchema) {
+            const canonical = registry[entry.slotName];
+            if (canonical === undefined) continue; // private slot, ignore
+            if (!producers.has(entry.slotName)) producers.set(entry.slotName, []);
+            producers.get(entry.slotName)!.push(term.name);
+            if (entry.kind !== canonical.kind) {
+                kindMismatches.push({
+                    term: term.name, slot: entry.slotName,
+                    declaredKind: entry.kind, canonicalKind: canonical.kind,
+                });
+            }
+        }
     }
-    return current;
+    const errs: string[] = [];
+    for (const m of kindMismatches) {
+        errs.push(
+            `Term '${m.term}' declares canonical slot '${m.slot}' with kind '${m.declaredKind}', ` +
+            `but the registry says kind '${m.canonicalKind}'.`,
+        );
+    }
+    for (const [slot, owners] of producers) {
+        if (owners.length > 1) {
+            errs.push(
+                `Canonical slot '${slot}' is claimed by multiple terms (${owners.join(', ')}) — ` +
+                `at most one term may own any given canonical slot.  Reconcile the term registrations.`,
+            );
+        }
+    }
+    if (errs.length > 0) {
+        throw new Error(`validateCanonicalSlotOwnership failed:\n  - ${errs.join('\n  - ')}`);
+    }
 }
 
 export function applyHistoryProposedHooks(
