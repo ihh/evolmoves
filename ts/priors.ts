@@ -31,6 +31,7 @@
 import { Integer, Real, RandomNumberGenerator } from './mathutil';
 import { Tree, BranchLengthMap, BranchKey } from './tree';
 import { History } from './history';
+import { TKF92Params } from './tkf';
 
 // ============================================================================
 // Tree constraints
@@ -265,6 +266,26 @@ export interface LogTargetTerm {
         proposedHistory: History,
         rng: RandomNumberGenerator,
     ): { extraPatch: Map<string, StateSlot>; logHR: Real };
+
+    /** Optional: overlay sampled-state slots onto the model parameters before
+     *  the data likelihood is evaluated.  Terms that own parameter components
+     *  (GTR Dirichlet exchangeabilities + frequencies; iid Γ rate categories;
+     *  indel rate priors; codon ω; …) implement this to fold their `extra`
+     *  slots into the TKF92Params struct.  Called by the runner each time
+     *  `extra` may have changed (init + after every accepted move that
+     *  returned a `proposedExtra`).
+     *
+     *  Pure: `(state, baseParams) → newParams`.  The returned object is
+     *  treated by reference for change-detection — to signal "no change",
+     *  return `baseParams` unchanged (object identity).  Otherwise return a
+     *  fresh object with the overlaid fields.  When multiple terms define
+     *  `paramsOverlay`, the runner calls them in registration order so each
+     *  later term sees earlier terms' contributions; conflicts on the same
+     *  field are last-writer-wins (terms must coordinate on slot ownership).
+     *
+     *  Until any term defines this method, the runner short-circuits the
+     *  assembly step entirely — zero overhead for legacy chains. */
+    paramsOverlay?(state: ChainState, baseParams: TKF92Params): TKF92Params;
 }
 
 // ============================================================================
@@ -315,6 +336,31 @@ export function termLogProbDelta(
  * every existing term (all of which leave `onHistoryProposed` undefined):
  * `logHR = 0`, `extra` unchanged.
  */
+/** True when at least one term defines `paramsOverlay`.  Used by the runner
+ *  to short-circuit `assembleParams` (and the evalLL rebuild it triggers)
+ *  for legacy chains where no term owns TKF92Params slots — zero overhead
+ *  in the common case. */
+export function anyParamsOverlay(terms: LogTargetTerm[]): boolean {
+    for (const t of terms) if (t.paramsOverlay) return true;
+    return false;
+}
+
+/** Walk `terms` in registration order, applying each one's `paramsOverlay`
+ *  (when defined) to assemble the current TKF92Params.  Returns
+ *  `baseParams` unchanged (object identity) when no term overlays — which
+ *  the runner uses to skip the evalLL rebuild. */
+export function assembleParams(
+    state: ChainState,
+    baseParams: TKF92Params,
+    terms: LogTargetTerm[],
+): TKF92Params {
+    let current = baseParams;
+    for (const t of terms) {
+        if (t.paramsOverlay) current = t.paramsOverlay(state, current);
+    }
+    return current;
+}
+
 export function applyHistoryProposedHooks(
     terms: LogTargetTerm[],
     oldState: ChainState,
