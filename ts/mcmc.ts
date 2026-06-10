@@ -1,4 +1,4 @@
-import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle, logSumExp, Util } from "./mathutil";
+import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle, logSumExp, safeLogSub, Util } from "./mathutil";
 import { PairwiseAlignment } from "./pairalign";
 import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, BranchLength, GetTreeNodes, makeBranchKey, serializeBranchKey, degree  } from "./tree";
 import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
@@ -357,7 +357,11 @@ export function logSampledPathsProb(
     const seqLenAncestor = history.seqLen.get(ancestor)!;
     const seqLenDescendant = history.seqLen.get(descendant)!;
 
-    logProb += logPathTransProb(jointHMM, statePath) - logPairAlignGapProb(jointHMM, alignment, seqLenAncestor, seqLenDescendant);
+    // safeLogSub: a path/alignment whose probabilities both underflow to log -inf
+    // (very large/small branch lengths) yields -inf (zero-prob -> M-H rejects),
+    // not (-inf)-(-inf)=NaN.  A genuine NaN summand still propagates to the guard.
+    logProb += safeLogSub(logPathTransProb(jointHMM, statePath),
+                          logPairAlignGapProb(jointHMM, alignment, seqLenAncestor, seqLenDescendant));
   }
 
   if (Number.isNaN(logProb)) {
@@ -544,7 +548,7 @@ export function logSampledMidpointPathProb(
   // formula avoids the degeneracy: a path with zero transition
   // probability returns −∞, which the M-H accept test correctly
   // auto-rejects.
-  const result = logPathProb_1 - logForwardLikelihood;
+  const result = safeLogSub(logPathProb_1, logForwardLikelihood);
   // Diagnostic-only intermediates (kept around for the NaN-path error
   // dump below in case `result` is NaN from logForwardLikelihood being
   // NaN — which IS a kernel bug worth reporting).
@@ -1236,10 +1240,23 @@ export async function PruneGraft(
       const logTarget = makeTKFLogLikelihood(params);
       const logTargetHistory = await logTarget(history);
       const logTargetHistoryPrime = await logTarget(h_prime);
-      logHastingsRatio =
-        (log_h2 - log_h1)
-        + (logProbSampledPathsPrime - logProbSampledPaths)
-        + (logTargetHistoryPrime - logTargetHistory);
+      // Forward-density underflow guard.  PruneGraft inserts a FRESH random
+      // midpoint (l_lm = u*l_ln, u from rng); when u lands ~0/1 the split sub-
+      // branch is near-zero and the triad-HMM path density underflows to log
+      // -Infinity (the same mode documented in logSampledMidpointPathProb).  A
+      // forward proposal with numerically-zero density is degenerate (measure-
+      // ~0), so reject it (logHR = -Infinity).  The guard is targeted at the
+      // FORWARD components (log_h1 = midpoint density, logProbSampledPaths =
+      // source path-set lift) so a NaN originating in the TARGET likelihood
+      // still surfaces loudly as a real kernel bug rather than being masked.
+      if (!Number.isFinite(log_h1) || !Number.isFinite(logProbSampledPaths)) {
+        logHastingsRatio = -Infinity;
+      } else {
+        logHastingsRatio =
+          (log_h2 - log_h1)
+          + (logProbSampledPathsPrime - logProbSampledPaths)
+          + (logTargetHistoryPrime - logTargetHistory);
+      }
       breakdown = {
         logProb_h1: log_h1,
         logProb_h2: log_h2,
@@ -1561,6 +1578,20 @@ export async function AlignSubtree(
                         + logTargetHistoryPrime
                         - logTargetHistory;
 
+  // Forward-density underflow guard (defense-in-depth, matching PruneGraft /
+  // PruneGraftAlign).  The rewind's SplitAndAlign calls sample triad-HMM midpoint
+  // splits; these underflow to log -Infinity when a split sub-branch is near-zero
+  // -- here not from a fresh random midpoint (AlignSubtree re-splits at the
+  // recorded ell_lm) but from a genuinely short real branch (BranchSlide /
+  // TreeScale) re-split against a freshly-rebuilt path that forces an indel onto
+  // it.  If the FORWARD proposal density is non-finite -- any rewind iteration's
+  // h_1 (=> sumLog_h_1) or the forward SamplePaths lift -- the proposal is
+  // degenerate (measure-~0) and is rejected (logHR = -Infinity).  A NaN from the
+  // TARGET likelihood is deliberately NOT caught here so it still surfaces loudly.
+  if (!Number.isFinite(sumLog_h_1) || !Number.isFinite(logProbSampledPathsFwd)) {
+    logHastingsRatio = -Infinity;
+  }
+
   // Auxiliary records for the diagnostic: subtree choice + leaf ordering +
   // initial ψ paths + per-iter sub-move records.
   const subtreeBranchesArr = [...subtreeToRealign].sort((a, b) => a - b).map(serializeBranchKey);
@@ -1666,10 +1697,17 @@ export async function PruneGraftAlign(
   const logProbSampledPathsPrime = logSampledPathsProb(tempTreePrime, l, h_prime, proposedPaths, params);
   const logTarget = makeTKFLogLikelihood(params);
   const logTargetRatio = (await logTarget(h_prime)) - (await logTarget(history));
+  // Forward-density underflow guard (see PruneGraft): PGA inserts the same
+  // fresh random midpoint (l_lm = u*l_ln) via SplitAndAlign, so logProbSplit
+  // (the forward midpoint + AlignNodes density) can underflow to log -Infinity
+  // at a near-zero split sub-branch.  Reject the degenerate forward proposal;
+  // a NaN from the target likelihood still surfaces loudly.
   const logHastingsRatio =
-    (logProbSplitPrime - logProbSplit)
-    + (logProbSampledPathsPrime - logProbSampledPaths)
-    + logTargetRatio;
+    (!Number.isFinite(logProbSplit) || !Number.isFinite(logProbSampledPaths))
+      ? -Infinity
+      : (logProbSplitPrime - logProbSplit)
+        + (logProbSampledPathsPrime - logProbSampledPaths)
+        + logTargetRatio;
   return [h_prime, logHastingsRatio];
 }
 

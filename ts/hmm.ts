@@ -1,6 +1,6 @@
 import { Integer, Real, RandomNumberGenerator, Util } from './mathutil'
 import { Alphabet, SymIndex, SeqPos, SeqLen } from './sequence';
-import { hypergeom2F1, logHypergeom2F1, logSumExp } from './mathutil';
+import { hypergeom2F1, logHypergeom2F1, logSumExp, safeLogSub } from './mathutil';
 import { PairwiseAlignment } from './pairalign';
 import { LogProfile } from './felsenstein';
 export type { LogProfile } from './felsenstein';
@@ -581,7 +581,7 @@ export function AlignTraceback(
   path.push(...GapTraceback(rng, hmm, matchState, matchState, insertState, deleteState, finalGapX, finalGapY));
   path.push(endState);
 
-  const logPathPostProb = logPathTransProb(hmm, path) - logPairAlignGapProb(hmm, pairwise, lenX, lenY);
+  const logPathPostProb = safeLogSub(logPathTransProb(hmm, path), logPairAlignGapProb(hmm, pairwise, lenX, lenY));
 
   return [path, logPathPostProb];
 }
