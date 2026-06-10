@@ -149,6 +149,8 @@ program.command('mcmc', { isDefault: true })
 
     // Move weights
     .option('--weight-align <w>', 'Weight for subtree realignment moves', '5')
+    .option('--weight-branch <w>', 'Weight for single-branch (Holmes-Bruno) realignment moves', '3')
+    .option('--weight-node <w>', 'Weight for node-centred (Redelings-Suchard 3-branch) realignment moves', '3')
     .option('--weight-spra <w>', 'Weight for subtree prune-regraft with alignment (SPRA) moves', '1')
     .option('--weight-spr <w>', 'Weight for subtree prune-regraft (SPR) moves', '1')
     .option('--weight-scale <w>', 'Weight for tree-scaling moves', '2')
@@ -180,6 +182,8 @@ program.command('mcmc', { isDefault: true })
 
         const moveWeights: MCMCMoveWeights = {
             alignSubtree: parseFloat(opts.weightAlign),
+            alignBranch: parseFloat(opts.weightBranch),
+            alignNode: parseFloat(opts.weightNode),
             pruneGraftAlign: parseFloat(opts.weightSpra),
             pruneGraft: parseFloat(opts.weightSpr),
             treeScale: parseFloat(opts.weightScale),
@@ -323,6 +327,8 @@ program.command('mcmc', { isDefault: true })
             process.stderr.write('\nAcceptance rates:\n');
             const moveNames: [keyof typeof result.acceptanceCounts, string][] = [
                 ['alignSubtree', 'Subtree realignment'],
+                ['alignBranch', 'Branch realignment (Holmes-Bruno)'],
+                ['alignNode', 'Node realignment (Redelings-Suchard)'],
                 ['pruneGraftAlign', 'SPRA (prune-regraft+align)'],
                 ['pruneGraft', 'SPR (prune-regraft)'],
                 ['nniAlign', 'NNIA (NNI+align)'],
