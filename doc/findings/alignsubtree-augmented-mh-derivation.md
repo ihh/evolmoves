@@ -112,9 +112,17 @@ node off the last leaf's root-spine has already been removed:
   **merged out** during the peel of its own subtree: popping a child of `n` makes
   `n` the parent `m` of a STD step, whose merge `(l,n),(n,q)→(l,q)` deletes `n`.
 So when the last leaf `x` is popped, its parent has no surviving `\nodeset'`-child
-other than `x` ⇒ `|\sibs|=0` ⇒ DEG. (This relies on `\tree'` being a proper binary
-subtree, i.e. no degree-2 `\nodeset'` internal nodes — which `\samplesubtree`
-produces; it should be stated as a precondition.)
+other than `x` ⇒ `|\sibs|=0` ⇒ DEG.
+
+**Correction (independent review, supersedes an earlier mis-statement here):** the
+argument does NOT need a "proper binary subtree / no degree-2 internal node"
+precondition — that is *false* of `\samplesubtree`, which takes the vertex-induced
+subgraph (`SubtreeBranches`: both endpoints in `\nodeset'`) and so routinely yields
+degree-2 internal `\tree'` nodes (e.g. an induced path `L1–A–B–L3`). The correct
+lemma is: **`\leafset'` contains only genuine degree-1 `\tree'`-leaves, so a degree-2
+internal node is never peeled**; it therefore never supplies a sibling to a popped
+leaf (its single child's pop is itself DEG), and the DEG-first conclusion holds with
+no binary-subtree assumption.
 
 *(2) The replay chain covers every `\tree'` branch exactly once.* `\alignsubtreerewind`
 processes `\splits` in **reverse**, i.e. it is the exact inverse of the peel. Each
@@ -123,7 +131,10 @@ further. In reverse, those later steps are undone **first** (re-splitting whatev
 they merged), so `(l,n)` is restored to `\history'`/`\pathset'` before the step that
 splits it runs — hence `\pathset'_{ln}` is always populated. The DEG-first step (1)
 seeds the chain with the first `(m,x)` that needs no prerequisite. So the replay
-visits each `\tree'` branch exactly once, building all of `φ`.
+visits each **peeled** branch exactly once, building all of `φ`. (Un-peeled spine
+branches are covered zero times; their path densities appear identically in `p_1`
+and `p_2` and cancel — so it is "every *peeled* branch once," not literally every
+`\tree'` branch.)
 
 A worked 3-/4-leaf trace should still be added to the spec prose to make this legible.
 
