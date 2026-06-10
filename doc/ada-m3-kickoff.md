@@ -20,38 +20,41 @@ So we are redoing the M3 hyperparameter screen from scratch on the FIXED harness
 ## The screen
 `design.ts` now has **9 PB factors**: `wAlign wBranch wNode wPGA wPG wTS subExp band logScl`
 (branchSlide is the fixed pivot; PB-12 leaves 2 phantom columns for the noise floor).
-Figure of merit = **ESS_LL / sec** (penalises slow moves by cost). Lambda has already done
-**F-std** and **F-easy** and is now running **F-hard** — so you only need **F-big** (the
-8-leaf fixture, the slowest, which is why it's yours).
+Figure of merit = **ESS_LL / sec** (penalises slow moves by cost). Lambda is doing **F-std**
+and **F-easy**; you take the two slower fixtures **F-hard** and **F-big**. (Lambda will work
+the band-width / local-envelope / unbanded-Gibbs-move axes, not the remaining fixtures —
+no duplication.)
 
-## Your job: Stage-1 on F-big (8-leaf)
+## Your job: Stage-1 on F-hard + F-big
 1. `git pull origin main` then `npm install` if needed.
 2. **Clear stale broken-harness checkpoints** (critical — they hold 0-sample garbage):
    `rm -rf /tmp/evolmoves-m3 /tmp/recovery-ckpt-m3-*`
-3. Run CPU-only (clean ESS/sec timing — keep the box dedicated):
+3. Run CPU-only (clean ESS/sec timing), one at a time so each owns the box:
    ```
-   DISABLE_WGSL=1 npx tsx ts/experiments/benchmarks/m3/run-screen.ts stage1 /tmp/evolmoves-m3/stage1-F-big F-big > /tmp/m3-ada-Fbig.log 2>&1
+   DISABLE_WGSL=1 npx tsx ts/experiments/benchmarks/m3/run-screen.ts stage1 /tmp/evolmoves-m3/stage1-F-hard F-hard > /tmp/m3-ada-Fhard.log 2>&1
+   DISABLE_WGSL=1 npx tsx ts/experiments/benchmarks/m3/run-screen.ts stage1 /tmp/evolmoves-m3/stage1-F-big  F-big  > /tmp/m3-ada-Fbig.log  2>&1
    ```
-   12 PB points × ~10 min (F-big is 8-leaf, the slowest). Resumable: results.json skips done points.
+   Each = 12 PB points × ~5–10 min (F-big is 8-leaf, slower). Resumable: results.json skips done points.
    **Do NOT run other CPU-heavy work during these** — the figure of merit is ESS/SEC, so
    contention corrupts the ranking. Keep the box dedicated.
 4. After each finishes, land the outputs in the repo for aggregation:
    ```
-   mkdir -p doc/findings/m3-data/stage1-redo/F-big
-   cp /tmp/evolmoves-m3/stage1-F-big/{summary.md,effects.json,results.json} doc/findings/m3-data/stage1-redo/F-big/
+   mkdir -p doc/findings/m3-data/stage1-redo/F-hard doc/findings/m3-data/stage1-redo/F-big
+   cp /tmp/evolmoves-m3/stage1-F-hard/{summary.md,effects.json,results.json} doc/findings/m3-data/stage1-redo/F-hard/
+   cp /tmp/evolmoves-m3/stage1-F-big/{summary.md,effects.json,results.json}   doc/findings/m3-data/stage1-redo/F-big/
    git add doc/findings/m3-data/stage1-redo/
    git pull --rebase origin main    # Lambda is also pushing; files don't overlap so rebase is trivial
-   git commit -m "M3 redo Stage-1 effects: F-big (Ada) [ada]"
+   git commit -m "M3 redo Stage-1 effects: F-hard + F-big (Ada) [ada]"
    git push origin main
    ```
-5. Paste the F-big `summary.md`'s **"Survivors"** line + the marginal-effects table back, so we
+5. Paste each `summary.md`'s **"Survivors"** line + the marginal-effects table back, so we
    pick survivors that are robust across F-easy/std/hard/big before Stage 2.
 
    Heads-up from the F-std/F-easy results: the effects are strongly **regime-dependent** —
    `wBranch` (alignBranch) is the #1 lever at F-std (SNR 4.25) but inert at F-easy (0.02),
-   while `subExp` is robust-negative (smaller subtrees mix better) in both. F-big is the
-   large-tree (8-leaf) regime; we especially want to see whether `wBranch` and the
-   topology/SPR weights behave differently with more taxa.
+   while `subExp` is robust-negative (smaller subtrees mix better) in both. F-hard is the
+   high-divergence regime (expect `wBranch` to matter even more); F-big is the large-tree
+   (8-leaf) regime (does the topology/SPR balance shift with more taxa?).
 
 ## Gotchas
 - Never `tail`/`head` the long runs — redirect to a `.log` and Read/grep it.
