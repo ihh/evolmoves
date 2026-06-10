@@ -73,6 +73,8 @@ export type MoveType =
     | 'alignSubtree'
     | 'alignBranch'
     | 'alignNode'
+    | 'alignBranchFull'
+    | 'alignNodeFull'
     | 'pruneGraftAlign'
     | 'pruneGraft'
     | 'nniAlign'
@@ -100,6 +102,15 @@ export interface MCMCConfig {
          *  and jointly resample its three incident pairwise alignments via the
          *  AlignSubtree kernel.  Default 0. */
         alignNode?: number;
+        /** Like `alignBranch` but ALWAYS uses the full (unbanded) envelope,
+         *  regardless of the config's `bandWidth`.  The single-branch move is
+         *  Gibbs, so at full envelope it accepts ~100% (vs banded, where the
+         *  band breaks reversibility and costs acceptance) and resamples the
+         *  WHOLE alignment, not just a ±band excursion — perfect mixing per
+         *  move at O(L^2) cost.  Default 0. */
+        alignBranchFull?: number;
+        /** Like `alignNode` but ALWAYS full (unbanded) envelope.  Default 0. */
+        alignNodeFull?: number;
         pruneGraftAlign: number;
         pruneGraft: number;
         /** NNI with realignment — PGA restricted to i=l.  Default 0. */
@@ -269,6 +280,8 @@ export interface MCMCResult {
         alignSubtree: { accepted: number; proposed: number };
         alignBranch: { accepted: number; proposed: number };
         alignNode: { accepted: number; proposed: number };
+        alignBranchFull: { accepted: number; proposed: number };
+        alignNodeFull: { accepted: number; proposed: number };
         pruneGraftAlign: { accepted: number; proposed: number };
         pruneGraft: { accepted: number; proposed: number };
         nniAlign: { accepted: number; proposed: number };
@@ -696,7 +709,8 @@ export async function runMCMC(
     const recordPerIter = config.recordPerIter ?? false;
     const recordSampled = config.recordSampledHistories ?? !(config.skipSampledHistoriesStorage ?? false);
     const wallByMove = new Map<string, MoveWallStats>(
-        (['alignSubtree', 'alignBranch', 'alignNode', 'pruneGraftAlign', 'pruneGraft',
+        (['alignSubtree', 'alignBranch', 'alignNode', 'alignBranchFull', 'alignNodeFull',
+          'pruneGraftAlign', 'pruneGraft',
           'nniAlign', 'nni', 'treeScale', 'branchSlide'] as const)
             .map((k) => [k, { sumMs: 0, sumMsSq: 0, count: 0 }]),
     );
@@ -711,6 +725,8 @@ export async function runMCMC(
             alignSubtree: { accepted: 0, proposed: 0 },
             alignBranch: { accepted: 0, proposed: 0 },
             alignNode: { accepted: 0, proposed: 0 },
+            alignBranchFull: { accepted: 0, proposed: 0 },
+            alignNodeFull: { accepted: 0, proposed: 0 },
             pruneGraftAlign: { accepted: 0, proposed: 0 },
             pruneGraft: { accepted: 0, proposed: 0 },
             nniAlign: { accepted: 0, proposed: 0 },
@@ -744,13 +760,15 @@ export async function runMCMC(
     const wAS = config.moveWeights.alignSubtree;
     const wAB = config.moveWeights.alignBranch ?? 0;
     const wAN = config.moveWeights.alignNode ?? 0;
+    const wABF = config.moveWeights.alignBranchFull ?? 0;
+    const wANF = config.moveWeights.alignNodeFull ?? 0;
     const wPGA = config.moveWeights.pruneGraftAlign;
     const wPG = config.moveWeights.pruneGraft;
     const wNNIA = config.moveWeights.nniAlign ?? 0;
     const wNNI = config.moveWeights.nni ?? 0;
     const wTS = config.moveWeights.treeScale ?? 0;
     const wBS = config.moveWeights.branchSlide ?? 0;
-    const totalWeight = wAS + wAB + wAN + wPGA + wPG + wNNIA + wNNI + wTS + wBS;
+    const totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTS + wBS;
     if (totalWeight <= 0) {
         throw new Error('runMCMC: at least one move weight must be > 0');
     }
@@ -797,6 +815,8 @@ export async function runMCMC(
         acc += wAS;   if (u < acc) return 'alignSubtree';
         acc += wAB;   if (u < acc) return 'alignBranch';
         acc += wAN;   if (u < acc) return 'alignNode';
+        acc += wABF;  if (u < acc) return 'alignBranchFull';
+        acc += wANF;  if (u < acc) return 'alignNodeFull';
         acc += wPGA;  if (u < acc) return 'pruneGraftAlign';
         acc += wPG;   if (u < acc) return 'pruneGraft';
         acc += wNNIA; if (u < acc) return 'nniAlign';
@@ -867,6 +887,17 @@ export async function runMCMC(
         } else if (moveType === 'alignNode') {
             outcome = await tryAlignNode(
                 rng, current, config.params, config.bandWidth, priorLogProb,
+            );
+        } else if (moveType === 'alignBranchFull') {
+            // Unbanded (full-envelope) Holmes-Bruno: forces Infinity regardless of
+            // config.bandWidth, so it's a true Gibbs move (~100% accept) that
+            // resamples the whole alignment, not just a +-band excursion.
+            outcome = await tryAlignBranch(
+                rng, current, config.params, Infinity, priorLogProb,
+            );
+        } else if (moveType === 'alignNodeFull') {
+            outcome = await tryAlignNode(
+                rng, current, config.params, Infinity, priorLogProb,
             );
         } else if (moveType === 'pruneGraftAlign') {
             outcome = await tryPruneGraftMove(
