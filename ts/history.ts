@@ -23,6 +23,14 @@ export type History = {
   nodeName: NodeNameMap;  // optional output key used by some formats to tie tree & alignment
   seqs: NodeSeqMap;
   seqLen: SeqLenMap; // Lengths of sequences for each Node
+  /** F1.6 — per-leaf static input data, keyed by annotation kind name
+   *  registered in `LEAF_ANNOTATION_SPECS` (e.g. `'phylogeography.deme'`,
+   *  `'sampling.date'`, `'trait.location'`).  Inner map keys are leaf
+   *  `Node` ids; value types are kind-specific (validated against the
+   *  registry at chain start).  Plugins read; never written during the
+   *  chain.  Optional — chains that don't need annotation data leave it
+   *  unset and existing code paths are unaffected. */
+  leafAnnotations?: Map<string, Map<Node, unknown>>;
 };
 
 
