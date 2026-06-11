@@ -33,6 +33,9 @@ interface Exp {
 const EXPERIMENTS: Record<string, Exp> = {
     baseline:     { weights: LEAN, subExp: 0.2 },
     nni:          { weights: { ...LEAN, nniAlign: 2, nni: 2 }, subExp: 0.2 },
+    // Production config (this work): B's alignBranchFull alignment workhorse + the validated NNI
+    // topology fix + SPR.  The combined-config 12-leaf topology-recovery confirmation.
+    prod:         { weights: { alignSubtree: 0, alignBranch: 0, alignBranchFull: 4, alignNode: 0.5, pruneGraftAlign: 1, pruneGraft: 1, nniAlign: 2, nni: 2, treeScale: 1, branchSlide: 0.5 }, subExp: 0.2 },
     nniInstead:   { weights: { alignSubtree: 0.5, pruneGraftAlign: 0, pruneGraft: 0, nniAlign: 2, nni: 2, treeScale: 1.0, branchSlide: 0.5 }, subExp: 0.2 },
     singleBranch: { weights: { ...LEAN, alignSubtree: 3 }, subExp: 0.0 },
     mildSubTemper:  { weights: LEAN, subExp: 0.2, temperatures: { sub: DENSE, indel: DENSE.map(() => 1) }, swapInterval: 50, rungConcurrency: 5 },
