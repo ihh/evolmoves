@@ -1820,12 +1820,20 @@ export async function PruneGraftAlign(
  * Tree-scaling move: multiply every branch length by α = exp(U(−A, A)).
  * Kernel-side Hastings ratio is n·logα (n = #branches); the runner adds the
  * target ratio.  See LaTeX §"Tree scaling".
+ *
+ * F3.2 migration Stage B: returns the new branch lengths via
+ * `proposedBranchLengths` rather than mutating `h_prime.branchLength`.
+ * The runner assembles `h_prime` by wrapping the map in an extraPatch
+ * and reading via `branchLengthsFromState`.  `h_prime.branchLength` IS
+ * also populated (set to `proposedBranchLengths`) for backward compat
+ * with downstream code that hasn't migrated yet (Felsenstein +
+ * Pair-HMM read `history.branchLength.get(b)` directly).
  */
 export function TreeScaling(
     rng: RandomNumberGenerator,
     history: History,
     logScaleBound: number
-): { h_prime: History; logHastingsRatio: Real } {
+): { h_prime: History; proposedBranchLengths: BranchLengthMap; logHastingsRatio: Real } {
     const logAlpha = (rng() * 2 - 1) * logScaleBound;
     const alpha = Math.exp(logAlpha);
 
@@ -1842,7 +1850,7 @@ export function TreeScaling(
     const nBranches = history.tree.size;
     const logHastingsRatio = nBranches * logAlpha;
 
-    return { h_prime, logHastingsRatio };
+    return { h_prime, proposedBranchLengths: newBranchLengths, logHastingsRatio };
 }
 
 /**
@@ -1856,7 +1864,7 @@ export function TreeScaling(
 export function BranchSliding(
     rng: RandomNumberGenerator,
     history: History
-): { h_prime: History; logHastingsRatio: Real } | null {
+): { h_prime: History; proposedBranchLengths: BranchLengthMap; logHastingsRatio: Real } | null {
     const nodes = GetTreeNodes(history.tree);
     const internalNodes: Node[] = [];
     for (const n of nodes) {
@@ -1902,5 +1910,5 @@ export function BranchSliding(
         branchLength: newBranchLengths
     };
 
-    return { h_prime, logHastingsRatio: 0 };
+    return { h_prime, proposedBranchLengths: newBranchLengths, logHastingsRatio: 0 };
 }
