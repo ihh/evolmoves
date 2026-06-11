@@ -42,11 +42,31 @@ cache is ESS/sec-neutral here — see `diag-chain-throughput`).
 - Fixture-dependent (do NOT over-fit): treeScale (dominant+ at F-std, weak− at
   F-hard), wPG, wPGA, band-sign.
 
-## Implied Stage-2
+## F-big (8-leaf, Ada, banded) — and a treeScale caveat
 
-Heavy `alignBranchFull` + moderate `treeScale`, low node / expansion / alignSubtree,
-`band` small (24; irrelevant). Stage 2 reduces to a small grid over
-{wBranchFull × wTS} with the rest pinned low — a far smaller search than the banded
-screen implied.
+Ada's banded F-big screen (`m3-data/stage1-redo/F-big/`, 8 leaves) reinforces the
+picture AND adds one new signal:
+- subExp strongly negative (−6.5σ) and wNode negative (−1.5σ) — CONSISTENT (these
+  hold at every fixture, both designs).
+- The banded artifact REPEATS at 8 leaves: banded wBranch dead (0.9σ), band the
+  dominant positive driver (+3.6σ) — band-with-banded is too tight at the bigger
+  tree, exactly as at F-hard. An alignBranchFull F-big re-screen would kill it.
+- **NEW: treeScale is DEAD at 8 leaves** (0.01σ) — vs dominant-positive at F-std
+  (4-leaf, +4.9σ). treeScale's value FADES with tree size; its F-std prominence is
+  a small-tree effect that does NOT generalise to the production (8–12-leaf) regime.
 
-Data: `doc/findings/m3-data/stage1-bf/{F-std,F-hard}/`.
+## Implied next steps (updated for F-big)
+
+1. **Re-screen F-big with alignBranchFull** (Ada's is banded → artifact-prone). The
+   8-leaf fixture is the closest to the 12-leaf production target, so confirming
+   there that band dies, alignBranchFull is the consistent positive driver, and
+   treeScale stays dead is the highest-value validation.
+2. **Stage-2 anchored at production scale, not F-std.** The earlier
+   {wBranchFull × treeScale} grid over-weights treeScale, which is dead on bigger
+   trees. The robust production config is simply **alignBranchFull-heavy, everything
+   else low** (incl. treeScale); the grid mainly fine-tunes wBranchFull, treating
+   treeScale as a minor small-tree-only axis. Sweep at F-big (8-leaf) and F-holdout
+   (12-leaf).
+
+Data: `doc/findings/m3-data/stage1-bf/{F-std,F-hard}/`; banded F-big at
+`m3-data/stage1-redo/F-big/`.
