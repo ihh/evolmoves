@@ -3,203 +3,60 @@
 Status: draft. Companion docs: `jax-port.md`, `rust-port.md`. The algorithmic
 spec (`doc/tex/main.tex`) is the authoritative reference for everything below.
 
-## 0. Status snapshot (handoff)
+## 0. Status (2026-06-11)
 
-**Already landed on `claude/evaluate-mcmc-effectiveness-um2Ip`:**
-- `ts/rng.ts` — single seeded RNG used everywhere (LCG for parity with
-  existing fixtures; `mersenneTwisterRNG` for new statistical work).
-- `ts/mcmc-runner.ts` — silent `try {} catch {}` swallowers removed.
-  `MCMCConfig.strictMoves: true` re-throws move-kernel errors;
-  `MCMCConfig.burnIn` slices the trace; `MCMCTrace.errorCounts` and
-  `MCMCTrace.burnInRecords` are the new diagnostic surfaces.
-- `ts/simulator.ts` — Tier 1.1 forward TKF92 simulator. Step-wise sampling
-  using joint pair HMM transitions with cursor-aware renormalisation and
-  conditional pair HMM emission factors. **Documented as myopic** — locally
-  correct, not exactly the proper conditional. Good enough for the
-  prior-predictive checks and likelihood-compatibility tests below; replace
-  with Forward DP + traceback if SBC or Machine-Boss marginal-likelihood
-  tests show systematic bias.
-- `ts/__tests__/simulator.test.ts` — 12 tests covering root-length
-  distribution (P(L=0) and tail mean), equilibrium-residue convergence,
-  identity transducer at ℓ=0, statepath/length consistency, valid-history
-  generation, deterministic reproduction, finite log-likelihood under
-  `makeTKFLogLikelihood`, and pairwise-alignment endpoint consistency.
-- `doc/tex/main.tex` §"Forward simulation from the prior" — succinct
-  algorithm description (`SimulateBranch`, `SimulateHistory`) matching
-  the existing LaTeX style and macro conventions.
-- `ts/__tests__/statistical.test.ts` — eleven substantive tests:
-  TreeScale HR symmetry (forward + reverse = 0), TreeScale empirical
-  log-α distribution uniform on [-A, A], BranchSliding HR = 0 and length
-  conservation, forward likelihood ≥ any individual joint-path
-  probability, `logSampledPathsProb` agreement with traceback log-prob,
-  `logAlignNodesProb` 8-decimal agreement with `AlignNodes`,
-  `logSplitAndAlignProb` loose agreement with `SplitAndAlign`,
-  `AlignSubtree` and `PruneGraftAlign` HR-includes-target-ratio
-  convention pin, `makeTKFLogLikelihood` ranking aligned > offset.
+The MCMC kernel is validated and the production sampler mixes both alignment and
+topology at 12-leaf scale. The Tier-1/2/3 experiments defined below are catalogued
+here as DONE / STALE (invalidated by a later kernel refactor — re-run before citing)
+/ DROPPED. Canonical write-ups live in `doc/findings/`.
 
-- `experiments/oracle/` — Machine-Boss-driven fixture-baking harness
-  following the bake-once / run-anywhere design (§2.2). Three raw
-  symbolic machines (`root_unary_id`, `branch_unary_id`, composed
-  `(A,B);` phylo-machine) plus six numerical marginal-likelihood cases
-  spanning TKF92 (varying `r`, branch lengths, leaf lengths up to 2×2),
-  TKF91 (`r=0`), and a near-1 fragment-extension regime (`r=0.9`).
-  Includes a JSON-DSL evaluator (`boss-eval.ts`) for boss's weight
-  expressions and an alignment enumerator (`_emit_marginal_2leaf.py`)
-  that drives boss per-alignment then logSumExps to the marginal.
-- `ts/marginal.ts` — Felsenstein-over-alignments marginal log Z for
-  2-leaf unary trees: `unaryMarginal2LeafLogZ` sums over root length
-  with explicit conditional pair HMM Forward likelihoods per branch.
-  Exports both `tkf91RootLengthDist` (matches boss) and
-  `tkf92RootLengthDist` (matches the LaTeX `\rootlengthprob` spec).
-- `ts/__tests__/oracle.test.ts` — 20 passing tests, all consuming
-  fixtures with zero runtime boss dependency:
-    - 3 structural sanity checks of the raw boss machines.
-    - 4 numerical-structural cases: bind concrete `(λ, μ, r, t)` to
-      boss's symbolic branch-transducer weights, evaluate via
-      `boss-eval.ts`, assert all 16 transitions match evolmoves'
-      `TKF92CondPairHMM` to 1e-12.
-    - 6 marginal-log-Z cases: `unaryMarginal2LeafLogZ` agrees with
-      boss's marginal-over-alignments to 4 decimals (the 4-decimal
-      tolerance is set by boss's 6-digit `--loglike` display
-      truncation, not by the underlying mathematics).
-    - 6 fixture well-formedness checks + 1 fixture-existence check.
+### Completed (with conclusions)
 
-Test count: 320 across 21 suites.  All green.
+| experiment | status | conclusion / pointer |
+|---|---|---|
+| **1.1** simulator (forward TKF92) | ✅ done | Now **exact** per-branch (marginal-over-residues Forward DP + stochastic traceback) — NOT the old "myopic" step-wise sampler the historical snapshot described. `ts/simulator.ts`, `simulator.test.ts`. |
+| **1.2** exact tests (Machine-Boss oracle + transducer composition) | ✅ done | `oracle.test.ts` (boss marginal-log-Z to 4 dp) + per-state DB diagnostic suite. Kernel is DB-correct: AlignSubtree augmented-MH, PG/PGA validated. |
+| **1.3** stationarity (leaf-leaf marginals) | ✅ done | Partial-order-alignment hashing; binary fixtures pass. |
+| **1.5** per-move Hastings-ratio consistency | ✅ done | `statistical.test.ts` pins the convention; RESOLVED the old "MH double-count" and "2-branch canonical-form" issues. |
+| **1.6** SBC | ✅ PASS | V2 (DNA, R=1000, χ² baseline 47.4) and V3 (protein, R=1000, χ²=19.42 — better than baseline) both PASS. `findings/sbc-bl-saturation-2026-06-04.md`, `findings/v3-protein-sbc-2026-06-08.md`. |
+| **2.1** synthetic recovery | ✅ done | The M3 recovery harness recovers truth tree+alignment; topology mixing at 12 leaves required NNI (see Dropped → NNI). |
+| **2.3** posterior-predictive | ✅ shipped | `evolmoves posterior-predictive` (F4.3). |
+| **3.1** static hyperparameter sweep (M3) | ✅ redone | **Production config: alignBranchFull-heavy alignment workhorse + NNI topology (default-on) + everything else low; band irrelevant (full envelope); treeScale small-tree-only.** Cross-fixture (F-std/F-hard/F-big). `findings/m3-alignbranchfull-screen.md`. |
 
-**Open issues surfaced by the new tests** (record for the next pass; fix
-before relying on these moves for production-grade sampling):
+Beyond the original plan: V1 (linear-space integration, PASS), V4 (per-state DB
+suite), V5 (three-tier TS≡WASM≡WGSL parity), the async-likelihood unification, the
+odds-emission PSWM fix, the consensus decoders (`consensus-alignment` MEA MSA +
+`consensus-tree` MCC), and the FSA warm-start (`init`). EvolMoves now runs
+end-to-end: **`init → mcmc → consensus-alignment + consensus-tree`**.
 
-1. ~~**MH-acceptance double-count in `AlignSubtree` and `PruneGraftAlign`.**~~
-   **RESOLVED.**  All three move kernels (`AlignSubtree`,
-   `PruneGraftAlign`, `PruneGraft`) now return the *proposal-density*
-   Hastings ratio only (Q reverse / Q forward), and the runner
-   (`mcmc-runner.ts`) applies the target log-likelihood ratio once at
-   the M-H accept step.  The HR-convention tests in
-   `statistical.test.ts` were rewritten to pin the new convention:
-   `|logHR - targetRatio| > 1e-6` (the HR no longer absorbs the
-   target).
-2. ~~**2-branch phylo Forward DP traceback canonical-form mismatch.**~~
-   **RESOLVED.**  The TKF92 likelihood factors per branch — different
-   orderings of independent A-only and B-only insert columns are the
-   same physical event.  Tier 1.3 now hashes both the chain samples
-   and the boss reference by *partial-order* alignment (list of
-   (i, j) match coordinates with indel order suppressed) rather than
-   by the totally-ordered column-token string, and projecting both
-   sides to that equivalence class makes the canonical-form
-   orientation irrelevant.  All 3 binary fixtures pass cleanly with
-   the partial-order hash (`mersenneTwisterRNG` for low-bit
-   independence on nested categorical draws).
+### Stale (invalidated by refactoring — re-run before citing)
 
-   For our small enumerable fixtures the boss-side reference is
-   built by bucketing the already-baked `per_alignment` entries by
-   partial-order key.  For larger problems where column-token
-   sequences can't be enumerated, the proper algorithm is a
-   constrained Forward DP on the boss-emitted phylo HMM that fills
-   only cells compatible with the target partial-order alignment
-   (i.e. takes a match-emit transition iff the cursor is at a match
-   coordinate, otherwise an A-only/B-only/silent transition).  Both
-   give the same numerical answer; the constrained DP is the future
-   path.
-3. ~~**`SampleMidpoint` ↔ `logSampledMidpointPathProb` mathematical disagreement.**~~
-   **RESOLVED.** The TriadGapHMM reformulation (LaTeX §"Triad gap subgraph
-   as a Pair HMM"; `tkf.ts: buildTriadGapHMM`, `TriadGapBlockMatrix`;
-   rewritten `logSampledMidpointPathProb` and `logSampledMidpointAlignProb`)
-   makes both prob functions agree with `SampleMidpoint` to numerical
-   precision at all `r ∈ [0, 1)`. The corresponding
-   `logSplitAndAlignProb`-vs-`SplitAndAlign` test in `statistical.test.ts`
-   is now pinned tight to 10 decimals.
+- **Original M3 hyperparameter screen** (`findings/m3-hyperparam-screen.md`,
+  `m3-stage1-screen.md`, any "best move weights" recommendation): predates the
+  odds-emission fix and the async rollup, AND screened *banded* alignBranch — which
+  is artifact-prone (band looked dominant at the harder/bigger fixtures only because
+  banded alignBranch is too tight there). Superseded by the alignBranchFull
+  re-screen (`m3-alignbranchfull-screen.md`).
+- The early-branch "Status snapshot (handoff)" that previously filled this section
+  (320-test state; "myopic" simulator; open MH/canonical issues): all resolved.
 
-**Landed since the original "Next" list was written** (so this section
-no longer pins them):
+### Dropped
 
-- Constrained Forward DP on the boss-emitted phylo HMM
-  (`experiments/oracle/boss-dp.ts`) — block-pruned form (per-segment
-  sub-DPs, implicit `k`-counter), 2-leaf and 3-leaf, asymmetric
-  per-axis branch lengths.  Sub-rectangles per match avoid the
-  combinatorial blow-up of column-token enumeration; the same prune
-  rule generalises axis-by-axis to N-leaf.
-- Non-unary marginal: `ts/marginal.ts:marginal2LeafLogZ` and the
-  Gibbs sampler `sampleAlignmentFromState` for arbitrary alphabets.
-- Length-4 fixtures (binary + DNA, D(4,4) = 321 alignments each).
-- Multi-leaf 3-leaf fixtures with asymmetric `t[A]/t[B]/t[P]/t[C]`
-  and `r ≠ 0.5` to keep symmetry from masking per-axis bugs.
-- Tier 1.3 stationarity test (alignment-posterior marginals match
-  boss within MC noise on the partial-order equivalence class).
-- Tier 1.4 ergodicity (4-leaf, 3 topologies, 9 chains across move
-  modes).
-- Smallest cell of §3.1 wired into a manually-triggered GitHub
-  Actions workflow that uploads ESS / R̂ / ASDSF / acceptance-rate
-  JSON.
-- HR convention restored to LaTeX-prescribed full-M-H-ratio (the
-  earlier code-side fix had drifted from the spec).
-- `boss --loglike` precision patch upstreamed
-  (`evoldoers/machineboss@3943b25`); fixture log-probs now have
-  full IEEE-754 round-trip precision.
-- Tier 1.5(b) empirical per-move HR for the alignment-sampling
-  primitive (`AlignNodes`): `ts/__tests__/empirical-hr.test.ts` runs
-  N=20000 draws with `mersenneTwisterRNG`, bins by canonical state
-  path, asserts per-cell empirical frequency within 4.5σ of
-  `exp(logProb)` for all bins with expected count ≥ 5.  Covers 11
-  distinct paths totalling 99.99% of mass; max observed |Z| ≈ 1.2.
-  Since `AlignSubtree`, `SplitAndAlign`, and `PruneGraftAlign` all
-  build on `AlignNodes`, this test transitively pins their
-  proposal-density correctness.  TreeScaling and BranchSliding have
-  separate empirical tests in `statistical.test.ts` (log-α
-  uniformity, logHR=0 invariant).
-- Boss Rust codegen wired in as a high-precision second oracle.
-  `experiments/oracle/rust-oracle/` codegens per-topology Rust
-  crates (`tree_AB_unary_id`, `tree_AB_binary_jc`, `tree_AB_dna_jc`,
-  `tree_ABC_binary_jc`) via `boss --codegen --rust`, builds a
-  generic stdin/stdout CLI per crate, and bakes a `log_z_exact` field
-  into every fixture from the codegen's exact-LSE Forward DP.
-  Tightens the marginal log Z agreement from 4 decimals (boss
-  `--loglike` lookup-table-LSE floor, ~1e-5) to 7 decimals (Forward
-  summation-order rounding between two correct stacks, ~1e-9).  The
-  same tightening applies to the constrained-DP "sum over partial
-  orders matches marginal" sanity checks (2-leaf and 3-leaf).
-  See `experiments/oracle/README.md` for the bake-once / run-anywhere
-  flow and `~/machineboss/docs/rust-codegen.md` for the codegen
-  internals.
+- **Parallel tempering / replica exchange for topology mixing** (Tier 3.4): tried,
+  dropped. Sub-only tempering did not restore bold-move acceptance; model-wide
+  tempering caused indel-length runaway. The fix was **NNI** (local nearest-neighbour
+  topology + localized realign), now default-on in the CLI and validated at 12 leaves
+  (RF 14→0). `findings/m3-topology-mixing.md`.
+- **Bayesian optimization** (Tier 3.3) and **adaptive proposal scaling** (Tier 3.2):
+  not pursued — the PB screen collapsed the search to a 1-D alignBranchFull-magnitude
+  question, making them unnecessary.
 
-**Next, in order of value/effort (current as of empirical-HR landing):**
+### Open (genuine next steps, not dropped)
 
-1. **Tier 1.6 — SBC.**  `R≈1000` synthetic problems from the prior;
-   compute rank of truth in marginal posterior per scalar parameter;
-   pool ranks; assert flat histogram (Talts et al. 2018).
-   The simulator is now exact (Forward DP + stochastic traceback on
-   the regularized cond pair HMM; see `ts/simulator.ts`), and the
-   SBC harness is built in `ts/experiments/sbc.ts` with a smoke test
-   in `ts/__tests__/sbc.test.ts`.  However a full SBC run is
-   currently blocked by **MCMC-kernel mixing failure on small
-   trees**: on a 4-leaf tree, 0 / 5000 `AlignSubtree` proposals
-   reach the MH acceptance test in `mcmc-runner.ts` — roughly half
-   are filtered by `SampleSubtree` returning too-small subtrees
-   (`leaves.length < 2` or `filteredLeaves.length < 2`), and the
-   remainder either throw "Unique sibling not found" or produce
-   proposals that fail `isValidHistory`.  Restoring SBC requires
-   either (a) making `SampleSubtree` produce AlignSubtree-compatible
-   subtrees more reliably; (b) hardening `AlignSubtree` so it
-   produces valid histories on every input; or (c) adding an
-   alignment-resampling move that doesn't depend on `SampleSubtree`.
-2. **Tier 2.1 — synthetic recovery sweep beyond the smallest cell.**
-   The CI artifact runs one cell of the §3.1 grid; the rest of the
-   grid (n_leaves × seq_len × tree_height × indel_rate × r ×
-   alphabet) is unimplemented.
-3. ~~**Empirical-HR coverage extension.**~~  **RESOLVED.** This
-   was satisfied by a different (strictly stronger) diagnostic than
-   the snapshot envisioned: the per-state visit-ratio DB test in
-   `ts/__tests__/_ultrastat_per_state_db.test.ts` covers `AlignSubtree`,
-   `PruneGraft`, and `PruneGraftAlign` with autocorr-adjusted 95% CIs
-   on `log(visit ratio / target ratio)`.  `TreeScaling` and
-   `BranchSliding` operate on continuous branch lengths so the
-   discrete-state visit-ratio form is inapplicable; their DB
-   regression goes through `_stat_db_mixed_labeled_brlen` (mixed-move
-   bin-resolved DB) and the existing HR-consistency tests.  Memory
-   `project_pg_pga_db_investigation_closed_2026_05_31` records PG and
-   PGA passing with 0 violations at commit 49d9c2a (2026-05-31).
-
-The JAX and Rust ports are independent of all of this and can run in
-parallel sessions; see `jax-port.md`, `rust-port.md`.
+- **2.2 BAliBASE real-data benchmark** — not yet run; infrastructure exists (FSA
+  warm-start + Stockholm I/O).
+- **2.4 burn-in characterization** — not yet done.
+- Optional **Stage-2** wBranchFull-magnitude fine-tune (low value; the bottleneck is solved).
 
 ## 1. Critical assessment of the current state
 
