@@ -16,6 +16,22 @@ _2026-06-08 · Lambda · follow-up to the M3 Stage-3 result (pTopoD=0 at 12 leav
 > `doc/findings/m3-topology-mixing-plan.md` for the experiments. The replica
 > material below is retained for the record.
 
+## RESOLVED + SHIPPED (2026-06-11)
+
+NNI is now **default-on in the production CLI** (`evolmoves mcmc`
+`--weight-nnia`/`--weight-nni`, default 2) and fixed in the M3 screen baseline
+(commit 73dda8b). The validated fix had never been wired into any default config —
+which is exactly why every M3 screen, including the alignBranchFull "B" re-screen,
+showed the pTopo collapse at scale.
+
+**Combined-config validation** (`diag-topology-sweep prod` = B's alignBranchFull
+alignment workhorse + NNI + SPR; displaced 12-leaf init RF=14, 5000 iter):
+`nniAlign` accepts **13.3 % (106/797)** — the topology workhorse — vs the old
+frozen SPR/SPRA (~2–4 %). **RF 14 → min 0** (reaches truth), frac@truth **0.050**,
+frac@RF≤2 **0.219**, 51 distinct topologies. The production config recovers and
+mixes topology at 12 leaves: alignBranchFull handles alignment, NNI handles
+topology, together they mix. **#36 closed.**
+
 ## The symptom
 
 M3 Stage 3 (top-3 finalists on the 12-leaf F-holdout) returned **displaced-init
