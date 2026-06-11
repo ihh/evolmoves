@@ -100,7 +100,7 @@ record the old |Δχ²| were logL 4.0, truthVsNull 4.0, treeHeight 2.7,
 totalBL 7.3, meanPWI 7.3, alnLen 9.3 — 3/6 over the old "<5" but all ≪
 the ~20 noise floor; totalBL (moved only by TreeScaling, which never
 invokes the recursion) at 7.3 pins the noise floor above logL's 4.0.
-Full record: `doc/handoff/v1-results.md`.
+Full record: `experimental-plan.md` §0 (V1: PASS).
 
 **Fail rescue.** If the arms genuinely diverge, the bug is in the
 linear-space MCMC plumbing (#174) — not in the kernel parity (which
@@ -494,18 +494,6 @@ macOS).  The user is the human in the loop.  Rules:
 All three agents push to `git@github.com:ihh/evolmoves.git#main`.
 Conflicts are resolved by rebasing — the Lambda + macOS pattern
 established earlier this week works fine.  No long-lived branches.
-
-### Status files
-
-Each compute box keeps a status file the user can read at a glance:
-
-- `doc/handoff/lambda-status.md` — Lambda agent updates: current
-  experiment, ETA, GPU load (`nvidia-smi --query-gpu=...
-  --format=csv,noheader` snippet), next queued task.
-- `doc/handoff/ada-status.md` — Ada agent, same format.
-
-Update on every long-running command's start + finish.  These are
-ground truth for "what's the state of the experiments right now".
 
 ### Commit-message convention
 
