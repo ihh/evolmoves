@@ -63,7 +63,7 @@ export const BRANCH_SLIDE_PIVOT = 0.5;
  */
 export const FACTORS: Factor[] = [
     { name: 'wAlign',  desc: 'alignSubtree weight',         low: 0.5,  high: 4.0, kind: 'weight', weightOf: 'alignSubtree' },
-    { name: 'wBranch', desc: 'alignBranch weight (HB Gibbs)', low: 0.5, high: 4.0, kind: 'weight', weightOf: 'alignBranch' },
+    { name: 'wBranchFull', desc: 'alignBranchFull weight (unbanded HB Gibbs)', low: 0.5, high: 4.0, kind: 'weight', weightOf: 'alignBranchFull' },
     { name: 'wNode',   desc: 'alignNode weight (R-S)',      low: 0.5,  high: 4.0, kind: 'weight', weightOf: 'alignNode' },
     { name: 'wPGA',    desc: 'pruneGraftAlign weight',      low: 0.25, high: 2.0, kind: 'weight', weightOf: 'pruneGraftAlign' },
     { name: 'wPG',     desc: 'pruneGraft weight',           low: 0.25, high: 2.0, kind: 'weight', weightOf: 'pruneGraft' },
@@ -188,7 +188,8 @@ export function buildConfigFromValues(
 ): RecoveryConfig {
     const moveWeights: MCMCMoveWeights = {
         alignSubtree: BRANCH_SLIDE_PIVOT,
-        alignBranch: BRANCH_SLIDE_PIVOT,
+        alignBranch: 0,                       // banded branch off — superseded by alignBranchFull (the 15x-ESS/sec workhorse)
+        alignBranchFull: BRANCH_SLIDE_PIVOT,  // alignment workhorse, driven by the wBranchFull factor
         alignNode: BRANCH_SLIDE_PIVOT,
         pruneGraftAlign: BRANCH_SLIDE_PIVOT,
         pruneGraft: BRANCH_SLIDE_PIVOT,
