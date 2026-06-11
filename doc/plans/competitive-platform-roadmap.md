@@ -59,11 +59,29 @@ explicit.
 
 ---
 
-## 0bis. Progress as of 2026-06-10
+## 0bis. Progress as of 2026-06-11
 
 The §0 "Where we start" snapshot above is dated; the table below is the
-audited current state per a code+memory pass on 2026-06-10.  Status
+audited current state per a code+memory pass on 2026-06-11.  Status
 codes: ✓ done, ~ partial, ✗ not started.
+
+**Headline shipments since the 2026-06-10 audit:**
+- F5.5 extensions A–G (seven plugin-framework hooks): all landed (commits
+  `ca74f2a` + `122f947`).  See `doc/plugin-author-guide.md`.
+- F3.2 Phase 1 migration: branch lengths via canonical `'tree.branchLengths'`
+  slot + factory + extraPatch flow (commits `611ebfd` → `125df75`).  All
+  operators migrated; attachment-point logic factored out; bit-identicality
+  regression test pins post-migration trajectory.  See
+  `doc/migration-playbook.md`.
+- F1.6 foundational: per-leaf annotation registry + validator + sidecar
+  TSV loader (commit `9058462`).
+- F2.5b: LaTeX Appendix B (`\secref{tkfdp}`) is the definitive TKF-DP spec;
+  marginalised over per-column class assignments.
+- F3.6 roadmap: phylogeography (Lemey discrete CTMC + MASCO structured
+  coalescent with skyline-N_e).
+- F6.1 GUI: decision resolved — EvolPlans (web-based manifest dashboard).
+
+Test count: 725 → 740 (15 new F1.6 tests).
 
 | Phase | Sub-item | Status | Evidence |
 |---|---|---|---|
@@ -112,8 +130,20 @@ codes: ✓ done, ~ partial, ✗ not started.
 | F5.5 Stage 2 | `ChainState.extra` tracking through runner + snapshot/resume | ✓ | `currentExtra: Map<string, StateSlot>` tracked in `runMCMC`; initialised from `term.sampleInitial`, patched by accepted PG/PGA's `proposedExtra`, persisted to `MCMCSnapshot.extra` via `serializeExtra`/`deserializeExtra`, restored on `resumeMCMC` via `MCMCConfig.resumeExtra`.  4 tests under `priors-extra-state.test.ts` (sampleInitial population, accept-time patch survival, snapshot/resume round-trip, back-compat for legacy snapshots without `extra` field, no-op for terms without `onHistoryProposed`).  Unblocks F3.4 relaxed clock. |
 | F5.5 Phase 3a | Canonical slot registry — sampled-state slots fold into TKF92Params | ✓ | **Refactored 2026-06-10** from the original `LogTargetTerm.paramsOverlay` method to a model-specific canonical slot registry.  `ts/tkf.ts` exports `TKF92_SLOT_SPECS` (currently `'indel.multiplier'`, `'gtr.exchangeabilities'`, `'gtr.frequencies'`) + `tkf92ParamsFromState(extra, baseParams) → TKF92Params` reader (returns baseParams by identity when no canonical slot is set — zero overhead).  `ts/priors.ts` exports `validateCanonicalSlotOwnership(terms, registry)` invoked at chain start to catch kind mismatches and multi-term ownership conflicts.  Runner drops the `currentParams` cache + accept-time rebuild logic entirely; `evalLL` re-derives via `tkf92ParamsFromState` on every call.  Improvements over the old paramsOverlay: (a) order-dependence eliminated, (b) ownership conflicts caught at chain start, (c) slot kinds validated, (d) discoverable for external plugin authors, (e) self-documenting via the `doc` field.  17 tests under `priors-sampled-params.test.ts`. |
 | F5.5 Stage 2B | Scheduling term-provided operators alongside built-in move types | ✓ | `Operator.weight?: Real` added; runner flattens `terms.flatMap(t => t.operators)` at startup, sums weights into `totalWeight`, dispatches via a discriminated `MoveSelection`.  When a term-op is selected: call `op.propose(chainState, rng)`, assemble newParams via Phase 3a, evaluate new logL + logPrior, M-H accept on `logHR + targetDelta`.  New `MoveType` variant `'termOperator'` (lumped) + `MCMCResult.termOpAcceptanceCounts: Map<termName.opName, ...>` (per-op breakdown).  4 tests under `priors-term-operators.test.ts`.  This is the LAST F5.5 piece — F2.1 GTR is now a single-file addition (Dirichlet operators on exchangeabilities + frequencies, paramsOverlay assembling Q). |
+| F5.5 ext A | Named tempering-axes registry | ✓ | Landed 2026-06-11 (`ca74f2a`).  `TKF92Params.temperatures: Map<string, Real>` + `getTempAxis(p, axisName)`.  Built-in `'sub'` / `'indel'`; plugins register `'coup'`, `'clock'`, etc.  Backward compat via fallback. |
+| F5.5 ext B | Decomposed logProb | ✓ | Landed 2026-06-11 (`ca74f2a`).  Optional `LogTargetTerm.logProbDecomposed?(state) → Map<axisName, Real>`.  Per-axis tempering via `sumTermLogProbsTempered`. |
+| F5.5 ext C | Likelihood-factor override registry | ✓ | Landed 2026-06-11 (`ca74f2a`).  `LogTargetTerm.likelihoodFactorOverrides`, `'substitution-felsenstein'` first; `makeTKFLogLikelihood(params, factorOverrides?)`; `validateLikelihoodOverrideOwnership`. |
+| F5.5 ext D | StringMap + RealMap slot codecs | ✓ | StringMap `ca74f2a` (2026-06-11); RealMap `bf3eb1a` (2026-06-11).  RealMap powers F3.2 `'tree.branchLengths'` canonical slot. |
+| F5.5 ext E | Gibbs operator variant | ✓ | Landed 2026-06-11 (`ca74f2a`).  `Operator.kind?: 'gibbs'` accepts deterministically; NaN logAccept still throws. |
+| F5.5 ext F | Operator adaptation hook | ✓ | Landed 2026-06-11 (`122f947`).  `Operator.adapt?({acceptanceRate, iter, isBurnIn})` called every 100 iters during burn-in.  Unblocks F5.6 (auto-adaptation for every existing slide op via the hook). |
+| F5.5 ext G | Topology-validity hook | ✓ | Landed 2026-06-11 (`122f947`).  `LogTargetTerm.isValidHistory?(history)`; runner force-rejects accepted moves on violation.  Unblocks F3.3 calibration + F3.5 tip-dating constraint shortcuts. |
 | F5.5 | BEAST XML → plugin importer | ✗ | — |
 | F5.5 | Worked third-party plugin example (Ka/Ks) | ✗ | — |
+| F5.5 | Plugin author guide (one-page A–G reference) | ✓ | `doc/plugin-author-guide.md` (2026-06-11). |
+| F1.6 | Per-leaf annotation data plumbing (foundational subset) | ~ | Foundational landed 2026-06-11 (`9058462`): `History.leafAnnotations` field + `LEAF_ANNOTATION_SPECS` registry + `validateLeafAnnotations` + `loadLeafAnnotationsTSV` + `mergeLeafAnnotations`.  Deferred to plugin consumers: CLI flag wiring, Stockholm `#=GS` parser, Newick `[&kind=…]`, BEAST XML `<attr/>`/`<date/>`, manifest schema extension. |
+| F3.2 Phase 1 | Branch-length migration to canonical slot | ✓ | Landed 2026-06-11 (`611ebfd` → `125df75`, 4 commits).  Canonical `'tree.branchLengths'` slot via `branchLengthsFromState` factory; all operators (TS/BS/PG/PGA/NNI/NNIAlign/AS/AB/AN) write via `proposedExtra`; attachment-point logic factored.  Bit-identicality regression test (`branch-length-migration-bit-identical`) pins post-migration trajectory.  See `doc/migration-playbook.md` for the four-stage template (reusable for F2.6 seqLen migration). |
+| F3.2 Phase 2 | Time-tree representation (Mode 2) | ✗ | Deferred to alongside F3.1 tree priors + F3.4 relaxed clock.  `branchLengthsFromState` factory extension point + state-aware `proposeAttachmentPoint` seam are both in place. |
+| F6.1 | EvolPlans web dashboard | ✗ | Decision resolved 2026-06-11: web-based manifest-construction dashboard, ~2000 LOC frontend + ~80 LOC TS backend integration.  Proposal: `doc/plans/evolplans-dashboard.md`.  Depends on F1.6 manifest schema extension + ≥3 plugin descriptors. |
 | F5.6 | Adaptive operator scaling (Atchadé-Roberts-Rosenthal) | ~ | Replica-swap targets 0.234 already adopted; per-operator step-size adaptation not generalised. |
 | F5.7 | Auto-tune operator weights | ~ | M3 hyperparameter screen in flight on Lambda + Ada boxes (`doc/ada-m3-kickoff.md`, `doc/findings/m3-stage1-screen.md`); 9 PB factors × 4 fixtures. |
 | F5.8 | IUPAC ambiguity + missing data | ? | Not audited this pass. |
@@ -1732,19 +1762,30 @@ use EvolMoves on my data" from "read the LaTeX, understand the
 operator framework, write a config from scratch" to "click here,
 upload your FASTA, get an answer".
 
-### F6.1 GUI strategy (decision point, §10)
-Three options:
-- (a) **BEAUti-clone desktop app** (Electron + React, M–L
-  effort): familiar to BEAST users.
-- (b) **Web app at evolmoves.org**: upload data, configure,
-  run locally via Rust/WASM (per F5.2). M effort; novel for
-  the field.
-- (c) **No GUI**: CLI + good docs + example configs (S).
+### F6.1 GUI strategy (decision point — RESOLVED 2026-06-11)
 
-Recommended: **(b) web app**, leveraging the WASM build for
-client-side execution of small problems. (a) is BEAST-user-
-familiar but high cost; (c) is the academic default but limits
-adoption.
+Decision: **EvolPlans** (a web-based manifest-construction dashboard).
+Full proposal: `doc/plans/evolplans-dashboard.md`.
+
+Architectural strategy: EvolPlans is a panel-based UI that produces an
+`evolmoves rerun`-compatible manifest.json — the BEAST XML equivalent.
+The manifest is the single canonical artifact (matches F1.3 framing);
+no proprietary save format.  Plugin discovery is via per-plugin
+`PluginDescriptor` metadata, so third-party plugins appear in EvolPlans
+without per-plugin dashboard code.
+
+Sequencing: lands after F1.6 manifest schema extension + ≥3 concrete
+plugins with descriptors (GTR, Γ, I as the minimum; MASCO as the
+headline phylogeography demo).  v1 ships static-site; remote-run-
+submission backend is post-MVP.
+
+Effort: M (≈ 4–8 PM) for v1 — ~2000 LOC frontend + ~80 LOC TS-backend
+integration.  Mostly tedium not novel work; the plugin-descriptor
+machinery and manifest infrastructure carry the conceptual weight.
+
+Validation criteria: BEAST-tutorial-parity demo (H5N1 phylogeography
+through EvolPlans → posterior match within MC noise); diff-able
+configs; cross-browser; WCAG AA accessibility.
 
 ### F6.2 Documentation (S–M)
 - **Tutorials** for the standard use cases (DNA + GTR+Γ,

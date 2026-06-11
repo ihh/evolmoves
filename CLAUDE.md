@@ -1,45 +1,82 @@
 # CLAUDE.md - EvolMoves Project Guide
 
-## Current state (last updated 2026-06-10)
+## Current state (last updated 2026-06-11)
 
-The MCMC kernel is validated and the fast suite is green.  Recent landmarks
-(do **not** re-open these as if open — they are done):
+The MCMC kernel is validated and the fast suite is green (740 tests, ~3 min).
+Recent landmarks (do **not** re-open these as if open — they are done):
 
+### MCMC kernel
 - **AlignSubtree augmented-MH** is derived, validated, and DB-correct (the old
   "AlignSubtree H-R / envelope refactor investigation" and the "0.227-nat
-  rewindLogHR bias" are RESOLVED — ignore any older note that frames them as open).
-  - `alignBranch` (Holmes-Bruno single-branch) is a verified **Gibbs** move:
-    100% acceptance at full envelope, 91.7% at band-24 (the gap is pure envelope
-    incompatibility).
-  - `alignNode` (Redelings-Suchard 3-star) is a DB-correct **MH** move (~43% at
-    full envelope — it routes through AlignSubtree rooted at a leaf, so it is not
-    the exact symmetric Gibbs `sample_node`; this is accepted, not a bug).
-  - Both `alignBranch` and `alignNode` are now **default-on** in the CLI.
-- **Forward-density underflow** (`(−∞)−(−∞)=NaN` at extreme branch lengths) is
-  fixed via `mathutil.safeLogSub` + forward-only reject guards in
-  PruneGraft / PruneGraftAlign / AlignSubtree.  All three `_stat_db_*` mixed-move
-  DB tests pass.
-- **odds-emission PSWM bug** fixed (had caused ~100% alignment-move rejection at
-  protein scale).
-- The **async-unification rollup is complete**: `makeTKFLogLikelihood`, `runMCMC`,
-  `PruneGraftAlign`, `displaceHistory`, the replica runner, etc. are all `async`.
+  rewindLogHR bias" are RESOLVED).
+- `alignBranch` (Holmes-Bruno) is a verified **Gibbs** move (100% accept @ full envelope);
+  `alignNode` (Redelings-Suchard 3-star) is a DB-correct **MH** move.
+  Both default-on in CLI.
+- **Forward-density underflow** fixed via `mathutil.safeLogSub` + forward-only
+  reject guards in PG/PGA/AS.
+- **odds-emission PSWM bug** fixed.
+- **Async-unification rollup complete**: `makeTKFLogLikelihood`, `runMCMC`,
+  `PruneGraftAlign`, `displaceHistory`, replica runner all `async`.
   `makeTKFLogLikelihoodComponents` is the SYNC `(h)→{logIndel,logSub}` companion.
 
-**⚠️ Stale-results caveat:** the M3 hyperparameter-screen results (and any older
-"best move weights" recommendation) **predate the above kernel fixes and are stale**
-— the screen is being redone, this time including `alignBranch`, `alignNode`, and
-`subExp` (subtree-expansion prob) as tuned hyperparameters.
+### F5.5 plugin framework — all seven extensions A-G landed (2026-06-11)
+See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
+- **A** Named tempering-axes registry (`TKF92Params.temperatures`, `getTempAxis`).
+- **B** Decomposed `logProb` (`LogTargetTerm.logProbDecomposed?` → `Map<axis,Real>`).
+- **C** Likelihood-factor override registry (`'substitution-felsenstein'` first).
+- **D** `StringMap` and `RealMap` slot codecs.
+- **E** Gibbs operator variant (`Operator.kind: 'gibbs'` accepts deterministically).
+- **F** Operator adaptation hook (`Operator.adapt?` called every 100 iters during burn-in).
+- **G** Topology-validity hook (`LogTargetTerm.isValidHistory?`).
 
-Methodology rules (still in force):
+### F2.5b (TKF-DP column clustering) — LaTeX spec landed, implementation pending
+- LaTeX Appendix B (`\secref{tkfdp}`) is the definitive spec; marginalised over
+  per-column class assignments (Rao-Blackwellised).  Cap-2 approximation to the
+  Large & Holmes (2026) TKF-DP.
+- Implementation plan: `doc/plans/f25b-dp-column-clustering.md`.  No code yet.
+
+### F3.2 (time-tree representation) — Phase 1 migration complete (2026-06-11)
+- Branch lengths now flow through canonical `'tree.branchLengths'` slot in
+  `ChainState.extra` via the `branchLengthsFromState(extra, tree, base)` factory.
+  All operators (TreeScaling, BranchSliding, PG, PGA, NNI, NNIAlign, AS, AB, AN)
+  write via `proposedExtra` instead of mutating `history.branchLength` directly.
+- Attachment-point logic factored out of PG/PGA/NNI/NNIAlign into
+  `proposeAttachmentPoint(rng, history, nniOnly)` — Mode 2 (time-tree) extends
+  the signature with `currentExtra` for state-aware time-validity filtering.
+- **Bit-identicality regression test** (`branch-length-migration-bit-identical`)
+  pins the post-migration chain trajectory; golden trace captures every move's
+  logHR + post-move branch lengths in hex-encoded f64 for bit-exact comparison.
+  Apply this pattern to any future state migration (see `doc/migration-playbook.md`).
+- Phase 2 (actual time-tree mode: nodeTimes, clockRates, root, tree priors,
+  Mode-2 operators) deferred to F3.1/F3.4 work.
+
+### F1.6 (per-leaf annotation data) — foundational subset shipped (2026-06-11)
+- `History.leafAnnotations?: Map<string, Map<Node, unknown>>` field.
+- `LEAF_ANNOTATION_SPECS` registry (empty initially; plugins extend).
+- `validateLeafAnnotations`, `loadLeafAnnotationsTSV`, `mergeLeafAnnotations`.
+- Deferred to plugin consumers: CLI flag wiring, Stockholm `#=GS` parser,
+  Newick `[&kind=…]` extension, BEAST XML `<attr/>` parser, manifest schema
+  extension.
+
+### Roadmap state
+- `doc/plans/competitive-platform-roadmap.md` §0bis audit table reflects shipped
+  items.  Latest additions: F1.6 (per-leaf annotations), F3.2 (time-tree
+  representation, expanded), F3.6 (phylogeography: Lemey trait CTMC + MASCO
+  structured coalescent with skyline-N_e), and the F5.5 extension audit.
+- **⚠️ Stale-results caveat:** the M3 hyperparameter-screen results predate
+  the above kernel fixes — being redone.
+
+### Methodology rules (still in force)
 - **LaTeX (`doc/tex/main.tex`) is the definitive spec** — propose before editing
-  (see the dedicated section below).
+  (see the dedicated section below).  `\secref{tkfdp}` Appendix B is the F2.5b spec.
 - Don't churn production code on speculation; investigate via
   `ts/__tests__/_*.test.ts` diagnostics, not production edits.
-- For MCMC convergence-failure investigations, follow `doc/mcmc-diagnostic-protocol.md`
-  (8-phase protocol; no bucketing; no Eureka claims without quantitative validation;
-  NaN-guard everywhere).  General debugging methodology: `doc/agent-debugging-guide.md`.
-- Footgun safety: stale code (e.g. a sync call of a now-async fn) gets migrated
-  immediately or a `throw` right before it — never just noted.
+- For MCMC convergence-failure investigations, follow `doc/mcmc-diagnostic-protocol.md`.
+  General debugging methodology: `doc/agent-debugging-guide.md`.
+- Plugin author guide: `doc/plugin-author-guide.md` (F5.5 extension reference).
+- Migration playbook: `doc/migration-playbook.md` (canonical-slot migration template).
+- Footgun safety: stale code gets migrated immediately or a `throw` right before
+  it — never just noted.
 
 ## Project Summary
 
