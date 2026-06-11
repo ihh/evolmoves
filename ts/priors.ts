@@ -216,6 +216,37 @@ export interface Operator {
         proposed: ChainState;
         logHR: Real;
     };
+
+    /** F5.5 framework extension F (operator adaptation hook): optional
+     *  per-operator step-size adaptation, typically driven by observed
+     *  acceptance rate against a target (0.234 for vector RW per
+     *  Atchadé-Roberts-Rosenthal, 0.44 for 1D, 0.5 for Gibbs).
+     *  Operators with this method mutate their internal state (slide
+     *  scale, Dirichlet concentration, etc.) when called.  The runner
+     *  calls `adapt` every {@link ADAPT_INTERVAL_ITERS} iterations
+     *  during the burn-in phase (`isBurnIn === true`); after burn-in,
+     *  adaptation stops to preserve detailed balance.  Operators
+     *  without this method skip adaptation, matching today's
+     *  fixed-step-size behaviour. */
+    adapt?(args: OperatorAdaptArgs): void;
+}
+
+/** F5.5 extension F argument bundle for {@link Operator.adapt}.
+ *  `acceptanceRate` is over the iters since the last `adapt` call
+ *  (NOT cumulative since chain start), so the operator sees the
+ *  rate of its own recent regime. */
+export interface OperatorAdaptArgs {
+    /** Observed acceptance rate since the previous `adapt` call.
+     *  `NaN` if no proposals were made (rare; the runner skips the
+     *  call in that case). */
+    acceptanceRate: Real;
+    /** Iteration count when `adapt` was invoked. */
+    iter: Integer;
+    /** Whether the chain is still in its burn-in phase.  When `false`,
+     *  the runner stops calling `adapt` regardless of cadence — this
+     *  is the last invocation (or absent if no further adaptation
+     *  occurred). */
+    isBurnIn: boolean;
 }
 
 // ============================================================================
@@ -343,6 +374,26 @@ export interface LogTargetTerm {
         proposedHistory: History,
         rng: RandomNumberGenerator,
     ): { extraPatch: Map<string, StateSlot>; logHR: Real };
+
+    /** F5.5 framework extension G (topology-validity hook): optional
+     *  predicate the term uses to reject proposed histories before
+     *  they reach the per-iter target evaluation.  Returns `true` (or
+     *  `{ ok: true }`) when the proposed history is acceptable under
+     *  the term's structural constraints; `false` (or `{ ok: false,
+     *  reason }`) when the history violates them.  Used by F3.3
+     *  calibration nodes, F3.5 tip-dating, and user-defined monophyly
+     *  / clade constraints to short-circuit constraint-violating
+     *  proposals without paying the cost of evaluating an
+     *  `−∞`-valued `logProb`.
+     *
+     *  The runner calls this on every proposed history; if any term
+     *  reports invalid, the move auto-rejects with `accepted = false`
+     *  and the chain holds at its previous state.  Performance: this
+     *  runs after the move's existing accept logic (so the saved cost
+     *  is the LL/prior delta computation that would have followed an
+     *  unconditional accept); a future optimisation can move the
+     *  check earlier inside each `try*` move kernel. */
+    isValidHistory?(history: History): boolean | { ok: boolean; reason?: string };
 
     /** F5.5 framework extension C (likelihood-factor override registry):
      *  per-factor overrides this term registers to replace pieces of the
@@ -542,6 +593,25 @@ export function validateLikelihoodOverrideOwnership(
     if (errs.length > 0) {
         throw new Error(`validateLikelihoodOverrideOwnership failed:\n  - ${errs.join('\n  - ')}`);
     }
+}
+
+/** F5.5 framework extension G: aggregate validity check across terms.
+ *  Returns `null` when all terms accept the proposed history; returns
+ *  `{ termName, reason? }` for the first rejecting term when any term
+ *  rejects.  Terms without {@link LogTargetTerm.isValidHistory}
+ *  contribute no check (the default valid-everywhere behaviour). */
+export function checkAllTermsValidHistory(
+    terms: LogTargetTerm[],
+    history: History,
+): { termName: string; reason?: string } | null {
+    for (const term of terms) {
+        if (!term.isValidHistory) continue;
+        const res = term.isValidHistory(history);
+        if (res === true) continue;
+        if (res === false) return { termName: term.name };
+        if (!res.ok) return { termName: term.name, reason: res.reason };
+    }
+    return null;
 }
 
 /** F5.5 framework extension C: read-only registry of likelihood-factor
