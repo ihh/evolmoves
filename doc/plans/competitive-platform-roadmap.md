@@ -100,7 +100,7 @@ Test count: 725 → 740 (15 new F1.6 tests).
 | F1.4 | Multivariate R̂ (Vats-Knudson 2021) | ✓ | `vatsKnudsonRHat`, `lugsailBatchMeansVariance`, `lugsailESS` in `diagnostics.ts`. |
 | F1.4 | Auto burn-in (Geweke) | ✓ | `geweke`, `autoBurnIn`, `convergenceReport` in `diagnostics.ts`. |
 | F1.4 | Topology-trace ESS | ✓ | `topologyTraceESS`, `distanceTraceESS`. |
-| F1.5 | TKF92 oracle harness + 4-leaf SBC | ✓ | bl-saturation closure 2026-06-04; M3 mixing investigation now resolved (AlignSubtree 42-45 %, alignNode 30 % per `overnight-2026-06-10-status.md`). |
+| F1.5 | TKF92 oracle harness + 4-leaf SBC | ✓ | bl-saturation closure 2026-06-04; mixing resolved — alignment via the odds-emission fix (`findings/alignment-mixing-conclusion.md`), topology via NNI (`findings/m3-topology-mixing.md`). |
 | F1.5 | GTR oracle case | ✗ | No `*gtr*` fixture; depends on F2.1. |
 | F2.1 | GTR for DNA (Dirichlet exchange + freq ops) | ✗ | `DenseRateMatrix` supports non-uniform π; no GTR parameter-sampling moves. |
 | F2.2 | Protein matrices (LG, JTT, WAG, Dayhoff, mtREV24, HIVb, HIVw) | ✓ | `ts/io/protein-matrices.ts` + `applyEmpiricalFrequencies` for `+F` variants. |
@@ -145,7 +145,7 @@ Test count: 725 → 740 (15 new F1.6 tests).
 | F3.2 Phase 2 | Time-tree representation (Mode 2) | ✗ | Deferred to alongside F3.1 tree priors + F3.4 relaxed clock.  `branchLengthsFromState` factory extension point + state-aware `proposeAttachmentPoint` seam are both in place. |
 | F6.1 | EvolPlans web dashboard | ✗ | Decision resolved 2026-06-11: web-based manifest-construction dashboard, ~2000 LOC frontend + ~80 LOC TS backend integration.  Proposal: `doc/plans/evolplans-dashboard.md`.  Depends on F1.6 manifest schema extension + ≥3 plugin descriptors. |
 | F5.6 | Adaptive operator scaling (Atchadé-Roberts-Rosenthal) | ~ | Replica-swap targets 0.234 already adopted; per-operator step-size adaptation not generalised. |
-| F5.7 | Auto-tune operator weights | ~ | M3 hyperparameter screen in flight on Lambda + Ada boxes (`doc/ada-m3-kickoff.md`, `doc/findings/m3-stage1-screen.md`); 9 PB factors × 4 fixtures. |
+| F5.7 | Auto-tune operator weights | ✓ | M3 PB-12 screen complete (F-std/F-hard/F-big); production config = alignBranchFull workhorse + NNI default-on, band irrelevant, treeScale small-tree-only (`findings/m3-alignbranchfull-screen.md`). |
 | F5.8 | IUPAC ambiguity + missing data | ? | Not audited this pass. |
 | F5.9 | Codon-aware frame-preserving indels | ✗ | Ties to F2.3. |
 | F5.10 | Content-addressable column + tree cache | ✗ | User-specified 2026-06-10.  Two column hash families (coordinates + data, gaps by omission) + tree hash with canonical 1,2,3 node IDs.  Unblocks efficient F2.4/F2.5/F2.5b (per-rate / per-class column lookups); speeds up alignments with repeated columns (conserved sites, gap-flap boundaries); enables porting `~/tkfdp` DP-clustering work. |
