@@ -93,7 +93,7 @@ codes: ✓ done, ~ partial, ✗ not started.
 | F2.6 | Partitioned models | ✗ | — |
 | F2.7 | ModelFinder-style sweep | ✗ | — |
 | F3 | Time-trees, relaxed clock, FBD/Yule/birth-death, calibration, tip-dating | ✗ | No `treepriors/`, `clock/`, `calibration.ts`, `timetree.ts`. |
-| F3.6 | Phylogeography (Lemey discrete CTMC + MASCO structured coalescent) | ✗ | New item — added 2026-06-11.  (a) trait CTMC fits F5.5 framework + extensions A–G without new hooks; (b) MASCO requires F3.2 time-trees / Extension H.  Both need `History.leafAnnotations?` (per-leaf static input data, ~30 LOC).  Tree-prior factor override via Extension C with new factor name `'tree-prior'` to enforce single-ownership against Yule/BD/FBD. |
+| F3.6 | Phylogeography (Lemey discrete CTMC + MASCO structured coalescent) | ✗ | New item — added 2026-06-11.  (a) trait CTMC fits F5.5 framework + extensions A–G without new hooks; (b) MASCO requires F3.2 time-trees / Extension H.  Both need `History.leafAnnotations?` (per-leaf static input data, ~30 LOC).  Tree-prior factor override via Extension C with new factor name `'tree-prior'` to enforce single-ownership against Yule/BD/FBD.  MASCO sampled state: tree + per-deme $N_e^{(k)}$ (constant) or $N_e^{(k)}(t)$ (skyline, $K \times T$ scalars in a flat `RealArray` slot) + $K \times K$ migration matrix $M$.  Lineage deme states marginalised in the ODE (point of the approximation).  Ancestral states for diagnostics emitted by post-hoc stochastic mapping in `ts/postproc/`. |
 | F4.1 | MCC tree (TreeAnnotator-equivalent) | ✓ | `ts/postproc/mcc.ts` (`maximumCladeCredibility`, `mccToNewick` with BEAST `[&prob=…]`); `postproc-mcc.test.ts`. |
 | F4.2 | Consensus MSA with per-column reliability | ✓ | `ts/consensus.ts` is a DAG-MEA decoder (Herman, Novák, Lyngsø, Szabó, Miklós & Hein 2015, *BMC Bioinformatics* 16:108, DOI 10.1186/s12859-015-0516-1) generalising the pairwise MEA decoder of Holmes & Durbin (1998, *J Comput Biol* 5(3): 493–504, DOI 10.1089/cmb.1998.5.493). Plus `ts/fsa/*` = full FSA-style pipeline (BioNJ + Fitch + pair-FB + AMAP + derivatives). |
 | F4.3 | Posterior-predictive checks | ✓ | `ts/postproc/posterior-predictive.ts` — 7 default summary stats, two-sided Bayesian p-values, TSV + static HTML; `postproc-posterior-predictive.test.ts`. |
@@ -493,15 +493,55 @@ RevBayes / PhyloBayes:
     plays the same algebraic role as $\Lambda$ from (a), but acts on
     lineage state in continuous time, not at branchpoints.
 
+    \emph{What is sampled vs marginalised in MASCO}:
+    \begin{itemize}
+    \item \textbf{Sampled} as MCMC state: (i) the phylogenetic tree
+      (topology + node times); (ii) per-deme effective population
+      sizes $N_e^{(k)}$ — \emph{either} one scalar per deme (constant)
+      \emph{or} the time-varying skyline variant $N_e^{(k)}(t)$
+      (piecewise-constant on $T$ time intervals per deme, giving
+      $K \times T$ sampled scalars — the structured analogue of
+      Heled-Drummond Bayesian skyline); (iii) the $K \times K$
+      migration rate matrix $M$.  Constant $N_e$ is the default;
+      skyline-$N_e$ is opt-in via a `--skyline-intervals T` flag.
+      Time-varying $M$ (skyline-$M$) is permitted by the same ODE
+      machinery but is rarely identifiable from typical phylogeographic
+      data; we ship constant-$M$ as the default and gate skyline-$M$
+      behind an explicit flag.
+    \item \textbf{Marginalised} in the likelihood: per-lineage
+      per-instant deme assignments $\{z_\ell(t)\}$.  This is the
+      load-bearing approximation of MASCO — each lineage's marginal
+      probability vector $p_\ell^{(k)}(t)$ evolves independently via
+      the forward ODE, decoupling what would otherwise be an
+      exponential-in-lineages joint.  Ancestral states at internal
+      nodes (e.g.\ "which deme was the MRCA in?") are produced
+      automatically as a byproduct: the per-node marginal-deme
+      distribution is just $p_\ell^{(k)}(t_{\text{node}})$ for the
+      coalescing pair.  No explicit sampling needed.
+    \item \textbf{Optional post-hoc stochastic mapping}: for trace
+      output that paints individual branches with a sampled
+      deme-assignment trajectory (rather than a marginal probability
+      distribution), run Müller et al.\ §3.3-style stochastic mapping
+      conditional on the converged $(\text{tree}, N_e, M)$ — drawn
+      from the posterior, not as MCMC state.  This is a posterior
+      summary, akin to TreeAnnotator's branch-coloring of a Lemey
+      analysis; lives in `ts/postproc/stochastic-mapping.ts`, not in
+      the MCMC chain.
+    \end{itemize}
+
 Per-leaf trait / deme labels are static input data (loaded
 alongside the alignment), not sampled state — they belong in
 History as immutable annotations.  See "Plugin framework
 ramifications" below.
 
-**Effort tier.** M (≈ 6–10 PM combined).  (a) is ~3 PM as a
-LogTargetTerm + 2 operators; (b) is ~5 PM because it depends on
-F3.2 (time-tree representation) and re-implements the F3.1 tree
-prior surface.
+**Effort tier.** M (≈ 7–12 PM combined).  (a) is ~3 PM as a
+LogTargetTerm + 2 operators.  (b) breaks down as: ~5 PM for the
+core constant-$N_e$ MASCO term (depends on F3.2 time-trees and
+re-implements the F3.1 tree-prior surface); +1–2 PM for the
+skyline-$N_e^{(k)}(t)$ extension (analogous to existing skyline
+work on the unstructured side) and the `--skyline-intervals` flag;
++1 PM for `ts/postproc/stochastic-mapping.ts` (post-hoc
+deme-assignment trajectory sampling for diagnostic output).
 
 **Dependencies.** (a) is independent — only needs F2's substitution
 machinery as a model for Λ's prior + F5.5 plugin framework.  (b)
@@ -510,7 +550,8 @@ prior when MASCO is enabled.
 
 **Plugin framework ramifications.** Both models fit the F5.5 plugin
 framework (with extensions A–G already landed) without new hooks,
-modulo one small History-level data extension:
+modulo one small History-level data extension and one slot kind for
+the skyline-$N_e$ vectors:
 
 - **Per-leaf annotation data slot on History.**  Both (a) and (b)
   need to read per-leaf trait/deme labels from the loaded data.
@@ -537,10 +578,30 @@ modulo one small History-level data extension:
   planned for F3.2 (Extension H = `sampleHistoryComponents`
   extended to contribute node times).  No additional surface
   needed beyond F3.2's existing scope.
+- **Skyline-$N_e$ slot representation.**  The constant-$N_e$ MASCO
+  variant uses a `RealArray` slot of length $K$ (one $N_e$ per
+  deme) — fits the existing slot kinds.  The skyline-$N_e^{(k)}(t)$
+  variant wants a `RealArray` of length $K \times T$ logically
+  shaped as `[deme][interval]`; we ship it as a flat `RealArray`
+  with shape-metadata in the slot's docstring, since the existing
+  codec round-trips `RealArray` losslessly regardless of logical
+  shape.  No new slot kind required — the existing `RealArray`
+  codec handles arbitrary-length flat arrays, and per-deme /
+  per-interval operators (`mvSkylineNeSlide` per cell;
+  `mvSkylineNeShift` shift-and-rescale across all cells of one
+  deme) work on the flat layout.
 - **Operators all fit Stage 2B.**  Λ-entry slides, BSSVS bit flips,
-  per-deme $N_e$ slides, migration-matrix slides — all are
-  standard term-provided operators.  Extension F gives BSSVS bit
-  flips adaptive proposal rate adjustment for free.
+  per-deme / per-interval $N_e$ slides, migration-matrix slides —
+  all are standard term-provided operators.  Extension F gives
+  BSSVS bit flips adaptive proposal rate adjustment for free.
+- **Ancestral state output is a post-hoc deliverable, not chain
+  state.**  Per-node marginal-deme distributions come free out of
+  the MASCO ODE evaluation (no extra state needed).  For
+  single-trajectory deme-coloured branches (TreeAnnotator-style),
+  `ts/postproc/stochastic-mapping.ts` runs after the chain, reads
+  the converged posterior, and emits a NEXUS/Newick file with
+  `[&deme=…]` branch annotations.  No plugin hook needed — it's a
+  posterior-summary tool, consumed downstream of the MCMC.
 
 The aggregate is one ~30-LOC History extension (leaf annotations) +
 one new factor name (`'tree-prior'`) in Extension C's registry.
