@@ -1197,19 +1197,27 @@ export async function runMCMC(
                 rng, current, iterParams, config.bandWidth, false, priorLogProb, true, terms, currentExtra,
             );
         } else if (moveType === 'treeScale') {
-            const { h_prime, logHastingsRatio: hr } = TreeScaling(rng, current, logScaleBound);
+            // F3.2 Stage B — TreeScaling returns the new branch lengths
+            // via `proposedBranchLengths`; wrap in an extraPatch with the
+            // `'tree.branchLengths'` canonical slot.  h_prime.branchLength
+            // is also populated for downstream compatibility.
+            const { h_prime, proposedBranchLengths, logHastingsRatio: hr } = TreeScaling(rng, current, logScaleBound);
             const newLL = await evalLL(h_prime);
             const newPrior = priorLogProb(h_prime);
             const logAccept = hr + (newLL - currentLL) + (newPrior - currentPrior);
             if (Number.isNaN(logAccept)) throw new Error(`TreeScaling returned NaN logAccept.`);
             if (Math.log(rng()) < logAccept) {
-                outcome = { h_prime, accepted: true, proposed: h_prime, logHR: logAccept };
+                const patchedExtra = new Map(currentExtra);
+                patchedExtra.set('tree.branchLengths', branchLengthsStateSlot(proposedBranchLengths));
+                outcome = { h_prime, accepted: true, proposed: h_prime, logHR: logAccept, proposedExtra: patchedExtra };
                 currentLL = newLL;
                 currentPrior = newPrior;
             } else {
                 outcome = { h_prime: current, accepted: false, proposed: h_prime, logHR: logAccept };
             }
         } else {
+            // F3.2 Stage B — BranchSliding returns the new branch lengths
+            // via `proposedBranchLengths`; wrap in an extraPatch.
             const bsResult = BranchSliding(rng, current);
             if (!bsResult) {
                 throw new Error(`BranchSliding returned null (kernel/state invariant violation).`);
@@ -1219,7 +1227,9 @@ export async function runMCMC(
             const logAccept = bsResult.logHastingsRatio + (newLL - currentLL) + (newPrior - currentPrior);
             if (Number.isNaN(logAccept)) throw new Error(`BranchSliding returned NaN logAccept.`);
             if (Math.log(rng()) < logAccept) {
-                outcome = { h_prime: bsResult.h_prime, accepted: true, proposed: bsResult.h_prime, logHR: logAccept };
+                const patchedExtra = new Map(currentExtra);
+                patchedExtra.set('tree.branchLengths', branchLengthsStateSlot(bsResult.proposedBranchLengths));
+                outcome = { h_prime: bsResult.h_prime, accepted: true, proposed: bsResult.h_prime, logHR: logAccept, proposedExtra: patchedExtra };
                 currentLL = newLL;
                 currentPrior = newPrior;
             } else {
