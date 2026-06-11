@@ -4,10 +4,10 @@
 `competitive-platform-roadmap.md` §F6.X.
 
 EvolPlans is the BEAUti-equivalent for EvolMoves: a web-based dashboard
-for constructing `evolmoves rerun`-compatible manifest.json files.  A
-user uploads an alignment, configures model + priors + operators +
-plugins via panel-based UI, hits Save, and downloads a manifest.json
-runnable via `evolmoves rerun manifest.json`.
+that grows from a static config-builder (v1) into a live chain monitor
+(v2) into a checkpoint-edit-resume workflow (v3).  All three tiers
+target the same manifest.json artifact; later tiers add capabilities
+without invalidating earlier-tier usage.
 
 ## Why this is high leverage
 
@@ -115,29 +115,170 @@ appear as soon as they expose a descriptor.
 The progression mirrors BEAUti exactly — users familiar with BEAST
 can switch over without retraining.
 
-## Effort estimate
+A **simple read-only MSA + tree view** lives as one of the plugin
+panels (using whatever existing browser-component the data-viz pick
+gives us — vanilla canvas / React-MSA-Viewer / a small handwritten
+component).  It's NOT a full editor; it's an inspect-the-data
+sidekick so users can verify they uploaded what they think they
+uploaded, scroll the alignment, see the tree topology, and pick
+clades by click for monophyly / calibration entries.  The MSA + tree
+view is just another EvolPlans panel — same `PluginDescriptor`
+machinery as every other plugin's UI; no special infrastructure.
 
-- **Plugin descriptor machinery:** add `descriptor?` field on
-  `LogTargetTerm`; ~50 LOC of type definitions + a couple of
-  representative descriptors for existing terms (GTR, Γ, I).  Easy.
-- **JSON-Schema generation:** off-the-shelf libraries (e.g.
-  `ts-json-schema-generator`) over the existing manifest type
-  definitions; ~30 LOC of build-tool wiring.
-- **Frontend skeleton:** standard React/Solid/Svelte starter; routing
-  for the panel sequence.
-- **Per-panel UI:** ~7 panels × ~200 LOC = ~1400 LOC of form-y UI.
-  Mostly tedium, not novel work.
-- **Manifest download + validation:** ~100 LOC; client-side blob URL +
-  JSON Schema validation.
-- **CSS / polish:** scope to taste.
+## Tiered roadmap — v1 → v2 → v3
 
-**Total:** ~2000 LOC of frontend, ~80 LOC of TS-backend integration.
-M-tier (≈ 4–8 PM) if done end-to-end including polish.
+EvolPlans grows in three tiers.  Each ships independently; each is
+the natural ramp into the next.
 
-## Sequencing within F6
+### v1 — BEAUti-faithful (static config-builder)
 
-F6 currently covers Polish, GUI, validation.  EvolPlans is the headline
-"GUI" deliverable; it lands AFTER:
+**User flow:** open EvolPlans → upload alignment → walk panels →
+download manifest.json → run separately via CLI
+(`evolmoves rerun manifest.json`).
+
+**Scope:**
+- Panel sequence as above (Taxa / Sites / Clocks / Trees /
+  Annotations / Calibrations / Priors / Operators / MCMC / Run).
+- Read-only MSA + tree view panel (plugin).
+- Plugin discovery via `PluginDescriptor` metadata.
+- JSON-Schema validation client-side.
+- Static-site deployment — no server.
+
+**Effort:** ~2000 LOC frontend + ~80 LOC TS-backend integration
+(`PluginDescriptor` field on `LogTargetTerm`, JSON-Schema generator
+wiring, manifest schema validator).  **M-tier (≈ 4–8 PM)** for v1
+including CSS polish.
+
+**Validation:** BEAST-tutorial-parity demo (replicate H5N1
+phylogeography setup; manifest runs in EvolMoves CLI; posterior
+summaries match BEAST within MC noise).
+
+**Why ship this first:** BEAUti users feel instantly at home;
+adoption uplift independent of any later capability.
+
+### v2 — In-browser launcher + live dashboard
+
+**User flow:** configure (v1) → click **Run** → chain runs locally in
+the browser via Rust/WASM (F5.2 tier) → dashboard pane updates live
+with trace plots, ESS estimates, per-operator acceptance rates,
+divergence indicators → user can Stop / Save partial trace / re-Save
+manifest with current state.
+
+**Adds on top of v1:**
+- WASM-engine bridge — wire `runMCMC` to the browser via the existing
+  Rust/WASM SMIDE + Felsenstein build.  Stream `onProposal` /
+  `onSample` events to the dashboard.
+- Dashboard pane components: live trace plot, ESS estimator, per-op
+  acceptance histogram, recent-divergence list.  Renderer is a pure
+  function: `renderDashboard(chainState) → ComponentTree`.
+- Run controls: Start / Pause / Stop / Save.
+- Local persistence: chain state survives browser refresh
+  (IndexedDB).
+
+**Scope NOT in v2:** mid-run config edits, remote orchestration,
+multi-chain orchestration via a backend service.  These are v3+.
+
+**Effort:** ~500 LOC additional on top of v1.  **S-tier (≈ 2–3 PM)**
+incremental.
+
+**Validation:** chain that runs in v2 must produce a posterior
+indistinguishable (within MC noise) from the same manifest run via
+the CLI engine — the two engines (browser WASM, native CLI) must
+agree.  Reuses the existing browser/Node parity tests.
+
+**Why ship this second:** v2 is the BEAUti-improvement story —
+"configure AND watch, in one tab."  No competing tool has this for
+Bayesian phylogenetics; BEAST users currently jump from BEAUti to
+terminal + Tracer.
+
+### v3 — Checkpoint-edit-resume (the marquee feature)
+
+**User flow:** chain is running in v2.  User sees that operator X has
+3% acceptance and operator Y has 98% (both pathological).  Click
+**Pause** → chain checkpoints to local snapshot.  The Operators
+panel comes alive with current acceptance-rate annotations; user
+adjusts weights (drag a slider; or "lock at observed rate"; or
+"reset to plugin default").  Click **Resume** → chain continues from
+checkpoint with the new operator weights — *without restarting from
+scratch*.  Chain trajectory branches into two posterior streams
+(pre-edit + post-edit); user can keep both, discard the pre-edit
+half, or save both.
+
+**The user-facing pitch:** tune operator weights during the run,
+without losing the burn-in.  No mainstream Bayesian phylogenetics
+tool offers this; MrBayes has restart-only, BEAST has restart-only,
+RevBayes has restart-only.
+
+**Adds on top of v2:**
+- **Checkpoint-as-snapshot mechanic.**  Already supported by F1.3
+  `runOrResumeMCMC` infrastructure.  Pause = write snapshot; Resume =
+  load snapshot + new config.  Branched chains are two snapshots with
+  shared ancestry.
+- **Editable manifest at pause time.**  The same panels that built the
+  manifest in v1 are re-opened for the paused chain, but with
+  observed-state annotations: per-operator current acceptance rate,
+  current ESS per parameter, current divergences-since-pause count.
+  User edits → resume manifest gets the deltas.
+- **Editable surface restricted to safe deltas.**  Operator weights:
+  yes.  Adaptation step-sizes (F5.5 extension F state): yes (the
+  adapt method can be called manually).  Likelihood model: NO
+  (changes the target distribution; would invalidate the chain).
+  Tree prior: NO.  The UI greys out unsafe fields with explanatory
+  tooltips.
+- **Branch-and-keep workflow.**  Pause creates a snapshot tagged
+  `<chain-id>-pre-edit-<timestamp>`.  Resume creates the post-edit
+  branch.  Both are persisted; user can later compare posteriors,
+  diagnose whether the edit improved things, discard whichever
+  branch.
+- **Multi-pause history.**  Each pause-edit-resume cycle adds another
+  snapshot to the chain's history; the manifest gets an `editLog`
+  field recording every edit (timestamp, what changed, observed
+  rates that motivated the edit).  Manifests with `editLog` are
+  reproducible via `evolmoves rerun` — replay applies the same edits
+  at the same checkpoint iterations.
+
+**F5.5 extension F synergy:** the adaptive-operator-tuning hook from
+extension F dovetails with v3.  The adapt method already mutates
+operator step sizes during burn-in based on rolling acceptance
+rates.  v3 exposes that adaptation to the user — the dashboard shows
+the adapt-trajectory, the user can override or accelerate it.  Two
+adaptation regimes: automatic (extension F adapt during burn-in) and
+manual (user-driven via the pause-edit-resume cycle).
+
+**Scope NOT in v3:** mid-iter in-process state mutation (chain
+keeps running while user edits).  That's Tier 5 of the earlier
+sketch and is deferred indefinitely — diminishing returns over the
+checkpoint-mediated workflow at much higher engineering cost.
+
+**Effort:** ~1000 LOC additional on top of v2.  **M-tier (≈ 3–5 PM)**
+incremental.  Most of the work is UI state management for the
+pause-edit-resume cycle + the safe-delta enforcement + the editLog
+schema; the checkpoint/resume engine work is essentially zero (F1.3
+already shipped that).
+
+**Validation:**
+- A v3 chain that pauses → resumes without editing must produce a
+  posterior bit-identical to the unpaused chain.  Bit-identicality
+  regression (the F3.2 pattern) pins this.
+- Re-running a manifest with `editLog` via `evolmoves rerun`
+  reproduces the same posterior bit-identically.
+- Operator-weight edit that increases a high-rejection operator's
+  weight (e.g., raise a 3% operator from weight 0.1 to 0.5) must NOT
+  bias the eventual posterior — once the edit happens, the post-edit
+  chain converges to the true target.  Verify on a simulated
+  ground-truth fixture.
+- UI greying-out of unsafe edits — the model and tree-prior fields
+  remain read-only when a chain is paused, regardless of what the
+  user clicks.
+
+**Why ship this third:** v3 is the real workflow improvement.  Once
+v3 lands, EvolMoves's pitch becomes "the Bayesian phylogenetics
+tool where you can tune as you go" — a story no competitor has.
+
+## Sequencing within F6 and beyond
+
+F6 currently covers Polish, GUI, validation.  EvolPlans is the
+headline "GUI" deliverable; v1 lands AFTER:
 
 - F1.6 manifest schema extension (so EvolPlans has the full manifest
   surface to target).
@@ -147,29 +288,44 @@ F6 currently covers Polish, GUI, validation.  EvolPlans is the headline
   (MASCO is the headline EvolPlans demo — "build a structured-
   coalescent analysis in 5 panels").
 
-EvolPlans v1 ships with whichever plugins have descriptors.
+v2 lands after v1 has user traction (no point building the live
+dashboard if the config-only flow hasn't been validated).  v3 lands
+after v2 has stabilised — the checkpoint-edit-resume workflow is
+load-bearing on the dashboard already being reliable.
+
+EvolPlans always ships with whichever plugins have descriptors.
 Subsequent plugins gain EvolPlans support by adding their descriptor;
 no EvolPlans rebuild needed.
 
 ## Open design questions
 
-1. **Web app or local-only?**  Local-only (static site → user
-   downloads → user runs EvolMoves locally) is simpler but loses the
-   "click here to run on AWS" pitch.  Compromise: ship as a static
-   site initially; add a remote-run-submission backend post-MVP.
+1. **Web app or local-only.**  v1 ships static-site (local-only).
+   v3's checkpoint-edit-resume happens entirely client-side via the
+   WASM engine; no server required.  Remote-run-submission backend
+   (orchestrating chains on AWS / cluster) is a separate post-v3
+   workstream, NOT a tier.
 
-2. **Plugin discovery for third-party terms.**  At v1, plugins are
-   compiled in.  Post-v1, consider whether to support
-   user-loaded-from-URL plugin descriptors so a community plugin can
-   appear in EvolPlans without an EvolMoves release.
+2. **Plugin discovery for third-party terms.**  v1: plugins compiled
+   in.  Post-v1: consider supporting user-loaded-from-URL plugin
+   descriptors so a community plugin can appear in EvolPlans without
+   an EvolMoves release.
 
-3. **Versioning.**  The manifest already records `evolmovesVersion`
-   and `gitSha`.  EvolPlans should refuse to load a manifest from a
-   newer EvolMoves than it was built against (forwards-compat) and
-   warn on older (might miss new fields).
+3. **Versioning.**  The manifest records `evolmovesVersion` and
+   `gitSha`.  EvolPlans refuses to load a manifest from a newer
+   EvolMoves than it was built against (forwards-compat) and warns on
+   older (might miss new fields).  The `editLog` field added in v3 is
+   ignored by v1 / v2 (back-compat).
 
 4. **Naming.**  EvolPlans is the working name.  Other candidates:
    EvolMaker, EvolBuilder, EvolMojo, EvolForge.  User's choice.
+
+5. **v3 safe-delta enforcement.**  The "what can be edited at pause
+   time" boundary is load-bearing for correctness.  Conservative
+   default: only operator weights and adaptation step-sizes are
+   editable; everything else is read-only.  Could widen to include
+   things that don't change the target (e.g., thinning interval,
+   snapshot cadence) but each addition needs explicit verification
+   that posterior distributions are unaffected.
 
 ## Validation criteria
 
