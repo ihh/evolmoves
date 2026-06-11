@@ -284,6 +284,78 @@ content-changed column and reassign.
 None.  The term is purely additive; with the term unregistered the chain
 behaves exactly as today.
 
+### 5.4 Coupling-temperature ladder wiring
+
+The third tempering axis $T_{\coupterm}$ of `\secref{tkfdp-tempering}`
+needs concrete plumbing through the existing replica-exchange
+machinery.  Existing infrastructure (ts/replica-mcmc.ts) already
+threads two per-chain temperatures (`temperatureSub`,
+`temperatureIndel`); adding the third axis follows the same pattern.
+
+**New configuration surface.**
+- `TKF92Params.temperatureCoup?: Real` — per-chain coupling temperature,
+  defaults to 1 (target chain).  Lives next to `temperatureSub` /
+  `temperatureIndel` in `ts/tkf.ts`.
+- `ReplicaConfig.ladderCoup?: number[]` — explicit per-chain coupling
+  temperatures, OR `ReplicaConfig.sCoup?: Real` — geometric-spacing
+  doublings-per-rung exponent matching `sSub` / `sInd`.  Default
+  `sCoup = 0` (axis disabled; coupling factor at target on every rung).
+
+**Factor decomposition.**  The `columnCRPCap2Prior` term exposes a
+synchronous accessor `f_coup(history, extra)` returning the untempered
+`log P_CRP(C | α_z) + Σ_pairs Δ_coup^(n1,n2)(c_i, c_j)` value.  This is
+the value the swap criterion needs (see below).  The decomposition is
+matched at the runner: when `f_coup` is non-null on a registered term,
+the runner subtracts it from the term's untempered `logProb` before
+applying `1 / T_sub` to the rest (so the substitution-side singleton
+contribution lands on the `T_sub` axis, the coupling contribution on
+the `T_coup` axis, exactly as `\secref{tkfdp-tempering}` §B.8
+prescribes).
+
+**Δ_coup cache key.**  Independent of `T_coup` (per
+`\secref{tkfdp-tempering}` paragraph "Cache").  Cache entries are
+shared across all replicas in the ladder; each replica applies its own
+`T_coup` exponent at lookup time.  The `columnPairDataHash` +
+`(n_1, n_2, H_hash, tree_hash, history_hash)` key composition added by
+§5.2 is unchanged.
+
+**Files modified.**
+- `ts/replica-mcmc.ts` — add `sCoup` / `ladderCoup` to `ReplicaConfig`,
+  populate `temperatureCoup` per-chain at runner setup, extend
+  `ReplicaSwapStats` to track per-axis accept rates.
+- `ts/replica-mcmc.ts` swap-criterion function — extend the existing
+  two-axis additive form to three axes:
+  `Δβ_ind · Δf_ind + Δβ_sub · Δf_sub + Δβ_coup · Δf_coup`.  Pull
+  `f_coup^c` for each chain `c` from the term's accessor; existing
+  `f_ind` / `f_sub` paths unchanged.
+- `ts/mcmc-runner.ts` — apply `1 / T_coup` exponent to the Gibbs sweep
+  weights of `\algoref{tkfdp-reassign}` per the exponented expressions
+  in `\secref{tkfdp-tempering}` paragraph "Reassignment under T_coup ≠
+  1".  Also apply to per-iter target evaluation so that
+  `f_coup(history, extra) / T_coup` enters the chain's tempered logL.
+- `ts/cli/evolmoves.ts` — `--s-coup <Real>` and `--ladder-coup
+  <comma-list>` CLI flags matching the existing `--s-sub` / `--s-ind`
+  pattern.
+
+**Files added.**  None beyond what §5.1 already lists.  The
+infrastructure is an extension of the existing two-axis framework, not
+a parallel one.
+
+**Test additions** (also belongs in §7):
+- `replica_three_axis_swap_db.test.ts` — fast — synthetic 2-chain
+  ladder with known `f_coup` values; verifies the swap criterion
+  pulls in the third axis term correctly and that detailed balance
+  holds on each axis independently.
+- `replica_coup_only_ladder_mixes.test.ts` — fast — 3-rung ladder with
+  `s_sub = s_ind = 0`, `s_coup = 1.0` on a hand-rigged 4-column fixture
+  where the cold chain has a strongly-locked-in pairing and the hot
+  chain swaps in/out of it.  Asserts hot-chain partition entropy
+  exceeds the cold chain's.
+- `_stat_replica_three_axis_mixing.test.ts` — stat — full ladder with
+  all three axes active on a protein fixture; asserts the canonical
+  ESS-per-second improves vs an `s_coup = 0` baseline when the data
+  has strong coevolution signal.
+
 ---
 
 ## 6. Operators
@@ -346,8 +418,8 @@ identical-fixture comparison than from scratch.
 
 ## 9. Effort + sequencing
 
-Estimated total: **5–7 person-weeks** (revised up from 3–5 by the N-mixture +
-Potts machinery).
+Estimated total: **6–8 person-weeks** (revised up from 5–7 by adding the
+$T_{\coupterm}$ ladder wiring of §5.4).
 
 1. **Week 1.** `cap2-crp.ts` (normaliser + sweep skeleton) +
    `felsenstein-paired.ts` (TS reference; block-diagonal-aware DP that
@@ -363,15 +435,21 @@ Potts machinery).
    fixture with known Potts structure.
 4. **Week 4.** `columnPairDataHash` + per-(class-pair, `H`-hash) cache
    key extension + cache-hit benchmark.  First end-to-end small-MSA
-   chain at `N = 2`.
-5. **Week 5.** SBC harness (`_stat_column_crp_sbc`) at `N = 2` on a
+   chain at `N = 2`, single-axis run (`s_coup = 0`).
+5. **Week 5.** `T_{\coupterm}` ladder wiring per §5.4:
+   `temperatureCoup` per-chain, `f_coup` accessor on the term,
+   three-axis swap criterion in `ts/replica-mcmc.ts`, CLI flags, and
+   the three test additions of §5.4.  First end-to-end small-MSA chain
+   at `N = 2` with `s_coup = 1.0`, 4 rungs.
+6. **Week 6.** SBC harness (`_stat_column_crp_sbc`) at `N = 2` on a
    protein fixture; compare partition recovery + Potts-entry recovery
-   against `~/tkfdp`.
-6. **Week 6 (optional).** Bump to `N = 4`; tune `σ_H` prior;
+   against `~/tkfdp`.  Run twice: `s_coup = 0` vs `s_coup = 0.5` (the
+   latter as the "does the coupling ladder help" comparison).
+7. **Week 7 (optional).** Bump to `N = 4`; tune `σ_H` prior;
    optionally enable `α_z` slice sampler.
-7. **Week 7 (deferred).** Paired-column Felsenstein WASM port.  Only worth
-   doing once the TS reference confirms the model works — premature WASM
-   of a model still being tuned costs more than it saves.
+8. **Week 8 (deferred).** Paired-column Felsenstein WASM port.  Only
+   worth doing once the TS reference confirms the model works —
+   premature WASM of a model still being tuned costs more than it saves.
 
 Dependencies: F5.5 (canonical slots + operator dispatch — done), F5.10 v2
 (content cache + precompute cache — done).  No other open prerequisites.
