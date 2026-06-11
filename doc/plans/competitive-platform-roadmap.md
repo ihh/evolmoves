@@ -141,7 +141,7 @@ Test count: 725 → 740 (15 new F1.6 tests).
 | F5.5 | Worked third-party plugin example (Ka/Ks) | ✗ | — |
 | F5.5 | Plugin author guide (one-page A–G reference) | ✓ | `doc/plugin-author-guide.md` (2026-06-11). |
 | F1.6 | Per-leaf annotation data plumbing (foundational subset) | ~ | Foundational landed 2026-06-11 (`9058462`): `History.leafAnnotations` field + `LEAF_ANNOTATION_SPECS` registry + `validateLeafAnnotations` + `loadLeafAnnotationsTSV` + `mergeLeafAnnotations`.  Deferred to plugin consumers: CLI flag wiring, Stockholm `#=GS` parser, Newick `[&kind=…]`, BEAST XML `<attr/>`/`<date/>`, manifest schema extension. |
-| F1.7 | Verifiable DP receipts via Machine Boss | ✗ | New item 2026-06-11.  Single-step receipts (one cell in one SMIDE or Triad Forward matrix) at 1-in-10⁹ traceback-step cadence; tamper-evident; third-party verifiable.  Receipt is `(location, P, N)` — "at this point my categorical was P and my random number was N" — ~300 bytes; ~3 KB sidecar total for a 10¹⁰-step publication chain.  **Verification is one Machine Boss composition** generated deterministically from the chain trace: `M_x ∘ M_pair ∘ M_y ∘ M_cell` → forward → terminal categorical, asserted equal to receipt's P.  RNG draw N is checked against the chain trace's next-position outcome via pure arithmetic.  No special verifier code; MB does the math, the chain trace does the outcome.  ~M-tier (3-5 PM).  Reuses F5.10 canonical-hash + F1.3 manifest + `ts/rng.ts` helpers; no new core infrastructure. |
+| F1.7 | Verifiable whole-DP-operation receipts | ✗ | New item 2026-06-11.  Scoped to TWO atomic operation kinds: (a) unbanded 2D SMIDE Pair HMM Forward + stochastic traceback with PSWM emissions including matrix exp; (b) Triad HMM traceback with stochastic null-state restoration.  Both are LaTeX-specified + deterministic given `(inputs, RNG)`.  Receipt = self-contained Machine Boss description of the operation + RNG state + full deterministic output + SHA-256 content hash + optional ed25519 signature.  Receipts ARE resumable snapshots (RNG state pins the rest of the trajectory).  Sampled at ~1/1024 cadence via RNG-derived predicate (top 10 bits zero) so receipt positions are reproducible across re-runs.  Verification = standalone tool runs MB on `receipt.mb_description` with `receipt.rng_state`, compares to `receipt.output`; runner has no MB linkage — just MB-format file writers.  **Verifiability is a strictly separate layer**, no production-code tangle beyond the predicate check + writer.  Unlocks distributed verifiable MCMC (volunteer compute, contributor credit) as a future workstream.  ~M-tier (3-5 PM).  Roadmap-only; not implemented. |
 | F3.2 Phase 1 | Branch-length migration to canonical slot | ✓ | Landed 2026-06-11 (`611ebfd` → `125df75`, 4 commits).  Canonical `'tree.branchLengths'` slot via `branchLengthsFromState` factory; all operators (TS/BS/PG/PGA/NNI/NNIAlign/AS/AB/AN) write via `proposedExtra`; attachment-point logic factored.  Bit-identicality regression test (`branch-length-migration-bit-identical`) pins post-migration trajectory.  See `doc/migration-playbook.md` for the four-stage template (reusable for F2.6 seqLen migration). |
 | F3.2 Phase 2 | Time-tree representation (Mode 2) | ✗ | Deferred to alongside F3.1 tree priors + F3.4 relaxed clock.  `branchLengthsFromState` factory extension point + state-aware `proposeAttachmentPoint` seam are both in place. |
 | F6.1 | EvolPlans web dashboard (v1 → v2 → v3 tiered) | ✗ | Decision resolved 2026-06-11.  Three-tier roadmap: v1 BEAUti-faithful config-builder (~2000 LOC, M-tier); v2 in-browser launcher + live dashboard via WASM (+500 LOC, S-tier); v3 checkpoint-edit-resume (+1000 LOC, M-tier — marquee feature, no competing Bayesian phylo tool offers it).  Proposal: `doc/plans/evolplans-dashboard.md`.  Depends on F1.6 manifest schema extension + ≥3 plugin descriptors for v1; v2 needs F5.2 WASM engine (already shipped); v3 leverages F1.3 snapshot/resume + F5.5 extension F adaptation hook (both shipped). |
@@ -393,188 +393,235 @@ plugin's first use.
   phylogeographic analysis: posterior summaries within MC noise of
   the BEAST-published values.
 
-### F1.7 Verifiable DP receipts via Machine Boss (M)
+### F1.7 Verifiable DP-operation receipts (M)
 
-A tamper-evident, third-party-verifiable correctness assertion for
-randomly-sampled **single traceback steps** in an MCMC chain.
-Receipts are scoped to ONE cell of one Forward DP, sampled at
-extreme dilution (default 1 receipt per 10⁹ traceback steps), and
-stored alongside the trace in the manifest's run output.
-Verification re-runs ONE Forward matrix via Machine Boss
-(`~/machineboss` / machineboss.org, EvolMoves's existing
-exact-arithmetic oracle) and checks the single recorded cell.
+A tamper-evident, signable, third-party-verifiable correctness
+assertion for randomly-sampled **whole atomic DP operations** in an
+MCMC chain.  Receipts are scoped to ONE complete operation (one
+2D Forward+traceback or one 1D Triad+null-restoration), sampled at
+~1 in 10³ operation cadence via an RNG-derived predicate (e.g. top
+10 bits of the per-op RNG state zero), and stored alongside the
+chain trace.  Receipts can be exchanged independently of the runner
+— they're a **completely separate verifiability layer** that
+should not tangle, gnarl, or block production code in any way.
 
-**Architectural intent.**  Provide tamper-evidence + statistical
-audit anchors for archived chain output without imposing meaningful
-storage or compute cost on the run.  Receipts are an *insurance
-policy* — sparse, deterministically reproducible, third-party-
-verifiable — not exhaustive correctness coverage.
+**Scope — the two atomic operations covered.**  EvolMoves's
+time-consuming numerical work is dominated by two operation kinds,
+both fully specified by the LaTeX:
 
-**Receipt content.**  Conceptually the receipt records exactly one
-claim: *"at this point my categorical distribution was P and my
-random number was N."*  Every other field is bookkeeping.
+  (a) **Unbanded 2D SMIDE Pair HMM Forward + stochastic Forward
+       traceback** with PSWM emissions (Felsenstein-generated from
+       MSAs), including the matrix-exponentiation needed to
+       construct the HMM at the requested branch length.
+       Linear-space or full-matrix implementation gives the same
+       result; either is fine.
+
+  (b) **Triad HMM traceback with stochastic null-state
+       restoration**, conditional on a sampled mid-alphabet path.
+
+Both operations are deterministic given `(inputs, RNG state)`.  The
+runner already needs to be deterministic for `(manifest, seed)`;
+this property — which should already be there — is the only
+production-code property the receipt layer relies on.
+
+**The runner needs Machine Boss neither at runtime nor as a build
+dep.**  All it needs is the ability to **emit Machine Boss
+description files** (text format per machineboss.org) for the two
+operation kinds.  These are mechanical serializations of the LaTeX-
+specified machines: the SMIDE Pair HMM transducer, the Triad HMM,
+PSWM emission machines built from Felsenstein column profiles.  No
+inference at runtime via MB; just a writer.
+
+**Receipt content.**
 
 ```typescript
-interface TracebackStepReceipt {
-    location: {
-        iter: number;                  // chain iteration
-        dpKind: 'smide-forward-traceback' | 'triad-forward-traceback';
-        dpIdInIter: number;            // disambiguator when an iter runs multiple DPs
-        position: [row: number, col: number] | [pos: number];  // 2D or 1D
+interface OperationReceipt {
+    op: 'smide-2d-forward-traceback' | 'triad-1d-restore-null';
+
+    // Self-contained Machine Boss description of the operation.
+    // Writeable straight from the runner; readable by anyone with
+    // an MB binary.
+    mb_description: string;       // text-format MB composition
+
+    // Full RNG state at the start of this operation.  Combined with
+    // the operation kind and the MB description, the RNG state
+    // determines the entire output deterministically.  This makes
+    // the receipt simultaneously a resumable chain snapshot — a
+    // chain can be re-launched from any receipt's RNG state and
+    // will reproduce the rest of the trajectory bit-exactly.
+    rng_state: string;            // serialised seededRNG state
+
+    // The complete deterministic output of the operation, as it
+    // appeared in the chain that emitted the receipt.  Verifier
+    // re-runs the operation (via MB or any other implementation)
+    // and compares.
+    output: {
+        log_forward_likelihood: string;       // hex-encoded f64
+        sampled_state_path: number[];         // for (a) or (b)
+        // ... other deterministic outputs of the operation
     };
-    P: string[];                       // hex-encoded f64 bits per outcome (the categorical)
-    N: string;                         // hex-encoded f64 bits of the RNG draw
-    receiptHash: string;               // SHA-256 of all above, canonical form
+
+    // SHA-256 of the canonicalised receipt content.  Acts as a
+    // content-addressable key for the receipt; can be used as a
+    // reference handle in any external tracking system.
+    content_hash: string;
+
+    // Optional digital signature over content_hash.  Allows a
+    // public-key-identified contributor (volunteer compute node,
+    // institution, individual researcher) to attest "I computed
+    // this".  Reputation, credit, and statistical verification
+    // protocols build on top of this signature layer.
+    signature?: {
+        algorithm: string;        // e.g. 'ed25519'
+        public_key: string;
+        signature: string;
+    };
 }
 ```
 
-The DP's inputs (PSWMs at the endpoints, HMM params, branch length)
-are NOT recorded in the receipt — they're reconstructed by the
-verifier from the chain's per-iter trace, which the manifest's
-output already preserves.  This keeps the receipt tiny and makes
-its commitment trivially compact.
+**Receipt selection — RNG-derived predicate.**  Every operation
+gets a "should I receipt this?" check that's cheap and reproducible:
+when the operation's starting RNG state has its top 10 bits zero,
+emit a receipt.  Expected cadence: 1 in 1024.  Because the runner
+is deterministic, the same chain produces receipts at the same
+operations across re-runs — receipts are part of the verifiable
+trajectory, not external decoration.
 
-**Verification — one Machine Boss composition.**  The whole
-verifier is expressible as a Machine Boss composition script,
-generated deterministically from the chain trace at
-`location.iter` and the receipt's `location.position`.  No special
-verifier code: just script generation + `machineboss compose +
-forward`.
+Implementation tunable: the predicate width is a runtime config
+(`--receipt-cadence-bits 10` for 1/1024; `--receipt-cadence-bits 0`
+to receipt every operation for publication archival).
 
-```
-# Pseudo-MB composition (concrete syntax follows machineboss.org):
+**Storage.**  Per-receipt size is dominated by the MB description
+itself, which embeds PSWMs at endpoints + HMM machines.  Order
+of 10–100 KB per receipt depending on alignment length.  At 1/1024
+cadence over a chain with 10⁸ atomic operations, ~10⁵ receipts ×
+~50 KB ≈ ~5 GB receipt sidecar — non-trivial; zstd-compresses
+well; can be tier-sharded for archival.
 
-M_x       = pswm_to_transducer( chain.trace[iter].pswm_at_endpoint_x )
-M_y       = pswm_to_transducer( chain.trace[iter].pswm_at_endpoint_y )
-M_pair    = tkf92_pair_hmm( chain.params, chain.trace[iter].branch_length )
-M_cell    = cell_locator( position )       # constraint machine; sub-derivations
-                                           # that reach `position` only
+This is much bigger than the previous F1.7 sketch because the
+receipt is now a **self-contained verifiable artifact** — anyone
+with an MB binary can verify it without access to the original
+chain or its trace.  That self-containedness is what makes
+downstream distributed-verification protocols possible.
 
-T         = compose( M_x, M_pair, M_y, M_cell )
+**Verification — one Machine Boss invocation per receipt.**  The
+verifier reads a receipt, hands `receipt.mb_description` to MB,
+runs MB's Forward + (for stochastic-traceback ops) traceback under
+the supplied `receipt.rng_state`, and compares the result against
+`receipt.output` bit-exactly.  MB does the math; the runner did
+the original computation; the receipt is the contract between
+them.  No special verifier code beyond an MB-invocation wrapper.
 
-P_mb      = forward(T).terminal_categorical
-                                           # the marginal posterior over
-                                           # next-state choices at this cell
-```
+**Receipt-IS-a-snapshot.**  A receipt's `rng_state` and the chain
+manifest together suffice to relaunch the chain from this
+operation.  This means the existing F1.3 snapshot infrastructure
+and the F1.7 receipt sidecar are the same kind of artifact at
+different cadences — receipts are micro-snapshots emitted via the
+RNG-predicate, with verifiability metadata attached.
 
-Verifier then asserts two things:
+**Layering — strictly separate from production code.**  The
+receipt machinery is a verifiability layer that touches production
+code in only one place: the runner's per-operation
+"should I receipt?" check, which is a few lines reading the RNG
+state, plus the MB-description writer (per-op, mechanical, no
+MB linkage).  Everything downstream — verification, signing,
+storage, statistical audit, reputation, credit attribution —
+lives in separate tools that consume receipts as files.  The
+production MCMC chain is never aware of this layer.
 
-1. `P_mb ≡ R.P` to f64 bit-exactness.  This is the deterministic
-   mathematical check — the Machine Boss composition is the
-   referee.
-2. `sample_index_from_categorical(P_mb, R.N)` equals the next-position
-   move recorded in the chain's trace.  This is a pure-arithmetic
-   check — given a distribution and a uniform draw, the selected
-   index is determined by the cumulative-distribution-position of
-   the draw.
+**Forward-looking — distributed verifiable MCMC.**  The signed,
+self-contained, content-addressable receipt unlocks a substantial
+secondary architecture: an MCMC trajectory can in principle be
+decomposed into a series of ~thousand-operation chunks dispatched
+to volunteer compute nodes, each chunk verified by spot-checking
+its receipt-tagged operations, contributors credited via the
+signature layer.  Like SETI@home or Folding@home, but for
+Bayesian phylogenetic inference, with cryptographic per-operation
+proof.  Practical mechanics — chunk assembly, dispatcher,
+reputation scoring, verification policies, credit aggregation —
+are deferred to a future roadmap entry (see comments in the
+F1.7-followup work, TBD).  None of that downstream
+machinery requires changes to F1.7's receipt format.
 
-The categorical / draw split is the load-bearing design choice:
-**Machine Boss verifies P** (the math; pure composition; no RNG
-state in MB); **EvolMoves's chain trace verifies the outcome** (the
-already-recorded next-position).  MB never needs to support
-EvolMoves's RNG; EvolMoves never needs to ship MB at runtime.
-
-The composition script itself is regenerable from the chain trace —
-not stored in the receipt — so the receipt stays tiny.  The
-manifest + chain trace is the authoritative artifact; receipts are
-small pinning commitments on top.
-
-**Sampling cadence — 1 in 10⁹ traceback steps.**  Each iter of an
-AlignSubtree / AlignBranch / PG / PGA executes ~10–100 traceback
-steps across one or more DPs (one step per cell visited in the
-backward sweep through a Forward matrix).  A short test chain
-(10⁴ iters × ~50 steps/iter ≈ 5×10⁵ total steps) at default cadence
-generates ~0 receipts.  A publication-scale chain (10⁸ iters
-× ~50 steps/iter ≈ 5×10⁹ steps) generates ~5 receipts.
-
-This is sparse on purpose.  Each receipt is a deterministically-
-reproducible audit anchor: pick a random step, commit to its
-inputs + position + distribution + outcome, prove later via Machine
-Boss + RNG replay.  Five anchors per long chain is plenty for
-tamper-evidence; if you want bug-rate detection sensitivity, crank
-the cadence up via `--receipt-cadence-inverse <N>` (lower N → more
-receipts).
-
-The sampling itself uses a separate dedicated RNG seeded from
-manifest+chain-id so receipt selection is reproducible: re-running
-the chain produces receipts at the same step indices.
-
-**Storage.**  Per-receipt ≈ 300 bytes (location int fields + ~5–13
-hex-encoded f64s for `P` + one hex-encoded f64 for `N` + SHA-256).
-At 1/10⁹ cadence, even a 10¹⁰-step publication-archive chain ships
-~3 KB total receipt sidecar.  Effectively free.
-
-**CLI.**
+**CLI (sketched; not implemented).**
 
 ```
 evolmoves run manifest.json --receipts <path>.jsonl.zst
-evolmoves verify <chain-output-dir> [--sample 0.01]
-    Reads the receipts sidecar.  For each receipt (or sampled
-    subset), reconstructs inputs from the manifest, runs Machine
-    Boss verification, RNG-replay verification.  Reports per-receipt
-    PASS/FAIL with diagnostics on failure.
+    Emits receipts at the configured cadence alongside the trace.
+
+evolmoves verify <receipts.jsonl.zst> [--sample 0.01]
+    Standalone tool, separate from the runner.  Reads receipts,
+    hands each one's mb_description + rng_state to Machine Boss,
+    compares MB's output against receipt.output.  Reports per-receipt
+    PASS/FAIL.  Honours --signature-policy for signed receipts.
+
+evolmoves sign <receipt.json> --key <private-key>
+evolmoves verify-signature <receipt.json> [--known-keys <file>]
+    Receipt signing tools, separate from verification of the
+    operation's correctness.  Compose: a receipt is "trustworthy" iff
+    its operation verifies AND its signature is from a trusted key.
 ```
 
-**Use cases ramping from "infrastructure" to "differentiator":**
+**Use cases.**
 
-1. **CI sanity.**  Every PR runs a 1000-iter chain with full
-   receipts; cross-tier drift (TS vs WASM vs WGSL) caught
-   immediately.  Replaces some of `experiments/oracle/`'s current
-   manual fixture management with auto-generated receipts.
+1. **CI sanity.**  Every PR runs a short chain with full receipts;
+   cross-tier drift (TS vs WASM vs WGSL) caught immediately.
+   Replaces some of `experiments/oracle/`'s manual fixture
+   management with auto-generated receipts.
 2. **Cross-tier validation.**  When the WGSL Felsenstein dispatcher
    ships (issue #160), receipt comparison shows bit-equivalence to
-   TS reference across thousands of real-chain DPs, not just
-   synthetic test fixtures.
-3. **Publication archive.**  Manifest + chain output + receipts
-   uploaded as one bundle to Zenodo / Figshare.  Reviewers verify
-   any subset without re-running.  Long-term: a 2026 chain's
-   receipts are verifiable by a 2036 Machine Boss build even if
-   EvolMoves itself has changed.
-4. **Replica-exchange independence.**  Each replica's per-receipt
-   verification is independent of other replicas — useful for
-   verifying distributed runs (AWS spot fleet) where chains live
-   on different machines.
+   the TS reference across thousands of real-chain operations.
+3. **Publication archive.**  Manifest + trace + receipts uploaded as
+   one bundle.  Reviewers verify any subset without re-running.  A
+   2026 chain's receipts remain verifiable by a 2036 MB build even
+   if EvolMoves itself has evolved.
+4. **Distributed verifiable MCMC (future).**  Signed receipts unlock
+   contributor-attributed volunteer compute; see "Forward-looking"
+   above.
 
 **Caveats.**
 
-- Machine Boss is slower than EvolMoves's optimised tiers.  Full
-  receipt verification is not a CI default — it's a publication-
-  quality audit step at 1/1000 cadence (the sweet spot).
-- Receipts catch errors that Machine Boss and EvolMoves both
-  compute correctly.  If both have the same bug, the receipt
-  verifies but the result is wrong.  Mitigation: Machine Boss is
-  much simpler than EvolMoves; trust budget well-spent.  And the
-  σ-mismatch + PG/PGA length-correction-sign bugs from May 2026
-  WOULD have been caught (Machine Boss had neither).
-- Banded variants require the band envelope to be canonicalised in
-  the input hash (`bandHash?`).  Trivial; just an extra input
-  field.
+- Receipt verification cost is dominated by Machine Boss's
+  Forward computation on the embedded MB description — slower than
+  EvolMoves's optimised tiers but well-suited to audit-style spot
+  checks at 1/1024 cadence.
+- Receipts catch errors that EvolMoves makes AND Machine Boss
+  doesn't.  If both have the same bug they both pass.  Mitigation:
+  MB is structurally simpler than EvolMoves; trust budget well-
+  spent.  The σ-mismatch + PG/PGA length-correction-sign bugs from
+  May 2026 would both have been caught (MB had neither).
+- Receipt size (~10–100 KB each, dominated by embedded PSWM
+  transducers in `mb_description`) makes 1/1024 cadence the sweet
+  spot.  Full-receipts mode is publication-only.
 
 **Effort.**  M (≈ 3–5 PM):
-- Canonical input hashing (~30 LOC; F5.10 `canonical-hash.ts` template).
-- Per-DP receipt generation in `ts/mcmc.ts` kernels (~80 LOC; opt-
-  in via env var, ~zero overhead when off).
-- `ChainReceipt` schema + zstd-compressed sidecar writer (~50 LOC).
-- `evolmoves verify` CLI (~150 LOC).
-- Machine Boss integration scripts (~80 LOC, mostly fixture
-  conversion to MB transducer format).
-- Reference receipt-roundtrip test (~30 LOC).
+- Receipt selection predicate (~20 LOC; in the per-operation runner
+  paths).
+- MB-description writers for the two operation kinds (~150 LOC;
+  mechanical serialisation of the TKF92 SMIDE + Triad transducers).
+- Receipt schema + zstd-compressed sidecar writer (~80 LOC).
+- Optional signature layer (~60 LOC; standard ed25519 + key-store).
+- Standalone `evolmoves verify` tool (~150 LOC).
+- Reference receipt-roundtrip test + reproducibility test (~50 LOC).
 
 **Dependencies.**  Machine Boss installation (already used by
-`experiments/oracle/`).  No new EvolMoves infrastructure beyond the
-existing F5.10 canonical-hash machinery + the F1.3 manifest +
-`ts/rng.ts` RNG-replay helpers.
+`experiments/oracle/`).  No EvolMoves runtime dependency on Machine
+Boss — the runner only writes MB-format files, never executes them.
 
-**Validation criteria.**
+**Status.**  Roadmap-only.  Not implemented.
+
+**Validation criteria** (when implemented).
 - Receipt round-trip: generate-then-verify a fresh chain's
   receipts; all PASS.
-- Mutation detection: tamper with a chain output (alter one logHR);
-  receipt verification reports FAIL at the mutated step.
-- Cross-tier: TS-tier-generated receipts pass against WASM-tier
-  recomputation, and vice versa.
-- Reproducibility: receipts from a chain verifiable across machines
-  (Linux vs macOS vs Docker) — pins out any platform-dependent
-  numerical artifacts.
+- Mutation detection: tamper with a receipt's output; verification
+  reports FAIL.
+- Cross-tier: TS-tier-generated receipts pass when verified against
+  MB; WASM-tier-generated receipts pass when verified against MB.
+- Reproducibility: receipts from a chain generated on machine A are
+  verifiable on machine B with no platform-dependent numerical
+  artifacts.
+- Signature round-trip: signed receipt verifies signature against
+  the contributor's public key.
 
 ---
 
