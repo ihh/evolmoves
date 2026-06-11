@@ -161,6 +161,31 @@ registerSlotCodec('StringMap', {
     },
 });
 
+/** F3.2 prerequisite — built-in codec for `Map<string, Real>` slot
+ *  kind.  Used by the canonical `'tree.branchLengths'` slot
+ *  (BranchKey → branch length); reusable for any plugin whose state
+ *  is a string-keyed real-valued map (per-branch annotations,
+ *  per-branch clock rates under F3.4, per-partition substitution-rate
+ *  multipliers under F2.6).  Serialised as a JSON-safe object;
+ *  deserialised back to a fresh Map so callers can mutate without
+ *  aliasing the snapshot.  Real values round-trip as f64 via
+ *  JSON.stringify / JSON.parse with no precision loss for any
+ *  finite normal-range double. */
+registerSlotCodec('RealMap', {
+    serialize: (v) => {
+        const m = v as Map<string, Real>;
+        const out: Record<string, Real> = {};
+        for (const [k, val] of m) out[k] = val;
+        return out;
+    },
+    deserialize: (s) => {
+        const obj = s as Record<string, Real>;
+        const m = new Map<string, Real>();
+        for (const k of Object.keys(obj)) m.set(k, obj[k]);
+        return m;
+    },
+});
+
 /** Serialize a whole `ChainState.extra` map to a JSON-safe object. */
 export function serializeExtra(extra: Map<string, StateSlot>): Record<string, { kind: string; value: unknown }> {
     const out: Record<string, { kind: string; value: unknown }> = {};
