@@ -22,6 +22,27 @@ import { GetTreeNodes, Node, parseBranch, makeBranchKey, BranchKey, Tree, degree
 import { MSA } from './msa';
 import { TKF92Params, TKF92_SLOT_SPECS, tkf92ParamsFromState } from './tkf';
 import { branchLengthsStateSlot } from './tree-state';
+
+/**
+ * F3.2 Stage C helper: take a (possibly undefined) proposedExtra from a
+ * topology move and ensure it carries the new branch-length slot.  Used by
+ * the topology dispatchers (tryAlignSubtree, tryAlignBranch, tryAlignNode,
+ * tryPruneGraftMove) to migrate from "operator mutates h_prime.branchLength;
+ * runner mirrors after accept" to "operator writes new branch lengths via
+ * proposedExtra".  The base map is the chain's currentExtra; the patch
+ * starts as a copy of base or (if a hook already produced a patch) the
+ * hook's output.  Returns a fresh map either way so callers can mutate
+ * without aliasing.
+ */
+function withBranchLengthSlot(
+    hookExtra: Map<string, StateSlot>,
+    currentExtra: Map<string, StateSlot>,
+    h_prime: History,
+): Map<string, StateSlot> {
+    const out = hookExtra === currentExtra ? new Map(currentExtra) : new Map(hookExtra);
+    out.set('tree.branchLengths', branchLengthsStateSlot(h_prime.branchLength));
+    return out;
+}
 import { Real, Integer, RandomNumberGenerator } from './mathutil';
 import {
     AlignSubtree,
@@ -425,6 +446,11 @@ async function tryAlignSubtree(
     priorLogProb: (h: History) => Real,
     proposeEnvCoords?: MCMCConfig['proposeEnvCoords'],
     logEnvCoordsProposalProb?: MCMCConfig['logEnvCoordsProposalProb'],
+    /** F3.2 Stage C: when provided, accepted moves return a `proposedExtra`
+     *  carrying the new `'tree.branchLengths'` slot.  Topology-only moves
+     *  like AS don't change branch lengths, but the slot is written
+     *  unconditionally for consistency with PG/PGA/TS/BS which DO change them. */
+    currentExtra: Map<string, StateSlot> = emptyExtraState(),
 ): Promise<MoveOutcome> {
     const [subtree, rootNode, leaves] = SampleSubtree(rng, history.tree, expansionProb);
     if (leaves.length < 2) return { h_prime: history, accepted: false };
@@ -460,7 +486,10 @@ async function tryAlignSubtree(
     const priorDelta = priorLogProb(proposed) - priorLogProb(history);
     const logAccept = logHR + priorDelta;
     if (Math.log(rng()) < logAccept) {
-        return { h_prime: proposed, accepted: true, proposed, logHR: logAccept, breakdown };
+        return {
+            h_prime: proposed, accepted: true, proposed, logHR: logAccept, breakdown,
+            proposedExtra: withBranchLengthSlot(currentExtra, currentExtra, proposed),
+        };
     }
     return { h_prime: history, accepted: false, proposed, logHR: logAccept, breakdown };
 }
@@ -481,6 +510,8 @@ async function proposeAlignSubtree(
     params: TKF92Params,
     bandWidth: Integer,
     priorLogProb: (h: History) => Real,
+    /** F3.2 Stage C — see tryAlignSubtree. */
+    currentExtra: Map<string, StateSlot> = emptyExtraState(),
 ): Promise<MoveOutcome> {
     let proposed: History, logHR: Real, breakdown: AlignSubtreeBreakdown;
     try {
@@ -505,7 +536,10 @@ async function proposeAlignSubtree(
     const priorDelta = priorLogProb(proposed) - priorLogProb(history);
     const logAccept = logHR + priorDelta;
     if (Math.log(rng()) < logAccept) {
-        return { h_prime: proposed, accepted: true, proposed, logHR: logAccept, breakdown };
+        return {
+            h_prime: proposed, accepted: true, proposed, logHR: logAccept, breakdown,
+            proposedExtra: withBranchLengthSlot(currentExtra, currentExtra, proposed),
+        };
     }
     return { h_prime: history, accepted: false, proposed, logHR: logAccept, breakdown };
 }
@@ -521,12 +555,13 @@ async function tryAlignBranch(
     params: TKF92Params,
     bandWidth: Integer,
     priorLogProb: (h: History) => Real,
+    currentExtra: Map<string, StateSlot> = emptyExtraState(),
 ): Promise<MoveOutcome> {
     const branches = Array.from(history.tree);
     if (branches.length === 0) return { h_prime: history, accepted: false };
     const [u, v] = parseBranch(branches[Math.floor(rng() * branches.length)]);
     return proposeAlignSubtree(
-        rng, new Set([u, v]), u, [v], history, params, bandWidth, priorLogProb,
+        rng, new Set([u, v]), u, [v], history, params, bandWidth, priorLogProb, currentExtra,
     );
 }
 
@@ -541,6 +576,7 @@ async function tryAlignNode(
     params: TKF92Params,
     bandWidth: Integer,
     priorLogProb: (h: History) => Real,
+    currentExtra: Map<string, StateSlot> = emptyExtraState(),
 ): Promise<MoveOutcome> {
     const internal: Node[] = [];
     for (const n of GetTreeNodes(history.tree)) {
@@ -556,7 +592,7 @@ async function tryAlignNode(
     if (nb.length !== 3) return { h_prime: history, accepted: false };
     const [a, b, c] = nb;
     return proposeAlignSubtree(
-        rng, new Set([m, a, b, c]), a, [b, c], history, params, bandWidth, priorLogProb,
+        rng, new Set([m, a, b, c]), a, [b, c], history, params, bandWidth, priorLogProb, currentExtra,
     );
 }
 
@@ -699,7 +735,7 @@ async function tryPruneGraftMove(
         if (Math.log(rng()) < logAccept) {
             return {
                 h_prime, accepted: true, proposed: h_prime, logHR: logAccept,
-                proposedExtra: hook.extra === currentExtra ? undefined : hook.extra,
+                proposedExtra: withBranchLengthSlot(hook.extra, currentExtra, h_prime),
             };
         }
         return { h_prime: history, accepted: false, proposed: h_prime, logHR: logAccept };
@@ -728,7 +764,7 @@ async function tryPruneGraftMove(
         if (Math.log(rng()) < logAccept) {
             return {
                 h_prime, accepted: true, proposed: h_prime, logHR: logAccept,
-                proposedExtra: hook.extra === currentExtra ? undefined : hook.extra,
+                proposedExtra: withBranchLengthSlot(hook.extra, currentExtra, h_prime),
             };
         }
         return { h_prime: history, accepted: false, proposed: h_prime, logHR: logAccept };
@@ -1160,25 +1196,26 @@ export async function runMCMC(
                 rng, current, iterParams, config.subtreeExpansionProb, config.bandWidth,
                 priorLogProb,
                 config.proposeEnvCoords, config.logEnvCoordsProposalProb,
+                currentExtra,
             );
         } else if (moveType === 'alignBranch') {
             outcome = await tryAlignBranch(
-                rng, current, iterParams, config.bandWidth, priorLogProb,
+                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra,
             );
         } else if (moveType === 'alignNode') {
             outcome = await tryAlignNode(
-                rng, current, iterParams, config.bandWidth, priorLogProb,
+                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra,
             );
         } else if (moveType === 'alignBranchFull') {
             // Unbanded (full-envelope) Holmes-Bruno: forces Infinity regardless of
             // config.bandWidth, so it's a true Gibbs move (~100% accept) that
             // resamples the whole alignment, not just a +-band excursion.
             outcome = await tryAlignBranch(
-                rng, current, iterParams, Infinity, priorLogProb,
+                rng, current, iterParams, Infinity, priorLogProb, currentExtra,
             );
         } else if (moveType === 'alignNodeFull') {
             outcome = await tryAlignNode(
-                rng, current, iterParams, Infinity, priorLogProb,
+                rng, current, iterParams, Infinity, priorLogProb, currentExtra,
             );
         } else if (moveType === 'pruneGraftAlign') {
             outcome = await tryPruneGraftMove(
