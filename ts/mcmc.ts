@@ -716,7 +716,10 @@ export type TargetLogLikelihood = (history: History) => Promise<Real>;
  * heuristic — see #160).  Pair-HMM and degree-correction terms stay
  * on the CPU because they're cheap relative to the Felsenstein sum.
  */
-export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
+export function makeTKFLogLikelihood(
+  params: TKF92Params,
+  factorOverrides?: Map<string, (h: History, p: unknown, extra: Map<string, any>) => Promise<Real>>,
+): TargetLogLikelihood {
   // F5.10 v2.1 precompute cache.  The branch-matrix exponentials
   // `exp(Q·ℓ_b)` dominate per-eval cost for protein/codon-sized
   // alphabets — measured 222ms / 8 calls on protein L=16, vs ~37ms
@@ -780,6 +783,27 @@ export function makeTKFLogLikelihood(params: TKF92Params): TargetLogLikelihood {
     }
     const T_sub = getTempSub(params);
     const invT_sub = T_sub === 1 ? 1 : 1 / T_sub;
+    // F5.5 framework extension C (likelihood-factor override registry):
+    // if a term has registered an override for the substitution
+    // Felsenstein factor, call it instead of the default per-column
+    // sum.  The override receives `(history, params, extra)` and must
+    // return the UNTEMPERED substitution-side log-likelihood; we apply
+    // `invT_sub` here on the outside, same as the default paths below.
+    // The `extra` map isn't reachable from `makeTKFLogLikelihood`'s
+    // closure today (no runner plumbing yet); we pass an empty Map so
+    // override authors get a stable signature, but consumers that need
+    // chain extra-state must use the `(params, factorOverrides)` form
+    // ONLY after the runner threads `extra` through (planned for the
+    // F2.5b implementation work, NOT for these framework prereqs).
+    const subOverride = factorOverrides?.get('substitution-felsenstein');
+    if (subOverride !== undefined) {
+      const untempered = await subOverride(history, params, new Map());
+      logLikelihood += invT_sub * untempered;
+      if (Number.isNaN(logLikelihood)) {
+        throw new Error(`makeTKFLogLikelihood substitution-felsenstein override returned NaN for a history with ${[...history.tree].length} branches`);
+      }
+      return logLikelihood;
+    }
     if (typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WASM === '1') {
       // F5.10 v1 intra-eval column cache (TS path).  Two columns with the
       // same residue + coordinate pattern produce identical Felsenstein

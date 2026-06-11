@@ -94,6 +94,14 @@ export type TKF92Params = {
      *  precedence than the dedicated fields (an explicit
      *  `temperatureSub` overrides this). */
     temperature?: Real;
+    /** F5.5 framework extension A (named tempering-axes registry):
+     *  per-axis temperature surface keyed by axis name.  Built-in axes
+     *  are `'sub'` and `'indel'`; plugins may register additional axes
+     *  (e.g. F2.5b's `'coup'`, F3.4's `'clock'`).  When set, entries
+     *  in this map TAKE PRECEDENCE over the legacy `temperatureSub` /
+     *  `temperatureIndel` / `temperature` fields for the matching axes.
+     *  See {@link getTempAxis}. */
+    temperatures?: Map<string, Real>;
 };
 
 // ============================================================================
@@ -407,16 +415,43 @@ function buildZeroRateMatrix(baseDense: DenseRateMatrix): DenseRateMatrix {
     return zero;
 }
 
+/** F5.5 framework extension A (named tempering-axes registry):
+ *  resolver for an arbitrary named axis.  Precedence:
+ *    1. `p.temperatures?.get(axisName)` if set,
+ *    2. for built-in axes, the legacy field (`temperatureSub` /
+ *       `temperatureIndel`),
+ *    3. the legacy model-wide `temperature` for built-in axes,
+ *    4. `1` (no tempering) for unknown axes.
+ *  Plugins that register their own axes (e.g. F2.5b `'coup'`) should
+ *  set `p.temperatures.set('coup', T)` and call this resolver. */
+export function getTempAxis(
+    p: {
+        temperatures?: Map<string, Real>;
+        temperatureSub?: Real;
+        temperatureIndel?: Real;
+        temperature?: Real;
+    },
+    axisName: string,
+): Real {
+    const fromMap = p.temperatures?.get(axisName);
+    if (fromMap !== undefined) return fromMap;
+    if (axisName === 'sub') return p.temperatureSub ?? p.temperature ?? 1;
+    if (axisName === 'indel') return p.temperatureIndel ?? p.temperature ?? 1;
+    return 1;
+}
+
 /** Resolves the effective substitution-side temperature from a TKF92Params
- *  object: prefers `temperatureSub`, falls back to `temperature`, else 1. */
-export function getTempSub(p: { temperatureSub?: Real; temperature?: Real }): Real {
-    return p.temperatureSub ?? p.temperature ?? 1;
+ *  object: prefers `temperatures.get('sub')`, then `temperatureSub`, falls
+ *  back to `temperature`, else 1. */
+export function getTempSub(p: { temperatures?: Map<string, Real>; temperatureSub?: Real; temperature?: Real }): Real {
+    return getTempAxis(p, 'sub');
 }
 
 /** Resolves the effective indel-side temperature from a TKF92Params
- *  object: prefers `temperatureIndel`, falls back to `temperature`, else 1. */
-export function getTempIndel(p: { temperatureIndel?: Real; temperature?: Real }): Real {
-    return p.temperatureIndel ?? p.temperature ?? 1;
+ *  object: prefers `temperatures.get('indel')`, then `temperatureIndel`,
+ *  falls back to `temperature`, else 1. */
+export function getTempIndel(p: { temperatures?: Map<string, Real>; temperatureIndel?: Real; temperature?: Real }): Real {
+    return getTempAxis(p, 'indel');
 }
 
 /** Apply model-tempering `p -> p^(1/T)` to a 2D matrix of probabilities.

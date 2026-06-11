@@ -139,6 +139,28 @@ registerSlotCodec('IntegerArray', {
     deserialize: (s) => (s as number[]).slice(),
 });
 
+/** F5.5 framework extension D — built-in codec for `Map<string,
+ *  string>` slot kind.  Used by F2.5b's `'column.partition'`
+ *  slot (coord-hash → cluster_id) and reusable for any future plugin
+ *  whose state is a string-keyed string map (per-branch annotations,
+ *  per-MSA-column gene assignments under F2.6 partitioned models).
+ *  Serialised as a JSON-safe object; deserialised back to a fresh
+ *  Map so callers can mutate without aliasing the snapshot. */
+registerSlotCodec('StringMap', {
+    serialize: (v) => {
+        const m = v as Map<string, string>;
+        const out: Record<string, string> = {};
+        for (const [k, val] of m) out[k] = val;
+        return out;
+    },
+    deserialize: (s) => {
+        const obj = s as Record<string, string>;
+        const m = new Map<string, string>();
+        for (const k of Object.keys(obj)) m.set(k, obj[k]);
+        return m;
+    },
+});
+
 /** Serialize a whole `ChainState.extra` map to a JSON-safe object. */
 export function serializeExtra(extra: Map<string, StateSlot>): Record<string, { kind: string; value: unknown }> {
     const out: Record<string, { kind: string; value: unknown }> = {};
@@ -180,6 +202,16 @@ export interface Operator {
      *  e.g., put a Dirichlet-on-Q operator at weight 0.5 against the
      *  built-in alignment + topology moves' totals. */
     weight?: Real;
+    /** F5.5 framework extension E (Gibbs operator variant): when set
+     *  to `'gibbs'`, the runner accepts the operator's proposal
+     *  deterministically (no M-H test).  The operator's `propose`
+     *  method must return a draw from the exact conditional posterior
+     *  given the rest of the state; the `logHR` field of the return
+     *  is IGNORED.  Per-move counters surface this as the synthetic
+     *  move-type `'termGibbs'` (lumped) plus per-op breakdown in
+     *  {@link MCMCResult.termOpAcceptanceCounts}.  When omitted (or
+     *  `'mh'`), the operator follows the standard M-H accept path. */
+    kind?: 'mh' | 'gibbs';
     propose(state: ChainState, rng: RandomNumberGenerator): {
         proposed: ChainState;
         logHR: Real;
@@ -205,6 +237,33 @@ export interface Operator {
  * declares its slot schema, returns initial values from `sampleInitial`,
  * and provides operators that propose moves on those slots.
  */
+/** F5.5 framework extension B (decomposed logProb): a per-axis
+ *  decomposition of a term's log-density contribution.  Axis names
+ *  should match the keys of {@link TKF92Params.temperatures} (`'sub'`,
+ *  `'indel'`, plugin-defined axes like `'coup'`).  When applied by a
+ *  per-axis-tempering runner path, contribution `Σ_axis (1 / T_axis) ×
+ *  decomposed[axis]`.  Unrecognised axis names use temperature 1.
+ *
+ *  See {@link LogTargetTerm.logProbDecomposed} — the optional method
+ *  that exposes the breakdown.  Terms without the method contribute as
+ *  a single scalar at the `'default'` axis (which usually means
+ *  untempered, since `'default'` is not a built-in tempering axis). */
+export type LogProbDecomposition = Map<string, Real>;
+
+/** F5.5 framework extension C (likelihood-factor override registry):
+ *  signature of a likelihood-factor override.  Receives the chain's
+ *  current `History`, the resolved `TKF92Params` (after slot reads),
+ *  and the `ChainState.extra` map so the override can read the
+ *  registering term's own slots.  Must return the UNTEMPERED log-likelihood
+ *  contribution for the named factor; `makeTKFLogLikelihood` applies the
+ *  appropriate per-axis temperature exponent on the outside.  Async so
+ *  WASM/WGSL dispatchers can be invoked. */
+export type LikelihoodFactorOverride = (
+    history: History,
+    params: unknown,
+    extra: Map<string, StateSlot>,
+) => Promise<Real>;
+
 export interface LogTargetTerm {
     /** Stable identifier; used in logs, trace columns, error messages. */
     name: string;
@@ -213,8 +272,21 @@ export interface LogTargetTerm {
      *  `state.history`. */
     stateSchema: { slotName: string; kind: string }[];
 
-    /** Pure: ChainState → log density.  Must be deterministic. */
+    /** Pure: ChainState → log density.  Must be deterministic.
+     *  Returns the term's TOTAL contribution; when {@link
+     *  logProbDecomposed} is also implemented, this must equal the
+     *  sum of `logProbDecomposed(state).values()`. */
     logProb(state: ChainState): Real;
+
+    /** F5.5 framework extension B (decomposed logProb): optional
+     *  per-axis breakdown of this term's log-density contribution,
+     *  for runners that apply separable tempering.  When present, must
+     *  satisfy `sum(logProbDecomposed(state).values()) === logProb(state)`
+     *  (to floating-point accuracy) — the two methods are alternate
+     *  views of the same value.  Terms without separable tempering
+     *  omit this method and the runner treats their contribution as a
+     *  single scalar contribution at no tempering. */
+    logProbDecomposed?(state: ChainState): LogProbDecomposition;
 
     /** Operators on this term's slots, or joint with `history`.  Empty
      *  when the term has no sampled state. */
@@ -272,6 +344,25 @@ export interface LogTargetTerm {
         rng: RandomNumberGenerator,
     ): { extraPatch: Map<string, StateSlot>; logHR: Real };
 
+    /** F5.5 framework extension C (likelihood-factor override registry):
+     *  per-factor overrides this term registers to replace pieces of the
+     *  data-likelihood computation in `makeTKFLogLikelihood`.  Factor
+     *  names are framework-defined; current registry:
+     *  - `'substitution-felsenstein'` — replaces the per-column
+     *    Felsenstein sum.  Override signature:
+     *    `(history, params, extra) => Promise<Real>` returning the
+     *    SUBSTITUTION-side log-likelihood factor (untempered;
+     *    {@link makeTKFLogLikelihood} applies `1 / T_sub` outside).
+     *  - `'indel-pairhmm'` — replaces the indel-side pair-HMM sum.
+     *    Reserved for future use.
+     *
+     *  At most one term may register an override per factor; the chain-
+     *  start validator {@link validateLikelihoodOverrideOwnership}
+     *  throws on multi-term ownership.  Terms without any overrides
+     *  omit this field; the default `makeTKFLogLikelihood` pathway is
+     *  unchanged. */
+    likelihoodFactorOverrides?: Map<string, LikelihoodFactorOverride>;
+
     // F5.5 Phase 3a was originally a `paramsOverlay?(state, baseParams) →
     // TKF92Params` method on this interface; it was refactored OUT in favour
     // of the model-specific slot registry in `ts/tkf.ts: TKF92_SLOT_SPECS`
@@ -287,11 +378,42 @@ export interface LogTargetTerm {
 // Composition helpers
 // ============================================================================
 
-/** Sum `term.logProb(state)` over a list of terms. */
+/** Sum `term.logProb(state)` over a list of terms — untempered
+ *  scalar contributions.  This is the default backward-compatible
+ *  path.  Per-axis-tempering callers should use
+ *  {@link sumTermLogProbsTempered}. */
 export function sumTermLogProbs(terms: LogTargetTerm[], state: ChainState): Real {
     let s = 0;
     for (const term of terms) {
         s += term.logProb(state);
+        if (!Number.isFinite(s)) return s;
+    }
+    return s;
+}
+
+/** F5.5 extension B: sum `term.logProb(state)` across a list of terms,
+ *  applying per-axis tempering via `tempLookup` for terms that
+ *  implement {@link LogTargetTerm.logProbDecomposed}.  Terms without
+ *  the decomposed method contribute their scalar `logProb` at unit
+ *  tempering (default-axis temperature, which is `tempLookup('default')`
+ *  — typically `1`).  Use this when the caller wants the prior to
+ *  participate in the separable-tempering framework (e.g. F2.5b's
+ *  `T_coup` axis acting on the `columnCRPCap2Prior` term's
+ *  coupling-side contribution). */
+export function sumTermLogProbsTempered(
+    terms: LogTargetTerm[],
+    state: ChainState,
+    tempLookup: (axisName: string) => Real,
+): Real {
+    let s = 0;
+    for (const term of terms) {
+        if (term.logProbDecomposed) {
+            for (const [axis, val] of term.logProbDecomposed(state)) {
+                s += val / tempLookup(axis);
+            }
+        } else {
+            s += term.logProb(state) / tempLookup('default');
+        }
         if (!Number.isFinite(s)) return s;
     }
     return s;
@@ -381,6 +503,65 @@ export function validateCanonicalSlotOwnership(
     if (errs.length > 0) {
         throw new Error(`validateCanonicalSlotOwnership failed:\n  - ${errs.join('\n  - ')}`);
     }
+}
+
+/** F5.5 framework extension C: enforce single-ownership of likelihood-
+ *  factor overrides at chain start.  At most one term may register an
+ *  override per factor name; throws if two terms claim the same
+ *  factor.  Call from {@link makeTKFLogLikelihood} (or its wrapper)
+ *  before installing the override registry on the closure.
+ *
+ *  Recognised factor names today:
+ *    - `'substitution-felsenstein'`  (F2.5b column-CRP, partitioned models)
+ *    - `'indel-pairhmm'`             (reserved for future use)
+ *
+ *  Unrecognised factor names are NOT rejected — plugins may register
+ *  experimental factors that aren't yet consumed.  When the consumer
+ *  is added, this validator's whitelist should be tightened to the
+ *  consumed set. */
+export function validateLikelihoodOverrideOwnership(
+    terms: LogTargetTerm[],
+): void {
+    const producers = new Map<string, string[]>();
+    for (const term of terms) {
+        if (!term.likelihoodFactorOverrides) continue;
+        for (const factorName of term.likelihoodFactorOverrides.keys()) {
+            if (!producers.has(factorName)) producers.set(factorName, []);
+            producers.get(factorName)!.push(term.name);
+        }
+    }
+    const errs: string[] = [];
+    for (const [factor, owners] of producers) {
+        if (owners.length > 1) {
+            errs.push(
+                `Likelihood factor '${factor}' has overrides registered by multiple terms (${owners.join(', ')}) — ` +
+                `at most one override per factor.  Reconcile the term registrations.`,
+            );
+        }
+    }
+    if (errs.length > 0) {
+        throw new Error(`validateLikelihoodOverrideOwnership failed:\n  - ${errs.join('\n  - ')}`);
+    }
+}
+
+/** F5.5 framework extension C: read-only registry of likelihood-factor
+ *  overrides registered across a set of terms.  Returns a plain Map
+ *  factor-name → override function, or null when no overrides are
+ *  registered (so consumers can fast-path the default no-override
+ *  case without a Map lookup).  Caller MUST have already run
+ *  {@link validateLikelihoodOverrideOwnership} to ensure single
+ *  ownership. */
+export function collectLikelihoodFactorOverrides(
+    terms: LogTargetTerm[],
+): Map<string, LikelihoodFactorOverride> | null {
+    const registry = new Map<string, LikelihoodFactorOverride>();
+    for (const term of terms) {
+        if (!term.likelihoodFactorOverrides) continue;
+        for (const [factorName, fn] of term.likelihoodFactorOverrides) {
+            registry.set(factorName, fn);
+        }
+    }
+    return registry.size === 0 ? null : registry;
 }
 
 export function applyHistoryProposedHooks(
