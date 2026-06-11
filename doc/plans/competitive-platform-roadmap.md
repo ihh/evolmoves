@@ -93,6 +93,7 @@ codes: ✓ done, ~ partial, ✗ not started.
 | F2.6 | Partitioned models | ✗ | — |
 | F2.7 | ModelFinder-style sweep | ✗ | — |
 | F3 | Time-trees, relaxed clock, FBD/Yule/birth-death, calibration, tip-dating | ✗ | No `treepriors/`, `clock/`, `calibration.ts`, `timetree.ts`. |
+| F3.6 | Phylogeography (Lemey discrete CTMC + MASCO structured coalescent) | ✗ | New item — added 2026-06-11.  (a) trait CTMC fits F5.5 framework + extensions A–G without new hooks; (b) MASCO requires F3.2 time-trees / Extension H.  Both need `History.leafAnnotations?` (per-leaf static input data, ~30 LOC).  Tree-prior factor override via Extension C with new factor name `'tree-prior'` to enforce single-ownership against Yule/BD/FBD. |
 | F4.1 | MCC tree (TreeAnnotator-equivalent) | ✓ | `ts/postproc/mcc.ts` (`maximumCladeCredibility`, `mccToNewick` with BEAST `[&prob=…]`); `postproc-mcc.test.ts`. |
 | F4.2 | Consensus MSA with per-column reliability | ✓ | `ts/consensus.ts` is a DAG-MEA decoder (Herman, Novák, Lyngsø, Szabó, Miklós & Hein 2015, *BMC Bioinformatics* 16:108, DOI 10.1186/s12859-015-0516-1) generalising the pairwise MEA decoder of Holmes & Durbin (1998, *J Comput Biol* 5(3): 493–504, DOI 10.1089/cmb.1998.5.493). Plus `ts/fsa/*` = full FSA-style pipeline (BioNJ + Fitch + pair-FB + AMAP + derivatives). |
 | F4.3 | Posterior-predictive checks | ✓ | `ts/postproc/posterior-predictive.ts` — 7 default summary stats, two-sided Bayesian p-values, TSV + static HTML; `postproc-posterior-predictive.test.ts`. |
@@ -455,6 +456,113 @@ Per-sequence sampling dates in the input. For FBD, fossil
 sequences without molecular data (morphological-character-only
 tips) need partial-data handling. Output **node-age 95% HPD**
 on the consensus tree.
+
+### F3.6 Phylogeography (M, on top of F3.2/F3.4)
+
+Two complementary models, both biologically standard in BEAST /
+RevBayes / PhyloBayes:
+
+(a) **Discrete-state trait CTMC** \[Lemey, Rambaut, Drummond, Suchard
+    2009, *Bayesian Phylogeography Finds Its Roots*, PLoS Comp Biol
+    5(9):e1000520; DOI 10.1371/journal.pcbi.1000520\].  Each leaf
+    carries an observed discrete trait (geographic location, host
+    species, ...).  The trait evolves along the existing phylogeny as a
+    CTMC with a $D \times D$ rate matrix $\Lambda$, where $D$ is the
+    number of trait states.  Ancestral states at internal nodes are
+    \emph{marginalised} via Felsenstein pruning on a one-column trait
+    "alignment" (cf. F2.5b's class-marginalisation pattern: never
+    sample the latent, sum it out at evaluation time).  BSSVS
+    (Bayesian Stochastic Search Variable Selection: Bernoulli
+    indicators on each off-diagonal entry of $\Lambda$) lets the
+    posterior identify a sparse migration topology.  Standard
+    diagnostic output: posterior root-state probabilities + a
+    "transition Markov reward" trace per state-pair edge.
+
+(b) **MASCO structured coalescent**  \[Müller, Rasmussen, Stadler
+    2017, *The Structured Coalescent and Its Approximations*, Mol Biol
+    Evol 34(11):2970–2981; DOI 10.1093/molbev/msx186\].  Generalises
+    the Yule / Kingman coalescent of F3.1 to populations partitioned
+    into $K$ demes.  Lineages coalesce only within demes (at
+    per-deme rates $1/N_e^{(k)}$); migration between demes is governed
+    by a $K \times K$ rate matrix $M$.  The exact log-density is
+    exponential in lineage × deme combinations; MASCO marginalises
+    lineage-deme probabilities by their per-deme marginals,
+    delivering near-exact accuracy at $O(N_{\text{lineages}} \cdot K
+    \cdot N_{\text{intervals}})$ cost.  Replaces the
+    (unstructured-coalescent) tree prior; the migration matrix $M$
+    plays the same algebraic role as $\Lambda$ from (a), but acts on
+    lineage state in continuous time, not at branchpoints.
+
+Per-leaf trait / deme labels are static input data (loaded
+alongside the alignment), not sampled state — they belong in
+History as immutable annotations.  See "Plugin framework
+ramifications" below.
+
+**Effort tier.** M (≈ 6–10 PM combined).  (a) is ~3 PM as a
+LogTargetTerm + 2 operators; (b) is ~5 PM because it depends on
+F3.2 (time-tree representation) and re-implements the F3.1 tree
+prior surface.
+
+**Dependencies.** (a) is independent — only needs F2's substitution
+machinery as a model for Λ's prior + F5.5 plugin framework.  (b)
+requires F3.2 (time-trees) and replaces F3.1 as the active tree
+prior when MASCO is enabled.
+
+**Plugin framework ramifications.** Both models fit the F5.5 plugin
+framework (with extensions A–G already landed) without new hooks,
+modulo one small History-level data extension:
+
+- **Per-leaf annotation data slot on History.**  Both (a) and (b)
+  need to read per-leaf trait/deme labels from the loaded data.
+  These are STATIC input data, not sampled chain state — they
+  belong in `History`, not `ChainState.extra`.  Concrete proposal:
+  add an optional `History.leafAnnotations?: Map<string, Map<Node,
+  unknown>>` field, keyed by annotation kind (`'phylogeography.trait'`,
+  `'phylogeography.deme'`, future `'partitioned.partitionId'`,
+  etc.).  Trait CTMC + MASCO terms read it at chain start; other
+  terms ignore it.  ~30 LOC; reuses I/O machinery.
+- **Ancestral state marginalisation.**  Following the F2.5b
+  precedent, the trait CTMC term marginalises ancestral states at
+  internal nodes rather than sampling them.  No per-internal-node
+  slot needed.  Posterior root-state probabilities are read off
+  at trace time from the per-iter root-PSWM (Felsenstein already
+  computes this).
+- **Tree-prior factor override (Extension C).**  When MASCO is
+  active, no other tree prior should contribute.  This is the
+  canonical use case for extending Extension C's factor registry
+  with a new factor name `'tree-prior'`: MASCO registers an
+  override; the framework's existing single-ownership validator
+  prevents a Yule + MASCO double-count.
+- **MASCO requires F3.2 / Extension H (time-trees).**  Already
+  planned for F3.2 (Extension H = `sampleHistoryComponents`
+  extended to contribute node times).  No additional surface
+  needed beyond F3.2's existing scope.
+- **Operators all fit Stage 2B.**  Λ-entry slides, BSSVS bit flips,
+  per-deme $N_e$ slides, migration-matrix slides — all are
+  standard term-provided operators.  Extension F gives BSSVS bit
+  flips adaptive proposal rate adjustment for free.
+
+The aggregate is one ~30-LOC History extension (leaf annotations) +
+one new factor name (`'tree-prior'`) in Extension C's registry.
+No further plugin-framework hooks beyond the seven already landed
+(A–G) plus the planned Extension H (F3.2 time-trees).
+
+**Validation criteria.**
+- (a) Trait CTMC: replicate Lemey et al. 2009's H5N1 / rabies
+  result on the published dataset — posterior root-state
+  probabilities + Markov-reward edge ranks within MC noise of
+  the published values.
+- (b) MASCO: replicate Müller et al. 2017 SI's H3N2 trans-deme
+  ancestry pattern — posterior per-deme $N_e$ + migration matrix
+  $M$ entries match within published HPDs.
+- Cross-tool: parse the same BEAST XML phylogeographic analysis
+  via the F5.5 BEAST-XML importer; run EvolMoves end-to-end;
+  match BEAST's posterior summaries within MC noise.
+- Validation against the simpler Lemey discrete CTMC (a) is the
+  cleanest correctness test because the rate matrix has an
+  analytic stationary; for MASCO (b), forward-simulation tests
+  against the analytic structured-coalescent likelihood at
+  small $K, N_{\text{lineages}}$ are the gold standard.
 
 **Effort tier.** L (≈ 8–12 PM). Time-tree representation is the
 big architectural change; the rest plugs into the operator framework.
@@ -1641,7 +1749,7 @@ Existing `refs.bib` entries re-used unchanged:
 |---|---|---|---|
 | F1 | `ts/io/nexus.ts`, `ts/io/beast-xml.ts`, `ts/diagnostics/multivariate-rhat.ts`, `experiments/oracle/cases/gtr_*.json` | `cli/evolmoves.ts`, `mcmc-runner.ts` (error handling), `diagnostics.ts` | 4–6 |
 | F2 | `ts/substmodels/gtr.ts`, `ts/substmodels/codon.ts`, `ts/substmodels/rate-het.ts`, `ts/substmodels/partition.ts`, `ts/substmodels/cat.ts` (optional) | `submat.ts`, `mcmc.ts` (likelihood), `felsenstein.ts` (rate categories) | 6–10 |
-| F3 | `ts/treepriors/yule.ts`, `ts/treepriors/birth-death.ts`, `ts/treepriors/fbd.ts`, `ts/treepriors/coalescent.ts`, `ts/clock/relaxed.ts`, `ts/calibration.ts`, `ts/timetree.ts` | `history.ts` (timetree mode), `mcmc-runner.ts` (new operators) | 8–12 |
+| F3 | `ts/treepriors/yule.ts`, `ts/treepriors/birth-death.ts`, `ts/treepriors/fbd.ts`, `ts/treepriors/coalescent.ts`, `ts/treepriors/masco.ts`, `ts/clock/relaxed.ts`, `ts/calibration.ts`, `ts/timetree.ts`, `ts/phylogeo/trait-ctmc.ts` | `history.ts` (timetree mode + `leafAnnotations?` field), `mcmc-runner.ts` (new operators) | 10–14 |
 | F4 | `ts/posterior/mcc.ts`, `ts/posterior/consensus-align.ts`, `ts/posterior/post-pred.ts`, `ts/posterior/stepping-stone.ts`, `experiments/baselines/Snakefile` | `cli/evolmoves.ts` (new subcommands) | 4–6 |
 | F5 | `jax/evolmoves_jax/*` (per `jax-port.md`), `rust/evolmoves-*/*` (per `rust-port.md`), `ts/plugins/*` | `mcmc-runner.ts` (adaptive scaling, plugin loading) | 4–8 TS + JAX + Rust crates |
 | F6 | `web/*` (web app), `docs/tutorials/*`, `examples/*` | docs (TypeDoc), CI (web build) | 0–2 TS |
