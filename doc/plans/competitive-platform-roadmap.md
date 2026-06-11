@@ -141,7 +141,7 @@ Test count: 725 → 740 (15 new F1.6 tests).
 | F5.5 | Worked third-party plugin example (Ka/Ks) | ✗ | — |
 | F5.5 | Plugin author guide (one-page A–G reference) | ✓ | `doc/plugin-author-guide.md` (2026-06-11). |
 | F1.6 | Per-leaf annotation data plumbing (foundational subset) | ~ | Foundational landed 2026-06-11 (`9058462`): `History.leafAnnotations` field + `LEAF_ANNOTATION_SPECS` registry + `validateLeafAnnotations` + `loadLeafAnnotationsTSV` + `mergeLeafAnnotations`.  Deferred to plugin consumers: CLI flag wiring, Stockholm `#=GS` parser, Newick `[&kind=…]`, BEAST XML `<attr/>`/`<date/>`, manifest schema extension. |
-| F1.7 | Verifiable DP receipts via Machine Boss | ✗ | New item 2026-06-11.  Single-step receipts (one cell in one SMIDE or Triad Forward matrix) at 1-in-10⁹ traceback-step cadence; tamper-evident; third-party verifiable via Machine Boss (already an `experiments/oracle/` dependency).  Receipt is `(location, P, N)` — "at this point my categorical was P and my random number was N" — ~300 bytes; ~3 KB sidecar total for a 10¹⁰-step publication chain.  Machine Boss verifies P via exact-arithmetic Forward; RNG replay (`ts/rng.ts` `fastForwardRNG`) verifies N.  Sampled OUTCOME isn't recorded — it's `(P, N)`-deterministic.  ~M-tier (3-5 PM).  Reuses F5.10 canonical-hash + F1.3 manifest + `ts/rng.ts` helpers; no new core infrastructure. |
+| F1.7 | Verifiable DP receipts via Machine Boss | ✗ | New item 2026-06-11.  Single-step receipts (one cell in one SMIDE or Triad Forward matrix) at 1-in-10⁹ traceback-step cadence; tamper-evident; third-party verifiable.  Receipt is `(location, P, N)` — "at this point my categorical was P and my random number was N" — ~300 bytes; ~3 KB sidecar total for a 10¹⁰-step publication chain.  **Verification is one Machine Boss composition** generated deterministically from the chain trace: `M_x ∘ M_pair ∘ M_y ∘ M_cell` → forward → terminal categorical, asserted equal to receipt's P.  RNG draw N is checked against the chain trace's next-position outcome via pure arithmetic.  No special verifier code; MB does the math, the chain trace does the outcome.  ~M-tier (3-5 PM).  Reuses F5.10 canonical-hash + F1.3 manifest + `ts/rng.ts` helpers; no new core infrastructure. |
 | F3.2 Phase 1 | Branch-length migration to canonical slot | ✓ | Landed 2026-06-11 (`611ebfd` → `125df75`, 4 commits).  Canonical `'tree.branchLengths'` slot via `branchLengthsFromState` factory; all operators (TS/BS/PG/PGA/NNI/NNIAlign/AS/AB/AN) write via `proposedExtra`; attachment-point logic factored.  Bit-identicality regression test (`branch-length-migration-bit-identical`) pins post-migration trajectory.  See `doc/migration-playbook.md` for the four-stage template (reusable for F2.6 seqLen migration). |
 | F3.2 Phase 2 | Time-tree representation (Mode 2) | ✗ | Deferred to alongside F3.1 tree priors + F3.4 relaxed clock.  `branchLengthsFromState` factory extension point + state-aware `proposeAttachmentPoint` seam are both in place. |
 | F6.1 | EvolPlans web dashboard (v1 → v2 → v3 tiered) | ✗ | Decision resolved 2026-06-11.  Three-tier roadmap: v1 BEAUti-faithful config-builder (~2000 LOC, M-tier); v2 in-browser launcher + live dashboard via WASM (+500 LOC, S-tier); v3 checkpoint-edit-resume (+1000 LOC, M-tier — marquee feature, no competing Bayesian phylo tool offers it).  Proposal: `doc/plans/evolplans-dashboard.md`.  Depends on F1.6 manifest schema extension + ≥3 plugin descriptors for v1; v2 needs F5.2 WASM engine (already shipped); v3 leverages F1.3 snapshot/resume + F5.5 extension F adaptation hook (both shipped). |
@@ -434,28 +434,50 @@ verifier from the chain's per-iter trace, which the manifest's
 output already preserves.  This keeps the receipt tiny and makes
 its commitment trivially compact.
 
-**Verification protocol.**  Given a receipt and the chain's full
-trace:
+**Verification — one Machine Boss composition.**  The whole
+verifier is expressible as a Machine Boss composition script,
+generated deterministically from the chain trace at
+`location.iter` and the receipt's `location.position`.  No special
+verifier code: just script generation + `machineboss compose +
+forward`.
 
-1. Reconstruct the DP's inputs from the chain state at iter
-   `location.iter` — same way EvolMoves would have done at runtime
-   when it executed the DP identified by `location.dpIdInIter`.
-2. Hand the inputs to Machine Boss.  MB computes the exact
-   Forward matrix → extracts the categorical marginal posterior at
-   `location.position` → check it equals `P` to f64 bit-exactness.
-3. Replay EvolMoves's RNG (`fastForwardRNG` from `ts/rng.ts`) to
-   reach the same draw the chain made at this step.  Check the
-   replayed value equals `N`.
+```
+# Pseudo-MB composition (concrete syntax follows machineboss.org):
 
-That's it.  The sampled OUTCOME doesn't need to be in the receipt:
-given `P` and `N` it's a deterministic function (the index whose
-cumulative distribution first exceeds `N`), and that outcome is
-already reflected in the chain trace at the next-position cell.
+M_x       = pswm_to_transducer( chain.trace[iter].pswm_at_endpoint_x )
+M_y       = pswm_to_transducer( chain.trace[iter].pswm_at_endpoint_y )
+M_pair    = tkf92_pair_hmm( chain.params, chain.trace[iter].branch_length )
+M_cell    = cell_locator( position )       # constraint machine; sub-derivations
+                                           # that reach `position` only
 
-The categorical / draw split is the load-bearing trick: Machine
-Boss verifies the **distribution** (deterministic math); EvolMoves's
-RNG replay verifies the **draw** (stochastic content).  Machine
-Boss doesn't need to support EvolMoves's specific RNG.
+T         = compose( M_x, M_pair, M_y, M_cell )
+
+P_mb      = forward(T).terminal_categorical
+                                           # the marginal posterior over
+                                           # next-state choices at this cell
+```
+
+Verifier then asserts two things:
+
+1. `P_mb ≡ R.P` to f64 bit-exactness.  This is the deterministic
+   mathematical check — the Machine Boss composition is the
+   referee.
+2. `sample_index_from_categorical(P_mb, R.N)` equals the next-position
+   move recorded in the chain's trace.  This is a pure-arithmetic
+   check — given a distribution and a uniform draw, the selected
+   index is determined by the cumulative-distribution-position of
+   the draw.
+
+The categorical / draw split is the load-bearing design choice:
+**Machine Boss verifies P** (the math; pure composition; no RNG
+state in MB); **EvolMoves's chain trace verifies the outcome** (the
+already-recorded next-position).  MB never needs to support
+EvolMoves's RNG; EvolMoves never needs to ship MB at runtime.
+
+The composition script itself is regenerable from the chain trace —
+not stored in the receipt — so the receipt stays tiny.  The
+manifest + chain trace is the authoritative artifact; receipts are
+small pinning commitments on top.
 
 **Sampling cadence — 1 in 10⁹ traceback steps.**  Each iter of an
 AlignSubtree / AlignBranch / PG / PGA executes ~10–100 traceback
