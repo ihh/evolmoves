@@ -43,6 +43,112 @@ function withBranchLengthSlot(
     out.set('tree.branchLengths', branchLengthsStateSlot(h_prime.branchLength));
     return out;
 }
+
+/**
+ * F3.2 Stage D — attachment-point proposal for SPR-class topology moves.
+ *
+ * Decoupled from the graft-position sampling and the kernel call.  Picks
+ * (j, x, i, k, l, n, targetBranch) topologically; in Mode 1 (today's
+ * default), every choice is uniform over its candidate set and the
+ * proposal density is therefore state-independent.  Mode 2 (time-tree;
+ * future Phase 2 of F3.2) will need to consult node times to filter
+ * eligible target branches — at which point this function gains a
+ * `currentExtra` parameter and a non-trivial logQ return.
+ *
+ * Steps mirror the per-LaTeX-§3.10.5 enumeration:
+ *   1. Pick j uniformly from internal nodes of degree ≥ 3.
+ *   2. Pick x uniformly from j's neighbours.
+ *   3. Pick targetBranch uniformly from candidates — branches NOT
+ *      incident to j, AND on j's non-x side of the tree, AND (when
+ *      nniOnly) adjacent to one of j's non-x neighbours.
+ *   4. Identify i geometrically — the j-neighbour whose subtree (with
+ *      (j, nb) edge removed) contains targetBranch.
+ *   5. k = the third j-neighbour.
+ *   6. l, n = endpoints of targetBranch, with l on j's side.
+ *
+ * Returns null when any selection step's candidate set is empty (e.g.
+ * tree has no degree-≥3 internal nodes, j has fewer than 3 neighbours,
+ * etc.).  The caller treats null as a "skipped iteration" rejection
+ * with `accepted: false`.
+ */
+interface AttachmentPoint {
+    j: Node;
+    x: Node;
+    i: Node;
+    k: Node;
+    l: Node;
+    n: Node;
+    targetBranch: BranchKey;
+}
+
+function proposeAttachmentPoint(
+    rng: RandomNumberGenerator,
+    history: History,
+    nniOnly: boolean,
+): AttachmentPoint | null {
+    const nodes = GetTreeNodes(history.tree);
+
+    // Step 1: pick j uniformly from internal nodes (degree ≥ 3).
+    const internalNodes: Node[] = [];
+    for (const n of nodes) {
+        if (degree(n, history.tree) >= 3) internalNodes.push(n);
+    }
+    if (internalNodes.length < 1) return null;
+    const j = internalNodes[Math.floor(rng() * internalNodes.length)];
+
+    // j's neighbours.
+    const neighbours: Node[] = [];
+    for (const bk of history.tree) {
+        const [u, v] = parseBranch(bk);
+        if (u === j) neighbours.push(v);
+        else if (v === j) neighbours.push(u);
+    }
+    if (neighbours.length < 3) return null;
+
+    // Step 2: pick x uniformly from j's three neighbours.
+    const x = neighbours[Math.floor(rng() * neighbours.length)];
+
+    // Step 3: target branch from T_{ik}.  For NNI/NNIA (nniOnly=true),
+    // further restrict to branches adjacent to one of j's non-x neighbours.
+    const reachableFromJSansX = reachableFromExcludingEdge(history.tree, j, makeBranchKey(j, x));
+    const nonXNeighbourSet: Set<Node> = nniOnly
+        ? new Set(neighbours.filter(nb => nb !== x))
+        : new Set();
+    const candidateBranches: BranchKey[] = [];
+    for (const bk of history.tree) {
+        const [u, v] = parseBranch(bk);
+        if (u === j || v === j) continue;
+        if (!reachableFromJSansX.has(u) || !reachableFromJSansX.has(v)) continue;
+        if (nniOnly && !nonXNeighbourSet.has(u) && !nonXNeighbourSet.has(v)) continue;
+        candidateBranches.push(bk);
+    }
+    if (candidateBranches.length === 0) return null;
+    const targetBranch = candidateBranches[Math.floor(rng() * candidateBranches.length)];
+
+    // Step 4: identify i geometrically — the j-neighbour whose
+    // "without-(j,nb)" reachable set intersects the target branch.
+    const [tEndA, tEndB] = parseBranch(targetBranch);
+    let i: Node | null = null;
+    for (const nb of neighbours) {
+        if (nb === x) continue;
+        const reachable = reachableFromExcludingEdge(history.tree, nb, makeBranchKey(j, nb));
+        if (reachable.has(tEndA) || reachable.has(tEndB)) {
+            i = nb;
+            break;
+        }
+    }
+    if (i === null) return null;
+    const k = neighbours.find(nb => nb !== i && nb !== x)!;
+
+    // l, n.
+    const reachableFromJ = reachableFromExcludingEdge(history.tree, j, targetBranch);
+    let l: Node, n: Node;
+    if (reachableFromJ.has(tEndA)) { l = tEndA; n = tEndB; }
+    else if (reachableFromJ.has(tEndB)) { l = tEndB; n = tEndA; }
+    else return null;
+
+    return { j, x, i, k, l, n, targetBranch };
+}
 import { Real, Integer, RandomNumberGenerator } from './mathutil';
 import {
     AlignSubtree,
@@ -623,66 +729,13 @@ async function tryPruneGraftMove(
      *  for legacy callers. */
     currentExtra: Map<string, StateSlot> = emptyExtraState(),
 ): Promise<MoveOutcome> {
-    const nodes = GetTreeNodes(history.tree);
-
-    // Step 1: pick j uniformly from internal nodes (degree ≥ 3).
-    const internalNodes: Node[] = [];
-    for (const n of nodes) {
-        if (degree(n, history.tree) >= 3) internalNodes.push(n);
-    }
-    if (internalNodes.length < 1) return { h_prime: history, accepted: false };
-    const j = internalNodes[Math.floor(rng() * internalNodes.length)];
-
-    // j's neighbours.
-    const neighbours: Node[] = [];
-    for (const bk of history.tree) {
-        const [u, v] = parseBranch(bk);
-        if (u === j) neighbours.push(v);
-        else if (v === j) neighbours.push(u);
-    }
-    if (neighbours.length < 3) return { h_prime: history, accepted: false };
-
-    // Step 2: pick x uniformly from j's three neighbours.
-    const x = neighbours[Math.floor(rng() * neighbours.length)];
-
-    // Step 3: target branch from T_{ik}.  For NNI/NNIA (nniOnly=true),
-    // further restrict to branches adjacent to one of j's non-x neighbours.
-    const reachableFromJSansX = reachableFromExcludingEdge(history.tree, j, makeBranchKey(j, x));
-    const nonXNeighbourSet: Set<Node> = nniOnly
-        ? new Set(neighbours.filter(nb => nb !== x))
-        : new Set();
-    const candidateBranches: BranchKey[] = [];
-    for (const bk of history.tree) {
-        const [u, v] = parseBranch(bk);
-        if (u === j || v === j) continue;
-        if (!reachableFromJSansX.has(u) || !reachableFromJSansX.has(v)) continue;
-        if (nniOnly && !nonXNeighbourSet.has(u) && !nonXNeighbourSet.has(v)) continue;
-        candidateBranches.push(bk);
-    }
-    if (candidateBranches.length === 0) return { h_prime: history, accepted: false };
-    const targetBranch = candidateBranches[Math.floor(rng() * candidateBranches.length)];
-
-    // Step 4: identify i geometrically — the j-neighbour whose
-    // "without-(j,nb)" reachable set intersects the target branch.
-    const [tEndA, tEndB] = parseBranch(targetBranch);
-    let i: Node | null = null;
-    for (const nb of neighbours) {
-        if (nb === x) continue;
-        const reachable = reachableFromExcludingEdge(history.tree, nb, makeBranchKey(j, nb));
-        if (reachable.has(tEndA) || reachable.has(tEndB)) {
-            i = nb;
-            break;
-        }
-    }
-    if (i === null) return { h_prime: history, accepted: false };
-    const k = neighbours.find(nb => nb !== i && nb !== x)!;
-
-    // l, n.
-    const reachableFromJ = reachableFromExcludingEdge(history.tree, j, targetBranch);
-    let l: Node, n: Node;
-    if (reachableFromJ.has(tEndA)) { l = tEndA; n = tEndB; }
-    else if (reachableFromJ.has(tEndB)) { l = tEndB; n = tEndA; }
-    else return { h_prime: history, accepted: false };
+    // F3.2 Stage D — attachment-point proposal factored out into
+    // `proposeAttachmentPoint` above.  Mode 1 proposals are state-
+    // independent uniform picks; Mode 2 (time-tree) will plumb extra
+    // through this call to filter time-eligible target branches.
+    const attachment = proposeAttachmentPoint(rng, history, nniOnly);
+    if (attachment === null) return { h_prime: history, accepted: false };
+    const { j, x, i, k, l, n, targetBranch } = attachment;
 
     // Graft position l_lm = u * l_ln.
     const l_ln = history.branchLength.get(targetBranch)!;
