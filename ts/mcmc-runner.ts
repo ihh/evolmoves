@@ -21,6 +21,7 @@ import { History, isValidHistory, EnvelopeCoordinates } from './history';
 import { GetTreeNodes, Node, parseBranch, makeBranchKey, BranchKey, Tree, degree } from './tree';
 import { MSA } from './msa';
 import { TKF92Params, TKF92_SLOT_SPECS, tkf92ParamsFromState } from './tkf';
+import { branchLengthsStateSlot } from './tree-state';
 import { Real, Integer, RandomNumberGenerator } from './mathutil';
 import {
     AlignSubtree,
@@ -829,6 +830,12 @@ export async function runMCMC(
     // Catches the order-dependence footgun the old `paramsOverlay` had no
     // way to detect.  Throws on violation.
     validateCanonicalSlotOwnership(terms, TKF92_SLOT_SPECS);
+    // F3.2 Stage A — populate the canonical `'tree.branchLengths'` slot
+    // from the initial history's branch lengths.  System-owned slot; not
+    // claimed by any term.  Subsequent stages migrate operators to write
+    // to this slot via extraPatch; for now the slot is a passive mirror
+    // refreshed after every accepted move.
+    currentExtra.set('tree.branchLengths', branchLengthsStateSlot(initialHistory.branchLength));
 
     // priorLogProb reads `currentExtra` via closure — when the runner accepts
     // a topology move whose `onHistoryProposed` hook patched extra-state, the
@@ -1024,7 +1031,19 @@ export async function runMCMC(
             timestampMs: Date.now(),
             // F5.5 Stage 2: persist `ChainState.extra` iff any term has
             // populated it (avoids a no-op field on every legacy snapshot).
-            extra: currentExtra.size > 0 ? serializeExtra(currentExtra) : undefined,
+            // F3.2 Stage A — system-managed `tree.*` slots are ephemeral
+            // runtime mirrors regenerable from history.branchLength on resume;
+            // exclude them from snapshot to preserve back-compat with legacy
+            // snapshots (no spurious `extra` field on chains without
+            // term-introduced sampled state).
+            extra: (() => {
+                const persisted = new Map<string, StateSlot>();
+                for (const [k, v] of currentExtra) {
+                    if (k.startsWith('tree.')) continue;
+                    persisted.set(k, v);
+                }
+                return persisted.size > 0 ? serializeExtra(persisted) : undefined;
+            })(),
         };
         fs.writeFileSync(path, JSON.stringify(snapshot));
     };
@@ -1261,6 +1280,15 @@ export async function runMCMC(
             if (outcome.proposedExtra !== undefined) {
                 currentExtra = outcome.proposedExtra;
             }
+            // F3.2 Stage A — mirror the post-move branch lengths into the
+            // canonical `'tree.branchLengths'` slot.  Operators still
+            // mutate `history.branchLength` directly today; this mirror
+            // keeps the slot in sync so consumers reading via the
+            // factory see the same values.  Subsequent stages migrate
+            // the operators to write to the slot via extraPatch, at
+            // which point this mirror inverts (factory writes to
+            // history.branchLength from the slot).
+            currentExtra.set('tree.branchLengths', branchLengthsStateSlot(current.branchLength));
             // TS/BS update {LL, prior} inline above.  AS/PGA/PG: refresh
             // both caches here.
             if (moveType !== 'treeScale' && moveType !== 'branchSlide') {
