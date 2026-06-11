@@ -34,6 +34,7 @@ import { maxCladeCredibilityTree, cladeSupportTSV } from '../tree-consensus';
 import { BuildMSA } from '../history';
 import { ColumnResidues } from '../msa';
 import { renderBaliPhyMAP, renderTreeAnnotatorNexus } from '../io/writers';
+import { parseGappedMSA, scoreMSA } from '../msa-score';
 import {
     posteriorPredictiveCheck, renderPosteriorPredictiveTSV,
     renderPosteriorPredictiveHTML,
@@ -972,6 +973,80 @@ program.command('consensus-tree')
             // MCC Newick to stdout; support TSV to stderr (so they're separable).
             process.stdout.write(result.rootedNewick + '\n');
             if (!quiet) process.stderr.write('\n--- per-clade support ---\n' + tsv);
+        }
+        process.exitCode = 0;
+    });
+
+// ============================================================
+// Subcommand: score-msa — alignment accuracy vs a reference
+//
+// Computes the BAliBASE / qscore sum-of-pairs (SPS) and total-column
+// (TCS) scores of a test alignment against a reference alignment,
+// mapping rows by taxon name and restricting to common taxa.  Accepts
+// FASTA or Stockholm for either file (so it scores both the warm-start
+// `init -o warmstart.stk` and the `consensus-alignment -o cons` FASTA
+// against a hand-curated reference).  Reports recall (SPS), precision
+// (modeler), and the per-column score (TCS).  See ts/msa-score.ts.
+// ============================================================
+
+program.command('score-msa')
+    .description('Score a test alignment against a reference: SPS (sum-of-pairs recall), precision, and TCS (total-column score). Accepts FASTA or Stockholm.')
+    .requiredOption('-t, --test <msa>', 'Test alignment (FASTA or Stockholm)')
+    .requiredOption('-r, --reference <msa>', 'Reference alignment (FASTA or Stockholm)')
+    .option('--tsv', 'Emit a single tab-separated line (sps, precision, tcs, refPairs, testPairs, sharedPairs, refCols, matchedCols, nCommon) instead of the human-readable report')
+    .option('-q, --quiet', 'Suppress the taxon-overlap warnings')
+    .action((opts) => {
+        const quiet = !!opts.quiet;
+        const testPath = opts.test as string;
+        const refPath = opts.reference as string;
+        for (const [label, p] of [['Test', testPath], ['Reference', refPath]] as const) {
+            if (!fs.existsSync(p)) {
+                process.stderr.write(`Error: ${label} alignment not found: ${p}\n`);
+                process.exit(1);
+            }
+        }
+        const testRows = parseGappedMSA(fs.readFileSync(testPath, 'utf-8'));
+        const refRows = parseGappedMSA(fs.readFileSync(refPath, 'utf-8'));
+        if (testRows.size === 0) {
+            process.stderr.write(`Error: no sequences parsed from test alignment: ${testPath}\n`);
+            process.exit(1);
+        }
+        if (refRows.size === 0) {
+            process.stderr.write(`Error: no sequences parsed from reference alignment: ${refPath}\n`);
+            process.exit(1);
+        }
+        let score: ReturnType<typeof scoreMSA>;
+        try {
+            score = scoreMSA(testRows, refRows);
+        } catch (e) {
+            process.stderr.write(`Error: ${e instanceof Error ? e.message : String(e)}\n`);
+            process.exit(1);
+            return;
+        }
+        if (score.commonTaxa.length === 0) {
+            process.stderr.write('Error: the test and reference alignments share no taxon names; nothing to score.\n');
+            process.exit(1);
+        }
+        const fmt = (x: number) => Number.isFinite(x) ? x.toFixed(4) : 'n/a';
+        if (opts.tsv) {
+            process.stdout.write([
+                fmt(score.sps), fmt(score.precision), fmt(score.tcs),
+                score.refPairs, score.testPairs, score.sharedPairs,
+                score.refCols, score.matchedCols, score.commonTaxa.length,
+            ].join('\t') + '\n');
+        } else {
+            if (!quiet && (score.testOnlyTaxa.length > 0 || score.refOnlyTaxa.length > 0)) {
+                process.stderr.write(
+                    `Scoring ${score.commonTaxa.length} common taxa` +
+                    (score.testOnlyTaxa.length ? `; ${score.testOnlyTaxa.length} test-only (ignored): ${score.testOnlyTaxa.join(', ')}` : '') +
+                    (score.refOnlyTaxa.length ? `; ${score.refOnlyTaxa.length} reference-only (ignored): ${score.refOnlyTaxa.join(', ')}` : '') +
+                    '\n');
+            }
+            process.stdout.write(
+                `SPS (sum-of-pairs recall):  ${fmt(score.sps)}   (${score.sharedPairs}/${score.refPairs} reference residue-pairs recovered)\n` +
+                `precision (modeler):        ${fmt(score.precision)}   (${score.sharedPairs}/${score.testPairs} test residue-pairs correct)\n` +
+                `TCS (total-column score):   ${fmt(score.tcs)}   (${score.matchedCols}/${score.refCols} reference columns recovered)\n` +
+                `common taxa scored:         ${score.commonTaxa.length}\n`);
         }
         process.exitCode = 0;
     });
