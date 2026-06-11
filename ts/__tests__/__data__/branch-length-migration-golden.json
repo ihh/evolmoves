@@ -1,0 +1,422 @@
+[
+  {
+    "iter": 0,
+    "moveType": "nniAlign",
+    "logHR_bits": "d49807741a23c8bf",
+    "accepted": false,
+    "branches": {
+      "2": "000000000000f03f",
+      "67108866": "000000000000f03f",
+      "134217734": "000000000000f03f",
+      "201326597": "000000000000f03f",
+      "268435461": "000000000000f03f",
+      "335544326": "000000000000f03f"
+    }
+  },
+  {
+    "iter": 1,
+    "moveType": "pruneGraftAlign",
+    "logHR_bits": "2db360318d0ce33f",
+    "accepted": true,
+    "branches": {
+      "2": "000000000000f03f",
+      "67108866": "000000000000f03f",
+      "134217733": "0000803db4c2c23f",
+      "201326598": "0000000000000040",
+      "268435461": "000000000000f03f",
+      "335544326": "0000a0f0524feb3f"
+    }
+  },
+  {
+    "iter": 2,
+    "moveType": "treeScale",
+    "logHR_bits": "9eddb62dfa8519c0",
+    "accepted": true,
+    "branches": {
+      "2": "71ce73577686f13f",
+      "67108866": "71ce73577686f13f",
+      "134217733": "1dd356e9888cc43f",
+      "201326598": "71ce735776860140",
+      "268435461": "71ce73577686f13f",
+      "335544326": "1be89174cae9ed3f"
+    }
+  },
+  {
+    "iter": 3,
+    "moveType": "nni",
+    "logHR_bits": "f4a4c3b6bdabe0bf",
+    "accepted": false,
+    "branches": {
+      "2": "71ce73577686f13f",
+      "67108866": "71ce73577686f13f",
+      "134217733": "1dd356e9888cc43f",
+      "201326598": "71ce735776860140",
+      "268435461": "71ce73577686f13f",
+      "335544326": "1be89174cae9ed3f"
+    }
+  },
+  {
+    "iter": 4,
+    "moveType": "treeScale",
+    "logHR_bits": "0604aae0be5c14c0",
+    "accepted": true,
+    "branches": {
+      "2": "eb6cd96a422ef03f",
+      "67108866": "eb6cd96a422ef03f",
+      "134217733": "2a2821e4f1f8c23f",
+      "201326598": "eb6cd96a422e0040",
+      "268435461": "eb6cd96a422ef03f",
+      "335544326": "cc8faa5c489eeb3f"
+    }
+  },
+  {
+    "iter": 5,
+    "moveType": "nniAlign",
+    "logHR_bits": "6734da8babf3d7bf",
+    "accepted": false,
+    "branches": {
+      "2": "eb6cd96a422ef03f",
+      "67108866": "eb6cd96a422ef03f",
+      "134217733": "2a2821e4f1f8c23f",
+      "201326598": "eb6cd96a422e0040",
+      "268435461": "eb6cd96a422ef03f",
+      "335544326": "cc8faa5c489eeb3f"
+    }
+  },
+  {
+    "iter": 6,
+    "moveType": "treeScale",
+    "logHR_bits": "6050a022eb62c1bf",
+    "accepted": true,
+    "branches": {
+      "2": "1e124790e997ee3f",
+      "67108866": "1e124790e997ee3f",
+      "134217733": "806970aa98efc13f",
+      "201326598": "1e124790e997fe3f",
+      "268435461": "1e124790e997ee3f",
+      "335544326": "bef7aa65031cea3f"
+    }
+  },
+  {
+    "iter": 7,
+    "moveType": "nni",
+    "logHR_bits": "000000000000c13c",
+    "accepted": false,
+    "branches": {
+      "2": "1e124790e997ee3f",
+      "67108866": "1e124790e997ee3f",
+      "134217733": "806970aa98efc13f",
+      "201326598": "1e124790e997fe3f",
+      "268435461": "1e124790e997ee3f",
+      "335544326": "bef7aa65031cea3f"
+    }
+  },
+  {
+    "iter": 8,
+    "moveType": "pruneGraft",
+    "logHR_bits": "008210c9ca9e113f",
+    "accepted": true,
+    "branches": {
+      "5": "eca058fa0371e43f",
+      "67108866": "1e124790e997ee3f",
+      "134217732": "3f9671dde789f13f",
+      "134217733": "63e2dc2bcb4dd43f",
+      "201326598": "1e124790e997fe3f",
+      "335544326": "bef7aa65031cea3f"
+    }
+  },
+  {
+    "iter": 9,
+    "moveType": "alignSubtree",
+    "logHR_bits": "dc3b3860111e17c0",
+    "accepted": true,
+    "branches": {
+      "5": "eca058fa0371e43f",
+      "67108866": "1e124790e997ee3f",
+      "134217732": "3f9671dde789f13f",
+      "134217733": "63e2dc2bcb4dd43f",
+      "201326598": "1e124790e997fe3f",
+      "335544326": "bef7aa65031cea3f"
+    }
+  },
+  {
+    "iter": 10,
+    "moveType": "nni",
+    "logHR_bits": "008085933c7b45bf",
+    "accepted": true,
+    "branches": {
+      "2": "1e124790e997ee3f",
+      "67108869": "548d31c4a96add3f",
+      "134217732": "3f9671dde789f13f",
+      "134217733": "e8965c5c29c5df3f",
+      "201326598": "1e124790e997fe3f",
+      "335544326": "bef7aa65031cea3f"
+    }
+  },
+  {
+    "iter": 11,
+    "moveType": "nniAlign",
+    "logHR_bits": "124e5a2cafe3f8bf",
+    "accepted": false,
+    "branches": {
+      "2": "1e124790e997ee3f",
+      "67108869": "548d31c4a96add3f",
+      "134217732": "3f9671dde789f13f",
+      "134217733": "e8965c5c29c5df3f",
+      "201326598": "1e124790e997fe3f",
+      "335544326": "bef7aa65031cea3f"
+    }
+  },
+  {
+    "iter": 12,
+    "moveType": "branchSlide",
+    "logHR_bits": "105d497a368eba3f",
+    "accepted": true,
+    "branches": {
+      "2": "1e124790e997ee3f",
+      "67108869": "fb98df6e5d56d63f",
+      "134217732": "3f9671dde789f13f",
+      "134217733": "a045d7d8ba6ce33f",
+      "201326598": "1e124790e997fe3f",
+      "335544326": "bef7aa65031cea3f"
+    }
+  },
+  {
+    "iter": 13,
+    "moveType": "pruneGraftAlign",
+    "logHR_bits": "67aae042734899bf",
+    "accepted": false,
+    "branches": {
+      "2": "1e124790e997ee3f",
+      "67108869": "fb98df6e5d56d63f",
+      "134217732": "3f9671dde789f13f",
+      "134217733": "a045d7d8ba6ce33f",
+      "201326598": "1e124790e997fe3f",
+      "335544326": "bef7aa65031cea3f"
+    }
+  },
+  {
+    "iter": 14,
+    "moveType": "pruneGraftAlign",
+    "logHR_bits": "67fd5024df18de3f",
+    "accepted": true,
+    "branches": {
+      "5": "c0d9f21a1b45c03f",
+      "67108869": "fb98df6e5d56d63f",
+      "134217732": "3f9671dde789f13f",
+      "134217733": "ae5b8ac9a286ea3f",
+      "134217734": "af1e411f5fc4f63f",
+      "201326598": "1e124790e997fe3f"
+    }
+  },
+  {
+    "iter": 15,
+    "moveType": "treeScale",
+    "logHR_bits": "80441eaf4f4d9b3f",
+    "accepted": true,
+    "branches": {
+      "5": "4aa34d9e8936c03f",
+      "67108869": "28c892235d42d63f",
+      "134217732": "e800618c337af13f",
+      "134217733": "50585c5ee26eea3f",
+      "134217734": "c2eea153fcaff63f",
+      "201326598": "23c1efc5847cfe3f"
+    }
+  },
+  {
+    "iter": 16,
+    "moveType": "treeScale",
+    "logHR_bits": "8685a87949950840",
+    "accepted": true,
+    "branches": {
+      "5": "d161c3021057c13f",
+      "67108869": "ce4be86e7cced73f",
+      "134217732": "db0d19d139b1f23f",
+      "134217733": "9d0a93e74845ec3f",
+      "134217734": "cbb3926fba43f83f",
+      "201326598": "89f12174864d0040"
+    }
+  },
+  {
+    "iter": 17,
+    "moveType": "pruneGraft",
+    "logHR_bits": "c0c4129a3d96983f",
+    "accepted": false,
+    "branches": {
+      "5": "d161c3021057c13f",
+      "67108869": "ce4be86e7cced73f",
+      "134217732": "db0d19d139b1f23f",
+      "134217733": "9d0a93e74845ec3f",
+      "134217734": "cbb3926fba43f83f",
+      "201326598": "89f12174864d0040"
+    }
+  },
+  {
+    "iter": 18,
+    "moveType": "nniAlign",
+    "logHR_bits": "b8597824141dc1bf",
+    "accepted": true,
+    "branches": {
+      "5": "d161c3021057c13f",
+      "67108866": "0d2bf9301896ca3f",
+      "134217733": "8f6cd7ace006c53f",
+      "134217734": "cbb3926fba43f83f",
+      "201326598": "89f12174864d0040",
+      "268435461": "95497122ef690040"
+    }
+  },
+  {
+    "iter": 19,
+    "moveType": "alignSubtree",
+    "logHR_bits": "000000000000b03c",
+    "accepted": true,
+    "branches": {
+      "5": "d161c3021057c13f",
+      "67108866": "0d2bf9301896ca3f",
+      "134217733": "8f6cd7ace006c53f",
+      "134217734": "cbb3926fba43f83f",
+      "201326598": "89f12174864d0040",
+      "268435461": "95497122ef690040"
+    }
+  },
+  {
+    "iter": 20,
+    "moveType": "nniAlign",
+    "logHR_bits": "8048eb3239eecbbf",
+    "accepted": true,
+    "branches": {
+      "5": "d161c3021057c13f",
+      "67108869": "c6daebad44e5c73f",
+      "134217732": "5ec03e2d5dba0140",
+      "134217733": "35826a189c86953f",
+      "134217734": "cbb3926fba43f83f",
+      "201326598": "89f12174864d0040"
+    }
+  },
+  {
+    "iter": 21,
+    "moveType": "pruneGraft",
+    "logHR_bits": "e05a99d7cb5de03f",
+    "accepted": true,
+    "branches": {
+      "5": "d161c3021057c13f",
+      "67108869": "c6daebad44e5c73f",
+      "134217731": "8494d3d51cd9d33f",
+      "134217733": "35826a189c86953f",
+      "134217734": "f1fdceb2c5a4fb3f",
+      "268435462": "441a08653adc0d40"
+    }
+  },
+  {
+    "iter": 22,
+    "moveType": "alignSubtree",
+    "logHR_bits": "da915739ffbae33f",
+    "accepted": true,
+    "branches": {
+      "5": "d161c3021057c13f",
+      "67108869": "c6daebad44e5c73f",
+      "134217731": "8494d3d51cd9d33f",
+      "134217733": "35826a189c86953f",
+      "134217734": "f1fdceb2c5a4fb3f",
+      "268435462": "441a08653adc0d40"
+    }
+  },
+  {
+    "iter": 23,
+    "moveType": "pruneGraft",
+    "logHR_bits": "804f45dee3ddd13f",
+    "accepted": false,
+    "branches": {
+      "5": "d161c3021057c13f",
+      "67108869": "c6daebad44e5c73f",
+      "134217731": "8494d3d51cd9d33f",
+      "134217733": "35826a189c86953f",
+      "134217734": "f1fdceb2c5a4fb3f",
+      "268435462": "441a08653adc0d40"
+    }
+  },
+  {
+    "iter": 24,
+    "moveType": "treeScale",
+    "logHR_bits": "8d936df641dfd2bf",
+    "accepted": true,
+    "branches": {
+      "5": "221f309476c9c03f",
+      "67108869": "f89565002322c73f",
+      "134217731": "61af586a0837d33f",
+      "134217733": "f9c2c665d4d6943f",
+      "134217734": "6a0370b308c3fa3f",
+      "268435462": "6a46f18b63e80c40"
+    }
+  },
+  {
+    "iter": 25,
+    "moveType": "treeScale",
+    "logHR_bits": "000000000000f87f",
+    "accepted": true,
+    "branches": {
+      "5": "0a348c8e221dc23f",
+      "67108869": "d06fd90a39f6c83f",
+      "134217731": "c34ef564d5bbd43f",
+      "134217733": "a9795bb77e7c963f",
+      "134217734": "8afad3498ae0fc3f",
+      "268435462": "093d0cec50310f40"
+    }
+  },
+  {
+    "iter": 26,
+    "moveType": "treeScale",
+    "logHR_bits": "000000000000f87f",
+    "accepted": true,
+    "branches": {
+      "5": "e1876b9777dcc33f",
+      "67108869": "b939c4b5ab5ecb3f",
+      "134217731": "a4f330c3ddbbd63f",
+      "134217733": "27201e11cfa7983f",
+      "134217734": "711431d4ada9ff3f",
+      "268435462": "800c04b9d1191140"
+    }
+  },
+  {
+    "iter": 27,
+    "moveType": "treeScale",
+    "logHR_bits": "000000000000f87f",
+    "accepted": true,
+    "branches": {
+      "5": "c31c6defa4b5c43f",
+      "67108869": "a7f859dbf389cc3f",
+      "134217731": "58bbbb8174b4d73f",
+      "134217733": "3852c51369b5993f",
+      "134217734": "f71cb3acf3810040",
+      "268435462": "6596800dd0d41140"
+    }
+  },
+  {
+    "iter": 28,
+    "moveType": "nni",
+    "logHR_bits": "000000000000f87f",
+    "accepted": false,
+    "branches": {
+      "5": "c31c6defa4b5c43f",
+      "67108869": "a7f859dbf389cc3f",
+      "134217731": "58bbbb8174b4d73f",
+      "134217733": "3852c51369b5993f",
+      "134217734": "f71cb3acf3810040",
+      "268435462": "6596800dd0d41140"
+    }
+  },
+  {
+    "iter": 29,
+    "moveType": "treeScale",
+    "logHR_bits": "000000000000f87f",
+    "accepted": true,
+    "branches": {
+      "5": "cf9759d086d0c33f",
+      "67108869": "4c6d1d4e374ecb3f",
+      "134217731": "7eaa0ddd32aed63f",
+      "134217733": "a2889269fc98983f",
+      "134217734": "f1107ab3a496ff3f",
+      "268435462": "187301c8890f1140"
+    }
+  }
+]
