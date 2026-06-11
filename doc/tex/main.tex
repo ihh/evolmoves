@@ -3974,6 +3974,17 @@ Only the leaf entries of $\seq$ are stored in the returned $\history$
 (matching the $\history$ data structure of \secref{likelihood};
 internal-node residues do not affect the likelihood and are not exposed).
 
+\subsection{Summarising the posterior sample}
+\seclabel{posterior-summary}
+
+The thinned posterior sample of histories is reduced to reportable point
+estimates by standard postprocessing.  For the tree we report the
+maximum-clade-credibility topology---the sampled tree maximising the product
+of its clades' marginal posterior probabilities \cite{HeledBouckaert2013}---with
+each branch annotated by the posterior probability of its clade
+\cite{MargushMcMorris1981} and its length summarised over the samples
+containing that clade.
+
 \appendix
 \section{Initial alignment and tree from unaligned sequences (FSA warm-start)}
 \seclabel{warmstart}

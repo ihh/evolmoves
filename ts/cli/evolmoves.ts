@@ -30,9 +30,10 @@ import {
 import { releaseHost } from '../webgpu/host';
 import { initialAlignmentPipelineAuto } from '../wasm/fsa-wasm';
 import { decodeMEA, ConsensusResult } from '../consensus';
+import { maxCladeCredibilityTree, cladeSupportTSV } from '../tree-consensus';
 import { BuildMSA } from '../history';
 import { ColumnResidues } from '../msa';
-import { renderBaliPhyMAP } from '../io/writers';
+import { renderBaliPhyMAP, renderTreeAnnotatorNexus } from '../io/writers';
 import {
     posteriorPredictiveCheck, renderPosteriorPredictiveTSV,
     renderPosteriorPredictiveHTML,
@@ -916,6 +917,57 @@ program.command('consensus-alignment')
             // Stream FASTA to stdout; TSV to stderr (so they're separable).
             process.stdout.write(fasta);
             if (!quiet) process.stderr.write('\n--- per-column reliabilities ---\n' + tsv);
+        }
+        process.exitCode = 0;
+    });
+
+program.command('consensus-tree')
+    .description('Build the maximum-clade-credibility tree (per-branch posterior support) from a posterior trace of histories')
+    .requiredOption('-i, --input <stk>', 'Multi-record Stockholm trace file')
+    .requiredOption('-m, --model <file>', 'Model JSON (for alphabet)')
+    .option('-o, --output <prefix>', 'Output prefix (writes <prefix>.nex + <prefix>.nwk + <prefix>.clades.tsv)')
+    .option('-q, --quiet', 'Suppress progress output')
+    .action((opts) => {
+        const quiet = !!opts.quiet;
+        const inputPath = opts.input as string;
+        const modelPath = opts.model as string;
+        const outputPrefix = opts.output as string | undefined;
+        if (!fs.existsSync(inputPath)) {
+            process.stderr.write(`Error: Input trace not found: ${inputPath}\n`);
+            process.exit(1);
+        }
+        if (!fs.existsSync(modelPath)) {
+            process.stderr.write(`Error: Model file not found: ${modelPath}\n`);
+            process.exit(1);
+        }
+        const { alphabet } = loadModel(modelPath);
+        const traceText = fs.readFileSync(inputPath, 'utf-8');
+        // Split on `//` (end-of-record marker in Stockholm), as consensus-alignment does.
+        const records = traceText.split(/^\/\/\s*$/m).map(r => r.trim()).filter(r => r.length > 0);
+        if (records.length === 0) {
+            process.stderr.write('Error: no Stockholm records found in input\n');
+            process.exit(1);
+        }
+        if (!quiet) process.stderr.write(`Loaded ${records.length} posterior samples\n`);
+        const histories = records.map(r => parseStockholm(r + '\n//\n', alphabet).history);
+        const result = maxCladeCredibilityTree(histories);
+        if (!quiet) {
+            process.stderr.write(`MCC tree: clade-credibility ${result.score.toFixed(4)}, ${result.bestCladeStats.size} internal clades\n`);
+        }
+        const nexus = renderTreeAnnotatorNexus({
+            trees: [{ newick: result.rootedNewick }],
+            title: `MCC tree from ${records.length} posterior samples (clade-credibility ${result.score.toFixed(4)})`,
+        });
+        const tsv = cladeSupportTSV(result);
+        if (outputPrefix) {
+            fs.writeFileSync(`${outputPrefix}.nex`, nexus);
+            fs.writeFileSync(`${outputPrefix}.nwk`, result.rootedNewick + '\n');
+            fs.writeFileSync(`${outputPrefix}.clades.tsv`, tsv);
+            if (!quiet) process.stderr.write(`Wrote ${outputPrefix}.nex, ${outputPrefix}.nwk, ${outputPrefix}.clades.tsv\n`);
+        } else {
+            // MCC Newick to stdout; support TSV to stderr (so they're separable).
+            process.stdout.write(result.rootedNewick + '\n');
+            if (!quiet) process.stderr.write('\n--- per-clade support ---\n' + tsv);
         }
         process.exitCode = 0;
     });
