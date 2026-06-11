@@ -405,3 +405,58 @@ journal = "Journal of Molecular Evolution",
   archivePrefix = "arXiv",
   note      = {Supporting quote (abstract): ``We propose an efficient Monte Carlo algorithm for simulating a `hardly-relaxing' system, in which many replicas with different temperatures are simultaneously simulated and a virtual process exchanging configurations of these replica is introduced.''  Cited here as the canonical reference for the replica-exchange Monte Carlo (parallel-tempering) swap acceptance criterion used in \secref{tempering}.}
 }
+
+@article{Yang1994,
+  author    = {Yang, Ziheng},
+  title     = {Maximum likelihood phylogenetic estimation from {DNA} sequences with variable rates over sites: approximate methods},
+  journal   = {Journal of Molecular Evolution},
+  volume    = 39,
+  pages     = {306--314},
+  year      = 1994,
+  doi       = {10.1007/BF00160154},
+  note      = {Origin of the discrete-{$\Gamma$} approximation to among-site rate heterogeneity, in which $K$ sites are assigned to one of $K$ rate classes with rate multipliers obtained from equal-probability quantiles of a {Gamma} distribution.  Cited in \secref{tkfdp} as one of the host site-class mixture models whose finite-truncation provides the $\nclasses$ per-class rate matrices $\submat^{(\siteclass)}$ used by the appendix's pair CTMC.}
+}
+
+@incollection{Aldous1985,
+  author    = {Aldous, David J.},
+  title     = {Exchangeability and related topics},
+  booktitle = {{\'E}cole d'{\'E}t{\'e} de Probabilit{\'e}s de Saint-Flour XIII -- 1983},
+  series    = {Lecture Notes in Mathematics},
+  volume    = {1117},
+  publisher = {Springer},
+  year      = 1985,
+  pages     = {1--198},
+  doi       = {10.1007/BFb0099421},
+  note      = {Standard reference for the Chinese restaurant process construction of an exchangeable random partition, used in \secref{tkfdp} to define the cap-2 TKF-DP partition prior over MSA-column key clusters.  Aldous's de Finetti-style framing makes explicit that the partition prior is exchangeable in the seating order of the observations, which is what justifies sampling reassignments one observation at a time without conditioning on order.}
+}
+
+@article{Ewens1972,
+  author    = {Ewens, W. J.},
+  title     = {The sampling theory of selectively neutral alleles},
+  journal   = {Theoretical Population Biology},
+  volume    = 3,
+  number    = 1,
+  pages     = {87--112},
+  year      = 1972,
+  doi       = {10.1016/0040-5809(72)90035-4},
+  note      = {Origin of the Ewens sampling formula used in \secref{tkfdp} (\eqref{eq:tkfdp-crp-ewens}) as the closed-form partition prior of the CRP-induced Dirichlet process, in which a cap-2 partition with $S$ singletons and $P$ pairs has prior density $\propto \alpha_z^{S+P}$ (since every block factor $(|C_k|-1)!=1$).}
+}
+
+@article{LartillotPhilippe2004,
+  author    = {Lartillot, Nicolas and Philippe, Herv{\'e}},
+  title     = {A {B}ayesian mixture model for across-site heterogeneities in the amino-acid replacement process},
+  journal   = {Molecular Biology and Evolution},
+  volume    = 21,
+  number    = 6,
+  pages     = {1095--1109},
+  year      = 2004,
+  doi       = {10.1093/molbev/msh112},
+  note      = {The CAT site-class mixture, the finite truncation of which (with $K$ classes inherited from the host plugin) is what \secref{tkfdp} uses as its single-site substitution model.  Cited as the limit recovered when $\dpconcentration \to \infty$ in \secref{tkfdp-reduction}: every column becomes its own singleton, the Potts coupling drops out, and the target reduces to the $K$-class CAT mixture.}
+}
+
+@unpublished{LargeHolmes2026tkfdp,
+  author    = {Large, Annabel and Holmes, Ian},
+  title     = {Insertions, deletions, and exchangeable couplings: a {D}irichlet process over {TKF} {P}otts models},
+  year      = 2026,
+  note      = {bioRxiv preprint, DOI 10.64898/2026.05.16.725674.  Companion website: \url{https://tkfdp.net/}.  Supporting quote (\S\,key-class DP introduction): ``Each newly inserted residue is assigned a random `key': shared keys indicate coupling partners.''  This is the paper whose 2-component approximation is implemented in \secref{tkfdp}; we use its rate-modulation form (\eqref{eq:tkfdp-qpair-site-a}--\eqref{eq:tkfdp-qpair-double}), joint stationary (\eqref{eq:tkfdp-pair-stationary}), and Potts-atom Gaussian base measure $G_0^H$.}
+}
