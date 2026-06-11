@@ -1,164 +1,53 @@
-# F2.5b — Dirichlet-process column clustering (CRP cap-2) for coevolution
+# F2.5b — Dirichlet-process column clustering (cap-2 TKF-DP) for coevolution
 
-**Status.** Draft 2026-06-10.  Prerequisite F5.10 v2 landed in commit `de634b1`.
+**Status.** Updated 2026-06-11 to match the LaTeX spec landed in commit
+`7a02168` (Appendix B of `doc/tex/main.tex`, `\secref{tkfdp}`).
+Prerequisite F5.10 v2 landed in commit `de634b1`.
 
-**Goal.** Add a `LogTargetTerm` that partitions MSA columns into clusters of
-size 1 or 2.  Singleton columns evolve under the base substitution model;
-size-2 clusters evolve under a joint paired-column model with a shared 400×400
-(for protein) joint rate matrix.  Each MCMC iteration ships a CRP-Gibbs
-reassignment step for columns whose coordinate vectors were just created or
-destroyed by an alignment move.  This is a port of the user's prior `~/tkfdp`
-work, restructured to ride the plugin architecture (F5.5) + content-addressed
-cache (F5.10) the project just acquired.
+**The math is in the LaTeX.**  `\secref{tkfdp}` and its subsections
+(`\secref{tkfdp-setup}`, `\secref{tkfdp-crp-prior}`,
+`\secref{tkfdp-pair-ctmc}`, `\secref{tkfdp-joint-target}`,
+`\secref{tkfdp-reassign}`, `\secref{tkfdp-other-moves}`,
+`\secref{tkfdp-reduction}`, `\secref{tkfdp-tempering}`) are the
+definitive algorithmic specification.  This plan is the engineering
+guide for porting the spec into TypeScript on top of the existing F5.5
+plugin architecture + F5.10 content cache.  Where this document and
+the LaTeX disagree, the LaTeX is right.
 
-The cap-2 restriction is the coevolution-modelling claim: pairs of columns can
-share a joint distribution (Watson-Crick base pairing in RNA, salt bridges +
-covarying buried residues in proteins, paired-Q codon-context), but triples
-and higher-order clusters require the full PhyloBayes-CAT machinery (F2.5)
-and are deferred.
+**What we implement.**  The 2-component approximation of the TKF-DP of
+Large & Holmes (2026) under three simplifications (see Appendix B
+preamble): site-class DP truncated to a finite mixture of $N$ classes
+inherited from the host $+\Gamma$ / CAT plugin; Potts-atom DP truncated
+to $K_H = 1$ (single shared $k \times k$ symmetric Potts matrix
+$\mathbf{H}$); key-class DP approximated by restricting MCMC
+exploration to partitions whose blocks all have size 1 or 2.
 
+**Sampled parameters introduced beyond the existing TKF92 + F2.x
+substitution stack** (per `\secref{tkfdp}` §B.1.3): the single shared
+Potts matrix $\mathbf{H} \in \mathbb{R}^{k \times k}$ (symmetric:
+$k(k+1)/2$ entries, $10$ for DNA / $210$ for protein, i.i.d. Gaussian
+prior $\mathcal{N}(0, \sigma_H^2)$) and the key-class DP concentration
+$\alpha_z$ (Gamma hyperprior, optional; else fixed at 1).  **No
+coupling-strength scalar** — earlier drafts of this plan invented one;
+the LaTeX (matching the paper) carries the magnitude in the Potts
+entries directly.
+
+---
 ---
 
 ## 1. Generative model
 
-### 1.1 Partition prior — CRP with hard cap
+Specified in `\secref{tkfdp}` (Appendix B), \secref{tkfdp-setup} through \secref{tkfdp-joint-target}.  Key points the TS implementation must respect:
 
-Let `C = {C_1, …, C_K}` be a partition of MSA columns where each block `C_k`
-has `|C_k| ∈ {1, 2}`.  Under the cap-2 CRP, columns are seated one at a time
-(deterministic seating order = MSA column index):
+1.  **Pair CTMC sign convention is energy-style.**  The Boltzmann modulation in \eqref{tkfdp-qpair-site-a}-\eqref{tkfdp-qpair-site-b} is `exp(-(1/2) (H[a',b] - H[a,b]))`.  A low (negative) `H[a, b]` _favours_ residue pair `(a, b)`; a high (positive) `H[a, b]` _disfavours_ it.  The stationary `pi_ab^(n1, n2) ∝ pi_a^(n1) pi_b^(n2) exp(-H[a, b])` (\eqref{tkfdp-pair-stationary}).
 
-```
-P(column i seated at table k | seating of {1, …, i-1})
-  ∝  |C_k|        if k is an existing open singleton (|C_k| = 1)
-  ∝  0            if k is an existing pair (|C_k| = 2)  ← cap enforced
-  ∝  α            if k is a new (singleton-creating) table
-```
+2.  **Pair CTMC blocky over `(n_1, n_2)`.**  The union pair-CTMC over all class-pairs has `N^2` blocks of size `k^2 x k^2`.  In practice each pair cluster materialises only its assigned block.  Per-cluster Felsenstein cost is `O(N_nodes * k^4)`; at protein scale that is `~200x` more than the two independent singletons it replaces.  The F5.10 paired-lookup cache amortises this across iterations where `(c_i, c_j, n_1, n_2, H, history)` are unchanged.
 
-Concentration `α > 0` is a hyperparameter (or itself sampled, see §6).  The
-prior contribution to the log-target from a partition with `S` singletons and
-`P` pairs (so the alignment has `S + 2P = N_cols`) is
+3.  **`H` is shared across all class-pairs.**  One Potts matrix, used for every `(n_1, n_2)` block.  Symmetric: `H[a, b] = H[b, a]`.  Diagonal allowed.  i.i.d. Gaussian prior `N(0, sigma_H^2)` on the `k(k+1)/2` independent entries.
 
-```
-log P(C | α)  =  S · log α  −  log_{cap2-CRP-normaliser}(α, N_cols)
-```
+4.  **The CRP prior is the Ewens density (\eqref{tkfdp-crp-ewens}), unchanged on cap-2 partitions.**  We do _not_ truncate the prior — we restrict only the move kernel's support.  M-H acceptance ratios cancel the `Gamma(alpha_z + M)` term; only the `alpha_z^(S+P)` ratio appears, where `S` is the singleton count and `P` the pair count.
 
-The normaliser has a closed form by recursion on `N_cols` (analogous to the
-falling-factorial generalisation of the standard CRP), implemented in
-`ts/cluster/cap2-crp.ts:logCap2CRPPartitionProb`.
-
-### 1.2 Per-cluster likelihood
-
-`N` is the number of **single-site classes** — the same N as the existing
-F2.4 +Γ / F2.5 CAT site-class mixture.  Each class `n ∈ {1, …, N}` carries
-its own per-site rate matrix `Q_{single}^{(n)}` (a rate-multiplier
-re-scaling of the base `Q_single` under +Γ, or a full per-class freq+rate
-matrix under CAT).  These are inherited from the host substitution model
-plugin; F2.5b does not introduce them.
-
-A 2-component covarying cluster `(i, j)` is assigned a **class-pair**
-`(n_1, n_2) ∈ {1, …, N}²` — independent class for each member column.
-The cluster's pair-CTMC operates on the `k²`-state pair alphabet `(a, b)`
-and is built from the two single-site classes' Q matrices, modulated by
-the shared Potts coupling:
-
-```
-Q_pair^{(n_1, n_2)}[(a,b), (a',b)]  =  Q_{single}^{(n_1)}[a, a'] · exp( (λ / 2) · (J[a',b] - J[a,b]) )
-Q_pair^{(n_1, n_2)}[(a,b), (a,b')]  =  Q_{single}^{(n_2)}[b, b'] · exp( (λ / 2) · (J[a,b'] - J[a,b]) )
-Q_pair^{(n_1, n_2)}[(a,b), (a',b')] =  0   for a ≠ a' AND b ≠ b'
-```
-
-with stationary distribution
-
-```
-π^{(2, n_1, n_2)}_{ab}  ∝  π_a^{(n_1)} · π_b^{(n_2)} · exp(λ · J[a, b]).
-```
-
-- `J ∈ ℝ^{k × k}` is the **shared pairwise Potts matrix** — one entry per
-  ordered residue pair `(a, b)`.  Symmetric (`J[a, b] = J[b, a]`) by default,
-  giving `k(k+1)/2` independent entries — 10 for DNA, 210 for protein.
-  Shared across all `N²` class-pair components (so the model has one
-  Potts coupling, not a per-class-pair one).
-- `λ ∈ ℝ_{≥0}` is a **single global coupling strength scalar**.  At
-  `λ = 0` the pair-CTMC factorises and recovers two independent
-  single-site evolutions; raising `λ` couples them.  Prior: half-normal
-  slab on `log λ`.
-
-This gives **`N²` possible class-pair components** in the pair mixture,
-each a distinct `k² × k²` rate matrix.  At protein scale (k=20) with a
-modest `N = 4` site classes, that's 16 distinct pair-CTMCs and 16
-distinct `k² × k² = 400 × 400` matrix exponentials to maintain per branch
-— heavy.  The F5.10 cache shoulders this: each pair-exponential is
-keyed by `(branchLength, n_1, n_2, paramsHash)` and reused across all
-pair-clusters with the same class-pair on the same branch.
-
-The blocky structure: across the union of all `N²` class-pairs, the full
-pair state space has `N² · k²` states and is block-diagonal with `N²`
-blocks of size `k² × k²` (no rates between class-pairs — class is fixed
-per pair throughout evolution).  In practice we never materialise the
-full matrix; each pair-cluster only sees its assigned `(n_1, n_2)` block.
-
-### 1.3 The three additional model parameters (beyond the existing TKF92 + F2.x substitution + F2.4/F2.5 site-class stack)
-
-1. **The pair model.**  A finite-state CTMC over the union of `N²` blocks
-   of size `k²` (total `N² · k²` states, blocky), generated by `Q_single^{(n)}`
-   for each class `n` (inherited from F2.4/F2.5) plus the Potts modulation
-   below.  Stored implicitly: never materialised in full — we lazily build
-   the `k² × k²` block for whichever `(n_1, n_2)` a pair-cluster is
-   assigned to.
-2. **The pairwise Potts matrix `J ∈ ℝ^{k × k}`.**  Symmetric by default,
-   giving `k(k+1)/2` free entries — 10 for DNA, 210 for protein.  Prior
-   i.i.d. Gaussian `N(0, σ_J²)` with a fixed `σ_J` (or hyperprior'd if
-   budget allows).  Updated by per-entry MH slides (cheap; one entry per
-   slide) and/or low-rank block updates.  Shared across all class-pair
-   components.
-3. **The DP concentration `α`.**  Optional Gamma(a, b) hyperprior on
-   `log α`; default fixed at `1.0` unless the term is configured with
-   `sampleAlpha: true`.
-
-Plus one minor scalar:
-
-4. **Global coupling strength `λ`.**  Half-normal slab on `log λ`.  Trades
-   off "Potts is dimensionally meaningful" against "Potts entries can grow
-   without bound" — pinning `λ = 1` and absorbing the scale into `J` is a
-   valid alternative parameterisation (open issue, §10).
-
-Per-cluster Felsenstein:
-
-- Singleton column `i` of class `n_i` with content `x_i`:
-  `p_single^{(n_i)}(x_i)  =  ColumnLogProb(x_i, tree, Q_{single}^{(n_i)})`
-  (existing `felsenstein.ts:ColumnLogProb`, no change).
-- Pair `(i, j)` with classes `(n_1, n_2)` and contents `(x_i, x_j)`:
-  `p_pair^{(n_1, n_2)}(x_i, x_j)  =  ColumnLogProb_paired((x_i, x_j), tree, Q_pair^{(n_1, n_2)})`
-  — same Felsenstein DP machinery as singletons but with per-node CLV over
-  the joint alphabet `k² = 400` (protein).  Tree-postorder cost per
-  cluster: `O(N_nodes · k⁴)` — `k²/2 = 200×` more expensive than two
-  independent singletons at protein scale.  The F5.10 cache amortises this
-  across iterations that don't change tree + paired-column contents +
-  `(n_1, n_2, J, λ)`.  Implemented in `ts/felsenstein-paired.ts`.
-
-Note: because the union pair-CTMC is block-diagonal in `(n_1, n_2)`, the
-per-cluster DP only ever runs on one `k² × k²` block at a time — the
-kernel never sees the full `N² · k²` state space.  `N` enters the cost
-only through the CRP-Gibbs sweep (which considers `N²` candidate
-class-pair components per open-singleton candidate; see §3.1).
-
-### 1.3 Joint target
-
-```
-log π(history, C, ω | data)
-  =  log L_TKF92(history)                    (existing pair-HMM term)
-   + Σ_{singleton k}  log p_single(x_{C_k})
-   + Σ_{pair (i,j) ∈ C}  log p_pair(x_i, x_j)
-   + log P(C | α)                            (cap-2 CRP)
-   + log P(ω)                                (coevolution-intensity prior)
-   + log P(α)                                (Gamma hyperprior, optional)
-```
-
-The substitution-side likelihood in `makeTKFLogLikelihood` is replaced by the
-cluster-aware sum above when this term is active.  The replacement is folded
-through the canonical-slot registry — the cluster term owns the
-`'column.partition'`, `'cluster.coevolutionIntensity'`, and (optionally)
-`'cluster.alpha'` slots; the columns themselves stay in `History` unchanged.
+5.  **No coupling-strength scalar.**  Just `H` and `alpha_z`.
 
 ---
 
@@ -202,9 +91,8 @@ by `BuildMSA`'s construction.
 | Slot | Kind | Owner | Notes |
 |---|---|---|---|
 | `'column.partition'` | `StringMap` (Map<string, string>) | `columnCRPCap2Prior` | Maps `columnCoordsHash → cluster_id` per §2.1.  Singletons map to `h@n`; pair partners both map to the same `sorted(h₁, h₂).join(':') + '@n₁,n₂'` string. |
-| `'cluster.pottsMatrix'` | `RealArray` | `columnCRPCap2Prior` | Length `k(k+1)/2` (symmetric Potts) = 210 for protein, 10 for DNA.  Sampled by `cluster.pottsSlide` operator (per-entry MH). |
-| `'cluster.coupling'` | `RealArray` | `columnCRPCap2Prior` | Length 1 — global coupling strength `λ`.  Sampled by `cluster.couplingSlide` on `log λ`.  (If pinned to 1 — see §10 — the slot is omitted.) |
-| `'cluster.alpha'` | `RealArray` | `columnCRPCap2Prior` | Length 1 if sampled, omitted if fixed.  Slice-sampled with a Gamma(a, b) hyperprior on `log α`. |
+| `'cluster.pottsMatrix'` | `RealArray` | `columnCRPCap2Prior` | Length `k(k+1)/2` (symmetric Potts $\mathbf{H}$) = 210 for protein, 10 for DNA.  Sampled by `cluster.pottsSlide` operator (per-entry MH).  Energy-style sign convention per `\secref{tkfdp-pair-ctmc}`: low entries favour the residue pair. |
+| `'cluster.alphaZ'` | `RealArray` | `columnCRPCap2Prior` | Length 1.  Key-class DP concentration $\alpha_z$.  Slice-sampled on `log α_z` with optional Gamma(a, b) hyperprior; else fixed at 1.  (Named `alphaZ` not `alpha` to avoid confusion with the existing TKF92 $\alpha$ in the codebase.) |
 
 The single-site class weights `{π_n}` are NOT owned by this term — they
 belong to the F2.4/F2.5 host substitution-model plugin and are read from
@@ -246,7 +134,7 @@ for h_i in coordHashes_to_reassign:
       for n_1 in 1..N, n_2 in 1..N:
         // Assign n_1 to the smaller-hash column under canonical sort,
         // n_2 to the larger.  (i, j) → (left, right) by sort.
-        p_pair_ijn1n2 =  cache.get( (pairData_hash(x_i, x_j), tree_hash, n_1, n_2, J_hash, λ_hash) )
+        p_pair_ijn1n2 =  cache.get( (pairData_hash(x_i, x_j), tree_hash, n_1, n_2, H_hash) )
         weight        =  π_{n_1} · π_{n_2} · exp(p_pair_ijn1n2) / exp(p_single_j_old)
         pair_weights.push((h_j, n_1, n_2, weight))
 
@@ -373,8 +261,8 @@ content-changed column and reassign.
 - `ts/cluster/column-pairing.ts` — partition bookkeeping (preserved /
   newSet / destroyed identification).
 - `ts/substmodels/column-crp.ts` — the `LogTargetTerm` (`columnCRPCap2Prior`)
-  + the `cluster.reassignColumns` operator + the `cluster.intensitySlide`
-  operator.
+  + the `cluster.reassignColumns` Gibbs operator + the `cluster.pottsSlide`
+  per-entry MH operator + the optional `cluster.alphaZSlice` operator.
 - `ts/felsenstein-paired.ts` — paired-column Felsenstein DP on the
   joint-alphabet CLV (TS, with WASM dispatch as a follow-on).
 
@@ -386,8 +274,8 @@ content-changed column and reassign.
   `ts/felsenstein-cluster.ts`; the routing is a single `if` branch keyed on
   whether the term's `'column.partition'` slot is set.
 - `ts/cache/canonical-hash.ts` — add `columnPairDataHash`.
-- `ts/priors.ts` — extend `slotKinds` with `'IntegerArray'` if not already
-  present.
+- `ts/priors.ts` — extend `slotKinds` with `'StringMap'` (`Map<string,
+  string>`) for the content-addressed cluster-id partition (§2.1).
 - `ts/mcmc-runner.ts` — add the `'termGibbs'` move selection variant (or use
   the `logHR = +∞` workaround — decide before implementation).
 
@@ -400,27 +288,26 @@ behaves exactly as today.
 
 ## 6. Operators
 
-Six operators ship with the term:
+Three operators ship with the term (matching `\secref{tkfdp-reassign}` +
+`\secref{tkfdp-other-moves}`):
 
 | Operator | Kind | Default weight | Notes |
 |---|---|---|---|
-| `cluster.reassignColumns` | Gibbs sweep | 1.0 | Sweeps new + freed columns every iter; samples the joint conditional posterior `P(partner_choice, class_pair | rest)` exactly. |
-| `cluster.pottsSlide` | MH random walk | 0.5 | Per-entry slide on `J[a, b]` (random `(a, b)` chosen per call).  Invalidates ALL pair-likelihood cache entries on acceptance — see below. |
-| `cluster.couplingSlide` | MH random walk | 0.2 | Slide on `log λ` (global coupling scalar).  Same cache-invalidation as `pottsSlide`.  Omitted entirely if `λ` is pinned at 1.0. |
-| `cluster.alphaSlice` | Slice sampler | 0.05 | On `log α`, only present if the term is configured with `sampleAlpha: true`. |
+| `cluster.reassignColumns` | Gibbs sweep | 1.0 | Sweeps new + freed columns every iter; samples the joint conditional posterior `P(partner_choice, class_pair \| rest)` exactly per `\algoref{tkfdp-reassign}`. |
+| `cluster.pottsSlide` | MH random walk | 0.5 | Per-entry slide on `H[a, b]` (random `(a, b)` with `a <= b` chosen per call; reflected to preserve symmetry).  Invalidates ALL pair-likelihood cache entries on acceptance — see below. |
+| `cluster.alphaZSlice` | Slice sampler | 0.05 | On `log α_z`; only present if `sampleAlphaZ: true` in term config. |
 
-Site-class weights `{π_n}` and per-class single-site rate matrices
-`Q_single^{(n)}` are sampled by the host F2.4/F2.5 substitution-model plugin
-— this term doesn't ship operators for them.
+Site-class weights `{w_n}` and per-class single-site rate matrices
+`Q^{(n)}` are sampled by the host F2.4/F2.5 substitution-model plugin —
+this term doesn't ship operators for them.
 
-The Potts-matrix and coupling-scalar operators are the chain's biggest
-cache-invalidators: every accepted `pottsSlide` or `couplingSlide` step
-changes `Q_pair^{(n_1, n_2)}` for ALL `(n_1, n_2)`, so the F5.10
-paired-lookup cache for all `(J_hash, λ_hash)`-tagged entries must be
-evicted.  Mitigation: keep these operators at modest weight (0.5, 0.2) so
-the cache amortises during long inter-Potts windows; future v2
-optimisation is a per-`(i, j)` mini-cache that lazily re-validates
-against the current Potts entry.
+The Potts-matrix operator is the chain's biggest cache-invalidator:
+every accepted `pottsSlide` step changes `Q_pair^{(n_1, n_2)}` for ALL
+`(n_1, n_2)`, so the F5.10 paired-lookup cache for all `H_hash`-tagged
+entries must be evicted.  Mitigation: keep `pottsSlide` at modest
+weight (0.5) so the cache amortises during long inter-Potts windows;
+future v2 optimisation is a per-`(i, j)` mini-cache that lazily
+re-validates against the current Potts entries.
 
 ---
 
@@ -430,7 +317,7 @@ against the current Potts entry.
 |---|---|---|
 | `_stat_crp_cap2_partition_prior_normalises` | stat | Forward simulation of N_cols CRP-cap-2 draws integrates to the closed-form normaliser, within MC noise. |
 | `column_crp_gibbs_invariance.test.ts` | fast | Repeated `cluster.reassignColumns` sweeps on a fixed (small) MSA + tree produce empirical partition frequencies matching the exact posterior (enumerable for ≤ 6 columns). |
-| `_stat_column_crp_sbc` | stat | SBC over simulated paired-column datasets recovers the partition and coevolution intensity (rank histogram uniform). |
+| `_stat_column_crp_sbc` | stat | SBC over simulated paired-column datasets recovers the partition AND the Potts matrix entries (rank histograms uniform on a chosen subset of `H[a, b]` entries). |
 | `column_crp_recovery.test.ts` | fast | On a hand-constructed 3-pair fixture, the chain finds the correct pairing within N iter. |
 | `felsenstein_paired_consistency.test.ts` | fast | `p_pair(x_i, x_j | Q_pair = Q_single ⊗ I + I ⊗ Q_single)` (factorable null) equals `p_single(x_i) + p_single(x_j)` to f64 tolerance. |
 | `cluster_reassign_identifies_new_cols.test.ts` | fast | After AlignSubtree / PruneGraftAlign mutations, the bookkeeping correctly identifies preserved + new + destroyed columns. |
@@ -447,7 +334,7 @@ Once both implementations run, port one of the `~/tkfdp` toy benchmarks
 (suggest: small RNA secondary-structure dataset with known WC pairings).
 Compare:
 - Posterior pairing recovery rate (should match within MC noise),
-- Estimated coevolution intensity `ω`,
+- Estimated Potts matrix entries `H[a, b]` (compare on the entries with the largest expected magnitude — typically the WC pairs for RNA, the inferred contact-pair residues for protein),
 - Predictive log-prob on held-out columns.
 
 This is the smoke-test that the port preserved the original's behaviour;
@@ -465,21 +352,23 @@ Potts machinery).
 1. **Week 1.** `cap2-crp.ts` (normaliser + sweep skeleton) +
    `felsenstein-paired.ts` (TS reference; block-diagonal-aware DP that
    recognises `Q_pair` as a `BlockyRateMatrix`).  Tests for paired
-   Felsenstein consistency against the factorable null `λ_n = 0`.
+   Felsenstein consistency against the factorable null `H = 0`.
 2. **Week 2.** `column-crp.ts` term + `cluster.reassignColumns` Gibbs
-   operator with the joint (partner, component) sweep + partition
-   bookkeeping + integration into `makeTKFLogLikelihood`.
-3. **Week 3.** Potts matrix `J` parameterisation + `cluster.pottsSlide` +
-   `cluster.couplingSlide` + `cluster.couplingFlip` + mixture-weight
-   Dirichlet walk.  Recovery test on a hand-constructed 3-pair fixture with
-   known Potts structure.
-4. **Week 4.** `columnPairDataHash` + per-component cache key extension +
-   cache-hit benchmark.  First end-to-end small-MSA chain at `N = 2`.
+   operator implementing `\algoref{tkfdp-reassign}` (joint partner +
+   class-pair sweep) + partition bookkeeping + integration into
+   `makeTKFLogLikelihood`.
+3. **Week 3.** Potts matrix `H` parameterisation + `cluster.pottsSlide`
+   (per-entry MH on the `k(k+1)/2` symmetric entries, reflected to
+   preserve symmetry).  Recovery test on a hand-constructed 3-pair
+   fixture with known Potts structure.
+4. **Week 4.** `columnPairDataHash` + per-(class-pair, `H`-hash) cache
+   key extension + cache-hit benchmark.  First end-to-end small-MSA
+   chain at `N = 2`.
 5. **Week 5.** SBC harness (`_stat_column_crp_sbc`) at `N = 2` on a
-   protein fixture; compare partition recovery + Potts recovery against
-   `~/tkfdp`.
-6. **Week 6 (optional).** Bump to `N = 4` + retune Potts prior + hyperprior
-   on `α`.
+   protein fixture; compare partition recovery + Potts-entry recovery
+   against `~/tkfdp`.
+6. **Week 6 (optional).** Bump to `N = 4`; tune `σ_H` prior;
+   optionally enable `α_z` slice sampler.
 7. **Week 7 (deferred).** Paired-column Felsenstein WASM port.  Only worth
    doing once the TS reference confirms the model works — premature WASM
    of a model still being tuned costs more than it saves.
@@ -505,30 +394,44 @@ Dependencies: F5.5 (canonical slots + operator dispatch — done), F5.10 v2
    a sweep) vs every-N iter (sweep at fixed cadence regardless of
    alignment-move acceptance).  Recommend every iter — Gibbs is cheap with
    F5.10 caching and avoids state-staleness.
-4. ~~**`Q_pair` parameterisation.**~~ — RESOLVED 2026-06-10.  Block-diagonal
-   `N · k²`-state CTMC with `Q_pair^{(n)} = Q_single ⊗ I + I ⊗ Q_single +
-   λ_n · J`, shared Potts `J` and per-component `λ_n`.  See §1.2–§1.3.
+4. ~~**`Q_pair` parameterisation.**~~ — RESOLVED 2026-06-11.  Spec is
+   `\eqref{tkfdp-qpair-site-a}`–`\eqref{tkfdp-qpair-double}` in
+   `\secref{tkfdp-pair-ctmc}`: Halpern-Bruno-style Boltzmann modulation
+   `exp(-(1/2)(H[a',b] - H[a,b]))` of the per-class single-site rates
+   `Q^{(n)}`, with a single shared `k x k` symmetric Potts matrix `H`
+   carrying the coupling magnitude directly.  No coupling-strength scalar.
+   Earlier drafts of this plan invented one (variously `λ`, `κ`, `χ`); all
+   such inventions have been removed.
 
-5. **Number of single-site classes `N` (shared with F2.4 / F2.5).**  Reuses
-   the host plugin's mixture; pair-cluster sweep cost scales as `N²`.  At
-   `N = 4` (typical +Γ) the sweep is 16× per candidate; at `N = 8` it's
-   64×.  Recommend the F5.10 cache earns its keep for `N ≤ 4` and re-test
-   at higher `N`.
+5. **Number of single-site classes `N` (shared with F2.4 / F2.5).**
+   Reuses the host plugin's mixture; pair-cluster sweep cost scales as
+   `N²`.  At `N = 4` (typical +Γ) the sweep is 16× per candidate; at
+   `N = 8` it's 64×.  Recommend the F5.10 cache earns its keep for
+   `N <= 4` and re-test at higher `N`.
 
-6. **Potts matrix symmetry.**  `J` is `k × k`.  Symmetric (`J[a,b] = J[b,a]`)
-   gives `k(k+1)/2` params (10 for DNA, 210 for protein) and matches the
-   biophysically-expected interaction structure.  Asymmetric (`k²` = 16 DNA
-   / 400 protein params) ~doubles the param count for marginal added
-   expressivity.  Recommend symmetric.
+6. ~~**Potts matrix symmetry.**~~ — RESOLVED 2026-06-11.  `H` is `k × k`
+   symmetric (`H[a, b] = H[b, a]`) per `\secref{tkfdp-pair-ctmc}`;
+   `k(k+1)/2` independent entries (10 for DNA, 210 for protein); diagonal
+   allowed (favoured / disfavoured self-pairings).
 
-7. **Potts prior.**  i.i.d. `N(0, σ_J²)` with fixed `σ_J = 1` for v1.  A
-   horseshoe prior would let most entries shrink to zero (capturing the
-   "few contacts dominate" structure of real Potts couplings) but adds a
-   slab/spike hyperprior to sample.  Defer the horseshoe to v2.
+7. **Potts prior.**  i.i.d. `N(0, σ_H²)` with fixed `σ_H = 1` for v1 (per
+   `\secref{tkfdp-joint-target}`).  A horseshoe prior would let most
+   entries shrink to zero (capturing the "few contacts dominate"
+   structure of real Potts couplings) but adds a slab/spike hyperprior
+   to sample.  Defer the horseshoe to v2.
 
-8. **`λ` vs absorption into `J`.**  Keeping the global `λ` separate makes
-   the Potts entries dimensionless and the prior on `J` location-/scale-
-   invariant; pinning `λ = 1` and letting `J` absorb the scale removes one
-   parameter (and one operator) at the cost of a less-interpretable Potts
-   matrix.  Recommend keep `λ` separate for v1, sampled with the
-   half-normal slab; revisit if posterior shows `λ` collapsing.
+8. ~~**`λ` vs absorption into `J`.**~~ — RESOLVED 2026-06-11.  No `λ`
+   exists.  The Potts entries carry the magnitude directly per
+   `\secref{tkfdp-pair-ctmc}`.  Earlier drafts of this plan introduced a
+   `λ` (or `κ`, or `χ`); these inventions have been removed and the
+   `cluster.couplingSlide` / `cluster.couplingFlip` operators they
+   required are gone.
+
+9. **`T_{\coupterm}` ladder.**  Separable tempering of the coupling
+   factor (CRP prior + sum of coupling excesses) per
+   `\secref{tkfdp-tempering}`.  Disabled by default (`s_coup = 0`).
+   Enable if a `(T_indel, T_sub)`-only ladder shows mode-trapping in
+   pairing structure (e.g. posterior pairing probability for a known
+   contact pair stuck below the expected value).  Per-replica cache
+   entries are shared because `Δ_coup` is independent of
+   `T_{\coupterm}`.
