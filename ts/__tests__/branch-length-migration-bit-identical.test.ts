@@ -1,0 +1,220 @@
+/**
+ * F3.2 prerequisite — branch-length migration bit-identicality regression.
+ *
+ * This test pins down the EXACT behaviour of the current branch-length-as-
+ * History-field setup so that the upcoming refactor (move branch lengths
+ * to a canonical 'tree.branchLengths' slot in `ChainState.extra` and have
+ * operators write via extraPatch instead of mutating
+ * history.branchLength directly) does not perturb proposal behaviour
+ * even one bit.
+ *
+ * The test runs a single seeded chain that exercises every topology-
+ * changing move type (AlignSubtree, PG, PGA, NNI, NNIAlign, TreeScale,
+ * BranchSlide) and captures a per-iteration trace of:
+ *
+ *   - move type sampled
+ *   - logHR produced by the kernel
+ *   - acceptance decision
+ *   - final per-branch lengths after the move
+ *
+ * Assertions are against a GOLDEN snapshot embedded in the test (captured
+ * by running the test once with `EVOLMOVES_WRITE_BL_GOLDEN=1` and pasting
+ * the output into the file).  The golden is captured PRE-migration; the
+ * refactor must reproduce it exactly.
+ *
+ * Underscore-omitted from the filename per CLAUDE.md convention: this is
+ * a *fast* suite regression, not a stat test — it must run every commit.
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import { runMCMC } from '../mcmc-runner';
+import { parseTreeAndMSA } from '../history';
+import { Alphabet, createDummyAlphabetMapping } from '../sequence';
+import { DenseRateMatrix } from '../submat';
+import { TKF92Params } from '../tkf';
+import { History } from '../history';
+import { parseBranch } from '../tree';
+
+const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
+
+function dnaTKFParams(): TKF92Params {
+    const mapping = createDummyAlphabetMapping(dnaAlphabet);
+    const matrix = new DenseRateMatrix(mapping);
+    for (let i = 0; i < 4; i++) {
+        for (let j = 0; j < 4; j++) {
+            if (i !== j) matrix.setRate(i, j, 0.1);
+        }
+    }
+    matrix.setNegativeDiagonal();
+    return { sub: matrix, indel: { lambda: 0.01, mu: 0.011, r: 0.5 } };
+}
+
+function makeTestHistory() {
+    return parseTreeAndMSA(
+        '((a:1,b:1)e:1,(c:1,d:1)f:1)g;',
+        new Map([
+            ['a', 'AC-'],
+            ['b', 'AC-'],
+            ['c', '-AC'],
+            ['d', '-AC'],
+            ['e', '**-'],
+            ['f', '-**'],
+            ['g', '***'],
+        ]),
+        dnaAlphabet
+    ).history;
+}
+
+// Stable serialisation of branch lengths: BranchKey is canonical "min,max".
+function branchLengthsToSnapshot(h: History): Record<string, string> {
+    const out: Record<string, string> = {};
+    const entries = [...h.branchLength.entries()];
+    entries.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    for (const [b, ℓ] of entries) {
+        // Hex-encode the f64 bits for true bit-identicality (no
+        // rounding via toString/toFixed).
+        const buf = new ArrayBuffer(8);
+        new Float64Array(buf)[0] = ℓ;
+        const bytes = new Uint8Array(buf);
+        let hex = '';
+        for (let i = 0; i < 8; i++) hex += bytes[i].toString(16).padStart(2, '0');
+        out[b] = hex;
+    }
+    return out;
+}
+
+interface IterRecord {
+    iter: number;
+    moveType: string;
+    logHR: number;
+    accepted: boolean;
+    branchLengths: Record<string, string>;
+}
+
+describe('F3.2 prerequisite — branch-length migration bit-identicality', () => {
+    test('seeded chain produces bit-identical trace across the refactor', async () => {
+        const h0 = makeTestHistory();
+        const params = dnaTKFParams();
+        const records: IterRecord[] = [];
+
+        const result = await runMCMC(h0, {
+            seed: 20260611,
+            numIterations: 30,
+            params,
+            // Exercise every topology-changing move type roughly equally.
+            // Order matters: this is the post-refactor invariant.
+            moveWeights: {
+                alignSubtree: 1,
+                pruneGraftAlign: 1,
+                pruneGraft: 1,
+                nniAlign: 1,
+                nni: 1,
+                treeScale: 1,
+                branchSlide: 1,
+            } as any,
+            subtreeExpansionProb: 0.5,
+            bandWidth: Infinity,
+            thinning: 1,
+            burnIn: 0,
+            logScaleBound: 0.1,
+            skipSampledHistoriesStorage: true,
+            onProposal: (
+                _h_pre: any,
+                _h_proposed: any,
+                iter: number,
+                moveType: string,
+                accepted: boolean,
+                _breakdown: any,
+                _rngCallCountBefore?: number,
+            ) => {
+                // Note: branchLengths recorded AFTER acceptance decision via
+                // a subsequent onSample call below.  We just stash the move
+                // metadata here.
+                records.push({
+                    iter,
+                    moveType,
+                    logHR: NaN,        // back-filled at onSample
+                    accepted,
+                    branchLengths: {}, // back-filled at onSample
+                });
+            },
+            onSample: (h: History, iter: number, moveType: string, accepted: boolean) => {
+                // Find the matching record (same iter); back-fill the
+                // post-move branch lengths.
+                const r = records[records.length - 1];
+                if (r.iter !== iter || r.moveType !== moveType || r.accepted !== accepted) {
+                    throw new Error(
+                        `onProposal / onSample iter mismatch: ` +
+                        `record(${r.iter}, ${r.moveType}, ${r.accepted}) vs ` +
+                        `event(${iter}, ${moveType}, ${accepted})`,
+                    );
+                }
+                r.branchLengths = branchLengthsToSnapshot(h);
+            },
+        } as any);
+        expect(records.length).toBe(30);
+
+        // Fill in logHR from the runner's logHRs array.
+        for (let i = 0; i < records.length; i++) {
+            records[i].logHR = result.logHRs[i];
+        }
+
+        // Build a JSON trace.  Hex-encoded f64s make this true bit-identicality.
+        const trace = records.map(r => ({
+            iter: r.iter,
+            moveType: r.moveType,
+            // hex-encoded f64 bits of logHR
+            logHR_bits: (() => {
+                const buf = new ArrayBuffer(8);
+                new Float64Array(buf)[0] = r.logHR;
+                const bytes = new Uint8Array(buf);
+                let hex = '';
+                for (let i = 0; i < 8; i++) hex += bytes[i].toString(16).padStart(2, '0');
+                return hex;
+            })(),
+            accepted: r.accepted,
+            // sorted (BranchKey, f64-bits) pairs
+            branches: r.branchLengths,
+        }));
+
+        const goldenPath = path.join(__dirname, '__data__', 'branch-length-migration-golden.json');
+        if (process.env.EVOLMOVES_WRITE_BL_GOLDEN === '1') {
+            // One-time capture: dump the trace to the golden file for
+            // future regression tests.
+            const dir = path.dirname(goldenPath);
+            if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+            fs.writeFileSync(goldenPath, JSON.stringify(trace, null, 2));
+            console.log(`[branch-length-migration] wrote golden to ${goldenPath}`);
+            return;
+        }
+
+        if (!fs.existsSync(goldenPath)) {
+            throw new Error(
+                `Golden file missing: ${goldenPath}.\n` +
+                `To capture the baseline (run once before the migration), execute:\n` +
+                `  EVOLMOVES_WRITE_BL_GOLDEN=1 npx jest branch-length-migration-bit-identical.test.ts\n` +
+                `and commit the resulting golden file.`,
+            );
+        }
+
+        const golden = JSON.parse(fs.readFileSync(goldenPath, 'utf8'));
+
+        // Bit-identicality assertion: trace must match the golden EXACTLY.
+        // Per-iter mismatch reporting for debuggability.
+        expect(trace.length).toBe(golden.length);
+        for (let i = 0; i < trace.length; i++) {
+            const expected = golden[i];
+            const actual = trace[i];
+            expect(actual.iter).toBe(expected.iter);
+            expect(actual.moveType).toBe(expected.moveType);
+            expect(actual.logHR_bits).toBe(expected.logHR_bits);
+            expect(actual.accepted).toBe(expected.accepted);
+            expect(Object.keys(actual.branches).sort()).toEqual(
+                Object.keys(expected.branches).sort(),
+            );
+            for (const b of Object.keys(expected.branches)) {
+                expect(actual.branches[b]).toBe(expected.branches[b]);
+            }
+        }
+    });
+});
