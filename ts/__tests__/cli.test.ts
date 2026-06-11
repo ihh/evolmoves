@@ -428,11 +428,13 @@ describe('evolmoves CLI', () => {
         const { stderr } = runCLI([
             '-i', STK_FILE, '-m', MODEL_FILE,
             '-n', '20',
-            '--weight-align', '0', '--weight-spra', '0', '--weight-spr', '0',
+            '--weight-align', '0', '--weight-branch', '0', '--weight-node', '0',
+            '--weight-spra', '0', '--weight-spr', '0', '--weight-nnia', '0', '--weight-nni', '0',
             '--weight-scale', '1', '--weight-slide', '0',
             '-v',
         ]);
-        // Only tree-scaling moves should be proposed
+        // Only tree-scaling moves should be proposed (all other move weights zeroed,
+        // incl. the default-on NNI moves, so this stays deterministic at 20 iters)
         expect(stderr).toContain('Tree scaling');
         // Should not see alignment moves proposed
         expect(stderr).not.toContain('Subtree realignment');

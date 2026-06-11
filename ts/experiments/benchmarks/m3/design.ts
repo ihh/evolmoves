@@ -193,6 +193,7 @@ export function buildConfigFromValues(
         alignNode: BRANCH_SLIDE_PIVOT,
         pruneGraftAlign: BRANCH_SLIDE_PIVOT,
         pruneGraft: BRANCH_SLIDE_PIVOT,
+        nniAlign: 2, nni: 2,                  // NNI topology moves — the validated 12-leaf topology-mixing fix; fixed (not a screened axis), so topology can actually move at scale
         treeScale: BRANCH_SLIDE_PIVOT,
         branchSlide: BRANCH_SLIDE_PIVOT,
     };

@@ -262,6 +262,8 @@ program.command('mcmc', { isDefault: true })
     .option('--weight-node <w>', 'Weight for node-centred (Redelings-Suchard 3-branch) realignment moves', '3')
     .option('--weight-spra <w>', 'Weight for subtree prune-regraft with alignment (SPRA) moves', '1')
     .option('--weight-spr <w>', 'Weight for subtree prune-regraft (SPR) moves', '1')
+    .option('--weight-nnia <w>', 'Weight for NNI-with-realignment (NNIA) moves — local topology + localized realign; the topology-mixing fix at scale (BAli-Phy mechanism)', '2')
+    .option('--weight-nni <w>', 'Weight for NNI (topology-only) moves', '2')
     .option('--weight-scale <w>', 'Weight for tree-scaling moves', '2')
     .option('--weight-slide <w>', 'Weight for branch-sliding moves', '3')
 
@@ -319,6 +321,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
             alignNode: parseFloat(opts.weightNode),
             pruneGraftAlign: parseFloat(opts.weightSpra),
             pruneGraft: parseFloat(opts.weightSpr),
+            nniAlign: parseFloat(opts.weightNnia),
+            nni: parseFloat(opts.weightNni),
             treeScale: parseFloat(opts.weightScale),
             branchSlide: parseFloat(opts.weightSlide),
         };
