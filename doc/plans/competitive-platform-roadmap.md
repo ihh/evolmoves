@@ -143,7 +143,7 @@ Test count: 725 → 740 (15 new F1.6 tests).
 | F1.6 | Per-leaf annotation data plumbing (foundational subset) | ~ | Foundational landed 2026-06-11 (`9058462`): `History.leafAnnotations` field + `LEAF_ANNOTATION_SPECS` registry + `validateLeafAnnotations` + `loadLeafAnnotationsTSV` + `mergeLeafAnnotations`.  Deferred to plugin consumers: CLI flag wiring, Stockholm `#=GS` parser, Newick `[&kind=…]`, BEAST XML `<attr/>`/`<date/>`, manifest schema extension. |
 | F3.2 Phase 1 | Branch-length migration to canonical slot | ✓ | Landed 2026-06-11 (`611ebfd` → `125df75`, 4 commits).  Canonical `'tree.branchLengths'` slot via `branchLengthsFromState` factory; all operators (TS/BS/PG/PGA/NNI/NNIAlign/AS/AB/AN) write via `proposedExtra`; attachment-point logic factored.  Bit-identicality regression test (`branch-length-migration-bit-identical`) pins post-migration trajectory.  See `doc/migration-playbook.md` for the four-stage template (reusable for F2.6 seqLen migration). |
 | F3.2 Phase 2 | Time-tree representation (Mode 2) | ✗ | Deferred to alongside F3.1 tree priors + F3.4 relaxed clock.  `branchLengthsFromState` factory extension point + state-aware `proposeAttachmentPoint` seam are both in place. |
-| F6.1 | EvolPlans web dashboard | ✗ | Decision resolved 2026-06-11: web-based manifest-construction dashboard, ~2000 LOC frontend + ~80 LOC TS backend integration.  Proposal: `doc/plans/evolplans-dashboard.md`.  Depends on F1.6 manifest schema extension + ≥3 plugin descriptors. |
+| F6.1 | EvolPlans web dashboard (v1 → v2 → v3 tiered) | ✗ | Decision resolved 2026-06-11.  Three-tier roadmap: v1 BEAUti-faithful config-builder (~2000 LOC, M-tier); v2 in-browser launcher + live dashboard via WASM (+500 LOC, S-tier); v3 checkpoint-edit-resume (+1000 LOC, M-tier — marquee feature, no competing Bayesian phylo tool offers it).  Proposal: `doc/plans/evolplans-dashboard.md`.  Depends on F1.6 manifest schema extension + ≥3 plugin descriptors for v1; v2 needs F5.2 WASM engine (already shipped); v3 leverages F1.3 snapshot/resume + F5.5 extension F adaptation hook (both shipped). |
 | F5.6 | Adaptive operator scaling (Atchadé-Roberts-Rosenthal) | ~ | Replica-swap targets 0.234 already adopted; per-operator step-size adaptation not generalised. |
 | F5.7 | Auto-tune operator weights | ✓ | M3 PB-12 screen complete (F-std/F-hard/F-big); production config = alignBranchFull workhorse + NNI default-on, band irrelevant, treeScale small-tree-only (`findings/m3-alignbranchfull-screen.md`). |
 | F5.8 | IUPAC ambiguity + missing data | ? | Not audited this pass. |
@@ -1764,28 +1764,50 @@ upload your FASTA, get an answer".
 
 ### F6.1 GUI strategy (decision point — RESOLVED 2026-06-11)
 
-Decision: **EvolPlans** (a web-based manifest-construction dashboard).
-Full proposal: `doc/plans/evolplans-dashboard.md`.
+Decision: **EvolPlans** — a web-based dashboard that grows from a
+static config-builder (v1) into a live in-browser chain monitor (v2)
+into a checkpoint-edit-resume workflow (v3).  Full proposal:
+`doc/plans/evolplans-dashboard.md`.
 
-Architectural strategy: EvolPlans is a panel-based UI that produces an
-`evolmoves rerun`-compatible manifest.json — the BEAST XML equivalent.
-The manifest is the single canonical artifact (matches F1.3 framing);
-no proprietary save format.  Plugin discovery is via per-plugin
-`PluginDescriptor` metadata, so third-party plugins appear in EvolPlans
-without per-plugin dashboard code.
+**Architectural strategy:** EvolPlans is a panel-based UI that
+produces an `evolmoves rerun`-compatible manifest.json — the BEAST
+XML equivalent.  The manifest is the single canonical artifact
+(matches F1.3 framing); no proprietary save format.  Plugin discovery
+is via per-plugin `PluginDescriptor` metadata, so third-party plugins
+appear in EvolPlans without per-plugin dashboard code.  A simple
+read-only MSA + tree view is just one of the plugin panels (not a
+separate tool).
 
-Sequencing: lands after F1.6 manifest schema extension + ≥3 concrete
-plugins with descriptors (GTR, Γ, I as the minimum; MASCO as the
-headline phylogeography demo).  v1 ships static-site; remote-run-
-submission backend is post-MVP.
+**Tiered roadmap:**
+- **v1 — BEAUti-faithful.**  Static config-builder.  Walk panels,
+  download manifest, run separately via CLI.  ~2000 LOC frontend,
+  ~80 LOC TS-backend.  M-tier (≈ 4–8 PM).
+- **v2 — In-browser launcher + live dashboard.**  WASM engine runs
+  chains in the same tab; trace plots / ESS / per-op acceptance
+  rates update live.  +500 LOC.  S-tier (≈ 2–3 PM) incremental.
+- **v3 — Checkpoint-edit-resume.**  Pause running chain, see observed
+  per-op rates, edit operator weights, resume from checkpoint.
+  Branch-and-keep workflow; `editLog` field in the manifest records
+  the edits for reproducibility.  Marquee feature — no competing
+  Bayesian phylo tool offers it.  +1000 LOC.  M-tier (≈ 3–5 PM)
+  incremental.  Leverages F1.3 snapshot/resume + F5.5 extension F
+  adaptation hook.
 
-Effort: M (≈ 4–8 PM) for v1 — ~2000 LOC frontend + ~80 LOC TS-backend
-integration.  Mostly tedium not novel work; the plugin-descriptor
-machinery and manifest infrastructure carry the conceptual weight.
+Sequencing: v1 lands after F1.6 manifest schema extension + ≥3
+plugins with descriptors.  v2 lands after v1 has user traction.  v3
+lands after v2 has stabilised.  Remote-run-submission backend (AWS /
+cluster orchestration) is a separate post-v3 workstream, NOT a tier.
 
-Validation criteria: BEAST-tutorial-parity demo (H5N1 phylogeography
-through EvolPlans → posterior match within MC noise); diff-able
-configs; cross-browser; WCAG AA accessibility.
+**Validation criteria:**
+- v1: BEAST-tutorial-parity demo (H5N1 phylogeography through
+  EvolPlans → posterior match within MC noise).
+- v2: posterior from a v2-driven chain bit-identical (within MC
+  noise) to the same manifest run via CLI engine.
+- v3: pause-resume-without-edit produces bit-identical trajectory to
+  the unpaused chain (F3.2 bit-identicality pattern).  `editLog`
+  replay via `evolmoves rerun` reproduces the edited-chain posterior
+  bit-identically.  Operator-weight edits don't bias the eventual
+  posterior (verify on simulated ground-truth fixture).
 
 ### F6.2 Documentation (S–M)
 - **Tutorials** for the standard use cases (DNA + GTR+Γ,
