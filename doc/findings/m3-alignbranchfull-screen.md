@@ -42,31 +42,49 @@ cache is ESS/sec-neutral here — see `diag-chain-throughput`).
 - Fixture-dependent (do NOT over-fit): treeScale (dominant+ at F-std, weak− at
   F-hard), wPG, wPGA, band-sign.
 
-## F-big (8-leaf, Ada, banded) — and a treeScale caveat
+## F-big (8-leaf) — both designs
 
-Ada's banded F-big screen (`m3-data/stage1-redo/F-big/`, 8 leaves) reinforces the
-picture AND adds one new signal:
-- subExp strongly negative (−6.5σ) and wNode negative (−1.5σ) — CONSISTENT (these
-  hold at every fixture, both designs).
-- The banded artifact REPEATS at 8 leaves: banded wBranch dead (0.9σ), band the
-  dominant positive driver (+3.6σ) — band-with-banded is too tight at the bigger
-  tree, exactly as at F-hard. An alignBranchFull F-big re-screen would kill it.
-- **NEW: treeScale is DEAD at 8 leaves** (0.01σ) — vs dominant-positive at F-std
-  (4-leaf, +4.9σ). treeScale's value FADES with tree size; its F-std prominence is
-  a small-tree effect that does NOT generalise to the production (8–12-leaf) regime.
+Ada's BANDED F-big (`m3-data/stage1-redo/F-big/`) and the alignBranchFull re-screen
+(`m3-data/stage1-bf/F-big/`, this work) confirm the production-scale picture and the
+band artifact (|Δ|/noise, signed):
 
-## Implied next steps (updated for F-big)
+| factor | banded F-big | **Full F-big** |
+|---|---|---|
+| alignment weight | dead (0.9) | **+2.0** |
+| band             | **+3.6**   | dead (0.2) |
+| treeScale        | dead (0.01) | dead (0.09) |
+| subExp / wNode   | −6.5 / −1.5 | −1.3 / −1.3 |
 
-1. **Re-screen F-big with alignBranchFull** (Ada's is banded → artifact-prone). The
-   8-leaf fixture is the closest to the 12-leaf production target, so confirming
-   there that band dies, alignBranchFull is the consistent positive driver, and
-   treeScale stays dead is the highest-value validation.
-2. **Stage-2 anchored at production scale, not F-std.** The earlier
-   {wBranchFull × treeScale} grid over-weights treeScale, which is dead on bigger
-   trees. The robust production config is simply **alignBranchFull-heavy, everything
-   else low** (incl. treeScale); the grid mainly fine-tunes wBranchFull, treating
-   treeScale as a minor small-tree-only axis. Sweep at F-big (8-leaf) and F-holdout
-   (12-leaf).
+- **band is the dominant driver in the banded design but DEAD with alignBranchFull**
+  — the artifact is resolved at 8 leaves exactly as at the 4-leaf fixtures.
+- **alignBranchFull is the SOLE strong survivor at 8 leaves** (+2.0σ, the only axis
+  ≥1.5σ); everything else dead or weakly-negative.
+- **treeScale is dead in BOTH designs** (0.01 / 0.09) — confirming it is a
+  small-tree-only effect (dominant +4.9σ at F-std 4-leaf, gone by 8 leaves).
 
-Data: `doc/findings/m3-data/stage1-bf/{F-std,F-hard}/`; banded F-big at
-`m3-data/stage1-redo/F-big/`.
+## Final cross-fixture conclusion (3 alignBranchFull fixtures)
+
+| factor | F-std (4) | F-hard (4) | F-big (8) | verdict |
+|---|---|---|---|---|
+| alignBranchFull | +2.3 | +3.6 | +2.0 | **the workhorse — heavy** |
+| wNode           | −3.4 | −4.2 | −1.3 | low |
+| subExp          | −1.4 | −5.1 | −1.3 | low |
+| alignSubtree    | dead | −1.8 | dead | low |
+| band            | dead | −2.1 | dead | irrelevant (full-envelope workhorse) |
+| treeScale       | +4.9 | −1.4 | dead | small-tree-only |
+
+**Production config (8–12 leaf): alignBranchFull-heavy, everything else low.** The
+only remaining free knob is the alignBranchFull *magnitude*.
+
+## Stage-2 (collapsed)
+
+The screen has reduced Stage-2 to a 1-D question — the optimal `wBranchFull`. Sweep
+wBranchFull ∈ {1, 2, 4, 8} at F-big (8-leaf) and F-holdout (12-leaf), everything
+else pinned at the screen-low baseline (band 24, treeScale low, node/expansion/
+alignSubtree low), to find the ESS/sec peak (where extra alignment moves begin to
+starve topology/branch-length exploration). Watch pTopo alongside ESS/sec — it is
+low (~0.4–0.6) at 8 leaves, so topology mixing, not alignment, may become the
+binding constraint at the production scale.
+
+Data: `doc/findings/m3-data/stage1-bf/{F-std,F-hard,F-big}/`; banded reference at
+`m3-data/stage1-redo/{F-std,F-hard,F-big}/`.
