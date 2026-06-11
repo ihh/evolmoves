@@ -1084,10 +1084,20 @@ export async function runMCMC(
                     : (async () => betaPower * await newLogLikelihood(proposedState.history))());
             const newPrior = sumTermLogProbs(terms, proposedState);
             const logAccept = opLogHR + (newLL - currentLL) + (newPrior - currentPrior);
+            // F5.5 framework extension E: Gibbs operators accept
+            // deterministically — their `propose` returns a draw from
+            // the exact conditional posterior, so `logAccept` is
+            // ignored (and `opLogHR` was conventionally set to 0 or
+            // ignored by the operator author).  NaN logAccept on a
+            // Gibbs path is still an error (signals a bug in the
+            // op's likelihood/prior contributions even though we
+            // don't test acceptance).
             if (Number.isNaN(logAccept)) {
                 throw new Error(`Term operator '${opKey}' produced NaN logAccept.`);
             }
-            if (Math.log(rng()) < logAccept) {
+            const isGibbs = op.kind === 'gibbs';
+            const accepted = isGibbs ? true : (Math.log(rng()) < logAccept);
+            if (accepted) {
                 outcome = {
                     h_prime: proposedState.history,
                     accepted: true,
