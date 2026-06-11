@@ -36,7 +36,7 @@ import {
     LogTargetTerm, ChainState, StateSlot, Operator,
     chainStateFromHistory, sumTermLogProbs, applyHistoryProposedHooks,
     emptyExtraState, serializeExtra, deserializeExtra,
-    validateCanonicalSlotOwnership,
+    validateCanonicalSlotOwnership, checkAllTermsValidHistory,
 } from './priors';
 import { NoTracebackPathError } from './smide';
 import { getForwardMemoryBudget, setForwardMemoryBudget } from './wasm/smide-wasm';
@@ -915,6 +915,21 @@ export async function runMCMC(
             termOps.push({ termName: t.name, op, weight: op.weight ?? 1 });
         }
     }
+    // F5.5 extension F: per-op window for adaptive step-size driving.
+    // We track `recentAccepted` / `recentProposed` since the last
+    // `adapt` call so each op sees the rate of its recent regime, not
+    // a stale cumulative mean.  Only allocated when at least one op
+    // declares `adapt` — backward compat for the existing terms.
+    const ADAPT_INTERVAL_ITERS = 100;
+    const adaptiveOps = termOps.filter(({ op }) => op.adapt !== undefined);
+    const adaptWindow: Map<number, { accepted: number; proposed: number }> = new Map();
+    if (adaptiveOps.length > 0) {
+        for (let i = 0; i < termOps.length; i++) {
+            if (termOps[i].op.adapt !== undefined) {
+                adaptWindow.set(i, { accepted: 0, proposed: 0 });
+            }
+        }
+    }
     const wTermOps = termOps.reduce((s, { weight }) => s + weight, 0);
     const totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTS + wBS + wTermOps;
     if (totalWeight <= 0) {
@@ -1097,6 +1112,13 @@ export async function runMCMC(
             }
             const isGibbs = op.kind === 'gibbs';
             const accepted = isGibbs ? true : (Math.log(rng()) < logAccept);
+            // F5.5 extension F: per-op window bookkeeping for the
+            // adapt hook.  Only updates when this op declared `adapt`.
+            const windowEntry = adaptWindow.get(sel.index);
+            if (windowEntry !== undefined) {
+                windowEntry.proposed += 1;
+                if (accepted) windowEntry.accepted += 1;
+            }
             if (accepted) {
                 outcome = {
                     h_prime: proposedState.history,
@@ -1208,6 +1230,22 @@ export async function runMCMC(
             outcome.accepted = false;
             result.lengthCapRejections++;
         }
+        // F5.5 framework extension G: post-acceptance topology-validity
+        // check across all terms.  When any term declares an
+        // `isValidHistory` predicate, we run it on the proposed (now
+        // accepted) history; if it rejects, force-reject the move.  The
+        // common case (no terms declare the hook) is a fast `null`
+        // return from `checkAllTermsValidHistory`, so existing chains
+        // pay nothing for the surface.  See the F5.5 extension G doc-
+        // comment for the perf trade-off (cost of LL/prior delta still
+        // paid; future optimisation can move the check earlier inside
+        // each try* move kernel).
+        if (outcome.accepted) {
+            const violation = checkAllTermsValidHistory(terms, outcome.h_prime);
+            if (violation !== null) {
+                outcome.accepted = false;
+            }
+        }
 
         if (outcome.logHR !== undefined) result.logHRs.push(outcome.logHR);
         if (outcome.accepted) {
@@ -1268,6 +1306,32 @@ export async function runMCMC(
                 acc.alignSubtree.proposed + acc.pruneGraftAlign.proposed + acc.pruneGraft.proposed
                 + acc.treeScale.proposed + acc.branchSlide.proposed;
             config.onProgress(iter + 1, totalAccepted, totalProposed);
+        }
+
+        // F5.5 extension F: periodic adapt during burn-in.  Skipped
+        // entirely when no op declared `adapt` (the common case for
+        // today's terms).  Adaptation stops at burn-in end to preserve
+        // detailed balance — the op's state is frozen for the sampling
+        // phase.
+        if (adaptiveOps.length > 0 && (iter + 1) % ADAPT_INTERVAL_ITERS === 0) {
+            const isBurnIn = iter < burnIn;
+            // Allow one post-burn-in call so the op can finalise.
+            const isFirstPostBurnIn = !isBurnIn && iter < burnIn + ADAPT_INTERVAL_ITERS;
+            if (isBurnIn || isFirstPostBurnIn) {
+                for (let i = 0; i < termOps.length; i++) {
+                    const adaptFn = termOps[i].op.adapt;
+                    if (adaptFn === undefined) continue;
+                    const w = adaptWindow.get(i)!;
+                    if (w.proposed === 0) continue;
+                    adaptFn({
+                        acceptanceRate: w.accepted / w.proposed,
+                        iter: iter + 1,
+                        isBurnIn,
+                    });
+                    w.accepted = 0;
+                    w.proposed = 0;
+                }
+            }
         }
 
         // Periodic snapshot (#150).
