@@ -374,6 +374,123 @@ a parallel one.
   ESS-per-second improves vs an `s_coup = 0` baseline when the data
   has strong coevolution signal.
 
+### 5.5 F5.5 plugin-framework prerequisites
+
+Several pieces of the F2.5b machinery don't sit cleanly in the current
+F5.5 plugin framework.  Rather than add term-specific hand-wired
+plumbing in `ts/replica-mcmc.ts`, `ts/mcmc-runner.ts`, and
+`ts/mcmc.ts:makeTKFLogLikelihood` (which would also block any future
+plugin that wants the same shape — F3 relaxed clock, F2.5 CAT, etc.),
+the F5.5 framework needs three additive, backward-compatible extensions
+landed BEFORE F2.5b implementation begins.  Each extension is small
+(~1–2 person-days), has zero impact on existing terms (decomposed
+behaviour is opt-in; default scalar path unchanged), and pays for
+itself the moment a second plugin wants a separable temperature axis.
+
+**Order of work.**  All three are prerequisites for F2.5b proper —
+i.e., week 0 of §9's sequencing.  Each lands as its own commit with
+full fast-test-suite pass; the F2.5b weeks 1–6 then assume these
+extensions are available.
+
+#### Extension A: Named tempering-axes registry
+
+**Problem.**  `ts/replica-mcmc.ts` hardcodes two tempering axes
+(`temperatureIndel`, `temperatureSub`).  Adding `T_coup` requires
+touching the swap criterion, `ReplicaConfig` schema, the per-chain
+config builder, and the ladder constructor — all framework code, not
+term code.  A term cannot "register a tempering axis" today.
+
+**Extension.**  Generalise the temperature surface to a named-axes
+map.  Concretely:
+
+- `TKF92Params.temperatures: Map<string, Real>` (with built-in axes
+  `'indel'` and `'sub'` preserving today's semantics).  Legacy
+  `temperatureSub` / `temperatureIndel` continue to work as aliases
+  during the transition; new axes (`'coup'`, `'clock'`, etc.) live in
+  the map.
+- `ReplicaConfig.axisLadders: Map<string, number[]>` (explicit
+  per-axis ladders) OR `ReplicaConfig.axisSpacing: Map<string, Real>`
+  (geometric-spacing parameters, matching today's `sSub` / `sInd`).
+  Both maps default to `{ indel: ..., sub: ... }` from the existing
+  fields when unset.
+- Swap criterion becomes a sum over the registered axis names:
+  `Σ_axes (1/T_c[axis] − 1/T_{c+1}[axis]) × (f^{c+1}_axis − f^c_axis)`.
+- `ReplicaSwapStats.perAxisAcceptanceRate: Map<string, Real>` tracks
+  acceptance per axis.
+
+**Backward compatibility.**  Existing tests use `temperatureSub` /
+`temperatureIndel` fields directly; these continue to work via legacy
+read paths.  No existing replica test changes.
+
+**Effort.** ~1 person-day.
+
+#### Extension B: Decomposed `logProb` (Map<AxisName, Real>)
+
+**Problem.**  `LogTargetTerm.logProb` returns a scalar.  F2.5b's
+target contribution needs to be split into substitution-side
+(class-marginal singletons, tempered by `T_sub`) and coupling-side
+(CRP prior + Δ_coup excess, tempered by `T_coup`).  Today that would
+require a hand-rolled side-channel accessor on the term — exactly the
+`f_coup` accessor §5.4 currently specifies.
+
+**Extension.**  Allow `logProb` to optionally return either a `Real`
+(unchanged default) or a `Map<AxisName, Real>` (new decomposed form).
+Concretely:
+
+- `LogTargetTerm.logProb: (state, history) => Real | Map<string, Real>`.
+- Runner reads the return: scalar treated as `{'default': r}` (tempered
+  by — convention TBD; recommend always-axis-1 if `'default'` doesn't
+  match any registered axis).
+- Map keys must be a subset of the registered axis names (Extension A);
+  validated at chain start in `validateCanonicalSlotOwnership`'s
+  sibling function.
+- Runner sums `Σ_axes (1 / T_c[axis]) × decomposed[axis]` to form the
+  chain's tempered logProb contribution.
+
+**Backward compatibility.**  Every existing term returns `Real`;
+runner's scalar code path is unchanged.
+
+**Effort.** ~1 person-day.
+
+#### Extension C: Likelihood-factor override registry
+
+**Problem.**  When F2.5b is active, the substitution-side per-column
+Felsenstein sum in `ts/mcmc.ts:makeTKFLogLikelihood` has to be replaced
+with a cluster-aware sum (singletons → `p_smarg`, pairs → `p_pmarg`).
+Today this is shoehorned by adding an `if (term.partition slot set)
+{ cluster-aware } else { default }` branch.  F2.6 (partitioned models)
+would want the same dispatch shape; the `if`-branch approach
+accumulates ugliness fast.
+
+**Extension.**  Add a likelihood-factor override registry on the F5.5
+side.  Concretely:
+
+- `LogTargetTerm.likelihoodFactorOverrides?: Map<FactorName,
+  OverrideFn>` where `FactorName ∈ {'substitution-felsenstein',
+  'indel-pairhmm', ...}` and `OverrideFn: (history, params, extra) =>
+  Real`.
+- `makeTKFLogLikelihood` checks the registry first: if a term has
+  registered an override for the substitution factor, it calls that
+  instead of the default per-column sum.
+- `validateLikelihoodOverrideOwnership(terms)` at chain start — same
+  shape as `validateCanonicalSlotOwnership` — catches multi-term
+  ownership conflicts (two terms can't both override the same factor).
+
+**Backward compatibility.**  Existing terms have no `likelihoodFactorOverrides` field; default
+no-override path identical to current.
+
+**Effort.** ~1 person-day.
+
+#### Aggregate
+
+Three extensions, ~3 person-days total.  After they land, F2.5b's §5.4
+shrinks dramatically (the swap criterion has no F2.5b-specific code;
+`f_coup` is just an entry in the decomposed-logProb map; the
+cluster-aware substitution sum is just a registered override).  The
+framework gains a clean home for F3 relaxed clock's `T_clock` axis,
+F2.6 partitioned-model factor overrides, and any future plugin that
+wants separable tempering.
+
 ---
 
 ## 6. Operators
