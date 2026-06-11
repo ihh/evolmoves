@@ -4765,9 +4765,17 @@ $c_1, \ldots, c_M$ where $M = |\msa|$.  A
 $\{1, \ldots, M\}$ where every block has cardinality 1 or 2.  Singleton
 blocks correspond to columns that evolve independently of any other
 column (the existing TKF92 model); 2-element blocks correspond to pairs
-of columns that coevolve.  Each column $c \in \columnpartition$ also
-carries a class assignment $\siteclass_c \in \{1, \ldots, \nclasses\}$
-inherited from the host site-class mixture.
+of columns that coevolve.  Per-column class assignments $\siteclass_c
+\in \{1, \ldots, \nclasses\}$ are \emph{marginalised out} and never
+appear as sampled state variables: the chain targets the class-marginal
+singleton- and pair-likelihoods $p_{\mbox{\tiny s-marg}}(c \mid
+\history)$ and $p_{\mbox{\tiny p-marg}}(c_i, c_j \mid \history)$
+defined in \secref{tkfdp-pair-ctmc} below.  This is the Rao--Blackwellised slice
+of the full TKF-DP move kernel: per-iter compute is unchanged (each
+candidate partner still requires $\nclasses^2$ paired-Felsenstein
+evaluations to form the marginal sum), but the chain mixes on a
+smaller state space — partition + $\pottsmat$ + $\dpconcentration$
+only.
 
 \subsection{The CRP partition prior}
 \seclabel{tkfdp-crp-prior}
@@ -4898,6 +4906,34 @@ The per-cluster Felsenstein cost is $O(N_{\mbox{\tiny nodes}} \cdot
 k^4)$, a factor $k^2 / 2 = 200$ heavier than the two independent
 singleton evaluations it replaces at protein scale.
 
+\paragraph{Class-marginal likelihoods.}  Per \secref{tkfdp-setup}, the
+chain marginalises out per-column class assignments.  The two
+load-bearing likelihood functions are then
+
+\begin{align}
+p_{\mbox{\tiny s-marg}}(c \mid \history)
+& = \sum_{\siteclass = 1}^{\nclasses}
+    w_\siteclass \cdot \columnprob{c}{\history,
+                                       \qsingleclass{\siteclass}},
+\label{eq:tkfdp-psingle-marg} \\
+p_{\mbox{\tiny p-marg}}(c_i, c_j \mid \history, \pottsmat)
+& = \sum_{\siteclass_1 = 1}^{\nclasses}
+    \sum_{\siteclass_2 = 1}^{\nclasses}
+    w_{\siteclass_1} w_{\siteclass_2} \cdot
+    P_{\mbox{\tiny pair}}(c_i, c_j \mid \history,
+                          \qpairclass{\classpair}),
+\label{eq:tkfdp-ppair-marg}
+\end{align}
+
+where $w_\siteclass$ are the inherited mixture weights from the host
+plugin (\secref{tkfdp-setup}) and the per-class-pair
+$\qpairclass{\classpair}$ is given by
+\eqref{eq:tkfdp-qpair-site-a}--\eqref{eq:tkfdp-qpair-double}.  The
+$\nclasses$- and $\nclasses^2$-term sums are evaluated explicitly per
+likelihood query — there is no shortcut at the chain level, but the
+F5.10 column-pair cache amortises per-$(\classpair)$ pair-Felsenstein
+across iterations where tree, $\pottsmat$, and history are unchanged.
+
 \subsection{Joint target}
 \seclabel{tkfdp-joint-target}
 
@@ -4908,10 +4944,9 @@ The full target density of the TKF-DP-augmented chain is
          \dpconcentration \mid \mathcal{D})
 &= \log L_{\mbox{\tiny TKF92}}(\history) \nonumber \\
 & \quad + \sum_{\{i\} \in \columnpartition}
-         \log \columnprob{c_i}{\history,
-                                \qsingleclass{\siteclass_i}} \nonumber \\
+         \log p_{\mbox{\tiny s-marg}}(c_i \mid \history) \nonumber \\
 & \quad + \sum_{\{i, j\} \in \columnpartition}
-         \log P_{\mbox{\tiny pair}}(c_i, c_j \mid \history, \qpairclass{\classpair}) \nonumber \\
+         \log p_{\mbox{\tiny p-marg}}(c_i, c_j \mid \history, \pottsmat) \nonumber \\
 & \quad + \log \dpdensity(\columnpartition \mid \dpconcentration) \nonumber \\
 & \quad + \log p_{\pottsmat}(\pottsmat)
        + \log p_{\dpconcentration}(\dpconcentration)
@@ -4919,10 +4954,10 @@ The full target density of the TKF-DP-augmented chain is
 \end{align}
 
 where $L_{\mbox{\tiny TKF92}}(\history)$ is the indel + tree-prior
-factor from \secref{likelihood}, $P_{\mbox{\tiny pair}}(\cdot \mid \cdot)$ is the
-pair-Felsenstein likelihood under
-\eqref{eq:tkfdp-qpair-site-a}--\eqref{eq:tkfdp-qpair-double}, and the priors
-are taken as: $\pottsmat$ entries i.i.d.\ Gaussian
+factor from \secref{likelihood}, the class-marginal singleton- and
+pair-likelihoods are defined in
+\eqref{eq:tkfdp-psingle-marg}--\eqref{eq:tkfdp-ppair-marg}, and the
+priors are taken as: $\pottsmat$ entries i.i.d.\ Gaussian
 $\mathcal{N}(0, \sigma_H^2)$ (single shared Potts atom,
 $K_H = 1$ truncation of $G_0^H$); $\log \dpconcentration$ optionally
 $\mathrm{Gamma}(a, b)$ (else fixed at $1$).
@@ -4947,41 +4982,34 @@ restricted to all columns except $i$, with $i$'s former partner (if
 any) re-singleton-ised in $\columnpartition^{-i}$.
 
 \begin{algorithm}
-\caption{CRP-Gibbs reassignment of column $i$.}
+\caption{CRP-Gibbs reassignment of column $i$ (class-marginal form).}
 \alglabel{tkfdp-reassign}
-\algrequire{Column index $i$, current partition $\columnpartition$, class weights $w_1, \ldots, w_\nclasses$, concentration $\dpconcentration$, history $\history$, model parameters.}
+\algrequire{Column index $i$, current partition $\columnpartition$, concentration $\dpconcentration$, history $\history$, model parameters $(\pottsmat, \{\qsingleclass{\siteclass}\}, \{w_\siteclass\})$.}
 \algensure{Updated partition $\columnpartition'$.}
 \begin{algorithmic}[1]
 \State Construct $\columnpartition^{-i}$ by removing $i$ from its cluster
        (re-singleton-ise partner if any).
 \State $\mathcal{S}_{\mbox{\tiny open}} \leftarrow$ columns currently singleton in
        $\columnpartition^{-i}$.
-\State $W_{\mbox{\tiny single}}(\siteclass) \leftarrow \dpconcentration \cdot
-       w_\siteclass \cdot
-       \columnprob{c_i}{\history, \qsingleclass{\siteclass}}$
-       for each $\siteclass \in \{1, \ldots, \nclasses\}$.
-\For{each $j \in \mathcal{S}_{\mbox{\tiny open}}$ with current class $\siteclass_j$}
+\State $W_{\mbox{\tiny single}} \leftarrow \dpconcentration \cdot
+       p_{\mbox{\tiny s-marg}}(c_i \mid \history)$
+       per \eqref{eq:tkfdp-psingle-marg}.
+\For{each $j \in \mathcal{S}_{\mbox{\tiny open}}$}
   \State $B_j \leftarrow
-         \columnprob{c_j}{\history, \qsingleclass{\siteclass_j}}$
-  \For{each $\classpair \in \{1, \ldots, \nclasses\}^2$}
-    \State $W_{\mbox{\tiny pair}}(j, \siteclass_1, \siteclass_2) \leftarrow
-           w_{\siteclass_1} \cdot
-           w_{\siteclass_2} \cdot
-           P_{\mbox{\tiny pair}}(c_i, c_j \mid \history, \qpairclass{\classpair}) /
-           B_j$
-  \EndFor
+         p_{\mbox{\tiny s-marg}}(c_j \mid \history)$.
+  \State $W_{\mbox{\tiny pair}}(j) \leftarrow
+         p_{\mbox{\tiny p-marg}}(c_i, c_j \mid \history, \pottsmat) /
+         B_j$
+       per \eqref{eq:tkfdp-ppair-marg}.
 \EndFor
-\State Normalise $\{W_{\mbox{\tiny single}}(\cdot)\} \cup
-       \{W_{\mbox{\tiny pair}}(\cdot, \cdot, \cdot)\}$ to a probability
+\State Normalise $\{W_{\mbox{\tiny single}}\} \cup
+       \{W_{\mbox{\tiny pair}}(j) : j \in \mathcal{S}_{\mbox{\tiny open}}\}$ to a probability
        distribution.
 \State Sample one option from the normalised distribution.
-\If{singleton-class-$\siteclass$ sampled}
-  \State Insert $\{i\}$ into $\columnpartition^{-i}$ with class
-         $\siteclass$.
-\ElsIf{pair-with-$j$-classes-$\classpair$ sampled}
-  \State Insert $\{i, j\}$ into $\columnpartition^{-i}$ with class-pair
-         $\classpair$ (canonical class order matches canonical
-         coord-hash order).
+\If{singleton sampled}
+  \State Insert $\{i\}$ into $\columnpartition^{-i}$ as a singleton.
+\ElsIf{pair-with-$j$ sampled}
+  \State Insert $\{i, j\}$ into $\columnpartition^{-i}$ as a pair.
 \EndIf
 \State \Return resulting partition.
 \end{algorithmic}
@@ -4989,24 +5017,30 @@ any) re-singleton-ised in $\columnpartition^{-i}$.
 
 The conditional distribution sampled by \algoref{tkfdp-reassign} is
 exact under the cap-2 approximation: the $\dpconcentration$ in the
-singleton weights and the unit weight on each open singleton in the
+singleton weight and the unit weight on each open singleton in the
 pair options come from the standard CRP conditional seating
 distribution applied to a CRP with all current size-2 blocks treated
-as closed (the cap), the $w$ factors come from the
-inherited class-mixture prior, and the likelihood factors come from
+as closed (the cap), and the likelihood factors come from
 \eqref{eq:tkfdp-joint-target}.  The division by $B_j$ removes
-$j$'s contribution to the rest-likelihood under $\columnpartition^{-i}$, so
-all options compete on commensurable scales.
+$j$'s class-marginal singleton contribution to the rest-likelihood
+under $\columnpartition^{-i}$, so all options compete on commensurable
+scales.
 
 The cost of one reassignment is
-$|\mathcal{S}_{\mbox{\tiny open}}| \cdot \nclasses^2 + \nclasses$ likelihood
-evaluations; with the column-content cache, the
-amortised cost across an MCMC chain is one fresh paired-Felsenstein
-per distinct $(c_i, c_j, \classpair)$ triple, plus one fresh singleton
-Felsenstein per distinct $(c_i, \siteclass_i)$ pair.  At protein
-($k = 20$) with $\nclasses = 4$ classes and 200 columns of which 100
-are open singletons, that is $100 \cdot 16 + 4 = 1604$ likelihood
-queries per reassignment, of which (under typical conservation) fewer
+$(|\mathcal{S}_{\mbox{\tiny open}}| + 1) \cdot \nclasses^2$ paired-Felsenstein
+and $(|\mathcal{S}_{\mbox{\tiny open}}| + 1) \cdot \nclasses$ singleton-Felsenstein
+evaluations — the latter for the $\nclasses$ terms of $p_{\mbox{\tiny s-marg}}$
+on each $c_i$ and $c_j$, the former for the $\nclasses^2$ terms of
+$p_{\mbox{\tiny p-marg}}$ on each $(c_i, c_j)$.  With the column-content cache,
+the amortised cost across an MCMC chain is one fresh paired-Felsenstein
+per distinct $(c_i, c_j, \classpair)$ triple plus one fresh singleton
+Felsenstein per distinct $(c_i, \siteclass)$ pair — the same set of
+underlying queries as the joint-sampling form would have produced, but
+consumed by a class-summed conditional rather than a class-indexed
+draw.  At protein ($k = 20$) with $\nclasses = 4$ classes and 200
+columns of which 100 are open singletons, that is approximately
+$101 \cdot 16 + 101 \cdot 4 = 2020$ likelihood queries per reassignment,
+of which (under typical conservation) fewer
 than 5\% miss the cache.
 
 \subsection{Potts and concentration moves}
@@ -5105,62 +5139,61 @@ geometric-ladder parameterisation; the difference is only in which
 factor each axis exponents.
 
 \paragraph{Decomposition.}
-For a 2-element key cluster $\{i, j\}$ with class-pair $\classpair$,
-write the pair log-likelihood under the pair CTMC
-$\qpairclass{\classpair}$ as the sum of the two singletons plus a
-\emph{coupling excess}
+For a 2-element key cluster $\{i, j\}$, write the class-marginal
+pair log-likelihood as the sum of the two class-marginal singletons
+plus a \emph{coupling excess}
 \begin{equation}
-\Delta_{\coupterm}^{\classpair}(c_i, c_j)
+\Delta_{\coupterm}(c_i, c_j)
 \;\equiv\;
-\log P_{\mbox{\tiny pair}}(c_i, c_j \mid \history, \qpairclass{\classpair})
+\log p_{\mbox{\tiny p-marg}}(c_i, c_j \mid \history, \pottsmat)
 \;-\;
-\log \columnprob{c_i}{\history, \qsingleclass{\siteclass_1}}
+\log p_{\mbox{\tiny s-marg}}(c_i \mid \history)
 \;-\;
-\log \columnprob{c_j}{\history, \qsingleclass{\siteclass_2}}.
+\log p_{\mbox{\tiny s-marg}}(c_j \mid \history).
 \label{eq:tkfdp-coupling-excess}
 \end{equation}
-At $\pottsmat \equiv 0$ the pair CTMC factorises
-(\eqref{eq:tkfdp-pair-stationary} factorises), the pair Felsenstein
-collapses to the product of two independent singleton Felsensteins,
-and $\Delta_{\coupterm} \equiv 0$ identically.  For non-zero
-$\pottsmat$, $\Delta_{\coupterm}^{\classpair}(c_i, c_j)$ is positive
-when the data favours coupling at this pair under the current
-$\classpair$ and Potts entries, negative when it disfavours coupling.
-Decomposing the joint target \eqref{eq:tkfdp-joint-target} along these
-lines isolates three likelihood factors:
+At $\pottsmat \equiv 0$ every per-class-pair pair CTMC factorises
+(\eqref{eq:tkfdp-pair-stationary} factorises with $\pottsmat = 0$),
+the marginal pair Felsenstein collapses to the product of the two
+marginal singletons, and $\Delta_{\coupterm} \equiv 0$ identically.
+For non-zero $\pottsmat$, $\Delta_{\coupterm}(c_i, c_j)$ is positive
+when the data favours coupling at this pair under the current Potts
+entries, negative when it disfavours coupling.  Decomposing the joint
+target \eqref{eq:tkfdp-joint-target} along these lines isolates three
+likelihood factors:
 \begin{align}
-f_{\subterm}(\history, \mathbf{n})
-&= \sum_{c \in \msa} \log \columnprob{c}{\history,
-                                         \qsingleclass{\siteclass_c}}
+f_{\subterm}(\history)
+&= \sum_{c \in \msa} \log p_{\mbox{\tiny s-marg}}(c \mid \history)
 \label{eq:tkfdp-fsub} \\
 f_{\indelterm}(\history)
 &= \log L_{\mbox{\tiny TKF92}}(\history)
 \label{eq:tkfdp-find} \\
-f_{\coupterm}(\columnpartition, \mathbf{n}, \pottsmat,
-              \dpconcentration)
+f_{\coupterm}(\columnpartition, \pottsmat, \dpconcentration, \history)
 &= \log \dpdensity(\columnpartition \mid \dpconcentration)
    + \sum_{\{i,j\} \in \columnpartition}
-     \Delta_{\coupterm}^{\classpair}(c_i, c_j)
+     \Delta_{\coupterm}(c_i, c_j)
 \label{eq:tkfdp-fcoup}
 \end{align}
-where $\mathbf{n} = (\siteclass_1, \ldots, \siteclass_M)$ collects the
-per-column class assignments.  Every column — singleton or pair
-member — contributes its singleton Felsenstein to $f_{\subterm}$; only
-pair members contribute their excess to $f_{\coupterm}$.  The
-indel-side factor is unchanged from \secref{tempering}.
+Every column — singleton or pair member — contributes its
+class-marginal singleton-Felsenstein to $f_{\subterm}$; only pair
+members contribute their coupling-excess to $f_{\coupterm}$.  Per-column
+class assignment $\mathbf{n}$ does NOT appear in any factor — it has
+been marginalised away under \eqref{eq:tkfdp-psingle-marg}--%
+\eqref{eq:tkfdp-ppair-marg}.  The indel-side factor is unchanged from
+\secref{tempering}.
 
 \paragraph{Tempered target on chain $c$.}
 Each chain carries three temperatures
 $T_{\indelterm}^c, T_{\subterm}^c, T_{\coupterm}^c$.  The tempered
 target is
 \begin{eqnarray*}
-\log \targetdistribution_{T^c}(\history, \columnpartition, \mathbf{n},
+\log \targetdistribution_{T^c}(\history, \columnpartition,
                                 \pottsmat, \dpconcentration)
 & = & \log P(\tree, \branch)
    + \frac{f_{\indelterm}(\history)}{T_{\indelterm}^c}
-   + \frac{f_{\subterm}(\history, \mathbf{n})}{T_{\subterm}^c}
+   + \frac{f_{\subterm}(\history)}{T_{\subterm}^c}
 \\ & & {}
-   + \frac{f_{\coupterm}(\columnpartition, \mathbf{n}, \pottsmat, \dpconcentration)}
+   + \frac{f_{\coupterm}(\columnpartition, \pottsmat, \dpconcentration, \history)}
           {T_{\coupterm}^c}
    + \log p(\pottsmat, \dpconcentration)
    - \log Z(T^c).
@@ -5171,10 +5204,10 @@ T_{\coupterm}^1 = 1$ and is the target chain.
 \paragraph{Limits along $T_{\coupterm}$.}
 \begin{itemize}
 \item $T_{\coupterm}^c \to \infty$: both terms of $f_{\coupterm}$
-  drop out.  The chain wanders over cap-2 partitions and class
-  assignments under no pairing pressure: pair-vs-singleton options
-  in \algoref{tkfdp-reassign} are weighted only by the singleton
-  Felsenstein term and the class-mixture prior.  The pair
+  drop out.  The chain wanders over cap-2 partitions under no pairing
+  pressure: pair-vs-singleton options in \algoref{tkfdp-reassign} are
+  weighted only by the class-marginal singleton-Felsenstein term.  The
+  pair
   $(\pottsmat, \dpconcentration)$ samples from the prior alone.
 \item $T_{\coupterm}^c = 1$: target distribution.
 \item $T_{\coupterm}^c \to 0$: ML pairing — every pair clustered iff
@@ -5186,20 +5219,17 @@ T_{\coupterm}^1 = 1$ and is the target chain.
 \algoref{tkfdp-reassign} carries through with the $\coupterm$
 factor exponented:
 \begin{eqnarray*}
-W_{\mbox{\tiny single}}(\siteclass)
+W_{\mbox{\tiny single}}
 &\propto&
-\dpconcentration^{1/T_{\coupterm}^c} \cdot w_\siteclass
+\dpconcentration^{1/T_{\coupterm}^c}
 \cdot \exp\!\Bigl( \frac{1}{T_{\subterm}^c}
-                   \log \columnprob{c_i}{\history,
-                                          \qsingleclass{\siteclass}} \Bigr) \\
-W_{\mbox{\tiny pair}}(j, \siteclass_1, \siteclass_2)
+                   \log p_{\mbox{\tiny s-marg}}(c_i \mid \history) \Bigr) \\
+W_{\mbox{\tiny pair}}(j)
 &\propto&
-w_{\siteclass_1} w_{\siteclass_2}
-\cdot \exp\!\Bigl( \frac{1}{T_{\subterm}^c}
-                   \log \columnprob{c_i}{\history,
-                                          \qsingleclass{\siteclass_1}} \Bigr)
+\exp\!\Bigl( \frac{1}{T_{\subterm}^c}
+             \log p_{\mbox{\tiny s-marg}}(c_i \mid \history) \Bigr)
 \cdot \exp\!\Bigl( \frac{1}{T_{\coupterm}^c}
-                   \Delta_{\coupterm}^{\classpair}(c_i, c_j) \Bigr).
+                   \Delta_{\coupterm}(c_i, c_j) \Bigr).
 \end{eqnarray*}
 The partner $c_j$'s baseline contribution is cancelled identically to
 the $T_{\coupterm}^c = 1$ case ($B_j$ in \algoref{tkfdp-reassign})
