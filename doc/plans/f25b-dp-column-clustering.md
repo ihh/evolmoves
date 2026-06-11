@@ -41,13 +41,27 @@ Specified in `\secref{tkfdp}` (Appendix B), \secref{tkfdp-setup} through \secref
 
 1.  **Pair CTMC sign convention is energy-style.**  The Boltzmann modulation in \eqref{tkfdp-qpair-site-a}-\eqref{tkfdp-qpair-site-b} is `exp(-(1/2) (H[a',b] - H[a,b]))`.  A low (negative) `H[a, b]` _favours_ residue pair `(a, b)`; a high (positive) `H[a, b]` _disfavours_ it.  The stationary `pi_ab^(n1, n2) ∝ pi_a^(n1) pi_b^(n2) exp(-H[a, b])` (\eqref{tkfdp-pair-stationary}).
 
-2.  **Pair CTMC blocky over `(n_1, n_2)`.**  The union pair-CTMC over all class-pairs has `N^2` blocks of size `k^2 x k^2`.  In practice each pair cluster materialises only its assigned block.  Per-cluster Felsenstein cost is `O(N_nodes * k^4)`; at protein scale that is `~200x` more than the two independent singletons it replaces.  The F5.10 paired-lookup cache amortises this across iterations where `(c_i, c_j, n_1, n_2, H, history)` are unchanged.
+2.  **Pair CTMC blocky over `(n_1, n_2)`.**  The union pair-CTMC over all class-pairs has `N^2` blocks of size `k^2 x k^2`.  In practice each per-class-pair likelihood `P_pair^(n_1, n_2)(c_i, c_j)` is computed on its own `k^2 x k^2` block.  Per-class-pair Felsenstein cost is `O(N_nodes * k^4)`; at protein scale that is `~200x` more than the two independent singletons it replaces.  The F5.10 paired-lookup cache key includes `(n_1, n_2)` so individual per-class-pair likelihoods are amortised across iterations where `(c_i, c_j, n_1, n_2, H, history)` are unchanged.  The marginal `p_pmarg(c_i, c_j) = Σ_{n_1, n_2} w_{n_1} w_{n_2} P_pair^(n_1, n_2)` is computed by summing the cached per-class-pair entries at lookup time.
 
 3.  **`H` is shared across all class-pairs.**  One Potts matrix, used for every `(n_1, n_2)` block.  Symmetric: `H[a, b] = H[b, a]`.  Diagonal allowed.  i.i.d. Gaussian prior `N(0, sigma_H^2)` on the `k(k+1)/2` independent entries.
 
 4.  **The CRP prior is the Ewens density (\eqref{tkfdp-crp-ewens}), unchanged on cap-2 partitions.**  We do _not_ truncate the prior — we restrict only the move kernel's support.  M-H acceptance ratios cancel the `Gamma(alpha_z + M)` term; only the `alpha_z^(S+P)` ratio appears, where `S` is the singleton count and `P` the pair count.
 
 5.  **No coupling-strength scalar.**  Just `H` and `alpha_z`.
+
+6.  **Class assignments are marginalised, not sampled.**  Per
+    `\secref{tkfdp-setup}` and `\secref{tkfdp-pair-ctmc}`, the chain
+    targets the class-marginal singleton- and pair-likelihoods
+    `p_smarg(c)` (eq. tkfdp-psingle-marg) and `p_pmarg(c_i, c_j)`
+    (eq. tkfdp-ppair-marg) — weighted sums over the inherited
+    site-class mixture.  Per-column class `n_c` is NOT a sampled state
+    variable.  This is the Rao-Blackwellised slice of the joint
+    sampler: per-iter compute is unchanged (each candidate partner
+    still requires `N^2` paired-Felsensteins to form the marginal
+    sum), but the chain mixes on a smaller state space.  (The TKF-DP
+    paper itself is inconsistent across sections about whether to
+    marginalise — we have chosen explicitly to marginalise throughout
+    here.)
 
 ---
 
@@ -57,21 +71,12 @@ Lives entirely in `ChainState.extra` via the F5.5 canonical-slot registry.
 
 ### 2.1 Content-addressed cluster ids
 
-Cluster ids are derived from the column coord-hashes plus class
-assignments, not from dense 1..K integers.  For a column with coord-hash
-`h_i` and assigned class `n_i`:
+Cluster ids are derived from the column coord-hashes alone (class
+assignments are marginalised away — §1.6).  For a column with
+coord-hash `h_i`:
 
-- **Singleton.**  cluster_id = `h_i + '@' + n_i`.
-- **Pair {i, j}** with classes `(n_1, n_2)` (where `n_1` belongs to the
-  smaller-hash column under the canonical sort):
-
-  ```
-  cluster_id  =  sorted(h_i, h_j).join(':') + '@' + n_1 + ',' + n_2
-  ```
-
-  Re-sampling a pair's class-pair `(n_1, n_2) → (n_1', n_2')` produces a
-  different cluster_id — desired, since per-class-pair trace diagnostics
-  need it.
+- **Singleton.**  cluster_id = `h_i`.
+- **Pair {i, j}.**  cluster_id = `sorted(h_i, h_j).join(':')`.
 
 This means: (a) cluster identity is stable across iterations naturally — a
 pair that survives a move keeps the same id because both partner hashes
@@ -90,7 +95,7 @@ by `BuildMSA`'s construction.
 
 | Slot | Kind | Owner | Notes |
 |---|---|---|---|
-| `'column.partition'` | `StringMap` (Map<string, string>) | `columnCRPCap2Prior` | Maps `columnCoordsHash → cluster_id` per §2.1.  Singletons map to `h@n`; pair partners both map to the same `sorted(h₁, h₂).join(':') + '@n₁,n₂'` string. |
+| `'column.partition'` | `StringMap` (Map<string, string>) | `columnCRPCap2Prior` | Maps `columnCoordsHash → cluster_id` per §2.1.  Singletons map to their own coord-hash; pair partners both map to the same `sorted(h₁, h₂).join(':')` string. |
 | `'cluster.pottsMatrix'` | `RealArray` | `columnCRPCap2Prior` | Length `k(k+1)/2` (symmetric Potts $\mathbf{H}$) = 210 for protein, 10 for DNA.  Sampled by `cluster.pottsSlide` operator (per-entry MH).  Energy-style sign convention per `\secref{tkfdp-pair-ctmc}`: low entries favour the residue pair. |
 | `'cluster.alphaZ'` | `RealArray` | `columnCRPCap2Prior` | Length 1.  Key-class DP concentration $\alpha_z$.  Slice-sampled on `log α_z` with optional Gamma(a, b) hyperprior; else fixed at 1.  (Named `alphaZ` not `alpha` to avoid confusion with the existing TKF92 $\alpha$ in the codebase.) |
 
@@ -117,48 +122,61 @@ each call sweeps multiple columns).
 Each call to the operator does one sweep:
 
 ```
+// Class-marginal form per `\algoref{tkfdp-reassign}`.
+//
+// p_smarg(c) and p_pmarg(c_i, c_j) are class-marginal singleton
+// and pair likelihoods (see `\secref{tkfdp-pair-ctmc}`).  Each
+// requires summing N (resp. N²) per-class-pair likelihoods.
+
+function p_smarg(c, history):
+  acc = -inf
+  for n in 1..N:
+    p_n = pairLikelihoodCache.singleton.get( (data_hash(c), tree_hash, n, Q_n_hash) )
+    acc = logSumExp(acc, log(w_n) + p_n)
+  return acc
+
+function p_pmarg(c_i, c_j, history):
+  acc = -inf
+  for n_1 in 1..N, n_2 in 1..N:
+    p = pairLikelihoodCache.pair.get( (pairData_hash(c_i, c_j), tree_hash, n_1, n_2, H_hash) )
+    acc = logSumExp(acc, log(w_{n_1}) + log(w_{n_2}) + p)
+  return acc
+
 for h_i in coordHashes_to_reassign:
-    // singleton options: one per single-site class.
-    singleton_weights = []
-    for n in 1..N:
-      p_single_in    =  cache.get( (data_hash(x_i), tree_hash, Q_single_n_hash) )
-      weight_singleton_n  =  α · π_n · exp(p_single_in)
-      singleton_weights.push((n, weight_singleton_n))
+    candidates  =  open singletons in C_{-i}   // = {h_j : partition[h_j] === h_j}
+    log_W_single =  log α_z  +  p_smarg(c_i, history)
+    pair_options =  []
+    for each h_j in candidates:
+      log_B_j   =  p_smarg(c_j, history)
+      log_W_pair_j =  p_pmarg(c_i, c_j, history) − log_B_j
+      pair_options.push((h_j, log_W_pair_j))
 
-    // pair options: cross-product of partners × N² class-pairs.
-    candidates  =  open singletons in C_{-i}   // = {h_j : partition[h_j] starts with h_j + '@'}
-    pair_weights = []
-    for each h_j in candidates with current class n_j_old:
-      // Drop h_j's CURRENT singleton contribution so weights are commensurable.
-      p_single_j_old  =  cache.get( (data_hash(x_j), tree_hash, Q_single_n_j_old_hash) )
-      for n_1 in 1..N, n_2 in 1..N:
-        // Assign n_1 to the smaller-hash column under canonical sort,
-        // n_2 to the larger.  (i, j) → (left, right) by sort.
-        p_pair_ijn1n2 =  cache.get( (pairData_hash(x_i, x_j), tree_hash, n_1, n_2, H_hash) )
-        weight        =  π_{n_1} · π_{n_2} · exp(p_pair_ijn1n2) / exp(p_single_j_old)
-        pair_weights.push((h_j, n_1, n_2, weight))
-
-    sample reassignment proportional to (singleton_weights ∪ pair_weights)
-    if sampled singleton-class-n:
-        partition[h_i]  =  h_i + '@' + n
-    else if sampled pair-with-h_j-classes-(n_1, n_2):
-        partition[h_i]  =  partition[h_j]  =  sorted(h_i, h_j).join(':') + '@' + n_1 + ',' + n_2
+    sample option proportional to exp({log_W_single} ∪ {log_W_pair_j})
+    if sampled singleton:
+        partition[h_i]  =  h_i
+    else if sampled pair-with-h_j:
+        partition[h_i]  =  partition[h_j]  =  sorted(h_i, h_j).join(':')
 ```
 
-The sweep does `|candidates| · N²  +  N` likelihood evaluations per
-reassigned column.  With `N = 4` site classes and 100 candidates, that's
-`100 · 16 + 4 = 1604` Felsensteins per column-reassignment — manageable
-with the F5.10 cache hitting at high hit rate.
+The sweep does `(|candidates| + 1) · N²` paired-Felsenstein and
+`(|candidates| + 1) · N` singleton-Felsenstein evaluations per
+reassigned column.  With `N = 4` site classes and 100 candidates,
+that's `101 · 16 + 101 · 4 = 2020` Felsensteins per
+column-reassignment — manageable with the F5.10 cache hitting at high
+hit rate.
 
-Cache key for pair lookups now includes `(n_1, n_2)`: re-classing a pair
-gets a fresh evaluation while the alignment + tree + global params
-unchanged → identical-`(h_i, h_j, n_1, n_2)` queries across iterations
-hit cache.
+Cache key for pair lookups: `(pairData_hash(c_i, c_j), tree_hash, n_1,
+n_2, H_hash)` — same as the joint form would have used.
+**Marginalisation does NOT remove the per-class-pair distinction at
+the cache layer**; we cache the underlying per-class-pair
+pair-Felsensteins and accumulate them into the marginal sum at lookup
+time.  This keeps cache amortisation across many sweeps high (each
+miss is one pair-Felsenstein, not a sum of `N²`).
 
 Because the coord-hash is canonicalised by `canonicalizeTree` +
 `columnCoordsHash`, the cluster id is invariant under MSA-column
 shuffling and observed-node relabelling, and stable across iterations
-whenever both partner columns survive AND the class-pair is unchanged.
+whenever both partner columns survive.
 
 `columns_to_reassign` is the union of:
 - **Newly created columns** since last sweep (identified per §4).
@@ -365,7 +383,7 @@ Three operators ship with the term (matching `\secref{tkfdp-reassign}` +
 
 | Operator | Kind | Default weight | Notes |
 |---|---|---|---|
-| `cluster.reassignColumns` | Gibbs sweep | 1.0 | Sweeps new + freed columns every iter; samples the joint conditional posterior `P(partner_choice, class_pair \| rest)` exactly per `\algoref{tkfdp-reassign}`. |
+| `cluster.reassignColumns` | Gibbs sweep | 1.0 | Sweeps new + freed columns every iter; samples the class-marginal conditional `P(partner_choice \| rest)` exactly per `\algoref{tkfdp-reassign}` (Rao-Blackwellised — class assignments are marginalised away, not sampled). |
 | `cluster.pottsSlide` | MH random walk | 0.5 | Per-entry slide on `H[a, b]` (random `(a, b)` with `a <= b` chosen per call; reflected to preserve symmetry).  Invalidates ALL pair-likelihood cache entries on acceptance — see below. |
 | `cluster.alphaZSlice` | Slice sampler | 0.05 | On `log α_z`; only present if `sampleAlphaZ: true` in term config. |
 
@@ -457,6 +475,18 @@ Dependencies: F5.5 (canonical slots + operator dispatch — done), F5.10 v2
 ---
 
 ## 10. Open design decisions
+
+0. ~~**Class assignments: sampled vs marginalised.**~~ — RESOLVED 2026-06-11.
+   Per `\secref{tkfdp-setup}` and `\secref{tkfdp-pair-ctmc}`, class
+   assignments are marginalised, not sampled.  Reasons: Rao-Blackwellised
+   chain mixes on a smaller state space; no separate class-reassignment
+   move needed; cluster_ids simplify to `sorted(h_i, h_j).join(':')` (no
+   `@n_1,n_2` suffix); cache amortisation unchanged (still keyed by
+   `(c_i, c_j, n_1, n_2, H_hash, ...)` per-class-pair, with the marginal
+   sum formed at lookup time).  Per-iter compute is identical to the
+   joint-sampling form.  (The TKF-DP paper itself is inconsistent across
+   sections about whether to marginalise; we have chosen explicitly to
+   marginalise throughout.)
 
 1. **`'termGibbs'` runner variant vs `logHR=+∞`.**  Cleaner runner code with
    the new variant; cleaner term code with `+∞`.  Recommend new variant —
