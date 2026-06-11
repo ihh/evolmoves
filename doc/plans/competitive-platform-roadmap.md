@@ -331,6 +331,25 @@ per partition. The target log-density factors cleanly but
 proposal kernels must respect partition boundaries. Without
 this many real-world analyses are impossible.
 
+**Plugin framework adequacy.**  Fits the F5.5 plugin framework
++ extensions A–G + Extension C's likelihood-factor override
+(per-partition substitution-Felsenstein hooks).  No new hooks.
+
+**`seqLen` ownership migration (concurrent with F3.2's
+branch-length migration).**  `history.seqLen` is currently a
+direct field that topology moves mutate.  Under F2.6, the
+canonical sequence-length state is partition-aware (per-partition
+sequence lengths); the same pattern as `'tree.branchLengths'`
+applies — define a canonical slot (e.g.
+`'sequence.lengths'` for a single global partition, or
+`'sequence.partitionedLengths'` for the partitioned case),
+write a `seqLenFromState(extra, tree, baseSeqLen)` factory,
+migrate operators to write to `extraPatch` instead of mutating
+`history.seqLen` directly.  This is the same migration
+mechanically as the one F3.2 does for branch lengths; doing both
+under one canonical-slot framework is what makes the
+substitution-model parallel hold for downstream consumers.
+
 ### F2.7 Substitution-model selection (S)
 ModelFinder-style AIC/BIC/AICc sweep via ML pre-fits on a
 starting tree. Output: `evolmoves modeltest input.fasta`
@@ -380,14 +399,143 @@ plus the alignment-uncertainty story BEAST cannot tell.
   parameter-sampling moves; group-size moves for BSP).
 
 ### F3.2 Time-tree representation and operators (M)
-Introduce a **time-tree mode**: node times `t_n ∈ ℝ⁺` as the
-parameter, branch lengths derived as `(t_parent − t_child) ×
-clock_rate`. New operators: **NodeSlide** (shift one internal
-node's time, respecting children ≤ node ≤ parent),
-**SubtreeSlide** (scale subtree height), **WilsonBalding**
-(time-tree SPR variant; Wilson & Balding 1998 / Mau et al. 1999),
-**TreeHeightScale** (scale all node times by α). Subs/site mode
-keeps its existing operator set; time-tree mode is opt-in.
+
+Introduce a **time-tree mode** as a plugin-driven alternative to
+the current free-branch-length tree representation, with NO new
+core data-model concepts (no `treeMode` flag, no new History
+fields beyond what already exists, no parallel TimeTree type).
+The mechanism is the existing F5.5 Phase 3a canonical-slot
+registry + factory-function pattern, extended to tree state.
+
+**Architectural design (the substitution-model parallel).**  We
+already handle multi-parameterisation in the substitution model:
+canonical slots in `extra` (e.g. `'gtr.exchangeabilities'`,
+`'gtr.frequencies'`, `'rates.gammaAlpha'`) declare the
+"ingredients", a factory function `tkf92ParamsFromState(extra,
+baseParams) → TKF92Params` reads the slots and assembles a fresh
+params object with a concrete `RateMatrix`, and consumers
+(Felsenstein, Pair-HMM) receive the assembled object and use it
+without knowing how it was constructed.  We extend the same
+pattern to branch lengths:
+
+| Concept | Substitution model (today) | Tree state (under F3.2) |
+|---|---|---|
+| Canonical slots in `extra` | `'gtr.exchangeabilities'`, `'gtr.frequencies'`, … | `'tree.branchLengths'` (Mode 1) OR `'tree.nodeTimes'` + `'tree.clockRates'` (Mode 2) |
+| Slot kinds | `RealArray`, `RealMap` (F3.2 prerequisite) | `RealMap` (BranchKey→Real), `RealArray` |
+| Factory function | `tkf92ParamsFromState(extra, baseParams)` | `branchLengthsFromState(extra, tree, baseBranchLengths)` |
+| Consumer signature | `params.sub: RateMatrix` (assembled object) | `history.branchLength: Map<BranchKey, Real>` (assembled map) |
+| Ownership validation | `validateCanonicalSlotOwnership` | (same validator, generalised to tree-namespace slots) |
+
+The pattern guarantees that consumers don't change — every piece
+of code that reads `history.branchLength.get(b)` keeps working
+unchanged.  The work is concentrated on the WRITE side: operators
+that today mutate `history.branchLength` directly migrate to
+proposing changes via `extraPatch['tree.branchLengths']`, and the
+runner regenerates `history.branchLength` from `extra` via the
+factory after each accepted move.
+
+**No `treeMode` flag.**  The chain's tree-state mode is implicit
+in which canonical slots are populated: `'tree.branchLengths'`
+present → Mode 1; `'tree.nodeTimes'` + `'tree.clockRates'`
+present → Mode 2.  `validateCanonicalSlotOwnership` enforces
+mutual exclusion at chain start.  Adding a future third
+representation (divergence-time parameterisation, root-anchored
+substitution distances, etc.) is just another canonical-slot
+schema + factory extension.
+
+**Migration plan (the F3.2 implementation order).**
+
+Phase 1 (no time-tree; just refactor).  Land the canonical-slot +
+factory + extraPatch pattern for branch lengths, keeping Mode 1
+the only mode.  No `nodeTimes`, no `clockRates`, no root, no
+coalescent prior.  Concrete steps:
+
+1. Add a `RealMap` (Map<string, Real>) slot codec to
+   `ts/priors.ts`.
+2. Declare `'tree.branchLengths'` as a system-owned canonical
+   slot (no `LogTargetTerm` owns it; the runner populates it at
+   chain start from `history.branchLength`).
+3. Implement `branchLengthsFromState(extra, tree,
+   baseBranchLengths) → BranchLengthMap` factory.  For now,
+   trivially reads the `'tree.branchLengths'` slot.  When Mode 2
+   lands, the factory dispatches on which slots are present.
+4. Factor the attachment-point proposal out of PG / PGA / NNI /
+   NNIAlign.  The factored function has a mode-aware signature
+   `proposeAttachmentPoint(history, extra, subtreeRoot, rng) →
+   {b, f, logQ}` but the Mode-1 implementation ignores `extra`
+   (every $(b, f)$ outside the detached subtree is valid with
+   uniform density).
+5. Migrate every `history.branchLength.set(b, ℓ)` callsite (PG,
+   PGA, NNI, NNIAlign, TreeScaling, BranchSliding, and any
+   ancillary kernels) to write the new value to `extraPatch`
+   instead.  After accept, the runner applies `extraPatch` to
+   `extra` and regenerates `history.branchLength` via the factory.
+6. Existing tests must pass unchanged (consumers don't change).
+
+Phase 2 (Mode 2 implementation).  Add the time-tree slots,
+operators, and tree-prior consumer.  Concrete steps:
+
+7. Declare `'tree.nodeTimes'` (`RealArray` indexed by Node) +
+   `'tree.clockRates'` (`RealMap` BranchKey→Real) as canonical
+   slots.  Mutual-exclusive with `'tree.branchLengths'`.
+8. Extend `branchLengthsFromState` to dispatch: present
+   `nodeTimes` + `clockRates` → derive branch lengths via
+   `ℓ_b = clockRate(b) · (t_parent − t_child)`.
+9. Implement Mode-2 attachment-point proposer (state-aware:
+   skips target branches whose time interval can't accept the
+   detached subtree's root; uniform-on-valid-time-range density).
+10. Implement Mode-2 state resampler at attachment (samples new
+    node times for affected internal nodes + clock rates for
+    affected branches, returns `extraPatch` with updates to
+    `'tree.nodeTimes'` and `'tree.clockRates'` slots).
+11. Implement Mode-2 versions of TreeScaling (becomes
+    TimeScaling) and BranchSliding (becomes NodeTimeSliding).
+    These are term-ops owned by a built-in `timeTreeStateTerm`.
+12. Wire calibration / tip-date / tree-prior LogTargetTerms (F3.1
+    consumers) to read `'tree.nodeTimes'` slot.
+
+**Reversibility note (important).**  TKF92 + substitution model
+are reversible, so alignment moves (AlignSubtree, AlignBranch,
+AlignNode, SplitAndAlign) are mode-agnostic — they read branch
+lengths via the assembled `history.branchLength` and never
+mutate either source.  The tree prior in Mode 2 is NOT reversible
+(Yule / BD / Kingman / MASCO all care about rooting + node times)
+but alignment moves don't change topology or node times, so the
+tree-prior contribution is invariant under alignment moves
+regardless.  This is what makes the move-set migration tractable:
+only topology-changing operators (PG, PGA, NNI, NNIAlign,
+TreeScaling, BranchSliding) need mode-aware implementations.
+
+**Rate-vs-time non-identifiability calibration menu (Mode 2
+only).**  Molecular data only ever sees the product `μ_b · Δt_b`.
+A Mode-2 chain without calibration wanders along the rate-time
+manifold and never converges on either dimension.  Mode 2 chain-
+start validator must enforce at least one calibration source:
+(a) tip dates loaded as static input data (F3.5); (b) a
+node-age prior on at least one internal node (F3.3); (c) a
+prior on the overall clock rate; (d) an informative tree prior
+with parameters constraining tree height (F3.1: $N_e$ for
+coalescent, $\lambda, \mu$ for BD).
+
+**Effort.**  Phase 1: ~2 PM (refactoring; concentrated on PG/PGA/
+NNI/NNIAlign attachment-point factoring + operator migration; all
+existing tests must keep passing).  Phase 2: ~3–5 PM (time-tree
+operators + tree-prior consumers + Mode-2 attachment-point
+proposer; depends on F3.1 tree priors and F3.4 relaxed clock).
+
+**Validation criteria.**
+- Phase 1: zero test regressions across the full fast suite.
+  Operator behaviour (per-move acceptance rates, posterior
+  observables) bit-identical to pre-migration baseline on a few
+  reference fixtures.
+- Phase 2: time-tree operator empirical-HR tests, analogous to
+  the existing `empirical-hr.test.ts` for `AlignNodes`.
+  Time-tree-aware NodeSlide / SubtreeSlide / WilsonBalding /
+  TreeHeightScale pass detailed-balance tests on small fixtures.
+  Cross-mode consistency check: a chain in Mode 2 with strict
+  clock and uniform tree prior should converge on the same
+  rescaled tree-topology posterior as a Mode 1 chain on the
+  same fixture.
 
 ### F3.3 Calibration nodes and monophyly constraints (M)
 - **Calibration**: prior (usually lognormal or offset-gamma) on
