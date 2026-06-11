@@ -32,6 +32,14 @@ coupling-strength scalar** — earlier drafts of this plan invented one;
 the LaTeX (matching the paper) carries the magnitude in the Potts
 entries directly.
 
+**A trained default `H` (and 8 site-class profiles) is already bundled.**
+The K_c=8, K_H=1 MAP estimate from the sibling tkf-dp project is checked in
+at `ts/io/potts-model.ts` (`getDefaultPottsModel()`) — the single shared
+20×20 `H` plus the eight per-class equilibria, remapped to EvolMoves's PAML
+AA order.  Use it to seed this `H` slot instead of a zero/random init when
+this section is implemented; see `doc/potts-default-Kc8-KH1.md` for the
+provenance and the per-slot integration checklist.
+
 ---
 ---
 
