@@ -141,7 +141,7 @@ Test count: 725 → 740 (15 new F1.6 tests).
 | F5.5 | Worked third-party plugin example (Ka/Ks) | ✗ | — |
 | F5.5 | Plugin author guide (one-page A–G reference) | ✓ | `doc/plugin-author-guide.md` (2026-06-11). |
 | F1.6 | Per-leaf annotation data plumbing (foundational subset) | ~ | Foundational landed 2026-06-11 (`9058462`): `History.leafAnnotations` field + `LEAF_ANNOTATION_SPECS` registry + `validateLeafAnnotations` + `loadLeafAnnotationsTSV` + `mergeLeafAnnotations`.  Deferred to plugin consumers: CLI flag wiring, Stockholm `#=GS` parser, Newick `[&kind=…]`, BEAST XML `<attr/>`/`<date/>`, manifest schema extension. |
-| F1.7 | Verifiable DP receipts via Machine Boss | ✗ | New item 2026-06-11.  Per-DP receipts (SMIDE-Forward-traceback, Triad-Forward-traceback, Felsenstein-column) at 1/1000 chain-sample cadence; tamper-evident; third-party verifiable via Machine Boss (already a dependency of `experiments/oracle/`).  Receipt records categorical marginal posteriors per traceback step — verifier checks distributions via Machine Boss exact-arithmetic Forward, AND checks RNG-replay consistency with the recorded sample.  Decouples math-verification (MB) from sample-verification (RNG replay) so Machine Boss doesn't need to support EvolMoves's RNG.  ~M-tier (3-5 PM).  Reuses F5.10 canonical-hash machinery + F1.3 manifest + `ts/rng.ts` RNG-replay helpers; no new core infrastructure. |
+| F1.7 | Verifiable DP receipts via Machine Boss | ✗ | New item 2026-06-11.  Single-step receipts (one cell in one SMIDE or Triad Forward matrix) at 1-in-10⁹ traceback-step cadence; tamper-evident; third-party verifiable via Machine Boss (already an `experiments/oracle/` dependency).  Receipt is `(location, P, N)` — "at this point my categorical was P and my random number was N" — ~300 bytes; ~3 KB sidecar total for a 10¹⁰-step publication chain.  Machine Boss verifies P via exact-arithmetic Forward; RNG replay (`ts/rng.ts` `fastForwardRNG`) verifies N.  Sampled OUTCOME isn't recorded — it's `(P, N)`-deterministic.  ~M-tier (3-5 PM).  Reuses F5.10 canonical-hash + F1.3 manifest + `ts/rng.ts` helpers; no new core infrastructure. |
 | F3.2 Phase 1 | Branch-length migration to canonical slot | ✓ | Landed 2026-06-11 (`611ebfd` → `125df75`, 4 commits).  Canonical `'tree.branchLengths'` slot via `branchLengthsFromState` factory; all operators (TS/BS/PG/PGA/NNI/NNIAlign/AS/AB/AN) write via `proposedExtra`; attachment-point logic factored.  Bit-identicality regression test (`branch-length-migration-bit-identical`) pins post-migration trajectory.  See `doc/migration-playbook.md` for the four-stage template (reusable for F2.6 seqLen migration). |
 | F3.2 Phase 2 | Time-tree representation (Mode 2) | ✗ | Deferred to alongside F3.1 tree priors + F3.4 relaxed clock.  `branchLengthsFromState` factory extension point + state-aware `proposeAttachmentPoint` seam are both in place. |
 | F6.1 | EvolPlans web dashboard (v1 → v2 → v3 tiered) | ✗ | Decision resolved 2026-06-11.  Three-tier roadmap: v1 BEAUti-faithful config-builder (~2000 LOC, M-tier); v2 in-browser launcher + live dashboard via WASM (+500 LOC, S-tier); v3 checkpoint-edit-resume (+1000 LOC, M-tier — marquee feature, no competing Bayesian phylo tool offers it).  Proposal: `doc/plans/evolplans-dashboard.md`.  Depends on F1.6 manifest schema extension + ≥3 plugin descriptors for v1; v2 needs F5.2 WASM engine (already shipped); v3 leverages F1.3 snapshot/resume + F5.5 extension F adaptation hook (both shipped). |
@@ -396,93 +396,91 @@ plugin's first use.
 ### F1.7 Verifiable DP receipts via Machine Boss (M)
 
 A tamper-evident, third-party-verifiable correctness assertion for
-each atomic DP computation in an MCMC chain.  Receipts are sampled
-(every 1000 chain samples by default) and stored alongside the trace
-in the manifest's run output.  Verification re-runs the DP via
-Machine Boss (`~/machineboss` / machineboss.org), the exact-arithmetic
-oracle EvolMoves's `experiments/oracle/` already uses for fixture
-validation.
+randomly-sampled **single traceback steps** in an MCMC chain.
+Receipts are scoped to ONE cell of one Forward DP, sampled at
+extreme dilution (default 1 receipt per 10⁹ traceback steps), and
+stored alongside the trace in the manifest's run output.
+Verification re-runs ONE Forward matrix via Machine Boss
+(`~/machineboss` / machineboss.org, EvolMoves's existing
+exact-arithmetic oracle) and checks the single recorded cell.
 
-**Architectural intent.**  Turn EvolMoves's chain output into a
-proof artefact whose correctness can be independently audited
-without re-running the chain.  Differentiator vs BEAST / MrBayes /
-RevBayes archives, which are post-hoc trust-only.
+**Architectural intent.**  Provide tamper-evidence + statistical
+audit anchors for archived chain output without imposing meaningful
+storage or compute cost on the run.  Receipts are an *insurance
+policy* — sparse, deterministically reproducible, third-party-
+verifiable — not exhaustive correctness coverage.
 
-**Receipt schema (single DP).**
+**Receipt content.**  Conceptually the receipt records exactly one
+claim: *"at this point my categorical distribution was P and my
+random number was N."*  Every other field is bookkeeping.
 
 ```typescript
-interface DPReceipt {
-    iter: number;                              // chain iteration
-    dpKind: 'smide-forward-traceback'          // 2D Pair HMM
-          | 'triad-forward-traceback'          // 1D Triad HMM
-          | 'felsenstein-column';              // deterministic (no traceback)
-    inputs: {
-        pswmHash: string;                      // hash of input PSWMs / column residues
-        hmmParamsHash: string;                 // hash of TKF92 params + branch length(s)
-        rngSeed: number;
-        rngCallCountBefore: number;            // for fastForwardRNG replay
-        bandHash?: string;                     // for banded variants
+interface TracebackStepReceipt {
+    location: {
+        iter: number;                  // chain iteration
+        dpKind: 'smide-forward-traceback' | 'triad-forward-traceback';
+        dpIdInIter: number;            // disambiguator when an iter runs multiple DPs
+        position: [row: number, col: number] | [pos: number];  // 2D or 1D
     };
-    logForwardLikelihood: string;              // hex-encoded f64 bits
-    // For stochastic-traceback DPs only: per-step records
-    // verifying the traceback under the recorded RNG.
-    tracebackSteps?: Array<{
-        position: [row: number, col: number] | [pos: number];  // 2D Pair or 1D Triad
-        categoricalDist: string[];             // hex-encoded f64 bits per outcome
-        sampledOutcomeIdx: number;
-    }>;
-    outputs: {
-        statePathHash: string;                 // hash of the sampled path
-        logPathProb: string;                   // hex-encoded f64
-    };
-    receiptHash: string;                       // SHA-256 of all above, canonical form
+    P: string[];                       // hex-encoded f64 bits per outcome (the categorical)
+    N: string;                         // hex-encoded f64 bits of the RNG draw
+    receiptHash: string;               // SHA-256 of all above, canonical form
 }
 ```
 
-**Verification protocol** (third party with Machine Boss):
+The DP's inputs (PSWMs at the endpoints, HMM params, branch length)
+are NOT recorded in the receipt — they're reconstructed by the
+verifier from the chain's per-iter trace, which the manifest's
+output already preserves.  This keeps the receipt tiny and makes
+its commitment trivially compact.
 
-1. From `inputs.pswmHash` + `inputs.hmmParamsHash`, reconstruct the
-   Machine Boss FST for this DP.  (Inputs themselves are in the
-   manifest sidecar; the hashes pin them.)
-2. Run Machine Boss's exact Forward → log-forward-likelihood.
-   Check matches `logForwardLikelihood`.  This is the deterministic
-   correctness check — catches numerical drift, implementation
-   bugs, hardware non-determinism.
-3. For each `tracebackSteps[i]`:
-   a. From the Machine Boss Forward matrix at `position`, compute
-      the categorical marginal posterior over next-state choices.
-      Check this matches `categoricalDist[i]` to f64 bit-exactness.
-      *This step does not require Machine Boss to use the same
-      RNG.*
-   b. Replay EvolMoves's RNG from
-      `inputs.rngSeed + inputs.rngCallCountBefore + traceback-call-count(i)`
-      to get the random draw used at this step (using EvolMoves's
-      shared `fastForwardRNG` from `ts/rng.ts`).
-      Check that this draw, applied to `categoricalDist[i]`, selects
-      `sampledOutcomeIdx`.  *This step doesn't require Machine
-      Boss at all — pure RNG verification.*
-4. Concatenate `sampledOutcomeIdx` across steps → reconstructed
-   state path.  Hash → check matches `outputs.statePathHash`.
-5. Compute log-path-prob from `categoricalDist[i]` →
-   `outputs.logPathProb` bit-exact check.
+**Verification protocol.**  Given a receipt and the chain's full
+trace:
 
-The split is the load-bearing trick: the **categorical
-distributions** are the deterministic mathematical content
-(verifiable by Machine Boss); the **draws** are the stochastic content
-(verifiable by RNG replay).  This decouples the two so Machine Boss
-doesn't need to support EvolMoves's specific RNG implementation.
+1. Reconstruct the DP's inputs from the chain state at iter
+   `location.iter` — same way EvolMoves would have done at runtime
+   when it executed the DP identified by `location.dpIdInIter`.
+2. Hand the inputs to Machine Boss.  MB computes the exact
+   Forward matrix → extracts the categorical marginal posterior at
+   `location.position` → check it equals `P` to f64 bit-exactness.
+3. Replay EvolMoves's RNG (`fastForwardRNG` from `ts/rng.ts`) to
+   reach the same draw the chain made at this step.  Check the
+   replayed value equals `N`.
 
-**Sampling cadence.**  Default: emit a receipt every 1000 chain
-samples (every iteration in which `iter % 1000 === 0`).  At ~10
-atomic DPs per iter, this is one receipt per ~10⁴ DPs — statistical
-audit, not exhaustive verification.  Opt-in to full receipts via
-`--receipt-cadence 1` for publication-quality archival.
+That's it.  The sampled OUTCOME doesn't need to be in the receipt:
+given `P` and `N` it's a deterministic function (the index whose
+cumulative distribution first exceeds `N`), and that outcome is
+already reflected in the chain trace at the next-position cell.
 
-**Storage.**  Per-receipt size ≈ (5 SMIDE states × L positions × 2
-branches in a typical AlignSubtree × 16 hex chars) ≈ ~10 KB
-uncompressed; with zstd ≈ ~2 KB.  At default cadence (1/1000), a
-10⁶-iter chain ships ~1000 receipts ≈ ~2 MB of receipt sidecar.
-Negligible vs typical trace file sizes.
+The categorical / draw split is the load-bearing trick: Machine
+Boss verifies the **distribution** (deterministic math); EvolMoves's
+RNG replay verifies the **draw** (stochastic content).  Machine
+Boss doesn't need to support EvolMoves's specific RNG.
+
+**Sampling cadence — 1 in 10⁹ traceback steps.**  Each iter of an
+AlignSubtree / AlignBranch / PG / PGA executes ~10–100 traceback
+steps across one or more DPs (one step per cell visited in the
+backward sweep through a Forward matrix).  A short test chain
+(10⁴ iters × ~50 steps/iter ≈ 5×10⁵ total steps) at default cadence
+generates ~0 receipts.  A publication-scale chain (10⁸ iters
+× ~50 steps/iter ≈ 5×10⁹ steps) generates ~5 receipts.
+
+This is sparse on purpose.  Each receipt is a deterministically-
+reproducible audit anchor: pick a random step, commit to its
+inputs + position + distribution + outcome, prove later via Machine
+Boss + RNG replay.  Five anchors per long chain is plenty for
+tamper-evidence; if you want bug-rate detection sensitivity, crank
+the cadence up via `--receipt-cadence-inverse <N>` (lower N → more
+receipts).
+
+The sampling itself uses a separate dedicated RNG seeded from
+manifest+chain-id so receipt selection is reproducible: re-running
+the chain produces receipts at the same step indices.
+
+**Storage.**  Per-receipt ≈ 300 bytes (location int fields + ~5–13
+hex-encoded f64s for `P` + one hex-encoded f64 for `N` + SHA-256).
+At 1/10⁹ cadence, even a 10¹⁰-step publication-archive chain ships
+~3 KB total receipt sidecar.  Effectively free.
 
 **CLI.**
 
