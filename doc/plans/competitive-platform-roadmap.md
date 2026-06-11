@@ -239,6 +239,129 @@ testing; SBC needs the kernel-mixing fix from the experimental plan.
 - `evolmoves rerun config.yaml` produces bit-identical traces from
   the same seed across two runs.
 
+### F1.6 Per-leaf annotation data plumbing (S–M)
+
+Cross-cutting input-data infrastructure required by F3.3 calibration
+nodes, F3.5 tip-dating, F3.6 phylogeography (Lemey trait CTMC + MASCO
+demes), and any future plugin that needs per-leaf static input data
+not part of the sequence alignment.  Equivalent in role to BEAST's
+BEAUti-emitted `<taxon><date/><attr/></taxon>` blocks in the XML
+config: per-leaf static data carried into the chain at start, never
+sampled, available to LogTargetTerms via a stable read interface.
+
+**Architectural choice — manifest as the canonical artifact.**  The
+existing F1.3 `manifest.json` + `evolmoves rerun <manifest>` work
+already establishes the manifest as the per-run canonical artifact
+(records resolved options, input paths, parameters, git SHA,
+EvolMoves version).  We extend it with a `data.leafAnnotations`
+field carrying every per-leaf annotation the chain consumes.  The
+manifest is BEAST XML's role-equivalent — one file, all run state,
+versionable, runnable verbatim via `evolmoves rerun manifest.json`.
+The `rerun` round-trip must preserve every annotation byte-exact.
+
+**History extension.**  One new optional field:
+
+```typescript
+interface History {
+  // ... existing fields
+  /** F1.6 — per-leaf static input data, keyed by annotation kind name
+   *  (e.g. 'phylogeography.deme', 'sampling.date', 'trait.location').
+   *  Plugins read; never written during the chain.  See
+   *  LEAF_ANNOTATION_SPECS for registered kinds + per-kind value types. */
+  leafAnnotations?: Map<string, Map<Node, unknown>>;
+}
+```
+
+The inner map's value type is `unknown` because different annotation
+kinds carry different value types (strings for demes / traits;
+numbers for dates; structures for paired-site coordinates).  The
+registry (below) declares the per-kind type and validates at chain
+start.
+
+**Annotation kind registry (`LEAF_ANNOTATION_SPECS`).**  Analogous
+to `TKF92_SLOT_SPECS` and `TREE_STATE_SLOT_SPECS`: declares each
+annotation kind name, its value type, optional validation rules,
+and the plugin that consumes it.  At chain start a validator walks
+loaded annotations against the registry, catching typos (`'phylo.deme'`
+vs the registered `'phylogeography.deme'`), wrong value types, and
+required-but-absent annotations (a MASCO chain without a deme for
+every leaf fails fast).
+
+```typescript
+export const LEAF_ANNOTATION_SPECS = {
+    'phylogeography.deme':  { valueType: 'string',  consumer: 'masco-prior + lemey-ctmc' },
+    'sampling.date':        { valueType: 'number',  consumer: 'tip-dating + relaxed-clock-priors' },
+    'trait.location':       { valueType: 'string',  consumer: 'lemey-ctmc' },
+    'trait.host':           { valueType: 'string',  consumer: 'lemey-ctmc' },
+    // ... future kinds register here
+} as const satisfies Record<string, LeafAnnotationSpec>;
+```
+
+**Input paths — multiple sources, one internal representation.**
+CLI users author by whichever path is most convenient; all paths
+populate the same `History.leafAnnotations` map at chain start.
+Plugins never see which source was used.
+
+| Source | Format | Used for | Implementation note |
+|---|---|---|---|
+| Manifest `data.leafAnnotations` | JSON | Canonical / `rerun` reads | New manifest schema field; round-trip preserves byte-exact |
+| Sidecar TSV via CLI flag | `taxon\tvalue` | Quick CLI use, one TSV per kind | `--annotation phylogeography.deme=demes.tsv` |
+| Stockholm `#=GS` line | `#=GS taxon DE kind=value` | Embed in alignment file | Extend existing Stockholm reader |
+| Newick `[&kind=…]` on leaves | tree metadata | Embed in tree file | `ts/io/newick-meta.ts` already exists |
+| BEAST XML `<date/>` + `<attr/>` | XML element | Import BEAUti analyses | Extend `ts/io/beast-xml.ts` |
+| Regex parse of taxon names | `--parse-dates '(\d{4})'` | The BEAUti Tip Dates pattern | Small CLI helper |
+
+**Source precedence (conflict resolution).**  When multiple sources
+populate the same `(kind, leaf)` cell, precedence is:
+
+1. Manifest `data.leafAnnotations` (authoritative; `rerun` truth).
+2. Explicit CLI flags (`--annotation kind=file.tsv`,
+   `--parse-dates '…'`).
+3. File-embedded annotations (Stockholm `#=GS`, Newick `[&…]`,
+   BEAST XML `<attr/>`).
+
+Any conflict is logged loudly at chain start (a warning line per
+disagreement, listing kind / leaf / source-1-value / source-2-value).
+The manifest written for `rerun` always contains the resolved value;
+re-running from a manifest is deterministic.
+
+**Effort.**  ~250 LOC total, mostly in `ts/io/` and `ts/history.ts`:
+
+- `History.leafAnnotations` field + ts-level `Map<…>` machinery: ~30 LOC.
+- `LEAF_ANNOTATION_SPECS` registry + chain-start validator: ~30 LOC.
+- Manifest schema extension + `rerun` round-trip: ~50 LOC.
+- Per-input-format readers (Stockholm `#=GS`, Newick `[&…]`,
+  BEAST XML `<attr/>`/`<date/>`, sidecar TSV, regex parser): ~80 LOC
+  spread across the existing readers.
+- CLI flag wiring (`--annotation kind=file.tsv`,
+  `--parse-dates`): ~30 LOC.
+- Conflict-resolution + log lines: ~30 LOC.
+
+**Foundational subset (can land independently of plugin work).**
+The first ~90 LOC — History field + registry + validator + sidecar
+TSV loader + CLI flag — is foundational and unblocks all downstream
+F3.x plugin work without requiring any specific plugin's
+existence.  Empty annotation kinds register fine; plugins extend
+the registry when they land.
+
+**Dependencies.**  None.  Foundational subset can land any time;
+input-format extensions can land alongside each downstream
+plugin's first use.
+
+**Validation criteria.**
+- Round-trip: manifest with `data.leafAnnotations` round-trips
+  byte-exact through `rerun`.
+- Stockholm `#=GS` + sidecar TSV + manifest each independently
+  produce the same `History.leafAnnotations` map for the same
+  underlying data.
+- Chain-start validator throws on (a) unregistered kind names, (b)
+  wrong value types, (c) annotations referencing leaves that don't
+  exist in the tree, (d) required-but-absent annotations
+  (MASCO without deme labels, tip-dating without any dated leaf).
+- BEAST XML import round-trips a published BEAUti-generated
+  phylogeographic analysis: posterior summaries within MC noise of
+  the BEAST-published values.
+
 ---
 
 ## 3. Phase F2 — Model breadth: substitution, indel, site classes,
@@ -679,8 +802,11 @@ RevBayes / PhyloBayes:
 
 Per-leaf trait / deme labels are static input data (loaded
 alongside the alignment), not sampled state — they belong in
-History as immutable annotations.  See "Plugin framework
-ramifications" below.
+History as immutable annotations.  Plumbing: see §F1.6 *Per-leaf
+annotation data plumbing*, which carries the canonical machinery
+(`History.leafAnnotations`, `LEAF_ANNOTATION_SPECS` registry,
+manifest extension, multi-source-with-precedence loader) shared
+across F3.3 / F3.5 / F3.6.
 
 **Effort tier.** M (≈ 7–12 PM combined).  (a) is ~3 PM as a
 LogTargetTerm + 2 operators.  (b) breaks down as: ~5 PM for the
@@ -701,15 +827,13 @@ framework (with extensions A–G already landed) without new hooks,
 modulo one small History-level data extension and one slot kind for
 the skyline-$N_e$ vectors:
 
-- **Per-leaf annotation data slot on History.**  Both (a) and (b)
-  need to read per-leaf trait/deme labels from the loaded data.
-  These are STATIC input data, not sampled chain state — they
-  belong in `History`, not `ChainState.extra`.  Concrete proposal:
-  add an optional `History.leafAnnotations?: Map<string, Map<Node,
-  unknown>>` field, keyed by annotation kind (`'phylogeography.trait'`,
-  `'phylogeography.deme'`, future `'partitioned.partitionId'`,
-  etc.).  Trait CTMC + MASCO terms read it at chain start; other
-  terms ignore it.  ~30 LOC; reuses I/O machinery.
+- **Per-leaf annotation data slot on History.**  Specified in §F1.6;
+  not duplicated here.  Both (a) and (b) consume
+  `History.leafAnnotations.get('phylogeography.deme')` and (for tip-
+  dated chains) `History.leafAnnotations.get('sampling.date')`.  The
+  F1.6 chain-start validator catches missing or malformed
+  annotations before the phylogeography chain starts a single
+  iteration.
 - **Ancestral state marginalisation.**  Following the F2.5b
   precedent, the trait CTMC term marginalises ancestral states at
   internal nodes rather than sampling them.  No per-internal-node
