@@ -333,3 +333,32 @@ describe('buildColumnDAG / decodeConsensus separation', () => {
     expect(c2[0].has(99 as Node)).toBe(false);
   });
 });
+
+describe('decodeMEA SPS objective (weight columns by #ungapped-pair = r(r-1)/2)', () => {
+  // 3 leaves, 1 residue each. 6 samples align {0,1} and leave 2 singleton;
+  // 4 samples align all three. TCS prefers the two frequent sparse columns
+  // ({0,1}=0.6, {2}=0.6 → 1.2) over the dense one ({0,1,2}=0.4). SPS reweights:
+  // {0,1}=0.6×1, {2}=0×0 (singleton), {0,1,2}=0.4×3=1.2 → the dense column wins.
+  const sampleA: MSA = [col({ 0: 0, 1: 0 }), col({ 2: 0 })];
+  const sampleB: MSA = [col({ 0: 0, 1: 0, 2: 0 })];
+  const samples: MSA[] = [
+    ...Array.from({ length: 6 }, () => sampleA),
+    ...Array.from({ length: 4 }, () => sampleB),
+  ];
+
+  test('TCS objective keeps the two sparse columns', () => {
+    const r = decodeMEA(samples, 'tcs');
+    expect(r.consensus.every(c => c.size < 3)).toBe(true);
+    expect(r.consensus.length).toBe(2);
+  });
+
+  test('SPS objective collapses to the dense column', () => {
+    const r = decodeMEA(samples, 'sps');
+    expect(r.consensus.some(c => c.size === 3)).toBe(true);
+    expect(r.consensus.length).toBeLessThan(2);
+  });
+
+  test('default objective is tcs (behaviour unchanged)', () => {
+    expect(decodeMEA(samples).consensus.length).toBe(decodeMEA(samples, 'tcs').consensus.length);
+  });
+});

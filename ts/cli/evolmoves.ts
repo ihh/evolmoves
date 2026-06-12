@@ -29,7 +29,7 @@ import {
 } from '../diagnostics';
 import { releaseHost } from '../webgpu/host';
 import { initialAlignmentPipelineAuto } from '../wasm/fsa-wasm';
-import { decodeMEA, ConsensusResult } from '../consensus';
+import { decodeMEA, ConsensusResult, MEAObjective } from '../consensus';
 import { maxCladeCredibilityTree, cladeSupportTSV } from '../tree-consensus';
 import { BuildMSA } from '../history';
 import { renderBaliPhyMAP, renderTreeAnnotatorNexus } from '../io/writers';
@@ -878,6 +878,7 @@ program.command('consensus-alignment')
     .requiredOption('-i, --input <stk>', 'Multi-record Stockholm trace file')
     .requiredOption('-m, --model <file>', 'Model JSON (for alphabet)')
     .option('-o, --output <prefix>', 'Output file prefix (writes <prefix>.fasta + <prefix>.reliabilities.tsv)')
+    .option('--objective <mode>', 'MEA objective: "tcs" (expected total-column score, default) or "sps" (expected sum-of-pairs: each column weighted by its #ungapped-row pairs r(r-1)/2, favouring dense columns)', 'tcs')
     .option('-q, --quiet', 'Suppress progress output')
     .action((opts) => {
         const quiet = !!opts.quiet;
@@ -952,7 +953,8 @@ program.command('consensus-alignment')
             }).filter(c => c.size > 0);
         };
         const msas = sampleMSAs.map(relabelToCanon);
-        const consensus: ConsensusResult = decodeMEA(msas);
+        const objective: MEAObjective = opts.objective === 'sps' ? 'sps' : 'tcs';
+        const consensus: ConsensusResult = decodeMEA(msas, objective);
         if (!quiet) {
             process.stderr.write(`Consensus: ${consensus.consensus.length} columns over ${leafNames.length} leaves, MEA score = ${consensus.meaScore.toFixed(4)}\n`);
         }

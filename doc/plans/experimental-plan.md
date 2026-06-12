@@ -361,6 +361,27 @@ of per-column reliability scores in [0, 1].  The reliability scores are
 the natural confidence annotation for visual inspection and for soft
 SP-score variants.
 
+**Two MEA objectives — record BOTH.**  `decodeMEA(samples, objective)` (exposed
+as `consensus-alignment --objective tcs|sps`) supports two decode objectives
+that align with the two BAliBASE metrics:
+- `'tcs'` (default): each column scores its posterior frequency `P(C)`,
+  maximising expected **total-column** score (column recovery).
+- `'sps'`: each column's weight is scaled by its ungapped-row pair count
+  `r(r-1)/2`, maximising an expected **sum-of-pairs** score that favours dense
+  columns (residue-pair recovery).
+
+Because each objective optimises a different one of the two reported metrics,
+Tier 2.2 reporting MUST record SP-score and column-score (full and core blocks)
+for **both** consensus variants — the TCS-objective decode AND the SPS-objective
+decode — rather than a single decode; reporting only one conflates "which
+consensus" with "which model".  (Empirically on BB11001 the TCS decode wins
+column-score and the SPS decode wins SP-score, as expected — the spread between
+them is comparable to the LG08-vs-+Γ4 model difference, so collapsing to one
+objective would hide that.)  The current `'sps'` weighting is the column-as-unit
+approximation `Σ_{pairs∈C} P(a~b) ≈ P(C)·r(r-1)/2`; an exact variant weighting
+each pair by its own co-alignment posterior `P(a~b) ≥ P(C)` is a possible
+refinement.
+
 All BAliBASE Tier 2.2 reporting MUST route through this decoder rather
 than picking, e.g., the maximum-a-posteriori sampled MSA: the MAP sample
 is an arbitrary point estimate that does not in general optimise
