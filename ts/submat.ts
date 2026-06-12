@@ -4,11 +4,28 @@ import { Alphabet, SymIndex, AlphabetMapping } from './sequence';
 
 /**
  * Interface for rate matrices used in evolutionary models.
- * 
+ *
  * A rate matrix Q describes the instantaneous rates of change between
  * different states (e.g., DNA bases, amino acids) in continuous-time
  * Markov chains. The matrix exponentiation P(t) = exp(Qt) gives the
  * transition probabilities over time t.
+ *
+ * **Immutability contract (relied upon by caches).**  A `RateMatrix` MUST be
+ * treated as immutable once it has been used for `exp()` or to score a
+ * likelihood.  The construction-time setters (`DenseRateMatrix.setRate`,
+ * `setEqmProb`, …) are for building the matrix *before* first use only.
+ * Several caches key derived quantities on the matrix's content or identity and
+ * assume it never changes afterward:
+ *   - `TabulatedRateMatrix` precomputes `exp(Q·ℓ_k)` at all grid points in its
+ *     constructor;
+ *   - `makeTKFLogLikelihood`'s branch-exponential cache keys `exp(Q·ℓ)` by
+ *     length ℓ alone, with the *closure's* fixed `params.sub` (i.e. this Q,
+ *     including its π) as the implicit other half of the key — and the
+ *     forthcoming persistent caches key explicitly on `paramsHash(Q)`.
+ * Mutating a RateMatrix's rates or equilibrium frequencies after first use is
+ * undefined behaviour: it silently desynchronises those caches.  To change the
+ * model, construct a new `RateMatrix` (which is what `tkf92ParamsFromState`
+ * does for sampled substitution parameters).
  */
 export interface RateMatrix {
   getSize(): SymIndex;
