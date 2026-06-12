@@ -226,7 +226,7 @@
   {
     "iter": 16,
     "moveType": "treeScale",
-    "logHR_bits": "8685a87949950840",
+    "logHR_bits": "000000000020e6bc",
     "accepted": true,
     "branches": {
       "5": "d161c3021057c13f",

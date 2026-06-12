@@ -6,7 +6,7 @@ import { MSA, ColumnResidues, GetPair } from "./msa";
 import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
 import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, MidAlphabetSymIndex, tkf92MarginalLengthLogProb, getTempSub, getTempIndel } from "./tkf";
 import { ComposeSmideStatePaths, SmideForwardMatrix, SmideStatePath, TransposeSmideStatePath, SmideStateIndex } from "./smide";
-import { ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
+import { BranchExpCache, ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
 import { felsensteinMSALogLikelihood, felsensteinMSALogLikelihoodAsync } from "./wasm/felsenstein-wasm";
 import { makeSmideForward, makeSmideForwardAsync } from "./wasm/smide-wasm";
 
@@ -720,21 +720,33 @@ export function makeTKFLogLikelihood(
   params: TKF92Params,
   factorOverrides?: Map<string, (h: History, p: unknown, extra: Map<string, any>) => Promise<Real>>,
 ): TargetLogLikelihood {
-  // F5.10 v2.1 precompute cache.  The branch-matrix exponentials
-  // `exp(Q·ℓ_b)` dominate per-eval cost for protein/codon-sized
-  // alphabets — measured 222ms / 8 calls on protein L=16, vs ~37ms
-  // for the Felsenstein column kernel itself.  Alignment-only MCMC
-  // moves (AlignSubtree, AlignNode, SplitAndAlign) don't change the
-  // tree or branch lengths, so the precompute result is bit-identical
-  // across consecutive iterations of an alignment-only chain.  This
-  // tiny LRU keyed by (treeHash, paramsHash) skips the recompute.
+  // F5.10 v2.2 branch-exponential cache.  The branch-matrix exponentials
+  // `exp(Q·ℓ_b)` dominate per-eval cost for protein/codon-sized alphabets —
+  // measured 222ms / 8 calls on protein L=16, vs ~37ms for the Felsenstein
+  // column kernel itself.  We cache them keyed by branch LENGTH ℓ.
   //
-  // Sized at 4 because chains typically only need the current
-  // tree+params and (during proposed-move rollback) the previous one.
-  // Disable via `EVOLMOVES_DISABLE_PREFELS_CACHE=1`.
-  const PREFELS_CACHE_SIZE = 4;
-  const prefelsCache = new Map<string, ReturnType<typeof precomputeFelsensteinParams>>();
-  let paramsHashCached: string | undefined = undefined;
+  // Why length, not the tree?  `exp(Q·ℓ)` is a pure function of `(ℓ, Q)`, and
+  // `Q = params.sub` is fixed for this closure — so a length key carries NO
+  // node ids at all and is invariant to node relabelling, node rotation, AND
+  // the traversal root.  This is what makes the cache correct.  The earlier
+  // v2.1 cache keyed the WHOLE prefels object by a canonical tree hash, but the
+  // prefels value (`postorderNodes` / `parentToChildrenMap` / branch-keyed
+  // exponentials) is itself keyed by ACTUAL node ids and root-ORIENTED, while
+  // the canonical key abstracts node ids and the root away.  Two `History`
+  // objects of the same tree with different (unstable `nodes[last]`) roots
+  // collided on the key and reused a mis-oriented scaffold → silently wrong
+  // likelihoods (it even corrupted the branch-length-migration golden trace;
+  // see ts/__tests__/prefels-cache-consistency.test.ts and
+  // ts/__tests__/branch-length-migration-bit-identical.test.ts).  Keying the
+  // ID-free exponentials by length and rebuilding the cheap O(N) ID-keyed tree
+  // scaffolding every call eliminates the failure mode at its root: there is no
+  // node-id-bearing value in the cache to mis-retrieve, so no validate-on-hit.
+  //
+  // Bounded so a branch-length-sampling chain (lengths vary every iter) can't
+  // grow it without limit; an alignment-only chain holds exactly nBranches
+  // distinct lengths.  Disable via `EVOLMOVES_DISABLE_PREFELS_CACHE=1`.
+  const branchExpCache: BranchExpCache = new Map();
+  const EXP_CACHE_CAP = Math.max(64, Math.floor((64 * 1024 * 1024) / (params.sub.getSize() ** 2 * 8)));
   return async (history: History): Promise<Real> => {
     let logLikelihood = 0;
     for (const [branch, alignment] of history.pairwise) {
@@ -756,29 +768,18 @@ export function makeTKFLogLikelihood(
     const nodes = Array.from(GetTreeNodes(history.tree));
     const rootNode = nodes[nodes.length - 1];
     const cacheDisabled = typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_PREFELS_CACHE === '1';
-    let prefels: ReturnType<typeof precomputeFelsensteinParams>;
-    if (cacheDisabled) {
-      prefels = precomputeFelsensteinParams(params.sub, history.branchLength, history.tree, rootNode);
-    } else {
-      const { canonicalizeTree, treeHash, paramsHash } = await import('./cache/canonical-hash');
-      if (paramsHashCached === undefined) {
-        paramsHashCached = paramsHash(params.sub);
-      }
-      const canon = canonicalizeTree(history.tree, rootNode, history.nodeName?.nodeToName);
-      const key = treeHash(history.tree, history.branchLength, canon) + ':' + paramsHashCached;
-      const hit = prefelsCache.get(key);
-      if (hit !== undefined) {
-        // LRU move-to-end on hit.
-        prefelsCache.delete(key);
-        prefelsCache.set(key, hit);
-        prefels = hit;
-      } else {
-        prefels = precomputeFelsensteinParams(params.sub, history.branchLength, history.tree, rootNode);
-        prefelsCache.set(key, prefels);
-        while (prefelsCache.size > PREFELS_CACHE_SIZE) {
-          const oldest = prefelsCache.keys().next().value;
-          if (oldest !== undefined) prefelsCache.delete(oldest);
-        }
+    // Always rebuild the (cheap, ID-keyed) scaffolding against the live tree;
+    // the (expensive, ID-free) branch exponentials come from `branchExpCache`,
+    // keyed by length.  Result is bit-identical to the cache-off path.
+    const prefels = precomputeFelsensteinParams(
+      params.sub, history.branchLength, history.tree, rootNode,
+      cacheDisabled ? undefined : branchExpCache,
+    );
+    if (!cacheDisabled && branchExpCache.size > EXP_CACHE_CAP) {
+      // Evict oldest lengths (insertion order) down to the cap.
+      for (const len of branchExpCache.keys()) {
+        if (branchExpCache.size <= EXP_CACHE_CAP) break;
+        branchExpCache.delete(len);
       }
     }
     const T_sub = getTempSub(params);
