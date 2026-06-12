@@ -1,6 +1,37 @@
 import { Real, Util } from './mathutil';
 import { BranchKey, BranchLengthMap, Tree, Node, Children, postorderTraversal, SubtreeRoot, makeBranchKey } from './tree';
-import { SymIndex, NodeSymMap, NodeSeqMap, AugmentedSymMap, invertObservedSym, SymLogDistribution } from './sequence';
+import { SymIndex, NodeSymMap, NodeSeqMap, AugmentedSymMap, invertObservedSym, SymLogDistribution, AlphabetMapping } from './sequence';
+import { extendedObservedAlphabet } from './iupac';
+
+/**
+ * Build the observed→augmented map for the Felsenstein leaf encoding, extended
+ * with IUPAC degenerate-symbol keys.  The base part is the usual
+ * `invertObservedSym` (each observed base symbol → the augmented states that
+ * project to it — e.g. the C rate-category copies for +Γ).  We then append a
+ * key for every degenerate / wildcard observed index (≥ baseSize), whose value
+ * is the UNION of its constituent base symbols' augmented states.  A degenerate
+ * tip thus lights up a multi-one-hot leaf vector — the textbook ambiguity
+ * treatment — with no change to the pruning loop.
+ *
+ * Degenerate keys are only ever hit when a leaf actually stores a degenerate
+ * index (i.e. the input carried an IUPAC code, parsed against the extended
+ * observed alphabet); for all-canonical inputs the map is identical to the old
+ * `invertObservedSym` output, so behaviour is bit-identical there.
+ */
+export function buildObservationMap(alphabetMapping: AlphabetMapping): AugmentedSymMap {
+  const map = invertObservedSym(alphabetMapping.observedSym, alphabetMapping.augmentedAlph.length);
+  const ext = extendedObservedAlphabet(alphabetMapping.observedAlph);
+  for (const [extIdx, baseIdxs] of ext.expansion) {
+    if (extIdx < ext.baseSize) continue;          // base symbols already present
+    const aug: SymIndex[] = [];
+    for (const b of baseIdxs) {
+      const a = map.get(b);
+      if (a) aug.push(...a);
+    }
+    map.set(extIdx, aug);
+  }
+  return map;
+}
 import { RateMatrix } from './submat';
 import { MSAColumn, ColumnNodes, ColumnResidues } from './msa';
 import { History, BuildMSA } from './history';
@@ -99,10 +130,7 @@ export function precomputeFelsensteinParams(
   }
 
   const alphabetMapping = rateMatrix.getAlphabetMapping();
-  const invertedObservationMap: AugmentedSymMap = invertObservedSym(
-    alphabetMapping.observedSym,
-    alphabetMapping.augmentedAlph.length
-  );
+  const invertedObservationMap: AugmentedSymMap = buildObservationMap(alphabetMapping);
 
   const postorderNodes = postorderTraversal(tree, root);
   const maxNode = Math.max(...postorderNodes);
@@ -327,7 +355,7 @@ export function logHistoryRootPSWM(
     // set only the rate-0 copy and dropped the other K-1 categories: a one-hot
     // that silently diverged from the real Felsenstein on any augmented (K>1)
     // alphabet, breaking the alignBranch/AlignNodes proposal vs. target identity.
-    const inverted = invertObservedSym(rateMatrix.getAlphabetMapping().observedSym, alphabetSize);
+    const inverted = buildObservationMap(rateMatrix.getAlphabetMapping());
     return seq.map(symIdx => {
       const row = Array(alphabetSize).fill(-Infinity);
       for (const aug of inverted.get(symIdx) ?? [symIdx]) row[aug] = 0;  // log(1)

@@ -17,6 +17,8 @@ import * as path from 'path';
 import { execSync } from 'child_process';
 import { Alphabet, indexOfResidue } from '../sequence';
 import { History, parseStockholm, historyToStockholm, isValidHistory } from '../history';
+import { extendedObservedAlphabet, decodeResidue, InputTolerance, ExtendedAlphabet } from '../iupac';
+import { setForceTsFallback } from '../wasm/felsenstein-wasm';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
 import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
 import { MCMCMoveWeights } from '../mcmc-runner';
@@ -26,6 +28,7 @@ import { GetTreeNodes, parseBranch } from '../tree';
 import {
     treeHeight, totalTreeLength, totalAlignmentLength,
     autoBurnIn, convergenceReport,
+    alignmentTraceESS, topologyTraceESS, perParameterESS,
 } from '../diagnostics';
 import { releaseHost } from '../webgpu/host';
 import { initialAlignmentPipelineAuto } from '../wasm/fsa-wasm';
@@ -77,6 +80,52 @@ function loadModel(modelPath: string): { params: TKF92Params; alphabet: Alphabet
 
     const indel: TKF92IndelParams = { lambda, mu, r };
     return { params: { sub, indel }, alphabet };
+}
+
+/**
+ * Build the extended observed alphabet + tolerant per-character decoder for an
+ * input (ts/iupac.ts).  Use `ext.alphabet` everywhere the base alphabet was
+ * passed to parsers / writers so IUPAC degenerate codes get valid indices and
+ * round-trip on output; pass `decodeChar` to `parseStockholm` so lowercase
+ * inserts uppercase, degenerate codes decode to multi-one-hot wildcards, and
+ * unknowns map to a wildcard (lenient) or throw (strict).
+ */
+function tolerantInput(baseAlph: Alphabet, strict: boolean): {
+    ext: ExtendedAlphabet; decodeChar: (c: string) => number;
+} {
+    const ext = extendedObservedAlphabet(baseAlph);
+    const mode: InputTolerance = strict ? 'strict' : 'lenient';
+    return { ext, decodeChar: (c: string) => decodeResidue(c, ext, mode) };
+}
+
+/**
+ * After parsing, detect whether any leaf carries a degenerate observation
+ * (symbol index >= baseSize).  If so, route Felsenstein through the TS
+ * reference: the WASM/GPU Felsenstein kernels still expand a leaf index into a
+ * computed one-hot/site-class set and are not yet IUPAC-aware (staged
+ * follow-up — see doc/plans/hands-free-and-tolerant-input.md).  Returns the
+ * degenerate-residue count.
+ */
+/** Lenient tolerant `parseStockholm` for read-only consumers of sample traces
+ *  (consensus / posterior-predictive / rerun): a trace written by `mcmc` may
+ *  carry IUPAC degenerate residues, so parse against the extended alphabet with
+ *  the lenient decoder rather than silently dropping those rows. */
+function parseStockholmLenient(content: string, baseAlph: Alphabet): ReturnType<typeof parseStockholm> {
+    const { ext, decodeChar } = tolerantInput(baseAlph, false);
+    return parseStockholm(content, ext.alphabet, '-', decodeChar);
+}
+
+function routeIfDegenerate(history: History, ext: ExtendedAlphabet, quiet: boolean): number {
+    let n = 0;
+    for (const seq of history.seqs.values())
+        for (const s of seq) if (s >= ext.baseSize) n++;
+    if (n > 0) {
+        setForceTsFallback(true);
+        if (!quiet) process.stderr.write(
+            `Tolerant input: ${n} degenerate/wildcard residue(s) present — Felsenstein ` +
+            `routed through the TS reference (WASM/GPU IUPAC kernels pending).\n`);
+    }
+    return n;
 }
 
 // ============================================================
@@ -258,6 +307,14 @@ program.command('mcmc', { isDefault: true })
     .option('-b, --burn-in <n>', 'Discard first N iterations as burn-in (output uses post-burn-in state)', '0')
     .option('--auto-burn-in', 'Auto-detect burn-in from the log-likelihood trace (Geweke-based) and discard it from trace output + diagnostics (applied on top of any fixed --burn-in)')
 
+    // Hands-free ("autopilot") mode
+    .option('--auto', 'Hands-free mode: enables --auto-burn-in, prints live mixing diagnostics during the run, and prints a full mixing report (ESS / R-hat / per-move acceptance / recommended thinning) at the end. Combine with --target-ess to stop automatically once mixed.')
+    .option('--target-ess <N>', 'Stop automatically once the post-burn-in log-likelihood ESS reaches N (upper-bounded by -n / --max-seconds). Implies --auto.')
+    .option('--diagnostic-interval <samples>', 'Cadence (in recorded samples) of live diagnostics + the ESS check in --auto mode', '50')
+
+    // Input tolerance
+    .option('--strict-input', 'Reject sequences containing unknown characters instead of decoding them as wildcards. Default (lenient): uppercase, decode IUPAC degenerate codes (R/Y/N, B/Z/X) to multi-one-hot wildcards, and map any unrecognized character to a full wildcard.')
+
     // Move weights
     .option('--weight-align <w>', 'Weight for subtree realignment moves', '5')
     .option('--weight-branch <w>', 'Weight for single-branch (Holmes-Bruno) realignment moves', '3')
@@ -316,8 +373,14 @@ async function executeMcmcRun(opts: any): Promise<void> {
         const thinning = parseInt(opts.thinning, 10);
         const burnIn = parseInt(opts.burnIn, 10);
         const quiet = !!opts.quiet;
-        const verbose = !!opts.verbose;
-        const autoBurn = !!opts.autoBurnIn;
+        // Hands-free ("autopilot") mode.  --target-ess implies --auto; --auto
+        // implies --auto-burn-in + the live/final mixing report.
+        const targetESS = opts.targetEss !== undefined ? parseFloat(opts.targetEss) : undefined;
+        const autoMode = !!opts.auto || targetESS !== undefined;
+        const diagnosticInterval = Math.max(8, parseInt(opts.diagnosticInterval, 10) || 50);
+        const verbose = !!opts.verbose || autoMode;
+        const autoBurn = !!opts.autoBurnIn || autoMode;
+        const strictInput = !!opts.strictInput;
 
         const moveWeights: MCMCMoveWeights = {
             alignSubtree: parseFloat(opts.weightAlign),
@@ -377,7 +440,9 @@ async function executeMcmcRun(opts: any): Promise<void> {
 
         if (!quiet) process.stderr.write('Parsing input alignment...\n');
         const stkContent = fs.readFileSync(inputPath, 'utf-8');
-        const { history: initialHistory } = parseStockholm(stkContent, alphabet);
+        const { ext, decodeChar } = tolerantInput(alphabet, strictInput);
+        const { history: initialHistory } = parseStockholm(stkContent, ext.alphabet, '-', decodeChar);
+        routeIfDegenerate(initialHistory, ext, quiet);
 
         if (!isValidHistory(initialHistory)) {
             process.stderr.write('Warning: Input history failed validation\n');
@@ -469,6 +534,17 @@ async function executeMcmcRun(opts: any): Promise<void> {
             forwardMemoryBudget,
             maxWallClockSeconds: maxSeconds,
             priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
+            // Hands-free: ESS-targeted auto-stop + live mixing diagnostics.
+            targetESS: targetESS,
+            essCheckIntervalSamples: autoMode ? diagnosticInterval : undefined,
+            onDiagnostic: autoMode && !quiet ? (s) => {
+                process.stderr.write(
+                    `  [autopilot] iter ${s.iter}  samples ${s.samples} ` +
+                    `(${s.postBurnIn} post-burn-in)  ESS(logL)=${s.essLL.toFixed(0)} ` +
+                    `R̂=${Number.isFinite(s.rHatLL) ? s.rHatLL.toFixed(3) : 'n/a'}` +
+                    `${targetESS !== undefined ? `  target ${targetESS}` : ''}\n`
+                );
+            } : undefined,
         };
 
         // Run.  `runMCMC` may dispatch SMIDE Forward to WGSL on
@@ -528,7 +604,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
         if (samplesPath) {
             const recs: string[] = [];
             for (let i = abCut; i < result.sampledHistories.length; i++) {
-                recs.push(historyToStockholm(result.sampledHistories[i], alphabet));
+                recs.push(historyToStockholm(result.sampledHistories[i], ext.alphabet));
             }
             fs.writeFileSync(samplesPath, recs.join(''));
             if (!quiet) process.stderr.write(`Wrote ${recs.length} thinned samples to ${samplesPath}\n`);
@@ -540,7 +616,9 @@ async function executeMcmcRun(opts: any): Promise<void> {
             process.stderr.write(`Done in ${(elapsed / 1000).toFixed(1)}s\n`);
             const finalLL = result.logLikelihoods[result.logLikelihoods.length - 1];
             process.stderr.write(`Final log-likelihood: ${finalLL?.toFixed(4) ?? 'N/A'}\n`);
-            if (result.wallClockHit) {
+            if (result.stoppedReason === 'targetESS') {
+                process.stderr.write(`Autopilot: stopped early — reached target ESS at iteration ${result.logLikelihoods.length}\n`);
+            } else if (result.wallClockHit) {
                 process.stderr.write('Note: chain exited early on wall-clock cap\n');
             }
             if (result.lengthCapRejections > 0) {
@@ -586,14 +664,40 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 process.stderr.write(`  R-hat (Vats-Knudson) ${c.rHatVK.toFixed(4)}\n`);
                 process.stderr.write(`  ESS (Geyer)        ${c.essGeyer.toFixed(1)}\n`);
                 process.stderr.write(`  ESS (lugsail)      ${c.essLugsail.toFixed(1)}\n`);
-                process.stderr.write(`  Geweke z           ${c.geweke.z.toFixed(3)} (stationary=${c.geweke.stationary})\n\n`);
+                process.stderr.write(`  Geweke z           ${c.geweke.z.toFixed(3)} (stationary=${c.geweke.stationary})\n`);
+
+                // Hands-free: structure-trace ESS (alignment + topology), top
+                // per-parameter ESS, and the empirical decorrelation factor
+                // (recommended thinning = stored-records / ESS).
+                if (autoMode) {
+                    const postHist = result.sampledHistories.slice(abCut);
+                    if (postHist.length >= 8) {
+                        const aESS = alignmentTraceESS(postHist);
+                        const tESS = topologyTraceESS(postHist);
+                        process.stderr.write(`  ESS (alignment)    ${aESS.toFixed(1)}\n`);
+                        process.stderr.write(`  ESS (topology)     ${tESS.toFixed(1)}\n`);
+                        const pp = perParameterESS(postHist);
+                        const ppSorted = [...pp.entries()].sort((a, b) => a[1] - b[1]).slice(0, 4);
+                        if (ppSorted.length > 0) {
+                            process.stderr.write(`  ESS (slowest params): ` +
+                                ppSorted.map(([k, v]) => `${k}=${v.toFixed(0)}`).join(', ') + '\n');
+                        }
+                    }
+                    const essForThin = Math.max(1, Math.min(c.essLugsail, c.essGeyer));
+                    const recThin = Math.max(1, Math.ceil((thinning * post.length) / essForThin));
+                    process.stderr.write(
+                        `  recommended thinning ≈ ${recThin} iters/independent-sample ` +
+                        `(current --thinning ${thinning}; decorrelation factor ${(post.length / essForThin).toFixed(1)}×)\n`);
+                    process.stderr.write(`  stop reason: ${result.stoppedReason}\n`);
+                }
+                process.stderr.write('\n');
             } else {
                 process.stderr.write(`Convergence: only ${post.length} post-burn-in records (need >=8 for diagnostics)\n\n`);
             }
         }
 
         // Output Stockholm
-        const outputStk = historyToStockholm(outputHistory, alphabet);
+        const outputStk = historyToStockholm(outputHistory, ext.alphabet);
         if (outputPath) {
             fs.writeFileSync(outputPath, outputStk);
             if (!quiet) process.stderr.write(`Output written to ${outputPath}\n`);
@@ -695,13 +799,20 @@ function isAligned(seqs: string[]): boolean {
     return seqs.every(s => s.length === L) && seqs.some(s => s.includes('-'));
 }
 
-function encodeWithGaps(s: string, alphabet: Alphabet, gapChar: string): {
+function encodeWithGaps(s: string, alphabet: Alphabet, gapChar: string, decodeChar?: (c: string) => number): {
     residues: number[]; colMap: number[];
 } {
     const residues: number[] = [];
     const colMap: number[] = [];
     for (let k = 0; k < s.length; k++) {
         const c = s[k];
+        if (decodeChar) {
+            const idx = decodeChar(c);   // -1 gap; otherwise a base index (init collapses ambiguity)
+            if (idx < 0) continue;
+            residues.push(idx);
+            colMap.push(k);
+            continue;
+        }
         if (c === gapChar || c === '.') continue;
         // Case-insensitive so conventionally-uppercase FASTA reads against the
         // project's lowercase alphabets (e.g. BAliBASE input to `init`).
@@ -725,9 +836,11 @@ program.command('init')
     .option('--gap-factor <g>', 'Gap factor for sequence annealing (larger ⇒ more conservative)', '1.0')
     .option('--newton-iters <n>', 'Number of Newton-Raphson iterations per pair', '5')
     .option('--pair-strategy <s>', 'Pair selection strategy: full | erdos_renyi | auto', 'auto')
+    .option('--strict-input', 'Reject unknown characters instead of tidying them. Default (lenient): uppercase, treat -/./~ as gaps, and collapse IUPAC degenerate / unknown codes to a representative base for the warm-start (run `mcmc` on the original alignment for ambiguity-aware likelihood).')
     .option('-q, --quiet', 'Suppress progress output')
     .action(async (opts) => {
         const quiet = !!opts.quiet;
+        const strictInput = !!opts.strictInput;
         const inputPath = opts.input as string;
         const modelPath = opts.model as string;
         const outputPath = opts.output as string | undefined;
@@ -749,6 +862,21 @@ program.command('init')
         if (!quiet) process.stderr.write('Loading model...\n');
         const { params: tkfParams, alphabet } = loadModel(modelPath);
 
+        // Tolerant decoder for the warm-start: uppercase + gap normalisation
+        // (handled in decodeResidue), and COLLAPSE any IUPAC degenerate / unknown
+        // code to a representative base index so the FSA pipeline (which indexes
+        // an A×A substitution matrix) never sees an out-of-range symbol.  Run
+        // `mcmc` on the original alignment for ambiguity-aware likelihood.
+        const initExt = extendedObservedAlphabet(alphabet);
+        const initMode: InputTolerance = strictInput ? 'strict' : 'lenient';
+        const initDecode = (c: string): number => {
+            if (c === '*') return -1;                              // internal placeholder -> skip
+            const idx = decodeResidue(c, initExt, initMode);
+            if (idx < 0 || idx < initExt.baseSize) return idx;     // gap or base residue
+            const bases = initExt.expansion.get(idx);              // degenerate/wildcard -> 1st base
+            return bases && bases.length > 0 ? bases[0] : 0;
+        };
+
         if (!quiet) process.stderr.write('Parsing input FASTA...\n');
         const fasta = parseFasta(fs.readFileSync(inputPath, 'utf-8'));
         if (fasta.names.length === 0) {
@@ -765,7 +893,7 @@ program.command('init')
             const colAssignments: number[][] = [];
             let nCols = 0;
             for (const s of fasta.seqs) {
-                const { residues, colMap } = encodeWithGaps(s, alphabet, '-');
+                const { residues, colMap } = encodeWithGaps(s, alphabet, '-', initDecode);
                 sequences.push(residues);
                 colAssignments.push(colMap);
                 if (s.length > nCols) nCols = s.length;
@@ -773,7 +901,7 @@ program.command('init')
             presupMSA = { colAssignments, nCols };
         } else {
             for (const s of fasta.seqs) {
-                const { residues } = encodeWithGaps(s, alphabet, '-');
+                const { residues } = encodeWithGaps(s, alphabet, '-', initDecode);
                 sequences.push(residues);
             }
         }
@@ -905,7 +1033,7 @@ program.command('consensus-alignment')
         // Extract one MSA per record.
         const sampleMSAs = records.map(r => {
             const stkPlusFooter = r + '\n//\n';
-            const { history } = parseStockholm(stkPlusFooter, alphabet);
+            const { history } = parseStockholmLenient(stkPlusFooter, alphabet);
             return { history, msa: BuildMSA(history) };
         });
         // The consensus is over the LEAF (observed) sequences only — internal
@@ -1016,7 +1144,7 @@ program.command('consensus-tree')
             process.exit(1);
         }
         if (!quiet) process.stderr.write(`Loaded ${records.length} posterior samples\n`);
-        const histories = records.map(r => parseStockholm(r + '\n//\n', alphabet).history);
+        const histories = records.map(r => parseStockholmLenient(r + '\n//\n', alphabet).history);
         const result = maxCladeCredibilityTree(histories);
         if (!quiet) {
             process.stderr.write(`MCC tree: clade-credibility ${result.score.toFixed(4)}, ${result.bestCladeStats.size} internal clades\n`);
@@ -1153,7 +1281,7 @@ program.command('posterior-predictive')
             }
         }
         const { params, alphabet } = loadModel(modelPath);
-        const { history: observed } = parseStockholm(fs.readFileSync(observedPath, 'utf-8'), alphabet);
+        const { history: observed } = parseStockholmLenient(fs.readFileSync(observedPath, 'utf-8'), alphabet);
         const traceText = fs.readFileSync(posteriorPath, 'utf-8');
         const records = traceText.split(/^\/\/\s*$/m).map(r => r.trim()).filter(r => r.length > 0);
         if (records.length === 0) {
@@ -1161,7 +1289,7 @@ program.command('posterior-predictive')
             process.exit(1);
         }
         const histories = records.map(r =>
-            parseStockholm(r + '\n//\n', alphabet).history,
+            parseStockholmLenient(r + '\n//\n', alphabet).history,
         );
         const K = Karg > 0 ? Math.min(Karg, histories.length) : histories.length;
         const subset = histories.slice(0, K);
@@ -1257,7 +1385,7 @@ program.command('marginal-likelihood')
         if (!quiet) process.stderr.write('Loading model and parsing input...\n');
         const { params, alphabet } = loadModel(modelPath);
         const stkContent = fs.readFileSync(inputPath, 'utf-8');
-        const { history: initialHistory } = parseStockholm(stkContent, alphabet);
+        const { history: initialHistory } = parseStockholmLenient(stkContent, alphabet);
 
         if (!quiet) {
             process.stderr.write(
