@@ -273,6 +273,44 @@ describe('decodeConsensus — multi-leaf', () => {
       expect(seen.get(n)).toEqual(new Set([0, 1]));
     }
   });
+
+  test('residue-valid MSA when conflicting samples could duplicate a residue', async () => {
+    // s1 len 1, s2 len 2, s3 len 1.  Two samples place s1:0 with different
+    // partners ({1:0,2:0} vs {1:0,3:0}).  A naive column-ADJACENCY longest-path
+    // can route through BOTH (transitively reachable via the shared {2:1}
+    // column), duplicating residue s1:0 and producing an alignment in which s1
+    // has two residues.  The frontier-lattice decoder cannot: once s1:0 is
+    // consumed it is never exposed again.
+    const s1: MSA = [col({ 1: 0, 2: 0 }), col({ 2: 1 }), col({ 3: 0 })];
+    const s2: MSA = [col({ 2: 0 }), col({ 2: 1 }), col({ 1: 0, 3: 0 })];
+    const { consensus } = decodeMEA([s1, s2]);
+
+    // Each residue of each sequence appears exactly once.
+    const counts = new Map<Node, number>();
+    const positions = new Map<Node, Set<number>>();
+    for (const c of consensus) {
+      for (const [n, p] of c.entries()) {
+        counts.set(n, (counts.get(n) ?? 0) + 1);
+        if (!positions.has(n)) positions.set(n, new Set());
+        positions.get(n)!.add(p);
+      }
+    }
+    expect(counts.get(1 as Node)).toBe(1);
+    expect(counts.get(2 as Node)).toBe(2);
+    expect(counts.get(3 as Node)).toBe(1);
+    expect(positions.get(1 as Node)).toEqual(new Set([0]));
+    expect(positions.get(2 as Node)).toEqual(new Set([0, 1]));
+    expect(positions.get(3 as Node)).toEqual(new Set([0]));
+
+    // Columns are consistently ordered per sequence (positions strictly increase).
+    const last = new Map<Node, number>();
+    for (const c of consensus) {
+      for (const [n, p] of c.entries()) {
+        if (last.has(n)) expect(p).toBeGreaterThan(last.get(n)!);
+        last.set(n, p);
+      }
+    }
+  });
 });
 
 describe('buildColumnDAG / decodeConsensus separation', () => {

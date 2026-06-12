@@ -91,6 +91,22 @@ export function lookupSymIndex(alphabet: Alphabet, sym: AlphSym): SymIndex | nul
 }
 
 /**
+ * Case-insensitive index of a residue symbol in an alphabet.
+ *
+ * Tries the symbol as given, then its lower- and upper-case forms, so that
+ * sequence readers accept conventionally-uppercase FASTA/Stockholm input
+ * (e.g. BAliBASE) against the project's lowercase alphabets without the caller
+ * having to case-fold first.  Returns -1 when the symbol is absent in any case
+ * (matching `Array.indexOf`'s convention, unlike {@link lookupSymIndex}).
+ */
+export function indexOfResidue(alphabet: Alphabet, sym: AlphSym): SymIndex {
+  let idx = alphabet.indexOf(sym);
+  if (idx === -1) idx = alphabet.indexOf(sym.toLowerCase());
+  if (idx === -1) idx = alphabet.indexOf(sym.toUpperCase());
+  return idx;
+}
+
+/**
  * Converts an array of symbol strings to a sequence of indices.
  * 
  * @param alphabet The alphabet defining the symbol-to-index mapping

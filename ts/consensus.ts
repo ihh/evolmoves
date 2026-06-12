@@ -34,40 +34,40 @@
 //    $i = 0..n-2$, and $C_{n-1} \to \textsc{SINK}$.  Identical columns
 //    (under {@link columnKey}) appearing in multiple samples are merged
 //    into a single DAG node, and parallel edges are deduplicated.  This
-//    matches Herman et al. 2015's column-graph construction: the DAG
-//    encodes exactly the set of MSAs that are unions of sampled column
-//    sequences, and every traversal SOURCE -> SINK corresponds to a valid
-//    MSA in the support of the posterior.
+//    matches Herman et al. 2015's column-graph construction.  The graph is a
+//    compact record of the sampled columns and their posterior weights; note
+//    that an arbitrary SOURCE -> SINK walk over its adjacency edges is NOT
+//    necessarily a valid MSA (it can revisit a residue reachable through two
+//    conflicting columns).  Validity is enforced by the decoder, which searches
+//    the frontier lattice rather than this adjacency graph — see
+//    {@link decodeConsensus}.  The adjacency edges are retained only as a
+//    representation of the sampled alignments; the decoder does not consult them.
 //
-// 4. DP.  Topologically sort the DAG (Kahn's algorithm).  Run the classical
-//    longest-weighted-path recursion: $f(X) = w(X) + \max_{P \in \pred(X)} f(P)$,
-//    where SOURCE has weight 0.  The "MEA score" is $f(\textsc{SINK})$.
-//    The DP is identical to Holmes & Durbin 1998's recursion under the
-//    2-leaf reduction (where the column DAG is the $(L_x+1) \times (L_y+1)$
-//    grid with edges $(i,j) \to (i+1,j)$, $(i,j) \to (i,j+1)$, and
-//    $(i,j) \to (i+1,j+1)$).
+// 4. DP.  Decode the maximum-expected-accuracy alignment as a longest-weighted
+//    path over the FRONTIER LATTICE: a state is the vector of per-sequence
+//    consumed-counts, the start is all-zero, and the goal is (L_1, ..., L_N).
+//    A column may be applied at a frontier only when it consumes exactly the
+//    next unconsumed residue of each of its member sequences, advancing those
+//    counts by one.  Maximising the summed column weight over origin->goal
+//    paths is the MEA objective.  Under the 2-sequence reduction this is
+//    exactly Holmes & Durbin 1998's (L_x+1) x (L_y+1) accuracy grid with
+//    match / gap-x / gap-y moves; the N-sequence lattice is the Herman et al.
+//    2015 generalisation.  See {@link decodeConsensus} for why this guarantees
+//    a residue-valid MSA (each residue consumed exactly once) — the key
+//    property a naive longest-path over the column-ADJACENCY graph lacks.
 //
-// 5. TRACEBACK.  Walk back from SINK via the argmax-predecessor pointers
-//    to reconstruct the consensus column sequence.  Each consensus column
-//    carries its posterior weight as a per-column reliability score in
-//    [0, 1].
+// 5. TRACEBACK.  Walk back from the goal frontier via the stored predecessor /
+//    column pointers to reconstruct the consensus column sequence.  Each
+//    consensus column carries its posterior weight as a per-column reliability
+//    score in [0, 1].
 //
-// Complexity: O(E + C log C) where C is the number of unique columns and
-// E the number of unique adjacency edges (bounded by the total number of
-// column transitions across all samples, i.e. roughly $K \cdot L$ where L
-// is the per-sample column count).  Typical posterior MSA traces (K ~ 100,
-// columns/sample ~ 100, so C ~ a few hundred to a few thousand) finish in
-// well under a second.
-//
-// Acyclicity note.  The DAG is acyclic for posterior samples drawn from
-// the joint phylo+MSA MCMC: each unique column has a fixed (Node, SeqPos)
-// signature, and any two columns sharing a leaf are strictly ordered on
-// that leaf's residue index.  A cycle would require two completely
-// disjoint columns to appear in opposite orders in two different samples
-// — possible in principle for sparsely populated columns but vanishingly
-// rare in practice.  If a cycle is encountered during topological sort,
-// {@link decodeConsensus} throws explicitly; the caller can filter the
-// input to remove pathological samples.
+// Complexity: the frontier lattice is explored sparsely — only states reachable
+// from the origin through observed columns are materialised, and each of the K
+// samples is itself one complete origin->goal path, so the goal is always
+// reachable.  For typical posterior traces (sequences that largely agree) the
+// reachable-state count is a small multiple of the summed sequence length;
+// highly divergent samples can enlarge it, so the search is capped (and throws
+// past the cap) rather than risking a blow-up.
 
 import { Node } from './tree';
 import { SeqPos } from './sequence';
@@ -226,133 +226,182 @@ export function buildColumnDAG(samples: MSA[]): ColumnDAG {
 }
 
 /**
- * Topological order over the DAG nodes.
- *
- * Computed by Kahn's algorithm (repeatedly extract a node with no remaining
- * unprocessed predecessors).  Acyclicity holds for posterior samples drawn
- * from the joint phylo+MSA MCMC: each unique column has a fixed
- * (Node, SeqPos) signature, and any two columns sharing a leaf are
- * strictly ordered on that leaf's residue index — so following a cycle
- * through two columns sharing a leaf would force the residue index to
- * decrease, which is impossible.  Ties (multiple ready nodes at once) are
- * broken by canonical-key order for determinism.
- *
- * @throws Error if a cycle is detected.  In practice this can only happen
- *         when two completely disjoint columns appear in opposite orders
- *         in two different input samples; see the acyclicity note in the
- *         file header.
- */
-function topologicalOrder(dag: ColumnDAG): ColumnKey[] {
-  const inDegree = new Map<ColumnKey, number>();
-  for (const k of dag.nodes.keys()) {
-    inDegree.set(k, dag.predecessors.get(k)!.size);
-  }
-  const ready: ColumnKey[] = [];
-  for (const [k, d] of inDegree.entries()) {
-    if (d === 0) ready.push(k);
-  }
-  ready.sort();
-
-  const order: ColumnKey[] = [];
-  while (ready.length > 0) {
-    // Pop smallest key for determinism.
-    const k = ready.shift()!;
-    order.push(k);
-    for (const succ of dag.successors.get(k)!) {
-      const d = inDegree.get(succ)! - 1;
-      inDegree.set(succ, d);
-      if (d === 0) {
-        // Insert succ in sorted position so the queue stays sorted.
-        let lo = 0, hi = ready.length;
-        while (lo < hi) {
-          const mid = (lo + hi) >>> 1;
-          if (ready[mid] < succ) lo = mid + 1; else hi = mid;
-        }
-        ready.splice(lo, 0, succ);
-      }
-    }
-  }
-
-  if (order.length !== dag.nodes.size) {
-    throw new Error(
-      `topologicalOrder: cycle detected (visited ${order.length} of ${dag.nodes.size} nodes)`
-    );
-  }
-  return order;
-}
-
-/**
  * Result of the consensus decoding: a single MSA together with per-column
  * reliability scores in [0, 1] (the posterior weight of each chosen column).
  */
 export interface ConsensusResult {
   consensus: MSA;
   columnReliabilities: number[];
-  /** MEA score: sum of posterior weights along the chosen path. */
+  /** MEA score: the total posterior weight summed along the chosen alignment. */
   meaScore: number;
 }
 
 /**
- * Decodes the maximum-expected-accuracy consensus MSA from a column DAG.
+ * Decodes the maximum-expected-accuracy (MEA) consensus MSA.
  *
- * Runs the longest-weighted-path DP (Herman et al. 2015, §"DAG algorithm").
- * Each DAG node carries score $w(X) + \max_{P \in \pred(X)} f(P)$; the
- * traceback follows the argmax pointers from SINK back to SOURCE.
+ * This is the N-sequence generalisation of the Holmes & Durbin (1998) pairwise
+ * "alignment accuracy" dynamic program — equivalently the alignment-DAG MEA of
+ * Herman et al. (2015) (full citations in the file header).  The MEA alignment
+ * maximises the sum, over its columns, of each column's posterior reliability
+ * (its frequency across the K samples), subject to being a **valid** MSA: every
+ * residue of every sequence appears in exactly one column, and the columns admit
+ * a global order consistent with every sequence's residue order.
  *
- * @param dag The column DAG produced by {@link buildColumnDAG}
- * @returns The consensus MSA, per-column reliability scores, and the MEA score
+ * We compute it as a longest-weighted path over the **frontier lattice**, not
+ * over the column-adjacency graph.  A frontier `f = (f_1, …, f_N)` records how
+ * many residues of each sequence have been consumed; the path runs from the
+ * all-zero frontier to the goal `(L_1, …, L_N)`.  A candidate column `c` (member
+ * sequences `M_c` at residue positions `pos_{c,n}`) is *applicable* at `f` iff
+ * `f_n = pos_{c,n}` for every member `n ∈ M_c` — it consumes exactly the next
+ * unconsumed residue of each member — and applying it advances `f` to
+ * `f + 1_{M_c}`.  Since every step advances each member by exactly one and the
+ * path spans `0 → (L_1, …, L_N)`, **every residue is consumed exactly once**, so
+ * the decoded column sequence is always a valid MSA.
+ *
+ * This is precisely the property the older column-adjacency longest-path lacked:
+ * a path could route SOURCE→X→…→Y→SINK through two columns X, Y that both claim
+ * the same residue (reachable transitively even though no single sample contains
+ * both), yielding an "alignment" in which a sequence gained or lost residues.
+ * The frontier formulation makes that structurally impossible — once a residue
+ * is consumed it cannot be exposed again.
+ *
+ * The lattice is explored sparsely: only frontiers reachable from the origin via
+ * observed columns are materialised, and each posterior sample is itself a
+ * complete origin→goal path, so the goal is always reachable.  Frontiers are
+ * processed in order of increasing total consumed-count — a valid topological
+ * order of the lattice, since every applicable column raises the count by
+ * `|M_c| ≥ 1`.
+ *
+ * @param dag The column multiset produced by {@link buildColumnDAG} (used here
+ *            for its deduplicated columns and posterior weights; the adjacency
+ *            edges are not consulted by the frontier DP).
+ * @returns The consensus MSA, per-column reliability scores, and the MEA score.
  */
 export function decodeConsensus(dag: ColumnDAG): ConsensusResult {
-  const order = topologicalOrder(dag);
-  const score = new Map<ColumnKey, number>();
-  const parent = new Map<ColumnKey, ColumnKey | null>();
+  // Collect the sequence (node) set across all candidate columns.
+  const nodeSet = new Set<Node>();
+  for (const [k, node] of dag.nodes.entries()) {
+    if (k === SOURCE_KEY || k === SINK_KEY) continue;
+    for (const n of node.column.keys()) nodeSet.add(n);
+  }
+  if (nodeSet.size === 0) {
+    return { consensus: [], columnReliabilities: [], meaScore: 0 };
+  }
+  const seqNodes = Array.from(nodeSet).sort((a, b) => a - b);
+  const dimOf = new Map<Node, number>();
+  seqNodes.forEach((n, i) => dimOf.set(n, i));
+  const D = seqNodes.length;
 
-  for (const k of order) {
-    const node = dag.nodes.get(k)!;
-    let best = -Infinity;
-    let bestParent: ColumnKey | null = null;
-    const preds = dag.predecessors.get(k)!;
-    if (preds.size === 0) {
-      // SOURCE has no predecessors.
-      best = 0;
-      bestParent = null;
-    } else {
-      for (const p of preds) {
-        const ps = score.get(p);
-        if (ps === undefined) continue; // not yet computed -> topology bug
-        if (ps > best) {
-          best = ps;
-          bestParent = p;
+  // Candidate columns as (weight, member (dim,pos) list); track per-dim lengths.
+  const cands: { column: MSAColumn; weight: number; members: { dim: number; pos: number }[] }[] = [];
+  const L = new Array<number>(D).fill(0);
+  for (const [k, node] of dag.nodes.entries()) {
+    if (k === SOURCE_KEY || k === SINK_KEY) continue;
+    const members: { dim: number; pos: number }[] = [];
+    for (const [n, p] of node.column.entries()) {
+      const d = dimOf.get(n)!;
+      members.push({ dim: d, pos: p });
+      if (p + 1 > L[d]) L[d] = p + 1;
+    }
+    if (members.length === 0) continue; // empty columns carry no residues
+    cands.push({ column: node.column, weight: node.weight, members });
+  }
+
+  // Index candidate columns by each member residue (dim:pos), so that at a
+  // frontier we only examine columns whose next residue is currently exposed.
+  const byResidue = new Map<string, number[]>();
+  cands.forEach((c, ci) => {
+    for (const { dim, pos } of c.members) {
+      const rk = `${dim}:${pos}`;
+      let arr = byResidue.get(rk);
+      if (!arr) { arr = []; byResidue.set(rk, arr); }
+      arr.push(ci);
+    }
+  });
+
+  const originKey = new Array(D).fill(0).join(',');
+  const goalKey = L.join(',');
+  const totalLen = L.reduce((a, b) => a + b, 0);
+
+  // best[frontier] = max total weight to reach it; back[frontier] = (pred, column).
+  const best = new Map<string, number>();
+  const back = new Map<string, { from: string; colIdx: number }>();
+  best.set(originKey, 0);
+  // Frontiers bucketed by total consumed-count; processed in ascending order.
+  const buckets: Set<string>[] = Array.from({ length: totalLen + 1 }, () => new Set<string>());
+  buckets[0].add(originKey);
+
+  const FRONTIER_CAP = 5_000_000;
+  let frontierCount = 1;
+
+  for (let s = 0; s <= totalLen; s++) {
+    for (const fKey of buckets[s]) {
+      const fScore = best.get(fKey)!;
+      const f = fKey.split(',').map(Number);
+      const tried = new Set<number>();
+      for (let dim = 0; dim < D; dim++) {
+        if (f[dim] >= L[dim]) continue;            // sequence already fully consumed
+        const list = byResidue.get(`${dim}:${f[dim]}`);
+        if (!list) continue;
+        for (const ci of list) {
+          if (tried.has(ci)) continue;
+          tried.add(ci);
+          // Applicable iff every member's exposed residue matches the frontier.
+          const members = cands[ci].members;
+          let ok = true;
+          for (const m of members) { if (f[m.dim] !== m.pos) { ok = false; break; } }
+          if (!ok) continue;
+          const f2 = f.slice();
+          for (const m of members) f2[m.dim]++;
+          const f2Key = f2.join(',');
+          const cand = fScore + cands[ci].weight;
+          const prev = best.get(f2Key);
+          if (prev === undefined) {
+            frontierCount++;
+            if (frontierCount > FRONTIER_CAP) {
+              throw new Error(
+                `decodeConsensus: frontier-lattice search exceeded ${FRONTIER_CAP} states; ` +
+                `the posterior samples are too divergent for exact MEA decoding.`);
+            }
+            best.set(f2Key, cand);
+            back.set(f2Key, { from: fKey, colIdx: ci });
+            buckets[f2.reduce((a, b) => a + b, 0)].add(f2Key);
+          } else if (cand > prev) {
+            best.set(f2Key, cand);
+            back.set(f2Key, { from: fKey, colIdx: ci });
+          }
         }
       }
     }
-    score.set(k, best + node.weight);
-    parent.set(k, bestParent);
+    buckets[s].clear();   // frontiers at this count are finalised; free them
   }
 
-  // Traceback from SINK.
-  const path: ColumnKey[] = [];
-  let cur: ColumnKey | null = SINK_KEY;
-  while (cur !== null && cur !== SOURCE_KEY) {
-    if (cur !== SINK_KEY) path.push(cur);
-    cur = parent.get(cur) ?? null;
+  const meaScore = best.get(goalKey);
+  if (meaScore === undefined) {
+    // Unreachable goal means the samples don't jointly cover every residue,
+    // which cannot happen for genuine MSAs — guard loudly rather than emit junk.
+    throw new Error('decodeConsensus: goal frontier unreachable (input samples are not valid MSAs over one residue set)');
   }
-  path.reverse();
+
+  // Traceback from goal to origin.
+  const pathCols: number[] = [];
+  let cur = goalKey;
+  while (cur !== originKey) {
+    const step = back.get(cur)!;
+    pathCols.push(step.colIdx);
+    cur = step.from;
+  }
+  pathCols.reverse();
 
   const consensus: MSA = [];
   const columnReliabilities: number[] = [];
-  for (const k of path) {
-    const node = dag.nodes.get(k)!;
+  for (const ci of pathCols) {
     // Defensive copy so callers can mutate the result without disturbing the DAG.
-    consensus.push(new Map(node.column));
-    columnReliabilities.push(node.weight);
+    consensus.push(new Map(cands[ci].column));
+    columnReliabilities.push(cands[ci].weight);
   }
 
-  return {
-    consensus,
-    columnReliabilities,
-    meaScore: score.get(SINK_KEY) ?? 0,
-  };
+  return { consensus, columnReliabilities, meaScore };
 }
 
 /**
