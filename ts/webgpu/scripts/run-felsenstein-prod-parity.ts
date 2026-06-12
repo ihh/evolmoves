@@ -63,31 +63,41 @@ async function main(): Promise<void> {
 
     console.log(`history: ${nNodes} nodes, ${nCols} columns`);
 
-    // Sync (WASM/TS) reference.
-    const t0 = Date.now();
-    const logLSync = felsensteinMSALogLikelihood(history, params.sub, rootNode, msa, fels);
-    const tSync = Date.now() - t0;
-    console.log(`sync   logL = ${logLSync.toFixed(6)} (in ${tSync} ms)`);
+    // GPU dispatcher (obsMap host-init) vs sync WASM (obs→aug CSR table).
+    async function compare(label: string): Promise<boolean | null> {
+        const logLSync = felsensteinMSALogLikelihood(history, params.sub, rootNode, msa, fels);
+        const logLGpu = await felsensteinMSALogLikelihoodWebGPU(history, params.sub, rootNode, msa, fels);
+        if (logLGpu === null) {
+            console.log(`SKIP [${label}]: GPU dispatcher returned null (no WebGPU / small workload / SubtreeRoot fallback)`);
+            return null;
+        }
+        const diff = Math.abs(logLSync - logLGpu);
+        const tol = 1e-3 * nCols;  // f32-vs-f64 drift scales with column count
+        console.log(`[${label}] sync=${logLSync.toFixed(6)} gpu=${logLGpu.toFixed(6)} |diff|=${diff.toExponential(2)} (atol=${tol.toExponential(1)})`);
+        return diff < tol;
+    }
 
-    // GPU dispatcher.
-    const t1 = Date.now();
-    const logLGpu = await felsensteinMSALogLikelihoodWebGPU(history, params.sub, rootNode, msa, fels);
-    const tGpu = Date.now() - t1;
-    if (logLGpu === null) {
-        console.log(`SKIP: GPU dispatcher returned null (no WebGPU, small workload, or SubtreeRoot fallback)`);
+    const canonical = await compare('canonical');
+    if (canonical === null) process.exit(0);   // no GPU adapter ⇒ nothing to check
+
+    // Degenerate variant: inject IUPAC codes into a leaf (for the extended ACGT
+    // alphabet R=4 {A,G}, B=10 {C,G,T}, N=14 {A,C,G,T}) and confirm the GPU
+    // dispatcher's obsMap host-init still matches the WASM CSR-table kernel —
+    // the multi-one-hot leaf path.  Pre-table the WASM profile kernel trapped on
+    // a degenerate index ≥ baseSize.
+    const leafA = nameToNode.get('a')!;
+    const seqA = history.seqs.get(leafA)!;
+    const degenCodes = [4, 14, 10];
+    for (let i = 0; i < Math.min(degenCodes.length, seqA.length); i++) seqA[i] = degenCodes[i];
+    console.log(`injected ${Math.min(degenCodes.length, seqA.length)} IUPAC degenerate residues into leaf 'a'`);
+    const degenerate = await compare('degenerate');
+
+    if (canonical && degenerate) {
+        console.log('PASS: GPU == WASM for canonical AND degenerate leaves');
         process.exit(0);
     }
-    console.log(`gpu    logL = ${logLGpu.toFixed(6)} (in ${tGpu} ms)`);
-
-    const diff = Math.abs(logLSync - logLGpu);
-    const tol = 1e-3 * nCols;  // f32-vs-f64 drift scales with column count
-    if (diff < tol) {
-        console.log(`PASS: |diff| = ${diff.toExponential(2)} within atol=${tol.toExponential(1)}`);
-        process.exit(0);
-    } else {
-        console.error(`FAIL: |diff| = ${diff} exceeds atol=${tol}`);
-        process.exit(1);
-    }
+    console.error('FAIL: GPU/WASM mismatch');
+    process.exit(1);
 }
 
 main().catch((e) => {

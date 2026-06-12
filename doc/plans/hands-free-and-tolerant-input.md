@@ -14,9 +14,10 @@ Status: **Commit 1 + Commit 2 landed** (2026-06-12).
   informational).  Validated: full suite **bit-identical** for canonical residues
   (the table == legacy expansion), and **WASM ≡ TS** on degenerate input
   (`_diag_wasm_degenerate_parity.test.ts`: root PSWM + full LL; −979.8950 both
-  ways).  WGSL leaf-init is host-side TS using the same validated `obsMap` (low
-  risk); the GPU `run-felsenstein-parity` script should be extended with a
-  degenerate column + run on a GPU box to confirm numerically — the only residual.
+  ways), and **WGSL ≡ WASM** on the GPU box (`run-felsenstein-prod-parity.ts`
+  now injects degenerate residues: canonical |diff|=7e-6, degenerate |diff|=7e-6,
+  both within tol — 2× RTX 2080 Ti, Dawn/Vulkan).  All three tiers numerically
+  confirmed IUPAC-aware; no residual.
 
 Two independent threads requested together:
 
