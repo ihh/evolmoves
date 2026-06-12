@@ -109,6 +109,8 @@ fn cpu_oracle(fix: &Fixture3Leaf, cols: &[[u8; 3]]) -> Vec<f64> {
         log_branch_matrix_per_child: fix.log_branch_matrix_per_child.clone(),
         log_pi: fix.log_pi.clone(),
         n_nodes: fix.n_nodes,
+        obs_to_aug_offsets: vec![],
+        obs_to_aug_flat: vec![],
     };
     let mut scratch = FelsensteinScratch::new(fix.n_nodes, fix.a);
     let column_nodes: Vec<u32> = (0..fix.n_nodes as u32).collect();

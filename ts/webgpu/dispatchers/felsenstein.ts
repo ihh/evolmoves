@@ -31,7 +31,7 @@ import { History } from '../../history';
 import { Node, makeBranchKey } from '../../tree';
 import { MSAColumn, ColumnNodes, ColumnResidues } from '../../msa';
 import { RateMatrix } from '../../submat';
-import { PrecomputedFelsensteinParams } from '../../felsenstein';
+import { PrecomputedFelsensteinParams, buildObservationMap } from '../../felsenstein';
 import { SubtreeRoot } from '../../tree';
 
 interface FelsensteinCacheEntry {
@@ -141,14 +141,19 @@ export async function felsensteinMSALogLikelihoodWebGPU(
         // A), matching the kernel's layout.
         const likelihoodInit = new Float32Array(nNodes * nCols * alphabetSize);
         likelihoodInit.fill(1.0);
+        // IUPAC-aware leaf init: a leaf observing `s` lights up exactly the
+        // augmented states `obsMap.get(s)` — the site-class replicates plus any
+        // IUPAC degeneracy (a degenerate code maps to the union of its bases'
+        // states).  Same `buildObservationMap` as the TS reference + WASM kernel,
+        // so all three tiers agree.  For canonical residues this is identical to
+        // the old `{s, s+blockSize, …}` block replication.
+        const obsMap = buildObservationMap(rateMatrix.getAlphabetMapping());
         for (let c = 0; c < nCols; c++) {
             const residues = ColumnResidues(msa[c], history.seqs);
             for (const [n, s] of residues) {
                 const base = n * nCols * alphabetSize + c * alphabetSize;
                 for (let a = 0; a < alphabetSize; a++) likelihoodInit[base + a] = 0;
-                // The observed residue s is consistent with local state s in EVERY
-                // class block (site-class mixture); single class ⇒ just base+s.
-                for (let blk = 0; blk < alphabetSize; blk += blockSize) likelihoodInit[base + blk + s] = 1.0;
+                for (const aug of obsMap.get(s) ?? [s]) likelihoodInit[base + aug] = 1.0;
             }
         }
 

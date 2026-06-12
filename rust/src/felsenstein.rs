@@ -46,6 +46,17 @@ pub struct FelsensteinParams {
     /// Number of nodes in the tree (so callers can allocate per-node
     /// buffers).
     pub n_nodes: usize,
+    /// IUPAC observation-expansion table (CSR).  For observed symbol `o`,
+    /// `obs_to_aug_flat[obs_to_aug_offsets[o] .. obs_to_aug_offsets[o+1]]` is the
+    /// set of augmented states a leaf observing `o` lights up — already
+    /// including the C site-class replicates and any IUPAC degeneracy (a
+    /// degenerate code maps to the union of its constituent bases' states).
+    /// EMPTY ⇒ fall back to the legacy `{obs, obs+block_size, …}` block
+    /// replication (no degenerate support).  Built host-side from
+    /// `buildObservationMap` (ts/felsenstein.ts) so the three tiers share one
+    /// source of truth.
+    pub obs_to_aug_offsets: Vec<u32>,
+    pub obs_to_aug_flat: Vec<u32>,
 }
 
 /// Reusable per-column Felsenstein matrix.  Allocate once, reuse
@@ -74,25 +85,43 @@ impl FelsensteinScratch {
     /// postorder accumulator works) and `-∞` for nodes NOT in the
     /// column (so they don't contribute).  Then write observation
     /// indicators for leaves with observed residues.
-    pub fn reset_for_column(&mut self, column_nodes: &[Node], leaf_residues: &[(Node, u8)], block_size: usize) {
+    pub fn reset_for_column(&mut self, column_nodes: &[Node], leaf_residues: &[(Node, u8)],
+                            block_size: usize, obs_to_aug_offsets: &[u32], obs_to_aug_flat: &[u32]) {
         // Set ALL cells to 0 first (so internal nodes start neutral).
         for v in self.matrix.iter_mut() {
             *v = 0.0;
         }
         // For leaves with observations, force log P(obs | leaf=s) = 0 for the
-        // states consistent with the observed residue, −∞ otherwise.  Under a
-        // site-class mixture the observed residue maps to its local state in
-        // EVERY class block (the augmented alphabet is `n_blocks` contiguous
-        // blocks of `block_size`), mirroring the TS inverted-observation map.
-        // Single-class ⇒ n_blocks = 1 ⇒ just `base + obs`, as before.
+        // states consistent with the observed residue, −∞ otherwise.
+        //
+        // Two encodings, identical for canonical residues:
+        //  - Table-driven (obs_to_aug_offsets non-empty): the leaf lights up
+        //    exactly `obs_to_aug_flat[offsets[obs]..offsets[obs+1]]` — the
+        //    augmented states for `obs`, already including the C site-class
+        //    replicates AND any IUPAC degeneracy (a degenerate `obs` ≥ baseSize
+        //    maps to the union of its constituent bases' states).
+        //  - Legacy (empty table): the observed residue maps to its local state
+        //    in EVERY class block (`{obs, obs+block_size, …}`).  No degeneracy.
+        let use_table = !obs_to_aug_offsets.is_empty();
         let n_blocks = self.alphabet_size / block_size;
         for &(leaf, obs) in leaf_residues {
             let base = (leaf as usize) * self.alphabet_size;
             for s in 0..self.alphabet_size {
                 self.matrix[base + s] = f64::NEG_INFINITY;
             }
-            for c in 0..n_blocks {
-                self.matrix[base + obs as usize + c * block_size] = 0.0;
+            if use_table {
+                let o = obs as usize;
+                if o + 1 < obs_to_aug_offsets.len() {
+                    let start = obs_to_aug_offsets[o] as usize;
+                    let end = obs_to_aug_offsets[o + 1] as usize;
+                    for &aug in &obs_to_aug_flat[start..end] {
+                        self.matrix[base + aug as usize] = 0.0;
+                    }
+                }
+            } else {
+                for c in 0..n_blocks {
+                    self.matrix[base + obs as usize + c * block_size] = 0.0;
+                }
             }
         }
         // Nodes NOT in this column should leave their contribution as
@@ -145,7 +174,8 @@ pub fn column_log_profile_into(
     _root: Node,
     scratch: &mut FelsensteinScratch,
 ) {
-    scratch.reset_for_column(column_nodes, leaf_residues, params.block_size);
+    scratch.reset_for_column(column_nodes, leaf_residues, params.block_size,
+                             &params.obs_to_aug_offsets, &params.obs_to_aug_flat);
 
     let a = params.alphabet_size;
     // Postorder traversal: visit leaves first, then internal nodes.
@@ -204,6 +234,8 @@ mod tests {
             log_branch_matrix_per_child: vec![vec![]],
             log_pi: (0..a).map(|_| (1.0_f64 / a as f64).ln()).collect(),
             n_nodes: 1,
+            obs_to_aug_offsets: vec![],
+            obs_to_aug_flat: vec![],
         };
         let mut scratch = FelsensteinScratch::new(1, a);
         let col_log_prob = column_log_prob(&params, &[0], &[(0, 2)], 0, &mut scratch);
@@ -252,6 +284,8 @@ mod tests {
             log_branch_matrix_per_child: vec![log_id.clone(), log_id, vec![]],
             log_pi: (0..a).map(|_| (1.0_f64 / a as f64).ln()).collect(),
             n_nodes: 3,
+            obs_to_aug_offsets: vec![],
+            obs_to_aug_flat: vec![],
         };
         let mut scratch = FelsensteinScratch::new(3, a);
         // Both leaves observe symbol 2.  Under identity branches, root MUST

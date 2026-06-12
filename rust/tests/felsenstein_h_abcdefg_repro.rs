@@ -66,6 +66,8 @@ fn h_abcdefg_col0_does_not_return_nan() {
         log_branch_matrix_per_child,
         log_pi,
         n_nodes,
+        obs_to_aug_offsets: vec![],
+        obs_to_aug_flat: vec![],
     };
 
     let column_nodes: Vec<u32> = vec![10, 9, 7, 6, 5, 1, 0];

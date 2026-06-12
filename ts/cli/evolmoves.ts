@@ -18,7 +18,6 @@ import { execSync } from 'child_process';
 import { Alphabet, indexOfResidue } from '../sequence';
 import { History, parseStockholm, historyToStockholm, isValidHistory } from '../history';
 import { extendedObservedAlphabet, decodeResidue, InputTolerance, ExtendedAlphabet } from '../iupac';
-import { setForceTsFallback } from '../wasm/felsenstein-wasm';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
 import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
 import { MCMCMoveWeights } from '../mcmc-runner';
@@ -98,14 +97,6 @@ function tolerantInput(baseAlph: Alphabet, strict: boolean): {
     return { ext, decodeChar: (c: string) => decodeResidue(c, ext, mode) };
 }
 
-/**
- * After parsing, detect whether any leaf carries a degenerate observation
- * (symbol index >= baseSize).  If so, route Felsenstein through the TS
- * reference: the WASM/GPU Felsenstein kernels still expand a leaf index into a
- * computed one-hot/site-class set and are not yet IUPAC-aware (staged
- * follow-up — see doc/plans/hands-free-and-tolerant-input.md).  Returns the
- * degenerate-residue count.
- */
 /** Lenient tolerant `parseStockholm` for read-only consumers of sample traces
  *  (consensus / posterior-predictive / rerun): a trace written by `mcmc` may
  *  carry IUPAC degenerate residues, so parse against the extended alphabet with
@@ -115,16 +106,18 @@ function parseStockholmLenient(content: string, baseAlph: Alphabet): ReturnType<
     return parseStockholm(content, ext.alphabet, '-', decodeChar);
 }
 
-function routeIfDegenerate(history: History, ext: ExtendedAlphabet, quiet: boolean): number {
+/**
+ * After parsing, count IUPAC degenerate / wildcard leaf observations (symbol
+ * index >= baseSize) and note them.  All three Felsenstein tiers (TS, WASM,
+ * WGSL) decode them to multi-one-hot leaves via the shared `buildObservationMap`
+ * observation table, so this is purely informational.
+ */
+function noteDegenerate(history: History, ext: ExtendedAlphabet, quiet: boolean): number {
     let n = 0;
     for (const seq of history.seqs.values())
         for (const s of seq) if (s >= ext.baseSize) n++;
-    if (n > 0) {
-        setForceTsFallback(true);
-        if (!quiet) process.stderr.write(
-            `Tolerant input: ${n} degenerate/wildcard residue(s) present — Felsenstein ` +
-            `routed through the TS reference (WASM/GPU IUPAC kernels pending).\n`);
-    }
+    if (n > 0 && !quiet) process.stderr.write(
+        `Tolerant input: ${n} IUPAC degenerate/wildcard residue(s) decoded to multi-one-hot leaf observations.\n`);
     return n;
 }
 
@@ -442,7 +435,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
         const stkContent = fs.readFileSync(inputPath, 'utf-8');
         const { ext, decodeChar } = tolerantInput(alphabet, strictInput);
         const { history: initialHistory } = parseStockholm(stkContent, ext.alphabet, '-', decodeChar);
-        routeIfDegenerate(initialHistory, ext, quiet);
+        noteDegenerate(initialHistory, ext, quiet);
 
         if (!isValidHistory(initialHistory)) {
             process.stderr.write('Warning: Input history failed validation\n');
