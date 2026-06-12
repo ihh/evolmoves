@@ -103,6 +103,24 @@ function residueColumns(row: string): number[] {
     return out;
 }
 
+/** The non-gap residue characters of a gapped row, in order. */
+function residueChars(row: string): string[] {
+    const out: string[] = [];
+    for (let c = 0; c < row.length; c++) {
+        if (!isGapChar(row[c])) out.push(row[c]);
+    }
+    return out;
+}
+
+/**
+ * Whether a residue character marks a BAliBASE *core block* — by the BAliBASE
+ * convention, reliable core-block columns are upper-case and unreliable
+ * (non-core) columns are lower-case.  Used by the `coreBlocksOnly` scoring mode.
+ */
+function isCoreChar(ch: string): boolean {
+    return ch >= 'A' && ch <= 'Z';
+}
+
 /**
  * Score a test MSA against a reference MSA (SPS, TCS, precision).
  *
@@ -114,7 +132,14 @@ function residueColumns(row: string): number[] {
 export function scoreMSA(
     test: Map<string, string>,
     reference: Map<string, string>,
+    opts: { coreBlocksOnly?: boolean } = {},
 ): MSAScore {
+    // When `coreBlocksOnly`, scoring is restricted to BAliBASE core-block
+    // residues — those whose REFERENCE character is upper-case.  A residue is
+    // identified by (taxon, k), the same underlying residue in test and
+    // reference, so the reference's case determines scope for both.
+    const coreOnly = !!opts.coreBlocksOnly;
+
     // Partition taxa into common / test-only / ref-only.
     const commonTaxa: string[] = [];
     const testOnlyTaxa: string[] = [];
@@ -133,6 +158,7 @@ export function scoreMSA(
     // Per-taxon residue→column maps; verify per-taxon residue counts agree.
     const testCols = new Map<string, number[]>();
     const refCols = new Map<string, number[]>();
+    const coreFlag = new Map<string, boolean[]>();   // coreFlag[name][k], only when coreOnly
     for (const name of commonTaxa) {
         const t = residueColumns(test.get(name)!);
         const r = residueColumns(reference.get(name)!);
@@ -144,15 +170,20 @@ export function scoreMSA(
         }
         testCols.set(name, t);
         refCols.set(name, r);
+        if (coreOnly) coreFlag.set(name, residueChars(reference.get(name)!).map(isCoreChar));
     }
+    const inScope = (name: string, k: number): boolean =>
+        !coreOnly || coreFlag.get(name)![k];
 
     // --- Residue-pair scores (SPS / precision) ---
-    // |P(A)| = sum over columns of C(k,2), k = number of common-taxon residues in the column.
+    // |P(A)| = sum over columns of C(k,2), k = number of in-scope residues in the column.
     const countColPairs = (cols: Map<string, number[]>): number => {
-        const sizes = new Map<number, number>();   // columnIndex -> # common-taxon residues
+        const sizes = new Map<number, number>();   // columnIndex -> # in-scope residues
         for (const name of commonTaxa) {
-            for (const col of cols.get(name)!) {
-                sizes.set(col, (sizes.get(col) ?? 0) + 1);
+            const arr = cols.get(name)!;
+            for (let k = 0; k < arr.length; k++) {
+                if (!inScope(name, k)) continue;
+                sizes.set(arr[k], (sizes.get(arr[k]) ?? 0) + 1);
             }
         }
         let pairs = 0;
@@ -171,6 +202,7 @@ export function scoreMSA(
         const t = testCols.get(name)!;
         const r = refCols.get(name)!;
         for (let k = 0; k < t.length; k++) {
+            if (!inScope(name, k)) continue;
             const key = `${t[k]},${r[k]}`;
             jointSizes.set(key, (jointSizes.get(key) ?? 0) + 1);
         }
@@ -179,12 +211,13 @@ export function scoreMSA(
     for (const k of jointSizes.values()) sharedPairs += (k * (k - 1)) / 2;
 
     // --- Column score (TCS) ---
-    // A column's signature is the sorted set of its "taxon:index" cells.
+    // A column's signature is the sorted set of its in-scope "taxon:index" cells.
     const colSignatures = (cols: Map<string, number[]>): Map<number, string[]> => {
         const buckets = new Map<number, string[]>();   // columnIndex -> ["taxon:idx", ...]
         for (const name of commonTaxa) {
             const arr = cols.get(name)!;
             for (let idx = 0; idx < arr.length; idx++) {
+                if (!inScope(name, idx)) continue;
                 const col = arr[idx];
                 if (!buckets.has(col)) buckets.set(col, []);
                 buckets.get(col)!.push(`${name}:${idx}`);
@@ -198,7 +231,7 @@ export function scoreMSA(
     }
     let refColCount = 0, matchedCols = 0;
     for (const cells of colSignatures(refCols).values()) {
-        refColCount++;   // buckets only exist for columns with ≥1 common cell
+        refColCount++;   // buckets only exist for columns with ≥1 in-scope cell
         if (testSigSet.has(cells.sort().join(';'))) matchedCols++;
     }
 

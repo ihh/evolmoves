@@ -1,4 +1,20 @@
-import { Alphabet, lookupSymIndex, symbolsToSequence, LatentAlphabetMapping, invertObservedSym } from '../sequence';
+import { Alphabet, lookupSymIndex, indexOfResidue, symbolsToSequence, LatentAlphabetMapping, invertObservedSym } from '../sequence';
+
+describe('indexOfResidue (case-insensitive)', () => {
+  const alphabet: Alphabet = ['a', 'c', 'g', 't'];   // lowercase, as the project uses
+
+  test('matches residues regardless of case', () => {
+    expect(indexOfResidue(alphabet, 'a')).toBe(0);
+    expect(indexOfResidue(alphabet, 'A')).toBe(0);   // uppercase input folds to the alphabet
+    expect(indexOfResidue(alphabet, 't')).toBe(3);
+    expect(indexOfResidue(alphabet, 'T')).toBe(3);
+  });
+
+  test('returns -1 for symbols absent in any case', () => {
+    expect(indexOfResidue(alphabet, 'x')).toBe(-1);
+    expect(indexOfResidue(alphabet, 'N')).toBe(-1);
+  });
+});
 
 describe('lookupSymIndex', () => {
   const alphabet: Alphabet = ['A', 'C', 'G', 'T'];

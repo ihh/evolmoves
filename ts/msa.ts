@@ -3,7 +3,7 @@
 
 import { PairwiseAlignment } from './pairalign';
 import { Node } from './tree';
-import { NodeSeqMap, NodeSymMap, SeqLenMap, SeqPos, Alphabet, Sequence, SymIndex } from './sequence';
+import { NodeSeqMap, NodeSymMap, SeqLenMap, SeqPos, Alphabet, Sequence, SymIndex, indexOfResidue } from './sequence';
 
 /**
  * Represents a column in a multiple sequence alignment.
@@ -147,7 +147,9 @@ export function parseMSA(
             if (c === gapChar) {
                 seq.push(-1); // Use -1 for gap
             } else {
-                const idx = alphabet.indexOf(c);
+                // Case-insensitive so uppercase FASTA/Stockholm (e.g. BAliBASE)
+                // reads against the project's lowercase alphabets.
+                const idx = indexOfResidue(alphabet, c);
                 if (idx === -1) {
                     valid = false;
                     break;

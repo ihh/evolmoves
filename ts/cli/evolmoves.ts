@@ -15,14 +15,14 @@ import { Command } from 'commander';
 import * as fs from 'fs';
 import * as path from 'path';
 import { execSync } from 'child_process';
-import { Alphabet } from '../sequence';
+import { Alphabet, indexOfResidue } from '../sequence';
 import { History, parseStockholm, historyToStockholm, isValidHistory } from '../history';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
 import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
 import { MCMCMoveWeights } from '../mcmc-runner';
 import { runMCMC, MCMCConfig } from '../mcmc-runner';
 import { makeTKFLogLikelihood } from '../mcmc';
-import { GetTreeNodes } from '../tree';
+import { GetTreeNodes, parseBranch } from '../tree';
 import {
     treeHeight, totalTreeLength, totalAlignmentLength,
     autoBurnIn, convergenceReport,
@@ -32,7 +32,6 @@ import { initialAlignmentPipelineAuto } from '../wasm/fsa-wasm';
 import { decodeMEA, ConsensusResult } from '../consensus';
 import { maxCladeCredibilityTree, cladeSupportTSV } from '../tree-consensus';
 import { BuildMSA } from '../history';
-import { ColumnResidues } from '../msa';
 import { renderBaliPhyMAP, renderTreeAnnotatorNexus } from '../io/writers';
 import { parseGappedMSA, scoreMSA } from '../msa-score';
 import {
@@ -248,10 +247,12 @@ program.command('mcmc', { isDefault: true })
     // Output
     .option('-o, --output <file>', 'Output Stockholm file for final history (default: stdout)')
     .option('--trace <file>', 'Write per-iteration trace to TSV file')
+    .option('--samples <file>', 'Write thinned post-burn-in sampled histories as a multi-record Stockholm trace (the posterior trace consumed by consensus-alignment / consensus-tree / posterior-predictive)')
     .option('--manifest <file>', 'Write a JSON run-manifest (CLI options + git SHA + tool version) suitable for `evolmoves rerun`')
 
     // MCMC parameters
     .option('-n, --iterations <n>', 'Number of MCMC iterations', '1000')
+    .option('--max-seconds <s>', 'Wall-clock cap in seconds; the chain stops early once exceeded (default: runner default of 1800)')
     .option('-s, --seed <n>', 'Random seed', '42')
     .option('-t, --thinning <n>', 'Record trace every N iterations', '10')
     .option('-b, --burn-in <n>', 'Discard first N iterations as burn-in (output uses post-burn-in state)', '0')
@@ -307,6 +308,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
         const modelPath = opts.model as string;
         const outputPath = opts.output as string | undefined;
         const tracePath = opts.trace as string | undefined;
+        const samplesPath = opts.samples as string | undefined;
+        const maxSeconds = opts.maxSeconds !== undefined ? parseFloat(opts.maxSeconds) : undefined;
         const manifestPath = opts.manifest as string | undefined;
         const iterations = parseInt(opts.iterations, 10);
         const seed = parseInt(opts.seed, 10);
@@ -464,6 +467,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             burnIn,
             logScaleBound: scaleBound,
             forwardMemoryBudget,
+            maxWallClockSeconds: maxSeconds,
             priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
         };
 
@@ -515,6 +519,19 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 );
             }
             traceStream.end();
+        }
+
+        // Write the posterior trace of sampled histories as multi-record
+        // Stockholm (each historyToStockholm record already ends in `//`).
+        // This is the input consumed by consensus-alignment / consensus-tree /
+        // posterior-predictive.  Honours --burn-in / --auto-burn-in (abCut).
+        if (samplesPath) {
+            const recs: string[] = [];
+            for (let i = abCut; i < result.sampledHistories.length; i++) {
+                recs.push(historyToStockholm(result.sampledHistories[i], alphabet));
+            }
+            fs.writeFileSync(samplesPath, recs.join(''));
+            if (!quiet) process.stderr.write(`Wrote ${recs.length} thinned samples to ${samplesPath}\n`);
         }
 
         const outputHistory = result.finalHistory;
@@ -686,7 +703,9 @@ function encodeWithGaps(s: string, alphabet: Alphabet, gapChar: string): {
     for (let k = 0; k < s.length; k++) {
         const c = s[k];
         if (c === gapChar || c === '.') continue;
-        const idx = alphabet.indexOf(c);
+        // Case-insensitive so conventionally-uppercase FASTA reads against the
+        // project's lowercase alphabets (e.g. BAliBASE input to `init`).
+        const idx = indexOfResidue(alphabet, c);
         if (idx < 0) throw new Error(`Symbol '${c}' not in alphabet ${alphabet.join('')}`);
         residues.push(idx);
         colMap.push(k);
@@ -888,28 +907,69 @@ program.command('consensus-alignment')
             const { history } = parseStockholm(stkPlusFooter, alphabet);
             return { history, msa: BuildMSA(history) };
         });
-        const msas = sampleMSAs.map(s => s.msa);
+        // The consensus is over the LEAF (observed) sequences only — internal
+        // ancestral sequences are resampled and share no common residue set.
+        // Residues are matched across samples by leaf NAME, not node index:
+        // parseNewick numbers leaves by their order in each record's tree
+        // string, so the same leaf gets different indices in different samples.
+        // Relabel every sampled column to a canonical per-name leaf id (index
+        // into the sorted leaf-name list) before MEA decoding.
+        const firstHistory = sampleMSAs[0].history;
+        const leafNodesOf = (h: History): Set<number> => {
+            const deg = new Map<number, number>();
+            for (const bk of h.tree) {
+                const [u, v] = parseBranch(bk);
+                deg.set(u, (deg.get(u) ?? 0) + 1);
+                deg.set(v, (deg.get(v) ?? 0) + 1);
+            }
+            return new Set(Array.from(GetTreeNodes(h.tree)).filter(n => (deg.get(n) ?? 0) <= 1));
+        };
+        const leafNames = Array.from(leafNodesOf(firstHistory))
+            .map(n => firstHistory.nodeName.nodeToName.get(n) ?? `Node${n}`)
+            .sort();
+        const canonId = new Map<string, number>();
+        leafNames.forEach((nm, i) => canonId.set(nm, i));
+        // Residue sequence per canonical leaf id (taken from the first sample;
+        // identical across samples since the leaves are the observed input).
+        const seqOfCanon: (ReturnType<typeof firstHistory.seqs.get>)[] = leafNames.map(() => undefined);
+        for (const n of leafNodesOf(firstHistory)) {
+            const nm = firstHistory.nodeName.nodeToName.get(n);
+            if (nm !== undefined && canonId.has(nm)) seqOfCanon[canonId.get(nm)!] = firstHistory.seqs.get(n);
+        }
+        const relabelToCanon = (s: { history: History; msa: ReturnType<typeof BuildMSA> }) => {
+            const node2canon = new Map<number, number>();
+            for (const n of leafNodesOf(s.history)) {
+                const nm = s.history.nodeName.nodeToName.get(n);
+                if (nm !== undefined && canonId.has(nm)) node2canon.set(n, canonId.get(nm)!);
+            }
+            return s.msa.map(c => {
+                const lc = new Map<number, number>();
+                for (const [n, p] of c.entries()) {
+                    const cid = node2canon.get(n);
+                    if (cid !== undefined) lc.set(cid, p);
+                }
+                return lc;
+            }).filter(c => c.size > 0);
+        };
+        const msas = sampleMSAs.map(relabelToCanon);
         const consensus: ConsensusResult = decodeMEA(msas);
         if (!quiet) {
-            process.stderr.write(`Consensus: ${consensus.consensus.length} columns, MEA score = ${consensus.meaScore.toFixed(4)}\n`);
+            process.stderr.write(`Consensus: ${consensus.consensus.length} columns over ${leafNames.length} leaves, MEA score = ${consensus.meaScore.toFixed(4)}\n`);
         }
-        // Render the consensus MSA as FASTA rows (one per leaf).
-        const firstHistory = sampleMSAs[0].history;
-        const leafNodeIds = Array.from(firstHistory.seqs.keys()).sort((a, b) => a - b);
+        // Render the consensus MSA as FASTA rows (one per leaf, by canonical id).
         const rows: { name: string; sequence: string }[] = [];
-        for (const node of leafNodeIds) {
-            const name = firstHistory.nodeName.nodeToName.get(node) ?? `Node${node}`;
+        for (let cid = 0; cid < leafNames.length; cid++) {
+            const seqIdx = seqOfCanon[cid];
             let seq = '';
             for (const col of consensus.consensus) {
-                const residues = ColumnResidues(col, firstHistory.seqs);
-                if (residues.has(node)) {
-                    const sym = residues.get(node)!;
-                    seq += alphabet[sym];
+                const p = col.get(cid);
+                if (p !== undefined && seqIdx && p < seqIdx.length) {
+                    seq += alphabet[seqIdx[p]];
                 } else {
                     seq += '-';
                 }
             }
-            rows.push({ name, sequence: seq });
+            rows.push({ name: leafNames[cid], sequence: seq });
         }
         const { fasta, tsv } = renderBaliPhyMAP({
             rows, reliabilities: consensus.columnReliabilities,
@@ -994,6 +1054,7 @@ program.command('score-msa')
     .requiredOption('-t, --test <msa>', 'Test alignment (FASTA or Stockholm)')
     .requiredOption('-r, --reference <msa>', 'Reference alignment (FASTA or Stockholm)')
     .option('--tsv', 'Emit a single tab-separated line (sps, precision, tcs, refPairs, testPairs, sharedPairs, refCols, matchedCols, nCommon) instead of the human-readable report')
+    .option('--core-blocks', 'Restrict scoring to BAliBASE core blocks: only reference residues whose character is upper-case (the reliable columns) are counted')
     .option('-q, --quiet', 'Suppress the taxon-overlap warnings')
     .action((opts) => {
         const quiet = !!opts.quiet;
@@ -1015,9 +1076,10 @@ program.command('score-msa')
             process.stderr.write(`Error: no sequences parsed from reference alignment: ${refPath}\n`);
             process.exit(1);
         }
+        const coreBlocksOnly = !!opts.coreBlocks;
         let score: ReturnType<typeof scoreMSA>;
         try {
-            score = scoreMSA(testRows, refRows);
+            score = scoreMSA(testRows, refRows, { coreBlocksOnly });
         } catch (e) {
             process.stderr.write(`Error: ${e instanceof Error ? e.message : String(e)}\n`);
             process.exit(1);
@@ -1043,6 +1105,7 @@ program.command('score-msa')
                     '\n');
             }
             process.stdout.write(
+                (coreBlocksOnly ? `scope:                      BAliBASE core blocks only (upper-case reference residues)\n` : '') +
                 `SPS (sum-of-pairs recall):  ${fmt(score.sps)}   (${score.sharedPairs}/${score.refPairs} reference residue-pairs recovered)\n` +
                 `precision (modeler):        ${fmt(score.precision)}   (${score.sharedPairs}/${score.testPairs} test residue-pairs correct)\n` +
                 `TCS (total-column score):   ${fmt(score.tcs)}   (${score.matchedCols}/${score.refCols} reference columns recovered)\n` +

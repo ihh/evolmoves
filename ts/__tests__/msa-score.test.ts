@@ -137,3 +137,27 @@ describe('scoreMSA — guards', () => {
         expect(s.sps).toBeCloseTo(1, 10);
     });
 });
+
+describe('scoreMSA — BAliBASE core blocks (coreBlocksOnly)', () => {
+    // Reference: M,K are core (upper-case, columns 0-1); the two t's are
+    // non-core (lower-case, columns 2-3).  The test recovers the core columns
+    // exactly but misaligns the non-core tail.
+    const ref = rows({ s1: 'MKtt', s2: 'MKtt' });
+    const test = rows({ s1: 'MKtt-', s2: 'MK-tt' });
+
+    it('full scoring counts all columns (2 of 4 recovered)', () => {
+        const s = scoreMSA(test, ref);
+        expect(s.refPairs).toBe(4);
+        expect(s.refCols).toBe(4);
+        expect(s.sps).toBeCloseTo(0.5, 10);
+        expect(s.tcs).toBeCloseTo(0.5, 10);
+    });
+
+    it('core-blocks scoring restricts to upper-case reference residues (core perfect)', () => {
+        const s = scoreMSA(test, ref, { coreBlocksOnly: true });
+        expect(s.refPairs).toBe(2);   // only the M,K columns
+        expect(s.refCols).toBe(2);
+        expect(s.sps).toBeCloseTo(1, 10);
+        expect(s.tcs).toBeCloseTo(1, 10);
+    });
+});
