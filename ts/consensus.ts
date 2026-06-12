@@ -411,7 +411,26 @@ export function decodeConsensus(dag: ColumnDAG): ConsensusResult {
  * @param samples The list of posterior-sampled MSAs
  * @returns The MEA consensus MSA, per-column reliability scores, and the MEA score
  */
-export function decodeMEA(samples: MSA[]): ConsensusResult {
+/**
+ * MEA objective.
+ *   - `'tcs'` (default): maximise expected TOTAL-COLUMN score — each column
+ *     scores its posterior frequency `P(C)` (expected column-correctness).
+ *   - `'sps'`: maximise (an approximation of) expected SUM-OF-PAIRS — scale each
+ *     column's posterior weight by its number of ungapped residue pairs
+ *     `C(r,2) = r(r-1)/2`, so dense columns (more aligned rows) count more.
+ *     This is the column-as-unit approximation `Σ_{pairs∈C} P(a~b) ≈ P(C)·C(r,2)`;
+ *     the exact form would weight each pair by its own co-alignment posterior
+ *     `P(a~b) ≥ P(C)`.
+ */
+export type MEAObjective = 'tcs' | 'sps';
+
+export function decodeMEA(samples: MSA[], objective: MEAObjective = 'tcs'): ConsensusResult {
   const dag = buildColumnDAG(samples);
+  if (objective === 'sps') {
+    for (const node of dag.nodes.values()) {
+      const r = node.column.size;            // ungapped rows in this column
+      node.weight *= (r * (r - 1)) / 2;      // × #pairs (0 for r<2, i.e. singletons)
+    }
+  }
   return decodeConsensus(dag);
 }
