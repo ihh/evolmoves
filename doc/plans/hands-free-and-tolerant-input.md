@@ -18,6 +18,15 @@ Status: **Commit 1 + Commit 2 landed** (2026-06-12).
   now injects degenerate residues: canonical |diff|=7e-6, degenerate |diff|=7e-6,
   both within tol — 2× RTX 2080 Ti, Dawn/Vulkan).  All three tiers numerically
   confirmed IUPAC-aware; no residual.
+- **Commit 3** — selectable ESS-stop metric.  Empirically, logL ESS is the wrong
+  auto-stop signal for MSA consensus: it decouples from alignment mixing in both
+  directions (a fast-logL/slow-alignment model like +Γ stops too early at the
+  sample floor; an identical-sequence delta posterior never equilibrates logL —
+  branch lengths relax toward 0 — so it never stops and burns the whole budget,
+  while the alignment is trivially fixed).  `MCMCConfig.essMetric:'logL'|'alignment'`
+  + `mcmc --ess-metric` (default `alignment` under `--auto`) makes the
+  `targetESS` stop track `alignmentTraceESS`, which is concordant with logL when
+  they agree (LG08) and correct when they diverge.
 
 Two independent threads requested together:
 

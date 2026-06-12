@@ -22,7 +22,7 @@ import { GetTreeNodes, Node, parseBranch, makeBranchKey, BranchKey, Tree, degree
 import { MSA } from './msa';
 import { TKF92Params, TKF92_SLOT_SPECS, tkf92ParamsFromState } from './tkf';
 import { branchLengthsStateSlot } from './tree-state';
-import { lugsailESS, vatsKnudsonRHat, autoBurnIn } from './diagnostics';
+import { lugsailESS, vatsKnudsonRHat, autoBurnIn, alignmentTraceESS } from './diagnostics';
 
 /**
  * F3.2 Stage C helper: take a (possibly undefined) proposedExtra from a
@@ -239,6 +239,11 @@ export interface MCMCDiagnosticSnapshot {
     burnIn: Integer;
     /** Lugsail ESS of the post-burn-in log-likelihood trace. */
     essLL: number;
+    /** Alignment-trace ESS of the post-burn-in sampled histories (NaN if not
+     *  computed — only evaluated when `essMetric === 'alignment'`). */
+    essAlignment: number;
+    /** Which ESS the `targetESS` stop is tracking this run. */
+    essMetric: 'logL' | 'alignment';
     /** Vats-Knudson R-hat of the post-burn-in log-likelihood trace. */
     rHatLL: number;
 }
@@ -430,6 +435,15 @@ export interface MCMCConfig {
     essCheckIntervalSamples?: Integer;
     /** Minimum recorded samples before the first ESS check fires.  Default 50. */
     essMinSamples?: Integer;
+    /** Which trace the `targetESS` stop tracks: `'logL'` (lugsail ESS of the
+     *  log-likelihood) or `'alignment'` (alignment-trace ESS of the sampled
+     *  histories).  For MSA-consensus work `'alignment'` is the right signal —
+     *  logL ESS can decouple from alignment mixing in both directions (a fast-
+     *  logL/slow-alignment model stops too early; an identical-sequence delta
+     *  posterior never equilibrates logL and never stops).  Default `'logL'`
+     *  (back-compatible); the CLI defaults `--auto` to `'alignment'`.
+     *  `'alignment'` requires `recordSampledHistories` (the default). */
+    essMetric?: 'logL' | 'alignment';
     /** Hands-free live-diagnostics callback, fired on the ESS-check cadence with
      *  a snapshot of the in-progress mixing state (for periodic printing). */
     onDiagnostic?: (snap: MCMCDiagnosticSnapshot) => void;
@@ -1453,10 +1467,11 @@ export async function runMCMC(
                 result.logPriorThinned.push(currentPrior);
                 if (recordSampled) result.sampledHistories.push(current);
 
-                // Hands-free: live auto-burn-in + ESS check on the recorded
-                // log-likelihood trace, on a coarse cadence so the per-iter
-                // overhead is negligible (lugsail ESS + Geweke sweep are O(n),
-                // amortised over `essCheckIntervalSamples` iterations).
+                // Hands-free: live auto-burn-in + ESS check on a coarse cadence
+                // so the per-iter overhead is negligible.  The `targetESS` stop
+                // tracks `essMetric`: logL (lugsail ESS) by default, or the
+                // alignment-trace ESS of the post-burn-in histories (the right
+                // signal for MSA-consensus runs — see MCMCConfig.essMetric).
                 if (config.targetESS !== undefined || config.onDiagnostic) {
                     const n = result.logLikelihoodThinned.length;
                     const cadence = config.essCheckIntervalSamples ?? 50;
@@ -1468,13 +1483,24 @@ export async function runMCMC(
                         const post = trace.slice(cut);
                         const essLL = post.length >= 8 ? lugsailESS([post]) : 0;
                         const rHatLL = post.length >= 8 ? vatsKnudsonRHat([post]) : NaN;
+                        const metric = config.essMetric ?? 'logL';
+                        // Alignment-trace ESS only when needed (it's the more
+                        // expensive estimate); maxLag-bounded so per-check cost
+                        // stays flat as the trace grows.
+                        let essAlignment = NaN;
+                        const histPost = recordSampled ? result.sampledHistories.slice(cut) : [];
+                        if ((metric === 'alignment' || config.onDiagnostic) && histPost.length >= 8) {
+                            essAlignment = alignmentTraceESS(histPost, { maxLag: 200 });
+                        }
+                        const essTarget = metric === 'alignment' ? essAlignment : essLL;
                         if (config.onDiagnostic) {
                             config.onDiagnostic({
                                 iter: iter + 1, samples: n, postBurnIn: post.length,
-                                burnIn: cut, essLL, rHatLL,
+                                burnIn: cut, essLL, essAlignment, essMetric: metric, rHatLL,
                             });
                         }
-                        if (config.targetESS !== undefined && essLL >= config.targetESS) {
+                        if (config.targetESS !== undefined && Number.isFinite(essTarget)
+                            && essTarget >= config.targetESS) {
                             result.stoppedReason = 'targetESS';
                             essStop = true;
                         }

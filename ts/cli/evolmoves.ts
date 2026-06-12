@@ -302,7 +302,8 @@ program.command('mcmc', { isDefault: true })
 
     // Hands-free ("autopilot") mode
     .option('--auto', 'Hands-free mode: enables --auto-burn-in, prints live mixing diagnostics during the run, and prints a full mixing report (ESS / R-hat / per-move acceptance / recommended thinning) at the end. Combine with --target-ess to stop automatically once mixed.')
-    .option('--target-ess <N>', 'Stop automatically once the post-burn-in log-likelihood ESS reaches N (upper-bounded by -n / --max-seconds). Implies --auto.')
+    .option('--target-ess <N>', 'Stop automatically once the post-burn-in ESS (see --ess-metric) reaches N (upper-bounded by -n / --max-seconds). Implies --auto.')
+    .option('--ess-metric <metric>', 'Which ESS --target-ess tracks: "alignment" (alignment-trace ESS — the right signal for MSA consensus; stops late enough when alignment mixes slowly and early enough on degenerate/near-identical posteriors) or "logL" (log-likelihood ESS). Default alignment.', 'alignment')
     .option('--diagnostic-interval <samples>', 'Cadence (in recorded samples) of live diagnostics + the ESS check in --auto mode', '50')
 
     // Input tolerance
@@ -370,6 +371,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // implies --auto-burn-in + the live/final mixing report.
         const targetESS = opts.targetEss !== undefined ? parseFloat(opts.targetEss) : undefined;
         const autoMode = !!opts.auto || targetESS !== undefined;
+        const essMetric: 'logL' | 'alignment' = opts.essMetric === 'logL' ? 'logL' : 'alignment';
         const diagnosticInterval = Math.max(8, parseInt(opts.diagnosticInterval, 10) || 50);
         const verbose = !!opts.verbose || autoMode;
         const autoBurn = !!opts.autoBurnIn || autoMode;
@@ -529,11 +531,15 @@ async function executeMcmcRun(opts: any): Promise<void> {
             priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
             // Hands-free: ESS-targeted auto-stop + live mixing diagnostics.
             targetESS: targetESS,
+            essMetric: autoMode ? essMetric : undefined,
             essCheckIntervalSamples: autoMode ? diagnosticInterval : undefined,
             onDiagnostic: autoMode && !quiet ? (s) => {
+                const tgt = s.essMetric === 'alignment' ? s.essAlignment : s.essLL;
                 process.stderr.write(
                     `  [autopilot] iter ${s.iter}  samples ${s.samples} ` +
-                    `(${s.postBurnIn} post-burn-in)  ESS(logL)=${s.essLL.toFixed(0)} ` +
+                    `(${s.postBurnIn} post-burn-in)  ` +
+                    `ESS(${s.essMetric})=${Number.isFinite(tgt) ? tgt.toFixed(0) : 'n/a'} ` +
+                    `[logL=${s.essLL.toFixed(0)}, aln=${Number.isFinite(s.essAlignment) ? s.essAlignment.toFixed(0) : 'n/a'}]  ` +
                     `R̂=${Number.isFinite(s.rHatLL) ? s.rHatLL.toFixed(3) : 'n/a'}` +
                     `${targetESS !== undefined ? `  target ${targetESS}` : ''}\n`
                 );
@@ -610,7 +616,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const finalLL = result.logLikelihoods[result.logLikelihoods.length - 1];
             process.stderr.write(`Final log-likelihood: ${finalLL?.toFixed(4) ?? 'N/A'}\n`);
             if (result.stoppedReason === 'targetESS') {
-                process.stderr.write(`Autopilot: stopped early — reached target ESS at iteration ${result.logLikelihoods.length}\n`);
+                process.stderr.write(`Autopilot: stopped early — reached target ESS(${essMetric})=${targetESS} at iteration ${result.logLikelihoods.length}\n`);
             } else if (result.wallClockHit) {
                 process.stderr.write('Note: chain exited early on wall-clock cap\n');
             }
@@ -664,8 +670,9 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 // (recommended thinning = stored-records / ESS).
                 if (autoMode) {
                     const postHist = result.sampledHistories.slice(abCut);
+                    let aESS = NaN;
                     if (postHist.length >= 8) {
-                        const aESS = alignmentTraceESS(postHist);
+                        aESS = alignmentTraceESS(postHist);
                         const tESS = topologyTraceESS(postHist);
                         process.stderr.write(`  ESS (alignment)    ${aESS.toFixed(1)}\n`);
                         process.stderr.write(`  ESS (topology)     ${tESS.toFixed(1)}\n`);
@@ -676,12 +683,17 @@ async function executeMcmcRun(opts: any): Promise<void> {
                                 ppSorted.map(([k, v]) => `${k}=${v.toFixed(0)}`).join(', ') + '\n');
                         }
                     }
-                    const essForThin = Math.max(1, Math.min(c.essLugsail, c.essGeyer));
+                    // Recommended thinning on the metric the run targeted.
+                    const useAln = essMetric === 'alignment' && Number.isFinite(aESS) && aESS > 0;
+                    const essForThin = useAln ? aESS : Math.max(1, Math.min(c.essLugsail, c.essGeyer));
                     const recThin = Math.max(1, Math.ceil((thinning * post.length) / essForThin));
                     process.stderr.write(
                         `  recommended thinning ≈ ${recThin} iters/independent-sample ` +
-                        `(current --thinning ${thinning}; decorrelation factor ${(post.length / essForThin).toFixed(1)}×)\n`);
-                    process.stderr.write(`  stop reason: ${result.stoppedReason}\n`);
+                        `(current --thinning ${thinning}; ${useAln ? 'alignment' : 'logL'} decorrelation factor ` +
+                        `${(post.length / essForThin).toFixed(1)}×)\n`);
+                    process.stderr.write(
+                        `  stop reason: ${result.stoppedReason}` +
+                        `${result.stoppedReason === 'targetESS' ? ` (target ESS(${essMetric})=${targetESS})` : ''}\n`);
                 }
                 process.stderr.write('\n');
             } else {
