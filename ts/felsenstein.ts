@@ -53,6 +53,11 @@ export type PrecomputedFelsensteinParams = {
  * to node relabelling, rotation, and the traversal root.  The caller owns one
  * cache per `Q` (e.g. one per `makeTKFLogLikelihood` closure); sharing a cache
  * across different rate matrices would be a correctness bug.
+ *
+ * Contract: this relies on `Q` being immutable after first use — see the
+ * "Immutability contract" note on {@link RateMatrix} in submat.ts.  A persistent
+ * cache instead keys explicitly on `paramsHash(Q)` (outer) → length (inner), so
+ * its correctness comes from the key rather than from the closure scope.
  */
 export type BranchExpCache = Map<number, math.Matrix>;
 
