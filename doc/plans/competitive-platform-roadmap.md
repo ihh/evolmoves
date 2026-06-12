@@ -141,7 +141,8 @@ Test count: 725 → 740 (15 new F1.6 tests).
 | F5.5 | Worked third-party plugin example (Ka/Ks) | ✗ | — |
 | F5.5 | Plugin author guide (one-page A–G reference) | ✓ | `doc/plugin-author-guide.md` (2026-06-11). |
 | F1.6 | Per-leaf annotation data plumbing (foundational subset) | ~ | Foundational landed 2026-06-11 (`9058462`): `History.leafAnnotations` field + `LEAF_ANNOTATION_SPECS` registry + `validateLeafAnnotations` + `loadLeafAnnotationsTSV` + `mergeLeafAnnotations`.  Deferred to plugin consumers: CLI flag wiring, Stockholm `#=GS` parser, Newick `[&kind=…]`, BEAST XML `<attr/>`/`<date/>`, manifest schema extension. |
-| F1.7 | Verifiable whole-DP-operation receipts | ✗ | New item 2026-06-11.  Scoped to TWO atomic operation kinds: (a) unbanded 2D SMIDE Pair HMM Forward + stochastic traceback with PSWM emissions including matrix exp; (b) Triad HMM traceback with stochastic null-state restoration.  Both are LaTeX-specified + deterministic given `(inputs, RNG)`.  Receipt = self-contained Machine Boss description of the operation + RNG state + full deterministic output + SHA-256 content hash + optional ed25519 signature.  Receipts ARE resumable snapshots (RNG state pins the rest of the trajectory).  Sampled at ~1/1024 cadence via RNG-derived predicate (top 10 bits zero) so receipt positions are reproducible across re-runs.  Verification = standalone tool runs MB on `receipt.mb_description` with `receipt.rng_state`, compares to `receipt.output`; runner has no MB linkage — just MB-format file writers.  **Verifiability is a strictly separate layer**, no production-code tangle beyond the predicate check + writer.  Unlocks distributed verifiable MCMC (volunteer compute, contributor credit) as a future workstream.  ~M-tier (3-5 PM).  Roadmap-only; not implemented. |
+| F1.7 | Verifiable whole-DP-operation receipts (via plugin) | ✗ | New item 2026-06-11.  Scoped to TWO atomic operation kinds: (a) unbanded 2D SMIDE Pair HMM Forward + stochastic traceback with PSWM emissions including matrix exp; (b) Triad HMM traceback with stochastic null-state restoration.  Both LaTeX-specified + deterministic given `(inputs, RNG)`.  Receipt = self-contained Machine Boss description + RNG state + full deterministic output + SHA-256 + optional ed25519 signature.  Receipts ARE resumable snapshots.  Sampled at ~1/1024 cadence via RNG-derived predicate.  Implementable as a **runner-observer plugin** (`@evolmoves/receipt-emitter`) via new F5.5 Extension H (`RunnerObserver` hook on the SMIDE + Triad kernels) — ~50 LOC core change for the dispatch surface, ~M-tier (3–5 PM) for the plugin itself.  Plugin is external to the engine; runner never imports Machine Boss; verification is a separate standalone tool.  Unlocks distributed verifiable MCMC (volunteer compute, contributor credit) as a future workstream.  Roadmap-only; not implemented. |
+| F5.5 ext H | RunnerObserver hook (atomic-operation dispatch) | ✗ | New item 2026-06-11.  Required by F1.7 receipt-emitter plugin; potentially useful for future profiling, telemetry, debug-tracing plugins.  ~50 LOC core change: `RunnerObserver` interface (separate from `LogTargetTerm` — observers don't contribute to the target, they listen), per-atomic-operation dispatch in the SMIDE + Triad kernels, `MCMCConfig.runnerObservers?` registration.  Zero overhead when no observers registered. |
 | F3.2 Phase 1 | Branch-length migration to canonical slot | ✓ | Landed 2026-06-11 (`611ebfd` → `125df75`, 4 commits).  Canonical `'tree.branchLengths'` slot via `branchLengthsFromState` factory; all operators (TS/BS/PG/PGA/NNI/NNIAlign/AS/AB/AN) write via `proposedExtra`; attachment-point logic factored.  Bit-identicality regression test (`branch-length-migration-bit-identical`) pins post-migration trajectory.  See `doc/migration-playbook.md` for the four-stage template (reusable for F2.6 seqLen migration). |
 | F3.2 Phase 2 | Time-tree representation (Mode 2) | ✗ | Deferred to alongside F3.1 tree priors + F3.4 relaxed clock.  `branchLengthsFromState` factory extension point + state-aware `proposeAttachmentPoint` seam are both in place. |
 | F6.1 | EvolPlans web dashboard (v1 → v2 → v3 tiered) | ✗ | Decision resolved 2026-06-11.  Three-tier roadmap: v1 BEAUti-faithful config-builder (~2000 LOC, M-tier); v2 in-browser launcher + live dashboard via WASM (+500 LOC, S-tier); v3 checkpoint-edit-resume (+1000 LOC, M-tier — marquee feature, no competing Bayesian phylo tool offers it).  Proposal: `doc/plans/evolplans-dashboard.md`.  Depends on F1.6 manifest schema extension + ≥3 plugin descriptors for v1; v2 needs F5.2 WASM engine (already shipped); v3 leverages F1.3 snapshot/resume + F5.5 extension F adaptation hook (both shipped). |
@@ -519,15 +520,75 @@ and the F1.7 receipt sidecar are the same kind of artifact at
 different cadences — receipts are micro-snapshots emitted via the
 RNG-predicate, with verifiability metadata attached.
 
-**Layering — strictly separate from production code.**  The
-receipt machinery is a verifiability layer that touches production
-code in only one place: the runner's per-operation
-"should I receipt?" check, which is a few lines reading the RNG
-state, plus the MB-description writer (per-op, mechanical, no
-MB linkage).  Everything downstream — verification, signing,
-storage, statistical audit, reputation, credit attribution —
-lives in separate tools that consume receipts as files.  The
-production MCMC chain is never aware of this layer.
+**Layering — implementable as a plugin via a new Extension H.**
+The whole receipt machinery sits outside the production runner via
+a new F5.5 framework extension: a **runner-observer hook**.  Brief
+sketch:
+
+```typescript
+// Extension H — runner-observer hook (separate plugin shape from
+// LogTargetTerm; observers don't contribute to the target, they
+// just listen).
+interface RunnerObserver {
+    name: string;
+    onAtomicOperationStart?(event: AtomicOperationStartEvent): void;
+    onAtomicOperationEnd?(event: AtomicOperationEndEvent): void;
+}
+
+interface AtomicOperationStartEvent {
+    opKind: 'smide-2d-forward-traceback' | 'triad-1d-restore-null';
+    inputs: {                          // everything needed to write the MB description
+        pswms?: PSWM[];                // for SMIDE; Felsenstein-derived
+        midAlphabetPath?: number[];    // for Triad
+        hmmParams: TKF92Params;
+        branchLength: Real | [Real, Real, Real];  // 1 for SMIDE, 3 for Triad
+    };
+    rngStateAtStart: SerializedRNGState;
+    iter: number;
+    dpIdInIter: number;
+}
+interface AtomicOperationEndEvent {
+    opKind: …;
+    output: { logForwardLikelihood, sampledStatePath, … };
+}
+```
+
+Runner contact surface (the *only* production-code change F1.7
+requires):
+
+```typescript
+// Inside SMIDE Forward+traceback kernel, Triad kernel:
+if (observers.length > 0) {
+    const ev = buildEvent(opKind, inputs, rng);
+    for (const obs of observers) obs.onAtomicOperationStart?.(ev);
+}
+// ... existing computation ...
+if (observers.length > 0) {
+    for (const obs of observers) obs.onAtomicOperationEnd?.(...);
+}
+```
+
+The receipt-emitting F1.7 plugin (`@evolmoves/receipt-emitter`)
+implements `RunnerObserver`, applies its own RNG-derived predicate,
+serialises events to MB-format text, writes the sidecar, optionally
+signs.  Everything F1.7-specific — predicate, MB writer, sidecar
+format, signing scheme, storage backend — lives in the external
+plugin package.  The runner never imports MB, never imports
+signature libraries, and is unaware whether any observer is
+recording anything.
+
+When no `RunnerObserver` is registered, the runner has one extra
+length-check per atomic operation (`if (observers.length > 0)`).
+Otherwise zero overhead.
+
+This is strictly cleaner than core-embedded receipts because:
+- Third parties can ship competing receipt-emitter plugins
+  (alternative MB-equivalent verifiers, alternative signature
+  schemes, alternative storage layers).
+- The F1.7 receipt-emitter plugin can be developed, tested, and
+  released independently of the EvolMoves engine.
+- The runner stays focused on chain dynamics; verifiability
+  ergonomics stay in the plugin.
 
 **Forward-looking — distributed verifiable MCMC.**  The signed,
 self-contained, content-addressable receipt unlocks a substantial
@@ -594,19 +655,32 @@ evolmoves verify-signature <receipt.json> [--known-keys <file>]
   transducers in `mb_description`) makes 1/1024 cadence the sweet
   spot.  Full-receipts mode is publication-only.
 
-**Effort.**  M (≈ 3–5 PM):
-- Receipt selection predicate (~20 LOC; in the per-operation runner
-  paths).
-- MB-description writers for the two operation kinds (~150 LOC;
-  mechanical serialisation of the TKF92 SMIDE + Triad transducers).
-- Receipt schema + zstd-compressed sidecar writer (~80 LOC).
-- Optional signature layer (~60 LOC; standard ed25519 + key-store).
-- Standalone `evolmoves verify` tool (~150 LOC).
-- Reference receipt-roundtrip test + reproducibility test (~50 LOC).
+**Effort.**  Two-part: ~½ PM in the core for Extension H, then ~M
+(3–5 PM) for the receipt-emitter plugin itself.  Plugin work is
+external to the EvolMoves engine.
 
-**Dependencies.**  Machine Boss installation (already used by
-`experiments/oracle/`).  No EvolMoves runtime dependency on Machine
-Boss — the runner only writes MB-format files, never executes them.
+- **Core (Extension H — runner observer hook).**  ~50 LOC:
+  `RunnerObserver` interface in `ts/priors.ts` (or a new
+  `ts/observers.ts`); per-atomic-operation dispatch in the SMIDE
+  + Triad kernels; `MCMCConfig.runnerObservers?: RunnerObserver[]`
+  registration.  Mechanical; no chain-dynamics impact.
+
+- **Plugin (`@evolmoves/receipt-emitter`).**
+  - Receipt selection predicate via RNG state inspection (~20 LOC).
+  - MB-description writers for the two operation kinds
+    (~150 LOC; mechanical serialisation of TKF92 SMIDE + Triad
+    transducers per machineboss.org text format).
+  - Receipt schema + zstd-compressed sidecar writer (~80 LOC).
+  - Optional ed25519 signature layer (~60 LOC).
+  - Standalone `evolmoves verify` tool (`@evolmoves/receipt-verifier`
+    or part of the same package) — runs MB on each receipt,
+    compares output bit-exactly (~150 LOC).
+  - Reference roundtrip + reproducibility tests (~50 LOC).
+
+**Dependencies.**  Machine Boss installation for the verifier tool
+(already used by `experiments/oracle/`).  The EvolMoves engine has
+no runtime MB dependency — the receipt-emitter plugin only writes
+MB-format files; only the verifier tool executes MB.
 
 **Status.**  Roadmap-only.  Not implemented.
 
