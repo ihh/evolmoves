@@ -4684,6 +4684,64 @@ pairwise alignment derived from the MSA.  The MCMC kernel of
 
 
 
+\section{Maximum-expected-accuracy consensus alignment from a posterior sample}
+\seclabel{mea}
+
+The kernel of the main body returns a sample $\msa_1,\ldots,\msa_K$ of
+multiple alignments from the marginal posterior $\prob{\msa \mid \seq}$ (one
+$\msa_k=\buildmsa(\history_k)$ per post-burn-in, thinned trace entry, restricted
+to the $\nseqs$ leaf rows).  For scoring against a reference, and for any
+downstream consumer needing a single representative alignment, we summarise the
+sample by a \emph{maximum-expected-accuracy} (MEA) consensus rather than an
+arbitrary point estimate such as the maximum-a-posteriori sampled $\msa$: the
+MAP sample does not in general optimise expected agreement with the posterior,
+whereas the MEA decode does.  This is the column-DAG decoder of
+\cite{HermanEtAl2015}, whose two-row reduction is the pairwise
+posterior-decoding alignment of \cite{Durbin98}.
+
+\paragraph{Column DAG.}
+Identify a column $C$ with the set of $(\mbox{row},\mbox{position})$ pairs it
+aligns; two columns are equivalent iff these sets are equal.  Deduplicate the
+columns of $\msa_1,\ldots,\msa_K$ into the set ${\cal C}$ of distinct columns and
+give each $C\in{\cal C}$ the posterior weight
+\[
+  w(C)=\frac1K\sum_{k=1}^{K}\bigl[\,C\in\msa_k\,\bigr]\in[0,1],
+\]
+the fraction of samples containing an equivalent column ($[\cdot]$ is the Iverson
+bracket).  For each $\msa_k=(C_1,\ldots,C_n)$ add directed edges
+$\textsc{source}\to C_1$, $C_i\to C_{i+1}$, $C_n\to\textsc{sink}$ (parallel edges
+merged).  A $\textsc{source}\rightsquigarrow\textsc{sink}$ walk consuming each
+residue of each row exactly once is precisely a valid consensus MSA.
+
+\paragraph{Two objectives.}
+We decode the walk $\pi$ maximising $\sum_{C\in\pi}v(C)$, for one of two
+per-column values matched to the two standard MSA accuracy metrics:
+\[
+  v_{\mathrm{TCS}}(C)=w(C),\qquad
+  v_{\mathrm{SPS}}(C)=w(C)\,\binom{r(C)}{2},
+\]
+$r(C)=|C|$ being the number of ungapped rows in $C$.  The total-column value
+scores each column by its posterior frequency, maximising the expected number of
+recovered columns; the sum-of-pairs value additionally weights a column by its
+number of aligned residue \emph{pairs}, so denser columns count proportionally
+more, maximising the expected number of recovered residue pairs.  The latter is
+the column-as-unit approximation
+$\sum_{\{a,b\}\subseteq C}\prob{a\sim b}\approx w(C)\binom{r(C)}{2}$, assigning
+every pair in $C$ the column's own frequency; the exact form weights each pair by
+its marginal co-alignment posterior $\prob{a\sim b}\ge w(C)$.
+
+\paragraph{Decoding.}
+The DAG is not a partial order on columns — the same residue may occupy
+different columns in different samples — so we solve the equivalent
+longest-weighted path on the \emph{frontier lattice} whose states are the
+per-row consumed-residue counts $(\len_1,\ldots,\len_\nseqs)$: placing a column
+advances the counts of its member rows by one, and the reachable frontiers are
+exactly those induced by the observed columns.  The decode returns the consensus
+MSA together with the per-column reliabilities $w(C)$ (a posterior confidence in
+$[0,1]$ under the TCS objective; under SPS the reported per-column weight is
+$v_{\mathrm{SPS}}$, no longer bounded by $1$).
+
+
 \section{Coevolutionary column clustering — cap-2 approximation to the TKF-DP}
 \seclabel{tkfdp}
 
