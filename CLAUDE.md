@@ -311,6 +311,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | **Prune-graft-align / SPRA** (sec "Subtree prune and regraft with alignment", Alg prunegraftalign) | `\prunegraftalign` | `mcmc.ts`: `PruneGraftAlign()` |
 | **Prune-graft / SPR** (sec "Subtree prune and regraft without alignment", Alg prunegraft) | `\prunegraft` | `mcmc.ts`: `PruneGraft()` |
 | **Target likelihood** (sec "The likelihood function") | `\targetdistribution` | `mcmc.ts`: `makeTKFLogLikelihood()` → `TargetLogLikelihood` |
+| **MEA consensus alignment** (Appendix, `\secref{mea}`) | (column-DAG decoder; TCS/SPS objectives) | `consensus.ts`: `decodeMEA(samples, objective)`, `MEAObjective` |
 
 ### Key LaTeX Macros (Non-Obvious)
 
