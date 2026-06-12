@@ -506,4 +506,21 @@ describe('hands-free (autopilot) mode', () => {
         expect(result.stoppedReason).toBe('iterations');
         expect(result.logLikelihoods.length).toBe(8);
     });
+
+    it('targetESS with essMetric=alignment stops early + reports alignment ESS', async () => {
+        const snaps: any[] = [];
+        const config = makeConfig({
+            numIterations: 1000, thinning: 1,
+            targetESS: 0, essMetric: 'alignment',
+            essCheckIntervalSamples: 20, essMinSamples: 20,
+            onDiagnostic: (s) => snaps.push(s),
+        });
+        const result = await runMCMC(makeTestHistory(), config);
+        expect(result.stoppedReason).toBe('targetESS');          // alignment ESS ≥ 0 ⇒ stops at first check
+        expect(result.logLikelihoods.length).toBeLessThan(1000);
+        expect(snaps.length).toBeGreaterThan(0);
+        const last = snaps[snaps.length - 1];
+        expect(last.essMetric).toBe('alignment');
+        expect(Number.isFinite(last.essAlignment)).toBe(true);
+    });
 });
