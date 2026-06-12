@@ -1,10 +1,22 @@
 # Plan: Hands-free MCMC + tolerant input tidying
 
-Status: **Commit 1 landed** (2026-06-12) — Thread A (hands-free) + Thread B
-(tolerant input, TS-correct) shipped and fast-suite green (788 tests); degenerate
-runs route Felsenstein to the TS reference.  **Commit 2 pending**: three-tier
-index→multi-one-hot-table kernel (Rust + WGSL + `build:wasm` + parity), then drop
-the `setForceTsFallback`-on-degenerate route.
+Status: **Commit 1 + Commit 2 landed** (2026-06-12).
+
+- **Commit 1** — Thread A (hands-free) + Thread B (tolerant input, TS-correct);
+  fast-suite green.
+- **Commit 2** — three-tier IUPAC-aware Felsenstein: an obs→augmented CSR table
+  (built from `buildObservationMap`, the shared source of truth) replaces the
+  kernels' computed block replication.  Rust kernel (`reset_for_column` +
+  `FelsensteinParams.obs_to_aug_*` + the two batch `wasm_api` exports) +
+  `build:wasm`; the WASM `WasmModule` interface + marshalling pass the table; the
+  WGSL dispatcher's host-side leaf-init uses the same `obsMap`.  The
+  `setForceTsFallback`-on-degenerate route is removed (now `noteDegenerate`, just
+  informational).  Validated: full suite **bit-identical** for canonical residues
+  (the table == legacy expansion), and **WASM ≡ TS** on degenerate input
+  (`_diag_wasm_degenerate_parity.test.ts`: root PSWM + full LL; −979.8950 both
+  ways).  WGSL leaf-init is host-side TS using the same validated `obsMap` (low
+  risk); the GPU `run-felsenstein-parity` script should be extended with a
+  degenerate column + run on a GPU box to confirm numerically — the only residual.
 
 Two independent threads requested together:
 

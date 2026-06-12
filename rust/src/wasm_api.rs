@@ -379,6 +379,8 @@ pub fn felsenstein_column_log_prob(
         log_branch_matrix_per_child,
         log_pi: log_pi.to_vec(),
         n_nodes,
+        obs_to_aug_offsets: vec![],     // single-column fixture path: legacy (no degenerate input)
+        obs_to_aug_flat: vec![],
     };
     let leaf_residues: Vec<(u32, u8)> = leaf_residue_nodes
         .iter()
@@ -432,6 +434,12 @@ pub fn felsenstein_batch_columns_log_prob(
     // `SubtreeRoot(ColumnNodes(col), root, tree)`).  Required because
     // the chain's nominal root may not be in every column.
     column_subtree_roots: &[u32],
+    // IUPAC observation-expansion table (CSR), shared with the TS reference
+    // (`buildObservationMap`): for observed symbol `o`, the leaf lights up
+    // `obs_to_aug_flat[obs_to_aug_offsets[o]..offsets[o+1]]`.  Empty ⇒ legacy
+    // `{obs, obs+block_size, …}` block replication.
+    obs_to_aug_offsets: &[u32],
+    obs_to_aug_flat: &[u32],
     alphabet_size: usize,
     block_size: usize,
     n_nodes: usize,
@@ -475,6 +483,8 @@ pub fn felsenstein_batch_columns_log_prob(
         log_branch_matrix_per_child,
         log_pi: log_pi.to_vec(),
         n_nodes,
+        obs_to_aug_offsets: obs_to_aug_offsets.to_vec(),
+        obs_to_aug_flat: obs_to_aug_flat.to_vec(),
     };
     let mut scratch = FelsensteinScratch::new(n_nodes, alphabet_size);
     let mut out = Vec::with_capacity(n_columns);
@@ -519,6 +529,12 @@ pub fn felsenstein_batch_columns_log_profile(
     column_leaf_residue_nodes_flat: &[u32],
     column_leaf_residue_obs_flat: &[u8],
     column_subtree_roots: &[u32],
+    // IUPAC observation-expansion table (CSR), shared with the TS reference
+    // (`buildObservationMap`): for observed symbol `o`, the leaf lights up
+    // `obs_to_aug_flat[obs_to_aug_offsets[o]..offsets[o+1]]`.  Empty ⇒ legacy
+    // `{obs, obs+block_size, …}` block replication.
+    obs_to_aug_offsets: &[u32],
+    obs_to_aug_flat: &[u32],
     alphabet_size: usize,
     block_size: usize,
     n_nodes: usize,
@@ -556,6 +572,8 @@ pub fn felsenstein_batch_columns_log_profile(
         log_branch_matrix_per_child,
         log_pi: log_pi.to_vec(),
         n_nodes,
+        obs_to_aug_offsets: obs_to_aug_offsets.to_vec(),
+        obs_to_aug_flat: obs_to_aug_flat.to_vec(),
     };
     let mut scratch = FelsensteinScratch::new(n_nodes, alphabet_size);
     let mut out = vec![0.0; n_columns * alphabet_size];

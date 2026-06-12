@@ -117,6 +117,8 @@ fn run_one(name: &str) {
         log_branch_matrix_per_child,
         log_pi: fx.inputs.log_pi,
         n_nodes,
+        obs_to_aug_offsets: vec![],
+        obs_to_aug_flat: vec![],
     };
     let leaf_residues: Vec<(u32, u8)> = fx
         .inputs

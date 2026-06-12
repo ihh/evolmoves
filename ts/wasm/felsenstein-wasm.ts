@@ -25,6 +25,7 @@ import {
     PrecomputedFelsensteinParams,
     precomputeFelsensteinParams,
     ColumnLogProb,
+    buildObservationMap,
 } from '../felsenstein';
 import { Tree, BranchLengthMap, Node, makeBranchKey, SubtreeRoot } from '../tree';
 import { ColumnNodes } from '../msa';
@@ -49,6 +50,8 @@ interface WasmModule {
         column_leaf_residue_nodes_flat: Uint32Array,
         column_leaf_residue_obs_flat: Uint8Array,
         column_subtree_roots: Uint32Array,
+        obs_to_aug_offsets: Uint32Array,
+        obs_to_aug_flat: Uint32Array,
         alphabet_size: number,
         block_size: number,
         n_nodes: number,
@@ -66,6 +69,8 @@ interface WasmModule {
         column_leaf_residue_nodes_flat: Uint32Array,
         column_leaf_residue_obs_flat: Uint8Array,
         column_subtree_roots: Uint32Array,
+        obs_to_aug_offsets: Uint32Array,
+        obs_to_aug_flat: Uint32Array,
         alphabet_size: number,
         block_size: number,
         n_nodes: number,
@@ -101,6 +106,28 @@ export function setForceTsFallback(v: boolean): void {
 
 export function wasmAvailable(): boolean {
     return !forceTsFallback && tryLoadWasm() !== null;
+}
+
+/** Build the IUPAC observation-expansion table (CSR) for the WASM Felsenstein
+ *  kernels from the SAME `buildObservationMap` the TS reference uses, so all
+ *  three tiers share one source of truth.  For observed symbol `o`,
+ *  `flat[offsets[o]..offsets[o+1]]` is the set of augmented states it lights up
+ *  (site-class replicates + IUPAC degeneracy).  Empty would mean "legacy block
+ *  replication"; we always pass the real table (it equals the legacy expansion
+ *  for canonical residues, so non-degenerate runs stay bit-identical). */
+function obsExpansionTableCSR(rateMatrix: RateMatrix): { offsets: Uint32Array; flat: Uint32Array } {
+    const map = buildObservationMap(rateMatrix.getAlphabetMapping());
+    let maxObs = 0;
+    for (const k of map.keys()) if (k > maxObs) maxObs = k;
+    const offsets = new Uint32Array(maxObs + 2);
+    const flatArr: number[] = [];
+    for (let o = 0; o <= maxObs; o++) {
+        offsets[o] = flatArr.length;
+        const augs = map.get(o);
+        if (augs) for (const a of augs) flatArr.push(a);
+    }
+    offsets[maxObs + 1] = flatArr.length;
+    return { offsets, flat: Uint32Array.from(flatArr) };
 }
 
 /**
@@ -243,6 +270,7 @@ export function felsensteinMSALogLikelihood(
     }
 
 
+    const obsTable = obsExpansionTableCSR(rateMatrix);
     const out = mod.felsenstein_batch_columns_log_prob(
         logPi,
         logBranchMatrices,
@@ -255,6 +283,8 @@ export function felsensteinMSALogLikelihood(
         leafNodesFlat,
         leafObsFlat,
         colSubtreeRoots,
+        obsTable.offsets,
+        obsTable.flat,
         alphabetSize,
         blockSize,
         nNodes,
@@ -391,6 +421,7 @@ export function felsensteinMSALogProfile(
         colSubtreeRoots[c] = root;
     }
 
+    const obsTable = obsExpansionTableCSR(rateMatrix);
     const out = mod.felsenstein_batch_columns_log_profile(
         logPi,
         logBranchMatrices,
@@ -403,6 +434,8 @@ export function felsensteinMSALogProfile(
         leafNodesFlat,
         leafObsFlat,
         colSubtreeRoots,
+        obsTable.offsets,
+        obsTable.flat,
         alphabetSize,
         blockSize,
         nNodes,
