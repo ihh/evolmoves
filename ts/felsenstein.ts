@@ -47,29 +47,49 @@ export type PrecomputedFelsensteinParams = {
 };
 
 /**
+ * Cache of elementwise-log branch matrix-exponentials `log exp(Q·ℓ)`, keyed by
+ * branch LENGTH ℓ.  `exp(Q·ℓ)` is a pure function of `(ℓ, Q)`, so for a fixed
+ * rate matrix `Q` the length alone is a complete, node-id-free key — invariant
+ * to node relabelling, rotation, and the traversal root.  The caller owns one
+ * cache per `Q` (e.g. one per `makeTKFLogLikelihood` closure); sharing a cache
+ * across different rate matrices would be a correctness bug.
+ */
+export type BranchExpCache = Map<number, math.Matrix>;
+
+/**
  * Precomputes matrix exponentials and other data structures for the Felsenstein algorithm.
- * 
+ *
  * This function performs the expensive computations that can be reused across multiple
  * likelihood calculations, including matrix exponentiation for all branches and
  * various tree traversal orderings.
- * 
+ *
  * @param rateMatrix The substitution rate matrix
  * @param branchLengths Map from branches to their lengths
  * @param tree The phylogenetic tree
  * @param root The root node
+ * @param branchExpCache Optional length-keyed cache of `log exp(Q·ℓ)` (see
+ *   {@link BranchExpCache}).  When supplied, per-branch exponentials are reused
+ *   across calls that share the same `Q` — the O(A^3) cost that dominates this
+ *   function.  The remaining scaffolding (postorder, parent/child maps) is
+ *   always rebuilt from `tree`/`root`, so the result tracks the live node ids.
  * @returns Precomputed parameters for the Felsenstein algorithm
  */
 export function precomputeFelsensteinParams(
   rateMatrix: RateMatrix,
   branchLengths: BranchLengthMap,
   tree: Tree,
-  root: Node
+  root: Node,
+  branchExpCache?: BranchExpCache,
 ): PrecomputedFelsensteinParams {
   const branchMatrixLogExponentials = new Map<BranchKey, math.Matrix>();
 
   for (const [branchKey, length] of branchLengths.entries()) {
-    const matrix = rateMatrix.exp(length);
-    const logMatrix = math.map(matrix, (value) => Util.log(value)) as math.Matrix;
+    let logMatrix = branchExpCache?.get(length);
+    if (logMatrix === undefined) {
+      const matrix = rateMatrix.exp(length);
+      logMatrix = math.map(matrix, (value) => Util.log(value)) as math.Matrix;
+      branchExpCache?.set(length, logMatrix);
+    }
     branchMatrixLogExponentials.set(branchKey, logMatrix);
   }
 
@@ -296,9 +316,16 @@ export function logHistoryRootPSWM(
   if (history.tree.size === 0 && history.seqs.has(root)) {
     const seq = history.seqs.get(root)!;
     const alphabetSize = rateMatrix.getSize();
+    // Encode each observed residue as a MULTI-one-hot over every augmented state
+    // that observes it (the K rate-category copies for +Γ, etc.), mirroring the
+    // leaf encoding in computeFelsensteinMatrix.  The previous `row[symIdx]=0`
+    // set only the rate-0 copy and dropped the other K-1 categories: a one-hot
+    // that silently diverged from the real Felsenstein on any augmented (K>1)
+    // alphabet, breaking the alignBranch/AlignNodes proposal vs. target identity.
+    const inverted = invertObservedSym(rateMatrix.getAlphabetMapping().observedSym, alphabetSize);
     return seq.map(symIdx => {
       const row = Array(alphabetSize).fill(-Infinity);
-      row[symIdx] = 0;  // log(1) = 0 for the observed residue
+      for (const aug of inverted.get(symIdx) ?? [symIdx]) row[aug] = 0;  // log(1)
       return row;
     });
   }

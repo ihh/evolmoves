@@ -22,6 +22,15 @@
  * the output into the file).  The golden is captured PRE-migration; the
  * refactor must reproduce it exactly.
  *
+ * REGENERATED 2026-06-12: the prefels-cache root-orientation bug (see
+ * ts/__tests__/prefels-cache-consistency.test.ts and ts/mcmc.ts
+ * `makeTKFLogLikelihood`) was corrupting the target likelihood on same-tree/
+ * different-root cache collisions — so the PREVIOUS golden enshrined corrupted
+ * logHRs (first diverging at iter 16, a treeScale move: correct logHR ≈ 0 vs the
+ * buggy golden's ≈ 3.07).  The fix makes the cache return exactly the uncached
+ * (always-correct) value, verified bit-identical to a `EVOLMOVES_DISABLE_PREFELS_CACHE=1`
+ * run; this golden was recaptured from that corrected trajectory.
+ *
  * Underscore-omitted from the filename per CLAUDE.md convention: this is
  * a *fast* suite regression, not a stat test — it must run every commit.
  */

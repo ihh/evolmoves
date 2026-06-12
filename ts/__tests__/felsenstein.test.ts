@@ -1,8 +1,10 @@
-import { precomputeFelsensteinParams, computeFelsensteinMatrix, logRootProfile, ColumnLogProb } from '../felsenstein';
-import { BuildMSA, parseStockholm } from '../history';
+import { precomputeFelsensteinParams, computeFelsensteinMatrix, logRootProfile, ColumnLogProb, logHistoryRootPSWM } from '../felsenstein';
+import { BuildMSA, parseStockholm, History } from '../history';
 import { DenseRateMatrix, BlockyRateMatrix, denseRateMatrixFromJSON } from '../submat';
-import { BranchLengthMap, makeBranchKey, Tree } from '../tree';
-import { createDummyAlphabetMapping, NodeSymMap } from '../sequence';
+import { BranchKey, BranchLengthMap, makeBranchKey, Node, Tree } from '../tree';
+import { createDummyAlphabetMapping, NodeSymMap, invertObservedSym } from '../sequence';
+import { tkf92ParamsFromState } from '../tkf';
+import { StateSlot } from '../priors';
 import { MSAColumn } from '../msa';
 import { Util, logSumExp } from '../mathutil';
 import { historyToCigarTree } from '../cigartree';
@@ -371,5 +373,57 @@ test('BlockyRateMatrix C=2: WASM batched Felsenstein matches the TS fallback (lo
       expect(Number.isFinite(a)).toBe(Number.isFinite(b));
       if (Number.isFinite(a)) expect(b).toBeCloseTo(a, 9);
     }
+  }
+});
+// Regression for the single-node fast path in logHistoryRootPSWM (bug #1,
+// 2026-06-12).  For an augmented (+Γ, K>1) alphabet, the observed residue must
+// be encoded MULTI-one-hot over every augmented state that observes it (the K
+// rate-category copies), mirroring the leaf encoding in
+// computeFelsensteinMatrix.  The previous `row[symIdx]=0` set only the rate-0
+// copy, silently diverging from the real Felsenstein on +Γ and breaking the
+// alignBranch/AlignNodes proposal-vs-target identity.
+test('logHistoryRootPSWM single-node fast path is multi-one-hot under +Γ', () => {
+  // 4-symbol base with a non-uniform Q, then a K=2 discrete-gamma mixture →
+  // augmented alphabet of size 8 (two contiguous rate-category blocks).
+  const alphabet = ['A', 'C', 'G', 'T'];
+  const base = new DenseRateMatrix(createDummyAlphabetMapping(alphabet));
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (i !== j) base.setRate(i, j, 0.1 + 0.01 * (i + j));
+  base.setNegativeDiagonal();
+  const params = tkf92ParamsFromState(
+    new Map<string, StateSlot>([
+      ['rates.gammaAlpha', { kind: 'RealArray', value: [0.7] }],
+      ['rates.gammaK', { kind: 'RealArray', value: [2] }],
+    ]),
+    { sub: base, indel: { lambda: 0.5, mu: 0.6, r: 0.5 } });
+  const Q = params.sub;
+  const A = Q.getSize();
+  expect(A).toBe(8); // 4 observed × K=2 rate classes
+
+  const inverted = invertObservedSym(Q.getAlphabetMapping().observedSym, A);
+  // Sanity: gamma genuinely makes each observed residue multi-one-hot (K copies).
+  expect(inverted.get(0)!.length).toBe(2);
+
+  const root: Node = 0;
+  const seq = [0, 2, 3]; // observed residues A, G, T
+  const history = {
+    tree: new Set<BranchKey>(),
+    seqs: new Map<Node, number[]>([[root, seq]]),
+    pairwise: new Map(),
+    branchLength: new Map(),
+    nodeName: { nodeToName: new Map(), nameToNode: new Map() },
+    seqLen: new Map<Node, number>([[root, seq.length]]),
+  } as unknown as History;
+
+  const profile = logHistoryRootPSWM(history, root, Q);
+  expect(profile.length).toBe(seq.length);
+  for (let i = 0; i < seq.length; i++) {
+    const augStates = new Set(inverted.get(seq[i]) ?? [seq[i]]);
+    // Each augmented copy of the observed residue is log(1)=0; everything else −∞.
+    let finiteCount = 0;
+    for (let a = 0; a < A; a++) {
+      if (augStates.has(a)) { expect(profile[i][a]).toBe(0); finiteCount++; }
+      else expect(profile[i][a]).toBe(-Infinity);
+    }
+    expect(finiteCount).toBe(2); // multi-one-hot, not one-hot
   }
 });
