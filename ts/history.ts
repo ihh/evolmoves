@@ -310,7 +310,8 @@ export function parseNewickAndFasta(
   newickFormatString: string,
   fastaFormatString: string,
   alphabet: Alphabet,
-  gapChar: string = '-'
+  gapChar: string = '-',
+  decodeChar?: (c: string) => number,
 ): { history: History, msa: MSA } {
   // Parse the FASTA file into a map of Node names to alignment rows
   const rowMap = new Map<string, string>();
@@ -323,7 +324,7 @@ export function parseNewickAndFasta(
       rowMap.set(currentName, (rowMap.get(currentName) || '') + line.trim());
     }
   }
-  return parseTreeAndMSA(newickFormatString, rowMap, alphabet, gapChar);
+  return parseTreeAndMSA(newickFormatString, rowMap, alphabet, gapChar, decodeChar);
 }
 
 /**
@@ -363,7 +364,8 @@ export function parseTreeAndMSA(
   newick: string,
   rowMap: Map<string, string>,
   alphabet: Alphabet,
-  gapChar: string = '-'
+  gapChar: string = '-',
+  decodeChar?: (c: string) => number,
 ): { history: History, msa: MSA } {
   // Parse the Newick tree
   const { tree, branchLengths, nodeNames } = parseNewick(newick);
@@ -383,7 +385,7 @@ export function parseTreeAndMSA(
     }
   }
   // Parse MSA and sequences
-  const { msa, seqs } = parseMSA(nodeRows, alphabet, gapChar);
+  const { msa, seqs } = parseMSA(nodeRows, alphabet, gapChar, decodeChar);
   // Build pairwise map for all branches in the tree
   const pairwise = GetPairwiseAlignmentMap(msa, tree);
   const seqLen = MSALengths(msa);
@@ -406,7 +408,8 @@ export function parseTreeAndMSA(
 export function parseStockholm(
   stockholmFormatString: string,
   alphabet: Alphabet,
-  gapChar: string = '-'
+  gapChar: string = '-',
+  decodeChar?: (c: string) => number,
 ): { history: History, msa: MSA } {
   // Extract the tree and alignment parts from the Stockholm file
   // First the tree
@@ -424,14 +427,18 @@ export function parseStockholm(
   const rowMap = new Map<string, string>();
   for (const line of lines) {
     if (/^\s*#/ .test(line) || /^\s*$/.test(line) || line.startsWith('//')) continue;
-    const m = line.match(/^(\S+)\s+([A-Za-z*-]+)/);
+    // Residues = everything non-whitespace after the name, so the tolerant
+    // decoder (not this regex) decides what each character means — otherwise
+    // an exotic character (e.g. a digit or punctuation) would silently truncate
+    // the row instead of being wildcarded (lenient) or rejected (strict).
+    const m = line.match(/^(\S+)\s+(\S+)/);
     if (m) {
       const name = m[1];
       const seq = m[2];
       rowMap.set(name, (rowMap.get(name) || '') + seq);
     }
   }
-  return parseTreeAndMSA(newick, rowMap, alphabet, gapChar);
+  return parseTreeAndMSA(newick, rowMap, alphabet, gapChar, decodeChar);
 }
 
 /**

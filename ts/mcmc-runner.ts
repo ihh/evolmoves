@@ -22,6 +22,7 @@ import { GetTreeNodes, Node, parseBranch, makeBranchKey, BranchKey, Tree, degree
 import { MSA } from './msa';
 import { TKF92Params, TKF92_SLOT_SPECS, tkf92ParamsFromState } from './tkf';
 import { branchLengthsStateSlot } from './tree-state';
+import { lugsailESS, vatsKnudsonRHat, autoBurnIn } from './diagnostics';
 
 /**
  * F3.2 Stage C helper: take a (possibly undefined) proposedExtra from a
@@ -225,6 +226,23 @@ export type MoveType =
      *  + `perIterMoveType` use. */
     | 'termOperator';
 
+/** Snapshot of in-progress mixing state, handed to `MCMCConfig.onDiagnostic`
+ *  on the ESS-check cadence (hands-free mode). */
+export interface MCMCDiagnosticSnapshot {
+    /** Iterations elapsed. */
+    iter: Integer;
+    /** Recorded (thinned, post-fixed-burn-in) samples so far. */
+    samples: Integer;
+    /** Samples remaining after the live auto-burn-in cut. */
+    postBurnIn: Integer;
+    /** Live auto-burn-in cut (records discarded as not-yet-stationary). */
+    burnIn: Integer;
+    /** Lugsail ESS of the post-burn-in log-likelihood trace. */
+    essLL: number;
+    /** Vats-Knudson R-hat of the post-burn-in log-likelihood trace. */
+    rHatLL: number;
+}
+
 export interface MCMCConfig {
     /** RNG seed. */
     seed: number;
@@ -401,6 +419,20 @@ export interface MCMCConfig {
      *  parity).  Receives the iter index, the chosen move type, and the current
      *  history.  May throw to abort the chain (the error-snapshot path). */
     onIterStart?: (iter: Integer, moveType: MoveType, current: History) => void;
+    /** Hands-free mode: ESS-targeted auto-stop.  When set, the runner computes
+     *  a live auto-burn-in cut + lugsail ESS on the recorded log-likelihood
+     *  trace every `essCheckIntervalSamples` samples and breaks the chain once
+     *  ESS(logL) ≥ `targetESS`.  `numIterations` / `maxWallClockSeconds` remain
+     *  upper bounds (budget caps).  Unset ⇒ no ESS stopping (back-compatible). */
+    targetESS?: number;
+    /** Cadence (in recorded samples) of the ESS check + `onDiagnostic` callback.
+     *  Default 50. */
+    essCheckIntervalSamples?: Integer;
+    /** Minimum recorded samples before the first ESS check fires.  Default 50. */
+    essMinSamples?: Integer;
+    /** Hands-free live-diagnostics callback, fired on the ESS-check cadence with
+     *  a snapshot of the in-progress mixing state (for periodic printing). */
+    onDiagnostic?: (snap: MCMCDiagnosticSnapshot) => void;
     /** Reference history for Robinson-Foulds / alignment-distance diagnostics.
      *  When set, `trace.treeDistance` / `trace.alignmentDistance` are filled at
      *  thinning intervals (cheap; both skipped entirely when unset). */
@@ -493,6 +525,9 @@ export interface MCMCResult {
     /** True iff the chain exited early because `maxWallClockSeconds`
      *  was reached. */
     wallClockHit: boolean;
+    /** Why the chain stopped: ran out of `numIterations`, hit the wall-clock
+     *  cap, or (hands-free) reached `targetESS`. */
+    stoppedReason: 'iterations' | 'wallClock' | 'targetESS';
     /** Which compute tier (gpu/wasm/ts) each DP engine actually used during
      *  this run — behaviour-neutral observability (ts/tier-usage.ts). Counts are
      *  per-call dispatches: forward ≈ #alignment-DP builds, felsenstein ≈
@@ -975,6 +1010,7 @@ export async function runMCMC(
         burnInRecords: 0,
         lengthCapRejections: 0,
         wallClockHit: false,
+        stoppedReason: 'iterations',
         // Placeholder; the real projection is assembled from the flat arrays
         // just before `return result`.
         trace: {
@@ -1151,6 +1187,7 @@ export async function runMCMC(
         if (Number.isFinite(wallClockCapMs)
             && Date.now() - wallClockStartMs > wallClockCapMs) {
             result.wallClockHit = true;
+            result.stoppedReason = 'wallClock';
             break;
         }
 
@@ -1407,6 +1444,7 @@ export async function runMCMC(
 
         // Thinning + burn-in: emit a thinned record every `thinning`
         // iterations; discard the first `burnIn` thinned records.
+        let essStop = false;
         if ((iter + 1) % thinning === 0) {
             if (iter < burnIn) {
                 result.burnInRecords++;
@@ -1414,8 +1452,37 @@ export async function runMCMC(
                 result.logLikelihoodThinned.push(currentLL);
                 result.logPriorThinned.push(currentPrior);
                 if (recordSampled) result.sampledHistories.push(current);
+
+                // Hands-free: live auto-burn-in + ESS check on the recorded
+                // log-likelihood trace, on a coarse cadence so the per-iter
+                // overhead is negligible (lugsail ESS + Geweke sweep are O(n),
+                // amortised over `essCheckIntervalSamples` iterations).
+                if (config.targetESS !== undefined || config.onDiagnostic) {
+                    const n = result.logLikelihoodThinned.length;
+                    const cadence = config.essCheckIntervalSamples ?? 50;
+                    const minN = config.essMinSamples ?? 50;
+                    if (n >= minN && n % cadence === 0) {
+                        const trace = result.logLikelihoodThinned;
+                        const ab = autoBurnIn(trace);
+                        const cut = Math.min(ab.burnIn, Math.max(0, trace.length - 8));
+                        const post = trace.slice(cut);
+                        const essLL = post.length >= 8 ? lugsailESS([post]) : 0;
+                        const rHatLL = post.length >= 8 ? vatsKnudsonRHat([post]) : NaN;
+                        if (config.onDiagnostic) {
+                            config.onDiagnostic({
+                                iter: iter + 1, samples: n, postBurnIn: post.length,
+                                burnIn: cut, essLL, rHatLL,
+                            });
+                        }
+                        if (config.targetESS !== undefined && essLL >= config.targetESS) {
+                            result.stoppedReason = 'targetESS';
+                            essStop = true;
+                        }
+                    }
+                }
             }
         }
+        if (essStop) break;
 
         if (config.onProposal) {
             config.onProposal(h_pre, outcome.proposed, iter, moveType, outcome.accepted, outcome.breakdown, rngCallCountBefore);

@@ -128,11 +128,21 @@ export function ColumnResidues(col: MSAColumn, seq: NodeSeqMap): NodeSymMap {
 export function parseMSA(
     rows: Map<Node, string>,
     alphabet: Alphabet,
-    gapChar: string = '-'
+    gapChar: string = '-',
+    /** Tolerant decoder (ts/iupac.ts `decodeResidue`): maps a character to a
+     *  symbol index, returning -1 for any gap character ('-', '.', '~'), a
+     *  base/degenerate index for a residue, throwing (strict) or returning the
+     *  wildcard index (lenient) for unknowns.  When provided it replaces the
+     *  default single-gap-char + drop-invalid-row behaviour, so no row is ever
+     *  silently dropped.  Omit for the legacy behaviour (existing callers). */
+    decodeChar?: (c: string) => number,
 ): { msa: MSA, seqs: NodeSeqMap, seqLen: SeqLenMap } {
     const seqs: NodeSeqMap = new Map();
     const nodeToSeq: Map<Node, Sequence> = new Map();
     const seqLen: SeqLenMap = new Map();
+    // '*' (internal-node placeholder) is column-present but never a gap; short-
+    // circuit it so strict-mode decoders don't throw on it in the column scan.
+    const isGap = decodeChar ? (c: string) => c !== '*' && decodeChar(c) === -1 : (c: string) => c === gapChar;
     // First, filter and convert valid rows to Sequence
     let alnLen;
     for (const [node, row] of rows.entries()) {
@@ -144,7 +154,16 @@ export function parseMSA(
         const seq: Sequence = [];
         let valid = true;
         for (const c of row) {
-            if (c === gapChar) {
+            if (decodeChar) {
+                // '*' is the internal-node placeholder written by historyToStockholm
+                // (node present in the column but with no observed residue). Such
+                // rows are NOT observations: drop them from `seqs` (matching the
+                // legacy parser) while still counting as column-present via `isGap`
+                // below (decodeChar('*') is a wildcard, not -1).  Only genuinely
+                // unknown residues become wildcards in `seqs`.
+                if (c === '*') { valid = false; break; }
+                seq.push(decodeChar(c)); // -1 gap, >=0 symbol (wildcard or throw on unknown)
+            } else if (c === gapChar) {
                 seq.push(-1); // Use -1 for gap
             } else {
                 // Case-insensitive so uppercase FASTA/Stockholm (e.g. BAliBASE)
@@ -176,7 +195,7 @@ export function parseMSA(
         const msaCol: MSAColumn = new Map();
         for (const node of nodes) {
             const c = rows.get(node)?.charAt(col);
-            if (c !== gapChar) {
+            if (c !== undefined && c !== '' && !isGap(c)) {
                 msaCol.set(node, seqPos.get(node)!);
                 seqPos.set(node, seqPos.get(node)! + 1);
             }

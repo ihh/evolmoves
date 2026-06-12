@@ -469,3 +469,41 @@ describe('forwardMemoryBudget (#174): linear-space proposal Forwards', () => {
         expect(getForwardMemoryBudget()).toBe(Infinity);
     });
 });
+
+describe('hands-free (autopilot) mode', () => {
+    it('fires onDiagnostic on cadence and reports stoppedReason', async () => {
+        const snaps: any[] = [];
+        const config = makeConfig({
+            numIterations: 120, thinning: 1,
+            essCheckIntervalSamples: 20, essMinSamples: 20,
+            onDiagnostic: (s) => snaps.push(s),
+        });
+        const result = await runMCMC(makeTestHistory(), config);
+        expect(snaps.length).toBeGreaterThan(0);
+        // snapshots carry monotonically non-decreasing sample counts + finite ESS
+        for (const s of snaps) {
+            expect(s.samples).toBeGreaterThanOrEqual(20);
+            expect(Number.isFinite(s.essLL)).toBe(true);
+            expect(s.postBurnIn).toBeLessThanOrEqual(s.samples);
+        }
+        expect(['iterations', 'wallClock', 'targetESS']).toContain(result.stoppedReason);
+    });
+
+    it('targetESS stops the chain early (stoppedReason=targetESS)', async () => {
+        // targetESS=0 is reached at the first ESS check (any ESS >= 0), so the
+        // chain must stop well before numIterations — deterministic plumbing test.
+        const config = makeConfig({
+            numIterations: 1000, thinning: 1,
+            targetESS: 0, essCheckIntervalSamples: 20, essMinSamples: 20,
+        });
+        const result = await runMCMC(makeTestHistory(), config);
+        expect(result.stoppedReason).toBe('targetESS');
+        expect(result.logLikelihoods.length).toBeLessThan(1000);
+    });
+
+    it('no ESS config ⇒ runs to completion (back-compatible)', async () => {
+        const result = await runMCMC(makeTestHistory(), makeConfig({ numIterations: 8, thinning: 1 }));
+        expect(result.stoppedReason).toBe('iterations');
+        expect(result.logLikelihoods.length).toBe(8);
+    });
+});
