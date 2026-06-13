@@ -70,7 +70,7 @@ export class DenseRateMatrix implements RateMatrix {
    */
   setRate(i: SymIndex, j: SymIndex, value: Real): void {
     this.matrix[i][j] = value;
-    this.expCache.clear();  // matrix content changed → drop memoized exp(Q·t)
+    this.invalidateExpCaches();  // matrix content changed → drop memoized exp(Q·t) + eig
   }
 
   /**
@@ -81,6 +81,7 @@ export class DenseRateMatrix implements RateMatrix {
    */
   setProb(i: SymIndex, value: Real): void {
     this.eqmProbs[i] = value;
+    this.invalidateExpCaches();  // π changed → eig (S = D^½ Q D^{-½}) is stale
   }
 
   /**
@@ -96,6 +97,7 @@ export class DenseRateMatrix implements RateMatrix {
     for (let i = 0; i < probs.length; i++) {
       this.eqmProbs[i] = probs[i];
     }
+    this.invalidateExpCaches();  // π changed → eig (S = D^½ Q D^{-½}) is stale
   }
 
   /**
@@ -118,7 +120,7 @@ export class DenseRateMatrix implements RateMatrix {
       const rowSum = this.matrix[i].reduce((sum, val) => sum + val, 0);
       this.matrix[i][i] = -rowSum;
     }
-    this.expCache.clear();  // matrix content changed → drop memoized exp(Q·t)
+    this.invalidateExpCaches();  // matrix content changed → drop memoized exp(Q·t) + eig
   }
 
   /**
@@ -129,26 +131,145 @@ export class DenseRateMatrix implements RateMatrix {
    */
   /** Per-instance memoization of exp(Q·t), keyed by t (FIFO-bounded).  Valid
    *  because the rate matrix is immutable after construction (the immutability
-   *  contract above); `setNegativeDiagonal` clears it defensively.  Alignment
+   *  contract above); the mutators clear it via `invalidateExpCaches`.  Alignment
    *  moves hold branch lengths fixed, so the SAME t recurs every move — this turns
    *  the dominant proposal-path cost (tkf.ts rebuilds the TKF92 emission matrix
    *  every move via `exp(Q·t)`, uncached, ~½ of MCMC wall time) into a Map lookup.
-   *  Bit-identical to the uncached path (returns the same cached object; all
-   *  consumers — `joint`/`toArray`/blocky recombine — read it, never mutate). */
+   *  All consumers — `joint`/`toArray`/blocky recombine — read the result, never
+   *  mutate it. */
   private readonly expCache = new Map<Real, math.Matrix>();
   private static readonly EXP_CACHE_CAP = 8192;
+
+  /** Symmetric-eigendecomposition of a REVERSIBLE rate matrix, making the
+   *  exp-cache MISSES cheap: `exp(Q·t) = V·diag(e^{λt})·Vinv` (n scalar exps +
+   *  one raw n³ recombination) instead of a fresh `math.expm` (scaling-squaring +
+   *  Padé + a matrix inverse) every time t changes.  For reversible Q (detailed
+   *  balance π_i Q_ij = π_j Q_ji), `S = D^½ Q D^{-½}` (D = diag π) is symmetric →
+   *  real eigendecomposition `S = U Λ Uᵀ`; then `V = D^{-½}U`, `Vinv = Uᵀ D^½`
+   *  (= V⁻¹, since U is orthogonal).  Built lazily on the first `exp()` (Q and π
+   *  are fixed by then per the immutability contract).  `eigReversible=false`
+   *  records a non-reversible / ill-conditioned matrix that must fall back to
+   *  `math.expm`.  Validated against `math.expm` to ~1e-14 on LG08; see
+   *  `doc/plans/expm-diagonalization.md`.  NOT bit-identical to `math.expm` (a
+   *  ULP-level shift); the eigendecomposition is the more accurate of the two. */
+  private eig: { V: Real[][]; lam: Real[]; Vinv: Real[][] } | null = null;
+  private eigReversible = false;
+  private eigBuilt = false;
+  /** Escape hatch: force the `math.expm` path (e.g. to prove the eigendecomp is
+   *  the ONLY behavioural change when re-baselining a bit-identical golden). */
+  private static readonly EIGEN_DISABLED =
+    typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_EIGEN_EXPM === '1';
+
+  /** Drop every exp-derived cache.  Called by all content mutators (`setRate`,
+   *  `setProb`, `setProbs`, `setNegativeDiagonal`).  Both caches depend on the
+   *  matrix content; the eigendecomposition additionally depends on π (via D),
+   *  so equilibrium-probability changes must invalidate it too. */
+  private invalidateExpCaches(): void {
+    this.expCache.clear();
+    this.eig = null;
+    this.eigReversible = false;
+    this.eigBuilt = false;
+  }
+
+  /** Lazily build the symmetric eigendecomposition if Q is reversible.  Idempotent
+   *  (guarded by `eigBuilt`).  On any failure — disabled by env, non-positive π,
+   *  asymmetry above 1e-9, `math.eigs` throwing, or an unexpected decomposition
+   *  shape — leaves `eigReversible=false` so `exp()` uses the `math.expm`
+   *  fallback. */
+  private ensureEig(): void {
+    if (this.eigBuilt) return;
+    this.eigBuilt = true;
+    if (DenseRateMatrix.EIGEN_DISABLED) return;  // eigReversible stays false
+    const n = this.matrix.length;
+    const pi = this.eqmProbs;
+    for (let i = 0; i < n; i++) {
+      if (!(pi[i] > 0) || !Number.isFinite(pi[i])) return;  // D^{±½} undefined → fall back
+    }
+    const sq = pi.map(p => Math.sqrt(p));
+    // S = D^½ Q D^{-½}; symmetric iff Q is reversible w.r.t. π.
+    const S: Real[][] = Array.from({ length: n }, (_, i) =>
+      Array.from({ length: n }, (_, j) => this.matrix[i][j] * sq[i] / sq[j]));
+    let asym = 0;
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) asym = Math.max(asym, Math.abs(S[i][j] - S[j][i]));
+    }
+    if (!(asym < 1e-9)) return;  // not reversible → fall back to math.expm
+    // Force exact symmetry so math.eigs takes its real-symmetric path.
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const m = 0.5 * (S[i][j] + S[j][i]);
+        S[i][j] = m; S[j][i] = m;
+      }
+    }
+    let decomp: any;
+    try {
+      decomp = math.eigs(S);
+    } catch {
+      return;  // numerical failure → fall back
+    }
+    const evs: any = decomp?.eigenvectors;
+    if (!Array.isArray(evs) || evs.length !== n) return;  // unexpected shape → fall back
+    const lam: Real[] = new Array(n);
+    const U: Real[][] = Array.from({ length: n }, () => Array(n).fill(0));
+    for (let k = 0; k < n; k++) {
+      const val = evs[k].value;
+      lam[k] = typeof val === 'number' ? val : val.re;          // symmetric → real
+      const vec = evs[k].vector;
+      const arr = Array.isArray(vec) ? vec : (vec as any).toArray();
+      for (let i = 0; i < n; i++) U[i][k] = typeof arr[i] === 'number' ? arr[i] : arr[i].re;
+    }
+    // V = D^{-½}U, Vinv = Uᵀ D^½ (= V⁻¹ because U is orthogonal).
+    const V: Real[][] = Array.from({ length: n }, (_, i) =>
+      Array.from({ length: n }, (_, k) => U[i][k] / sq[i]));
+    const Vinv: Real[][] = Array.from({ length: n }, (_, k) =>
+      Array.from({ length: n }, (_, j) => U[j][k] * sq[j]));
+    this.eig = { V, lam, Vinv };
+    this.eigReversible = true;
+  }
 
   exp(time: Real): math.Matrix {
     const hit = this.expCache.get(time);
     if (hit !== undefined) return hit;
-    const mathMatrix = math.matrix(this.matrix);
-    const scaledMatrix = math.multiply(mathMatrix, time) as math.Matrix;
-    const result = math.expm(scaledMatrix);
+    this.ensureEig();
+    let result: math.Matrix;
+    if (this.eigReversible && this.eig) {
+      // exp(Q·t) = V·diag(e^{λt})·Vinv, accumulated in i,k,j order so the inner
+      // loop streams a row of Vinv and writes a row of R contiguously.
+      const { V, lam, Vinv } = this.eig;
+      const n = lam.length;
+      const d: Real[] = new Array(n);
+      for (let k = 0; k < n; k++) d[k] = Math.exp(lam[k] * time);
+      const R: Real[][] = Array.from({ length: n }, () => new Array(n).fill(0));
+      for (let i = 0; i < n; i++) {
+        const Vi = V[i];
+        const Ri = R[i];
+        for (let k = 0; k < n; k++) {
+          const vik = Vi[k] * d[k];
+          if (vik === 0) continue;
+          const Vk = Vinv[k];
+          for (let j = 0; j < n; j++) Ri[j] += vik * Vk[j];
+        }
+      }
+      result = math.matrix(R);
+    } else {
+      const mathMatrix = math.matrix(this.matrix);
+      const scaledMatrix = math.multiply(mathMatrix, time) as math.Matrix;
+      result = math.expm(scaledMatrix);
+    }
     if (this.expCache.size >= DenseRateMatrix.EXP_CACHE_CAP) {
       this.expCache.delete(this.expCache.keys().next().value as Real);  // FIFO evict oldest
     }
     this.expCache.set(time, result);
     return result;
+  }
+
+  /** Test/diagnostic accessor: does `exp(t)` use the symmetric-eigendecomposition
+   *  fast path (reversible Q), or fall back to `math.expm`?  Triggers the lazy
+   *  `ensureEig()` build.  Does not affect the numerical result; exposed for the
+   *  parity/precision tests and tier telemetry. */
+  usesEigendecomp(): boolean {
+    this.ensureEig();
+    return this.eigReversible;
   }
 
   /**

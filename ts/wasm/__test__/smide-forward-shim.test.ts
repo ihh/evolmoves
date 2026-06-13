@@ -168,7 +168,13 @@ describe('SMIDE Forward WASM shim parity', () => {
         const r2 = ts.traceback(rng);
 
         expect(r1.path).toEqual(r2.path);
-        expect(r1.logProb).toBe(r2.logProb);
+        // logProb is a cross-tier float comparison (TS reference vs Rust/WASM):
+        // the two use INDEPENDENT f64 matrix-exponential implementations — TS's
+        // reversible-model symmetric eigendecomposition (submat.ts) vs Rust's
+        // scaling-squaring Padé — so they agree only to ~1 ULP, not bit-for-bit.
+        // 12 dp matches this file's other cross-tier checks (getLogF, getLogForward)
+        // and still catches any real divergence (a stale/wrong WASM differs by nats).
+        expect(r1.logProb).toBeCloseTo(r2.logProb, 12);
     });
 
     it('local envelope: log-Forward matches TS', async () => {

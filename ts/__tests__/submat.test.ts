@@ -2,6 +2,7 @@ import { DenseRateMatrix, BlockyRateMatrix, denseRateMatrixFromJSON, blockyRateM
 import { AlphabetMapping, createDummyAlphabetMapping } from '../sequence';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as math from 'mathjs';
 
 describe('DenseRateMatrix', () => {
   let alphabetMapping: AlphabetMapping;
@@ -233,5 +234,99 @@ describe('RateMatrix JSON import', () => {
     expect(blocky.getMatrix().get([aIdx, rIdx+20])).toBeCloseTo(0);
     expect(blocky.getEqmProbs()[aIdx]).toBeCloseTo(protJson.mixture[0].weight * protJson.mixture[0].rootprob['a']);
     expect(blocky.getEqmProbs()[rIdx+20]).toBeCloseTo(protJson.mixture[1].weight * protJson.mixture[0].rootprob['r']);
+  });
+});
+
+// Independent reference: exp(Q·t) via mathjs scaling-squaring + Padé, computed
+// straight from the raw matrix (NOT through DenseRateMatrix.exp, so it never
+// touches the eigendecomposition path under test).
+function expmReference(Q: number[][], t: number): number[][] {
+  return math.expm(math.multiply(math.matrix(Q), t) as math.Matrix).toArray() as number[][];
+}
+function maxAbsDiff(A: number[][], B: number[][]): number {
+  let m = 0;
+  for (let i = 0; i < A.length; i++) for (let j = 0; j < A[i].length; j++) m = Math.max(m, Math.abs(A[i][j] - B[i][j]));
+  return m;
+}
+
+describe('DenseRateMatrix exp(Q·t) — symmetric-eigendecomposition path', () => {
+  test('LG08 (reversible, non-uniform π): takes the eigendecomp path and agrees with math.expm to ≤1e-12', () => {
+    const lgJson = JSON.parse(fs.readFileSync(path.join(__dirname, '__data__', 'lg.json'), 'utf8'));
+    const dense = denseRateMatrixFromJSON(lgJson);
+    // LG08 satisfies detailed balance → the fast path must be selected.
+    expect(dense.usesEigendecomp()).toBe(true);
+
+    const Q = dense.getMatrix().toArray() as number[][];
+    const n = Q.length;
+    for (const t of [0.02, 0.1, 0.5, 1.0, 2.0, 5.0]) {
+      const viaEig = dense.exp(t).toArray() as number[][];
+      const viaExpm = expmReference(Q, t);
+      expect(maxAbsDiff(viaEig, viaExpm)).toBeLessThan(1e-12);
+      // Stochastic-matrix property: every row sums to 1.
+      for (let i = 0; i < n; i++) {
+        let rs = 0; for (let j = 0; j < n; j++) rs += viaEig[i][j];
+        expect(rs).toBeCloseTo(1.0, 12);
+      }
+    }
+    // exp(Q·0) = I (V·diag(1)·Vinv = V·V⁻¹).
+    const E0 = dense.exp(0).toArray() as number[][];
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      expect(E0[i][j]).toBeCloseTo(i === j ? 1 : 0, 12);
+    }
+  });
+
+  test('2-state reversible, non-uniform π: matches the analytic closed form', () => {
+    // Q = [[-0.3, 0.3],[0.7,-0.7]], π = [0.7,0.3] (detailed balance: 0.7·0.3 = 0.3·0.7).
+    // Eigenvalues {0, -1}; P(t) = π_j + (δ_ij - π_j)·e^{-t} in this 2-state case.
+    const mapping = createDummyAlphabetMapping(['A', 'C']);
+    const rev2 = new DenseRateMatrix(mapping, [0.7, 0.3]);
+    rev2.setRate(0, 1, 0.3);
+    rev2.setRate(1, 0, 0.7);
+    rev2.setNegativeDiagonal();
+    expect(rev2.usesEigendecomp()).toBe(true);
+
+    const t = 0.5;
+    const e = Math.exp(-t);
+    const P = rev2.exp(t);
+    expect(P.get([0, 0])).toBeCloseTo(0.7 + 0.3 * e, 12);
+    expect(P.get([0, 1])).toBeCloseTo(0.3 * (1 - e), 12);
+    expect(P.get([1, 0])).toBeCloseTo(0.7 * (1 - e), 12);
+    expect(P.get([1, 1])).toBeCloseTo(0.3 + 0.7 * e, 12);
+  });
+
+  test('non-reversible Q: detects asymmetry, falls back to math.expm, stays stochastic & correct', () => {
+    // Uniform π but an asymmetric (cyclic) flow → NOT reversible (S = D^½ Q D^{-½}
+    // equals Q here, which is asymmetric) → must take the math.expm fallback.
+    const mapping = createDummyAlphabetMapping(['A', 'C', 'G', 'T']);
+    const nonRev = new DenseRateMatrix(mapping);
+    nonRev.setRate(0, 1, 0.30); nonRev.setRate(1, 0, 0.10);
+    nonRev.setRate(1, 2, 0.40); nonRev.setRate(2, 1, 0.10);
+    nonRev.setRate(2, 3, 0.20); nonRev.setRate(3, 2, 0.05);
+    nonRev.setRate(3, 0, 0.25); nonRev.setRate(0, 3, 0.05);
+    nonRev.setNegativeDiagonal();
+    expect(nonRev.usesEigendecomp()).toBe(false);
+
+    const Q = nonRev.getMatrix().toArray() as number[][];
+    for (const t of [0.1, 1.0, 3.0]) {
+      const P = nonRev.exp(t).toArray() as number[][];
+      // Fallback path returns exactly math.expm — identical to the reference.
+      expect(maxAbsDiff(P, expmReference(Q, t))).toBe(0);
+      for (let i = 0; i < 4; i++) {
+        let rs = 0; for (let j = 0; j < 4; j++) rs += P[i][j];
+        expect(rs).toBeCloseTo(1.0, 12);
+      }
+    }
+  });
+
+  test('eig & exp caches are invalidated when rates / equilibrium change before first use', () => {
+    // Build reversible, force eig, then (illustratively) re-build via setRate:
+    // usesEigendecomp must re-evaluate against the NEW content, not a stale cache.
+    const mapping = createDummyAlphabetMapping(['A', 'C']);
+    const m = new DenseRateMatrix(mapping, [0.5, 0.5]);
+    m.setRate(0, 1, 0.2); m.setRate(1, 0, 0.2); m.setNegativeDiagonal();
+    expect(m.usesEigendecomp()).toBe(true);           // symmetric w.r.t. uniform π
+    // Make it asymmetric → reversibility detection must flip after invalidation.
+    m.setRate(1, 0, 0.9); m.setNegativeDiagonal();
+    expect(m.usesEigendecomp()).toBe(false);
   });
 });
