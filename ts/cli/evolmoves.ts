@@ -838,7 +838,9 @@ program.command('init')
     .option('-s, --seed <n>', 'Random seed for AMAP pair selection', '42')
     .option('--tau-init <tau>', 'Initial τ for per-pair Newton-Raphson distance fit', '1.0')
     .option('--posterior-threshold <eps>', 'Sparse-match-posterior reporting threshold', '0.01')
-    .option('--gap-factor <g>', 'Gap factor for sequence annealing (larger ⇒ more conservative)', '1.0')
+    .option('--gap-factor <g>', 'Gap factor for sequence annealing (larger ⇒ more conservative; lower ⇒ more merges)', '1.0')
+    .option('--top-k-factor <k>', 'Keep top ceil(k·L·lnL) match posteriors per pair instead of a fixed --posterior-threshold (adaptive; rescues near-diagonal warm-starts on divergent/deep families). Pair with --gap-factor 0.', undefined)
+    .option('--match-prob-threshold <p>', 'Min match posterior for an annealer merge candidate (default 0.01; set 0 with --top-k-factor)', undefined)
     .option('--newton-iters <n>', 'Number of Newton-Raphson iterations per pair', '5')
     .option('--pair-strategy <s>', 'Pair selection strategy: full | erdos_renyi | auto', 'auto')
     .option('--strict-input', 'Reject unknown characters instead of tidying them. Default (lenient): uppercase, treat -/./~ as gaps, and collapse IUPAC degenerate / unknown codes to a representative base for the warm-start (run `mcmc` on the original alignment for ambiguity-aware likelihood).')
@@ -944,6 +946,8 @@ program.command('init')
         const gapFactor = parseFloat(opts.gapFactor);
         const newtonIters = parseInt(opts.newtonIters, 10);
         const pairStrategy = opts.pairStrategy as 'full' | 'erdos_renyi' | 'auto';
+        const topKFactor = opts.topKFactor !== undefined ? parseFloat(opts.topKFactor) : undefined;
+        const matchProbThreshold = opts.matchProbThreshold !== undefined ? parseFloat(opts.matchProbThreshold) : undefined;
 
         if (!quiet) {
             const stages: string[] = [];
@@ -974,6 +978,8 @@ program.command('init')
             nNewtonIters: newtonIters,
             pairStrategy,
             gapFactor,
+            topKFactor,
+            matchProbThreshold,
             rng,
         });
         const elapsed = Date.now() - startTime;

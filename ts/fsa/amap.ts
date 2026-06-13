@@ -95,10 +95,17 @@ export function sequenceAnnealing(args: {
   /** TGF gap factor.  1.0 = AMA accuracy.  Higher values yield fewer gaps. */
   gapFactor?: Real;
   edgeWeightThreshold?: Real;
+  /** Minimum match posterior for a residue pair to be considered as a merge
+   *  candidate (default 0.01, matching the JAX reference).  Lowering it admits
+   *  weak matches the AMA-accuracy default discards — useful for warm-starts on
+   *  divergent / sparsely-paired families where the default collapses to a
+   *  near-diagonal MSA. */
+  matchProbThreshold?: Real;
 }): AnnealingResult {
   const nSeqs = args.seqLengths.length;
   const gapFactor = args.gapFactor ?? 1.0;
   const edgeWeightThreshold = args.edgeWeightThreshold ?? 0.0;
+  const matchProbThreshold = args.matchProbThreshold ?? 0.01;
   const totalResidues = args.seqLengths.reduce((a, b) => a + b, 0);
 
   if (totalResidues === 0) {
@@ -326,7 +333,7 @@ export function sequenceAnnealing(args: {
       const post = args.pairPosteriors.get(key);
       if (!post) continue;
       for (const [matchKey, pm] of post.matches) {
-        if (pm < 0.01) continue;
+        if (pm < matchProbThreshold) continue;
         const [riStr, rjStr] = matchKey.split(',');
         const ri = +riStr, rj = +rjStr;
         const gi = gapPost(si, ri, sj);

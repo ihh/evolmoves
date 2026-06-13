@@ -220,11 +220,16 @@ export function pairPosteriorsWasm(args: {
     tauInit?: Real;
     threshold?: Real;
     nNewtonIters?: Real;
+    topKFactor?: Real;
 }): TsPairPosteriorsResult {
     const tauInit = args.tauInit ?? 1.0;
     const threshold = args.threshold ?? 1e-2;
     const nIters = (args.nNewtonIters ?? 5) as number;
-    if (!fsaWasmAvailable()) {
+    // The Rust FB only sparsifies by a fixed threshold; top-K (adaptive per-pair
+    // keep) is TS-only for now, so route to the TS path when it is requested.  The
+    // TS posteriors are tractable at depth since pass #1 no longer builds a dense
+    // match map.  (Porting top-K to Rust is a follow-up speedup, not correctness.)
+    if (args.topKFactor !== undefined || !fsaWasmAvailable()) {
         return tsPairPosteriors({ ...args, tauInit, threshold, nNewtonIters: nIters });
     }
     const mod = tryLoadWasm()!;
@@ -416,10 +421,14 @@ export function sequenceAnnealingWasm(args: {
     pairPosteriors: Map<string, PairPosterior>;
     gapFactor?: Real;
     edgeWeightThreshold?: Real;
+    matchProbThreshold?: Real;
 }): AnnealingResult {
     const gapFactor = args.gapFactor ?? 1.0;
     const edgeWeightThreshold = args.edgeWeightThreshold ?? 0.0;
-    if (!fsaWasmAvailable()) {
+    // The Rust annealer hardcodes the 0.01 match-candidate cut; a custom
+    // matchProbThreshold (e.g. 0 alongside top-K posteriors) is TS-only, so route
+    // to the TS annealer when it is set.
+    if (args.matchProbThreshold !== undefined || !fsaWasmAvailable()) {
         return sequenceAnnealing(args);
     }
     const mod = tryLoadWasm()!;
