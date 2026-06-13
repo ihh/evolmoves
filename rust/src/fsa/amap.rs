@@ -60,6 +60,10 @@ pub struct AnnealingArgs<'a> {
     pub pair_posteriors: &'a FxHashMap<(u32, u32), PairPosterior>,
     pub gap_factor: Real,
     pub edge_weight_threshold: Real,
+    /// Min match posterior for a merge candidate (default 0.01; set 0 alongside
+    /// top-K posteriors so kept candidates are not re-dropped).  Mirrors
+    /// ts/fsa/amap.ts `matchProbThreshold`.
+    pub match_prob_threshold: Real,
 }
 
 pub fn sequence_annealing(args: AnnealingArgs) -> AnnealingResult {
@@ -311,7 +315,7 @@ pub fn sequence_annealing(args: AnnealingArgs) -> AnnealingResult {
             let key = (si as u32, sj as u32);
             let post = match args.pair_posteriors.get(&key) { Some(p) => p, None => continue };
             for (&(ri, rj), &pm) in &post.matches {
-                if pm < 0.01 { continue; }
+                if pm < args.match_prob_threshold { continue; }
                 let gi = gap_post(si as u32, ri, sj as u32);
                 let gj = gap_post(sj as u32, rj, si as u32);
                 let denom = gi + gj;
@@ -435,6 +439,7 @@ mod tests {
             pair_posteriors: &pp,
             gap_factor: 1.0,
             edge_weight_threshold: 0.0,
+            match_prob_threshold: 0.01,
         });
         assert_eq!(res.n_cols, 4);
         // Both sequences agree column-by-column
@@ -452,6 +457,7 @@ mod tests {
             pair_posteriors: &pp,
             gap_factor: 1.0,
             edge_weight_threshold: 0.0,
+            match_prob_threshold: 0.01,
         });
         assert_eq!(res.n_cols, 0);
     }
@@ -467,6 +473,7 @@ mod tests {
             pair_posteriors: &pp,
             gap_factor: 1.0,
             edge_weight_threshold: 0.0,
+            match_prob_threshold: 0.01,
         });
         assert_eq!(res.n_cols, 6);
     }

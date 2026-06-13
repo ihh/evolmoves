@@ -92,6 +92,7 @@ interface FsaWasmModule {
         tauInit: number,
         threshold: number,
         nNewtonIters: number,
+        topKFactor: number,
     ): FsaPairPosteriorsResultWasm | undefined;
 
     fsa_pair_fb_logz_wasm(
@@ -176,6 +177,7 @@ interface FsaWasmModule {
         matchProbsFlat: Float64Array,
         gapFactor: number,
         edgeWeightThreshold: number,
+        matchProbThreshold: number,
     ): FsaAmapResultWasm | undefined;
 }
 
@@ -225,11 +227,7 @@ export function pairPosteriorsWasm(args: {
     const tauInit = args.tauInit ?? 1.0;
     const threshold = args.threshold ?? 1e-2;
     const nIters = (args.nNewtonIters ?? 5) as number;
-    // The Rust FB only sparsifies by a fixed threshold; top-K (adaptive per-pair
-    // keep) is TS-only for now, so route to the TS path when it is requested.  The
-    // TS posteriors are tractable at depth since pass #1 no longer builds a dense
-    // match map.  (Porting top-K to Rust is a follow-up speedup, not correctness.)
-    if (args.topKFactor !== undefined || !fsaWasmAvailable()) {
+    if (!fsaWasmAvailable()) {
         return tsPairPosteriors({ ...args, tauInit, threshold, nNewtonIters: nIters });
     }
     const mod = tryLoadWasm()!;
@@ -243,6 +241,7 @@ export function pairPosteriorsWasm(args: {
     const y = new Uint32Array(args.Y);
     const res = mod.fsa_pair_posteriors_wasm(
         x, y, args.lambda, args.mu, args.r, qsubFlat, piArr, A, tauInit, threshold, nIters,
+        args.topKFactor ?? 0,   // <=0 ⇒ fixed-threshold sparsification (unset)
     );
     if (!res) {
         return tsPairPosteriors({ ...args, tauInit, threshold, nNewtonIters: nIters });
@@ -425,10 +424,8 @@ export function sequenceAnnealingWasm(args: {
 }): AnnealingResult {
     const gapFactor = args.gapFactor ?? 1.0;
     const edgeWeightThreshold = args.edgeWeightThreshold ?? 0.0;
-    // The Rust annealer hardcodes the 0.01 match-candidate cut; a custom
-    // matchProbThreshold (e.g. 0 alongside top-K posteriors) is TS-only, so route
-    // to the TS annealer when it is set.
-    if (args.matchProbThreshold !== undefined || !fsaWasmAvailable()) {
+    const matchProbThreshold = args.matchProbThreshold ?? 0.01;
+    if (!fsaWasmAvailable()) {
         return sequenceAnnealing(args);
     }
     const mod = tryLoadWasm()!;
@@ -475,7 +472,7 @@ export function sequenceAnnealingWasm(args: {
 
     const res = mod.fsa_amap_wasm(
         seqLengthsU, posteriorKeys, posteriorLiLj, matchOffsets, matchKeys, matchProbs,
-        gapFactor, edgeWeightThreshold,
+        gapFactor, edgeWeightThreshold, matchProbThreshold,
     );
     if (!res) return sequenceAnnealing(args);
     const flat = res.col_assignments_flat();

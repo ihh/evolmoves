@@ -672,11 +672,14 @@ pub fn fsa_pair_posteriors_wasm(
     tau_init: f64,
     threshold: f64,
     n_newton_iters: usize,
+    top_k_factor: f64,
 ) -> Option<FsaPairPosteriorsResultWasm> {
     let qsub = unpack_2d_row_major(qsub_flat, a_size, a_size)?;
     if pi.len() != a_size { return None; }
+    // top_k_factor <= 0 means "unset" (fixed-threshold sparsification).
+    let top_k_factor_opt = if top_k_factor > 0.0 { Some(top_k_factor) } else { None };
     let res = pair_posteriors(
-        x, y, lambda, mu, r, &qsub, pi, tau_init, threshold, n_newton_iters,
+        x, y, lambda, mu, r, &qsub, pi, tau_init, threshold, n_newton_iters, top_k_factor_opt,
     );
     // Sort sparse posterior by (i, j) for deterministic output.
     let mut entries: Vec<(u32, u32, f64)> = res.match_post.iter()
@@ -717,7 +720,7 @@ pub fn fsa_pair_fb_logz_wasm(
     };
     if pi.len() != a_size { return f64::NAN; }
     let params = build_pair_hmm_params(lambda, mu, r, tau, &qsub, pi);
-    forward_backward(x, y, &params, threshold).log_z
+    forward_backward(x, y, &params, threshold, None).log_z
 }
 
 /// Full Forward-Backward result for the linear-space FB WASM binding.
@@ -1032,6 +1035,7 @@ pub fn fsa_amap_wasm(
     match_probs_flat: &[f64],       // parallel array of probabilities
     gap_factor: f64,
     edge_weight_threshold: f64,
+    match_prob_threshold: f64,
 ) -> Option<FsaAmapResultWasm> {
     let n_pairs = posterior_keys_flat.len() / 2;
     if posterior_keys_flat.len() != n_pairs * 2 { return None; }
@@ -1060,6 +1064,7 @@ pub fn fsa_amap_wasm(
         pair_posteriors: &pp,
         gap_factor,
         edge_weight_threshold,
+        match_prob_threshold,
     });
     // Flatten output CSR
     let mut col_assignments_flat: Vec<u32> = Vec::new();
