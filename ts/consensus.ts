@@ -277,7 +277,28 @@ export interface ConsensusResult {
  *            edges are not consulted by the frontier DP).
  * @returns The consensus MSA, per-column reliability scores, and the MEA score.
  */
-export function decodeConsensus(dag: ColumnDAG): ConsensusResult {
+/** Thrown by {@link decodeConsensus} when the frontier-lattice state count
+ *  exceeds its cap (a very divergent posterior).  {@link decodeMEA} catches it
+ *  and retries with a higher discard threshold, ultimately falling back to the
+ *  single highest-weight sampled alignment. */
+export class MEACapExceededError extends Error {}
+
+/**
+ * @param opts.minCount    Discard columns appearing in fewer than this many
+ *   samples (default 1 = keep all).  Raising it shrinks the lattice on a
+ *   divergent posterior — see {@link decodeMEA}, which escalates it.
+ * @param opts.requiredKeys Column keys to keep regardless of `minCount` — a
+ *   "backbone" of one complete sample, so the goal stays reachable at any
+ *   threshold (and the worst case is that one sample's linear path).
+ * @param opts.frontierCap  Max lattice states before throwing
+ *   {@link MEACapExceededError} (default 5,000,000).
+ */
+export function decodeConsensus(
+  dag: ColumnDAG,
+  opts?: { minCount?: number; requiredKeys?: Set<ColumnKey>; frontierCap?: number },
+): ConsensusResult {
+  const minCount = opts?.minCount ?? 1;
+  const required = opts?.requiredKeys;
   // Collect the sequence (node) set across all candidate columns.
   const nodeSet = new Set<Node>();
   for (const [k, node] of dag.nodes.entries()) {
@@ -304,7 +325,12 @@ export function decodeConsensus(dag: ColumnDAG): ConsensusResult {
       if (p + 1 > L[d]) L[d] = p + 1;
     }
     if (members.length === 0) continue; // empty columns carry no residues
-    cands.push({ column: node.column, weight: node.weight, members });
+    // `L` above is computed from ALL columns (the true per-sequence lengths);
+    // the lattice search uses only columns past the discard threshold plus the
+    // backbone, so a divergent posterior can be pruned without losing the goal.
+    if (node.count >= minCount || required?.has(k)) {
+      cands.push({ column: node.column, weight: node.weight, members });
+    }
   }
 
   // Index candidate columns by each member residue (dim:pos), so that at a
@@ -331,7 +357,7 @@ export function decodeConsensus(dag: ColumnDAG): ConsensusResult {
   const buckets: Set<string>[] = Array.from({ length: totalLen + 1 }, () => new Set<string>());
   buckets[0].add(originKey);
 
-  const FRONTIER_CAP = 5_000_000;
+  const FRONTIER_CAP = opts?.frontierCap ?? 5_000_000;
   let frontierCount = 1;
 
   for (let s = 0; s <= totalLen; s++) {
@@ -359,9 +385,9 @@ export function decodeConsensus(dag: ColumnDAG): ConsensusResult {
           if (prev === undefined) {
             frontierCount++;
             if (frontierCount > FRONTIER_CAP) {
-              throw new Error(
-                `decodeConsensus: frontier-lattice search exceeded ${FRONTIER_CAP} states; ` +
-                `the posterior samples are too divergent for exact MEA decoding.`);
+              throw new MEACapExceededError(
+                `decodeConsensus: frontier-lattice search exceeded ${FRONTIER_CAP} states ` +
+                `at minCount=${minCount}; raise the discard threshold.`);
             }
             best.set(f2Key, cand);
             back.set(f2Key, { from: fKey, colIdx: ci });
@@ -424,7 +450,11 @@ export function decodeConsensus(dag: ColumnDAG): ConsensusResult {
  */
 export type MEAObjective = 'tcs' | 'sps';
 
-export function decodeMEA(samples: MSA[], objective: MEAObjective = 'tcs'): ConsensusResult {
+export function decodeMEA(
+  samples: MSA[],
+  objective: MEAObjective = 'tcs',
+  opts?: { sampleScores?: number[]; frontierCap?: number; onDegrade?: (minCount: number) => void },
+): ConsensusResult {
   const dag = buildColumnDAG(samples);
   if (objective === 'sps') {
     for (const node of dag.nodes.values()) {
@@ -432,5 +462,44 @@ export function decodeMEA(samples: MSA[], objective: MEAObjective = 'tcs'): Cons
       node.weight *= (r * (r - 1)) / 2;      // × #pairs (0 for r<2, i.e. singletons)
     }
   }
-  return decodeConsensus(dag);
+  // Backbone = the single highest-probability sampled alignment: the one with
+  // the largest summed column weight (the posterior-central / MAP-like sample),
+  // or the argmax of caller-supplied per-sample scores if given.  Keeping its
+  // columns at every threshold guarantees the goal stays reachable, and makes
+  // the terminal fallback "return that one sample" — exactly the right answer
+  // when the posterior is so diffuse that no column repeats (all weights equal).
+  const backbone = representativeSampleKeys(samples, dag, opts?.sampleScores);
+
+  // Graceful degradation for a divergent posterior: escalate the discard
+  // threshold (drop columns below `minCount` samples) until the frontier-lattice
+  // search fits, instead of throwing.  Always terminates — once `minCount`
+  // exceeds every column's count, only the backbone (one sample) remains, whose
+  // lattice is a single linear path.
+  const maxCount = samples.length;
+  let minCount = 1;
+  for (;;) {
+    try {
+      return decodeConsensus(dag, { minCount, requiredKeys: backbone, frontierCap: opts?.frontierCap });
+    } catch (e) {
+      if (!(e instanceof MEACapExceededError) || minCount > maxCount) throw e;
+      minCount = minCount < 2 ? 2 : Math.ceil(minCount * 1.7);
+      opts?.onDegrade?.(minCount);
+    }
+  }
+}
+
+/** The column keys of the single most-representative sample (highest summed
+ *  column posterior-weight, or argmax `sampleScores` if provided) — a complete,
+ *  valid origin→goal path used as the MEA backbone / terminal fallback. */
+function representativeSampleKeys(samples: MSA[], dag: ColumnDAG, sampleScores?: number[]): Set<ColumnKey> {
+  const keys = new Set<ColumnKey>();
+  if (samples.length === 0) return keys;
+  let bestIdx = 0, bestScore = -Infinity;
+  samples.forEach((msa, i) => {
+    const score = sampleScores ? (sampleScores[i] ?? -Infinity)
+      : msa.reduce((s, c) => s + (dag.nodes.get(columnKey(c))?.weight ?? 0), 0);
+    if (score > bestScore) { bestScore = score; bestIdx = i; }
+  });
+  for (const c of samples[bestIdx]) keys.add(columnKey(c));
+  return keys;
 }
