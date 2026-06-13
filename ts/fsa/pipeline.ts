@@ -285,6 +285,12 @@ export function initialAlignmentPipeline(input: FSAPipelineInput): FSAPipelineOu
   }
 
   const seqLen: SeqLenMap = MSALengths(msa);
+  // A Fitch-absent internal node appears in no MSA column, so MSALengths omits it.
+  // It is a valid *zero-length* ancestor (Fitch decided it carries no residue in
+  // any column) — record 0 rather than leaving the entry undefined, which would
+  // otherwise crash the gap-probability likelihood downstream with a NaN.  This
+  // honours Fitch's presence/absence decision instead of discarding it.
+  for (const n of allNodes) if (!seqLen.has(n)) seqLen.set(n, 0);
   const pairwise = GetPairwiseAlignmentMap(msa, tree);
 
   const history: History = {

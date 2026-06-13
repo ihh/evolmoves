@@ -389,6 +389,23 @@ export function parseTreeAndMSA(
   // Build pairwise map for all branches in the tree
   const pairwise = GetPairwiseAlignmentMap(msa, tree);
   const seqLen = MSALengths(msa);
+  const allTreeNodes = GetTreeNodes(tree);
+  const rootNode = Math.max(...allTreeNodes);
+  // Every tree node needs a length.  A node absent from every MSA column (e.g. a
+  // Fitch-absent ancestor in an FSA warm-start, or an internal node written with
+  // an all-gap row) is a legitimate *zero-length* sequence, not a missing entry:
+  // record 0 so the likelihood treats its branches as full-gap (the i===0 / j===0
+  // branch of logGapProb) instead of reading `undefined` and producing a NaN that
+  // crashes deep in the gap-probability hypergeometric.
+  for (const n of allTreeNodes) if (!seqLen.has(n)) seqLen.set(n, 0);
+  // `seqs` must contain exactly the leaf sequences (isValidHistory invariant, and
+  // Felsenstein's observed data).  historyToStockholm writes every tree node as a
+  // row: ancestral nodes present in some column become '*'-placeholder rows (which
+  // parseMSA drops from seqs), but ancestral nodes absent in *all* columns become
+  // all-gap rows that parseMSA decodes to an *empty* sequence and adds to seqs.
+  // Drop any such non-leaf entries — ancestral sequences are sampled by MCMC, not
+  // observed — so the parsed warm-start is a valid History.
+  for (const n of [...seqs.keys()]) if (Children(n, tree, rootNode).length !== 0) seqs.delete(n);
   const history = { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs, seqLen };
   return { history, msa };
 }
