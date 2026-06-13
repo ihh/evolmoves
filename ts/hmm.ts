@@ -225,6 +225,20 @@ export function logGapProb (
   i: Integer,
   j: Integer
 ) : Real {
+  // Guard: gap counts must be finite, non-negative integers.  A NaN/undefined
+  // here — e.g. from a History.seqLen entry that is missing for a tree node, so
+  // `lenY - (prevY + 1)` evaluates to `undefined - k = NaN` in logPairAlignGapProb
+  // — would otherwise propagate into the 2F1 hypergeometric below and surface as
+  // a cryptic "a and b must be non-positive integers" deep in mathutil.  Throw a
+  // clear error here, well before the hypergeometric, naming the offending counts.
+  // (A legitimate zero-length sequence yields i===0 or j===0, handled exactly
+  // below, so this guard never fires for empty sequences — only for corruption.)
+  if (!Number.isInteger(i) || !Number.isInteger(j) || i < 0 || j < 0) {
+    throw new Error(
+      `logGapProb: gap counts must be non-negative integers, got i=${i}, j=${j}. ` +
+      `This usually means a sequence length was undefined or NaN (a History.seqLen ` +
+      `entry is missing for a tree node referenced by a pairwise alignment).`);
+  }
   const logT = hmm.getLogTransitionMatrix();
   const a = Math.exp(logT[X][Y]);
   const b = Math.exp(logT[X][I]);
