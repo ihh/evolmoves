@@ -1,7 +1,10 @@
 # Plan: diagonalize `exp(Q·t)` (perf follow-up to the exp cache)
 
 Status: **#1 (exp-result cache) shipped (`71384cb`, ~2.5× MCMC). #2 (diagonalization)
-de-risked and ready — implement next.**
+SHIPPED — symmetric-eigendecomp `exp(Q·t)` for reversible models is live in
+`ts/submat.ts` (`DenseRateMatrix.ensureEig`/`exp`), default-on with a `math.expm`
+fallback for non-reversible Q and an `EVOLMOVES_DISABLE_EIGEN_EXPM` escape hatch.
+See "## Outcome (landed)" at the bottom.**
 
 ## Why (the profiling finding)
 
@@ -89,3 +92,34 @@ function expEig(t:number){ const d=lam.map(l=>Math.exp(l*t));
   `pkill -9 -f '[e]volmoves.ts'` + `pkill -9 -f 'balicamp/[r]un.sh'` (bracket trick;
   do the kill in a SEPARATE bash call from any `run.sh` relaunch or it self-matches),
   `rm -f /tmp/balicamp/results.tsv`, then `nohup bash /tmp/balicamp/run.sh > …`.
+
+## Outcome (landed)
+
+Implemented exactly as planned, with these concrete notes:
+
+- **`ts/submat.ts`** — `DenseRateMatrix` gained lazy `eig {V, lam, Vinv}` + `eigReversible`
+  fields, `ensureEig()` (builds `S = D^½ Q D^{-½}`, checks `max|S−Sᵀ| < 1e-9`,
+  exact-symmetrizes, `math.eigs`, derives `V/Vinv`; any failure → `math.expm` fallback),
+  and an `exp(t)` that recombines via the eig in i,k,j order on a cache miss.  The #1
+  result-cache lookup still runs first, so cache HITS are unchanged.  All four content
+  mutators (`setRate`, `setProb`, `setProbs`, `setNegativeDiagonal`) now route through
+  `invalidateExpCaches()` (clears expCache **and** eig — eig depends on π).  Added a
+  public `usesEigendecomp()` accessor (test/telemetry) and the
+  `EVOLMOVES_DISABLE_EIGEN_EXPM` static toggle.
+- **Validation** — extended `ts/__tests__/submat.test.ts`: LG08 takes the eig path and
+  agrees with an independent `math.expm` to ≤1e-12 over t∈{0.02..5}, rows sum to 1,
+  exp(0)=I; a 2-state reversible (non-uniform π) matches the analytic closed form;
+  a non-reversible cyclic Q is detected (`usesEigendecomp()===false`) and falls back to
+  exactly `math.expm`; cache-invalidation flips reversibility detection on re-`setRate`.
+- **NOT bit-identical (handled).** Proved the eigendecomp is the *only* behavioural
+  change: with `EVOLMOVES_DISABLE_EIGEN_EXPM=1` the `branch-length-migration` golden is
+  bit-identical to the prior commit; with eig on it shifts ~hundreds of ULP (≈5e-14 rel),
+  so I re-baselined that golden from the eig-on (production) trajectory.
+- **One cross-tier test relaxed.** `smide-forward-shim.test.ts` had a lone
+  `expect(r1.logProb).toBe(r2.logProb)` (TS-vs-WASM, exact) that passed only because TS's
+  old `math.expm` and Rust's Padé happened to round identically; now they differ ~1 ULP.
+  Changed to `toBeCloseTo(_, 12)` — matching this file's other cross-tier checks and still
+  catching any real (nat-scale) WASM divergence.  Full fast suite green.
+- **Rust/WASM** — deliberately NOT mirrored (TS is the definitive reference; the Rust
+  likelihood path has no `math.expm`-style cost — `expm_q_tau` lives only in the FSA
+  warm-start).  Optional future parity work, low priority.
