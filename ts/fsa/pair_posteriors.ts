@@ -44,17 +44,33 @@ export function pairPosteriors(args: {
   tauInit?: Real;
   threshold?: Real;
   nNewtonIters?: Real;
+  /** When set, keep the top ceil(topKFactor · L · ln L) match posteriors per pair
+   *  (L = max(Lx, Ly)) instead of every posterior >= threshold.  Adaptive to the
+   *  pair so divergent pairs still contribute their strongest candidates (avoids
+   *  the near-diagonal collapse a fixed threshold causes at depth), while bounding
+   *  the returned map at O(L log L). */
+  topKFactor?: Real;
 }): PairPosteriorsResult {
   const tauInit = args.tauInit ?? 1.0;
   const threshold = args.threshold ?? 1e-2;
   const nIters = args.nNewtonIters ?? 5;
+  const L = Math.max(args.X.length, args.Y.length);
+  const topK = args.topKFactor !== undefined
+    ? Math.ceil(args.topKFactor * L * Math.log(Math.max(2, L)))
+    : undefined;
 
   // Pass #1
   const params1 = buildPairHMMParams({
     lambda: args.lambda, mu: args.mu, r: args.r, tau: tauInit,
     Qsub: args.Qsub, pi: args.pi,
   });
-  const fb1 = forwardBackward(args.X, args.Y, params1, 1e-6 /* low threshold for accurate counts */);
+  // Pass #1 is used only for its transition/emission counts (N, W) to refit τ.
+  // N and W accumulate ALL posterior mass regardless of `threshold` (which only
+  // gates the `matchPost` map), and fb1.matchPost is never read — so use a
+  // threshold above 1 to skip building that (otherwise dense) map entirely.  This
+  // is output-identical and removes the dominant cost at large L (a near-L²
+  // Map build per pair), which is what made the warm-start intractable at depth.
+  const fb1 = forwardBackward(args.X, args.Y, params1, 2.0 /* skip matchPost; counts are threshold-independent */);
 
   // NR on log(τ)
   const nr = newtonOnLogTau({
@@ -67,7 +83,7 @@ export function pairPosteriors(args: {
     lambda: args.lambda, mu: args.mu, r: args.r, tau: nr.tau,
     Qsub: args.Qsub, pi: args.pi,
   });
-  const fb2 = forwardBackward(args.X, args.Y, params2, threshold);
+  const fb2 = forwardBackward(args.X, args.Y, params2, threshold, topK);
 
   return {
     matchPost: fb2.matchPost,

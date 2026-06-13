@@ -119,6 +119,7 @@ export function forwardBackward(
   Y: number[],
   params: PairHMMParams,
   threshold: Real = 1e-2,
+  topK?: number,
 ): PairFBResult {
   const Lx = X.length;
   const Ly = Y.length;
@@ -250,6 +251,14 @@ export function forwardBackward(
   // (because F already includes the M emission of X[i-1] and Y[j-1].)
   const W = Array.from({ length: A }, () => Array<Real>(A).fill(0));
   const matchPost = new Map<string, Real>();
+  // When `topK` is set, keep the K strongest match posteriors instead of every
+  // posterior >= threshold.  This is adaptive to the pair: on divergent pairs
+  // (where every posterior is tiny and a fixed threshold would keep nothing,
+  // collapsing the annealed MSA to a diagonal) the top K candidates survive; and
+  // it bounds the map at K (the FB already pays O(Lx·Ly), so a transient O(Lx·Ly)
+  // candidate list is no worse), avoiding the unbounded blow-up a near-zero
+  // threshold would cause.  W (substitution counts) still accumulates ALL mass.
+  const cand: Array<[string, Real]> | null = topK !== undefined ? [] : null;
   for (let i = 1; i <= Lx; i++) {
     for (let j = 1; j <= Ly; j++) {
       const lp = F[i][j][M] + B[i][j][M] - logZ;
@@ -257,8 +266,14 @@ export function forwardBackward(
       const p = Math.exp(lp);
       if (p < 1e-15) continue;
       W[X[i - 1]][Y[j - 1]] += p;
-      if (p >= threshold) matchPost.set(`${i},${j}`, p);
+      if (cand) cand.push([`${i},${j}`, p]);
+      else if (p >= threshold) matchPost.set(`${i},${j}`, p);
     }
+  }
+  if (cand) {
+    cand.sort((a, b) => b[1] - a[1]);
+    const keep = Math.min(topK!, cand.length);
+    for (let k = 0; k < keep; k++) matchPost.set(cand[k][0], cand[k][1]);
   }
 
   return { logZ, N, W, matchPost };

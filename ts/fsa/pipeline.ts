@@ -90,6 +90,15 @@ export interface FSAPipelineInput {
   nNewtonIters?: Real;
   pairStrategy?: 'full' | 'erdos_renyi' | 'auto';
   gapFactor?: Real;
+  /** Keep the top ceil(topKFactor·L·lnL) match posteriors per pair instead of a
+   *  fixed posterior threshold.  Adaptive to each pair, so divergent / sparsely-
+   *  paired families (where a fixed threshold keeps nothing and the annealed MSA
+   *  collapses to ≈1 residue/column) retain their strongest candidates.  When set,
+   *  pair `matchProbThreshold:0` + a low `gapFactor` so the annealer does not
+   *  re-discard them. */
+  topKFactor?: Real;
+  /** Min match posterior for an annealer merge candidate (default 0.01). */
+  matchProbThreshold?: Real;
   rng?: RandomNumberGenerator;
   /** Defaults to the pure-TS backend. */
   backend?: FSAPipelineBackend;
@@ -196,6 +205,7 @@ export function initialAlignmentPipeline(input: FSAPipelineInput): FSAPipelineOu
         pi: input.params.pi,
         tauInit: input.tauInit,
         threshold: input.posteriorThreshold ?? 1e-2,
+        topKFactor: input.topKFactor,
         nNewtonIters: input.nNewtonIters,
       });
       pairPosteriorMap.set(`${i},${j}`, {
@@ -209,6 +219,7 @@ export function initialAlignmentPipeline(input: FSAPipelineInput): FSAPipelineOu
       seqLengths: input.sequences.map(s => s.length),
       pairPosteriors: pairPosteriorMap,
       gapFactor: input.gapFactor ?? 1.0,
+      matchProbThreshold: input.matchProbThreshold,
     });
     colAssignments = annealed.colAssignments;
     nCols = annealed.nCols;
