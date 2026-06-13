@@ -70,6 +70,7 @@ export class DenseRateMatrix implements RateMatrix {
    */
   setRate(i: SymIndex, j: SymIndex, value: Real): void {
     this.matrix[i][j] = value;
+    this.expCache.clear();  // matrix content changed → drop memoized exp(Q·t)
   }
 
   /**
@@ -117,6 +118,7 @@ export class DenseRateMatrix implements RateMatrix {
       const rowSum = this.matrix[i].reduce((sum, val) => sum + val, 0);
       this.matrix[i][i] = -rowSum;
     }
+    this.expCache.clear();  // matrix content changed → drop memoized exp(Q·t)
   }
 
   /**
@@ -125,10 +127,28 @@ export class DenseRateMatrix implements RateMatrix {
    * @param time The time parameter t
    * @returns The matrix exponential exp(Qt)
    */
+  /** Per-instance memoization of exp(Q·t), keyed by t (FIFO-bounded).  Valid
+   *  because the rate matrix is immutable after construction (the immutability
+   *  contract above); `setNegativeDiagonal` clears it defensively.  Alignment
+   *  moves hold branch lengths fixed, so the SAME t recurs every move — this turns
+   *  the dominant proposal-path cost (tkf.ts rebuilds the TKF92 emission matrix
+   *  every move via `exp(Q·t)`, uncached, ~½ of MCMC wall time) into a Map lookup.
+   *  Bit-identical to the uncached path (returns the same cached object; all
+   *  consumers — `joint`/`toArray`/blocky recombine — read it, never mutate). */
+  private readonly expCache = new Map<Real, math.Matrix>();
+  private static readonly EXP_CACHE_CAP = 8192;
+
   exp(time: Real): math.Matrix {
+    const hit = this.expCache.get(time);
+    if (hit !== undefined) return hit;
     const mathMatrix = math.matrix(this.matrix);
     const scaledMatrix = math.multiply(mathMatrix, time) as math.Matrix;
-    return math.expm(scaledMatrix) ;
+    const result = math.expm(scaledMatrix);
+    if (this.expCache.size >= DenseRateMatrix.EXP_CACHE_CAP) {
+      this.expCache.delete(this.expCache.keys().next().value as Real);  // FIFO evict oldest
+    }
+    this.expCache.set(time, result);
+    return result;
   }
 
   /**
