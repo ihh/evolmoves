@@ -24,19 +24,29 @@ pub fn pair_posteriors(
     tau_init: Real,
     threshold: Real,
     n_newton_iters: usize,
+    top_k_factor: Option<Real>,
 ) -> PairPosteriorsResult {
-    // Pass #1 at τ_init with low threshold (need accurate counts).
+    // Pass #1 is used only for its N/W counts to refit τ; those accumulate ALL
+    // posterior mass regardless of the threshold (which only gates match_post,
+    // never read here).  Use a threshold above 1 so it skips building that
+    // (otherwise dense) map — output-identical, removes the dominant cost at depth.
+    // Mirrors ts/fsa/pair_posteriors.ts.
     let params1 = build_pair_hmm_params(lambda, mu, r, tau_init, qsub_rows, pi);
-    let fb1 = forward_backward(x, y, &params1, 1e-6);
+    let fb1 = forward_backward(x, y, &params1, 2.0, None);
 
     // NR on log(τ)
     let nr = newton_on_log_tau(
         lambda, mu, r, tau_init, qsub_rows, &fb1.n, &fb1.w, n_newton_iters,
     );
 
-    // Pass #2 at τ*
+    // Pass #2 at τ*.  When top_k_factor is set, keep the top ceil(k·L·lnL) match
+    // posteriors (L = max(Lx, Ly)) instead of every posterior >= threshold.
     let params2 = build_pair_hmm_params(lambda, mu, r, nr.tau, qsub_rows, pi);
-    let fb2 = forward_backward(x, y, &params2, threshold);
+    let top_k = top_k_factor.map(|k| {
+        let l = x.len().max(y.len()).max(2) as Real;
+        (k * l * l.ln()).ceil() as usize
+    });
+    let fb2 = forward_backward(x, y, &params2, threshold, top_k);
 
     PairPosteriorsResult {
         match_post: fb2.match_post,
@@ -59,7 +69,7 @@ mod tests {
         let pi = vec![0.5, 0.5];
         let x = vec![0u32, 1, 0, 1, 0, 1];
         let y = vec![0u32, 1, 0, 1, 0, 1];
-        let res = pair_posteriors(&x, &y, lambda, mu, r, &q_rows, &pi, 1.0, 1e-2, 5);
+        let res = pair_posteriors(&x, &y, lambda, mu, r, &q_rows, &pi, 1.0, 1e-2, 5, None);
         // NR optimum may land anywhere in [TAU_MIN, TAU_MAX] depending on the
         // gradient sign at τ_init; only check finiteness + bounds.  Parity
         // fixtures will pin exact values vs TS.

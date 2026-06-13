@@ -70,6 +70,7 @@ pub fn forward_backward(
     y: &[u32],
     params: &PairHMMParams,
     threshold: Real,
+    top_k: Option<usize>,
 ) -> PairFBResult {
     let lx = x.len();
     let ly = y.len();
@@ -217,6 +218,12 @@ pub fn forward_backward(
     // -------- Expected match-emission counts + sparse posteriors --------
     let mut w = vec![vec![0.0_f64; a_size]; a_size];
     let mut match_post: FxHashMap<(usize, usize), Real> = FxHashMap::default();
+    // When `top_k` is set, keep the K strongest match posteriors instead of every
+    // posterior >= threshold.  Adaptive to the pair (divergent pairs still
+    // contribute their best K candidates, where a fixed threshold would keep
+    // nothing and the annealed MSA collapses to a diagonal) and bounded at K.
+    // `w` still accumulates ALL posterior mass.  Mirrors ts/fsa/pair_fb.ts.
+    let mut cand: Vec<((usize, usize), Real)> = Vec::new();
     for i in 1..=lx {
         for j in 1..=ly {
             let lp = f[idx(i, j, M)] + b[idx(i, j, M)] - log_z;
@@ -226,9 +233,20 @@ pub fn forward_backward(
             let xi = x[i - 1] as usize;
             let yj = y[j - 1] as usize;
             w[xi][yj] += p;
-            if p >= threshold {
+            if top_k.is_some() {
+                cand.push(((i, j), p));
+            } else if p >= threshold {
                 match_post.insert((i, j), p);
             }
+        }
+    }
+    if let Some(k) = top_k {
+        // Descending by posterior; keep the first K.  STABLE sort so ties keep the
+        // (i, j) row-major order in which `cand` was built — identical to the TS
+        // reference (JS Array.sort is stable), giving bit-identical top-K sets.
+        cand.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        for &(key, p) in cand.iter().take(k) {
+            match_post.insert(key, p);
         }
     }
     // Silence `lse_2` unused warning while keeping the helper alongside `lse_arr`.
@@ -696,7 +714,7 @@ mod tests {
         let params = build_pair_hmm_params(lambda, mu, r, tau, &q_rows, &pi);
         let x = vec![0u32, 1, 0, 1, 1];
         let y = x.clone();
-        let res = forward_backward(&x, &y, &params, 0.1);
+        let res = forward_backward(&x, &y, &params, 0.1, None);
         // diagonal posteriors should be present in the sparse map
         let mut diag_count = 0;
         for i in 1..=x.len() {
@@ -764,7 +782,7 @@ mod tests {
     #[test]
     fn linear_space_matches_dense_small_strip() {
         let (params, x, y) = build_params();
-        let dense = forward_backward(&x, &y, &params, 1e-4);
+        let dense = forward_backward(&x, &y, &params, 1e-4, None);
         let linsp = forward_backward_linear_space(&x, &y, &params, 1e-4,
             ForwardBackwardLinearSpaceOpts {
                 budget_cells: Some(4 * (y.len() + 1)),
@@ -779,7 +797,7 @@ mod tests {
         let (params, _, _) = build_params();
         let x: Vec<u32> = vec![0, 1, 2, 0, 3, 1, 2, 0];      // shorter
         let y: Vec<u32> = vec![0, 2, 1, 3, 0, 2, 1, 0, 3, 0, 2, 1, 3, 2, 0]; // longer
-        let dense = forward_backward(&x, &y, &params, 1e-4);
+        let dense = forward_backward(&x, &y, &params, 1e-4, None);
         let linsp = forward_backward_linear_space(&x, &y, &params, 1e-4,
             ForwardBackwardLinearSpaceOpts {
                 budget_cells: Some(4 * (x.len() + 1)),
@@ -791,7 +809,7 @@ mod tests {
     #[test]
     fn linear_space_with_infinite_budget_equals_dense() {
         let (params, x, y) = build_params();
-        let dense = forward_backward(&x, &y, &params, 1e-2);
+        let dense = forward_backward(&x, &y, &params, 1e-2, None);
         let linsp = forward_backward_linear_space(&x, &y, &params, 1e-2,
             ForwardBackwardLinearSpaceOpts {
                 budget_cells: Some(usize::MAX),
