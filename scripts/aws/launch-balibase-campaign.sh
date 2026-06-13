@@ -45,7 +45,9 @@ MODEL="ts/__tests__/__data__/lg.json"
 INSTANCE_TYPE_CANDIDATES=( c7i.16xlarge c6i.16xlarge c7a.16xlarge c6a.16xlarge m7i.16xlarge m6i.16xlarge )
 INSTANCE_PROFILE="skypilot-v1"               # S3 + EC2 full access (reused)
 SECURITY_GROUP="sg-01891e62463ce1302"        # default SG; no inbound needed
-MAX_RUN_SECONDS="7200"                        # 2h hard cap (campaign should take ~40 min)
+MAX_RUN_SECONDS="${MAX_RUN_SECONDS:-7200}"    # hard cap; 10x run sets 21600 (6h)
+MCMC_MULT="${MCMC_MULT:-1}"                    # per-family MCMC budget multiplier (10x run = 10)
+MCAP_MIN="${MCAP_MIN:-180}"; MCAP_MAX="${MCAP_MAX:-1800}"  # mcap clamp; 10x run = 1800/18000
 
 # --- AMI lookup: latest canonical Ubuntu 22.04 LTS amd64 -------------------
 AMI=$(aws ec2 describe-images --region "$REGION" --owners 099720109477 \
@@ -143,6 +145,7 @@ MUSCLE=/usr/local/bin/muscle \
 OUT=/tmp/evolmoves-out \
 S3_OUT="\$S3_OUT" \
 NPROC=\$(nproc) \
+MCMC_MULT=${MCMC_MULT} MCAP_MIN=${MCAP_MIN} MCAP_MAX=${MCAP_MAX} \
 timeout ${MAX_RUN_SECONDS} bash scripts/aws/balibase/run-campaign.sh \
   > /tmp/evolmoves-out/campaign.log 2>&1
 rc=\$?

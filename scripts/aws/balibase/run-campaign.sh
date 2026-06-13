@@ -48,12 +48,13 @@ TKFLAGS=${TKFLAGS:---top-k-factor 0.3 --gap-factor 0 --match-prob-threshold 0}
 INIT_CAP=${INIT_CAP:-900}
 MCAP_MIN=${MCAP_MIN:-180}
 MCAP_MAX=${MCAP_MAX:-1800}
+MCMC_MULT=${MCMC_MULT:-1}   # scale the whole per-family MCMC wall budget (10 = 10x run)
 FAMILIES=${FAMILIES:-scripts/aws/balibase/families.tsv}
 CLI="node_modules/.bin/tsx ts/cli/evolmoves.ts"
 
 mkdir -p "$OUT"/{traces,consensus,logs,results.d,warm}
 
-mcap () { python3 -c "n=$1;L=$2;print(min($MCAP_MAX,max($MCAP_MIN,round(180*n*L*L/2e6))))"; }
+mcap () { python3 -c "n=$1;L=$2;print(min($MCAP_MAX,max($MCAP_MIN,round($MCMC_MULT*180*n*L*L/2e6))))"; }
 g () { echo "$1" | grep -o '[01]\.[0-9][0-9][0-9][0-9]' | head -1; }
 score4 () {  # "fSPS fTCS cSPS cTCS" for MSA $1 vs ref $2 (dashes if unscorable)
   local fl cr
@@ -128,7 +129,7 @@ run_one () {
 if [ "${1:-}" = "--one" ]; then run_one "$2" "$3" "$4"; exit 0; fi
 
 # --- orchestrator ---------------------------------------------------------
-export REPO DATA MODEL MUSCLE OUT S3_OUT TGT TKFLAGS INIT_CAP MCAP_MIN MCAP_MAX
+export REPO DATA MODEL MUSCLE OUT S3_OUT TGT TKFLAGS INIT_CAP MCAP_MIN MCAP_MAX MCMC_MULT
 HEADER="family\tnseqs\tlen\tstatus\tinit_s\tmcmc_s\tsamples\tstop\taln_ess\ttcs_fSPS\ttcs_fTCS\ttcs_cSPS\ttcs_cTCS\tsps_fSPS\tsps_fTCS\tsps_cSPS\tsps_cTCS\tmus_fSPS\tmus_fTCS\tmus_cSPS\tmus_cTCS"
 NPROC=${NPROC:-$(nproc)}
 echo "[$(date -u +%FT%TZ)] campaign start: $(wc -l < "$FAMILIES") families, ${NPROC} workers, caps ${MCAP_MIN}..${MCAP_MAX}s"
