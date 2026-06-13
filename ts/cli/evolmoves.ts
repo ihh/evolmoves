@@ -32,6 +32,7 @@ import {
 import { releaseHost } from '../webgpu/host';
 import { initialAlignmentPipelineAuto } from '../wasm/fsa-wasm';
 import { decodeMEA, ConsensusResult, MEAObjective } from '../consensus';
+import { fsaConsensusFromTrace } from '../fsa-consensus';
 import { maxCladeCredibilityTree, cladeSupportTSV } from '../tree-consensus';
 import { BuildMSA } from '../history';
 import { renderBaliPhyMAP, renderTreeAnnotatorNexus } from '../io/writers';
@@ -1018,6 +1019,9 @@ program.command('consensus-alignment')
     .requiredOption('-m, --model <file>', 'Model JSON (for alphabet)')
     .option('-o, --output <prefix>', 'Output file prefix (writes <prefix>.fasta + <prefix>.reliabilities.tsv)')
     .option('--objective <mode>', 'MEA objective: "tcs" (expected total-column score, default) or "sps" (expected sum-of-pairs: each column weighted by its #ungapped-row pairs r(r-1)/2, favouring dense columns)', 'tcs')
+    .option('--method <m>', 'Consensus method: "mea" (column-DAG MEA decoder, default) or "fsa" (FSA sequence-annealing on the trace-implied pairwise residue-alignment marginals)', 'mea')
+    .option('--gap-factor <x>', 'FSA method only: AMAP gap/TGF factor (1.0 = AMA-accuracy default; higher = fewer gaps)', parseFloat)
+    .option('--match-prob-threshold <x>', 'FSA method only: minimum trace marginal for a residue pair to be a merge candidate (default 0.01)', parseFloat)
     .option('-q, --quiet', 'Suppress progress output')
     .action((opts) => {
         const quiet = !!opts.quiet;
@@ -1092,10 +1096,24 @@ program.command('consensus-alignment')
             }).filter(c => c.size > 0);
         };
         const msas = sampleMSAs.map(relabelToCanon);
-        const objective: MEAObjective = opts.objective === 'sps' ? 'sps' : 'tcs';
-        const consensus: ConsensusResult = decodeMEA(msas, objective);
-        if (!quiet) {
-            process.stderr.write(`Consensus: ${consensus.consensus.length} columns over ${leafNames.length} leaves, MEA score = ${consensus.meaScore.toFixed(4)}\n`);
+        const method = (opts.method as string) === 'fsa' ? 'fsa' : 'mea';
+        let consensus: ConsensusResult;
+        if (method === 'fsa') {
+            // FSA sequence-annealing on the trace-implied pairwise marginals.
+            const seqLengths = Array.from({ length: leafNames.length }, (_, cid) => seqOfCanon[cid]?.length ?? 0);
+            consensus = fsaConsensusFromTrace(msas, seqLengths, {
+                gapFactor: opts.gapFactor as number | undefined,
+                matchProbThreshold: opts.matchProbThreshold as number | undefined,
+            });
+            if (!quiet) {
+                process.stderr.write(`Consensus (FSA-on-trace): ${consensus.consensus.length} columns over ${leafNames.length} leaves\n`);
+            }
+        } else {
+            const objective: MEAObjective = opts.objective === 'sps' ? 'sps' : 'tcs';
+            consensus = decodeMEA(msas, objective);
+            if (!quiet) {
+                process.stderr.write(`Consensus: ${consensus.consensus.length} columns over ${leafNames.length} leaves, MEA score = ${consensus.meaScore.toFixed(4)}\n`);
+            }
         }
         // Render the consensus MSA as FASTA rows (one per leaf, by canonical id).
         const rows: { name: string; sequence: string }[] = [];
