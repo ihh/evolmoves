@@ -141,6 +141,39 @@ export interface ColumnDAG {
 export const SOURCE_KEY: ColumnKey = 'SOURCE';
 export const SINK_KEY: ColumnKey = 'SINK';
 
+/** Default cap on the number of distinct candidate columns fed to the
+ *  frontier-lattice DP.  A diffuse / well-mixed posterior can produce far more
+ *  distinct columns than the true alignment has (each a near-singleton); beyond
+ *  this many {@link decodeConsensus} keeps the backbone plus the highest-weight
+ *  columns and drops the rest (see the thinning note there).  Bounds the lattice
+ *  on high-sequence-count families. */
+export const DEFAULT_MAX_CANDIDATE_COLUMNS = 4000;
+/** Default per-level beam width for {@link decodeConsensus}.  The N-sequence MEA
+ *  frontier lattice is exponential in the number of *independent* indel columns —
+ *  single-residue insertions/deletions can be applied in any relative order, so a
+ *  realistic posterior (and even one diffuse sample) explodes the state space.
+ *  The search is therefore beam-limited: at each total-consumed-count level only
+ *  the highest-scoring `beamWidth` frontiers are expanded (the backbone path is
+ *  always retained, so the goal stays reachable and the result is a valid MSA).
+ *  Turns an exponential decode into O(beamWidth · totalLen · fanout). */
+export const DEFAULT_BEAM_WIDTH = 1000;
+/** Floor for the (size-adapted) beam width — even a giant high-D family keeps at
+ *  least this many frontiers per level beyond the protected backbone. */
+export const MIN_BEAM_WIDTH = 4;
+/** Target ceiling on total decode work, in (state · O(D)-key) units.  Per state
+ *  the DP does O(D) work (scan every sequence's exposed residue, hash the
+ *  D-length frontier), and there are ≈ beam · totalLen states, so work ≈
+ *  beam · totalLen · D.  The beam is shrunk to keep this under budget: small
+ *  alignments stay at {@link DEFAULT_BEAM_WIDTH}; long / high-sequence-count
+ *  giants drop toward {@link MIN_BEAM_WIDTH} (≈ the backbone), which is the right
+ *  answer for them anyway — a 100+-sequence family with a handful of posterior
+ *  samples has no confident column consensus to recover. */
+export const DEFAULT_WORK_BUDGET = 30_000_000;
+/** Runaway guard on total frontier-lattice states.  With the beam limiting the
+ *  work this only trips on a pathological input; {@link decodeMEA} then escalates
+ *  the discard threshold and ultimately returns the backbone sample. */
+export const DEFAULT_FRONTIER_CAP = 50_000_000;
+
 /**
  * Builds the column DAG from a set of posterior-sampled MSAs.
  *
@@ -295,7 +328,7 @@ export class MEACapExceededError extends Error {}
  */
 export function decodeConsensus(
   dag: ColumnDAG,
-  opts?: { minCount?: number; requiredKeys?: Set<ColumnKey>; frontierCap?: number },
+  opts?: { minCount?: number; requiredKeys?: Set<ColumnKey>; frontierCap?: number; maxCandidateColumns?: number; beamWidth?: number },
 ): ConsensusResult {
   const minCount = opts?.minCount ?? 1;
   const required = opts?.requiredKeys;
@@ -313,8 +346,9 @@ export function decodeConsensus(
   seqNodes.forEach((n, i) => dimOf.set(n, i));
   const D = seqNodes.length;
 
-  // Candidate columns as (weight, member (dim,pos) list); track per-dim lengths.
-  const cands: { column: MSAColumn; weight: number; members: { dim: number; pos: number }[] }[] = [];
+  // Candidate columns as (key, weight, member (dim,pos) list); track per-dim lengths.
+  type Cand = { key: ColumnKey; column: MSAColumn; weight: number; members: { dim: number; pos: number }[] };
+  const allCands: Cand[] = [];
   const L = new Array<number>(D).fill(0);
   for (const [k, node] of dag.nodes.entries()) {
     if (k === SOURCE_KEY || k === SINK_KEY) continue;
@@ -329,8 +363,28 @@ export function decodeConsensus(
     // the lattice search uses only columns past the discard threshold plus the
     // backbone, so a divergent posterior can be pruned without losing the goal.
     if (node.count >= minCount || required?.has(k)) {
-      cands.push({ column: node.column, weight: node.weight, members });
+      allCands.push({ key: k, column: node.column, weight: node.weight, members });
     }
+  }
+
+  // Thin the candidate set so the frontier lattice cannot blow up combinatorially
+  // on a diffuse posterior (which can yield thousands of distinct near-singleton
+  // columns).  Always keep the `required` backbone — it guarantees the goal stays
+  // reachable — and fill the remainder with the highest-weight columns up to
+  // `maxCandidateColumns`.  Dropped columns carry negligible posterior weight
+  // (≈1/K each), so the MEA optimum is essentially preserved while the search
+  // collapses onto the dominant-mode columns.  Deterministic: weight descending,
+  // ties broken by canonical key.
+  const maxCands = opts?.maxCandidateColumns ?? DEFAULT_MAX_CANDIDATE_COLUMNS;
+  let cands: Cand[];
+  if (allCands.length > maxCands) {
+    const req: Cand[] = [];
+    const rest: Cand[] = [];
+    for (const c of allCands) (required?.has(c.key) ? req : rest).push(c);
+    rest.sort((a, b) => (b.weight - a.weight) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+    cands = req.concat(rest.slice(0, Math.max(0, maxCands - req.length)));
+  } else {
+    cands = allCands;
   }
 
   // Index candidate columns by each member residue (dim:pos), so that at a
@@ -349,6 +403,44 @@ export function decodeConsensus(
   const goalKey = L.join(',');
   const totalLen = L.reduce((a, b) => a + b, 0);
 
+  // Backbone frontier path: greedily apply the `required` (backbone) columns from
+  // the origin, recording every frontier visited.  These frontiers are exempt
+  // from beam pruning below, so the goal stays reachable at any beam width — the
+  // worst case is simply that the decode returns the backbone (a complete, valid
+  // sample).  Deterministic: at each step apply the applicable backbone column
+  // with the smallest canonical key.
+  const protectedFrontiers = new Set<string>();
+  if (required && required.size > 0) {
+    const reqByResidue = new Map<string, number[]>();
+    cands.forEach((c, ci) => {
+      if (!required.has(c.key)) return;
+      for (const { dim, pos } of c.members) {
+        const rk = `${dim}:${pos}`;
+        let a = reqByResidue.get(rk); if (!a) { a = []; reqByResidue.set(rk, a); } a.push(ci);
+      }
+    });
+    const f = new Array(D).fill(0);
+    let fKey = originKey;
+    protectedFrontiers.add(fKey);
+    for (let guard = 0; fKey !== goalKey && guard <= totalLen; guard++) {
+      let bestCi = -1, bestK = '';
+      for (let dim = 0; dim < D; dim++) {
+        if (f[dim] >= L[dim]) continue;
+        const list = reqByResidue.get(`${dim}:${f[dim]}`);
+        if (!list) continue;
+        for (const ci of list) {
+          const ms = cands[ci].members;
+          let ok = true; for (const m of ms) { if (f[m.dim] !== m.pos) { ok = false; break; } }
+          if (ok && (bestCi === -1 || cands[ci].key < bestK)) { bestCi = ci; bestK = cands[ci].key; }
+        }
+      }
+      if (bestCi === -1) break;            // backbone incomplete (shouldn't happen)
+      for (const m of cands[bestCi].members) f[m.dim]++;
+      fKey = f.join(',');
+      protectedFrontiers.add(fKey);
+    }
+  }
+
   // best[frontier] = max total weight to reach it; back[frontier] = (pred, column).
   const best = new Map<string, number>();
   const back = new Map<string, { from: string; colIdx: number }>();
@@ -357,11 +449,33 @@ export function decodeConsensus(
   const buckets: Set<string>[] = Array.from({ length: totalLen + 1 }, () => new Set<string>());
   buckets[0].add(originKey);
 
-  const FRONTIER_CAP = opts?.frontierCap ?? 5_000_000;
+  const FRONTIER_CAP = opts?.frontierCap ?? DEFAULT_FRONTIER_CAP;
+  // Size-adapt the beam so total decode work (≈ beam · totalLen · D) stays within
+  // budget: small alignments keep the full beam; long / high-sequence-count giants
+  // shrink it toward the backbone.  The protected backbone keeps the decode valid
+  // at any width.
+  const beamWidth = opts?.beamWidth
+    ?? Math.max(MIN_BEAM_WIDTH, Math.min(DEFAULT_BEAM_WIDTH, Math.floor(DEFAULT_WORK_BUDGET / ((totalLen + 1) * D))));
   let frontierCount = 1;
 
   for (let s = 0; s <= totalLen; s++) {
-    for (const fKey of buckets[s]) {
+    let level: Iterable<string> = buckets[s];
+    if (buckets[s].size > beamWidth) {
+      // Beam: expand only the top-`beamWidth` frontiers by reach-score (tie-break
+      // by key, for determinism), but ALWAYS retain backbone-path frontiers so the
+      // goal stays reachable.  Pruned frontiers were never expanded (we prune
+      // before expanding), so they have no successors and are safe to free.
+      const arr = Array.from(buckets[s]);
+      arr.sort((a, b) => (best.get(b)! - best.get(a)!) || (a < b ? -1 : a > b ? 1 : 0));
+      const keep = new Set<string>();
+      for (let i = 0; i < arr.length && keep.size < beamWidth; i++) keep.add(arr[i]);
+      if (protectedFrontiers.size) {
+        for (const fk of buckets[s]) if (protectedFrontiers.has(fk)) keep.add(fk);
+      }
+      for (const fk of buckets[s]) if (!keep.has(fk)) { best.delete(fk); back.delete(fk); }
+      level = keep;
+    }
+    for (const fKey of level) {
       const fScore = best.get(fKey)!;
       const f = fKey.split(',').map(Number);
       const tried = new Set<number>();
@@ -453,7 +567,7 @@ export type MEAObjective = 'tcs' | 'sps';
 export function decodeMEA(
   samples: MSA[],
   objective: MEAObjective = 'tcs',
-  opts?: { sampleScores?: number[]; frontierCap?: number; onDegrade?: (minCount: number) => void },
+  opts?: { sampleScores?: number[]; frontierCap?: number; maxCandidateColumns?: number; beamWidth?: number; onDegrade?: (minCount: number) => void },
 ): ConsensusResult {
   const dag = buildColumnDAG(samples);
   if (objective === 'sps') {
@@ -479,13 +593,49 @@ export function decodeMEA(
   let minCount = 1;
   for (;;) {
     try {
-      return decodeConsensus(dag, { minCount, requiredKeys: backbone, frontierCap: opts?.frontierCap });
+      return decodeConsensus(dag, {
+        minCount, requiredKeys: backbone,
+        frontierCap: opts?.frontierCap, maxCandidateColumns: opts?.maxCandidateColumns,
+        beamWidth: opts?.beamWidth,
+      });
     } catch (e) {
-      if (!(e instanceof MEACapExceededError) || minCount > maxCount) throw e;
-      minCount = minCount < 2 ? 2 : Math.ceil(minCount * 1.7);
-      opts?.onDegrade?.(minCount);
+      if (e instanceof MEACapExceededError && minCount <= maxCount) {
+        minCount = minCount < 2 ? 2 : Math.ceil(minCount * 1.7);
+        opts?.onDegrade?.(minCount);
+        continue;
+      }
+      // Escalation exhausted, or an unexpected decode failure on a pathological
+      // trace (e.g. a beam that pruned the only path to an incomplete backbone):
+      // return the representative sample directly — always a valid MSA drawn from
+      // the posterior, and never a hang or a crash.  Beam limiting + the protected
+      // backbone make this branch effectively unreachable in practice.
+      return backboneConsensus(samples, dag, opts?.sampleScores);
     }
   }
+}
+
+/** Build a {@link ConsensusResult} directly from the single most-representative
+ *  sample (the {@link decodeMEA} backbone) — the guaranteed terminal fallback.
+ *  Each chosen column carries its posterior weight as the reliability, and the
+ *  MEA score is their sum (consistent with {@link decodeConsensus}). */
+function backboneConsensus(samples: MSA[], dag: ColumnDAG, sampleScores?: number[]): ConsensusResult {
+  if (samples.length === 0) return { consensus: [], columnReliabilities: [], meaScore: 0 };
+  let bestIdx = 0, bestScore = -Infinity;
+  samples.forEach((msa, i) => {
+    const score = sampleScores ? (sampleScores[i] ?? -Infinity)
+      : msa.reduce((s, c) => s + (dag.nodes.get(columnKey(c))?.weight ?? 0), 0);
+    if (score > bestScore) { bestScore = score; bestIdx = i; }
+  });
+  const consensus: MSA = [];
+  const columnReliabilities: number[] = [];
+  let meaScore = 0;
+  for (const c of samples[bestIdx]) {
+    const w = dag.nodes.get(columnKey(c))?.weight ?? 0;
+    consensus.push(new Map(c));
+    columnReliabilities.push(w);
+    meaScore += w;
+  }
+  return { consensus, columnReliabilities, meaScore };
 }
 
 /** The column keys of the single most-representative sample (highest summed
