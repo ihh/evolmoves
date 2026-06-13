@@ -362,3 +362,55 @@ describe('decodeMEA SPS objective (weight columns by #ungapped-pair = r(r-1)/2)'
     expect(decodeMEA(samples).consensus.length).toBe(decodeMEA(samples, 'tcs').consensus.length);
   });
 });
+
+describe('decodeMEA graceful degradation on a divergent posterior', () => {
+  // 3 sequences × 3 residues each, sampled with conflicting alignments so the
+  // frontier lattice branches.  A appears twice (the posterior-central sample);
+  // B/C/D each shift one sequence so their columns are all distinct.
+  const A: MSA = [col({ 1: 0, 2: 0, 3: 0 }), col({ 1: 1, 2: 1, 3: 1 }), col({ 1: 2, 2: 2, 3: 2 })];
+  const B: MSA = [col({ 1: 0 }), col({ 2: 0, 3: 0, 1: 1 }), col({ 2: 1, 3: 1, 1: 2 }), col({ 2: 2, 3: 2 })];
+  const C: MSA = [col({ 2: 0 }), col({ 1: 0, 3: 0, 2: 1 }), col({ 1: 1, 3: 1, 2: 2 }), col({ 1: 2, 3: 2 })];
+  const D: MSA = [col({ 3: 0 }), col({ 1: 0, 2: 0, 3: 1 }), col({ 1: 1, 2: 1, 3: 2 }), col({ 1: 2, 2: 2 })];
+  const samples: MSA[] = [A, A, B, C, D];
+
+  function assertValidMSA(consensus: MSA): void {
+    const seen = new Set<string>();
+    for (const c of consensus) for (const [n, p] of c) {
+      const k = `${n}:${p}`;
+      expect(seen.has(k)).toBe(false);       // each residue placed exactly once
+      seen.add(k);
+    }
+    for (const n of [1, 2, 3]) for (const p of [0, 1, 2]) expect(seen.has(`${n}:${p}`)).toBe(true);
+  }
+
+  it('raises the discard threshold instead of throwing when the lattice overflows', () => {
+    const degrades: number[] = [];
+    // frontierCap=5 forces escalation (the full conflicting lattice exceeds it),
+    // but the backbone (sample A, fully aligned → 4 frontiers) fits.
+    const res = decodeMEA(samples, 'tcs', { frontierCap: 5, onDegrade: (mc) => degrades.push(mc) });
+    expect(degrades.length).toBeGreaterThan(0);   // it degraded rather than threw
+    assertValidMSA(res.consensus);                // still a valid MSA over all residues
+  });
+
+  it('terminal fallback is the single highest-weight sampled alignment', () => {
+    // Under maximal pruning only the backbone remains → consensus == sample A.
+    const res = decodeMEA(samples, 'tcs', { frontierCap: 5 });
+    expect(res.consensus.length).toBe(A.length);
+    res.consensus.forEach((c, i) => expect(columnKey(c)).toBe(columnKey(A[i])));
+  });
+
+  it('honours caller-supplied per-sample scores for the fallback', () => {
+    // Force B to be the highest-probability state; the fallback should return it.
+    const scores = [0, 0, 100, 0, 0];   // index 2 == B
+    const res = decodeMEA(samples, 'tcs', { frontierCap: 5, sampleScores: scores });
+    assertValidMSA(res.consensus);
+    expect(res.consensus.map(c => columnKey(c))).toEqual(B.map(c => columnKey(c)));
+  });
+
+  it('default (huge) cap still decodes the full MEA without degrading', () => {
+    const degrades: number[] = [];
+    const res = decodeMEA(samples, 'tcs', { onDegrade: (mc) => degrades.push(mc) });
+    expect(degrades.length).toBe(0);
+    assertValidMSA(res.consensus);
+  });
+});
