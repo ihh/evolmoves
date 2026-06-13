@@ -18,6 +18,20 @@ import { RandomNumberGenerator } from '../mathutil';
 
 export type Pair = [number, number];
 
+/**
+ * Per-sequence degree that `selectPairs('auto')` targets once a family is too big
+ * for full pairs.  The bare Erdős–Rényi connectivity setting (c≈2 ⇒ expected
+ * degree ≈ 2·ln N) is tuned so the pair *graph* is connected — enough for BioNJ
+ * distances, but NOT for the sequence-annealer, which needs *overlapping* pairwise
+ * evidence to merge residues into shared columns.  Empirically the annealer needs
+ * ~20 partners per sequence: degree ~7 (c=2 at N≈30) yields a seed-fragile,
+ * near-diagonal MSA (≈1 residue/column — every residue in its own column); degree
+ * ~20 recovers ~60% of full-pairs compaction robustly; full (degree N−1) is best
+ * but O(N²) and too slow at N≳100.  See ts/fsa diagnostics / the BAliBASE deep-MSA
+ * investigation.
+ */
+export const AUTO_TARGET_DEGREE = 22;
+
 /** All (i, j) pairs with i < j. */
 export function selectPairsFull(nSeqs: number): Pair[] {
   const pairs: Pair[] = [];
@@ -84,12 +98,23 @@ export function selectPairs(args: {
   strategy?: 'full' | 'erdos_renyi' | 'auto';
   fullThreshold?: number;
   c?: Real;
+  /** Per-sequence degree 'auto' targets beyond the full threshold (default
+   *  {@link AUTO_TARGET_DEGREE}). */
+  targetDegree?: number;
 }): Pair[] {
   const strategy = args.strategy ?? 'auto';
   const fullThreshold = args.fullThreshold ?? 16;
   if (strategy === 'full') return selectPairsFull(args.nSeqs);
+  // Explicit 'erdos_renyi' keeps the connectivity default (c≈2, JAX-faithful).
   if (strategy === 'erdos_renyi') return selectPairsErdosRenyi(args.nSeqs, args.rng, args.c);
-  // 'auto'
+  // 'auto': full pairs for small families; for larger ones sparsify, but target a
+  // roughly constant per-sequence DEGREE (not bare connectivity).  Expected degree
+  // under selectPairsErdosRenyi is ≈ c·ln N, so c = D/ln N holds degree ≈ D as N
+  // grows; that function saturates p to 1 (full pairs) when D ≳ N−1, so small
+  // families still get full coverage.  Connectivity-only (c=2 ⇒ degree ≈ 2·ln N ≈
+  // 6–10) starves the annealer and collapses deep MSAs to ≈1 residue/column.
   if (args.nSeqs <= fullThreshold) return selectPairsFull(args.nSeqs);
-  return selectPairsErdosRenyi(args.nSeqs, args.rng, args.c);
+  if (args.c !== undefined) return selectPairsErdosRenyi(args.nSeqs, args.rng, args.c);
+  const D = args.targetDegree ?? AUTO_TARGET_DEGREE;
+  return selectPairsErdosRenyi(args.nSeqs, args.rng, D / Math.log(args.nSeqs));
 }
