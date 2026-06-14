@@ -161,3 +161,43 @@ describe('runReplicaMCMC', () => {
         expect(totalAccepted).toBeGreaterThan(0);
     }, 60000);
 });
+
+describe('runReplicaMCMC adaptive ladder spacing', () => {
+    const ladder = [1, 1.5, 2.2, 3.3, 5];   // deliberately sparse interior
+
+    it('adaptLadder reshapes the interior ladder, pinning endpoints + monotonicity', async () => {
+        const params = dnaParams(0.05, 0.07, 0.3);
+        const { tree, branchLengths, nodeName, rootNode } = fourLeafTreeAndRoot();
+        const truth = SimulateHistory(seededRNG(7), tree, branchLengths, rootNode, nodeName, params);
+        const result = await runReplicaMCMC(truth, {
+            seed: 42, numIterations: 400, params,
+            moveWeights: { alignSubtree: 1.0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0 },
+            subtreeExpansionProb: 0.6, bandWidth: 12, thinning: 20, logScaleBound: 0.0,
+            temperatures: [...ladder], swapInterval: 20,
+            adaptLadder: true, ladderAdaptInterval: 2,
+        });
+        const T = result.finalTemperatures;
+        expect(T).toHaveLength(ladder.length);
+        expect(T[0]).toBeCloseTo(1, 9);                          // cold endpoint pinned
+        expect(T[T.length - 1]).toBeCloseTo(5, 6);              // hot endpoint pinned
+        for (let i = 1; i < T.length; i++) expect(T[i]).toBeGreaterThan(T[i - 1]);  // strictly increasing
+        // adaptation actually moved at least one interior rung
+        const moved = T.some((t, i) => i > 0 && i < T.length - 1 && Math.abs(t - ladder[i]) > 1e-3);
+        expect(moved).toBe(true);
+        expect(result.recentSwapRates).toHaveLength(ladder.length - 1);
+    }, 60000);
+
+    it('adaptLadder off → ladder unchanged, recentSwapRates empty (bit-compat)', async () => {
+        const params = dnaParams(0.05, 0.07, 0.3);
+        const { tree, branchLengths, nodeName, rootNode } = fourLeafTreeAndRoot();
+        const truth = SimulateHistory(seededRNG(7), tree, branchLengths, rootNode, nodeName, params);
+        const result = await runReplicaMCMC(truth, {
+            seed: 42, numIterations: 200, params,
+            moveWeights: { alignSubtree: 1.0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0 },
+            subtreeExpansionProb: 0.6, bandWidth: 12, thinning: 20, logScaleBound: 0.0,
+            temperatures: [...ladder], swapInterval: 20,
+        });
+        expect(result.finalTemperatures).toEqual(ladder);
+        expect(result.recentSwapRates).toEqual([]);
+    }, 60000);
+});
