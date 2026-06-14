@@ -640,7 +640,7 @@ export interface MCMCResult {
     wallClockHit: boolean;
     /** Why the chain stopped: ran out of `numIterations`, hit the wall-clock
      *  cap, or (hands-free) reached `targetESS`. */
-    stoppedReason: 'iterations' | 'wallClock' | 'targetESS';
+    stoppedReason: 'iterations' | 'wallClock' | 'targetESS' | 'asdsf';
     /** Which compute tier (gpu/wasm/ts) each DP engine actually used during
      *  this run — behaviour-neutral observability (ts/tier-usage.ts). Counts are
      *  per-call dispatches: forward ≈ #alignment-DP builds, felsenstein ≈
