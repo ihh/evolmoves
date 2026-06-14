@@ -258,9 +258,11 @@ describe('historySplits', () => {
             dnaAlphabet
         ).history;
         const splits = historySplits(h);
-        // Should contain the internal bipartitions a|b and c|d
+        // The single non-trivial split of this tree is {a,b}|{c,d}.  It is now
+        // stored ONCE in canonical (lex-min) form 'a|b' — not double-counted as
+        // both 'a|b' and 'c|d' (the pre-fix rooting-dependent bug).
         expect(splits.has('a|b')).toBe(true);
-        expect(splits.has('c|d')).toBe(true);
+        expect(splits.has('c|d')).toBe(false);
     });
 
     it('returns few splits for a 2-leaf tree', async () => {
@@ -432,6 +434,47 @@ describe('perParameterESS', () => {
         const ess = perParameterESS([h, h, h, h]);
         const branchKeys = Array.from(ess.keys()).filter(k => k.startsWith('branch_'));
         expect(branchKeys.length).toBeGreaterThan(0);
+    });
+});
+
+describe('bipartitions: balanced-split canonicalization (rooting-invariance)', () => {
+    // Two DIFFERENT rootings of the SAME unrooted 4-leaf tree {a,b}|{c,d}.
+    const rootInternal = parseTreeAndMSA(
+        '((a:1,b:1)e:1,(c:1,d:1)f:1)g;',
+        new Map([['a', 'A'], ['b', 'A'], ['c', 'A'], ['d', 'A'], ['e', '*'], ['f', '*'], ['g', '*']]),
+        dnaAlphabet,
+    ).history;
+    const rootPendant = parseTreeAndMSA(
+        '(c:1,(d:1,(a:1,b:1)e:1)f:1)g;',
+        new Map([['a', 'A'], ['b', 'A'], ['c', 'A'], ['d', 'A'], ['e', '*'], ['f', '*'], ['g', '*']]),
+        dnaAlphabet,
+    ).history;
+
+    it('same unrooted tree under different rootings → identical split set + RF 0', () => {
+        const s1 = historySplits(rootInternal);
+        const s2 = historySplits(rootPendant);
+        // The non-trivial balanced split {a,b}|{c,d} must canonicalize identically.
+        expect(s1.has('a|b')).toBe(true);
+        expect(s2.has('a|b')).toBe(true);
+        expect(s1.has('c|d')).toBe(false);   // pre-fix this leaked in for the internal rooting
+        const rg = rootInternal.nodeName.nameToNode.get('g')!;
+        const rp = rootPendant.nodeName.nameToNode.get('g')!;
+        expect(robinsonFouldsDistance(
+            rootInternal.tree, rg, rootInternal.nodeName.nodeToName,
+            rootPendant.tree, rp, rootPendant.nodeName.nodeToName,
+        )).toBe(0);
+    });
+
+    it('the three distinct 4-leaf topologies dedupe to exactly 3', () => {
+        const mk = (nwk: string) => parseTreeAndMSA(nwk,
+            new Map([['a', 'A'], ['b', 'A'], ['c', 'A'], ['d', 'A'], ['e', '*'], ['f', '*'], ['g', '*']]),
+            dnaAlphabet).history;
+        const trees = [
+            mk('((a:1,b:1)e:1,(c:1,d:1)f:1)g;'),
+            mk('((a:1,c:1)e:1,(b:1,d:1)f:1)g;'),
+            mk('((a:1,d:1)e:1,(b:1,c:1)f:1)g;'),
+        ];
+        expect(distinctTopologyCount(trees)).toBe(3);
     });
 });
 
