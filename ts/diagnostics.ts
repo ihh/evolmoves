@@ -94,10 +94,23 @@ export function bipartitions(tree: Tree, root: Node, nodeToName: Map<Node, strin
         if (n === root) continue;
         const dl = descLeafNames.get(n);
         if (!dl || dl.size === 0 || dl.size === totalLeaves) continue;
-        // Use the smaller side for canonical representation
-        const side = dl.size <= totalLeaves / 2
-            ? Array.from(dl).sort()
-            : allLeafNames.filter(name => !dl.has(name));
+        // Canonical representation: the smaller side, with a deterministic
+        // lexicographic tie-break for BALANCED splits (size == totalLeaves/2).
+        // Without the tie-break, a balanced split {a,b}|{c,d} is stored as the
+        // clade's own side — so one child yields "a|b" and its sibling yields
+        // "c|d" for the SAME unrooted split, making the split-set rooting-
+        // dependent.  That silently broke RF distance / split frequencies /
+        // ASDSF on even-leaf trees (the same unrooted topology got different
+        // keys under different rootings).  Tie-break by lex-min side fixes it.
+        const own = Array.from(dl).sort();
+        const half = totalLeaves - dl.size;
+        let side: string[];
+        if (dl.size < half) side = own;
+        else if (dl.size > half) side = allLeafNames.filter(name => !dl.has(name));
+        else {
+            const comp = allLeafNames.filter(name => !dl.has(name));
+            side = own.join('|') <= comp.join('|') ? own : comp;
+        }
         result.add(side.join('|'));
     }
 
