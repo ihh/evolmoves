@@ -16,6 +16,9 @@ import {
     totalTreeLength,
     totalAlignmentLength,
     perParameterESS,
+    topologyTraceESS,
+    topologyTraceESSGuarded,
+    distinctTopologyCount,
 } from '../diagnostics';
 import { parseTreeAndMSA, History } from '../history';
 import { Tree, makeBranchKey, parseBranch } from '../tree';
@@ -429,5 +432,43 @@ describe('perParameterESS', () => {
         const ess = perParameterESS([h, h, h, h]);
         const branchKeys = Array.from(ess.keys()).filter(k => k.startsWith('branch_'));
         expect(branchKeys.length).toBeGreaterThan(0);
+    });
+});
+
+describe('topology-trace ESS degeneracy guard', () => {
+    // Two distinct 4-leaf topologies.
+    const hAB = parseTreeAndMSA(
+        '((a:1,b:1)e:1,(c:1,d:1)f:1)r;',
+        new Map([['a', 'A-'], ['b', 'A-'], ['c', '-A'], ['d', '-A'], ['e', '*-'], ['f', '-*'], ['r', '**']]),
+        dnaAlphabet,
+    ).history;
+    const hAC = parseTreeAndMSA(
+        '((a:1,c:1)e:1,(b:1,d:1)f:1)r;',
+        new Map([['a', 'A-'], ['c', 'A-'], ['b', '-A'], ['d', '-A'], ['e', '*-'], ['f', '-*'], ['r', '**']]),
+        dnaAlphabet,
+    ).history;
+
+    it('distinctTopologyCount dedupes by RF split set', () => {
+        expect(distinctTopologyCount(Array(10).fill(hAB))).toBe(1);
+        expect(distinctTopologyCount([hAB, hAC, hAB, hAC])).toBe(2);
+    });
+
+    it('a frozen topology trace is flagged (not reported as converged)', () => {
+        const frozen = Array(20).fill(hAB);
+        // The bare estimator returns N for a constant RF trace — the artifact.
+        expect(topologyTraceESS(frozen)).toBe(frozen.length);
+        const g = topologyTraceESSGuarded(frozen);
+        expect(g.frozen).toBe(true);
+        expect(g.distinct).toBe(1);
+    });
+
+    it('a genuinely varying topology trace is not flagged frozen', () => {
+        // Alternate the two topologies → RF trace varies → real (finite) ESS.
+        const varying: History[] = [];
+        for (let i = 0; i < 20; i++) varying.push(i % 2 === 0 ? hAB : hAC);
+        const g = topologyTraceESSGuarded(varying);
+        expect(g.frozen).toBe(false);
+        expect(g.distinct).toBe(2);
+        expect(Number.isFinite(g.ess)).toBe(true);
     });
 });

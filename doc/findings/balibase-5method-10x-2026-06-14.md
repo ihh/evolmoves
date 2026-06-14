@@ -81,6 +81,31 @@ alongside the run in S3.)
    landing just under the warm start. Consistent with mixing-limited chains: the
    posterior-mean alignment is not yet improving on the point estimate.
 
+## Why MCMC ≈ warm-init: the topology never mixed
+
+Per-family ESS of the trace, measured directly (`topologyTraceESSGuarded` /
+`alignmentTraceESS`; 42/95 families — the smaller/faster half completed before
+this probe was stopped):
+
+- mean **alignment**-ESS ≈ 55, mean **topology** (RF)-ESS ≈ 42 — and the gap is
+  worse than the means show, because topology mixing is **bimodal**:
+  - **32/42 — topology genuinely slower:** single-digit RF-ESS (e.g. BB12029
+    tESS 2.2 at aESS 65; BB11018 3.0/79) while the alignment sits at 40–90.
+  - **10/42 — frozen:** the chain visited **one** topology, so the RF-distance
+    trace is constant and the *raw* `topologyTraceESS` returns N (= n samples),
+    masquerading as "converged". `topologyTraceESSGuarded` flags these as
+    `frozen` rather than reporting the artifact.
+  - **0/42 — topology genuinely mixing well.**
+
+So at these (mixing-limited, all-`wallClock`) budgets the posterior consensus is
+formed over a near-fixed tree → the consensus ≈ the warm-init point estimate,
+which is exactly the row-5 observation above. The lever is the **sampler**
+(replica exchange — now wired, with the adaptive ladder + per-rung adaptive
+weights), not the consensus decoder or the wall-clock budget. Note also that
+**topology ESS is the wrong auto-stop target**: you would run forever on the
+genuine-slow half and stop instantly (falsely "converged") on the frozen half —
+alignment ESS is the better-behaved proxy.
+
 ## Caveats
 
 - **Partial benchmark (95/218).** The completed half skews easy/medium; the hard

@@ -28,7 +28,7 @@ import { GetTreeNodes, parseBranch } from '../tree';
 import {
     treeHeight, totalTreeLength, totalAlignmentLength,
     autoBurnIn, convergenceReport,
-    alignmentTraceESS, topologyTraceESS, perParameterESS,
+    alignmentTraceESS, topologyTraceESSGuarded, perParameterESS,
 } from '../diagnostics';
 import { releaseHost } from '../webgpu/host';
 import { initialAlignmentPipelineAuto } from '../wasm/fsa-wasm';
@@ -775,9 +775,14 @@ async function executeMcmcRun(opts: any): Promise<void> {
                     let aESS = NaN;
                     if (postHist.length >= 8) {
                         aESS = alignmentTraceESS(postHist);
-                        const tESS = topologyTraceESS(postHist);
+                        // Degeneracy-guarded: a frozen topology gives a constant
+                        // RF trace whose raw ESS is N (looks "converged") — flag
+                        // it instead of printing the artifact.
+                        const tg = topologyTraceESSGuarded(postHist);
                         process.stderr.write(`  ESS (alignment)    ${aESS.toFixed(1)}\n`);
-                        process.stderr.write(`  ESS (topology)     ${tESS.toFixed(1)}\n`);
+                        process.stderr.write(`  ESS (topology)     ${tg.frozen
+                            ? `frozen — ${tg.distinct} topology visited (no accepted topology moves)`
+                            : `${tg.ess.toFixed(1)}  (${tg.distinct} distinct topologies)`}\n`);
                         const pp = perParameterESS(postHist);
                         const ppSorted = [...pp.entries()].sort((a, b) => a[1] - b[1]).slice(0, 4);
                         if (ppSorted.length > 0) {
