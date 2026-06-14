@@ -313,6 +313,7 @@ program.command('mcmc', { isDefault: true })
     .option('--hot-temp <T>', 'Replica exchange: hottest-rung temperature; ladder is geometric from 1 to T', '4')
     .option('--swap-interval <n>', 'Replica exchange: MCMC iterations between adjacent-pair swap attempts', '10')
     .option('--rung-concurrency <n>', 'Replica exchange: rungs to run concurrently across worker threads (default 1 = serial; >1 needs the tsx loader and no priorTerms)', '1')
+    .option('--adapt-ladder', 'Replica exchange: adaptively re-space the interior temperatures during the run to equalise adjacent-pair swap acceptance (endpoints T=1 and the hot rung stay fixed; serial rungs only). The cold-chain samples stay valid throughout.')
 
     // Input tolerance
     .option('--strict-input', 'Reject sequences containing unknown characters instead of decoding them as wildcards. Default (lenient): uppercase, decode IUPAC degenerate codes (R/Y/N, B/Z/X) to multi-one-hot wildcards, and map any unrecognized character to a full wildcard.')
@@ -575,13 +576,16 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 if (!quiet) process.stderr.write(`Note: --swap-interval ${swapInterval} < --thinning ${thinning}; bumping swap interval to ${thinning} (blocks shorter than the thinning stride record no samples).\n`);
                 swapInterval = thinning;
             }
+            const adaptLadder = !!opts.adaptLadder;
             const rcReq = Math.max(1, parseInt(opts.rungConcurrency, 10) || 1);
-            const rc = priorTerms.length > 0 ? 1 : rcReq;
+            // adaptLadder needs serial rungs (the worker pool bakes per-position temps).
+            const rc = adaptLadder ? 1 : (priorTerms.length > 0 ? 1 : rcReq);
             if (!quiet) {
                 process.stderr.write(
                     `Replica exchange: ${K} rungs, ladder [${ladder.map(t => t.toFixed(2)).join(', ')}], ` +
                     `swap every ${swapInterval} iters, rungConcurrency=${rc}` +
-                    `${rc === 1 && rcReq > 1 && priorTerms.length > 0 ? ' (forced serial — priorTerms set)' : ''}\n`);
+                    `${rc === 1 && rcReq > 1 ? (adaptLadder ? ' (forced serial — adaptLadder)' : (priorTerms.length > 0 ? ' (forced serial — priorTerms set)' : '')) : ''}` +
+                    `${adaptLadder ? ', adaptive spacing ON' : ''}\n`);
                 if (targetESS !== undefined) process.stderr.write('Note: --replica runs the full budget; --target-ess auto-stop is ignored.\n');
             }
             const replicaConfig: ReplicaMCMCAsyncConfig = {
@@ -590,6 +594,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 logScaleBound: scaleBound, forwardMemoryBudget, maxWallClockSeconds: maxSeconds,
                 priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
                 temperatures: ladder, swapInterval, rungConcurrency: rc, alphabet: ext.alphabet,
+                adaptLadder,
             };
             const rr = await runReplicaMCMC(initialHistory, replicaConfig);
             const cold = rr.coldResult;
@@ -598,6 +603,11 @@ async function executeMcmcRun(opts: any): Promise<void> {
             if (!quiet) {
                 const sw = rr.swapStats.map(s => `${s.i}↔${s.i + 1}:${s.proposed ? (100 * s.accepted / s.proposed).toFixed(0) : '0'}%`).join('  ');
                 process.stderr.write(`Swap acceptance (adjacent pairs): ${sw}\n`);
+                if (adaptLadder) {
+                    process.stderr.write(`Adapted ladder: [${rr.finalTemperatures.map(t => t.toFixed(3)).join(', ')}]\n`);
+                    const rsw = rr.recentSwapRates.map((r, i) => `${i}↔${i + 1}:${(100 * r).toFixed(0)}%`).join('  ');
+                    process.stderr.write(`Swap acceptance (converged window): ${rsw}\n`);
+                }
             }
         } else {
             // Run.  `runMCMC` may dispatch SMIDE Forward to WGSL on capable hosts

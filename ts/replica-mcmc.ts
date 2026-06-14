@@ -77,6 +77,17 @@ export interface ReplicaMCMCAsyncConfig {
     temperatures: Real[] | { sub: Real[]; indel: Real[] };
     /** Iterations between swap attempts.  Should divide `numIterations`. */
     swapInterval: Integer;
+    /** Adaptive ladder: periodically re-space the INTERIOR temperatures during the
+     *  run to equalise adjacent-pair swap acceptance (endpoints T_0=1 and T_{N-1}
+     *  stay fixed).  Valid because the cold chain's target is ALWAYS T=1 — its
+     *  samples stay correct while only the auxiliary spacing changes; a decaying
+     *  gain settles the ladder.  Serial path (rungConcurrency≤1) + single `Real[]`
+     *  ladder only; needs N≥3 (an interior to move). */
+    adaptLadder?: boolean;
+    /** Swap blocks between ladder adaptations (default 5). */
+    ladderAdaptInterval?: Integer;
+    /** Adaptation gain κ₀ (default 0.5); decays as κ₀/(1 + 0.1·adaptCount). */
+    ladderAdaptGain?: Real;
     /** Periodic snapshot path (cigartree-encoded per-chain state). */
     snapshotPath?: string;
     snapshotInterval?: Integer;
@@ -129,6 +140,13 @@ export interface ReplicaMCMCAsyncResult {
     elapsedMs: Real;
     /** Swap acceptance counts per adjacent pair. */
     swapStats: ReplicaSwapStats[];
+    /** The temperature ladder after adaptation (equals the input ladder when
+     *  `adaptLadder` is off). */
+    finalTemperatures: Real[];
+    /** Per-adjacent-pair swap acceptance over the FINAL adaptation window — the
+     *  converged-ladder regime, a fairer quality signal than the cumulative rate
+     *  (which is diluted by the early, un-adapted ladder).  Empty if adaptLadder off. */
+    recentSwapRates: Real[];
 }
 
 interface ReplicaMCMCAsyncSnapshot {
@@ -414,6 +432,24 @@ export async function runReplicaMCMC(
         });
     }
 
+    // --- Adaptive ladder setup -------------------------------------------------
+    const adaptLadder = !!config.adaptLadder;
+    if (adaptLadder) {
+        if (config.rungConcurrency && config.rungConcurrency > 1) {
+            throw new Error('runReplicaMCMC: adaptLadder requires serial rungs (rungConcurrency≤1)');
+        }
+        if (!Array.isArray(config.temperatures)) {
+            throw new Error('runReplicaMCMC: adaptLadder requires a single Real[] ladder, not separable sub/indel');
+        }
+    }
+    const ladderAdaptInterval = config.ladderAdaptInterval ?? 4;
+    const ladderAdaptGain0 = config.ladderAdaptGain ?? 1.2;   // moderate; per-step change is clamped below for stability
+    const logHot = N >= 2 ? Math.log(Tsub[N - 1]) : 0;   // fixed hot endpoint (log T)
+    const winAcc = new Array(Math.max(0, N - 1)).fill(0);  // windowed swap accepts per pair
+    const winProp = new Array(Math.max(0, N - 1)).fill(0); // windowed swap proposals per pair
+    let blocksSinceAdapt = 0, ladderAdaptCount = 0;
+    let recentSwapRates: Real[] = [];   // per-pair acceptance over the most recent adapt window
+
     let totalIterDone = config.resumeIter ?? 0;
     try {
     while (totalIterDone < config.numIterations) {
@@ -457,13 +493,56 @@ export async function runReplicaMCMC(
                 const logHR_sub = (1 / Tsub[c] - 1 / Tsub[c + 1]) * (fSub[c + 1] - fSub[c]);
                 const logHR = logHR_ind + logHR_sub;
                 swapStats[c].proposed += 1;
+                winProp[c] += 1;
                 if (Math.log(swapRng()) < logHR) {
                     if (pool) pool.applySwap(c);
                     else [chainHistories[c], chainHistories[c + 1]] = [chainHistories[c + 1], chainHistories[c]];
                     [fInd[c], fInd[c + 1]] = [fInd[c + 1], fInd[c]];
                     [fSub[c], fSub[c + 1]] = [fSub[c + 1], fSub[c]];
                     swapStats[c].accepted += 1;
+                    winAcc[c] += 1;
                 }
+            }
+        }
+
+        // Adaptive ladder: every `ladderAdaptInterval` blocks, re-space the INTERIOR
+        // temperatures to drive the adjacent-pair swap acceptances toward a common
+        // value.  A pair that swaps too often (rungs too close) gets its spacing
+        // widened; too rarely → narrowed.  Endpoints (T_0=1, T_{N-1}) are pinned and
+        // the spacings renormalised so the [1, T_hot] range is preserved.  Gain
+        // decays so the ladder settles; the cold (T=1) target never changes, so the
+        // cold-chain samples stay valid throughout.
+        if (adaptLadder && N >= 3) {
+            blocksSinceAdapt += 1;
+            if (blocksSinceAdapt >= ladderAdaptInterval) {
+                blocksSinceAdapt = 0;
+                const A = winAcc.map((a, i) => (winProp[i] > 0 ? a / winProp[i] : -1));
+                recentSwapRates = A.map(x => (x >= 0 ? x : 0));
+                const obs = A.filter(x => x >= 0);
+                if (obs.length >= 1) {
+                    const meanA = obs.reduce((s, x) => s + x, 0) / obs.length;
+                    const gain = ladderAdaptGain0 / (1 + 0.15 * ladderAdaptCount);  // decays → ladder settles
+                    const L = Tsub.map(t => Math.log(t));            // log-temps
+                    const s = new Array(N - 1);
+                    for (let i = 0; i < N - 1; i++) s[i] = L[i + 1] - L[i];
+                    for (let i = 0; i < N - 1; i++) {
+                        // Widen a too-hot (high-accept) spacing, narrow a too-cold one;
+                        // clamp each step to ±40% so a noisy window can't run a spacing
+                        // away into a degenerate ladder.
+                        if (A[i] >= 0) s[i] *= Math.min(1.4, Math.max(0.7, Math.exp(gain * (A[i] - meanA))));
+                        if (!(s[i] > 1e-9)) s[i] = 1e-9;             // keep strictly increasing
+                    }
+                    const scale = logHot / s.reduce((a, b) => a + b, 0);
+                    let accLog = 0;
+                    for (let i = 1; i < N - 1; i++) {                // rebuild interior only
+                        accLog += s[i - 1] * scale;
+                        const t = Math.exp(accLog);
+                        Tsub[i] = t; Tind[i] = t;
+                    }
+                    Tsub[N - 1] = Math.exp(logHot); Tind[N - 1] = Math.exp(logHot);  // pin hot
+                    ladderAdaptCount += 1;
+                }
+                winAcc.fill(0); winProp.fill(0);
             }
         }
 
@@ -530,6 +609,8 @@ export async function runReplicaMCMC(
         config,
         elapsedMs: Date.now() - startTime,
         swapStats,
+        finalTemperatures: [...Tsub],
+        recentSwapRates,
     };
 }
 
