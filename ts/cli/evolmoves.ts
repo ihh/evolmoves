@@ -22,6 +22,7 @@ import { TKF92Params, TKF92IndelParams } from '../tkf';
 import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
 import { MCMCMoveWeights } from '../mcmc-runner';
 import { runMCMC, MCMCConfig } from '../mcmc-runner';
+import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../replica-mcmc';
 import { makeTKFLogLikelihood } from '../mcmc';
 import { GetTreeNodes, parseBranch } from '../tree';
 import {
@@ -306,6 +307,12 @@ program.command('mcmc', { isDefault: true })
     .option('--target-ess <N>', 'Stop automatically once the post-burn-in ESS (see --ess-metric) reaches N (upper-bounded by -n / --max-seconds). Implies --auto.')
     .option('--ess-metric <metric>', 'Which ESS --target-ess tracks: "alignment" (alignment-trace ESS — the right signal for MSA consensus; stops late enough when alignment mixes slowly and early enough on degenerate/near-identical posteriors) or "logL" (log-likelihood ESS). Default alignment.', 'alignment')
     .option('--diagnostic-interval <samples>', 'Cadence (in recorded samples) of live diagnostics + the ESS check in --auto mode', '50')
+    // Replica exchange (parallel tempering) — better mixing on rugged alignment/topology posteriors
+    .option('--replica', 'Use replica exchange: run a temperature ladder with periodic swaps; the cold (T=1) chain is the posterior trace. Runs the full -n / --max-seconds budget (no ESS auto-stop). Rungs run concurrently across worker threads when no priorTerms are set.')
+    .option('--rungs <K>', 'Replica exchange: number of temperature rungs (cold T=1 .. hot)', '4')
+    .option('--hot-temp <T>', 'Replica exchange: hottest-rung temperature; ladder is geometric from 1 to T', '4')
+    .option('--swap-interval <n>', 'Replica exchange: MCMC iterations between adjacent-pair swap attempts', '10')
+    .option('--rung-concurrency <n>', 'Replica exchange: rungs to run concurrently across worker threads (default 1 = serial; >1 needs the tsx loader and no priorTerms)', '1')
 
     // Input tolerance
     .option('--strict-input', 'Reject sequences containing unknown characters instead of decoding them as wildcards. Default (lenient): uppercase, decode IUPAC degenerate codes (R/Y/N, B/Z/X) to multi-one-hot wildcards, and map any unrecognized character to a full wildcard.')
@@ -551,7 +558,52 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // capable hosts (Node + Dawn, or browser) and falls back to
         // WASM otherwise.
         const startTime = Date.now();
-        const result = await runMCMC(initialHistory, config);
+        let result: Awaited<ReturnType<typeof runMCMC>>;
+        if (opts.replica) {
+            // Replica exchange: geometric temperature ladder 1 = T_0 < … < T_{K-1} = hotTemp.
+            // The cold (T=1) chain's thinned trace is the posterior sample.  Rungs run
+            // concurrently (rungConcurrency=K) unless priorTerms (function-valued) are set,
+            // which can't cross the worker boundary → fall back to serial.
+            const K = Math.max(1, parseInt(opts.rungs, 10) || 4);
+            const hot = parseFloat(opts.hotTemp) || 4;
+            const ladder = Array.from({ length: K }, (_, k) => (K === 1 ? 1 : Math.pow(hot, k / (K - 1))));
+            let swapInterval = Math.max(1, parseInt(opts.swapInterval, 10) || 10);
+            // Each swap block is an independent thinned sub-run (the thinning counter
+            // does NOT carry across blocks), so swapInterval < thinning records zero
+            // samples.  Bump it to thinning to avoid the silent footgun.
+            if (swapInterval < thinning) {
+                if (!quiet) process.stderr.write(`Note: --swap-interval ${swapInterval} < --thinning ${thinning}; bumping swap interval to ${thinning} (blocks shorter than the thinning stride record no samples).\n`);
+                swapInterval = thinning;
+            }
+            const rcReq = Math.max(1, parseInt(opts.rungConcurrency, 10) || 1);
+            const rc = priorTerms.length > 0 ? 1 : rcReq;
+            if (!quiet) {
+                process.stderr.write(
+                    `Replica exchange: ${K} rungs, ladder [${ladder.map(t => t.toFixed(2)).join(', ')}], ` +
+                    `swap every ${swapInterval} iters, rungConcurrency=${rc}` +
+                    `${rc === 1 && rcReq > 1 && priorTerms.length > 0 ? ' (forced serial — priorTerms set)' : ''}\n`);
+                if (targetESS !== undefined) process.stderr.write('Note: --replica runs the full budget; --target-ess auto-stop is ignored.\n');
+            }
+            const replicaConfig: ReplicaMCMCAsyncConfig = {
+                seed, numIterations: iterations, params, moveWeights,
+                subtreeExpansionProb: expansionProb, bandWidth, thinning, burnIn,
+                logScaleBound: scaleBound, forwardMemoryBudget, maxWallClockSeconds: maxSeconds,
+                priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
+                temperatures: ladder, swapInterval, rungConcurrency: rc, alphabet: ext.alphabet,
+            };
+            const rr = await runReplicaMCMC(initialHistory, replicaConfig);
+            const cold = rr.coldResult;
+            result = { ...cold, finalHistory: rr.finalHistories[0],
+                stoppedReason: cold.wallClockHit ? 'wallClock' : 'maxIter' } as any;
+            if (!quiet) {
+                const sw = rr.swapStats.map(s => `${s.i}↔${s.i + 1}:${s.proposed ? (100 * s.accepted / s.proposed).toFixed(0) : '0'}%`).join('  ');
+                process.stderr.write(`Swap acceptance (adjacent pairs): ${sw}\n`);
+            }
+        } else {
+            // Run.  `runMCMC` may dispatch SMIDE Forward to WGSL on capable hosts
+            // (Node + Dawn, or browser) and falls back to WASM otherwise.
+            result = await runMCMC(initialHistory, config);
+        }
         const elapsed = Date.now() - startTime;
 
         // Auto burn-in: detect a stationarity cut on the thinned log-likelihood

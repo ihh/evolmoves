@@ -477,6 +477,16 @@ export async function runReplicaMCMC(
                 accumulated, swapStats, swapRng.getCallCount(), config.alphabet!,
             );
         }
+
+        // Global wall-clock cap.  The per-block runMCMC cap only bounds a single
+        // swapInterval-iteration block, so the outer swap loop must check elapsed
+        // time itself to honour `maxWallClockSeconds` for early stopping (without
+        // this it runs the full numIterations regardless of the cap).
+        if (config.maxWallClockSeconds !== undefined
+            && (Date.now() - startTime) / 1000 >= config.maxWallClockSeconds) {
+            for (const a of accumulated) a.wallClockHit = true;
+            break;
+        }
     }
 
     // Pull final per-position states out of the workers for the result.
