@@ -751,6 +751,37 @@ export function topologyTraceESS(samples: History[], opts?: { maxLag?: number; c
     return distanceTraceESS(samples, rfDistance, opts);
 }
 
+/** Number of DISTINCT unrooted topologies in a sample set, deduped by the
+ *  canonical Robinson–Foulds split set.  `1` ⇒ the topology never moved. */
+export function distinctTopologyCount(samples: History[]): number {
+    const keys = new Set<string>();
+    for (const h of samples) keys.add(Array.from(historySplits(h)).sort().join(';'));
+    return keys.size;
+}
+
+/** Degeneracy-guarded topology-trace ESS.
+ *
+ *  A chain that visits a SINGLE topology has a constant RF-distance trace
+ *  (zero variance), for which {@link distanceTraceESS} returns `N` — so a
+ *  *frozen* tree masquerades as "perfectly converged" (`ess === nSamples`).
+ *  This wrapper surfaces that: `frozen` is true when ≤1 distinct topology was
+ *  visited, and then the numeric `ess` is **meaningless** (the topology
+ *  carried no information; it did not mix — the high value is an artifact, not
+ *  convergence).  When `frozen` is false the topology genuinely varied and
+ *  `ess` is the real effective sample size of the RF trace.
+ *
+ *  Use this — NOT the bare {@link topologyTraceESS} — wherever a human reads a
+ *  "topology converged" signal.  Measured on the 10× BAliBASE traces, per-
+ *  family topology mixing was bimodal: either single-digit ESS (genuine slow
+ *  mixing) or `ess === nSamples` (frozen) — never healthily mixing; see
+ *  `doc/findings/balibase-5method-10x-2026-06-14.md`. */
+export function topologyTraceESSGuarded(
+    samples: History[], opts?: { maxLag?: number; cap?: number },
+): { ess: number; distinct: number; frozen: boolean } {
+    const distinct = distinctTopologyCount(samples);
+    return { ess: topologyTraceESS(samples, opts), distinct, frozen: distinct <= 1 };
+}
+
 /** Per-scalar convergence summary (the "R̂ + ESS in the trace header" of M1). */
 export interface ScalarConvergence {
     n: number;            // samples per chain (min across chains)
