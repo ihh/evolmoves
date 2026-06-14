@@ -226,6 +226,78 @@ export type MoveType =
      *  + `perIterMoveType` use. */
     | 'termOperator';
 
+/** #71 — one diminishing-adaptation step for the auto-adjusting move-mix
+ *  weights.  Given the windowed ESJD (Σ of squared jumps in log-target) and
+ *  proposal counts for each active built-in move, nudge each move's weight by
+ *  `(meanESJD_m / mean-of-means)^gain`, clamped per step to `[clampLo, clampHi]`,
+ *  then apply an ergodicity floor (`floorFrac` of the equal share) and
+ *  renormalise so the active set sums back to `activeTotal`.  Moves not proposed
+ *  this window keep their weight (no information); a dead window (zero total
+ *  ESJD, e.g. all-rejected) is a no-op.  Mutates `cur` in place.
+ *
+ *  Validity (Roberts & Rosenthal 2007): the caller supplies a `gain` that decays
+ *  with the adaptation count, so the per-step perturbation → 0 (diminishing
+ *  adaptation) while the update is bounded and continuous in the chain history —
+ *  hence the adapted chain stays ergodic with the correct stationary law without
+ *  any freeze.  The floor keeps every active move's selection probability
+ *  bounded below (containment), and the constant `activeTotal` keeps the
+ *  built-in/term-operator balance fixed.
+ *
+ *  @returns true iff at least one weight was changed (the step actually adapted).
+ */
+export function reweightMovesByESJD(
+    active: MoveType[],
+    cur: Map<MoveType, number>,
+    esjd: Map<MoveType, number>,
+    prop: Map<MoveType, number>,
+    activeTotal: number,
+    gain: number,
+    floorFrac = 0.1,
+    clampLo = 0.7,
+    clampHi = 1.4,
+): boolean {
+    if (active.length === 0 || !(activeTotal > 0)) return false;
+    let totalEsjd = 0;
+    for (const m of active) totalEsjd += esjd.get(m) ?? 0;
+    if (!(totalEsjd > 0)) return false;
+    // Mean ESJD per active move that was actually proposed this window.
+    const means = new Map<MoveType, number>();
+    let meanSum = 0, meanCount = 0;
+    for (const m of active) {
+        const p = prop.get(m) ?? 0;
+        if (p > 0) {
+            const mean = (esjd.get(m) ?? 0) / p;
+            means.set(m, mean);
+            meanSum += mean; meanCount++;
+        }
+    }
+    const meanOfMeans = meanCount > 0 ? meanSum / meanCount : 0;
+    if (!(meanOfMeans > 0)) return false;
+    for (const m of active) {
+        const mean = means.get(m);
+        if (mean === undefined) continue;           // not proposed → keep weight
+        const ratio = mean / meanOfMeans;           // >1 ⇒ out-jumps average ⇒ grow
+        let factor = Math.exp(gain * Math.log(Math.max(ratio, 1e-12)));
+        factor = Math.min(clampHi, Math.max(clampLo, factor));
+        cur.set(m, (cur.get(m) ?? 0) * factor);
+    }
+    // Apply the ergodicity floor in a way that SURVIVES renormalisation: reserve
+    // `nActive · floor` mass for the floors up front, then distribute the
+    // remaining `activeTotal · (1−floorFrac)` proportionally to the factor-
+    // adjusted weights.  (Flooring then rescaling to the total would let the
+    // rescale push a just-floored weight back below the floor — the bug a naive
+    // max(floor, w)·scale ordering hides.)  Guarantees w_m ≥ floor AND
+    // Σ w_m = activeTotal exactly for any floorFrac ∈ [0,1).
+    const floor = floorFrac * activeTotal / active.length;
+    const reserve = activeTotal - active.length * floor;   // = activeTotal·(1−floorFrac) ≥ 0
+    let adjSum = 0; for (const m of active) adjSum += cur.get(m)!;
+    for (const m of active) {
+        const share = adjSum > 0 ? cur.get(m)! / adjSum : 1 / active.length;
+        cur.set(m, floor + reserve * share);
+    }
+    return true;
+}
+
 /** Snapshot of in-progress mixing state, handed to `MCMCConfig.onDiagnostic`
  *  on the ESS-check cadence (hands-free mode). */
 export interface MCMCDiagnosticSnapshot {
@@ -288,6 +360,25 @@ export interface MCMCConfig {
         /** Branch-sliding.  Default 0. */
         branchSlide?: number;
     };
+    /** #71 — auto-adjusting kernel (move-mix) weights.  When true, the
+     *  built-in move weights are periodically re-tuned toward the moves
+     *  that produce the largest expected squared jump in log-target
+     *  (ESJD), via diminishing adaptation (Roberts & Rosenthal 2007): the
+     *  per-step gain decays as `gain0/(1+0.1·k)` so the total perturbation
+     *  is finite and the chain stays ergodic without a freeze.  Only moves
+     *  that START with positive weight are adapted (a disabled move stays
+     *  disabled), an ergodicity floor keeps every active move ≥10% of its
+     *  equal share, and the active-builtin weight total (hence the overall
+     *  proposal scale relative to any term-operators) is held constant.
+     *  Default false ⇒ bit-identical to legacy chains.  The final weights
+     *  are returned in `MCMCResult.finalMoveWeights`. */
+    adaptMoveWeights?: boolean;
+    /** #71 — iterations between move-weight re-tunings.  Default 200. */
+    moveWeightAdaptInterval?: Integer;
+    /** #71 — initial diminishing-adaptation gain `gain0` for move-weight
+     *  re-tuning (the exponent on each move's relative ESJD before a per-
+     *  step ±clamp).  Default 0.4. */
+    moveWeightAdaptGain?: Real;
     /** Subtree-expansion probability for AlignSubtree's SampleSubtree. */
     subtreeExpansionProb: number;
     /** Band width for envelope (Infinity = full). */
@@ -547,6 +638,11 @@ export interface MCMCResult {
      *  per-call dispatches: forward ≈ #alignment-DP builds, felsenstein ≈
      *  #likelihood evals.  Exact for one chain per process (the campaign layout). */
     tierUsage?: TierUsage;
+    /** #71 — final adapted move-mix weights, keyed by built-in `MoveType`
+     *  (only the moves that started with positive weight, i.e. the adapted
+     *  set).  Present iff `config.adaptMoveWeights` was true; absent
+     *  otherwise so legacy result shapes are unchanged. */
+    finalMoveWeights?: Map<MoveType, number>;
     /** Sync-API-compatible trace view (a superset projection of the flat arrays
      *  above).  `treeDistance`/`alignmentDistance` are populated only when
      *  `config.referenceHistory` is set; otherwise empty. */
@@ -1039,17 +1135,21 @@ export async function runMCMC(
         result.perIterAccepted = [];
     }
 
-    const wAS = config.moveWeights.alignSubtree;
-    const wAB = config.moveWeights.alignBranch ?? 0;
-    const wAN = config.moveWeights.alignNode ?? 0;
-    const wABF = config.moveWeights.alignBranchFull ?? 0;
-    const wANF = config.moveWeights.alignNodeFull ?? 0;
-    const wPGA = config.moveWeights.pruneGraftAlign;
-    const wPG = config.moveWeights.pruneGraft;
-    const wNNIA = config.moveWeights.nniAlign ?? 0;
-    const wNNI = config.moveWeights.nni ?? 0;
-    const wTS = config.moveWeights.treeScale ?? 0;
-    const wBS = config.moveWeights.branchSlide ?? 0;
+    // #71: these are `let` (not `const`) so auto-weighting can rewrite them
+    // in place — `selectMove` reads them through its closure, so updating the
+    // scalars retunes the proposal mix with no other change.  When
+    // `adaptMoveWeights` is false they are never reassigned ⇒ bit-identical.
+    let wAS = config.moveWeights.alignSubtree;
+    let wAB = config.moveWeights.alignBranch ?? 0;
+    let wAN = config.moveWeights.alignNode ?? 0;
+    let wABF = config.moveWeights.alignBranchFull ?? 0;
+    let wANF = config.moveWeights.alignNodeFull ?? 0;
+    let wPGA = config.moveWeights.pruneGraftAlign;
+    let wPG = config.moveWeights.pruneGraft;
+    let wNNIA = config.moveWeights.nniAlign ?? 0;
+    let wNNI = config.moveWeights.nni ?? 0;
+    let wTS = config.moveWeights.treeScale ?? 0;
+    let wBS = config.moveWeights.branchSlide ?? 0;
     // F5.5 Stage 2B — flatten term-provided operators into the move pool.
     // Each operator (e.g. `mvSkylineNeSlide`, a Dirichlet-on-exchangeabilities
     // proposal) carries an optional `weight` field (default 1); we sum these
@@ -1077,11 +1177,41 @@ export async function runMCMC(
         }
     }
     const wTermOps = termOps.reduce((s, { weight }) => s + weight, 0);
-    const totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTS + wBS + wTermOps;
+    // #71: `let` so the periodic re-tune can keep it consistent with the
+    // rewritten weight scalars (the active-builtin total is held constant, so
+    // this only ever drifts by float-rounding — recomputed defensively).
+    let totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTS + wBS + wTermOps;
     if (totalWeight <= 0) {
         throw new Error('runMCMC: at least one move weight must be > 0');
     }
     const logScaleBound = config.logScaleBound ?? 0.5;
+
+    // #71 — auto-adjusting kernel (move-mix) weights state.  `mwActive` is the
+    // set of BUILT-IN moves that start with positive weight; only these are
+    // adapted (term-operators and disabled moves are untouched).  `mwActiveTotal`
+    // is the constant their weights are renormalised back to each round, so the
+    // built-in/term-op balance and `totalWeight` stay fixed.  All state is inert
+    // unless `adaptMoveWeights` is set.
+    const adaptMoveWeights = config.adaptMoveWeights ?? false;
+    const mwAdaptInterval = config.moveWeightAdaptInterval ?? 200;
+    const mwGain0 = config.moveWeightAdaptGain ?? 0.4;
+    if (mwAdaptInterval < 1) {
+        throw new Error(`moveWeightAdaptInterval must be >= 1; got ${mwAdaptInterval}`);
+    }
+    const mwInitial: [MoveType, number][] = [
+        ['alignSubtree', wAS], ['alignBranch', wAB], ['alignNode', wAN],
+        ['alignBranchFull', wABF], ['alignNodeFull', wANF],
+        ['pruneGraftAlign', wPGA], ['pruneGraft', wPG],
+        ['nniAlign', wNNIA], ['nni', wNNI], ['treeScale', wTS], ['branchSlide', wBS],
+    ];
+    const mwActive: MoveType[] = mwInitial.filter(([, w]) => w > 0).map(([m]) => m);
+    const mwCur = new Map<MoveType, number>(mwInitial.filter(([, w]) => w > 0));
+    const mwActiveTotal = mwActive.reduce((s, m) => s + mwCur.get(m)!, 0);
+    // Windowed ESJD accumulators (squared jump in log-target) + proposal counts,
+    // reset every `mwAdaptInterval` iters so each re-tune sees the recent regime.
+    const mwEsjd = new Map<MoveType, number>(mwActive.map((m) => [m, 0]));
+    const mwProp = new Map<MoveType, number>(mwActive.map((m) => [m, 0]));
+    let mwAdaptCount = 0;
 
     // Length cap.  Mirror mcmc-runner.ts §"Hard cap on internal seq
     // lengths": ratio cap on internals (default 2× max-leaf), plus an
@@ -1221,6 +1351,10 @@ export async function runMCMC(
         if (config.onIterStart) config.onIterStart(iter, moveType, current);
         result.acceptanceCounts[moveType].proposed++;
         const _moveT0 = Date.now();
+        // #71: snapshot the log-target BEFORE the move so we can score its
+        // squared jump (ESJD).  Pure local read of the chain's current
+        // {LL, prior} — no RNG/state touched ⇒ safe to compute unconditionally.
+        const _targetBefore = currentLL + currentPrior;
 
         let outcome: MoveOutcome;
         try {
@@ -1448,6 +1582,17 @@ export async function runMCMC(
             }
             result.acceptanceCounts[moveType].accepted++;
         }
+        // #71: accumulate the windowed ESJD for the chosen built-in move.  By
+        // here `currentLL`/`currentPrior` reflect the post-move state for ALL
+        // move types (TS/BS update inline on accept; AS/PGA/PG refresh just
+        // above; every type leaves them unchanged on reject).  A rejected move
+        // contributes (0)² but still counts as a proposal, so the windowed mean
+        // is a true expected squared jump.
+        if (adaptMoveWeights && sel.kind === 'builtin' && mwCur.has(moveType)) {
+            const dT = (currentLL + currentPrior) - _targetBefore;
+            mwEsjd.set(moveType, mwEsjd.get(moveType)! + dT * dT);
+            mwProp.set(moveType, mwProp.get(moveType)! + 1);
+        }
         result.logLikelihoods.push(currentLL);
         result.logPriors.push(currentPrior);
 
@@ -1555,6 +1700,44 @@ export async function runMCMC(
             }
         }
 
+        // #71 — auto-adjusting kernel (move-mix) weights.  Every
+        // `mwAdaptInterval` iters, nudge each active built-in move's weight
+        // toward its windowed mean ESJD (squared jump in log-target) via
+        // diminishing adaptation (Roberts & Rosenthal 2007).  Validity does
+        // NOT require freezing: the per-step gain decays as `gain0/(1+0.1·k)`,
+        // so Σ_k gain_k diverges only logarithmically while the per-step
+        // perturbation → 0 (diminishing adaptation + bounded, continuous
+        // update ⇒ ergodic).  An ergodicity floor keeps every active move at
+        // ≥10% of its equal share, and the active-builtin total is held
+        // constant so `totalWeight` (and the built-in/term-op balance) is
+        // invariant.  Runs in the sampling phase too (unlike the ext-F op
+        // adapt, which must freeze because those ops change the *target*-
+        // neutral proposal step but are validated only under burn-in freeze).
+        if (adaptMoveWeights && (iter + 1) % mwAdaptInterval === 0) {
+            const gain = mwGain0 / (1 + 0.1 * mwAdaptCount);
+            const changed = reweightMovesByESJD(mwActive, mwCur, mwEsjd, mwProp, mwActiveTotal, gain);
+            if (changed) {
+                mwAdaptCount++;
+                // Write the retuned weights back to the closure scalars
+                // `selectMove` reads (inactive moves keep their value via `??`).
+                wAS = mwCur.get('alignSubtree') ?? wAS;
+                wAB = mwCur.get('alignBranch') ?? wAB;
+                wAN = mwCur.get('alignNode') ?? wAN;
+                wABF = mwCur.get('alignBranchFull') ?? wABF;
+                wANF = mwCur.get('alignNodeFull') ?? wANF;
+                wPGA = mwCur.get('pruneGraftAlign') ?? wPGA;
+                wPG = mwCur.get('pruneGraft') ?? wPG;
+                wNNIA = mwCur.get('nniAlign') ?? wNNIA;
+                wNNI = mwCur.get('nni') ?? wNNI;
+                wTS = mwCur.get('treeScale') ?? wTS;
+                wBS = mwCur.get('branchSlide') ?? wBS;
+                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTS + wBS + wTermOps;
+            }
+            // Reset the window every interval (even on a dead/zero window) so
+            // stale counts don't leak into the next regime.
+            for (const m of mwActive) { mwEsjd.set(m, 0); mwProp.set(m, 0); }
+        }
+
         // Periodic snapshot (#150).
         if (config.snapshotPath && snapshotInterval > 0
             && (iter + 1) % snapshotInterval === 0) {
@@ -1595,6 +1778,9 @@ export async function runMCMC(
         lengthCapRejections: result.lengthCapRejections,
     };
     result.tierUsage = getTierUsage();
+    // #71: surface the final adapted move-mix so callers (CLI report,
+    // campaign drivers) can see where the chain steered its proposal budget.
+    if (adaptMoveWeights) result.finalMoveWeights = new Map(mwCur);
     return result;
 }
 

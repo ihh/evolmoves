@@ -328,6 +328,9 @@ program.command('mcmc', { isDefault: true })
     .option('--weight-nni <w>', 'Weight for NNI (topology-only) moves', '2')
     .option('--weight-scale <w>', 'Weight for tree-scaling moves', '2')
     .option('--weight-slide <w>', 'Weight for branch-sliding moves', '3')
+    .option('--adapt-weights', 'Auto-tune the move-mix weights during the run: periodically re-weight the built-in moves toward those producing the largest expected squared jump in log-target (ESJD), via diminishing adaptation (stays ergodic, no freeze). Only moves with a positive --weight-* are adapted; an ergodicity floor keeps each ≥10% of its equal share. Works with or without --replica.')
+    .option('--adapt-weights-interval <n>', 'Iterations between move-weight re-tunings (with --adapt-weights)', '200')
+    .option('--adapt-weights-gain <g>', 'Initial diminishing-adaptation gain for move-weight re-tuning (with --adapt-weights)', '0.4')
 
     // Algorithm parameters
     .option('--expansion-prob <p>', 'Subtree expansion probability for SampleSubtree', '0.5')
@@ -403,6 +406,10 @@ async function executeMcmcRun(opts: any): Promise<void> {
         const scaleBound = parseFloat(opts.scaleBound);
         const forwardMemoryBudget = opts.forwardMemoryBudget === 'Infinity'
             ? Infinity : parseInt(opts.forwardMemoryBudget, 10);
+        // #71 — auto-adjusting kernel (move-mix) weights.
+        const adaptMoveWeights = !!opts.adaptWeights;
+        const moveWeightAdaptInterval = parseInt(opts.adaptWeightsInterval, 10);
+        const moveWeightAdaptGain = parseFloat(opts.adaptWeightsGain);
 
         // Validate
         if (!fs.existsSync(inputPath)) {
@@ -530,6 +537,9 @@ async function executeMcmcRun(opts: any): Promise<void> {
             numIterations: iterations,
             params,
             moveWeights,
+            adaptMoveWeights,
+            moveWeightAdaptInterval,
+            moveWeightAdaptGain,
             subtreeExpansionProb: expansionProb,
             bandWidth,
             thinning,
@@ -587,6 +597,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
                     `${rc === 1 && rcReq > 1 ? (adaptLadder ? ' (forced serial — adaptLadder)' : (priorTerms.length > 0 ? ' (forced serial — priorTerms set)' : '')) : ''}` +
                     `${adaptLadder ? ', adaptive spacing ON' : ''}\n`);
                 if (targetESS !== undefined) process.stderr.write('Note: --replica runs the full budget; --target-ess auto-stop is ignored.\n');
+                if (adaptMoveWeights) process.stderr.write('Note: --adapt-weights applies to single-chain runs only; under --replica each rung runs in short per-swap blocks, so the in-chain move-weight adapter is not engaged (cross-block weight persistence is a follow-up).\n');
             }
             const replicaConfig: ReplicaMCMCAsyncConfig = {
                 seed, numIterations: iterations, params, moveWeights,
@@ -711,6 +722,25 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 );
             }
             process.stderr.write('\n');
+            // #71: when auto-weighting ran, show how the kernel re-balanced its
+            // proposal budget (initial → final, normalised to %).
+            if (adaptMoveWeights && result.finalMoveWeights && result.finalMoveWeights.size > 0) {
+                const fin = result.finalMoveWeights;
+                const initSum = Array.from(fin.keys())
+                    .reduce((s, k) => s + ((moveWeights as Record<string, number>)[k] ?? 0), 0);
+                const finSum = Array.from(fin.values()).reduce((s, w) => s + w, 0);
+                process.stderr.write('Adapted move-mix weights (initial% → final%):\n');
+                for (const [key, label] of moveNames) {
+                    if (!fin.has(key)) continue;
+                    const w0 = (moveWeights as Record<string, number>)[key] ?? 0;
+                    const pct0 = initSum > 0 ? (100 * w0 / initSum) : 0;
+                    const pct1 = finSum > 0 ? (100 * fin.get(key)! / finSum) : 0;
+                    process.stderr.write(
+                        `  ${label.padEnd(30)} ${pct0.toFixed(1).padStart(5)}% → ${pct1.toFixed(1).padStart(5)}%\n`
+                    );
+                }
+                process.stderr.write('\n');
+            }
         }
 
         // Convergence diagnostics (verbose): single-chain R̂ + ESS on the
