@@ -379,6 +379,14 @@ export interface MCMCConfig {
      *  re-tuning (the exponent on each move's relative ESJD before a per-
      *  step ±clamp).  Default 0.4. */
     moveWeightAdaptGain?: Real;
+    /** #71 — seed for the move-weight adaptation counter (the `k` in the
+     *  decaying gain `gain0/(1+0.1·k)`).  Default 0.  Used to carry the
+     *  diminishing-adaptation schedule across a sequence of short runs that
+     *  together form one logical chain — e.g. replica exchange's per-swap
+     *  blocks (`replica-mcmc.ts`), where each block adapts once and passes
+     *  `moveWeightAdaptCount0 = result.moveWeightAdaptCount` to the next so
+     *  the gain keeps decaying instead of resetting every block. */
+    moveWeightAdaptCount0?: Integer;
     /** Subtree-expansion probability for AlignSubtree's SampleSubtree. */
     subtreeExpansionProb: number;
     /** Band width for envelope (Infinity = full). */
@@ -643,6 +651,12 @@ export interface MCMCResult {
      *  set).  Present iff `config.adaptMoveWeights` was true; absent
      *  otherwise so legacy result shapes are unchanged. */
     finalMoveWeights?: Map<MoveType, number>;
+    /** #71 — number of move-weight re-tunings that actually fired this run
+     *  (a dead, all-rejected window does not count).  Present iff
+     *  `config.adaptMoveWeights` was true.  Feed back as the next run's
+     *  `moveWeightAdaptCount0` to continue the diminishing-adaptation
+     *  schedule across blocks (see `replica-mcmc.ts`). */
+    moveWeightAdaptCount?: Integer;
     /** Sync-API-compatible trace view (a superset projection of the flat arrays
      *  above).  `treeDistance`/`alignmentDistance` are populated only when
      *  `config.referenceHistory` is set; otherwise empty. */
@@ -1211,7 +1225,9 @@ export async function runMCMC(
     // reset every `mwAdaptInterval` iters so each re-tune sees the recent regime.
     const mwEsjd = new Map<MoveType, number>(mwActive.map((m) => [m, 0]));
     const mwProp = new Map<MoveType, number>(mwActive.map((m) => [m, 0]));
-    let mwAdaptCount = 0;
+    // Seedable so a multi-block chain (replica exchange) keeps the gain decaying
+    // across blocks instead of resetting it every block (see `moveWeightAdaptCount0`).
+    let mwAdaptCount = config.moveWeightAdaptCount0 ?? 0;
 
     // Length cap.  Mirror mcmc-runner.ts §"Hard cap on internal seq
     // lengths": ratio cap on internals (default 2× max-leaf), plus an
@@ -1780,7 +1796,11 @@ export async function runMCMC(
     result.tierUsage = getTierUsage();
     // #71: surface the final adapted move-mix so callers (CLI report,
     // campaign drivers) can see where the chain steered its proposal budget.
-    if (adaptMoveWeights) result.finalMoveWeights = new Map(mwCur);
+    // `moveWeightAdaptCount` lets a multi-block caller continue the gain decay.
+    if (adaptMoveWeights) {
+        result.finalMoveWeights = new Map(mwCur);
+        result.moveWeightAdaptCount = mwAdaptCount;
+    }
     return result;
 }
 

@@ -23,7 +23,7 @@ import { TKF92Params } from './tkf';
 import { makeTKFLogLikelihoodComponents } from './mcmc';
 import { GpuPolicy } from './gpu-policy';
 import {
-    runMCMC, MCMCConfig, MCMCResult,
+    runMCMC, MCMCConfig, MCMCResult, MoveType,
 } from './mcmc-runner';
 import { seededRNG, withCallCount } from './rng';
 import { Alphabet } from './sequence';
@@ -88,6 +88,22 @@ export interface ReplicaMCMCAsyncConfig {
     ladderAdaptInterval?: Integer;
     /** Adaptation gain κ₀ (default 0.5); decays as κ₀/(1 + 0.1·adaptCount). */
     ladderAdaptGain?: Real;
+    /** #71 — auto-adjusting kernel (move-mix) weights, PER RUNG.  Each rung
+     *  adapts its OWN move weights toward its highest-ESJD moves (the optimal
+     *  mix is temperature-dependent — hot rungs favour big topology jumps);
+     *  the weights stay with the ladder POSITION, not the swapped state.  The
+     *  cold (T=1) rung — the posterior trace — adapts validly by the same
+     *  diminishing-adaptation argument as the single-chain runner; the swap
+     *  acceptance depends only on untempered likelihood components, so move-mix
+     *  adaptation never affects swap correctness.  Implemented by running each
+     *  per-swap block with `adaptMoveWeights` and a block-length interval (one
+     *  re-tune per block) and carrying each rung's weights + adapt-count
+     *  forward (so the gain keeps decaying).  Serial path only (rungConcurrency
+     *  ≤ 1), like `adaptLadder`. */
+    adaptMoveWeights?: boolean;
+    /** #71 — initial gain for the per-rung move-weight adaptation (see
+     *  `MCMCConfig.moveWeightAdaptGain`).  Default 0.4. */
+    moveWeightAdaptGain?: Real;
     /** Periodic snapshot path (cigartree-encoded per-chain state). */
     snapshotPath?: string;
     snapshotInterval?: Integer;
@@ -147,6 +163,11 @@ export interface ReplicaMCMCAsyncResult {
      *  converged-ladder regime, a fairer quality signal than the cumulative rate
      *  (which is diluted by the early, un-adapted ladder).  Empty if adaptLadder off. */
     recentSwapRates: Real[];
+    /** #71 — the cold (T=1) rung's final adapted move-mix weights (keyed by
+     *  built-in MoveType, active moves only).  Present iff `adaptMoveWeights`
+     *  was on; the cold rung is what the posterior trace samples, so this is
+     *  the mix to report / reuse.  `undefined` when auto-weighting was off. */
+    finalMoveWeights?: Map<MoveType, number>;
 }
 
 interface ReplicaMCMCAsyncSnapshot {
@@ -270,6 +291,13 @@ function buildRungSubConfig(
     config: ReplicaMCMCAsyncConfig,
     Tsub: Real[], Tind: Real[],
     c: number, totalIterDone: number, block: number,
+    /** #71 — per-rung overrides for auto-adjusting move weights.  When
+     *  `adaptMoveWeights` is on, the block runs with the rung's CURRENT weights
+     *  and adapts once at the block end (interval = block length), seeding the
+     *  gain-decay counter with `adaptCount0` so it keeps decaying across blocks. */
+    moveWeights: MCMCConfig['moveWeights'] = config.moveWeights,
+    adaptMoveWeights = false,
+    adaptCount0 = 0,
 ): MCMCConfig {
     const chainParams: TKF92Params = {
         ...config.params,
@@ -281,7 +309,12 @@ function buildRungSubConfig(
         seed: config.seed + c * 1_000_003 + totalIterDone * 31,
         numIterations: block,
         params: chainParams,
-        moveWeights: config.moveWeights,
+        moveWeights,
+        // One re-tune per block (interval = block length); count carried forward.
+        adaptMoveWeights,
+        moveWeightAdaptInterval: adaptMoveWeights ? block : undefined,
+        moveWeightAdaptGain: config.moveWeightAdaptGain,
+        moveWeightAdaptCount0: adaptCount0,
         subtreeExpansionProb: config.subtreeExpansionProb,
         bandWidth: config.bandWidth,
         thinning: config.thinning,
@@ -409,6 +442,16 @@ export async function runReplicaMCMC(
                 'runReplicaMCMC: rungConcurrency > 1 does not support proposeEnvCoords yet '
                 + '(function-valued config cannot cross the worker boundary)');
         }
+        // Per-position adaptation (ladder spacing / move-mix) needs the serial
+        // path — the worker pool sends one fixed blockConfig and relabels on
+        // swap, so per-position state can't ride along.  Throw HERE, before any
+        // worker spawns, so the rejection doesn't leak a live pool.
+        if (config.adaptLadder) {
+            throw new Error('runReplicaMCMC: adaptLadder requires serial rungs (rungConcurrency≤1)');
+        }
+        if (config.adaptMoveWeights) {
+            throw new Error('runReplicaMCMC: adaptMoveWeights requires serial rungs (rungConcurrency≤1)');
+        }
         const { createReplicaWorkerPool } = await import('./replica-worker-pool');
         const { serializeTKF92Params } = await import('./tkf-params-codec');
         pool = await createReplicaWorkerPool({
@@ -435,13 +478,25 @@ export async function runReplicaMCMC(
     // --- Adaptive ladder setup -------------------------------------------------
     const adaptLadder = !!config.adaptLadder;
     if (adaptLadder) {
-        if (config.rungConcurrency && config.rungConcurrency > 1) {
-            throw new Error('runReplicaMCMC: adaptLadder requires serial rungs (rungConcurrency≤1)');
-        }
+        // (The rungConcurrency>1 incompatibility is enforced before pool
+        // creation above, so a rejection never leaks a worker pool.)
         if (!Array.isArray(config.temperatures)) {
             throw new Error('runReplicaMCMC: adaptLadder requires a single Real[] ladder, not separable sub/indel');
         }
     }
+
+    // --- #71 auto-adjusting move-mix weights setup -----------------------------
+    // Each rung carries its OWN evolving weights + gain-decay counter across
+    // swap blocks (weights belong to the ladder POSITION, not the swapped
+    // state).  Serial path only — the worker pool sends one fixed blockConfig
+    // and relabels on swap, so per-position weight state can't ride along yet.
+    const adaptMoveWeights = !!config.adaptMoveWeights;
+    // (The rungConcurrency>1 incompatibility is enforced before pool creation
+    // above, so a rejection never leaks a worker pool.)
+    const mwRungWeights: MCMCConfig['moveWeights'][] =
+        new Array(N).fill(null).map(() => ({ ...config.moveWeights }));
+    const mwRungAdaptCount: number[] = new Array(N).fill(0);
+    let coldFinalMoveWeights: Map<MoveType, number> | undefined;
     const ladderAdaptInterval = config.ladderAdaptInterval ?? 4;
     const ladderAdaptGain0 = config.ladderAdaptGain ?? 1.2;   // moderate; per-step change is clamped below for stability
     const logHot = N >= 2 ? Math.log(Tsub[N - 1]) : 0;   // fixed hot endpoint (log T)
@@ -471,7 +526,9 @@ export async function runReplicaMCMC(
         } else {
             const blockResults = await runRungBlocks(
                 N, 1, chainHistories,
-                (c) => buildRungSubConfig(config, Tsub, Tind, c, totalIterDone, block),
+                (c) => buildRungSubConfig(
+                    config, Tsub, Tind, c, totalIterDone, block,
+                    mwRungWeights[c], adaptMoveWeights, mwRungAdaptCount[c]),
             );
             for (let c = 0; c < N; c++) {
                 chainHistories[c] = blockResults[c].finalHistory;
@@ -479,6 +536,20 @@ export async function runReplicaMCMC(
                 const { logIndel, logSub } = untemperedComponents(chainHistories[c]);
                 fInd[c] = logIndel;
                 fSub[c] = logSub;
+                // #71: carry this rung's adapted move-mix + gain-decay counter
+                // into its next block.  `moveWeightAdaptCount` only advances on a
+                // re-tune that actually fired (a dead, all-rejected block leaves
+                // it — and the weights — unchanged), so the schedule stays exact.
+                if (adaptMoveWeights) {
+                    const fmw = blockResults[c].finalMoveWeights;
+                    if (fmw) {
+                        const w = { ...mwRungWeights[c] } as Record<string, number>;
+                        for (const [k, v] of fmw) w[k] = v;
+                        mwRungWeights[c] = w as MCMCConfig['moveWeights'];
+                        if (c === 0) coldFinalMoveWeights = new Map(fmw);
+                    }
+                    mwRungAdaptCount[c] = blockResults[c].moveWeightAdaptCount ?? mwRungAdaptCount[c];
+                }
             }
         }
 
@@ -611,6 +682,7 @@ export async function runReplicaMCMC(
         swapStats,
         finalTemperatures: [...Tsub],
         recentSwapRates,
+        finalMoveWeights: coldFinalMoveWeights,
     };
 }
 

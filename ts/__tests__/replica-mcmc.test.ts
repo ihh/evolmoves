@@ -201,3 +201,56 @@ describe('runReplicaMCMC adaptive ladder spacing', () => {
         expect(result.recentSwapRates).toEqual([]);
     }, 60000);
 });
+
+describe('runReplicaMCMC adaptive move-mix weights (#71)', () => {
+    it('adapts the cold rung weights per swap-block, preserving total + floor', async () => {
+        const params = dnaParams(0.05, 0.07, 0.3);
+        const { tree, branchLengths, nodeName, rootNode } = fourLeafTreeAndRoot();
+        const truth = SimulateHistory(seededRNG(7), tree, branchLengths, rootNode, nodeName, params);
+        const result = await runReplicaMCMC(truth, {
+            seed: 42, numIterations: 300, params,
+            moveWeights: { alignSubtree: 1, treeScale: 1, branchSlide: 1, pruneGraftAlign: 0, pruneGraft: 0 },
+            subtreeExpansionProb: 0.6, bandWidth: 12, thinning: 20, logScaleBound: 0.1,
+            temperatures: [1, 2, 4], swapInterval: 20,
+            adaptMoveWeights: true, moveWeightAdaptGain: 0.5,
+        });
+        const fw = result.finalMoveWeights!;
+        expect(fw).toBeDefined();
+        // Cold rung's active set = exactly the moves that started positive.
+        expect(new Set(fw.keys())).toEqual(new Set(['alignSubtree', 'treeScale', 'branchSlide']));
+        // Active-builtin total held constant across all the per-block re-tunes.
+        const sum = [...fw.values()].reduce((a, b) => a + b, 0);
+        expect(sum).toBeCloseTo(3, 6);
+        // Ergodicity floor (0.1 · 3 / 3 = 0.1) survives every block.
+        for (const w of fw.values()) expect(w).toBeGreaterThanOrEqual(0.1 - 1e-9);
+        // The per-block adapter actually moved the cold mix off its initial 1:1:1.
+        const moved = [...fw.values()].some((w) => Math.abs(w - 1) > 1e-3);
+        expect(moved).toBe(true);
+    }, 60000);
+
+    it('off → finalMoveWeights undefined (bit-compat)', async () => {
+        const params = dnaParams(0.05, 0.07, 0.3);
+        const { tree, branchLengths, nodeName, rootNode } = fourLeafTreeAndRoot();
+        const truth = SimulateHistory(seededRNG(7), tree, branchLengths, rootNode, nodeName, params);
+        const result = await runReplicaMCMC(truth, {
+            seed: 42, numIterations: 120, params,
+            moveWeights: { alignSubtree: 1, treeScale: 1, branchSlide: 1, pruneGraftAlign: 0, pruneGraft: 0 },
+            subtreeExpansionProb: 0.6, bandWidth: 12, thinning: 20, logScaleBound: 0.1,
+            temperatures: [1, 2, 4], swapInterval: 20,
+        });
+        expect(result.finalMoveWeights).toBeUndefined();
+    }, 60000);
+
+    it('adaptMoveWeights requires serial rungs (rungConcurrency>1 throws)', async () => {
+        const params = dnaParams(0.05, 0.07, 0.3);
+        const { tree, branchLengths, nodeName, rootNode } = fourLeafTreeAndRoot();
+        const truth = SimulateHistory(seededRNG(7), tree, branchLengths, rootNode, nodeName, params);
+        await expect(runReplicaMCMC(truth, {
+            seed: 42, numIterations: 40, params,
+            moveWeights: { alignSubtree: 1, treeScale: 1, pruneGraftAlign: 0, pruneGraft: 0, branchSlide: 0 },
+            subtreeExpansionProb: 0.6, bandWidth: 12, thinning: 20, logScaleBound: 0.1,
+            temperatures: [1, 2, 4], swapInterval: 20,
+            adaptMoveWeights: true, rungConcurrency: 2, alphabet: dnaAlphabet,
+        })).rejects.toThrow(/serial rungs/);
+    }, 30000);
+});
