@@ -138,6 +138,11 @@ async function main(): Promise<void> {
             burnIn: config.burnIn,
             temperatures: tempsField!,
             swapInterval: config.swapInterval,
+            adaptLadder: config.adaptLadder,
+            ladderAdaptInterval: config.ladderAdaptInterval,
+            ladderAdaptGain: config.ladderAdaptGain,
+            adaptMoveWeights: config.adaptMoveWeights,
+            moveWeightAdaptGain: config.moveWeightAdaptGain,
             snapshotPath,
             snapshotInterval,
             alphabet: ALPHABET,
@@ -145,7 +150,7 @@ async function main(): Promise<void> {
             maxBranchLength: config.maxBranchLength,
             forwardMemoryBudget: config.forwardMemoryBudget,
             gpuPolicy: config.gpuPolicy,
-            maxWallClockSeconds: 7200,
+            maxWallClockSeconds: config.maxWallClockSeconds ?? 7200,
         };
         const result = hasCheckpoint
             ? await resumeReplicaMCMC(snapshotPath, replicaConfig)
@@ -220,7 +225,7 @@ async function main(): Promise<void> {
             maxBranchLength: config.maxBranchLength,
             forwardMemoryBudget: config.forwardMemoryBudget,
             gpuPolicy: config.gpuPolicy,
-            maxWallClockSeconds: 7200,
+            maxWallClockSeconds: config.maxWallClockSeconds ?? 7200,
         };
         const result = hasCheckpoint
             ? await resumeMCMC(snapshotPath, mcmcConfig)

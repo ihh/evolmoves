@@ -212,6 +212,24 @@ export interface RecoveryConfig {
      *  `numIterations`; ideally also `thinning`.  Required when
      *  `temperatures` is set. */
     swapInterval?: Integer;
+    /** Replica MC³: adaptively re-space the interior temperatures to equalise
+     *  adjacent-pair swap acceptance (serial rungs).  Forwarded to
+     *  `runReplicaMCMC`. */
+    adaptLadder?: boolean;
+    /** Swap blocks between ladder adaptations (default per replica-mcmc). */
+    ladderAdaptInterval?: Integer;
+    /** Ladder adaptation gain κ₀. */
+    ladderAdaptGain?: Real;
+    /** Per-rung auto-adjusting move-mix weights (ESJD diminishing adaptation).
+     *  Forwarded to `runReplicaMCMC` (replica) — total-preserving move-mix is
+     *  retuned per rung.  No effect on the single-chain path. */
+    adaptMoveWeights?: boolean;
+    /** Initial gain for move-weight adaptation. */
+    moveWeightAdaptGain?: Real;
+    /** Wall-clock cap per chain (seconds).  Forwarded to the runner; lets a
+     *  comparison run every config to the SAME wall budget (replica costs N×
+     *  per iter, so equal-wall — not equal-iters — is the fair axis). */
+    maxWallClockSeconds?: number;
     /** Hard cap on internal sequence length, expressed as a multiplier
      *  of max leaf sequence length.  Mathematically a prior with hard
      *  support (zero mass outside the cap; uniform inside).  Forwarded
