@@ -96,6 +96,12 @@ const moveset = (process.argv[6] ?? 'nniAlign') as 'nni' | 'nniAlign' | 'mix' | 
 const nChains = parseInt(process.argv[7] ?? '4', 10);
 const oracleMC = parseInt(process.argv[8] ?? '20000', 10);
 const seed = parseInt(process.argv[9] ?? '1', 10);
+// priorMode: 'exp' = iid Exp BL prior (WRONG for total-preserving topology
+// moves — they live on the constant-total simplex, manifold mismatch).
+// 'simplex' = flat prior + oracle marginalises over the uniform simplex with
+// the chain's FIXED total (the matched manifold; use total-preserving moves
+// only: nni/nniAlign/branchSlide, NO treeScale).
+const priorMode = (process.argv[11] ?? 'exp') as 'exp' | 'simplex';
 
 const leaves = ['a', 'b', 'c', 'd', 'e', 'f'].slice(0, nLeaves);
 const pendantBL = 0.3;
@@ -166,9 +172,17 @@ const expSample = (rng: () => number) => { let u = rng(); while (u <= 0) u = rng
         for (const nm of internalNames) rows.set(nm, '*'.repeat(nCols));
         const baseH = parseTreeAndMSA(newick, rows, dna).history;
         const bks = [...baseH.branchLength.keys()];
+        const totalBL = nLeaves * pendantBL + (nLeaves - 2) * internalBL;   // = chain's preserved total
         const logLs: number[] = [];
         for (let i = 0; i < oracleMC; i++) {
-            for (const bk of bks) baseH.branchLength.set(bk, expSample(oRng));
+            if (priorMode === 'simplex') {
+                // Marginalise over the UNIFORM simplex with the chain's fixed
+                // total — the manifold the total-preserving topology moves live on.
+                const sx = uniformSimplex(oRng, bks.length, totalBL);
+                bks.forEach((bk, j) => baseH.branchLength.set(bk, sx[j]));
+            } else {
+                for (const bk of bks) baseH.branchLength.set(bk, expSample(oRng));
+            }
             const { logIndel, logSub } = comp(baseH);
             logLs.push(logIndel + logSub);
         }
@@ -181,8 +195,10 @@ const expSample = (rng: () => number) => { let u = rng(); while (u <= 0) u = rng
     const lognorm = logSumExp(logZ);
     const exact = logZ.map(z => Math.exp(z - lognorm));
 
-    // 4. MCMC: K chains from DIVERSE start topologies, topology moves only, Exp BL prior.
-    const priorTerms = [exponentialBranchLengthPrior(blRate)];
+    // 4. MCMC: K chains from DIVERSE start topologies, topology moves only.
+    //    simplex mode → FLAT prior (the chain's total-preserving moves keep it on
+    //    the constant-total simplex, matching the oracle); exp mode → Exp prior.
+    const priorTerms = priorMode === 'simplex' ? [] : [exponentialBranchLengthPrior(blRate)];
     const mw = movesetWeights(moveset);
     const perChainSamples: History[][] = [];
     for (let c = 0; c < nChains; c++) {
@@ -244,6 +260,13 @@ const expSample = (rng: () => number) => { let u = rng(); while (u <= 0) u = rng
 
 // ---- helpers ----
 function doubleFact(n: number): number { let r = 1; for (let k = n; k > 1; k -= 2) r *= k; return r; }
+/** Uniform on the simplex {Σ x = total, x ≥ 0} (Dirichlet(1..1) scaled). */
+function uniformSimplex(rng: () => number, k: number, total: number): number[] {
+    const g = new Array(k);
+    let s = 0;
+    for (let i = 0; i < k; i++) { let u = rng(); while (u <= 0) u = rng(); g[i] = -Math.log(u); s += g[i]; }
+    return g.map(x => (x / s) * total);
+}
 function median(a: number[]): number { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; }
 function renderNewickFixed(t: T, pendant: number, internal: number): { newick: string; internalNames: string[] } {
     // leaves get `pendant`, internal edges get `internal`.
@@ -260,6 +283,13 @@ function renderNewickFixed(t: T, pendant: number, internal: number): { newick: s
 function movesetWeights(m: string): MCMCMoveWeights {
     switch (m) {
         case 'nniPure': return { alignSubtree: 0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0, nni: 1 };
+        // PGA is the move whose uniform-simplex BL base measure SBC validated
+        // (sampleBranchLengthsPerReplicate). Cleanest match for the simplex oracle.
+        case 'pgaPure': return { alignSubtree: 0, pruneGraftAlign: 1, pruneGraft: 0, treeScale: 0, branchSlide: 0 };
+        // Total-preserving moves only (nni + branchSlide both keep Σ bl fixed) —
+        // for the 'simplex' priorMode comparison.  NO treeScale (it scales the total).
+        case 'nniSlide': return { alignSubtree: 0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 2, nni: 4 };
+        case 'nniAlignSlide': return { alignSubtree: 0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 2, nniAlign: 4 };
         case 'nniAlignPure': return { alignSubtree: 0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0, nniAlign: 1 };
         case 'tsbsNni': return { alignSubtree: 0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 4, branchSlide: 4, nni: 1 };
         case 'nni': return { alignSubtree: 0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 1, branchSlide: 1, nni: 4 };
