@@ -23,6 +23,7 @@ import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
 import { MCMCMoveWeights } from '../mcmc-runner';
 import { runMCMC, MCMCConfig } from '../mcmc-runner';
 import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../replica-mcmc';
+import { runMultiChainMCMC } from '../multichain-mcmc';
 import { makeTKFLogLikelihood } from '../mcmc';
 import { GetTreeNodes, parseBranch } from '../tree';
 import {
@@ -303,10 +304,12 @@ program.command('mcmc', { isDefault: true })
     .option('--auto-burn-in', 'Auto-detect burn-in from the log-likelihood trace (Geweke-based) and discard it from trace output + diagnostics (applied on top of any fixed --burn-in)')
 
     // Hands-free ("autopilot") mode
-    .option('--auto', 'Hands-free mode: enables --auto-burn-in, prints live mixing diagnostics during the run, and prints a full mixing report (ESS / R-hat / per-move acceptance / recommended thinning) at the end. Combine with --target-ess to stop automatically once mixed.')
-    .option('--target-ess <N>', 'Stop automatically once the post-burn-in ESS (see --ess-metric) reaches N (upper-bounded by -n / --max-seconds). Implies --auto.')
-    .option('--ess-metric <metric>', 'Which ESS --target-ess tracks: "alignment" (alignment-trace ESS — the right signal for MSA consensus; stops late enough when alignment mixes slowly and early enough on degenerate/near-identical posteriors) or "logL" (log-likelihood ESS). Default alignment.', 'alignment')
-    .option('--diagnostic-interval <samples>', 'Cadence (in recorded samples) of live diagnostics + the ESS check in --auto mode', '50')
+    .option('--auto', 'Hands-free mode: enables --auto-burn-in, prints live mixing diagnostics, and a full mixing report at the end. By DEFAULT it auto-stops on TOPOLOGY convergence — ASDSF across --chains independent chains < --asdsf (a single chain cannot certify the tree converged; see doc/findings/balibase-5method-10x-2026-06-14.md). Pass --target-ess to switch to the older single-chain alignment/logL-ESS stop instead.')
+    .option('--chains <K>', 'Hands-free ASDSF stop: number of INDEPENDENT chains (different seeds) whose split-frequency agreement is the convergence signal (>=2).', '2')
+    .option('--asdsf <thresh>', 'Hands-free ASDSF stop: stop once the Average Standard Deviation of Split Frequencies across chains drops below this (MrBayes: 0.01 good, 0.05 acceptable).', '0.01')
+    .option('--target-ess <N>', 'Switch hands-free to the single-chain ESS stop: stop once the post-burn-in ESS (see --ess-metric) reaches N (upper-bounded by -n / --max-seconds). Implies --auto. NOTE: a single chain cannot certify topology convergence — prefer the default ASDSF stop for tree-sensitive work.')
+    .option('--ess-metric <metric>', 'For the --target-ess single-chain stop: "alignment" (alignment-trace ESS) or "logL" (log-likelihood ESS). Default alignment.', 'alignment')
+    .option('--diagnostic-interval <samples>', 'Cadence (in recorded samples per chain) of live diagnostics + the convergence check in --auto mode', '50')
     // Replica exchange (parallel tempering) — better mixing on rugged alignment/topology posteriors
     .option('--replica', 'Use replica exchange: run a temperature ladder with periodic swaps; the cold (T=1) chain is the posterior trace. Runs the full -n / --max-seconds budget (no ESS auto-stop). Rungs run concurrently across worker threads when no priorTerms are set.')
     .option('--rungs <K>', 'Replica exchange: number of temperature rungs (cold T=1 .. hot)', '4')
@@ -385,8 +388,18 @@ async function executeMcmcRun(opts: any): Promise<void> {
         const autoMode = !!opts.auto || targetESS !== undefined;
         const essMetric: 'logL' | 'alignment' = opts.essMetric === 'logL' ? 'logL' : 'alignment';
         const diagnosticInterval = Math.max(8, parseInt(opts.diagnosticInterval, 10) || 50);
+        // Hands-free DEFAULT stop = multi-chain ASDSF (topology convergence).
+        // Single-chain ESS stop is opt-in via --target-ess; --replica is its own
+        // path.  A single chain cannot certify topology convergence, so ASDSF is
+        // the default for bare --auto.
+        const useAsdsf = autoMode && !opts.replica && targetESS === undefined;
+        const numChains = Math.max(2, parseInt(opts.chains, 10) || 2);
+        const asdsfThreshold = parseFloat(opts.asdsf);
         const verbose = !!opts.verbose || autoMode;
-        const autoBurn = !!opts.autoBurnIn || autoMode;
+        // The ASDSF path applies per-chain burn-in internally before pooling, so
+        // skip the downstream Geweke auto-burn-in (it would re-cut a pooled,
+        // multi-chain trace nonsensically).
+        const autoBurn = (!!opts.autoBurnIn || autoMode) && !useAsdsf;
         const strictInput = !!opts.strictInput;
 
         const moveWeights: MCMCMoveWeights = {
@@ -629,6 +642,32 @@ async function executeMcmcRun(opts: any): Promise<void> {
                     process.stderr.write(`Swap acceptance (converged window): ${rsw}\n`);
                 }
             }
+        } else if (useAsdsf) {
+            // DEFAULT hands-free stop: K independent chains, stop on ASDSF
+            // (topology) convergence.  See ts/multichain-mcmc.ts.
+            if (!quiet) {
+                process.stderr.write(
+                    `Hands-free stop: ASDSF (topology) across ${numChains} independent chains, ` +
+                    `target < ${asdsfThreshold} (single-chain ESS auto-stop is opt-in via --target-ess)\n`);
+            }
+            const mc = await runMultiChainMCMC(initialHistory, {
+                ...config,
+                numChains,
+                asdsfThreshold,
+                asdsfCheckEverySamples: diagnosticInterval,
+                onAsdsf: !quiet ? (info) => process.stderr.write(
+                    `  [autopilot] iter ${info.iter}/chain  ASDSF=${Number.isFinite(info.asdsf) ? info.asdsf.toFixed(4) : 'n/a'}  ` +
+                    `(${info.samplesPerChain.join('/')} post-burn-in samples/chain)  ` +
+                    `${info.converged ? 'CONVERGED' : `target <${asdsfThreshold}`}\n`) : undefined,
+            });
+            result = mc.primary;
+            if (!quiet) {
+                process.stderr.write(
+                    `Multi-chain ASDSF: ${mc.numChains} chains × ${mc.iterationsPerChain} iters, ` +
+                    `final ASDSF=${Number.isFinite(mc.asdsf) ? mc.asdsf.toFixed(4) : 'n/a'} ` +
+                    `(threshold ${asdsfThreshold}) — ${mc.converged ? 'CONVERGED' : 'NOT converged'} (stop: ${mc.stoppedReason}); ` +
+                    `pooled ${result.sampledHistories.length} post-burn-in samples for consensus\n`);
+            }
         } else {
             // Run.  `runMCMC` may dispatch SMIDE Forward to WGSL on capable hosts
             // (Node + Dawn, or browser) and falls back to WASM otherwise.
@@ -698,10 +737,12 @@ async function executeMcmcRun(opts: any): Promise<void> {
             process.stderr.write(`Done in ${(elapsed / 1000).toFixed(1)}s\n`);
             const finalLL = result.logLikelihoods[result.logLikelihoods.length - 1];
             process.stderr.write(`Final log-likelihood: ${finalLL?.toFixed(4) ?? 'N/A'}\n`);
-            if (result.stoppedReason === 'targetESS') {
+            if (result.stoppedReason === 'asdsf') {
+                process.stderr.write(`Autopilot: stopped — chains reached ASDSF topology convergence (< ${asdsfThreshold}).\n`);
+            } else if (result.stoppedReason === 'targetESS') {
                 process.stderr.write(`Autopilot: stopped early — reached target ESS(${essMetric})=${targetESS} at iteration ${result.logLikelihoods.length}\n`);
             } else if (result.wallClockHit) {
-                process.stderr.write('Note: chain exited early on wall-clock cap\n');
+                process.stderr.write(`Note: ${useAsdsf ? 'chains did NOT reach ASDSF convergence — ' : 'chain '}exited on wall-clock cap\n`);
             }
             if (result.lengthCapRejections > 0) {
                 process.stderr.write(`Length-cap rejections: ${result.lengthCapRejections}\n`);

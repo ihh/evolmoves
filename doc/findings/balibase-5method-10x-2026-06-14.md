@@ -101,10 +101,17 @@ So at these (mixing-limited, all-`wallClock`) budgets the posterior consensus is
 formed over a near-fixed tree → the consensus ≈ the warm-init point estimate,
 which is exactly the row-5 observation above. The lever is the **sampler**
 (replica exchange — now wired, with the adaptive ladder + per-rung adaptive
-weights), not the consensus decoder or the wall-clock budget. Note also that
-**topology ESS is the wrong auto-stop target**: you would run forever on the
-genuine-slow half and stop instantly (falsely "converged") on the frozen half —
-alignment ESS is the better-behaved proxy.
+weights), not the consensus decoder or the wall-clock budget.
+
+Note also that **single-chain topology ESS is the wrong auto-stop target**: you
+would run forever on the genuine-slow half and stop instantly (falsely
+"converged") on the frozen half. The proper convergence gate is **ASDSF across
+≥2 independent chains** — now the DEFAULT hands-free stop (`evolmoves mcmc
+--auto`, `ts/multichain-mcmc.ts`): it stops only when the chains *agree* on the
+split posterior (ASDSF < 0.01), which is robust to freezing (two chains frozen
+on the same tree → ASDSF 0 = converged; on different trees → ASDSF large = keep
+going). The old single-chain alignment/logL-ESS stop is opt-in via
+`--target-ess`.
 
 ## Caveats
 
