@@ -588,16 +588,21 @@ async function executeMcmcRun(opts: any): Promise<void> {
             }
             const adaptLadder = !!opts.adaptLadder;
             const rcReq = Math.max(1, parseInt(opts.rungConcurrency, 10) || 1);
-            // adaptLadder needs serial rungs (the worker pool bakes per-position temps).
-            const rc = adaptLadder ? 1 : (priorTerms.length > 0 ? 1 : rcReq);
+            // adaptLadder + adaptMoveWeights both need serial rungs (the worker
+            // pool bakes per-position temps + one fixed move-mix and relabels on
+            // swap, so neither per-position adaptation can ride along).
+            const rc = (adaptLadder || adaptMoveWeights) ? 1 : (priorTerms.length > 0 ? 1 : rcReq);
             if (!quiet) {
+                const forcedSerialReason = adaptLadder ? 'adaptLadder'
+                    : adaptMoveWeights ? 'adaptWeights'
+                    : priorTerms.length > 0 ? 'priorTerms set' : '';
                 process.stderr.write(
                     `Replica exchange: ${K} rungs, ladder [${ladder.map(t => t.toFixed(2)).join(', ')}], ` +
                     `swap every ${swapInterval} iters, rungConcurrency=${rc}` +
-                    `${rc === 1 && rcReq > 1 ? (adaptLadder ? ' (forced serial — adaptLadder)' : (priorTerms.length > 0 ? ' (forced serial — priorTerms set)' : '')) : ''}` +
-                    `${adaptLadder ? ', adaptive spacing ON' : ''}\n`);
+                    `${rc === 1 && rcReq > 1 && forcedSerialReason ? ` (forced serial — ${forcedSerialReason})` : ''}` +
+                    `${adaptLadder ? ', adaptive spacing ON' : ''}` +
+                    `${adaptMoveWeights ? ', adaptive weights ON (per rung, per swap-block)' : ''}\n`);
                 if (targetESS !== undefined) process.stderr.write('Note: --replica runs the full budget; --target-ess auto-stop is ignored.\n');
-                if (adaptMoveWeights) process.stderr.write('Note: --adapt-weights applies to single-chain runs only; under --replica each rung runs in short per-swap blocks, so the in-chain move-weight adapter is not engaged (cross-block weight persistence is a follow-up).\n');
             }
             const replicaConfig: ReplicaMCMCAsyncConfig = {
                 seed, numIterations: iterations, params, moveWeights,
@@ -606,10 +611,14 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
                 temperatures: ladder, swapInterval, rungConcurrency: rc, alphabet: ext.alphabet,
                 adaptLadder,
+                adaptMoveWeights, moveWeightAdaptGain,
             };
             const rr = await runReplicaMCMC(initialHistory, replicaConfig);
             const cold = rr.coldResult;
+            // Surface the cold rung's adapted move-mix via the same result field
+            // the single-chain path uses, so the report block below prints it.
             result = { ...cold, finalHistory: rr.finalHistories[0],
+                finalMoveWeights: rr.finalMoveWeights,
                 stoppedReason: cold.wallClockHit ? 'wallClock' : 'maxIter' } as any;
             if (!quiet) {
                 const sw = rr.swapStats.map(s => `${s.i}↔${s.i + 1}:${s.proposed ? (100 * s.accepted / s.proposed).toFixed(0) : '0'}%`).join('  ');
