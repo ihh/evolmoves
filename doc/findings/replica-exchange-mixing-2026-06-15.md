@@ -1,10 +1,13 @@
 # Replica exchange vs single chain at 8- and 12-leaf protein scale (R=10)
 
-**TL;DR — a single chain beats replica exchange at both scales, at equal
-wall-clock, including the 12-leaf stuck regime that motivated tempering. The
-ladder mixes better per-sample but the 6×-rung sample-count penalty dominates.
-The 12-leaf mixing ceiling is in the move kernel (topology proposals), not
-addressable by tempering. Do not default replica exchange on (#69).**
+**TL;DR — a single chain beats replica exchange at equal wall-clock at both 8 and
+12 leaves. But tempering is NOT a dead mixing tool: at an adequate budget (1800 s,
+where the diffusive swap-relay can actually fire) the stuck cold chain unfroze
+(pTopoDisp 0.008→0.218), closing the gap ratio 17×→1.5×. It still trails single,
+throttled by (a) the ~6× sample-count penalty and (b) equilibrium swap collapse
+(24–44 %→1–14 %). Two move-free leads before new moves: fix adaptLadder to hold
+equilibrium swaps, and/or fewer rungs (relay descent ∝ rungs²). If those don't
+close it, the ceiling is the move kernel. Don't default replica on (#69) yet.**
 
 **Date:** 2026-06-15
 **Driver:** `ts/experiments/benchmarks/topo-mixing-compare.ts`
@@ -106,19 +109,58 @@ good state to propagate down 6 rungs to the cold chain (≈31 swap attempts tota
 a state must clear ~5 consecutive swaps to descend). The single chain spends all
 its compute on one walker and gets 7× more attempts at the truth.
 
+## The relay-budget correction (1800 s) — replica IS a mixing tool
+
+The 300 s verdicts above have a flaw, flagged by IH: the swap relay is
+**diffusive** — a good topology random-walks the ladder, so delivering it from
+the hot rung to the cold chain takes ~(rungs)² ≈ 100+ swap blocks for 6 rungs.
+At 300 s the cold chain saw only ~31 swap blocks, so **the relay never fired even
+once.** That tests "single beats replica at a short budget," not "replica fails
+to mix." Re-running single vs replica+adaptLadder at **1800 s/chain** (~190 swap
+blocks), F-holdout, R=5:
+
+| budget | single pTopoDisp | replica pTopoDisp | gap ratio |
+|---|---|---|---|
+| 300 s | 0.139 | 0.008 | 17× |
+| **1800 s** | **0.336** (essLL 30, 2250 samp) | **0.218** (essLL 7, 340 samp) | **1.5×** |
+
+**The cold chain unfroze** — replica went from ~never recovering (0.008) to 0.218
+once the relay had budget to fire. So tempering *does* mix topology; the earlier
+dismissal measured a dead relay. But replica still **trails** single at equal
+wall-clock (0.218 vs 0.336), throttled by two things: (a) the ~6× sample-count
+penalty persists (340 vs 2250), and (b) **swap acceptance collapses at
+equilibrium** — 24–44 % at 300 s → **14/9/6/4/1 %** at 1800 s (hot rung
+re-decouples). `adaptLadder` equalizes swaps during burn-in but the cold chain
+then tightens into a sharp mode 6 rungs can't bridge, so the relay throttles just
+when it should deliver. The gap *ratio* closed (17×→1.5×) but the absolute gap
+held (~0.12), and single is not plateaued — so on this evidence replica does not
+overtake single by simply running longer.
+
 ## Conclusion & recommendation
 
 **At equal wall-clock, a single chain beats replica exchange at both 8 and 12
-leaves — including the 12-leaf stuck regime that motivated tempering.** The
-ladder reliably mixes *better per sample* (≈2× essLL/sample), but the ~6×
-sample-count penalty of running 6 rungs dominates at every scale tested, and at
-12 leaves the cold chain gets too few samples for swaps to even propagate good
-states down.
+leaves.** But the *reason* is now precise, and it is NOT "tempering can't mix
+topology" — it provably can (the cold chain unfroze at 1800 s). It is that the
+ladder's mixing gain (better-decorrelated samples + relay delivery) is outweighed
+by (a) the ~6× sample-count penalty and (b) equilibrium swap collapse. Tempering
+is a *working but inefficient* mixing tool here, not a dead one.
 
-The mixing ceiling at 12 leaves is therefore **not addressable by tempering**. It
-lives in (a) the **move kernel** — topology proposals (NNI/SPR) explore too
-slowly per second — and (b) the **compute budget** — 300 s is simply too little
-for 12-leaf topology space. Concrete next directions, in priority order:
+Two live, move-free leads fall out of this — both worth trying before new moves:
+
+0a. **Fix the equilibrium swap collapse** — make `adaptLadder` target the
+    *equilibrium* adjacent-swap rate (not the burn-in rate), and/or add rungs at
+    the cold end where the sharp posterior needs finer spacing. If swaps held at
+    ~25 % through equilibrium the relay would deliver far more; replica might then
+    close the remaining 1.5× gap.
+0b. **Fewer rungs** — the relay descent is ∝ rungs²; 3–4 rungs deliver faster AND
+    cut the sample-count penalty (1/3–1/4 vs 1/6), at the cost of per-swap
+    acceptance. There may be a rung-count sweet spot that beats single.
+
+If neither closes the gap, the ceiling lives in:
+
+1. **Better / cheaper topology proposals** (guided SPR, parsimony-informed
+   reattachment, larger NNI neighbourhoods) so the *single* chain explores more
+   per second. This is where the leverage is.
 
 1. **Better / cheaper topology proposals** (guided SPR, parsimony-informed
    reattachment, larger NNI neighbourhoods) so the *single* chain explores more
