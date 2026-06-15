@@ -22,6 +22,7 @@ const nChains = parseInt(process.argv[5] ?? '2', 10);
 const seedBase = parseInt(process.argv[6] ?? '20260614', 10);
 const R = parseInt(process.argv[7] ?? '1', 10);   // replicates (truths) — R=1 is a NOISY probe; use R≥5 for signal
 const nRungs = parseInt(process.argv[8] ?? '6', 10);   // ladder rung count — protein-scale needs >3 for ~25% swaps
+const nConfigs = parseInt(process.argv[9] ?? '99', 10);   // limit to first N configs (1 = single-chain only probe)
 const fx = FIXTURES[fixtureName];
 if (!fx) { console.error(`unknown fixture ${fixtureName}; have ${Object.keys(FIXTURES).join(', ')}`); process.exit(1); }
 
@@ -71,7 +72,7 @@ const configs: { label: string; cfg: RecoveryConfig }[] = [
         `equal wall ${maxSec}s/chain, ${nChains} displaced chains, ladder [${ladder.map(t => t.toFixed(2)).join(', ')}]`);
     const rows: string[] = [];
     rows.push(['config', 'pTopoDisp', 'rHatTopo', 'essLL', 'samp/chain', 'swapAcc', 'truthMeanL'].join('\t'));
-    for (const { label, cfg } of configs) {
+    for (const { label, cfg } of configs.slice(0, nConfigs)) {
         process.stderr.write(`\n=== running ${label} ===\n`);
         try {
             const res = await runRecovery(cfg);
