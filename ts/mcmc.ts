@@ -1,7 +1,7 @@
 import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle, logSumExp, safeLogSub, Util } from "./mathutil";
 import { PairwiseAlignment } from "./pairalign";
 import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, BranchLength, GetTreeNodes, makeBranchKey, serializeBranchKey, degree  } from "./tree";
-import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength } from "./hmm";
+import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength, AncestorLength } from "./hmm";
 import { MSA, ColumnResidues, GetPair } from "./msa";
 import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
 import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, MidAlphabetSymIndex, tkf92MarginalLengthLogProb, getTempSub, getTempIndel } from "./tkf";
@@ -1607,6 +1607,28 @@ export async function AlignSubtreeRewindSplits(
  *  column-sum runs on the GPU (f32) or CPU/WASM (f64) per the program-wide
  *  `gpuPolicy`.  Detailed-balance note: GPU Felsenstein is f32 vs WASM f64, so a
  *  chain runs end-to-end under one policy (the sampler and scorer share a tier). */
+/** #76 — max proposed node sequence length implied by a sampled SMIDE path set
+ *  (ancestor = M+D count, descendant = M+I count, per branch).  Lets a
+ *  realignment kernel early-reject an over-length proposal BEFORE the O(L²)
+ *  rewind/likelihood DP — DB-identical to the runner's post-acceptance length-
+ *  cap reversion (an over-cap accept would be reverted anyway), but it bounds
+ *  per-iteration cost so a hot (tempered) rung can't generate a runaway-length
+ *  proposal whose scoring DP hangs. */
+function maxProposedNodeLen(paths: BranchPaths): number {
+  let maxLen = 0;
+  for (const [, path] of paths.entries()) {
+    let anc = 0, desc = 0;
+    for (const s of path) {
+      if (s === SmideStateIndex.SmideStateM) { anc++; desc++; }
+      else if (s === SmideStateIndex.SmideStateD) anc++;
+      else if (s === SmideStateIndex.SmideStateI) desc++;
+    }
+    if (anc > maxLen) maxLen = anc;
+    if (desc > maxLen) maxLen = desc;
+  }
+  return maxLen;
+}
+
 export async function AlignSubtree(
   rng: RandomNumberGenerator,
   nodesToRealign: Set<Node>,
@@ -1617,6 +1639,10 @@ export async function AlignSubtree(
   params: TKF92Params,
   proposeEnvCoords?: (_rng: RandomNumberGenerator, msa: MSA, nodeset: Set<Node>) => EnvelopeCoordinates,
   logEnvCoordsProposalProb?: (msa: MSA, nodeset: Set<Node>, envCoords: EnvelopeCoordinates) => Real,
+  /** #76 — reject (logHR = −∞) before the expensive rewind/likelihood if the
+   *  sampled paths imply any node sequence longer than this.  Default Infinity
+   *  (off).  DB-identical to the runner's post-acceptance length-cap reversion. */
+  maxProposalSeqLen: number = Infinity,
 ): Promise<[History, Real, AlignSubtreeBreakdown]> {
   // Snapshot orderedLeavesOfRealignedSubtree BEFORE AlignSubtreeRecordSplits
   // mutates it (the peel loop does `orderedLeaves.pop()`).  Used to populate
@@ -1625,6 +1651,15 @@ export async function AlignSubtree(
 
   const subtreeToRealign = SubtreeBranches(nodesToRealign, history.tree);
   const [sampledPaths, logProbSampledPathsFwd] = SamplePaths(rng, subtreeToRealign, rootNode, history, params);
+  // #76 — early-reject an over-length proposal before the O(L²) rewind +
+  // likelihood (the runner's post-acceptance cap would revert it anyway).
+  if (Number.isFinite(maxProposalSeqLen) && maxProposedNodeLen(sampledPaths) > maxProposalSeqLen) {
+    return [history, -Infinity, {
+      logProbSampledPathsFwd, postRebuildPaths: new BranchPaths(), rewindLogHR: -Infinity,
+      logSampledPathsProbRev_usingPsi: -Infinity, logSampledPathsProbRev_usingPostRebuild: -Infinity,
+      logTargetHistory: 0, logTargetHistoryPrime: -Infinity,
+    }];
+  }
   const guideMSA = BuildMSA(history);
   let envcoords: EnvelopeCoordinates = null;
   const shouldProposeEnvCoords = proposeEnvCoords && logEnvCoordsProposalProb;
@@ -1737,6 +1772,10 @@ export async function PruneGraftAlign(
   l_lm: BranchLength, l_mx: BranchLength,
   bandWidth: Integer,
   params: TKF92Params,
+  /** #76 — reject (logHR = −∞) before the expensive realignment if the sampled
+   *  paths imply any node sequence longer than this.  Default Infinity (off).
+   *  DB-identical to the runner's post-acceptance length-cap reversion. */
+  maxProposalSeqLen: number = Infinity,
 ): Promise<[History, Real]> {
   const { tree } = history;
   const guideMSA = BuildMSA(history);
@@ -1749,6 +1788,11 @@ export async function PruneGraftAlign(
     makeBranchKey(i, j), makeBranchKey(j, k), makeBranchKey(j, x), makeBranchKey(l, n),
   ]);
   const [sampledPaths, logProbSampledPaths] = SamplePaths(rng, tempTree, i, history, params);
+  // #76 — early-reject an over-length proposal before the O(L²) realignment
+  // (the runner's post-acceptance cap would revert it anyway).
+  if (Number.isFinite(maxProposalSeqLen) && maxProposedNodeLen(sampledPaths) > maxProposalSeqLen) {
+    return [history, -Infinity];
+  }
   const [history_j, history_x, _l_jx, _a_jx] = DeleteBranch(j, x, history);
   const [history_ik, _l_ij, _history_j_merged] = MergeBranches(i, j, k, history_j);
   void _l_jx; void _a_jx; void _l_ij; void _history_j_merged;

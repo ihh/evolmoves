@@ -716,6 +716,8 @@ async function tryAlignSubtree(
      *  like AS don't change branch lengths, but the slot is written
      *  unconditionally for consistency with PG/PGA/TS/BS which DO change them. */
     currentExtra: Map<string, StateSlot> = emptyExtraState(),
+    /** #76 — propagate the length cap into the kernel (early over-length reject). */
+    maxProposalSeqLen: number = Infinity,
 ): Promise<MoveOutcome> {
     const [subtree, rootNode, leaves] = SampleSubtree(rng, history.tree, expansionProb);
     if (leaves.length < 2) return { h_prime: history, accepted: false };
@@ -730,7 +732,7 @@ async function tryAlignSubtree(
     try {
         [proposed, logHR, breakdown] = await AlignSubtree(
             rng, nodes, rootNode, filteredLeaves, history, bandWidth, params,
-            proposeEnvCoords, logEnvCoordsProposalProb,
+            proposeEnvCoords, logEnvCoordsProposalProb, maxProposalSeqLen,
         );
     } catch (e) {
         if (e instanceof NoTracebackPathError) {
@@ -777,12 +779,14 @@ async function proposeAlignSubtree(
     priorLogProb: (h: History) => Real,
     /** F3.2 Stage C — see tryAlignSubtree. */
     currentExtra: Map<string, StateSlot> = emptyExtraState(),
+    /** #76 — propagate the length cap into the kernel (early over-length reject). */
+    maxProposalSeqLen: number = Infinity,
 ): Promise<MoveOutcome> {
     let proposed: History, logHR: Real, breakdown: AlignSubtreeBreakdown;
     try {
         [proposed, logHR, breakdown] = await AlignSubtree(
             rng, nodes, rootNode, orderedLeaves, history, bandWidth, params,
-            undefined, undefined,
+            undefined, undefined, maxProposalSeqLen,
         );
     } catch (e) {
         if (e instanceof NoTracebackPathError) {
@@ -821,12 +825,13 @@ async function tryAlignBranch(
     bandWidth: Integer,
     priorLogProb: (h: History) => Real,
     currentExtra: Map<string, StateSlot> = emptyExtraState(),
+    maxProposalSeqLen: number = Infinity,
 ): Promise<MoveOutcome> {
     const branches = Array.from(history.tree);
     if (branches.length === 0) return { h_prime: history, accepted: false };
     const [u, v] = parseBranch(branches[Math.floor(rng() * branches.length)]);
     return proposeAlignSubtree(
-        rng, new Set([u, v]), u, [v], history, params, bandWidth, priorLogProb, currentExtra,
+        rng, new Set([u, v]), u, [v], history, params, bandWidth, priorLogProb, currentExtra, maxProposalSeqLen,
     );
 }
 
@@ -842,6 +847,7 @@ async function tryAlignNode(
     bandWidth: Integer,
     priorLogProb: (h: History) => Real,
     currentExtra: Map<string, StateSlot> = emptyExtraState(),
+    maxProposalSeqLen: number = Infinity,
 ): Promise<MoveOutcome> {
     const internal: Node[] = [];
     for (const n of GetTreeNodes(history.tree)) {
@@ -857,7 +863,7 @@ async function tryAlignNode(
     if (nb.length !== 3) return { h_prime: history, accepted: false };
     const [a, b, c] = nb;
     return proposeAlignSubtree(
-        rng, new Set([m, a, b, c]), a, [b, c], history, params, bandWidth, priorLogProb, currentExtra,
+        rng, new Set([m, a, b, c]), a, [b, c], history, params, bandWidth, priorLogProb, currentExtra, maxProposalSeqLen,
     );
 }
 
@@ -887,6 +893,8 @@ async function tryPruneGraftMove(
      *  the term's onHistoryProposed sees the live state.  Defaults to empty
      *  for legacy callers. */
     currentExtra: Map<string, StateSlot> = emptyExtraState(),
+    /** #76 — propagate the length cap into PGA's realignment (early reject). */
+    maxProposalSeqLen: number = Infinity,
 ): Promise<MoveOutcome> {
     // F3.2 Stage D — attachment-point proposal factored out into
     // `proposeAttachmentPoint` above.  Mode 1 proposals are state-
@@ -916,7 +924,7 @@ async function tryPruneGraftMove(
         let result;
         try {
             result = await PruneGraftAlign(
-                rng, i, j, x, l, n, history, l_lm, l_mx, bandWidth, params,
+                rng, i, j, x, l, n, history, l_lm, l_mx, bandWidth, params, maxProposalSeqLen,
             );
         } catch (e) {
             if (e instanceof NoTracebackPathError) {
@@ -1240,6 +1248,11 @@ export async function runMCMC(
     }
     const lengthCap = ratio * maxLeafLen;
     const absSeqCap = config.maxSeqLength ?? Infinity;
+    // #76 — effective cap handed to the realignment kernels so they reject an
+    // over-length proposal BEFORE the O(L²) DP (the post-acceptance reversion
+    // below would reject it anyway; this just bounds the per-iter cost so a hot
+    // tempered rung can't generate a runaway-length proposal that hangs).
+    const proposalSeqCap = Math.min(lengthCap, absSeqCap);
     if (Number.isFinite(absSeqCap) && absSeqCap < 1) {
         throw new Error(`maxSeqLength must be >= 1; got ${absSeqCap}`);
     }
@@ -1450,30 +1463,30 @@ export async function runMCMC(
                 rng, current, iterParams, config.subtreeExpansionProb, config.bandWidth,
                 priorLogProb,
                 config.proposeEnvCoords, config.logEnvCoordsProposalProb,
-                currentExtra,
+                currentExtra, proposalSeqCap,
             );
         } else if (moveType === 'alignBranch') {
             outcome = await tryAlignBranch(
-                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra,
+                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap,
             );
         } else if (moveType === 'alignNode') {
             outcome = await tryAlignNode(
-                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra,
+                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap,
             );
         } else if (moveType === 'alignBranchFull') {
             // Unbanded (full-envelope) Holmes-Bruno: forces Infinity regardless of
             // config.bandWidth, so it's a true Gibbs move (~100% accept) that
             // resamples the whole alignment, not just a +-band excursion.
             outcome = await tryAlignBranch(
-                rng, current, iterParams, Infinity, priorLogProb, currentExtra,
+                rng, current, iterParams, Infinity, priorLogProb, currentExtra, proposalSeqCap,
             );
         } else if (moveType === 'alignNodeFull') {
             outcome = await tryAlignNode(
-                rng, current, iterParams, Infinity, priorLogProb, currentExtra,
+                rng, current, iterParams, Infinity, priorLogProb, currentExtra, proposalSeqCap,
             );
         } else if (moveType === 'pruneGraftAlign') {
             outcome = await tryPruneGraftMove(
-                rng, current, iterParams, config.bandWidth, true, priorLogProb, false, terms, currentExtra,
+                rng, current, iterParams, config.bandWidth, true, priorLogProb, false, terms, currentExtra, proposalSeqCap,
             );
         } else if (moveType === 'pruneGraft') {
             outcome = await tryPruneGraftMove(
@@ -1481,7 +1494,7 @@ export async function runMCMC(
             );
         } else if (moveType === 'nniAlign') {
             outcome = await tryPruneGraftMove(
-                rng, current, iterParams, config.bandWidth, true, priorLogProb, true, terms, currentExtra,
+                rng, current, iterParams, config.bandWidth, true, priorLogProb, true, terms, currentExtra, proposalSeqCap,
             );
         } else if (moveType === 'nni') {
             outcome = await tryPruneGraftMove(
