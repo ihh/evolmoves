@@ -98,6 +98,16 @@ export interface ReplicaMCMCAsyncConfig {
     ladderAdaptInterval?: Integer;
     /** Adaptation gain κ₀ (default 0.5); decays as κ₀/(1 + 0.1·adaptCount). */
     ladderAdaptGain?: Real;
+    /** 0a — floor on the (decaying) ladder-adaptation gain (default 0 = pure
+     *  decay, original behaviour).  When > 0 the gain never decays below this, so
+     *  the ladder keeps re-spacing toward the EQUILIBRIUM adjacent-swap rate
+     *  instead of freezing at the burn-in spacing.  Safe because the cold (T=1)
+     *  target never changes — the cold-chain samples stay valid; the interior
+     *  re-spacing naturally migrates rungs toward the cold end if that is where
+     *  swaps are collapsing.  Fixes the equilibrium swap-collapse seen at long
+     *  budgets (24-44% during burn-in → ~1-14% at equilibrium, 6-rung 12-leaf);
+     *  see doc/findings/replica-exchange-mixing-2026-06-15.md. */
+    ladderAdaptGainFloor?: Real;
     /** #71 — auto-adjusting kernel (move-mix) weights, PER RUNG.  Each rung
      *  adapts its OWN move weights toward its highest-ESJD moves (the optimal
      *  mix is temperature-dependent — hot rungs favour big topology jumps);
@@ -609,7 +619,10 @@ export async function runReplicaMCMC(
                 const obs = A.filter(x => x >= 0);
                 if (obs.length >= 1) {
                     const meanA = obs.reduce((s, x) => s + x, 0) / obs.length;
-                    const gain = ladderAdaptGain0 / (1 + 0.15 * ladderAdaptCount);  // decays → ladder settles
+                    const gain = Math.max(
+                        config.ladderAdaptGainFloor ?? 0,
+                        ladderAdaptGain0 / (1 + 0.15 * ladderAdaptCount),
+                    );  // decays → ladder settles, but never below the floor (0a: keep tracking equilibrium swaps)
                     const L = Tsub.map(t => Math.log(t));            // log-temps
                     const s = new Array(N - 1);
                     for (let i = 0; i < N - 1; i++) s[i] = L[i + 1] - L[i];

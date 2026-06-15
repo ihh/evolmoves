@@ -142,6 +142,7 @@ async function main(): Promise<void> {
             adaptLadder: config.adaptLadder,
             ladderAdaptInterval: config.ladderAdaptInterval,
             ladderAdaptGain: config.ladderAdaptGain,
+            ladderAdaptGainFloor: config.ladderAdaptGainFloor,
             adaptMoveWeights: config.adaptMoveWeights,
             moveWeightAdaptGain: config.moveWeightAdaptGain,
             snapshotPath,
