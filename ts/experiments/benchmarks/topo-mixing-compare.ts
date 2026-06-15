@@ -21,6 +21,7 @@ const hotTemp = parseFloat(process.argv[4] ?? '4');
 const nChains = parseInt(process.argv[5] ?? '2', 10);
 const seedBase = parseInt(process.argv[6] ?? '20260614', 10);
 const R = parseInt(process.argv[7] ?? '1', 10);   // replicates (truths) — R=1 is a NOISY probe; use R≥5 for signal
+const nRungs = parseInt(process.argv[8] ?? '6', 10);   // ladder rung count — protein-scale needs >3 for ~25% swaps
 const fx = FIXTURES[fixtureName];
 if (!fx) { console.error(`unknown fixture ${fixtureName}; have ${Object.keys(FIXTURES).join(', ')}`); process.exit(1); }
 
@@ -29,14 +30,21 @@ const moveWeights: MCMCMoveWeights = {
     alignSubtree: 5, alignBranch: 3, alignNode: 3,
     pruneGraftAlign: 1, pruneGraft: 1, nniAlign: 2, nni: 2, treeScale: 2, branchSlide: 3,
 };
-// model-wide geometric ladder 1..hotTemp (Real[] form, required by adaptLadder).
-const ladder = [1, Math.sqrt(hotTemp), hotTemp];
+// model-wide geometric ladder 1..hotTemp over nRungs points (Real[] form,
+// required by adaptLadder).  Denser than the old 3-rung [1,√T,T]: at protein
+// scale the adjacent-rung LL gaps need >3 rungs to reach ~25% swap acceptance
+// (the 3-rung 1→4 ladder swapped only 0-9%, hottest swap 0% = decoupled rung).
+const ladder = Array.from({ length: nRungs }, (_, i) => Math.pow(hotTemp, i / (nRungs - 1)));
 
 function base(): RecoveryConfig {
     return {
         name: '', R, nLeaves: fx.nLeaves, treeHeight: fx.treeHeight,
         lambda: fx.lambda, mu: fx.mu, r: fx.r, alphabet: 'protein',
-        numIterations: 5_000_000, burnIn: 200, thinning: 10,
+        // burnIn 100 (was 200): a 6-rung ladder does ~6x the work/iter, so a
+        // large fixed burn-in starves the recorded portion of an equal-wall-clock
+        // replica run (the 60s/6-rung probe recorded ZERO post-burn-in samples).
+        // 100 keeps every config above the non-NaN threshold; same for all configs.
+        numIterations: 5_000_000, burnIn: 100, thinning: 10,
         moveWeights, subtreeExpansionProb: 0.5, bandWidth: 24, logScaleBound: 0.1,
         seedBase, numChains: nChains, numDisplacedChains: nChains, initPerturbationMoves: 6,
         // TIGHT internal-length cap bounds the per-block DP so model-wide
