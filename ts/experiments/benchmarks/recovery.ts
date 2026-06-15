@@ -220,6 +220,10 @@ export interface RecoveryConfig {
     ladderAdaptInterval?: Integer;
     /** Ladder adaptation gain κ₀. */
     ladderAdaptGain?: Real;
+    /** Moderate indel tempering: dampen the model-wide indel ladder
+     *  (`T_indel = 1 + (T−1)·fraction`) to avoid the hot-rung length runaway.
+     *  Forwarded to `runReplicaMCMC`.  Default 1 (full model-wide). */
+    indelTemperFraction?: Real;
     /** Per-rung auto-adjusting move-mix weights (ESJD diminishing adaptation).
      *  Forwarded to `runReplicaMCMC` (replica) — total-preserving move-mix is
      *  retuned per rung.  No effect on the single-chain path. */

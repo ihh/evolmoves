@@ -77,6 +77,16 @@ export interface ReplicaMCMCAsyncConfig {
     temperatures: Real[] | { sub: Real[]; indel: Real[] };
     /** Iterations between swap attempts.  Should divide `numIterations`. */
     swapInterval: Integer;
+    /** #76 — MODERATE indel tempering.  When a model-wide `Real[]` ladder is
+     *  used (T_sub = T_indel = T), set `T_indel = 1 + (T − 1)·indelTemperFraction`
+     *  so the indel/length likelihood is tempered LESS than substitution.  This
+     *  prevents the hot-rung length runaway (full model-wide indel tempering
+     *  makes insertions cheap → the kernel proposes runaway-length sequences
+     *  whose O(L²) DP is scored before the length cap reverts them).  Default 1
+     *  (full model-wide, legacy).  ~0.3 is a good moderate value; the cold rung
+     *  (T=1) is unaffected so the posterior is unchanged.  Applies to the initial
+     *  ladder AND every adaptive-ladder re-space. */
+    indelTemperFraction?: Real;
     /** Adaptive ladder: periodically re-space the INTERIOR temperatures during the
      *  run to equalise adjacent-pair swap acceptance (endpoints T_0=1 and T_{N-1}
      *  stay fixed).  Valid because the cold chain's target is ALWAYS T=1 — its
@@ -361,6 +371,13 @@ export async function runReplicaMCMC(
     if (Tsub.length !== Tind.length) {
         throw new Error(`runReplicaMCMC: temperatures.sub and .indel must have equal length`);
     }
+    // #76 — moderate indel tempering: dampen the indel ladder relative to sub
+    // (only meaningful for a model-wide Real[] ladder, where Tind == Tsub here).
+    const indelTemperFraction = config.indelTemperFraction ?? 1;
+    const dampIndel = (Tsub_i: Real) => 1 + (Tsub_i - 1) * indelTemperFraction;
+    if (Array.isArray(config.temperatures) && indelTemperFraction !== 1) {
+        for (let i = 0; i < Tind.length; i++) Tind[i] = dampIndel(Tsub[i]);
+    }
     const N = Tsub.length;
     if (N < 1) throw new Error('runReplicaMCMC: temperatures must be non-empty');
     if (Tsub[0] !== 1 || Tind[0] !== 1) {
@@ -608,9 +625,9 @@ export async function runReplicaMCMC(
                     for (let i = 1; i < N - 1; i++) {                // rebuild interior only
                         accLog += s[i - 1] * scale;
                         const t = Math.exp(accLog);
-                        Tsub[i] = t; Tind[i] = t;
+                        Tsub[i] = t; Tind[i] = dampIndel(t);
                     }
-                    Tsub[N - 1] = Math.exp(logHot); Tind[N - 1] = Math.exp(logHot);  // pin hot
+                    Tsub[N - 1] = Math.exp(logHot); Tind[N - 1] = dampIndel(Math.exp(logHot));  // pin hot
                     ladderAdaptCount += 1;
                 }
                 winAcc.fill(0); winProp.fill(0);
