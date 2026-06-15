@@ -54,8 +54,8 @@ const subOnly = { sub: [...ladder], indel: ladder.map(() => 1) };
 const configs: { label: string; cfg: RecoveryConfig }[] = [
     { label: 'single', cfg: { ...base(), name: 'single' } },
     { label: 'replica(sub-only)', cfg: { ...base(), name: 'replicaSO', temperatures: subOnly, swapInterval: 20 } },
-    { label: 'replica+adaptLadder(model-wide)', cfg: { ...base(), name: 'replicaAL', temperatures: [...ladder], swapInterval: 20, adaptLadder: true, ladderAdaptInterval: 4 } },
-    { label: 'replica+adaptLadder+adaptWeights', cfg: { ...base(), name: 'replicaALW', temperatures: [...ladder], swapInterval: 20, adaptLadder: true, ladderAdaptInterval: 4, adaptMoveWeights: true } },
+    { label: 'replica+adaptLadder(model-wide,indel0.3)', cfg: { ...base(), name: 'replicaAL', temperatures: [...ladder], swapInterval: 20, adaptLadder: true, ladderAdaptInterval: 4, indelTemperFraction: 0.3 } },
+    { label: 'replica+adaptLadder+adaptWeights', cfg: { ...base(), name: 'replicaALW', temperatures: [...ladder], swapInterval: 20, adaptLadder: true, ladderAdaptInterval: 4, adaptMoveWeights: true, indelTemperFraction: 0.3 } },
 ];
 
 (async () => {
