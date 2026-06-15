@@ -23,6 +23,9 @@ const seedBase = parseInt(process.argv[6] ?? '20260614', 10);
 const R = parseInt(process.argv[7] ?? '1', 10);   // replicates (truths) — R=1 is a NOISY probe; use R≥5 for signal
 const nRungs = parseInt(process.argv[8] ?? '6', 10);   // ladder rung count — protein-scale needs >3 for ~25% swaps
 const nConfigs = parseInt(process.argv[9] ?? '99', 10);   // limit to first N configs (1 = single-chain only probe)
+// 0a — when set, floor the ladder-adaptation gain on the adaptLadder configs so
+// the ladder keeps tracking the EQUILIBRIUM swap rate (fixes swap collapse).
+const ladderGainFloor = process.env.LADDER_GAIN_FLOOR ? parseFloat(process.env.LADDER_GAIN_FLOOR) : undefined;
 const fx = FIXTURES[fixtureName];
 if (!fx) { console.error(`unknown fixture ${fixtureName}; have ${Object.keys(FIXTURES).join(', ')}`); process.exit(1); }
 
@@ -63,7 +66,7 @@ const subOnly = { sub: [...ladder], indel: ladder.map(() => 1) };
 const configs: { label: string; cfg: RecoveryConfig }[] = [
     { label: 'single', cfg: { ...base(), name: 'single' } },
     { label: 'replica(sub-only)', cfg: { ...base(), name: 'replicaSO', temperatures: subOnly, swapInterval: 20 } },
-    { label: 'replica+adaptLadder(model-wide,indel0.3)', cfg: { ...base(), name: 'replicaAL', temperatures: [...ladder], swapInterval: 20, adaptLadder: true, ladderAdaptInterval: 4, indelTemperFraction: 0.3 } },
+    { label: 'replica+adaptLadder(model-wide,indel0.3)', cfg: { ...base(), name: 'replicaAL', temperatures: [...ladder], swapInterval: 20, adaptLadder: true, ladderAdaptInterval: 4, indelTemperFraction: 0.3, ladderAdaptGainFloor: ladderGainFloor } },
     { label: 'replica+adaptLadder+adaptWeights', cfg: { ...base(), name: 'replicaALW', temperatures: [...ladder], swapInterval: 20, adaptLadder: true, ladderAdaptInterval: 4, adaptMoveWeights: true, indelTemperFraction: 0.3 } },
 ];
 

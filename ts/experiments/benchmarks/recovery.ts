@@ -220,6 +220,10 @@ export interface RecoveryConfig {
     ladderAdaptInterval?: Integer;
     /** Ladder adaptation gain κ₀. */
     ladderAdaptGain?: Real;
+    /** 0a — floor on the decaying ladder-adaptation gain (>0 keeps the ladder
+     *  tracking equilibrium swap rates instead of freezing).  Forwarded to
+     *  `runReplicaMCMC`. */
+    ladderAdaptGainFloor?: Real;
     /** Moderate indel tempering: dampen the model-wide indel ladder
      *  (`T_indel = 1 + (T−1)·fraction`) to avoid the hot-rung length runaway.
      *  Forwarded to `runReplicaMCMC`.  Default 1 (full model-wide). */
