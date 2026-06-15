@@ -1,4 +1,10 @@
-# Replica exchange vs single chain at 8-leaf protein scale (R=10)
+# Replica exchange vs single chain at 8- and 12-leaf protein scale (R=10)
+
+**TL;DR — a single chain beats replica exchange at both scales, at equal
+wall-clock, including the 12-leaf stuck regime that motivated tempering. The
+ladder mixes better per-sample but the 6×-rung sample-count penalty dominates.
+The 12-leaf mixing ceiling is in the move kernel (topology proposals), not
+addressable by tempering. Do not default replica exchange on (#69).**
 
 **Date:** 2026-06-15
 **Driver:** `ts/experiments/benchmarks/topo-mixing-compare.ts`
@@ -75,16 +81,54 @@ is genuinely trapped (larger trees / sharper multimodality).
   A 45-base scan found `20260709` as a clean 10-rep window (min mean-L 85);
   several nearby bases hit an L≈21 degenerate truth.
 
+## 12-leaf: the decisive test (F-holdout, same settings)
+
+The 8-leaf result left one out: maybe replica exchange only earns its overhead
+when the single chain is genuinely *stuck*. A single-chain probe at 12-leaf
+confirmed it is: pTopoDisp **0.139** (vs 0.415 at 8-leaf), essLL **8.8** (vs
+17.2), recovery near-0 on 8/10 truths. So 12-leaf is exactly the stuck regime
+replica exchange was meant for. The full comparison there:
+
+| config | pTopoDisp | rHatTopo | essLL | samp/chain | swapAcc |
+|---|---|---|---|---|---|
+| **single** | **0.139** | 1.024 | **8.8** | **389** | — |
+| replica (sub-only) | 0.034 | 1.056 | 4.3 | 53 | 24 / 38 / 38 / 35 / 27 % |
+| replica + adaptLadder (model-wide) | 0.008 | 1.007 | 4.5 | 53 | 19 / 44 / 17 / 17 / 8 % |
+| + adaptWeights | 0.038 | 1.018 | 3.8 | 56 | 8 / 19 / 36 / 14 / 14 % |
+
+**Replica exchange loses again — more badly, and now swaps are healthy (24–44 %).**
+The replica configs almost never recover the true topology (pTopoDisp ≈ 0; most
+replicates exactly 0.000), while the single chain at least sometimes does (0.139,
+reps up to 0.547). It is not a swap-rate problem this time. It is the
+sample-count penalty: ~53 cold samples vs 389. At 12 leaves the topology space is
+huge (~1.4×10⁷ unrooted trees) and a 300 s budget buys too few iterations for a
+good state to propagate down 6 rungs to the cold chain (≈31 swap attempts total;
+a state must clear ~5 consecutive swaps to descend). The single chain spends all
+its compute on one walker and gets 7× more attempts at the truth.
+
 ## Conclusion & recommendation
 
-At **8-leaf** protein, equal wall-clock, **replica exchange does not beat a
-single chain** — the single chain isn't stuck, so the ladder's 6×-cost overhead
-isn't repaid. This closes the 8-leaf question.
+**At equal wall-clock, a single chain beats replica exchange at both 8 and 12
+leaves — including the 12-leaf stuck regime that motivated tempering.** The
+ladder reliably mixes *better per sample* (≈2× essLL/sample), but the ~6×
+sample-count penalty of running 6 rungs dominates at every scale tested, and at
+12 leaves the cold chain gets too few samples for swaps to even propagate good
+states down.
 
-The case for replica exchange should be retested where a single chain
-**actually struggles** — **12-leaf (F-holdout)** or harder, which is the regime
-that originally motivated it (topology-mixing failure at 12 leaves, #34/#36). If
-the single chain's essLL/rHat degrade badly at 12 leaves while the ladder holds
-up, replica exchange may finally pay off. If the single chain still mixes, the
-honest conclusion is that the move kernel mixes well enough at these scales that
-tempering is unnecessary overhead.
+The mixing ceiling at 12 leaves is therefore **not addressable by tempering**. It
+lives in (a) the **move kernel** — topology proposals (NNI/SPR) explore too
+slowly per second — and (b) the **compute budget** — 300 s is simply too little
+for 12-leaf topology space. Concrete next directions, in priority order:
+
+1. **Better / cheaper topology proposals** (guided SPR, parsimony-informed
+   reattachment, larger NNI neighbourhoods) so the *single* chain explores more
+   per second. This is where the leverage is.
+2. **More budget** for hard instances (the single chain's pTopoDisp would climb
+   with a longer run; it isn't fundamentally stuck, just under-sampled).
+3. **Do not** wire replica exchange on by default (re #69) — it is net-negative
+   at these scales. Keep it opt-in for future very-large-tree / multimodal cases
+   where a single chain may truly trap, but it is not the 12-leaf answer.
+
+The earlier #34/#36 recommendation of "replica exchange for 12-leaf mixing" is
+**superseded** by this measurement: tempering does not help; the move kernel
+does.
