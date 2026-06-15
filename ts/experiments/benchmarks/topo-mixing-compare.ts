@@ -72,7 +72,12 @@ const configs: { label: string; cfg: RecoveryConfig }[] = [
         `equal wall ${maxSec}s/chain, ${nChains} displaced chains, ladder [${ladder.map(t => t.toFixed(2)).join(', ')}]`);
     const rows: string[] = [];
     rows.push(['config', 'pTopoDisp', 'rHatTopo', 'essLL', 'samp/chain', 'swapAcc', 'truthMeanL'].join('\t'));
-    for (const { label, cfg } of configs.slice(0, nConfigs)) {
+    // CONFIGS env (comma-sep cfg.name, e.g. "single,replicaAL") selects a subset;
+    // else first nConfigs.  Names: single, replicaSO, replicaAL, replicaALW.
+    const selectedConfigs = process.env.CONFIGS
+        ? process.env.CONFIGS.split(',').map(s => s.trim()).flatMap(nm => configs.filter(c => c.cfg.name === nm))
+        : configs.slice(0, nConfigs);
+    for (const { label, cfg } of selectedConfigs) {
         process.stderr.write(`\n=== running ${label} ===\n`);
         try {
             const res = await runRecovery(cfg);
