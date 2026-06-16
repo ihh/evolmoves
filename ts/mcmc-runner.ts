@@ -350,9 +350,11 @@ import {
     SamplePaths,
     logSplitAndAlignProb,
     makeTKFLogLikelihood,
+    makeTKFLogLikelihoodComponents,
     TreeScaling,
     BranchSliding,
 } from './mcmc';
+import { sliceSample } from './slice';
 import type { AlignSubtreeBreakdown, PGAForwardBreakdown } from './mcmc';
 import {
     LogTargetTerm, ChainState, StateSlot, Operator,
@@ -1228,6 +1230,61 @@ export async function slideNodeMove(
         /* nniOnly */ false, terms, currentExtra, maxProposalSeqLen,
         distanceWeightedAttachmentProposal(cfg),
     );
+}
+
+/**
+ * `\slicebranch` (\secref{slicesample}): univariate slice sampling of one
+ * branch length (Gibbs; accepts with probability one).  Runs `sliceSample` on
+ * `t = log ℓ_b` for a chosen branch `b`, with the Jacobian-folded full
+ * conditional `g̃(t) = log π(H | ℓ_b = e^t) + t` — one (synchronous) likelihood
+ * evaluation per slice step (`makeTKFLogLikelihoodComponents`, untempered
+ * `logIndel + logSub`, plus the prior).  Pairs with `\slidenode`: a topology
+ * slide changes which branches exist, and `\slicebranch` relaxes their lengths.
+ *
+ * Returns a Gibbs `MoveOutcome` (`accepted: true`, `logHR: 0`); the runner
+ * adopts the new length via `proposedExtra`'s canonical branch-length slot.
+ * `branch` defaults to a uniform random branch; the tests pin a specific one.
+ */
+export function sliceBranchMove(
+    rng: RandomNumberGenerator,
+    history: History,
+    params: TKF92Params,
+    priorLogProb: (h: History) => Real,
+    w: number = 1,
+    m: number = 10,
+    currentExtra: Map<string, StateSlot> = emptyExtraState(),
+    branch?: BranchKey,
+): MoveOutcome {
+    const branches = Array.from(history.tree);
+    if (branches.length === 0) return { h_prime: history, accepted: false };
+    const bk = branch ?? branches[Math.floor(rng() * branches.length)];
+    const ell0 = history.branchLength.get(bk);
+    if (ell0 === undefined || !(ell0 > 0)) return { h_prime: history, accepted: false };
+
+    const components = makeTKFLogLikelihoodComponents(params);
+    const withEll = (ell: number): History => {
+        const newBL = new Map(history.branchLength);
+        newBL.set(bk, ell);
+        return { ...history, branchLength: newBL };
+    };
+    // g̃(t) = logL(H | ℓ_b = eᵗ) + log prior + t, with the +t Jacobian for the
+    // log-length coordinate.  Non-positive / non-finite lengths score −∞.
+    const gtilde = (t: number): number => {
+        const ell = Math.exp(t);
+        if (!(ell > 0) || !Number.isFinite(ell)) return -Infinity;
+        const hT = withEll(ell);
+        const { logIndel, logSub } = components(hT);
+        const v = logIndel + logSub + priorLogProb(hT) + t;
+        return Number.isFinite(v) ? v : -Infinity;
+    };
+
+    const tNew = sliceSample({ logDensity: gtilde }, Math.log(ell0), w, m, rng);
+    const ellNew = Math.exp(tNew);
+    const h_prime = withEll(ellNew);
+    return {
+        h_prime, accepted: true, proposed: h_prime, logHR: 0,
+        proposedExtra: withBranchLengthSlot(currentExtra, currentExtra, h_prime),
+    };
 }
 
 // ───────────────────────── GibbsSPR (\secref{gibbsspr}) ─────────────────────────
