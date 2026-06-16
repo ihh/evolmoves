@@ -1764,7 +1764,30 @@ export async function AlignSubtree(
  *  target ratio is evaluated through `makeTKFLogLikelihood`, whose Felsenstein
  *  column-sum runs on GPU (f32) or CPU/WASM (f64) per the program-wide
  *  `gpuPolicy`; a chain runs end-to-end under one tier (sampler == scorer). */
-export async function PruneGraftAlign(
+/** #gibbsspr — per-candidate breakdown of a PruneGraftAlign FORWARD construction,
+ *  exposed so {@link GibbsSPR} can form importance weights `W = π(H')/q^F` without
+ *  re-deriving the augmented proposal densities.  The forward augmented proposal
+ *  density is `q^F = exp(logProbSampledPaths + logProbSplit)` and the reverse is
+ *  `q^R = exp(logProbSampledPathsPrime + logProbSplitPrime)` (see the
+ *  `\prunegraftalign` Hastings derivation).  `valid` is false when the #76 length
+ *  cap fired (then `h_prime === history`) or the forward density underflowed
+ *  (then `h_prime` is the computed candidate but logHR collapses to −∞). */
+export interface PGAForwardBreakdown {
+  h_prime: History;
+  logProbSampledPaths: Real;
+  logProbSplit: Real;
+  logProbSampledPathsPrime: Real;
+  logProbSplitPrime: Real;
+  logLHPrime: Real;     // logTarget(h_prime)
+  logLHistory: Real;    // logTarget(history)
+  valid: boolean;
+}
+
+/** The forward construction of PruneGraftAlign (\algoref{prunegraftalign} lines
+ *  1–13) plus the two target likelihoods, returned as a breakdown.  Factored out
+ *  of {@link PruneGraftAlign} so both that wrapper and {@link GibbsSPR} share one
+ *  implementation; the wrapper reassembles the exact same logHR float expression. */
+export async function pruneGraftAlignForward(
   rng: RandomNumberGenerator,
   i: Node, j: Node, x: Node,
   l: Node, n: Node,
@@ -1772,11 +1795,8 @@ export async function PruneGraftAlign(
   l_lm: BranchLength, l_mx: BranchLength,
   bandWidth: Integer,
   params: TKF92Params,
-  /** #76 — reject (logHR = −∞) before the expensive realignment if the sampled
-   *  paths imply any node sequence longer than this.  Default Infinity (off).
-   *  DB-identical to the runner's post-acceptance length-cap reversion. */
   maxProposalSeqLen: number = Infinity,
-): Promise<[History, Real]> {
+): Promise<PGAForwardBreakdown> {
   const { tree } = history;
   const guideMSA = BuildMSA(history);
   const k = Children(j, tree, i).find((c) => c !== x);
@@ -1791,7 +1811,11 @@ export async function PruneGraftAlign(
   // #76 — early-reject an over-length proposal before the O(L²) realignment
   // (the runner's post-acceptance cap would revert it anyway).
   if (Number.isFinite(maxProposalSeqLen) && maxProposedNodeLen(sampledPaths) > maxProposalSeqLen) {
-    return [history, -Infinity];
+    return {
+      h_prime: history, logProbSampledPaths, logProbSplit: -Infinity,
+      logProbSampledPathsPrime: -Infinity, logProbSplitPrime: -Infinity,
+      logLHPrime: NaN, logLHistory: NaN, valid: false,
+    };
   }
   const [history_j, history_x, _l_jx, _a_jx] = DeleteBranch(j, x, history);
   const [history_ik, _l_ij, _history_j_merged] = MergeBranches(i, j, k, history_j);
@@ -1832,19 +1856,46 @@ export async function PruneGraftAlign(
   proposedPaths.set(i, k, phi_ik);
   const logProbSampledPathsPrime = logSampledPathsProb(tempTreePrime, l, h_prime, proposedPaths, params);
   const logTarget = makeTKFLogLikelihood(params);
-  const logTargetRatio = (await logTarget(h_prime)) - (await logTarget(history));
+  const logLHPrime = await logTarget(h_prime);
+  const logLHistory = await logTarget(history);
+  const valid = Number.isFinite(logProbSplit) && Number.isFinite(logProbSampledPaths);
+  return {
+    h_prime, logProbSampledPaths, logProbSplit,
+    logProbSampledPathsPrime, logProbSplitPrime,
+    logLHPrime, logLHistory, valid,
+  };
+}
+
+export async function PruneGraftAlign(
+  rng: RandomNumberGenerator,
+  i: Node, j: Node, x: Node,
+  l: Node, n: Node,
+  history: History,
+  l_lm: BranchLength, l_mx: BranchLength,
+  bandWidth: Integer,
+  params: TKF92Params,
+  /** #76 — reject (logHR = −∞) before the expensive realignment if the sampled
+   *  paths imply any node sequence longer than this.  Default Infinity (off).
+   *  DB-identical to the runner's post-acceptance length-cap reversion. */
+  maxProposalSeqLen: number = Infinity,
+): Promise<[History, Real]> {
+  const bd = await pruneGraftAlignForward(
+    rng, i, j, x, l, n, history, l_lm, l_mx, bandWidth, params, maxProposalSeqLen,
+  );
   // Forward-density underflow guard (see PruneGraft): PGA inserts the same
   // fresh random midpoint (l_lm = u*l_ln) via SplitAndAlign, so logProbSplit
   // (the forward midpoint + AlignNodes density) can underflow to log -Infinity
   // at a near-zero split sub-branch.  Reject the degenerate forward proposal;
-  // a NaN from the target likelihood still surfaces loudly.
-  const logHastingsRatio =
-    (!Number.isFinite(logProbSplit) || !Number.isFinite(logProbSampledPaths))
-      ? -Infinity
-      : (logProbSplitPrime - logProbSplit)
-        + (logProbSampledPathsPrime - logProbSampledPaths)
-        + logTargetRatio;
-  return [h_prime, logHastingsRatio];
+  // a NaN from the target likelihood still surfaces loudly.  (The #76 length-cap
+  // path returns valid=false with h_prime===history, reproducing the old
+  // `return [history, -Infinity]`.)  Float expression preserved EXACTLY so the
+  // branch-length-migration bit-identical golden still holds.
+  const logHastingsRatio = !bd.valid
+    ? -Infinity
+    : (bd.logProbSplitPrime - bd.logProbSplit)
+      + (bd.logProbSampledPathsPrime - bd.logProbSampledPaths)
+      + (bd.logLHPrime - bd.logLHistory);
+  return [bd.h_prime, logHastingsRatio];
 }
 
 // ============================================================
