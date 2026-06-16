@@ -79,8 +79,9 @@ few tree-peels. Cheaper than a realignment. A full per-branch sweep is
   ESS/sec vs `BranchSliding`, and topology-ESS with `gibbsSPR + sliceBranch`
   vs `gibbsSPR` alone on the 12-leaf / recombinant targets.
 
-## 6. Open questions for review
+## 6. Open questions — RESOLVED (IH 2026-06-16)
 
-1. Per-move single random branch vs a full deterministic sweep over all branches?
-2. Sample in `logℓ` (recommended, scale-free) vs `ℓ`?
-3. Initial width `w` and max stepping `m` defaults (efficiency only).
+1. **One uniformly-random branch per move** (not a full sweep).
+2. **Sample in `logℓ`** (scale-free; the `+t` Jacobian term folds into `g(t)`).
+3. **Defaults `w=1`, max stepping `m=10`** (efficiency only; correctness is
+   independent of both).
