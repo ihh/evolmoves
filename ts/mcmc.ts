@@ -613,7 +613,7 @@ export async function AlignNodes(
   K: Integer,
   envcoords: PairwiseEnvelopeCoordinates,
   params: TKF92Params
-): Promise<[SmideStatePath, History, Real]> {
+): Promise<[SmideStatePath, History, Real, Real]> {
   const seqm = logHistoryRootPSWM(hm, m, params.sub);
   const seqx = logHistoryRootPSWM(hx, x, params.sub);
   const jointHMM = new TKF92JointPairHMM(params, lmx);
@@ -625,10 +625,17 @@ export async function AlignNodes(
   const { path: statePath, logProb } = forwardMatrix.sampleAsync
     ? await forwardMatrix.sampleAsync(rng)
     : forwardMatrix.traceback(rng);
+  // #gibbsspr — the alignment-MARGINAL likelihood of x's attachment to m (the
+  // Forward total, summed over all m–x alignments), read before the matrix is
+  // freed.  Threaded out as the 4th return value so the marginal GibbsSPR scorer
+  // (\secref{gibbsspr}) can weight reattachment candidates by the marginal rather
+  // than a sampled-alignment estimate.  Unused by every other caller (which bind
+  // it as `_logFwdMarginal`).
+  const logFwdMarginal = forwardMatrix.getLogForward();
   forwardMatrix.free?.();  // release WASM matrix promptly (hot loop) — see SmideForwardLike.free
   const alignment = StatePathToPairAlign(jointHMM, statePath);
   const updatedHistory = AddBranch(m, x, hm, hx, lmx, alignment);
-  return [statePath, updatedHistory, logProb];
+  return [statePath, updatedHistory, logProb, logFwdMarginal];
 }
 
 /** `logAlignNodesProb` — see `AlignNodes` for the
@@ -1388,12 +1395,15 @@ export async function SplitAndAlign(
   envcoords: EnvelopeCoordinates,
   params: TKF92Params,
   nameForM?: string,
-): Promise<[SmideStatePath, SmideStatePath, SmideStatePath, History, Real, Real, Real]> {
+): Promise<[SmideStatePath, SmideStatePath, SmideStatePath, History, Real, Real, Real, Real]> {
   const [phi_lm, phi_mn, h_m, logProbMid] = SampleMidpoint(rng, l, m, n, h_ln, phi_ln, l_lm, params, nameForM);
   const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, h_m, guideMSA, envcoords);
-  const [phi_mx, h_mx, logProbAlign] = await AlignNodes(rng, m, x, h_m, h_x, l_mx, guidepair, K, envcoords_mx, params);
+  // #gibbsspr — 4th return `logAlignMarginal` is the x→m alignment-marginal
+  // (Forward total); threaded out as SplitAndAlign's 8th return for the marginal
+  // GibbsSPR scorer (\secref{gibbsspr}).  Other callers `_`-bind it.
+  const [phi_mx, h_mx, logProbAlign, logAlignMarginal] = await AlignNodes(rng, m, x, h_m, h_x, l_mx, guidepair, K, envcoords_mx, params);
   const logProb = logProbMid + logProbAlign;
-  return [phi_lm, phi_mn, phi_mx, h_mx, logProb, logProbMid, logProbAlign];
+  return [phi_lm, phi_mn, phi_mx, h_mx, logProb, logProbMid, logProbAlign, logAlignMarginal];
 }
 
 /** `logSplitAndAlignProb`. */
@@ -1440,7 +1450,7 @@ async function rewindIterStd(
   log_h2: Real; log_h2_mid: Real; log_h2_align: Real;
 }> {
   const nameForM = history_0.nodeName.nodeToName.get(m);
-  const [phi_lm, phi_mn, phi_mx, h_mx, log_h1, log_h1_mid, log_h1_align] = await SplitAndAlign(
+  const [phi_lm, phi_mn, phi_mx, h_mx, log_h1, log_h1_mid, log_h1_align, _splitAlignMarginal] = await SplitAndAlign(
     rng, l, m, n, x, history_prime, history_x, phi_ln_accumulating,
     l_lm, l_mx, guideMSA, bandWidth, envcoords, params, nameForM,
   );
@@ -1468,7 +1478,7 @@ async function rewindIterDeg(
   log_h1: Real; log_h2: Real;
 }> {
   const envcoords_mx = GetPairwiseEnvelopeCoordinates(m, x, envcoords);
-  const [phi_mx, h_mx, log_h1] = await AlignNodes(
+  const [phi_mx, h_mx, log_h1, _logAlignMarginal] = await AlignNodes(
     rng, m, x, history_prime, history_x, l_mx, a_mx, bandWidth, envcoords_mx, params,
   );
   const jointHMM_mx = new TKF92JointPairHMM(params, l_mx);
@@ -1832,7 +1842,7 @@ export async function pruneGraftAlignForward(
   // standalone AlignTraceback whose density was discarded.
   const phi_ln = sampledPaths.get(l, n)!;
   const envcoords = null;
-  const [phi_lm, phi_mn, phi_mx, h_prime, logProbSplit] = await SplitAndAlign(
+  const [phi_lm, phi_mn, phi_mx, h_prime, logProbSplit, _logProbMid, _logProbAlign, _logAlignMarginal] = await SplitAndAlign(
     rng, l, m, n, x, history_ik, history_x, phi_ln, l_lm, l_mx,
     guideMSA, bandWidth, envcoords, params, nameForM_pg,
   );
