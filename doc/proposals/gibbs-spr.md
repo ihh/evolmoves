@@ -87,13 +87,26 @@ Notes / choices for review:
   length correction `log l_ln − log(l_ij+l_jk)` evaluated per-candidate; the
   `log(l_ij+l_jk)` piece is constant across candidates (same pruned tree) and
   cancels in the softmax/ratio.
-- **Marginalize vs. sample the alignment.** Above uses one *sampled* realignment
-  per candidate (cheapest, reuses PGA as-is). A more powerful variant weights by
-  the alignment-**marginal** likelihood (`SmideForwardMatrix.getLogForward()` —
-  the Forward total, no traceback), making it Gibbs-over-topology with the
-  alignment integrated out. This is strictly better mixing but costs one extra
-  Forward read per candidate and changes `q` bookkeeping. **Recommend starting
-  with the sampled-alignment MTM and revisiting the marginal version.**
+- **Marginalize vs. sample the alignment — RESOLVED (keystone diagnostic, 2026-06-15).**
+  The distinction collapses: the sampled importance weight `W_b = π(H'_b)/q^F_b`
+  is **already the exact alignment-marginal**, with *zero* alignment variance. Because
+  `q^F_b` carries the exact conditional alignment density `logProbAlign` (AlignNodes
+  samples `φ_mx` from precisely that conditional), and
+  `logTarget(H'_b) − logProbAlign = log π_marg(H'_b)` is **independent of the sampled
+  `φ_mx`** (`ts/__tests__/_diag_gibbsspr_marginal_keystone.test.ts`: 3 distinct
+  alignments, `logTarget`/`logProbAlign` each varying ~2 nats, `marg` constant to
+  1.8e-15), we get
+  `log W_b = log π_marg(H'_b) − logProbSampledPaths − logProbMid`, with the alignment
+  collapsed out per-sample. So there is **no separate "marginal variant" to chase** —
+  the committed `π/q^F` weight (§3.10.5) IS the alignment-marginal.
+  - The cheaper `getLogForward()` (Forward total, no traceback) is **not** a drop-in
+    substitute: it is the joint pair-HMM total carrying its own root-length
+    normalisation and omits the rest-of-tree term (the same probe: `getLogForward`
+    `= −9.71` vs marginal `= −10.91`, a ~1.2-nat attachment-point-dependent offset).
+    Recovering the true marginal from it needs the rest-of-tree Felsenstein peel —
+    i.e. essentially `logTarget` — so it is not a free lunch. A `getLogForward`-tilted
+    *proposal* over `b` (cheap), MH-corrected by the exact `W_b`, remains a valid
+    future cost optimisation, but is not needed for correctness or for marginalisation.
 
 `N_S` (prune-subtree count) and `(l_ij+l_jk)` are candidate-independent and
 cancel; only per-candidate terms enter the softmax and the accept ratio.
