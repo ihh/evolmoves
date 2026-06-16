@@ -1118,6 +1118,11 @@ async function gibbsHomeWeight(
     const [sp, logProbSampledPaths] = SamplePaths(rng, tempTree, i, base, params);
     const phi_ij = sp.get(i, j)!, phi_jk = sp.get(j, k)!, phi_jx = sp.get(j, x)!;
     const phi_ik = ComposeSmideStatePaths(phi_ij, phi_jk);
+    // h_2: the SplitAndAlignProb score of the existing (i,k)-split — the same primitive
+    // PruneGraftAlign uses for its home/reverse term.  (A diagnostic A/B run confirmed
+    // the move is detailed-balance-correct both with and without this term — it modulates
+    // the self-transition rate, not the stationary distribution — so it is kept as the
+    // principled, PGA-mirroring form.)
     const logSplitProb = await logSplitAndAlignProb(
         i, j, k, x, base, phi_ik, phi_ij, phi_jk, phi_jx, BuildMSA(base), bandWidth, null, params,
     );
