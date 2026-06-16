@@ -3572,7 +3572,7 @@ both sums over the {\em full} $\Bprime$. The reference weights $\widetilde W_b$ 
 
 Metropolis on a continuous coordinate (\secref{treescale}, \secref{branchslide}) is autocorrelated and step-size sensitive. \slicesample\ \cite{Neal2003} is the tuning-free, exactly-invariant alternative: an auxiliary-variable Gibbs move that accepts with probability one. For a scalar $\theta$ with unnormalised full conditional $g(\theta)=\targetdistribution(\history\mid\theta)$, work in $t=\log\theta$ (the Jacobian folds into $\widetilde g(t)=\log g(e^t)+t$); under a height $y$ the pair $(t,y)$ is uniform below $\widetilde g$, with $t$-marginal $\widetilde g$, and $t\mid y$ is uniform on the slice $\{t:\widetilde g(t)\ge y\}$ (\algoref{slicesample}). \slicebranch\ is the branch-length instance --- \slicesample\ on $t=\log\ell_b$ for a uniformly-chosen branch $b$, one likelihood evaluation per step --- and pairs with \slidenode\ (\secref{slidenode}): a topology slide changes which branches exist, and \slicebranch\ relaxes their lengths.
 
-The slice variants of \slidenode\ choose jointly among several {\em discrete} candidate attachment branches and a {\em continuous} offset on the chosen branch. \sliceSampleMulti\ (\algoref{slicesamplemulti}) is the engine --- the joint discrete+continuous slice of \cite{Neal2003}, as in BAli-Phy's \texttt{slice\_sample\_multi}. No normaliser is needed: the {\em width} of each sheet's slice at a shared height {\em is} the selection weight. One height is drawn from the current sheet; the home sheet steps out and the others are searched; a sheet is chosen $\propto$ its interval width and shrunk toward its in-range point on a miss. A cap $\nsamp$ on total evaluations bounds the cost --- one Forward per evaluation for the realign scorer of \secref{slidenode}.
+The slice variants of \slidenode\ choose jointly among several {\em discrete} candidate attachment branches and a {\em continuous} offset on the chosen branch. \sliceSampleMulti\ (\algoref{slicesamplemulti}) is the engine --- the joint discrete+continuous slice of \cite{Neal2003}, as in BAli-Phy's \texttt{slice\_sample\_multi}. No normaliser is needed: the {\em width} of each sheet's slice at a shared height {\em is} the selection weight. One height is drawn from the current sheet; the home sheet steps out and the others are searched; a sheet is chosen $\propto$ its interval width and shrunk toward its in-range point on a miss. A cap $\nsamp$ on total evaluations bounds the cost --- one Forward per evaluation for the realign scorer of \secref{slidenode}. The home sheet's {\tt StepOut} (\algoref{stepout}) is bias-critical --- its bracket must enclose the home slice --- whereas the non-home {\tt Search} (\algoref{searchslice}) and the cap $\nsamp$ affect {\em efficiency} only: a missed or unsearched slice component is a stay, never biasing stationarity.
 
 \begin{algorithm}
 \caption{$\slicesample(\widetilde g,t_0,w,m)$}
@@ -3582,12 +3582,60 @@ The slice variants of \slidenode\ choose jointly among several {\em discrete} ca
 \algensure{A new $t\sim e^{\widetilde g}$ (Gibbs; no Hastings ratio).}
 \begin{algorithmic}[1]
 \State $y \gets \widetilde g(t_0)-\mathrm{Exponential}(1)$ \Comment{log slice level}
-\State $L\gets t_0-w\cdot\uniform(0,1)$;\ $R\gets L+w$;\ step $L,R$ out by $w$ while $\widetilde g(\cdot)>y$ (cap $m$) \Comment{random interval, then step out}
+\State $[L,R]\gets{\tt StepOut}(\widetilde g,t_0,y,w,m)$ \Comment{random width-$w$ window, then step out (\algoref{stepout})}
 \Repeat
   \State $t'\sim\uniform(L,R)$
   \State \textbf{if} $\widetilde g(t')<y$ \textbf{then} shrink toward $t_0$ ($t'<t_0:\,L\gets t'$; else $R\gets t'$) \Comment{miss: shrink (reversible)}
 \Until{$\widetilde g(t')\ge y$}
 \State \Return $t'$ \Comment{accept (prob.\ 1)}
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}
+\caption{${\tt StepOut}(g,x_0,y,w,m)$ \quad(Neal stepping-out; split step budget)}
+\alglabel{stepout}
+\algrequire{Log-density $g$; in-slice point $x_0$ ($g(x_0)\ge y$); width $w$; step cap $m$; coordinate bounds $[a,b]$ (default $\pm\infty$).}
+\algensure{Interval $[L,R]\ni x_0$ with ends below the slice (unless a cap or bound is hit).}
+\begin{algorithmic}[1]
+\State $L\gets x_0-w\cdot\uniform(0,1)$;\ $R\gets L+w$;\ clamp $L,R$ to $[a,b]$ \Comment{random width-$w$ window enclosing $x_0$}
+\State $J\sim\mathrm{UniformInt}(0,m)$;\quad $K\gets m-J$ \Comment{split the budget between the sides (reversible)}
+\While{$J>0$ and $L>a$ and $g(L)>y$}
+  \State $L\gets\max(a,L-w)$;\quad $J\gets J-1$
+\EndWhile
+\While{$K>0$ and $R<b$ and $g(R)>y$}
+  \State $R\gets\min(b,R+w)$;\quad $K\gets K-1$
+\EndWhile
+\State \Return $[L,R]$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}
+\caption{${\tt Search}(g,x_0,y,w)$ \quad(adaptive unimodal bracket; BAli-Phy \texttt{find\_slice\_boundaries\_search})}
+\alglabel{searchslice}
+\algrequire{Log-density $g$; seed $x_0$ (need not be in-slice); width $w$; bounds $[a,b]$.}
+\algensure{Bracket $[L,R]$ for the seed's slice component; reference $x_0$ relocated uphill (in-slice if that component is non-empty).}
+\begin{algorithmic}[1]
+\State $g_0\gets g(x_0)$;\ $L\gets x_0$;\ $R\gets\min(b,x_0+w)$;\ $s\gets\textsc{none}$
+\Repeat
+  \State $g_L\gets g(L)$;\quad $g_R\gets g(R)$
+  \If{$g_0<y$ and $g_L>g_0$} \State $x_0\gets L$;\ $g_0\gets g_L$ \Comment{climb the reference to the higher end} \EndIf
+  \If{$g_0<y$ and $g_R>g_0$} \State $x_0\gets R$;\ $g_0\gets g_R$ \EndIf
+  \If{$g_R<y$ and $g_L<g_R$} \Comment{below the slice, rising rightward: walk right}
+     \State \textbf{if} $s=\textsc{both}$ \textbf{then break}
+     \State \textbf{if} $s=\textsc{left}$ \textbf{then} $R\gets\min(b,R+w)$;\ \textbf{break}
+     \State $s\gets\textsc{right}$;\ $L\gets R$;\ $R\gets\min(b,R+w)$
+  \ElsIf{$g_L<y$ and $g_R<g_L$} \Comment{below the slice, rising leftward: walk left}
+     \State \textbf{if} $s=\textsc{both}$ \textbf{then break}
+     \State \textbf{if} $s=\textsc{left}$ \textbf{then} $L\gets\max(a,L-w)$;\ \textbf{break}
+     \State $s\gets\textsc{left}$;\ $R\gets L$;\ $L\gets\max(a,L-w)$
+  \Else \Comment{straddling the slice: expand the in-slice ends}
+     \State $s\gets\textsc{both}$;\ \textit{moved}$\gets$\textsc{false}
+     \State \textbf{if} $g_L\ge y$ and $L>a$ \textbf{then} $L\gets\max(a,L-w)$;\ \textit{moved}$\gets$\textsc{true}
+     \State \textbf{if} $g_R\ge y$ and $R<b$ \textbf{then} $R\gets\min(b,R+w)$;\ \textit{moved}$\gets$\textsc{true}
+     \State \textbf{if} not \textit{moved} \textbf{then break}
+  \EndIf
+\Until{\textbf{break}}
+\State \Return $([L,R],\,x_0)$
 \end{algorithmic}
 \end{algorithm}
 
@@ -3599,15 +3647,16 @@ The slice variants of \slidenode\ choose jointly among several {\em discrete} ca
 \algensure{A pair $(k^\star,x^\star)$ with $(k,x)\sim e^{g_k(x)}$ jointly (Gibbs; no rejection).}
 \begin{algorithmic}[1]
 \State $y \gets g_0(x_0)-\mathrm{Exponential}(1)$ \Comment{one shared level, from the current sheet}
-\State $[L_0,R_0]\gets$ step $g_0$ out around $x_0$ at level $y$ \Comment{home sheet: $x_0$ in-slice by construction}
+\State $[L_0,R_0]\gets{\tt StepOut}(g_0,x_0,y,w,m)$ \Comment{home sheet: $x_0$ in-slice by construction (\algoref{stepout})}
 \For{$k=1,\dots,N_s-1$}
-  \State $[L_k,R_k]\gets$ search $g_k$ for its slice at $y$ from $\check x_k$ \Comment{may be empty; evaluations charged to $\nsamp$}
+  \State \textbf{if} the budget $\nsamp$ is spent \textbf{then} $[L_k,R_k]\gets[\check x_k,\check x_k]$ \textbf{else} $([L_k,R_k],\check x_k)\gets{\tt Search}(g_k,\check x_k,y,w)$ \Comment{empty bracket $=$ a stay (\algoref{searchslice})}
 \EndFor
 \Repeat
   \State $C\sim\mbox{choose}\propto(R_k-L_k)$;\ $x'\sim\uniform(L_C,R_C)$ \Comment{pick a sheet $\propto$ slice WIDTH (reversible, no normaliser)}
-  \State \textbf{if} $g_C(x')<y$ \textbf{then} shrink $[L_C,R_C]$ toward $x_0^{(C)}$ \Comment{shrink only the tried sheet}
-\Until{$g_C(x')\ge y$}
-\State \Return $(C,x')$ \Comment{joint (branch, offset)}
+  \If{$g_C(x')\ge y$} \State \Return $(C,x')$ \Comment{inside: accept the joint (branch, offset)} \EndIf
+  \State \textbf{if} $x'>x_0^{(C)}$: \big[$g_C(x')>g_C(x_0^{(C)})$? $\;L_C\gets x_0^{(C)},x_0^{(C)}\gets x'\;$ : $\;R_C\gets x'$\big]
+  \State \textbf{else}: \big[$g_C(x')>g_C(x_0^{(C)})$? $\;R_C\gets x_0^{(C)},x_0^{(C)}\gets x'\;$ : $\;L_C\gets x'$\big] \Comment{shrink toward $x_0^{(C)}$, climbing it to a higher-density miss}
+\Until{accepted}
 \end{algorithmic}
 \end{algorithm}
 
