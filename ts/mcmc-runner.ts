@@ -83,6 +83,63 @@ interface AttachmentPoint {
     targetBranch: BranchKey;
 }
 
+/** A candidate target branch for an attachment at `(j, x)`, with its `i/k/l/n`
+ *  orientation (the `j`-half of an {@link AttachmentPoint}).  `dist` is the graph
+ *  distance (edge count) from `j` to the near, `j`-reachable endpoint `l` — used
+ *  by the distance-weighted proposal; uniform ignores it. */
+interface OrientedCandidate {
+    targetBranch: BranchKey;
+    i: Node;
+    k: Node;
+    l: Node;
+    n: Node;
+}
+
+/** `j`'s neighbours in `tree`, in tree-iteration order (the order `x` is drawn
+ *  from, so it must be stable for resume bit-replay). */
+function neighboursOf(j: Node, tree: Tree): Node[] {
+    const neighbours: Node[] = [];
+    for (const bk of tree) {
+        const [u, v] = parseBranch(bk);
+        if (u === j) neighbours.push(v);
+        else if (v === j) neighbours.push(u);
+    }
+    return neighbours;
+}
+
+/**
+ * Enumerate (and orient) every candidate target branch for an attachment at
+ * internal node `j` with pruned-neighbour `x`: branches on `j`'s non-`x` side,
+ * not incident to `j` (and, for `nniOnly`, adjacent to a non-`x` neighbour of
+ * `j`).  Each is oriented (`i`/`k`/`l`/`n`) via {@link orientGibbsTarget}.
+ *
+ * Shared by `proposeAttachmentPoint` (uniform pick over the returned list) and
+ * the distance-weighted proposal + its normalizer, so the candidate set never
+ * drifts between the forward sampler and the reverse density.  The returned
+ * order matches the `for (const bk of tree)` iteration, so a uniform pick by
+ * index is bit-identical to the previous inline construction (pinned by
+ * `attachment-proposal-bit-identical.test.ts`).
+ */
+function enumerateAttachmentCandidates(
+    tree: Tree, j: Node, x: Node, neighbours: Node[], nniOnly: boolean,
+): OrientedCandidate[] {
+    const reachableFromJSansX = reachableFromExcludingEdge(tree, j, makeBranchKey(j, x));
+    const nonXNeighbourSet: Set<Node> = nniOnly
+        ? new Set(neighbours.filter(nb => nb !== x))
+        : new Set();
+    const out: OrientedCandidate[] = [];
+    for (const bk of tree) {
+        const [u, v] = parseBranch(bk);
+        if (u === j || v === j) continue;
+        if (!reachableFromJSansX.has(u) || !reachableFromJSansX.has(v)) continue;
+        if (nniOnly && !nonXNeighbourSet.has(u) && !nonXNeighbourSet.has(v)) continue;
+        const o = orientGibbsTarget(tree, j, x, neighbours, bk);
+        if (o === null) continue;  // unreachable for a valid non-x-side candidate
+        out.push({ targetBranch: bk, i: o.i, k: o.k, l: o.l, n: o.n });
+    }
+    return out;
+}
+
 function proposeAttachmentPoint(
     rng: RandomNumberGenerator,
     history: History,
@@ -99,57 +156,21 @@ function proposeAttachmentPoint(
     const j = internalNodes[Math.floor(rng() * internalNodes.length)];
 
     // j's neighbours.
-    const neighbours: Node[] = [];
-    for (const bk of history.tree) {
-        const [u, v] = parseBranch(bk);
-        if (u === j) neighbours.push(v);
-        else if (v === j) neighbours.push(u);
-    }
+    const neighbours = neighboursOf(j, history.tree);
     if (neighbours.length < 3) return null;
 
     // Step 2: pick x uniformly from j's three neighbours.
     const x = neighbours[Math.floor(rng() * neighbours.length)];
 
-    // Step 3: target branch from T_{ik}.  For NNI/NNIA (nniOnly=true),
-    // further restrict to branches adjacent to one of j's non-x neighbours.
-    const reachableFromJSansX = reachableFromExcludingEdge(history.tree, j, makeBranchKey(j, x));
-    const nonXNeighbourSet: Set<Node> = nniOnly
-        ? new Set(neighbours.filter(nb => nb !== x))
-        : new Set();
-    const candidateBranches: BranchKey[] = [];
-    for (const bk of history.tree) {
-        const [u, v] = parseBranch(bk);
-        if (u === j || v === j) continue;
-        if (!reachableFromJSansX.has(u) || !reachableFromJSansX.has(v)) continue;
-        if (nniOnly && !nonXNeighbourSet.has(u) && !nonXNeighbourSet.has(v)) continue;
-        candidateBranches.push(bk);
-    }
-    if (candidateBranches.length === 0) return null;
-    const targetBranch = candidateBranches[Math.floor(rng() * candidateBranches.length)];
+    // Steps 3–6: enumerate + orient candidate target branches, then pick one
+    // uniformly.  (Orientation is now done up-front for the whole candidate set
+    // instead of only the picked branch; the pick consumes the identical rng
+    // draw, so the result is unchanged.)
+    const candidates = enumerateAttachmentCandidates(history.tree, j, x, neighbours, nniOnly);
+    if (candidates.length === 0) return null;
+    const chosen = candidates[Math.floor(rng() * candidates.length)];
 
-    // Step 4: identify i geometrically — the j-neighbour whose
-    // "without-(j,nb)" reachable set intersects the target branch.
-    const [tEndA, tEndB] = parseBranch(targetBranch);
-    let i: Node | null = null;
-    for (const nb of neighbours) {
-        if (nb === x) continue;
-        const reachable = reachableFromExcludingEdge(history.tree, nb, makeBranchKey(j, nb));
-        if (reachable.has(tEndA) || reachable.has(tEndB)) {
-            i = nb;
-            break;
-        }
-    }
-    if (i === null) return null;
-    const k = neighbours.find(nb => nb !== i && nb !== x)!;
-
-    // l, n.
-    const reachableFromJ = reachableFromExcludingEdge(history.tree, j, targetBranch);
-    let l: Node, n: Node;
-    if (reachableFromJ.has(tEndA)) { l = tEndA; n = tEndB; }
-    else if (reachableFromJ.has(tEndB)) { l = tEndB; n = tEndA; }
-    else return null;
-
-    return { j, x, i, k, l, n, targetBranch };
+    return { j, x, i: chosen.i, k: chosen.k, l: chosen.l, n: chosen.n, targetBranch: chosen.targetBranch };
 }
 
 /**
@@ -183,6 +204,142 @@ export const uniformAttachmentProposal: AttachmentProposal = {
     sample: (rng, history, nniOnly) => proposeAttachmentPoint(rng, history, nniOnly),
     logHRContribution: () => 0,
 };
+
+/** Graph distance (edge count) from `source` to every node, by BFS over `tree`. */
+function bfsNodeDepths(tree: Tree, source: Node): Map<Node, number> {
+    const depth = new Map<Node, number>([[source, 0]]);
+    const queue: Node[] = [source];
+    let head = 0;
+    while (head < queue.length) {
+        const u = queue[head++];
+        const du = depth.get(u)!;
+        for (const bk of tree) {
+            const [a, b] = parseBranch(bk);
+            const v = a === u ? b : (b === u ? a : null);
+            if (v !== null && !depth.has(v)) {
+                depth.set(v, du + 1);
+                queue.push(v);
+            }
+        }
+    }
+    return depth;
+}
+
+/** Tunables for the distance-weighted attachment proposal (\secref{slidenode}).
+ *  The pruned subtree `x` is re-grafted onto a target branch `e` of the reduced
+ *  tree `T'` with probability ∝ `decay^(d-1)` for `d = dist(j, e) ≤ reach`, else
+ *  0, where `d` is the graph distance from the sliding node `j` to `e`'s near
+ *  endpoint.  `reach=∞, decay=1` reproduces the uniform proposal (every term in
+ *  the reverse density cancels). */
+export interface DistanceWeightConfig {
+    /** Maximum graph distance of an eligible target branch.  `d=1` ≈ NNI-local
+     *  (only the branches incident to `j`'s non-`x` neighbours); `d=∞` is the
+     *  whole reduced tree. */
+    reach: number;
+    /** Geometric decay per extra edge of distance.  `decay=1` ⇒ uniform within
+     *  reach; `decay<1` concentrates proposals near the current position. */
+    decay: number;
+}
+
+/**
+ * A {@link AttachmentProposal} that concentrates re-graft targets near the
+ * sliding node — the SlideNode family's proposal (\secref{slidenode}).  It is
+ * `\prunegraft`/`\prunegraftalign`'s attachment seam with a non-uniform target
+ * density, so SlideNode / SlideNodeAlign are literally those moves under this
+ * proposal (no duplicated prune/graft/align machinery).
+ *
+ * Reverse density (the term `\prunegraft`/`\prunegraftalign` omit because the
+ * uniform proposal is symmetric).  Let `q(b) = w(b)/Z` with `w(b) = decay^(d-1)`
+ * over candidates `b`.  The forward draw moves `x` from its source edge `e_h`
+ * (`(i,k)` merged) to `e_{h'} = (l,n)`; the reverse moves it back.  The two
+ * chosen-target weights are EQUAL — graph distance is symmetric, and
+ * `dist_h(j, l) = dist_{h'}(m, i)` (the slid node `m` reuses `j`'s index) — and
+ * the uniform node/neighbour factors cancel (SPR preserves the internal-node
+ * count; `j` and `m` are both degree-3).  So the whole contribution collapses to
+ * the normalizer ratio:
+ *
+ *     log q(reverse | h') − log q(forward | h) = log Z_fwd − log Z_rev,
+ *
+ * with `Z_fwd` summed around `(j, x)` in `h` and `Z_rev` around `(m=j, x)` in
+ * `h'`.  These differ (the distance profile from `e_h` differs from that from
+ * `e_{h'}`), so the term is genuinely non-zero — it is exactly the correction
+ * that keeps the non-symmetric proposal detailed-balanced.
+ */
+export function distanceWeightedAttachmentProposal(
+    cfg: DistanceWeightConfig,
+): AttachmentProposal {
+    const weight = (dist: number): number =>
+        (dist >= 1 && dist <= cfg.reach) ? Math.pow(cfg.decay, dist - 1) : 0;
+
+    /** Σ over candidate target branches of `weight(dist(node, near endpoint))` —
+     *  the proposal normalizer around `(node, x)` in `tree`. */
+    const normalizer = (
+        tree: Tree, node: Node, x: Node, neighbours: Node[], nniOnly: boolean,
+    ): Real => {
+        const cands = enumerateAttachmentCandidates(tree, node, x, neighbours, nniOnly);
+        const depths = bfsNodeDepths(tree, node);
+        let Z = 0;
+        for (const c of cands) Z += weight(depths.get(c.l)!);
+        return Z;
+    };
+
+    return {
+        sample(rng, history, nniOnly) {
+            // j, x picked uniformly (identical to the uniform proposal — same two
+            // rng draws), then the target ∝ distance weight (third draw).
+            const internalNodes: Node[] = [];
+            for (const n of GetTreeNodes(history.tree)) {
+                if (degree(n, history.tree) >= 3) internalNodes.push(n);
+            }
+            if (internalNodes.length < 1) return null;
+            const j = internalNodes[Math.floor(rng() * internalNodes.length)];
+            const neighbours = neighboursOf(j, history.tree);
+            if (neighbours.length < 3) return null;
+            const x = neighbours[Math.floor(rng() * neighbours.length)];
+
+            const cands = enumerateAttachmentCandidates(history.tree, j, x, neighbours, nniOnly);
+            if (cands.length === 0) return null;
+            const depths = bfsNodeDepths(history.tree, j);
+            const weights = cands.map(c => weight(depths.get(c.l)!));
+            const Z = weights.reduce((a, b) => a + b, 0);
+            if (!(Z > 0)) return null;  // no candidate within reach
+
+            // Cumulative ∝-weight pick; the loop never stops on a zero-weight
+            // candidate (those are skipped) and always lands on a positive one.
+            let u = rng() * Z;
+            let idx = 0;
+            while (idx < weights.length - 1 && u >= weights[idx]) {
+                u -= weights[idx];
+                idx++;
+            }
+            const chosen = cands[idx];
+            return {
+                j, x, i: chosen.i, k: chosen.k, l: chosen.l, n: chosen.n,
+                targetBranch: chosen.targetBranch,
+            };
+        },
+        logHRContribution(history, h_prime, attachment, nniOnly) {
+            const { j, x } = attachment;
+            // The slid node reuses j's index, so m = j; its (m,x) edge must exist
+            // in h' (self-check that the reverse pendant is where we expect).
+            const m = j;
+            if (!h_prime.tree.has(makeBranchKey(m, x))) {
+                throw new Error(
+                    `distanceWeightedAttachmentProposal: reverse pendant edge (${m},${x}) absent in h_prime`,
+                );
+            }
+            const Z_fwd = normalizer(history.tree, j, x, neighboursOf(j, history.tree), nniOnly);
+            const Z_rev = normalizer(h_prime.tree, m, x, neighboursOf(m, h_prime.tree), nniOnly);
+            // log q(reverse) − log q(forward) = log Z_fwd − log Z_rev (see the
+            // factory docstring; the chosen-target weights and the uniform
+            // node/neighbour factors all cancel).  Z_fwd > 0 (we sampled from it);
+            // Z_rev > 0 (the reverse target (i,k) sits at the same distance and so
+            // carries the same positive weight).  Guard the degenerate case.
+            if (!(Z_fwd > 0) || !(Z_rev > 0)) return -Infinity;
+            return Math.log(Z_fwd) - Math.log(Z_rev);
+        },
+    };
+}
 import { Real, Integer, RandomNumberGenerator, logSumExp } from './mathutil';
 import {
     AlignSubtree,
@@ -1039,6 +1196,38 @@ async function tryPruneGraftMove(
         }
         return { h_prime: history, accepted: false, proposed: h_prime, logHR: logAccept };
     }
+}
+
+/**
+ * The SlideNode move family, single-proposal variants (\secref{slidenode}).
+ *
+ * `\slidenode` (`withAlignment=false`) and `\slidenodealign` (`withAlignment=true`)
+ * ARE `\prunegraft` / `\prunegraftalign` — same prune/graft/align kernel
+ * (`tryPruneGraftMove`) — run with a {@link distanceWeightedAttachmentProposal}
+ * instead of the uniform one, so re-graft targets concentrate near the sliding
+ * node (reach `cfg.reach`).  The proposal's non-zero
+ * `log q(reverse) − log q(forward)` term is restored into the acceptance ratio
+ * automatically (it is `uniformAttachmentProposal`'s missing piece).  The sliced
+ * (Gibbs) variants \slicedslidenode / \slicedslidenodealign are separate kernels
+ * (tasks #94/#95); this is the single-try MH analogue.
+ */
+export async function slideNodeMove(
+    rng: RandomNumberGenerator,
+    history: History,
+    params: TKF92Params,
+    bandWidth: Integer,
+    withAlignment: boolean,
+    priorLogProb: (h: History) => Real,
+    cfg: DistanceWeightConfig,
+    terms: LogTargetTerm[] = [],
+    currentExtra: Map<string, StateSlot> = emptyExtraState(),
+    maxProposalSeqLen: number = Infinity,
+): Promise<MoveOutcome> {
+    return tryPruneGraftMove(
+        rng, history, params, bandWidth, withAlignment, priorLogProb,
+        /* nniOnly */ false, terms, currentExtra, maxProposalSeqLen,
+        distanceWeightedAttachmentProposal(cfg),
+    );
 }
 
 // ───────────────────────── GibbsSPR (\secref{gibbsspr}) ─────────────────────────
