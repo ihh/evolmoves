@@ -229,8 +229,8 @@
 
 \newcommand\prunegraftalign{{\tt PruneGraftAlign}}
 \newcommand\prunegraft{{\tt PruneGraft}}
-\newcommand\gibbsspr{{\tt GibbsSPR}}
-\newcommand\gibbshomeweight{{\tt GibbsHomeWeight}}
+\newcommand\pgag{{\tt PGAG}}
+\newcommand\stayweight{{\tt StayWeight}}
 \newcommand\Bprime{\mathcal{B}'}
 \newcommand\pgafwd{{\tt PgaForward}}
 
@@ -3479,52 +3479,58 @@ The two easily-missed factors are the target-branch lifts $\prob{\pathset_{ln}|\
 A nearest-neighbor interchange (NNI) move is just an SPR with $i=l$ (and $n \neq j$).
 Similarly, NNIA is just SPRA subject to the same constraints.
 
-\subsubsection{Gibbs-like multi-branch prune and regraft (GibbsSPR)}
-\seclabel{gibbsspr}
-\index{\gibbsspr}
+\subsubsection{Multiple-try prune-graft-align (PGAG)}
+\seclabel{pgag}
+\index{\pgag}
 
-\prunegraftalign\ (\secref{prunegraftalign}) proposes a {\em single} reattachment of the pruned subtree to one randomly-chosen branch; at protein and tree scale this is almost always rejected, because a uniformly-chosen destination is rarely near the posterior mode. NNIA (above) moves only to a nearest-neighbour topology and so explores diffusively. \gibbsspr\ instead scores reattachment to {\em every} branch of the pruned tree and samples the destination in proportion to its posterior weight: a multiple-try \cite{LiuLiangWong2000}, Gibbs-like topology move.
+\prunegraftalign\ (\secref{prunegraftalign}) reattaches the pruned subtree to a {\em single} randomly-chosen branch, almost always rejected at protein and tree scale because a uniformly-chosen destination is rarely near the posterior mode; NNIA (above) moves only to a nearest-neighbour topology and so creeps diffusively. \pgag\ is the multiple-try \cite{LiuLiangWong2000} generalisation of \prunegraftalign: it scores reattachment to {\em every} branch of the reduced tree and samples the destination in proportion to its posterior weight. Each candidate weight is assembled from the same primitives as \prunegraftalign --- \samplepaths\ to lift the source alignments to state paths, \splitandalign\ (\secref{splitalign}) to realign $x$ at a fresh midpoint, and \splitandalignprob\ to score an existing one --- rather than calling \prunegraftalign\ as a black box.
 
-Fix the pruned subtree, exactly as in \prunegraftalign: deleting $(j,x)$ and contracting $i\!-\!j\!-\!k$ to $i\!-\!k$ yields a reduced tree $\tree'$, whose branch set $\Bprime$ is {\em independent of where $x$ is reattached}. The forward and reverse moves therefore share an identical candidate set, and the present state is itself a candidate: reattaching $x$ on the contracted branch $\canonical{ik}\in\Bprime$ reproduces the current topology. The reattachment {\em position} along the chosen branch must be sampled rather than fixed: a deterministic position (such as the branch midpoint) could never reproduce a non-midpoint split, giving $\proposal(\history\mid\history')=0<\proposal(\history'\mid\history)$ and violating detailed balance.
+Fix the pruned subtree, exactly as in \prunegraftalign: deleting $(j,x)$ and contracting $i\!-\!j\!-\!k$ to $\canonical{ik}$ (length $\ell_{ik}=\ell_{ij}+\ell_{jk}$) yields a reduced tree $\tree'$, whose branch set $\Bprime$ is {\em independent of where $x$ is reattached}. The forward and reverse moves therefore share an identical candidate set, and the present state is itself a candidate (reattaching $x$ on $\canonical{ik}$ reproduces the current topology). The reattachment {\em position} must be sampled, not fixed: a deterministic midpoint could never reproduce a non-midpoint split, giving $\proposal(\history\mid\history')=0<\proposal(\history'\mid\history)$ and violating detailed balance.
 
-Write $\pgafwd(i,j,x,l,n,\history,\ell_{lm},\ell_{mx},K,\params)$ for the forward construction of \prunegraftalign\ (\algoref{prunegraftalign}, lines 1--13), which returns the regrafted history $\history'$ together with its forward augmented proposal density $\proposal(\pathset,\pathset'\mid\history)$. For each candidate branch $b=(l,n)\in\Bprime$ {\em other than} the contracted home branch $\canonical{ik}$ we draw a split fraction $u_b\sim\uniform(0,1)$, set $\ell_{lm}=u_b\,\ell_{ln}$ and $\ell_{mx}=\ell_{jx}$, and form the candidate $\history'_b$ with forward density $q^F_b$ and importance weight
+\paragraph{Target weight.} For $b=(l,n)\in\Bprime\setminus\{\canonical{ik}\}$ draw $u_b\sim\uniform(0,1)$ and set $\ell_{lm}=u_b\,\ell_{ln}$, $\ell_{mx}=\ell_{jx}$. Sample the source paths $\pathset_b$ on $\{(i,j),(j,k),(j,x),(l,n)\}$ (density $p_2=\prob{\pathset_b\mid\history}$, via \samplepaths) and realign $x$ at the new midpoint $m$ (density $h_1$, via \splitandalign), giving the regrafted $\history'_b$ and the importance weight
 \[
-W_b \;=\; \frac{\targetdistribution(\history'_b)}{q^F_b}.
+W_b \;=\; \frac{\targetdistribution(\history'_b)\,\ell_{ln}}{p_2\,h_1},
+\qquad p_2\,h_1 = q^F_b = \proposal(\pathset_b,\pathset'_b\mid\history),
 \]
-The home branch $\canonical{ik}$ is the branch on which $x$ already sits; it is not a branch of $\history$ (the contraction created it), so it cannot be re-grafted by \pgafwd. Its candidate is therefore the {\em stay} $\history$ itself, scored {\em in place}: $\gibbshomeweight(\history)$ samples auxiliary paths on the three branches incident to $j$ and scores the existing split of $\canonical{ik}$ into $(i,j),(j,k)$ with $x$ via $\splitandalignprob$ --- the same primitive \prunegraftalign\ uses for its home/reverse term --- giving $W_{\canonical{ik}}=\targetdistribution(\history)/q^F_{\canonical{ik}}$ with the same $\ell_{ik}$ position Jacobian. We select $b^\star$ with probability $W_{b^\star}/\sum_{b\in\Bprime}W_b$ (selecting $\canonical{ik}$ is a self-transition: $x$ stays put). For $b^\star\neq\canonical{ik}$ we then form a reference set at $\history'_{b^\star}$ to compute the acceptance probability
+where $\ell_{ln}$ is the change-of-variables factor $d\ell_{lm}/du_b$ (the position Jacobian).
+
+\paragraph{Stay weight.} The home $\canonical{ik}$ carries $x$ already and is not a branch of $\history$, so it cannot be re-grafted; instead $x$ {\em stays} and the existing split is scored in place by $\stayweight$ (\algoref{stayweight}): the three home-branch paths are sampled (density $p_2$) and their existing split is scored by \splitandalignprob\ (density $h_2$ --- the primitive \prunegraftalign\ uses for its reverse term), giving $W_{\canonical{ik}}=\targetdistribution(\history)\,\ell_{ik}/(p_2\,h_2)$.
+
+\paragraph{Selection and acceptance.} Select $b^\star$ with probability $W_{b^\star}/\sum_{b\in\Bprime}W_b$; selecting $\canonical{ik}$ is a self-transition ($x$ stays put). For $b^\star\neq\canonical{ik}$, build a reference set at $\history'_{b^\star}$ and accept with
 \[
 A \;=\; \min\!\left(1,\;\frac{\sum_{b\in\Bprime}W_b}{\sum_{b\in\Bprime}\widetilde W_b}\right),
 \]
-where the reference weights $\widetilde W_b$ use a fresh split fraction $u'_b$ for every branch except two: (i) the home branch $\canonical{ik}$, whose reference candidate is the present state $\history$ with reverse density $q^R_{b^\star}=\proposal(\pathset_{b^\star},\pathset'_{b^\star}\mid\history'_{b^\star})$ (the $h_2$-side of the selected move's \prunegraftalign\ Hastings ratio); and (ii) the branch $b^\star$ on which $x$ now sits in $\history'_{b^\star}$ --- its own contracted home, which cannot be re-grafted by \pgafwd\ --- scored in place as the stay $\widetilde W_{b^\star}=\gibbshomeweight(\history'_{b^\star})$. Both sums $\sum_{b\in\Bprime}$ therefore range over the {\em full} candidate set. The pseudocode is \algoref{gibbsspr}.
+both sums over the {\em full} $\Bprime$. The reference weights $\widetilde W_b$ are target weights based at $\history'_{b^\star}$ (fresh $u'_b$), except for two strata: the home $\canonical{ik}$, whose reference candidate is the present state $\history$ scored at the selected move's reverse density $q^R_{b^\star}=p_1\,h_2=\proposal(\pathset_{b^\star},\pathset'_{b^\star}\mid\history'_{b^\star})$ (the $h_2$-side of $b^\star$'s \prunegraftalign\ Hastings ratio); and the branch $b^\star$, on which $x$ now sits in $\history'_{b^\star}$ --- its own contracted home --- scored as the stay $\widetilde W_{b^\star}=\stayweight(\history'_{b^\star})$. The pseudocode is \algoref{pgag}.
 
 \begin{algorithm}
-\caption{$\gibbsspr(i,j,x,\history,K,\params)$}
-\alglabel{gibbsspr}
-\index{\gibbsspr}
-\algrequire{A binary-tree history; a pruned subtree given by internal node $j$, its child $x$ to be pruned, and the neighbour $i$ of $j$ on the retained side; band width $K$; model parameters. As in \prunegraftalign\ the construction is root-independent.}
+\caption{$\pgag(i,j,x,\history,K,\params)$}
+\alglabel{pgag}
+\index{\pgag}
+\algrequire{A binary-tree history; a pruned subtree (internal node $j$, child $x$, retained neighbour $i$); band width $K$; parameters. Root-independent, as in \prunegraftalign.}
 \algensure{The (possibly unchanged) history.}
 \begin{algorithmic}[1]
-\State $\{k\} \gets \childrenvia{i}(j,\tree)\setminus\{x\}$ \Comment{Sibling of $x$ at $j$}
-\State $\Bprime \gets$ branches of the reduced tree formed by deleting $(j,x)$ and contracting $i\!-\!j\!-\!k$ to $(i,k)$
-\For{$b=(l,n)\in\Bprime$}
-  \If{$\canonical{ln}=\canonical{ik}$} \Comment{home/contracted branch: $x$ stays in place}
-    \State $W_b \gets \gibbshomeweight(\history,i,j,k,x)$ \Comment{$=\targetdistribution(\history)/q^F_{\canonical{ik}}$, scored via $\splitandalignprob$}
+\State $\{k\} \gets \childrenvia{i}(j,\tree)\setminus\{x\}$;\quad $\guidemsa \gets \buildmsa(\history)$
+\State $\Bprime \gets$ branches of $\tree'$ (delete $(j,x)$, contract $i\!-\!j\!-\!k$ to $\canonical{ik}$)
+\For{$b=(l,n)\in\Bprime$} \Comment{forward trial weights $W_b = \targetdistribution(\history'_b)/q^F_b$}
+  \If{$\canonical{ln}=\canonical{ik}$}
+    \State $W_b \gets \stayweight(\history,i,j,k,x)$ \Comment{home: $x$ stays, scored via \splitandalignprob}
   \Else
-    \State $u_b \sim \uniform(0,1)$;\quad $\ell_{lm}\gets u_b\,\ell_{ln}$;\quad $\ell_{mx}\gets\ell_{jx}$
-    \State $\history'_b,\,q^F_b \gets \pgafwd(i,j,x,l,n,\history,\ell_{lm},\ell_{mx},K,\params)$ \Comment{$q^F_b=\proposal(\pathset_b,\pathset'_b\mid\history)$}
-    \State $W_b \gets \targetdistribution(\history'_b)\,/\,q^F_b$
+    \State $u_b \sim \uniform(0,1)$;\ $\ell_{lm}\gets u_b\,\ell_{ln}$;\ $\ell_{mx}\gets\ell_{jx}$
+    \State $\pathset_b, p_2 \gets \samplepaths(\{(i,j),(j,k),(j,x),(l,n)\},i,\history,\params)$ \Comment{$p_2=\prob{\pathset_b\mid\history}$: source-path lift}
+    \State $\history^{(ik)},\history^{(x)} \gets$ delete $(j,x)$, merge $i,j,k$;\quad $m\gets j$
+    \State $\cdot,\history'_b,h_1 \gets \splitandalign(l,m,n,x,\history^{(ik)},\history^{(x)},\pathset_{b,ln},\ell_{lm},\ell_{mx},\guidemsa,K,\epsilon,\params)$ \Comment{$h_1$: realign $x$ at $m$}
+    \State $W_b \gets \targetdistribution(\history'_b)\,\ell_{ln}\,/\,(p_2\,h_1)$ \Comment{$\ell_{ln}$: position Jacobian $d\ell_{lm}/du_b$}
   \EndIf
 \EndFor
-\State sample $b^\star\in\Bprime$ with $\prob{b^\star}=W_{b^\star}\big/\textstyle\sum_{b}W_b$
-\If{$b^\star=\canonical{ik}$} \Return $\history$ \Comment{home selected: a stay} \EndIf
-\For{$b=(l,n)\in\Bprime$} \Comment{reference set at $\history'_{b^\star}$}
-  \If{$\canonical{ln}=\canonical{ik}$} \Comment{home branch: reference candidate is the present state}
-    \State $\widetilde W_b \gets \targetdistribution(\history)\,/\,q^R_{b^\star}$,\quad where $q^R_{b^\star}=\proposal(\pathset_{b^\star},\pathset'_{b^\star}\mid\history'_{b^\star})$
-  \ElsIf{$b=b^\star$} \Comment{$x$ sits here in $\history'_{b^\star}$: its contracted home, scored in place}
-    \State $\widetilde W_b \gets \gibbshomeweight(\history'_{b^\star},l^\star,j,n^\star,x)$
+\State sample $b^\star=(l^\star,n^\star)\in\Bprime$ with $\prob{b^\star}=W_{b^\star}\big/\textstyle\sum_{b}W_b$
+\If{$\canonical{l^\star n^\star}=\canonical{ik}$} \Return $\history$ \Comment{home selected: a stay} \EndIf
+\For{$b=(l,n)\in\Bprime$} \Comment{reference weights $\widetilde W_b$ at $\history'_{b^\star}$}
+  \If{$\canonical{ln}=\canonical{ik}$}
+    \State $\widetilde W_b \gets \targetdistribution(\history)\,\ell_{ik}\,/\,q^R_{b^\star}$ \Comment{present state via $b^\star$'s reverse density $q^R_{b^\star}=p_1 h_2$}
+  \ElsIf{$\canonical{ln}=\canonical{l^\star n^\star}$}
+    \State $\widetilde W_b \gets \stayweight(\history'_{b^\star},l^\star,j,n^\star,x)$ \Comment{$x$'s spot in $\history'_{b^\star}$: its own stay}
   \Else
-    \State $u'_b\sim\uniform(0,1)$;\quad $\tilde\history_b,\,q^R_b \gets \pgafwd(\ldots,\history'_{b^\star},\ldots)$ \Comment{prune $x$ from $\history'_{b^\star}$, regraft on $b$}
-    \State $\widetilde W_b \gets \targetdistribution(\tilde\history_b)\,/\,q^R_b$
+    \State $\widetilde W_b \gets$ target weight (as above), based at $\history'_{b^\star}$, fresh $u'_b$
   \EndIf
 \EndFor
 \State $A \gets \min\!\left(1,\;\textstyle\sum_{b}W_b \big/ \sum_{b}\widetilde W_b\right)$
@@ -3533,8 +3539,24 @@ where the reference weights $\widetilde W_b$ use a fresh split fraction $u'_b$ f
 \end{algorithmic}
 \end{algorithm}
 
+\begin{algorithm}
+\caption{$\stayweight(\history,i,j,k,x)$}
+\alglabel{stayweight}
+\index{\stayweight}
+\algrequire{A history with $x$ attached at $j$ between $i$ and $k$ --- the contracted branch $\canonical{ik}$, length $\ell_{ik}=\ell_{ij}+\ell_{jk}$.}
+\algensure{The stay weight $W=\targetdistribution(\history)/q^F_{\canonical{ik}}$ (reattaching $x$ where it already sits).}
+\begin{algorithmic}[1]
+\State $\pathset, p_2 \gets \samplepaths(\{(i,j),(j,k),(j,x)\},i,\history,\params)$ \Comment{$p_2=\prob{\pathset\mid\history}$: lift the home-branch alignments}
+\State $\statepath^{(ik)} \gets \pathset_{ij}\compose\pathset_{jk}$ \Comment{composed parent path; $\statepathtopairalign(\statepath^{(ik)})=a_{ik}$}
+\State $h_2 \gets \splitandalignprob(i,j,k,x,\history,\pathset\cup\{\statepath^{(ik)}\},\buildmsa(\history),K,\epsilon,\params)$ \Comment{$h_2=\prob{\pathset_{ij},\pathset_{jk},\pathset_{jx}\mid\statepath^{(ik)},\ancseq}$: re-derive the existing split}
+\State $W \gets \targetdistribution(\history)\,\ell_{ik}\,/\,(p_2\,h_2)$ \Comment{$\targetdistribution(\history)/q^F_{\canonical{ik}}$; $\ell_{ik}$: position Jacobian}
+\\
+\Return $W$
+\end{algorithmic}
+\end{algorithm}
+
 \paragraph{Detailed balance.}
-\gibbsspr\ is the importance-weight instance of multiple-try Metropolis \cite{LiuLiangWong2000}: with $\lambda(x,y)=1/[\proposal(x,y)\proposal(y,x)]$ the trial weight reduces to $W=\targetdistribution/\proposal$ as above. Detailed balance holds by \cite{LiuLiangWong2000}, Theorem~1. The two ingredients specific to this move are that {\em pruning is deterministic}---so the candidate set $\Bprime$, and hence the reference strata, coincide forward and reverse---and that the present state enters the reference set as the home-branch candidate. The branch on which $x$ currently sits is its base history's {\em contracted} branch and cannot be re-grafted by \pgafwd; it is scored in place by $\gibbshomeweight$ (the $\splitandalignprob$ stay weight) as that stratum's forward trial. Both the forward and reference sums therefore range over the full $\Bprime$, and dropping either stay weight breaks the balance. The number of prunable subtrees and the contracted length $\ell_{ij}+\ell_{jk}$ are candidate-independent and cancel. The cost is $|\Bprime|\approx 2n-3$ forward weights plus $|\Bprime|-1$ reference weights per move; the candidates are mutually independent and may be evaluated in parallel.
+\pgag\ is the importance-weight multiple-try Metropolis of \cite{LiuLiangWong2000} (Theorem~1): with $\lambda(x,y)=1/[\proposal(x,y)\proposal(y,x)]$ each trial weight reduces to $\targetdistribution/\proposal$, as above. Two ingredients are specific to this move. First, {\em pruning is deterministic}, so $\Bprime$ and the reference strata coincide forward and reverse; the present state $\history$ occupies the home stratum of the reference set, while the branch carrying $x$ in each base history (its un-graftable contracted branch) occupies its own stratum as a \splitandalignprob\ stay --- in both the forward sum (at $\history$) and the reference sum (at $\history'_{b^\star}$). Both sums therefore range over the full $\Bprime$; omitting either stay stratum makes the forward and reference sums range over different strata and breaks the balance. Second, the uniform prune count and the contracted length $\ell_{ik}=\ell_{ij}+\ell_{jk}$ are candidate-independent and cancel. The cost is $|\Bprime|\approx 2n-3$ forward weights plus $|\Bprime|-1$ reference weights per move; the candidates are mutually independent and may be evaluated in parallel.
 
 \subsection{MCMC kernel for undirected trees}
 

@@ -82,19 +82,31 @@ function alignmentKey(h: History, leafMap: Map<string, number>): string {
 }
 
 function stateKey(h: History, leafMap: Map<string, number>, leafSet: Set<number>): string {
+    // GIBBS_DB_TOPO_ONLY: key on topology ALONE (small state space → reliable pairs even
+    // on the alignment-ambiguous fixture).  A systematic error in the home stay weight
+    // biases topology dwell times, so topology-marginal DB still detects it.
+    if (process.env.GIBBS_DB_TOPO_ONLY === '1') return topologyKey(h, leafSet);
     return `${topologyKey(h, leafSet)}::${alignmentKey(h, leafMap)}`;
 }
 
 describe('DB diagnostic for GibbsSPR on a 4-leaf fixture', () => {
     it('GibbsSPR-only chain satisfies detailed balance at top transition pairs', async () => {
         const alphabet: Alphabet = ['0', '1'];
-        const params = dnaParams(0.08, 0.11, 0.37, alphabet);
-        const L = 3;
-        const newick = `((A:0.4,B:0.4)P:0.3,(C:0.4,D:0.4)Q:0.3)R;`;
-        const h0 = parseTreeAndMSA(newick, new Map([
-            ['A', '010'], ['B', '011'], ['C', '110'], ['D', '100'],
-            ['P', '*'.repeat(L)], ['Q', '*'.repeat(L)], ['R', '*'.repeat(L)],
-        ]), alphabet).history;
+        // GIBBS_DB_AMBIG: an alignment-AMBIGUOUS fixture — varied leaf lengths + high
+        // indel rate + low fragment-extension → the per-branch alignments around j are
+        // genuinely uncertain, so the home stay weight's SplitAndAlignProb term (h_2 in
+        // gibbsHomeWeight) is materially non-zero.  The default length-3, near-identical
+        // fixture leaves that term ~0, so it does NOT discriminate whether the term
+        // belongs; this one does.
+        const ambig = process.env.GIBBS_DB_AMBIG === '1';
+        const params = ambig ? dnaParams(0.25, 0.30, 0.1, alphabet) : dnaParams(0.08, 0.11, 0.37, alphabet);
+        const newick = `((A:0.5,B:0.5)P:0.4,(C:0.5,D:0.5)Q:0.4)R;`;
+        const msa = ambig
+            ? new Map([['A', '01101'], ['B', '0-101'], ['C', '011-0'], ['D', '0--01'],
+                       ['P', '*****'], ['Q', '*****'], ['R', '*****']])
+            : new Map([['A', '010'], ['B', '011'], ['C', '110'], ['D', '100'],
+                       ['P', '***'], ['Q', '***'], ['R', '***']]);
+        const h0 = parseTreeAndMSA(newick, msa, alphabet).history;
         const leafMap = new Map([['A', 0], ['B', 1], ['C', 2], ['D', 3]]);
         const leafSet = new Set<number>();
         for (const name of ['A', 'B', 'C', 'D']) leafSet.add(h0.nodeName.nameToNode.get(name)!);

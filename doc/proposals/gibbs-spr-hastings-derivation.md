@@ -142,11 +142,29 @@ matched-reverse factor (the keystone cancellation).
 
 `ts/__tests__/_stat_db_gibbsspr.test.ts`: a `gibbsSPRMove`-only chain on a 4-leaf
 binary fixture (flat prior; state = (topology, alignment)). Stationary DB requires
-`N(i→j)≈N(j→i)`.
+`N(i→j)≈N(j→i)`; gate `maxDev<0.5` (same as the validated PGA DB test).
 
-- seed 20260616, 60k iters: 35.4% accept, 459 states, 26 reliable pairs (≥25 each way),
-  **max |log DB-ratio| = 0.199**; deviations bidirectional and shrinking with count
-  (high-count pairs ≤0.04) — MC noise, not directional bias.
-- (second seed pending) confirms robustness.
+- seeds 20260616 / 20260617, 60k iters: 35.4% / 35.3% accept, ~459 states, 26 reliable
+  pairs each, **max |log DB-ratio| = 0.199 / 0.203** — consistent across seeds,
+  bidirectional, shrinking with count (MC noise, not directional bias).
 
-This passes the same `maxDev<0.5` gate as the validated PGA DB test.
+### 7.1 Robustness of the stay weight's `h_2` term
+
+The default fixture (length-3, near-identical seqs) barely exercises the stay weight's
+`SplitAndAlignProb` factor `h_2`. Two follow-up runs (env toggles in the test/runner):
+
+- **Ambiguous fixture, topology-marginal DB** (`GIBBS_DB_AMBIG=1 GIBBS_DB_TOPO_ONLY=1`,
+  varied leaf lengths + high indel → `h_2` material): with `h_2` → max 0.364; **without
+  `h_2`** (`GIBBS_HOME_NO_SPLITPROB=1`) → max 0.288. Both pass.
+- **Default fixture, full (topo,align) DB, without `h_2`** → max 0.163 (vs 0.199 with).
+
+So DB holds **with and without** `h_2`: the stay weight's exact alignment score
+modulates the self-transition (stay) rate, not the stationary distribution. We keep
+`h_2` as the principled, PGA-mirroring form (`SplitAndAlignProb` is exactly the
+primitive PGA uses for its reverse home term), now confirmed robust. The
+`GIBBS_HOME_NO_SPLITPROB` runner toggle was removed after this check (footgun); the
+test-side fixture/keying toggles remain.
+
+> **Naming.** The move is **PGAG** in the spec (`\secref{pgag}`, `main.tex`); the stay
+> subroutine is `\stayweight` (`StayWeight`). The TS still uses `gibbsSPRMove` /
+> `gibbsHomeWeight` / `--weight-gibbs-spr` pending a follow-up rename.
