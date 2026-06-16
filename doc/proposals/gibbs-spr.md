@@ -148,12 +148,45 @@ mixed-move DB suite.
   LaTeX insert once the math in §4 is signed off (the open choices: importance
   weight vs symmetric-λ; sampled vs marginal alignment).
 
-## 8. TS implementation plan (no new DP)
+## 8. TS implementation plan (no new DP) — concretised 2026-06-15
 
-- `mcmc.ts`: `GibbsSPR(rng, …, history, bandWidth, params)` — loop over `B'`,
-  per-candidate reuse `PruneGraftAlign`'s realign+score to get `(y_b, W_b)`;
-  `logsumexp`; sample `b*`; build the reference set; return `[h_prime, logA]`
-  (the full MTM accept-ratio, runner-convention like AS/PGA).
+The keystone finding (§4) means **no new scorer**: the committed
+`pruneGraftAlignForward` (`PGAForwardBreakdown`) already returns every term of
+`W_b`, and — crucially — also returns the *reverse* densities needed for the
+home-branch reference weight, so the home reference needs **no extra pgaFwd call**.
+
+Per-candidate forward weight (log):
+```
+log W_b = bd.logLHPrime − bd.logProbSampledPaths − bd.logProbSplit + logJac_b
+logJac_b = log(l_b) − log(l_ij + l_jk)        # position Jacobian; l_ij+l_jk is
+                                              # candidate-independent (cancels), kept
+                                              # for parity with the reference set
+```
+where `bd = await pruneGraftAlignForward(rng, i, j, x, l, n, H, u_b·l_b, l_jx, K, params, cap)`.
+
+**Candidate set `B'`** = branches of the reduced tree `T'` (formed once via
+`DeleteBranch(j,x)` + `MergeBranches(i,j,k)`), INCLUDING the contracted home branch
+`(i,k)` (which only exists in `T'`; pgaFwd forms `T'` internally so `(l,n)=(i,k)` is
+a valid call, with `i` the root-side endpoint). Non-home candidates orient `(i,k,l,n)`
+exactly as `proposeAttachmentPoint` does per target branch (`i` = j-neighbour toward
+`b`; `l` = endpoint of `b` reachable from `j`).
+
+**Selection:** `b* ~ softmax(logW)`.
+
+**Reference set at `h'_{b*}`** (`A = min(1, exp(logsumexp(logW) − logsumexp(logW̃)))`):
+- **home branch** `(i,k)`: `log W̃_home = bd*.logLHistory − bd*.logProbSampledPathsPrime
+  − bd*.logProbSplitPrime + logJac_{b*}` — ALL from the selected candidate's breakdown
+  `bd*`; this is `π(H)/q^R_{b*}`, no new realignment.
+- **each non-home `b`**: identify the prune in `h'_{b*}` (node `m`=the inserted node
+  plays `j`'s role; `x`=same pruned subtree), draw fresh `u'_b`, and
+  `pruneGraftAlignForward(... from h'_{b*} ...)` → `log W̃_b = bd'.logLHPrime
+  − bd'.logProbSampledPaths − bd'.logProbSplit + logJac'_b`.
+
+Cost: `|B'|` forward pgaFwd + `(|B'|−1)` reference pgaFwd ≈ `2|B'|` realign+score
+per move (independent → `Promise.all`-able).
+
+- `mcmc.ts`: `GibbsSPR(rng, i, j, x, history, bandWidth, params, cap)` returning
+  `[h_prime, logA]` (full MTM accept-ratio, runner convention like AS/PGA).
 - `mcmc-runner.ts`: dispatch `gibbsSPR`; thread `maxProposalSeqLen` (the #76 cap)
   into each candidate realign.
 - `cli/evolmoves.ts`: `--weight-gibbs-spr <w>` (default 0 until validated;
