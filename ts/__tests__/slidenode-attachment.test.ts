@@ -22,7 +22,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, isValidHistory, parseTreeAndMSA } from '../history';
 import { Node, Tree, BranchKey, makeBranchKey, parseBranch } from '../tree';
 import { PruneGraft } from '../mcmc';
-import { distanceWeightedAttachmentProposal, slideNodeMove } from '../mcmc-runner';
+import { distanceWeightedAttachmentProposal, slideNodeMove, slicedSlideNodeMove } from '../mcmc-runner';
 import { mersenneTwisterRNG } from '../rng';
 
 const dna: Alphabet = ['A', 'C', 'G', 'T'];
@@ -200,5 +200,19 @@ describe('slideNodeMove — smoke', () => {
             if (o.accepted) { moved++; h = o.h_prime; }
         }
         expect(moved).toBeGreaterThan(0);
+    });
+
+    it('SlicedSlideNode (fixed-MSA Gibbs) runs, stays valid, and changes topology', () => {
+        let h = balancedFixture();
+        const rng = mersenneTwisterRNG(789);
+        const topos = new Set<string>();
+        for (let t = 0; t < 40; t++) {
+            const o = slicedSlideNodeMove(rng, h, params, flatPrior, 0.5, 10, 64);
+            expect(o.accepted).toBe(true);                 // Gibbs: always resamples
+            expect(isValidHistory(o.h_prime)).toBe(true);
+            h = o.h_prime;
+            topos.add([...h.tree].sort().join(';'));
+        }
+        expect(topos.size).toBeGreaterThan(1);             // the slide actually moves x
     });
 });
