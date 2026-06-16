@@ -136,11 +136,38 @@ when it should deliver. The gap *ratio* closed (17×→1.5×) but the absolute g
 held (~0.12), and single is not plateaued — so on this evidence replica does not
 overtake single by simply running longer.
 
+## Move-free alternative: diverse-init multi-start (does NOT help)
+
+The other move-free lever — "lots of parallel replicates" — run head-to-head at
+equal total compute (`topo-multistart-compare.ts`, F-holdout, 1800 s budget, R=5):
+1 long chain vs K=6 independent chains from progressively more diverse starts
+(force-accepted PGA perturbations), pooled.
+
+| config | pTopoDisp (pooled) | essLL | samp/chain |
+|---|---|---|---|
+| **single** (1 × 1800 s) | **0.335** | **31.8** | 2277 |
+| multistart-6 (disp 6) | 0.156 | 8.5 | 293 |
+| multistart-6 (disp 15) | 0.148 | 5.2 | 298 |
+| multistart-6 (disp 30) | 0.095 | 5.1 | 292 |
+
+**One long chain beats K pooled short chains by 2–3.5×, and more init-diversity
+makes it monotonically worse.** This 12-leaf posterior is **unimodal** (one
+truth): recovery needs to *accumulate mass* on the true mode, which grows with
+chain length (depth); splitting the budget into short, scattered chains just
+spends each chain's time walking back from a bad start (breadth without payoff).
+`P(findTruth)` saturated at 1.0 for every config — every pool *touched* truth, but
+touching ≠ mass, and a consensus needs mass. **Depth beats breadth for a unimodal
+topology posterior.** Multi-start would only pay if the posterior had multiple
+well-separated modes — which a single-truth synthetic cannot exhibit, but real
+BAliBASE families with conflicting phylogenetic signal might; that is the one
+regime where "parallel replicates" could still be the right BAliBASE strategy and
+is worth a separate multimodal test.
+
 ## Conclusion & recommendation
 
 **At equal wall-clock, a single chain beats replica exchange at both 8 and 12
-leaves.** But the *reason* is now precise, and it is NOT "tempering can't mix
-topology" — it provably can (the cold chain unfroze at 1800 s). It is that the
+leaves, and beats diverse-init multi-start at 12 leaves.** But the *reason* is now
+precise, and it is NOT "tempering can't mix topology" — it provably can (the cold chain unfroze at 1800 s). It is that the
 ladder's mixing gain (better-decorrelated samples + relay delivery) is outweighed
 by (a) the ~6× sample-count penalty and (b) equilibrium swap collapse. Tempering
 is a *working but inefficient* mixing tool here, not a dead one.
