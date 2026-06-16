@@ -151,6 +151,38 @@ function proposeAttachmentPoint(
 
     return { j, x, i, k, l, n, targetBranch };
 }
+
+/**
+ * A pluggable attachment-point proposal for the prune-graft family.  Factored out
+ * of `tryPruneGraftMove` (\secref{slidenode}) so PruneGraft / PruneGraftAlign / NNI /
+ * NNIAlign (uniform attachment) and the SlideNode family (distance-weighted
+ * attachment) share ONE prune/graft/align path and differ only in the attachment
+ * proposal — a clean seam for trying further attachment densities.
+ */
+export interface AttachmentProposal {
+    /** Sample an attachment `(j,x,i,k,l,n,targetBranch)` from `history`; `nniOnly`
+     *  restricts the target set to the NNI special case. */
+    sample(rng: RandomNumberGenerator, history: History, nniOnly: boolean): AttachmentPoint | null;
+    /** The attachment-selection Hastings contribution
+     *  `log q(reverse | h') − log q(forward | h)` for the move that grafted
+     *  `attachment` (drawn from `history`) to produce `h_prime`.  Symmetric
+     *  proposals (uniform) return 0. */
+    logHRContribution(history: History, h_prime: History, attachment: AttachmentPoint, nniOnly: boolean): Real;
+}
+
+/**
+ * Uniform over (internal node `j`, neighbour `x`, candidate target branch) — i.e.
+ * today's `proposeAttachmentPoint`.  The reduced-tree candidate count is fixed by
+ * tree size (and asserted symmetric for NNI, LaTeX §3.10.5), so the attachment
+ * Hastings contribution is exactly 0: PG/PGA/NNI/NNIAlign keep their current
+ * behaviour bit-for-bit (pinned by `attachment-proposal-bit-identical.test.ts`).
+ * A future audit could verify the NNI count symmetry numerically; that is a
+ * separate concern from this factoring, which preserves current behaviour.
+ */
+export const uniformAttachmentProposal: AttachmentProposal = {
+    sample: (rng, history, nniOnly) => proposeAttachmentPoint(rng, history, nniOnly),
+    logHRContribution: () => 0,
+};
 import { Real, Integer, RandomNumberGenerator, logSumExp } from './mathutil';
 import {
     AlignSubtree,
@@ -907,12 +939,16 @@ async function tryPruneGraftMove(
     currentExtra: Map<string, StateSlot> = emptyExtraState(),
     /** #76 — propagate the length cap into PGA's realignment (early reject). */
     maxProposalSeqLen: number = Infinity,
+    /** Pluggable attachment proposal (\secref{slidenode}).  Default = uniform
+     *  (today's behaviour, bit-identical); the SlideNode family passes a
+     *  distance-weighted proposal whose Hastings contribution is non-zero. */
+    attachmentProposal: AttachmentProposal = uniformAttachmentProposal,
 ): Promise<MoveOutcome> {
     // F3.2 Stage D — attachment-point proposal factored out into
     // `proposeAttachmentPoint` above.  Mode 1 proposals are state-
     // independent uniform picks; Mode 2 (time-tree) will plumb extra
     // through this call to filter time-eligible target branches.
-    const attachment = proposeAttachmentPoint(rng, history, nniOnly);
+    const attachment = attachmentProposal.sample(rng, history, nniOnly);
     if (attachment === null) return { h_prime: history, accepted: false };
     const { j, x, i, k, l, n, targetBranch } = attachment;
 
@@ -960,7 +996,8 @@ async function tryPruneGraftMove(
         const hook = applyHistoryProposedHooks(
             terms, { history, extra: currentExtra }, h_prime, rng,
         );
-        const logAccept = hr + logLengthCorrection + priorDelta + hook.logHR;
+        const logAccept = hr + logLengthCorrection + priorDelta + hook.logHR
+            + attachmentProposal.logHRContribution(history, h_prime, attachment, nniOnly);
         if (Number.isNaN(logAccept)) {
             throw new Error(`PruneGraftAlign returned NaN logHR.`);
         }
@@ -989,7 +1026,8 @@ async function tryPruneGraftMove(
         const hook = applyHistoryProposedHooks(
             terms, { history, extra: currentExtra }, h_prime, rng,
         );
-        const logAccept = hr + logLengthCorrection + priorDelta + hook.logHR;
+        const logAccept = hr + logLengthCorrection + priorDelta + hook.logHR
+            + attachmentProposal.logHRContribution(history, h_prime, attachment, nniOnly);
         if (Number.isNaN(logAccept)) {
             throw new Error(`PruneGraft returned NaN logHR.`);
         }
