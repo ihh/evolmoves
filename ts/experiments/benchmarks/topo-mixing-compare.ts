@@ -63,8 +63,21 @@ function base(): RecoveryConfig {
 // adaptLadder; we pair it with the tight length cap above.
 const subOnly = { sub: [...ladder], indel: ladder.map(() => 1) };
 
+// gibbsSPR move mixes (single chain).  `gSPRadd` keeps the baseline topology moves
+// and ADDS gibbsSPR; `gSPRtopo` makes gibbsSPR the SOLE topology mover (drops the
+// single-shot SPRA/SPR/NNIA/NNI it is meant to replace).  Alignment + branch-length
+// moves are unchanged so the comparison isolates the topology kernel.
+const mwGibbsAdd: MCMCMoveWeights = { ...moveWeights, gibbsSpr: 2 };
+const mwGibbsTopo: MCMCMoveWeights = {
+    alignSubtree: 5, alignBranch: 3, alignNode: 3,
+    pruneGraftAlign: 0, pruneGraft: 0, nniAlign: 0, nni: 0,
+    gibbsSpr: 2, treeScale: 2, branchSlide: 3,
+};
+
 const configs: { label: string; cfg: RecoveryConfig }[] = [
     { label: 'single', cfg: { ...base(), name: 'single' } },
+    { label: 'single+gibbsSPR(added)', cfg: { ...base(), name: 'gSPRadd', moveWeights: mwGibbsAdd } },
+    { label: 'single+gibbsSPR(sole topo mover)', cfg: { ...base(), name: 'gSPRtopo', moveWeights: mwGibbsTopo } },
     { label: 'replica(sub-only)', cfg: { ...base(), name: 'replicaSO', temperatures: subOnly, swapInterval: 20 } },
     { label: 'replica+adaptLadder(model-wide,indel0.3)', cfg: { ...base(), name: 'replicaAL', temperatures: [...ladder], swapInterval: 20, adaptLadder: true, ladderAdaptInterval: 4, indelTemperFraction: 0.3, ladderAdaptGainFloor: ladderGainFloor } },
     { label: 'replica+adaptLadder+adaptWeights', cfg: { ...base(), name: 'replicaALW', temperatures: [...ladder], swapInterval: 20, adaptLadder: true, ladderAdaptInterval: 4, adaptMoveWeights: true, indelTemperFraction: 0.3 } },
