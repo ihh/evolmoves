@@ -1,0 +1,167 @@
+/**
+ * AttachmentProposal-factoring bit-identicality regression (#90 → guards #91).
+ *
+ * Pins the EXACT behaviour of the current attachment-point machinery
+ * (`proposeAttachmentPoint` + the PG/PGA/NNI/NNIAlign Hastings ratios, which
+ * presently OMIT the attachment-selection Q-ratio because the uniform proposal
+ * is symmetric) so the upcoming refactor — factor the attachment proposal +
+ * reverse density out as a pluggable `AttachmentProposal`, default
+ * `UniformAttachmentProposal` — does not perturb proposal behaviour one bit.
+ *
+ * The refactor is bit-identical iff (a) `UniformAttachmentProposal.sample`
+ * makes the identical rng draws in the identical order as today's
+ * `proposeAttachmentPoint`, and (b) the restored attachment Q-ratio term is
+ * EXACTLY 0.0 for the uniform proposal (forward == reverse density).  This
+ * guard fails loudly if either breaks.
+ *
+ * Exercises all four `proposeAttachmentPoint` consumers — PruneGraft,
+ * PruneGraftAlign, NNI, NNIAlign — plus AlignSubtree for realistic chain state.
+ *
+ * Golden captured PRE-refactor by running once with
+ *   EVOLMOVES_WRITE_ATTACH_GOLDEN=1 npx jest attachment-proposal-bit-identical
+ * and committing ts/__tests__/__data__/attachment-proposal-golden.json.
+ *
+ * Fast-suite regression (no underscore prefix): must run every commit.
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import { runMCMC } from '../mcmc-runner';
+import { parseTreeAndMSA, History } from '../history';
+import { Alphabet, createDummyAlphabetMapping } from '../sequence';
+import { DenseRateMatrix } from '../submat';
+import { TKF92Params } from '../tkf';
+
+const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
+
+function dnaTKFParams(): TKF92Params {
+    const mapping = createDummyAlphabetMapping(dnaAlphabet);
+    const matrix = new DenseRateMatrix(mapping);
+    for (let i = 0; i < 4; i++) {
+        for (let j = 0; j < 4; j++) {
+            if (i !== j) matrix.setRate(i, j, 0.1);
+        }
+    }
+    matrix.setNegativeDiagonal();
+    return { sub: matrix, indel: { lambda: 0.01, mu: 0.011, r: 0.5 } };
+}
+
+function makeTestHistory() {
+    return parseTreeAndMSA(
+        '((a:1,b:1)e:1,(c:1,d:1)f:1)g;',
+        new Map([
+            ['a', 'AC-'], ['b', 'AC-'], ['c', '-AC'], ['d', '-AC'],
+            ['e', '**-'], ['f', '-**'], ['g', '***'],
+        ]),
+        dnaAlphabet
+    ).history;
+}
+
+function f64hex(x: number): string {
+    const buf = new ArrayBuffer(8);
+    new Float64Array(buf)[0] = x;
+    const bytes = new Uint8Array(buf);
+    let hex = '';
+    for (let i = 0; i < 8; i++) hex += bytes[i].toString(16).padStart(2, '0');
+    return hex;
+}
+
+function branchLengthsToSnapshot(h: History): Record<string, string> {
+    const out: Record<string, string> = {};
+    const entries = [...h.branchLength.entries()].sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    for (const [b, l] of entries) out[b] = f64hex(l);
+    return out;
+}
+
+interface IterRecord {
+    iter: number;
+    moveType: string;
+    logHR: number;
+    accepted: boolean;
+    branchLengths: Record<string, string>;
+}
+
+describe('AttachmentProposal factoring — bit-identicality', () => {
+    test('seeded PG/PGA/NNI/NNIAlign chain produces a bit-identical trace across the refactor', async () => {
+        const h0 = makeTestHistory();
+        const params = dnaTKFParams();
+        const records: IterRecord[] = [];
+
+        const result = await runMCMC(h0, {
+            seed: 20260616,
+            numIterations: 40,
+            params,
+            // All four proposeAttachmentPoint consumers + AlignSubtree.
+            moveWeights: {
+                alignSubtree: 1,
+                pruneGraft: 1,
+                pruneGraftAlign: 1,
+                nni: 1,
+                nniAlign: 1,
+            } as any,
+            subtreeExpansionProb: 0.5,
+            bandWidth: Infinity,
+            thinning: 1,
+            burnIn: 0,
+            logScaleBound: 0.1,
+            skipSampledHistoriesStorage: true,
+            onProposal: (
+                _hPre: any, _hProp: any, iter: number, moveType: string, accepted: boolean,
+            ) => {
+                records.push({ iter, moveType, logHR: NaN, accepted, branchLengths: {} });
+            },
+            onSample: (h: History, iter: number, moveType: string, accepted: boolean) => {
+                const r = records[records.length - 1];
+                if (r.iter !== iter || r.moveType !== moveType || r.accepted !== accepted) {
+                    throw new Error(
+                        `onProposal/onSample mismatch: record(${r.iter},${r.moveType},${r.accepted}) ` +
+                        `vs event(${iter},${moveType},${accepted})`,
+                    );
+                }
+                r.branchLengths = branchLengthsToSnapshot(h);
+            },
+        } as any);
+        expect(records.length).toBe(40);
+        for (let i = 0; i < records.length; i++) records[i].logHR = result.logHRs[i];
+
+        const trace = records.map(r => ({
+            iter: r.iter,
+            moveType: r.moveType,
+            logHR_bits: f64hex(r.logHR),
+            accepted: r.accepted,
+            branches: r.branchLengths,
+        }));
+
+        const goldenPath = path.join(__dirname, '__data__', 'attachment-proposal-golden.json');
+        if (process.env.EVOLMOVES_WRITE_ATTACH_GOLDEN === '1') {
+            const dir = path.dirname(goldenPath);
+            if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+            fs.writeFileSync(goldenPath, JSON.stringify(trace, null, 2));
+            // eslint-disable-next-line no-console
+            console.log(`[attachment-proposal] wrote golden to ${goldenPath}`);
+            return;
+        }
+
+        if (!fs.existsSync(goldenPath)) {
+            throw new Error(
+                `Golden file missing: ${goldenPath}.\n` +
+                `Capture the baseline (run once BEFORE the AttachmentProposal refactor):\n` +
+                `  EVOLMOVES_WRITE_ATTACH_GOLDEN=1 npx jest attachment-proposal-bit-identical\n` +
+                `then commit the golden file.`,
+            );
+        }
+
+        const golden = JSON.parse(fs.readFileSync(goldenPath, 'utf8'));
+        expect(trace.length).toBe(golden.length);
+        for (let i = 0; i < trace.length; i++) {
+            const expected = golden[i], actual = trace[i];
+            expect(actual.iter).toBe(expected.iter);
+            expect(actual.moveType).toBe(expected.moveType);
+            expect(actual.logHR_bits).toBe(expected.logHR_bits);
+            expect(actual.accepted).toBe(expected.accepted);
+            expect(Object.keys(actual.branches).sort()).toEqual(Object.keys(expected.branches).sort());
+            for (const b of Object.keys(expected.branches)) {
+                expect(actual.branches[b]).toBe(expected.branches[b]);
+            }
+        }
+    });
+});
