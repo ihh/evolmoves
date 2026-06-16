@@ -17,8 +17,9 @@
  * Use this when you want GPU-accelerated MCMC and don't need
  * runMCMC's full feature set.  Full parity is task #145.
  */
-import { History, isValidHistory, EnvelopeCoordinates } from './history';
+import { History, isValidHistory, EnvelopeCoordinates, BuildMSA } from './history';
 import { GetTreeNodes, Node, parseBranch, makeBranchKey, BranchKey, Tree, degree } from './tree';
+import { ComposeSmideStatePaths } from './smide';
 import { MSA } from './msa';
 import { TKF92Params, TKF92_SLOT_SPECS, tkf92ParamsFromState } from './tkf';
 import { branchLengthsStateSlot } from './tree-state';
@@ -150,17 +151,20 @@ function proposeAttachmentPoint(
 
     return { j, x, i, k, l, n, targetBranch };
 }
-import { Real, Integer, RandomNumberGenerator } from './mathutil';
+import { Real, Integer, RandomNumberGenerator, logSumExp } from './mathutil';
 import {
     AlignSubtree,
     PruneGraftAlign,
+    pruneGraftAlignForward,
     PruneGraft,
     SampleSubtree,
+    SamplePaths,
+    logSplitAndAlignProb,
     makeTKFLogLikelihood,
     TreeScaling,
     BranchSliding,
 } from './mcmc';
-import type { AlignSubtreeBreakdown } from './mcmc';
+import type { AlignSubtreeBreakdown, PGAForwardBreakdown } from './mcmc';
 import {
     LogTargetTerm, ChainState, StateSlot, Operator,
     chainStateFromHistory, sumTermLogProbs, applyHistoryProposedHooks,
@@ -989,6 +993,264 @@ async function tryPruneGraftMove(
         }
         return { h_prime: history, accepted: false, proposed: h_prime, logHR: logAccept };
     }
+}
+
+// ───────────────────────── GibbsSPR (\secref{gibbsspr}) ─────────────────────────
+//
+// Multiple-try (Liu-Liang-Wong 2000) prune-and-regraft: prune subtree x at node
+// j, then score reattachment to EVERY branch of the reduced tree T' and sample the
+// destination ∝ posterior weight.  The per-candidate importance weight
+//   log W_b = logTarget(H'_b) + prior(H'_b) − logProbSampledPaths − logProbSplit + log(l_b)
+// is — by the keystone identity (`_diag_gibbsspr_marginal_keystone`) — the EXACT
+// alignment-marginal (the sampled φ_mx cancels because q^F carries the exact
+// conditional logProbAlign).  It is exactly PruneGraftAlign's own forward
+// half-weight, so we reuse `pruneGraftAlignForward`; its breakdown also supplies the
+// REVERSE densities, so the MTM home-branch reference needs no extra realignment.
+
+/** Orient a target branch for a `pruneGraftAlignForward` call, mirroring
+ *  `proposeAttachmentPoint`: `i` = the non-x neighbour of `j` whose subtree
+ *  (with the `(j,nb)` edge cut) contains a target endpoint, `k` = the other
+ *  non-x neighbour, `l` = the target endpoint reachable from `j`.  Returns null
+ *  for a branch that cannot be oriented (should not happen for a non-x-side,
+ *  non-j-incident branch). */
+function orientGibbsTarget(
+    tree: Tree, j: Node, x: Node, neighbours: Node[], targetBranch: BranchKey,
+): { i: Node; k: Node; l: Node; n: Node } | null {
+    const [tA, tB] = parseBranch(targetBranch);
+    let i: Node | null = null;
+    for (const nb of neighbours) {
+        if (nb === x) continue;
+        const reach = reachableFromExcludingEdge(tree, nb, makeBranchKey(j, nb));
+        if (reach.has(tA) || reach.has(tB)) { i = nb; break; }
+    }
+    if (i === null) return null;
+    const k = neighbours.find(nb => nb !== i && nb !== x);
+    if (k === undefined) return null;
+    const reachFromJ = reachableFromExcludingEdge(tree, j, targetBranch);
+    if (reachFromJ.has(tA)) return { i, k, l: tA, n: tB };
+    if (reachFromJ.has(tB)) return { i, k, l: tB, n: tA };
+    return null;
+}
+
+interface GibbsCandidate {
+    key: BranchKey;
+    i: Node; k: Node; l: Node; n: Node;
+    /** target branch length in the base history (contracted length for the home). */
+    l_b: Real;
+    isContracted: boolean;
+}
+
+/** Enumerate B'(T') — the branches of the reduced tree formed by pruning `(j,x)`
+ *  and contracting `j`'s two non-x neighbours `[a,b]`.  Real non-x-side branches
+ *  of `base` not incident to `j`, PLUS the contracted home branch `(a,b)`. */
+function enumerateGibbsCandidates(
+    base: History, j: Node, x: Node, neighbours: Node[], contractedNonx: [Node, Node],
+): GibbsCandidate[] {
+    const tree = base.tree;
+    const reachSansX = reachableFromExcludingEdge(tree, j, makeBranchKey(j, x));
+    const [a, b] = contractedNonx;
+    const out: GibbsCandidate[] = [];
+    for (const bk of tree) {
+        const [u, v] = parseBranch(bk);
+        if (u === j || v === j) continue;
+        if (!reachSansX.has(u) || !reachSansX.has(v)) continue;
+        const o = orientGibbsTarget(tree, j, x, neighbours, bk);
+        if (o === null) continue;
+        out.push({ key: bk, ...o, l_b: base.branchLength.get(bk)!, isContracted: false });
+    }
+    const l_ab = base.branchLength.get(makeBranchKey(a, j))! + base.branchLength.get(makeBranchKey(j, b))!;
+    out.push({ key: makeBranchKey(a, b), i: a, k: b, l: a, n: b, l_b: l_ab, isContracted: true });
+    return out;
+}
+
+/** Forward half-weight of one reattachment candidate (PGA forward weight):
+ *  `log W = logLHPrime + prior(H'_b) − logProbSampledPaths − logProbSplit + log(l_b)`.
+ *  Returns the breakdown so the caller can adopt the selected candidate's history. */
+async function gibbsCandidateWeight(
+    rng: RandomNumberGenerator, base: History, cand: GibbsCandidate, j: Node, x: Node,
+    params: TKF92Params, bandWidth: Integer, priorLogProb: (h: History) => Real,
+    maxProposalSeqLen: number,
+): Promise<{ logW: Real; bd: PGAForwardBreakdown }> {
+    if (cand.isContracted) {
+        // The contracted/home branch is the "stay" candidate — x is reattached where it
+        // already is, which `pruneGraftAlignForward` cannot SplitAndAlign (the (i,k)
+        // branch is not real pre-merge).  It is scored in place via `gibbsHomeWeight`
+        // (SplitAndAlignProb), exactly as PruneGraftAlign scores its home branch — the
+        // caller must route it there, never here.
+        throw new Error('gibbsCandidateWeight: contracted branch must use gibbsHomeWeight.');
+    }
+    const l_jx = base.branchLength.get(makeBranchKey(j, x))!;
+    const u = rng();
+    const l_lm = u * cand.l_b;
+    const bd = await pruneGraftAlignForward(
+        rng, cand.i, j, x, cand.l, cand.n, base, l_lm, l_jx, bandWidth, params, maxProposalSeqLen,
+    );
+    if (!bd.valid || !isValidHistory(bd.h_prime)) return { logW: -Infinity, bd };
+    const logW = bd.logLHPrime + priorLogProb(bd.h_prime)
+        - bd.logProbSampledPaths - bd.logProbSplit + Math.log(cand.l_b);
+    return { logW: Number.isFinite(logW) ? logW : -Infinity, bd };
+}
+
+/** Weight of the home/"stay" candidate — x reattached at the contracted branch
+ *  (i,k), i.e. where it already sits.  Scored IN PLACE (no construction): sample
+ *  auxiliary paths on the home's three branches {(i,j),(j,k),(j,x)} and score the
+ *  existing split of (i,k) into (i,j)+(j,k) with x via `logSplitAndAlignProb`
+ *  (the same primitive PruneGraftAlign uses for its home/reverse term).  Mirrors
+ *  a real candidate's weight with SplitAndAlignProb in place of SplitAndAlign and
+ *  logTarget(base) in place of logTarget(H'_b):
+ *    log W = logTarget(base) + prior(base) − logProbSampledPaths − logSplitProb + log(l_home). */
+async function gibbsHomeWeight(
+    rng: RandomNumberGenerator, base: History, i: Node, j: Node, k: Node, x: Node,
+    l_home: Real, bandWidth: Integer, params: TKF92Params,
+    priorLogProb: (h: History) => Real, logTarget: (h: History) => Promise<Real>,
+): Promise<Real> {
+    const tempTree = new Set<BranchKey>([
+        makeBranchKey(i, j), makeBranchKey(j, k), makeBranchKey(j, x),
+    ]);
+    const [sp, logProbSampledPaths] = SamplePaths(rng, tempTree, i, base, params);
+    const phi_ij = sp.get(i, j)!, phi_jk = sp.get(j, k)!, phi_jx = sp.get(j, x)!;
+    const phi_ik = ComposeSmideStatePaths(phi_ij, phi_jk);
+    const logSplitProb = await logSplitAndAlignProb(
+        i, j, k, x, base, phi_ik, phi_ij, phi_jk, phi_jx, BuildMSA(base), bandWidth, null, params,
+    );
+    const logW = (await logTarget(base)) + priorLogProb(base)
+        - logProbSampledPaths - logSplitProb + Math.log(l_home);
+    return Number.isFinite(logW) ? logW : -Infinity;
+}
+
+/** GibbsSPR — one multiple-try prune-and-regraft (\algoref{gibbsspr}).  Returns
+ *  the MoveOutcome (the runner / DB harness applies the accept just like PGA, but
+ *  the reported `logHR` is the full MTM log acceptance `logΣW_b − logΣW̃_b`). */
+export async function gibbsSPRMove(
+    rng: RandomNumberGenerator,
+    history: History,
+    params: TKF92Params,
+    bandWidth: Integer,
+    priorLogProb: (h: History) => Real,
+    maxProposalSeqLen: number = Infinity,
+): Promise<MoveOutcome> {
+    // 1. Pick the prune (j, x) — uniform internal node, uniform neighbour.  The
+    //    prune-selection probability is symmetric forward/reverse (same internal
+    //    count, same degree) so it cancels and contributes no Hastings term.
+    const nodes = GetTreeNodes(history.tree);
+    const internal: Node[] = [];
+    for (const nd of nodes) if (degree(nd, history.tree) >= 3) internal.push(nd);
+    if (internal.length < 1) return { h_prime: history, accepted: false };
+    const j = internal[Math.floor(rng() * internal.length)];
+    const neighbours: Node[] = [];
+    for (const bk of history.tree) {
+        const [u, v] = parseBranch(bk);
+        if (u === j) neighbours.push(v); else if (v === j) neighbours.push(u);
+    }
+    if (neighbours.length !== 3) return { h_prime: history, accepted: false };
+    const x = neighbours[Math.floor(rng() * neighbours.length)];
+    const nonx = neighbours.filter(nb => nb !== x) as [Node, Node];
+    const homeKey = makeBranchKey(nonx[0], nonx[1]);
+
+    const logTarget = makeTKFLogLikelihood(params);
+
+    // 2. Forward: enumerate B' and score every candidate — real TARGET branches via
+    //    SplitAndAlign (pruneGraftAlignForward), the HOME/contracted branch via
+    //    SplitAndAlignProb (gibbsHomeWeight, x scored where it already sits).
+    const candsF = enumerateGibbsCandidates(history, j, x, neighbours, nonx);
+    const fwd: { logW: Real; hPrime: History; bd: PGAForwardBreakdown | null; cand: GibbsCandidate }[] = [];
+    for (const cand of candsF) {
+        if (cand.isContracted) {
+            const logW = await gibbsHomeWeight(
+                rng, history, cand.i, j, cand.k, x, cand.l_b, bandWidth, params, priorLogProb, logTarget,
+            );
+            fwd.push({ logW, hPrime: history, bd: null, cand });
+        } else {
+            const { logW, bd } = await gibbsCandidateWeight(
+                rng, history, cand, j, x, params, bandWidth, priorLogProb, maxProposalSeqLen,
+            );
+            fwd.push({ logW, hPrime: bd.h_prime, bd, cand });
+        }
+    }
+    const logWs = fwd.map(f => f.logW);
+    const logZF = logSumExp(logWs);
+    if (!Number.isFinite(logZF)) return { h_prime: history, accepted: false };
+
+    // 3. Select b* ∝ W_b.
+    const target = Math.log(rng()) + logZF;   // == log(u) + logΣW, i.e. u·ΣW in log-space
+    let acc = -Infinity, starIdx = -1;
+    for (let b = 0; b < fwd.length; b++) {
+        acc = logSumExp([acc, logWs[b]]);
+        if (acc >= target) { starIdx = b; break; }
+    }
+    if (starIdx < 0) starIdx = fwd.length - 1;   // numerical guard
+    const star = fwd[starIdx];
+
+    // Selecting the home/contracted branch is a "stay" — x is reattached where it
+    // already is, so the proposed state IS H (a self-transition).  No reference set
+    // or accept step is needed; the chain stays put.
+    if (star.cand.isContracted || star.bd === null) {
+        return { h_prime: history, accepted: false };
+    }
+    const hPrime = star.bd.h_prime;
+    if (!isValidHistory(hPrime)) return { h_prime: history, accepted: false };
+
+    // 4. Reference set at h'_{b*}: prune the SAME (j, x); j now sits between the split
+    //    endpoints (l*, n*) of b*.  Strata:
+    //      - homeKey=(i,k): the PRESENT state H — weight π(H)/q^R_{b*} from the
+    //        selected move's reverse densities (no realignment);
+    //      - the contracted branch (l*,n*)=b* (where x sits in h'_{b*}): the "stay"
+    //        of h'_{b*}, scored in place via gibbsHomeWeight;
+    //      - every other branch: a fresh reattachment from h'_{b*}.
+    const nonxR: [Node, Node] = [star.cand.l, star.cand.n];
+    const neighboursR: Node[] = [];
+    for (const bk of hPrime.tree) {
+        const [u, v] = parseBranch(bk);
+        if (u === j) neighboursR.push(v); else if (v === j) neighboursR.push(u);
+    }
+    if (neighboursR.length !== 3) {
+        throw new Error(`gibbsSPRMove: h'_{b*} midpoint node ${j} has degree ${neighboursR.length}, expected 3`);
+    }
+    const candsR = enumerateGibbsCandidates(hPrime, j, x, neighboursR, nonxR);
+    const logWtildes: Real[] = [];
+    let homeFound = false;
+    for (const cand of candsR) {
+        if (cand.key === homeKey) {
+            // home stratum reference = the present state H, weight π(H)/q^R_{b*}.
+            homeFound = true;
+            const bd = star.bd;
+            const logWtildeHome = bd.logLHistory + priorLogProb(history)
+                - bd.logProbSampledPathsPrime - bd.logProbSplitPrime + Math.log(cand.l_b);
+            logWtildes.push(Number.isFinite(logWtildeHome) ? logWtildeHome : -Infinity);
+        } else if (cand.isContracted) {
+            // b* stratum: x's current spot in h'_{b*} — scored in place.
+            const logW = await gibbsHomeWeight(
+                rng, hPrime, cand.i, j, cand.k, x, cand.l_b, bandWidth, params, priorLogProb, logTarget,
+            );
+            logWtildes.push(logW);
+        } else {
+            const { logW } = await gibbsCandidateWeight(
+                rng, hPrime, cand, j, x, params, bandWidth, priorLogProb, maxProposalSeqLen,
+            );
+            logWtildes.push(logW);
+        }
+    }
+    if (!homeFound) {
+        // The home branch (a,b) must reappear in the reverse candidate set — it is
+        // the crux of MTM reversibility.  Its absence is a geometry bug, not a
+        // numerical edge case, so fail loudly.
+        throw new Error(`gibbsSPRMove: home branch ${homeKey} absent from the reverse candidate set.`);
+    }
+    const logZR = logSumExp(logWtildes);
+    if (!Number.isFinite(logZR)) return { h_prime: history, accepted: false, proposed: hPrime };
+
+    // 5. MTM accept A = min(1, ΣW / ΣW̃).
+    const logA = logZF - logZR;
+    if (Number.isNaN(logA)) {
+        throw new Error('gibbsSPRMove produced NaN acceptance ratio.');
+    }
+    if (Math.log(rng()) < logA) {
+        return {
+            h_prime: hPrime, accepted: true, proposed: hPrime, logHR: logA,
+            proposedExtra: withBranchLengthSlot(emptyExtraState(), emptyExtraState(), hPrime),
+        };
+    }
+    return { h_prime: history, accepted: false, proposed: hPrime, logHR: logA };
 }
 
 /** Async MCMC main loop.  Awaits the per-iteration kernel calls so
