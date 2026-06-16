@@ -220,6 +220,7 @@ export type MoveType =
     | 'alignNodeFull'
     | 'pruneGraftAlign'
     | 'pruneGraft'
+    | 'gibbsSPR'
     | 'nniAlign'
     | 'nni'
     | 'treeScale'
@@ -355,6 +356,12 @@ export interface MCMCConfig {
         alignNodeFull?: number;
         pruneGraftAlign: number;
         pruneGraft: number;
+        /** GibbsSPR — multiple-try prune-and-regraft (\secref{gibbsspr}): prune a
+         *  subtree and score reattachment to EVERY branch of the reduced tree,
+         *  sampling the destination ∝ posterior weight (one expensive, high-acceptance
+         *  far jump vs many rejected single SPRAs).  O(|B'|) realignments/move.
+         *  Default 0. */
+        gibbsSpr?: number;
         /** NNI with realignment — PGA restricted to i=l.  Default 0. */
         nniAlign?: number;
         /** NNI without realignment — PG restricted to i=l.  Default 0. */
@@ -603,6 +610,7 @@ export interface MCMCResult {
         alignNodeFull: { accepted: number; proposed: number };
         pruneGraftAlign: { accepted: number; proposed: number };
         pruneGraft: { accepted: number; proposed: number };
+        gibbsSPR: { accepted: number; proposed: number };
         nniAlign: { accepted: number; proposed: number };
         /** F5.5 Stage 2B — lumped count across all term-provided operators.
          *  Per-operator breakdown is in `termOpAcceptanceCounts`. */
@@ -1369,7 +1377,7 @@ export async function runMCMC(
     const recordSampled = config.recordSampledHistories ?? !(config.skipSampledHistoriesStorage ?? false);
     const wallByMove = new Map<string, MoveWallStats>(
         (['alignSubtree', 'alignBranch', 'alignNode', 'alignBranchFull', 'alignNodeFull',
-          'pruneGraftAlign', 'pruneGraft',
+          'pruneGraftAlign', 'pruneGraft', 'gibbsSPR',
           'nniAlign', 'nni', 'treeScale', 'branchSlide', 'termOperator'] as const)
             .map((k) => [k, { sumMs: 0, sumMsSq: 0, count: 0 }]),
     );
@@ -1388,6 +1396,7 @@ export async function runMCMC(
             alignNodeFull: { accepted: 0, proposed: 0 },
             pruneGraftAlign: { accepted: 0, proposed: 0 },
             pruneGraft: { accepted: 0, proposed: 0 },
+            gibbsSPR: { accepted: 0, proposed: 0 },
             nniAlign: { accepted: 0, proposed: 0 },
             nni: { accepted: 0, proposed: 0 },
             treeScale: { accepted: 0, proposed: 0 },
@@ -1430,6 +1439,7 @@ export async function runMCMC(
     let wANF = config.moveWeights.alignNodeFull ?? 0;
     let wPGA = config.moveWeights.pruneGraftAlign;
     let wPG = config.moveWeights.pruneGraft;
+    let wGSPR = config.moveWeights.gibbsSpr ?? 0;
     let wNNIA = config.moveWeights.nniAlign ?? 0;
     let wNNI = config.moveWeights.nni ?? 0;
     let wTS = config.moveWeights.treeScale ?? 0;
@@ -1464,7 +1474,7 @@ export async function runMCMC(
     // #71: `let` so the periodic re-tune can keep it consistent with the
     // rewritten weight scalars (the active-builtin total is held constant, so
     // this only ever drifts by float-rounding — recomputed defensively).
-    let totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTS + wBS + wTermOps;
+    let totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wGSPR + wNNIA + wNNI + wTS + wBS + wTermOps;
     if (totalWeight <= 0) {
         throw new Error('runMCMC: at least one move weight must be > 0');
     }
@@ -1485,7 +1495,7 @@ export async function runMCMC(
     const mwInitial: [MoveType, number][] = [
         ['alignSubtree', wAS], ['alignBranch', wAB], ['alignNode', wAN],
         ['alignBranchFull', wABF], ['alignNodeFull', wANF],
-        ['pruneGraftAlign', wPGA], ['pruneGraft', wPG],
+        ['pruneGraftAlign', wPGA], ['pruneGraft', wPG], ['gibbsSPR', wGSPR],
         ['nniAlign', wNNIA], ['nni', wNNI], ['treeScale', wTS], ['branchSlide', wBS],
     ];
     const mwActive: MoveType[] = mwInitial.filter(([, w]) => w > 0).map(([m]) => m);
@@ -1552,6 +1562,7 @@ export async function runMCMC(
         acc += wANF;  if (u < acc) return { kind: 'builtin', type: 'alignNodeFull' };
         acc += wPGA;  if (u < acc) return { kind: 'builtin', type: 'pruneGraftAlign' };
         acc += wPG;   if (u < acc) return { kind: 'builtin', type: 'pruneGraft' };
+        acc += wGSPR; if (u < acc) return { kind: 'builtin', type: 'gibbsSPR' };
         acc += wNNIA; if (u < acc) return { kind: 'builtin', type: 'nniAlign' };
         acc += wNNI;  if (u < acc) return { kind: 'builtin', type: 'nni' };
         acc += wTS;   if (u < acc) return { kind: 'builtin', type: 'treeScale' };
@@ -1753,6 +1764,12 @@ export async function runMCMC(
         } else if (moveType === 'pruneGraft') {
             outcome = await tryPruneGraftMove(
                 rng, current, iterParams, config.bandWidth, false, priorLogProb, false, terms, currentExtra,
+            );
+        } else if (moveType === 'gibbsSPR') {
+            // Multiple-try prune-and-regraft (\secref{gibbsspr}).  Returns the full
+            // MTM acceptance as logHR; the runner applies it like PGA.
+            outcome = await gibbsSPRMove(
+                rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
             );
         } else if (moveType === 'nniAlign') {
             outcome = await tryPruneGraftMove(
@@ -2018,11 +2035,12 @@ export async function runMCMC(
                 wANF = mwCur.get('alignNodeFull') ?? wANF;
                 wPGA = mwCur.get('pruneGraftAlign') ?? wPGA;
                 wPG = mwCur.get('pruneGraft') ?? wPG;
+                wGSPR = mwCur.get('gibbsSPR') ?? wGSPR;
                 wNNIA = mwCur.get('nniAlign') ?? wNNIA;
                 wNNI = mwCur.get('nni') ?? wNNI;
                 wTS = mwCur.get('treeScale') ?? wTS;
                 wBS = mwCur.get('branchSlide') ?? wBS;
-                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTS + wBS + wTermOps;
+                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wGSPR + wNNIA + wNNI + wTS + wBS + wTermOps;
             }
             // Reset the window every interval (even on a dead/zero window) so
             // stale counts don't leak into the next regime.
