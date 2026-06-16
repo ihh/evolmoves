@@ -327,6 +327,7 @@ program.command('mcmc', { isDefault: true })
     .option('--weight-node <w>', 'Weight for node-centred (Redelings-Suchard 3-branch) realignment moves', '3')
     .option('--weight-spra <w>', 'Weight for subtree prune-regraft with alignment (SPRA) moves', '1')
     .option('--weight-spr <w>', 'Weight for subtree prune-regraft (SPR) moves', '1')
+    .option('--weight-gibbs-spr <w>', 'Weight for GibbsSPR moves — multiple-try prune-and-regraft scoring reattachment to every branch (one high-acceptance far jump; ~|B\'| realignments/move). Default 0 (off)', '0')
     .option('--weight-nnia <w>', 'Weight for NNI-with-realignment (NNIA) moves — local topology + localized realign; the topology-mixing fix at scale (BAli-Phy mechanism)', '2')
     .option('--weight-nni <w>', 'Weight for NNI (topology-only) moves', '2')
     .option('--weight-scale <w>', 'Weight for tree-scaling moves', '2')
@@ -408,6 +409,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             alignNode: parseFloat(opts.weightNode),
             pruneGraftAlign: parseFloat(opts.weightSpra),
             pruneGraft: parseFloat(opts.weightSpr),
+            gibbsSpr: parseFloat(opts.weightGibbsSpr),
             nniAlign: parseFloat(opts.weightNnia),
             nni: parseFloat(opts.weightNni),
             treeScale: parseFloat(opts.weightScale),
@@ -758,6 +760,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 ['alignNode', 'Node realignment (Redelings-Suchard)'],
                 ['pruneGraftAlign', 'SPRA (prune-regraft+align)'],
                 ['pruneGraft', 'SPR (prune-regraft)'],
+                ['gibbsSPR', 'GibbsSPR (multi-try regraft)'],
                 ['nniAlign', 'NNIA (NNI+align)'],
                 ['nni', 'NNI'],
                 ['treeScale', 'Tree scaling'],
@@ -1580,6 +1583,7 @@ program.command('marginal-likelihood')
                 alignSubtree: parseFloat(opts.weightAlign),
                 pruneGraftAlign: parseFloat(opts.weightSpra),
                 pruneGraft: parseFloat(opts.weightSpr),
+                gibbsSpr: parseFloat(opts.weightGibbsSpr),
                 treeScale: parseFloat(opts.weightScale),
                 branchSlide: parseFloat(opts.weightSlide),
             },
