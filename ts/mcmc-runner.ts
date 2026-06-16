@@ -17,8 +17,13 @@
  * Use this when you want GPU-accelerated MCMC and don't need
  * runMCMC's full feature set.  Full parity is task #145.
  */
-import { History, isValidHistory, EnvelopeCoordinates, BuildMSA } from './history';
+import {
+    History, isValidHistory, EnvelopeCoordinates, BuildMSA,
+    DeleteBranch, MergeBranches, SplitBranch, AddBranch,
+} from './history';
+import { GetPair } from './msa';
 import { GetTreeNodes, Node, parseBranch, makeBranchKey, BranchKey, Tree, degree } from './tree';
+import { sliceSample, sliceSampleMulti, SliceSheet } from './slice';
 import { ComposeSmideStatePaths } from './smide';
 import { MSA } from './msa';
 import { TKF92Params, TKF92_SLOT_SPECS, tkf92ParamsFromState } from './tkf';
@@ -354,7 +359,6 @@ import {
     TreeScaling,
     BranchSliding,
 } from './mcmc';
-import { sliceSample } from './slice';
 import type { AlignSubtreeBreakdown, PGAForwardBreakdown } from './mcmc';
 import {
     LogTargetTerm, ChainState, StateSlot, Operator,
@@ -1281,6 +1285,121 @@ export function sliceBranchMove(
     const tNew = sliceSample({ logDensity: gtilde }, Math.log(ell0), w, m, rng);
     const ellNew = Math.exp(tNew);
     const h_prime = withEll(ellNew);
+    return {
+        h_prime, accepted: true, proposed: h_prime, logHR: 0,
+        proposedExtra: withBranchLengthSlot(currentExtra, currentExtra, h_prime),
+    };
+}
+
+/**
+ * `\slicedslidenode` (\secref{slidenode}, #94): the FIXED-MSA, sliced (Gibbs)
+ * SlideNode.  Picks a degree-3 node `m` and pendant `x`, prunes `x` (→ reduced
+ * tree `T'`), and jointly slice-samples (which branch of `T'` to graft onto,
+ * offset `δ` along it) from the conditional via {@link sliceSampleMulti} — one
+ * sheet per branch of `T'`, the coordinate the offset `δ ∈ (0, ℓ_e)` with the
+ * branch total held fixed.  No Forward: each sheet's scorer rescores the CARRIED
+ * homology at `(e, δ)` — the alignments on the new `(u,m),(m,v),(m,x)` branches
+ * are deterministic projections of the FIXED MSA (`GetPair`), and only the two
+ * sub-branch lengths move with `δ`.  Pure Gibbs (accepts w.p. 1, `logHR: 0`).
+ *
+ * reach is ∞ by construction: the sheet set is ALL branches of `T'` — a function
+ * of `T'` alone (identical forward and reverse, the analogue of `\prunegraft`'s
+ * deterministic `B'`), so the Gibbs update is detailed-balance-exact.  Locality
+ * is supplied by the slice itself: a bumpy target gives short/empty far slices,
+ * so distant branches self-prune (no finite-reach knob, which would make the
+ * support state-dependent and break DB without a Hastings term).
+ */
+export function slicedSlideNodeMove(
+    rng: RandomNumberGenerator,
+    history: History,
+    params: TKF92Params,
+    priorLogProb: (h: History) => Real,
+    w: number = 0.5,
+    mStep: number = 10,
+    numSliceSamples: number = 128,
+    currentExtra: Map<string, StateSlot> = emptyExtraState(),
+): MoveOutcome {
+    // 1. Pick the sliding node m (degree-3 internal) + pendant x; l0,n0 = the
+    //    other two neighbours (the home branch of T').
+    const internal: Node[] = [];
+    for (const nd of GetTreeNodes(history.tree)) {
+        if (degree(nd, history.tree) === 3) internal.push(nd);
+    }
+    if (internal.length === 0) return { h_prime: history, accepted: false };
+    const m = internal[Math.floor(rng() * internal.length)];
+    const nb = neighboursOf(m, history.tree);
+    if (nb.length !== 3) return { h_prime: history, accepted: false };
+    const x = nb[Math.floor(rng() * 3)];
+    const others = nb.filter(z => z !== x);
+    if (others.length !== 2) return { h_prime: history, accepted: false };
+    const [l0, n0] = others;
+
+    // 2. Fixed MSA + reduced tree T' (prune x, merge m out).  Fix the merged home
+    //    branch alignment to the direct MSA projection (m no longer mediates it
+    //    once x leaves home; only re-split when the home sheet is chosen).
+    const M = BuildMSA(history);
+    const seqLen_m = history.seqLen.get(m)!;
+    const nameForM = history.nodeName.nodeToName.get(m);
+    const [hM, hX, ell_mx] = DeleteBranch(m, x, history);
+    const [Tprime] = MergeBranches(l0, m, n0, hM);
+    const homeKey = makeBranchKey(l0, n0);
+    // MergeBranches composed the home alignment THROUGH m (a_{l0 m} ∘ a_{m n0});
+    // once x/m leave home, l0–n0 align directly, so use the direct MSA projection.
+    // (Tprime is freshly built by MergeBranches, so this in-place set is safe.)
+    {
+        const [uh, vh] = parseBranch(homeKey);
+        Tprime.pairwise.set(uh, vh, GetPair(M, uh, vh));
+    }
+
+    const components = makeTKFLogLikelihoodComponents(params);
+
+    // 3. One sheet per branch of T' (reach = ∞).  Build each grafted history's
+    //    structure once; the scorer only moves the two sub-branch lengths with δ.
+    const sheets: SliceSheet[] = [];
+    const builders: Array<(delta: number) => History> = [];
+    const X0: number[] = [];
+    let homeIdx = -1;
+    for (const e of Tprime.tree) {
+        const [u, v] = parseBranch(e);
+        const ell_e = Tprime.branchLength.get(e)!;
+        const a_um = GetPair(M, u, m), a_mv = GetPair(M, m, v), a_mx = GetPair(M, m, x);
+        const build = (delta: number): History => {
+            const splitH = SplitBranch(u, m, v, Tprime, delta, ell_e - delta, seqLen_m, a_um, a_mv, nameForM);
+            return AddBranch(m, x, splitH, hX, ell_mx, a_mx);
+        };
+        const structure = build(ell_e / 2);   // tree + alignments fixed; δ only sets lengths
+        const umKey = makeBranchKey(u, m), mvKey = makeBranchKey(m, v);
+        const g = (delta: number): number => {
+            if (!(delta > 0) || !(delta < ell_e)) return -Infinity;
+            const bl = new Map(structure.branchLength);
+            bl.set(umKey, delta);
+            bl.set(mvKey, ell_e - delta);
+            const Hd: History = { ...structure, branchLength: bl };
+            const { logIndel, logSub } = components(Hd);
+            const val = logIndel + logSub + priorLogProb(Hd);
+            return Number.isFinite(val) ? val : -Infinity;
+        };
+        sheets.push({ logDensity: g, lower: 0, upper: ell_e });
+        builders.push(build);
+        if (e === homeKey) {
+            homeIdx = sheets.length - 1;
+            // current offset of m along the home branch, measured from u.
+            X0.push(history.branchLength.get(makeBranchKey(u, m))!);
+        } else {
+            X0.push(ell_e / 2);   // search seed: branch midpoint
+        }
+    }
+    if (homeIdx < 0) return { h_prime: history, accepted: false };
+
+    // 4. Joint slice over (sheet, offset); adopt the draw (Gibbs).
+    const res = sliceSampleMulti(sheets, homeIdx, X0, w, mStep, numSliceSamples, rng);
+    const h_prime = builders[res.sheet](res.x);
+    if (!isValidHistory(h_prime)) {
+        // A degenerate projection should not occur; never silently corrupt the chain.
+        const reasons: string[] = [];
+        isValidHistory(h_prime, { logger: (s) => reasons.push(s) });
+        throw new Error(`slicedSlideNodeMove produced an invalid history: [${reasons.join('; ')}]`);
+    }
     return {
         h_prime, accepted: true, proposed: h_prime, logHR: 0,
         proposedExtra: withBranchLengthSlot(currentExtra, currentExtra, h_prime),
