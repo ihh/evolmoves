@@ -160,3 +160,90 @@ mixed-move DB suite.
    length-proportional or likelihood-tilted `q(u)` to raise per-branch
    acceptance?
 4. Full `B'` every move vs a random branch subset for large `n`?
+
+**Defaults approved by IH 2026-06-16:** (1) sampled-alignment per candidate;
+(2) importance weight `π/q`; (3) uniform `q(u)`; (4) full `B'`.
+
+## 10. Drafted `main.tex` insert (for approval — NOT yet applied)
+
+Placement: new `\subsubsection` immediately after `\seclabel{prunegraft}`
+(SPR-without-align, ends ~line 3470), i.e. as the third member of the
+prune-and-regraft family. New macro `\newcommand\gibbsspr{{\tt GibbsSPR}}` beside
+`\prunegraftalign` (line ~230). Reuses the SPRA augmented-path framework verbatim;
+adds only the multiple-try selection wrapper.
+
+Per-candidate notation: for target branch `b=(l,n)∈\Bprime`, the SPRA forward
+(\algoref{prunegraftalign} lines 1–13) produces a regrafted history
+`\history'_b` together with the forward augmented proposal density
+`\proposal(\pathset_b,\pathset'_b\mid\history)` (the product of the `\samplepaths`
+and `\splitandalign` densities — SPRA's `p_2/\targetdistribution(\history)` times
+`h_1`). The **importance weight** is
+
+```
+W_b  =  \targetdistribution(\history'_b)  /  \proposal(\pathset_b,\pathset'_b \mid \history).
+```
+
+```latex
+\subsubsection{Gibbs-like multi-branch prune and regraft (GibbsSPR)}
+\seclabel{gibbsspr}
+\index{\gibbsspr}
+
+\prunegraftalign\ (\secref{prunegraftalign}) proposes a {\em single} reattachment
+of the pruned subtree to one randomly chosen branch; at protein/tree scale this
+is almost always rejected (the destination is rarely close to the posterior
+mode), while \nnialign\ moves only to a nearest-neighbour topology and so creeps
+diffusively. \gibbsspr\ instead scores reattachment to {\em every} branch of the
+pruned tree and samples the destination in proportion to its posterior weight ---
+a multiple-try (\citealp{LiuLiangWong2000}), Gibbs-like topology move.
+
+Fix the pruned subtree: as in \prunegraftalign, deleting $(j,x)$ and contracting
+$i\!-\!j\!-\!k$ to $i\!-\!k$ yields a reduced tree $\tree'$ whose branch set
+$\Bprime=\branches(\tree')$ is {\em independent of where $x$ is reattached}. Hence
+the forward and reverse moves share an identical candidate set, and the current
+state is itself a candidate: reattaching $x$ on the contracted branch
+$\canonical{ik}\in\Bprime$ reproduces the present topology. The reattachment
+{\em position} along a branch must be sampled, not fixed: a deterministic
+position (e.g.\ the midpoint) could never reproduce the present non-midpoint
+split, giving $\proposal(\history\mid\history')=0<\proposal(\history'\mid\history)$
+and breaking detailed balance.
+
+For each $b=(l,n)\in\Bprime$ draw a split fraction $u_b\sim\Uniform(0,1)$, set
+$\ell_{lm}=u_b\,\ell_{ln}$, and run the \prunegraftalign\ forward construction
+(\algoref{prunegraftalign} lines 1--13) to obtain a regrafted history
+$\history'_b$ and its forward augmented proposal density
+$q^{F}_b\equiv\proposal(\pathset_b,\pathset'_b\mid\history)$. Define the
+importance weight
+\[
+W_b \;=\; \frac{\targetdistribution(\history'_b)}{q^{F}_b}.
+\]
+Select $b^\star$ with probability $W_{b^\star}/\sum_{b\in\Bprime}W_b$.
+To accept, draw a reference set at $\history'_{b^\star}$: for each
+$b\in\Bprime\setminus\{\canonical{ik}\}$ draw a fresh $u'_b$ and form a reference
+history $\tilde\history_b$ with reverse-conditioned density
+$q^{R}_{b}\equiv\proposal(\cdot\mid\history'_{b^\star})$ and weight
+$\widetilde W_b=\targetdistribution(\tilde\history_b)/q^{R}_b$; for the home branch
+set $\tilde\history_{\canonical{ik}}=\history$ (the present state) with
+$\widetilde W_{\canonical{ik}}=\targetdistribution(\history)/q^{R}_{b^\star}$,
+where $q^{R}_{b^\star}=\proposal(\pathset_{b^\star},\pathset'_{b^\star}\mid\history'_{b^\star})$
+is the reverse density of the {\em selected} move (the $h_2$-side of its
+\prunegraftalign\ Hastings ratio). Accept $\history'_{b^\star}$ with probability
+\[
+A \;=\; \min\!\left(1,\;
+\frac{\sum_{b\in\Bprime} W_b}{\sum_{b\in\Bprime}\widetilde W_b}\right).
+\]
+This is the importance-weight multiple-try Metropolis acceptance
+($\lambda(x,y)=1/[q(x,y)q(y,x)]$); detailed balance follows from
+\citet{LiuLiangWong2000} (Thm.~1), the candidate-set symmetry making the
+reference strata coincide with the forward strata. The uniform count
+$|\{\text{prunable subtrees}\}|$ and the contracted-branch length
+$\ell_{ij}+\ell_{jk}$ are candidate-independent and cancel.
+```
+
+The companion algorithm block `\algoref{gibbsspr}` (the explicit loop, mirroring
+`\algoref{prunegraftalign}` and exposing $q^F_b,q^R_b$ rather than the lumped
+ratio) is drafted but omitted here for length; supplied on request.
+
+**Author review points:** the `\lambda` choice and the reference-weight
+expressions $\widetilde W_b$ (esp.\ the home term) are the lines to scrutinise; a
+`\citet{LiuLiangWong2000}` bib entry is needed; `\nnialign`/`\branches`/`\Bprime`
+macros may need definitions.
