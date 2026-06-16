@@ -231,6 +231,14 @@
 \newcommand\prunegraft{{\tt PruneGraft}}
 \newcommand\pgag{{\tt PGAG}}
 \newcommand\stayweight{{\tt StayWeight}}
+\newcommand\slicesample{{\tt SliceSample}}
+\newcommand\slicebranch{{\tt SliceBranch}}
+\newcommand\sliceSampleMulti{{\tt SliceSampleMulti}}
+\newcommand\slidenode{{\tt SlideNode}}
+\newcommand\slidenodealign{{\tt SlideNodeAlign}}
+\newcommand\slicedslidenode{{\tt SlicedSlideNode}}
+\newcommand\slicedslidenodealign{{\tt SlicedSlideNodeAlign}}
+\newcommand\nsamp{N_{\rm slice}}
 \newcommand\Bprime{\mathcal{B}'}
 \newcommand\pgafwd{{\tt PgaForward}}
 
@@ -3557,6 +3565,89 @@ both sums over the {\em full} $\Bprime$. The reference weights $\widetilde W_b$ 
 
 \paragraph{Detailed balance.}
 \pgag\ is the importance-weight multiple-try Metropolis of \cite{LiuLiangWong2000} (Theorem~1): with $\lambda(x,y)=1/[\proposal(x,y)\proposal(y,x)]$ each trial weight reduces to $\targetdistribution/\proposal$, as above. Two ingredients are specific to this move. First, {\em pruning is deterministic}, so $\Bprime$ and the reference strata coincide forward and reverse; the present state $\history$ occupies the home stratum of the reference set, while the branch carrying $x$ in each base history (its un-graftable contracted branch) occupies its own stratum as a \splitandalignprob\ stay --- in both the forward sum (at $\history$) and the reference sum (at $\history'_{b^\star}$). Both sums therefore range over the full $\Bprime$; omitting either stay stratum makes the forward and reference sums range over different strata and breaks the balance. Second, the uniform prune count and the contracted length $\ell_{ik}=\ell_{ij}+\ell_{jk}$ are candidate-independent and cancel. The cost is $|\Bprime|\approx 2n-3$ forward weights plus $|\Bprime|-1$ reference weights per move; the candidates are mutually independent and may be evaluated in parallel.
+
+\subsubsection{Slice sampling and the multi-sheet engine (SliceSample, SliceBranch, SliceSampleMulti)}
+\seclabel{slicesample}
+\index{\slicesample}\index{\slicebranch}\index{\sliceSampleMulti}
+
+Metropolis on a continuous coordinate (\secref{treescale}, \secref{branchslide}) is autocorrelated and step-size sensitive. \slicesample\ \cite{Neal2003} is the tuning-free, exactly-invariant alternative: an auxiliary-variable Gibbs move that accepts with probability one. For a scalar $\theta$ with unnormalised full conditional $g(\theta)=\targetdistribution(\history\mid\theta)$, work in $t=\log\theta$ (the Jacobian folds into $\widetilde g(t)=\log g(e^t)+t$); under a height $y$ the pair $(t,y)$ is uniform below $\widetilde g$, with $t$-marginal $\widetilde g$, and $t\mid y$ is uniform on the slice $\{t:\widetilde g(t)\ge y\}$ (\algoref{slicesample}). \slicebranch\ is the branch-length instance --- \slicesample\ on $t=\log\ell_b$ for a uniformly-chosen branch $b$, one likelihood evaluation per step --- and pairs with \slidenode\ (\secref{slidenode}): a topology slide changes which branches exist, and \slicebranch\ relaxes their lengths.
+
+The slice variants of \slidenode\ choose jointly among several {\em discrete} candidate attachment branches and a {\em continuous} offset on the chosen branch. \sliceSampleMulti\ (\algoref{slicesamplemulti}) is the engine --- the joint discrete+continuous slice of \cite{Neal2003}, as in BAli-Phy's \texttt{slice\_sample\_multi}. No normaliser is needed: the {\em width} of each sheet's slice at a shared height {\em is} the selection weight. One height is drawn from the current sheet; the home sheet steps out and the others are searched; a sheet is chosen $\propto$ its interval width and shrunk toward its in-range point on a miss. A cap $\nsamp$ on total evaluations bounds the cost --- one Forward per evaluation for the realign scorer of \secref{slidenode}.
+
+\begin{algorithm}
+\caption{$\slicesample(\widetilde g,t_0,w,m)$}
+\alglabel{slicesample}
+\index{\slicesample}
+\algrequire{Log-density $\widetilde g$ over a scalar; current $t_0$; step width $w$; max steps $m$.}
+\algensure{A new $t\sim e^{\widetilde g}$ (Gibbs; no Hastings ratio).}
+\begin{algorithmic}[1]
+\State $y \gets \widetilde g(t_0)-\mathrm{Exponential}(1)$ \Comment{log slice level}
+\State $L\gets t_0-w\cdot\uniform(0,1)$;\ $R\gets L+w$;\ step $L,R$ out by $w$ while $\widetilde g(\cdot)>y$ (cap $m$) \Comment{random interval, then step out}
+\Repeat
+  \State $t'\sim\uniform(L,R)$
+  \State \textbf{if} $\widetilde g(t')<y$ \textbf{then} shrink toward $t_0$ ($t'<t_0:\,L\gets t'$; else $R\gets t'$) \Comment{miss: shrink (reversible)}
+\Until{$\widetilde g(t')\ge y$}
+\State \Return $t'$ \Comment{accept (prob.\ 1)}
+\end{algorithmic}
+\end{algorithm}
+
+\begin{algorithm}
+\caption{$\sliceSampleMulti(\{g_k\}_{k=0}^{N_s-1},\{\check x_k\},x_0,w,\nsamp)$}
+\alglabel{slicesamplemulti}
+\index{\sliceSampleMulti}
+\algrequire{Sheets $g_k$ (each over its own scalar, common base measure); current sheet $0$ with in-range $x_0$; search seeds $\check x_k$; width $w$; evaluation cap $\nsamp$.}
+\algensure{A pair $(k^\star,x^\star)$ with $(k,x)\sim e^{g_k(x)}$ jointly (Gibbs; no rejection).}
+\begin{algorithmic}[1]
+\State $y \gets g_0(x_0)-\mathrm{Exponential}(1)$ \Comment{one shared level, from the current sheet}
+\State $[L_0,R_0]\gets$ step $g_0$ out around $x_0$ at level $y$ \Comment{home sheet: $x_0$ in-slice by construction}
+\For{$k=1,\dots,N_s-1$}
+  \State $[L_k,R_k]\gets$ search $g_k$ for its slice at $y$ from $\check x_k$ \Comment{may be empty; evaluations charged to $\nsamp$}
+\EndFor
+\Repeat
+  \State $C\sim\mbox{choose}\propto(R_k-L_k)$;\ $x'\sim\uniform(L_C,R_C)$ \Comment{pick a sheet $\propto$ slice WIDTH (reversible, no normaliser)}
+  \State \textbf{if} $g_C(x')<y$ \textbf{then} shrink $[L_C,R_C]$ toward $x_0^{(C)}$ \Comment{shrink only the tried sheet}
+\Until{$g_C(x')\ge y$}
+\State \Return $(C,x')$ \Comment{joint (branch, offset)}
+\end{algorithmic}
+\end{algorithm}
+
+\subsubsection{The SlideNode move family}
+\seclabel{slidenode}
+\index{\slidenode}\index{\slidenodealign}\index{\slicedslidenode}\index{\slicedslidenodealign}
+
+\slidenode\ and \slidenodealign\ are \prunegraft\ (\secref{prunegraft}) and \prunegraftalign\ (\secref{prunegraftalign}) under a {\em distance-weighted} attachment proposal $\proposal_d$ --- concentrated near the pruned subtree's current branch (reach $d$) --- in place of the uniform $\proposal_{\rm unif}$. \prunegraft\ and \prunegraftalign\ {\em omit} the attachment-selection Hastings factor because $\proposal_{\rm unif}$ is symmetric (the reduced-tree candidate count is fixed, equal forward and reverse, and cancels); $\proposal_d$ is {\em not} symmetric (the graph distance from the pruned node differs after the slide), so the term $\log\proposal_d(\mbox{reverse})-\log\proposal_d(\mbox{forward})$ must be restored. Factoring the attachment proposal --- its forward sampler {\em and} its reverse density --- out of \prunegraft/\prunegraftalign\ as a pluggable $\proposal$ makes the four kernels below differ only in $\proposal$ (uniform vs.\ distance-weighted) and the selector (a single Metropolis draw vs.\ a slice), with no duplicated prune/graft/align machinery. With $\proposal=\proposal_{\rm unif}$ the restored term vanishes and \slidenode/\slidenodealign\ reduce to \prunegraft/\prunegraftalign\ exactly.
+
+\paragraph{The four kernels.} Two independent binary choices --- whether a candidate position is scored with the alignment {\em realigned} or {\em held fixed}, and whether a destination is chosen by a single Metropolis proposal or an adaptive slice --- give
+\[
+\begin{array}{l|cc}
+ & \mbox{fixed MSA} & \mbox{realign}\\\hline
+\mbox{single (MH)} & \slidenode & \slidenodealign\\
+\mbox{sliced (Gibbs)} & \slicedslidenode & \slicedslidenodealign
+\end{array}
+\]
+A candidate is a (branch $e$, offset $\delta$) at which $x$ is grafted, giving $\history_{e,\delta}$. The {\em realign} scorer is the alignment-marginal $\targetdistribution^{\rm marg}(\history_{e,\delta})$ --- exactly \alignnodes's Forward total (the keystone of \secref{pgag}) --- one Forward per evaluation; the slice hyperparameters $(\nsamp,w)$ thread through \alignnodes/\alignnodesprob. The {\em fixed-MSA} scorer rescores the carried homology at the new position (indel $+$ Felsenstein; \splitandalignprob-style), {\em no Forward}. The sliced variants run \sliceSampleMulti\ over the candidate branches within reach $d$ of the pruned node --- each a sheet with offset $\delta\in(0,\ell_e)$ at fixed branch total $\ell_e$. The reach set is a function of the reduced tree alone, identical forward and reverse, so (as \pgag's $\Bprime$) it needs no selection correction.
+
+\begin{algorithm}
+\caption{SlideNode family$(m,x,\history,d,w,\nsamp,\params;\ \mathtt{realign},\mathtt{sliced})$}
+\alglabel{slidenode}
+\index{\slidenode}
+\algrequire{Attachment node $m$, pendant child $x$; reach $d$; width $w$; eval cap $\nsamp$; flags \texttt{realign}, \texttt{sliced}.}
+\algensure{The (possibly re-grafted, re-aligned) history.}
+\begin{algorithmic}[1]
+\State delete $(m,x)\to\tree'$;\ $R_d\gets\{$branches of $\tree'$ within reach $d$ of $m\}$;\ current branch $e_0$, offset $\delta_0$
+\State $g_e(\delta)\gets\targetdistribution^{\rm marg}(\history_{e,\delta})$ if \texttt{realign} (one \alignnodes\ Forward), else $\targetdistribution(\history_{e,\delta}\mid\mbox{MSA fixed})$ (no Forward)
+\If{\texttt{sliced}}
+  \State $(e^\star,\delta^\star)\gets\sliceSampleMulti(\{g_e\}_{e\in R_d},\{\check\delta_e\},\delta_0,w,\nsamp)$ \Comment{adaptive joint slice; Gibbs; $\le\nsamp$ evals}
+\Else
+  \State propose $(e^\star,\delta^\star)\in R_d$ via $\proposal_d$;\ accept by Metropolis on $g_{e^\star}(\delta^\star)/g_{e_0}(\delta_0)$ and the $\proposal_d$ ratio
+\EndIf
+\If{\texttt{realign}} sample the alignment at $(e^\star,\delta^\star)$ via \alignnodes \Comment{else carry the MSA; re-project on a knot crossing} \EndIf
+\\
+\Return $\history$ with $x$ grafted at $(e^\star,\delta^\star)$
+\end{algorithmic}
+\end{algorithm}
+
+\paragraph{Detailed balance.} \slicedslidenodealign\ on the realignment-marginal sheets is pure Gibbs over (branch, offset, alignment) and leaves $\targetdistribution$ invariant with no Hastings ratio --- each sheet, the home included, holds its branch total fixed so the widths are commensurable. \slicedslidenode\ on the fixed-MSA score is an exact Gibbs sub-block update of the attachment given the alignment; the alignment moves (\secref{alignsubtree}) supply ergodicity in the homology. The {\em single} kernels are \prunegraft/\prunegraftalign\ verbatim with $\proposal=\proposal_d$, their reverse density \alignnodesprob\ (realign) or the fixed-MSA rescore, and detailed balance follows from \prunegraft/\prunegraftalign\ with the restored $\proposal_d$ factor. With $\nsamp=1$ a sliced kernel reduces to its single counterpart: the height $y=g(x_0)-\mathrm{Exponential}(1)$ accepts a lone candidate $x'$ with probability $\min(1,e^{g(x')-g(x_0)})$ --- the Metropolis ratio.
 
 \subsection{MCMC kernel for undirected trees}
 
