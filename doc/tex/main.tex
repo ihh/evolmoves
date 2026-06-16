@@ -229,6 +229,9 @@
 
 \newcommand\prunegraftalign{{\tt PruneGraftAlign}}
 \newcommand\prunegraft{{\tt PruneGraft}}
+\newcommand\gibbsspr{{\tt GibbsSPR}}
+\newcommand\Bprime{\mathcal{B}'}
+\newcommand\pgafwd{{\tt PgaForward}}
 
 \newcommand\makepairguide{{\tt MakePairGuide}}
 \newcommand\makeenvelope{{\tt MakeEnvelope}}
@@ -3474,6 +3477,56 @@ The two easily-missed factors are the target-branch lifts $\prob{\pathset_{ln}|\
 
 A nearest-neighbor interchange (NNI) move is just an SPR with $i=l$ (and $n \neq j$).
 Similarly, NNIA is just SPRA subject to the same constraints.
+
+\subsubsection{Gibbs-like multi-branch prune and regraft (GibbsSPR)}
+\seclabel{gibbsspr}
+\index{\gibbsspr}
+
+\prunegraftalign\ (\secref{prunegraftalign}) proposes a {\em single} reattachment of the pruned subtree to one randomly-chosen branch; at protein and tree scale this is almost always rejected, because a uniformly-chosen destination is rarely near the posterior mode. NNIA (above) moves only to a nearest-neighbour topology and so explores diffusively. \gibbsspr\ instead scores reattachment to {\em every} branch of the pruned tree and samples the destination in proportion to its posterior weight: a multiple-try \cite{LiuLiangWong2000}, Gibbs-like topology move.
+
+Fix the pruned subtree, exactly as in \prunegraftalign: deleting $(j,x)$ and contracting $i\!-\!j\!-\!k$ to $i\!-\!k$ yields a reduced tree $\tree'$, whose branch set $\Bprime$ is {\em independent of where $x$ is reattached}. The forward and reverse moves therefore share an identical candidate set, and the present state is itself a candidate: reattaching $x$ on the contracted branch $\canonical{ik}\in\Bprime$ reproduces the current topology. The reattachment {\em position} along the chosen branch must be sampled rather than fixed: a deterministic position (such as the branch midpoint) could never reproduce a non-midpoint split, giving $\proposal(\history\mid\history')=0<\proposal(\history'\mid\history)$ and violating detailed balance.
+
+Write $\pgafwd(i,j,x,l,n,\history,\ell_{lm},\ell_{mx},K,\params)$ for the forward construction of \prunegraftalign\ (\algoref{prunegraftalign}, lines 1--13), which returns the regrafted history $\history'$ together with its forward augmented proposal density $\proposal(\pathset,\pathset'\mid\history)$. For each candidate branch $b=(l,n)\in\Bprime$ we draw a split fraction $u_b\sim\uniform(0,1)$, set $\ell_{lm}=u_b\,\ell_{ln}$ and $\ell_{mx}=\ell_{jx}$, and form the candidate $\history'_b$ with forward density $q^F_b$ and importance weight
+\[
+W_b \;=\; \frac{\targetdistribution(\history'_b)}{q^F_b}.
+\]
+We select $b^\star$ with probability $W_{b^\star}/\sum_{b\in\Bprime}W_b$, then form a reference set at $\history'_{b^\star}$ to compute the acceptance probability
+\[
+A \;=\; \min\!\left(1,\;\frac{\sum_{b\in\Bprime}W_b}{\sum_{b\in\Bprime}\widetilde W_b}\right),
+\]
+where the reference weights $\widetilde W_b$ use a fresh split fraction $u'_b$ for every branch except the home branch $\canonical{ik}$, whose reference candidate is the present state $\history$ (with reverse density $q^R_{b^\star}=\proposal(\pathset_{b^\star},\pathset'_{b^\star}\mid\history'_{b^\star})$, i.e.\ the $h_2$-side of the selected move's \prunegraftalign\ Hastings ratio). The pseudocode is \algoref{gibbsspr}.
+
+\begin{algorithm}
+\caption{$\gibbsspr(i,j,x,\history,K,\params)$}
+\alglabel{gibbsspr}
+\index{\gibbsspr}
+\algrequire{A binary-tree history; a pruned subtree given by internal node $j$, its child $x$ to be pruned, and the neighbour $i$ of $j$ on the retained side; band width $K$; model parameters. As in \prunegraftalign\ the construction is root-independent.}
+\algensure{The (possibly unchanged) history.}
+\begin{algorithmic}[1]
+\State $\{k\} \gets \childrenvia{i}(j,\tree)\setminus\{x\}$ \Comment{Sibling of $x$ at $j$}
+\State $\Bprime \gets$ branches of the reduced tree formed by deleting $(j,x)$ and contracting $i\!-\!j\!-\!k$ to $(i,k)$
+\For{$b=(l,n)\in\Bprime$}
+  \State $u_b \sim \uniform(0,1)$;\quad $\ell_{lm}\gets u_b\,\ell_{ln}$;\quad $\ell_{mx}\gets\ell_{jx}$
+  \State $\history'_b,\,q^F_b \gets \pgafwd(i,j,x,l,n,\history,\ell_{lm},\ell_{mx},K,\params)$ \Comment{$q^F_b=\proposal(\pathset_b,\pathset'_b\mid\history)$}
+  \State $W_b \gets \targetdistribution(\history'_b)\,/\,q^F_b$
+\EndFor
+\State sample $b^\star\in\Bprime$ with $\prob{b^\star}=W_{b^\star}\big/\textstyle\sum_{b}W_b$
+\For{$b=(l,n)\in\Bprime$} \Comment{reference set at $\history'_{b^\star}$}
+  \If{$\canonical{ln}=\canonical{ik}$} \Comment{home branch: reference candidate is the present state}
+    \State $\widetilde W_b \gets \targetdistribution(\history)\,/\,q^R_{b^\star}$,\quad where $q^R_{b^\star}=\proposal(\pathset_{b^\star},\pathset'_{b^\star}\mid\history'_{b^\star})$
+  \Else
+    \State $u'_b\sim\uniform(0,1)$;\quad $\tilde\history_b,\,q^R_b \gets \pgafwd(\ldots,\history'_{b^\star},\ldots)$ \Comment{prune $x$ from $\history'_{b^\star}$, regraft on $b$}
+    \State $\widetilde W_b \gets \targetdistribution(\tilde\history_b)\,/\,q^R_b$
+  \EndIf
+\EndFor
+\State $A \gets \min\!\left(1,\;\textstyle\sum_{b}W_b \big/ \sum_{b}\widetilde W_b\right)$
+\\
+\Return $\history'_{b^\star}$ with probability $A$, otherwise $\history$
+\end{algorithmic}
+\end{algorithm}
+
+\paragraph{Detailed balance.}
+\gibbsspr\ is the importance-weight instance of multiple-try Metropolis \cite{LiuLiangWong2000}: with $\lambda(x,y)=1/[\proposal(x,y)\proposal(y,x)]$ the trial weight reduces to $W=\targetdistribution/\proposal$ as above. Detailed balance holds by \cite{LiuLiangWong2000}, Theorem~1. The two ingredients specific to this move are that {\em pruning is deterministic}---so the candidate set $\Bprime$, and hence the reference strata, coincide forward and reverse---and that the present state enters the reference set as the home-branch candidate. The number of prunable subtrees and the contracted length $\ell_{ij}+\ell_{jk}$ are candidate-independent and cancel. The cost is $|\Bprime|\approx 2n-3$ forward weights plus $|\Bprime|-1$ reference weights per move; the candidates are mutually independent and may be evaluated in parallel.
 
 \subsection{MCMC kernel for undirected trees}
 
