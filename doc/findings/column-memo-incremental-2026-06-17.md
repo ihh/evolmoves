@@ -59,16 +59,26 @@ including the DNA bit-identical goldens (`branch-length-migration`,
 So both halves of an alignment proposal's substitution likelihood are slashed;
 the combined per-proposal substitution-eval cost drops ~75–90% for local moves.
 
-## Honest scope
+## End-to-end MCMC timing (`column-memo-e2e.ts`, CLI move mix, banded-24)
 
-These are **substitution-likelihood-eval** speedups. Whole-MCMC wall-clock is
-diluted by the indel pair-HMM term, the proposal Forward DP, and traceback
-(per the GPU-Felsenstein finding, a 10× Felsenstein gain was ~1.2× end-to-end).
-The substitution term is a large share for protein, so the end-to-end gain should
-be real but smaller than these ratios; an end-to-end memo-on/off MCMC timing is
-the next measurement. The memo does **not** help branch-length or topology moves
-(they change the context → full recompute, no worse than today) — node-level
-partial-likelihood caching (BEAST-style) is the deferred lever for those.
+Same seeded chain, memo OFF then ON; the chains are **bit-identical** (final
+logL + total accepts match exactly), so the wall-clock delta is the pure memo
+effect on a whole chain:
+
+| n | MSA size | memo OFF | memo ON | end-to-end |
+|---|---|---|---|---|
+| 12 | large (sim draw) | 199.4 s | 165.6 s | **1.20× (17% faster)** |
+| 16 | smaller | 20.9 s | 18.4 s | **1.14× (12% faster)** |
+
+So the 5–24× per-eval substitution speedup dilutes to **~1.14–1.20× whole-chain**:
+the indel pair-HMM term, the banded proposal Forward DP, and traceback are
+untouched, and ~5/16 of the moves (treeScale/branchSlide/nni/pruneGraft) are
+branch/topology moves that change the context → full recompute. Larger
+alignments reuse more columns, so the gain grows with MSA size (consistent with
+the GPU-Felsenstein finding: a 10× Felsenstein gain was ~1.2× end-to-end). A
+real but modest whole-chain win — and free, being bit-identical. Node-level
+partial-likelihood caching (BEAST-style) is the deferred lever for the
+branch/topology moves the memo can't help.
 
 ## Files
 - `ts/cache/column-memo.ts` (new) — the memo store, context hash, LRU, telemetry.
