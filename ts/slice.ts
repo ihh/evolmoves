@@ -1,9 +1,12 @@
 /**
  * Slice sampling — univariate (SliceSample) and multi-sheet (SliceSampleMulti).
  *
- * Spec: `doc/tex/main.tex` \secref{slicesample}, \secref{slicesamplemulti}
- * (Neal 2003; the form BAli-Phy ships as `slice_sample` / `slice_sample_multi`,
- * `~/baliphy/src/mcmc/slice-sampling.cc`).  These are auxiliary-variable Gibbs
+ * Spec: `doc/tex/main.tex` \secref{slicesample}, \secref{slicesamplemulti}.
+ * Method: Neal 2003.  The multi-sheet form (StepOut / Search / climbing-shrink)
+ * is transcribed from the implementation B. D. Redelings ships in BAli-Phy
+ * (Suchard & Redelings, Bioinformatics 2006; Redelings, Bioinformatics 2021) —
+ * `~/baliphy/src/mcmc/slice-sampling.cc`, `slice_sample` / `slice_sample_multi`.
+ * These are auxiliary-variable Gibbs
  * moves that accept with probability one — tuning-free, scale-adaptive, exactly
  * invariant.  The SlideNode family (`mcmc-runner.ts`, \secref{slidenode}) builds
  * its sliced variants on `sliceSampleMulti`.
