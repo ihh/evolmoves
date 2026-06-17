@@ -59,12 +59,49 @@ had `rHat_LL≈10`, a non-converged chain — noise, not signal).
 4. The kernels themselves are **correct and DB-validated** (separate result);
    only the *mixing payoff* is smaller and less certain than first reported.
 
-## What a real answer needs (next, not done here)
+## Recovery-free measurement (2026-06-17) — the trustworthy answer
 
-- A metric that does **not** require full topology recovery — per-iteration
-  topology-jump rate / topology autocorrelation / lag-1 SPR-distance ESS — so
-  n≥16 isn't floored.
-- Much longer wall (≥1000 s/chain) and/or a gentler displacement
-  (`initPerturbationMoves` ≪ 6) if keeping `pTopoDisp`.
-- Only then revisit "make `slicedSlideNodeAlign`/`gibbsSPR` a default move."
-  For now the family stays OFF by default (`--weight-*` all 0).
+`pTopoDisp` floors at n≥16, so we added recovery-free metrics (commit, recovery
+harness): `topoChg` = fraction of consecutive samples whose topology differs;
+`rfStep` = mean RF distance per sample. Sweep: single vs gibbsSPR vs
+slicedSlideNodeAlign(reach3), F-holdout 12/16/20, R=5, nChains=2, 240s/chain.
+
+**Per-sample quality (movers win):** topoChg single 0.35/0.47/0.47 →
+gibbsSPR 0.39/0.57/0.57 / local 0.43/0.55/0.55; rfStep single 0.95/2.24/1.58 →
+gibbsSPR 1.31/3.76/2.59 / local 1.34/2.77/2.08. The realign-marginal movers
+genuinely make **better individual moves** (more topology changes, bigger jumps)
+at every scale.
+
+**Per WALL-CLOCK (baseline wins):** the movers are expensive, so samp/chain
+collapses (single 572/711/335 vs gibbsSPR 203/188/71 vs local 325/355/170).
+Topology changes per wall (topoChg × samp/chain):
+
+| n | single | gibbsSPR | local |
+|---|---|---|---|
+| 12 | 198 | 80 | 139 |
+| 16 | 332 | 108 | 193 |
+| 20 | 158 | 41 | 93 |
+
+**The cheap baseline NNI/SPR makes the most topology moves per wall at every
+scale** (total RF-distance-per-wall agrees). A higher-quality move that is 2–5×
+slower is a net loss here.
+
+**What holds:** the LOCAL reach-3 variant (#95) clearly beats full gibbsSPR per
+wall (139>80, 193>108, 93>41), and its cost penalty is *bounded* (~2× vs single,
+flat in n) while gibbsSPR's grows (2.8×→4.7×) — #95's reach-d design works as
+intended; it is the best of the realign-marginal options. But none beats the cheap
+baseline at n≤20.
+
+## Bottom line
+
+- The realign-marginal SlideNode movers improve per-move topology quality but
+  **not per-wall throughput** at n≤20; the 12-leaf ceiling's bottleneck looks more
+  like move **cost/throughput** than move **quality** (opposite to "build better
+  SPR/NNI"). The cheap baseline is hard to beat per wall.
+- The local reach-d variant is the cost-effective member and the right design
+  vs full gibbsSPR — worth keeping, not worth defaulting ON.
+- All four kernels remain correct + DB-validated; only the *mixing payoff* is the
+  negative result. Family stays OFF by default.
+- Open: would a much longer wall, or a *cheaper* realign-marginal (incremental
+  Felsenstein / cached candidate weights) change the per-wall verdict? That, not
+  more move variants, is the lever.
