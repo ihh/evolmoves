@@ -401,6 +401,12 @@ export interface RecoveryReplicate {
     rHatLogLikelihood: Real;       // NaN if numChains < 2
     rHatTruthTopoIndicator: Real;
     essLogLikelihood: Real;        // mean across chains
+    /** Recovery-FREE topology exploration (mean over displaced chains; falls back
+     *  to all chains if none displaced).  `topoChangeRate` = fraction of
+     *  consecutive samples whose topology differs; `meanRFstep` = mean RF distance
+     *  per sample step.  Unlike pTopoDisp these do NOT floor when recovery is rare. */
+    topoChangeRate: Real;
+    meanRFstep: Real;
     elapsedMs: Real;
     /** Replica-only: per-pair swap acceptance averaged across the replicate's
      *  chains.  Empty array on single-chain runs. */
@@ -442,6 +448,8 @@ interface ChainOutput {
     nSamples: number;
     llTrace: number[];
     topoIndicator: number[];
+    topoChangeRate: number;
+    meanRFstep: number;
     ess: number;
     branchSamplesAtTruthTopology: Record<string, number[]>;
     columnKeys: string[];
@@ -558,6 +566,18 @@ export async function runRecovery(config: RecoveryConfig): Promise<RecoveryResul
         const allEssLogL: Real[] = chainOutputs.map(co => co.ess);
         const nPerChain = chainOutputs.length > 0 ? chainOutputs[0].nSamples : 0;
 
+        // Recovery-free topology exploration, averaged over the displaced chains
+        // (fall back to all chains if none are displaced) — same chain subset as
+        // pTopoDisp, but a metric that does not require reaching truth.
+        const explCos = chainOutputs.filter(co => co.isDisplacedChain);
+        const explSubset = explCos.length > 0 ? explCos : chainOutputs;
+        const meanFinite = (xs: number[]) => {
+            const v = xs.filter(Number.isFinite);
+            return v.length ? v.reduce((a, b) => a + b, 0) / v.length : NaN;
+        };
+        const topoChangeRateAgg = meanFinite(explSubset.map(co => co.topoChangeRate));
+        const meanRFstepAgg = meanFinite(explSubset.map(co => co.meanRFstep));
+
         // ---- Metric (a): pooled fraction of samples matching truth. ----
         let matchTopo = 0;
         let totalSamples = 0;
@@ -670,6 +690,8 @@ export async function runRecovery(config: RecoveryConfig): Promise<RecoveryResul
             rHatLogLikelihood: rHatLL,
             rHatTruthTopoIndicator: rHatTopo,
             essLogLikelihood: meanEssLL,
+            topoChangeRate: topoChangeRateAgg,
+            meanRFstep: meanRFstepAgg,
             elapsedMs: Date.now() - repT0,
             swapStatsAvg,
             perRungAvg,

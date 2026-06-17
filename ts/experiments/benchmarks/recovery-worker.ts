@@ -260,6 +260,23 @@ async function main(): Promise<void> {
     ) === 0 ? 1 : 0);
     const ess = effectiveSampleSize(llTrace);
 
+    // Recovery-FREE topology-exploration metrics: RF distance between CONSECUTIVE
+    // samples, independent of whether the chain ever reaches truth — so they do
+    // NOT floor when recovery is rare (the n≥16 regime where pTopoDisp is useless).
+    // `topoChangeRate` = fraction of consecutive recorded samples whose unrooted
+    // topology differs; `meanRFstep` = mean RF distance traveled per sample step.
+    let topoChanges = 0, rfStepSum = 0;
+    for (let i = 1; i < samples.length; i++) {
+        const rf = robinsonFouldsDistance(
+            samples[i - 1].tree, rootNode, samples[i - 1].nodeName.nodeToName,
+            samples[i].tree, rootNode, samples[i].nodeName.nodeToName,
+        );
+        if (rf > 0) topoChanges++;
+        rfStepSum += rf;
+    }
+    const topoChangeRate = samples.length > 1 ? topoChanges / (samples.length - 1) : 0;
+    const meanRFstep = samples.length > 1 ? rfStepSum / (samples.length - 1) : 0;
+
     // Per-branch length samples *at truth topology only* (matches parent's
     // existing filtering convention).
     const branchSamplesAtTruthTopology: Record<BranchKey, number[]> = {};
@@ -287,6 +304,8 @@ async function main(): Promise<void> {
         nSamples: samples.length,
         llTrace,
         topoIndicator,
+        topoChangeRate,
+        meanRFstep,
         ess,
         branchSamplesAtTruthTopology,
         columnKeys,
