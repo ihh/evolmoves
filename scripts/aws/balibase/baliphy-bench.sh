@@ -60,7 +60,9 @@ echo "[BAli-Phy] -S lg08 (default RS07 indel)..."
 rm -rf "$OUT/$FAMILY-1"
 ( cd "$OUT" && EVOLMOVES_DISABLE_WGSL=1 timeout "$WALL" $MM bali-phy "$IN" -S lg08 --seed=1 > bp.log 2>&1 )
 BP_TREES="$OUT/$FAMILY-1/C1.trees"
-BP_N=$($MM trees-distances autocorrelation --metric topology "$BP_TREES" 2>/dev/null | head -1 >/dev/null; grep -c "tree" "$BP_TREES" 2>/dev/null || echo '?')
+# Sample count = rows in C1.log (one per logged iteration) minus its header.
+BP_LOG="$OUT/$FAMILY-1/C1.log"
+BP_N=$([ -f "$BP_LOG" ] && echo $(( $(wc -l < "$BP_LOG") - 1 )) || echo '?')
 BP_RF=$($MM trees-distances autocorrelation --metric topology "$BP_TREES" 2>/dev/null | sed -n '2p' | awk '{print $2}')
 
 # --- report ----------------------------------------------------------------
