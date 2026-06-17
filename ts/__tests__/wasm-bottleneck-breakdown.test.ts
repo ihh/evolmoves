@@ -98,10 +98,11 @@ describe('WASM bottleneck breakdown', () => {
             });
 
             // (b) felsensteinMSALogLikelihoodAsync alone (using pre-built
-            // fels), with dedup forced on vs forced off.  Dedup's
-            // production gate is "max rate-matrix block ≥ 16" (auto on
-            // for protein/codon, auto off for DNA) but we override both
-            // ways here to make the per-alphabet tradeoff visible.
+            // fels), with dedup forced on vs forced off.  Dedup's production
+            // gate is "max rate-matrix block ≥ 2" (auto on for any real
+            // alphabet, incl. DNA, since the #98 packed key made it cheap
+            // enough to pay off there too) but we override both ways here to
+            // make the per-alphabet tradeoff visible.
             const prefels = precomputeFelsensteinParams(params.sub, h.branchLength, h.tree, root);
             process.env.EVOLMOVES_FORCE_WASM_DEDUP = '1';
             delete process.env.EVOLMOVES_DISABLE_WASM_DEDUP;

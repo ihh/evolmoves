@@ -462,22 +462,29 @@ export function felsensteinMSALogProfile(
  * `gpuWorthwhile` + `SubtreeRoot === chain root` gate then lives in the
  * dispatcher.  `EVOLMOVES_DISABLE_WGSL=1` is the global kill (see gpu-policy).
  *
- * F5.10 v2 column dedup (auto-gated by alphabet block size): for
- * protein/codon alphabets on conserved-region-rich alignments,
- * hashing MSA columns to skip duplicate kernel work pays off
- * (~15–20% on protein L=16).  But the per-column FNV-1a hash +
- * canonicalisation costs ~10–20μs per column, which exceeds the
- * per-column WASM kernel work for small alphabets (DNA k=4): we
- * measured a 3.2× SLOWDOWN at DNA k=4 cols=2000.
+ * F5.10 v2 column dedup: group identical MSA columns, run the (WASM)
+ * Felsenstein kernel once per unique column, re-weight by multiplicity.
+ * The grouping is keyed by {@link columnLeafKeyPacked} — a cheap lossless
+ * byte-packed leaf-residue key (#98).
  *
- * So dedup auto-fires when the largest connected component of the
- * rate matrix is ≥ {@link DEDUP_MIN_BLOCK_SIZE}: catches protein
- * (block 20), codon (block 61), and amino-acid +Γ mixtures (block
- * 20 per class).  DNA (block 4) and DNA+Γ (block 4 per class) skip
- * dedup.  Override via `EVOLMOVES_DISABLE_WASM_DEDUP=1` or force-on
- * via `EVOLMOVES_FORCE_WASM_DEDUP=1`.
+ * The dedup originally gated to block ≥ 16 (protein/codon only) because the
+ * OLD key (per-column FNV-1a hash of a sorted {id,sym} list + tree
+ * canonicalisation, ~3–6μs/col) exceeded the per-column kernel work for small
+ * alphabets — a 3.2× slowdown at DNA k=4 was measured.  The packed key is ~6×
+ * cheaper (~0.4–1.0μs/col), far below the per-column kernel + marshalling cost
+ * even for DNA, so dedup is now a win wherever columns repeat.  Measured net
+ * eval speedups (`ts/experiments/benchmarks/column-key-bench.ts`, LG/F-holdout):
+ * protein 12–20 leaf +13…+31%; DNA 12–20 leaf +32…+58% (DNA repeats far more,
+ * being a 4-letter alphabet).  All bit-identical (`logL match`).
+ *
+ * So dedup now auto-fires for any non-degenerate alphabet (largest rate-matrix
+ * block ≥ {@link DEDUP_MIN_BLOCK_SIZE}): protein, codon, DNA, and their +Γ
+ * mixtures.  The `groups.size < msa.length` guard skips the kernel-side rewrite
+ * when no columns repeat (the only residual cost then is the cheap key build).
+ * Override via `EVOLMOVES_DISABLE_WASM_DEDUP=1` / force via
+ * `EVOLMOVES_FORCE_WASM_DEDUP=1`.
  */
-const DEDUP_MIN_BLOCK_SIZE = 16;
+const DEDUP_MIN_BLOCK_SIZE = 2;
 
 export async function felsensteinMSALogLikelihoodAsync(
     history: History,
@@ -504,11 +511,16 @@ export async function felsensteinMSALogLikelihoodAsync(
         }
     }
     if (dedupEnabled && msa.length > 1) {
-        const { canonicalizeTree, columnDataHash } = await import('../cache/canonical-hash');
-        const canon = canonicalizeTree(history.tree, root, history.nodeName?.nodeToName);
+        const { columnLeafKeyPacked } = await import('../cache/canonical-hash');
+        // Cheap lossless within-eval key (#98): a byte vector packed by raw Node
+        // id, reused across columns.  No canonicalizeTree, no FNV, no hex digest
+        // — ~6× cheaper than the old columnDataHash key, which is what had eaten
+        // most of the dedup saving (and excluded DNA entirely; see
+        // DEDUP_MIN_BLOCK_SIZE).  fels.maxNode is the largest node id.
+        const scratch = new Uint8Array(fels.maxNode + 1);
         const groups = new Map<string, { rep: MSAColumn; count: number }>();
         for (const col of msa) {
-            const key = columnDataHash(ColumnResidues(col, history.seqs), canon);
+            const key = columnLeafKeyPacked(col, history.seqs, scratch);
             const g = groups.get(key);
             if (g) { g.count++; }
             else { groups.set(key, { rep: col, count: 1 }); }

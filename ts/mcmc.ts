@@ -822,22 +822,20 @@ export function makeTKFLogLikelihood(
         }
       } else {
         const { ColumnCache } = await import('./cache/column-cache');
-        const { canonicalizeTree, columnDataHash } = await import('./cache/canonical-hash');
+        const { columnLeafKeyPacked } = await import('./cache/canonical-hash');
         const colCache = new ColumnCache<Real>(msa.length);
-        const canon = canonicalizeTree(history.tree, rootNode, history.nodeName?.nodeToName);
-        // Cache key is the column-DATA hash ONLY.  Column position in
-        // the MSA is irrelevant to Felsenstein column likelihood — only
-        // the residue pattern at each leaf matters.  Including a
-        // position-keyed `columnCoordsHash` here would over-specify
-        // and produce zero cache hits on alignments where the same
-        // residue pattern recurs at different MSA positions (the
-        // typical regime for conserved sites).
+        // Cache key is the cheap lossless leaf-residue packing (#98): column
+        // position in the MSA is irrelevant to the Felsenstein column
+        // likelihood — only the residue pattern at each leaf matters, so two
+        // columns with the same pattern (the typical regime for conserved
+        // sites) hit the cache regardless of where they sit.  ColumnResidues is
+        // built only on a miss (the DP needs it; the key does not).
+        const scratch = new Uint8Array(prefels.maxNode + 1);
         for (const col of msa) {
-          const colResidues = ColumnResidues(col, history.seqs);
-          const key = columnDataHash(colResidues, canon);
+          const key = columnLeafKeyPacked(col, history.seqs, scratch);
           let v = colCache.lookup(key);
           if (v === undefined) {
-            v = ColumnLogProb(colResidues, col, history.tree, prefels, rootNode);
+            v = ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, prefels, rootNode);
             colCache.store(key, v);
           }
           logLikelihood += invT_sub * v;
