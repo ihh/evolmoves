@@ -1456,9 +1456,18 @@ interface GibbsCandidate {
  *  of `base` not incident to `j`, PLUS the contracted home branch `(a,b)`. */
 function enumerateGibbsCandidates(
     base: History, j: Node, x: Node, neighbours: Node[], contractedNonx: [Node, Node],
+    /** Graph-distance cap from the pruned node `j` to a candidate's near endpoint
+     *  (\secref{slidenode} sliced-realign / "reach-d gibbsSPR").  `∞` = the whole
+     *  reduced tree (gibbsSPR proper, bit-identical default).  A finite reach keeps
+     *  the realign-marginal SPR LOCAL; DB is preserved because graph distance is
+     *  SYMMETRIC (`b ∈ S(e₀) ⟺ e₀ ∈ S(b)`) so the MTM `ΣW_b/ΣW̃_b` ratio over the
+     *  local set is still exact (the weight is ∝ the marginal target).  The home
+     *  (contracted) branch is distance 0 and always included. */
+    reach: number = Infinity,
 ): GibbsCandidate[] {
     const tree = base.tree;
     const reachSansX = reachableFromExcludingEdge(tree, j, makeBranchKey(j, x));
+    const depths = Number.isFinite(reach) ? bfsNodeDepths(tree, j) : null;
     const [a, b] = contractedNonx;
     const out: GibbsCandidate[] = [];
     for (const bk of tree) {
@@ -1467,6 +1476,9 @@ function enumerateGibbsCandidates(
         if (!reachSansX.has(u) || !reachSansX.has(v)) continue;
         const o = orientGibbsTarget(tree, j, x, neighbours, bk);
         if (o === null) continue;
+        // Distance from j to the near (j-reachable) endpoint l; symmetric in T',
+        // so reach-d membership is forward/reverse-consistent.
+        if (depths !== null && (depths.get(o.l) ?? Infinity) > reach) continue;
         out.push({ key: bk, ...o, l_b: base.branchLength.get(bk)!, isContracted: false });
     }
     const l_ab = base.branchLength.get(makeBranchKey(a, j))! + base.branchLength.get(makeBranchKey(j, b))!;
@@ -1544,6 +1556,11 @@ export async function gibbsSPRMove(
     bandWidth: Integer,
     priorLogProb: (h: History) => Real,
     maxProposalSeqLen: number = Infinity,
+    /** Reach-d cap on the reattachment candidate set (\secref{slidenode}); `∞` =
+     *  gibbsSPR proper.  A finite reach is the DB-exact local realign slide
+     *  (`\slicedslidenodealign`): the realign-marginal MTM restricted to a
+     *  symmetric graph-distance-d neighbourhood. */
+    reach: number = Infinity,
 ): Promise<MoveOutcome> {
     // 1. Pick the prune (j, x) — uniform internal node, uniform neighbour.  The
     //    prune-selection probability is symmetric forward/reverse (same internal
@@ -1568,7 +1585,7 @@ export async function gibbsSPRMove(
     // 2. Forward: enumerate B' and score every candidate — real TARGET branches via
     //    SplitAndAlign (pruneGraftAlignForward), the HOME/contracted branch via
     //    SplitAndAlignProb (gibbsHomeWeight, x scored where it already sits).
-    const candsF = enumerateGibbsCandidates(history, j, x, neighbours, nonx);
+    const candsF = enumerateGibbsCandidates(history, j, x, neighbours, nonx, reach);
     const fwd: { logW: Real; hPrime: History; bd: PGAForwardBreakdown | null; cand: GibbsCandidate }[] = [];
     for (const cand of candsF) {
         if (cand.isContracted) {
@@ -1622,7 +1639,7 @@ export async function gibbsSPRMove(
     if (neighboursR.length !== 3) {
         throw new Error(`gibbsSPRMove: h'_{b*} midpoint node ${j} has degree ${neighboursR.length}, expected 3`);
     }
-    const candsR = enumerateGibbsCandidates(hPrime, j, x, neighboursR, nonxR);
+    const candsR = enumerateGibbsCandidates(hPrime, j, x, neighboursR, nonxR, reach);
     const logWtildes: Real[] = [];
     let homeFound = false;
     for (const cand of candsR) {
@@ -1667,6 +1684,33 @@ export async function gibbsSPRMove(
         };
     }
     return { h_prime: history, accepted: false, proposed: hPrime, logHR: logA };
+}
+
+/**
+ * `\slicedslidenodealign` (\secref{slidenode}, #95): the realign, LOCAL member of
+ * the SlideNode family — the realign analogue of `\slicedslidenode` (#94).
+ *
+ * Per the marginal proof + independent verification
+ * (`doc/proposals/slicedslidenodealign-marginal-proof.md`), a *pure-Gibbs* realign
+ * slice does not close (marginalising the midpoint hits a state-path lift; fixing
+ * it makes the scorer MSA-dependent).  The DB-correct realisation is `gibbsSPR`'s
+ * augmented-MH (matched-reverse) MTM — which already samples reattachment ∝ the
+ * exact realign-marginal weight — restricted to a `reach`-d neighbourhood.  That
+ * restriction stays detailed-balance-exact because graph distance is SYMMETRIC
+ * (`b ∈ S(e₀) ⟺ e₀ ∈ S(b*)`) and the weight is ∝ the marginal target, so the
+ * `ΣW_b / ΣW̃_b` ratio over the LOCAL set is still exact (NOT a slice-height set,
+ * which would be asymmetric and break DB).  `reach=∞` is `gibbsSPR` proper.
+ */
+export async function slicedSlideNodeAlignMove(
+    rng: RandomNumberGenerator,
+    history: History,
+    params: TKF92Params,
+    bandWidth: Integer,
+    priorLogProb: (h: History) => Real,
+    reach: number,
+    maxProposalSeqLen: number = Infinity,
+): Promise<MoveOutcome> {
+    return gibbsSPRMove(rng, history, params, bandWidth, priorLogProb, maxProposalSeqLen, reach);
 }
 
 /** Async MCMC main loop.  Awaits the per-iteration kernel calls so
