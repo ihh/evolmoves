@@ -34,7 +34,7 @@
 import { Real, Integer } from '../mathutil';
 import { BranchLength, BranchLengthMap, BranchKey, Node, Tree, parseBranch, postorderTraversal } from '../tree';
 import { SymIndex } from '../sequence';
-import { NodeSymMap } from '../sequence';
+import { NodeSymMap, NodeSeqMap } from '../sequence';
 import { RateMatrix } from '../submat';
 
 // ============================================================================
@@ -223,6 +223,66 @@ export function columnDataHash(
         h = fnvAppendInt(h, e.sym);
     }
     return fnvDigest(h);
+}
+
+// latin1 maps bytes 0..255 to U+0000..U+00FF one-to-one, so decoding a byte
+// vector to a string is lossless and reversible — a property fromCharCode also
+// has, but TextDecoder is native and has no apply()-argument-count ceiling, so
+// it is safe for arbitrarily large trees.  Stateless for one-shot decode() of a
+// whole array, so a single shared instance is reused across all columns.
+const PACK_DECODER = new TextDecoder('latin1');
+
+/**
+ * Cheap, lossless **within-eval** column-dedup key (#98).
+ *
+ * Counterpart to {@link columnDataHash}: that function builds a canonical,
+ * cross-eval-stable FNV-1a hash — the right tool for a *persistent* cache that
+ * must hash identically across iterations regardless of `Node` numbering.  This
+ * function instead builds a raw-`Node`-id packed byte string for dedup *within a
+ * single likelihood evaluation*, where the `Node` ids are already fixed and
+ * distinct so no canonicalisation is needed.  It is ~6× cheaper to build (no
+ * per-leaf object, no sort, no FNV arithmetic, no hex digest) and skips the
+ * {@link canonicalizeTree} pass entirely.  Being a lossless packing rather than
+ * a hash, it cannot false-collide (FNV can, if rarely).
+ *
+ * Encoding: `scratch[node] = residue + 1` for every present leaf (slot 0 marks
+ * "absent/gap"); the whole `scratch` byte vector is then decoded latin1 to a
+ * string.  Because the *position* in `scratch` encodes node identity, two
+ * columns with the same leaf-residue pattern produce the same string regardless
+ * of `Map` iteration order — exactly the grouping {@link columnDataHash} gives,
+ * verified bit-identical end-to-end (`ts/experiments/benchmarks/column-key-bench.ts`).
+ *
+ * The caller owns `scratch` (a `Uint8Array` of length ≥ `maxNode + 1`) and
+ * reuses it across columns; this routine zeroes it on entry (a native memset
+ * over the small node-count vector) so each call starts clean.
+ *
+ * Internal nodes carry no entry in `seqs` (leaves only — the simulator strips
+ * internal sequences), so they are skipped, matching `ColumnResidues`.  Observed
+ * residue indices (DNA 4, protein 20, codon 61) all fit a byte after the `+1`
+ * offset; a residue ≥ 255 throws rather than silently collide.
+ *
+ * @param col      MSA column = `Map<Node, SeqPos>` (positions; only keys + the
+ *                 looked-up residue matter here).
+ * @param seqs     Per-node sequences (leaves only).
+ * @param scratch  Caller-owned reusable byte buffer, length ≥ maxNode + 1.
+ */
+export function columnLeafKeyPacked(
+    col: Map<Node, number>,
+    seqs: NodeSeqMap,
+    scratch: Uint8Array,
+): string {
+    scratch.fill(0);
+    for (const [node, pos] of col) {
+        const s = seqs.get(node);
+        if (s !== undefined && pos < s.length) {
+            const sym = s[pos];
+            if (sym >= 255) {
+                throw new Error(`columnLeafKeyPacked: residue index ${sym} ≥ 255 exceeds byte packing`);
+            }
+            scratch[node] = sym + 1;
+        }
+    }
+    return PACK_DECODER.decode(scratch);
 }
 
 /**

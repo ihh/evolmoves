@@ -4,9 +4,9 @@
  * follow-on commit).
  */
 import { Tree, BranchLength, BranchLengthMap, BranchKey, makeBranchKey, parseBranch, Node } from '../tree';
-import { NodeSymMap } from '../sequence';
+import { NodeSymMap, NodeSeqMap } from '../sequence';
 import {
-    canonicalizeTree, columnDataHash, columnCoordsHash, treeHash, paramsHash,
+    canonicalizeTree, columnDataHash, columnLeafKeyPacked, columnCoordsHash, treeHash, paramsHash,
 } from '../cache/canonical-hash';
 import { ColumnCache } from '../cache/column-cache';
 import { DenseRateMatrix, BlockyRateMatrix } from '../submat';
@@ -88,6 +88,102 @@ describe('columnDataHash', () => {
         const h = columnDataHash(new Map(), canon);
         expect(h.length).toBe(16);
         expect(h).toBe(columnDataHash(new Map(), canon));
+    });
+});
+
+describe('columnLeafKeyPacked (#98 cheap within-eval dedup key)', () => {
+    // Build (col, seqs) from a residue pattern: each present leaf sits at
+    // position 0 of a length-1 sequence holding its residue.
+    function colseq(pattern: Array<[Node, number]>): { col: Map<Node, number>; seqs: NodeSeqMap } {
+        const col = new Map<Node, number>();
+        const seqs: NodeSeqMap = new Map();
+        for (const [node, sym] of pattern) { col.set(node, 0); seqs.set(node, [sym]); }
+        return { col, seqs };
+    }
+    // Canonical signature of the partition induced by a key list (maps each
+    // distinct key to the index of its first occurrence).
+    function partitionSig(keys: string[]): string {
+        const first = new Map<string, number>();
+        return keys.map(k => { if (!first.has(k)) first.set(k, first.size); return first.get(k)!; }).join(',');
+    }
+
+    test('deterministic: identical input → identical key', () => {
+        const scratch = new Uint8Array(16);
+        const { col, seqs } = colseq([[3, 0], [4, 1], [5, 0]]);
+        expect(columnLeafKeyPacked(col, seqs, scratch)).toBe(columnLeafKeyPacked(col, seqs, scratch));
+    });
+
+    test('invariant under map iteration order (position encodes identity)', () => {
+        const scratch = new Uint8Array(16);
+        const a = colseq([[3, 0], [4, 1], [5, 2]]);
+        const b = colseq([[5, 2], [3, 0], [4, 1]]);
+        expect(columnLeafKeyPacked(a.col, a.seqs, scratch)).toBe(columnLeafKeyPacked(b.col, b.seqs, scratch));
+    });
+
+    test('different residue patterns produce different keys', () => {
+        const scratch = new Uint8Array(16);
+        const a = colseq([[3, 0], [4, 0]]);
+        const b = colseq([[3, 0], [4, 1]]);
+        expect(columnLeafKeyPacked(a.col, a.seqs, scratch)).not.toBe(columnLeafKeyPacked(b.col, b.seqs, scratch));
+    });
+
+    test('different gap patterns (node sets) produce different keys', () => {
+        const scratch = new Uint8Array(16);
+        const a = colseq([[3, 0], [4, 1]]);
+        const b = colseq([[3, 0], [5, 1]]);
+        expect(columnLeafKeyPacked(a.col, a.seqs, scratch)).not.toBe(columnLeafKeyPacked(b.col, b.seqs, scratch));
+    });
+
+    test('scratch reuse is clean: a dirty buffer gives the same key as a fresh one', () => {
+        const fresh = new Uint8Array(16);
+        const dirty = new Uint8Array(16);
+        // Pollute `dirty` with a previous column (all-set), then reuse it.
+        const prev = colseq([[3, 7], [4, 7], [5, 7], [6, 7]]);
+        columnLeafKeyPacked(prev.col, prev.seqs, dirty);
+        const { col, seqs } = colseq([[3, 0], [4, 1]]);
+        expect(columnLeafKeyPacked(col, seqs, dirty)).toBe(columnLeafKeyPacked(col, seqs, fresh));
+    });
+
+    test('internal nodes (no sequence) are skipped, matching ColumnResidues', () => {
+        const scratch = new Uint8Array(16);
+        // node 1 is internal (no entry in seqs); it must not affect the key.
+        const withInternal = colseq([[3, 0], [4, 1]]);
+        withInternal.col.set(1, 0); // present in the column but absent from seqs
+        const without = colseq([[3, 0], [4, 1]]);
+        expect(columnLeafKeyPacked(withInternal.col, withInternal.seqs, scratch))
+            .toBe(columnLeafKeyPacked(without.col, without.seqs, scratch));
+    });
+
+    test('residue index ≥ 255 throws rather than silently collide', () => {
+        const scratch = new Uint8Array(16);
+        const col = new Map<Node, number>([[3, 0]]);
+        const seqs: NodeSeqMap = new Map([[3, [255]]]);
+        expect(() => columnLeafKeyPacked(col, seqs, scratch)).toThrow(/255/);
+    });
+
+    test('induces exactly the same partition as columnDataHash (the dedup equivalence)', () => {
+        const { tree } = makeTree4();
+        const canon = canonicalizeTree(tree, 0);
+        const scratch = new Uint8Array(16);
+        const patterns: Array<Array<[Node, number]>> = [
+            [[3, 0], [4, 1], [5, 0]],
+            [[3, 0], [4, 1], [5, 0]],   // exact dup of #0
+            [[3, 0], [4, 1]],            // gap at 5
+            [[3, 0], [4, 2], [5, 0]],    // different residue at 4
+            [[5, 0], [4, 1], [3, 0]],    // reordering of #0 → same group as #0
+            [[3, 0], [4, 1], [6, 0]],    // different leaf present (5→6)
+        ];
+        const sigPacked = partitionSig(patterns.map(p => {
+            const { col, seqs } = colseq(p);
+            return columnLeafKeyPacked(col, seqs, scratch);
+        }));
+        const sigHash = partitionSig(patterns.map(p => {
+            const residues: NodeSymMap = new Map(p.map(([n, s]) => [n, s]));
+            return columnDataHash(residues, canon);
+        }));
+        expect(sigPacked).toBe(sigHash);
+        // sanity: #0,#1,#4 share a group; #2,#3,#5 are each distinct
+        expect(sigPacked).toBe('0,0,1,2,0,3');
     });
 });
 
