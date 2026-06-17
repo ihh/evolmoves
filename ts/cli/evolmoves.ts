@@ -294,6 +294,7 @@ program.command('mcmc', { isDefault: true })
     .option('--trace <file>', 'Write per-iteration trace to TSV file')
     .option('--samples <file>', 'Write thinned post-burn-in sampled histories as a multi-record Stockholm trace (the posterior trace consumed by consensus-alignment / consensus-tree / posterior-predictive)')
     .option('--manifest <file>', 'Write a JSON run-manifest (CLI options + git SHA + tool version) suitable for `evolmoves rerun`')
+    .option('--diagnostics-json <file>', 'Write a machine-readable per-move observability profile (acceptance + wall + ESJD + topology RF-jump per move type, with per-second rates) for the BAli-Phy-bar benchmark harness')
 
     // MCMC parameters
     .option('-n, --iterations <n>', 'Number of MCMC iterations', '1000')
@@ -791,15 +792,47 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 ['branchSlide', 'Branch sliding'],
                 ['sliceBranch', 'SliceBranch (slice branch length)'],
             ];
+            // BAli-Phy-bar observability: combine acceptance with per-move wall,
+            // ESJD (Σ Δlog-target²) and topology RF-jump, surfacing per-second
+            // rates — RF/s is the per-move topology-mixing efficiency.
+            const _wallMap = result.trace?.wallClockByMoveType ?? new Map();
+            const _obsMap = result.moveObs ?? new Map();
+            const _topoKeys = new Set(['pruneGraftAlign', 'pruneGraft', 'gibbsSPR', 'nniAlign', 'nni',
+                'slideNode', 'slideNodeAlign', 'slicedSlideNode', 'slicedSlideNodeAlign']);
+            const moveProfile: Array<Record<string, number | string>> = [];
             for (const [key, label] of moveNames) {
                 const stats = result.acceptanceCounts[key];
                 if (!stats || stats.proposed === 0) continue;
+                const w = _wallMap.get(key) ?? { sumMs: 0, count: 0 };
+                const o = _obsMap.get(key) ?? { sumEsjd: 0, sumRfJump: 0, topoChanges: 0 };
+                const sec = w.sumMs / 1000;
+                const esjdPerSec = sec > 0 ? o.sumEsjd / sec : 0;
+                const rfPerSec = sec > 0 ? o.sumRfJump / sec : 0;
                 const rate = (100 * stats.accepted / stats.proposed).toFixed(1);
                 process.stderr.write(
-                    `  ${label.padEnd(30)} ${String(stats.accepted).padStart(6)} / ${String(stats.proposed).padStart(6)}  (${rate}%)\n`
+                    `  ${label.padEnd(30)} ${String(stats.accepted).padStart(6)} / ${String(stats.proposed).padStart(6)}  (${rate}%)` +
+                    `  esjd/s=${esjdPerSec.toFixed(2)}` +
+                    (_topoKeys.has(key) ? `  RF/s=${rfPerSec.toFixed(3)} (${o.topoChanges} topo-Δ)` : '') + '\n'
                 );
+                moveProfile.push({
+                    type: key, proposed: stats.proposed, accepted: stats.accepted,
+                    acceptRate: stats.accepted / stats.proposed, totalMs: w.sumMs,
+                    acceptsPerSec: sec > 0 ? stats.accepted / sec : 0,
+                    sumEsjd: o.sumEsjd, esjdPerSec, topoChanges: o.topoChanges,
+                    sumRfJump: o.sumRfJump, rfJumpPerSec: rfPerSec,
+                });
             }
             process.stderr.write('\n');
+            if (opts.diagnosticsJson) {
+                const _finalLL = result.logLikelihoods[result.logLikelihoods.length - 1];
+                fs.writeFileSync(opts.diagnosticsJson, JSON.stringify({
+                    samples: result.logLikelihoodThinned.length,
+                    iterations: result.logLikelihoods.length,
+                    finalLogLikelihood: Number.isFinite(_finalLL) ? _finalLL : null,
+                    stopReason: result.stoppedReason,
+                    moves: moveProfile,
+                }, null, 2));
+            }
             // #71: when auto-weighting ran, show how the kernel re-balanced its
             // proposal budget (initial → final, normalised to %).
             if (adaptMoveWeights && result.finalMoveWeights && result.finalMoveWeights.size > 0) {
