@@ -22,7 +22,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, isValidHistory, parseTreeAndMSA } from '../history';
 import { Node, Tree, BranchKey, makeBranchKey, parseBranch } from '../tree';
 import { PruneGraft } from '../mcmc';
-import { distanceWeightedAttachmentProposal, slideNodeMove, slicedSlideNodeMove } from '../mcmc-runner';
+import { distanceWeightedAttachmentProposal, slideNodeMove, slicedSlideNodeMove, slicedSlideNodeAlignMove } from '../mcmc-runner';
 import { mersenneTwisterRNG } from '../rng';
 
 const dna: Alphabet = ['A', 'C', 'G', 'T'];
@@ -214,5 +214,17 @@ describe('slideNodeMove — smoke', () => {
             topos.add([...h.tree].sort().join(';'));
         }
         expect(topos.size).toBeGreaterThan(1);             // the slide actually moves x
+    });
+
+    it('SlicedSlideNodeAlign (reach-d realign MTM) runs and yields valid histories', async () => {
+        let h = balancedFixture();
+        const rng = mersenneTwisterRNG(202);
+        let moved = 0;
+        for (let t = 0; t < 60; t++) {
+            const o = await slicedSlideNodeAlignMove(rng, h, params, Infinity, flatPrior, /*reach*/ 2);
+            expect(isValidHistory(o.h_prime)).toBe(true);
+            if (o.accepted) { moved++; h = o.h_prime; }
+        }
+        expect(moved).toBeGreaterThan(0);                  // local realign slide accepts
     });
 });
