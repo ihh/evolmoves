@@ -249,6 +249,15 @@ export interface RecoveryConfig {
      *  as `maxInternalSeqLenRatio`.  Forwarded to each chain's runner.
      *  See `MCMCConfig.maxBranchLength`. */
     maxBranchLength?: number;
+    /** SlideNode-family tunables (\secref{slidenode}); forwarded to each chain's
+     *  runner.  `slideReach` is the graph-distance cap of the local candidate set
+     *  (∞ = gibbsSPR for the realign-marginal MTM); the rest are the slice
+     *  hyperparameters.  See `MCMCConfig.slide*`/`slice*`. */
+    slideReach?: number;
+    slideDecay?: number;
+    sliceWidth?: number;
+    sliceSteps?: number;
+    numSliceSamples?: number;
     /** Substitution alphabet.  Defaults to 'dna' (K80 with `lambda`, `mu`,
      *  `r` for indels).  Setting 'protein' loads the LG matrix from
      *  `ts/__tests__/__data__/lg.json` and uses it with the same TKF92
