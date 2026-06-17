@@ -107,7 +107,7 @@ const configs: { label: string; cfg: RecoveryConfig }[] = [
     console.log(`# topology-mixing comparison — fixture ${fixtureName} (n=${fx.nLeaves}, treeHeight ${fx.treeHeight}, L~${fx.meanLeafLen}), ` +
         `equal wall ${maxSec}s/chain, ${nChains} displaced chains, ladder [${ladder.map(t => t.toFixed(2)).join(', ')}]`);
     const rows: string[] = [];
-    rows.push(['config', 'pTopoDisp', 'rHatTopo', 'essLL', 'samp/chain', 'swapAcc', 'truthMeanL'].join('\t'));
+    rows.push(['config', 'pTopoDisp', 'topoChg', 'rfStep', 'rHatTopo', 'essLL', 'samp/chain', 'swapAcc'].join('\t'));
     // CONFIGS env (comma-sep cfg.name, e.g. "single,replicaAL") selects a subset;
     // else first nConfigs.  Names: single, replicaSO, replicaAL, replicaALW.
     const selectedConfigs = process.env.CONFIGS
@@ -121,6 +121,8 @@ const configs: { label: string; cfg: RecoveryConfig }[] = [
             const meanOf = (xs: number[]) => { const v = xs.filter(Number.isFinite); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : NaN; };
             const fmt = (x: number) => Number.isFinite(x) ? x.toFixed(3) : 'n/a';
             const pTopo = meanOf(reps.map(r => r.pTruthTopologyDisplaced));
+            const tcr = meanOf(reps.map(r => r.topoChangeRate));
+            const rfStep = meanOf(reps.map(r => r.meanRFstep));
             const rHat = meanOf(reps.map(r => r.rHatTruthTopoIndicator));
             const ess = meanOf(reps.map(r => r.essLogLikelihood));
             const samp = meanOf(reps.map(r => r.nPostBurnInSamplesPerChain ?? NaN));
@@ -128,7 +130,7 @@ const configs: { label: string; cfg: RecoveryConfig }[] = [
             const swap = (last.swapStatsAvg && last.swapStatsAvg.length > 0)
                 ? last.swapStatsAvg.map(s => `${s.pair}↔${s.pair + 1}:${(100 * s.meanRate).toFixed(0)}%`).join(' ')
                 : '-';
-            rows.push([label, fmt(pTopo), fmt(rHat), ess.toFixed(1), samp.toFixed(0), swap].join('\t'));
+            rows.push([label, fmt(pTopo), fmt(tcr), fmt(rfStep), fmt(rHat), ess.toFixed(1), samp.toFixed(0), swap].join('\t'));
         } catch (e) {
             rows.push([label, 'ERR', (e as Error).message.slice(0, 50)].join('\t'));
         }
