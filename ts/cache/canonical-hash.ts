@@ -359,6 +359,41 @@ export function treeHash(
     return fnvDigest(h);
 }
 
+/**
+ * Like {@link treeHash} but hashes the RAW `Node` ids directly — no
+ * {@link canonicalizeTree} pass.  Used by the cross-eval column memo (#35),
+ * whose context key is only ever compared WITHIN a single chain run, where the
+ * `Node` numbering is stable; the canonical (name-stable, cross-run-portable)
+ * ids `treeHash` provides are unnecessary there and cost an O(N) adjacency +
+ * post-order build per evaluation.
+ *
+ * Bit-exact in branch lengths (`fnvAppendF64`).  Branches hash as ordered
+ * `(min(u,v), max(u,v), lengthBits)` triples sorted for iteration-order
+ * independence, so the digest is a pure function of (topology, branch-length
+ * bits).  A different `'rawtree:'` salt keeps it from colliding with
+ * `treeHash`'s `'tree:'`-salted digest space.
+ */
+export function rawTreeHash(
+    tree: Tree,
+    branchLengths: BranchLengthMap,
+): string {
+    const triples: { p: number; c: number; l: BranchLength }[] = [];
+    for (const bk of tree) {
+        const [u, v] = parseBranch(bk);
+        triples.push({ p: Math.min(u, v), c: Math.max(u, v), l: branchLengths.get(bk) ?? 0 });
+    }
+    triples.sort((a, b) => a.p - b.p || a.c - b.c);
+    let h = fnvInit();
+    h = fnvAppendString(h, 'rawtree:');
+    h = fnvAppendInt(h, triples.length);
+    for (const t of triples) {
+        h = fnvAppendInt(h, t.p);
+        h = fnvAppendInt(h, t.c);
+        h = fnvAppendF64(h, t.l);
+    }
+    return fnvDigest(h);
+}
+
 // ============================================================================
 // Parameter hash
 // ============================================================================
