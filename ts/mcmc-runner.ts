@@ -28,7 +28,13 @@ import { ComposeSmideStatePaths } from './smide';
 import { MSA } from './msa';
 import { TKF92Params, TKF92_SLOT_SPECS, tkf92ParamsFromState } from './tkf';
 import { branchLengthsStateSlot } from './tree-state';
-import { lugsailESS, vatsKnudsonRHat, autoBurnIn, alignmentTraceESS } from './diagnostics';
+import { lugsailESS, vatsKnudsonRHat, autoBurnIn, alignmentTraceESS, robinsonFouldsDistance } from './diagnostics';
+
+/** Move types that can change the tree topology (RF-jump is attributed to these). */
+const TOPOLOGY_MOVES: ReadonlySet<string> = new Set([
+    'pruneGraftAlign', 'pruneGraft', 'gibbsSPR', 'nniAlign', 'nni',
+    'slideNode', 'slideNodeAlign', 'slicedSlideNode', 'slicedSlideNodeAlign',
+]);
 
 /**
  * F3.2 Stage C helper: take a (possibly undefined) proposedExtra from a
@@ -800,6 +806,26 @@ export interface MoveWallStats {
     count: number;
 }
 
+/**
+ * Per-move observability (the BAli-Phy-bar instrumentation).  Combined with the
+ * per-move acceptance counts and {@link MoveWallStats} this gives, for every move
+ * type: how often it fires, how often it accepts, how much wall it costs, how far
+ * it moves the chain in log-target (ESJD), and — for topology moves — how much
+ * topology it actually changes (Robinson-Foulds).  The derived headline is
+ * `sumRfJump / totalWall` = topology-change-per-second, the per-move mixing
+ * efficiency we benchmark against BAli-Phy.
+ */
+export interface MoveObsStats {
+    /** Σ (Δlog-target)² over all PROPOSALS (rejected → contributes 0; a true
+     *  expected-squared-jump numerator).  Model-free "how much it moves the chain". */
+    sumEsjd: number;
+    /** Σ Robinson-Foulds distance between pre- and post-move trees, over ACCEPTED
+     *  topology moves only (0 for non-topology moves and rejects). */
+    sumRfJump: number;
+    /** Number of accepts that actually changed the topology (RF > 0). */
+    topoChanges: number;
+}
+
 /** Named move-weight map (sync-API parity); same shape as MCMCConfig.moveWeights. */
 export type MCMCMoveWeights = MCMCConfig['moveWeights'];
 
@@ -853,6 +879,9 @@ export interface MCMCResult {
      *  when no term provides operators.  Use alongside `acceptanceCounts.termOperator`
      *  (the lumped total) to spot a single stuck operator in a multi-op term. */
     termOpAcceptanceCounts: Map<string, { accepted: number; proposed: number }>;
+    /** Per-move observability (ESJD + topology RF-jump); see {@link MoveObsStats}.
+     *  Populated by single-chain `runMCMC`; omitted by aggregate constructors. */
+    moveObs?: Map<string, MoveObsStats>;
     /** Per-iteration log Hastings ratios (for trace plots). */
     logHRs: Real[];
     /** Per-iteration log likelihoods (for trace plots). */
@@ -1861,13 +1890,17 @@ export async function runMCMC(
     let currentPrior = priorLogProb(current);
     const recordPerIter = config.recordPerIter ?? false;
     const recordSampled = config.recordSampledHistories ?? !(config.skipSampledHistoriesStorage ?? false);
+    const moveTypeKeys = ['alignSubtree', 'alignBranch', 'alignNode', 'alignBranchFull', 'alignNodeFull',
+        'pruneGraftAlign', 'pruneGraft', 'gibbsSPR',
+        'nniAlign', 'nni', 'treeScale', 'branchSlide',
+        'sliceBranch', 'slideNode', 'slideNodeAlign', 'slicedSlideNode', 'slicedSlideNodeAlign',
+        'termOperator'] as const;
     const wallByMove = new Map<string, MoveWallStats>(
-        (['alignSubtree', 'alignBranch', 'alignNode', 'alignBranchFull', 'alignNodeFull',
-          'pruneGraftAlign', 'pruneGraft', 'gibbsSPR',
-          'nniAlign', 'nni', 'treeScale', 'branchSlide',
-          'sliceBranch', 'slideNode', 'slideNodeAlign', 'slicedSlideNode', 'slicedSlideNodeAlign',
-          'termOperator'] as const)
-            .map((k) => [k, { sumMs: 0, sumMsSq: 0, count: 0 }]),
+        moveTypeKeys.map((k) => [k, { sumMs: 0, sumMsSq: 0, count: 0 }]),
+    );
+    // BAli-Phy-bar observability: ESJD + topology RF-jump per move type.
+    const moveObs = new Map<string, MoveObsStats>(
+        moveTypeKeys.map((k) => [k, { sumEsjd: 0, sumRfJump: 0, topoChanges: 0 }]),
     );
     const thinning = config.thinning ?? 1;
     if (thinning < 1) throw new Error(`thinning must be >= 1; got ${thinning}`);
@@ -1897,6 +1930,7 @@ export async function runMCMC(
             termOperator: { accepted: 0, proposed: 0 },
         },
         termOpAcceptanceCounts: new Map(),
+        moveObs,
         logHRs: [],
         logLikelihoods: [],
         logPriors: [],
@@ -2398,6 +2432,20 @@ export async function runMCMC(
 
         if (outcome.logHR !== undefined) result.logHRs.push(outcome.logHR);
         if (outcome.accepted) {
+            // Observability: topology displacement (RF) for accepted topology
+            // moves, attributed to the move type.  Computed pre-reassignment
+            // (`current` is still the old tree).  Skips when names are absent
+            // (RF matches leaves by name); root choice is RF-invariant.
+            if (TOPOLOGY_MOVES.has(moveType) && current.nodeName && outcome.h_prime.nodeName) {
+                const r1 = GetTreeNodes(current.tree).values().next().value as Node;
+                const r2 = GetTreeNodes(outcome.h_prime.tree).values().next().value as Node;
+                const rf = robinsonFouldsDistance(
+                    current.tree, r1, current.nodeName.nodeToName,
+                    outcome.h_prime.tree, r2, outcome.h_prime.nodeName.nodeToName);
+                const _mo = moveObs.get(moveType)!;
+                _mo.sumRfJump += rf;
+                if (rf > 0) _mo.topoChanges += 1;
+            }
             current = outcome.h_prime;
             // F5.5 Stage 2: adopt the term-hook's patched extra-state, IF the
             // move returned one (only PG/PGA + term-ops do today, and only
@@ -2437,6 +2485,13 @@ export async function runMCMC(
             const dT = (currentLL + currentPrior) - _targetBefore;
             mwEsjd.set(moveType, mwEsjd.get(moveType)! + dT * dT);
             mwProp.set(moveType, mwProp.get(moveType)! + 1);
+        }
+        // Always-on observability ESJD (independent of --adapt-weights): Σ
+        // (Δlog-target)² over every proposal of this move (rejects contribute 0).
+        {
+            const _dT = (currentLL + currentPrior) - _targetBefore;
+            const _mo = moveObs.get(moveType);
+            if (_mo !== undefined) _mo.sumEsjd += _dT * _dT;
         }
         result.logLikelihoods.push(currentLL);
         result.logPriors.push(currentPrior);
