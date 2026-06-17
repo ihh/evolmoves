@@ -145,6 +145,12 @@ export const FIXTURES: Record<string, Fixture> = {
     'F-hard':    { label: 'F-hard',    lambda: 0.475, mu: 0.5, r: 0.92, treeHeight: 2.0, nLeaves: 4,  maxBranchLength: 20, meanLeafLen: 249 },
     'F-big':     { label: 'F-big',     lambda: 0.475, mu: 0.5, r: 0.90, treeHeight: 1.0, nLeaves: 8,  maxBranchLength: 10, meanLeafLen: 174 },
     'F-holdout': { label: 'F-holdout', lambda: 0.475, mu: 0.5, r: 0.90, treeHeight: 1.0, nLeaves: 12, maxBranchLength: 10, meanLeafLen: 174 },
+    // Larger-n extensions of F-holdout (same treeHeight-1.0 calibration as F-std/
+    // F-big/F-holdout — meanLeafLen is treeHeight-driven, so unchanged by nLeaves;
+    // more leaves = more branches, where reach-d local SPR's cost edge over full
+    // gibbsSPR should widen).  doc/findings/slidenode-mixing-2026-06-16.md.
+    'F-holdout16': { label: 'F-holdout16', lambda: 0.475, mu: 0.5, r: 0.90, treeHeight: 1.0, nLeaves: 16, maxBranchLength: 10, meanLeafLen: 174 },
+    'F-holdout20': { label: 'F-holdout20', lambda: 0.475, mu: 0.5, r: 0.90, treeHeight: 1.0, nLeaves: 20, maxBranchLength: 10, meanLeafLen: 174 },
 };
 
 // ----------------------------------------------------------------------------
