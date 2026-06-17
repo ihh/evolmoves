@@ -74,10 +74,30 @@ const mwGibbsTopo: MCMCMoveWeights = {
     gibbsSpr: 2, treeScale: 2, branchSlide: 3,
 };
 
+// SlideNode-family move mixes (\secref{slidenode}).  `*Add` keeps the baseline
+// topology moves and ADDS the new local mover; `*Topo` makes the new mover the
+// SOLE topology mover (drops the single-shot SPRA/SPR/NNIA/NNI).  Alignment +
+// branch-length moves are unchanged so the comparison isolates the topology kernel.
+const mwSlideNodeAlignAdd: MCMCMoveWeights = { ...moveWeights, slideNodeAlign: 2 };
+const mwSlicedSlideAlignAdd: MCMCMoveWeights = { ...moveWeights, slicedSlideNodeAlign: 2 };
+const mwSlicedSlideAlignTopo: MCMCMoveWeights = {
+    alignSubtree: 5, alignBranch: 3, alignNode: 3,
+    pruneGraftAlign: 0, pruneGraft: 0, nniAlign: 0, nni: 0,
+    slicedSlideNodeAlign: 2, treeScale: 2, branchSlide: 3,
+};
+const mwSlicedSlideAdd: MCMCMoveWeights = { ...moveWeights, slicedSlideNode: 2 };
+// reach-d locality for the SlideNode family (12-leaf T' has ~21 branches; reach 3
+// is a genuine local ball, vs reach=∞ which makes slicedSlideNodeAlign == gibbsSPR).
+const localReach = { slideReach: 3, slideDecay: 0.5 };
+
 const configs: { label: string; cfg: RecoveryConfig }[] = [
     { label: 'single', cfg: { ...base(), name: 'single' } },
     { label: 'single+gibbsSPR(added)', cfg: { ...base(), name: 'gSPRadd', moveWeights: mwGibbsAdd } },
     { label: 'single+gibbsSPR(sole topo mover)', cfg: { ...base(), name: 'gSPRtopo', moveWeights: mwGibbsTopo } },
+    { label: 'single+slideNodeAlign(local,added)', cfg: { ...base(), ...localReach, name: 'slideNAadd', moveWeights: mwSlideNodeAlignAdd } },
+    { label: 'single+slicedSlideNodeAlign(reach3,added)', cfg: { ...base(), ...localReach, name: 'sSlideNAadd', moveWeights: mwSlicedSlideAlignAdd } },
+    { label: 'single+slicedSlideNodeAlign(reach3,sole topo)', cfg: { ...base(), ...localReach, name: 'sSlideNAtopo', moveWeights: mwSlicedSlideAlignTopo } },
+    { label: 'single+slicedSlideNode(fixed-MSA,added)', cfg: { ...base(), ...localReach, name: 'sSlideNadd', moveWeights: mwSlicedSlideAdd } },
     { label: 'replica(sub-only)', cfg: { ...base(), name: 'replicaSO', temperatures: subOnly, swapInterval: 20 } },
     { label: 'replica+adaptLadder(model-wide,indel0.3)', cfg: { ...base(), name: 'replicaAL', temperatures: [...ladder], swapInterval: 20, adaptLadder: true, ladderAdaptInterval: 4, indelTemperFraction: 0.3, ladderAdaptGainFloor: ladderGainFloor } },
     { label: 'replica+adaptLadder+adaptWeights', cfg: { ...base(), name: 'replicaALW', temperatures: [...ladder], swapInterval: 20, adaptLadder: true, ladderAdaptInterval: 4, adaptMoveWeights: true, indelTemperFraction: 0.3 } },
