@@ -781,10 +781,15 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 ['pruneGraftAlign', 'SPRA (prune-regraft+align)'],
                 ['pruneGraft', 'SPR (prune-regraft)'],
                 ['gibbsSPR', 'GibbsSPR (multi-try regraft)'],
+                ['slideNode', 'SlideNode (local prune-graft)'],
+                ['slideNodeAlign', 'SlideNodeAlign (local prune-graft+align)'],
+                ['slicedSlideNode', 'SlicedSlideNode (fixed-MSA Gibbs slide)'],
+                ['slicedSlideNodeAlign', 'SlicedSlideNodeAlign (reach-d gibbsSPR)'],
                 ['nniAlign', 'NNIA (NNI+align)'],
                 ['nni', 'NNI'],
                 ['treeScale', 'Tree scaling'],
                 ['branchSlide', 'Branch sliding'],
+                ['sliceBranch', 'SliceBranch (slice branch length)'],
             ];
             for (const [key, label] of moveNames) {
                 const stats = result.acceptanceCounts[key];
