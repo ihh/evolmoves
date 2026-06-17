@@ -420,6 +420,11 @@ export type MoveType =
     | 'nni'
     | 'treeScale'
     | 'branchSlide'
+    | 'sliceBranch'
+    | 'slideNode'
+    | 'slideNodeAlign'
+    | 'slicedSlideNode'
+    | 'slicedSlideNodeAlign'
     /** F5.5 Stage 2B — a term-provided Operator picked from `term.operators[]`.
      *  Per-operator detail is recorded in `MCMCResult.termOpAcceptanceCounts`
      *  (keyed by `${termName}.${opName}`); this lumped tag is what wall-clock
@@ -565,7 +570,31 @@ export interface MCMCConfig {
         treeScale?: number;
         /** Branch-sliding.  Default 0. */
         branchSlide?: number;
+        /** SliceBranch (\secref{slicesample}) — Gibbs slice-sample one branch
+         *  length in log-space.  Default 0. */
+        sliceBranch?: number;
+        /** SlideNode (\secref{slidenode}) — PruneGraft under a distance-weighted
+         *  attachment proposal (local, fixed-MSA, single MH).  Default 0. */
+        slideNode?: number;
+        /** SlideNodeAlign — PruneGraftAlign under the distance-weighted proposal
+         *  (local realign, single MH).  Default 0. */
+        slideNodeAlign?: number;
+        /** SlicedSlideNode — fixed-MSA Gibbs slide (SliceSampleMulti).  Default 0. */
+        slicedSlideNode?: number;
+        /** SlicedSlideNodeAlign — reach-d gibbsSPR (local realign-marginal MTM).
+         *  Default 0. */
+        slicedSlideNodeAlign?: number;
     };
+    /** SlideNode-family tunables (\secref{slidenode}).  `slideReach` is the
+     *  graph-distance cap of the local attachment set; `slideDecay` the geometric
+     *  weight per extra edge (1 = uniform within reach) for the single-MH
+     *  variants; `sliceWidth`/`sliceSteps`/`numSliceSamples` are the slice
+     *  hyperparameters for the sliced variants and SliceBranch. */
+    slideReach?: number;
+    slideDecay?: number;
+    sliceWidth?: number;
+    sliceSteps?: number;
+    numSliceSamples?: number;
     /** #71 — auto-adjusting kernel (move-mix) weights.  When true, the
      *  built-in move weights are periodically re-tuned toward the moves
      *  that produce the largest expected squared jump in log-target
@@ -813,6 +842,11 @@ export interface MCMCResult {
         nni: { accepted: number; proposed: number };
         treeScale: { accepted: number; proposed: number };
         branchSlide: { accepted: number; proposed: number };
+        sliceBranch: { accepted: number; proposed: number };
+        slideNode: { accepted: number; proposed: number };
+        slideNodeAlign: { accepted: number; proposed: number };
+        slicedSlideNode: { accepted: number; proposed: number };
+        slicedSlideNodeAlign: { accepted: number; proposed: number };
     };
     /** F5.5 Stage 2B — per-term-operator acceptance counts, keyed by
      *  `${termName}.${opName}` (the operator's stable identifier).  Empty
@@ -1830,7 +1864,9 @@ export async function runMCMC(
     const wallByMove = new Map<string, MoveWallStats>(
         (['alignSubtree', 'alignBranch', 'alignNode', 'alignBranchFull', 'alignNodeFull',
           'pruneGraftAlign', 'pruneGraft', 'gibbsSPR',
-          'nniAlign', 'nni', 'treeScale', 'branchSlide', 'termOperator'] as const)
+          'nniAlign', 'nni', 'treeScale', 'branchSlide',
+          'sliceBranch', 'slideNode', 'slideNodeAlign', 'slicedSlideNode', 'slicedSlideNodeAlign',
+          'termOperator'] as const)
             .map((k) => [k, { sumMs: 0, sumMsSq: 0, count: 0 }]),
     );
     const thinning = config.thinning ?? 1;
@@ -1853,6 +1889,11 @@ export async function runMCMC(
             nni: { accepted: 0, proposed: 0 },
             treeScale: { accepted: 0, proposed: 0 },
             branchSlide: { accepted: 0, proposed: 0 },
+            sliceBranch: { accepted: 0, proposed: 0 },
+            slideNode: { accepted: 0, proposed: 0 },
+            slideNodeAlign: { accepted: 0, proposed: 0 },
+            slicedSlideNode: { accepted: 0, proposed: 0 },
+            slicedSlideNodeAlign: { accepted: 0, proposed: 0 },
             termOperator: { accepted: 0, proposed: 0 },
         },
         termOpAcceptanceCounts: new Map(),
@@ -1896,6 +1937,17 @@ export async function runMCMC(
     let wNNI = config.moveWeights.nni ?? 0;
     let wTS = config.moveWeights.treeScale ?? 0;
     let wBS = config.moveWeights.branchSlide ?? 0;
+    let wSB = config.moveWeights.sliceBranch ?? 0;
+    let wSN = config.moveWeights.slideNode ?? 0;
+    let wSNA = config.moveWeights.slideNodeAlign ?? 0;
+    let wSSN = config.moveWeights.slicedSlideNode ?? 0;
+    let wSSNA = config.moveWeights.slicedSlideNodeAlign ?? 0;
+    // SlideNode-family tunables (\secref{slidenode}).
+    const slideReach = config.slideReach ?? Infinity;
+    const slideDecay = config.slideDecay ?? 1;
+    const sliceWidth = config.sliceWidth ?? 1;
+    const sliceSteps = config.sliceSteps ?? 10;
+    const numSliceSamples = config.numSliceSamples ?? 128;
     // F5.5 Stage 2B — flatten term-provided operators into the move pool.
     // Each operator (e.g. `mvSkylineNeSlide`, a Dirichlet-on-exchangeabilities
     // proposal) carries an optional `weight` field (default 1); we sum these
@@ -1926,7 +1978,7 @@ export async function runMCMC(
     // #71: `let` so the periodic re-tune can keep it consistent with the
     // rewritten weight scalars (the active-builtin total is held constant, so
     // this only ever drifts by float-rounding — recomputed defensively).
-    let totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wGSPR + wNNIA + wNNI + wTS + wBS + wTermOps;
+    let totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wGSPR + wNNIA + wNNI + wTS + wBS + wSB + wSN + wSNA + wSSN + wSSNA + wTermOps;
     if (totalWeight <= 0) {
         throw new Error('runMCMC: at least one move weight must be > 0');
     }
@@ -1949,6 +2001,8 @@ export async function runMCMC(
         ['alignBranchFull', wABF], ['alignNodeFull', wANF],
         ['pruneGraftAlign', wPGA], ['pruneGraft', wPG], ['gibbsSPR', wGSPR],
         ['nniAlign', wNNIA], ['nni', wNNI], ['treeScale', wTS], ['branchSlide', wBS],
+        ['sliceBranch', wSB], ['slideNode', wSN], ['slideNodeAlign', wSNA],
+        ['slicedSlideNode', wSSN], ['slicedSlideNodeAlign', wSSNA],
     ];
     const mwActive: MoveType[] = mwInitial.filter(([, w]) => w > 0).map(([m]) => m);
     const mwCur = new Map<MoveType, number>(mwInitial.filter(([, w]) => w > 0));
@@ -2019,6 +2073,11 @@ export async function runMCMC(
         acc += wNNI;  if (u < acc) return { kind: 'builtin', type: 'nni' };
         acc += wTS;   if (u < acc) return { kind: 'builtin', type: 'treeScale' };
         acc += wBS;   if (u < acc) return { kind: 'builtin', type: 'branchSlide' };
+        acc += wSB;   if (u < acc) return { kind: 'builtin', type: 'sliceBranch' };
+        acc += wSN;   if (u < acc) return { kind: 'builtin', type: 'slideNode' };
+        acc += wSNA;  if (u < acc) return { kind: 'builtin', type: 'slideNodeAlign' };
+        acc += wSSN;  if (u < acc) return { kind: 'builtin', type: 'slicedSlideNode' };
+        acc += wSSNA; if (u < acc) return { kind: 'builtin', type: 'slicedSlideNodeAlign' };
         // F5.5 Stage 2B — term-provided operator.  Cumulative pass through
         // termOps in declaration order; numerical rounding at the tail end
         // safely falls into the last termOp (or branchSlide if termOps is
@@ -2222,6 +2281,32 @@ export async function runMCMC(
             // MTM acceptance as logHR; the runner applies it like PGA.
             outcome = await gibbsSPRMove(
                 rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
+            );
+        } else if (moveType === 'sliceBranch') {
+            // \slicebranch — Gibbs slice-sample one branch length (\secref{slicesample}).
+            outcome = sliceBranchMove(
+                rng, current, iterParams, priorLogProb, sliceWidth, sliceSteps, currentExtra,
+            );
+        } else if (moveType === 'slideNode') {
+            // PruneGraft under the distance-weighted (local) attachment proposal.
+            outcome = await slideNodeMove(
+                rng, current, iterParams, config.bandWidth, false, priorLogProb,
+                { reach: slideReach, decay: slideDecay }, terms, currentExtra, proposalSeqCap,
+            );
+        } else if (moveType === 'slideNodeAlign') {
+            outcome = await slideNodeMove(
+                rng, current, iterParams, config.bandWidth, true, priorLogProb,
+                { reach: slideReach, decay: slideDecay }, terms, currentExtra, proposalSeqCap,
+            );
+        } else if (moveType === 'slicedSlideNode') {
+            // Fixed-MSA Gibbs slide (SliceSampleMulti); pure Gibbs, no Forward.
+            outcome = slicedSlideNodeMove(
+                rng, current, iterParams, priorLogProb, sliceWidth, sliceSteps, numSliceSamples, currentExtra,
+            );
+        } else if (moveType === 'slicedSlideNodeAlign') {
+            // Reach-d gibbsSPR — local realign-marginal MTM (\secref{slidenode}).
+            outcome = await slicedSlideNodeAlignMove(
+                rng, current, iterParams, config.bandWidth, priorLogProb, slideReach, proposalSeqCap,
             );
         } else if (moveType === 'nniAlign') {
             outcome = await tryPruneGraftMove(
@@ -2492,7 +2577,12 @@ export async function runMCMC(
                 wNNI = mwCur.get('nni') ?? wNNI;
                 wTS = mwCur.get('treeScale') ?? wTS;
                 wBS = mwCur.get('branchSlide') ?? wBS;
-                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wGSPR + wNNIA + wNNI + wTS + wBS + wTermOps;
+                wSB = mwCur.get('sliceBranch') ?? wSB;
+                wSN = mwCur.get('slideNode') ?? wSN;
+                wSNA = mwCur.get('slideNodeAlign') ?? wSNA;
+                wSSN = mwCur.get('slicedSlideNode') ?? wSSN;
+                wSSNA = mwCur.get('slicedSlideNodeAlign') ?? wSSNA;
+                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wGSPR + wNNIA + wNNI + wTS + wBS + wSB + wSN + wSNA + wSSN + wSSNA + wTermOps;
             }
             // Reset the window every interval (even on a dead/zero window) so
             // stale counts don't leak into the next regime.

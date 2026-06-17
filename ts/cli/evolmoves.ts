@@ -332,6 +332,16 @@ program.command('mcmc', { isDefault: true })
     .option('--weight-nni <w>', 'Weight for NNI (topology-only) moves', '2')
     .option('--weight-scale <w>', 'Weight for tree-scaling moves', '2')
     .option('--weight-slide <w>', 'Weight for branch-sliding moves', '3')
+    .option('--weight-slice-branch <w>', 'Weight for SliceBranch moves — Gibbs slice-sample one branch length in log-space. Default 0 (off)', '0')
+    .option('--weight-slide-node <w>', 'Weight for SlideNode moves — local (distance-weighted) fixed-MSA prune-graft, single MH. Default 0 (off)', '0')
+    .option('--weight-slide-node-align <w>', 'Weight for SlideNodeAlign moves — local realign prune-graft-align, single MH. Default 0 (off)', '0')
+    .option('--weight-sliced-slide-node <w>', 'Weight for SlicedSlideNode moves — fixed-MSA Gibbs slide (SliceSampleMulti), no Forward. Default 0 (off)', '0')
+    .option('--weight-sliced-slide-node-align <w>', 'Weight for SlicedSlideNodeAlign moves — local realign-marginal MTM (reach-d gibbsSPR). Default 0 (off)', '0')
+    .option('--slide-reach <d>', 'SlideNode-family graph-distance reach for the local candidate set (Infinity = whole tree). Default Infinity', 'Infinity')
+    .option('--slide-decay <r>', 'SlideNode/SlideNodeAlign distance decay per extra edge (1 = uniform within reach)', '1')
+    .option('--slice-width <w>', 'Slice initial width (SliceBranch / sliced variants)', '1')
+    .option('--slice-steps <m>', 'Slice step-out cap (SliceBranch / sliced variants)', '10')
+    .option('--num-slice-samples <n>', 'Slice evaluation cap for SlicedSlideNode (SliceSampleMulti)', '128')
     .option('--adapt-weights', 'Auto-tune the move-mix weights during the run: periodically re-weight the built-in moves toward those producing the largest expected squared jump in log-target (ESJD), via diminishing adaptation (stays ergodic, no freeze). Only moves with a positive --weight-* are adapted; an ergodicity floor keeps each ≥10% of its equal share. Works with or without --replica.')
     .option('--adapt-weights-interval <n>', 'Iterations between move-weight re-tunings (with --adapt-weights)', '200')
     .option('--adapt-weights-gain <g>', 'Initial diminishing-adaptation gain for move-weight re-tuning (with --adapt-weights)', '0.4')
@@ -414,6 +424,11 @@ async function executeMcmcRun(opts: any): Promise<void> {
             nni: parseFloat(opts.weightNni),
             treeScale: parseFloat(opts.weightScale),
             branchSlide: parseFloat(opts.weightSlide),
+            sliceBranch: parseFloat(opts.weightSliceBranch),
+            slideNode: parseFloat(opts.weightSlideNode),
+            slideNodeAlign: parseFloat(opts.weightSlideNodeAlign),
+            slicedSlideNode: parseFloat(opts.weightSlicedSlideNode),
+            slicedSlideNodeAlign: parseFloat(opts.weightSlicedSlideNodeAlign),
         };
 
         const expansionProb = parseFloat(opts.expansionProb);
@@ -552,6 +567,11 @@ async function executeMcmcRun(opts: any): Promise<void> {
             numIterations: iterations,
             params,
             moveWeights,
+            slideReach: parseFloat(opts.slideReach),
+            slideDecay: parseFloat(opts.slideDecay),
+            sliceWidth: parseFloat(opts.sliceWidth),
+            sliceSteps: parseInt(opts.sliceSteps, 10),
+            numSliceSamples: parseInt(opts.numSliceSamples, 10),
             adaptMoveWeights,
             moveWeightAdaptInterval,
             moveWeightAdaptGain,
@@ -1520,6 +1540,16 @@ program.command('marginal-likelihood')
     .option('--weight-spr <w>', 'Weight for SPR moves', '1')
     .option('--weight-scale <w>', 'Weight for tree-scaling moves', '2')
     .option('--weight-slide <w>', 'Weight for branch-sliding moves', '3')
+    .option('--weight-slice-branch <w>', 'Weight for SliceBranch moves — Gibbs slice-sample one branch length in log-space. Default 0 (off)', '0')
+    .option('--weight-slide-node <w>', 'Weight for SlideNode moves — local (distance-weighted) fixed-MSA prune-graft, single MH. Default 0 (off)', '0')
+    .option('--weight-slide-node-align <w>', 'Weight for SlideNodeAlign moves — local realign prune-graft-align, single MH. Default 0 (off)', '0')
+    .option('--weight-sliced-slide-node <w>', 'Weight for SlicedSlideNode moves — fixed-MSA Gibbs slide (SliceSampleMulti), no Forward. Default 0 (off)', '0')
+    .option('--weight-sliced-slide-node-align <w>', 'Weight for SlicedSlideNodeAlign moves — local realign-marginal MTM (reach-d gibbsSPR). Default 0 (off)', '0')
+    .option('--slide-reach <d>', 'SlideNode-family graph-distance reach for the local candidate set (Infinity = whole tree). Default Infinity', 'Infinity')
+    .option('--slide-decay <r>', 'SlideNode/SlideNodeAlign distance decay per extra edge (1 = uniform within reach)', '1')
+    .option('--slice-width <w>', 'Slice initial width (SliceBranch / sliced variants)', '1')
+    .option('--slice-steps <m>', 'Slice step-out cap (SliceBranch / sliced variants)', '10')
+    .option('--num-slice-samples <n>', 'Slice evaluation cap for SlicedSlideNode (SliceSampleMulti)', '128')
     .option('--band-width <k>', 'Band width for alignment envelopes (Infinity = full)', 'Infinity')
     .option('--expansion-prob <p>', 'Subtree expansion probability for SampleSubtree', '0.5')
     .option('--scale-bound <a>', 'Log-scaling factor bound A for tree-scaling move', '0.1')
@@ -1586,7 +1616,17 @@ program.command('marginal-likelihood')
                 gibbsSpr: parseFloat(opts.weightGibbsSpr),
                 treeScale: parseFloat(opts.weightScale),
                 branchSlide: parseFloat(opts.weightSlide),
+                sliceBranch: parseFloat(opts.weightSliceBranch),
+                slideNode: parseFloat(opts.weightSlideNode),
+                slideNodeAlign: parseFloat(opts.weightSlideNodeAlign),
+                slicedSlideNode: parseFloat(opts.weightSlicedSlideNode),
+                slicedSlideNodeAlign: parseFloat(opts.weightSlicedSlideNodeAlign),
             },
+            slideReach: parseFloat(opts.slideReach),
+            slideDecay: parseFloat(opts.slideDecay),
+            sliceWidth: parseFloat(opts.sliceWidth),
+            sliceSteps: parseInt(opts.sliceSteps, 10),
+            numSliceSamples: parseInt(opts.numSliceSamples, 10),
             subtreeExpansionProb: expansionProb,
             bandWidth,
             logScaleBound: scaleBound,

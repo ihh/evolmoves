@@ -81,8 +81,9 @@ function emptyAcceptanceCounts(): AcceptanceCounts {
     const z = () => ({ accepted: 0, proposed: 0 });
     return {
         alignSubtree: z(), alignBranch: z(), alignNode: z(), alignBranchFull: z(),
-        alignNodeFull: z(), pruneGraftAlign: z(), pruneGraft: z(), nniAlign: z(),
+        alignNodeFull: z(), pruneGraftAlign: z(), pruneGraft: z(), gibbsSPR: z(), nniAlign: z(),
         termOperator: z(), nni: z(), treeScale: z(), branchSlide: z(),
+        sliceBranch: z(), slideNode: z(), slideNodeAlign: z(), slicedSlideNode: z(), slicedSlideNodeAlign: z(),
     };
 }
 
