@@ -147,7 +147,14 @@ export function felsensteinMSALogLikelihood(
     msa: MSAColumn[],
     fels: PrecomputedFelsensteinParams,
     columnMultipliers?: number[],
+    // #35 cross-eval column memo.  When provided, `repKeys[c]` is the residue
+    // key of `msa[c]`: a column already present in `memoInner` skips the kernel
+    // and reuses the stored (untempered) value; newly-computed values are
+    // written back.  When omitted, this is byte-identical to before.
+    memoInner?: Map<string, number>,
+    repKeys?: string[],
 ): Real {
+    const useMemo = memoInner !== undefined && repKeys !== undefined;
     if (!wasmAvailable()) {
         recordTier('felsenstein', 'ts');
         // TS fallback path: bit-identical to makeTKFLogLikelihood.
@@ -155,7 +162,15 @@ export function felsensteinMSALogLikelihood(
         for (let i = 0; i < msa.length; i++) {
             const col = msa[i];
             const m = columnMultipliers ? columnMultipliers[i] : 1;
-            logL += m * ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, fels, root);
+            let v: number;
+            if (useMemo) {
+                const cached = memoInner!.get(repKeys![i]);
+                if (cached !== undefined) v = cached;
+                else { v = ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, fels, root); memoInner!.set(repKeys![i], v); }
+            } else {
+                v = ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, fels, root);
+            }
+            logL += m * v;
         }
         return logL;
     }
@@ -224,27 +239,39 @@ export function felsensteinMSALogLikelihood(
         for (const c of ch) childrenFlat[cur++] = c;
     }
 
-    // Per-column data
+    // Per-column data.  `selCols` are the columns the kernel must actually
+    // compute: with a memo, only the columns whose residueKey is NOT already
+    // stored; without a memo, every column (identity → byte-identical path).
     const nCols = msa.length;
+    let selCols: number[];
+    if (useMemo) {
+        selCols = [];
+        for (let c = 0; c < nCols; c++) if (!memoInner!.has(repKeys![c])) selCols.push(c);
+    } else {
+        selCols = new Array(nCols);
+        for (let c = 0; c < nCols; c++) selCols[c] = c;
+    }
+    const nSel = selCols.length;
+
     // MSAColumn = Map<Node, SeqPos>; we only want the node keys (matches
     // ts/msa.ts:ColumnNodes(col)).
-    const colNodesPerCol: number[][] = msa.map((col) => Array.from(col.keys()));
-    const colResiduesPerCol: Array<Array<[Node, number]>> = msa.map((col) => {
-        const r = ColumnResidues(col, history.seqs);
+    const colNodesPerCol: number[][] = selCols.map((c) => Array.from(msa[c].keys()));
+    const colResiduesPerCol: Array<Array<[Node, number]>> = selCols.map((c) => {
+        const r = ColumnResidues(msa[c], history.seqs);
         return Array.from(r.entries());
     });
-    const columnOffsets = new Uint32Array(nCols + 1);
-    const leafObsOffsets = new Uint32Array(nCols + 1);
+    const columnOffsets = new Uint32Array(nSel + 1);
+    const leafObsOffsets = new Uint32Array(nSel + 1);
     let nodesTotal = 0;
     let leafObsTotal = 0;
-    for (let c = 0; c < nCols; c++) {
-        columnOffsets[c] = nodesTotal;
-        leafObsOffsets[c] = leafObsTotal;
-        nodesTotal += colNodesPerCol[c].length;
-        leafObsTotal += colResiduesPerCol[c].length;
+    for (let i = 0; i < nSel; i++) {
+        columnOffsets[i] = nodesTotal;
+        leafObsOffsets[i] = leafObsTotal;
+        nodesTotal += colNodesPerCol[i].length;
+        leafObsTotal += colResiduesPerCol[i].length;
     }
-    columnOffsets[nCols] = nodesTotal;
-    leafObsOffsets[nCols] = leafObsTotal;
+    columnOffsets[nSel] = nodesTotal;
+    leafObsOffsets[nSel] = leafObsTotal;
 
     const colNodesFlat = new Uint32Array(nodesTotal);
     colNodesFlat.fill(0);
@@ -252,12 +279,12 @@ export function felsensteinMSALogLikelihood(
     leafNodesFlat.fill(0);
     const leafObsFlat = new Uint8Array(leafObsTotal);
     leafObsFlat.fill(0);
-    const colSubtreeRoots = new Uint32Array(nCols);
+    const colSubtreeRoots = new Uint32Array(nSel);
     colSubtreeRoots.fill(0);
     let np = 0, lp = 0;
-    for (let c = 0; c < nCols; c++) {
-        for (const n of colNodesPerCol[c]) colNodesFlat[np++] = n;
-        for (const [n, s] of colResiduesPerCol[c]) {
+    for (let i = 0; i < nSel; i++) {
+        for (const n of colNodesPerCol[i]) colNodesFlat[np++] = n;
+        for (const [n, s] of colResiduesPerCol[i]) {
             leafNodesFlat[lp] = n;
             leafObsFlat[lp] = s;
             lp++;
@@ -266,36 +293,63 @@ export function felsensteinMSALogLikelihood(
         // not at the chain's nominal root — necessary when an MSA
         // column doesn't include the root (see SubtreeRoot in
         // ts/tree.ts and ColumnLogProfile in ts/felsenstein.ts).
-        colSubtreeRoots[c] = SubtreeRoot(ColumnNodes(msa[c]), root, history.tree);
+        colSubtreeRoots[i] = SubtreeRoot(ColumnNodes(msa[selCols[i]]), root, history.tree);
     }
 
 
     const obsTable = obsExpansionTableCSR(rateMatrix);
-    const out = mod.felsenstein_batch_columns_log_prob(
-        logPi,
-        logBranchMatrices,
-        postorder,
-        nChildren,
-        childrenFlat,
-        columnOffsets,
-        colNodesFlat,
-        leafObsOffsets,
-        leafNodesFlat,
-        leafObsFlat,
-        colSubtreeRoots,
-        obsTable.offsets,
-        obsTable.flat,
-        alphabetSize,
-        blockSize,
-        nNodes,
-        nCols,
-    );
+    // Skip the kernel call entirely when every column is a memo hit (nSel===0).
+    const out: Float64Array | number[] = nSel > 0
+        ? mod.felsenstein_batch_columns_log_prob(
+            logPi,
+            logBranchMatrices,
+            postorder,
+            nChildren,
+            childrenFlat,
+            columnOffsets,
+            colNodesFlat,
+            leafObsOffsets,
+            leafNodesFlat,
+            leafObsFlat,
+            colSubtreeRoots,
+            obsTable.offsets,
+            obsTable.flat,
+            alphabetSize,
+            blockSize,
+            nNodes,
+            nSel,
+        )
+        : [];
 
     let logL = 0;
-    if (columnMultipliers) {
-        for (let c = 0; c < nCols; c++) logL += columnMultipliers[c] * out[c];
+    if (useMemo) {
+        // Scatter kernel results back to their columns + store in the memo, then
+        // fill the rest from the memo, then reduce in column order.  The value
+        // for a memo HIT equals the f64 the kernel would have returned (stored
+        // verbatim, deterministic kernel), so this is byte-identical to the
+        // all-miss (no-memo) reduction.
+        const value = new Float64Array(nCols);
+        const computed = new Uint8Array(nCols);
+        for (let i = 0; i < nSel; i++) {
+            const c = selCols[i];
+            value[c] = out[i];
+            computed[c] = 1;
+            memoInner!.set(repKeys![c], out[i]);
+        }
+        for (let c = 0; c < nCols; c++) {
+            if (!computed[c]) value[c] = memoInner!.get(repKeys![c])!;
+        }
+        if (columnMultipliers) {
+            for (let c = 0; c < nCols; c++) logL += columnMultipliers[c] * value[c];
+        } else {
+            for (let c = 0; c < nCols; c++) logL += value[c];
+        }
     } else {
-        for (let c = 0; c < nCols; c++) logL += out[c];
+        if (columnMultipliers) {
+            for (let c = 0; c < nCols; c++) logL += columnMultipliers[c] * out[c];
+        } else {
+            for (let c = 0; c < nCols; c++) logL += out[c];
+        }
     }
     return logL;
 }
@@ -495,6 +549,11 @@ export async function felsensteinMSALogLikelihoodAsync(
 ): Promise<Real> {
     let kernelMsa: MSAColumn[] = msa;
     let kernelMultipliers: number[] | undefined = undefined;
+    // #35 cross-eval column memo: residue keys of the kernel columns + the
+    // context's value memo.  Resolved only on the (default) WASM/TS path; the
+    // WGSL path reduces on-device and is left untouched.
+    let kernelRepKeys: string[] | undefined = undefined;
+    let memoInner: Map<string, number> | undefined = undefined;
     const env = typeof process !== 'undefined' ? process.env : {} as NodeJS.ProcessEnv;
     let dedupEnabled = false;
     if (env.EVOLMOVES_DISABLE_WASM_DEDUP !== '1') {
@@ -510,6 +569,9 @@ export async function felsensteinMSALogLikelihoodAsync(
             dedupEnabled = maxBlock >= DEDUP_MIN_BLOCK_SIZE;
         }
     }
+    // The memo rides on the dedup grouping (it needs the per-rep residue keys),
+    // so it is active only when dedup is.  Default ON; EVOLMOVES_DISABLE_COLUMN_MEMO=1 off.
+    const memoActive = dedupEnabled && env.EVOLMOVES_DISABLE_COLUMN_MEMO !== '1';
     if (dedupEnabled && msa.length > 1) {
         const { columnLeafKeyPacked } = await import('../cache/canonical-hash');
         // Cheap lossless within-eval key (#98): a byte vector packed by raw Node
@@ -525,12 +587,30 @@ export async function felsensteinMSALogLikelihoodAsync(
             if (g) { g.count++; }
             else { groups.set(key, { rep: col, count: 1 }); }
         }
-        if (groups.size < msa.length) {
+        // Use the grouped reps when the memo is on (cross-eval reuse needs the
+        // per-rep keys even with NO within-eval duplicates) OR when there ARE
+        // within-eval duplicates (the original dedup win).
+        if (memoActive || groups.size < msa.length) {
             const reps: MSAColumn[] = [];
             const mults: number[] = [];
-            for (const g of groups.values()) { reps.push(g.rep); mults.push(g.count); }
+            const keys: string[] = [];
+            for (const [key, g] of groups) { reps.push(g.rep); mults.push(g.count); keys.push(key); }
             kernelMsa = reps;
             kernelMultipliers = mults;
+            if (memoActive) {
+                const { columnMemoInner, columnMemoContextHashFor, recordColumnMemoHit, recordColumnMemoMiss } = await import('../cache/column-memo');
+                memoInner = columnMemoInner(columnMemoContextHashFor(rateMatrix, history.tree, history.branchLength, root));
+                kernelRepKeys = keys;
+                // Telemetry (tests/benchmarks): count hits/misses at lookup time,
+                // before the kernel call populates the memo.  Accurate on the
+                // WASM/TS path (the only place the memo is consulted); WGSL, if it
+                // fires, bypasses the memo and these counts over-report — but tests
+                // force WGSL off.
+                let h = 0;
+                for (const k of keys) if (memoInner.has(k)) h += 1;
+                recordColumnMemoHit(h);
+                recordColumnMemoMiss(keys.length - h);
+            }
         }
     }
 
@@ -545,7 +625,12 @@ export async function felsensteinMSALogLikelihoodAsync(
             }
         }
     }
-    return felsensteinMSALogLikelihood(history, rateMatrix, root, kernelMsa, fels, kernelMultipliers);
+    const result = felsensteinMSALogLikelihood(history, rateMatrix, root, kernelMsa, fels, kernelMultipliers, memoInner, kernelRepKeys);
+    if (memoInner !== undefined) {
+        const { boundColumnMemo } = await import('../cache/column-memo');
+        boundColumnMemo(memoInner);
+    }
+    return result;
 }
 
 /** Async variant of `felsensteinMSALogProfile`. */
