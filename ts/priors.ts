@@ -351,6 +351,19 @@ export interface LogTargetTerm {
     /** Constraints this term requires the tree state to maintain. */
     requiredConstraints: Partial<TreeConstraints>;
 
+    /** F3 (\secref{calibration}): set `true` when this term is a rate–time
+     *  calibration source for a Mode-2 (time-tree) chain — i.e. it pins the
+     *  rate or the time scale that sequence likelihood alone leaves
+     *  unidentified.  The three term-borne sources of the calibration mandate
+     *  are a node-age (MRCA) prior, a prior on the overall clock rate, and an
+     *  informative tree prior whose parameters fix the height scale (the
+     *  constant-size coalescent qualifies; tip dates are the fourth source and
+     *  are data, not a term).  The start-of-run validator
+     *  {@link import('./tree-state').validateCalibrationMandate} rejects a
+     *  Mode-2 chain carrying none of the four.  Omitted / `false` ⇒ the term
+     *  does not calibrate (e.g. a plain substitution-parameter prior). */
+    providesTimeCalibration?: boolean;
+
     /** Draw initial values for this term's own slots from the prior.
      *  Called once per SBC replicate.  Returns a map keyed by slot
      *  name, with values matching the declared `stateSchema` kinds. */

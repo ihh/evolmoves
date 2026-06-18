@@ -101,6 +101,10 @@ export function constantCoalescentTerm(opts: { neHyperRate?: Real } = {}): LogTa
         name: 'constantCoalescent',
         stateSchema: [{ slotName: 'coalescent.Ne', kind: 'RealArray' }],
         requiredConstraints: {},
+        // The constant-size coalescent's exp(-S/Ne) term ties the genealogy
+        // height to Ne (proper hyperprior) -> it fixes the time scale, so it is
+        // a self-contained Mode-2 calibration source (\secref{calibration} (4)).
+        providesTimeCalibration: true,
         logProb: (state: ChainState): Real => {
             const neSlot = state.extra.get('coalescent.Ne');
             if (neSlot === undefined) throw new Error('constantCoalescent: coalescent.Ne slot absent');
