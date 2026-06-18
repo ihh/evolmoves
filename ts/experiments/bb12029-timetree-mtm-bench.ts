@@ -41,11 +41,18 @@ import { extendedObservedAlphabet, decodeResidue } from '../iupac';
 
 const STK = process.argv[2] ?? `${process.env.HOME}/baliphy/exp/ourtrace/BB12029.samples.stk`;
 const SECONDS = Number(process.argv[3] ?? 90);
-const BAND = Number(process.argv[4] ?? 40);
+// FULL ENVELOPE by default (bandWidth = Infinity).  A banded envelope confines the
+// realignment DP to a diagonal around the CURRENT alignment, so on a divergent
+// alignment the new topology's alignment lies outside the band and the move can't
+// reach it → manufactured freeze ([[no-band-for-hard-alignments]], [[baliphy-topology-mixing]]).
+// The arg is kept only as an explicit override for near-certain alignments.
+const BAND = process.argv[4] && process.argv[4] !== 'inf' ? Number(process.argv[4]) : Infinity;
 const THIN = Number(process.argv[5] ?? 20);
 
 const lg = JSON.parse(fs.readFileSync('ts/__tests__/__data__/lg.json', 'utf8'));
-const params: TKF92Params = { sub: denseRateMatrixFromJSON(lg), indel: { lambda: 0.02, mu: 0.022, r: 0.5 } };
+// Match the warm-init / ourtrace generation params (evolmoves CLI defaults, per
+// branchlen-spr-diagnostic.ts) so the foreign-start burn-in is short.
+const params: TKF92Params = { sub: denseRateMatrixFromJSON(lg), indel: { lambda: 0.01, mu: 0.011, r: 0.5 } };
 const ALPHABET = (lg.alphabet as string).split('');
 const ext = extendedObservedAlphabet(ALPHABET);
 const decodeChar = (c: string) => decodeResidue(c, ext, 'lenient');
@@ -114,7 +121,7 @@ function toMode2(h: History, root: Node) {
     return { extra, M, sigma, Ne };
 }
 
-interface MixStats { label: string; iters: number; topoAcc: string; samples: number; uniqueTopos: number; lag1RF: number; meanRawRF: number; }
+interface MixStats { label: string; iters: number; topoAcc: string; samples: number; uniqueTopos: number; lag1RF: number; meanRawRF: number; logL0: number; logL1: number; }
 
 async function runChain(label: string, h0: History, mode2Extra: Map<string, StateSlot> | undefined,
     priorTerms: any[], moveWeights: any, seed: number): Promise<MixStats> {
@@ -135,13 +142,20 @@ async function runChain(label: string, h0: History, mode2Extra: Map<string, Stat
     console.error(`  [${label}] move counts: ${nz} | termOps=${[...res.termOpAcceptanceCounts].map(([k, v]) => `${k}=${v.accepted}/${v.proposed}`).join(' ')}`);
     const topoKeys = ['timeValidSlideMtm', 'gibbsSPR', 'spraPendantMtm', 'pruneGraftAlign', 'nni'];
     let ta = 0, tp = 0; for (const k of topoKeys) { const c = (acc as any)[k]; if (c) { ta += c.accepted; tp += c.proposed; } }
-    const uniq = new Set(sigs.map(s => [...s].sort().join(';'))).size;
-    let rfSum = 0, n = 0; for (let i = 1; i < sigs.length; i++) { rfSum += symDiff(sigs[i - 1], sigs[i]); n++; }
+    // Post-hoc burn-in: discard the first 40% of thinned samples (the chain re-
+    // equilibrates from a foreign-param start) for the lag-1-RF / unique-topology
+    // mixing summary; topology ACCEPT counts are reported over the whole run.
+    const burn = Math.floor(sigs.length * 0.4);
+    const post = sigs.slice(burn);
+    const uniq = new Set(post.map(s => [...s].sort().join(';'))).size;
+    let rfSum = 0, n = 0; for (let i = 1; i < post.length; i++) { rfSum += symDiff(post[i - 1], post[i]); n++; }
     const NLEAF = [...GetTreeNodes(h0.tree)].filter(x => degree(x, h0.tree) <= 1).length;
     const maxRF = 2 * (NLEAF - 3);
     const meanRawRF = n > 0 ? rfSum / n : 0;
-    return { label, iters: res.logLikelihoods.length, topoAcc: `${ta}/${tp}`, samples: sigs.length,
-        uniqueTopos: uniq, lag1RF: meanRawRF / maxRF, meanRawRF };
+    const ll = res.logLikelihoods;
+    return { label, iters: ll.length, topoAcc: `${ta}/${tp}`, samples: post.length,
+        uniqueTopos: uniq, lag1RF: meanRawRF / maxRF, meanRawRF,
+        logL0: ll.length ? ll[0] : NaN, logL1: ll.length ? ll[ll.length - 1] : NaN };
 }
 
 (async () => {
@@ -160,21 +174,27 @@ async function runChain(label: string, h0: History, mode2Extra: Map<string, Stat
     console.log(`# ${NLEAF} leaves, seqLen[${Math.min(...Ls)}..${Math.max(...Ls)}], band=${BAND}, ${SECONDS}s/chain, thin=${THIN} | Mode-2: Ne=${Ne.toFixed(3)} UCLN(M=${M.toFixed(3)},σ=${sigma.toFixed(3)}) BLconv-err=${maxBLerr.toExponential(1)}`);
     if (maxBLerr > 1e-6) { console.error(`FATAL: Mode-2 conversion not length-preserving (${maxBLerr}).`); process.exit(3); }
 
-    // Mode-1 baseline: alignment Gibbs + the best Mode-1 topology MTMs + BL relax.
-    const mode1 = await runChain('Mode-1 (gibbsSPR+spraPendantMtm)', H0, undefined,
+    // Mode-1 baseline: ALL Mode-1 moves — alignment (alignBranch/alignNode/
+    // alignSubtree) + topology (gibbsSPR, spraPendantMtm, NNI, PGA) + BL relax
+    // (branchSlide, treeScale).  (pruneGraftAlign/pruneGraft are read WITHOUT a
+    // `?? 0` default in the runner, so they must be passed explicitly or totalWeight
+    // goes NaN and selectMove falls through to the last move.)
+    const mode1 = await runChain('Mode-1 (full move set)', H0, undefined,
         [exponentialBranchLengthPrior(1 / 0.5)],
-        // pruneGraftAlign/pruneGraft have NO `?? 0` default in the runner — omitting
-        // them makes totalWeight NaN and selectMove falls through to the last move.
-        { alignSubtree: 3, pruneGraftAlign: 0, pruneGraft: 0, gibbsSpr: 2, spraPendantMtm: 2, branchSlide: 1, pendantTries: 4 }, 20260618);
-    // Mode-2: alignment Gibbs + time-valid slide MTM + time/rate moves.
+        { alignBranch: 2, alignNode: 2, alignSubtree: 2, pruneGraftAlign: 1, pruneGraft: 0,
+          gibbsSpr: 3, spraPendantMtm: 3, nni: 1, branchSlide: 1, treeScale: 1, pendantTries: 4 }, 20260618);
+    // Mode-2: ALL Mode-2-compatible moves — alignment (same as Mode-1) + the time-
+    // valid slide MTM (the Mode-2 topology move) + the time/rate term-ops (the Mode-2
+    // BL relaxation; Mode-1 branchSlide/treeScale/PGA are EXCLUDED — they set branch
+    // lengths the Mode-1 way, which conflicts with the derived times×rates).
     const mode2 = await runChain('Mode-2 (timeValidSlideMtm)', { ...H0, branchLength: derived }, extra,
         [constantCoalescentTermFixedNe(Ne), uclnClockTerm({ logMean: M, logSd: sigma }),
          timeTreeMovesTerm({ logScaleBound: 0.5 }), timeTreeRateMovesTerm({ logScaleBound: 0.5 })],
-        { alignSubtree: 3, pruneGraftAlign: 0, pruneGraft: 0, timeValidSlideMtm: 4 }, 20260618);
+        { alignBranch: 2, alignNode: 2, alignSubtree: 2, pruneGraftAlign: 0, pruneGraft: 0, timeValidSlideMtm: 6 }, 20260618);
 
-    console.log(`\n${'chain'.padEnd(34)} ${'iters'.padStart(7)} ${'topoAcc'.padStart(11)} ${'samp'.padStart(5)} ${'uniqTopo'.padStart(8)} ${'lag1RF'.padStart(7)} ${'rawRF'.padStart(6)}`);
+    console.log(`\n${'chain'.padEnd(28)} ${'iters'.padStart(6)} ${'topoAcc'.padStart(10)} ${'uniqTopo'.padStart(8)} ${'lag1RF'.padStart(7)} ${'rawRF'.padStart(6)} ${'logL: start→end'.padStart(22)}`);
     for (const s of [mode1, mode2])
-        console.log(`${s.label.padEnd(34)} ${String(s.iters).padStart(7)} ${s.topoAcc.padStart(11)} ${String(s.samples).padStart(5)} ${String(s.uniqueTopos).padStart(8)} ${s.lag1RF.toFixed(3).padStart(7)} ${s.meanRawRF.toFixed(2).padStart(6)}`);
+        console.log(`${s.label.padEnd(28)} ${String(s.iters).padStart(6)} ${s.topoAcc.padStart(10)} ${String(s.uniqueTopos).padStart(8)} ${s.lag1RF.toFixed(3).padStart(7)} ${s.meanRawRF.toFixed(2).padStart(6)} ${(s.logL0.toFixed(0) + '→' + s.logL1.toFixed(0)).padStart(22)}`);
     // bali-phy bar, computed directly from ~/baliphy/exp/BB12029-1/C1.trees with the
     // SAME bipartition-symmetric-difference metric (/tmp/baliphy_bar.py): 555 trees,
     // 33 unique topologies, raw lag-1 RF ≈ 0.47 (normalised 0.026), 17% of consecutive
