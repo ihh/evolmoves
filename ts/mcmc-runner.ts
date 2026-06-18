@@ -27,7 +27,7 @@ import { sliceSample, sliceSampleMulti, SliceSheet } from './slice';
 import { ComposeSmideStatePaths } from './smide';
 import { MSA } from './msa';
 import { TKF92Params, TKF92_SLOT_SPECS, tkf92ParamsFromState } from './tkf';
-import { branchLengthsStateSlot } from './tree-state';
+import { branchLengthsStateSlot, validateTreeStateMode, validateCalibrationMandate } from './tree-state';
 import { lugsailESS, vatsKnudsonRHat, autoBurnIn, alignmentTraceESS, robinsonFouldsDistance } from './diagnostics';
 
 /** Move types that can change the tree topology (RF-jump is attributed to these). */
@@ -2009,8 +2009,28 @@ export async function runMCMC(
     // Catches the order-dependence footgun the old `paramsOverlay` had no
     // way to detect.  Throws on violation.
     validateCanonicalSlotOwnership(terms, TKF92_SLOT_SPECS);
-    // F3.2 Stage A — populate the canonical `'tree.branchLengths'` slot
-    // from the initial history's branch lengths.  System-owned slot; not
+    // F3 (\secref{timetree}) — resolve the tree-state mode from the slots the
+    // terms / resume populated, BEFORE seeding the Mode-1 branch-length slot
+    // (which would otherwise collide with the Mode-2 slots).  Mode 1 (every
+    // chain today) returns 'mode1' and proceeds unchanged.
+    const treeMode = validateTreeStateMode(currentExtra);
+    if (treeMode === 'mode2') {
+        // Enforce the rate–time calibration mandate (\secref{calibration}).
+        validateCalibrationMandate(terms, currentExtra, initialHistory.tree);
+        // Mode-2 branch lengths are DERIVED from node times × clock rates
+        // (\eqref{eq:timetreebranchlength}); the node-time / clock moves that
+        // vary them — and the per-accept re-derivation into history.branchLength
+        // that the likelihood reads — land in F3 increment 3.  Until then a
+        // Mode-2 chain is rejected at the gate rather than run with inert times
+        // and a half-maintained Mode-1 branch-length mirror shadowing the
+        // derived lengths.  Remove this throw when increment 3 lands.
+        throw new Error(
+            'Mode-2 (time-tree) chains are not yet runnable in runMCMC: the node-time / clock moves ' +
+            'and the per-accept branch-length derivation land in F3 increment 3. The Mode-2 state ' +
+            'validators (mode resolution + calibration mandate) are wired and have already passed.');
+    }
+    // F3.2 Stage A (Mode 1) — populate the canonical `'tree.branchLengths'`
+    // slot from the initial history's branch lengths.  System-owned slot; not
     // claimed by any term.  Subsequent stages migrate operators to write
     // to this slot via extraPatch; for now the slot is a passive mirror
     // refreshed after every accepted move.

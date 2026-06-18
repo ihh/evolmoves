@@ -22,7 +22,7 @@
  * slot's lifecycle directly.  `validateCanonicalSlotOwnership` is NOT
  * applied to this slot (the validator is for term-owned slots).
  */
-import { BranchLengthMap, Tree, Node, BranchKey, makeBranchKey, GetTreeNodes, Parent } from './tree';
+import { BranchLengthMap, Tree, Node, BranchKey, makeBranchKey, GetTreeNodes, Parent, degree } from './tree';
 import { StateSlot } from './priors';
 import { Real } from './mathutil';
 
@@ -197,6 +197,51 @@ export function validateTreeStateMode(extra: Map<string, StateSlot>): 'mode1' | 
         return 'mode2';
     }
     return 'mode1';
+}
+
+/** Minimal view of a term for the calibration check: just whether it declares
+ *  itself a rate–time calibration source.  (Structural type to keep tree-state
+ *  decoupled from the full `LogTargetTerm` in priors.ts.) */
+export interface CalibrationCapableTerm {
+    providesTimeCalibration?: boolean;
+}
+
+/**
+ * F3 rate–time calibration mandate (\secref{calibration}): a Mode-2 (time-tree)
+ * chain MUST carry at least one calibration source, because aligned sequence
+ * data constrains only the products `B_n = clockRate_n * dur_n` — the rate and
+ * time axes are jointly unidentified from likelihood alone.  The four sources:
+ *   (1) tip dates — at least one leaf with a nonzero sampling age in
+ *       `tree.nodeTimes` (input data, detected structurally here);
+ *   (2) a node-age (MRCA) prior, (3) a prior on the overall clock rate, or
+ *       (4) an informative tree prior whose parameters fix the height scale —
+ *       each a `LogTargetTerm` declaring `providesTimeCalibration = true`.
+ * Throws if none of (1)–(4) is present.  Mode-1 callers should not invoke this.
+ */
+export function validateCalibrationMandate(
+    terms: ReadonlyArray<CalibrationCapableTerm>,
+    extra: Map<string, StateSlot>,
+    tree: Tree,
+): void {
+    // Source (1): tip dates — any leaf (degree <= 1) carries a nonzero age.
+    let hasTipDates = false;
+    const nodeTimes = nodeTimesFromState(extra);
+    if (nodeTimes !== undefined) {
+        for (const n of GetTreeNodes(tree)) {
+            if (degree(n, tree) <= 1) {
+                const t = nodeTimes.get(n);
+                if (t !== undefined && t > 0) { hasTipDates = true; break; }
+            }
+        }
+    }
+    // Sources (2)–(4): a term declares itself a calibration source.
+    const hasTermCalibration = terms.some(t => t.providesTimeCalibration === true);
+    if (!hasTipDates && !hasTermCalibration) {
+        throw new Error(
+            'Mode-2 (time-tree) chain lacks a rate–time calibration source (\\secref{calibration}): ' +
+            'provide tip dates (a nonzero leaf age), a node-age prior, a prior on the overall clock rate, ' +
+            'or an informative tree prior (e.g. the constant-size coalescent).');
+    }
 }
 
 /**

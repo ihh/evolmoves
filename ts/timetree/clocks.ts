@@ -80,6 +80,9 @@ export function strictClockTerm(opts: { logMean?: Real; logSd?: Real } = {}): Lo
         name: 'strictClock',
         stateSchema: [],
         requiredConstraints: {},
+        // A proper lognormal prior on the single global rate pins the rate
+        // scale -> a Mode-2 calibration source (\secref{calibration} (3)).
+        providesTimeCalibration: true,
         logProb: (state: ChainState): Real => {
             const rho = commonClockRate(state.extra);
             return lognormalLogDensity(rho, M, sigma);
