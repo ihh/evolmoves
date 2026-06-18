@@ -22,12 +22,15 @@ import {
     DeleteBranch, MergeBranches, SplitBranch, AddBranch,
 } from './history';
 import { GetPair } from './msa';
-import { GetTreeNodes, Node, parseBranch, makeBranchKey, BranchKey, Tree, degree } from './tree';
+import { GetTreeNodes, Node, parseBranch, makeBranchKey, BranchKey, Tree, degree, Parent, Children } from './tree';
 import { sliceSample, sliceSampleMulti, SliceSheet } from './slice';
 import { ComposeSmideStatePaths } from './smide';
 import { MSA } from './msa';
 import { TKF92Params, TKF92_SLOT_SPECS, tkf92ParamsFromState } from './tkf';
-import { branchLengthsStateSlot, validateTreeStateMode, validateCalibrationMandate, deriveBranchLengths } from './tree-state';
+import { branchLengthsStateSlot, validateTreeStateMode, validateCalibrationMandate, deriveBranchLengths,
+    nodeTimesFromState, clockRatesFromState, rootFromState, nodeTimesStateSlot, clockRatesStateSlot } from './tree-state';
+import { timeValidEdges, sampleTimeValidAttachment, timeValidAttachmentLogDensity } from './timetree/topology';
+import { lognormalLogDensity } from './timetree/clocks';
 import { lugsailESS, vatsKnudsonRHat, autoBurnIn, alignmentTraceESS, robinsonFouldsDistance } from './diagnostics';
 
 /** Move types that can change the tree topology (RF-jump is attributed to these). */
@@ -1316,6 +1319,161 @@ export async function slideNodeMove(
         /* nniOnly */ false, terms, currentExtra, maxProposalSeqLen,
         distanceWeightedAttachmentProposal(cfg),
     );
+}
+
+/** Standard normal via Box–Muller (consumes two rng draws). */
+function standardNormal(rng: RandomNumberGenerator): Real {
+    let u = rng(); while (u <= 0) u = rng();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rng());
+}
+
+/**
+ * Time-valid subtree-slide (Wilson–Balding, \secref{timevalidspr}) — the Mode-2
+ * topology move.  It IS `\prunegraftalign` run under a time-valid attachment
+ * proposal: the sliding node `j` (reused as the inserted node `m`) is pruned
+ * with one child `x`, the `i–j–k` path contracted to `i–k`, and `m` re-inserted
+ * on a time-valid edge `(l,n)` of the contracted tree at a fresh age `t_m`, with
+ * fresh clock rates on the created edges.  The PGA path-lift machinery
+ * (`h1,h2,p1,p2` + the likelihood ratio) is reused verbatim via
+ * {@link pruneGraftAlignForward} with the Mode-2 derived lengths; the Mode-1
+ * offset Jacobian is replaced by the valid-edge-count + height-density
+ * attachment factor and the coalescent tree-prior ratio is added.  The clock
+ * prior cancels (created rates drawn from the UCLN marginal vs the rate-draw
+ * Hastings) — `\eqref{eq:timevalidspracc}`.
+ *
+ * Internal-edge attachments only: each direction EXCLUDES its own just-merged
+ * self-edge from the target set ((i,k) forward, (l,n) reverse).  This keeps the
+ * destroyed-rate set {ρ_ij,ρ_jk,ρ_ln} well-defined and preserves reversibility
+ * (each direction's self-edge is the OTHER direction's legal target).  The
+ * Wilson–Balding root case (attach above the root) is not yet handled.
+ *
+ * Returns the FULL M-H log ratio in `logHR` (like AS/PGA/PG) — the runner
+ * accepts directly and adopts `proposedExtra`.
+ */
+export async function tryTimeValidSlideMove(
+    rng: RandomNumberGenerator,
+    history: History,
+    params: TKF92Params,
+    bandWidth: Integer,
+    terms: LogTargetTerm[],
+    currentExtra: Map<string, StateSlot>,
+    /** UCLN clock hyperparameters — the marginal the created rates are drawn
+     *  from (the cancellation principle).  (A future generalisation passes a
+     *  clock-specific rate proposal instead.) */
+    ucln: { logMean: Real; logSd: Real },
+    maxProposalSeqLen: number = Infinity,
+): Promise<MoveOutcome> {
+    const reject: MoveOutcome = { h_prime: history, accepted: false };
+    const nodeTimes = nodeTimesFromState(currentExtra);
+    const clockRates = clockRatesFromState(currentExtra);
+    const root = rootFromState(currentExtra);
+    if (nodeTimes === undefined || clockRates === undefined || root === undefined) {
+        throw new Error('tryTimeValidSlideMove requires Mode 2 (tree.nodeTimes/clockRates/root)');
+    }
+    const tree = history.tree;
+    const M = ucln.logMean, S = ucln.logSd;
+
+    // --- prune selection: an internal non-root binary node j (parent i, kids x,k) ---
+    const internal: Node[] = [];
+    for (const v of GetTreeNodes(tree)) if (v !== root && degree(v, tree) >= 3) internal.push(v);
+    if (internal.length === 0) return reject;
+    const j = internal[Math.floor(rng() * internal.length)];
+    const i = Parent(j, tree, root);
+    if (i === null) return reject;
+    const kids = Children(j, tree, root);
+    if (kids.length !== 2) return reject;
+    const x = kids[Math.floor(rng() * 2)];
+    const k = kids[0] === x ? kids[1] : kids[0];
+    const tX = nodeTimes.get(x)!, tI = nodeTimes.get(i)!, tK = nodeTimes.get(k)!;
+    const ikKey = makeBranchKey(i, k);
+
+    // --- forward contracted tree T' (j removed, i–k merged, x-subtree floating) ---
+    const Tprime = MergeBranches(i, j, k, DeleteBranch(j, x, history)[0])[0];
+    // valid attachment edges of T', EXCLUDING the just-merged self-edge (i,k).
+    const fwdEdges = timeValidEdges(Tprime.tree, nodeTimes, root, tX).filter(e => e.edge !== ikKey);
+    if (fwdEdges.length === 0) return reject;
+    const fwd = sampleTimeValidAttachment(rng, fwdEdges);
+    const l = fwd.edge.parent, n = fwd.edge.child, tM = fwd.age;
+    const forwardAttachLogDensity = fwd.logDensity;
+
+    // --- fresh rates for the created edges (i,k),(l,m),(m,n); (m,x)=(j,x) preserved ---
+    const rho_ik = Math.exp(M + S * standardNormal(rng));
+    const rho_lm = Math.exp(M + S * standardNormal(rng));
+    const rho_mn = Math.exp(M + S * standardNormal(rng));
+    const rho_mx = clockRates.get(makeBranchKey(j, x))!; // (j,x) edge persists
+    const l_lm = rho_lm * (nodeTimes.get(l)! - tM);
+    const l_mn = rho_mn * (tM - nodeTimes.get(n)!);
+    const l_mx = rho_mx * (tM - tX);
+    const l_ik = rho_ik * (tI - tK);
+
+    // --- PGA path-lift with the derived Mode-2 lengths ---
+    let bd;
+    try {
+        bd = await pruneGraftAlignForward(
+            rng, i, j, x, l, n, history, l_lm, l_mx, bandWidth, params, maxProposalSeqLen, { l_mn, l_ik },
+        );
+    } catch (e) {
+        if (e instanceof NoTracebackPathError) return { h_prime: history, accepted: false, logHR: -Infinity };
+        throw e;
+    }
+    if (!bd.valid) return { h_prime: history, accepted: false, logHR: -Infinity };
+    const h_prime = bd.h_prime;
+    if (!isValidHistory(h_prime)) {
+        const reasons: string[] = [];
+        isValidHistory(h_prime, { logger: msg => reasons.push(msg) });
+        throw new Error(`tryTimeValidSlideMove: invalid h_prime: [${reasons.join('; ')}]`);
+    }
+
+    // --- proposed Mode-2 extra: j repositioned to age t_m; rates updated.
+    //     delete-before-set so a local slide (l or n incident to j) where a
+    //     created edge coincides with a destroyed one resolves to the new rate. ---
+    const newTimes = new Map(nodeTimes); newTimes.set(j, tM);
+    const newRates = new Map(clockRates);
+    newRates.delete(makeBranchKey(i, j)); newRates.delete(makeBranchKey(j, k)); newRates.delete(makeBranchKey(l, n));
+    newRates.set(ikKey, rho_ik); newRates.set(makeBranchKey(l, j), rho_lm); newRates.set(makeBranchKey(j, n), rho_mn);
+    const proposedExtra = new Map(currentExtra);
+    proposedExtra.set('tree.nodeTimes', nodeTimesStateSlot(newTimes));
+    proposedExtra.set('tree.clockRates', clockRatesStateSlot(newRates));
+    // Internal consistency: the kernel's h_prime branch lengths must equal the
+    // Mode-2 derivation from the proposed slots (a mismatch is a kernel bug).
+    const derived = deriveBranchLengths(proposedExtra, h_prime.tree);
+    for (const [bk, ell] of derived) {
+        const got = h_prime.branchLength.get(bk);
+        if (got === undefined || Math.abs(got - ell) > 1e-7 * (1 + Math.abs(ell))) {
+            throw new Error(`tryTimeValidSlideMove: derived/kernel branch-length mismatch on ${bk}: kernel=${got} derived=${ell}`);
+        }
+    }
+
+    // --- reverse attachment density on the reverse-contracted tree T'' (j removed
+    //     from H', l–n merged); reverse re-inserts j on (i,k) with window (max(tX,tK),tI) ---
+    const Tdoubleprime = MergeBranches(l, j, n, DeleteBranch(j, x, h_prime)[0])[0];
+    const lnKey = makeBranchKey(l, n);
+    const revEdges = timeValidEdges(Tdoubleprime.tree, newTimes, root, tX).filter(e => e.edge !== lnKey);
+    const revWidth = tI - Math.max(tX, tK);
+    if (!(revWidth > 0) || revEdges.length === 0 || !revEdges.some(e => e.edge === ikKey)) {
+        return { h_prime: history, accepted: false, logHR: -Infinity };
+    }
+    const reverseAttachLogDensity = -Math.log(revEdges.length) - Math.log(revWidth);
+
+    // --- Hastings ratio (\eqref{eq:timevalidspracc}) ---
+    const pathLift = (bd.logProbSplitPrime - bd.logProbSplit)
+        + (bd.logProbSampledPathsPrime - bd.logProbSampledPaths)
+        + (bd.logLHPrime - bd.logLHistory);
+    const priorDelta = sumTermLogProbs(terms, { history: h_prime, extra: proposedExtra })
+        - sumTermLogProbs(terms, { history, extra: currentExtra });
+    // rate-draw Hastings: reverse re-draws the 3 destroyed rates, forward drew the
+    // 3 created rates.  Cancels the UCLN ratio inside priorDelta ⇒ clock prior drops.
+    const ld = (r: Real) => lognormalLogDensity(r, M, S);
+    const rho_ij = clockRates.get(makeBranchKey(i, j))!, rho_jk = clockRates.get(makeBranchKey(j, k))!, rho_ln = clockRates.get(lnKey)!;
+    const rateDrawLogHR = (ld(rho_ij) + ld(rho_jk) + ld(rho_ln)) - (ld(rho_ik) + ld(rho_lm) + ld(rho_mn));
+    const attachment = reverseAttachLogDensity - forwardAttachLogDensity;
+    const logAccept = pathLift + priorDelta + rateDrawLogHR + attachment;
+    if (Number.isNaN(logAccept)) throw new Error('tryTimeValidSlideMove: NaN logAccept');
+
+    if (Math.log(rng()) < logAccept) {
+        return { h_prime, accepted: true, proposed: h_prime, logHR: logAccept, proposedExtra };
+    }
+    return { h_prime: history, accepted: false, proposed: h_prime, logHR: logAccept };
 }
 
 /**
