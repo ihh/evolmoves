@@ -350,6 +350,14 @@
 \newcommand\hyperparam{\Upsilon}
 \newcommand\treehyper{\hyperparam_{\tree}}
 \newcommand\priorterms{\mathcal{T}}
+% F3 time-tree representation (\secref{timetree}): node ages, branch durations,
+% per-branch clock rates, effective size.  \clockrate is varrho (NOT r=\fragext).
+\newcommand\nodeage{t}                  % node age (time before present); \nodeage_n
+\newcommand\dur{\Delta t}               % branch duration; \dur_n = \nodeage_{\anc(n)}-\nodeage_n
+\newcommand\clockrate{\varrho}          % per-branch clock rate; \clockrate_n
+\newcommand\popsize{N_{\mathrm{e}}}     % effective population size
+\newcommand\nlin{k}                     % lineage count in a coalescent interval
+\newcommand\bvalid{\mathcal{B}_{\mathrm{valid}}} % time-valid attachment edge set
 
 \newcommand\determinant{\mbox{det}}
 \newcommand\uniform{\mbox{Uniform}}
@@ -3806,7 +3814,9 @@ There is no Hastings ratio correction factor for these moves, since the proposal
 
 For SPR and SPRA, we need to sample nodes $i,j,x,l,n$
 and the position $\ell_{lm}$ of node $m$ along branch $l-n$
-(we can keep the length $\ell_{mx}$ of branch $m-x$ the same as that of $x-j$).
+(the baseline keeps the length $\ell_{mx}$ of branch $m-x$ the same as that of
+$x-j$; \secref{spraPendantMTM} resamples it, which is decisive at protein and
+tree scale).
 We need to ensure $(l,n)$ is in the connected component of $\tree \setminus \{(j,x)\}$ containing $j$
 (equivalently, in the $(i,k)$ subtree under the convention above),
 that $\canonical{ik} \neq \canonical{ln}$,
@@ -3862,6 +3872,58 @@ Note that the node-selection procedure described above
 will sometimes result in situations where we are trying to graft $x$ back onto the branch
 we just pruned it from, but for simplicity of presentation, we leave that move in place and just
 observe that it is equivalent to a combination of a branch-sliding and a subtree-realignment move.
+
+\subsubsection{Resampling the pendant length (offset-and-pendant SPRA)}
+\seclabel{spraPendantMTM}
+\index{SPRA!pendant resampling}
+
+Keeping $\ell_{mx}=\ell_{jx}$ inherits the pendant length from the prune site.
+The inherited value is the evolutionary distance from the {\em old} parent $j$,
+generally wrong for the new attachment point $m$: the regrafted subtree $x$ is
+then mis-scaled and the proposal's likelihood collapses, which at protein and
+tree scale is the dominant cause of SPRA rejection (a near-neighbour topology
+{\em more} probable than the current state under its own optimal branch lengths
+is rejected because the random split mis-sets $\ell_{mx}$; re-optimising the
+offset alone does not rescue it, re-optimising $\ell_{mx}$ does).
+
+We resample $\ell_{mx}$ jointly with the offset, by the importance-weight
+multiple-try construction of \pgag\ (\secref{pgag}, \cite{LiuLiangWong2000}) with
+the candidate set being $K$ trial pairs $(u^{(k)},\ell_{mx}^{(k)})$ on a {\em
+single} chosen target branch $(l,n)$, rather than one pair per branch of
+$\Bprime$.  For each $k$ draw $u^{(k)}\sim\uniform(0,1)$ --- so
+$\ell_{lm}=u^{(k)}\ell_{ln}$, $\ell_{mn}=(1-u^{(k)})\ell_{ln}$, preserving the
+$l$--$n$ total as in the baseline --- and $\ell_{mx}^{(k)}\sim q$, where $q$ is a
+pendant proposal density (default the branch-length prior of \secref{treeprior}).
+Realign $x$ at the new midpoint via \splitandalign\ (forward density $h_1^{(k)}$),
+giving $\history'_k$ and the forward weight
+\[
+W_k \;=\; \frac{\targetdistribution(\history'_k)\,\ell_{ln}}
+                {p_2\,h_1^{(k)}\,q(\ell_{mx}^{(k)})},
+\]
+the \pgag\ weight (\algoref{pgag}; $p_2$ the source-path density of \samplepaths,
+$\ell_{ln}$ the offset Jacobian $d\ell_{lm}/du^{(k)}$) carrying the single extra
+factor $1/q(\ell_{mx}^{(k)})$ for the resampled pendant.  Because
+$\targetdistribution$ already includes the branch-length prior
+(\secref{likelihood}), taking $q$ equal to that prior cancels the $\ell_{mx}$
+prior factor and makes selection likelihood-driven.
+
+Select $k^\star$ with probability $W_{k^\star}/\sum_k W_k$.  Form the reference
+set at $\history'_{k^\star}$ from $K-1$ fresh reverse trials together with the
+home stratum --- the {\em current} state $\history$, carrying its present
+$(u_r,\ell_{jx})$ with $u_r=\ell_{ij}/(\ell_{ij}+\ell_{jk})$, scored at the
+\prunegraftalign\ reverse density $p_1 h_2$ and its own pendant factor
+$1/q(\ell_{jx})$ --- and accept with
+$A=\min\!\bigl(1,\ \sum_k W_k\big/\sum_k \widetilde W_k\bigr)$.
+
+Detailed balance is inherited from \pgag\ (\cite{LiuLiangWong2000}, Theorem~1)
+unchanged: pruning is deterministic, so the home stratum is shared forward and
+reverse, and the present continuous $(u_r,\ell_{jx})$ occupying it is what makes
+the continuous pendant resample reversible --- a pendant fixed in advance could
+not be reproduced, the obstruction noted in \secref{prunegraftalign}.  With
+$K=1$ and $q$ degenerate at $\ell_{jx}$ the move reduces to the
+single-uniform-offset SPRA above, whose Hastings ratio is the \prunegraftalign\
+ratio times the offset Jacobian $\ell_{ln}/\ell_{ik}$; the continuous-coordinate
+machinery follows \cite{Neal2003}.
 
 \subsubsection{Tempered MCMC and replica exchange}
 \seclabel{tempering}
@@ -4223,6 +4285,460 @@ of its clades' marginal posterior probabilities \cite{HeledBouckaert2013}---with
 each branch annotated by the posterior probability of its clade
 \cite{MargushMcMorris1981} and its length summarised over the samples
 containing that clade.
+
+\section{Time-trees, relaxed clocks, and tree priors}
+\seclabel{timetrees}
+
+\subsection{Time-tree representation}
+\seclabel{timetree}
+
+The chain so far samples a \history\ whose branches carry free genetic lengths
+$\branch_n>0$ (the {\em time-free}, or {\em Mode 1}, representation).  A {\em
+time-tree} (Mode 2) instead samples, for each node $n\in\nodeset$, an {\em age}
+$\nodeage_n\ge 0$ (time before the present) and, for each non-root node, a {\em
+clock rate} $\clockrate_n>0$ on the branch joining $n$ to its parent $\anc(n)$.
+Leaf ages are fixed input (zero for contemporaneous samples; the tip dates of
+\secref{calibration} otherwise); the root $\rootnode$ is the oldest node.  The
+ages obey the {\em time-order constraint}
+\begin{equation}
+\nodeage_{\anc(n)} \;>\; \nodeage_n \qquad \forall\, n\neq\rootnode .
+\eqnlabel{timeorder}
+\end{equation}
+
+The genetic branch length is then a {\em derived} quantity --- the product of the
+rate and the elapsed time on that branch:
+\begin{equation}
+\branch_n \;=\; \clockrate_n \cdot \dur_n,
+\qquad \dur_n \;=\; \nodeage_{\anc(n)} - \nodeage_n .
+\eqnlabel{timetreebranchlength}
+\end{equation}
+This is the single point of contact between the time representation and the rest
+of the model.  {\em Every quantity the likelihood reads --- substitution
+transition matrices $e^{\submat\branch_n}$, TKF92 indel probabilities, pairwise
+gap probabilities --- depends on the time tree only through $\branch_n$.}  A
+single clock rate $\clockrate_n$ therefore scales the entire evolutionary process
+on a branch (both substitution and indel, since the TKF rates $\insrate,\delrate$
+are themselves per unit $\branch$).  Decoupling indels onto an independent real-
+time clock is a strict generalisation, deferred (it requires a second derived
+length per branch); all of \secref{timetree}--\secref{calibration} assumes the
+single-clock model.
+
+\paragraph{Mode is implicit in the state, not a flag.}  Mode 1 stores
+$\{\branch_n\}$ directly; Mode 2 stores $\{\nodeage_n\}$, $\{\clockrate_n\}$ and
+the rooting, and derives $\{\branch_n\}$ by \eqref{eq:timetreebranchlength}.  A chain
+populates exactly one of the two; a start-of-run validator enforces the exclusion
+(the implementation realises this as mutually exclusive canonical state slots).
+The likelihood, all alignment moves, and Felsenstein pruning are written against
+the derived $\{\branch_n\}$ and are {\em mode-agnostic}: they are reused verbatim
+in Mode 2 (\secref{likelihoodinvariance}).
+
+
+\subsection{Tree priors for time-trees}
+\seclabel{timetreeprior}
+
+In Mode 1 the prior on $(\tree,\{\branch_n\})$ is the uniform topology $\times$
+i.i.d.\ exponential branch lengths of \secref{treeprior}.  In Mode 2 the prior
+factorises instead as a {\em tree prior} over the timed genealogy
+$(\tree,\{\nodeage_n\})$ and a {\em clock prior} over the rates
+$\{\clockrate_n\}$ (\secref{clock}):
+\begin{equation}
+\prob{\tree,\{\nodeage_n\},\{\clockrate_n\}\mid\params}
+ = \underbrace{\prob{\tree,\{\nodeage_n\}\mid\params}}_{\text{tree prior, \secref{timetreeprior}}}
+ \cdot
+   \underbrace{\prob{\{\clockrate_n\}\mid\params}}_{\text{clock prior, \secref{clock}}} .
+\end{equation}
+Each is a separate term in the target (the implementation makes each a plugin
+{\tt LogTargetTerm} owning its hyperparameters; exactly one term may own the
+tree-prior factor).  We give the constant-size and time-varying coalescent here;
+Yule, birth-death, and the fossilised birth-death are labelled placeholders
+(\secref{otherpriors}) filled when their (sampled-ancestor) moves land.
+
+\subsubsection{Constant-size coalescent (Kingman)}
+\seclabel{coalescent}
+
+Order the event times of the timed tree --- the $\nseqs$ sampling times (all $0$
+for contemporaneous data) and the $\nseqs-1$ internal-node ages --- into
+consecutive intervals.  Within interval $i$ the number of extant lineages
+$\nlin_i$ is constant and its duration is $w_i$.  Under the Kingman coalescent
+with constant haploid effective size $\popsize$, each of the $\binom{\nlin_i}{2}$
+lineage pairs coalesces at rate $1/\popsize$; scoring the {\em specific} labelled,
+ranked, timed tree (each coalescence is a named pair) gives
+\begin{equation}
+\log\prob{\tree,\{\nodeage_n\}\mid\popsize}
+ \;=\; -(\nseqs-1)\log\popsize \;-\; \frac{1}{\popsize}\sum_{i}\binom{\nlin_i}{2}\,w_i .
+\eqnlabel{coalescentdensity}
+\end{equation}
+$\popsize$ is a sampled scalar with a hyperprior (default $1/\popsize\sim
+\mbox{Exp}(\cdot)$, conditionally conjugate given the bracketed sum: the full
+conditional of $1/\popsize$ is Gamma).  Because $\popsize$ sets the time scale of
+the whole genealogy, a constant-size coalescent is a self-calibrating Mode-2 prior
+(\secref{calibration}).  \cite{Kingman1982}
+
+\subsubsection{Time-varying coalescent: skyline and skygrid}
+\seclabel{skyline}
+
+Let $\popsize(t)$ vary in time.  The interval backbone of \secref{coalescent} is
+unchanged, but the survival term becomes an integral:
+\begin{equation}
+\log\prob{\tree,\{\nodeage_n\}\mid \popsize(\cdot)}
+ \;=\; -\sum_{i}\binom{\nlin_i}{2}\!\int_{\tau_i}^{\tau_{i+1}}\!\frac{dt}{\popsize(t)}
+        \;-\; \sum_{j\in\mathrm{coal}}\log\popsize(\nodeage_j) ,
+\eqnlabel{skylinedensity}
+\end{equation}
+($\tau_i,\tau_{i+1}$ the interval endpoints; the coalescence sum runs over
+internal nodes).  Equation \eqref{eq:coalescentdensity} is the special case
+$\popsize(t)\equiv\popsize$.  For piecewise-constant $\popsize$ the integral
+splits at the change-points; the two standard parameterisations differ only in
+{\em where} the change-points lie and {\em what} prior couples the levels.
+
+\paragraph{Bayesian skyline (BSP).}  Change-points are tied to the coalescent
+events: the $\nseqs-1$ coalescent intervals are partitioned into $G\le\nseqs-1$
+consecutive groups, group $g$ carrying one level $\popsize^{(g)}$ and a size
+$\delta_g$ (number of intervals, $\sum_g\delta_g=\nseqs-1$).  Each interval sits
+inside one group, so the integral is exact-trivial and
+\eqref{eq:skylinedensity} collapses to
+\begin{equation}
+\log\prob{\cdots}
+ = -\sum_{g}\Big[\frac{1}{\popsize^{(g)}}\!\sum_{i\in g}\binom{\nlin_i}{2}w_i
+   \;+\; \delta_g\log\popsize^{(g)}\Big] .
+\end{equation}
+Sampled state: the levels $\{\popsize^{(g)}\}$ and the grouping $\{\delta_g\}$;
+a multiplicative-random-walk smoothing prior
+$\popsize^{(g+1)}/\popsize^{(g)}\sim\mbox{lognormal}$ couples adjacent levels.
+\cite{DrummondEtAl2005}
+
+\paragraph{Skygrid.}  Change-points sit on a {\em fixed} user time grid
+$0=x_0<x_1<\dots<x_M$ independent of the coalescent events, with one log-level
+$\log\popsize^{(j)}$ per cell $j=1\dots M$.  Now \eqref{eq:skylinedensity} genuinely
+splits each coalescent interval at the grid boundaries it spans.  A first-order
+Gaussian Markov random field smooths the log-levels,
+\begin{equation}
+\log\prob{\{\log\popsize^{(j)}\}\mid\kappa}
+ = \tfrac{M-1}{2}\log\kappa
+   - \tfrac{\kappa}{2}\sum_{j=1}^{M-1}\!\big(\log\popsize^{(j+1)}-\log\popsize^{(j)}\big)^2
+   + \mathrm{const},
+\end{equation}
+with precision $\kappa$ a sampled hyperparameter (Gamma hyperprior, conditionally
+conjugate given the squared increments).  The grid $\{x_j\}$ is fixed input.
+Skygrid is the modern default for $\popsize(t)$ reconstruction; BSP is the lighter
+classic.  Both reuse the Mode-2 moves of \secref{timetreemoves} unchanged --- only
+this term differs.  \cite{GillEtAl2013}
+
+\subsubsection{Yule / birth-death / fossilised birth-death (placeholders)}
+\seclabel{otherpriors}
+Specified at implementation time: Yule (pure-birth, one rate); birth-death
+(Stadler sampled-tree density); fossilised birth-death (requires the sampled-
+ancestor moves of \secref{timetreemoves} and the tip dates of
+\secref{calibration}).
+
+
+\subsection{Molecular clock priors}
+\seclabel{clock}
+
+A clock model is the prior $\prob{\{\clockrate_n\}\mid\params}$ on the per-branch
+rates (a separate target term, owning the rates and any clock hyperparameters,
+contributing to a {\tt clock} tempering axis).  The likelihood never reads
+$\clockrate_n$ directly --- only through $\branch_n=\clockrate_n\dur_n$
+(\eqref{eq:timetreebranchlength}).
+
+\subsubsection{Strict clock}
+\seclabel{strictclock}
+A single global rate, $\clockrate_n\equiv\clockrate$ for all $n$, so
+$\branch_n=\clockrate\,\dur_n$.  $\clockrate$ is one sampled scalar with a prior
+(default lognormal or $\mbox{Exp}$).  The strict clock is the degenerate
+relaxed-clock special case and the validation vehicle for the Mode-2 machinery
+before per-branch rates are introduced.
+
+\subsubsection{Uncorrelated lognormal relaxed clock (UCLN)}
+\seclabel{ucln}
+The rates are i.i.d.\ lognormal,
+$\log\clockrate_n\sim\mathcal{N}(M,\sigma^2)$ independently per branch
+\cite{DrummondEtAl2006}, giving
+\begin{equation}
+\log\prob{\{\clockrate_n\}\mid M,\sigma}
+ = \sum_{n\neq\rootnode}\!\Big[-\log\!\big(\clockrate_n\,\sigma\sqrt{2\pi}\big)
+   - \frac{(\log\clockrate_n-M)^2}{2\sigma^2}\Big].
+\eqnlabel{uclndensity}
+\end{equation}
+The log-mean $M$ and log-sd $\sigma$ are sampled hyperparameters (for
+identifiability against the tree height, either $M$ is pinned by a prior on the
+overall rate, or the mean rate is itself a calibrated quantity ---
+\secref{calibration}).  Because the rates are independent under
+\eqref{eq:uclndensity}, when a Mode-2 topology move creates a new branch the
+Gibbs-optimal auxiliary proposal for its rate is a draw from the marginal
+lognormal --- the Hastings auxiliary term is then exactly the prior ratio (used
+by the rate-resampling hook of \secref{timetreemoves}).
+
+\subsubsection{UCED / autocorrelated / random-local (placeholders)}
+\seclabel{otherclocks}
+UCED (i.i.d.\ Gamma rates); autocorrelated Thorne--Kishino Brownian-on-$\log$-rate
+\cite{ThorneEtAl91,ThorneEtAl92} (whose principled new-branch proposal is the
+Brownian-bridge full conditional); random local clocks.  Filled at implementation
+time.
+
+
+\subsection{Calibration and the rate--time identifiability mandate}
+\seclabel{calibration}
+
+Aligned molecular data constrain only the products $\branch_n=\clockrate_n\dur_n$;
+the rate and time axes are jointly unidentified from sequence likelihood alone.  A
+Mode-2 chain {\em must} therefore carry at least one calibration source, enforced
+at start of run:
+\begin{enumerate}
+\item {\em Tip dates} --- per-leaf sampling ages, entering the time-order
+  constraint \eqref{eq:timeorder} as fixed nonzero leaf ages (input data, not
+  sampled);
+\item a {\em node-age prior} on the age of at least one specified most-recent
+  common ancestor (lognormal or offset-gamma; monophyly of the calibrated clade
+  enforced at proposal construction, not acceptance);
+\item a {\em prior on the overall clock rate} (e.g.\ on $\clockrate$ or on
+  $e^{M}$); or
+\item an {\em informative tree prior} whose parameters fix the height scale
+  (constant-size $\popsize$ of \secref{coalescent} qualifies; $\lambda,\mu$ of a
+  birth-death).
+\end{enumerate}
+A chain with none of (1)--(4) wanders the rate--time manifold without converging
+on either axis; the start-of-run validator rejects such a configuration.
+
+
+\subsection{The likelihood is unchanged in Mode 2}
+\seclabel{likelihoodinvariance}
+
+For the record, and as a correctness contract: the target likelihood
+$\targetdistribution$ (\secref{likelihood}), Felsenstein pruning, the TKF92
+joint/triad pair HMMs, the Forward algorithm and envelopes, and {\em every}
+alignment move (\alignsubtree, \alignnodes, \splitandalign, and the single-branch
+Gibbs / 3-star moves) read the branch lengths $\{\branch_n\}$ and never the ages
+or rates.  In Mode 2 those $\{\branch_n\}$ are the derived
+\eqref{eq:timetreebranchlength}; no dynamic program, emission, or Hastings ratio in
+any existing kernel changes.  The only Mode-2-specific machinery is (a) the
+tree-/clock-prior terms above, and (b) the node-time / rate / topology moves of
+\secref{timetreemoves} (Pass 2), whose Hastings ratios are derived there.
+Alignment moves are in particular reversible and leave
+$(\tree,\{\nodeage_n\},\{\clockrate_n\})$ untouched, so the (non-reversible)
+tree-prior contribution is invariant under them.
+
+
+\subsection{Time-tree MCMC moves}
+\seclabel{timetreemoves}
+
+The Mode-2 moves sample $(\tree,\{\nodeage_n\},\{\clockrate_n\})$ and the
+tree-/clock-prior hyperparameters; the alignment is sampled by the existing,
+mode-agnostic moves (\secref{likelihoodinvariance}).  Throughout, the target
+contribution of a candidate state factorises as
+$\targetdistribution(\history)\cdot\prob{\tree,\{\nodeage_n\}}\cdot
+\prob{\{\clockrate_n\}}$ (likelihood $\times$ tree prior $\times$ clock prior),
+and every branch length that enters $\targetdistribution$ is the derived
+$\branch_n=\clockrate_n\dur_n$ of \eqref{eq:timetreebranchlength}.
+
+\paragraph{Rate-resampling at a topology change (the cancellation principle).}
+A topology move destroys some branches and creates an equal number; a created
+branch has no inherited rate and must be {\em proposed}.  Under any clock whose
+rates are conditionally drawn from a closed-form marginal (the i.i.d.\ UCLN of
+\secref{ucln} is the leading case), we draw each created rate from that marginal
+prior.  Then for every created branch the proposal density equals its clock-prior
+factor and the two cancel in the acceptance ratio; symmetrically the
+forward-destroyed branches' rates cancel against the reverse move's draws.  {\em
+The rates therefore drop out of every topology move's net acceptance} --- the same
+``$q=\text{prior}\Rightarrow$ cancellation'' used by the Mode-1 pendant resample
+of \secref{prunegraftalign}.  Autocorrelated clocks replace the marginal draw by
+the Brownian-bridge full conditional (\secref{otherclocks}); the cancellation is
+then only approximate and an explicit auxiliary term remains.
+
+\subsubsection{Node-height slide}
+\seclabel{nodeheightslide}
+
+Pick a non-root internal node $m$ uniformly.  Its age is constrained to the {\em
+fixed} window
+$(\nodeage^-_m,\nodeage^+_m)=\big(\max_{c\in\children(m)}\nodeage_c,\ \nodeage_{\anc(m)}\big)$
+--- the children's ages and the parent's age do not change when only $\nodeage_m$
+moves, so the window is identical forward and reverse.  Propose
+$\nodeage_m'\sim\uniform(\nodeage^-_m,\nodeage^+_m)$.  This is symmetric, no
+variable is transformed (we sample directly in age space), so the acceptance is
+purely the target ratio:
+\begin{equation}
+A = \min\!\Big(1,\ \frac{\targetdistribution(\history')\,\prob{\tree,\{\nodeage_n\}'}}
+                          {\targetdistribution(\history)\,\prob{\tree,\{\nodeage_n\}}}\Big),
+\end{equation}
+where $\history'$ differs from $\history$ only in the derived lengths
+$\branch_m,\{\branch_c\}_{c\in\children(m)}$ (the parent and child edges of $m$;
+rates fixed $\Rightarrow$ the clock prior cancels).  The root height is {\em not}
+slid here (its window is unbounded above); it is sampled by the tree-scalings of
+\secref{timescalingmoves}.  A reflected-Gaussian or multiplicative proposal on
+$\nodeage_m$ is an optional tunable alternative carrying its own (standard)
+proposal ratio.
+
+\subsubsection{Clock-rate moves}
+\seclabel{clockratemoves}
+
+{\em Rate slide.}  Pick a branch $n$ uniformly; propose
+$\clockrate_n'=\clockrate_n\,e^{\delta}$, $\delta\sim\uniform(-D,D)$.  This is a
+multiplicative (scale) proposal on a single positive parameter, with Jacobian
+$\clockrate_n'/\clockrate_n=e^{\delta}$ (the $\kappa_\uparrow{=}1,\kappa_\downarrow{=}0$
+case of \eqref{eq:scalejacobian}):
+\begin{equation}
+A = \min\!\Big(1,\ \frac{\targetdistribution(\history')\,\prob{\{\clockrate_n\}'}}
+                          {\targetdistribution(\history)\,\prob{\{\clockrate_n\}}}\;e^{\delta}\Big),
+\end{equation}
+$\history'$ differing only in $\branch_n=\clockrate_n\dur_n$.
+
+{\em Rate swap.}  Pick two branches $n_1\neq n_2$ uniformly and swap
+$\clockrate_{n_1}\leftrightarrow\clockrate_{n_2}$.  Symmetric, no Jacobian; under
+the exchangeable i.i.d.\ UCLN prior the clock-prior factor is invariant (the rate
+multiset is unchanged), so $A=\min(1,\targetdistribution(\history')/
+\targetdistribution(\history))$ --- a likelihood-only move that relocates a rate
+across the tree.  (Under an autocorrelated clock the prior ratio is restored.)
+
+\subsubsection{Time-valid subtree-slide (Wilson--Balding)}
+\seclabel{timevalidspr}
+
+This is the clock-native regraft and the Mode-2 counterpart of SPRA: it is
+exactly \prunegraftalign\ (\secref{prunegraftalign}) run under a {\em time-valid
+attachment proposal} in place of the Mode-1 uniform-offset attachment.  All of
+\prunegraftalign's machinery is reused verbatim --- the auxiliary path sampling
+(\samplepaths), the realignment of the moved subtree (\splitandalign), and the
+path-lift Hastings terms $p_1,p_2,h_1,h_2$ of its augmented-MH ratio.  Only the
+{\em attachment} sub-proposal changes, and with it the one Mode-1 factor it
+contributed --- the position Jacobian $\branch_{ln}/\branch_{ik}$ of
+\secref{treescale}/the SPRA offset.
+
+Fix the prune as in \prunegraftalign: detach $x$ at its parent $j$, contracting
+$i\!-\!j\!-\!k$ to $\canonical{ik}$.  Let $\bvalid(\history)$ be the set of edges
+$(l,n)$ of the contracted tree on which a new parent $m$ for $x$ can be inserted
+{\em with a valid age} --- those with $\nodeage_l>\max(\nodeage_x,\nodeage_n)$
+(so the window below is non-empty).  Draw the target edge $(l,n)\sim
+\uniform(\bvalid(\history))$ and the new node age
+\begin{equation}
+\nodeage_m\sim\uniform\big(\max(\nodeage_x,\nodeage_n),\ \nodeage_l\big),
+\qquad
+\text{density } \frac{1}{\nodeage_l-\max(\nodeage_x,\nodeage_n)} .
+\end{equation}
+The four created edges $(l,m),(m,n),(m,x),(i,k)$ receive rates drawn from the
+clock prior (the cancellation principle above $\Rightarrow$ the rates leave no
+net term).  The derived lengths $\branch_{lm}=\clockrate_{lm}(\nodeage_l-\nodeage_m)$
+etc.\ feed \splitandalign\ identically to Mode 1.
+
+The acceptance is \prunegraftalign's, with the {\em offset Jacobian replaced} by
+the time-valid attachment factor:
+\begin{equation}
+A = \min\!\Big(1,\
+  \underbrace{\frac{h_2}{h_1}\,\frac{p_1}{p_2}}_{\text{\prunegraftalign, verbatim}}
+  \cdot
+  \underbrace{\frac{|\bvalid(\history)|}{|\bvalid(\history')|}}_{\text{valid-edge count}}
+  \cdot
+  \underbrace{\frac{\nodeage_l-\max(\nodeage_x,\nodeage_n)}{\nodeage_i-\max(\nodeage_x,\nodeage_k)}}_{\text{height density (reverse/forward)}}
+  \cdot
+  \underbrace{\frac{\prob{\tree',\{\nodeage_n\}'}}{\prob{\tree,\{\nodeage_n\}}}}_{\text{tree prior}}
+  \Big),
+\eqnlabel{timevalidspracc}
+\end{equation}
+where $h_1,h_2,p_1,p_2$ are \prunegraftalign's forward/reverse path-lift and
+realignment densities (which already carry the likelihood ratio
+$\targetdistribution(\history')/\targetdistribution(\history)$ via
+$\splitandalign$'s $\splitandalignprob$); the reverse re-inserts $j$ on
+$\canonical{ik}$ with age window $(\max(\nodeage_x,\nodeage_k),\nodeage_i)$,
+giving the reverse height density in the numerator; and the clock-prior ratio is
+$1$ by the cancellation principle.  The valid-edge counts are {\em not} symmetric
+(the time windows differ after the move), so unlike Mode-1 SPRA's uniform
+attachment the count ratio does not cancel and is restored --- exactly as the
+distance-weighted \slidenode\ restores its attachment factor
+(\secref{slidenode}).  Restricting $\bvalid$ to a graph-distance-$d$ neighbourhood
+of $x$ gives the {\em local} time-valid slide (the Mode-2 analogue of
+\slidenodealign), DB-exact by the same symmetric-membership argument.  Attaching
+$x$ {\em above} the current root (a new oldest node) is the Wilson--Balding root
+case: the age has no upper bound, so it is drawn from an exponential above
+$\max(\nodeage_x,\nodeage_{\rootnode})$ whose rate is carried into the
+height-density ratio; the reverse (detaching the root's child) is matched.
+
+\subsubsection{Tree-scaling: times-only and the up-down operator}
+\seclabel{timescalingmoves}
+
+Both draw a single shared log-scale $\delta\sim\uniform(-D,D)$, set $s=e^{\delta}$,
+and rescale the (contemporaneous) internal node ages; they differ only in whether
+the rates move.  For a rooted binary tree on $\nseqs$ leaves {\em with no
+stem/origin edge above the root} there are $\nseqs-1$ sampled internal node ages
+and $2\nseqs-2$ branch rates (each non-root node carries one parent-edge rate).
+
+\paragraph{The shared-scale Jacobian.}  A move that scales $\kappa_{\uparrow}$
+state coordinates $a_i$ by $s$ and $\kappa_{\downarrow}$ coordinates $b_j$ by
+$1/s$ under the {\em single} auxiliary $\delta$, in the reversible-jump
+\cite{green1995reversible} construction with bijection $(x,\delta)\mapsto(x',\delta')$,
+$\delta'=-\delta$, has the $(\kappa_\uparrow+\kappa_\downarrow+1)$-square Jacobian
+\begin{equation}
+\frac{\partial(x',\delta')}{\partial(x,\delta)} =
+\begin{pmatrix}
+ s\,I_{\kappa_\uparrow} & 0 & s\,\mathbf{a} \\
+ 0 & s^{-1}I_{\kappa_\downarrow} & -s^{-1}\mathbf{b} \\
+ \mathbf{0}^{\!\top} & \mathbf{0}^{\!\top} & -1
+\end{pmatrix}.
+\end{equation}
+The bottom row is $(\mathbf{0},-1)$, so the matrix is block-lower-triangular in
+$(\text{state}\mid\delta)$ and the $\partial x'/\partial\delta$ column never
+enters: expanding along that row, $\det=(-1)\,s^{\kappa_\uparrow}(s^{-1})^{\kappa_\downarrow}$,
+hence
+\begin{equation}
+\Big|\det\tfrac{\partial(x',\delta')}{\partial(x,\delta)}\Big|
+   = s^{\,\kappa_\uparrow-\kappa_\downarrow},
+\qquad
+A=\min\!\Big(1,\ \tfrac{\pi(x')}{\pi(x)}\,s^{\,\kappa_\uparrow-\kappa_\downarrow}\Big),
+\eqnlabel{scalejacobian}
+\end{equation}
+the symmetric $\delta$ giving proposal ratio $1$.  {\em Two implementation
+footguns} (both independently machine-verified, symbolic + detailed-balance Monte
+Carlo): (i) because the auxiliary is the {\em log}-scale $\delta$, the exponent is
+the bare $\kappa_\uparrow-\kappa_\downarrow$ --- the BEAST {\tt UpDownOperator}'s
+``$\,{-}2\,$'' ($s^{\kappa_\uparrow-\kappa_\downarrow-2}$) belongs to a {\em
+different} auxiliary, $s$ drawn linearly-uniform on $(f,1/f)$, and must {\em not}
+be copied onto this proposal (it would bias the stationary means by tens of
+percent); (ii) the $2\nseqs-2$ rate count assumes no stem/origin edge --- an
+origin time adds one branch, making $\kappa_\downarrow=2\nseqs-1$ and the up-down
+exponent $-\nseqs$ instead of $-(\nseqs-1)$.  A single shared-$\delta$ scaling is
+non-ergodic on its own (it moves along one ray) and must be mixed with the other
+moves, as it is here.
+
+{\em Times-only} ($\kappa_\uparrow=\nseqs-1$, $\kappa_\downarrow=0$): $\nodeage_n
+\to s\,\nodeage_n$ for internal $n$, rates fixed.  Then $\branch_n\to s\,\branch_n$
+(the genetic tree scales with the height), and
+\begin{equation}
+A=\min\!\Big(1,\ \frac{\targetdistribution(\history')\,\prob{\tree,\{s\nodeage_n\}}}
+                       {\targetdistribution(\history)\,\prob{\tree,\{\nodeage_n\}}}\;s^{\,\nseqs-1}\Big).
+\end{equation}
+
+{\em Up-down} ($\kappa_\uparrow=\nseqs-1$ ages, $\kappa_\downarrow=2\nseqs-2$
+rates): $\nodeage_n\to s\,\nodeage_n$ and $\clockrate_n\to\clockrate_n/s$, so
+$\branch_n=\clockrate_n\dur_n$ is {\em invariant} and the likelihood ratio is
+exactly $1$.  Only the tree- and clock-prior ratios and the Jacobian
+$s^{(\nseqs-1)-(2\nseqs-2)}=s^{-(\nseqs-1)}$ remain:
+\begin{equation}
+A=\min\!\Big(1,\ \frac{\prob{\tree,\{s\nodeage_n\}}}{\prob{\tree,\{\nodeage_n\}}}
+                  \cdot\frac{\prob{\{\clockrate_n/s\}}}{\prob{\{\clockrate_n\}}}
+                  \cdot s^{-(\nseqs-1)}\Big).
+\eqnlabel{updownacc}
+\end{equation}
+The up-down operator moves the chain along the rate--time manifold the likelihood
+is flat over (\secref{calibration}); it is the essential Mode-2 mixer, and a poor
+one to omit --- without it height and rate are coupled only through slow
+single-coordinate moves.  Under tip-dating the leaf ages are fixed input and are
+{\em not} scaled (only internal ages move), adjusting $\kappa_\uparrow$ to the
+count of sampled internal ages.
+
+\subsubsection{Hyperparameter moves}
+\seclabel{timetreehyper}
+Standard scale/slide (or Gibbs, where conjugate) on the tree-prior and clock
+hyperparameters: $\popsize$ (\secref{coalescent}; $1/\popsize$ is Gamma-Gibbs
+given $\sum_i\binom{\nlin_i}{2}w_i$), the skyline levels and GMRF precision
+$\kappa$ (\secref{skyline}; $\kappa$ Gamma-Gibbs given the squared increments),
+and the UCLN $(M,\sigma)$ (\secref{ucln}).  These touch no branch length and so
+have likelihood ratio $1$ (target ratio = the relevant prior ratio).
+
+\paragraph{Detailed-balance tests (implementation).}  Each move above gets an
+isolated DB test mirroring the Mode-1 per-move suite: node-height slide and the
+two scalings against an enumerated/exact small-tree posterior; the time-valid
+subtree-slide against its reverse (the \prunegraftalign\ involution plus the
+attachment factor) on a 4-leaf timed fixture; the up-down Jacobian exponent
+$-(\nseqs-1)$ pinned by a prior-only ($\targetdistribution\equiv1$) chain whose
+stationary distribution must be the tree-prior $\times$ clock-prior.
+
 
 \appendix
 \section{Initial alignment and tree from unaligned sequences (FSA warm-start)}
