@@ -100,6 +100,9 @@ describe('Detailed balance — time-valid subtree-slide MTM (Mode-2 topology mov
 
         const seed = Number(process.env.TVSLIDE_DB_SEED) || 20260618;
         const numIter = Number(process.env.TVSLIDE_DB_ITERS) || 60000;
+        // TVSLIDE_REACH exercises the DB-exact reach-d local variant (#112) — a finite
+        // graph-distance cap on the time-valid candidate set.  Default ∞ (full enumeration).
+        const reach = Number(process.env.TVSLIDE_REACH) || Infinity;
         const rng = mersenneTwisterRNG(seed);
 
         const timeInState = new Map<string, number>();
@@ -114,7 +117,7 @@ describe('Detailed balance — time-valid subtree-slide MTM (Mode-2 topology mov
         for (let iter = 0; iter < numIter; iter++) {
             timeInState.set(currentKey, (timeInState.get(currentKey) ?? 0) + 1);
             attempted++;
-            const outcome = await tryTimeValidSlideMTM(rng, h, params, Infinity, terms, extra, { logMean: M, logSd: sigma }, Infinity);
+            const outcome = await tryTimeValidSlideMTM(rng, h, params, Infinity, terms, extra, { logMean: M, logSd: sigma }, Infinity, reach);
             if (outcome.accepted) {
                 const proposedKey = cellKey(outcome.h_prime);
                 if (proposedKey !== currentKey) {
