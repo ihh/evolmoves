@@ -108,12 +108,9 @@ describe('runMCMC Mode-2 gate (F3 increment 2)', () => {
         moveWeights: { alignSubtree: 1, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0 },
     };
 
-    it('calibrated Mode-2 config passes validation, then hits the not-yet-runnable guard', async () => {
-        await expect(runMCMC(h0, {
-            ...baseCfg, numIterations: 4, resumeExtra: mode2SlotsForH0({ withNe: true }),
-            priorTerms: [constantCoalescentTerm()],
-        } as any)).rejects.toThrow(/not yet runnable/);
-    });
+    // (A calibrated Mode-2 chain now RUNS — the increment-2 "not yet runnable"
+    // gate was removed in increment 3.  End-to-end Mode-2 running is covered by
+    // the `timetree-moves` smoke + the `_stat_timetree_node_age_prior` DB test.)
 
     it('uncalibrated Mode-2 config is rejected by the calibration mandate', async () => {
         await expect(runMCMC(h0, {

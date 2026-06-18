@@ -51,8 +51,10 @@ export function neHyperLogPrior(Ne: Real, rate: Real): Real {
     return Math.log(rate) - rate / Ne - 2 * Math.log(Ne);
 }
 
-/** Extract `(N, internal ages ascending, S = sum C(k,2)w)` from the timed tree. */
-function coalescentIntervals(tree: Tree, nodeTimes: Map<Node, Real>): { N: number; internalAgesAsc: number[]; S: number } {
+/** Extract `(N, internal ages ascending, S = sum C(k,2)w)` from the timed tree.
+ *  Exported for the time-tree move tests (so a fixed-Ne coalescent target can
+ *  reuse the exact interval extraction). */
+export function coalescentIntervals(tree: Tree, nodeTimes: Map<Node, Real>): { N: number; internalAgesAsc: number[]; S: number } {
     const internalAges: number[] = [];
     let N = 0;
     for (const n of GetTreeNodes(tree)) {
@@ -88,6 +90,34 @@ function neGibbsOperator(neHyperRate: Real): Operator {
             newExtra.set('coalescent.Ne', { kind: 'RealArray', value: [Ne] });
             return { proposed: { history: state.history, extra: newExtra }, logHR: 0 };
         },
+    };
+}
+
+/**
+ * Constant-size Kingman coalescent with a KNOWN (fixed) `Ne` — the degenerate
+ * `constantCoalescentTerm` with no sampled hyperparameter and no Ne-Gibbs move.
+ * Useful when `Ne` is pinned by external information, and as the clean fixed-Ne
+ * target for the node-time move DB tests (\secref{nodeheightslide},
+ * \secref{timescalingmoves}).  `providesTimeCalibration` holds (the height scale
+ * is fixed by `Ne`).
+ */
+export function constantCoalescentTermFixedNe(Ne: Real): LogTargetTerm {
+    if (!(Ne > 0) || !Number.isFinite(Ne)) {
+        throw new Error(`constantCoalescentTermFixedNe: Ne must be positive finite, got ${Ne}`);
+    }
+    return {
+        name: 'constantCoalescentFixedNe',
+        stateSchema: [],
+        requiredConstraints: {},
+        providesTimeCalibration: true,
+        logProb: (state: ChainState): Real => {
+            const nodeTimes = nodeTimesFromState(state.extra);
+            if (nodeTimes === undefined) throw new Error('constantCoalescentFixedNe requires Mode 2 (tree.nodeTimes)');
+            const { N, internalAgesAsc } = coalescentIntervals(state.history.tree, nodeTimes);
+            return coalescentLogDensity(internalAgesAsc, N, Ne);
+        },
+        operators: [],
+        sampleInitial: (_rng: RandomNumberGenerator): Map<string, StateSlot> => new Map<string, StateSlot>(),
     };
 }
 

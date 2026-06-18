@@ -27,7 +27,7 @@ import { sliceSample, sliceSampleMulti, SliceSheet } from './slice';
 import { ComposeSmideStatePaths } from './smide';
 import { MSA } from './msa';
 import { TKF92Params, TKF92_SLOT_SPECS, tkf92ParamsFromState } from './tkf';
-import { branchLengthsStateSlot, validateTreeStateMode, validateCalibrationMandate } from './tree-state';
+import { branchLengthsStateSlot, validateTreeStateMode, validateCalibrationMandate, deriveBranchLengths } from './tree-state';
 import { lugsailESS, vatsKnudsonRHat, autoBurnIn, alignmentTraceESS, robinsonFouldsDistance } from './diagnostics';
 
 /** Move types that can change the tree topology (RF-jump is attributed to these). */
@@ -2017,24 +2017,22 @@ export async function runMCMC(
     if (treeMode === 'mode2') {
         // Enforce the rate–time calibration mandate (\secref{calibration}).
         validateCalibrationMandate(terms, currentExtra, initialHistory.tree);
-        // Mode-2 branch lengths are DERIVED from node times × clock rates
-        // (\eqref{eq:timetreebranchlength}); the node-time / clock moves that
-        // vary them — and the per-accept re-derivation into history.branchLength
-        // that the likelihood reads — land in F3 increment 3.  Until then a
-        // Mode-2 chain is rejected at the gate rather than run with inert times
-        // and a half-maintained Mode-1 branch-length mirror shadowing the
-        // derived lengths.  Remove this throw when increment 3 lands.
-        throw new Error(
-            'Mode-2 (time-tree) chains are not yet runnable in runMCMC: the node-time / clock moves ' +
-            'and the per-accept branch-length derivation land in F3 increment 3. The Mode-2 state ' +
-            'validators (mode resolution + calibration mandate) are wired and have already passed.');
+        // Mode-2 branch lengths are DERIVED B_n = clockRate_n·(t_parent−t_n)
+        // (\eqref{eq:timetreebranchlength}).  The likelihood reads
+        // history.branchLength directly, so seed the working history with the
+        // derived lengths; the time-tree moves (\secref{timetreemoves}) keep
+        // history.branchLength in sync by re-deriving on every proposal.  No
+        // tree.branchLengths slot in Mode 2 (mutually exclusive with the Mode-2
+        // slots; the per-accept mirror below is gated to Mode 1).
+        initialHistory = { ...initialHistory, branchLength: deriveBranchLengths(currentExtra, initialHistory.tree) };
+    } else {
+        // F3.2 Stage A (Mode 1) — populate the canonical `'tree.branchLengths'`
+        // slot from the initial history's branch lengths.  System-owned slot;
+        // not claimed by any term.  Subsequent stages migrate operators to
+        // write to this slot via extraPatch; for now the slot is a passive
+        // mirror refreshed after every accepted move.
+        currentExtra.set('tree.branchLengths', branchLengthsStateSlot(initialHistory.branchLength));
     }
-    // F3.2 Stage A (Mode 1) — populate the canonical `'tree.branchLengths'`
-    // slot from the initial history's branch lengths.  System-owned slot; not
-    // claimed by any term.  Subsequent stages migrate operators to write
-    // to this slot via extraPatch; for now the slot is a passive mirror
-    // refreshed after every accepted move.
-    currentExtra.set('tree.branchLengths', branchLengthsStateSlot(initialHistory.branchLength));
 
     // priorLogProb reads `currentExtra` via closure — when the runner accepts
     // a topology move whose `onHistoryProposed` hook patched extra-state, the
@@ -2640,15 +2638,17 @@ export async function runMCMC(
             if (outcome.proposedExtra !== undefined) {
                 currentExtra = outcome.proposedExtra;
             }
-            // F3.2 Stage A — mirror the post-move branch lengths into the
-            // canonical `'tree.branchLengths'` slot.  Operators still
-            // mutate `history.branchLength` directly today; this mirror
-            // keeps the slot in sync so consumers reading via the
-            // factory see the same values.  Subsequent stages migrate
-            // the operators to write to the slot via extraPatch, at
-            // which point this mirror inverts (factory writes to
-            // history.branchLength from the slot).
-            currentExtra.set('tree.branchLengths', branchLengthsStateSlot(current.branchLength));
+            // F3.2 Stage A (Mode 1 only) — mirror the post-move branch lengths
+            // into the canonical `'tree.branchLengths'` slot.  Operators still
+            // mutate `history.branchLength` directly today; this mirror keeps
+            // the slot in sync so consumers reading via the factory see the
+            // same values.  In Mode 2 the branch lengths are DERIVED from the
+            // node-time / clock-rate slots (which the time-tree moves patch via
+            // proposedExtra), so seeding tree.branchLengths here would create a
+            // Mode-1/Mode-2 slot conflict — skip it.
+            if (treeMode === 'mode1') {
+                currentExtra.set('tree.branchLengths', branchLengthsStateSlot(current.branchLength));
+            }
             // TS/BS update {LL, prior} inline above.  AS/PGA/PG: refresh
             // both caches here.
             if (moveType !== 'treeScale' && moveType !== 'branchSlide') {
