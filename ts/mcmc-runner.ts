@@ -37,7 +37,7 @@ import { lugsailESS, vatsKnudsonRHat, autoBurnIn, alignmentTraceESS, robinsonFou
 const TOPOLOGY_MOVES: ReadonlySet<string> = new Set([
     'pruneGraftAlign', 'pruneGraft', 'gibbsSPR', 'nniAlign', 'nni',
     'slideNode', 'slideNodeAlign', 'slicedSlideNode', 'slicedSlideNodeAlign',
-    'spraPendantMtm', 'timeValidSlideMtm',
+    'spraPendantMtm', 'timeValidSlideMtm', 'timeValidSlide',
 ]);
 
 /**
@@ -437,6 +437,7 @@ export type MoveType =
     | 'slicedSlideNodeAlign'
     | 'spraPendantMtm'
     | 'timeValidSlideMtm'
+    | 'timeValidSlide'
     /** F5.5 Stage 2B — a term-provided Operator picked from `term.operators[]`.
      *  Per-operator detail is recorded in `MCMCResult.termOpAcceptanceCounts`
      *  (keyed by `${termName}.${opName}`); this lumped tag is what wall-clock
@@ -608,6 +609,12 @@ export interface MCMCConfig {
          *  weight.  Requires Mode 2 + a `uclnClockTerm` in `priorTerms` (the
          *  created-rate marginal).  Default 0. */
         timeValidSlideMtm?: number;
+        /** timeValidSlide (\secref{timevalidspr}) — the SINGLE-TRY Mode-2 time-valid
+         *  subtree-slide: ONE realignment DP at one drawn time-valid edge, single-MH
+         *  accept (the bali-phy-shaped move; ~1–2 DPs/move vs the MTM's ~2|B_valid|).
+         *  Pairs with the cheap time/rate slice moves that optimise lengths given the
+         *  alignment.  Requires Mode 2 + a `uclnClockTerm`.  Default 0. */
+        timeValidSlide?: number;
     };
     /** SlideNode-family tunables (\secref{slidenode}).  `slideReach` is the
      *  graph-distance cap of the local attachment set; `slideDecay` the geometric
@@ -904,6 +911,7 @@ export interface MCMCResult {
         slicedSlideNodeAlign: { accepted: number; proposed: number };
         spraPendantMtm: { accepted: number; proposed: number };
         timeValidSlideMtm: { accepted: number; proposed: number };
+        timeValidSlide: { accepted: number; proposed: number };
     };
     /** F5.5 Stage 2B — per-term-operator acceptance counts, keyed by
      *  `${termName}.${opName}` (the operator's stable identifier).  Empty
@@ -2484,7 +2492,7 @@ export async function runMCMC(
         'pruneGraftAlign', 'pruneGraft', 'gibbsSPR',
         'nniAlign', 'nni', 'treeScale', 'branchSlide',
         'sliceBranch', 'slideNode', 'slideNodeAlign', 'slicedSlideNode', 'slicedSlideNodeAlign',
-        'spraPendantMtm', 'timeValidSlideMtm', 'termOperator'] as const;
+        'spraPendantMtm', 'timeValidSlideMtm', 'timeValidSlide', 'termOperator'] as const;
     const wallByMove = new Map<string, MoveWallStats>(
         moveTypeKeys.map((k) => [k, { sumMs: 0, sumMsSq: 0, count: 0 }]),
     );
@@ -2519,6 +2527,7 @@ export async function runMCMC(
             slicedSlideNodeAlign: { accepted: 0, proposed: 0 },
             spraPendantMtm: { accepted: 0, proposed: 0 },
             timeValidSlideMtm: { accepted: 0, proposed: 0 },
+            timeValidSlide: { accepted: 0, proposed: 0 },
             termOperator: { accepted: 0, proposed: 0 },
         },
         termOpAcceptanceCounts: new Map(),
@@ -2570,6 +2579,7 @@ export async function runMCMC(
     let wSSNA = config.moveWeights.slicedSlideNodeAlign ?? 0;
     let wSPM = config.moveWeights.spraPendantMtm ?? 0;
     let wTVSM = config.moveWeights.timeValidSlideMtm ?? 0;
+    let wTVS = config.moveWeights.timeValidSlide ?? 0;
     // SlideNode-family tunables (\secref{slidenode}).
     const slideReach = config.slideReach ?? Infinity;
     const slideDecay = config.slideDecay ?? 1;
@@ -2595,9 +2605,9 @@ export async function runMCMC(
     // the single `priorTerms` entry that declares `clockHyper` (the uclnClockTerm).
     let uclnHyper: { logMean: Real; logSd: Real } | undefined;
     for (const t of terms) if (t.clockHyper !== undefined) uclnHyper = t.clockHyper;
-    if (wTVSM > 0 && uclnHyper === undefined) {
+    if ((wTVSM > 0 || wTVS > 0) && uclnHyper === undefined) {
         throw new Error(
-            'runMCMC: timeValidSlideMtm move requires a uclnClockTerm in priorTerms ' +
+            'runMCMC: timeValidSlide/timeValidSlideMtm move requires a uclnClockTerm in priorTerms ' +
             '(the created-rate marginal the move draws reattachment clock rates from).',
         );
     }
@@ -2631,7 +2641,7 @@ export async function runMCMC(
     // #71: `let` so the periodic re-tune can keep it consistent with the
     // rewritten weight scalars (the active-builtin total is held constant, so
     // this only ever drifts by float-rounding — recomputed defensively).
-    let totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wGSPR + wNNIA + wNNI + wTS + wBS + wSB + wSN + wSNA + wSSN + wSSNA + wSPM + wTVSM + wTermOps;
+    let totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wGSPR + wNNIA + wNNI + wTS + wBS + wSB + wSN + wSNA + wSSN + wSSNA + wSPM + wTVSM + wTVS + wTermOps;
     if (totalWeight <= 0) {
         throw new Error('runMCMC: at least one move weight must be > 0');
     }
@@ -2656,7 +2666,7 @@ export async function runMCMC(
         ['nniAlign', wNNIA], ['nni', wNNI], ['treeScale', wTS], ['branchSlide', wBS],
         ['sliceBranch', wSB], ['slideNode', wSN], ['slideNodeAlign', wSNA],
         ['slicedSlideNode', wSSN], ['slicedSlideNodeAlign', wSSNA],
-        ['spraPendantMtm', wSPM], ['timeValidSlideMtm', wTVSM],
+        ['spraPendantMtm', wSPM], ['timeValidSlideMtm', wTVSM], ['timeValidSlide', wTVS],
     ];
     const mwActive: MoveType[] = mwInitial.filter(([, w]) => w > 0).map(([m]) => m);
     const mwCur = new Map<MoveType, number>(mwInitial.filter(([, w]) => w > 0));
@@ -2734,6 +2744,7 @@ export async function runMCMC(
         acc += wSSNA; if (u < acc) return { kind: 'builtin', type: 'slicedSlideNodeAlign' };
         acc += wSPM;  if (u < acc) return { kind: 'builtin', type: 'spraPendantMtm' };
         acc += wTVSM; if (u < acc) return { kind: 'builtin', type: 'timeValidSlideMtm' };
+        acc += wTVS;  if (u < acc) return { kind: 'builtin', type: 'timeValidSlide' };
         // F5.5 Stage 2B — term-provided operator.  Cumulative pass through
         // termOps in declaration order; numerical rounding at the tail end
         // safely falls into the last termOp (or branchSlide if termOps is
@@ -2977,6 +2988,14 @@ export async function runMCMC(
             // created-rate marginal (validated present above when wTVSM > 0).
             outcome = await tryTimeValidSlideMTM(
                 rng, current, iterParams, config.bandWidth, terms, currentExtra, uclnHyper!, proposalSeqCap, slideReach,
+            );
+        } else if (moveType === 'timeValidSlide') {
+            // Mode-2 SINGLE-TRY time-valid subtree-slide — ONE realignment DP at one
+            // drawn time-valid edge, single-MH accept (the bali-phy-shaped move);
+            // lengths/rates are optimised by the cheap time/rate slice moves, not by
+            // re-DPing per candidate (\secref{timevalidspr}).
+            outcome = await tryTimeValidSlideMove(
+                rng, current, iterParams, config.bandWidth, terms, currentExtra, uclnHyper!, proposalSeqCap,
             );
         } else if (moveType === 'nniAlign') {
             outcome = await tryPruneGraftMove(
@@ -3280,7 +3299,8 @@ export async function runMCMC(
                 wSSNA = mwCur.get('slicedSlideNodeAlign') ?? wSSNA;
                 wSPM = mwCur.get('spraPendantMtm') ?? wSPM;
                 wTVSM = mwCur.get('timeValidSlideMtm') ?? wTVSM;
-                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wGSPR + wNNIA + wNNI + wTS + wBS + wSB + wSN + wSNA + wSSN + wSSNA + wSPM + wTVSM + wTermOps;
+                wTVS = mwCur.get('timeValidSlide') ?? wTVS;
+                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wGSPR + wNNIA + wNNI + wTS + wBS + wSB + wSN + wSNA + wSSN + wSSNA + wSPM + wTVSM + wTVS + wTermOps;
             }
             // Reset the window every interval (even on a dead/zero window) so
             // stale counts don't leak into the next regime.
