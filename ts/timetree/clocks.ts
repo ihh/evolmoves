@@ -93,3 +93,49 @@ export function strictClockTerm(opts: { logMean?: Real; logSd?: Real } = {}): Lo
         sampleInitial: (_rng: RandomNumberGenerator) => new Map<string, StateSlot>(),
     };
 }
+
+/**
+ * Uncorrelated lognormal relaxed clock (UCLN, \secref{ucln}): the per-branch
+ * rates are i.i.d. `log rho_n ~ N(logMean, logSd^2)`, giving the additive
+ * density `sum_{n != root} lognormalLogDensity(rho_n, M, sigma)`
+ * (\eqref{eq:uclndensity}).  Reads the system-owned `tree.clockRates` slot (one
+ * rate per non-root branch) and scores every entry independently — the
+ * exchangeable form the clock-rate swap relies on, and the per-branch form the
+ * clock-rate slide and up-down operators target.
+ *
+ * The log-mean `M` and log-sd `sigma` are fixed hyperparameters here (their
+ * sampling — the \secref{timetreehyper} `(M, sigma)` moves — is a later
+ * increment).  A fixed (proper) `M` pins the rate scale, so the term is a Mode-2
+ * calibration source (\secref{calibration} (3)).
+ *
+ * @param opts.logMean  lognormal log-mean `M` (default 0).
+ * @param opts.logSd    lognormal log-sd `sigma` (default 1).
+ */
+export function uclnClockTerm(opts: { logMean?: Real; logSd?: Real } = {}): LogTargetTerm {
+    const M = opts.logMean ?? 0;
+    const sigma = opts.logSd ?? 1;
+    if (!(sigma > 0) || !Number.isFinite(sigma)) {
+        throw new Error(`uclnClockTerm: logSd must be positive finite, got ${sigma}`);
+    }
+    if (!Number.isFinite(M)) {
+        throw new Error(`uclnClockTerm: logMean must be finite, got ${M}`);
+    }
+    return {
+        name: 'uclnClock',
+        stateSchema: [],
+        requiredConstraints: {},
+        providesTimeCalibration: true, // fixed proper M pins the rate scale
+        logProb: (state: ChainState): Real => {
+            const rates = clockRatesFromState(state.extra);
+            if (rates === undefined) throw new Error('uclnClock requires Mode 2 (tree.clockRates)');
+            let s = 0;
+            for (const r of rates.values()) {
+                s += lognormalLogDensity(r, M, sigma);
+                if (!Number.isFinite(s)) return s; // a non-positive rate ⇒ −∞
+            }
+            return s;
+        },
+        operators: [], // the per-branch rate moves are the time-tree rate-move bundle
+        sampleInitial: (_rng: RandomNumberGenerator) => new Map<string, StateSlot>(),
+    };
+}

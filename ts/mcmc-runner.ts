@@ -764,6 +764,12 @@ export interface MCMCConfig {
      *  Receives the current history (= accepted h_prime, or unchanged
      *  if rejected), iter index, move type, and the accept flag. */
     onSample?: (h: History, iter: Integer, moveType: MoveType, accepted: boolean) => void;
+    /** Per-iteration callback called AFTER accept/reject, like {@link onSample}
+     *  but also passing the current `ChainState.extra` (the accepted-or-held
+     *  extra-state map).  The only way to observe sampled extra-state — Mode-2
+     *  node times / clock rates, sampled substitution parameters, etc. — from a
+     *  running chain; existing chains that don't set it pay nothing. */
+    onSampleState?: (h: History, extra: Map<string, StateSlot>, iter: Integer, moveType: MoveType, accepted: boolean) => void;
     /** Per-iteration callback called AFTER each proposal is drawn,
      *  before any post-kernel bookkeeping.  Receives the pre-move
      *  history, the proposed history, and the move outcome. */
@@ -2742,6 +2748,9 @@ export async function runMCMC(
         }
         if (config.onSample) {
             config.onSample(current, iter, moveType, outcome.accepted);
+        }
+        if (config.onSampleState) {
+            config.onSampleState(current, currentExtra, iter, moveType, outcome.accepted);
         }
 
         if (config.progressInterval && config.onProgress
