@@ -1,0 +1,121 @@
+/**
+ * F3 constant-size (Kingman) coalescent tree prior (\secref{coalescent}).
+ *
+ * A Mode-2 `LogTargetTerm` over the timed genealogy: it scores the node ages
+ * carried in the `tree.nodeTimes` slot under
+ *
+ *   log P(tree, {t_n} | Ne) = -(N-1) log Ne - (1/Ne) sum_i C(k_i,2) w_i      (\eqref{eq:coalescentdensity})
+ *
+ * (contemporaneous leaves at age 0; tip-dating is a later increment), and owns
+ * the effective size `Ne` with the conditionally-conjugate hyperprior
+ * `1/Ne ~ Exp(neHyperRate)` -- the full conditional of `x = 1/Ne` given the
+ * coalescent intervals is `Gamma(shape=N, rate=S+neHyperRate)` with
+ * `S = sum_i C(k_i,2) w_i`, sampled exactly by the `Ne`-Gibbs operator (shape
+ * `N` is integer, so the Gamma is an Erlang = sum of N exponentials).
+ *
+ * Ownership: reads the SYSTEM-OWNED `tree.nodeTimes` slot; OWNS `coalescent.Ne`.
+ * Node-time / topology moves are built-in (\secref{timetreemoves}); this term
+ * supplies the prior + the Ne-Gibbs move only.
+ */
+import { Tree, Node, degree, GetTreeNodes } from '../tree';
+import { ChainState, StateSlot, LogTargetTerm, Operator } from '../priors';
+import { nodeTimesFromState } from '../tree-state';
+import { Real, RandomNumberGenerator } from '../mathutil';
+
+/**
+ * The Kingman coalescent log-density of the interval structure (the data part of
+ * \eqref{eq:coalescentdensity}, WITHOUT the Ne hyperprior).
+ *
+ * @param internalAgesAsc  the N-1 internal node ages, ASCENDING.
+ * @param N                number of leaves (contemporaneous, at age 0).
+ * @param Ne               effective population size (>0).
+ */
+export function coalescentLogDensity(internalAgesAsc: number[], N: number, Ne: Real): Real {
+    if (!(Ne > 0) || !Number.isFinite(Ne)) return -Infinity;
+    // S = sum_i C(k_i,2) w_i over the coalescent intervals; k starts at N just
+    // above the leaves and drops by 1 at each coalescence going back in time.
+    let S = 0, prev = 0, k = N;
+    for (const age of internalAgesAsc) {
+        const w = age - prev;
+        if (w < 0) return -Infinity;               // time-order violation
+        S += (k * (k - 1) / 2) * w;                 // C(k,2) * w
+        prev = age; k -= 1;
+    }
+    return -(N - 1) * Math.log(Ne) - S / Ne;
+}
+
+/** log density of `Ne` under the hyperprior `1/Ne ~ Exp(rate)`
+ *  (Jacobian `|d(1/Ne)/dNe| = 1/Ne^2`): `log rate - rate/Ne - 2 log Ne`. */
+export function neHyperLogPrior(Ne: Real, rate: Real): Real {
+    if (!(Ne > 0) || !Number.isFinite(Ne)) return -Infinity;
+    return Math.log(rate) - rate / Ne - 2 * Math.log(Ne);
+}
+
+/** Extract `(N, internal ages ascending, S = sum C(k,2)w)` from the timed tree. */
+function coalescentIntervals(tree: Tree, nodeTimes: Map<Node, Real>): { N: number; internalAgesAsc: number[]; S: number } {
+    const internalAges: number[] = [];
+    let N = 0;
+    for (const n of GetTreeNodes(tree)) {
+        if (degree(n, tree) <= 1) { N += 1; continue; } // leaf
+        const t = nodeTimes.get(n);
+        if (t === undefined) throw new Error(`constantCoalescent: missing age for internal node ${n}`);
+        internalAges.push(t);
+    }
+    internalAges.sort((a, b) => a - b);
+    let S = 0, prev = 0, k = N;
+    for (const age of internalAges) { S += (k * (k - 1) / 2) * (age - prev); prev = age; k -= 1; }
+    return { N, internalAgesAsc: internalAges, S };
+}
+
+/** Gibbs operator on `Ne`: draws `x = 1/Ne ~ Gamma(N, S+neHyperRate)` (Erlang,
+ *  integer shape `N`) and sets `Ne = 1/x`.  Accepts deterministically. */
+function neGibbsOperator(neHyperRate: Real): Operator {
+    return {
+        name: 'coalescent.NeGibbs',
+        constraints: { preserves: [] },
+        kind: 'gibbs',
+        propose: (state: ChainState, rng: RandomNumberGenerator) => {
+            const nodeTimes = nodeTimesFromState(state.extra);
+            if (nodeTimes === undefined) throw new Error('coalescent.NeGibbs requires Mode 2 (tree.nodeTimes)');
+            const { N, S } = coalescentIntervals(state.history.tree, nodeTimes);
+            // x | times ~ Gamma(shape=N, rate=S+neHyperRate) = Erlang(N): sum of N Exp(beta).
+            const beta = S + neHyperRate;
+            let logprod = 0;
+            for (let i = 0; i < N; i++) { let u = rng(); while (u <= 0) u = rng(); logprod += Math.log(u); }
+            const x = -logprod / beta;
+            const Ne = 1 / x;
+            const newExtra = new Map(state.extra);
+            newExtra.set('coalescent.Ne', { kind: 'RealArray', value: [Ne] });
+            return { proposed: { history: state.history, extra: newExtra }, logHR: 0 };
+        },
+    };
+}
+
+/** Constant-size Kingman coalescent tree-prior term (\secref{coalescent}). */
+export function constantCoalescentTerm(opts: { neHyperRate?: Real } = {}): LogTargetTerm {
+    const neHyperRate = opts.neHyperRate ?? 1;
+    if (!(neHyperRate > 0) || !Number.isFinite(neHyperRate)) {
+        throw new Error(`constantCoalescentTerm: neHyperRate must be positive finite, got ${neHyperRate}`);
+    }
+    return {
+        name: 'constantCoalescent',
+        stateSchema: [{ slotName: 'coalescent.Ne', kind: 'RealArray' }],
+        requiredConstraints: {},
+        logProb: (state: ChainState): Real => {
+            const neSlot = state.extra.get('coalescent.Ne');
+            if (neSlot === undefined) throw new Error('constantCoalescent: coalescent.Ne slot absent');
+            const Ne = (neSlot.value as number[])[0];
+            const nodeTimes = nodeTimesFromState(state.extra);
+            if (nodeTimes === undefined) throw new Error('constantCoalescent requires Mode 2 (tree.nodeTimes)');
+            const { N, internalAgesAsc } = coalescentIntervals(state.history.tree, nodeTimes);
+            return coalescentLogDensity(internalAgesAsc, N, Ne) + neHyperLogPrior(Ne, neHyperRate);
+        },
+        operators: [neGibbsOperator(neHyperRate)],
+        sampleInitial: (rng: RandomNumberGenerator): Map<string, StateSlot> => {
+            // 1/Ne ~ Exp(neHyperRate): x = -log(u)/neHyperRate, Ne = 1/x.
+            let u = rng(); while (u <= 0) u = rng();
+            const Ne = 1 / (-Math.log(u) / neHyperRate);
+            return new Map<string, StateSlot>([['coalescent.Ne', { kind: 'RealArray', value: [Ne] }]]);
+        },
+    };
+}
