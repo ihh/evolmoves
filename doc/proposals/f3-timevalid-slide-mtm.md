@@ -58,12 +58,30 @@ NO `rateDrawDensity` (staying draws no rates ⇒ no cancellation; full UCLN(base
 stays). `window_home = t_i − max(t_x, t_k)` (the age window the current `t_j`
 occupies on the contracted `(i,k)`). `logProbSampledPaths_home` / `logSplitProb_home`
 are gibbsHomeWeight's existing in-place scores (SamplePaths on {ij,jk,jx} +
-logSplitAndAlignProb of the existing (i,k)-split). The reverse home stratum (the
-present state, scored from the SELECTED move's reverse densities, :1890) gets the
-analogous substitution: `prior(H)` → `sumTermLogProbs(terms,{H,currentExtra})`,
-`log(ℓ_b)` → `log(window_reverse = t_i − max(t_x,t_k))`, using `bd.logLHistory`,
-`bd.logProbSampledPathsPrime`, `bd.logProbSplitPrime` from the selected candidate
-— NO rateDrawDensity on the reverse home (the reverse "stays" w.r.t. rates of H).
+logSplitAndAlignProb of the existing (i,k)-split).
+
+**Reverse present-state stratum** (the present state H, scored from the SELECTED
+move's reverse densities, gibbsSPRMove :1890): substitute `prior(H)` →
+`sumTermLogProbs(terms,{H,currentExtra})`, `log(ℓ_b)` →
+`log(window_reverse = t_i − max(t_x,t_k))`, using `bd.logLHistory`,
+`bd.logProbSampledPathsPrime`, `bd.logProbSplitPrime` from the selected candidate.
+
+CORRECTION (vs the earlier draft of this spec, which said "NO rateDrawDensity on
+the reverse home"): the reverse present-state DOES carry a rate-draw term,
+`− [ ld(ρ_ij) + ld(ρ_jk) + ld(ρ_ln) ]`, over the three rates H *destroyed* (= the
+reverse move *creates*). The forward-home "stay" and the reverse `(l*,n*)` "stay"
+are genuinely rate-free (a self-transition draws no rates), but the present-state
+stratum is a real reverse MOVE `H'→H` that re-creates {ρ_ij,ρ_jk,ρ_ln} — exactly
+the single-try's reverse rate-draw density (`tryTimeValidSlideMove` :1467-1468).
+Derivation: `W̃_present = π(H)/q^R(H'→H)`, and `q^R` includes the lognormal density
+of those three created rates; since all three are edges of H, the subtraction
+cancels their UCLN factor inside `sumTermLogProbs(H)`, leaving
+`coalescent(t_H) + UCLN(rest of H)` — and the MTM's dominant-term acceptance then
+reduces EXACTLY to the DB-validated single-try (the candidate-count asymmetry the
+single-try carries explicitly is instead absorbed by `ΣW/ΣW̃` over the
+different-sized forward/reverse valid-edge sets). Without the term there is an
+uncancelled `+[ld(ρ_ij)+ld(ρ_jk)+ld(ρ_ln)]` imbalance → DB violation. Confirmed by
+`_stat_db_timevalid_slide_mtm` (max|log DB-ratio| ≪ 0.5).
 
 ## Candidate set
 

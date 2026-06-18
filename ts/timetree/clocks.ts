@@ -125,6 +125,7 @@ export function uclnClockTerm(opts: { logMean?: Real; logSd?: Real } = {}): LogT
         stateSchema: [],
         requiredConstraints: {},
         providesTimeCalibration: true, // fixed proper M pins the rate scale
+        clockHyper: { logMean: M, logSd: sigma }, // the created-rate marginal for the time-valid slide MTM
         logProb: (state: ChainState): Real => {
             const rates = clockRatesFromState(state.extra);
             if (rates === undefined) throw new Error('uclnClock requires Mode 2 (tree.clockRates)');

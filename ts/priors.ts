@@ -364,6 +364,16 @@ export interface LogTargetTerm {
      *  does not calibrate (e.g. a plain substitution-parameter prior). */
     providesTimeCalibration?: boolean;
 
+    /** Optional: the per-branch clock-rate marginal hyperparameters (log-mean,
+     *  log-sd) this term defines, exposed so a builtin Mode-2 move that DRAWS
+     *  created-branch rates from the clock marginal (the time-valid subtree-slide
+     *  MTM, \secref{timevalidspr}) can read them at dispatch.  Set by
+     *  {@link import('./timetree/clocks').uclnClockTerm}; the runner picks the
+     *  (single) term that declares it.  A move's Hastings ratio that only needs
+     *  the prior DENSITY does not use this — it goes through `logProb` — so most
+     *  terms leave it undefined. */
+    clockHyper?: { logMean: Real; logSd: Real };
+
     /** Draw initial values for this term's own slots from the prior.
      *  Called once per SBC replicate.  Returns a map keyed by slot
      *  name, with values matching the declared `stateSchema` kinds. */
