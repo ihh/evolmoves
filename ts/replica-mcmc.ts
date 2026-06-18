@@ -230,6 +230,7 @@ function makeEmptyAccumulated(): AccumulatedAsyncResult {
             slideNodeAlign: { accepted: 0, proposed: 0 },
             slicedSlideNode: { accepted: 0, proposed: 0 },
             slicedSlideNodeAlign: { accepted: 0, proposed: 0 },
+            spraPendantMtm: { accepted: 0, proposed: 0 },
             termOperator: { accepted: 0, proposed: 0 },
         },
         logHRs: [],
