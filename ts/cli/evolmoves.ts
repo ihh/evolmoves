@@ -338,6 +338,9 @@ program.command('mcmc', { isDefault: true })
     .option('--weight-slide-node-align <w>', 'Weight for SlideNodeAlign moves — local realign prune-graft-align, single MH. Default 0 (off)', '0')
     .option('--weight-sliced-slide-node <w>', 'Weight for SlicedSlideNode moves — fixed-MSA Gibbs slide (SliceSampleMulti), no Forward. Default 0 (off)', '0')
     .option('--weight-sliced-slide-node-align <w>', 'Weight for SlicedSlideNodeAlign moves — local realign-marginal MTM (reach-d gibbsSPR). Default 0 (off)', '0')
+    .option('--weight-spra-pendant-mtm <w>', 'Weight for spraPendantMtm moves — single-target SPRA that RESAMPLES the pendant length via a K-try MTM over (offset, pendant) pairs (#103). Default 0 (off)', '0')
+    .option('--pendant-tries <K>', 'Number of (offset, pendant) MTM trials for spraPendantMtm', '4')
+    .option('--pendant-rate <r>', 'Rate of the fixed Exp pendant proposal for spraPendantMtm (a run constant); 0 = auto (1/mean-initial-branch-length)', '0')
     .option('--slide-reach <d>', 'SlideNode-family graph-distance reach for the local candidate set (Infinity = whole tree). Default Infinity', 'Infinity')
     .option('--slide-decay <r>', 'SlideNode/SlideNodeAlign distance decay per extra edge (1 = uniform within reach)', '1')
     .option('--slice-width <w>', 'Slice initial width (SliceBranch / sliced variants)', '1')
@@ -430,6 +433,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             slideNodeAlign: parseFloat(opts.weightSlideNodeAlign),
             slicedSlideNode: parseFloat(opts.weightSlicedSlideNode),
             slicedSlideNodeAlign: parseFloat(opts.weightSlicedSlideNodeAlign),
+            spraPendantMtm: parseFloat(opts.weightSpraPendantMtm),
         };
 
         const expansionProb = parseFloat(opts.expansionProb);
@@ -573,6 +577,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
             sliceWidth: parseFloat(opts.sliceWidth),
             sliceSteps: parseInt(opts.sliceSteps, 10),
             numSliceSamples: parseInt(opts.numSliceSamples, 10),
+            pendantTries: parseInt(opts.pendantTries, 10),
+            pendantRate: parseFloat(opts.pendantRate),
             adaptMoveWeights,
             moveWeightAdaptInterval,
             moveWeightAdaptGain,
@@ -786,6 +792,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 ['slideNodeAlign', 'SlideNodeAlign (local prune-graft+align)'],
                 ['slicedSlideNode', 'SlicedSlideNode (fixed-MSA Gibbs slide)'],
                 ['slicedSlideNodeAlign', 'SlicedSlideNodeAlign (reach-d gibbsSPR)'],
+                ['spraPendantMtm', 'SPRA+pendant resample (MTM)'],
                 ['nniAlign', 'NNIA (NNI+align)'],
                 ['nni', 'NNI'],
                 ['treeScale', 'Tree scaling'],
@@ -1583,6 +1590,9 @@ program.command('marginal-likelihood')
     .option('--weight-slide-node-align <w>', 'Weight for SlideNodeAlign moves — local realign prune-graft-align, single MH. Default 0 (off)', '0')
     .option('--weight-sliced-slide-node <w>', 'Weight for SlicedSlideNode moves — fixed-MSA Gibbs slide (SliceSampleMulti), no Forward. Default 0 (off)', '0')
     .option('--weight-sliced-slide-node-align <w>', 'Weight for SlicedSlideNodeAlign moves — local realign-marginal MTM (reach-d gibbsSPR). Default 0 (off)', '0')
+    .option('--weight-spra-pendant-mtm <w>', 'Weight for spraPendantMtm moves — single-target SPRA that RESAMPLES the pendant length via a K-try MTM over (offset, pendant) pairs (#103). Default 0 (off)', '0')
+    .option('--pendant-tries <K>', 'Number of (offset, pendant) MTM trials for spraPendantMtm', '4')
+    .option('--pendant-rate <r>', 'Rate of the fixed Exp pendant proposal for spraPendantMtm (a run constant); 0 = auto (1/mean-initial-branch-length)', '0')
     .option('--slide-reach <d>', 'SlideNode-family graph-distance reach for the local candidate set (Infinity = whole tree). Default Infinity', 'Infinity')
     .option('--slide-decay <r>', 'SlideNode/SlideNodeAlign distance decay per extra edge (1 = uniform within reach)', '1')
     .option('--slice-width <w>', 'Slice initial width (SliceBranch / sliced variants)', '1')
@@ -1659,12 +1669,15 @@ program.command('marginal-likelihood')
                 slideNodeAlign: parseFloat(opts.weightSlideNodeAlign),
                 slicedSlideNode: parseFloat(opts.weightSlicedSlideNode),
                 slicedSlideNodeAlign: parseFloat(opts.weightSlicedSlideNodeAlign),
+                spraPendantMtm: parseFloat(opts.weightSpraPendantMtm),
             },
             slideReach: parseFloat(opts.slideReach),
             slideDecay: parseFloat(opts.slideDecay),
             sliceWidth: parseFloat(opts.sliceWidth),
             sliceSteps: parseInt(opts.sliceSteps, 10),
             numSliceSamples: parseInt(opts.numSliceSamples, 10),
+            pendantTries: parseInt(opts.pendantTries, 10),
+            pendantRate: parseFloat(opts.pendantRate),
             subtreeExpansionProb: expansionProb,
             bandWidth,
             logScaleBound: scaleBound,

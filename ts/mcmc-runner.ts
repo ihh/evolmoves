@@ -34,6 +34,7 @@ import { lugsailESS, vatsKnudsonRHat, autoBurnIn, alignmentTraceESS, robinsonFou
 const TOPOLOGY_MOVES: ReadonlySet<string> = new Set([
     'pruneGraftAlign', 'pruneGraft', 'gibbsSPR', 'nniAlign', 'nni',
     'slideNode', 'slideNodeAlign', 'slicedSlideNode', 'slicedSlideNodeAlign',
+    'spraPendantMtm',
 ]);
 
 /**
@@ -151,7 +152,7 @@ function enumerateAttachmentCandidates(
     return out;
 }
 
-function proposeAttachmentPoint(
+export function proposeAttachmentPoint(
     rng: RandomNumberGenerator,
     history: History,
     nniOnly: boolean,
@@ -431,6 +432,7 @@ export type MoveType =
     | 'slideNodeAlign'
     | 'slicedSlideNode'
     | 'slicedSlideNodeAlign'
+    | 'spraPendantMtm'
     /** F5.5 Stage 2B — a term-provided Operator picked from `term.operators[]`.
      *  Per-operator detail is recorded in `MCMCResult.termOpAcceptanceCounts`
      *  (keyed by `${termName}.${opName}`); this lumped tag is what wall-clock
@@ -590,6 +592,11 @@ export interface MCMCConfig {
         /** SlicedSlideNodeAlign — reach-d gibbsSPR (local realign-marginal MTM).
          *  Default 0. */
         slicedSlideNodeAlign?: number;
+        /** spraPendantMtm (\secref{spraPendantMTM}, #103) — single-target SPRA that
+         *  RESAMPLES the pendant length ℓ_mx via a K-try LLW MTM over (offset,
+         *  pendant) pairs (vs the baseline's inherited ℓ_jx).  The diagnostic lever
+         *  for the topology freeze on divergent protein.  Default 0. */
+        spraPendantMtm?: number;
     };
     /** SlideNode-family tunables (\secref{slidenode}).  `slideReach` is the
      *  graph-distance cap of the local attachment set; `slideDecay` the geometric
@@ -601,6 +608,11 @@ export interface MCMCConfig {
     sliceWidth?: number;
     sliceSteps?: number;
     numSliceSamples?: number;
+    /** spraPendantMtm (\secref{spraPendantMTM}) tunables: `pendantTries` is K, the
+     *  number of (offset, pendant) MTM trials; `pendantRate` is the rate of the
+     *  fixed Exp pendant proposal q (must be a run constant — symmetric fwd/rev). */
+    pendantTries?: number;
+    pendantRate?: number;
     /** #71 — auto-adjusting kernel (move-mix) weights.  When true, the
      *  built-in move weights are periodically re-tuned toward the moves
      *  that produce the largest expected squared jump in log-target
@@ -873,6 +885,7 @@ export interface MCMCResult {
         slideNodeAlign: { accepted: number; proposed: number };
         slicedSlideNode: { accepted: number; proposed: number };
         slicedSlideNodeAlign: { accepted: number; proposed: number };
+        spraPendantMtm: { accepted: number; proposed: number };
     };
     /** F5.5 Stage 2B — per-term-operator acceptance counts, keyed by
      *  `${termName}.${opName}` (the operator's stable identifier).  Empty
@@ -1749,6 +1762,131 @@ export async function gibbsSPRMove(
     return { h_prime: history, accepted: false, proposed: hPrime, logHR: logA };
 }
 
+/** Fixed-rate Exp pendant proposal `q` for `\spraPendantMTM` — SYMMETRIC
+ *  forward/reverse (the rate is a run constant), so its only Hastings imprint is
+ *  the explicit `−log q` factors below; never tie the rate to the (direction-
+ *  dependent) current pendant or it would break detailed balance. */
+function expProposalSample(rng: RandomNumberGenerator, rate: number): number { return -Math.log(rng()) / rate; }
+function expProposalLogDensity(ell: number, rate: number): number { return Math.log(rate) - rate * ell; }
+
+/** SPRA with the pendant length resampled (\secref{spraPendantMTM}, #103).
+ *  Single-target Liu–Liang–Wong MTM (\cite{LiuLiangWong2000}) over `K` trial
+ *  pairs `(u, ℓ_mx)` on ONE attachment-chosen target branch `(l,n)`: each trial
+ *  grafts `x` at offset `u·ℓ_ln` with pendant `ℓ_mx ∼ q`, weight
+ *    log W = logLHPrime + prior(H') − p₂ − h₁ + log ℓ_ln − log q(ℓ_mx)
+ *  (the `\pgag` weight `mcmc-runner.ts:1575` plus the resampled-pendant term).
+ *  The matched reverse is the present state as the home stratum (scored at the
+ *  selected move's reverse density `p₁h₂`, with `−log q(ℓ_jx)`) together with
+ *  `K−1` fresh reverse trials grafting `x` onto the reverse target `(i,k)` — a
+ *  real branch in H'.  Accept `min(1, ΣW/ΣW̃)`.  Detailed balance is `\pgag`'s
+ *  (LLW Theorem 1) unchanged; the home stratum carrying the current continuous
+ *  `(u_r, ℓ_jx)` is what makes the continuous pendant resample reversible.
+ *  Reduces to the baseline single-uniform-offset SPRA at `K=1` with `q` degenerate
+ *  at `ℓ_jx`.  The attachment (prune + target branch) is the uniform
+ *  `proposeAttachmentPoint`, symmetric forward/reverse (the reduced-tree candidate
+ *  count is shared), so it contributes no Hastings term — as baseline SPRA. */
+export async function spraPendantMTMMove(
+    rng: RandomNumberGenerator,
+    history: History,
+    params: TKF92Params,
+    bandWidth: Integer,
+    priorLogProb: (h: History) => Real,
+    maxProposalSeqLen: number = Infinity,
+    pendantTries: number = 4,
+    pendantRate: number = 10,
+): Promise<MoveOutcome> {
+    const K = Math.max(1, Math.floor(pendantTries));
+    const att = proposeAttachmentPoint(rng, history, false);
+    if (att === null) return { h_prime: history, accepted: false };
+    const { i, j, x, k, l, n, targetBranch } = att;
+    const l_ln = history.branchLength.get(targetBranch)!;
+    const l_jx = history.branchLength.get(makeBranchKey(j, x))!;
+
+    // 2. Forward: K trials (u, ℓ_mx) grafting x onto (l,n).
+    const fwd: { logW: Real; bd: PGAForwardBreakdown | null }[] = [];
+    for (let t = 0; t < K; t++) {
+        const l_lm = rng() * l_ln;                       // offset on (l,n), simplex total preserved
+        const l_mx = expProposalSample(rng, pendantRate); // resampled pendant
+        let bd: PGAForwardBreakdown;
+        try {
+            bd = await pruneGraftAlignForward(rng, i, j, x, l, n, history, l_lm, l_mx, bandWidth, params, maxProposalSeqLen);
+        } catch (e) {
+            if (e instanceof NoTracebackPathError) { fwd.push({ logW: -Infinity, bd: null }); continue; }
+            throw e;
+        }
+        const ok = bd.valid && isValidHistory(bd.h_prime);
+        const logW = ok
+            ? bd.logLHPrime + priorLogProb(bd.h_prime) - bd.logProbSampledPaths - bd.logProbSplit
+              + Math.log(l_ln) - expProposalLogDensity(l_mx, pendantRate)
+            : -Infinity;
+        fwd.push({ logW: Number.isFinite(logW) ? logW : -Infinity, bd });
+    }
+    const logWs = fwd.map(f => f.logW);
+    const logZF = logSumExp(logWs);
+    if (!Number.isFinite(logZF)) return { h_prime: history, accepted: false };
+
+    // 3. Select k* ∝ W.
+    const targetSel = Math.log(rng()) + logZF;
+    let acc = -Infinity, starIdx = -1;
+    for (let t = 0; t < fwd.length; t++) {
+        acc = logSumExp([acc, logWs[t]]);
+        if (acc >= targetSel) { starIdx = t; break; }
+    }
+    if (starIdx < 0) starIdx = fwd.length - 1;
+    const star = fwd[starIdx];
+    if (star.bd === null || !star.bd.valid) return { h_prime: history, accepted: false };
+    const hPrime = star.bd.h_prime;
+    if (!isValidHistory(hPrime)) return { h_prime: history, accepted: false };
+
+    // 4. Reference at H': home stratum (present state H via the selected move's
+    //    reverse density p₁h₂) + (K−1) fresh reverse trials grafting x onto (i,k).
+    const ikKey = makeBranchKey(i, k);
+    const l_ik = hPrime.branchLength.get(ikKey);
+    if (l_ik === undefined) throw new Error(`spraPendantMTMMove: merged branch ${ikKey} absent in H'.`);
+    const logWtildeHome = star.bd.logLHistory + priorLogProb(history)
+        - star.bd.logProbSampledPathsPrime - star.bd.logProbSplitPrime
+        + Math.log(l_ik) - expProposalLogDensity(l_jx, pendantRate);
+    const refWs: Real[] = [Number.isFinite(logWtildeHome) ? logWtildeHome : -Infinity];
+
+    const neighboursR: Node[] = [];
+    for (const bk of hPrime.tree) {
+        const [a, b] = parseBranch(bk);
+        if (a === j) neighboursR.push(b); else if (b === j) neighboursR.push(a);
+    }
+    const orientedR = orientGibbsTarget(hPrime.tree, j, x, neighboursR, ikKey);
+    if (orientedR === null) throw new Error(`spraPendantMTMMove: cannot orient reverse target ${ikKey} at H'.`);
+    for (let t = 0; t < K - 1; t++) {
+        const l_im = rng() * l_ik;
+        const l_mx = expProposalSample(rng, pendantRate);
+        let bdR: PGAForwardBreakdown;
+        try {
+            bdR = await pruneGraftAlignForward(rng, orientedR.i, j, x, orientedR.l, orientedR.n, hPrime, l_im, l_mx, bandWidth, params, maxProposalSeqLen);
+        } catch (e) {
+            if (e instanceof NoTracebackPathError) { refWs.push(-Infinity); continue; }
+            throw e;
+        }
+        const ok = bdR.valid && isValidHistory(bdR.h_prime);
+        const logW = ok
+            ? bdR.logLHPrime + priorLogProb(bdR.h_prime) - bdR.logProbSampledPaths - bdR.logProbSplit
+              + Math.log(l_ik) - expProposalLogDensity(l_mx, pendantRate)
+            : -Infinity;
+        refWs.push(Number.isFinite(logW) ? logW : -Infinity);
+    }
+    const logZR = logSumExp(refWs);
+    if (!Number.isFinite(logZR)) return { h_prime: history, accepted: false, proposed: hPrime };
+
+    // 5. MTM accept A = min(1, ΣW/ΣW̃).
+    const logA = logZF - logZR;
+    if (Number.isNaN(logA)) throw new Error('spraPendantMTMMove produced NaN acceptance ratio.');
+    if (Math.log(rng()) < logA) {
+        return {
+            h_prime: hPrime, accepted: true, proposed: hPrime, logHR: logA,
+            proposedExtra: withBranchLengthSlot(emptyExtraState(), emptyExtraState(), hPrime),
+        };
+    }
+    return { h_prime: history, accepted: false, proposed: hPrime, logHR: logA };
+}
+
 /**
  * `\slicedslidenodealign` (\secref{slidenode}, #95): the realign, LOCAL member of
  * the SlideNode family — the realign analogue of `\slicedslidenode` (#94).
@@ -1894,7 +2032,7 @@ export async function runMCMC(
         'pruneGraftAlign', 'pruneGraft', 'gibbsSPR',
         'nniAlign', 'nni', 'treeScale', 'branchSlide',
         'sliceBranch', 'slideNode', 'slideNodeAlign', 'slicedSlideNode', 'slicedSlideNodeAlign',
-        'termOperator'] as const;
+        'spraPendantMtm', 'termOperator'] as const;
     const wallByMove = new Map<string, MoveWallStats>(
         moveTypeKeys.map((k) => [k, { sumMs: 0, sumMsSq: 0, count: 0 }]),
     );
@@ -1927,6 +2065,7 @@ export async function runMCMC(
             slideNodeAlign: { accepted: 0, proposed: 0 },
             slicedSlideNode: { accepted: 0, proposed: 0 },
             slicedSlideNodeAlign: { accepted: 0, proposed: 0 },
+            spraPendantMtm: { accepted: 0, proposed: 0 },
             termOperator: { accepted: 0, proposed: 0 },
         },
         termOpAcceptanceCounts: new Map(),
@@ -1976,12 +2115,27 @@ export async function runMCMC(
     let wSNA = config.moveWeights.slideNodeAlign ?? 0;
     let wSSN = config.moveWeights.slicedSlideNode ?? 0;
     let wSSNA = config.moveWeights.slicedSlideNodeAlign ?? 0;
+    let wSPM = config.moveWeights.spraPendantMtm ?? 0;
     // SlideNode-family tunables (\secref{slidenode}).
     const slideReach = config.slideReach ?? Infinity;
     const slideDecay = config.slideDecay ?? 1;
     const sliceWidth = config.sliceWidth ?? 1;
     const sliceSteps = config.sliceSteps ?? 10;
     const numSliceSamples = config.numSliceSamples ?? 128;
+    // spraPendantMtm (\secref{spraPendantMTM}) tunables.
+    const pendantTries = config.pendantTries ?? 4;
+    // Fixed Exp pendant-proposal rate: a RUN CONSTANT (symmetric fwd/rev → DB-safe).
+    // When not set (or ≤0) default to 1/mean-initial-branch-length so the proposed
+    // pendant lengths match the data scale (protein ≈0.4, DNA ≈0.1) rather than a
+    // one-size constant; computed once from the initial history so it never drifts.
+    const pendantRate = (config.pendantRate !== undefined && config.pendantRate > 0)
+        ? config.pendantRate
+        : (() => {
+            let s = 0, c = 0;
+            for (const v of initialHistory.branchLength.values()) { s += v; c++; }
+            const mean = c > 0 ? s / c : 0.1;
+            return mean > 0 ? 1 / mean : 10;
+        })();
     // F5.5 Stage 2B — flatten term-provided operators into the move pool.
     // Each operator (e.g. `mvSkylineNeSlide`, a Dirichlet-on-exchangeabilities
     // proposal) carries an optional `weight` field (default 1); we sum these
@@ -2012,7 +2166,7 @@ export async function runMCMC(
     // #71: `let` so the periodic re-tune can keep it consistent with the
     // rewritten weight scalars (the active-builtin total is held constant, so
     // this only ever drifts by float-rounding — recomputed defensively).
-    let totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wGSPR + wNNIA + wNNI + wTS + wBS + wSB + wSN + wSNA + wSSN + wSSNA + wTermOps;
+    let totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wGSPR + wNNIA + wNNI + wTS + wBS + wSB + wSN + wSNA + wSSN + wSSNA + wSPM + wTermOps;
     if (totalWeight <= 0) {
         throw new Error('runMCMC: at least one move weight must be > 0');
     }
@@ -2037,6 +2191,7 @@ export async function runMCMC(
         ['nniAlign', wNNIA], ['nni', wNNI], ['treeScale', wTS], ['branchSlide', wBS],
         ['sliceBranch', wSB], ['slideNode', wSN], ['slideNodeAlign', wSNA],
         ['slicedSlideNode', wSSN], ['slicedSlideNodeAlign', wSSNA],
+        ['spraPendantMtm', wSPM],
     ];
     const mwActive: MoveType[] = mwInitial.filter(([, w]) => w > 0).map(([m]) => m);
     const mwCur = new Map<MoveType, number>(mwInitial.filter(([, w]) => w > 0));
@@ -2112,6 +2267,7 @@ export async function runMCMC(
         acc += wSNA;  if (u < acc) return { kind: 'builtin', type: 'slideNodeAlign' };
         acc += wSSN;  if (u < acc) return { kind: 'builtin', type: 'slicedSlideNode' };
         acc += wSSNA; if (u < acc) return { kind: 'builtin', type: 'slicedSlideNodeAlign' };
+        acc += wSPM;  if (u < acc) return { kind: 'builtin', type: 'spraPendantMtm' };
         // F5.5 Stage 2B — term-provided operator.  Cumulative pass through
         // termOps in declaration order; numerical rounding at the tail end
         // safely falls into the last termOp (or branchSlide if termOps is
@@ -2341,6 +2497,12 @@ export async function runMCMC(
             // Reach-d gibbsSPR — local realign-marginal MTM (\secref{slidenode}).
             outcome = await slicedSlideNodeAlignMove(
                 rng, current, iterParams, config.bandWidth, priorLogProb, slideReach, proposalSeqCap,
+            );
+        } else if (moveType === 'spraPendantMtm') {
+            // Single-target SPRA that RESAMPLES the pendant ℓ_mx via a K-try LLW
+            // MTM over (offset, pendant) pairs (\secref{spraPendantMTM}, #103).
+            outcome = await spraPendantMTMMove(
+                rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap, pendantTries, pendantRate,
             );
         } else if (moveType === 'nniAlign') {
             outcome = await tryPruneGraftMove(
@@ -2637,7 +2799,8 @@ export async function runMCMC(
                 wSNA = mwCur.get('slideNodeAlign') ?? wSNA;
                 wSSN = mwCur.get('slicedSlideNode') ?? wSSN;
                 wSSNA = mwCur.get('slicedSlideNodeAlign') ?? wSSNA;
-                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wGSPR + wNNIA + wNNI + wTS + wBS + wSB + wSN + wSNA + wSSN + wSSNA + wTermOps;
+                wSPM = mwCur.get('spraPendantMtm') ?? wSPM;
+                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wGSPR + wNNIA + wNNI + wTS + wBS + wSB + wSN + wSNA + wSSN + wSSNA + wSPM + wTermOps;
             }
             // Reset the window every interval (even on a dead/zero window) so
             // stale counts don't leak into the next regime.
