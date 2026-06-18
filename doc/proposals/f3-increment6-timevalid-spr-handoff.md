@@ -1,11 +1,26 @@
 # F3 increment 6 — time-valid subtree-slide (Wilson–Balding): handoff
 
-**Status: NOT committed as a move.** Per the overnight plan's rule ("commit the
-time-valid subtree-slide ONLY if its DB test passes, else leave uncommitted with
-a handoff note"), this is the handoff. The novel, independently-testable piece —
-the time-valid attachment density — IS committed (`ts/timetree/topology.ts` +
-`ts/__tests__/timetree-topology.test.ts`, both green). What remains is wiring it
-into the augmented-MH prune-graft-align kernel and DB-validating the whole move.
+**STATUS: DONE — the move LANDED and is DB-validated (commit `cac8113`).** The
+move `tryTimeValidSlideMove` (`ts/mcmc-runner.ts`) follows this plan; the kernel
+hooks (optional `t_mn` in `SampleMidpoint`/`SplitAndAlign`, `{l_mn,l_ik}` in
+`pruneGraftAlignForward`) are Mode-1 bit-identical. DB test
+`_stat_db_timevalid_slide` passes: max |log DB-ratio| = 0.208 over 48 reliable
+(topology,alignment) cell pairs at 120k iters, 41.9% topology acceptance. One
+deviation from this plan: 3 created rates (not 4) — the `(m,x)=(j,x)` edge
+PERSISTS (`m=j` is reused), so its rate is preserved (re-deriving only its
+length); equally DB-correct and simpler. Self-edge exclusion (forward `(i,k)`,
+reverse `(l,n)`) keeps the destroyed-rate set well-defined + preserves
+reversibility. The original integration plan below is retained for reference.
+
+**Remaining (productionization, NOT done):** (1) wire `tryTimeValidSlideMove`
+into the runner move-dispatch — a `BuiltinMoveType` `'timeValidSlide'`, a
+`MoveWeights` entry, the dispatch switch in `runMCMC`, and the acceptance-count
+struct in mcmc-runner + multichain-mcmc + replica-mcmc (mirror `spraPendantMtm`);
+the move needs the UCLN `(M,σ)` — read them from the `uclnClockTerm` in
+`config.priorTerms` (add a small accessor or pass via config). (2) a `--weight-
+timevalid-slide` CLI flag. (3) the Wilson–Balding root case (attach above the
+root, exponential age). (4) benchmark on BB12029 vs the BAli-Phy bar
+([[baliphy-topology-mixing]]).
 
 This is the Mode-2 TOPOLOGY move and the one that re-attacks BB12029 / real
 divergent-protein topology mixing (see memory `baliphy-topology-mixing`).
