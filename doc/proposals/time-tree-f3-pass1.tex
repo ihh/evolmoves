@@ -1,0 +1,260 @@
+% =====================================================================
+% F3 PASS 1 — LaTeX DRAFT for review (propose-first; NOT yet in main.tex).
+% Representation + tree-prior densities + clock-prior densities + calibration
+% + the likelihood-invariance note.  Pass 2 (the Mode-2 MCMC moves with
+% Hastings ratios) follows separately.
+%
+% Conventions: reuses main.tex macros (\prob, \tree, \nodeset, \leafset,
+% \branch, \rootnode, \anc, \history, \nseqs, \insrate, \delrate, \fragext,
+% \submat, \eqm, \seclabel, \secref).  Branch quantities are indexed by the
+% CHILD node n (each non-root node has exactly one parent branch); its parent
+% is \anc(n).
+% =====================================================================
+
+% ---- (1) NEW PREAMBLE MACROS (add to main.tex macro block) ----
+\newcommand\nodeage{t}                  % node age (time before present); t_n
+\newcommand\dur{\Delta t}               % branch duration; \dur_n = t_{\anc(n)}-t_n
+\newcommand\clockrate{\varrho}          % per-branch clock rate; \clockrate_n  (NOT r=\fragext)
+\newcommand\popsize{N_{\mathrm{e}}}     % effective population size
+\newcommand\nlin{k}                     % lineage count in a coalescent interval
+\newcommand\timeorder{\prec}            % time-order relation
+
+% ---- (2) NEW BIB ENTRIES NEEDED (add to refs.bib) ----
+%   Kingman1982          J.F.C. Kingman, "The coalescent", Stoch. Proc. Appl. 13 (1982) 235.
+%   DrummondEtAl2005     Drummond, Rambaut, Shapiro, Pybus, "Bayesian coalescent inference
+%                        of past population dynamics", MBE 22(5):1185 (2005).  [BSP]
+%   GillEtAl2013         Gill, Lemey, Faria, Rambaut, Shapiro, Suchard, "Improving Bayesian
+%                        population dynamics inference: a coalescent-based model for multiple
+%                        loci", MBE 30(3):713 (2013).  [Skygrid]
+%   DrummondEtAl2006     Drummond, Ho, Phillips, Rambaut, "Relaxed phylogenetics and dating
+%                        with confidence", PLoS Biol 4(5):e88 (2006).  [UCLN]
+%   (ThorneEtAl91/92, Yang1994, green1995reversible already in refs.bib.)
+
+
+\subsection{Time-tree representation}
+\seclabel{timetree}
+
+The chain so far samples a \history\ whose branches carry free genetic lengths
+$\branch_n>0$ (the {\em time-free}, or {\em Mode 1}, representation).  A {\em
+time-tree} (Mode 2) instead samples, for each node $n\in\nodeset$, an {\em age}
+$\nodeage_n\ge 0$ (time before the present) and, for each non-root node, a {\em
+clock rate} $\clockrate_n>0$ on the branch joining $n$ to its parent $\anc(n)$.
+Leaf ages are fixed input (zero for contemporaneous samples; the tip dates of
+\secref{calibration} otherwise); the root $\rootnode$ is the oldest node.  The
+ages obey the {\em time-order constraint}
+\begin{equation}
+\nodeage_{\anc(n)} \;>\; \nodeage_n \qquad \forall\, n\neq\rootnode .
+\seclabel{timeorder}
+\end{equation}
+
+The genetic branch length is then a {\em derived} quantity --- the product of the
+rate and the elapsed time on that branch:
+\begin{equation}
+\branch_n \;=\; \clockrate_n \cdot \dur_n,
+\qquad \dur_n \;=\; \nodeage_{\anc(n)} - \nodeage_n .
+\seclabel{timetreebranchlength}
+\end{equation}
+This is the single point of contact between the time representation and the rest
+of the model.  {\em Every quantity the likelihood reads --- substitution
+transition matrices $e^{\submat\branch_n}$, TKF92 indel probabilities, pairwise
+gap probabilities --- depends on the time tree only through $\branch_n$.}  A
+single clock rate $\clockrate_n$ therefore scales the entire evolutionary process
+on a branch (both substitution and indel, since the TKF rates $\insrate,\delrate$
+are themselves per unit $\branch$).  Decoupling indels onto an independent real-
+time clock is a strict generalisation, deferred (it requires a second derived
+length per branch); all of \secref{timetree}--\secref{calibration} assumes the
+single-clock model.
+
+\paragraph{Mode is implicit in the state, not a flag.}  Mode 1 stores
+$\{\branch_n\}$ directly; Mode 2 stores $\{\nodeage_n\}$, $\{\clockrate_n\}$ and
+the rooting, and derives $\{\branch_n\}$ by \eqref{timetreebranchlength}.  A chain
+populates exactly one of the two; a start-of-run validator enforces the exclusion
+(the implementation realises this as mutually exclusive canonical state slots).
+The likelihood, all alignment moves, and Felsenstein pruning are written against
+the derived $\{\branch_n\}$ and are {\em mode-agnostic}: they are reused verbatim
+in Mode 2 (\secref{likelihoodinvariance}).
+
+
+\subsection{Tree priors for time-trees}
+\seclabel{timetreeprior}
+
+In Mode 1 the prior on $(\tree,\{\branch_n\})$ is the uniform topology $\times$
+i.i.d.\ exponential branch lengths of \secref{treeprior}.  In Mode 2 the prior
+factorises instead as a {\em tree prior} over the timed genealogy
+$(\tree,\{\nodeage_n\})$ and a {\em clock prior} over the rates
+$\{\clockrate_n\}$ (\secref{clock}):
+\begin{equation}
+\prob{\tree,\{\nodeage_n\},\{\clockrate_n\}\mid\params}
+ = \underbrace{\prob{\tree,\{\nodeage_n\}\mid\params}}_{\text{tree prior, \secref{timetreeprior}}}
+ \cdot
+   \underbrace{\prob{\{\clockrate_n\}\mid\params}}_{\text{clock prior, \secref{clock}}} .
+\end{equation}
+Each is a separate term in the target (the implementation makes each a plugin
+{\tt LogTargetTerm} owning its hyperparameters; exactly one term may own the
+tree-prior factor).  We give the constant-size and time-varying coalescent here;
+Yule, birth-death, and the fossilised birth-death are labelled placeholders
+(\secref{otherpriors}) filled when their (sampled-ancestor) moves land.
+
+\subsubsection{Constant-size coalescent (Kingman)}
+\seclabel{coalescent}
+
+Order the event times of the timed tree --- the $\nseqs$ sampling times (all $0$
+for contemporaneous data) and the $\nseqs-1$ internal-node ages --- into
+consecutive intervals.  Within interval $i$ the number of extant lineages
+$\nlin_i$ is constant and its duration is $w_i$.  Under the Kingman coalescent
+with constant haploid effective size $\popsize$, each of the $\binom{\nlin_i}{2}$
+lineage pairs coalesces at rate $1/\popsize$; scoring the {\em specific} labelled,
+ranked, timed tree (each coalescence is a named pair) gives
+\begin{equation}
+\log\prob{\tree,\{\nodeage_n\}\mid\popsize}
+ \;=\; -(\nseqs-1)\log\popsize \;-\; \frac{1}{\popsize}\sum_{i}\binom{\nlin_i}{2}\,w_i .
+\seclabel{coalescentdensity}
+\end{equation}
+$\popsize$ is a sampled scalar with a hyperprior (default $1/\popsize\sim
+\mbox{Exp}(\cdot)$, conditionally conjugate given the bracketed sum: the full
+conditional of $1/\popsize$ is Gamma).  Because $\popsize$ sets the time scale of
+the whole genealogy, a constant-size coalescent is a self-calibrating Mode-2 prior
+(\secref{calibration}).  \cite{Kingman1982}
+
+\subsubsection{Time-varying coalescent: skyline and skygrid}
+\seclabel{skyline}
+
+Let $\popsize(t)$ vary in time.  The interval backbone of \secref{coalescent} is
+unchanged, but the survival term becomes an integral:
+\begin{equation}
+\log\prob{\tree,\{\nodeage_n\}\mid \popsize(\cdot)}
+ \;=\; -\sum_{i}\binom{\nlin_i}{2}\!\int_{\tau_i}^{\tau_{i+1}}\!\frac{dt}{\popsize(t)}
+        \;-\; \sum_{j\in\mathrm{coal}}\log\popsize(\nodeage_j) ,
+\seclabel{skylinedensity}
+\end{equation}
+($\tau_i,\tau_{i+1}$ the interval endpoints; the coalescence sum runs over
+internal nodes).  Equation \eqref{coalescentdensity} is the special case
+$\popsize(t)\equiv\popsize$.  For piecewise-constant $\popsize$ the integral
+splits at the change-points; the two standard parameterisations differ only in
+{\em where} the change-points lie and {\em what} prior couples the levels.
+
+\paragraph{Bayesian skyline (BSP).}  Change-points are tied to the coalescent
+events: the $\nseqs-1$ coalescent intervals are partitioned into $G\le\nseqs-1$
+consecutive groups, group $g$ carrying one level $\popsize^{(g)}$ and a size
+$\delta_g$ (number of intervals, $\sum_g\delta_g=\nseqs-1$).  Each interval sits
+inside one group, so the integral is exact-trivial and
+\eqref{skylinedensity} collapses to
+\begin{equation}
+\log\prob{\cdots}
+ = -\sum_{g}\Big[\frac{1}{\popsize^{(g)}}\!\sum_{i\in g}\binom{\nlin_i}{2}w_i
+   \;+\; \delta_g\log\popsize^{(g)}\Big] .
+\end{equation}
+Sampled state: the levels $\{\popsize^{(g)}\}$ and the grouping $\{\delta_g\}$;
+a multiplicative-random-walk smoothing prior
+$\popsize^{(g+1)}/\popsize^{(g)}\sim\mbox{lognormal}$ couples adjacent levels.
+\cite{DrummondEtAl2005}
+
+\paragraph{Skygrid.}  Change-points sit on a {\em fixed} user time grid
+$0=x_0<x_1<\dots<x_M$ independent of the coalescent events, with one log-level
+$\log\popsize^{(j)}$ per cell $j=1\dots M$.  Now \eqref{skylinedensity} genuinely
+splits each coalescent interval at the grid boundaries it spans.  A first-order
+Gaussian Markov random field smooths the log-levels,
+\begin{equation}
+\log\prob{\{\log\popsize^{(j)}\}\mid\kappa}
+ = \tfrac{M-1}{2}\log\kappa
+   - \tfrac{\kappa}{2}\sum_{j=1}^{M-1}\!\big(\log\popsize^{(j+1)}-\log\popsize^{(j)}\big)^2
+   + \mathrm{const},
+\end{equation}
+with precision $\kappa$ a sampled hyperparameter (Gamma hyperprior, conditionally
+conjugate given the squared increments).  The grid $\{x_j\}$ is fixed input.
+Skygrid is the modern default for $\popsize(t)$ reconstruction; BSP is the lighter
+classic.  Both reuse the Mode-2 moves of Pass 2 unchanged --- only this term
+differs.  \cite{GillEtAl2013}
+
+\subsubsection{Yule / birth-death / fossilised birth-death (placeholders)}
+\seclabel{otherpriors}
+Specified at implementation time: Yule (pure-birth, one rate); birth-death
+(Stadler sampled-tree density); fossilised birth-death (requires the sampled-
+ancestor moves of Pass 2 and the tip dates of \secref{calibration}).
+
+
+\subsection{Molecular clock priors}
+\seclabel{clock}
+
+A clock model is the prior $\prob{\{\clockrate_n\}\mid\params}$ on the per-branch
+rates (a separate target term, owning the rates and any clock hyperparameters,
+contributing to a {\tt clock} tempering axis).  The likelihood never reads
+$\clockrate_n$ directly --- only through $\branch_n=\clockrate_n\dur_n$
+(\eqref{timetreebranchlength}).
+
+\subsubsection{Strict clock}
+\seclabel{strictclock}
+A single global rate, $\clockrate_n\equiv\clockrate$ for all $n$, so
+$\branch_n=\clockrate\,\dur_n$.  $\clockrate$ is one sampled scalar with a prior
+(default lognormal or $\mbox{Exp}$).  The strict clock is the degenerate
+relaxed-clock special case and the validation vehicle for the Mode-2 machinery
+before per-branch rates are introduced.
+
+\subsubsection{Uncorrelated lognormal relaxed clock (UCLN)}
+\seclabel{ucln}
+The rates are i.i.d.\ lognormal,
+$\log\clockrate_n\sim\mathcal{N}(M,\sigma^2)$ independently per branch
+\cite{DrummondEtAl2006}, giving
+\begin{equation}
+\log\prob{\{\clockrate_n\}\mid M,\sigma}
+ = \sum_{n\neq\rootnode}\!\Big[-\log\!\big(\clockrate_n\,\sigma\sqrt{2\pi}\big)
+   - \frac{(\log\clockrate_n-M)^2}{2\sigma^2}\Big].
+\seclabel{uclndensity}
+\end{equation}
+The log-mean $M$ and log-sd $\sigma$ are sampled hyperparameters (for
+identifiability against the tree height, either $M$ is pinned by a prior on the
+overall rate, or the mean rate is itself a calibrated quantity ---
+\secref{calibration}).  Because the rates are independent under
+\eqref{uclndensity}, when a Mode-2 topology move creates a new branch the
+Gibbs-optimal auxiliary proposal for its rate is a draw from the marginal
+lognormal --- the Hastings auxiliary term is then exactly the prior ratio (used
+by the rate-resampling hook of Pass 2).
+
+\subsubsection{UCED / autocorrelated / random-local (placeholders)}
+\seclabel{otherclocks}
+UCED (i.i.d.\ Gamma rates); autocorrelated Thorne--Kishino Brownian-on-$\log$-rate
+\cite{ThorneEtAl91,ThorneEtAl92} (whose principled new-branch proposal is the
+Brownian-bridge full conditional); random local clocks.  Filled at implementation
+time.
+
+
+\subsection{Calibration and the rate--time identifiability mandate}
+\seclabel{calibration}
+
+Aligned molecular data constrain only the products $\branch_n=\clockrate_n\dur_n$;
+the rate and time axes are jointly unidentified from sequence likelihood alone.  A
+Mode-2 chain {\em must} therefore carry at least one calibration source, enforced
+at start of run:
+\begin{enumerate}
+\item {\em Tip dates} --- per-leaf sampling ages, entering the time-order
+  constraint \eqref{timeorder} as fixed nonzero leaf ages (input data, not
+  sampled);
+\item a {\em node-age prior} on the age of at least one specified most-recent
+  common ancestor (lognormal or offset-gamma; monophyly of the calibrated clade
+  enforced at proposal construction, not acceptance);
+\item a {\em prior on the overall clock rate} (e.g.\ on $\clockrate$ or on
+  $e^{M}$); or
+\item an {\em informative tree prior} whose parameters fix the height scale
+  (constant-size $\popsize$ of \secref{coalescent} qualifies; $\lambda,\mu$ of a
+  birth-death).
+\end{enumerate}
+A chain with none of (1)--(4) wanders the rate--time manifold without converging
+on either axis; the start-of-run validator rejects such a configuration.
+
+
+\subsection{The likelihood is unchanged in Mode 2}
+\seclabel{likelihoodinvariance}
+
+For the record, and as a correctness contract: the target likelihood
+$\targetdistribution$ (\secref{likelihood}), Felsenstein pruning, the TKF92
+joint/triad pair HMMs, the Forward algorithm and envelopes, and {\em every}
+alignment move (\alignsubtree, \alignnodes, \splitandalign, and the single-branch
+Gibbs / 3-star moves) read the branch lengths $\{\branch_n\}$ and never the ages
+or rates.  In Mode 2 those $\{\branch_n\}$ are the derived
+\eqref{timetreebranchlength}; no dynamic program, emission, or Hastings ratio in
+any existing kernel changes.  The only Mode-2-specific machinery is (a) the
+tree-/clock-prior terms above, and (b) the node-time / rate / topology moves of
+Pass 2, whose Hastings ratios are derived there.  Alignment moves are in
+particular reversible and leave $(\tree,\{\nodeage_n\},\{\clockrate_n\})$
+untouched, so the (non-reversible) tree-prior contribution is invariant under
+them.
