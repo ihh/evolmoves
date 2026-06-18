@@ -29,7 +29,7 @@ import { MSA } from './msa';
 import { TKF92Params, TKF92_SLOT_SPECS, tkf92ParamsFromState } from './tkf';
 import { branchLengthsStateSlot, validateTreeStateMode, validateCalibrationMandate, deriveBranchLengths,
     nodeTimesFromState, clockRatesFromState, rootFromState, nodeTimesStateSlot, clockRatesStateSlot } from './tree-state';
-import { timeValidEdges, sampleTimeValidAttachment, timeValidAttachmentLogDensity } from './timetree/topology';
+import { timeValidEdges, sampleTimeValidAttachment, timeValidAttachmentLogDensity, TimeValidEdge } from './timetree/topology';
 import { lognormalLogDensity } from './timetree/clocks';
 import { lugsailESS, vatsKnudsonRHat, autoBurnIn, alignmentTraceESS, robinsonFouldsDistance } from './diagnostics';
 
@@ -37,7 +37,7 @@ import { lugsailESS, vatsKnudsonRHat, autoBurnIn, alignmentTraceESS, robinsonFou
 const TOPOLOGY_MOVES: ReadonlySet<string> = new Set([
     'pruneGraftAlign', 'pruneGraft', 'gibbsSPR', 'nniAlign', 'nni',
     'slideNode', 'slideNodeAlign', 'slicedSlideNode', 'slicedSlideNodeAlign',
-    'spraPendantMtm',
+    'spraPendantMtm', 'timeValidSlideMtm',
 ]);
 
 /**
@@ -436,6 +436,7 @@ export type MoveType =
     | 'slicedSlideNode'
     | 'slicedSlideNodeAlign'
     | 'spraPendantMtm'
+    | 'timeValidSlideMtm'
     /** F5.5 Stage 2B — a term-provided Operator picked from `term.operators[]`.
      *  Per-operator detail is recorded in `MCMCResult.termOpAcceptanceCounts`
      *  (keyed by `${termName}.${opName}`); this lumped tag is what wall-clock
@@ -600,6 +601,13 @@ export interface MCMCConfig {
          *  pendant) pairs (vs the baseline's inherited ℓ_jx).  The diagnostic lever
          *  for the topology freeze on divergent protein.  Default 0. */
         spraPendantMtm?: number;
+        /** timeValidSlideMtm (\secref{timevalidspr}, #111) — the Mode-2 time-valid
+         *  subtree-slide, MULTIPLE-TRY: gibbsSPR-in-Mode-2 over the time-valid
+         *  attachment edges, exploiting the relaxed-clock reattachment freedom (free
+         *  merged edge + split + age) by selecting (age, rates) ∝ realign-marginal
+         *  weight.  Requires Mode 2 + a `uclnClockTerm` in `priorTerms` (the
+         *  created-rate marginal).  Default 0. */
+        timeValidSlideMtm?: number;
     };
     /** SlideNode-family tunables (\secref{slidenode}).  `slideReach` is the
      *  graph-distance cap of the local attachment set; `slideDecay` the geometric
@@ -895,6 +903,7 @@ export interface MCMCResult {
         slicedSlideNode: { accepted: number; proposed: number };
         slicedSlideNodeAlign: { accepted: number; proposed: number };
         spraPendantMtm: { accepted: number; proposed: number };
+        timeValidSlideMtm: { accepted: number; proposed: number };
     };
     /** F5.5 Stage 2B — per-term-operator acceptance counts, keyed by
      *  `${termName}.${opName}` (the operator's stable identifier).  Empty
@@ -1474,6 +1483,242 @@ export async function tryTimeValidSlideMove(
         return { h_prime, accepted: true, proposed: h_prime, logHR: logAccept, proposedExtra };
     }
     return { h_prime: history, accepted: false, proposed: h_prime, logHR: logAccept };
+}
+
+// ───── Time-valid subtree-slide, MULTIPLE-TRY (\secref{timevalidspr}, #111) ─────
+//
+// gibbsSPR-in-Mode-2.  The committed single-try `tryTimeValidSlideMove` draws ONE
+// reattachment (edge, age, rates) blindly from the prior — the diagnosed Mode-1
+// bottleneck (#103, `regraft-branchlen-bottleneck`).  This MTM enumerates EVERY
+// time-valid attachment edge of the contracted tree, draws a (age, 3 rates)
+// proposal per edge, weights each by the realign-marginal posterior, and selects
+// ∝ weight — turning the relaxed-clock reattachment freedom (free merged (i,k)
+// edge, free split, free age) into acceptance.  It reuses {@link gibbsSPRMove}'s
+// Liu–Liang–Wong scaffolding VERBATIM in structure, with two weight substitutions
+// (`doc/proposals/f3-timevalid-slide-mtm.md`):
+//   1. prior(H'_b)      → Σterms({H'_b, extra'_b}) − rateDraw_b   (coalescent×UCLN
+//      Mode-2 prior; the three created-rate lognormal densities cancel the UCLN
+//      factor of those same rates, leaving coalescent + UCLN(unchanged rates));
+//   2. log ℓ_b [offset] → log(window_b) [age window t_l − max(t_x,t_n)].
+// The home/contracted (i,k) is the STAY (scored in place, no draws, full UCLN).
+//
+// REFINEMENT over the build spec: the reverse present-state stratum re-draws the
+// three rates H DESTROYED {ρ_ij,ρ_jk,ρ_ln} — staying is rate-free, but REACHING H
+// from H' creates those three rates, so their lognormal density enters the reverse
+// weight (the single-try's `rateDrawLogHR` reverse half, `tryTimeValidSlideMove`
+// :1467-1468).  The spec omitted it; with it, the MTM's dominant-term acceptance
+// reduces EXACTLY to the DB-validated single-try (the candidate-count asymmetry the
+// single-try carries explicitly is instead handled by ΣW/ΣW̃ over the
+// different-sized valid-edge sets).  Gated by the flux-balance DB test.
+
+/** One reattachment candidate's half-weight for the time-valid MTM.  Draws the
+ *  inserted node's age `t_m ~ U(window)` and the three created clock rates
+ *  {ρ_ik, ρ_lm, ρ_mn} ~ lognormal(M,σ), derives the Mode-2 lengths, runs the PGA
+ *  forward construction with the Mode-2 kernel hook, and forms
+ *    log W = logLHPrime + [Σterms(H'_b) − rateDraw_b] − p₂ − h₁ + log(window_b)
+ *  (the {@link gibbsCandidateWeight} weight with prior→Σterms−rateDraw and
+ *  log ℓ_b→log window_b).  The contraction structure (`i,j,k,x,ikKey`) and the
+ *  base times/rates are passed so the SAME routine serves both the forward (base
+ *  H, merge i–j–k→(i,k)) and the reverse (base H', merge l*–j–n*→(l*,n*)) sets. */
+async function timeValidCandidateWeight(
+    rng: RandomNumberGenerator,
+    base: History, baseExtra: Map<string, StateSlot>,
+    baseTimes: Map<Node, Real>, baseRates: Map<BranchKey, Real>,
+    i: Node, j: Node, k: Node, x: Node, ikKey: BranchKey,
+    edge: TimeValidEdge,
+    terms: LogTargetTerm[], ucln: { logMean: Real; logSd: Real },
+    params: TKF92Params, bandWidth: Integer, maxProposalSeqLen: number,
+): Promise<{ logW: Real; bd: PGAForwardBreakdown | null; proposedExtra: Map<string, StateSlot> | null }> {
+    const M = ucln.logMean, S = ucln.logSd;
+    const l = edge.parent, n = edge.child;
+    const tM = edge.windowLo + rng() * edge.width;
+    const rho_ik = Math.exp(M + S * standardNormal(rng));
+    const rho_lm = Math.exp(M + S * standardNormal(rng));
+    const rho_mn = Math.exp(M + S * standardNormal(rng));
+    const rho_mx = baseRates.get(makeBranchKey(j, x))!; // (j,x) persists, rate preserved
+    const tL = baseTimes.get(l)!, tN = baseTimes.get(n)!, tI = baseTimes.get(i)!, tK = baseTimes.get(k)!, tX = baseTimes.get(x)!;
+    const l_lm = rho_lm * (tL - tM);
+    const l_mn = rho_mn * (tM - tN);
+    const l_mx = rho_mx * (tM - tX);
+    const l_ik = rho_ik * (tI - tK);
+    let bd: PGAForwardBreakdown;
+    try {
+        bd = await pruneGraftAlignForward(rng, i, j, x, l, n, base, l_lm, l_mx, bandWidth, params, maxProposalSeqLen, { l_mn, l_ik });
+    } catch (e) {
+        if (e instanceof NoTracebackPathError) return { logW: -Infinity, bd: null, proposedExtra: null };
+        throw e;
+    }
+    if (!bd.valid || !isValidHistory(bd.h_prime)) return { logW: -Infinity, bd, proposedExtra: null };
+    // proposed Mode-2 extra (delete-before-set; mirrors the single-try).
+    const newTimes = new Map(baseTimes); newTimes.set(j, tM);
+    const newRates = new Map(baseRates);
+    newRates.delete(makeBranchKey(i, j)); newRates.delete(makeBranchKey(j, k)); newRates.delete(makeBranchKey(l, n));
+    newRates.set(ikKey, rho_ik); newRates.set(makeBranchKey(l, j), rho_lm); newRates.set(makeBranchKey(j, n), rho_mn);
+    const proposedExtra = new Map(baseExtra);
+    proposedExtra.set('tree.nodeTimes', nodeTimesStateSlot(newTimes));
+    proposedExtra.set('tree.clockRates', clockRatesStateSlot(newRates));
+    const ld = (r: Real): Real => lognormalLogDensity(r, M, S);
+    const rateDraw = ld(rho_ik) + ld(rho_lm) + ld(rho_mn);
+    const logW = bd.logLHPrime
+        + (sumTermLogProbs(terms, { history: bd.h_prime, extra: proposedExtra }) - rateDraw)
+        - bd.logProbSampledPaths - bd.logProbSplit + Math.log(edge.width);
+    return { logW: Number.isFinite(logW) ? logW : -Infinity, bd, proposedExtra };
+}
+
+/** In-place "stay" weight for the time-valid MTM — the contracted (i,k) edge of
+ *  the scored state, x reattached where it already sits.  Mirrors
+ *  {@link gibbsHomeWeight} with prior→Σterms (full UCLN, NO rate draw — staying
+ *  draws no rates) and log ℓ_home→log(window).  `window` = the age window node j
+ *  occupies on the contracted edge = t_i − max(t_x, t_k); `i` MUST be j's parent
+ *  in `base` (SamplePaths roots there). */
+async function timeValidHomeWeight(
+    rng: RandomNumberGenerator,
+    base: History, baseExtra: Map<string, StateSlot>,
+    i: Node, j: Node, k: Node, x: Node, window: Real,
+    bandWidth: Integer, params: TKF92Params,
+    terms: LogTargetTerm[], logTarget: (h: History) => Promise<Real>,
+): Promise<Real> {
+    const tempTree = new Set<BranchKey>([makeBranchKey(i, j), makeBranchKey(j, k), makeBranchKey(j, x)]);
+    const [sp, logProbSampledPaths] = SamplePaths(rng, tempTree, i, base, params);
+    const phi_ij = sp.get(i, j)!, phi_jk = sp.get(j, k)!, phi_jx = sp.get(j, x)!;
+    const phi_ik = ComposeSmideStatePaths(phi_ij, phi_jk);
+    const logSplitProb = await logSplitAndAlignProb(
+        i, j, k, x, base, phi_ik, phi_ij, phi_jk, phi_jx, BuildMSA(base), bandWidth, null, params,
+    );
+    const logW = (await logTarget(base)) + sumTermLogProbs(terms, { history: base, extra: baseExtra })
+        - logProbSampledPaths - logSplitProb + Math.log(window);
+    return Number.isFinite(logW) ? logW : -Infinity;
+}
+
+/**
+ * Time-valid subtree-slide, MULTIPLE-TRY (Liu–Liang–Wong, \secref{timevalidspr},
+ * \cite{LiuLiangWong2000}) — the Mode-2 topology move that exploits the
+ * relaxed-clock reattachment freedom.  Prune (j,x); enumerate every time-valid
+ * attachment edge of the contracted tree; weight each (drawn age + 3 created
+ * rates) by the realign-marginal posterior; select ∝ weight; accept against a
+ * matched-reverse reference set with the present state as the home stratum
+ * (`min(1, ΣW/ΣW̃)`).  Returns the FULL MTM log acceptance in `logHR`; the runner
+ * accepts directly and adopts `proposedExtra`.  See the block comment above for
+ * the gibbsSPR correspondence and the reverse present-state rate-draw refinement.
+ */
+export async function tryTimeValidSlideMTM(
+    rng: RandomNumberGenerator,
+    history: History,
+    params: TKF92Params,
+    bandWidth: Integer,
+    terms: LogTargetTerm[],
+    currentExtra: Map<string, StateSlot>,
+    ucln: { logMean: Real; logSd: Real },
+    maxProposalSeqLen: number = Infinity,
+): Promise<MoveOutcome> {
+    const reject: MoveOutcome = { h_prime: history, accepted: false };
+    const nodeTimes = nodeTimesFromState(currentExtra);
+    const clockRates = clockRatesFromState(currentExtra);
+    const root = rootFromState(currentExtra);
+    if (nodeTimes === undefined || clockRates === undefined || root === undefined) {
+        throw new Error('tryTimeValidSlideMTM requires Mode 2 (tree.nodeTimes/clockRates/root)');
+    }
+    const tree = history.tree;
+    const M = ucln.logMean, S = ucln.logSd;
+    const logTarget = makeTKFLogLikelihood(params);
+
+    // --- prune selection: internal non-root binary node j (parent i, kids x,k) ---
+    const internal: Node[] = [];
+    for (const v of GetTreeNodes(tree)) if (v !== root && degree(v, tree) >= 3) internal.push(v);
+    if (internal.length === 0) return reject;
+    const j = internal[Math.floor(rng() * internal.length)];
+    const i = Parent(j, tree, root);
+    if (i === null) return reject;
+    const kids = Children(j, tree, root);
+    if (kids.length !== 2) return reject;
+    const x = kids[Math.floor(rng() * 2)];
+    const k = kids[0] === x ? kids[1] : kids[0];
+    const tX = nodeTimes.get(x)!, tI = nodeTimes.get(i)!, tK = nodeTimes.get(k)!;
+    const ikKey = makeBranchKey(i, k);
+    const windowHome = tI - Math.max(tX, tK);
+
+    // --- forward: home (stay at the contracted (i,k)) + every other time-valid edge ---
+    const Tprime = MergeBranches(i, j, k, DeleteBranch(j, x, history)[0])[0];
+    const fwdRealEdges = timeValidEdges(Tprime.tree, nodeTimes, root, tX).filter(e => e.edge !== ikKey);
+    const fwd: { logW: Real; bd: PGAForwardBreakdown | null; proposedExtra: Map<string, StateSlot> | null; isHome: boolean }[] = [];
+    fwd.push({
+        logW: await timeValidHomeWeight(rng, history, currentExtra, i, j, k, x, windowHome, bandWidth, params, terms, logTarget),
+        bd: null, proposedExtra: null, isHome: true,
+    });
+    for (const e of fwdRealEdges) {
+        const w = await timeValidCandidateWeight(
+            rng, history, currentExtra, nodeTimes, clockRates, i, j, k, x, ikKey, e, terms, ucln, params, bandWidth, maxProposalSeqLen,
+        );
+        fwd.push({ logW: w.logW, bd: w.bd, proposedExtra: w.proposedExtra, isHome: false });
+    }
+    const logWs = fwd.map(f => f.logW);
+    const logZF = logSumExp(logWs);
+    if (!Number.isFinite(logZF)) return reject;
+
+    // --- select b* ∝ W ---
+    const targetSel = Math.log(rng()) + logZF;
+    let acc = -Infinity, starIdx = -1;
+    for (let b = 0; b < fwd.length; b++) {
+        acc = logSumExp([acc, logWs[b]]);
+        if (acc >= targetSel) { starIdx = b; break; }
+    }
+    if (starIdx < 0) starIdx = fwd.length - 1;
+    const star = fwd[starIdx];
+    // Selecting the home/stay is a self-transition — the chain stays put.
+    if (star.isHome || star.bd === null || star.proposedExtra === null) return reject;
+    const hPrime = star.bd.h_prime;
+    const proposedExtra = star.proposedExtra;
+    const eStar = fwdRealEdges[starIdx - 1]; // fwd[0] is the home, so real-edge index = starIdx − 1
+    const lStar = eStar.parent, nStar = eStar.child;
+    const lnStarKey = makeBranchKey(lStar, nStar);
+    const newTimes = nodeTimesFromState(proposedExtra)!;
+    const newRates = clockRatesFromState(proposedExtra)!;
+
+    // --- reverse reference set at H': present-state (i,k)=H + (l*,n*) stay + fresh ---
+    const Tdprime = MergeBranches(lStar, j, nStar, DeleteBranch(j, x, hPrime)[0])[0];
+    const revAllEdges = timeValidEdges(Tdprime.tree, newTimes, root, tX);
+    if (!revAllEdges.some(e => e.edge === lnStarKey)) {
+        throw new Error(`tryTimeValidSlideMTM: reverse (l*,n*) stay ${lnStarKey} absent from reverse edges`);
+    }
+    const ikRev = revAllEdges.find(e => e.edge === ikKey);
+    if (ikRev === undefined) {
+        // The home (i,k) must reappear in the reverse valid-edge set — the crux of
+        // MTM reversibility.  Its absence is a geometry bug, not an edge case.
+        throw new Error(`tryTimeValidSlideMTM: home branch ${ikKey} absent from the reverse candidate set`);
+    }
+    const ld = (r: Real): Real => lognormalLogDensity(r, M, S);
+    const refWs: Real[] = [];
+    // Present-state stratum: reattach j on (i,k) → reproduces H.  Reverse densities
+    // from the selected move + the three rates H DESTROYED {ρ_ij,ρ_jk,ρ_ln} re-drawn.
+    const rho_ij = clockRates.get(makeBranchKey(i, j))!, rho_jk = clockRates.get(makeBranchKey(j, k))!, rho_ln = clockRates.get(lnStarKey)!;
+    const reverseRateDraw = ld(rho_ij) + ld(rho_jk) + ld(rho_ln);
+    const wPresent = star.bd.logLHistory
+        + (sumTermLogProbs(terms, { history, extra: currentExtra }) - reverseRateDraw)
+        - star.bd.logProbSampledPathsPrime - star.bd.logProbSplitPrime + Math.log(ikRev.width);
+    refWs.push(Number.isFinite(wPresent) ? wPresent : -Infinity);
+    // (l*,n*) stay of H' (scored in place, rate-free).
+    const tNstar = nodeTimes.get(nStar)!, tLstar = nodeTimes.get(lStar)!;
+    const windowStay = tLstar - Math.max(tX, tNstar);
+    refWs.push(await timeValidHomeWeight(rng, hPrime, proposedExtra, lStar, j, nStar, x, windowStay, bandWidth, params, terms, logTarget));
+    // Fresh reverse reattachments — every reverse real edge except the present-state
+    // (i,k) and the (l*,n*) stay.
+    for (const e of revAllEdges) {
+        if (e.edge === ikKey || e.edge === lnStarKey) continue;
+        const w = await timeValidCandidateWeight(
+            rng, hPrime, proposedExtra, newTimes, newRates, lStar, j, nStar, x, lnStarKey, e, terms, ucln, params, bandWidth, maxProposalSeqLen,
+        );
+        refWs.push(w.logW);
+    }
+    const logZR = logSumExp(refWs);
+    if (!Number.isFinite(logZR)) return { h_prime: history, accepted: false, proposed: hPrime };
+
+    // --- MTM accept A = min(1, ΣW/ΣW̃) ---
+    const logA = logZF - logZR;
+    if (Number.isNaN(logA)) throw new Error('tryTimeValidSlideMTM produced NaN acceptance ratio');
+    if (Math.log(rng()) < logA) {
+        return { h_prime: hPrime, accepted: true, proposed: hPrime, logHR: logA, proposedExtra };
+    }
+    return { h_prime: history, accepted: false, proposed: hPrime, logHR: logA };
 }
 
 /**
@@ -2214,7 +2459,7 @@ export async function runMCMC(
         'pruneGraftAlign', 'pruneGraft', 'gibbsSPR',
         'nniAlign', 'nni', 'treeScale', 'branchSlide',
         'sliceBranch', 'slideNode', 'slideNodeAlign', 'slicedSlideNode', 'slicedSlideNodeAlign',
-        'spraPendantMtm', 'termOperator'] as const;
+        'spraPendantMtm', 'timeValidSlideMtm', 'termOperator'] as const;
     const wallByMove = new Map<string, MoveWallStats>(
         moveTypeKeys.map((k) => [k, { sumMs: 0, sumMsSq: 0, count: 0 }]),
     );
@@ -2248,6 +2493,7 @@ export async function runMCMC(
             slicedSlideNode: { accepted: 0, proposed: 0 },
             slicedSlideNodeAlign: { accepted: 0, proposed: 0 },
             spraPendantMtm: { accepted: 0, proposed: 0 },
+            timeValidSlideMtm: { accepted: 0, proposed: 0 },
             termOperator: { accepted: 0, proposed: 0 },
         },
         termOpAcceptanceCounts: new Map(),
@@ -2298,6 +2544,7 @@ export async function runMCMC(
     let wSSN = config.moveWeights.slicedSlideNode ?? 0;
     let wSSNA = config.moveWeights.slicedSlideNodeAlign ?? 0;
     let wSPM = config.moveWeights.spraPendantMtm ?? 0;
+    let wTVSM = config.moveWeights.timeValidSlideMtm ?? 0;
     // SlideNode-family tunables (\secref{slidenode}).
     const slideReach = config.slideReach ?? Infinity;
     const slideDecay = config.slideDecay ?? 1;
@@ -2318,6 +2565,17 @@ export async function runMCMC(
             const mean = c > 0 ? s / c : 0.1;
             return mean > 0 ? 1 / mean : 10;
         })();
+    // timeValidSlideMtm (\secref{timevalidspr}, #111): the created-rate marginal
+    // (UCLN hyperparameters) the move draws reattachment rates from.  Sourced from
+    // the single `priorTerms` entry that declares `clockHyper` (the uclnClockTerm).
+    let uclnHyper: { logMean: Real; logSd: Real } | undefined;
+    for (const t of terms) if (t.clockHyper !== undefined) uclnHyper = t.clockHyper;
+    if (wTVSM > 0 && uclnHyper === undefined) {
+        throw new Error(
+            'runMCMC: timeValidSlideMtm move requires a uclnClockTerm in priorTerms ' +
+            '(the created-rate marginal the move draws reattachment clock rates from).',
+        );
+    }
     // F5.5 Stage 2B — flatten term-provided operators into the move pool.
     // Each operator (e.g. `mvSkylineNeSlide`, a Dirichlet-on-exchangeabilities
     // proposal) carries an optional `weight` field (default 1); we sum these
@@ -2348,7 +2606,7 @@ export async function runMCMC(
     // #71: `let` so the periodic re-tune can keep it consistent with the
     // rewritten weight scalars (the active-builtin total is held constant, so
     // this only ever drifts by float-rounding — recomputed defensively).
-    let totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wGSPR + wNNIA + wNNI + wTS + wBS + wSB + wSN + wSNA + wSSN + wSSNA + wSPM + wTermOps;
+    let totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wGSPR + wNNIA + wNNI + wTS + wBS + wSB + wSN + wSNA + wSSN + wSSNA + wSPM + wTVSM + wTermOps;
     if (totalWeight <= 0) {
         throw new Error('runMCMC: at least one move weight must be > 0');
     }
@@ -2373,7 +2631,7 @@ export async function runMCMC(
         ['nniAlign', wNNIA], ['nni', wNNI], ['treeScale', wTS], ['branchSlide', wBS],
         ['sliceBranch', wSB], ['slideNode', wSN], ['slideNodeAlign', wSNA],
         ['slicedSlideNode', wSSN], ['slicedSlideNodeAlign', wSSNA],
-        ['spraPendantMtm', wSPM],
+        ['spraPendantMtm', wSPM], ['timeValidSlideMtm', wTVSM],
     ];
     const mwActive: MoveType[] = mwInitial.filter(([, w]) => w > 0).map(([m]) => m);
     const mwCur = new Map<MoveType, number>(mwInitial.filter(([, w]) => w > 0));
@@ -2450,6 +2708,7 @@ export async function runMCMC(
         acc += wSSN;  if (u < acc) return { kind: 'builtin', type: 'slicedSlideNode' };
         acc += wSSNA; if (u < acc) return { kind: 'builtin', type: 'slicedSlideNodeAlign' };
         acc += wSPM;  if (u < acc) return { kind: 'builtin', type: 'spraPendantMtm' };
+        acc += wTVSM; if (u < acc) return { kind: 'builtin', type: 'timeValidSlideMtm' };
         // F5.5 Stage 2B — term-provided operator.  Cumulative pass through
         // termOps in declaration order; numerical rounding at the tail end
         // safely falls into the last termOp (or branchSlide if termOps is
@@ -2685,6 +2944,14 @@ export async function runMCMC(
             // MTM over (offset, pendant) pairs (\secref{spraPendantMTM}, #103).
             outcome = await spraPendantMTMMove(
                 rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap, pendantTries, pendantRate,
+            );
+        } else if (moveType === 'timeValidSlideMtm') {
+            // Mode-2 time-valid subtree-slide, MULTIPLE-TRY — gibbsSPR-in-Mode-2 over
+            // the time-valid attachment edges, selecting (age, rates) ∝ realign-
+            // marginal weight (\secref{timevalidspr}, #111).  `uclnHyper` is the
+            // created-rate marginal (validated present above when wTVSM > 0).
+            outcome = await tryTimeValidSlideMTM(
+                rng, current, iterParams, config.bandWidth, terms, currentExtra, uclnHyper!, proposalSeqCap,
             );
         } else if (moveType === 'nniAlign') {
             outcome = await tryPruneGraftMove(
@@ -2987,7 +3254,8 @@ export async function runMCMC(
                 wSSN = mwCur.get('slicedSlideNode') ?? wSSN;
                 wSSNA = mwCur.get('slicedSlideNodeAlign') ?? wSSNA;
                 wSPM = mwCur.get('spraPendantMtm') ?? wSPM;
-                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wGSPR + wNNIA + wNNI + wTS + wBS + wSB + wSN + wSNA + wSSN + wSSNA + wSPM + wTermOps;
+                wTVSM = mwCur.get('timeValidSlideMtm') ?? wTVSM;
+                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wGSPR + wNNIA + wNNI + wTS + wBS + wSB + wSN + wSNA + wSSN + wSSNA + wSPM + wTVSM + wTermOps;
             }
             // Reset the window every interval (even on a dead/zero window) so
             // stale counts don't leak into the next regime.

@@ -341,6 +341,7 @@ program.command('mcmc', { isDefault: true })
     .option('--weight-spra-pendant-mtm <w>', 'Weight for spraPendantMtm moves — single-target SPRA that RESAMPLES the pendant length via a K-try MTM over (offset, pendant) pairs (#103). Default 0 (off)', '0')
     .option('--pendant-tries <K>', 'Number of (offset, pendant) MTM trials for spraPendantMtm', '4')
     .option('--pendant-rate <r>', 'Rate of the fixed Exp pendant proposal for spraPendantMtm (a run constant); 0 = auto (1/mean-initial-branch-length)', '0')
+    .option('--weight-timevalid-slide-mtm <w>', 'Weight for the time-valid subtree-slide MTM — gibbsSPR-in-Mode-2 over time-valid attachment edges, exploiting the relaxed-clock reattachment freedom (#111). REQUIRES a Mode-2 (time-tree) chain with a UCLN clock term. Default 0 (off)', '0')
     .option('--slide-reach <d>', 'SlideNode-family graph-distance reach for the local candidate set (Infinity = whole tree). Default Infinity', 'Infinity')
     .option('--slide-decay <r>', 'SlideNode/SlideNodeAlign distance decay per extra edge (1 = uniform within reach)', '1')
     .option('--slice-width <w>', 'Slice initial width (SliceBranch / sliced variants)', '1')
@@ -434,6 +435,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             slicedSlideNode: parseFloat(opts.weightSlicedSlideNode),
             slicedSlideNodeAlign: parseFloat(opts.weightSlicedSlideNodeAlign),
             spraPendantMtm: parseFloat(opts.weightSpraPendantMtm),
+            timeValidSlideMtm: parseFloat(opts.weightTimevalidSlideMtm),
         };
 
         const expansionProb = parseFloat(opts.expansionProb);
@@ -1593,6 +1595,7 @@ program.command('marginal-likelihood')
     .option('--weight-spra-pendant-mtm <w>', 'Weight for spraPendantMtm moves — single-target SPRA that RESAMPLES the pendant length via a K-try MTM over (offset, pendant) pairs (#103). Default 0 (off)', '0')
     .option('--pendant-tries <K>', 'Number of (offset, pendant) MTM trials for spraPendantMtm', '4')
     .option('--pendant-rate <r>', 'Rate of the fixed Exp pendant proposal for spraPendantMtm (a run constant); 0 = auto (1/mean-initial-branch-length)', '0')
+    .option('--weight-timevalid-slide-mtm <w>', 'Weight for the time-valid subtree-slide MTM — gibbsSPR-in-Mode-2 over time-valid attachment edges, exploiting the relaxed-clock reattachment freedom (#111). REQUIRES a Mode-2 (time-tree) chain with a UCLN clock term. Default 0 (off)', '0')
     .option('--slide-reach <d>', 'SlideNode-family graph-distance reach for the local candidate set (Infinity = whole tree). Default Infinity', 'Infinity')
     .option('--slide-decay <r>', 'SlideNode/SlideNodeAlign distance decay per extra edge (1 = uniform within reach)', '1')
     .option('--slice-width <w>', 'Slice initial width (SliceBranch / sliced variants)', '1')
@@ -1670,6 +1673,7 @@ program.command('marginal-likelihood')
                 slicedSlideNode: parseFloat(opts.weightSlicedSlideNode),
                 slicedSlideNodeAlign: parseFloat(opts.weightSlicedSlideNodeAlign),
                 spraPendantMtm: parseFloat(opts.weightSpraPendantMtm),
+                timeValidSlideMtm: parseFloat(opts.weightTimevalidSlideMtm),
             },
             slideReach: parseFloat(opts.slideReach),
             slideDecay: parseFloat(opts.slideDecay),
