@@ -84,7 +84,7 @@ function emptyAcceptanceCounts(): AcceptanceCounts {
         alignNodeFull: z(), pruneGraftAlign: z(), pruneGraft: z(), gibbsSPR: z(), nniAlign: z(),
         termOperator: z(), nni: z(), treeScale: z(), branchSlide: z(),
         sliceBranch: z(), slideNode: z(), slideNodeAlign: z(), slicedSlideNode: z(), slicedSlideNodeAlign: z(),
-        spraPendantMtm: z(),
+        spraPendantMtm: z(), timeValidSlideMtm: z(), timeValidSlide: z(),
     };
 }
 

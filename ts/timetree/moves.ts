@@ -124,6 +124,53 @@ export function timesScalingOp(opts: { logScaleBound?: Real } = {}): Operator {
 }
 
 /**
+ * Root-height slide (\secref{nodeheightslide}, the root case): the root has no
+ * parent, so its age is unbounded above and the bounded-window node-height slide
+ * cannot move it; it is moved only indirectly (coupled to all other ages) by
+ * times-scaling.  This is a {\em direct} root-age mixer.  Let `h = t_root −
+ * max_child_age > 0` be the root's height above its oldest child; propose
+ * `h' = h·e^δ`, `δ ~ U(−D,D)`, `t_root' = max_child_age + h'`.  A multiplicative
+ * (scale) proposal on the single positive coordinate `h` — equivalently on the
+ * state coordinate `t_root` (its children, hence `max_child_age`, are fixed) —
+ * with Jacobian `e^δ` (the κ↑=1, κ↓=0 case of \eqref{eq:scalejacobian}) ⇒
+ * `logHR = δ`.  Both root-branch lengths `B = ρ·(t_root − t_child)` lengthen
+ * together, so the likelihood AND coalescent prior are re-scored by the term-op
+ * accept path; rates are fixed ⇒ the clock prior is unchanged.  No new alignment
+ * is sampled (the move is a fixed-alignment re-score, like the clock-rate slide).
+ * Identity no-op if the root has no children or already sits on its oldest child.
+ */
+export function rootHeightSlideOp(opts: { logScaleBound?: Real } = {}): Operator {
+    const D = opts.logScaleBound ?? 0.5;
+    if (!(D > 0) || !Number.isFinite(D)) throw new Error(`rootHeightSlideOp: logScaleBound must be positive finite, got ${D}`);
+    return {
+        name: 'rootHeightSlide',
+        constraints: { preserves: [] },
+        propose: (state: ChainState, rng: RandomNumberGenerator) => {
+            const tree = state.history.tree;
+            const root = rootFromState(state.extra);
+            const nodeTimes = nodeTimesFromState(state.extra);
+            if (root === undefined || nodeTimes === undefined) throw new Error('rootHeightSlide requires Mode 2 (tree.root, tree.nodeTimes)');
+            const kids = Children(root, tree, root);
+            if (kids.length === 0) return { proposed: state, logHR: 0 };
+            const maxChildAge = Math.max(...kids.map((c) => {
+                const t = nodeTimes.get(c);
+                if (t === undefined) throw new Error(`rootHeightSlide: missing age for root child ${c}`);
+                return t;
+            }));
+            const tRoot = nodeTimes.get(root);
+            if (tRoot === undefined) throw new Error(`rootHeightSlide: missing root age for ${root}`);
+            const h = tRoot - maxChildAge;
+            if (!(h > 0)) return { proposed: state, logHR: 0 }; // degenerate (root at its oldest child)
+            const delta = (rng() * 2 - 1) * D; // Uniform(-D, D)
+            const newTimes = new Map(nodeTimes);
+            newTimes.set(root, maxChildAge + h * Math.exp(delta));
+            // Jacobian e^δ on the single scaled coordinate ⇒ logHR = δ.
+            return { proposed: withNewNodeTimes(state, tree, newTimes), logHR: delta };
+        },
+    };
+}
+
+/**
  * Time-tree structural-move bundle (\secref{timetreemoves}): a slot-less,
  * density-free `LogTargetTerm` whose operators are the Mode-2 node-time moves.
  * Add it to a Mode-2 chain's `priorTerms` alongside a tree prior (and, later, a
@@ -136,7 +183,7 @@ export function timeTreeMovesTerm(opts: { logScaleBound?: Real } = {}): LogTarge
         stateSchema: [],
         requiredConstraints: {},
         logProb: (): Real => 0,
-        operators: [nodeHeightSlideOp(), timesScalingOp(opts)],
+        operators: [nodeHeightSlideOp(), timesScalingOp(opts), rootHeightSlideOp(opts)],
         sampleInitial: (_rng: RandomNumberGenerator): Map<string, StateSlot> => new Map<string, StateSlot>(),
     };
 }

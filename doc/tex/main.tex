@@ -4562,9 +4562,20 @@ A = \min\!\Big(1,\ \frac{\targetdistribution(\history')\,\prob{\tree,\{\nodeage_
 \end{equation}
 where $\history'$ differs from $\history$ only in the derived lengths
 $\branch_m,\{\branch_c\}_{c\in\children(m)}$ (the parent and child edges of $m$;
-rates fixed $\Rightarrow$ the clock prior cancels).  The root height is {\em not}
-slid here (its window is unbounded above); it is sampled by the tree-scalings of
-\secref{timescalingmoves}.  A reflected-Gaussian or multiplicative proposal on
+rates fixed $\Rightarrow$ the clock prior cancels).  The root has no parent, so
+its window is unbounded above and the bounded slide above cannot move it; a
+dedicated {\em root-height slide} moves it directly.  Let
+$h=\nodeage_{\rootnode}-\max_{c\in\children(\rootnode)}\nodeage_c>0$ be the root's
+height above its oldest child; propose $h'=h\,e^{\delta}$,
+$\delta\sim\uniform(-D,D)$, i.e.\ $\nodeage_{\rootnode}'=\max_c\nodeage_c+h'$.  This
+is a multiplicative scale on the single coordinate $\nodeage_{\rootnode}$ (the
+children, hence $\max_c\nodeage_c$, are fixed), Jacobian $e^{\delta}$ (the
+$\kappa_\uparrow{=}1$ case of \eqref{eq:scalejacobian}), so
+$A=\min\big(1,\,[\targetdistribution(\history')\prob{\tree,\{\nodeage_n\}'}/
+\targetdistribution(\history)\prob{\tree,\{\nodeage_n\}}]\,e^{\delta}\big)$; both
+root-edge lengths rescore, rates fixed (clock prior cancels).  The global
+tree-scalings of \secref{timescalingmoves} also move it, coupled to all ages.  A
+reflected-Gaussian or multiplicative proposal on
 $\nodeage_m$ is an optional tunable alternative carrying its own (standard)
 proposal ratio.
 
@@ -4606,17 +4617,30 @@ Fix the prune as in \prunegraftalign: detach $x$ at its parent $j$, contracting
 $i\!-\!j\!-\!k$ to $\canonical{ik}$.  Let $\bvalid(\history)$ be the set of edges
 $(l,n)$ of the contracted tree on which a new parent $m$ for $x$ can be inserted
 {\em with a valid age} --- those with $\nodeage_l>\max(\nodeage_x,\nodeage_n)$
-(so the window below is non-empty).  Draw the target edge $(l,n)\sim
+(so the window below is non-empty) --- {\em excluding the just-merged edge
+$\canonical{ik}$ itself}, which keeps the destroyed-rate set
+$\{\clockrate_{ij},\clockrate_{jk},\clockrate_{ln}\}$ well-defined and disjoint
+from the created edges.  The reverse symmetrically excludes its own just-merged
+edge from $\bvalid(\history')$; that symmetric membership is what the count ratio
+below relies on.  Draw the target edge $(l,n)\sim
 \uniform(\bvalid(\history))$ and the new node age
 \begin{equation}
 \nodeage_m\sim\uniform\big(\max(\nodeage_x,\nodeage_n),\ \nodeage_l\big),
 \qquad
 \text{density } \frac{1}{\nodeage_l-\max(\nodeage_x,\nodeage_n)} .
 \end{equation}
-The four created edges $(l,m),(m,n),(m,x),(i,k)$ receive rates drawn from the
-clock prior (the cancellation principle above $\Rightarrow$ the rates leave no
-net term).  The derived lengths $\branch_{lm}=\clockrate_{lm}(\nodeage_l-\nodeage_m)$
-etc.\ feed \splitandalign\ identically to Mode 1.
+The three created edges $(l,m),(m,n),(i,k)$ receive rates drawn afresh from the
+clock prior; the fourth incident edge $(m,x)=(j,x)$ persists ($j$ is reused as
+$m$) and carries its {\em rate} $\clockrate_{mx}=\clockrate_{jx}$ --- not its
+length --- unchanged.  Drawing the created rates from the prior {\em is} the
+cancellation principle: each created rate's prior factor in
+$\targetdistribution(\history')$ is cancelled by its own (identical) proposal
+density; the carried rate's prior factor is identical on both sides; and the
+reverse redraws the three {\em destroyed} rates
+$\{\clockrate_{ij},\clockrate_{jk},\clockrate_{ln}\}$ from the prior likewise ---
+so the clock prior leaves no net term.  The derived lengths
+$\branch_{lm}=\clockrate_{lm}(\nodeage_l-\nodeage_m)$ etc.\ feed \splitandalign\
+identically to Mode 1.
 
 The acceptance is \prunegraftalign's, with the {\em offset Jacobian replaced} by
 the time-valid attachment factor:
@@ -4638,17 +4662,33 @@ $\targetdistribution(\history')/\targetdistribution(\history)$ via
 $\splitandalign$'s $\splitandalignprob$); the reverse re-inserts $j$ on
 $\canonical{ik}$ with age window $(\max(\nodeage_x,\nodeage_k),\nodeage_i)$,
 giving the reverse height density in the numerator; and the clock-prior ratio is
-$1$ by the cancellation principle.  The valid-edge counts are {\em not} symmetric
+$1$ by the cancellation principle.  No further Jacobian arises: the chain's
+continuous coordinates are the node ages and clock rates --- the lengths
+$\branch=\clockrate\,\Delta\nodeage$ are derived quantities {\em inside}
+$\targetdistribution$, not coordinates --- and the move proposes $\nodeage_m$ and
+the three created rates directly in those coordinates, so the dimension-matched
+map is a coordinate permutation of unit determinant.  Preserving the {\em rate}
+rather than the length of $(m,x)$ is what keeps it so --- preserving the length
+would back-solve $\clockrate_{mx}$ from the new duration and inject a genuine
+Jacobian.  The valid-edge counts are {\em not} symmetric
 (the time windows differ after the move), so unlike Mode-1 SPRA's uniform
 attachment the count ratio does not cancel and is restored --- exactly as the
 distance-weighted \slidenode\ restores its attachment factor
 (\secref{slidenode}).  Restricting $\bvalid$ to a graph-distance-$d$ neighbourhood
 of $x$ gives the {\em local} time-valid slide (the Mode-2 analogue of
-\slidenodealign), DB-exact by the same symmetric-membership argument.  Attaching
-$x$ {\em above} the current root (a new oldest node) is the Wilson--Balding root
-case: the age has no upper bound, so it is drawn from an exponential above
-$\max(\nodeage_x,\nodeage_{\rootnode})$ whose rate is carried into the
-height-density ratio; the reverse (detaching the root's child) is matched.
+\slidenodealign), DB-exact by the same symmetric-membership argument.  A dedicated
+above-root (Wilson--Balding) attachment is {\em not} required.  The contracted
+tree's root-incident edges are valid targets in $\bvalid$, so the slide itself
+moves the root's child bipartition (the deepest split), while the root-height
+slide (\secref{nodeheightslide}) samples the root age, and the acceptance ratio's
+coalescent factor $\prob{\tree',\{\nodeage_n\}'}/\prob{\tree,\{\nodeage_n\}}$
+scores the rooted ranked topology throughout.  Re-rooting is moreover exactly
+likelihood-invariant --- $\submat$ and TKF92 are both reversible, so flipping a
+branch's direction and transposing its alignment leaves its joint probability
+unchanged and the per-branch factors telescope along the path --- so it owes no
+realignment.  Empirically, under the slide $+$ root-height slide alone the root
+reaches every leaf as the outgroup, so the root position is sampled without a
+special root move.
 
 \subsubsection{Tree-scaling: times-only and the up-down operator}
 \seclabel{timescalingmoves}
