@@ -1610,7 +1610,20 @@ export async function tryTimeValidSlideMTM(
     currentExtra: Map<string, StateSlot>,
     ucln: { logMean: Real; logSd: Real },
     maxProposalSeqLen: number = Infinity,
+    /** Graph-distance cap from the sliding node `j` to a reattachment edge's
+     *  nearer endpoint (the time-valid analogue of gibbsSPR's `reach`, #95).
+     *  `∞` = the whole valid-edge set (the default; ~2|B_valid| DPs/move).  A
+     *  finite reach makes the move LOCAL — only the ~constant edges within `reach`
+     *  hops are scored, cutting the DP count for tractable full-envelope use.
+     *  DB-exact: the MTM (Liu–Liang–Wong) permits asymmetric proposals, and the
+     *  present-state reverse stratum stays reachable because the slide distance
+     *  `dist(j-in-H, b*) = dist(j-in-H', home)` is symmetric, so the home edge is
+     *  within `reach` in the reverse iff `b*` was within `reach` forward. */
+    reach: number = Infinity,
 ): Promise<MoveOutcome> {
+    /** Nearer-endpoint graph depth of a time-valid edge from the BFS `depths`. */
+    const nearDepth = (e: TimeValidEdge, depths: Map<Node, number>): number =>
+        Math.min(depths.get(e.parent) ?? Infinity, depths.get(e.child) ?? Infinity);
     const reject: MoveOutcome = { h_prime: history, accepted: false };
     const nodeTimes = nodeTimesFromState(currentExtra);
     const clockRates = clockRatesFromState(currentExtra);
@@ -1637,9 +1650,12 @@ export async function tryTimeValidSlideMTM(
     const ikKey = makeBranchKey(i, k);
     const windowHome = tI - Math.max(tX, tK);
 
-    // --- forward: home (stay at the contracted (i,k)) + every other time-valid edge ---
+    // --- forward: home (stay at the contracted (i,k)) + every other time-valid edge
+    //     (restricted to the reach-d graph neighbourhood of j when `reach` is finite) ---
     const Tprime = MergeBranches(i, j, k, DeleteBranch(j, x, history)[0])[0];
-    const fwdRealEdges = timeValidEdges(Tprime.tree, nodeTimes, root, tX).filter(e => e.edge !== ikKey);
+    const depthsF = Number.isFinite(reach) ? bfsNodeDepths(history.tree, j) : null;
+    const fwdRealEdges = timeValidEdges(Tprime.tree, nodeTimes, root, tX)
+        .filter(e => e.edge !== ikKey && (depthsF === null || nearDepth(e, depthsF) <= reach));
     const fwd: { logW: Real; bd: PGAForwardBreakdown | null; proposedExtra: Map<string, StateSlot> | null; isHome: boolean }[] = [];
     fwd.push({
         logW: await timeValidHomeWeight(rng, history, currentExtra, i, j, k, x, windowHome, bandWidth, params, terms, logTarget),
@@ -1686,6 +1702,14 @@ export async function tryTimeValidSlideMTM(
         // MTM reversibility.  Its absence is a geometry bug, not an edge case.
         throw new Error(`tryTimeValidSlideMTM: home branch ${ikKey} absent from the reverse candidate set`);
     }
+    // Reach-d reverse neighbourhood of j (in H').  The present-state (i,k) MUST be
+    // within reach for the MTM to be reversible — the slide-distance symmetry
+    // (dist(j-in-H, b*) = dist(j-in-H', home)) guarantees it since b* was drawn from
+    // the within-reach forward set; a violation is a geometry bug.
+    const depthsR = Number.isFinite(reach) ? bfsNodeDepths(hPrime.tree, j) : null;
+    if (depthsR !== null && nearDepth(ikRev, depthsR) > reach) {
+        throw new Error(`tryTimeValidSlideMTM: present-state ${ikKey} beyond reach ${reach} in reverse (slide-symmetry violation)`);
+    }
     const ld = (r: Real): Real => lognormalLogDensity(r, M, S);
     const refWs: Real[] = [];
     // Present-state stratum: reattach j on (i,k) → reproduces H.  Reverse densities
@@ -1704,6 +1728,7 @@ export async function tryTimeValidSlideMTM(
     // (i,k) and the (l*,n*) stay.
     for (const e of revAllEdges) {
         if (e.edge === ikKey || e.edge === lnStarKey) continue;
+        if (depthsR !== null && nearDepth(e, depthsR) > reach) continue;
         const w = await timeValidCandidateWeight(
             rng, hPrime, proposedExtra, newTimes, newRates, lStar, j, nStar, x, lnStarKey, e, terms, ucln, params, bandWidth, maxProposalSeqLen,
         );
@@ -2951,7 +2976,7 @@ export async function runMCMC(
             // marginal weight (\secref{timevalidspr}, #111).  `uclnHyper` is the
             // created-rate marginal (validated present above when wTVSM > 0).
             outcome = await tryTimeValidSlideMTM(
-                rng, current, iterParams, config.bandWidth, terms, currentExtra, uclnHyper!, proposalSeqCap,
+                rng, current, iterParams, config.bandWidth, terms, currentExtra, uclnHyper!, proposalSeqCap, slideReach,
             );
         } else if (moveType === 'nniAlign') {
             outcome = await tryPruneGraftMove(
