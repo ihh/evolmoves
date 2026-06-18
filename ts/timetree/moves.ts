@@ -21,11 +21,12 @@
  * 2N−2 free per-branch rates) and clock-rate slide/swap (which need per-branch
  * rates to be meaningful) — ship with the UCLN clock in the next increment.
  */
-import { Tree, Node, GetTreeNodes, degree, Children, Parent } from '../tree';
+import { Tree, BranchKey, Node, GetTreeNodes, degree, Children, Parent } from '../tree';
 import { Real, RandomNumberGenerator } from '../mathutil';
 import { ChainState, StateSlot, LogTargetTerm, Operator } from '../priors';
 import {
     nodeTimesFromState, rootFromState, nodeTimesStateSlot, deriveBranchLengths,
+    clockRatesFromState, clockRatesStateSlot,
 } from '../tree-state';
 
 /** The non-root internal nodes of a rooted tree (degree > 1, excluding root). */
@@ -136,6 +137,139 @@ export function timeTreeMovesTerm(opts: { logScaleBound?: Real } = {}): LogTarge
         requiredConstraints: {},
         logProb: (): Real => 0,
         operators: [nodeHeightSlideOp(), timesScalingOp(opts)],
+        sampleInitial: (_rng: RandomNumberGenerator): Map<string, StateSlot> => new Map<string, StateSlot>(),
+    };
+}
+
+// ============================================================================
+// Rate-axis moves (\secref{clockratemoves}, \secref{timescalingmoves}).
+//
+// These touch the per-branch `tree.clockRates` and so are meaningful ONLY under
+// a per-branch clock (UCLN, \secref{ucln}): under a strict clock the rates must
+// stay equal, which clock-rate slide breaks and swap no-ops, and the up-down
+// Jacobian exponent s^(−(N−1)) assumes the UCLN's 2N−2 free rate coordinates.
+// They are bundled separately from the time-axis moves for that reason.
+// ============================================================================
+
+/** Build the proposed `ChainState` for a clock-rate change: write the new
+ *  `tree.clockRates` slot and re-derive `history.branchLength`. */
+function withNewClockRates(state: ChainState, tree: Tree, newRates: Map<BranchKey, Real>): ChainState {
+    const newExtra = new Map(state.extra);
+    newExtra.set('tree.clockRates', clockRatesStateSlot(newRates));
+    const newBL = deriveBranchLengths(newExtra, tree);
+    return { history: { ...state.history, branchLength: newBL }, extra: newExtra };
+}
+
+/**
+ * Up-down operator (\secref{timescalingmoves}): the essential Mode-2 mixer.
+ * Draw a shared log-scale `δ ~ Uniform(−D, D)`, set `s = e^δ`, scale internal
+ * ages UP by `s` (leaves fixed) and every per-branch rate DOWN by `1/s`.  Then
+ * `B_n = rate·dur_n` is invariant — the likelihood ratio is exactly 1 — and only
+ * the tree-/clock-prior ratios and the Jacobian remain.  The single-shared-`δ`
+ * exponent is `κ↑−κ↓` (\eqref{eq:scalejacobian}) with κ↑ = #internal ages and
+ * κ↓ = #rates = 2N−2, i.e. `s^(−(N−1))` ⇒ `logHR = (κ↑−κ↓)·δ` (the bare
+ * exponent — NOT BEAST's `−2`, which belongs to a linearly-uniform `s`).
+ */
+export function upDownOp(opts: { logScaleBound?: Real } = {}): Operator {
+    const D = opts.logScaleBound ?? 0.5;
+    if (!(D > 0) || !Number.isFinite(D)) throw new Error(`upDownOp: logScaleBound must be positive finite, got ${D}`);
+    return {
+        name: 'upDown',
+        constraints: { preserves: [] },
+        propose: (state: ChainState, rng: RandomNumberGenerator) => {
+            const tree = state.history.tree;
+            const nodeTimes = nodeTimesFromState(state.extra);
+            const rates = clockRatesFromState(state.extra);
+            if (nodeTimes === undefined || rates === undefined) throw new Error('upDown requires Mode 2 (tree.nodeTimes, tree.clockRates)');
+            const delta = (rng() * 2 - 1) * D;
+            const s = Math.exp(delta);
+            const newTimes = new Map(nodeTimes);
+            let kUp = 0;
+            for (const n of GetTreeNodes(tree)) {
+                if (degree(n, tree) <= 1) continue; // leaf: fixed
+                const t = nodeTimes.get(n);
+                if (t === undefined) throw new Error(`upDown: missing age for internal node ${n}`);
+                newTimes.set(n, t * s);
+                kUp += 1;
+            }
+            const newRates = new Map<BranchKey, Real>();
+            let kDown = 0;
+            for (const [bk, r] of rates) { newRates.set(bk, r / s); kDown += 1; }
+            const newExtra = new Map(state.extra);
+            newExtra.set('tree.nodeTimes', nodeTimesStateSlot(newTimes));
+            newExtra.set('tree.clockRates', clockRatesStateSlot(newRates));
+            const newBL = deriveBranchLengths(newExtra, tree);
+            // Jacobian s^(kUp − kDown) ⇒ logHR = (kUp − kDown)·δ.
+            return { proposed: { history: { ...state.history, branchLength: newBL }, extra: newExtra }, logHR: (kUp - kDown) * delta };
+        },
+    };
+}
+
+/**
+ * Clock-rate slide (\secref{clockratemoves}): pick a branch `n` uniformly;
+ * propose `rho_n' = rho_n·e^δ`, `δ ~ Uniform(−D, D)`.  A multiplicative (scale)
+ * proposal on one positive parameter, Jacobian `e^δ` (the κ↑=1, κ↓=0 case of
+ * \eqref{eq:scalejacobian}) ⇒ `logHR = δ`; only `B_n` changes.
+ */
+export function clockRateSlideOp(opts: { logScaleBound?: Real } = {}): Operator {
+    const D = opts.logScaleBound ?? 0.5;
+    if (!(D > 0) || !Number.isFinite(D)) throw new Error(`clockRateSlideOp: logScaleBound must be positive finite, got ${D}`);
+    return {
+        name: 'clockRateSlide',
+        constraints: { preserves: [] },
+        propose: (state: ChainState, rng: RandomNumberGenerator) => {
+            const rates = clockRatesFromState(state.extra);
+            if (rates === undefined) throw new Error('clockRateSlide requires Mode 2 (tree.clockRates)');
+            const keys = [...rates.keys()];
+            const bk = keys[Math.floor(rng() * keys.length)];
+            const delta = (rng() * 2 - 1) * D;
+            const newRates = new Map(rates);
+            newRates.set(bk, rates.get(bk)! * Math.exp(delta));
+            return { proposed: withNewClockRates(state, state.history.tree, newRates), logHR: delta };
+        },
+    };
+}
+
+/**
+ * Clock-rate swap (\secref{clockratemoves}): pick two distinct branches and swap
+ * their rates.  Symmetric, no Jacobian (`logHR = 0`); under the exchangeable
+ * i.i.d. UCLN prior the rate multiset is unchanged so the clock-prior factor is
+ * invariant — a likelihood-only move that relocates a rate across the tree.
+ * Identity no-op when fewer than two branches carry rates.
+ */
+export function clockRateSwapOp(): Operator {
+    return {
+        name: 'clockRateSwap',
+        constraints: { preserves: [] },
+        propose: (state: ChainState, rng: RandomNumberGenerator) => {
+            const rates = clockRatesFromState(state.extra);
+            if (rates === undefined) throw new Error('clockRateSwap requires Mode 2 (tree.clockRates)');
+            const keys = [...rates.keys()];
+            if (keys.length < 2) return { proposed: state, logHR: 0 };
+            const i = Math.floor(rng() * keys.length);
+            let j = Math.floor(rng() * (keys.length - 1));
+            if (j >= i) j += 1; // j ≠ i, uniform over the other keys
+            const newRates = new Map(rates);
+            newRates.set(keys[i], rates.get(keys[j])!);
+            newRates.set(keys[j], rates.get(keys[i])!);
+            return { proposed: withNewClockRates(state, state.history.tree, newRates), logHR: 0 };
+        },
+    };
+}
+
+/**
+ * Per-branch rate-move bundle (\secref{clockratemoves}, \secref{timescalingmoves}):
+ * a slot-less, density-free `LogTargetTerm` whose operators are the up-down
+ * mixer + the clock-rate slide and swap.  Add it to a Mode-2 chain that uses a
+ * per-branch clock (UCLN) — NOT a strict clock (its rates must stay equal).
+ */
+export function timeTreeRateMovesTerm(opts: { logScaleBound?: Real } = {}): LogTargetTerm {
+    return {
+        name: 'timeTreeRateMoves',
+        stateSchema: [],
+        requiredConstraints: {},
+        logProb: (): Real => 0,
+        operators: [upDownOp(opts), clockRateSlideOp(opts), clockRateSwapOp()],
         sampleInitial: (_rng: RandomNumberGenerator): Map<string, StateSlot> => new Map<string, StateSlot>(),
     };
 }
