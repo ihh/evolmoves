@@ -402,9 +402,16 @@ export function SampleMidpoint(
   t_lm: BranchLength,
   params: TKF92Params,
   nameForM?: string,
+  /** F3 Mode-2 (\secref{timevalidspr}): the (m,n) sub-branch length.  In Mode 1
+   *  the inserted node m splits the edge (l,n) at constant rate, so
+   *  `t_mn = t_ln − t_lm` (the default).  In Mode 2 the two halves get
+   *  INDEPENDENT clock rates, so `t_mn = clockRate_mn·(t_m − t_n)` is supplied
+   *  explicitly and need not equal `t_ln − t_lm`.  Omitting it preserves the
+   *  Mode-1 path bit-for-bit. */
+  t_mnOverride?: BranchLength,
 ): [SmideStatePath, SmideStatePath, History, Real] {
   const t_ln = h_ln.branchLength.get(makeBranchKey(l, n))!;
-  const t_mn = t_ln - t_lm;
+  const t_mn = t_mnOverride ?? (t_ln - t_lm);
 
   const triadHMM = new TriadHMM(params, t_lm, t_mn);
   const elimHMM = TriadElim(triadHMM);
@@ -1393,8 +1400,11 @@ export async function SplitAndAlign(
   envcoords: EnvelopeCoordinates,
   params: TKF92Params,
   nameForM?: string,
+  /** F3 Mode-2 (\secref{timevalidspr}): independent (m,n) sub-branch length;
+   *  see {@link SampleMidpoint}.  Omitted ⇒ Mode-1 split `t_ln − l_lm`. */
+  t_mnOverride?: BranchLength,
 ): Promise<[SmideStatePath, SmideStatePath, SmideStatePath, History, Real, Real, Real, Real]> {
-  const [phi_lm, phi_mn, h_m, logProbMid] = SampleMidpoint(rng, l, m, n, h_ln, phi_ln, l_lm, params, nameForM);
+  const [phi_lm, phi_mn, h_m, logProbMid] = SampleMidpoint(rng, l, m, n, h_ln, phi_ln, l_lm, params, nameForM, t_mnOverride);
   const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, h_m, guideMSA, envcoords);
   // #gibbsspr — 4th return `logAlignMarginal` is the x→m alignment-marginal
   // (Forward total); threaded out as SplitAndAlign's 8th return for the marginal
@@ -1804,6 +1814,13 @@ export async function pruneGraftAlignForward(
   bandWidth: Integer,
   params: TKF92Params,
   maxProposalSeqLen: number = Infinity,
+  /** F3 Mode-2 (\secref{timevalidspr}): when set, the inserted node m's (m,n)
+   *  sub-branch and the merged (i,k) edge take DERIVED lengths from
+   *  clockRate·duration instead of the Mode-1 split (`t_ln − l_lm`) and sum
+   *  (`l_ij + l_jk`).  The caller passes `l_lm`, `l_mx` derived too.  These feed
+   *  the path-lift densities and the likelihood consistently.  Omitted ⇒ Mode 1
+   *  bit-for-bit. */
+  mode2?: { l_mn: BranchLength; l_ik: BranchLength },
 ): Promise<PGAForwardBreakdown> {
   const { tree } = history;
   const guideMSA = BuildMSA(history);
@@ -1828,6 +1845,15 @@ export async function pruneGraftAlignForward(
   const [history_j, history_x, _l_jx, _a_jx] = DeleteBranch(j, x, history);
   const [history_ik, _l_ij, _history_j_merged] = MergeBranches(i, j, k, history_j);
   void _l_jx; void _a_jx; void _l_ij; void _history_j_merged;
+  // F3 Mode-2: override the merged (i,k) length with the DERIVED clockRate·dur
+  // (MergeBranches set the Mode-1 sum l_ij+l_jk).  Both the reverse path-lift
+  // p_1 (logProbSampledPathsPrime, which lifts φ_ik) and logLHPrime read this
+  // length off h_prime, so it must be corrected BEFORE those evaluations — i.e.
+  // here, since SplitAndAlign carries history_ik's branch lengths into h_prime
+  // unchanged on the untouched (i,k) edge.
+  if (mode2 !== undefined) {
+    history_ik.branchLength.set(makeBranchKey(i, k), mode2.l_ik);
+  }
   const m = j;
   // Preserve m's original name across SplitBranch so nodeName stays consistent
   // (matches the sync PruneGraftAlign at line ~2300 and rewindIterStd
@@ -1842,7 +1868,7 @@ export async function pruneGraftAlignForward(
   const envcoords = null;
   const [phi_lm, phi_mn, phi_mx, h_prime, logProbSplit, _logProbMid, _logProbAlign, _logAlignMarginal] = await SplitAndAlign(
     rng, l, m, n, x, history_ik, history_x, phi_ln, l_lm, l_mx,
-    guideMSA, bandWidth, envcoords, params, nameForM_pg,
+    guideMSA, bandWidth, envcoords, params, nameForM_pg, mode2?.l_mn,
   );
   const phi_ik = ComposeSmideStatePaths(sampledPaths.get(i, j)!, sampledPaths.get(j, k)!);
   const logProbSplitPrime = await logSplitAndAlignProb(
