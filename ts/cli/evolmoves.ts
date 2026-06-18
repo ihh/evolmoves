@@ -364,6 +364,10 @@ program.command('mcmc', { isDefault: true })
     .option('--gamma <K>', 'Register +Γ IID rate mixture with K rate categories (F2.4; Yang 1994 median method)')
     .option('--invariable', 'Register +I (invariable-sites) class (F2.4)')
     .option('--bl-prior-rate <rate>', 'Register iid Exp(rate) per-branch length prior')
+    .option('--time-tree', 'Mode-2 (time-tree): reparameterize branch lengths as node-time × per-branch clock-rate; enables the time-valid subtree-slide MTM + time/rate moves. Adds a constant-size coalescent (Ne) + UCLN relaxed-clock prior; node times/rates are derived from the warm-start tree (exact, likelihood-preserving). Single-chain only.')
+    .option('--coalescent-ne <Ne>', 'Mode-2 coalescent effective size Ne (default: coalescent MLE of the warm-start node times)')
+    .option('--clock-sd <sigma>', 'Mode-2 UCLN clock log-sd (default: fit to the warm-start per-branch rates, floored at 0.25)')
+    .option('--clock-mean <M>', 'Mode-2 UCLN clock log-mean (default: fit to the warm-start per-branch rates)')
     .option('--tabulate-time-grid <spec>',
         'Register the F5.10 tabulated-likelihood approximator: spec is "cMin:ratio:K" (e.g. 1e-4:1.414:30). ' +
         'Tabulates both exp(Q·t) AND α/β/γ(t) on the shared geometric grid; piecewise-constant lookup. ' +
@@ -568,6 +572,63 @@ async function executeMcmcRun(opts: any): Promise<void> {
             if (!quiet) process.stderr.write(`Registered F5.10 tabulated likelihood (cMin=${cMin}, ratio=${ratio}, K=${K} grid points, piecewise-constant).\n`);
         }
 
+        // F3 Mode-2 (time-tree): derive node times × per-branch clock rates from the
+        // warm-start tree (exact, likelihood-preserving — B = ρ·duration), register the
+        // coalescent × UCLN prior + the time/rate move operators, and hand the chain the
+        // Mode-2 extra-state.  This is what lets `--weight-timevalid-slide-mtm` run.
+        let resumeExtra: Map<string, any> | undefined;
+        if (opts.timeTree) {
+            if (opts.replica) { process.stderr.write('Error: --time-tree is single-chain only (not --replica)\n'); process.exit(1); }
+            const { nodeTimesStateSlot, clockRatesStateSlot, rootStateSlot } = await import('../tree-state');
+            const { constantCoalescentTermFixedNe, coalescentIntervals } = await import('../timetree/coalescent');
+            const { uclnClockTerm } = await import('../timetree/clocks');
+            const { timeTreeMovesTerm, timeTreeRateMovesTerm } = await import('../timetree/moves');
+            const { makeBranchKey, Children, degree } = await import('../tree');
+            const tree = initialHistory.tree;
+            const nodes = [...GetTreeNodes(tree)];
+            let root = nodes.find(n => degree(n, tree) === 2);
+            if (root === undefined) root = nodes.filter(n => degree(n, tree) >= 3).sort((a, b) => a - b)[0];
+            if (root === undefined) { process.stderr.write('Error: --time-tree needs an internal node (tree too small)\n'); process.exit(1); }
+            // Node times by depth-from-leaves: t_n = max_c (t_c + B(n,c)) ⇒ t_parent > t_child everywhere.
+            const nodeTimes = new Map<number, number>();
+            const visit = (n: number): number => {
+                const kids = Children(n, tree, root!);
+                if (kids.length === 0) { nodeTimes.set(n, 0); return 0; }
+                let t = 0;
+                for (const c of kids) t = Math.max(t, visit(c) + initialHistory.branchLength.get(makeBranchKey(n, c))!);
+                nodeTimes.set(n, t); return t;
+            };
+            visit(root);
+            // Per-branch clock rate ρ = B / duration (exact: deriveBranchLengths(extra) reproduces B).
+            const clockRates = new Map<string, number>();
+            const logr: number[] = [];
+            for (const bk of tree) {
+                const [a, b] = parseBranch(bk);
+                const [p, c] = (nodeTimes.get(a)! > nodeTimes.get(b)!) ? [a, b] : [b, a];
+                const dur = nodeTimes.get(p)! - nodeTimes.get(c)!;
+                const rho = dur > 0 ? initialHistory.branchLength.get(bk)! / dur : 1;
+                clockRates.set(bk, rho > 0 ? rho : 1e-6);
+                logr.push(Math.log(clockRates.get(bk)!));
+            }
+            const M = opts.clockMean !== undefined ? parseFloat(opts.clockMean) : logr.reduce((s, x) => s + x, 0) / logr.length;
+            const sigma = opts.clockSd !== undefined ? parseFloat(opts.clockSd)
+                : Math.max(0.25, Math.sqrt(logr.reduce((s, x) => s + (x - M) * (x - M), 0) / logr.length));
+            resumeExtra = new Map<string, any>([
+                ['tree.nodeTimes', nodeTimesStateSlot(nodeTimes)],
+                ['tree.clockRates', clockRatesStateSlot(clockRates)],
+                ['tree.root', rootStateSlot(root)],
+            ]);
+            const { N, S } = coalescentIntervals(tree, nodeTimes);
+            const Ne = opts.coalescentNe !== undefined ? parseFloat(opts.coalescentNe) : Math.max(1e-3, S / Math.max(1, N - 1));
+            priorTerms.push(
+                constantCoalescentTermFixedNe(Ne),
+                uclnClockTerm({ logMean: M, logSd: sigma }),
+                timeTreeMovesTerm({ logScaleBound: 0.5 }),
+                timeTreeRateMovesTerm({ logScaleBound: 0.5 }),
+            );
+            if (!quiet) process.stderr.write(`Mode-2 (time-tree): rooted at node ${root}, Ne=${Ne.toFixed(4)} (coalescent MLE), UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}); coalescent×UCLN prior + time/rate moves registered.\n`);
+        }
+
         // Build async MCMC config
         const config: MCMCConfig = {
             seed,
@@ -592,6 +653,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             forwardMemoryBudget,
             maxWallClockSeconds: maxSeconds,
             priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
+            resumeExtra,
             // Hands-free: ESS-targeted auto-stop + live mixing diagnostics.
             targetESS: targetESS,
             essMetric: autoMode ? essMetric : undefined,
@@ -795,6 +857,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 ['slicedSlideNode', 'SlicedSlideNode (fixed-MSA Gibbs slide)'],
                 ['slicedSlideNodeAlign', 'SlicedSlideNodeAlign (reach-d gibbsSPR)'],
                 ['spraPendantMtm', 'SPRA+pendant resample (MTM)'],
+                ['timeValidSlideMtm', 'Time-valid subtree-slide (Mode-2 MTM)'],
                 ['nniAlign', 'NNIA (NNI+align)'],
                 ['nni', 'NNI'],
                 ['treeScale', 'Tree scaling'],
@@ -807,7 +870,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const _wallMap = result.trace?.wallClockByMoveType ?? new Map();
             const _obsMap = result.moveObs ?? new Map();
             const _topoKeys = new Set(['pruneGraftAlign', 'pruneGraft', 'gibbsSPR', 'nniAlign', 'nni',
-                'slideNode', 'slideNodeAlign', 'slicedSlideNode', 'slicedSlideNodeAlign']);
+                'slideNode', 'slideNodeAlign', 'slicedSlideNode', 'slicedSlideNodeAlign',
+                'spraPendantMtm', 'timeValidSlideMtm']);
             const moveProfile: Array<Record<string, number | string>> = [];
             for (const [key, label] of moveNames) {
                 const stats = result.acceptanceCounts[key];
