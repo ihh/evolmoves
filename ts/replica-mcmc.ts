@@ -233,6 +233,7 @@ function makeEmptyAccumulated(): AccumulatedAsyncResult {
             spraPendantMtm: { accepted: 0, proposed: 0 },
             timeValidSlideMtm: { accepted: 0, proposed: 0 },
             timeValidSlide: { accepted: 0, proposed: 0 },
+            timeValidSlideReattachMtm: { accepted: 0, proposed: 0 },
             termOperator: { accepted: 0, proposed: 0 },
         },
         logHRs: [],
