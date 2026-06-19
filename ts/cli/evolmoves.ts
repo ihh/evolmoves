@@ -631,6 +631,20 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 timeTreeRateMovesTerm({ logScaleBound: 0.5 }),
             );
             if (!quiet) process.stderr.write(`Mode-2 (time-tree): rooted at node ${root}, Ne=${Ne.toFixed(4)} (coalescent MLE), UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}); coalescent×UCLN prior + time/rate moves registered.\n`);
+            // Mode-2 footgun guard: the Mode-1 topology moves re-topologize the tree
+            // but do NOT re-key the clockRates slot, silently corrupting the Mode-2
+            // extra (clockRates ↔ tree mismatch → a later deriveBranchLengths throws).
+            // Mode-2 has its own topology movers (the time-valid slides), so disable
+            // the Mode-1 ones here.  See memory mode2-mode1-topology-move-corruption.
+            const mode1TopoMoves: (keyof MCMCMoveWeights)[] = [
+                'pruneGraftAlign', 'pruneGraft', 'gibbsSpr', 'nniAlign', 'nni',
+                'slideNode', 'slideNodeAlign', 'slicedSlideNode', 'slicedSlideNodeAlign', 'spraPendantMtm',
+            ];
+            const disabledTopo = mode1TopoMoves.filter(mk => (moveWeights[mk] ?? 0) > 0);
+            for (const mk of disabledTopo) moveWeights[mk] = 0;
+            if (disabledTopo.length > 0) {
+                process.stderr.write(`Mode-2 (time-tree): DISABLED Mode-1 topology moves [${disabledTopo.join(', ')}] — they corrupt the clock-rate state in Mode-2 (they re-topologize without re-keying clockRates). Use the time-valid slides (--weight-timevalid-slide / --weight-timevalid-slide-mtm / --weight-timevalid-slide-reattach-mtm) for topology in Mode-2.\n`);
+            }
         }
 
         // Build async MCMC config
