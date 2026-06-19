@@ -536,6 +536,64 @@ export function logPairAlignGapProb(
 }
 
 /**
+ * The sufficient statistics of a fixed pairwise alignment for the TKF92 indel
+ * likelihood: the multiset of gap "blocks" — each `(fromStart, toEnd, gapX,
+ * gapY)` tuple `logPairAlignGapProb` evaluates, with multiplicity.  A block's
+ * `logGapProb` depends on the branch length only through the HMM, so a fixed
+ * alignment's per-branch indel term at ANY length is a dot product of these
+ * counts against the length-dependent `logGapProb` values (`logGapBlocksProb`).
+ *
+ * This is the "summarise the indel paths by TKF92 pair-HMM transition counts"
+ * reduction: the move's reattachment candidates change only branch lengths, so
+ * the counts are computed once and re-scored per candidate without re-walking
+ * the alignment.  `interior` blocks are match→match (`prev = match`, `next =
+ * match`); the first block is `fromStart`, the last is `toEnd`.
+ */
+export interface GapBlock { fromStart: boolean; toEnd: boolean; gapX: number; gapY: number; count: number; }
+
+export function gapBlockCounts(
+  pairwise: PairwiseAlignment,
+  lenX: SeqLen,
+  lenY: SeqLen,
+): GapBlock[] {
+  const tally = new Map<string, GapBlock>();
+  const add = (fromStart: boolean, toEnd: boolean, gapX: number, gapY: number): void => {
+    const key = `${fromStart ? 1 : 0}|${toEnd ? 1 : 0}|${gapX}|${gapY}`;
+    const e = tally.get(key);
+    if (e) e.count++;
+    else tally.set(key, { fromStart, toEnd, gapX, gapY, count: 1 });
+  };
+  let prevX = -1, prevY = -1, atStart = true;
+  for (const [x, y] of pairwise.getPairs()) {
+    add(atStart, false, x - (prevX + 1), y - (prevY + 1));
+    prevX = x; prevY = y; atStart = false;
+  }
+  add(atStart, true, lenX - (prevX + 1), lenY - (prevY + 1));
+  return [...tally.values()];
+}
+
+/**
+ * Re-score gap-block counts (from {@link gapBlockCounts}) at a given HMM (i.e. a
+ * given branch length).  Equals `logPairAlignGapProb(hmm, a, lenX, lenY)` for the
+ * alignment the counts came from, to f64 round-off (count·v vs a running sum of
+ * `v`s — the same terms, regrouped).
+ */
+export function logGapBlocksProb(hmm: PairHMM, blocks: GapBlock[]): Real {
+  const startState = getStartState(hmm);
+  const matchState = getMatchState(hmm);
+  const insertState = getInsertState(hmm);
+  const deleteState = getDeleteState(hmm);
+  const endState = getEndState(hmm);
+  let logProb = 0;
+  for (const b of blocks) {
+    const prevState = b.fromStart ? startState : matchState;
+    const nextState = b.toEnd ? endState : matchState;
+    logProb += b.count * logGapProb(hmm, prevState, nextState, insertState, deleteState, b.gapX, b.gapY);
+  }
+  return logProb;
+}
+
+/**
  * logPairAlignProb
  * Calculates the log probability of the pairwise alignment.
  * @param hmm PairHMM instance.

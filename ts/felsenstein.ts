@@ -34,7 +34,7 @@ export function buildObservationMap(alphabetMapping: AlphabetMapping): Augmented
 }
 import { RateMatrix } from './submat';
 import { MSAColumn, ColumnNodes, ColumnResidues } from './msa';
-import { History, BuildMSA } from './history';
+import { History, BuildMSA, DeleteBranch } from './history';
 import { logSumExp } from './mathutil';
 import * as math from 'mathjs';
 import { createRequire } from 'module';
@@ -364,4 +364,145 @@ export function logHistoryRootPSWM(
   }
   const msa = BuildMSA (history);
   return logRootProfile(history.seqs, msa, history.tree, history.branchLength, root, rateMatrix)
+}
+
+/**
+ * Peeled three-branch substitution likelihood (`\secref{timevalidreattach}`).
+ *
+ * A re-score specialised for moves that change ONLY the three branch lengths
+ * incident to one degree-3 node `m`, with the topology and MSA held fixed — the
+ * reattachment-parameter multiple-try slide (`tryTimeValidSlideReattachMTM`)
+ * samples the moved-subtree alignment once, then multiple-tries
+ * `θ = (t_m, ρ_{mn}, ρ_{mx})`, so across its K candidates only `ℓ_{lm}`,
+ * `ℓ_{mn}`, `ℓ_{mx}` vary.
+ *
+ * `makeTKFLogLikelihoodComponents` re-runs the WHOLE pruning per candidate —
+ * `O(M·N·A²)` each, `K` times.  This does ONE pruning pass up front, then
+ * `O(M_dyn·A²)` per candidate:
+ *
+ *  - **Static column** (m absent from the column's present-node set): a branch
+ *    incident to `m` has one absent endpoint, so its Felsenstein factor is the
+ *    transition row-sum `= 1` (`log 0`), independent of the branch length.  The
+ *    column's `ColumnLogProb` is thus identical across candidates; it is summed
+ *    ONCE, rooted at `rootNode` exactly as the full re-score does
+ *    (bit-identical contribution).
+ *  - **Dynamic column** (m present): a column's present nodes form a connected
+ *    subtree, so the column is rooted AT `m`.  The conditional likelihood
+ *    vectors (CLVs) at m's three neighbours, looking away from `m`, use only the
+ *    unchanged subtree branches and are precomputed ONCE.  Per candidate we redo
+ *    only m's combine — propagate each neighbour CLV through that candidate's
+ *    branch matrix and reduce against `logPi` — in the SAME child order and with
+ *    the SAME block-restricted `logSumExp` as `computeFelsensteinMatrix`.
+ *
+ * For a reversible `Q` the m-rooted dynamic-column value equals the R-rooted
+ * value the full re-score computes, up to root-invariance round-off (~1e-13 per
+ * column).  The total therefore agrees with
+ * `makeTKFLogLikelihoodComponents(hk).logSub` to f64 round-off — pinned by
+ * `peeled-logsub-bit-identical.test.ts`.  The MTM uses this scorer for BOTH its
+ * forward and reverse weights, so detailed balance is preserved to exactly the
+ * tolerance the full-rescore kernel already carries.
+ *
+ * Pre-condition: `m`'s only tree neighbours are `l, n, x` (degree exactly 3).
+ * Branch matrices are built via `rateMatrix.exp` + elementwise `Util.log`, the
+ * identical path `precomputeFelsensteinParams` uses, so a candidate's matrices
+ * are bit-identical to the full re-score's at the same length.
+ */
+export interface PeeledLogSub {
+  /** logSub for a candidate whose three m-incident branches have these lengths. */
+  evaluate(lmLength: Real, mnLength: Real, mxLength: Real): Real;
+  /** m-present columns handled by the peeled combine (diagnostics / benchmarking). */
+  readonly dynamicColumns: number;
+  /** m-absent columns summed once up front (diagnostics / benchmarking). */
+  readonly staticColumns: number;
+}
+
+export function makePeeledLogSub(
+  hPrime: History,
+  sub: RateMatrix,
+  m: Node, l: Node, n: Node, x: Node,
+  rootNode: Node,
+): PeeledLogSub {
+  const tree = hPrime.tree;
+  // (1) Neighbour subtree profiles via the existing fast (WASM/WebGPU) root-PSWM
+  //     code — the "root PSWM profiles for the l, n, x subtrees with the branch
+  //     to m removed".  DeleteBranch peels each side; logHistoryRootPSWM is the
+  //     same machinery AlignNodes/SplitAndAlign use for seqm/seqx.  W_c is indexed
+  //     by c's residue position (the joint column's col.get(c)); it equals the
+  //     Felsenstein CLV at c looking away from m, and is constant across candidates
+  //     (the c-subtree branches never change).
+  const [, lSide] = DeleteBranch(m, l, hPrime);
+  const [, nSide] = DeleteBranch(m, n, hPrime);
+  const [, xSide] = DeleteBranch(m, x, hPrime);
+  const Wl = logHistoryRootPSWM(lSide, l, sub);
+  const Wn = logHistoryRootPSWM(nSide, n, sub);
+  const Wx = logHistoryRootPSWM(xSide, x, sub);
+  // logPi / blockMembers / observed-symbol map — a sub-only precompute (root
+  // choice is irrelevant for these fields).
+  const fels = precomputeFelsensteinParams(sub, hPrime.branchLength, tree, m);
+  const { logPi, blockMembers, maxSymIndex, invertedObservationMap } = fels;
+
+  // (2) Split columns.  m-absent ("static") columns cannot depend on any branch
+  //     incident to m → their ColumnLogProb is summed ONCE via the fast WASM
+  //     likelihood kernel, rooted at the SAME rootNode the full re-score uses
+  //     (bit-identical contribution).  m-present ("dynamic") columns keep the
+  //     neighbour residue indices for the per-candidate combine.
+  const msa = BuildMSA(hPrime);
+  const staticCols: MSAColumn[] = [];
+  type Dyn = { initM: Real[]; pl: number; pn: number; px: number };  // residue index, -1 = absent
+  const dyn: Dyn[] = [];
+  for (const col of msa) {
+    const nodes = ColumnNodes(col);
+    if (!nodes.has(m)) { staticCols.push(col); continue; }
+    const colResidues = ColumnResidues(col, hPrime.seqs);
+    // m's own felsenstein init (mirrors computeFelsensteinMatrix 199-209 for m):
+    // 0 everywhere unless m carries an observed ancestral residue this column.
+    const initM: Real[] = new Array(maxSymIndex + 1).fill(colResidues.has(m) ? -Infinity : 0);
+    if (colResidues.has(m)) for (const aug of invertedObservationMap.get(colResidues.get(m)!) ?? []) initM[aug] = 0;
+    dyn.push({
+      initM,
+      pl: nodes.has(l) ? col.get(l)! : -1,
+      pn: nodes.has(n) ? col.get(n)! : -1,
+      px: nodes.has(x) ? col.get(x)! : -1,
+    });
+  }
+  let staticSum = 0;
+  if (staticCols.length > 0) {
+    const prefelsR = precomputeFelsensteinParams(sub, hPrime.branchLength, tree, rootNode);
+    const { felsensteinMSALogLikelihood } = _localRequire('./wasm/felsenstein-wasm');
+    staticSum = felsensteinMSALogLikelihood(hPrime, sub, rootNode, staticCols, prefelsR);
+  }
+
+  // (3) Per-candidate combine: propagate each neighbour profile through that
+  //     candidate's branch matrix and reduce with logPi (+ m's init).  This is
+  //     the only "three-branch" code; everything heavy above is the fast path.
+  const logExpArr = (length: Real): number[][] =>
+    (math.map(sub.exp(length), (v) => Util.log(v)) as math.Matrix).toArray() as number[][];
+  const addProp = (acc: Real[], P: number[][], W: Real[][], p: number): void => {
+    if (p < 0) return;                       // neighbour absent → contributes log 1 = 0
+    const clv = W[p];
+    for (let a = 0; a <= maxSymIndex; a++) {
+      const Pa = P[a];
+      const terms: Real[] = [];
+      for (const b of blockMembers[a]) terms.push(Pa[b] + clv[b]);
+      acc[a] += logSumExp(terms);
+    }
+  };
+
+  return {
+    dynamicColumns: dyn.length,
+    staticColumns: staticCols.length,
+    evaluate(lmLength: Real, mnLength: Real, mxLength: Real): Real {
+      const Plm = logExpArr(lmLength), Pmn = logExpArr(mnLength), Pmx = logExpArr(mxLength);
+      let total = staticSum;
+      for (const d of dyn) {
+        const acc = new Array<Real>(maxSymIndex + 1);
+        for (let a = 0; a <= maxSymIndex; a++) acc[a] = logPi[a] + d.initM[a];
+        addProp(acc, Plm, Wl, d.pl);
+        addProp(acc, Pmn, Wn, d.pn);
+        addProp(acc, Pmx, Wx, d.px);
+        total += logSumExp(acc);
+      }
+      return total;
+    },
+  };
 }

@@ -4690,6 +4690,85 @@ realignment.  Empirically, under the slide $+$ root-height slide alone the root
 reaches every leaf as the outgroup, so the root position is sampled without a
 special root move.
 
+\subsubsection{Time-valid slide with the reattachment resampled conditional on the alignment}
+\seclabel{timevalidreattach}
+
+The single-try slide (\secref{timevalidspr}) and the edge-multiple-try \pgag\
+(\secref{pgag}) both draw the reattachment age and rates {\em blindly from the
+prior} and realign $x$ at those lengths.  On divergent data the blind length is
+seldom near the posterior mode: the realignment is sound but the {\em length} is
+wrong, so the move rejects --- the regraft-length bottleneck.  This variant samples
+the moved-subtree alignment $a_{mx}$ {\em once} and multiple-tries the reattachment
+{\em parameters} conditional on it.
+
+Fix the prune and a target edge $(l,n)\sim\uniform(\bvalid(\history))$ as in
+\secref{timevalidspr}.  Let $\theta=(\nodeage_m,\clockrate_{mn},\clockrate_{mx})$ be
+the inserted node's height, the $(m,n)$ rate, and the pendant $(m,x)$ rate.  {\em
+Two} edges are inherited, which is exactly what lets the reverse reach the start:
+the contracted edge takes $\clockrate_{ik}:=\clockrate_{ij}$ and the $(l,m)$ edge
+takes $\clockrate_{lm}:=\clockrate_{ln}$ (the reverse re-merge then recovers
+$\clockrate_{ln}$, the reverse split recovers $\clockrate_{ij}$); $\clockrate_{jk}$
+is discarded.  The lengths still adapt fully --- $\branch_{lm}$ via $\nodeage_m$,
+$\branch_{mn}$ via $(\nodeage_m,\clockrate_{mn})$, $\branch_{mx}$ via
+$(\nodeage_m,\clockrate_{mx})$ --- a full-rank reparameterisation of the three
+disturbed lengths.
+
+\paragraph{Move.}  Draw $K$ candidates $\theta_1,\dots,\theta_K\sim q_0$ from the
+prior (window-uniform height $\times$ the UCLN rate prior, \secref{ucln}).  Pick
+$I\sim\uniform\{1..K\}$ and sample $a_{mx}$ by {\em one} \splitandalign\ Forward at
+$\theta_I$; the same call returns its forward density $Q_F$ and the reverse density
+$Q_R$ that {\em scores} the existing $a_{old}$ under the mirror Forward (no second
+Forward; $a_{old}$ is never resampled).  Weight every candidate by re-scoring the
+{\em full} target with $a_{mx}$ held fixed,
+\begin{equation}
+W_k=\targetdistribution(\history'_{a_{mx},\theta_k})\big/ q_0(\theta_k),
+\end{equation}
+and select $\theta_J\propto W_J$.  The reverse mirrors it from $\history'$: $K$
+trials at $\canonical{ik}$ (the realized $\theta_{old}$ among them), with $a_{old}$
+scored by $Q_R$.  The acceptance is the Liu--Liang--Wong ratio
+\cite{LiuLiangWong2000} with the alignment auxiliary and the valid-edge count:
+\begin{equation}
+A=\min\!\Big(1,\
+  \frac{\sum_k W_k}{\sum_k \widetilde W_k}\cdot
+  \frac{Q_R}{Q_F}\cdot
+  \frac{|\bvalid(\history)|}{|\bvalid(\history')|}\Big).
+\eqnlabel{timevalidreattachacc}
+\end{equation}
+
+\paragraph{Exactness.}  $a_{mx}$ is sampled at $\theta_I$ but the state carries
+$\theta_J$; the alignment is a column structure independent of the lengths, so
+$\targetdistribution$ is re-scored at each $\theta_k$ with $a_{mx}$ fixed and the
+Forward {\em proposal} density enters \eqref{eq:timevalidreattachacc} only as the
+bare auxiliary $Q_R/Q_F$, never inside $W$.  The uniform driver $I$ and its trial's
+proposal $q_0(\theta_I)$ contribute $1/K$ each way and cancel; the realized
+$\theta_J,\theta_{old}$ appear only inside the sums (the multiple-try property); the
+inherited $\clockrate_{ik}=\clockrate_{ij}$ and $\clockrate_{lm}=\clockrate_{ln}$
+carry their prior factors identically and add no Jacobian; and
+$\branch=\clockrate\,\dur$ being derived, $|J|=1$.  With $K=1$
+(single trial $=\theta_I$) \eqref{eq:timevalidreattachacc} collapses to the
+single-try slide \eqref{eq:timevalidspracc} (derivation and {\em independent}
+verification: \texttt{doc/proposals/timevalid-length-resample.md}).  Four conditions
+are mandatory: (i) $W$ uses {\em only} the full-target re-score with $a_{mx}$ fixed
+--- folding $Q_F$ into $W$ double-counts the alignment; (ii) the Forward uses the
+{\em full envelope} so $Q_R>0$ (a band can zero the reverse score of $a_{old}$
+asymmetrically and break balance); (iii) $\canonical{ik}\in\bvalid(\history')$ with a
+non-empty reverse window, else $A=0$; (iv) the two inherits
+$\clockrate_{ik}=\clockrate_{ij}$, $\clockrate_{lm}=\clockrate_{ln}$, giving the
+involution $\clockrate_{jk}\!\leftrightarrow\!\clockrate_{mn}$,
+$\clockrate_{jx}\!\leftrightarrow\!\clockrate_{mx}$ and a reverse that reaches
+$\history$ exactly.
+
+\paragraph{Cost: exact factorisation.}  Each candidate re-scores only the lengths
+$\theta$ disturbs.  Root Felsenstein at $m$ (the likelihood is root-invariant under
+the reversible $\submat$): the partial-likelihood profiles of the $l$-, $n$- and
+$x$-subtrees (their branches to $m$ removed) are {\em constant} in $\theta$ and
+computed once; the per-candidate work is the three branch propagations
+$\exp(\submat\branch)$ and the combine at $m$, $O(M\,|\seqalph|^2)$ over $M$ columns
+(plus the one-off $O(|\seqalph|^3)$ eigendecomposition of $\submat$), with the three
+incident TKF92 gap terms.  This is an {\em exact} rearrangement of the same
+$\targetdistribution$, not a surrogate, so it carries no extra Hastings factor; it
+makes the $K$-fold inner loop affordable.
+
 \subsubsection{Tree-scaling: times-only and the up-down operator}
 \seclabel{timescalingmoves}
 
