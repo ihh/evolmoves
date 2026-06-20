@@ -1897,7 +1897,9 @@ export async function reattachMTM(
     // (forward) and `logQTilde` (reverse-home), each the log of q = (proposal
     // density)/(coordinate Jacobian) for that tuple (\eqnref{pgamtmweight}).  `mode2`
     // carries the dated derived (m,n)/(i,k) lengths; omitted ⇒ engine Mode-1.
-    type Candidate = { l_lm: Real; l_mx: Real; logQ: Real; logQTilde: Real; mode2?: { l_mn: Real; l_ik: Real } };
+    // `extra` is the candidate's proposed `ChainState.extra` (dated: re-keyed
+    // nodeTimes/clockRates), consumed by the Mode-2 prior; undefined ⇒ Mode-1.
+    type Candidate = { l_lm: Real; l_mx: Real; logQ: Real; logQTilde: Real; mode2?: { l_mn: Real; l_ik: Real }; extra?: Map<string, StateSlot> };
 
     // \undated timing wrapper (Mode 1, \secref{timingwrapper}): offset u → ℓ_lm = u·ℓ_ln
     // (ℓ_mn = ℓ_ln − ℓ_lm via the engine, total preserved), pendant inherited/resampled,
@@ -1922,7 +1924,8 @@ export async function reattachMTM(
     // − logProbMid − [scalar logQ], the Jacobian folded into the wrapper's scalar.
     // W = T_marg · e^L / (h_mid · q), W̃ = … / q̃ (\eqnref{pgamtmweight}).
     const reattachWeight = async (
-        base: History, ii: Node, ll: Node, nn: Node, cand: Candidate,
+        base: History, baseExtra: Map<string, StateSlot>, ii: Node, ll: Node, nn: Node,
+        cand: Candidate, priorOf: (h: History, extra?: Map<string, StateSlot>) => Real,
     ): Promise<{ logW: Real; logWHome: Real; bd: PGAForwardBreakdown | null }> => {
         let bd: PGAForwardBreakdown;
         try {
@@ -1932,9 +1935,9 @@ export async function reattachMTM(
             throw e;
         }
         if (!bd.valid || !isValidHistory(bd.h_prime)) return { logW: -Infinity, logWHome: -Infinity, bd };
-        const w = (bd.logLHPrime - bd.logProbAlignFwd) + priorLogProb(bd.h_prime)
+        const w = (bd.logLHPrime - bd.logProbAlignFwd) + priorOf(bd.h_prime, cand.extra)
             + bd.destLiftSum - bd.logProbMidFwd - cand.logQ;
-        const wHome = (bd.logLHistory - bd.logProbAlignRev) + priorLogProb(base)
+        const wHome = (bd.logLHistory - bd.logProbAlignRev) + priorOf(base, baseExtra)
             + bd.srcLiftSum - bd.logProbMidRev - cand.logQTilde;
         return {
             logW: Number.isFinite(w) ? w : -Infinity,
@@ -1943,10 +1946,15 @@ export async function reattachMTM(
         };
     };
 
+    // Mode-1 prior: history-only (the branch-length/tree prior); ignores `extra`.  The
+    // dated path swaps in a Mode-2 prior (coalescent + clock over the candidate's
+    // times/rates `extra`, via the F5.5 `terms`).
+    const undatedPriorOf = (h: History): Real => priorLogProb(h);
+
     // Forward: K trials grafting x onto (l,n), via the undated timing wrapper.
     const fwd: { logW: Real; logWHome: Real; bd: PGAForwardBreakdown | null }[] = [];
     for (let t = 0; t < K; t++) {
-        fwd.push(await reattachWeight(history, i, l, n, undatedWrapper(history, i, j, k, x, l, n)));
+        fwd.push(await reattachWeight(history, currentExtra, i, l, n, undatedWrapper(history, i, j, k, x, l, n), undatedPriorOf));
     }
     const logWs = fwd.map(f => f.logW);
     const logZF = logSumExp(logWs);
@@ -1981,7 +1989,7 @@ export async function reattachMTM(
     if (orientedR === null) throw new Error(`reattachMTM: cannot orient reverse target ${ikKey} at H'.`);
     for (let t = 0; t < K - 1; t++) {
         const candR = undatedWrapper(hPrime, orientedR.i, j, orientedR.k, x, orientedR.l, orientedR.n);
-        refWs.push((await reattachWeight(hPrime, orientedR.i, orientedR.l, orientedR.n, candR)).logW);
+        refWs.push((await reattachWeight(hPrime, currentExtra, orientedR.i, orientedR.l, orientedR.n, candR, undatedPriorOf)).logW);
     }
     const logZR = logSumExp(refWs);
     if (!Number.isFinite(logZR)) return { h_prime: history, accepted: false, proposed: hPrime };
