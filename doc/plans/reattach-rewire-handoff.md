@@ -1,10 +1,12 @@
 # Handoff: reattachMTM rewire/trim + degree-2 suppression
 
-**Status as of Stage 3 (this commit, 2026-06-20).** Fast suite green (913/913) at every
-commit below; `npm run typecheck` clean (see commit `ee06a33`). Stages 1-3 done — EVERY
-Mode-1 reattachment move (PG/PGA/slide/NNI/NNIA) now routes through `reattachMTM`; remaining
-is Stage 4 (Mode-2 dated) + Stage 5 (CLI flag collapse). This is the single source of truth
-for continuing the work — ignore any `~/.claude/plans/*` file folded in by a compaction.
+**Status as of Stage 4a (2026-06-20).** Fast suite green (912/912 after Stage 4a; was 913)
+at every commit below; `npm run typecheck` clean (commit `ee06a33`). Stages 1-3 done — EVERY
+Mode-1 reattachment move (PG/PGA/slide/NNI/NNIA) routes through `reattachMTM`. Stage 4 in
+progress: 4a (retire the non-mixing alignment-conditioned Mode-2 move) DONE; 4a-ii/4b/4c
+(dated coordinate proposal subsuming the two realigning time-valid slides) next. Then Stage
+5 (CLI flag collapse). Pushed through `485d412` (Stage 3); `da5a230` (4a) is local. This is
+the single source of truth — ignore any `~/.claude/plans/*` file folded in by a compaction.
 
 ## The goal (Ian's directive)
 
@@ -52,7 +54,9 @@ SlideNode 0.299, SlideNodeAlign 0.430.  (An earlier handoff revision mis-recorde
 | `6bec330` | **Stage 1b** — `spraPendantMtm` slot → `reattachMtm` dispatch via `reattachMTM`; deleted `spraPendantMTMMove`; new `reattachRealign` config |
 | `ee06a33` | tooling — scoped `npm run typecheck` (`tsconfig.typecheck.json`, matches @swc runtime) + 4 latent import fixes |
 | `fd37adb` | **Stage 2** — PG/PGA/slide → `reattachMTM`; delete `slideNodeMove`; `onHistoryProposed` kept via `reattachMTM`; `currentExtra` slot preservation; onProposal-logHR NaN false-alarm fix; goldens regenerated |
-| (this commit) | **Stage 3** — `nni`/`nniAlign` → `reattachMTM` with the symmetric `nn` attach policy (`nnAttachmentProposal`, uniform over `2(n−3)` interchanges); delete `tryPruneGraftMove`; guard the old node-first `nniOnly`; LaTeX `\secref{attachpolicy}` amended; `_stat_db_nni` DB-validated; goldens regenerated |
+| `485d412` | **Stage 3** — `nni`/`nniAlign` → `reattachMTM` with the symmetric `nn` attach policy (`nnAttachmentProposal`, uniform over `2(n−3)` interchanges); delete `tryPruneGraftMove`; guard the old node-first `nniOnly`; LaTeX `\secref{attachpolicy}` amended; `_stat_db_nni` DB-validated; goldens regenerated |
+| `da5a230` | **Stage 4a** — retire the alignment-conditioned `tryTimeValidSlideReattachMTM` (doesn't mix) + all plumbing/CLI/tests |
+| (this commit) | handoff — Stage 4 plan revised (dated = `reattachMTM` with derived lengths; single-target; no split; alignment-conditioned moves deleted) |
 
 **Degree-2 suppression is COMPLETE for production** (CLI un-roots Mode-1; Mode-2 keeps
 its dated root). Key facts (memory `mode1-degree2-suppression`): suppression must be at
@@ -113,12 +117,33 @@ the selection symmetry rests on the by-construction `2(n−3)` argument, with SB
 root → 0 interchanges → nni/nniAlign correctly REJECT there (NNI needs the suppressed
 topology; production Mode-1 un-roots at the CLI).
 
-### Stage 4 — Mode-2 dated `reattachMTM`
-Add a `dated` path subsuming `tryTimeValidSlideMTM` + `tryTimeValidSlideReattachMTM` +
-`tryTimeValidSlideMove`: `\bvalid` time-valid attachment + the node-age/clock-rate
-densities + the `timevalidspracc` factor under the w_z weight. Re-validate DB (flux gate)
-+ the Mode-2 SBC. Then delete the three `timeValid*` functions. NB the clockRates
-re-keying guard (memory `mode2-mode1-topology-move-corruption`).
+### Stage 4 — Mode-2 dated `reattachMTM` (IN PROGRESS)
+Per IH (2026-06-20): the dated move is NOT a new kernel — `reattachMTM` ALREADY subsumes
+it; the dated case just derives the per-try branch lengths from (node times × clock rates)
+instead of (offset, pendant), with the matching coordinate density factors (height-window +
+rate-draw cancellation in place of the offset Jacobian + pendant proposal) and the `B_valid`
+time-valid target set.  `priorLogProb` = the Mode-2 prior (coalescent + clock terms) carries
+the tree-prior ratio; `proposedExtra` re-keys `tree.nodeTimes`/`tree.clockRates`.  SINGLE
+target (no multi-edge MTM — IH).  **No propose/score split** — the `onHistoryProposed` hook
+(already in `reattachMTM` since Stage 2) is the plugin seam for auxiliary-state samplers
+(e.g. TKF-DP covariation edges); the split had no other forcing function.
+
+**Alignment-conditioned MTM moves are DELETED, not subsumed** — they don't mix (IH: "we
+tried them and they don't work"), being the antithesis of `reattachMTM`'s alignment-marginal
+w_z.  `tryTimeValidSlideReattachMTM` retired in **Stage 4a (commit `da5a230`)**.
+
+Remaining:
+- **4a-ii**: delete `makePeeledLogSub` (felsenstein.ts) + `makePeeledLogIndel` (mcmc.ts) +
+  `peeled-logsub-bit-identical` test + `bench-peeled-logsub` (now production-unused — they
+  built the deleted move's fixed-alignment likelihood).
+- **4b**: add the dated coordinate proposal to `reattachMTM` (derive lengths from times×
+  rates; reuse `timeValidEdges` / `timeValidCandidateWeight` / `timeValidHomeWeight`); route
+  `timeValidSlide` (K=1) + `timeValidSlideMtm` (single-target/reach-d) through it; delete
+  `tryTimeValidSlideMove` + `tryTimeValidSlideMTM`.
+- **4c**: re-validate `_stat_db_timevalid_slide` + `_stat_db_timevalid_slide_mtm` (pointed at
+  dated `reattachMTM`) + the Mode-2 SBC.  NB the clockRates re-keying guard (memory
+  `mode2-mode1-topology-move-corruption`).  Spec `\secref{timevalidspr}`/`\secref{timingwrapper}`
+  already describe `\datedpgamtm` — likely NO LaTeX amendment (propose-first if so).
 
 ### Stage 5 — CLI flag collapse
 `--weight-reattach-mtm` (+ deprecated alias `--weight-spra-pendant-mtm`, which currently
