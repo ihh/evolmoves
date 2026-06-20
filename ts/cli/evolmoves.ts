@@ -835,8 +835,12 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // posterior-predictive.  Honours --burn-in / --auto-burn-in (abCut).
         if (samplesPath) {
             const recs: string[] = [];
+            const haveLL = result.logLikelihoodThinned.length === result.sampledHistories.length;
             for (let i = abCut; i < result.sampledHistories.length; i++) {
-                recs.push(historyToStockholm(result.sampledHistories[i], ext.alphabet));
+                const extraGF: Array<[string, string]> = haveLL
+                    ? [['logL', result.logLikelihoodThinned[i].toString()]]
+                    : [];
+                recs.push(historyToStockholm(result.sampledHistories[i], ext.alphabet, '-', '*', extraGF));
             }
             fs.writeFileSync(samplesPath, recs.join(''));
             if (!quiet) process.stderr.write(`Wrote ${recs.length} thinned samples to ${samplesPath}\n`);
