@@ -3327,16 +3327,18 @@ $\targetdistribution$ because $\sum_{\statepath_b}\prob{\statepath_b\mid\pairwis
 \targetdistribution^{\rm marg}(\history')=\targetdistribution(\history')\,/\,\prob{\statepath^{(mx)}\mid\ancseq_m,\ancseq_x},
 \]
 in which the \alignnodes\ conditional density of the sampled pendant path cancels the sampled $a_{mx}$.  For trial $k$
-with lengths $(\ell_{lm}^k,\ell_{mx}^k,\ell_{mn}^k)$ the realigning weight is
+with length tuple $(\ell_{lm}^k,\ell_{mx}^k,\ell_{mn}^k,\ell_{ik}^k)$ and wrapper-supplied proposal density $q_k$ the realigning weight is
 \begin{equation}
 W_k=\targetdistribution^{\rm marg}(\history'_k)\;
     \prob{\statepath^{(lm)}\mid a_{lm}}\,\prob{\statepath^{(mn)}\mid a_{mn}}\,\prob{\statepath^{(ik)}\mid a_{ik}}\;
-    \frac{\ell_{ln}}{h^{\rm mid}_k\,q(\ell_{mx}^k)},
+    \frac{1}{h^{\rm mid}_k\,q_k},
 \eqnlabel{pgamtmweight}
 \end{equation}
 where $h^{\rm mid}_k=\prob{\statepath^{(lm)},\statepath^{(mn)}\mid\statepath^{(ln)}}$ is the \samplemidpoint\ density (the
-forward proposal of the split paths), $\ell_{ln}$ the offset Jacobian $d\ell_{lm}/du$, and $q$ the pendant-length proposal
-($q$ degenerate at $\ell_{jx}$ when the wrapper inherits the pendant).  The destination path-lifts sit in the {\em
+forward proposal of the split paths), and $q_k$ is the timing wrapper's proposal density of the length tuple in
+length-space --- a single scalar that already absorbs the sampling-coordinate Jacobian.  (For the \undated\ wrapper
+$q_k=q(\ell_{mx}^k)/\ell_{ln}$, recovering the offset Jacobian $\ell_{ln}=d\ell_{lm}/du$ and pendant proposal $q$; for
+\dated\ see \secref{timingwrapper}.)  The destination path-lifts sit in the {\em
 numerator} (augmented target) and the \samplemidpoint\ density in the {\em denominator} (forward proposal): they are on
 opposite sides of the ratio, so the product-versus-fibre quantity
 $\prob{\statepath^{(lm)}\mid a_{lm}}\prob{\statepath^{(mn)}\mid a_{mn}}-\prob{\statepath^{(ln)}\mid a_{ln}}\,h^{\rm mid}$
@@ -3348,19 +3350,19 @@ The home (reverse) weight $\widetilde W$ that returns to the present $\history$ 
 reverse direction --- $\targetdistribution^{\rm marg}(\history)$, the source-side lifts
 $\prob{\statepath^{(ij)}\mid a_{ij}}\prob{\statepath^{(jk)}\mid a_{jk}}\prob{\statepath^{(ln)}\mid a_{ln}}$, the reverse
 midpoint density $h^{\rm mid}_{\rm rev}=\prob{\statepath^{(ij)},\statepath^{(jk)}\mid\statepath^{(ik)}}$, and
-$\ell_{ik}/q(\ell_{jx})$ --- {\em not} the single-try $p_1h_2$ form: \pgamtm\ standardises on this augmented-target
+the home tuple's proposal-density factor $1/\widetilde q$ --- {\em not} the single-try $p_1h_2$ form: \pgamtm\ standardises on this augmented-target
 weight throughout.
 
 \begin{algorithm}
-\caption{$\reattachweight(j,x,l,n,\history,(\ell_{lm},\ell_{mx},\ell_{mn}),q,\params;\ \mathtt{realign})$}
+\caption{$\reattachweight(j,x,l,n,\history,(\ell_{lm},\ell_{mx},\ell_{mn},\ell_{ik}),q,\widetilde q,\params;\ \mathtt{realign})$}
 \alglabel{reattachweight}
-\algrequire{Prune node $j$, pendant $x$; target $(l,n)$; one length tuple; pendant proposal $q$; flag \texttt{realign}.
+\algrequire{Prune node $j$, pendant $x$; target $(l,n)$; one length tuple $(\ell_{lm},\ell_{mx},\ell_{mn},\ell_{ik})$ with its forward and reverse-home proposal densities $q,\widetilde q$ (scalars from the timing wrapper); flag \texttt{realign}.
 Node convention as above.}
 \algensure{Forward weight $W$, realigned history $\history'$, and the home-stratum (reverse) weight $\widetilde W$.}
 \begin{algorithmic}[1]
 \State $\guidemsa\gets\buildmsa(\history)$;\quad $\{k\}\gets\childrenvia{i}(j,\tree)\setminus\{x\}$
 \State $\tree'\gets\{(i,j),(j,k),(j,x),(l,n)\}$;\quad $\pathset,\_\gets\samplepaths(\tree',i,\history,\params)$
-\State $\history^{(j)},\history^{(x)},\ell_{jx},\_\gets\deletebranch(j,x,\history)$;\quad $\history^{(ik)},\_,\_\gets\mergebranches(i,j,k,\history^{(j)})$;\quad $m\gets j$
+\State $\history^{(j)},\history^{(x)},\ell_{jx},\_\gets\deletebranch(j,x,\history)$;\quad $\history^{(ik)},\_,\_\gets\mergebranches(i,j,k,\history^{(j)})$; set the $(i,k)$ length to $\ell_{ik}$;\quad $m\gets j$
 \If{\texttt{realign}}
   \State $\statepath^{(lm)},\statepath^{(mn)},\statepath^{(mx)},\history',\_,h^{\rm mid},h^{\rm aln}\gets\splitandalign(l,m,n,x,\history^{(ik)},\history^{(x)},\pathset_{ln},\ell_{lm},\ell_{mx},\guidemsa,\infty,\epsilon,\params)$
   \State $T^{\rm marg}\gets\targetdistribution(\history')\,/\,h^{\rm aln}$ \Comment{keystone: $a_{mx}$ cancels}
@@ -3370,25 +3372,25 @@ Node convention as above.}
 \EndIf
 \State $\statepath^{(ik)}\gets\pathset_{ij}\compose\pathset_{jk}$
 \State $L\gets\sampledpathsprob(\{(l,m)\},l,\history',\{\statepath^{(lm)}\},\params)+\sampledpathsprob(\{(m,n)\},m,\history',\{\statepath^{(mn)}\},\params)+\sampledpathsprob(\{(i,k)\},i,\history',\{\statepath^{(ik)}\},\params)$
-\State $W\gets T^{\rm marg}\cdot e^{L}\cdot\ell_{ln}\,/\,(h^{\rm mid}\cdot q(\ell_{mx}))$
-\State $\widetilde W\gets$ \eqnref{pgamtmweight} in reverse: $\targetdistribution^{\rm marg}(\history)$, source lifts on $\{(i,j),(j,k),(l,n)\}$, $h^{\rm mid}_{\rm rev}=\samplemidpointpathprob(i,j,k,\history,\pathset,\params)$, factor $\ell_{ik}/q(\ell_{jx})$
+\State $W\gets T^{\rm marg}\cdot e^{L}\,/\,(h^{\rm mid}\cdot q)$
+\State $\widetilde W\gets$ \eqnref{pgamtmweight} in reverse: $\targetdistribution^{\rm marg}(\history)$, source lifts on $\{(i,j),(j,k),(l,n)\}$, $h^{\rm mid}_{\rm rev}=\samplemidpointpathprob(i,j,k,\history,\pathset,\params)$, factor $1/\widetilde q$
 \\
 \Return $W,\history',\widetilde W$
 \end{algorithmic}
 \end{algorithm}
 
 \begin{algorithm}
-\caption{$\pgamtm/\pgmtm(j,x,\history,\proposal_{\rm att},K,q,\params;\ \mathtt{realign})$}
+\caption{$\pgamtm/\pgmtm(j,x,\history,\proposal_{\rm att},K,\params;\ \mathtt{realign})$}
 \alglabel{prunegraftalign}
 \alglabel{prunegraft}
-\algrequire{Prune $(j,x)$; attachment sub-proposal $\proposal_{\rm att}$ (one target branch $+$ $K$ length tuples on it);
-pendant proposal $q$; flag \texttt{realign}.}
+\algrequire{Prune $(j,x)$; attachment sub-proposal $\proposal_{\rm att}$ (one target branch $+$ $K$ length tuples on it,
+each with its forward and reverse-home proposal densities); flag \texttt{realign}.}
 \algensure{The (re-grafted, possibly re-aligned) history and the MTM acceptance decision.}
 \begin{algorithmic}[1]
 \State $(l,n)\sim\proposal_{\rm att}$ \Comment{ONE target branch (uniform / reach-$d$ / nearest-neighbour $i\!=\!l$)}
 \For{$k=1\ldots K$}
-  \State $(\ell_{lm}^k,\ell_{mx}^k,\ell_{mn}^k)\sim\proposal_{\rm att}$ \Comment{\undated: offset $u^k$, $q$; \dated: node age $+$ clock rates}
-  \State $W_k,\history'_k,\widetilde W^{(\rm home)}_k\gets\reattachweight(j,x,l,n,\history,(\ell_{lm}^k,\ell_{mx}^k,\ell_{mn}^k),q,\params;\mathtt{realign})$
+  \State $(\ell_{lm}^k,\ell_{mx}^k,\ell_{mn}^k,\ell_{ik}^k),q_k,\widetilde q\sim\proposal_{\rm att}$ \Comment{\undated: offset $u^k$, $q$; \dated: node age $+$ clock rates}
+  \State $W_k,\history'_k,\widetilde W^{(\rm home)}_k\gets\reattachweight(j,x,l,n,\history,(\ell_{lm}^k,\ell_{mx}^k,\ell_{mn}^k,\ell_{ik}^k),q_k,\widetilde q,\params;\mathtt{realign})$
 \EndFor
 \State select $k^\star$ with probability $W_{k^\star}/\sum_k W_k$
 \State reference set at $\history'_{k^\star}$: the home stratum $\widetilde W^{(\rm home)}_{k^\star}$ (present $\history$, its own $u_r,\ell_{jx}$), plus $K-1$ fresh reverse trials (\reattachweight\ from $\history'_{k^\star}$, grafting $x$ on $\canonical{ik}$)
@@ -3436,8 +3438,8 @@ the Mode-1 (free-length) and Mode-2 (time-valid) trees; each composes with \pgmt
 \paragraph{\undated\ (Mode 1).}  For each trial $k$ draw the offset $u^k\sim\uniform(0,1)$, set $\ell_{lm}^k=u^k\ell_{ln}$,
 $\ell_{mn}^k=(1-u^k)\ell_{ln}$ (preserving the $l$--$n$ total), and the pendant length either {\em inherited}
 ($\ell_{mx}^k=\ell_{jx}$, $q$ degenerate) or {\em resampled} ($\ell_{mx}^k\sim q$, default the branch-length prior of
-\secref{treeprior} so the $\ell_{mx}$ prior cancels and selection is likelihood-driven).  The per-candidate factor in
-\eqnref{pgamtmweight} is the offset Jacobian over the proposal density, $\ell_{ln}/(h^{\rm mid}_k\,q(\ell_{mx}^k))$.
+\secref{treeprior} so the $\ell_{mx}$ prior cancels and selection is likelihood-driven).  The undated wrapper returns the merged length $\ell_{ik}=\ell_{ij}+\ell_{jk}$ and the tuple's proposal density
+$q_k=q(\ell_{mx}^k)/\ell_{ln}$ (pendant proposal over the offset Jacobian $\ell_{ln}=d\ell_{lm}/du$; $q$ degenerate $\Rightarrow q_k=1/\ell_{ln}$); the reverse-home density $\widetilde q$ is the same form at the present $(u_r,\ell_{jx})$.
 \undatedpgamtm\ with $K=1$ and an inherited pendant is single-try SPRA (the offset Jacobian $\ell_{ln}/\ell_{ik}$ the only
 surviving length factor); with $K>1$ and a resampled pendant it resolves the mis-scaled-graft rejection that dominates at
 protein and tree scale --- a near-neighbour topology more probable under its own optimal pendant length is otherwise
