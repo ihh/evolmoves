@@ -257,7 +257,6 @@ export interface RecoveryConfig {
     slideDecay?: number;
     sliceWidth?: number;
     sliceSteps?: number;
-    numSliceSamples?: number;
     /** Substitution alphabet.  Defaults to 'dna' (K80 with `lambda`, `mu`,
      *  `r` for indels).  Setting 'protein' loads the LG matrix from
      *  `ts/__tests__/__data__/lg.json` and uses it with the same TKF92
