@@ -18,7 +18,7 @@ import { History, BuildMSA, parseTreeAndMSA } from '../history';
 import { parseBranch, Node, makeBranchKey, BranchKey } from '../tree';
 import { StateSlot } from '../priors';
 import { nodeTimesStateSlot, clockRatesStateSlot, rootStateSlot, deriveBranchLengths } from '../tree-state';
-import { tryTimeValidSlideMove } from '../mcmc-runner';
+import { tryTimeValidSlideMove, reattachMTM } from '../mcmc-runner';
 import { constantCoalescentTermFixedNe } from '../timetree/coalescent';
 import { uclnClockTerm } from '../timetree/clocks';
 import { mersenneTwisterRNG } from '../rng';
@@ -147,6 +147,82 @@ describe('Detailed balance — time-valid subtree-slide (Mode-2 topology move)',
         // eslint-disable-next-line no-console
         console.log(`  Max |log DB-ratio| across reliable pairs: ${maxDev.toFixed(3)}`);
 
+        expect(acceptedTotal).toBeGreaterThan(100);
+        expect(dbRatios.length).toBeGreaterThan(0);
+        expect(maxDev).toBeLessThan(0.5);
+    }, 3600000);
+
+    // Same fixture + flux harness, but the dated time-valid slide routed through the
+    // unified reattachMTM (opts.dated, scheme iii, single-target).  This is the
+    // authoritative check on the |B_valid| selection-count law (flux-DB-blind otherwise).
+    it('reattachMTM dated (K=1, scheme iii): flux(i→j) ≈ flux(j→i)', async () => {
+        const alphabet: Alphabet = ['0', '1'];
+        const params = dnaParams(0.08, 0.11, 0.37, alphabet);
+        const newick = `((A:0.5,B:0.5)P:0.4,(C:0.5,D:0.5)Q:0.4)R;`;
+        const msa = new Map([['A', '010'], ['B', '011'], ['C', '110'], ['D', '100'],
+                             ['P', '***'], ['Q', '***'], ['R', '***']]);
+        const h0parsed = parseTreeAndMSA(newick, msa, alphabet).history;
+        const id = (nm: string): Node => h0parsed.nodeName.nameToNode.get(nm)!;
+        const [A, B, C, D, P, Q, R] = ['A', 'B', 'C', 'D', 'P', 'Q', 'R'].map(id);
+        const leafSet = new Set<number>([A, B, C, D]);
+
+        const Ne = 0.8, M = 0.0, sigma = 0.4;
+        const terms = [constantCoalescentTermFixedNe(Ne), uclnClockTerm({ logMean: M, logSd: sigma })];
+        const nodeTimes = new Map<Node, number>([[A, 0], [B, 0], [C, 0], [D, 0], [P, 0.5], [Q, 0.6], [R, 1.0]]);
+        const clockRates = new Map<BranchKey, number>();
+        for (const bk of h0parsed.tree) clockRates.set(bk, 1.0);
+        const extra0 = new Map<string, StateSlot>([
+            ['tree.nodeTimes', nodeTimesStateSlot(nodeTimes)],
+            ['tree.clockRates', clockRatesStateSlot(clockRates)],
+            ['tree.root', rootStateSlot(R)],
+        ]);
+        const h0: History = { ...h0parsed, branchLength: deriveBranchLengths(extra0, h0parsed.tree) };
+
+        const seed = Number(process.env.REATTACH_DATED_DB_SEED) || 20260617;
+        const numIter = Number(process.env.REATTACH_DATED_DB_ITERS) || 120000;
+        const rng = mersenneTwisterRNG(seed);
+
+        const timeInState = new Map<string, number>();
+        const accepted = new Map<string, number>();
+        let attempted = 0, acceptedTotal = 0;
+        let h = h0, extra = extra0;
+        const cellKey = (hh: History): string => `${topologyKey(hh, leafSet)}::${alignmentKey(hh, leafSet)}`;
+        let currentKey = cellKey(h);
+
+        for (let iter = 0; iter < numIter; iter++) {
+            timeInState.set(currentKey, (timeInState.get(currentKey) ?? 0) + 1);
+            attempted++;
+            const outcome = await reattachMTM(
+                rng, h, params, Infinity, () => 0, Infinity,
+                { realign: true, K: 1, pendant: 'inherited', attach: 'uniform', dated: { ucln: { logMean: M, logSd: sigma }, reach: Infinity } },
+                extra, terms,
+            );
+            if (outcome.accepted) {
+                const proposedKey = cellKey(outcome.h_prime);
+                if (proposedKey !== currentKey) {
+                    accepted.set(`${currentKey}→${proposedKey}`, (accepted.get(`${currentKey}→${proposedKey}`) ?? 0) + 1);
+                }
+                h = outcome.h_prime;
+                extra = outcome.proposedExtra!;
+                currentKey = proposedKey;
+                acceptedTotal++;
+            }
+        }
+        const top = [...timeInState.entries()].sort((a, b) => b[1] - a[1]).slice(0, 14);
+        const names = new Map<string, string>();
+        top.forEach(([k], i) => names.set(k, `s${i}`));
+        const minCount = 25;
+        const dbRatios: Array<{ i: string; j: string; nij: number; nji: number }> = [];
+        const keys = top.map(([k]) => k);
+        for (let ii = 0; ii < keys.length; ii++) for (let jj = ii + 1; jj < keys.length; jj++) {
+            const nij = accepted.get(`${keys[ii]}→${keys[jj]}`) ?? 0;
+            const nji = accepted.get(`${keys[jj]}→${keys[ii]}`) ?? 0;
+            if (nij >= minCount && nji >= minCount) dbRatios.push({ i: names.get(keys[ii])!, j: names.get(keys[jj])!, nij, nji });
+        }
+        const maxDev = dbRatios.reduce((m, x) => Math.max(m, Math.abs(Math.log(x.nij / x.nji))), 0);
+        // eslint-disable-next-line no-console
+        console.log(`\n=== DB: reattachMTM DATED K=1, ${numIter} iter seed=${seed} — accepted ${acceptedTotal} ` +
+            `(${(acceptedTotal * 100 / attempted).toFixed(1)}%), ${timeInState.size} cells, ${dbRatios.length} reliable pairs, maxDev=${maxDev.toFixed(3)} ===`);
         expect(acceptedTotal).toBeGreaterThan(100);
         expect(dbRatios.length).toBeGreaterThan(0);
         expect(maxDev).toBeLessThan(0.5);
