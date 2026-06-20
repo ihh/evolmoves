@@ -86,7 +86,7 @@ describe('AttachmentProposal factoring — bit-identicality', () => {
         const params = dnaTKFParams();
         const records: IterRecord[] = [];
 
-        const result = await runMCMC(h0, {
+        await runMCMC(h0, {
             seed: 20260616,
             numIterations: 40,
             params,
@@ -106,8 +106,11 @@ describe('AttachmentProposal factoring — bit-identicality', () => {
             skipSampledHistoriesStorage: true,
             onProposal: (
                 _hPre: any, _hProp: any, iter: number, moveType: string, accepted: boolean,
+                _breakdown?: any, _rngCallCountBefore?: number, logHR?: number,
             ) => {
-                records.push({ iter, moveType, logHR: NaN, accepted, branchLengths: {} });
+                // 1:1 per-proposal logHR; a structural reject → -Infinity, never
+                // NaN (avoids the compacted result.logHRs misalignment false alarm).
+                records.push({ iter, moveType, logHR: logHR ?? -Infinity, accepted, branchLengths: {} });
             },
             onSample: (h: History, iter: number, moveType: string, accepted: boolean) => {
                 const r = records[records.length - 1];
@@ -121,7 +124,7 @@ describe('AttachmentProposal factoring — bit-identicality', () => {
             },
         } as any);
         expect(records.length).toBe(40);
-        for (let i = 0; i < records.length; i++) records[i].logHR = result.logHRs[i];
+        // logHR captured per-iteration in onProposal (1:1) — no back-fill needed.
 
         const trace = records.map(r => ({
             iter: r.iter,

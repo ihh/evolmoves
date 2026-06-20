@@ -27,7 +27,7 @@ import { DenseRateMatrix } from '../submat';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, BuildMSA, parseTreeAndMSA } from '../history';
 import { parseBranch } from '../tree';
-import { slideNodeMove } from '../mcmc-runner';
+import { reattachMTM } from '../mcmc-runner';
 import { mersenneTwisterRNG } from '../rng';
 import { multiLeafMatchKey } from '../../experiments/oracle/boss-dp';
 
@@ -127,7 +127,10 @@ async function runDB(withAlignment: boolean): Promise<void> {
     for (let iter = 0; iter < numIter; iter++) {
         timeInState.set(currentKey, (timeInState.get(currentKey) ?? 0) + 1);
         attempted++;
-        const outcome = await slideNodeMove(rng, h, params, Infinity, withAlignment, flatPrior, cfg);
+        // Stage 2: SlideNode(Align) now routes through reattachMTM with reach-d
+        // attach (K=1, inherited pendant) — DB-equivalent to the old slideNodeMove.
+        const outcome = await reattachMTM(rng, h, params, Infinity, flatPrior, Infinity,
+            { realign: withAlignment, K: 1, pendant: 'inherited', attach: cfg });
         if (outcome.accepted) {
             const proposedKey = stateKey(outcome.h_prime, leafMap, leafSet, topoOnly);
             if (proposedKey !== currentKey) {
