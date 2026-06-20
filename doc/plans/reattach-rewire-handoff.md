@@ -57,6 +57,58 @@ halted by IH.  The authoritative design is the LaTeX (now amended, `5a20169`):
    + the two sampled-rate proposal densities — `ReattachWeight` stays rate-blind (amendment intact).
 5. Reroute `timeValidSlide`/`timeValidSlideMtm`; delete `tryTimeValidSlide{Move,MTM}` + helpers.
 
+### Dated driver — full design (worked out 2026-06-20; IMPLEMENT next)
+
+Foundations DONE: scalar-`q` core + dated scheme-(iii) spec (`5a20169`/`8ea3006`); undated
+`reattachWeight`/`undatedWrapper` (`9f47eda`, DB-validated); `reattachWeight` Mode-2-ready —
+takes `priorOf(h,extra)` + `Candidate.extra` (`6d07d0f`, bit-identical).
+
+**Restructure `reattachMTM`** (keep undated bit-identical): select `(i,j,x,k,l,n)` in an
+`opts.dated ?` branch BEFORE the `forward`/`reattachWeight` closures (so they capture the
+selected `j,x` for both modes), then branch the driver body.  `const l_ln =
+history.branchLength.get(makeBranchKey(l,n))` ≡ the old `get(targetBranch)` (canonical key) →
+bit-identical.  Add `opts.dated?: { ucln:{logMean,logSd}, reach:number }`.
+
+**Dated selection:** read `nodeTimes/clockRates/root` from `currentExtra`; prune an internal
+non-root degree-3 `j` (`i=Parent`, `x`=random kid, `k`=other) — exactly `tryTimeValidSlideMove`
+:1305-1317; `T'=MergeBranches(i,j,k,DeleteBranch(j,x,H))`; `fwdSet=timeValidEdges(T',nodeTimes,
+root,tX).filter(e!==ikKey)`; if empty reject; pick `eSel=fwdSet[⌊rng·|fwdSet|⌋]` (uniform,
+single-target); `l=eSel.parent` (older), `n=eSel.child` (younger).
+
+**`datedWrapper(base,ii,jj,kk,xx,ll,nn)`** (scheme iii — captures `nodeTimes/clockRates/M/S/
+currentExtra`): age-order the target `[lo,hi]=sort(t_ll,t_nn)`; `window=hi−max(tX,lo)`;
+`t_m=max(tX,lo)+rng·window`; sample `ρ_mn,ρ_mx=exp(M+S·stdNormal)`; inherit `ρ_ik=clockRates[(ii,jj)]`
+(=ρ_ij), `ρ_lm=clockRates[(ll,nn)]` (=ρ_ln); derive `ℓ_lm=ρ_lm(t_hi−t_m)`, `ℓ_mn=ρ_mn(t_m−t_lo)`,
+`ℓ_mx=ρ_mx(t_m−tX)`, `ℓ_ik=ρ_ik(t_ii−t_kk)`; `mode2={l_mn,l_ik}`; `logQ=ld(ρ_mn)+ld(ρ_mx)−log(window)`
+(`ld`=lognormalLogDensity(·,M,S)); reverse-home `logQTilde=ld(clockRates[(jj,kk)])+ld(clockRates[(jj,xx)])
+−log(t_ii−max(tX,t_kk))`; `extra`=copy currentExtra, set `tree.nodeTimes` (jj→t_m) + `tree.clockRates`
+(delete (ii,jj),(jj,kk),(ll,nn); set (ii,kk)=ρ_ik,(ll,jj)=ρ_lm,(jj,nn)=ρ_mn,(jj,xx)=ρ_mx).
+`datedPriorOf=(h,e)=>sumTermLogProbs(terms,{history:h,extra:e})`.  Guard `hasHook` (dated fires
+no hook, like the existing dated moves).
+
+**Forward loop:** K trials, `cand=datedWrapper(history,i,j,k,x,l,n)` (same eSel target, fresh
+age+rates) → `reattachWeight(history,currentExtra,i,l,n,cand,datedPriorOf)`; store `cand.extra`
+alongside (need the SELECTED candidate's extra for `proposedExtra`).  Select `star ∝ W`.
+
+**Reverse (mirror `tryTimeValidSlideMove` :1376-1385, single-target):** `T''=MergeBranches(l,j,n,
+DeleteBranch(j,x,hPrime))`; `revSet=timeValidEdges(T'',newTimes,root,tX).filter(e!==lnKey)`;
+require `(i,k)∈revSet` + `revWidth=t_i−max(tX,tK)>0` else reject.  `logZR=logSumExp([star.logWHome,
+…K−1 fresh])`; fresh = `datedWrapper(hPrime,ikRev.parent,j,ikRev.child→k?,x,ikRev.parent,ikRev.child)`
+→ `reattachWeight(hPrime,currentExtra,…).logW` grafting onto `(i,k)` with `ikRev`'s age-orientation.
+`logAttach=log|fwdSet|−log|revSet|` (exclude-self counts; IH-confirmed).  `logA=logZF−logZR+logAttach`
+(no hook term).  Accept → `proposedExtra=star.extra`.
+
+**Why the w_z form is OK for dated:** `reattachWeight` uses the w_z fields (`logProbAlignFwd/
+destLiftSum/logProbMidFwd`); `pruneGraftAlignForward` populates them at the supplied (mode2)
+lengths, and w_z≡path-lift (keystone).  `reattachWeight` is coordinate-blind (no explicit `ℓ_ln`),
+so the dated `cand.logQ` (window-based) gives the correct dated factor.  ⚠ The `|B_valid|` count
+is selection-weight → flux-DB-BLIND; the dated DB tests (`_stat_db_timevalid_slide{,_mtm}`, ~30min
+each) + Mode-2 SBC are the real check; cross-checked here against the validated single-try.
+
+**Route:** `timeValidSlide`→K=1 dated; `timeValidSlideMtm`→reach-d dated (filter `fwdSet`/`revSet`
+to within-`reach` via `bfsNodeDepths`, like `tryTimeValidSlideMTM`).  Then delete `tryTimeValidSlide
+{Move,MTM}` + `timeValidCandidateWeight`/`timeValidHomeWeight`.
+
 ## Decisions LOCKED this session (do NOT re-litigate post-compaction)
 
 1. **No propose/score split of `reattachMTM`.**  Its purpose would have been to let plugins
