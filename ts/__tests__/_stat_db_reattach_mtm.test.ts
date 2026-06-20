@@ -139,4 +139,22 @@ describe('reattachMTM detailed-balance gates (w_z weight, \\pgamtm)', () => {
         expect(res.acceptedTotal).toBeGreaterThan(50);
         if (res.dbPairs > 0) expect(res.maxDev).toBeLessThan(0.5);
     }, 3600000);
+
+    it('Gate 4 — reach-d distance-weighted attach (asymmetric Z-ratio Hastings), K=1', async () => {
+        // decay=0.5 makes the forward/reverse attachment normalizers Z_fwd ≠ Z_rev
+        // (the candidate distance-profiles differ from the source vs the slid node),
+        // so the log Z_fwd − log Z_rev term is genuinely active — a wrong sign would
+        // break reversibility and show as a flux bias.  distanceWeightedAttachmentProposal
+        // computes the EXACT ratio, so DB must hold.  NB: the per-state flux test
+        // validates REVERSIBILITY, not which target a selection-potential reweights to
+        // (a missing |S|-style factor stays reversible w.r.t. π·|S|); the Z-ratio's
+        // correctness rests on the textbook M-H argument, and target-level validation
+        // belongs to SBC-with-topology (#75).  See doc/proposals/mode1-degree2-suppression.md.
+        const opts: ReattachOpts = { realign: true, K: 1, pendant: 'inherited', attach: { reach: Infinity, decay: 0.5 } };
+        const res = await runDB(opts, () => 0, seed, numIter);
+        // eslint-disable-next-line no-console
+        console.log(`\n=== reattachMTM reachD K=1: accept ${(res.acceptedTotal*100/Math.max(res.attempted,1)).toFixed(1)}% states=${res.distinctStates} pairs=${res.dbPairs} maxDev=${res.maxDev.toFixed(3)} ===`);
+        expect(res.acceptedTotal).toBeGreaterThan(50);
+        if (res.dbPairs > 0) expect(res.maxDev).toBeLessThan(0.5);
+    }, 3600000);
 });

@@ -2547,13 +2547,23 @@ export async function spraPendantMTMMove(
 export type PendantPolicy = 'inherited' | { rate: number };
 
 /** Options for {@link reattachMTM} — the unified reattachment move
- *  (\secref{prunegraftalign}: \pgmtm/\pgamtm).  `attach='uniform'` only for now;
- *  reach-d / nearest-neighbour and the non-realigning (\pgmtm) path follow. */
+ *  (\secref{prunegraftalign}: \pgmtm/\pgamtm). */
 export interface ReattachOpts {
-    realign: boolean;              // true ⇒ \pgamtm (w_z weight); false ⇒ \pgmtm (pending)
+    realign: boolean;              // true ⇒ \pgamtm (w_z weight); false ⇒ \pgmtm
     K: number;                     // length-tuple tries on the one target branch
     pendant: PendantPolicy;
-    attach: 'uniform';             // reachD / nn pending
+    /** Attachment policy (\secref{attachpolicy}):
+     *  - `'uniform'`: symmetric uniform pick over the reduced-tree candidate
+     *    branches (no Hastings term — matches the validated PG/PGA base);
+     *  - {@link DistanceWeightConfig}: distance-weighted reach-d slide, with the
+     *    exact `log Z_fwd − log Z_rev` normalizer ratio
+     *    ({@link distanceWeightedAttachmentProposal}).
+     *
+     *  The nearest-neighbour (`'nn'`/NNI) policy is deferred to the Mode-1 degree-2
+     *  suppression refactor (`doc/proposals/mode1-degree2-suppression.md`): with no
+     *  degree-2 root, NNI is the plain symmetric edge-first move (ratio 1, no
+     *  selection term), so the earlier node-first count-ratio variant is dropped. */
+    attach: 'uniform' | DistanceWeightConfig;
 }
 
 /** `reattachMTM` — the unified single-target × K-try reattachment MTM
@@ -2566,8 +2576,16 @@ export interface ReattachOpts {
  *  i.e. {@link spraPendantMTMMove}'s exact MTM structure with the (★) weight
  *  (logLHPrime − p₂ − h₁) replaced by the w_z augmented-target form (the pendant
  *  marginalised via the keystone, the destination path-lifts carried as target
- *  factors).  `q` degenerate ⇒ inherited pendant ⇒ the q terms drop.  Attachment
- *  (prune + uniform target) is symmetric forward/reverse, no Hastings term. */
+ *  factors).  `q` degenerate ⇒ inherited pendant ⇒ the q terms drop.
+ *
+ *  The attachment-selection Hastings term `log q(reverse) − log q(forward)` is
+ *  supplied by `opts.attach` (\secref{attachpolicy}) and ADDED to the MTM accept:
+ *  `'uniform'` → 0 (symmetric); reach-d → exact `log Z_fwd − log Z_rev`
+ *  ({@link distanceWeightedAttachmentProposal}).  The `(j,x)` prune is symmetric (j and
+ *  the slid node m=j are both degree-3), and the offset/length correction rides in the
+ *  w_z weight via `log ℓ_ln`/`log ℓ_ik`, so the attachment term is the complete extra
+ *  factor.  (NNI attachment is deferred to the degree-2 suppression refactor —
+ *  `doc/proposals/mode1-degree2-suppression.md` — where it is symmetric by construction.) */
 export async function reattachMTM(
     rng: RandomNumberGenerator,
     history: History,
@@ -2577,13 +2595,21 @@ export async function reattachMTM(
     maxProposalSeqLen: number,
     opts: ReattachOpts,
 ): Promise<MoveOutcome> {
-    if (opts.attach !== 'uniform') throw new Error(`reattachMTM: attach='${opts.attach}' not yet implemented.`);
     const K = Math.max(1, Math.floor(opts.K));
     const pend = opts.pendant;
     const drawMx = (): number => pend === 'inherited' ? NaN : expProposalSample(rng, pend.rate);
     const logQ = (ell: number): number => pend === 'inherited' ? 0 : expProposalLogDensity(ell, pend.rate);
 
-    const att = proposeAttachmentPoint(rng, history, false);
+    // Resolve the attachment policy (\secref{attachpolicy}).  `uniform` is symmetric
+    // (no Hastings term); reach-d supplies the exact `log Z_fwd − log Z_rev` via
+    // `logHRContribution` below.  (NNI is deferred to the degree-2 suppression
+    // refactor, where it becomes the plain symmetric edge-first move.)
+    const nniOnly = false;
+    const attachmentProposal: AttachmentProposal =
+        opts.attach === 'uniform' ? uniformAttachmentProposal
+        : distanceWeightedAttachmentProposal(opts.attach);
+
+    const att = attachmentProposal.sample(rng, history, nniOnly);
     if (att === null) return { h_prime: history, accepted: false };
     const { i, j, x, k, l, n, targetBranch } = att;
     const l_ln = history.branchLength.get(targetBranch)!;
@@ -2668,7 +2694,14 @@ export async function reattachMTM(
     const logZR = logSumExp(refWs);
     if (!Number.isFinite(logZR)) return { h_prime: history, accepted: false, proposed: hPrime };
 
-    const logA = logZF - logZR;
+    // Outer attachment-selection Hastings: log q(reverse target | H') − log q(forward
+    // target | H).  Zero for uniform; the exact count / Z ratio for nn / reach-d.  It
+    // wraps the inner length-MTM on orthogonal (discrete branch) coordinates, so it
+    // multiplies the MTM accept (verified exact at K=1; the inner K>1 LLW balance is
+    // unchanged).  The K−1 reverse reference trials already graft onto (i,k); this term
+    // corrects only for which target branch the forward vs reverse move selects.
+    const logAttach = attachmentProposal.logHRContribution(history, hPrime, att, nniOnly);
+    const logA = logZF - logZR + logAttach;
     if (Number.isNaN(logA)) throw new Error('reattachMTM produced NaN acceptance ratio.');
     if (Math.log(rng()) < logA) {
         return {
