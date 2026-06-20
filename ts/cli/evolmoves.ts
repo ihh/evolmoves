@@ -328,7 +328,6 @@ program.command('mcmc', { isDefault: true })
     .option('--weight-node <w>', 'Weight for node-centred (Redelings-Suchard 3-branch) realignment moves', '3')
     .option('--weight-spra <w>', 'Weight for subtree prune-regraft with alignment (SPRA) moves', '1')
     .option('--weight-spr <w>', 'Weight for subtree prune-regraft (SPR) moves', '1')
-    .option('--weight-gibbs-spr <w>', 'Weight for GibbsSPR moves — multiple-try prune-and-regraft scoring reattachment to every branch (one high-acceptance far jump; ~|B\'| realignments/move). Default 0 (off)', '0')
     .option('--weight-nnia <w>', 'Weight for NNI-with-realignment (NNIA) moves — local topology + localized realign; the topology-mixing fix at scale (BAli-Phy mechanism)', '2')
     .option('--weight-nni <w>', 'Weight for NNI (topology-only) moves', '2')
     .option('--weight-scale <w>', 'Weight for tree-scaling moves', '2')
@@ -336,8 +335,6 @@ program.command('mcmc', { isDefault: true })
     .option('--weight-slice-branch <w>', 'Weight for SliceBranch moves — Gibbs slice-sample one branch length in log-space. Default 0 (off)', '0')
     .option('--weight-slide-node <w>', 'Weight for SlideNode moves — local (distance-weighted) fixed-MSA prune-graft, single MH. Default 0 (off)', '0')
     .option('--weight-slide-node-align <w>', 'Weight for SlideNodeAlign moves — local realign prune-graft-align, single MH. Default 0 (off)', '0')
-    .option('--weight-sliced-slide-node <w>', 'Weight for SlicedSlideNode moves — fixed-MSA Gibbs slide (SliceSampleMulti), no Forward. Default 0 (off)', '0')
-    .option('--weight-sliced-slide-node-align <w>', 'Weight for SlicedSlideNodeAlign moves — local realign-marginal MTM (reach-d gibbsSPR). Default 0 (off)', '0')
     .option('--weight-spra-pendant-mtm <w>', 'Weight for spraPendantMtm moves — single-target SPRA that RESAMPLES the pendant length via a K-try MTM over (offset, pendant) pairs (#103). Default 0 (off)', '0')
     .option('--pendant-tries <K>', 'Number of (offset, pendant) MTM trials for spraPendantMtm', '4')
     .option('--pendant-rate <r>', 'Rate of the fixed Exp pendant proposal for spraPendantMtm (a run constant); 0 = auto (1/mean-initial-branch-length)', '0')
@@ -348,7 +345,6 @@ program.command('mcmc', { isDefault: true })
     .option('--slide-decay <r>', 'SlideNode/SlideNodeAlign distance decay per extra edge (1 = uniform within reach)', '1')
     .option('--slice-width <w>', 'Slice initial width (SliceBranch / sliced variants)', '1')
     .option('--slice-steps <m>', 'Slice step-out cap (SliceBranch / sliced variants)', '10')
-    .option('--num-slice-samples <n>', 'Slice evaluation cap for SlicedSlideNode (SliceSampleMulti)', '128')
     .option('--adapt-weights', 'Auto-tune the move-mix weights during the run: periodically re-weight the built-in moves toward those producing the largest expected squared jump in log-target (ESJD), via diminishing adaptation (stays ergodic, no freeze). Only moves with a positive --weight-* are adapted; an ergodicity floor keeps each ≥10% of its equal share. Works with or without --replica.')
     .option('--adapt-weights-interval <n>', 'Iterations between move-weight re-tunings (with --adapt-weights)', '200')
     .option('--adapt-weights-gain <g>', 'Initial diminishing-adaptation gain for move-weight re-tuning (with --adapt-weights)', '0.4')
@@ -430,7 +426,6 @@ async function executeMcmcRun(opts: any): Promise<void> {
             alignNode: parseFloat(opts.weightNode),
             pruneGraftAlign: parseFloat(opts.weightSpra),
             pruneGraft: parseFloat(opts.weightSpr),
-            gibbsSpr: parseFloat(opts.weightGibbsSpr),
             nniAlign: parseFloat(opts.weightNnia),
             nni: parseFloat(opts.weightNni),
             treeScale: parseFloat(opts.weightScale),
@@ -438,8 +433,6 @@ async function executeMcmcRun(opts: any): Promise<void> {
             sliceBranch: parseFloat(opts.weightSliceBranch),
             slideNode: parseFloat(opts.weightSlideNode),
             slideNodeAlign: parseFloat(opts.weightSlideNodeAlign),
-            slicedSlideNode: parseFloat(opts.weightSlicedSlideNode),
-            slicedSlideNodeAlign: parseFloat(opts.weightSlicedSlideNodeAlign),
             spraPendantMtm: parseFloat(opts.weightSpraPendantMtm),
             timeValidSlideMtm: parseFloat(opts.weightTimevalidSlideMtm),
             timeValidSlide: parseFloat(opts.weightTimevalidSlide),
@@ -652,8 +645,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // Mode-2 has its own topology movers (the time-valid slides), so disable
             // the Mode-1 ones here.  See memory mode2-mode1-topology-move-corruption.
             const mode1TopoMoves: (keyof MCMCMoveWeights)[] = [
-                'pruneGraftAlign', 'pruneGraft', 'gibbsSpr', 'nniAlign', 'nni',
-                'slideNode', 'slideNodeAlign', 'slicedSlideNode', 'slicedSlideNodeAlign', 'spraPendantMtm',
+                'pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni',
+                'slideNode', 'slideNodeAlign', 'spraPendantMtm',
             ];
             const disabledTopo = mode1TopoMoves.filter(mk => (moveWeights[mk] ?? 0) > 0);
             for (const mk of disabledTopo) moveWeights[mk] = 0;
@@ -672,7 +665,6 @@ async function executeMcmcRun(opts: any): Promise<void> {
             slideDecay: parseFloat(opts.slideDecay),
             sliceWidth: parseFloat(opts.sliceWidth),
             sliceSteps: parseInt(opts.sliceSteps, 10),
-            numSliceSamples: parseInt(opts.numSliceSamples, 10),
             pendantTries: parseInt(opts.pendantTries, 10),
             pendantRate: parseFloat(opts.pendantRate),
             adaptMoveWeights,
@@ -888,11 +880,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 ['alignNode', 'Node realignment (Redelings-Suchard)'],
                 ['pruneGraftAlign', 'SPRA (prune-regraft+align)'],
                 ['pruneGraft', 'SPR (prune-regraft)'],
-                ['gibbsSPR', 'GibbsSPR (multi-try regraft)'],
                 ['slideNode', 'SlideNode (local prune-graft)'],
                 ['slideNodeAlign', 'SlideNodeAlign (local prune-graft+align)'],
-                ['slicedSlideNode', 'SlicedSlideNode (fixed-MSA Gibbs slide)'],
-                ['slicedSlideNodeAlign', 'SlicedSlideNodeAlign (reach-d gibbsSPR)'],
                 ['spraPendantMtm', 'SPRA+pendant resample (MTM)'],
                 ['timeValidSlideMtm', 'Time-valid subtree-slide (Mode-2 MTM)'],
                 ['timeValidSlide', 'Time-valid subtree-slide (Mode-2 single-MH)'],
@@ -908,8 +897,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // rates — RF/s is the per-move topology-mixing efficiency.
             const _wallMap = result.trace?.wallClockByMoveType ?? new Map();
             const _obsMap = result.moveObs ?? new Map();
-            const _topoKeys = new Set(['pruneGraftAlign', 'pruneGraft', 'gibbsSPR', 'nniAlign', 'nni',
-                'slideNode', 'slideNodeAlign', 'slicedSlideNode', 'slicedSlideNodeAlign',
+            const _topoKeys = new Set(['pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni',
+                'slideNode', 'slideNodeAlign',
                 'spraPendantMtm', 'timeValidSlideMtm', 'timeValidSlide', 'timeValidSlideReattachMtm']);
             const moveProfile: Array<Record<string, number | string>> = [];
             for (const [key, label] of moveNames) {
@@ -1693,8 +1682,6 @@ program.command('marginal-likelihood')
     .option('--weight-slice-branch <w>', 'Weight for SliceBranch moves — Gibbs slice-sample one branch length in log-space. Default 0 (off)', '0')
     .option('--weight-slide-node <w>', 'Weight for SlideNode moves — local (distance-weighted) fixed-MSA prune-graft, single MH. Default 0 (off)', '0')
     .option('--weight-slide-node-align <w>', 'Weight for SlideNodeAlign moves — local realign prune-graft-align, single MH. Default 0 (off)', '0')
-    .option('--weight-sliced-slide-node <w>', 'Weight for SlicedSlideNode moves — fixed-MSA Gibbs slide (SliceSampleMulti), no Forward. Default 0 (off)', '0')
-    .option('--weight-sliced-slide-node-align <w>', 'Weight for SlicedSlideNodeAlign moves — local realign-marginal MTM (reach-d gibbsSPR). Default 0 (off)', '0')
     .option('--weight-spra-pendant-mtm <w>', 'Weight for spraPendantMtm moves — single-target SPRA that RESAMPLES the pendant length via a K-try MTM over (offset, pendant) pairs (#103). Default 0 (off)', '0')
     .option('--pendant-tries <K>', 'Number of (offset, pendant) MTM trials for spraPendantMtm', '4')
     .option('--pendant-rate <r>', 'Rate of the fixed Exp pendant proposal for spraPendantMtm (a run constant); 0 = auto (1/mean-initial-branch-length)', '0')
@@ -1705,7 +1692,6 @@ program.command('marginal-likelihood')
     .option('--slide-decay <r>', 'SlideNode/SlideNodeAlign distance decay per extra edge (1 = uniform within reach)', '1')
     .option('--slice-width <w>', 'Slice initial width (SliceBranch / sliced variants)', '1')
     .option('--slice-steps <m>', 'Slice step-out cap (SliceBranch / sliced variants)', '10')
-    .option('--num-slice-samples <n>', 'Slice evaluation cap for SlicedSlideNode (SliceSampleMulti)', '128')
     .option('--band-width <k>', 'Band width for alignment envelopes (Infinity = full)', 'Infinity')
     .option('--expansion-prob <p>', 'Subtree expansion probability for SampleSubtree', '0.5')
     .option('--scale-bound <a>', 'Log-scaling factor bound A for tree-scaling move', '0.1')
@@ -1769,14 +1755,11 @@ program.command('marginal-likelihood')
                 alignSubtree: parseFloat(opts.weightAlign),
                 pruneGraftAlign: parseFloat(opts.weightSpra),
                 pruneGraft: parseFloat(opts.weightSpr),
-                gibbsSpr: parseFloat(opts.weightGibbsSpr),
                 treeScale: parseFloat(opts.weightScale),
                 branchSlide: parseFloat(opts.weightSlide),
                 sliceBranch: parseFloat(opts.weightSliceBranch),
                 slideNode: parseFloat(opts.weightSlideNode),
                 slideNodeAlign: parseFloat(opts.weightSlideNodeAlign),
-                slicedSlideNode: parseFloat(opts.weightSlicedSlideNode),
-                slicedSlideNodeAlign: parseFloat(opts.weightSlicedSlideNodeAlign),
                 spraPendantMtm: parseFloat(opts.weightSpraPendantMtm),
                 timeValidSlideMtm: parseFloat(opts.weightTimevalidSlideMtm),
                 timeValidSlide: parseFloat(opts.weightTimevalidSlide),
@@ -1786,7 +1769,6 @@ program.command('marginal-likelihood')
             slideDecay: parseFloat(opts.slideDecay),
             sliceWidth: parseFloat(opts.sliceWidth),
             sliceSteps: parseInt(opts.sliceSteps, 10),
-            numSliceSamples: parseInt(opts.numSliceSamples, 10),
             pendantTries: parseInt(opts.pendantTries, 10),
             pendantRate: parseFloat(opts.pendantRate),
             subtreeExpansionProb: expansionProb,

@@ -140,7 +140,7 @@ async function runChain(label: string, h0: History, mode2Extra: Map<string, Stat
     const acc = res.acceptanceCounts;
     const nz = Object.entries(acc).filter(([, v]: any) => v.proposed > 0).map(([k, v]: any) => `${k}=${v.accepted}/${v.proposed}`).join(' ');
     console.error(`  [${label}] move counts: ${nz} | termOps=${[...res.termOpAcceptanceCounts].map(([k, v]) => `${k}=${v.accepted}/${v.proposed}`).join(' ')}`);
-    const topoKeys = ['timeValidSlideMtm', 'gibbsSPR', 'spraPendantMtm', 'pruneGraftAlign', 'nni'];
+    const topoKeys = ['timeValidSlideMtm', 'spraPendantMtm', 'pruneGraftAlign', 'nni'];
     let ta = 0, tp = 0; for (const k of topoKeys) { const c = (acc as any)[k]; if (c) { ta += c.accepted; tp += c.proposed; } }
     // Post-hoc burn-in: discard the first 40% of thinned samples (the chain re-
     // equilibrates from a foreign-param start) for the lag-1-RF / unique-topology
@@ -182,7 +182,7 @@ async function runChain(label: string, h0: History, mode2Extra: Map<string, Stat
     const mode1 = await runChain('Mode-1 (full move set)', H0, undefined,
         [exponentialBranchLengthPrior(1 / 0.5)],
         { alignBranch: 2, alignNode: 2, alignSubtree: 2, pruneGraftAlign: 1, pruneGraft: 0,
-          gibbsSpr: 3, spraPendantMtm: 3, nni: 1, branchSlide: 1, treeScale: 1, pendantTries: 4 }, 20260618);
+          spraPendantMtm: 3, nni: 1, branchSlide: 1, treeScale: 1, pendantTries: 4 }, 20260618);
     // Mode-2: ALL Mode-2-compatible moves — alignment (same as Mode-1) + the time-
     // valid slide MTM (the Mode-2 topology move) + the time/rate term-ops (the Mode-2
     // BL relaxation; Mode-1 branchSlide/treeScale/PGA are EXCLUDED — they set branch
