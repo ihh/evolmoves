@@ -3335,8 +3335,8 @@ W_k=\targetdistribution^{\rm marg}(\history'_k)\;
 \eqnlabel{pgamtmweight}
 \end{equation}
 where $h^{\rm mid}_k=\prob{\statepath^{(lm)},\statepath^{(mn)}\mid\statepath^{(ln)}}$ is the \samplemidpoint\ density (the
-forward proposal of the split paths), and $q_k$ is the timing wrapper's proposal density of the length tuple in
-length-space --- a single scalar that already absorbs the sampling-coordinate Jacobian.  (For the \undated\ wrapper
+forward proposal of the split paths), and $q_k$ is the timing wrapper's proposal density of the candidate in the chain's
+continuous coordinates --- a single scalar that already absorbs the sampling-coordinate Jacobian.  (For the \undated\ wrapper
 $q_k=q(\ell_{mx}^k)/\ell_{ln}$, recovering the offset Jacobian $\ell_{ln}=d\ell_{lm}/du$ and pendant proposal $q$; for
 \dated\ see \secref{timingwrapper}.)  The destination path-lifts sit in the {\em
 numerator} (augmented target) and the \samplemidpoint\ density in the {\em denominator} (forward proposal): they are on
@@ -3446,22 +3446,33 @@ protein and tree scale --- a near-neighbour topology more probable under its own
 rejected because the random split mis-sets $\ell_{mx}$, and re-optimising the offset alone does not rescue it.  The home
 stratum carries the present continuous $(u_r,\ell_{jx})$, which is what makes the resampled pendant reversible.
 
-\paragraph{\dated\ (Mode 2).}  The $l$--$n$ total is {\em not} preserved; lengths are derived from node ages and clock
-rates.  Restrict the target to the time-valid edge set $\bvalid(\history)$ (edges with
-$\nodeage_l>\max(\nodeage_x,\nodeage_n)$, excluding the just-merged $\canonical{ik}$); draw the new node age
-$\nodeage_m^k\sim\uniform(\max(\nodeage_x,\nodeage_n),\,\nodeage_l)$ and the three created edges' clock rates from the
-clock prior; the pendant carries its {\em rate} $\clockrate_{mx}=\clockrate_{jx}$ (not its length).  Derived lengths
-$\ell_{lm}^k=\clockrate_{lm}^k(\nodeage_l-\nodeage_m^k)$ etc.\ feed \splitandalign\ identically to Mode 1.  The
-\eqnref{pgamtmweight} factor $\ell_{ln}/(h^{\rm mid}_k q)$ is replaced by the reverse/forward height density
-$[\nodeage_l-\max(\nodeage_x,\nodeage_n)]/h^{\rm mid}_k$ with the tree-prior ratio
-$\prob{\tree',\{\nodeage\}'}/\prob{\tree,\{\nodeage\}}$ folded into $\targetdistribution^{\rm marg}$ and the clock prior
-cancelling (created-rate prior $=$ proposal density; carried rate identical both sides).  Drawing ages and rates directly
-in the chain's continuous coordinates keeps the map a unit-Jacobian coordinate permutation (preserving the rate, not the
-length, of $(m,x)$); the non-cancelling valid-edge count ratio $|\bvalid(\history)|/|\bvalid(\history')|$ is the \dated\
-attachment-selection factor (\secref{attachpolicy}).  \datedpgamtm\ with $K=1$ is the clock-native single-try slide;
-with $K>1$ it resamples the reattachment age conditional on the realignment.  Every \dated\ candidate re-keys the
-per-branch $\clockrate$ slot consistently, and the contracted tree's root-incident edges being valid targets in
-$\bvalid$ lets the slide move the root's deepest split, so no dedicated above-root (Wilson--Balding) move is required.
+\paragraph{\dated\ (Mode 2).}  The $l$--$n$ {\em length} sum $\ell_{lm}+\ell_{mn}=\ell_{ln}$ of Mode 1 does {\em not}
+hold here: the node heights $\nodeage_l,\nodeage_n$ are fixed (so the {\em time} span $\nodeage_l-\nodeage_n$ is
+preserved), but $\ell=\clockrate\,\Delta\nodeage$ with a sampled $\clockrate_{mn}$ breaks the length sum.  Restrict the
+target to the time-valid edge set $\bvalid(\history)$ (edges with $\nodeage_l>\max(\nodeage_x,\nodeage_n)$, excluding the
+just-merged $\canonical{ik}$); draw the new node age $\nodeage_m^k\sim\uniform(\max(\nodeage_x,\nodeage_n),\,\nodeage_l)$.
+The four created edges $\{\canonical{ik},(l,m),(m,n),(m,x)\}$ set their clock rates by {\em scheme~(iii)}: {\em sample}
+$\clockrate_{mn}$ and the pendant $\clockrate_{mx}$ from the clock prior, and {\em inherit}
+$\clockrate_{ik}=\clockrate_{ij}$, $\clockrate_{lm}=\clockrate_{ln}$.  Detailed balance requires the merge rate
+$\clockrate_{ik}$ and the split's $l$-side rate $\clockrate_{lm}$ to be treated alike (both inherited): sampling one while
+inheriting the other leaves no reverse move that restores $\clockrate_{ln}$ or $\clockrate_{ij}$.  The inherited pair are
+mutual-inverse identities under the reverse ($ik\!\leftrightarrow\!ij$, $lm\!\leftrightarrow\!ln$), and the forward's two
+sampled rates pair with the reverse's $\{\clockrate_{jk},\clockrate_{jx}\}$; sampling the pendant rate lets the pendant
+{\em length} move --- the mixing that scheme~(ii) (sample $\clockrate_{ik},\clockrate_{lm},\clockrate_{mn}$, carry
+$\clockrate_{mx}=\clockrate_{jx}$) forgoes --- while drawing only two rates.  Derived lengths
+$\ell_{lm}^k=\clockrate_{ln}(\nodeage_l-\nodeage_m^k)$, $\ell_{mn}^k=\clockrate_{mn}(\nodeage_m^k-\nodeage_n)$,
+$\ell_{mx}^k=\clockrate_{mx}(\nodeage_m^k-\nodeage_x)$, $\ell_{ik}^k=\clockrate_{ij}(\nodeage_i-\nodeage_k)$ feed
+\splitandalign\ identically to Mode 1.  The wrapper's scalar density (\eqnref{pgamtmweight}) is the two sampled-rate clock
+priors over the height-window Jacobian $\nodeage_l-\max(\nodeage_x,\nodeage_n)$ ($\widetilde q$ likewise in
+$\{\clockrate_{jk},\clockrate_{jx}\}$ over $\nodeage_i-\max(\nodeage_x,\nodeage_k)$): the sampled-rate priors cancel the
+clock term carried in $\targetdistribution^{\rm marg}$ and the inherited rates cancel between $\history$ and $\history'$,
+leaving the height window as the surviving factor.  The tree-prior ratio
+$\prob{\tree',\{\nodeage\}'}/\prob{\tree,\{\nodeage\}}$ stays in $\targetdistribution^{\rm marg}$, and the non-cancelling
+valid-edge count ratio $|\bvalid(\history)|/|\bvalid(\history')|$ is the \dated\ attachment-selection factor
+(\secref{attachpolicy}).  \datedpgamtm\ with $K=1$ is the clock-native single-try slide; with $K>1$ it resamples the
+reattachment age conditional on the realignment.  Every \dated\ candidate re-keys the per-branch $\clockrate$ slot
+consistently, and the contracted tree's root-incident edges being valid targets in $\bvalid$ lets the slide move the
+root's deepest split, so no dedicated above-root (Wilson--Balding) move is required.
 
 \subsubsection{Attachment policies}
 \seclabel{attachpolicy}
