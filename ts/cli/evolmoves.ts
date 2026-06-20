@@ -339,9 +339,7 @@ program.command('mcmc', { isDefault: true })
     .option('--pendant-tries <K>', 'Number of (offset, pendant) MTM trials for reattachMtm', '4')
     .option('--pendant-rate <r>', 'Rate of the fixed Exp pendant proposal for reattachMtm (a run constant); 0 = auto (1/mean-initial-branch-length)', '0')
     .option('--weight-timevalid-slide-mtm <w>', 'Weight for the time-valid subtree-slide MTM — gibbsSPR-in-Mode-2 over time-valid attachment edges, exploiting the relaxed-clock reattachment freedom (#111). REQUIRES a Mode-2 (time-tree) chain with a UCLN clock term. Default 0 (off)', '0')
-    .option('--weight-timevalid-slide <w>', 'Weight for the SINGLE-TRY time-valid subtree-slide — one realignment DP at one drawn edge, single-MH accept (bali-phy-shaped; lengths optimised by the cheap time/rate moves). REQUIRES --time-tree. Default 0 (off)', '0')
-    .option('--weight-timevalid-slide-reattach-mtm <w>', 'Weight for the reattachment-parameter MTM time-valid slide — samples the moved-subtree alignment a_mx ONCE, then multiple-tries the reattachment θ=(t_m, ρ_mn, ρ_mx) conditional on a_mx, postponing accept until after K tries (\\secref{timevalidreattach}). Cures the random-graft-offset bottleneck (#103). REQUIRES a Mode-2 (time-tree) chain with a UCLN clock term. Default 0 (off)', '0')
-    .option('--slide-reach <d>', 'SlideNode-family graph-distance reach for the local candidate set (Infinity = whole tree). Default Infinity', 'Infinity')
+    .option('--weight-timevalid-slide <w>', 'Weight for the SINGLE-TRY time-valid subtree-slide — one realignment DP at one drawn edge, single-MH accept (bali-phy-shaped; lengths optimised by the cheap time/rate moves). REQUIRES --time-tree. Default 0 (off)', '0')    .option('--slide-reach <d>', 'SlideNode-family graph-distance reach for the local candidate set (Infinity = whole tree). Default Infinity', 'Infinity')
     .option('--slide-decay <r>', 'SlideNode/SlideNodeAlign distance decay per extra edge (1 = uniform within reach)', '1')
     .option('--slice-width <w>', 'Slice initial width (SliceBranch / sliced variants)', '1')
     .option('--slice-steps <m>', 'Slice step-out cap (SliceBranch / sliced variants)', '10')
@@ -436,7 +434,6 @@ async function executeMcmcRun(opts: any): Promise<void> {
             reattachMtm: parseFloat(opts.weightSpraPendantMtm),
             timeValidSlideMtm: parseFloat(opts.weightTimevalidSlideMtm),
             timeValidSlide: parseFloat(opts.weightTimevalidSlide),
-            timeValidSlideReattachMtm: parseFloat(opts.weightTimevalidSlideReattachMtm),
         };
 
         const expansionProb = parseFloat(opts.expansionProb);
@@ -651,7 +648,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const disabledTopo = mode1TopoMoves.filter(mk => (moveWeights[mk] ?? 0) > 0);
             for (const mk of disabledTopo) moveWeights[mk] = 0;
             if (disabledTopo.length > 0) {
-                process.stderr.write(`Mode-2 (time-tree): DISABLED Mode-1 topology moves [${disabledTopo.join(', ')}] — they corrupt the clock-rate state in Mode-2 (they re-topologize without re-keying clockRates). Use the time-valid slides (--weight-timevalid-slide / --weight-timevalid-slide-mtm / --weight-timevalid-slide-reattach-mtm) for topology in Mode-2.\n`);
+                process.stderr.write(`Mode-2 (time-tree): DISABLED Mode-1 topology moves [${disabledTopo.join(', ')}] — they corrupt the clock-rate state in Mode-2 (they re-topologize without re-keying clockRates). Use the time-valid slides (--weight-timevalid-slide / --weight-timevalid-slide-mtm) for topology in Mode-2.\n`);
             }
         }
 
@@ -885,7 +882,6 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 ['reattachMtm', 'SPRA+pendant resample (MTM)'],
                 ['timeValidSlideMtm', 'Time-valid subtree-slide (Mode-2 MTM)'],
                 ['timeValidSlide', 'Time-valid subtree-slide (Mode-2 single-MH)'],
-                ['timeValidSlideReattachMtm', 'Time-valid slide + reattach-MTM (Mode-2)'],
                 ['nniAlign', 'NNIA (NNI+align)'],
                 ['nni', 'NNI'],
                 ['treeScale', 'Tree scaling'],
@@ -899,7 +895,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const _obsMap = result.moveObs ?? new Map();
             const _topoKeys = new Set(['pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni',
                 'slideNode', 'slideNodeAlign',
-                'reattachMtm', 'timeValidSlideMtm', 'timeValidSlide', 'timeValidSlideReattachMtm']);
+                'reattachMtm', 'timeValidSlideMtm', 'timeValidSlide']);
             const moveProfile: Array<Record<string, number | string>> = [];
             for (const [key, label] of moveNames) {
                 const stats = result.acceptanceCounts[key];
@@ -1686,9 +1682,7 @@ program.command('marginal-likelihood')
     .option('--pendant-tries <K>', 'Number of (offset, pendant) MTM trials for reattachMtm', '4')
     .option('--pendant-rate <r>', 'Rate of the fixed Exp pendant proposal for reattachMtm (a run constant); 0 = auto (1/mean-initial-branch-length)', '0')
     .option('--weight-timevalid-slide-mtm <w>', 'Weight for the time-valid subtree-slide MTM — gibbsSPR-in-Mode-2 over time-valid attachment edges, exploiting the relaxed-clock reattachment freedom (#111). REQUIRES a Mode-2 (time-tree) chain with a UCLN clock term. Default 0 (off)', '0')
-    .option('--weight-timevalid-slide <w>', 'Weight for the SINGLE-TRY time-valid subtree-slide — one realignment DP at one drawn edge, single-MH accept (bali-phy-shaped; lengths optimised by the cheap time/rate moves). REQUIRES --time-tree. Default 0 (off)', '0')
-    .option('--weight-timevalid-slide-reattach-mtm <w>', 'Weight for the reattachment-parameter MTM time-valid slide — samples the moved-subtree alignment a_mx ONCE, then multiple-tries the reattachment θ=(t_m, ρ_mn, ρ_mx) conditional on a_mx, postponing accept until after K tries (\\secref{timevalidreattach}). Cures the random-graft-offset bottleneck (#103). REQUIRES a Mode-2 (time-tree) chain with a UCLN clock term. Default 0 (off)', '0')
-    .option('--slide-reach <d>', 'SlideNode-family graph-distance reach for the local candidate set (Infinity = whole tree). Default Infinity', 'Infinity')
+    .option('--weight-timevalid-slide <w>', 'Weight for the SINGLE-TRY time-valid subtree-slide — one realignment DP at one drawn edge, single-MH accept (bali-phy-shaped; lengths optimised by the cheap time/rate moves). REQUIRES --time-tree. Default 0 (off)', '0')    .option('--slide-reach <d>', 'SlideNode-family graph-distance reach for the local candidate set (Infinity = whole tree). Default Infinity', 'Infinity')
     .option('--slide-decay <r>', 'SlideNode/SlideNodeAlign distance decay per extra edge (1 = uniform within reach)', '1')
     .option('--slice-width <w>', 'Slice initial width (SliceBranch / sliced variants)', '1')
     .option('--slice-steps <m>', 'Slice step-out cap (SliceBranch / sliced variants)', '10')
@@ -1763,7 +1757,6 @@ program.command('marginal-likelihood')
                 reattachMtm: parseFloat(opts.weightSpraPendantMtm),
                 timeValidSlideMtm: parseFloat(opts.weightTimevalidSlideMtm),
                 timeValidSlide: parseFloat(opts.weightTimevalidSlide),
-                timeValidSlideReattachMtm: parseFloat(opts.weightTimevalidSlideReattachMtm),
             },
             slideReach: parseFloat(opts.slideReach),
             slideDecay: parseFloat(opts.slideDecay),
