@@ -410,10 +410,10 @@ export interface LogTargetTerm {
      *  mode where it doesn't apply.
      *
      *  Wired at the runner level in
-     *  {@link import('./mcmc-runner').tryPruneGraftMove}, which calls
-     *  {@link applyHistoryProposedHooks} after the structural kernel returns
-     *  a proposed history and folds the summed `logHR` into the move's
-     *  M-H accept ratio.  Stage-1 wire-up discards `extraPatch` (no runner
+     *  {@link import('./mcmc-runner').reattachMTM} (all reattachment moves —
+     *  PG/PGA/slide/NNI/NNIA — route through it), which calls
+     *  {@link applyHistoryProposedHooks} on the selected candidate and folds the
+     *  summed `logHR` into the move's M-H accept ratio.  Stage-1 wire-up discards `extraPatch` (no runner
      *  extra-state tracking yet); Stage 2 (F3.4 prerequisite) will track
      *  `extra` through the runner + snapshot so terms that own sampled
      *  extra-state alongside hooks (e.g. relaxed clock) work end-to-end. */
@@ -540,9 +540,9 @@ export function termLogProbDelta(
  * first-write: `oldState.extra` is never mutated, and when no term patches
  * anything the SAME map reference is returned (no allocation).
  *
- * Called from {@link import('./mcmc-runner').tryPruneGraftMove} after the
- * structural kernel (`PruneGraft` / `PruneGraftAlign`) returns a proposed
- * history.  Walk order = `terms[]` registration order, so the `rng` draws
+ * Called from {@link import('./mcmc-runner').reattachMTM} on the selected
+ * candidate (all reattachment moves route through it) after the structural
+ * kernel returns a proposed history.  Walk order = `terms[]` registration order, so the `rng` draws
  * are deterministic for RNG-replay.
  *
  * STAGE-1 LIMITATION: the runner currently discards the returned `extra` map.

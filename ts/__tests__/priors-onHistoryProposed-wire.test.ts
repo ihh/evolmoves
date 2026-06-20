@@ -1,7 +1,8 @@
 /**
  * F5.5 `onHistoryProposed` hook wire-up verification.
  *
- * The hook is called from `mcmc-runner.ts::tryPruneGraftMove` after the
+ * The hook is called from `mcmc-runner.ts::reattachMTM` (all reattachment moves
+ * route through it) after the
  * structural kernel returns a proposed history.  This test verifies:
  *
  *   1. A toy `LogTargetTerm` whose `onHistoryProposed` returns a constant

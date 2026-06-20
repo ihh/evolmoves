@@ -3476,8 +3476,13 @@ node, drawn as a {\em single} target.  Graph distance differs after the slide, s
 $\proposal_d(\text{rev})/\proposal_d(\text{fwd})\neq1$ is restored.  \slidenode\ is \pgmtm\ under this policy (the non-realigning local slide) and \slidenodealign\ is \pgamtm\ under it (the realigning local slide); each delegates to its core.
 
 \paragraph{Nearest-neighbour ($i=l$).}  The target is a neighbour branch of $j$: an SPR with $i=l$ is a nearest-neighbour
-interchange.  \pgmtm\ with this policy is NNI; \pgamtm\ with it is NNIA.  The neighbour count is symmetric for an internal
-edge, so the ratio is $1$.
+interchange.  \pgmtm\ with this policy is NNI; \pgamtm\ with it is NNIA.  The move is realised by picking a uniform root and
+swapping a uniform non-root node with its aunt (the sibling of its parent), each realised as the single $i\!=\!l$
+prune-and-graft above (one subtree relocates across the internal edge; no second move is needed) --- equivalently, drawing
+one of the $2(n-3)$ nearest-neighbour interchanges uniformly.  An interchange leaves $d(\mathrm{parent})$ invariant (hence the per-node aunt
+count $d(\mathrm{parent})-2$ and the total $2(n-3)$), so the forward and reverse selections have equal probability and the
+ratio is $1$.  (Selecting node-first --- a uniform internal $j$, then $x$, then a uniform neighbour branch --- is {\em not}
+symmetric: the per-$(j,x)$ count $(\deg i-1)+(\deg k-1)$ varies with the neighbour degrees.)
 
 \subsubsection{Slice sampling (SliceSample, SliceBranch)}
 \seclabel{slicesample}

@@ -1,9 +1,10 @@
 # Handoff: reattachMTM rewire/trim + degree-2 suppression
 
-**Status as of Stage 2 (this commit, 2026-06-20).** Fast suite green (913/913) at every
-commit below; `npm run typecheck` clean (new — see commit `ee06a33`). This is the single
-source of truth for continuing the work — ignore any `~/.claude/plans/*` file folded in
-by a compaction (those are stale).
+**Status as of Stage 3 (this commit, 2026-06-20).** Fast suite green (913/913) at every
+commit below; `npm run typecheck` clean (see commit `ee06a33`). Stages 1-3 done — EVERY
+Mode-1 reattachment move (PG/PGA/slide/NNI/NNIA) now routes through `reattachMTM`; remaining
+is Stage 4 (Mode-2 dated) + Stage 5 (CLI flag collapse). This is the single source of truth
+for continuing the work — ignore any `~/.claude/plans/*` file folded in by a compaction.
 
 ## The goal (Ian's directive)
 
@@ -24,9 +25,9 @@ default empty → bit-identical for the direct DB-test callers.
   augmented-target weight); `false` ⇒ **PGMTM** (non-realigning, `pruneGraftForward`).
 - `K` — length-tuple tries on ONE target branch (Liu–Liang–Wong MTM).
 - `pendant: 'inherited' | { rate }` — inherit ℓ_jx, or resample ℓ_mx ∼ Exp(rate).
-- `attach: 'uniform' | DistanceWeightConfig` — uniform (ratio 1) or reach-d
-  (`distanceWeightedAttachmentProposal`, exact `log Z_fwd − log Z_rev`). **NNI (`'nn'`)
-  is intentionally NOT here** — see Stage 3.
+- `attach: 'uniform' | 'nn' | DistanceWeightConfig` — uniform (ratio 1), `'nn'` (symmetric
+  NNI: `nnAttachmentProposal`, uniform over the `2(n−3)` interchanges, ratio 1; Stage 3), or
+  reach-d (`distanceWeightedAttachmentProposal`, exact `log Z_fwd − log Z_rev`).
 
 The **w_z weight** is DB-exact (validated, `_stat_db_pga_mtm_wz`, flux maxDev 0.079; see
 memory `prunegraftalign-mtm-wz-db-exact`): `log W = (logLH − logProbAlign) + prior +
@@ -50,7 +51,8 @@ SlideNode 0.299, SlideNodeAlign 0.430.  (An earlier handoff revision mis-recorde
 | `d128e11` | **Stage 1a** — trim `gibbsSPR` + `slicedSlideNode(Align)` + all wiring/flags/tests |
 | `6bec330` | **Stage 1b** — `spraPendantMtm` slot → `reattachMtm` dispatch via `reattachMTM`; deleted `spraPendantMTMMove`; new `reattachRealign` config |
 | `ee06a33` | tooling — scoped `npm run typecheck` (`tsconfig.typecheck.json`, matches @swc runtime) + 4 latent import fixes |
-| (this commit) | **Stage 2** — PG/PGA/slide → `reattachMTM`; delete `slideNodeMove`; `onHistoryProposed` kept via `reattachMTM`; `currentExtra` slot preservation; onProposal-logHR NaN false-alarm fix; goldens regenerated |
+| `fd37adb` | **Stage 2** — PG/PGA/slide → `reattachMTM`; delete `slideNodeMove`; `onHistoryProposed` kept via `reattachMTM`; `currentExtra` slot preservation; onProposal-logHR NaN false-alarm fix; goldens regenerated |
+| (this commit) | **Stage 3** — `nni`/`nniAlign` → `reattachMTM` with the symmetric `nn` attach policy (`nnAttachmentProposal`, uniform over `2(n−3)` interchanges); delete `tryPruneGraftMove`; guard the old node-first `nniOnly`; LaTeX `\secref{attachpolicy}` amended; `_stat_db_nni` DB-validated; goldens regenerated |
 
 **Degree-2 suppression is COMPLETE for production** (CLI un-roots Mode-1; Mode-2 keeps
 its dated root). Key facts (memory `mode1-degree2-suppression`): suppression must be at
@@ -92,16 +94,24 @@ no hook) + a thin self-accept wrapper, so the Mode-2 *dated* composite path (Sta
 combine its coalescent/clock factors with the score before its own accept coin.  The hook
 is inert-when-unused, so composite callers pay nothing in the meantime.
 
-### Stage 3 — NNI as symmetric move through `reattachMTM`
-NNI's balance problem is the SELECTION SCHEME, not the degree-2 root (memory
-`mode1-degree2-suppression`): the node-first count `(d_i−1)+(d_k−1)` is asymmetric on
-leaf-vs-internal neighbours. Fix = **root-first / aunt-swap** (Ian's mental model: "pick
-a random root for the move, swap a node with its aunt") or edge-first — symmetric by
-construction (`2(n−3)` moves, ratio 1, NO count-ratio term). Implement as a new attach
-policy or a small NNI selection; route `nni`/`nniAlign` through `reattachMTM`; delete
-`tryPruneGraftMove`. DB-test on a SUPPRESSED ≥6-leaf fixture (the 4-leaf is degenerate —
-all `nn` moves are root-slides; see memory `flux-db-blind-to-selection-potential`: the
-flux test can't see a selection-weighting, so target validation = SBC-with-topology #75).
+### Stage 3 — NNI as symmetric move through `reattachMTM` ✅ DONE (this commit)
+`nni`/`nniAlign` now dispatch through `reattachMTM` with the symmetric `nn` attach policy
+(`nnAttachmentProposal`): the move is drawn uniformly over the `2(n−3)` nearest-neighbour
+interchanges (`enumerateNNIMoves` — 2 per internal edge, each a SINGLE prune-graft onto a
+neighbour branch = "SPR with i=l"; one subtree relocates, the apparent aunt-swap is the net
+repartition).  Selection ratio is 1 by construction (interchange count invariant; the old
+node-first `(d_i−1)+(d_k−1)` varied with neighbour degrees → asymmetric).  `tryPruneGraftMove`
+DELETED; `enumerateAttachmentCandidates` throws if asked for the old node-first `nniOnly`
+path.  LaTeX `\secref{attachpolicy}` amended (pick-uniform-root + aunt-swap, realised as the
+single i=l P&G; ratio 1) — IH cleared the mention.  Validated: `_stat_db_nni` on a SUPPRESSED
+6-leaf fixture (within-pair-identical leaves → posterior peaked on the 3 cherry-resolutions,
+so the chain dwells on a handful of topologies with reliable cross-transitions; a flat
+posterior spreads over all 105 unrooted 6-leaf trees → no reliable pairs) — NNI maxDev 0.254,
+NNIA 0.182 at 8k iter (<0.5); test default 60k.  The flux test confirms REVERSIBILITY only;
+the selection symmetry rests on the by-construction `2(n−3)` argument, with SBC-with-topology
+(#75) as the definitive target check.  NB the goldens' rooted 4-leaf fixtures have a degree-2
+root → 0 interchanges → nni/nniAlign correctly REJECT there (NNI needs the suppressed
+topology; production Mode-1 un-roots at the CLI).
 
 ### Stage 4 — Mode-2 dated `reattachMTM`
 Add a `dated` path subsuming `tryTimeValidSlideMTM` + `tryTimeValidSlideReattachMTM` +
