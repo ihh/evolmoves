@@ -335,9 +335,9 @@ program.command('mcmc', { isDefault: true })
     .option('--weight-slice-branch <w>', 'Weight for SliceBranch moves — Gibbs slice-sample one branch length in log-space. Default 0 (off)', '0')
     .option('--weight-slide-node <w>', 'Weight for SlideNode moves — local (distance-weighted) fixed-MSA prune-graft, single MH. Default 0 (off)', '0')
     .option('--weight-slide-node-align <w>', 'Weight for SlideNodeAlign moves — local realign prune-graft-align, single MH. Default 0 (off)', '0')
-    .option('--weight-spra-pendant-mtm <w>', 'Weight for spraPendantMtm moves — single-target SPRA that RESAMPLES the pendant length via a K-try MTM over (offset, pendant) pairs (#103). Default 0 (off)', '0')
-    .option('--pendant-tries <K>', 'Number of (offset, pendant) MTM trials for spraPendantMtm', '4')
-    .option('--pendant-rate <r>', 'Rate of the fixed Exp pendant proposal for spraPendantMtm (a run constant); 0 = auto (1/mean-initial-branch-length)', '0')
+    .option('--weight-spra-pendant-mtm <w>', 'Weight for reattachMtm moves — single-target SPRA that RESAMPLES the pendant length via a K-try MTM over (offset, pendant) pairs (#103). Default 0 (off)', '0')
+    .option('--pendant-tries <K>', 'Number of (offset, pendant) MTM trials for reattachMtm', '4')
+    .option('--pendant-rate <r>', 'Rate of the fixed Exp pendant proposal for reattachMtm (a run constant); 0 = auto (1/mean-initial-branch-length)', '0')
     .option('--weight-timevalid-slide-mtm <w>', 'Weight for the time-valid subtree-slide MTM — gibbsSPR-in-Mode-2 over time-valid attachment edges, exploiting the relaxed-clock reattachment freedom (#111). REQUIRES a Mode-2 (time-tree) chain with a UCLN clock term. Default 0 (off)', '0')
     .option('--weight-timevalid-slide <w>', 'Weight for the SINGLE-TRY time-valid subtree-slide — one realignment DP at one drawn edge, single-MH accept (bali-phy-shaped; lengths optimised by the cheap time/rate moves). REQUIRES --time-tree. Default 0 (off)', '0')
     .option('--weight-timevalid-slide-reattach-mtm <w>', 'Weight for the reattachment-parameter MTM time-valid slide — samples the moved-subtree alignment a_mx ONCE, then multiple-tries the reattachment θ=(t_m, ρ_mn, ρ_mx) conditional on a_mx, postponing accept until after K tries (\\secref{timevalidreattach}). Cures the random-graft-offset bottleneck (#103). REQUIRES a Mode-2 (time-tree) chain with a UCLN clock term. Default 0 (off)', '0')
@@ -433,7 +433,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             sliceBranch: parseFloat(opts.weightSliceBranch),
             slideNode: parseFloat(opts.weightSlideNode),
             slideNodeAlign: parseFloat(opts.weightSlideNodeAlign),
-            spraPendantMtm: parseFloat(opts.weightSpraPendantMtm),
+            reattachMtm: parseFloat(opts.weightSpraPendantMtm),
             timeValidSlideMtm: parseFloat(opts.weightTimevalidSlideMtm),
             timeValidSlide: parseFloat(opts.weightTimevalidSlide),
             timeValidSlideReattachMtm: parseFloat(opts.weightTimevalidSlideReattachMtm),
@@ -646,7 +646,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // the Mode-1 ones here.  See memory mode2-mode1-topology-move-corruption.
             const mode1TopoMoves: (keyof MCMCMoveWeights)[] = [
                 'pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni',
-                'slideNode', 'slideNodeAlign', 'spraPendantMtm',
+                'slideNode', 'slideNodeAlign', 'reattachMtm',
             ];
             const disabledTopo = mode1TopoMoves.filter(mk => (moveWeights[mk] ?? 0) > 0);
             for (const mk of disabledTopo) moveWeights[mk] = 0;
@@ -882,7 +882,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 ['pruneGraft', 'SPR (prune-regraft)'],
                 ['slideNode', 'SlideNode (local prune-graft)'],
                 ['slideNodeAlign', 'SlideNodeAlign (local prune-graft+align)'],
-                ['spraPendantMtm', 'SPRA+pendant resample (MTM)'],
+                ['reattachMtm', 'SPRA+pendant resample (MTM)'],
                 ['timeValidSlideMtm', 'Time-valid subtree-slide (Mode-2 MTM)'],
                 ['timeValidSlide', 'Time-valid subtree-slide (Mode-2 single-MH)'],
                 ['timeValidSlideReattachMtm', 'Time-valid slide + reattach-MTM (Mode-2)'],
@@ -899,7 +899,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const _obsMap = result.moveObs ?? new Map();
             const _topoKeys = new Set(['pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni',
                 'slideNode', 'slideNodeAlign',
-                'spraPendantMtm', 'timeValidSlideMtm', 'timeValidSlide', 'timeValidSlideReattachMtm']);
+                'reattachMtm', 'timeValidSlideMtm', 'timeValidSlide', 'timeValidSlideReattachMtm']);
             const moveProfile: Array<Record<string, number | string>> = [];
             for (const [key, label] of moveNames) {
                 const stats = result.acceptanceCounts[key];
@@ -1682,9 +1682,9 @@ program.command('marginal-likelihood')
     .option('--weight-slice-branch <w>', 'Weight for SliceBranch moves — Gibbs slice-sample one branch length in log-space. Default 0 (off)', '0')
     .option('--weight-slide-node <w>', 'Weight for SlideNode moves — local (distance-weighted) fixed-MSA prune-graft, single MH. Default 0 (off)', '0')
     .option('--weight-slide-node-align <w>', 'Weight for SlideNodeAlign moves — local realign prune-graft-align, single MH. Default 0 (off)', '0')
-    .option('--weight-spra-pendant-mtm <w>', 'Weight for spraPendantMtm moves — single-target SPRA that RESAMPLES the pendant length via a K-try MTM over (offset, pendant) pairs (#103). Default 0 (off)', '0')
-    .option('--pendant-tries <K>', 'Number of (offset, pendant) MTM trials for spraPendantMtm', '4')
-    .option('--pendant-rate <r>', 'Rate of the fixed Exp pendant proposal for spraPendantMtm (a run constant); 0 = auto (1/mean-initial-branch-length)', '0')
+    .option('--weight-spra-pendant-mtm <w>', 'Weight for reattachMtm moves — single-target SPRA that RESAMPLES the pendant length via a K-try MTM over (offset, pendant) pairs (#103). Default 0 (off)', '0')
+    .option('--pendant-tries <K>', 'Number of (offset, pendant) MTM trials for reattachMtm', '4')
+    .option('--pendant-rate <r>', 'Rate of the fixed Exp pendant proposal for reattachMtm (a run constant); 0 = auto (1/mean-initial-branch-length)', '0')
     .option('--weight-timevalid-slide-mtm <w>', 'Weight for the time-valid subtree-slide MTM — gibbsSPR-in-Mode-2 over time-valid attachment edges, exploiting the relaxed-clock reattachment freedom (#111). REQUIRES a Mode-2 (time-tree) chain with a UCLN clock term. Default 0 (off)', '0')
     .option('--weight-timevalid-slide <w>', 'Weight for the SINGLE-TRY time-valid subtree-slide — one realignment DP at one drawn edge, single-MH accept (bali-phy-shaped; lengths optimised by the cheap time/rate moves). REQUIRES --time-tree. Default 0 (off)', '0')
     .option('--weight-timevalid-slide-reattach-mtm <w>', 'Weight for the reattachment-parameter MTM time-valid slide — samples the moved-subtree alignment a_mx ONCE, then multiple-tries the reattachment θ=(t_m, ρ_mn, ρ_mx) conditional on a_mx, postponing accept until after K tries (\\secref{timevalidreattach}). Cures the random-graft-offset bottleneck (#103). REQUIRES a Mode-2 (time-tree) chain with a UCLN clock term. Default 0 (off)', '0')
@@ -1760,7 +1760,7 @@ program.command('marginal-likelihood')
                 sliceBranch: parseFloat(opts.weightSliceBranch),
                 slideNode: parseFloat(opts.weightSlideNode),
                 slideNodeAlign: parseFloat(opts.weightSlideNodeAlign),
-                spraPendantMtm: parseFloat(opts.weightSpraPendantMtm),
+                reattachMtm: parseFloat(opts.weightSpraPendantMtm),
                 timeValidSlideMtm: parseFloat(opts.weightTimevalidSlideMtm),
                 timeValidSlide: parseFloat(opts.weightTimevalidSlide),
                 timeValidSlideReattachMtm: parseFloat(opts.weightTimevalidSlideReattachMtm),
