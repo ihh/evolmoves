@@ -2173,7 +2173,7 @@ function orientGibbsTarget(
     return null;
 }
 
-interface GibbsCandidate {
+export interface GibbsCandidate {
     key: BranchKey;
     i: Node; k: Node; l: Node; n: Node;
     /** target branch length in the base history (contracted length for the home). */
@@ -2184,7 +2184,7 @@ interface GibbsCandidate {
 /** Enumerate B'(T') — the branches of the reduced tree formed by pruning `(j,x)`
  *  and contracting `j`'s two non-x neighbours `[a,b]`.  Real non-x-side branches
  *  of `base` not incident to `j`, PLUS the contracted home branch `(a,b)`. */
-function enumerateGibbsCandidates(
+export function enumerateGibbsCandidates(
     base: History, j: Node, x: Node, neighbours: Node[], contractedNonx: [Node, Node],
     /** Graph-distance cap from the pruned node `j` to a candidate's near endpoint
      *  (\secref{slidenode} sliced-realign / "reach-d gibbsSPR").  `∞` = the whole
@@ -2219,7 +2219,7 @@ function enumerateGibbsCandidates(
 /** Forward half-weight of one reattachment candidate (PGA forward weight):
  *  `log W = logLHPrime + prior(H'_b) − logProbSampledPaths − logProbSplit + log(l_b)`.
  *  Returns the breakdown so the caller can adopt the selected candidate's history. */
-async function gibbsCandidateWeight(
+export async function gibbsCandidateWeight(
     rng: RandomNumberGenerator, base: History, cand: GibbsCandidate, j: Node, x: Node,
     params: TKF92Params, bandWidth: Integer, priorLogProb: (h: History) => Real,
     maxProposalSeqLen: number,
@@ -2252,7 +2252,7 @@ async function gibbsCandidateWeight(
  *  a real candidate's weight with SplitAndAlignProb in place of SplitAndAlign and
  *  logTarget(base) in place of logTarget(H'_b):
  *    log W = logTarget(base) + prior(base) − logProbSampledPaths − logSplitProb + log(l_home). */
-async function gibbsHomeWeight(
+export async function gibbsHomeWeight(
     rng: RandomNumberGenerator, base: History, i: Node, j: Node, k: Node, x: Node,
     l_home: Real, bandWidth: Integer, params: TKF92Params,
     priorLogProb: (h: History) => Real, logTarget: (h: History) => Promise<Real>,
