@@ -721,6 +721,49 @@ export function MergeBranches(
 }
 
 /**
+ * Suppress (un-root) every degree-2 node by merging its two incident branches.
+ *
+ * A bifurcating-Newick parse yields a single degree-2 node — the root — sitting on
+ * an unrooted internal edge and splitting it in two; this hides that edge from
+ * topology moves (NNI cannot reach it) and lets moves "root-slide" the meaningless
+ * node.  For Mode-1 (undated) trees the root is a pure convention (TKF92 is
+ * reversible, so the likelihood is root-position-invariant up to the small
+ * non-Chapman-Kolmogorov approximation TKF92-on-trees already makes — see the
+ * TKF92-vs-GGI discussion), so removing it loses nothing but an arbitrary placement
+ * and yields a clean unrooted binary tree (all internal nodes degree-3).
+ *
+ * Each suppression is `MergeBranches(l, m, n)`: it composes the two pairwise
+ * alignments `a_lm ∘ a_mn` and sums the branch lengths `ℓ_lm + ℓ_mn`, removing `m`.
+ * Composition correctly demotes residues that were inserted on both `m`-branches to
+ * separate indels on the merged `l-n` branch (they were never homologous through `m`).
+ * Remaining node ids are preserved (only the degree-2 nodes are deleted), so
+ * id-keyed state is undisturbed.  The loop generalises to any number of degree-2
+ * nodes (e.g. a chain), though a binary rooted tree has exactly one.
+ *
+ * Mode-2 (dated) trees keep their meaningful degree-2 root (the MRCA carries an age),
+ * so callers must apply this only on the Mode-1 path.
+ */
+export function suppressDegree2Nodes(history: History): History {
+  let cur = history;
+  for (;;) {
+    let m: Node | null = null;
+    const nbrs: Node[] = [];
+    for (const node of GetTreeNodes(cur.tree)) {
+      const ns: Node[] = [];
+      for (const bk of cur.tree) {
+        const [u, v] = parseBranch(bk);
+        if (u === node) ns.push(v);
+        else if (v === node) ns.push(u);
+      }
+      if (ns.length === 2) { m = node; nbrs.push(ns[0], ns[1]); break; }
+    }
+    if (m === null) return cur;
+    const [merged] = MergeBranches(nbrs[0], m, nbrs[1], cur);
+    cur = merged;
+  }
+}
+
+/**
  * Extracts a subtree history from a larger history.
  * 
  * This function creates a new History object containing only the nodes
