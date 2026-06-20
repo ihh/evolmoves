@@ -44,7 +44,8 @@ import {
     makeTKFLogLikelihood, BranchPaths,
 } from '../mcmc';
 import { ComposeSmideStatePaths, SmideStatePath } from '../smide';
-import { mersenneTwisterRNG, RandomNumberGenerator } from '../rng';
+import { mersenneTwisterRNG } from '../rng';
+import { RandomNumberGenerator } from '../mathutil';
 import { multiLeafMatchKey } from '../../experiments/oracle/boss-dp';
 
 function dnaParams(lambda: number, mu: number, r: number, alphabet: Alphabet): TKF92Params {

@@ -20,7 +20,7 @@ import {
 } from '../leaf-annotations';
 import { History } from '../history';
 import { Node } from '../tree';
-import { NodeNameMap } from '../sequence';
+import { NodeNameMap } from '../msa';
 
 function makeStubHistory(annotations?: Map<string, Map<Node, unknown>>): History {
     return {

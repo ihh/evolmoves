@@ -1,6 +1,6 @@
 import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle, logSumExp, safeLogSub, Util } from "./mathutil";
 import { PairwiseAlignment } from "./pairalign";
-import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, BranchLength, GetTreeNodes, makeBranchKey, serializeBranchKey, degree  } from "./tree";
+import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, BranchLength, BranchLengthMap, GetTreeNodes, makeBranchKey, serializeBranchKey, degree  } from "./tree";
 import { AlignTraceback, logPathTransProb, logPairAlignGapProb, gapBlockCounts, logGapBlocksProb, GapBlock, StripPath, StatePathToPairAlign, DescendantLength, AncestorLength } from "./hmm";
 import { MSA, ColumnResidues, GetPair } from "./msa";
 import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";

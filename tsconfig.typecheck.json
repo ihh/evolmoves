@@ -1,0 +1,28 @@
+{
+  // Typecheck-only config — run via `npm run typecheck`.
+  //
+  // Why this exists: the root tsconfig.json emits for target es2016 / module
+  // commonjs (legacy settings), but the code never runs through `tsc` — Jest
+  // transpiles with @swc/jest at target es2020 with ES modules and does NO
+  // type-checking.  So `tsc` is our only typechecker, yet a bare `tsc` against
+  // the root config floods the output with false `import.meta` (TS1343) and
+  // top-level-await (TS1378) errors that cannot occur at the real es2020/ESM
+  // runtime.  Matching the SWC runtime here makes those vanish, leaving a real
+  // type-error signal.
+  //
+  // Scope: the Jest-tested library + tests.  The standalone tsx-run script
+  // trees — ts/experiments (diagnostics/benchmarks) and ts/webgpu (validated
+  // separately via `npm run test:webgpu`, and ignored by Jest) — are excluded;
+  // they are entrypoint scripts with intentionally loose typing and reference
+  // fast-moving internals.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "target": "es2020",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "noEmit": true
+  },
+  "include": ["ts/**/*.ts"],
+  "exclude": ["node_modules", "ts/experiments", "ts/webgpu"]
+}
