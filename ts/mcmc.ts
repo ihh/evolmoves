@@ -1,7 +1,7 @@
 import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle, logSumExp, safeLogSub, Util } from "./mathutil";
 import { PairwiseAlignment } from "./pairalign";
 import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, BranchLength, BranchLengthMap, GetTreeNodes, makeBranchKey, serializeBranchKey, degree  } from "./tree";
-import { AlignTraceback, logPathTransProb, logPairAlignGapProb, gapBlockCounts, logGapBlocksProb, GapBlock, StripPath, StatePathToPairAlign, DescendantLength, AncestorLength } from "./hmm";
+import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength, AncestorLength } from "./hmm";
 import { MSA, ColumnResidues, GetPair } from "./msa";
 import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
 import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, MidAlphabetSymIndex, tkf92MarginalLengthLogProb, getTempSub, getTempIndel } from "./tkf";
@@ -880,11 +880,9 @@ export function makeTKFLogLikelihood(
  *   logIndel = Σ_branches log P(alignment_b | branch, indel params)
  *            − Σ_nodes (degree(n) − 1) · log marginalLength(L_n)
  *
- * Factored out so the peeled three-branch re-score
- * (`tryTimeValidSlideReattachMTM` via `makePeeledLogSub`) can pair the cheap
- * per-branch indel term with the peeled `logSub` without re-running the full
- * Felsenstein pruning that `makeTKFLogLikelihoodComponents` would.  `untempered`
- * MUST already have its three temperatures pinned to 1.
+ * The indel half of {@link makeTKFLogLikelihoodComponents}, factored out so it
+ * can be evaluated on its own.  `untempered` MUST already have its three
+ * temperatures pinned to 1.
  */
 function computeLogIndel(history: History, untempered: TKF92Params): Real {
   let logIndel = 0;
@@ -903,74 +901,6 @@ function computeLogIndel(history: History, untempered: TKF92Params): Real {
     );
   }
   return logIndel;
-}
-
-/**
- * Untempered indel-only likelihood closure — the `logIndel` half of
- * {@link makeTKFLogLikelihoodComponents}, evaluated at T_indel = 1 regardless of
- * `params.temperature*`.  Used by the reattachment-parameter MTM slide, whose
- * peeled `logSub` already covers the (dominant) substitution side.
- */
-export function makeTKFLogIndel(
-  params: TKF92Params,
-): (history: History) => Real {
-  const untempered: TKF92Params = { ...params, temperature: 1, temperatureSub: 1, temperatureIndel: 1 };
-  return (history: History): Real => computeLogIndel(history, untempered);
-}
-
-/**
- * Peeled indel-only re-score (`\secref{timevalidreattach}`): the companion to
- * `makePeeledLogSub` for the reattachment-parameter MTM slide.  Across the K
- * candidates only the three branches incident to `m` (`(l,m),(m,n),(m,x)`) change
- * length; every other branch's gap term and the whole marginal-length sum are
- * CONSTANT.  So the constant part is summed once, and each varying branch's
- * `logPairAlignGapProb` is replaced by its TKF92 pair-HMM **transition-count
- * summary** (`gapBlockCounts`), re-scored per candidate with a dot product
- * (`logGapBlocksProb`) — no re-walk of the alignment, and only three branches
- * touched.  Equals `computeLogIndel(hk)` to f64 round-off.
- */
-export interface PeeledLogIndel {
-  evaluate(lmLength: Real, mnLength: Real, mxLength: Real): Real;
-}
-
-export function makePeeledLogIndel(
-  history: History,
-  params: TKF92Params,
-  m: Node, l: Node, n: Node, x: Node,
-): PeeledLogIndel {
-  const untempered: TKF92Params = { ...params, temperature: 1, temperatureSub: 1, temperatureIndel: 1 };
-  const lmKey = makeBranchKey(l, m), mnKey = makeBranchKey(m, n), mxKey = makeBranchKey(m, x);
-  const varying = new Set<BranchKey>([lmKey, mnKey, mxKey]);
-
-  // One pass over the branches: sum the constant gap terms (every branch except
-  // the three incident to m), and capture the three varying alignments' gap-block
-  // (transition-count) summaries — same X/Y orientation `computeLogIndel` uses.
-  let constIndel = 0;
-  const blk = new Map<BranchKey, GapBlock[]>();
-  for (const [branch, alignment] of history.pairwise) {
-    const [a, b] = parseBranch(branch);
-    if (varying.has(branch)) {
-      blk.set(branch, gapBlockCounts(alignment, history.seqLen.get(a)!, history.seqLen.get(b)!));
-      continue;
-    }
-    const hmm = new TKF92JointPairHMM(untempered, history.branchLength.get(branch)!);
-    constIndel += logPairAlignGapProb(hmm, alignment, history.seqLen.get(a)!, history.seqLen.get(b)!);
-  }
-  // Marginal-length sum: seq-length-only, hence constant across candidates.
-  for (const node of GetTreeNodes(history.tree)) {
-    const deg = degree(node, history.tree);
-    if (deg <= 1) continue;
-    constIndel -= (deg - 1) * tkf92MarginalLengthLogProb(history.seqLen.get(node)!, untempered.indel, 1);
-  }
-  const blkLm = blk.get(lmKey) ?? null, blkMn = blk.get(mnKey) ?? null, blkMx = blk.get(mxKey) ?? null;
-  const term = (blocks: GapBlock[] | null, length: Real): Real =>
-    blocks ? logGapBlocksProb(new TKF92JointPairHMM(untempered, length), blocks) : 0;
-
-  return {
-    evaluate(lmLength: Real, mnLength: Real, mxLength: Real): Real {
-      return constIndel + term(blkLm, lmLength) + term(blkMn, mnLength) + term(blkMx, mxLength);
-    },
-  };
 }
 
 export function makeTKFLogLikelihoodComponents(

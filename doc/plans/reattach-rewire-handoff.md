@@ -1,12 +1,13 @@
 # Handoff: reattachMTM rewire/trim + degree-2 suppression
 
-**Status as of Stage 4a (2026-06-20).** Fast suite green (912/912 after Stage 4a; was 913)
-at every commit below; `npm run typecheck` clean (commit `ee06a33`). Stages 1-3 done — EVERY
-Mode-1 reattachment move (PG/PGA/slide/NNI/NNIA) routes through `reattachMTM`. Stage 4 in
-progress: 4a (retire the non-mixing alignment-conditioned Mode-2 move) DONE; 4a-ii/4b/4c
-(dated coordinate proposal subsuming the two realigning time-valid slides) next. Then Stage
-5 (CLI flag collapse). Stages 1-4a are pushed to `origin/main` (this handoff commit included).
-This is the single source of truth — ignore any `~/.claude/plans/*` file folded in by a compaction.
+**Status as of Stage 4a-ii (2026-06-20).** Fast suite green (910/910 after Stage 4a-ii; the
+2-test drop is the deleted `peeled-logsub-bit-identical` file); `npm run typecheck` clean
+(commit `ee06a33`). Stages 1-3 done — EVERY Mode-1 reattachment move (PG/PGA/slide/NNI/NNIA)
+routes through `reattachMTM`. Stage 4 in progress: 4a (retire the non-mixing alignment-
+conditioned Mode-2 move) + 4a-ii (delete its now-orphaned peeled scorers) DONE; 4b/4c (dated
+coordinate proposal subsuming the two realigning time-valid slides) next. Then Stage 5 (CLI
+flag collapse). Stages 1-4a are pushed to `origin/main`; **4a-ii is committed locally, not yet
+pushed**. This is the single source of truth — ignore any `~/.claude/plans/*` file folded in by a compaction.
 
 ## Decisions LOCKED this session (do NOT re-litigate post-compaction)
 
@@ -82,7 +83,8 @@ SlideNode 0.299, SlideNodeAlign 0.430.  (An earlier handoff revision mis-recorde
 | `fd37adb` | **Stage 2** — PG/PGA/slide → `reattachMTM`; delete `slideNodeMove`; `onHistoryProposed` kept via `reattachMTM`; `currentExtra` slot preservation; onProposal-logHR NaN false-alarm fix; goldens regenerated |
 | `485d412` | **Stage 3** — `nni`/`nniAlign` → `reattachMTM` with the symmetric `nn` attach policy (`nnAttachmentProposal`, uniform over `2(n−3)` interchanges); delete `tryPruneGraftMove`; guard the old node-first `nniOnly`; LaTeX `\secref{attachpolicy}` amended; `_stat_db_nni` DB-validated; goldens regenerated |
 | `da5a230` | **Stage 4a** — retire the alignment-conditioned `tryTimeValidSlideReattachMTM` (doesn't mix) + all plumbing/CLI/tests |
-| (this commit) | handoff — Stage 4 plan revised (dated = `reattachMTM` with derived lengths; single-target; no split; alignment-conditioned moves deleted) |
+| `d841a82` | handoff — Stage 4 plan revised + decisions locked for post-compaction continuity |
+| (this commit) | **Stage 4a-ii** — delete the orphaned peeled fixed-alignment scorers (`makePeeledLogSub`/`makePeeledLogIndel` + `makeTKFLogIndel` sibling) + `peeled-logsub-bit-identical` test + `bench-peeled-logsub`; drop dead `gapBlock*` import from mcmc.ts. **`gapBlockCounts`/`logGapBlocksProb`/`GapBlock` KEPT in hmm.ts** (general, correct primitives; likely reused by 4b's dated candidate re-scoring) |
 
 **Degree-2 suppression is COMPLETE for production** (CLI un-roots Mode-1; Mode-2 keeps
 its dated root). Key facts (memory `mode1-degree2-suppression`): suppression must be at
@@ -159,9 +161,12 @@ tried them and they don't work"), being the antithesis of `reattachMTM`'s alignm
 w_z.  `tryTimeValidSlideReattachMTM` retired in **Stage 4a (commit `da5a230`)**.
 
 Remaining:
-- **4a-ii**: delete `makePeeledLogSub` (felsenstein.ts) + `makePeeledLogIndel` (mcmc.ts) +
-  `peeled-logsub-bit-identical` test + `bench-peeled-logsub` (now production-unused — they
-  built the deleted move's fixed-alignment likelihood).
+- **4a-ii** ✅ DONE (this commit): deleted `makePeeledLogSub` (felsenstein.ts) +
+  `makePeeledLogIndel` + its orphaned sibling `makeTKFLogIndel` (mcmc.ts) +
+  `peeled-logsub-bit-identical` test + `bench-peeled-logsub`.  `gapBlockCounts` /
+  `logGapBlocksProb` / `GapBlock` (hmm.ts) were KEPT — general, correct, no-current-caller
+  primitives that 4b's dated candidate re-scoring (re-score a fixed alignment's indel term at
+  varying lengths) is the natural next consumer of; their import was dropped from mcmc.ts.
 - **4b**: add the dated coordinate proposal to `reattachMTM` (derive lengths from times×
   rates; reuse `timeValidEdges` / `timeValidCandidateWeight` / `timeValidHomeWeight`); route
   `timeValidSlide` (K=1) + `timeValidSlideMtm` (single-target/reach-d) through it; delete
