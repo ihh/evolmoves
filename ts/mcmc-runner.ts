@@ -138,16 +138,22 @@ function neighboursOf(j: Node, tree: Tree): Node[] {
 function enumerateAttachmentCandidates(
     tree: Tree, j: Node, x: Node, neighbours: Node[], nniOnly: boolean,
 ): OrientedCandidate[] {
+    // The node-first NNI restriction (nniOnly) was removed in the Stage 3 reattach
+    // rewire — it was the asymmetric selection (per-(j,x) count varied with
+    // neighbour degrees).  NNI/NNIA now use nnAttachmentProposal (symmetric uniform
+    // over the 2(n-3) interchanges).  Guard so the buggy path can't be revived.
+    if (nniOnly) {
+        throw new Error(
+            'enumerateAttachmentCandidates: node-first NNI (nniOnly) was removed in the ' +
+            'Stage 3 reattach rewire; NNI/NNIA use nnAttachmentProposal (symmetric).',
+        );
+    }
     const reachableFromJSansX = reachableFromExcludingEdge(tree, j, makeBranchKey(j, x));
-    const nonXNeighbourSet: Set<Node> = nniOnly
-        ? new Set(neighbours.filter(nb => nb !== x))
-        : new Set();
     const out: OrientedCandidate[] = [];
     for (const bk of tree) {
         const [u, v] = parseBranch(bk);
         if (u === j || v === j) continue;
         if (!reachableFromJSansX.has(u) || !reachableFromJSansX.has(v)) continue;
-        if (nniOnly && !nonXNeighbourSet.has(u) && !nonXNeighbourSet.has(v)) continue;
         const o = orientGibbsTarget(tree, j, x, neighbours, bk);
         if (o === null) continue;  // unreachable for a valid non-x-side candidate
         out.push({ targetBranch: bk, i: o.i, k: o.k, l: o.l, n: o.n });
@@ -218,6 +224,74 @@ export interface AttachmentProposal {
 export const uniformAttachmentProposal: AttachmentProposal = {
     sample: (rng, history, nniOnly) => proposeAttachmentPoint(rng, history, nniOnly),
     logHRContribution: () => 0,
+};
+
+/**
+ * Enumerate the nearest-neighbour interchanges of `tree` as prune-graft
+ * attachment points (\secref{attachpolicy}).  Each NNI is a SINGLE prune-and-graft
+ * of one subtree onto a neighbour branch across an internal edge (the spec's "SPR
+ * with i=l") — one subtree relocates; the apparent "aunt-swap" is the net
+ * repartition of the four subtrees around the edge, not a second move.  There are
+ * exactly two per internal edge → 2(n-3) for a binary tree, a count invariant
+ * under NNI, which is what makes the uniform selection symmetric (ratio 1).
+ *
+ * "Root-first/aunt-swap" (pick a uniform root, swap a uniform non-root node with
+ * its aunt) generates this same set; we enumerate it directly so the selection is
+ * manifestly uniform over distinct moves with no auxiliary root to manage.
+ *
+ * For each internal edge (a,b) [both endpoints degree ≥ 3]: prune a's first non-b
+ * neighbour `x` and graft onto each of b's two non-a branches (b,n).  The two
+ * grafts give the two distinct interchanges of that edge (pruning a's other
+ * neighbour yields the same pair), so each NNI appears exactly once.
+ */
+function enumerateNNIMoves(tree: Tree): AttachmentPoint[] {
+    const out: AttachmentPoint[] = [];
+    for (const bk of tree) {
+        const [a, b] = parseBranch(bk);
+        if (degree(a, tree) < 3 || degree(b, tree) < 3) continue;   // internal edge only
+        const aNbrs = neighboursOf(a, tree);
+        const x = aNbrs.find(z => z !== b);                          // canonical pruned subtree
+        if (x === undefined) continue;
+        for (const ntar of neighboursOf(b, tree)) {
+            if (ntar === a) continue;                                // b's non-a neighbours
+            const targetBranch = makeBranchKey(b, ntar);
+            const o = orientGibbsTarget(tree, a, x, aNbrs, targetBranch);
+            if (o === null) continue;
+            out.push({ j: a, x, i: o.i, k: o.k, l: o.l, n: o.n, targetBranch });
+        }
+    }
+    return out;
+}
+
+/**
+ * Symmetric nearest-neighbour-interchange attachment policy — NNI / NNIA
+ * (\secref{attachpolicy}).  Draws uniformly over the 2(n-3) interchanges
+ * ({@link enumerateNNIMoves}).  Because an interchange leaves the interchange count
+ * invariant, the forward and reverse selections are equiprobable, so the
+ * attachment-selection Hastings contribution is 0 — asserted defensively, since
+ * the per-state flux DB test is blind to a selection-weight bug (memory
+ * `flux-db-blind-to-selection-potential`), so the symmetry must hold by
+ * construction.  Replaces the old node-first NNI selection, whose per-(j,x) count
+ * (deg i-1)+(deg k-1) varied with the neighbour degrees and was NOT symmetric.
+ */
+export const nnAttachmentProposal: AttachmentProposal = {
+    sample: (rng, history, _nniOnly) => {
+        const moves = enumerateNNIMoves(history.tree);
+        if (moves.length === 0) return null;
+        return moves[Math.floor(rng() * moves.length)];
+    },
+    logHRContribution: (history, h_prime) => {
+        const fwd = enumerateNNIMoves(history.tree).length;
+        const rev = enumerateNNIMoves(h_prime.tree).length;
+        if (fwd !== rev) {
+            throw new Error(
+                `nnAttachmentProposal: NNI move-set size not invariant (${fwd} fwd vs ` +
+                `${rev} rev) — the ratio-1 symmetry assumption is violated (non-binary ` +
+                `topology?).`,
+            );
+        }
+        return 0;
+    },
 };
 
 /** Graph distance (edge count) from `source` to every node, by BFS over `tree`. */
@@ -1177,141 +1251,14 @@ async function tryAlignNode(
     );
 }
 
-/** Async parallel of `tryPruneGraftMove` (mcmc-runner.ts:676).
- *  `withAlignment === true` ⇒ PGA (async); `false` ⇒ PG (sync; no
- *  SMIDE Forward call).  Node-selection is identical to the sync
- *  runner, including the LaTeX `l_ln / l_ik` length correction. */
-async function tryPruneGraftMove(
-    rng: RandomNumberGenerator,
-    history: History,
-    params: TKF92Params,
-    bandWidth: Integer,
-    withAlignment: boolean,
-    priorLogProb: (h: History) => Real,
-    /** When true, restrict the target branch set so the resulting i
-     *  equals the lower-endpoint l of the target branch — the NNI /
-     *  NNIA special case (LaTeX §3.10.5).  Proposal is symmetric so the
-     *  length correction is omitted. */
-    nniOnly: boolean = false,
-    /** Roadmap F5.5: registered LogTargetTerms.  After the kernel proposes
-     *  a new history, any term defining `onHistoryProposed` patches its
-     *  per-branch slots and contributes a Hastings density (e.g. relaxed
-     *  clock sampling fresh rates at reattachment points).  No-op when
-     *  empty or when no term defines the hook. */
-    terms: LogTargetTerm[] = [],
-    /** F5.5 Stage 2: current `ChainState.extra` map.  Read at hook time so
-     *  the term's onHistoryProposed sees the live state.  Defaults to empty
-     *  for legacy callers. */
-    currentExtra: Map<string, StateSlot> = emptyExtraState(),
-    /** #76 — propagate the length cap into PGA's realignment (early reject). */
-    maxProposalSeqLen: number = Infinity,
-    /** Pluggable attachment proposal (\secref{slidenode}).  Default = uniform
-     *  (today's behaviour, bit-identical); the SlideNode family passes a
-     *  distance-weighted proposal whose Hastings contribution is non-zero. */
-    attachmentProposal: AttachmentProposal = uniformAttachmentProposal,
-): Promise<MoveOutcome> {
-    // F3.2 Stage D — attachment-point proposal factored out into
-    // `proposeAttachmentPoint` above.  Mode 1 proposals are state-
-    // independent uniform picks; Mode 2 (time-tree) will plumb extra
-    // through this call to filter time-eligible target branches.
-    const attachment = attachmentProposal.sample(rng, history, nniOnly);
-    if (attachment === null) return { h_prime: history, accepted: false };
-    const { j, x, i, k, l, n, targetBranch } = attachment;
-
-    // Graft position l_lm = u * l_ln.
-    const l_ln = history.branchLength.get(targetBranch)!;
-    const u = rng();
-    const l_lm = u * l_ln;
-    const l_jx = history.branchLength.get(makeBranchKey(j, x))!;
-    const l_mx = l_jx;
-
-    // Length correction l_ln / l_ik (LaTeX line ~3185).  Per LaTeX
-    // line 3253, NNI/NNIA's topology selection is symmetric so the
-    // correction is omitted.
-    const l_ij = history.branchLength.get(makeBranchKey(i, j))!;
-    const l_jk = history.branchLength.get(makeBranchKey(j, k))!;
-    const logLengthCorrection = nniOnly
-        ? 0
-        : Math.log(l_ln) - Math.log(l_ij + l_jk);
-
-    if (withAlignment) {
-        let result;
-        try {
-            result = await PruneGraftAlign(
-                rng, i, j, x, l, n, history, l_lm, l_mx, bandWidth, params, maxProposalSeqLen,
-            );
-        } catch (e) {
-            if (e instanceof NoTracebackPathError) {
-                return { h_prime: history, accepted: false, logHR: -Infinity };
-            }
-            throw e;
-        }
-        const [h_prime, hr] = result;
-        if (!isValidHistory(h_prime)) {
-            const reasons: string[] = [];
-            isValidHistory(h_prime, { logger: m => reasons.push(m) });
-            throw new Error(`PruneGraftAlign returned an invalid history. Reasons: [${reasons.join('; ')}]`);
-        }
-        const priorDelta = priorLogProb(h_prime) - priorLogProb(history);
-        // Roadmap F5.5 Stage 2: walk `terms` for `onHistoryProposed` hooks.
-        // Zero rng consumption / zero allocation when no term defines the
-        // hook.  Hook contributes to the M-H acceptance ratio via `hook.logHR`
-        // and patches `extra` via `hook.extra`; the patch is applied to the
-        // runner's tracked `currentExtra` ONLY on accept (returned via
-        // `proposedExtra` on the MoveOutcome).
-        const hook = applyHistoryProposedHooks(
-            terms, { history, extra: currentExtra }, h_prime, rng,
-        );
-        const logAccept = hr + logLengthCorrection + priorDelta + hook.logHR
-            + attachmentProposal.logHRContribution(history, h_prime, attachment, nniOnly);
-        if (Number.isNaN(logAccept)) {
-            throw new Error(`PruneGraftAlign returned NaN logHR.`);
-        }
-        if (Math.log(rng()) < logAccept) {
-            return {
-                h_prime, accepted: true, proposed: h_prime, logHR: logAccept,
-                proposedExtra: withBranchLengthSlot(hook.extra, currentExtra, h_prime),
-            };
-        }
-        return { h_prime: history, accepted: false, proposed: h_prime, logHR: logAccept };
-    } else {
-        const { h_prime, logHastingsRatio: hr } = await PruneGraft(
-            rng, i, j, x, l, n, history, l_lm, l_mx, params,
-        );
-        if (!isValidHistory(h_prime)) {
-            const reasons: string[] = [];
-            isValidHistory(h_prime, { logger: m => reasons.push(m) });
-            throw new Error(`PruneGraft returned an invalid history. Reasons: [${reasons.join('; ')}]`);
-        }
-        // PruneGraft's reported HR already embeds the target-likelihood ratio,
-        // evaluated through the unified async `makeTKFLogLikelihood` (gpuPolicy-
-        // routed) — same tier as every other accept-path eval, so detailed
-        // balance is preserved with no f32/f64 swap needed.
-        const priorDelta = priorLogProb(h_prime) - priorLogProb(history);
-        // Roadmap F5.5 Stage 2: see PGA branch above.
-        const hook = applyHistoryProposedHooks(
-            terms, { history, extra: currentExtra }, h_prime, rng,
-        );
-        const logAccept = hr + logLengthCorrection + priorDelta + hook.logHR
-            + attachmentProposal.logHRContribution(history, h_prime, attachment, nniOnly);
-        if (Number.isNaN(logAccept)) {
-            throw new Error(`PruneGraft returned NaN logHR.`);
-        }
-        if (Math.log(rng()) < logAccept) {
-            return {
-                h_prime, accepted: true, proposed: h_prime, logHR: logAccept,
-                proposedExtra: withBranchLengthSlot(hook.extra, currentExtra, h_prime),
-            };
-        }
-        return { h_prime: history, accepted: false, proposed: h_prime, logHR: logAccept };
-    }
-}
-
-// `slideNodeMove` was deleted in the Stage 2 reattach rewire: the SlideNode
-// family (\slidenode / \slidenodealign) now routes through `reattachMTM` with a
-// reach-d `attach` (`DistanceWeightConfig`) — see the `slideNode`/`slideNodeAlign`
-// dispatch arms in `runMCMC`.  `distanceWeightedAttachmentProposal` survives
-// (reattachMTM consumes it); `tryPruneGraftMove` survives (NNI/NNIAlign use it).
+// `tryPruneGraftMove` and `slideNodeMove` were deleted in the reattach rewire:
+// EVERY Mode-1 reattachment move now routes through `reattachMTM` (Stage 2:
+// pruneGraft/pruneGraftAlign/slideNode/slideNodeAlign; Stage 3: nni/nniAlign via
+// the symmetric `nn` attach policy) — see the dispatch arms in `runMCMC`.  The
+// attachment policies survive as reattachMTM inputs: `uniformAttachmentProposal`
+// (PG/PGA), `distanceWeightedAttachmentProposal` (slide), `nnAttachmentProposal`
+// (NNI).  The old node-first NNI selection (via `nniOnly`) is gone — it was the
+// asymmetric one; `enumerateAttachmentCandidates` now throws if asked for it.
 
 /** Standard normal via Box–Muller (consumes two rng draws). */
 function standardNormal(rng: RandomNumberGenerator): Real {
@@ -2033,15 +1980,13 @@ export interface ReattachOpts {
     /** Attachment policy (\secref{attachpolicy}):
      *  - `'uniform'`: symmetric uniform pick over the reduced-tree candidate
      *    branches (no Hastings term — matches the validated PG/PGA base);
+     *  - `'nn'`: symmetric nearest-neighbour interchange (NNI/NNIA) — uniform over
+     *    the 2(n-3) interchanges ({@link nnAttachmentProposal}), ratio 1.  Enabled
+     *    by Mode-1 degree-2 suppression; replaces the old node-first NNI selection;
      *  - {@link DistanceWeightConfig}: distance-weighted reach-d slide, with the
      *    exact `log Z_fwd − log Z_rev` normalizer ratio
-     *    ({@link distanceWeightedAttachmentProposal}).
-     *
-     *  The nearest-neighbour (`'nn'`/NNI) policy is deferred to the Mode-1 degree-2
-     *  suppression refactor (`doc/proposals/mode1-degree2-suppression.md`): with no
-     *  degree-2 root, NNI is the plain symmetric edge-first move (ratio 1, no
-     *  selection term), so the earlier node-first count-ratio variant is dropped. */
-    attach: 'uniform' | DistanceWeightConfig;
+     *    ({@link distanceWeightedAttachmentProposal}). */
+    attach: 'uniform' | 'nn' | DistanceWeightConfig;
 }
 
 /** `reattachMTM` — the unified single-target × K-try reattachment MTM
@@ -2112,6 +2057,7 @@ export async function reattachMTM(
     const nniOnly = false;
     const attachmentProposal: AttachmentProposal =
         opts.attach === 'uniform' ? uniformAttachmentProposal
+        : opts.attach === 'nn' ? nnAttachmentProposal
         : distanceWeightedAttachmentProposal(opts.attach);
 
     const att = attachmentProposal.sample(rng, history, nniOnly);
@@ -2868,12 +2814,18 @@ export async function runMCMC(
                 rng, current, iterParams, config.bandWidth, terms, currentExtra, uclnHyper!, proposalSeqCap,
             );
         } else if (moveType === 'nniAlign') {
-            outcome = await tryPruneGraftMove(
-                rng, current, iterParams, config.bandWidth, true, priorLogProb, true, terms, currentExtra, proposalSeqCap,
+            // Stage 3: NNIA = \pgamtm under the symmetric nearest-neighbour-interchange
+            // attach policy (uniform over the 2(n-3) interchanges, ratio 1 — replaces
+            // the asymmetric node-first selection).  \secref{attachpolicy}.
+            outcome = await reattachMTM(
+                rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
+                { realign: true, K: 1, pendant: 'inherited', attach: 'nn' }, currentExtra, terms,
             );
         } else if (moveType === 'nni') {
-            outcome = await tryPruneGraftMove(
-                rng, current, iterParams, config.bandWidth, false, priorLogProb, true, terms, currentExtra,
+            // Stage 3: NNI = \pgmtm under the symmetric interchange attach policy.
+            outcome = await reattachMTM(
+                rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
+                { realign: false, K: 1, pendant: 'inherited', attach: 'nn' }, currentExtra, terms,
             );
         } else if (moveType === 'treeScale') {
             // F3.2 Stage B — TreeScaling returns the new branch lengths

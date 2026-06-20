@@ -1460,7 +1460,7 @@ export async function PruneGraft(
 
   // Roadmap F5.5: the `onHistoryProposed` hook for state-expanding terms
   // (e.g. relaxed clock) is wired at the RUNNER level in
-  // `mcmc-runner.ts::tryPruneGraftMove`, not here — the kernel only proposes
+  // `mcmc-runner.ts::reattachMTM`, not here — the kernel only proposes
   // the structural change, and the augmented-MH accept-ratio is the
   // runner's responsibility.  Stage-1 wire-up discards extra-state patches;
   // Stage-2 (F3.4 prerequisite) adds extra-state tracking + checkpoint/resume.
