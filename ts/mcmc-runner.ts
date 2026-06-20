@@ -37,7 +37,7 @@ import { lugsailESS, vatsKnudsonRHat, autoBurnIn, alignmentTraceESS, robinsonFou
 const TOPOLOGY_MOVES: ReadonlySet<string> = new Set([
     'pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni',
     'slideNode', 'slideNodeAlign',
-    'spraPendantMtm', 'timeValidSlideMtm', 'timeValidSlide', 'timeValidSlideReattachMtm',
+    'reattachMtm', 'timeValidSlideMtm', 'timeValidSlide', 'timeValidSlideReattachMtm',
 ]);
 
 /**
@@ -435,7 +435,7 @@ export type MoveType =
     | 'sliceBranch'
     | 'slideNode'
     | 'slideNodeAlign'
-    | 'spraPendantMtm'
+    | 'reattachMtm'
     | 'timeValidSlideMtm'
     | 'timeValidSlide'
     | 'timeValidSlideReattachMtm'
@@ -587,11 +587,11 @@ export interface MCMCConfig {
         /** SlideNodeAlign — PruneGraftAlign under the distance-weighted proposal
          *  (local realign, single MH).  Default 0. */
         slideNodeAlign?: number;
-        /** spraPendantMtm (\secref{spraPendantMTM}, #103) — single-target SPRA that
+        /** reattachMtm (\secref{spraPendantMTM}, #103) — single-target SPRA that
          *  RESAMPLES the pendant length ℓ_mx via a K-try LLW MTM over (offset,
          *  pendant) pairs (vs the baseline's inherited ℓ_jx).  The diagnostic lever
          *  for the topology freeze on divergent protein.  Default 0. */
-        spraPendantMtm?: number;
+        reattachMtm?: number;
         /** timeValidSlideMtm (\secref{timevalidspr}, #111) — the Mode-2 time-valid
          *  subtree-slide, MULTIPLE-TRY: gibbsSPR-in-Mode-2 over the time-valid
          *  attachment edges, exploiting the relaxed-clock reattachment freedom (free
@@ -620,11 +620,14 @@ export interface MCMCConfig {
     slideDecay?: number;
     sliceWidth?: number;
     sliceSteps?: number;
-    /** spraPendantMtm (\secref{spraPendantMTM}) tunables: `pendantTries` is K, the
+    /** reattachMtm (\secref{prunegraftalign}) tunables: `pendantTries` is K, the
      *  number of (offset, pendant) MTM trials; `pendantRate` is the rate of the
      *  fixed Exp pendant proposal q (must be a run constant — symmetric fwd/rev). */
     pendantTries?: number;
     pendantRate?: number;
+    /** reattachMtm realign toggle: `true` (default) ⇒ \pgamtm (realigning, w_z weight);
+     *  `false` ⇒ \pgmtm (non-realigning, carries the alignment through). */
+    reattachRealign?: boolean;
     /** #71 — auto-adjusting kernel (move-mix) weights.  When true, the
      *  built-in move weights are periodically re-tuned toward the moves
      *  that produce the largest expected squared jump in log-target
@@ -900,7 +903,7 @@ export interface MCMCResult {
         sliceBranch: { accepted: number; proposed: number };
         slideNode: { accepted: number; proposed: number };
         slideNodeAlign: { accepted: number; proposed: number };
-        spraPendantMtm: { accepted: number; proposed: number };
+        reattachMtm: { accepted: number; proposed: number };
         timeValidSlideMtm: { accepted: number; proposed: number };
         timeValidSlide: { accepted: number; proposed: number };
         timeValidSlideReattachMtm: { accepted: number; proposed: number };
@@ -2037,124 +2040,6 @@ function orientGibbsTarget(
 function expProposalSample(rng: RandomNumberGenerator, rate: number): number { return -Math.log(rng()) / rate; }
 function expProposalLogDensity(ell: number, rate: number): number { return Math.log(rate) - rate * ell; }
 
-/** SPRA with the pendant length resampled (\secref{spraPendantMTM}, #103).
- *  Single-target Liu–Liang–Wong MTM (\cite{LiuLiangWong2000}) over `K` trial
- *  pairs `(u, ℓ_mx)` on ONE attachment-chosen target branch `(l,n)`: each trial
- *  grafts `x` at offset `u·ℓ_ln` with pendant `ℓ_mx ∼ q`, weight
- *    log W = logLHPrime + prior(H') − p₂ − h₁ + log ℓ_ln − log q(ℓ_mx)
- *  (the `\pgag` weight `mcmc-runner.ts:1575` plus the resampled-pendant term).
- *  The matched reverse is the present state as the home stratum (scored at the
- *  selected move's reverse density `p₁h₂`, with `−log q(ℓ_jx)`) together with
- *  `K−1` fresh reverse trials grafting `x` onto the reverse target `(i,k)` — a
- *  real branch in H'.  Accept `min(1, ΣW/ΣW̃)`.  Detailed balance is `\pgag`'s
- *  (LLW Theorem 1) unchanged; the home stratum carrying the current continuous
- *  `(u_r, ℓ_jx)` is what makes the continuous pendant resample reversible.
- *  Reduces to the baseline single-uniform-offset SPRA at `K=1` with `q` degenerate
- *  at `ℓ_jx`.  The attachment (prune + target branch) is the uniform
- *  `proposeAttachmentPoint`, symmetric forward/reverse (the reduced-tree candidate
- *  count is shared), so it contributes no Hastings term — as baseline SPRA. */
-export async function spraPendantMTMMove(
-    rng: RandomNumberGenerator,
-    history: History,
-    params: TKF92Params,
-    bandWidth: Integer,
-    priorLogProb: (h: History) => Real,
-    maxProposalSeqLen: number = Infinity,
-    pendantTries: number = 4,
-    pendantRate: number = 10,
-): Promise<MoveOutcome> {
-    const K = Math.max(1, Math.floor(pendantTries));
-    const att = proposeAttachmentPoint(rng, history, false);
-    if (att === null) return { h_prime: history, accepted: false };
-    const { i, j, x, k, l, n, targetBranch } = att;
-    const l_ln = history.branchLength.get(targetBranch)!;
-    const l_jx = history.branchLength.get(makeBranchKey(j, x))!;
-
-    // 2. Forward: K trials (u, ℓ_mx) grafting x onto (l,n).
-    const fwd: { logW: Real; bd: PGAForwardBreakdown | null }[] = [];
-    for (let t = 0; t < K; t++) {
-        const l_lm = rng() * l_ln;                       // offset on (l,n), simplex total preserved
-        const l_mx = expProposalSample(rng, pendantRate); // resampled pendant
-        let bd: PGAForwardBreakdown;
-        try {
-            bd = await pruneGraftAlignForward(rng, i, j, x, l, n, history, l_lm, l_mx, bandWidth, params, maxProposalSeqLen);
-        } catch (e) {
-            if (e instanceof NoTracebackPathError) { fwd.push({ logW: -Infinity, bd: null }); continue; }
-            throw e;
-        }
-        const ok = bd.valid && isValidHistory(bd.h_prime);
-        const logW = ok
-            ? bd.logLHPrime + priorLogProb(bd.h_prime) - bd.logProbSampledPaths - bd.logProbSplit
-              + Math.log(l_ln) - expProposalLogDensity(l_mx, pendantRate)
-            : -Infinity;
-        fwd.push({ logW: Number.isFinite(logW) ? logW : -Infinity, bd });
-    }
-    const logWs = fwd.map(f => f.logW);
-    const logZF = logSumExp(logWs);
-    if (!Number.isFinite(logZF)) return { h_prime: history, accepted: false };
-
-    // 3. Select k* ∝ W.
-    const targetSel = Math.log(rng()) + logZF;
-    let acc = -Infinity, starIdx = -1;
-    for (let t = 0; t < fwd.length; t++) {
-        acc = logSumExp([acc, logWs[t]]);
-        if (acc >= targetSel) { starIdx = t; break; }
-    }
-    if (starIdx < 0) starIdx = fwd.length - 1;
-    const star = fwd[starIdx];
-    if (star.bd === null || !star.bd.valid) return { h_prime: history, accepted: false };
-    const hPrime = star.bd.h_prime;
-    if (!isValidHistory(hPrime)) return { h_prime: history, accepted: false };
-
-    // 4. Reference at H': home stratum (present state H via the selected move's
-    //    reverse density p₁h₂) + (K−1) fresh reverse trials grafting x onto (i,k).
-    const ikKey = makeBranchKey(i, k);
-    const l_ik = hPrime.branchLength.get(ikKey);
-    if (l_ik === undefined) throw new Error(`spraPendantMTMMove: merged branch ${ikKey} absent in H'.`);
-    const logWtildeHome = star.bd.logLHistory + priorLogProb(history)
-        - star.bd.logProbSampledPathsPrime - star.bd.logProbSplitPrime
-        + Math.log(l_ik) - expProposalLogDensity(l_jx, pendantRate);
-    const refWs: Real[] = [Number.isFinite(logWtildeHome) ? logWtildeHome : -Infinity];
-
-    const neighboursR: Node[] = [];
-    for (const bk of hPrime.tree) {
-        const [a, b] = parseBranch(bk);
-        if (a === j) neighboursR.push(b); else if (b === j) neighboursR.push(a);
-    }
-    const orientedR = orientGibbsTarget(hPrime.tree, j, x, neighboursR, ikKey);
-    if (orientedR === null) throw new Error(`spraPendantMTMMove: cannot orient reverse target ${ikKey} at H'.`);
-    for (let t = 0; t < K - 1; t++) {
-        const l_im = rng() * l_ik;
-        const l_mx = expProposalSample(rng, pendantRate);
-        let bdR: PGAForwardBreakdown;
-        try {
-            bdR = await pruneGraftAlignForward(rng, orientedR.i, j, x, orientedR.l, orientedR.n, hPrime, l_im, l_mx, bandWidth, params, maxProposalSeqLen);
-        } catch (e) {
-            if (e instanceof NoTracebackPathError) { refWs.push(-Infinity); continue; }
-            throw e;
-        }
-        const ok = bdR.valid && isValidHistory(bdR.h_prime);
-        const logW = ok
-            ? bdR.logLHPrime + priorLogProb(bdR.h_prime) - bdR.logProbSampledPaths - bdR.logProbSplit
-              + Math.log(l_ik) - expProposalLogDensity(l_mx, pendantRate)
-            : -Infinity;
-        refWs.push(Number.isFinite(logW) ? logW : -Infinity);
-    }
-    const logZR = logSumExp(refWs);
-    if (!Number.isFinite(logZR)) return { h_prime: history, accepted: false, proposed: hPrime };
-
-    // 5. MTM accept A = min(1, ΣW/ΣW̃).
-    const logA = logZF - logZR;
-    if (Number.isNaN(logA)) throw new Error('spraPendantMTMMove produced NaN acceptance ratio.');
-    if (Math.log(rng()) < logA) {
-        return {
-            h_prime: hPrime, accepted: true, proposed: hPrime, logHR: logA,
-            proposedExtra: withBranchLengthSlot(emptyExtraState(), emptyExtraState(), hPrime),
-        };
-    }
-    return { h_prime: history, accepted: false, proposed: hPrime, logHR: logA };
-}
-
 /** Pendant-length policy for {@link reattachMTM}: inherit ℓ_jx (q degenerate, no
  *  Hastings term) or resample ℓ_mx ∼ Exp(rate). */
 export type PendantPolicy = 'inherited' | { rate: number };
@@ -2186,8 +2071,8 @@ export interface ReattachOpts {
  *               + destLiftSum + log ℓ_ln − logProbMidFwd − log q(ℓ_mx)
  *    log W_home = (logLHistory − logProbAlignRev) + prior(H)
  *               + srcLiftSum + log ℓ_ik − logProbMidRev − log q(ℓ_jx)
- *  i.e. {@link spraPendantMTMMove}'s exact MTM structure with the (★) weight
- *  (logLHPrime − p₂ − h₁) replaced by the w_z augmented-target form (the pendant
+ *  i.e. the single-target Liu–Liang–Wong pendant-resample MTM structure with the (★)
+ *  weight (logLHPrime − p₂ − h₁) replaced by the w_z augmented-target form (the pendant
  *  marginalised via the keystone, the destination path-lifts carried as target
  *  factors).  `q` degenerate ⇒ inherited pendant ⇒ the q terms drop.
  *
@@ -2462,7 +2347,7 @@ export async function runMCMC(
         'pruneGraftAlign', 'pruneGraft',
         'nniAlign', 'nni', 'treeScale', 'branchSlide',
         'sliceBranch', 'slideNode', 'slideNodeAlign',
-        'spraPendantMtm', 'timeValidSlideMtm', 'timeValidSlide', 'timeValidSlideReattachMtm', 'termOperator'] as const;
+        'reattachMtm', 'timeValidSlideMtm', 'timeValidSlide', 'timeValidSlideReattachMtm', 'termOperator'] as const;
     const wallByMove = new Map<string, MoveWallStats>(
         moveTypeKeys.map((k) => [k, { sumMs: 0, sumMsSq: 0, count: 0 }]),
     );
@@ -2492,7 +2377,7 @@ export async function runMCMC(
             sliceBranch: { accepted: 0, proposed: 0 },
             slideNode: { accepted: 0, proposed: 0 },
             slideNodeAlign: { accepted: 0, proposed: 0 },
-            spraPendantMtm: { accepted: 0, proposed: 0 },
+            reattachMtm: { accepted: 0, proposed: 0 },
             timeValidSlideMtm: { accepted: 0, proposed: 0 },
             timeValidSlide: { accepted: 0, proposed: 0 },
             timeValidSlideReattachMtm: { accepted: 0, proposed: 0 },
@@ -2542,7 +2427,7 @@ export async function runMCMC(
     let wSB = config.moveWeights.sliceBranch ?? 0;
     let wSN = config.moveWeights.slideNode ?? 0;
     let wSNA = config.moveWeights.slideNodeAlign ?? 0;
-    let wSPM = config.moveWeights.spraPendantMtm ?? 0;
+    let wSPM = config.moveWeights.reattachMtm ?? 0;
     let wTVSM = config.moveWeights.timeValidSlideMtm ?? 0;
     let wTVS = config.moveWeights.timeValidSlide ?? 0;
     let wTVSR = config.moveWeights.timeValidSlideReattachMtm ?? 0;
@@ -2551,7 +2436,7 @@ export async function runMCMC(
     const slideDecay = config.slideDecay ?? 1;
     const sliceWidth = config.sliceWidth ?? 1;
     const sliceSteps = config.sliceSteps ?? 10;
-    // spraPendantMtm (\secref{spraPendantMTM}) tunables.
+    // reattachMtm (\secref{spraPendantMTM}) tunables.
     const pendantTries = config.pendantTries ?? 4;
     // Fixed Exp pendant-proposal rate: a RUN CONSTANT (symmetric fwd/rev → DB-safe).
     // When not set (or ≤0) default to 1/mean-initial-branch-length so the proposed
@@ -2630,7 +2515,7 @@ export async function runMCMC(
         ['pruneGraftAlign', wPGA], ['pruneGraft', wPG],
         ['nniAlign', wNNIA], ['nni', wNNI], ['treeScale', wTS], ['branchSlide', wBS],
         ['sliceBranch', wSB], ['slideNode', wSN], ['slideNodeAlign', wSNA],
-        ['spraPendantMtm', wSPM], ['timeValidSlideMtm', wTVSM], ['timeValidSlide', wTVS],
+        ['reattachMtm', wSPM], ['timeValidSlideMtm', wTVSM], ['timeValidSlide', wTVS],
         ['timeValidSlideReattachMtm', wTVSR],
     ];
     const mwActive: MoveType[] = mwInitial.filter(([, w]) => w > 0).map(([m]) => m);
@@ -2704,7 +2589,7 @@ export async function runMCMC(
         acc += wSB;   if (u < acc) return { kind: 'builtin', type: 'sliceBranch' };
         acc += wSN;   if (u < acc) return { kind: 'builtin', type: 'slideNode' };
         acc += wSNA;  if (u < acc) return { kind: 'builtin', type: 'slideNodeAlign' };
-        acc += wSPM;  if (u < acc) return { kind: 'builtin', type: 'spraPendantMtm' };
+        acc += wSPM;  if (u < acc) return { kind: 'builtin', type: 'reattachMtm' };
         acc += wTVSM; if (u < acc) return { kind: 'builtin', type: 'timeValidSlideMtm' };
         acc += wTVS;  if (u < acc) return { kind: 'builtin', type: 'timeValidSlide' };
         acc += wTVSR; if (u < acc) return { kind: 'builtin', type: 'timeValidSlideReattachMtm' };
@@ -2922,11 +2807,16 @@ export async function runMCMC(
                 rng, current, iterParams, config.bandWidth, true, priorLogProb,
                 { reach: slideReach, decay: slideDecay }, terms, currentExtra, proposalSeqCap,
             );
-        } else if (moveType === 'spraPendantMtm') {
-            // Single-target SPRA that RESAMPLES the pendant ℓ_mx via a K-try LLW
-            // MTM over (offset, pendant) pairs (\secref{spraPendantMTM}, #103).
-            outcome = await spraPendantMTMMove(
-                rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap, pendantTries, pendantRate,
+        } else if (moveType === 'reattachMtm') {
+            // Unified single-target reattachment MTM (\secref{prunegraftalign}, \pgamtm):
+            // K-try (offset, pendant) MTM on ONE uniform-chosen target branch, scored by
+            // the w_z augmented-target weight.  This is the engine that subsumes the
+            // SPRA-with-pendant-resample move (the old spraPendantMtm): realign=true ⇒
+            // \pgamtm, resampled pendant ⇒ Exp(pendantRate), uniform attach.
+            // `reattachRealign=false` selects \pgmtm (non-realigning) instead.
+            outcome = await reattachMTM(
+                rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
+                { realign: config.reattachRealign ?? true, K: pendantTries, pendant: { rate: pendantRate }, attach: 'uniform' },
             );
         } else if (moveType === 'timeValidSlideMtm') {
             // Mode-2 time-valid subtree-slide, MULTIPLE-TRY — gibbsSPR-in-Mode-2 over
@@ -3248,7 +3138,7 @@ export async function runMCMC(
                 wSB = mwCur.get('sliceBranch') ?? wSB;
                 wSN = mwCur.get('slideNode') ?? wSN;
                 wSNA = mwCur.get('slideNodeAlign') ?? wSNA;
-                wSPM = mwCur.get('spraPendantMtm') ?? wSPM;
+                wSPM = mwCur.get('reattachMtm') ?? wSPM;
                 wTVSM = mwCur.get('timeValidSlideMtm') ?? wTVSM;
                 wTVS = mwCur.get('timeValidSlide') ?? wTVS;
                 wTVSR = mwCur.get('timeValidSlideReattachMtm') ?? wTVSR;
