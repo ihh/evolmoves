@@ -20,7 +20,7 @@
  * `<attr/>`/`<date/>`) land alongside each consumer plugin's first use.
  */
 import { Node, Tree } from './tree';
-import { NodeNameMap } from './sequence';
+import { NodeNameMap } from './msa';
 import { History } from './history';
 import * as fs from 'fs';
 
