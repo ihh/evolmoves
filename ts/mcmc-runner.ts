@@ -1897,31 +1897,21 @@ export async function reattachMTM(
         return Number.isFinite(w) ? w : -Infinity;
     };
 
-    // One MTM trial: graft x onto target branch (ll,nn) of `base` (target length
-    // `lTarget`), drawing the Mode-1 timing coordinate (offset u → ℓ_lm = u·lTarget,
-    // pendant ℓ_mx inherited/resampled) and scoring with the w_z weight.  The
-    // forward set (base = H, target = (l,n)) and the reverse reference set (base =
-    // H', target = (i,k)) share this ONE body — it is the timing seam the dated
-    // wrapper (\secref{timingwrapper}) swaps for the age+rates coordinate.
-    const trial = async (
-        base: History, ii: Node, ll: Node, nn: Node, lTarget: Real,
-    ): Promise<{ logW: Real; bd: PGAForwardBreakdown | null }> => {
-        const l_lm = rng() * lTarget;
+    // Forward: K trials (offset u, pendant ℓ_mx) grafting x onto (l,n).
+    const fwd: { logW: Real; bd: PGAForwardBreakdown | null }[] = [];
+    for (let t = 0; t < K; t++) {
+        const l_lm = rng() * l_ln;
         const l_mx = pend === 'inherited' ? l_jx : drawMx();
         let bd: PGAForwardBreakdown;
         try {
-            bd = await forward(base, ii, ll, nn, l_lm, l_mx);
+            bd = await forward(history, i, l, n, l_lm, l_mx);
         } catch (e) {
-            if (e instanceof NoTracebackPathError) return { logW: -Infinity, bd: null };
+            if (e instanceof NoTracebackPathError) { fwd.push({ logW: -Infinity, bd: null }); continue; }
             throw e;
         }
         const ok = bd.valid && isValidHistory(bd.h_prime);
-        return { logW: ok ? wzFwd(bd, l_mx) : -Infinity, bd };
-    };
-
-    // Forward: K trials (offset u, pendant ℓ_mx) grafting x onto (l,n).
-    const fwd: { logW: Real; bd: PGAForwardBreakdown | null }[] = [];
-    for (let t = 0; t < K; t++) fwd.push(await trial(history, i, l, n, l_ln));
+        fwd.push({ logW: ok ? wzFwd(bd, l_mx) : -Infinity, bd });
+    }
     const logWs = fwd.map(f => f.logW);
     const logZF = logSumExp(logWs);
     if (!Number.isFinite(logZF)) return { h_prime: history, accepted: false };
@@ -1956,7 +1946,17 @@ export async function reattachMTM(
     const orientedR = orientGibbsTarget(hPrime.tree, j, x, neighboursR, ikKey);
     if (orientedR === null) throw new Error(`reattachMTM: cannot orient reverse target ${ikKey} at H'.`);
     for (let t = 0; t < K - 1; t++) {
-        refWs.push((await trial(hPrime, orientedR.i, orientedR.l, orientedR.n, l_ik)).logW);
+        const l_im = rng() * l_ik;
+        const l_mx = pend === 'inherited' ? l_jx : drawMx();
+        let bdR: PGAForwardBreakdown;
+        try {
+            bdR = await forward(hPrime, orientedR.i, orientedR.l, orientedR.n, l_im, l_mx);
+        } catch (e) {
+            if (e instanceof NoTracebackPathError) { refWs.push(-Infinity); continue; }
+            throw e;
+        }
+        const ok = bdR.valid && isValidHistory(bdR.h_prime);
+        refWs.push(ok ? wzFwd(bdR, l_mx) : -Infinity);
     }
     const logZR = logSumExp(refWs);
     if (!Number.isFinite(logZR)) return { h_prime: history, accepted: false, proposed: hPrime };
