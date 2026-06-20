@@ -16,7 +16,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { execSync } from 'child_process';
 import { Alphabet, indexOfResidue } from '../sequence';
-import { History, parseStockholm, historyToStockholm, isValidHistory } from '../history';
+import { History, parseStockholm, historyToStockholm, isValidHistory, suppressDegree2Nodes } from '../history';
 import { extendedObservedAlphabet, decodeResidue, InputTolerance, ExtendedAlphabet } from '../iupac';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
 import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
@@ -497,8 +497,23 @@ async function executeMcmcRun(opts: any): Promise<void> {
         if (!quiet) process.stderr.write('Parsing input alignment...\n');
         const stkContent = fs.readFileSync(inputPath, 'utf-8');
         const { ext, decodeChar } = tolerantInput(alphabet, strictInput);
-        const { history: initialHistory } = parseStockholm(stkContent, ext.alphabet, '-', decodeChar);
+        let { history: initialHistory } = parseStockholm(stkContent, ext.alphabet, '-', decodeChar);
         noteDegenerate(initialHistory, ext, quiet);
+
+        // Mode-1 un-rooting: merge out the bifurcating (degree-2) root so topology
+        // moves operate on the unrooted tree — NNI reaches the edge it otherwise hides,
+        // and root-slides vanish.  Done HERE (before prior terms + time-tree setup) so
+        // terms/config/roots are all built against the suppressed history (suppressing
+        // later, e.g. inside runMCMC, would leave caller-built terms referencing the
+        // removed root).  Mode-2 (--time-tree) keeps its meaningful dated root.
+        if (!opts.timeTree) {
+            const before = GetTreeNodes(initialHistory.tree).size;
+            initialHistory = suppressDegree2Nodes(initialHistory);
+            const removed = before - GetTreeNodes(initialHistory.tree).size;
+            if (!quiet && removed > 0) {
+                process.stderr.write(`Un-rooted Mode-1 tree: merged out ${removed} degree-2 node(s) → unrooted (degree-3) topology.\n`);
+            }
+        }
 
         if (!isValidHistory(initialHistory)) {
             process.stderr.write('Warning: Input history failed validation\n');

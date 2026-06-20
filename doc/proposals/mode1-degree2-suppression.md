@@ -79,28 +79,37 @@ The kernel is already far more degree-agnostic than expected. **Not blockers:**
 (Mode-2 time-valid moves at `mcmc-runner.ts:1440,1693,1847` enforce binary non-root
 internals, but they're Mode-2-only and keep the dated root — **not touched**.)
 
-## Plan
+## Plan (as built — CLI-level, narrow)
 
-1. **Suppress at Mode-1 History construction** (`history.ts` parse/init path):
-   after `parseNewick`, merge any degree-2 node `r` (between `a,b`) by deleting it
-   and adding branch `(a,b)` with length `ℓ_ar + ℓ_rb`. At construction time internal
-   sequences are placeholders, so this is a pure topology+branch-length op — no
-   alignment composition needed. Gate on `!isTimeTreeMode`.
-2. **Root selection**: pick a canonical internal node (degree ≥ 3) as the
-   computational root instead of `max(nodes)`; assert it's internal.
-3. **Fix `AlignSubtreeRecordSplits`**: handle the degree-3-root peel (2 remaining
-   children) — the rewind reconnects `x` to a root that legitimately keeps 2 other
-   children. Pin with a targeted DB test on a fixture whose realign subtree includes
-   the root.
-4. **Validate**: confirm Mode-1 moves (PruneGraft, PGA, SplitAndAlign, AlignSubtree,
-   alignBranch/Node) preserve "no degree-2 node" and are DB-correct with a degree-3
-   root. Re-run the fast suite + the DB suite.
-5. **Mode-2 untouched**: assert Mode-2 still requires/keeps its degree-2 root.
-6. **Then implement NNI as the separate "reparam" task** — symmetric root-first /
-   aunt-swap (or edge-first) selection. On the now-knuckle-free degree-3 tree this is
-   clean and uniform with no degree-2 special-casing and no count ratio. NB this step
-   is the *balance* fix (problem 1); suppression (steps 1–5) is the prerequisite that
-   makes it clean, not a substitute for it.
+The application point was settled empirically. Suppressing **inside `runMCMC`** breaks
+15 tests: the CALLER builds prior terms / config / captured roots against the ORIGINAL
+history (referencing the root `R` and its branches), then `runMCMC` removes `R`
+underneath → stale references → NaN `logHR` and `SubtreeRoot(R)` throwing. (Pure-move
+tests only get hash mismatches; the move kernel itself is fine on suppressed trees —
+4/6/8-leaf chains run clean.) So suppression must happen **where the history is first
+created, before terms/config**. Ian's call: do it at the **CLI** (narrow), not a global
+parse-level migration.
+
+1. **`suppressDegree2Nodes` primitive** (`history.ts`, committed 77862be): merge every
+   degree-2 node via `MergeBranches` (compose alignments + sum lengths); no rng,
+   idempotent, preserves surviving node ids. Unit-tested.
+2. **`AlignSubtree` peripheral-root guard** (committed 35eceb2): the realign peel needs
+   a peripheral root; the `|sibs|≥2` throw is unreachable for `SampleSubtree` callers,
+   guarded loudly for any internal-rooted caller (the 3-star-root fix deferred).
+3. **CLI application** (`cli/evolmoves.ts`): suppress right after parse, before prior
+   terms + time-tree setup, gated on `!opts.timeTree`. Production (CLI) un-roots Mode-1;
+   Mode-2 keeps its dated root. `cli.test.ts` asserts both (test.stk root merged 7→6
+   nodes; `--time-tree` keeps 7).
+4. **Existing substmodels/priors tests keep their degree-2 fixtures** — they exercise
+   substitution models / priors (orthogonal to topology) directly through `runMCMC`, not
+   the CLI, so they are unaffected. The NNI/reattachMTM DB tests suppress their OWN
+   fixtures to exercise the unrooted move.
+5. **`AlignSubtreeRecordSplits` needs NO change** — the recon's "main blocker" was wrong
+   (peel uses the subtree's peripheral root; verified).
+6. **Then NNI as the separate "reparam" task** — symmetric root-first / aunt-swap (or
+   edge-first) selection, on the now-unrooted CLI trees, with no degree-2 special-casing
+   and no count ratio. This is the *balance* fix (problem 1); CLI suppression is the
+   prerequisite that makes it clean.
 
 ## Posterior invariance (why this is safe)
 
