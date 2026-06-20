@@ -5,8 +5,34 @@ at every commit below; `npm run typecheck` clean (commit `ee06a33`). Stages 1-3 
 Mode-1 reattachment move (PG/PGA/slide/NNI/NNIA) routes through `reattachMTM`. Stage 4 in
 progress: 4a (retire the non-mixing alignment-conditioned Mode-2 move) DONE; 4a-ii/4b/4c
 (dated coordinate proposal subsuming the two realigning time-valid slides) next. Then Stage
-5 (CLI flag collapse). Pushed through `485d412` (Stage 3); `da5a230` (4a) is local. This is
-the single source of truth — ignore any `~/.claude/plans/*` file folded in by a compaction.
+5 (CLI flag collapse). Stages 1-4a are pushed to `origin/main` (this handoff commit included).
+This is the single source of truth — ignore any `~/.claude/plans/*` file folded in by a compaction.
+
+## Decisions LOCKED this session (do NOT re-litigate post-compaction)
+
+1. **No propose/score split of `reattachMTM`.**  Its purpose would have been to let plugins
+   sample extra state on a move + contribute a Hastings factor — but that seam ALREADY
+   exists: the F5.5 `onHistoryProposed` hook, wired into `reattachMTM` in Stage 2.  Signature
+   `onHistoryProposed(oldState, proposedHistory, rng) → {extraPatch, logHR}`; it fires on the
+   SELECTED candidate, folds `logHR` into the accept ratio, and applies `extraPatch` on accept
+   (no-op / zero rng when no term defines it).  A TKF-DP-style plugin (re-sample covariation
+   edges on a move) uses exactly this.  A simpler `(oldH, newH) → multiplier` is INSUFFICIENT
+   (can't take `rng` to sample, can't return an `extraPatch` to persist).  The split had no
+   forcing function → don't build it; don't add a second/weaker hook.
+2. **Alignment-conditioned MTM moves are DELETED, never built.**  IH: "we tried them and they
+   don't work" (don't mix).  `reattachMTM`'s `w_z` weight is the alignment-MARGINAL (it
+   integrates the alignment out); a move that samples/fixes an alignment then MTMs is the
+   antithesis.  Retired so far: `gibbsSPR`/`slicedSlideNode(Align)` (Stage 1a),
+   `tryTimeValidSlideReattachMTM` + its peeled fixed-alignment scorers (Stage 4a).
+3. **Dated (Mode-2) = `reattachMTM` with derived lengths, single target.**  Not a new kernel:
+   per-try lengths = `ρ·Δ(node ages)`; coordinate density = height-window + rate-draw (cancels
+   the clock prior) in place of the offset Jacobian + pendant proposal; target = `B_valid`;
+   `priorLogProb` = Mode-2 prior; `proposedExtra` re-keys `nodeTimes`/`clockRates`.  Single
+   target — the old multi-edge `slideMTM` is replaced by the single-target/reach-d form.
+4. **NNI is ONE prune-graft** (`i=l` SPR onto a neighbour branch); the "aunt-swap" is the net
+   repartition of the four subtrees around the edge, not two moves.  Symmetric by uniform
+   selection over the `2(n−3)` interchanges (`nnAttachmentProposal`).
+5. **Typecheck via `npm run typecheck`, never bare `tsc`** (memory `npm-run-typecheck`).
 
 ## The goal (Ian's directive)
 
