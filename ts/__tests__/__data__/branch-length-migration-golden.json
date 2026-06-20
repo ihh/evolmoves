@@ -380,7 +380,7 @@
   {
     "iter": 27,
     "moveType": "pruneGraftAlign",
-    "logHR_bits": "c0373ff829fad33f",
+    "logHR_bits": "00383ff829fad33f",
     "accepted": true,
     "branches": {
       "6": "c11d10dade9ff13f",

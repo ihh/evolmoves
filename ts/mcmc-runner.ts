@@ -1884,33 +1884,69 @@ export async function reattachMTM(
 
     // Per-candidate forward dispatched on realign: \pgamtm realigns
     // (pruneGraftAlignForward, w_z marginal); \pgmtm carries the alignment through
-    // (pruneGraftForward, plain target).  Both return a PGAForwardBreakdown whose
-    // w_z pieces wzFwd/wzHome consume identically (\pgmtm sets logProbAlign*=0).
-    const forward = (h: History, ii: Node, ll: Node, nn: Node, llm: Real, lmx: Real): Promise<PGAForwardBreakdown> =>
+    // (pruneGraftForward, plain target).  `mode2` carries the dated derived (m,n)/(i,k)
+    // lengths; undefined ⇒ engine Mode-1 split/sum (the undated path, unchanged).
+    const forward = (h: History, ii: Node, ll: Node, nn: Node, llm: Real, lmx: Real,
+                     mode2?: { l_mn: Real; l_ik: Real }): Promise<PGAForwardBreakdown> =>
         opts.realign
-            ? pruneGraftAlignForward(rng, ii, j, x, ll, nn, h, llm, lmx, bandWidth, params, maxProposalSeqLen)
+            ? pruneGraftAlignForward(rng, ii, j, x, ll, nn, h, llm, lmx, bandWidth, params, maxProposalSeqLen, mode2)
             : pruneGraftForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen);
 
-    const wzFwd = (bd: PGAForwardBreakdown, ell_mx: number): Real => {
-        const w = (bd.logLHPrime - bd.logProbAlignFwd) + priorLogProb(bd.h_prime)
-            + bd.destLiftSum + Math.log(bd.lenLn) - bd.logProbMidFwd - logQ(ell_mx);
-        return Number.isFinite(w) ? w : -Infinity;
+    // A timing-wrapper candidate (\secref{timingwrapper}): the length tuple
+    // (ℓ_lm,ℓ_mx,ℓ_mn,ℓ_ik) plus the wrapper's SCALAR proposal densities — `logQ`
+    // (forward) and `logQTilde` (reverse-home), each the log of q = (proposal
+    // density)/(coordinate Jacobian) for that tuple (\eqnref{pgamtmweight}).  `mode2`
+    // carries the dated derived (m,n)/(i,k) lengths; omitted ⇒ engine Mode-1.
+    type Candidate = { l_lm: Real; l_mx: Real; logQ: Real; logQTilde: Real; mode2?: { l_mn: Real; l_ik: Real } };
+
+    // \undated timing wrapper (Mode 1, \secref{timingwrapper}): offset u → ℓ_lm = u·ℓ_ln
+    // (ℓ_mn = ℓ_ln − ℓ_lm via the engine, total preserved), pendant inherited/resampled,
+    // merged ℓ_ik = ℓ_ij + ℓ_jk (engine sum).  Scalars fold the Jacobian:
+    // q = q(ℓ_mx)/ℓ_ln (fwd), q̃ = q(ℓ_jx)/ℓ_ik (home).  No `mode2` ⇒ engine Mode-1.
+    const undatedWrapper = (base: History, ii: Node, jj: Node, kk: Node, xx: Node, ll: Node, nn: Node): Candidate => {
+        const lTarget = base.branchLength.get(makeBranchKey(ll, nn))!;
+        const lPend = base.branchLength.get(makeBranchKey(jj, xx))!;
+        const lMerge = base.branchLength.get(makeBranchKey(ii, jj))! + base.branchLength.get(makeBranchKey(jj, kk))!;
+        const l_lm = rng() * lTarget;
+        const l_mx = pend === 'inherited' ? lPend : drawMx();
+        return {
+            l_lm, l_mx,
+            logQ: logQ(l_mx) - Math.log(lTarget),
+            logQTilde: logQ(lPend) - Math.log(lMerge),
+        };
     };
 
-    // Forward: K trials (offset u, pendant ℓ_mx) grafting x onto (l,n).
-    const fwd: { logW: Real; bd: PGAForwardBreakdown | null }[] = [];
-    for (let t = 0; t < K; t++) {
-        const l_lm = rng() * l_ln;
-        const l_mx = pend === 'inherited' ? l_jx : drawMx();
+    // \reattachweight (\alglabel{reattachweight}): the coordinate-blind per-candidate
+    // weight.  Runs the PGA(/PG) forward for the supplied tuple and returns the forward
+    // weight W and the home (reverse) weight W̃ — each (target − align) + prior + lift
+    // − logProbMid − [scalar logQ], the Jacobian folded into the wrapper's scalar.
+    // W = T_marg · e^L / (h_mid · q), W̃ = … / q̃ (\eqnref{pgamtmweight}).
+    const reattachWeight = async (
+        base: History, ii: Node, ll: Node, nn: Node, cand: Candidate,
+    ): Promise<{ logW: Real; logWHome: Real; bd: PGAForwardBreakdown | null }> => {
         let bd: PGAForwardBreakdown;
         try {
-            bd = await forward(history, i, l, n, l_lm, l_mx);
+            bd = await forward(base, ii, ll, nn, cand.l_lm, cand.l_mx, cand.mode2);
         } catch (e) {
-            if (e instanceof NoTracebackPathError) { fwd.push({ logW: -Infinity, bd: null }); continue; }
+            if (e instanceof NoTracebackPathError) return { logW: -Infinity, logWHome: -Infinity, bd: null };
             throw e;
         }
-        const ok = bd.valid && isValidHistory(bd.h_prime);
-        fwd.push({ logW: ok ? wzFwd(bd, l_mx) : -Infinity, bd });
+        if (!bd.valid || !isValidHistory(bd.h_prime)) return { logW: -Infinity, logWHome: -Infinity, bd };
+        const w = (bd.logLHPrime - bd.logProbAlignFwd) + priorLogProb(bd.h_prime)
+            + bd.destLiftSum - bd.logProbMidFwd - cand.logQ;
+        const wHome = (bd.logLHistory - bd.logProbAlignRev) + priorLogProb(base)
+            + bd.srcLiftSum - bd.logProbMidRev - cand.logQTilde;
+        return {
+            logW: Number.isFinite(w) ? w : -Infinity,
+            logWHome: Number.isFinite(wHome) ? wHome : -Infinity,
+            bd,
+        };
+    };
+
+    // Forward: K trials grafting x onto (l,n), via the undated timing wrapper.
+    const fwd: { logW: Real; logWHome: Real; bd: PGAForwardBreakdown | null }[] = [];
+    for (let t = 0; t < K; t++) {
+        fwd.push(await reattachWeight(history, i, l, n, undatedWrapper(history, i, j, k, x, l, n)));
     }
     const logWs = fwd.map(f => f.logW);
     const logZF = logSumExp(logWs);
@@ -1929,11 +1965,9 @@ export async function reattachMTM(
     const hPrime = star.bd.h_prime;
     if (!isValidHistory(hPrime)) return { h_prime: history, accepted: false };
 
-    // Reference set at H': home stratum (present H via the selected move's reverse
-    // pieces, w_z home weight) + (K−1) fresh reverse trials grafting x onto (i,k).
-    const logWtildeHome = (star.bd.logLHistory - star.bd.logProbAlignRev) + priorLogProb(history)
-        + star.bd.srcLiftSum + Math.log(star.bd.lenIk) - star.bd.logProbMidRev - logQ(l_jx);
-    const refWs: Real[] = [Number.isFinite(logWtildeHome) ? logWtildeHome : -Infinity];
+    // Reference set at H': home stratum (present H via the selected candidate's
+    // reverse weight W̃) + (K−1) fresh reverse trials grafting x onto (i,k).
+    const refWs: Real[] = [star.logWHome];
 
     const ikKey = makeBranchKey(i, k);
     const l_ik = hPrime.branchLength.get(ikKey);
@@ -1946,17 +1980,8 @@ export async function reattachMTM(
     const orientedR = orientGibbsTarget(hPrime.tree, j, x, neighboursR, ikKey);
     if (orientedR === null) throw new Error(`reattachMTM: cannot orient reverse target ${ikKey} at H'.`);
     for (let t = 0; t < K - 1; t++) {
-        const l_im = rng() * l_ik;
-        const l_mx = pend === 'inherited' ? l_jx : drawMx();
-        let bdR: PGAForwardBreakdown;
-        try {
-            bdR = await forward(hPrime, orientedR.i, orientedR.l, orientedR.n, l_im, l_mx);
-        } catch (e) {
-            if (e instanceof NoTracebackPathError) { refWs.push(-Infinity); continue; }
-            throw e;
-        }
-        const ok = bdR.valid && isValidHistory(bdR.h_prime);
-        refWs.push(ok ? wzFwd(bdR, l_mx) : -Infinity);
+        const candR = undatedWrapper(hPrime, orientedR.i, j, orientedR.k, x, orientedR.l, orientedR.n);
+        refWs.push((await reattachWeight(hPrime, orientedR.i, orientedR.l, orientedR.n, candR)).logW);
     }
     const logZR = logSumExp(refWs);
     if (!Number.isFinite(logZR)) return { h_prime: history, accepted: false, proposed: hPrime };
