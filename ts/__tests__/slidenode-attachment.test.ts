@@ -22,7 +22,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, isValidHistory, parseTreeAndMSA } from '../history';
 import { Node, Tree, BranchKey, makeBranchKey, parseBranch } from '../tree';
 import { PruneGraft } from '../mcmc';
-import { distanceWeightedAttachmentProposal, slideNodeMove } from '../mcmc-runner';
+import { distanceWeightedAttachmentProposal, reattachMTM } from '../mcmc-runner';
 import { mersenneTwisterRNG } from '../rng';
 
 const dna: Alphabet = ['A', 'C', 'G', 'T'];
@@ -174,7 +174,10 @@ describe('DistanceWeightedAttachmentProposal — reverse density', () => {
     });
 });
 
-describe('slideNodeMove — smoke', () => {
+// Stage 2 reattach rewire: SlideNode(Align) now routes through `reattachMTM`
+// with a reach-d `attach` (DistanceWeightConfig), K=1, inherited pendant — the
+// `slideNodeMove` wrapper was deleted.  These smokes exercise that path.
+describe('SlideNode via reattachMTM — smoke', () => {
     const params = dnaParams(0.02, 0.022, 0.5);
     const flatPrior = () => 0;
 
@@ -183,7 +186,8 @@ describe('slideNodeMove — smoke', () => {
         const rng = mersenneTwisterRNG(123);
         let moved = 0;
         for (let t = 0; t < 200; t++) {
-            const o = await slideNodeMove(rng, h, params, Infinity, false, flatPrior, { reach: Infinity, decay: 0.5 });
+            const o = await reattachMTM(rng, h, params, Infinity, flatPrior, Infinity,
+                { realign: false, K: 1, pendant: 'inherited', attach: { reach: Infinity, decay: 0.5 } });
             expect(isValidHistory(o.h_prime)).toBe(true);
             if (o.accepted) { moved++; h = o.h_prime; }
         }
@@ -195,7 +199,8 @@ describe('slideNodeMove — smoke', () => {
         const rng = mersenneTwisterRNG(456);
         let moved = 0;
         for (let t = 0; t < 120; t++) {
-            const o = await slideNodeMove(rng, h, params, Infinity, true, flatPrior, { reach: 2, decay: 0.7 });
+            const o = await reattachMTM(rng, h, params, Infinity, flatPrior, Infinity,
+                { realign: true, K: 1, pendant: 'inherited', attach: { reach: 2, decay: 0.7 } });
             expect(isValidHistory(o.h_prime)).toBe(true);
             if (o.accepted) { moved++; h = o.h_prime; }
         }

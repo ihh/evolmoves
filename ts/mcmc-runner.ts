@@ -792,6 +792,12 @@ export interface MCMCConfig {
         h_pre: History, h_proposed: History | undefined,
         iter: Integer, moveType: MoveType, accepted: boolean,
         breakdown?: unknown, rngCallCountBefore?: number,
+        /** The move's full M-H log-acceptance ratio for THIS iteration (1:1 per
+         *  proposal).  `undefined` when the kernel structurally rejected before
+         *  computing one (no valid proposal).  Prefer this over indexing
+         *  `result.logHRs`, which is COMPACTED (pushed only when defined) and so
+         *  misaligns by iteration. */
+        logHR?: number,
     ) => void;
     /** Per-iteration callback called BEFORE the move kernel runs (sync-API
      *  parity).  Receives the iter index, the chosen move type, and the current
@@ -1301,37 +1307,11 @@ async function tryPruneGraftMove(
     }
 }
 
-/**
- * The SlideNode move family, single-proposal variants (\secref{slidenode}).
- *
- * `\slidenode` (`withAlignment=false`) and `\slidenodealign` (`withAlignment=true`)
- * ARE `\prunegraft` / `\prunegraftalign` — same prune/graft/align kernel
- * (`tryPruneGraftMove`) — run with a {@link distanceWeightedAttachmentProposal}
- * instead of the uniform one, so re-graft targets concentrate near the sliding
- * node (reach `cfg.reach`).  The proposal's non-zero
- * `log q(reverse) − log q(forward)` term is restored into the acceptance ratio
- * automatically (it is `uniformAttachmentProposal`'s missing piece).  The sliced
- * (Gibbs) variants \slicedslidenode / \slicedslidenodealign are separate kernels
- * (tasks #94/#95); this is the single-try MH analogue.
- */
-export async function slideNodeMove(
-    rng: RandomNumberGenerator,
-    history: History,
-    params: TKF92Params,
-    bandWidth: Integer,
-    withAlignment: boolean,
-    priorLogProb: (h: History) => Real,
-    cfg: DistanceWeightConfig,
-    terms: LogTargetTerm[] = [],
-    currentExtra: Map<string, StateSlot> = emptyExtraState(),
-    maxProposalSeqLen: number = Infinity,
-): Promise<MoveOutcome> {
-    return tryPruneGraftMove(
-        rng, history, params, bandWidth, withAlignment, priorLogProb,
-        /* nniOnly */ false, terms, currentExtra, maxProposalSeqLen,
-        distanceWeightedAttachmentProposal(cfg),
-    );
-}
+// `slideNodeMove` was deleted in the Stage 2 reattach rewire: the SlideNode
+// family (\slidenode / \slidenodealign) now routes through `reattachMTM` with a
+// reach-d `attach` (`DistanceWeightConfig`) — see the `slideNode`/`slideNodeAlign`
+// dispatch arms in `runMCMC`.  `distanceWeightedAttachmentProposal` survives
+// (reattachMTM consumes it); `tryPruneGraftMove` survives (NNI/NNIAlign use it).
 
 /** Standard normal via Box–Muller (consumes two rng draws). */
 function standardNormal(rng: RandomNumberGenerator): Real {
@@ -2092,9 +2072,36 @@ export async function reattachMTM(
     priorLogProb: (h: History) => Real,
     maxProposalSeqLen: number,
     opts: ReattachOpts,
+    /** Stage 2: the chain's current `ChainState.extra`.  Used ONLY as the base
+     *  map for the accepted `proposedExtra` so non-branch-length slots (F5.5
+     *  sampled params: `indel.multiplier`, `gtr.*`, `rates.*`) survive a
+     *  topology accept — the runner REPLACES `currentExtra` wholesale on accept,
+     *  so an empty base would silently wipe sampled params.  Default empty keeps
+     *  the direct DB-test callers bit-identical (those carry no extra slots).
+     *  reattachMTM does NOT invoke the `onHistoryProposed` term hook (verified:
+     *  no term implements it; Mode-2 disables PG/PGA — guarded in `runMCMC`). */
+    currentExtra: Map<string, StateSlot> = emptyExtraState(),
+    /** F5.5 `onHistoryProposed` terms.  The hook fires once on the SELECTED
+     *  candidate (conditional on the proposed topology) and its `logHR` folds
+     *  into the accept ratio, with its extra-patch applied on accept — exactly
+     *  as `tryPruneGraftMove` does, so the rerouted PG/PGA keep firing it.
+     *  No-op (zero rng) when no term defines the hook → bit-identical. */
+    terms: LogTargetTerm[] = [],
 ): Promise<MoveOutcome> {
     const K = Math.max(1, Math.floor(opts.K));
     const pend = opts.pendant;
+    // K=1 + hook ≡ the old single-try PGA+hook (DB-validated by inheritance,
+    // Gate 1).  Multiple-try (K>1) + hook composes an auxiliary draw with the MTM
+    // length-selection — plausibly DB-OK but UNVALIDATED and unused in production
+    // (no production term defines the hook); fail loudly rather than guess.
+    const hasHook = terms.some(t => t.onHistoryProposed);
+    if (hasHook && K > 1) {
+        throw new Error(
+            `reattachMTM: onHistoryProposed hook + K=${K}>1 (multiple-try) is not ` +
+            `DB-validated.  Use K=1 (the rerouted PG/PGA/slide moves), route the term ` +
+            `through a dated/Mode-2 move, or DB-validate the MTM+hook composition first.`,
+        );
+    }
     const drawMx = (): number => pend === 'inherited' ? NaN : expProposalSample(rng, pend.rate);
     const logQ = (ell: number): number => pend === 'inherited' ? 0 : expProposalLogDensity(ell, pend.rate);
 
@@ -2199,12 +2206,18 @@ export async function reattachMTM(
     // unchanged).  The K−1 reverse reference trials already graft onto (i,k); this term
     // corrects only for which target branch the forward vs reverse move selects.
     const logAttach = attachmentProposal.logHRContribution(history, hPrime, att, nniOnly);
-    const logA = logZF - logZR + logAttach;
+    // F5.5 onHistoryProposed: fire the hook on the SELECTED candidate (conditional
+    // on the proposed topology), fold its logHR into the accept ratio, and apply its
+    // extra-patch on accept — exactly as tryPruneGraftMove does, before the accept
+    // coin.  No-op (zero rng, logHR 0, extra === currentExtra) when no term defines
+    // the hook → bit-identical to the pre-hook reattachMTM (goldens/DB unaffected).
+    const hook = applyHistoryProposedHooks(terms, { history, extra: currentExtra }, hPrime, rng);
+    const logA = logZF - logZR + logAttach + hook.logHR;
     if (Number.isNaN(logA)) throw new Error('reattachMTM produced NaN acceptance ratio.');
     if (Math.log(rng()) < logA) {
         return {
             h_prime: hPrime, accepted: true, proposed: hPrime, logHR: logA,
-            proposedExtra: withBranchLengthSlot(emptyExtraState(), emptyExtraState(), hPrime),
+            proposedExtra: withBranchLengthSlot(hook.extra, currentExtra, hPrime),
         };
     }
     return { h_prime: history, accepted: false, proposed: hPrime, logHR: logA };
@@ -2784,12 +2797,20 @@ export async function runMCMC(
                 rng, current, iterParams, Infinity, priorLogProb, currentExtra, proposalSeqCap,
             );
         } else if (moveType === 'pruneGraftAlign') {
-            outcome = await tryPruneGraftMove(
-                rng, current, iterParams, config.bandWidth, true, priorLogProb, false, terms, currentExtra, proposalSeqCap,
+            // Stage 2 (reattach rewire): \pgamtm through the unified engine —
+            // K=1, inherited pendant, uniform attach.  DB-equivalent to the old
+            // tryPruneGraftMove PGA (\secref{prunegraftalign} Gate 1, maxDev
+            // 0.288); the w_z weight carries the length correction the old PGA
+            // applied explicitly (log ℓ_ln − log ℓ_ik).  Scores ONE branch.
+            outcome = await reattachMTM(
+                rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
+                { realign: true, K: 1, pendant: 'inherited', attach: 'uniform' }, currentExtra, terms,
             );
         } else if (moveType === 'pruneGraft') {
-            outcome = await tryPruneGraftMove(
-                rng, current, iterParams, config.bandWidth, false, priorLogProb, false, terms, currentExtra,
+            // Stage 2: \pgmtm (non-realigning) through the unified engine.
+            outcome = await reattachMTM(
+                rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
+                { realign: false, K: 1, pendant: 'inherited', attach: 'uniform' }, currentExtra, terms,
             );
         } else if (moveType === 'sliceBranch') {
             // \slicebranch — Gibbs slice-sample one branch length (\secref{slicesample}).
@@ -2797,15 +2818,19 @@ export async function runMCMC(
                 rng, current, iterParams, priorLogProb, sliceWidth, sliceSteps, currentExtra,
             );
         } else if (moveType === 'slideNode') {
-            // PruneGraft under the distance-weighted (local) attachment proposal.
-            outcome = await slideNodeMove(
-                rng, current, iterParams, config.bandWidth, false, priorLogProb,
-                { reach: slideReach, decay: slideDecay }, terms, currentExtra, proposalSeqCap,
+            // Stage 2: SlideNode = \pgmtm under the distance-weighted (reach-d)
+            // attachment proposal, now one engine (\secref{prunegraftalign}
+            // Gate 4, reach-d DB maxDev 0.267).  The exact log Z_fwd − log Z_rev
+            // selection term rides in via opts.attach.
+            outcome = await reattachMTM(
+                rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
+                { realign: false, K: 1, pendant: 'inherited', attach: { reach: slideReach, decay: slideDecay } }, currentExtra, terms,
             );
         } else if (moveType === 'slideNodeAlign') {
-            outcome = await slideNodeMove(
-                rng, current, iterParams, config.bandWidth, true, priorLogProb,
-                { reach: slideReach, decay: slideDecay }, terms, currentExtra, proposalSeqCap,
+            // Stage 2: SlideNodeAlign = \pgamtm under the reach-d attach proposal.
+            outcome = await reattachMTM(
+                rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
+                { realign: true, K: 1, pendant: 'inherited', attach: { reach: slideReach, decay: slideDecay } }, currentExtra, terms,
             );
         } else if (moveType === 'reattachMtm') {
             // Unified single-target reattachment MTM (\secref{prunegraftalign}, \pgamtm):
@@ -2817,6 +2842,7 @@ export async function runMCMC(
             outcome = await reattachMTM(
                 rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
                 { realign: config.reattachRealign ?? true, K: pendantTries, pendant: { rate: pendantRate }, attach: 'uniform' },
+                currentExtra, terms,
             );
         } else if (moveType === 'timeValidSlideMtm') {
             // Mode-2 time-valid subtree-slide, MULTIPLE-TRY — gibbsSPR-in-Mode-2 over
@@ -3057,7 +3083,7 @@ export async function runMCMC(
         if (essStop) break;
 
         if (config.onProposal) {
-            config.onProposal(h_pre, outcome.proposed, iter, moveType, outcome.accepted, outcome.breakdown, rngCallCountBefore);
+            config.onProposal(h_pre, outcome.proposed, iter, moveType, outcome.accepted, outcome.breakdown, rngCallCountBefore, outcome.logHR);
         }
         if (config.onSample) {
             config.onSample(current, iter, moveType, outcome.accepted);

@@ -1,8 +1,9 @@
 # Handoff: reattachMTM rewire/trim + degree-2 suppression
 
-**Status as of commit `6bec330` (2026-06-20).** Fast suite green (913/913) at every
-commit below. This is the single source of truth for continuing the work — ignore any
-`~/.claude/plans/*` file folded in by a compaction (those are stale).
+**Status as of Stage 2 (this commit, 2026-06-20).** Fast suite green (913/913) at every
+commit below; `npm run typecheck` clean (new — see commit `ee06a33`). This is the single
+source of truth for continuing the work — ignore any `~/.claude/plans/*` file folded in
+by a compaction (those are stale).
 
 ## The goal (Ian's directive)
 
@@ -13,8 +14,12 @@ unrooted (degree-2 root suppressed) so NNI is a clean symmetric move.
 
 ## Architecture (already built, committed)
 
-`reattachMTM(rng, history, params, bandWidth, priorLogProb, maxProposalSeqLen, opts)` —
-`ts/mcmc-runner.ts`. `opts: ReattachOpts = { realign, K, pendant, attach }`:
+`reattachMTM(rng, history, params, bandWidth, priorLogProb, maxProposalSeqLen, opts,
+currentExtra?, terms?)` — `ts/mcmc-runner.ts`. `opts: ReattachOpts = { realign, K, pendant,
+attach }`.  `currentExtra` is the base for the accepted `proposedExtra` (so F5.5 sampled-
+param slots survive a topology accept); `terms` carries the F5.5 `onHistoryProposed` hook
+(fired on the selected candidate, folded into the accept ratio — see Stage 2 below).  Both
+default empty → bit-identical for the direct DB-test callers.
 - `realign: true` ⇒ **PGAMTM** (realigning, `pruneGraftAlignForward`, the **w_z**
   augmented-target weight); `false` ⇒ **PGMTM** (non-realigning, `pruneGraftForward`).
 - `K` — length-tuple tries on ONE target branch (Liu–Liang–Wong MTM).
@@ -27,7 +32,11 @@ The **w_z weight** is DB-exact (validated, `_stat_db_pga_mtm_wz`, flux maxDev 0.
 memory `prunegraftalign-mtm-wz-db-exact`): `log W = (logLH − logProbAlign) + prior +
 liftSum + log ℓ − logProbMid − log q`. DB gates live in `_stat_db_reattach_mtm.test.ts`:
 Gate 1 (K=1 inherited uniform ≡ PGA, 0.288), Gate 2 (K=4 resample Exp-prior, 0.405),
-Gate 3 (PGMTM, 0.087), Gate 4 (reach-d, 0.267).
+Gate 3 (PGMTM, 0.368), Gate 4 (reach-d, 0.267) — all re-confirmed green at Stage 2 (≡
+pre-Stage-2: the hook/`currentExtra` additions are no-ops for these no-`terms` callers, and
+0.288/0.405/0.267 match to the dot).  `_stat_db_slidenode` through `reattachMTM`:
+SlideNode 0.299, SlideNodeAlign 0.430.  (An earlier handoff revision mis-recorded Gate 3 as
+0.087.)
 
 ## Done this session
 
@@ -40,6 +49,8 @@ Gate 3 (PGMTM, 0.087), Gate 4 (reach-d, 0.267).
 | `d547e75` | CLI un-roots Mode-1 trees at parse (gated `!--time-tree`) |
 | `d128e11` | **Stage 1a** — trim `gibbsSPR` + `slicedSlideNode(Align)` + all wiring/flags/tests |
 | `6bec330` | **Stage 1b** — `spraPendantMtm` slot → `reattachMtm` dispatch via `reattachMTM`; deleted `spraPendantMTMMove`; new `reattachRealign` config |
+| `ee06a33` | tooling — scoped `npm run typecheck` (`tsconfig.typecheck.json`, matches @swc runtime) + 4 latent import fixes |
+| (this commit) | **Stage 2** — PG/PGA/slide → `reattachMTM`; delete `slideNodeMove`; `onHistoryProposed` kept via `reattachMTM`; `currentExtra` slot preservation; onProposal-logHR NaN false-alarm fix; goldens regenerated |
 
 **Degree-2 suppression is COMPLETE for production** (CLI un-roots Mode-1; Mode-2 keeps
 its dated root). Key facts (memory `mode1-degree2-suppression`): suppression must be at
@@ -51,24 +62,35 @@ already-accepted approximation, NOT a blocker (memory `tkf92-not-chapman-kolmogo
 
 ## Remaining stages (exact)
 
-### Stage 2 — reroute default-on PG/PGA/Slide through `reattachMTM` ⚠ HIGH-STAKES
-Change these dispatch arms (`ts/mcmc-runner.ts`, the `else if (moveType === ...)` chain):
-- `pruneGraft` → `reattachMTM(…, { realign:false, K:1, pendant:'inherited', attach:'uniform' })`
-- `pruneGraftAlign` → `{ realign:true, K:1, pendant:'inherited', attach:'uniform' }`
-- `slideNode` → `{ realign:false, K:1, pendant:'inherited', attach:{reach:slideReach, decay:slideDecay} }`
-- `slideNodeAlign` → `{ realign:true, …, attach:{reach,decay} }`
-- Delete `slideNodeMove`. **Keep `tryPruneGraftMove`** (NNI still uses it until Stage 3).
-- **No terms-hook support needed** — verified: NO term defines `onHistoryProposed`, and
-  Mode-2 disables PG/PGA. `priorLogProb` carries the prior. `reattachMTM` already returns
-  `proposedExtra` via `withBranchLengthSlot`, and the w_z weight carries the
-  `log ℓ_ln`/`log ℓ_ik` length correction that `tryPruneGraftMove` did explicitly.
-- **DB-equivalence:** Gate 1 shows K=1-inherited-uniform ≡ PGA. But it is a DIFFERENT
-  kernel (different RNG consumption), so the trajectory changes → **golden rebaseline**
-  required: `branch-length-migration-bit-identical` (regen with
-  `EVOLMOVES_WRITE_BL_GOLDEN=1`), and triage other replay/value tests
-  (`_rng_replay`, `_alignnodes_context_replay`, `attachment-proposal-bit-identical`) that
-  pin PG/PGA trajectories. **Confirm the new trajectory is structurally sound before
-  enshrining a regenerated golden** (don't paper over a NaN).
+### Stage 2 — reroute default-on PG/PGA/Slide through `reattachMTM` ✅ DONE (this commit)
+`pruneGraft`/`pruneGraftAlign`/`slideNode`/`slideNodeAlign` now dispatch through
+`reattachMTM` (K=1, inherited pendant; uniform attach for PG/PGA, reach-d `{reach,decay}`
+for slide).  `slideNodeMove` deleted; `tryPruneGraftMove` kept for NNI/NNIAlign (→ Stage 3).
+Validated: `_stat_db_reattach_mtm` (4 gates) + `_stat_db_slidenode` (rewritten onto
+`reattachMTM`) + a `strictMoves` `runMCMC` smoke over all four arms.  Goldens
+`branch-length-migration` + `attachment-proposal` regenerated for the new trajectory and
+structurally checked (no NaN logHR; healthy accept mix).  `_rng_replay` /
+`_alignnodes_context_replay` are AlignSubtree-only → unaffected.
+
+- **`onHistoryProposed` IS supported** (the earlier "no terms-hook needed" plan was WRONG:
+  test stubs drive it via PG, and it's a shipped F5.5 extension point).  `reattachMTM`
+  fires the hook on the SELECTED candidate, folds `hook.logHR` into its accept ratio, and
+  applies `hook.extra` on accept — exactly as `tryPruneGraftMove` did, so PG/PGA keep
+  firing it.  No-op (zero rng) when no term defines it → goldens/DB bit-identical.  The
+  unvalidated **K>1 + hook** combo throws (the reattachMtm move's K=`pendantTries`).
+- **`currentExtra` base** added so F5.5 sampled-param slots (`indel.multiplier`/`gtr.*`/
+  `rates.*`) survive a topology accept (the runner replaces `currentExtra` wholesale; an
+  empty base silently wiped them).
+- **NaN false-alarm fix:** the goldens used to print spurious NaN `logHR` because the test
+  back-filled from the COMPACTED `result.logHRs` (pushed only when defined → misaligns by
+  iteration).  Now `outcome.logHR` is threaded through the `onProposal` callback and the
+  goldens capture it 1:1 (structural reject → −Inf, never NaN).
+
+**Deferred to Stage 4 (Ian's call — wait for a forcing function):** split `reattachMTM`
+into a pure `reattachPropose` (sample+select+score → `{hPrime, logHR, extra}`, no accept,
+no hook) + a thin self-accept wrapper, so the Mode-2 *dated* composite path (Stage 4) can
+combine its coalescent/clock factors with the score before its own accept coin.  The hook
+is inert-when-unused, so composite callers pay nothing in the meantime.
 
 ### Stage 3 — NNI as symmetric move through `reattachMTM`
 NNI's balance problem is the SELECTION SCHEME, not the degree-2 root (memory

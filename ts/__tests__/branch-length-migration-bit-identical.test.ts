@@ -106,7 +106,7 @@ describe('F3.2 prerequisite — branch-length migration bit-identicality', () =>
         const params = dnaTKFParams();
         const records: IterRecord[] = [];
 
-        const result = await runMCMC(h0, {
+        await runMCMC(h0, {
             seed: 20260611,
             numIterations: 30,
             params,
@@ -135,14 +135,18 @@ describe('F3.2 prerequisite — branch-length migration bit-identicality', () =>
                 accepted: boolean,
                 _breakdown: any,
                 _rngCallCountBefore?: number,
+                logHR?: number,
             ) => {
-                // Note: branchLengths recorded AFTER acceptance decision via
-                // a subsequent onSample call below.  We just stash the move
-                // metadata here.
+                // Capture the move's actual full M-H logHR for THIS iteration
+                // (1:1 per proposal).  A structural reject reports no logHR →
+                // -Infinity (P(accept)=0), never NaN.  (Earlier this back-filled
+                // from the COMPACTED result.logHRs, which misaligns by iteration
+                // and produced spurious NaN tails — a recurring false alarm.)
+                // branchLengths are back-filled in onSample (post-accept).
                 records.push({
                     iter,
                     moveType,
-                    logHR: NaN,        // back-filled at onSample
+                    logHR: logHR ?? -Infinity,
                     accepted,
                     branchLengths: {}, // back-filled at onSample
                 });
@@ -163,10 +167,8 @@ describe('F3.2 prerequisite — branch-length migration bit-identicality', () =>
         } as any);
         expect(records.length).toBe(30);
 
-        // Fill in logHR from the runner's logHRs array.
-        for (let i = 0; i < records.length; i++) {
-            records[i].logHR = result.logHRs[i];
-        }
+        // logHR is captured per-iteration in onProposal (1:1, no compacted-array
+        // misalignment) — no back-fill needed.
 
         // Build a JSON trace.  Hex-encoded f64s make this true bit-identicality.
         const trace = records.map(r => ({
