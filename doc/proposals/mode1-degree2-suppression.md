@@ -56,14 +56,25 @@ The kernel is already far more degree-agnostic than expected. **Not blockers:**
 - **Mode-1/2 dispatch** (`tree-state.ts:183-200`): clean, via state slots
   (`isTimeTreeMode`).
 
-**Blockers (the actual work):**
-1. **`AlignSubtreeRecordSplits` (`mcmc.ts:1240-1251`)** throws if a peeled non-root
-   node has `sibsArr.length !== 1` ("expected exactly 1 (binary tree)"). A degree-3
-   root has 2 remaining children after peeling one → throws. This is the one
-   DB-critical kernel spot that bakes in the binary assumption. **Main risk.**
+**Empirically RE-SCOPED (2026-06-19) — the recon's "main blocker" was wrong:**
+1. **`AlignSubtreeRecordSplits` is NOT a blocker for production callers.** The realign
+   peel roots Parent/Children at the SUBTREE's `rootNode`, and `SampleSubtree` always
+   returns a PERIPHERAL node (degree-1 within the subtree — trees have no cycles). With
+   a peripheral root + binary tree, every node has `|sibs|≤1`, so the `|sibs|≥2` throw
+   never fires — verified on 4/6/8-leaf suppressed trees, ~1600 AlignSubtree runs, zero
+   throws. The throw IS reachable by an *adversarial* caller passing a non-peripheral
+   (internal degree-3) root (verified: it throws); and the one-line `else if |S|=0`→`else`
+   fix is INSUFFICIENT (verified — it just relocates the throw to the
+   `|sibs|=1 ∧ Parent(root)=null` case). The correct general fix is a 3-star `AlignNodes`
+   at the realign root — deferred (no current move needs internal-rooted realign). For
+   now: an **entry guard** in `AlignSubtree` rejects a non-peripheral `rootNode` with a
+   clear message + documents the invariant (option B, committed). The TKF92 indel
+   likelihood perturbation from merging two branches is the accepted CK-approximation
+   ([[tkf92-not-chapman-kolmogorov]]), not a blocker.
 2. **Root selection = `max(nodes)`** (`history.ts:230,393,…`). After suppression
-   `max` could be a leaf → a degree-1 "root", wrong for the TKF92 root-length term.
-   Must pick an internal (degree-≥3) node explicitly.
+   `max` could be a leaf → a degree-1 "root". Under reversibility that is still correct,
+   but pick an internal (degree-≥3) node by convention / to avoid untested leaf-root
+   paths.
 
 (Mode-2 time-valid moves at `mcmc-runner.ts:1440,1693,1847` enforce binary non-root
 internals, but they're Mode-2-only and keep the dated root — **not touched**.)
