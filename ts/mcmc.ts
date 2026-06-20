@@ -1884,6 +1884,22 @@ export interface PGAForwardBreakdown {
   logLHPrime: Real;     // logTarget(h_prime)
   logLHistory: Real;    // logTarget(history)
   valid: boolean;
+  // ---- w_z (PGAMTM, \secref{prunegraftalign}) augmented-target decomposition ----
+  // SplitAndAlign's midpoint + pendant-align densities (fwd) and the reverse
+  // SplitAndAlignProb's (rev); the destination/source path-lift SUMS with the
+  // single pendant lift removed (destLiftSum = p_1 − L_mx, srcLiftSum = p_2 − L_jx);
+  // and the two offset-Jacobian lengths.  These assemble the augmented-target weight
+  //   W      = (logLHPrime − logProbAlignFwd) + destLiftSum + log(lenLn) − logProbMidFwd
+  //   W_home = (logLHistory − logProbAlignRev) + srcLiftSum + log(lenIk) − logProbMidRev
+  // validated DB-exact by _stat_db_pga_mtm_wz.  PruneGraftAlign ignores these.
+  logProbMidFwd: Real;
+  logProbAlignFwd: Real;
+  logProbMidRev: Real;
+  logProbAlignRev: Real;
+  destLiftSum: Real;
+  srcLiftSum: Real;
+  lenLn: Real;
+  lenIk: Real;
 }
 
 /** The forward construction of PruneGraftAlign (\algoref{prunegraftalign} lines
@@ -1925,6 +1941,9 @@ export async function pruneGraftAlignForward(
       h_prime: history, logProbSampledPaths, logProbSplit: -Infinity,
       logProbSampledPathsPrime: -Infinity, logProbSplitPrime: -Infinity,
       logLHPrime: NaN, logLHistory: NaN, valid: false,
+      logProbMidFwd: -Infinity, logProbAlignFwd: -Infinity,
+      logProbMidRev: -Infinity, logProbAlignRev: -Infinity,
+      destLiftSum: -Infinity, srcLiftSum: -Infinity, lenLn: NaN, lenIk: NaN,
     };
   }
   const [history_j, history_x, _l_jx, _a_jx] = DeleteBranch(j, x, history);
@@ -1951,12 +1970,12 @@ export async function pruneGraftAlignForward(
   // standalone AlignTraceback whose density was discarded.
   const phi_ln = sampledPaths.get(l, n)!;
   const envcoords = null;
-  const [phi_lm, phi_mn, phi_mx, h_prime, logProbSplit, _logProbMid, _logProbAlign, _logAlignMarginal] = await SplitAndAlign(
+  const [phi_lm, phi_mn, phi_mx, h_prime, logProbSplit, logProbMidFwd, logProbAlignFwd, _logAlignMarginal] = await SplitAndAlign(
     rng, l, m, n, x, history_ik, history_x, phi_ln, l_lm, l_mx,
     guideMSA, bandWidth, envcoords, params, nameForM_pg, mode2?.l_mn,
   );
   const phi_ik = ComposeSmideStatePaths(sampledPaths.get(i, j)!, sampledPaths.get(j, k)!);
-  const logProbSplitPrime = await logSplitAndAlignProb(
+  const [logProbSplitPrime, logProbMidRev, logProbAlignRev] = await logSplitAndAlignProbDecomposed(
     i, j, k, x, history, phi_ik,
     sampledPaths.get(i, j)!, sampledPaths.get(j, k)!, sampledPaths.get(j, x)!,
     BuildMSA(h_prime), bandWidth, envcoords, params,
@@ -1978,10 +1997,23 @@ export async function pruneGraftAlignForward(
   const logLHPrime = await logTarget(h_prime);
   const logLHistory = await logTarget(history);
   const valid = Number.isFinite(logProbSplit) && Number.isFinite(logProbSampledPaths);
+  // w_z decomposition: strip the single pendant lift from each path-lift sum so the
+  // destination/source SUMS are the augmented-target factors of the PGAMTM weight.
+  // L_mx scored with root l (matching p_1's orientation); L_jx with root i (p_2's).
+  const L_mx = logSampledPathsProb(new Set<BranchKey>([makeBranchKey(m, x)]), l, h_prime, proposedPaths, params);
+  const L_jx = logSampledPathsProb(new Set<BranchKey>([makeBranchKey(j, x)]), i, history, sampledPaths, params);
+  const destLiftSum = logProbSampledPathsPrime - L_mx;   // L_lm + L_mn + L_ik
+  const srcLiftSum = logProbSampledPaths - L_jx;          // L_ij + L_jk + L_ln
+  const lenLn = history.branchLength.get(makeBranchKey(l, n))!;
+  const lenIk = mode2 !== undefined
+    ? mode2.l_ik
+    : history.branchLength.get(makeBranchKey(i, j))! + history.branchLength.get(makeBranchKey(j, k))!;
   return {
     h_prime, logProbSampledPaths, logProbSplit,
     logProbSampledPathsPrime, logProbSplitPrime,
     logLHPrime, logLHistory, valid,
+    logProbMidFwd, logProbAlignFwd, logProbMidRev, logProbAlignRev,
+    destLiftSum, srcLiftSum, lenLn, lenIk,
   };
 }
 
