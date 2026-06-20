@@ -1226,7 +1226,7 @@ export function AlignSubtreeRecordSplits(
       // |sibs|=1: collapse l-m-n into l-n.
       const n = sibsArr[0];
       const l = Parent(m, history.tree, rootNode);
-      if (l === null) throw new Error(`AlignSubtreeRecordSplits: |sibs|=1 but l = Parent(m=${m}, root=${rootNode}) is null`);
+      if (l === null) throw new Error(`AlignSubtreeRecordSplits: |sibs|=1 but l = Parent(m=${m}, root=${rootNode}) is null (m is the realign root with 2 in-subtree children — a non-peripheral root, which the AlignSubtree entry guard should reject; internal-rooted realign is unsupported)`);
       const [history_ln, l_lm, _history_m] = MergeBranches(l, m, n, history_post_delete);
 
       const phi_ln = ComposeSmideStatePaths(
@@ -1245,7 +1245,9 @@ export function AlignSubtreeRecordSplits(
     } else {
       throw new Error(
         `AlignSubtreeRecordSplits: m=${m} has ${sibsArr.length} siblings for x=${x}; ` +
-        `expected exactly 1 (binary tree).`
+        `expected exactly 1 (binary tree).  This indicates a non-peripheral realign ` +
+        `root (the AlignSubtree entry guard should have rejected it); internal-rooted ` +
+        `realignment (3-star at the root) is unsupported.`
       );
     }
   }
@@ -1709,7 +1711,12 @@ export async function AlignSubtreeRewindSplits(
  *  target ratio is evaluated through `makeTKFLogLikelihood`, whose Felsenstein
  *  column-sum runs on the GPU (f32) or CPU/WASM (f64) per the program-wide
  *  `gpuPolicy`.  Detailed-balance note: GPU Felsenstein is f32 vs WASM f64, so a
- *  chain runs end-to-end under one policy (the sampler and scorer share a tier). */
+ *  chain runs end-to-end under one policy (the sampler and scorer share a tier).
+ *
+ *  CONTRACT: `rootNode` must be PERIPHERAL within `nodesToRealign` (exactly one
+ *  in-realign neighbour), as `SampleSubtree` always returns.  An internal-rooted
+ *  realign (root with ≥2 in-realign neighbours) is unsupported — it would need a
+ *  3-star AlignNodes at the root — and is rejected by an entry guard below. */
 /** #76 — max proposed node sequence length implied by a sampled SMIDE path set
  *  (ancestor = M+D count, descendant = M+I count, per branch).  Lets a
  *  realignment kernel early-reject an over-length proposal BEFORE the O(L²)
@@ -1747,6 +1754,31 @@ export async function AlignSubtree(
    *  (off).  DB-identical to the runner's post-acceptance length-cap reversion. */
   maxProposalSeqLen: number = Infinity,
 ): Promise<[History, Real, AlignSubtreeBreakdown]> {
+  // Peel invariant (entry guard): `rootNode` MUST be peripheral within the realign
+  // set — at most one neighbour in `nodesToRealign`.  The peel
+  // (`AlignSubtreeRecordSplits`) roots Parent/Children at `rootNode`; a node with
+  // ≥2 in-realign neighbours at the root presents ≥2 children there (no parent to
+  // collapse into), so the peel would throw deep inside on either `|sibs|≥2` or
+  // `|sibs|=1 but Parent(root)=null`.  `SampleSubtree` always returns a peripheral
+  // (degree-1-in-subtree) root, so this never fires for the production callers; it
+  // is a contract guard for an internal-rooted realign, which is NOT supported (it
+  // would need a 3-star AlignNodes at the root — deferred).  Fail fast + clear here
+  // rather than with a cryptic message mid-peel.
+  let rootRealignDegree = 0;
+  for (const bk of history.tree) {
+    const [u, v] = parseBranch(bk);
+    if (u === rootNode && nodesToRealign.has(v)) rootRealignDegree++;
+    else if (v === rootNode && nodesToRealign.has(u)) rootRealignDegree++;
+  }
+  if (rootRealignDegree >= 2) {
+    throw new Error(
+      `AlignSubtree: rootNode=${rootNode} is not peripheral (it has ${rootRealignDegree} ` +
+      `neighbours inside nodesToRealign; a peripheral realign root has exactly 1).  ` +
+      `Internal-rooted realignment (a 3-star at the root) is not supported; pass a ` +
+      `peripheral leaf of the subtree as rootNode (as SampleSubtree does).`
+    );
+  }
+
   // Snapshot orderedLeavesOfRealignedSubtree BEFORE AlignSubtreeRecordSplits
   // mutates it (the peel loop does `orderedLeaves.pop()`).  Used to populate
   // the breakdown's `orderedLeaves` field.
