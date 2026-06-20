@@ -1,19 +1,20 @@
 # Handoff: reattachMTM rewire/trim + degree-2 suppression
 
-**Status as of Stage 4b undated-refactor (2026-06-20).** Fast suite green (910/910);
-`npm run typecheck` clean. Stages 1-3 + 4a + 4a-ii DONE. **4b in progress, spec-led:**
-the LaTeX is now fully amended — `ReattachWeight` takes lengths + a SCALAR `q` (Jacobian
-folded), `5a20169`; dated timing wrapper = rate scheme (iii) + scalar-`q` consistency,
-`8ea3006`. The **undated** TS refactor matching it is DONE + DB-validated (`9f47eda`):
-`reattachWeight` (Alg 28, coordinate-blind) + `undatedWrapper` (Alg 29) replace the inlined
-`wzFwd`/offset-draw; all 4 `_stat_db_reattach_mtm` gates pass with maxDev IDENTICAL to
-pre-refactor (0.288/0.405/0.368/0.267); goldens re-baselined (the scalar-fold reassociates
-the sum → ~1e-14 on a few logHRs, trajectory otherwise bit-identical). **NEXT: the DATED
-wrapper** (scheme (iii), plugs into the same `reattachWeight`) → reroute `timeValidSlide`/
-`timeValidSlideMtm` → delete `tryTimeValidSlide{Move,MTM}` → 4c re-validate. Then Stage 5
-(CLI flag collapse). Pushed to `origin/main` through `dab2b99`; LOCAL-only and unpushed:
-`4f8db04`(reverted by `9eca005`), `5a20169`, `46dbb8a`, `9eca005`, `8ea3006`, `9f47eda`.
-This is the single source of truth — ignore any `~/.claude/plans/*` file folded in by a compaction.
+**Status as of Stage 4b DATED-DB-validated (2026-06-20).** Fast suite green (910/910);
+`npm run typecheck` clean. Stages 1-3 + 4a + 4a-ii DONE. **4b: spec fully amended
+(`5a20169` scalar-`q` core, `8ea3006` dated scheme-iii); undated refactor DONE + DB-validated
+(`9f47eda`, 4 gates maxDev identical to pre-refactor); `reattachWeight` Mode-2-ready (`6d07d0f`,
+bit-identical).  The DATED path is now BUILT + DB-VALIDATED.** `reattachMTM` `opts.dated`
+(scheme iii, single-target + reach-d) added in 4 increments (`724022b`, B1-B4) each keeping
+undated BIT-IDENTICAL (typecheck + both goldens green every step).  DB gates (new, on the
+Mode-2 coalescent×UCLN fixture, driving `reattachMTM` opts.dated): **K=1 maxDev=0.176** (120k
+iter, full power, `1dd764d`) and **K=4 reach-d maxDev=0.336** (5k smoke, `db81c48`; 60k run
+in flight) — both <0.5, so the flux-blind `|B_valid|` selection-count law is correct.
+**REMAINING (B5):** route `timeValidSlide`(K=1)/`timeValidSlideMtm`(reach-d) through
+`reattachMTM`-dated in the runner (source `ucln` from the uclnClock term's `clockHyper`, `reach`
+from config); then delete `tryTimeValidSlide{Move,MTM}` + `timeValidCandidateWeight`/
+`timeValidHomeWeight`.  Then Stage 5 (CLI flag collapse).  Pushed to `origin/main` through
+`db81c48`.  This is the single source of truth — ignore any `~/.claude/plans/*` folded in by a compaction.
 
 ## DESIGN CORRECTION (2026-06-20, post-spec-review) — read before any 4b code
 
