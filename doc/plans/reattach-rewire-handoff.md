@@ -167,10 +167,45 @@ Remaining:
   `logGapBlocksProb` / `GapBlock` (hmm.ts) were KEPT — general, correct, no-current-caller
   primitives that 4b's dated candidate re-scoring (re-score a fixed alignment's indel term at
   varying lengths) is the natural next consumer of; their import was dropped from mcmc.ts.
-- **4b**: add the dated coordinate proposal to `reattachMTM` (derive lengths from times×
-  rates; reuse `timeValidEdges` / `timeValidCandidateWeight` / `timeValidHomeWeight`); route
-  `timeValidSlide` (K=1) + `timeValidSlideMtm` (single-target/reach-d) through it; delete
-  `tryTimeValidSlideMove` + `tryTimeValidSlideMTM`.
+- **4b**: add the dated coordinate proposal to `reattachMTM`; route `timeValidSlide` (K=1) +
+  `timeValidSlideMtm` (single-target/reach-d) through it; delete `tryTimeValidSlideMove` +
+  `tryTimeValidSlideMTM` + their helpers (`timeValidCandidateWeight`/`timeValidHomeWeight`).
+
+  **SPEC IS ALREADY DECISION #3 — no LaTeX amendment (verified 2026-06-20).**
+  `\secref{timingwrapper}` (main.tex 3447-3462) specifies `\datedpgamtm` as a *timing wrapper*
+  on the SAME `reattachMTM` skeleton: "Two wrappers cover Mode-1 (free-length) and Mode-2
+  (time-valid); each composes with \pgmtm/\pgamtm and any attachment policy."  The dated wrapper:
+  target = `B_valid(H)` (`timeValidEdges`, edges with `t_l>max(t_x,t_n)`, minus the merged
+  `(i,k)`); per try draw `t_m∼U(max(t_x,t_n),t_l)` + 3 created-edge rates ∼ clock prior, pendant
+  carries its RATE `ρ_mx=ρ_jx` (not length); derive `ℓ_lm=ρ_lm(t_l−t_m)` etc.\ feeding
+  `\splitandalign` identically; the `\eqnref{pgamtmweight}` factor `ℓ_ln/(h^mid·q)` → height
+  density `[t_l−max(t_x,t_n)]/h^mid` (note `edge.width` IS `t_l−max(t_x,t_n)`); clock prior
+  cancels (created-rate prior = proposal density; carried rate identical both sides); the
+  non-cancelling `|B_valid(H)|/|B_valid(H')|` count ratio is the dated attachment-selection
+  factor; unit-Jacobian coordinate permutation; re-key the `ρ` slot per candidate.  `K=1` =
+  single-try slide; `K>1` resamples age conditional on realignment; reach-d = restrict `B_valid`
+  to within-reach (`\secref{timevalidspr}` 4441).  The CURRENT edge-MTM (`tryTimeValidSlideMTM`,
+  enumerate-all-valid-edges, select ∝ posterior W) PRE-DATES this unification and is what
+  diverges; 4b makes the code match the spec.  ⚠ This trades posterior-weighted edge selection
+  for reach-d distance-weighted selection (both spec-sanctioned) — the mixing equivalence is the
+  empirical question for 4c/#112, NOT a blocker.
+
+  **Implementation = ONE engine, swappable wrapper (do NOT fork a second MTM body):**
+  - **4b-1** (bit-identical prep): extract `reattachMTM`'s per-candidate coordinate draw +
+    W-rider into a `timing` seam; Mode-1 path stays bit-identical (re-confirm `_stat_db_reattach_mtm`
+    4 gates + `branch-length-migration`/`attachment-proposal` goldens).  The dated prior is
+    extra-aware via the `terms`/`sumTermLogProbs(terms,{history,extra})` path (already a param),
+    NOT via the `priorLogProb:(h)=>Real` Mode-1 arg — so no Mode-1 signature change.
+  - **4b-2** (dated wrapper): `opts.dated?:{ucln,reach}` reads `nodeTimes`/`clockRates`/`root`
+    from `currentExtra`; B_valid attach (uniform, factor `log|B_valid(H)|−log|B_valid(H')|`);
+    age+rates coordinate → 4 derived lengths via `pruneGraftAlignForward(...,{l_mn,l_ik})`;
+    reverse home = present H with the destroyed-rate redraw (mirror `tryTimeValidSlideMTM`
+    :1637-1642); `proposedExtra` re-keys `tree.nodeTimes`/`tree.clockRates`.  The
+    `AttachmentProposal` interface is times-BLIND (`sample(rng,history,nniOnly)`), so the dated
+    B_valid enumeration + count ratio live INLINE in the dated branch, not as a drop-in
+    `AttachmentProposal` (its `logHRContribution` needs both fwd OLD-times and rev NEW-times).
+  - **4b-3**: reroute the two CLI/runner slots; delete the two `tryTimeValidSlide*` fns +
+    `timeValidCandidateWeight`/`timeValidHomeWeight` once subsumed.
 - **4c**: re-validate `_stat_db_timevalid_slide` + `_stat_db_timevalid_slide_mtm` (pointed at
   dated `reattachMTM`) + the Mode-2 SBC.  NB the clockRates re-keying guard (memory
   `mode2-mode1-topology-move-corruption`).  Spec `\secref{timevalidspr}`/`\secref{timingwrapper}`
