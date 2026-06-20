@@ -475,7 +475,8 @@ export function historyToStockholm (
   history: History,
   alphabet: Alphabet,
   gapChar: string = '-',
-  wildChar: string = '*'
+  wildChar: string = '*',
+  extraGF: ReadonlyArray<readonly [string, string]> = []
 ): string {
   // Convert the history to a Stockholm format string
   const lines: string[] = [];
