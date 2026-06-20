@@ -3,11 +3,54 @@
 **Status as of Stage 4a-ii (2026-06-20).** Fast suite green (910/910 after Stage 4a-ii; the
 2-test drop is the deleted `peeled-logsub-bit-identical` file); `npm run typecheck` clean
 (commit `ee06a33`). Stages 1-3 done — EVERY Mode-1 reattachment move (PG/PGA/slide/NNI/NNIA)
-routes through `reattachMTM`. Stage 4 in progress: 4a (retire the non-mixing alignment-
-conditioned Mode-2 move) + 4a-ii (delete its now-orphaned peeled scorers) DONE; 4b/4c (dated
-coordinate proposal subsuming the two realigning time-valid slides) next. Then Stage 5 (CLI
-flag collapse). Stages 1-4a are pushed to `origin/main`; **4a-ii is committed locally, not yet
-pushed**. This is the single source of truth — ignore any `~/.claude/plans/*` file folded in by a compaction.
+routes through `reattachMTM`. Stage 4 in progress: 4a + 4a-ii DONE.  **4b re-scoped after a
+spec review (see DESIGN CORRECTION below): a LaTeX amendment landed (`5a20169`) restoring the
+lengths-passed-in `ReattachWeight` design; the TS refactor to match is next.** Then Stage 5 (CLI
+flag collapse). Pushed to `origin/main` through `dab2b99`; LOCAL-only: `4f8db04` (a misdirected
+`trial`-closure step — REVERT as part of the TS refactor) and `5a20169` (the spec amendment).
+This is the single source of truth — ignore any `~/.claude/plans/*` file folded in by a compaction.
+
+## DESIGN CORRECTION (2026-06-20, post-spec-review) — read before any 4b code
+
+An earlier 4b plan in this doc framed the dated path as "weave Mode-2 into `reattachMTM`'s
+body" / "extract a timing seam that bundles draw+Forward+weight."  That is WRONG and was
+halted by IH.  The authoritative design is the LaTeX (now amended, `5a20169`):
+
+- **`\reattachweight` (Alg 28, `\alglabel{reattachweight}`)** is the coordinate-BLIND core.
+  It takes the length tuple `(ℓ_lm, ℓ_mx, ℓ_mn, ℓ_ik)` **and two scalar proposal densities**
+  `q` (forward) / `q̃` (reverse-home), both supplied by the wrapper, both Jacobian-inclusive.
+  `W = T_marg·e^L/(h_mid·q)`, home `W̃ = …/q̃`.  It never looks up `ℓ_ln`, never sees a Jacobian
+  or an offset/age/rate; it uses the supplied `ℓ_ik` for the merged branch.
+- **`\pgamtm/\pgmtm` driver (Alg 29, `\alglabel{prunegraftalign}`)** picks ONE target via
+  `q_att`; for K trials the **timing wrapper** returns `(tuple, q, q̃)` → `ReattachWeight` →
+  select ∝ W → reverse (home + K−1 on `(i,k)`) → accept `ΣW/ΣW̃ · q_att(rev)/q_att(fwd)`.
+- **Two wrappers:** undated (offset `u`, pendant `q`; `q_k=q(ℓ_mx)/ℓ_ln`, `ℓ_ik=ℓ_ij+ℓ_jk`)
+  and dated (node ages × clock rates → the four lengths; `q_k` from height-window/rate
+  proposals).  Mode 2 also adds the clock/coalescent **target term** to `terms`.
+
+**TS refactor to match (the real 4b):**
+1. Factor `reattachWeight(rng, i,j,k,x,l,n, history, {l_lm,l_mx,l_mn,l_ik}, q, qTilde, …, realign)`
+   out of `reattachMTM`'s inlined `wzFwd`+Forward.  It = `pruneGraftAlignForward` (already takes
+   `l_ik` via its `mode2` arg) + W/W̃ assembly with the SCALAR `q`/`q̃` replacing
+   `+log(lenLn)−logQ(ℓ_mx)` / `+log(lenIk)−logQ(ℓ_jx)`.
+2. `undatedWrapper` produces `(tuple, q, q̃)` reproducing current behavior — `q=q(ℓ_mx)/ℓ_ln`
+   makes `−log q ≡ log(lenLn)−logQ`, so **bit-identical** (goldens + 4 `_stat_db_reattach_mtm`
+   gates are the regression).  Revert `4f8db04` (its `trial` closure bundled draw+Forward+weight,
+   the wrong seam).
+3. `reattachMTM` driver calls `q_att` + wrapper + `reattachWeight`.  Validate bit-identical.
+4. THEN add `datedWrapper` + the Mode-2 target term.  **Rate scheme = (iii)** (IH, 2026-06-20):
+   the FOUR created edges are `(ik, lm, mn, mx)`; the wrapper SAMPLES `ρ_mn, ρ_mx` and INHERITS
+   `ρ_ik ← ρ_ij`, `ρ_lm ← ρ_ln`.  Lengths: `ℓ_ik=ρ_ij·(t_i−t_k)`, `ℓ_lm=ρ_ln·(t_l−t_m)`,
+   `ℓ_mn=ρ_mn·(t_m−t_n)`, `ℓ_mx=ρ_mx·(t_m−t_x)`; `t_m∼U(window)`.  DB requires `ρ_ik` and `ρ_lm`
+   PAIRED (both inherited here) — sampling one while inheriting the other leaves no reverse move
+   that restores `ρ_ln`/`ρ_ij`.  Forward samples 2 (`ρ_mn,ρ_mx`) ↔ reverse samples 2 (`ρ_jk,ρ_jx`);
+   the inherits are mutual-inverse identities (`ik↔ij`, `lm↔ln`); sampled-rate clock-prior cancels
+   the Mode-2 target clock term.  (iii) samples the pendant rate (mixing) with only 2 draws
+   (parsimony).  ⚠ the OLD edge-MTM code + the current `\secref{timingwrapper}` dated paragraph use
+   scheme (ii) (sample `ik,lm,mn`, inherit `ρ_mx←ρ_jx`); that paragraph needs its own LaTeX
+   amendment to (iii) before/with the dated wrapper.  `q_k` (the scalar) absorbs the age Jacobian
+   + the two sampled-rate proposal densities — `ReattachWeight` stays rate-blind (amendment intact).
+5. Reroute `timeValidSlide`/`timeValidSlideMtm`; delete `tryTimeValidSlide{Move,MTM}` + helpers.
 
 ## Decisions LOCKED this session (do NOT re-litigate post-compaction)
 
