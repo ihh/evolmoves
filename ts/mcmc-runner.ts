@@ -1803,6 +1803,11 @@ export interface ReattachOpts {
      *    exact `log Z_fwd − log Z_rev` normalizer ratio
      *    ({@link distanceWeightedAttachmentProposal}). */
     attach: 'uniform' | 'nn' | DistanceWeightConfig;
+    /** Mode-2 dated coordinate (\secref{timingwrapper}): derive lengths from node
+     *  times × clock rates (scheme iii), Mode-2 prior via `terms`, `|B_valid|` attach
+     *  count.  `reach`=∞ ⇒ single-try slide; finite ⇒ reach-d.  Reads times/rates/root
+     *  from `currentExtra`; ignores `attach`. */
+    dated?: { ucln: { logMean: Real; logSd: Real }; reach: number };
 }
 
 /** `reattachMTM` — the unified single-target × K-try reattachment MTM
@@ -1876,10 +1881,53 @@ export async function reattachMTM(
         : opts.attach === 'nn' ? nnAttachmentProposal
         : distanceWeightedAttachmentProposal(opts.attach);
 
-    const att = attachmentProposal.sample(rng, history, nniOnly);
-    if (att === null) return { h_prime: history, accepted: false };
-    const { i, j, x, k, l, n, targetBranch } = att;
-    const l_ln = history.branchLength.get(targetBranch)!;
+    // Select (i,j,x,k,l,n) + the forward target.  Mode-1: the attachment policy.
+    // Mode-2 (dated): prune an internal non-root degree-3 node and pick ONE time-valid
+    // target edge (single-target, exclude-self), mirroring `tryTimeValidSlideMove`.
+    let i: Node, j: Node, x: Node, k: Node, l: Node, n: Node;
+    let datedCtx: {
+        nodeTimes: Map<Node, Real>; clockRates: Map<BranchKey, Real>; root: Node;
+        M: Real; S: Real; fwdSet: TimeValidEdge[];
+    } | null = null;
+    let att: AttachmentPoint | null = null;   // Mode-1 attachment point (null for dated)
+    if (opts.dated) {
+        const nodeTimes = nodeTimesFromState(currentExtra);
+        const clockRates = clockRatesFromState(currentExtra);
+        const root = rootFromState(currentExtra);
+        if (nodeTimes === undefined || clockRates === undefined || root === undefined) {
+            throw new Error('reattachMTM dated: requires Mode 2 (tree.nodeTimes/clockRates/root).');
+        }
+        if (hasHook) throw new Error('reattachMTM dated + onHistoryProposed hook is not DB-validated.');
+        const internal: Node[] = [];
+        for (const v of GetTreeNodes(history.tree)) if (v !== root && degree(v, history.tree) >= 3) internal.push(v);
+        if (internal.length === 0) return { h_prime: history, accepted: false };
+        j = internal[Math.floor(rng() * internal.length)];
+        const iParent = Parent(j, history.tree, root);
+        if (iParent === null) return { h_prime: history, accepted: false };
+        i = iParent;
+        const kids = Children(j, history.tree, root);
+        if (kids.length !== 2) return { h_prime: history, accepted: false };
+        x = kids[Math.floor(rng() * 2)];
+        k = kids[0] === x ? kids[1] : kids[0];
+        const tX = nodeTimes.get(x)!;
+        const ikKey = makeBranchKey(i, k);
+        const Tprime = MergeBranches(i, j, k, DeleteBranch(j, x, history)[0])[0];
+        const reach = opts.dated.reach;
+        const depthsF = Number.isFinite(reach) ? bfsNodeDepths(history.tree, j) : null;
+        const nearDepth = (e: TimeValidEdge, d: Map<Node, number>): number =>
+            Math.min(d.get(e.parent) ?? Infinity, d.get(e.child) ?? Infinity);
+        const fwdSet = timeValidEdges(Tprime.tree, nodeTimes, root, tX)
+            .filter(e => e.edge !== ikKey && (depthsF === null || nearDepth(e, depthsF) <= reach));
+        if (fwdSet.length === 0) return { h_prime: history, accepted: false };
+        const eSel = fwdSet[Math.floor(rng() * fwdSet.length)];
+        l = eSel.parent; n = eSel.child;
+        datedCtx = { nodeTimes, clockRates, root, M: opts.dated.ucln.logMean, S: opts.dated.ucln.logSd, fwdSet };
+    } else {
+        att = attachmentProposal.sample(rng, history, nniOnly);
+        if (att === null) return { h_prime: history, accepted: false };
+        ({ i, j, x, k, l, n } = att);
+    }
+    const l_ln = history.branchLength.get(makeBranchKey(l, n))!;
     const l_jx = history.branchLength.get(makeBranchKey(j, x))!;
 
     // Per-candidate forward dispatched on realign: \pgamtm realigns
@@ -1951,10 +1999,64 @@ export async function reattachMTM(
     // times/rates `extra`, via the F5.5 `terms`).
     const undatedPriorOf = (h: History): Real => priorLogProb(h);
 
-    // Forward: K trials grafting x onto (l,n), via the undated timing wrapper.
-    const fwd: { logW: Real; logWHome: Real; bd: PGAForwardBreakdown | null }[] = [];
+    // \dated timing wrapper (Mode 2, scheme iii, \secref{timingwrapper}): a FACTORY
+    // bound to a state's (times, rates, baseExtra) — the forward set uses H's, the
+    // reverse trials use H''s.  Draw t_m∼U(window) + ρ_mn,ρ_mx∼clock prior; inherit
+    // ρ_ik=ρ_ij (merge parent-side rate), ρ_lm=ρ_ln (target-edge rate); derive the four
+    // lengths; scalar logQ=(ld(ρ_mn)+ld(ρ_mx))−log(window), reverse-home logQTilde over
+    // the (ii,kk)-merged re-insert window; `extra` re-keys nodeTimes/clockRates.
+    // Endpoints are age-ordered so it is orientation-robust (forward target from
+    // timeValidEdges is parent/child; the reverse (i,k) need not be).
+    const makeDatedWrapper = (times: Map<Node, Real>, rates: Map<BranchKey, Real>, baseExtra: Map<string, StateSlot>) =>
+        (_base: History, ii: Node, jj: Node, kk: Node, xx: Node, ll: Node, nn: Node): Candidate => {
+            const M = datedCtx!.M, S = datedCtx!.S;
+            const ld = (r: number): number => lognormalLogDensity(r, M, S);
+            const tX = times.get(xx)!;
+            const tTopT = Math.max(times.get(ll)!, times.get(nn)!), tBotT = Math.min(times.get(ll)!, times.get(nn)!);
+            const lo = Math.max(tX, tBotT);
+            const window = tTopT - lo;
+            const tM = lo + rng() * window;
+            const rho_mn = Math.exp(M + S * standardNormal(rng));
+            const rho_mx = Math.exp(M + S * standardNormal(rng));
+            const rho_lm = rates.get(makeBranchKey(ll, nn))!;   // inherit target-edge rate (ρ_ln)
+            const rho_ik = rates.get(makeBranchKey(ii, jj))!;   // inherit merge parent-side rate (ρ_ij)
+            const tII = times.get(ii)!, tKK = times.get(kk)!;
+            const l_lm = rho_lm * (tTopT - tM);
+            const l_mn = rho_mn * (tM - tBotT);
+            const l_mx = rho_mx * (tM - tX);
+            const l_ik = rho_ik * (Math.max(tII, tKK) - Math.min(tII, tKK));
+            const windowHome = Math.max(tII, tKK) - Math.max(tX, Math.min(tII, tKK));
+            const rho_jk = rates.get(makeBranchKey(jj, kk))!;   // present k-side rate (reverse re-samples)
+            const rho_jx = rates.get(makeBranchKey(jj, xx))!;   // present pendant rate
+            const newTimes = new Map(times); newTimes.set(jj, tM);
+            const newRates = new Map(rates);
+            newRates.delete(makeBranchKey(ii, jj)); newRates.delete(makeBranchKey(jj, kk)); newRates.delete(makeBranchKey(ll, nn));
+            newRates.set(makeBranchKey(ii, kk), rho_ik); newRates.set(makeBranchKey(ll, jj), rho_lm);
+            newRates.set(makeBranchKey(jj, nn), rho_mn); newRates.set(makeBranchKey(jj, xx), rho_mx);
+            const extra = new Map(baseExtra);
+            extra.set('tree.nodeTimes', nodeTimesStateSlot(newTimes));
+            extra.set('tree.clockRates', clockRatesStateSlot(newRates));
+            return {
+                l_lm, l_mx, mode2: { l_mn, l_ik },
+                logQ: (ld(rho_mn) + ld(rho_mx)) - Math.log(window),
+                logQTilde: (ld(rho_jk) + ld(rho_jx)) - Math.log(windowHome),
+                extra,
+            };
+        };
+    const datedPriorOf = (h: History, extra?: Map<string, StateSlot>): Real =>
+        sumTermLogProbs(terms, { history: h, extra: extra ?? currentExtra });
+
+    const wrapper = opts.dated
+        ? makeDatedWrapper(datedCtx!.nodeTimes, datedCtx!.clockRates, currentExtra)
+        : undatedWrapper;
+    const priorOf = opts.dated ? datedPriorOf : undatedPriorOf;
+
+    // Forward: K trials grafting x onto (l,n), via the mode's timing wrapper.
+    const fwd: { logW: Real; logWHome: Real; bd: PGAForwardBreakdown | null; extra?: Map<string, StateSlot> }[] = [];
     for (let t = 0; t < K; t++) {
-        fwd.push(await reattachWeight(history, currentExtra, i, l, n, undatedWrapper(history, i, j, k, x, l, n), undatedPriorOf));
+        const cand = wrapper(history, i, j, k, x, l, n);
+        const res = await reattachWeight(history, currentExtra, i, l, n, cand, priorOf);
+        fwd.push({ ...res, extra: cand.extra });
     }
     const logWs = fwd.map(f => f.logW);
     const logZF = logSumExp(logWs);
@@ -1987,32 +2089,51 @@ export async function reattachMTM(
     }
     const orientedR = orientGibbsTarget(hPrime.tree, j, x, neighboursR, ikKey);
     if (orientedR === null) throw new Error(`reattachMTM: cannot orient reverse target ${ikKey} at H'.`);
+
+    // Reverse-target set + attachment-selection Hastings (no rng → may precede the loop).
+    // Mode-1: the attachment policy (`log q(rev)−log q(fwd)`; 0 for uniform, count/Z for
+    // nn/reach-d).  Mode-2 (dated): the reverse-contracted tree's time-valid edges
+    // (exclude-self), the `|fwdSet|/|revSet|` count ratio, and the dated reverse wrapper
+    // bound to H''s times/rates; require (i,k) ∈ revSet (else the reverse can't reach H).
+    let logAttach: Real;
+    let reverseWrapper: (b: History, ii: Node, jj: Node, kk: Node, xx: Node, ll: Node, nn: Node) => Candidate;
+    if (opts.dated) {
+        const newTimes = nodeTimesFromState(star.extra!)!;
+        const newRates = clockRatesFromState(star.extra!)!;
+        const lnKey = makeBranchKey(l, n);
+        const tX = datedCtx!.nodeTimes.get(x)!;
+        const Tdprime = MergeBranches(l, j, n, DeleteBranch(j, x, hPrime)[0])[0];
+        const reach = opts.dated.reach;
+        const depthsR = Number.isFinite(reach) ? bfsNodeDepths(hPrime.tree, j) : null;
+        const nearDepthR = (e: TimeValidEdge, d: Map<Node, number>): number =>
+            Math.min(d.get(e.parent) ?? Infinity, d.get(e.child) ?? Infinity);
+        const revSet = timeValidEdges(Tdprime.tree, newTimes, datedCtx!.root, tX)
+            .filter(e => e.edge !== lnKey && (depthsR === null || nearDepthR(e, depthsR) <= reach));
+        if (!revSet.some(e => e.edge === ikKey)) return { h_prime: history, accepted: false, proposed: hPrime };
+        reverseWrapper = makeDatedWrapper(newTimes, newRates, star.extra!);
+        logAttach = Math.log(datedCtx!.fwdSet.length) - Math.log(revSet.length);
+    } else {
+        reverseWrapper = undatedWrapper;
+        logAttach = attachmentProposal.logHRContribution(history, hPrime, att!, nniOnly);
+    }
     for (let t = 0; t < K - 1; t++) {
-        const candR = undatedWrapper(hPrime, orientedR.i, j, orientedR.k, x, orientedR.l, orientedR.n);
-        refWs.push((await reattachWeight(hPrime, currentExtra, orientedR.i, orientedR.l, orientedR.n, candR, undatedPriorOf)).logW);
+        const candR = reverseWrapper(hPrime, orientedR.i, j, orientedR.k, x, orientedR.l, orientedR.n);
+        refWs.push((await reattachWeight(hPrime, currentExtra, orientedR.i, orientedR.l, orientedR.n, candR, priorOf)).logW);
     }
     const logZR = logSumExp(refWs);
     if (!Number.isFinite(logZR)) return { h_prime: history, accepted: false, proposed: hPrime };
 
-    // Outer attachment-selection Hastings: log q(reverse target | H') − log q(forward
-    // target | H).  Zero for uniform; the exact count / Z ratio for nn / reach-d.  It
-    // wraps the inner length-MTM on orthogonal (discrete branch) coordinates, so it
-    // multiplies the MTM accept (verified exact at K=1; the inner K>1 LLW balance is
-    // unchanged).  The K−1 reverse reference trials already graft onto (i,k); this term
-    // corrects only for which target branch the forward vs reverse move selects.
-    const logAttach = attachmentProposal.logHRContribution(history, hPrime, att, nniOnly);
-    // F5.5 onHistoryProposed: fire the hook on the SELECTED candidate (conditional
-    // on the proposed topology), fold its logHR into the accept ratio, and apply its
-    // extra-patch on accept — exactly as tryPruneGraftMove does, before the accept
-    // coin.  No-op (zero rng, logHR 0, extra === currentExtra) when no term defines
-    // the hook → bit-identical to the pre-hook reattachMTM (goldens/DB unaffected).
+    // F5.5 onHistoryProposed: fire the hook on the SELECTED candidate (no-op / zero rng
+    // when no term defines it — and dated guards `hasHook`, so it is always a no-op there).
     const hook = applyHistoryProposedHooks(terms, { history, extra: currentExtra }, hPrime, rng);
     const logA = logZF - logZR + logAttach + hook.logHR;
     if (Number.isNaN(logA)) throw new Error('reattachMTM produced NaN acceptance ratio.');
     if (Math.log(rng()) < logA) {
+        // proposedExtra: Mode-1 the branch-length slot; Mode-2 the selected candidate's
+        // re-keyed nodeTimes/clockRates (lengths are derived from them downstream).
         return {
             h_prime: hPrime, accepted: true, proposed: hPrime, logHR: logA,
-            proposedExtra: withBranchLengthSlot(hook.extra, currentExtra, hPrime),
+            proposedExtra: opts.dated ? star.extra! : withBranchLengthSlot(hook.extra, currentExtra, hPrime),
         };
     }
     return { h_prime: history, accepted: false, proposed: hPrime, logHR: logA };
