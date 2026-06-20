@@ -2017,6 +2017,68 @@ export async function pruneGraftAlignForward(
   };
 }
 
+/** Non-realigning forward construction (\prunegraft / \pgmtm): carries the pendant
+ *  alignment through (`a_mx = a_mj∘a_jx`, with the two size-equality guards) and
+ *  uses {@link SampleMidpoint} (no AlignNodes / Forward).  Returns a
+ *  {@link PGAForwardBreakdown} with `logProbAlignFwd/Rev = 0` and
+ *  `destLiftSum`/`srcLiftSum` the bare path-lift sums (no pendant path), so
+ *  {@link reattachMTM}'s w_z weight formulas give the PGMTM weight (plain target,
+ *  no pendant marginal).  `valid=false` when a carry-through guard fails. */
+export async function pruneGraftForward(
+  rng: RandomNumberGenerator,
+  i: Node, j: Node, x: Node, l: Node, n: Node,
+  history: History, l_lm: BranchLength, l_mx: BranchLength,
+  params: TKF92Params, maxProposalSeqLen: number = Infinity,
+): Promise<PGAForwardBreakdown> {
+  const { tree } = history;
+  const k = Children(j, tree, i).find((c) => c !== x);
+  if (k === undefined) throw new Error('Sibling node k not found');
+  const m = j;
+  const msa = BuildMSA(history);
+  const a_jl = GetPair(msa, j, l);
+  const tempTree = new Set<BranchKey>([makeBranchKey(i, j), makeBranchKey(j, k), makeBranchKey(l, n)]);
+  const [sampledPaths, logProbSampledPaths] = SamplePaths(rng, tempTree, i, history, params);
+  const invalid = (): PGAForwardBreakdown => ({
+    h_prime: history, logProbSampledPaths, logProbSplit: -Infinity,
+    logProbSampledPathsPrime: -Infinity, logProbSplitPrime: -Infinity,
+    logLHPrime: NaN, logLHistory: NaN, valid: false,
+    logProbMidFwd: -Infinity, logProbAlignFwd: 0, logProbMidRev: -Infinity, logProbAlignRev: 0,
+    destLiftSum: -Infinity, srcLiftSum: -Infinity, lenLn: NaN, lenIk: NaN,
+  });
+  if (Number.isFinite(maxProposalSeqLen) && maxProposedNodeLen(sampledPaths) > maxProposalSeqLen) return invalid();
+  const [history_j, history_x, _l_jx, a_jx] = DeleteBranch(j, x, history);
+  void _l_jx;
+  if (a_jl.size() !== a_jx.size()) return invalid();           // guard 1: j-l matches j-x
+  const [history_ik] = MergeBranches(i, j, k, history_j);
+  const nameForM = history.nodeName.nodeToName.get(m);
+  const [phi_lm, phi_mn, h_m, logProbMid] = SampleMidpoint(rng, l, m, n, history_ik, sampledPaths.get(l, n)!, l_lm, params, nameForM);
+  const a_lm = StatePathToPairAlign(new TKF92JointPairHMM(params, l_lm), phi_lm);
+  const a_mj = a_jl.compose(a_lm).transpose();
+  if (a_mj.size() !== a_jx.size()) return invalid();           // guard 2: m-j matches j-x
+  const a_mx = a_mj.compose(a_jx);
+  const h_prime = AddBranch(m, x, h_m, history_x, l_mx, a_mx);
+  const phi_ik = ComposeSmideStatePaths(sampledPaths.get(i, j)!, sampledPaths.get(j, k)!);
+  const log_h2 = logSampledMidpointPathProb(i, j, k, history, phi_ik, sampledPaths.get(i, j)!, sampledPaths.get(j, k)!, params);
+  const tempTreePrime = new Set<BranchKey>([makeBranchKey(l, m), makeBranchKey(m, n), makeBranchKey(i, k)]);
+  const proposedPaths = new BranchPaths();
+  proposedPaths.set(l, m, phi_lm); proposedPaths.set(m, n, phi_mn); proposedPaths.set(i, k, phi_ik);
+  const logProbSampledPathsPrime = logSampledPathsProb(tempTreePrime, l, h_prime, proposedPaths, params);
+  const logTarget = makeTKFLogLikelihood(params);
+  const logLHPrime = await logTarget(h_prime);
+  const logLHistory = await logTarget(history);
+  const valid = Number.isFinite(logProbMid) && Number.isFinite(logProbSampledPaths);
+  const lenLn = history.branchLength.get(makeBranchKey(l, n))!;
+  const lenIk = history.branchLength.get(makeBranchKey(i, j))! + history.branchLength.get(makeBranchKey(j, k))!;
+  return {
+    h_prime, logProbSampledPaths, logProbSplit: logProbMid,
+    logProbSampledPathsPrime, logProbSplitPrime: log_h2,
+    logLHPrime, logLHistory, valid,
+    logProbMidFwd: logProbMid, logProbAlignFwd: 0, logProbMidRev: log_h2, logProbAlignRev: 0,
+    destLiftSum: logProbSampledPathsPrime, srcLiftSum: logProbSampledPaths,
+    lenLn, lenIk,
+  };
+}
+
 export async function PruneGraftAlign(
   rng: RandomNumberGenerator,
   i: Node, j: Node, x: Node,

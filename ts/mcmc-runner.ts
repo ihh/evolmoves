@@ -360,6 +360,7 @@ import {
     AlignSubtree,
     PruneGraftAlign,
     pruneGraftAlignForward,
+    pruneGraftForward,
     PruneGraft,
     SampleSubtree,
     SamplePaths,
@@ -2532,6 +2533,143 @@ export async function spraPendantMTMMove(
     // 5. MTM accept A = min(1, ΣW/ΣW̃).
     const logA = logZF - logZR;
     if (Number.isNaN(logA)) throw new Error('spraPendantMTMMove produced NaN acceptance ratio.');
+    if (Math.log(rng()) < logA) {
+        return {
+            h_prime: hPrime, accepted: true, proposed: hPrime, logHR: logA,
+            proposedExtra: withBranchLengthSlot(emptyExtraState(), emptyExtraState(), hPrime),
+        };
+    }
+    return { h_prime: history, accepted: false, proposed: hPrime, logHR: logA };
+}
+
+/** Pendant-length policy for {@link reattachMTM}: inherit ℓ_jx (q degenerate, no
+ *  Hastings term) or resample ℓ_mx ∼ Exp(rate). */
+export type PendantPolicy = 'inherited' | { rate: number };
+
+/** Options for {@link reattachMTM} — the unified reattachment move
+ *  (\secref{prunegraftalign}: \pgmtm/\pgamtm).  `attach='uniform'` only for now;
+ *  reach-d / nearest-neighbour and the non-realigning (\pgmtm) path follow. */
+export interface ReattachOpts {
+    realign: boolean;              // true ⇒ \pgamtm (w_z weight); false ⇒ \pgmtm (pending)
+    K: number;                     // length-tuple tries on the one target branch
+    pendant: PendantPolicy;
+    attach: 'uniform';             // reachD / nn pending
+}
+
+/** `reattachMTM` — the unified single-target × K-try reattachment MTM
+ *  (\secref{prunegraftalign}).  `realign=true` is \pgamtm scored by the
+ *  augmented-target **w_z** weight (DB-validated, `_stat_db_pga_mtm_wz`):
+ *    log W      = (logLHPrime − logProbAlignFwd) + prior(H')
+ *               + destLiftSum + log ℓ_ln − logProbMidFwd − log q(ℓ_mx)
+ *    log W_home = (logLHistory − logProbAlignRev) + prior(H)
+ *               + srcLiftSum + log ℓ_ik − logProbMidRev − log q(ℓ_jx)
+ *  i.e. {@link spraPendantMTMMove}'s exact MTM structure with the (★) weight
+ *  (logLHPrime − p₂ − h₁) replaced by the w_z augmented-target form (the pendant
+ *  marginalised via the keystone, the destination path-lifts carried as target
+ *  factors).  `q` degenerate ⇒ inherited pendant ⇒ the q terms drop.  Attachment
+ *  (prune + uniform target) is symmetric forward/reverse, no Hastings term. */
+export async function reattachMTM(
+    rng: RandomNumberGenerator,
+    history: History,
+    params: TKF92Params,
+    bandWidth: Integer,
+    priorLogProb: (h: History) => Real,
+    maxProposalSeqLen: number,
+    opts: ReattachOpts,
+): Promise<MoveOutcome> {
+    if (opts.attach !== 'uniform') throw new Error(`reattachMTM: attach='${opts.attach}' not yet implemented.`);
+    const K = Math.max(1, Math.floor(opts.K));
+    const pend = opts.pendant;
+    const drawMx = (): number => pend === 'inherited' ? NaN : expProposalSample(rng, pend.rate);
+    const logQ = (ell: number): number => pend === 'inherited' ? 0 : expProposalLogDensity(ell, pend.rate);
+
+    const att = proposeAttachmentPoint(rng, history, false);
+    if (att === null) return { h_prime: history, accepted: false };
+    const { i, j, x, k, l, n, targetBranch } = att;
+    const l_ln = history.branchLength.get(targetBranch)!;
+    const l_jx = history.branchLength.get(makeBranchKey(j, x))!;
+
+    // Per-candidate forward dispatched on realign: \pgamtm realigns
+    // (pruneGraftAlignForward, w_z marginal); \pgmtm carries the alignment through
+    // (pruneGraftForward, plain target).  Both return a PGAForwardBreakdown whose
+    // w_z pieces wzFwd/wzHome consume identically (\pgmtm sets logProbAlign*=0).
+    const forward = (h: History, ii: Node, ll: Node, nn: Node, llm: Real, lmx: Real): Promise<PGAForwardBreakdown> =>
+        opts.realign
+            ? pruneGraftAlignForward(rng, ii, j, x, ll, nn, h, llm, lmx, bandWidth, params, maxProposalSeqLen)
+            : pruneGraftForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen);
+
+    const wzFwd = (bd: PGAForwardBreakdown, ell_mx: number): Real => {
+        const w = (bd.logLHPrime - bd.logProbAlignFwd) + priorLogProb(bd.h_prime)
+            + bd.destLiftSum + Math.log(bd.lenLn) - bd.logProbMidFwd - logQ(ell_mx);
+        return Number.isFinite(w) ? w : -Infinity;
+    };
+
+    // Forward: K trials (offset u, pendant ℓ_mx) grafting x onto (l,n).
+    const fwd: { logW: Real; bd: PGAForwardBreakdown | null }[] = [];
+    for (let t = 0; t < K; t++) {
+        const l_lm = rng() * l_ln;
+        const l_mx = pend === 'inherited' ? l_jx : drawMx();
+        let bd: PGAForwardBreakdown;
+        try {
+            bd = await forward(history, i, l, n, l_lm, l_mx);
+        } catch (e) {
+            if (e instanceof NoTracebackPathError) { fwd.push({ logW: -Infinity, bd: null }); continue; }
+            throw e;
+        }
+        const ok = bd.valid && isValidHistory(bd.h_prime);
+        fwd.push({ logW: ok ? wzFwd(bd, l_mx) : -Infinity, bd });
+    }
+    const logWs = fwd.map(f => f.logW);
+    const logZF = logSumExp(logWs);
+    if (!Number.isFinite(logZF)) return { h_prime: history, accepted: false };
+
+    // Select k* ∝ W.
+    const targetSel = Math.log(rng()) + logZF;
+    let acc = -Infinity, starIdx = -1;
+    for (let t = 0; t < fwd.length; t++) {
+        acc = logSumExp([acc, logWs[t]]);
+        if (acc >= targetSel) { starIdx = t; break; }
+    }
+    if (starIdx < 0) starIdx = fwd.length - 1;
+    const star = fwd[starIdx];
+    if (star.bd === null || !star.bd.valid) return { h_prime: history, accepted: false };
+    const hPrime = star.bd.h_prime;
+    if (!isValidHistory(hPrime)) return { h_prime: history, accepted: false };
+
+    // Reference set at H': home stratum (present H via the selected move's reverse
+    // pieces, w_z home weight) + (K−1) fresh reverse trials grafting x onto (i,k).
+    const logWtildeHome = (star.bd.logLHistory - star.bd.logProbAlignRev) + priorLogProb(history)
+        + star.bd.srcLiftSum + Math.log(star.bd.lenIk) - star.bd.logProbMidRev - logQ(l_jx);
+    const refWs: Real[] = [Number.isFinite(logWtildeHome) ? logWtildeHome : -Infinity];
+
+    const ikKey = makeBranchKey(i, k);
+    const l_ik = hPrime.branchLength.get(ikKey);
+    if (l_ik === undefined) throw new Error(`reattachMTM: merged branch ${ikKey} absent in H'.`);
+    const neighboursR: Node[] = [];
+    for (const bk of hPrime.tree) {
+        const [a, b] = parseBranch(bk);
+        if (a === j) neighboursR.push(b); else if (b === j) neighboursR.push(a);
+    }
+    const orientedR = orientGibbsTarget(hPrime.tree, j, x, neighboursR, ikKey);
+    if (orientedR === null) throw new Error(`reattachMTM: cannot orient reverse target ${ikKey} at H'.`);
+    for (let t = 0; t < K - 1; t++) {
+        const l_im = rng() * l_ik;
+        const l_mx = pend === 'inherited' ? l_jx : drawMx();
+        let bdR: PGAForwardBreakdown;
+        try {
+            bdR = await forward(hPrime, orientedR.i, orientedR.l, orientedR.n, l_im, l_mx);
+        } catch (e) {
+            if (e instanceof NoTracebackPathError) { refWs.push(-Infinity); continue; }
+            throw e;
+        }
+        const ok = bdR.valid && isValidHistory(bdR.h_prime);
+        refWs.push(ok ? wzFwd(bdR, l_mx) : -Infinity);
+    }
+    const logZR = logSumExp(refWs);
+    if (!Number.isFinite(logZR)) return { h_prime: history, accepted: false, proposed: hPrime };
+
+    const logA = logZF - logZR;
+    if (Number.isNaN(logA)) throw new Error('reattachMTM produced NaN acceptance ratio.');
     if (Math.log(rng()) < logA) {
         return {
             h_prime: hPrime, accepted: true, proposed: hPrime, logHR: logA,
