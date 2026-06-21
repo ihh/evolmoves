@@ -511,8 +511,21 @@ export function likelihoodWeightedAttachmentProposal(
     // the \prunegraft (no-realign) regraft of x onto (l,n) in `base`.
     // The bali-phy edge score (carried-homology substitution likelihood): delegated to
     // the shared `scoreCarriedEdge` so the Mode-2 dated slide reuses the identical scorer.
-    const scoreAll = (base: History, jj: Node, xx: Node, cands: OrientedCandidate[]): Promise<Real[]> =>
-        Promise.all(cands.map(c => scoreCarriedEdge(params, beta, base, jj, xx, c.i, c.l, c.n, c.targetBranch)));
+    const scoreAll = async (base: History, jj: Node, xx: Node, cands: OrientedCandidate[]): Promise<Real[]> => {
+        // Optimized batch path (#127): build the carried-CLV scorer once and amortise the
+        // Felsenstein DP across all candidates (up-down directional CLV over the contracted
+        // tree + pre-peeled X), bit-parity with the per-edge `scoreCarriedEdge`.  Falls back
+        // to the per-edge scorer if the batch build fails structurally (e.g. j not degree-3).
+        try {
+            const scorer = makeCarriedCLVScorer(base, jj, xx, params);
+            return cands.map(c => {
+                const s = scorer.scoreEdge(c.l, c.n);
+                return Number.isFinite(s) ? beta * s : -Infinity;
+            });
+        } catch {
+            return Promise.all(cands.map(c => scoreCarriedEdge(params, beta, base, jj, xx, c.i, c.l, c.n, c.targetBranch)));
+        }
+    };
 
     return {
         async sample(rng, history, nniOnly) {
@@ -575,6 +588,7 @@ import {
 } from './mcmc';
 import type { AlignSubtreeBreakdown, PGAForwardBreakdown } from './mcmc';
 import { makePeeledLogSub } from './felsenstein';
+import { makeCarriedCLVScorer } from './carried-clv';
 import {
     LogTargetTerm, ChainState, StateSlot, Operator,
     chainStateFromHistory, sumTermLogProbs, applyHistoryProposedHooks,
