@@ -21,11 +21,16 @@ attachment sub-proposals as `\paragraph{}`s: **Uniform**, **Distance-weighted (r
 A proposal $\proposal_L$ that draws the {\em one} target branch $(l,n)$ in proportion to
 the {\em substitution} likelihood of regrafting the subtree there with the {\em current
 homology carried}, after \cite{RedelingsSuchard2005,RedelingsSuchard2006}.  For the prune
-$(j,x)$ and each contracted-tree candidate $c=(l,n)$: form the transitive pendant alignment
-$\pwalign_{xl}$ by composing the pairwise alignments along the tree path
-$x\!\to\!\cdots\!\to\!l$ (equivalently, the projection of the current $\msa$ onto
-$\{x,l\}$); place the attachment node $m$ at the midpoint of $(l,n)$ with carried pendant
-$\pwalign_{mx}=\pwalign_{xl}$; and score
+$(j,x)$ and each contracted-tree candidate $c=(l,n)$, let
+$e$ be the {\em near} endpoint (the one of $\{l,n\}$ on $x$'s side when the edge is cut ---
+equivalently the first reached walking out from $x$; the candidate's $l/n$ labelling cannot
+be trusted, as the near endpoint is $n$ when $(l,n)$ lies on the path toward the root) and
+$f$ the far one.  Place the attachment node $m$ at the {\em geometric midpoint}
+($\ell_{em}=\ell_{mf}=\tfrac12\ell_{ef}$), carry $x$'s matches to the near endpoint through
+to $m$ --- $m$ duplicates $e$ (an all-match stub $\pwalign_{em}$), so the pendant
+$\pwalign_{mx}=\pwalign_{xe}$ is the transitive homology of $x$ to $e$ (the projection of
+the current $\msa$ onto $\{x,e\}$) and the far endpoint keeps $\pwalign_{mf}=\pwalign_{ef}$
+--- and score
 \[
   s(c)\;=\;\beta\,\log L_{\mathrm{sub}}\bigl(\history_c\bigr),
 \]
@@ -33,7 +38,7 @@ where $\history_c$ is that carried-homology regraft, $L_{\mathrm{sub}}$ is the s
 (Felsenstein) factor of the likelihood {\em only} (the indel attribution does not enter the
 selection), and $\beta>0$ is an inverse-temperature.  The edge is drawn
 $\proposal_L(c)=e^{s(c)}/\sum_{c'}e^{s(c')}$.  Composing pairwise alignments is a
-{\em relational} composition --- always defined --- so $\pwalign_{xl}$ and hence $s(c)$
+{\em relational} composition --- always defined --- so $\pwalign_{xe}$ and hence $s(c)$
 exist for {\em every} candidate; in particular {\em no reversibility/size guard is
 applied}: \prunegraft\ refuses a carried slide unless it is exactly reversible (the correct
 invariant for the {\em move}), but a {\em proposal} requires the score only to be
@@ -46,11 +51,7 @@ not cancel and the full importance-selection ratio is restored:
 \]
 the forward sum over $\history$'s candidates around $(j,x)$ and the reverse sum over
 $\history'$'s candidates around $(m\!=\!j,x)$, the reverse target being the merged $(i,k)$
-edge.  The carried-homology score is a {\em free} choice for detailed balance --- any
-deterministic per-candidate score yields a valid proposal; the choice only affects how
-sharply mass concentrates --- so it is computed deterministically (a fixed per-candidate
-pseudo-random stream and fixed midpoint-offset / inherited-pendant lengths) to make the
-sampling density and the Hastings normalisers agree exactly.  \pgamtm\ under $\proposal_L$
+edge.  \pgamtm\ under $\proposal_L$
 is the likelihood-guided \reattachmtm: the policy supplies only the {\em topology}
 selection, exactly as bali-phy scores every attachment edge by the carried substitution
 likelihood and then runs a single constrained alignment DP at the chosen edge --- here the
@@ -80,12 +81,16 @@ weight are unchanged, so detailed balance is preserved by construction.
 
 ## 4. TypeScript that implements it
 
-- `ts/mcmc.ts`: **`pruneGraftCarriedLogSub`** — `pruneGraftForward`'s surgery with the two
-  alignment-size guards removed, returning the **substitution** log-likelihood
-  (`makeTKFLogLikelihoodComponents(...).logSub`) of the carried-homology regraft. The
-  carried pendant `a_mx = a_mj ∘ a_jx` is exactly the transitive `a_xl` through the fixed
-  columns. Validated finite for **360/360** `move_0` candidates (vs `pruneGraftForward`
-  `0/360`, which the guards refuse).
+- `ts/mcmc.ts`: **`buildCarriedHPrime`** — the **deterministic** carried regraft (NO rng):
+  near endpoint `e` via `nearFarEndpoints` (reachability from `x` with `(l,n)` cut); `m`
+  reinserted via `SplitBranch(e,m,f)` at the geometric midpoint with an all-match stub
+  `a_em` (m duplicates e) and `a_mf = a_ef`; then `AddBranch(m,x)` with `a_mx = a_xe =
+  GetPair(msa,e,x)`. **`pruneGraftCarriedLogSub`** returns
+  `makeTKFLogLikelihoodComponents(buildCarriedHPrime(...).h_prime).logSub`. No alignment-size
+  guard (the guard is the correct invariant for the \prunegraft MOVE, not a proposal score).
+  - *History:* the first cut used `pruneGraftForward`'s surgery and **sampled** the regraft
+    (`SamplePaths` + `SampleMidpoint`), which put an rng inside the proposal — a deviation
+    from the spec, removed in the determinism pass (#129).
 - `ts/mcmc-runner.ts`: `likelihoodWeightedAttachmentProposal(params, beta)` (the
   `AttachmentProposal` with the `sample` / `logHRContribution` above, scoring via
   `pruneGraftCarriedLogSub`); `LikelihoodWeightConfig`; the `AttachmentProposal` methods
@@ -130,7 +135,11 @@ weight are unchanged, so detailed balance is preserved by construction.
   n=4, gap-free DNA, differential vs the DB-validated `reattachAttach='uniform'` arm) shows
   the likelihood selection-Hastings converges to the EXACT topology posterior with no
   detectable bias: TV ∈ {0.010, 0.040, 0.056} across seeds, bracketing uniform's 0.058 at
-  the MC/mixing floor, with `mcmcP ≈ exactP`.
+  the MC/mixing floor, with `mcmcP ≈ exactP`.  **Re-confirmed for the deterministic (#129,
+  no-rng) scorer:** `reattachLik` TV {0.0360, 0.0399} sits within the `reattachUniform`
+  control band {0.0380, 0.0552} (`doc/findings/carried-attachment-determinism.md`).  The
+  deterministic and sampled scorers also give **identical BB12029 acceptance** at the β=0.1
+  peak (33.3%), so removing the rng cost nothing — the sampling was not a hidden benefit.
 
 - **Mode-2 (dated time-valid slide) — PORTED + DB-regression DONE (#126).** The shared
   selection core (`scoreCarriedEdge` / `pickProportionalLog` / `selectionLogQ`) is reused

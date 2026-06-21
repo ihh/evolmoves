@@ -2042,65 +2042,95 @@ export async function pruneGraftForward(
 }
 
 /**
- * Carried-homology regraft SUBSTITUTION score, for a likelihood-guided attachment
- * PROPOSAL (\secref{attachpolicy}).  Identical surgery to {@link pruneGraftForward}
- * but with the alignment-size GUARDS removed: those guards make \prunegraft refuse a
- * regraft whose carried alignment-slide is not exactly reversible — the right
- * invariant for the MOVE, but irrelevant for a proposal score.  The carried pendant
- * `a_mx = a_mj ∘ a_jx` is exactly the transitive homology of `x` to the new
- * attachment node `m` through the fixed MSA columns (i.e. composing the pairwise
- * alignments along the path `x→…→l`; `PairwiseAlignment.compose` is a relational
- * composition — always defined, never refuses).  Returns the SUBSTITUTION
- * log-likelihood of the resulting history (bali-phy's `heated_likelihood` with
- * `preserve_homology`), or −∞ if the regraft cannot be built.  Deterministic in
- * `rng` (the caller seeds it per candidate so the selection density at sample time
- * and the Hastings normalisers agree exactly).
+ * Near endpoint of candidate edge `(l,n)` for a prune of `x`: the endpoint on `x`'s
+ * side when `(l,n)` is cut — equivalently the one reached FIRST walking out from `x`
+ * (the shorter of the two `x→·` paths, since `l` and `n` differ by exactly the
+ * `(l,n)` edge).  Returns `[near, far]`.  The candidate's `l`/`n` labelling cannot be
+ * trusted: when `(l,n)` lies on the path from the prune toward the root, `n` is the
+ * near one.
  */
+function nearFarEndpoints(tree: Tree, x: Node, l: Node, n: Node): [Node, Node] {
+  const blocked = makeBranchKey(l, n);
+  const seen = new Set<Node>([x]);
+  const stack: Node[] = [x];
+  while (stack.length) {
+    const v = stack.pop()!;
+    for (const bk of tree) {
+      if (bk === blocked) continue;                 // never cross the (l,n) edge
+      const [a, b] = parseBranch(bk);
+      let w = -1;
+      if (a === v) w = b; else if (b === v) w = a; else continue;
+      if (w === l) return [l, n];
+      if (w === n) return [n, l];
+      if (!seen.has(w)) { seen.add(w); stack.push(w); }
+    }
+  }
+  return [l, n];                                     // fallback (x disconnected — shouldn't happen)
+}
+
 /**
  * Construct the carried-homology regraft history `h'` for pruning `(j,x)` and
- * reattaching `x` at the midpoint `m` of edge `(l,n)`, with the pendant alignment
- * carried (the transitive `a_xl`).  Shared by {@link pruneGraftCarriedLogSub}
- * (the reference scorer) and the optimized {@link makeCarriedCLVScorer} so both
- * peel the IDENTICAL history.  Returns the regraft plus the intermediate pieces
- * the optimized scorer reuses (`history_ik` = contracted tree T′, `history_x` =
- * pendant subtree X, `m` = attachment node id).  `null` if the surgery is
- * impossible (no sibling `k`).
+ * reattaching `x` at the MIDPOINT `m` of edge `(l,n)` — the deterministic
+ * attachment-score construction (\secref{attachpolicy}).  No RNG: the proposal
+ * distribution must not contain one.
+ *
+ * `m` sits at the geometric midpoint (`ℓ_em = ℓ_mf = ½ℓ_ef`, `f` the far endpoint),
+ * and `x`'s matches CARRY THROUGH the NEAR endpoint `e` to `m`: `m` duplicates `e`
+ * (all-match `a_em`), so the pendant `a_mx = a_xe` is the transitive homology of `x`
+ * to `e` (its matches to the nearest endpoint, with the final `e→m` stub all-match),
+ * and the far endpoint keeps `a_mf = a_ef`.  `a_xe` is a projection of the current
+ * MSA onto `{x,e}` — always defined, no reversibility/size guard (that guard is the
+ * correct invariant for the \prunegraft MOVE, not for a proposal score).
+ *
+ * Shared by {@link pruneGraftCarriedLogSub} (the reference scorer) and the optimized
+ * {@link makeCarriedCLVScorer} so both peel the IDENTICAL history.  Returns the
+ * regraft plus the pieces the optimized scorer reuses (`history_ik` = contracted
+ * tree T′, `history_x` = pendant subtree X, `m` = attachment node id), or `null` if
+ * the surgery is impossible (no sibling `k`, or the edge has no length).
  */
 export function buildCarriedHPrime(
-  rng: RandomNumberGenerator,
   i: Node, j: Node, x: Node, l: Node, n: Node,
-  history: History, l_lm: BranchLength, l_mx: BranchLength,
-  params: TKF92Params,
+  history: History, l_em: BranchLength, l_mx: BranchLength,
 ): { h_prime: History, history_ik: History, history_x: History, m: Node } | null {
   const { tree } = history;
   const k = Children(j, tree, i).find((c) => c !== x);
   if (k === undefined) return null;
+  const l_ef = history.branchLength.get(makeBranchKey(l, n));
+  if (l_ef === undefined) return null;
   const m = j;
+  const [e, f] = nearFarEndpoints(tree, x, l, n);    // carry x's matches through the NEAR endpoint e
   const msa = BuildMSA(history);
-  const a_jl = GetPair(msa, j, l);
-  const tempTree = new Set<BranchKey>([makeBranchKey(i, j), makeBranchKey(j, k), makeBranchKey(l, n)]);
-  const [sampledPaths] = SamplePaths(rng, tempTree, i, history, params);
-  const [history_j, history_x, , a_jx] = DeleteBranch(j, x, history);
-  // NO `a_jl.size()===a_jx.size()` / `a_mj.size()===a_jx.size()` guards: a proposal
-  // score does not need the carried slide to be reversible, only well-defined.
+  const a_ex = GetPair(msa, e, x);                   // m → x   (m duplicates e)
+  const a_ef = GetPair(msa, e, f);                   // m → f
+  const seqLen_e = history.seqLen.get(e) ?? 0;
+  const idPairs: [number, number][] = [];
+  for (let p = 0; p < seqLen_e; p++) idPairs.push([p, p]);
+  const a_em = new PairwiseAlignment(idPairs, seqLen_e, seqLen_e);   // e → m all-match (the final stub)
+  const [history_j, history_x] = DeleteBranch(j, x, history);
   const [history_ik] = MergeBranches(i, j, k, history_j);
   const nameForM = history.nodeName.nodeToName.get(m);
-  const [phi_lm, , h_m] = SampleMidpoint(rng, l, m, n, history_ik, sampledPaths.get(l, n)!, l_lm, params, nameForM);
-  const a_lm = StatePathToPairAlign(new TKF92JointPairHMM(params, l_lm), phi_lm);
-  const a_mj = a_jl.compose(a_lm).transpose();
-  const a_mx = a_mj.compose(a_jx);                  // transitive a_xl pendant; never refuses
-  const h_prime = AddBranch(m, x, h_m, history_x, l_mx, a_mx);
+  // geometric midpoint: t_em = l_em (= ½ℓ_ef passed in), t_mf = ℓ_ef − l_em.
+  const h_m = SplitBranch(e, m, f, history_ik, l_em, l_ef - l_em, seqLen_e, a_em, a_ef, nameForM);
+  const h_prime = AddBranch(m, x, h_m, history_x, l_mx, a_ex);
   return { h_prime, history_ik, history_x, m };
 }
 
+/**
+ * Carried-homology regraft SUBSTITUTION score for the likelihood-weighted attachment
+ * proposal (\secref{attachpolicy}): the substitution (Felsenstein) log-likelihood of
+ * the deterministic carried regraft {@link buildCarriedHPrime} (bali-phy's
+ * `heated_likelihood` with `preserve_homology`), or −∞ if it cannot be built.  A pure
+ * deterministic function of `(i,j,x,l,n,history,…)` — NO rng — so the selection
+ * density at sample time and the Hastings normalisers recomputed at accept time are
+ * the same arithmetic on the same inputs and agree exactly.
+ */
 export async function pruneGraftCarriedLogSub(
-  rng: RandomNumberGenerator,
   i: Node, j: Node, x: Node, l: Node, n: Node,
-  history: History, l_lm: BranchLength, l_mx: BranchLength,
+  history: History, l_em: BranchLength, l_mx: BranchLength,
   params: TKF92Params,
 ): Promise<Real> {
   try {
-    const built = buildCarriedHPrime(rng, i, j, x, l, n, history, l_lm, l_mx, params);
+    const built = buildCarriedHPrime(i, j, x, l, n, history, l_em, l_mx);
     if (built === null) return -Infinity;
     const { logSub } = makeTKFLogLikelihoodComponents(params)(built.h_prime);
     return Number.isFinite(logSub) ? logSub : -Infinity;

@@ -57,17 +57,9 @@ import {
 } from './felsenstein';
 import { RateMatrix } from './submat';
 import { buildCarriedHPrime } from './mcmc';
-import { seededRNG } from './rng';
 import * as math from 'mathjs';
 
 const NEG = -Infinity;
-/** Per-(prune,edge) seed — IDENTICAL to `scoreCarriedEdge` in mcmc-runner.ts — so the
- *  sampled paths (hence the carried score) match the reference scorer exactly, making
- *  this an exact drop-in.  (`buildCarriedHPrime` resamples the l–n path via SamplePaths,
- *  so the score is deterministic in the seed but not seed-free.) */
-function carriedSeed(i: Node, j: Node, x: Node, l: Node, n: Node): number {
-  return ((((i * 73856093) ^ (j * 19349663) ^ (x * 83492791) ^ (l * 2654435) ^ (n * 40503)) >>> 0) || 1);
-}
 
 /** Elementwise log of exp(Q·len) as a plain number[][] (log P(from→to) = [from][to]). */
 function logExpMatrix(sub: RateMatrix, len: number): number[][] {
@@ -150,7 +142,7 @@ export function makeCarriedCLVScorer(
     const lnKey = makeBranchKey(l, n);
     const l_ln = base.branchLength.get(lnKey);
     if (l_ln === undefined) return NEG;
-    const built = buildCarriedHPrime(seededRNG(carriedSeed(iAnchor, j, x, l, n)), iAnchor, j, x, l, n, base, 0.5 * l_ln, l_jx, params);
+    const built = buildCarriedHPrime(iAnchor, j, x, l, n, base, 0.5 * l_ln, l_jx);
     if (built === null) return NEG;
     const hp = built.h_prime;
     let half = halfCache.get(l_ln);
