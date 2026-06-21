@@ -33,8 +33,11 @@ export MAMBA_ROOT_PREFIX=${MAMBA_ROOT_PREFIX:-$HOME/baliphy/mamba}
 MM="$MAMBA run -n baliphy"
 CLI="node_modules/.bin/tsx ts/cli/evolmoves.ts"
 # Default EvolMoves mix: full band, alignment Gibbs + the realign-marginal
-# topology movers we are benchmarking (gibbsSPR + reach-3 slicedSlideNodeAlign).
-EM_MOVES=${EM_MOVES:---weight-align 2 --weight-branch 3 --weight-node 1 --weight-spra 1 --weight-nnia 1 --weight-nni 0 --weight-gibbs-spr 3 --weight-sliced-slide-node-align 3 --slide-reach 3 --weight-scale 1 --weight-slide 2}
+# topology movers we are benchmarking — reattach-MTM (SPRA + K-try pendant
+# resample) and the reach-3 SlideNodeAlign — plus the peeled SliceBranch length
+# sampler.  (gibbsSPR + slicedSlideNodeAlign were folded into reattachMTM /
+# SlideNodeAlign in the reattach-MTM refactor and their CLI flags removed.)
+EM_MOVES=${EM_MOVES:---weight-align 2 --weight-branch 3 --weight-node 1 --weight-spra 1 --weight-nnia 1 --weight-nni 0 --weight-spra-pendant-mtm 3 --weight-slide-node-align 3 --slide-reach 3 --weight-scale 1 --weight-slide 2 --weight-slice-branch 2}
 
 mkdir -p "$OUT"
 IN="$DATA/in/$FAMILY"
@@ -43,7 +46,7 @@ NSEQ=$(grep -c '>' "$IN")
 echo "### baliphy-bench: $FAMILY ($NSEQ seqs), ${WALL}s/sampler, model LG08 ###"
 
 # --- EvolMoves -------------------------------------------------------------
-echo "[EvolMoves] init warm-start + mcmc (full band, gibbsSPR + slicedSlideNodeAlign)..."
+echo "[EvolMoves] init warm-start + mcmc (full band, reattach-MTM + SlideNodeAlign + SliceBranch)..."
 EVOLMOVES_DISABLE_WGSL=1 timeout $((WALL+60)) $CLI init -i "$IN" -m "$MODEL" -o "$OUT/em.warm.stk" -q > "$OUT/em.init.log" 2>&1
 t0=$(date +%s)
 EVOLMOVES_DISABLE_WGSL=1 $CLI mcmc -i "$OUT/em.warm.stk" -m "$MODEL" \
