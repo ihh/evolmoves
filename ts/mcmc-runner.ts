@@ -2753,20 +2753,24 @@ export async function runMCMC(
                 currentExtra, terms,
             );
         } else if (moveType === 'timeValidSlideMtm') {
-            // Mode-2 time-valid subtree-slide, MULTIPLE-TRY — gibbsSPR-in-Mode-2 over
-            // the time-valid attachment edges, selecting (age, rates) ∝ realign-
-            // marginal weight (\secref{timevalidspr}, #111).  `uclnHyper` is the
-            // created-rate marginal (validated present above when wTVSM > 0).
-            outcome = await tryTimeValidSlideMTM(
-                rng, current, iterParams, config.bandWidth, terms, currentExtra, uclnHyper!, proposalSeqCap, slideReach,
+            // Mode-2 time-valid subtree-slide, reach-d MULTIPLE-TRY, routed through the
+            // unified reattachMTM (\secref{timingwrapper}, dated wrapper, scheme iii): K
+            // age+rate tries on ONE B_valid target edge, |B_valid| count selection.
+            // `uclnHyper` is the created-rate marginal (validated present above when wTVSM > 0).
+            outcome = await reattachMTM(
+                rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
+                { realign: true, K: pendantTries, pendant: 'inherited', attach: 'uniform',
+                  dated: { ucln: uclnHyper!, reach: slideReach } },
+                currentExtra, terms,
             );
         } else if (moveType === 'timeValidSlide') {
-            // Mode-2 SINGLE-TRY time-valid subtree-slide — ONE realignment DP at one
-            // drawn time-valid edge, single-MH accept (the bali-phy-shaped move);
-            // lengths/rates are optimised by the cheap time/rate slice moves, not by
-            // re-DPing per candidate (\secref{timevalidspr}).
-            outcome = await tryTimeValidSlideMove(
-                rng, current, iterParams, config.bandWidth, terms, currentExtra, uclnHyper!, proposalSeqCap,
+            // Mode-2 SINGLE-TRY time-valid subtree-slide (K=1, full B_valid), routed
+            // through reattachMTM-dated (\secref{timingwrapper}).
+            outcome = await reattachMTM(
+                rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
+                { realign: true, K: 1, pendant: 'inherited', attach: 'uniform',
+                  dated: { ucln: uclnHyper!, reach: Infinity } },
+                currentExtra, terms,
             );
         } else if (moveType === 'nniAlign') {
             // Stage 3: NNIA = \pgamtm under the symmetric nearest-neighbour-interchange
