@@ -1944,13 +1944,18 @@ export async function runMCMC(
     // in place — `selectMove` reads them through its closure, so updating the
     // scalars retunes the proposal mix with no other change.  When
     // `adaptMoveWeights` is false they are never reassigned ⇒ bit-identical.
-    let wAS = config.moveWeights.alignSubtree;
+    // EVERY weight reads with `?? 0`: an omitted weight is a disabled move, NOT
+    // an `undefined` that poisons `totalWeight` to NaN (which then routes every
+    // proposal to the fallback move — a silent footgun that masqueraded as a
+    // mixing failure).  alignSubtree/pruneGraftAlign/pruneGraft previously lacked
+    // the guard; all are uniform now.
+    let wAS = config.moveWeights.alignSubtree ?? 0;
     let wAB = config.moveWeights.alignBranch ?? 0;
     let wAN = config.moveWeights.alignNode ?? 0;
     let wABF = config.moveWeights.alignBranchFull ?? 0;
     let wANF = config.moveWeights.alignNodeFull ?? 0;
-    let wPGA = config.moveWeights.pruneGraftAlign;
-    let wPG = config.moveWeights.pruneGraft;
+    let wPGA = config.moveWeights.pruneGraftAlign ?? 0;
+    let wPG = config.moveWeights.pruneGraft ?? 0;
     let wNNIA = config.moveWeights.nniAlign ?? 0;
     let wNNI = config.moveWeights.nni ?? 0;
     let wTS = config.moveWeights.treeScale ?? 0;
@@ -2021,8 +2026,10 @@ export async function runMCMC(
     // rewritten weight scalars (the active-builtin total is held constant, so
     // this only ever drifts by float-rounding — recomputed defensively).
     let totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTS + wBS + wSB + wSN + wSNA + wSPM + wTVSM + wTVS + wTermOps;
-    if (totalWeight <= 0) {
-        throw new Error('runMCMC: at least one move weight must be > 0');
+    // `!(>0)` catches NaN (an explicit NaN weight) as well as ≤0, instead of the
+    // old `<= 0` which let NaN through to silently break move selection.
+    if (!(totalWeight > 0)) {
+        throw new Error(`runMCMC: total move weight must be a positive finite number (got ${totalWeight}); at least one move weight must be > 0 and none may be NaN`);
     }
     const logScaleBound = config.logScaleBound ?? 0.5;
 
@@ -2440,6 +2447,20 @@ export async function runMCMC(
             const err = e instanceof Error ? e : new Error(String(e));
             err.message = `[runMCMC iter ${iter} move ${moveType}] ${err.message}`;
             throw err;
+        }
+
+        // No-silent-reject invariant (central backstop to the dispatch catch
+        // above and the per-kernel NaN guards): a NaN logHR means some kernel
+        // evaluated `Math.log(rng()) < NaN` — always false — and SILENTLY
+        // rejected the move, biasing the chain.  Surface it loudly with iter+move
+        // context.  (`undefined` = a legitimate structural skip / cleanly-handled
+        // NoTracebackPathError reject; `-Infinity` = a genuine zero-density
+        // reject — both fine and must pass.)
+        if (outcome.logHR !== undefined && Number.isNaN(outcome.logHR)) {
+            throw new Error(
+                `[runMCMC iter ${iter} move ${moveType}] move produced NaN logHR — ` +
+                `it would have silently rejected (kernel bug). No exception may silently reject a move.`,
+            );
         }
 
         // Per-move wall-clock tally (sync-API trace parity).
