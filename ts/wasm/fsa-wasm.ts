@@ -713,6 +713,48 @@ export async function forwardBackwardLinearSpaceAuto(args: {
     return forwardBackwardLinearSpaceWasm(args);
 }
 
+/**
+ * Three-tier auto dispatcher for the pairwise Viterbi (most-probable alignment),
+ * analogous to {@link forwardBackwardLinearSpaceAuto}:
+ *   1. WGSL — the linear-space (Hirschberg) D&C on the GPU (f32 strips), unless
+ *      `EVOLMOVES_DISABLE_WGSL=1`.
+ *   2. WASM — the Rust port at f64 (full-matrix or linear-space per `opts`).
+ *   3. TS   — the pure-TS reference (via {@link pairViterbiWasm}'s fallback).
+ *
+ * Async because tier 1 is async.  Returns the same {@link ViterbiResult} shape
+ * regardless of tier; the GPU tier yields an optimal alignment at f32 strip
+ * precision (logJoint within ~1e-3 of f64).  Always emits the linear-space
+ * alignment on the GPU tier (the GPU kernel is the D&C strip pair).
+ */
+export async function pairViterbiAuto(
+    X: number[], Y: number[], params: PairHMMParams,
+    opts: { linearSpace?: boolean; budgetCells?: Real } = {},
+): Promise<ViterbiResult> {
+    const wgslDisabled = typeof process !== 'undefined'
+        && process.env && process.env.EVOLMOVES_DISABLE_WGSL === '1';
+    if (!wgslDisabled) {
+        try {
+            const [{ pairViterbiLinearSpaceWgsl }, { tryGetHost }] = await Promise.all([
+                import('../webgpu/dispatchers/fsa-viterbi'),
+                import('../webgpu/host'),
+            ]);
+            const host = await tryGetHost();
+            if (host) {
+                const budgetCells = opts.budgetCells === undefined || !isFinite(opts.budgetCells)
+                    ? undefined : opts.budgetCells;
+                const result = await pairViterbiLinearSpaceWgsl(X, Y, params, { budgetCells });
+                if (result) return result;
+            }
+        } catch (e) {
+            if (typeof process !== 'undefined' && process.env && process.env.EVOLMOVES_WEBGPU_DEBUG === '1') {
+                console.error('[fsa-wasm viterbi auto] WGSL path failed; falling back:', e);
+            }
+        }
+    }
+    // Tier 2 (WASM, sync) — internally falls back to tier 3 (TS).
+    return pairViterbiWasm(X, Y, params, opts);
+}
+
 // ============================================================================
 // Warm-start pipeline backends (Fitch + BioNJ + AMAP + distances + pair-FB).
 // ============================================================================
@@ -726,6 +768,10 @@ export const wasmFsaBackend: FSAPipelineBackend = {
     distancesFromMSA: distancesFromMSAWasm,
     bionj: bionjWasm,
     fitchPresence: fitchPresenceWasm,
+    // Warm-start Viterbi via the Rust/WASM port.  Use the linear-space
+    // (Hirschberg) kernel only when the full matrix would be large (≳1000²);
+    // below that, the full-matrix kernel is faster (no recursion overhead).
+    pairViterbi: (X, Y, params) => pairViterbiWasm(X, Y, params, { linearSpace: X.length * Y.length > 1_000_000 }),
 };
 
 /** Run the initial-alignment pipeline with WASM acceleration when available,

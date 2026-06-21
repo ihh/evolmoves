@@ -37,8 +37,9 @@ import {
 } from './amap';
 import { pairPosteriors as tsPairPosteriors, PairPosteriorsResult } from './pair_posteriors';
 import { selectPairs } from './pair_selection';
-import { viterbiSingleLinkageMSA } from './viterbi_sl';
+import { viterbiSingleLinkageMSA, ViterbiResult } from './viterbi_sl';
 import { profileNJMSA } from './profile_nj';
+import { PairHMMParams } from './pair_fb';
 import { distancesFromMSA as tsDistancesFromMSA, DistanceMatrix } from './distance';
 import { bionj as tsBionj, BioNJResult } from './bionj';
 import { fitchPresence as tsFitchPresence } from './fitch';
@@ -65,6 +66,9 @@ export interface FSAPipelineBackend {
   distancesFromMSA: typeof tsDistancesFromMSA;
   bionj: typeof tsBionj;
   fitchPresence: typeof tsFitchPresence;
+  /** Optional accelerated pairwise Viterbi for the `'viterbi-sl'` aligner.
+   *  `wasmFsaBackend` provides the Rust/WASM port; absent ⇒ the TS reference. */
+  pairViterbi?: (X: number[], Y: number[], params: PairHMMParams) => ViterbiResult;
 }
 
 export const defaultFsaBackend: FSAPipelineBackend = {
@@ -212,8 +216,10 @@ export function initialAlignmentPipeline(input: FSAPipelineInput): FSAPipelineOu
     const aligner = input.aligner ?? 'viterbi-sl';
     const { lambda, mu, r, Qsub, pi } = input.params;
     if (aligner === 'viterbi-sl' || aligner === 'profile-nj') {
-      // Alternative warm starts: same selected pairs, all-TS, → colAssignments/nCols.
-      const common = { sequences: input.sequences, pairs, lambda, mu, r, Qsub, pi, tauInit: input.tauInit, nNewtonIters: input.nNewtonIters };
+      // Alternative warm starts: same selected pairs → colAssignments/nCols.
+      // viterbi-sl uses the backend's accelerated Viterbi when present
+      // (`wasmFsaBackend.pairViterbi`), else the in-process TS reference.
+      const common = { sequences: input.sequences, pairs, lambda, mu, r, Qsub, pi, tauInit: input.tauInit, nNewtonIters: input.nNewtonIters, pairViterbiFn: backend.pairViterbi };
       const res = aligner === 'viterbi-sl' ? viterbiSingleLinkageMSA(common) : profileNJMSA(common);
       colAssignments = res.colAssignments;
       nCols = res.nCols;
