@@ -441,10 +441,12 @@ import {
     logSplitAndAlignProb,
     makeTKFLogLikelihood,
     makeTKFLogLikelihoodComponents,
+    computeLogIndel,
     TreeScaling,
     BranchSliding,
 } from './mcmc';
 import type { AlignSubtreeBreakdown, PGAForwardBreakdown } from './mcmc';
+import { makePeeledLogSub } from './felsenstein';
 import {
     LogTargetTerm, ChainState, StateSlot, Operator,
     chainStateFromHistory, sumTermLogProbs, applyHistoryProposedHooks,
@@ -1290,9 +1292,13 @@ function standardNormal(rng: RandomNumberGenerator): Real {
  * `\slicebranch` (\secref{slicesample}): univariate slice sampling of one
  * branch length (Gibbs; accepts with probability one).  Runs `sliceSample` on
  * `t = log ℓ_b` for a chosen branch `b`, with the Jacobian-folded full
- * conditional `g̃(t) = log π(H | ℓ_b = e^t) + t` — one (synchronous) likelihood
- * evaluation per slice step (`makeTKFLogLikelihoodComponents`, untempered
- * `logIndel + logSub`, plus the prior).
+ * conditional `g̃(t) = log π(H | ℓ_b = e^t) + t` evaluated per slice step from
+ * the untempered `logIndel + logSub` plus the prior.  Because only ℓ_b varies,
+ * the substitution side is PEELED to `b` (`makePeeledLogSub`): the two endpoint
+ * Felsenstein profiles are precomputed once and each evaluation re-scores only
+ * `b`'s columns (`O(cols·A²)` vs a full `O(M·N·A²)` pruning), bit-identical to
+ * the full re-score (~1e-13).  The indel side is the exact `computeLogIndel`
+ * (the per-branch gap saving is negligible against the substitution cost).
  *
  * Returns a Gibbs `MoveOutcome` (`accepted: true`, `logHR: 0`); the runner
  * adopts the new length via `proposedExtra`'s canonical branch-length slot.
@@ -1314,21 +1320,29 @@ export function sliceBranchMove(
     const ell0 = history.branchLength.get(bk);
     if (ell0 === undefined || !(ell0 > 0)) return { h_prime: history, accepted: false };
 
-    const components = makeTKFLogLikelihoodComponents(params);
     const withEll = (ell: number): History => {
         const newBL = new Map(history.branchLength);
         newBL.set(bk, ell);
         return { ...history, branchLength: newBL };
     };
+    // Peel the substitution likelihood to b = (bu,bv): `makeTKFLogLikelihoodComponents`
+    // roots every column at `GetTreeNodes(tree)[last]` and re-prunes the whole tree
+    // per length; since only ℓ_b varies, precompute the two endpoint profiles once
+    // (`makePeeledLogSub`) and re-score only b's columns per length, bit-identical to
+    // the full re-score (~1e-13).  Indel stays the exact untempered `computeLogIndel`.
+    const untempered: TKF92Params = { ...params, temperature: 1, temperatureSub: 1, temperatureIndel: 1 };
+    const nodes = Array.from(GetTreeNodes(history.tree));
+    const rootNode = nodes[nodes.length - 1];
+    const [bu, bv] = parseBranch(bk);
+    const peel = makePeeledLogSub(history, params.sub, bu, bv, rootNode);
     // g̃(t) = logL(H | ℓ_b = eᵗ) + log prior + t, with the +t Jacobian for the
     // log-length coordinate.  Non-positive / non-finite lengths score −∞.
     const gtilde = (t: number): number => {
         const ell = Math.exp(t);
         if (!(ell > 0) || !Number.isFinite(ell)) return -Infinity;
         const hT = withEll(ell);
-        const { logIndel, logSub } = components(hT);
-        const v = logIndel + logSub + priorLogProb(hT) + t;
-        return Number.isFinite(v) ? v : -Infinity;
+        const score = peel.evaluate(ell) + computeLogIndel(hT, untempered) + priorLogProb(hT) + t;
+        return Number.isFinite(score) ? score : -Infinity;
     };
 
     const tNew = sliceSample({ logDensity: gtilde }, Math.log(ell0), w, m, rng);
