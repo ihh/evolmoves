@@ -174,8 +174,10 @@ function viterbiForwardSubrect(c: ViterbiLinCtx, i0: number, j0: number, s0: num
 
 /** Base case: build the full subrect F, then walk the argmax predecessors from
  *  (i1,j1,s1) back to (i0,j0,s0).  Returns the state list s0 … (excluding s1).
- *  Deterministic (Viterbi); mirrors `smideBaseSubrectTraceback` with argmax. */
-function viterbiBaseSubrectTraceback(c: ViterbiLinCtx, i0: number, j0: number, s0: number, i1: number, j1: number, s1: number): number[] {
+ *  Deterministic (Viterbi); mirrors `smideBaseSubrectTraceback` with argmax.
+ *  Exported so the WebGPU dispatcher can delegate leaf strips to the same CPU
+ *  code path (the strips are on the GPU; the base case + crossing stay on CPU). */
+export function viterbiBaseSubrectTraceback(c: ViterbiLinCtx, i0: number, j0: number, s0: number, i1: number, j1: number, s1: number): number[] {
   const F = viterbiForwardSubrect(c, i0, j0, s0, i1, j1);
   const lt = c.logChi;
   const states: number[] = [];
@@ -238,8 +240,9 @@ function viterbiLinSpaceRec(c: ViterbiLinCtx, i0: number, j0: number, s0: number
 }
 
 /** Convert a state path (S, …, E) into the alignment columns of a
- *  {@link ViterbiResult} (0-indexed residues, forward order). */
-function statePathToColumns(path: number[]): PairCol[] {
+ *  {@link ViterbiResult} (0-indexed residues, forward order).  Exported for the
+ *  WebGPU dispatcher, which reconstructs the same column list from its path. */
+export function statePathToColumns(path: number[]): PairCol[] {
   const cols: PairCol[] = [];
   let ai = 0, bj = 0;
   for (const s of path) {

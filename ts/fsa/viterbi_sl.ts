@@ -76,6 +76,9 @@ export interface ViterbiSLInput {
   pairs: Array<[number, number]>;          // candidate links (full or thinned)
   lambda: Real; mu: Real; r: Real; Qsub: Real[][]; pi: Real[];
   tauInit?: Real; nNewtonIters?: Real;
+  /** Optional accelerated Viterbi (e.g. the WASM port injected by the pipeline
+   *  backend).  Defaults to the in-process TS {@link pairViterbi}. */
+  pairViterbiFn?: (X: number[], Y: number[], params: PairHMMParams) => ViterbiResult;
 }
 export interface MSAResult { colAssignments: number[][]; nCols: number; }
 
@@ -90,13 +93,14 @@ function estimateTML(X: number[], Y: number[], inp: ViterbiSLInput): Real {
 
 export function viterbiSingleLinkageMSA(inp: ViterbiSLInput): MSAResult {
   const n = inp.sequences.length;
+  const viterbiFn = inp.pairViterbiFn ?? pairViterbi;
   // Score every candidate link: t_ML, Viterbi alignment, log-odds vs the π·π null.
   const links: Link[] = [];
   for (const [a, b] of inp.pairs) {
     const X = inp.sequences[a], Y = inp.sequences[b];
     const tau = estimateTML(X, Y, inp);
     const params = buildPairHMMParams({ lambda: inp.lambda, mu: inp.mu, r: inp.r, tau, Qsub: inp.Qsub, pi: inp.pi });
-    const vit = pairViterbi(X, Y, params);
+    const vit = viterbiFn(X, Y, params);
     const nullLL = X.reduce((s, x) => s + Math.log(inp.pi[x]), 0) + Y.reduce((s, y) => s + Math.log(inp.pi[y]), 0);
     links.push({ a, b, odds: vit.logJoint - nullLL, viterbi: vit });
   }
