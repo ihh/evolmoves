@@ -108,6 +108,22 @@ weight are unchanged, so detailed balance is preserved by construction.
   n=4, gap-free DNA, differential vs the DB-validated `reattachAttach='uniform'` arm) shows
   the likelihood selection-Hastings converges to the EXACT topology posterior with no
   detectable bias: TV ∈ {0.010, 0.040, 0.056} across seeds, bracketing uniform's 0.058 at
-  the MC/mixing floor, with `mcmcP ≈ exactP`.  A Mode-2 (time-tree) calibration is still
-  needed for the dated port.
+  the MC/mixing floor, with `mcmcP ≈ exactP`.
+
+- **Mode-2 (dated time-valid slide) — PORTED + DB-regression DONE (#126).** The shared
+  selection core (`scoreCarriedEdge` / `pickProportionalLog` / `selectionLogQ`) is reused
+  verbatim for the dated `timeValidSlideMtm` path: `opts.dated.attachLikelihood.beta` gates
+  the forward ∝exp(β·carried logSub) edge draw and the reverse importance-selection Hastings
+  (`selectionLogQ(rev) − selectionLogQ(fwd)`) replacing the uniform `log|fwdSet|−log|revSet|`
+  count ratio.  Default (no `attachLikelihood`) is bit-identical (fast suite 920/920).
+  Validation: (a) `_stat_db_timevalid_slide_mtm` flux DB at **β=0** → maxDev 0.414 < 0.5,
+  i.e. the importance path reduces EXACTLY to the validated count-ratio path
+  (`selectionLogQ→−log n` ⟹ `logAttach = log|fwdSet|−log|revSet|`); (b) at **β=0.1** →
+  maxDev 0.377 < 0.5, reversible with the selection active; (c) acceptance A/B
+  (`mode2-attach-ab.ts`, 6-leaf time-tree) → topology-changing 40.8% (uniform) → 42.7%
+  (β=0.1).  Flux DB is selection-target-blind (memory `flux-db-blind-to-selection-potential`),
+  so target-correctness of the β>0 selection is inherited from the Mode-1 exact-posterior
+  calibration (identical formula + shared code), anchored by the β=0 reduction.  A bespoke
+  Mode-2 exact-posterior calibration is impractical (continuous node-times resist exact
+  enumeration); the reduction + shared-code argument is the defensible gate.
 ```
