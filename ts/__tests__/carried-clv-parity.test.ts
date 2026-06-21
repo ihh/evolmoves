@@ -10,9 +10,8 @@
  * Mode-1) trees, and BOTH leaf prunes and internal-subtree prunes.
  *
  * The scorer reuses the up–down directional CLVs (T′) + pre-peeled X across the
- * whole candidate scan; the reference re-peels the whole regraft per edge.  Same
- * per-edge seed (the `carriedSeed` formula shared with mcmc-runner's
- * scoreCarriedEdge) → the resampled paths match → this is an EXACT-peel gate.
+ * whole candidate scan; the reference re-peels the whole regraft per edge.  Both are
+ * fully deterministic (the proposal contains no rng), so this is an EXACT-peel gate.
  */
 import { pruneGraftCarriedLogSub } from '../mcmc';
 import { makeCarriedCLVScorer } from '../carried-clv';
@@ -45,9 +44,6 @@ function subtreeNodes(h: History, x: Node, j: Node): Set<Node> {
     while (st.length) { const v = st.pop()!; if (seen.has(v)) continue; seen.add(v); out.add(v); for (const nb of neighbours(h, v)) if (!seen.has(nb)) st.push(nb); }
     return out;
 }
-const carriedSeed = (i: Node, j: Node, x: Node, l: Node, n: Node): number =>
-    ((((i * 73856093) ^ (j * 19349663) ^ (x * 83492791) ^ (l * 2654435) ^ (n * 40503)) >>> 0) || 1);
-
 describe('carried-CLV scorer parity vs pruneGraftCarriedLogSub (#127)', () => {
     const { tree, branchLengths, nodeNames } = parseNewick(newick);
     const nodeToName = new Map<Node, string>(); const nameToNode = new Map<string, Node>();
@@ -73,7 +69,7 @@ describe('carried-CLV scorer parity vs pruneGraftCarriedLogSub (#127)', () => {
                         if (a === j || b === j || X.has(a) || X.has(b)) continue;     // T′ candidate edges only
                         const lLn = h0.branchLength.get(makeBranchKey(a, b))!;
                         const lJx = h0.branchLength.get(makeBranchKey(j, x))!;
-                        const ref = await pruneGraftCarriedLogSub(seededRNG(carriedSeed(i, j, x, a, b)), i, j, x, a, b, h0, 0.5 * lLn, lJx, params);
+                        const ref = await pruneGraftCarriedLogSub(i, j, x, a, b, h0, 0.5 * lLn, lJx, params);
                         const fast = scorer.scoreEdge(a, b);
                         if (!Number.isFinite(ref) && !Number.isFinite(fast)) continue;
                         nFinite++;

@@ -482,8 +482,10 @@ export async function scoreCarriedEdge(
     const lLn = base.branchLength.get(targetBranch);
     const lJx = base.branchLength.get(makeBranchKey(jj, xx));
     if (lLn === undefined || lJx === undefined) return -Infinity;
-    const seed = ((((ci * 73856093) ^ (jj * 19349663) ^ (xx * 83492791) ^ (cl * 2654435) ^ (cn * 40503)) >>> 0) || 1);
-    const logSub = await pruneGraftCarriedLogSub(seededRNG(seed), ci, jj, xx, cl, cn, base, 0.5 * lLn, lJx, params);
+    // Deterministic carried-homology substitution score (no rng — the proposal must
+    // not contain one): m at the geometric midpoint of (cl,cn), x's matches carried
+    // through the nearer endpoint (\secref{attachpolicy}).
+    const logSub = await pruneGraftCarriedLogSub(ci, jj, xx, cl, cn, base, 0.5 * lLn, lJx, params);
     return Number.isFinite(logSub) ? beta * logSub : -Infinity;
 }
 /** Cumulative ∝exp(logW) pick (consumes exactly one rng draw); −1 if the total weight

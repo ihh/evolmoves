@@ -63,8 +63,7 @@ const subtree = (x: Node, j: Node): Set<Node> => { const seen = new Set<Node>([j
             const refScores: number[] = [];
             for (const [l, n] of edges) {
                 const lLn = h0.branchLength.get(makeBranchKey(l, n))!, lJx = h0.branchLength.get(makeBranchKey(j, x))!;
-                const seed = ((((i * 73856093) ^ (j * 19349663) ^ (x * 83492791) ^ (l * 2654435) ^ (n * 40503)) >>> 0) || 1);
-                refScores.push(await pruneGraftCarriedLogSub(seededRNG(seed), i, j, x, l, n, h0, 0.5 * lLn, lJx, params));
+                refScores.push(await pruneGraftCarriedLogSub(i, j, x, l, n, h0, 0.5 * lLn, lJx, params));
             }
             refTime += Number(process.hrtime.bigint() - t0) / 1e6;
             // fast (one scorer per prune, amortised across edges)

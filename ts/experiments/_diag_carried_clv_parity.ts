@@ -82,11 +82,7 @@ function subtreeNodes(x: Node, j: Node): Set<Node> {
                 const [l, nn] = [a, b];
                 const lLn = h0.branchLength.get(makeBranchKey(l, nn))!;
                 const lJx = h0.branchLength.get(makeBranchKey(j, x))!;
-                // Use the SAME per-edge seed the scorer derives internally so the
-                // resampled paths match → this is a clean EXACT-peel parity gate
-                // (carriedSeed formula, shared with mcmc-runner's scoreCarriedEdge).
-                const seed = ((((i * 73856093) ^ (j * 19349663) ^ (x * 83492791) ^ (l * 2654435) ^ (nn * 40503)) >>> 0) || 1);
-                const ref = await pruneGraftCarriedLogSub(seededRNG(seed), i, j, x, l, nn, h0, 0.5 * lLn, lJx, params);
+                const ref = await pruneGraftCarriedLogSub(i, j, x, l, nn, h0, 0.5 * lLn, lJx, params);
                 const fast = scorer.scoreEdge(l, nn);
                 n++;
                 const bothInf = !Number.isFinite(ref) && !Number.isFinite(fast);
