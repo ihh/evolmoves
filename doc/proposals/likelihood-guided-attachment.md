@@ -101,9 +101,31 @@ weight are unchanged, so detailed balance is preserved by construction.
   → reverse probability collapses → reject); the soft regime is `β≲0.3`. Spec choice: keep
   `β` as a tuned knob (DB-correct for any `β`), or compose `\proposal_L` with a
   graph-distance-`d` neighbourhood so the carried scores are commensurate.
-- **Cost / production.** The score builds the regraft + one Felsenstein pass per candidate
-  (`O(|candidates|·columns)`); bali-phy's incremental peeling (carried CLVs reused across
-  edges) is the production speed-up.
+- **Cost / production — optimized CLV scorer DONE (#127, `ts/carried-clv.ts`).**  The
+  reference `pruneGraftCarriedLogSub` runs a FULL Felsenstein peel (`O(cols·nodes·A²)`) per
+  candidate.  `makeCarriedCLVScorer(base,j,x,params)` instead reuses the DP across the scan,
+  bali-phy style:
+  - the pruned subtree X is pre-peeled once → `clvX` per column (cached by X content);
+  - the contracted tree T′ is peeled by an up–down (inside–outside) sweep giving the two
+    directional CLVs `down[v]`/`restAtP[v]` at the attachment edge (cached by contracted
+    content — T′ is the same for every candidate);
+  - the attachment node m combines them in `O(A²)` per column.
+
+  It builds the TRUE regraft `h'` per candidate (`buildCarriedHPrime`, the surgery shared
+  with the reference — the carried homology threads x through the chosen endpoint l, so h'
+  is candidate-dependent), but only the `O(L)` surgery is per-candidate; the `O(cols·nodes·A²)`
+  DP is amortised.  **Validated bit-for-bit** vs the reference Felsenstein
+  (`carried-clv-parity.test.ts`, machine ε) over gapped histories, non-uniform reversible π,
+  degree-2-suppressed trees, leaf + internal-subtree prunes, near + far edges.  Two subtleties
+  the parity hunt surfaced and the spec must note: (1) every Felsenstein message — inside AND
+  outside — is `pullUp` (P(parent|child)); `pullDown` only coincides for a symmetric Q; (2)
+  x-only insertion columns must be peeled at the X-subtree's own induced root (x's root may be
+  absent → the attachment node is absent too).  Bench: ≈2.2× (12-leaf DNA) → 2.5× (18-leaf),
+  growing with node count and larger for protein (A=20: the amortised DP is ≈25× the DNA A²);
+  the residual cost is the per-candidate carried-homology rebuild (`SamplePaths`/`SampleMidpoint`/
+  `BuildMSA`), so a full bali-phy-grade win needs the threading without an h' rebuild — the next
+  increment.  **Not yet wired into the runner** (an exact drop-in for `scoreCarriedEdge` via the
+  shared `carriedSeed`, but wiring needs the candidate i-anchor reconciled and a DB re-check).
 - **DB validation — Mode-1 DONE.** Exact-posterior topology calibration (`topo-calibration.ts`,
   n=4, gap-free DNA, differential vs the DB-validated `reattachAttach='uniform'` arm) shows
   the likelihood selection-Hastings converges to the EXACT topology posterior with no
