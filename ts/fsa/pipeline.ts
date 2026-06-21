@@ -37,6 +37,8 @@ import {
 } from './amap';
 import { pairPosteriors as tsPairPosteriors, PairPosteriorsResult } from './pair_posteriors';
 import { selectPairs } from './pair_selection';
+import { viterbiSingleLinkageMSA } from './viterbi_sl';
+import { profileNJMSA } from './profile_nj';
 import { distancesFromMSA as tsDistancesFromMSA, DistanceMatrix } from './distance';
 import { bionj as tsBionj, BioNJResult } from './bionj';
 import { fitchPresence as tsFitchPresence } from './fitch';
@@ -102,6 +104,12 @@ export interface FSAPipelineInput {
   rng?: RandomNumberGenerator;
   /** Defaults to the pure-TS backend. */
   backend?: FSAPipelineBackend;
+  /** Step-3/4 aligner (alternative warm starts).  All produce `colAssignments`/`nCols`
+   *  and feed the same BioNJ + Fitch (steps 5–6).  Default `'fsa'` (the AMAP consistency
+   *  aligner).  `'viterbi-sl'` = Viterbi + single-linkage; `'profile-nj'` = profile
+   *  neighbour-joining progressive alignment.  The two alternatives are all-TS, so the
+   *  warm-start A/B can run every method on one DP backend. */
+  aligner?: 'fsa' | 'viterbi-sl' | 'profile-nj';
 }
 
 export interface FSAPipelineOutput {
@@ -192,37 +200,43 @@ export function initialAlignmentPipeline(input: FSAPipelineInput): FSAPipelineOu
       rng,
       strategy: input.pairStrategy ?? 'auto',
     });
-    const pairPosteriorMap = new Map<string, PairPosterior>();
-    taus = new Map();
-    for (const [i, j] of pairs) {
-      const pp = backend.pairPosteriors({
-        X: input.sequences[i],
-        Y: input.sequences[j],
-        lambda: input.params.lambda,
-        mu: input.params.mu,
-        r: input.params.r,
-        Qsub: input.params.Qsub,
-        pi: input.params.pi,
-        tauInit: input.tauInit,
-        threshold: input.posteriorThreshold ?? 1e-2,
-        topKFactor: input.topKFactor,
-        nNewtonIters: input.nNewtonIters,
+    const aligner = input.aligner ?? 'fsa';
+    const { lambda, mu, r, Qsub, pi } = input.params;
+    if (aligner === 'viterbi-sl' || aligner === 'profile-nj') {
+      // Alternative warm starts: same selected pairs, all-TS, → colAssignments/nCols.
+      const common = { sequences: input.sequences, pairs, lambda, mu, r, Qsub, pi, tauInit: input.tauInit, nNewtonIters: input.nNewtonIters };
+      const res = aligner === 'viterbi-sl' ? viterbiSingleLinkageMSA(common) : profileNJMSA(common);
+      colAssignments = res.colAssignments;
+      nCols = res.nCols;
+    } else {
+      const pairPosteriorMap = new Map<string, PairPosterior>();
+      taus = new Map();
+      for (const [i, j] of pairs) {
+        const pp = backend.pairPosteriors({
+          X: input.sequences[i],
+          Y: input.sequences[j],
+          lambda, mu, r, Qsub, pi,
+          tauInit: input.tauInit,
+          threshold: input.posteriorThreshold ?? 1e-2,
+          topKFactor: input.topKFactor,
+          nNewtonIters: input.nNewtonIters,
+        });
+        pairPosteriorMap.set(`${i},${j}`, {
+          Li: input.sequences[i].length,
+          Lj: input.sequences[j].length,
+          matches: pp.matchPost,
+        });
+        taus.set(`${i},${j}`, pp.tauStar);
+      }
+      const annealed = backend.sequenceAnnealing({
+        seqLengths: input.sequences.map(s => s.length),
+        pairPosteriors: pairPosteriorMap,
+        gapFactor: input.gapFactor ?? 1.0,
+        matchProbThreshold: input.matchProbThreshold,
       });
-      pairPosteriorMap.set(`${i},${j}`, {
-        Li: input.sequences[i].length,
-        Lj: input.sequences[j].length,
-        matches: pp.matchPost,
-      });
-      taus.set(`${i},${j}`, pp.tauStar);
+      colAssignments = annealed.colAssignments;
+      nCols = annealed.nCols;
     }
-    const annealed = backend.sequenceAnnealing({
-      seqLengths: input.sequences.map(s => s.length),
-      pairPosteriors: pairPosteriorMap,
-      gapFactor: input.gapFactor ?? 1.0,
-      matchProbThreshold: input.matchProbThreshold,
-    });
-    colAssignments = annealed.colAssignments;
-    nCols = annealed.nCols;
   }
 
   // ----- Step B + C: distances + BioNJ (unless tree supplied) -----
