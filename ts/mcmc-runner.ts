@@ -1292,8 +1292,7 @@ function standardNormal(rng: RandomNumberGenerator): Real {
  * `t = log ℓ_b` for a chosen branch `b`, with the Jacobian-folded full
  * conditional `g̃(t) = log π(H | ℓ_b = e^t) + t` — one (synchronous) likelihood
  * evaluation per slice step (`makeTKFLogLikelihoodComponents`, untempered
- * `logIndel + logSub`, plus the prior).  Pairs with `\slidenode`: a topology
- * slide changes which branches exist, and `\slicebranch` relaxes their lengths.
+ * `logIndel + logSub`, plus the prior).
  *
  * Returns a Gibbs `MoveOutcome` (`accepted: true`, `logHR: 0`); the runner
  * adopts the new length via `proposedExtra`'s canonical branch-length slot.
