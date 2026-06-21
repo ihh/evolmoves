@@ -518,6 +518,26 @@ export type TKFProbs = {
  * ```
  */
 export function ComputeTKFProbs(params: TKF92Params, t: Real): TKFProbs {
+    // A negative branch length is always invalid — no TKF process runs backwards
+    // in time.  Without this guard a negative `t` (e.g. a move that proposes an
+    // out-of-support offset l_lm > l_ln, so the derived l_mn = l_ln − l_lm < 0)
+    // silently produces NaN in α/β/γ, which propagates into the triad transition
+    // matrix and surfaces far away as a confusing
+    // `TriadRestoreNullState: logT[ID][ID]=NaN`.  Clamp roundoff-scale negatives
+    // (|t| ≲ 1e-9, e.g. l_ln·(1−u) losing a bit to subtraction) to exactly 0,
+    // which is well-defined; throw LOUDLY on anything genuinely negative so it can
+    // never silently mis-score / reject a move.  t === 0 is a valid (degenerate)
+    // branch and is handled by the limits below.
+    if (t < 0) {
+        if (t < -1e-9) {
+            throw new Error(
+                `ComputeTKFProbs: negative branch length t=${t} is invalid ` +
+                `(an out-of-support length proposal — e.g. an attachment offset ` +
+                `exceeding its edge). This must surface loudly, not silently reject.`,
+            );
+        }
+        t = 0;
+    }
     // F5.10 — tabulated short-circuit.  When `params.tkfProbsTabulation`
     // is populated, the indel-side α/β/γ + exp_Qt are looked up from a
     // precomputed table at the same grid the substitution-side
