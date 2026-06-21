@@ -2056,6 +2056,43 @@ export async function pruneGraftForward(
  * `rng` (the caller seeds it per candidate so the selection density at sample time
  * and the Hastings normalisers agree exactly).
  */
+/**
+ * Construct the carried-homology regraft history `h'` for pruning `(j,x)` and
+ * reattaching `x` at the midpoint `m` of edge `(l,n)`, with the pendant alignment
+ * carried (the transitive `a_xl`).  Shared by {@link pruneGraftCarriedLogSub}
+ * (the reference scorer) and the optimized {@link makeCarriedCLVScorer} so both
+ * peel the IDENTICAL history.  Returns the regraft plus the intermediate pieces
+ * the optimized scorer reuses (`history_ik` = contracted tree T′, `history_x` =
+ * pendant subtree X, `m` = attachment node id).  `null` if the surgery is
+ * impossible (no sibling `k`).
+ */
+export function buildCarriedHPrime(
+  rng: RandomNumberGenerator,
+  i: Node, j: Node, x: Node, l: Node, n: Node,
+  history: History, l_lm: BranchLength, l_mx: BranchLength,
+  params: TKF92Params,
+): { h_prime: History, history_ik: History, history_x: History, m: Node } | null {
+  const { tree } = history;
+  const k = Children(j, tree, i).find((c) => c !== x);
+  if (k === undefined) return null;
+  const m = j;
+  const msa = BuildMSA(history);
+  const a_jl = GetPair(msa, j, l);
+  const tempTree = new Set<BranchKey>([makeBranchKey(i, j), makeBranchKey(j, k), makeBranchKey(l, n)]);
+  const [sampledPaths] = SamplePaths(rng, tempTree, i, history, params);
+  const [history_j, history_x, , a_jx] = DeleteBranch(j, x, history);
+  // NO `a_jl.size()===a_jx.size()` / `a_mj.size()===a_jx.size()` guards: a proposal
+  // score does not need the carried slide to be reversible, only well-defined.
+  const [history_ik] = MergeBranches(i, j, k, history_j);
+  const nameForM = history.nodeName.nodeToName.get(m);
+  const [phi_lm, , h_m] = SampleMidpoint(rng, l, m, n, history_ik, sampledPaths.get(l, n)!, l_lm, params, nameForM);
+  const a_lm = StatePathToPairAlign(new TKF92JointPairHMM(params, l_lm), phi_lm);
+  const a_mj = a_jl.compose(a_lm).transpose();
+  const a_mx = a_mj.compose(a_jx);                  // transitive a_xl pendant; never refuses
+  const h_prime = AddBranch(m, x, h_m, history_x, l_mx, a_mx);
+  return { h_prime, history_ik, history_x, m };
+}
+
 export async function pruneGraftCarriedLogSub(
   rng: RandomNumberGenerator,
   i: Node, j: Node, x: Node, l: Node, n: Node,
@@ -2063,25 +2100,9 @@ export async function pruneGraftCarriedLogSub(
   params: TKF92Params,
 ): Promise<Real> {
   try {
-    const { tree } = history;
-    const k = Children(j, tree, i).find((c) => c !== x);
-    if (k === undefined) return -Infinity;
-    const m = j;
-    const msa = BuildMSA(history);
-    const a_jl = GetPair(msa, j, l);
-    const tempTree = new Set<BranchKey>([makeBranchKey(i, j), makeBranchKey(j, k), makeBranchKey(l, n)]);
-    const [sampledPaths] = SamplePaths(rng, tempTree, i, history, params);
-    const [history_j, history_x, , a_jx] = DeleteBranch(j, x, history);
-    // NO `a_jl.size()===a_jx.size()` / `a_mj.size()===a_jx.size()` guards: a proposal
-    // score does not need the carried slide to be reversible, only well-defined.
-    const [history_ik] = MergeBranches(i, j, k, history_j);
-    const nameForM = history.nodeName.nodeToName.get(m);
-    const [phi_lm, , h_m] = SampleMidpoint(rng, l, m, n, history_ik, sampledPaths.get(l, n)!, l_lm, params, nameForM);
-    const a_lm = StatePathToPairAlign(new TKF92JointPairHMM(params, l_lm), phi_lm);
-    const a_mj = a_jl.compose(a_lm).transpose();
-    const a_mx = a_mj.compose(a_jx);                  // transitive a_xl pendant; never refuses
-    const h_prime = AddBranch(m, x, h_m, history_x, l_mx, a_mx);
-    const { logSub } = makeTKFLogLikelihoodComponents(params)(h_prime);
+    const built = buildCarriedHPrime(rng, i, j, x, l, n, history, l_lm, l_mx, params);
+    if (built === null) return -Infinity;
+    const { logSub } = makeTKFLogLikelihoodComponents(params)(built.h_prime);
     return Number.isFinite(logSub) ? logSub : -Infinity;
   } catch {
     return -Infinity;
