@@ -1544,7 +1544,12 @@ export interface ReattachOpts {
      *  times × clock rates (scheme iii), Mode-2 prior via `terms`, `|B_valid|` attach
      *  count.  `reach`=∞ ⇒ single-try slide; finite ⇒ reach-d.  Reads times/rates/root
      *  from `currentExtra`; ignores `attach`. */
-    dated?: { ucln: { logMean: Real; logSd: Real }; reach: number };
+    dated?: { ucln: { logMean: Real; logSd: Real }; reach: number;
+              /** When set, select the time-valid target edge ∝ exp(beta·carried-homology
+               *  logSub) instead of uniformly — the Mode-2 likelihood-guided slide.  The
+               *  selection-Hastings then uses the importance ratio over the time-valid sets,
+               *  which reduces to the uniform |fwdSet|/|revSet| count ratio at beta→0. */
+              attachLikelihood?: { beta: number } };
 }
 
 /** `reattachMTM` — the unified single-target × K-try reattachment MTM
@@ -1627,6 +1632,8 @@ export async function reattachMTM(
     let datedCtx: {
         nodeTimes: Map<Node, Real>; clockRates: Map<BranchKey, Real>; root: Node;
         M: Real; S: Real; fwdSet: TimeValidEdge[];
+        // Mode-2 likelihood-guided selection state (undefined ⇒ uniform count-ratio path).
+        likBeta?: number; fwdScores?: Real[]; fwdChosenIdx?: number;
     } | null = null;
     let att: AttachmentPoint | null = null;   // Mode-1 attachment point (null for dated)
     if (opts.dated) {
@@ -1658,9 +1665,21 @@ export async function reattachMTM(
         const fwdSet = timeValidEdges(Tprime.tree, nodeTimes, root, tX)
             .filter(e => e.edge !== ikKey && (depthsF === null || nearDepth(e, depthsF) <= reach));
         if (fwdSet.length === 0) return { h_prime: history, accepted: false };
-        const eSel = fwdSet[Math.floor(rng() * fwdSet.length)];
+        // Target-edge selection: uniform (one rng draw) OR ∝ exp(beta·carried logSub)
+        // over the time-valid set (also one rng draw, via pickProportionalLog) — same
+        // rng budget, so resume bit-replay is unchanged.
+        const likBeta = opts.dated.attachLikelihood?.beta;
+        let eSel: TimeValidEdge; let fwdScores: Real[] | undefined; let fwdChosenIdx: number | undefined;
+        if (likBeta !== undefined) {
+            fwdScores = await Promise.all(fwdSet.map(e => scoreCarriedEdge(params, likBeta, history, j, x, i, e.parent, e.child, e.edge)));
+            fwdChosenIdx = pickProportionalLog(rng, fwdScores);
+            if (fwdChosenIdx < 0) return { h_prime: history, accepted: false };  // no scorable edge
+            eSel = fwdSet[fwdChosenIdx];
+        } else {
+            eSel = fwdSet[Math.floor(rng() * fwdSet.length)];
+        }
         l = eSel.parent; n = eSel.child;
-        datedCtx = { nodeTimes, clockRates, root, M: opts.dated.ucln.logMean, S: opts.dated.ucln.logSd, fwdSet };
+        datedCtx = { nodeTimes, clockRates, root, M: opts.dated.ucln.logMean, S: opts.dated.ucln.logSd, fwdSet, likBeta, fwdScores, fwdChosenIdx };
     } else {
         att = await attachmentProposal.sample(rng, history, nniOnly);
         if (att === null) return { h_prime: history, accepted: false };
@@ -1850,7 +1869,16 @@ export async function reattachMTM(
             .filter(e => e.edge !== lnKey && (depthsR === null || nearDepthR(e, depthsR) <= reach));
         if (!revSet.some(e => e.edge === ikKey)) return { h_prime: history, accepted: false, proposed: hPrime };
         reverseWrapper = makeDatedWrapper(newTimes, newRates, star.extra!);
-        logAttach = Math.log(datedCtx!.fwdSet.length) - Math.log(revSet.length);
+        if (datedCtx!.likBeta !== undefined && datedCtx!.fwdScores !== undefined) {
+            // Likelihood-guided: importance-selection ratio over the time-valid sets,
+            // log q(rev) − log q(fwd).  Reverse-prune x at m=j in H' onto each revSet edge,
+            // scored with the SAME carried-homology scorer; the reverse target is (i,k).
+            const revScores = await Promise.all(revSet.map(e => scoreCarriedEdge(params, datedCtx!.likBeta!, hPrime, j, x, orientedR.i, e.parent, e.child, e.edge)));
+            const ikRevIdx = revSet.findIndex(e => e.edge === ikKey);
+            logAttach = selectionLogQ(revScores, ikRevIdx) - selectionLogQ(datedCtx!.fwdScores!, datedCtx!.fwdChosenIdx!);
+        } else {
+            logAttach = Math.log(datedCtx!.fwdSet.length) - Math.log(revSet.length);
+        }
     } else {
         reverseWrapper = undatedWrapper;
         logAttach = await attachmentProposal.logHRContribution(history, hPrime, att!, nniOnly);
@@ -2511,7 +2539,8 @@ export async function runMCMC(
             outcome = await reattachMTM(
                 rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
                 { realign: true, K: pendantTries, pendant: 'inherited', attach: 'uniform',
-                  dated: { ucln: uclnHyper!, reach: slideReach } },
+                  dated: { ucln: uclnHyper!, reach: slideReach,
+                           attachLikelihood: config.reattachAttach === 'likelihood' ? { beta: config.reattachAttachBeta ?? 1 } : undefined } },
                 currentExtra, terms,
             );
         } else if (moveType === 'timeValidSlide') {
@@ -2520,7 +2549,8 @@ export async function runMCMC(
             outcome = await reattachMTM(
                 rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
                 { realign: true, K: 1, pendant: 'inherited', attach: 'uniform',
-                  dated: { ucln: uclnHyper!, reach: Infinity } },
+                  dated: { ucln: uclnHyper!, reach: Infinity,
+                           attachLikelihood: config.reattachAttach === 'likelihood' ? { beta: config.reattachAttachBeta ?? 1 } : undefined } },
                 currentExtra, terms,
             );
         } else if (moveType === 'nniAlign') {

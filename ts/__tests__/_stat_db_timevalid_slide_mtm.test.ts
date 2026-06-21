@@ -101,6 +101,15 @@ describe('Detailed balance — time-valid subtree-slide MTM (Mode-2 topology mov
         const numIter = Number(process.env.REATTACH_DATED_MTM_ITERS) || 60000;
         const reach = Number(process.env.REATTACH_DATED_MTM_REACH) || Infinity;
         const K = Number(process.env.REATTACH_DATED_MTM_K) || 4;
+        // Likelihood-guided attachment arm (#126): when REATTACH_DATED_MTM_BETA is set,
+        // the time-valid target edge is drawn ∝ exp(beta·carried logSub) instead of
+        // uniformly, with the importance-selection Hastings replacing the count ratio.
+        // Flux DB is blind to the selection TARGET (it validates reversibility, not the
+        // selection law — see memory flux-db-blind-to-selection-potential), so this arm
+        // is a REGRESSION that the importance plumbing stays reversible; at beta=0 it
+        // must reduce EXACTLY to the validated count-ratio path (selectionLogQ→−log n).
+        const betaEnv = process.env.REATTACH_DATED_MTM_BETA;
+        const attachLikelihood = betaEnv !== undefined ? { beta: Number(betaEnv) } : undefined;
         const rng = mersenneTwisterRNG(seed);
         const timeInState = new Map<string, number>();
         const accepted = new Map<string, number>();
@@ -113,7 +122,7 @@ describe('Detailed balance — time-valid subtree-slide MTM (Mode-2 topology mov
             attempted++;
             const outcome = await reattachMTM(
                 rng, h, params, Infinity, () => 0, Infinity,
-                { realign: true, K, pendant: 'inherited', attach: 'uniform', dated: { ucln: { logMean: M, logSd: sigma }, reach } },
+                { realign: true, K, pendant: 'inherited', attach: 'uniform', dated: { ucln: { logMean: M, logSd: sigma }, reach, attachLikelihood } },
                 extra, terms,
             );
             if (outcome.accepted) {
