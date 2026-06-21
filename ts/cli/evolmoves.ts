@@ -1136,7 +1136,7 @@ function encodeWithGaps(s: string, alphabet: Alphabet, gapChar: string, decodeCh
 }
 
 program.command('init')
-    .description('Build an initial History from unaligned (or partially-prepared) sequences via the FSA warm-start pipeline')
+    .description('Build an initial History from unaligned (or partially-prepared) sequences via the warm-start pipeline')
     .requiredOption('-i, --input <fasta>', 'Input FASTA file (unaligned or pre-aligned; gaps detected automatically)')
     .requiredOption('-m, --model <file>', 'Model parameters JSON file (alphabet + TKF92 + sub matrix)')
     .option('-o, --output <file>', 'Output Stockholm file with #=GF NH tree (default: stdout)')
@@ -1149,6 +1149,7 @@ program.command('init')
     .option('--match-prob-threshold <p>', 'Min match posterior for an annealer merge candidate (default 0.01; set 0 with --top-k-factor)', undefined)
     .option('--newton-iters <n>', 'Number of Newton-Raphson iterations per pair', '5')
     .option('--pair-strategy <s>', 'Pair selection strategy: full | erdos_renyi | auto', 'auto')
+    .option('--aligner <a>', 'Warm-start aligner for the MSA step: viterbi-sl (Viterbi + single-linkage; highest initial likelihood, default) | fsa (consistency-annealing; the only WASM-accelerated option) | profile-nj (profile neighbour-joining; cleanest MSA, slowest). See doc/findings/warmstart-alternatives.md.', 'viterbi-sl')
     .option('--strict-input', 'Reject unknown characters instead of tidying them. Default (lenient): uppercase, treat -/./~ as gaps, and collapse IUPAC degenerate / unknown codes to a representative base for the warm-start (run `mcmc` on the original alignment for ambiguity-aware likelihood).')
     .option('-q, --quiet', 'Suppress progress output')
     .action(async (opts) => {
@@ -1252,6 +1253,11 @@ program.command('init')
         const gapFactor = parseFloat(opts.gapFactor);
         const newtonIters = parseInt(opts.newtonIters, 10);
         const pairStrategy = opts.pairStrategy as 'full' | 'erdos_renyi' | 'auto';
+        const aligner = opts.aligner as 'fsa' | 'viterbi-sl' | 'profile-nj';
+        if (!['fsa', 'viterbi-sl', 'profile-nj'].includes(aligner)) {
+            process.stderr.write(`Error: --aligner must be one of fsa | viterbi-sl | profile-nj (got '${aligner}')\n`);
+            process.exit(1);
+        }
         const topKFactor = opts.topKFactor !== undefined ? parseFloat(opts.topKFactor) : undefined;
         const matchProbThreshold = opts.matchProbThreshold !== undefined ? parseFloat(opts.matchProbThreshold) : undefined;
 
@@ -1283,6 +1289,7 @@ program.command('init')
             posteriorThreshold,
             nNewtonIters: newtonIters,
             pairStrategy,
+            aligner,
             gapFactor,
             topKFactor,
             matchProbThreshold,

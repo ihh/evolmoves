@@ -39,7 +39,7 @@ const PI = [0.25, 0.25, 0.25, 0.25];
 const Q = buildF81Q(PI);
 
 describe('FSA initial-alignment pipeline (end-to-end)', () => {
-  it('produces a structurally valid History on 4 short sequences', async () => {
+  it('produces a structurally valid History on 4 short sequences (FSA aligner)', async () => {
     const rng = mersenneTwisterRNG(20260608);
     const sequences = [
       [0, 1, 2, 3, 0, 1, 2],
@@ -53,6 +53,7 @@ describe('FSA initial-alignment pipeline (end-to-end)', () => {
       params: { ...PFAM, Qsub: Q, pi: PI },
       rng,
       gapFactor: 0.5,
+      aligner: 'fsa',                // explicit: this test asserts FSA-only `taus`
     });
     // History is structurally valid (not necessarily a binary tree; BioNJ
     // makes a rooted binary tree for n>=3 but the final-3 join in our impl
@@ -89,6 +90,39 @@ describe('FSA initial-alignment pipeline (end-to-end)', () => {
     // Taus reported (one per pair from selectPairs)
     expect(result.taus).toBeDefined();
     expect(result.taus!.size).toBeGreaterThan(0);
+  });
+
+  it('produces a structurally valid, finite-likelihood History on the default (viterbi-sl) aligner', async () => {
+    // The default aligner is now viterbi-sl (highest initial likelihood; see
+    // doc/findings/warmstart-alternatives.md).  Smoke-test the default path:
+    // structural validity + a strictly-positive branch-length floor so the
+    // start is never an −∞-likelihood degenerate (the BioNJ zero-branch trap).
+    const rng = mersenneTwisterRNG(20260608);
+    const sequences = [
+      [0, 1, 2, 3, 0, 1, 2],
+      [0, 1, 2, 3, 0, 1, 2],         // identical to seq 0
+      [3, 2, 1, 0, 3, 2, 1, 0],
+      [3, 2, 1, 0, 3, 2, 1],         // similar to seq 2
+    ];
+    const result = initialAlignmentPipeline({
+      sequences,
+      names: ['A', 'B', 'C', 'D'],
+      params: { ...PFAM, Qsub: Q, pi: PI },
+      rng,
+      gapFactor: 0.5,                // no `aligner` → exercises the default
+    });
+    const warnings: string[] = [];
+    const ok = isValidHistory(result.history, { logger: (m) => warnings.push(m) });
+    if (!ok) console.log('isValidHistory warnings:', warnings);
+    expect(ok).toBe(true);
+    // Every branch length is strictly positive (the warm-start floor).
+    for (const bl of result.history.branchLength.values()) expect(Number(bl)).toBeGreaterThan(0);
+    // viterbi-sl does not report FSA per-pair taus.
+    expect(result.taus).toBeUndefined();
+    // Structure: pairwise per branch, distances reported, MSA within bounds.
+    expect(result.history.pairwise.size).toBe(result.history.tree.size);
+    expect(result.distances).toBeDefined();
+    expect(result.msa.length).toBeGreaterThanOrEqual(Math.max(...sequences.map(s => s.length)));
   });
 
   it('respects the skip-MSA flag (B+C+D only)', async () => {
