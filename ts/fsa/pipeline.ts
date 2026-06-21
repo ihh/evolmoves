@@ -104,11 +104,15 @@ export interface FSAPipelineInput {
   rng?: RandomNumberGenerator;
   /** Defaults to the pure-TS backend. */
   backend?: FSAPipelineBackend;
-  /** Step-3/4 aligner (alternative warm starts).  All produce `colAssignments`/`nCols`
-   *  and feed the same BioNJ + Fitch (steps 5–6).  Default `'fsa'` (the AMAP consistency
-   *  aligner).  `'viterbi-sl'` = Viterbi + single-linkage; `'profile-nj'` = profile
-   *  neighbour-joining progressive alignment.  The two alternatives are all-TS, so the
-   *  warm-start A/B can run every method on one DP backend. */
+  /** Step-3/4 aligner (warm start).  All produce `colAssignments`/`nCols` and feed the
+   *  same BioNJ + Fitch (steps 5–6).  Default `'viterbi-sl'` (Viterbi at t_ML + single-
+   *  linkage progressive MSA): on a PFam+BAliBASE benchmark it gives the highest initial
+   *  TKF92 likelihood (PFam 10/10, BAliBASE 8/10 vs FSA; mean +33/+99 nats) and is the
+   *  fastest on the TS backend — see `doc/findings/warmstart-alternatives.md`.  `'fsa'` =
+   *  the AMAP consistency aligner (the only one with a WASM port today; pick it if warm-
+   *  start wall-time matters more than start quality).  `'profile-nj'` = profile
+   *  neighbour-joining progressive alignment (cleanest MSA, ~3× slower).  All-TS except
+   *  FSA, so a warm-start A/B can be run on one DP backend. */
   aligner?: 'fsa' | 'viterbi-sl' | 'profile-nj';
 }
 
@@ -178,6 +182,11 @@ function postorderInternal(tree: Tree, root: Node, leaves: Set<Node>): Node[] {
   return order;
 }
 
+/** Minimum branch length for a BioNJ-built warm-start tree (subs/site).  Below
+ *  this, an implied indel gives an −∞ initial likelihood; see the floor applied
+ *  in step C.  Matches `MIN_BL` used inside the profile-NJ aligner. */
+const MIN_WARMSTART_BRANCH_LENGTH = 1e-3;
+
 export function initialAlignmentPipeline(input: FSAPipelineInput): FSAPipelineOutput {
   const backend = input.backend ?? defaultFsaBackend;
   const nSeqs = input.sequences.length;
@@ -200,7 +209,7 @@ export function initialAlignmentPipeline(input: FSAPipelineInput): FSAPipelineOu
       rng,
       strategy: input.pairStrategy ?? 'auto',
     });
-    const aligner = input.aligner ?? 'fsa';
+    const aligner = input.aligner ?? 'viterbi-sl';
     const { lambda, mu, r, Qsub, pi } = input.params;
     if (aligner === 'viterbi-sl' || aligner === 'profile-nj') {
       // Alternative warm starts: same selected pairs, all-TS, → colAssignments/nCols.
@@ -265,7 +274,17 @@ export function initialAlignmentPipeline(input: FSAPipelineInput): FSAPipelineOu
     distances = dist.d;
     const built = backend.bionj({ distances: dist.d, taxonNames: input.names });
     tree = built.tree;
-    branchLength = built.branchLengths;
+    // Floor the BioNJ branch lengths to a small positive value.  BioNJ clips
+    // negative length estimates to exactly 0 (the classic NJ artifact on
+    // near-identical taxa); a 0-length branch is a degenerate MCMC start —
+    // any indel implied across it has probability 0, so the initial TKF92
+    // log-likelihood is −∞ and the chain cannot begin.  Flooring to ε ≪ the
+    // typical branch scale (~1 subs/site here) is a negligible perturbation
+    // that guarantees a finite-likelihood warm start regardless of which
+    // step-3/4 aligner produced the MSA.  (profile-NJ already floors its own
+    // intermediate NJ to the same MIN_BL; this is the final-tree analogue.)
+    branchLength = new Map(built.branchLengths);
+    for (const [bk, bl] of branchLength) if (Number(bl) < MIN_WARMSTART_BRANCH_LENGTH) branchLength.set(bk, MIN_WARMSTART_BRANCH_LENGTH);
     nodeName = built.nodeNames;
   }
 

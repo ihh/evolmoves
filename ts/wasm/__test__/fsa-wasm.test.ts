@@ -341,7 +341,11 @@ describe('Warm-start pipeline auto dispatcher', () => {
         ];
         const params = { lambda: 0.0297, mu: 0.0303, r: 0.651, Qsub: Q_DNA, pi: PI_DNA };
         const baseInput = {
-            sequences, names: ['A', 'B', 'C', 'D'], params, gapFactor: 0.5,
+            // Pin the FSA aligner: this test validates the WASM FSA backend
+            // (pairPosteriors/sequenceAnnealing) against the TS reference.  The
+            // pipeline default is now viterbi-sl, which is TS-only and would
+            // bypass the WASM AMAP step we mean to exercise here.
+            sequences, names: ['A', 'B', 'C', 'D'], params, gapFactor: 0.5, aligner: 'fsa' as const,
         };
         // Same RNG seed → identical AMAP pair selection.
         const tsOut = initialAlignmentPipeline({ ...baseInput, rng: mersenneTwisterRNG(20260608) });
