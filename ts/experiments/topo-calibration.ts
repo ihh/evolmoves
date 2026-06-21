@@ -220,7 +220,10 @@ const expSample = (rng: () => number) => { let u = rng(); while (u <= 0) u = rng
                 seed: seed * 31 + c, numIterations: iters, params, moveWeights: mw,
                 subtreeExpansionProb: 0.5, bandWidth: Infinity, thinning: 5, burnIn: Math.floor(iters * 0.25),
                 priorTerms,
-            });
+                reattachAttach: moveset === 'reattachLik' ? 'likelihood' : 'uniform',
+                reattachAttachBeta: parseFloat(process.argv[12] ?? '0.1'),
+                pendantTries: parseInt(process.argv[13] ?? '4', 10),  // K; lower = faster DB calibration (same in both arms)
+            } as MCMCConfig);
             samples = r.sampledHistories;
         }
         perChainSamples.push(samples);
@@ -293,6 +296,12 @@ function movesetWeights(m: string): MCMCMoveWeights {
         case 'nniAlignPure': return { alignSubtree: 0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0, nniAlign: 1 };
         case 'tsbsNni': return { alignSubtree: 0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 4, branchSlide: 4, nni: 1 };
         case 'nni': return { alignSubtree: 0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 1, branchSlide: 1, nni: 4 };
+        // reattachMtm differential pair: identical weights, differ ONLY in the
+        // attachment policy (uniform vs likelihood) via `reattachAttach` in the
+        // runMCMC config — isolates the likelihood selection-Hastings.  branchSlide
+        // (identical in both arms) mixes branch lengths for the BL marginal.
+        case 'reattachUniform': return { reattachMtm: 4, branchSlide: 2 };
+        case 'reattachLik': return { reattachMtm: 4, branchSlide: 2 };
         case 'mix': return { alignSubtree: 0, pruneGraftAlign: 1, pruneGraft: 1, treeScale: 1, branchSlide: 1, nniAlign: 2, nni: 2 };
         case 'mixReplica': return { alignSubtree: 0, pruneGraftAlign: 1, pruneGraft: 1, treeScale: 1, branchSlide: 1, nniAlign: 2, nni: 2 };
         case 'nniAlign':

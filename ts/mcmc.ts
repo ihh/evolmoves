@@ -2041,6 +2041,53 @@ export async function pruneGraftForward(
   };
 }
 
+/**
+ * Carried-homology regraft SUBSTITUTION score, for a likelihood-guided attachment
+ * PROPOSAL (\secref{attachpolicy}).  Identical surgery to {@link pruneGraftForward}
+ * but with the alignment-size GUARDS removed: those guards make \prunegraft refuse a
+ * regraft whose carried alignment-slide is not exactly reversible — the right
+ * invariant for the MOVE, but irrelevant for a proposal score.  The carried pendant
+ * `a_mx = a_mj ∘ a_jx` is exactly the transitive homology of `x` to the new
+ * attachment node `m` through the fixed MSA columns (i.e. composing the pairwise
+ * alignments along the path `x→…→l`; `PairwiseAlignment.compose` is a relational
+ * composition — always defined, never refuses).  Returns the SUBSTITUTION
+ * log-likelihood of the resulting history (bali-phy's `heated_likelihood` with
+ * `preserve_homology`), or −∞ if the regraft cannot be built.  Deterministic in
+ * `rng` (the caller seeds it per candidate so the selection density at sample time
+ * and the Hastings normalisers agree exactly).
+ */
+export async function pruneGraftCarriedLogSub(
+  rng: RandomNumberGenerator,
+  i: Node, j: Node, x: Node, l: Node, n: Node,
+  history: History, l_lm: BranchLength, l_mx: BranchLength,
+  params: TKF92Params,
+): Promise<Real> {
+  try {
+    const { tree } = history;
+    const k = Children(j, tree, i).find((c) => c !== x);
+    if (k === undefined) return -Infinity;
+    const m = j;
+    const msa = BuildMSA(history);
+    const a_jl = GetPair(msa, j, l);
+    const tempTree = new Set<BranchKey>([makeBranchKey(i, j), makeBranchKey(j, k), makeBranchKey(l, n)]);
+    const [sampledPaths] = SamplePaths(rng, tempTree, i, history, params);
+    const [history_j, history_x, , a_jx] = DeleteBranch(j, x, history);
+    // NO `a_jl.size()===a_jx.size()` / `a_mj.size()===a_jx.size()` guards: a proposal
+    // score does not need the carried slide to be reversible, only well-defined.
+    const [history_ik] = MergeBranches(i, j, k, history_j);
+    const nameForM = history.nodeName.nodeToName.get(m);
+    const [phi_lm, , h_m] = SampleMidpoint(rng, l, m, n, history_ik, sampledPaths.get(l, n)!, l_lm, params, nameForM);
+    const a_lm = StatePathToPairAlign(new TKF92JointPairHMM(params, l_lm), phi_lm);
+    const a_mj = a_jl.compose(a_lm).transpose();
+    const a_mx = a_mj.compose(a_jx);                  // transitive a_xl pendant; never refuses
+    const h_prime = AddBranch(m, x, h_m, history_x, l_mx, a_mx);
+    const { logSub } = makeTKFLogLikelihoodComponents(params)(h_prime);
+    return Number.isFinite(logSub) ? logSub : -Infinity;
+  } catch {
+    return -Infinity;
+  }
+}
+
 export async function PruneGraftAlign(
   rng: RandomNumberGenerator,
   i: Node, j: Node, x: Node,

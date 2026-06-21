@@ -1,0 +1,113 @@
+# LaTeX amendment proposal — likelihood-guided attachment policy
+
+**Status:** DRAFT for review (2026-06-21, revised). Per `CLAUDE.md`, `doc/tex/main.tex` is
+the definitive spec and must not be edited without explicit approval. This is the
+propose-first writeup. The TypeScript implementation was written ahead of review (by the
+human's explicit instruction) to enable overnight acceptance testing; the algorithm below
+matches the implemented code.
+
+## 1. Where it goes
+
+`doc/tex/main.tex` §attachpolicy (`\seclabel{attachpolicy}`, line ~3478) lists three
+attachment sub-proposals as `\paragraph{}`s: **Uniform**, **Distance-weighted (reach d)**,
+**Nearest-neighbour (i=l)**. This adds a **fourth** paragraph after Nearest-neighbour
+(before `\subsubsection{Slice sampling}`).
+
+## 2. Proposed new text (in full)
+
+```latex
+\paragraph{Likelihood-weighted --- the bali-phy edge selection.}%
+\index{\reattachmtm}
+A proposal $\proposal_L$ that draws the {\em one} target branch $(l,n)$ in proportion to
+the {\em substitution} likelihood of regrafting the subtree there with the {\em current
+homology carried}, after \cite{RedelingsSuchard2005,RedelingsSuchard2006}.  For the prune
+$(j,x)$ and each contracted-tree candidate $c=(l,n)$: form the transitive pendant alignment
+$\pwalign_{xl}$ by composing the pairwise alignments along the tree path
+$x\!\to\!\cdots\!\to\!l$ (equivalently, the projection of the current $\msa$ onto
+$\{x,l\}$); place the attachment node $m$ at the midpoint of $(l,n)$ with carried pendant
+$\pwalign_{mx}=\pwalign_{xl}$; and score
+\[
+  s(c)\;=\;\beta\,\log L_{\mathrm{sub}}\bigl(\history_c\bigr),
+\]
+where $\history_c$ is that carried-homology regraft, $L_{\mathrm{sub}}$ is the substitution
+(Felsenstein) factor of the likelihood {\em only} (the indel attribution does not enter the
+selection), and $\beta>0$ is an inverse-temperature.  The edge is drawn
+$\proposal_L(c)=e^{s(c)}/\sum_{c'}e^{s(c')}$.  Composing pairwise alignments is a
+{\em relational} composition --- always defined --- so $\pwalign_{xl}$ and hence $s(c)$
+exist for {\em every} candidate; in particular {\em no reversibility/size guard is
+applied}: \prunegraft\ refuses a carried slide unless it is exactly reversible (the correct
+invariant for the {\em move}), but a {\em proposal} requires the score only to be
+well-defined.  Unlike graph distance the chosen-edge weights are not symmetric, so they do
+not cancel and the full importance-selection ratio is restored:
+\[
+  \frac{\proposal_L(\mathrm{rev}\mid\history')}{\proposal_L(\mathrm{fwd}\mid\history)}
+  \;=\;
+  \frac{e^{s'(i,k)}\big/\sum_{c'} e^{s'(c')}}{e^{s(l,n)}\big/\sum_{c} e^{s(c)}},
+\]
+the forward sum over $\history$'s candidates around $(j,x)$ and the reverse sum over
+$\history'$'s candidates around $(m\!=\!j,x)$, the reverse target being the merged $(i,k)$
+edge.  The carried-homology score is a {\em free} choice for detailed balance --- any
+deterministic per-candidate score yields a valid proposal; the choice only affects how
+sharply mass concentrates --- so it is computed deterministically (a fixed per-candidate
+pseudo-random stream and fixed midpoint-offset / inherited-pendant lengths) to make the
+sampling density and the Hastings normalisers agree exactly.  \pgamtm\ under $\proposal_L$
+is the likelihood-guided \reattachmtm: the policy supplies only the {\em topology}
+selection, exactly as bali-phy scores every attachment edge by the carried substitution
+likelihood and then runs a single constrained alignment DP at the chosen edge --- here the
+$w_z$-weighted realignment of \pgamtm\ (\secref{prunegraftalign}).
+```
+
+**Macro caveats for review:**
+- `\reattachmtm` — if no macro exists, replace with `\pgamtm` + "reattachMTM", or define it.
+- `\pwalign_{xl}` — the pairwise-alignment macro; substitute the project's symbol (the
+  existing $a$-notation, e.g. `a_{xl}`, if that is the house convention).
+- `L_{\mathrm{sub}}` — the substitution/Felsenstein likelihood factor; substitute the
+  project's macro if one exists (the indel/substitution split appears in
+  `makeTKFLogLikelihoodComponents`).
+- `\msa`, `\history`, `\proposal`, `\prunegraft`, `\pgamtm`,
+  `\cite{RedelingsSuchard2005,RedelingsSuchard2006}` all exist already.
+
+## 3. Why (evidence)
+
+`doc/findings/bb12029-diagnosis-plan.md` (2026-06-21): on BB12029 our topology moves match
+bali-phy's *conditional* acceptance (6–75% given the right attachment) but mix far worse
+per-attempt because we select the attachment **uniformly** while bali-phy selects ∝ the
+carried-homology substitution likelihood
+(`sample-topology-SPR.cc:set_attachment_probability`, default `sum_out_A=false`:
+`Pr[edge]=heated_likelihood()` with `preserve_homology`). This changes only the
+**proposal** (a Hastings-corrected importance selection); the target and the `w_z` accept
+weight are unchanged, so detailed balance is preserved by construction.
+
+## 4. TypeScript that implements it
+
+- `ts/mcmc.ts`: **`pruneGraftCarriedLogSub`** — `pruneGraftForward`'s surgery with the two
+  alignment-size guards removed, returning the **substitution** log-likelihood
+  (`makeTKFLogLikelihoodComponents(...).logSub`) of the carried-homology regraft. The
+  carried pendant `a_mx = a_mj ∘ a_jx` is exactly the transitive `a_xl` through the fixed
+  columns. Validated finite for **360/360** `move_0` candidates (vs `pruneGraftForward`
+  `0/360`, which the guards refuse).
+- `ts/mcmc-runner.ts`: `likelihoodWeightedAttachmentProposal(params, beta)` (the
+  `AttachmentProposal` with the `sample` / `logHRContribution` above, scoring via
+  `pruneGraftCarriedLogSub`); `LikelihoodWeightConfig`; the `AttachmentProposal` methods
+  made async-capable (awaited at the two reattachMTM call sites — bit-identical for the
+  sync policies). Config: `MCMCConfig.reattachAttach: 'uniform' | 'likelihood'` +
+  `reattachAttachBeta`.
+- A/B harness: `ts/experiments/bb12029-attach-ab.ts`.
+
+## 5. Open items for review
+
+- **β tuning.** `β=1` (selection ∝ likelihood, bali-phy's default) over-concentrates on a
+  global candidate set whose carried substitution scores span ~400 nats (soft-max → argmax
+  → reverse probability collapses → reject); the soft regime is `β≲0.3`. Spec choice: keep
+  `β` as a tuned knob (DB-correct for any `β`), or compose `\proposal_L` with a
+  graph-distance-`d` neighbourhood so the carried scores are commensurate.
+- **Cost / production.** The score builds the regraft + one Felsenstein pass per candidate
+  (`O(|candidates|·columns)`); bali-phy's incremental peeling (carried CLVs reused across
+  edges) is the production speed-up.
+- **DB validation — Mode-1 DONE.** Exact-posterior topology calibration (`topo-calibration.ts`,
+  n=4, gap-free DNA, differential vs the DB-validated `reattachAttach='uniform'` arm) shows
+  the likelihood selection-Hastings converges to the EXACT topology posterior with no
+  detectable bias: TV ∈ {0.010, 0.040, 0.056} across seeds, bracketing uniform's 0.058 at
+  the MC/mixing floor, with `mcmcP ≈ exactP`.  A Mode-2 (time-tree) calibration is still
+  needed for the dated port.
+```

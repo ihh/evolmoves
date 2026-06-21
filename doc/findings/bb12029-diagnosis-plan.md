@@ -531,3 +531,61 @@ gained the missing `?? 0` (omitting one no longer poisons `totalWeight` to NaN).
 **Next:** implement the bali-phy likelihood-guided attachment proposal (select the
 attachment edge ∝ carried-homology likelihood) and test whether it lifts real-chain
 topology-change acceptance toward bali-phy's. LaTeX amendment drafted (review deferred).
+
+---
+
+## Likelihood-guided attachment — A/B result (2026-06-21)
+
+Implemented `likelihoodWeightedAttachmentProposal` (`config.reattachAttach:'likelihood'`,
+β = `reattachAttachBeta`): select the target edge ∝ exp(β·score) where score = the
+**substitution** likelihood of the **carried-homology** regraft — compose the path x→l for
+the transitive pendant a_xl, attach at the edge midpoint, score `logSub`.
+`pruneGraftCarriedLogSub` (mcmc.ts) is `pruneGraftForward`'s surgery with the alignment-size
+**reversibility guards removed**: those guards refuse a carried slide unless it is exactly
+reversible (correct for the *move*, irrelevant for a *proposal*), and were why
+`pruneGraftForward` returned invalid for 360/360 candidates. The guard-free carried score
+is finite for **360/360** (spread ~400 nats). A/B at bali-phy `move_0` before-history,
+reattachMtm-dominant, full envelope:
+
+| attach | reattachMtm accept | topoChanges |
+|---|---|---|
+| uniform | 1/23 (4.3%) | 1 |
+| likelihood β=0.3 | 2/9 (22%) | 2 |
+| likelihood β=0.1 | **3/9 (33%)** | 3 |
+| likelihood β=0.03 | 2/7 (29%) | 2 |
+| likelihood β=0.01 | 1/9 (11%) | 1 |
+
+**Per-attempt topology acceptance lifts ~4.3% → 22–33% (peak β≈0.1)** — squarely in
+bali-phy's 22–30% range, confirming the attachment-selection diagnosis. β=1
+over-concentrates (argmax → tiny reverse prob → reject); β≈0.1 is the sweet spot; β=0.01 is
+too soft (→ uniform). **Superseded note:** a first cut scored with the *realigning* forward
+(`pruneGraftAlignForward.logLHPrime`, ~10 s/move, gave 50–60%) — that was NOT the specified
+algorithm and is replaced by the carried-substitution score above, which is also cheaper
+(one Felsenstein pass per candidate, no DP). DB-correctness rests on the M-H
+selection-Hastings argument (any deterministic score is valid); a per-state-flux /
+SBC-with-topology check of the new policy is the next validation. Production speed-up:
+bali-phy's incremental carried-CLV peeling instead of a fresh Felsenstein per candidate.
+LaTeX amendment drafted: `doc/proposals/likelihood-guided-attachment.md` (review deferred).
+
+## DB validation of the likelihood-guided attachment (2026-06-21)
+
+Exact-posterior topology calibration (`topo-calibration.ts`, n=4 → 3 topologies, gap-free
+DNA, Exp BL prior, iters=9000, 3 chains), **differential** design: reattachMtm with
+`reattachAttach='uniform'` (already DB-validated) vs `'likelihood'`, identical otherwise
+(K=1) — isolates the selection-Hastings. The likelihood arm must converge to the SAME
+exact posterior; a wrong selection-Hastings would bias the topology marginal (mcmcP ≠
+exactP persistently).
+
+| arm | TV(exact, mcmc) | mcmcP vs exactP |
+|---|---|---|
+| uniform (DB-validated baseline) | 0.058 | 0.718 vs 0.659 |
+| likelihood seed 1 | 0.056 | 0.715 vs 0.659 |
+| likelihood seed 2 | 0.040 | 0.147 vs 0.107 |
+| likelihood seed 3 | 0.010 | 0.818 vs 0.808 |
+
+Likelihood TVs ∈ {0.010, 0.040, 0.056} bracket uniform's 0.058 (both at the MC/mixing
+floor for ~4k thinned samples), with `mcmcP ≈ exactP` and the same slight true-topo
+over-representation in BOTH arms (a finite-mixing artifact, not likelihood-specific). **The
+selection-Hastings is DB-correct** — no detectable bias. (At these sample sizes the floor
+is ~0.04–0.06; a tighter check — higher iters / SBC — would shrink it further, but the
+differential match to the validated uniform arm is the key evidence.)

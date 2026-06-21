@@ -22,7 +22,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { History, isValidHistory, parseTreeAndMSA } from '../history';
 import { Node, Tree, BranchKey, makeBranchKey, parseBranch } from '../tree';
 import { PruneGraft } from '../mcmc';
-import { distanceWeightedAttachmentProposal, reattachMTM } from '../mcmc-runner';
+import { distanceWeightedAttachmentProposal, reattachMTM, AttachmentPoint } from '../mcmc-runner';
 import { mersenneTwisterRNG } from '../rng';
 
 const dna: Alphabet = ['A', 'C', 'G', 'T'];
@@ -81,7 +81,7 @@ describe('DistanceWeightedAttachmentProposal — forward sampler', () => {
         const tally = new Map<BranchKey, number>();
         let nPA = 0;
         for (let t = 0; t < 120000; t++) {
-            const a = proposal.sample(rng, h, false);
+            const a = proposal.sample(rng, h, false) as AttachmentPoint | null;
             if (a === null) continue;
             if (a.j === P && a.x === A) {
                 tally.set(a.targetBranch, (tally.get(a.targetBranch) ?? 0) + 1);
@@ -105,7 +105,7 @@ describe('DistanceWeightedAttachmentProposal — forward sampler', () => {
         const rng = mersenneTwisterRNG(7);
         let drawn = 0;
         for (let t = 0; t < 40000; t++) {
-            const a = proposal.sample(rng, h, false);
+            const a = proposal.sample(rng, h, false) as AttachmentPoint | null;
             if (a === null) continue;
             drawn++;
             const dist = nodeDepths(h.tree, a.j).get(a.l)!;
@@ -125,7 +125,7 @@ describe('DistanceWeightedAttachmentProposal — reverse density', () => {
         const rng = mersenneTwisterRNG(seed);
         const params = dnaParams(0.02, 0.022, 0.5);
         for (let t = 0; t < 200; t++) {
-            const a = proposal.sample(rng, h, false);
+            const a = proposal.sample(rng, h, false) as AttachmentPoint | null;
             if (a === null) continue;
             const l_ln = h.branchLength.get(a.targetBranch)!;
             const l_lm = rng() * l_ln;
@@ -144,7 +144,7 @@ describe('DistanceWeightedAttachmentProposal — reverse density', () => {
         for (let s = 1; s <= 30; s++) {
             const mv = await aRealMove(h, cfg, 1000 + s);
             if (mv === null) continue;
-            const contrib = proposal.logHRContribution(h, mv.hPrime, mv.A as any, false);
+            const contrib = proposal.logHRContribution(h, mv.hPrime, mv.A as any, false) as number;
             expect(Math.abs(contrib)).toBeLessThan(1e-9);
             checked++;
         }
@@ -162,8 +162,8 @@ describe('DistanceWeightedAttachmentProposal — reverse density', () => {
             // logHRContribution depends only on attachment.{j,x} and the two trees,
             // so the reverse move re-uses the same {j,x} (m re-uses j's index) with
             // the trees swapped.
-            const fwd = proposal.logHRContribution(h, mv.hPrime, mv.A as any, false);
-            const rev = proposal.logHRContribution(mv.hPrime, h, mv.A as any, false);
+            const fwd = proposal.logHRContribution(h, mv.hPrime, mv.A as any, false) as number;
+            const rev = proposal.logHRContribution(mv.hPrime, h, mv.A as any, false) as number;
             expect(fwd + rev).toBeCloseTo(0, 9);
             expect(Number.isFinite(fwd)).toBe(true);
             if (Math.abs(fwd) > 1e-6) sawNonZero = true;
