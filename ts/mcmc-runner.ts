@@ -1002,6 +1002,13 @@ export interface MCMCConfig {
      *  node times / clock rates, sampled substitution parameters, etc. — from a
      *  running chain; existing chains that don't set it pay nothing. */
     onSampleState?: (h: History, extra: Map<string, StateSlot>, iter: Integer, moveType: MoveType, accepted: boolean) => void;
+    /** Called once per RECORDED thinned sample (every `thinning` iterations,
+     *  after `burnIn`), with the current history, its log-likelihood and
+     *  log-prior, and the 0-based iteration index.  This is the live hook a
+     *  CLI/harness uses to stream a trace to disk incrementally (the result
+     *  arrays are otherwise only available once `runMCMC` returns).  Unset ⇒
+     *  no cost. */
+    onThinnedSample?: (h: History, logLikelihood: Real, logPrior: Real, iter: Integer) => void;
     /** Per-iteration callback called AFTER each proposal is drawn,
      *  before any post-kernel bookkeeping.  Receives the pre-move
      *  history, the proposed history, and the move outcome. */
@@ -2760,6 +2767,7 @@ export async function runMCMC(
                 result.logLikelihoodThinned.push(currentLL);
                 result.logPriorThinned.push(currentPrior);
                 if (recordSampled) result.sampledHistories.push(current);
+                if (config.onThinnedSample) config.onThinnedSample(current, currentLL, currentPrior, iter);
 
                 // Hands-free: live auto-burn-in + ESS check on a coarse cadence
                 // so the per-iter overhead is negligible.  The `targetESS` stop
