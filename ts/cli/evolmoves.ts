@@ -128,8 +128,13 @@ function noteDegenerate(history: History, ext: ExtendedAlphabet, quiet: boolean)
 // Trace output
 // ============================================================
 
-function writeTraceHeader(stream: fs.WriteStream): void {
-    stream.write([
+// Trace rows are written SYNCHRONOUSLY to the file descriptor (fs.writeSync),
+// not via a buffered WriteStream — the MCMC loop never yields to the event
+// loop's I/O phase, so a WriteStream's buffer would never drain until close
+// (the trace would be invisible mid-run).  writeSync lands in the OS page
+// cache immediately, so the trace is live/tailable while the chain runs.
+function writeTraceHeader(fd: number): void {
+    fs.writeSync(fd, [
         'iteration',
         'log_likelihood',
         'tree_height',
@@ -142,7 +147,7 @@ function writeTraceHeader(stream: fs.WriteStream): void {
 }
 
 function writeTraceRow(
-    stream: fs.WriteStream,
+    fd: number,
     iter: number,
     ll: number,
     th: number,
@@ -152,7 +157,7 @@ function writeTraceRow(
     ad: number,
     ms: number
 ): void {
-    stream.write([iter, ll, th, ttl, al, td, ad, ms].join('\t') + '\n');
+    fs.writeSync(fd, [iter, ll, th, ttl, al, td, ad, ms].join('\t') + '\n');
 }
 
 // ============================================================
@@ -338,6 +343,8 @@ program.command('mcmc', { isDefault: true })
     .option('--weight-spra-pendant-mtm <w>', 'Weight for reattachMtm moves — single-target SPRA that RESAMPLES the pendant length via a K-try MTM over (offset, pendant) pairs (#103). Default 0 (off)', '0')
     .option('--pendant-tries <K>', 'Number of (offset, pendant) MTM trials for reattachMtm', '4')
     .option('--pendant-rate <r>', 'Rate of the fixed Exp pendant proposal for reattachMtm (a run constant); 0 = auto (1/mean-initial-branch-length)', '0')
+    .option('--reattach-attach <mode>', 'Attachment-edge selection for reattachMtm: "likelihood" (default — the bali-phy-style proposal: draw the edge ∝ exp(β·carried-substitution-logSub); lifts per-attempt topology acceptance on divergent families) | "uniform" (pick the target edge uniformly). Hastings-corrected, DB-exact either way.', 'likelihood')
+    .option('--reattach-attach-beta <b>', 'Inverse-temperature β for --reattach-attach likelihood (sharper selection as β grows; validated range ≤0.3). Hastings-corrected, so DB-exact for any β.', '0.1')
     .option('--weight-timevalid-slide-mtm <w>', 'Weight for the time-valid subtree-slide MTM — gibbsSPR-in-Mode-2 over time-valid attachment edges, exploiting the relaxed-clock reattachment freedom (#111). REQUIRES a Mode-2 (time-tree) chain with a UCLN clock term. Default 0 (off)', '0')
     .option('--weight-timevalid-slide <w>', 'Weight for the SINGLE-TRY time-valid subtree-slide — one realignment DP at one drawn edge, single-MH accept (bali-phy-shaped; lengths optimised by the cheap time/rate moves). REQUIRES --time-tree. Default 0 (off)', '0')    .option('--slide-reach <d>', 'SlideNode-family graph-distance reach for the local candidate set (Infinity = whole tree). Default Infinity', 'Infinity')
     .option('--slide-decay <r>', 'SlideNode/SlideNodeAlign distance decay per extra edge (1 = uniform within reach)', '1')
@@ -520,11 +527,12 @@ async function executeMcmcRun(opts: any): Promise<void> {
             process.stderr.write(`Running ${iterations} MCMC iterations (seed=${seed}, thinning=${thinning})...\n`);
         }
 
-        // Set up trace file
-        let traceStream: fs.WriteStream | null = null;
+        // Set up trace file (synchronous fd; written live during the run via
+        // the runner's onThinnedSample hook, see below).
+        let traceFd: number | null = null;
         if (tracePath) {
-            traceStream = fs.createWriteStream(tracePath);
-            writeTraceHeader(traceStream);
+            traceFd = fs.openSync(tracePath, 'w');
+            writeTraceHeader(traceFd);
         }
 
         // Sampling-term registration (F2.1 GTR, F2.4 +Γ/+I, F5.10 tabulated,
@@ -664,6 +672,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
             sliceSteps: parseInt(opts.sliceSteps, 10),
             pendantTries: parseInt(opts.pendantTries, 10),
             pendantRate: parseFloat(opts.pendantRate),
+            reattachAttach: opts.reattachAttach === 'uniform' ? 'uniform' : 'likelihood',
+            reattachAttachBeta: parseFloat(opts.reattachAttachBeta),
             adaptMoveWeights,
             moveWeightAdaptInterval,
             moveWeightAdaptGain,
@@ -676,6 +686,14 @@ async function executeMcmcRun(opts: any): Promise<void> {
             maxWallClockSeconds: maxSeconds,
             priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
             resumeExtra,
+            // Live trace: write + fsync each thinned row as it is sampled, so the
+            // file is tailable while the chain runs.  Single-chain only; the
+            // replica path batch-writes the cold chain's trace at the end (a
+            // per-rung onThinnedSample would mix the ladder).
+            onThinnedSample: (traceFd !== null && !opts.replica)
+                ? (h: History, ll: number, _lp: number, it: number) =>
+                    writeTraceRow(traceFd!, it + 1, ll, treeHeight(h), totalTreeLength(h), totalAlignmentLength(h), 0, 0, 0)
+                : undefined,
             // Hands-free: ESS-targeted auto-stop + live mixing diagnostics.
             targetESS: targetESS,
             essMetric: autoMode ? essMetric : undefined,
@@ -811,26 +829,38 @@ async function executeMcmcRun(opts: any): Promise<void> {
             }
         }
 
-        // Write trace.  Diagnostic fields (treeHeight, totalTreeLength,
-        // alignmentLength) are computed from sampledHistories at thinned
-        // records; distance fields stay zero (CLI has no
-        // referenceHistory plumbing, matching prior behaviour).
-        if (traceStream) {
-            for (let i = abCut; i < result.sampledHistories.length; i++) {
-                const h = result.sampledHistories[i];
-                writeTraceRow(
-                    traceStream,
-                    (i + 1) * thinning + burnIn,
-                    result.logLikelihoodThinned[i],
-                    treeHeight(h),
-                    totalTreeLength(h),
-                    totalAlignmentLength(h),
-                    0, // treeDistance (no reference)
-                    0, // alignmentDistance (no reference)
-                    0  // wallClockMs (not tracked per-iter in async runner)
-                );
+        // Trace.  The single-chain path already streamed every thinned row
+        // live via onThinnedSample (fs.writeSync — tailable during the run).
+        // Two cases still need an end-of-run (re)write from the recorded arrays:
+        //   - replica: the cold chain's records are only assembled at the end
+        //     (no live hook — a per-rung hook would mix the ladder);
+        //   - --auto-burn-in: the burn-in is detected post-hoc, so the live file
+        //     holds ALL rows — rewrite it trimmed to the post-cut records to
+        //     honour the flag's "cut the trace" contract.
+        // Diagnostic fields (treeHeight, totalTreeLength, alignmentLength) are
+        // computed at each thinned record; distance fields stay zero.
+        if (traceFd !== null) {
+            const needRewrite = opts.replica || abCut > 0;
+            if (needRewrite) {
+                fs.closeSync(traceFd);
+                const fd2 = fs.openSync(tracePath!, 'w');   // truncate + rewrite
+                writeTraceHeader(fd2);
+                for (let i = abCut; i < result.sampledHistories.length; i++) {
+                    const h = result.sampledHistories[i];
+                    writeTraceRow(
+                        fd2,
+                        (i + 1) * thinning + burnIn,
+                        result.logLikelihoodThinned[i],
+                        treeHeight(h),
+                        totalTreeLength(h),
+                        totalAlignmentLength(h),
+                        0, 0, 0,
+                    );
+                }
+                fs.closeSync(fd2);
+            } else {
+                fs.closeSync(traceFd);
             }
-            traceStream.end();
         }
 
         // Write the posterior trace of sampled histories as multi-record
@@ -1688,6 +1718,8 @@ program.command('marginal-likelihood')
     .option('--weight-spra-pendant-mtm <w>', 'Weight for reattachMtm moves — single-target SPRA that RESAMPLES the pendant length via a K-try MTM over (offset, pendant) pairs (#103). Default 0 (off)', '0')
     .option('--pendant-tries <K>', 'Number of (offset, pendant) MTM trials for reattachMtm', '4')
     .option('--pendant-rate <r>', 'Rate of the fixed Exp pendant proposal for reattachMtm (a run constant); 0 = auto (1/mean-initial-branch-length)', '0')
+    .option('--reattach-attach <mode>', 'Attachment-edge selection for reattachMtm: "likelihood" (default — the bali-phy-style proposal: draw the edge ∝ exp(β·carried-substitution-logSub); lifts per-attempt topology acceptance on divergent families) | "uniform" (pick the target edge uniformly). Hastings-corrected, DB-exact either way.', 'likelihood')
+    .option('--reattach-attach-beta <b>', 'Inverse-temperature β for --reattach-attach likelihood (sharper selection as β grows; validated range ≤0.3). Hastings-corrected, so DB-exact for any β.', '0.1')
     .option('--weight-timevalid-slide-mtm <w>', 'Weight for the time-valid subtree-slide MTM — gibbsSPR-in-Mode-2 over time-valid attachment edges, exploiting the relaxed-clock reattachment freedom (#111). REQUIRES a Mode-2 (time-tree) chain with a UCLN clock term. Default 0 (off)', '0')
     .option('--weight-timevalid-slide <w>', 'Weight for the SINGLE-TRY time-valid subtree-slide — one realignment DP at one drawn edge, single-MH accept (bali-phy-shaped; lengths optimised by the cheap time/rate moves). REQUIRES --time-tree. Default 0 (off)', '0')    .option('--slide-reach <d>', 'SlideNode-family graph-distance reach for the local candidate set (Infinity = whole tree). Default Infinity', 'Infinity')
     .option('--slide-decay <r>', 'SlideNode/SlideNodeAlign distance decay per extra edge (1 = uniform within reach)', '1')
@@ -1771,6 +1803,8 @@ program.command('marginal-likelihood')
             sliceSteps: parseInt(opts.sliceSteps, 10),
             pendantTries: parseInt(opts.pendantTries, 10),
             pendantRate: parseFloat(opts.pendantRate),
+            reattachAttach: opts.reattachAttach === 'uniform' ? 'uniform' : 'likelihood',
+            reattachAttachBeta: parseFloat(opts.reattachAttachBeta),
             subtreeExpansionProb: expansionProb,
             bandWidth,
             logScaleBound: scaleBound,
