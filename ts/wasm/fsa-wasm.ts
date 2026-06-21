@@ -26,9 +26,11 @@ import {
 } from '../fsa/pair_posteriors';
 import {
     buildPairHMMParams, forwardBackward, forwardBackwardLinearSpace,
-    PairFBResult, ForwardBackwardLinearSpaceOpts,
+    PairFBResult, ForwardBackwardLinearSpaceOpts, PairHMMParams,
 } from '../fsa/pair_fb';
 import { newtonOnLogTau } from '../fsa/newton';
+import { pairViterbi, PairCol, ViterbiResult } from '../fsa/viterbi_sl';
+import { pairViterbiLinearSpace } from '../fsa/viterbi_linspace';
 import { distancesFromMSA, DistanceMatrix } from '../fsa/distance';
 import { bionj as tsBionj, BioNJResult } from '../fsa/bionj';
 import { fitchPresence } from '../fsa/fitch';
@@ -79,6 +81,13 @@ interface FsaPairFbResultWasm {
     free?(): void;
 }
 
+interface FsaPairViterbiResultWasm {
+    log_joint(): number;
+    kinds(): Uint8Array;   // per column: 1 = M, 2 = I, 3 = D
+    n_cols(): number;
+    free?(): void;
+}
+
 interface FsaWasmModule {
     fsa_pair_posteriors_wasm(
         x: Uint32Array,
@@ -122,6 +131,25 @@ interface FsaWasmModule {
         budgetCells: number,   // 0 = library default
         noTranspose: boolean,
     ): FsaPairFbResultWasm | undefined;
+
+    fsa_pair_viterbi_wasm(
+        x: Uint32Array,
+        y: Uint32Array,
+        chiFlat: Float64Array,    // 5×5 row-major
+        pFlat: Float64Array,      // A×A row-major P(τ)
+        pi: Float64Array,
+        aSize: number,
+    ): FsaPairViterbiResultWasm | undefined;
+
+    fsa_pair_viterbi_linear_space_wasm(
+        x: Uint32Array,
+        y: Uint32Array,
+        chiFlat: Float64Array,    // 5×5 row-major
+        pFlat: Float64Array,      // A×A row-major P(τ)
+        pi: Float64Array,
+        aSize: number,
+        budgetCells: number,      // 0 = library default
+    ): FsaPairViterbiResultWasm | undefined;
 
     fsa_newton_log_tau_wasm(
         lambda: number,
@@ -564,6 +592,63 @@ export function forwardBackwardLinearSpaceWasm(args: {
     const logZ = res.log_z();
     res.free?.();
     return { logZ, N, W, matchPost };
+}
+
+/**
+ * WASM-accelerated pairwise Viterbi (most-probable alignment).  Drop-in for the
+ * TS {@link pairViterbi} / {@link pairViterbiLinearSpace} — takes the same
+ * pre-built {@link PairHMMParams} and returns the same {@link ViterbiResult}.
+ * Sync (wasm-bindgen is sync); falls back to the TS reference when the WASM
+ * artifact is absent or `setForceTsFallbackFsa(true)` / `EVOLMOVES_DISABLE_WASM`.
+ *
+ * `opts.linearSpace` selects the Hirschberg D&C kernel (O((Ly+1)·log Lx)
+ * working memory, for long sequences); the default is the full-matrix kernel.
+ * `opts.budgetCells` (linear-space only): `undefined` ⇒ library default,
+ * `Infinity` ⇒ single base case (dense).
+ */
+export function pairViterbiWasm(
+    X: number[], Y: number[], params: PairHMMParams,
+    opts: { linearSpace?: boolean; budgetCells?: Real } = {},
+): ViterbiResult {
+    const tsFallback = (): ViterbiResult => opts.linearSpace
+        ? pairViterbiLinearSpace(X, Y, params, { budgetCells: opts.budgetCells })
+        : pairViterbi(X, Y, params);
+    if (!fsaWasmAvailable()) return tsFallback();
+
+    const mod = tryLoadWasm()!;
+    const A = params.pi.length;
+    const chiFlat = new Float64Array(25);
+    for (let s = 0; s < 5; s++) for (let t = 0; t < 5; t++) chiFlat[s * 5 + t] = params.chi[s][t];
+    const pFlat = new Float64Array(A * A);
+    for (let a = 0; a < A; a++) for (let b = 0; b < A; b++) pFlat[a * A + b] = params.P[a][b];
+    const piArr = new Float64Array(params.pi);
+    const xa = new Uint32Array(X), ya = new Uint32Array(Y);
+
+    let res: FsaPairViterbiResultWasm | undefined;
+    if (opts.linearSpace) {
+        let budgetU32 = 0;   // 0 = library default
+        if (opts.budgetCells !== undefined) {
+            if (!isFinite(opts.budgetCells)) budgetU32 = 0xFFFFFFFF;
+            else budgetU32 = Math.min(0xFFFFFFFE, Math.max(1, Math.floor(opts.budgetCells)));
+        }
+        res = mod.fsa_pair_viterbi_linear_space_wasm(xa, ya, chiFlat, pFlat, piArr, A, budgetU32);
+    } else {
+        res = mod.fsa_pair_viterbi_wasm(xa, ya, chiFlat, pFlat, piArr, A);
+    }
+    if (!res) return tsFallback();
+
+    const logJoint = res.log_joint();
+    const kinds = res.kinds();
+    res.free?.();
+    const columns: PairCol[] = [];
+    let ai = 0, bj = 0;
+    for (let k = 0; k < kinds.length; k++) {
+        const knd = kinds[k];
+        if (knd === 1) { columns.push({ a: ai, b: bj }); ai++; bj++; }
+        else if (knd === 2) { columns.push({ b: bj }); bj++; }
+        else if (knd === 3) { columns.push({ a: ai }); ai++; }
+    }
+    return { columns, logJoint };
 }
 
 /** Three-tier auto dispatcher for the linear-space Forward-Backward.

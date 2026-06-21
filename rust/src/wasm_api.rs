@@ -26,9 +26,10 @@ use crate::fsa::fitch::fitch_presence;
 use crate::fsa::newton::newton_on_log_tau;
 use crate::fsa::pair_fb::{
     build_pair_hmm_params, forward_backward,
-    forward_backward_linear_space, ForwardBackwardLinearSpaceOpts,
+    forward_backward_linear_space, ForwardBackwardLinearSpaceOpts, PairHMMParams,
 };
 use crate::fsa::pair_posteriors::pair_posteriors;
+use crate::fsa::viterbi::{pair_viterbi, pair_viterbi_linear_space};
 use crate::hmm::{LogProfile, LogTrans5};
 use crate::math::NEG_INF;
 use crate::smide::{SmideForwardBandCompact, SmideForwardMatrix};
@@ -800,6 +801,73 @@ pub fn fsa_pair_fb_linear_space_wasm(
     let ps: Vec<f64> = entries.iter().map(|&(_, _, p)| p).collect();
 
     Some(FsaPairFbResultWasm { log_z: res.log_z, n_flat, w_flat, is, js, ps })
+}
+
+/// Pairwise Viterbi result for the WASM bindings.  `kinds` is the per-column
+/// alignment kind: 1 = match (X~Y), 2 = insert (Y), 3 = delete (X).
+#[wasm_bindgen]
+pub struct FsaPairViterbiResultWasm {
+    log_joint: f64,
+    kinds: Vec<u8>,
+}
+
+#[wasm_bindgen]
+impl FsaPairViterbiResultWasm {
+    pub fn log_joint(&self) -> f64 { self.log_joint }
+    /// Per-column kinds (1 = M, 2 = I, 3 = D), in alignment (left-to-right) order.
+    pub fn kinds(&self) -> Vec<u8> { self.kinds.clone() }
+    pub fn n_cols(&self) -> u32 { self.kinds.len() as u32 }
+}
+
+/// Reconstruct a `PairHMMParams` from the pre-built (χ, P, π) the caller
+/// already computed in TS — no τ re-derivation, so the alignment is a pure
+/// function of the supplied tableaux (exact TS↔WASM parity).  `None` on shape
+/// errors.
+fn viterbi_params_from_flat(chi_flat: &[f64], p_flat: &[f64], pi: &[f64], a_size: usize) -> Option<PairHMMParams> {
+    if chi_flat.len() != 25 || pi.len() != a_size || p_flat.len() != a_size * a_size { return None; }
+    let mut chi = [[0.0f64; 5]; 5];
+    for s in 0..5 { for t in 0..5 { chi[s][t] = chi_flat[s * 5 + t]; } }
+    let p = nalgebra::DMatrix::from_row_slice(a_size, a_size, p_flat);
+    Some(PairHMMParams { chi, p, pi: pi.to_vec() })
+}
+
+/// Full-matrix pairwise Viterbi from pre-built (χ, P, π).  `chi_flat` is the
+/// 5×5 row-major TKF92 transition matrix; `p_flat` the A×A row-major
+/// substitution matrix P(τ); `pi` the equilibrium vector.  Returns the
+/// most-probable alignment.  `None` on argument-shape errors.
+#[wasm_bindgen]
+pub fn fsa_pair_viterbi_wasm(
+    x: &[u32],
+    y: &[u32],
+    chi_flat: &[f64],
+    p_flat: &[f64],
+    pi: &[f64],
+    a_size: usize,
+) -> Option<FsaPairViterbiResultWasm> {
+    let params = viterbi_params_from_flat(chi_flat, p_flat, pi, a_size)?;
+    let res = pair_viterbi(x, y, &params);
+    Some(FsaPairViterbiResultWasm { log_joint: res.log_joint, kinds: res.kinds })
+}
+
+/// Linear-space (Hirschberg) pairwise Viterbi from pre-built (χ, P, π).  Same
+/// alignment as `fsa_pair_viterbi_wasm` in O((Ly+1)·log Lx) working memory.
+/// `budget_cells = 0` ⇒ library default `max(256, 8·(Ly+1))`; `u32::MAX` ⇒
+/// single base case (dense).  `None` on argument-shape errors.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn fsa_pair_viterbi_linear_space_wasm(
+    x: &[u32],
+    y: &[u32],
+    chi_flat: &[f64],
+    p_flat: &[f64],
+    pi: &[f64],
+    a_size: usize,
+    budget_cells: u32,
+) -> Option<FsaPairViterbiResultWasm> {
+    let params = viterbi_params_from_flat(chi_flat, p_flat, pi, a_size)?;
+    let budget = if budget_cells == 0 { 0 } else { budget_cells as usize };
+    let res = pair_viterbi_linear_space(x, y, &params, budget);
+    Some(FsaPairViterbiResultWasm { log_joint: res.log_joint, kinds: res.kinds })
 }
 
 /// Newton-Raphson on log(τ) standalone (no FB).  Caller supplies N and W.
