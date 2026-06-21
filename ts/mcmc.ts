@@ -884,7 +884,7 @@ export function makeTKFLogLikelihood(
  * can be evaluated on its own.  `untempered` MUST already have its three
  * temperatures pinned to 1.
  */
-function computeLogIndel(history: History, untempered: TKF92Params): Real {
+export function computeLogIndel(history: History, untempered: TKF92Params): Real {
   let logIndel = 0;
   for (const [branch, alignment] of history.pairwise) {
     const [m, n] = parseBranch(branch);
