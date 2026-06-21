@@ -88,7 +88,7 @@ function withBranchLengthSlot(
  * etc.).  The caller treats null as a "skipped iteration" rejection
  * with `accepted: false`.
  */
-interface AttachmentPoint {
+export interface AttachmentPoint {
     j: Node;
     x: Node;
     i: Node;
@@ -204,12 +204,15 @@ export function proposeAttachmentPoint(
 export interface AttachmentProposal {
     /** Sample an attachment `(j,x,i,k,l,n,targetBranch)` from `history`; `nniOnly`
      *  restricts the target set to the NNI special case. */
-    sample(rng: RandomNumberGenerator, history: History, nniOnly: boolean): AttachmentPoint | null;
+    sample(rng: RandomNumberGenerator, history: History, nniOnly: boolean):
+        (AttachmentPoint | null) | Promise<AttachmentPoint | null>;
     /** The attachment-selection Hastings contribution
      *  `log q(reverse | h') − log q(forward | h)` for the move that grafted
      *  `attachment` (drawn from `history`) to produce `h_prime`.  Symmetric
-     *  proposals (uniform) return 0. */
-    logHRContribution(history: History, h_prime: History, attachment: AttachmentPoint, nniOnly: boolean): Real;
+     *  proposals (uniform) return 0.  May be async (a likelihood-weighted policy
+     *  scores candidates with the likelihood); the reattachMTM caller `await`s it,
+     *  which is a no-op for the sync policies (bit-identical). */
+    logHRContribution(history: History, h_prime: History, attachment: AttachmentPoint, nniOnly: boolean): Real | Promise<Real>;
 }
 
 /**
@@ -429,12 +432,135 @@ export function distanceWeightedAttachmentProposal(
         },
     };
 }
+
+/** Tagged config selecting {@link likelihoodWeightedAttachmentProposal}. */
+export interface LikelihoodWeightConfig {
+    kind: 'likelihood';
+    /** Inverse-temperature on the carried-homology log-likelihood score.  `1` =
+     *  bali-phy-like (∝ likelihood); `<1` flattens toward uniform; `>1` sharpens. */
+    beta: number;
+}
+
+/**
+ * A {@link AttachmentProposal} that selects the regraft target EDGE proportional
+ * to the likelihood of attaching there with the CURRENT homology carried — the
+ * bali-phy SPR edge-selection mechanism (\cite{Redelings2005,Redelings2007};
+ * `sample-topology-SPR.cc:set_attachment_probability`, default `sum_out_A=false`:
+ * `Pr[edge] = heated_likelihood()` with `preserve_homology`).  For a prune `(j,x)`,
+ * each candidate target edge `(l,n)` is scored by `s(l,n) = logTarget` of the
+ * carried-homology regraft — our \prunegraft forward, which does NOT realign: it
+ * carries the MSA columns and resamples only the indel ATTRIBUTION — and the edge is
+ * drawn `∝ exp(β·s)`.  A final realignment DP at the chosen edge is the reattachMTM
+ * move itself (the w_z weight); this proposal only supplies the topology selection,
+ * exactly as bali-phy scores edges then runs one constrained DP at the winner.
+ *
+ * The score is DETERMINISTIC per candidate (a per-candidate seeded RNG + fixed
+ * midpoint-offset / inherited-pendant lengths, both `> 0` so the negative-branch
+ * edge case never arises), so the selection density used at `sample` time and the
+ * normalizers recomputed in `logHRContribution` agree EXACTLY — which is all
+ * detailed balance requires of the score (any deterministic score gives a DB-correct
+ * proposal; the choice only affects how well mass concentrates).  Unlike the distance
+ * proposal the chosen-edge weights do NOT cancel, so the Hastings term is the full
+ * importance-selection ratio:
+ *
+ *     log q(rev|H') − log q(fwd|H)
+ *       = [β·s_rev(i,k) − logΣ_c exp(β·s_rev(c))]   (reverse: prune x at m=j in H')
+ *       − [β·s_fwd(l,n) − logΣ_c exp(β·s_fwd(c))].  (forward: prune (j,x) in H)
+ *
+ * Cost: ~|candidates| (≈ 2n−6 per prune) carried-homology re-scores per direction;
+ * the column memo keeps each re-score cheap (only the locally-changed columns).
+ */
+// ---- shared likelihood-weighted selection core (Mode-1 attachment policy AND the
+//      Mode-2 dated time-valid slide reuse these) ------------------------------------
+/** Deterministic per-(prune,edge) carried-homology SUBSTITUTION score β·logSub.  The
+ *  fixed per-candidate RNG makes the score identical at sample time and in the Hastings
+ *  recomputation (required so the selection density and its normaliser agree). */
+export async function scoreCarriedEdge(
+    params: TKF92Params, beta: number, base: History,
+    jj: Node, xx: Node, ci: Node, cl: Node, cn: Node, targetBranch: BranchKey,
+): Promise<Real> {
+    const lLn = base.branchLength.get(targetBranch);
+    const lJx = base.branchLength.get(makeBranchKey(jj, xx));
+    if (lLn === undefined || lJx === undefined) return -Infinity;
+    const seed = ((((ci * 73856093) ^ (jj * 19349663) ^ (xx * 83492791) ^ (cl * 2654435) ^ (cn * 40503)) >>> 0) || 1);
+    const logSub = await pruneGraftCarriedLogSub(seededRNG(seed), ci, jj, xx, cl, cn, base, 0.5 * lLn, lJx, params);
+    return Number.isFinite(logSub) ? beta * logSub : -Infinity;
+}
+/** Cumulative ∝exp(logW) pick (consumes exactly one rng draw); −1 if the total weight
+ *  is non-finite (no scorable candidate). */
+export function pickProportionalLog(rng: RandomNumberGenerator, logW: Real[]): number {
+    const Z = logSumExp(logW);
+    if (!Number.isFinite(Z)) return -1;
+    const target = Math.log(rng()) + Z;
+    let acc = -Infinity;
+    for (let t = 0; t < logW.length; t++) { acc = logSumExp([acc, logW[t]]); if (acc >= target) return t; }
+    return logW.length - 1;
+}
+/** log q(idx) = logW[idx] − logSumExp(logW) for a ∝exp(logW) selection. */
+export function selectionLogQ(logW: Real[], idx: number): Real {
+    const Z = logSumExp(logW);
+    return (Number.isFinite(logW[idx]) && Number.isFinite(Z)) ? logW[idx] - Z : -Infinity;
+}
+
+export function likelihoodWeightedAttachmentProposal(
+    params: TKF92Params, beta: number,
+): AttachmentProposal {
+    // Deterministic per-candidate carried-homology score s(l,n) = β · logLHPrime of
+    // the \prunegraft (no-realign) regraft of x onto (l,n) in `base`.
+    // The bali-phy edge score (carried-homology substitution likelihood): delegated to
+    // the shared `scoreCarriedEdge` so the Mode-2 dated slide reuses the identical scorer.
+    const scoreAll = (base: History, jj: Node, xx: Node, cands: OrientedCandidate[]): Promise<Real[]> =>
+        Promise.all(cands.map(c => scoreCarriedEdge(params, beta, base, jj, xx, c.i, c.l, c.n, c.targetBranch)));
+
+    return {
+        async sample(rng, history, nniOnly) {
+            const internalNodes: Node[] = [];
+            for (const v of GetTreeNodes(history.tree)) if (degree(v, history.tree) >= 3) internalNodes.push(v);
+            if (internalNodes.length < 1) return null;
+            const j = internalNodes[Math.floor(rng() * internalNodes.length)];
+            const neighbours = neighboursOf(j, history.tree);
+            if (neighbours.length < 3) return null;
+            const x = neighbours[Math.floor(rng() * neighbours.length)];
+            const cands = enumerateAttachmentCandidates(history.tree, j, x, neighbours, nniOnly);
+            if (cands.length === 0) return null;
+            const ls = await scoreAll(history, j, x, cands);
+            // ∝-weight pick (one rng draw — third after j,x, so the rng budget matches
+            // the uniform/distance policies and resume bit-replay is unchanged).
+            const idx = pickProportionalLog(rng, ls);
+            if (idx < 0) return null;   // no scorable candidate
+            const c = cands[idx];
+            return { j, x, i: c.i, k: c.k, l: c.l, n: c.n, targetBranch: c.targetBranch };
+        },
+        async logHRContribution(history, h_prime, attachment, nniOnly) {
+            const { i, j, x, k, l, n } = attachment;
+            const m = j;  // the slid node reuses j's index in h'
+            // forward density q(fwd) over history's candidate set around (j,x).
+            const fwdCands = enumerateAttachmentCandidates(history.tree, j, x, neighboursOf(j, history.tree), nniOnly);
+            const fwdLs = await scoreAll(history, j, x, fwdCands);
+            const lnKey = makeBranchKey(l, n);
+            const fwdIdx = fwdCands.findIndex(c => c.targetBranch === lnKey);
+            if (fwdIdx < 0) throw new Error(`likelihoodWeightedAttachmentProposal: forward target ${lnKey} absent from candidate set`);
+            const logQfwd = selectionLogQ(fwdLs, fwdIdx);
+            // reverse density q(rev) over h_prime's candidate set around (m,x); the
+            // reverse target returning to `history` is the merged (i,k) edge.
+            const revCands = enumerateAttachmentCandidates(h_prime.tree, m, x, neighboursOf(m, h_prime.tree), nniOnly);
+            const revLs = await scoreAll(h_prime, m, x, revCands);
+            const ikKey = makeBranchKey(i, k);
+            const revIdx = revCands.findIndex(c => c.targetBranch === ikKey);
+            if (revIdx < 0) throw new Error(`likelihoodWeightedAttachmentProposal: reverse target ${ikKey} absent from h_prime candidate set`);
+            const logQrev = selectionLogQ(revLs, revIdx);
+            if (!Number.isFinite(logQfwd) || !Number.isFinite(logQrev)) return -Infinity;
+            return logQrev - logQfwd;
+        },
+    };
+}
 import { Real, Integer, RandomNumberGenerator, logSumExp } from './mathutil';
 import {
     AlignSubtree,
     PruneGraftAlign,
     pruneGraftAlignForward,
     pruneGraftForward,
+    pruneGraftCarriedLogSub,
     PruneGraft,
     SampleSubtree,
     SamplePaths,
@@ -696,6 +822,13 @@ export interface MCMCConfig {
     /** reattachMtm realign toggle: `true` (default) ⇒ \pgamtm (realigning, w_z weight);
      *  `false` ⇒ \pgmtm (non-realigning, carries the alignment through). */
     reattachRealign?: boolean;
+    /** reattachMtm attachment-selection policy.  `'uniform'` (default) draws the
+     *  target edge uniformly; `'likelihood'` draws it ∝ exp(β · carried-homology
+     *  log-likelihood) — the bali-phy edge-selection mechanism
+     *  ({@link likelihoodWeightedAttachmentProposal}).  `reattachAttachBeta`
+     *  (default 1, = bali-phy-like) is the inverse-temperature. */
+    reattachAttach?: 'uniform' | 'likelihood';
+    reattachAttachBeta?: number;
     /** #71 — auto-adjusting kernel (move-mix) weights.  When true, the
      *  built-in move weights are periodically re-tuned toward the moves
      *  that produce the largest expected squared jump in log-target
@@ -1406,7 +1539,7 @@ export interface ReattachOpts {
      *  - {@link DistanceWeightConfig}: distance-weighted reach-d slide, with the
      *    exact `log Z_fwd − log Z_rev` normalizer ratio
      *    ({@link distanceWeightedAttachmentProposal}). */
-    attach: 'uniform' | 'nn' | DistanceWeightConfig;
+    attach: 'uniform' | 'nn' | DistanceWeightConfig | LikelihoodWeightConfig;
     /** Mode-2 dated coordinate (\secref{timingwrapper}): derive lengths from node
      *  times × clock rates (scheme iii), Mode-2 prior via `terms`, `|B_valid|` attach
      *  count.  `reach`=∞ ⇒ single-try slide; finite ⇒ reach-d.  Reads times/rates/root
@@ -1483,7 +1616,9 @@ export async function reattachMTM(
     const attachmentProposal: AttachmentProposal =
         opts.attach === 'uniform' ? uniformAttachmentProposal
         : opts.attach === 'nn' ? nnAttachmentProposal
-        : distanceWeightedAttachmentProposal(opts.attach);
+        : (opts.attach as LikelihoodWeightConfig).kind === 'likelihood'
+            ? likelihoodWeightedAttachmentProposal(params, (opts.attach as LikelihoodWeightConfig).beta)
+        : distanceWeightedAttachmentProposal(opts.attach as DistanceWeightConfig);
 
     // Select (i,j,x,k,l,n) + the forward target.  Mode-1: the attachment policy.
     // Mode-2 (dated): prune an internal non-root degree-3 node and pick ONE time-valid
@@ -1527,7 +1662,7 @@ export async function reattachMTM(
         l = eSel.parent; n = eSel.child;
         datedCtx = { nodeTimes, clockRates, root, M: opts.dated.ucln.logMean, S: opts.dated.ucln.logSd, fwdSet };
     } else {
-        att = attachmentProposal.sample(rng, history, nniOnly);
+        att = await attachmentProposal.sample(rng, history, nniOnly);
         if (att === null) return { h_prime: history, accepted: false };
         ({ i, j, x, k, l, n } = att);
     }
@@ -1718,7 +1853,7 @@ export async function reattachMTM(
         logAttach = Math.log(datedCtx!.fwdSet.length) - Math.log(revSet.length);
     } else {
         reverseWrapper = undatedWrapper;
-        logAttach = attachmentProposal.logHRContribution(history, hPrime, att!, nniOnly);
+        logAttach = await attachmentProposal.logHRContribution(history, hPrime, att!, nniOnly);
     }
     for (let t = 0; t < K - 1; t++) {
         const candR = reverseWrapper(hPrime, orientedR.i, j, orientedR.k, x, orientedR.l, orientedR.n);
@@ -2360,7 +2495,12 @@ export async function runMCMC(
             // `reattachRealign=false` selects \pgmtm (non-realigning) instead.
             outcome = await reattachMTM(
                 rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: config.reattachRealign ?? true, K: pendantTries, pendant: { rate: pendantRate }, attach: 'uniform' },
+                {
+                    realign: config.reattachRealign ?? true, K: pendantTries, pendant: { rate: pendantRate },
+                    attach: config.reattachAttach === 'likelihood'
+                        ? { kind: 'likelihood', beta: config.reattachAttachBeta ?? 1 }
+                        : 'uniform',
+                },
                 currentExtra, terms,
             );
         } else if (moveType === 'timeValidSlideMtm') {
