@@ -3497,6 +3497,24 @@ count $d(\mathrm{parent})-2$ and the total $2(n-3)$), so the forward and reverse
 ratio is $1$.  (Selecting node-first --- a uniform internal $j$, then $x$, then a uniform neighbour branch --- is {\em not}
 symmetric: the per-$(j,x)$ count $(\deg i-1)+(\deg k-1)$ varies with the neighbour degrees.)
 
+\paragraph{Likelihood-weighted --- the bali-phy edge selection.}\index{\pgamtm}  A proposal $\proposal_L$ that
+draws the {\em one} target branch $(l,n)=c$ in proportion to $e^{\beta\log L_{\rm sub}(\history_c)}$, after
+\cite{RedelingsSuchard2005,RedelingsSuchard2006}, where $L_{\rm sub}$ is the {\em substitution} (Felsenstein) factor of
+the likelihood (\secref{felsenstein}; the indel side does not enter the selection), $\beta>0$ an inverse-temperature, and
+$\history_c$ the carried-homology regraft of $x$ onto $(l,n)$.  To build $\history_c$, let $e$ be the endpoint of $(l,n)$
+on $x$'s side when the branch is cut (the first reached from $x$; this is $n$, not $l$, when $(l,n)$ lies on the path
+toward the root) and $f$ the other; place the attachment node $m$ at the midpoint
+($\ell_{em}=\ell_{mf}=\tfrac12\ell_{ef}$) duplicating $e$ (all-match $\pairwise_{em}$), with carried pendant
+$\pairwise_{mx}=\pairwise_{xe}$ --- the projection of the current $\msa$ onto $\{x,e\}$ --- and
+$\pairwise_{mf}=\pairwise_{ef}$.  Alignment composition is relational, so $\pairwise_{xe}$ and hence $L_{\rm
+sub}(\history_c)$ exist for {\em every} candidate; no reversibility guard is applied (that guard is the correct invariant
+for the {\em move} \algoref{prunegraftalign}, not for a selection score).  The chosen-branch weights are not symmetric,
+so $\proposal_L(\text{rev})/\proposal_L(\text{fwd})\neq1$ is restored as the importance-selection ratio: the forward
+normaliser sums over $\history$'s candidates around $(j,x)$, the reverse over $\history'$'s around $(m\!=\!j,x)$, the
+reverse target being the merged $(i,k)$ branch.  Under $\proposal_L$, \pgamtm\ is the likelihood-guided realigning
+regraft: the policy supplies only the topology selection, and the $w_z$-weighted realignment of \pgamtm\ then runs at the
+chosen branch.
+
 \subsubsection{Slice sampling (SliceSample, SliceBranch)}
 \seclabel{slicesample}
 \index{\slicesample}\index{\slicebranch}
