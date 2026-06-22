@@ -46,6 +46,21 @@ export interface RateMatrix {
    */
   expBlocks(time: Real): math.Matrix[];
   getEqmProbs(): Real[];
+  /**
+   * A single representative dense rate matrix over the OBSERVED alphabet
+   * (size `A = getSize() / numComponents`), for consumers that need ONE `A×A`
+   * generator instead of the full block structure — e.g. the warm-start aligner,
+   * which scores pairwise alignments under a single `Q`.
+   *
+   * Single-block (irreducible) ⇒ the matrix itself.  A site-class mixture
+   * ({@link BlockyRateMatrix}) ⇒ the class-weighted average `Σ_c w_c Q_c` with
+   * class-marginal equilibrium `Σ_c w_c π_c`, where the class weight `w_c` is the
+   * block's equilibrium mass.  This is a heuristic stand-in for algorithms that
+   * take a single `Q`; it is NOT used in the likelihood, which retains the full
+   * mixture.  Alphabet-agnostic — derived purely from the caller-supplied blocks
+   * and weights, so it carries no protein/DNA-specific knowledge.
+   */
+  getRepresentativeDense(): DenseRateMatrix;
 }
 
 /**
@@ -119,6 +134,12 @@ export class DenseRateMatrix implements RateMatrix {
    */
   getEqmProbs(): Real[] {
     return [...this.eqmProbs];
+  }
+
+  /** {@inheritDoc RateMatrix.getRepresentativeDense} — an irreducible matrix is
+   *  already its own `A×A` representative over the observed alphabet. */
+  getRepresentativeDense(): DenseRateMatrix {
+    return this;
   }
 
   /**
@@ -403,6 +424,39 @@ export class BlockyRateMatrix implements RateMatrix {
     return [...this.eqmProbs];
   }
 
+  /** {@inheritDoc RateMatrix.getRepresentativeDense} — the class-weighted
+   *  average generator `Σ_c w_c Q_c` with class-marginal equilibrium
+   *  `Σ_c w_c π_c`.  Class weights are recovered from the stored joint
+   *  equilibrium (`eqmProbs[c·A + i] = w_c · π_c(i)`, so `w_c = Σ_i eqmProbs[c·A+i]`
+   *  and `π_avg(a) = Σ_c eqmProbs[c·A+a]`), making the result a pure function of
+   *  the caller-supplied blocks + weights — no alphabet-specific knowledge. */
+  getRepresentativeDense(): DenseRateMatrix {
+    const A = this.denseMatrices[0].getSize();
+    const C = this.denseMatrices.length;
+    // Class weight w_c = the block's equilibrium mass (Σ_i w_c·π_c(i) = w_c).
+    const w: Real[] = new Array(C).fill(0);
+    for (let c = 0; c < C; c++)
+      for (let i = 0; i < A; i++) w[c] += this.eqmProbs[c * A + i];
+    // Class-marginal equilibrium π_avg(a) = Σ_c w_c·π_c(a) = Σ_c eqmProbs[c·A+a].
+    const piAvg: Real[] = new Array(A).fill(0);
+    for (let a = 0; a < A; a++)
+      for (let c = 0; c < C; c++) piAvg[a] += this.eqmProbs[c * A + a];
+    const repr = new DenseRateMatrix(this.denseMatrices[0].getAlphabetMapping(), piAvg);
+    const blocks = this.denseMatrices.map(m => m.getMatrix());
+    for (let i = 0; i < A; i++) {
+      for (let j = 0; j < A; j++) {
+        if (i === j) continue;   // diagonal set by setNegativeDiagonal below
+        let qij = 0;
+        for (let c = 0; c < C; c++) qij += w[c] * (blocks[c].get([i, j]) as number);
+        repr.setRate(i, j, qij);
+      }
+    }
+    // Σ_c w_c Q_c has zero row sums (each Q_c does), so the averaged diagonal
+    // equals −Σ_{j≠i} Q_avg[i][j]: recompute it from the averaged off-diagonals.
+    repr.setNegativeDiagonal();
+    return repr;
+  }
+
   /**
    * Assemble C per-block dense matrices into the block-diagonal augmented
    * matrix as a TRUE sparse matrix.  Builds on `math.zeros(N, N, 'sparse')` (a
@@ -560,6 +614,9 @@ export class TabulatedRateMatrix implements RateMatrix {
   getAlphabetMapping(): AlphabetMapping { return this.base.getAlphabetMapping(); }
   getMatrix(): math.Matrix { return this.base.getMatrix(); }
   getEqmProbs(): Real[] { return this.base.getEqmProbs(); }
+  /** Pass-through: the tabulation only modifies `exp(t)`, not the representative
+   *  generator the warm-start aligner reads. */
+  getRepresentativeDense(): DenseRateMatrix { return this.base.getRepresentativeDense(); }
 
   /** Per-block tabulated exponentials.  Single-class (the common case) returns
    *  the interpolated full matrix as one block.  Tabulated-wrapping-a-mixture is

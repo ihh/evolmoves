@@ -197,6 +197,63 @@ describe('BlockyRateMatrix', () => {
     expect(blocky.getEqmProbs()[0]).toBeCloseTo(0.25*0.8);
     expect(blocky.getEqmProbs()[3]).toBeCloseTo(0.75*0.7);
   });
+
+  // #148: getRepresentativeDense — the single A×A generator a warm-start aligner
+  // consumes for a mixture, = the class-weighted average Σ_c w_c Q_c.
+  it('getRepresentativeDense: site-class mixture → exact class-weighted average generator', () => {
+    const repr = new BlockyRateMatrix(denseMatrices, [0.25, 0.75]).getRepresentativeDense();
+    expect(repr.getSize()).toBe(4);                  // observed alphabet (A), not C·A
+    const Q = repr.getMatrix();
+    expect(Q.get([0, 1])).toBeCloseTo(0.25 * 0.1 + 0.75 * 0.5, 12);   // 0.4
+    expect(Q.get([1, 2])).toBeCloseTo(0.25 * 0.2 + 0.75 * 0.6, 12);   // 0.5
+    expect(Q.get([2, 3])).toBeCloseTo(0.25 * 0.3 + 0.75 * 0.7, 12);   // 0.6
+    expect(Q.get([3, 0])).toBeCloseTo(0.25 * 0.4 + 0.75 * 0.8, 12);   // 0.7
+    for (let i = 0; i < 4; i++) {                     // valid generator: zero row sums
+      let s = 0;
+      for (let j = 0; j < 4; j++) s += Q.get([i, j]) as number;
+      expect(s).toBeCloseTo(0, 12);
+    }
+    expect(repr.getEqmProbs().reduce((a, b) => a + b, 0)).toBeCloseTo(1, 12);
+  });
+
+  it('getRepresentativeDense: equilibrium is the class-marginal Σ_c w_c π_c (non-uniform π)', () => {
+    const mapping = createDummyAlphabetMapping(['A', 'C']);
+    const d1 = new DenseRateMatrix(mapping, [0.8, 0.2]);
+    d1.setRate(0, 1, 1); d1.setRate(1, 0, 4); d1.setNegativeDiagonal();
+    const d2 = new DenseRateMatrix(mapping, [0.3, 0.7]);
+    d2.setRate(0, 1, 7); d2.setRate(1, 0, 3); d2.setNegativeDiagonal();
+    const repr = new BlockyRateMatrix([d1, d2], [0.25, 0.75]).getRepresentativeDense();
+    const pi = repr.getEqmProbs();
+    expect(pi[0]).toBeCloseTo(0.25 * 0.8 + 0.75 * 0.3, 12);   // 0.425
+    expect(pi[1]).toBeCloseTo(0.25 * 0.2 + 0.75 * 0.7, 12);   // 0.575
+    expect(repr.getMatrix().get([0, 1])).toBeCloseTo(0.25 * 1 + 0.75 * 7, 12);  // 5.5
+    expect(repr.getMatrix().get([1, 0])).toBeCloseTo(0.25 * 4 + 0.75 * 3, 12);  // 3.25
+  });
+
+  it('getRepresentativeDense: a single-class DenseRateMatrix is its own representative', () => {
+    const d = new DenseRateMatrix(createDummyAlphabetMapping(['A', 'C', 'G', 'T']), [0.1, 0.2, 0.3, 0.4]);
+    d.setRate(0, 1, 0.5); d.setNegativeDiagonal();
+    expect(d.getRepresentativeDense()).toBe(d);
+  });
+
+  it('getRepresentativeDense: lg-c10 mixture → 20-state valid generator (the warm-start Q source)', () => {
+    const model = JSON.parse(fs.readFileSync(path.join(__dirname, '__data__', 'lg-c10.json'), 'utf8'));
+    const repr = blockyRateMatrixFromJSON(model).getRepresentativeDense();
+    expect(repr.getSize()).toBe(20);                 // observed AA, NOT the 200-state mixture
+    const pi = repr.getEqmProbs();
+    expect(pi).toHaveLength(20);
+    expect(pi.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 8);   // class-marginal π normalized
+    const Q = repr.getMatrix();
+    for (let i = 0; i < 20; i++) {
+      let s = 0;
+      for (let j = 0; j < 20; j++) {
+        const q = Q.get([i, j]) as number;
+        if (i !== j) expect(q).toBeGreaterThanOrEqual(0);     // non-negative off-diagonal
+        s += q;
+      }
+      expect(s).toBeCloseTo(0, 8);                            // zero row sums → valid generator
+    }
+  });
 });
 
 describe('RateMatrix JSON import', () => {
