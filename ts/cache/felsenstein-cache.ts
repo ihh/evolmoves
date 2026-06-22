@@ -82,13 +82,19 @@ export function branchExpInner(phash: string): BranchExpCache {
 
 /**
  * Evict oldest lengths from a branch-exp inner cache so the whole module stays
- * within `EXP_MEM_BUDGET_BYTES`.  Each entry is an A×A f64 matrix; the cap
- * scales as `budget / (maxParams · A² · 8)`.  Eviction is performance-only —
- * an evicted length simply recomputes on its next use.
+ * within `EXP_MEM_BUDGET_BYTES`.  Each entry is the PER-BLOCK exp(Q·ℓ): for a
+ * single-class model one A×A f64 matrix, for a C-class mixture C blocks of
+ * bs×bs (bs = A/C of the augmented alphabet) = `C·bs² = alphabetSize·bs` f64 —
+ * O(C·A²), NOT the augmented (C·A)².  Estimating the entry as `alphabetSize²`
+ * (as if dense-augmented) would undersize the cache C-fold for mixtures, so the
+ * cap uses the true per-block element count.  Eviction is performance-only — an
+ * evicted length simply recomputes on its next use.
  */
-export function boundBranchExp(inner: BranchExpCache, alphabetSize: number): void {
+export function boundBranchExp(inner: BranchExpCache, alphabetSize: number, numBlocks = 1): void {
+    const blockSize = alphabetSize / numBlocks;
+    const perEntryF64 = alphabetSize * blockSize; // = numBlocks · blockSize²
     const cap = Math.max(32, Math.floor(
-        EXP_MEM_BUDGET_BYTES / (EXP_MAX_PARAMS * alphabetSize * alphabetSize * 8)));
+        EXP_MEM_BUDGET_BYTES / (EXP_MAX_PARAMS * perEntryF64 * 8)));
     if (inner.size <= cap) return;
     for (const len of inner.keys()) {
         if (inner.size <= cap) break;

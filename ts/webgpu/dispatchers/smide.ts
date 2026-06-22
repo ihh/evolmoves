@@ -148,6 +148,7 @@ async function getCachedXOddsPipeline(
     lx: number,
     ly: number,
     a: number,
+    bs: number,
 ): Promise<GPUComputePipeline> {
     let entry = xOddsPipelineCache.get(host.device);
     if (!entry) {
@@ -156,7 +157,7 @@ async function getCachedXOddsPipeline(
         entry = { module, pipelines: new Map() };
         xOddsPipelineCache.set(host.device, entry);
     }
-    const key = `${lx},${ly},${a}`;
+    const key = `${lx},${ly},${a},${bs}`;
     let pipeline = entry.pipelines.get(key);
     if (!pipeline) {
         pipeline = host.device.createComputePipeline({
@@ -165,7 +166,7 @@ async function getCachedXOddsPipeline(
             compute: {
                 module: entry.module,
                 entryPoint: 'main',
-                constants: { LX: lx, LY: ly, A: a },
+                constants: { LX: lx, LY: ly, A: a, BS: bs },
             },
         });
         entry.pipelines.set(key, pipeline);
@@ -340,20 +341,24 @@ async function smideForwardWebGPUCore(
     // agree only for one-hot profiles or uniform π; they diverge ~5 nats/match
     // for soft Felsenstein-CLV profiles at non-uniform π — the bug that froze
     // protein alignment mixing; see doc/findings/alignment-mixing-conclusion.md).
-    // We upload logSub so the xOdds pass premultiplies the ancestral PSWM by the
-    // substitution matrix, then fold the two single-sequence backgrounds
-    // host-side: −logExD[i] into x_in and −logEyI[j] into y_prof.  Each is
-    // constant across the axis the kernel reduces over, so it factors out of the
-    // log-sum-exp — algebraically identical to subtracting them in logMatch, but
-    // needs no shader change.
-    const logSub: number[][] = [];
+    // We upload (block-packed) logSub so the xOdds pass premultiplies the
+    // ancestral PSWM by the substitution matrix, then fold the two
+    // single-sequence backgrounds host-side: −logExD[i] into x_in and −logEyI[j]
+    // into y_prof.  Each is constant across the axis the kernel reduces over, so
+    // it factors out of the log-sum-exp — algebraically identical to subtracting
+    // them in logMatch, but needs no shader change.
+    //
+    // The M-emission is BLOCK-DIAGONAL (a residue substitutes only within its
+    // site class), so we take it block-packed from the HMM (C contiguous bs×bs
+    // blocks, C·bs² total — never the dense (C·bs)²) rather than materialising
+    // the augmented A×A matrix.  Ins/del backgrounds stay O(A) vectors over the
+    // full augmented alphabet.
+    const subLogBlocks = jointHMM.getSubLogBlocks();
+    const bs = jointHMM.getSubBlockSize();
+    const numBlocks = alphabetSize / bs;
     const logIns = new Array<number>(alphabetSize);
     const logDel = new Array<number>(alphabetSize);
     for (let i = 0; i < alphabetSize; i++) {
-        logSub.push(new Array(alphabetSize));
-        for (let j = 0; j < alphabetSize; j++) {
-            logSub[i][j] = logEmit(SmideStateIndex.SmideStateM, i, j);
-        }
         logIns[i] = logEmit(SmideStateIndex.SmideStateI, null, i);
         logDel[i] = logEmit(SmideStateIndex.SmideStateD, i, null);
     }
@@ -407,10 +412,17 @@ async function smideForwardWebGPUCore(
             xInFlat[base + b] = xv === -Infinity ? xv : xv - exd;
         }
     }
-    const logSubFlat = new Float32Array(alphabetSize * alphabetSize);
-    for (let b = 0; b < alphabetSize; b++) {
-        const base = b * alphabetSize;
-        for (let k = 0; k < alphabetSize; k++) logSubFlat[base + k] = logSub[b][k];
+    // Block-packed: C contiguous bs×bs blocks (C·bs² total).  Class c occupies
+    // logSubFlat[c·bs² + bl·bs + kl] (bl = ancestor-local, kl = descendant-local);
+    // single class (bs=A, C=1) reproduces the old dense row-major layout that the
+    // xOdds shader read before this refactor.  Matches the WASM shim packing.
+    const logSubFlat = new Float32Array(numBlocks * bs * bs);
+    for (let c = 0; c < numBlocks; c++) {
+        const off = c * bs * bs;
+        const blk = subLogBlocks[c];
+        for (let bl = 0; bl < bs; bl++) {
+            for (let kl = 0; kl < bs; kl++) logSubFlat[off + bl * bs + kl] = blk[bl][kl];
+        }
     }
     // y_prof carries −logEyI[j] folded in (constant across k ⇒ factors out of the
     // logMatch lse), completing the profile-level odds together with x_odds's
@@ -457,7 +469,7 @@ async function smideForwardWebGPUCore(
     // ever consumed by logMatch).  The DP still runs correctly — with no M cells
     // it reads no log_match.
     const needEmission = Lx > 0 && Ly > 0;
-    const xoPipeline = needEmission ? await getCachedXOddsPipeline(host, Lx, Ly, alphabetSize) : null;
+    const xoPipeline = needEmission ? await getCachedXOddsPipeline(host, Lx, Ly, alphabetSize, bs) : null;
     const lmPipeline = needEmission ? await getCachedLogMatchPipeline(host, Lx, Ly, alphabetSize) : null;
 
     const _tb = _PROF ? _pn() : 0;

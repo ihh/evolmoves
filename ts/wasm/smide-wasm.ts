@@ -343,14 +343,15 @@ function packHmmEmissions(jointHMM: TKF92JointPairHMM): {
             logTransFlat[i * 5 + j] = logTrans[i][j];
         }
     }
-    // Block-diagonal M-emission: fill only within-block (cross-block = −∞, and
-    // the block-aware kernel reads only within-block).  O(C·A²), not O((C·A)²).
-    const logSubFlat = new Float64Array(A * A);
-    for (let i = 0; i < A; i++) {
-        const blk = Math.floor(i / bs) * bs;
-        for (let j = blk; j < blk + bs; j++) {
-            logSubFlat[i * A + j] = logEmit(SmideStateIndex.SmideStateM, i, j);
-        }
+    // M-emission BLOCK-PACKED: numBlocks contiguous bs×bs blocks (C·A² total, not
+    // the dense (C·A)²).  Single class (bs=A, numBlocks=1) reproduces the dense
+    // A² row-major layout byte-for-byte.
+    const subLogBlocks = jointHMM.getSubLogBlocks();
+    const numBlocks = A / bs;
+    const logSubFlat = new Float64Array(numBlocks * bs * bs);
+    for (let c = 0; c < numBlocks; c++) {
+        const off = c * bs * bs, blk = subLogBlocks[c];
+        for (let i = 0; i < bs; i++) for (let j = 0; j < bs; j++) logSubFlat[off + i * bs + j] = blk[i][j];
     }
     const logInsFlat = new Float64Array(A);
     const logDelFlat = new Float64Array(A);

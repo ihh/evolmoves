@@ -85,7 +85,7 @@ impl SmideForwardMatrix {
     ) -> Self {
         let lx = x_log_profile.len();
         let ly = y_log_profile.len();
-        assert_eq!(log_sub.len(), alphabet_size * alphabet_size);
+        assert_eq!(log_sub.len(), alphabet_size * block_size); // block-packed: numBlocks·bs²
         assert_eq!(log_ins.len(), alphabet_size);
         assert_eq!(log_del.len(), alphabet_size);
         for prof in x_log_profile {
@@ -118,9 +118,11 @@ impl SmideForwardMatrix {
         let mut row = vec![NEG_INF; block_size];
         for i in 0..lx {
             for j in 0..alphabet_size {
-                let blk = (j / block_size) * block_size;
+                let c = j / block_size;
+                let bbase = c * block_size * block_size + (j - c * block_size); // block-packed offset for child j
+                let anc_off = c * block_size;
                 for kk in 0..block_size {
-                    row[kk] = x_log_profile[i][blk + kk] + log_sub[(blk + kk) * alphabet_size + j];
+                    row[kk] = x_log_profile[i][anc_off + kk] + log_sub[bbase + kk * block_size];
                 }
                 x_odds[i * alphabet_size + j] = log_sum_exp(&row);
             }
@@ -375,7 +377,7 @@ impl SmideForwardBandCompact {
     ) -> Self {
         let lx = x_log_profile.len();
         let ly = y_log_profile.len();
-        assert_eq!(log_sub.len(), alphabet_size * alphabet_size);
+        assert_eq!(log_sub.len(), alphabet_size * block_size); // block-packed: numBlocks·bs²
         assert_eq!(log_ins.len(), alphabet_size);
         assert_eq!(log_del.len(), alphabet_size);
 
@@ -398,9 +400,11 @@ impl SmideForwardBandCompact {
             let mut row = vec![NEG_INF; block_size];
             for i in 0..lx {
                 for j in 0..alphabet_size {
-                    let blk = (j / block_size) * block_size;
+                    let c = j / block_size;
+                    let bbase = c * block_size * block_size + (j - c * block_size); // block-packed offset
+                    let anc_off = c * block_size;
                     for kk in 0..block_size {
-                        row[kk] = x_log_profile[i][blk + kk] + log_sub[(blk + kk) * alphabet_size + j];
+                        row[kk] = x_log_profile[i][anc_off + kk] + log_sub[bbase + kk * block_size];
                     }
                     x_odds[i * alphabet_size + j] = log_sum_exp(&row);
                 }

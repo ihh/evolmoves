@@ -494,7 +494,10 @@ export type TKFProbs = {
     log1mGamma: Real;
     alphabet: Alphabet;  // observed alphabet
     pi: Real[]; // Insertion probabilities for each symbol
-    exp_Qt: Real[][]; // exp_Qt[i][j] = P(descendant=j|ancestor=i) for 0 <= i,j < pi.size()
+    // Per-block substitution transition: exp_Qt[c][i][j] = P(desc=(c,j)|anc=(c,i))
+    // within class c.  Block-diagonal augmented matrix stored as numClasses
+    // blocks of subBlockSize² (O(C·A²), never the dense (C·A)²).
+    exp_Qt: Real[][][];
 };
 
 /**
@@ -601,20 +604,11 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real): TKFProbs {
     const alphabet = params.sub.getAlphabetMapping().augmentedAlph;
     const pi = params.sub.getEqmProbs();
     // Block-diagonal exp(Q·t), built from the per-block exponentials — avoids
-    // BlockyRateMatrix.exp()'s dense (C·A)×(C·A) math.js assembly + densify (the
-    // O((C·A)²) per-HMM-build cost for site-class mixtures).  Off-block entries
-    // are 0 (the substitution emission is block-diagonal; consumers read only
-    // within-block).  Single class ⇒ one block = the whole matrix, byte-identical
-    // to the old `params.sub.exp(t).toArray()`.
-    const subBlocks = params.sub.expBlocks(t);
-    const augSize = params.sub.getSize();
-    const subBs = augSize / subBlocks.length;
-    const exp_Qt: Real[][] = Array.from({ length: augSize }, () => new Array<Real>(augSize).fill(0));
-    for (let c = 0; c < subBlocks.length; c++) {
-        const blk = subBlocks[c].toArray() as Real[][];
-        const off = c * subBs;
-        for (let i = 0; i < subBs; i++) for (let j = 0; j < subBs; j++) exp_Qt[off + i][off + j] = blk[i][j];
-    }
+    // BlockyRateMatrix.exp()'s dense (C·A)×(C·A) math.js assembly (the O((C·A)²)
+    // per-HMM-build cost for site-class mixtures).  exp_Qt is kept PER BLOCK
+    // (numClasses × subBlockSize²) — O(C·A²) storage, never the augmented matrix.
+    // Single class ⇒ one block = the whole matrix.
+    const exp_Qt: Real[][][] = params.sub.expBlocks(t).map(b => b.toArray() as Real[][]);
 
     // Log-space values, computed from the model parameters directly so they
     // remain finite at branch lengths where the real-space probability
@@ -765,14 +759,11 @@ function lookupTKFProbsTabulation(tab: TKFProbsTabulation, t: Real): TKFProbs {
         }
         return (1 - w) * lx + w * ly;
     };
+    // exp_Qt is per-block (numClasses × subBlockSize²); interpolate block-wise.
     const aQt = a.exp_Qt;
     const bQt = b.exp_Qt;
-    const n = aQt.length;
-    const exp_Qt: Real[][] = new Array(n);
-    for (let i = 0; i < n; i++) {
-        exp_Qt[i] = new Array(n);
-        for (let j = 0; j < n; j++) exp_Qt[i][j] = lerp(aQt[i][j], bQt[i][j]);
-    }
+    const exp_Qt: Real[][][] = aQt.map((blk, c) =>
+        blk.map((row, i) => row.map((v, j) => lerp(v, bQt[c][i][j]))));
     return {
         alpha: lerp(a.alpha, b.alpha),
         beta:  lerp(a.beta,  b.beta),
@@ -893,34 +884,22 @@ export class TKF92JointPairHMM extends SmidePairHMM {
         // Emission log-weights are pi * exp_Qt (kept in log space).
         // Log of zero handled by treating as -Infinity (matches the
         // structural-zero convention everywhere else).
-        const A = probs.pi.length;
         const bs = this.getSubBlockSize(); // substitution block (= A for single class)
         const logPi = probs.pi.map(p => p > 0 ? Math.log(p) : NINF);
-        // Block-diagonal M-emission: build logMatch only within-block (cross-block
-        // substitution is −∞).  O(C·A²), not O((C·A)²); single class fills the
-        // whole matrix exactly as before.
-        const logMatch: Real[][] = Array.from({ length: A }, () => new Array<Real>(A).fill(NINF));
-        for (let i = 0; i < A; i++) {
-            const blk = Math.floor(i / bs) * bs;
-            for (let j = blk; j < blk + bs; j++) {
-                const x = probs.exp_Qt[i][j];
-                const le = x > 0 ? Math.log(x) : NINF;
-                logMatch[i][j] = (logPi[i] === NINF || le === NINF) ? NINF : logPi[i] + le;
-            }
-        }
         // Substitution-side tempering on emissions: log p / T_sub.
         const T_sub = getTempSub(params);
-        const temperLog2D = (m: Real[][]): Real[][] =>
-            T_sub === 1 ? m :
-            m.map(row => row.map(x => x === NINF ? NINF : x / T_sub));
-        const temperLog1D = (v: Real[]): Real[] =>
-            T_sub === 1 ? v :
-            v.map(x => x === NINF ? NINF : x / T_sub);
-        this.setLogEmissionProbabilities(
-            temperLog2D(logMatch),
-            temperLog1D(logPi),
-            temperLog1D(logPi),
-        );
+        const temper = (x: Real): Real => (T_sub === 1 || x === NINF) ? x : x / T_sub;
+        // Per-block M-emission: logMatch_c[i][j] = (logπ[c·bs+i] + log exp_Qt[c][i][j])
+        // / T_sub.  O(C·A²) storage; single class = one block = the full matrix.
+        const logMatchBlocks: Real[][][] = probs.exp_Qt.map((blk, c) => {
+            const off = c * bs;
+            return blk.map((row, i) => row.map((x) => {
+                const le = x > 0 ? Math.log(x) : NINF;
+                return temper((logPi[off + i] === NINF || le === NINF) ? NINF : logPi[off + i] + le);
+            }));
+        });
+        const logPiTemp = logPi.map(temper);
+        this.setLogEmissionBlocks(logMatchBlocks, logPiTemp, logPiTemp);
     }
 }
 
