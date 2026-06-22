@@ -85,7 +85,11 @@ export class SmidePairHMM implements PairHMM {
   // O((C·A)²): `subLogBlocks[c][i][j]` = log P(child=(c,j) | parent=(c,i), M).
   // A residue substitutes only within its class, so the augmented (C·A)×(C·A)
   // matrix is block-diagonal and only the C diagonal A×A blocks are stored.
-  private subLogBlocks: Real[][][];
+  // LAZY: `null` until first emission ACCESS or a set*.  Avoids eagerly
+  // allocating C·A² (or, for a mixture before setSubBlockSize, the dense
+  // (C·A)²) in the constructor — the per-branch-per-eval cost that dominated
+  // mixture likelihood (a transitions-only HMM never touches it at all).
+  private subLogBlocks: Real[][][] | null;
   private insLog:   Real[];    // log emission weights, I-state, [desc]
   private delLog:   Real[];    // log emission weights, D-state, [anc]
 
@@ -99,10 +103,26 @@ export class SmidePairHMM implements PairHMM {
     this.subBlockSize = alphabet.length; // single class by default
     this.nStates = 5; // S, M, I, D, E
     this.transLog = Array.from({ length: this.nStates }, () => Array(this.nStates).fill(-Infinity));
-    // One block of the full alphabet (single class) until setSubBlockSize/emissions.
-    this.subLogBlocks = [Array.from({ length: this.alphabet.length }, () => Array(this.alphabet.length).fill(-Infinity))];
+    // Emission allocated lazily (see field doc + ensureSubLogBlocks): NOT here,
+    // so the per-branch indel-likelihood HMM (which needs only transitions)
+    // never pays the C·A² fill.
+    this.subLogBlocks = null;
     this.insLog   = Array(this.alphabet.length).fill(-Infinity);
     this.delLog   = Array(this.alphabet.length).fill(-Infinity);
+  }
+
+  /** Lazily materialise the default M-emission: `numClasses` blocks of
+   *  `subBlockSize²` filled with −∞ (O(C·A²)).  Single class ⇒ one A×A block,
+   *  byte-identical to the old eager default.  Called on first emission read or
+   *  per-entry write; the per-block setters replace it wholesale and skip this. */
+  private ensureSubLogBlocks(): Real[][][] {
+    if (this.subLogBlocks === null) {
+      const bs = this.subBlockSize;
+      const nb = this.alphabet.length / bs;
+      this.subLogBlocks = Array.from({ length: nb }, () =>
+        Array.from({ length: bs }, () => new Array<Real>(bs).fill(-Infinity)));
+    }
+    return this.subLogBlocks;
   }
 
   /**
@@ -158,6 +178,7 @@ export class SmidePairHMM implements PairHMM {
    *  (state, ancestorSymbol, descendantSymbol) triple; `−Infinity` for
    *  invalid combinations or zero-probability emissions. */
   getLogEmissionFunction(): (state: StateIndex, ancestorSymbol: SeqPos | null, descendantSymbol: SeqPos | null) => Real {
+    const blocks = this.ensureSubLogBlocks(); // materialise once; the HMM is fully built before this is called
     return (state: StateIndex, ancestorSymbol: SeqPos | null, descendantSymbol: SeqPos | null): Real => {
       if (state === SmideStateIndex.SmideStateS || state === SmideStateIndex.SmideStateE) {
         return (ancestorSymbol === null && descendantSymbol === null) ? 0 : -Infinity;
@@ -167,7 +188,7 @@ export class SmidePairHMM implements PairHMM {
           const bs = this.subBlockSize;
           const blk = Math.floor(ancestorSymbol / bs);
           if (Math.floor(descendantSymbol / bs) !== blk) return -Infinity; // cross-block substitution
-          return this.subLogBlocks[blk][ancestorSymbol - blk * bs][descendantSymbol - blk * bs];
+          return blocks[blk][ancestorSymbol - blk * bs][descendantSymbol - blk * bs];
         }
         return -Infinity;
       }
@@ -207,9 +228,10 @@ export class SmidePairHMM implements PairHMM {
    *  Prefer {@link getSubLogBlocks} on hot paths to avoid the (C·A)² array. */
   getLogSubstitutionMatrix(): Real[][] {
       const A = this.alphabet.length, bs = this.subBlockSize;
+      const subLogBlocks = this.ensureSubLogBlocks();
       const full = Array.from({ length: A }, () => Array<Real>(A).fill(-Infinity));
-      for (let c = 0; c < this.subLogBlocks.length; c++) {
-          const off = c * bs, blk = this.subLogBlocks[c];
+      for (let c = 0; c < subLogBlocks.length; c++) {
+          const off = c * bs, blk = subLogBlocks[c];
           for (let i = 0; i < bs; i++) for (let j = 0; j < bs; j++) full[off + i][off + j] = blk[i][j];
       }
       return full;
@@ -218,7 +240,7 @@ export class SmidePairHMM implements PairHMM {
   /** Per-block M-emission (numClasses × subBlockSize²) — the O(C·A²) storage the
    *  Forward variants + WASM/WGSL marshalling read directly. */
   getSubLogBlocks(): Real[][][] {
-      return this.subLogBlocks;
+      return this.ensureSubLogBlocks();
   }
 
   /** Log-space insertion-emission probabilities. */
@@ -284,7 +306,7 @@ export class SmidePairHMM implements PairHMM {
    *  entries are structurally −∞). */
   setLogSubstitutionMatrixEntry(ancestorSymbol: SeqPos, descendantSymbol: SeqPos, logValue: Real): void {
       const bs = this.subBlockSize, blk = Math.floor(ancestorSymbol / bs);
-      this.subLogBlocks[blk][ancestorSymbol - blk * bs][descendantSymbol - blk * bs] = logValue;
+      this.ensureSubLogBlocks()[blk][ancestorSymbol - blk * bs][descendantSymbol - blk * bs] = logValue;
   }
 
   /** Sets the log-space insertion probability for a single symbol. */
