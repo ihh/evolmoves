@@ -56,17 +56,5 @@ while IFS= read -r line; do
   run_one "$name" "$flags" &
 done <<< "$CONFIG_LIST"
 wait
-echo "=== all done — summary (sorted by wall; lower = more efficient) ==="
-{
-printf "config\twall_s\tessAln\tessLogL\tnTopos\ttopoAcc\n"
-while IFS= read -r line; do
-  [ -z "$line" ] && continue
-  name="${line%%|*}"; log="$OUT/$FAM.$name.log"; wall=$(cat "$OUT/$FAM.$name.wall" 2>/dev/null || echo NA)
-  essA=$(grep 'ESS (alignment)' "$log" 2>/dev/null | tail -1 | awk '{print $NF}')
-  essL=$(grep -oE 'logL=[0-9.]+' "$log" 2>/dev/null | tail -1 | cut -d= -f2)
-  ntop=$(grep -oiE '[0-9]+ (distinct )?topolog' "$log" 2>/dev/null | tail -1 | grep -oE '^[0-9]+')
-  topo=$(grep -iE 'pruneGraft|prune-graft|\bnni\b|nnia|reattach|slideNode' "$log" 2>/dev/null \
-         | grep -oE '[0-9]+/[0-9]+' | awk -F/ '{a+=$1;p+=$2} END{if(p>0)printf "%d/%d",a,p; else print "NA"}')
-  printf "%s\t%s\t%s\t%s\t%s\t%s\n" "$name" "${wall:-NA}" "${essA:-NA}" "${essL:-NA}" "${ntop:-NA}" "${topo:-NA}"
-done <<< "$CONFIG_LIST"
-} | tee "$OUT/$FAM.summary.tsv" | column -t -s$'\t'
+echo "=== all done -> analysis ==="
+python3 scripts/kernel-move-screen-analyze.py "$OUT" "$FAM" "$ESS"
