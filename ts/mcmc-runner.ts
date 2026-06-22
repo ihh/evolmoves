@@ -586,8 +586,9 @@ import {
     TreeScaling,
     BranchSliding,
     makeTargetLogLikelihood,
+    finalTargetToFactorOverrides,
 } from './mcmc';
-import type { AlignSubtreeBreakdown, PGAForwardBreakdown, TargetConfig } from './mcmc';
+import type { AlignSubtreeBreakdown, PGAForwardBreakdown, TargetConfig, PluggableFinalTarget } from './mcmc';
 import { makePeeledLogSub } from './felsenstein';
 import { makeCarriedCLVScorer } from './carried-clv';
 import {
@@ -886,6 +887,14 @@ export interface MCMCConfig {
      *  log-prob is added to the M-H acceptance ratio as
      *  `priorLogProb(proposed) - priorLogProb(current)`. */
     priorTerms?: LogTargetTerm[];
+    /** #145B Stage 4: a pluggable FINAL-TARGET likelihood.  The chain PROPOSES
+     *  under base TKF92 but ACCEPTS under this target (every move's H-R carries
+     *  the target-over-base correction).  Wired by converting it to a synthetic
+     *  prior term carrying the F5.5 likelihood-factor overrides, so it flows
+     *  through the same plumbing as `priorTerms`.  Single-chain only —
+     *  `runReplicaMCMC` throws if an override is active (its swap criterion is
+     *  base-TKF only). */
+    finalTarget?: PluggableFinalTarget;
     /** Roadmap F4.4 — stepping-stone β-power.  When set, the chain targets
      *  the power posterior `π_β(θ) ∝ p(D|θ)^β · p(θ)` by scaling the
      *  untempered TKF92 log-likelihood by `β` before adding the prior:
@@ -1241,6 +1250,23 @@ type MoveOutcome = {
 function targetConfigFromTerms(terms: LogTargetTerm[]): TargetConfig | undefined {
     const fo = collectLikelihoodFactorOverrides(terms);
     return fo ? { factorOverrides: fo } : undefined;
+}
+
+/** #145B Stage 4: wrap a {@link PluggableFinalTarget} as a synthetic prior term
+ *  that carries its F5.5 likelihood-factor overrides and contributes nothing to
+ *  the prior (logProb ≡ 0, no state).  Prepending it to the chain's terms lets
+ *  the entire Stage-2 terms-based plumbing realise the pluggable target with no
+ *  further threading. */
+function finalTargetTerm(ft: PluggableFinalTarget): LogTargetTerm {
+    return {
+        name: `finalTarget:${ft.name}`,
+        stateSchema: [],
+        operators: [],
+        requiredConstraints: {},
+        logProb: () => 0,                                  // carries no prior, only the override
+        sampleInitial: () => new Map<string, StateSlot>(), // introduces no sampled state
+        likelihoodFactorOverrides: finalTargetToFactorOverrides(ft),
+    };
 }
 
 /** Async parallel of `tryAlignSubtree` (mcmc-runner.ts:547). */
@@ -2024,10 +2050,15 @@ export async function runMCMC(
     // `logLikelihood(h) + priorLogProb(h)`; move-accept ratios include
     // only the *prior delta* (each kernel's reported HR already covers
     // the likelihood-ratio term for AS/PGA/PG).
-    const terms = config.priorTerms ?? [];
+    // #145B Stage 4: a config.finalTarget joins the term list as a synthetic
+    // override-carrier, so the rest of the chain treats it exactly like a
+    // term-supplied override (single-chain path; replica guards separately).
+    const terms = config.finalTarget !== undefined
+        ? [...(config.priorTerms ?? []), finalTargetTerm(config.finalTarget)]
+        : (config.priorTerms ?? []);
     // #145B: single-owner-per-factor check + the per-chain target config, built
     // ONCE here and threaded to every move (evalLL captures it; the kernels take
-    // it via param).  No term registers an override today ⇒ undefined ⇒ base TKF92.
+    // it via param).  No override ⇒ undefined ⇒ base TKF92, bit-identical.
     validateLikelihoodOverrideOwnership(terms);
     const targetConfig = targetConfigFromTerms(terms);
     // F5.5 Stage 2: track `extra` (term-introduced sampled state) through the
