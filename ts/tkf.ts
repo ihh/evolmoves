@@ -4,7 +4,7 @@ import { RateMatrix, DenseRateMatrix, BlockyRateMatrix, TabulatedRateMatrix } fr
 import { yangGammaRates } from "./substmodels/gamma";
 import { PairHMM, PairHMMStateType, StateIndex, StateTransitionMatrix, EmissionFunction, StateTypeFunction } from './hmm';
 import { SmidePairHMM, SmideStateIndex } from "./smide";
-import { Alphabet, SymIndex } from "./sequence";
+import { Alphabet, SymIndex, SeqPos } from "./sequence";
 
 /**
  * Parameters for the TKF92 indel model.
@@ -520,7 +520,7 @@ export type TKFProbs = {
  * console.log('Alpha (survival):', probs.alpha);
  * ```
  */
-export function ComputeTKFProbs(params: TKF92Params, t: Real): TKFProbs {
+export function ComputeTKFProbs(params: TKF92Params, t: Real, transitionsOnly = false): TKFProbs {
     // A negative branch length is always invalid — no TKF process runs backwards
     // in time.  Without this guard a negative `t` (e.g. a move that proposes an
     // out-of-support offset l_lm > l_ln, so the derived l_mn = l_ln − l_lm < 0)
@@ -608,7 +608,15 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real): TKFProbs {
     // per-HMM-build cost for site-class mixtures).  exp_Qt is kept PER BLOCK
     // (numClasses × subBlockSize²) — O(C·A²) storage, never the augmented matrix.
     // Single class ⇒ one block = the whole matrix.
-    const exp_Qt: Real[][][] = params.sub.expBlocks(t).map(b => b.toArray() as Real[][]);
+    //
+    // `transitionsOnly` callers (the indel-likelihood gap-prob path) need only
+    // the α/β/γ transition probabilities; exp_Qt feeds ONLY the substitution
+    // emission (logMatch).  Skip the C eigendecomps / matrix exponentials
+    // entirely and return an empty exp_Qt — the dominant per-HMM-build cost for
+    // site-class mixtures (C60: ~15 ms/branch, super-linear in C).
+    const exp_Qt: Real[][][] = transitionsOnly
+        ? []
+        : params.sub.expBlocks(t).map(b => b.toArray() as Real[][]);
 
     // Log-space values, computed from the model parameters directly so they
     // remain finite at branch lengths where the real-space probability
@@ -827,9 +835,16 @@ export class TKF92JointPairHMM extends SmidePairHMM {
      * const jointHMM = new TKF92JointPairHMM(params, 1.0);
      * ```
      */
-    constructor(params: TKF92Params, t: Real) {
-        const probs = ComputeTKFProbs(params, t);
+    /** When true, only the transition matrix (α/β/γ gap probabilities) is
+     *  built; the substitution emission (exp_Qt → logMatch) is skipped.  Use
+     *  for the indel-likelihood gap-prob path (`logPairAlignGapProb`), which
+     *  never reads emissions.  Any emission accessor throws on such an HMM. */
+    private readonly transitionsOnly: boolean;
+
+    constructor(params: TKF92Params, t: Real, transitionsOnly = false) {
+        const probs = ComputeTKFProbs(params, t, transitionsOnly);
         super(probs.alphabet);
+        this.transitionsOnly = transitionsOnly;
         // Site-class mixtures: the substitution emission is block-diagonal over
         // `numClasses` blocks.  Tell the Forward variants the block size so their
         // emission premultiply stays O(C·A²) (cross-block emissions are −∞).
@@ -881,6 +896,12 @@ export class TKF92JointPairHMM extends SmidePairHMM {
         }
         this.setLogTransitionMatrix(logT);
 
+        // Transitions-only HMMs (the indel-likelihood gap-prob path) stop here:
+        // logGapProb / logPairAlignGapProb read only the transition matrix, and
+        // ComputeTKFProbs returned an empty exp_Qt, so there is nothing to build.
+        // The emission accessors throw if this HMM is ever fed to a Forward.
+        if (this.transitionsOnly) return;
+
         // Emission log-weights are pi * exp_Qt (kept in log space).
         // Log of zero handled by treating as -Infinity (matches the
         // structural-zero convention everywhere else).
@@ -900,6 +921,35 @@ export class TKF92JointPairHMM extends SmidePairHMM {
         });
         const logPiTemp = logPi.map(temper);
         this.setLogEmissionBlocks(logMatchBlocks, logPiTemp, logPiTemp);
+    }
+
+    // Footgun guard: a transitions-only HMM has no substitution emission (built
+    // without exp_Qt to save the C eigendecomps).  Reading emissions — i.e.
+    // running a Forward / traceback on it — would silently use the default −∞
+    // tables and produce an all-zero-probability DP.  Throw loudly instead.
+    private assertHasEmissions(): void {
+        if (this.transitionsOnly) {
+            throw new Error(
+                'TKF92JointPairHMM: emission requested on a transitions-only HMM '
+                + '(constructed with transitionsOnly=true for the indel-likelihood '
+                + 'gap-prob path, which needs only the transition matrix). Build with '
+                + 'transitionsOnly=false (the default) for substitution / Forward use.');
+        }
+    }
+
+    getLogEmissionFunction(): (state: StateIndex, ancestorSymbol: SeqPos | null, descendantSymbol: SeqPos | null) => Real {
+        this.assertHasEmissions();
+        return super.getLogEmissionFunction();
+    }
+
+    getSubLogBlocks(): Real[][][] {
+        this.assertHasEmissions();
+        return super.getSubLogBlocks();
+    }
+
+    getLogSubstitutionMatrix(): Real[][] {
+        this.assertHasEmissions();
+        return super.getLogSubstitutionMatrix();
     }
 }
 
