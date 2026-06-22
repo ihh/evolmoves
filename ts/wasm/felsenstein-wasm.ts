@@ -193,7 +193,13 @@ export function felsensteinMSALogLikelihood(
     // against the V8 quirk where new Float64Array can recycle a buffer
     // that's still holding the previous call's data — observed on
     // back-to-back makeTKFLogLikelihood calls in Node 20.
-    const logBranchMatrices = new Float64Array(nNodes * alphabetSize * alphabetSize);
+    // Block-packed: per child, the block-DIAGONAL of exp(Q·ℓ) as `numBlocks`
+    // contiguous blockSize×blockSize blocks (row-major) — O(C·A²), never the
+    // dense O((C·A)²) augmented matrix.  Single-class (numBlocks=1,
+    // blockSize=alphabetSize) reproduces the old per-node A² layout byte-for-byte.
+    const numBlocks = alphabetSize / blockSize;
+    const perNode = numBlocks * blockSize * blockSize;
+    const logBranchMatrices = new Float64Array(nNodes * perNode);
     logBranchMatrices.fill(0);
     // We need parent-of-child to look up the right BranchKey.  Compute
     // from postorder + parentToChildrenMap inversion.
@@ -206,17 +212,21 @@ export function felsensteinMSALogLikelihood(
     for (let c = 0; c < nNodes; c++) {
         if (parentOf[c] < 0) continue; // root or absent
         const branchKey = makeBranchKey(parentOf[c], c);
-        const m = fels.branchMatrixLogExponentials.get(branchKey);
-        if (!m) {
+        const blocks = fels.branchMatrixLogExponentials.get(branchKey);
+        if (!blocks) {
             if (typeof process !== 'undefined' && process.env.EVOLMOVES_FELS_DEBUG === '1') {
                 console.error(`FELS WASM: missing branch matrix for child ${c} (parent ${parentOf[c]}, branchKey ${branchKey})`);
             }
             continue;
         }
-        const base = c * alphabetSize * alphabetSize;
-        for (let s = 0; s < alphabetSize; s++) {
-            for (let t = 0; t < alphabetSize; t++) {
-                logBranchMatrices[base + s * alphabetSize + t] = (m.get([s, t]) as number);
+        const base = c * perNode;
+        for (let b = 0; b < numBlocks; b++) {
+            const bm = blocks[b];
+            const bb = base + b * blockSize * blockSize;
+            for (let i = 0; i < blockSize; i++) {
+                for (let j = 0; j < blockSize; j++) {
+                    logBranchMatrices[bb + i * blockSize + j] = (bm.get([i, j]) as number);
+                }
             }
         }
     }
@@ -397,7 +407,11 @@ export function felsensteinMSALogProfile(
     }
 
     const logPi = new Float64Array(fels.logPi);
-    const logBranchMatrices = new Float64Array(nNodes * alphabetSize * alphabetSize);
+    // Block-packed per-child branch log-exponentials (see the batch path above):
+    // O(C·A²), single-class reproduces the dense A² layout byte-for-byte.
+    const numBlocks = alphabetSize / blockSize;
+    const perNode = numBlocks * blockSize * blockSize;
+    const logBranchMatrices = new Float64Array(nNodes * perNode);
     logBranchMatrices.fill(0);
     const parentOf = new Array<number>(nNodes).fill(-1);
     for (const [parent, children] of fels.parentToChildrenMap) {
@@ -406,12 +420,16 @@ export function felsensteinMSALogProfile(
     for (let c = 0; c < nNodes; c++) {
         if (parentOf[c] < 0) continue;
         const branchKey = makeBranchKey(parentOf[c], c);
-        const m = fels.branchMatrixLogExponentials.get(branchKey);
-        if (!m) continue;
-        const base = c * alphabetSize * alphabetSize;
-        for (let s = 0; s < alphabetSize; s++) {
-            for (let t = 0; t < alphabetSize; t++) {
-                logBranchMatrices[base + s * alphabetSize + t] = (m.get([s, t]) as number);
+        const blocks = fels.branchMatrixLogExponentials.get(branchKey);
+        if (!blocks) continue;
+        const base = c * perNode;
+        for (let b = 0; b < numBlocks; b++) {
+            const bm = blocks[b];
+            const bb = base + b * blockSize * blockSize;
+            for (let i = 0; i < blockSize; i++) {
+                for (let j = 0; j < blockSize; j++) {
+                    logBranchMatrices[bb + i * blockSize + j] = (bm.get([i, j]) as number);
+                }
             }
         }
     }

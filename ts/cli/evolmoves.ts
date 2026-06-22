@@ -19,7 +19,7 @@ import { Alphabet, indexOfResidue } from '../sequence';
 import { History, parseStockholm, historyToStockholm, isValidHistory, suppressDegree2Nodes } from '../history';
 import { extendedObservedAlphabet, decodeResidue, InputTolerance, ExtendedAlphabet } from '../iupac';
 import { TKF92Params, TKF92IndelParams } from '../tkf';
-import { DenseRateMatrix, denseRateMatrixFromJSON } from '../submat';
+import { DenseRateMatrix, denseRateMatrixFromJSON, blockyRateMatrixFromJSON } from '../submat';
 import { MCMCMoveWeights } from '../mcmc-runner';
 import { runMCMC, MCMCConfig } from '../mcmc-runner';
 import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../replica-mcmc';
@@ -58,6 +58,14 @@ interface ModelJSON {
     subrate?: Record<string, Record<string, number>>;
     submat?: Record<string, Record<string, number>>;
     rootprob?: Record<string, number>;
+    /** Empirical profile-mixture (e.g. LG+C10/C20/C60): each component shares
+     *  the alphabet but carries its own subrate, rootprob, and weight.  Loaded
+     *  via `blockyRateMatrixFromJSON` into a block-diagonal `BlockyRateMatrix`. */
+    mixture?: Array<{
+        weight: number;
+        subrate: Record<string, Record<string, number>>;
+        rootprob?: Record<string, number>;
+    }>;
 }
 
 function loadModel(modelPath: string): { params: TKF92Params; alphabet: Alphabet } {
@@ -65,7 +73,9 @@ function loadModel(modelPath: string): { params: TKF92Params; alphabet: Alphabet
     const json: ModelJSON = JSON.parse(raw);
 
     const alphabet: Alphabet = json.alphabet.split('');
-    const sub = denseRateMatrixFromJSON(json);
+    // Profile-mixture models (LG+CK) load as a block-diagonal BlockyRateMatrix;
+    // single-component models as a DenseRateMatrix.
+    const sub = json.mixture ? blockyRateMatrixFromJSON(json) : denseRateMatrixFromJSON(json);
 
     const lambda = json.insrate ?? 0.01;
     let mu = json.delrate ?? lambda * 1.1;

@@ -315,6 +315,17 @@ pub fn smide_forward_local_wasm(
 #[allow(dead_code)]
 fn _coord_envelope_used(_: &CoordEnvelope) {}
 
+/// Slice a flat per-node branch-matrix buffer into per-child Vecs.  `per_node`
+/// is the stride: `alphabet_size²` for a single dense block, or the block-packed
+/// `alphabet_size * block_size` (= numBlocks · block_size²) for a site-class
+/// mixture — the block-DIAGONAL of the augmented matrix, never the dense
+/// `(C·A)²`.  The upward pass indexes within each block accordingly.
+fn slice_branch_per_child(log_branch_matrices: &[f64], n_nodes: usize, per_node: usize) -> Vec<Vec<f64>> {
+    (0..n_nodes)
+        .map(|c| log_branch_matrices[c * per_node..(c + 1) * per_node].to_vec())
+        .collect()
+}
+
 /// Felsenstein column log-prob.
 ///
 /// Inputs:
@@ -365,13 +376,8 @@ pub fn felsenstein_column_log_prob(
         children_of.push(children_flat[cur..cur + cnt].to_vec());
         cur += cnt;
     }
-    let log_branch_matrix_per_child: Vec<Vec<f64>> = (0..n_nodes)
-        .map(|c| {
-            log_branch_matrices[c * alphabet_size * alphabet_size
-                ..(c + 1) * alphabet_size * alphabet_size]
-                .to_vec()
-        })
-        .collect();
+    let log_branch_matrix_per_child =
+        slice_branch_per_child(log_branch_matrices, n_nodes, alphabet_size * alphabet_size);
     let params = FelsensteinParams {
         alphabet_size,
         block_size: alphabet_size, // single-column entry: single-class (one block)
@@ -453,7 +459,7 @@ pub fn felsenstein_batch_columns_log_prob(
     // nothing.  Only the per-node arrays sized by `n_nodes` need to
     // match exactly.
     if log_pi.len() != alphabet_size
-        || log_branch_matrices.len() != n_nodes * alphabet_size * alphabet_size
+        || log_branch_matrices.len() != n_nodes * alphabet_size * block_size
         || n_children.len() != n_nodes
         || postorder.len() > n_nodes
         || column_offsets.len() != n_columns + 1
@@ -469,13 +475,11 @@ pub fn felsenstein_batch_columns_log_prob(
         children_of.push(children_flat[cur..cur + cnt].to_vec());
         cur += cnt;
     }
-    let log_branch_matrix_per_child: Vec<Vec<f64>> = (0..n_nodes)
-        .map(|c| {
-            log_branch_matrices[c * alphabet_size * alphabet_size
-                ..(c + 1) * alphabet_size * alphabet_size]
-                .to_vec()
-        })
-        .collect();
+    // Block-packed: per child, `numBlocks · block_size²` (= alphabet_size ·
+    // block_size) entries — the block diagonal only.  Single-class ⇒ block_size
+    // == alphabet_size ⇒ alphabet_size², byte-identical to the old dense layout.
+    let log_branch_matrix_per_child =
+        slice_branch_per_child(log_branch_matrices, n_nodes, alphabet_size * block_size);
     let params = FelsensteinParams {
         alphabet_size,
         block_size,
@@ -542,7 +546,7 @@ pub fn felsenstein_batch_columns_log_profile(
     n_columns: usize,
 ) -> Vec<f64> {
     if log_pi.len() != alphabet_size
-        || log_branch_matrices.len() != n_nodes * alphabet_size * alphabet_size
+        || log_branch_matrices.len() != n_nodes * alphabet_size * block_size
         || n_children.len() != n_nodes
         || postorder.len() > n_nodes
         || column_offsets.len() != n_columns + 1
@@ -558,13 +562,11 @@ pub fn felsenstein_batch_columns_log_profile(
         children_of.push(children_flat[cur..cur + cnt].to_vec());
         cur += cnt;
     }
-    let log_branch_matrix_per_child: Vec<Vec<f64>> = (0..n_nodes)
-        .map(|c| {
-            log_branch_matrices[c * alphabet_size * alphabet_size
-                ..(c + 1) * alphabet_size * alphabet_size]
-                .to_vec()
-        })
-        .collect();
+    // Block-packed: per child, `numBlocks · block_size²` (= alphabet_size ·
+    // block_size) entries — the block diagonal only.  Single-class ⇒ block_size
+    // == alphabet_size ⇒ alphabet_size², byte-identical to the old dense layout.
+    let log_branch_matrix_per_child =
+        slice_branch_per_child(log_branch_matrices, n_nodes, alphabet_size * block_size);
     let params = FelsensteinParams {
         alphabet_size,
         block_size,

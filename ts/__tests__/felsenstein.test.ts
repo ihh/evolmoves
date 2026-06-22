@@ -36,11 +36,11 @@ test('precomputeFelsensteinParams computes log matrix exponentials and inverted 
     1
   );
 
-  expect(branchMatrixLogExponentials.get(makeBranchKey(1, 2))?.toArray()).toEqual([
+  expect(branchMatrixLogExponentials.get(makeBranchKey(1, 2))?.[0].toArray()).toEqual([
     [Util.log(0.9115203132285624), Util.log(0.08847968677143812)],
     [Util.log(0.13271953015715715), Util.log(0.8672804698428437)],
   ]);
-  expect(branchMatrixLogExponentials.get(makeBranchKey(2, 3))?.toArray()).toEqual([
+  expect(branchMatrixLogExponentials.get(makeBranchKey(2, 3))?.[0].toArray()).toEqual([
     [Util.log(0.8426122638850542), Util.log(0.15738773611494686)],
     [Util.log(0.23608160417242025), Util.log(0.7639183958275815)],
   ]);
@@ -155,12 +155,12 @@ test('computeFelsensteinMatrix for a simple rooted tree with Jukes-Cantor rate m
   const params = precomputeFelsensteinParams(rateMatrix, branchLengths, tree, 7);
 
   expect(params.branchMatrixLogExponentials.size).toBe(6);
-  expect(params.branchMatrixLogExponentials.get(makeBranchKey(5, 1))?.get([0, 0])).toBeCloseTo(Util.log(pMatch_15), 5);
-  expect(params.branchMatrixLogExponentials.get(makeBranchKey(5, 1))?.get([0, 1])).toBeCloseTo(Util.log(pMismatch_15), 5);
-  expect(params.branchMatrixLogExponentials.get(makeBranchKey(5, 7))?.get([1, 1])).toBeCloseTo(Util.log(pMatch_57), 5);
-  expect(params.branchMatrixLogExponentials.get(makeBranchKey(5, 7))?.get([1, 2])).toBeCloseTo(Util.log(pMismatch_57), 5);
-  expect(params.branchMatrixLogExponentials.get(makeBranchKey(6, 7))?.get([2, 2])).toBeCloseTo(Util.log(pMatch_67), 5);
-  expect(params.branchMatrixLogExponentials.get(makeBranchKey(6, 7))?.get([2, 3])).toBeCloseTo(Util.log(pMismatch_67), 5);
+  expect(params.branchMatrixLogExponentials.get(makeBranchKey(5, 1))?.[0].get([0, 0])).toBeCloseTo(Util.log(pMatch_15), 5);
+  expect(params.branchMatrixLogExponentials.get(makeBranchKey(5, 1))?.[0].get([0, 1])).toBeCloseTo(Util.log(pMismatch_15), 5);
+  expect(params.branchMatrixLogExponentials.get(makeBranchKey(5, 7))?.[0].get([1, 1])).toBeCloseTo(Util.log(pMatch_57), 5);
+  expect(params.branchMatrixLogExponentials.get(makeBranchKey(5, 7))?.[0].get([1, 2])).toBeCloseTo(Util.log(pMismatch_57), 5);
+  expect(params.branchMatrixLogExponentials.get(makeBranchKey(6, 7))?.[0].get([2, 2])).toBeCloseTo(Util.log(pMatch_67), 5);
+  expect(params.branchMatrixLogExponentials.get(makeBranchKey(6, 7))?.[0].get([2, 3])).toBeCloseTo(Util.log(pMismatch_67), 5);
 
   const felsensteinMatrix = computeFelsensteinMatrix(params, msaColumn, nodeSymMap);
 

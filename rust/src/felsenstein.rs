@@ -36,10 +36,14 @@ pub struct FelsensteinParams {
     /// `children_of[n]` is the list of children of node `n` (in tree
     /// direction, so excluding the parent).  Empty for leaves.
     pub children_of: Vec<Vec<Node>>,
-    /// Per-child branch log-transition matrix.
-    /// `log_branch_matrix_per_child[c]` is row-major
-    /// `alphabet_size × alphabet_size`: row = parent symbol, column =
-    /// child symbol, value = `log P(child=t | parent=s, branch_length(parent, c))`.
+    /// Per-child branch log-transition matrix, BLOCK-PACKED: `numBlocks`
+    /// (= `alphabet_size / block_size`) contiguous `block_size × block_size`
+    /// row-major blocks — the block diagonal of the augmented matrix, never the
+    /// dense `alphabet_size × alphabet_size` (the off-block entries are −∞).
+    /// Length per child = `numBlocks · block_size²` = `alphabet_size · block_size`.
+    /// Entry for parent `s`, child `t` (both in block `b = s/block_size`) is at
+    /// `b·block_size² + (s%block_size)·block_size + (t%block_size)`.  Single-class
+    /// ⇒ `block_size == alphabet_size` ⇒ the familiar dense `a×a` layout.
     pub log_branch_matrix_per_child: Vec<Vec<f64>>,
     /// Equilibrium log-prior on the root.
     pub log_pi: Vec<f64>,
@@ -199,16 +203,20 @@ pub fn column_log_profile_into(
                 if !column_set.contains(&child) {
                     continue;
                 }
+                // `lbm` is the BLOCK-PACKED per-child log-exp: `numBlocks`
+                // contiguous bs×bs blocks (row-major), never the dense a×a
+                // augmented matrix.  Confine the sum to s's block (cross-block
+                // transitions are −∞): exact, and O(C·A²) overall.  Single-class
+                // ⇒ bs == a, b == 0, row_base == s*a ⇒ identical to the dense loop.
                 let lbm = &params.log_branch_matrix_per_child[child as usize];
                 let child_base = (child as usize) * a;
-                // Confine the sum to s's block (site-class mixtures): cross-block
-                // transitions are −∞, so this is exact and makes pruning O(C·A²).
-                // Single-class ⇒ block_size == a ⇒ identical to the dense loop.
                 let bs = params.block_size;
-                let block_start = (s / bs) * bs;
+                let b = s / bs; // block containing parent symbol s
+                let block_start = b * bs; // global start of that block
+                let row_base = b * bs * bs + (s - block_start) * bs; // block-packed row offset
                 for k in 0..bs {
                     let t = block_start + k;
-                    scratch.child_buf[k] = scratch.matrix[child_base + t] + lbm[s * a + t];
+                    scratch.child_buf[k] = scratch.matrix[child_base + t] + lbm[row_base + k];
                 }
                 log_likelihood_for_s += log_sum_exp(&scratch.child_buf[0..bs]);
             }
