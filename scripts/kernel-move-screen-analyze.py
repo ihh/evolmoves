@@ -47,7 +47,8 @@ for cfg, logs in byconfig.items():
         if eT is not None: essT.append(eT)
         if eL is not None: essL.append(eL)
         rfs.append(sum(float(x) for x in re.findall(r'RF/s=([\d.]+)', t)))
-        if target and eA is not None and eA >= target - 0.5: reached += 1
+        # reached the matched target ⇔ the run stopped on the ESS criterion (metric-agnostic)
+        if re.search(r'stop reason: targetESS|reached target ESS', t): reached += 1
         for mv in MOVE_RE.findall(t):
             d = moves[mv[0].strip()]
             d[0] += int(mv[1]); d[1] += int(mv[2]); d[2] += float(mv[4]); d[3] += float(mv[5]) if mv[5] else 0.0

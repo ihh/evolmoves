@@ -11,7 +11,8 @@ export NODE_OPTIONS="--max-old-space-size=4096" EVOLMOVES_DISABLE_WGSL=1
 LG=ts/__tests__/__data__/lg.json
 IN=/home/yam/bio-datasets/data/balibase/bali3/in
 OUT=${OUT:-/tmp/kernel-screen}
-ESS=${ESS:-20}            # matched alignment-ESS target
+ESS=${ESS:-20}            # matched ESS target (of the metric below)
+METRIC=${METRIC:-alignment}  # ess metric to MATCH on: alignment | topology | logL
 CAP=${CAP:-3600}          # per-run wall safety cap (loud flag if hit below target)
 SEEDS=${SEEDS:-1}         # replicate seeds (space-separated) — mean±spread over these
 FAM=${FAM:-BB12029}
@@ -43,7 +44,7 @@ run_one () {
   local t0=$SECONDS
   # shellcheck disable=SC2086
   $CLI mcmc -i "$OUT/$FAM.warm.stk" -m "$LG" $flags \
-     --target-ess "$ESS" --ess-metric alignment -n 2000000000 --max-seconds "$CAP" \
+     --target-ess "$ESS" --ess-metric "$METRIC" -n 2000000000 --max-seconds "$CAP" \
      -t 10 -s "$seed" -o /dev/null 2>"$log"
   echo "$((SECONDS - t0))" > "$OUT/$FAM.$tag.wall"
   echo "  [$tag] done in $(cat "$OUT/$FAM.$tag.wall")s" >&2
