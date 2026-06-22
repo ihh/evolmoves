@@ -795,6 +795,43 @@ export function topologyTraceESSGuarded(
     return { ess: topologyTraceESS(samples, opts), distinct, frozen: distinct <= 1 };
 }
 
+/** Number of DISTINCT alignments in a sample set, deduped by the full homology
+ *  structure (the set of aligned residue pairs over all leaf pairs — the identity
+ *  {@link alignmentDistance} measures).  `1` ⇒ the alignment never moved (e.g. an
+ *  ungapped family), for which {@link alignmentTraceESS} returns the
+ *  zero-variation artifact `N`, not convergence. */
+export function distinctAlignmentCount(samples: History[]): number {
+    const keys = new Set<string>();
+    for (const h of samples) {
+        const msa = BuildMSA(h);
+        const leaves = Array.from(h.seqs.keys()).sort((a, b) => a - b);
+        const parts: string[] = [];
+        for (let i = 0; i < leaves.length; i++)
+            for (let j = i + 1; j < leaves.length; j++)
+                parts.push(`${leaves[i]},${leaves[j]}:`
+                    + Array.from(extractAlignedPairs(msa, leaves[i], leaves[j])).sort().join('|'));
+        keys.add(parts.join(';'));
+    }
+    return keys.size;
+}
+
+/** Mixed alignment+topology trace ESS for a hands-free stop that is robust to
+ *  EITHER quantity being frozen (a strong-mode topology, or an ungapped/static
+ *  alignment): the MIN of the per-quantity trace ESSs, taken ONLY over the
+ *  quantities that actually VARIED (≥2 distinct values).  A frozen quantity is
+ *  EXCLUDED — its constant trace would otherwise report the artifact value `N`
+ *  (see {@link distanceTraceESS}, the `dInf<=0` branch) and falsely satisfy a
+ *  target.  So neither degenerate regime can hang the stop, while a chain that
+ *  mixes both waits for the slower of the two.  Returns `NaN` when BOTH are
+ *  frozen (no mixing to certify ⇒ the run stops on iterations/wall instead). */
+export function mixedTraceESS(samples: History[], opts?: { maxLag?: number; cap?: number }): number {
+    if (samples.length < 8) return samples.length;
+    const parts: number[] = [];
+    if (distinctAlignmentCount(samples) > 1) parts.push(alignmentTraceESS(samples, opts));
+    if (distinctTopologyCount(samples) > 1) parts.push(topologyTraceESS(samples, opts));
+    return parts.length ? Math.min(...parts) : NaN;
+}
+
 /** Per-scalar convergence summary (the "R̂ + ESS in the trace header" of M1). */
 export interface ScalarConvergence {
     n: number;            // samples per chain (min across chains)

@@ -31,7 +31,7 @@ import { branchLengthsStateSlot, validateTreeStateMode, validateCalibrationManda
     nodeTimesFromState, clockRatesFromState, rootFromState, nodeTimesStateSlot, clockRatesStateSlot } from './tree-state';
 import { timeValidEdges, TimeValidEdge } from './timetree/topology';
 import { lognormalLogDensity } from './timetree/clocks';
-import { lugsailESS, vatsKnudsonRHat, autoBurnIn, alignmentTraceESS, topologyTraceESS, robinsonFouldsDistance } from './diagnostics';
+import { lugsailESS, vatsKnudsonRHat, autoBurnIn, alignmentTraceESS, topologyTraceESS, distinctTopologyCount, mixedTraceESS, robinsonFouldsDistance } from './diagnostics';
 
 /** Move types that can change the tree topology (RF-jump is attributed to these). */
 const TOPOLOGY_MOVES: ReadonlySet<string> = new Set([
@@ -755,7 +755,7 @@ export interface MCMCDiagnosticSnapshot {
      *  (NaN if not computed — only when `essMetric === 'topology'` or onDiagnostic). */
     essTopology: number;
     /** Which ESS the `targetESS` stop is tracking this run. */
-    essMetric: 'logL' | 'alignment' | 'topology';
+    essMetric: 'logL' | 'alignment' | 'topology' | 'mixed';
     /** Vats-Knudson R-hat of the post-burn-in log-likelihood trace. */
     rHatLL: number;
 }
@@ -1062,10 +1062,13 @@ export interface MCMCConfig {
      *  goal is sampling TREES (e.g. a tree-averaged consensus alignment), since
      *  alignment ESS saturates long before topology does.  Default `'logL'`
      *  (back-compatible); the CLI defaults `--auto` to `'alignment'`.
-     *  `'alignment'`/`'topology'` require `recordSampledHistories` (the default).
-     *  On a topology-frozen family `'topology'` ESS never reaches a target > the
-     *  count of distinct trees, so the run stops on iterations/wall instead. */
-    essMetric?: 'logL' | 'alignment' | 'topology';
+     *  `'mixed'` = min(alignment, topology) ESS over the quantities that actually
+     *  varied — robust to EITHER being frozen (strong-mode topology OR ungapped
+     *  alignment), so it doesn't hang on a degenerate quantity (see mixedTraceESS).
+     *  `'alignment'`/`'topology'`/`'mixed'` require `recordSampledHistories` (the
+     *  default).  On a topology-frozen family `'topology'` never satisfies its
+     *  target (the frozen ESS is an artifact), so the run stops on iters/wall. */
+    essMetric?: 'logL' | 'alignment' | 'topology' | 'mixed';
     /** Hands-free live-diagnostics callback, fired on the ESS-check cadence with
      *  a snapshot of the in-progress mixing state (for periodic printing). */
     onDiagnostic?: (snap: MCMCDiagnosticSnapshot) => void;
@@ -2873,14 +2876,29 @@ export async function runMCMC(
                         let essAlignment = NaN;
                         let essTopology = NaN;
                         const histPost = recordSampled ? result.sampledHistories.slice(cut) : [];
-                        if ((metric === 'alignment' || config.onDiagnostic) && histPost.length >= 8) {
-                            essAlignment = alignmentTraceESS(histPost, { maxLag: 200 });
-                        }
-                        if ((metric === 'topology' || config.onDiagnostic) && histPost.length >= 8) {
-                            essTopology = topologyTraceESS(histPost, { maxLag: 200 });
-                        }
-                        const essTarget = metric === 'alignment' ? essAlignment
-                            : metric === 'topology' ? essTopology : essLL;
+                        const enough = histPost.length >= 8;
+                        // Alignment ESS is also computed for the diagnostic display
+                        // (established cost).  Topology ESS is O(N^2) RF-distance —
+                        // only pay it when the STOP actually tracks it (topology/mixed),
+                        // not for every onDiagnostic tick (that 4x'd the suite + timed out).
+                        const needAln = metric === 'alignment' || metric === 'mixed' || config.onDiagnostic;
+                        const needTopo = metric === 'topology' || metric === 'mixed';
+                        if (needAln && enough) essAlignment = alignmentTraceESS(histPost, { maxLag: 200 });
+                        if (needTopo && enough) essTopology = topologyTraceESS(histPost, { maxLag: 200 });
+                        // The stop target.  For 'topology', GUARD the frozen case: a
+                        // single-topology chain has a constant RF trace, for which the
+                        // trace ESS is the artifact value N (no variation), NOT
+                        // convergence — so a frozen tree must NOT satisfy the target
+                        // (fall through to iterations/wall).  'mixed' = the min over
+                        // the quantities that actually varied (frozen-robust both ways;
+                        // see mixedTraceESS).
+                        let essTarget: number;
+                        if (metric === 'alignment') essTarget = essAlignment;
+                        else if (metric === 'topology') {
+                            essTarget = (enough && distinctTopologyCount(histPost) <= 1) ? NaN : essTopology;
+                        } else if (metric === 'mixed') {
+                            essTarget = enough ? mixedTraceESS(histPost, { maxLag: 200 }) : NaN;
+                        } else essTarget = essLL;
                         if (config.onDiagnostic) {
                             config.onDiagnostic({
                                 iter: iter + 1, samples: n, postBurnIn: post.length,

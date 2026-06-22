@@ -19,6 +19,9 @@ import {
     topologyTraceESS,
     topologyTraceESSGuarded,
     distinctTopologyCount,
+    distinctAlignmentCount,
+    alignmentTraceESS,
+    mixedTraceESS,
 } from '../diagnostics';
 import { parseTreeAndMSA, History } from '../history';
 import { Tree, makeBranchKey, parseBranch } from '../tree';
@@ -513,5 +516,40 @@ describe('topology-trace ESS degeneracy guard', () => {
         expect(g.frozen).toBe(false);
         expect(g.distinct).toBe(2);
         expect(Number.isFinite(g.ess)).toBe(true);
+    });
+
+    // hAB/hAC differ in BOTH topology and alignment (different leaf→column maps).
+    // A 2-leaf tree (one topology) with two DIFFERENT alignments isolates the
+    // "topology frozen, alignment varies" regime.
+    const h2a = parseTreeAndMSA('(a:1,b:1)r;',
+        new Map([['a', 'A'], ['b', 'A'], ['r', '*']]), dnaAlphabet).history;
+    const h2b = parseTreeAndMSA('(a:1,b:1)r;',
+        new Map([['a', 'A-'], ['b', '-A'], ['r', '**']]), dnaAlphabet).history;
+
+    // distinctAlignmentCount / alignmentDistance compare by node id (valid WITHIN a
+    // chain, where leaf ids are stable) — so fixtures must share a leaf labelling.
+    // h2a/h2b are the same tree with two alignments ⇒ a clean same-id pair.
+    it('distinctAlignmentCount dedupes by homology structure (same-id fixtures)', () => {
+        expect(distinctAlignmentCount(Array(10).fill(hAB))).toBe(1);
+        expect(distinctAlignmentCount([h2a, h2b])).toBe(2);   // same tree, two alignments
+        expect(distinctAlignmentCount([h2a, h2a])).toBe(1);
+    });
+
+    it('mixedTraceESS is frozen-robust: excludes a frozen quantity, NaN iff both frozen', () => {
+        // both frozen ⇒ no mixing to certify ⇒ NaN (the run stops on iters/wall instead)
+        expect(mixedTraceESS(Array(20).fill(hAB))).toBeNaN();
+        expect(mixedTraceESS(Array(20).fill(h2a))).toBeNaN();
+        // topology frozen (2-leaf, one topology), alignment varies ⇒ = the alignment ESS
+        const af: History[] = [];
+        for (let i = 0; i < 20; i++) af.push(i % 2 === 0 ? h2a : h2b);
+        expect(distinctTopologyCount(af)).toBe(1);            // topology frozen
+        expect(distinctAlignmentCount(af)).toBe(2);           // alignment varies
+        expect(mixedTraceESS(af)).toBe(alignmentTraceESS(af)); // min over {alignment} only
+        // alignment frozen (constant), topology varies ⇒ = the topology ESS
+        const tf: History[] = [];
+        for (let i = 0; i < 20; i++) tf.push(i % 2 === 0 ? hAB : hAC);  // id-equal alignment, RF varies
+        expect(distinctTopologyCount(tf)).toBe(2);            // topology varies (name-based)
+        expect(distinctAlignmentCount(tf)).toBe(1);           // id-equal homology ⇒ "frozen"
+        expect(mixedTraceESS(tf)).toBe(topologyTraceESS(tf)); // min over {topology} only
     });
 });
