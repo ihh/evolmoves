@@ -40,7 +40,14 @@ BB12029   .753/.465 (24)   .753/.475 (7)  .732/.431 (4)  .731/.422 (1)  MCMC_FAI
 3. **Where samples are adequate (LG, +Γ4): +Γ4 ≈ LG** — near-tied on BB12002
    (.907/.737 vs .902/.724) and BB12029, LG modestly ahead on BB11020.  Consistent
    with the earlier "+Γ4 at parity with LG08" finding.
-4. **MUSCLE leads all four families** (consistent with the 218-family 5-method run).
+4. **MUSCLE leads on SPS (pair recall) on all four**, and on TCS (column recall)
+   on three — but **EvolMoves (LG, MEA-tcs) beats MUSCLE on TCS on BB12002**
+   (.737 vs .733, 179 vs 178 reference columns).  This matches the 218-family
+   5-method run, where EvolMoves wins per-family TCS on ~46% (44/95) while MUSCLE
+   leads the aggregate; the three TCS losses here are the short/divergent RV11
+   families (BB11002, BB11020) + BB12029, where MUSCLE is strongest.  Per-family
+   decoder check on BB12002: MEA-tcs (.737) > FSA-on-trace (.712) > warm-start
+   (.696) — the MCMC consensus does improve on the starting alignment.
 
 ## The real bottleneck (next target)
 
