@@ -723,11 +723,6 @@ export async function logAlignNodesProb(
  */
 export type TargetLogLikelihood = (history: History) => Promise<Real>;
 
-/** What a pluggable final target rescores RELATIVE to the base TKF92 model.
- *  The complement is taken from base TKF92 unchanged — that is what makes the
- *  proposal-vs-target correction a ratio of ratios rather than a re-derivation. */
-export type RescoreScope = 'substitution' | 'substitution+indel';
-
 /**
  * A pluggable FINAL-TARGET likelihood (#145B).  The MCMC PROPOSAL always uses
  * the cheap base TKF92 model; the accept/reject uses the pluggable target, so
@@ -746,18 +741,20 @@ export type RescoreScope = 'substitution' | 'substitution+indel';
 export interface PluggableFinalTarget {
   /** Stable id for logs / cache namespacing / errors. */
   readonly name: string;
-  /** Which TKF factors this target replaces. */
-  readonly scope: RescoreScope;
-  /** True only when `scope === 'substitution'` AND the model is point-substitution
+  /** True  ⇒ this target rescores ONLY the substitution factor; the indel
+   *  pair-HMM + marginal-length terms stay base TKF92.
+   *  False ⇒ it rescores substitution AND indel (provide `indelLogL`). */
+  readonly substitutionOnly: boolean;
+  /** True only when `substitutionOnly` AND the model is point-substitution
    *  (column-factorizable), so the #35 per-column memo may wrap it.  MUST be
-   *  false for `'substitution+indel'` (indel changes don't move the memo's
-   *  context key) or column-coupled models.  The runner additionally guards it. */
+   *  false when `!substitutionOnly` (indel changes don't move the memo's context
+   *  key) or for column-coupled models.  The runner additionally guards it. */
   readonly perColumnCacheable: boolean;
-  /** Untempered substitution-side log-L (present iff scope includes substitution).
+  /** Untempered substitution-side log-L (always — both cases rescore substitution).
    *  Same `(history, params, extra)` shape as the F5.5 'substitution-felsenstein'
    *  override; the caller applies 1/T_sub outside, as the default path does. */
-  substitutionLogL?(history: History, params: TKF92Params, extra: Map<string, any>): Promise<Real>;
-  /** Untempered indel-side log-L (present iff scope === 'substitution+indel'). */
+  substitutionLogL(history: History, params: TKF92Params, extra: Map<string, any>): Promise<Real>;
+  /** Untempered indel-side log-L; required iff `!substitutionOnly`. */
   indelLogL?(history: History, params: TKF92Params, extra: Map<string, any>): Promise<Real>;
 }
 
