@@ -402,6 +402,17 @@ export async function runReplicaMCMC(
     if (config.swapInterval <= 0) {
         throw new Error(`runReplicaMCMC: swapInterval must be positive`);
     }
+    // #145B Stage 4: the swap criterion below scores rungs with
+    // `makeTKFLogLikelihoodComponents` (base TKF92).  A pluggable final-target
+    // (carried as a term's likelihoodFactorOverrides) would make the rungs sample
+    // π* while the swap is computed against π_base — different targets, broken
+    // exchange.  Reject until the swap criterion is made pluggable-aware.
+    if (config.priorTerms?.some(t => t.likelihoodFactorOverrides !== undefined && t.likelihoodFactorOverrides.size > 0)) {
+        throw new Error(
+            'runReplicaMCMC: a pluggable likelihood-factor override (#145B finalTarget) is not '
+            + 'supported under replica exchange — the swap criterion uses base TKF92 components, so '
+            + 'hot and cold rungs would target different distributions. Use single-chain runMCMC.');
+    }
     if (config.snapshotPath !== undefined) {
         if (!config.alphabet) {
             throw new Error('runReplicaMCMC: snapshotPath requires alphabet');

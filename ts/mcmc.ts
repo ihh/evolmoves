@@ -830,7 +830,7 @@ function makeColumnCachedSubOverride(
  *  or column-memoised via `columnLogProb` when `perColumnCacheable`; the indel
  *  pair-HMM factor is overridden iff `!substitutionOnly` (then `indelLogL` is
  *  required). */
-function finalTargetToFactorOverrides(
+export function finalTargetToFactorOverrides(
   t: PluggableFinalTarget,
 ): Map<string, (h: History, p: unknown, extra: Map<string, any>) => Promise<Real>> {
   const m = new Map<string, (h: History, p: unknown, extra: Map<string, any>) => Promise<Real>>();

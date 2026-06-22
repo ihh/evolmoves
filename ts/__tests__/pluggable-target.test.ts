@@ -17,6 +17,8 @@ import { mersenneTwisterRNG } from '../rng';
 import { TKF92Params } from '../tkf';
 import { History, BuildMSA } from '../history';
 import { resetColumnMemo, columnMemoStats } from '../cache/column-memo';
+import { runMCMC } from '../mcmc-runner';
+import { runReplicaMCMC } from '../replica-mcmc';
 
 function dnaParams(): TKF92Params {
     const alphabet = ['A', 'C', 'G', 'T'];
@@ -118,5 +120,47 @@ describe('#145B pluggable final-target', () => {
             substitutionLogL: async () => 0, indelLogL: async () => 0, columnLogProb: () => 0,
         };
         expect(() => makeTargetLogLikelihood(params, { finalTarget: bad })).toThrow(/substitutionOnly/);
+    });
+
+    // ---- Stage 4: runner wiring ----
+    it('config.finalTarget flows through runMCMC and reaches the moves (chain differs from base)', async () => {
+        const params = dnaParams();
+        const collectHR = async (finalTarget?: PluggableFinalTarget): Promise<number[]> => {
+            const hr: number[] = [];
+            await runMCMC(smallHistory(params), {
+                seed: 7, numIterations: 30, params,
+                moveWeights: { alignSubtree: 1, pruneGraft: 1, pruneGraftAlign: 1 } as any,
+                subtreeExpansionProb: 0.5, bandWidth: Infinity, thinning: 1, burnIn: 0,
+                skipSampledHistoriesStorage: true,
+                finalTarget,
+                onProposal: (_a: any, _b: any, _i: number, _m: string, _acc: boolean,
+                    _bd: any, _rc: number, logHR?: number) => hr.push(logHR ?? -Infinity),
+            } as any);
+            return hr;
+        };
+        const base = await collectHR();
+        // a substitution-only target that flattens the substitution factor to a
+        // constant ⇒ different accept ratios ⇒ a divergent (same-seed) chain.  If
+        // the target failed to reach the moves, the two chains would be identical.
+        const flat: PluggableFinalTarget = {
+            name: 'flat-sub', substitutionOnly: true, perColumnCacheable: false,
+            substitutionLogL: async () => 0,
+        };
+        const withTarget = await collectHR(flat);
+        expect(withTarget.length).toBe(base.length);
+        expect(withTarget).not.toEqual(base);
+    });
+
+    it('runReplicaMCMC rejects a pluggable likelihood override (swap criterion is base-TKF only)', async () => {
+        const params = dnaParams();
+        const overrideTerm = {
+            name: 'ft', stateSchema: [], operators: [], requiredConstraints: {},
+            logProb: () => 0, sampleInitial: () => new Map(),
+            likelihoodFactorOverrides: new Map([['substitution-felsenstein', async () => 0]]),
+        };
+        await expect(runReplicaMCMC(smallHistory(params), {
+            temperatures: { sub: [1, 2], indel: [1, 2] }, swapInterval: 10, params,
+            priorTerms: [overrideTerm],
+        } as any)).rejects.toThrow(/replica exchange/i);
     });
 });
