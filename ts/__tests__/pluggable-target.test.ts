@@ -15,7 +15,8 @@ import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping } from '../sequence';
 import { mersenneTwisterRNG } from '../rng';
 import { TKF92Params } from '../tkf';
-import { History } from '../history';
+import { History, BuildMSA } from '../history';
+import { resetColumnMemo, columnMemoStats } from '../cache/column-memo';
 
 function dnaParams(): TKF92Params {
     const alphabet = ['A', 'C', 'G', 'T'];
@@ -70,5 +71,52 @@ describe('#145B pluggable final-target', () => {
         const params = dnaParams();
         const h = smallHistory(params);
         expect(Number.isFinite(await makeTargetLogLikelihood(params)(h))).toBe(true);
+    });
+
+    // ---- Stage 3b: per-column cache ----
+    it('perColumnCacheable: the memoised path equals the wholesale fallback, and re-eval hits the cache', async () => {
+        const params = dnaParams();
+        const h = smallHistory(params);
+        // columnLogProb returns −1 per column; substitutionLogL is the matching
+        // wholesale sum (= −#columns), so the cache path and the memo-off fallback
+        // must agree.
+        const target: PluggableFinalTarget = {
+            name: 'cached-const', substitutionOnly: true, perColumnCacheable: true,
+            substitutionLogL: async (hh) => -BuildMSA(hh).length,
+            columnLogProb: () => -1,
+        };
+        process.env.EVOLMOVES_DISABLE_COLUMN_MEMO = '1';
+        const off = await makeTargetLogLikelihood(params, { finalTarget: target })(h);
+        delete process.env.EVOLMOVES_DISABLE_COLUMN_MEMO;
+
+        resetColumnMemo();
+        const on1 = await makeTargetLogLikelihood(params, { finalTarget: target })(h);
+        const after1 = columnMemoStats();
+        const on2 = await makeTargetLogLikelihood(params, { finalTarget: target })(h);
+        const after2 = columnMemoStats();
+
+        expect(on1).toBeCloseTo(off, 10);                  // cached path == wholesale fallback
+        expect(on2).toBeCloseTo(off, 10);
+        expect(after1.misses).toBeGreaterThan(0);          // first eval computes the columns
+        expect(after2.hits).toBeGreaterThan(after1.hits);  // second eval reuses them
+        resetColumnMemo();
+    });
+
+    it('perColumnCacheable without a columnLogProb is rejected at construction', () => {
+        const params = dnaParams();
+        const bad: PluggableFinalTarget = {
+            name: 'cacheable-no-col', substitutionOnly: true, perColumnCacheable: true,
+            substitutionLogL: async () => 0,
+        };
+        expect(() => makeTargetLogLikelihood(params, { finalTarget: bad })).toThrow(/columnLogProb/);
+    });
+
+    it('perColumnCacheable with substitutionOnly=false is rejected at construction', () => {
+        const params = dnaParams();
+        const bad: PluggableFinalTarget = {
+            name: 'cacheable-not-subonly', substitutionOnly: false, perColumnCacheable: true,
+            substitutionLogL: async () => 0, indelLogL: async () => 0, columnLogProb: () => 0,
+        };
+        expect(() => makeTargetLogLikelihood(params, { finalTarget: bad })).toThrow(/substitutionOnly/);
     });
 });

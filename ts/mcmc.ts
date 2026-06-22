@@ -2,7 +2,12 @@ import { Integer, Real, RandomNumberGenerator, fisherYatesShuffle, logSumExp, sa
 import { PairwiseAlignment } from "./pairalign";
 import { Node, Tree, BranchKey, parseBranch, Parent, Children, SubtreeBranches, BranchLength, BranchLengthMap, GetTreeNodes, makeBranchKey, serializeBranchKey, degree  } from "./tree";
 import { AlignTraceback, logPathTransProb, logPairAlignGapProb, StripPath, StatePathToPairAlign, DescendantLength, AncestorLength } from "./hmm";
-import { MSA, ColumnResidues, GetPair } from "./msa";
+import { MSA, MSAColumn, ColumnResidues, GetPair } from "./msa";
+import {
+  columnMemoInner, columnMemoContextHashFor, columnMemoEnabled,
+  recordColumnMemoHit, recordColumnMemoMiss, boundColumnMemo,
+} from "./cache/column-memo";
+import { columnLeafKeyPacked } from "./cache/canonical-hash";
 import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
 import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, MidAlphabetSymIndex, tkf92MarginalLengthLogProb, getTempSub, getTempIndel } from "./tkf";
 import { ComposeSmideStatePaths, SmideForwardMatrix, SmideStatePath, TransposeSmideStatePath, SmideStateIndex } from "./smide";
@@ -756,6 +761,14 @@ export interface PluggableFinalTarget {
   substitutionLogL(history: History, params: TKF92Params, extra: Map<string, any>): Promise<Real>;
   /** Untempered indel-side log-L; required iff `!substitutionOnly`. */
   indelLogL?(history: History, params: TKF92Params, extra: Map<string, any>): Promise<Real>;
+  /** Untempered PER-COLUMN substitution log-prob.  REQUIRED iff
+   *  `perColumnCacheable`; the runner then drives the column loop + the #35
+   *  cross-eval memo (namespaced by `name`; keyed by sub-model + tree + branches
+   *  + the column's leaf-residue pattern), calling this only on cache misses.
+   *  MUST be pure in (sub-model, tree, branches, leaf-residue pattern) — i.e. a
+   *  point-substitution model.  `substitutionLogL` must equal Σ_columns of this
+   *  (it is the memo-disabled fallback). */
+  columnLogProb?(history: History, params: TKF92Params, col: MSAColumn): Real;
 }
 
 /**
@@ -771,15 +784,68 @@ export interface TargetConfig {
   factorOverrides?: Map<string, (h: History, p: unknown, extra: Map<string, any>) => Promise<Real>>;
 }
 
+/** #145B Stage 3b: a column-memoised substitution override for a
+ *  `substitutionOnly && perColumnCacheable` target.  Drives the per-column loop
+ *  against the #35 cross-eval memo (ts/cache/column-memo), namespaced by the
+ *  target name so its values never collide with the base TKF column memo, and
+ *  keyed by (sub-model, tree, branches, column residue pattern) — so an
+ *  alignment move at fixed tree reuses every unchanged column.  Memo-disabled
+ *  (EVOLMOVES_DISABLE_COLUMN_MEMO=1) ⇒ the wholesale `substitutionLogL`. */
+function makeColumnCachedSubOverride(
+  t: PluggableFinalTarget,
+): (h: History, p: unknown, extra: Map<string, any>) => Promise<Real> {
+  const columnLogProb = t.columnLogProb!;
+  return async (history: History, p: unknown, extra: Map<string, any>): Promise<Real> => {
+    const params = p as TKF92Params;
+    if (!columnMemoEnabled()) return t.substitutionLogL(history, params, extra);
+    const msa = BuildMSA(history);
+    const nodes = Array.from(GetTreeNodes(history.tree));
+    const root = nodes[nodes.length - 1];
+    let maxNode = 0;
+    for (const n of nodes) if (n > maxNode) maxNode = n;
+    const ctx = `ft:${t.name}|` + columnMemoContextHashFor(params.sub, history.tree, history.branchLength, root);
+    const memo = columnMemoInner(ctx);
+    const scratch = new Uint8Array(maxNode + 1);
+    let sum = 0;
+    for (const col of msa) {
+      const key = columnLeafKeyPacked(col, history.seqs, scratch);
+      let v = memo.get(key);
+      if (v === undefined) {
+        v = columnLogProb(history, params, col);
+        memo.set(key, v);
+        recordColumnMemoMiss();
+      } else {
+        recordColumnMemoHit();
+      }
+      sum += v;
+    }
+    boundColumnMemo(memo);
+    return sum;
+  };
+}
+
 /** #145B: realise a {@link PluggableFinalTarget} as the F5.5 likelihood-factor
  *  override map that {@link makeTargetLogLikelihood} already consumes.  The
- *  substitution factor is always overridden; the indel pair-HMM factor is
- *  overridden iff `!substitutionOnly` (then `indelLogL` is required). */
+ *  substitution factor is always overridden — wholesale via `substitutionLogL`,
+ *  or column-memoised via `columnLogProb` when `perColumnCacheable`; the indel
+ *  pair-HMM factor is overridden iff `!substitutionOnly` (then `indelLogL` is
+ *  required). */
 function finalTargetToFactorOverrides(
   t: PluggableFinalTarget,
 ): Map<string, (h: History, p: unknown, extra: Map<string, any>) => Promise<Real>> {
   const m = new Map<string, (h: History, p: unknown, extra: Map<string, any>) => Promise<Real>>();
-  m.set('substitution-felsenstein', (h, p, extra) => t.substitutionLogL(h, p as TKF92Params, extra));
+  if (t.perColumnCacheable) {
+    if (!t.substitutionOnly) {
+      throw new Error(`PluggableFinalTarget '${t.name}': perColumnCacheable requires substitutionOnly `
+        + `(indel changes don't move the column memo's context key, so cached values would go stale).`);
+    }
+    if (t.columnLogProb === undefined) {
+      throw new Error(`PluggableFinalTarget '${t.name}': perColumnCacheable requires a columnLogProb.`);
+    }
+    m.set('substitution-felsenstein', makeColumnCachedSubOverride(t));
+  } else {
+    m.set('substitution-felsenstein', (h, p, extra) => t.substitutionLogL(h, p as TKF92Params, extra));
+  }
   if (!t.substitutionOnly) {
     if (t.indelLogL === undefined) {
       throw new Error(`PluggableFinalTarget '${t.name}': substitutionOnly=false requires an indelLogL.`);
