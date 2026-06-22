@@ -45,10 +45,13 @@ run () {  # $1=family  $2=method-label  $3..=mcmc model args
   local stk="$OUT/$F.$M.samples.stk" log="$OUT/$F.$M.log" fas="$OUT/$F.$M"
   # Stop at the MATCHED target ESS; -n huge so iterations never bind first.  No
   # --max-seconds unless CAP>0 (a runaway safety, NOT an ESS-sacrificing cap).
-  local capArg=(); [ "${CAP:-0}" -gt 0 ] && capArg=(--max-seconds "$CAP")
+  # CAP=0 means "no cap" — but OMITTING --max-seconds makes the runner apply its
+  # OWN default (1800 s), which silently wall-caps the chain below the target ESS.
+  # So always pass --max-seconds explicitly; 0 maps to effectively-unbounded.
+  local capEff="$CAP"; [ "${CAP:-0}" -le 0 ] && capEff=999999999
   local t0=$SECONDS
   $MCLI mcmc -i "$OUT/$F.warm.stk" "$@" \
-      --target-ess "$ESS" --ess-metric alignment -n 2000000000 "${capArg[@]}" \
+      --target-ess "$ESS" --ess-metric alignment -n 2000000000 --max-seconds "$capEff" \
       -t 10 -s "$SEED" --samples "$stk" -o /dev/null 2>"$log"
   local wall=$((SECONDS - t0))
   local n; n=$(grep -c '^# STOCKHOLM' "$stk" 2>/dev/null || echo 0)
