@@ -292,6 +292,33 @@ describe('RateMatrix JSON import', () => {
     expect(blocky.getEqmProbs()[aIdx]).toBeCloseTo(protJson.mixture[0].weight * protJson.mixture[0].rootprob['a']);
     expect(blocky.getEqmProbs()[rIdx+20]).toBeCloseTo(protJson.mixture[1].weight * protJson.mixture[0].rootprob['r']);
   });
+
+  // #149: the loader does NOT fabricate equilibrium frequencies (a model
+  // parameter) — it throws on a missing/incomplete rootprob instead of silently
+  // assuming uniform / zero, keeping the decision with the caller.
+  test('denseRateMatrixFromJSON throws when rootprob is absent (no silent uniform default)', () => {
+    const subrate: Record<string, Record<string, number>> = {
+      A: { C: 1 }, C: { A: 1 },
+    };
+    expect(() => denseRateMatrixFromJSON({ alphabet: 'AC', subrate }))
+      .toThrow(/rootprob/i);
+  });
+
+  test('denseRateMatrixFromJSON throws when rootprob omits an alphabet symbol (no silent π=0)', () => {
+    const subrate: Record<string, Record<string, number>> = {
+      A: { C: 1 }, C: { A: 1 },
+    };
+    expect(() => denseRateMatrixFromJSON({ alphabet: 'AC', subrate, rootprob: { A: 1.0 } }))
+      .toThrow(/symbol 'C'/);
+  });
+
+  test('denseRateMatrixFromJSON accepts an explicit (e.g. uniform) rootprob — the caller-supplied escape hatch', () => {
+    const subrate: Record<string, Record<string, number>> = {
+      A: { C: 1 }, C: { A: 1 },
+    };
+    const dense = denseRateMatrixFromJSON({ alphabet: 'AC', subrate, rootprob: { A: 0.5, C: 0.5 } });
+    expect(dense.getEqmProbs()).toEqual([0.5, 0.5]);
+  });
 });
 
 // Independent reference: exp(Q·t) via mathjs scaling-squaring + Padé, computed

@@ -478,6 +478,10 @@ describe('evolmoves CLI', () => {
                     G: { A: 0.33, C: 0.33, T: 0.33 },
                     T: { A: 0.33, C: 0.33, G: 0.33 },
                 },
+                // Equilibrium frequencies are a model parameter the caller must
+                // supply (#149) — the loader no longer fabricates uniform.  This
+                // JC69-style DNA model wants uniform, so it states it explicitly.
+                rootprob: { A: 0.25, C: 0.25, G: 0.25, T: 0.25 },
             }));
             const { stdout, status } = runCLI(['init', '-i', fastaFile, '-m', modelFile, '-q']);
             expect(status).toBe(0);
