@@ -17,7 +17,7 @@
 # Shared LG warm-start per family (this experiment only).
 set -uo pipefail
 cd /home/yam/evolmoves
-export NODE_OPTIONS="--max-old-space-size=8192" DISABLE_WGSL=1
+export NODE_OPTIONS="--max-old-space-size=8192"
 IN=/home/yam/bio-datasets/data/balibase/bali3/in
 REF=/home/yam/bio-datasets/data/balibase/bali3/ref
 LG=ts/__tests__/__data__/lg.json
@@ -26,6 +26,11 @@ OUT=${OUT:-/tmp/c10-sidebyside}
 ESS=${ESS:-100}               # MATCHED target alignment-ESS for all three methods
 CAP=${CAP:-0}                 # runaway-safety wall cap per run (s); 0 = no cap (pure matched-ESS)
 SEED=${SEED:-1}
+# GPU: the MCMC runs go through `node-gpu` (Dawn/Vulkan runtime → engages the WGSL
+# Forward; policy default is 'both').  Measured ~2× faster than WASM for the C10
+# mixture (its O(L^2.C.A) Forward), f32-parity to CPU (~1e-3 nat).  init/consensus/
+# score don't need the GPU runtime, so they use plain tsx (faster startup).
+MCLI=${MCLI:-"node-gpu --import tsx ts/cli/evolmoves.ts"}
 CLI="npx tsx ts/cli/evolmoves.ts"
 FAMS=${FAMS:-"BB11002 BB11020 BB12002 BB12029"}
 mkdir -p "$OUT"
@@ -42,7 +47,7 @@ run () {  # $1=family  $2=method-label  $3..=mcmc model args
   # --max-seconds unless CAP>0 (a runaway safety, NOT an ESS-sacrificing cap).
   local capArg=(); [ "${CAP:-0}" -gt 0 ] && capArg=(--max-seconds "$CAP")
   local t0=$SECONDS
-  $CLI mcmc -i "$OUT/$F.warm.stk" "$@" \
+  $MCLI mcmc -i "$OUT/$F.warm.stk" "$@" \
       --target-ess "$ESS" --ess-metric alignment -n 2000000000 "${capArg[@]}" \
       -t 10 -s "$SEED" --samples "$stk" -o /dev/null 2>"$log"
   local wall=$((SECONDS - t0))
