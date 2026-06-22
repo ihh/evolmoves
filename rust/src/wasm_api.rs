@@ -180,6 +180,7 @@ pub fn smide_forward_full_wasm(
     x_log_profile: &[f64],
     y_log_profile: &[f64],
     alphabet_size: usize,
+    block_size: usize,
     lx: usize,
     ly: usize,
 ) -> Option<SmideForwardMatrixWasm> {
@@ -187,8 +188,8 @@ pub fn smide_forward_full_wasm(
     let x = unpack_log_profile(x_log_profile, lx, alphabet_size)?;
     let y = unpack_log_profile(y_log_profile, ly, alphabet_size)?;
     let env = FullEnvelope::new(lx as u32, ly as u32, 5);
-    let inner = SmideFwdInner::Full(SmideForwardMatrix::new(
-        t, log_sub, log_ins, log_del, &x, &y, &env, alphabet_size,
+    let inner = SmideFwdInner::Full(SmideForwardMatrix::new_blocky(
+        t, log_sub, log_ins, log_del, &x, &y, &env, alphabet_size, block_size,
     ));
     Some(SmideForwardMatrixWasm { inner })
 }
@@ -207,6 +208,7 @@ pub fn smide_forward_banded_wasm(
     x_log_profile: &[f64],
     y_log_profile: &[f64],
     alphabet_size: usize,
+    block_size: usize,
     lx: usize,
     ly: usize,
     pair_xs: &[u32],
@@ -225,8 +227,8 @@ pub fn smide_forward_banded_wasm(
     // Banded ⇒ coordinate envelope ⇒ band-compact analytic-delete Forward
     // (materializes only the band; value-identical to SmideForwardMatrix,
     // validated cell-for-cell in rust/src/smide.rs tests).
-    let inner = SmideFwdInner::Band(SmideForwardBandCompact::new(
-        t, log_sub, log_ins, log_del, &x, &y, &env, alphabet_size,
+    let inner = SmideFwdInner::Band(SmideForwardBandCompact::new_blocky(
+        t, log_sub, log_ins, log_del, &x, &y, &env, alphabet_size, block_size,
     ));
     Some(SmideForwardMatrixWasm { inner })
 }
@@ -250,6 +252,7 @@ pub fn smide_forward_local_wasm(
     x_log_profile: &[f64],
     y_log_profile: &[f64],
     alphabet_size: usize,
+    block_size: usize,
     lx: usize,
     ly: usize,
     x1: u32,
@@ -303,8 +306,8 @@ pub fn smide_forward_local_wasm(
         banded,
         state_path_env,
     );
-    let inner = SmideFwdInner::Full(SmideForwardMatrix::new(
-        t, log_sub, log_ins, log_del, &x, &y, &env, alphabet_size,
+    let inner = SmideFwdInner::Full(SmideForwardMatrix::new_blocky(
+        t, log_sub, log_ins, log_del, &x, &y, &env, alphabet_size, block_size,
     ));
     Some(SmideForwardMatrixWasm { inner })
 }

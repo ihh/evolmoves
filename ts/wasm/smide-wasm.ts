@@ -61,6 +61,7 @@ interface WasmModule {
         x_log_profile: Float64Array,
         y_log_profile: Float64Array,
         alphabet_size: number,
+        block_size: number,
         lx: number,
         ly: number,
     ): WasmSmideMatrix | undefined;
@@ -72,6 +73,7 @@ interface WasmModule {
         x_log_profile: Float64Array,
         y_log_profile: Float64Array,
         alphabet_size: number,
+        block_size: number,
         lx: number,
         ly: number,
         pair_xs: Uint32Array,
@@ -86,6 +88,7 @@ interface WasmModule {
         x_log_profile: Float64Array,
         y_log_profile: Float64Array,
         alphabet_size: number,
+        block_size: number,
         lx: number,
         ly: number,
         x1: number,
@@ -328,8 +331,10 @@ function packHmmEmissions(jointHMM: TKF92JointPairHMM): {
     logInsFlat: Float64Array;
     logDelFlat: Float64Array;
     alphabetSize: number;
+    blockSize: number;
 } {
     const A = jointHMM.getAlphabet().length;
+    const bs = jointHMM.getSubBlockSize(); // site-class block (= A for single class)
     const logTrans = jointHMM.getLogTransitionMatrix();
     const logEmit = jointHMM.getLogEmissionFunction();
     const logTransFlat = new Float64Array(25);
@@ -338,9 +343,12 @@ function packHmmEmissions(jointHMM: TKF92JointPairHMM): {
             logTransFlat[i * 5 + j] = logTrans[i][j];
         }
     }
+    // Block-diagonal M-emission: fill only within-block (cross-block = −∞, and
+    // the block-aware kernel reads only within-block).  O(C·A²), not O((C·A)²).
     const logSubFlat = new Float64Array(A * A);
     for (let i = 0; i < A; i++) {
-        for (let j = 0; j < A; j++) {
+        const blk = Math.floor(i / bs) * bs;
+        for (let j = blk; j < blk + bs; j++) {
             logSubFlat[i * A + j] = logEmit(SmideStateIndex.SmideStateM, i, j);
         }
     }
@@ -350,7 +358,7 @@ function packHmmEmissions(jointHMM: TKF92JointPairHMM): {
         logInsFlat[i] = logEmit(SmideStateIndex.SmideStateI, null, i);
         logDelFlat[i] = logEmit(SmideStateIndex.SmideStateD, i, null);
     }
-    return { logTrans, logTransFlat, logSubFlat, logInsFlat, logDelFlat, alphabetSize: A };
+    return { logTrans, logTransFlat, logSubFlat, logInsFlat, logDelFlat, alphabetSize: A, blockSize: bs };
 }
 
 function flattenProfile(prof: LogProfile, alphabetSize: number): Float64Array {
@@ -525,6 +533,7 @@ export function makeSmideForward(
             xFlat,
             yFlat,
             packed.alphabetSize,
+            packed.blockSize,
             lx,
             ly,
             x1,
@@ -553,6 +562,7 @@ export function makeSmideForward(
             xFlat,
             yFlat,
             packed.alphabetSize,
+            packed.blockSize,
             lx,
             ly,
             pairXs,
@@ -569,6 +579,7 @@ export function makeSmideForward(
             xFlat,
             yFlat,
             packed.alphabetSize,
+            packed.blockSize,
             lx,
             ly,
         );
