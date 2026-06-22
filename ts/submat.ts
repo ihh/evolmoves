@@ -77,9 +77,15 @@ export class DenseRateMatrix implements RateMatrix {
 
   /**
    * Creates a new dense rate matrix.
-   * 
+   *
    * @param alphabetMapping Mapping between observed and augmented alphabets
-   * @param eqmProbs Optional equilibrium probabilities (defaults to uniform)
+   * @param eqmProbs Optional equilibrium probabilities.  Omitting them yields a
+   *   UNIFORM (maximum-entropy) default — a neutral, alphabet-agnostic placeholder
+   *   for the incremental-construction idiom (`new DenseRateMatrix(map)` then
+   *   `setRate`/`setProbs`) and for genuinely uniform models (e.g. JC69).  It is
+   *   NOT a model-specific frequency: callers loading a real model MUST pass π
+   *   (the model-loading boundary {@link denseRateMatrixFromJSON} requires it),
+   *   so no protein/DNA-specific "knowledge" is ever injected here.
    */
   constructor(alphabetMapping: AlphabetMapping, eqmProbs?: Real[]) {
     this.alphabetMapping = alphabetMapping;
@@ -724,11 +730,30 @@ export function denseRateMatrixFromJSON(json: any): DenseRateMatrix {
   const submat = json.subrate || json.submat;
   const rootprob = json.rootprob;
   const size = alphabet.length;
-  // Build eqmProbs array in alphabet order
-  let eqmProbs: Real[] = Array(size).fill(1 / size);
-  if (rootprob) {
-    eqmProbs = alphabet.map(sym => rootprob[sym] ?? 0);
+  // Equilibrium frequencies are MODEL PARAMETERS, not an algorithm choice, so the
+  // loader must not fabricate them: a model JSON without `rootprob` (or whose
+  // `rootprob` omits an alphabet symbol) is incomplete and throws, rather than
+  // silently substituting uniform / zero (the old `?? 0` sent log π = −∞ into the
+  // likelihood for a missing symbol).  This keeps the decision with the caller
+  // and the kernel free of injected "knowledge" — it works for any caller-supplied
+  // alphabet (DNA, protein, a FoldSeek-style 20-char structural alphabet, …) as
+  // long as that caller supplies appropriate frequencies.  A caller who genuinely
+  // wants a uniform model passes an explicit uniform `rootprob`.
+  if (rootprob === undefined || rootprob === null) {
+    throw new Error(
+      `denseRateMatrixFromJSON: model JSON is missing 'rootprob' (equilibrium `
+      + `frequencies). Supply rootprob for every alphabet symbol — the loader does `
+      + `not assume uniform. (For a uniform model, pass an explicit uniform rootprob.)`);
   }
+  const eqmProbs: Real[] = alphabet.map(sym => {
+    const p = rootprob[sym];
+    if (typeof p !== 'number' || !Number.isFinite(p)) {
+      throw new Error(
+        `denseRateMatrixFromJSON: rootprob is missing or non-numeric for symbol '${sym}' `
+        + `(alphabet '${json.alphabet}'). Every alphabet symbol needs an equilibrium frequency.`);
+    }
+    return p;
+  });
   // Map symbol to index
   const symToIdx = new Map<string, SymIndex>();
   alphabet.forEach((sym, i) => symToIdx.set(sym, i));
