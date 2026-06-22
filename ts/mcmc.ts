@@ -1104,6 +1104,59 @@ export function makeTKFLogLikelihoodComponents(
 }
 
 /**
+ * #145B/#147: the pluggable-target-aware analogue of
+ * {@link makeTKFLogLikelihoodComponents}.  Returns the UNTEMPERED
+ * `{ logIndel, logSub }` evaluated under the SAME final target the chain
+ * actually samples (base TKF92 when `config` carries no override), so the
+ * replica-MC³ swap criterion scores rungs against the distribution they sample
+ * rather than against base TKF92.
+ *
+ * Override convention matches {@link makeTargetLogLikelihood}: a
+ * `'substitution-felsenstein'` override supplies `logSub`; an `'indel-pairhmm'`
+ * override supplies `logIndel`; an absent override falls back to the base TKF92
+ * component (so a `substitutionOnly` target keeps the base indel side, and the
+ * default config reproduces `makeTKFLogLikelihoodComponents` exactly).  The
+ * overrides return UNTEMPERED values by contract and are temperature-independent,
+ * so passing the T=1 params and reading the raw return is correct; the caller
+ * (swap criterion) applies the per-rung temperatures itself.  Async because an
+ * override may dispatch to WASM/GPU.
+ */
+export function makeTargetLogLikelihoodComponents(
+  params: TKF92Params,
+  config?: TargetConfig,
+): (history: History) => Promise<{ logIndel: Real, logSub: Real }> {
+  const untempered: TKF92Params = {
+    ...params,
+    temperature: 1,
+    temperatureSub: 1,
+    temperatureIndel: 1,
+  };
+  const factorOverrides = config?.finalTarget
+    ? finalTargetToFactorOverrides(config.finalTarget)
+    : config?.factorOverrides;
+  const indelOverride = factorOverrides?.get('indel-pairhmm');
+  const subOverride = factorOverrides?.get('substitution-felsenstein');
+  return async (history: History): Promise<{ logIndel: Real, logSub: Real }> => {
+    const logIndel = indelOverride !== undefined
+      ? await indelOverride(history, untempered, new Map())
+      : computeLogIndel(history, untempered);
+    let logSub: Real;
+    if (subOverride !== undefined) {
+      logSub = await subOverride(history, untempered, new Map());
+    } else {
+      const msa = BuildMSA(history);
+      const nodes = Array.from(GetTreeNodes(history.tree));
+      const rootNode = nodes[nodes.length - 1];
+      const prefels = precomputeFelsensteinParams(untempered.sub, history.branchLength, history.tree, rootNode);
+      logSub = 0;
+      for (const col of msa)
+        logSub += ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, prefels, rootNode);
+    }
+    return { logIndel, logSub };
+  };
+}
+
+/**
  * Performs subtree realignment using MCMC sampling.
  * 
  * This function implements the core subtree realignment algorithm for

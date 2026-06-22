@@ -20,10 +20,11 @@ import * as fs from 'fs';
 import { Integer, Real } from './mathutil';
 import { History } from './history';
 import { TKF92Params } from './tkf';
-import { makeTKFLogLikelihoodComponents } from './mcmc';
+import { makeTargetLogLikelihoodComponents } from './mcmc';
+import type { PluggableFinalTarget } from './mcmc';
 import { GpuPolicy } from './gpu-policy';
 import {
-    runMCMC, MCMCConfig, MCMCResult, MoveType,
+    runMCMC, MCMCConfig, MCMCResult, MoveType, buildTargetConfig,
 } from './mcmc-runner';
 import { seededRNG, withCallCount } from './rng';
 import { Alphabet } from './sequence';
@@ -40,6 +41,15 @@ export interface ReplicaMCMCAsyncConfig {
     burnIn?: Integer;
     logScaleBound?: number;
     priorTerms?: MCMCConfig['priorTerms'];
+    /** #145B/#147 — pluggable final-target likelihood.  Forwarded to every rung
+     *  (each rung's `runMCMC` folds it into its term list) AND consulted by the
+     *  swap criterion, so the untempered swap energies are evaluated against the
+     *  SAME distribution the rungs sample (substitution-only or substitution+indel
+     *  per the target).  SERIAL path only (`rungConcurrency ≤ 1`): the worker pool
+     *  transports state by cigar encoding and cannot carry a function-valued
+     *  target across the boundary — `rungConcurrency > 1` with a `finalTarget`
+     *  throws, exactly like `priorTerms`.  Absent ⇒ base TKF92 swap, unchanged. */
+    finalTarget?: PluggableFinalTarget;
     maxInternalSeqLenRatio?: number;
     maxSeqLength?: number;
     /** Hard cap on every branch length.  Forwarded to each rung.  See
@@ -347,6 +357,10 @@ function buildRungSubConfig(
         burnIn: 0,  // burn-in applied at the end across accumulated trace
         logScaleBound: config.logScaleBound,
         priorTerms: config.priorTerms,
+        // #147: each rung folds the pluggable target into its own term list, so
+        // the rung samples π* (substitution-only or sub+indel per the target);
+        // the swap criterion uses the matching components (see below).
+        finalTarget: config.finalTarget,
         maxInternalSeqLenRatio: config.maxInternalSeqLenRatio,
         maxSeqLength: config.maxSeqLength,
         maxBranchLength: config.maxBranchLength,
@@ -402,17 +416,13 @@ export async function runReplicaMCMC(
     if (config.swapInterval <= 0) {
         throw new Error(`runReplicaMCMC: swapInterval must be positive`);
     }
-    // #145B Stage 4: the swap criterion below scores rungs with
-    // `makeTKFLogLikelihoodComponents` (base TKF92).  A pluggable final-target
-    // (carried as a term's likelihoodFactorOverrides) would make the rungs sample
-    // π* while the swap is computed against π_base — different targets, broken
-    // exchange.  Reject until the swap criterion is made pluggable-aware.
-    if (config.priorTerms?.some(t => t.likelihoodFactorOverrides !== undefined && t.likelihoodFactorOverrides.size > 0)) {
-        throw new Error(
-            'runReplicaMCMC: a pluggable likelihood-factor override (#145B finalTarget) is not '
-            + 'supported under replica exchange — the swap criterion uses base TKF92 components, so '
-            + 'hot and cold rungs would target different distributions. Use single-chain runMCMC.');
-    }
+    // #145B/#147: a pluggable final-target (via `config.finalTarget`, or a prior
+    // term carrying `likelihoodFactorOverrides`) is now supported on the SERIAL
+    // path — the swap criterion below evaluates its untempered components against
+    // the SAME target the rungs sample (`makeTargetLogLikelihoodComponents` with
+    // the shared `buildTargetConfig`), so hot and cold rungs target the same
+    // distribution.  The PARALLEL path (rungConcurrency > 1) cannot carry a
+    // function-valued target across the worker boundary and is rejected below.
     if (config.snapshotPath !== undefined) {
         if (!config.alphabet) {
             throw new Error('runReplicaMCMC: snapshotPath requires alphabet');
@@ -455,9 +465,16 @@ export async function runReplicaMCMC(
     // acceptance criterion (LaTeX §"Tempered MCMC and replica exchange").
     // Used only on the serial path; the parallel path's workers compute their
     // own untempered components in-worker (the state lives there).
-    const untemperedComponents = makeTKFLogLikelihoodComponents({
-        ...config.params, temperature: 1, temperatureSub: 1, temperatureIndel: 1,
-    });
+    //
+    // #147: built through the SHARED `buildTargetConfig` so these untempered
+    // energies are scored against exactly the distribution each rung samples — a
+    // pluggable finalTarget (or a prior term carrying likelihood-factor
+    // overrides) routes logSub/logIndel through the target's overrides; absent
+    // any override the targetConfig is `undefined` ⇒ base TKF92, bit-identical to
+    // the old `makeTKFLogLikelihoodComponents` path.  (The parallel path rejects
+    // a finalTarget above, so this pluggable form is reached only when serial.)
+    const { targetConfig: swapTargetConfig } = buildTargetConfig(config.priorTerms, config.finalTarget);
+    const untemperedComponents = makeTargetLogLikelihoodComponents(config.params, swapTargetConfig);
 
     // #21: parallel rung execution.  rungConcurrency=1 (default) keeps the
     // serial path untouched.  >1 spawns a persistent worker pool (model (b));
@@ -480,6 +497,11 @@ export async function runReplicaMCMC(
             throw new Error(
                 'runReplicaMCMC: rungConcurrency > 1 does not support priorTerms yet '
                 + '(function-valued config cannot cross the worker boundary)');
+        }
+        if (config.finalTarget) {
+            throw new Error(
+                'runReplicaMCMC: rungConcurrency > 1 does not support a pluggable finalTarget '
+                + '(function-valued config cannot cross the worker boundary) — use rungConcurrency=1');
         }
         if (config.proposeEnvCoords || config.logEnvCoordsProposalProb) {
             throw new Error(
@@ -577,7 +599,7 @@ export async function runReplicaMCMC(
             for (let c = 0; c < N; c++) {
                 chainHistories[c] = blockResults[c].finalHistory;
                 appendResult(accumulated[c], blockResults[c]);
-                const { logIndel, logSub } = untemperedComponents(chainHistories[c]);
+                const { logIndel, logSub } = await untemperedComponents(chainHistories[c]);
                 fInd[c] = logIndel;
                 fSub[c] = logSub;
                 // #71: carry this rung's adapted move-mix + gain-decay counter

@@ -8,7 +8,7 @@
  *   - substitutionOnly target    ⇒ indel term untouched (a sub-only delta is the
  *                                   whole logL delta), and equals base indel + sub.
  */
-import { makeTargetLogLikelihood, makeTKFLogLikelihoodComponents, PluggableFinalTarget } from '../mcmc';
+import { makeTargetLogLikelihood, makeTKFLogLikelihoodComponents, makeTargetLogLikelihoodComponents, PluggableFinalTarget } from '../mcmc';
 import { SimulateHistory } from '../simulator';
 import { parseNewick } from '../tree';
 import { DenseRateMatrix } from '../submat';
@@ -151,16 +151,96 @@ describe('#145B pluggable final-target', () => {
         expect(withTarget).not.toEqual(base);
     });
 
-    it('runReplicaMCMC rejects a pluggable likelihood override (swap criterion is base-TKF only)', async () => {
+    // ---- #147: pluggable target through the replica-MC³ swap criterion ----
+    it('makeTargetLogLikelihoodComponents: default reproduces base components; a target replaces them', async () => {
+        const params = dnaParams();
+        const h = smallHistory(params);
+        // No config ⇒ bit-exact equal to the base-TKF components (the old swap
+        // criterion's source) — so an override-free replica run is unchanged.
+        const base = makeTKFLogLikelihoodComponents(params)(h);
+        const dflt = await makeTargetLogLikelihoodComponents(params)(h);
+        expect(dflt.logIndel).toBe(base.logIndel);
+        expect(dflt.logSub).toBe(base.logSub);
+        // A sub+indel constant target ⇒ both swap energies become the constants
+        // (this is what the swap criterion would score the rungs against).
+        const both: PluggableFinalTarget = {
+            name: 'comp-both', substitutionOnly: false, perColumnCacheable: false,
+            substitutionLogL: async () => -100, indelLogL: async () => -50,
+        };
+        const c = await makeTargetLogLikelihoodComponents(params, { finalTarget: both })(h);
+        expect(c.logSub).toBe(-100);
+        expect(c.logIndel).toBe(-50);
+        // A substitutionOnly target ⇒ logSub from the target, logIndel stays base.
+        const subonly: PluggableFinalTarget = {
+            name: 'comp-subonly', substitutionOnly: true, perColumnCacheable: false,
+            substitutionLogL: async () => -7,
+        };
+        const s = await makeTargetLogLikelihoodComponents(params, { finalTarget: subonly })(h);
+        expect(s.logSub).toBe(-7);
+        expect(s.logIndel).toBe(base.logIndel);   // base indel untouched
+    });
+
+    it('runReplicaMCMC: a pluggable finalTarget threads to every rung and drives the swap criterion', async () => {
+        const params = dnaParams();
+        const both: PluggableFinalTarget = {
+            name: 'replica-const', substitutionOnly: false, perColumnCacheable: false,
+            substitutionLogL: async () => -100, indelLogL: async () => -50,
+        };
+        const res = await runReplicaMCMC(smallHistory(params), {
+            seed: 11, numIterations: 40, params,
+            moveWeights: { alignSubtree: 1, pruneGraftAlign: 1 } as any,
+            subtreeExpansionProb: 0.5, bandWidth: Infinity, thinning: 5, burnIn: 0,
+            temperatures: { sub: [1, 2], indel: [1, 2] }, swapInterval: 10,
+            finalTarget: both,
+        } as any);
+        // Cold (T=1) rung samples the target, so every recorded log-L is the
+        // constant target value −150 (bit-exact).  If the finalTarget had failed
+        // to thread to the rung, this would be the base TKF92 log-L (finite but
+        // never exactly −150).
+        expect(res.coldTrace.logLikelihood.length).toBeGreaterThan(0);
+        for (const ll of res.coldTrace.logLikelihood) expect(ll).toBeCloseTo(-150, 9);
+        // Swaps were attempted, and because the target's components are constant
+        // across rungs the swap log-HR is exactly 0 ⇒ every swap accepts: proof
+        // the criterion ran against the TARGET components, not base TKF92 (whose
+        // components vary by rung, giving < 100% accept).
+        expect(res.swapStats[0].proposed).toBeGreaterThan(0);
+        expect(res.swapStats[0].accepted).toBe(res.swapStats[0].proposed);
+    });
+
+    it('runReplicaMCMC: a prior term carrying a likelihood-factor override now runs on the serial path', async () => {
         const params = dnaParams();
         const overrideTerm = {
             name: 'ft', stateSchema: [], operators: [], requiredConstraints: {},
             logProb: () => 0, sampleInitial: () => new Map(),
-            likelihoodFactorOverrides: new Map([['substitution-felsenstein', async () => 0]]),
+            likelihoodFactorOverrides: new Map([['substitution-felsenstein', async () => -3]]),
+        };
+        const res = await runReplicaMCMC(smallHistory(params), {
+            seed: 5, numIterations: 20, params,
+            moveWeights: { alignSubtree: 1 } as any,
+            subtreeExpansionProb: 0.5, bandWidth: Infinity, thinning: 5, burnIn: 0,
+            temperatures: { sub: [1, 2], indel: [1, 2] }, swapInterval: 10,
+            priorTerms: [overrideTerm],
+        } as any);
+        // (Previously this threw `/replica exchange/`; the swap criterion is now
+        // pluggable-aware, so the same override-carrying term is accepted.)
+        expect(res.coldTrace.logLikelihood.length).toBeGreaterThan(0);
+        for (const ll of res.coldTrace.logLikelihood) expect(Number.isFinite(ll)).toBe(true);
+        expect(res.swapStats[0].proposed).toBeGreaterThan(0);
+    });
+
+    it('runReplicaMCMC: rungConcurrency > 1 still rejects a pluggable finalTarget (cannot cross worker boundary)', async () => {
+        const params = dnaParams();
+        const subonly: PluggableFinalTarget = {
+            name: 'par-reject', substitutionOnly: true, perColumnCacheable: false,
+            substitutionLogL: async () => 0,
         };
         await expect(runReplicaMCMC(smallHistory(params), {
-            temperatures: { sub: [1, 2], indel: [1, 2] }, swapInterval: 10, params,
-            priorTerms: [overrideTerm],
-        } as any)).rejects.toThrow(/replica exchange/i);
+            seed: 1, numIterations: 20, params,
+            moveWeights: { alignSubtree: 1 } as any,
+            subtreeExpansionProb: 0.5, bandWidth: Infinity,
+            temperatures: { sub: [1, 2], indel: [1, 2] }, swapInterval: 10,
+            rungConcurrency: 2, alphabet: ['A', 'C', 'G', 'T'],
+            finalTarget: subonly,
+        } as any)).rejects.toThrow(/finalTarget/i);
     });
 });
