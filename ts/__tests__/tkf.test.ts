@@ -85,7 +85,9 @@ describe('TKF92 Model Tests', () => {
       expect(probs.nu).toBeCloseTo(tkf92indelParams.r + (1 - tkf92indelParams.r) * (tkf92indelParams.lambda / tkf92indelParams.mu));
       expect(probs.alphabet).toEqual(alphabet);
       expect(probs.pi).toHaveLength(alphabet.length);
-      expect(probs.exp_Qt).toHaveLength(alphabet.length);
+      // exp_Qt is now per-block: single class ⇒ one block of alphabet.length².
+      expect(probs.exp_Qt).toHaveLength(1);
+      expect(probs.exp_Qt[0]).toHaveLength(alphabet.length);
     });
 
     it('should have valid probability values', async () => {

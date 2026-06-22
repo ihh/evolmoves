@@ -403,41 +403,48 @@ export class BlockyRateMatrix implements RateMatrix {
     return [...this.eqmProbs];
   }
 
-  // Return the blocky matrix as a sparse matrix
-  getMatrix() : math.Matrix {
+  /**
+   * Assemble C per-block dense matrices into the block-diagonal augmented
+   * matrix as a TRUE sparse matrix.  Builds on `math.zeros(N, N, 'sparse')` (a
+   * sparse zero matrix — NO dense (C·A)² transient, unlike the old
+   * `math.sparse(math.zeros(N, N))` which allocated a dense N² first) and sets
+   * only the C·A² within-block entries, so peak storage is O(C·A²).  This is
+   * the legacy full-matrix view; hot paths use {@link expBlocks}/{@link
+   * getBlocks} and never assemble the augmented matrix.
+   */
+  private assembleSparse(blocks: math.Matrix[]): math.Matrix {
     const blockSize = this.denseMatrices[0].getSize();
     const numBlocks = this.denseMatrices.length;
-
-    const blocks = this.denseMatrices.map((matrix) => matrix.getMatrix());
-    const sparseMatrix = math.sparse(math.zeros(numBlocks * blockSize, numBlocks * blockSize));
-
+    const sparseMatrix = math.zeros(numBlocks * blockSize, numBlocks * blockSize, 'sparse') as math.Matrix;
     for (let b = 0; b < numBlocks; b++) {
-        for (let i = 0; i < blockSize; i++) {
-            for (let j = 0; j < blockSize; j++) {
-                sparseMatrix.set([b * blockSize + i, b * blockSize + j], blocks[b].get([i,j]));
-            }
-        }
-    }
-    return sparseMatrix;
-  }
-    
-  // Exponentiate the blocky matrix for a given time parameter
-  exp(time: Real): math.Matrix {
-    const blockSize = this.denseMatrices[0].getSize();
-    const numBlocks = this.denseMatrices.length;
-
-    const blocks = this.denseMatrices.map((matrix) => matrix.exp(time));
-    const sparseMatrix = math.sparse(math.zeros(numBlocks * blockSize, numBlocks * blockSize));
-
-    for (let b = 0; b < numBlocks; b++) {
+      const off = b * blockSize;
       for (let i = 0; i < blockSize; i++) {
         for (let j = 0; j < blockSize; j++) {
-          sparseMatrix.set([b * blockSize + i, b * blockSize + j], blocks[b].get([i,j]));
+          sparseMatrix.set([off + i, off + j], blocks[b].get([i, j]));
         }
       }
     }
-
     return sparseMatrix;
+  }
+
+  // Return the blocky matrix as a (genuinely sparse) block-diagonal matrix.
+  getMatrix(): math.Matrix {
+    return this.assembleSparse(this.denseMatrices.map((matrix) => matrix.getMatrix()));
+  }
+
+  /** Per-block rate matrices (the C diagonal A×A blocks), in block order — the
+   *  sparse-preserving view of the generator.  Consumers that work class by
+   *  class (the params codec, per-block hashing) take this instead of
+   *  {@link getMatrix}, never materialising the augmented (C·A)² matrix. */
+  getBlocks(): math.Matrix[] {
+    return this.denseMatrices.map((matrix) => matrix.getMatrix());
+  }
+
+  // Exponentiate the blocky matrix for a given time parameter.  Returns the
+  // block-diagonal augmented exp(Q·t) as a sparse matrix (legacy full-matrix
+  // callers); the hot path uses expBlocks() to get the per-block exps directly.
+  exp(time: Real): math.Matrix {
+    return this.assembleSparse(this.denseMatrices.map((matrix) => matrix.exp(time)));
   }
 
   /**

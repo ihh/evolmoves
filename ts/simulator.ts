@@ -144,7 +144,18 @@ export function ForwardSampleBranch(
     const joint = new TKF92JointPairHMM(params, branchLength);
     const logT = joint.getLogTransitionMatrix();
     const eqm = params.sub.getEqmProbs();
-    const expQt = params.sub.exp(branchLength).toArray() as Real[][];
+    // Per-block exp(Q·t): one bs×bs block per site class, NEVER assembling the
+    // (C·bs)×(C·bs) augmented matrix (it is block-diagonal — off-block entries
+    // are structurally zero).  Under a block-diagonal Q a residue in class c
+    // stays in class c, so the M-emission samples within the ancestor residue's
+    // own block, then offsets back to the augmented index.  Because the omitted
+    // off-block entries are exact zeros (they contribute nothing to the
+    // categorical CDF), the within-block draw is bit-identical to the legacy
+    // full-row draw and consumes the same single RNG draw.
+    const expBlocks = params.sub
+        .expBlocks(branchLength)
+        .map((m) => m.toArray() as Real[][]);
+    const subBlockSize = expBlocks[0].length;
 
     const Lx = ancestor.length;
     // Default descendant cap: generous geometric tail with a safety
@@ -289,7 +300,10 @@ export function ForwardSampleBranch(
 
         // Emit Y[j-1] if the step into k is a sub-emission.
         if (k === M) {
-            yResidues[j - 1] = SampleCategorical(rng, expQt[ancestor[i - 1]]);
+            const anc = ancestor[i - 1];
+            const blk = Math.floor(anc / subBlockSize);
+            const off = blk * subBlockSize;
+            yResidues[j - 1] = off + SampleCategorical(rng, expBlocks[blk][anc - off]);
         } else if (k === I) {
             yResidues[j - 1] = SampleCategorical(rng, eqm);
         }

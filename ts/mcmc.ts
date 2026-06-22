@@ -787,7 +787,9 @@ export function makeTKFLogLikelihood(
     const prefels = precomputeFelsensteinParams(
       params.sub, history.branchLength, history.tree, rootNode, branchExpCache,
     );
-    if (branchExpCache !== undefined) boundBranchExp(branchExpCache, params.sub.getSize());
+    if (branchExpCache !== undefined) {
+      boundBranchExp(branchExpCache, params.sub.getSize(), params.sub.getConnectedComponents().length);
+    }
     const T_sub = getTempSub(params);
     const invT_sub = T_sub === 1 ? 1 : 1 / T_sub;
     // F5.5 framework extension C (likelihood-factor override registry):

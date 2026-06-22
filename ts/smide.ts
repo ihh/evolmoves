@@ -81,7 +81,11 @@ export class SmidePairHMM implements PairHMM {
   // Real-space values are derived via `exp` only when the caller really
   // wants them (legacy fixture inputs, the Felsenstein column DP).
   private transLog: Real[][];
-  private subLog:   Real[][];  // log emission weights, M-state, [anc][desc]
+  // M-state emission, stored PER BLOCK to keep site-class mixtures O(C·A²), not
+  // O((C·A)²): `subLogBlocks[c][i][j]` = log P(child=(c,j) | parent=(c,i), M).
+  // A residue substitutes only within its class, so the augmented (C·A)×(C·A)
+  // matrix is block-diagonal and only the C diagonal A×A blocks are stored.
+  private subLogBlocks: Real[][][];
   private insLog:   Real[];    // log emission weights, I-state, [desc]
   private delLog:   Real[];    // log emission weights, D-state, [anc]
 
@@ -95,7 +99,8 @@ export class SmidePairHMM implements PairHMM {
     this.subBlockSize = alphabet.length; // single class by default
     this.nStates = 5; // S, M, I, D, E
     this.transLog = Array.from({ length: this.nStates }, () => Array(this.nStates).fill(-Infinity));
-    this.subLog   = Array.from({ length: this.alphabet.length }, () => Array(this.alphabet.length).fill(-Infinity));
+    // One block of the full alphabet (single class) until setSubBlockSize/emissions.
+    this.subLogBlocks = [Array.from({ length: this.alphabet.length }, () => Array(this.alphabet.length).fill(-Infinity))];
     this.insLog   = Array(this.alphabet.length).fill(-Infinity);
     this.delLog   = Array(this.alphabet.length).fill(-Infinity);
   }
@@ -159,7 +164,10 @@ export class SmidePairHMM implements PairHMM {
       }
       if (state === SmideStateIndex.SmideStateM) {
         if (ancestorSymbol !== null && descendantSymbol !== null) {
-          return this.subLog[ancestorSymbol][descendantSymbol];
+          const bs = this.subBlockSize;
+          const blk = Math.floor(ancestorSymbol / bs);
+          if (Math.floor(descendantSymbol / bs) !== blk) return -Infinity; // cross-block substitution
+          return this.subLogBlocks[blk][ancestorSymbol - blk * bs][descendantSymbol - blk * bs];
         }
         return -Infinity;
       }
@@ -194,9 +202,23 @@ export class SmidePairHMM implements PairHMM {
       this.transLog[fromState][toState] = logValue;
   }
 
-  /** Log-space substitution matrix (`subLog[a][b] = log P(child=b | parent=a, M)`). */
+  /** Log-space substitution matrix (`[a][b] = log P(child=b | parent=a, M)`),
+   *  reassembled from the per-block storage (block-diagonal; off-block = −∞).
+   *  Prefer {@link getSubLogBlocks} on hot paths to avoid the (C·A)² array. */
   getLogSubstitutionMatrix(): Real[][] {
-      return this.subLog.map(row => [...row]);
+      const A = this.alphabet.length, bs = this.subBlockSize;
+      const full = Array.from({ length: A }, () => Array<Real>(A).fill(-Infinity));
+      for (let c = 0; c < this.subLogBlocks.length; c++) {
+          const off = c * bs, blk = this.subLogBlocks[c];
+          for (let i = 0; i < bs; i++) for (let j = 0; j < bs; j++) full[off + i][off + j] = blk[i][j];
+      }
+      return full;
+  }
+
+  /** Per-block M-emission (numClasses × subBlockSize²) — the O(C·A²) storage the
+   *  Forward variants + WASM/WGSL marshalling read directly. */
+  getSubLogBlocks(): Real[][][] {
+      return this.subLogBlocks;
   }
 
   /** Log-space insertion-emission probabilities. */
@@ -209,12 +231,23 @@ export class SmidePairHMM implements PairHMM {
       return [...this.delLog];
   }
 
-  /** Sets the log-space substitution matrix. */
+  /** Sets the M-emission from a full (C·A)×(C·A) matrix by extracting its
+   *  diagonal blocks (single class = one block).  Convenience for single-class
+   *  callers / fixtures; the off-block entries (−∞) are discarded. */
   setLogSubstitutionMatrix(matrix: Real[][]): void {
       if (matrix.length !== this.alphabet.length || matrix.some(row => row.length !== this.alphabet.length)) {
           throw new Error('Invalid substitution matrix dimensions');
       }
-      this.subLog = matrix.map(row => [...row]);
+      const bs = this.subBlockSize, nb = this.alphabet.length / bs;
+      this.subLogBlocks = Array.from({ length: nb }, (_, c) => {
+          const off = c * bs;
+          return Array.from({ length: bs }, (_, i) => Array.from({ length: bs }, (_, j) => matrix[off + i][off + j]));
+      });
+  }
+
+  /** Sets the M-emission directly from per-block matrices (the O(C·A²) path). */
+  setLogSubstitutionBlocks(blocks: Real[][][]): void {
+      this.subLogBlocks = blocks.map(b => b.map(row => [...row]));
   }
 
   /** Sets the log-space insertion probabilities. */
@@ -233,16 +266,25 @@ export class SmidePairHMM implements PairHMM {
       this.delLog = [...probabilities];
   }
 
-  /** Sets all log-space emission probabilities at once. */
+  /** Sets all log-space emission probabilities at once (full-matrix M-emission). */
   setLogEmissionProbabilities(subLog: Real[][], insLog: Real[], delLog: Real[]): void {
       this.setLogSubstitutionMatrix(subLog);
       this.setLogInsertionProbabilities(insLog);
       this.setLogDeletionProbabilities(delLog);
   }
 
-  /** Sets a specific entry of the log-space substitution matrix. */
+  /** Sets all log-space emission probabilities, M-emission PER BLOCK (O(C·A²)). */
+  setLogEmissionBlocks(subLogBlocks: Real[][][], insLog: Real[], delLog: Real[]): void {
+      this.setLogSubstitutionBlocks(subLogBlocks);
+      this.setLogInsertionProbabilities(insLog);
+      this.setLogDeletionProbabilities(delLog);
+  }
+
+  /** Sets a specific M-emission entry (must be within a class block; cross-block
+   *  entries are structurally −∞). */
   setLogSubstitutionMatrixEntry(ancestorSymbol: SeqPos, descendantSymbol: SeqPos, logValue: Real): void {
-      this.subLog[ancestorSymbol][descendantSymbol] = logValue;
+      const bs = this.subBlockSize, blk = Math.floor(ancestorSymbol / bs);
+      this.subLogBlocks[blk][ancestorSymbol - blk * bs][descendantSymbol - blk * bs] = logValue;
   }
 
   /** Sets the log-space insertion probability for a single symbol. */
@@ -506,7 +548,6 @@ export class SmideForwardMatrix {
 
   // Precomputed log probabilities for transitions, substitutions, insertions, deletions, and log odds
   private logTrans: Real[][];  // logTrans[i][j] = log hmm.getTransitionMatrix()[i][j]
-  private logSub: Real[][];  // logSub[i][j] = log(sub[i][j])
   private logIns: Real[];  // logIns[i] = log(ins[i])
   private logDel: Real[];  // logDel[i] = log(del[i])
 
@@ -636,18 +677,14 @@ export class SmideForwardMatrix {
     const alphabetSize = hmm.getAlphabet().length;
     const subBlockSize = hmm.getSubBlockSize(); // site-class block (= alphabetSize for single class)
     const alphabetSymbolIndices = Array.from({ length: alphabetSize }, (_, i) => i);
-    // Off-block M-emissions are −∞ (a residue substitutes only within its class),
-    // so we only fill/read within-block — O(C·A²), not O((C·A)²).
-    this.logSub = Array.from({ length: alphabetSize }, () => Array(alphabetSize).fill(-Infinity));
+    // M-emission read PER BLOCK (numClasses × subBlockSize²) — never a (C·A)²
+    // array.  Off-block emissions are −∞ (a residue substitutes within its class).
+    const subLogBlocks = hmm.getSubLogBlocks();
     this.logIns = Array(alphabetSize).fill(0);
     this.logDel = Array(alphabetSize).fill(0);
 
     const logEmit = hmm.getLogEmissionFunction();
     for (let i = 0; i < alphabetSize; i++) {
-      const blk = Math.floor(i / subBlockSize) * subBlockSize;
-      for (let j = blk; j < blk + subBlockSize; j++) {
-        this.logSub[i][j] = logEmit(SmideStateIndex.SmideStateM, i, j);
-      }
       this.logIns[i] = logEmit(SmideStateIndex.SmideStateI, null, i);
       this.logDel[i] = logEmit(SmideStateIndex.SmideStateD, i, null);
     }
@@ -658,13 +695,14 @@ export class SmideForwardMatrix {
     this.logEyI = y.map((yj) => logSumExp(yj.map((yjk, k) => yjk + this.logIns[k])));
     this.logDelTotal = this.logExD.reduce((s, v) => s + v, 0);
     this.logInsTotal = this.logEyI.reduce((s, v) => s + v, 0);
-    // Premultiply the ancestral PSWM by the substitution matrix: xOdds[i][k] =
-    // log Σ_{κ in k's block} x[i][κ] e_M(κ,k).  Confined to k's class block
-    // (cross-block e_M = −∞) — O(C·A²), bit-identical to the full sum.
+    // Premultiply the ancestral PSWM by the per-block substitution emission:
+    // xOdds[i][k] = log Σ_{κ in k's class} x[i][κ] + subLogBlocks[blk][κ_local][k_local].
+    // Single class ⇒ one block, identical to the full premultiply.
     this.xOdds = x.map((xi) => alphabetSymbolIndices.map((k) => {
-      const blk = Math.floor(k / subBlockSize) * subBlockSize;
+      const blk = Math.floor(k / subBlockSize), off = blk * subBlockSize, kl = k - off;
+      const bm = subLogBlocks[blk];
       const terms: Real[] = [];
-      for (let kap = blk; kap < blk + subBlockSize; kap++) terms.push(xi[kap] + this.logSub[kap][k]);
+      for (let a = 0; a < subBlockSize; a++) terms.push(xi[off + a] + bm[a][kl]);
       return logSumExp(terms);
     }));
 
@@ -790,13 +828,11 @@ export class SmideForwardBandCompact {
     const bs = hmm.getSubBlockSize(); // site-class block (= A for single class)
     const idx = Array.from({ length: A }, (_, i) => i);
     const logEmit = hmm.getLogEmissionFunction();
-    // Block-diagonal M-emission: fill/read only within-block (cross-block = −∞).
-    const logSub: Real[][] = Array.from({ length: A }, () => Array(A).fill(-Infinity));
+    // M-emission read PER BLOCK (numClasses × bs²) — no (C·A)² array.
+    const subLogBlocks = hmm.getSubLogBlocks();
     this.logIns = Array(A).fill(0);
     this.logDel = Array(A).fill(0);
     for (let a = 0; a < A; a++) {
-      const blk = Math.floor(a / bs) * bs;
-      for (let b = blk; b < blk + bs; b++) logSub[a][b] = logEmit(SmideStateIndex.SmideStateM, a, b);
       this.logIns[a] = logEmit(SmideStateIndex.SmideStateI, null, a);
       this.logDel[a] = logEmit(SmideStateIndex.SmideStateD, a, null);
     }
@@ -808,9 +844,9 @@ export class SmideForwardBandCompact {
     this.logDelTotal = logExD.reduce((s, v) => s + v, 0);
     this.logInsTotal = logEyI.reduce((s, v) => s + v, 0);
     this.xOdds = x.map((xi) => idx.map((b) => {
-      const blk = Math.floor(b / bs) * bs;
+      const blk = Math.floor(b / bs), off = blk * bs, bl = b - off, bm = subLogBlocks[blk];
       const terms: Real[] = [];
-      for (let k = blk; k < blk + bs; k++) terms.push(xi[k] + logSub[k][b]);
+      for (let a = 0; a < bs; a++) terms.push(xi[off + a] + bm[a][bl]);
       return logSumExp(terms);
     }));
 
@@ -981,12 +1017,9 @@ export function forwardLikelihoodLinearSpace(
     const A = hmm.getAlphabet().length;
     const logEmit = hmm.getLogEmissionFunction();
     const bs = hmm.getSubBlockSize(); // site-class block (= A for single class)
-    const logSub: Real[][] = [], logIns: Real[] = [], logDel: Real[] = [];
+    const subLogBlocks = hmm.getSubLogBlocks(); // per-block M-emission (no (C·A)² array)
+    const logIns: Real[] = [], logDel: Real[] = [];
     for (let a = 0; a < A; a++) {
-        const blk = Math.floor(a / bs) * bs;
-        const row: Real[] = Array(A).fill(-Infinity); // block-diagonal: cross-block = −∞
-        for (let b = blk; b < blk + bs; b++) row[b] = logEmit(M, a, b);
-        logSub.push(row);
         logIns.push(logEmit(I, null, a));
         logDel.push(logEmit(D, a, null));
     }
@@ -997,9 +1030,9 @@ export function forwardLikelihoodLinearSpace(
     const logInsTotal = logEyI.reduce((s, v) => s + v, 0);
     const xOdds: LogProfile = x.map((xi) =>
         Array.from({ length: A }, (_, j) => {
-          const blk = Math.floor(j / bs) * bs;
+          const blk = Math.floor(j / bs), off = blk * bs, jl = j - off, bm = subLogBlocks[blk];
           const terms: Real[] = [];
-          for (let k = blk; k < blk + bs; k++) terms.push(xi[k] + logSub[k][j]);
+          for (let a = 0; a < bs; a++) terms.push(xi[off + a] + bm[a][jl]);
           return logSumExp(terms);
         }));
 
@@ -1099,21 +1132,18 @@ export function makeSmideLinSpaceCtx(hmm: SmidePairHMM, x: LogProfile, y: LogPro
     const A = hmm.getAlphabet().length;
     const logEmit = hmm.getLogEmissionFunction();
     const bs = hmm.getSubBlockSize(); // site-class block (= A for single class)
-    const logSub: Real[][] = [], logIns: Real[] = [], logDel: Real[] = [];
+    const subLogBlocks = hmm.getSubLogBlocks(); // per-block M-emission (no (C·A)² array)
+    const logIns: Real[] = [], logDel: Real[] = [];
     for (let a = 0; a < A; a++) {
-        const blk = Math.floor(a / bs) * bs;
-        const row: Real[] = Array(A).fill(-Infinity); // block-diagonal: cross-block = −∞
-        for (let b = blk; b < blk + bs; b++) row[b] = logEmit(_M, a, b);
-        logSub.push(row);
         logIns.push(logEmit(_I, null, a));
         logDel.push(logEmit(_D, a, null));
     }
     const logExD = x.map((xi) => logSumExp(xi.map((v, b) => v + logDel[b])));
     const logEyI = y.map((yi) => logSumExp(yi.map((v, b) => v + logIns[b])));
     const xOdds = x.map((xi) => Array.from({ length: A }, (_, j) => {
-        const blk = Math.floor(j / bs) * bs;
+        const blk = Math.floor(j / bs), off = blk * bs, jl = j - off, bm = subLogBlocks[blk];
         const terms: Real[] = [];
-        for (let k = blk; k < blk + bs; k++) terms.push(xi[k] + logSub[k][j]);
+        for (let a = 0; a < bs; a++) terms.push(xi[off + a] + bm[a][jl]);
         return logSumExp(terms);
     }));
     const lm = (i: Integer, j: Integer): Real => logSumExp(xOdds[i].map((xv, k) => xv + y[j][k])) - logExD[i] - logEyI[j];
@@ -1288,13 +1318,18 @@ function smideLinSpaceTracebackRec(c: SmideLinSpaceCtx, i0: Integer, j0: Integer
 export function transposeSmideHMM(hmm: SmidePairHMM): SmidePairHMM {
     const swap = (s: SmideStateIndex): SmideStateIndex => (s === _I ? _D : (s === _D ? _I : s));
     const t = new SmidePairHMM(hmm.getAlphabet());
+    t.setSubBlockSize(hmm.getSubBlockSize());
     const lt = hmm.getLogTransitionMatrix();
     const n = hmm.getNumStates();
     for (let a = 0; a < n; a++)
         for (let b = 0; b < n; b++)
             t.setLogTransitionMatrixEntry(a, b, lt[swap(a)][swap(b)]);
-    const sub = hmm.getLogSubstitutionMatrix();
-    t.setLogSubstitutionMatrix(sub.map((_row, a) => sub.map((row) => row[a]))); // subᵀ[a][b] = sub[b][a]
+    // Transpose the M-emission PER BLOCK (subᵀ[a][b]=sub[b][a] within each class)
+    // — no (C·A)² array.  The substitution is block-diagonal, so transposing
+    // each diagonal block is the full transpose.
+    t.setLogSubstitutionBlocks(
+        hmm.getSubLogBlocks().map((blk) => blk.map((_row, a) => blk.map((row) => row[a]))),
+    );
     t.setLogInsertionProbabilities(hmm.getLogDeletionProbabilities());
     t.setLogDeletionProbabilities(hmm.getLogInsertionProbabilities());
     return t;

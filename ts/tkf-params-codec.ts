@@ -105,33 +105,33 @@ function deserializeDense(spec: DenseRateMatrixSpec): DenseRateMatrix {
 }
 
 /** Serialize a {@link BlockyRateMatrix} to a {@link BlockyRateMatrixSpec}.
- *  Reconstructs each block + its weight from the public interface: the
- *  block-diagonal `getMatrix()` is sliced per connected component, and each
- *  component's weight is the sum of its slice of the (weighted) equilibrium
- *  vector. */
+ *  Reconstructs each block + its weight from the public interface, working
+ *  CLASS BY CLASS: each diagonal A×A block comes straight from
+ *  `getBlocks()` (the sparse-preserving per-block view — never the dense
+ *  augmented (C·A)² matrix), and each component's weight is the sum of its
+ *  slice of the (weighted) equilibrium vector. */
 function serializeBlocky(m: BlockyRateMatrix): BlockyRateMatrixSpec {
     const components = m.getConnectedComponents();
-    const fullMatrix = matrixToArray(m.getMatrix());
+    const blockMatrices = m.getBlocks().map(matrixToArray); // per-block A×A, no (C·A)² assembly
     const fullEqm = m.getEqmProbs();
     const alphabet = [...m.getAlphabetMapping().observedAlph];
     const blocks: DenseRateMatrixSpec[] = [];
     const weights: Real[] = [];
-    for (const comp of components) {
+    // getConnectedComponents() lists the blocks in block order, so component b
+    // corresponds to block matrix b.
+    for (let b = 0; b < components.length; b++) {
+        const comp = components[b];
         const bs = comp.length;
         // The combined eqm stores weight_b * blockEqm[i]; a block's eqm sums
         // to 1, so the slice sum recovers the weight.
         let weight = 0;
         for (const g of comp) weight += fullEqm[g];
         weights.push(weight);
-        const blockMatrix: Real[][] = Array.from({ length: bs }, () => Array(bs).fill(0));
         const blockEqm: Real[] = new Array(bs);
         for (let i = 0; i < bs; i++) {
             blockEqm[i] = weight > 0 ? fullEqm[comp[i]] / weight : 1 / bs;
-            for (let j = 0; j < bs; j++) {
-                blockMatrix[i][j] = fullMatrix[comp[i]][comp[j]];
-            }
         }
-        blocks.push({ kind: 'dense', alphabet, matrix: blockMatrix, eqmProbs: blockEqm });
+        blocks.push({ kind: 'dense', alphabet, matrix: blockMatrices[b], eqmProbs: blockEqm });
     }
     return { kind: 'blocky', blocks, weights };
 }

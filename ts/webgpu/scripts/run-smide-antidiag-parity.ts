@@ -22,7 +22,7 @@ import { smideForwardWebGPU, smideForwardAntidiagWebGPU } from '../dispatchers/s
 import { SmideForwardMatrix, SmideStateIndex } from '../../smide';
 import { MakeEnvelope } from '../../history';
 import { TKF92JointPairHMM, TKF92Params } from '../../tkf';
-import { DenseRateMatrix } from '../../submat';
+import { DenseRateMatrix, BlockyRateMatrix } from '../../submat';
 import { createDummyAlphabetMapping } from '../../sequence';
 import { PairwiseAlignment } from '../../pairalign';
 import { LogProfile } from '../../hmm';
@@ -38,6 +38,23 @@ function makeParams(A: number): TKF92Params {
     for (let i = 0; i < A; i++) for (let j = 0; j < A; j++) if (i !== j) rate.setRate(i, j, 1 / A);
     rate.setNegativeDiagonal();
     return { sub: rate, indel: { lambda: 0.05, mu: 0.07, r: 0.4 } };
+}
+// Site-class mixture: C classes of Ablk letters → augmented alphabet C·Ablk, a
+// block-diagonal Q.  Each class gets a DISTINCT rate so the blocks differ — this
+// exercises the block-packed xOdds path (the (C·Ablk)²→C·Ablk² refactor): a wrong
+// block index or stride would cross-contaminate classes and break parity.
+function makeBlockyParams(C: number, Ablk: number): TKF92Params {
+    const alphabet = Array.from({ length: Ablk }, (_, i) => String.fromCharCode(65 + i));
+    const blocks: DenseRateMatrix[] = [];
+    for (let c = 0; c < C; c++) {
+        const rate = new DenseRateMatrix(createDummyAlphabetMapping(alphabet));
+        const scale = (c + 1) / Ablk; // per-class rate, distinct across blocks
+        for (let i = 0; i < Ablk; i++) for (let j = 0; j < Ablk; j++) if (i !== j) rate.setRate(i, j, scale);
+        rate.setNegativeDiagonal();
+        blocks.push(rate);
+    }
+    const weights = Array.from({ length: C }, () => 1 / C);
+    return { sub: new BlockyRateMatrix(blocks, weights), indel: { lambda: 0.05, mu: 0.07, r: 0.4 } };
 }
 function deltaPSWM(symbols: number[], A: number): LogProfile {
     return symbols.map((s) => { const r = new Array(A).fill(-Infinity); r[s] = 0; return r; });
@@ -69,8 +86,9 @@ function cellDiff(a: number, b: number): number {
 
 async function runCase(
     label: string, A: number, Lx: number, Ly: number, soft = false,
+    params?: TKF92Params,
 ): Promise<boolean> {
-    const hmm = new TKF92JointPairHMM(makeParams(A), 0.3);
+    const hmm = new TKF92JointPairHMM(params ?? makeParams(A), 0.3);
     const x = soft ? softPSWM(seq(Lx, A, 11), A, 7) : deltaPSWM(seq(Lx, A, 11), A);
     const y = soft ? softPSWM(seq(Ly, A, 29), A, 13) : deltaPSWM(seq(Ly, A, 29), A);
 
@@ -146,6 +164,12 @@ async function main() {
     ok = (await runCase('PRO full 150²', 20, 150, 150)) && ok;
     ok = (await runCase('PRO full 300²', 20, 300, 300)) && ok;
     ok = (await runCase('PRO soft full 200²', 20, 200, 200, true)) && ok;
+    // Site-class mixtures: block-packed xOdds path (the (C·A)²→C·A² refactor).
+    // Augmented alphabet = C·Ablk; both delta and soft profiles, small + protein.
+    ok = (await runCase('BLOCKY C2×A4 delta 5×7', 8, 5, 7, false, makeBlockyParams(2, 4))) && ok;
+    ok = (await runCase('BLOCKY C2×A4 soft 40×38', 8, 40, 38, true, makeBlockyParams(2, 4))) && ok;
+    ok = (await runCase('BLOCKY C4×A4 delta 30×26', 16, 30, 26, false, makeBlockyParams(4, 4))) && ok;
+    ok = (await runCase('BLOCKY C10×A20 soft 60×50', 200, 60, 50, true, makeBlockyParams(10, 20))) && ok;
     // traceback validity.
     ok = (await runTraceback('PRO traceback 80×72', 20, 80, 72)) && ok;
     // large regime (the anti-diagonal's purpose).
