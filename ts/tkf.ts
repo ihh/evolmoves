@@ -825,6 +825,10 @@ export class TKF92JointPairHMM extends SmidePairHMM {
     constructor(params: TKF92Params, t: Real) {
         const probs = ComputeTKFProbs(params, t);
         super(probs.alphabet);
+        // Site-class mixtures: the substitution emission is block-diagonal over
+        // `numClasses` blocks.  Tell the Forward variants the block size so their
+        // emission premultiply stays O(C·A²) (cross-block emissions are −∞).
+        this.setSubBlockSize(params.sub.getSize() / params.sub.getConnectedComponents().length);
         // Build the TKF92 joint pair HMM transition matrix in log space
         // directly.  At extreme branch lengths some entries (e.g. the M→D
         // entry, which has factor (1-α) ≈ μt at small t) are subnormal in

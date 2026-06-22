@@ -67,6 +67,14 @@ export function TransposeSmideStatePath(path: SmideStatePath): SmideStatePath {
 export class SmidePairHMM implements PairHMM {
   private alphabet: string[];
   private nStates: Integer;
+  // Substitution block size for site-class mixtures: the M-state emission
+  // (subLog) is block-DIAGONAL over `numClasses` contiguous blocks of
+  // `subBlockSize` symbols (a residue can only substitute within its class).
+  // Defaults to the full alphabet (single class); set via setSubBlockSize when
+  // the model is a BlockyRateMatrix.  The Forward variants restrict their
+  // emission premultiply (xOdds) to within-block — O(C·A²), not O((C·A)²) —
+  // bit-identically (cross-block emissions are −∞).
+  private subBlockSize: Integer;
 
   // Log-space transition matrix is the canonical storage.  All emission /
   // substitution / insert / delete weights are also kept in log space.
@@ -84,6 +92,7 @@ export class SmidePairHMM implements PairHMM {
    */
   constructor(alphabet: string[]) {
     this.alphabet = alphabet;
+    this.subBlockSize = alphabet.length; // single class by default
     this.nStates = 5; // S, M, I, D, E
     this.transLog = Array.from({ length: this.nStates }, () => Array(this.nStates).fill(-Infinity));
     this.subLog   = Array.from({ length: this.alphabet.length }, () => Array(this.alphabet.length).fill(-Infinity));
@@ -107,6 +116,19 @@ export class SmidePairHMM implements PairHMM {
    */
   getAlphabet(): string[] {
     return this.alphabet;
+  }
+
+  /** Substitution block size (site-class mixtures): the M-emission is
+   *  block-diagonal over contiguous blocks of this width.  Equals the full
+   *  alphabet size for a single class. */
+  getSubBlockSize(): Integer {
+    return this.subBlockSize;
+  }
+
+  /** Set the substitution block size (called by mixture-model HMM subclasses,
+   *  e.g. TKF92JointPairHMM from a BlockyRateMatrix). */
+  setSubBlockSize(bs: Integer): void {
+    this.subBlockSize = bs;
   }
 
   /**
@@ -612,14 +634,18 @@ export class SmideForwardMatrix {
     this.logTrans = hmm.getLogTransitionMatrix();
 
     const alphabetSize = hmm.getAlphabet().length;
+    const subBlockSize = hmm.getSubBlockSize(); // site-class block (= alphabetSize for single class)
     const alphabetSymbolIndices = Array.from({ length: alphabetSize }, (_, i) => i);
-    this.logSub = Array.from({ length: alphabetSize }, () => Array(alphabetSize).fill(0));
+    // Off-block M-emissions are −∞ (a residue substitutes only within its class),
+    // so we only fill/read within-block — O(C·A²), not O((C·A)²).
+    this.logSub = Array.from({ length: alphabetSize }, () => Array(alphabetSize).fill(-Infinity));
     this.logIns = Array(alphabetSize).fill(0);
     this.logDel = Array(alphabetSize).fill(0);
 
     const logEmit = hmm.getLogEmissionFunction();
     for (let i = 0; i < alphabetSize; i++) {
-      for (let j = 0; j < alphabetSize; j++) {
+      const blk = Math.floor(i / subBlockSize) * subBlockSize;
+      for (let j = blk; j < blk + subBlockSize; j++) {
         this.logSub[i][j] = logEmit(SmideStateIndex.SmideStateM, i, j);
       }
       this.logIns[i] = logEmit(SmideStateIndex.SmideStateI, null, i);
@@ -632,9 +658,15 @@ export class SmideForwardMatrix {
     this.logEyI = y.map((yj) => logSumExp(yj.map((yjk, k) => yjk + this.logIns[k])));
     this.logDelTotal = this.logExD.reduce((s, v) => s + v, 0);
     this.logInsTotal = this.logEyI.reduce((s, v) => s + v, 0);
-    // Premultiply the ancestral PSWM by the substitution matrix: xOdds[i][k] = log Σ_κ x[i][κ] e_M(κ,k).
-    this.xOdds = x.map((xi) => alphabetSymbolIndices.map((k) =>
-        logSumExp(alphabetSymbolIndices.map((kap) => xi[kap] + this.logSub[kap][k]))));
+    // Premultiply the ancestral PSWM by the substitution matrix: xOdds[i][k] =
+    // log Σ_{κ in k's block} x[i][κ] e_M(κ,k).  Confined to k's class block
+    // (cross-block e_M = −∞) — O(C·A²), bit-identical to the full sum.
+    this.xOdds = x.map((xi) => alphabetSymbolIndices.map((k) => {
+      const blk = Math.floor(k / subBlockSize) * subBlockSize;
+      const terms: Real[] = [];
+      for (let kap = blk; kap < blk + subBlockSize; kap++) terms.push(xi[kap] + this.logSub[kap][k]);
+      return logSumExp(terms);
+    }));
 
     // Initialize the Forward matrix with -Infinity
     this.logF = Array.from({ length: this.x.length + 1 }, () =>
@@ -755,13 +787,16 @@ export class SmideForwardBandCompact {
     this.logTrans = hmm.getLogTransitionMatrix();
 
     const A = hmm.getAlphabet().length;
+    const bs = hmm.getSubBlockSize(); // site-class block (= A for single class)
     const idx = Array.from({ length: A }, (_, i) => i);
     const logEmit = hmm.getLogEmissionFunction();
-    const logSub: Real[][] = Array.from({ length: A }, () => Array(A).fill(0));
+    // Block-diagonal M-emission: fill/read only within-block (cross-block = −∞).
+    const logSub: Real[][] = Array.from({ length: A }, () => Array(A).fill(-Infinity));
     this.logIns = Array(A).fill(0);
     this.logDel = Array(A).fill(0);
     for (let a = 0; a < A; a++) {
-      for (let b = 0; b < A; b++) logSub[a][b] = logEmit(SmideStateIndex.SmideStateM, a, b);
+      const blk = Math.floor(a / bs) * bs;
+      for (let b = blk; b < blk + bs; b++) logSub[a][b] = logEmit(SmideStateIndex.SmideStateM, a, b);
       this.logIns[a] = logEmit(SmideStateIndex.SmideStateI, null, a);
       this.logDel[a] = logEmit(SmideStateIndex.SmideStateD, a, null);
     }
@@ -772,7 +807,12 @@ export class SmideForwardBandCompact {
     const logEyI = y.map((yi) => logSumExp(yi.map((v, b) => v + this.logIns[b])));
     this.logDelTotal = logExD.reduce((s, v) => s + v, 0);
     this.logInsTotal = logEyI.reduce((s, v) => s + v, 0);
-    this.xOdds = x.map((xi) => idx.map((b) => logSumExp(idx.map((k) => xi[k] + logSub[k][b]))));
+    this.xOdds = x.map((xi) => idx.map((b) => {
+      const blk = Math.floor(b / bs) * bs;
+      const terms: Real[] = [];
+      for (let k = blk; k < blk + bs; k++) terms.push(xi[k] + logSub[k][b]);
+      return logSumExp(terms);
+    }));
 
     this.xbegin = envelope.coordBounds.xbegin;
     this.xend = envelope.coordBounds.xend;
@@ -940,10 +980,12 @@ export function forwardLikelihoodLinearSpace(
     // Precompute (mirrors the SmideForwardMatrix constructor).
     const A = hmm.getAlphabet().length;
     const logEmit = hmm.getLogEmissionFunction();
+    const bs = hmm.getSubBlockSize(); // site-class block (= A for single class)
     const logSub: Real[][] = [], logIns: Real[] = [], logDel: Real[] = [];
     for (let a = 0; a < A; a++) {
-        const row: Real[] = [];
-        for (let b = 0; b < A; b++) row.push(logEmit(M, a, b));
+        const blk = Math.floor(a / bs) * bs;
+        const row: Real[] = Array(A).fill(-Infinity); // block-diagonal: cross-block = −∞
+        for (let b = blk; b < blk + bs; b++) row[b] = logEmit(M, a, b);
         logSub.push(row);
         logIns.push(logEmit(I, null, a));
         logDel.push(logEmit(D, a, null));
@@ -954,7 +996,12 @@ export function forwardLikelihoodLinearSpace(
     const logDelTotal = logExD.reduce((s, v) => s + v, 0);
     const logInsTotal = logEyI.reduce((s, v) => s + v, 0);
     const xOdds: LogProfile = x.map((xi) =>
-        Array.from({ length: A }, (_, j) => logSumExp(xi.map((xik, k) => xik + logSub[k][j]))));
+        Array.from({ length: A }, (_, j) => {
+          const blk = Math.floor(j / bs) * bs;
+          const terms: Real[] = [];
+          for (let k = blk; k < blk + bs; k++) terms.push(xi[k] + logSub[k][j]);
+          return logSumExp(terms);
+        }));
 
     // Two rolling rows; each row is (Ly+1) cells of [M,I,D] (state-1 indexed).
     const newRow = (): Real[][] => Array.from({ length: Ly + 1 }, () => [-Infinity, -Infinity, -Infinity]);
@@ -1051,17 +1098,24 @@ export function makeSmideLinSpaceCtx(hmm: SmidePairHMM, x: LogProfile, y: LogPro
     const lt = hmm.getLogTransitionMatrix();
     const A = hmm.getAlphabet().length;
     const logEmit = hmm.getLogEmissionFunction();
+    const bs = hmm.getSubBlockSize(); // site-class block (= A for single class)
     const logSub: Real[][] = [], logIns: Real[] = [], logDel: Real[] = [];
     for (let a = 0; a < A; a++) {
-        const row: Real[] = [];
-        for (let b = 0; b < A; b++) row.push(logEmit(_M, a, b));
+        const blk = Math.floor(a / bs) * bs;
+        const row: Real[] = Array(A).fill(-Infinity); // block-diagonal: cross-block = −∞
+        for (let b = blk; b < blk + bs; b++) row[b] = logEmit(_M, a, b);
         logSub.push(row);
         logIns.push(logEmit(_I, null, a));
         logDel.push(logEmit(_D, a, null));
     }
     const logExD = x.map((xi) => logSumExp(xi.map((v, b) => v + logDel[b])));
     const logEyI = y.map((yi) => logSumExp(yi.map((v, b) => v + logIns[b])));
-    const xOdds = x.map((xi) => Array.from({ length: A }, (_, j) => logSumExp(xi.map((xik, k) => xik + logSub[k][j]))));
+    const xOdds = x.map((xi) => Array.from({ length: A }, (_, j) => {
+        const blk = Math.floor(j / bs) * bs;
+        const terms: Real[] = [];
+        for (let k = blk; k < blk + bs; k++) terms.push(xi[k] + logSub[k][j]);
+        return logSumExp(terms);
+    }));
     const lm = (i: Integer, j: Integer): Real => logSumExp(xOdds[i].map((xv, k) => xv + y[j][k])) - logExD[i] - logEyI[j];
     return { Lx: x.length, Ly: y.length, lt, env: envelope, lm, xOdds, yProf: y, A, logExD, logEyI };
 }
