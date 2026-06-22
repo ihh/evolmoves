@@ -600,7 +600,21 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real): TKFProbs {
 
     const alphabet = params.sub.getAlphabetMapping().augmentedAlph;
     const pi = params.sub.getEqmProbs();
-    const exp_Qt = params.sub.exp(t).toArray() as Real[][];
+    // Block-diagonal exp(Q·t), built from the per-block exponentials — avoids
+    // BlockyRateMatrix.exp()'s dense (C·A)×(C·A) math.js assembly + densify (the
+    // O((C·A)²) per-HMM-build cost for site-class mixtures).  Off-block entries
+    // are 0 (the substitution emission is block-diagonal; consumers read only
+    // within-block).  Single class ⇒ one block = the whole matrix, byte-identical
+    // to the old `params.sub.exp(t).toArray()`.
+    const subBlocks = params.sub.expBlocks(t);
+    const augSize = params.sub.getSize();
+    const subBs = augSize / subBlocks.length;
+    const exp_Qt: Real[][] = Array.from({ length: augSize }, () => new Array<Real>(augSize).fill(0));
+    for (let c = 0; c < subBlocks.length; c++) {
+        const blk = subBlocks[c].toArray() as Real[][];
+        const off = c * subBs;
+        for (let i = 0; i < subBs; i++) for (let j = 0; j < subBs; j++) exp_Qt[off + i][off + j] = blk[i][j];
+    }
 
     // Log-space values, computed from the model parameters directly so they
     // remain finite at branch lengths where the real-space probability
@@ -880,11 +894,20 @@ export class TKF92JointPairHMM extends SmidePairHMM {
         // Log of zero handled by treating as -Infinity (matches the
         // structural-zero convention everywhere else).
         const A = probs.pi.length;
+        const bs = this.getSubBlockSize(); // substitution block (= A for single class)
         const logPi = probs.pi.map(p => p > 0 ? Math.log(p) : NINF);
-        const logExpQt = probs.exp_Qt.map(row => row.map(x => x > 0 ? Math.log(x) : NINF));
-        const logMatch: Real[][] = Array.from({ length: A }, (_, i) =>
-            Array.from({ length: A }, (_, j) =>
-                logPi[i] === NINF || logExpQt[i][j] === NINF ? NINF : logPi[i] + logExpQt[i][j]));
+        // Block-diagonal M-emission: build logMatch only within-block (cross-block
+        // substitution is −∞).  O(C·A²), not O((C·A)²); single class fills the
+        // whole matrix exactly as before.
+        const logMatch: Real[][] = Array.from({ length: A }, () => new Array<Real>(A).fill(NINF));
+        for (let i = 0; i < A; i++) {
+            const blk = Math.floor(i / bs) * bs;
+            for (let j = blk; j < blk + bs; j++) {
+                const x = probs.exp_Qt[i][j];
+                const le = x > 0 ? Math.log(x) : NINF;
+                logMatch[i][j] = (logPi[i] === NINF || le === NINF) ? NINF : logPi[i] + le;
+            }
+        }
         // Substitution-side tempering on emissions: log p / T_sub.
         const T_sub = getTempSub(params);
         const temperLog2D = (m: Real[][]): Real[][] =>
