@@ -585,8 +585,9 @@ import {
     computeLogIndel,
     TreeScaling,
     BranchSliding,
+    makeTargetLogLikelihood,
 } from './mcmc';
-import type { AlignSubtreeBreakdown, PGAForwardBreakdown } from './mcmc';
+import type { AlignSubtreeBreakdown, PGAForwardBreakdown, TargetConfig } from './mcmc';
 import { makePeeledLogSub } from './felsenstein';
 import { makeCarriedCLVScorer } from './carried-clv';
 import {
@@ -594,6 +595,7 @@ import {
     chainStateFromHistory, sumTermLogProbs, applyHistoryProposedHooks,
     emptyExtraState, serializeExtra, deserializeExtra,
     validateCanonicalSlotOwnership, checkAllTermsValidHistory,
+    collectLikelihoodFactorOverrides, validateLikelihoodOverrideOwnership,
 } from './priors';
 import { NoTracebackPathError } from './smide';
 import { getForwardMemoryBudget, setForwardMemoryBudget } from './wasm/smide-wasm';
@@ -1233,6 +1235,14 @@ type MoveOutcome = {
     proposedExtra?: Map<string, StateSlot>;
 };
 
+/** #145B: build the per-chain {@link TargetConfig} from the prior terms' F5.5
+ *  likelihood-factor overrides.  Returns `undefined` when no term registers an
+ *  override (the common case) ⇒ callers get the bit-identical base-TKF92 target. */
+function targetConfigFromTerms(terms: LogTargetTerm[]): TargetConfig | undefined {
+    const fo = collectLikelihoodFactorOverrides(terms);
+    return fo ? { factorOverrides: fo } : undefined;
+}
+
 /** Async parallel of `tryAlignSubtree` (mcmc-runner.ts:547). */
 async function tryAlignSubtree(
     rng: RandomNumberGenerator,
@@ -1250,6 +1260,8 @@ async function tryAlignSubtree(
     currentExtra: Map<string, StateSlot> = emptyExtraState(),
     /** #76 — propagate the length cap into the kernel (early over-length reject). */
     maxProposalSeqLen: number = Infinity,
+    /** #145B: per-chain target config (absent ⇒ base TKF92). */
+    targetConfig?: TargetConfig,
 ): Promise<MoveOutcome> {
     const [subtree, rootNode, leaves] = SampleSubtree(rng, history.tree, expansionProb);
     if (leaves.length < 2) return { h_prime: history, accepted: false };
@@ -1264,7 +1276,7 @@ async function tryAlignSubtree(
     try {
         [proposed, logHR, breakdown] = await AlignSubtree(
             rng, nodes, rootNode, filteredLeaves, history, bandWidth, params,
-            proposeEnvCoords, logEnvCoordsProposalProb, maxProposalSeqLen,
+            proposeEnvCoords, logEnvCoordsProposalProb, maxProposalSeqLen, targetConfig,
         );
     } catch (e) {
         if (e instanceof NoTracebackPathError) {
@@ -1313,12 +1325,14 @@ async function proposeAlignSubtree(
     currentExtra: Map<string, StateSlot> = emptyExtraState(),
     /** #76 — propagate the length cap into the kernel (early over-length reject). */
     maxProposalSeqLen: number = Infinity,
+    /** #145B: per-chain target config (absent ⇒ base TKF92). */
+    targetConfig?: TargetConfig,
 ): Promise<MoveOutcome> {
     let proposed: History, logHR: Real, breakdown: AlignSubtreeBreakdown;
     try {
         [proposed, logHR, breakdown] = await AlignSubtree(
             rng, nodes, rootNode, orderedLeaves, history, bandWidth, params,
-            undefined, undefined, maxProposalSeqLen,
+            undefined, undefined, maxProposalSeqLen, targetConfig,
         );
     } catch (e) {
         if (e instanceof NoTracebackPathError) {
@@ -1358,12 +1372,14 @@ async function tryAlignBranch(
     priorLogProb: (h: History) => Real,
     currentExtra: Map<string, StateSlot> = emptyExtraState(),
     maxProposalSeqLen: number = Infinity,
+    /** #145B: per-chain target config (absent ⇒ base TKF92). */
+    targetConfig?: TargetConfig,
 ): Promise<MoveOutcome> {
     const branches = Array.from(history.tree);
     if (branches.length === 0) return { h_prime: history, accepted: false };
     const [u, v] = parseBranch(branches[Math.floor(rng() * branches.length)]);
     return proposeAlignSubtree(
-        rng, new Set([u, v]), u, [v], history, params, bandWidth, priorLogProb, currentExtra, maxProposalSeqLen,
+        rng, new Set([u, v]), u, [v], history, params, bandWidth, priorLogProb, currentExtra, maxProposalSeqLen, targetConfig,
     );
 }
 
@@ -1380,6 +1396,8 @@ async function tryAlignNode(
     priorLogProb: (h: History) => Real,
     currentExtra: Map<string, StateSlot> = emptyExtraState(),
     maxProposalSeqLen: number = Infinity,
+    /** #145B: per-chain target config (absent ⇒ base TKF92). */
+    targetConfig?: TargetConfig,
 ): Promise<MoveOutcome> {
     const internal: Node[] = [];
     for (const n of GetTreeNodes(history.tree)) {
@@ -1395,7 +1413,7 @@ async function tryAlignNode(
     if (nb.length !== 3) return { h_prime: history, accepted: false };
     const [a, b, c] = nb;
     return proposeAlignSubtree(
-        rng, new Set([m, a, b, c]), a, [b, c], history, params, bandWidth, priorLogProb, currentExtra, maxProposalSeqLen,
+        rng, new Set([m, a, b, c]), a, [b, c], history, params, bandWidth, priorLogProb, currentExtra, maxProposalSeqLen, targetConfig,
     );
 }
 
@@ -1715,11 +1733,14 @@ export async function reattachMTM(
     // (pruneGraftAlignForward, w_z marginal); \pgmtm carries the alignment through
     // (pruneGraftForward, plain target).  `mode2` carries the dated derived (m,n)/(i,k)
     // lengths; undefined ⇒ engine Mode-1 split/sum (the undated path, unchanged).
+    // #145B: this move's target config, derived from its own `terms` param (the
+    // reattachMTM dispatch already threads `terms`, so no dispatch-site edits).
+    const reattachTargetConfig = targetConfigFromTerms(terms);
     const forward = (h: History, ii: Node, ll: Node, nn: Node, llm: Real, lmx: Real,
                      mode2?: { l_mn: Real; l_ik: Real }): Promise<PGAForwardBreakdown> =>
         opts.realign
-            ? pruneGraftAlignForward(rng, ii, j, x, ll, nn, h, llm, lmx, bandWidth, params, maxProposalSeqLen, mode2)
-            : pruneGraftForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen);
+            ? pruneGraftAlignForward(rng, ii, j, x, ll, nn, h, llm, lmx, bandWidth, params, maxProposalSeqLen, mode2, reattachTargetConfig)
+            : pruneGraftForward(rng, ii, j, x, ll, nn, h, llm, lmx, params, maxProposalSeqLen, reattachTargetConfig);
 
     // A timing-wrapper candidate (\secref{timingwrapper}): the length tuple
     // (ℓ_lm,ℓ_mx,ℓ_mn,ℓ_ik) plus the wrapper's SCALAR proposal densities — `logQ`
@@ -1981,7 +2002,7 @@ export async function runMCMC(
     // come implicitly through the chain's extra-state.
     const evalLLCore = async (h: History): Promise<Real> => {
         const params = tkf92ParamsFromState(currentExtra, config.params);
-        return makeTKFLogLikelihood(params)(h);
+        return makeTargetLogLikelihood(params, targetConfig)(h);
     };
     const evalLL: (h: History) => Promise<Real> = betaPower === 1
         ? evalLLCore
@@ -2004,6 +2025,11 @@ export async function runMCMC(
     // only the *prior delta* (each kernel's reported HR already covers
     // the likelihood-ratio term for AS/PGA/PG).
     const terms = config.priorTerms ?? [];
+    // #145B: single-owner-per-factor check + the per-chain target config, built
+    // ONCE here and threaded to every move (evalLL captures it; the kernels take
+    // it via param).  No term registers an override today ⇒ undefined ⇒ base TKF92.
+    validateLikelihoodOverrideOwnership(terms);
+    const targetConfig = targetConfigFromTerms(terms);
     // F5.5 Stage 2: track `extra` (term-introduced sampled state) through the
     // chain.  Initialize by walking each term's `sampleInitial` in registration
     // order so later terms can read earlier-populated slots.  No-op for terms
@@ -2429,8 +2455,8 @@ export async function runMCMC(
             // fast path when nothing canonical changed.
             const newParams = tkf92ParamsFromState(proposedState.extra, config.params);
             const newLogLikelihood = newParams === iterParams
-                ? makeTKFLogLikelihood(iterParams)  // same factory either way; cached identity
-                : makeTKFLogLikelihood(newParams);
+                ? makeTargetLogLikelihood(iterParams, targetConfig)  // same factory either way; cached identity
+                : makeTargetLogLikelihood(newParams, targetConfig);
             const newLL = await (betaPower === 1
                 ? newLogLikelihood(proposedState.history)
                 : betaPower === 0
@@ -2480,15 +2506,15 @@ export async function runMCMC(
                 rng, current, iterParams, config.subtreeExpansionProb, config.bandWidth,
                 priorLogProb,
                 config.proposeEnvCoords, config.logEnvCoordsProposalProb,
-                currentExtra, proposalSeqCap,
+                currentExtra, proposalSeqCap, targetConfig,
             );
         } else if (moveType === 'alignBranch') {
             outcome = await tryAlignBranch(
-                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap,
+                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, targetConfig,
             );
         } else if (moveType === 'alignNode') {
             outcome = await tryAlignNode(
-                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap,
+                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, targetConfig,
             );
         } else if (moveType === 'alignBranchFull') {
             // Unbanded (full-envelope) Holmes-Bruno: forces Infinity regardless of
