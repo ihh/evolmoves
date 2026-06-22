@@ -50,15 +50,38 @@ impl SmideForwardMatrix {
     /// Build a `SmideForwardMatrix` for the given log-form Pair-HMM
     /// transitions + emissions + envelope.  Matches
     /// `ts/smide.ts:573-661` line-for-line.
+    /// Single-class convenience wrapper (block_size = alphabet_size).
     pub fn new<E: Envelope>(
         log_trans: LogTrans5,
-        log_sub: &[f64], // alphabet_size × alphabet_size row-major
+        log_sub: &[f64],
+        log_ins: &[f64],
+        log_del: &[f64],
+        x_log_profile: &LogProfile,
+        y_log_profile: &LogProfile,
+        envelope: &E,
+        alphabet_size: usize,
+    ) -> Self {
+        Self::new_blocky(
+            log_trans, log_sub, log_ins, log_del, x_log_profile, y_log_profile,
+            envelope, alphabet_size, alphabet_size,
+        )
+    }
+
+    /// Site-class-mixture-aware Forward.  The M-emission `log_sub` is
+    /// block-diagonal over `alphabet_size / block_size` classes (cross-block =
+    /// −∞), so the xOdds premultiply is confined to each symbol's block —
+    /// O(C·A²) instead of O((C·A)²), bit-identical (the skipped terms are −∞).
+    /// `block_size == alphabet_size` ⇒ single class ⇒ the dense full sum.
+    pub fn new_blocky<E: Envelope>(
+        log_trans: LogTrans5,
+        log_sub: &[f64], // alphabet_size × alphabet_size row-major (block-diagonal)
         log_ins: &[f64], // alphabet_size
         log_del: &[f64], // alphabet_size
         x_log_profile: &LogProfile,
         y_log_profile: &LogProfile,
         envelope: &E,
         alphabet_size: usize,
+        block_size: usize,
     ) -> Self {
         let lx = x_log_profile.len();
         let ly = y_log_profile.len();
@@ -89,13 +112,15 @@ impl SmideForwardMatrix {
         let log_del_total: f64 = log_ex_d.iter().sum();
         let log_ins_total: f64 = log_ey_i.iter().sum();
 
-        // xOdds[i][k] = log Σ_κ (x[i][κ] + logSub[κ][k])   (ancestral PSWM × substitution matrix)
+        // xOdds[i][j] = log Σ_{κ in j's block} (x[i][κ] + logSub[κ][j]).  Confined
+        // to j's class block (cross-block logSub = −∞) — O(C·A²), bit-identical.
         let mut x_odds = vec![NEG_INF; lx * alphabet_size];
-        let mut row = vec![NEG_INF; alphabet_size];
+        let mut row = vec![NEG_INF; block_size];
         for i in 0..lx {
             for j in 0..alphabet_size {
-                for k in 0..alphabet_size {
-                    row[k] = x_log_profile[i][k] + log_sub[k * alphabet_size + j];
+                let blk = (j / block_size) * block_size;
+                for kk in 0..block_size {
+                    row[kk] = x_log_profile[i][blk + kk] + log_sub[(blk + kk) * alphabet_size + j];
                 }
                 x_odds[i * alphabet_size + j] = log_sum_exp(&row);
             }
@@ -316,6 +341,7 @@ impl SmideForwardBandCompact {
         NEG_INF
     }
 
+    /// Single-class convenience wrapper (block_size = alphabet_size).
     pub fn new(
         log_trans: LogTrans5,
         log_sub: &[f64],
@@ -325,6 +351,27 @@ impl SmideForwardBandCompact {
         y_log_profile: &LogProfile,
         coord: &CoordEnvelope,
         alphabet_size: usize,
+    ) -> Self {
+        Self::new_blocky(
+            log_trans, log_sub, log_ins, log_del, x_log_profile, y_log_profile,
+            coord, alphabet_size, alphabet_size,
+        )
+    }
+
+    /// Site-class-mixture-aware band-compact Forward: xOdds confined to each
+    /// symbol's class block (cross-block log_sub = −∞) — O(C·A²), bit-identical.
+    /// See {@link SmideForwardMatrix::new_blocky}.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_blocky(
+        log_trans: LogTrans5,
+        log_sub: &[f64],
+        log_ins: &[f64],
+        log_del: &[f64],
+        x_log_profile: &LogProfile,
+        y_log_profile: &LogProfile,
+        coord: &CoordEnvelope,
+        alphabet_size: usize,
+        block_size: usize,
     ) -> Self {
         let lx = x_log_profile.len();
         let ly = y_log_profile.len();
@@ -348,11 +395,12 @@ impl SmideForwardBandCompact {
         let log_ins_total: f64 = log_ey_i.iter().sum();
         let mut x_odds = vec![NEG_INF; lx * alphabet_size];
         {
-            let mut row = vec![NEG_INF; alphabet_size];
+            let mut row = vec![NEG_INF; block_size];
             for i in 0..lx {
                 for j in 0..alphabet_size {
-                    for k in 0..alphabet_size {
-                        row[k] = x_log_profile[i][k] + log_sub[k * alphabet_size + j];
+                    let blk = (j / block_size) * block_size;
+                    for kk in 0..block_size {
+                        row[kk] = x_log_profile[i][blk + kk] + log_sub[(blk + kk) * alphabet_size + j];
                     }
                     x_odds[i * alphabet_size + j] = log_sum_exp(&row);
                 }
