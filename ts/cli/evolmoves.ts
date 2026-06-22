@@ -325,7 +325,7 @@ program.command('mcmc', { isDefault: true })
     .option('--chains <K>', 'Hands-free ASDSF stop: number of INDEPENDENT chains (different seeds) whose split-frequency agreement is the convergence signal (>=2).', '2')
     .option('--asdsf <thresh>', 'Hands-free ASDSF stop: stop once the Average Standard Deviation of Split Frequencies across chains drops below this (MrBayes: 0.01 good, 0.05 acceptable).', '0.01')
     .option('--target-ess <N>', 'Switch hands-free to the single-chain ESS stop: stop once the post-burn-in ESS (see --ess-metric) reaches N (upper-bounded by -n / --max-seconds). Implies --auto. NOTE: a single chain cannot certify topology convergence — prefer the default ASDSF stop for tree-sensitive work.')
-    .option('--ess-metric <metric>', 'For the --target-ess single-chain stop: "alignment" (alignment-trace ESS) or "logL" (log-likelihood ESS). Default alignment.', 'alignment')
+    .option('--ess-metric <metric>', 'For the --target-ess single-chain stop: "alignment" (alignment-trace ESS), "topology" (RF-distance tree-trace ESS — the right signal when the goal is sampling TREES, since alignment ESS saturates first), or "logL". Default alignment.', 'alignment')
     .option('--diagnostic-interval <samples>', 'Cadence (in recorded samples per chain) of live diagnostics + the convergence check in --auto mode', '50')
     // Replica exchange (parallel tempering) — better mixing on rugged alignment/topology posteriors
     .option('--replica', 'Use replica exchange: run a temperature ladder with periodic swaps; the cold (T=1) chain is the posterior trace. Runs the full -n / --max-seconds budget (no ESS auto-stop). Rungs run concurrently across worker threads when no priorTerms are set.')
@@ -420,7 +420,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // implies --auto-burn-in + the live/final mixing report.
         const targetESS = opts.targetEss !== undefined ? parseFloat(opts.targetEss) : undefined;
         const autoMode = !!opts.auto || targetESS !== undefined;
-        const essMetric: 'logL' | 'alignment' = opts.essMetric === 'logL' ? 'logL' : 'alignment';
+        const essMetric: 'logL' | 'alignment' | 'topology' =
+            opts.essMetric === 'logL' ? 'logL' : opts.essMetric === 'topology' ? 'topology' : 'alignment';
         const diagnosticInterval = Math.max(8, parseInt(opts.diagnosticInterval, 10) || 50);
         // Hands-free DEFAULT stop = multi-chain ASDSF (topology convergence).
         // Single-chain ESS stop is opt-in via --target-ess; --replica is its own
@@ -730,12 +731,13 @@ async function executeMcmcRun(opts: any): Promise<void> {
             essMetric: autoMode ? essMetric : undefined,
             essCheckIntervalSamples: autoMode ? diagnosticInterval : undefined,
             onDiagnostic: autoMode && !quiet ? (s) => {
-                const tgt = s.essMetric === 'alignment' ? s.essAlignment : s.essLL;
+                const tgt = s.essMetric === 'alignment' ? s.essAlignment
+                    : s.essMetric === 'topology' ? s.essTopology : s.essLL;
                 process.stderr.write(
                     `  [autopilot] iter ${s.iter}  samples ${s.samples} ` +
                     `(${s.postBurnIn} post-burn-in)  ` +
                     `ESS(${s.essMetric})=${Number.isFinite(tgt) ? tgt.toFixed(0) : 'n/a'} ` +
-                    `[logL=${s.essLL.toFixed(0)}, aln=${Number.isFinite(s.essAlignment) ? s.essAlignment.toFixed(0) : 'n/a'}]  ` +
+                    `[logL=${s.essLL.toFixed(0)}, aln=${Number.isFinite(s.essAlignment) ? s.essAlignment.toFixed(0) : 'n/a'}, topo=${Number.isFinite(s.essTopology) ? s.essTopology.toFixed(0) : 'n/a'}]  ` +
                     `R̂=${Number.isFinite(s.rHatLL) ? s.rHatLL.toFixed(3) : 'n/a'}` +
                     `${targetESS !== undefined ? `  target ${targetESS}` : ''}\n`
                 );
