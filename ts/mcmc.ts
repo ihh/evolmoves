@@ -1342,7 +1342,9 @@ export async function PruneGraft(
   history: History,
   l_lm: BranchLength,
   l_mx: BranchLength,
-  params: TKF92Params
+  params: TKF92Params,
+  /** #145B: per-chain target config; absent ⇒ base TKF92 (bit-identical). */
+  config?: TargetConfig,
 ): Promise<{ h_prime: History; logHastingsRatio: Real; breakdown: PruneGraftBreakdown }> {
   // Default to a null move (rejection-by-Hastings-ratio).  Per LaTeX
   // §3.10.4 algorithm `\prunegraft`, when the alignment-free preconditions
@@ -1435,7 +1437,7 @@ export async function PruneGraft(
       proposedPaths.set(i, k, phi_ik);
       const logProbSampledPathsPrime = logSampledPathsProb(tempTreePrime, l, h_prime, proposedPaths, params);
 
-      const logTarget = makeTKFLogLikelihood(params);
+      const logTarget = makeTargetLogLikelihood(params, config);
       const logTargetHistory = await logTarget(history);
       const logTargetHistoryPrime = await logTarget(h_prime);
       // Forward-density underflow guard.  PruneGraft inserts a FRESH random
@@ -1759,6 +1761,8 @@ export async function AlignSubtree(
    *  sampled paths imply any node sequence longer than this.  Default Infinity
    *  (off).  DB-identical to the runner's post-acceptance length-cap reversion. */
   maxProposalSeqLen: number = Infinity,
+  /** #145B: per-chain target config; absent ⇒ base TKF92 (bit-identical). */
+  config?: TargetConfig,
 ): Promise<[History, Real, AlignSubtreeBreakdown]> {
   // Peel invariant (entry guard): `rootNode` MUST be peripheral within the realign
   // set — at most one neighbour in `nodesToRealign`.  The peel
@@ -1834,7 +1838,7 @@ export async function AlignSubtree(
   //   h *= p_1 / p_2 * π(h') / π(h)
   // `usingPsi` keeps the old (buggy) reverse density populated for the
   // diagnostic; the kernel uses `usingPostRebuild`.
-  const logTarget = makeTKFLogLikelihood(params);
+  const logTarget = makeTargetLogLikelihood(params, config);
   const logTargetHistory = await logTarget(history);
   const logTargetHistoryPrime = await logTarget(history_prime);
   const logSampledPathsProbRev_usingPsi =
@@ -1960,6 +1964,8 @@ export async function pruneGraftAlignForward(
    *  the path-lift densities and the likelihood consistently.  Omitted ⇒ Mode 1
    *  bit-for-bit. */
   mode2?: { l_mn: BranchLength; l_ik: BranchLength },
+  /** #145B: per-chain target config; absent ⇒ base TKF92 (bit-identical). */
+  config?: TargetConfig,
 ): Promise<PGAForwardBreakdown> {
   const { tree } = history;
   const guideMSA = BuildMSA(history);
@@ -2031,7 +2037,7 @@ export async function pruneGraftAlignForward(
   proposedPaths.set(m, x, phi_mx);
   proposedPaths.set(i, k, phi_ik);
   const logProbSampledPathsPrime = logSampledPathsProb(tempTreePrime, l, h_prime, proposedPaths, params);
-  const logTarget = makeTKFLogLikelihood(params);
+  const logTarget = makeTargetLogLikelihood(params, config);
   const logLHPrime = await logTarget(h_prime);
   const logLHistory = await logTarget(history);
   const valid = Number.isFinite(logProbSplit) && Number.isFinite(logProbSampledPaths);
@@ -2067,6 +2073,8 @@ export async function pruneGraftForward(
   i: Node, j: Node, x: Node, l: Node, n: Node,
   history: History, l_lm: BranchLength, l_mx: BranchLength,
   params: TKF92Params, maxProposalSeqLen: number = Infinity,
+  /** #145B: per-chain target config; absent ⇒ base TKF92 (bit-identical). */
+  config?: TargetConfig,
 ): Promise<PGAForwardBreakdown> {
   const { tree } = history;
   const k = Children(j, tree, i).find((c) => c !== x);
@@ -2101,7 +2109,7 @@ export async function pruneGraftForward(
   const proposedPaths = new BranchPaths();
   proposedPaths.set(l, m, phi_lm); proposedPaths.set(m, n, phi_mn); proposedPaths.set(i, k, phi_ik);
   const logProbSampledPathsPrime = logSampledPathsProb(tempTreePrime, l, h_prime, proposedPaths, params);
-  const logTarget = makeTKFLogLikelihood(params);
+  const logTarget = makeTargetLogLikelihood(params, config);
   const logLHPrime = await logTarget(h_prime);
   const logLHistory = await logTarget(history);
   const valid = Number.isFinite(logProbMid) && Number.isFinite(logProbSampledPaths);
