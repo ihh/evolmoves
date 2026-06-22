@@ -114,23 +114,30 @@ export async function felsensteinMSALogLikelihoodWebGPU(
     try {
         const cache = await getCachedPipelines(host);
 
-        // Build per-child sub-matrix in prob space (A × A per node,
-        // row-major).  Root has no parent → zeros (never read).
-        const subMatricesAll = new Float32Array(nNodes * alphabetSize * alphabetSize);
+        // Build per-child sub-matrix in prob space, BLOCK-PACKED: numBlocks
+        // contiguous bs×bs blocks per node (row-major) — the block diagonal of
+        // the augmented matrix, never the dense (C·A)².  Root has no parent →
+        // zeros (never read).  Single-class (numBlocks=1, bs=A) reproduces the
+        // dense A² per-node layout.
+        const numBlocks = alphabetSize / blockSize;
+        const perNode = numBlocks * blockSize * blockSize;
+        const subMatricesAll = new Float32Array(nNodes * perNode);
         const parentOf = new Array<number>(nNodes).fill(-1);
         for (const [parent, children] of fels.parentToChildrenMap) {
             for (const child of children) parentOf[child] = parent;
         }
         for (let c = 0; c < nNodes; c++) {
             if (parentOf[c] < 0) continue;
-            const bk = makeBranchKey(parentOf[c], c);
-            const logM = fels.branchMatrixLogExponentials.get(bk);
-            if (!logM) continue;
-            const base = c * alphabetSize * alphabetSize;
-            for (let s = 0; s < alphabetSize; s++) {
-                for (let t = 0; t < alphabetSize; t++) {
-                    const lv = (logM.get([s, t]) as number);
-                    subMatricesAll[base + s * alphabetSize + t] = Math.exp(lv);
+            const blocks = fels.branchMatrixLogExponentials.get(makeBranchKey(parentOf[c], c));
+            if (!blocks) continue;
+            const base = c * perNode;
+            for (let b = 0; b < numBlocks; b++) {
+                const bm = blocks[b];
+                const bb = base + b * blockSize * blockSize;
+                for (let i = 0; i < blockSize; i++) {
+                    for (let j = 0; j < blockSize; j++) {
+                        subMatricesAll[bb + i * blockSize + j] = Math.exp(bm.get([i, j]) as number);
+                    }
                 }
             }
         }
@@ -169,7 +176,7 @@ export async function felsensteinMSALogLikelihoodWebGPU(
         // storage offset alignment hassle at A=4).
         const subMatrixBufs: GPUBuffer[] = new Array(nNodes);
         for (let n = 0; n < nNodes; n++) {
-            const slice = subMatricesAll.slice(n * alphabetSize * alphabetSize, (n + 1) * alphabetSize * alphabetSize);
+            const slice = subMatricesAll.slice(n * perNode, (n + 1) * perNode);
             subMatrixBufs[n] = storageBuffer(host, 'fels-sub', slice);
         }
 

@@ -61,17 +61,27 @@ import * as math from 'mathjs';
 
 const NEG = -Infinity;
 
-/** Elementwise log of exp(Q·len) as a plain number[][] (log P(from→to) = [from][to]). */
-function logExpMatrix(sub: RateMatrix, len: number): number[][] {
-  return (math.map(sub.exp(len), (v) => Util.log(v)) as math.Matrix).toArray() as number[][];
+/** Per-block elementwise log of exp(Q·len): one bs×bs log-matrix per
+ *  substitution block (log P(from→to) within a class).  Single-class → one block
+ *  (the whole matrix).  Never assembles the (C·A)² augmented matrix. */
+function logExpMatrixBlocks(sub: RateMatrix, len: number): number[][][] {
+  return sub.expBlocks(len).map(
+    (b) => (math.map(b, (v) => Util.log(v)) as math.Matrix).toArray() as number[][],
+  );
 }
 
-/** Upward (child→parent) message: out[a] = logSumExp_{b∈block[a]} logP[a][b] + vec[b]. */
-function pullUp(logP: number[][], vec: Real[], block: SymIndex[][], A: number): Real[] {
+/** Upward (child→parent) message: out[a] = logSumExp_{b∈block[a]} logP[a][b] +
+ *  vec[b].  Reads the transition from the BLOCK-PACKED per-block matrices: a is a
+ *  global augmented index, blk=⌊a/bs⌋ is its class, and the within-block entry is
+ *  `logPBlocks[blk][a−blk·bs][b−blk·bs]`.  Single-class ⇒ bs=A+1, blk=0 ⇒ the
+ *  familiar full-matrix read. */
+function pullUp(logPBlocks: number[][][], vec: Real[], block: SymIndex[][], A: number, bs: number): Real[] {
   const out = new Array<Real>(A + 1);
   for (let a = 0; a <= A; a++) {
-    const row = logP[a]; const members = block[a]; const terms: Real[] = [];
-    for (let bi = 0; bi < members.length; bi++) { const b = members[bi]; terms.push(row[b] + vec[b]); }
+    const blk = Math.floor(a / bs);
+    const off = blk * bs;
+    const row = logPBlocks[blk][a - off]; const members = block[a]; const terms: Real[] = [];
+    for (let bi = 0; bi < members.length; bi++) { const b = members[bi]; terms.push(row[b - off] + vec[b]); }
     out[a] = logSumExp(terms);
   }
   return out;
@@ -111,18 +121,24 @@ export function makeCarriedCLVScorer(
   const prefelsTp = precomputeFelsensteinParams(sub, contracted.branchLength, Tp, rootTp);
   const { logPi, blockMembers, invertedObservationMap: invMap } = prefelsTp;
   const parentOf = buildParentMap(prefelsTp, rootTp);
-  const logExpByEdge = new Map<BranchKey, number[][]>();
-  for (const [bk, m] of prefelsTp.branchMatrixLogExponentials) logExpByEdge.set(bk, m.toArray() as number[][]);
+  // Per-edge branch log-exponentials, kept PER BLOCK (one bs×bs log-matrix per
+  // substitution class) — never the dense (C·A)² augmented matrix.  `bs` is the
+  // block size (= A+1 for a single class); the peel's pullUp indexes these by
+  // (class, local-from, local-to).
+  const bs = prefelsTp.blockSize;
+  const logExpByEdge = new Map<BranchKey, number[][][]>();
+  for (const [bk, m] of prefelsTp.branchMatrixLogExponentials)
+    logExpByEdge.set(bk, m.map((mb) => mb.toArray() as number[][]));
   const prefelsX = historyX.tree.size === 0 ? undefined
     : precomputeFelsensteinParams(sub, historyX.branchLength, historyX.tree, x);
-  const logP_pendant = logExpMatrix(sub, l_jx);
+  const logP_pendant = logExpMatrixBlocks(sub, l_jx);
 
   // --- lazy content caches (amortise the DP across candidates) -------------------
   const upDownCache = new Map<string, { down: Map<Node, Real[]>; restAtP: Map<Node, Real[]> }>();
   const colProbCache = new Map<string, Real>();   // x-absent T′ column prob
   const xMsgCache = new Map<string, Real[]>();     // pendant message π-less, pre-pulled over l_jx
   const xColProbCache = new Map<string, Real>();   // x-only-insertion column prob (X subtree, own root)
-  const halfCache = new Map<number, number[][]>(); // logExp(0.5·l_ln) by l_ln
+  const halfCache = new Map<number, number[][][]>(); // per-block logExp(0.5·l_ln) by l_ln
 
   /** Content key over a node subset: sorted "node:sym" (leaf) / "node:I" (present). */
   function key(present: Set<Node>, res: NodeSymMap, nodeSet: Set<Node>): string {
@@ -146,7 +162,7 @@ export function makeCarriedCLVScorer(
     if (built === null) return NEG;
     const hp = built.h_prime;
     let half = halfCache.get(l_ln);
-    if (half === undefined) { half = logExpMatrix(sub, 0.5 * l_ln); halfCache.set(l_ln, half); }
+    if (half === undefined) { half = logExpMatrixBlocks(sub, 0.5 * l_ln); halfCache.set(l_ln, half); }
     const v = parentOf.get(l) === n ? l : n;   // child endpoint of edge (l,n) in T′ rooting
 
     let total = 0;
@@ -166,8 +182,8 @@ export function makeCarriedCLVScorer(
       } else {                                                   // x and contracted both present: combine at m
         const xMsg = getXMsg(col, res);
         const { down, restAtP } = getUpDown(cKey, col, res);
-        const downMsg = pullUp(half, down.get(v) ?? zeros(A), blockMembers, A);
-        const restMsg = pullUp(half, restAtP.get(v) ?? zeros(A), blockMembers, A);
+        const downMsg = pullUp(half, down.get(v) ?? zeros(A), blockMembers, A, bs);
+        const restMsg = pullUp(half, restAtP.get(v) ?? zeros(A), blockMembers, A, bs);
         const terms: Real[] = [];
         for (let s = 0; s <= A; s++) terms.push(logPi[s] + downMsg[s] + restMsg[s] + xMsg[s]);
         total += logSumExp(terms);
@@ -196,7 +212,7 @@ export function makeCarriedCLVScorer(
       const matrix = computeFelsensteinMatrix(prefelsTp, cTp, rTp);
       const down = new Map<Node, Real[]>();
       for (const node of prefelsTp.postorderNodes) down.set(node, matrix[node]);
-      const restAtP = upPass(down, prefelsTp, logExpByEdge, rootTp, blockMembers, A);
+      const restAtP = upPass(down, prefelsTp, logExpByEdge, rootTp, blockMembers, A, bs);
       ud = { down, restAtP };
       upDownCache.set(cKey, ud);
     }
@@ -207,7 +223,7 @@ export function makeCarriedCLVScorer(
     let msg = xMsgCache.get(xKey);
     if (msg === undefined) {
       const clvX = peelX(col, res, prefelsX, x, A, invMap);
-      msg = pullUp(logP_pendant, clvX, blockMembers, A);
+      msg = pullUp(logP_pendant, clvX, blockMembers, A, bs);
       xMsgCache.set(xKey, msg);
     }
     return msg;
@@ -270,7 +286,7 @@ function buildParentMap(prefels: PrecomputedFelsensteinParams, root: Node): Map<
  *  induced subtree). */
 function upPass(
   down: Map<Node, Real[]>, prefels: PrecomputedFelsensteinParams,
-  logExpByEdge: Map<BranchKey, number[][]>, root: Node, block: SymIndex[][], A: number,
+  logExpByEdge: Map<BranchKey, number[][][]>, root: Node, block: SymIndex[][], A: number, bs: number,
 ): Map<Node, Real[]> {
   const restAtP = new Map<Node, Real[]>();
   const A_out = new Map<Node, Real[]>();
@@ -280,7 +296,7 @@ function upPass(
     if (kids.length === 0) continue;
     const aboveP = A_out.get(p) ?? zeros(A);
     const childUp = new Map<Node, Real[]>();
-    for (const c of kids) childUp.set(c, pullUp(logExpByEdge.get(makeBranchKey(p, c))!, down.get(c) ?? zeros(A), block, A));
+    for (const c of kids) childUp.set(c, pullUp(logExpByEdge.get(makeBranchKey(p, c))!, down.get(c) ?? zeros(A), block, A, bs));
     for (const c of kids) {
       const acc = aboveP.slice();
       for (const c2 of kids) { if (c2 === c) continue; const m2 = childUp.get(c2)!; for (let s = 0; s <= A; s++) acc[s] += m2[s]; }
@@ -290,7 +306,7 @@ function upPass(
       // is a pullUp — the a→b message is Σ_{s_a} P(s_a|s_b)·aCLV(s_a), with the
       // transition matrix read as logT[s_b][s_a].  (pullDown — P(s_c|s_p) — only
       // coincides for a symmetric Q; for a non-symmetric reversible Q it is wrong.)
-      A_out.set(c, pullUp(logExpByEdge.get(makeBranchKey(p, c))!, acc, block, A));
+      A_out.set(c, pullUp(logExpByEdge.get(makeBranchKey(p, c))!, acc, block, A, bs));
     }
   }
   return restAtP;

@@ -42,17 +42,20 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let child_base = child * params.C * A + c * A;
     let parent_base = parent * params.C * A + c * A;
 
-    // child_contrib[b] = Σ_j subMatrix[b, j] * likelihood[child, c, j]
-    // parent[c, b] *= child_contrib[b].  Site-class mixtures are immutable
-    // blocks: a parent state b only transitions within its class block, so the
-    // inner sum is confined to [block_start, block_start+block_size) — O(C·A²)
-    // rather than O((C·A)²).  Single class ⇒ block_size == A ⇒ full sum.
+    // child_contrib[b] = Σ_j subMatrix[b, j] * likelihood[child, c, j].
+    // `subMatrix` is BLOCK-PACKED: numBlocks contiguous bs×bs blocks (the block
+    // diagonal of the augmented matrix), NOT the dense A×A.  A parent state b
+    // only transitions within its class block, so we sum k over that bs-wide
+    // block — O(C·A²) rather than O((C·A)²).  Single class ⇒ bs == A, blk == 0,
+    // row_base == b*A ⇒ identical to the dense full sum.
     let bs = params.block_size;
     for (var b = 0u; b < A; b = b + 1u) {
         var s: f32 = 0.0;
-        let block_start = (b / bs) * bs;
-        for (var j = block_start; j < block_start + bs; j = j + 1u) {
-            s += subMatrix[b * A + j] * likelihood[child_base + j];
+        let blk = b / bs;
+        let block_start = blk * bs;
+        let row_base = blk * bs * bs + (b - block_start) * bs;
+        for (var k = 0u; k < bs; k = k + 1u) {
+            s += subMatrix[row_base + k] * likelihood[child_base + block_start + k];
         }
         likelihood[parent_base + b] *= s;
     }

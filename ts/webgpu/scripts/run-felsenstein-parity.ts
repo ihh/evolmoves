@@ -62,9 +62,22 @@ async function runCase(host: WebGPUHost, k: FelsCase): Promise<number> {
     const likelihoodBuf = storageBuffer(host, 'fels-likelihood', initLikelihood);
     const logNormUBuf = emptyStorageBuffer(host, 'fels-logNormU', R * C * 4);
     const logPiBuf = storageBuffer(host, 'fels-logPi', logPi);
+    // Block-pack the per-child fixture matrices to match the production
+    // dispatcher + shader: numBlocks contiguous bs×bs blocks (the block
+    // diagonal), not the dense A×A.  Single-class (bs==A) is identical.
+    const nBlk = A / blockSize;
+    const perNode = nBlk * blockSize * blockSize;
     const subMatrixBufs: GPUBuffer[] = [];
     for (let child = 0; child < R; child++) {
-        subMatrixBufs.push(storageBuffer(host, 'fels-sub', subMatrices.slice(child * A * A, (child + 1) * A * A)));
+        const packed = new Float32Array(perNode);
+        for (let blk = 0; blk < nBlk; blk++) {
+            const off = blk * blockSize;
+            for (let i = 0; i < blockSize; i++)
+                for (let j = 0; j < blockSize; j++)
+                    packed[blk * blockSize * blockSize + i * blockSize + j] =
+                        subMatrices[child * A * A + (off + i) * A + (off + j)];
+        }
+        subMatrixBufs.push(storageBuffer(host, 'fels-sub', packed));
     }
 
     const upwardPipeline = host.device.createComputePipeline({

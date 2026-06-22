@@ -33,6 +33,18 @@ export interface RateMatrix {
   getAlphabetMapping(): AlphabetMapping;
   getMatrix(): math.Matrix;
   exp(time: Real): math.Matrix;
+  /**
+   * Per-block matrix exponentials: one dense `blockSize × blockSize` matrix per
+   * connected component (substitution block), in component order.  A
+   * single-class (irreducible) matrix returns `[exp(Q·t)]` (one block = the
+   * whole matrix); a `BlockyRateMatrix` site-class mixture returns its `C`
+   * per-block exponentials WITHOUT ever assembling the `(C·A)×(C·A)` augmented
+   * matrix.  This is the sparse-preserving exponential the Felsenstein pruning
+   * path consumes; `exp()` (the full augmented matrix) must never be used on the
+   * hot per-branch/per-column loop for a mixture — see the block-diagonal note
+   * on {@link BlockyRateMatrix}.
+   */
+  expBlocks(time: Real): math.Matrix[];
   getEqmProbs(): Real[];
 }
 
@@ -263,6 +275,11 @@ export class DenseRateMatrix implements RateMatrix {
     return result;
   }
 
+  /** Single-class: the one block IS the whole matrix. */
+  expBlocks(time: Real): math.Matrix[] {
+    return [this.exp(time)];
+  }
+
   /** Test/diagnostic accessor: does `exp(t)` use the symmetric-eigendecomposition
    *  fast path (reversible Q), or fall back to `math.expm`?  Triggers the lazy
    *  `ensureEig()` build.  Does not affect the numerical result; exposed for the
@@ -423,6 +440,19 @@ export class BlockyRateMatrix implements RateMatrix {
     return sparseMatrix;
   }
 
+  /**
+   * Per-block matrix exponentials — the sparse-preserving exponential.  Returns
+   * one `blockSize × blockSize` `exp(Q_c·t)` per class, in block order, WITHOUT
+   * ever materialising the `(C·A)×(C·A)` augmented matrix (that is the whole
+   * point of `BlockyRateMatrix`; the augmented matrix is block-diagonal, so only
+   * the `C` diagonal blocks carry information).  The Felsenstein pruning path
+   * consumes this; `exp()` above (which DOES assemble, for the legacy
+   * full-matrix callers) must not be used on the hot per-branch/per-column loop.
+   */
+  expBlocks(time: Real): math.Matrix[] {
+    return this.denseMatrices.map((matrix) => matrix.exp(time));
+  }
+
   // Return the size of the matrix
   getSize(): SymIndex {
     return this.denseMatrices.length * this.denseMatrices[0].getSize();
@@ -523,6 +553,22 @@ export class TabulatedRateMatrix implements RateMatrix {
   getAlphabetMapping(): AlphabetMapping { return this.base.getAlphabetMapping(); }
   getMatrix(): math.Matrix { return this.base.getMatrix(); }
   getEqmProbs(): Real[] { return this.base.getEqmProbs(); }
+
+  /** Per-block tabulated exponentials.  Single-class (the common case) returns
+   *  the interpolated full matrix as one block.  Tabulated-wrapping-a-mixture is
+   *  a non-default combination; slice the interpolated matrix into its diagonal
+   *  blocks so the Felsenstein path still sees per-block data. */
+  expBlocks(time: Real): math.Matrix[] {
+    const comps = this.base.getConnectedComponents();
+    if (comps.length <= 1) return [this.exp(time)];
+    const full = this.exp(time);
+    const bs = this.base.getSize() / comps.length;
+    return Array.from({ length: comps.length }, (_, b) => {
+      const blk = math.zeros(bs, bs) as math.Matrix;
+      for (let i = 0; i < bs; i++) for (let j = 0; j < bs; j++) blk.set([i, j], full.get([b * bs + i, b * bs + j]));
+      return blk;
+    });
+  }
 
   /** Tabulated `exp(Q·t)` — nearest-neighbour or linear interpolation
    *  per `spec.mode`.  Out-of-range `t` clamps to the nearest grid

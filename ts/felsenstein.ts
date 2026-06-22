@@ -50,9 +50,16 @@ const _localRequire = createRequire(import.meta.url);
 export type BranchMatrixExponentials = Map<BranchKey, math.Matrix>;
 
 /**
- * Maps branches to their corresponding log matrix exponentials.
+ * Maps branches to their corresponding log matrix exponentials, stored PER
+ * BLOCK: the value is one `blockSize × blockSize` log-matrix per substitution
+ * block (connected component), in block order.  A single-class matrix yields a
+ * length-1 array (`[log exp(Q·ℓ)]`); a `BlockyRateMatrix` site-class mixture
+ * yields its `C` per-block log-exponentials and NEVER the dense `(C·A)×(C·A)`
+ * augmented matrix — that block-diagonal matrix is all `-∞` off the diagonal
+ * blocks, so storing/marshalling it densely is the bug this representation
+ * fixes (O(C·A²) instead of O((C·A)²)).
  */
-export type BranchMatrixLogExponentials = Map<BranchKey, math.Matrix>;
+export type BranchMatrixLogExponentials = Map<BranchKey, math.Matrix[]>;
 
 /**
  * Precomputed parameters for efficient Felsenstein algorithm execution.
@@ -66,6 +73,10 @@ export type PrecomputedFelsensteinParams = {
   postorderNodes: Node[];
   maxNode: Node;
   maxSymIndex: SymIndex;
+  // Substitution block size: `maxSymIndex+1` for a single class, `A` for a
+  // C-block mixture (augmented alphabet = C contiguous blocks of `blockSize`).
+  // Used to index the per-block branch log-exponentials by global symbol index.
+  blockSize: SymIndex;
   parentToChildrenMap: Map<Node, Node[]>; // Map from parent Node to list of child Nodes
   logPi: Real[]; // Log equilibrium probabilities
   // Block-diagonal pruning support (site-class mixtures): blockMembers[s] is the
@@ -89,8 +100,12 @@ export type PrecomputedFelsensteinParams = {
  * "Immutability contract" note on {@link RateMatrix} in submat.ts.  A persistent
  * cache instead keys explicitly on `paramsHash(Q)` (outer) → length (inner), so
  * its correctness comes from the key rather than from the closure scope.
+ *
+ * The cached value is the PER-BLOCK log-exponential array (see
+ * {@link BranchMatrixLogExponentials}): one `blockSize × blockSize` log-matrix
+ * per substitution block, never the dense augmented matrix.
  */
-export type BranchExpCache = Map<number, math.Matrix>;
+export type BranchExpCache = Map<number, math.Matrix[]>;
 
 /**
  * Precomputes matrix exponentials and other data structures for the Felsenstein algorithm.
@@ -117,16 +132,18 @@ export function precomputeFelsensteinParams(
   root: Node,
   branchExpCache?: BranchExpCache,
 ): PrecomputedFelsensteinParams {
-  const branchMatrixLogExponentials = new Map<BranchKey, math.Matrix>();
+  const branchMatrixLogExponentials = new Map<BranchKey, math.Matrix[]>();
 
   for (const [branchKey, length] of branchLengths.entries()) {
-    let logMatrix = branchExpCache?.get(length);
-    if (logMatrix === undefined) {
-      const matrix = rateMatrix.exp(length);
-      logMatrix = math.map(matrix, (value) => Util.log(value)) as math.Matrix;
-      branchExpCache?.set(length, logMatrix);
+    let logBlocks = branchExpCache?.get(length);
+    if (logBlocks === undefined) {
+      // Per-block exponentials — never assembles the (C·A)×(C·A) augmented
+      // matrix.  Single-class: one block = the whole A×A matrix.
+      const blocks = rateMatrix.expBlocks(length);
+      logBlocks = blocks.map((b) => math.map(b, (value) => Util.log(value)) as math.Matrix);
+      branchExpCache?.set(length, logBlocks);
     }
-    branchMatrixLogExponentials.set(branchKey, logMatrix);
+    branchMatrixLogExponentials.set(branchKey, logBlocks);
   }
 
   const alphabetMapping = rateMatrix.getAlphabetMapping();
@@ -150,6 +167,7 @@ export function precomputeFelsensteinParams(
   // returns one component (all states) for a dense/irreducible matrix and one
   // per class for a BlockyRateMatrix mixture.
   const components = rateMatrix.getConnectedComponents();
+  const blockSize = (maxSymIndex + 1) / components.length;
   const blockMembers: SymIndex[][] = Array.from({ length: maxSymIndex + 1 }, () => []);
   for (const comp of components) {
     for (const s of comp) blockMembers[s] = comp;
@@ -161,6 +179,7 @@ export function precomputeFelsensteinParams(
     postorderNodes,
     maxNode,
     maxSymIndex,
+    blockSize,
     parentToChildrenMap,
     logPi,
     blockMembers,
@@ -193,7 +212,7 @@ export function computeFelsensteinMatrix(
   msaColumn: MSAColumn,
   colResidues: NodeSymMap
 ): FelsensteinMatrix {
-  const { maxNode, maxSymIndex, invertedObservationMap, postorderNodes, parentToChildrenMap, branchMatrixLogExponentials, blockMembers } = params;
+  const { maxNode, maxSymIndex, invertedObservationMap, postorderNodes, parentToChildrenMap, branchMatrixLogExponentials, blockMembers, blockSize } = params;
 
   // Initialize the FelsensteinMatrix with dimensions [maxNode+1][maxSymIndex+1] and fill with -Infinity
   const felsensteinMatrix: FelsensteinMatrix = Array.from({ length: maxNode + 1 }, (_, node) =>
@@ -215,13 +234,21 @@ export function computeFelsensteinMatrix(
     if (children.length === 0) continue; // Skip leaf nodes
 
     for (let symIndex = 0; symIndex <= maxSymIndex; symIndex++) {
+      // Locate `symIndex` within its substitution block: which block, and the
+      // local (within-block) row.  Single-class ⇒ blk=0, sLocal=symIndex.
+      const blk = Math.floor(symIndex / blockSize);
+      const blkStart = blk * blockSize;
+      const sLocal = symIndex - blkStart;
       let logLikelihood = 0;
 
       for (const child of children) {
         const branchKey = makeBranchKey(node, child);
-        const logTransitionMatrix = branchMatrixLogExponentials.get(branchKey);
+        const logBlocks = branchMatrixLogExponentials.get(branchKey);
 
-        if (!logTransitionMatrix) continue;
+        if (!logBlocks) continue;
+        // The branch's log-exponential for symIndex's block — a blockSize×blockSize
+        // matrix, never the dense (C·A)×(C·A) augmented matrix.
+        const blockMat = logBlocks[blk];
 
         // Site-class blocks are independent: only child states in the SAME
         // block as `symIndex` can have finite transition probability, so we
@@ -229,7 +256,7 @@ export function computeFelsensteinMatrix(
         // rather than O((C·A)²).  Exact (cross-block transitions are -∞).
         let childLogLikelihoods: Real[] = [];
         for (const childSymIndex of blockMembers[symIndex]) {
-          const logTransitionProb = logTransitionMatrix.get([symIndex, childSymIndex]) || -Infinity;
+          const logTransitionProb = blockMat.get([sLocal, childSymIndex - blkStart]) || -Infinity;
           const cll = felsensteinMatrix[child][childSymIndex] + logTransitionProb;
           childLogLikelihoods.push(cll);
         }
