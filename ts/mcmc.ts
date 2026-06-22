@@ -765,7 +765,10 @@ export function makeTKFLogLikelihood(
     let logLikelihood = 0;
     for (const [branch, alignment] of history.pairwise) {
       const [m, n] = parseBranch(branch);
-      const jointHMM = new TKF92JointPairHMM(params, history.branchLength.get(branch)!);
+      // transitionsOnly: logPairAlignGapProb reads only the transition matrix
+      // (gap probs); skip the substitution emission build (exp_Qt → logMatch),
+      // the per-branch bottleneck for site-class mixtures (C60: ~30 ms/branch).
+      const jointHMM = new TKF92JointPairHMM(params, history.branchLength.get(branch)!, true);
       const seqLen_m = history.seqLen.get(m)!;
       const seqLen_n = history.seqLen.get(n)!;
       logLikelihood += logPairAlignGapProb(jointHMM, alignment, seqLen_m, seqLen_n);
@@ -890,7 +893,9 @@ export function computeLogIndel(history: History, untempered: TKF92Params): Real
   let logIndel = 0;
   for (const [branch, alignment] of history.pairwise) {
     const [m, n] = parseBranch(branch);
-    const jointHMM = new TKF92JointPairHMM(untempered, history.branchLength.get(branch)!);
+    // transitionsOnly: gap probs need only the transition matrix (see the
+    // matching note in makeTKFLogLikelihood) — skip the emission build.
+    const jointHMM = new TKF92JointPairHMM(untempered, history.branchLength.get(branch)!, true);
     const seqLen_m = history.seqLen.get(m)!;
     const seqLen_n = history.seqLen.get(n)!;
     logIndel += logPairAlignGapProb(jointHMM, alignment, seqLen_m, seqLen_n);
