@@ -31,7 +31,7 @@ import { branchLengthsStateSlot, validateTreeStateMode, validateCalibrationManda
     nodeTimesFromState, clockRatesFromState, rootFromState, nodeTimesStateSlot, clockRatesStateSlot } from './tree-state';
 import { timeValidEdges, TimeValidEdge } from './timetree/topology';
 import { lognormalLogDensity } from './timetree/clocks';
-import { lugsailESS, vatsKnudsonRHat, autoBurnIn, alignmentTraceESS, robinsonFouldsDistance } from './diagnostics';
+import { lugsailESS, vatsKnudsonRHat, autoBurnIn, alignmentTraceESS, topologyTraceESS, robinsonFouldsDistance } from './diagnostics';
 
 /** Move types that can change the tree topology (RF-jump is attributed to these). */
 const TOPOLOGY_MOVES: ReadonlySet<string> = new Set([
@@ -749,10 +749,13 @@ export interface MCMCDiagnosticSnapshot {
     /** Lugsail ESS of the post-burn-in log-likelihood trace. */
     essLL: number;
     /** Alignment-trace ESS of the post-burn-in sampled histories (NaN if not
-     *  computed — only evaluated when `essMetric === 'alignment'`). */
+     *  computed — only evaluated when `essMetric === 'alignment'` or onDiagnostic). */
     essAlignment: number;
+    /** Topology-trace (RF-distance) ESS of the post-burn-in sampled histories
+     *  (NaN if not computed — only when `essMetric === 'topology'` or onDiagnostic). */
+    essTopology: number;
     /** Which ESS the `targetESS` stop is tracking this run. */
-    essMetric: 'logL' | 'alignment';
+    essMetric: 'logL' | 'alignment' | 'topology';
     /** Vats-Knudson R-hat of the post-burn-in log-likelihood trace. */
     rHatLL: number;
 }
@@ -1054,10 +1057,15 @@ export interface MCMCConfig {
      *  histories).  For MSA-consensus work `'alignment'` is the right signal —
      *  logL ESS can decouple from alignment mixing in both directions (a fast-
      *  logL/slow-alignment model stops too early; an identical-sequence delta
-     *  posterior never equilibrates logL and never stops).  Default `'logL'`
+     *  posterior never equilibrates logL and never stops).  `'topology'` tracks
+     *  the RF-distance trace ESS of the sampled trees — the right signal when the
+     *  goal is sampling TREES (e.g. a tree-averaged consensus alignment), since
+     *  alignment ESS saturates long before topology does.  Default `'logL'`
      *  (back-compatible); the CLI defaults `--auto` to `'alignment'`.
-     *  `'alignment'` requires `recordSampledHistories` (the default). */
-    essMetric?: 'logL' | 'alignment';
+     *  `'alignment'`/`'topology'` require `recordSampledHistories` (the default).
+     *  On a topology-frozen family `'topology'` ESS never reaches a target > the
+     *  count of distinct trees, so the run stops on iterations/wall instead. */
+    essMetric?: 'logL' | 'alignment' | 'topology';
     /** Hands-free live-diagnostics callback, fired on the ESS-check cadence with
      *  a snapshot of the in-progress mixing state (for periodic printing). */
     onDiagnostic?: (snap: MCMCDiagnosticSnapshot) => void;
@@ -2863,15 +2871,20 @@ export async function runMCMC(
                         // expensive estimate); maxLag-bounded so per-check cost
                         // stays flat as the trace grows.
                         let essAlignment = NaN;
+                        let essTopology = NaN;
                         const histPost = recordSampled ? result.sampledHistories.slice(cut) : [];
                         if ((metric === 'alignment' || config.onDiagnostic) && histPost.length >= 8) {
                             essAlignment = alignmentTraceESS(histPost, { maxLag: 200 });
                         }
-                        const essTarget = metric === 'alignment' ? essAlignment : essLL;
+                        if ((metric === 'topology' || config.onDiagnostic) && histPost.length >= 8) {
+                            essTopology = topologyTraceESS(histPost, { maxLag: 200 });
+                        }
+                        const essTarget = metric === 'alignment' ? essAlignment
+                            : metric === 'topology' ? essTopology : essLL;
                         if (config.onDiagnostic) {
                             config.onDiagnostic({
                                 iter: iter + 1, samples: n, postBurnIn: post.length,
-                                burnIn: cut, essLL, essAlignment, essMetric: metric, rHatLL,
+                                burnIn: cut, essLL, essAlignment, essTopology, essMetric: metric, rHatLL,
                             });
                         }
                         if (config.targetESS !== undefined && Number.isFinite(essTarget)

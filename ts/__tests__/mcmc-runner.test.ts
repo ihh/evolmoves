@@ -523,4 +523,20 @@ describe('hands-free (autopilot) mode', () => {
         expect(last.essMetric).toBe('alignment');
         expect(Number.isFinite(last.essAlignment)).toBe(true);
     });
+
+    it('targetESS with essMetric=topology stops on the topology-trace ESS + snapshots it', async () => {
+        const snaps: any[] = [];
+        const config = makeConfig({
+            numIterations: 1000, thinning: 1,
+            targetESS: 0, essMetric: 'topology',          // topology ESS ≥ 0 ⇒ stops at first check
+            essCheckIntervalSamples: 20, essMinSamples: 20,
+            onDiagnostic: (s) => snaps.push(s),
+        });
+        const result = await runMCMC(makeTestHistory(), config);
+        expect(result.stoppedReason).toBe('targetESS');
+        expect(result.logLikelihoods.length).toBeLessThan(1000);
+        const last = snaps[snaps.length - 1];
+        expect(last.essMetric).toBe('topology');
+        expect(Number.isFinite(last.essTopology)).toBe(true);     // topology ESS computed for the stop
+    });
 });
