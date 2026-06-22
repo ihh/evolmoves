@@ -524,19 +524,41 @@ describe('hands-free (autopilot) mode', () => {
         expect(Number.isFinite(last.essAlignment)).toBe(true);
     });
 
-    it('targetESS with essMetric=topology stops on the topology-trace ESS + snapshots it', async () => {
+    // essMetric topology/mixed: verify the WIRING (metric accepted, snapshot
+    // populates essTopology) on a SHORT chain.  We don't assert an early stop:
+    // the test fixture's topology may be frozen, in which case the guard
+    // correctly makes the topology target unreachable (run goes to iterations) —
+    // that guard + the min-over-varying logic are tested deterministically in
+    // diagnostics.test.ts (mixedTraceESS / topologyTraceESSGuarded) without a chain.
+    it('essMetric=topology computes + snapshots the topology-trace ESS', async () => {
         const snaps: any[] = [];
         const config = makeConfig({
-            numIterations: 1000, thinning: 1,
-            targetESS: 0, essMetric: 'topology',          // topology ESS ≥ 0 ⇒ stops at first check
+            numIterations: 80, thinning: 1,
+            targetESS: 1, essMetric: 'topology',
             essCheckIntervalSamples: 20, essMinSamples: 20,
             onDiagnostic: (s) => snaps.push(s),
         });
         const result = await runMCMC(makeTestHistory(), config);
-        expect(result.stoppedReason).toBe('targetESS');
-        expect(result.logLikelihoods.length).toBeLessThan(1000);
+        expect(['targetESS', 'iterations']).toContain(result.stoppedReason);
+        expect(snaps.length).toBeGreaterThan(0);
         const last = snaps[snaps.length - 1];
         expect(last.essMetric).toBe('topology');
         expect(Number.isFinite(last.essTopology)).toBe(true);     // topology ESS computed for the stop
+    });
+
+    it('essMetric=mixed measures BOTH alignment and topology ESS for the min', async () => {
+        const snaps: any[] = [];
+        const config = makeConfig({
+            numIterations: 80, thinning: 1,
+            targetESS: 1, essMetric: 'mixed',
+            essCheckIntervalSamples: 20, essMinSamples: 20,
+            onDiagnostic: (s) => snaps.push(s),
+        });
+        const result = await runMCMC(makeTestHistory(), config);
+        expect(['targetESS', 'iterations']).toContain(result.stoppedReason);
+        const last = snaps[snaps.length - 1];
+        expect(last.essMetric).toBe('mixed');
+        expect(Number.isFinite(last.essAlignment)).toBe(true);    // both quantities measured for the mix
+        expect(Number.isFinite(last.essTopology)).toBe(true);
     });
 });
