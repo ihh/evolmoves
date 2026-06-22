@@ -1269,6 +1269,25 @@ function finalTargetTerm(ft: PluggableFinalTarget): LogTargetTerm {
     };
 }
 
+/** #145B/#147: assemble a chain's effective term list + {@link TargetConfig}
+ *  from its prior terms and an optional {@link PluggableFinalTarget}.  The
+ *  SINGLE source of truth shared by the single-chain runner (which needs both
+ *  the `terms` — for state plumbing — and the `targetConfig`) and the
+ *  replica-MC³ swap criterion (which needs only the `targetConfig`, so its
+ *  untempered components are evaluated against the SAME distribution the rungs
+ *  sample).  Validates single-owner-per-likelihood-factor.  `targetConfig` is
+ *  `undefined` when nothing registers an override ⇒ base TKF92, bit-identical. */
+export function buildTargetConfig(
+    priorTerms: LogTargetTerm[] | undefined,
+    finalTarget: PluggableFinalTarget | undefined,
+): { terms: LogTargetTerm[]; targetConfig: TargetConfig | undefined } {
+    const terms = finalTarget !== undefined
+        ? [...(priorTerms ?? []), finalTargetTerm(finalTarget)]
+        : (priorTerms ?? []);
+    validateLikelihoodOverrideOwnership(terms);
+    return { terms, targetConfig: targetConfigFromTerms(terms) };
+}
+
 /** Async parallel of `tryAlignSubtree` (mcmc-runner.ts:547). */
 async function tryAlignSubtree(
     rng: RandomNumberGenerator,
@@ -2052,15 +2071,12 @@ export async function runMCMC(
     // the likelihood-ratio term for AS/PGA/PG).
     // #145B Stage 4: a config.finalTarget joins the term list as a synthetic
     // override-carrier, so the rest of the chain treats it exactly like a
-    // term-supplied override (single-chain path; replica guards separately).
-    const terms = config.finalTarget !== undefined
-        ? [...(config.priorTerms ?? []), finalTargetTerm(config.finalTarget)]
-        : (config.priorTerms ?? []);
-    // #145B: single-owner-per-factor check + the per-chain target config, built
-    // ONCE here and threaded to every move (evalLL captures it; the kernels take
-    // it via param).  No override ⇒ undefined ⇒ base TKF92, bit-identical.
-    validateLikelihoodOverrideOwnership(terms);
-    const targetConfig = targetConfigFromTerms(terms);
+    // term-supplied override (single-chain path; replica wires the same
+    // targetConfig into its swap criterion via the shared `buildTargetConfig`).
+    // The per-chain target config is built ONCE here and threaded to every move
+    // (evalLL captures it; the kernels take it via param).  No override ⇒
+    // undefined ⇒ base TKF92, bit-identical.
+    const { terms, targetConfig } = buildTargetConfig(config.priorTerms, config.finalTarget);
     // F5.5 Stage 2: track `extra` (term-introduced sampled state) through the
     // chain.  Initialize by walking each term's `sampleInitial` in registration
     // order so later terms can read earlier-populated slots.  No-op for terms
