@@ -1260,14 +1260,22 @@ program.command('init')
             }
         }
 
-        // Build FSAModelParams.  The pipeline takes (lambda, mu, r) + dense Q + π,
-        // matching the per-pair FB convention.  Pull Q rows + π from the loaded
-        // RateMatrix via the standard `getMatrix` + `getEqmProbs` interface.
-        const A = alphabet.length;
-        const qMat = tkfParams.sub.getMatrix();
+        // Build FSAModelParams.  The pipeline takes (lambda, mu, r) + a single
+        // dense A×A Q + π, matching the per-pair FB convention.  Pull them from
+        // the loaded RateMatrix's REPRESENTATIVE dense generator
+        // (RateMatrix.getRepresentativeDense): for a single-class model this is
+        // the model's Q; for a site-class mixture (LG+C10/C20/C60, a
+        // BlockyRateMatrix) it is the class-weighted average Σ_c w_c Q_c with
+        // class-marginal equilibrium — so the warm-start needs no mixture- or
+        // alphabet-specific special-casing.  (Reading `tkfParams.sub.getMatrix()`
+        // directly returned the full (C·A) block-diagonal matrix + a length-(C·A)
+        // equilibrium, a size mismatch that crashed `init -m lg-c10.json`.)
+        const reprQ = tkfParams.sub.getRepresentativeDense();
+        const A = reprQ.getSize();
+        const qMat = reprQ.getMatrix();
         const Qsub: number[][] = Array.from({ length: A }, (_, i) =>
             Array.from({ length: A }, (_, j) => qMat.get([i, j]) as number));
-        const pi: number[] = tkfParams.sub.getEqmProbs();
+        const pi: number[] = reprQ.getEqmProbs();
 
         let presupTree: { tree: any; branchLength: any; nodeName: any } | undefined;
         if (newickPath !== undefined) {
