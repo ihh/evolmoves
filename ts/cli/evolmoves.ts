@@ -302,7 +302,8 @@ program.command('mcmc', { isDefault: true })
     .description('Run an MCMC chain on a pre-aligned Stockholm input (the default action)')
 
     .requiredOption('-i, --input <file>', 'Input Stockholm alignment file (with #=GF NH tree)')
-    .requiredOption('-m, --model <file>', 'Model parameters JSON file (alphabet, subrate, insrate, delrate, insextprob)')
+    .requiredOption('-m, --model <file>', 'Model parameters JSON file (alphabet, subrate, insrate, delrate, insextprob). Used for BOTH the proposal and the accept/reject target unless --final-target is given.')
+    .option('--final-target <file>', 'Pluggable final-target model JSON (#145B): the chain PROPOSES with -m (cheap) but ACCEPTS against this substitution model (e.g. an LG+C10/C20/C60 mixture). Substitution-only — the indel terms stay -m\'s; the per-column substitution likelihood is rescored under this model (column-memoised). Lets a cheap LG-proposal chain sample a mixture posterior without paying the O(L²·C·A) mixture Forward in the proposal. Indel params come from -m, so match -m\'s indel to this model\'s for a clean comparison.')
 
     // Output
     .option('-o, --output <file>', 'Output Stockholm file for final history (default: stdout)')
@@ -501,6 +502,25 @@ async function executeMcmcRun(opts: any): Promise<void> {
         if (!quiet) process.stderr.write('Loading model...\n');
         const { params, alphabet } = loadModel(modelPath);
 
+        // #145B: optional pluggable final target.  The chain PROPOSES with -m
+        // (cheap) but ACCEPTS against this substitution model (substitution-only
+        // swap; indel terms stay -m's).  Lets a cheap LG-proposal chain sample a
+        // mixture (e.g. LG+C10) posterior without paying the mixture Forward in
+        // the proposal — the accept rescores only changed columns (column memo).
+        let finalTarget: MCMCConfig['finalTarget'];
+        if (opts.finalTarget) {
+            const ftModel = loadModel(opts.finalTarget);
+            if (ftModel.alphabet.join('') !== alphabet.join('')) {
+                process.stderr.write(`Error: --final-target alphabet '${ftModel.alphabet.join('')}' must match -m alphabet '${alphabet.join('')}'.\n`);
+                process.exit(1);
+            }
+            const { makeSubstitutionSwapTarget } = await import('../substitution-swap-target');
+            const label = path.basename(opts.finalTarget).replace(/\.json$/i, '');
+            finalTarget = makeSubstitutionSwapTarget(ftModel.params.sub, label);
+            if (!quiet) process.stderr.write(
+                `Final target: substitution rescored under '${label}'; proposal + indel terms from '${path.basename(modelPath)}'.\n`);
+        }
+
         if (!quiet) process.stderr.write('Parsing input alignment...\n');
         const stkContent = fs.readFileSync(inputPath, 'utf-8');
         const { ext, decodeChar } = tolerantInput(alphabet, strictInput);
@@ -695,6 +715,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             forwardMemoryBudget,
             maxWallClockSeconds: maxSeconds,
             priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
+            finalTarget,
             resumeExtra,
             // Live trace: write + fsync each thinned row as it is sampled, so the
             // file is tailable while the chain runs.  Single-chain only; the
@@ -747,11 +768,12 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // adaptLadder + adaptMoveWeights both need serial rungs (the worker
             // pool bakes per-position temps + one fixed move-mix and relabels on
             // swap, so neither per-position adaptation can ride along).
-            const rc = (adaptLadder || adaptMoveWeights) ? 1 : (priorTerms.length > 0 ? 1 : rcReq);
+            const rc = (adaptLadder || adaptMoveWeights) ? 1 : (priorTerms.length > 0 || finalTarget ? 1 : rcReq);
             if (!quiet) {
                 const forcedSerialReason = adaptLadder ? 'adaptLadder'
                     : adaptMoveWeights ? 'adaptWeights'
-                    : priorTerms.length > 0 ? 'priorTerms set' : '';
+                    : priorTerms.length > 0 ? 'priorTerms set'
+                    : finalTarget ? 'finalTarget set' : '';
                 process.stderr.write(
                     `Replica exchange: ${K} rungs, ladder [${ladder.map(t => t.toFixed(2)).join(', ')}], ` +
                     `swap every ${swapInterval} iters, rungConcurrency=${rc}` +
@@ -765,6 +787,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 subtreeExpansionProb: expansionProb, bandWidth, thinning, burnIn,
                 logScaleBound: scaleBound, forwardMemoryBudget, maxWallClockSeconds: maxSeconds,
                 priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
+                finalTarget,
                 temperatures: ladder, swapInterval, rungConcurrency: rc, alphabet: ext.alphabet,
                 adaptLadder,
                 adaptMoveWeights, moveWeightAdaptGain,
