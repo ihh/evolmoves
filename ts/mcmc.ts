@@ -771,6 +771,25 @@ export interface TargetConfig {
   factorOverrides?: Map<string, (h: History, p: unknown, extra: Map<string, any>) => Promise<Real>>;
 }
 
+/** #145B: realise a {@link PluggableFinalTarget} as the F5.5 likelihood-factor
+ *  override map that {@link makeTargetLogLikelihood} already consumes.  The
+ *  substitution factor is always overridden; the indel pair-HMM factor is
+ *  overridden iff `!substitutionOnly` (then `indelLogL` is required). */
+function finalTargetToFactorOverrides(
+  t: PluggableFinalTarget,
+): Map<string, (h: History, p: unknown, extra: Map<string, any>) => Promise<Real>> {
+  const m = new Map<string, (h: History, p: unknown, extra: Map<string, any>) => Promise<Real>>();
+  m.set('substitution-felsenstein', (h, p, extra) => t.substitutionLogL(h, p as TKF92Params, extra));
+  if (!t.substitutionOnly) {
+    if (t.indelLogL === undefined) {
+      throw new Error(`PluggableFinalTarget '${t.name}': substitutionOnly=false requires an indelLogL.`);
+    }
+    const indelLogL = t.indelLogL;
+    m.set('indel-pairhmm', (h, p, extra) => indelLogL(h, p as TKF92Params, extra));
+  }
+  return m;
+}
+
 /**
  * `makeTargetLogLikelihood(params, config?)` — the project's single target-
  * likelihood factory.  Delegates to TKF92 by default (`config` absent or
@@ -789,12 +808,14 @@ export function makeTargetLogLikelihood(
   params: TKF92Params,
   config?: TargetConfig,
 ): TargetLogLikelihood {
-  if (config?.finalTarget !== undefined) {
-    throw new Error(
-      `makeTargetLogLikelihood: pluggable finalTarget '${config.finalTarget.name}' `
-      + `is not wired yet (#145B Stage 3); only the base TKF92 target is live.`);
-  }
-  const factorOverrides = config?.factorOverrides;
+  // #145B: a pluggable finalTarget is realised as F5.5 likelihood-factor
+  // overrides ('substitution-felsenstein' [+ 'indel-pairhmm']); everything else
+  // in the TKF computation is unchanged, so the per-move Hastings ratio carries
+  // exactly the π*/π_base correction.  No finalTarget ⇒ config.factorOverrides
+  // (or none) ⇒ base TKF92, bit-identical.
+  const factorOverrides = config?.finalTarget
+    ? finalTargetToFactorOverrides(config.finalTarget)
+    : config?.factorOverrides;
   // F5.10 v2.3 persistent branch-exponential cache.  The branch-matrix
   // exponentials `exp(Q·ℓ_b)` dominate per-eval cost for protein/codon-sized
   // alphabets — measured 222ms / 8 calls on protein L=16, vs ~37ms for the
@@ -823,23 +844,37 @@ export function makeTargetLogLikelihood(
     : branchExpInner(memoParamsHash(params.sub));
   return async (history: History): Promise<Real> => {
     let logLikelihood = 0;
-    for (const [branch, alignment] of history.pairwise) {
-      const [m, n] = parseBranch(branch);
-      // transitionsOnly: logPairAlignGapProb reads only the transition matrix
-      // (gap probs); skip the substitution emission build (exp_Qt → logMatch),
-      // the per-branch bottleneck for site-class mixtures (C60: ~30 ms/branch).
-      const jointHMM = new TKF92JointPairHMM(params, history.branchLength.get(branch)!, true);
-      const seqLen_m = history.seqLen.get(m)!;
-      const seqLen_n = history.seqLen.get(n)!;
-      logLikelihood += logPairAlignGapProb(jointHMM, alignment, seqLen_m, seqLen_n);
-    }
-    const T_indel = getTempIndel(params);
-    for (const n of GetTreeNodes(history.tree)) {
-      const deg = degree(n, history.tree);
-      if (deg <= 1) continue;
-      logLikelihood -= (deg - 1) * tkf92MarginalLengthLogProb(
-        history.seqLen.get(n)!, params.indel, T_indel,
-      );
+    // #145B: indel side.  A pluggable target with scope substitution+indel
+    // overrides the whole pair-HMM + marginal-length block; it returns the
+    // UNTEMPERED indel log-L and we apply 1/T_indel outside (same convention as
+    // the substitution override below).  Otherwise the base TKF92 indel terms.
+    const indelOverride = factorOverrides?.get('indel-pairhmm');
+    if (indelOverride !== undefined) {
+      const T_ind = getTempIndel(params);
+      const invT_indel = T_ind === 1 ? 1 : 1 / T_ind;
+      logLikelihood += invT_indel * await indelOverride(history, params, new Map());
+      if (Number.isNaN(logLikelihood)) {
+        throw new Error(`makeTargetLogLikelihood indel-pairhmm override returned NaN for a history with ${[...history.tree].length} branches`);
+      }
+    } else {
+      for (const [branch, alignment] of history.pairwise) {
+        const [m, n] = parseBranch(branch);
+        // transitionsOnly: logPairAlignGapProb reads only the transition matrix
+        // (gap probs); skip the substitution emission build (exp_Qt → logMatch),
+        // the per-branch bottleneck for site-class mixtures (C60: ~30 ms/branch).
+        const jointHMM = new TKF92JointPairHMM(params, history.branchLength.get(branch)!, true);
+        const seqLen_m = history.seqLen.get(m)!;
+        const seqLen_n = history.seqLen.get(n)!;
+        logLikelihood += logPairAlignGapProb(jointHMM, alignment, seqLen_m, seqLen_n);
+      }
+      const T_indel = getTempIndel(params);
+      for (const n of GetTreeNodes(history.tree)) {
+        const deg = degree(n, history.tree);
+        if (deg <= 1) continue;
+        logLikelihood -= (deg - 1) * tkf92MarginalLengthLogProb(
+          history.seqLen.get(n)!, params.indel, T_indel,
+        );
+      }
     }
     const msa = BuildMSA(history);
     const nodes = Array.from(GetTreeNodes(history.tree));
