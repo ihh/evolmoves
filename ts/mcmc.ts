@@ -723,18 +723,81 @@ export async function logAlignNodesProb(
  */
 export type TargetLogLikelihood = (history: History) => Promise<Real>;
 
+/** What a pluggable final target rescores RELATIVE to the base TKF92 model.
+ *  The complement is taken from base TKF92 unchanged — that is what makes the
+ *  proposal-vs-target correction a ratio of ratios rather than a re-derivation. */
+export type RescoreScope = 'substitution' | 'substitution+indel';
+
 /**
- * `makeTKFLogLikelihood`.  Routes the Felsenstein
- * column-sum step through `felsensteinMSALogLikelihoodAsync` (which
- * forwards to WASM today and will dispatch to WGSL in a future
- * `ts/webgpu/dispatchers/felsenstein.ts`, gated by the workload-size
- * heuristic — see #160).  Pair-HMM and degree-correction terms stay
- * on the CPU because they're cheap relative to the Felsenstein sum.
+ * A pluggable FINAL-TARGET likelihood (#145B).  The MCMC PROPOSAL always uses
+ * the cheap base TKF92 model; the accept/reject uses the pluggable target, so
+ * every move's Hastings ratio carries the extra (π* / π_base) factor
+ * automatically (no separate multiplier — the kernels evaluate π* directly).
+ *
+ * Default = NONE ⇒ the target IS plain TKF92 (`makeTargetLogLikelihood`
+ * delegates to the TKF computation, bit-identical to the legacy
+ * `makeTKFLogLikelihood`).  Future targets include phylo-HMM models (e.g.
+ * mixdom): some rescore only substitutions (column-cacheable), some rescore
+ * substitutions AND indels (not cacheable), and not all are point-substitution.
+ *
+ * NOTE: only the *type* ships in Stage 1 — `makeTargetLogLikelihood` throws if a
+ * `finalTarget` is supplied until the pluggable path is wired (Stage 3).
  */
-export function makeTKFLogLikelihood(
+export interface PluggableFinalTarget {
+  /** Stable id for logs / cache namespacing / errors. */
+  readonly name: string;
+  /** Which TKF factors this target replaces. */
+  readonly scope: RescoreScope;
+  /** True only when `scope === 'substitution'` AND the model is point-substitution
+   *  (column-factorizable), so the #35 per-column memo may wrap it.  MUST be
+   *  false for `'substitution+indel'` (indel changes don't move the memo's
+   *  context key) or column-coupled models.  The runner additionally guards it. */
+  readonly perColumnCacheable: boolean;
+  /** Untempered substitution-side log-L (present iff scope includes substitution).
+   *  Same `(history, params, extra)` shape as the F5.5 'substitution-felsenstein'
+   *  override; the caller applies 1/T_sub outside, as the default path does. */
+  substitutionLogL?(history: History, params: TKF92Params, extra: Map<string, any>): Promise<Real>;
+  /** Untempered indel-side log-L (present iff scope === 'substitution+indel'). */
+  indelLogL?(history: History, params: TKF92Params, extra: Map<string, any>): Promise<Real>;
+}
+
+/**
+ * Per-chain TARGET configuration for {@link makeTargetLogLikelihood}.  Built
+ * ONCE at chain start and threaded to every move (unlike `params`, which is
+ * rebound per iteration by `tkf92ParamsFromState`).  Undefined / empty ⇒ plain
+ * TKF92.
+ */
+export interface TargetConfig {
+  /** Pluggable final target; absent ⇒ the target is base TKF92. */
+  finalTarget?: PluggableFinalTarget;
+  /** F5.5 likelihood-factor overrides ('substitution-felsenstein' / 'indel-pairhmm'). */
+  factorOverrides?: Map<string, (h: History, p: unknown, extra: Map<string, any>) => Promise<Real>>;
+}
+
+/**
+ * `makeTargetLogLikelihood(params, config?)` — the project's single target-
+ * likelihood factory.  Delegates to TKF92 by default (`config` absent or
+ * carrying no `finalTarget`); a `config.finalTarget` selects a pluggable target
+ * (#145B, Stage 3).  Routes the Felsenstein column-sum step through
+ * `felsensteinMSALogLikelihoodAsync` (WASM today, WGSL in a future
+ * `ts/webgpu/dispatchers/felsenstein.ts`).  Pair-HMM and degree-correction terms
+ * stay on the CPU (cheap relative to the Felsenstein sum).
+ *
+ * Factory (not a per-chain singleton) because the target depends on `params`,
+ * which vary per iteration (parameter-sampling moves rebind via
+ * `tkf92ParamsFromState`); re-creation is O(1) (memoised cache-key lookups over
+ * module-scoped caches).  `config` is the per-chain-fixed half.
+ */
+export function makeTargetLogLikelihood(
   params: TKF92Params,
-  factorOverrides?: Map<string, (h: History, p: unknown, extra: Map<string, any>) => Promise<Real>>,
+  config?: TargetConfig,
 ): TargetLogLikelihood {
+  if (config?.finalTarget !== undefined) {
+    throw new Error(
+      `makeTargetLogLikelihood: pluggable finalTarget '${config.finalTarget.name}' `
+      + `is not wired yet (#145B Stage 3); only the base TKF92 target is live.`);
+  }
+  const factorOverrides = config?.factorOverrides;
   // F5.10 v2.3 persistent branch-exponential cache.  The branch-matrix
   // exponentials `exp(Q·ℓ_b)` dominate per-eval cost for protein/codon-sized
   // alphabets — measured 222ms / 8 calls on protein L=16, vs ~37ms for the
@@ -862,6 +925,15 @@ export function makeTKFLogLikelihood(
     return logLikelihood;
   };
 }
+
+/**
+ * @deprecated Use {@link makeTargetLogLikelihood}.  Retained as a thin alias so
+ * the ~200 existing call sites (incl. experiment scripts not in CI) keep working
+ * during the #145B rename; new code should call `makeTargetLogLikelihood`.  The
+ * old optional second arg was a bare `factorOverrides` Map; pass it as
+ * `{ factorOverrides }` to the new signature instead.
+ */
+export const makeTKFLogLikelihood = makeTargetLogLikelihood;
 
 /**
  * Decomposes the TKF92 log-likelihood into its untempered indel and
