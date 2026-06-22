@@ -12,8 +12,8 @@ LG=ts/__tests__/__data__/lg.json
 IN=/home/yam/bio-datasets/data/balibase/bali3/in
 OUT=${OUT:-/tmp/kernel-screen}
 ESS=${ESS:-20}            # matched alignment-ESS target
-CAP=${CAP:-3600}          # per-config wall safety cap (loud flag if hit below target)
-SEED=${SEED:-1}
+CAP=${CAP:-3600}          # per-run wall safety cap (loud flag if hit below target)
+SEEDS=${SEEDS:-1}         # replicate seeds (space-separated) — mean±spread over these
 FAM=${FAM:-BB12029}
 CLI="npx tsx ts/cli/evolmoves.ts"
 mkdir -p "$OUT"
@@ -39,21 +39,22 @@ CONFIG_LIST="${CONFIGS:-$(default_configs)}"
 [ -s "$OUT/$FAM.warm.stk" ] || $CLI init -i "$IN/$FAM" -m "$LG" -o "$OUT/$FAM.warm.stk" -q 2>"$OUT/$FAM.warm.log"
 
 run_one () {
-  local name="$1" flags="$2" log="$OUT/$FAM.$name.log"
+  local name="$1" flags="$2" seed="$3" tag="$1.s$3" log="$OUT/$FAM.$1.s$3.log"
   local t0=$SECONDS
   # shellcheck disable=SC2086
   $CLI mcmc -i "$OUT/$FAM.warm.stk" -m "$LG" $flags \
      --target-ess "$ESS" --ess-metric alignment -n 2000000000 --max-seconds "$CAP" \
-     -t 10 -s "$SEED" -o /dev/null 2>"$log"
-  echo "$((SECONDS - t0))" > "$OUT/$FAM.$name.wall"
-  echo "  [$name] done in $(cat "$OUT/$FAM.$name.wall")s" >&2
+     -t 10 -s "$seed" -o /dev/null 2>"$log"
+  echo "$((SECONDS - t0))" > "$OUT/$FAM.$tag.wall"
+  echo "  [$tag] done in $(cat "$OUT/$FAM.$tag.wall")s" >&2
 }
 
-echo "=== screen on $FAM, target alignESS=$ESS, $(echo "$CONFIG_LIST" | grep -c '|') configs in parallel ==="
+ncfg=$(echo "$CONFIG_LIST" | grep -c '|'); nseed=$(echo $SEEDS | wc -w)
+echo "=== screen on $FAM, target alignESS=$ESS, $ncfg configs x $nseed seeds in parallel ==="
 while IFS= read -r line; do
   [ -z "$line" ] && continue
   name="${line%%|*}"; flags="${line#*|}"
-  run_one "$name" "$flags" &
+  for s in $SEEDS; do run_one "$name" "$flags" "$s" & done
 done <<< "$CONFIG_LIST"
 wait
 echo "=== all done -> analysis ==="
