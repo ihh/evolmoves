@@ -609,14 +609,19 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // operators alongside the built-in moves.
         const priorTerms: any[] = [];
         if (opts.gtr) {
-            const { gtrSubstitutionPrior } = await import('../substmodels/gtr');
+            const { gtrSubstitutionPrior, gtrParamsFromRateMatrix } = await import('../substmodels/gtr');
+            // SEED exch/freq from the model's substitution matrix (e.g. LG), so the
+            // chain starts at the model and samples AROUND it — substitution rates
+            // seeded from sensible values like every other piece of chain state, NOT
+            // from a uniform Dirichlet draw.
             priorTerms.push(gtrSubstitutionPrior({
                 alphabetSize: alphabet.length,
+                init: gtrParamsFromRateMatrix(params.sub),
                 exchOpWeight: parseFloat(opts.weightGtrExch),
                 freqOpWeight: parseFloat(opts.weightGtrFreq),
                 normalize: !!opts.gtrNormalize,
             }));
-            if (!quiet) process.stderr.write(`Registered GTR substitution-model prior (alphabet size ${alphabet.length}${opts.gtrNormalize ? ', unit-rate normalized' : ''}).\n`);
+            if (!quiet) process.stderr.write(`Registered GTR substitution-model prior (alphabet size ${alphabet.length}, seeded from model${opts.gtrNormalize ? ', unit-rate normalized' : ''}).\n`);
         }
         if (opts.gamma) {
             const K = parseInt(opts.gamma, 10);
@@ -1039,6 +1044,16 @@ async function executeMcmcRun(opts: any): Promise<void> {
                     sumEsjd: o.sumEsjd, esjdPerSec, topoChanges: o.topoChanges,
                     sumRfJump: o.sumRfJump, rfJumpPerSec: rfPerSec,
                 });
+            }
+            // Term-operator acceptance (the parameter-resampling moves — GTR
+            // exch/freq log-Gaussian, indel κ/rate/r, +Γ α, +I p_inv) — surfaced so
+            // their rates are visible (e.g. to watch/tune the GTR move acceptance).
+            for (const [opKey, st] of result.termOpAcceptanceCounts) {
+                if (st.proposed === 0) continue;
+                const rate = (100 * st.accepted / st.proposed).toFixed(1);
+                process.stderr.write(
+                    `  ${opKey.padEnd(30)} ${String(st.accepted).padStart(6)} / ${String(st.proposed).padStart(6)}  (${rate}%)\n`,
+                );
             }
             process.stderr.write('\n');
             if (opts.diagnosticsJson) {

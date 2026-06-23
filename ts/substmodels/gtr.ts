@@ -1,6 +1,6 @@
 /**
  * F2.1 — General Time-Reversible (GTR) substitution-model prior +
- * Dirichlet-walk operators on exchangeabilities and frequencies.
+ * single-component log-Gaussian moves on exchangeabilities and frequencies.
  *
  * GTR (Tavaré 1986, Yang 1994, etc.) parameterises the substitution
  * rate matrix `Q` for a k-letter alphabet as
@@ -14,10 +14,14 @@
  * (π_i Q[i][j] = π_j Q[j][i]) — the property that distinguishes GTR
  * from arbitrary Markov substitution models.
  *
- * Both vectors are simplex-valued (positive, sum to 1) — the natural
- * prior is symmetric Dirichlet; the natural proposal is a concentration-
- * parameterised Dirichlet random walk centred at the current vector
- * (Lartillot & Philippe 2004 / BAli-Phy style).
+ * Both vectors are simplex-valued (positive, sum to 1).  The prior is symmetric
+ * Dirichlet(1) (uniform).  The proposal is a SINGLE-COMPONENT log-Gaussian
+ * multiplier (LaTeX \secref{subparam}): perturb one component multiplicatively and
+ * rescale the rest to keep the unit sum.  This is local, relative (centred on the
+ * current value), scale-appropriate for rates spanning orders of magnitude, and
+ * never collapses a component onto the simplex boundary — unlike an en-masse
+ * Dirichlet resampling, which on a heterogeneous simplex (e.g. LG's exchangeabilities)
+ * proposes near-zero components whose Dirichlet density / Hastings ratio diverge.
  *
  * Slot ownership: this term registers the canonical TKF92 slots
  * `'gtr.exchangeabilities'` and `'gtr.frequencies'` in
@@ -35,6 +39,7 @@
  */
 import { Integer, Real } from '../mathutil';
 import { LogTargetTerm, ChainState, StateSlot, Operator } from '../priors';
+import { RateMatrix } from '../submat';
 import { logGamma } from './gamma';
 
 // ============================================================================
@@ -103,20 +108,13 @@ export function logDirichletDensity(x: Real[], alpha: Real[]): Real {
     return s;
 }
 
-/** Concentration-parameterised Dirichlet random-walk proposal on the
- *  simplex.  Propose `x' ~ Dirichlet(c · x)`; higher `c` ⇒ smaller
- *  step.  Returns `[newX, logHR]` where `logHR = log q(x|x') − log q(x'|x)`
- *  is the proposal Hastings ratio. */
-function dirichletRandomWalk(
-    current: Real[], concentration: Real, rng: () => number,
-): { proposed: Real[]; logHR: Real } {
-    const forwardAlpha = current.map(v => concentration * v);
-    const proposed = sampleDirichlet(forwardAlpha, rng);
-    const reverseAlpha = proposed.map(v => concentration * v);
-    const logHR = logDirichletDensity(current, reverseAlpha)
-                - logDirichletDensity(proposed, forwardAlpha);
-    return { proposed, logHR };
+/** Standard-normal variate (Box-Muller). */
+function sampleNormal(rng: () => number): Real {
+    const u1 = Math.max(1e-300, rng());
+    const u2 = rng();
+    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
 }
+const clampSigma = (s: Real): Real => Math.min(5, Math.max(1e-3, s));
 
 // ============================================================================
 // gtrSubstitutionPrior LogTargetTerm
@@ -136,16 +134,23 @@ export interface GtrSubstitutionPriorOpts {
      *  Dirichlet(1).  Pass the alphabet's empirical frequencies × N
      *  for an informative "+F" prior. */
     freqPriorAlpha?: Real[];
-    /** Concentration of the Dirichlet RW proposal on exchangeabilities.
-     *  Higher = smaller step.  Default 100 (BAli-Phy-like). */
-    exchOpConcentration?: Real;
-    /** Concentration of the Dirichlet RW proposal on frequencies.
-     *  Default 100. */
-    freqOpConcentration?: Real;
+    /** Initial log-space step size σ of the single-component log-Gaussian move on
+     *  exchangeabilities (adapted toward ~0.44 acceptance during burn-in).
+     *  Default 0.3. */
+    exchOpSigma?: Real;
+    /** Initial log-space step size σ of the single-component log-Gaussian move on
+     *  frequencies.  Default 0.3. */
+    freqOpSigma?: Real;
     /** Selection weight of `exchSlide` in the runner's move pool. */
     exchOpWeight?: Real;
     /** Selection weight of `freqSlide` in the runner's move pool. */
     freqOpWeight?: Real;
+    /** Fixed starting (exchangeabilities, frequencies) — typically decomposed from
+     *  the model's substitution matrix via {@link gtrParamsFromRateMatrix}, so a
+     *  `--gtr` chain STARTS at the supplied model (e.g. LG) and samples AROUND it,
+     *  rather than from a uniform Dirichlet draw.  When omitted, `sampleInitial`
+     *  draws from the prior (the SBC use-case).  Lengths must match k(k-1)/2 and k. */
+    init?: { exchangeabilities: Real[]; frequencies: Real[] };
     /** #158 (opt-in): rescale the GTR Q to UNIT expected substitution rate
      *  (−Σ_i π_i Q_ii = 1) so branch lengths are expected-substitutions-per-site
      *  (MrBayes/BAli-Phy convention).  Default `false` ⇒ Q used as constructed
@@ -154,9 +159,21 @@ export interface GtrSubstitutionPriorOpts {
     normalize?: boolean;
 }
 
-function makeDirichletSlideOperator(
-    name: string, slotName: string, concentration: Real, weight: Real,
+/**
+ * Single-component log-Gaussian multiplier on a simplex slot (LaTeX
+ * \secref{subparam}).  Pick component `i` uniformly, draw `s ~ N(0,σ²)`, set
+ * `x_i' = x_i·e^s` (reject if `≥ 1`), and rescale the rest proportionally to
+ * restore the unit sum (`x_j' = x_j·(1-x_i')/(1-x_i)`).  Local, relative, and
+ * scale-appropriate (a fractional step suits rates spanning orders of magnitude);
+ * multiplicative ⇒ never collapses a component onto the simplex boundary (the
+ * en-masse-Dirichlet failure mode).  Hastings ratio (the simplex-transform
+ * Jacobian, n = #components): `s + (n-2)·[log(1-x_i') - log(1-x_i)]`.  σ is adapted
+ * toward ~0.44 acceptance during burn-in.
+ */
+function makeLogMultiplierSimplexOperator(
+    name: string, slotName: string, sigma0: Real, weight: Real,
 ): Operator {
+    let sigma = sigma0;
     return {
         name,
         constraints: { preserves: [] },
@@ -166,22 +183,31 @@ function makeDirichletSlideOperator(
             if (!slot) {
                 throw new Error(`${name}: slot '${slotName}' not in state.extra`);
             }
-            const cur = slot.value as Real[];
-            const { proposed, logHR } = dirichletRandomWalk(cur, concentration, rng);
+            const x = (slot.value as Real[]).slice();
+            const n = x.length;
+            if (n < 2) return { proposed: state, logHR: -Infinity };   // 1-simplex is fixed at [1]
+            const i = Math.min(n - 1, Math.floor(rng() * n));
+            const xiOld = x[i];
+            const s = sigma * sampleNormal(rng);
+            const xiNew = xiOld * Math.exp(s);
+            if (!(xiNew < 1)) return { proposed: state, logHR: -Infinity };   // out of support → reject
+            const g = (1 - xiNew) / (1 - xiOld);
+            for (let j = 0; j < n; j++) x[j] = j === i ? xiNew : x[j] * g;
             const patched = new Map(state.extra);
-            patched.set(slotName, { kind: 'RealArray', value: proposed });
+            patched.set(slotName, { kind: 'RealArray', value: x });
             return {
                 proposed: { history: state.history, extra: patched },
-                logHR,
+                logHR: s + (n - 2) * (Math.log(1 - xiNew) - Math.log(1 - xiOld)),
             };
         },
+        adapt: (a) => { sigma = clampSigma(sigma * Math.exp(a.acceptanceRate - 0.44)); },
     };
 }
 
 /**
  * Build a `LogTargetTerm` for the GTR substitution model: owns
  * canonical slots `'gtr.exchangeabilities'` and `'gtr.frequencies'`
- * and registers Dirichlet-walk operators on each.  The
+ * and registers single-component log-Gaussian operators on each.  The
  * `tkf92ParamsFromState` reader (in `ts/tkf.ts`) detects the slot
  * pair and folds them into a fresh `DenseRateMatrix` whose entries
  * are `Q[i][j] = exch[(i,j)] · π[j]` for i ≠ j.
@@ -191,6 +217,43 @@ function makeDirichletSlideOperator(
  * pass `freqPriorAlpha = empiricalFreq.map(p => N * p)` where N is the
  * effective sample size.
  */
+/**
+ * Decompose a (reversible) rate matrix into the GTR slot form for SEEDING a
+ * `gtrSubstitutionPrior` (so a `--gtr` chain starts at the model, e.g. LG, not a
+ * uniform Dirichlet draw — substitution rates seeded from sensible values like
+ * every other piece of chain state).  Returns `exchangeabilities` (the symmetric
+ * `S_ij = Q_ij / π_j`, flattened upper-triangle in lexicographic order, RENORMALISED
+ * to a simplex — the spec's exchangeability convention) and `frequencies` (= π).
+ *
+ * The overall scale dropped by the simplex normalisation (the sum Σ_{i<j} S_ij,
+ * ≈ 194 for LG) is absorbed by branch lengths — the RELATIVE rates are preserved
+ * EXACTLY (verified: a GTR Q rebuilt from this matches LG to machine precision up
+ * to the single scale), so the GTR parameterisation reaches LG; this is purely the
+ * starting point, not a reachability constraint.  For a mixture rate matrix the
+ * class-weighted representative dense Q (`getRepresentativeDense`) is decomposed.
+ */
+export function gtrParamsFromRateMatrix(sub: RateMatrix): { exchangeabilities: Real[]; frequencies: Real[] } {
+    const dense = sub.getRepresentativeDense();
+    const k = dense.getSize();
+    const M = dense.getMatrix();
+    const pi = dense.getEqmProbs();
+    const exch: Real[] = [];
+    for (let i = 0; i < k; i++) {
+        for (let j = i + 1; j < k; j++) {
+            // S_ij = Q_ij/π_j (= Q_ji/π_i for a reversible Q); symmetrise to be
+            // robust to a slightly non-reversible input (exact for reversible).
+            const sij = (M.get([i, j]) as Real) / pi[j];
+            const sji = (M.get([j, i]) as Real) / pi[i];
+            exch.push(0.5 * (sij + sji));
+        }
+    }
+    const Z = exch.reduce((a, b) => a + b, 0);
+    if (!(Z > 0)) {
+        throw new Error('gtrParamsFromRateMatrix: non-positive exchangeability sum (degenerate rate matrix)');
+    }
+    return { exchangeabilities: exch.map((e) => e / Z), frequencies: pi.map((p) => p) };
+}
+
 export function gtrSubstitutionPrior(opts: GtrSubstitutionPriorOpts): LogTargetTerm {
     const k = opts.alphabetSize;
     if (!(k >= 2) || !Number.isInteger(k)) {
@@ -217,9 +280,17 @@ export function gtrSubstitutionPrior(opts: GtrSubstitutionPriorOpts): LogTargetT
     for (const a of freqPriorAlpha) {
         if (!(a > 0)) throw new Error(`gtrSubstitutionPrior: freqPriorAlpha entries must be > 0`);
     }
+    if (opts.init) {
+        if (opts.init.exchangeabilities.length !== numExch) {
+            throw new Error(`gtrSubstitutionPrior.init: exchangeabilities must have length k(k-1)/2 = ${numExch} for k=${k}, got ${opts.init.exchangeabilities.length}`);
+        }
+        if (opts.init.frequencies.length !== k) {
+            throw new Error(`gtrSubstitutionPrior.init: frequencies must have length k=${k}, got ${opts.init.frequencies.length}`);
+        }
+    }
 
-    const exchConc = opts.exchOpConcentration ?? 100;
-    const freqConc = opts.freqOpConcentration ?? 100;
+    const exchSigma = opts.exchOpSigma ?? 0.3;
+    const freqSigma = opts.freqOpSigma ?? 0.3;
     const exchWeight = opts.exchOpWeight ?? 1;
     const freqWeight = opts.freqOpWeight ?? 1;
     const normalize = opts.normalize ?? false;
@@ -239,8 +310,10 @@ export function gtrSubstitutionPrior(opts: GtrSubstitutionPriorOpts): LogTargetT
         requiredConstraints: {},
         sampleInitial: (rng) => {
             const m = new Map<string, StateSlot>();
-            m.set('gtr.exchangeabilities', { kind: 'RealArray', value: sampleDirichlet(exchPriorAlpha, rng) });
-            m.set('gtr.frequencies',       { kind: 'RealArray', value: sampleDirichlet(freqPriorAlpha, rng) });
+            // Seed from the model (opts.init) when provided — the chain starts at
+            // e.g. LG and samples around it; else draw from the prior (SBC).
+            m.set('gtr.exchangeabilities', { kind: 'RealArray', value: opts.init ? [...opts.init.exchangeabilities] : sampleDirichlet(exchPriorAlpha, rng) });
+            m.set('gtr.frequencies',       { kind: 'RealArray', value: opts.init ? [...opts.init.frequencies] : sampleDirichlet(freqPriorAlpha, rng) });
             if (normalize) m.set('gtr.normalize', { kind: 'RealArray', value: [1] });
             return m;
         },
@@ -252,8 +325,8 @@ export function gtrSubstitutionPrior(opts: GtrSubstitutionPriorOpts): LogTargetT
                  + logDirichletDensity(freqSlot.value as Real[], freqPriorAlpha);
         },
         operators: [
-            makeDirichletSlideOperator('exchSlide', 'gtr.exchangeabilities', exchConc, exchWeight),
-            makeDirichletSlideOperator('freqSlide', 'gtr.frequencies',       freqConc, freqWeight),
+            makeLogMultiplierSimplexOperator('exchSlide', 'gtr.exchangeabilities', exchSigma, exchWeight),
+            makeLogMultiplierSimplexOperator('freqSlide', 'gtr.frequencies',       freqSigma, freqWeight),
         ],
     };
 }
