@@ -272,7 +272,7 @@ export function gammaIidRateMixture(opts: GammaIidRateMixtureOpts): LogTargetTer
                 patched.set('rates.gammaAlpha', { kind: 'RealArray', value: [newAlpha] });
                 return {
                     proposed: { history: state.history, extra: patched },
-                    // Jacobian of the log transform: q(α'|α)/q(α|α') = α'/α
+                    // Jacobian of the log transform: q(α|α')/q(α'|α) = α'/α
                     // because q is symmetric in log-space and dα'/dα = α'/α.
                     logHR: Math.log(newAlpha / curAlpha),
                 };

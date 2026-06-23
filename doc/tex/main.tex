@@ -3575,8 +3575,25 @@ and $\nseqs=|\leafset|$ is the number of leaves.
 \subsubsection{Priors on parameters}
 \seclabel{paramprior}
 
-Assume $\submat$ is specified.
+By default the substitution rate matrix $\submat$ is a specified input (e.g.\ an
+empirical exchangeability model such as LG).  Optionally $\submat$ is given the
+general time-reversible (GTR) form \cite{Tavare1986} and its parameters resampled,
+as may the among-site rate-heterogeneity parameters of the $+\Gamma$
+\cite{Yang1994} and $+I$ extensions (\secref{subparam}).  Writing $|\alphabet|$ for
+the alphabet size, $\rho$ for the symmetric exchangeabilities (the flattened upper
+triangle $\rho_{ij}$, $i<j$, in lexicographic order) and $\eqm$ for the equilibrium
+frequencies, the substitution-parameter priors are
+\begin{eqnarray*}
+    \rho & \sim & \mbox{Dirichlet}(\mathbf{1}_{|\alphabet|(|\alphabet|-1)/2}) \\
+    \eqm & \sim & \mbox{Dirichlet}(\mathbf{1}_{|\alphabet|}) \\
+    \alpha & \sim & \mbox{Exp}(1) \qquad (+\Gamma\mbox{ shape}) \\
+    p_{\mathrm{inv}} & \sim & \mbox{Beta}(1,1) \qquad (+I\mbox{ invariable fraction})
+\end{eqnarray*}
+with $\submat_{ij} = \rho_{ij}\,\eqm_j$ for $i\neq j$ and $\submat_{ii} =
+-\sum_{j\neq i}\submat_{ij}$.  The unit-simplex constraint on $\rho$ fixes the
+overall scale of $\submat$, which is otherwise confounded with branch length.
 
+The indel parameters are given priors
 \begin{eqnarray*}
     \insrate & \sim & \mbox{Exp}(\treehyper) \\
     \insrate / \delrate & \sim & \uniform(0,1) \\
@@ -3619,6 +3636,46 @@ $\fragext'(1-\fragext') / [\fragext(1-\fragext)]$.
 
 The step sizes $\sigma_\kappa, \sigma_s, \sigma_r$ are adapted to a target
 acceptance rate during burn-in (diminishing adaptation).
+
+\subsubsection{Resampling substitution parameters}
+\seclabel{subparam}
+
+When the substitution model is given the GTR form of \secref{paramprior}, its
+parameters are resampled by Metropolis moves on the natural simplex and scalar
+coordinates shared with the likelihood.  In each move the kernel-side Hastings
+ratio is the product of the proposal ratio below and the target ratio
+$\prob{\history'}/\prob{\history}$ (prior $\times$ likelihood); only the
+substitution likelihood (Felsenstein pruning) is recomputed, the indel pair-HMM
+being unchanged.  The step sizes are adapted to a target acceptance rate during
+burn-in (diminishing adaptation).
+
+\paragraph{Exchangeability and frequency moves.}  Each simplex vector $x$ (either
+$\rho$ or $\eqm$) is updated by a concentration-parameterised Dirichlet random walk
+\cite{LartillotPhilippe2004}: propose $x' \sim \mbox{Dirichlet}(c\,x)$ for a
+concentration $c>0$ (larger $c$ $\Rightarrow$ smaller step), which stays on the
+simplex by construction.  Writing $\mbox{Dir}(\cdot\,;a)$ for the Dirichlet density
+with concentration vector $a$, the proposal is asymmetric and contributes the
+Hastings ratio
+\[
+    \frac{q(x'\!\to x)}{q(x\to x')}
+    = \frac{\mbox{Dir}(x\,;\,c\,x')}{\mbox{Dir}(x'\,;\,c\,x)} ,
+\]
+i.e.\ log-ratio $\log\mbox{Dir}(x\,;c x') - \log\mbox{Dir}(x'\,;c x)$.  The two
+vectors are updated by separate operators.
+
+\paragraph{Rate-heterogeneity shape move ($+\Gamma$).}  With among-site rates drawn
+from a $K$-category median-discretised $\Gamma(\alpha,1/\alpha)$ distribution
+(mean $1$) \cite{Yang1994}, the shape $\alpha$ is updated by a symmetric Gaussian
+random walk in $\log\alpha$: $\log\alpha' = \log\alpha + \sigma_\alpha z$,
+$z\sim\mbox{Normal}(0,1)$.  The Jacobian of the log transform gives the Hastings
+ratio $\alpha'/\alpha$ (log-ratio $\log\alpha' - \log\alpha$).
+
+\paragraph{Invariable-fraction move ($+I$).}  A fraction $p_{\mathrm{inv}}$ of
+columns are invariable (zero-rate class); the column likelihood marginalises over
+the invariable/variable assignment as in the rate mixture.  $p_{\mathrm{inv}}$ is
+updated by a symmetric Gaussian random walk on its logit, $\mbox{logit}\,
+p_{\mathrm{inv}}' = \mbox{logit}\,p_{\mathrm{inv}} + \sigma_I z$, with Jacobian
+$p_{\mathrm{inv}}'(1-p_{\mathrm{inv}}')/[p_{\mathrm{inv}}(1-p_{\mathrm{inv}})]$.
 
 \subsubsection{Tree-scaling move}
 \seclabel{treescale}
