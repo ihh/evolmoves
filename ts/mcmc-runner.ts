@@ -1320,19 +1320,32 @@ function targetConfigFromTerms(terms: LogTargetTerm[]): TargetConfig | undefined
     return fo ? { factorOverrides: fo } : undefined;
 }
 
-/** #145B Stage 4: wrap a {@link PluggableFinalTarget} as a synthetic prior term
- *  that carries its F5.5 likelihood-factor overrides and contributes nothing to
- *  the prior (logProb ≡ 0, no state).  Prepending it to the chain's terms lets
- *  the entire Stage-2 terms-based plumbing realise the pluggable target with no
- *  further threading. */
+/** #157: bind the live chain `extra` into a {@link TargetConfig} so the factor
+ *  overrides can read a target's owned slots when scoring a history.  Returns
+ *  `undefined` unchanged (no override ⇒ nothing to feed); otherwise a shallow
+ *  copy with `boundExtra` set.  The runner calls this per evaluation with the
+ *  extra matching the history being scored (current vs proposed). */
+function bindExtra(
+    cfg: TargetConfig | undefined,
+    extra: Map<string, StateSlot>,
+): TargetConfig | undefined {
+    return cfg === undefined ? undefined : { ...cfg, boundExtra: extra };
+}
+
+/** #145B Stage 4 / #157: wrap a {@link PluggableFinalTarget} as a synthetic prior
+ *  term that carries its F5.5 likelihood-factor overrides AND any owned state +
+ *  operators + prior the target declares (#157).  Prepending it to the chain's
+ *  terms lets the entire Stage-2 terms-based plumbing realise the pluggable
+ *  target — initialise its slots, sum its prior, dispatch its operators — with no
+ *  further threading; the live `extra` reaches the override via `bindExtra`. */
 function finalTargetTerm(ft: PluggableFinalTarget): LogTargetTerm {
     return {
         name: `finalTarget:${ft.name}`,
-        stateSchema: [],
-        operators: [],
-        requiredConstraints: {},
-        logProb: () => 0,                                  // carries no prior, only the override
-        sampleInitial: () => new Map<string, StateSlot>(), // introduces no sampled state
+        stateSchema: ft.stateSchema ?? [],
+        operators: ft.operators ?? [],
+        requiredConstraints: ft.requiredConstraints ?? {},
+        logProb: ft.logProb ?? (() => 0),
+        sampleInitial: ft.sampleInitial ?? (() => new Map<string, StateSlot>()),
         likelihoodFactorOverrides: finalTargetToFactorOverrides(ft),
     };
 }
@@ -1848,7 +1861,10 @@ export async function reattachMTM(
     // lengths; undefined ⇒ engine Mode-1 split/sum (the undated path, unchanged).
     // #145B: this move's target config, derived from its own `terms` param (the
     // reattachMTM dispatch already threads `terms`, so no dispatch-site edits).
-    const reattachTargetConfig = targetConfigFromTerms(terms);
+    // #157: bind `currentExtra` so a target owning extra state reads its slots;
+    // the reattach move never changes owned plugin state, so the same binding is
+    // correct for every candidate/reverse history it scores.
+    const reattachTargetConfig = bindExtra(targetConfigFromTerms(terms), currentExtra);
     const forward = (h: History, ii: Node, ll: Node, nn: Node, llm: Real, lmx: Real,
                      mode2?: { l_mn: Real; l_ik: Real }): Promise<PGAForwardBreakdown> =>
         opts.realign
@@ -2115,7 +2131,10 @@ export async function runMCMC(
     // come implicitly through the chain's extra-state.
     const evalLLCore = async (h: History): Promise<Real> => {
         const params = tkf92ParamsFromState(currentExtra, config.params);
-        return makeTargetLogLikelihood(params, targetConfig)(h);
+        // #157: bind the LIVE `currentExtra` (read fresh each call — it is updated
+        // on accept, incl. just before the post-move `currentLL` refresh) so a
+        // target owning extra state scores `h` against the current owned slots.
+        return makeTargetLogLikelihood(params, bindExtra(targetConfig, currentExtra))(h);
     };
     const evalLL: (h: History) => Promise<Real> = betaPower === 1
         ? evalLLCore
@@ -2593,9 +2612,14 @@ export async function runMCMC(
             // scores its proposal under the changed Q matrix.  Identity
             // fast path when nothing canonical changed.
             const newParams = tkf92ParamsFromState(proposedState.extra, config.params);
+            // #157: bind the PROPOSED extra so an owned-state operator (e.g. a
+            // pluggable target's gap-mixture move) scores its proposal under the
+            // changed slot value the target's override reads — the analogue, for
+            // override-owned state, of deriving `newParams` from the proposed extra.
+            const newTargetConfig = bindExtra(targetConfig, proposedState.extra);
             const newLogLikelihood = newParams === iterParams
-                ? makeTargetLogLikelihood(iterParams, targetConfig)  // same factory either way; cached identity
-                : makeTargetLogLikelihood(newParams, targetConfig);
+                ? makeTargetLogLikelihood(iterParams, newTargetConfig)  // same factory either way; cached identity
+                : makeTargetLogLikelihood(newParams, newTargetConfig);
             const newLL = await (betaPower === 1
                 ? newLogLikelihood(proposedState.history)
                 : betaPower === 0
@@ -2645,15 +2669,18 @@ export async function runMCMC(
                 rng, current, iterParams, config.subtreeExpansionProb, config.bandWidth,
                 priorLogProb,
                 config.proposeEnvCoords, config.logEnvCoordsProposalProb,
-                currentExtra, proposalSeqCap, targetConfig,
+                // #157: alignment moves don't change owned plugin state ⇒ bind the
+                // current extra; the kernel scores current vs proposed history both
+                // at this binding, so the override's owned-state factor cancels right.
+                currentExtra, proposalSeqCap, bindExtra(targetConfig, currentExtra),
             );
         } else if (moveType === 'alignBranch') {
             outcome = await tryAlignBranch(
-                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, targetConfig,
+                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, bindExtra(targetConfig, currentExtra),
             );
         } else if (moveType === 'alignNode') {
             outcome = await tryAlignNode(
-                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, targetConfig,
+                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, bindExtra(targetConfig, currentExtra),
             );
         } else if (moveType === 'alignBranchFull') {
             // Unbanded (full-envelope) Holmes-Bruno: forces Infinity regardless of

@@ -49,7 +49,7 @@ describe('#146 substitution-swap final target', () => {
 
   it('substitutionLogL equals the full swap-model substitution component', async () => {
     const t = makeSubstitutionSwapTarget(Bsub, 'gtrish');
-    const swapSub = await t.substitutionLogL(h, A, new Map());
+    const swapSub = await t.substitutionLogL!(h, A, new Map());
     const fullBsub = makeTKFLogLikelihoodComponents(Bparams)(h).logSub;
     expect(swapSub).toBeCloseTo(fullBsub, 9);
     // sanity: it really is different from the proposal model's substitution
@@ -59,7 +59,7 @@ describe('#146 substitution-swap final target', () => {
 
   it('Σ columnLogProb == substitutionLogL (memo path agrees with wholesale)', async () => {
     const t = makeSubstitutionSwapTarget(Bsub, 'gtrish');
-    const wholesale = await t.substitutionLogL(h, A, new Map());
+    const wholesale = await t.substitutionLogL!(h, A, new Map());
     let perCol = 0;
     for (const col of BuildMSA(h)) perCol += t.columnLogProb!(h, A, col);
     expect(perCol).toBeCloseTo(wholesale, 9);
