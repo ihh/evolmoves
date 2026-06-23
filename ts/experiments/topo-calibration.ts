@@ -220,7 +220,7 @@ const expSample = (rng: () => number) => { let u = rng(); while (u <= 0) u = rng
                 seed: seed * 31 + c, numIterations: iters, params, moveWeights: mw,
                 subtreeExpansionProb: 0.5, bandWidth: Infinity, thinning: 5, burnIn: Math.floor(iters * 0.25),
                 priorTerms,
-                reattachAttach: moveset === 'reattachLik' ? 'likelihood' : 'uniform',
+                reattachAttach: (['reattachLik', 'pgaLik'] as string[]).includes(moveset) ? 'likelihood' : 'uniform',
                 reattachAttachBeta: parseFloat(process.argv[12] ?? '0.1'),
                 pendantTries: parseInt(process.argv[13] ?? '4', 10),  // K; lower = faster DB calibration (same in both arms)
             } as MCMCConfig);
@@ -302,6 +302,11 @@ function movesetWeights(m: string): MCMCMoveWeights {
         // (identical in both arms) mixes branch lengths for the BL marginal.
         case 'reattachUniform': return { reattachMtm: 4, branchSlide: 2 };
         case 'reattachLik': return { reattachMtm: 4, branchSlide: 2 };
+        // SPRA differential pair (validates the #SPRA/SPR-use-likelihood change):
+        // identical weights, differ ONLY in attach policy (uniform vs likelihood)
+        // via `reattachAttach` — isolates the SPRA(K=1) likelihood selection-Hastings.
+        case 'pgaUniform': return { alignSubtree: 0, pruneGraftAlign: 4, pruneGraft: 0, treeScale: 0, branchSlide: 2 };
+        case 'pgaLik': return { alignSubtree: 0, pruneGraftAlign: 4, pruneGraft: 0, treeScale: 0, branchSlide: 2 };
         case 'mix': return { alignSubtree: 0, pruneGraftAlign: 1, pruneGraft: 1, treeScale: 1, branchSlide: 1, nniAlign: 2, nni: 2 };
         case 'mixReplica': return { alignSubtree: 0, pruneGraftAlign: 1, pruneGraft: 1, treeScale: 1, branchSlide: 1, nniAlign: 2, nni: 2 };
         case 'nniAlign':
