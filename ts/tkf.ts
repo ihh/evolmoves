@@ -148,6 +148,10 @@ export const TKF92_SLOT_SPECS = {
         kind: 'RealArray',
         doc: 'Length-1 scalar multiplier on `indel.lambda` and `indel.mu`.  Value `[1]` is the identity.',
     },
+    'indel.rates': {
+        kind: 'RealArray',
+        doc: 'Full TKF92 indel parameters in NATURAL form: `[λ, μ, r]` (insertion rate, deletion rate, fragment-extension probability), length 3.  When present, REPLACES `params.indel` outright (and supersedes any `indel.multiplier`, which is applied first).  Owned by `indelRatesPrior` (LaTeX \\secref{indelparam}); the ratio / rate / fragment-extension moves resample it.',
+    },
     'gtr.exchangeabilities': {
         kind: 'RealArray',
         doc: 'GTR symmetric exchangeability rates, flattened upper-triangular for alphabet size k.  Length k(k-1)/2.  MUST be paired with `gtr.frequencies` — present alone throws.',
@@ -247,6 +251,9 @@ function scaleDenseRateMatrix(baseDense: DenseRateMatrix, scale: Real): DenseRat
  *  - `indel.multiplier` (`[m]`): scale `indel.lambda` and `indel.mu` by `m`.
  *    Skipped when `m == 1` for object-identity preservation.
  *
+ *  - `indel.rates` (`[λ, μ, r]`): REPLACE the indel params with the sampled
+ *    natural triple (owned by `indelRatesPrior`); applied after the multiplier.
+ *
  *  - `gtr.exchangeabilities` + `gtr.frequencies` (both required, paired):
  *    rebuild the substitution rate matrix Q as the GTR form
  *    `Q[i][j] = exch[(i,j)] * pi[j]` for i ≠ j, diagonal by row-sum.
@@ -266,6 +273,15 @@ export function tkf92ParamsFromState(
         if (m !== 1) {
             p = { ...p, indel: { ...p.indel, lambda: p.indel.lambda * m, mu: p.indel.mu * m } };
         }
+    }
+
+    // `indel.rates` REPLACES the indel params outright with the sampled natural
+    // `[λ, μ, r]` (owned by `indelRatesPrior`, \secref{indelparam}).  Applied AFTER
+    // the multiplier so it wins if both are (unusually) set.
+    const iSlot = extra.get('indel.rates');
+    if (iSlot) {
+        const v = iSlot.value as Real[];
+        p = { ...p, indel: { lambda: v[0], mu: v[1], r: v[2] } };
     }
 
     const xchSlot = extra.get('gtr.exchangeabilities');

@@ -3583,6 +3583,43 @@ Assume $\submat$ is specified.
     \fragext & \sim & \uniform(0,1)
 \end{eqnarray*}
 
+\subsubsection{Resampling indel parameters}
+\seclabel{indelparam}
+
+The indel parameters $(\insrate, \delrate, \fragext)$ may be resampled under the
+priors of \secref{paramprior} by three scalar Metropolis moves along the
+decorrelated axes $\kappa = \insrate / \delrate$ (the equilibrium-length ratio),
+the overall indel rate (holding $\kappa$ fixed), and $\fragext$.  Each proposes a
+symmetric Gaussian perturbation of a transformed coordinate and leaves the
+parameter in its natural domain by construction: $\kappa, \fragext \in (0,1)$
+(hence $\insrate < \delrate$) are never violated, so no proposal is rejected for
+leaving support.  Taken over the natural coordinates $(\insrate, \delrate,
+\fragext)$ shared with the likelihood, the prior of \secref{paramprior} carries
+the Jacobian factor $\insrate / \delrate^2$ of the change of variables
+$\insrate / \delrate \mapsto \delrate$, which the kernel includes.  In each move
+the kernel-side Hastings ratio is the product of the listed proposal Jacobian and
+the target ratio $\prob{\history'} / \prob{\history}$ (prior $\times$ likelihood);
+only the indel pair-HMM is recomputed, the substitution likelihood being
+unchanged.
+
+\paragraph{Ratio move.}  Hold $\delrate$ and propose $\mbox{logit}\,\kappa' =
+\mbox{logit}\,\kappa + \sigma_\kappa z$ with $z \sim \mbox{Normal}(0,1)$, setting
+$\insrate' = \kappa' \delrate$.  Symmetric in $\mbox{logit}\,\kappa$, the proposal
+contributes the Jacobian $\kappa'(1-\kappa') / [\kappa(1-\kappa)]$ in the
+$\insrate$ coordinate.
+
+\paragraph{Rate move.}  Sample $\log s \sim \mbox{Normal}(0, \sigma_s^2)$ and
+scale $\insrate' = s\,\insrate$, $\delrate' = s\,\delrate$, preserving $\kappa$.
+As a multiplicative move on the pair $(\insrate, \delrate)$ with $\log s$
+symmetric, the proposal Jacobian is $s^2$ (log contribution $2 \log s$).
+
+\paragraph{Fragment-extension move.}  Propose $\mbox{logit}\,\fragext' =
+\mbox{logit}\,\fragext + \sigma_r z$, $z \sim \mbox{Normal}(0,1)$, with Jacobian
+$\fragext'(1-\fragext') / [\fragext(1-\fragext)]$.
+
+The step sizes $\sigma_\kappa, \sigma_s, \sigma_r$ are adapted to a target
+acceptance rate during burn-in (diminishing adaptation).
+
 \subsubsection{Tree-scaling move}
 \seclabel{treescale}
 
@@ -3635,7 +3672,8 @@ $\prob{\history'} / \prob{\history}$.
 The full MCMC kernel includes
 SPRA, SPR, NNIA, NNI, subtree-realignment
 (with subtrees generated using \samplesubtree), tree-scaling, and branch-sliding components.
-We have not included parameter-sampling moves.
+Substitution-model parameters remain fixed inputs; the optional indel-parameter
+resampling moves are described in \secref{indelparam}.
 
 The kernel hyperparameters include mixture weights over the above components,
 a subtree expansion probability $p$ for \samplesubtree\ (\algoref{samplesubtree}),
