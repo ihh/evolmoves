@@ -18,10 +18,10 @@ import { execSync } from 'child_process';
 import { Alphabet, indexOfResidue } from '../sequence';
 import { History, parseStockholm, historyToStockholm, isValidHistory, suppressDegree2Nodes } from '../history';
 import { extendedObservedAlphabet, decodeResidue, InputTolerance, ExtendedAlphabet } from '../iupac';
-import { TKF92Params, TKF92IndelParams } from '../tkf';
+import { TKF92Params, TKF92IndelParams, tkf92ParamsFromState } from '../tkf';
 import { DenseRateMatrix, denseRateMatrixFromJSON, blockyRateMatrixFromJSON } from '../submat';
 import { MCMCMoveWeights } from '../mcmc-runner';
-import { runMCMC, MCMCConfig } from '../mcmc-runner';
+import { runMCMC, MCMCConfig, buildTargetConfig } from '../mcmc-runner';
 import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../replica-mcmc';
 import { runMultiChainMCMC } from '../multichain-mcmc';
 import { makeTKFLogLikelihood } from '../mcmc';
@@ -43,7 +43,7 @@ import {
     posteriorPredictiveCheck, renderPosteriorPredictiveTSV,
     renderPosteriorPredictiveHTML,
 } from '../postproc/posterior-predictive';
-import { mersenneTwisterRNG } from '../rng';
+import { mersenneTwisterRNG, seededRNG } from '../rng';
 
 // ============================================================
 // Model loading
@@ -608,15 +608,14 @@ async function executeMcmcRun(opts: any): Promise<void> {
             process.stderr.write('Warning: Input history failed validation\n');
         }
 
-        // Compute initial log-likelihood
-        const logLikelihood = makeTKFLogLikelihood(params);
-        const initialLL = await logLikelihood(initialHistory);
+        // Input summary (model-independent).  The initial log-likelihood + the
+        // "Running …" line are printed AFTER the sampling terms are assembled (#164),
+        // so the reported LL is for the FOLDED model the chain actually runs (base
+        // params + the terms' initial sampled state), not the raw base model.
         if (!quiet) {
             const nNodes = GetTreeNodes(initialHistory.tree).size;
             const nBranches = initialHistory.tree.size;
             process.stderr.write(`Input: ${nNodes} nodes, ${nBranches} branches\n`);
-            process.stderr.write(`Initial log-likelihood: ${initialLL.toFixed(4)}\n`);
-            process.stderr.write(`Running ${iterations} MCMC iterations (seed=${seed}, thinning=${thinning})...\n`);
         }
 
         // Set up trace file (synchronous fd; written live during the run via
@@ -771,6 +770,37 @@ async function executeMcmcRun(opts: any): Promise<void> {
             for (const mk of disabledTopo) moveWeights[mk] = 0;
             if (disabledTopo.length > 0) {
                 process.stderr.write(`Mode-2 (time-tree): DISABLED Mode-1 topology moves [${disabledTopo.join(', ')}] — they corrupt the clock-rate state in Mode-2 (they re-topologize without re-keying clockRates). Use the time-valid slides (--weight-timevalid-slide / --weight-timevalid-slide-mtm) for topology in Mode-2.\n`);
+            }
+        }
+
+        // #164: report the initial log-likelihood of the FOLDED model — base params
+        // with the sampling terms' initial state folded in (GTR/+Γ/+I/indel), not the
+        // raw base model (the old `makeTKFLogLikelihood(params)` printed a likelihood
+        // for a model the chain never runs).  Mirrors the runner's startup exactly:
+        // walk each term's `sampleInitial` in registration order with `seededRNG(seed)`
+        // (sampleInitial is the runner's first RNG consumer, so this reproduces its
+        // initial `extra`), fold via `tkf92ParamsFromState`, and evaluate through the
+        // same finalTarget-aware likelihood the runner uses.  Mode-2 uses the prebuilt
+        // `resumeExtra` (its derived branch lengths are likelihood-preserving).
+        {
+            let initExtra: Map<string, any>;
+            if (resumeExtra !== undefined) {
+                initExtra = resumeExtra;
+            } else {
+                const initRng = seededRNG(seed);
+                initExtra = new Map<string, any>();
+                for (const term of priorTerms) {
+                    if (typeof term.sampleInitial !== 'function') continue;
+                    for (const [k, v] of term.sampleInitial(initRng, { history: initialHistory, extra: initExtra })) initExtra.set(k, v);
+                }
+            }
+            const { targetConfig: initTargetConfig } = buildTargetConfig(priorTerms.length > 0 ? priorTerms : undefined, finalTarget);
+            const foldedParams = tkf92ParamsFromState(initExtra, params);
+            const initialLL = await makeTKFLogLikelihood(foldedParams, { ...initTargetConfig, boundExtra: initExtra })(initialHistory);
+            if (!quiet) {
+                const folded = (priorTerms.length > 0 || finalTarget) ? ' (folded model)' : '';
+                process.stderr.write(`Initial log-likelihood: ${initialLL.toFixed(4)}${folded}\n`);
+                process.stderr.write(`Running ${iterations} MCMC iterations (seed=${seed}, thinning=${thinning})...\n`);
             }
         }
 
