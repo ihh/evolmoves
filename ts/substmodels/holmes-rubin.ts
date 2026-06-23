@@ -56,7 +56,7 @@ function symEig(Q: number[][], pi: number[], A: number): Eig {
 }
 
 /** Choose a deterministic root: the lowest-indexed maximum-degree internal node. */
-function chooseRoot(history: History): Node {
+export function chooseRoot(history: History): Node {
   const nodes = [...GetTreeNodes(history.tree)];
   const deg = new Map<Node, number>();
   for (const bk of history.tree) { const [a, b] = parseBranch(bk); deg.set(a, (deg.get(a) ?? 0) + 1); deg.set(b, (deg.get(b) ?? 0) + 1); }

@@ -28,6 +28,7 @@ pub mod envelope;
 pub mod felsenstein;
 pub mod fsa;
 pub mod hmm;
+pub mod holmes_rubin;
 pub mod math;
 pub mod sequence;
 pub mod smide;
