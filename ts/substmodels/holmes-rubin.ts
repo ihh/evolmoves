@@ -1,0 +1,174 @@
+/**
+ * Holmes-Rubin (2002) expectation E-step for the GTR substitution process on a
+ * `History`: posterior-expected substitution counts `N_ij` and dwell times `T_i`
+ * (marginalised over ancestral states), plus the substitution log-likelihood and
+ * the root-state occupancy.  These are the sufficient statistics of the
+ * data-informed block-Gibbs move (`\secref{subparamgibbs}`).
+ *
+ * Method (validated against Monte Carlo in `ts/experiments/diag-hr-*.ts`):
+ *  - symmetrise the reversible generator S = D^½ Q D^-½ = U Λ Uᵀ;
+ *  - per branch, the endpoint-conditioned integral
+ *      I_ij^{ab}(t) = (√(π_i π_b)/√(π_a π_j)) Σ_kl U_ak U_ik U_jl U_bl J^{kl}(t),
+ *      J^{kl}(t) = ∫₀ᵗ e^{λk s} e^{λl(t−s)} ds;
+ *  - marginalise ancestral states by inside-outside; the P_ab(t) factor cancels,
+ *    leaving, in the eigenbasis (Otil_k = Σ_a o(a) U_ak/√π_a, Itil_l = Σ_b in(b) U_bl √π_b),
+ *      T_i = (UGUᵀ)_ii,  N_ij = Q_ij (√π_i/√π_j) (UGUᵀ)_ij,
+ *    where G = Σ_cols Σ_branches J(t)∘(Otil⊗Itil) / Z_col.
+ *
+ * Only leaves carry observations (internal nodes are always marginalised); a valid
+ * MSA column's present nodes form a CONNECTED induced subtree (a residue cannot be
+ * in a child without its parent unless inserted, which roots the subtree), so the
+ * induced subtree is run directly with no branch contraction.  Per-node rescaling
+ * keeps protein-scale histories from underflowing.
+ */
+import * as math from 'mathjs';
+import { History, BuildMSA } from '../history';
+import { ColumnNodes, ColumnResidues } from '../msa';
+import { Node, Children, parseBranch, makeBranchKey, GetTreeNodes } from '../tree';
+import { DenseRateMatrix } from '../submat';
+import { Real } from '../mathutil';
+
+export interface HolmesRubinStats {
+  /** substitution log-likelihood Σ_cols log Z_col */
+  logL: Real;
+  /** posterior-expected i→j substitution counts, summed over columns × branches */
+  Nij: Real[][];
+  /** posterior-expected dwell time in state i, summed over columns × branches */
+  Ti: Real[];
+  /** expected root-state occupancy s_i (Σ_cols P(inducedRoot = i | data)) */
+  rootOcc: Real[];
+}
+
+interface Eig { lam: Real[]; U: Real[][]; sq: Real[]; }
+
+function symEig(Q: number[][], pi: number[], A: number): Eig {
+  const sq = pi.map(Math.sqrt);
+  const S = Array.from({ length: A }, (_, i) => Array.from({ length: A }, (_, j) => sq[i] * Q[i][j] / sq[j]));
+  for (let i = 0; i < A; i++) for (let j = i + 1; j < A; j++) { const m = 0.5 * (S[i][j] + S[j][i]); S[i][j] = m; S[j][i] = m; }
+  const e: any = math.eigs(S).eigenvectors;
+  const lam: number[] = new Array(A); const U: number[][] = Array.from({ length: A }, () => new Array(A).fill(0));
+  for (let k = 0; k < A; k++) {
+    lam[k] = typeof e[k].value === 'number' ? e[k].value : e[k].value.re;
+    const v = Array.isArray(e[k].vector) ? e[k].vector : e[k].vector.toArray();
+    for (let i = 0; i < A; i++) U[i][k] = typeof v[i] === 'number' ? v[i] : v[i].re;
+  }
+  return { lam, U, sq };
+}
+
+/** Choose a deterministic root: the lowest-indexed maximum-degree internal node. */
+function chooseRoot(history: History): Node {
+  const nodes = [...GetTreeNodes(history.tree)];
+  const deg = new Map<Node, number>();
+  for (const bk of history.tree) { const [a, b] = parseBranch(bk); deg.set(a, (deg.get(a) ?? 0) + 1); deg.set(b, (deg.get(b) ?? 0) + 1); }
+  let best = nodes[0], bestDeg = -1;
+  for (const n of nodes) { const d = deg.get(n) ?? 0; if (d > bestDeg || (d === bestDeg && n < best)) { if (d >= 2) { best = n; bestDeg = d; } } }
+  return best;
+}
+
+export function holmesRubinEStep(history: History, sub: DenseRateMatrix): HolmesRubinStats {
+  const A = sub.getSize();
+  const pi = sub.getEqmProbs();
+  const Mq = sub.getMatrix();
+  const Q: number[][] = Array.from({ length: A }, (_, i) => Array.from({ length: A }, (_, j) => Mq.get([i, j]) as number));
+  const { lam, U, sq } = symEig(Q, pi, A);
+
+  // root + global parent map
+  const root = chooseRoot(history);
+  const childrenOf = new Map<Node, Node[]>();
+  const parentOf = new Map<Node, Node>();
+  { const seen = new Set<Node>([root]); const stack = [root];
+    while (stack.length) { const n = stack.pop()!; const kids = Children(n, history.tree, root); childrenOf.set(n, kids); for (const c of kids) if (!seen.has(c)) { seen.add(c); parentOf.set(c, n); stack.push(c); } } }
+
+  // per-branch P(t) and J(t), keyed by child node (branch parent→child)
+  const Pb = new Map<Node, number[][]>(); const Jb = new Map<Node, number[][]>();
+  const branchLen = (c: Node): number => history.branchLength.get(makeBranchKey(parentOf.get(c)!, c))!;
+  for (const c of parentOf.keys()) {
+    const t = branchLen(c);
+    Pb.set(c, Array.from({ length: A }, (_, a) => Array.from({ length: A }, (_, b) => { let s = 0; for (let k = 0; k < A; k++) s += U[a][k] * U[b][k] * Math.exp(lam[k] * t); return Math.sqrt(pi[b] / pi[a]) * s; })));
+    Jb.set(c, Array.from({ length: A }, (_, k) => Array.from({ length: A }, (_, l) => Math.abs(lam[k] - lam[l]) < 1e-9 ? t * Math.exp(lam[k] * t) : (Math.exp(lam[k] * t) - Math.exp(lam[l] * t)) / (lam[k] - lam[l]))));
+  }
+
+  const Gtot: number[][] = Array.from({ length: A }, () => new Array(A).fill(0));
+  const rootOcc = new Array(A).fill(0);
+  let logL = 0;
+
+  const msa = BuildMSA(history);
+  for (const col of msa) {
+    const present = ColumnNodes(col);
+    if (present.size === 0) continue;
+    const residues = ColumnResidues(col, history.seqs);   // leaves only
+    // induced parent/children within present nodes; induced root = present node
+    // whose global parent is absent (or is the global root).
+    const indChildren = new Map<Node, Node[]>(); let indRoot: Node | undefined;
+    for (const n of present) {
+      const p = parentOf.get(n);
+      if (p === undefined || !present.has(p)) indRoot = (indRoot === undefined || n < indRoot) ? n : indRoot;
+      else indChildren.set(p, [...(indChildren.get(p) ?? []), n]);
+    }
+    if (indRoot === undefined) continue;
+    // postorder of the induced subtree
+    const post: Node[] = []; const stack: [Node, boolean][] = [[indRoot, false]];
+    while (stack.length) { const [n, done] = stack.pop()!; if (done) { post.push(n); continue; } stack.push([n, true]); for (const c of (indChildren.get(n) ?? [])) stack.push([c, false]); }
+
+    // inside (scaled to sum 1 per node; track log-scale)
+    const inV = new Map<Node, number[]>(); const logScaleIn = new Map<Node, number>();
+    const isLeaf = (n: Node) => (indChildren.get(n)?.length ?? 0) === 0;
+    for (const n of post) {
+      let v: number[];
+      if (isLeaf(n)) {
+        const r = residues.get(n);
+        v = (r === undefined || r < 0 || r >= A) ? new Array(A).fill(1) : Array.from({ length: A }, (_, a) => a === r ? 1 : 0);
+      } else {
+        v = new Array(A).fill(1);
+        for (const c of indChildren.get(n)!) { const P = Pb.get(c)!, ic = inV.get(c)!; for (let a = 0; a < A; a++) { let s = 0; for (let b = 0; b < A; b++) s += P[a][b] * ic[b]; v[a] *= s; } }
+      }
+      let sum = 0; for (let a = 0; a < A; a++) sum += v[a];
+      let ls = 0; if (sum > 0) { for (let a = 0; a < A; a++) v[a] /= sum; ls = Math.log(sum); }
+      let childScale = 0; for (const c of (indChildren.get(n) ?? [])) childScale += logScaleIn.get(c)!;
+      inV.set(n, v); logScaleIn.set(n, ls + childScale);
+    }
+    let zRoot = 0; for (let a = 0; a < A; a++) zRoot += pi[a] * inV.get(indRoot)![a];
+    const logZ = Math.log(zRoot) + logScaleIn.get(indRoot)!;
+    logL += logZ;
+    for (let a = 0; a < A; a++) rootOcc[a] += pi[a] * inV.get(indRoot)![a] / zRoot;
+
+    // outside (scaled). outVroot = π; outInto_c(a) = outV[parent](a) Π_{siblings} msg_s(a).
+    const outV = new Map<Node, number[]>(); const logScaleOut = new Map<Node, number>();
+    const outInto = new Map<Node, number[]>(); const logScaleInto = new Map<Node, number>();
+    outV.set(indRoot, [...pi]); logScaleOut.set(indRoot, 0);
+    // msg_c(a) = Σ_b P_c(a,b) inV[c](b)  (scaled inside, so msg carries logScaleIn[c]); built per parent below
+    const msg = new Map<Node, number[]>();
+    const preo = [...post].reverse();
+    for (const n of preo) {
+      const kids = indChildren.get(n) ?? [];
+      for (const c of kids) { const P = Pb.get(c)!, ic = inV.get(c)!; msg.set(c, Array.from({ length: A }, (_, a) => { let s = 0; for (let b = 0; b < A; b++) s += P[a][b] * ic[b]; return s; })); }
+      for (const c of kids) {
+        const ov = outV.get(n)!; let oi = ov.map((x, a) => x * kids.filter(s => s !== c).reduce((p, s) => p * msg.get(s)![a], 1));
+        let sib = 0; for (const s of kids) if (s !== c) sib += logScaleIn.get(s)!;
+        // rescale outInto
+        let sum = 0; for (let a = 0; a < A; a++) sum += oi[a]; let ls = 0; if (sum > 0) { oi = oi.map(x => x / sum); ls = Math.log(sum); }
+        outInto.set(c, oi); logScaleInto.set(c, logScaleOut.get(n)! + sib + ls);
+        // outV[c](b) = Σ_a outInto_c(a) P_c(a,b)
+        const P = Pb.get(c)!; let ovc = Array.from({ length: A }, (_, b) => { let s = 0; for (let a = 0; a < A; a++) s += oi[a] * P[a][b]; return s; });
+        let sum2 = 0; for (let b = 0; b < A; b++) sum2 += ovc[b]; let ls2 = 0; if (sum2 > 0) { ovc = ovc.map(x => x / sum2); ls2 = Math.log(sum2); }
+        outV.set(c, ovc); logScaleOut.set(c, logScaleInto.get(c)! + ls2);
+      }
+    }
+
+    // eigenbasis accumulation over induced branches (all child nodes with an outside message)
+    for (const c of outInto.keys()) {
+      const o = outInto.get(c)!, inn = inV.get(c)!;
+      const w = Math.exp(logScaleInto.get(c)! + logScaleIn.get(c)! - logZ);   // (outInto·inV/Z) scale factor
+      const Ot = new Array(A).fill(0), It = new Array(A).fill(0);
+      for (let k = 0; k < A; k++) { let so = 0, si = 0; for (let a = 0; a < A; a++) { so += o[a] * U[a][k] / sq[a]; si += inn[a] * U[a][k] * sq[a]; } Ot[k] = so; It[k] = si; }
+      const J = Jb.get(c)!;
+      for (let k = 0; k < A; k++) for (let l = 0; l < A; l++) Gtot[k][l] += J[k][l] * Ot[k] * It[l] * w;
+    }
+  }
+
+  // back-transform
+  const VGV = Array.from({ length: A }, (_, i) => Array.from({ length: A }, (_, j) => { let s = 0; for (let k = 0; k < A; k++) for (let l = 0; l < A; l++) s += U[i][k] * U[j][l] * Gtot[k][l]; return s; }));
+  const Ti = Array.from({ length: A }, (_, i) => VGV[i][i]);
+  const Nij = Array.from({ length: A }, (_, i) => Array.from({ length: A }, (_, j) => i === j ? 0 : (Q[i][j] * (sq[i] / sq[j]) * VGV[i][j])));
+  return { logL, Nij, Ti, rootOcc };
+}
