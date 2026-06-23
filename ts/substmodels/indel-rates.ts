@@ -35,6 +35,13 @@ export interface IndelRatesPriorOpts {
      *  indel params).  When omitted, `sampleInitial` draws from the prior (the SBC
      *  use-case).  μ > λ is required (else the prior is −∞). */
     init?: { lambda: Real; mu: Real; r: Real };
+    /** Support of the κ=λ/μ prior, `[lo, hi] ⊆ (0,1)`.  Default `[0, 1]` — the
+     *  spec's U(0,1).  NOTE the spec prior has INFINITE-mean equilibrium length
+     *  (E[L]=∫κ/(1−κ)dκ diverges as κ→1), so SIMULATING from it can ask for a
+     *  near-infinite sequence; clip `hi` (e.g. `[0, 0.9]` ⇒ E[L] ≤ 9) when drawing
+     *  truth from the prior (SBC).  On real data the likelihood pins κ, so the
+     *  default is fine. */
+    kappaRange?: [Real, Real];
     /** Initial log-space slide widths (adapted during burn-in).  Defaults 0.3. */
     kappaSigma?: Real;
     rateSigma?: Real;
@@ -68,10 +75,17 @@ export function indelRatesPrior(opts: IndelRatesPriorOpts = {}): LogTargetTerm {
     const wRate = opts.rateWeight ?? 1;
     const wR = opts.rWeight ?? 1;
 
+    const [kLo, kHi] = opts.kappaRange ?? [0, 1];
+    if (!(kLo >= 0 && kHi <= 1 && kLo < kHi)) {
+        throw new Error(`indelRatesPrior: kappaRange must be [lo,hi] with 0≤lo<hi≤1, got [${kLo},${kHi}]`);
+    }
+    const logKNorm = Math.log(kHi - kLo);   // U(kLo,kHi) density = 1/(kHi−kLo); 0 for [0,1]
+
     /** Prior log-density in stored (λ,μ,r) coords (incl. the λ/μ² Jacobian). */
     const logPrior = (lam: Real, mu: Real, r: Real): Real => {
-        if (!(lam > 0 && mu > 0 && lam < mu && r > 0 && r < 1)) return -Infinity;
-        return Math.log(h) - h * lam + Math.log(lam) - 2 * Math.log(mu);
+        const kappa = mu > 0 ? lam / mu : -1;
+        if (!(lam > 0 && mu > 0 && kappa > kLo && kappa < kHi && r > 0 && r < 1)) return -Infinity;
+        return Math.log(h) - h * lam + Math.log(lam) - 2 * Math.log(mu) - logKNorm;
     };
 
     const read = (state: ChainState): [Real, Real, Real] => {
@@ -146,9 +160,9 @@ export function indelRatesPrior(opts: IndelRatesPriorOpts = {}): LogTargetTerm {
                 ({ lambda: lam, mu, r } = opts.init);
                 if (!(lam < mu)) throw new Error(`indelRatesPrior.init: need λ < μ, got λ=${lam} μ=${mu}`);
             } else {
-                // Spec prior: λ ~ Exp(h), κ=λ/μ ~ U(0,1) ⇒ μ = λ/κ > λ, r ~ U(0,1).
+                // Prior: λ ~ Exp(h), κ=λ/μ ~ U(kLo,kHi) ⇒ μ = λ/κ > λ, r ~ U(0,1).
                 lam = -Math.log(Math.max(1e-300, rng())) / h;
-                mu = lam / Math.max(1e-300, rng());
+                mu = lam / (kLo + (kHi - kLo) * rng());
                 r = rng();
             }
             const m = new Map<string, StateSlot>();
