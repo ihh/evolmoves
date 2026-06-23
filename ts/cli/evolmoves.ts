@@ -391,6 +391,11 @@ program.command('mcmc', { isDefault: true })
     .option('--weight-gtr-freq <w>', 'Selection weight of the GTR frequencies Dirichlet operator', '1')
     .option('--weight-gamma-alpha <w>', 'Selection weight of the +Γ alphaSlide operator', '1')
     .option('--weight-invariable-pinv <w>', 'Selection weight of the +I pInvSlide operator', '1')
+    .option('--sample-indel', 'Resample the TKF92 indel parameters (λ, μ, r) under the priors of \\secref{indelparam}: three Metropolis moves — ratio (κ=λ/μ, holding μ), overall rate (scale λ,μ together preserving κ), and fragment-extension r. Starts from the model\'s configured (λ,μ,r).')
+    .option('--weight-indel-kappa <w>', 'Selection weight of the indel ratio (κ=λ/μ) resampling move (with --sample-indel)', '1')
+    .option('--weight-indel-rate <w>', 'Selection weight of the indel overall-rate (joint λ,μ scale) move (with --sample-indel)', '1')
+    .option('--weight-indel-r <w>', 'Selection weight of the indel fragment-extension (r) move (with --sample-indel)', '1')
+    .option('--indel-rate-prior-mean <m>', 'Mean of the Exp prior on λ for --sample-indel (rate h = 1/mean). Default = the model\'s configured λ.')
 
     // Display
     .option('-q, --quiet', 'Suppress progress output')
@@ -598,6 +603,22 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 pInvOpWeight: parseFloat(opts.weightInvariablePinv),
             }));
             if (!quiet) process.stderr.write(`Registered +I invariable-sites class.\n`);
+        }
+        if (opts.sampleIndel) {
+            const { indelRatesPrior } = await import('../substmodels/indel-rates');
+            const priorMean = opts.indelRatePriorMean ? parseFloat(opts.indelRatePriorMean) : params.indel.lambda;
+            if (!(priorMean > 0)) {
+                process.stderr.write(`Error: --indel-rate-prior-mean must be > 0\n`);
+                process.exit(1);
+            }
+            priorTerms.push(indelRatesPrior({
+                lambdaPriorRate: 1 / priorMean,
+                init: { lambda: params.indel.lambda, mu: params.indel.mu, r: params.indel.r },
+                kappaWeight: parseFloat(opts.weightIndelKappa),
+                rateWeight: parseFloat(opts.weightIndelRate),
+                rWeight: parseFloat(opts.weightIndelR),
+            }));
+            if (!quiet) process.stderr.write(`Registered indel-parameter resampling (λ,μ,r); Exp(λ) prior mean ${priorMean.toFixed(4)}.\n`);
         }
         if (opts.blPriorRate !== undefined) {
             const rate = parseFloat(opts.blPriorRate);
