@@ -249,7 +249,7 @@ function readGitSha(): string | null {
     }
 }
 
-function writeManifest(
+export function writeManifest(
     manifestPath: string,
     opts: Record<string, unknown>,
     inputs: RunManifest['inputs'],
@@ -268,7 +268,23 @@ function writeManifest(
     fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
 }
 
-function readManifest(manifestPath: string): RunManifest {
+/** #159: the camelCase option attribute-names registered on the `mcmc` command
+ *  (plus any program-level globals) — the single source of truth for "what a
+ *  manifest may contain".  Because `rerun` replays `manifest.options` through the
+ *  SAME `executeMcmcRun` handler as `mcmc`, a flag is automatically valid in both
+ *  the moment it is registered; this set lets {@link readManifest} REJECT a key
+ *  the CLI doesn't understand (a renamed/removed option, or a hand-authored
+ *  typo), instead of commander silently applying the default.  Computed at call
+ *  time — `program` is fully built by the time a manifest is ever read. */
+export function validMcmcOptionKeys(): Set<string> {
+    const keys = new Set<string>();
+    for (const o of program.options) keys.add(o.attributeName());
+    const cmd = program.commands.find((c) => c.name() === 'mcmc');
+    if (cmd) for (const o of cmd.options) keys.add(o.attributeName());
+    return keys;
+}
+
+export function readManifest(manifestPath: string): RunManifest {
     if (!fs.existsSync(manifestPath)) {
         throw new Error(`Manifest not found: ${manifestPath}`);
     }
@@ -284,6 +300,18 @@ function readManifest(manifestPath: string): RunManifest {
             `Manifest at ${manifestPath} has command='${parsed.command}', only 'mcmc' supported`,
         );
     }
+    // #159: reject option keys the `mcmc` command does not register, so a stale /
+    // hand-authored manifest can't silently no-op a misspelled flag.
+    const opts = (parsed.options ?? {}) as Record<string, unknown>;
+    const valid = validMcmcOptionKeys();
+    const unknown = Object.keys(opts).filter((k) => !valid.has(k));
+    if (unknown.length > 0) {
+        throw new Error(
+            `Manifest at ${manifestPath} has option key(s) not registered on the \`mcmc\` ` +
+            `command: ${unknown.join(', ')}.  Renamed/removed option, or a hand-authored typo?  ` +
+            `Valid keys: ${[...valid].sort().join(', ')}.`,
+        );
+    }
     return parsed as RunManifest;
 }
 
@@ -291,7 +319,7 @@ function readManifest(manifestPath: string): RunManifest {
 // Main
 // ============================================================
 
-const program = new Command();
+export const program = new Command();
 
 program
     .name('evolmoves')
@@ -1925,4 +1953,12 @@ program.command('marginal-likelihood')
         process.exitCode = 0;
     });
 
-program.parse(process.argv);
+// #159: only parse argv when this file IS the entry script, NOT when imported
+// (e.g. by the drift-guard test, which enumerates `program`'s options).  Keyed on
+// `process.argv[1]` (the run script) rather than an env var, so it stays correct
+// for a CLI subprocess SPAWNED by a test (which inherits JEST_WORKER_ID but runs
+// `tsx ts/cli/evolmoves.ts …`, so argv[1] is this file).
+const _entry = process.argv[1] ?? '';
+if (/[\\/]evolmoves\.(ts|js|mjs|cjs)$/.test(_entry) || _entry.endsWith('evolmoves')) {
+    program.parse(process.argv);
+}
