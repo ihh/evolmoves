@@ -815,6 +815,59 @@ export function distinctAlignmentCount(samples: History[]): number {
     return keys.size;
 }
 
+/** Cheap windowed alignment + topology trace-ESS for the #71-mixed adapter's
+ *  bottleneck group multiplier.  Returns trace-ESS values IDENTICAL to
+ *  {@link alignmentTraceESS} / {@link topologyTraceESS} (same per-pair distances,
+ *  same {@link distanceTraceESS} estimator) — but each history's structure
+ *  SIGNATURE is precomputed ONCE, O(W) `BuildMSA`/`historySplits`, instead of
+ *  rebuilt inside every one of the O(W·maxLag) pairwise distance evaluations the
+ *  naive path pays (measured ≈ 8 s/call on a 200-window at protein scale, which
+ *  dominated the mixed-objective run wall-time).  Each distance over signatures is
+ *  then a set symmetric-difference: the alignment metric matches
+ *  {@link alignmentDistance} exactly (per-leaf-pair `"a,b:posA,posB"` keys keep
+ *  the global Jaccard ratio decomposed per pair) and the topology metric matches
+ *  the Robinson–Foulds split symmetric difference.
+ *
+ *  Each ESS is `+Infinity` when its quantity is FROZEN in the window (≤1 distinct
+ *  signature — a strong-mode topology OR a static/ungapped alignment), so the
+ *  caller's `1/ESS` bottleneck weight is 0 there (don't chase an immovable mode). */
+export function windowedStructureESS(
+    win: History[],
+    opts?: { maxLag?: number; cap?: number },
+): { alignESS: number; topoESS: number } {
+    if (win.length < 8) return { alignESS: Infinity, topoESS: Infinity };
+    const topoSig: Set<string>[] = win.map(historySplits);
+    const alnSig: Set<string>[] = win.map((h) => {
+        const msa = BuildMSA(h);
+        const leaves = Array.from(h.seqs.keys()).sort((a, b) => a - b);
+        const s = new Set<string>();
+        for (let i = 0; i < leaves.length; i++)
+            for (let j = i + 1; j < leaves.length; j++)
+                for (const p of extractAlignedPairs(msa, leaves[i], leaves[j]))
+                    s.add(`${leaves[i]},${leaves[j]}:${p}`);
+        return s;
+    });
+    const distinct = (sigs: Set<string>[]) => {
+        const keys = new Set<string>();
+        for (const s of sigs) keys.add(Array.from(s).sort().join(';'));
+        return keys.size;
+    };
+    const inter = (a: Set<string>, b: Set<string>) => {
+        const [small, big] = a.size <= b.size ? [a, b] : [b, a];
+        let c = 0; for (const x of small) if (big.has(x)) c++; return c;
+    };
+    // Jaccard symmetric difference (== alignmentDistance) and RF split symdiff.
+    const alnDist = (a: Set<string>, b: Set<string>) => {
+        const it = inter(a, b); const uni = a.size + b.size - it;
+        return uni === 0 ? 0 : (uni - it) / uni;
+    };
+    const topoDist = (a: Set<string>, b: Set<string>) => a.size + b.size - 2 * inter(a, b);
+    return {
+        alignESS: distinct(alnSig) <= 1 ? Infinity : distanceTraceESS(alnSig, alnDist, opts),
+        topoESS: distinct(topoSig) <= 1 ? Infinity : distanceTraceESS(topoSig, topoDist, opts),
+    };
+}
+
 /** Mixed alignment+topology trace ESS for a hands-free stop that is robust to
  *  EITHER quantity being frozen (a strong-mode topology, or an ungapped/static
  *  alignment): the MIN of the per-quantity trace ESSs, taken ONLY over the

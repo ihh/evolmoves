@@ -31,7 +31,7 @@ import { branchLengthsStateSlot, validateTreeStateMode, validateCalibrationManda
     nodeTimesFromState, clockRatesFromState, rootFromState, nodeTimesStateSlot, clockRatesStateSlot } from './tree-state';
 import { timeValidEdges, TimeValidEdge } from './timetree/topology';
 import { lognormalLogDensity } from './timetree/clocks';
-import { lugsailESS, vatsKnudsonRHat, autoBurnIn, alignmentTraceESS, topologyTraceESS, distinctTopologyCount, mixedTraceESS, robinsonFouldsDistance } from './diagnostics';
+import { lugsailESS, vatsKnudsonRHat, autoBurnIn, alignmentTraceESS, topologyTraceESS, distinctTopologyCount, windowedStructureESS, mixedTraceESS, robinsonFouldsDistance } from './diagnostics';
 
 /** Move types that can change the tree topology (RF-jump is attributed to these). */
 const TOPOLOGY_MOVES: ReadonlySet<string> = new Set([
@@ -682,6 +682,54 @@ export type MoveType =
  *
  *  @returns true iff at least one weight was changed (the step actually adapted).
  */
+/** #71-mixed: combine per-move ALIGNMENT-ESJD (the windowed log-target jump², the
+ *  alignment-dominated signal the base adapter uses) and TOPOLOGY-ESJD (windowed
+ *  RF jump²) into one per-move utility that pushes whichever quantity is LAGGING —
+ *  so topology movers (low log-target ESJD, but the only thing that samples trees)
+ *  are no longer starved.
+ *
+ *  Per move, `u_m = aˆ_m / alignESS + tˆ_m / topoESS`, where `aˆ_m`/`tˆ_m` are the
+ *  move's SHARE of the run's CUMULATIVE total alignment / topology jumping (each
+ *  normalised to its own total, so the differing units — log-target jump² vs
+ *  RF² — cancel), and the `1/ESS` factor is the BOTTLENECK weight measured over a
+ *  RECENT window.  This separation is deliberate: WHICH moves are productive is a
+ *  slow, stable quantity (cumulative shares — and a topology mover's RF² is so
+ *  sparse, ~0-or-1 accept per window, that a per-window share collapses it to the
+ *  floor on every quiet window), while HOW MUCH each group is lagging is a fast,
+ *  responsive quantity (windowed ESS).  The `1/ESS` factor is the BOTTLENECK
+ *  weight: the group currently mixing slowest (lowest effective sample size) gets
+ *  the larger multiplier, so effort flows to the bottleneck even when its per-move
+ *  jumps are unproductive (rare topology accepts).  Share-only (`alignESS =
+ *  topoESS = 1`) would be dominated by the single highest-ESJD alignment move; the
+ *  `1/ESS` tilt is what lets a slow-but-important topology mover out-score it.
+ *
+ *  FROZEN-robust both ways: a frozen quantity has total jumping ≈ 0 (shares → 0)
+ *  AND — pass `topoESS = +Infinity` for a single-topology window — a `1/∞ = 0`
+ *  multiplier, so no weight is wasted where nothing moves (a strong-mode topology
+ *  OR an ungapped alignment), with no special case.  Returned as a synthetic
+ *  `esjd_m = u_m · prop_m` so the existing {@link reweightMovesByESJD} (which
+ *  divides by `prop`) reconstructs `mean_m = u_m` — reusing its validated
+ *  diminishing-adaptation step verbatim. */
+export function mixedAdaptScores(
+    active: MoveType[],
+    alignEsjd: Map<MoveType, number>,
+    topoEsjd: Map<MoveType, number>,
+    prop: Map<MoveType, number>,
+    alignESS = 1,
+    topoESS = 1,
+): Map<MoveType, number> {
+    let sumA = 0, sumT = 0;
+    for (const m of active) { sumA += alignEsjd.get(m) ?? 0; sumT += topoEsjd.get(m) ?? 0; }
+    const invA = 1 / Math.max(alignESS, 1), invT = 1 / Math.max(topoESS, 1);
+    const out = new Map<MoveType, number>();
+    for (const m of active) {
+        const aShare = sumA > 0 ? (alignEsjd.get(m) ?? 0) / sumA : 0;
+        const tShare = sumT > 0 ? (topoEsjd.get(m) ?? 0) / sumT : 0;
+        out.set(m, (aShare * invA + tShare * invT) * (prop.get(m) ?? 0));  // ÷prop in reweight ⇒ mean = u_m
+    }
+    return out;
+}
+
 export function reweightMovesByESJD(
     active: MoveType[],
     cur: Map<MoveType, number>,
@@ -864,6 +912,15 @@ export interface MCMCConfig {
      *  Default false ⇒ bit-identical to legacy chains.  The final weights
      *  are returned in `MCMCResult.finalMoveWeights`. */
     adaptMoveWeights?: boolean;
+    /** #71-mixed — what `adaptMoveWeights` optimises.  `'esjd'` (default, legacy)
+     *  re-weights toward the largest squared jump in LOG-TARGET, which is
+     *  alignment-dominated and starves the topology movers.  `'mixed'` re-weights
+     *  toward a SHARE-balanced combination of alignment-ESJD (log-target jump²) and
+     *  topology-ESJD (RF jump²), giving each quantity equal say — the right
+     *  objective when sampling TREES matters, and robust to either being frozen
+     *  (a frozen quantity contributes 0, so weight isn't wasted where nothing
+     *  moves).  See {@link mixedAdaptScores}. */
+    moveWeightAdaptObjective?: 'esjd' | 'mixed';
     /** #71 — iterations between move-weight re-tunings.  Default 200. */
     moveWeightAdaptInterval?: Integer;
     /** #71 — initial diminishing-adaptation gain `gain0` for move-weight
@@ -2329,6 +2386,19 @@ export async function runMCMC(
     // reset every `mwAdaptInterval` iters so each re-tune sees the recent regime.
     const mwEsjd = new Map<MoveType, number>(mwActive.map((m) => [m, 0]));
     const mwProp = new Map<MoveType, number>(mwActive.map((m) => [m, 0]));
+    // #71-mixed: parallel windowed accumulator of per-move topology jumps (Σ RF²),
+    // so the re-tune can credit topology movers (which the alignment-dominated
+    // log-target ESJD starves).  Inert (never read) unless objective === 'mixed'.
+    const mwObjective = config.moveWeightAdaptObjective ?? 'esjd';
+    const mwRf2 = new Map<MoveType, number>(mwActive.map((m) => [m, 0]));
+    // #71-mixed: bounded ring buffer of recent chain states, used ONLY by the
+    // mixed adapter to estimate the windowed alignment/topology trace-ESS that
+    // sets the bottleneck group multiplier (1/ESS).  Independent of
+    // `recordSampledHistories` (so the adapter works even when the caller does
+    // not store the full trace) and bounded so memory is O(W), not O(iters).
+    // Empty/untouched unless objective === 'mixed'.
+    const MW_HIST_WINDOW = 200;
+    const mwHistWindow: History[] = [];
     // Seedable so a multi-block chain (replica exchange) keeps the gain decaying
     // across blocks instead of resetting it every block (see `moveWeightAdaptCount0`).
     let mwAdaptCount = config.moveWeightAdaptCount0 ?? 0;
@@ -2783,6 +2853,12 @@ export async function runMCMC(
                 const _mo = moveObs.get(moveType)!;
                 _mo.sumRfJump += rf;
                 if (rf > 0) _mo.topoChanges += 1;
+                // #71-mixed: windowed per-move topology ESJD (RF jump²) for the
+                // mixed adapter (reuses the RF just computed; alignment moves never
+                // enter this block ⇒ contribute 0, exactly the desired attribution).
+                if (adaptMoveWeights && mwObjective === 'mixed' && mwRf2.has(moveType)) {
+                    mwRf2.set(moveType, mwRf2.get(moveType)! + rf * rf);
+                }
             }
             current = outcome.h_prime;
             // F5.5 Stage 2: adopt the term-hook's patched extra-state, IF the
@@ -2835,6 +2911,17 @@ export async function runMCMC(
         }
         result.logLikelihoods.push(currentLL);
         result.logPriors.push(currentPrior);
+
+        // #71-mixed: feed the bottleneck-ESS ring buffer every iteration (last
+        // MW_HIST_WINDOW chain states, accepted-or-not).  Using consecutive
+        // states — not thinned ones — is intentional: the windowed align-vs-topo
+        // ESS RATIO that sets the group multiplier is what matters, and an
+        // unthinned window captures the accept-rate gap directly (a near-frozen
+        // topology shows few distinct states ⇒ low ESS ⇒ more topology budget).
+        if (adaptMoveWeights && mwObjective === 'mixed') {
+            mwHistWindow.push(current);
+            if (mwHistWindow.length > MW_HIST_WINDOW) mwHistWindow.shift();
+        }
 
         if (recordPerIter) {
             result.perIterMoveType!.push(moveType);
@@ -2979,7 +3066,23 @@ export async function runMCMC(
         // neutral proposal step but are validated only under burn-in freeze).
         if (adaptMoveWeights && (iter + 1) % mwAdaptInterval === 0) {
             const gain = mwGain0 / (1 + 0.1 * mwAdaptCount);
-            const changed = reweightMovesByESJD(mwActive, mwCur, mwEsjd, mwProp, mwActiveTotal, gain);
+            // #71-mixed: feed the share-combined alignment+topology utility instead
+            // of the alignment-dominated log-target ESJD, so topology movers keep a
+            // fair share of weight; otherwise the base ESJD signal.  The bottleneck
+            // group multiplier is the windowed trace-ESS of each quantity, with the
+            // frozen case (≤1 distinct value in the window — a strong-mode topology
+            // OR an ungapped alignment) mapped to +Infinity ⇒ 1/ESS = 0 ⇒ that
+            // group correctly gets no extra budget (don't chase an immovable mode).
+            let adaptScores: Map<MoveType, number> = mwEsjd;
+            if (mwObjective === 'mixed') {
+                // Cheap precomputed-signature trace-ESS (identical values to
+                // alignment/topologyTraceESS but O(W) MSA builds, not O(W·maxLag)
+                // — the naive path cost ~8 s/call at protein scale).  Frozen
+                // quantity ⇒ +Infinity ⇒ 1/ESS = 0 inside mixedAdaptScores.
+                const { alignESS, topoESS } = windowedStructureESS(mwHistWindow, { maxLag: 60 });
+                adaptScores = mixedAdaptScores(mwActive, mwEsjd, mwRf2, mwProp, alignESS, topoESS);
+            }
+            const changed = reweightMovesByESJD(mwActive, mwCur, adaptScores, mwProp, mwActiveTotal, gain);
             if (changed) {
                 mwAdaptCount++;
                 // Write the retuned weights back to the closure scalars
@@ -3003,8 +3106,18 @@ export async function runMCMC(
                 wTVS = mwCur.get('timeValidSlide') ?? wTVS;                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTS + wBS + wSB + wSN + wSNA + wSPM + wTVSM + wTVS + wTermOps;
             }
             // Reset the window every interval (even on a dead/zero window) so
-            // stale counts don't leak into the next regime.
-            for (const m of mwActive) { mwEsjd.set(m, 0); mwProp.set(m, 0); }
+            // stale counts don't leak into the next regime.  EXCEPTION: the
+            // mixed objective keeps mwEsjd/mwRf2/mwProp CUMULATIVE — the per-move
+            // productivity SHARE (which moves jump alignment vs topology) is a
+            // slow, stable quantity, and a topology mover's RF² is so sparse
+            // (~0-or-1 accept per window) that resetting collapses its share to
+            // the floor on every quiet window.  Responsiveness comes from the
+            // windowed bottleneck ESS instead (recomputed above each interval),
+            // not from re-windowing the shares.  mwProp cancels in mixedAdaptScores
+            // (score = u·prop, reweight ÷prop), so leaving it cumulative is inert.
+            if (mwObjective !== 'mixed') {
+                for (const m of mwActive) { mwEsjd.set(m, 0); mwProp.set(m, 0); mwRf2.set(m, 0); }
+            }
         }
 
         // Periodic snapshot (#150).
