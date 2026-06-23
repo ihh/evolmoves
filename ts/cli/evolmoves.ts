@@ -364,6 +364,7 @@ program.command('mcmc', { isDefault: true })
     .option('--adapt-weights', 'Auto-tune the move-mix weights during the run: periodically re-weight the built-in moves toward those producing the largest expected squared jump in log-target (ESJD), via diminishing adaptation (stays ergodic, no freeze). Only moves with a positive --weight-* are adapted; an ergodicity floor keeps each ≥10% of its equal share. Works with or without --replica.')
     .option('--adapt-weights-interval <n>', 'Iterations between move-weight re-tunings (with --adapt-weights)', '200')
     .option('--adapt-weights-gain <g>', 'Initial diminishing-adaptation gain for move-weight re-tuning (with --adapt-weights)', '0.4')
+    .option('--adapt-objective <obj>', 'With --adapt-weights: "esjd" (default — re-weight toward the largest squared jump in log-target, which is alignment-dominated and starves topology moves) or "mixed" (share-balance alignment-ESJD and topology RF-jump² so the tree movers keep a fair share — the right objective when sampling TREES matters; robust if alignment OR topology is frozen).', 'esjd')
 
     // Algorithm parameters
     .option('--expansion-prob <p>', 'Subtree expansion probability for SampleSubtree', '0.5')
@@ -465,6 +466,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
         const adaptMoveWeights = !!opts.adaptWeights;
         const moveWeightAdaptInterval = parseInt(opts.adaptWeightsInterval, 10);
         const moveWeightAdaptGain = parseFloat(opts.adaptWeightsGain);
+        const moveWeightAdaptObjective: 'esjd' | 'mixed' = opts.adaptObjective === 'mixed' ? 'mixed' : 'esjd';
 
         // Validate
         if (!fs.existsSync(inputPath)) {
@@ -707,6 +709,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             reattachAttach: opts.reattachAttach === 'uniform' ? 'uniform' : 'likelihood',
             reattachAttachBeta: parseFloat(opts.reattachAttachBeta),
             adaptMoveWeights,
+            moveWeightAdaptObjective,
             moveWeightAdaptInterval,
             moveWeightAdaptGain,
             subtreeExpansionProb: expansionProb,

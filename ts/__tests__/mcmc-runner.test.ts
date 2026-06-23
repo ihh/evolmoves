@@ -1,7 +1,7 @@
 /**
  * Tests for the configurable MCMC kernel runner.
  */
-import { runMCMC, MCMCConfig, MCMCMoveWeights } from '../mcmc-runner';
+import { runMCMC, MCMCConfig, MCMCMoveWeights, MoveType, mixedAdaptScores } from '../mcmc-runner';
 import { TreeScaling, BranchSliding } from '../mcmc';
 import { getForwardMemoryBudget, setForwardMemoryBudget } from '../wasm/smide-wasm';
 import { parseTreeAndMSA, isValidHistory } from '../history';
@@ -560,5 +560,72 @@ describe('hands-free (autopilot) mode', () => {
         expect(last.essMetric).toBe('mixed');
         expect(Number.isFinite(last.essAlignment)).toBe(true);    // both quantities measured for the mix
         expect(Number.isFinite(last.essTopology)).toBe(true);
+    });
+});
+
+describe('#71-mixed: mixed-objective adaptive move weighting', () => {
+    it('mixedAdaptScores share-balances alignment + topology ESJD (lifts starved topology movers)', () => {
+        const active: MoveType[] = ['alignSubtree', 'nni', 'pruneGraft'];
+        const prop = new Map<MoveType, number>([['alignSubtree', 100], ['nni', 100], ['pruneGraft', 100]]);
+        // alignSubtree: big alignment jump, NO topology. nni/pruneGraft: small
+        // alignment but they're the topology movers (big RF jumps).
+        const alignE = new Map<MoveType, number>([['alignSubtree', 90], ['nni', 5], ['pruneGraft', 5]]);
+        const topoE = new Map<MoveType, number>([['alignSubtree', 0], ['nni', 6], ['pruneGraft', 4]]);
+        const out = mixedAdaptScores(active, alignE, topoE, prop);
+        const mean = (m: MoveType) => out.get(m)! / prop.get(m)!;   // reweight divides by prop ⇒ u_m
+        expect(mean('alignSubtree')).toBeCloseTo(0.90 + 0.0, 6);    // aShare 90/100, tShare 0
+        expect(mean('nni')).toBeCloseTo(0.05 + 0.6, 6);            // aShare 5/100, tShare 6/10
+        expect(mean('pruneGraft')).toBeCloseTo(0.05 + 0.4, 6);     // aShare 5/100, tShare 4/10
+        // Under the base ESJD objective nni's score is its align ESJD alone (0.05),
+        // starved; the mixed objective lifts it to 0.65 via its topology share.
+        expect(mean('nni')).toBeGreaterThan(mean('alignSubtree') * 0.5);
+
+        // Frozen topology (all topo ESJD 0) ⇒ tShare 0 ⇒ reduces to alignment shares.
+        const frozen = new Map<MoveType, number>([['alignSubtree', 0], ['nni', 0], ['pruneGraft', 0]]);
+        const out2 = mixedAdaptScores(active, alignE, frozen, prop);
+        expect(out2.get('alignSubtree')! / 100).toBeCloseTo(0.9, 6);
+        expect(out2.get('nni')! / 100).toBeCloseTo(0.05, 6);
+    });
+
+    it('bottleneck ESS tilt lets a lagging-topology mover OUT-score the dominant alignment mover', () => {
+        // SAME productivity shares as above (alignSubtree has by far the biggest
+        // raw ESJD), but now alignment is mixing well (aESS=30) while topology
+        // lags (tESS=3).  The 1/ESS bottleneck weight must invert the ranking:
+        // the topology movers should out-score the alignment hog.
+        const active: MoveType[] = ['alignSubtree', 'nni', 'pruneGraft'];
+        const prop = new Map<MoveType, number>([['alignSubtree', 100], ['nni', 100], ['pruneGraft', 100]]);
+        const alignE = new Map<MoveType, number>([['alignSubtree', 90], ['nni', 5], ['pruneGraft', 5]]);
+        const topoE = new Map<MoveType, number>([['alignSubtree', 0], ['nni', 6], ['pruneGraft', 4]]);
+        const mean = (out: Map<MoveType, number>, m: MoveType) => out.get(m)! / prop.get(m)!;
+
+        const lag = mixedAdaptScores(active, alignE, topoE, prop, /*aESS*/ 30, /*tESS*/ 3);
+        // u = aShare/30 + tShare/3.
+        expect(mean(lag, 'alignSubtree')).toBeCloseTo(0.9 / 30 + 0, 6);          // 0.0300
+        expect(mean(lag, 'nni')).toBeCloseTo(0.05 / 30 + 0.6 / 3, 6);            // 0.2017
+        expect(mean(lag, 'pruneGraft')).toBeCloseTo(0.05 / 30 + 0.4 / 3, 6);     // 0.1350
+        expect(mean(lag, 'nni')).toBeGreaterThan(mean(lag, 'alignSubtree'));     // topology wins the budget
+        expect(mean(lag, 'pruneGraft')).toBeGreaterThan(mean(lag, 'alignSubtree'));
+
+        // Symmetric: when ALIGNMENT is the bottleneck (aESS=3) and topology mixes
+        // fine (tESS=30), the alignment mover reclaims the budget.
+        const lag2 = mixedAdaptScores(active, alignE, topoE, prop, /*aESS*/ 3, /*tESS*/ 30);
+        expect(mean(lag2, 'alignSubtree')).toBeGreaterThan(mean(lag2, 'nni'));
+        expect(mean(lag2, 'alignSubtree')).toBeGreaterThan(mean(lag2, 'pruneGraft'));
+
+        // Frozen topology (tESS=Infinity, strong mode): 1/∞ = 0 ⇒ NO topology
+        // budget even though topology "lags" — don't chase an immovable mode.
+        const lag3 = mixedAdaptScores(active, alignE, topoE, prop, /*aESS*/ 30, /*tESS*/ Infinity);
+        expect(mean(lag3, 'alignSubtree')).toBeGreaterThan(mean(lag3, 'nni'));
+        expect(mean(lag3, 'nni')).toBeCloseTo(0.05 / 30, 6);                     // align share only
+    });
+
+    it('adaptMoveWeights with objective=mixed runs end-to-end and returns adapted weights', async () => {
+        const config = makeConfig({
+            numIterations: 80, thinning: 1,
+            adaptMoveWeights: true, moveWeightAdaptObjective: 'mixed', moveWeightAdaptInterval: 20,
+        });
+        const result = await runMCMC(makeTestHistory(), config);
+        expect(result.finalMoveWeights).toBeDefined();
+        expect(result.finalMoveWeights!.size).toBeGreaterThan(0);
     });
 });

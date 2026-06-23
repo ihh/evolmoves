@@ -22,6 +22,7 @@ import {
     distinctAlignmentCount,
     alignmentTraceESS,
     mixedTraceESS,
+    windowedStructureESS,
 } from '../diagnostics';
 import { parseTreeAndMSA, History } from '../history';
 import { Tree, makeBranchKey, parseBranch } from '../tree';
@@ -551,5 +552,29 @@ describe('topology-trace ESS degeneracy guard', () => {
         expect(distinctTopologyCount(tf)).toBe(2);            // topology varies (name-based)
         expect(distinctAlignmentCount(tf)).toBe(1);           // id-equal homology ⇒ "frozen"
         expect(mixedTraceESS(tf)).toBe(topologyTraceESS(tf)); // min over {topology} only
+    });
+
+    it('windowedStructureESS returns the SAME trace-ESS as the slow path, frozen→Infinity', () => {
+        // A non-periodic pattern so the trace-ESS is exercised beyond the
+        // degenerate alternating break-immediately path.
+        const pat = [0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 1, 0, 1, 1, 0, 0, 1, 0, 1];
+        // alignment varies (h2a/h2b), topology frozen (2-leaf) ⇒ alignESS matches
+        // alignmentTraceESS exactly; topoESS is Infinity.
+        const aw: History[] = pat.map((b) => (b ? h2b : h2a));
+        const we1 = windowedStructureESS(aw);
+        expect(we1.alignESS).toBeCloseTo(alignmentTraceESS(aw), 10);
+        expect(we1.topoESS).toBe(Infinity);
+        // topology varies (hAB/hAC), alignment frozen by node-id ⇒ topoESS matches
+        // topologyTraceESS exactly; alignESS is Infinity.
+        const tw: History[] = pat.map((b) => (b ? hAC : hAB));
+        const we2 = windowedStructureESS(tw);
+        expect(we2.topoESS).toBeCloseTo(topologyTraceESS(tw), 10);
+        expect(we2.alignESS).toBe(Infinity);
+        // both frozen ⇒ both Infinity (1/ESS = 0 ⇒ neither group chased).
+        const we3 = windowedStructureESS(Array(20).fill(hAB));
+        expect(we3.alignESS).toBe(Infinity);
+        expect(we3.topoESS).toBe(Infinity);
+        // too-short window ⇒ both Infinity (no signal yet).
+        expect(windowedStructureESS([h2a, h2b]).alignESS).toBe(Infinity);
     });
 });
