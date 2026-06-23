@@ -59,29 +59,44 @@ explicit.
 
 ---
 
-## 0bis. Progress as of 2026-06-11
+## 0bis. Progress as of 2026-06-23
 
 The §0 "Where we start" snapshot above is dated; the table below is the
-audited current state per a code+memory pass on 2026-06-11.  Status
-codes: ✓ done, ~ partial, ✗ not started.
+audited current state per a code+memory pass on 2026-06-23 (refreshed from the
+2026-06-11 audit).  Status codes: ✓ done, ~ partial, ✗ not started.
 
-**Headline shipments since the 2026-06-10 audit:**
-- F5.5 extensions A–G (seven plugin-framework hooks): all landed (commits
-  `ca74f2a` + `122f947`).  See `doc/plugin-author-guide.md`.
-- F3.2 Phase 1 migration: branch lengths via canonical `'tree.branchLengths'`
-  slot + factory + extraPatch flow (commits `611ebfd` → `125df75`).  All
-  operators migrated; attachment-point logic factored out; bit-identicality
-  regression test pins post-migration trajectory.  See
-  `doc/migration-playbook.md`.
-- F1.6 foundational: per-leaf annotation registry + validator + sidecar
-  TSV loader (commit `9058462`).
-- F2.5b: LaTeX Appendix B (`\secref{tkfdp}`) is the definitive TKF-DP spec;
-  marginalised over per-column class assignments.
-- F3.6 roadmap: phylogeography (Lemey discrete CTMC + MASCO structured
-  coalescent with skyline-N_e).
-- F6.1 GUI: decision resolved — EvolPlans (web-based manifest dashboard).
+**Headline shipments since the 2026-06-11 audit:**
+- **F3 time-trees + relaxed clock — the whole core landed.** Mode-2 time-tree
+  representation (node times, clock rates, derived branch lengths
+  `B_n = rate·duration`), coalescent tree prior, strict + UCLN relaxed clocks,
+  the rate–time calibration mandate, and DB-validated time-valid subtree-slide
+  moves (single + MTM).  F3 increments 1–6.  The blanket "F3 ✗" below is updated.
+- **F2.1 GTR (DNA + protein).** Exchangeability + frequency sampling, SEEDED from
+  the model's reversible Q (`gtrParamsFromRateMatrix`), via single-component
+  log-Gaussian simplex moves (DB-validated; replaced an en-masse Dirichlet RW that
+  was boundary-unstable on LG).  **Unit-expected-rate normalization is now the
+  DEFAULT (#163):** the exchangeability simplex otherwise pins Q to rate ≈0.005, so
+  the LG seed ran 194× too slow (−1488 nats) and the chain sagged — normalizing
+  makes the seed reproduce LG bit-faithfully (Δ logL=0) and is DB-neutral.  Escape
+  hatch `--no-gtr-normalize`.  LaTeX `\secref{paramprior},\secref{subparam}`.
+- **F2.4 +Γ / +I.** Discretized-Γ rate mixture (`--gamma K`, Yang 1994) +
+  invariable-sites (`--invariable`) as `BlockyRateMatrix` mixtures; α / p_inv sampled.
+  +I uses the **MrBayes convention** (variable classes rescaled by `1/(1−p_inv)`,
+  overall mean rate 1 for all p_inv; #163).
+- **Indel-parameter sampling (λ, μ, r).** Three Metropolis moves, SBC-validated
+  (`\secref{indelparam}`; `ts/substmodels/indel-rates.ts`).
+- **Pluggable final-target, generalised (#157).** Independent substitution/indel
+  override + target-owned state/operators + live `extra` threading; works
+  single-chain AND on the replica swap criterion (per-rung extra, #160).  Reference
+  plugin `ts/geometric-gap-target.ts` (mixture-of-geometrics gap model).
+- **F5.10 caches (core) shipped.** Content-addressable column-result cache +
+  two-level `paramsHash`→length branch-exponential cache (relabel-invariant) +
+  `TabulatedRateMatrix` time-grid tabulator — make per-rate / per-class +Γ/+I column
+  lookups cheap.  (Full cross-history tree-hash layer still to come.)
+- **CLI ↔ manifest drift guard** + read-validation (#159): every flag reruns
+  faithfully through one shared `executeMcmcRun` handler.
 
-Test count: 725 → 740 (15 new F1.6 tests).
+Test count: 740 → 1030 fast tests (111 suites green).
 
 | Phase | Sub-item | Status | Evidence |
 |---|---|---|---|
@@ -102,16 +117,16 @@ Test count: 725 → 740 (15 new F1.6 tests).
 | F1.4 | Topology-trace ESS | ✓ | `topologyTraceESS`, `distanceTraceESS`. |
 | F1.4 | Hands-free ("autopilot") mode: ESS-target auto-stop + live diagnostics + recommended thinning | ✓ | `mcmc --auto` / `--target-ess`: runner `targetESS`/`essCheckIntervalSamples`/`onDiagnostic`/`stoppedReason` (`mcmc-runner.ts`); CLI streams live `[autopilot]` ESS/R̂ reports and prints a final mixing report (Geyer+lugsail ESS, alignment/topology-trace ESS, slowest per-param ESS, per-move acceptance, empirical decorrelation factor = recommended thinning). See `doc/plans/hands-free-and-tolerant-input.md`. |
 | F1.5 | TKF92 oracle harness + 4-leaf SBC | ✓ | bl-saturation closure 2026-06-04; mixing resolved — alignment via the odds-emission fix (`findings/alignment-mixing-conclusion.md`), topology via NNI (`findings/m3-topology-mixing.md`). |
-| F1.5 | GTR oracle case | ✗ | No `*gtr*` fixture; depends on F2.1. |
-| F2.1 | GTR for DNA (Dirichlet exchange + freq ops) | ✗ | `DenseRateMatrix` supports non-uniform π; no GTR parameter-sampling moves. |
+| F1.5 | GTR oracle case | ~ | F2.1 GTR term now exists + is DB-validated (move) and round-trip-exact (seed); a dedicated `*gtr*` oracle fixture + SBC over (ρ, π) is still TODO (low power on protein — 190 exch weakly identified per family; natural on DNA's 6 exch). |
+| F2.1 | GTR for DNA + protein (exch/freq sampling) | ✓ | `ts/substmodels/gtr.ts`: `gtrSubstitutionPrior` — single-component log-Gaussian moves on the exchangeability + frequency simplices (`\secref{subparam}`, DB-validated against a skewed Dirichlet), SEEDED from the model's reversible Q via `gtrParamsFromRateMatrix`. **Unit-expected-rate normalization is now the DEFAULT (#163, was opt-in #158): the exchangeability simplex pins the assembled Q=ρ·π to rate ≈1/binom(\|A\|,2)≈0.005, so without normalization the LG seed ran 194× too slow (−1488 nats) and the chain drifted downhill (the "sagging-likelihood" bug). Normalizing to unit rate makes the seed reproduce LG bit-faithfully (Δ logL=0.0000) and carries scale in branch lengths (MrBayes/BEAST convention); DB-neutral (deterministic map inside the target, no Jacobian).** CLI `--gtr` (+ `--no-gtr-normalize` escape hatch); `loadModel` rescales a non-unit-rate single-matrix input. `substmodels-gtr.test.ts` (round-trips a unit-rate seed exactly). |
 | F2.2 | Protein matrices (LG, JTT, WAG, Dayhoff, mtREV24, HIVb, HIVw) | ✓ | `ts/io/protein-matrices.ts` + `applyEmpiricalFrequencies` for `+F` variants. |
-| F2.3 | Codon models (M0/M1a/M2a/branch-site) | ✗ | — |
-| F2.4 | +Γ rate categories, +I | ✗ | Per-rate-category Felsenstein columns benefit ~K× from F5.10's column cache. |
+| F2.3 | Codon models (M0/M1a/M2a/branch-site) | ✗ | **Design (Ian, 2026-06-23): tokenize, don't parse ORFs.** Treat a codon sequence as an ordinary sequence of tokens where ONE alphabet token spans >1 character (e.g. `AUG`→one token) — NOT by finding reading frames in the algorithm, nor by making TKF92 emit triplet fragments. The kernel stays sequence-of-tokens; only the **alphabet machinery** is upgraded so a token maps to a multi-character string. **Requirement: an alphabet must form a prefix code** (no token is a prefix of another) so the character→token parse is unique — validate on construction and **throw** if violated (fixed-length codon alphabets satisfy this trivially; the check guards variable-length / mixed custom alphabets). The codon rate matrix (61×61 sense codons, ω=dN/dS) then drops into the existing GTR/+Γ/+I + Felsenstein machinery; ω is a parametric substitution param sampled like the others (normalize to unit rate per #163). Ties to F5.9 (frame-preserving indels) only if indels must respect codon boundaries — by default they don't (tokens are atomic). |
+| F2.4 | +Γ rate categories, +I | ✓ | `ts/substmodels/gamma.ts` (`gammaIidRateMixture`, `--gamma K`, Yang 1994 median-discretised Γ) + `ts/substmodels/invariable.ts` (`invariableSitesPrior`, `--invariable`), both as `BlockyRateMatrix` mixtures (per-block `O(C·A²)`); α / p_inv sampled (log-RW / logit-RW). Per-rate-category column scoring uses F5.10's column cache. `substmodels-{gamma,invariable}.test.ts`. |
 | F2.5 | CAT (PhyloBayes-style) | ✗ | Per-(class, column) Felsenstein needs F5.10's column cache to make DP reassignment moves O(1) per column. |
-| F2.5b | Dirichlet-process column clustering (incl. coevolution) | ✗ | New item — user has prior work in `~/tkfdp` to port.  Architecturally a `LogTargetTerm` over per-column class assignments + per-class params; the proposal kernels (split, merge, swap) all require F5.10's per-(class, column) likelihood cache to be tractable.  Captures observed coevolution between columns via shared class assignments. |
+| F2.5b | Dirichlet-process column clustering (incl. coevolution) | ~ | LaTeX spec LANDED (`\secref{tkfdp}` Appendix B = definitive cap-2 TKF-DP spec, marginalised over per-column class assignments); IMPLEMENTATION PENDING (plan `doc/plans/f25b-dp-column-clustering.md`, no code yet).  User has prior work in `~/tkfdp` to port.  Architecturally a `LogTargetTerm` over per-column class assignments + per-class params; the proposal kernels (split, merge, swap) all require F5.10's per-(class, column) likelihood cache to be tractable.  Captures observed coevolution between columns via shared class assignments. |
 | F2.6 | Partitioned models | ✗ | — |
 | F2.7 | ModelFinder-style sweep | ✗ | — |
-| F3 | Time-trees, relaxed clock, FBD/Yule/birth-death, calibration, tip-dating | ✗ | No `treepriors/`, `clock/`, `calibration.ts`, `timetree.ts`. |
+| F3 | Time-trees, relaxed clock, tree priors, calibration, tip-dating | ~ | CORE SHIPPED (F3 increments 1–6, #104–#111, all DB-validated): Mode-2 time-tree (node times, clock rates, derived branch lengths `B_n=rate·dur`), coalescent tree prior, strict + UCLN relaxed clocks, rate–time calibration mandate, time-valid subtree-slide moves (single + MTM, gibbsSPR-in-Mode-2). REMAINING: Yule / birth-death / FBD tree priors (only coalescent), full calibration-node + monophyly constraints (F3.3 — only the mandate exists), tip-dating (F3.5). |
 | F3.6 | Phylogeography (Lemey discrete CTMC + MASCO structured coalescent) | ✗ | New item — added 2026-06-11.  (a) trait CTMC fits F5.5 framework + extensions A–G without new hooks; (b) MASCO requires F3.2 time-trees / Extension H.  Both need `History.leafAnnotations?` (per-leaf static input data, ~30 LOC).  Tree-prior factor override via Extension C with new factor name `'tree-prior'` to enforce single-ownership against Yule/BD/FBD.  MASCO sampled state: tree + per-deme $N_e^{(k)}$ (constant) or $N_e^{(k)}(t)$ (skyline, $K \times T$ scalars in a flat `RealArray` slot) + $K \times K$ migration matrix $M$.  Lineage deme states marginalised in the ODE (point of the approximation).  Ancestral states for diagnostics emitted by post-hoc stochastic mapping in `ts/postproc/`. |
 | F4.1 | MCC tree (TreeAnnotator-equivalent) | ✓ | `ts/postproc/mcc.ts` (`maximumCladeCredibility`, `mccToNewick` with BEAST `[&prob=…]`); `postproc-mcc.test.ts`. |
 | F4.2 | Consensus MSA with per-column reliability | ✓ | `ts/consensus.ts` is a DAG-MEA decoder (Herman, Novák, Lyngsø, Szabó, Miklós & Hein 2015, *BMC Bioinformatics* 16:108, DOI 10.1186/s12859-015-0516-1) generalising the pairwise MEA decoder of Holmes & Durbin (1998, *J Comput Biol* 5(3): 493–504, DOI 10.1089/cmb.1998.5.493). Plus `ts/fsa/*` = full FSA-style pipeline (BioNJ + Fitch + pair-FB + AMAP + derivatives). |
@@ -143,28 +158,27 @@ Test count: 725 → 740 (15 new F1.6 tests).
 | F5.5 | Plugin author guide (one-page A–G reference) | ✓ | `doc/plugin-author-guide.md` (2026-06-11). |
 | F1.6 | Per-leaf annotation data plumbing (foundational subset) | ~ | Foundational landed 2026-06-11 (`9058462`): `History.leafAnnotations` field + `LEAF_ANNOTATION_SPECS` registry + `validateLeafAnnotations` + `loadLeafAnnotationsTSV` + `mergeLeafAnnotations`.  Deferred to plugin consumers: CLI flag wiring, Stockholm `#=GS` parser, Newick `[&kind=…]`, BEAST XML `<attr/>`/`<date/>`, manifest schema extension. |
 | F3.2 Phase 1 | Branch-length migration to canonical slot | ✓ | Landed 2026-06-11 (`611ebfd` → `125df75`, 4 commits).  Canonical `'tree.branchLengths'` slot via `branchLengthsFromState` factory; all operators (TS/BS/PG/PGA/NNI/NNIAlign/AS/AB/AN) write via `proposedExtra`; attachment-point logic factored.  Bit-identicality regression test (`branch-length-migration-bit-identical`) pins post-migration trajectory.  See `doc/migration-playbook.md` for the four-stage template (reusable for F2.6 seqLen migration). |
-| F3.2 Phase 2 | Time-tree representation (Mode 2) | ✗ | Deferred to alongside F3.1 tree priors + F3.4 relaxed clock.  `branchLengthsFromState` factory extension point + state-aware `proposeAttachmentPoint` seam are both in place. |
+| F3.2 Phase 2 | Time-tree representation (Mode 2) | ✓ | Shipped via the F3 core (increments 1–6, #104–#111, all DB-validated).  `ts/tree-state.ts`: canonical slots `nodeTimes` / `clockRates` / `root`, `deriveBranchLengths` (`B_n = rate·duration`), `isTimeTreeMode` / `validateTreeStateMode`, calibration mandate (`validateCalibrationMandate`).  Mode-2 operators (node-height, times-scaling, up-down, clock-rate slide/swap, time-valid subtree-slide single + MTM) in `mcmc-runner.ts`.  See `f3-timetree-build`. |
 | F6.1 | EvolPlans web dashboard (v1 → v2 → v3 tiered) | ✗ | Decision resolved 2026-06-11.  Three-tier roadmap: v1 BEAUti-faithful config-builder (~2000 LOC, M-tier); v2 in-browser launcher + live dashboard via WASM (+500 LOC, S-tier); v3 checkpoint-edit-resume (+1000 LOC, M-tier — marquee feature, no competing Bayesian phylo tool offers it).  Proposal: `doc/plans/evolplans-dashboard.md`.  Depends on F1.6 manifest schema extension + ≥3 plugin descriptors for v1; v2 needs F5.2 WASM engine (already shipped); v3 leverages F1.3 snapshot/resume + F5.5 extension F adaptation hook (both shipped). |
-| F5.6 | Adaptive operator scaling (Atchadé-Roberts-Rosenthal) | ~ | Replica-swap targets 0.234 already adopted; per-operator step-size adaptation not generalised. |
+| F5.6 | Adaptive operator scaling (Atchadé-Roberts-Rosenthal) | ~ | Replica-swap targets 0.234; AND the F5.5 ext-F `Operator.adapt({acceptanceRate,iter,isBurnIn})` hook (called every 100 iters during burn-in) now drives diminishing-adaptation step-size tuning for every parameter-move slide toward target acceptance ~0.44 — GTR exch/freq, indel κ/rate/r, +Γ α, +I p_inv all self-tune. Remaining: the built-in continuous moves (treeScale, branchSlide) don't yet route through the hook. |
 | F5.7 | Auto-tune operator weights | ✓ | M3 PB-12 screen complete (F-std/F-hard/F-big); production config = alignBranchFull workhorse + NNI default-on, band irrelevant, treeScale small-tree-only (`findings/m3-alignbranchfull-screen.md`). |
 | F5.8 | IUPAC ambiguity + missing data | ✓ | **All three tiers** (`ts/iupac.ts`): degenerate codes (R/Y/N, B/Z/X, …) decode to multi-one-hot leaf observations via the shared `buildObservationMap` (felsenstein.ts) — exact marginalisation. The WASM (`rust/src/{felsenstein,wasm_api}.rs` obs→augmented CSR table) and WGSL (host-side leaf-init) Felsenstein kernels consume the same table, so all tiers agree: full suite bit-identical for canonical residues; `felsenstein-degenerate.test.ts` pins TS == marginal, `_diag_wasm_degenerate_parity.test.ts` pins WASM ≡ TS (root PSWM + LL). Tolerant FASTA/Stockholm parse (uppercase, `-/./~` gaps, `--strict-input` to reject vs lenient-wildcard); degenerate residues round-trip on output; fixes the `-∞` initial LL on raw BAliBASE. WGSL ≡ WASM confirmed on GPU (`run-felsenstein-prod-parity.ts` injects degenerate residues; 2× RTX 2080 Ti). See `doc/plans/hands-free-and-tolerant-input.md`. |
 | F5.9 | Codon-aware frame-preserving indels | ✗ | Ties to F2.3. |
-| F5.10 | Content-addressable column + tree cache | ✗ | User-specified 2026-06-10.  Two column hash families (coordinates + data, gaps by omission) + tree hash with canonical 1,2,3 node IDs.  Unblocks efficient F2.4/F2.5/F2.5b (per-rate / per-class column lookups); speeds up alignments with repeated columns (conserved sites, gap-flap boundaries); enables porting `~/tkfdp` DP-clustering work. |
+| F5.10 | Content-addressable column + tree cache | ~ | Core shipped (#62/#63): two-level `paramsHash(Q)`→length **branch-exponential cache** and `paramsHash`→canonical-column-descriptor **column-result cache** (coordinates + data, gaps by omission), plus the `TabulatedRateMatrix` time-grid tabulator (`tkf.ts`, opt-in `--tabulate-time-grid`).  These already back F2.4 per-rate-category column scoring.  Remaining: the full content-addressable **tree** hash (canonical 1,2,3 node IDs) as a first-class cross-history memo layer, and using it to port the `~/tkfdp` DP-clustering work (F2.5b). |
 | F6 | GUI / docs / validation campaigns | ✗ | — |
 
-**Roll-up.**  Shipped: F1.1, F1.2, F1.4, F4.1, F4.2, F4.3, F4.6 runner-side, F5.1 SMIDE, F5.2 SMIDE + Felsenstein, F2.2 (protein); plus the F5.5 plugin architecture stubbed.  In progress: F5.7 (M3 screen).  Highest-leverage residual NEXT items, ranked by leverage-per-PM:
+**Roll-up (refreshed 2026-06-23).**  Shipped since the original audit: all of F1 (NEXUS/BEAST/Newick-meta IO, Tracer/TreeAnnotator/BAli-Phy/MrBayes writers, manifest+`rerun`, the full F1.4 diagnostics + autopilot, F1.5 oracle/SBC, F1.6 leaf-annotation foundation); the **entire F5.5 plugin framework** (Stages 1/2/2B/3a + extensions A–G + author guide); **F2.1 GTR** (DNA+protein, exch/freq sampling, unit-rate-normalized #163), **F2.4 +Γ/+I**, and **indel λ/μ/r sampling** — i.e. λ, μ, r, ρ, π, α, p_inv are all now resampleable; **F3 time-trees + relaxed clock core** (Mode-2, coalescent, strict/UCLN, calibration mandate, time-valid moves); **F4.1 MCC, F4.2 consensus-MSA, F4.3 posterior-predictive, F4.4 stepping-stone, F4.6 checkpoint/resume**; **F5.1/F5.2 GPU+WASM kernels, F5.8 IUPAC, F5.10 caches (core)**, the pluggable-final-target infra (#157), and the CLI↔manifest drift guard (#159).
 
-1. **Wire the F5.5 `onHistoryProposed` hook into the runner** — the architecture is paid for and the injection point is already marked in `mcmc.ts:1273`.  Unblocks F3.4 relaxed clock as the first non-trivial user; closes the F5.5 contract before any external plugin author touches it.
-2. ~~**F4.4 stepping-stone marginal-likelihood estimator**~~ — SHIPPED 2026-06-10 in `ts/posterior/stepping-stone.ts` (estimator + bootstrap SE + β-power runner + driver + 16 tests).  Generalised stepping-stone (Fan 2011) and CLI surface are the residual sub-items.
-3. ~~**F1.3 `manifest.json` + `evolmoves rerun`**~~ — SHIPPED 2026-06-10.  `--manifest <file>` on `mcmc` writes a `RunManifest`; new `rerun` subcommand dispatches verbatim with bit-identical Stockholm + trace TSV.  `--replicates N --seed-base S` flag is the remaining F1.3 residual.
-4. ~~**F5.5 Stage 2 — `ChainState.extra` tracking through runner + snapshot/resume**~~ — SHIPPED 2026-06-10.  `currentExtra` threaded through runner, persisted in `MCMCSnapshot.extra` via the codec registry, restored on `resumeMCMC`.  4 fast tests.
-5. ~~**F5.5 Phase 3a — canonical slot registry (refactor of paramsOverlay)**~~ — SHIPPED 2026-06-10, then refactored same-day.  Original `LogTargetTerm.paramsOverlay` method replaced with model-specific `TKF92_SLOT_SPECS` registry + `tkf92ParamsFromState` reader in `ts/tkf.ts`, plus `validateCanonicalSlotOwnership` at chain start (catches kind mismatches and multi-term ownership conflicts).  Runner drops `currentParams` cache entirely.  17 fast tests under `priors-sampled-params.test.ts`.  Unblocks F2.1 GTR (canonical slots already defined), F3.4 relaxed clock, codon ω.
-6. ~~**F5.5 Stage 2B — scheduling term-provided operators alongside built-in move types**~~ — SHIPPED 2026-06-10.  `Operator.weight`, term-op flatten in runner, M-H dispatch with target delta, lumped + per-op acceptance counts.  4 fast tests under `priors-term-operators.test.ts`.  This was the LAST piece of F5.5 plumbing.
-7. **F5.10 Content-addressable column + tree cache** — *user-prioritised 2026-06-10*.  Two column hash families (`Map<Node, SeqPos>` for coordinates, `Map<Node, Character>` for data, gaps by omission) + a tree hash, all canonicalised by relabelling nodes to `1, 2, 3, …` in a fixed traversal.  Memoises Felsenstein column likelihoods keyed by `(tree_hash, column_hash)`; bit-exact equivalence with the no-cache path (option-b float-exact branch lengths).  Unblocks efficient F2.4 +Γ (per-rate-category column scoring), F2.5 CAT, and F2.5b Dirichlet-process column clustering (the user's `~/tkfdp` prior work).  See §F5.10 for the full design.
-8. **F2.5b Dirichlet-process column clustering (incl. coevolution)** — new item, depends on F5.10.  Port the user's `~/tkfdp` DP-clustering work into the EvolMoves plugin architecture; class assignments live in `ChainState.extra` as a `Map<ColumnId, ClassId>` slot, per-class params are paramsOverlay-folded into TKF92Params, and split/merge/swap operators propose reassignments using F5.10's per-(class, column) cache for tractable proposal scoring.
-9. **F2.1 GTR for DNA (parameter-sampling moves)** — now a single-file addition.  Define `gtrSubstitutionPrior(K)` in `ts/substmodels/gtr.ts` with: `stateSchema: [exchangeabilities, frequencies]`, `sampleInitial` drawing Dirichlet, `logProb` summing Dirichlet log-densities, `paramsOverlay` assembling a `DenseRateMatrix` from the slots, `operators: [mvExchangeabilitySlide, mvFrequencyDelta]` (Dirichlet random-walk).  Unblocks F1.5 GTR oracle case and the entire DNA-side adoption story.
+Genuinely remaining, roughly by leverage-per-PM:
 
-The Phases F2.3 (codon), F2.5 (CAT), F2.6 (partitions), F3 (time-trees + relaxed clock), F6 (GUI / docs / validation) remain at zero progress and dominate the residual PM count.
+1. **F2.3 codon models** — design now fixed (Ian, 2026-06-23): tokenize into triplets via a multi-character-token alphabet upgrade with a prefix-code uniqueness check; the 61-codon ω-rate-matrix drops into the existing GTR/+Γ/+I + Felsenstein + #163-normalization machinery.  Opens the DNA-coding adoption story.
+2. **F2.5b DP column clustering** — spec landed (`\secref{tkfdp}` Appendix B); port `~/tkfdp` into the plugin architecture as a `Map<ColumnId,ClassId>` slot + split/merge/swap operators, scored through F5.10's per-(class,column) cache.  Then **F2.5 CAT** as the simpler fixed-K cousin.
+3. **Complete F3** — Yule / birth-death / FBD tree priors (only coalescent today), full calibration-node + monophyly constraints (F3.3), tip-dating (F3.5); then **F3.6 phylogeography** (Lemey trait CTMC fits the F5.5 framework as-is; MASCO needs Mode-2 + a `'tree-prior'` factor override).
+4. **F2.6 partitions** + **F2.7 ModelFinder sweep** — reuse the F3.2 canonical-slot migration playbook for the per-partition seqLen/params split.
+5. **F6.1 EvolPlans dashboard** (v1 config-builder → v2 WASM launcher → v3 checkpoint-edit-resume) and **F4.5 cross-tool benchmark suite** — adoption surface; v2/v3 leverage already-shipped WASM + snapshot/resume.
+6. **F5.10 tree-hash layer**, **F5.3 JAX** (deferred per tier override), **F5.4 BEAGLE** (decision §10.2), **F5.9 codon-frame indels** (ties to F2.3), **F6 GUI/docs/validation campaigns** — the long tail.
+
+The headline shift since the original audit: the substitution/indel **parameter-sampling** story and the **time-tree/relaxed-clock** story are both now real, so the residual PM is dominated by codon/CAT/partitions, tree-prior breadth, and the adoption surface (dashboard, benchmarks, GUI) rather than by core kernel gaps.
 
 ---
 
