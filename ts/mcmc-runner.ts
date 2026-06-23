@@ -2299,6 +2299,17 @@ export async function runMCMC(
     const sliceSteps = config.sliceSteps ?? 10;
     // reattachMtm (\secref{spraPendantMTM}) tunables.
     const pendantTries = config.pendantTries ?? 4;
+    // Attachment policy for the GLOBAL prune-regraft moves (SPRA/SPR + reattachMtm):
+    // the likelihood-weighted bali-phy edge selection (\secref{attachpolicy},
+    // \proposal_L) when configured, else uniform.  Loop-invariant; shared so SPRA/SPR
+    // pick the SAME policy as reattachMtm rather than hardcoding uniform (the spec
+    // sanctions \pgamtm/\pgmtm under \proposal_L — the policy supplies only the
+    // topology selection).  NNI/NNIA (symmetric 'nn') and slideNode (distance-
+    // weighted) keep their own policies and are unaffected.
+    const cfgAttach: 'uniform' | LikelihoodWeightConfig =
+        config.reattachAttach === 'likelihood'
+            ? { kind: 'likelihood', beta: config.reattachAttachBeta ?? 1 }
+            : 'uniform';
     // Fixed Exp pendant-proposal rate: a RUN CONSTANT (symmetric fwd/rev → DB-safe).
     // When not set (or ≤0) default to 1/mean-initial-branch-length so the proposed
     // pendant lengths match the data scale (protein ≈0.4, DNA ≈0.1) rather than a
@@ -2657,19 +2668,23 @@ export async function runMCMC(
             );
         } else if (moveType === 'pruneGraftAlign') {
             // Stage 2 (reattach rewire): \pgamtm through the unified engine —
-            // K=1, inherited pendant, uniform attach.  DB-equivalent to the old
-            // tryPruneGraftMove PGA (\secref{prunegraftalign} Gate 1, maxDev
-            // 0.288); the w_z weight carries the length correction the old PGA
-            // applied explicitly (log ℓ_ln − log ℓ_ik).  Scores ONE branch.
+            // K=1, inherited pendant.  DB-equivalent to the old tryPruneGraftMove
+            // PGA (\secref{prunegraftalign} Gate 1, maxDev 0.288); the w_z weight
+            // carries the length correction the old PGA applied explicitly (log
+            // ℓ_ln − log ℓ_ik).  Scores ONE branch.  Attach = the SHARED cfgAttach
+            // policy (likelihood-weighted when configured — the bali-phy edge
+            // selection of \secref{attachpolicy} \proposal_L — else uniform); the
+            // single-try (K=1) is its only structural difference from reattachMtm.
             outcome = await reattachMTM(
                 rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: true, K: 1, pendant: 'inherited', attach: 'uniform' }, currentExtra, terms,
+                { realign: true, K: 1, pendant: 'inherited', attach: cfgAttach }, currentExtra, terms,
             );
         } else if (moveType === 'pruneGraft') {
-            // Stage 2: \pgmtm (non-realigning) through the unified engine.
+            // Stage 2: \pgmtm (non-realigning) through the unified engine.  Same
+            // shared cfgAttach policy as SPRA (\secref{attachpolicy}).
             outcome = await reattachMTM(
                 rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
-                { realign: false, K: 1, pendant: 'inherited', attach: 'uniform' }, currentExtra, terms,
+                { realign: false, K: 1, pendant: 'inherited', attach: cfgAttach }, currentExtra, terms,
             );
         } else if (moveType === 'sliceBranch') {
             // \slicebranch — Gibbs slice-sample one branch length (\secref{slicesample}).
@@ -2696,15 +2711,15 @@ export async function runMCMC(
             // K-try (offset, pendant) MTM on ONE uniform-chosen target branch, scored by
             // the w_z augmented-target weight.  This is the engine that subsumes the
             // SPRA-with-pendant-resample move (the old spraPendantMtm): realign=true ⇒
-            // \pgamtm, resampled pendant ⇒ Exp(pendantRate), uniform attach.
+            // \pgamtm, resampled pendant ⇒ Exp(pendantRate), shared cfgAttach policy
+            // (likelihood-weighted when configured — same as SPRA/SPR now).  Its only
+            // structural difference from SPRA is K>1 tries + the resampled pendant.
             // `reattachRealign=false` selects \pgmtm (non-realigning) instead.
             outcome = await reattachMTM(
                 rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
                 {
                     realign: config.reattachRealign ?? true, K: pendantTries, pendant: { rate: pendantRate },
-                    attach: config.reattachAttach === 'likelihood'
-                        ? { kind: 'likelihood', beta: config.reattachAttachBeta ?? 1 }
-                        : 'uniform',
+                    attach: cfgAttach,
                 },
                 currentExtra, terms,
             );
