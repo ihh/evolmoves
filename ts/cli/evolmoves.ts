@@ -376,6 +376,7 @@ program.command('mcmc', { isDefault: true })
     // Each flag registers a LogTargetTerm + its operators when set; the chain's
     // M-H sampler picks them up via Stage 2B's term-operator scheduling.
     .option('--gtr', 'Register GTR substitution-model prior (Dirichlet exchangeabilities + frequencies; F2.1)')
+    .option('--gtr-normalize', 'With --gtr: rescale Q to unit expected substitution rate (−Σπ_i Q_ii=1) so branch lengths are expected-substitutions-per-site (MrBayes/BAli-Phy convention). Default off (#158)')
     .option('--gamma <K>', 'Register +Γ IID rate mixture with K rate categories (F2.4; Yang 1994 median method)')
     .option('--invariable', 'Register +I (invariable-sites) class (F2.4)')
     .option('--bl-prior-rate <rate>', 'Register iid Exp(rate) per-branch length prior')
@@ -585,8 +586,9 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 alphabetSize: alphabet.length,
                 exchOpWeight: parseFloat(opts.weightGtrExch),
                 freqOpWeight: parseFloat(opts.weightGtrFreq),
+                normalize: !!opts.gtrNormalize,
             }));
-            if (!quiet) process.stderr.write(`Registered GTR substitution-model prior (alphabet size ${alphabet.length}).\n`);
+            if (!quiet) process.stderr.write(`Registered GTR substitution-model prior (alphabet size ${alphabet.length}${opts.gtrNormalize ? ', unit-rate normalized' : ''}).\n`);
         }
         if (opts.gamma) {
             const K = parseInt(opts.gamma, 10);
