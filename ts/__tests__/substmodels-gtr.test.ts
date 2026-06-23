@@ -128,7 +128,7 @@ describe('gtrBlockGibbsPrior: term wiring', () => {
         const ops = gtrBlockGibbsPrior(params, { init: seed }).operators!;
         expect(ops.length).toBe(2);
         expect(ops.find(o => o.name === 'exchBlockGibbs')!.weight).toBe(0);
-        expect(ops.find(o => o.name === 'freqDirichletGibbs')!.weight).toBe(1);
+        expect(ops.find(o => o.name === 'freqSlide')!.weight).toBe(1);
     });
 
     test('exchWeight opt-in turns exchangeability sampling on', () => {
@@ -158,12 +158,41 @@ describe('gtrBlockGibbsPrior: term wiring', () => {
         const state = { history, extra };
         for (const op of term.operators!) {
             const { proposed, logHR } = op.propose(state, rng);
-            expect(Number.isFinite(logHR)).toBe(true);
+            // exch block-Gibbs always finite; freq logit-RW returns -∞ on a boundary rejection.
+            expect(logHR === -Infinity || Number.isFinite(logHR)).toBe(true);
             const fr = proposed.extra.get('gtr.frequencies')!.value as number[];
             expect(fr.reduce((a, v) => a + v, 0)).toBeCloseTo(1, 10);
             for (const v of proposed.extra.get('gtr.exchangeabilities')!.value as number[]) expect(v).toBeGreaterThan(0);
         }
     });
+
+    test('freqSlide (logit-RW) samples a known skewed Dirichlet target — Hastings ratio correct', () => {
+        // Standalone MH on a 3-simplex: the freq operator's propose() + Hastings ratio
+        // against an analytic Dirichlet(2,4,3) target (skewed, so the move must work).
+        // A wrong simplex Jacobian (e.g. dropping the (n-2) term) would tilt the
+        // stationary distribution and the marginal means would miss.  This is the freq
+        // sampler the data-informed Dirichlet move (which froze π) was replaced by.
+        const alpha = [2, 4, 3];
+        const Z = alpha.reduce((a, b) => a + b, 0);
+        const SLOT = 'gtr.frequencies';
+        const base3 = dnaParams(0.05, 0.06, 0.3, ['A', 'C', 'G']);
+        const op = gtrBlockGibbsPrior(base3, { freqOpSigma: 0.45 }).operators!.find(o => o.name === 'freqSlide')!;
+        const mkState = (v: number[]) => ({ history: null as any, extra: new Map<string, StateSlot>([[SLOT, { kind: 'RealArray', value: v }]]) });
+        let s = 20260623; const rng = (): number => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff; };
+        let cur = [1 / 3, 1 / 3, 1 / 3];
+        let curLT = logDirichletDensity(cur, alpha);
+        const sums = [0, 0, 0]; let nKept = 0;
+        const ITERS = 300000, BURN = 30000;
+        for (let it = 0; it < ITERS; it++) {
+            const { proposed, logHR } = op.propose(mkState(cur), rng);
+            const prop = proposed.extra.get(SLOT)!.value as number[];
+            const propLT = logDirichletDensity(prop, alpha);
+            if (Math.log(rng()) < logHR + propLT - curLT) { cur = prop; curLT = propLT; }
+            if (it >= BURN) { for (let i = 0; i < 3; i++) sums[i] += cur[i]; nKept++; }
+        }
+        const means = sums.map(m => m / nKept);
+        for (let i = 0; i < 3; i++) expect(Math.abs(means[i] - alpha[i] / Z)).toBeLessThan(0.02);
+    }, 30000);
 });
 
 describe('tkf92ParamsFromState: GTR fold (existing behaviour, regression)', () => {
