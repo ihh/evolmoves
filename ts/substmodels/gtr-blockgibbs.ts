@@ -19,7 +19,7 @@ import { Real } from '../mathutil';
 import { holmesRubinEStepAuto } from '../wasm/holmes-rubin-wasm';
 import { HolmesRubinStats } from './holmes-rubin';
 import { History } from '../history';
-import { sampleDirichlet, logDirichletDensity } from './gtr';
+import { logDirichletDensity } from './gtr';
 
 function sampleGamma(shape: number, rate: number, rng: () => number): number {
   if (shape < 1) return sampleGamma(shape + 1, rate, rng) * Math.pow(rng(), 1 / shape);
@@ -73,8 +73,9 @@ export interface GtrBlockGibbsOpts {
   aRho?: Real; bRho?: Real;        // Gamma prior on exchangeabilities (default 1,1)
   aPi?: Real;                      // Dirichlet prior pseudocount on frequencies (default 1)
   blockSize?: number;              // initial K exchangeabilities per move (default 8)
-  exchWeight?: Real;               // operator weight (default 1)
-  freqWeight?: Real;               // frequency-move weight (default 1)
+  exchWeight?: Real;               // exchangeability block-Gibbs weight (default 0; weakly identified)
+  freqWeight?: Real;               // frequency logit-RW weight (default 1)
+  freqOpSigma?: Real;              // frequency logit-RW initial step size (default 0.4; adapts toward ~0.44)
   init?: { exchangeabilities: Real[]; frequencies: Real[] };
   /** seed normalisation as for the GTR slot (the E-step uses whatever Q the fold builds) */
   normalize?: boolean;
@@ -127,28 +128,46 @@ function makeExchBlockOperator(base: TKF92Params, A: number, aRho: Real, bRho: R
   };
 }
 
-/** Frequency block-Gibbs (Dirichlet from root occupancy). */
-function makeFreqDirichletOperator(base: TKF92Params, A: number, aPi: Real, weight: Real, eStep: EStepCache): Operator {
+function sampleNormal(rng: () => number): Real { const u1 = Math.max(1e-300, rng()), u2 = rng(); return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2); }
+const clampSigma = (s: Real): Real => Math.min(5, Math.max(1e-3, s));
+
+/**
+ * Frequency move: single-component log-Gaussian multiplier on the `gtr.frequencies`
+ * simplex (LaTeX `\secref{subparam}`).  Pick a component `i`, draw `s~N(0,σ²)`, set
+ * `π_i' = π_i e^s` (reject if `≥1`), rescale the rest proportionally to restore the
+ * unit sum; Hastings log-ratio `s + (n-2)[log(1-π_i') - log(1-π_i)]`; σ adapts toward
+ * ~0.44 acceptance.  This DIFFUSE, current-anchored random walk is what mixes π:
+ * the data-informed Dirichlet-from-occupancy move it replaces accepted ~0% on real
+ * protein, because π's dual role (root frequency AND substitution-rate factor
+ * `Q_ij=ρ_ij π_j`) makes a concentrated independence proposal both biased (dropped
+ * exit-rate penalty) and unable to reverse (over-concentration) — see
+ * ts/experiments/diag-hr-freq-fix.ts.  Exchangeabilities, by contrast, ARE well
+ * served by the block-Gibbs move above (their conditional is exact).
+ */
+function makeFreqLogitRWOperator(slotName: string, sigma0: Real, weight: Real): Operator {
+  let sigma = sigma0;
   return {
-    name: 'freqDirichletGibbs',
+    name: 'freqSlide',
     weight,
     constraints: { preserves: [] },
     propose: (state: ChainState, rng: () => number) => {
-      const exKey = (state.extra.get('gtr.exchangeabilities')?.value as Real[]) ?? NO_SLOT;
-      const frKey = state.extra.get('gtr.frequencies')!.value as Real[];
-      const subCur = tkf92ParamsFromState(state.extra, base).sub as any;
-      const stats = eStep(state.history, exKey, frKey, subCur);
-      const piCur = frKey.slice();
-      const aFwd = stats.rootOcc.map(o => aPi + o);
-      const piNew = sampleDirichlet(aFwd, rng);
+      const slot = state.extra.get(slotName);
+      if (!slot) throw new Error(`freqSlide: slot '${slotName}' absent`);
+      const x = (slot.value as Real[]).slice();
+      const n = x.length;
+      if (n < 2) return { proposed: state, logHR: -Infinity };   // 1-simplex is fixed at [1]
+      const i = Math.min(n - 1, Math.floor(rng() * n));
+      const xiOld = x[i];
+      const s = sigma * sampleNormal(rng);
+      const xiNew = xiOld * Math.exp(s);
+      if (!(xiNew < 1)) return { proposed: state, logHR: -Infinity };   // out of support → reject
+      const g = (1 - xiNew) / (1 - xiOld);
+      for (let j = 0; j < n; j++) x[j] = j === i ? xiNew : x[j] * g;
       const patched = new Map(state.extra);
-      patched.set('gtr.frequencies', { kind: 'RealArray', value: piNew });
-      const proposed: ChainState = { history: state.history, extra: patched };
-      const subNew = tkf92ParamsFromState(patched, base).sub as any;
-      const statsNew = eStep(state.history, exKey, piNew, subNew);
-      const aRev = statsNew.rootOcc.map(o => aPi + o);
-      return { proposed, logHR: logDirichletDensity(piCur, aRev) - logDirichletDensity(piNew, aFwd) };
+      patched.set(slotName, { kind: 'RealArray', value: x });
+      return { proposed: { history: state.history, extra: patched }, logHR: s + (n - 2) * (Math.log(1 - xiNew) - Math.log(1 - xiOld)) };
     },
+    adapt: (a) => { sigma = clampSigma(sigma * Math.exp(a.acceptanceRate - 0.44)); },
   };
 }
 
@@ -199,7 +218,7 @@ export function gtrBlockGibbsPrior(base: TKF92Params, opts: GtrBlockGibbsOpts = 
       // sensible default is to sample the well-identified frequencies only and
       // leave exch fixed at the model.  Opt in with a positive exchWeight.
       makeExchBlockOperator(base, A, aRho, bRho, K0, opts.exchWeight ?? 0, eStep),
-      makeFreqDirichletOperator(base, A, aPi, opts.freqWeight ?? 1, eStep),
+      makeFreqLogitRWOperator('gtr.frequencies', opts.freqOpSigma ?? 0.4, opts.freqWeight ?? 1),
     ],
   };
 }
