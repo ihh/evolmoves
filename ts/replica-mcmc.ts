@@ -501,6 +501,21 @@ export async function runReplicaMCMC(
     // the old `makeTKFLogLikelihoodComponents` path.  (The parallel path rejects
     // a finalTarget above, so this pluggable form is reached only when serial.)
     const { targetConfig: swapTargetConfig } = buildTargetConfig(config.priorTerms, config.finalTarget);
+    // #157: an override-carrying target that OWNS extra state is not yet supported
+    // on the replica SWAP CRITERION — each rung SAMPLES correctly via its own
+    // (fully extra-threaded) runMCMC, but the untempered-components eval here does
+    // not thread per-rung extra into the override, so the swap energy would be
+    // scored at empty extra.  Guard loudly rather than silently mis-score swaps;
+    // single-chain runMCMC fully supports owned-state targets.
+    const ownsState = (t?: { stateSchema?: { slotName: string }[] }): boolean =>
+        !!t && Array.isArray(t.stateSchema) && t.stateSchema.length > 0;
+    if (ownsState(config.finalTarget)
+        || (config.priorTerms ?? []).some((t) => t.likelihoodFactorOverrides && t.stateSchema.length > 0)) {
+        throw new Error(
+            'runReplicaMCMC: a finalTarget / override-carrying term that OWNS extra state (non-empty '
+            + 'stateSchema) is not yet supported on the replica swap criterion (per-rung extra is not '
+            + 'threaded into the override).  Use single-chain runMCMC, or a stateless override target.');
+    }
     const untemperedComponents = makeTargetLogLikelihoodComponents(config.params, swapTargetConfig);
 
     // #21: parallel rung execution.  rungConcurrency=1 (default) keeps the

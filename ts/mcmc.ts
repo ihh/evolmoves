@@ -15,6 +15,7 @@ import { BranchExpCache, ColumnLogProb, logHistoryRootPSWM, precomputeFelsenstei
 import { branchExpInner, boundBranchExp, memoParamsHash } from "./cache/felsenstein-cache";
 import { felsensteinMSALogLikelihood, felsensteinMSALogLikelihoodAsync } from "./wasm/felsenstein-wasm";
 import { makeSmideForward, makeSmideForwardAsync } from "./wasm/smide-wasm";
+import type { ChainState, StateSlot, Operator, TreeConstraints } from "./priors";
 
 /**
  * Samples a random subtree from a given tree using a stochastic expansion process.
@@ -746,29 +747,51 @@ export type TargetLogLikelihood = (history: History) => Promise<Real>;
 export interface PluggableFinalTarget {
   /** Stable id for logs / cache namespacing / errors. */
   readonly name: string;
-  /** True  ⇒ this target rescores ONLY the substitution factor; the indel
-   *  pair-HMM + marginal-length terms stay base TKF92.
-   *  False ⇒ it rescores substitution AND indel (provide `indelLogL`). */
-  readonly substitutionOnly: boolean;
-  /** True only when `substitutionOnly` AND the model is point-substitution
-   *  (column-factorizable), so the #35 per-column memo may wrap it.  MUST be
-   *  false when `!substitutionOnly` (indel changes don't move the memo's context
-   *  key) or for column-coupled models.  The runner additionally guards it. */
-  readonly perColumnCacheable: boolean;
-  /** Untempered substitution-side log-L (always — both cases rescore substitution).
-   *  Same `(history, params, extra)` shape as the F5.5 'substitution-felsenstein'
-   *  override; the caller applies 1/T_sub outside, as the default path does. */
-  substitutionLogL(history: History, params: TKF92Params, extra: Map<string, any>): Promise<Real>;
-  /** Untempered indel-side log-L; required iff `!substitutionOnly`. */
-  indelLogL?(history: History, params: TKF92Params, extra: Map<string, any>): Promise<Real>;
+
+  // ---- Substitution-side override (OPTIONAL; omit ⇒ base TKF92 substitution) ----
+  /** Untempered substitution-side log-L.  Provide this, OR (`columnLogProb` +
+   *  `perColumnCacheable`).  Same `(history, params, extra)` shape as the F5.5
+   *  'substitution-felsenstein' override; the caller applies 1/T_sub outside. */
+  substitutionLogL?(history: History, params: TKF92Params, extra: Map<string, any>): Promise<Real>;
   /** Untempered PER-COLUMN substitution log-prob.  REQUIRED iff
-   *  `perColumnCacheable`; the runner then drives the column loop + the #35
-   *  cross-eval memo (namespaced by `name`; keyed by sub-model + tree + branches
-   *  + the column's leaf-residue pattern), calling this only on cache misses.
-   *  MUST be pure in (sub-model, tree, branches, leaf-residue pattern) — i.e. a
-   *  point-substitution model.  `substitutionLogL` must equal Σ_columns of this
-   *  (it is the memo-disabled fallback). */
+   *  `perColumnCacheable`; the runner drives the column loop + the #35 cross-eval
+   *  memo (namespaced by `name`; keyed by sub-model + tree + branches + the
+   *  column's leaf-residue pattern), calling this only on cache misses.  MUST be
+   *  PURE in (sub-model, tree, branches, leaf-residue pattern) — in particular it
+   *  must NOT depend on any owned mutable slot (the memo key omits `extra`, so a
+   *  state-dependent `columnLogProb` would serve stale values; use the wholesale
+   *  `substitutionLogL` instead in that case). */
   columnLogProb?(history: History, params: TKF92Params, col: MSAColumn): Real;
+  /** True ⇒ the substitution override is column-factorizable (point-substitution)
+   *  so the #35 per-column memo wraps `columnLogProb`.  Requires `columnLogProb`. */
+  readonly perColumnCacheable?: boolean;
+
+  // ---- Indel-side override (OPTIONAL, INDEPENDENT of the substitution half) ----
+  /** Untempered indel-side log-L.  Present ⇒ the ENTIRE base indel block (per-branch
+   *  `logPairAlignGapProb` + the degree-correction marginal-length terms) is
+   *  bypassed and this value is used instead (×1/T_indel applied outside).  The
+   *  plugin has FULL control: it may run its own pair-HMM (any number of states),
+   *  walk the MSA gaps directly, etc. — it is NOT fed into the 2F1 / SMIDE path.
+   *  It is also fully RESPONSIBLE for any normalisation / length terms its model
+   *  needs to be a proper likelihood over histories. */
+  indelLogL?(history: History, params: TKF92Params, extra: Map<string, any>): Promise<Real>;
+
+  // ---- Optional OWNED STATE + operators + prior (F5.5 LogTargetTerm payload) ----
+  // When present, these are forwarded verbatim into the synthetic LogTargetTerm
+  // that realises this target (see `finalTargetTerm` in mcmc-runner.ts), so the
+  // runner initialises the slots, sums the prior, and dispatches the operators —
+  // and the live `extra` is threaded into `substitutionLogL`/`indelLogL` (via
+  // `TargetConfig.boundExtra`) so the override can READ its owned slots.
+  /** Canonical/private slots this target owns. */
+  readonly stateSchema?: { slotName: string; kind: string }[];
+  /** Initial values for the owned slots (drawn from the target's own prior). */
+  sampleInitial?(rng: RandomNumberGenerator, partial: ChainState): Map<string, StateSlot>;
+  /** Moves on the owned slots (each carries its own `weight` + optional `adapt`). */
+  operators?: Operator[];
+  /** Prior log-density over the owned slots (added to the target).  Default 0. */
+  logProb?(state: ChainState): Real;
+  /** Tree-constraints the target requires (rarely needed).  Default none. */
+  readonly requiredConstraints?: Partial<TreeConstraints>;
 }
 
 /**
@@ -782,6 +805,13 @@ export interface TargetConfig {
   finalTarget?: PluggableFinalTarget;
   /** F5.5 likelihood-factor overrides ('substitution-felsenstein' / 'indel-pairhmm'). */
   factorOverrides?: Map<string, (h: History, p: unknown, extra: Map<string, any>) => Promise<Real>>;
+  /** #157: the live chain `ChainState.extra` to pass to the factor overrides, so a
+   *  target that owns extra state can READ its slots when scoring a history.  The
+   *  runner BINDS this per iteration — `currentExtra` for the current-state /
+   *  history-move evaluations (owned state constant within those moves), and the
+   *  PROPOSED extra for an owned-state operator's proposed evaluation.  Absent ⇒
+   *  the overrides receive an empty Map (back-compat; base TKF92 ignores it). */
+  boundExtra?: Map<string, StateSlot>;
 }
 
 /** #145B Stage 3b: a column-memoised substitution override for a
@@ -797,7 +827,14 @@ function makeColumnCachedSubOverride(
   const columnLogProb = t.columnLogProb!;
   return async (history: History, p: unknown, extra: Map<string, any>): Promise<Real> => {
     const params = p as TKF92Params;
-    if (!columnMemoEnabled()) return t.substitutionLogL(history, params, extra);
+    if (!columnMemoEnabled()) {
+      // Memo-off fallback: sum `columnLogProb` directly (NOT `substitutionLogL`,
+      // which is optional in the generalised interface).  By contract the two
+      // agree, so this is the same value the memo path accumulates.
+      let s = 0;
+      for (const col of BuildMSA(history)) s += columnLogProb(history, params, col);
+      return s;
+    }
     const msa = BuildMSA(history);
     const nodes = Array.from(GetTreeNodes(history.tree));
     const root = nodes[nodes.length - 1];
@@ -824,34 +861,46 @@ function makeColumnCachedSubOverride(
   };
 }
 
-/** #145B: realise a {@link PluggableFinalTarget} as the F5.5 likelihood-factor
+/** #145B/#157: realise a {@link PluggableFinalTarget} as the F5.5 likelihood-factor
  *  override map that {@link makeTargetLogLikelihood} already consumes.  The
- *  substitution factor is always overridden — wholesale via `substitutionLogL`,
- *  or column-memoised via `columnLogProb` when `perColumnCacheable`; the indel
- *  pair-HMM factor is overridden iff `!substitutionOnly` (then `indelLogL` is
- *  required). */
+ *  substitution and indel halves are INDEPENDENT: each is overridden iff the
+ *  target supplies it.  Substitution ⇒ wholesale `substitutionLogL`, or
+ *  column-memoised `columnLogProb` when `perColumnCacheable`.  Indel ⇒ wholesale
+ *  `indelLogL` (replaces the entire base indel block).  At least one half must be
+ *  overridden (else the target is a no-op — express a pure prior/operator add-on
+ *  as a `priorTerm`, not a `finalTarget`). */
 export function finalTargetToFactorOverrides(
   t: PluggableFinalTarget,
 ): Map<string, (h: History, p: unknown, extra: Map<string, any>) => Promise<Real>> {
   const m = new Map<string, (h: History, p: unknown, extra: Map<string, any>) => Promise<Real>>();
+  // --- substitution half (optional, independent) ---
   if (t.perColumnCacheable) {
-    if (!t.substitutionOnly) {
-      throw new Error(`PluggableFinalTarget '${t.name}': perColumnCacheable requires substitutionOnly `
-        + `(indel changes don't move the column memo's context key, so cached values would go stale).`);
-    }
     if (t.columnLogProb === undefined) {
       throw new Error(`PluggableFinalTarget '${t.name}': perColumnCacheable requires a columnLogProb.`);
     }
     m.set('substitution-felsenstein', makeColumnCachedSubOverride(t));
-  } else {
-    m.set('substitution-felsenstein', (h, p, extra) => t.substitutionLogL(h, p as TKF92Params, extra));
+  } else if (t.substitutionLogL !== undefined) {
+    const subLogL = t.substitutionLogL;
+    m.set('substitution-felsenstein', (h, p, extra) => subLogL(h, p as TKF92Params, extra));
+  } else if (t.columnLogProb !== undefined) {
+    // columnLogProb supplied without perColumnCacheable ⇒ wholesale sum, no memo.
+    const columnLogProb = t.columnLogProb;
+    m.set('substitution-felsenstein', async (h, p, _extra) => {
+      const params = p as TKF92Params;
+      let s = 0;
+      for (const col of BuildMSA(h)) s += columnLogProb(h, params, col);
+      return s;
+    });
   }
-  if (!t.substitutionOnly) {
-    if (t.indelLogL === undefined) {
-      throw new Error(`PluggableFinalTarget '${t.name}': substitutionOnly=false requires an indelLogL.`);
-    }
+  // --- indel half (optional, independent) ---
+  if (t.indelLogL !== undefined) {
     const indelLogL = t.indelLogL;
     m.set('indel-pairhmm', (h, p, extra) => indelLogL(h, p as TKF92Params, extra));
+  }
+  // --- a finalTarget must override at least one likelihood factor ---
+  if (m.size === 0) {
+    throw new Error(`PluggableFinalTarget '${t.name}': must override at least one of the substitution `
+      + `(substitutionLogL / columnLogProb) or indel (indelLogL) factors.`);
   }
   return m;
 }
@@ -918,7 +967,7 @@ export function makeTargetLogLikelihood(
     if (indelOverride !== undefined) {
       const T_ind = getTempIndel(params);
       const invT_indel = T_ind === 1 ? 1 : 1 / T_ind;
-      logLikelihood += invT_indel * await indelOverride(history, params, new Map());
+      logLikelihood += invT_indel * await indelOverride(history, params, config?.boundExtra ?? new Map());
       if (Number.isNaN(logLikelihood)) {
         throw new Error(`makeTargetLogLikelihood indel-pairhmm override returned NaN for a history with ${[...history.tree].length} branches`);
       }
@@ -962,15 +1011,12 @@ export function makeTargetLogLikelihood(
     // sum.  The override receives `(history, params, extra)` and must
     // return the UNTEMPERED substitution-side log-likelihood; we apply
     // `invT_sub` here on the outside, same as the default paths below.
-    // The `extra` map isn't reachable from `makeTKFLogLikelihood`'s
-    // closure today (no runner plumbing yet); we pass an empty Map so
-    // override authors get a stable signature, but consumers that need
-    // chain extra-state must use the `(params, factorOverrides)` form
-    // ONLY after the runner threads `extra` through (planned for the
-    // F2.5b implementation work, NOT for these framework prereqs).
+    // #157: the live chain `extra` is threaded in via `config.boundExtra` (the
+    // runner binds it per iteration — current vs proposed), so an override owning
+    // extra state can read its slots; absent ⇒ an empty Map (back-compat).
     const subOverride = factorOverrides?.get('substitution-felsenstein');
     if (subOverride !== undefined) {
-      const untempered = await subOverride(history, params, new Map());
+      const untempered = await subOverride(history, params, config?.boundExtra ?? new Map());
       logLikelihood += invT_sub * untempered;
       if (Number.isNaN(logLikelihood)) {
         throw new Error(`makeTKFLogLikelihood substitution-felsenstein override returned NaN for a history with ${[...history.tree].length} branches`);
@@ -1138,11 +1184,11 @@ export function makeTargetLogLikelihoodComponents(
   const subOverride = factorOverrides?.get('substitution-felsenstein');
   return async (history: History): Promise<{ logIndel: Real, logSub: Real }> => {
     const logIndel = indelOverride !== undefined
-      ? await indelOverride(history, untempered, new Map())
+      ? await indelOverride(history, untempered, config?.boundExtra ?? new Map())
       : computeLogIndel(history, untempered);
     let logSub: Real;
     if (subOverride !== undefined) {
-      logSub = await subOverride(history, untempered, new Map());
+      logSub = await subOverride(history, untempered, config?.boundExtra ?? new Map());
     } else {
       const msa = BuildMSA(history);
       const nodes = Array.from(GetTreeNodes(history.tree));

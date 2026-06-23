@@ -53,7 +53,9 @@ export function makeSubstitutionSwapTarget(swapSub: RateMatrix, label: string): 
   };
   return {
     name: `subswap:${label}:${memoParamsHash(swapSub)}`,
-    substitutionOnly: true,
+    // Substitution-only target: overrides the substitution factor (column-cached),
+    // leaves the indel half base TKF92 (no `indelLogL`).  #157: `substitutionOnly`
+    // is gone — override-ness is now per-factor (presence of `columnLogProb`).
     perColumnCacheable: true,
     columnLogProb: (history: History, _params, col: MSAColumn): Real => {
       const { prefels, root } = getPrefels(history);

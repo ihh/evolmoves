@@ -1,12 +1,16 @@
 /**
- * #145B Stage 3: the pluggable final-target path through makeTargetLogLikelihood.
+ * #145B Stage 3 / #157: the pluggable final-target path through
+ * makeTargetLogLikelihood.
  *
  * Uses targets whose factors return KNOWN CONSTANTS so the log-target
  * composition is checkable bit-exactly, independent of the WASM/TS Felsenstein
  * path: at T=1 a constant override contributes exactly its constant.
  *   - sub+indel constant target  ⇒ logL == subConst + indelConst (base fully replaced)
- *   - substitutionOnly target    ⇒ indel term untouched (a sub-only delta is the
+ *   - substitution-only target   ⇒ indel term untouched (a sub-only delta is the
  *                                   whole logL delta), and equals base indel + sub.
+ *   - indel-only target (#157)   ⇒ substitution term untouched (the independent
+ *                                   other half — the case the old substitutionOnly
+ *                                   flag could not express).
  */
 import { makeTargetLogLikelihood, makeTKFLogLikelihoodComponents, makeTargetLogLikelihoodComponents, PluggableFinalTarget } from '../mcmc';
 import { SimulateHistory } from '../simulator';
@@ -40,19 +44,18 @@ describe('#145B pluggable final-target', () => {
         const params = dnaParams();
         const h = smallHistory(params);
         const target: PluggableFinalTarget = {
-            name: 'const-both', substitutionOnly: false, perColumnCacheable: false,
+            name: 'const-both',
             substitutionLogL: async () => -100, indelLogL: async () => -50,
         };
         const ll = await makeTargetLogLikelihood(params, { finalTarget: target })(h);
         expect(ll).toBe(-150); // -50 (indel) + -100 (sub); no base contribution at T=1
     });
 
-    it('substitutionOnly target leaves the indel term intact', async () => {
+    it('substitution-only target (only substitutionLogL) leaves the indel term intact', async () => {
         const params = dnaParams();
         const h = smallHistory(params);
         const mk = (k: number): PluggableFinalTarget => ({
-            name: 'subonly', substitutionOnly: true, perColumnCacheable: false,
-            substitutionLogL: async () => k,
+            name: 'subonly', substitutionLogL: async () => k,
         });
         const a = await makeTargetLogLikelihood(params, { finalTarget: mk(-7) })(h);
         const b = await makeTargetLogLikelihood(params, { finalTarget: mk(-8) })(h);
@@ -61,12 +64,23 @@ describe('#145B pluggable final-target', () => {
         expect(a).toBeCloseTo(baseIndel - 7, 8); // = (default indel) + sub-constant
     });
 
-    it('substitutionOnly=false without indelLogL is rejected at construction', () => {
+    it('#157: indel-only target (only indelLogL) leaves the substitution term intact', async () => {
         const params = dnaParams();
-        const bad: PluggableFinalTarget = {
-            name: 'bad', substitutionOnly: false, perColumnCacheable: false, substitutionLogL: async () => 0,
-        };
-        expect(() => makeTargetLogLikelihood(params, { finalTarget: bad })).toThrow(/indelLogL/);
+        const h = smallHistory(params);
+        const mk = (k: number): PluggableFinalTarget => ({
+            name: 'indelonly', indelLogL: async () => k,
+        });
+        const a = await makeTargetLogLikelihood(params, { finalTarget: mk(-7) })(h);
+        const b = await makeTargetLogLikelihood(params, { finalTarget: mk(-8) })(h);
+        expect(a - b).toBeCloseTo(1, 10);  // sub identical ⇒ delta is the indel-constant delta (T_indel=1)
+        const baseSub = makeTKFLogLikelihoodComponents(params)(h).logSub;
+        expect(a).toBeCloseTo(baseSub - 7, 6);  // = (default sub) + indel-constant
+    });
+
+    it('a target overriding NEITHER factor is rejected at construction', () => {
+        const params = dnaParams();
+        const bad = { name: 'bad-noop' } as unknown as PluggableFinalTarget;
+        expect(() => makeTargetLogLikelihood(params, { finalTarget: bad })).toThrow(/at least one/i);
     });
 
     it('no finalTarget ⇒ base TKF92 (finite logL)', async () => {
@@ -79,17 +93,18 @@ describe('#145B pluggable final-target', () => {
     it('perColumnCacheable: the memoised path equals the wholesale fallback, and re-eval hits the cache', async () => {
         const params = dnaParams();
         const h = smallHistory(params);
-        // columnLogProb returns −1 per column; substitutionLogL is the matching
-        // wholesale sum (= −#columns), so the cache path and the memo-off fallback
-        // must agree.
+        // columnLogProb returns −1 per column; the memo-off fallback now sums
+        // columnLogProb directly (= −#columns), so the cache path and the memo-off
+        // path must agree.
         const target: PluggableFinalTarget = {
-            name: 'cached-const', substitutionOnly: true, perColumnCacheable: true,
-            substitutionLogL: async (hh) => -BuildMSA(hh).length,
+            name: 'cached-const', perColumnCacheable: true,
             columnLogProb: () => -1,
         };
         process.env.EVOLMOVES_DISABLE_COLUMN_MEMO = '1';
         const off = await makeTargetLogLikelihood(params, { finalTarget: target })(h);
         delete process.env.EVOLMOVES_DISABLE_COLUMN_MEMO;
+        // `off` = base TKF92 indel (this target overrides only substitution) +
+        // Σ columnLogProb (= −#columns); the on/off agreement below is the invariant.
 
         resetColumnMemo();
         const on1 = await makeTargetLogLikelihood(params, { finalTarget: target })(h);
@@ -107,19 +122,24 @@ describe('#145B pluggable final-target', () => {
     it('perColumnCacheable without a columnLogProb is rejected at construction', () => {
         const params = dnaParams();
         const bad: PluggableFinalTarget = {
-            name: 'cacheable-no-col', substitutionOnly: true, perColumnCacheable: true,
+            name: 'cacheable-no-col', perColumnCacheable: true,
             substitutionLogL: async () => 0,
         };
         expect(() => makeTargetLogLikelihood(params, { finalTarget: bad })).toThrow(/columnLogProb/);
     });
 
-    it('perColumnCacheable with substitutionOnly=false is rejected at construction', () => {
+    it('#157: perColumnCacheable substitution + an indel override now compose (independent halves)', async () => {
         const params = dnaParams();
-        const bad: PluggableFinalTarget = {
-            name: 'cacheable-not-subonly', substitutionOnly: false, perColumnCacheable: true,
-            substitutionLogL: async () => 0, indelLogL: async () => 0, columnLogProb: () => 0,
+        const h = smallHistory(params);
+        // Previously this combination was REJECTED (perColumnCacheable required
+        // substitutionOnly).  Now the halves are independent: a column-cached
+        // substitution override and a wholesale indel override coexist.
+        const target: PluggableFinalTarget = {
+            name: 'cached-sub-plus-indel', perColumnCacheable: true,
+            columnLogProb: () => -1, indelLogL: async () => -42,
         };
-        expect(() => makeTargetLogLikelihood(params, { finalTarget: bad })).toThrow(/substitutionOnly/);
+        const ll = await makeTargetLogLikelihood(params, { finalTarget: target })(h);
+        expect(ll).toBeCloseTo(-BuildMSA(h).length - 42, 9);  // Σ columns (−#cols) + indel const
     });
 
     // ---- Stage 4: runner wiring ----
@@ -143,8 +163,7 @@ describe('#145B pluggable final-target', () => {
         // constant ⇒ different accept ratios ⇒ a divergent (same-seed) chain.  If
         // the target failed to reach the moves, the two chains would be identical.
         const flat: PluggableFinalTarget = {
-            name: 'flat-sub', substitutionOnly: true, perColumnCacheable: false,
-            substitutionLogL: async () => 0,
+            name: 'flat-sub', substitutionLogL: async () => 0,
         };
         const withTarget = await collectHR(flat);
         expect(withTarget.length).toBe(base.length);
@@ -164,16 +183,15 @@ describe('#145B pluggable final-target', () => {
         // A sub+indel constant target ⇒ both swap energies become the constants
         // (this is what the swap criterion would score the rungs against).
         const both: PluggableFinalTarget = {
-            name: 'comp-both', substitutionOnly: false, perColumnCacheable: false,
+            name: 'comp-both',
             substitutionLogL: async () => -100, indelLogL: async () => -50,
         };
         const c = await makeTargetLogLikelihoodComponents(params, { finalTarget: both })(h);
         expect(c.logSub).toBe(-100);
         expect(c.logIndel).toBe(-50);
-        // A substitutionOnly target ⇒ logSub from the target, logIndel stays base.
+        // A substitution-only target ⇒ logSub from the target, logIndel stays base.
         const subonly: PluggableFinalTarget = {
-            name: 'comp-subonly', substitutionOnly: true, perColumnCacheable: false,
-            substitutionLogL: async () => -7,
+            name: 'comp-subonly', substitutionLogL: async () => -7,
         };
         const s = await makeTargetLogLikelihoodComponents(params, { finalTarget: subonly })(h);
         expect(s.logSub).toBe(-7);
@@ -183,7 +201,7 @@ describe('#145B pluggable final-target', () => {
     it('runReplicaMCMC: a pluggable finalTarget threads to every rung and drives the swap criterion', async () => {
         const params = dnaParams();
         const both: PluggableFinalTarget = {
-            name: 'replica-const', substitutionOnly: false, perColumnCacheable: false,
+            name: 'replica-const',
             substitutionLogL: async () => -100, indelLogL: async () => -50,
         };
         const res = await runReplicaMCMC(smallHistory(params), {
@@ -231,8 +249,7 @@ describe('#145B pluggable final-target', () => {
     it('runReplicaMCMC: rungConcurrency > 1 still rejects a pluggable finalTarget (cannot cross worker boundary)', async () => {
         const params = dnaParams();
         const subonly: PluggableFinalTarget = {
-            name: 'par-reject', substitutionOnly: true, perColumnCacheable: false,
-            substitutionLogL: async () => 0,
+            name: 'par-reject', substitutionLogL: async () => 0,
         };
         await expect(runReplicaMCMC(smallHistory(params), {
             seed: 1, numIterations: 20, params,
