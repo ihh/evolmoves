@@ -442,6 +442,9 @@ program.command('mcmc', { isDefault: true })
         'Combined with cross-eval caching (v2), gives cache hits on iterations where branch lengths stay in the same cells.')
     .option('--weight-gtr-exch <w>', 'Selection weight of the GTR exchangeabilities Dirichlet operator', '1')
     .option('--weight-gtr-freq <w>', 'Selection weight of the GTR frequencies Dirichlet operator', '1')
+    .option('--gtr-blockgibbs', 'Register the data-informed Holmes-Rubin block-Gibbs GTR moves (\\secref{subparamgibbs}; #161) INSTEAD of the --gtr log-Gaussian moves. Proposes a block of K exchangeabilities (and the frequencies) from their conditional built from the expected substitution counts + dwell times; near-Gibbs, updates many params per move. DB-validated. Do not combine with --gtr.')
+    .option('--gtr-block-size <K>', 'Initial exchangeability block size for --gtr-blockgibbs (adapts toward the throughput optimum during burn-in)', '8')
+    .option('--weight-gtr-blockgibbs <w>', 'Selection weight of the block-Gibbs exchangeability move', '1')
     .option('--weight-gamma-alpha <w>', 'Selection weight of the +Γ alphaSlide operator', '1')
     .option('--weight-invariable-pinv <w>', 'Selection weight of the +I pInvSlide operator', '1')
     .option('--sample-indel', 'Resample the TKF92 indel parameters (λ, μ, r) under the priors of \\secref{indelparam}: three Metropolis moves — ratio (κ=λ/μ, holding μ), overall rate (scale λ,μ together preserving κ), and fragment-extension r. Starts from the model\'s configured (λ,μ,r).')
@@ -645,6 +648,18 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 normalize: opts.gtrNormalize !== false,
             }));
             if (!quiet) process.stderr.write(`Registered GTR substitution-model prior (alphabet size ${alphabet.length}, seeded from model${opts.gtrNormalize !== false ? ', unit-rate normalized' : ', UN-normalized (--no-gtr-normalize)'}).\n`);
+        }
+        if (opts.gtrBlockgibbs) {
+            if (opts.gtr) { process.stderr.write('Error: --gtr-blockgibbs and --gtr are alternatives (different prior measure) — pick one\n'); process.exit(1); }
+            const { gtrBlockGibbsPrior } = await import('../substmodels/gtr-blockgibbs');
+            const { gtrParamsFromRateMatrix } = await import('../substmodels/gtr');
+            priorTerms.push(gtrBlockGibbsPrior(params, {
+                init: gtrParamsFromRateMatrix(params.sub),
+                blockSize: parseInt(opts.gtrBlockSize, 10),
+                exchWeight: parseFloat(opts.weightGtrBlockgibbs),
+                normalize: opts.gtrNormalize !== false,
+            }));
+            if (!quiet) process.stderr.write(`Registered Holmes-Rubin block-Gibbs GTR moves (\\secref{subparamgibbs}; seeded from model, initial block size ${opts.gtrBlockSize}${opts.gtrNormalize !== false ? ', unit-rate normalized' : ', UN-normalized'}).\n`);
         }
         if (opts.gamma) {
             const K = parseInt(opts.gamma, 10);
