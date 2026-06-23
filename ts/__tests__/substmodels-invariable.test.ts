@@ -242,3 +242,39 @@ describe('invariableSitesPrior: end-to-end through runMCMC', () => {
         for (const v of res.logLikelihoods) expect(Number.isFinite(v)).toBe(true);
     }, 60000);
 });
+
+// #163: MrBayes +I convention — the variable classes are rescaled by 1/(1−pInv)
+// so the rate averaged over the invariable/variable mixture is the base rate for
+// EVERY pInv (was base·(1−pInv) before the fix, confounding pInv with branch length).
+describe('#163 +I rescaling keeps the overall mean rate independent of pInv (MrBayes)', () => {
+    const alphabet: Alphabet = ['A', 'C', 'G', 'T'];
+    const params = dnaParams(0.05, 0.06, 0.3, alphabet);   // uniform base Q (rate 0.75)
+    // overall mixture mean rate = expected rate of the class-weighted-average Q.
+    const mixtureRate = (extra: Map<string, StateSlot>): number => {
+        const sub: any = tkf92ParamsFromState(extra, params).sub;
+        const D = sub.getRepresentativeDense ? sub.getRepresentativeDense() : sub;
+        const M = D.getMatrix(), pi = D.getEqmProbs();
+        let r = 0; for (let i = 0; i < pi.length; i++) r -= pi[i] * (M.get([i, i]) as number);
+        return r;
+    };
+    const baseRate = (() => {
+        const M = params.sub.getMatrix(), pi = params.sub.getEqmProbs();
+        let r = 0; for (let i = 0; i < pi.length; i++) r -= pi[i] * (M.get([i, i]) as number);
+        return r;
+    })();
+    const withPInv = (p: number, withGamma: boolean): Map<string, StateSlot> => {
+        const m = new Map<string, StateSlot>([['rates.invariantFraction', { kind: 'RealArray', value: [p] }]]);
+        if (withGamma) { m.set('rates.gammaAlpha', { kind: 'RealArray', value: [0.7] }); m.set('rates.gammaK', { kind: 'RealArray', value: [4] }); }
+        return m;
+    };
+    test('+I alone: mean rate constant across pInv = base rate', () => {
+        for (const p of [0.1, 0.4, 0.7, 0.9]) {
+            expect(mixtureRate(withPInv(p, false))).toBeCloseTo(baseRate, 10);
+        }
+    });
+    test('+Γ+I: mean rate constant across pInv = base rate', () => {
+        for (const p of [0.1, 0.5, 0.8]) {
+            expect(mixtureRate(withPInv(p, true))).toBeCloseTo(baseRate, 10);
+        }
+    });
+});

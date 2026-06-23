@@ -293,15 +293,21 @@ export function gtrSubstitutionPrior(opts: GtrSubstitutionPriorOpts): LogTargetT
     const freqSigma = opts.freqOpSigma ?? 0.3;
     const exchWeight = opts.exchOpWeight ?? 1;
     const freqWeight = opts.freqOpWeight ?? 1;
-    const normalize = opts.normalize ?? false;
+    // #163: unit-expected-rate normalization is now the DEFAULT (\secref{paramprior},
+    // \secref{subparam}).  Without it the assembled Q = ρ·π is pinned by the
+    // exchangeability simplex to expected rate ≈1/binom(|A|,2) (≈0.005 for protein),
+    // mismatching branch lengths calibrated for rate 1 — e.g. seeding from LG gave a
+    // Q running 194× too slow (−1488 nats at the warm-start).  Normalizing to unit
+    // rate makes the seed reproduce LG exactly and carries absolute scale in branch
+    // lengths (MrBayes/BEAST convention).  Disable with `--no-gtr-normalize` for
+    // experiments.  The config slot is ALWAYS produced (value 1 = normalize, 0 = not)
+    // so the fold reads an explicit choice rather than defaulting.
+    const normalize = opts.normalize ?? true;
 
-    // #158: the unit-rate normalization is a NON-sampled config slot, declared +
-    // produced ONLY when `normalize` is set — so a default GTR chain has no
-    // `gtr.normalize` slot and is bit-identical to the pre-#158 behaviour.
     const stateSchema = [
         { slotName: 'gtr.exchangeabilities', kind: 'RealArray' },
         { slotName: 'gtr.frequencies', kind: 'RealArray' },
-        ...(normalize ? [{ slotName: 'gtr.normalize', kind: 'RealArray' }] : []),
+        { slotName: 'gtr.normalize', kind: 'RealArray' },
     ];
 
     return {
@@ -314,7 +320,7 @@ export function gtrSubstitutionPrior(opts: GtrSubstitutionPriorOpts): LogTargetT
             // e.g. LG and samples around it; else draw from the prior (SBC).
             m.set('gtr.exchangeabilities', { kind: 'RealArray', value: opts.init ? [...opts.init.exchangeabilities] : sampleDirichlet(exchPriorAlpha, rng) });
             m.set('gtr.frequencies',       { kind: 'RealArray', value: opts.init ? [...opts.init.frequencies] : sampleDirichlet(freqPriorAlpha, rng) });
-            if (normalize) m.set('gtr.normalize', { kind: 'RealArray', value: [1] });
+            m.set('gtr.normalize', { kind: 'RealArray', value: [normalize ? 1 : 0] });
             return m;
         },
         logProb: (state: ChainState) => {

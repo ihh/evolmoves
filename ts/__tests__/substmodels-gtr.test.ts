@@ -243,8 +243,10 @@ describe('gtrSubstitutionPrior: end-to-end through runMCMC', () => {
     }, 60000);
 });
 
-// #158: opt-in unit-expected-rate normalization of the GTR Q.
-describe('#158 GTR unit-rate normalization (opt-in)', () => {
+// #163: unit-expected-rate normalization of the GTR Q is now the DEFAULT
+// (\secref{paramprior}).  The config slot carries an explicit choice (1=normalize,
+// 0=disable); absent defaults to normalize.  `--no-gtr-normalize` sets it to 0.
+describe('#163 GTR unit-rate normalization (default-on)', () => {
     const alphabet: Alphabet = ['A', 'C', 'G', 'T'];
     const params = dnaParams(0.05, 0.06, 0.3, alphabet);
     const exch = [0.1, 0.2, 0.1, 0.2, 0.3, 0.1];
@@ -265,21 +267,24 @@ describe('#158 GTR unit-rate normalization (opt-in)', () => {
         return tkf92ParamsFromState(extra, params).sub as DenseRateMatrix;
     };
 
-    test('default (no gtr.normalize slot) leaves Q unnormalized (used as constructed)', () => {
-        expect(Math.abs(expectedRate(foldWith()) - 1)).toBeGreaterThan(1e-6);
+    test('default (no gtr.normalize slot) NOW normalizes Q to UNIT expected rate (#163)', () => {
+        expect(expectedRate(foldWith())).toBeCloseTo(1, 10);
     });
     test('gtr.normalize=[1] rescales Q to UNIT expected rate', () => {
         expect(expectedRate(foldWith(1))).toBeCloseTo(1, 10);
     });
-    test('gtr.normalize=[0] is treated as off (bit-identical to no slot)', () => {
-        const off = foldWith(0).getMatrix(), none = foldWith().getMatrix();
+    test('gtr.normalize=[0] DISABLES normalization (Q used as constructed, rate ≠ 1)', () => {
+        expect(Math.abs(expectedRate(foldWith(0)) - 1)).toBeGreaterThan(1e-6);
+    });
+    test('default (absent slot) is bit-identical to explicit gtr.normalize=[1]', () => {
+        const def = foldWith().getMatrix(), on = foldWith(1).getMatrix();
         for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
-            expect(off.get([i, j]) as number).toBe(none.get([i, j]) as number);
+            expect(def.get([i, j]) as number).toBe(on.get([i, j]) as number);
         }
     });
-    test('normalized Q is the unnormalized Q with off-diagonals scaled by 1/μ̄', () => {
-        const Qb = foldWith().getMatrix(), Qn = foldWith(1).getMatrix();
-        const mu = expectedRate(foldWith());
+    test('normalized Q is the unnormalized (gtr.normalize=[0]) Q with off-diagonals scaled by 1/μ̄', () => {
+        const Qb = foldWith(0).getMatrix(), Qn = foldWith(1).getMatrix();
+        const mu = expectedRate(foldWith(0));
         expect(Qn.get([0, 1]) as number).toBeCloseTo((Qb.get([0, 1]) as number) / mu, 12);
         expect(Qn.get([2, 3]) as number).toBeCloseTo((Qb.get([2, 3]) as number) / mu, 12);
     });
@@ -307,6 +312,37 @@ describe('#158 GTR unit-rate normalization (opt-in)', () => {
         const Qf = (tkf92ParamsFromState(seeded, params).sub as DenseRateMatrix).getMatrix();
         const r01 = (Qf.get([0, 1]) as number) / (Q.getMatrix().get([0, 1]) as number);
         expect((Qf.get([2, 3]) as number) / (Q.getMatrix().get([2, 3]) as number)).toBeCloseTo(r01, 12);
+    });
+
+    test('#163 default seed from a UNIT-RATE reversible Q reproduces it exactly', () => {
+        // Build a reversible Q, normalize it to unit expected rate, then seed GTR from
+        // it via gtrParamsFromRateMatrix and fold WITHOUT a normalize slot (default-on
+        // normalization).  The folded Q must equal the input bit-close — the property
+        // that makes seeding from LG faithful (Δ logL = 0).
+        const pi = [0.4, 0.3, 0.2, 0.1];
+        const S = [1.0, 2.0, 0.5, 1.5, 3.0, 0.8];
+        const Q0 = new DenseRateMatrix(createDummyAlphabetMapping(alphabet), pi);
+        let idx = 0;
+        for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) {
+            const e = S[idx++]; Q0.setRate(i, j, e * pi[j]); Q0.setRate(j, i, e * pi[i]);
+        }
+        Q0.setNegativeDiagonal();
+        // normalize Q0 to unit rate
+        const M0 = Q0.getMatrix(); let mu = 0; for (let i = 0; i < 4; i++) mu -= pi[i] * (M0.get([i, i]) as number);
+        const Qunit = new DenseRateMatrix(createDummyAlphabetMapping(alphabet), pi);
+        for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (i !== j) Qunit.setRate(i, j, (M0.get([i, j]) as number) / mu);
+        Qunit.setNegativeDiagonal();
+        // seed from the unit-rate Q and fold with the DEFAULT (no normalize slot ⇒ normalize on)
+        const got = gtrParamsFromRateMatrix(Qunit);
+        const seeded = new Map<string, StateSlot>([
+            ['gtr.exchangeabilities', { kind: 'RealArray', value: got.exchangeabilities }],
+            ['gtr.frequencies', { kind: 'RealArray', value: got.frequencies }],
+        ]);
+        const Qf = (tkf92ParamsFromState(seeded, params).sub as DenseRateMatrix).getMatrix();
+        const Mu = Qunit.getMatrix();
+        for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+            expect(Qf.get([i, j]) as number).toBeCloseTo(Mu.get([i, j]) as number, 10);
+        }
     });
 
     test('gtrSubstitutionPrior seeds the slots from init (not a prior draw)', () => {
@@ -347,17 +383,17 @@ describe('#158 GTR unit-rate normalization (opt-in)', () => {
         for (let i = 0; i < 3; i++) expect(Math.abs(means[i] - alpha[i] / Z)).toBeLessThan(0.02);
     }, 30000);
 
-    test('gtrSubstitutionPrior: normalize:true registers the gtr.normalize slot; default omits it', () => {
+    test('gtrSubstitutionPrior: gtr.normalize slot always registered; default value 1, normalize:false ⇒ 0 (#163)', () => {
         let s = 12345;
         const rng = (): number => { s = (s * 1664525 + 1013904223) % 2147483647; return s / 2147483647; };
         const partial = { history: null as never, extra: new Map<string, StateSlot>() };
-        const on = gtrSubstitutionPrior({ alphabetSize: 4, normalize: true });
-        const off = gtrSubstitutionPrior({ alphabetSize: 4 });
-        expect(on.stateSchema.some((e) => e.slotName === 'gtr.normalize')).toBe(true);
-        expect(off.stateSchema.some((e) => e.slotName === 'gtr.normalize')).toBe(false);
-        const onSlots = on.sampleInitial(rng, partial);
+        const def = gtrSubstitutionPrior({ alphabetSize: 4 });                    // default ⇒ normalize on
+        const off = gtrSubstitutionPrior({ alphabetSize: 4, normalize: false });  // --no-gtr-normalize
+        expect(def.stateSchema.some((e) => e.slotName === 'gtr.normalize')).toBe(true);
+        expect(off.stateSchema.some((e) => e.slotName === 'gtr.normalize')).toBe(true);
+        const defSlots = def.sampleInitial(rng, partial);
         const offSlots = off.sampleInitial(rng, partial);
-        expect((onSlots.get('gtr.normalize')!.value as number[])[0]).toBe(1);
-        expect(offSlots.has('gtr.normalize')).toBe(false);
+        expect((defSlots.get('gtr.normalize')!.value as number[])[0]).toBe(1);
+        expect((offSlots.get('gtr.normalize')!.value as number[])[0]).toBe(0);
     });
 });
