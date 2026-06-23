@@ -3713,6 +3713,65 @@ Gaussian random walk on its logit, $\mbox{logit}\,
 p_{\mathrm{inv}}' = \mbox{logit}\,p_{\mathrm{inv}} + \sigma_I z$, with Jacobian
 $p_{\mathrm{inv}}'(1-p_{\mathrm{inv}}')/[p_{\mathrm{inv}}(1-p_{\mathrm{inv}})]$.
 
+\subsubsection{Data-informed block-Gibbs move (Holmes--Rubin)}
+\seclabel{subparamgibbs}
+
+The single-component moves above are local random walks that ignore the data when
+proposing.  An alternative proposes the substitution parameters from their
+(approximate) full conditional, evaluated from the posterior-expected sufficient
+statistics of the substitution process --- a near-Gibbs move that updates a whole
+block of parameters at once.  The expected counts are those of the
+expectation--maximisation E-step of Holmes \& Rubin \cite{HolmesRubin2002}.
+
+\paragraph{Expected sufficient statistics.}  Symmetrise the reversible generator,
+$\mathbf{S}=\mathrm{diag}(\eqm)^{1/2}\,\submat\,\mathrm{diag}(\eqm)^{-1/2}
+=\mathbf{U}\Lambda\mathbf{U}^{\!\top}$ ($\mathbf{U}$ orthonormal, eigenvalues
+$\lambda_k\le0$).  On a branch of length $t$ the endpoint-conditioned integral
+\[
+   I^{ab}_{ij}(t)=\frac{\sqrt{\eqm_i\eqm_b}}{\sqrt{\eqm_a\eqm_j}}
+   \sum_{k,l}U_{ak}U_{ik}U_{jl}U_{bl}\,J^{kl}(t),\qquad
+   J^{kl}(t)=\int_0^t e^{\lambda_k s}e^{\lambda_l(t-s)}\,ds,
+\]
+with $J^{kl}(t)=(e^{\lambda_k t}-e^{\lambda_l t})/(\lambda_k-\lambda_l)$ (or
+$t\,e^{\lambda_k t}$ when $\lambda_k=\lambda_l$), gives --- after marginalising the
+ancestral states by the inside--outside recursion with inside/outside
+conditional-likelihood vectors $\beta,\alpha$ and column likelihood $Z$ --- the
+posterior-expected dwell times and substitution counts
+\[
+   T_i=\frac1Z\!\sum_{\mathrm{cols}}\sum_{\mathrm{branches}}\sum_{a,b}\alpha_a\beta_b\,I^{ab}_{ii}(t),
+   \quad
+   N_{ij}=\sum_{\mathrm{cols}}\sum_{\mathrm{branches}}\frac{\submat_{ij}}{Z}\sum_{a,b}\alpha_a\beta_b\,I^{ab}_{ij}(t),
+\]
+the branch posterior weight $\alpha_a\,P_{ab}(t)\,\beta_b$ having cancelled the
+$1/P_{ab}(t)$ of the endpoint expectation.
+
+\paragraph{Block conditional.}  Under independent $\mbox{Gamma}(a_\rho,b_\rho)$
+priors on the exchangeabilities, the complete-data conditional is
+\[
+   \rho_{ij}\mid(N,T)\;\sim\;\mbox{Gamma}\!\big(a_\rho+N_{ij}+N_{ji},\;b_\rho+T_i\eqm_j+T_j\eqm_i\big),
+\]
+and the frequencies have $\eqm\mid s\sim\mbox{Dirichlet}(a_\pi+s)$ with $s_i$ the
+expected root-state occupancy.  A move selects a block $\mathcal{B}$ of $K$
+exchangeabilities (or $\eqm$) and proposes each from its conditional, holding the
+rest fixed.
+
+\paragraph{Acceptance.}  The conditional is data-informed (its parameters use the
+E-step at the \emph{current} state), so the move is Metropolis--Hastings, not exact
+Gibbs.  Writing $g_\theta$ for the product of block-conditional densities evaluated
+with the statistics at state $\theta$, the kernel-side Hastings ratio is
+$\;[g_{\theta'}(\theta)/g_\theta(\theta')]\cdot[\prob{\history'}/\prob{\history}]$,
+the second factor the usual prior$\times$likelihood target ratio; the reverse
+density $g_{\theta'}$ recomputes the E-step at the proposed state, making the move
+detailed-balance--exact.  Acceptance $\to1$ as the expected-count conditional
+approaches the exact conditional.
+
+\paragraph{Block size.}  $K$ trades acceptance against parameters moved per
+likelihood evaluation: proposing the entire exchangeability vector at once degrades
+to near-zero acceptance at protein scale, because the per-component approximation
+errors compound in the Hastings ratio; a moderate block (empirically of order ten)
+maximises throughput.  $K$ is adapted toward the throughput optimum during burn-in
+(diminishing adaptation).
+
 \subsubsection{Tree-scaling move}
 \seclabel{treescale}
 
