@@ -187,6 +187,7 @@ export async function runMultiChainMCMC(
     const moveKeys = Object.keys(summed) as MoveType[];
     const primary: MCMCResult = {
         finalHistory: histories[0],
+        finalExtra: new Map(),   // #160: multichain summary carries no single sampled-extra
         acceptanceCounts: summed,
         termOpAcceptanceCounts: new Map(),
         logHRs: [],

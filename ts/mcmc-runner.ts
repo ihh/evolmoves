@@ -1193,6 +1193,10 @@ export interface MCMCTrace {
 export interface MCMCResult {
     /** Final history at the end of the chain. */
     finalHistory: History;
+    /** #160: final chain `extra` (sampled term/owned-state slots) at the end of
+     *  the chain — for replica per-rung continuity (resume the next block from it)
+     *  and to score the swap criterion against the rung's actual sampled state. */
+    finalExtra: Map<string, StateSlot>;
     /** Per-move-type acceptance counts. */
     acceptanceCounts: {
         alignSubtree: { accepted: number; proposed: number };
@@ -2241,6 +2245,7 @@ export async function runMCMC(
 
     const result: MCMCResult = {
         finalHistory: current,
+        finalExtra: currentExtra,
         acceptanceCounts: {
             alignSubtree: { accepted: 0, proposed: 0 },
             alignBranch: { accepted: 0, proposed: 0 },
@@ -3179,6 +3184,7 @@ export async function runMCMC(
     }
 
     result.finalHistory = current;
+    result.finalExtra = currentExtra;   // #160: final sampled extra for replica continuity
     // Sync-API-compatible trace projection (a superset view of the flat arrays).
     const moveKeys = Object.keys(result.acceptanceCounts) as MoveType[];
     const seqLenSum = (h: History): number => { let s = 0; for (const v of h.seqLen.values()) s += v; return s; };
