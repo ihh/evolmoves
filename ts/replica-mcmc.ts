@@ -81,6 +81,22 @@ export interface ReplicaMCMCAsyncConfig {
     rungConcurrency?: Integer;
     proposeEnvCoords?: MCMCConfig['proposeEnvCoords'];
     logEnvCoordsProposalProb?: MCMCConfig['logEnvCoordsProposalProb'];
+    /** Prune-regraft / slide / slice move tunables — forwarded VERBATIM to every
+     *  rung's `runMCMC`.  Previously absent, so the ladder rungs silently ran with
+     *  the runner defaults (uniform attachment, etc.) regardless of the caller's
+     *  intent — the likelihood-weighted attachment (\secref{attachpolicy}) and the
+     *  reattachMtm pendant resample were DORMANT in a tempered run.  Temperature-
+     *  independent (the swap criterion uses only untempered likelihood components),
+     *  so forwarding them does not affect swap correctness. */
+    reattachAttach?: MCMCConfig['reattachAttach'];
+    reattachAttachBeta?: MCMCConfig['reattachAttachBeta'];
+    reattachRealign?: MCMCConfig['reattachRealign'];
+    pendantTries?: MCMCConfig['pendantTries'];
+    pendantRate?: MCMCConfig['pendantRate'];
+    slideReach?: MCMCConfig['slideReach'];
+    slideDecay?: MCMCConfig['slideDecay'];
+    sliceWidth?: MCMCConfig['sliceWidth'];
+    sliceSteps?: MCMCConfig['sliceSteps'];
     /** Temperature ladder.  Same union form as sync ReplicaMCMCConfig:
      *  either a single `Real[]` (legacy: same T for sub + indel) or
      *  `{ sub, indel }` separable form.  Both arrays start with 1. */
@@ -369,6 +385,17 @@ function buildRungSubConfig(
         logEnvCoordsProposalProb: config.logEnvCoordsProposalProb,
         forwardMemoryBudget: config.forwardMemoryBudget,
         gpuPolicy: config.gpuPolicy,
+        // Prune-regraft / slide / slice tunables (forwarded so the likelihood
+        // attachment + reattachMtm/slide/slice moves are configurable per ladder).
+        reattachAttach: config.reattachAttach,
+        reattachAttachBeta: config.reattachAttachBeta,
+        reattachRealign: config.reattachRealign,
+        pendantTries: config.pendantTries,
+        pendantRate: config.pendantRate,
+        slideReach: config.slideReach,
+        slideDecay: config.slideDecay,
+        sliceWidth: config.sliceWidth,
+        sliceSteps: config.sliceSteps,
     };
 }
 
@@ -537,6 +564,15 @@ export async function runReplicaMCMC(
                 maxSeqLength: config.maxSeqLength,
                 maxWallClockSeconds: config.maxWallClockSeconds,
                 forwardMemoryBudget: config.forwardMemoryBudget,
+                reattachAttach: config.reattachAttach,
+                reattachAttachBeta: config.reattachAttachBeta,
+                reattachRealign: config.reattachRealign,
+                pendantTries: config.pendantTries,
+                pendantRate: config.pendantRate,
+                slideReach: config.slideReach,
+                slideDecay: config.slideDecay,
+                sliceWidth: config.sliceWidth,
+                sliceSteps: config.sliceSteps,
             },
         });
     }

@@ -49,6 +49,18 @@ export interface ReplicaWorkerBlockConfig {
     maxSeqLength?: number;
     maxWallClockSeconds?: number;
     forwardMemoryBudget?: number;
+    // Prune-regraft / slide / slice tunables (all scalar ⇒ cloneable across the
+    // worker boundary), so a parallel ladder uses the SAME attachment policy etc.
+    // as serial — bit-identical.  Mirrors `buildRungSubConfig`.
+    reattachAttach?: MCMCConfig['reattachAttach'];
+    reattachAttachBeta?: MCMCConfig['reattachAttachBeta'];
+    reattachRealign?: MCMCConfig['reattachRealign'];
+    pendantTries?: MCMCConfig['pendantTries'];
+    pendantRate?: MCMCConfig['pendantRate'];
+    slideReach?: MCMCConfig['slideReach'];
+    slideDecay?: MCMCConfig['slideDecay'];
+    sliceWidth?: MCMCConfig['sliceWidth'];
+    sliceSteps?: MCMCConfig['sliceSteps'];
 }
 
 export interface ReplicaWorkerData {
@@ -133,6 +145,15 @@ function buildSubConfig(label: number, totalIterDone: number, block: number): MC
         maxWallClockSeconds: bc.maxWallClockSeconds,
         forwardMemoryBudget: bc.forwardMemoryBudget,
         gpuPolicy: 'neither',  // N rungs share cores; never the GPU
+        reattachAttach: bc.reattachAttach,
+        reattachAttachBeta: bc.reattachAttachBeta,
+        reattachRealign: bc.reattachRealign,
+        pendantTries: bc.pendantTries,
+        pendantRate: bc.pendantRate,
+        slideReach: bc.slideReach,
+        slideDecay: bc.slideDecay,
+        sliceWidth: bc.sliceWidth,
+        sliceSteps: bc.sliceSteps,
     };
 }
 
