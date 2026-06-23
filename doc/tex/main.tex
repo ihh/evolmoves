@@ -3650,18 +3650,32 @@ being unchanged.  The step sizes are adapted to a target acceptance rate during
 burn-in (diminishing adaptation).
 
 \paragraph{Exchangeability and frequency moves.}  Each simplex vector $x$ (either
-$\rho$ or $\eqm$) is updated by a concentration-parameterised Dirichlet random walk
-\cite{LartillotPhilippe2004}: propose $x' \sim \mbox{Dirichlet}(c\,x)$ for a
-concentration $c>0$ (larger $c$ $\Rightarrow$ smaller step), which stays on the
-simplex by construction.  Writing $\mbox{Dir}(\cdot\,;a)$ for the Dirichlet density
-with concentration vector $a$, the proposal is asymmetric and contributes the
-Hastings ratio
+$\rho$, of length $n = \binom{|\alphabet|}{2}$, or $\eqm$, of length $n =
+|\alphabet|$) is updated ONE COMPONENT AT A TIME by a log-space Gaussian
+multiplier.  This is local (a single scalar step, with step size adapted to a
+target acceptance rate during burn-in), relative (centred on the current value),
+and scale-appropriate: a multiplicative perturbation moves a small and a large
+component by the same fractional amount, which suits exchangeabilities spanning
+several orders of magnitude.  Crucially it never drives a component onto the
+simplex boundary --- the failure mode of an en-masse Dirichlet resampling, whose
+near-zero proposed components make its Hastings ratio diverge.  Pick a component
+$i$ uniformly, draw $s \sim \mbox{Normal}(0, \sigma^2)$, and set $x_i' = x_i e^s$
+(reject the proposal if $x_i e^s \ge 1$); the remaining components rescale
+proportionally to restore the unit sum,
+\[
+    x_j' = x_j\,\frac{1 - x_i'}{1 - x_i} \qquad (j \ne i).
+\]
+The reverse move is the multiplier $e^{-s}$ on the same component (symmetric in
+$s$), and the Jacobian of this transform on the $(n-1)$-dimensional simplex gives
+the Hastings ratio
 \[
     \frac{q(x'\!\to x)}{q(x\to x')}
-    = \frac{\mbox{Dir}(x\,;\,c\,x')}{\mbox{Dir}(x'\,;\,c\,x)} ,
+    = e^{s}\left(\frac{1 - x_i'}{1 - x_i}\right)^{n-2} ,
 \]
-i.e.\ log-ratio $\log\mbox{Dir}(x\,;c x') - \log\mbox{Dir}(x'\,;c x)$.  The two
-vectors are updated by separate operators.
+i.e.\ log-ratio $s + (n-2)\,\left[\log(1 - x_i') - \log(1 - x_i)\right]$.  The
+exchangeabilities and frequencies are updated by separate operators (separately
+weighted: $\eqm$ is far better identified than $\rho$ on small datasets, so the
+two are usefully decoupled).
 
 \paragraph{Rate-heterogeneity shape move ($+\Gamma$).}  With among-site rates drawn
 from a $K$-category median-discretised $\Gamma(\alpha,1/\alpha)$ distribution
