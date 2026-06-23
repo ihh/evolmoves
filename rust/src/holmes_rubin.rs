@@ -1,0 +1,389 @@
+//! Holmes-Rubin (2002) expectation E-step for the GTR substitution process on a
+//! `History` — the Rust f64 port of `ts/substmodels/holmes-rubin.ts`
+//! (LaTeX `\secref{subparamgibbs}`).
+//!
+//! Returns the posterior-expected substitution counts `N_ij`, dwell times `T_i`,
+//! root-state occupancy, and the substitution log-likelihood — the sufficient
+//! statistics of the data-informed block-Gibbs move.
+//!
+//! Method (validated against Monte Carlo in `ts/experiments/diag-hr-*.ts`):
+//!  - symmetrise the reversible generator `S = D^½ Q D^-½ = U Λ Uᵀ`;
+//!  - per branch, the eigenbasis integral `J^{kl}(t) = ∫₀ᵗ e^{λk s} e^{λl(t−s)} ds`;
+//!  - marginalise ancestral states by partial-order inside-outside (the `P_ab(t)`
+//!    factor cancels), accumulate `G = Σ_cols Σ_branches J(t)∘(Õ⊗Ĩ)/Z_col`,
+//!    then `T_i = (UGUᵀ)_ii`, `N_ij = Q_ij (√π_i/√π_j) (UGUᵀ)_ij`.
+//!
+//! The accumulated quantities are **sign- and order-invariant in the
+//! eigenvectors** (each surviving term carries `U` in even total degree per
+//! eigen-index), so nalgebra's `SymmetricEigen` reproduces the TS (math.js)
+//! result to f64 round-off regardless of eigenbasis sign/order conventions.
+//!
+//! Only leaves carry observations; a valid MSA column's present nodes form a
+//! CONNECTED induced subtree, run directly with per-node log-rescaling.
+
+use nalgebra::{DMatrix, SymmetricEigen};
+
+/// Sufficient statistics returned by the E-step.  `nij` is `A×A` row-major.
+pub struct HrResult {
+    pub log_l: f64,
+    pub ti: Vec<f64>,
+    pub root_occ: Vec<f64>,
+    pub nij: Vec<f64>,
+}
+
+/// Symmetrise `S = D^½ Q D^-½` (averaging the off-diagonal to kill round-off
+/// asymmetry) and eigendecompose.  Returns `(lam[A], U[A*A row-major], sq[A])`.
+fn sym_eig(q: &[f64], pi: &[f64], a: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    let sq: Vec<f64> = pi.iter().map(|&p| p.sqrt()).collect();
+    let mut s = vec![0.0f64; a * a];
+    for i in 0..a {
+        for j in 0..a {
+            s[i * a + j] = sq[i] * q[i * a + j] / sq[j];
+        }
+    }
+    for i in 0..a {
+        for j in (i + 1)..a {
+            let m = 0.5 * (s[i * a + j] + s[j * a + i]);
+            s[i * a + j] = m;
+            s[j * a + i] = m;
+        }
+    }
+    let se = SymmetricEigen::new(DMatrix::<f64>::from_row_slice(a, a, &s));
+    let lam: Vec<f64> = se.eigenvalues.iter().copied().collect();
+    let mut u = vec![0.0f64; a * a]; // U[i][k] = column-k eigenvector, row i
+    for i in 0..a {
+        for k in 0..a {
+            u[i * a + k] = se.eigenvectors[(i, k)];
+        }
+    }
+    (lam, u, sq)
+}
+
+/// See module docs.  `parent_of[c] < 0` marks a node with no parent (the chain
+/// root or an absent node id); `branch_len[c]` is the length of the branch
+/// `parent_of[c] → c`.  Per-column data is CSR-packed: `col_*_offsets` are
+/// length `n_columns + 1`.  `col_res_obs_flat[k] < 0` (or `>= A`) marks a
+/// missing residue (treated as all-ones, i.e. unobserved).
+#[allow(clippy::too_many_arguments)]
+pub fn holmes_rubin_estep(
+    a: usize,
+    q: &[f64],
+    pi: &[f64],
+    n_nodes: usize,
+    parent_of: &[i32],
+    branch_len: &[f64],
+    col_offsets: &[u32],
+    col_nodes_flat: &[u32],
+    col_res_offsets: &[u32],
+    col_res_nodes_flat: &[u32],
+    col_res_obs_flat: &[i32],
+    n_columns: usize,
+) -> HrResult {
+    let (lam, u, sq) = sym_eig(q, pi, a);
+
+    // Per-node P(t) and J(t), keyed by child node (branch parent→child).
+    let mut pb: Vec<Vec<f64>> = vec![Vec::new(); n_nodes];
+    let mut jb: Vec<Vec<f64>> = vec![Vec::new(); n_nodes];
+    let mut elt = vec![0.0f64; a];
+    for c in 0..n_nodes {
+        if parent_of[c] < 0 {
+            continue;
+        }
+        let t = branch_len[c];
+        for k in 0..a {
+            elt[k] = (lam[k] * t).exp();
+        }
+        let mut p = vec![0.0f64; a * a];
+        for ai in 0..a {
+            for b in 0..a {
+                let mut s = 0.0;
+                for k in 0..a {
+                    s += u[ai * a + k] * u[b * a + k] * elt[k];
+                }
+                p[ai * a + b] = (pi[b] / pi[ai]).sqrt() * s;
+            }
+        }
+        let mut j = vec![0.0f64; a * a];
+        for k in 0..a {
+            for l in 0..a {
+                j[k * a + l] = if (lam[k] - lam[l]).abs() < 1e-9 {
+                    t * elt[k]
+                } else {
+                    (elt[k] - elt[l]) / (lam[k] - lam[l])
+                };
+            }
+        }
+        pb[c] = p;
+        jb[c] = j;
+    }
+
+    let mut gtot = vec![0.0f64; a * a];
+    let mut root_occ = vec![0.0f64; a];
+    let mut log_l = 0.0f64;
+
+    // Per-column scratch, indexed by node id (only present nodes are touched).
+    let mut present = vec![false; n_nodes];
+    let mut node_obs = vec![-1i32; n_nodes];
+    let mut ind_children: Vec<Vec<u32>> = vec![Vec::new(); n_nodes];
+    let mut in_v: Vec<Vec<f64>> = vec![Vec::new(); n_nodes];
+    let mut log_scale_in = vec![0.0f64; n_nodes];
+    let mut out_v: Vec<Vec<f64>> = vec![Vec::new(); n_nodes];
+    let mut log_scale_out = vec![0.0f64; n_nodes];
+    let mut out_into: Vec<Vec<f64>> = vec![Vec::new(); n_nodes];
+    let mut log_scale_into = vec![0.0f64; n_nodes];
+    let mut msg: Vec<Vec<f64>> = vec![Vec::new(); n_nodes];
+
+    for col in 0..n_columns {
+        let ns = col_offsets[col] as usize;
+        let ne = col_offsets[col + 1] as usize;
+        if ne == ns {
+            continue;
+        }
+        // mark present + reset per-node scratch
+        for &n in &col_nodes_flat[ns..ne] {
+            let nn = n as usize;
+            present[nn] = true;
+            ind_children[nn].clear();
+            node_obs[nn] = -1;
+        }
+        let rs = col_res_offsets[col] as usize;
+        let re = col_res_offsets[col + 1] as usize;
+        for idx in rs..re {
+            node_obs[col_res_nodes_flat[idx] as usize] = col_res_obs_flat[idx];
+        }
+
+        // induced parent/children + induced root (present node with absent parent)
+        let mut ind_root: i64 = -1;
+        for &n in &col_nodes_flat[ns..ne] {
+            let nn = n as usize;
+            let p = parent_of[nn];
+            if p < 0 || !present[p as usize] {
+                if ind_root < 0 || (n as i64) < ind_root {
+                    ind_root = n as i64;
+                }
+            } else {
+                ind_children[p as usize].push(n);
+            }
+        }
+        if ind_root < 0 {
+            for &n in &col_nodes_flat[ns..ne] {
+                present[n as usize] = false;
+            }
+            continue;
+        }
+        let ind_root = ind_root as usize;
+
+        // postorder of the induced subtree
+        let mut post: Vec<u32> = Vec::new();
+        let mut stack: Vec<(u32, bool)> = vec![(ind_root as u32, false)];
+        while let Some((n, done)) = stack.pop() {
+            if done {
+                post.push(n);
+                continue;
+            }
+            stack.push((n, true));
+            for &c in &ind_children[n as usize] {
+                stack.push((c, false));
+            }
+        }
+
+        // inside (scaled to sum 1 per node; track log-scale)
+        for &n in &post {
+            let nn = n as usize;
+            let mut v = vec![1.0f64; a];
+            if ind_children[nn].is_empty() {
+                let r = node_obs[nn];
+                if r >= 0 && (r as usize) < a {
+                    for x in v.iter_mut() {
+                        *x = 0.0;
+                    }
+                    v[r as usize] = 1.0;
+                }
+            } else {
+                let kids = ind_children[nn].clone();
+                for &c in &kids {
+                    let cc = c as usize;
+                    let p = &pb[cc];
+                    let ic = &in_v[cc];
+                    for ai in 0..a {
+                        let mut s = 0.0;
+                        for b in 0..a {
+                            s += p[ai * a + b] * ic[b];
+                        }
+                        v[ai] *= s;
+                    }
+                }
+            }
+            let mut sum = 0.0;
+            for ai in 0..a {
+                sum += v[ai];
+            }
+            let mut ls = 0.0;
+            if sum > 0.0 {
+                for x in v.iter_mut() {
+                    *x /= sum;
+                }
+                ls = sum.ln();
+            }
+            let mut child_scale = 0.0;
+            for &c in &ind_children[nn] {
+                child_scale += log_scale_in[c as usize];
+            }
+            in_v[nn] = v;
+            log_scale_in[nn] = ls + child_scale;
+        }
+
+        let mut z_root = 0.0;
+        for ai in 0..a {
+            z_root += pi[ai] * in_v[ind_root][ai];
+        }
+        let log_z = z_root.ln() + log_scale_in[ind_root];
+        log_l += log_z;
+        for ai in 0..a {
+            root_occ[ai] += pi[ai] * in_v[ind_root][ai] / z_root;
+        }
+
+        // outside (scaled).  outV[root] = π; preorder = reverse postorder.
+        out_v[ind_root] = pi.to_vec();
+        log_scale_out[ind_root] = 0.0;
+        for &n in post.iter().rev() {
+            let nn = n as usize;
+            let kids = ind_children[nn].clone();
+            for &c in &kids {
+                let cc = c as usize;
+                let p = &pb[cc];
+                let ic = &in_v[cc];
+                let mut m = vec![0.0f64; a];
+                for ai in 0..a {
+                    let mut s = 0.0;
+                    for b in 0..a {
+                        s += p[ai * a + b] * ic[b];
+                    }
+                    m[ai] = s;
+                }
+                msg[cc] = m;
+            }
+            let ov = out_v[nn].clone();
+            let lso = log_scale_out[nn];
+            for &c in &kids {
+                let cc = c as usize;
+                let mut oi = vec![0.0f64; a];
+                let mut sib = 0.0;
+                for &s in &kids {
+                    if s != c {
+                        sib += log_scale_in[s as usize];
+                    }
+                }
+                for ai in 0..a {
+                    let mut prod = ov[ai];
+                    for &s in &kids {
+                        if s != c {
+                            prod *= msg[s as usize][ai];
+                        }
+                    }
+                    oi[ai] = prod;
+                }
+                let mut sum = 0.0;
+                for ai in 0..a {
+                    sum += oi[ai];
+                }
+                let mut ls = 0.0;
+                if sum > 0.0 {
+                    for x in oi.iter_mut() {
+                        *x /= sum;
+                    }
+                    ls = sum.ln();
+                }
+                log_scale_into[cc] = lso + sib + ls;
+                let p = &pb[cc];
+                let mut ovc = vec![0.0f64; a];
+                for b in 0..a {
+                    let mut s = 0.0;
+                    for ai in 0..a {
+                        s += oi[ai] * p[ai * a + b];
+                    }
+                    ovc[b] = s;
+                }
+                let mut sum2 = 0.0;
+                for b in 0..a {
+                    sum2 += ovc[b];
+                }
+                let mut ls2 = 0.0;
+                if sum2 > 0.0 {
+                    for x in ovc.iter_mut() {
+                        *x /= sum2;
+                    }
+                    ls2 = sum2.ln();
+                }
+                out_into[cc] = oi;
+                out_v[cc] = ovc;
+                log_scale_out[cc] = log_scale_into[cc] + ls2;
+            }
+        }
+
+        // eigenbasis accumulation over induced branches (every induced non-root node)
+        for &n in &post {
+            let nn = n as usize;
+            if nn == ind_root {
+                continue;
+            }
+            let w = (log_scale_into[nn] + log_scale_in[nn] - log_z).exp();
+            let o = &out_into[nn];
+            let inn = &in_v[nn];
+            let mut ot = vec![0.0f64; a];
+            let mut it = vec![0.0f64; a];
+            for k in 0..a {
+                let mut so = 0.0;
+                let mut si = 0.0;
+                for ai in 0..a {
+                    so += o[ai] * u[ai * a + k] / sq[ai];
+                    si += inn[ai] * u[ai * a + k] * sq[ai];
+                }
+                ot[k] = so;
+                it[k] = si;
+            }
+            let j = &jb[nn];
+            for k in 0..a {
+                for l in 0..a {
+                    gtot[k * a + l] += j[k * a + l] * ot[k] * it[l] * w;
+                }
+            }
+        }
+
+        for &n in &col_nodes_flat[ns..ne] {
+            present[n as usize] = false;
+        }
+    }
+
+    // back-transform VGV = U G Uᵀ
+    let mut vgv = vec![0.0f64; a * a];
+    for i in 0..a {
+        for jj in 0..a {
+            let mut s = 0.0;
+            for k in 0..a {
+                for l in 0..a {
+                    s += u[i * a + k] * u[jj * a + l] * gtot[k * a + l];
+                }
+            }
+            vgv[i * a + jj] = s;
+        }
+    }
+    let ti: Vec<f64> = (0..a).map(|i| vgv[i * a + i]).collect();
+    let mut nij = vec![0.0f64; a * a];
+    for i in 0..a {
+        for jj in 0..a {
+            nij[i * a + jj] = if i == jj {
+                0.0
+            } else {
+                q[i * a + jj] * (sq[i] / sq[jj]) * vgv[i * a + jj]
+            };
+        }
+    }
+
+    HrResult {
+        log_l,
+        ti,
+        root_occ,
+        nij,
+    }
+}

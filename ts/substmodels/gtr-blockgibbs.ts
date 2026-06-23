@@ -15,7 +15,7 @@
 import { TKF92Params, tkf92ParamsFromState } from '../tkf';
 import { LogTargetTerm, Operator, ChainState, StateSlot } from '../priors';
 import { Real } from '../mathutil';
-import { holmesRubinEStep } from './holmes-rubin';
+import { holmesRubinEStepAuto } from '../wasm/holmes-rubin-wasm';
 import { sampleDirichlet, logDirichletDensity } from './gtr';
 
 function sampleGamma(shape: number, rate: number, rng: () => number): number {
@@ -70,7 +70,7 @@ function makeExchBlockOperator(base: TKF92Params, A: number, aRho: Real, bRho: R
       const exch = (slot.value as Real[]).slice();
       const subCur = tkf92ParamsFromState(state.extra, base).sub as any;   // folded Q (normalised iff slot set)
       const pi = subCur.getEqmProbs() as Real[];
-      const stats = holmesRubinEStep(state.history, subCur);
+      const stats = holmesRubinEStepAuto(state.history, subCur);
       // pick K distinct pairs
       const idx = [...PAIRS.keys()];
       for (let s = 0; s < K; s++) { const r = s + Math.floor(rng() * (idx.length - s)); [idx[s], idx[r]] = [idx[r], idx[s]]; }
@@ -82,7 +82,7 @@ function makeExchBlockOperator(base: TKF92Params, A: number, aRho: Real, bRho: R
       const proposed: ChainState = { history: state.history, extra: patched };
       const subNew = tkf92ParamsFromState(patched, base).sub as any;
       const piNew = subNew.getEqmProbs() as Real[];
-      const statsNew = holmesRubinEStep(state.history, subNew);
+      const statsNew = holmesRubinEStepAuto(state.history, subNew);
       let logQfwd = 0, logQrev = 0;
       for (const e of blk) {
         const [shF, rtF] = cond(e, stats, pi);
@@ -104,7 +104,7 @@ function makeFreqDirichletOperator(base: TKF92Params, A: number, aPi: Real, weig
     constraints: { preserves: [] },
     propose: (state: ChainState, rng: () => number) => {
       const subCur = tkf92ParamsFromState(state.extra, base).sub as any;
-      const stats = holmesRubinEStep(state.history, subCur);
+      const stats = holmesRubinEStepAuto(state.history, subCur);
       const piCur = (state.extra.get('gtr.frequencies')!.value as Real[]).slice();
       const aFwd = stats.rootOcc.map(o => aPi + o);
       const piNew = sampleDirichlet(aFwd, rng);
@@ -112,7 +112,7 @@ function makeFreqDirichletOperator(base: TKF92Params, A: number, aPi: Real, weig
       patched.set('gtr.frequencies', { kind: 'RealArray', value: piNew });
       const proposed: ChainState = { history: state.history, extra: patched };
       const subNew = tkf92ParamsFromState(patched, base).sub as any;
-      const statsNew = holmesRubinEStep(state.history, subNew);
+      const statsNew = holmesRubinEStepAuto(state.history, subNew);
       const aRev = statsNew.rootOcc.map(o => aPi + o);
       return { proposed, logHR: logDirichletDensity(piCur, aRev) - logDirichletDensity(piNew, aFwd) };
     },

@@ -1153,3 +1153,56 @@ pub fn fsa_amap_wasm(
         n_cols: res.n_cols,
     })
 }
+
+/// Holmes-Rubin expectation E-step (`crate::holmes_rubin`): posterior-expected
+/// substitution counts / dwell times for the data-informed block-Gibbs GTR move
+/// (`\secref{subparamgibbs}`).  Rust f64 port of `ts/substmodels/holmes-rubin.ts`.
+///
+/// Inputs (per the TS `holmesRubinEStep`; all node ids index `0..n_nodes`):
+/// - `q`: `A×A` row-major rate matrix; `pi`: length-A equilibrium.
+/// - `parent_of`: length `n_nodes`; `< 0` ⇒ no parent (chain root / absent id).
+/// - `branch_len`: length `n_nodes`; branch `parent_of[c] → c` length.
+/// - `col_offsets` (len `n_columns+1`) + `col_nodes_flat`: present nodes per column.
+/// - `col_res_offsets` (len `n_columns+1`) + `col_res_nodes_flat` / `col_res_obs_flat`:
+///   per-column `(leaf_node, observed_residue)` pairs; obs `< 0` or `>= A` ⇒ unobserved.
+///
+/// Returns a flat `Float64Array` of length `1 + A + A + A*A`:
+/// `[logL, Ti(A), rootOcc(A), Nij(A*A row-major)]`.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn holmes_rubin_estep(
+    q: &[f64],
+    pi: &[f64],
+    parent_of: &[i32],
+    branch_len: &[f64],
+    col_offsets: &[u32],
+    col_nodes_flat: &[u32],
+    col_res_offsets: &[u32],
+    col_res_nodes_flat: &[u32],
+    col_res_obs_flat: &[i32],
+    alphabet_size: usize,
+    n_nodes: usize,
+    n_columns: usize,
+) -> Vec<f64> {
+    let r = crate::holmes_rubin::holmes_rubin_estep(
+        alphabet_size,
+        q,
+        pi,
+        n_nodes,
+        parent_of,
+        branch_len,
+        col_offsets,
+        col_nodes_flat,
+        col_res_offsets,
+        col_res_nodes_flat,
+        col_res_obs_flat,
+        n_columns,
+    );
+    let a = alphabet_size;
+    let mut out = Vec::with_capacity(1 + a + a + a * a);
+    out.push(r.log_l);
+    out.extend_from_slice(&r.ti);
+    out.extend_from_slice(&r.root_occ);
+    out.extend_from_slice(&r.nij);
+    out
+}
