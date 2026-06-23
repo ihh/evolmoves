@@ -3589,9 +3589,22 @@ frequencies, the substitution-parameter priors are
     \alpha & \sim & \mbox{Exp}(1) \qquad (+\Gamma\mbox{ shape}) \\
     p_{\mathrm{inv}} & \sim & \mbox{Beta}(1,1) \qquad (+I\mbox{ invariable fraction})
 \end{eqnarray*}
-with $\submat_{ij} = \rho_{ij}\,\eqm_j$ for $i\neq j$ and $\submat_{ii} =
--\sum_{j\neq i}\submat_{ij}$.  The unit-simplex constraint on $\rho$ fixes the
-overall scale of $\submat$, which is otherwise confounded with branch length.
+with the rate matrix assembled from $(\rho,\eqm)$ and normalised to unit expected
+substitution rate,
+\[
+    \submat^{0}_{ij} = \rho_{ij}\,\eqm_j \ (i\neq j), \quad
+    \submat^{0}_{ii} = -\!\sum_{j\neq i}\submat^{0}_{ij}, \quad
+    \submat = \submat^{0}/\mu_0, \quad
+    \mu_0 = -\!\sum_i \eqm_i\,\submat^{0}_{ii},
+\]
+so that $-\sum_i \eqm_i\,\submat_{ii} = 1$: branch lengths are measured in expected
+substitutions per site (the MrBayes/BEAST convention \cite{Ronquist2003}), and the
+absolute substitution scale is carried by the branch lengths rather than by
+$\submat$.  Because $\submat$ depends on $\rho$ only through ratios (any rescaling
+of $\rho$ cancels in $\submat^{0}/\mu_0$), the unit-simplex constraint on $\rho$ is
+merely a choice of representative, not a scale-fixing device.  An empirical input
+matrix is interpreted in the same unit-rate convention, so seeding the GTR
+parameters from it (\secref{subparam}) reproduces it exactly.
 
 The indel parameters are given priors
 \begin{eqnarray*}
@@ -3685,9 +3698,18 @@ $z\sim\mbox{Normal}(0,1)$.  The Jacobian of the log transform gives the Hastings
 ratio $\alpha'/\alpha$ (log-ratio $\log\alpha' - \log\alpha$).
 
 \paragraph{Invariable-fraction move ($+I$).}  A fraction $p_{\mathrm{inv}}$ of
-columns are invariable (zero-rate class); the column likelihood marginalises over
-the invariable/variable assignment as in the rate mixture.  $p_{\mathrm{inv}}$ is
-updated by a symmetric Gaussian random walk on its logit, $\mbox{logit}\,
+columns are invariable (zero-rate class, weight $p_{\mathrm{inv}}$); the remaining
+variable columns --- the single base-rate class, or the $K$ $+\Gamma$ categories,
+of collective weight $1-p_{\mathrm{inv}}$ --- substitute at rates scaled up by
+$1/(1-p_{\mathrm{inv}})$, so that the rate averaged over the invariable/variable
+mixture is $1$ for every $p_{\mathrm{inv}}$ (the MrBayes convention
+\cite{Ronquist2003}).  This keeps branch lengths in expected substitutions per site
+and prevents $p_{\mathrm{inv}}$ from being confounded with overall branch length;
+like the unit-rate normalisation of $\submat$ it is a deterministic
+reparameterisation inside the target, so it leaves the Hastings ratio of every move
+unchanged.  The column likelihood marginalises over the invariable/variable
+assignment as in the rate mixture.  $p_{\mathrm{inv}}$ is updated by a symmetric
+Gaussian random walk on its logit, $\mbox{logit}\,
 p_{\mathrm{inv}}' = \mbox{logit}\,p_{\mathrm{inv}} + \sigma_I z$, with Jacobian
 $p_{\mathrm{inv}}'(1-p_{\mathrm{inv}}')/[p_{\mathrm{inv}}(1-p_{\mathrm{inv}})]$.
 

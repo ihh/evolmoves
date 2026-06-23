@@ -314,9 +314,12 @@ export function tkf92ParamsFromState(
     const xchSlot = extra.get('gtr.exchangeabilities');
     const freqSlot = extra.get('gtr.frequencies');
     if (xchSlot && freqSlot) {
-        // #158: opt-in unit-expected-rate normalization (config slot, default off).
+        // #163: unit-expected-rate normalization is the DEFAULT (\secref{paramprior}).
+        // The config slot carries an explicit choice (1 = normalize, 0 = not); absent
+        // (legacy/direct slot use without the term) defaults to normalize, matching
+        // the spec — Q is always interpreted in the unit-rate convention.
         const normSlot = extra.get('gtr.normalize');
-        const normalize = normSlot ? (normSlot.value as Real[])[0] === 1 : false;
+        const normalize = normSlot ? (normSlot.value as Real[])[0] === 1 : true;
         const Q = buildGtrRateMatrix(
             xchSlot.value as Real[],
             freqSlot.value as Real[],
@@ -408,8 +411,16 @@ export function tkf92ParamsFromState(
             weights.push(pInv);
         }
         const perGammaWeight = (1 - pInv) / gammaRates.length;
+        // #163: MrBayes +I convention (\secref{subparam}).  The variable classes
+        // (collective weight 1−pInv) are rescaled by 1/(1−pInv) so the rate averaged
+        // over the invariable/variable mixture is 1 for every pInv — keeping branch
+        // lengths in expected-substitutions-per-site and stopping pInv from trading
+        // off against overall branch length.  No-op when pInv = 0 (so +Γ-only and
+        // +I-absent chains are bit-identical).  A deterministic reparameterization
+        // inside the target ⇒ no effect on any move's Hastings ratio.
+        const invScale = 1 / (1 - pInv);
         for (const r of gammaRates) {
-            blocks.push(scaleDenseRateMatrix(p.sub as DenseRateMatrix, r));
+            blocks.push(scaleDenseRateMatrix(p.sub as DenseRateMatrix, r * invScale));
             weights.push(perGammaWeight);
         }
         p = { ...p, sub: new BlockyRateMatrix(blocks, weights) };

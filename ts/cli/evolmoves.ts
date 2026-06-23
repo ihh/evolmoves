@@ -75,7 +75,31 @@ function loadModel(modelPath: string): { params: TKF92Params; alphabet: Alphabet
     const alphabet: Alphabet = json.alphabet.split('');
     // Profile-mixture models (LG+CK) load as a block-diagonal BlockyRateMatrix;
     // single-component models as a DenseRateMatrix.
-    const sub = json.mixture ? blockyRateMatrixFromJSON(json) : denseRateMatrixFromJSON(json);
+    let sub = json.mixture ? blockyRateMatrixFromJSON(json) : denseRateMatrixFromJSON(json);
+
+    // #163: interpret an empirical single-matrix input in the unit-rate convention
+    // (\secref{paramprior}) — branch lengths are then expected-substitutions-per-site
+    // and GTR seeding (\secref{subparam}) reproduces the matrix exactly.  No-op
+    // (bit-identical) for an already-unit-rate matrix like LG (|rate−1| ≈ 2e-16);
+    // only a genuinely non-unit-rate user matrix is rescaled, with a note.  (Mixture
+    // inputs keep their per-block scale for now — see follow-up.)
+    if (sub instanceof DenseRateMatrix) {
+        const M = sub.getMatrix(), pi = sub.getEqmProbs(), k = pi.length;
+        let rate = 0;
+        for (let i = 0; i < k; i++) rate -= pi[i] * (M.get([i, i]) as number);
+        if (Number.isFinite(rate) && rate > 0 && Math.abs(rate - 1) > 1e-9) {
+            const norm = new DenseRateMatrix(sub.getAlphabetMapping(), pi);
+            for (let i = 0; i < k; i++) for (let j = 0; j < k; j++) {
+                if (i !== j) norm.setRate(i, j, (M.get([i, j]) as number) / rate);
+            }
+            norm.setNegativeDiagonal();
+            sub = norm;
+            process.stderr.write(
+                `Note: input substitution matrix had expected rate ${rate.toFixed(4)} ≠ 1; ` +
+                `rescaled to unit rate so branch lengths are expected-substitutions-per-site (#163).\n`,
+            );
+        }
+    }
 
     const lambda = json.insrate ?? 0.01;
     let mu = json.delrate ?? lambda * 1.1;
@@ -404,7 +428,7 @@ program.command('mcmc', { isDefault: true })
     // Each flag registers a LogTargetTerm + its operators when set; the chain's
     // M-H sampler picks them up via Stage 2B's term-operator scheduling.
     .option('--gtr', 'Register GTR substitution-model prior (Dirichlet exchangeabilities + frequencies; F2.1)')
-    .option('--gtr-normalize', 'With --gtr: rescale Q to unit expected substitution rate (−Σπ_i Q_ii=1) so branch lengths are expected-substitutions-per-site (MrBayes/BAli-Phy convention). Default off (#158)')
+    .option('--no-gtr-normalize', 'With --gtr: DISABLE unit-rate Q normalization (for experiments). Normalization is ON by default (#163): Q is rescaled to unit expected substitution rate (−Σπ_i Q_ii=1) so branch lengths are expected-substitutions-per-site (MrBayes/BEAST convention) and seeding from the model reproduces it exactly.')
     .option('--gamma <K>', 'Register +Γ IID rate mixture with K rate categories (F2.4; Yang 1994 median method)')
     .option('--invariable', 'Register +I (invariable-sites) class (F2.4)')
     .option('--bl-prior-rate <rate>', 'Register iid Exp(rate) per-branch length prior')
@@ -619,9 +643,9 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 init: gtrParamsFromRateMatrix(params.sub),
                 exchOpWeight: parseFloat(opts.weightGtrExch),
                 freqOpWeight: parseFloat(opts.weightGtrFreq),
-                normalize: !!opts.gtrNormalize,
+                normalize: opts.gtrNormalize !== false,
             }));
-            if (!quiet) process.stderr.write(`Registered GTR substitution-model prior (alphabet size ${alphabet.length}, seeded from model${opts.gtrNormalize ? ', unit-rate normalized' : ''}).\n`);
+            if (!quiet) process.stderr.write(`Registered GTR substitution-model prior (alphabet size ${alphabet.length}, seeded from model${opts.gtrNormalize !== false ? ', unit-rate normalized' : ', UN-normalized (--no-gtr-normalize)'}).\n`);
         }
         if (opts.gamma) {
             const K = parseInt(opts.gamma, 10);
