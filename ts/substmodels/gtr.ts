@@ -146,6 +146,12 @@ export interface GtrSubstitutionPriorOpts {
     exchOpWeight?: Real;
     /** Selection weight of `freqSlide` in the runner's move pool. */
     freqOpWeight?: Real;
+    /** #158 (opt-in): rescale the GTR Q to UNIT expected substitution rate
+     *  (−Σ_i π_i Q_ii = 1) so branch lengths are expected-substitutions-per-site
+     *  (MrBayes/BAli-Phy convention).  Default `false` ⇒ Q used as constructed
+     *  (scale fixed by the exchangeability simplex), behaviour-preserving.  When
+     *  true, registers the non-sampled config slot `gtr.normalize = [1]`. */
+    normalize?: boolean;
 }
 
 function makeDirichletSlideOperator(
@@ -216,18 +222,26 @@ export function gtrSubstitutionPrior(opts: GtrSubstitutionPriorOpts): LogTargetT
     const freqConc = opts.freqOpConcentration ?? 100;
     const exchWeight = opts.exchOpWeight ?? 1;
     const freqWeight = opts.freqOpWeight ?? 1;
+    const normalize = opts.normalize ?? false;
+
+    // #158: the unit-rate normalization is a NON-sampled config slot, declared +
+    // produced ONLY when `normalize` is set — so a default GTR chain has no
+    // `gtr.normalize` slot and is bit-identical to the pre-#158 behaviour.
+    const stateSchema = [
+        { slotName: 'gtr.exchangeabilities', kind: 'RealArray' },
+        { slotName: 'gtr.frequencies', kind: 'RealArray' },
+        ...(normalize ? [{ slotName: 'gtr.normalize', kind: 'RealArray' }] : []),
+    ];
 
     return {
         name: 'gtrSubstitutionPrior',
-        stateSchema: [
-            { slotName: 'gtr.exchangeabilities', kind: 'RealArray' },
-            { slotName: 'gtr.frequencies', kind: 'RealArray' },
-        ],
+        stateSchema,
         requiredConstraints: {},
         sampleInitial: (rng) => {
             const m = new Map<string, StateSlot>();
             m.set('gtr.exchangeabilities', { kind: 'RealArray', value: sampleDirichlet(exchPriorAlpha, rng) });
             m.set('gtr.frequencies',       { kind: 'RealArray', value: sampleDirichlet(freqPriorAlpha, rng) });
+            if (normalize) m.set('gtr.normalize', { kind: 'RealArray', value: [1] });
             return m;
         },
         logProb: (state: ChainState) => {

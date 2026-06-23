@@ -160,6 +160,10 @@ export const TKF92_SLOT_SPECS = {
         kind: 'RealArray',
         doc: 'GTR equilibrium base frequencies, length k.  Should sum to 1 (not enforced — caller responsibility).  MUST be paired with `gtr.exchangeabilities`.',
     },
+    'gtr.normalize': {
+        kind: 'RealArray',
+        doc: 'GTR scale convention (config, NOT sampled): length-1 RealArray, value 1 ⇒ rescale the GTR Q to UNIT expected substitution rate (−Σ_i π_i Q_ii = 1) so branch lengths are in expected-substitutions-per-site (MrBayes/BAli-Phy convention); absent or 0 ⇒ Q used as constructed (scale fixed by the exchangeability simplex).  Only meaningful with the `gtr.*` slots present; owned by `gtrSubstitutionPrior` (opt-in via `--gtr-normalize`).  The base Q is normalized, so +Γ preserves the unit mean and +I gives unit-rate variable sites.',
+    },
     'rates.gammaAlpha': {
         kind: 'RealArray',
         doc: 'IID discretized-Γ rate mixture (Yang 1994): shape parameter α (length-1 RealArray).  When present, the Q matrix is rebuilt as a BlockyRateMatrix of K rate-scaled copies of the base Q (one per Γ category).  MUST be paired with `rates.gammaK`.',
@@ -189,11 +193,20 @@ export type TKF92SlotName = keyof typeof TKF92_SLOT_SPECS;
 /** Build a GTR Q matrix from exchangeabilities (length k(k-1)/2) and
  *  frequencies (length k), inheriting the alphabet mapping from
  *  `baseSub`.  Symmetric: Q[i][j] = exch[(i,j)] * pi[j] for i != j;
- *  diagonal is set by row-sum.  Returns a fresh DenseRateMatrix. */
+ *  diagonal is set by row-sum.  Returns a fresh DenseRateMatrix.
+ *
+ *  `normalize` (#158, opt-in): when true, rescale the off-diagonals so the
+ *  expected substitution rate at equilibrium is 1 (−Σ_i π_i Q_ii = 1), i.e.
+ *  branch lengths become expected-substitutions-per-site (MrBayes/BAli-Phy
+ *  convention).  The mean rate is μ̄ = Σ_{i≠j} π_i exch_{ij} π_j =
+ *  2 Σ_{i<j} exch_{ij} π_i π_j (exch is symmetric).  Default false ⇒ Q is used
+ *  as constructed (the simplex constraint on exch fixes the scale), BIT-IDENTICAL
+ *  to the pre-#158 behaviour. */
 function buildGtrRateMatrix(
     exchangeabilities: Real[],
     frequencies: Real[],
     baseSub: RateMatrix,
+    normalize = false,
 ): DenseRateMatrix {
     const mapping = baseSub.getAlphabetMapping();
     const k = mapping.observedAlph.length;
@@ -210,11 +223,25 @@ function buildGtrRateMatrix(
     }
     const Q = new DenseRateMatrix(mapping, frequencies);
     let idx = 0;
+    let meanRate = 0;
     for (let i = 0; i < k; i++) {
         for (let j = i + 1; j < k; j++) {
             const e = exchangeabilities[idx++];
             Q.setRate(i, j, e * frequencies[j]);
             Q.setRate(j, i, e * frequencies[i]);
+            meanRate += e * frequencies[i] * frequencies[j];   // ×2 below (i<j ⇒ both directions)
+        }
+    }
+    meanRate *= 2;
+    if (normalize && meanRate > 0) {
+        const inv = 1 / meanRate;
+        idx = 0;
+        for (let i = 0; i < k; i++) {
+            for (let j = i + 1; j < k; j++) {
+                const e = exchangeabilities[idx++];
+                Q.setRate(i, j, e * frequencies[j] * inv);
+                Q.setRate(j, i, e * frequencies[i] * inv);
+            }
         }
     }
     Q.setNegativeDiagonal();
@@ -287,10 +314,14 @@ export function tkf92ParamsFromState(
     const xchSlot = extra.get('gtr.exchangeabilities');
     const freqSlot = extra.get('gtr.frequencies');
     if (xchSlot && freqSlot) {
+        // #158: opt-in unit-expected-rate normalization (config slot, default off).
+        const normSlot = extra.get('gtr.normalize');
+        const normalize = normSlot ? (normSlot.value as Real[])[0] === 1 : false;
         const Q = buildGtrRateMatrix(
             xchSlot.value as Real[],
             freqSlot.value as Real[],
             baseParams.sub,
+            normalize,
         );
         p = { ...p, sub: Q };
     } else if (xchSlot || freqSlot) {
