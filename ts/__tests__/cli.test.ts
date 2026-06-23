@@ -335,7 +335,7 @@ describe('evolmoves CLI', () => {
             '-n', '6', '-s', '42', '--gtr',
         ], { timeout: 60000 });
         expect(status).toBe(0);
-        expect(stderr).toContain('Registered GTR substitution-model prior');
+        expect(stderr).toContain('Registered GTR substitution prior (Holmes-Rubin block-Gibbs');
     }, 90000);
 
     it('--gamma 4 enables the +Γ IID rate mixture', async () => {
