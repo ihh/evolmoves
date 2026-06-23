@@ -427,7 +427,7 @@ program.command('mcmc', { isDefault: true })
     // Sampling-term flags (F2.1 GTR / F2.4 +Γ / +I / F5.10 tabulated likelihood / Exp BL prior).
     // Each flag registers a LogTargetTerm + its operators when set; the chain's
     // M-H sampler picks them up via Stage 2B's term-operator scheduling.
-    .option('--gtr', 'Register GTR substitution-model prior (Dirichlet exchangeabilities + frequencies; F2.1)')
+    .option('--gtr', 'Sample GTR substitution parameters via the data-informed Holmes-Rubin block-Gibbs moves (\\secref{subparamgibbs}; F2.1). Frequencies sampled by default (--weight-gtr-freq, default 1); exchangeabilities OFF by default (--weight-gtr-exch, default 0 — weakly identified for protein). Seeded from the model. Conflicts with nothing; replaces the retired log-Gaussian simplex moves.')
     .option('--no-gtr-normalize', 'With --gtr: DISABLE unit-rate Q normalization (for experiments). Normalization is ON by default (#163): Q is rescaled to unit expected substitution rate (−Σπ_i Q_ii=1) so branch lengths are expected-substitutions-per-site (MrBayes/BEAST convention) and seeding from the model reproduces it exactly.')
     .option('--gamma <K>', 'Register +Γ IID rate mixture with K rate categories (F2.4; Yang 1994 median method)')
     .option('--invariable', 'Register +I (invariable-sites) class (F2.4)')
@@ -440,11 +440,9 @@ program.command('mcmc', { isDefault: true })
         'Register the F5.10 tabulated-likelihood approximator: spec is "cMin:ratio:K" (e.g. 1e-4:1.414:30). ' +
         'Tabulates both exp(Q·t) AND α/β/γ(t) on the shared geometric grid; piecewise-constant lookup. ' +
         'Combined with cross-eval caching (v2), gives cache hits on iterations where branch lengths stay in the same cells.')
-    .option('--weight-gtr-exch <w>', 'Selection weight of the GTR exchangeabilities Dirichlet operator', '1')
-    .option('--weight-gtr-freq <w>', 'Selection weight of the GTR frequencies Dirichlet operator', '1')
-    .option('--gtr-blockgibbs', 'Register the data-informed Holmes-Rubin block-Gibbs GTR moves (\\secref{subparamgibbs}; #161) INSTEAD of the --gtr log-Gaussian moves. Proposes a block of K exchangeabilities (and the frequencies) from their conditional built from the expected substitution counts + dwell times; near-Gibbs, updates many params per move. DB-validated. Do not combine with --gtr.')
-    .option('--gtr-block-size <K>', 'Initial exchangeability block size for --gtr-blockgibbs (adapts toward the throughput optimum during burn-in)', '8')
-    .option('--weight-gtr-blockgibbs <w>', 'Selection weight of the block-Gibbs exchangeability move', '1')
+    .option('--weight-gtr-exch <w>', 'With --gtr: selection weight of the Holmes-Rubin exchangeability block-Gibbs move. Default 0 (exch fixed at the model — weakly identified for protein); set >0 to sample exchangeabilities.', '0')
+    .option('--weight-gtr-freq <w>', 'With --gtr: selection weight of the Holmes-Rubin frequency (Dirichlet-from-occupancy) block-Gibbs move.', '1')
+    .option('--gtr-block-size <K>', 'With --gtr and a positive --weight-gtr-exch: initial exchangeability block size (adapts toward the throughput optimum during burn-in)', '8')
     .option('--weight-gamma-alpha <w>', 'Selection weight of the +Γ alphaSlide operator', '1')
     .option('--weight-invariable-pinv <w>', 'Selection weight of the +I pInvSlide operator', '1')
     .option('--sample-indel', 'Resample the TKF92 indel parameters (λ, μ, r) under the priors of \\secref{indelparam}: three Metropolis moves — ratio (κ=λ/μ, holding μ), overall rate (scale λ,μ together preserving κ), and fragment-extension r. Starts from the model\'s configured (λ,μ,r).')
@@ -635,31 +633,23 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // operators alongside the built-in moves.
         const priorTerms: any[] = [];
         if (opts.gtr) {
-            const { gtrSubstitutionPrior, gtrParamsFromRateMatrix } = await import('../substmodels/gtr');
-            // SEED exch/freq from the model's substitution matrix (e.g. LG), so the
-            // chain starts at the model and samples AROUND it — substitution rates
-            // seeded from sensible values like every other piece of chain state, NOT
-            // from a uniform Dirichlet draw.
-            priorTerms.push(gtrSubstitutionPrior({
-                alphabetSize: alphabet.length,
-                init: gtrParamsFromRateMatrix(params.sub),
-                exchOpWeight: parseFloat(opts.weightGtrExch),
-                freqOpWeight: parseFloat(opts.weightGtrFreq),
-                normalize: opts.gtrNormalize !== false,
-            }));
-            if (!quiet) process.stderr.write(`Registered GTR substitution-model prior (alphabet size ${alphabet.length}, seeded from model${opts.gtrNormalize !== false ? ', unit-rate normalized' : ', UN-normalized (--no-gtr-normalize)'}).\n`);
-        }
-        if (opts.gtrBlockgibbs) {
-            if (opts.gtr) { process.stderr.write('Error: --gtr-blockgibbs and --gtr are alternatives (different prior measure) — pick one\n'); process.exit(1); }
+            // GTR substitution sampling = the data-informed Holmes-Rubin block-Gibbs
+            // moves (\secref{subparamgibbs}).  SEED exch/freq from the model's
+            // substitution matrix (e.g. LG), so the chain starts at the model and
+            // samples AROUND it.  Frequencies are sampled by default (weight 1);
+            // exchangeabilities default to weight 0 (weakly identified for protein —
+            // see ts/experiments/diag-hr-essbench.ts) — opt in with --weight-gtr-exch.
             const { gtrBlockGibbsPrior } = await import('../substmodels/gtr-blockgibbs');
             const { gtrParamsFromRateMatrix } = await import('../substmodels/gtr');
+            const exchW = parseFloat(opts.weightGtrExch);
             priorTerms.push(gtrBlockGibbsPrior(params, {
                 init: gtrParamsFromRateMatrix(params.sub),
                 blockSize: parseInt(opts.gtrBlockSize, 10),
-                exchWeight: parseFloat(opts.weightGtrBlockgibbs),
+                exchWeight: exchW,
+                freqWeight: parseFloat(opts.weightGtrFreq),
                 normalize: opts.gtrNormalize !== false,
             }));
-            if (!quiet) process.stderr.write(`Registered Holmes-Rubin block-Gibbs GTR moves (\\secref{subparamgibbs}; seeded from model, initial block size ${opts.gtrBlockSize}${opts.gtrNormalize !== false ? ', unit-rate normalized' : ', UN-normalized'}).\n`);
+            if (!quiet) process.stderr.write(`Registered GTR substitution prior (Holmes-Rubin block-Gibbs \\secref{subparamgibbs}; seeded from model, freq weight ${opts.weightGtrFreq}, exch weight ${exchW}${exchW > 0 ? `, block size ${opts.gtrBlockSize}` : ' (exch fixed)'}${opts.gtrNormalize !== false ? ', unit-rate normalized' : ', UN-normalized (--no-gtr-normalize)'}).\n`);
         }
         if (opts.gamma) {
             const K = parseInt(opts.gamma, 10);

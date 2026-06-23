@@ -162,7 +162,7 @@ export const TKF92_SLOT_SPECS = {
     },
     'gtr.normalize': {
         kind: 'RealArray',
-        doc: 'GTR scale convention (config, NOT sampled): length-1 RealArray, value 1 ⇒ rescale the GTR Q to UNIT expected substitution rate (−Σ_i π_i Q_ii = 1) so branch lengths are in expected-substitutions-per-site (MrBayes/BAli-Phy convention); absent or 0 ⇒ Q used as constructed (scale fixed by the exchangeability simplex).  Only meaningful with the `gtr.*` slots present; owned by `gtrSubstitutionPrior` (opt-in via `--gtr-normalize`).  The base Q is normalized, so +Γ preserves the unit mean and +I gives unit-rate variable sites.',
+        doc: 'GTR scale convention (config, NOT sampled): length-1 RealArray, value 1 ⇒ rescale the GTR Q to UNIT expected substitution rate (−Σ_i π_i Q_ii = 1) so branch lengths are in expected-substitutions-per-site (MrBayes/BAli-Phy convention); absent or 0 ⇒ Q used as constructed (scale fixed by the exchangeability simplex).  Only meaningful with the `gtr.*` slots present; owned by the GTR term (`gtrBlockGibbsPrior`); normalization is default-on, disable via `--no-gtr-normalize`.  The base Q is normalized, so +Γ preserves the unit mean and +I gives unit-rate variable sites.',
     },
     'rates.gammaAlpha': {
         kind: 'RealArray',

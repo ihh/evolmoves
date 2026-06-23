@@ -9,13 +9,16 @@
  * E-step at the proposed state, making it detailed-balance-exact for whatever target
  * the likelihood defines.  Exchangeabilities live in the un-normalised Gamma
  * parameterisation (the Q-fold's unit-rate normalisation makes the absolute scale
- * irrelevant; Gamma(1,·) iid ≡ Dirichlet(1) on the direction).  Do NOT mix with the
- * simplex log-Gaussian moves — they target a different prior measure.
+ * irrelevant; Gamma(1,·) iid ≡ Dirichlet(1) on the direction).  This is the GTR
+ * substitution sampler (the single-component log-Gaussian simplex moves it once
+ * shared a slot measure with were retired — see ts/experiments/diag-hr-essbench.ts).
  */
 import { TKF92Params, tkf92ParamsFromState } from '../tkf';
 import { LogTargetTerm, Operator, ChainState, StateSlot } from '../priors';
 import { Real } from '../mathutil';
 import { holmesRubinEStepAuto } from '../wasm/holmes-rubin-wasm';
+import { HolmesRubinStats } from './holmes-rubin';
+import { History } from '../history';
 import { sampleDirichlet, logDirichletDensity } from './gtr';
 
 function sampleGamma(shape: number, rate: number, rng: () => number): number {
@@ -40,6 +43,32 @@ const logGammaPdf = (x: number, sh: number, rt: number): number => sh * Math.log
 /** Upper-triangular (i<j lexicographic) exchangeability index ↔ (i,j), matching the slot order. */
 function exchPairs(A: number): [number, number][] { const P: [number, number][] = []; for (let i = 0; i < A; i++) for (let j = i + 1; j < A; j++) P.push([i, j]); return P; }
 
+const NO_SLOT: Real[] = [];
+type EStepCache = (h: History, exKey: Real[], frKey: Real[], sub: any) => HolmesRubinStats;
+/**
+ * Ref-keyed cache of the Holmes-Rubin E-step (the block move's dominant per-move
+ * cost).  Keyed by the OBJECT IDENTITY of (history, exchangeabilities array,
+ * frequencies array) — all three are replaced (never mutated in place) on any
+ * accepted move, so a hit means the E-step inputs are byte-identical and the
+ * memoised stats are exact.  Keeping the last few entries lets BOTH the current
+ * and the just-proposed state's E-step survive into the next `propose()`: a run
+ * of param-only moves then pays ~1 fresh E-step/move (the proposed one) instead
+ * of 2, since the current-state E-step is a hit whether the prior move was
+ * accepted (current == prior proposed) or rejected (current == prior current).
+ * A history-changing move (alignment/tree) replaces `history` → correct miss.
+ * Byte-identical to calling the E-step directly; the operators stay DB-exact.
+ */
+function makeEStepCache(maxEntries = 4): EStepCache {
+  const entries: Array<{ h: History; ex: Real[]; fr: Real[]; stats: HolmesRubinStats }> = [];
+  return (h, ex, fr, sub) => {
+    for (const e of entries) if (e.h === h && e.ex === ex && e.fr === fr) return e.stats;
+    const stats = holmesRubinEStepAuto(h, sub);
+    entries.unshift({ h, ex, fr, stats });
+    if (entries.length > maxEntries) entries.pop();
+    return stats;
+  };
+}
+
 export interface GtrBlockGibbsOpts {
   aRho?: Real; bRho?: Real;        // Gamma prior on exchangeabilities (default 1,1)
   aPi?: Real;                      // Dirichlet prior pseudocount on frequencies (default 1)
@@ -52,7 +81,7 @@ export interface GtrBlockGibbsOpts {
 }
 
 /** Block-Gibbs operator over K exchangeabilities, with K-adaptation toward the throughput peak. */
-function makeExchBlockOperator(base: TKF92Params, A: number, aRho: Real, bRho: Real, K0: number, weight: Real): Operator {
+function makeExchBlockOperator(base: TKF92Params, A: number, aRho: Real, bRho: Real, K0: number, weight: Real, eStep: EStepCache): Operator {
   const PAIRS = exchPairs(A);
   let K = Math.max(1, Math.min(PAIRS.length, Math.round(K0)));
   // shape/rate of the conditional for pair e, given E-step stats + frequencies π
@@ -67,10 +96,12 @@ function makeExchBlockOperator(base: TKF92Params, A: number, aRho: Real, bRho: R
     propose: (state: ChainState, rng: () => number) => {
       const slot = state.extra.get('gtr.exchangeabilities');
       if (!slot) throw new Error('exchBlockGibbs: gtr.exchangeabilities slot absent');
-      const exch = (slot.value as Real[]).slice();
+      const exKey = slot.value as Real[];                                  // stored array = cache key (replaced on accept)
+      const frKey = (state.extra.get('gtr.frequencies')?.value as Real[]) ?? NO_SLOT;
+      const exch = exKey.slice();
       const subCur = tkf92ParamsFromState(state.extra, base).sub as any;   // folded Q (normalised iff slot set)
       const pi = subCur.getEqmProbs() as Real[];
-      const stats = holmesRubinEStepAuto(state.history, subCur);
+      const stats = eStep(state.history, exKey, frKey, subCur);
       // pick K distinct pairs
       const idx = [...PAIRS.keys()];
       for (let s = 0; s < K; s++) { const r = s + Math.floor(rng() * (idx.length - s)); [idx[s], idx[r]] = [idx[r], idx[s]]; }
@@ -82,7 +113,7 @@ function makeExchBlockOperator(base: TKF92Params, A: number, aRho: Real, bRho: R
       const proposed: ChainState = { history: state.history, extra: patched };
       const subNew = tkf92ParamsFromState(patched, base).sub as any;
       const piNew = subNew.getEqmProbs() as Real[];
-      const statsNew = holmesRubinEStepAuto(state.history, subNew);
+      const statsNew = eStep(state.history, exchNew, frKey, subNew);       // proposed exch; freq unchanged → hit next move if accepted
       let logQfwd = 0, logQrev = 0;
       for (const e of blk) {
         const [shF, rtF] = cond(e, stats, pi);
@@ -97,22 +128,24 @@ function makeExchBlockOperator(base: TKF92Params, A: number, aRho: Real, bRho: R
 }
 
 /** Frequency block-Gibbs (Dirichlet from root occupancy). */
-function makeFreqDirichletOperator(base: TKF92Params, A: number, aPi: Real, weight: Real): Operator {
+function makeFreqDirichletOperator(base: TKF92Params, A: number, aPi: Real, weight: Real, eStep: EStepCache): Operator {
   return {
     name: 'freqDirichletGibbs',
     weight,
     constraints: { preserves: [] },
     propose: (state: ChainState, rng: () => number) => {
+      const exKey = (state.extra.get('gtr.exchangeabilities')?.value as Real[]) ?? NO_SLOT;
+      const frKey = state.extra.get('gtr.frequencies')!.value as Real[];
       const subCur = tkf92ParamsFromState(state.extra, base).sub as any;
-      const stats = holmesRubinEStepAuto(state.history, subCur);
-      const piCur = (state.extra.get('gtr.frequencies')!.value as Real[]).slice();
+      const stats = eStep(state.history, exKey, frKey, subCur);
+      const piCur = frKey.slice();
       const aFwd = stats.rootOcc.map(o => aPi + o);
       const piNew = sampleDirichlet(aFwd, rng);
       const patched = new Map(state.extra);
       patched.set('gtr.frequencies', { kind: 'RealArray', value: piNew });
       const proposed: ChainState = { history: state.history, extra: patched };
       const subNew = tkf92ParamsFromState(patched, base).sub as any;
-      const statsNew = holmesRubinEStepAuto(state.history, subNew);
+      const statsNew = eStep(state.history, exKey, piNew, subNew);
       const aRev = statsNew.rootOcc.map(o => aPi + o);
       return { proposed, logHR: logDirichletDensity(piCur, aRev) - logDirichletDensity(piNew, aFwd) };
     },
@@ -120,10 +153,11 @@ function makeFreqDirichletOperator(base: TKF92Params, A: number, aPi: Real, weig
 }
 
 /**
- * GTR term using the data-informed block-Gibbs moves (alternative to the simplex
- * log-Gaussian `gtrSubstitutionPrior`; do not mix the two — different prior measure).
- * Owns the canonical `gtr.exchangeabilities` / `gtr.frequencies` slots with a
- * Gamma prior on exchangeabilities and a Dirichlet prior on frequencies.
+ * GTR term using the data-informed block-Gibbs moves — the GTR substitution
+ * sampler.  Owns the canonical `gtr.exchangeabilities` / `gtr.frequencies` slots
+ * with a Gamma prior on exchangeabilities and a Dirichlet prior on frequencies.
+ * Frequencies are sampled by default; exchangeabilities default to weight 0
+ * (opt in via `exchWeight` — weakly identified for protein).
  */
 export function gtrBlockGibbsPrior(base: TKF92Params, opts: GtrBlockGibbsOpts = {}): LogTargetTerm {
   const A = base.sub.getSize();
@@ -132,6 +166,7 @@ export function gtrBlockGibbsPrior(base: TKF92Params, opts: GtrBlockGibbsOpts = 
   const normalize = opts.normalize ?? true;
   const numExch = (A * (A - 1)) / 2;
   const freqPriorAlpha = new Array(A).fill(aPi);
+  const eStep = makeEStepCache();   // shared current-state E-step cache for both operators
   const stateSchema = [
     { slotName: 'gtr.exchangeabilities', kind: 'RealArray' as const },
     { slotName: 'gtr.frequencies', kind: 'RealArray' as const },
@@ -159,8 +194,12 @@ export function gtrBlockGibbsPrior(base: TKF92Params, opts: GtrBlockGibbsOpts = 
       return lp;
     },
     operators: [
-      makeExchBlockOperator(base, A, aRho, bRho, K0, opts.exchWeight ?? 1),
-      makeFreqDirichletOperator(base, A, aPi, opts.freqWeight ?? 1),
+      // Exchangeabilities default to ZERO weight: protein exch are weakly
+      // identified (the benchmark in ts/experiments/diag-hr-essbench.ts), so the
+      // sensible default is to sample the well-identified frequencies only and
+      // leave exch fixed at the model.  Opt in with a positive exchWeight.
+      makeExchBlockOperator(base, A, aRho, bRho, K0, opts.exchWeight ?? 0, eStep),
+      makeFreqDirichletOperator(base, A, aPi, opts.freqWeight ?? 1, eStep),
     ],
   };
 }

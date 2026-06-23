@@ -1,20 +1,19 @@
 /**
- * F2.1 — GTR substitution-model prior + single-component log-Gaussian moves on
- * exchangeabilities and frequencies.  The substitution slot fold lives
- * in `tkf92ParamsFromState` (`ts/tkf.ts`); the term registers the
- * canonical slots and the operators.
+ * F2.1 — GTR substitution-model parameterisation: Dirichlet helpers, the
+ * model→slot decomposition (`gtrParamsFromRateMatrix`), the `tkf92ParamsFromState`
+ * GTR fold (incl. #163 unit-rate normalization), and the wiring of the
+ * data-informed Holmes-Rubin block-Gibbs term (`gtrBlockGibbsPrior`,
+ * `\secref{subparamgibbs}`) that owns the GTR slots.  The retired single-component
+ * log-Gaussian simplex moves are gone; the block-Gibbs detailed-balance is
+ * covered by `_stat_hr_blockgibbs_db`.
  */
-import * as fs from 'fs';
-import * as path from 'path';
 import { parseTreeAndMSA } from '../history';
-import { runMCMC } from '../mcmc-runner';
 import { TKF92Params, tkf92ParamsFromState } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping, Alphabet } from '../sequence';
 import { StateSlot } from '../priors';
-import {
-    sampleDirichlet, logDirichletDensity, gtrSubstitutionPrior, gtrParamsFromRateMatrix,
-} from '../substmodels/gtr';
+import { sampleDirichlet, logDirichletDensity, gtrParamsFromRateMatrix } from '../substmodels/gtr';
+import { gtrBlockGibbsPrior } from '../substmodels/gtr-blockgibbs';
 
 function dnaParams(lambda: number, mu: number, r: number, alphabet: Alphabet): TKF92Params {
     const mapping = createDummyAlphabetMapping(alphabet);
@@ -105,87 +104,65 @@ describe('logDirichletDensity', () => {
     });
 });
 
-describe('gtrSubstitutionPrior: term wiring', () => {
+describe('gtrBlockGibbsPrior: term wiring', () => {
     const alphabet: Alphabet = ['A', 'C', 'G', 'T'];
     const params = dnaParams(0.05, 0.06, 0.3, alphabet);
+    const seed = { exchangeabilities: [0.1, 0.2, 0.1, 0.2, 0.3, 0.1], frequencies: [0.3, 0.2, 0.2, 0.3] };
+    const mkRng = (s0: number) => { let s = s0; return () => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff; }; };
 
-    test('sampleInitial populates both canonical slots with valid simplex vectors', () => {
-        let prev = 1;
-        const rng = () => {
-            prev = (prev * 1664525 + 1013904223) % 2147483647;
-            return prev / 2147483647;
-        };
-        const term = gtrSubstitutionPrior({ alphabetSize: 4 });
-        const slots = term.sampleInitial(rng as any, { history: null as any, extra: new Map() });
-        const exch = slots.get('gtr.exchangeabilities')!.value as number[];
-        const freq = slots.get('gtr.frequencies')!.value as number[];
-        expect(exch.length).toBe(6);  // 4·3/2
-        expect(freq.length).toBe(4);
-        const exchSum = exch.reduce((s, v) => s + v, 0);
-        const freqSum = freq.reduce((s, v) => s + v, 0);
-        expect(exchSum).toBeCloseTo(1, 10);
-        expect(freqSum).toBeCloseTo(1, 10);
-        for (const v of exch) expect(v).toBeGreaterThan(0);
-        for (const v of freq) expect(v).toBeGreaterThan(0);
+    test('sampleInitial seeds the canonical slots from init (exch, freq, normalize=[1] default-on)', () => {
+        const term = gtrBlockGibbsPrior(params, { init: seed });
+        const slots = term.sampleInitial!(mkRng(1), { history: null as never, extra: new Map<string, StateSlot>() });
+        expect(slots.get('gtr.exchangeabilities')!.value).toEqual(seed.exchangeabilities);
+        expect(slots.get('gtr.frequencies')!.value).toEqual(seed.frequencies);
+        expect((slots.get('gtr.normalize')!.value as number[])[0]).toBe(1);
     });
 
-    test('logProb correctly sums Dirichlet densities for the two vectors', () => {
-        const term = gtrSubstitutionPrior({
-            alphabetSize: 4,
-            exchPriorAlpha: [1, 1, 1, 1, 1, 1],
-            freqPriorAlpha: [1, 1, 1, 1],
-        });
-        const exch = [1, 1, 1, 1, 1, 1].map(_ => 1 / 6);
-        const freq = [1, 1, 1, 1].map(_ => 1 / 4);
+    test('normalize:false ⇒ gtr.normalize=[0]', () => {
+        const term = gtrBlockGibbsPrior(params, { init: seed, normalize: false });
+        const slots = term.sampleInitial!(mkRng(2), { history: null as never, extra: new Map<string, StateSlot>() });
+        expect((slots.get('gtr.normalize')!.value as number[])[0]).toBe(0);
+    });
+
+    test('two operators: frequency weight 1, exchangeability weight 0 by default (weakly identified)', () => {
+        const ops = gtrBlockGibbsPrior(params, { init: seed }).operators!;
+        expect(ops.length).toBe(2);
+        expect(ops.find(o => o.name === 'exchBlockGibbs')!.weight).toBe(0);
+        expect(ops.find(o => o.name === 'freqDirichletGibbs')!.weight).toBe(1);
+    });
+
+    test('exchWeight opt-in turns exchangeability sampling on', () => {
+        const ops = gtrBlockGibbsPrior(params, { init: seed, exchWeight: 2 }).operators!;
+        expect(ops.find(o => o.name === 'exchBlockGibbs')!.weight).toBe(2);
+    });
+
+    test('logProb sums Gamma(exch)+Dirichlet(freq) priors (finite); 0 when slots absent', () => {
+        const term = gtrBlockGibbsPrior(params, { init: seed });
         const extra = new Map<string, StateSlot>([
-            ['gtr.exchangeabilities', { kind: 'RealArray', value: exch }],
-            ['gtr.frequencies',       { kind: 'RealArray', value: freq }],
+            ['gtr.exchangeabilities', { kind: 'RealArray', value: seed.exchangeabilities }],
+            ['gtr.frequencies', { kind: 'RealArray', value: seed.frequencies }],
         ]);
-        const lp = term.logProb({ history: null as any, extra });
-        // Dirichlet(1,...,1)_k uniform on simplex = ln((k-1)!)
-        // For k=6: ln(5!) = ln(120); for k=4: ln(3!) = ln(6).
-        const expected = Math.log(120) + Math.log(6);
-        expect(lp).toBeCloseTo(expected, 10);
+        expect(Number.isFinite(term.logProb!({ history: null as never, extra }))).toBe(true);
+        expect(term.logProb!({ history: null as never, extra: new Map() })).toBe(0);
     });
 
-    test('logProb returns 0 when slots absent (no contribution yet)', () => {
-        const term = gtrSubstitutionPrior({ alphabetSize: 4 });
-        expect(term.logProb({ history: null as any, extra: new Map() })).toBe(0);
-    });
-
-    test('exchSlide and freqSlide (log-Gaussian) produce valid simplex proposals', () => {
-        const term = gtrSubstitutionPrior({ alphabetSize: 4, exchOpSigma: 0.3, freqOpSigma: 0.3 });
-        expect(term.operators.length).toBe(2);
-        let s = 99; const rng = (): number => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff; };
-        const state = {
-            history: null as any,
-            extra: new Map<string, StateSlot>([
-                ['gtr.exchangeabilities', { kind: 'RealArray', value: [1 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6] }],
-                ['gtr.frequencies',       { kind: 'RealArray', value: [0.25, 0.25, 0.25, 0.25] }],
-            ]),
-        };
-        for (const op of term.operators) {
-            // Many draws: every accepted proposal stays a positive simplex; a
-            // rejected one (x_i e^s ≥ 1) returns the state with logHR = −∞.
-            for (let t = 0; t < 50; t++) {
-                const { proposed, logHR } = op.propose(state, rng);
-                const slotName = op.name === 'exchSlide' ? 'gtr.exchangeabilities' : 'gtr.frequencies';
-                const newVec = proposed.extra.get(slotName)!.value as number[];
-                expect(newVec.reduce((a, v) => a + v, 0)).toBeCloseTo(1, 10);
-                for (const v of newVec) expect(v).toBeGreaterThan(0);
-                expect(logHR === -Infinity || Number.isFinite(logHR)).toBe(true);
-                const otherSlot = op.name === 'exchSlide' ? 'gtr.frequencies' : 'gtr.exchangeabilities';
-                expect(proposed.extra.get(otherSlot)).toBe(state.extra.get(otherSlot));   // other vector untouched
-            }
+    test('both operators propose valid slots on a real history (freq stays a simplex, exch positive)', () => {
+        const L = 12;
+        const newick = '((A:0.2,B:0.3)P:0.15,C:0.25)R;';
+        const history = parseTreeAndMSA(newick,
+            new Map([['A', 'ACGTACGTACGT'], ['B', 'ACGTACGAACGT'], ['C', 'ACGTTCGTACGT'],
+            ['P', '*'.repeat(L)], ['R', '*'.repeat(L)]] as any), alphabet, '-').history;
+        const term = gtrBlockGibbsPrior(params, { init: seed, exchWeight: 1, blockSize: 2 });
+        const rng = mkRng(7);
+        const extra = term.sampleInitial!(rng, { history, extra: new Map<string, StateSlot>() });
+        const state = { history, extra };
+        for (const op of term.operators!) {
+            const { proposed, logHR } = op.propose(state, rng);
+            expect(Number.isFinite(logHR)).toBe(true);
+            const fr = proposed.extra.get('gtr.frequencies')!.value as number[];
+            expect(fr.reduce((a, v) => a + v, 0)).toBeCloseTo(1, 10);
+            for (const v of proposed.extra.get('gtr.exchangeabilities')!.value as number[]) expect(v).toBeGreaterThan(0);
         }
-    });
-
-    test('rejects invalid alphabetSize and prior vectors', () => {
-        expect(() => gtrSubstitutionPrior({ alphabetSize: 1 })).toThrow();
-        expect(() => gtrSubstitutionPrior({ alphabetSize: 2.5 as any })).toThrow();
-        expect(() => gtrSubstitutionPrior({ alphabetSize: 4, exchPriorAlpha: [1, 1, 1] })).toThrow(/length/);
-        expect(() => gtrSubstitutionPrior({ alphabetSize: 4, freqPriorAlpha: [1, 1, 1] })).toThrow(/length/);
-        expect(() => gtrSubstitutionPrior({ alphabetSize: 4, exchPriorAlpha: [1, 1, 1, 1, 1, 0] })).toThrow(/> 0/);
     });
 });
 
@@ -204,43 +181,6 @@ describe('tkf92ParamsFromState: GTR fold (existing behaviour, regression)', () =
         expect(p.sub).not.toBe(params.sub);
         expect(p.indel).toBe(params.indel);  // indel branch untouched
     });
-});
-
-describe('gtrSubstitutionPrior: end-to-end through runMCMC', () => {
-    test('chain runs with GTR term registered; both log-Gaussian operators get exercised', async () => {
-        const fixPath = path.join(__dirname, '..', '..', 'experiments', 'oracle', 'fixtures', 'cases',
-            'marginal_3leaf_lam008_mu011_r037_tA025_tB055_tP012_tC080_0101v01v01.json');
-        const c = JSON.parse(fs.readFileSync(fixPath, 'utf8'));
-        const dna01: Alphabet = ['0', '1'];
-        const L = Math.max(c.seq_A.length, c.seq_B.length, c.seq_C.length);
-        const padA = c.seq_A + '-'.repeat(L - c.seq_A.length);
-        const padB = c.seq_B + '-'.repeat(L - c.seq_B.length);
-        const padC = c.seq_C + '-'.repeat(L - c.seq_C.length);
-        const newick = `((A:${c.params['t[A]']},B:${c.params['t[B]']})P:${c.params['t[P]']},C:${c.params['t[C]']})R;`;
-        const h0 = parseTreeAndMSA(newick,
-            new Map([['A', padA], ['B', padB], ['C', padC], ['P', '*'.repeat(L)], ['R', '*'.repeat(L)]] as any),
-            dna01,
-        ).history;
-        const params = dnaParams(c.params['insRate'], c.params['delRate'], c.params['r'], dna01);
-        // Binary alphabet → k=2; numExch = 1 (only one exchangeability).
-        const term = gtrSubstitutionPrior({ alphabetSize: 2, exchOpSigma: 0.3, freqOpSigma: 0.3 });
-        const res = await runMCMC(h0, {
-            seed: 20260610, numIterations: 30, params,
-            moveWeights: { alignSubtree: 0.2, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0 },
-            subtreeExpansionProb: 0.6, bandWidth: Infinity, thinning: 1, burnIn: 0, logScaleBound: 0.5,
-            skipSampledHistoriesStorage: true,
-            priorTerms: [term],
-        } as any);
-        expect(res.acceptanceCounts.termOperator.proposed).toBeGreaterThan(0);
-        const exchStats = res.termOpAcceptanceCounts.get('gtrSubstitutionPrior.exchSlide');
-        const freqStats = res.termOpAcceptanceCounts.get('gtrSubstitutionPrior.freqSlide');
-        expect(exchStats).toBeDefined();
-        expect(freqStats).toBeDefined();
-        expect(exchStats!.proposed + freqStats!.proposed).toBe(res.acceptanceCounts.termOperator.proposed);
-        // All logLikelihoods finite throughout — the GTR Q rebuild correctly
-        // round-trips through the registry-based reader on every iter.
-        for (const v of res.logLikelihoods) expect(Number.isFinite(v)).toBe(true);
-    }, 60000);
 });
 
 // #163: unit-expected-rate normalization of the GTR Q is now the DEFAULT
@@ -343,57 +283,5 @@ describe('#163 GTR unit-rate normalization (default-on)', () => {
         for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
             expect(Qf.get([i, j]) as number).toBeCloseTo(Mu.get([i, j]) as number, 10);
         }
-    });
-
-    test('gtrSubstitutionPrior seeds the slots from init (not a prior draw)', () => {
-        const ex = [0.1, 0.2, 0.1, 0.2, 0.3, 0.1], fr = [0.25, 0.25, 0.25, 0.25];
-        const term = gtrSubstitutionPrior({ alphabetSize: 4, init: { exchangeabilities: ex, frequencies: fr } });
-        let s = 7; const rng = (): number => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff; };
-        const slots = term.sampleInitial(rng, { history: null as never, extra: new Map<string, StateSlot>() });
-        expect(slots.get('gtr.exchangeabilities')!.value).toEqual(ex);
-        expect(slots.get('gtr.frequencies')!.value).toEqual(fr);
-    });
-
-    test('log-Gaussian simplex move samples a known (skewed) Dirichlet target — Hastings ratio is correct', () => {
-        // Standalone MH on a 3-simplex: the operator's propose() + its Hastings
-        // ratio, against an analytic Dirichlet(2,4,3) target (skewed, so the move
-        // must do real work).  A wrong Jacobian (e.g. dropping the (n-2) term)
-        // would tilt the stationary distribution ⇒ the marginal means would miss.
-        const alpha = [2, 4, 3];                 // target; means α_i/Σα = .222/.444/.333
-        const Z = alpha.reduce((a, b) => a + b, 0);
-        const SLOT = 'gtr.exchangeabilities';     // k=3 ⇒ exch length 3
-        const op = gtrSubstitutionPrior({ alphabetSize: 3, exchOpSigma: 0.45 }).operators
-            .find((o) => o.name === 'exchSlide')!;
-        const mkState = (v: number[]) => ({ history: null as any, extra: new Map<string, StateSlot>([[SLOT, { kind: 'RealArray', value: v }]]) });
-        let s = 20260623; const rng = (): number => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff; };
-        let cur = [1 / 3, 1 / 3, 1 / 3];
-        let curLT = logDirichletDensity(cur, alpha);
-        const sums = [0, 0, 0]; let nKept = 0;
-        const ITERS = 300000, BURN = 30000;
-        for (let it = 0; it < ITERS; it++) {
-            const { proposed, logHR } = op.propose(mkState(cur), rng);
-            const prop = proposed.extra.get(SLOT)!.value as number[];
-            const propLT = logDirichletDensity(prop, alpha);
-            if (Math.log(rng()) < logHR + propLT - curLT) { cur = prop; curLT = propLT; }
-            if (it >= BURN) { for (let i = 0; i < 3; i++) sums[i] += cur[i]; nKept++; }
-        }
-        const means = sums.map((m) => m / nKept);
-        // eslint-disable-next-line no-console
-        console.log(`log-Gaussian simplex DB: means [${means.map((m) => m.toFixed(3)).join(', ')}] vs target [${alpha.map((a) => (a / Z).toFixed(3)).join(', ')}]`);
-        for (let i = 0; i < 3; i++) expect(Math.abs(means[i] - alpha[i] / Z)).toBeLessThan(0.02);
-    }, 30000);
-
-    test('gtrSubstitutionPrior: gtr.normalize slot always registered; default value 1, normalize:false ⇒ 0 (#163)', () => {
-        let s = 12345;
-        const rng = (): number => { s = (s * 1664525 + 1013904223) % 2147483647; return s / 2147483647; };
-        const partial = { history: null as never, extra: new Map<string, StateSlot>() };
-        const def = gtrSubstitutionPrior({ alphabetSize: 4 });                    // default ⇒ normalize on
-        const off = gtrSubstitutionPrior({ alphabetSize: 4, normalize: false });  // --no-gtr-normalize
-        expect(def.stateSchema.some((e) => e.slotName === 'gtr.normalize')).toBe(true);
-        expect(off.stateSchema.some((e) => e.slotName === 'gtr.normalize')).toBe(true);
-        const defSlots = def.sampleInitial(rng, partial);
-        const offSlots = off.sampleInitial(rng, partial);
-        expect((defSlots.get('gtr.normalize')!.value as number[])[0]).toBe(1);
-        expect((offSlots.get('gtr.normalize')!.value as number[])[0]).toBe(0);
     });
 });
