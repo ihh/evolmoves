@@ -163,7 +163,7 @@ export function invariableSitesPrior(opts: InvariableSitesPriorOpts = {}): LogTa
                 // Jacobian of the logit transform: dp/du = p · (1 − p).
                 // The symmetric Gaussian RW on logit has q(u'|u) = q(u|u'),
                 // so the proposal-density ratio on p-space is the Jacobian
-                // ratio: log q(p|p') − log q(p'|p) = log[p(1−p) / (p'(1−p'))].
+                // ratio: log q(p|p') − log q(p'|p) = log[p'(1−p') / (p(1−p))].
                 const logHR = Math.log(newP) + Math.log(1 - newP)
                             - Math.log(cur) - Math.log(1 - cur);
                 return {
