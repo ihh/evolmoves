@@ -19,7 +19,8 @@
 import * as fs from 'fs';
 import { Integer, Real } from './mathutil';
 import { History } from './history';
-import { TKF92Params } from './tkf';
+import { TKF92Params, tkf92ParamsFromState } from './tkf';
+import { StateSlot } from './priors';
 import { makeTargetLogLikelihoodComponents } from './mcmc';
 import type { PluggableFinalTarget } from './mcmc';
 import { GpuPolicy } from './gpu-policy';
@@ -198,6 +199,11 @@ export interface ReplicaMCMCAsyncResult {
     allResults: AccumulatedAsyncResult[];
     /** Final history per chain. */
     finalHistories: History[];
+    /** #160: final sampled `extra` (term/owned-state slots) per chain, parallel to
+     *  `finalHistories` — the cold (T=1) rung is index 0.  `undefined` per rung when
+     *  the chain had no sampled state.  Lets callers read the posterior param /
+     *  owned-state draw and (future) resume per-rung sampled state. */
+    finalChainExtras: (Map<string, StateSlot> | undefined)[];
     config: ReplicaMCMCAsyncConfig;
     elapsedMs: Real;
     /** Swap acceptance counts per adjacent pair. */
@@ -350,6 +356,11 @@ function buildRungSubConfig(
     moveWeights: MCMCConfig['moveWeights'] = config.moveWeights,
     adaptMoveWeights = false,
     adaptCount0 = 0,
+    /** #160 — resume the rung's sampled `extra` (term/owned-state slots) from the
+     *  previous block, so owned/param state PERSISTS across swap blocks (and rides
+     *  along on a swap) instead of resetting via `sampleInitial` each block.
+     *  `undefined` on the first block ⇒ the rung draws its initial state. */
+    resumeExtra?: Map<string, StateSlot>,
 ): MCMCConfig {
     const chainParams: TKF92Params = {
         ...config.params,
@@ -373,6 +384,7 @@ function buildRungSubConfig(
         burnIn: 0,  // burn-in applied at the end across accumulated trace
         logScaleBound: config.logScaleBound,
         priorTerms: config.priorTerms,
+        resumeExtra,   // #160: per-rung sampled-state continuity across blocks
         // #147: each rung folds the pluggable target into its own term list, so
         // the rung samples π* (substitution-only or sub+indel per the target);
         // the swap criterion uses the matching components (see below).
@@ -469,6 +481,10 @@ export async function runReplicaMCMC(
     const chainHistories: History[] = config.resumeChainHistories
         ? [...config.resumeChainHistories]
         : new Array(N).fill(initialHistory);
+    // #160: per-rung sampled `extra` (term/owned-state slots), parallel to
+    // chainHistories.  `undefined` ⇒ the rung's next block draws its initial state
+    // (first block, or no sampled state).  Swapped alongside histories on accept.
+    const chainExtras: (Map<string, StateSlot> | undefined)[] = new Array(N).fill(undefined);
     const accumulated: AccumulatedAsyncResult[] = config.resumeAccumulatedResults
         ? config.resumeAccumulatedResults.map(a => ({
             ...a,
@@ -501,22 +517,17 @@ export async function runReplicaMCMC(
     // the old `makeTKFLogLikelihoodComponents` path.  (The parallel path rejects
     // a finalTarget above, so this pluggable form is reached only when serial.)
     const { targetConfig: swapTargetConfig } = buildTargetConfig(config.priorTerms, config.finalTarget);
-    // #157: an override-carrying target that OWNS extra state is not yet supported
-    // on the replica SWAP CRITERION — each rung SAMPLES correctly via its own
-    // (fully extra-threaded) runMCMC, but the untempered-components eval here does
-    // not thread per-rung extra into the override, so the swap energy would be
-    // scored at empty extra.  Guard loudly rather than silently mis-score swaps;
-    // single-chain runMCMC fully supports owned-state targets.
-    const ownsState = (t?: { stateSchema?: { slotName: string }[] }): boolean =>
-        !!t && Array.isArray(t.stateSchema) && t.stateSchema.length > 0;
-    if (ownsState(config.finalTarget)
-        || (config.priorTerms ?? []).some((t) => t.likelihoodFactorOverrides && t.stateSchema.length > 0)) {
-        throw new Error(
-            'runReplicaMCMC: a finalTarget / override-carrying term that OWNS extra state (non-empty '
-            + 'stateSchema) is not yet supported on the replica swap criterion (per-rung extra is not '
-            + 'threaded into the override).  Use single-chain runMCMC, or a stateless override target.');
-    }
-    const untemperedComponents = makeTargetLogLikelihoodComponents(config.params, swapTargetConfig);
+    // #160: the swap criterion scores each rung against its ACTUAL sampled state.
+    // It is rebuilt per-rung per block from that rung's params (derived from its
+    // resumed `extra`) and, when the target overrides a factor, its `extra` bound
+    // for the override (`makeRungComponents`) — so an override that OWNS extra
+    // state (and param-sampling generally) is scored correctly across the ladder.
+    // Replaces the #157 guard (owned-state targets are now supported on serial).
+    const makeRungComponents = (extra: Map<string, StateSlot> | undefined) => {
+        const rp = extra ? tkf92ParamsFromState(extra, config.params) : config.params;
+        const cfg = swapTargetConfig ? { ...swapTargetConfig, boundExtra: extra } : undefined;
+        return makeTargetLogLikelihoodComponents(rp, cfg);
+    };
 
     // #21: parallel rung execution.  rungConcurrency=1 (default) keeps the
     // serial path untouched.  >1 spawns a persistent worker pool (model (b));
@@ -645,12 +656,14 @@ export async function runReplicaMCMC(
                 N, 1, chainHistories,
                 (c) => buildRungSubConfig(
                     config, Tsub, Tind, c, totalIterDone, block,
-                    mwRungWeights[c], adaptMoveWeights, mwRungAdaptCount[c]),
+                    mwRungWeights[c], adaptMoveWeights, mwRungAdaptCount[c],
+                    chainExtras[c]),   // #160: resume the rung's sampled state
             );
             for (let c = 0; c < N; c++) {
                 chainHistories[c] = blockResults[c].finalHistory;
+                chainExtras[c] = blockResults[c].finalExtra;   // #160: carry sampled state forward
                 appendResult(accumulated[c], blockResults[c]);
-                const { logIndel, logSub } = await untemperedComponents(chainHistories[c]);
+                const { logIndel, logSub } = await makeRungComponents(chainExtras[c])(chainHistories[c]);
                 fInd[c] = logIndel;
                 fSub[c] = logSub;
                 // #71: carry this rung's adapted move-mix + gain-decay counter
@@ -684,7 +697,11 @@ export async function runReplicaMCMC(
                 winProp[c] += 1;
                 if (Math.log(swapRng()) < logHR) {
                     if (pool) pool.applySwap(c);
-                    else [chainHistories[c], chainHistories[c + 1]] = [chainHistories[c + 1], chainHistories[c]];
+                    else {
+                        // #160: the FULL rung state (history + sampled extra) swaps.
+                        [chainHistories[c], chainHistories[c + 1]] = [chainHistories[c + 1], chainHistories[c]];
+                        [chainExtras[c], chainExtras[c + 1]] = [chainExtras[c + 1], chainExtras[c]];
+                    }
                     [fInd[c], fInd[c + 1]] = [fInd[c + 1], fInd[c]];
                     [fSub[c], fSub[c + 1]] = [fSub[c + 1], fSub[c]];
                     swapStats[c].accepted += 1;
@@ -797,6 +814,7 @@ export async function runReplicaMCMC(
         },
         allResults: accumulated,
         finalHistories: chainHistories,
+        finalChainExtras: chainExtras,   // #160
         config,
         elapsedMs: Date.now() - startTime,
         swapStats,

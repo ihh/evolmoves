@@ -18,6 +18,7 @@
 import { makeGeometricGapTarget, historyGapLengths, gapMixtureLogL } from '../geometric-gap-target';
 import { makeTargetLogLikelihoodComponents } from '../mcmc';
 import { runMCMC } from '../mcmc-runner';
+import { runReplicaMCMC } from '../replica-mcmc';
 import { SimulateHistory } from '../simulator';
 import { parseNewick, makeBranchKey } from '../tree';
 import { PairwiseAlignment } from '../pairalign';
@@ -147,5 +148,34 @@ describe('#157 geometric-gap indel target', () => {
         // by O(0.1), far beyond these bands).
         expect(Math.abs(meanS - meanT)).toBeLessThan(0.01);
         expect(Math.abs(varS - varT) / varT).toBeLessThan(0.2);  // variance within 20%
+    }, 60_000);
+
+    it('#160: owned-state target runs on a serial replica (guard gone) + state PERSISTS across blocks', async () => {
+        const params = dnaParams();
+        const h = gappyHistory(params);   // G=8, S=20
+        // Strong Beta(40,4) prior (mean 0.91) ⇒ posterior ~Beta(48,16), mean ~0.75,
+        // FAR from the init 0.5.  swapInterval=5 ⇒ ~5-step blocks: a SINGLE block
+        // from 0.5 cannot reach the posterior, so the cold rung only gets there if
+        // the owned q PERSISTS across blocks (and rides swaps) rather than resetting
+        // to init each block.  History moves OFF ⇒ q is the only sampled quantity.
+        const target = makeGeometricGapTarget({ components: 1, betaA: 40, betaB: 4, init: [0.5], qSigma: 0.5 });
+        const res = await runReplicaMCMC(h, {
+            seed: 4242, numIterations: 1600, params,
+            moveWeights: { alignSubtree: 0, pruneGraftAlign: 0, pruneGraft: 0 } as any,
+            subtreeExpansionProb: 0.5, bandWidth: Infinity, thinning: 1, burnIn: 0,
+            temperatures: { sub: [1, 1.4], indel: [1, 1.4] }, swapInterval: 5,
+            finalTarget: target,
+        } as any);
+        // Guard removed ⇒ the run completes; the swap criterion evaluated the
+        // override against each rung's bound extra ⇒ finite cold log-Ls.
+        expect(res.coldTrace.logLikelihood.length).toBeGreaterThan(0);
+        for (const ll of res.coldTrace.logLikelihood) expect(Number.isFinite(ll)).toBe(true);
+        // The cold (T=1) rung owns the geomgap slot and sampled it to its posterior.
+        const q = (res.finalChainExtras[0]!.get('geomgap.params')!.value as number[])[0];
+        // eslint-disable-next-line no-console
+        console.log(`#160 replica cold q = ${q.toFixed(3)} (init 0.5, posterior mean ~0.75)`);
+        expect(q).toBeGreaterThan(0.65);   // persisted toward the posterior, not stuck near 0.5
+        expect(q).toBeLessThan(1);
+        expect(res.swapStats[0].proposed).toBeGreaterThan(0);
     }, 60_000);
 });
