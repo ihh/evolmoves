@@ -225,3 +225,48 @@ export const OPTION_SPECS: OptionSpec[] = [
 export function optionSpecsFor(command: CommandName): OptionSpec[] {
   return OPTION_SPECS.filter((s) => s.command === command);
 }
+
+/** A typed-but-loose coerced option bag (one entry per spec for `command`). */
+export type ParsedOptions = Record<string, unknown>;
+
+/**
+ * Coerce a raw commander option object to typed values, driven by each spec's
+ * `kind`/`choices`.  The SAME coercion backs the CLI handler and (eventually)
+ * the web config form, so both surfaces agree byte-for-byte.
+ *
+ * Per-option ONLY: cross-option derivations (`--target-ess` implies `--auto`)
+ * and single-option clamps (`--chains` floored at 2) stay in the caller
+ * (web-readiness §8.3).  This reproduces exactly the scalar coercion the handler
+ * used inline — `parseInt`/`parseFloat`/enum-fallback-to-default/`!!` — including
+ * the `'Infinity'` sentinel for integer caps (e.g. `--band-width`) and
+ * `parseFloat('Infinity')` for unbounded floats.  An absent flag with no default
+ * coerces to `undefined` (numbers/strings) or `false` (booleans, matching `!!`).
+ */
+export function parseOptions(raw: ParsedOptions, command: CommandName = 'mcmc'): ParsedOptions {
+  const out: ParsedOptions = {};
+  for (const s of optionSpecsFor(command)) out[s.key] = coerceOption(s, raw[s.key]);
+  return out;
+}
+
+function coerceOption(s: OptionSpec, v: unknown): unknown {
+  // Booleans first so an absent flag is `false` (matches the old `!!opts.x`),
+  // not `undefined`.
+  if (s.kind === 'boolean') return !!v;
+  if (v === undefined) return undefined;   // absent value-flag without a default
+  switch (s.kind) {
+    case 'int':
+      // Integer caps register the sentinel 'Infinity' (e.g. --band-width,
+      // --forward-memory-budget); everything else is a base-10 integer.
+      return v === 'Infinity' ? Infinity : parseInt(v as string, 10);
+    case 'number':
+      return parseFloat(v as string);          // parseFloat('Infinity') === Infinity
+    case 'enum': {
+      const sv = String(v);
+      return s.choices && s.choices.includes(sv) ? sv : s.default;
+    }
+    case 'file':
+    case 'string':
+    default:
+      return v;   // pass through (string, or `true` for optional-value flags)
+  }
+}

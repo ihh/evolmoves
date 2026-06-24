@@ -45,7 +45,7 @@ import {
     renderPosteriorPredictiveHTML,
 } from '../postproc/posterior-predictive';
 import { mersenneTwisterRNG, seededRNG } from '../rng';
-import { CommandName, optionSpecsFor } from '../options-spec';
+import { CommandName, optionSpecsFor, parseOptions } from '../options-spec';
 
 // ============================================================
 // Model loading
@@ -378,75 +378,102 @@ const mcmcCommand = program.command('mcmc', { isDefault: true })
 applyOptionSpecs(mcmcCommand, 'mcmc');
 mcmcCommand.action(executeMcmcRun);
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- commander
-// hands back the parsed-options object as `any`; downstream parseInt /
-// parseFloat enforce field-by-field validity.  Tightening to a typed
-// shape would require 40-line `as string` casts at every use site for no
-// runtime benefit.
+/**
+ * The typed projection of the `mcmc` option set (web-readiness §8 `RunConfig`) —
+ * what {@link parseOptions} yields after kind/choices coercion.  The handler reads
+ * its scalar run config from `cfg`; the raw `opts` (commander's `any`) is kept only
+ * for the feature-block presence gates (`if (opts.gtr)` …), the `--no-gtr-normalize`
+ * negation, and the computed-default params (clock / indel-rate means).
+ */
+interface McmcOptions {
+    input: string; model: string;
+    output?: string; trace?: string; samples?: string; manifest?: string; maxSeconds?: number;
+    iterations: number; seed: number; thinning: number; burnIn: number;
+    quiet: boolean; auto: boolean; targetEss?: number;
+    essMetric: 'logL' | 'alignment' | 'topology' | 'mixed';
+    diagnosticInterval: number; replica: boolean; chains: number; asdsf: number;
+    verbose: boolean; autoBurnIn: boolean; strictInput: boolean;
+    weightAlign: number; weightBranch: number; weightNode: number; weightSpra: number;
+    weightSpr: number; weightNnia: number; weightNni: number; weightScale: number;
+    weightSlide: number; weightSliceBranch: number; weightSlideNode: number;
+    weightSlideNodeAlign: number; weightSpraPendantMtm: number;
+    weightTimevalidSlideMtm: number; weightTimevalidSlide: number;
+    expansionProb: number; bandWidth: number; scaleBound: number; forwardMemoryBudget: number;
+    adaptWeights: boolean; adaptWeightsInterval: number; adaptWeightsGain: number;
+    adaptObjective: 'esjd' | 'mixed';
+    slideReach: number; slideDecay: number; sliceWidth: number; sliceSteps: number;
+    pendantTries: number; pendantRate: number;
+    reattachAttach: 'likelihood' | 'uniform'; reattachAttachBeta: number;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- commander hands
+// back the parsed-options object as `any`; the typed run config is `cfg`
+// (parseOptions), while `opts` stays `any` for the feature-block presence gates.
 async function executeMcmcRun(opts: any): Promise<void> {
-        // Parse options
-        const inputPath = opts.input as string;
-        const modelPath = opts.model as string;
-        const outputPath = opts.output as string | undefined;
-        const tracePath = opts.trace as string | undefined;
-        const samplesPath = opts.samples as string | undefined;
-        const maxSeconds = opts.maxSeconds !== undefined ? parseFloat(opts.maxSeconds) : undefined;
-        const manifestPath = opts.manifest as string | undefined;
-        const iterations = parseInt(opts.iterations, 10);
-        const seed = parseInt(opts.seed, 10);
-        const thinning = parseInt(opts.thinning, 10);
-        const burnIn = parseInt(opts.burnIn, 10);
-        const quiet = !!opts.quiet;
+        // Parse options.  `parseOptions` does the per-option scalar coercion
+        // (kind/choices-driven, web-readiness §8); cross-option derivations and
+        // single-option clamps stay here (§8.3).  `cfg` reproduces the previous
+        // inline parseInt / parseFloat / enum-fallback / `!!` exactly.
+        const cfg = parseOptions(opts) as unknown as McmcOptions;
+        const inputPath = cfg.input;
+        const modelPath = cfg.model;
+        const outputPath = cfg.output;
+        const tracePath = cfg.trace;
+        const samplesPath = cfg.samples;
+        const maxSeconds = cfg.maxSeconds;
+        const manifestPath = cfg.manifest;
+        const iterations = cfg.iterations;
+        const seed = cfg.seed;
+        const thinning = cfg.thinning;
+        const burnIn = cfg.burnIn;
+        const quiet = cfg.quiet;
         // Hands-free ("autopilot") mode.  --target-ess implies --auto; --auto
         // implies --auto-burn-in + the live/final mixing report.
-        const targetESS = opts.targetEss !== undefined ? parseFloat(opts.targetEss) : undefined;
-        const autoMode = !!opts.auto || targetESS !== undefined;
-        const essMetric: 'logL' | 'alignment' | 'topology' | 'mixed' =
-            opts.essMetric === 'logL' ? 'logL' : opts.essMetric === 'topology' ? 'topology'
-                : opts.essMetric === 'mixed' ? 'mixed' : 'alignment';
-        const diagnosticInterval = Math.max(8, parseInt(opts.diagnosticInterval, 10) || 50);
+        const targetESS = cfg.targetEss;
+        const autoMode = cfg.auto || targetESS !== undefined;
+        const essMetric = cfg.essMetric;
+        const diagnosticInterval = Math.max(8, cfg.diagnosticInterval || 50);
         // Hands-free DEFAULT stop = multi-chain ASDSF (topology convergence).
         // Single-chain ESS stop is opt-in via --target-ess; --replica is its own
         // path.  A single chain cannot certify topology convergence, so ASDSF is
         // the default for bare --auto.
-        const useAsdsf = autoMode && !opts.replica && targetESS === undefined;
-        const numChains = Math.max(2, parseInt(opts.chains, 10) || 2);
-        const asdsfThreshold = parseFloat(opts.asdsf);
-        const verbose = !!opts.verbose || autoMode;
+        const useAsdsf = autoMode && !cfg.replica && targetESS === undefined;
+        const numChains = Math.max(2, cfg.chains || 2);
+        const asdsfThreshold = cfg.asdsf;
+        const verbose = cfg.verbose || autoMode;
         // The ASDSF path applies per-chain burn-in internally before pooling, so
         // skip the downstream Geweke auto-burn-in (it would re-cut a pooled,
         // multi-chain trace nonsensically).
-        const autoBurn = (!!opts.autoBurnIn || autoMode) && !useAsdsf;
-        const strictInput = !!opts.strictInput;
+        const autoBurn = (cfg.autoBurnIn || autoMode) && !useAsdsf;
+        const strictInput = cfg.strictInput;
 
         const moveWeights: MCMCMoveWeights = {
-            alignSubtree: parseFloat(opts.weightAlign),
-            alignBranch: parseFloat(opts.weightBranch),
-            alignNode: parseFloat(opts.weightNode),
-            pruneGraftAlign: parseFloat(opts.weightSpra),
-            pruneGraft: parseFloat(opts.weightSpr),
-            nniAlign: parseFloat(opts.weightNnia),
-            nni: parseFloat(opts.weightNni),
-            treeScale: parseFloat(opts.weightScale),
-            branchSlide: parseFloat(opts.weightSlide),
-            sliceBranch: parseFloat(opts.weightSliceBranch),
-            slideNode: parseFloat(opts.weightSlideNode),
-            slideNodeAlign: parseFloat(opts.weightSlideNodeAlign),
-            reattachMtm: parseFloat(opts.weightSpraPendantMtm),
-            timeValidSlideMtm: parseFloat(opts.weightTimevalidSlideMtm),
-            timeValidSlide: parseFloat(opts.weightTimevalidSlide),
+            alignSubtree: cfg.weightAlign,
+            alignBranch: cfg.weightBranch,
+            alignNode: cfg.weightNode,
+            pruneGraftAlign: cfg.weightSpra,
+            pruneGraft: cfg.weightSpr,
+            nniAlign: cfg.weightNnia,
+            nni: cfg.weightNni,
+            treeScale: cfg.weightScale,
+            branchSlide: cfg.weightSlide,
+            sliceBranch: cfg.weightSliceBranch,
+            slideNode: cfg.weightSlideNode,
+            slideNodeAlign: cfg.weightSlideNodeAlign,
+            reattachMtm: cfg.weightSpraPendantMtm,
+            timeValidSlideMtm: cfg.weightTimevalidSlideMtm,
+            timeValidSlide: cfg.weightTimevalidSlide,
         };
 
-        const expansionProb = parseFloat(opts.expansionProb);
-        const bandWidth = opts.bandWidth === 'Infinity' ? Infinity : parseInt(opts.bandWidth, 10);
-        const scaleBound = parseFloat(opts.scaleBound);
-        const forwardMemoryBudget = opts.forwardMemoryBudget === 'Infinity'
-            ? Infinity : parseInt(opts.forwardMemoryBudget, 10);
+        const expansionProb = cfg.expansionProb;
+        const bandWidth = cfg.bandWidth;
+        const scaleBound = cfg.scaleBound;
+        const forwardMemoryBudget = cfg.forwardMemoryBudget;
         // #71 — auto-adjusting kernel (move-mix) weights.
-        const adaptMoveWeights = !!opts.adaptWeights;
-        const moveWeightAdaptInterval = parseInt(opts.adaptWeightsInterval, 10);
-        const moveWeightAdaptGain = parseFloat(opts.adaptWeightsGain);
-        const moveWeightAdaptObjective: 'esjd' | 'mixed' = opts.adaptObjective === 'mixed' ? 'mixed' : 'esjd';
+        const adaptMoveWeights = cfg.adaptWeights;
+        const moveWeightAdaptInterval = cfg.adaptWeightsInterval;
+        const moveWeightAdaptGain = cfg.adaptWeightsGain;
+        const moveWeightAdaptObjective = cfg.adaptObjective;
 
         // Validate
         if (!fs.existsSync(inputPath)) {
@@ -785,14 +812,14 @@ async function executeMcmcRun(opts: any): Promise<void> {
             numIterations: iterations,
             params,
             moveWeights,
-            slideReach: parseFloat(opts.slideReach),
-            slideDecay: parseFloat(opts.slideDecay),
-            sliceWidth: parseFloat(opts.sliceWidth),
-            sliceSteps: parseInt(opts.sliceSteps, 10),
-            pendantTries: parseInt(opts.pendantTries, 10),
-            pendantRate: parseFloat(opts.pendantRate),
-            reattachAttach: opts.reattachAttach === 'uniform' ? 'uniform' : 'likelihood',
-            reattachAttachBeta: parseFloat(opts.reattachAttachBeta),
+            slideReach: cfg.slideReach,
+            slideDecay: cfg.slideDecay,
+            sliceWidth: cfg.sliceWidth,
+            sliceSteps: cfg.sliceSteps,
+            pendantTries: cfg.pendantTries,
+            pendantRate: cfg.pendantRate,
+            reattachAttach: cfg.reattachAttach,
+            reattachAttachBeta: cfg.reattachAttachBeta,
             adaptMoveWeights,
             moveWeightAdaptObjective,
             moveWeightAdaptInterval,
