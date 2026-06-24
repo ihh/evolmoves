@@ -43,7 +43,10 @@ interface Eig { lam: Real[]; U: Real[][]; sq: Real[]; }
 
 function symEig(Q: number[][], pi: number[], A: number): Eig {
   const sq = pi.map(Math.sqrt);
-  const S = Array.from({ length: A }, (_, i) => Array.from({ length: A }, (_, j) => sq[i] * Q[i][j] / sq[j]));
+  // Floor √π_j in the symmetrising division (sibling of the freqBlockGibbs ρ=Q/π fix):
+  // a frequency π_j≈0 on a hot rung gives sq[j]=0 → Q_ij·sq[i]/0 = 0·∞ = NaN.  No-op for
+  // any normal π; keeps the symmetric S finite so the E-step yields finite stats.
+  const S = Array.from({ length: A }, (_, i) => Array.from({ length: A }, (_, j) => sq[i] * Q[i][j] / Math.max(sq[j], 1e-150)));
   for (let i = 0; i < A; i++) for (let j = i + 1; j < A; j++) { const m = 0.5 * (S[i][j] + S[j][i]); S[i][j] = m; S[j][i] = m; }
   const e: any = math.eigs(S).eigenvectors;
   const lam: number[] = new Array(A); const U: number[][] = Array.from({ length: A }, () => new Array(A).fill(0));
@@ -130,6 +133,11 @@ export function holmesRubinEStep(history: History, sub: DenseRateMatrix): Holmes
     let zRoot = 0; for (let a = 0; a < A; a++) zRoot += pi[a] * inV.get(indRoot)![a];
     const logZ = Math.log(zRoot) + logScaleIn.get(indRoot)!;
     logL += logZ;
+    // A column with zero root likelihood (zRoot=0, e.g. all root-profile mass on a
+    // residue whose frequency drifted to ~0 on a hot rung) contributes −∞ to logL and
+    // ZERO to the expected counts.  Skip it — otherwise rootOcc/zRoot = …/0 = NaN and
+    // the eigenbasis weight w = exp(·−logZ) = exp(+∞) = ∞ poison the E-step.
+    if (!Number.isFinite(logZ)) continue;
     for (let a = 0; a < A; a++) rootOcc[a] += pi[a] * inV.get(indRoot)![a] / zRoot;
 
     // outside (scaled). outVroot = π; outInto_c(a) = outV[parent](a) Π_{siblings} msg_s(a).
@@ -160,7 +168,7 @@ export function holmesRubinEStep(history: History, sub: DenseRateMatrix): Holmes
       const o = outInto.get(c)!, inn = inV.get(c)!;
       const w = Math.exp(logScaleInto.get(c)! + logScaleIn.get(c)! - logZ);   // (outInto·inV/Z) scale factor
       const Ot = new Array(A).fill(0), It = new Array(A).fill(0);
-      for (let k = 0; k < A; k++) { let so = 0, si = 0; for (let a = 0; a < A; a++) { so += o[a] * U[a][k] / sq[a]; si += inn[a] * U[a][k] * sq[a]; } Ot[k] = so; It[k] = si; }
+      for (let k = 0; k < A; k++) { let so = 0, si = 0; for (let a = 0; a < A; a++) { so += o[a] * U[a][k] / Math.max(sq[a], 1e-150); si += inn[a] * U[a][k] * sq[a]; } Ot[k] = so; It[k] = si; }
       const J = Jb.get(c)!;
       for (let k = 0; k < A; k++) for (let l = 0; l < A; l++) Gtot[k][l] += J[k][l] * Ot[k] * It[l] * w;
     }
@@ -169,6 +177,6 @@ export function holmesRubinEStep(history: History, sub: DenseRateMatrix): Holmes
   // back-transform
   const VGV = Array.from({ length: A }, (_, i) => Array.from({ length: A }, (_, j) => { let s = 0; for (let k = 0; k < A; k++) for (let l = 0; l < A; l++) s += U[i][k] * U[j][l] * Gtot[k][l]; return s; }));
   const Ti = Array.from({ length: A }, (_, i) => VGV[i][i]);
-  const Nij = Array.from({ length: A }, (_, i) => Array.from({ length: A }, (_, j) => i === j ? 0 : (Q[i][j] * (sq[i] / sq[j]) * VGV[i][j])));
+  const Nij = Array.from({ length: A }, (_, i) => Array.from({ length: A }, (_, j) => i === j ? 0 : (Q[i][j] * (sq[i] / Math.max(sq[j], 1e-150)) * VGV[i][j])));
   return { logL, Nij, Ti, rootOcc };
 }

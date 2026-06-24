@@ -140,7 +140,11 @@ export function precomputeFelsensteinParams(
       // Per-block exponentials — never assembles the (C·A)×(C·A) augmented
       // matrix.  Single-class: one block = the whole A×A matrix.
       const blocks = rateMatrix.expBlocks(length);
-      logBlocks = blocks.map((b) => math.map(b, (value) => Util.log(value)) as math.Matrix);
+      // max(value,0): at an extreme branch length the eigen reconstruction of a
+      // true-zero transition entry can round to a tiny NEGATIVE, where log(neg)=NaN
+      // would poison the Felsenstein logSumExp.  Clamp to 0 ⇒ log(0)=−∞ (the intended
+      // structural zero); positive entries are unchanged.
+      logBlocks = blocks.map((b) => math.map(b, (value) => Util.log(Math.max(value, 0))) as math.Matrix);
       branchExpCache?.set(length, logBlocks);
     }
     branchMatrixLogExponentials.set(branchKey, logBlocks);
