@@ -148,6 +148,13 @@ is LaTeX-gated on the mixture-E-step amendment.)
 **Risk:** medium (hot path, WASM-ported). **Validation:** the `DenseRateMatrix` path
 bit-identical; WASM parity.
 
+**Status: FOLD into HR-P1 (#195), not standalone.** A bare type-widening to
+`RateMatrix` would be speculative — a `BlockyRateMatrix.getMatrix()` materialises the
+augmented matrix, so the E-step genuinely needs *per-class* handling, not just a wider
+signature. The seam is only meaningful once the mixture E-step exists (LaTeX-gated). Same
+rationale as R4 → web-G: a "tidy" whose only consumer is a specific sampler is better built
+*with* that sampler than as a speculative standalone step.
+
 ---
 
 ## R6 — Refresh the plugin-author guide
@@ -238,7 +245,8 @@ realign.
 3. **R4** (term registry) — **fold into the web-readiness `OptionSpec`/G workstream**
    (it's the per-plugin half of the same registry; see §Intersection). Not a
    standalone step.
-4. **R5** (E-step seam) — the bridge into the **C-mixture** HR program (then #194–197 land clean).
+4. **R5** — **folds into HR-P1** (#195), not a standalone step (see R5 status); the C-mixture
+   mixture-E-step builds the seam where it's actually used.
 5. **R7 + R8** (history-proposed Stage-2 + Extension H) — the bridge into the **TKF-DP**
    sampler (and F3.4 relaxed clock); land after R3. These are the only two pieces TKF-DP
    needs that don't exist yet, so doing them here means F2.5b "week 0" is already paid.
