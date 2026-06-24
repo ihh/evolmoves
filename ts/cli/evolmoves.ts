@@ -718,6 +718,20 @@ async function executeMcmcRun(opts: any): Promise<void> {
             priorTermSpecs.push({ type: 'mixfrag', opts: mixfragOpts });
             if (!quiet) process.stderr.write(`Registered MixFrag indel target (F=${mixture.exts.length}, ${src}); λ,μ from model, proposals stay TKF92.\n`);
         }
+        // Announce any plugin-imposed move-weight overrides on already-registered
+        // moves (e.g. MixFrag zeroing the inert indel-r move under --sample-indel).
+        {
+            const { collectMoveWeightOverrides } = await import('../priors');
+            const mwo = collectMoveWeightOverrides(priorTerms);
+            if (mwo && !quiet) {
+                const opNames = new Set(priorTerms.flatMap((t) => (t.operators ?? []).map((o: { name: string }) => o.name)));
+                for (const [opName, w] of mwo) {
+                    if (opNames.has(opName)) {
+                        process.stderr.write(`Plugin override: move '${opName}' weight → ${w} (a target-likelihood plugin made it inert).\n`);
+                    }
+                }
+            }
+        }
         if (opts.blPriorRate !== undefined) {
             const rate = parseFloat(opts.blPriorRate);
             if (!(rate > 0)) {

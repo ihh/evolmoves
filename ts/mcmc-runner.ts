@@ -597,6 +597,7 @@ import {
     emptyExtraState, serializeExtra, deserializeExtra,
     validateCanonicalSlotOwnership, checkAllTermsValidHistory,
     collectLikelihoodFactorOverrides, validateLikelihoodOverrideOwnership,
+    collectMoveWeightOverrides, validateMoveWeightOverrideOwnership,
 } from './priors';
 import { NoTracebackPathError } from './smide';
 import { getForwardMemoryBudget, setForwardMemoryBudget } from './wasm/smide-wasm';
@@ -2362,10 +2363,17 @@ export async function runMCMC(
     // proposal) carries an optional `weight` field (default 1); we sum these
     // alongside the built-in move weights so the user can balance kernel-mix
     // and term-introduced moves through a single weighting scheme.
+    // F5.5: a target-likelihood plugin may retune another move's weight via
+    // `moveWeightOverrides` (e.g. MixFrag zeroes `indelRSlide`, the scalar-`r`
+    // move it makes inert).  The override WINS over the operator's own `weight`;
+    // the CLI announces it (the runner stays silent).
+    const moveWeightOverrides = collectMoveWeightOverrides(terms);
+    if (moveWeightOverrides) validateMoveWeightOverrideOwnership(terms);
     const termOps: { termName: string; op: Operator; weight: Real }[] = [];
     for (const t of terms) {
         for (const op of t.operators) {
-            termOps.push({ termName: t.name, op, weight: op.weight ?? 1 });
+            const ovr = moveWeightOverrides?.get(op.name);
+            termOps.push({ termName: t.name, op, weight: ovr !== undefined ? ovr : (op.weight ?? 1) });
         }
     }
     // F5.5 extension F: per-op window for adaptive step-size driving.

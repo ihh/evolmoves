@@ -469,6 +469,18 @@ export interface LogTargetTerm {
      *  unchanged. */
     likelihoodFactorOverrides?: Map<string, LikelihoodFactorOverride>;
 
+    /** F5.5: per-operator move-weight overrides this term requests — a map from
+     *  another move/operator's NAME to the selection weight it should run at,
+     *  applied when the kernel assembles the move pool.  Lets a target-likelihood
+     *  plugin retune the kernel mix for the model it installs: e.g. MixFrag
+     *  (`ts/substmodels/mixfrag.ts`) sets the indel fragment-extension move
+     *  (`indelRSlide`) to 0, because the scalar `r` is inert once the fragtype
+     *  mixture replaces it.  The override WINS over the operator's own `weight`
+     *  (the runner logs each application); a non-existent operator name is a
+     *  harmless no-op.  At most one term may override a given operator name
+     *  ({@link validateMoveWeightOverrideOwnership}). */
+    moveWeightOverrides?: Map<string, Real>;
+
     // F5.5 Phase 3a was originally a `paramsOverlay?(state, baseParams) →
     // TKF92Params` method on this interface; it was refactored OUT in favour
     // of the model-specific slot registry in `ts/tkf.ts: TKF92_SLOT_SPECS`
@@ -687,6 +699,39 @@ export function collectLikelihoodFactorOverrides(
         }
     }
     return registry.size === 0 ? null : registry;
+}
+
+/** F5.5: assert at most one term overrides a given operator's move weight. */
+export function validateMoveWeightOverrideOwnership(terms: LogTargetTerm[]): void {
+    const producers = new Map<string, string[]>();
+    for (const term of terms) {
+        if (!term.moveWeightOverrides) continue;
+        for (const opName of term.moveWeightOverrides.keys()) {
+            if (!producers.has(opName)) producers.set(opName, []);
+            producers.get(opName)!.push(term.name);
+        }
+    }
+    const errs: string[] = [];
+    for (const [opName, owners] of producers) {
+        if (owners.length > 1) {
+            errs.push(`move-weight override for operator '${opName}' requested by multiple terms (${owners.join(', ')})`);
+        }
+    }
+    if (errs.length > 0) {
+        throw new Error(`validateMoveWeightOverrideOwnership failed:\n  - ${errs.join('\n  - ')}`);
+    }
+}
+
+/** F5.5: collect per-operator move-weight overrides (operator-name → weight) across
+ *  terms; null when none are registered.  Caller MUST have run
+ *  {@link validateMoveWeightOverrideOwnership} first. */
+export function collectMoveWeightOverrides(terms: LogTargetTerm[]): Map<string, Real> | null {
+    const out = new Map<string, Real>();
+    for (const term of terms) {
+        if (!term.moveWeightOverrides) continue;
+        for (const [opName, w] of term.moveWeightOverrides) out.set(opName, w);
+    }
+    return out.size === 0 ? null : out;
 }
 
 export function applyHistoryProposedHooks(
