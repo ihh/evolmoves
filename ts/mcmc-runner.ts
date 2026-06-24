@@ -31,7 +31,7 @@ import { branchLengthsStateSlot, validateTreeStateMode, validateCalibrationManda
     nodeTimesFromState, clockRatesFromState, rootFromState, nodeTimesStateSlot, clockRatesStateSlot } from './tree-state';
 import { timeValidEdges, TimeValidEdge } from './timetree/topology';
 import { lognormalLogDensity } from './timetree/clocks';
-import { lugsailESS, vatsKnudsonRHat, autoBurnIn, alignmentTraceESS, topologyTraceESS, distinctTopologyCount, windowedStructureESS, mixedTraceESS, robinsonFouldsDistance } from './diagnostics';
+import { windowedStructureESS, robinsonFouldsDistance, traceStopESS } from './diagnostics';
 
 /** Move types that can change the tree topology (RF-jump is attributed to these). */
 const TOPOLOGY_MOVES: ReadonlySet<string> = new Set([
@@ -2997,50 +2997,27 @@ export async function runMCMC(
                     const cadence = config.essCheckIntervalSamples ?? 50;
                     const minN = config.essMinSamples ?? 50;
                     if (n >= minN && n % cadence === 0) {
-                        const trace = result.logLikelihoodThinned;
-                        const ab = autoBurnIn(trace);
-                        const cut = Math.min(ab.burnIn, Math.max(0, trace.length - 8));
-                        const post = trace.slice(cut);
-                        const essLL = post.length >= 8 ? lugsailESS([post]) : 0;
-                        const rHatLL = post.length >= 8 ? vatsKnudsonRHat([post]) : NaN;
                         const metric = config.essMetric ?? 'logL';
-                        // Alignment-trace ESS only when needed (it's the more
-                        // expensive estimate); maxLag-bounded so per-check cost
-                        // stays flat as the trace grows.
-                        let essAlignment = NaN;
-                        let essTopology = NaN;
-                        const histPost = recordSampled ? result.sampledHistories.slice(cut) : [];
-                        const enough = histPost.length >= 8;
-                        // Alignment ESS is also computed for the diagnostic display
-                        // (established cost).  Topology ESS is O(N^2) RF-distance —
-                        // only pay it when the STOP actually tracks it (topology/mixed),
-                        // not for every onDiagnostic tick (that 4x'd the suite + timed out).
-                        const needAln = metric === 'alignment' || metric === 'mixed' || config.onDiagnostic;
-                        const needTopo = metric === 'topology' || metric === 'mixed';
-                        if (needAln && enough) essAlignment = alignmentTraceESS(histPost, { maxLag: 200 });
-                        if (needTopo && enough) essTopology = topologyTraceESS(histPost, { maxLag: 200 });
-                        // The stop target.  For 'topology', GUARD the frozen case: a
-                        // single-topology chain has a constant RF trace, for which the
-                        // trace ESS is the artifact value N (no variation), NOT
-                        // convergence — so a frozen tree must NOT satisfy the target
-                        // (fall through to iterations/wall).  'mixed' = the min over
-                        // the quantities that actually varied (frozen-robust both ways;
-                        // see mixedTraceESS).
-                        let essTarget: number;
-                        if (metric === 'alignment') essTarget = essAlignment;
-                        else if (metric === 'topology') {
-                            essTarget = (enough && distinctTopologyCount(histPost) <= 1) ? NaN : essTopology;
-                        } else if (metric === 'mixed') {
-                            essTarget = enough ? mixedTraceESS(histPost, { maxLag: 200 }) : NaN;
-                        } else essTarget = essLL;
+                        // Shared with the replica cold-chain stop (traceStopESS):
+                        // auto-burn-in cut, lugsail logL ESS, maxLag-bounded
+                        // alignment/topology trace ESS, frozen-topology guard.  The
+                        // alignment ESS is also computed for the diagnostic display
+                        // (alsoComputeAlignment) even when the metric tracks logL.
+                        const ess = traceStopESS(
+                            result.logLikelihoodThinned,
+                            recordSampled ? result.sampledHistories : undefined,
+                            metric,
+                            { maxLag: 200, alsoComputeAlignment: !!config.onDiagnostic },
+                        );
                         if (config.onDiagnostic) {
                             config.onDiagnostic({
-                                iter: iter + 1, samples: n, postBurnIn: post.length,
-                                burnIn: cut, essLL, essAlignment, essTopology, essMetric: metric, rHatLL,
+                                iter: iter + 1, samples: n, postBurnIn: ess.postBurnIn,
+                                burnIn: ess.burnIn, essLL: ess.essLL, essAlignment: ess.essAlignment,
+                                essTopology: ess.essTopology, essMetric: metric, rHatLL: ess.rHatLL,
                             });
                         }
-                        if (config.targetESS !== undefined && Number.isFinite(essTarget)
-                            && essTarget >= config.targetESS) {
+                        if (config.targetESS !== undefined && Number.isFinite(ess.essTarget)
+                            && ess.essTarget >= config.targetESS) {
                             result.stoppedReason = 'targetESS';
                             essStop = true;
                         }

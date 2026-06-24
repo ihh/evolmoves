@@ -1,0 +1,124 @@
+/**
+ * Phase 0 of the worker-term-serialization refactor: a `LogTargetTermSpec` is
+ * plain data (structured-clone-safe), and `buildTerm` reconstructs a term
+ * behaviourally identical to the direct factory call.  The worker-boundary
+ * guarantee is the clone test: `buildTerm(structuredClone(spec))` must match
+ * `buildTerm(spec)` — that is exactly what a worker thread does.
+ */
+import { buildTerm, assertCloneableTermSpec, LogTargetTermSpec, BuildTermContext } from '../term-codec';
+import { gtrBlockGibbsPrior } from '../substmodels/gtr-blockgibbs';
+import { indelRatesPrior } from '../substmodels/indel-rates';
+import { gammaIidRateMixture } from '../substmodels/gamma';
+import { invariableSitesPrior } from '../substmodels/invariable';
+import { exponentialBranchLengthPrior } from '../priors';
+import { TKF92Params } from '../tkf';
+import { DenseRateMatrix } from '../submat';
+import { createDummyAlphabetMapping, Alphabet } from '../sequence';
+import { StateSlot, ChainState } from '../priors';
+import { History } from '../history';
+import { seededRNG } from '../rng';
+
+const dna: Alphabet = ['A', 'C', 'G', 'T'];
+
+function dnaBase(): TKF92Params {
+  const pi = [0.2, 0.3, 0.3, 0.2];
+  const Q = new DenseRateMatrix(createDummyAlphabetMapping(dna), pi);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (i !== j) Q.setRate(i, j, pi[j]);
+  Q.setNegativeDiagonal();
+  return { sub: Q, indel: { lambda: 0.01, mu: 0.011, r: 0.5 } } as TKF92Params;
+}
+
+// A history the param terms' logProb never reads (they read only `extra` slots),
+// so an empty stand-in suffices for those terms.
+const dummyHistory = {} as History;
+
+describe('term-codec: spec → buildTerm round-trip', () => {
+  const base = dnaBase();
+
+  // (specFactory, directFactory, ctx) triples whose logProb depends only on the
+  // term's OWN slots — so a single sampleInitial draw drives both for comparison.
+  const cases: { name: string; spec: LogTargetTermSpec; direct: () => ReturnType<typeof buildTerm>; ctx: BuildTermContext }[] = [
+    {
+      name: 'gtrBlockGibbs',
+      spec: { type: 'gtrBlockGibbs', opts: { freqBlockSize: 3, freqConc: 50, exchWeight: 0.5, normalize: true } },
+      direct: () => gtrBlockGibbsPrior(base, { freqBlockSize: 3, freqConc: 50, exchWeight: 0.5, normalize: true }),
+      ctx: { base },
+    },
+    {
+      name: 'indelRates',
+      spec: { type: 'indelRates', opts: { init: { lambda: 0.02, mu: 0.03, r: 0.4 }, lambdaPriorRate: 2 } },
+      direct: () => indelRatesPrior({ init: { lambda: 0.02, mu: 0.03, r: 0.4 }, lambdaPriorRate: 2 }),
+      ctx: {},
+    },
+    {
+      name: 'gammaIidRateMixture',
+      spec: { type: 'gammaIidRateMixture', opts: { K: 4, alphaPrior: { kind: 'exp', rate: 1 } } },
+      direct: () => gammaIidRateMixture({ K: 4, alphaPrior: { kind: 'exp', rate: 1 } }),
+      ctx: {},
+    },
+    {
+      name: 'invariableSites',
+      spec: { type: 'invariableSites', opts: { priorBetaA: 1, priorBetaB: 9 } },
+      direct: () => invariableSitesPrior({ priorBetaA: 1, priorBetaB: 9 }),
+      ctx: {},
+    },
+  ];
+
+  for (const c of cases) {
+    test(`${c.name}: clone-safe + buildTerm ≡ factory ≡ buildTerm(clone)`, () => {
+      // (1) the spec survives structuredClone (the worker-boundary property).
+      expect(() => assertCloneableTermSpec(c.spec)).not.toThrow();
+      expect(structuredClone(c.spec)).toEqual(c.spec);
+
+      const fromSpec = buildTerm(c.spec, c.ctx);
+      const direct = c.direct();
+      const fromClone = buildTerm(structuredClone(c.spec), c.ctx);
+
+      // (2) same shape: name, slot schema, operator names + weights.
+      expect(fromSpec.name).toBe(direct.name);
+      expect(fromSpec.stateSchema).toEqual(direct.stateSchema);
+      expect(fromSpec.operators.map(o => o.name)).toEqual(direct.operators.map(o => o.name));
+      expect(fromSpec.operators.map(o => o.weight)).toEqual(direct.operators.map(o => o.weight));
+
+      // (3) same logProb on one sampled state (drives both with the SAME extra,
+      //     so the comparison is deterministic).
+      const extra: Map<string, StateSlot> = fromSpec.sampleInitial(seededRNG(7), { history: dummyHistory, extra: new Map() } as ChainState);
+      const st = { history: dummyHistory, extra } as ChainState;
+      const lpSpec = fromSpec.logProb(st);
+      expect(direct.logProb(st)).toBeCloseTo(lpSpec, 12);
+      expect(fromClone.logProb(st)).toBeCloseTo(lpSpec, 12);
+      expect(Number.isFinite(lpSpec)).toBe(true);
+    });
+  }
+
+  test('exponentialBranchLength: builds from spec + clone-safe', () => {
+    const spec: LogTargetTermSpec = { type: 'exponentialBranchLength', rate: 10 };
+    expect(() => assertCloneableTermSpec(spec)).not.toThrow();
+    const fromSpec = buildTerm(spec);
+    expect(fromSpec.name).toBe(exponentialBranchLengthPrior(10).name);
+    expect(buildTerm(structuredClone(spec)).name).toBe(fromSpec.name);
+  });
+
+  test('gtrBlockGibbs without ctx.base throws (needs the model params)', () => {
+    expect(() => buildTerm({ type: 'gtrBlockGibbs', opts: {} })).toThrow(/requires ctx\.base/);
+  });
+
+  test('every spec variant is reachable through buildTerm (exhaustive dispatch)', () => {
+    // Time-tree variants build with trivial opts (no time-tree state needed to
+    // CONSTRUCT them); this just exercises the dispatch arms so a future variant
+    // added to the union without a builder arm fails the type-checker, not silently.
+    const specs: LogTargetTermSpec[] = [
+      { type: 'tabulatedLikelihood', opts: { cMin: 0.01, ratio: 2, K: 8, mode: 'piecewise-constant' } },
+      { type: 'constantCoalescentFixedNe', ne: 1 },
+      { type: 'constantCoalescent', opts: { neHyperRate: 1 } },
+      { type: 'strictClock', opts: { logMean: 0, logSd: 1 } },
+      { type: 'uclnClock', opts: { logMean: 0, logSd: 1 } },
+      { type: 'timeTreeMoves', opts: { logScaleBound: 0.5 } },
+      { type: 'timeTreeRateMoves', opts: { logScaleBound: 0.5 } },
+    ];
+    for (const s of specs) {
+      expect(() => assertCloneableTermSpec(s)).not.toThrow();
+      expect(buildTerm(s).name).toBeTruthy();
+    }
+  });
+});

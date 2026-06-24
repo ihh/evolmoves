@@ -28,10 +28,13 @@
 import { parentPort, workerData } from 'worker_threads';
 import { History } from './history';
 import { Alphabet } from './sequence';
-import { TKF92Params } from './tkf';
+import { TKF92Params, tkf92ParamsFromState } from './tkf';
 import { Real } from './mathutil';
-import { runMCMC, MCMCConfig, MCMCResult } from './mcmc-runner';
-import { makeTKFLogLikelihoodComponents } from './mcmc';
+import { runMCMC, MCMCConfig, MCMCResult, buildTargetConfig } from './mcmc-runner';
+import { makeTargetLogLikelihoodComponents } from './mcmc';
+import { StateSlot, serializeExtra, deserializeExtra } from './priors';
+import { LogTargetTerm } from './priors';
+import { buildTerm, LogTargetTermSpec } from './term-codec';
 import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
 import { TKF92ParamsSpec, deserializeTKF92Params } from './tkf-params-codec';
 
@@ -40,6 +43,11 @@ import { TKF92ParamsSpec, deserializeTKF92Params } from './tkf-params-codec';
  *  absent — they cannot cross the boundary and are rejected by the pool. */
 export interface ReplicaWorkerBlockConfig {
     paramsSpec: TKF92ParamsSpec;
+    /** Plain-data specs for parameter-sampling prior terms (Phase 1 of
+     *  doc/plans/worker-term-serialization.md).  The worker rebuilds the live
+     *  `LogTargetTerm`s from these via {@link buildTerm}, so `--gtr`/`--sample-indel`
+     *  now run on the concurrent ladder.  Absent ⇒ no prior terms (base TKF92). */
+    termSpecs?: LogTargetTermSpec[];
     moveWeights: MCMCConfig['moveWeights'];
     subtreeExpansionProb: number;
     bandWidth: number;
@@ -84,6 +92,10 @@ export interface SerializedBlockResult {
     sampledHistoriesCigar: Record<string, unknown>[];
     lengthCapRejections: number;
     wallClockHit: boolean;
+    /** Per-term-operator acceptance, as `[key, {accepted, proposed}]` entries (a
+     *  Map serialized to a plain array for the boundary).  Non-empty once
+     *  parameter-sampling terms run on the parallel path (Phase 1). */
+    termOpAcceptanceCounts: [string, { accepted: number; proposed: number }][];
 }
 
 export type ReplicaWorkerMsg =
@@ -97,7 +109,11 @@ export type ReplicaWorkerReply =
         type: 'block'; seq: number; workerId: number; label: number;
         result: SerializedBlockResult; untempered: { logIndel: Real; logSub: Real };
     }
-    | { type: 'state'; seq: number; workerId: number; historyCigar: Record<string, unknown> }
+    | {
+        type: 'state'; seq: number; workerId: number; historyCigar: Record<string, unknown>;
+        /** Serialized sampled `extra` (param slots), or null if the worker has none. */
+        extraSnap: Record<string, { kind: string; value: unknown }> | null;
+    }
     | { type: 'error'; seq: number; workerId: number; message: string; stack?: string };
 
 if (!parentPort) {
@@ -113,12 +129,31 @@ let myState: History = cigarTreeToHistory(data.initialHistoryCigar as Record<str
 // Base (untempered) params, rebuilt from the spec.  Per-block temperatures are
 // applied on top from the worker's current label.
 const baseParams: TKF92Params = deserializeTKF92Params(data.blockConfig.paramsSpec);
-// Untempered indel + sub likelihood components for the main-thread swap test
-// (LaTeX §"Tempered MCMC and replica exchange") — computed in-worker since the
-// state lives here.
-const untemperedComponents = makeTKFLogLikelihoodComponents({
-    ...baseParams, temperature: 1, temperatureSub: 1, temperatureIndel: 1,
-});
+// Phase 1 (doc/plans/worker-term-serialization.md): rebuild the parameter-sampling
+// prior terms from their plain specs, so `--gtr`/`--sample-indel` run on the
+// concurrent ladder.  Each worker holds its OWN term instances — functionally
+// identical to the serial path's shared terms (same factory + opts + initial
+// adaptive state; `adapt` does not fire for swapInterval < ADAPT_INTERVAL_ITERS, so
+// per-worker vs shared makes no numerical difference).
+const priorTerms: LogTargetTerm[] =
+    (data.blockConfig.termSpecs ?? []).map(s => buildTerm(s, { base: baseParams }));
+// The per-rung sampled `extra` (param slots) lives in the worker, like `myState`,
+// and rides along on a swap (a relabel) instead of crossing the wire — the
+// model-(b) invariant extended to owned state.  Undefined ⇒ the next block draws
+// its initial values via the terms' `sampleInitial` (positionally seeded).
+let myExtra: Map<string, StateSlot> | undefined = undefined;
+// Shared target config for the swap criterion (mirrors the serial path's
+// `buildTargetConfig(priorTerms, finalTarget)`).  finalTarget is rejected on the
+// parallel path, so only priorTerm factor overrides (if any) are folded.
+const { targetConfig: swapTargetConfig } = buildTargetConfig(priorTerms, undefined);
+// Untempered (logIndel, logSub) for the main-thread swap test, scored against the
+// rung's ACTUAL sampled params (extra folded through `tkf92ParamsFromState` + any
+// term factor overrides) — identical to the serial path's `makeRungComponents`.
+const makeRungComponents = (extra: Map<string, StateSlot> | undefined) => {
+    const rp = extra ? tkf92ParamsFromState(extra, baseParams) : baseParams;
+    const cfg = swapTargetConfig ? { ...swapTargetConfig, boundExtra: extra } : undefined;
+    return makeTargetLogLikelihoodComponents(rp, cfg);
+};
 
 function buildSubConfig(label: number, totalIterDone: number, block: number): MCMCConfig {
     const bc = data.blockConfig;
@@ -135,6 +170,10 @@ function buildSubConfig(label: number, totalIterDone: number, block: number): MC
         numIterations: block,
         params,
         moveWeights: bc.moveWeights,
+        // Phase 1: the rebuilt prior terms + the worker's resumed sampled state —
+        // exactly what the serial `buildRungSubConfig` passes each rung.
+        priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
+        resumeExtra: myExtra,
         subtreeExpansionProb: bc.subtreeExpansionProb,
         bandWidth: bc.bandWidth,
         thinning: bc.thinning,
@@ -168,6 +207,7 @@ function serializeResult(r: MCMCResult): SerializedBlockResult {
         sampledHistoriesCigar: r.sampledHistories.map(h => historyToCigarTree(h, undefined, alphabet)),
         lengthCapRejections: r.lengthCapRejections,
         wallClockHit: r.wallClockHit,
+        termOpAcceptanceCounts: [...r.termOpAcceptanceCounts],
     };
 }
 
@@ -176,7 +216,10 @@ port.on('message', async (msg: ReplicaWorkerMsg) => {
         if (msg.cmd === 'block') {
             const result = await runMCMC(myState, buildSubConfig(msg.label, msg.totalIterDone, msg.block));
             myState = result.finalHistory;
-            const untempered = untemperedComponents(myState);
+            // Carry the rung's sampled param state forward (and, on a later swap,
+            // along with the particle) — mirrors serial `chainExtras[c] = finalExtra`.
+            myExtra = result.finalExtra;
+            const untempered = await makeRungComponents(myExtra)(myState);
             const reply: ReplicaWorkerReply = {
                 type: 'block', seq: msg.seq, workerId: data.workerId, label: msg.label,
                 result: serializeResult(result), untempered,
@@ -186,6 +229,7 @@ port.on('message', async (msg: ReplicaWorkerMsg) => {
             const reply: ReplicaWorkerReply = {
                 type: 'state', seq: msg.seq, workerId: data.workerId,
                 historyCigar: historyToCigarTree(myState, undefined, alphabet),
+                extraSnap: myExtra ? serializeExtra(myExtra) : null,
             };
             port.postMessage(reply);
         } else if (msg.cmd === 'shutdown') {
