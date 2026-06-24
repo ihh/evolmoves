@@ -165,3 +165,170 @@ New ingredients to add (all small):
 - P. Del Moral, A. Doucet, A. Jasra, *Sequential Monte Carlo samplers*, JRSS-B 68 (2006) 411–436.
 - R. M. Neal, *Markov chain sampling methods for Dirichlet process mixture models*, JCGS 9 (2000) 249–265.
 - J. Felsenstein, *Evolutionary trees from DNA sequences: a maximum likelihood approach*, J. Mol. Evol. 17 (1981) 368–376.
+
+---
+
+## Appendix R — Reconciliation with the EvolMoves repository
+
+_Added 2026-06-23 (Claude). The body above was authored by an agent without
+repo-specific knowledge; this appendix maps it onto EvolMoves's actual
+TKF-DP plan, code, and plugin framework, and lists the concrete refactors
+the scheme would require. Nothing above is changed — this is additive._
+
+### R.1 What this proposal *is*, relative to the existing TKF-DP work
+
+This is a **strategy proposal for the same problem** that the F2.5b plan
+(`doc/plans/f25b-dp-column-clustering.md`) and the LaTeX spec
+(`\secref{tkfdp}`, Appendix B) already address: **alignment-changing coarse
+moves invalidate the column partition $B$.** It is not a new model.
+
+EvolMoves's TKF-DP is the **cap-2** approximation of Large & Holmes (2026):
+$B$ is a partition of MSA **columns** into singletons + pairs (a pair = one
+coupling "edge/arc" of §1); CRP/Ewens prior; a single shared symmetric Potts
+matrix $\mathbf H$ carries the coupling magnitude; per-column site classes are
+**marginalised** (Rao-Blackwellised), not sampled. The doc's generic
+"coevolving groups vs singletons under a DP partition prior" matches this
+exactly under the cap-2 restriction (blocks of size 1 or 2).
+
+### R.2 State mapping (generic $A,B$ → EvolMoves symbols)
+
+| Doc | EvolMoves |
+|---|---|
+| Coarse $A$ (tree, MSA, ancestral presence) | `History` — tree $\tau$ + `'tree.branchLengths'` slot + MSA via `BuildMSA` + pairwise alignments. "Ancestral presence/absence" = the indel/gap structure already in `History`. |
+| Fine $B$ (column partition) | the term-owned `'column.partition'` `StringMap` slot (coordsHash→clusterId), plus `'cluster.pottsMatrix'` ($\mathbf H$) and `'cluster.alphaZ'`. |
+| $\ell(A,B)$ | the cluster-aware substitution-Felsenstein sum (`p_smarg` singletons, `p_pmarg` pairs) of f25b §3.1 / `\secref{tkfdp-pair-ctmc}`. |
+| Partition proposal set $T_j$ | the `cluster.reassignColumns` Gibbs sweep (+ split/merge) of f25b §3. |
+
+### R.3 Two strategies for alignment-changing moves — reconcile as baseline + upgrade
+
+- **f25b §4 (current plan) = the doc's "compose kernels" baseline (§1).**
+  Standard MH on the joint; on an accepted alignment move the
+  `onHistoryProposed` hook drops dead columns, re-singletons orphaned
+  partners, flags new columns, and schedules a `cluster.reassignColumns`
+  sweep. Simple, but the alignment move clears acceptance against a **cold**
+  $B$ — the deadlock the doc names in §1.
+- **This doc (AIS-PMMH) = the upgrade.** Re-instantiate $B'$ by annealing
+  CRP-prior → conditional on the new columns, yielding unbiased $\hat Z(A')$
+  for an exact pseudo-marginal acceptance; sidesteps both the old→new column
+  correspondence and the cold-$B$ rejection.
+
+**Recommendation: treat AIS as an upgrade path, not a replacement.** The
+Regime-1/Regime-2 split *subsumes* f25b — Regime-2 ≡ f25b's $\beta=1$ sweeps
++ anchor-confined realignment; Regime-1 ≡ the new AIS-on-alignment-change.
+Build the f25b baseline first (its weeks 1–6); **instrument alignment-move
+acceptance by move type**; promote Regime-1 to AIS only if cold-$B$ rejection
+is measurably hurting alignment mixing. Do not build AIS before the baseline
+exists.
+
+### R.4 "Realign between pinned columns" (§3 Regime 2): the primitive EXISTS; the **plugin hook** does not
+
+This is the user's specific concern, and the nuance matters:
+
+- **Already present (core-move level).** `AlignSubtree` *already* performs
+  anchor-confined local realignment. `MCMCConfig.proposeEnvCoords` (#154) →
+  `AlignSubtree` → the default `uniformAdmissibleProposeEnvCoords`
+  (`ts/envelope.ts:261`) picks **two** admissible MSA columns (each assigns
+  coordinates to every realigned node, strictly ordered in the MSA partial
+  order) as anchors; `MakeEnvelope` (`ts/history.ts:942`) →
+  `LocalAlignmentEnvelope` (`ts/envelope.ts:214`) confines the Forward DP to
+  the box between them and **holds the alignment outside the box fixed** at
+  its most-probable state path. Reverse density:
+  `uniformAdmissibleLogEnvCoordsProposalProb`. This is a DB-correct
+  augmented-MH move (`ts/experiments/stat-alignsubtree-local-envelope-consistency.ts`).
+  So "realign confined to the gap between two pinned columns" is a **solved,
+  tested primitive** — the doc's Regime-2 realignment is not new machinery at
+  the kernel level.
+
+- **Missing (plugin level) — REFRACTOR R-1.** The envcoords proposer is a
+  **global** `MCMCConfig` option chosen **uniformly** over admissible columns;
+  there is **no F5.5 hook for a term to supply its own** (confirmed: no
+  term/plugin-facing envcoords hook exists). The TKF-DP term needs the anchors
+  to be **its covariant columns** so their identity/membership survives and
+  $B$ stays well-typed. → Add a new F5.5 extension: a `LogTargetTerm` may
+  contribute a `proposeEnvCoords`/`logEnvCoordsProposalProb` pair that the
+  runner threads into `AlignSubtree` (same additive shape as extensions A–G;
+  the next free letter is **H** — note the earlier "Extension H =
+  RunnerObserver" was stripped from the roadmap, so H is free again).
+  Enforce single-ownership like `validateLikelihoodOverrideOwnership`.
+
+- **Missing (multi-anchor) — REFRACTOR R-1b.** The existing primitive pins
+  exactly **two** columns / one box. Regime 2 wants **all** covariant columns
+  pinned at once (realign every inter-anchor gap). Options:
+  - **(a) MVP, no new DP code** — compose: fire single-box anchor-confined
+    `AlignSubtree` moves over consecutive covariant-column gaps (each is
+    already a valid MH move).
+  - **(b) optimisation** — a genuinely new **multi-box** envelope (pin $K$
+    columns, realign $K{+}1$ gaps in one DP). `CoordEnvelope`
+    (`ts/envelope.ts:106`) is a **per-row band**, not a multi-box primitive,
+    so it does **not** give this for free; (b) is real new code. Defer until
+    (a) profiles as a bottleneck.
+
+- **Correctness gate — R-2.** The existing local envelope pins anchors for the
+  **realigned nodeset**; a covariant column spans **all** nodes. Verify (fast
+  test) that an anchor-confined realignment preserves each pinned column's
+  **full cross-row residue membership** (assert `columnCoordsHash` of every
+  pinned covariant column is invariant across the move), not merely the
+  realigned-subtree cut — otherwise $B$ is silently mis-typed.
+
+### R.5 New **runner** machinery for the AIS scheme (separate from the envelope question)
+
+- **R-3 Pseudo-marginal acceptance + stored-$\hat Z$ carry-over.**
+  `ChainState` is `{history, extra}` (`ts/priors.ts:86`) with plain-MH
+  acceptance (`log u < logHR`). AIS needs each accepted coarse state to carry
+  a stored `log Ẑ(A)` that enters the next Regime-1 acceptance and is **frozen
+  until $A$ is replaced**. Implement as a term-owned `'ais.logZhat'`
+  `RealArray` slot + a runner acceptance variant (`'aisPseudoMarginal'`) —
+  sibling to the `'termGibbs'` variant f25b §3.2 already requires.
+- **R-4 AIS sweep driver.** CRP-prior sampler for $B_0$ (f25b's
+  `cap2-crp.ts` already specs the CRP prior + normaliser), a $\beta$-ladder
+  (tunable rung count), a **$\beta$-gated** cluster-aware likelihood (scale the
+  logL delta by $\beta_j$), and the scalar weight accumulator.
+  **Caution:** AIS $\beta$ is an *inner* annealing schedule local to one
+  Regime-1 move — **distinct** from the replica-exchange
+  $T_{\mathrm{coup}}/T_{\mathrm{sub}}/T_{\mathrm{indel}}$ axes (f25b §5.4).
+  Reuse the $\beta$-scaling code, not the replica ladder.
+- **R-5 Rao-Blackwellisation caveat.** §5 urges integrating out per-group
+  parameters. In EvolMoves there are **none to integrate**: the within-pair
+  "parameter" is the **global** shared Potts $\mathbf H$ (sampled via
+  `cluster.pottsSlide`, non-conjugate), and site classes are **already**
+  marginalised. So the doc's conjugate per-group integration does not apply;
+  the variance reduction it buys is partly already captured by the class
+  marginalisation. The AIS weights are over partitions with $\mathbf H$ held
+  fixed during the sweep.
+
+### R.6 LaTeX / spec impact
+
+`\secref{tkfdp}` / `\secref{tkfdp-other-moves}` currently handle
+alignment-changing moves via the marginalise-and-Gibbs-sweep approach
+(= f25b §4), **not** pseudo-marginal AIS. Adopting Regime-1 AIS would require
+a LaTeX amendment (pseudo-marginal acceptance + AIS sweep + the Regime split).
+Per the project rule, **propose the amendment first and await approval**
+before any LaTeX edit; this document is a design proposal, not an approved
+spec change.
+
+### R.7 Refactor checklist (if/when AIS is adopted)
+
+1. **R-1** — F5.5 extension: term-supplied `proposeEnvCoords` /
+   `logEnvCoordsProposalProb`, threaded into `AlignSubtree`; single-owner
+   validation. *(Also independently useful for any term that wants to steer
+   local realignment.)*
+2. **R-1b** — multi-anchor realignment: (a) compose single-box moves first;
+   (b) multi-box envelope later if needed.
+3. **R-2** — pinned-column membership-preservation test (coordsHash
+   invariance across an anchor-confined realignment).
+4. **R-3** — `'ais.logZhat'` slot + `'aisPseudoMarginal'` runner acceptance
+   variant with stored-$\hat Z$ carry-over.
+5. **R-4** — AIS sweep driver ($\beta$-ladder, $\beta$-gated logL, weight
+   accumulator) reusing `cap2-crp.ts`.
+6. **R-5** — keep $\mathbf H$ fixed during the sweep; do not attempt
+   per-group conjugate integration (there is none).
+7. **R-6** — propose the LaTeX amendment; await approval before editing
+   `doc/tex/`.
+
+### R.8 References
+
+All cited works are real and canonical (Neal AIS 2001; Neal tempered
+transitions 1996; Andrieu-Roberts 2009; Andrieu-Doucet-Holenstein 2010;
+Del Moral-Doucet-Jasra 2006; Neal 2000 DPMM; Felsenstein 1981). When this
+graduates to a LaTeX spec, convert these to bibtex **with supporting quotes**
+per the project citation standard.
