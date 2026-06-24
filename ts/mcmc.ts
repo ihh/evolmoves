@@ -744,8 +744,17 @@ export type TargetLogLikelihood = (history: History) => Promise<Real>;
  * mixdom): some rescore only substitutions (column-cacheable), some rescore
  * substitutions AND indels (not cacheable), and not all are point-substitution.
  *
- * NOTE: only the *type* ships in Stage 1 — `makeTargetLogLikelihood` throws if a
- * `finalTarget` is supplied until the pluggable path is wired (Stage 3).
+ * **Entry-point guidance (R1).** For a NEW target-likelihood plugin, prefer a
+ * {@link import('./priors').LogTargetTerm} carrying `likelihoodFactorOverrides`
+ * — build one with {@link import('./priors').factorOverrideTerm} (fixed-param
+ * case) or declare `stateSchema`/`operators` if it also samples its own
+ * parameters.  That is the blessed surface; it composes with prior terms, owned
+ * state, and operators uniformly.  `PluggableFinalTarget` is a higher-level
+ * convenience that *compiles to* such a term (via
+ * {@link finalTargetToFactorOverrides}); reach for it when you want its
+ * `columnLogProb` + `perColumnCacheable` column-loop helper (the #35 per-column
+ * memo), which the bare factor-override path lacks.  (The pluggable path is fully
+ * wired as of #146/#157 — the earlier "throws until Stage 3" note is obsolete.)
  */
 export interface PluggableFinalTarget {
   /** Stable id for logs / cache namespacing / errors. */

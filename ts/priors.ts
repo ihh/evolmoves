@@ -734,6 +734,45 @@ export function collectMoveWeightOverrides(terms: LogTargetTerm[]): Map<string, 
     return out.size === 0 ? null : out;
 }
 
+/** Options for {@link factorOverrideTerm}. */
+export interface FactorOverrideTermOpts {
+    name: string;
+    /** Factor-name → override fn (e.g. `'indel-pairhmm'` or
+     *  `'substitution-felsenstein'` → the override). */
+    overrides: Map<string, LikelihoodFactorOverride>;
+    /** Optional per-operator move-weight overrides (e.g. MixFrag's `indelRSlide→0`). */
+    moveWeightOverrides?: Map<string, Real>;
+}
+
+/**
+ * The blessed way to install a target-likelihood **factor** with NO own sampled
+ * state — a pure-scoring `LogTargetTerm` carrying only `likelihoodFactorOverrides`
+ * (+ optional `moveWeightOverrides`).  This is the canonical "own-factor" plugin
+ * shape (MixFrag v1, a fixed-param C-mixture, …); a target that ALSO samples its
+ * own parameters declares `stateSchema`/`operators` directly instead.
+ *
+ * It replaces the hand-rolled `{ name, stateSchema: [], operators: [],
+ * requiredConstraints: {}, logProb: () => 0, sampleInitial: () => new Map(),
+ * likelihoodFactorOverrides }` boilerplate.  (The older {@link
+ * import('./mcmc').PluggableFinalTarget} surface is a higher-level convenience
+ * that *compiles to* a term with factor overrides via `finalTargetToFactorOverrides`;
+ * prefer this term path unless you need its `columnLogProb`+`perColumnCacheable`
+ * column-loop helper.)
+ */
+export function factorOverrideTerm(opts: FactorOverrideTermOpts): LogTargetTerm {
+    const term: LogTargetTerm = {
+        name: opts.name,
+        stateSchema: [],
+        operators: [],
+        requiredConstraints: {},
+        logProb: () => 0,
+        sampleInitial: () => new Map<string, StateSlot>(),
+        likelihoodFactorOverrides: opts.overrides,
+    };
+    if (opts.moveWeightOverrides) term.moveWeightOverrides = opts.moveWeightOverrides;
+    return term;
+}
+
 export function applyHistoryProposedHooks(
     terms: LogTargetTerm[],
     oldState: ChainState,

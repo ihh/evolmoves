@@ -29,7 +29,7 @@ import { TKFProbs, TKF92Params, ComputeTKFProbs, buildTKF91JointMatrixLog } from
 import { PairwiseAlignment } from "../pairalign";
 import { History } from "../history";
 import { parseBranch, GetTreeNodes, degree } from "../tree";
-import { LogTargetTerm, LikelihoodFactorOverride } from "../priors";
+import { LogTargetTerm, LikelihoodFactorOverride, factorOverrideTerm } from "../priors";
 
 const NINF = -Infinity;
 
@@ -514,17 +514,13 @@ export function mixfragIndelTarget(opts: MixfragIndelOpts = {}): LogTargetTerm {
     return logIndel;
   };
 
-  return {
+  // A pure-scoring term (fixed mixture ⇒ no own sampled state): the blessed
+  // factor-override convenience (R1).  The scalar fragment-extension `r` is inert
+  // under MixFrag (the mixture replaces it), so disable its resampling move if
+  // `--sample-indel` is on (no-op when indelRatesPrior isn't loaded).
+  return factorOverrideTerm({
     name: 'mixfrag-indel',
-    stateSchema: [],
-    operators: [],
-    requiredConstraints: {},
-    logProb: () => 0, // fixed mixture ⇒ no own prior density
-    sampleInitial: () => new Map(),
-    likelihoodFactorOverrides: new Map<string, LikelihoodFactorOverride>([['indel-pairhmm', indelOverride]]),
-    // The scalar fragment-extension `r` is inert under MixFrag (the mixture
-    // replaces it), so disable its resampling move if `--sample-indel` is on.
-    // No-op when indelRatesPrior isn't loaded.
+    overrides: new Map<string, LikelihoodFactorOverride>([['indel-pairhmm', indelOverride]]),
     moveWeightOverrides: new Map<string, number>([['indelRSlide', 0]]),
-  };
+  });
 }
