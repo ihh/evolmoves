@@ -1758,8 +1758,11 @@ export async function reattachMTM(
      *  topology accept — the runner REPLACES `currentExtra` wholesale on accept,
      *  so an empty base would silently wipe sampled params.  Default empty keeps
      *  the direct DB-test callers bit-identical (those carry no extra slots).
-     *  reattachMTM does NOT invoke the `onHistoryProposed` term hook (verified:
-     *  no term implements it; Mode-2 disables PG/PGA — guarded in `runMCMC`). */
+     *  (Correction of an obsolete note: reattachMTM DOES invoke `onHistoryProposed`
+     *  for K=1 — it folds the hook's `logHR` into the accept ratio and merges its
+     *  extra-patch into the accepted `proposedExtra`; see the `terms` param below
+     *  and the hook block at the accept test.  Mode-2 disables Mode-1 PG/PGA via
+     *  `runMCMC` guards.) */
     currentExtra: Map<string, StateSlot> = emptyExtraState(),
     /** F5.5 `onHistoryProposed` terms.  The hook fires once on the SELECTED
      *  candidate (conditional on the proposed topology) and its `logHR` folds
