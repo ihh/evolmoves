@@ -522,5 +522,9 @@ export function mixfragIndelTarget(opts: MixfragIndelOpts = {}): LogTargetTerm {
     logProb: () => 0, // fixed mixture ⇒ no own prior density
     sampleInitial: () => new Map(),
     likelihoodFactorOverrides: new Map<string, LikelihoodFactorOverride>([['indel-pairhmm', indelOverride]]),
+    // The scalar fragment-extension `r` is inert under MixFrag (the mixture
+    // replaces it), so disable its resampling move if `--sample-indel` is on.
+    // No-op when indelRatesPrior isn't loaded.
+    moveWeightOverrides: new Map<string, number>([['indelRSlide', 0]]),
   };
 }

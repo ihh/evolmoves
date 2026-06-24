@@ -33,7 +33,11 @@ import {
   clearMixfragCache,
 } from '../substmodels/mixfrag';
 import { makeTargetLogLikelihoodComponents } from '../mcmc';
-import { collectLikelihoodFactorOverrides, validateLikelihoodOverrideOwnership } from '../priors';
+import {
+  collectLikelihoodFactorOverrides, validateLikelihoodOverrideOwnership,
+  collectMoveWeightOverrides, validateMoveWeightOverrideOwnership,
+} from '../priors';
+import { indelRatesPrior } from '../substmodels/indel-rates';
 import { assertCloneableTermSpec, buildTerm } from '../term-codec';
 import { SimulateHistory } from '../simulator';
 import { parseNewick } from '../tree';
@@ -232,5 +236,15 @@ describe('MixFrag plugin term (end-to-end)', () => {
     delete process.env.EVOLMOVES_DISABLE_MIXFRAG_CACHE;
     expect(warm.logIndel).toBe(cold.logIndel); // memo is deterministic
     expect(off.logIndel).toBe(cold.logIndel); // and bit-identical to recompute
+  });
+
+  it('declares a move-weight override that zeroes the inert indel-r move', () => {
+    const mix = mixfragIndelTarget({ mixture: { exts: [0.4, 0.8], weights: [0.5, 0.5] } });
+    expect(mix.moveWeightOverrides?.get('indelRSlide')).toBe(0); // r is inert under MixFrag
+    const indel = indelRatesPrior({ init: { lambda: 0.1, mu: 0.2, r: 0.5 } }); // owns the indelRSlide operator
+    expect(collectMoveWeightOverrides([mix, indel])?.get('indelRSlide')).toBe(0);
+    expect(() => validateMoveWeightOverrideOwnership([mix, indel])).not.toThrow();
+    // two terms overriding the same operator ⇒ throws
+    expect(() => validateMoveWeightOverrideOwnership([mix, { ...mix, name: 'mix2' }])).toThrow();
   });
 });
