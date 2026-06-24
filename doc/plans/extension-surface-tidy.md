@@ -84,8 +84,15 @@ params (e.g. a new sub-`Q` reparametrisation) cannot register a fold without edi
 `params.sub` (the `BlockyRateMatrix`), is the first beneficiary — it can fold via the
 registry *or* read+rebuild in its override; the doc says which and why.
 
-**Risk:** low–medium (opening the registry is additive). **Validation:** existing
-slot-fold goldens bit-identical; a new test that a plugin-registered fold round-trips.
+**Status (R2): (a) DONE** — the two-pattern delineation is documented in-code at the
+`TKF92_SLOT_SPECS` contract (`tkf.ts`), where authors look.  **(b) DEFERRED (YAGNI)** —
+investigation found that *none* of MixFrag / C-mixture / TKF-DP needs the open registry:
+all read their sampled slot from `boundExtra` inside their factor override and never fold
+into `TKF92Params`; only GTR/Γ/I (which retune the *built-in* likelihood) use the registry
+fold.  Per the no-speculative-churn rule, `registerSlotFold` waits for a plugin that
+actually retunes built-in params.
+
+**Risk:** low (documentation only as shipped). **Validation:** comment-only; typecheck.
 
 ---
 
@@ -228,7 +235,9 @@ realign.
    de-risks both the C-mixture and TKF-DP targets.
 2. **R3** (additive facets) + **R6** (guide) — anytime; pair them. R3's `HistoryHookingTerm`
    facet is the one R7 makes load-bearing, so do R3 just before / together with R7.
-3. **R4** (term registry) — after R1–R3 settle the shapes.
+3. **R4** (term registry) — **fold into the web-readiness `OptionSpec`/G workstream**
+   (it's the per-plugin half of the same registry; see §Intersection). Not a
+   standalone step.
 4. **R5** (E-step seam) — the bridge into the **C-mixture** HR program (then #194–197 land clean).
 5. **R7 + R8** (history-proposed Stage-2 + Extension H) — the bridge into the **TKF-DP**
    sampler (and F3.4 relaxed clock); land after R3. These are the only two pieces TKF-DP
@@ -236,6 +245,32 @@ realign.
 
 Each is independently shippable + reverts cleanly; the only hard order is R7 after R3
 (R7 fills in the history-hook facet) and R5/R7/R8 before their respective sampler programs.
+
+## Intersection with the web-readiness plan (`doc/plans/web-readiness.md`, `f0ce4c4`)
+
+The web plan and this tidy align, with one overlap to coordinate:
+
+- **R4 (term registry) IS the per-plugin half of the web plan's §8 `OptionSpec`
+  registry (workstream G).** §8 wants ONE declarative `OptionSpec` per option
+  (type/default/choices/range/group/label) projected to CLI + manifest + form;
+  R4 wants a plugin's term to register factory + codec + CLI-metadata once. Same
+  surface — a plugin's term-registration should **contribute `OptionSpec`
+  entries** to the shared registry, not a separate CLI-metadata format. →
+  **Re-sequence: don't build R4 standalone — fold it into the web `OptionSpec`/G
+  workstream** (one registry, not two). R1–R3 + R5–R8 are independent and proceed
+  now.
+- **Constraint (serves both):** the `OptionSpec` data lives in a browser-safe core
+  module (`ts/options-spec.ts`, per §8.2 / the §2-E `web.ts` barrel) — it must NOT
+  import `commander`. The commander generator and the form both *consume* it; the
+  term factory + its OptionSpecs stay pure data, CLI wiring out of core.
+- **Rest of the tidy is web-aligned, no conflict:** every refactor is additive +
+  keeps core pure (no I/O) — exactly the web plan's §3 principle. Factor-override +
+  `boundExtra` + env-guard patterns are browser-safe (the web plan cites MixFrag's
+  `mixfrag.ts:393` guard and `term-codec.ts` as already-ready). R3 facets, R7
+  history-hook, R8 realign-hook add no I/O and bundle cleanly.
+- **`kind:'file'` inputs:** `--mixfrag <file>` (and `-i`/`-m`/`--tree`) become
+  upload/paste widgets (§8.3) — already CLI-side (the read is in `cli/`, not core),
+  so they fit the form model without core changes.
 
 ## Non-goals
 
