@@ -54,6 +54,65 @@ const normal = (rng: () => number) => Math.sqrt(-2 * Math.log(Math.max(1e-300, r
     ['gtr.normalize', { kind: 'RealArray', value: [1] }],
   ]);
 
+  // CORRECTED uniformization conditional (N_ij = endpoint-conditioned HR counts, NOT
+  // Q_ij·T_i, so the targets do NOT cancel):
+  //   α_x = a_pi + rootOcc_x + N_·x + π_x(M − G_x),  G_x=Σ_i T_i ρ_ix, M=Σ_i T_i Λ_i, ρ=Q/π.
+  const corrAlpha = (st: { rootOcc: Real[]; Nij: Real[][]; Ti: Real[] }, Q: any, pi: Real[]): Real[] => {
+    const G = new Array(A).fill(0); let M = 0;
+    for (let i = 0; i < A; i++) for (let j = 0; j < A; j++) if (j !== i) { const rho = (Q.get([i, j]) as number) / pi[j]; G[j] += st.Ti[i] * rho; M += st.Ti[i] * rho; }
+    const al = new Array(A);
+    for (let x = 0; x < A; x++) { let Nd = 0; for (let i = 0; i < A; i++) Nd += st.Nij[i][x]; al[x] = aPi + st.rootOcc[x] + Nd + pi[x] * (M - G[x]); }
+    return al;
+  };
+  // dataFull=false: rescale the whole α to total concentration S (your "rescale as before").
+  // dataFull=true:  keep data terms (a_pi+rootOcc+N) at full weight, anchor = S·π.
+  const runUnifCorrect = (S: number, dataFull: boolean) => {
+    const rng = seededRNG(20260623); let extra = startExtra();
+    let subCur = tkf92ParamsFromState(extra, base).sub as any; let stCur = holmesRubinEStepAuto(history, subCur); let acc = 0;
+    const aFwdOf = (st: any, Q: any, pi: Real[]): Real[] => {
+      if (dataFull) { const al = new Array(A); for (let x = 0; x < A; x++) { let Nd = 0; for (let i = 0; i < A; i++) Nd += st.Nij[i][x]; al[x] = aPi + st.rootOcc[x] + Nd + S * pi[x]; } return al; }
+      const al = corrAlpha(st, Q, pi); let z = 0; for (const a of al) z += a; return al.map(a => S * a / z);
+    };
+    for (let it = 0; it < ITERS; it++) {
+      const piCur = extra.get('gtr.frequencies')!.value as Real[];
+      const aF = aFwdOf(stCur, subCur.getMatrix(), piCur);
+      const piNew = sampleDirichlet(aF, rng);
+      const eNew = new Map(extra); eNew.set('gtr.frequencies', { kind: 'RealArray', value: piNew });
+      const subNew = tkf92ParamsFromState(eNew, base).sub as any; const stNew = holmesRubinEStepAuto(history, subNew);
+      const aR = aFwdOf(stNew, subNew.getMatrix(), piNew);
+      const logHR = logDirichletDensity(piCur, aR) - logDirichletDensity(piNew, aF);
+      if (Math.log(rng()) < logHR + (stNew.logL - stCur.logL)) { extra = eNew; subCur = subNew; stCur = stNew; acc++; }
+    }
+    return summary(extra, acc);
+  };
+
+  // BLOCK frequency move on the simplex: pick K components B, hold the rest fixed,
+  // resample the within-block proportions q=(π_x/s)_{x∈B} ~ Dir(α_B) (α_B = corrected
+  // pseudocounts for B, rescaled to total S), set π_x = s·q_x (block total s preserved).
+  // s^{K-1} Jacobians cancel ⇒ logHR = logDir(q_cur|α_B') − logDir(q_new|α_B).  K<A
+  // avoids the all-component LL sensitivity; sweep K for the throughput peak.
+  const runFreqBlock = (K: number, S: number) => {
+    const rng = seededRNG(20260623); let extra = startExtra();
+    let subCur = tkf92ParamsFromState(extra, base).sub as any; let stCur = holmesRubinEStepAuto(history, subCur); let acc = 0;
+    const blockAlpha = (st: any, Q: any, pi: Real[], B: number[]): Real[] => { const full = corrAlpha(st, Q, pi); let z = 0; for (const x of B) z += full[x]; return B.map(x => S * full[x] / z); };
+    for (let it = 0; it < ITERS; it++) {
+      const piCur = (extra.get('gtr.frequencies')!.value as Real[]).slice();
+      const idx = [...Array(A).keys()]; for (let s = 0; s < K; s++) { const r = s + Math.floor(rng() * (A - s)); [idx[s], idx[r]] = [idx[r], idx[s]]; }
+      const B = idx.slice(0, K);
+      const sMass = B.reduce((a, x) => a + piCur[x], 0);
+      const qCur = B.map(x => piCur[x] / sMass);
+      const aF = blockAlpha(stCur, subCur.getMatrix(), piCur, B);
+      const qNew = sampleDirichlet(aF, rng);
+      const piNew = piCur.slice(); B.forEach((x, k) => piNew[x] = sMass * qNew[k]);
+      const eNew = new Map(extra); eNew.set('gtr.frequencies', { kind: 'RealArray', value: piNew });
+      const subNew = tkf92ParamsFromState(eNew, base).sub as any; const stNew = holmesRubinEStepAuto(history, subNew);
+      const aR = blockAlpha(stNew, subNew.getMatrix(), piNew, B);
+      const logHR = logDirichletDensity(qCur, aR) - logDirichletDensity(qNew, aF);
+      if (Math.log(rng()) < logHR + (stNew.logL - stCur.logL)) { extra = eNew; subCur = subNew; stCur = stNew; acc++; }
+    }
+    return summary(extra, acc);
+  };
+
   // data-informed pseudocounts; mode 'root' = a_pi+rootOcc, 'rootinc' = +incoming counts.
   const counts = (st: { rootOcc: Real[]; Nij: Real[][] }, mode: 'root' | 'rootinc'): Real[] => {
     const a = st.rootOcc.map(o => aPi + o);
@@ -121,6 +180,25 @@ const normal = (rng: () => number) => Math.sqrt(-2 * Math.log(Math.max(1e-300, r
     return summary(extra, acc);
   };
 
+  // Current-anchored Dirichlet (the uniformization result with the arbitrary M
+  // replaced by a chosen concentration S).  aFwd = S·π_cur  ('anchor'), or
+  // aFwd = a_pi + rootOcc + S·π_cur  ('anchorRoot', keeping the surviving root drift).
+  const runAnchor = (S: number, useRoot: boolean) => {
+    const rng = seededRNG(20260623); let extra = startExtra(); let cur = eStep(extra); let acc = 0;
+    const aFwdOf = (st: { rootOcc: Real[] }, pi: Real[]): Real[] => pi.map((p, x) => (useRoot ? aPi + st.rootOcc[x] : 0) + S * p);
+    for (let it = 0; it < ITERS; it++) {
+      const piCur = extra.get('gtr.frequencies')!.value as Real[];
+      const aF = aFwdOf(cur, piCur);
+      const piNew = sampleDirichlet(aF, rng);
+      const eNew = new Map(extra); eNew.set('gtr.frequencies', { kind: 'RealArray', value: piNew });
+      const stNew = eStep(eNew);
+      const aR = aFwdOf(stNew, piNew);
+      const logHR = logDirichletDensity(piCur, aR) - logDirichletDensity(piNew, aF);
+      if (Math.log(rng()) < logHR + (stNew.logL - cur.logL)) { extra = eNew; cur = stNew; acc++; }
+    }
+    return summary(extra, acc);
+  };
+
   function summary(extra: Map<string, StateSlot>, acc: number) {
     const last = extra.get('gtr.frequencies')!.value as Real[];
     let tv = 0, mx = 0; for (let i = 0; i < A; i++) { const d = Math.abs(last[i] - seed.frequencies[i]); tv += d; mx = Math.max(mx, d); } tv /= 2;
@@ -130,8 +208,7 @@ const normal = (rng: () => number) => Math.sqrt(-2 * Math.log(Math.max(1e-300, r
   console.log(`# freq-move probe — ${FAMILY}: ${sequences.length} AA seqs, A=${A}, ${ITERS} moves/arm; raw conjugate Σα≈1800`);
   console.log(`# proposal                         accept%   TV(π,seed)   |π−seed|∞`);
   const row = (label: string, r: { accPct: string; tv: string; mx: string }) => console.log(`  ${label.padEnd(32)} ${r.accPct.padStart(6)}    ${r.tv.padStart(8)}    ${r.mx.padStart(8)}`);
-  row('rootinc  S=∞ (raw conjugate)', runDir('rootinc', Infinity));
-  for (const S of [20, 80]) row(`rootinc  S=${S}`, runDir('rootinc', S));
-  row('uniformization (Beta, anchored)', runUnif());
-  for (const sig of [0.1, 0.2, 0.4]) row(`logit-RW σ=${sig}`, runRW(sig));
+  for (const K of [2, 4, 8, 12, 20]) row(`freq block K=${K}  S=40`, runFreqBlock(K, 40));
+  for (const S of [10, 160]) row(`freq block K=4   S=${S}`, runFreqBlock(4, S));
+  for (const sig of [0.2, 0.4]) row(`logit-RW σ=${sig}`, runRW(sig));
 })();
