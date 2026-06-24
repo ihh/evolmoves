@@ -5678,6 +5678,44 @@ and the assembled $\pairprob$ are unchanged (fragtype-independent), so the MixFr
 per-branch indel score is $\pairaligngapprob^{(F)} \times \pairemitprob$.
 
 
+\subsection{Sampling the fragtype mixture}
+\seclabel{mixfragsample}
+\index{MixFrag model}
+
+The fragtype mixture $\{(r_f, w_f)\}$ may be resampled rather than held fixed.  We
+place independent priors $r_f \sim U(0,1)$ on each extension (as for $\fragext$ in
+\secref{paramprior}) and a symmetric Dirichlet
+$\mathbf{w} \sim \mathrm{Dir}(\alpha_0,\ldots,\alpha_0)$ on the weight simplex
+($\alpha_0 = 1$, i.e. uniform, by default), and resample by scalar Metropolis moves
+along transformed coordinates that keep every parameter in its domain by
+construction, so no proposal is rejected for leaving support.  In each move the
+kernel-side Hastings ratio is the product of the listed proposal Jacobian and the
+target ratio $\prob{\history'}/\prob{\history}$ (prior $\times$ likelihood); only
+the MixFrag indel factor (\secref{mixfraggapprob}) is recomputed, the substitution
+likelihood being unchanged.  The mixture is exchangeable in the fragtype label, so
+the moves address fragtypes by index without loss of generality.
+
+\paragraph{Extension move.}  Pick a fragtype $f$ and propose
+$\mbox{logit}\,r_f' = \mbox{logit}\,r_f + \sigma_r z$, $z \sim \mbox{Normal}(0,1)$,
+holding the other extensions and all weights fixed.  Symmetric in
+$\mbox{logit}\,r_f$, the proposal contributes the Jacobian
+$r_f'(1-r_f') / [r_f(1-r_f)]$.
+
+\paragraph{Weight move.}  Pick two fragtypes $i \neq j$, hold the total
+$s = w_i + w_j$ and the other weights fixed, and reallocate between $i$ and $j$ by a
+symmetric Gaussian slide on the logit of the conditional proportion $p = w_i / s$:
+$\mbox{logit}\,p' = \mbox{logit}\,p + \sigma_w z$, $z \sim \mbox{Normal}(0,1)$,
+setting $w_i' = s\,p'$ and $w_j' = s\,(1-p')$.  The proposal contributes the
+Jacobian $p'(1-p') / [p(1-p)]$, and the move stays on the simplex by construction.
+At $F=2$ this is the single slide $w_1 \leftrightarrow w_2$.
+
+The step sizes $\sigma_r, \sigma_w$ are adapted to a target acceptance rate during
+burn-in (diminishing adaptation).  A data-informed block alternative --- the
+MixFrag analogue of the Holmes--Rubin move of \secref{subparamgibbs}, proposing
+$\{w_f\}$ from a Dirichlet built on the posterior-expected per-fragtype fragment
+counts of the Baum--Welch E-step --- is possible but not used here.
+
+
 \section{Coevolutionary column clustering — cap-2 approximation to the TKF-DP}
 \seclabel{tkfdp}
 
