@@ -31,6 +31,62 @@ plug into.
 
 ---
 
+## Building a target-likelihood plugin (R1–R3 — the common case)
+
+Most new plugins — MixFrag (shipped), and the C-mixture / TKF-DP samplers — are
+**target-likelihood overrides**: they replace a data-likelihood factor.  Three
+conveniences make that the shortest path (see `doc/plans/extension-surface-tidy.md`).
+
+### `factorOverrideTerm` (R1) — the no-own-state shortcut
+
+If your plugin holds its parameters FIXED (no sampled state), don't hand-roll the
+six core fields — use the helper:
+
+```typescript
+import { factorOverrideTerm } from './priors';
+
+const myTerm = factorOverrideTerm({
+    name: 'my-indel-model',
+    overrides: new Map([['indel-pairhmm', async (history, params, extra) => myIndelLogL(history, params)]]),
+    moveWeightOverrides: new Map([['someMove', 0]]),   // optional
+});
+```
+
+Both `'indel-pairhmm'` and `'substitution-felsenstein'` are live factors (MixFrag
+overrides the former; F2.5b TKF-DP the latter).  The override returns the
+**untempered** factor; the framework applies the per-axis temperature outside
+(note: result-level — see `mixfragIndelTarget` for the tempering convention).
+`PluggableFinalTarget` (`ts/mcmc.ts`) is a higher-level convenience that *compiles
+to* such a term; prefer the term path unless you want its `columnLogProb` +
+`perColumnCacheable` column-cache helper.
+
+### Slot-fold vs `boundExtra`-read (R2) — which pattern when you DO sample params
+
+- **Retuning a BUILT-IN TKF92 param** (the substitution Q, indel λ/μ/r, Γ/I)?
+  Declare a `TKF92_SLOT_SPECS` slot in `stateSchema`; `tkf92ParamsFromState` folds
+  it into the params the default likelihood reads (the GTR / +Γ / +I / indel-rate
+  pattern).
+- **Owning your own factor** (the MixFrag pattern)?  Own a slot, declare it on
+  `stateSchema`, and READ it from the bound `extra` inside your override — do NOT
+  fold into `TKF92Params`.  The cleaner, model-agnostic path:
+
+  ```typescript
+  const indelOverride = async (history, params, extra) => {
+      const mixture = readMixtureFromExtra(extra);   // your sampled slot
+      return scoreWithMixture(history, params, mixture);
+  };
+  ```
+
+### Capability facets (R3)
+
+`LogTargetTerm` is a small required core plus opt-in capabilities.  Named facet
+interfaces + type-guards (in `priors.ts`) let you and the runner work by
+capability instead of probing fields — `isFactorOverriding`, `isMoveWeighting`,
+`isStateful`, `isDecomposable`, `isHistoryHooking`, `isCalibrating`.  Implement
+only the facets you need.
+
+---
+
 ## Extension A — Named tempering-axes registry
 
 **When to use:**  Your term contributes a factor that should be tempered on
@@ -86,10 +142,12 @@ tempered prior contribution for runners that DO temper the prior.
 
 ## Extension C — Likelihood-factor override registry
 
-**When to use:**  Your term wants to REPLACE a piece of the data likelihood
-(currently only `'substitution-felsenstein'` is consumed; future:
-`'indel-pairhmm'`).  E.g. F2.5b replaces the per-column Felsenstein sum
-with a cluster-aware sum; F2.6 partitioned models override per-partition.
+**When to use:**  Your term wants to REPLACE a piece of the data likelihood.
+Both factors are live: `'substitution-felsenstein'` (F2.5b TKF-DP replaces the
+per-column Felsenstein sum with a cluster-aware sum; F2.6 partitioned models
+override per-partition) and `'indel-pairhmm'` (MixFrag replaces the TKF92 indel
+gap probability — `ts/substmodels/mixfrag.ts`).  See the "Building a
+target-likelihood plugin" section above for the `factorOverrideTerm` shortcut.
 
 **How:**
 

@@ -36,6 +36,7 @@ import { makeTargetLogLikelihoodComponents } from '../mcmc';
 import {
   collectLikelihoodFactorOverrides, validateLikelihoodOverrideOwnership,
   collectMoveWeightOverrides, validateMoveWeightOverrideOwnership,
+  isFactorOverriding, isMoveWeighting, isStateful, isDecomposable,
 } from '../priors';
 import { indelRatesPrior } from '../substmodels/indel-rates';
 import { assertCloneableTermSpec, buildTerm } from '../term-codec';
@@ -246,5 +247,17 @@ describe('MixFrag plugin term (end-to-end)', () => {
     expect(() => validateMoveWeightOverrideOwnership([mix, indel])).not.toThrow();
     // two terms overriding the same operator ⇒ throws
     expect(() => validateMoveWeightOverrideOwnership([mix, { ...mix, name: 'mix2' }])).toThrow();
+  });
+
+  it('satisfies the FactorOverriding + MoveWeighting capability facets (R3)', () => {
+    const t = mixfragIndelTarget({ mixture: { exts: [0.4, 0.8], weights: [0.5, 0.5] } });
+    expect(isFactorOverriding(t)).toBe(true);
+    expect(isMoveWeighting(t)).toBe(true);
+    expect(isStateful(t)).toBe(false); // fixed mixture ⇒ no own sampled state
+    expect(isDecomposable(t)).toBe(false);
+    // a stateful param-sampling term is the complementary shape
+    const ind = indelRatesPrior({ init: { lambda: 0.1, mu: 0.2, r: 0.5 } });
+    expect(isStateful(ind)).toBe(true);
+    expect(isFactorOverriding(ind)).toBe(false);
   });
 });

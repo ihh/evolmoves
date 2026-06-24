@@ -642,7 +642,7 @@ export function validateLikelihoodOverrideOwnership(
 ): void {
     const producers = new Map<string, string[]>();
     for (const term of terms) {
-        if (!term.likelihoodFactorOverrides) continue;
+        if (!isFactorOverriding(term)) continue;
         for (const factorName of term.likelihoodFactorOverrides.keys()) {
             if (!producers.has(factorName)) producers.set(factorName, []);
             producers.get(factorName)!.push(term.name);
@@ -693,7 +693,7 @@ export function collectLikelihoodFactorOverrides(
 ): Map<string, LikelihoodFactorOverride> | null {
     const registry = new Map<string, LikelihoodFactorOverride>();
     for (const term of terms) {
-        if (!term.likelihoodFactorOverrides) continue;
+        if (!isFactorOverriding(term)) continue;
         for (const [factorName, fn] of term.likelihoodFactorOverrides) {
             registry.set(factorName, fn);
         }
@@ -705,7 +705,7 @@ export function collectLikelihoodFactorOverrides(
 export function validateMoveWeightOverrideOwnership(terms: LogTargetTerm[]): void {
     const producers = new Map<string, string[]>();
     for (const term of terms) {
-        if (!term.moveWeightOverrides) continue;
+        if (!isMoveWeighting(term)) continue;
         for (const opName of term.moveWeightOverrides.keys()) {
             if (!producers.has(opName)) producers.set(opName, []);
             producers.get(opName)!.push(term.name);
@@ -728,7 +728,7 @@ export function validateMoveWeightOverrideOwnership(terms: LogTargetTerm[]): voi
 export function collectMoveWeightOverrides(terms: LogTargetTerm[]): Map<string, Real> | null {
     const out = new Map<string, Real>();
     for (const term of terms) {
-        if (!term.moveWeightOverrides) continue;
+        if (!isMoveWeighting(term)) continue;
         for (const [opName, w] of term.moveWeightOverrides) out.set(opName, w);
     }
     return out.size === 0 ? null : out;
@@ -771,6 +771,53 @@ export function factorOverrideTerm(opts: FactorOverrideTermOpts): LogTargetTerm 
     };
     if (opts.moveWeightOverrides) term.moveWeightOverrides = opts.moveWeightOverrides;
     return term;
+}
+
+// ============================================================================
+// R3 — capability facets (doc/plans/extension-surface-tidy.md).
+//
+// `LogTargetTerm` is a small required CORE (`name`, `logProb`, `sampleInitial`,
+// `stateSchema`, `operators`, `requiredConstraints`) plus several OPTIONAL
+// capabilities.  A plugin author implements only the facets it needs; these
+// named views + type-guards let callers narrow by capability instead of probing
+// optional fields, and give the plugin-author guide a structure.  ADDITIVE: every
+// field still lives on `LogTargetTerm`; the facets are typed lenses, not a
+// structural change, and the guards match the prior `if (!term.X)` semantics
+// (presence-based) exactly.
+// ============================================================================
+
+/** A term that overrides a data-likelihood factor (the "own-factor" plugin shape
+ *  — MixFrag, and the planned C-mixture / TKF-DP samplers).  Build the
+ *  no-own-state case with {@link factorOverrideTerm}. */
+export interface FactorOverridingTerm { likelihoodFactorOverrides: Map<string, LikelihoodFactorOverride>; }
+/** A term that retunes another move's selection weight (e.g. MixFrag → `indelRSlide=0`). */
+export interface MoveWeightingTerm { moveWeightOverrides: Map<string, Real>; }
+/** A term offering a per-axis breakdown of its log-density for separable tempering. */
+export interface DecomposableTerm { logProbDecomposed(state: ChainState): LogProbDecomposition; }
+
+/** True when `t` owns sampled state (non-empty `stateSchema`/`operators`). */
+export function isStateful(t: LogTargetTerm): boolean {
+    return t.stateSchema.length > 0 || t.operators.length > 0;
+}
+/** Narrow to a {@link FactorOverridingTerm}. */
+export function isFactorOverriding(t: LogTargetTerm): t is LogTargetTerm & FactorOverridingTerm {
+    return t.likelihoodFactorOverrides !== undefined;
+}
+/** Narrow to a {@link MoveWeightingTerm}. */
+export function isMoveWeighting(t: LogTargetTerm): t is LogTargetTerm & MoveWeightingTerm {
+    return t.moveWeightOverrides !== undefined;
+}
+/** Narrow to a {@link DecomposableTerm}. */
+export function isDecomposable(t: LogTargetTerm): t is LogTargetTerm & DecomposableTerm {
+    return typeof t.logProbDecomposed === 'function';
+}
+/** True when `t` hooks history-changing moves (the surface R7/TKF-DP lean on). */
+export function isHistoryHooking(t: LogTargetTerm): boolean {
+    return t.onHistoryProposed !== undefined || t.isValidHistory !== undefined || t.sampleHistoryComponents !== undefined;
+}
+/** True when `t` is a rate–time calibration source (F3 Mode-2). */
+export function isCalibrating(t: LogTargetTerm): boolean {
+    return t.providesTimeCalibration === true || t.clockHyper !== undefined;
 }
 
 export function applyHistoryProposedHooks(
