@@ -248,6 +248,14 @@ plugin reaches into alignment-move internals.
 existing `proposeEnvCoords` path bit-identical; a smoke that a term can drive a pinned
 realign.
 
+**Status (R8): FOLD into TKF-DP** (Ian's call, 2026-06-24, consistent with R4/R5/R7-residual).
+The additive threading (a `proposeRealignAnchors?` term hook → `AlignSubtree`'s envelope) is
+safe in isolation, but its *correctness* — a term-pinned realign preserving detailed balance
+— is only exercised/validated by TKF-DP's actual `unpair → [pinned realign] → repair`
+decomposition. So build the hook there, where it can be DB-validated, rather than as a
+speculative standalone prep step. **The standalone extension-surface tidy is therefore
+COMPLETE at R1–R3 + R6 + the R7 doc correction.**
+
 ---
 
 ## Sequencing
