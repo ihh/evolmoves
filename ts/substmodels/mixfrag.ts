@@ -362,6 +362,108 @@ export interface MixfragIndelOpts {
   mixture?: MixFragMixture;
 }
 
+// ============================================================================
+// Per-branch result cache (MixFrag-only).
+//
+// The MixFrag indel factor recomputes ALL branches every likelihood eval, but a
+// single MCMC move changes only a few branches' `(t, alignment)` — and rejected
+// moves REVERT, so a state recurs.  A persistent memo keyed by
+// `(indel-params, t, gap-signature)` therefore turns the per-eval cost from "all
+// B branches" into "the few branches the move actually changed" (+ reverts).
+//
+// The per-branch gap score is a pure function of `(λ, μ, {r_f,w_f}, t,
+// gap-block structure of the alignment)` — the alignment enters ONLY through the
+// ordered gap sizes the matrix-chain walks (`mixfragGapSig`) — so the cache is
+// bit-identical to recompute (a complete key, no temperature: the override
+// returns the UNTEMPERED score and the framework tempers the SUM outside, so a
+// cached value is rung-independent).  Two-level `paramsKey → innerKey`, mirroring
+// `branchExpCache`.  Disable with `EVOLMOVES_DISABLE_MIXFRAG_CACHE=1`.
+// ============================================================================
+
+const mixfragScoreCache = new Map<string, Map<string, number>>();   // paramsKey → "t|gapSig" → log gap prob
+const mixfragMatrixCache = new Map<string, Map<number, Real[][]>>(); // paramsKey → t → log transition matrix
+const mixfragMarginalCache = new Map<string, Map<number, number>>(); // paramsKey → L → log marginal length
+/** Generational bound: continuous branch-length moves create unbounded distinct
+ *  `t`/`gapSig`, so clear an inner map when it grows past this (one expensive
+ *  full-tree recompute, then back to cheap).  High enough that clears are rare
+ *  relative to the per-iteration unchanged-branch reuse. */
+const MIXFRAG_CACHE_CAP = 200_000;
+
+function mixfragCacheDisabled(): boolean {
+  return typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_MIXFRAG_CACHE === '1';
+}
+
+/** Clear all MixFrag per-branch caches (tests / benchmarking). */
+export function clearMixfragCache(): void {
+  mixfragScoreCache.clear();
+  mixfragMatrixCache.clear();
+  mixfragMarginalCache.clear();
+}
+
+function mixfragParamsKey(lambda: number, mu: number, mixture: MixFragMixture): string {
+  // JS number.toString() is shortest-round-trippable ⇒ distinct doubles ⇒ distinct keys.
+  return `${lambda}|${mu}|${mixture.exts.join(',')}|${mixture.weights.join(',')}`;
+}
+
+/** Ordered gap signature: exactly the `(gapX,gapY)` sequence `logMixFragPairGapProb`
+ *  walks (per anchor, then the final gap), which fully determines the score given
+ *  the transition matrix.  `O(K)` over matched columns. */
+function mixfragGapSig(pairwise: PairwiseAlignment, lenX: Integer, lenY: Integer): string {
+  let prevX = -1, prevY = -1;
+  const parts: string[] = [];
+  for (const [x, y] of pairwise.getPairs()) {
+    parts.push(`${x - (prevX + 1)},${y - (prevY + 1)}`);
+    prevX = x; prevY = y;
+  }
+  parts.push(`F${lenX - (prevX + 1)},${lenY - (prevY + 1)}`);
+  return parts.join(';');
+}
+
+/** Cached MixFrag transition matrix for `(params, t)` (alignment-independent). */
+function mixfragMatrixCached(p: TKF92Params, paramsKey: string, mixture: MixFragMixture, t: number): Real[][] {
+  let mats = mixfragMatrixCache.get(paramsKey);
+  if (mats === undefined) { mats = new Map(); mixfragMatrixCache.set(paramsKey, mats); }
+  let mat = mats.get(t);
+  if (mat === undefined) {
+    mat = mixfragPairTransLog(ComputeTKFProbs(p, t, true), mixture, 1);
+    if (mats.size >= MIXFRAG_CACHE_CAP) mats.clear();
+    mats.set(t, mat);
+  }
+  return mat;
+}
+
+/** Cached per-branch MixFrag gap score; bit-identical to the direct computation. */
+function mixfragBranchScoreCached(
+  p: TKF92Params, paramsKey: string, mixture: MixFragMixture,
+  t: number, alignment: PairwiseAlignment, lenX: Integer, lenY: Integer,
+): number {
+  if (mixfragCacheDisabled()) {
+    return logMixFragPairGapProb(mixfragPairTransLog(ComputeTKFProbs(p, t, true), mixture, 1), alignment, lenX, lenY);
+  }
+  const innerKey = `${t}|${mixfragGapSig(alignment, lenX, lenY)}`;
+  let scores = mixfragScoreCache.get(paramsKey);
+  if (scores === undefined) { scores = new Map(); mixfragScoreCache.set(paramsKey, scores); }
+  const hit = scores.get(innerKey);
+  if (hit !== undefined) return hit;
+  const score = logMixFragPairGapProb(mixfragMatrixCached(p, paramsKey, mixture, t), alignment, lenX, lenY);
+  if (scores.size >= MIXFRAG_CACHE_CAP) scores.clear();
+  scores.set(innerKey, score);
+  return score;
+}
+
+/** Cached MixFrag marginal-length term for the degree correction. */
+function mixfragMarginalCached(paramsKey: string, lambda: number, mu: number, mixture: MixFragMixture, L: Integer): number {
+  if (mixfragCacheDisabled()) return mixfragMarginalLengthLogProb(L, lambda, mu, mixture, 1);
+  let inner = mixfragMarginalCache.get(paramsKey);
+  if (inner === undefined) { inner = new Map(); mixfragMarginalCache.set(paramsKey, inner); }
+  const hit = inner.get(L);
+  if (hit !== undefined) return hit;
+  const v = mixfragMarginalLengthLogProb(L, lambda, mu, mixture, 1);
+  if (inner.size >= MIXFRAG_CACHE_CAP) inner.clear();
+  inner.set(L, v);
+  return v;
+}
+
 /**
  * Build the MixFrag indel-scoring term (LaTeX `\secref{mixfrag}`): a
  * `LogTargetTerm` that overrides the `'indel-pairhmm'` likelihood factor with the
@@ -391,20 +493,23 @@ export function mixfragIndelTarget(opts: MixfragIndelOpts = {}): LogTargetTerm {
   const indelOverride: LikelihoodFactorOverride = async (history: History, params: unknown) => {
     const p = params as TKF92Params;
     const { lambda, mu } = p.indel;
+    const paramsKey = mixfragParamsKey(lambda, mu, mixture);
     let logIndel = 0;
-    // Per-branch MixFrag gap score (untempered matrix: T_indel applied outside).
+    // Per-branch MixFrag gap score, memoised by (params, t, gap-signature); the
+    // matrix is built untempered (T_indel applied to the SUM outside).  Most
+    // branches are unchanged move-to-move ⇒ cache hits (see the cache section).
     for (const [branch, alignment] of history.pairwise) {
       const [m, n] = parseBranch(branch);
       const t = history.branchLength.get(branch)!;
-      const probs = ComputeTKFProbs(p, t, true);
-      const mat = mixfragPairTransLog(probs, mixture, 1);
-      logIndel += logMixFragPairGapProb(mat, alignment, history.seqLen.get(m)!, history.seqLen.get(n)!);
+      logIndel += mixfragBranchScoreCached(
+        p, paramsKey, mixture, t, alignment, history.seqLen.get(m)!, history.seqLen.get(n)!,
+      );
     }
-    // Per-internal-node degree correction (untempered marginal length).
+    // Per-internal-node degree correction (untempered marginal length, memoised by L).
     for (const node of GetTreeNodes(history.tree)) {
       const deg = degree(node, history.tree);
       if (deg <= 1) continue;
-      logIndel -= (deg - 1) * mixfragMarginalLengthLogProb(history.seqLen.get(node)!, lambda, mu, mixture, 1);
+      logIndel -= (deg - 1) * mixfragMarginalCached(paramsKey, lambda, mu, mixture, history.seqLen.get(node)!);
     }
     return logIndel;
   };
