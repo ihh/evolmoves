@@ -189,7 +189,8 @@ export function GapProb(
   const p = Math.exp(logT[D][Y]);
   const q = Math.exp(logT[D][I]);
   const r = Math.exp(logT[D][D]);
-  const z = h*q/(g*r);
+  const gr = g*r;
+  const z = gr > 0 ? h*q/(gr) : 0;   // self-loops g=t_II/r=t_DD underflow to 0 at extreme branch lengths → 0/0; z=0 ⇒ 2F1(·,0)=1 (no I/D interleaving), the correct limit
   if (i === 0) {
     return j === 0 ? a : b*Math.pow(g,j-1)*f;
   } else if (j === 0)
@@ -249,7 +250,8 @@ export function logGapProb (
   const p = Math.exp(logT[D][Y]);
   const q = Math.exp(logT[D][I]);
   const r = Math.exp(logT[D][D]);
-  const z = h*q/(g*r);
+  const gr = g*r;
+  const z = gr > 0 ? h*q/(gr) : 0;   // self-loops g=t_II/r=t_DD underflow to 0 at extreme branch lengths → 0/0; z=0 ⇒ 2F1(·,0)=1 (no I/D interleaving), the correct limit
   if (i === 0) {
     return j === 0 ? Util.log(a) : Util.log(b*f) + (j-1) * Util.log(g);
   } else if (j === 0)

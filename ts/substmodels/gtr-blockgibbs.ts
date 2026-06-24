@@ -132,7 +132,11 @@ class ExchBlockOperator implements Operator {
       logQfwd += logGammaPdf(exchNew[e], shF, rtF);
       logQrev += logGammaPdf(exch[e], shR, rtR);
     }
-    return { proposed, logHR: logQrev - logQfwd };
+    // Mirror FreqBlockOperator: a sampleGamma underflow to exactly 0 makes
+    // logGammaPdf's (sh−1)·log(0) = ±∞, and (+∞)−(+∞) = NaN — reject the un-scoreable
+    // proposal (−∞) rather than emit NaN into the M-H test.
+    const logHR = logQrev - logQfwd;
+    return { proposed, logHR: Number.isFinite(logHR) ? logHR : -Infinity };
   }
   adapt(a: { acceptanceRate: number }): void {
     this.K = Math.max(1, Math.min(this.PAIRS.length, Math.round(this.K * Math.exp(0.5 * (a.acceptanceRate - 0.30)))));
@@ -171,7 +175,13 @@ class FreqBlockOperator implements Operator {
   private alphaVec(st: HolmesRubinStats, Q: any, pi: Real[]): Real[] {
     const A = this.A;
     const G = new Array(A).fill(0); let M = 0;
-    for (let i = 0; i < A; i++) for (let j = 0; j < A; j++) if (j !== i) { const rho = (Q.get([i, j]) as number) / pi[j]; G[j] += st.Ti[i] * rho; M += st.Ti[i] * rho; }
+    // ρ_ij = Q_ij/π_j.  At a hot rung a frequency can drift to ≈0, and with the
+    // matching Q_ij≈0 this is a 0/0 = NaN (then M−G_j = ∞−∞ also NaN, crashing the
+    // run via the no-silent-reject guard).  Floor π_j in the DIVISION only (not in
+    // the sampled/stored π) — DB-safe (forward + reverse both use the floored ρ; the
+    // DB-test regime never hits the floor) and keeps α finite, so a degenerate state
+    // yields a finite, very-negative logAccept that M-H rejects cleanly.
+    for (let i = 0; i < A; i++) for (let j = 0; j < A; j++) if (j !== i) { const rho = (Q.get([i, j]) as number) / Math.max(pi[j], 1e-300); G[j] += st.Ti[i] * rho; M += st.Ti[i] * rho; }
     const al = new Array(A);
     for (let x = 0; x < A; x++) { let Nd = 0; for (let i = 0; i < A; i++) Nd += st.Nij[i][x]; al[x] = this.aPi + st.rootOcc[x] + Nd + pi[x] * (M - G[x]); }
     return al;
@@ -198,7 +208,11 @@ class FreqBlockOperator implements Operator {
     const subNew = tkf92ParamsFromState(patched, this.base).sub as any;
     const stNew = this.eStep(state.history, exKey, piNew, subNew);
     const aR = this.blockAlpha(this.alphaVec(stNew, subNew.getMatrix(), piNew), B);
-    return { proposed, logHR: logDirichletDensity(qCur, aR) - logDirichletDensity(qNew, aF) };
+    const logHR = logDirichletDensity(qCur, aR) - logDirichletDensity(qNew, aF);
+    // Belt-and-suspenders: a residual non-finite proposal density (e.g. a Dirichlet
+    // sample component underflowing to exactly 0) is an un-scoreable proposal, not a
+    // valid one — reject it (−∞), don't emit NaN into the M-H test.
+    return { proposed, logHR: Number.isFinite(logHR) ? logHR : -Infinity };
   }
   // S → target acceptance (higher S ⇒ tighter ⇒ more accept); K → throughput (K·accept) hill-climb.
   adapt(a: { acceptanceRate: number }): void {

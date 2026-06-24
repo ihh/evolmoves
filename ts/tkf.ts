@@ -615,7 +615,12 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real, transitionsOnly = 
     const alpha = exp_neg_mu_t;
     const numerator = lambda * (exp_neg_lambda_t - exp_neg_mu_t);
     const denominator = mu * exp_neg_lambda_t - lambda * exp_neg_mu_t;
-    const kappa = lambda / mu;
+    // Floor μ in the κ=λ/μ division: a hot rung's indelRateScale can drive μ subnormal,
+    // and μ=0 gives κ=λ/0=NaN that poisons every transition entry (built per branch per
+    // eval).  No-op for any normal μ (≫1e-300); κ≥1/NaN is then handled in the κ-log
+    // guards below + the marginal-length term.
+    const muSafe = Math.max(mu, 1e-300);
+    const kappa = lambda / muSafe;
 
     // β and γ have removable singularities in the closed-form formula
     // when t is very small or very large.  Float64 hits these because
@@ -657,7 +662,7 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real, transitionsOnly = 
         : one_minus_alpha === 0 ? 0
         : clamp01(1 - (mu * beta) / (lambda * one_minus_alpha));
 
-    const nu = r + (1 - r) * (lambda / mu);
+    const nu = r + (1 - r) * (lambda / muSafe);
 
     const alphabet = params.sub.getAlphabetMapping().augmentedAlph;
     const pi = params.sub.getEqmProbs();
@@ -697,31 +702,42 @@ export function ComputeTKFProbs(params: TKF92Params, t: Real, transitionsOnly = 
     const logAlpha    = -mu * t;
     const log1mAlpha  = mu * t === 0 ? -Infinity : log1mexp(mu * t);
     const muMinusLam  = mu - lambda;
-    const E1          = -Math.expm1(-muMinusLam * t);
-    const denomMix    = muMinusLam + lambda * E1;
-    const logE1       = E1 === 0 ? -Infinity : Math.log(E1);
-    const logDenomMix = Math.log(denomMix);
-    const logBeta     = Math.log(lambda) + logE1 - logDenomMix;
-    const log1mBeta   = Math.log(muMinusLam) - logDenomMix;
-    let logGamma:   Real;
-    let log1mGamma: Real;
-    const gammaTaylorThreshold = 1e-6;
-    if (muMinusLam * t < gammaTaylorThreshold) {
-        // Two-term Taylor: γ = (λt/2) · (1 - (5μ + 2λ)t/6).  The leading
-        // λt/2 is computed in log space (log λ + log t − log 2) to avoid
-        // overflow/underflow; the correction factor (1 − (5μ+2λ)t/6) is
-        // small enough to evaluate directly and feed to log1p.
-        const correction = (5 * mu + 2 * lambda) * t / 6;  // small, positive
-        if (t === 0) {
-            logGamma = -Infinity;
-        } else {
-            logGamma = Math.log(lambda) + Math.log(t) - Math.LN2
-                     + Math.log1p(-correction);
-        }
-        log1mGamma = logGamma === -Infinity ? 0 : log1mexp(-logGamma);
+    let logBeta: Real, log1mBeta: Real, logGamma: Real, log1mGamma: Real;
+    if (muMinusLam <= 0) {
+        // λ ≥ μ (κ ≥ 1): degenerate — the equilibrium length distribution diverges and
+        // the κ≥1 prior makes this a zero-density state.  A transient boundary proposal
+        // (or λ=μ exactly) would make log(μ−λ) / log(E1<0) / log(denomMix<0) = NaN and
+        // poison the per-eval likelihood BEFORE the −∞ prior can reject it.  Use the
+        // κ→1 limits (β→1, γ→0) so the matrix stays finite and the move scores → the
+        // −∞ prior then rejects cleanly.  The λ<μ branch below is byte-identical to
+        // before, so no golden shifts.
+        logBeta = 0; log1mBeta = -Infinity;
+        logGamma = -Infinity; log1mGamma = 0;
     } else {
-        logGamma   = gamma === 0 ? -Infinity : Math.log(gamma);
-        log1mGamma = Math.log1p(-gamma);
+        const E1          = -Math.expm1(-muMinusLam * t);
+        const denomMix    = muMinusLam + lambda * E1;
+        const logE1       = E1 === 0 ? -Infinity : Math.log(E1);
+        const logDenomMix = Math.log(denomMix);
+        logBeta     = Math.log(lambda) + logE1 - logDenomMix;
+        log1mBeta   = Math.log(muMinusLam) - logDenomMix;
+        const gammaTaylorThreshold = 1e-6;
+        if (muMinusLam * t < gammaTaylorThreshold) {
+            // Two-term Taylor: γ = (λt/2) · (1 - (5μ + 2λ)t/6).  The leading
+            // λt/2 is computed in log space (log λ + log t − log 2) to avoid
+            // overflow/underflow; the correction factor (1 − (5μ+2λ)t/6) is
+            // small enough to evaluate directly and feed to log1p.
+            const correction = (5 * mu + 2 * lambda) * t / 6;  // small, positive
+            if (t === 0) {
+                logGamma = -Infinity;
+            } else {
+                logGamma = Math.log(lambda) + Math.log(t) - Math.LN2
+                         + Math.log1p(-correction);
+            }
+            log1mGamma = logGamma === -Infinity ? 0 : log1mexp(-logGamma);
+        } else {
+            logGamma   = gamma === 0 ? -Infinity : Math.log(gamma);
+            log1mGamma = Math.log1p(-gamma);
+        }
     }
 
     return {
@@ -1069,8 +1085,11 @@ export function buildTKF91JointMatrixLog(probs: TKFProbs): Real[][] {
     // underflow at extreme branch lengths where α rounds to 1.0 or β
     // rounds to 0 in IEEE double.
     const NINF = -Infinity;
-    const logKappa    = Math.log(kappa);
-    const log1mKappa  = Math.log1p(-kappa);
+    // κ ∈ (0,1) for a valid model.  κ≥1 (λ≥μ) or κ≤0 (transient boundary proposal) is a
+    // zero-density state: log1p(−κ) / log(κ) would be NaN and poison every transition
+    // entry; substitute −∞ (clean reject).  Valid κ is byte-identical to before.
+    const logKappa    = kappa > 0 ? Math.log(kappa) : NINF;
+    const log1mKappa  = kappa < 1 ? Math.log1p(-kappa) : NINF;
     // Repeated combinations.
     const mrowM = log1mBeta + logKappa + logAlpha;
     const mrowI = logBeta;
@@ -1152,8 +1171,15 @@ export function tkf92RootLengthLogProb(
     temperature?: Real,
 ): Real {
     const { lambda, mu, r } = indel;
-    const kappa = lambda / mu;
+    const kappa = mu > 0 ? lambda / mu : 2;   // μ=0 ⇒ degenerate; sentinel κ≥1 ⇒ guarded below
     const nu = r + (1 - r) * kappa;
+    // κ,ν ∈ (0,1) for a proper geometric length distribution.  This term is on the
+    // per-eval likelihood path; a hot rung / boundary indel-param proposal can drive
+    // κ→1 (λ→μ) or μ→0 where log(1−κ)/log(1−ν) underflows or, if κ rounds just above 1,
+    // goes NaN — poisoning the total before the κ≥1 prior can reject it.  Return −∞ (a
+    // clean zero-density M-H reject) for any degenerate (κ,ν); the valid branch is
+    // byte-identical to before, so no golden shifts.
+    if (!(kappa > 0 && kappa < 1 && nu > 0 && nu < 1)) return -Infinity;
     const logP = L === 0
         ? Math.log(1 - kappa)
         : Math.log(kappa) + (L - 1) * Math.log(nu) + Math.log(1 - nu);

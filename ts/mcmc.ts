@@ -713,7 +713,10 @@ export async function logAlignNodesProb(
   }
   const internalLogForward = forwardMatrix.getLogF(seqm.length, seqx.length, SmideStateIndex.SmideStateE);
   forwardMatrix.free?.();  // release WASM matrix promptly (hot loop) — see SmideForwardLike.free
-  const result = logTransProb + logOddsEmit - internalLogForward;
+  // safeLogSub (as in logSampledPathsProb): a degenerate hot-rung alignment whose path
+  // density AND the internal Forward both underflow to log −∞ yields −∞ (clean M-H
+  // reject), not (−∞)−(−∞)=NaN; a genuine NaN summand still surfaces at the guard below.
+  const result = safeLogSub(logTransProb + logOddsEmit, internalLogForward);
   if (Number.isNaN(result)) {
     throw new Error(`logAlignNodesProb returned NaN; ${m}->${x}, l_mx=${l_mx}`);
   }

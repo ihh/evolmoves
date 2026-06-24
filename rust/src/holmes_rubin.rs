@@ -38,7 +38,7 @@ fn sym_eig(q: &[f64], pi: &[f64], a: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let mut s = vec![0.0f64; a * a];
     for i in 0..a {
         for j in 0..a {
-            s[i * a + j] = sq[i] * q[i * a + j] / sq[j];
+            s[i * a + j] = sq[i] * q[i * a + j] / sq[j].max(1e-150);   // floor √π_j: a hot-rung π_j≈0 gives 0/0=NaN (TS twin: holmes-rubin.ts symEig)
         }
     }
     for i in 0..a {
@@ -239,6 +239,13 @@ pub fn holmes_rubin_estep(
         }
         let log_z = z_root.ln() + log_scale_in[ind_root];
         log_l += log_z;
+        // A zero-root-likelihood column (z_root underflows to 0 at extreme branch
+        // length / a near-incompatible column) contributes −∞ to logL and ZERO to the
+        // expected counts.  Skip it — else root_occ/z_root = …/0 = NaN and the eigenbasis
+        // weight w = exp(·−log_z) = exp(+∞) = ∞ poison the E-step.  TS twin: holmes-rubin.ts.
+        if !log_z.is_finite() {
+            continue;
+        }
         for ai in 0..a {
             root_occ[ai] += pi[ai] * in_v[ind_root][ai] / z_root;
         }
@@ -336,7 +343,7 @@ pub fn holmes_rubin_estep(
                 let mut so = 0.0;
                 let mut si = 0.0;
                 for ai in 0..a {
-                    so += o[ai] * u[ai * a + k] / sq[ai];
+                    so += o[ai] * u[ai * a + k] / sq[ai].max(1e-150);   // floor √π_a (TS twin: holmes-rubin.ts:171); si's MULTIPLY stays un-floored for parity
                     si += inn[ai] * u[ai * a + k] * sq[ai];
                 }
                 ot[k] = so;
@@ -375,7 +382,7 @@ pub fn holmes_rubin_estep(
             nij[i * a + jj] = if i == jj {
                 0.0
             } else {
-                q[i * a + jj] * (sq[i] / sq[jj]) * vgv[i * a + jj]
+                q[i * a + jj] * (sq[i] / sq[jj].max(1e-150)) * vgv[i * a + jj]   // floor √π_j (TS twin: holmes-rubin.ts:180)
             };
         }
     }
