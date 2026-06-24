@@ -30,6 +30,7 @@ import {
   mixfragPairIndex,
   validateMixFragMixture,
   mixfragIndelTarget,
+  clearMixfragCache,
 } from '../substmodels/mixfrag';
 import { makeTargetLogLikelihoodComponents } from '../mcmc';
 import { collectLikelihoodFactorOverrides, validateLikelihoodOverrideOwnership } from '../priors';
@@ -215,5 +216,21 @@ describe('MixFrag plugin term (end-to-end)', () => {
     expect(term.name).toBe('mixfrag-indel');
     expect(term.likelihoodFactorOverrides?.has('indel-pairhmm')).toBe(true);
     expect(() => validateLikelihoodOverrideOwnership([term])).not.toThrow();
+  });
+
+  it('the per-branch cache is bit-identical to cache-off (and deterministic on re-eval)', async () => {
+    const params = dnaParams();
+    const h = gappyHistory(params);
+    const fo = collectLikelihoodFactorOverrides([
+      mixfragIndelTarget({ mixture: { exts: [0.41, 0.86], weights: [0.7, 0.3] } }),
+    ])! as Map<string, never>;
+    clearMixfragCache();
+    const cold = await indelOf(params, h, fo); // cache miss → populate
+    const warm = await indelOf(params, h, fo); // every branch a cache hit
+    process.env.EVOLMOVES_DISABLE_MIXFRAG_CACHE = '1';
+    const off = await indelOf(params, h, fo); // cache bypassed
+    delete process.env.EVOLMOVES_DISABLE_MIXFRAG_CACHE;
+    expect(warm.logIndel).toBe(cold.logIndel); // memo is deterministic
+    expect(off.logIndel).toBe(cold.logIndel); // and bit-identical to recompute
   });
 });
