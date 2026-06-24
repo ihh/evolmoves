@@ -125,6 +125,22 @@ export type TKF92Params = {
 // registries; the runner is model-agnostic, calls whichever model's
 // `*ParamsFromState` matches its `evalLL` builder.
 //
+// WHICH FOLD PATTERN? (R2 — see doc/plans/extension-surface-tidy.md)
+//   (1) Retuning a BUILT-IN TKF92 likelihood parameter (the substitution Q, the
+//       indel λ/μ/r, the Γ/I rate structure)?  Declare the slot HERE and let
+//       `tkf92ParamsFromState` fold it — the GTR / +Γ / +I / indel-rate terms do.
+//       This built-in set is intentionally CLOSED (the folds are hardcoded in
+//       `tkf92ParamsFromState`); there is deliberately NO `registerSlotFold` —
+//       nothing needs it yet (YAGNI), and a model wanting a different param shape
+//       brings its own `*ParamsFromState`.
+//   (2) Owning your OWN likelihood FACTOR (a `'substitution-felsenstein'` or
+//       `'indel-pairhmm'` override — MixFrag, and the planned C-mixture / TKF-DP
+//       samplers)?  Then do NOT fold into `TKF92Params`: own a slot, declare it on
+//       your `stateSchema`, and READ it from the bound `extra` inside your override
+//       (the MixFrag pattern, `ts/substmodels/mixfrag.ts`), computing your factor
+//       from your own parameters.  This is the cleaner, model-agnostic path and
+//       needs nothing from this registry.
+//
 // Structural slot bag — equal to `Map<string, StateSlot>` from priors.ts
 // (inlined to break the tkf ⇄ priors import cycle).
 type SlotBag = Map<string, { kind: string; value: unknown }>;
