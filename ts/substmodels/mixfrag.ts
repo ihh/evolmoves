@@ -29,7 +29,8 @@ import { TKFProbs, TKF92Params, ComputeTKFProbs, buildTKF91JointMatrixLog } from
 import { PairwiseAlignment } from "../pairalign";
 import { History } from "../history";
 import { parseBranch, GetTreeNodes, degree } from "../tree";
-import { LogTargetTerm, LikelihoodFactorOverride, factorOverrideTerm } from "../priors";
+import { LogTargetTerm, LikelihoodFactorOverride, factorOverrideTerm, ChainState, StateSlot, Operator } from "../priors";
+import { sampleDirichlet, logDirichletDensity } from "./gtr";
 
 const NINF = -Infinity;
 
@@ -486,33 +487,37 @@ function mixfragMarginalCached(paramsKey: string, lambda: number, mu: number, mi
  * `memory/mixfrag-indel-scoring.md`.  (Do not pass a non-1 `tempIndel` to the
  * matrix here — that would double-temper.)
  */
+/** The MixFrag indel log-factor for a given mixture — shared by the fixed-mixture
+ *  ({@link mixfragIndelTarget}) and the mixture-SAMPLING ({@link mixfragSamplingTarget})
+ *  terms.  Per-branch gap score (memoised by `(params, t, gap-signature)`; the matrix
+ *  is built untempered, `T_indel` applied to the SUM outside) plus the per-internal-node
+ *  degree correction (untempered marginal length, memoised by `L`).  Returns the
+ *  UNTEMPERED sum.  Most branches are unchanged move-to-move ⇒ cache hits. */
+function mixfragIndelScore(history: History, params: TKF92Params, mixture: MixFragMixture): Real {
+  const { lambda, mu } = params.indel;
+  const paramsKey = mixfragParamsKey(lambda, mu, mixture);
+  let logIndel = 0;
+  for (const [branch, alignment] of history.pairwise) {
+    const [m, n] = parseBranch(branch);
+    const t = history.branchLength.get(branch)!;
+    logIndel += mixfragBranchScoreCached(
+      params, paramsKey, mixture, t, alignment, history.seqLen.get(m)!, history.seqLen.get(n)!,
+    );
+  }
+  for (const node of GetTreeNodes(history.tree)) {
+    const deg = degree(node, history.tree);
+    if (deg <= 1) continue;
+    logIndel -= (deg - 1) * mixfragMarginalCached(paramsKey, lambda, mu, mixture, history.seqLen.get(node)!);
+  }
+  return logIndel;
+}
+
 export function mixfragIndelTarget(opts: MixfragIndelOpts = {}): LogTargetTerm {
   const mixture = opts.mixture ?? MIXFRAG_F2_PFAM;
   validateMixFragMixture(mixture);
 
-  const indelOverride: LikelihoodFactorOverride = async (history: History, params: unknown) => {
-    const p = params as TKF92Params;
-    const { lambda, mu } = p.indel;
-    const paramsKey = mixfragParamsKey(lambda, mu, mixture);
-    let logIndel = 0;
-    // Per-branch MixFrag gap score, memoised by (params, t, gap-signature); the
-    // matrix is built untempered (T_indel applied to the SUM outside).  Most
-    // branches are unchanged move-to-move ⇒ cache hits (see the cache section).
-    for (const [branch, alignment] of history.pairwise) {
-      const [m, n] = parseBranch(branch);
-      const t = history.branchLength.get(branch)!;
-      logIndel += mixfragBranchScoreCached(
-        p, paramsKey, mixture, t, alignment, history.seqLen.get(m)!, history.seqLen.get(n)!,
-      );
-    }
-    // Per-internal-node degree correction (untempered marginal length, memoised by L).
-    for (const node of GetTreeNodes(history.tree)) {
-      const deg = degree(node, history.tree);
-      if (deg <= 1) continue;
-      logIndel -= (deg - 1) * mixfragMarginalCached(paramsKey, lambda, mu, mixture, history.seqLen.get(node)!);
-    }
-    return logIndel;
-  };
+  const indelOverride: LikelihoodFactorOverride = async (history, params) =>
+    mixfragIndelScore(history, params as TKF92Params, mixture);
 
   // A pure-scoring term (fixed mixture ⇒ no own sampled state): the blessed
   // factor-override convenience (R1).  The scalar fragment-extension `r` is inert
@@ -523,4 +528,156 @@ export function mixfragIndelTarget(opts: MixfragIndelOpts = {}): LogTargetTerm {
     overrides: new Map<string, LikelihoodFactorOverride>([['indel-pairhmm', indelOverride]]),
     moveWeightOverrides: new Map<string, number>([['indelRSlide', 0]]),
   });
+}
+
+// ----------------------------------------------------------------------------
+// MixFrag v2 — sampling the fragtype mixture (LaTeX \secref{mixfragsample}).
+//
+// The mixture {(r_f, w_f)} becomes chain STATE in ONE slot,
+// `mixfrag.mixture` = [r_1..r_F, w_1..w_F] (length 2F), with priors r_f ~ U(0,1)
+// and w ~ Dir(α0) (α0=1 ⇒ uniform).  Two scalar Metropolis slides keep every
+// parameter in its domain by construction (no support rejections); the override
+// reads the CURRENT mixture from `boundExtra` (#157, threaded by the runner per
+// evaluation), so the proposed mixture drives the indel factor.  Each operator's
+// `logHR` is the listed proposal Jacobian only; the runner adds the target ratio
+// (this term's `logProb` delta + the likelihood delta).
+// ----------------------------------------------------------------------------
+
+const MIXFRAG_SLOT = 'mixfrag.mixture';
+const slotToMixture = (v: Real[]): MixFragMixture => {
+  const F = v.length / 2;
+  return { exts: v.slice(0, F), weights: v.slice(F) };
+};
+const mixtureToSlot = (m: MixFragMixture): Real[] => [...m.exts, ...m.weights];
+
+const mfLogit = (x: Real): Real => Math.log(x / (1 - x));
+const mfExpit = (y: Real): Real => 1 / (1 + Math.exp(-y));
+const mfClampSigma = (s: Real): Real => Math.min(5, Math.max(1e-3, s));
+/** Standard-normal variate (Box-Muller), as in ts/substmodels/{gamma,indel-rates}.ts. */
+function mfNormal(rng: () => number): Real {
+  const u1 = Math.max(1e-300, rng());
+  return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * rng());
+}
+
+/** Extension move (\secref{mixfragsample}): pick a fragtype f, logit-slide r_f,
+ *  holding the other extensions and all weights fixed.  Jacobian
+ *  r_f'(1−r_f') / [r_f(1−r_f)].  Adaptive σ toward the 0.44 scalar-slide target. */
+class MixfragExtSlideOperator implements Operator {
+  readonly name = 'mixfragExtSlide';
+  readonly constraints = { preserves: [] };
+  constructor(private readonly F: number, readonly weight: Real, private sigma: Real) {}
+  propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
+    const slot = state.extra.get(MIXFRAG_SLOT);
+    if (!slot) throw new Error(`mixfragSamplingTarget: '${MIXFRAG_SLOT}' slot not in state.extra`);
+    const v = (slot.value as Real[]).slice();
+    const f = Math.min(this.F - 1, Math.floor(rng() * this.F));
+    const r = v[f];
+    const rN = mfExpit(mfLogit(r) + this.sigma * mfNormal(rng));
+    v[f] = rN;
+    const extra = new Map(state.extra);
+    extra.set(MIXFRAG_SLOT, { kind: 'RealArray', value: v });
+    const logHR = Math.log((rN * (1 - rN)) / (r * (1 - r)));
+    return { proposed: { history: state.history, extra }, logHR: Number.isFinite(logHR) ? logHR : -Infinity };
+  }
+  adapt(a: { acceptanceRate: number }): void { this.sigma = mfClampSigma(this.sigma * Math.exp(a.acceptanceRate - 0.44)); }
+}
+
+/** Weight move (\secref{mixfragsample}): pick i≠j, hold the total s=w_i+w_j and the
+ *  other weights fixed, and slide the logit of the conditional proportion p=w_i/s;
+ *  w_i'=s·p', w_j'=s·(1−p').  Jacobian p'(1−p') / [p(1−p)]; stays on the simplex by
+ *  construction.  At F=2 this is the single w_1↔w_2 slide. */
+class MixfragWeightSlideOperator implements Operator {
+  readonly name = 'mixfragWeightSlide';
+  readonly constraints = { preserves: [] };
+  constructor(private readonly F: number, readonly weight: Real, private sigma: Real) {}
+  propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
+    const slot = state.extra.get(MIXFRAG_SLOT);
+    if (!slot) throw new Error(`mixfragSamplingTarget: '${MIXFRAG_SLOT}' slot not in state.extra`);
+    const v = (slot.value as Real[]).slice();
+    const F = this.F;
+    const i = Math.min(F - 1, Math.floor(rng() * F));
+    let j = Math.min(F - 2, Math.floor(rng() * (F - 1)));
+    if (j >= i) j++;
+    const wi = v[F + i], wj = v[F + j], s = wi + wj;
+    const p = wi / s;
+    const pN = mfExpit(mfLogit(p) + this.sigma * mfNormal(rng));
+    v[F + i] = s * pN;
+    v[F + j] = s * (1 - pN);
+    const extra = new Map(state.extra);
+    extra.set(MIXFRAG_SLOT, { kind: 'RealArray', value: v });
+    const logHR = Math.log((pN * (1 - pN)) / (p * (1 - p)));
+    return { proposed: { history: state.history, extra }, logHR: Number.isFinite(logHR) ? logHR : -Infinity };
+  }
+  adapt(a: { acceptanceRate: number }): void { this.sigma = mfClampSigma(this.sigma * Math.exp(a.acceptanceRate - 0.44)); }
+}
+
+/** Options for {@link mixfragSamplingTarget}.  Plain data (structured-clone-safe). */
+export interface MixfragSampleOpts {
+  /** Starting mixture (default {@link MIXFRAG_F2_PFAM}); F is read from it. */
+  mixture?: MixFragMixture;
+  /** Symmetric Dirichlet concentration α0 of the weight prior (default 1 = uniform). */
+  weightConc?: Real;
+  /** Initial slide widths (adapted during burn-in).  Default 0.3 each. */
+  extSigma?: Real; weightSigma?: Real;
+  /** Per-operator selection weights (default 1; 0 omits the operator). */
+  extWeight?: Real; weightWeight?: Real;
+  /** SBC: draw the initial mixture from the prior (r~U(0,1), w~Dir(α0)) instead of
+   *  `mixture`.  On a real chain leave false to start at the configured mixture. */
+  sampleInitialFromPrior?: boolean;
+}
+
+/**
+ * MixFrag indel target WITH the fragtype mixture resampled (\secref{mixfragsample}).
+ * Owns the `mixfrag.mixture` slot (priors r_f~U(0,1), w~Dir(α0)) and the two slide
+ * operators, and overrides the `'indel-pairhmm'` factor to read the CURRENT mixture
+ * from the slot.  Like {@link mixfragIndelTarget} it keeps the chain's own λ,μ and
+ * leaves proposals TKF92; the difference is the mixture is sampled, not fixed.  The
+ * scalar fragment-extension `r` of the base TKF92 indel is inert under MixFrag, so
+ * the indel-r resampling move is disabled if `--sample-indel` is also on.
+ */
+export function mixfragSamplingTarget(opts: MixfragSampleOpts = {}): LogTargetTerm {
+  const initialMixture = opts.mixture ?? MIXFRAG_F2_PFAM;
+  validateMixFragMixture(initialMixture);
+  const F = initialMixture.exts.length;
+  const alpha0 = opts.weightConc ?? 1;
+  const priorAlpha = new Array(F).fill(alpha0);
+
+  const indelOverride: LikelihoodFactorOverride = async (history, params, extra) => {
+    const slot = extra.get(MIXFRAG_SLOT);
+    const m = slot ? slotToMixture(slot.value as Real[]) : initialMixture;
+    return mixfragIndelScore(history, params as TKF92Params, m);
+  };
+
+  const ops: Operator[] = [new MixfragExtSlideOperator(F, opts.extWeight ?? 1, opts.extSigma ?? 0.3)];
+  if (F >= 2) ops.push(new MixfragWeightSlideOperator(F, opts.weightWeight ?? 1, opts.weightSigma ?? 0.3));
+
+  return {
+    name: 'mixfragSamplingTarget',
+    stateSchema: [{ slotName: MIXFRAG_SLOT, kind: 'RealArray' }],
+    requiredConstraints: {},
+    likelihoodFactorOverrides: new Map<string, LikelihoodFactorOverride>([['indel-pairhmm', indelOverride]]),
+    moveWeightOverrides: new Map<string, number>([['indelRSlide', 0]]),
+    sampleInitial: (rng: () => number) => {
+      let mix: MixFragMixture;
+      if (opts.sampleInitialFromPrior) {
+        const exts = Array.from({ length: F }, () => rng());     // r_f ~ U(0,1)
+        const weights = sampleDirichlet(priorAlpha, rng);         // w ~ Dir(α0)
+        mix = { exts, weights };
+      } else {
+        mix = initialMixture;
+      }
+      const m = new Map<string, StateSlot>();
+      m.set(MIXFRAG_SLOT, { kind: 'RealArray', value: mixtureToSlot(mix) });
+      return m;
+    },
+    logProb: (state: ChainState): Real => {
+      const slot = state.extra.get(MIXFRAG_SLOT);
+      if (!slot) return 0;
+      const m = slotToMixture(slot.value as Real[]);
+      for (const r of m.exts) if (!(r > 0 && r < 1)) return NINF;          // r_f ~ U(0,1) support
+      for (const w of m.weights) if (!(w > 0)) return NINF;
+      return logDirichletDensity(m.weights, priorAlpha);                    // w ~ Dir(α0)
+    },
+    operators: ops.filter((op) => (op.weight ?? 0) > 0),
+  };
 }
