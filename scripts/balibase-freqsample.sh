@@ -20,9 +20,14 @@ CLI="npx tsx ts/cli/evolmoves.ts"
 FAMS=${FAMS:-"BB11002 BB11020 BB12002 BB12029"}
 mkdir -p "$OUT"
 g () { echo "$1" | grep -o '[01]\.[0-9][0-9][0-9][0-9]' | head -1; }
-core () { local cr; cr=$($CLI score-msa -t "$1" -r "$2" --core-blocks 2>/dev/null); echo "$(g "$(echo "$cr"|grep '^TCS')") $(g "$(echo "$cr"|grep '^SPS')")"; }
+# whole-alignment + core TCS/SPS -> "TCSfull SPSfull TCScore SPScore"
+# (Ian: never report core-only — no one just looks at the core any more.)
+score () {
+  local full core; full=$($CLI score-msa -t "$1" -r "$2" 2>/dev/null); core=$($CLI score-msa -t "$1" -r "$2" --core-blocks 2>/dev/null)
+  echo "$(g "$(echo "$full"|grep '^TCS')") $(g "$(echo "$full"|grep '^SPS')") $(g "$(echo "$core"|grep '^TCS')") $(g "$(echo "$core"|grep '^SPS')")"
+}
 TSV="$OUT/results.tsv"
-echo -e "family\tn\twall_s\tess_aln\treached\tfreq_moves\tTCS\tSPS" > "$TSV"
+echo -e "family\tn\twall_s\tess_aln\treached\tfreq_moves\tTCS_full\tSPS_full\tTCS_core\tSPS_core" > "$TSV"
 for F in $FAMS; do
   [ -s "$IN/$F" ] || { echo "  $F: no input at $IN/$F"; continue; }
   echo "=== $F: LG warm-start + GTR freq-sampling MCMC (target alignESS $ESS, cap ${CAP}s) ==="
@@ -39,11 +44,11 @@ for F in $FAMS; do
   reached=yes; awk -v e="$ess" -v t="$ESS" 'BEGIN{exit !(e+0 >= t-0.5)}' 2>/dev/null || reached=NO
   [ "$ess" = NA ] && reached=NO
   [ "$reached" = NO ] && echo "  !! $F did NOT reach alignESS $ESS (reached $ess) in ${wall}s" >&2
-  # frequency-move count (freqSlide proposed) from the final move table
-  fm=$(grep -oE 'freqSlide[[:space:]]+[0-9]+' "$log" 2>/dev/null | tail -1 | grep -oE '[0-9]+$'); fm=${fm:-0}
+  # frequency-move count (freqBlockGibbs proposed) from the final move table
+  fm=$(grep -oE 'freqBlockGibbs[[:space:]]+[0-9]+' "$log" 2>/dev/null | tail -1 | grep -oE '[0-9]+$'); fm=${fm:-0}
   $CLI consensus-alignment -i "$stk" -m "$LG" -o "$OUT/$F.cons" >/dev/null 2>&1
-  sc=$(core "$OUT/$F.cons.fasta" "$REF/$F"); TCS=${sc% *} SPS=${sc#* }
-  echo -e "$F\t$n\t$wall\t$ess\t$reached\t$fm\t${TCS:-NA}\t${SPS:-NA}" | tee -a "$TSV"
+  read TCSf SPSf TCSc SPSc <<<"$(score "$OUT/$F.cons.fasta" "$REF/$F")"
+  echo -e "$F\t$n\t$wall\t$ess\t$reached\t$fm\t${TCSf:-NA}\t${SPSf:-NA}\t${TCSc:-NA}\t${SPSc:-NA}" | tee -a "$TSV"
 done
 echo "=== done -> $TSV ==="
 column -t "$TSV"

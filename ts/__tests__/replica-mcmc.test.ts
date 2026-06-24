@@ -15,8 +15,10 @@ import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping, Alphabet } from '../sequence';
 import { parseNewick, degree } from '../tree';
 import { SimulateHistory } from '../simulator';
-import { runReplicaMCMC } from '../replica-mcmc';
+import { runReplicaMCMC, resumeReplicaMCMC } from '../replica-mcmc';
+import { buildTerm } from '../term-codec';
 import { seededRNG } from '../rng';
+import * as fs from 'fs';
 
 const dnaAlphabet: Alphabet = ['A', 'C', 'G', 'T'];
 
@@ -253,4 +255,95 @@ describe('runReplicaMCMC adaptive move-mix weights (#71)', () => {
             adaptMoveWeights: true, rungConcurrency: 2, alphabet: dnaAlphabet,
         })).rejects.toThrow(/serial rungs/);
     }, 30000);
+});
+
+// #181 (worker-term-serialization Phase 3) — the replica snapshot persists each
+// chain's sampled param `extra`, and resume restores it instead of re-drawing.
+describe('runReplicaMCMC snapshot/resume of sampled param state (#181)', () => {
+    it('snapshot carries indel.rates; resume restores it', async () => {
+        const params = dnaParams(0.05, 0.07, 0.3);
+        const { tree, branchLengths, nodeName, rootNode } = fourLeafTreeAndRoot();
+        const truth = SimulateHistory(seededRNG(7), tree, branchLengths, rootNode, nodeName, params);
+        const spec = { type: 'indelRates' as const, opts: { init: { lambda: 0.05, mu: 0.07, r: 0.3 }, kappaWeight: 1, rateWeight: 1, rWeight: 1 } };
+        const term = buildTerm(spec, {});
+        const snapPath = '/tmp/replica-param-snap-test.json';
+        try { fs.unlinkSync(snapPath); } catch { /* fresh */ }
+        const cfg = {
+            seed: 5, numIterations: 40, params,
+            moveWeights: { alignSubtree: 1, treeScale: 0, branchSlide: 0, pruneGraftAlign: 0, pruneGraft: 0 },
+            subtreeExpansionProb: 0.6, bandWidth: 12, thinning: 5, logScaleBound: 0.1,
+            temperatures: [1, 2], swapInterval: 10, priorTerms: [term], alphabet: dnaAlphabet,
+            snapshotPath: snapPath, snapshotInterval: 20,
+        };
+        await runReplicaMCMC(truth, cfg);   // writes a snapshot at iter 20
+        // The snapshot file carries the per-chain sampled extra.
+        const snap = JSON.parse(fs.readFileSync(snapPath, 'utf-8'));
+        expect(Array.isArray(snap.chainExtrasSnap)).toBe(true);
+        expect(snap.chainExtrasSnap[0]).not.toBeNull();
+        expect(Object.keys(snap.chainExtrasSnap[0])).toContain('indel.rates');
+        // Resume restores it and runs to completion.
+        const resumed = await resumeReplicaMCMC(snapPath, cfg);
+        expect(resumed.finalChainExtras[0]?.has('indel.rates')).toBe(true);
+        const v = resumed.finalChainExtras[0]!.get('indel.rates')!.value as number[];
+        expect(v).toHaveLength(3);
+        expect(v.every(x => Number.isFinite(x) && x > 0)).toBe(true);
+        fs.unlinkSync(snapPath);
+    }, 60000);
+});
+
+// #175 — hands-free ESS auto-stop on the cold (T=1) chain.  Mechanism tests:
+// a low target is reached early (run stops before the iteration budget, flag set);
+// no target runs the full budget (flag clear).  Reuses the module-level helpers.
+describe('runReplicaMCMC cold-chain ESS auto-stop (#175)', () => {
+    it('a low logL-ESS target stops the cold chain early (coldEssStopped)', async () => {
+        const params = dnaParams(0.05, 0.07, 0.3);
+        const { tree, branchLengths, nodeName, rootNode } = fourLeafTreeAndRoot();
+        const truth = SimulateHistory(seededRNG(7), tree, branchLengths, rootNode, nodeName, params);
+        const budget = 1500;
+        const result = await runReplicaMCMC(truth, {
+            seed: 31, numIterations: budget, params,
+            moveWeights: { alignSubtree: 1, treeScale: 1, branchSlide: 1, pruneGraftAlign: 0, pruneGraft: 0 },
+            subtreeExpansionProb: 0.6, bandWidth: 12, thinning: 1, logScaleBound: 0.1,
+            temperatures: [1, 2], swapInterval: 10,
+            // logL metric so the check is cheap; tiny target reached at the first check.
+            targetESS: 3, essMetric: 'logL', essMinSamples: 40, essCheckIntervalSamples: 20,
+        });
+        expect(result.coldEssStopped).toBe(true);
+        // Stopped early: fewer cold records than the full thinning-1 budget, but at
+        // least the min-samples floor (it ran to the first check).
+        const n = result.coldResult.logLikelihoodThinned.length;
+        expect(n).toBeGreaterThanOrEqual(40);
+        expect(n).toBeLessThan(budget);
+    }, 60000);
+
+    it('no target → runs the full budget, coldEssStopped clear', async () => {
+        const params = dnaParams(0.05, 0.07, 0.3);
+        const { tree, branchLengths, nodeName, rootNode } = fourLeafTreeAndRoot();
+        const truth = SimulateHistory(seededRNG(7), tree, branchLengths, rootNode, nodeName, params);
+        const result = await runReplicaMCMC(truth, {
+            seed: 31, numIterations: 60, params,
+            moveWeights: { alignSubtree: 1, treeScale: 1, branchSlide: 1, pruneGraftAlign: 0, pruneGraft: 0 },
+            subtreeExpansionProb: 0.6, bandWidth: 12, thinning: 1, logScaleBound: 0.1,
+            temperatures: [1, 2], swapInterval: 10,
+        });
+        expect(result.coldEssStopped).toBeFalsy();
+        expect(result.coldResult.logLikelihoodThinned.length).toBe(60);
+    }, 60000);
+
+    it('alignment-metric target stops early (the consensus-run default path)', async () => {
+        const params = dnaParams(0.05, 0.07, 0.3);
+        const { tree, branchLengths, nodeName, rootNode } = fourLeafTreeAndRoot();
+        const truth = SimulateHistory(seededRNG(7), tree, branchLengths, rootNode, nodeName, params);
+        const budget = 1500;
+        const result = await runReplicaMCMC(truth, {
+            seed: 17, numIterations: budget, params,
+            moveWeights: { alignSubtree: 1, treeScale: 0, branchSlide: 0, pruneGraftAlign: 0, pruneGraft: 0 },
+            subtreeExpansionProb: 0.6, bandWidth: 12, thinning: 1, logScaleBound: 0.0,
+            temperatures: [1, 2], swapInterval: 10,
+            // alignment-trace ESS reads the cold rung's sampled histories.
+            targetESS: 3, essMetric: 'alignment', essMinSamples: 40, essCheckIntervalSamples: 20,
+        });
+        expect(result.coldEssStopped).toBe(true);
+        expect(result.coldResult.logLikelihoodThinned.length).toBeLessThan(budget);
+    }, 60000);
 });

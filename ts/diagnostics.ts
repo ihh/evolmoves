@@ -885,6 +885,76 @@ export function mixedTraceESS(samples: History[], opts?: { maxLag?: number; cap?
     return parts.length ? Math.min(...parts) : NaN;
 }
 
+/** The ESS metric a hands-free `targetESS` stop tracks. */
+export type ESSMetric = 'logL' | 'alignment' | 'topology' | 'mixed';
+
+/** Outcome of {@link traceStopESS} — the quantities a hands-free ESS stop reads. */
+export interface TraceStopESS {
+    /** lugsail ESS of the post-burn-in logL trace (0 if too few records). */
+    essLL: number;
+    /** alignment-trace ESS of the post-burn-in histories (NaN if not computed). */
+    essAlignment: number;
+    /** topology-trace ESS of the post-burn-in histories (NaN if not computed). */
+    essTopology: number;
+    /** The ESS the chosen `metric` tracks for the stop decision.  NaN ⇒ not yet
+     *  certifiable (too few records, no recorded histories, or — for 'topology' —
+     *  a frozen single-topology trace whose RF-ESS is the zero-variance artifact). */
+    essTarget: number;
+    /** Vats–Knudson R̂ of the post-burn-in logL trace (NaN if too few). */
+    rHatLL: number;
+    /** Record-index burn-in cut from {@link autoBurnIn} (bounded to leave ≥8 records). */
+    burnIn: number;
+    /** Number of post-burn-in logL records. */
+    postBurnIn: number;
+}
+
+/**
+ * Compute the ESS-stop decision quantities for a thinned trace, exactly as the
+ * single-chain hands-free stop does.  Factored out of `runMCMC` so the replica
+ * runner's cold-chain stop uses identical logic (auto-burn-in cut, lugsail logL
+ * ESS, maxLag-bounded alignment/topology trace ESS, and the frozen-topology
+ * guard).
+ *
+ * `logLThinned` is the thinned log-likelihood trace; `sampledHistories` are the
+ * thinned histories parallel to it (empty/undefined when histories were not
+ * recorded — then alignment/topology/mixed ESS stay NaN and only 'logL' can
+ * certify a stop).  `alsoComputeAlignment` forces the alignment ESS even when the
+ * metric does not track it (the single-chain path computes it for the live
+ * diagnostic display).
+ */
+export function traceStopESS(
+    logLThinned: number[],
+    sampledHistories: History[] | undefined,
+    metric: ESSMetric,
+    opts?: { maxLag?: number; alsoComputeAlignment?: boolean },
+): TraceStopESS {
+    const maxLag = opts?.maxLag ?? 200;
+    const ab = autoBurnIn(logLThinned);
+    const cut = Math.min(ab.burnIn, Math.max(0, logLThinned.length - 8));
+    const post = logLThinned.slice(cut);
+    const essLL = post.length >= 8 ? lugsailESS([post]) : 0;
+    const rHatLL = post.length >= 8 ? vatsKnudsonRHat([post]) : NaN;
+    const histPost = sampledHistories ? sampledHistories.slice(cut) : [];
+    const enough = histPost.length >= 8;
+    // Alignment ESS is the established cost; topology ESS is O(N²) RF-distance, so
+    // only pay it when the stop actually tracks it (topology/mixed).
+    const needAln = metric === 'alignment' || metric === 'mixed' || !!opts?.alsoComputeAlignment;
+    const needTopo = metric === 'topology' || metric === 'mixed';
+    let essAlignment = NaN, essTopology = NaN;
+    if (needAln && enough) essAlignment = alignmentTraceESS(histPost, { maxLag });
+    if (needTopo && enough) essTopology = topologyTraceESS(histPost, { maxLag });
+    let essTarget: number;
+    if (metric === 'alignment') essTarget = essAlignment;
+    else if (metric === 'topology') {
+        // A frozen single-topology trace has a constant RF trace whose ESS is the
+        // artifact value N — NOT convergence — so it must NOT satisfy the target.
+        essTarget = (enough && distinctTopologyCount(histPost) <= 1) ? NaN : essTopology;
+    } else if (metric === 'mixed') {
+        essTarget = enough ? mixedTraceESS(histPost, { maxLag }) : NaN;
+    } else essTarget = essLL;
+    return { essLL, essAlignment, essTopology, essTarget, rHatLL, burnIn: cut, postBurnIn: post.length };
+}
+
 /** Per-scalar convergence summary (the "R̂ + ESS in the trace header" of M1). */
 export interface ScalarConvergence {
     n: number;            // samples per chain (min across chains)

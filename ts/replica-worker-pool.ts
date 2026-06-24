@@ -20,6 +20,7 @@ import { fileURLToPath } from 'url';
 import { History } from './history';
 import { Alphabet } from './sequence';
 import { Real } from './mathutil';
+import { StateSlot, deserializeExtra } from './priors';
 import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
 import { AppendableResult } from './replica-mcmc';
 import {
@@ -191,6 +192,9 @@ export class ReplicaWorkerPool {
             logPriorThinned: r.logPriorThinned,
             lengthCapRejections: r.lengthCapRejections,
             wallClockHit: r.wallClockHit,
+            // Phase 1: parameter-sampling terms now run on the parallel path, so the
+            // worker reports per-operator acceptance — decode the entries back to a Map.
+            termOpAcceptanceCounts: new Map(r.termOpAcceptanceCounts),
         };
     }
 
@@ -240,17 +244,21 @@ export class ReplicaWorkerPool {
         this.labelOfWorker[b] = c;
     }
 
-    /** Pull every worker's current state, ordered by ladder position. */
-    async getStates(): Promise<History[]> {
+    /** Pull every worker's current state (history + sampled `extra`), ordered by
+     *  ladder position.  `extras[c]` is `undefined` when that rung carries no
+     *  sampled param state. */
+    async getStates(): Promise<{ histories: History[]; extras: (Map<string, StateSlot> | undefined)[] }> {
         if (this.poolError) throw this.poolError;
-        const states: History[] = new Array(this.N);
+        const histories: History[] = new Array(this.N);
+        const extras: (Map<string, StateSlot> | undefined)[] = new Array(this.N).fill(undefined);
         await Promise.all(this.workers.map(async (_, w) => {
             const reply = await this.send(w, (seq) => ({ cmd: 'getState', seq }));
             if (reply.type !== 'state') throw new Error(`getStates: unexpected reply ${reply.type}`);
-            states[this.labelOfWorker[w]] = cigarTreeToHistory(
-                reply.historyCigar as Record<string, any>, this.alphabet);
+            const pos = this.labelOfWorker[w];
+            histories[pos] = cigarTreeToHistory(reply.historyCigar as Record<string, any>, this.alphabet);
+            extras[pos] = reply.extraSnap ? deserializeExtra(reply.extraSnap) : undefined;
         }));
-        return states;
+        return { histories, extras };
     }
 
     async shutdown(): Promise<void> {

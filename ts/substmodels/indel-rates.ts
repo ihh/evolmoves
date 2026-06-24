@@ -63,14 +63,38 @@ const logit = (x: Real): Real => Math.log(x / (1 - x));
 const expit = (y: Real): Real => 1 / (1 + Math.exp(-y));
 const clampSigma = (s: Real): Real => Math.min(5, Math.max(1e-3, s));
 
+/** One scalar Metropolis slide on the `[λ,μ,r]` slot along a decorrelated axis.
+ *  A CLASS so the adaptive slide width `sigma` is an explicit instance field, not
+ *  state hidden in a closure (doc/plans/worker-term-serialization.md Phase 2).  The
+ *  per-axis math is a pure `step` strategy; propose/adapt are byte-identical to the
+ *  prior closure form (one `sampleNormal(rng)` draw per propose; `adapt` retunes
+ *  `sigma` toward the 0.44 scalar-slide acceptance target). */
+class IndelSlideOperator implements Operator {
+    readonly constraints = { preserves: [] };
+    constructor(
+        readonly name: string,
+        readonly weight: Real,
+        private sigma: Real,
+        private readonly step: (cur: [Real, Real, Real], z: Real, sigma: Real) => { next: [Real, Real, Real]; logHR: Real },
+    ) {}
+    propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
+        const slot = state.extra.get(SLOT);
+        if (!slot) throw new Error(`indelRatesPrior: '${SLOT}' slot not in state.extra`);
+        const v = slot.value as Real[];
+        const { next, logHR } = this.step([v[0], v[1], v[2]], sampleNormal(rng), this.sigma);
+        const extra = new Map(state.extra);
+        extra.set(SLOT, { kind: 'RealArray', value: next });
+        return { proposed: { history: state.history, extra }, logHR };
+    }
+    adapt(a: { acceptanceRate: number }): void {
+        this.sigma = clampSigma(this.sigma * Math.exp(a.acceptanceRate - 0.44));
+    }
+}
+
 /** Build the indel-parameter resampling `LogTargetTerm`. */
 export function indelRatesPrior(opts: IndelRatesPriorOpts = {}): LogTargetTerm {
     const h = opts.lambdaPriorRate ?? 1;
     if (!(h > 0)) throw new Error(`indelRatesPrior: lambdaPriorRate must be > 0, got ${h}`);
-    // Mutable slide widths (burn-in `adapt` tunes them toward ~0.44 acceptance).
-    let sigKappa = opts.kappaSigma ?? 0.3;
-    let sigRate = opts.rateSigma ?? 0.3;
-    let sigR = opts.rSigma ?? 0.3;
     const wKappa = opts.kappaWeight ?? 1;
     const wRate = opts.rateWeight ?? 1;
     const wR = opts.rWeight ?? 1;
@@ -88,67 +112,27 @@ export function indelRatesPrior(opts: IndelRatesPriorOpts = {}): LogTargetTerm {
         return Math.log(h) - h * lam + Math.log(lam) - 2 * Math.log(mu) - logKNorm;
     };
 
-    const read = (state: ChainState): [Real, Real, Real] => {
-        const slot = state.extra.get(SLOT);
-        if (!slot) throw new Error(`indelRatesPrior: '${SLOT}' slot not in state.extra`);
-        const v = slot.value as Real[];
-        return [v[0], v[1], v[2]];
-    };
-    const patch = (state: ChainState, v: Real[]): ChainState => {
-        const extra = new Map(state.extra);
-        extra.set(SLOT, { kind: 'RealArray', value: v });
-        return { history: state.history, extra };
-    };
-
-    // κ-move: resample κ = λ/μ holding μ (slides λ).  logit-Gaussian; Jacobian
-    // κ'(1−κ')/[κ(1−κ)] (the logit-transform proposal density ratio in λ).
-    const kappaOp: Operator = {
-        name: 'indelKappaSlide',
-        constraints: { preserves: [] },
-        weight: wKappa,
-        propose: (state, rng) => {
-            const [lam, mu, r] = read(state);
+    // Three scalar slides, each a class instance whose adaptive width is an explicit
+    // field (not a closure `let`).  The per-axis math is the pure `step` strategy.
+    // κ-move: resample κ=λ/μ holding μ (slides λ).  logit-Gaussian; Jacobian κ'(1−κ')/[κ(1−κ)].
+    const kappaOp = new IndelSlideOperator('indelKappaSlide', wKappa, opts.kappaSigma ?? 0.3,
+        ([lam, mu, r], z, sigma) => {
             const kappa = lam / mu;
-            const kappaN = expit(logit(kappa) + sigKappa * sampleNormal(rng));
-            return {
-                proposed: patch(state, [kappaN * mu, mu, r]),
-                logHR: Math.log((kappaN * (1 - kappaN)) / (kappa * (1 - kappa))),
-            };
-        },
-        adapt: (a) => { sigKappa = clampSigma(sigKappa * Math.exp(a.acceptanceRate - 0.44)); },
-    };
-
-    // rate-move: scale λ,μ by s = e^{σ·z} (κ preserved).  2-param scaling ⇒ s².
-    const rateOp: Operator = {
-        name: 'indelRateScale',
-        constraints: { preserves: [] },
-        weight: wRate,
-        propose: (state, rng) => {
-            const [lam, mu, r] = read(state);
-            const s = Math.exp(sigRate * sampleNormal(rng));
-            return {
-                proposed: patch(state, [lam * s, mu * s, r]),
-                logHR: 2 * Math.log(s),
-            };
-        },
-        adapt: (a) => { sigRate = clampSigma(sigRate * Math.exp(a.acceptanceRate - 0.44)); },
-    };
-
+            const kappaN = expit(logit(kappa) + sigma * z);
+            return { next: [kappaN * mu, mu, r], logHR: Math.log((kappaN * (1 - kappaN)) / (kappa * (1 - kappa))) };
+        });
+    // rate-move: scale λ,μ by s=e^{σ·z} (κ preserved).  2-param scaling ⇒ s².
+    const rateOp = new IndelSlideOperator('indelRateScale', wRate, opts.rateSigma ?? 0.3,
+        ([lam, mu, r], z, sigma) => {
+            const s = Math.exp(sigma * z);
+            return { next: [lam * s, mu * s, r], logHR: 2 * Math.log(s) };
+        });
     // r-move: resample r.  logit-Gaussian; Jacobian r'(1−r')/[r(1−r)].
-    const rOp: Operator = {
-        name: 'indelRSlide',
-        constraints: { preserves: [] },
-        weight: wR,
-        propose: (state, rng) => {
-            const [lam, mu, r] = read(state);
-            const rN = expit(logit(r) + sigR * sampleNormal(rng));
-            return {
-                proposed: patch(state, [lam, mu, rN]),
-                logHR: Math.log((rN * (1 - rN)) / (r * (1 - r))),
-            };
-        },
-        adapt: (a) => { sigR = clampSigma(sigR * Math.exp(a.acceptanceRate - 0.44)); },
-    };
+    const rOp = new IndelSlideOperator('indelRSlide', wR, opts.rSigma ?? 0.3,
+        ([lam, mu, r], z, sigma) => {
+            const rN = expit(logit(r) + sigma * z);
+            return { next: [lam, mu, rN], logHR: Math.log((rN * (1 - rN)) / (r * (1 - r))) };
+        });
 
     return {
         name: 'indelRatesPrior',

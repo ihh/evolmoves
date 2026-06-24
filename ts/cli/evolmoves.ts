@@ -23,6 +23,7 @@ import { DenseRateMatrix, denseRateMatrixFromJSON, blockyRateMatrixFromJSON } fr
 import { MCMCMoveWeights } from '../mcmc-runner';
 import { runMCMC, MCMCConfig, buildTargetConfig } from '../mcmc-runner';
 import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../replica-mcmc';
+import { LogTargetTermSpec } from '../term-codec';
 import { runMultiChainMCMC } from '../multichain-mcmc';
 import { makeTKFLogLikelihood } from '../mcmc';
 import { GetTreeNodes, parseBranch, BranchKey } from '../tree';
@@ -380,12 +381,13 @@ program.command('mcmc', { isDefault: true })
     .option('--ess-metric <metric>', 'For the --target-ess single-chain stop: "alignment" (alignment-trace ESS), "topology" (RF-distance tree-trace ESS — the right signal when the goal is sampling TREES, since alignment ESS saturates first), "mixed" (min of the two over whichever actually varies — robust when one is frozen: a strong-mode topology or an ungapped alignment), or "logL". Default alignment.', 'alignment')
     .option('--diagnostic-interval <samples>', 'Cadence (in recorded samples per chain) of live diagnostics + the convergence check in --auto mode', '50')
     // Replica exchange (parallel tempering) — better mixing on rugged alignment/topology posteriors
-    .option('--replica', 'Use replica exchange: run a temperature ladder with periodic swaps; the cold (T=1) chain is the posterior trace. Runs the full -n / --max-seconds budget (no ESS auto-stop). Rungs run concurrently across worker threads when no priorTerms are set.')
+    .option('--replica', 'Use replica exchange: run a temperature ladder with periodic swaps; the cold (T=1) chain is the posterior trace. Pass --target-ess to auto-stop once the cold chain reaches that ESS (per --ess-metric, checked after each swap block); otherwise runs the full -n / --max-seconds budget. Rungs run concurrently across worker threads when no priorTerms are set.')
     .option('--rungs <K>', 'Replica exchange: number of temperature rungs (cold T=1 .. hot)', '4')
     .option('--hot-temp <T>', 'Replica exchange: hottest-rung temperature; ladder is geometric from 1 to T', '4')
     .option('--swap-interval <n>', 'Replica exchange: MCMC iterations between adjacent-pair swap attempts', '10')
     .option('--rung-concurrency <n>', 'Replica exchange: rungs to run concurrently across worker threads (default 1 = serial; >1 needs the tsx loader and no priorTerms)', '1')
     .option('--adapt-ladder', 'Replica exchange: adaptively re-space the interior temperatures during the run to equalise adjacent-pair swap acceptance (endpoints T=1 and the hot rung stay fixed; serial rungs only). The cold-chain samples stay valid throughout.')
+    .option('--indel-temper-fraction <f>', 'Replica exchange: temper the indel/length likelihood by only this fraction of the substitution tempering — hot-rung indel temperature is 1+(T-1)·f. f=1 (default) tempers indels fully (can cause hot-rung length runaway on protein); f=0 tempers substitution only (recommended for hard protein families); ~0.3 is a good moderate value. The cold (T=1) rung is unaffected, so the posterior is unchanged.', '1')
 
     // Input tolerance
     .option('--strict-input', 'Reject sequences containing unknown characters instead of decoding them as wildcards. Default (lenient): uppercase, decode IUPAC degenerate codes (R/Y/N, B/Z/X) to multi-one-hot wildcards, and map any unrecognized character to a full wildcard.')
@@ -632,6 +634,12 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // Stage 2B's term-operator scheduling picks up the corresponding
         // operators alongside the built-in moves.
         const priorTerms: any[] = [];
+        // Phase 1 (doc/plans/worker-term-serialization.md): plain-data specs parallel
+        // to `priorTerms`, built from the SAME opts object so the two never drift.
+        // They let the replica ladder run parameter sampling on the CONCURRENT path
+        // (the worker rebuilds the live terms via buildTerm).  Time-tree terms have
+        // no spec — but Mode-2 is single-chain only, so they never need one.
+        const priorTermSpecs: LogTargetTermSpec[] = [];
         if (opts.gtr) {
             // GTR substitution sampling = the data-informed Holmes-Rubin block-Gibbs
             // moves (\secref{subparamgibbs}).  SEED exch/freq from the model's
@@ -642,29 +650,30 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const { gtrBlockGibbsPrior } = await import('../substmodels/gtr-blockgibbs');
             const { gtrParamsFromRateMatrix } = await import('../substmodels/gtr');
             const exchW = parseFloat(opts.weightGtrExch);
-            priorTerms.push(gtrBlockGibbsPrior(params, {
+            const gtrOpts = {
                 init: gtrParamsFromRateMatrix(params.sub),
                 blockSize: parseInt(opts.gtrBlockSize, 10),
                 exchWeight: exchW,
                 freqWeight: parseFloat(opts.weightGtrFreq),
                 normalize: opts.gtrNormalize !== false,
-            }));
+            };
+            priorTerms.push(gtrBlockGibbsPrior(params, gtrOpts));
+            priorTermSpecs.push({ type: 'gtrBlockGibbs', opts: gtrOpts });
             if (!quiet) process.stderr.write(`Registered GTR substitution prior (Holmes-Rubin block-Gibbs \\secref{subparamgibbs}; seeded from model, freq weight ${opts.weightGtrFreq}, exch weight ${exchW}${exchW > 0 ? `, block size ${opts.gtrBlockSize}` : ' (exch fixed)'}${opts.gtrNormalize !== false ? ', unit-rate normalized' : ', UN-normalized (--no-gtr-normalize)'}).\n`);
         }
         if (opts.gamma) {
             const K = parseInt(opts.gamma, 10);
             const { gammaIidRateMixture } = await import('../substmodels/gamma');
-            priorTerms.push(gammaIidRateMixture({
-                K,
-                alphaOpWeight: parseFloat(opts.weightGammaAlpha),
-            }));
+            const gammaOpts = { K, alphaOpWeight: parseFloat(opts.weightGammaAlpha) };
+            priorTerms.push(gammaIidRateMixture(gammaOpts));
+            priorTermSpecs.push({ type: 'gammaIidRateMixture', opts: gammaOpts });
             if (!quiet) process.stderr.write(`Registered +Γ IID rate mixture (K=${K} categories).\n`);
         }
         if (opts.invariable) {
             const { invariableSitesPrior } = await import('../substmodels/invariable');
-            priorTerms.push(invariableSitesPrior({
-                pInvOpWeight: parseFloat(opts.weightInvariablePinv),
-            }));
+            const invOpts = { pInvOpWeight: parseFloat(opts.weightInvariablePinv) };
+            priorTerms.push(invariableSitesPrior(invOpts));
+            priorTermSpecs.push({ type: 'invariableSites', opts: invOpts });
             if (!quiet) process.stderr.write(`Registered +I invariable-sites class.\n`);
         }
         if (opts.sampleIndel) {
@@ -674,13 +683,15 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 process.stderr.write(`Error: --indel-rate-prior-mean must be > 0\n`);
                 process.exit(1);
             }
-            priorTerms.push(indelRatesPrior({
+            const indelOpts = {
                 lambdaPriorRate: 1 / priorMean,
                 init: { lambda: params.indel.lambda, mu: params.indel.mu, r: params.indel.r },
                 kappaWeight: parseFloat(opts.weightIndelKappa),
                 rateWeight: parseFloat(opts.weightIndelRate),
                 rWeight: parseFloat(opts.weightIndelR),
-            }));
+            };
+            priorTerms.push(indelRatesPrior(indelOpts));
+            priorTermSpecs.push({ type: 'indelRates', opts: indelOpts });
             if (!quiet) process.stderr.write(`Registered indel-parameter resampling (λ,μ,r); Exp(λ) prior mean ${priorMean.toFixed(4)}.\n`);
         }
         if (opts.blPriorRate !== undefined) {
@@ -691,6 +702,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             }
             const { exponentialBranchLengthPrior } = await import('../priors');
             priorTerms.push(exponentialBranchLengthPrior(rate));
+            priorTermSpecs.push({ type: 'exponentialBranchLength', rate });
             if (!quiet) process.stderr.write(`Registered Exp(${rate}) per-branch length prior.\n`);
         }
         if (opts.tabulateTimeGrid) {
@@ -703,7 +715,9 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const ratio = parseFloat(parts[1]);
             const K = parseInt(parts[2], 10);
             const { tabulatedLikelihoodApproximator } = await import('../substmodels/tabulated-likelihood');
-            priorTerms.push(tabulatedLikelihoodApproximator({ cMin, ratio, K, mode: 'piecewise-constant' }));
+            const tabOpts = { cMin, ratio, K, mode: 'piecewise-constant' as const };
+            priorTerms.push(tabulatedLikelihoodApproximator(tabOpts));
+            priorTermSpecs.push({ type: 'tabulatedLikelihood', opts: tabOpts });
             if (!quiet) process.stderr.write(`Registered F5.10 tabulated likelihood (cMin=${cMin}, ratio=${ratio}, K=${K} grid points, piecewise-constant).\n`);
         }
 
@@ -890,29 +904,56 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // adaptLadder + adaptMoveWeights both need serial rungs (the worker
             // pool bakes per-position temps + one fixed move-mix and relabels on
             // swap, so neither per-position adaptation can ride along).
-            const rc = (adaptLadder || adaptMoveWeights) ? 1 : (priorTerms.length > 0 || finalTarget ? 1 : rcReq);
+            // Phase 1 (doc/plans/worker-term-serialization.md): priorTerms now run on
+            // the CONCURRENT path IF every term carries a matching spec (the worker
+            // rebuilds them).  finalTarget is still serial-only (Phase 3); adaptLadder
+            // / adaptMoveWeights need serial (per-position state can't ride the pool).
+            const specsComplete = priorTerms.length > 0 && priorTermSpecs.length === priorTerms.length;
+            const rc = (adaptLadder || adaptMoveWeights) ? 1
+                : finalTarget ? 1
+                : (priorTerms.length > 0 && !specsComplete) ? 1
+                : rcReq;
             if (!quiet) {
                 const forcedSerialReason = adaptLadder ? 'adaptLadder'
                     : adaptMoveWeights ? 'adaptWeights'
-                    : priorTerms.length > 0 ? 'priorTerms set'
-                    : finalTarget ? 'finalTarget set' : '';
+                    : finalTarget ? 'finalTarget set'
+                    : (priorTerms.length > 0 && !specsComplete) ? 'priorTerms without specs'
+                    : '';
                 process.stderr.write(
                     `Replica exchange: ${K} rungs, ladder [${ladder.map(t => t.toFixed(2)).join(', ')}], ` +
                     `swap every ${swapInterval} iters, rungConcurrency=${rc}` +
                     `${rc === 1 && rcReq > 1 && forcedSerialReason ? ` (forced serial — ${forcedSerialReason})` : ''}` +
                     `${adaptLadder ? ', adaptive spacing ON' : ''}` +
                     `${adaptMoveWeights ? ', adaptive weights ON (per rung, per swap-block)' : ''}\n`);
-                if (targetESS !== undefined) process.stderr.write('Note: --replica runs the full budget; --target-ess auto-stop is ignored.\n');
+                if (targetESS !== undefined) process.stderr.write(
+                    `Replica ESS auto-stop: stop when the cold (T=1) chain reaches ESS(${essMetric})=${targetESS} ` +
+                    `(checked after each swap block; still capped by -n / --max-seconds)\n`);
             }
             const replicaConfig: ReplicaMCMCAsyncConfig = {
                 seed, numIterations: iterations, params, moveWeights,
                 subtreeExpansionProb: expansionProb, bandWidth, thinning, burnIn,
                 logScaleBound: scaleBound, forwardMemoryBudget, maxWallClockSeconds: maxSeconds,
                 priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
+                priorTermSpecs: specsComplete ? priorTermSpecs : undefined,
                 finalTarget,
                 temperatures: ladder, swapInterval, rungConcurrency: rc, alphabet: ext.alphabet,
                 adaptLadder,
+                indelTemperFraction: (() => { const f = parseFloat(opts.indelTemperFraction); return Number.isFinite(f) ? Math.max(0, Math.min(1, f)) : 1; })(),
                 adaptMoveWeights, moveWeightAdaptGain,
+                // #175 — hands-free cold-chain ESS auto-stop (no-op unless --target-ess set).
+                targetESS,
+                essMetric: targetESS !== undefined ? essMetric : undefined,
+                essCheckIntervalSamples: targetESS !== undefined ? diagnosticInterval : undefined,
+                onColdEss: targetESS !== undefined && !quiet ? (s) => {
+                    const tgt = s.essMetric === 'alignment' ? s.essAlignment
+                        : s.essMetric === 'topology' ? s.essTopology
+                            : s.essMetric === 'mixed' ? Math.min(s.essAlignment, s.essTopology) : s.essLL;
+                    process.stderr.write(
+                        `  [replica] iter ${s.iter}  cold ESS(${s.essMetric})=` +
+                        `${Number.isFinite(tgt) ? tgt.toFixed(0) : 'n/a'} ` +
+                        `(${s.postBurnIn}/${s.samples} post-burn-in, R̂=${Number.isFinite(s.rHatLL) ? s.rHatLL.toFixed(3) : 'n/a'})` +
+                        `  target ${targetESS}\n`);
+                } : undefined,
             };
             const rr = await runReplicaMCMC(initialHistory, replicaConfig);
             const cold = rr.coldResult;
@@ -920,7 +961,11 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // the single-chain path uses, so the report block below prints it.
             result = { ...cold, finalHistory: rr.finalHistories[0],
                 finalMoveWeights: rr.finalMoveWeights,
-                stoppedReason: cold.wallClockHit ? 'wallClock' : 'maxIter' } as any;
+                stoppedReason: rr.coldEssStopped ? 'targetESS'
+                    : cold.wallClockHit ? 'wallClock' : 'maxIter' } as any;
+            if (!quiet && rr.coldEssStopped) process.stderr.write(
+                `Replica: stopped early — cold chain reached target ESS(${essMetric})=${targetESS} ` +
+                `at iteration ${cold.logLikelihoodThinned.length * thinning}\n`);
             if (!quiet) {
                 const sw = rr.swapStats.map(s => `${s.i}↔${s.i + 1}:${s.proposed ? (100 * s.accepted / s.proposed).toFixed(0) : '0'}%`).join('  ');
                 process.stderr.write(`Swap acceptance (adjacent pairs): ${sw}\n`);
@@ -1107,7 +1152,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // Term-operator acceptance (the parameter-resampling moves — GTR
             // exch/freq log-Gaussian, indel κ/rate/r, +Γ α, +I p_inv) — surfaced so
             // their rates are visible (e.g. to watch/tune the GTR move acceptance).
-            for (const [opKey, st] of result.termOpAcceptanceCounts) {
+            for (const [opKey, st] of (result.termOpAcceptanceCounts ?? new Map())) {
                 if (st.proposed === 0) continue;
                 const rate = (100 * st.accepted / st.proposed).toFixed(1);
                 process.stderr.write(

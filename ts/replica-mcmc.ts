@@ -20,7 +20,7 @@ import * as fs from 'fs';
 import { Integer, Real } from './mathutil';
 import { History } from './history';
 import { TKF92Params, tkf92ParamsFromState } from './tkf';
-import { StateSlot } from './priors';
+import { StateSlot, serializeExtra, deserializeExtra } from './priors';
 import { makeTargetLogLikelihoodComponents } from './mcmc';
 import type { PluggableFinalTarget } from './mcmc';
 import { GpuPolicy } from './gpu-policy';
@@ -30,6 +30,8 @@ import {
 import { seededRNG, withCallCount } from './rng';
 import { Alphabet } from './sequence';
 import { historyToCigarTree, cigarTreeToHistory } from './cigartree';
+import { traceStopESS, ESSMetric } from './diagnostics';
+import { LogTargetTermSpec } from './term-codec';
 
 export interface ReplicaMCMCAsyncConfig {
     seed: number;
@@ -42,6 +44,14 @@ export interface ReplicaMCMCAsyncConfig {
     burnIn?: Integer;
     logScaleBound?: number;
     priorTerms?: MCMCConfig['priorTerms'];
+    /** Phase 1 (doc/plans/worker-term-serialization.md): plain-data specs for the
+     *  `priorTerms`, parallel to that array.  REQUIRED to run priorTerms on the
+     *  concurrent path (`rungConcurrency > 1`) — the live terms are function-valued
+     *  and cannot cross the worker boundary, so each worker rebuilds them from these
+     *  specs via `buildTerm`.  The serial path ignores them (it uses the live
+     *  `priorTerms`).  Build them from the SAME source as `priorTerms` (ideally
+     *  `priorTerms = specs.map(buildTerm)`) so the two never drift. */
+    priorTermSpecs?: LogTargetTermSpec[];
     /** #145B/#147 — pluggable final-target likelihood.  Forwarded to every rung
      *  (each rung's `runMCMC` folds it into its term list) AND consulted by the
      *  swap criterion, so the untempered swap energies are evaluated against the
@@ -104,6 +114,35 @@ export interface ReplicaMCMCAsyncConfig {
     temperatures: Real[] | { sub: Real[]; indel: Real[] };
     /** Iterations between swap attempts.  Should divide `numIterations`. */
     swapInterval: Integer;
+    /** #175 — hands-free ESS auto-stop on the COLD (T=1) chain.  When set, the
+     *  runner checks the cold rung's accumulated thinned trace after each swap
+     *  block and stops once the post-burn-in ESS (per `essMetric`) reaches this
+     *  target, still upper-bounded by `numIterations` / `maxWallClockSeconds`.
+     *  DB-NEUTRAL: a stopping rule on the cold rung, whose target is always T=1,
+     *  so the posterior samples are unaffected (the cold-chain diminishing-
+     *  adaptation argument that licenses adaptLadder/adaptMoveWeights applies — the
+     *  stop reads the trace, it does not steer it).  Works on BOTH the serial and
+     *  parallel-rung paths (the cold chain's thinned logL + histories are
+     *  accumulated on both).  Absent ⇒ run the full budget (legacy). */
+    targetESS?: number;
+    /** Which cold-chain trace the `targetESS` stop tracks (default 'logL').  For
+     *  MSA-consensus work pass 'alignment' (alignment-trace ESS of the cold rung's
+     *  histories — the signal that saturates the consensus). */
+    essMetric?: ESSMetric;
+    /** Minimum cold-chain thinned samples before the first ESS check (default 50). */
+    essMinSamples?: Integer;
+    /** Re-check the cold-chain ESS at most once per this many NEW cold thinned
+     *  samples (default 50) — bounds the cost of the alignment/topology trace-ESS
+     *  estimate on long runs (the check is otherwise once per swap block). */
+    essCheckIntervalSamples?: Integer;
+    /** Optional live cold-chain ESS diagnostic callback (mirrors the single-chain
+     *  runner's `onDiagnostic`); fired at each ESS check with the cold rung's
+     *  current ESS estimates. */
+    onColdEss?: (info: {
+        iter: number; samples: number; postBurnIn: number; burnIn: number;
+        essLL: number; essAlignment: number; essTopology: number;
+        essMetric: ESSMetric; rHatLL: number;
+    }) => void;
     /** #76 — MODERATE indel tempering.  When a model-wide `Real[]` ladder is
      *  used (T_sub = T_indel = T), set `T_indel = 1 + (T − 1)·indelTemperFraction`
      *  so the indel/length likelihood is tempered LESS than substitution.  This
@@ -159,6 +198,9 @@ export interface ReplicaMCMCAsyncConfig {
     resumeIter?: Integer;
     resumeSwapRngCallCount?: number;
     resumeChainHistories?: History[];
+    /** Phase 3: per-chain sampled `extra` to resume (parallel to
+     *  `resumeChainHistories`); `undefined` entries draw fresh via `sampleInitial`. */
+    resumeChainExtras?: (Map<string, StateSlot> | undefined)[];
     resumeAccumulatedResults?: AccumulatedAsyncResult[];
     resumeSwapStats?: ReplicaSwapStats[];
 }
@@ -175,6 +217,13 @@ export interface AccumulatedAsyncResult {
     logPriorThinned: Real[];
     lengthCapRejections: Integer;
     wallClockHit: boolean;
+    /** Per-term-operator acceptance, keyed `${termName}.${opName}` (e.g.
+     *  `gtr.freqBlockGibbs`, `indel-rates.kappaSlide`).  Accumulated across blocks
+     *  from each rung's `MCMCResult.termOpAcceptanceCounts`, so the cold rung's
+     *  parameter-resampling move acceptance is reportable on the replica path (the
+     *  aggregate `acceptanceCounts.termOperator` only carries the lumped total).
+     *  Empty when no term operators ran (the parallel-rung path has none). */
+    termOpAcceptanceCounts: Map<string, { accepted: number; proposed: number }>;
 }
 
 export interface ReplicaSwapStats {
@@ -220,11 +269,20 @@ export interface ReplicaMCMCAsyncResult {
      *  was on; the cold rung is what the posterior trace samples, so this is
      *  the mix to report / reuse.  `undefined` when auto-weighting was off. */
     finalMoveWeights?: Map<MoveType, number>;
+    /** #175 — true iff the run stopped early because the cold (T=1) chain reached
+     *  `config.targetESS` (vs exhausting `numIterations` or hitting the wall-clock
+     *  cap).  `false`/absent when `targetESS` was unset or never reached. */
+    coldEssStopped?: boolean;
 }
 
 interface ReplicaMCMCAsyncSnapshot {
     iter: number;
     chainHistoriesCigar: Record<string, unknown>[];
+    /** Phase 3 (doc/plans/worker-term-serialization.md): per-chain serialized
+     *  sampled `extra` (param slots), parallel to `chainHistoriesCigar`; `null`
+     *  when that chain carries no sampled state.  Absent in pre-Phase-3 snapshots
+     *  (resume then re-draws via `sampleInitial`, the old behaviour). */
+    chainExtrasSnap?: (Record<string, { kind: string; value: unknown }> | null)[];
     accumulatedResults: {
         acceptanceCounts: MCMCResult['acceptanceCounts'];
         logHRs: Real[];
@@ -272,6 +330,7 @@ function makeEmptyAccumulated(): AccumulatedAsyncResult {
         logPriorThinned: [],
         lengthCapRejections: 0,
         wallClockHit: false,
+        termOpAcceptanceCounts: new Map(),
     };
 }
 
@@ -291,7 +350,7 @@ function appendAcceptance(
 export type AppendableResult = Pick<MCMCResult,
     'acceptanceCounts' | 'logHRs' | 'logLikelihoods' | 'logPriors'
     | 'sampledHistories' | 'logLikelihoodThinned' | 'logPriorThinned'
-    | 'lengthCapRejections' | 'wallClockHit'>;
+    | 'lengthCapRejections' | 'wallClockHit' | 'termOpAcceptanceCounts'>;
 
 function appendResult(dst: AccumulatedAsyncResult, src: AppendableResult): void {
     appendAcceptance(dst.acceptanceCounts, src.acceptanceCounts);
@@ -303,6 +362,14 @@ function appendResult(dst: AccumulatedAsyncResult, src: AppendableResult): void 
     dst.logPriorThinned.push(...src.logPriorThinned);
     dst.lengthCapRejections += src.lengthCapRejections;
     dst.wallClockHit = dst.wallClockHit || src.wallClockHit;
+    // Merge per-term-operator counts (the parameter-resampling move acceptance).
+    if (src.termOpAcceptanceCounts) {
+        for (const [k, st] of src.termOpAcceptanceCounts) {
+            const cur = dst.termOpAcceptanceCounts.get(k) ?? { accepted: 0, proposed: 0 };
+            cur.accepted += st.accepted; cur.proposed += st.proposed;
+            dst.termOpAcceptanceCounts.set(k, cur);
+        }
+    }
 }
 
 function resolveTemperatures(t: Real[] | { sub: Real[]; indel: Real[] }): { sub: Real[]; indel: Real[] } {
@@ -314,6 +381,7 @@ function writeReplicaSnapshotAsync(
     snapshotPath: string,
     iter: number,
     chainHistories: History[],
+    chainExtras: (Map<string, StateSlot> | undefined)[],
     accumulated: AccumulatedAsyncResult[],
     swapStats: ReplicaSwapStats[],
     swapRngCallCount: number,
@@ -322,6 +390,7 @@ function writeReplicaSnapshotAsync(
     const snapshot: ReplicaMCMCAsyncSnapshot = {
         iter,
         chainHistoriesCigar: chainHistories.map(h => historyToCigarTree(h, undefined, alphabet)),
+        chainExtrasSnap: chainExtras.map(e => (e ? serializeExtra(e) : null)),
         accumulatedResults: accumulated.map(a => ({
             acceptanceCounts: a.acceptanceCounts,
             logHRs: a.logHRs,
@@ -484,7 +553,9 @@ export async function runReplicaMCMC(
     // #160: per-rung sampled `extra` (term/owned-state slots), parallel to
     // chainHistories.  `undefined` ⇒ the rung's next block draws its initial state
     // (first block, or no sampled state).  Swapped alongside histories on accept.
-    const chainExtras: (Map<string, StateSlot> | undefined)[] = new Array(N).fill(undefined);
+    const chainExtras: (Map<string, StateSlot> | undefined)[] = config.resumeChainExtras
+        ? config.resumeChainExtras.map(e => (e ? new Map(e) : undefined))
+        : new Array(N).fill(undefined);
     const accumulated: AccumulatedAsyncResult[] = config.resumeAccumulatedResults
         ? config.resumeAccumulatedResults.map(a => ({
             ...a,
@@ -495,6 +566,7 @@ export async function runReplicaMCMC(
             logLikelihoodThinned: [...a.logLikelihoodThinned],
             logPriorThinned: [...a.logPriorThinned],
             acceptanceCounts: { ...a.acceptanceCounts },
+            termOpAcceptanceCounts: new Map(a.termOpAcceptanceCounts ?? []),
         }))
         : new Array(N).fill(null).map(() => makeEmptyAccumulated());
     const swapStats: ReplicaSwapStats[] = config.resumeSwapStats
@@ -546,10 +618,18 @@ export async function runReplicaMCMC(
                 'runReplicaMCMC: rungConcurrency > 1 requires `alphabet` '
                 + '(workers transport state via cigar encoding)');
         }
-        if (config.priorTerms && config.priorTerms.length > 0) {
+        // Phase 1 (doc/plans/worker-term-serialization.md): parameter-sampling
+        // prior terms ARE supported on the parallel path now — but the live terms
+        // are function-valued, so the caller must supply matching plain-data
+        // `priorTermSpecs` (the worker rebuilds the terms via `buildTerm`).  Without
+        // specs we cannot transport the terms; refuse loudly rather than silently
+        // dropping them (which would change the target).
+        if (config.priorTerms && config.priorTerms.length > 0
+            && !(config.priorTermSpecs && config.priorTermSpecs.length > 0)) {
             throw new Error(
-                'runReplicaMCMC: rungConcurrency > 1 does not support priorTerms yet '
-                + '(function-valued config cannot cross the worker boundary)');
+                'runReplicaMCMC: rungConcurrency > 1 with priorTerms requires `priorTermSpecs` '
+                + '(plain-data term specs the worker rebuilds via buildTerm) — '
+                + 'supply them, or run with rungConcurrency=1');
         }
         if (config.finalTarget) {
             throw new Error(
@@ -581,6 +661,7 @@ export async function runReplicaMCMC(
             Tsub, Tind,
             blockConfig: {
                 paramsSpec: serializeTKF92Params(config.params),
+                termSpecs: config.priorTermSpecs,
                 moveWeights: config.moveWeights,
                 subtreeExpansionProb: config.subtreeExpansionProb,
                 bandWidth: config.bandWidth,
@@ -632,6 +713,10 @@ export async function runReplicaMCMC(
     const winProp = new Array(Math.max(0, N - 1)).fill(0); // windowed swap proposals per pair
     let blocksSinceAdapt = 0, ladderAdaptCount = 0;
     let recentSwapRates: Real[] = [];   // per-pair acceptance over the most recent adapt window
+
+    // #175 — cold-chain ESS auto-stop bookkeeping (no-op unless config.targetESS set).
+    let lastColdEssCheck = 0;   // cold thinned-sample count at the previous ESS check
+    let coldEssStopped = false;
 
     let totalIterDone = config.resumeIter ?? 0;
     try {
@@ -754,13 +839,47 @@ export async function runReplicaMCMC(
             }
         }
 
+        // #175 — hands-free ESS auto-stop on the COLD (T=1) chain.  Checked after
+        // each swap block on a coarse cold-sample cadence; the cold rung's target
+        // is always T=1, so stopping once its post-burn-in ESS reaches the goal
+        // yields a valid posterior sample (DB-neutral — the stop reads the cold
+        // trace, it does not steer it).  Still bounded by numIterations /
+        // maxWallClockSeconds.  `accumulated[0]` is the T=1 position's trace on
+        // both the serial and parallel-rung paths.
+        if (config.targetESS !== undefined) {
+            const cold = accumulated[0];
+            const coldN = cold.logLikelihoodThinned.length;
+            const minN = config.essMinSamples ?? 50;
+            const cadence = config.essCheckIntervalSamples ?? 50;
+            if (coldN >= minN && coldN - lastColdEssCheck >= cadence) {
+                lastColdEssCheck = coldN;
+                const metric = config.essMetric ?? 'logL';
+                const ess = traceStopESS(
+                    cold.logLikelihoodThinned, cold.sampledHistories, metric,
+                    { maxLag: 200, alsoComputeAlignment: !!config.onColdEss },
+                );
+                if (config.onColdEss) {
+                    config.onColdEss({
+                        iter: totalIterDone, samples: coldN, postBurnIn: ess.postBurnIn,
+                        burnIn: ess.burnIn, essLL: ess.essLL, essAlignment: ess.essAlignment,
+                        essTopology: ess.essTopology, essMetric: metric, rHatLL: ess.rHatLL,
+                    });
+                }
+                if (Number.isFinite(ess.essTarget) && ess.essTarget >= config.targetESS) {
+                    coldEssStopped = true;
+                    break;
+                }
+            }
+        }
+
         // Periodic snapshot.
         if (config.snapshotPath && config.snapshotInterval
             && totalIterDone % config.snapshotInterval === 0
             && totalIterDone < config.numIterations) {
-            const snapStates = pool ? await pool.getStates() : chainHistories;
+            let snapStates = chainHistories, snapExtras = chainExtras;
+            if (pool) { const s = await pool.getStates(); snapStates = s.histories; snapExtras = s.extras; }
             writeReplicaSnapshotAsync(
-                config.snapshotPath, totalIterDone, snapStates,
+                config.snapshotPath, totalIterDone, snapStates, snapExtras,
                 accumulated, swapStats, swapRng.getCallCount(), config.alphabet!,
             );
         }
@@ -776,10 +895,13 @@ export async function runReplicaMCMC(
         }
     }
 
-    // Pull final per-position states out of the workers for the result.
+    // Pull final per-position states (history + sampled extra) out of the workers.
     if (pool) {
         const finalStates = await pool.getStates();
-        for (let c = 0; c < N; c++) chainHistories[c] = finalStates[c];
+        for (let c = 0; c < N; c++) {
+            chainHistories[c] = finalStates.histories[c];
+            chainExtras[c] = finalStates.extras[c];   // Phase 1: report final param draws
+        }
     }
     } finally {
         if (pool) await pool.shutdown();
@@ -821,6 +943,7 @@ export async function runReplicaMCMC(
         finalTemperatures: [...Tsub],
         recentSwapRates,
         finalMoveWeights: coldFinalMoveWeights,
+        coldEssStopped,
     };
 }
 
@@ -837,6 +960,10 @@ export async function resumeReplicaMCMC(
     }
     const chainHistories = snap.chainHistoriesCigar.map(
         c => cigarTreeToHistory(c as Record<string, any>, alphabet));
+    // Phase 3: restore per-chain sampled param state (absent in pre-Phase-3 snapshots).
+    const chainExtras = snap.chainExtrasSnap
+        ? snap.chainExtrasSnap.map(e => (e ? deserializeExtra(e) : undefined))
+        : undefined;
     const accumulated: AccumulatedAsyncResult[] = snap.accumulatedResults.map(s => ({
         acceptanceCounts: s.acceptanceCounts,
         logHRs: [...s.logHRs],
@@ -848,6 +975,9 @@ export async function resumeReplicaMCMC(
         logPriorThinned: [...s.logPriorThinned],
         lengthCapRejections: s.lengthCapRejections,
         wallClockHit: false,
+        // Per-operator term counts aren't snapshotted (diagnostic only); they
+        // resume empty and re-accumulate from the post-resume blocks.
+        termOpAcceptanceCounts: new Map(),
     }));
     return runReplicaMCMC(chainHistories[0], {
         ...config,
@@ -855,6 +985,7 @@ export async function resumeReplicaMCMC(
         resumeIter: snap.iter,
         resumeSwapRngCallCount: snap.swapRngCallCount,
         resumeChainHistories: chainHistories,
+        resumeChainExtras: chainExtras,
         resumeAccumulatedResults: accumulated,
         resumeSwapStats: snap.swapStats,
     });

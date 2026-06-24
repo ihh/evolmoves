@@ -82,51 +82,61 @@ export interface GtrBlockGibbsOpts {
   normalize?: boolean;
 }
 
-/** Block-Gibbs operator over K exchangeabilities, with K-adaptation toward the throughput peak. */
-function makeExchBlockOperator(base: TKF92Params, A: number, aRho: Real, bRho: Real, K0: number, weight: Real, eStep: EStepCache): Operator {
-  const PAIRS = exchPairs(A);
-  let K = Math.max(1, Math.min(PAIRS.length, Math.round(K0)));
-  // shape/rate of the conditional for pair e, given E-step stats + frequencies π
-  const cond = (e: number, st: { Nij: Real[][]; Ti: Real[] }, pi: Real[]): [number, number] => {
-    const [i, j] = PAIRS[e];
-    return [aRho + st.Nij[i][j] + st.Nij[j][i], bRho + st.Ti[i] * pi[j] + st.Ti[j] * pi[i]];
-  };
-  return {
-    name: 'exchBlockGibbs',
-    weight,
-    constraints: { preserves: [] },
-    propose: (state: ChainState, rng: () => number) => {
-      const slot = state.extra.get('gtr.exchangeabilities');
-      if (!slot) throw new Error('exchBlockGibbs: gtr.exchangeabilities slot absent');
-      const exKey = slot.value as Real[];                                  // stored array = cache key (replaced on accept)
-      const frKey = (state.extra.get('gtr.frequencies')?.value as Real[]) ?? NO_SLOT;
-      const exch = exKey.slice();
-      const subCur = tkf92ParamsFromState(state.extra, base).sub as any;   // folded Q (normalised iff slot set)
-      const pi = subCur.getEqmProbs() as Real[];
-      const stats = eStep(state.history, exKey, frKey, subCur);
-      // pick K distinct pairs
-      const idx = [...PAIRS.keys()];
-      for (let s = 0; s < K; s++) { const r = s + Math.floor(rng() * (idx.length - s)); [idx[s], idx[r]] = [idx[r], idx[s]]; }
-      const blk = idx.slice(0, K);
-      const exchNew = exch.slice();
-      for (const e of blk) { const [sh, rt] = cond(e, stats, pi); exchNew[e] = sampleGamma(sh, rt, rng); }
-      const patched = new Map(state.extra);
-      patched.set('gtr.exchangeabilities', { kind: 'RealArray', value: exchNew });
-      const proposed: ChainState = { history: state.history, extra: patched };
-      const subNew = tkf92ParamsFromState(patched, base).sub as any;
-      const piNew = subNew.getEqmProbs() as Real[];
-      const statsNew = eStep(state.history, exchNew, frKey, subNew);       // proposed exch; freq unchanged → hit next move if accepted
-      let logQfwd = 0, logQrev = 0;
-      for (const e of blk) {
-        const [shF, rtF] = cond(e, stats, pi);
-        const [shR, rtR] = cond(e, statsNew, piNew);
-        logQfwd += logGammaPdf(exchNew[e], shF, rtF);
-        logQrev += logGammaPdf(exch[e], shR, rtR);
-      }
-      return { proposed, logHR: logQrev - logQfwd };
-    },
-    adapt: (a) => { K = Math.max(1, Math.min(PAIRS.length, Math.round(K * Math.exp(0.5 * (a.acceptanceRate - 0.30))))); },
-  };
+/** Block-Gibbs operator over K exchangeabilities, with K-adaptation toward the
+ *  throughput peak.  A CLASS so the adaptive block size `K` is an explicit instance
+ *  field, not state hidden in a closure (doc/plans/worker-term-serialization.md
+ *  Phase 2).  The propose/adapt math is byte-identical to the prior closure form. */
+class ExchBlockOperator implements Operator {
+  readonly name = 'exchBlockGibbs';
+  readonly constraints = { preserves: [] };
+  private readonly PAIRS: [number, number][];
+  private K: number;
+  constructor(
+    private readonly base: TKF92Params, A: number,
+    private readonly aRho: Real, private readonly bRho: Real,
+    K0: number, readonly weight: Real, private readonly eStep: EStepCache,
+  ) {
+    this.PAIRS = exchPairs(A);
+    this.K = Math.max(1, Math.min(this.PAIRS.length, Math.round(K0)));
+  }
+  /** shape/rate of the conditional for pair e, given E-step stats + frequencies π */
+  private cond(e: number, st: { Nij: Real[][]; Ti: Real[] }, pi: Real[]): [number, number] {
+    const [i, j] = this.PAIRS[e];
+    return [this.aRho + st.Nij[i][j] + st.Nij[j][i], this.bRho + st.Ti[i] * pi[j] + st.Ti[j] * pi[i]];
+  }
+  propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
+    const slot = state.extra.get('gtr.exchangeabilities');
+    if (!slot) throw new Error('exchBlockGibbs: gtr.exchangeabilities slot absent');
+    const exKey = slot.value as Real[];                                  // stored array = cache key (replaced on accept)
+    const frKey = (state.extra.get('gtr.frequencies')?.value as Real[]) ?? NO_SLOT;
+    const exch = exKey.slice();
+    const subCur = tkf92ParamsFromState(state.extra, this.base).sub as any;   // folded Q (normalised iff slot set)
+    const pi = subCur.getEqmProbs() as Real[];
+    const stats = this.eStep(state.history, exKey, frKey, subCur);
+    // pick K distinct pairs
+    const idx = [...this.PAIRS.keys()];
+    for (let s = 0; s < this.K; s++) { const r = s + Math.floor(rng() * (idx.length - s)); [idx[s], idx[r]] = [idx[r], idx[s]]; }
+    const blk = idx.slice(0, this.K);
+    const exchNew = exch.slice();
+    for (const e of blk) { const [sh, rt] = this.cond(e, stats, pi); exchNew[e] = sampleGamma(sh, rt, rng); }
+    const patched = new Map(state.extra);
+    patched.set('gtr.exchangeabilities', { kind: 'RealArray', value: exchNew });
+    const proposed: ChainState = { history: state.history, extra: patched };
+    const subNew = tkf92ParamsFromState(patched, this.base).sub as any;
+    const piNew = subNew.getEqmProbs() as Real[];
+    const statsNew = this.eStep(state.history, exchNew, frKey, subNew);       // proposed exch; freq unchanged → hit next move if accepted
+    let logQfwd = 0, logQrev = 0;
+    for (const e of blk) {
+      const [shF, rtF] = this.cond(e, stats, pi);
+      const [shR, rtR] = this.cond(e, statsNew, piNew);
+      logQfwd += logGammaPdf(exchNew[e], shF, rtF);
+      logQrev += logGammaPdf(exch[e], shR, rtR);
+    }
+    return { proposed, logHR: logQrev - logQfwd };
+  }
+  adapt(a: { acceptanceRate: number }): void {
+    this.K = Math.max(1, Math.min(this.PAIRS.length, Math.round(this.K * Math.exp(0.5 * (a.acceptanceRate - 0.30)))));
+  }
 }
 
 /**
@@ -141,52 +151,60 @@ function makeExchBlockOperator(base: TKF92Params, A: number, aRho: Real, bRho: R
  * all-frequency joint sensitivity; K and S adapt during burn-in (validated in
  * ts/experiments/diag-hr-freq-fix.ts: K≈4 → ~50% accept, ~2 params/move).
  */
-function makeFreqBlockOperator(base: TKF92Params, A: number, aPi: Real, K0: number, S0: number, weight: Real, eStep: EStepCache): Operator {
-  let K = Math.max(2, Math.min(A, Math.round(K0)));
-  let S = Math.max(2, S0);
-  let nAdapt = 0, lastTput = -1, kDir = 1;
-  // corrected uniformization pseudocounts α_x = a_π + rootOcc_x + N_·x + π_x(M − G_x).
-  const alphaVec = (st: HolmesRubinStats, Q: any, pi: Real[]): Real[] => {
+class FreqBlockOperator implements Operator {
+  readonly name = 'freqBlockGibbs';
+  readonly constraints = { preserves: [] };
+  private K: number;
+  private S: number;
+  private nAdapt = 0;
+  private lastTput = -1;
+  private kDir = 1;
+  constructor(
+    private readonly base: TKF92Params, private readonly A: number,
+    private readonly aPi: Real, K0: number, S0: number,
+    readonly weight: Real, private readonly eStep: EStepCache,
+  ) {
+    this.K = Math.max(2, Math.min(A, Math.round(K0)));
+    this.S = Math.max(2, S0);
+  }
+  /** corrected uniformization pseudocounts α_x = a_π + rootOcc_x + N_·x + π_x(M − G_x). */
+  private alphaVec(st: HolmesRubinStats, Q: any, pi: Real[]): Real[] {
+    const A = this.A;
     const G = new Array(A).fill(0); let M = 0;
     for (let i = 0; i < A; i++) for (let j = 0; j < A; j++) if (j !== i) { const rho = (Q.get([i, j]) as number) / pi[j]; G[j] += st.Ti[i] * rho; M += st.Ti[i] * rho; }
     const al = new Array(A);
-    for (let x = 0; x < A; x++) { let Nd = 0; for (let i = 0; i < A; i++) Nd += st.Nij[i][x]; al[x] = aPi + st.rootOcc[x] + Nd + pi[x] * (M - G[x]); }
+    for (let x = 0; x < A; x++) { let Nd = 0; for (let i = 0; i < A; i++) Nd += st.Nij[i][x]; al[x] = this.aPi + st.rootOcc[x] + Nd + pi[x] * (M - G[x]); }
     return al;
-  };
-  const blockAlpha = (full: Real[], B: number[]): Real[] => { let z = 0; for (const x of B) z += full[x]; return B.map(x => S * full[x] / z); };
-  return {
-    name: 'freqBlockGibbs',
-    weight,
-    constraints: { preserves: [] },
-    propose: (state: ChainState, rng: () => number) => {
-      const frSlot = state.extra.get('gtr.frequencies');
-      if (!frSlot) throw new Error('freqBlockGibbs: gtr.frequencies slot absent');
-      const exKey = (state.extra.get('gtr.exchangeabilities')?.value as Real[]) ?? NO_SLOT;
-      const piCur = (frSlot.value as Real[]).slice();
-      const subCur = tkf92ParamsFromState(state.extra, base).sub as any;
-      const stCur = eStep(state.history, exKey, frSlot.value as Real[], subCur);
-      // pick K distinct frequency components (partial Fisher-Yates)
-      const idx = [...Array(A).keys()]; for (let s = 0; s < K; s++) { const r = s + Math.floor(rng() * (A - s)); [idx[s], idx[r]] = [idx[r], idx[s]]; }
-      const B = idx.slice(0, K);
-      const sMass = B.reduce((a, x) => a + piCur[x], 0);
-      const qCur = B.map(x => piCur[x] / sMass);
-      const aF = blockAlpha(alphaVec(stCur, subCur.getMatrix(), piCur), B);
-      const qNew = sampleDirichlet(aF, rng);
-      const piNew = piCur.slice(); B.forEach((x, k) => piNew[x] = sMass * qNew[k]);   // block total preserved
-      const patched = new Map(state.extra);
-      patched.set('gtr.frequencies', { kind: 'RealArray', value: piNew });
-      const proposed: ChainState = { history: state.history, extra: patched };
-      const subNew = tkf92ParamsFromState(patched, base).sub as any;
-      const stNew = eStep(state.history, exKey, piNew, subNew);
-      const aR = blockAlpha(alphaVec(stNew, subNew.getMatrix(), piNew), B);
-      return { proposed, logHR: logDirichletDensity(qCur, aR) - logDirichletDensity(qNew, aF) };
-    },
-    // S → target acceptance (higher S ⇒ tighter ⇒ more accept); K → throughput (K·accept) hill-climb.
-    adapt: (a) => {
-      S = Math.max(2, Math.min(5000, S * Math.exp(0.4 * (0.30 - a.acceptanceRate))));
-      if (++nAdapt % 4 === 0) { const tput = K * a.acceptanceRate; if (tput < lastTput) kDir = -kDir; K = Math.max(2, Math.min(A, K + kDir)); lastTput = tput; }
-    },
-  };
+  }
+  private blockAlpha(full: Real[], B: number[]): Real[] { let z = 0; for (const x of B) z += full[x]; return B.map(x => this.S * full[x] / z); }
+  propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
+    const frSlot = state.extra.get('gtr.frequencies');
+    if (!frSlot) throw new Error('freqBlockGibbs: gtr.frequencies slot absent');
+    const exKey = (state.extra.get('gtr.exchangeabilities')?.value as Real[]) ?? NO_SLOT;
+    const piCur = (frSlot.value as Real[]).slice();
+    const subCur = tkf92ParamsFromState(state.extra, this.base).sub as any;
+    const stCur = this.eStep(state.history, exKey, frSlot.value as Real[], subCur);
+    // pick K distinct frequency components (partial Fisher-Yates)
+    const idx = [...Array(this.A).keys()]; for (let s = 0; s < this.K; s++) { const r = s + Math.floor(rng() * (this.A - s)); [idx[s], idx[r]] = [idx[r], idx[s]]; }
+    const B = idx.slice(0, this.K);
+    const sMass = B.reduce((a, x) => a + piCur[x], 0);
+    const qCur = B.map(x => piCur[x] / sMass);
+    const aF = this.blockAlpha(this.alphaVec(stCur, subCur.getMatrix(), piCur), B);
+    const qNew = sampleDirichlet(aF, rng);
+    const piNew = piCur.slice(); B.forEach((x, k) => piNew[x] = sMass * qNew[k]);   // block total preserved
+    const patched = new Map(state.extra);
+    patched.set('gtr.frequencies', { kind: 'RealArray', value: piNew });
+    const proposed: ChainState = { history: state.history, extra: patched };
+    const subNew = tkf92ParamsFromState(patched, this.base).sub as any;
+    const stNew = this.eStep(state.history, exKey, piNew, subNew);
+    const aR = this.blockAlpha(this.alphaVec(stNew, subNew.getMatrix(), piNew), B);
+    return { proposed, logHR: logDirichletDensity(qCur, aR) - logDirichletDensity(qNew, aF) };
+  }
+  // S → target acceptance (higher S ⇒ tighter ⇒ more accept); K → throughput (K·accept) hill-climb.
+  adapt(a: { acceptanceRate: number }): void {
+    this.S = Math.max(2, Math.min(5000, this.S * Math.exp(0.4 * (0.30 - a.acceptanceRate))));
+    if (++this.nAdapt % 4 === 0) { const tput = this.K * a.acceptanceRate; if (tput < this.lastTput) this.kDir = -this.kDir; this.K = Math.max(2, Math.min(this.A, this.K + this.kDir)); this.lastTput = tput; }
+  }
 }
 
 /**
@@ -235,8 +253,8 @@ export function gtrBlockGibbsPrior(base: TKF92Params, opts: GtrBlockGibbsOpts = 
       // identified (the benchmark in ts/experiments/diag-hr-essbench.ts), so the
       // sensible default is to sample the well-identified frequencies only and
       // leave exch fixed at the model.  Opt in with a positive exchWeight.
-      makeExchBlockOperator(base, A, aRho, bRho, K0, opts.exchWeight ?? 0, eStep),
-      makeFreqBlockOperator(base, A, aPi, opts.freqBlockSize ?? 4, opts.freqConc ?? 80, opts.freqWeight ?? 1, eStep),
+      new ExchBlockOperator(base, A, aRho, bRho, K0, opts.exchWeight ?? 0, eStep),
+      new FreqBlockOperator(base, A, aPi, opts.freqBlockSize ?? 4, opts.freqConc ?? 80, opts.freqWeight ?? 1, eStep),
     ],
   };
 }
