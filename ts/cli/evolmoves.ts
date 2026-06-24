@@ -45,6 +45,7 @@ import {
     renderPosteriorPredictiveHTML,
 } from '../postproc/posterior-predictive';
 import { mersenneTwisterRNG, seededRNG } from '../rng';
+import { CommandName, optionSpecsFor } from '../options-spec';
 
 // ============================================================
 // Model loading
@@ -344,6 +345,27 @@ export function readManifest(manifestPath: string): RunManifest {
 // Main
 // ============================================================
 
+/**
+ * Register one command's options from the single-source {@link OptionSpec}
+ * registry (web-readiness §8), replacing the inline `.option()` chains.  Iterates
+ * in registry (= commander registration) order so `--help` ordering is preserved.
+ * Bit-identical to the previous hand-written chain — pinned by `cli.test.ts` and
+ * `cli-manifest-drift.test.ts`.
+ */
+function applyOptionSpecs(cmd: Command, command: CommandName): Command {
+    for (const s of optionSpecsFor(command)) {
+        if (s.mandatory) {
+            cmd.requiredOption(s.cliFlag, s.help, s.default);
+        } else if (s.parseArg) {
+            // custom argParser form: .option(flags, desc, fn, default?)
+            cmd.option(s.cliFlag, s.help, s.parseArg, s.default);
+        } else {
+            cmd.option(s.cliFlag, s.help, s.default);
+        }
+    }
+    return cmd;
+}
+
 export const program = new Command();
 
 program
@@ -351,114 +373,10 @@ program
     .description('MCMC sampler for joint phylogenetic alignment and tree estimation under the TKF92 indel model')
     .version('1.0.0');
 
-program.command('mcmc', { isDefault: true })
-    .description('Run an MCMC chain on a pre-aligned Stockholm input (the default action)')
-
-    .requiredOption('-i, --input <file>', 'Input Stockholm alignment file (with #=GF NH tree)')
-    .requiredOption('-m, --model <file>', 'Model parameters JSON file (alphabet, subrate, insrate, delrate, insextprob). Used for BOTH the proposal and the accept/reject target unless --final-target is given.')
-    .option('--final-target <file>', 'Pluggable final-target model JSON (#145B): the chain PROPOSES with -m (cheap) but ACCEPTS against this substitution model (e.g. an LG+C10/C20/C60 mixture). Substitution-only — the indel terms stay -m\'s; the per-column substitution likelihood is rescored under this model (column-memoised). Lets a cheap LG-proposal chain sample a mixture posterior without paying the O(L²·C·A) mixture Forward in the proposal. Indel params come from -m, so match -m\'s indel to this model\'s for a clean comparison.')
-
-    // Output
-    .option('-o, --output <file>', 'Output Stockholm file for final history (default: stdout)')
-    .option('--trace <file>', 'Write per-iteration trace to TSV file')
-    .option('--samples <file>', 'Write thinned post-burn-in sampled histories as a multi-record Stockholm trace (the posterior trace consumed by consensus-alignment / consensus-tree / posterior-predictive)')
-    .option('--manifest <file>', 'Write a JSON run-manifest (CLI options + git SHA + tool version) suitable for `evolmoves rerun`')
-    .option('--diagnostics-json <file>', 'Write a machine-readable per-move observability profile (acceptance + wall + ESJD + topology RF-jump per move type, with per-second rates) for the BAli-Phy-bar benchmark harness')
-
-    // MCMC parameters
-    .option('-n, --iterations <n>', 'Number of MCMC iterations', '1000')
-    .option('--max-seconds <s>', 'Wall-clock cap in seconds; the chain stops early once exceeded (default: runner default of 1800)')
-    .option('-s, --seed <n>', 'Random seed', '42')
-    .option('-t, --thinning <n>', 'Record trace every N iterations', '10')
-    .option('-b, --burn-in <n>', 'Discard first N iterations as burn-in (output uses post-burn-in state)', '0')
-    .option('--auto-burn-in', 'Auto-detect burn-in from the log-likelihood trace (Geweke-based) and discard it from trace output + diagnostics (applied on top of any fixed --burn-in)')
-
-    // Hands-free ("autopilot") mode
-    .option('--auto', 'Hands-free mode: enables --auto-burn-in, prints live mixing diagnostics, and a full mixing report at the end. By DEFAULT it auto-stops on TOPOLOGY convergence — ASDSF across --chains independent chains < --asdsf (a single chain cannot certify the tree converged; see doc/findings/balibase-5method-10x-2026-06-14.md). Pass --target-ess to switch to the older single-chain alignment/logL-ESS stop instead.')
-    .option('--chains <K>', 'Hands-free ASDSF stop: number of INDEPENDENT chains (different seeds) whose split-frequency agreement is the convergence signal (>=2).', '2')
-    .option('--asdsf <thresh>', 'Hands-free ASDSF stop: stop once the Average Standard Deviation of Split Frequencies across chains drops below this (MrBayes: 0.01 good, 0.05 acceptable).', '0.01')
-    .option('--target-ess <N>', 'Switch hands-free to the single-chain ESS stop: stop once the post-burn-in ESS (see --ess-metric) reaches N (upper-bounded by -n / --max-seconds). Implies --auto. NOTE: a single chain cannot certify topology convergence — prefer the default ASDSF stop for tree-sensitive work.')
-    .option('--ess-metric <metric>', 'For the --target-ess single-chain stop: "alignment" (alignment-trace ESS), "topology" (RF-distance tree-trace ESS — the right signal when the goal is sampling TREES, since alignment ESS saturates first), "mixed" (min of the two over whichever actually varies — robust when one is frozen: a strong-mode topology or an ungapped alignment), or "logL". Default alignment.', 'alignment')
-    .option('--diagnostic-interval <samples>', 'Cadence (in recorded samples per chain) of live diagnostics + the convergence check in --auto mode', '50')
-    // Replica exchange (parallel tempering) — better mixing on rugged alignment/topology posteriors
-    .option('--replica', 'Use replica exchange: run a temperature ladder with periodic swaps; the cold (T=1) chain is the posterior trace. Pass --target-ess to auto-stop once the cold chain reaches that ESS (per --ess-metric, checked after each swap block); otherwise runs the full -n / --max-seconds budget. Rungs run concurrently across worker threads when no priorTerms are set.')
-    .option('--rungs <K>', 'Replica exchange: number of temperature rungs (cold T=1 .. hot)', '4')
-    .option('--hot-temp <T>', 'Replica exchange: hottest-rung temperature; ladder is geometric from 1 to T', '4')
-    .option('--swap-interval <n>', 'Replica exchange: MCMC iterations between adjacent-pair swap attempts', '10')
-    .option('--rung-concurrency <n>', 'Replica exchange: rungs to run concurrently across worker threads (default 1 = serial; >1 needs the tsx loader and no priorTerms)', '1')
-    .option('--adapt-ladder', 'Replica exchange: adaptively re-space the interior temperatures during the run to equalise adjacent-pair swap acceptance (endpoints T=1 and the hot rung stay fixed; serial rungs only). The cold-chain samples stay valid throughout.')
-    .option('--indel-temper-fraction <f>', 'Replica exchange: temper the indel/length likelihood by only this fraction of the substitution tempering — hot-rung indel temperature is 1+(T-1)·f. f=1 (default) tempers indels fully (can cause hot-rung length runaway on protein); f=0 tempers substitution only (recommended for hard protein families); ~0.3 is a good moderate value. The cold (T=1) rung is unaffected, so the posterior is unchanged.', '1')
-
-    // Input tolerance
-    .option('--strict-input', 'Reject sequences containing unknown characters instead of decoding them as wildcards. Default (lenient): uppercase, decode IUPAC degenerate codes (R/Y/N, B/Z/X) to multi-one-hot wildcards, and map any unrecognized character to a full wildcard.')
-
-    // Move weights
-    .option('--weight-align <w>', 'Weight for subtree realignment moves', '5')
-    .option('--weight-branch <w>', 'Weight for single-branch (Holmes-Bruno) realignment moves', '3')
-    .option('--weight-node <w>', 'Weight for node-centred (Redelings-Suchard 3-branch) realignment moves', '3')
-    .option('--weight-spra <w>', 'Weight for subtree prune-regraft with alignment (SPRA) moves', '1')
-    .option('--weight-spr <w>', 'Weight for subtree prune-regraft (SPR) moves', '1')
-    .option('--weight-nnia <w>', 'Weight for NNI-with-realignment (NNIA) moves — local topology + localized realign; the topology-mixing fix at scale (BAli-Phy mechanism)', '2')
-    .option('--weight-nni <w>', 'Weight for NNI (topology-only) moves', '2')
-    .option('--weight-scale <w>', 'Weight for tree-scaling moves', '2')
-    .option('--weight-slide <w>', 'Weight for branch-sliding moves', '3')
-    .option('--weight-slice-branch <w>', 'Weight for SliceBranch moves — Gibbs slice-sample one branch length in log-space. Default 0 (off)', '0')
-    .option('--weight-slide-node <w>', 'Weight for SlideNode moves — local (distance-weighted) fixed-MSA prune-graft, single MH. Default 0 (off)', '0')
-    .option('--weight-slide-node-align <w>', 'Weight for SlideNodeAlign moves — local realign prune-graft-align, single MH. Default 0 (off)', '0')
-    .option('--weight-spra-pendant-mtm <w>', 'Weight for reattachMtm moves — single-target SPRA that RESAMPLES the pendant length via a K-try MTM over (offset, pendant) pairs (#103). Default 0 (off)', '0')
-    .option('--pendant-tries <K>', 'Number of (offset, pendant) MTM trials for reattachMtm', '4')
-    .option('--pendant-rate <r>', 'Rate of the fixed Exp pendant proposal for reattachMtm (a run constant); 0 = auto (1/mean-initial-branch-length)', '0')
-    .option('--reattach-attach <mode>', 'Attachment-edge selection for the global prune-regraft moves SPRA/SPR/reattachMtm: "likelihood" (default — the bali-phy-style proposal: draw the edge ∝ exp(β·carried-substitution-logSub); lifts per-attempt topology acceptance on divergent families) | "uniform" (pick the target edge uniformly). NNI/NNIA (symmetric) and SlideNode (distance-weighted) keep their own policies. Hastings-corrected, DB-exact either way.', 'likelihood')
-    .option('--reattach-attach-beta <b>', 'Inverse-temperature β for --reattach-attach likelihood (sharper selection as β grows; validated range ≤0.3). Hastings-corrected, so DB-exact for any β.', '0.1')
-    .option('--weight-timevalid-slide-mtm <w>', 'Weight for the time-valid subtree-slide MTM — gibbsSPR-in-Mode-2 over time-valid attachment edges, exploiting the relaxed-clock reattachment freedom (#111). REQUIRES a Mode-2 (time-tree) chain with a UCLN clock term. Default 0 (off)', '0')
-    .option('--weight-timevalid-slide <w>', 'Weight for the SINGLE-TRY time-valid subtree-slide — one realignment DP at one drawn edge, single-MH accept (bali-phy-shaped; lengths optimised by the cheap time/rate moves). REQUIRES --time-tree. Default 0 (off)', '0')    .option('--slide-reach <d>', 'SlideNode-family graph-distance reach for the local candidate set (Infinity = whole tree). Default Infinity', 'Infinity')
-    .option('--slide-decay <r>', 'SlideNode/SlideNodeAlign distance decay per extra edge (1 = uniform within reach)', '1')
-    .option('--slice-width <w>', 'Slice initial width (SliceBranch / sliced variants)', '1')
-    .option('--slice-steps <m>', 'Slice step-out cap (SliceBranch / sliced variants)', '10')
-    .option('--adapt-weights', 'Auto-tune the move-mix weights during the run: periodically re-weight the built-in moves toward those producing the largest expected squared jump in log-target (ESJD), via diminishing adaptation (stays ergodic, no freeze). Only moves with a positive --weight-* are adapted; an ergodicity floor keeps each ≥10% of its equal share. Works with or without --replica.')
-    .option('--adapt-weights-interval <n>', 'Iterations between move-weight re-tunings (with --adapt-weights)', '200')
-    .option('--adapt-weights-gain <g>', 'Initial diminishing-adaptation gain for move-weight re-tuning (with --adapt-weights)', '0.4')
-    .option('--adapt-objective <obj>', 'With --adapt-weights: "esjd" (default — re-weight toward the largest squared jump in log-target, which is alignment-dominated and starves topology moves) or "mixed" (share-balance alignment-ESJD and topology RF-jump² so the tree movers keep a fair share — the right objective when sampling TREES matters; robust if alignment OR topology is frozen).', 'esjd')
-
-    // Algorithm parameters
-    .option('--expansion-prob <p>', 'Subtree expansion probability for SampleSubtree', '0.5')
-    .option('--band-width <k>', 'Band width for alignment envelopes (Infinity for full)', 'Infinity')
-    .option('--scale-bound <a>', 'Log-scaling factor bound A for tree-scaling move', '0.1')
-    .option('--forward-memory-budget <cells>', 'Cap SMIDE Forward memory: subrectangles above this envelope-cell count use linear-space strips instead of the full Lx*Ly matrix (Infinity = full matrix)', 'Infinity')
-
-    // Sampling-term flags (F2.1 GTR / F2.4 +Γ / +I / F5.10 tabulated likelihood / Exp BL prior).
-    // Each flag registers a LogTargetTerm + its operators when set; the chain's
-    // M-H sampler picks them up via Stage 2B's term-operator scheduling.
-    .option('--gtr', 'Sample GTR substitution parameters via the data-informed Holmes-Rubin block-Gibbs moves (\\secref{subparamgibbs}; F2.1). Frequencies sampled by default (--weight-gtr-freq, default 1); exchangeabilities OFF by default (--weight-gtr-exch, default 0 — weakly identified for protein). Seeded from the model. Conflicts with nothing; replaces the retired log-Gaussian simplex moves.')
-    .option('--no-gtr-normalize', 'With --gtr: DISABLE unit-rate Q normalization (for experiments). Normalization is ON by default (#163): Q is rescaled to unit expected substitution rate (−Σπ_i Q_ii=1) so branch lengths are expected-substitutions-per-site (MrBayes/BEAST convention) and seeding from the model reproduces it exactly.')
-    .option('--gamma <K>', 'Register +Γ IID rate mixture with K rate categories (F2.4; Yang 1994 median method)')
-    .option('--invariable', 'Register +I (invariable-sites) class (F2.4)')
-    .option('--bl-prior-rate <rate>', 'Register iid Exp(rate) per-branch length prior')
-    .option('--time-tree', 'Mode-2 (time-tree): reparameterize branch lengths as node-time × per-branch clock-rate; enables the time-valid subtree-slide MTM + time/rate moves. Adds a constant-size coalescent (Ne) + UCLN relaxed-clock prior; node times/rates are derived from the warm-start tree (exact, likelihood-preserving). Single-chain only.')
-    .option('--coalescent-ne <Ne>', 'Mode-2 coalescent effective size Ne (default: coalescent MLE of the warm-start node times)')
-    .option('--clock-sd <sigma>', 'Mode-2 UCLN clock log-sd (default: fit to the warm-start per-branch rates, floored at 0.25)')
-    .option('--clock-mean <M>', 'Mode-2 UCLN clock log-mean (default: fit to the warm-start per-branch rates)')
-    .option('--tabulate-time-grid <spec>',
-        'Register the F5.10 tabulated-likelihood approximator: spec is "cMin:ratio:K" (e.g. 1e-4:1.414:30). ' +
-        'Tabulates both exp(Q·t) AND α/β/γ(t) on the shared geometric grid; piecewise-constant lookup. ' +
-        'Combined with cross-eval caching (v2), gives cache hits on iterations where branch lengths stay in the same cells.')
-    .option('--weight-gtr-exch <w>', 'With --gtr: selection weight of the Holmes-Rubin exchangeability block-Gibbs move. Default 0 (exch fixed at the model — weakly identified for protein); set >0 to sample exchangeabilities.', '0')
-    .option('--weight-gtr-freq <w>', 'With --gtr: selection weight of the Holmes-Rubin frequency (Dirichlet-from-occupancy) block-Gibbs move.', '1')
-    .option('--gtr-block-size <K>', 'With --gtr and a positive --weight-gtr-exch: initial exchangeability block size (adapts toward the throughput optimum during burn-in)', '8')
-    .option('--weight-gamma-alpha <w>', 'Selection weight of the +Γ alphaSlide operator', '1')
-    .option('--weight-invariable-pinv <w>', 'Selection weight of the +I pInvSlide operator', '1')
-    .option('--sample-indel', 'Resample the TKF92 indel parameters (λ, μ, r) under the priors of \\secref{indelparam}: three Metropolis moves — ratio (κ=λ/μ, holding μ), overall rate (scale λ,μ together preserving κ), and fragment-extension r. Starts from the model\'s configured (λ,μ,r).')
-    .option('--weight-indel-kappa <w>', 'Selection weight of the indel ratio (κ=λ/μ) resampling move (with --sample-indel)', '1')
-    .option('--weight-indel-rate <w>', 'Selection weight of the indel overall-rate (joint λ,μ scale) move (with --sample-indel)', '1')
-    .option('--weight-indel-r <w>', 'Selection weight of the indel fragment-extension (r) move (with --sample-indel)', '1')
-    .option('--indel-rate-prior-mean <m>', 'Mean of the Exp prior on λ for --sample-indel (rate h = 1/mean). Default = the model\'s configured λ.')
-    .option('--mixfrag [file]', 'Use the MixFrag fragment-mixture indel model (LaTeX Appendix \\secref{mixfrag}) as the indel TARGET factor instead of TKF92: each fragment draws a categorical "fragtype" with its own geometric extension r_f and weight w_f. No argument ⇒ the bundled trained F=2 Pfam mixture (a short- and a long-fragment class); a JSON file {"exts":[...],"weights":[...]} ⇒ that mixture. Keeps the chain\'s own λ,μ; proposals stay TKF92 (valid M-H).')
-
-    // Display
-    .option('-q, --quiet', 'Suppress progress output')
-    .option('-v, --verbose', 'Print acceptance rates and diagnostics after run')
-
-    .action(executeMcmcRun);
+const mcmcCommand = program.command('mcmc', { isDefault: true })
+    .description('Run an MCMC chain on a pre-aligned Stockholm input (the default action)');
+applyOptionSpecs(mcmcCommand, 'mcmc');
+mcmcCommand.action(executeMcmcRun);
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- commander
 // hands back the parsed-options object as `any`; downstream parseInt /
