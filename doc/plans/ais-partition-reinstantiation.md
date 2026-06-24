@@ -4,6 +4,17 @@
 **Scope:** MCMC kernel design for the coupled (coarse, fine) state space
 **Audience:** anyone touching the sampler core, the partition-likelihood hooks, or the proposal set
 
+> **⚠ Superseded framing (2026-06-23) — read Appendix R first.** §1–§7 below
+> develop a **pseudo-marginal** scheme (marginalise the partition $B$, target
+> the marginal $\pi(A)$, carry a stored $\hat Z(A)$). The project has since
+> decided to sample $(A,B)$ **jointly** — exact without any pseudo-marginal
+> machinery and without the stored-$\hat Z$ carry-over (and its staleness). The
+> body is kept as the design record and because its AIS sweep is reused, but
+> **only as a within-move annealed *proposal*** (tempered-transitions form:
+> single accept, no stored weight) — an *efficiency* tool, not the acceptance
+> scheme. **Appendix R is the current reading; §2's "Outer pseudo-marginal
+> acceptance" is not adopted.**
+
 ---
 
 ## 1. The problem
@@ -199,55 +210,56 @@ exactly under the cap-2 restriction (blocks of size 1 or 2).
 | $\ell(A,B)$ | the cluster-aware substitution-Felsenstein sum (`p_smarg` singletons, `p_pmarg` pairs) of f25b §3.1 / `\secref{tkfdp-pair-ctmc}`. |
 | Partition proposal set $T_j$ | the `cluster.reassignColumns` Gibbs sweep (+ split/merge) of f25b §3. |
 
-### R.3 Alignment-changing moves: AIS is the only strict path (the deterministic-carry baseline is dropped)
+### R.3 The exact path is to sample $(A,B)$ jointly (two earlier schemes set aside)
 
-The tempting "baseline" — accept the alignment move, deterministically
-re-singleton $B$ via the §4 bookkeeping, and re-equilibrate with a post-hoc
-`cluster.reassignColumns` sweep — is **not strict MCMC** and is **dropped from
-the plan** (decision 2026-06-23).
+Two schemes are set **aside for correctness**, leaving one clean exact baseline.
 
-The flaw is *not* the sweep: one `reassignColumns` sweep is a single
-π-invariant Metropolis-within-Gibbs step and needs no equilibration for
-correctness ("can't tell when it equilibrated" is the universal MCMC
-convergence caveat, not a special defect). The flaw is the **acceptance of a
-column-set-changing move with a carried $B$**. When $A\to A'$ changes the
-column set, $B$ (a partition of $A$'s columns) is not well-typed on $A'$'s
-columns, so it must be transformed by some map $g$: $B' = g(B; A\to A')$. The
-re-singletoning map is **not an involution** — destroy a paired column and its
-partner becomes a singleton; reverse the move and the column reappears as a
-*fresh* singleton, so the pairing is gone and $g(g(B))\ne B$. The reverse
-proposal then has zero density at the originating state, detailed balance
-fails, and the stationary distribution is **biased**. A π-invariant post-hoc
-sweep cannot repair an already-biased acceptance. (§1's "compose kernels …
-valid" refers to an *idealized* coarse move that handles $B$ correctly across
-the column change; the deterministic re-singletoning shortcut is not such a
-move.)
+**Aside #1 — the deterministic-carry baseline** (accept the realign,
+deterministically re-singleton $B$, re-equilibrate with a post-hoc sweep):
+**dropped 2026-06-23 as non-strict.** The flaw is *not* the sweep (one
+`reassignColumns` sweep is a π-invariant Metropolis-within-Gibbs step needing
+no equilibration); it is the **acceptance of a column-set-changing move with a
+carried $B$**. Re-singletoning is **not an involution** ($g(g(B))\ne B$:
+destroy a paired column, its partner becomes a singleton; reverse the move and
+the column returns as a *fresh* singleton, pairing lost), so the reverse
+proposal has zero density at the originating state, detailed balance fails, and
+the chain is **biased**. A π-invariant post-hoc sweep cannot repair a biased
+acceptance.
 
-The clean dividing line:
+**Aside #2 — pseudo-marginal AIS** (the body of this doc, §2): marginalise
+$B$, target $\pi(A)\propto p(A)Z(A)$, estimate intractable $Z(A)$ by AIS, carry
+a **stored $\hat Z(A)$** frozen until $A$ changes. Exact (Andrieu–Roberts), but
+the carry-over brings stickiness (§6) and a **stale-denominator problem** when
+interleaved with $A$-changing column-preserving moves. **Not adopted** —
+superseded by the joint scheme.
 
-- **Column-preserving moves are exact with no AIS.** Regime-2 realignment
-  (between pinned covariant columns) only shuffles **singleton** columns; no
-  pairing is invalidated, so $B$ stays well-typed and each kernel is
-  π-invariant. Likewise edge add/remove and `reassignColumns` at fixed
-  alignment. **Fixed-alignment runs** (alignment moves off) are therefore
-  fully exact — enough for the SBC / Potts-recovery validation of f25b
-  weeks 1–6.
-- **Column-changing moves (Regime 1) require AIS for exactness.** Topology /
-  full-realignment moves move residues across covariant columns and invalidate
-  pairings. The only strict handling re-instantiates the changed partition from
-  a **proper, evaluable** proposal scored **inside** the acceptance ratio. The
-  minimal form is "draw $B'$ from the CRP prior, single importance weight" =
-  AIS at $n{=}1$; annealing rungs ($n{>}1$) only reduce weight variance.
-  Exactness rests on **unbiasedness** of $\hat Z(A')$ (Andrieu–Roberts), which
-  holds at any finite $n$ — there is no equilibration criterion to meet, which
-  is exactly why AIS does not inherit the "when has it equilibrated?" problem.
+**The exact path — sample $(A,B)$ jointly, no marginalisation.** Target
+$\pi(A,B)\propto p(A)p(B)\ell(A,B)$ with $B$ in the state and $\ell(A,B)$ the
+exact cluster-aware Felsenstein sum. Then:
 
-**Sequencing (revised).** Build the f25b term + operators against a **fixed
-alignment** first (weeks 1–6 stay valid). Enable joint alignment+partition
-sampling only once the AIS machinery (R-3, R-4) lands; do **not** ship the
-deterministic-carry approximation as an interim. §4's column-*identification*
-logic is still needed (to detect Regime-1 vs Regime-2 and to drive the fresh
-CRP re-instantiation); only its "accept-then-post-hoc-sweep" framing is gone.
+- **Column-preserving moves** (Regime-2 pinned realignment; edge add/remove;
+  `reassignColumns`) are ordinary exact joint MH/Gibbs. **Fixed-alignment runs
+  are fully exact** — enough for f25b weeks 1–6.
+- **Pair-invalidating operations** are **decomposed**: **unpair** (an exact
+  $B$-move that removes the edge) → **realign** (an exact $A$-move at fixed,
+  reduced $B$) → **repair** (exact $B$-move / `reassignColumns`). Each sub-move
+  is correctly accepted against the joint, so the composition is exact. This is
+  **not** the dropped baseline: the unpairing is a *correctly-accepted move
+  before* the realignment, never a deterministic fixup *after* an
+  already-accepted mis-typed realignment — the ordering is the whole
+  difference. It needs **no AIS and no $\hat Z$**. This is exactly the
+  construction the user's `~/tkf-dp` sampler already uses (realign-between-
+  pinned + add/remove edges).
+
+**Where annealing returns — efficiency only (R.5).** The decomposition is
+correct but can mix slowly (edge↔alignment lock-in). Annealing comes back
+purely as a within-move accelerator, in its **tempered-transitions** form
+(single accept, **no stored weight**) — not the pseudo-marginal form. See R.5.
+
+**Sequencing.** Build the f25b term + operators against a **fixed alignment**
+first (weeks 1–6 unchanged). Add column-changing moves via the decomposition
+once R-1 (the pinned-realignment plugin hook) lands; add the annealing/ladder
+accelerators only where instrumentation shows lock-in.
 
 ### R.4 "Realign between pinned columns" (§3 Regime 2): the primitive EXISTS; the **plugin hook** does not
 
@@ -299,31 +311,36 @@ This is the user's specific concern, and the nuance matters:
   pinned covariant column is invariant across the move), not merely the
   realigned-subtree cut — otherwise $B$ is silently mis-typed.
 
-### R.5 New **runner** machinery for the AIS scheme (separate from the envelope question)
+### R.5 Efficiency accelerators (all exact; none carries a weight forward)
 
-- **R-3 Pseudo-marginal acceptance + stored-$\hat Z$ carry-over.**
-  `ChainState` is `{history, extra}` (`ts/priors.ts:86`) with plain-MH
-  acceptance (`log u < logHR`). AIS needs each accepted coarse state to carry
-  a stored `log Ẑ(A)` that enters the next Regime-1 acceptance and is **frozen
-  until $A$ is replaced**. Implement as a term-owned `'ais.logZhat'`
-  `RealArray` slot + a runner acceptance variant (`'aisPseudoMarginal'`) —
-  sibling to the `'termGibbs'` variant f25b §3.2 already requires.
-- **R-4 AIS sweep driver.** CRP-prior sampler for $B_0$ (f25b's
-  `cap2-crp.ts` already specs the CRP prior + normaliser), a $\beta$-ladder
-  (tunable rung count), a **$\beta$-gated** cluster-aware likelihood (scale the
-  logL delta by $\beta_j$), and the scalar weight accumulator.
-  **Caution:** AIS $\beta$ is an *inner* annealing schedule local to one
-  Regime-1 move — **distinct** from the replica-exchange
-  $T_{\mathrm{coup}}/T_{\mathrm{sub}}/T_{\mathrm{indel}}$ axes (f25b §5.4).
-  Reuse the $\beta$-scaling code, not the replica ladder.
-- **R-5 Rao-Blackwellisation caveat.** §5 urges integrating out per-group
-  parameters. In EvolMoves there are **none to integrate**: the within-pair
-  "parameter" is the **global** shared Potts $\mathbf H$ (sampled via
-  `cluster.pottsSlide`, non-conjugate), and site classes are **already**
-  marginalised. So the doc's conjugate per-group integration does not apply;
-  the variance reduction it buys is partly already captured by the class
-  marginalisation. The AIS weights are over partitions with $\mathbf H$ held
-  fixed during the sweep.
+The decomposition (R.3) is correct on its own; these help it *mix*.
+
+- **R-3 The "unpair" move.** To realign across a covariant column you must
+  first remove its edge — but Gibbs `reassignColumns` won't drop a
+  well-supported edge (it samples proportional to support). So "unpair" is a
+  **deliberate edge-removal MH/RJ move** with its own correct acceptance
+  (forward + reverse across the column-count change); to escape a tight lock it
+  may itself be tempered. **This replaces the retired stored-$\hat Z$ acceptance
+  variant — joint sampling means there is no stored $\hat Z$ and no
+  `'aisPseudoMarginal'` variant.**
+- **R-4 Annealed re-instantiation as a within-move *proposal*.** After a forced
+  realign, the repair may anneal $B'$ from the prior toward the conditional
+  given $A'$ to land a good pairing rather than rely on luck. Build it as
+  **Neal tempered transitions** (symmetric, single accept, **no stored
+  weight** — the §6 alternative), so the tempering correction is settled in
+  that one accept and **nothing is carried forward**. Reuse `cap2-crp.ts` and
+  the $\beta$-scaling code; the within-move $\beta$ is **distinct** from the
+  replica temperature axes. Note a **$B$-only** anneal at fixed $A'$
+  re-instantiates $B$ but does **not** break a joint edge↔alignment lock;
+  breaking the lock needs a **coupling-tempered joint** move — which the
+  $T_{\coupterm}$ ladder also provides.
+- **$T_{\coupterm}$ replica ladder.** Complementary: flatten the coupling on
+  hot rungs to dissolve lock-in, swap diversity down to the cold (full-coupling)
+  chain (wiring: f25b §5.4). Adjacent rungs differ only in the coupling term, so
+  swaps mix well when coupling is a modest fraction of total logL.
+- **R-5 Rao-Blackwellisation caveat.** No per-group parameters to integrate
+  ($\mathbf H$ is global+sampled, non-conjugate; site classes already
+  marginalised). Hold $\mathbf H$ fixed during any annealed proposal.
 
 ### R.6 LaTeX / spec impact
 
@@ -337,22 +354,28 @@ first and await approval** before any LaTeX edit; this document is a design
 proposal, not an approved spec change. (Verify the exact current wording of
 `\secref{tkfdp-other-moves}` when drafting the amendment.)
 
-### R.7 Refactor checklist (prerequisites for joint alignment+partition sampling)
+### R.7 Refactor checklist
 
-1. **R-1** — F5.5 extension: term-supplied `proposeEnvCoords` /
-   `logEnvCoordsProposalProb`, threaded into `AlignSubtree`; single-owner
-   validation. *(Also independently useful for any term that wants to steer
-   local realignment.)*
-2. **R-1b** — multi-anchor realignment: (a) compose single-box moves first;
-   (b) multi-box envelope later if needed.
-3. **R-2** — pinned-column membership-preservation test (coordsHash
-   invariance across an anchor-confined realignment).
-4. **R-3** — `'ais.logZhat'` slot + `'aisPseudoMarginal'` runner acceptance
-   variant with stored-$\hat Z$ carry-over.
-5. **R-4** — AIS sweep driver ($\beta$-ladder, $\beta$-gated logL, weight
-   accumulator) reusing `cap2-crp.ts`.
-6. **R-5** — keep $\mathbf H$ fixed during the sweep; do not attempt
-   per-group conjugate integration (there is none).
+**Correctness (the exact path):**
+1. **Joint sampling** — target $\pi(A,B)$ with the cluster-aware $\ell(A,B)$;
+   route existing alignment moves' acceptance through the cluster-aware
+   likelihood (f25b Extension C override), not the legacy substitution factor.
+2. **Decomposition moves** — the "unpair" edge-removal move (R-3) + existing
+   realign + `reassignColumns` repair; verify each sub-move's acceptance and
+   move-set ergodicity over (tree, alignment, partition).
+3. **R-1 / R-1b** — F5.5 term-supplied `proposeEnvCoords` /
+   `logEnvCoordsProposalProb` into `AlignSubtree` (enables coupling-active
+   pinned realignment), single-owner validation; multi-anchor = compose
+   single-box moves first.
+4. **R-2** — pinned-column membership-preservation test (coordsHash invariance
+   across an anchor-confined realign) — a correctness gate.
+
+**Efficiency (add only where instrumentation shows lock-in):**
+5. **R-4** — tempered-transitions annealed re-instantiation (no stored weight)
+   reusing `cap2-crp.ts`; and/or the $T_{\coupterm}$ replica ladder (f25b §5.4).
+6. **R-5** — hold $\mathbf H$ fixed during annealed proposals.
+
+**Spec:**
 7. **R-6** — propose the LaTeX amendment; await approval before editing
    `doc/tex/`.
 
@@ -363,3 +386,49 @@ transitions 1996; Andrieu-Roberts 2009; Andrieu-Doucet-Holenstein 2010;
 Del Moral-Doucet-Jasra 2006; Neal 2000 DPMM; Felsenstein 1981). When this
 graduates to a LaTeX spec, convert these to bibtex **with supporting quotes**
 per the project citation standard.
+
+### R.9 What is NOT nailed down yet
+
+**Status:** correctness is on solid ground — the joint decomposition (R.3)
+needs no new theory. The items below are what remains. Tier 1 must be settled
+before the column-changing path is trusted; Tier 2 is plumbing; Tier 3 is to
+be decided empirically.
+
+**Tier 1 — correctness-relevant:**
+
+1. **The "unpair" move** (R-3): proposal + reverse densities for deliberate
+   edge removal across the column-count change; whether/how to temper it to
+   escape lock-in.
+2. **Decomposition for SPR/NNI:** which edges count as "affected" (must be
+   known *before* the move, to remove them) and whether unpair→realign→repair
+   is one bundled accept or three separate accepts — with the bundled
+   composite's detailed balance worked out either way.
+3. **R-2 gate:** confirm the anchor-confined realign preserves each covariant
+   column's *full cross-row* `columnCoordsHash` — else a "Regime-2" move
+   silently invalidates an edge and biases. May need a stricter envelope than
+   the current realigned-nodeset one.
+4. **Annealed-proposal construction (only if Tier 3 says it's needed):**
+   tempered-transitions vs one-directional weighted proposal; what is tempered
+   (coupling vs $B$-conditional); $B$-only (doesn't break a joint lock-in) vs
+   coupling-tempered joint (does); the exact acceptance. "Modulo getting an
+   established recipe right" — but a sloppy version biases.
+
+**Tier 2 — plumbing (no deep theory, but unbuilt):**
+
+5. **R-1 / R-1b** plugin hook for the pinned-realignment workhorse (no
+   Regime-2 alignment move exists in EvolMoves yet).
+6. **Cluster-aware likelihood routing** in the existing alignment moves'
+   acceptance (via the f25b Extension C override).
+7. **β-tempering the Gibbs reassignment** — temper only the likelihood factors,
+   not the CRP prior — *if* annealed proposals temper.
+8. **Move-set ergodicity** over (tree, alignment, partition) — argue/verify.
+
+**Tier 3 — empirical (decide by measurement, not before):**
+
+9. Whether annealed repair and/or the $T_{\coupterm}$ ladder are needed at all
+   — instrument lock-in / repair acceptance on the fixed-alignment-then-joint
+   chain first.
+10. **Proposal init for annealed repair:** unlike the retired marginal
+    estimator (which needed an exact prior start for unbiasedness of $\hat Z$),
+    an annealed *proposal* may warm-start freely with the right Hastings
+    correction — best init is open.

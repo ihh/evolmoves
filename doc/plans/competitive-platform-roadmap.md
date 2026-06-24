@@ -493,19 +493,21 @@ TKF92Params whose Felsenstein consumer reads the per-class params at
 each column.
 
 **Column-changing moves.**  Topology / full-realignment moves invalidate
-covariant pairings.  The tempting "baseline" (deterministically re-singleton
-orphaned partners on an accepted realign + a post-hoc Gibbs sweep) is
-**dropped** as non-strict: it carries the partition across the column-set
-change non-involutively, breaking detailed balance and biasing the chain (a
-π-invariant sweep can't repair a biased acceptance).  The strict path is
-**AIS / pseudo-marginal** re-instantiation, designed in
-`doc/plans/ais-partition-reinstantiation.md` (Appendix R reconciles it with
-this repo); **fixed-alignment and column-preserving runs stay exact without
-it**.  AIS adds one new F5.5 extension (term-supplied alignment-envelope-coords
-proposer — the "realign between pinned columns" kernel already exists as
-`AlignSubtree` + `LocalAlignmentEnvelope`, just not plugin-exposed) and an
-`'aisPseudoMarginal'` runner acceptance variant.  See
-`doc/plans/f25b-dp-column-clustering.md` §4bis.
+covariant pairings.  The strict path is to **sample $(A,B)$ jointly** and
+**decompose** any pair-invalidating operation into exact sub-moves —
+unpair (remove the edge) → realign → repair (`reassignColumns`) — which is
+exact with no AIS and no carried weight (the construction the user's `~/tkf-dp`
+sampler already uses).  Two non-strict shortcuts are **dropped**: the
+deterministic re-singleton + post-hoc sweep (non-involutive carry → biased),
+and the pseudo-marginal AIS scheme (stored-$\hat Z$ carry-over → stickiness +
+stale denominator).  Fixed-alignment and column-preserving runs are exact
+immediately.  The one genuinely new plugin piece is an F5.5 extension
+(term-supplied alignment-envelope-coords proposer — the "realign between pinned
+columns" kernel already exists as `AlignSubtree` + `LocalAlignmentEnvelope`,
+just not plugin-exposed).  AIS/annealing survives only as an optional
+*efficiency* accelerator (tempered-transitions form, no stored weight) for
+lock-in.  Design + open questions: `doc/plans/ais-partition-reinstantiation.md`
+Appendix R (esp. R.9); plan: `doc/plans/f25b-dp-column-clustering.md` §4bis.
 
 ### F2.6 Partitioned models (M)
 Partition columns (codon position, genes, structural classes)
