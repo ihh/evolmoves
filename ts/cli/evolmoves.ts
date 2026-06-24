@@ -294,19 +294,19 @@ export function writeManifest(
     fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
 }
 
-/** #159: the camelCase option attribute-names registered on the `mcmc` command
- *  (plus any program-level globals) — the single source of truth for "what a
- *  manifest may contain".  Because `rerun` replays `manifest.options` through the
- *  SAME `executeMcmcRun` handler as `mcmc`, a flag is automatically valid in both
- *  the moment it is registered; this set lets {@link readManifest} REJECT a key
- *  the CLI doesn't understand (a renamed/removed option, or a hand-authored
- *  typo), instead of commander silently applying the default.  Computed at call
- *  time — `program` is fully built by the time a manifest is ever read. */
+/** #159: the camelCase option attribute-names a `mcmc` manifest may contain — the
+ *  single source of truth for "what a manifest may carry".  The command's own keys
+ *  come straight from the {@link OPTION_SPECS} registry (web-readiness §8 — the same
+ *  source the commander generator uses, so they cannot drift); commander's auto-added
+ *  program globals (`--version`) are still read from `program.options`.  Because
+ *  `rerun` replays `manifest.options` through the SAME `executeMcmcRun` handler as
+ *  `mcmc`, a flag is automatically valid in both the moment it is registered; this
+ *  set lets {@link readManifest} REJECT a key the CLI doesn't understand (a
+ *  renamed/removed option, or a hand-authored typo) instead of commander silently
+ *  applying the default. */
 export function validMcmcOptionKeys(): Set<string> {
-    const keys = new Set<string>();
-    for (const o of program.options) keys.add(o.attributeName());
-    const cmd = program.commands.find((c) => c.name() === 'mcmc');
-    if (cmd) for (const o of cmd.options) keys.add(o.attributeName());
+    const keys = new Set<string>(optionSpecsFor('mcmc').map((s) => s.key));
+    for (const o of program.options) keys.add(o.attributeName());   // commander globals (--version)
     return keys;
 }
 
