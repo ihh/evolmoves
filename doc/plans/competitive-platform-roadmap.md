@@ -492,16 +492,20 @@ assignment slot, (d) `paramsOverlay` returning a partition-tagged
 TKF92Params whose Felsenstein consumer reads the per-class params at
 each column.
 
-**Alignment-changing moves.**  The baseline handling (re-singleton orphaned
-partners on an accepted realign + post-hoc Gibbs sweep) is specified in
-`doc/plans/f25b-dp-column-clustering.md` §4.  An optional **AIS / pseudo-marginal
-upgrade** for the cold-partition rejection problem is designed in
+**Column-changing moves.**  Topology / full-realignment moves invalidate
+covariant pairings.  The tempting "baseline" (deterministically re-singleton
+orphaned partners on an accepted realign + a post-hoc Gibbs sweep) is
+**dropped** as non-strict: it carries the partition across the column-set
+change non-involutively, breaking detailed balance and biasing the chain (a
+π-invariant sweep can't repair a biased acceptance).  The strict path is
+**AIS / pseudo-marginal** re-instantiation, designed in
 `doc/plans/ais-partition-reinstantiation.md` (Appendix R reconciles it with
-this repo).  It would add one new F5.5 extension (term-supplied alignment-
-envelope-coords proposer — the "realign between pinned columns" kernel already
-exists as `AlignSubtree` + `LocalAlignmentEnvelope`, but is not yet plugin-
-exposed) and an `'aisPseudoMarginal'` runner acceptance variant.  Build the
-baseline first; promote only if instrumentation shows cold-$B$ rejection.
+this repo); **fixed-alignment and column-preserving runs stay exact without
+it**.  AIS adds one new F5.5 extension (term-supplied alignment-envelope-coords
+proposer — the "realign between pinned columns" kernel already exists as
+`AlignSubtree` + `LocalAlignmentEnvelope`, just not plugin-exposed) and an
+`'aisPseudoMarginal'` runner acceptance variant.  See
+`doc/plans/f25b-dp-column-clustering.md` §4bis.
 
 ### F2.6 Partitioned models (M)
 Partition columns (codon position, genes, structural classes)
