@@ -1,0 +1,147 @@
+/**
+ * Single-source CLI option registry (web-readiness §8).
+ *
+ * One declarative {@link OptionSpec} per CLI option.  Every other option surface
+ * is a PROJECTION of this registry, so each option is declared exactly once:
+ *   - the commander generator (`applyOptionSpecs` in `cli/evolmoves.ts`) registers
+ *     the flags — replacing the inline `.option()` calls;
+ *   - {@link parseOptions} coerces raw commander strings to typed values, driven
+ *     by `kind`/`choices` (the same coercion the web form will use);
+ *   - the run-manifest valid-key set is derived from the `mcmc` specs;
+ *   - the web config form reads `kind`/`choices`/`group` to build controls.
+ *
+ * This module is PLATFORM-AGNOSTIC and browser-safe: it imports NOTHING (no
+ * `commander`, no `fs`).  Keep it that way — the CLI-only projection
+ * (`applyOptionSpecs`) lives in the CLI layer, not here.
+ *
+ * The registry is the literal transcription of the previous hand-written
+ * `.option()` chain; `cli.test.ts` + `cli-manifest-drift.test.ts` pin that the
+ * generated commander surface is bit-identical to it.
+ */
+
+export type OptionKind = 'int' | 'number' | 'string' | 'enum' | 'boolean' | 'file';
+
+export type CommandName =
+  | 'mcmc' | 'init' | 'consensus-alignment' | 'consensus-tree'
+  | 'score-msa' | 'posterior-predictive' | 'marginal-likelihood';
+
+export interface OptionSpec {
+  /** Which subcommand registers this option. */
+  command: CommandName;
+  /** camelCase attribute commander derives from the long flag (`opts[key]`). */
+  key: string;
+  /** Exact commander flags string, e.g. `'-i, --input <file>'`, `'--mixfrag [file]'`,
+   *  `'--no-gtr-normalize'`.  Encodes short+long, value placeholder, and negation. */
+  cliFlag: string;
+  /** Coercion + form-control kind.  `int`/`number` → numeric; `enum` → `choices`;
+   *  `file` → upload/paste widget; `boolean` → flag/toggle. */
+  kind: OptionKind;
+  /** Help/form grouping (mirrors the old section-comment headers). */
+  group: string;
+  /** Commander description (the help text / form tooltip). */
+  help: string;
+  /** RAW commander default, verbatim (the string commander registers, e.g. `'42'`,
+   *  `'Infinity'`).  Omitted when the option has no default.  The TYPED default for
+   *  the form is `parseOptions`-of-this, so there is exactly one default to drift. */
+  default?: string;
+  /** `requiredOption` — must be present (vs a defaultable `option`). */
+  mandatory?: boolean;
+  /** Allowed values for `kind:'enum'` (parseOptions falls back to `default`). */
+  choices?: string[];
+  /** Custom commander argParser (rare; e.g. `parseFloat`).  Browser-safe pure fn. */
+  parseArg?: (value: string) => unknown;
+}
+
+/**
+ * The registry.  Order within a command MATTERS — it is the commander
+ * registration order, which determines `--help` listing order.
+ */
+export const OPTION_SPECS: OptionSpec[] = [
+  { command: 'mcmc', key: "input", cliFlag: "-i, --input <file>", kind: 'file', group: "Model", mandatory: true, help: "Input Stockholm alignment file (with #=GF NH tree)" },
+  { command: 'mcmc', key: "model", cliFlag: "-m, --model <file>", kind: 'file', group: "Model", mandatory: true, help: "Model parameters JSON file (alphabet, subrate, insrate, delrate, insextprob). Used for BOTH the proposal and the accept/reject target unless --final-target is given." },
+  { command: 'mcmc', key: "finalTarget", cliFlag: "--final-target <file>", kind: 'file', group: "Model", help: "Pluggable final-target model JSON (#145B): the chain PROPOSES with -m (cheap) but ACCEPTS against this substitution model (e.g. an LG+C10/C20/C60 mixture). Substitution-only — the indel terms stay -m's; the per-column substitution likelihood is rescored under this model (column-memoised). Lets a cheap LG-proposal chain sample a mixture posterior without paying the O(L²·C·A) mixture Forward in the proposal. Indel params come from -m, so match -m's indel to this model's for a clean comparison." },
+  { command: 'mcmc', key: "output", cliFlag: "-o, --output <file>", kind: 'file', group: "Output", help: "Output Stockholm file for final history (default: stdout)" },
+  { command: 'mcmc', key: "trace", cliFlag: "--trace <file>", kind: 'file', group: "Output", help: "Write per-iteration trace to TSV file" },
+  { command: 'mcmc', key: "samples", cliFlag: "--samples <file>", kind: 'file', group: "Output", help: "Write thinned post-burn-in sampled histories as a multi-record Stockholm trace (the posterior trace consumed by consensus-alignment / consensus-tree / posterior-predictive)" },
+  { command: 'mcmc', key: "manifest", cliFlag: "--manifest <file>", kind: 'file', group: "Output", help: "Write a JSON run-manifest (CLI options + git SHA + tool version) suitable for `evolmoves rerun`" },
+  { command: 'mcmc', key: "diagnosticsJson", cliFlag: "--diagnostics-json <file>", kind: 'file', group: "Output", help: "Write a machine-readable per-move observability profile (acceptance + wall + ESJD + topology RF-jump per move type, with per-second rates) for the BAli-Phy-bar benchmark harness" },
+  { command: 'mcmc', key: "iterations", cliFlag: "-n, --iterations <n>", kind: 'int', group: "MCMC parameters", default: "1000", help: "Number of MCMC iterations" },
+  { command: 'mcmc', key: "maxSeconds", cliFlag: "--max-seconds <s>", kind: 'number', group: "MCMC parameters", help: "Wall-clock cap in seconds; the chain stops early once exceeded (default: runner default of 1800)" },
+  { command: 'mcmc', key: "seed", cliFlag: "-s, --seed <n>", kind: 'int', group: "MCMC parameters", default: "42", help: "Random seed" },
+  { command: 'mcmc', key: "thinning", cliFlag: "-t, --thinning <n>", kind: 'int', group: "MCMC parameters", default: "10", help: "Record trace every N iterations" },
+  { command: 'mcmc', key: "burnIn", cliFlag: "-b, --burn-in <n>", kind: 'int', group: "MCMC parameters", default: "0", help: "Discard first N iterations as burn-in (output uses post-burn-in state)" },
+  { command: 'mcmc', key: "autoBurnIn", cliFlag: "--auto-burn-in", kind: 'boolean', group: "MCMC parameters", help: "Auto-detect burn-in from the log-likelihood trace (Geweke-based) and discard it from trace output + diagnostics (applied on top of any fixed --burn-in)" },
+  { command: 'mcmc', key: "auto", cliFlag: "--auto", kind: 'boolean', group: "Hands-free", help: "Hands-free mode: enables --auto-burn-in, prints live mixing diagnostics, and a full mixing report at the end. By DEFAULT it auto-stops on TOPOLOGY convergence — ASDSF across --chains independent chains < --asdsf (a single chain cannot certify the tree converged; see doc/findings/balibase-5method-10x-2026-06-14.md). Pass --target-ess to switch to the older single-chain alignment/logL-ESS stop instead." },
+  { command: 'mcmc', key: "chains", cliFlag: "--chains <K>", kind: 'int', group: "Hands-free", default: "2", help: "Hands-free ASDSF stop: number of INDEPENDENT chains (different seeds) whose split-frequency agreement is the convergence signal (>=2)." },
+  { command: 'mcmc', key: "asdsf", cliFlag: "--asdsf <thresh>", kind: 'number', group: "Hands-free", default: "0.01", help: "Hands-free ASDSF stop: stop once the Average Standard Deviation of Split Frequencies across chains drops below this (MrBayes: 0.01 good, 0.05 acceptable)." },
+  { command: 'mcmc', key: "targetEss", cliFlag: "--target-ess <N>", kind: 'number', group: "Hands-free", help: "Switch hands-free to the single-chain ESS stop: stop once the post-burn-in ESS (see --ess-metric) reaches N (upper-bounded by -n / --max-seconds). Implies --auto. NOTE: a single chain cannot certify topology convergence — prefer the default ASDSF stop for tree-sensitive work." },
+  { command: 'mcmc', key: "essMetric", cliFlag: "--ess-metric <metric>", kind: 'enum', group: "Hands-free", default: "alignment", choices: ["logL","alignment","topology","mixed"], help: "For the --target-ess single-chain stop: \"alignment\" (alignment-trace ESS), \"topology\" (RF-distance tree-trace ESS — the right signal when the goal is sampling TREES, since alignment ESS saturates first), \"mixed\" (min of the two over whichever actually varies — robust when one is frozen: a strong-mode topology or an ungapped alignment), or \"logL\". Default alignment." },
+  { command: 'mcmc', key: "diagnosticInterval", cliFlag: "--diagnostic-interval <samples>", kind: 'int', group: "Hands-free", default: "50", help: "Cadence (in recorded samples per chain) of live diagnostics + the convergence check in --auto mode" },
+  { command: 'mcmc', key: "replica", cliFlag: "--replica", kind: 'boolean', group: "Replica exchange", help: "Use replica exchange: run a temperature ladder with periodic swaps; the cold (T=1) chain is the posterior trace. Pass --target-ess to auto-stop once the cold chain reaches that ESS (per --ess-metric, checked after each swap block); otherwise runs the full -n / --max-seconds budget. Rungs run concurrently across worker threads when no priorTerms are set." },
+  { command: 'mcmc', key: "rungs", cliFlag: "--rungs <K>", kind: 'int', group: "Replica exchange", default: "4", help: "Replica exchange: number of temperature rungs (cold T=1 .. hot)" },
+  { command: 'mcmc', key: "hotTemp", cliFlag: "--hot-temp <T>", kind: 'number', group: "Replica exchange", default: "4", help: "Replica exchange: hottest-rung temperature; ladder is geometric from 1 to T" },
+  { command: 'mcmc', key: "swapInterval", cliFlag: "--swap-interval <n>", kind: 'int', group: "Replica exchange", default: "10", help: "Replica exchange: MCMC iterations between adjacent-pair swap attempts" },
+  { command: 'mcmc', key: "rungConcurrency", cliFlag: "--rung-concurrency <n>", kind: 'int', group: "Replica exchange", default: "1", help: "Replica exchange: rungs to run concurrently across worker threads (default 1 = serial; >1 needs the tsx loader and no priorTerms)" },
+  { command: 'mcmc', key: "adaptLadder", cliFlag: "--adapt-ladder", kind: 'boolean', group: "Replica exchange", help: "Replica exchange: adaptively re-space the interior temperatures during the run to equalise adjacent-pair swap acceptance (endpoints T=1 and the hot rung stay fixed; serial rungs only). The cold-chain samples stay valid throughout." },
+  { command: 'mcmc', key: "indelTemperFraction", cliFlag: "--indel-temper-fraction <f>", kind: 'number', group: "Replica exchange", default: "1", help: "Replica exchange: temper the indel/length likelihood by only this fraction of the substitution tempering — hot-rung indel temperature is 1+(T-1)·f. f=1 (default) tempers indels fully (can cause hot-rung length runaway on protein); f=0 tempers substitution only (recommended for hard protein families); ~0.3 is a good moderate value. The cold (T=1) rung is unaffected, so the posterior is unchanged." },
+  { command: 'mcmc', key: "strictInput", cliFlag: "--strict-input", kind: 'boolean', group: "Input tolerance", help: "Reject sequences containing unknown characters instead of decoding them as wildcards. Default (lenient): uppercase, decode IUPAC degenerate codes (R/Y/N, B/Z/X) to multi-one-hot wildcards, and map any unrecognized character to a full wildcard." },
+  { command: 'mcmc', key: "weightAlign", cliFlag: "--weight-align <w>", kind: 'number', group: "Move weights", default: "5", help: "Weight for subtree realignment moves" },
+  { command: 'mcmc', key: "weightBranch", cliFlag: "--weight-branch <w>", kind: 'number', group: "Move weights", default: "3", help: "Weight for single-branch (Holmes-Bruno) realignment moves" },
+  { command: 'mcmc', key: "weightNode", cliFlag: "--weight-node <w>", kind: 'number', group: "Move weights", default: "3", help: "Weight for node-centred (Redelings-Suchard 3-branch) realignment moves" },
+  { command: 'mcmc', key: "weightSpra", cliFlag: "--weight-spra <w>", kind: 'number', group: "Move weights", default: "1", help: "Weight for subtree prune-regraft with alignment (SPRA) moves" },
+  { command: 'mcmc', key: "weightSpr", cliFlag: "--weight-spr <w>", kind: 'number', group: "Move weights", default: "1", help: "Weight for subtree prune-regraft (SPR) moves" },
+  { command: 'mcmc', key: "weightNnia", cliFlag: "--weight-nnia <w>", kind: 'number', group: "Move weights", default: "2", help: "Weight for NNI-with-realignment (NNIA) moves — local topology + localized realign; the topology-mixing fix at scale (BAli-Phy mechanism)" },
+  { command: 'mcmc', key: "weightNni", cliFlag: "--weight-nni <w>", kind: 'number', group: "Move weights", default: "2", help: "Weight for NNI (topology-only) moves" },
+  { command: 'mcmc', key: "weightScale", cliFlag: "--weight-scale <w>", kind: 'number', group: "Move weights", default: "2", help: "Weight for tree-scaling moves" },
+  { command: 'mcmc', key: "weightSlide", cliFlag: "--weight-slide <w>", kind: 'number', group: "Move weights", default: "3", help: "Weight for branch-sliding moves" },
+  { command: 'mcmc', key: "weightSliceBranch", cliFlag: "--weight-slice-branch <w>", kind: 'number', group: "Move weights", default: "0", help: "Weight for SliceBranch moves — Gibbs slice-sample one branch length in log-space. Default 0 (off)" },
+  { command: 'mcmc', key: "weightSlideNode", cliFlag: "--weight-slide-node <w>", kind: 'number', group: "Move weights", default: "0", help: "Weight for SlideNode moves — local (distance-weighted) fixed-MSA prune-graft, single MH. Default 0 (off)" },
+  { command: 'mcmc', key: "weightSlideNodeAlign", cliFlag: "--weight-slide-node-align <w>", kind: 'number', group: "Move weights", default: "0", help: "Weight for SlideNodeAlign moves — local realign prune-graft-align, single MH. Default 0 (off)" },
+  { command: 'mcmc', key: "weightSpraPendantMtm", cliFlag: "--weight-spra-pendant-mtm <w>", kind: 'number', group: "Move weights", default: "0", help: "Weight for reattachMtm moves — single-target SPRA that RESAMPLES the pendant length via a K-try MTM over (offset, pendant) pairs (#103). Default 0 (off)" },
+  { command: 'mcmc', key: "pendantTries", cliFlag: "--pendant-tries <K>", kind: 'int', group: "Move weights", default: "4", help: "Number of (offset, pendant) MTM trials for reattachMtm" },
+  { command: 'mcmc', key: "pendantRate", cliFlag: "--pendant-rate <r>", kind: 'number', group: "Move weights", default: "0", help: "Rate of the fixed Exp pendant proposal for reattachMtm (a run constant); 0 = auto (1/mean-initial-branch-length)" },
+  { command: 'mcmc', key: "reattachAttach", cliFlag: "--reattach-attach <mode>", kind: 'enum', group: "Move weights", default: "likelihood", choices: ["likelihood","uniform"], help: "Attachment-edge selection for the global prune-regraft moves SPRA/SPR/reattachMtm: \"likelihood\" (default — the bali-phy-style proposal: draw the edge ∝ exp(β·carried-substitution-logSub); lifts per-attempt topology acceptance on divergent families) | \"uniform\" (pick the target edge uniformly). NNI/NNIA (symmetric) and SlideNode (distance-weighted) keep their own policies. Hastings-corrected, DB-exact either way." },
+  { command: 'mcmc', key: "reattachAttachBeta", cliFlag: "--reattach-attach-beta <b>", kind: 'number', group: "Move weights", default: "0.1", help: "Inverse-temperature β for --reattach-attach likelihood (sharper selection as β grows; validated range ≤0.3). Hastings-corrected, so DB-exact for any β." },
+  { command: 'mcmc', key: "weightTimevalidSlideMtm", cliFlag: "--weight-timevalid-slide-mtm <w>", kind: 'number', group: "Move weights", default: "0", help: "Weight for the time-valid subtree-slide MTM — gibbsSPR-in-Mode-2 over time-valid attachment edges, exploiting the relaxed-clock reattachment freedom (#111). REQUIRES a Mode-2 (time-tree) chain with a UCLN clock term. Default 0 (off)" },
+  { command: 'mcmc', key: "weightTimevalidSlide", cliFlag: "--weight-timevalid-slide <w>", kind: 'number', group: "Move weights", default: "0", help: "Weight for the SINGLE-TRY time-valid subtree-slide — one realignment DP at one drawn edge, single-MH accept (bali-phy-shaped; lengths optimised by the cheap time/rate moves). REQUIRES --time-tree. Default 0 (off)" },
+  { command: 'mcmc', key: "slideReach", cliFlag: "--slide-reach <d>", kind: 'number', group: "Move weights", default: "Infinity", help: "SlideNode-family graph-distance reach for the local candidate set (Infinity = whole tree). Default Infinity" },
+  { command: 'mcmc', key: "slideDecay", cliFlag: "--slide-decay <r>", kind: 'number', group: "Move weights", default: "1", help: "SlideNode/SlideNodeAlign distance decay per extra edge (1 = uniform within reach)" },
+  { command: 'mcmc', key: "sliceWidth", cliFlag: "--slice-width <w>", kind: 'number', group: "Move weights", default: "1", help: "Slice initial width (SliceBranch / sliced variants)" },
+  { command: 'mcmc', key: "sliceSteps", cliFlag: "--slice-steps <m>", kind: 'int', group: "Move weights", default: "10", help: "Slice step-out cap (SliceBranch / sliced variants)" },
+  { command: 'mcmc', key: "adaptWeights", cliFlag: "--adapt-weights", kind: 'boolean', group: "Move weights", help: "Auto-tune the move-mix weights during the run: periodically re-weight the built-in moves toward those producing the largest expected squared jump in log-target (ESJD), via diminishing adaptation (stays ergodic, no freeze). Only moves with a positive --weight-* are adapted; an ergodicity floor keeps each ≥10% of its equal share. Works with or without --replica." },
+  { command: 'mcmc', key: "adaptWeightsInterval", cliFlag: "--adapt-weights-interval <n>", kind: 'int', group: "Move weights", default: "200", help: "Iterations between move-weight re-tunings (with --adapt-weights)" },
+  { command: 'mcmc', key: "adaptWeightsGain", cliFlag: "--adapt-weights-gain <g>", kind: 'number', group: "Move weights", default: "0.4", help: "Initial diminishing-adaptation gain for move-weight re-tuning (with --adapt-weights)" },
+  { command: 'mcmc', key: "adaptObjective", cliFlag: "--adapt-objective <obj>", kind: 'enum', group: "Move weights", default: "esjd", choices: ["esjd","mixed"], help: "With --adapt-weights: \"esjd\" (default — re-weight toward the largest squared jump in log-target, which is alignment-dominated and starves topology moves) or \"mixed\" (share-balance alignment-ESJD and topology RF-jump² so the tree movers keep a fair share — the right objective when sampling TREES matters; robust if alignment OR topology is frozen)." },
+  { command: 'mcmc', key: "expansionProb", cliFlag: "--expansion-prob <p>", kind: 'number', group: "Algorithm parameters", default: "0.5", help: "Subtree expansion probability for SampleSubtree" },
+  { command: 'mcmc', key: "bandWidth", cliFlag: "--band-width <k>", kind: 'int', group: "Algorithm parameters", default: "Infinity", help: "Band width for alignment envelopes (Infinity for full)" },
+  { command: 'mcmc', key: "scaleBound", cliFlag: "--scale-bound <a>", kind: 'number', group: "Algorithm parameters", default: "0.1", help: "Log-scaling factor bound A for tree-scaling move" },
+  { command: 'mcmc', key: "forwardMemoryBudget", cliFlag: "--forward-memory-budget <cells>", kind: 'int', group: "Algorithm parameters", default: "Infinity", help: "Cap SMIDE Forward memory: subrectangles above this envelope-cell count use linear-space strips instead of the full Lx*Ly matrix (Infinity = full matrix)" },
+  { command: 'mcmc', key: "gtr", cliFlag: "--gtr", kind: 'boolean', group: "Sampling terms", help: "Sample GTR substitution parameters via the data-informed Holmes-Rubin block-Gibbs moves (\\secref{subparamgibbs}; F2.1). Frequencies sampled by default (--weight-gtr-freq, default 1); exchangeabilities OFF by default (--weight-gtr-exch, default 0 — weakly identified for protein). Seeded from the model. Conflicts with nothing; replaces the retired log-Gaussian simplex moves." },
+  { command: 'mcmc', key: "gtrNormalize", cliFlag: "--no-gtr-normalize", kind: 'boolean', group: "Sampling terms", help: "With --gtr: DISABLE unit-rate Q normalization (for experiments). Normalization is ON by default (#163): Q is rescaled to unit expected substitution rate (−Σπ_i Q_ii=1) so branch lengths are expected-substitutions-per-site (MrBayes/BEAST convention) and seeding from the model reproduces it exactly." },
+  { command: 'mcmc', key: "gamma", cliFlag: "--gamma <K>", kind: 'int', group: "Sampling terms", help: "Register +Γ IID rate mixture with K rate categories (F2.4; Yang 1994 median method)" },
+  { command: 'mcmc', key: "invariable", cliFlag: "--invariable", kind: 'boolean', group: "Sampling terms", help: "Register +I (invariable-sites) class (F2.4)" },
+  { command: 'mcmc', key: "blPriorRate", cliFlag: "--bl-prior-rate <rate>", kind: 'number', group: "Sampling terms", help: "Register iid Exp(rate) per-branch length prior" },
+  { command: 'mcmc', key: "timeTree", cliFlag: "--time-tree", kind: 'boolean', group: "Sampling terms", help: "Mode-2 (time-tree): reparameterize branch lengths as node-time × per-branch clock-rate; enables the time-valid subtree-slide MTM + time/rate moves. Adds a constant-size coalescent (Ne) + UCLN relaxed-clock prior; node times/rates are derived from the warm-start tree (exact, likelihood-preserving). Single-chain only." },
+  { command: 'mcmc', key: "coalescentNe", cliFlag: "--coalescent-ne <Ne>", kind: 'number', group: "Sampling terms", help: "Mode-2 coalescent effective size Ne (default: coalescent MLE of the warm-start node times)" },
+  { command: 'mcmc', key: "clockSd", cliFlag: "--clock-sd <sigma>", kind: 'number', group: "Sampling terms", help: "Mode-2 UCLN clock log-sd (default: fit to the warm-start per-branch rates, floored at 0.25)" },
+  { command: 'mcmc', key: "clockMean", cliFlag: "--clock-mean <M>", kind: 'number', group: "Sampling terms", help: "Mode-2 UCLN clock log-mean (default: fit to the warm-start per-branch rates)" },
+  { command: 'mcmc', key: "tabulateTimeGrid", cliFlag: "--tabulate-time-grid <spec>", kind: 'string', group: "Sampling terms", help: "Register the F5.10 tabulated-likelihood approximator: spec is \"cMin:ratio:K\" (e.g. 1e-4:1.414:30). Tabulates both exp(Q·t) AND α/β/γ(t) on the shared geometric grid; piecewise-constant lookup. Combined with cross-eval caching (v2), gives cache hits on iterations where branch lengths stay in the same cells." },
+  { command: 'mcmc', key: "weightGtrExch", cliFlag: "--weight-gtr-exch <w>", kind: 'number', group: "Sampling terms", default: "0", help: "With --gtr: selection weight of the Holmes-Rubin exchangeability block-Gibbs move. Default 0 (exch fixed at the model — weakly identified for protein); set >0 to sample exchangeabilities." },
+  { command: 'mcmc', key: "weightGtrFreq", cliFlag: "--weight-gtr-freq <w>", kind: 'number', group: "Sampling terms", default: "1", help: "With --gtr: selection weight of the Holmes-Rubin frequency (Dirichlet-from-occupancy) block-Gibbs move." },
+  { command: 'mcmc', key: "gtrBlockSize", cliFlag: "--gtr-block-size <K>", kind: 'int', group: "Sampling terms", default: "8", help: "With --gtr and a positive --weight-gtr-exch: initial exchangeability block size (adapts toward the throughput optimum during burn-in)" },
+  { command: 'mcmc', key: "weightGammaAlpha", cliFlag: "--weight-gamma-alpha <w>", kind: 'number', group: "Sampling terms", default: "1", help: "Selection weight of the +Γ alphaSlide operator" },
+  { command: 'mcmc', key: "weightInvariablePinv", cliFlag: "--weight-invariable-pinv <w>", kind: 'number', group: "Sampling terms", default: "1", help: "Selection weight of the +I pInvSlide operator" },
+  { command: 'mcmc', key: "sampleIndel", cliFlag: "--sample-indel", kind: 'boolean', group: "Sampling terms", help: "Resample the TKF92 indel parameters (λ, μ, r) under the priors of \\secref{indelparam}: three Metropolis moves — ratio (κ=λ/μ, holding μ), overall rate (scale λ,μ together preserving κ), and fragment-extension r. Starts from the model's configured (λ,μ,r)." },
+  { command: 'mcmc', key: "weightIndelKappa", cliFlag: "--weight-indel-kappa <w>", kind: 'number', group: "Sampling terms", default: "1", help: "Selection weight of the indel ratio (κ=λ/μ) resampling move (with --sample-indel)" },
+  { command: 'mcmc', key: "weightIndelRate", cliFlag: "--weight-indel-rate <w>", kind: 'number', group: "Sampling terms", default: "1", help: "Selection weight of the indel overall-rate (joint λ,μ scale) move (with --sample-indel)" },
+  { command: 'mcmc', key: "weightIndelR", cliFlag: "--weight-indel-r <w>", kind: 'number', group: "Sampling terms", default: "1", help: "Selection weight of the indel fragment-extension (r) move (with --sample-indel)" },
+  { command: 'mcmc', key: "indelRatePriorMean", cliFlag: "--indel-rate-prior-mean <m>", kind: 'number', group: "Sampling terms", help: "Mean of the Exp prior on λ for --sample-indel (rate h = 1/mean). Default = the model's configured λ." },
+  { command: 'mcmc', key: "mixfrag", cliFlag: "--mixfrag [file]", kind: 'file', group: "Sampling terms", help: "Use the MixFrag fragment-mixture indel model (LaTeX Appendix \\secref{mixfrag}) as the indel TARGET factor instead of TKF92: each fragment draws a categorical \"fragtype\" with its own geometric extension r_f and weight w_f. No argument ⇒ the bundled trained F=2 Pfam mixture (a short- and a long-fragment class); a JSON file {\"exts\":[...],\"weights\":[...]} ⇒ that mixture. Keeps the chain's own λ,μ; proposals stay TKF92 (valid M-H)." },
+  { command: 'mcmc', key: "quiet", cliFlag: "-q, --quiet", kind: 'boolean', group: "Display", help: "Suppress progress output" },
+  { command: 'mcmc', key: "verbose", cliFlag: "-v, --verbose", kind: 'boolean', group: "Display", help: "Print acceptance rates and diagnostics after run" },
+];
+
+/** All specs for one command, in registration order. */
+export function optionSpecsFor(command: CommandName): OptionSpec[] {
+  return OPTION_SPECS.filter((s) => s.command === command);
+}
