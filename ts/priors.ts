@@ -419,11 +419,15 @@ export interface LogTargetTerm {
      *  Wired at the runner level in
      *  {@link import('./mcmc-runner').reattachMTM} (all reattachment moves —
      *  PG/PGA/slide/NNI/NNIA — route through it), which calls
-     *  {@link applyHistoryProposedHooks} on the selected candidate and folds the
-     *  summed `logHR` into the move's M-H accept ratio.  Stage-1 wire-up discards `extraPatch` (no runner
-     *  extra-state tracking yet); Stage 2 (F3.4 prerequisite) will track
-     *  `extra` through the runner + snapshot so terms that own sampled
-     *  extra-state alongside hooks (e.g. relaxed clock) work end-to-end. */
+     *  {@link applyHistoryProposedHooks} on the selected candidate, folds the
+     *  summed `logHR` into the move's M-H accept ratio, AND merges the `extraPatch`
+     *  into the accepted `proposedExtra` (adopted into `currentExtra` on accept, then
+     *  snapshotted — #181).  **Stage-2 is LIVE for K=1 reattachment moves** (an
+     *  earlier "Stage-1 discards extraPatch" note here was obsolete).  The remaining
+     *  un-validated combinations — multi-try (K>1)+hook and dated/Mode-2+hook — THROW
+     *  if a term defines the hook; validate them with the first consumer (F3.4
+     *  relaxed clock / TKF-DP).  The rjMCMC dimension-matching `logHR` (above) is the
+     *  TERM's responsibility; the runner only folds it. */
     onHistoryProposed?(
         oldState: ChainState,
         proposedHistory: History,

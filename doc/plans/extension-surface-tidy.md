@@ -214,6 +214,21 @@ existing chains.
 goldens bit-identical; a new DB test that a hook-owning term stays consistent across
 alignment moves.
 
+**Status (R7): the mechanism is ALREADY LIVE — the premise was a stale comment.**
+Investigation found `reattachMTM` (the K=1 dispatch path for PG/PGA/NNI/NNIA/slide — the
+moves that change topology/alignment) **already** fires `onHistoryProposed`, folds its
+`logHR` into the accept ratio (`mcmc-runner.ts:2074`), and merges its extra-patch into the
+accepted `proposedExtra` (`:2081`, adopted at `:2927`, snapshotted #181). The "Stage-1
+discards extraPatch / Stage-2 will track extra" notes in `priors.ts` and `mcmc-runner.ts`
+were **obsolete** — corrected. So R7 needed **no accept-path change** (and blindly
+refactoring already-correct DB code was the real risk the golden-first caution guarded
+against). The residual is consumer-specific and folds into the consumer (same as R4/R5):
+the un-validated combinations — multi-try (K>1)+hook and dated/Mode-2+hook — deliberately
+**THROW**, and the rjMCMC dimension-matching `logHR` correctness is the *term's*
+responsibility (the runner only folds it), DB-validated when F3.4 clock / TKF-DP supplies a
+real hooking term. The standalone tidy is therefore complete at R1–R3 + R6 + this R7 doc
+correction; R4/R5/R7-residual/R8 all land with their consumers.
+
 ### R8 — Extension H: a term hook to pin the realignment envelope
 
 **Problem.** TKF-DP's "realign between pinned covariant columns" is a *tested core
