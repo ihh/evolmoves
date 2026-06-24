@@ -284,3 +284,8 @@ const couplingTerm: LogTargetTerm = {
 - `doc/plans/f25b-dp-column-clustering.md` §5.5 — the requirements that motivated extensions A–E.
 - `doc/migration-playbook.md` — pattern for "this state should live in extra" migrations.
 - LaTeX `\secref{tkfdp}` — first concrete plugin's spec (F2.5b TKF-DP).
+- `doc/plans/ais-partition-reinstantiation.md` §R.4 — prospective **Extension H**
+  (term-supplied alignment-envelope-coords proposer), letting a term steer local
+  realignment (e.g. TKF-DP pinning its covariant columns as anchors). The
+  underlying kernel already exists (`AlignSubtree` + `MCMCConfig.proposeEnvCoords`
+  + `LocalAlignmentEnvelope`); only the plugin hook is missing. Not yet landed.

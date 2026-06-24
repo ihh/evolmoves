@@ -279,6 +279,58 @@ content-changed column and reassign.
 
 ---
 
+## 4bis. Alignment-changing moves: AIS pseudo-marginal upgrade path
+
+§4 above is the **baseline** strategy for moves that change the column set
+(SPR/NNI-with-realign, full realignment): carry $B$ through via
+`onHistoryProposed` re-singletoning + a post-hoc `cluster.reassignColumns`
+sweep. Its known weakness is that the alignment move must clear M-H
+acceptance against a **cold** (mismatched) partition, so good
+alignment-changing moves can be rejected just because $B$ hasn't caught up.
+
+`doc/plans/ais-partition-reinstantiation.md` (added 2026-06-23) proposes the
+**upgrade**: at an alignment-changing move, re-instantiate $B'$ by Annealed
+Importance Sampling from the CRP prior to the conditional on the *new*
+columns, producing an unbiased $\hat Z(A')$ that enters an exact
+**pseudo-marginal** acceptance. Its Regime-1/Regime-2 split *subsumes* this
+plan (Regime-2 ≡ §3's $\beta{=}1$ sweeps + anchor-confined realignment;
+Regime-1 ≡ AIS-on-alignment-change).
+
+**Sequencing.** Build the §4 baseline first; instrument alignment-move
+acceptance by move type; promote to AIS only if cold-$B$ rejection measurably
+hurts mixing. If promoted, the new machinery needed (full detail in that
+doc's Appendix R) is:
+
+- **R-1 — new F5.5 extension (term-supplied envelope-coords proposer).** The
+  "realign between pinned covariant columns" sub-move is **already a tested
+  core primitive** (`AlignSubtree` + `MCMCConfig.proposeEnvCoords` +
+  `LocalAlignmentEnvelope`), but the proposer is a *global* `MCMCConfig`
+  option chosen uniformly — there is **no plugin hook** for a term to pin
+  *its* covariant columns as anchors. Add one (next free letter is Extension
+  H; the old RunnerObserver "H" was stripped, so H is free). Multi-anchor
+  realignment: compose single-box moves first; a multi-box envelope later
+  (`CoordEnvelope` is a per-row band, not multi-box — does not give it free).
+- **R-2 — membership-preservation test.** Assert each pinned covariant
+  column's `columnCoordsHash` is invariant across an anchor-confined
+  realignment (the existing local envelope pins anchors for the realigned
+  *nodeset*; a covariant column spans *all* nodes).
+- **R-3 — pseudo-marginal acceptance.** A term-owned `'ais.logZhat'` slot +
+  an `'aisPseudoMarginal'` runner acceptance variant (sibling to the
+  `'termGibbs'` variant of §3.2) carrying the stored $\hat Z(A)$ forward,
+  frozen until $A$ is replaced.
+- **R-4 — AIS sweep driver.** $\beta$-ladder + $\beta$-gated cluster-aware
+  logL + weight accumulator, reusing `cap2-crp.ts`. Note AIS $\beta$ is an
+  *inner* schedule, **distinct** from the §5.4 replica $T_{\coupterm}$ axis.
+- **R-5 — RB caveat.** No per-group parameters to integrate here: $\mathbf H$
+  is global+sampled, classes already marginalised. Hold $\mathbf H$ fixed
+  during the sweep.
+
+Adopting Regime-1 AIS also needs a **LaTeX amendment** (`\secref{tkfdp}`
+currently specs the marginalise-and-sweep approach, not pseudo-marginal AIS)
+— propose first, await approval, per the project rule.
+
+---
+
 ## 5. Integration with existing code
 
 ### 5.1 New files
