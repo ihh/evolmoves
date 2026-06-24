@@ -199,26 +199,55 @@ exactly under the cap-2 restriction (blocks of size 1 or 2).
 | $\ell(A,B)$ | the cluster-aware substitution-Felsenstein sum (`p_smarg` singletons, `p_pmarg` pairs) of f25b §3.1 / `\secref{tkfdp-pair-ctmc}`. |
 | Partition proposal set $T_j$ | the `cluster.reassignColumns` Gibbs sweep (+ split/merge) of f25b §3. |
 
-### R.3 Two strategies for alignment-changing moves — reconcile as baseline + upgrade
+### R.3 Alignment-changing moves: AIS is the only strict path (the deterministic-carry baseline is dropped)
 
-- **f25b §4 (current plan) = the doc's "compose kernels" baseline (§1).**
-  Standard MH on the joint; on an accepted alignment move the
-  `onHistoryProposed` hook drops dead columns, re-singletons orphaned
-  partners, flags new columns, and schedules a `cluster.reassignColumns`
-  sweep. Simple, but the alignment move clears acceptance against a **cold**
-  $B$ — the deadlock the doc names in §1.
-- **This doc (AIS-PMMH) = the upgrade.** Re-instantiate $B'$ by annealing
-  CRP-prior → conditional on the new columns, yielding unbiased $\hat Z(A')$
-  for an exact pseudo-marginal acceptance; sidesteps both the old→new column
-  correspondence and the cold-$B$ rejection.
+The tempting "baseline" — accept the alignment move, deterministically
+re-singleton $B$ via the §4 bookkeeping, and re-equilibrate with a post-hoc
+`cluster.reassignColumns` sweep — is **not strict MCMC** and is **dropped from
+the plan** (decision 2026-06-23).
 
-**Recommendation: treat AIS as an upgrade path, not a replacement.** The
-Regime-1/Regime-2 split *subsumes* f25b — Regime-2 ≡ f25b's $\beta=1$ sweeps
-+ anchor-confined realignment; Regime-1 ≡ the new AIS-on-alignment-change.
-Build the f25b baseline first (its weeks 1–6); **instrument alignment-move
-acceptance by move type**; promote Regime-1 to AIS only if cold-$B$ rejection
-is measurably hurting alignment mixing. Do not build AIS before the baseline
-exists.
+The flaw is *not* the sweep: one `reassignColumns` sweep is a single
+π-invariant Metropolis-within-Gibbs step and needs no equilibration for
+correctness ("can't tell when it equilibrated" is the universal MCMC
+convergence caveat, not a special defect). The flaw is the **acceptance of a
+column-set-changing move with a carried $B$**. When $A\to A'$ changes the
+column set, $B$ (a partition of $A$'s columns) is not well-typed on $A'$'s
+columns, so it must be transformed by some map $g$: $B' = g(B; A\to A')$. The
+re-singletoning map is **not an involution** — destroy a paired column and its
+partner becomes a singleton; reverse the move and the column reappears as a
+*fresh* singleton, so the pairing is gone and $g(g(B))\ne B$. The reverse
+proposal then has zero density at the originating state, detailed balance
+fails, and the stationary distribution is **biased**. A π-invariant post-hoc
+sweep cannot repair an already-biased acceptance. (§1's "compose kernels …
+valid" refers to an *idealized* coarse move that handles $B$ correctly across
+the column change; the deterministic re-singletoning shortcut is not such a
+move.)
+
+The clean dividing line:
+
+- **Column-preserving moves are exact with no AIS.** Regime-2 realignment
+  (between pinned covariant columns) only shuffles **singleton** columns; no
+  pairing is invalidated, so $B$ stays well-typed and each kernel is
+  π-invariant. Likewise edge add/remove and `reassignColumns` at fixed
+  alignment. **Fixed-alignment runs** (alignment moves off) are therefore
+  fully exact — enough for the SBC / Potts-recovery validation of f25b
+  weeks 1–6.
+- **Column-changing moves (Regime 1) require AIS for exactness.** Topology /
+  full-realignment moves move residues across covariant columns and invalidate
+  pairings. The only strict handling re-instantiates the changed partition from
+  a **proper, evaluable** proposal scored **inside** the acceptance ratio. The
+  minimal form is "draw $B'$ from the CRP prior, single importance weight" =
+  AIS at $n{=}1$; annealing rungs ($n{>}1$) only reduce weight variance.
+  Exactness rests on **unbiasedness** of $\hat Z(A')$ (Andrieu–Roberts), which
+  holds at any finite $n$ — there is no equilibration criterion to meet, which
+  is exactly why AIS does not inherit the "when has it equilibrated?" problem.
+
+**Sequencing (revised).** Build the f25b term + operators against a **fixed
+alignment** first (weeks 1–6 stay valid). Enable joint alignment+partition
+sampling only once the AIS machinery (R-3, R-4) lands; do **not** ship the
+deterministic-carry approximation as an interim. §4's column-*identification*
+logic is still needed (to detect Regime-1 vs Regime-2 and to drive the fresh
+CRP re-instantiation); only its "accept-then-post-hoc-sweep" framing is gone.
 
 ### R.4 "Realign between pinned columns" (§3 Regime 2): the primitive EXISTS; the **plugin hook** does not
 
@@ -298,15 +327,17 @@ This is the user's specific concern, and the nuance matters:
 
 ### R.6 LaTeX / spec impact
 
-`\secref{tkfdp}` / `\secref{tkfdp-other-moves}` currently handle
-alignment-changing moves via the marginalise-and-Gibbs-sweep approach
-(= f25b §4), **not** pseudo-marginal AIS. Adopting Regime-1 AIS would require
-a LaTeX amendment (pseudo-marginal acceptance + AIS sweep + the Regime split).
-Per the project rule, **propose the amendment first and await approval**
-before any LaTeX edit; this document is a design proposal, not an approved
-spec change.
+`\secref{tkfdp}` specifies the *column-preserving* partition moves
+(`reassignColumns` Gibbs, edge add/remove) but does **not** specify a strict
+treatment of *column-changing* moves — the deterministic-carry approach is now
+dropped (R.3) and pseudo-marginal AIS is not yet in the spec. Adding Regime-1
+AIS (pseudo-marginal acceptance + AIS sweep + the Regime split) therefore
+requires a LaTeX amendment. Per the project rule, **propose the amendment
+first and await approval** before any LaTeX edit; this document is a design
+proposal, not an approved spec change. (Verify the exact current wording of
+`\secref{tkfdp-other-moves}` when drafting the amendment.)
 
-### R.7 Refactor checklist (if/when AIS is adopted)
+### R.7 Refactor checklist (prerequisites for joint alignment+partition sampling)
 
 1. **R-1** — F5.5 extension: term-supplied `proposeEnvCoords` /
    `logEnvCoordsProposalProb`, threaded into `AlignSubtree`; single-owner

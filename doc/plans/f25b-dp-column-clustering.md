@@ -229,6 +229,19 @@ parallel `coordsHash` index slot is needed — the partition map itself is
 keyed by coord-hash, so set membership + partner lookup are O(log N)
 straight from `partition`.
 
+> **Scope (corrected 2026-06-23).** This section is column *identification*
+> only.  For **column-preserving** contexts — fixed alignment, and Regime-2
+> realignment (which churns only *singleton* columns) — identification + a
+> `reassignColumns` sweep over the affected singletons is exact.  It is **not**
+> a strict sampler for **column-changing** (pair-invalidating) moves:
+> deterministically re-singletoning an orphaned *pair* partner and accepting
+> the move with a post-hoc sweep is a non-involutive carry of $B$ that breaks
+> detailed balance and biases the chain (a π-invariant sweep cannot repair an
+> already-biased acceptance).  **That approach is dropped** — see §4bis and
+> `ais-partition-reinstantiation.md` R.3.  Pair-invalidating moves
+> re-instantiate $B$ via AIS instead; the identification logic below is still
+> needed to detect the regime and to drive that re-instantiation.
+
 ### 4.1 Bookkeeping after an accepted move
 
 Run in the `onHistoryProposed` hook that F5.5 already wires into the
@@ -279,27 +292,34 @@ content-changed column and reassign.
 
 ---
 
-## 4bis. Alignment-changing moves: AIS pseudo-marginal upgrade path
+## 4bis. Column-changing moves: AIS pseudo-marginal (required for Regime 1)
 
-§4 above is the **baseline** strategy for moves that change the column set
-(SPR/NNI-with-realign, full realignment): carry $B$ through via
-`onHistoryProposed` re-singletoning + a post-hoc `cluster.reassignColumns`
-sweep. Its known weakness is that the alignment move must clear M-H
-acceptance against a **cold** (mismatched) partition, so good
-alignment-changing moves can be rejected just because $B$ hasn't caught up.
+Moves that change the column set so as to **invalidate a covariant pairing**
+(topology / full realignment) cannot be sampled by the §4
+deterministic-carry-then-sweep route: re-singletoning an orphaned pair partner
+is a non-involutive transform of $B$, so accepting the move on that carried $B$
+breaks detailed balance and biases the chain — and a post-hoc Gibbs sweep,
+being π-invariant, cannot repair an already-biased acceptance. **That approach
+is dropped** (decision 2026-06-23; full argument in
+`ais-partition-reinstantiation.md` R.3).
 
-`doc/plans/ais-partition-reinstantiation.md` (added 2026-06-23) proposes the
-**upgrade**: at an alignment-changing move, re-instantiate $B'$ by Annealed
-Importance Sampling from the CRP prior to the conditional on the *new*
-columns, producing an unbiased $\hat Z(A')$ that enters an exact
-**pseudo-marginal** acceptance. Its Regime-1/Regime-2 split *subsumes* this
-plan (Regime-2 ≡ §3's $\beta{=}1$ sweeps + anchor-confined realignment;
-Regime-1 ≡ AIS-on-alignment-change).
+The strict handling re-instantiates $B'$ for the new columns by Annealed
+Importance Sampling (CRP prior → conditional), producing an unbiased
+$\hat Z(A')$ that enters a **pseudo-marginal** acceptance — exact at any finite
+rung count (Andrieu–Roberts; *unbiasedness*, not equilibration, is what makes
+it exact, so it does not inherit the "when has the sweep equilibrated?"
+problem). Its Regime-1/Regime-2 split maps onto this plan as Regime-2 ≡ §3
+$\beta{=}1$ sweeps + column-preserving realignment, Regime-1 ≡
+AIS-on-pair-invalidating-move.
 
-**Sequencing.** Build the §4 baseline first; instrument alignment-move
-acceptance by move type; promote to AIS only if cold-$B$ rejection measurably
-hurts mixing. If promoted, the new machinery needed (full detail in that
-doc's Appendix R) is:
+**What stays exact without AIS:** fixed-alignment runs (alignment moves off)
+and column-preserving moves (Regime-2 realignment churns only singleton
+columns; edge add/remove and `reassignColumns` at fixed alignment). The weeks
+1–6 below (term, operators, Potts recovery, SBC, cache) all run in this exact
+regime. **Enable joint alignment+partition sampling only once the AIS
+machinery lands** — do not ship the dropped approximation as an interim.
+
+The machinery AIS needs (full detail in that doc's Appendix R) is:
 
 - **R-1 — new F5.5 extension (term-supplied envelope-coords proposer).** The
   "realign between pinned covariant columns" sub-move is **already a tested
