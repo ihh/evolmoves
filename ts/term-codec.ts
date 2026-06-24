@@ -70,35 +70,52 @@ export interface BuildTermContext {
 }
 
 /**
+ * Term-build registry (R4): one entry per {@link LogTargetTermSpec} variant,
+ * co-locating each term's codec tag with the factory call that reconstructs it.
+ * The `satisfies` mapped type makes this table EXHAUSTIVE at compile time — you
+ * cannot add a spec variant without adding its builder here (the old switch's
+ * `never` guard, now enforced as "every union member is a key of this record"),
+ * and each builder receives its spec already narrowed to that variant (no casts
+ * inside the builders).  This is the one place a plugin's factory is wired to its
+ * serialization tag, so a CLI `pushTerm(spec)` (build the live term via
+ * {@link buildTerm}) cannot drift from the spec it stores.
+ */
+const TERM_BUILDERS = {
+  gtrBlockGibbs: (spec, ctx) => {
+    if (!ctx.base) {
+      throw new Error('buildTerm: the gtrBlockGibbs term requires ctx.base (the model params)');
+    }
+    return gtrBlockGibbsPrior(ctx.base, spec.opts);
+  },
+  indelRates: (spec) => indelRatesPrior(spec.opts),
+  mixfrag: (spec) => mixfragIndelTarget(spec.opts),
+  gammaIidRateMixture: (spec) => gammaIidRateMixture(spec.opts),
+  invariableSites: (spec) => invariableSitesPrior(spec.opts),
+  exponentialBranchLength: (spec) => exponentialBranchLengthPrior(spec.rate),
+  tabulatedLikelihood: (spec) => tabulatedLikelihoodApproximator(spec.opts),
+  constantCoalescentFixedNe: (spec) => constantCoalescentTermFixedNe(spec.ne),
+  constantCoalescent: (spec) => constantCoalescentTerm(spec.opts),
+  strictClock: (spec) => strictClockTerm(spec.opts),
+  uclnClock: (spec) => uclnClockTerm(spec.opts),
+  timeTreeMoves: (spec) => timeTreeMovesTerm(spec.opts),
+  timeTreeRateMoves: (spec) => timeTreeRateMovesTerm(spec.opts),
+} satisfies {
+  [T in LogTargetTermSpecType]: (spec: Extract<LogTargetTermSpec, { type: T }>, ctx: BuildTermContext) => LogTargetTerm;
+};
+
+/**
  * Reconstruct a live {@link LogTargetTerm} from a plain {@link LogTargetTermSpec}
- * by calling the existing factory.  Deterministic and side-effect-free; safe to
- * call in any thread.  Throws if a variant needs `ctx.base` and it is absent.
+ * by calling its registered factory ({@link TERM_BUILDERS}).  Deterministic and
+ * side-effect-free; safe to call in any thread.  Throws if a variant needs
+ * `ctx.base` and it is absent.
  */
 export function buildTerm(spec: LogTargetTermSpec, ctx: BuildTermContext = {}): LogTargetTerm {
-  switch (spec.type) {
-    case 'gtrBlockGibbs': {
-      if (!ctx.base) {
-        throw new Error('buildTerm: the gtrBlockGibbs term requires ctx.base (the model params)');
-      }
-      return gtrBlockGibbsPrior(ctx.base, spec.opts);
-    }
-    case 'indelRates': return indelRatesPrior(spec.opts);
-    case 'mixfrag': return mixfragIndelTarget(spec.opts);
-    case 'gammaIidRateMixture': return gammaIidRateMixture(spec.opts);
-    case 'invariableSites': return invariableSitesPrior(spec.opts);
-    case 'exponentialBranchLength': return exponentialBranchLengthPrior(spec.rate);
-    case 'tabulatedLikelihood': return tabulatedLikelihoodApproximator(spec.opts);
-    case 'constantCoalescentFixedNe': return constantCoalescentTermFixedNe(spec.ne);
-    case 'constantCoalescent': return constantCoalescentTerm(spec.opts);
-    case 'strictClock': return strictClockTerm(spec.opts);
-    case 'uclnClock': return uclnClockTerm(spec.opts);
-    case 'timeTreeMoves': return timeTreeMovesTerm(spec.opts);
-    case 'timeTreeRateMoves': return timeTreeRateMovesTerm(spec.opts);
-    default: {
-      const exhaustive: never = spec;
-      throw new Error(`buildTerm: unknown term spec ${JSON.stringify(exhaustive)}`);
-    }
-  }
+  // The record correlates `spec.type` ↔ builder by construction; TS can't track
+  // that through the index, hence the single cast here (each builder above is
+  // fully typed against its own variant).
+  const build = TERM_BUILDERS[spec.type] as ((s: LogTargetTermSpec, c: BuildTermContext) => LogTargetTerm) | undefined;
+  if (!build) throw new Error(`buildTerm: unknown term spec ${JSON.stringify(spec)}`);
+  return build(spec, ctx);
 }
 
 /**

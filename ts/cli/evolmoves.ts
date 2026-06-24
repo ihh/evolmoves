@@ -23,7 +23,7 @@ import { DenseRateMatrix, denseRateMatrixFromJSON, blockyRateMatrixFromJSON } fr
 import { MCMCMoveWeights } from '../mcmc-runner';
 import { runMCMC, MCMCConfig, buildTargetConfig } from '../mcmc-runner';
 import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../replica-mcmc';
-import { LogTargetTermSpec } from '../term-codec';
+import { LogTargetTermSpec, buildTerm } from '../term-codec';
 import { runMultiChainMCMC } from '../multichain-mcmc';
 import { makeTKFLogLikelihood } from '../mcmc';
 import { GetTreeNodes, parseBranch, BranchKey } from '../tree';
@@ -586,6 +586,17 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // (the worker rebuilds the live terms via buildTerm).  Time-tree terms have
         // no spec — but Mode-2 is single-chain only, so they never need one.
         const priorTermSpecs: LogTargetTermSpec[] = [];
+        // R4: register a sampling term ONCE.  Build the live term FROM its plain-data
+        // spec (via `buildTerm`) and push both, so the serialized spec and the live
+        // term cannot drift apart — the term IS `buildTerm(spec)`, not a separate
+        // factory call.  `base` is read only by terms whose factory needs the model
+        // params (gtrBlockGibbs); harmless for the rest.  Build first so a throw (e.g.
+        // an invalid MixFrag mixture) leaves neither array half-updated.
+        const pushTerm = (spec: LogTargetTermSpec): void => {
+            const term = buildTerm(spec, { base: params });
+            priorTermSpecs.push(spec);
+            priorTerms.push(term);
+        };
         if (opts.gtr) {
             // GTR substitution sampling = the data-informed Holmes-Rubin block-Gibbs
             // moves (\secref{subparamgibbs}).  SEED exch/freq from the model's
@@ -593,7 +604,6 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // samples AROUND it.  Frequencies are sampled by default (weight 1);
             // exchangeabilities default to weight 0 (weakly identified for protein —
             // see ts/experiments/diag-hr-essbench.ts) — opt in with --weight-gtr-exch.
-            const { gtrBlockGibbsPrior } = await import('../substmodels/gtr-blockgibbs');
             const { gtrParamsFromRateMatrix } = await import('../substmodels/gtr');
             const exchW = parseFloat(opts.weightGtrExch);
             const gtrOpts = {
@@ -603,27 +613,21 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 freqWeight: parseFloat(opts.weightGtrFreq),
                 normalize: opts.gtrNormalize !== false,
             };
-            priorTerms.push(gtrBlockGibbsPrior(params, gtrOpts));
-            priorTermSpecs.push({ type: 'gtrBlockGibbs', opts: gtrOpts });
+            pushTerm({ type: 'gtrBlockGibbs', opts: gtrOpts });
             if (!quiet) process.stderr.write(`Registered GTR substitution prior (Holmes-Rubin block-Gibbs \\secref{subparamgibbs}; seeded from model, freq weight ${opts.weightGtrFreq}, exch weight ${exchW}${exchW > 0 ? `, block size ${opts.gtrBlockSize}` : ' (exch fixed)'}${opts.gtrNormalize !== false ? ', unit-rate normalized' : ', UN-normalized (--no-gtr-normalize)'}).\n`);
         }
         if (opts.gamma) {
             const K = parseInt(opts.gamma, 10);
-            const { gammaIidRateMixture } = await import('../substmodels/gamma');
             const gammaOpts = { K, alphaOpWeight: parseFloat(opts.weightGammaAlpha) };
-            priorTerms.push(gammaIidRateMixture(gammaOpts));
-            priorTermSpecs.push({ type: 'gammaIidRateMixture', opts: gammaOpts });
+            pushTerm({ type: 'gammaIidRateMixture', opts: gammaOpts });
             if (!quiet) process.stderr.write(`Registered +Γ IID rate mixture (K=${K} categories).\n`);
         }
         if (opts.invariable) {
-            const { invariableSitesPrior } = await import('../substmodels/invariable');
             const invOpts = { pInvOpWeight: parseFloat(opts.weightInvariablePinv) };
-            priorTerms.push(invariableSitesPrior(invOpts));
-            priorTermSpecs.push({ type: 'invariableSites', opts: invOpts });
+            pushTerm({ type: 'invariableSites', opts: invOpts });
             if (!quiet) process.stderr.write(`Registered +I invariable-sites class.\n`);
         }
         if (opts.sampleIndel) {
-            const { indelRatesPrior } = await import('../substmodels/indel-rates');
             const priorMean = opts.indelRatePriorMean ? parseFloat(opts.indelRatePriorMean) : params.indel.lambda;
             if (!(priorMean > 0)) {
                 process.stderr.write(`Error: --indel-rate-prior-mean must be > 0\n`);
@@ -636,12 +640,11 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 rateWeight: parseFloat(opts.weightIndelRate),
                 rWeight: parseFloat(opts.weightIndelR),
             };
-            priorTerms.push(indelRatesPrior(indelOpts));
-            priorTermSpecs.push({ type: 'indelRates', opts: indelOpts });
+            pushTerm({ type: 'indelRates', opts: indelOpts });
             if (!quiet) process.stderr.write(`Registered indel-parameter resampling (λ,μ,r); Exp(λ) prior mean ${priorMean.toFixed(4)}.\n`);
         }
         if (opts.mixfrag) {
-            const { mixfragIndelTarget, MIXFRAG_F2_PFAM } = await import('../substmodels/mixfrag');
+            const { MIXFRAG_F2_PFAM } = await import('../substmodels/mixfrag');
             let mixture = MIXFRAG_F2_PFAM;
             let src = 'bundled trained F=2 Pfam';
             if (typeof opts.mixfrag === 'string') {
@@ -655,12 +658,11 @@ async function executeMcmcRun(opts: any): Promise<void> {
             }
             const mixfragOpts = { mixture };
             try {
-                priorTerms.push(mixfragIndelTarget(mixfragOpts));
+                pushTerm({ type: 'mixfrag', opts: mixfragOpts });
             } catch (e) {
                 process.stderr.write(`Error: invalid MixFrag mixture: ${(e as Error).message}\n`);
                 process.exit(1);
             }
-            priorTermSpecs.push({ type: 'mixfrag', opts: mixfragOpts });
             if (!quiet) process.stderr.write(`Registered MixFrag indel target (F=${mixture.exts.length}, ${src}); λ,μ from model, proposals stay TKF92.\n`);
         }
         // Announce any plugin-imposed move-weight overrides on already-registered
@@ -683,9 +685,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 process.stderr.write(`Error: --bl-prior-rate must be > 0\n`);
                 process.exit(1);
             }
-            const { exponentialBranchLengthPrior } = await import('../priors');
-            priorTerms.push(exponentialBranchLengthPrior(rate));
-            priorTermSpecs.push({ type: 'exponentialBranchLength', rate });
+            pushTerm({ type: 'exponentialBranchLength', rate });
             if (!quiet) process.stderr.write(`Registered Exp(${rate}) per-branch length prior.\n`);
         }
         if (opts.tabulateTimeGrid) {
@@ -697,10 +697,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const cMin = parseFloat(parts[0]);
             const ratio = parseFloat(parts[1]);
             const K = parseInt(parts[2], 10);
-            const { tabulatedLikelihoodApproximator } = await import('../substmodels/tabulated-likelihood');
             const tabOpts = { cMin, ratio, K, mode: 'piecewise-constant' as const };
-            priorTerms.push(tabulatedLikelihoodApproximator(tabOpts));
-            priorTermSpecs.push({ type: 'tabulatedLikelihood', opts: tabOpts });
+            pushTerm({ type: 'tabulatedLikelihood', opts: tabOpts });
             if (!quiet) process.stderr.write(`Registered F5.10 tabulated likelihood (cMin=${cMin}, ratio=${ratio}, K=${K} grid points, piecewise-constant).\n`);
         }
 
