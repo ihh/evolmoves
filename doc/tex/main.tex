@@ -3654,41 +3654,14 @@ acceptance rate during burn-in (diminishing adaptation).
 \seclabel{subparam}
 
 When the substitution model is given the GTR form of \secref{paramprior}, its
-parameters are resampled by Metropolis moves on the natural simplex and scalar
-coordinates shared with the likelihood.  In each move the kernel-side Hastings
-ratio is the product of the proposal ratio below and the target ratio
-$\prob{\history'}/\prob{\history}$ (prior $\times$ likelihood); only the
+exchangeabilities and frequencies are resampled by the data-informed block moves of
+\secref{subparamgibbs}; the rate-heterogeneity parameters ($+\Gamma$ shape, $+I$
+invariable fraction) are resampled by the scalar Metropolis moves below.  In each
+move the kernel-side Hastings ratio is the product of the proposal ratio and the
+target ratio $\prob{\history'}/\prob{\history}$ (prior $\times$ likelihood); only the
 substitution likelihood (Felsenstein pruning) is recomputed, the indel pair-HMM
-being unchanged.  The step sizes are adapted to a target acceptance rate during
-burn-in (diminishing adaptation).
-
-\paragraph{Exchangeability and frequency moves.}  Each simplex vector $x$ (either
-$\rho$, of length $n = \binom{|\alphabet|}{2}$, or $\eqm$, of length $n =
-|\alphabet|$) is updated ONE COMPONENT AT A TIME by a log-space Gaussian
-multiplier.  This is local (a single scalar step, with step size adapted to a
-target acceptance rate during burn-in), relative (centred on the current value),
-and scale-appropriate: a multiplicative perturbation moves a small and a large
-component by the same fractional amount, which suits exchangeabilities spanning
-several orders of magnitude.  Crucially it never drives a component onto the
-simplex boundary --- the failure mode of an en-masse Dirichlet resampling, whose
-near-zero proposed components make its Hastings ratio diverge.  Pick a component
-$i$ uniformly, draw $s \sim \mbox{Normal}(0, \sigma^2)$, and set $x_i' = x_i e^s$
-(reject the proposal if $x_i e^s \ge 1$); the remaining components rescale
-proportionally to restore the unit sum,
-\[
-    x_j' = x_j\,\frac{1 - x_i'}{1 - x_i} \qquad (j \ne i).
-\]
-The reverse move is the multiplier $e^{-s}$ on the same component (symmetric in
-$s$), and the Jacobian of this transform on the $(n-1)$-dimensional simplex gives
-the Hastings ratio
-\[
-    \frac{q(x'\!\to x)}{q(x\to x')}
-    = e^{s}\left(\frac{1 - x_i'}{1 - x_i}\right)^{n-2} ,
-\]
-i.e.\ log-ratio $s + (n-2)\,\left[\log(1 - x_i') - \log(1 - x_i)\right]$.  The
-exchangeabilities and frequencies are updated by separate operators (separately
-weighted: $\eqm$ is far better identified than $\rho$ on small datasets, so the
-two are usefully decoupled).
+being unchanged.  Step sizes are adapted to a target acceptance rate during burn-in
+(diminishing adaptation).
 
 \paragraph{Rate-heterogeneity shape move ($+\Gamma$).}  With among-site rates drawn
 from a $K$-category median-discretised $\Gamma(\alpha,1/\alpha)$ distribution
@@ -3750,10 +3723,39 @@ priors on the exchangeabilities, the complete-data conditional is
 \[
    \rho_{ij}\mid(N,T)\;\sim\;\mbox{Gamma}\!\big(a_\rho+N_{ij}+N_{ji},\;b_\rho+T_i\eqm_j+T_j\eqm_i\big),
 \]
-and the frequencies have $\eqm\mid s\sim\mbox{Dirichlet}(a_\pi+s)$ with $s_i$ the
-expected root-state occupancy.  A move selects a block $\mathcal{B}$ of $K$
-exchangeabilities (or $\eqm$) and proposes each from its conditional, holding the
-rest fixed.
+A move selects a block $\mathcal{B}$ of $K$ exchangeabilities and proposes each from
+this conditional, holding the rest fixed.
+
+\paragraph{Frequency block (uniformization).}  $\eqm$ enters $\submat$ twice --- as
+the root distribution and as the per-target factor $\submat_{ij}=\rho_{ij}\eqm_j$ ---
+so a conditional from the root occupancy alone ignores the substitution flux.
+Represent the jump chain by uniformization: from state $i$, propose destination $j$
+at rate $\rho_{ij}$ and confirm with a draw $c\sim\eqm$, accepting iff $c=j$ (realised
+rate $\rho_{ij}\eqm_j=\submat_{ij}$).  Each proposal, accepted or rejected,
+contributes a factor $\eqm_c$, so the complete-data conditional is
+$\prod_x \eqm_x^{a_\pi-1+r_x+C_x}$ with $r_x$ the expected root-state occupancy and
+$C_x$ the number of confirmations equal to $x$.  Marginalising the latent rejected
+proposals at the current $\eqm$,
+\[
+   C_x = N_{\cdot x} + \eqm_x(M-G_x),\qquad
+   G_x=\sum_i T_i\rho_{ix},\quad M=\sum_i T_i\sum_j\rho_{ij},
+\]
+where $N_{\cdot x}=\sum_i N_{ix}$, giving
+\[
+   \eqm\mid(N,T)\;\sim\;\mbox{Dirichlet}\!\big(a_\pi+r_x+N_{\cdot x}+\eqm_x(M-G_x)\big).
+\]
+$M$ is the total virtual-proposal mass (an artefact of the uniformization rate), so
+the concentration is set directly: a move selects a block $\mathcal{B}$ of $K$
+frequencies, holds the complement fixed, and resamples the within-block proportions
+$q_x=\eqm_x/s$ ($s=\sum_{x\in\mathcal{B}}\eqm_x$) from
+$\mbox{Dirichlet}(S\hat\alpha_{\mathcal{B}})$, with $\hat\alpha_{\mathcal{B}}$ the
+block restriction of the pseudocounts renormalised to unit sum and $S$ a chosen
+concentration.  The block total $s$ and the complement are preserved, so the
+$s^{K-1}$ Jacobians cancel and the proposal ratio is
+$\mbox{Dirichlet}(q\mid S\hat\alpha_{\mathcal{B}}')/\mbox{Dirichlet}(q'\mid S\hat\alpha_{\mathcal{B}})$.
+Restricting $K<|\alphabet|$ avoids the joint sensitivity of an all-frequency
+proposal; $K$ and $S$ are adapted during burn-in ($K$ toward the throughput optimum,
+$S$ toward a target acceptance).
 
 \paragraph{Acceptance.}  The conditional is data-informed (its parameters use the
 E-step at the \emph{current} state), so the move is Metropolis--Hastings, not exact
