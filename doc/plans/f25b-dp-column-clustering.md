@@ -292,34 +292,46 @@ content-changed column and reassign.
 
 ---
 
-## 4bis. Column-changing moves: AIS pseudo-marginal (required for Regime 1)
+## 4bis. Column-changing moves: the joint decomposition is the exact path
 
 Moves that change the column set so as to **invalidate a covariant pairing**
-(topology / full realignment) cannot be sampled by the §4
-deterministic-carry-then-sweep route: re-singletoning an orphaned pair partner
-is a non-involutive transform of $B$, so accepting the move on that carried $B$
-breaks detailed balance and biases the chain — and a post-hoc Gibbs sweep,
-being π-invariant, cannot repair an already-biased acceptance. **That approach
-is dropped** (decision 2026-06-23; full argument in
+(topology / full realignment) **cannot** use the §4 deterministic-carry-then-
+sweep route: re-singletoning an orphaned pair partner is a non-involutive
+transform of $B$, so accepting the move on that carried $B$ breaks detailed
+balance and biases the chain (a π-invariant post-hoc sweep cannot repair a
+biased acceptance). **That approach is dropped** (2026-06-23; full argument in
 `ais-partition-reinstantiation.md` R.3).
 
-The strict handling re-instantiates $B'$ for the new columns by Annealed
-Importance Sampling (CRP prior → conditional), producing an unbiased
-$\hat Z(A')$ that enters a **pseudo-marginal** acceptance — exact at any finite
-rung count (Andrieu–Roberts; *unbiasedness*, not equilibration, is what makes
-it exact, so it does not inherit the "when has the sweep equilibrated?"
-problem). Its Regime-1/Regime-2 split maps onto this plan as Regime-2 ≡ §3
-$\beta{=}1$ sweeps + column-preserving realignment, Regime-1 ≡
-AIS-on-pair-invalidating-move.
+**The exact path is to sample $(A,B)$ jointly** (do *not* marginalise over
+$B$), with $\ell(A,B)$ the cluster-aware Felsenstein sum. A pair-invalidating
+operation is **decomposed** into exact sub-moves:
 
-**What stays exact without AIS:** fixed-alignment runs (alignment moves off)
-and column-preserving moves (Regime-2 realignment churns only singleton
-columns; edge add/remove and `reassignColumns` at fixed alignment). The weeks
-1–6 below (term, operators, Potts recovery, SBC, cache) all run in this exact
-regime. **Enable joint alignment+partition sampling only once the AIS
-machinery lands** — do not ship the dropped approximation as an interim.
+> **unpair** (an exact $B$-move removing the edge) → **realign** (an exact
+> $A$-move at fixed, reduced $B$) → **repair** (exact $B$-move /
+> `reassignColumns`).
 
-The machinery AIS needs (full detail in that doc's Appendix R) is:
+Each sub-move is correctly accepted against the joint, so the composition is
+exact — **no AIS, no $\hat Z$, no carried weight.** It differs from the dropped
+baseline only in *ordering*: the unpairing is a correctly-accepted move
+*before* the realignment, not a deterministic fixup *after* an already-accepted
+mis-typed one. This is the construction the user's `~/tkf-dp` sampler already
+uses (realign-between-pinned + add/remove edges). Earlier drafts of this
+section proposed a **pseudo-marginal AIS** scheme (marginalise $B$, carry a
+stored $\hat Z$); that is **retired** — its stored-$\hat Z$ carry-over brings
+stickiness and a stale-denominator problem. AIS/annealing returns only as an
+*efficiency* accelerator (below), in the tempered-transitions form (single
+accept, no stored weight).
+
+**What is exact, in order of when it lands:** fixed-alignment runs (alignment
+moves off) and column-preserving moves (Regime-2 realignment churns only
+singleton columns; edge add/remove and `reassignColumns` at fixed alignment) —
+the weeks 1–6 below all run here. Then column-changing moves via the
+decomposition. **Enable joint alignment+partition sampling once the
+decomposition + R-1 land**; add efficiency accelerators only where
+instrumentation shows lock-in.
+
+The supporting machinery (full detail + open questions in that doc's Appendix
+R, esp. R.9) is:
 
 - **R-1 — new F5.5 extension (term-supplied envelope-coords proposer).** The
   "realign between pinned covariant columns" sub-move is **already a tested
@@ -334,20 +346,24 @@ The machinery AIS needs (full detail in that doc's Appendix R) is:
   column's `columnCoordsHash` is invariant across an anchor-confined
   realignment (the existing local envelope pins anchors for the realigned
   *nodeset*; a covariant column spans *all* nodes).
-- **R-3 — pseudo-marginal acceptance.** A term-owned `'ais.logZhat'` slot +
-  an `'aisPseudoMarginal'` runner acceptance variant (sibling to the
-  `'termGibbs'` variant of §3.2) carrying the stored $\hat Z(A)$ forward,
-  frozen until $A$ is replaced.
-- **R-4 — AIS sweep driver.** $\beta$-ladder + $\beta$-gated cluster-aware
-  logL + weight accumulator, reusing `cap2-crp.ts`. Note AIS $\beta$ is an
-  *inner* schedule, **distinct** from the §5.4 replica $T_{\coupterm}$ axis.
+- **R-3 — the "unpair" move** (decomposition, correctness). A deliberate
+  edge-removal MH/RJ move with its own correct acceptance (Gibbs
+  `reassignColumns` won't drop a well-supported edge, so you need an explicit
+  remover). **No stored $\hat Z$ and no `'aisPseudoMarginal'` variant** — those
+  belonged to the retired pseudo-marginal scheme.
+- **R-4 — annealed re-instantiation** (efficiency, optional). If repair mixes
+  poorly, anneal $B'$ toward the conditional given $A'$ as a within-move
+  **tempered-transitions** proposal (single accept, **no stored weight**),
+  reusing `cap2-crp.ts`. Distinct from the §5.4 replica $T_{\coupterm}$ axis
+  (a $B$-only anneal re-instantiates $B$ but does not break a joint
+  edge↔alignment lock; the ladder does).
 - **R-5 — RB caveat.** No per-group parameters to integrate here: $\mathbf H$
   is global+sampled, classes already marginalised. Hold $\mathbf H$ fixed
   during the sweep.
 
-Adopting Regime-1 AIS also needs a **LaTeX amendment** (`\secref{tkfdp}`
-currently specs the marginalise-and-sweep approach, not pseudo-marginal AIS)
-— propose first, await approval, per the project rule.
+Adding the column-changing decomposition to the definitive spec needs a
+**LaTeX amendment** (`\secref{tkfdp}` currently specs only the
+column-preserving moves) — propose first, await approval, per the project rule.
 
 ---
 
