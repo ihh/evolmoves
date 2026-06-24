@@ -452,6 +452,7 @@ program.command('mcmc', { isDefault: true })
     .option('--weight-indel-rate <w>', 'Selection weight of the indel overall-rate (joint λ,μ scale) move (with --sample-indel)', '1')
     .option('--weight-indel-r <w>', 'Selection weight of the indel fragment-extension (r) move (with --sample-indel)', '1')
     .option('--indel-rate-prior-mean <m>', 'Mean of the Exp prior on λ for --sample-indel (rate h = 1/mean). Default = the model\'s configured λ.')
+    .option('--mixfrag [file]', 'Use the MixFrag fragment-mixture indel model (LaTeX Appendix \\secref{mixfrag}) as the indel TARGET factor instead of TKF92: each fragment draws a categorical "fragtype" with its own geometric extension r_f and weight w_f. No argument ⇒ the bundled trained F=2 Pfam mixture (a short- and a long-fragment class); a JSON file {"exts":[...],"weights":[...]} ⇒ that mixture. Keeps the chain\'s own λ,μ; proposals stay TKF92 (valid M-H).')
 
     // Display
     .option('-q, --quiet', 'Suppress progress output')
@@ -693,6 +694,29 @@ async function executeMcmcRun(opts: any): Promise<void> {
             priorTerms.push(indelRatesPrior(indelOpts));
             priorTermSpecs.push({ type: 'indelRates', opts: indelOpts });
             if (!quiet) process.stderr.write(`Registered indel-parameter resampling (λ,μ,r); Exp(λ) prior mean ${priorMean.toFixed(4)}.\n`);
+        }
+        if (opts.mixfrag) {
+            const { mixfragIndelTarget, MIXFRAG_F2_PFAM } = await import('../substmodels/mixfrag');
+            let mixture = MIXFRAG_F2_PFAM;
+            let src = 'bundled trained F=2 Pfam';
+            if (typeof opts.mixfrag === 'string') {
+                const raw = JSON.parse(fs.readFileSync(opts.mixfrag, 'utf-8'));
+                if (!Array.isArray(raw.exts) || !Array.isArray(raw.weights)) {
+                    process.stderr.write(`Error: --mixfrag file ${opts.mixfrag} must contain numeric "exts" and "weights" arrays\n`);
+                    process.exit(1);
+                }
+                mixture = { exts: raw.exts.map(Number), weights: raw.weights.map(Number) };
+                src = opts.mixfrag;
+            }
+            const mixfragOpts = { mixture };
+            try {
+                priorTerms.push(mixfragIndelTarget(mixfragOpts));
+            } catch (e) {
+                process.stderr.write(`Error: invalid MixFrag mixture: ${(e as Error).message}\n`);
+                process.exit(1);
+            }
+            priorTermSpecs.push({ type: 'mixfrag', opts: mixfragOpts });
+            if (!quiet) process.stderr.write(`Registered MixFrag indel target (F=${mixture.exts.length}, ${src}); λ,μ from model, proposals stay TKF92.\n`);
         }
         if (opts.blPriorRate !== undefined) {
             const rate = parseFloat(opts.blPriorRate);

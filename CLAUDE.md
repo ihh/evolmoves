@@ -230,6 +230,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | Root length distribution (sec "TKF92 equilibrium length distribution") | `\rootlengthprob` | Used implicitly in joint HMM normalization |
 | Joint pair HMM matrix (sec "TKF92 joint pair HMM transition matrix") | `\jointpairmatrix` | `tkf.ts`: `TKF92JointPairHMM` constructor builds transition matrix |
 | Joint pair HMM (sec "TKF92 joint pair HMM") | `\jointpairhmm` | `tkf.ts`: `TKF92JointPairHMM` class (extends `SmidePairHMM`) |
+| **MixFrag indel model** (Appendix C, `\secref{mixfrag}`/`mixfragmatrix`/`mixfrageqmlen`) | `\tau^{(F)}` (3F+2 pair HMM), phase-type length | `substmodels/mixfrag.ts`: `mixfragPairTransLog`, `mixfragMarginalLengthLogProb`, `mixfragIndelTarget` (`'indel-pairhmm'` override; `--mixfrag` CLI) |
 | TKF91 joint pair HMM matrix (sec "The TKF91 joint pair HMM transition matrix") | `\tkfonejointpairmatrix` | `tkf.ts`: `buildTKF91JointMatrix(probs)` |
 | TKF91 conditional WFST matrix (sec "The TKF91 conditional WFST transition matrix") | `\tkfonecondpairmatrix` | `tkf.ts`: `buildTKF91CondMatrix(probs)` |
 | TKF91 triad HMM (sec "The TKF91 triad HMM") | `\tkfonetriadhmm` | `tkf.ts`: built internally by `TriadHMM` constructor at r=0 |
@@ -256,6 +257,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | **Felsenstein pruning** (sec "Felsenstein's discrete-state pruning algorithm") | `\columnprofile`, `\columnprob` | `felsenstein.ts`: `ColumnLogProfile()`, `ColumnLogProb()` |
 | **Root profile / PSWM** (sec "Probability profile of a sequence in a MSA") | `\rootprofile` | `felsenstein.ts`: `logRootProfile()`, `logHistoryRootPSWM()` |
 | **Gap probability** (sec "Gap probabilities summed over indel orderings") | `\gapprob` with $_2F_1$ hypergeometric | `hmm.ts`: `GapProb()`, `logGapProb()`; `mathutil.ts`: `hypergeom2F1()`, `logHypergeom2F1()` |
+| **MixFrag gap probability** (Appendix C, `\secref{mixfraggapprob}`) | `\gapprob^{(F)}` per-gap 2D forward (mixture breaks $_2F_1$) | `substmodels/mixfrag.ts`: `logMixFragPairGapProb` (per-gap-region 2D forward + fragtype matrix-chain) |
 | **Gap traceback** (Alg GapTraceback) | `\gaptraceback` | `hmm.ts`: `GapTraceback()` |
 | **Alignment traceback** (Alg PairwiseTraceback) | `\aligntraceback` | `hmm.ts`: `AlignTraceback()` |
 | **Path probabilities** (sec "State path probabilities") | `\pathtransprob`, `\pathemitprob`, `\pathprob` | `hmm.ts`: `logPathTransProb()`, `logPathEmitProb()`, `logPathProb()` |
@@ -407,6 +409,7 @@ moves that call them but no standalone unit test.
 - **History is immutable-ish**: Operations like `AddBranch`, `DeleteBranch` return new History objects
 - **LaTeX as spec**: The LaTeX document is the definitive algorithm specification; code should match it
 - **MCMC runner errors are loud, not silent**: move kernels throw on structural problems; the runner either re-throws (`MCMCConfig.strictMoves: true`) or counts (`MCMCTrace.errorCounts`). Don't add bare `try {} catch {}` blocks back; if a fault path is intentionally non-fatal, surface it through the counter.
+- **Indel-factor tempering divergence (intentional — do NOT "fix")**: a `'indel-pairhmm'` **factor override** (e.g. MixFrag, `ts/substmodels/mixfrag.ts`) is tempered **result-level** (`(1/T_indel)·logP`, the power posterior `P_indel^{1/T}`); the **base TKF92** indel path instead tempers the pair-HMM **per transition** (each `τ_ij^{1/T}`). The two are **identical at T=1** (the cold/target rung) and differ only in the shape of **hot replica rungs**. Result-level is the standard power posterior the MC³ swap criterion assumes (untempered energies × Δβ), so overrides are the swap-consistent ones; base TKF92's per-transition scheme is the EvolMoves-bespoke choice (diffuses alignments hot, at the cost of the length-inflation runaway that needed length caps). Documented at the `ts/mcmc.ts` indel-override branch, the `LikelihoodFactorOverride` type doc in `ts/priors.ts`, and `mixfragIndelTarget`.
 
 ## Plans for next steps
 

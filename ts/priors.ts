@@ -313,7 +313,14 @@ export type LogProbDecomposition = Map<string, Real>;
  *  registering term's own slots.  Must return the UNTEMPERED log-likelihood
  *  contribution for the named factor; `makeTKFLogLikelihood` applies the
  *  appropriate per-axis temperature exponent on the outside.  Async so
- *  WASM/WGSL dispatchers can be invoked. */
+ *  WASM/WGSL dispatchers can be invoked.
+ *
+ *  ⚠ Tempering is applied RESULT-LEVEL (`× 1/T` on the returned scalar) — i.e.
+ *  the power posterior `factor^{1/T}`.  For the `'indel-pairhmm'` factor this
+ *  DIFFERS from the base TKF92 path, which tempers the pair-HMM per transition;
+ *  the two agree at T=1 and differ only on hot replica rungs.  This is
+ *  intentional and documented (see `ts/mcmc.ts` indel-override branch + CLAUDE.md
+ *  "Conventions"); the result-level form is the MC³-swap-consistent one. */
 export type LikelihoodFactorOverride = (
     history: History,
     params: unknown,
