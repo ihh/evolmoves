@@ -1331,23 +1331,10 @@ function encodeWithGaps(s: string, alphabet: Alphabet, gapChar: string, decodeCh
     return { residues, colMap };
 }
 
-program.command('init')
-    .description('Build an initial History from unaligned (or partially-prepared) sequences via the warm-start pipeline')
-    .requiredOption('-i, --input <fasta>', 'Input FASTA file (unaligned or pre-aligned; gaps detected automatically)')
-    .requiredOption('-m, --model <file>', 'Model parameters JSON file (alphabet + TKF92 + sub matrix)')
-    .option('-o, --output <file>', 'Output Stockholm file with #=GF NH tree (default: stdout)')
-    .option('--newick <file>', 'Optional Newick tree; if given, skip BioNJ and go from step B to D directly')
-    .option('-s, --seed <n>', 'Random seed for AMAP pair selection', '42')
-    .option('--tau-init <tau>', 'Initial τ for per-pair Newton-Raphson distance fit', '1.0')
-    .option('--posterior-threshold <eps>', 'Sparse-match-posterior reporting threshold', '0.01')
-    .option('--gap-factor <g>', 'Gap factor for sequence annealing (larger ⇒ more conservative; lower ⇒ more merges)', '1.0')
-    .option('--top-k-factor <k>', 'Keep top ceil(k·L·lnL) match posteriors per pair instead of a fixed --posterior-threshold (adaptive; rescues near-diagonal warm-starts on divergent/deep families). Pair with --gap-factor 0.', undefined)
-    .option('--match-prob-threshold <p>', 'Min match posterior for an annealer merge candidate (default 0.01; set 0 with --top-k-factor)', undefined)
-    .option('--newton-iters <n>', 'Number of Newton-Raphson iterations per pair', '5')
-    .option('--pair-strategy <s>', 'Pair selection strategy: full | erdos_renyi | auto', 'auto')
-    .option('--aligner <a>', 'Warm-start aligner for the MSA step: viterbi-sl (Viterbi + single-linkage; highest initial likelihood, default) | fsa (consistency-annealing; the only WASM-accelerated option) | profile-nj (profile neighbour-joining; cleanest MSA, slowest). See doc/findings/warmstart-alternatives.md.', 'viterbi-sl')
-    .option('--strict-input', 'Reject unknown characters instead of tidying them. Default (lenient): uppercase, treat -/./~ as gaps, and collapse IUPAC degenerate / unknown codes to a representative base for the warm-start (run `mcmc` on the original alignment for ambiguity-aware likelihood).')
-    .option('-q, --quiet', 'Suppress progress output')
+const initCommand = program.command('init')
+    .description('Build an initial History from unaligned (or partially-prepared) sequences via the warm-start pipeline');
+applyOptionSpecs(initCommand, 'init');
+initCommand
     .action(async (opts) => {
         const quiet = !!opts.quiet;
         const strictInput = !!opts.strictInput;
@@ -1529,16 +1516,10 @@ program.command('init')
 // per-column reliability TSV side-car (BAli-Phy convention).
 // ============================================================
 
-program.command('consensus-alignment')
-    .description('Build a consensus alignment from a posterior trace of histories via the Herman et al. 2015 column-DAG MEA decoder (F4.2)')
-    .requiredOption('-i, --input <stk>', 'Multi-record Stockholm trace file')
-    .requiredOption('-m, --model <file>', 'Model JSON (for alphabet)')
-    .option('-o, --output <prefix>', 'Output file prefix (writes <prefix>.fasta + <prefix>.reliabilities.tsv)')
-    .option('--objective <mode>', 'MEA objective: "tcs" (expected total-column score, default) or "sps" (expected sum-of-pairs: each column weighted by its #ungapped-row pairs r(r-1)/2, favouring dense columns)', 'tcs')
-    .option('--method <m>', 'Consensus method: "mea" (column-DAG MEA decoder, default) or "fsa" (FSA sequence-annealing on the trace-implied pairwise residue-alignment marginals)', 'mea')
-    .option('--gap-factor <x>', 'FSA method only: AMAP gap/TGF factor (1.0 = AMA-accuracy default; higher = fewer gaps)', parseFloat)
-    .option('--match-prob-threshold <x>', 'FSA method only: minimum trace marginal for a residue pair to be a merge candidate (default 0.01)', parseFloat)
-    .option('-q, --quiet', 'Suppress progress output')
+const consensusAlignmentCommand = program.command('consensus-alignment')
+    .description('Build a consensus alignment from a posterior trace of histories via the Herman et al. 2015 column-DAG MEA decoder (F4.2)');
+applyOptionSpecs(consensusAlignmentCommand, 'consensus-alignment');
+consensusAlignmentCommand
     .action((opts) => {
         const quiet = !!opts.quiet;
         const inputPath = opts.input as string;
@@ -1661,12 +1642,10 @@ program.command('consensus-alignment')
         process.exitCode = 0;
     });
 
-program.command('consensus-tree')
-    .description('Build the maximum-clade-credibility tree (per-branch posterior support) from a posterior trace of histories')
-    .requiredOption('-i, --input <stk>', 'Multi-record Stockholm trace file')
-    .requiredOption('-m, --model <file>', 'Model JSON (for alphabet)')
-    .option('-o, --output <prefix>', 'Output prefix (writes <prefix>.nex + <prefix>.nwk + <prefix>.clades.tsv)')
-    .option('-q, --quiet', 'Suppress progress output')
+const consensusTreeCommand = program.command('consensus-tree')
+    .description('Build the maximum-clade-credibility tree (per-branch posterior support) from a posterior trace of histories');
+applyOptionSpecs(consensusTreeCommand, 'consensus-tree');
+consensusTreeCommand
     .action((opts) => {
         const quiet = !!opts.quiet;
         const inputPath = opts.input as string;
@@ -1724,13 +1703,10 @@ program.command('consensus-tree')
 // (modeler), and the per-column score (TCS).  See ts/msa-score.ts.
 // ============================================================
 
-program.command('score-msa')
-    .description('Score a test alignment against a reference: SPS (sum-of-pairs recall), precision, and TCS (total-column score). Accepts FASTA or Stockholm.')
-    .requiredOption('-t, --test <msa>', 'Test alignment (FASTA or Stockholm)')
-    .requiredOption('-r, --reference <msa>', 'Reference alignment (FASTA or Stockholm)')
-    .option('--tsv', 'Emit a single tab-separated line (sps, precision, tcs, refPairs, testPairs, sharedPairs, refCols, matchedCols, nCommon) instead of the human-readable report')
-    .option('--core-blocks', 'Restrict scoring to BAliBASE core blocks: only reference residues whose character is upper-case (the reliable columns) are counted')
-    .option('-q, --quiet', 'Suppress the taxon-overlap warnings')
+const scoreMsaCommand = program.command('score-msa')
+    .description('Score a test alignment against a reference: SPS (sum-of-pairs recall), precision, and TCS (total-column score). Accepts FASTA or Stockholm.');
+applyOptionSpecs(scoreMsaCommand, 'score-msa');
+scoreMsaCommand
     .action((opts) => {
         const quiet = !!opts.quiet;
         const testPath = opts.test as string;
@@ -1800,16 +1776,10 @@ program.command('score-msa')
 // posterior medians and 95% CIs.
 // ============================================================
 
-program.command('posterior-predictive')
-    .description('Posterior-predictive check: simulate forward from posterior samples, compare summary statistics (F4.3)')
-    .requiredOption('--observed <stk>', 'Observed (truth) history in Stockholm format')
-    .requiredOption('--posterior <stk>', 'Posterior trace (multi-record Stockholm)')
-    .requiredOption('-m, --model <file>', 'Model JSON for simulator (TKF92 + sub matrix)')
-    .option('-o, --output <prefix>', 'Output prefix (writes <prefix>.tsv + <prefix>.html); default: stdout TSV only')
-    .option('-K, --num-samples <K>', 'Number of posterior samples to use (default: all)', '0')
-    .option('-s, --seed <n>', 'RNG seed for the simulator', '42')
-    .option('--max-leaf-length <L>', 'Reject-resample if any simulated leaf exceeds this length', '500')
-    .option('-q, --quiet', 'Suppress progress output')
+const posteriorPredictiveCommand = program.command('posterior-predictive')
+    .description('Posterior-predictive check: simulate forward from posterior samples, compare summary statistics (F4.3)');
+applyOptionSpecs(posteriorPredictiveCommand, 'posterior-predictive');
+posteriorPredictiveCommand
     .action((opts) => {
         const quiet = !!opts.quiet;
         const observedPath = opts.observed as string;
@@ -1867,43 +1837,10 @@ program.command('posterior-predictive')
 // comparison (e.g. GTR vs HKY85 once F2.1 ships).
 // ============================================================
 
-program.command('marginal-likelihood')
-    .description('Estimate log p(D) via Xie 2011 stepping-stone marginal-likelihood (F4.4)')
-    .requiredOption('-i, --input <file>', 'Input Stockholm alignment file')
-    .requiredOption('-m, --model <file>', 'Model parameters JSON file')
-    .option('-K, --rungs <K>', 'Number of stepping-stone increments (ladder has K+1 points)', '50')
-    .option('--alpha <a>', 'Beta(α, 1.0) ladder shape (denser near β=0; smaller α → denser)', '0.3')
-    .option('--num-iter-per-rung <n>', 'MCMC iterations PER RUNG (post-burnIn)', '500')
-    .option('--burn-in-per-rung <n>', 'Burn-in iterations discarded BEFORE the sample window', '200')
-    .option('-s, --seed <n>', 'Random seed (per-rung seed is seed + k * 1000003)', '20260610')
-    .option('--bootstrap-replicates <n>', 'Bootstrap replicates for SE (0 to skip)', '200')
-    .option('--prior-rate <rate>', 'Rate for the iid Exp(rate) per-branch prior (REQUIRED proper for β=0)', '1.0')
-    // Move weights (kept simple — the chains target the power posterior,
-    // not the posterior, so default weights are tuned to mix the prior
-    // contribution as well as the data contribution; identical to mcmc).
-    .option('--weight-align <w>', 'Weight for subtree realignment moves', '5')
-    .option('--weight-spra <w>', 'Weight for SPRA moves', '1')
-    .option('--weight-spr <w>', 'Weight for SPR moves', '1')
-    .option('--weight-scale <w>', 'Weight for tree-scaling moves', '2')
-    .option('--weight-slide <w>', 'Weight for branch-sliding moves', '3')
-    .option('--weight-slice-branch <w>', 'Weight for SliceBranch moves — Gibbs slice-sample one branch length in log-space. Default 0 (off)', '0')
-    .option('--weight-slide-node <w>', 'Weight for SlideNode moves — local (distance-weighted) fixed-MSA prune-graft, single MH. Default 0 (off)', '0')
-    .option('--weight-slide-node-align <w>', 'Weight for SlideNodeAlign moves — local realign prune-graft-align, single MH. Default 0 (off)', '0')
-    .option('--weight-spra-pendant-mtm <w>', 'Weight for reattachMtm moves — single-target SPRA that RESAMPLES the pendant length via a K-try MTM over (offset, pendant) pairs (#103). Default 0 (off)', '0')
-    .option('--pendant-tries <K>', 'Number of (offset, pendant) MTM trials for reattachMtm', '4')
-    .option('--pendant-rate <r>', 'Rate of the fixed Exp pendant proposal for reattachMtm (a run constant); 0 = auto (1/mean-initial-branch-length)', '0')
-    .option('--reattach-attach <mode>', 'Attachment-edge selection for the global prune-regraft moves SPRA/SPR/reattachMtm: "likelihood" (default — the bali-phy-style proposal: draw the edge ∝ exp(β·carried-substitution-logSub); lifts per-attempt topology acceptance on divergent families) | "uniform" (pick the target edge uniformly). NNI/NNIA (symmetric) and SlideNode (distance-weighted) keep their own policies. Hastings-corrected, DB-exact either way.', 'likelihood')
-    .option('--reattach-attach-beta <b>', 'Inverse-temperature β for --reattach-attach likelihood (sharper selection as β grows; validated range ≤0.3). Hastings-corrected, so DB-exact for any β.', '0.1')
-    .option('--weight-timevalid-slide-mtm <w>', 'Weight for the time-valid subtree-slide MTM — gibbsSPR-in-Mode-2 over time-valid attachment edges, exploiting the relaxed-clock reattachment freedom (#111). REQUIRES a Mode-2 (time-tree) chain with a UCLN clock term. Default 0 (off)', '0')
-    .option('--weight-timevalid-slide <w>', 'Weight for the SINGLE-TRY time-valid subtree-slide — one realignment DP at one drawn edge, single-MH accept (bali-phy-shaped; lengths optimised by the cheap time/rate moves). REQUIRES --time-tree. Default 0 (off)', '0')    .option('--slide-reach <d>', 'SlideNode-family graph-distance reach for the local candidate set (Infinity = whole tree). Default Infinity', 'Infinity')
-    .option('--slide-decay <r>', 'SlideNode/SlideNodeAlign distance decay per extra edge (1 = uniform within reach)', '1')
-    .option('--slice-width <w>', 'Slice initial width (SliceBranch / sliced variants)', '1')
-    .option('--slice-steps <m>', 'Slice step-out cap (SliceBranch / sliced variants)', '10')
-    .option('--band-width <k>', 'Band width for alignment envelopes (Infinity = full)', 'Infinity')
-    .option('--expansion-prob <p>', 'Subtree expansion probability for SampleSubtree', '0.5')
-    .option('--scale-bound <a>', 'Log-scaling factor bound A for tree-scaling move', '0.1')
-    .option('--json', 'Output result as JSON instead of human-readable text')
-    .option('-q, --quiet', 'Suppress progress output (per-rung dots)')
+const marginalLikelihoodCommand = program.command('marginal-likelihood')
+    .description('Estimate log p(D) via Xie 2011 stepping-stone marginal-likelihood (F4.4)');
+applyOptionSpecs(marginalLikelihoodCommand, 'marginal-likelihood');
+marginalLikelihoodCommand
     .action(async (opts) => {
         const inputPath = opts.input as string;
         const modelPath = opts.model as string;

@@ -15,8 +15,8 @@
  * (`applyOptionSpecs`) lives in the CLI layer, not here.
  *
  * The registry is the literal transcription of the previous hand-written
- * `.option()` chain; `cli.test.ts` + `cli-manifest-drift.test.ts` pin that the
- * generated commander surface is bit-identical to it.
+ * `.option()` chains; `cli.test.ts` + `cli-manifest-drift.test.ts` pin that the
+ * generated commander surface is bit-identical to them.
  */
 
 export type OptionKind = 'int' | 'number' | 'string' | 'enum' | 'boolean' | 'file';
@@ -34,7 +34,8 @@ export interface OptionSpec {
    *  `'--no-gtr-normalize'`.  Encodes short+long, value placeholder, and negation. */
   cliFlag: string;
   /** Coercion + form-control kind.  `int`/`number` → numeric; `enum` → `choices`;
-   *  `file` → upload/paste widget; `boolean` → flag/toggle. */
+   *  `file` → upload/paste widget; `boolean` → flag/toggle.  (Non-`mcmc` kinds are
+   *  form metadata only — `parseOptions` coerces the `mcmc` command.) */
   kind: OptionKind;
   /** Help/form grouping (mirrors the old section-comment headers). */
   group: string;
@@ -139,6 +140,85 @@ export const OPTION_SPECS: OptionSpec[] = [
   { command: 'mcmc', key: "mixfrag", cliFlag: "--mixfrag [file]", kind: 'file', group: "Sampling terms", help: "Use the MixFrag fragment-mixture indel model (LaTeX Appendix \\secref{mixfrag}) as the indel TARGET factor instead of TKF92: each fragment draws a categorical \"fragtype\" with its own geometric extension r_f and weight w_f. No argument ⇒ the bundled trained F=2 Pfam mixture (a short- and a long-fragment class); a JSON file {\"exts\":[...],\"weights\":[...]} ⇒ that mixture. Keeps the chain's own λ,μ; proposals stay TKF92 (valid M-H)." },
   { command: 'mcmc', key: "quiet", cliFlag: "-q, --quiet", kind: 'boolean', group: "Display", help: "Suppress progress output" },
   { command: 'mcmc', key: "verbose", cliFlag: "-v, --verbose", kind: 'boolean', group: "Display", help: "Print acceptance rates and diagnostics after run" },
+
+  { command: 'init', key: "input", cliFlag: "-i, --input <fasta>", kind: 'file', group: "Warm-start", mandatory: true, help: "Input FASTA file (unaligned or pre-aligned; gaps detected automatically)" },
+  { command: 'init', key: "model", cliFlag: "-m, --model <file>", kind: 'file', group: "Warm-start", mandatory: true, help: "Model parameters JSON file (alphabet + TKF92 + sub matrix)" },
+  { command: 'init', key: "output", cliFlag: "-o, --output <file>", kind: 'file', group: "Warm-start", help: "Output Stockholm file with #=GF NH tree (default: stdout)" },
+  { command: 'init', key: "newick", cliFlag: "--newick <file>", kind: 'file', group: "Warm-start", help: "Optional Newick tree; if given, skip BioNJ and go from step B to D directly" },
+  { command: 'init', key: "seed", cliFlag: "-s, --seed <n>", kind: 'int', group: "Warm-start", default: "42", help: "Random seed for AMAP pair selection" },
+  { command: 'init', key: "tauInit", cliFlag: "--tau-init <tau>", kind: 'number', group: "Warm-start", default: "1.0", help: "Initial τ for per-pair Newton-Raphson distance fit" },
+  { command: 'init', key: "posteriorThreshold", cliFlag: "--posterior-threshold <eps>", kind: 'number', group: "Warm-start", default: "0.01", help: "Sparse-match-posterior reporting threshold" },
+  { command: 'init', key: "gapFactor", cliFlag: "--gap-factor <g>", kind: 'number', group: "Warm-start", default: "1.0", help: "Gap factor for sequence annealing (larger ⇒ more conservative; lower ⇒ more merges)" },
+  { command: 'init', key: "topKFactor", cliFlag: "--top-k-factor <k>", kind: 'number', group: "Warm-start", help: "Keep top ceil(k·L·lnL) match posteriors per pair instead of a fixed --posterior-threshold (adaptive; rescues near-diagonal warm-starts on divergent/deep families). Pair with --gap-factor 0." },
+  { command: 'init', key: "matchProbThreshold", cliFlag: "--match-prob-threshold <p>", kind: 'number', group: "Warm-start", help: "Min match posterior for an annealer merge candidate (default 0.01; set 0 with --top-k-factor)" },
+  { command: 'init', key: "newtonIters", cliFlag: "--newton-iters <n>", kind: 'int', group: "Warm-start", default: "5", help: "Number of Newton-Raphson iterations per pair" },
+  { command: 'init', key: "pairStrategy", cliFlag: "--pair-strategy <s>", kind: 'string', group: "Warm-start", default: "auto", help: "Pair selection strategy: full | erdos_renyi | auto" },
+  { command: 'init', key: "aligner", cliFlag: "--aligner <a>", kind: 'string', group: "Warm-start", default: "viterbi-sl", help: "Warm-start aligner for the MSA step: viterbi-sl (Viterbi + single-linkage; highest initial likelihood, default) | fsa (consistency-annealing; the only WASM-accelerated option) | profile-nj (profile neighbour-joining; cleanest MSA, slowest). See doc/findings/warmstart-alternatives.md." },
+  { command: 'init', key: "strictInput", cliFlag: "--strict-input", kind: 'boolean', group: "Warm-start", help: "Reject unknown characters instead of tidying them. Default (lenient): uppercase, treat -/./~ as gaps, and collapse IUPAC degenerate / unknown codes to a representative base for the warm-start (run `mcmc` on the original alignment for ambiguity-aware likelihood)." },
+  { command: 'init', key: "quiet", cliFlag: "-q, --quiet", kind: 'boolean', group: "Warm-start", help: "Suppress progress output" },
+
+  { command: 'consensus-alignment', key: "input", cliFlag: "-i, --input <stk>", kind: 'file', group: "Consensus", mandatory: true, help: "Multi-record Stockholm trace file" },
+  { command: 'consensus-alignment', key: "model", cliFlag: "-m, --model <file>", kind: 'file', group: "Consensus", mandatory: true, help: "Model JSON (for alphabet)" },
+  { command: 'consensus-alignment', key: "output", cliFlag: "-o, --output <prefix>", kind: 'file', group: "Consensus", help: "Output file prefix (writes <prefix>.fasta + <prefix>.reliabilities.tsv)" },
+  { command: 'consensus-alignment', key: "objective", cliFlag: "--objective <mode>", kind: 'string', group: "Consensus", default: "tcs", help: "MEA objective: \"tcs\" (expected total-column score, default) or \"sps\" (expected sum-of-pairs: each column weighted by its #ungapped-row pairs r(r-1)/2, favouring dense columns)" },
+  { command: 'consensus-alignment', key: "method", cliFlag: "--method <m>", kind: 'string', group: "Consensus", default: "mea", help: "Consensus method: \"mea\" (column-DAG MEA decoder, default) or \"fsa\" (FSA sequence-annealing on the trace-implied pairwise residue-alignment marginals)" },
+  { command: 'consensus-alignment', key: "gapFactor", cliFlag: "--gap-factor <x>", kind: 'number', group: "Consensus", parseArg: parseFloat, help: "FSA method only: AMAP gap/TGF factor (1.0 = AMA-accuracy default; higher = fewer gaps)" },
+  { command: 'consensus-alignment', key: "matchProbThreshold", cliFlag: "--match-prob-threshold <x>", kind: 'number', group: "Consensus", parseArg: parseFloat, help: "FSA method only: minimum trace marginal for a residue pair to be a merge candidate (default 0.01)" },
+  { command: 'consensus-alignment', key: "quiet", cliFlag: "-q, --quiet", kind: 'boolean', group: "Consensus", help: "Suppress progress output" },
+
+  { command: 'consensus-tree', key: "input", cliFlag: "-i, --input <stk>", kind: 'file', group: "Consensus", mandatory: true, help: "Multi-record Stockholm trace file" },
+  { command: 'consensus-tree', key: "model", cliFlag: "-m, --model <file>", kind: 'file', group: "Consensus", mandatory: true, help: "Model JSON (for alphabet)" },
+  { command: 'consensus-tree', key: "output", cliFlag: "-o, --output <prefix>", kind: 'file', group: "Consensus", help: "Output prefix (writes <prefix>.nex + <prefix>.nwk + <prefix>.clades.tsv)" },
+  { command: 'consensus-tree', key: "quiet", cliFlag: "-q, --quiet", kind: 'boolean', group: "Consensus", help: "Suppress progress output" },
+
+  { command: 'score-msa', key: "test", cliFlag: "-t, --test <msa>", kind: 'file', group: "Score", mandatory: true, help: "Test alignment (FASTA or Stockholm)" },
+  { command: 'score-msa', key: "reference", cliFlag: "-r, --reference <msa>", kind: 'file', group: "Score", mandatory: true, help: "Reference alignment (FASTA or Stockholm)" },
+  { command: 'score-msa', key: "tsv", cliFlag: "--tsv", kind: 'boolean', group: "Score", help: "Emit a single tab-separated line (sps, precision, tcs, refPairs, testPairs, sharedPairs, refCols, matchedCols, nCommon) instead of the human-readable report" },
+  { command: 'score-msa', key: "coreBlocks", cliFlag: "--core-blocks", kind: 'boolean', group: "Score", help: "Restrict scoring to BAliBASE core blocks: only reference residues whose character is upper-case (the reliable columns) are counted" },
+  { command: 'score-msa', key: "quiet", cliFlag: "-q, --quiet", kind: 'boolean', group: "Score", help: "Suppress the taxon-overlap warnings" },
+
+  { command: 'posterior-predictive', key: "observed", cliFlag: "--observed <stk>", kind: 'file', group: "Posterior-predictive", mandatory: true, help: "Observed (truth) history in Stockholm format" },
+  { command: 'posterior-predictive', key: "posterior", cliFlag: "--posterior <stk>", kind: 'file', group: "Posterior-predictive", mandatory: true, help: "Posterior trace (multi-record Stockholm)" },
+  { command: 'posterior-predictive', key: "model", cliFlag: "-m, --model <file>", kind: 'file', group: "Posterior-predictive", mandatory: true, help: "Model JSON for simulator (TKF92 + sub matrix)" },
+  { command: 'posterior-predictive', key: "output", cliFlag: "-o, --output <prefix>", kind: 'file', group: "Posterior-predictive", help: "Output prefix (writes <prefix>.tsv + <prefix>.html); default: stdout TSV only" },
+  { command: 'posterior-predictive', key: "numSamples", cliFlag: "-K, --num-samples <K>", kind: 'int', group: "Posterior-predictive", default: "0", help: "Number of posterior samples to use (default: all)" },
+  { command: 'posterior-predictive', key: "seed", cliFlag: "-s, --seed <n>", kind: 'int', group: "Posterior-predictive", default: "42", help: "RNG seed for the simulator" },
+  { command: 'posterior-predictive', key: "maxLeafLength", cliFlag: "--max-leaf-length <L>", kind: 'int', group: "Posterior-predictive", default: "500", help: "Reject-resample if any simulated leaf exceeds this length" },
+  { command: 'posterior-predictive', key: "quiet", cliFlag: "-q, --quiet", kind: 'boolean', group: "Posterior-predictive", help: "Suppress progress output" },
+
+  { command: 'marginal-likelihood', key: "input", cliFlag: "-i, --input <file>", kind: 'file', group: "Stepping-stone", mandatory: true, help: "Input Stockholm alignment file" },
+  { command: 'marginal-likelihood', key: "model", cliFlag: "-m, --model <file>", kind: 'file', group: "Stepping-stone", mandatory: true, help: "Model parameters JSON file" },
+  { command: 'marginal-likelihood', key: "rungs", cliFlag: "-K, --rungs <K>", kind: 'int', group: "Stepping-stone", default: "50", help: "Number of stepping-stone increments (ladder has K+1 points)" },
+  { command: 'marginal-likelihood', key: "alpha", cliFlag: "--alpha <a>", kind: 'number', group: "Stepping-stone", default: "0.3", help: "Beta(α, 1.0) ladder shape (denser near β=0; smaller α → denser)" },
+  { command: 'marginal-likelihood', key: "numIterPerRung", cliFlag: "--num-iter-per-rung <n>", kind: 'int', group: "Stepping-stone", default: "500", help: "MCMC iterations PER RUNG (post-burnIn)" },
+  { command: 'marginal-likelihood', key: "burnInPerRung", cliFlag: "--burn-in-per-rung <n>", kind: 'int', group: "Stepping-stone", default: "200", help: "Burn-in iterations discarded BEFORE the sample window" },
+  { command: 'marginal-likelihood', key: "seed", cliFlag: "-s, --seed <n>", kind: 'int', group: "Stepping-stone", default: "20260610", help: "Random seed (per-rung seed is seed + k * 1000003)" },
+  { command: 'marginal-likelihood', key: "bootstrapReplicates", cliFlag: "--bootstrap-replicates <n>", kind: 'int', group: "Stepping-stone", default: "200", help: "Bootstrap replicates for SE (0 to skip)" },
+  { command: 'marginal-likelihood', key: "priorRate", cliFlag: "--prior-rate <rate>", kind: 'number', group: "Stepping-stone", default: "1.0", help: "Rate for the iid Exp(rate) per-branch prior (REQUIRED proper for β=0)" },
+  { command: 'marginal-likelihood', key: "weightAlign", cliFlag: "--weight-align <w>", kind: 'number', group: "Move weights", default: "5", help: "Weight for subtree realignment moves" },
+  { command: 'marginal-likelihood', key: "weightSpra", cliFlag: "--weight-spra <w>", kind: 'number', group: "Move weights", default: "1", help: "Weight for SPRA moves" },
+  { command: 'marginal-likelihood', key: "weightSpr", cliFlag: "--weight-spr <w>", kind: 'number', group: "Move weights", default: "1", help: "Weight for SPR moves" },
+  { command: 'marginal-likelihood', key: "weightScale", cliFlag: "--weight-scale <w>", kind: 'number', group: "Move weights", default: "2", help: "Weight for tree-scaling moves" },
+  { command: 'marginal-likelihood', key: "weightSlide", cliFlag: "--weight-slide <w>", kind: 'number', group: "Move weights", default: "3", help: "Weight for branch-sliding moves" },
+  { command: 'marginal-likelihood', key: "weightSliceBranch", cliFlag: "--weight-slice-branch <w>", kind: 'number', group: "Move weights", default: "0", help: "Weight for SliceBranch moves — Gibbs slice-sample one branch length in log-space. Default 0 (off)" },
+  { command: 'marginal-likelihood', key: "weightSlideNode", cliFlag: "--weight-slide-node <w>", kind: 'number', group: "Move weights", default: "0", help: "Weight for SlideNode moves — local (distance-weighted) fixed-MSA prune-graft, single MH. Default 0 (off)" },
+  { command: 'marginal-likelihood', key: "weightSlideNodeAlign", cliFlag: "--weight-slide-node-align <w>", kind: 'number', group: "Move weights", default: "0", help: "Weight for SlideNodeAlign moves — local realign prune-graft-align, single MH. Default 0 (off)" },
+  { command: 'marginal-likelihood', key: "weightSpraPendantMtm", cliFlag: "--weight-spra-pendant-mtm <w>", kind: 'number', group: "Move weights", default: "0", help: "Weight for reattachMtm moves — single-target SPRA that RESAMPLES the pendant length via a K-try MTM over (offset, pendant) pairs (#103). Default 0 (off)" },
+  { command: 'marginal-likelihood', key: "pendantTries", cliFlag: "--pendant-tries <K>", kind: 'int', group: "Move weights", default: "4", help: "Number of (offset, pendant) MTM trials for reattachMtm" },
+  { command: 'marginal-likelihood', key: "pendantRate", cliFlag: "--pendant-rate <r>", kind: 'number', group: "Move weights", default: "0", help: "Rate of the fixed Exp pendant proposal for reattachMtm (a run constant); 0 = auto (1/mean-initial-branch-length)" },
+  { command: 'marginal-likelihood', key: "reattachAttach", cliFlag: "--reattach-attach <mode>", kind: 'enum', group: "Move weights", default: "likelihood", choices: ["likelihood","uniform"], help: "Attachment-edge selection for the global prune-regraft moves SPRA/SPR/reattachMtm: \"likelihood\" (default — the bali-phy-style proposal: draw the edge ∝ exp(β·carried-substitution-logSub); lifts per-attempt topology acceptance on divergent families) | \"uniform\" (pick the target edge uniformly). NNI/NNIA (symmetric) and SlideNode (distance-weighted) keep their own policies. Hastings-corrected, DB-exact either way." },
+  { command: 'marginal-likelihood', key: "reattachAttachBeta", cliFlag: "--reattach-attach-beta <b>", kind: 'number', group: "Move weights", default: "0.1", help: "Inverse-temperature β for --reattach-attach likelihood (sharper selection as β grows; validated range ≤0.3). Hastings-corrected, so DB-exact for any β." },
+  { command: 'marginal-likelihood', key: "weightTimevalidSlideMtm", cliFlag: "--weight-timevalid-slide-mtm <w>", kind: 'number', group: "Move weights", default: "0", help: "Weight for the time-valid subtree-slide MTM — gibbsSPR-in-Mode-2 over time-valid attachment edges, exploiting the relaxed-clock reattachment freedom (#111). REQUIRES a Mode-2 (time-tree) chain with a UCLN clock term. Default 0 (off)" },
+  { command: 'marginal-likelihood', key: "weightTimevalidSlide", cliFlag: "--weight-timevalid-slide <w>", kind: 'number', group: "Move weights", default: "0", help: "Weight for the SINGLE-TRY time-valid subtree-slide — one realignment DP at one drawn edge, single-MH accept (bali-phy-shaped; lengths optimised by the cheap time/rate moves). REQUIRES --time-tree. Default 0 (off)" },
+  { command: 'marginal-likelihood', key: "slideReach", cliFlag: "--slide-reach <d>", kind: 'number', group: "Move weights", default: "Infinity", help: "SlideNode-family graph-distance reach for the local candidate set (Infinity = whole tree). Default Infinity" },
+  { command: 'marginal-likelihood', key: "slideDecay", cliFlag: "--slide-decay <r>", kind: 'number', group: "Move weights", default: "1", help: "SlideNode/SlideNodeAlign distance decay per extra edge (1 = uniform within reach)" },
+  { command: 'marginal-likelihood', key: "sliceWidth", cliFlag: "--slice-width <w>", kind: 'number', group: "Move weights", default: "1", help: "Slice initial width (SliceBranch / sliced variants)" },
+  { command: 'marginal-likelihood', key: "sliceSteps", cliFlag: "--slice-steps <m>", kind: 'int', group: "Move weights", default: "10", help: "Slice step-out cap (SliceBranch / sliced variants)" },
+  { command: 'marginal-likelihood', key: "bandWidth", cliFlag: "--band-width <k>", kind: 'int', group: "Move weights", default: "Infinity", help: "Band width for alignment envelopes (Infinity = full)" },
+  { command: 'marginal-likelihood', key: "expansionProb", cliFlag: "--expansion-prob <p>", kind: 'number', group: "Move weights", default: "0.5", help: "Subtree expansion probability for SampleSubtree" },
+  { command: 'marginal-likelihood', key: "scaleBound", cliFlag: "--scale-bound <a>", kind: 'number', group: "Move weights", default: "0.1", help: "Log-scaling factor bound A for tree-scaling move" },
+  { command: 'marginal-likelihood', key: "json", cliFlag: "--json", kind: 'boolean', group: "Stepping-stone", help: "Output result as JSON instead of human-readable text" },
+  { command: 'marginal-likelihood', key: "quiet", cliFlag: "-q, --quiet", kind: 'boolean', group: "Stepping-stone", help: "Suppress progress output (per-rung dots)" },
 ];
 
 /** All specs for one command, in registration order. */
