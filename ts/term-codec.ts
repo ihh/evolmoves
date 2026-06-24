@@ -29,6 +29,7 @@ import { tabulatedLikelihoodApproximator, TabulatedLikelihoodOpts } from './subs
 import { constantCoalescentTerm, constantCoalescentTermFixedNe } from './timetree/coalescent';
 import { strictClockTerm, uclnClockTerm } from './timetree/clocks';
 import { timeTreeMovesTerm, timeTreeRateMovesTerm } from './timetree/moves';
+import { mixfragIndelTarget, MixfragIndelOpts } from './substmodels/mixfrag';
 
 /**
  * Plain-data, structured-clone-safe description of a `LogTargetTerm`.  One variant
@@ -45,6 +46,7 @@ import { timeTreeMovesTerm, timeTreeRateMovesTerm } from './timetree/moves';
 export type LogTargetTermSpec =
   | { type: 'gtrBlockGibbs'; opts: GtrBlockGibbsOpts }
   | { type: 'indelRates'; opts: IndelRatesPriorOpts }
+  | { type: 'mixfrag'; opts: MixfragIndelOpts }
   | { type: 'gammaIidRateMixture'; opts: GammaIidRateMixtureOpts }
   | { type: 'invariableSites'; opts: InvariableSitesPriorOpts }
   | { type: 'exponentialBranchLength'; rate: number }
@@ -81,6 +83,7 @@ export function buildTerm(spec: LogTargetTermSpec, ctx: BuildTermContext = {}): 
       return gtrBlockGibbsPrior(ctx.base, spec.opts);
     }
     case 'indelRates': return indelRatesPrior(spec.opts);
+    case 'mixfrag': return mixfragIndelTarget(spec.opts);
     case 'gammaIidRateMixture': return gammaIidRateMixture(spec.opts);
     case 'invariableSites': return invariableSitesPrior(spec.opts);
     case 'exponentialBranchLength': return exponentialBranchLengthPrior(spec.rate);

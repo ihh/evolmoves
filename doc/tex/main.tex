@@ -5516,6 +5516,168 @@ $[0,1]$ under the TCS objective; under SPS the reported per-column weight is
 $v_{\mathrm{SPS}}$, no longer bounded by $1$).
 
 
+\section{The MixFrag indel model}
+\seclabel{mixfrag}
+\index{MixFrag model}
+
+The MixFrag model \cite{LargeHolmes2026tkfdp} is an alternative indel model that
+generalises TKF92 by promoting the single fragment-extension probability \fragext\ to a
+per-fragment categorical latent variable (the \emph{fragtype}).  When a fragment is
+created it is independently assigned a fragtype $f \in \{1,\ldots,F\}$ with probability
+$w_f$ (with $w_f \geq 0$ and $\sum_{f=1}^F w_f = 1$), and then extends geometrically with
+its own probability $r_f \in [0,1)$, so a fragment of fragtype $f$ has length
+$\ell_{\mathrm{frag}} \sim \mbox{Geom}(r_f)$.  The birth/death/insertion process
+($\insrate,\delrate$) and the substitution process are shared across fragtypes; the only
+parameters beyond TKF91 are the $F$ extension probabilities $r_f$ and the $F$ weights
+$w_f$.  A single geometric fragment-length distribution is thereby replaced by a mixture
+of $F$ geometrics.  Setting $F=1, w_1=1, r_1=\fragext$ recovers TKF92 exactly.
+
+Because the fragtype is latent and never enters the interface alphabet, MixFrag admits a
+Pair HMM and a Singlet HMM but no conditional WFST, and hence no triad HMM
+(\secref{tkftriad}): a transducer respecting fragment indivisibility across a branch
+would have to expose the fragtype in its interface alphabet.  We therefore use MixFrag as
+an indel \emph{scoring} model — it replaces the TKF92 indel factor in the target
+distribution (\secref{likelihood}) — while alignment and topology proposals continue to
+use the TKF92 triad machinery.  This is a valid Metropolis--Hastings configuration (the
+proposal need not equal the target; the Hastings ratio corrects), at a possible cost in
+acceptance.  Like TKF92 and unlike the triad HMM, MixFrag introduces no null states.
+
+\subsection{The MixFrag joint pair HMM transition matrix}
+\seclabel{mixfragmatrix}
+\index{MixFrag model}
+
+The MixFrag joint pair HMM has $3F+2$ states,
+\[
+\states = \{\sta\} \;\cup\; \{\mat_f,\ins_f,\del_f : 1 \leq f \leq F\} \;\cup\; \{\fin\},
+\qquad
+\statetype(\mat_f)=\mat,\ \statetype(\ins_f)=\ins,\ \statetype(\del_f)=\del,
+\]
+with $\statetype(\sta)=\sta$, $\statetype(\fin)=\fin$.  We index them $\sta=0$, the
+$\mat_f$ block at $1+f$, the $\ins_f$ block at $1+F+f$, the $\del_f$ block at $1+2F+f$
+(for $f=0,\ldots,F-1$), and $\fin=3F+1$.
+
+Write $\tau^{91}_{XY} = \left[\tkfonejointpairmatrix(\insrate,\delrate,\ell)\right]_{XY}$
+for $X,Y \in \smide$ (\secref{tkf91jointmatrix}).  The MixFrag transition matrix
+$\tau^{(F)}$ is built from $\tau^{91}$ by the rule, for emitting types
+$X,Y \in \{\mat,\ins,\del\}$ and fragtypes $f,g$:
+\begin{eqnarray*}
+\tau^{(F)}_{\sta,\, Y_g} & = & w_g\, \tau^{91}_{\sta Y}
+  \qquad\text{(open the first fragment, of type $g$)} \\
+\tau^{(F)}_{\sta,\, \fin} & = & \tau^{91}_{\sta\fin} \\
+\tau^{(F)}_{X_f,\, Y_g} & = & (1-r_f)\, w_g\, \tau^{91}_{XY}
+  \;+\; r_f\, [X{=}Y]\,[f{=}g]
+  \qquad\text{(extend; or end and open a type-$g$ fragment)} \\
+\tau^{(F)}_{X_f,\, \fin} & = & (1-r_f)\, \tau^{91}_{X\fin}
+  \qquad\text{(end the fragment and finish)} \\
+\tau^{(F)}_{\fin,\, \cdot} & = & 0 .
+\end{eqnarray*}
+The factor $(1-r_f)$ accompanies every transition that leaves the current fragment, the
+factor $w_g$ every transition that opens a new fragment of type $g$, and the diagonal
+$r_f\,[X{=}Y]\,[f{=}g]$ is the fragment-extension self-loop.  Each emitting row sums to
+one: using $\sum_g w_g = 1$ and the unit row sums of $\tau^{91}$,
+$(1-r_f)\sum_Y \tau^{91}_{XY} + r_f = (1-r_f) + r_f = 1$.  At $F=1, w_1=1$ the rule is the
+uniform self-loop substitution $t_{XX} \leftarrow r + (1-r)\tau^{91}_{XX}$,
+$t_{XY} \leftarrow (1-r)\tau^{91}_{XY}$ that defines $\jointpairmatrix$
+(\secref{tkfjointmatrix}), so MixFrag reduces to the TKF92 joint pair HMM matrix-for-matrix.
+
+Emissions are inherited unchanged from the TKF92 joint pair HMM (\secref{tkfjoint}) and
+are fragtype-independent: every $\mat_f$ emits an aligned residue pair under
+$e_\mat(\omega,\omega') = \eqm_\omega \exp(\submat\ell)_{\omega\omega'}$, every $\ins_f$
+emits $e_\ins(\omega') = \eqm_{\omega'}$, every $\del_f$ emits $e_\del(\omega) = \eqm_\omega$.
+
+\subsection{The MixFrag equilibrium length distribution}
+\seclabel{mixfrageqmlen}
+\index{MixFrag model}
+
+The MixFrag equilibrium length distribution generalises the TKF92 form $\rootlengthprob$
+(\secref{tkfeqmlen}); in the joint likelihood it is the per-internal-node degree
+correction, exactly as $\rootlengthprob$ is for TKF92.  Applying the construction rule of
+\secref{mixfragmatrix} to the TKF91 singlet (a geometric chain with parameter
+$\kappa = \insrate/\delrate$) gives the Singlet HMM on states
+$\{\sta\}\cup\{\ins_f\}\cup\{\fin\}$ with
+\[
+s_{\sta,\ins_g} = w_g\,\kappa,\quad s_{\sta,\fin}=1-\kappa,\quad
+s_{\ins_f,\ins_g} = (1-r_f)\,w_g\,\kappa + r_f\,[f{=}g],\quad
+s_{\ins_f,\fin} = (1-r_f)(1-\kappa),
+\]
+whose length distribution is the matrix-geometric (phase-type) law
+\begin{eqnarray*}
+P_{\mbox{MixFrag}}(0) & = & 1-\kappa \\
+P_{\mbox{MixFrag}}(k) & = & \kappa\; \mathbf{w}^{\!\top} S^{\,k-1}\, \mathbf{c}
+  \qquad (k>0),
+\end{eqnarray*}
+where $\mathbf{w}=(w_g)$, $S \in \mathbb{R}^{F\times F}$ has
+$S_{fg} = (1-r_f)\,w_g\,\kappa + r_f\,[f{=}g]$, and $\mathbf{c}_f = (1-r_f)(1-\kappa)$.  At
+$F=1$ this collapses to $\kappa\,\nu^{k-1}(1-\nu)$ with $\nu = \fragext+(1-\fragext)\kappa$,
+i.e. $\rootlengthprob$.
+
+\subsection{Gap probabilities for the MixFrag model}
+\seclabel{mixfraggapprob}
+\index{MixFrag model}
+
+Scoring a \emph{fixed} pairwise alignment under MixFrag requires summing the indel
+transition probability over three latent quantities within each gap region: (i) the
+unobserved interleaving of insertions and deletions, (ii) the fragment boundaries inside
+a run of like columns, and (iii) the fragtype label of every fragment.  For TKF92, (i)
+and (ii) are summed in closed form by the hypergeometric gap probability $\gapprob$ of
+\secref{gapprob}.  A mixture of geometrics has no such closed form, so we compute the
+generalised gap probability by an explicit forward recursion that performs all three
+marginalisations at once.  (The hypergeometric is precisely the closed-form solution of
+this recursion when each indel type has a single fragtype.)
+
+Let $X$ be a left boundary state ($X \in \{\sta\}\cup\{\mat_f\}$) and $Y$ a right boundary
+state ($Y \in \{\mat_g\}\cup\{\fin\}$).  Define $\gapprob^{(F)}_{XY}(i,j)$ as the sum of
+path probabilities over all paths $X \to (\text{any interleaving of $i$ states
+$\del_\bullet$ and $j$ states $\ins_\bullet$, with any fragtype labels}) \to Y$ under
+$\tau^{(F)}$.  For $i=j=0$, $\gapprob^{(F)}_{XY}(0,0) = \tau^{(F)}_{XY}$.  For $i+j>0$ it
+is computed by the two-dimensional forward recursion over the $(i{+}1)\times(j{+}1)$
+lattice carrying the $2F$ indel states.  Writing $W(a,b) \in \mathbb{R}^{2F}$ for the
+forward weight in each indel state after consuming $a$ deletions and $b$ insertions (with
+$W(a,b)=0$ if $a<0$ or $b<0$), and $s$ ranging over the $2F$ indel states
+$\{\ins_h,\del_h\}$:
+\begin{eqnarray*}
+W(a,b)_{\del_g} & = & [a{=}1\wedge b{=}0]\;\tau^{(F)}_{X,\del_g}
+  \;+\; \sum_{s} W(a{-}1,b)_s\; \tau^{(F)}_{s,\del_g} \\
+W(a,b)_{\ins_g} & = & [a{=}0\wedge b{=}1]\;\tau^{(F)}_{X,\ins_g}
+  \;+\; \sum_{s} W(a,b{-}1)_s\; \tau^{(F)}_{s,\ins_g} \\
+\gapprob^{(F)}_{XY}(i,j) & = & \sum_{s} W(i,j)_s\; \tau^{(F)}_{s,Y} .
+\end{eqnarray*}
+The indicator terms inject the boundary state $X$ at the first indel step only (a delete
+sets $(a,b){=}(1,0)$, an insert $(0,1)$); thereafter the path moves among indel states,
+and the switch terms $\tau^{(F)}_{\ins_h,\del_g}$, $\tau^{(F)}_{\del_h,\ins_g}$ carry the
+interleaving.  Only the scalar $\gapprob^{(F)}_{XY}(i,j)$ is read off (no traceback), so
+the recursion needs a single rolling lattice row — $O(\min(i,j)\,F)$ space, $O(i\,j\,F)$
+time.  Setting $F=1$ recovers the scalar $\gapprob^M_{XY}(i,j)$ of \secref{gapprob}.
+
+The fixed-alignment indel likelihood generalises the TKF92 pairwise-alignment gap
+probability $\pairaligngapprob$, which composes the $\gapprob$ factors of \secref{gapprob}
+along the match anchors.  Because consecutive match columns belong to a shared fragment
+whose fragtype couples them, the boundary fragtype must be carried as an $F$-vector along
+the alignment rather than summed independently per gap.  For an ordered pairwise alignment
+$\pairwise_{mn} = \{(i_k,j_k): 1\leq k\leq K\}$, define the $1\times F$ row vector,
+$F\times F$ matrices, and $F\times 1$ column vector
+\begin{eqnarray*}
+\left[\Gamma_{\sta}\right]_g & = & \gapprob^{(F)}_{\sta,\mat_g}(i_1,j_1), \\
+\left[\Gamma_k\right]_{fg} & = & \gapprob^{(F)}_{\mat_f,\mat_g}(i_{k+1}-i_k,\, j_{k+1}-j_k),
+  \qquad 1\leq k \leq K-1, \\
+\left[\Gamma_{\fin}\right]_f & = & \gapprob^{(F)}_{\mat_f,\fin}(\len_m-i_K,\, \len_n-j_K),
+\end{eqnarray*}
+where each $F\times F$ matrix $\Gamma_k$ is the gap-region forward run from every source
+fragtype $f$ (i.e. $W$ carrying an extra source-fragtype index).  Then
+\begin{eqnarray*}
+\pairaligngapprob^{(F)}(\pairwise_{mn},\len_m,\len_n)
+& = & \left\{ \begin{array}{ll}
+  \gapprob^{(F)}_{\sta\fin}(\len_m,\len_n) & \mbox{if $K=0$} \\[2pt]
+  \Gamma_{\sta} \left( \prod_{k=1}^{K-1} \Gamma_k \right) \Gamma_{\fin} & \mbox{if $K>0$.}
+\end{array} \right.
+\end{eqnarray*}
+This is the fragtype-marginalising forward along the match anchors; at $F=1$ every factor
+is a scalar and the expression is identical to the TKF92 product form for
+$\pairaligngapprob$, with $\gapprob^{(F)}\to\gapprob$.  The emission factor $\pairemitprob$
+and the assembled $\pairprob$ are unchanged (fragtype-independent), so the MixFrag
+per-branch indel score is $\pairaligngapprob^{(F)} \times \pairemitprob$.
+
+
 \section{Coevolutionary column clustering — cap-2 approximation to the TKF-DP}
 \seclabel{tkfdp}
 

@@ -966,6 +966,21 @@ export function makeTargetLogLikelihood(
     // overrides the whole pair-HMM + marginal-length block; it returns the
     // UNTEMPERED indel log-L and we apply 1/T_indel outside (same convention as
     // the substitution override below).  Otherwise the base TKF92 indel terms.
+    //
+    // ⚠ TEMPERING DIVERGENCE (intentional; documented; do NOT "fix" by unifying).
+    // An indel-pairhmm OVERRIDE is tempered RESULT-LEVEL here: `(1/T_indel)·logP`,
+    // i.e. the power posterior `P_indel^{1/T}`.  The BASE TKF92 path (the else
+    // branch below) instead tempers the pair-HMM PER TRANSITION (each τ_ij^{1/T}
+    // inside `TKF92JointPairHMM`, summed over paths — NOT a clean power of the gap
+    // probability) and its marginal-length term result-level.  The two AGREE
+    // exactly at T=1 (the cold/target rung); they differ only in the SHAPE of hot
+    // replica rungs.  Result-level is the standard power posterior and is what the
+    // MC³ swap criterion assumes (untempered energies × Δβ), so override-based
+    // indel factors (e.g. MixFrag, `ts/substmodels/mixfrag.ts`) are the
+    // swap-consistent ones; base TKF92's per-transition scheme is the bespoke
+    // EvolMoves choice (diffuses alignments on hot rungs, at the cost of the
+    // length-inflation runaway that needed length caps).  See
+    // `memory/mixfrag-indel-scoring.md` and CLAUDE.md "Conventions".
     const indelOverride = factorOverrides?.get('indel-pairhmm');
     if (indelOverride !== undefined) {
       const T_ind = getTempIndel(params);
