@@ -43,6 +43,96 @@ provenance and the per-slot integration checklist.
 ---
 ---
 
+## 0. Scope refresh (2026-06-24)
+
+This section supersedes the framing of the original §9 "weeks 1–8" list (which
+predates the now-landed prerequisites and the Tier-1/Tier-2 split). The detailed
+engineering in §§1–8 below is still current; read this section first for *where
+we stand* and *what order to build in*.
+
+### 0.1 Status: greenfield, fully unblocked
+
+No TKF-DP code exists yet (only the bundled default Potts matrix,
+`ts/io/potts-model.ts`). Everything this plan once listed as a prerequisite has
+landed:
+
+- **F5.5 framework Extensions A–G** — incl. A (named tempering axes /
+  `getTempAxis`), B (`logProbDecomposed`), C (`likelihoodFactorOverrides`),
+  D (`StringMap` codec). The §5.5 "three prerequisites" are DONE.
+- **R7** (`onHistoryProposed` Stage-2: adopt the extra-patch on accept — the §4
+  bookkeeping seam) and **R8** (the term-supplied `proposeEnvCoords` /
+  envelope-pin hook — the R-1 pinned-realignment prerequisite).
+- **F5.10 content cache** (the paired-likelihood amortisation of §3.3/§5.2).
+- The **C-mixture (`cMixtureBlockGibbsPrior`) and MixFrag samplers** are direct
+  pattern exemplars: slot/fold, `likelihoodFactorOverrides`, term+operators, the
+  DB-vs-reference and SBC harnesses, and the **mixture label-switching lesson**
+  (a per-cluster/per-fragtype statistic is not a valid DB/SBC statistic; use a
+  label-invariant canonicalisation) all transfer to the partition.
+
+### 0.2 Two tiers
+
+| | What | Spec status |
+|---|---|---|
+| **Tier 1 — column-preserving** | fixed-alignment runs + Regime-2 (pinned realignment that churns only singletons) + edge add/remove + `reassignColumns` + Potts/`α_z` sampling | **fully specced** (`\secref{tkfdp}`); a complete, shippable model |
+| **Tier 2 — column-changing** | topology/realignment that invalidates couplings, via the `region-unpair → realign → repair` composite (§4bis) | **needs a LaTeX amendment** (propose-first); the design is now *resolved* (§4bis), not just sketched |
+
+Tier 1 is a complete deliverable: a working coevolution sampler at fixed
+alignment, validated against `~/tkf-dp`. Tier 2 unlocks joint alignment+partition
+sampling and is the novel/risky part.
+
+### 0.3 Increment plan (project style — each DB/SBC-gated)
+
+**Tier 1 (column-preserving, fully exact):**
+
+- **DP-0 — paired Felsenstein** (`felsenstein-paired.ts`): the k²-alphabet
+  column-pair CLV DP, `Q_pair` as a block over `(n₁,n₂)`. *Gate:* factorable-null
+  reduction — `H=0 ⇒ p_pair = p_single + p_single` to f64.
+- **DP-1 — marginal likelihoods + cache**: `p_smarg`/`p_pmarg` + `columnPairDataHash`
+  + the F5.10 paired key `(pairHash,n₁,n₂,H_hash,tree_hash)`. *Gate:* marginal ==
+  direct sum; cache-hit benchmark.
+- **DP-2 — CRP-cap2 prior + state + override**: `cap2-crp.ts` (Ewens density +
+  normaliser) + the `mix.*`-style slots (`column.partition` StringMap,
+  `cluster.pottsMatrix`, `cluster.alphaZ`) + the term skeleton + the
+  `substitution-felsenstein` Extension-C override (cluster-aware sum). *Gate:*
+  prior normaliser (`_stat_`); all-singletons ≡ today's per-column sum.
+- **DP-3 — reassignment Gibbs sweep + bookkeeping**: `cluster.reassignColumns`
+  (`\algoref{tkfdp-reassign}`, marginal form) + the R7 `onHistoryProposed`
+  bookkeeping (preserved/new/destroyed) + the `termGibbs` runner variant. *Gate:*
+  **Gibbs-invariance vs the exact enumerable partition posterior (≤6 columns)** —
+  the gold DB check.
+- **DP-4 — Potts + α_z sampling**: `cluster.pottsSlide` (per-entry symmetric MH,
+  full pair-cache eviction) seeded from `getDefaultPottsModel()`, `N(0,σ_H²)`
+  prior; optional `cluster.alphaZSlice`. *Gate:* 3-pair recovery + **SBC**
+  (partition + a subset of H entries; **label-invariant** statistic).
+- **DP-5 — fixed-alignment end-to-end + `~/tkf-dp` validation**: term + CLI flag,
+  small protein/RNA fixture; compare pairing recovery + H entries.
+
+**Tier 2 (column-changing — gated on a LaTeX amendment):**
+
+- **DP-6a — region-unpair + realign + CRP-prior-draw repair** (the exact
+  baseline; §4bis). *Gate:* joint-sampling DB (the prior-draw repair *proves* the
+  decomposition).
+- **DP-6b — annealed (tempered-transitions) repair** (the planned efficiency
+  engine; §4bis / ais R-4). *Gate:* acceptance-lift measurement vs DP-6a.
+- **DP-7 (optional) — `T_coup` replica ladder** (§5.4, via the landed named-axes
+  registry) + WASM paired-Felsenstein port.
+
+### 0.4 Where the risk is
+
+1. **DP-0 cost** — paired Felsenstein is ~200× a singleton at protein scale; the
+   F5.10 cache hit-rate is the #1 performance risk. De-risked early (DP-1 gate).
+2. **DP-3 DB gate** — the sweep being the exact conditional is the load-bearing
+   correctness check; enumerable on ≤6 columns.
+3. **DP-6 (Tier 2)** — the only spec-gated item (LaTeX amendment) and the only
+   genuinely novel sampler design. Now *resolved* on paper (§4bis) but unbuilt.
+
+Starting recommendation: **build Tier 1 to DP-5 first** (a complete validated
+fixed-alignment model), then decide on Tier 2. Tier 1 is unaffected by every open
+Tier-2 question.
+
+---
+---
+
 ## 1. Generative model
 
 Specified in `\secref{tkfdp}` (Appendix B), \secref{tkfdp-setup} through \secref{tkfdp-joint-target}.  Key points the TS implementation must respect:
@@ -304,23 +394,35 @@ biased acceptance). **That approach is dropped** (2026-06-23; full argument in
 
 **The exact path is to sample $(A,B)$ jointly** (do *not* marginalise over
 $B$), with $\ell(A,B)$ the cluster-aware Felsenstein sum. A pair-invalidating
-operation is **decomposed** into exact sub-moves:
+operation is **one composite MH move** decomposed as:
 
-> **unpair** (an exact $B$-move removing the edge) → **realign** (an exact
-> $A$-move at fixed, reduced $B$) → **repair** (exact $B$-move /
-> `reassignColumns`).
+> **region-unpair** (deterministic: remove *every* coupling edge whose columns
+> lie in the perturbed region — for a topology move, the whole sequence — since
+> you cannot predict which columns a stochastic realignment will keep) →
+> **realign** ($A\to A'$ at fixed, reduced $B$) → **repair** (*propose* the
+> region's couplings on the new columns and accept/reject the whole
+> $(A,B)\to(A',B')$ with one Hastings ratio against $\pi(A,B)$).
 
-Each sub-move is correctly accepted against the joint, so the composition is
-exact — **no AIS, no $\hat Z$, no carried weight.** It differs from the dropped
-baseline only in *ordering*: the unpairing is a correctly-accepted move
-*before* the realignment, not a deterministic fixup *after* an already-accepted
-mis-typed one. This is the construction the user's `~/tkf-dp` sampler already
-uses (realign-between-pinned + add/remove edges). Earlier drafts of this
-section proposed a **pseudo-marginal AIS** scheme (marginalise $B$, carry a
-stored $\hat Z$); that is **retired** — its stored-$\hat Z$ carry-over brings
-stickiness and a stale-denominator problem. AIS/annealing returns only as an
-*efficiency* accelerator (below), in the tempered-transitions form (single
-accept, no stored weight).
+This is exact — **no AIS, no $\hat Z$, no carried weight** — and the repair
+proposal can be **a plain CRP-prior draw**: proposing the region's couplings
+from the prior makes the prior factor cancel in the Hastings ratio, leaving the
+*likelihood ratio* (× the alignment-proposal ratio). It is "unlikely to be
+accepted if good couplings already existed" precisely because that likelihood
+ratio penalises a prior draw that discards a well-supported pairing. It differs
+from the dropped baseline (§4) by being a *correctly-accepted composite*, not a
+deterministic fixup after an already-accepted mis-typed realign. (Resolved
+2026-06-24, IHH; this is the construction the user's `~/tkf-dp` sampler uses.)
+**The full, authoritative treatment is `ais-partition-reinstantiation.md`
+R.3/R.5/R.9** — read it before implementing the column-changing tier.
+
+Earlier drafts proposed a **pseudo-marginal AIS** scheme (marginalise $B$, carry
+a stored $\hat Z$); **retired** (stickiness + stale-denominator). AIS/annealing
+returns **only as the repair proposal**, in tempered-transitions form (single
+accept, no stored weight) — still *efficiency, not correctness*, but **expected
+to be load-bearing** for any coupling-active move (the prior-draw repair accepts
+near-zero when a real coupling exists). Sequence: ship the prior-draw repair
+first (it proves the decomposition's DB), then add the annealed repair and
+measure the lift.
 
 **What is exact, in order of when it lands:** fixed-alignment runs (alignment
 moves off) and column-preserving moves (Regime-2 realignment churns only
@@ -648,6 +750,11 @@ identical-fixture comparison than from scratch.
 ---
 
 ## 9. Effort + sequencing
+
+> **Superseded by §0.3 for ordering** (2026-06-24). The increment list below
+> predates the landed prerequisites and the Tier-1/Tier-2 split; build in the
+> DP-0…DP-7 order of §0.3 (each DB/SBC-gated). The per-area engineering detail
+> here is still accurate; "weeks" are illustrative, not a schedule.
 
 Estimated total: **6–8 person-weeks** (revised up from 5–7 by adding the
 $T_{\coupterm}$ ladder wiring of §5.4).
