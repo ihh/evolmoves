@@ -3071,11 +3071,17 @@ export async function runMCMC(
             const isFirstPostBurnIn = !isBurnIn && iter < burnIn + ADAPT_INTERVAL_ITERS;
             if (isBurnIn || isFirstPostBurnIn) {
                 for (let i = 0; i < termOps.length; i++) {
-                    const adaptFn = termOps[i].op.adapt;
-                    if (adaptFn === undefined) continue;
+                    const op = termOps[i].op;
+                    if (op.adapt === undefined) continue;
                     const w = adaptWindow.get(i)!;
                     if (w.proposed === 0) continue;
-                    adaptFn({
+                    // Call as a METHOD (not via an extracted-then-called local) so a
+                    // class-based operator's `adapt` keeps its `this`.  Every adaptive
+                    // op stores its step size on the instance (e.g. `this.sigma`:
+                    // pottsSlide, gtr/cmixture/mixfrag/indel-rates), so detaching the
+                    // method drops `this` ⇒ a TypeError the first time adaptation fires
+                    // — mirrors the `op.propose(...)` method call above.
+                    op.adapt({
                         acceptanceRate: w.accepted / w.proposed,
                         iter: iter + 1,
                         isBurnIn,
