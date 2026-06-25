@@ -6194,7 +6194,18 @@ completeness; the algorithms are standard.
   $\log \dpdensity(\columnpartition \mid \dpconcentration) +
    \log p_{\dpconcentration}(\dpconcentration)$.  Cheap:
   the conditional involves only the closed-form Ewens density
-  \eqref{eq:tkfdp-crp-ewens}, not any Felsenstein evaluation.
+  \eqref{eq:tkfdp-crp-ewens}, not any Felsenstein evaluation.%
+  \footnote{Because the cap-2 restriction is enforced by the move
+  kernel rather than the prior, sampling $\dpconcentration$ targets the
+  full CRP prior \emph{conditioned} on $\columnpartition$ being cap-2;
+  and since $P(\mbox{cap-2} \mid \dpconcentration)$ increases with
+  $\dpconcentration$, this conditioning tilts the sampled
+  $\dpconcentration$ marginal toward larger values (fewer clusters).
+  A simulation-based calibration --- or any other test of
+  $\dpconcentration$ recovery --- must therefore draw its ground-truth
+  partition by rejecting full-CRP samples that contain a block of size
+  $> 2$, rather than from a cap-2-renormalised conditional, so that the
+  ground truth matches the cap-2-restricted sampler's target.}
 
 \end{itemize}
 
