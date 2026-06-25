@@ -192,6 +192,22 @@ export const TKF92_SLOT_SPECS = {
         kind: 'RealArray',
         doc: 'Fraction of columns that are invariable (zero-rate class): scalar p_inv ∈ [0, 1) (length-1 RealArray).  When present, the Q matrix is augmented with a zero-rate block at weight p_inv; the remaining (1 - p_inv) is distributed across the Γ rate classes if `rates.gammaAlpha` is also set, or assigned to the single standard-rate block otherwise.  This is the +I (invariable-sites) class of standard phylogenetic Bayesian inference; combines cleanly with +Γ as +Γ+I.',
     },
+    'mix.weights': {
+        kind: 'RealArray',
+        doc: 'Site-class mixture mixing weights w_c (length = number of classes C, simplex).  When present (paired with `mix.frequencies` + `mix.exchangeabilities`), tkf92ParamsFromState rebuilds params.sub as a BlockyRateMatrix of C classes Q_c = ρ·π_c (shared exchangeabilities ρ, per-class equilibria π_c).  Owned by the C-mixture sampler `cMixtureBlockGibbsPrior` (LaTeX \\secref{subparamgibbsmix}); the mixing-weight move resamples it from Dirichlet(α_w + n_c).  Mutually exclusive with the `gtr.*` and `rates.*` slots.',
+    },
+    'mix.frequencies': {
+        kind: 'RealArray',
+        doc: 'Site-class mixture per-class equilibria, flattened C·k: class c occupies indices [c·k, c·k+k).  Each per-class block is a length-k simplex.  MUST be paired with `mix.weights` + `mix.exchangeabilities`.  The per-class profile move (uniformization-Dirichlet) resamples one class block per move.',
+    },
+    'mix.exchangeabilities': {
+        kind: 'RealArray',
+        doc: 'Site-class mixture SHARED exchangeabilities ρ, flattened upper-triangular for alphabet size k, length k(k-1)/2 — one matrix shared across all classes (the LG+C / CAT profile-mixture structure; \\secref{subparamgibbsmix}).  MUST be paired with `mix.weights` + `mix.frequencies`.  The pooled-Gamma exchangeability move (default weight 0, weakly identified) resamples it.',
+    },
+    'mix.normalize': {
+        kind: 'RealArray',
+        doc: 'Site-class mixture scale convention (config, NOT sampled): length-1 RealArray, value 1 ⇒ rescale EACH class Q_c to unit expected rate under its own π_c (so branch lengths are expected-substitutions-per-site and the per-class profile move stays in unit-rate coordinates); absent or 0 ⇒ Q_c used as constructed.  Default-on, mirroring `gtr.normalize`.',
+    },
     'time.gridPoints': {
         kind: 'RealArray',
         doc: 'F5.10 Tabulated likelihood — branch-length grid points (sorted, strictly increasing, all > 0) at which both the substitution exp(Q·t) AND the indel α/β/γ(t) are tabulated.  When set, paired with `time.gridMode`, tkf92ParamsFromState wraps params.sub in a TabulatedRateMatrix AND populates params.tkfProbsTabulation on the same grid — both halves of the time-dependent likelihood agree on the discretized t.',
@@ -218,7 +234,7 @@ export type TKF92SlotName = keyof typeof TKF92_SLOT_SPECS;
  *  2 Σ_{i<j} exch_{ij} π_i π_j (exch is symmetric).  Default false ⇒ Q is used
  *  as constructed (the simplex constraint on exch fixes the scale), BIT-IDENTICAL
  *  to the pre-#158 behaviour. */
-function buildGtrRateMatrix(
+export function buildGtrRateMatrix(
     exchangeabilities: Real[],
     frequencies: Real[],
     baseSub: RateMatrix,
@@ -262,6 +278,39 @@ function buildGtrRateMatrix(
     }
     Q.setNegativeDiagonal();
     return Q;
+}
+
+/** Build a site-class mixture `BlockyRateMatrix` from the canonical `mix.*`
+ *  slots (LaTeX \secref{subparamgibbsmix}): `C` classes sharing one
+ *  exchangeability matrix `ρ` (`exchangeabilities`, length `k(k-1)/2`) and
+ *  differing only in their equilibria (`frequenciesFlat`, length `C·k`, class
+ *  `c` at `[c·k, c·k+k)`), with mixing weights `weights` (length `C`).  Each
+ *  class block is `Q_c = buildGtrRateMatrix(ρ, π_c)` — so per-class unit-rate
+ *  `normalize` and the alphabet mapping flow through the GTR builder.  Shared by
+ *  the `tkf92ParamsFromState` fold and the C-mixture operators (which need the
+ *  same blocky to run the mixture E-step), so both build the model identically. */
+export function mixtureRateMatrixFromSlots(
+    weights: Real[],
+    frequenciesFlat: Real[],
+    exchangeabilities: Real[],
+    baseSub: RateMatrix,
+    normalize = true,
+): BlockyRateMatrix {
+    // Build each class against the SINGLE-CLASS (A-letter) mapping, not the
+    // augmented C·A mapping a BlockyRateMatrix base would expose — getRepresentativeDense()
+    // is the A×A dense whose mapping is the per-class one (identity for a dense base).
+    const dense = baseSub.getRepresentativeDense();
+    const k = dense.getAlphabetMapping().observedAlph.length;
+    const C = weights.length;
+    if (frequenciesFlat.length !== C * k) {
+        throw new Error(`mix.frequencies: expected length C·k = ${C}·${k} = ${C * k}, got ${frequenciesFlat.length}`);
+    }
+    const blocks: DenseRateMatrix[] = [];
+    for (let c = 0; c < C; c++) {
+        const piC = frequenciesFlat.slice(c * k, c * k + k);
+        blocks.push(buildGtrRateMatrix(exchangeabilities, piC, dense, normalize));
+    }
+    return new BlockyRateMatrix(blocks, weights);
 }
 
 /** Build a fresh `DenseRateMatrix` whose off-diagonal rates are
@@ -349,6 +398,45 @@ export function tkf92ParamsFromState(
             (xchSlot ? '`gtr.exchangeabilities` present without `gtr.frequencies`' :
                        '`gtr.frequencies` present without `gtr.exchangeabilities`'),
         );
+    }
+
+    // Site-class mixture fold (\secref{subparamgibbsmix}): rebuild params.sub as a
+    // BlockyRateMatrix of C classes Q_c = ρ·π_c (shared exchangeabilities ρ,
+    // per-class equilibria π_c, mixing weights w_c).  Like the GTR fold this
+    // REPLACES the substitution matrix outright; it is a distinct sub-model from
+    // GTR (single dense) and the +Γ/+I rate mixture (rate-scaled copies of one
+    // dense), so it is mutually exclusive with both.  Owned by the C-mixture
+    // sampler `cMixtureBlockGibbsPrior`.
+    const mixWSlot = extra.get('mix.weights');
+    const mixFSlot = extra.get('mix.frequencies');
+    const mixESlot = extra.get('mix.exchangeabilities');
+    if (mixWSlot || mixFSlot || mixESlot) {
+        if (!(mixWSlot && mixFSlot && mixESlot)) {
+            throw new Error(
+                'Site-class mixture canonical slots must all be present together ' +
+                '(`mix.weights` + `mix.frequencies` + `mix.exchangeabilities`); got ' +
+                [mixWSlot && 'mix.weights', mixFSlot && 'mix.frequencies', mixESlot && 'mix.exchangeabilities']
+                    .filter(Boolean).join(', '),
+            );
+        }
+        if (xchSlot || freqSlot) {
+            throw new Error('`mix.*` site-class mixture slots are mutually exclusive with the `gtr.*` slots');
+        }
+        if (extra.get('rates.gammaAlpha') || extra.get('rates.invariantFraction')) {
+            throw new Error('`mix.*` site-class mixture slots are mutually exclusive with the `rates.*` (+Γ/+I) slots');
+        }
+        const mixNormSlot = extra.get('mix.normalize');
+        const mixNormalize = mixNormSlot ? (mixNormSlot.value as Real[])[0] === 1 : true;
+        p = {
+            ...p,
+            sub: mixtureRateMatrixFromSlots(
+                mixWSlot.value as Real[],
+                mixFSlot.value as Real[],
+                mixESlot.value as Real[],
+                baseParams.sub,
+                mixNormalize,
+            ),
+        };
     }
 
     // Rate-mixture fold: composes +Γ (Yang 1994 IID discretized-Γ) and
