@@ -38,7 +38,7 @@ import {
   buildClusterContext, partitionSummaryFromSlot, clusterAwareSubstitutionLogL,
   clusterFactorDecomposition, pottsToSlot, slotToPotts,
 } from './cluster-likelihood';
-import { reassignColumnsOperator, reassignBookkeeping } from './reassign';
+import { reassignColumnsOperator, repairBookkeeping } from './reassign';
 import { pottsSlideOperator, alphaZSliceOperator } from './cluster-moves';
 import { logGammaPdf } from '../substmodels/block-gibbs';
 
@@ -179,7 +179,18 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
       pottsSlideOperator(opts.pottsSlideSigma ?? 0.3, opts.pottsSlideWeight ?? 1),
       alphaZSliceOperator(alphaZShape, alphaZRate, opts.alphaZSliceWidth ?? 1, alphaZWeight),
     ],
-    onHistoryProposed: (oldState, proposedHistory, _rng) => reassignBookkeeping(oldState, proposedHistory),
+    // DP-6a column-changing repair (`\secref{tkfdp-column-changing}`): after the
+    // deterministic relabel, RE-SEAT the changed/orphaned (W) columns from the cap-2
+    // CRP conditional and return the move's repair Hastings term.  For a column-
+    // PRESERVING move (W empty — every move that is live under fixed-alignment
+    // `--sample-tkfdp` today) this is the relabel with logHR 0, bit-identical to the
+    // old `reassignBookkeeping`.  The repair activates only once the alignment moves
+    // are un-zeroed AND scored decoupled with a patched-extra priorDelta (see
+    // `repairBookkeeping` and the align-move accept path).
+    onHistoryProposed: (oldState, proposedHistory, rng) =>
+      repairBookkeeping(oldState, proposedHistory, rng, {
+        base: base.sub as BlockyRateMatrix, pairCache, k, alphaZ: readAlphaZ(oldState.extra),
+      }),
     sampleInitial: (_rng: RandomNumberGenerator): Map<string, StateSlot> => {
       const m = new Map<string, StateSlot>();
       m.set('column.partition', { kind: 'StringMap', value: new Map<string, string>() }); // all singletons
