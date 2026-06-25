@@ -1,0 +1,73 @@
+/**
+ * DP-2a — the cap-2 CRP partition prior (`ts/cluster/cap2-crp.ts`,
+ * LaTeX `\secref{tkfdp-crp-prior}`, eq tkfdp-crp-density-cap2).
+ *
+ * Gate: the rejection sampler `sampleCRPCap2` (full CRP, reject blocks > 2 — an
+ * independent generative reference) reproduces the closed-form `crpCap2LogDensity`
+ * renormalised over the enumerated cap-2 partitions, within MC noise.  Plus
+ * enumeration / summary sanity.
+ */
+import {
+  crpCap2LogDensity, partitionSummary, sampleCRPCap2, enumerateCap2Partitions, cap2Key,
+} from '../cluster/cap2-crp';
+import { seededRNG } from '../rng';
+
+describe('cap2-crp (DP-2a)', () => {
+  test('enumerateCap2Partitions counts = involution numbers; all are valid cap-2', () => {
+    const inv = { 1: 1, 2: 2, 3: 4, 4: 10, 5: 26, 6: 76 } as Record<number, number>;
+    for (const M of [1, 2, 3, 4, 5, 6]) {
+      const parts = enumerateCap2Partitions(M);
+      expect(parts.length).toBe(inv[M]);
+      for (const p of parts) {
+        for (let i = 0; i < M; i++) expect(p[p[i]]).toBe(i);       // involution
+        expect(partitionSummary(p).S + 2 * partitionSummary(p).P).toBe(M);
+      }
+    }
+  });
+
+  test('partitionSummary: S, P, K consistent', () => {
+    expect(partitionSummary([0, 1, 2, 3])).toEqual({ S: 4, P: 0, M: 4, K: 4 });   // all singletons
+    expect(partitionSummary([1, 0, 3, 2])).toEqual({ S: 0, P: 2, M: 4, K: 2 });   // two pairs
+    expect(partitionSummary([1, 0, 2, 3])).toEqual({ S: 2, P: 1, M: 4, K: 3 });   // one pair + 2 singles
+  });
+
+  test('crpCap2LogDensity reduces to the all-singleton / all-pair closed forms', () => {
+    const a = 1.7, M = 4;
+    // all singletons: K = M
+    const allS = crpCap2LogDensity(partitionSummary([0, 1, 2, 3]), a);
+    expect(allS).toBeCloseTo(Math.log(gammaRatio(a, M)) + M * Math.log(a), 10);
+    // two pairs: K = 2
+    const twoP = crpCap2LogDensity(partitionSummary([1, 0, 3, 2]), a);
+    expect(twoP).toBeCloseTo(Math.log(gammaRatio(a, M)) + 2 * Math.log(a), 10);
+  });
+
+  test('rejection sampler matches the renormalised crpCap2LogDensity (M=5)', () => {
+    const M = 5, alphaZ = 1.5;
+    const parts = enumerateCap2Partitions(M);
+    // renormalised closed-form probabilities
+    const logDens = parts.map((p) => crpCap2LogDensity(partitionSummary(p), alphaZ));
+    const mx = Math.max(...logDens);
+    const w = logDens.map((l) => Math.exp(l - mx));
+    const Z = w.reduce((s, x) => s + x, 0);
+    const dens = new Map<string, number>();
+    parts.forEach((p, i) => dens.set(cap2Key(p), w[i] / Z));
+    // empirical frequencies from the rejection sampler
+    const rng = seededRNG(424242);
+    const N = 60000;
+    const count = new Map<string, number>();
+    for (let s = 0; s < N; s++) {
+      const key = cap2Key(sampleCRPCap2(M, alphaZ, rng));
+      count.set(key, (count.get(key) ?? 0) + 1);
+    }
+    let maxDev = 0;
+    for (const [key, d] of dens) maxDev = Math.max(maxDev, Math.abs((count.get(key) ?? 0) / N - d));
+    expect(maxDev).toBeLessThan(0.01);
+  });
+});
+
+/** Γ(α) / Γ(α+M) computed as 1 / Π_{m=0..M-1}(α+m), exact for integer M. */
+function gammaRatio(alpha: number, M: number): number {
+  let d = 1;
+  for (let m = 0; m < M; m++) d *= alpha + m;
+  return 1 / d;
+}
