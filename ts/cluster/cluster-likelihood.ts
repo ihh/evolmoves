@@ -1,0 +1,119 @@
+/**
+ * DP-2b — the cluster-aware substitution log-likelihood of the cap-2 TKF-DP model
+ * (LaTeX `\secref{tkfdp-pair-ctmc}`): the `'substitution-felsenstein'` factor when
+ * the `columnCRPCap2Prior` term is active.
+ *
+ * Each MSA column belongs to a cap-2 block: a SINGLETON scores under `pSmarg`
+ * (the host site-class mixture marginal), a PAIR under `pPmarg` (the K_c²-marginal
+ * pair likelihood, DP-1).  The partition lives in the term's `column.partition`
+ * `StringMap` slot keyed by `columnCoordsHash` (so it survives column shuffles and
+ * is stable across iterations whenever both partners survive): a singleton maps to
+ * its own coord-hash; a pair's two columns both map to `sorted(h_i, h_j).join(':')`.
+ *
+ * At an all-singleton partition this reduces EXACTLY to the production substitution
+ * factor `Σ_col ColumnLogProb(col, blocky)` (same root = last `GetTreeNodes`, same
+ * per-column DP), so registering the term with no pairs is a no-op — the DP-2b gate.
+ */
+import { Real } from './../mathutil';
+import { Node, GetTreeNodes } from '../tree';
+import { History, BuildMSA } from '../history';
+import { MSAColumn } from '../msa';
+import { BlockyRateMatrix } from '../submat';
+import { canonicalizeTree, columnCoordsHash } from '../cache/canonical-hash';
+import { pSmarg, pPmarg, PairLikelihoodCache } from './pair-marginal';
+
+/** Separator for a pair's cluster id `sorted(h_i, h_j).join(':')`.  Coord-hashes
+ *  are FNV hex digests, so they never contain ':'. */
+export const PAIR_SEP = ':';
+/** Canonical cluster id for the pair {h_a, h_b}. */
+export function pairClusterId(hA: string, hB: string): string {
+  return hA < hB ? hA + PAIR_SEP + hB : hB + PAIR_SEP + hA;
+}
+function partnerOf(clusterId: string, h: string): string {
+  const i = clusterId.indexOf(PAIR_SEP);
+  const a = clusterId.slice(0, i), b = clusterId.slice(i + 1);
+  return a === h ? b : a;
+}
+
+/** Per-history scaffolding the cluster likelihood + bookkeeping share. */
+export interface ClusterContext {
+  root: Node;
+  canon: Map<Node, number>;
+  msa: MSAColumn[];
+  /** coord-hash → column, and column → coord-hash. */
+  hashToCol: Map<string, MSAColumn>;
+  colHash: Map<MSAColumn, string>;
+}
+
+/** Build the {@link ClusterContext}: production root (last `GetTreeNodes`),
+ *  canonical ids, the MSA, and the coord-hash ↔ column maps. */
+export function buildClusterContext(history: History): ClusterContext {
+  const nodes = Array.from(GetTreeNodes(history.tree));
+  const root = nodes[nodes.length - 1];
+  const canon = canonicalizeTree(history.tree, root, history.nodeName?.nodeToName);
+  const msa = BuildMSA(history);
+  const hashToCol = new Map<string, MSAColumn>();
+  const colHash = new Map<MSAColumn, string>();
+  for (const col of msa) { const h = columnCoordsHash(col, canon); hashToCol.set(h, col); colHash.set(col, h); }
+  return { root, canon, msa, hashToCol, colHash };
+}
+
+/** Count singletons S, pairs P, blocks K over the CURRENT MSA columns given the
+ *  partition slot (columns absent from the slot default to singletons). */
+export function partitionSummaryFromSlot(partition: Map<string, string>, ctx: ClusterContext): { S: number; P: number; M: number; K: number } {
+  const M = ctx.msa.length;
+  let P = 0;
+  const done = new Set<string>();
+  for (const col of ctx.msa) {
+    const h = ctx.colHash.get(col)!;
+    if (done.has(h)) continue;
+    const cid = partition.get(h) ?? h;
+    if (cid !== h) { P++; done.add(h); done.add(partnerOf(cid, h)); } else done.add(h);
+  }
+  return { S: M - 2 * P, P, M, K: M - P };
+}
+
+/**
+ * The cluster-aware substitution log-likelihood: `Σ_singletons pSmarg + Σ_pairs pPmarg`.
+ * `ctx` may be passed to avoid rebuilding the MSA/canon scaffolding; `cache` is the
+ * per-class-pair `pPmarg` cache (DP-1).
+ */
+export function clusterAwareSubstitutionLogL(
+  history: History, partition: Map<string, string>, blocky: BlockyRateMatrix, H: number[][],
+  ctx?: ClusterContext, cache?: PairLikelihoodCache,
+): Real {
+  const c = ctx ?? buildClusterContext(history);
+  let total = 0;
+  const done = new Set<string>();
+  for (const col of c.msa) {
+    const h = c.colHash.get(col)!;
+    if (done.has(h)) continue;
+    const cid = partition.get(h) ?? h;
+    if (cid === h) {
+      total += pSmarg(history, c.root, col, blocky);
+      done.add(h);
+    } else {
+      const ph = partnerOf(cid, h);
+      const partnerCol = c.hashToCol.get(ph);
+      if (!partnerCol) throw new Error(`clusterAwareSubstitutionLogL: pair partner column ${ph} (cluster ${cid}) not present`);
+      total += pPmarg(history, c.root, col, partnerCol, blocky, H, cache);
+      done.add(h); done.add(ph);
+    }
+  }
+  return total;
+}
+
+/** Pack a symmetric k×k Potts matrix into the `cluster.pottsMatrix` slot
+ *  (upper-triangle incl. diagonal, row-major; length k(k+1)/2). */
+export function pottsToSlot(H: number[][]): number[] {
+  const k = H.length, out: number[] = [];
+  for (let i = 0; i < k; i++) for (let j = i; j < k; j++) out.push(H[i][j]);
+  return out;
+}
+/** Reconstruct the symmetric k×k Potts matrix from its slot packing. */
+export function slotToPotts(arr: number[], k: number): number[][] {
+  const H = Array.from({ length: k }, () => new Array<number>(k).fill(0));
+  let idx = 0;
+  for (let i = 0; i < k; i++) for (let j = i; j < k; j++) { H[i][j] = H[j][i] = arr[idx++]; }
+  return H;
+}
