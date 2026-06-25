@@ -1,6 +1,15 @@
 # LaTeX amendment proposal — cap-2 TKF-DP column-changing moves (DP-6)
 
-**Status: PROPOSAL — awaiting approval. No `doc/tex/` edit has been made.**
+**Status: APPROVED (IHH, 2026-06-25) and APPLIED to `doc/tex/main.tex` as the
+new `\seclabel{tkfdp-column-changing}` subsection (between `tkfdp-other-moves`
+and `tkfdp-reduction`).** The applied text tightens §3's "Repair" paragraph with
+an explicit "Why the prior cancels" paragraph: by the CRP chain rule the repair
+proposal cancels the region prior factor, leaving the outside-region CRP marginal,
+which is identical forward/reverse by CRP projectivity (de-Finetti) — so no
+`Γ(α)/Γ(α+M)` column-count factor survives, and the alignment's own dimension
+change rides on `Q_align` (no separate Jacobian). The region symbol is `\mathcal{W}`
+(`\mathcal{R}` was already taken by the reassignment sweep set). The TypeScript
+implementation follows.
 
 Per the project rule (CLAUDE.md, "LaTeX is the definitive specification"), this
 document (1) quotes the insertion point, (2) gives the new LaTeX in full, (3)
