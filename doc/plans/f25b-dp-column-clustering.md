@@ -50,6 +50,23 @@ predates the now-landed prerequisites and the Tier-1/Tier-2 split). The detailed
 engineering in §§1–8 below is still current; read this section first for *where
 we stand* and *what order to build in*.
 
+**Notation (aligned with tkf-dp, 2026-06-24).** Three easily-confused symbols:
+
+- **$K_c$** = the **number of site classes** (= tkf-dp's $K_c$). The LaTeX spec
+  writes this $\nclasses$ and older parts of this plan write $N$; **all three
+  are the same count**. **$K_c = 2$ for v1.** Wherever §§1–10 below say "$N$
+  site classes" or "$N^2$ class-pairs", read $K_c$ / $K_c^2$. (Distinct from the
+  tree-node count $N_{\mathrm{nodes}}$ and the column count $N_{\mathrm{cols}}$,
+  which keep their own names.)
+- **$K_H$** = the **number of distinct Potts atoms** (the Potts-atom-DP
+  truncation). **$K_H = 1$ for v1** — a single Potts matrix $\mathbf H$ shared
+  across all class-pairs (one of the three cap-2 approximations). A structural
+  count.
+- **$\sigma_H$** = the standard deviation of the i.i.d. Gaussian *prior* on the
+  $k(k{+}1)/2$ entries of that single $\mathbf H$ ($H_{ab}\sim\mathcal N(0,
+  \sigma_H^2)$). A prior-width **hyperparameter**, fixed at $\sigma_H = 1$ for
+  v1 — **not** a count, **not** $K_H$.
+
 ### 0.1 Status: greenfield, fully unblocked
 
 No TKF-DP code exists yet (only the bundled default Potts matrix,
@@ -96,10 +113,10 @@ sampling and is the novel/risky part.
   `substitution-felsenstein` Extension-C override (cluster-aware sum). *Gate:*
   prior normaliser (`_stat_`); all-singletons ≡ today's per-column sum.
 - **DP-3 — reassignment Gibbs sweep + bookkeeping**: `cluster.reassignColumns`
-  (`\algoref{tkfdp-reassign}`, marginal form) + the R7 `onHistoryProposed`
-  bookkeeping (preserved/new/destroyed) + the `termGibbs` runner variant. *Gate:*
-  **Gibbs-invariance vs the exact enumerable partition posterior (≤6 columns)** —
-  the gold DB check.
+  (`\algoref{tkfdp-reassign}`, marginal form; accepted via `Operator.kind:'gibbs'`,
+  the landed Extension E — no runner change) + the R7 `onHistoryProposed`
+  bookkeeping (preserved/new/destroyed). *Gate:* **Gibbs-invariance vs the exact
+  enumerable partition posterior (≤6 columns)** — the gold DB check.
 - **DP-4 — Potts + α_z sampling**: `cluster.pottsSlide` (per-entry symmetric MH,
   full pair-cache eviction) seeded from `getDefaultPottsModel()`, `N(0,σ_H²)`
   prior; optional `cluster.alphaZSlice`. *Gate:* 3-pair recovery + **SBC**
@@ -285,12 +302,13 @@ whenever both partner columns survive.
 ### 3.2 Why this is Gibbs and not MH
 
 The reassignment is the exact conditional posterior `P(c_i | C_{-i}, history,
-params, data)`, so the acceptance ratio is 1.  No `logHastingsRatio` to
-return — the operator's `propose` method returns the new `extra` map and a
-flag indicating "Gibbs, do not test acceptance".  This needs a small runner
-addition (one new `MoveSelection` variant `'termGibbs'` that skips the M-H
-test).  Alternative: have `propose` return `logHR = +∞` and accept
-deterministically — uglier but no runner change.
+params, data)`, so the acceptance ratio is 1 — there is no M-H test to run.
+**This is already provided by F5.5 Extension E:** set the operator's
+`kind: 'gibbs'` and the runner accepts the proposal deterministically (the
+`logHR` field is ignored) and tallies it under its own per-move-type counter.
+No runner change, no `'termGibbs'` variant, no `logHR = +∞` hack. (The "small
+runner addition" / "decide before implementation" framing in earlier drafts of
+this plan is stale — Extension E landed it.)
 
 ### 3.3 Likelihood evaluations via the F5.10 cache
 
@@ -492,8 +510,9 @@ column-preserving moves) — propose first, await approval, per the project rule
 - `ts/cache/canonical-hash.ts` — add `columnPairDataHash`.
 - `ts/priors.ts` — extend `slotKinds` with `'StringMap'` (`Map<string,
   string>`) for the content-addressed cluster-id partition (§2.1).
-- `ts/mcmc-runner.ts` — add the `'termGibbs'` move selection variant (or use
-  the `logHR = +∞` workaround — decide before implementation).
+- `ts/mcmc-runner.ts` — **no change needed.** The Gibbs sweep uses the landed
+  F5.5 Extension E (`Operator.kind: 'gibbs'`, deterministic accept); the
+  `'termGibbs'` variant proposed in earlier drafts is unnecessary.
 
 ### 5.3 Removed files
 
@@ -698,7 +717,7 @@ Three operators ship with the term (matching `\secref{tkfdp-reassign}` +
 
 | Operator | Kind | Default weight | Notes |
 |---|---|---|---|
-| `cluster.reassignColumns` | Gibbs sweep | 1.0 | Sweeps new + freed columns every iter; samples the class-marginal conditional `P(partner_choice \| rest)` exactly per `\algoref{tkfdp-reassign}` (Rao-Blackwellised — class assignments are marginalised away, not sampled). |
+| `cluster.reassignColumns` | Gibbs sweep (`kind:'gibbs'`, Extension E) | 1.0 | Sweeps new + freed columns every iter; samples the class-marginal conditional `P(partner_choice \| rest)` exactly per `\algoref{tkfdp-reassign}` (Rao-Blackwellised — class assignments are marginalised away, not sampled). Deterministic accept via Extension E. |
 | `cluster.pottsSlide` | MH random walk | 0.5 | Per-entry slide on `H[a, b]` (random `(a, b)` with `a <= b` chosen per call; reflected to preserve symmetry).  Invalidates ALL pair-likelihood cache entries on acceptance — see below. |
 | `cluster.alphaZSlice` | Slice sampler | 0.05 | On `log α_z`; only present if `sampleAlphaZ: true` in term config. |
 
@@ -808,10 +827,11 @@ Dependencies: F5.5 (canonical slots + operator dispatch — done), F5.10 v2
    sections about whether to marginalise; we have chosen explicitly to
    marginalise throughout.)
 
-1. **`'termGibbs'` runner variant vs `logHR=+∞`.**  Cleaner runner code with
-   the new variant; cleaner term code with `+∞`.  Recommend new variant —
-   it's ~30 LOC and makes the Gibbs/MH split visible in `MCMCResult`
-   per-move-type counters.
+1. ~~**`'termGibbs'` runner variant vs `logHR=+∞`.**~~ — **RESOLVED 2026-06-24
+   by F5.5 Extension E.** `Operator.kind: 'gibbs'` already makes the runner
+   accept deterministically (no M-H test) and surfaces the Gibbs/MH split in the
+   per-move-type counters. `reassignColumns` sets `kind: 'gibbs'`; no runner
+   change.
 2. ~~**Cluster identifier renumbering.**~~ — RESOLVED 2026-06-10.  Cluster
    ids are the canonical sorted concatenation of the cluster members'
    coord-hashes (= the column's own coord-hash for singletons; = `sorted(h_i,
