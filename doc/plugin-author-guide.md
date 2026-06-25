@@ -342,6 +342,18 @@ const couplingTerm: LogTargetTerm = {
 - `doc/plans/f25b-dp-column-clustering.md` §5.5 — the requirements that motivated extensions A–E.
 - `doc/migration-playbook.md` — pattern for "this state should live in extra" migrations.
 - LaTeX `\secref{tkfdp}` — first concrete plugin's spec (F2.5b TKF-DP).
+- **Worked exemplar — a "resample any target" substitution sampler:** the
+  site-class mixture data-informed block-Gibbs sampler
+  (`ts/substmodels/cmixture.ts`, LaTeX `\secref{subparamgibbsmix}`,
+  `--sample-cmixture`) is the reference for the **slot-fold + block-Gibbs**
+  pattern (vs MixFrag's `boundExtra`-read override): it owns canonical slots,
+  folds them into `params.sub`, and resamples them from data-informed
+  conditionals built off the Holmes–Rubin E-step.  Its surface audit
+  (`doc/findings/hr-facility-surface-audit-2026-06-24.md`) records which
+  extensions a full substitution-parameter sampler needed (none new), and two
+  reusable gotchas: use `getRepresentativeDense()` as the single-class mapping
+  carrier when rebuilding per-class blocks from a mixture base, and use a
+  **label-invariant** statistic for any mixture-parameter detailed-balance test.
 - `doc/plans/ais-partition-reinstantiation.md` §R.4 — prospective **Extension H**
   (term-supplied alignment-envelope-coords proposer), letting a term steer local
   realignment (e.g. TKF-DP pinning its covariant columns as anchors). The
