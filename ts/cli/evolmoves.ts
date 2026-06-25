@@ -465,6 +465,17 @@ async function executeMcmcRun(opts: any): Promise<void> {
             timeValidSlide: cfg.weightTimevalidSlide,
         };
 
+        if (opts.sampleTkfdp) {
+            // TKF-DP is FIXED-ALIGNMENT in this version (column-changing realignment
+            // is a later increment), so zero every alignment + topology move; the
+            // partition / Potts / α_z resampling are the term's own operators.  The
+            // branch-length moves (treeScale, branchSlide) are kept — they change the
+            // substitution likelihood but not the columns, so the partition stays valid.
+            for (const key of ['alignSubtree', 'alignBranch', 'alignNode', 'pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni', 'sliceBranch', 'slideNode', 'slideNodeAlign', 'reattachMtm', 'timeValidSlideMtm', 'timeValidSlide'] as const) {
+                moveWeights[key] = 0;
+            }
+        }
+
         const expansionProb = cfg.expansionProb;
         const bandWidth = cfg.bandWidth;
         const scaleBound = cfg.scaleBound;
@@ -714,6 +725,41 @@ async function executeMcmcRun(opts: any): Promise<void> {
             };
             pushTerm({ type: 'cMixtureBlockGibbs', opts: cmixOpts });
             if (!quiet) process.stderr.write(`Registered C-mixture substitution sampling (Holmes-Rubin block-Gibbs \\secref{subparamgibbsmix}; ${params.sub.getNumClasses()} classes seeded from model, weights weight ${opts.weightCmixtureWeights}, profiles weight ${opts.weightCmixtureProfiles}, exch weight ${exchW}${exchW > 0 ? '' : ' (exch fixed)'}${opts.cmixtureNormalize !== false ? ', unit-rate normalized' : ', UN-normalized (--no-cmixture-normalize)'}).\n`);
+        }
+        if (opts.sampleTkfdp) {
+            // Cap-2 TKF-DP coevolution (\secref{tkfdp}): the term owns the
+            // substitution-felsenstein factor (so it conflicts with the other
+            // sub-model samplers) + its column-partition / Potts / α_z operators.
+            // FIXED ALIGNMENT (the align/topo moves were already zeroed above).
+            if (opts.gtr || opts.sampleCmixture || opts.mixfrag || opts.sampleMixfrag) {
+                process.stderr.write('Error: --sample-tkfdp is mutually exclusive with --gtr / --sample-cmixture / --mixfrag / --sample-mixfrag (each owns the substitution-felsenstein factor)\n');
+                process.exit(1);
+            }
+            if (!(params.sub instanceof BlockyRateMatrix)) {
+                process.stderr.write('Error: --sample-tkfdp requires a profile-mixture substitution model (e.g. -m lg-c10.json); the loaded model is not a class mixture\n');
+                process.exit(1);
+            }
+            const kDp = params.sub.getRepresentativeDense().getSize();
+            // Seed the shared Potts H (K_H=1) from the bundled trained K_c8 default
+            // when the alphabet is the 20 amino acids (PAML order, matching the asset);
+            // else start at zeros (the factorable-null point).
+            let initH: number[][] | undefined;
+            if (kDp === 20) {
+                const { getDefaultPottsModel } = await import('../io/potts-model');
+                initH = getDefaultPottsModel().H;
+            }
+            const sampleAlphaZ = !!opts.sampleTkfdpAlphaz;
+            const tkfdpOpts = {
+                sigmaH: parseFloat(opts.tkfdpSigmaH),
+                alphaZ: parseFloat(opts.tkfdpAlphaz),
+                reassignWeight: parseFloat(opts.weightTkfdpReassign),
+                reassignSubsample: parseFloat(opts.tkfdpReassignSubsample),
+                pottsSlideWeight: parseFloat(opts.weightTkfdpPotts),
+                alphaZWeight: sampleAlphaZ ? parseFloat(opts.weightTkfdpAlphaz) : 0,
+                ...(initH ? { initH } : {}),
+            };
+            pushTerm({ type: 'columnCRPCap2', opts: tkfdpOpts });
+            if (!quiet) process.stderr.write(`Registered cap-2 TKF-DP coevolution (\\secref{tkfdp}; ${params.sub.getNumClasses()} site classes, k=${kDp}, Potts ${initH ? 'seeded from bundled K_c8 default' : 'zero-init'}, σ_H ${opts.tkfdpSigmaH}, reassign weight ${opts.weightTkfdpReassign} subsample ${opts.tkfdpReassignSubsample}, Potts-slide weight ${opts.weightTkfdpPotts}, α_z ${opts.tkfdpAlphaz}${sampleAlphaZ ? ` SAMPLED (weight ${opts.weightTkfdpAlphaz})` : ' fixed'}; FIXED ALIGNMENT).\n`);
         }
         // Announce any plugin-imposed move-weight overrides on already-registered
         // moves (e.g. MixFrag zeroing the inert indel-r move under --sample-indel).
