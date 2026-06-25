@@ -9,7 +9,7 @@ import {
 } from "./cache/column-memo";
 import { columnLeafKeyPacked } from "./cache/canonical-hash";
 import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeEnvelope, MakePairGuide, EnvelopeCoordinates, PairwiseEnvelopeCoordinates, GetPairwiseEnvelopeCoordinates } from "./history";
-import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, MidAlphabetSymIndex, tkf92MarginalLengthLogProb, getTempSub, getTempIndel } from "./tkf";
+import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, MidAlphabetSymIndex, tkf92MarginalLengthLogProb, getTempSub, getTempIndel, getTempCoup } from "./tkf";
 import { ComposeSmideStatePaths, SmideForwardMatrix, SmideStatePath, TransposeSmideStatePath, SmideStateIndex } from "./smide";
 import { BranchExpCache, ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
 import { branchExpInner, boundBranchExp, memoParamsHash } from "./cache/felsenstein-cache";
@@ -1041,12 +1041,35 @@ export function makeTargetLogLikelihood(
     // #157: the live chain `extra` is threaded in via `config.boundExtra` (the
     // runner binds it per iteration — current vs proposed), so an override owning
     // extra state can read its slots; absent ⇒ an empty Map (back-compat).
+    // F2.5b DP-7: the coupling-side temperature.  The 'substitution-felsenstein'
+    // override returns the FULL coupling-aware value (f_sub + Σ Δ_coup), tempered
+    // by 1/T_sub.  When a 'coupling-excess' override (= Σ Δ_coup) is also present,
+    // we apply the CORRECTION (1/T_coup − 1/T_sub)·Σ Δ_coup so the net is
+    // f_sub/T_sub + Σ Δ_coup/T_coup (`\secref{tkfdp-tempering}`).  At T_coup = T_sub
+    // (and in particular T_coup = 1 = T_sub, the cold chain) the correction is 0,
+    // so this is bit-identical to the pre-DP-7 path.  The CRP partition prior — the
+    // other half of f_coup — is tempered in the prior path (the term's
+    // logProbDecomposed under the 'coup' axis), not here.
+    const coupOverride = factorOverrides?.get('coupling-excess');
     const subOverride = factorOverrides?.get('substitution-felsenstein');
-    if (subOverride !== undefined) {
-      const untempered = await subOverride(history, params, config?.boundExtra ?? new Map());
-      logLikelihood += invT_sub * untempered;
+    if (subOverride !== undefined || coupOverride !== undefined) {
+      const extraArg = config?.boundExtra ?? new Map();
+      if (subOverride !== undefined) {
+        logLikelihood += invT_sub * await subOverride(history, params, extraArg);
+      } else {
+        // Defensive: a coupling-excess override without a sub override would mean
+        // the base substitution factor was not overridden — score it the default way.
+        logLikelihood += invT_sub * await felsensteinMSALogLikelihoodAsync(history, params.sub, rootNode, msa, prefels);
+      }
+      if (coupOverride !== undefined) {
+        const T_coup = getTempCoup(params);
+        const invT_coup = T_coup === 1 ? 1 : 1 / T_coup;
+        if (invT_coup !== invT_sub) {
+          logLikelihood += (invT_coup - invT_sub) * await coupOverride(history, params, extraArg);
+        }
+      }
       if (Number.isNaN(logLikelihood)) {
-        throw new Error(`makeTKFLogLikelihood substitution-felsenstein override returned NaN for a history with ${[...history.tree].length} branches`);
+        throw new Error(`makeTKFLogLikelihood substitution-felsenstein/coupling-excess override returned NaN for a history with ${[...history.tree].length} branches`);
       }
       return logLikelihood;
     }
@@ -1185,11 +1208,24 @@ export function makeTKFLogLikelihoodComponents(
  * rather than against base TKF92.
  *
  * Override convention matches {@link makeTargetLogLikelihood}: a
- * `'substitution-felsenstein'` override supplies `logSub`; an `'indel-pairhmm'`
- * override supplies `logIndel`; an absent override falls back to the base TKF92
- * component (so a `substitutionOnly` target keeps the base indel side, and the
- * default config reproduces `makeTKFLogLikelihoodComponents` exactly).  The
- * overrides return UNTEMPERED values by contract and are temperature-independent,
+ * `'substitution-felsenstein'` override supplies the substitution factor; an
+ * `'indel-pairhmm'` override supplies `logIndel`; an absent override falls back to
+ * the base TKF92 component (so a `substitutionOnly` target keeps the base indel
+ * side, and the default config reproduces `makeTKFLogLikelihoodComponents` exactly).
+ *
+ * **F2.5b DP-7 (`\secref{tkfdp-tempering}`) — the THIRD component `logCoup`.**  The
+ * cap-2 TKF-DP target separates the substitution-side override into f_sub (the
+ * partition-independent class-marginal singleton-Felsenstein, \eqref{eq:tkfdp-fsub})
+ * plus the data half of f_coup, the coupling excess Σ Δ_coup (\eqref{eq:tkfdp-fcoup}).
+ * A `'coupling-excess'` override returns Σ Δ_coup; when present this function reports
+ *   - `logSub  = subOverride − coupExcess`  (= f_sub, the production substitution factor), and
+ *   - `logCoup = coupExcess`                (= Σ Δ_coup, the DATA half of f_coup).
+ * The CRP partition prior — the OTHER half of f_coup — is NOT a likelihood factor
+ * and is added by the swap criterion from the term's `logProbDecomposed('coup')`.
+ * Absent a coupling-excess override (base TKF92, MixFrag, HR, …) `logCoup = 0` and
+ * `logSub` is the override/base value unchanged — bit-identical to the pre-DP-7 path.
+ *
+ * The overrides return UNTEMPERED values by contract and are temperature-independent,
  * so passing the T=1 params and reading the raw return is correct; the caller
  * (swap criterion) applies the per-rung temperatures itself.  Async because an
  * override may dispatch to WASM/GPU.
@@ -1197,25 +1233,28 @@ export function makeTKFLogLikelihoodComponents(
 export function makeTargetLogLikelihoodComponents(
   params: TKF92Params,
   config?: TargetConfig,
-): (history: History) => Promise<{ logIndel: Real, logSub: Real }> {
+): (history: History) => Promise<{ logIndel: Real, logSub: Real, logCoup: Real }> {
   const untempered: TKF92Params = {
     ...params,
     temperature: 1,
     temperatureSub: 1,
     temperatureIndel: 1,
+    temperatureCoup: 1,
   };
   const factorOverrides = config?.finalTarget
     ? finalTargetToFactorOverrides(config.finalTarget)
     : config?.factorOverrides;
   const indelOverride = factorOverrides?.get('indel-pairhmm');
   const subOverride = factorOverrides?.get('substitution-felsenstein');
-  return async (history: History): Promise<{ logIndel: Real, logSub: Real }> => {
+  const coupOverride = factorOverrides?.get('coupling-excess');
+  return async (history: History): Promise<{ logIndel: Real, logSub: Real, logCoup: Real }> => {
+    const extraArg = config?.boundExtra ?? new Map();
     const logIndel = indelOverride !== undefined
-      ? await indelOverride(history, untempered, config?.boundExtra ?? new Map())
+      ? await indelOverride(history, untempered, extraArg)
       : computeLogIndel(history, untempered);
     let logSub: Real;
     if (subOverride !== undefined) {
-      logSub = await subOverride(history, untempered, config?.boundExtra ?? new Map());
+      logSub = await subOverride(history, untempered, extraArg);
     } else {
       const msa = BuildMSA(history);
       const nodes = Array.from(GetTreeNodes(history.tree));
@@ -1225,7 +1264,14 @@ export function makeTargetLogLikelihoodComponents(
       for (const col of msa)
         logSub += ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, prefels, rootNode);
     }
-    return { logIndel, logSub };
+    // DP-7: peel the coupling excess out of `logSub` so it reports f_sub, and return
+    // it separately as `logCoup` (the data half of f_coup; the swap adds the CRP prior).
+    let logCoup = 0;
+    if (coupOverride !== undefined) {
+      logCoup = await coupOverride(history, untempered, extraArg);
+      logSub -= logCoup;
+    }
+    return { logIndel, logSub, logCoup };
   };
 }
 

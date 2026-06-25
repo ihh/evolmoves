@@ -77,7 +77,63 @@ export function partitionSummaryFromSlot(partition: Map<string, string>, ctx: Cl
 }
 
 /**
- * The cluster-aware substitution log-likelihood: `Σ_singletons pSmarg + Σ_pairs pPmarg`.
+ * F2.5b DP-7 — the separable decomposition of the cluster substitution factor
+ * into the two pieces the three-axis tempering (`\secref{tkfdp-tempering}`) needs:
+ *
+ *   - `fSub`       = Σ_{all cols} log p_smarg(c)   (\eqref{eq:tkfdp-fsub}): EVERY
+ *     column — singleton OR pair member — contributes its class-marginal
+ *     singleton-Felsenstein.  This is exactly the production substitution factor
+ *     (`Σ_col ColumnLogProb`), partition-INDEPENDENT.
+ *   - `fCoupExcess` = Σ_{pairs {i,j}} Δ_coup(c_i,c_j)  (the data half of
+ *     \eqref{eq:tkfdp-fcoup}), where
+ *     Δ_coup = log p_pmarg(c_i,c_j) − log p_smarg(c_i) − log p_smarg(c_j)
+ *     (\eqref{eq:tkfdp-coupling-excess}).  At H ≡ 0 the pair marginal factorises
+ *     and `fCoupExcess ≡ 0`.
+ *
+ * Their sum is the cluster substitution log-likelihood
+ * `Σ_singletons pSmarg + Σ_pairs pPmarg` ({@link clusterAwareSubstitutionLogL}),
+ * because for a pair `pPmarg = pSmarg(i) + pSmarg(j) + Δ_coup`.  The CRP partition
+ * prior (the OTHER half of f_coup) lives in the term's `logProb` / `logProbDecomposed`
+ * and is NOT computed here.
+ *
+ * `ctx` may be passed to avoid rebuilding the MSA/canon scaffolding; `cache` is the
+ * per-class-pair `pPmarg` cache (DP-1).
+ */
+export function clusterFactorDecomposition(
+  history: History, partition: Map<string, string>, blocky: BlockyRateMatrix, H: number[][],
+  ctx?: ClusterContext, cache?: PairLikelihoodCache,
+): { fSub: Real; fCoupExcess: Real } {
+  const c = ctx ?? buildClusterContext(history);
+  // pSmarg is needed for EVERY column (the f_sub sum), so compute + memo once.
+  const pS = new Map<MSAColumn, Real>();
+  let fSub = 0;
+  for (const col of c.msa) {
+    const v = pSmarg(history, c.root, col, blocky);
+    pS.set(col, v);
+    fSub += v;
+  }
+  // Coupling excess: one Δ_coup per pair (each pair visited once via `done`).
+  let fCoupExcess = 0;
+  const done = new Set<string>();
+  for (const col of c.msa) {
+    const h = c.colHash.get(col)!;
+    if (done.has(h)) continue;
+    const cid = partition.get(h) ?? h;
+    if (cid === h) { done.add(h); continue; }
+    const ph = partnerOf(cid, h);
+    const partnerCol = c.hashToCol.get(ph);
+    if (!partnerCol) throw new Error(`clusterFactorDecomposition: pair partner column ${ph} (cluster ${cid}) not present`);
+    fCoupExcess += pPmarg(history, c.root, col, partnerCol, blocky, H, cache) - pS.get(col)! - pS.get(partnerCol)!;
+    done.add(h); done.add(ph);
+  }
+  return { fSub, fCoupExcess };
+}
+
+/**
+ * The cluster-aware substitution log-likelihood: `Σ_singletons pSmarg + Σ_pairs pPmarg`
+ * = `fSub + fCoupExcess` ({@link clusterFactorDecomposition}).  This is the value the
+ * `'substitution-felsenstein'` factor override returns (so a coevolving pair under
+ * non-zero H moves it); the separable tempering splits it back into fSub / fCoupExcess.
  * `ctx` may be passed to avoid rebuilding the MSA/canon scaffolding; `cache` is the
  * per-class-pair `pPmarg` cache (DP-1).
  */
@@ -85,25 +141,8 @@ export function clusterAwareSubstitutionLogL(
   history: History, partition: Map<string, string>, blocky: BlockyRateMatrix, H: number[][],
   ctx?: ClusterContext, cache?: PairLikelihoodCache,
 ): Real {
-  const c = ctx ?? buildClusterContext(history);
-  let total = 0;
-  const done = new Set<string>();
-  for (const col of c.msa) {
-    const h = c.colHash.get(col)!;
-    if (done.has(h)) continue;
-    const cid = partition.get(h) ?? h;
-    if (cid === h) {
-      total += pSmarg(history, c.root, col, blocky);
-      done.add(h);
-    } else {
-      const ph = partnerOf(cid, h);
-      const partnerCol = c.hashToCol.get(ph);
-      if (!partnerCol) throw new Error(`clusterAwareSubstitutionLogL: pair partner column ${ph} (cluster ${cid}) not present`);
-      total += pPmarg(history, c.root, col, partnerCol, blocky, H, cache);
-      done.add(h); done.add(ph);
-    }
-  }
-  return total;
+  const { fSub, fCoupExcess } = clusterFactorDecomposition(history, partition, blocky, H, ctx, cache);
+  return fSub + fCoupExcess;
 }
 
 /** Pack a symmetric k×k Potts matrix into the `cluster.pottsMatrix` slot

@@ -219,10 +219,13 @@ port.on('message', async (msg: ReplicaWorkerMsg) => {
             // Carry the rung's sampled param state forward (and, on a later swap,
             // along with the particle) — mirrors serial `chainExtras[c] = finalExtra`.
             myExtra = result.finalExtra;
-            const untempered = await makeRungComponents(myExtra)(myState);
+            // DP-7: the parallel path rejects the coupling axis, so only the two
+            // untempered swap factors {logIndel, logSub} cross the wire (the
+            // components' third field `logCoup` is identically 0 here).
+            const { logIndel, logSub } = await makeRungComponents(myExtra)(myState);
             const reply: ReplicaWorkerReply = {
                 type: 'block', seq: msg.seq, workerId: data.workerId, label: msg.label,
-                result: serializeResult(result), untempered,
+                result: serializeResult(result), untempered: { logIndel, logSub },
             };
             port.postMessage(reply);
         } else if (msg.cmd === 'getState') {

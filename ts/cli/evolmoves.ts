@@ -977,6 +977,18 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 swapInterval = thinning;
             }
             const adaptLadder = !!opts.adaptLadder;
+            // F2.5b DP-7: the coupling tempering axis (\secref{tkfdp-tempering}).
+            // `--ladder-coup` (explicit per-rung T_coup) wins; else geometric via
+            // `--s-coup`.  Either ⇒ serial rungs (the worker pool can't evaluate the
+            // TKF-DP coupling factor).  Default off (sCoup 0 ⇒ T_coup=1 everywhere).
+            const sCoup = (() => { const v = parseFloat(opts.sCoup); return Number.isFinite(v) ? v : 0; })();
+            const ladderCoup: number[] | undefined = (opts.ladderCoup && opts.ladderCoup.trim().length > 0)
+                ? opts.ladderCoup.split(',').map((s: string) => parseFloat(s.trim()))
+                : undefined;
+            const coupAxisOn = ladderCoup !== undefined ? ladderCoup.some((t: number) => t !== 1) : sCoup !== 0;
+            if (coupAxisOn && !opts.sampleTkfdp && !quiet) {
+                process.stderr.write('Note: --s-coup / --ladder-coup has no effect without --sample-tkfdp (no coupling factor to temper).\n');
+            }
             const rcReq = Math.max(1, parseInt(opts.rungConcurrency, 10) || 1);
             // adaptLadder + adaptMoveWeights both need serial rungs (the worker
             // pool bakes per-position temps + one fixed move-mix and relabels on
@@ -988,12 +1000,14 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const specsComplete = priorTerms.length > 0 && priorTermSpecs.length === priorTerms.length;
             const rc = (adaptLadder || adaptMoveWeights) ? 1
                 : finalTarget ? 1
+                : coupAxisOn ? 1
                 : (priorTerms.length > 0 && !specsComplete) ? 1
                 : rcReq;
             if (!quiet) {
                 const forcedSerialReason = adaptLadder ? 'adaptLadder'
                     : adaptMoveWeights ? 'adaptWeights'
                     : finalTarget ? 'finalTarget set'
+                    : coupAxisOn ? 'coupling axis (--s-coup/--ladder-coup)'
                     : (priorTerms.length > 0 && !specsComplete) ? 'priorTerms without specs'
                     : '';
                 process.stderr.write(
@@ -1001,7 +1015,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
                     `swap every ${swapInterval} iters, rungConcurrency=${rc}` +
                     `${rc === 1 && rcReq > 1 && forcedSerialReason ? ` (forced serial — ${forcedSerialReason})` : ''}` +
                     `${adaptLadder ? ', adaptive spacing ON' : ''}` +
-                    `${adaptMoveWeights ? ', adaptive weights ON (per rung, per swap-block)' : ''}\n`);
+                    `${adaptMoveWeights ? ', adaptive weights ON (per rung, per swap-block)' : ''}` +
+                    `${coupAxisOn ? `, coupling axis ON (T_coup ${ladderCoup ? `[${ladderCoup.join(', ')}]` : `2^(${sCoup}·c)`})` : ''}\n`);
                 if (targetESS !== undefined) process.stderr.write(
                     `Replica ESS auto-stop: stop when the cold (T=1) chain reaches ESS(${essMetric})=${targetESS} ` +
                     `(checked after each swap block; still capped by -n / --max-seconds)\n`);
@@ -1014,6 +1029,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 priorTermSpecs: specsComplete ? priorTermSpecs : undefined,
                 finalTarget,
                 temperatures: ladder, swapInterval, rungConcurrency: rc, alphabet: ext.alphabet,
+                // DP-7: the coupling tempering axis (\secref{tkfdp-tempering}).
+                sCoup, ladderCoup,
                 adaptLadder,
                 indelTemperFraction: (() => { const f = parseFloat(opts.indelTemperFraction); return Number.isFinite(f) ? Math.max(0, Math.min(1, f)) : 1; })(),
                 adaptMoveWeights, moveWeightAdaptGain,
