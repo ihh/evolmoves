@@ -32,7 +32,7 @@ import { History } from './history';
 import { MSAColumn, ColumnNodes, ColumnResidues } from './msa';
 import { DenseRateMatrix } from './submat';
 import { NodeSymMap, createDummyAlphabetMapping } from './sequence';
-import { precomputeFelsensteinParams, ColumnLogProb } from './felsenstein';
+import { precomputeFelsensteinParams, ColumnLogProb, BranchExpCache } from './felsenstein';
 
 /**
  * Build the k²×k² pair rate matrix `Q_pair` for class-pair (n₁, n₂) from the two
@@ -88,6 +88,7 @@ function sameNodes(a: Set<Node>, b: Set<Node>): boolean {
  */
 export function pairColumnLogProb(
   history: History, root: Node, colI: MSAColumn, colJ: MSAColumn, Qpair: DenseRateMatrix,
+  branchExpCache?: BranchExpCache,
 ): Real {
   const nodesI = ColumnNodes(colI), nodesJ = ColumnNodes(colJ);
   if (!sameNodes(nodesI, nodesJ)) {
@@ -101,7 +102,7 @@ export function pairColumnLogProb(
     if (rj === undefined) throw new Error('pairColumnLogProb (DP-0): a leaf has a residue in colI but not colJ');
     jointResidues.set(node, ri * k + rj);
   }
-  const params = precomputeFelsensteinParams(Qpair, history.branchLength, history.tree, root);
+  const params = precomputeFelsensteinParams(Qpair, history.branchLength, history.tree, root, branchExpCache);
   // colI doubles as the joint MSAColumn — same present nodes, the partial-order
   // positions are unused by the Felsenstein column DP.
   return ColumnLogProb(jointResidues, colI, history.tree, params, root);

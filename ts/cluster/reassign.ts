@@ -45,7 +45,7 @@ import { Real, RandomNumberGenerator, logSumExp } from './../mathutil';
 import { History } from '../history';
 import { MSAColumn, ColumnNodes, ColumnResidues } from '../msa';
 import { BlockyRateMatrix } from '../submat';
-import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
+import { precomputeFelsensteinParams, ColumnLogProb, BranchExpCache } from '../felsenstein';
 import { ChainState, StateSlot, Operator } from '../priors';
 import { TKF92Params } from '../tkf';
 import { PairLikelihoodCache, pottsHash } from './pair-marginal';
@@ -147,31 +147,59 @@ export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikeli
         pS.set(col, v);
       }
 
-      // pPmarg with a cheap key matching pair-marginal's per-class-pair cache
-      // scheme (shared `pairCache`); columns canonical-ordered by content hash so a
-      // pair always keys identically.
-      const pPmargFast = (colA: MSAColumn, colB: MSAColumn): Real => {
-        const [ca, cb] = cHash.get(colA)! < cHash.get(colB)! ? [colA, colB] : [colB, colA];
-        const pairHash = `${cHash.get(ca)!}#${cHash.get(cb)!}`;
-        const terms: Real[] = [];
-        for (let n1 = 0; n1 < C; n1++) for (let n2 = 0; n2 < C; n2++) {
-          const key = `${pairHash}|${tHash}|${n1}|${n2}|${hHash}`;
-          let p = pairCache.get(key);
-          if (p === undefined) { p = pairColumnLogProb(history, ctx.root, ca, cb, buildPairRateMatrix(blocky.getClassDense(n1), blocky.getClassDense(n2), H)); pairCache.set(key, p); }
-          terms.push(logWc[n1] + logWc[n2] + p);
-        }
-        return logSumExp(terms);
-      };
-
       const partition = new Map(readPartition(state.extra));   // working copy
       const flagged = readToReassign(state.extra);
 
-      // Sweep set: flagged (still present) ∪ subsample of the rest.
+      // Sweep set: flagged (still present) ∪ subsample of the rest.  Drawn FIRST
+      // (the only rng() in this block) so the pPmarg precompute below — which
+      // consumes no rng — leaves the draw sequence bit-identical to the old lazy form.
       const sweepCols: MSAColumn[] = [];
       for (const col of ctx.msa) {
         const h = ctx.colHash.get(col)!;
         if (flagged.has(h) || subsampleFraction >= 1 || rng() < subsampleFraction) sweepCols.push(col);
       }
+
+      // pPmarg(colA,colB) is partition-INDEPENDENT, so precompute it ONCE for every
+      // distinct same-presence pair the seating loop could query — {colI, colJ} with
+      // colI swept (colJ any same-presence column).  Crucially, the precompute is
+      // (n1,n2)-OUTER / column-pair-INNER: each class-pair's Qpair + its branch
+      // exponentials (the dominant cost, a ~k²×k² eigendecomposition that depends only
+      // on (n1,n2,H), NOT the columns) are built ONCE and reused across all candidate
+      // pairs via a per-Qpair `branchExpCache`.  One Qpair/cache is alive at a time, so
+      // memory stays O((2k)²) even at protein scale — vs the old lazy form which rebuilt
+      // + re-exponentiated the same Qpair once per column pair (candPairs× redundant).
+      // Values (and the (n1,n2)-ordered logSumExp) are identical ⇒ bit-identical seating.
+      const ukeyOf = (colA: MSAColumn, colB: MSAColumn): string => {
+        const a = cHash.get(colA)!, b = cHash.get(colB)!;
+        return a < b ? `${a}#${b}` : `${b}#${a}`;
+      };
+      const candPairs = new Map<string, [MSAColumn, MSAColumn]>();   // ukey → canonical-ordered endpoints
+      for (const colI of sweepCols) {
+        for (const colJ of ctx.msa) {
+          if (colJ === colI || pres.get(colJ) !== pres.get(colI)) continue;
+          const uk = ukeyOf(colI, colJ);
+          if (!candPairs.has(uk)) candPairs.set(uk, cHash.get(colI)! < cHash.get(colJ)! ? [colI, colJ] : [colJ, colI]);
+        }
+      }
+      const pPmargTerms = new Map<string, Real[]>();
+      for (const uk of candPairs.keys()) pPmargTerms.set(uk, []);
+      for (let n1 = 0; n1 < C; n1++) for (let n2 = 0; n2 < C; n2++) {
+        let Qpair: ReturnType<typeof buildPairRateMatrix> | undefined;   // built lazily on the first cache miss
+        let bec: BranchExpCache | undefined;                            // this Qpair's length-keyed exp cache
+        for (const [uk, [ca, cb]] of candPairs) {
+          const key = `${uk}|${tHash}|${n1}|${n2}|${hHash}`;
+          let p = pairCache.get(key);
+          if (p === undefined) {
+            if (Qpair === undefined) { Qpair = buildPairRateMatrix(blocky.getClassDense(n1), blocky.getClassDense(n2), H); bec = new Map(); }
+            p = pairColumnLogProb(history, ctx.root, ca, cb, Qpair, bec);
+            pairCache.set(key, p);
+          }
+          pPmargTerms.get(uk)!.push(logWc[n1] + logWc[n2] + p);
+        }
+      }
+      const pPmargTable = new Map<string, Real>();
+      for (const [uk, terms] of pPmargTerms) pPmargTable.set(uk, logSumExp(terms));
+      const pPmargFast = (colA: MSAColumn, colB: MSAColumn): Real => pPmargTable.get(ukeyOf(colA, colB))!;
 
       for (const colI of sweepCols) {
         const hI = ctx.colHash.get(colI)!;
