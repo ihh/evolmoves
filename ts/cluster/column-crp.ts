@@ -191,6 +191,9 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
       repairBookkeeping(oldState, proposedHistory, rng, {
         base: base.sub as BlockyRateMatrix, pairCache, k, alphaZ: readAlphaZ(oldState.extra),
       }),
+    // DP-6a: strip BOTH cluster factors so a realign is scored decoupled (ℓ_sing,
+    // no orphan throw); `onHistoryProposed` re-adds the coupling + repair Hastings term.
+    realignDecoupledFactors: ['substitution-felsenstein', 'coupling-excess'],
     sampleInitial: (_rng: RandomNumberGenerator): Map<string, StateSlot> => {
       const m = new Map<string, StateSlot>();
       m.set('column.partition', { kind: 'StringMap', value: new Map<string, string>() }); // all singletons

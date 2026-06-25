@@ -442,6 +442,20 @@ export interface LogTargetTerm {
         rng: RandomNumberGenerator,
     ): { extraPatch: Map<string, StateSlot>; logHR: Real };
 
+    /** F2.5b DP-6 column-changing realign (`\secref{tkfdp-column-changing}`).  The
+     *  factor-override keys this term owns that an alignment/topology move must STRIP
+     *  while it realigns, so the realign is scored DECOUPLED (ordinary singleton
+     *  Felsenstein) and never touches a coupled — possibly transiently orphaned —
+     *  partition, which {@link import('./cluster/cluster-likelihood').clusterFactorDecomposition}
+     *  would throw on.  The term's {@link onHistoryProposed} (its column-changing
+     *  repair) then re-adds the coupling on the VALID pre/post partitions plus the
+     *  repair Hastings term.  When any loaded term sets this, the runner switches the
+     *  AlignSubtree-family accept to: strip these factors from the realign's target,
+     *  fire `onHistoryProposed`, and take the prior delta on the PATCHED extra (so the
+     *  CRP partition prior cancels the repair proposal, eq tkfdp-column-changing-accept).
+     *  Absent on every term ⇒ the align moves are unchanged (bit-identical). */
+    realignDecoupledFactors?: string[];
+
     /** F5.5 framework extension G (topology-validity hook): optional
      *  predicate the term uses to reject proposed histories before
      *  they reach the per-iter target evaluation.  Returns `true` (or
