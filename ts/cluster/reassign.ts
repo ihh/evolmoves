@@ -50,6 +50,7 @@ import { ChainState, StateSlot, Operator } from '../priors';
 import { TKF92Params } from '../tkf';
 import { PairLikelihoodCache, pottsHash } from './pair-marginal';
 import { buildPairRateMatrix, pairColumnLogProb } from '../felsenstein-paired';
+import { pairColumnLogProbWasm, pairWasmAvailable } from '../wasm/felsenstein-paired-wasm';
 import { columnDataHash, treeHash } from '../cache/canonical-hash';
 import { ClusterContext, buildClusterContext, pairClusterId, partnerOf, slotToPotts } from './cluster-likelihood';
 
@@ -183,15 +184,27 @@ export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikeli
       }
       const pPmargTerms = new Map<string, Real[]>();
       for (const uk of candPairs.keys()) pPmargTerms.set(uk, []);
+      // Protein-scale path: the Rust/WASM pair kernel (nalgebra reversible
+      // eigendecomposition) replaces the mathjs 400×400 exp (~3.4 s each) when
+      // available — validated to ~1e-9 against the TS reference
+      // (felsenstein-paired-wasm-parity.test.ts).  TS stays the bit-identical
+      // fallback (and the forced path under setPairWasmDisabled).
+      const useWasm = pairWasmAvailable();
       for (let n1 = 0; n1 < C; n1++) for (let n2 = 0; n2 < C; n2++) {
-        let Qpair: ReturnType<typeof buildPairRateMatrix> | undefined;   // built lazily on the first cache miss
+        const dn1 = blocky.getClassDense(n1), dn2 = blocky.getClassDense(n2);
+        let Qpair: ReturnType<typeof buildPairRateMatrix> | undefined;   // TS fallback: built lazily on the first cache miss
         let bec: BranchExpCache | undefined;                            // this Qpair's length-keyed exp cache
         for (const [uk, [ca, cb]] of candPairs) {
           const key = `${uk}|${tHash}|${n1}|${n2}|${hHash}`;
           let p = pairCache.get(key);
           if (p === undefined) {
-            if (Qpair === undefined) { Qpair = buildPairRateMatrix(blocky.getClassDense(n1), blocky.getClassDense(n2), H); bec = new Map(); }
-            p = pairColumnLogProb(history, ctx.root, ca, cb, Qpair, bec);
+            const w = useWasm ? pairColumnLogProbWasm(history, ctx.root, ca, cb, dn1, dn2, H, k) : null;
+            if (w !== null) {
+              p = w;
+            } else {
+              if (Qpair === undefined) { Qpair = buildPairRateMatrix(dn1, dn2, H); bec = new Map(); }
+              p = pairColumnLogProb(history, ctx.root, ca, cb, Qpair, bec);
+            }
             pairCache.set(key, p);
           }
           pPmargTerms.get(uk)!.push(logWc[n1] + logWc[n2] + p);

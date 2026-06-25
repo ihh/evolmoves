@@ -19,6 +19,7 @@ use crate::envelope::{
     StatePathEnvelope, STATE_D,
 };
 use crate::felsenstein::{column_log_prob, column_log_profile_into, FelsensteinParams, FelsensteinScratch};
+use crate::felsenstein_paired::pair_column_log_prob;
 use crate::fsa::amap::{sequence_annealing, AnnealingArgs, PairPosterior as FsaPairPost};
 use crate::fsa::bionj::bionj;
 use crate::fsa::distance::distances_from_msa;
@@ -399,6 +400,103 @@ pub fn felsenstein_column_log_prob(
         .collect();
     let mut scratch = FelsensteinScratch::new(n_nodes, alphabet_size);
     column_log_prob(&params, column_nodes, &leaf_residues, root, &mut scratch)
+}
+
+/// Paired-column Felsenstein log-prob `P_pair` for the cap-2 TKF-DP
+/// coevolution model (mirrors `ts/felsenstein-paired.ts`).  Builds the
+/// `k²×k²` pair generator from two per-class single-site rate matrices +
+/// the Potts matrix `H`, takes the per-branch matrix exponential, and
+/// prunes the joint column over the tree.
+///
+/// Inputs (all flat, row-major where 2D):
+/// - `q1`: `k·k` rate matrix `M₁` (full; off-diagonal entries are read).
+/// - `pi1`: length-`k` equilibrium of `Q₁`.
+/// - `q2`, `pi2`: likewise for `Q₂`.
+/// - `h`: `k·k` symmetric Potts matrix.
+/// - `postorder`: length-`n_nodes` node ids (u32), leaves first.
+/// - `n_children`: length-`n_nodes`; `n_children[n]` = #children of node n.
+/// - `children_flat`: concatenation of `children_of[n]` lists in node-id
+///   order; length = Σ n_children[n].
+/// - `branch_lengths`: length-`n_nodes`; `branch_lengths[n]` is the length
+///   on the edge from node `n` to its parent (root entry ignored).
+/// - `column_nodes`: nodes present in this column.
+/// - `leaf_residue_nodes`: leaf node ids (u32).
+/// - `leaf_joint_states`: parallel to `leaf_residue_nodes`; the JOINT
+///   residue `res_i·k + res_j` in `0..k²` (u32 — `k²` exceeds u8 for k ≥ 16).
+/// - `root`, `k`, `n_nodes`: shape metadata.
+///
+/// Returns the joint column log-probability (`f64`), or `NaN` on a shape
+/// mismatch.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn pair_column_log_prob_wasm(
+    q1: &[f64],
+    pi1: &[f64],
+    q2: &[f64],
+    pi2: &[f64],
+    h: &[f64],
+    postorder: &[u32],
+    n_children: &[u32],
+    children_flat: &[u32],
+    branch_lengths: &[f64],
+    column_nodes: &[u32],
+    leaf_residue_nodes: &[u32],
+    leaf_joint_states: &[u32],
+    root: u32,
+    k: usize,
+    n_nodes: usize,
+) -> f64 {
+    let k2 = k * k;
+    if q1.len() != k * k
+        || q2.len() != k * k
+        || h.len() != k * k
+        || pi1.len() != k
+        || pi2.len() != k
+    {
+        return f64::NAN;
+    }
+    if n_children.len() != n_nodes
+        || postorder.len() > n_nodes
+        || branch_lengths.len() != n_nodes
+    {
+        return f64::NAN;
+    }
+    if leaf_residue_nodes.len() != leaf_joint_states.len() {
+        return f64::NAN;
+    }
+    if leaf_joint_states.iter().any(|&s| (s as usize) >= k2) {
+        return f64::NAN;
+    }
+    let mut children_of: Vec<Vec<u32>> = Vec::with_capacity(n_nodes);
+    let mut cur = 0usize;
+    for n in 0..n_nodes {
+        let cnt = n_children[n] as usize;
+        if cur + cnt > children_flat.len() {
+            return f64::NAN;
+        }
+        children_of.push(children_flat[cur..cur + cnt].to_vec());
+        cur += cnt;
+    }
+    let leaf_joint_obs: Vec<(u32, usize)> = leaf_residue_nodes
+        .iter()
+        .zip(leaf_joint_states.iter())
+        .map(|(&n, &s)| (n, s as usize))
+        .collect();
+    pair_column_log_prob(
+        q1,
+        pi1,
+        q2,
+        pi2,
+        h,
+        k,
+        n_nodes,
+        postorder,
+        &children_of,
+        branch_lengths,
+        column_nodes,
+        &leaf_joint_obs,
+        root,
+    )
 }
 
 /// Batched Felsenstein column log-prob across all MSA columns for one
