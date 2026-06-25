@@ -39,6 +39,8 @@ import {
   pottsToSlot, slotToPotts,
 } from './cluster-likelihood';
 import { reassignColumnsOperator, reassignBookkeeping } from './reassign';
+import { pottsSlideOperator, alphaZSliceOperator } from './cluster-moves';
+import { logGammaPdf } from '../substmodels/block-gibbs';
 
 /** Options for {@link columnCRPCap2Prior}. */
 export interface ColumnCRPCap2Opts {
@@ -54,6 +56,19 @@ export interface ColumnCRPCap2Opts {
   reassignSubsample?: number;
   /** Move-selection weight of the `reassignColumns` Gibbs sweep (default 1). */
   reassignWeight?: Real;
+  /** Potts entry-slide initial step size σ_slide (adapted toward 0.44; default 0.3). */
+  pottsSlideSigma?: Real;
+  /** Move-selection weight of the `cluster.pottsSlide` Potts entry slide (default 1). */
+  pottsSlideWeight?: Real;
+  /** `Gamma(shape, rate)` prior on the CRP concentration α_z (defaults 1, 1 ⇒ Exp(1)).
+   *  Only active when `alphaZWeight > 0` (otherwise α_z is held fixed at its init). */
+  alphaZPriorShape?: Real;
+  alphaZPriorRate?: Real;
+  /** Initial slice width for the `cluster.alphaZSlice` log-α_z slice (default 1). */
+  alphaZSliceWidth?: Real;
+  /** Move-selection weight of the `cluster.alphaZSlice` concentration slice.  Default 0
+   *  (α_z held fixed — the spec's "if α_z is sampled"); set > 0 to sample it. */
+  alphaZWeight?: Real;
 }
 
 const LOG_2PI = Math.log(2 * Math.PI);
@@ -85,6 +100,8 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
   if (!(sigmaH > 0) || !Number.isFinite(sigmaH)) throw new Error(`columnCRPCap2Prior: sigmaH must be positive finite, got ${sigmaH}`);
   if (!(alphaZ0 > 0) || !Number.isFinite(alphaZ0)) throw new Error(`columnCRPCap2Prior: alphaZ must be positive finite, got ${alphaZ0}`);
   const initH = opts.initH ?? zerosKxK(k);
+  const alphaZWeight = opts.alphaZWeight ?? 0;
+  const alphaZShape = opts.alphaZPriorShape ?? 1, alphaZRate = opts.alphaZPriorRate ?? 1;
 
   // Per-class-pair pPmarg cache (DP-1), shared across the override's lifetime.
   // A plain Map structurally satisfies PairLikelihoodCache (get → V|undefined, set → void).
@@ -123,9 +140,15 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
       // iid N(0, σ_H²) over the unique Potts entries (the upper-tri slot packing).
       const slot = state.extra.get('cluster.pottsMatrix')?.value as number[] | undefined;
       if (slot) for (const x of slot) lp += normalLogPdf(x, 0, sigmaH);
+      // Gamma(shape, rate) prior on α_z (only meaningful when α_z is sampled).
+      if (alphaZWeight > 0) lp += logGammaPdf(alphaZ, alphaZShape, alphaZRate);
       return lp;
     },
-    operators: [reassignColumnsOperator(base, pairCache, { subsampleFraction: opts.reassignSubsample, weight: opts.reassignWeight })],
+    operators: [
+      reassignColumnsOperator(base, pairCache, { subsampleFraction: opts.reassignSubsample, weight: opts.reassignWeight }),
+      pottsSlideOperator(opts.pottsSlideSigma ?? 0.3, opts.pottsSlideWeight ?? 1),
+      alphaZSliceOperator(alphaZShape, alphaZRate, opts.alphaZSliceWidth ?? 1, alphaZWeight),
+    ],
     onHistoryProposed: (oldState, proposedHistory, _rng) => reassignBookkeeping(oldState, proposedHistory),
     sampleInitial: (_rng: RandomNumberGenerator): Map<string, StateSlot> => {
       const m = new Map<string, StateSlot>();
