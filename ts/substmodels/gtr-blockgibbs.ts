@@ -19,8 +19,12 @@ import { Real } from '../mathutil';
 import { holmesRubinEStepAuto } from '../wasm/holmes-rubin-wasm';
 import { HolmesRubinStats } from './holmes-rubin';
 import { History } from '../history';
-import { sampleDirichlet, logDirichletDensity } from './gtr';
-import { sampleGamma, logGammaPdf, pickBlock, makeRefKeyedCache } from './block-gibbs';
+import { logDirichletDensity } from './gtr';
+import {
+  logGammaPdf, pickBlock, makeRefKeyedCache,
+  sampleGammaBlockInto, gammaBlockLogQ,
+  uniformizationAlpha, proposeFreqSubSimplex, freqSubSimplexLogQ,
+} from './block-gibbs';
 
 /** Upper-triangular (i<j lexicographic) exchangeability index ↔ (i,j), matching the slot order. */
 function exchPairs(A: number): [number, number][] { const P: [number, number][] = []; for (let i = 0; i < A; i++) for (let j = i + 1; j < A; j++) P.push([i, j]); return P; }
@@ -86,23 +90,18 @@ class ExchBlockOperator implements Operator {
     const subCur = tkf92ParamsFromState(state.extra, this.base).sub as any;   // folded Q (normalised iff slot set)
     const pi = subCur.getEqmProbs() as Real[];
     const stats = this.eStep(state.history, exKey, frKey, subCur);
-    // pick K distinct pairs
+    // pick K distinct pairs; sample each from its forward Gamma conditional
     const blk = pickBlock(this.PAIRS.length, this.K, rng);
     const exchNew = exch.slice();
-    for (const e of blk) { const [sh, rt] = this.cond(e, stats, pi); exchNew[e] = sampleGamma(sh, rt, rng); }
+    sampleGammaBlockInto(exchNew, blk, e => this.cond(e, stats, pi), rng);
     const patched = new Map(state.extra);
     patched.set('gtr.exchangeabilities', { kind: 'RealArray', value: exchNew });
     const proposed: ChainState = { history: state.history, extra: patched };
     const subNew = tkf92ParamsFromState(patched, this.base).sub as any;
     const piNew = subNew.getEqmProbs() as Real[];
     const statsNew = this.eStep(state.history, exchNew, frKey, subNew);       // proposed exch; freq unchanged → hit next move if accepted
-    let logQfwd = 0, logQrev = 0;
-    for (const e of blk) {
-      const [shF, rtF] = this.cond(e, stats, pi);
-      const [shR, rtR] = this.cond(e, statsNew, piNew);
-      logQfwd += logGammaPdf(exchNew[e], shF, rtF);
-      logQrev += logGammaPdf(exch[e], shR, rtR);
-    }
+    const logQfwd = gammaBlockLogQ(blk, exchNew, e => this.cond(e, stats, pi));
+    const logQrev = gammaBlockLogQ(blk, exch, e => this.cond(e, statsNew, piNew));
     // Mirror FreqBlockOperator: a sampleGamma underflow to exactly 0 makes
     // logGammaPdf's (sh−1)·log(0) = ±∞, and (+∞)−(+∞) = NaN — reject the un-scoreable
     // proposal (−∞) rather than emit NaN into the M-H test.
@@ -142,22 +141,10 @@ class FreqBlockOperator implements Operator {
     this.K = Math.max(2, Math.min(A, Math.round(K0)));
     this.S = Math.max(2, S0);
   }
-  /** corrected uniformization pseudocounts α_x = a_π + rootOcc_x + N_·x + π_x(M − G_x). */
-  private alphaVec(st: HolmesRubinStats, Q: any, pi: Real[]): Real[] {
-    const A = this.A;
-    const G = new Array(A).fill(0); let M = 0;
-    // ρ_ij = Q_ij/π_j.  At a hot rung a frequency can drift to ≈0, and with the
-    // matching Q_ij≈0 this is a 0/0 = NaN (then M−G_j = ∞−∞ also NaN, crashing the
-    // run via the no-silent-reject guard).  Floor π_j in the DIVISION only (not in
-    // the sampled/stored π) — DB-safe (forward + reverse both use the floored ρ; the
-    // DB-test regime never hits the floor) and keeps α finite, so a degenerate state
-    // yields a finite, very-negative logAccept that M-H rejects cleanly.
-    for (let i = 0; i < A; i++) for (let j = 0; j < A; j++) if (j !== i) { const rho = (Q.get([i, j]) as number) / Math.max(pi[j], 1e-300); G[j] += st.Ti[i] * rho; M += st.Ti[i] * rho; }
-    const al = new Array(A);
-    for (let x = 0; x < A; x++) { let Nd = 0; for (let i = 0; i < A; i++) Nd += st.Nij[i][x]; al[x] = this.aPi + st.rootOcc[x] + Nd + pi[x] * (M - G[x]); }
-    return al;
-  }
-  private blockAlpha(full: Real[], B: number[]): Real[] { let z = 0; for (const x of B) z += full[x]; return B.map(x => this.S * full[x] / z); }
+  // The uniformization pseudocounts (`uniformizationAlpha`) and the sub-simplex
+  // block proposal (`proposeFreqSubSimplex`/`freqSubSimplexLogQ`) now live in the
+  // block-gibbs engine — shared with the per-class profile move of the C-mixture
+  // sampler (\secref{subparamgibbsmix}).
   propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
     const frSlot = state.extra.get('gtr.frequencies');
     if (!frSlot) throw new Error('freqBlockGibbs: gtr.frequencies slot absent');
@@ -165,20 +152,20 @@ class FreqBlockOperator implements Operator {
     const piCur = (frSlot.value as Real[]).slice();
     const subCur = tkf92ParamsFromState(state.extra, this.base).sub as any;
     const stCur = this.eStep(state.history, exKey, frSlot.value as Real[], subCur);
-    // pick K distinct frequency components (partial Fisher-Yates)
+    // pick K distinct frequency components (partial Fisher-Yates), then resample
+    // their within-block proportions from the uniformization-Dirichlet conditional
     const B = pickBlock(this.A, this.K, rng);
-    const sMass = B.reduce((a, x) => a + piCur[x], 0);
-    const qCur = B.map(x => piCur[x] / sMass);
-    const aF = this.blockAlpha(this.alphaVec(stCur, subCur.getMatrix(), piCur), B);
-    const qNew = sampleDirichlet(aF, rng);
-    const piNew = piCur.slice(); B.forEach((x, k) => piNew[x] = sMass * qNew[k]);   // block total preserved
+    const Mcur = subCur.getMatrix();
+    const alphaFwd = uniformizationAlpha(this.A, this.aPi, stCur, (i, j) => Mcur.get([i, j]) as number, piCur);
+    const { piNew, qCur, qNew } = proposeFreqSubSimplex(piCur, B, this.S, alphaFwd, rng);   // block total preserved
     const patched = new Map(state.extra);
     patched.set('gtr.frequencies', { kind: 'RealArray', value: piNew });
     const proposed: ChainState = { history: state.history, extra: patched };
     const subNew = tkf92ParamsFromState(patched, this.base).sub as any;
     const stNew = this.eStep(state.history, exKey, piNew, subNew);
-    const aR = this.blockAlpha(this.alphaVec(stNew, subNew.getMatrix(), piNew), B);
-    const logHR = logDirichletDensity(qCur, aR) - logDirichletDensity(qNew, aF);
+    const Mnew = subNew.getMatrix();
+    const alphaRev = uniformizationAlpha(this.A, this.aPi, stNew, (i, j) => Mnew.get([i, j]) as number, piNew);
+    const logHR = freqSubSimplexLogQ(qCur, B, this.S, alphaRev) - freqSubSimplexLogQ(qNew, B, this.S, alphaFwd);
     // Belt-and-suspenders: a residual non-finite proposal density (e.g. a Dirichlet
     // sample component underflowing to exactly 0) is an un-scoreable proposal, not a
     // valid one — reject it (−∞), don't emit NaN into the M-H test.

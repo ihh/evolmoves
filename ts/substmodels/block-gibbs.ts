@@ -10,12 +10,17 @@
  * file, so the GTR move stays byte-identical.
  *
  * The conditional FAMILIES (the Gamma-block and Dirichlet-sub-simplex-block
- * operators) and their per-element conditionals stay with each consumer for now:
- * the generic operator engine is best pinned once a second consumer (the
- * C-mixture weights / per-class profiles / shared exchangeabilities of
- * \secref{subparamgibbsmix}) exists, which reuses these same two families.
+ * operators) and their per-element conditionals are pinned HERE now that a
+ * second consumer exists (the C-mixture weights / per-class profiles / shared
+ * exchangeabilities of \secref{subparamgibbsmix}): both the GTR substitution
+ * sampler and the site-class mixture sampler drive the same two families (the
+ * `gammaBlock*` and `*FreqSubSimplex*` engine below).  Each engine function is
+ * the GTR move's inline arithmetic moved out VERBATIM (same operation order,
+ * same `rng()` draw sequence), so refactoring GTR onto them is byte-identical
+ * (pinned by `substmodels-block-gibbs-engine.test.ts`).
  */
 import { Real } from '../mathutil';
+import { sampleDirichlet, logDirichletDensity } from './gtr';
 
 /** Marsaglia–Tsang `Gamma(shape, rate)` sampler (Box–Muller normal inside). */
 export function sampleGamma(shape: number, rate: number, rng: () => number): number {
@@ -73,4 +78,85 @@ export function makeRefKeyedCache<V>(maxEntries = 4): (keys: readonly unknown[],
     if (entries.length > maxEntries) entries.pop();
     return value;
   };
+}
+
+// ============================================================================
+// Data-informed block-conditional ENGINE — the two reusable conditional
+// families of \secref{subparamgibbs}/\secref{subparamgibbsmix}, shared by the
+// GTR substitution sampler and the site-class mixture sampler.  Each function
+// is a verbatim lift of the GTR move's inline arithmetic, so the refactor is
+// byte-identical (same arithmetic, same `rng()` order).
+// ============================================================================
+
+/** The subset of {@link import('./holmes-rubin').HolmesRubinStats} the block
+ *  conditionals read — structural, so both single-class and per-class mixture
+ *  stats satisfy it without importing the concrete type. */
+export interface BlockGibbsStats { Nij: Real[][]; Ti: Real[]; rootOcc: Real[]; }
+
+// ---- Gamma-block engine (exchangeabilities: GTR + shared-mixture) ----
+
+/** Sample each block element from its forward `Gamma(shape, rate)` conditional,
+ *  writing into `target[e]` for every `e` in `blk` order — one `sampleGamma`
+ *  per element, the exact `rng()` sequence the inline GTR exch loop consumed. */
+export function sampleGammaBlockInto(
+  target: number[], blk: number[], condFwd: (e: number) => [number, number], rng: () => number,
+): void {
+  for (const e of blk) { const [sh, rt] = condFwd(e); target[e] = sampleGamma(sh, rt, rng); }
+}
+
+/** `Σ_{e∈blk} log Gamma(values[e] | cond(e))` — the forward (values=proposed,
+ *  cond=current-stats) or reverse (values=current, cond=proposed-stats)
+ *  proposal density of the Gamma-block move. */
+export function gammaBlockLogQ(blk: number[], values: number[], cond: (e: number) => [number, number]): Real {
+  let s = 0; for (const e of blk) { const [sh, rt] = cond(e); s += logGammaPdf(values[e], sh, rt); }
+  return s;
+}
+
+// ---- Dirichlet sub-simplex engine (frequencies / per-class profiles) ----
+
+/** Uniformization pseudocounts `α_x = a_π + rootOcc_x + N_·x + π_x(M − G_x)`,
+ *  with `ρ_ij = Q_ij/π_j`, `G_x = Σ_i T_i ρ_ix`, `M = Σ_i T_i Σ_j ρ_ij`
+ *  (\secref{subparamgibbs} frequency block).  `π_j` is floored to `1e-300` in
+ *  the ρ-division ONLY (not in the sampled/stored π) — DB-safe (both forward
+ *  and reverse use the floored ρ; the DB regime never hits the floor) and keeps
+ *  α finite when a frequency drifts to ≈0 on a hot rung.  `Qget(i,j)` returns
+ *  `Q_ij` of whichever (class) generator the caller scores against. */
+export function uniformizationAlpha(
+  A: number, aPi: number, st: BlockGibbsStats, Qget: (i: number, j: number) => number, pi: number[],
+): number[] {
+  const G = new Array(A).fill(0); let M = 0;
+  for (let i = 0; i < A; i++) for (let j = 0; j < A; j++) if (j !== i) { const rho = Qget(i, j) / Math.max(pi[j], 1e-300); G[j] += st.Ti[i] * rho; M += st.Ti[i] * rho; }
+  const al = new Array(A);
+  for (let x = 0; x < A; x++) { let Nd = 0; for (let i = 0; i < A; i++) Nd += st.Nij[i][x]; al[x] = aPi + st.rootOcc[x] + Nd + pi[x] * (M - G[x]); }
+  return al;
+}
+
+/** Block restriction of `full` over indices `B`, renormalised to unit sum and
+ *  scaled by concentration `S` (= the `S·α̂_B` of \secref{subparamgibbs}). */
+export function subSimplexBlockAlpha(full: number[], B: number[], S: number): number[] {
+  let z = 0; for (const x of B) z += full[x]; return B.map(x => S * full[x] / z);
+}
+
+/** Propose a sub-simplex frequency block: resample the within-block proportions
+ *  `q ~ Dirichlet(S·α̂_B(alphaFull))` and rebuild the full vector preserving the
+ *  block total `s` and the complement (so the `s^{K-1}` Jacobians cancel).
+ *  Returns the proposed full vector and the current/proposed within-block
+ *  proportions.  Consumes exactly the one `sampleDirichlet` draw the inline GTR
+ *  frequency move did. */
+export function proposeFreqSubSimplex(
+  piCur: number[], B: number[], S: number, alphaFull: number[], rng: () => number,
+): { piNew: number[]; qCur: number[]; qNew: number[] } {
+  const sMass = B.reduce((a, x) => a + piCur[x], 0);
+  const qCur = B.map(x => piCur[x] / sMass);
+  const aF = subSimplexBlockAlpha(alphaFull, B, S);
+  const qNew = sampleDirichlet(aF, rng);
+  const piNew = piCur.slice(); B.forEach((x, k) => piNew[x] = sMass * qNew[k]);
+  return { piNew, qCur, qNew };
+}
+
+/** `log Dirichlet(q | S·α̂_B(alphaFull))` — the forward (q=qNew, alphaFull from
+ *  current stats) / reverse (q=qCur, alphaFull from proposed stats) proposal
+ *  density of {@link proposeFreqSubSimplex}. */
+export function freqSubSimplexLogQ(q: number[], B: number[], S: number, alphaFull: number[]): Real {
+  return logDirichletDensity(q, subSimplexBlockAlpha(alphaFull, B, S));
 }
