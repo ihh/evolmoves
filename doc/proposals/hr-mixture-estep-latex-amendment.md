@@ -122,14 +122,19 @@ $G^{(c)}_x=\sum_i T^{(c)}_i\rho^{(c)}_{ix}$, $M^{(c)}=\sum_i T^{(c)}_i\sum_j\rho
 with the same $K<|\alphabet|$ sub-block restriction and $S$-concentration as the
 single-class frequency move.
 
-\emph{Shared exchangeabilities.}  When the classes share one exchangeability matrix
-and differ only in their equilibria --- the empirical profile-mixture form
-$\submat^{(c)}_{ij}=\rho_{ij}\eqm^{(c)}_j$ (e.g.\ LG${+}$C$\nclasses$) --- the Gamma
-conditional pools the dwell times and counts over classes, each class contributing
-its flux at its own $\eqm^{(c)}$,
+\emph{Shared exchangeabilities.}  We take the classes to share a single
+exchangeability matrix and to differ only in their equilibria, the empirical
+profile-mixture form $\submat^{(c)}_{ij}=\rho_{ij}\eqm^{(c)}_j$.  This is the
+structure of the LG${+}$C$\nclasses$ models \cite{LeGascuelLartillot2008,LeGascuel2008},
+whose C$\nclasses$ empirical component distributions are combined with a single
+fixed (LG) exchangeability matrix, and of the profile-mixture / CAT framework more
+broadly \cite{LartillotPhilippe2004}.  The Gamma conditional then pools the dwell
+times and counts over classes, each contributing its flux at its own $\eqm^{(c)}$,
 \[
    \rho_{ij}\mid\{N^{(c)},T^{(c)}\}\;\sim\;\mbox{Gamma}\!\Big(a_\rho+\textstyle\sum_c(N^{(c)}_{ij}+N^{(c)}_{ji}),\;b_\rho+\sum_c(T^{(c)}_i\eqm^{(c)}_j+T^{(c)}_j\eqm^{(c)}_i)\Big).
 \]
+Were the classes instead to carry independent exchangeabilities $\rho^{(c)}$, this
+single pooled conditional would split into $\nclasses$ per-class Gamma conditionals.
 
 \paragraph{Acceptance.}  As in \secref{subparamgibbs} the conditionals are
 data-informed (their statistics use the mixture E-step at the \emph{current} state),
