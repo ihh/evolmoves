@@ -202,3 +202,108 @@ DP-6a (prior-draw repair) first — it is the exact baseline and its joint-sampl
 DB gate proves the decomposition. DP-6b (annealed repair) second, gated on a
 measured acceptance lift. DP-7 ($T_{\coupterm}$ ladder) is independent and
 already specified (`\secref{tkfdp-tempering}`).
+
+---
+
+# Amendment 2 (PROPOSAL) — expand the annealed repair; Amendment 3 — temper only the coupling-excess
+
+**Status: PROPOSAL — awaiting approval. No `doc/tex/` edit made.** Amendment 3
+revises the shipped DP-7 tempering section; Amendment 2 (the annealed repair) is
+written assuming Amendment 3 (apex = CRP prior). On approval I'll also add a
+`\cite{neal-tempered-transitions-1996}` + `references.bib` entry (Radford M. Neal,
+"Sampling from multimodal distributions using tempered transitions", *Statistics
+and Computing* 6:353–366, 1996).
+
+## Amendment 3 — `\secref{tkfdp-tempering}`: the coupling axis tempers only $\Delta_{\coupterm}$
+
+**Why.** The repair anneal's apex is the CRP prior only if the CRP partition prior
+is the *untempered base* (anneal the data-fit $\Delta\Sigma$ on top). The current
+`\eqref{eq:tkfdp-fcoup}` tempers the CRP density too, which (a) makes the repair
+apex the uniform partition, not the CRP prior, and (b) flattens the CRP parsimony
+on hot rungs. The cold target is unchanged either way.
+
+Replace `\eqref{eq:tkfdp-fcoup}`
+```latex
+f_{\coupterm}(\columnpartition, \pottsmat, \dpconcentration, \history)
+&= \log \dpdensity(\columnpartition \mid \dpconcentration)
+   + \sum_{\{i,j\} \in \columnpartition} \Delta_{\coupterm}(c_i, c_j)
+```
+with
+```latex
+f_{\coupterm}(\columnpartition, \pottsmat, \history)
+&= \sum_{\{i,j\} \in \columnpartition} \Delta_{\coupterm}(c_i, c_j)
+```
+i.e. the coupling factor is the data-driven coupling-excess alone; the CRP
+partition prior $\log\dpdensity(\columnpartition \mid \dpconcentration)$ moves into
+the **untempered** prior block of the tempered-target equation (the line
+`+ \log p(\pottsmat, \dpconcentration)` becomes
+`+ \log \dpdensity(\columnpartition \mid \dpconcentration) + \log p(\pottsmat, \dpconcentration)`).
+Consequent edits in the same section:
+- **Reassignment under $T_{\coupterm}^c\neq1$**: the singleton weight's
+  $\dpconcentration^{1/T_{\coupterm}^c}$ becomes $\dpconcentration$ (the CRP
+  seating prior is untempered); the pair weight's $\exp(\Delta_{\coupterm}/T_{\coupterm}^c)$
+  is unchanged. (Identical at $T_{\coupterm}=1$.)
+- **Swap criterion**: $f_{\coupterm}^c = \sum \Delta_{\coupterm}$ (the now-untempered
+  CRP density carries the same temperature on every rung and cancels out of the
+  swap, so the additive three-axis form is unchanged in shape).
+- **Limits along $T_{\coupterm}$**: at $T_{\coupterm}\to\infty$ the chain samples
+  the CRP prior over partitions (parsimony intact), not the uniform.
+
+## Amendment 2 — replace `\paragraph{Annealed repair (efficiency, optional).}` in `\secref{tkfdp-column-changing}`
+
+```latex
+\paragraph{Annealed repair (efficiency, optional).}
+Because the prior rarely re-proposes a strong coupling,
+\eqref{eq:tkfdp-column-changing-accept} accepts near zero for any coupling-active
+move.  The annealed repair replaces the single prior draw with a \emph{tempered
+transition} (Neal, 1996) along the coupling axis: it melts the region's couplings
+off, realigns in the decoupled state, and re-freezes them on under the data,
+gradually, settling the whole excursion in one accept with no stored weight.
+
+\emph{Ladder.}  Over the region couplings $\columnpartition_{\mathcal W}$ set
+$f_\beta(\columnpartition_{\mathcal W}) \propto
+\dpdensity(\columnpartition_{\mathcal W} \mid \columnpartition_{\mathrm{red}},
+\dpconcentration)\,\exp[\beta\,\Delta\Sigma_{\mathcal W}]$,
+$\Delta\Sigma_{\mathcal W} = \sum_{\{i,j\}\in\columnpartition_{\mathcal W}}
+\Delta_{\coupterm}(c_i,c_j)$ (\eqref{eq:tkfdp-coupling-excess}).  The apex
+$\beta = 0$ is the bare CRP prior; the foot is the conditional the chain targets.
+\emph{The ladder stacks on the replica rung} (\secref{tkfdp-tempering}): on rung
+$c$ the foot is $\beta = 1/T_{\coupterm}^c$, so the cold chain anneals
+$0\!\to\!1$ and a hot rung only $0\!\to\!1/T_{\coupterm}^c$ (degenerating to the
+prior draw as $T_{\coupterm}^c\!\to\!\infty$).  The apex is the CRP prior on every
+rung because the CRP factor is untempered (\secref{tkfdp-tempering}).
+
+\emph{Up--down trajectory.}  From the current coupled state, heat
+$\beta : 1/T_{\coupterm}^c \to 0$ along rungs $\beta_0,\dots,\beta_n$ (melting the
+couplings under the old alignment); at the apex perform the ordinary realignment
+$A\to A'$ and draw the modified columns' couplings from the CRP prior; then cool
+$\beta : 0 \to 1/T_{\coupterm}^c$ (re-freezing under $A'$) to the candidate
+$\columnpartition'_{\mathcal W}$.  Each rung applies one or more partition kernels
+(cap-2 reassignment, edge add/remove) leaving $f_{\beta_k}$ invariant; \emph{a
+single application per rung suffices} --- a full sweep per rung, or more rungs,
+only lowers $\mathrm{Var}(\log R)$ and is never required for correctness (no rung
+is equilibrated).  The up traversal is what removes the need for an importance
+weight: it supplies, in place of the weight, the terms the reverse move's cooling
+pass would contribute, making the proposal reversible.
+
+\emph{Single acceptance.}  The move accepts once on
+\begin{equation}
+R = \prod_{k=1}^{n} \frac{f_{\beta_k}(x_{k-1})}{f_{\beta_{k-1}}(x_{k-1})}
+  \;\cdot\;
+    \prod_{k=1}^{n} \frac{f_{\beta_{k-1}}(y_k)}{f_{\beta_k}(y_k)},
+\label{eq:tkfdp-annealed-R}
+\end{equation}
+over the up-pass states $x_{k-1}$ (scored under the old alignment) and down-pass
+states $y_k$ (under $A'$), folded into the composite Hastings ratio alongside
+$\mathcal{Q}_{\mathrm{align}}$ and the indel/tree factors; nothing is carried
+between moves.  Two cancellations make $R$ computable from the unnormalised
+$f_\beta$: the per-rung kernel transition densities cancel (each $T_k$ run forward
+on the way up and as its $f_{\beta_k}$-reverse on the way down, by detailed
+balance $f_{\beta_k}(a)\,T_k(a\!\to\!b) = f_{\beta_k}(b)\,\tilde T_k(b\!\to\!a)$),
+and the per-rung normalisers $Z_{\beta_k}$ telescope between the two passes.  The
+construction is exact for any $n$ --- at $n=0$ it is exactly the prior-draw repair
+--- so $n$ trades cost for acceptance, not bias.  It is the within-move
+counterpart of the across-rung coupling temperature $T_{\coupterm}$
+(\secref{tkfdp-tempering}): both melt and re-freeze the same coupling-excess, one
+inside a move, one across the ladder.
+```
