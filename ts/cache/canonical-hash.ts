@@ -225,6 +225,23 @@ export function columnDataHash(
     return fnvDigest(h);
 }
 
+/**
+ * Cross-eval-stable hash of a coevolving column PAIR's data, for the TKF-DP
+ * per-class-pair likelihood cache (DP-1, `\secref{tkfdp-pair-ctmc}`).  The pair
+ * likelihood is determined by the joint leaf→(res_i, res_j) pattern; for
+ * identical-presence pairs (DP-0/DP-1 scope) the two single-column
+ * {@link columnDataHash}es capture it exactly.  ORDER-SENSITIVE in (i, j) — the
+ * sweep queries each pair in a consistent order; canonical-order de-duplication
+ * (with the matching (n₁,n₂) swap) is a later optimisation.
+ */
+export function columnPairDataHash(
+    resI: NodeSymMap,
+    resJ: NodeSymMap,
+    canonicalIds: Map<Node, number>,
+): string {
+    return columnDataHash(resI, canonicalIds) + '#' + columnDataHash(resJ, canonicalIds);
+}
+
 // latin1 maps bytes 0..255 to U+0000..U+00FF one-to-one, so decoding a byte
 // vector to a string is lossless and reversible — a property fromCharCode also
 // has, but TextDecoder is native and has no apply()-argument-count ceiling, so
