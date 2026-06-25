@@ -89,6 +89,12 @@ we have $\mathbb{E}[w] = Z_n/Z_0 = Z(A')$ **for any $n\ge 1$**. More rungs do no
 
 ### Outer pseudo-marginal acceptance
 
+> **⚠ NOT ADOPTED.** The stored-$\hat Z$ pseudo-marginal acceptance below is the
+> retired scheme (Appendix R.3 "Aside #2"). The adopted scheme samples $(A,B)$
+> jointly with a `region-unpair → realign → repair` composite accept and carries
+> **no $\hat Z$**. Read this only as the design record / source of the reused AIS
+> *sweep*.
+
 The coarse move $A \to A'$ accepts with
 
 $$
@@ -110,6 +116,12 @@ Unbiasedness of $\hat Z$ alone guarantees the chain is exact in the **marginal**
 The AIS machinery is expensive and is only invoked when it must be. Partition the move set accordingly.
 
 ### Regime 1 — alignment-changing coarse moves (AIS-PMMH)
+
+> **⚠ The PMMH/stored-$\hat Z$ framing of this subsection is NOT ADOPTED** (R.3).
+> The *problem* it describes (alignment-changing moves invalidate $B$) is real
+> and current; the *solution* is now the joint `region-unpair → realign → repair`
+> composite of R.3, with the AIS sweep reused only as the (optional, planned)
+> tempered-transitions repair *proposal*.
 
 Moves that alter the column set so that old and new columns don't correspond:
 
@@ -239,22 +251,48 @@ exact cluster-aware Felsenstein sum. Then:
 
 - **Column-preserving moves** (Regime-2 pinned realignment; edge add/remove;
   `reassignColumns`) are ordinary exact joint MH/Gibbs. **Fixed-alignment runs
-  are fully exact** — enough for f25b weeks 1–6.
-- **Pair-invalidating operations** are **decomposed**: **unpair** (an exact
-  $B$-move that removes the edge) → **realign** (an exact $A$-move at fixed,
-  reduced $B$) → **repair** (exact $B$-move / `reassignColumns`). Each sub-move
-  is correctly accepted against the joint, so the composition is exact. This is
-  **not** the dropped baseline: the unpairing is a *correctly-accepted move
-  before* the realignment, never a deterministic fixup *after* an
-  already-accepted mis-typed realignment — the ordering is the whole
-  difference. It needs **no AIS and no $\hat Z$**. This is exactly the
-  construction the user's `~/tkf-dp` sampler already uses (realign-between-
-  pinned + add/remove edges).
+  are fully exact** — enough for the column-preserving tier (f25b "Tier 1").
+- **Pair-invalidating operations** are **decomposed**: **unpair** → **realign**
+  → **repair**, accepted as a single composite MH move against the joint
+  $\pi(A,B)$.
 
-**Where annealing returns — efficiency only (R.5).** The decomposition is
-correct but can mix slowly (edge↔alignment lock-in). Annealing comes back
-purely as a within-move accelerator, in its **tempered-transitions** form
-(single accept, **no stored weight**) — not the pseudo-marginal form. See R.5.
+  - **Unpair by *region*, not by edge** (resolved 2026-06-24, IHH). You cannot
+    know in advance *which exact columns* a stochastic realignment will destroy
+    — a realignment can always choose to keep any given column. You *can*
+    identify the *region* the move perturbs (for a topology change this is
+    generally the whole sequence). So the forward move deterministically
+    **removes every coupling edge whose columns lie in that region**, reducing
+    $B$ to $B_{\mathrm{red}}$; this is a deterministic map (no proposal density).
+  - **Realign** $A\to A'$ at fixed $B_{\mathrm{red}}$ — an ordinary alignment
+    move whose acceptance uses the cluster-aware $\ell(A,B_{\mathrm{red}})$
+    (now no edge spans the churned columns, so the realignment is free to
+    create/destroy them).
+  - **Repair** — *propose* the region's couplings on the new columns,
+    $B'\sim q(\cdot\mid A',\,\text{rest of }B)$, and accept/reject the whole
+    $(A\!\to\!A',\,B\!\to\!B')$ with one Hastings ratio against $\pi(A,B)$.
+
+  **The repair proposal can be a plain CRP-prior draw and still be exact.**
+  When $q$ draws the region's couplings from the CRP prior (conditional on the
+  partition outside the region), the prior factor of $q$ **cancels the CRP
+  prior in $\pi$**, leaving the Hastings ratio as the *likelihood ratio*
+  $\ell(A',B')/\ell(A,B)$ times the alignment-proposal ratio. This is the exact
+  baseline — correct, and needs **no AIS and no $\hat Z$**. It is "unlikely to
+  be accepted if there were good couplings already present" exactly because
+  that likelihood ratio penalises a prior draw that discards a well-supported
+  pairing. This is **not** the dropped baseline (§4 Aside #1): the unpairing is
+  part of a *correctly-accepted composite move*, never a deterministic fixup
+  *after* an already-accepted mis-typed realignment.
+
+**Where AIS returns — efficiency, and expected to be crucial (R.5).** The
+prior-draw repair is exact but its acceptance collapses whenever a real
+coupling exists (the prior rarely re-proposes the good pairing). AIS/annealing
+returns as the *repair proposal* — a within-move **tempered-transitions** anneal
+(single accept, **no stored weight**; the tempering correction is settled in
+that one accept and nothing is carried forward) that proposes *better* couplings
+on $A'$, raising acceptance. It is still **efficiency, not correctness** (the
+CRP-prior-draw baseline is already exact), but for any coupling-active
+topology/realignment move it is expected to be **load-bearing**, not optional:
+without it every such move pays a near-zero acceptance. See R.5.
 
 **Sequencing.** Build the f25b term + operators against a **fixed alignment**
 first (weeks 1–6 unchanged). Add column-changing moves via the decomposition
@@ -315,25 +353,31 @@ This is the user's specific concern, and the nuance matters:
 
 The decomposition (R.3) is correct on its own; these help it *mix*.
 
-- **R-3 The "unpair" move.** To realign across a covariant column you must
-  first remove its edge — but Gibbs `reassignColumns` won't drop a
-  well-supported edge (it samples proportional to support). So "unpair" is a
-  **deliberate edge-removal MH/RJ move** with its own correct acceptance
-  (forward + reverse across the column-count change); to escape a tight lock it
-  may itself be tempered. **This replaces the retired stored-$\hat Z$ acceptance
-  variant — joint sampling means there is no stored $\hat Z$ and no
-  `'aisPseudoMarginal'` variant.**
-- **R-4 Annealed re-instantiation as a within-move *proposal*.** After a forced
-  realign, the repair may anneal $B'$ from the prior toward the conditional
-  given $A'$ to land a good pairing rather than rely on luck. Build it as
-  **Neal tempered transitions** (symmetric, single accept, **no stored
-  weight** — the §6 alternative), so the tempering correction is settled in
-  that one accept and **nothing is carried forward**. Reuse `cap2-crp.ts` and
-  the $\beta$-scaling code; the within-move $\beta$ is **distinct** from the
-  replica temperature axes. Note a **$B$-only** anneal at fixed $A'$
-  re-instantiates $B$ but does **not** break a joint edge↔alignment lock;
-  breaking the lock needs a **coupling-tempered joint** move — which the
-  $T_{\coupterm}$ ladder also provides.
+- **R-3 The standalone "unpair" / edge add/remove move** (column-preserving).
+  A deliberate edge-removal MH/RJ move on $B$ at fixed $A$, with its own correct
+  acceptance (Gibbs `reassignColumns` samples proportional to support, so it
+  won't volunteer to drop a well-supported edge — you need an explicit remover
+  for ergonomic edge turnover). This is a Regime-2 move and ships in Tier 1.
+  **Do not confuse it with the composite column-changing move's region-unpair**
+  (R.3): that one is a *deterministic* "remove every edge in the perturbed
+  region" step carrying no proposal density, the first beat of a single bundled
+  accept — not this stochastic standalone remover. **Neither carries a stored
+  $\hat Z$; there is no `'aisPseudoMarginal'` variant.**
+- **R-4 Annealed repair — the planned efficiency engine (still not correctness).**
+  The CRP-prior-draw repair (R.3) is exact but accepts near-zero whenever a real
+  coupling exists, so for coupling-active column-changing moves the annealed
+  repair is expected to be **load-bearing, not optional**: anneal $B'$ from the
+  prior toward the conditional given $A'$ to propose a *good* pairing. Build it
+  as **Neal tempered transitions** (symmetric, single accept, **no stored
+  weight** — the §6 alternative), so the tempering correction is settled in that
+  one accept and **nothing is carried forward**. Reuse `cap2-crp.ts` and the
+  $\beta$-scaling code; the within-move $\beta$ is **distinct** from the replica
+  temperature axes. Note a **$B$-only** anneal at fixed $A'$ re-instantiates $B$
+  but does **not** break a joint edge↔alignment lock; breaking the lock needs a
+  **coupling-tempered joint** move — which the $T_{\coupterm}$ ladder also
+  provides. Sequencing: ship the prior-draw repair first (it *proves* the
+  decomposition's DB at low risk), then add the annealed repair and measure the
+  acceptance lift.
 - **$T_{\coupterm}$ replica ladder.** Complementary: flatten the coupling on
   hot rungs to dissolve lock-in, swap diversity down to the cold (full-coupling)
   chain (wiring: f25b §5.4). Adjacent rungs differ only in the coupling term, so
@@ -399,10 +443,20 @@ be decided empirically.
 1. **The "unpair" move** (R-3): proposal + reverse densities for deliberate
    edge removal across the column-count change; whether/how to temper it to
    escape lock-in.
-2. **Decomposition for SPR/NNI:** which edges count as "affected" (must be
-   known *before* the move, to remove them) and whether unpair→realign→repair
-   is one bundled accept or three separate accepts — with the bundled
-   composite's detailed balance worked out either way.
+2. ~~**Decomposition for SPR/NNI: which edges count as "affected"...**~~
+   — **RESOLVED 2026-06-24 (IHH).** You cannot identify the exact affected
+   *columns* (a stochastic realignment may keep any of them); you identify the
+   affected *region* (whole sequence for a topology move) and deterministically
+   unpair **every edge in that region** before realigning, then repair by an MH
+   proposal on the new columns (R.3). **unpair→realign→repair is ONE bundled
+   composite accept** (a single Hastings ratio against $\pi(A,B)$ — the region
+   unpairing is a deterministic map carrying no proposal density, the realign
+   carries the alignment-proposal ratio, the repair carries $q(B'\mid A')$;
+   with a CRP-prior-draw repair the prior cancels and only the likelihood ratio
+   × alignment-proposal ratio remains). The remaining detail is the **exact
+   reverse density** of the composite (the reverse must unpair the same region
+   and its repair must be able to reach the original $B$) — straightforward for
+   the prior-draw repair, to be worked out for the tempered-transitions repair.
 3. **R-2 gate:** confirm the anchor-confined realign preserves each covariant
    column's *full cross-row* `columnCoordsHash` — else a "Regime-2" move
    silently invalidates an edge and biases. May need a stricter envelope than
@@ -425,9 +479,12 @@ be decided empirically.
 
 **Tier 3 — empirical (decide by measurement, not before):**
 
-9. Whether annealed repair and/or the $T_{\coupterm}$ ladder are needed at all
-   — instrument lock-in / repair acceptance on the fixed-alignment-then-joint
-   chain first.
+9. *How much* annealed repair and/or $T_{\coupterm}$ ladder is needed — and the
+   ladder schedules. The expectation (IHH, 2026-06-24) is that annealed repair
+   *will* be load-bearing for coupling-active moves, not that it might be
+   skipped; but the **prior-draw repair ships first** (it proves DB) and the
+   annealed-repair acceptance lift is then **measured** on the
+   fixed-alignment-then-joint chain to size the ladder.
 10. **Proposal init for annealed repair:** unlike the retired marginal
     estimator (which needed an exact prior start for unbiasedness of $\hat Z$),
     an annealed *proposal* may warm-start freely with the right Hastings
