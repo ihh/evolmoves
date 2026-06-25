@@ -25,8 +25,8 @@ import * as math from 'mathjs';
 import { History, BuildMSA } from '../history';
 import { ColumnNodes, ColumnResidues } from '../msa';
 import { Node, Children, parseBranch, makeBranchKey, GetTreeNodes } from '../tree';
-import { DenseRateMatrix } from '../submat';
-import { Real } from '../mathutil';
+import { DenseRateMatrix, BlockyRateMatrix } from '../submat';
+import { Real, logSumExp } from '../mathutil';
 
 export interface HolmesRubinStats {
   /** substitution log-likelihood Σ_cols log Z_col */
@@ -179,4 +179,171 @@ export function holmesRubinEStep(history: History, sub: DenseRateMatrix): Holmes
   const Ti = Array.from({ length: A }, (_, i) => VGV[i][i]);
   const Nij = Array.from({ length: A }, (_, i) => Array.from({ length: A }, (_, j) => i === j ? 0 : (Q[i][j] * (sq[i] / Math.max(sq[j], 1e-150)) * VGV[i][j])));
   return { logL, Nij, Ti, rootOcc };
+}
+
+// ============================================================================
+// Mixture-aware Holmes–Rubin E-step (LaTeX \secref{subparamgibbsmix}).
+//
+// For an immutable site-class mixture (per-class blocks Q_c, equilibria π_c,
+// weights w_c) the E-step marginalises the latent per-column class assignment —
+// the Rao-Blackwellised EM E-step.  Per column, the class responsibility is
+// γ_c = w_c L^c / Z_mix (Z_mix = Σ w_c L^c), and the per-class statistics are the
+// single-class statistics under Q_c, accumulated weighted by γ_c.  The per-class
+// column normaliser cancels (γ_c / L^c = w_c / Z_mix), so in the eigenbasis the
+// single-class branch weight exp(scale − logZ_c) becomes exp(scale + log w_c −
+// log Z_mix).  At C=1 this is byte-equivalent to {@link holmesRubinEStep}; if all
+// C classes are identical it gives per-class stats = w_c × the single-class ones.
+// ============================================================================
+
+/** Per-class precomputation: eigenbasis of the symmetrised generator + per-branch
+ *  P(t)/J(t), and log of the class weight.  Mirrors the head of {@link holmesRubinEStep}. */
+interface ClassPrep {
+  A: number; pi: number[]; lam: number[]; U: number[][]; sq: number[]; Q: number[][];
+  Pb: Map<Node, number[][]>; Jb: Map<Node, number[][]>; logW: number;
+}
+function prepClass(history: History, dense: DenseRateMatrix, weight: number, parentOf: Map<Node, Node>): ClassPrep {
+  const A = dense.getSize();
+  const pi = dense.getEqmProbs();
+  const Mq = dense.getMatrix();
+  const Q: number[][] = Array.from({ length: A }, (_, i) => Array.from({ length: A }, (_, j) => Mq.get([i, j]) as number));
+  const { lam, U, sq } = symEig(Q, pi, A);
+  const Pb = new Map<Node, number[][]>(), Jb = new Map<Node, number[][]>();
+  const branchLen = (c: Node): number => history.branchLength.get(makeBranchKey(parentOf.get(c)!, c))!;
+  for (const c of parentOf.keys()) {
+    const t = branchLen(c);
+    Pb.set(c, Array.from({ length: A }, (_, a) => Array.from({ length: A }, (_, b) => { let s = 0; for (let k = 0; k < A; k++) s += U[a][k] * U[b][k] * Math.exp(lam[k] * t); return Math.sqrt(pi[b] / pi[a]) * s; })));
+    Jb.set(c, Array.from({ length: A }, (_, k) => Array.from({ length: A }, (_, l) => Math.abs(lam[k] - lam[l]) < 1e-9 ? t * Math.exp(lam[k] * t) : (Math.exp(lam[k] * t) - Math.exp(lam[l] * t)) / (lam[k] - lam[l]))));
+  }
+  return { A, pi, lam, U, sq, Q, Pb, Jb, logW: Math.log(weight) };
+}
+
+/** One class's contribution for one column: the column log-likelihood `logZ`, the
+ *  normalised root posterior, and per induced branch the eigenbasis vectors
+ *  `(Ot, It)`, the `J(t)` matrix, and the inside/outside log-scale.  The branch
+ *  weight is applied by the caller (`exp(scale − logZ_c)` single-class, or
+ *  `exp(scale + log w_c − log Z_mix)` mixture).  Mirrors the column body of
+ *  {@link holmesRubinEStep} (NOT shared with it, so the single-class move stays
+ *  byte-identical; the C=1 reduction test pins the equivalence). */
+interface ColContrib { logZ: number; normRoot: number[]; branches: Array<{ Ot: number[]; It: number[]; J: number[][]; scale: number }>; }
+function columnEigContribs(prep: ClassPrep, indChildren: Map<Node, Node[]>, indRoot: Node, post: Node[], residues: Map<Node, number>): ColContrib {
+  const { A, pi, U, sq, Pb, Jb } = prep;
+  const inV = new Map<Node, number[]>(); const logScaleIn = new Map<Node, number>();
+  const isLeaf = (n: Node) => (indChildren.get(n)?.length ?? 0) === 0;
+  for (const n of post) {
+    let v: number[];
+    if (isLeaf(n)) {
+      const r = residues.get(n);
+      v = (r === undefined || r < 0 || r >= A) ? new Array(A).fill(1) : Array.from({ length: A }, (_, a) => a === r ? 1 : 0);
+    } else {
+      v = new Array(A).fill(1);
+      for (const c of indChildren.get(n)!) { const P = Pb.get(c)!, ic = inV.get(c)!; for (let a = 0; a < A; a++) { let s = 0; for (let b = 0; b < A; b++) s += P[a][b] * ic[b]; v[a] *= s; } }
+    }
+    let sum = 0; for (let a = 0; a < A; a++) sum += v[a];
+    let ls = 0; if (sum > 0) { for (let a = 0; a < A; a++) v[a] /= sum; ls = Math.log(sum); }
+    let childScale = 0; for (const c of (indChildren.get(n) ?? [])) childScale += logScaleIn.get(c)!;
+    inV.set(n, v); logScaleIn.set(n, ls + childScale);
+  }
+  let zRoot = 0; for (let a = 0; a < A; a++) zRoot += pi[a] * inV.get(indRoot)![a];
+  const logZ = Math.log(zRoot) + logScaleIn.get(indRoot)!;
+  if (!Number.isFinite(logZ)) return { logZ, normRoot: new Array(A).fill(0), branches: [] };
+  const normRoot = Array.from({ length: A }, (_, a) => pi[a] * inV.get(indRoot)![a] / zRoot);
+
+  const outV = new Map<Node, number[]>(); const logScaleOut = new Map<Node, number>();
+  const outInto = new Map<Node, number[]>(); const logScaleInto = new Map<Node, number>();
+  outV.set(indRoot, [...pi]); logScaleOut.set(indRoot, 0);
+  const msg = new Map<Node, number[]>();
+  const preo = [...post].reverse();
+  for (const n of preo) {
+    const kids = indChildren.get(n) ?? [];
+    for (const c of kids) { const P = Pb.get(c)!, ic = inV.get(c)!; msg.set(c, Array.from({ length: A }, (_, a) => { let s = 0; for (let b = 0; b < A; b++) s += P[a][b] * ic[b]; return s; })); }
+    for (const c of kids) {
+      const ov = outV.get(n)!; let oi = ov.map((x, a) => x * kids.filter(s => s !== c).reduce((p, s) => p * msg.get(s)![a], 1));
+      let sib = 0; for (const s of kids) if (s !== c) sib += logScaleIn.get(s)!;
+      let sum = 0; for (let a = 0; a < A; a++) sum += oi[a]; let ls = 0; if (sum > 0) { oi = oi.map(x => x / sum); ls = Math.log(sum); }
+      outInto.set(c, oi); logScaleInto.set(c, logScaleOut.get(n)! + sib + ls);
+      const P = Pb.get(c)!; let ovc = Array.from({ length: A }, (_, b) => { let s = 0; for (let a = 0; a < A; a++) s += oi[a] * P[a][b]; return s; });
+      let sum2 = 0; for (let b = 0; b < A; b++) sum2 += ovc[b]; let ls2 = 0; if (sum2 > 0) { ovc = ovc.map(x => x / sum2); ls2 = Math.log(sum2); }
+      outV.set(c, ovc); logScaleOut.set(c, logScaleInto.get(c)! + ls2);
+    }
+  }
+
+  const branches: ColContrib['branches'] = [];
+  for (const c of outInto.keys()) {
+    const o = outInto.get(c)!, inn = inV.get(c)!;
+    const scale = logScaleInto.get(c)! + logScaleIn.get(c)!;
+    const Ot = new Array(A).fill(0), It = new Array(A).fill(0);
+    for (let k = 0; k < A; k++) { let so = 0, si = 0; for (let a = 0; a < A; a++) { so += o[a] * U[a][k] / Math.max(sq[a], 1e-150); si += inn[a] * U[a][k] * sq[a]; } Ot[k] = so; It[k] = si; }
+    branches.push({ Ot, It, J: Jb.get(c)!, scale });
+  }
+  return { logZ, normRoot, branches };
+}
+
+/** Per-class responsibility-weighted statistics plus the mixture log-likelihood
+ *  and the expected per-class assignment masses.  See \secref{subparamgibbsmix}. */
+export interface HolmesRubinMixtureStats {
+  /** mixture substitution log-likelihood Σ_cols log Z_mix */
+  logL: Real;
+  /** per-class responsibility-weighted {@link HolmesRubinStats} (its `logL` is unused, 0). */
+  perClass: HolmesRubinStats[];
+  /** expected per-class assignment mass `n_c = Σ_cols γ_c` (Σ_c n_c = # scored columns). */
+  classMass: Real[];
+}
+
+/** Mixture-aware Holmes–Rubin E-step over a {@link BlockyRateMatrix} (the R5 seam). */
+export function holmesRubinMixtureEStep(history: History, blocky: BlockyRateMatrix): HolmesRubinMixtureStats {
+  const C = blocky.getNumClasses();
+  const root = chooseRoot(history);
+  const parentOf = new Map<Node, Node>();
+  { const seen = new Set<Node>([root]); const stack = [root];
+    while (stack.length) { const n = stack.pop()!; for (const c of Children(n, history.tree, root)) if (!seen.has(c)) { seen.add(c); parentOf.set(c, n); stack.push(c); } } }
+  const preps = Array.from({ length: C }, (_, c) => prepClass(history, blocky.getClassDense(c), blocky.getClassWeight(c), parentOf));
+  const A = preps[0].A;
+  const G = Array.from({ length: C }, () => Array.from({ length: A }, () => new Array(A).fill(0)));
+  const rootOcc = Array.from({ length: C }, () => new Array(A).fill(0));
+  const classMass = new Array(C).fill(0);
+  let logL = 0;
+
+  const msa = BuildMSA(history);
+  for (const col of msa) {
+    const present = ColumnNodes(col);
+    if (present.size === 0) continue;
+    const residues = ColumnResidues(col, history.seqs);
+    const indChildren = new Map<Node, Node[]>(); let indRoot: Node | undefined;
+    for (const n of present) {
+      const p = parentOf.get(n);
+      if (p === undefined || !present.has(p)) indRoot = (indRoot === undefined || n < indRoot) ? n : indRoot;
+      else indChildren.set(p, [...(indChildren.get(p) ?? []), n]);
+    }
+    if (indRoot === undefined) continue;
+    const post: Node[] = []; const stack: [Node, boolean][] = [[indRoot, false]];
+    while (stack.length) { const [n, done] = stack.pop()!; if (done) { post.push(n); continue; } stack.push([n, true]); for (const c of (indChildren.get(n) ?? [])) stack.push([c, false]); }
+
+    const cc = preps.map(p => columnEigContribs(p, indChildren, indRoot!, post, residues));
+    // log Z_mix = logsumexp_c (log w_c + logZ_c); classes with logZ_c = −∞ drop out.
+    const terms = cc.map((r, c) => Number.isFinite(r.logZ) ? preps[c].logW + r.logZ : -Infinity);
+    const logZmix = logSumExp(terms);
+    if (!Number.isFinite(logZmix)) continue;
+    logL += logZmix;
+    for (let c = 0; c < C; c++) {
+      if (!Number.isFinite(terms[c])) continue;
+      const gamma = Math.exp(terms[c] - logZmix);
+      classMass[c] += gamma;
+      for (let a = 0; a < A; a++) rootOcc[c][a] += gamma * cc[c].normRoot[a];
+      const Gc = G[c];
+      for (const br of cc[c].branches) {
+        const wB = Math.exp(br.scale + preps[c].logW - logZmix);   // = γ_c · exp(scale − logZ_c)
+        const J = br.J, Ot = br.Ot, It = br.It;
+        for (let k = 0; k < A; k++) for (let l = 0; l < A; l++) Gc[k][l] += J[k][l] * Ot[k] * It[l] * wB;
+      }
+    }
+  }
+
+  const perClass: HolmesRubinStats[] = preps.map((p, c) => {
+    const { U, sq, Q } = p, Gc = G[c];
+    const VGV = Array.from({ length: A }, (_, i) => Array.from({ length: A }, (_, j) => { let s = 0; for (let k = 0; k < A; k++) for (let l = 0; l < A; l++) s += U[i][k] * U[j][l] * Gc[k][l]; return s; }));
+    const Ti = Array.from({ length: A }, (_, i) => VGV[i][i]);
+    const Nij = Array.from({ length: A }, (_, i) => Array.from({ length: A }, (_, j) => i === j ? 0 : (Q[i][j] * (sq[i] / Math.max(sq[j], 1e-150)) * VGV[i][j])));
+    return { logL: 0, Nij, Ti, rootOcc: rootOcc[c] };
+  });
+  return { logL, perClass, classMass };
 }

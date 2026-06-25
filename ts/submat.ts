@@ -430,6 +430,22 @@ export class BlockyRateMatrix implements RateMatrix {
     return [...this.eqmProbs];
   }
 
+  /** Number of mixture classes (diagonal blocks). */
+  getNumClasses(): number { return this.denseMatrices.length; }
+
+  /** Mixing weight `w_c` of class `c` — the block's equilibrium mass
+   *  (`Σ_i eqmProbs[c·A+i]`, since `eqmProbs[c·A+i] = w_c·π_c(i)` and `Σ_i π_c(i)=1`). */
+  getClassWeight(c: number): Real {
+    const A = this.denseMatrices[0].getSize();
+    let w = 0; for (let i = 0; i < A; i++) w += this.eqmProbs[c * A + i];
+    return w;
+  }
+
+  /** The per-class generator as a {@link DenseRateMatrix}: its `getMatrix()` is the
+   *  within-class `Q_c`, its `getEqmProbs()` the within-class equilibrium `π_c`.
+   *  The seam the mixture Holmes–Rubin E-step (\secref{subparamgibbsmix}) iterates. */
+  getClassDense(c: number): DenseRateMatrix { return this.denseMatrices[c]; }
+
   /** {@inheritDoc RateMatrix.getRepresentativeDense} — the class-weighted
    *  average generator `Σ_c w_c Q_c` with class-marginal equilibrium
    *  `Σ_c w_c π_c`.  Class weights are recovered from the stored joint
