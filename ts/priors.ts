@@ -527,9 +527,11 @@ export function sumTermLogProbs(terms: LogTargetTerm[], state: ChainState): Real
  *  the decomposed method contribute their scalar `logProb` at unit
  *  tempering (default-axis temperature, which is `tempLookup('default')`
  *  — typically `1`).  Use this when the caller wants the prior to
- *  participate in the separable-tempering framework (e.g. F2.5b's
- *  `T_coup` axis acting on the `columnCRPCap2Prior` term's
- *  coupling-side contribution). */
+ *  participate in the separable-tempering framework.  (F2.5b's `T_coup`
+ *  axis uses this seam generically; post-Amendment-3 the
+ *  `columnCRPCap2Prior` term is itself untempered — its decomposition
+ *  sits entirely on `'default'` — but the seam stays general for any
+ *  future tempered-prior term.) */
 export function sumTermLogProbsTempered(
     terms: LogTargetTerm[],
     state: ChainState,

@@ -84,8 +84,8 @@ export function partitionSummaryFromSlot(partition: Map<string, string>, ctx: Cl
  *     column — singleton OR pair member — contributes its class-marginal
  *     singleton-Felsenstein.  This is exactly the production substitution factor
  *     (`Σ_col ColumnLogProb`), partition-INDEPENDENT.
- *   - `fCoupExcess` = Σ_{pairs {i,j}} Δ_coup(c_i,c_j)  (the data half of
- *     \eqref{eq:tkfdp-fcoup}), where
+ *   - `fCoupExcess` = Σ_{pairs {i,j}} Δ_coup(c_i,c_j)  (the coupling factor
+ *     f_coup, \eqref{eq:tkfdp-fcoup}), where
  *     Δ_coup = log p_pmarg(c_i,c_j) − log p_smarg(c_i) − log p_smarg(c_j)
  *     (\eqref{eq:tkfdp-coupling-excess}).  At H ≡ 0 the pair marginal factorises
  *     and `fCoupExcess ≡ 0`.
@@ -93,8 +93,8 @@ export function partitionSummaryFromSlot(partition: Map<string, string>, ctx: Cl
  * Their sum is the cluster substitution log-likelihood
  * `Σ_singletons pSmarg + Σ_pairs pPmarg` ({@link clusterAwareSubstitutionLogL}),
  * because for a pair `pPmarg = pSmarg(i) + pSmarg(j) + Δ_coup`.  The CRP partition
- * prior (the OTHER half of f_coup) lives in the term's `logProb` / `logProbDecomposed`
- * and is NOT computed here.
+ * prior (untempered, NOT part of f_coup — Amendment 3) lives in the term's `logProb` /
+ * `logProbDecomposed` and is NOT computed here.
  *
  * `ctx` may be passed to avoid rebuilding the MSA/canon scaffolding; `cache` is the
  * per-class-pair `pPmarg` cache (DP-1).
