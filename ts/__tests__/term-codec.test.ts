@@ -7,12 +7,13 @@
  */
 import { buildTerm, assertCloneableTermSpec, LogTargetTermSpec, BuildTermContext } from '../term-codec';
 import { gtrBlockGibbsPrior } from '../substmodels/gtr-blockgibbs';
+import { cMixtureBlockGibbsPrior } from '../substmodels/cmixture';
 import { indelRatesPrior } from '../substmodels/indel-rates';
 import { gammaIidRateMixture } from '../substmodels/gamma';
 import { invariableSitesPrior } from '../substmodels/invariable';
 import { exponentialBranchLengthPrior } from '../priors';
-import { TKF92Params } from '../tkf';
-import { DenseRateMatrix } from '../submat';
+import { TKF92Params, buildGtrRateMatrix } from '../tkf';
+import { DenseRateMatrix, BlockyRateMatrix } from '../submat';
 import { createDummyAlphabetMapping, Alphabet } from '../sequence';
 import { StateSlot, ChainState } from '../priors';
 import { History } from '../history';
@@ -26,6 +27,20 @@ function dnaBase(): TKF92Params {
   for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (i !== j) Q.setRate(i, j, pi[j]);
   Q.setNegativeDiagonal();
   return { sub: Q, indel: { lambda: 0.01, mu: 0.011, r: 0.5 } } as TKF92Params;
+}
+
+// A 2-class DNA profile mixture (shared exch, two per-class equilibria) — the
+// BlockyRateMatrix base the C-mixture sampler requires.
+const CMIX_EXCH = [1.0, 2.5, 0.6, 0.9, 1.1, 0.7];
+const CMIX_PIA = [0.15, 0.30, 0.35, 0.20];
+const CMIX_PIB = [0.40, 0.18, 0.22, 0.20];
+function blockyBase(): TKF92Params {
+  const dense = new DenseRateMatrix(createDummyAlphabetMapping(dna));
+  const blocky = new BlockyRateMatrix(
+    [buildGtrRateMatrix(CMIX_EXCH, CMIX_PIA, dense, false), buildGtrRateMatrix(CMIX_EXCH, CMIX_PIB, dense, false)],
+    [0.4, 0.6],
+  );
+  return { sub: blocky, indel: { lambda: 0.01, mu: 0.011, r: 0.5 } } as TKF92Params;
 }
 
 // A history the param terms' logProb never reads (they read only `extra` slots),
@@ -43,6 +58,17 @@ describe('term-codec: spec → buildTerm round-trip', () => {
       spec: { type: 'gtrBlockGibbs', opts: { freqBlockSize: 3, freqConc: 50, exchWeight: 0.5, normalize: true } },
       direct: () => gtrBlockGibbsPrior(base, { freqBlockSize: 3, freqConc: 50, exchWeight: 0.5, normalize: true }),
       ctx: { base },
+    },
+    {
+      name: 'cMixtureBlockGibbs',
+      spec: {
+        type: 'cMixtureBlockGibbs',
+        opts: { weightExch: 0.5, profileBlockSize: 3, profileConc: 50, normalize: false,
+          init: { weights: [0.4, 0.6], frequencies: [...CMIX_PIA, ...CMIX_PIB], exchangeabilities: [...CMIX_EXCH] } },
+      },
+      direct: () => cMixtureBlockGibbsPrior(blockyBase(), { weightExch: 0.5, profileBlockSize: 3, profileConc: 50, normalize: false,
+        init: { weights: [0.4, 0.6], frequencies: [...CMIX_PIA, ...CMIX_PIB], exchangeabilities: [...CMIX_EXCH] } }),
+      ctx: { base: blockyBase() },
     },
     {
       name: 'indelRates',
