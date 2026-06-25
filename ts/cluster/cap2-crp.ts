@@ -80,6 +80,72 @@ export function sampleCRPCap2(M: number, alphaZ: number, rng: RandomNumberGenera
   throw new Error(`sampleCRPCap2: rejection exceeded ${maxTries} tries (α_z=${alphaZ} too large for M=${M}?)`);
 }
 
+/**
+ * DP-6 repair (`\secref{tkfdp-column-changing}`): forward-sample the W-region of a
+ * cap-2 partition from the EXACT cap-2 CRP conditional
+ * `q(C_W \mid C_{\setminus W}) \propto \alpha_z^{K^+}` — `K^+` = (# W singletons) +
+ * (# W–W pairs), the new blocks W contributes.  The outside partition enters only
+ * through its OPEN-singleton count `nOpen` (size-1 blocks a W column may pair with);
+ * `nClosed` (size-2 outside blocks) affects the sampler's rejection rate but NOT `q`
+ * (a closed pair cannot be joined under cap-2, and `K^+` ignores it).
+ *
+ * Method: CONTINUE the full standard-CRP seating for the `nW` W items on top of the
+ * already-seated outside blocks (join a block of size `s` with weight `s`, open a new
+ * block with weight `\alpha_z`), and REJECT the whole draw if any W item lands in a
+ * size-≥3 block.  This is exactly {@link sampleCRPCap2}'s "full CRP, reject blocks > 2"
+ * reference restricted to the W items, hence exactly `q` — which is what the spec's
+ * clean acceptance (eq tkfdp-column-changing-accept) needs, because by the CRP chain
+ * rule `P_CRP(C')/P_CRP(C'_{\setminus W}) = q(C'_W \mid C_{\setminus W})` and this is
+ * the factor that cancels the prior in the column-changing move's Hastings ratio.
+ *
+ * The naive predictive ("join an open singleton with weight 1, new with weight α_z")
+ * is NOT `q`: once a pair forms during seating, the full-CRP live weight stays
+ * `\alpha_z + (\text{# seated})` only if size-2 blocks keep contributing weight 2 — the
+ * naive form drops them, so its denominators diverge from the CRP (checkable at M=4
+ * with an early pair).  The rejection form keeps every size-2 block in the live weight.
+ *
+ * Returns `partner` over the COMBINED id space {0..nW-1} = W items,
+ * {nW..nW+nOpen-1} = outside open singletons:
+ *   - `partner[i] = -1`         → W item `i` is a singleton,
+ *   - `partner[i] = j ∈ [0,nW)` → W items `i,j` are a pair (symmetric: `partner[j]=i`),
+ *   - `partner[i] = nW+k`       → W item `i` pairs with outside open singleton `k`.
+ * (Outside opens never appear as an index `i`; they only appear as a partner value.)
+ */
+export function sampleCRPCap2Conditional(
+  nW: number, nOpen: number, nClosed: number, alphaZ: number,
+  rng: RandomNumberGenerator, maxTries = 100000,
+): { partner: number[] } {
+  for (let attempt = 0; attempt < maxTries; attempt++) {
+    const partner = new Array<number>(nW).fill(-1);
+    const openAvail = Array.from({ length: nOpen }, (_unused, k) => nW + k); // outside opens, still size-1
+    const wSingles: number[] = [];      // W items currently singleton (size-1 blocks, weight 1)
+    let closedFormed = 0;               // size-2 blocks created during seating (weight 2 → reject if joined)
+    let rejected = false;
+    for (let i = 0; i < nW; i++) {
+      const totalClosed = nClosed + closedFormed;
+      const totalW = alphaZ + openAvail.length + wSingles.length + 2 * totalClosed;
+      let u = rng() * totalW;
+      // (a) open a new block — W item i is (for now) a singleton.
+      if ((u -= alphaZ) < 0) { wSingles.push(i); continue; }
+      // (b) land in any size-2 block (weight 2 each) → would make size 3 → reject the whole draw.
+      if ((u -= 2 * totalClosed) < 0) { rejected = true; break; }
+      // (c) join an outside open singleton (weight 1) → W–outside pair (that block closes).
+      let done = false;
+      for (let o = 0; o < openAvail.length; o++) {
+        if ((u -= 1) < 0) { partner[i] = openAvail[o]; openAvail.splice(o, 1); closedFormed++; done = true; break; }
+      }
+      if (done) continue;
+      // (d) join a live W singleton (weight 1) → W–W pair (that block closes).
+      for (let s = 0; s < wSingles.length; s++) {
+        if ((u -= 1) < 0) { const j = wSingles[s]; partner[i] = j; partner[j] = i; wSingles.splice(s, 1); closedFormed++; done = true; break; }
+      }
+      if (!done) throw new Error('sampleCRPCap2Conditional: categorical underflow (live weights inconsistent).');
+    }
+    if (!rejected) return { partner };
+  }
+  throw new Error(`sampleCRPCap2Conditional: rejection exceeded ${maxTries} tries (α_z=${alphaZ}, nClosed=${nClosed} too large for nW=${nW}?).`);
+}
+
 /** Enumerate ALL cap-2 partitions of {0..M-1} (the involutions of M items). */
 export function enumerateCap2Partitions(M: number): Cap2Partition[] {
   const result: Cap2Partition[] = [];
