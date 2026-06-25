@@ -20,7 +20,7 @@ import * as fs from 'fs';
 import { Integer, Real } from './mathutil';
 import { History } from './history';
 import { TKF92Params, tkf92ParamsFromState } from './tkf';
-import { StateSlot, serializeExtra, deserializeExtra } from './priors';
+import { StateSlot, ChainState, emptyExtraState, serializeExtra, deserializeExtra } from './priors';
 import { makeTargetLogLikelihoodComponents } from './mcmc';
 import type { PluggableFinalTarget } from './mcmc';
 import { GpuPolicy } from './gpu-policy';
@@ -112,6 +112,21 @@ export interface ReplicaMCMCAsyncConfig {
      *  either a single `Real[]` (legacy: same T for sub + indel) or
      *  `{ sub, indel }` separable form.  Both arrays start with 1. */
     temperatures: Real[] | { sub: Real[]; indel: Real[] };
+    /** F2.5b DP-7 — the THIRD (coupling) tempering axis (`\secref{tkfdp-tempering}`),
+     *  governing the cap-2 TKF-DP coupling factor f_coup = CRP prior + Σ Δ_coup.
+     *  Geometric in log temperature: rung `c` gets `T_coup = 2^{sCoup·c}` (0-based
+     *  `c`, so the cold rung c=0 is always T_coup = 1).  `sCoup = 0` (the DEFAULT)
+     *  DISABLES the axis (T_coup = 1 on every rung — the two-axis swap criterion,
+     *  bit-identical to pre-DP-7).  Enable only for a chain carrying the
+     *  `columnCRPCap2Prior` term whose pairing structure is mode-trapped under a
+     *  (T_sub, T_indel)-only ladder; the spec's recipe is `sCoup ∈ [0.5, 1.0]`
+     *  with N ≥ 4 rungs.  `ladderCoup` overrides the geometric form with an
+     *  explicit per-rung `T_coup[]` (length = N, first entry 1); mirrors the
+     *  `Real[]` `temperatures` form for the sub/indel axes. */
+    sCoup?: Real;
+    /** F2.5b DP-7 — explicit per-rung coupling temperatures (length = N, [0] = 1),
+     *  overriding the geometric `sCoup` form.  Mirrors a `Real[]` `temperatures`. */
+    ladderCoup?: number[];
     /** Iterations between swap attempts.  Should divide `numIterations`. */
     swapInterval: Integer;
     /** #175 — hands-free ESS auto-stop on the COLD (T=1) chain.  When set, the
@@ -416,7 +431,7 @@ function writeReplicaSnapshotAsync(
  *  order.  This is what makes the parallel path bit-identical to serial. */
 function buildRungSubConfig(
     config: ReplicaMCMCAsyncConfig,
-    Tsub: Real[], Tind: Real[],
+    Tsub: Real[], Tind: Real[], Tcoup: Real[],
     c: number, totalIterDone: number, block: number,
     /** #71 — per-rung overrides for auto-adjusting move weights.  When
      *  `adaptMoveWeights` is on, the block runs with the rung's CURRENT weights
@@ -436,6 +451,8 @@ function buildRungSubConfig(
         temperature: undefined,
         temperatureSub: Tsub[c],
         temperatureIndel: Tind[c],
+        // DP-7: the coupling axis (1 on every rung when the axis is disabled).
+        temperatureCoup: Tcoup[c],
     };
     return {
         seed: config.seed + c * 1_000_003 + totalIterDone * 31,
@@ -518,8 +535,21 @@ export async function runReplicaMCMC(
     }
     const N = Tsub.length;
     if (N < 1) throw new Error('runReplicaMCMC: temperatures must be non-empty');
-    if (Tsub[0] !== 1 || Tind[0] !== 1) {
-        throw new Error(`runReplicaMCMC: cold chain must have T_sub = T_indel = 1`);
+    // F2.5b DP-7: resolve the coupling-axis ladder.  `ladderCoup` (explicit) wins;
+    // else geometric `T_coup = 2^{sCoup·c}` (0-based c, so cold rung = 1); `sCoup`
+    // unset / 0 ⇒ all-1 (axis disabled, two-axis swap, bit-identical to pre-DP-7).
+    let Tcoup: Real[];
+    if (config.ladderCoup !== undefined) {
+        if (config.ladderCoup.length !== N) {
+            throw new Error(`runReplicaMCMC: ladderCoup length ${config.ladderCoup.length} must equal the ladder size ${N}`);
+        }
+        Tcoup = [...config.ladderCoup];
+    } else {
+        const sCoup = config.sCoup ?? 0;
+        Tcoup = Array.from({ length: N }, (_unused, c) => 2 ** (sCoup * c));
+    }
+    if (Tsub[0] !== 1 || Tind[0] !== 1 || Tcoup[0] !== 1) {
+        throw new Error(`runReplicaMCMC: cold chain must have T_sub = T_indel = T_coup = 1`);
     }
     if (config.swapInterval <= 0) {
         throw new Error(`runReplicaMCMC: swapInterval must be positive`);
@@ -588,17 +618,38 @@ export async function runReplicaMCMC(
     // any override the targetConfig is `undefined` ⇒ base TKF92, bit-identical to
     // the old `makeTKFLogLikelihoodComponents` path.  (The parallel path rejects
     // a finalTarget above, so this pluggable form is reached only when serial.)
-    const { targetConfig: swapTargetConfig } = buildTargetConfig(config.priorTerms, config.finalTarget);
+    const { terms: swapTerms, targetConfig: swapTargetConfig } = buildTargetConfig(config.priorTerms, config.finalTarget);
+    // F2.5b DP-7 (`\secref{tkfdp-tempering}`): the coupling factor f_coup has two
+    // halves — the DATA half Σ Δ_coup (the `'coupling-excess'` likelihood factor,
+    // returned as `logCoup` by the components) PLUS the CRP partition prior (the
+    // `'coup'`-axis contribution of a prior term's `logProbDecomposed`).  The swap
+    // criterion needs the UNTEMPERED f_coup per chain, so we add the CRP density on
+    // top of the components' `logCoup`.  Terms without a `'coup'` axis contribute 0,
+    // so for any non-TKF-DP ladder this is identically 0 (two-axis swap, unchanged).
+    const crpDensityCoupAxis = (history: History, extra: Map<string, StateSlot> | undefined): Real => {
+        if (swapTerms.length === 0) return 0;
+        const state: ChainState = { history, extra: extra ?? emptyExtraState() };
+        let s = 0;
+        for (const term of swapTerms) {
+            if (term.logProbDecomposed) s += term.logProbDecomposed(state).get('coup') ?? 0;
+        }
+        return s;
+    };
     // #160: the swap criterion scores each rung against its ACTUAL sampled state.
     // It is rebuilt per-rung per block from that rung's params (derived from its
     // resumed `extra`) and, when the target overrides a factor, its `extra` bound
     // for the override (`makeRungComponents`) — so an override that OWNS extra
     // state (and param-sampling generally) is scored correctly across the ladder.
     // Replaces the #157 guard (owned-state targets are now supported on serial).
+    // Returns the three UNTEMPERED swap factors {logIndel, logSub, fCoup} (DP-7).
     const makeRungComponents = (extra: Map<string, StateSlot> | undefined) => {
         const rp = extra ? tkf92ParamsFromState(extra, config.params) : config.params;
         const cfg = swapTargetConfig ? { ...swapTargetConfig, boundExtra: extra } : undefined;
-        return makeTargetLogLikelihoodComponents(rp, cfg);
+        const components = makeTargetLogLikelihoodComponents(rp, cfg);
+        return async (history: History): Promise<{ logIndel: Real; logSub: Real; fCoup: Real }> => {
+            const { logIndel, logSub, logCoup } = await components(history);
+            return { logIndel, logSub, fCoup: logCoup + crpDensityCoupAxis(history, extra) };
+        };
     };
 
     // #21: parallel rung execution.  rungConcurrency=1 (default) keeps the
@@ -617,6 +668,14 @@ export async function runReplicaMCMC(
             throw new Error(
                 'runReplicaMCMC: rungConcurrency > 1 requires `alphabet` '
                 + '(workers transport state via cigar encoding)');
+        }
+        // F2.5b DP-7: the coupling axis needs the serial swap criterion (the worker
+        // pool computes only {logIndel, logSub} in-worker and cannot evaluate the
+        // TKF-DP coupling factor), so reject an enabled coupling ladder here.
+        if (Tcoup.some((t) => t !== 1)) {
+            throw new Error(
+                'runReplicaMCMC: rungConcurrency > 1 does not support the coupling tempering axis '
+                + '(sCoup / ladderCoup) — run with rungConcurrency=1');
         }
         // Phase 1 (doc/plans/worker-term-serialization.md): parameter-sampling
         // prior terms ARE supported on the parallel path now — but the live terms
@@ -723,13 +782,16 @@ export async function runReplicaMCMC(
     while (totalIterDone < config.numIterations) {
         const block = Math.min(config.swapInterval, config.numIterations - totalIterDone);
 
-        // Run each chain `block` iters at its (T_sub, T_indel) pair, then read
-        // off each position's untempered (logIndel, logSub) for the swap test.
+        // Run each chain `block` iters at its (T_sub, T_indel, T_coup) triple, then
+        // read off each position's untempered (logIndel, logSub, fCoup) for the swap.
         const fInd: Real[] = new Array(N);
         const fSub: Real[] = new Array(N);
+        const fCoup: Real[] = new Array(N).fill(0);   // DP-7; 0 when the coupling axis is off / parallel
         if (pool) {
             // Parallel: workers own their state; outcomes are indexed by position
-            // and carry worker-computed untempered components.
+            // and carry worker-computed untempered components.  The coupling axis is
+            // serial-only (a TKF-DP term cannot cross the worker boundary), so fCoup
+            // stays 0 here — the parallel guard below rejects an enabled coupling axis.
             const outcomes = await pool.runBlock(totalIterDone, block);
             for (let c = 0; c < N; c++) {
                 appendResult(accumulated[c], outcomes[c].blockResult);
@@ -740,7 +802,7 @@ export async function runReplicaMCMC(
             const blockResults = await runRungBlocks(
                 N, 1, chainHistories,
                 (c) => buildRungSubConfig(
-                    config, Tsub, Tind, c, totalIterDone, block,
+                    config, Tsub, Tind, Tcoup, c, totalIterDone, block,
                     mwRungWeights[c], adaptMoveWeights, mwRungAdaptCount[c],
                     chainExtras[c]),   // #160: resume the rung's sampled state
             );
@@ -748,9 +810,10 @@ export async function runReplicaMCMC(
                 chainHistories[c] = blockResults[c].finalHistory;
                 chainExtras[c] = blockResults[c].finalExtra;   // #160: carry sampled state forward
                 appendResult(accumulated[c], blockResults[c]);
-                const { logIndel, logSub } = await makeRungComponents(chainExtras[c])(chainHistories[c]);
+                const { logIndel, logSub, fCoup: fc } = await makeRungComponents(chainExtras[c])(chainHistories[c]);
                 fInd[c] = logIndel;
                 fSub[c] = logSub;
+                fCoup[c] = fc;
                 // #71: carry this rung's adapted move-mix + gain-decay counter
                 // into its next block.  `moveWeightAdaptCount` only advances on a
                 // re-tune that actually fired (a dead, all-rejected block leaves
@@ -777,7 +840,12 @@ export async function runReplicaMCMC(
             for (let c = 0; c < N - 1; c++) {
                 const logHR_ind = (1 / Tind[c] - 1 / Tind[c + 1]) * (fInd[c + 1] - fInd[c]);
                 const logHR_sub = (1 / Tsub[c] - 1 / Tsub[c + 1]) * (fSub[c + 1] - fSub[c]);
-                const logHR = logHR_ind + logHR_sub;
+                // F2.5b DP-7: the third (additive) axis of the swap criterion
+                // (`\secref{tkfdp-tempering}` swap paragraph), using the untempered
+                // f_coup = Σ Δ_coup + CRP density.  Both Tcoup entries are 1 when the
+                // axis is disabled, so this term is identically 0 (two-axis swap).
+                const logHR_coup = (1 / Tcoup[c] - 1 / Tcoup[c + 1]) * (fCoup[c + 1] - fCoup[c]);
+                const logHR = logHR_ind + logHR_sub + logHR_coup;
                 swapStats[c].proposed += 1;
                 winProp[c] += 1;
                 if (Math.log(swapRng()) < logHR) {
@@ -789,6 +857,7 @@ export async function runReplicaMCMC(
                     }
                     [fInd[c], fInd[c + 1]] = [fInd[c + 1], fInd[c]];
                     [fSub[c], fSub[c + 1]] = [fSub[c + 1], fSub[c]];
+                    [fCoup[c], fCoup[c + 1]] = [fCoup[c + 1], fCoup[c]];
                     swapStats[c].accepted += 1;
                     winAcc[c] += 1;
                 }

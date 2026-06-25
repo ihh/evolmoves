@@ -237,7 +237,15 @@ export interface Operator {
      *  {@link MCMCResult.termOpAcceptanceCounts}.  When omitted (or
      *  `'mh'`), the operator follows the standard M-H accept path. */
     kind?: 'mh' | 'gibbs';
-    propose(state: ChainState, rng: RandomNumberGenerator): {
+    /** Propose a move.  `params` (F2.5b DP-7) carries the chain's live
+     *  {@link import('./tkf').TKF92Params} — including its tempering axes
+     *  (`temperatureSub` / `temperatureCoup`) — so a tempering-aware operator
+     *  (the cap-2 TKF-DP reassign Gibbs sweep, `\secref{tkfdp-tempering}`) can
+     *  exponent its conditional by the rung temperature.  The runner passes its
+     *  per-iteration `iterParams`; OPTIONAL so existing operators that ignore it
+     *  keep their two-argument signature (and a direct caller may omit it ⇒ the
+     *  operator treats every tempering axis as 1, the untempered cold-chain form). */
+    propose(state: ChainState, rng: RandomNumberGenerator, params?: import('./tkf').TKF92Params): {
         proposed: ChainState;
         logHR: Real;
     };

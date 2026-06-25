@@ -89,6 +89,15 @@ export type TKF92Params = {
      *  HMM transitions, and marginal-length probability.  Default 1.
      *  See type-doc above. */
     temperatureIndel?: Real;
+    /** F2.5b DP-7 — coupling-side temperature; the third replica-exchange axis
+     *  (`\secref{tkfdp-tempering}`).  Tempers the cap-2 TKF-DP coupling factor
+     *  `f_coup = log P_CRP(C|α_z) + Σ_pairs Δ_coup` (the CRP partition prior +
+     *  the data-driven coupling excess).  Default 1.  At `T_coup = 1` the
+     *  tempered target is IDENTICAL to the untempered TKF-DP target (the cold
+     *  chain).  Resolved via {@link getTempAxis}(p, 'coup'); a convenience
+     *  reader is {@link getTempCoup}.  Has NO effect on a chain without the
+     *  `columnCRPCap2Prior` term (no `'coupling-excess'` factor, no CRP density). */
+    temperatureCoup?: Real;
     /** Legacy "model-wide" temperature — equivalent to setting both
      *  `temperatureSub` and `temperatureIndel` to this value.  Lower
      *  precedence than the dedicated fields (an explicit
@@ -591,6 +600,7 @@ export function getTempAxis(
         temperatures?: Map<string, Real>;
         temperatureSub?: Real;
         temperatureIndel?: Real;
+        temperatureCoup?: Real;
         temperature?: Real;
     },
     axisName: string,
@@ -599,6 +609,10 @@ export function getTempAxis(
     if (fromMap !== undefined) return fromMap;
     if (axisName === 'sub') return p.temperatureSub ?? p.temperature ?? 1;
     if (axisName === 'indel') return p.temperatureIndel ?? p.temperature ?? 1;
+    // F2.5b DP-7: the coupling axis has NO model-wide `temperature` fallback —
+    // it is opt-in (TKF-DP-only) and defaults to 1 (untempered) unless set
+    // explicitly via `temperatureCoup` or the `temperatures` map.
+    if (axisName === 'coup') return p.temperatureCoup ?? 1;
     return 1;
 }
 
@@ -614,6 +628,14 @@ export function getTempSub(p: { temperatures?: Map<string, Real>; temperatureSub
  *  falls back to `temperature`, else 1. */
 export function getTempIndel(p: { temperatures?: Map<string, Real>; temperatureIndel?: Real; temperature?: Real }): Real {
     return getTempAxis(p, 'indel');
+}
+
+/** F2.5b DP-7 — resolves the effective coupling-side temperature (`\secref{tkfdp-tempering}`)
+ *  from a TKF92Params object: prefers `temperatures.get('coup')`, then
+ *  `temperatureCoup`, else 1.  Unlike sub/indel there is NO model-wide
+ *  `temperature` fallback (the axis is opt-in, TKF-DP-only). */
+export function getTempCoup(p: { temperatures?: Map<string, Real>; temperatureCoup?: Real }): Real {
+    return getTempAxis(p, 'coup');
 }
 
 /** Apply model-tempering `p -> p^(1/T)` to a 2D matrix of probabilities.

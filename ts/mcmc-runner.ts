@@ -26,7 +26,7 @@ import { GetTreeNodes, Node, parseBranch, makeBranchKey, BranchKey, Tree, degree
 import { sliceSample, sliceSampleMulti, SliceSheet } from './slice';
 import { ComposeSmideStatePaths } from './smide';
 import { MSA } from './msa';
-import { TKF92Params, TKF92_SLOT_SPECS, tkf92ParamsFromState } from './tkf';
+import { TKF92Params, TKF92_SLOT_SPECS, tkf92ParamsFromState, getTempAxis } from './tkf';
 import { branchLengthsStateSlot, validateTreeStateMode, validateCalibrationMandate, deriveBranchLengths,
     nodeTimesFromState, clockRatesFromState, rootFromState, nodeTimesStateSlot, clockRatesStateSlot } from './tree-state';
 import { timeValidEdges, TimeValidEdge } from './timetree/topology';
@@ -593,7 +593,7 @@ import { makePeeledLogSub } from './felsenstein';
 import { makeCarriedCLVScorer } from './carried-clv';
 import {
     LogTargetTerm, ChainState, StateSlot, Operator,
-    chainStateFromHistory, sumTermLogProbs, applyHistoryProposedHooks,
+    chainStateFromHistory, sumTermLogProbs, sumTermLogProbsTempered, applyHistoryProposedHooks,
     emptyExtraState, serializeExtra, deserializeExtra,
     validateCanonicalSlotOwnership, checkAllTermsValidHistory,
     collectLikelihoodFactorOverrides, validateLikelihoodOverrideOwnership,
@@ -2218,12 +2218,25 @@ export async function runMCMC(
         currentExtra.set('tree.branchLengths', branchLengthsStateSlot(initialHistory.branchLength));
     }
 
+    // F2.5b DP-7 (`\secref{tkfdp-tempering}`): the prior is summed through the
+    // separable-tempering helper so a term that exposes a tempered axis via
+    // `logProbDecomposed` (the cap-2 TKF-DP CRP density on the `'coup'` axis) is
+    // divided by that axis's temperature.  The lookup reads the chain's fixed
+    // tempering from `config.params` (a rung carries `temperatureCoup`); the
+    // `'default'` axis is always 1 (untempered), so for any chain whose terms
+    // omit `logProbDecomposed` — i.e. every chain except a tempered TKF-DP rung —
+    // this is BIT-IDENTICAL to the old `sumTermLogProbs` (each term contributes
+    // `logProb / 1`).  Likewise bit-identical at T_coup = 1 (the cold rung / single
+    // chain): the decomposed contributions are divided by 1 and re-summed in the
+    // same order as `logProb`.
+    const tempLookup = (axisName: string): Real => getTempAxis(config.params, axisName);
+    const sumPrior = (state: ChainState): Real => sumTermLogProbsTempered(terms, state, tempLookup);
     // priorLogProb reads `currentExtra` via closure — when the runner accepts
     // a topology move whose `onHistoryProposed` hook patched extra-state, the
     // assignment below propagates to subsequent prior evaluations naturally.
     const priorLogProb: (h: History) => Real = terms.length === 0
         ? () => 0
-        : (h: History) => sumTermLogProbs(terms, { history: h, extra: currentExtra });
+        : (h: History) => sumPrior({ history: h, extra: currentExtra });
 
     let current = initialHistory;
     let currentLL = await evalLL(current);
@@ -2621,8 +2634,13 @@ export async function runMCMC(
             }
             result.termOpAcceptanceCounts.get(opKey)!.proposed++;
 
+            // DP-7: pass the live `iterParams` (carrying the chain's
+            // `temperatureSub`/`temperatureCoup`) so a tempering-aware operator —
+            // the cap-2 TKF-DP reassign Gibbs sweep — can exponent its conditional
+            // by the rung's coupling temperature.  Operators that ignore the third
+            // arg (every other operator) are unaffected.
             const { proposed: proposedState, logHR: opLogHR } =
-                op.propose({ history: current, extra: currentExtra }, rng);
+                op.propose({ history: current, extra: currentExtra }, rng, iterParams);
             // Derive params from the PROPOSED extra so an op that changes
             // a canonical sampled-param slot (e.g. GTR exchangeabilities)
             // scores its proposal under the changed Q matrix.  Identity
@@ -2641,7 +2659,7 @@ export async function runMCMC(
                 : betaPower === 0
                     ? Promise.resolve(0)
                     : (async () => betaPower * await newLogLikelihood(proposedState.history))());
-            const newPrior = sumTermLogProbs(terms, proposedState);
+            const newPrior = sumPrior(proposedState);
             const logAccept = opLogHR + (newLL - currentLL) + (newPrior - currentPrior);
             // F5.5 framework extension E: Gibbs operators accept
             // deterministically — their `propose` returns a draw from

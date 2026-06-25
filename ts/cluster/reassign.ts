@@ -17,6 +17,21 @@
  * pPmarg(i,j) = pSmarg(i)+pSmarg(j) so W_pair(j) = pSmarg(i) and the ratio
  * single:each-pair = α_z : 1 — the bare CRP seating conditional, coupling off.
  *
+ * ## DP-7 three-axis tempering (`\secref{tkfdp-tempering}`)
+ *
+ * Under a rung temperature `(T_sub, T_coup)` (read from the live params at
+ * `propose` time; defaults 1/1 when none is passed) the weights exponent per the
+ * spec's reassignment paragraph (lines 6354–6373).  Writing
+ * Δ_coup(i,j) = pPmarg(i,j) − pSmarg(i) − pSmarg(j) (\eqref{eq:tkfdp-coupling-excess}):
+ *
+ *   log W_single  = (1/T_coup)·log α_z + (1/T_sub)·pSmarg(i)
+ *   log W_pair(j) = (1/T_sub)·pSmarg(i) + (1/T_coup)·Δ_coup(i,j)
+ *
+ * At T_sub = T_coup = 1 this is BIT-IDENTICAL to the untempered form above:
+ * log W_pair(j) = pSmarg(i) + (pPmarg(i,j) − pSmarg(i) − pSmarg(j)) = pPmarg(i,j) − pSmarg(j).
+ * As T_coup → ∞ the coupling pressure vanishes (W_pair → exp((1/T_sub)·pSmarg(i)),
+ * the singleton-Felsenstein-only weighting; α_z^{1/T_coup} → 1).
+ *
  * The sweep set = the flagged `cluster.toReassign` columns (new + orphaned, set by
  * the bookkeeping) ∪ a random subsample of the rest (`subsampleFraction`, default
  * 1% per the plan; the DB gate uses 1.0 = a full systematic-scan Gibbs sweep,
@@ -47,7 +62,7 @@ import { MSAColumn, ColumnNodes, ColumnResidues } from '../msa';
 import { BlockyRateMatrix } from '../submat';
 import { precomputeFelsensteinParams, ColumnLogProb, BranchExpCache } from '../felsenstein';
 import { ChainState, StateSlot, Operator } from '../priors';
-import { TKF92Params } from '../tkf';
+import { TKF92Params, getTempSub, getTempCoup } from '../tkf';
 import { PairLikelihoodCache, pottsHash } from './pair-marginal';
 import { buildPairRateMatrix, pairColumnLogProb } from '../felsenstein-paired';
 import { pairColumnLogProbWasm, pairWasmAvailable } from '../wasm/felsenstein-paired-wasm';
@@ -118,7 +133,12 @@ export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikeli
     constraints: { preserves: [] },
     kind: 'gibbs',
     weight: cfg.weight ?? 1,
-    propose: (state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } => {
+    propose: (state: ChainState, rng: RandomNumberGenerator, params?: TKF92Params): { proposed: ChainState; logHR: Real } => {
+      // DP-7: per-rung tempering of the coupling factor (`\secref{tkfdp-tempering}`).
+      // `params` carries the chain's `temperatureSub`/`temperatureCoup` (the runner
+      // passes its live `iterParams`; absent ⇒ T=1, the untempered cold-chain form).
+      const invTSub = params ? 1 / getTempSub(params) : 1;
+      const invTCoup = params ? 1 / getTempCoup(params) : 1;
       const H = (() => {
         const slot = state.extra.get('cluster.pottsMatrix')?.value as number[] | undefined;
         return slot ? slotToPotts(slot, k) : Array.from({ length: k }, () => new Array<number>(k).fill(0));
@@ -221,14 +241,27 @@ export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikeli
         if (cidI !== hI) { partition.set(partnerOf(cidI, hI), partnerOf(cidI, hI)); partition.set(hI, hI); }
 
         // Candidates: ⊥ (singleton) and each open singleton j of the same presence.
-        const logW: Real[] = [logAlphaZ + pS.get(colI)!];
+        // DP-7 tempering (`\secref{tkfdp-tempering}`): when T_sub = T_coup = 1 the
+        // arithmetic below is BIT-IDENTICAL to the untempered form (the `cold`
+        // branch is the literal pre-DP-7 expression); the `else` branch exponents
+        // the singleton-Felsenstein by 1/T_sub and the coupling excess Δ_coup by
+        // 1/T_coup (α_z by 1/T_coup), reducing to the cold branch at T=1.
+        const cold = invTSub === 1 && invTCoup === 1;
+        const pSi = pS.get(colI)!;
+        const logW: Real[] = [cold ? logAlphaZ + pSi : invTCoup * logAlphaZ + invTSub * pSi];
         const cand: (MSAColumn | null)[] = [null];
         for (const colJ of ctx.msa) {
           if (colJ === colI) continue;
           const hJ = ctx.colHash.get(colJ)!;
           if ((partition.get(hJ) ?? hJ) !== hJ) continue;          // j not an open singleton
           if (pres.get(colJ) !== pres.get(colI)) continue;          // identical-presence scope
-          logW.push(pPmargFast(colI, colJ) - pS.get(colJ)!);
+          const pSj = pS.get(colJ)!;
+          if (cold) {
+            logW.push(pPmargFast(colI, colJ) - pSj);
+          } else {
+            const deltaCoup = pPmargFast(colI, colJ) - pSi - pSj;   // Δ_coup(i,j)
+            logW.push(invTSub * pSi + invTCoup * deltaCoup);
+          }
           cand.push(colJ);
         }
 

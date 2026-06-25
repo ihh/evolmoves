@@ -36,7 +36,7 @@ import { LogTargetTerm, ChainState, StateSlot, LikelihoodFactorOverride } from '
 import { crpCap2LogDensity } from './cap2-crp';
 import {
   buildClusterContext, partitionSummaryFromSlot, clusterAwareSubstitutionLogL,
-  pottsToSlot, slotToPotts,
+  clusterFactorDecomposition, pottsToSlot, slotToPotts,
 } from './cluster-likelihood';
 import { reassignColumnsOperator, reassignBookkeeping } from './reassign';
 import { pottsSlideOperator, alphaZSliceOperator } from './cluster-moves';
@@ -117,11 +117,42 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
     (extra.get('cluster.alphaZ')?.value as number[] | undefined)?.[0] ?? alphaZ0;
 
   const overrides = new Map<string, LikelihoodFactorOverride>([
+    // f_sub + f_coupExcess = `Σ_singletons pSmarg + Σ_pairs pPmarg` (DP-2b).  Kept
+    // as the FULL coupling-aware value so a coevolving pair under non-zero H moves
+    // this factor; the separable tempering (DP-7) re-splits it via the
+    // 'coupling-excess' factor below (each tempered by its own axis).
     ['substitution-felsenstein', async (history, params, extra) => {
       const blocky = (params as TKF92Params).sub as BlockyRateMatrix;
       return clusterAwareSubstitutionLogL(history, readPartition(extra), blocky, readPotts(extra), undefined, pairCache);
     }],
+    // F2.5b DP-7: the data half of f_coup, `Σ_pairs Δ_coup` (\eqref{eq:tkfdp-fcoup}).
+    // makeTargetLogLikelihood applies the coupling CORRECTION `(1/T_coup − 1/T_sub)`
+    // to this (the 'substitution-felsenstein' value already carries it at 1/T_sub),
+    // and the replica swap reads it untempered as part of f_coup.  ≡ 0 at H ≡ 0.
+    ['coupling-excess', async (history, params, extra) => {
+      const blocky = (params as TKF92Params).sub as BlockyRateMatrix;
+      return clusterFactorDecomposition(history, readPartition(extra), blocky, readPotts(extra), undefined, pairCache).fCoupExcess;
+    }],
   ]);
+
+  // The CRP partition prior alone — the OTHER half of f_coup (\eqref{eq:tkfdp-fcoup}),
+  // the piece that is tempered by 1/T_coup.  Factored out so `logProb` (full prior,
+  // untempered surface for tests/single-chain), `logProbDecomposed` (the 'coup'-axis
+  // contribution), and the replica swap's f_coup assembly all agree on one definition.
+  const crpDensity = (state: ChainState): Real => {
+    const ctx = buildClusterContext(state.history);
+    return crpCap2LogDensity(partitionSummaryFromSlot(readPartition(state.extra), ctx), readAlphaZ(state.extra));
+  };
+  // The NON-coupling part of the term's prior: iid N(0, σ_H²) over the unique Potts
+  // entries + the optional Gamma(α_z) prior.  This is `p(H, α_z)` in the spec and is
+  // NOT tempered (it sits on the 'default' axis).
+  const pottsAlphaZPrior = (state: ChainState): Real => {
+    let lp = 0;
+    const slot = state.extra.get('cluster.pottsMatrix')?.value as number[] | undefined;
+    if (slot) for (const x of slot) lp += normalLogPdf(x, 0, sigmaH);
+    if (alphaZWeight > 0) lp += logGammaPdf(readAlphaZ(state.extra), alphaZShape, alphaZRate);
+    return lp;
+  };
 
   return {
     name: 'columnCRPCap2Prior',
@@ -131,19 +162,17 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
       { slotName: 'cluster.alphaZ', kind: 'RealArray' },
     ],
     requiredConstraints: {},
-    logProb: (state: ChainState): Real => {
-      const partition = readPartition(state.extra);
-      const alphaZ = readAlphaZ(state.extra);
-      // CRP cap-2 partition prior (needs the current column count M + pair count).
-      const ctx = buildClusterContext(state.history);
-      let lp = crpCap2LogDensity(partitionSummaryFromSlot(partition, ctx), alphaZ);
-      // iid N(0, σ_H²) over the unique Potts entries (the upper-tri slot packing).
-      const slot = state.extra.get('cluster.pottsMatrix')?.value as number[] | undefined;
-      if (slot) for (const x of slot) lp += normalLogPdf(x, 0, sigmaH);
-      // Gamma(shape, rate) prior on α_z (only meaningful when α_z is sampled).
-      if (alphaZWeight > 0) lp += logGammaPdf(alphaZ, alphaZShape, alphaZRate);
-      return lp;
-    },
+    logProb: (state: ChainState): Real => crpDensity(state) + pottsAlphaZPrior(state),
+    // F2.5b DP-7 (F5.5 extension B): the CRP partition prior is the tempered
+    // half of f_coup, so expose it on the 'coup' axis; the Potts/α_z prior
+    // p(H, α_z) is NOT tempered → the 'default' axis (T=1).  Their sum equals
+    // `logProb` exactly (the extension-B contract).  A separable-tempering runner
+    // path (`sumTermLogProbsTempered`) divides each axis by its temperature; at
+    // T_coup = 1 this is bit-identical to the scalar `logProb` (division by 1).
+    logProbDecomposed: (state: ChainState) => new Map<string, Real>([
+      ['coup', crpDensity(state)],
+      ['default', pottsAlphaZPrior(state)],
+    ]),
     operators: [
       reassignColumnsOperator(base, pairCache, { subsampleFraction: opts.reassignSubsample, weight: opts.reassignWeight }),
       pottsSlideOperator(opts.pottsSlideSigma ?? 0.3, opts.pottsSlideWeight ?? 1),
