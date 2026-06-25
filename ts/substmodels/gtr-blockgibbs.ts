@@ -20,25 +20,7 @@ import { holmesRubinEStepAuto } from '../wasm/holmes-rubin-wasm';
 import { HolmesRubinStats } from './holmes-rubin';
 import { History } from '../history';
 import { sampleDirichlet, logDirichletDensity } from './gtr';
-
-function sampleGamma(shape: number, rate: number, rng: () => number): number {
-  if (shape < 1) return sampleGamma(shape + 1, rate, rng) * Math.pow(rng(), 1 / shape);
-  const d = shape - 1 / 3, c = 1 / Math.sqrt(9 * d);
-  for (;;) {
-    let x: number, v: number;
-    do { const u1 = rng(), u2 = rng(); x = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2); v = 1 + c * x; } while (v <= 0);
-    v = v * v * v; const u = rng();
-    if (u < 1 - 0.0331 * x * x * x * x) return d * v / rate;
-    if (Math.log(u) < 0.5 * x * x + d * (1 - v + Math.log(v))) return d * v / rate;
-  }
-}
-function lgamma(z: number): number {
-  const g = 7, c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
-  if (z < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * z)) - lgamma(1 - z);
-  z -= 1; let x = c[0]; for (let i = 1; i < g + 2; i++) x += c[i] / (z + i); const t = z + g + 0.5;
-  return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(x);
-}
-const logGammaPdf = (x: number, sh: number, rt: number): number => sh * Math.log(rt) - lgamma(sh) + (sh - 1) * Math.log(x) - rt * x;
+import { sampleGamma, logGammaPdf, pickBlock, makeRefKeyedCache } from './block-gibbs';
 
 /** Upper-triangular (i<j lexicographic) exchangeability index ↔ (i,j), matching the slot order. */
 function exchPairs(A: number): [number, number][] { const P: [number, number][] = []; for (let i = 0; i < A; i++) for (let j = i + 1; j < A; j++) P.push([i, j]); return P; }
@@ -46,27 +28,18 @@ function exchPairs(A: number): [number, number][] { const P: [number, number][] 
 const NO_SLOT: Real[] = [];
 type EStepCache = (h: History, exKey: Real[], frKey: Real[], sub: any) => HolmesRubinStats;
 /**
- * Ref-keyed cache of the Holmes-Rubin E-step (the block move's dominant per-move
- * cost).  Keyed by the OBJECT IDENTITY of (history, exchangeabilities array,
- * frequencies array) — all three are replaced (never mutated in place) on any
- * accepted move, so a hit means the E-step inputs are byte-identical and the
- * memoised stats are exact.  Keeping the last few entries lets BOTH the current
- * and the just-proposed state's E-step survive into the next `propose()`: a run
- * of param-only moves then pays ~1 fresh E-step/move (the proposed one) instead
- * of 2, since the current-state E-step is a hit whether the prior move was
- * accepted (current == prior proposed) or rejected (current == prior current).
- * A history-changing move (alignment/tree) replaces `history` → correct miss.
- * Byte-identical to calling the E-step directly; the operators stay DB-exact.
+ * The block move's dominant per-move cost is the Holmes–Rubin E-step; memoise it
+ * by the OBJECT IDENTITY of (history, exchangeabilities array, frequencies array)
+ * — all three replaced (never mutated in place) on any accepted move, so a hit
+ * means the E-step inputs are byte-identical and the cached stats exact.  Keeping
+ * a few entries lets BOTH the current and just-proposed state survive into the
+ * next `propose()`, so a run of param-only moves pays ~1 fresh E-step/move.
+ * Byte-identical to calling the E-step directly (the {@link makeRefKeyedCache}
+ * facility primitive); the operators stay DB-exact.
  */
-function makeEStepCache(maxEntries = 4): EStepCache {
-  const entries: Array<{ h: History; ex: Real[]; fr: Real[]; stats: HolmesRubinStats }> = [];
-  return (h, ex, fr, sub) => {
-    for (const e of entries) if (e.h === h && e.ex === ex && e.fr === fr) return e.stats;
-    const stats = holmesRubinEStepAuto(h, sub);
-    entries.unshift({ h, ex, fr, stats });
-    if (entries.length > maxEntries) entries.pop();
-    return stats;
-  };
+function makeEStepCache(): EStepCache {
+  const cache = makeRefKeyedCache<HolmesRubinStats>();
+  return (h, ex, fr, sub) => cache([h, ex, fr], () => holmesRubinEStepAuto(h, sub));
 }
 
 export interface GtrBlockGibbsOpts {
@@ -114,9 +87,7 @@ class ExchBlockOperator implements Operator {
     const pi = subCur.getEqmProbs() as Real[];
     const stats = this.eStep(state.history, exKey, frKey, subCur);
     // pick K distinct pairs
-    const idx = [...this.PAIRS.keys()];
-    for (let s = 0; s < this.K; s++) { const r = s + Math.floor(rng() * (idx.length - s)); [idx[s], idx[r]] = [idx[r], idx[s]]; }
-    const blk = idx.slice(0, this.K);
+    const blk = pickBlock(this.PAIRS.length, this.K, rng);
     const exchNew = exch.slice();
     for (const e of blk) { const [sh, rt] = this.cond(e, stats, pi); exchNew[e] = sampleGamma(sh, rt, rng); }
     const patched = new Map(state.extra);
@@ -195,8 +166,7 @@ class FreqBlockOperator implements Operator {
     const subCur = tkf92ParamsFromState(state.extra, this.base).sub as any;
     const stCur = this.eStep(state.history, exKey, frSlot.value as Real[], subCur);
     // pick K distinct frequency components (partial Fisher-Yates)
-    const idx = [...Array(this.A).keys()]; for (let s = 0; s < this.K; s++) { const r = s + Math.floor(rng() * (this.A - s)); [idx[s], idx[r]] = [idx[r], idx[s]]; }
-    const B = idx.slice(0, this.K);
+    const B = pickBlock(this.A, this.K, rng);
     const sMass = B.reduce((a, x) => a + piCur[x], 0);
     const qCur = B.map(x => piCur[x] / sMass);
     const aF = this.blockAlpha(this.alphaVec(stCur, subCur.getMatrix(), piCur), B);
