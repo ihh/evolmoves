@@ -1047,9 +1047,9 @@ export function makeTargetLogLikelihood(
     // we apply the CORRECTION (1/T_coup − 1/T_sub)·Σ Δ_coup so the net is
     // f_sub/T_sub + Σ Δ_coup/T_coup (`\secref{tkfdp-tempering}`).  At T_coup = T_sub
     // (and in particular T_coup = 1 = T_sub, the cold chain) the correction is 0,
-    // so this is bit-identical to the pre-DP-7 path.  The CRP partition prior — the
-    // other half of f_coup — is tempered in the prior path (the term's
-    // logProbDecomposed under the 'coup' axis), not here.
+    // so this is bit-identical to the pre-DP-7 path.  The CRP partition prior is
+    // UNTEMPERED (Amendment 3): it sits on the prior path's 'default' axis (T=1) and
+    // is NOT part of f_coup, so neither here nor there is anything about it tempered.
     const coupOverride = factorOverrides?.get('coupling-excess');
     const subOverride = factorOverrides?.get('substitution-felsenstein');
     if (subOverride !== undefined || coupOverride !== undefined) {
@@ -1216,12 +1216,13 @@ export function makeTKFLogLikelihoodComponents(
  * **F2.5b DP-7 (`\secref{tkfdp-tempering}`) — the THIRD component `logCoup`.**  The
  * cap-2 TKF-DP target separates the substitution-side override into f_sub (the
  * partition-independent class-marginal singleton-Felsenstein, \eqref{eq:tkfdp-fsub})
- * plus the data half of f_coup, the coupling excess Σ Δ_coup (\eqref{eq:tkfdp-fcoup}).
- * A `'coupling-excess'` override returns Σ Δ_coup; when present this function reports
+ * plus the coupling factor f_coup = Σ Δ_coup, the data-driven coupling excess
+ * (\eqref{eq:tkfdp-fcoup}).  A `'coupling-excess'` override returns Σ Δ_coup; when
+ * present this function reports
  *   - `logSub  = subOverride − coupExcess`  (= f_sub, the production substitution factor), and
- *   - `logCoup = coupExcess`                (= Σ Δ_coup, the DATA half of f_coup).
- * The CRP partition prior — the OTHER half of f_coup — is NOT a likelihood factor
- * and is added by the swap criterion from the term's `logProbDecomposed('coup')`.
+ *   - `logCoup = coupExcess`                (= f_coup = Σ Δ_coup).
+ * The CRP partition prior is NOT part of f_coup — Amendment 3 leaves it UNTEMPERED
+ * (the term's `logProb`, on the swap's `'default'` axis), so it cancels from the swap.
  * Absent a coupling-excess override (base TKF92, MixFrag, HR, …) `logCoup = 0` and
  * `logSub` is the override/base value unchanged — bit-identical to the pre-DP-7 path.
  *
@@ -1265,7 +1266,8 @@ export function makeTargetLogLikelihoodComponents(
         logSub += ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, prefels, rootNode);
     }
     // DP-7: peel the coupling excess out of `logSub` so it reports f_sub, and return
-    // it separately as `logCoup` (the data half of f_coup; the swap adds the CRP prior).
+    // it separately as `logCoup` (= f_coup = Σ Δ_coup; Amendment 3: the CRP partition
+    // prior is untempered and is NOT part of f_coup).
     let logCoup = 0;
     if (coupOverride !== undefined) {
       logCoup = await coupOverride(history, untempered, extraArg);

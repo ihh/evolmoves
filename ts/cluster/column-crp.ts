@@ -125,20 +125,21 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
       const blocky = (params as TKF92Params).sub as BlockyRateMatrix;
       return clusterAwareSubstitutionLogL(history, readPartition(extra), blocky, readPotts(extra), undefined, pairCache);
     }],
-    // F2.5b DP-7: the data half of f_coup, `Σ_pairs Δ_coup` (\eqref{eq:tkfdp-fcoup}).
+    // F2.5b DP-7: the coupling factor f_coup = `Σ_pairs Δ_coup` (\eqref{eq:tkfdp-fcoup}).
     // makeTargetLogLikelihood applies the coupling CORRECTION `(1/T_coup − 1/T_sub)`
     // to this (the 'substitution-felsenstein' value already carries it at 1/T_sub),
-    // and the replica swap reads it untempered as part of f_coup.  ≡ 0 at H ≡ 0.
+    // and the replica swap reads it untempered as f_coup.  ≡ 0 at H ≡ 0.
     ['coupling-excess', async (history, params, extra) => {
       const blocky = (params as TKF92Params).sub as BlockyRateMatrix;
       return clusterFactorDecomposition(history, readPartition(extra), blocky, readPotts(extra), undefined, pairCache).fCoupExcess;
     }],
   ]);
 
-  // The CRP partition prior alone — the OTHER half of f_coup (\eqref{eq:tkfdp-fcoup}),
-  // the piece that is tempered by 1/T_coup.  Factored out so `logProb` (full prior,
-  // untempered surface for tests/single-chain), `logProbDecomposed` (the 'coup'-axis
-  // contribution), and the replica swap's f_coup assembly all agree on one definition.
+  // The CRP partition prior.  Amendment 3 (`\secref{tkfdp-tempering}`) leaves it
+  // UNTEMPERED — it is NOT part of f_coup (only Σ Δ_coup carries T_coup) — so it sits
+  // on the `'default'` axis in `logProbDecomposed` and contributes 0 to the replica
+  // swap's f_coup.  Factored out so `logProb` (full prior) and `logProbDecomposed`
+  // agree on one definition.
   const crpDensity = (state: ChainState): Real => {
     const ctx = buildClusterContext(state.history);
     return crpCap2LogDensity(partitionSummaryFromSlot(readPartition(state.extra), ctx), readAlphaZ(state.extra));
@@ -163,15 +164,15 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
     ],
     requiredConstraints: {},
     logProb: (state: ChainState): Real => crpDensity(state) + pottsAlphaZPrior(state),
-    // F2.5b DP-7 (F5.5 extension B): the CRP partition prior is the tempered
-    // half of f_coup, so expose it on the 'coup' axis; the Potts/α_z prior
-    // p(H, α_z) is NOT tempered → the 'default' axis (T=1).  Their sum equals
-    // `logProb` exactly (the extension-B contract).  A separable-tempering runner
-    // path (`sumTermLogProbsTempered`) divides each axis by its temperature; at
-    // T_coup = 1 this is bit-identical to the scalar `logProb` (division by 1).
+    // F2.5b DP-7 (F5.5 extension B): T_coup tempers ONLY the data-driven
+    // coupling-excess Σ Δ_coup (carried by the `'coupling-excess'` likelihood-factor
+    // override, NOT this prior).  The CRP partition prior and the Potts/α_z prior are
+    // BOTH untempered (`\secref{tkfdp-tempering}`, Amendment 3) → the `'default'` axis
+    // (T=1); the `'coup'` axis carries nothing from this term's `logProb`.  The sum
+    // equals `logProb` exactly (the extension-B contract), so `sumTermLogProbsTempered`
+    // is bit-identical to the scalar `logProb` on any chain whose `'default'` T=1.
     logProbDecomposed: (state: ChainState) => new Map<string, Real>([
-      ['coup', crpDensity(state)],
-      ['default', pottsAlphaZPrior(state)],
+      ['default', crpDensity(state) + pottsAlphaZPrior(state)],
     ]),
     operators: [
       reassignColumnsOperator(base, pairCache, { subsampleFraction: opts.reassignSubsample, weight: opts.reassignWeight }),

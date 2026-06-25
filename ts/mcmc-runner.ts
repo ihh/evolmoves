@@ -2220,15 +2220,14 @@ export async function runMCMC(
 
     // F2.5b DP-7 (`\secref{tkfdp-tempering}`): the prior is summed through the
     // separable-tempering helper so a term that exposes a tempered axis via
-    // `logProbDecomposed` (the cap-2 TKF-DP CRP density on the `'coup'` axis) is
-    // divided by that axis's temperature.  The lookup reads the chain's fixed
-    // tempering from `config.params` (a rung carries `temperatureCoup`); the
-    // `'default'` axis is always 1 (untempered), so for any chain whose terms
-    // omit `logProbDecomposed` — i.e. every chain except a tempered TKF-DP rung —
-    // this is BIT-IDENTICAL to the old `sumTermLogProbs` (each term contributes
-    // `logProb / 1`).  Likewise bit-identical at T_coup = 1 (the cold rung / single
-    // chain): the decomposed contributions are divided by 1 and re-summed in the
-    // same order as `logProb`.
+    // `logProbDecomposed` is divided by that axis's temperature.  Post-Amendment-3
+    // the cap-2 TKF-DP term is UNTEMPERED — its CRP + Potts/α_z prior sits entirely
+    // on the `'default'` axis (T=1) — so this is BIT-IDENTICAL to the untempered
+    // `sumTermLogProbs` on EVERY chain, including a tempered TKF-DP rung; the coupling
+    // tempering acts on the LIKELIHOOD side (the `'coupling-excess'` correction in
+    // `makeTargetLogLikelihood`), not on the prior.  The helper stays general so a
+    // future tempered-prior term would be divided by its axis temperature here.  The
+    // lookup reads the chain's fixed tempering from `config.params`.
     const tempLookup = (axisName: string): Real => getTempAxis(config.params, axisName);
     const sumPrior = (state: ChainState): Real => sumTermLogProbsTempered(terms, state, tempLookup);
     // priorLogProb reads `currentExtra` via closure — when the runner accepts
