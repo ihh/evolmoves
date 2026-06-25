@@ -29,7 +29,7 @@ import { tabulatedLikelihoodApproximator, TabulatedLikelihoodOpts } from './subs
 import { constantCoalescentTerm, constantCoalescentTermFixedNe } from './timetree/coalescent';
 import { strictClockTerm, uclnClockTerm } from './timetree/clocks';
 import { timeTreeMovesTerm, timeTreeRateMovesTerm } from './timetree/moves';
-import { mixfragIndelTarget, MixfragIndelOpts } from './substmodels/mixfrag';
+import { mixfragIndelTarget, MixfragIndelOpts, mixfragSamplingTarget, MixfragSampleOpts } from './substmodels/mixfrag';
 
 /**
  * Plain-data, structured-clone-safe description of a `LogTargetTerm`.  One variant
@@ -47,6 +47,7 @@ export type LogTargetTermSpec =
   | { type: 'gtrBlockGibbs'; opts: GtrBlockGibbsOpts }
   | { type: 'indelRates'; opts: IndelRatesPriorOpts }
   | { type: 'mixfrag'; opts: MixfragIndelOpts }
+  | { type: 'mixfragSampling'; opts: MixfragSampleOpts }
   | { type: 'gammaIidRateMixture'; opts: GammaIidRateMixtureOpts }
   | { type: 'invariableSites'; opts: InvariableSitesPriorOpts }
   | { type: 'exponentialBranchLength'; rate: number }
@@ -89,6 +90,7 @@ const TERM_BUILDERS = {
   },
   indelRates: (spec) => indelRatesPrior(spec.opts),
   mixfrag: (spec) => mixfragIndelTarget(spec.opts),
+  mixfragSampling: (spec) => mixfragSamplingTarget(spec.opts),
   gammaIidRateMixture: (spec) => gammaIidRateMixture(spec.opts),
   invariableSites: (spec) => invariableSitesPrior(spec.opts),
   exponentialBranchLength: (spec) => exponentialBranchLengthPrior(spec.rate),

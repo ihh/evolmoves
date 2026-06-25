@@ -665,6 +665,31 @@ async function executeMcmcRun(opts: any): Promise<void> {
             }
             if (!quiet) process.stderr.write(`Registered MixFrag indel target (F=${mixture.exts.length}, ${src}); λ,μ from model, proposals stay TKF92.\n`);
         }
+        if (opts.sampleMixfrag) {
+            if (opts.mixfrag) {
+                process.stderr.write('Error: use either --mixfrag (fixed mixture) or --sample-mixfrag (resampled), not both\n');
+                process.exit(1);
+            }
+            const { MIXFRAG_F2_PFAM } = await import('../substmodels/mixfrag');
+            let mixture = MIXFRAG_F2_PFAM;
+            let src = 'bundled trained F=2 Pfam';
+            if (typeof opts.sampleMixfrag === 'string') {
+                const raw = JSON.parse(fs.readFileSync(opts.sampleMixfrag, 'utf-8'));
+                if (!Array.isArray(raw.exts) || !Array.isArray(raw.weights)) {
+                    process.stderr.write(`Error: --sample-mixfrag file ${opts.sampleMixfrag} must contain numeric "exts" and "weights" arrays\n`);
+                    process.exit(1);
+                }
+                mixture = { exts: raw.exts.map(Number), weights: raw.weights.map(Number) };
+                src = opts.sampleMixfrag;
+            }
+            try {
+                pushTerm({ type: 'mixfragSampling', opts: { mixture } });
+            } catch (e) {
+                process.stderr.write(`Error: invalid MixFrag mixture: ${(e as Error).message}\n`);
+                process.exit(1);
+            }
+            if (!quiet) process.stderr.write(`Registered MixFrag mixture SAMPLING (F=${mixture.exts.length}, start ${src}); resampling {r_f,w_f}, λ,μ from model, proposals stay TKF92.\n`);
+        }
         // Announce any plugin-imposed move-weight overrides on already-registered
         // moves (e.g. MixFrag zeroing the inert indel-r move under --sample-indel).
         {
