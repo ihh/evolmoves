@@ -19,7 +19,7 @@ import { Alphabet, indexOfResidue } from '../sequence';
 import { History, parseStockholm, historyToStockholm, isValidHistory, suppressDegree2Nodes } from '../history';
 import { extendedObservedAlphabet, decodeResidue, InputTolerance, ExtendedAlphabet } from '../iupac';
 import { TKF92Params, TKF92IndelParams, tkf92ParamsFromState } from '../tkf';
-import { DenseRateMatrix, denseRateMatrixFromJSON, blockyRateMatrixFromJSON } from '../submat';
+import { DenseRateMatrix, BlockyRateMatrix, denseRateMatrixFromJSON, blockyRateMatrixFromJSON } from '../submat';
 import { MCMCMoveWeights } from '../mcmc-runner';
 import { runMCMC, MCMCConfig, buildTargetConfig } from '../mcmc-runner';
 import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../replica-mcmc';
@@ -689,6 +689,31 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 process.exit(1);
             }
             if (!quiet) process.stderr.write(`Registered MixFrag mixture SAMPLING (F=${mixture.exts.length}, start ${src}); resampling {r_f,w_f}, λ,μ from model, proposals stay TKF92.\n`);
+        }
+        if (opts.sampleCmixture) {
+            // Site-class substitution mixture sampling = the data-informed
+            // Holmes-Rubin block-Gibbs moves of \secref{subparamgibbsmix}: mixing
+            // weights, per-class profiles, shared exchangeabilities.  Requires a
+            // profile-mixture (BlockyRateMatrix) model; SEED from it (mixtureParamsFromRateMatrix).
+            if (opts.gtr || opts.gamma || opts.invariable) {
+                process.stderr.write('Error: --sample-cmixture (site-class mixture) is mutually exclusive with --gtr / --gamma / --invariable (distinct substitution sub-models)\n');
+                process.exit(1);
+            }
+            if (!(params.sub instanceof BlockyRateMatrix)) {
+                process.stderr.write('Error: --sample-cmixture requires a profile-mixture substitution model (e.g. -m lg-c10.json); the loaded model is not a class mixture\n');
+                process.exit(1);
+            }
+            const { mixtureParamsFromRateMatrix } = await import('../substmodels/cmixture');
+            const exchW = parseFloat(opts.weightCmixtureExch);
+            const cmixOpts = {
+                init: mixtureParamsFromRateMatrix(params.sub),
+                weightWeights: parseFloat(opts.weightCmixtureWeights),
+                weightProfiles: parseFloat(opts.weightCmixtureProfiles),
+                weightExch: exchW,
+                normalize: opts.cmixtureNormalize !== false,
+            };
+            pushTerm({ type: 'cMixtureBlockGibbs', opts: cmixOpts });
+            if (!quiet) process.stderr.write(`Registered C-mixture substitution sampling (Holmes-Rubin block-Gibbs \\secref{subparamgibbsmix}; ${params.sub.getNumClasses()} classes seeded from model, weights weight ${opts.weightCmixtureWeights}, profiles weight ${opts.weightCmixtureProfiles}, exch weight ${exchW}${exchW > 0 ? '' : ' (exch fixed)'}${opts.cmixtureNormalize !== false ? ', unit-rate normalized' : ', UN-normalized (--no-cmixture-normalize)'}).\n`);
         }
         // Announce any plugin-imposed move-weight overrides on already-registered
         // moves (e.g. MixFrag zeroing the inert indel-r move under --sample-indel).

@@ -22,6 +22,7 @@
 import { LogTargetTerm, exponentialBranchLengthPrior } from './priors';
 import { TKF92Params } from './tkf';
 import { gtrBlockGibbsPrior, GtrBlockGibbsOpts } from './substmodels/gtr-blockgibbs';
+import { cMixtureBlockGibbsPrior, CMixtureBlockGibbsOpts } from './substmodels/cmixture';
 import { indelRatesPrior, IndelRatesPriorOpts } from './substmodels/indel-rates';
 import { gammaIidRateMixture, GammaIidRateMixtureOpts } from './substmodels/gamma';
 import { invariableSitesPrior, InvariableSitesPriorOpts } from './substmodels/invariable';
@@ -45,6 +46,7 @@ import { mixfragIndelTarget, MixfragIndelOpts, mixfragSamplingTarget, MixfragSam
  */
 export type LogTargetTermSpec =
   | { type: 'gtrBlockGibbs'; opts: GtrBlockGibbsOpts }
+  | { type: 'cMixtureBlockGibbs'; opts: CMixtureBlockGibbsOpts }
   | { type: 'indelRates'; opts: IndelRatesPriorOpts }
   | { type: 'mixfrag'; opts: MixfragIndelOpts }
   | { type: 'mixfragSampling'; opts: MixfragSampleOpts }
@@ -87,6 +89,12 @@ const TERM_BUILDERS = {
       throw new Error('buildTerm: the gtrBlockGibbs term requires ctx.base (the model params)');
     }
     return gtrBlockGibbsPrior(ctx.base, spec.opts);
+  },
+  cMixtureBlockGibbs: (spec, ctx) => {
+    if (!ctx.base) {
+      throw new Error('buildTerm: the cMixtureBlockGibbs term requires ctx.base (the model params)');
+    }
+    return cMixtureBlockGibbsPrior(ctx.base, spec.opts);
   },
   indelRates: (spec) => indelRatesPrior(spec.opts),
   mixfrag: (spec) => mixfragIndelTarget(spec.opts),
