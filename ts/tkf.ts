@@ -91,12 +91,13 @@ export type TKF92Params = {
     temperatureIndel?: Real;
     /** F2.5b DP-7 — coupling-side temperature; the third replica-exchange axis
      *  (`\secref{tkfdp-tempering}`).  Tempers the cap-2 TKF-DP coupling factor
-     *  `f_coup = log P_CRP(C|α_z) + Σ_pairs Δ_coup` (the CRP partition prior +
-     *  the data-driven coupling excess).  Default 1.  At `T_coup = 1` the
-     *  tempered target is IDENTICAL to the untempered TKF-DP target (the cold
-     *  chain).  Resolved via {@link getTempAxis}(p, 'coup'); a convenience
-     *  reader is {@link getTempCoup}.  Has NO effect on a chain without the
-     *  `columnCRPCap2Prior` term (no `'coupling-excess'` factor, no CRP density). */
+     *  `f_coup = Σ_pairs Δ_coup`, the data-driven coupling excess ALONE
+     *  (Amendment 3: the CRP partition prior is UNTEMPERED, not part of f_coup).
+     *  Default 1.  At `T_coup = 1` the tempered target is IDENTICAL to the
+     *  untempered TKF-DP target (the cold chain).  Resolved via
+     *  {@link getTempAxis}(p, 'coup'); a convenience reader is {@link getTempCoup}.
+     *  Has NO effect on a chain without the `columnCRPCap2Prior` term (no
+     *  `'coupling-excess'` factor). */
     temperatureCoup?: Real;
     /** Legacy "model-wide" temperature — equivalent to setting both
      *  `temperatureSub` and `temperatureIndel` to this value.  Lower

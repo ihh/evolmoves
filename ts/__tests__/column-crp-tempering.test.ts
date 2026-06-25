@@ -9,7 +9,8 @@
  *      (exactly), with `fCoupExcess = Σ_pairs Δ_coup` and `Δ_coup ≡ 0` at H ≡ 0.
  *   3. The components seam: with the cluster term active,
  *      `makeTargetLogLikelihoodComponents` reports `logSub = fSub` and
- *      `logCoup = fCoupExcess` (the data half of f_coup).
+ *      `logCoup = fCoupExcess` (= f_coup = Σ Δ_coup; Amendment 3: the CRP prior is
+ *      untempered, NOT part of f_coup).
  *   4. The coupling tempering in `makeTargetLogLikelihood`: changing only T_coup
  *      shifts the target by exactly `fCoupExcess·(1/T_coup − 1/T_sub)`, independent
  *      of T_sub.  At T_coup = 1 the change is 0 ⇒ the cold-chain target is IDENTICAL.

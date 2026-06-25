@@ -113,7 +113,8 @@ export interface ReplicaMCMCAsyncConfig {
      *  `{ sub, indel }` separable form.  Both arrays start with 1. */
     temperatures: Real[] | { sub: Real[]; indel: Real[] };
     /** F2.5b DP-7 — the THIRD (coupling) tempering axis (`\secref{tkfdp-tempering}`),
-     *  governing the cap-2 TKF-DP coupling factor f_coup = CRP prior + Σ Δ_coup.
+     *  governing the cap-2 TKF-DP coupling factor f_coup = Σ Δ_coup (the data-driven
+     *  coupling excess alone; Amendment 3 leaves the CRP partition prior untempered).
      *  Geometric in log temperature: rung `c` gets `T_coup = 2^{sCoup·c}` (0-based
      *  `c`, so the cold rung c=0 is always T_coup = 1).  `sCoup = 0` (the DEFAULT)
      *  DISABLES the axis (T_coup = 1 on every rung — the two-axis swap criterion,
@@ -619,14 +620,18 @@ export async function runReplicaMCMC(
     // the old `makeTKFLogLikelihoodComponents` path.  (The parallel path rejects
     // a finalTarget above, so this pluggable form is reached only when serial.)
     const { terms: swapTerms, targetConfig: swapTargetConfig } = buildTargetConfig(config.priorTerms, config.finalTarget);
-    // F2.5b DP-7 (`\secref{tkfdp-tempering}`): the coupling factor f_coup has two
-    // halves — the DATA half Σ Δ_coup (the `'coupling-excess'` likelihood factor,
-    // returned as `logCoup` by the components) PLUS the CRP partition prior (the
-    // `'coup'`-axis contribution of a prior term's `logProbDecomposed`).  The swap
-    // criterion needs the UNTEMPERED f_coup per chain, so we add the CRP density on
-    // top of the components' `logCoup`.  Terms without a `'coup'` axis contribute 0,
-    // so for any non-TKF-DP ladder this is identically 0 (two-axis swap, unchanged).
-    const crpDensityCoupAxis = (history: History, extra: Map<string, StateSlot> | undefined): Real => {
+    // F2.5b DP-7 (`\secref{tkfdp-tempering}`, Amendment 3): the coupling factor
+    // f_coup tempered on the swap's third axis is the DATA coupling-excess Σ Δ_coup
+    // ALONE (the `'coupling-excess'` likelihood factor, returned as `logCoup` by the
+    // components).  The CRP partition prior is UNTEMPERED — Amendment 3 puts it on the
+    // `'default'` axis — so it does NOT enter f_coup and cancels from the swap (both
+    // rungs score it at T=1).  This helper sums any prior term's `'coup'`-axis
+    // `logProbDecomposed` contribution (the swap-side counterpart of the single-chain
+    // `sumTermLogProbsTempered` seam); it is identically 0 for TKF-DP and for any
+    // ladder with no tempered-prior term, so f_coup = logCoup in practice.  Kept
+    // general so a future tempered-prior term is picked up symmetrically here and in
+    // the single-chain tempered target.
+    const priorTermsCoupAxis = (history: History, extra: Map<string, StateSlot> | undefined): Real => {
         if (swapTerms.length === 0) return 0;
         const state: ChainState = { history, extra: extra ?? emptyExtraState() };
         let s = 0;
@@ -648,7 +653,7 @@ export async function runReplicaMCMC(
         const components = makeTargetLogLikelihoodComponents(rp, cfg);
         return async (history: History): Promise<{ logIndel: Real; logSub: Real; fCoup: Real }> => {
             const { logIndel, logSub, logCoup } = await components(history);
-            return { logIndel, logSub, fCoup: logCoup + crpDensityCoupAxis(history, extra) };
+            return { logIndel, logSub, fCoup: logCoup + priorTermsCoupAxis(history, extra) };
         };
     };
 
@@ -840,10 +845,12 @@ export async function runReplicaMCMC(
             for (let c = 0; c < N - 1; c++) {
                 const logHR_ind = (1 / Tind[c] - 1 / Tind[c + 1]) * (fInd[c + 1] - fInd[c]);
                 const logHR_sub = (1 / Tsub[c] - 1 / Tsub[c + 1]) * (fSub[c + 1] - fSub[c]);
-                // F2.5b DP-7: the third (additive) axis of the swap criterion
-                // (`\secref{tkfdp-tempering}` swap paragraph), using the untempered
-                // f_coup = Σ Δ_coup + CRP density.  Both Tcoup entries are 1 when the
-                // axis is disabled, so this term is identically 0 (two-axis swap).
+                // F2.5b DP-7 (Amendment 3): the third (additive) axis of the swap
+                // criterion (`\secref{tkfdp-tempering}` swap paragraph), using the
+                // untempered f_coup = Σ Δ_coup (the coupling-excess; the CRP partition
+                // prior is untempered on the `'default'` axis and cancels).  Both Tcoup
+                // entries are 1 when the axis is disabled, so this term is identically
+                // 0 (two-axis swap).
                 const logHR_coup = (1 / Tcoup[c] - 1 / Tcoup[c + 1]) * (fCoup[c + 1] - fCoup[c]);
                 const logHR = logHR_ind + logHR_sub + logHR_coup;
                 swapStats[c].proposed += 1;
