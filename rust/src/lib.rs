@@ -26,6 +26,7 @@
 
 pub mod envelope;
 pub mod felsenstein;
+pub mod felsenstein_paired;
 pub mod fsa;
 pub mod hmm;
 pub mod holmes_rubin;
