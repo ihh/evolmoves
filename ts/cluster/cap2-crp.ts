@@ -42,8 +42,12 @@ export function crpCap2LogDensity(summary: PartitionSummary, alphaZ: number): nu
   return logGamma(alphaZ) + summary.K * Math.log(alphaZ) - logGamma(alphaZ + summary.M);
 }
 
-/** Sequential standard-CRP seating of M items → table id per item (blocks any size). */
-function sampleFullCRPBlocks(M: number, alphaZ: number, rng: RandomNumberGenerator): number[] {
+/** Sequential standard-CRP seating of M items → table id per item (blocks any size).
+ *  Exported for the TKF-DP SBC truth-draw, which draws `(α_z, B)` JOINTLY from the
+ *  full CRP + Gamma and rejects the whole replicate when B is not cap-2 — i.e. truth
+ *  ~ (full model | cap-2), the cap-2-restricted chain's actual stationary (Model B:
+ *  the model is the full projective CRP, cap-2 is a sampler approximation). */
+export function sampleFullCRPBlocks(M: number, alphaZ: number, rng: RandomNumberGenerator): number[] {
   const blockId = new Array<number>(M);
   const sizes: number[] = [];
   for (let i = 0; i < M; i++) {

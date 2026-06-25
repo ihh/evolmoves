@@ -119,6 +119,7 @@ documented at the top of the file. **PASS** means the assertion holds.
 | File | Status | What it checks |
 |---|---|---|
 | `_stat_sbc.test.ts` | PASS | R=30 synthetic problems drawn from prior, 2k iter / chain. Ranks of truth-value in posterior pool to uniform under exact sampling (Talts et al. 2018); chi-squared on K=5 binned ranks with α=0.005. AlignSubtree only (topology + brlens fixed). |
+| `_stat_tkfdp_sbc.test.ts` | PASS (2026-06-25) | **DP-4b TKF-DP** gold joint SBC: the cap-2 fixed-alignment sampler (reassign + pottsSlide + alphaZSlice) recovers the joint (partition B, Potts H, concentration α_z) under its own prior. R=80, k=2/C=2/M=6, χ² on K=6 binned ranks vs χ²₅(0.995)=16.75 for α_z, H00, H01, P=#pairs.  Includes a **TKF-DP forward simulator** (draw priors → simulate singleton/pair CTMCs down the tree; self-check leaf marginal≈stationary).  **MODEL (decided w/ IHH):** the partition prior is the FULL projective CRP + Gamma; cap-2 is a SAMPLER approximation, so the chain's stationary is the full model CONDITIONED on {B cap-2} — and the truth-draw conditions by JOINT rejection on the full CRP (renormalising cap-2 *into* the model would be non-projective, losing de Finetti + size-K generality).  This run **caught a real issue** the self-consistent DP-4a α_z grid missed (the α_z truth-draw must hit the chain's actual cap-2-tilted marginal).  Shell-out `ts/experiments/stat-tkfdp-sbc.ts` (~15 min); fast mechanics in `column-crp-moves.test.ts`. |
 
 ### Mixed-move DB diagnostics (interaction)
 
