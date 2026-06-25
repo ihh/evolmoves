@@ -9,6 +9,7 @@ import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { TKF92Params } from '../tkf';
 import { historyToCigarTree } from '../cigartree';
+import { Operator, LogTargetTerm, OperatorAdaptArgs, ChainState } from '../priors';
 import { seededRNG } from '../rng';
 import stringify from 'fast-json-stable-stringify';
 
@@ -627,5 +628,45 @@ describe('#71-mixed: mixed-objective adaptive move weighting', () => {
         const result = await runMCMC(makeTestHistory(), config);
         expect(result.finalMoveWeights).toBeDefined();
         expect(result.finalMoveWeights!.size).toBeGreaterThan(0);
+    });
+});
+
+describe('runMCMC operator adaptation hook (F5.5 Extension F)', () => {
+    // Regression: the runner used to extract `const adaptFn = op.adapt` and call it
+    // detached, dropping `this`.  Every adaptive operator stores its step size on the
+    // instance (`this.sigma`: pottsSlide / gtr / cmixture / mixfrag / indel-rates), so
+    // a detached call threw a TypeError the first time adaptation fired.  The runner
+    // must invoke `op.adapt(...)` as a METHOD (mirroring `op.propose(...)`), keeping
+    // `this` bound to the operator.  This was dormant for the existing ops (no green
+    // test drove their adapt loop) and surfaced via the TKF-DP Potts slide end-to-end.
+    it('calls operator.adapt as a method during burn-in (this stays bound)', async () => {
+        // A minimal adaptive op whose adapt mutates instance state ONLY through `this`,
+        // exactly the shape that broke under the detached call.
+        class AdaptiveProbe implements Operator {
+            readonly name = 'probe.adaptive';
+            readonly constraints = { preserves: [] };
+            readonly weight = 50;   // dominate selection so the adapt window has proposals
+            sigma = 1;
+            adaptCalls = 0;
+            propose(state: ChainState): { proposed: ChainState; logHR: number } {
+                return { proposed: { history: state.history, extra: new Map(state.extra) }, logHR: 0 };
+            }
+            adapt(_a: OperatorAdaptArgs): void { this.adaptCalls++; this.sigma *= 1.01; }
+        }
+        const probe = new AdaptiveProbe();
+        const term: LogTargetTerm = {
+            name: 'probeTerm', stateSchema: [], requiredConstraints: {},
+            logProb: () => 0, operators: [probe], sampleInitial: () => new Map(),
+        };
+        // burnIn spans the first ADAPT_INTERVAL_ITERS=100 boundary (iter 99) so adapt fires.
+        const config = makeConfig({
+            numIterations: 120, burnIn: 110, thinning: 1, priorTerms: [term],
+            moveWeights: { alignSubtree: 0, pruneGraftAlign: 0, pruneGraft: 0, treeScale: 0, branchSlide: 0 },
+        });
+        // The old detached call would throw a TypeError here ("Cannot read properties of
+        // undefined (reading 'sigma')"); the method call resolves cleanly.
+        await expect(runMCMC(makeTestHistory(), config)).resolves.toBeDefined();
+        expect(probe.adaptCalls).toBeGreaterThan(0);   // adaptation actually fired
+        expect(probe.sigma).toBeGreaterThan(1);        // and mutated instance state via `this`
     });
 });
