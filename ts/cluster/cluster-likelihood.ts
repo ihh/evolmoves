@@ -29,7 +29,10 @@ export const PAIR_SEP = ':';
 export function pairClusterId(hA: string, hB: string): string {
   return hA < hB ? hA + PAIR_SEP + hB : hB + PAIR_SEP + hA;
 }
-function partnerOf(clusterId: string, h: string): string {
+/** The OTHER coord-hash in a pair cluster id `sorted(h_a,h_b).join(':')`, given
+ *  one member `h`.  Coord-hashes are FNV hex (no ':'), so the first ':' is the
+ *  separator. */
+export function partnerOf(clusterId: string, h: string): string {
   const i = clusterId.indexOf(PAIR_SEP);
   const a = clusterId.slice(0, i), b = clusterId.slice(i + 1);
   return a === h ? b : a;
