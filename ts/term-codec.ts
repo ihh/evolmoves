@@ -31,6 +31,7 @@ import { constantCoalescentTerm, constantCoalescentTermFixedNe } from './timetre
 import { strictClockTerm, uclnClockTerm } from './timetree/clocks';
 import { timeTreeMovesTerm, timeTreeRateMovesTerm } from './timetree/moves';
 import { mixfragIndelTarget, MixfragIndelOpts, mixfragSamplingTarget, MixfragSampleOpts } from './substmodels/mixfrag';
+import { columnCRPCap2Prior, ColumnCRPCap2Opts } from './cluster/column-crp';
 
 /**
  * Plain-data, structured-clone-safe description of a `LogTargetTerm`.  One variant
@@ -50,6 +51,7 @@ export type LogTargetTermSpec =
   | { type: 'indelRates'; opts: IndelRatesPriorOpts }
   | { type: 'mixfrag'; opts: MixfragIndelOpts }
   | { type: 'mixfragSampling'; opts: MixfragSampleOpts }
+  | { type: 'columnCRPCap2'; opts: ColumnCRPCap2Opts }
   | { type: 'gammaIidRateMixture'; opts: GammaIidRateMixtureOpts }
   | { type: 'invariableSites'; opts: InvariableSitesPriorOpts }
   | { type: 'exponentialBranchLength'; rate: number }
@@ -99,6 +101,12 @@ const TERM_BUILDERS = {
   indelRates: (spec) => indelRatesPrior(spec.opts),
   mixfrag: (spec) => mixfragIndelTarget(spec.opts),
   mixfragSampling: (spec) => mixfragSamplingTarget(spec.opts),
+  columnCRPCap2: (spec, ctx) => {
+    if (!ctx.base) {
+      throw new Error('buildTerm: the columnCRPCap2 (TKF-DP) term requires ctx.base (the model params)');
+    }
+    return columnCRPCap2Prior(ctx.base, spec.opts);
+  },
   gammaIidRateMixture: (spec) => gammaIidRateMixture(spec.opts),
   invariableSites: (spec) => invariableSitesPrior(spec.opts),
   exponentialBranchLength: (spec) => exponentialBranchLengthPrior(spec.rate),
