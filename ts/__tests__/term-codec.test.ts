@@ -11,6 +11,7 @@ import { cMixtureBlockGibbsPrior } from '../substmodels/cmixture';
 import { indelRatesPrior } from '../substmodels/indel-rates';
 import { gammaIidRateMixture } from '../substmodels/gamma';
 import { invariableSitesPrior } from '../substmodels/invariable';
+import { columnCRPCap2Prior } from '../cluster/column-crp';
 import { exponentialBranchLengthPrior } from '../priors';
 import { TKF92Params, buildGtrRateMatrix } from '../tkf';
 import { DenseRateMatrix, BlockyRateMatrix } from '../submat';
@@ -123,6 +124,30 @@ describe('term-codec: spec → buildTerm round-trip', () => {
     const fromSpec = buildTerm(spec);
     expect(fromSpec.name).toBe(exponentialBranchLengthPrior(10).name);
     expect(buildTerm(structuredClone(spec)).name).toBe(fromSpec.name);
+  });
+
+  // columnCRPCap2 (TKF-DP) logProb reads the History (it builds the column-cluster
+  // context), so the shared `cases` loop's dummyHistory won't drive it — round-trip
+  // the codec by RECONSTRUCTION SHAPE instead (the logProb is validated on real
+  // histories in column-crp.test.ts / the DP-4b SBC).
+  test('columnCRPCap2 (TKF-DP): clone-safe + buildTerm ≡ factory shape', () => {
+    const b = blockyBase();
+    const opts = { sigmaH: 1, alphaZ: 1.4, reassignSubsample: 1.0, pottsSlideSigma: 0.5, alphaZWeight: 1, initH: [[0, 0.3, 0, 0], [0.3, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]] };
+    const spec: LogTargetTermSpec = { type: 'columnCRPCap2', opts };
+    expect(() => assertCloneableTermSpec(spec)).not.toThrow();
+    expect(structuredClone(spec)).toEqual(spec);
+    const fromSpec = buildTerm(spec, { base: b });
+    const direct = columnCRPCap2Prior(b, opts);
+    expect(fromSpec.name).toBe('columnCRPCap2Prior');
+    expect(fromSpec.stateSchema).toEqual(direct.stateSchema);
+    expect(fromSpec.operators.map(o => o.name)).toEqual(direct.operators.map(o => o.name));
+    expect(fromSpec.operators.map(o => o.weight)).toEqual(direct.operators.map(o => o.weight));
+    expect(fromSpec.likelihoodFactorOverrides?.has('substitution-felsenstein')).toBe(true);
+    expect(buildTerm(structuredClone(spec), { base: b }).operators.map(o => o.name)).toEqual(direct.operators.map(o => o.name));
+  });
+
+  test('columnCRPCap2 without ctx.base throws (needs the model params)', () => {
+    expect(() => buildTerm({ type: 'columnCRPCap2', opts: {} })).toThrow(/requires ctx\.base/);
   });
 
   test('gtrBlockGibbs without ctx.base throws (needs the model params)', () => {
