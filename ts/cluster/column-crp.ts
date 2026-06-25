@@ -38,6 +38,7 @@ import {
   buildClusterContext, partitionSummaryFromSlot, clusterAwareSubstitutionLogL,
   pottsToSlot, slotToPotts,
 } from './cluster-likelihood';
+import { reassignColumnsOperator, reassignBookkeeping } from './reassign';
 
 /** Options for {@link columnCRPCap2Prior}. */
 export interface ColumnCRPCap2Opts {
@@ -48,6 +49,11 @@ export interface ColumnCRPCap2Opts {
   /** Initial shared Potts matrix H (k×k symmetric).  Default the all-zero (factorable-null)
    *  point — at H ≡ 0 every pair scores as two independent singletons. */
   initH?: number[][];
+  /** Fraction of unflagged columns swept per `reassignColumns` Gibbs call (default
+   *  0.01; a DB/ergodicity test sets 1.0 for a full systematic sweep). */
+  reassignSubsample?: number;
+  /** Move-selection weight of the `reassignColumns` Gibbs sweep (default 1). */
+  reassignWeight?: Real;
 }
 
 const LOG_2PI = Math.log(2 * Math.PI);
@@ -119,7 +125,8 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
       if (slot) for (const x of slot) lp += normalLogPdf(x, 0, sigmaH);
       return lp;
     },
-    operators: [],
+    operators: [reassignColumnsOperator(base, pairCache, { subsampleFraction: opts.reassignSubsample, weight: opts.reassignWeight })],
+    onHistoryProposed: (oldState, proposedHistory, _rng) => reassignBookkeeping(oldState, proposedHistory),
     sampleInitial: (_rng: RandomNumberGenerator): Map<string, StateSlot> => {
       const m = new Map<string, StateSlot>();
       m.set('column.partition', { kind: 'StringMap', value: new Map<string, string>() }); // all singletons

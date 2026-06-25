@@ -1,0 +1,246 @@
+/**
+ * DP-3 — the cap-2 column-reassignment Gibbs sweep (`\algoref{tkfdp-reassign}`)
+ * + the post-move partition bookkeeping (`\secref{tkfdp}` §4.1).
+ *
+ * ## The sweep (`reassignColumnsOperator`)
+ *
+ * A Gibbs move (`Operator.kind:'gibbs'`, Extension E — deterministic accept).
+ * For each column `i` in the sweep set it resamples `i`'s cap-2 block membership
+ * from the EXACT class-marginal conditional `P(c_i | C^{-i}, history, params)`:
+ * free `i` (re-singleton its partner), then over `i` singleton (⊥) and each open
+ * singleton `j` of the SAME present-node set draw from
+ *
+ *   W_single = α_z · p_smarg(c_i)                          (⊥, in log: log α_z + pSmarg(i))
+ *   W_pair(j) = p_pmarg(c_i, c_j) / p_smarg(c_j)           (in log: pPmarg(i,j) − pSmarg(j))
+ *
+ * (`\algoref{tkfdp-reassign}`).  At H ≡ 0 the factorable null gives
+ * pPmarg(i,j) = pSmarg(i)+pSmarg(j) so W_pair(j) = pSmarg(i) and the ratio
+ * single:each-pair = α_z : 1 — the bare CRP seating conditional, coupling off.
+ *
+ * The sweep set = the flagged `cluster.toReassign` columns (new + orphaned, set by
+ * the bookkeeping) ∪ a random subsample of the rest (`subsampleFraction`, default
+ * 1% per the plan; the DB gate uses 1.0 = a full systematic-scan Gibbs sweep,
+ * which is irreducible over cap-2 matchings and exactly π-invariant).
+ *
+ * ## Identical-presence scope (DP-0/DP-1)
+ *
+ * `pPmarg` (→ `pairColumnLogProb`) only scores pairs sharing a present-node set;
+ * marginalising an absent partner is a later refinement.  So a column may pair
+ * only with an open singleton of the SAME presence; cross-presence pairs are
+ * outside the model's current support (weight 0).  Gap-free MSAs (the gate) are a
+ * single presence class, so every cap-2 partition is reachable there.
+ *
+ * ## The bookkeeping (`reassignBookkeeping`, the term's `onHistoryProposed`)
+ *
+ * After an accepted history change: drop dead columns, re-singleton orphaned
+ * partners, add new columns as singletons, and flag new+orphaned into
+ * `cluster.toReassign` for the next sweep (`\secref{tkfdp}` §4.1).  For
+ * column-PRESERVING moves (fixed alignment; Regime-2 singleton churn) this is a
+ * deterministic relabel of the auxiliary partition (logHR 0) and the subsequent
+ * sweep is exact.  It is NOT a strict sampler for column-CHANGING (pair-
+ * invalidating) moves — those re-instantiate B via AIS (Tier-2, DP-6/7); see
+ * `doc/plans/ais-partition-reinstantiation.md`.
+ */
+import { Real, RandomNumberGenerator, logSumExp } from './../mathutil';
+import { History } from '../history';
+import { MSAColumn, ColumnNodes, ColumnResidues } from '../msa';
+import { BlockyRateMatrix } from '../submat';
+import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
+import { ChainState, StateSlot, Operator } from '../priors';
+import { TKF92Params } from '../tkf';
+import { PairLikelihoodCache, pottsHash } from './pair-marginal';
+import { buildPairRateMatrix, pairColumnLogProb } from '../felsenstein-paired';
+import { columnDataHash, treeHash } from '../cache/canonical-hash';
+import { ClusterContext, buildClusterContext, pairClusterId, partnerOf, slotToPotts } from './cluster-likelihood';
+
+/** The flagged-for-reassignment coord-hashes are stored as a `StringMap`
+ *  set-as-map (each hash → itself); reuse the StringMap codec (no new codec). */
+export const REASSIGN_SLOT = 'cluster.toReassign';
+
+function readPartition(extra: Map<string, StateSlot>): Map<string, string> {
+  return (extra.get('column.partition')?.value as Map<string, string> | undefined) ?? new Map();
+}
+function readToReassign(extra: Map<string, StateSlot>): Set<string> {
+  const slot = extra.get(REASSIGN_SLOT)?.value as Map<string, string> | undefined;
+  return slot ? new Set(slot.keys()) : new Set();
+}
+function setToReassign(hashes: Iterable<string>): StateSlot {
+  const m = new Map<string, string>();
+  for (const h of hashes) m.set(h, h);
+  return { kind: 'StringMap', value: m };
+}
+
+/** Present-node-set signature of a column (the identical-presence pairing class). */
+function presenceKey(col: MSAColumn): string {
+  return Array.from(ColumnNodes(col)).sort((a, b) => a - b).join(',');
+}
+
+/** Draw an index from log-weights `logW` (unnormalised).  Subtractive cumulative. */
+function drawCategoricalLog(logW: Real[], rng: RandomNumberGenerator): number {
+  const Z = logSumExp(logW);
+  let u = rng();
+  for (let i = 0; i < logW.length; i++) { u -= Math.exp(logW[i] - Z); if (u <= 0) return i; }
+  return logW.length - 1;
+}
+
+/** Options for {@link reassignColumnsOperator}. */
+export interface ReassignConfig {
+  /** Fraction of UNFLAGGED columns swept per call, for mixing under a static
+   *  alignment (the flagged `cluster.toReassign` columns are ALWAYS swept).
+   *  Default 0.01 (1%, per the plan); a DB/ergodicity test sets 1.0. */
+  subsampleFraction?: number;
+  /** Move-selection weight (default 1). */
+  weight?: Real;
+}
+
+/**
+ * The `cluster.reassignColumns` Gibbs sweep operator (`\algoref{tkfdp-reassign}`).
+ * Reads the live partition + Potts H + α_z from `extra`; resamples each swept
+ * column's cap-2 membership from the exact conditional; clears the flagged set.
+ * `pairCache` is shared with the term's likelihood override (DP-1 pPmarg cache).
+ */
+export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikelihoodCache, cfg: ReassignConfig = {}): Operator {
+  if (!(base.sub instanceof BlockyRateMatrix)) {
+    throw new Error('reassignColumnsOperator requires a BlockyRateMatrix substitution base');
+  }
+  const blocky = base.sub;
+  const k = blocky.getRepresentativeDense().getSize();
+  const C = blocky.getNumClasses();
+  const logWc = Array.from({ length: C }, (_unused, c) => Math.log(blocky.getClassWeight(c)));
+  const subsampleFraction = cfg.subsampleFraction ?? 0.01;
+  // Cross-sweep pSmarg memo, keyed `${columnContentHash}|${treeHash}` (so it
+  // survives across calls while tree+blocky are unchanged; a new tree re-keys it).
+  const pSCache = new Map<string, Real>();
+
+  return {
+    name: 'cluster.reassignColumns',
+    constraints: { preserves: [] },
+    kind: 'gibbs',
+    weight: cfg.weight ?? 1,
+    propose: (state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } => {
+      const H = (() => {
+        const slot = state.extra.get('cluster.pottsMatrix')?.value as number[] | undefined;
+        return slot ? slotToPotts(slot, k) : Array.from({ length: k }, () => new Array<number>(k).fill(0));
+      })();
+      const alphaZ = (state.extra.get('cluster.alphaZ')?.value as number[] | undefined)?.[0] ?? 1;
+      const logAlphaZ = Math.log(alphaZ);
+      const ctx: ClusterContext = buildClusterContext(state.history);
+      const history = state.history;
+
+      // Per-sweep constants: the tree + Potts hashes are computed ONCE (not per
+      // pPmarg call), so pair-cache lookups are cheap string concats — what makes
+      // the sweep tractable (`\secref{tkfdp}` §3.3, the F5.10 cache).
+      const tHash = treeHash(history.tree, history.branchLength, ctx.canon);
+      const hHash = pottsHash(H);
+      const prefels = precomputeFelsensteinParams(blocky, history.branchLength, history.tree, ctx.root);
+
+      const cHash = new Map<MSAColumn, string>();   // per-column content hash
+      const pS = new Map<MSAColumn, Real>();         // per-column pSmarg
+      const pres = new Map<MSAColumn, string>();     // per-column presence class
+      for (const col of ctx.msa) {
+        const ch = columnDataHash(ColumnResidues(col, history.seqs), ctx.canon);
+        cHash.set(col, ch);
+        pres.set(col, presenceKey(col));
+        const pk = `${ch}|${tHash}`;
+        let v = pSCache.get(pk);
+        if (v === undefined) { v = ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, prefels, ctx.root); pSCache.set(pk, v); }
+        pS.set(col, v);
+      }
+
+      // pPmarg with a cheap key matching pair-marginal's per-class-pair cache
+      // scheme (shared `pairCache`); columns canonical-ordered by content hash so a
+      // pair always keys identically.
+      const pPmargFast = (colA: MSAColumn, colB: MSAColumn): Real => {
+        const [ca, cb] = cHash.get(colA)! < cHash.get(colB)! ? [colA, colB] : [colB, colA];
+        const pairHash = `${cHash.get(ca)!}#${cHash.get(cb)!}`;
+        const terms: Real[] = [];
+        for (let n1 = 0; n1 < C; n1++) for (let n2 = 0; n2 < C; n2++) {
+          const key = `${pairHash}|${tHash}|${n1}|${n2}|${hHash}`;
+          let p = pairCache.get(key);
+          if (p === undefined) { p = pairColumnLogProb(history, ctx.root, ca, cb, buildPairRateMatrix(blocky.getClassDense(n1), blocky.getClassDense(n2), H)); pairCache.set(key, p); }
+          terms.push(logWc[n1] + logWc[n2] + p);
+        }
+        return logSumExp(terms);
+      };
+
+      const partition = new Map(readPartition(state.extra));   // working copy
+      const flagged = readToReassign(state.extra);
+
+      // Sweep set: flagged (still present) ∪ subsample of the rest.
+      const sweepCols: MSAColumn[] = [];
+      for (const col of ctx.msa) {
+        const h = ctx.colHash.get(col)!;
+        if (flagged.has(h) || subsampleFraction >= 1 || rng() < subsampleFraction) sweepCols.push(col);
+      }
+
+      for (const colI of sweepCols) {
+        const hI = ctx.colHash.get(colI)!;
+        // Free i: re-singleton its partner (build P^{-i}).
+        const cidI = partition.get(hI) ?? hI;
+        if (cidI !== hI) { partition.set(partnerOf(cidI, hI), partnerOf(cidI, hI)); partition.set(hI, hI); }
+
+        // Candidates: ⊥ (singleton) and each open singleton j of the same presence.
+        const logW: Real[] = [logAlphaZ + pS.get(colI)!];
+        const cand: (MSAColumn | null)[] = [null];
+        for (const colJ of ctx.msa) {
+          if (colJ === colI) continue;
+          const hJ = ctx.colHash.get(colJ)!;
+          if ((partition.get(hJ) ?? hJ) !== hJ) continue;          // j not an open singleton
+          if (pres.get(colJ) !== pres.get(colI)) continue;          // identical-presence scope
+          logW.push(pPmargFast(colI, colJ) - pS.get(colJ)!);
+          cand.push(colJ);
+        }
+
+        const pick = drawCategoricalLog(logW, rng);
+        const colJ = cand[pick];
+        if (colJ !== null) {
+          const hJ = ctx.colHash.get(colJ)!;
+          const cid = pairClusterId(hI, hJ);
+          partition.set(hI, cid); partition.set(hJ, cid);
+        }   // else i stays a singleton (already set above)
+      }
+
+      const newExtra = new Map(state.extra);
+      newExtra.set('column.partition', { kind: 'StringMap', value: partition });
+      if (state.extra.has(REASSIGN_SLOT)) newExtra.set(REASSIGN_SLOT, setToReassign([]));   // clear the flagged set
+      return { proposed: { history, extra: newExtra }, logHR: 0 };
+    },
+  };
+}
+
+/**
+ * Post-move partition bookkeeping (`\secref{tkfdp}` §4.1) — the term's
+ * `onHistoryProposed`.  Re-keys the auxiliary partition to the proposed history's
+ * columns: (a) drop entries for dead columns; (b) re-singleton an orphaned pair
+ * partner; (c) add new columns as singletons.  New + orphaned are flagged into
+ * `cluster.toReassign` for the next sweep.  Returns `logHR 0` — for column-
+ * preserving moves this is a deterministic relabel of the auxiliary state; for
+ * column-changing moves the strict re-instantiation is the Tier-2 AIS job.
+ */
+export function reassignBookkeeping(
+  oldState: ChainState, proposedHistory: History,
+): { extraPatch: Map<string, StateSlot>; logHR: Real } {
+  const ctx = buildClusterContext(proposedHistory);
+  const hashesNow = new Set(ctx.hashToCol.keys());
+  const partition = new Map(readPartition(oldState.extra));
+  const toReassign = new Set<string>();
+
+  // (a) drop dead columns; (b) re-singleton orphaned partners.
+  for (const h of [...partition.keys()]) {
+    if (!hashesNow.has(h)) { partition.delete(h); continue; }
+    const cid = partition.get(h)!;
+    if (cid !== h) {
+      const ph = partnerOf(cid, h);
+      if (!hashesNow.has(ph) || (partition.get(ph) ?? ph) !== cid) { partition.set(h, h); toReassign.add(h); }
+    }
+  }
+  // (c) new columns → singletons, flagged.
+  for (const h of hashesNow) {
+    if (!partition.has(h)) { partition.set(h, h); toReassign.add(h); }
+  }
+
+  const extraPatch = new Map<string, StateSlot>();
+  extraPatch.set('column.partition', { kind: 'StringMap', value: partition });
+  extraPatch.set(REASSIGN_SLOT, setToReassign(toReassign));
+  return { extraPatch, logHR: 0 };
+}
