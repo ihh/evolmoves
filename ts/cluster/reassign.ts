@@ -241,14 +241,16 @@ export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikeli
         if (cidI !== hI) { partition.set(partnerOf(cidI, hI), partnerOf(cidI, hI)); partition.set(hI, hI); }
 
         // Candidates: ⊥ (singleton) and each open singleton j of the same presence.
-        // DP-7 tempering (`\secref{tkfdp-tempering}`): when T_sub = T_coup = 1 the
-        // arithmetic below is BIT-IDENTICAL to the untempered form (the `cold`
-        // branch is the literal pre-DP-7 expression); the `else` branch exponents
-        // the singleton-Felsenstein by 1/T_sub and the coupling excess Δ_coup by
-        // 1/T_coup (α_z by 1/T_coup), reducing to the cold branch at T=1.
+        // DP-7 tempering (`\secref{tkfdp-tempering}`, Amendment 3): when
+        // T_sub = T_coup = 1 the arithmetic below is BIT-IDENTICAL to the
+        // untempered form (the `cold` branch is the literal pre-DP-7 expression);
+        // the `else` branch exponents the singleton-Felsenstein by 1/T_sub and the
+        // coupling excess Δ_coup by 1/T_coup.  α_z belongs to the CRP partition
+        // prior, which Amendment 3 leaves UNTEMPERED (only Δ_coup carries T_coup),
+        // so logAlphaZ is unscaled; both branches coincide at T=1.
         const cold = invTSub === 1 && invTCoup === 1;
         const pSi = pS.get(colI)!;
-        const logW: Real[] = [cold ? logAlphaZ + pSi : invTCoup * logAlphaZ + invTSub * pSi];
+        const logW: Real[] = [cold ? logAlphaZ + pSi : logAlphaZ + invTSub * pSi];
         const cand: (MSAColumn | null)[] = [null];
         for (const colJ of ctx.msa) {
           if (colJ === colI) continue;
