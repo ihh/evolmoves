@@ -67,7 +67,9 @@ import { PairLikelihoodCache, pottsHash } from './pair-marginal';
 import { buildPairRateMatrix, pairColumnLogProb } from '../felsenstein-paired';
 import { pairColumnLogProbWasm, pairWasmAvailable } from '../wasm/felsenstein-paired-wasm';
 import { columnDataHash, treeHash } from '../cache/canonical-hash';
-import { ClusterContext, buildClusterContext, pairClusterId, partnerOf, slotToPotts } from './cluster-likelihood';
+import { ClusterContext, buildClusterContext, pairClusterId, partnerOf, slotToPotts,
+         clusterFactorDecomposition, partitionSummaryFromSlot } from './cluster-likelihood';
+import { sampleCRPCap2Conditional, crpCap2LogDensity } from './cap2-crp';
 
 /** The flagged-for-reassignment coord-hashes are stored as a `StringMap`
  *  set-as-map (each hash → itself); reuse the StringMap codec (no new codec). */
@@ -319,4 +321,104 @@ export function reassignBookkeeping(
   extraPatch.set('column.partition', { kind: 'StringMap', value: partition });
   extraPatch.set(REASSIGN_SLOT, setToReassign(toReassign));
   return { extraPatch, logHR: 0 };
+}
+
+/**
+ * DP-6a — the column-changing **repair** (`\secref{tkfdp-column-changing}`,
+ * eq tkfdp-column-changing-accept).  The term's `onHistoryProposed` for a chain whose
+ * alignment/topology moves are LIVE: after the deterministic relabel
+ * ({@link reassignBookkeeping}: drop dead, re-singleton orphans, flag W = new∪orphaned)
+ * it RE-SEATS the W region's couplings from the EXACT cap-2 CRP conditional `q`
+ * ({@link sampleCRPCap2Conditional}) and returns the move's repair Hastings term.
+ *
+ * The realign that fires this hook is scored DECOUPLED (its kernel runs with the
+ * cluster overrides stripped, so it sees ordinary singleton Felsenstein `ℓ_sing` and
+ * never touches a coupled — possibly orphaned — partition, which would otherwise throw
+ * in {@link clusterFactorDecomposition}).  This hook then supplies the two terms that
+ * turn `ℓ_sing` + the (raw-`C`) prior delta into the exact joint acceptance:
+ *
+ *   `logHR = [fCoupExcess(H',C') − fCoupExcess(H,C)]   (coupling-excess correction:
+ *                                                        ℓ_sing ⟶ cluster-aware ℓ)
+ *          + [P_CRP(C) − P_CRP(C')]                    (repair proposal ratio = q(rev)/q(fwd),
+ *                                                        which cancels the patched CRP prior delta).`
+ *
+ * Because the repair proposal IS `q` and `P_CRP(C')/P_CRP(C'_{\W}) = q(C'_W|C_{\W})`
+ * by the CRP chain rule (with `C_{\W}` untouched, so it cancels fwd/rev), the caller's
+ * patched-extra `priorDelta = P_CRP(C')−P_CRP(C)` is exactly cancelled by the repair
+ * ratio, leaving `logHR_AS(decoupled) + correction = Q_align + ΔL_TKF92 + ℓ(H',C') −
+ * ℓ(H,C)` — eq tkfdp-column-changing-accept.  `C` (= raw partition on `H`) and `C'`
+ * (the repaired partition on `H'`) are both VALID (no orphans), so neither
+ * `fCoupExcess` evaluation throws.  For a column-PRESERVING move (W empty) this is the
+ * deterministic relabel with `logHR 0` — bit-identical to {@link reassignBookkeeping}.
+ *
+ * Caller contract: the realign kernel is run with the cluster factor overrides removed,
+ * the hook is fired on the proposed history, and `priorDelta` is taken on the PATCHED
+ * extra (so its CRP part is `P_CRP(C')−P_CRP(C)`).  See `mcmc-runner.ts`.
+ */
+export function repairBookkeeping(
+  oldState: ChainState, proposedHistory: History, rng: RandomNumberGenerator,
+  opts: { base: BlockyRateMatrix; pairCache?: PairLikelihoodCache; k: number; alphaZ: number },
+): { extraPatch: Map<string, StateSlot>; logHR: Real } {
+  const relabel = reassignBookkeeping(oldState, proposedHistory);
+  const cRed = relabel.extraPatch.get('column.partition')!.value as Map<string, string>;
+  const wSet = relabel.extraPatch.get(REASSIGN_SLOT)!.value as Map<string, string>;
+  if (wSet.size === 0) return relabel;                       // column-preserving ⇒ relabel only, logHR 0.
+
+  const { base, pairCache, k, alphaZ } = opts;
+  const pottsSlot = oldState.extra.get('cluster.pottsMatrix')?.value as number[] | undefined;
+  const potts = pottsSlot ? slotToPotts(pottsSlot, k)
+    : Array.from({ length: k }, () => new Array<number>(k).fill(0));
+
+  const ctxNew = buildClusterContext(proposedHistory);
+  const ctxOld = buildClusterContext(oldState.history);
+
+  // Cap-2 pairs must be SAME-PRESENCE (DP-1 identical-presence scope); the CRP
+  // conditional q ∝ α_z^K factorises across presence classes (K = Σ_class K_class), so
+  // we seat each presence class independently.  Group the W columns and the outside
+  // (open singletons a W column may pair with; closed-pair block count per class, which
+  // only changes the sampler's rejection rate, not q) by present-node signature.
+  const presOf = (h: string): string => presenceKey(ctxNew.hashToCol.get(h)!);
+  const wByPres = new Map<string, string[]>();
+  for (const h of wSet.keys()) { const p = presOf(h); (wByPres.get(p) ?? wByPres.set(p, []).get(p)!).push(h); }
+  const openByPres = new Map<string, string[]>();
+  const closedByPres = new Map<string, number>();
+  const seenPairCid = new Set<string>();
+  for (const h of ctxNew.hashToCol.keys()) {
+    if (wSet.has(h)) continue;
+    const cid = cRed.get(h) ?? h;
+    const p = presOf(h);
+    if (cid === h) (openByPres.get(p) ?? openByPres.set(p, []).get(p)!).push(h);
+    else if (!seenPairCid.has(cid)) { seenPairCid.add(cid); closedByPres.set(p, (closedByPres.get(p) ?? 0) + 1); }
+  }
+
+  // Draw each class's W couplings from q and apply to C_red → C'.  Combined ids per
+  // class: 0..nW-1 = that class's W cols, nW..nW+nOpen-1 = that class's outside opens.
+  const cPrime = new Map(cRed);
+  for (const [pkey, wHashes] of wByPres) {
+    const wSorted = [...wHashes].sort();
+    const opens = (openByPres.get(pkey) ?? []).slice().sort();
+    const nW = wSorted.length;
+    const { partner } = sampleCRPCap2Conditional(nW, opens.length, closedByPres.get(pkey) ?? 0, alphaZ, rng);
+    for (let i = 0; i < nW; i++) {
+      const p = partner[i];
+      if (p === -1) continue;                                // singleton — already in C_red
+      if (p < nW && p < i) continue;                         // W–W pair already set at the lower index
+      const hi = wSorted[i];
+      const hj = p < nW ? wSorted[p] : opens[p - nW];
+      const cid = pairClusterId(hi, hj);
+      cPrime.set(hi, cid); cPrime.set(hj, cid);
+    }
+  }
+
+  const rawC = readPartition(oldState.extra);
+  const coupNew = clusterFactorDecomposition(proposedHistory, cPrime, base, potts, ctxNew, pairCache).fCoupExcess;
+  const coupOld = clusterFactorDecomposition(oldState.history, rawC, base, potts, ctxOld, pairCache).fCoupExcess;
+  const correction = coupNew - coupOld;
+  const repairRatio = crpCap2LogDensity(partitionSummaryFromSlot(rawC, ctxOld), alphaZ)
+                    - crpCap2LogDensity(partitionSummaryFromSlot(cPrime, ctxNew), alphaZ);
+
+  const extraPatch = new Map<string, StateSlot>();
+  extraPatch.set('column.partition', { kind: 'StringMap', value: cPrime });
+  extraPatch.set(REASSIGN_SLOT, setToReassign([]));          // repaired ⇒ nothing pending for the sweep
+  return { extraPatch, logHR: correction + repairRatio };
 }
