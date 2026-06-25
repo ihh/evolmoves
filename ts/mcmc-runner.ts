@@ -1374,6 +1374,60 @@ export function buildTargetConfig(
     return { terms, targetConfig: targetConfigFromTerms(terms) };
 }
 
+/** DP-6 column-changing repair context for the AlignSubtree-family accept
+ *  (`\secref{tkfdp-column-changing}`).  Present only for a chain whose loaded terms
+ *  declare {@link LogTargetTerm.realignDecoupledFactors} (TKF-DP). */
+interface RepairAccept {
+    terms: LogTargetTerm[];
+    sumPrior: (state: ChainState) => Real;
+}
+
+/** Shared M-H accept for an AlignSubtree-family proposal.  Without `repair` it is the
+ *  plain `logHR + priorDelta(currentExtra)` accept — BIT-IDENTICAL to the pre-DP-6 path
+ *  (no hook fired ⇒ no extra rng draw, `currentExtra` unchanged).  With `repair`
+ *  (a TKF-DP chain) it fires `onHistoryProposed` — the column-changing repair, which
+ *  re-seats the changed columns' couplings and returns
+ *  `correction + (P_CRP(C)−P_CRP(C'))` — takes the prior delta on the PATCHED extra
+ *  (so the patched CRP prior `P_CRP(C')−P_CRP(C)` cancels the repair proposal ratio),
+ *  and carries the repaired partition in `proposedExtra`.  The realign that produced
+ *  `logHR` MUST have been scored DECOUPLED (cluster overrides stripped); the net is
+ *  then eq tkfdp-column-changing-accept = `Q_align + ΔL_TKF92 + ℓ(H',C') − ℓ(H,C)`. */
+function acceptAlignProposal(
+    rng: RandomNumberGenerator,
+    history: History, proposed: History, logHR: Real, breakdown: AlignSubtreeBreakdown,
+    priorLogProb: (h: History) => Real, currentExtra: Map<string, StateSlot>,
+    repair: RepairAccept | undefined,
+): MoveOutcome {
+    let patchedExtra = currentExtra, hookLogHR = 0;
+    if (repair) {
+        const hook = applyHistoryProposedHooks(repair.terms, { history, extra: currentExtra }, proposed, rng);
+        patchedExtra = hook.extra; hookLogHR = hook.logHR;
+    }
+    const priorDelta = repair
+        ? repair.sumPrior({ history: proposed, extra: patchedExtra }) - repair.sumPrior({ history, extra: currentExtra })
+        : priorLogProb(proposed) - priorLogProb(history);
+    const logAccept = logHR + priorDelta + hookLogHR;
+    if (Math.log(rng()) < logAccept) {
+        return { h_prime: proposed, accepted: true, proposed, logHR: logAccept, breakdown,
+                 proposedExtra: withBranchLengthSlot(patchedExtra, currentExtra, proposed) };
+    }
+    return { h_prime: history, accepted: false, proposed, logHR: logAccept, breakdown };
+}
+
+/** DP-6 decoupled realign: strip a set of factor-override keys from a target config so
+ *  the realign is scored without the term's coupling factor.  Returns the config
+ *  unchanged when there is nothing to strip (so non-TKF-DP chains are untouched). */
+function stripFactorOverrides(config: TargetConfig | undefined, keys: Set<string>): TargetConfig | undefined {
+    if (!config || keys.size === 0) return config;
+    const overrides = config.finalTarget ? finalTargetToFactorOverrides(config.finalTarget) : config.factorOverrides;
+    if (!overrides) return config;
+    const stripped = new Map(overrides);
+    let changed = false;
+    for (const k of keys) if (stripped.delete(k)) changed = true;
+    if (!changed) return config;
+    return { ...config, finalTarget: undefined, factorOverrides: stripped };
+}
+
 /** Async parallel of `tryAlignSubtree` (mcmc-runner.ts:547). */
 async function tryAlignSubtree(
     rng: RandomNumberGenerator,
@@ -1393,6 +1447,8 @@ async function tryAlignSubtree(
     maxProposalSeqLen: number = Infinity,
     /** #145B: per-chain target config (absent ⇒ base TKF92). */
     targetConfig?: TargetConfig,
+    /** DP-6 column-changing repair (absent ⇒ no repair, bit-identical pre-DP-6). */
+    repair?: RepairAccept,
 ): Promise<MoveOutcome> {
     const [subtree, rootNode, leaves] = SampleSubtree(rng, history.tree, expansionProb);
     if (leaves.length < 2) return { h_prime: history, accepted: false };
@@ -1423,17 +1479,10 @@ async function tryAlignSubtree(
     if (Number.isNaN(logHR)) {
         throw new Error(`AlignSubtree returned NaN logHR (kernel bug).`);
     }
-    // AS reports the full M-H ratio (already includes likelihood
-    // ratio); we only add the prior delta.
-    const priorDelta = priorLogProb(proposed) - priorLogProb(history);
-    const logAccept = logHR + priorDelta;
-    if (Math.log(rng()) < logAccept) {
-        return {
-            h_prime: proposed, accepted: true, proposed, logHR: logAccept, breakdown,
-            proposedExtra: withBranchLengthSlot(currentExtra, currentExtra, proposed),
-        };
-    }
-    return { h_prime: history, accepted: false, proposed, logHR: logAccept, breakdown };
+    // AS reports the full M-H ratio (already includes the likelihood ratio); the
+    // shared accept adds the prior delta and (under a DP-6 repair term) fires the
+    // column-changing repair on the patched extra.
+    return acceptAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra, repair);
 }
 
 /** Shared accept step for a CHOSEN AlignSubtree neighbourhood: run the
@@ -1458,6 +1507,8 @@ async function proposeAlignSubtree(
     maxProposalSeqLen: number = Infinity,
     /** #145B: per-chain target config (absent ⇒ base TKF92). */
     targetConfig?: TargetConfig,
+    /** DP-6 column-changing repair (absent ⇒ no repair, bit-identical pre-DP-6). */
+    repair?: RepairAccept,
 ): Promise<MoveOutcome> {
     let proposed: History, logHR: Real, breakdown: AlignSubtreeBreakdown;
     try {
@@ -1479,15 +1530,7 @@ async function proposeAlignSubtree(
     if (Number.isNaN(logHR)) {
         throw new Error(`AlignSubtree returned NaN logHR (kernel bug).`);
     }
-    const priorDelta = priorLogProb(proposed) - priorLogProb(history);
-    const logAccept = logHR + priorDelta;
-    if (Math.log(rng()) < logAccept) {
-        return {
-            h_prime: proposed, accepted: true, proposed, logHR: logAccept, breakdown,
-            proposedExtra: withBranchLengthSlot(currentExtra, currentExtra, proposed),
-        };
-    }
-    return { h_prime: history, accepted: false, proposed, logHR: logAccept, breakdown };
+    return acceptAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra, repair);
 }
 
 /** Single-branch alignment Gibbs resample (Holmes-Bruno 2001).  Picks a
@@ -1505,12 +1548,14 @@ async function tryAlignBranch(
     maxProposalSeqLen: number = Infinity,
     /** #145B: per-chain target config (absent ⇒ base TKF92). */
     targetConfig?: TargetConfig,
+    /** DP-6 column-changing repair (absent ⇒ no repair, bit-identical pre-DP-6). */
+    repair?: RepairAccept,
 ): Promise<MoveOutcome> {
     const branches = Array.from(history.tree);
     if (branches.length === 0) return { h_prime: history, accepted: false };
     const [u, v] = parseBranch(branches[Math.floor(rng() * branches.length)]);
     return proposeAlignSubtree(
-        rng, new Set([u, v]), u, [v], history, params, bandWidth, priorLogProb, currentExtra, maxProposalSeqLen, targetConfig,
+        rng, new Set([u, v]), u, [v], history, params, bandWidth, priorLogProb, currentExtra, maxProposalSeqLen, targetConfig, repair,
     );
 }
 
@@ -1529,6 +1574,8 @@ async function tryAlignNode(
     maxProposalSeqLen: number = Infinity,
     /** #145B: per-chain target config (absent ⇒ base TKF92). */
     targetConfig?: TargetConfig,
+    /** DP-6 column-changing repair (absent ⇒ no repair, bit-identical pre-DP-6). */
+    repair?: RepairAccept,
 ): Promise<MoveOutcome> {
     const internal: Node[] = [];
     for (const n of GetTreeNodes(history.tree)) {
@@ -1544,7 +1591,7 @@ async function tryAlignNode(
     if (nb.length !== 3) return { h_prime: history, accepted: false };
     const [a, b, c] = nb;
     return proposeAlignSubtree(
-        rng, new Set([m, a, b, c]), a, [b, c], history, params, bandWidth, priorLogProb, currentExtra, maxProposalSeqLen, targetConfig,
+        rng, new Set([m, a, b, c]), a, [b, c], history, params, bandWidth, priorLogProb, currentExtra, maxProposalSeqLen, targetConfig, repair,
     );
 }
 
@@ -2071,6 +2118,23 @@ export async function reattachMTM(
     const logZR = logSumExp(refWs);
     if (!Number.isFinite(logZR)) return { h_prime: history, accepted: false, proposed: hPrime };
 
+    // DP-6 guard: a term that declares `realignDecoupledFactors` (the cap-2 TKF-DP
+    // cluster prior) does its COLUMN-CHANGING repair in `onHistoryProposed`, which
+    // assumes the caller scored its realign DECOUPLED and took the prior delta on the
+    // patched extra — neither of which reattachMTM does (it folds the prior into its
+    // MTM weights).  Under --sample-tkfdp reattachMTM is move-weight 0, so this never
+    // fires in production; it catches a manual mis-wiring that un-zeroed a reattachment
+    // move without DB-validating the column-changing TOPOLOGY repair (a DP-6b+ item).
+    // Keyed on the term capability (NOT on a non-zero hook logHR) so ordinary
+    // onHistoryProposed hooks — rjMCMC dimension matching, the constant-offset wire
+    // test — are unaffected.  Placed before the hook so its repair draw never runs here.
+    if (terms.some(t => t.realignDecoupledFactors && t.realignDecoupledFactors.length > 0)) {
+        throw new Error(
+            'reattachMTM: a column-changing repair term (realignDecoupledFactors set) is not ' +
+            'DB-validated for reattachMTM — its prior path differs from the AlignSubtree accept. ' +
+            'Zero the reattachment moves under --sample-tkfdp, or extend the column-changing ' +
+            'move to topology (DP-6b).');
+    }
     // F5.5 onHistoryProposed: fire the hook on the SELECTED candidate (no-op / zero rng
     // when no term defines it — and dated guards `hasHook`, so it is always a no-op there).
     const hook = applyHistoryProposedHooks(terms, { history, extra: currentExtra }, hPrime, rng);
@@ -2236,6 +2300,17 @@ export async function runMCMC(
     const priorLogProb: (h: History) => Real = terms.length === 0
         ? () => 0
         : (h: History) => sumPrior({ history: h, extra: currentExtra });
+
+    // F2.5b DP-6 column-changing realign: a term that declares
+    // `realignDecoupledFactors` (the cap-2 TKF-DP cluster prior) makes an alignment
+    // move (a) score its realign DECOUPLED — those factor overrides stripped, so the
+    // kernel sees ordinary singleton Felsenstein and never touches a coupled/orphaned
+    // partition — and (b) fire `onHistoryProposed` to re-seat the changed columns'
+    // couplings + carry the repair Hastings term, with the prior delta taken on the
+    // PATCHED extra (eq tkfdp-column-changing-accept).  Absent ⇒ both are `undefined`
+    // and the align moves run exactly as before (bit-identical).
+    const repairFactorKeys = new Set(terms.flatMap(t => t.realignDecoupledFactors ?? []));
+    const repairAccept: RepairAccept | undefined = repairFactorKeys.size > 0 ? { terms, sumPrior } : undefined;
 
     let current = initialHistory;
     let currentLL = await evalLL(current);
@@ -2705,15 +2780,17 @@ export async function runMCMC(
                 // #157: alignment moves don't change owned plugin state ⇒ bind the
                 // current extra; the kernel scores current vs proposed history both
                 // at this binding, so the override's owned-state factor cancels right.
-                currentExtra, proposalSeqCap, bindExtra(targetConfig, currentExtra),
+                // DP-6: under a repair term the realign is scored with the cluster
+                // overrides stripped (decoupled ℓ_sing) and `repairAccept` re-seats.
+                currentExtra, proposalSeqCap, bindExtra(stripFactorOverrides(targetConfig, repairFactorKeys), currentExtra), repairAccept,
             );
         } else if (moveType === 'alignBranch') {
             outcome = await tryAlignBranch(
-                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, bindExtra(targetConfig, currentExtra),
+                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, bindExtra(stripFactorOverrides(targetConfig, repairFactorKeys), currentExtra), repairAccept,
             );
         } else if (moveType === 'alignNode') {
             outcome = await tryAlignNode(
-                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, bindExtra(targetConfig, currentExtra),
+                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, bindExtra(stripFactorOverrides(targetConfig, repairFactorKeys), currentExtra), repairAccept,
             );
         } else if (moveType === 'alignBranchFull') {
             // Unbanded (full-envelope) Holmes-Bruno: forces Infinity regardless of
