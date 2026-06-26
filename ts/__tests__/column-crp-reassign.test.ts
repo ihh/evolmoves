@@ -86,6 +86,30 @@ describe('reassignColumns Gibbs sweep — mechanism (DP-3, fast)', () => {
       expect(clusterAwareSubstitutionLogL(history, partnerToMap(partner), blocky, zeros)).toBeCloseTo(allS, 9);
     }
   });
+
+  // DP-6c: the pPmarg memo is now MEMORY-BOUNDED (BoundedPairLikelihoodCache).  Eviction must be
+  // correctness-neutral — the value is a deterministic function of the key, so a re-miss recomputes
+  // the identical f64.  Decisive proof: the SAME seeded reassign chain under an UNBOUNDED cache and
+  // under a deliberately tiny cap (maxEntries 2, forcing a rotation/eviction on almost every insert)
+  // must visit a BIT-IDENTICAL partition trajectory.  If any evicted-then-recomputed pPmarg differed,
+  // the drawCategoricalLog weights would diverge and the trajectories would split.
+  test('memory-bounded pPmarg cache: tiny cap ⇒ bit-identical reassign trajectory (eviction is correctness-neutral)', () => {
+    const H = [[0.0, -1.5, 0.4, 0.0], [-1.5, 0.0, 0.0, 0.9], [0.4, 0.0, 0.0, -0.7], [0.0, 0.9, -0.7, 0.0]];
+    const runTrajectory = (pairCacheMaxEntries: number): string[] => {
+      const term = columnCRPCap2Prior(base, { initH: H, alphaZ: 1.4, reassignSubsample: 1.0, pairCacheMaxEntries });
+      const op = term.operators[0];
+      const rng = seededRNG(99);
+      let state: ChainState = { history, extra: term.sampleInitial(rng, { history, extra: new Map() }) };
+      const traj: string[] = [];
+      for (let s = 0; s < 120; s++) { state = op.propose(state, rng).proposed; traj.push(mapToKey(readPartition(state.extra))); }
+      return traj;
+    };
+    const unbounded = runTrajectory(Infinity);    // ≡ the old `new Map`
+    const tinyCap = runTrajectory(2);              // forces eviction on nearly every insert
+    const disabled = runTrajectory(0);             // recompute-always (no cache at all)
+    expect(tinyCap).toEqual(unbounded);
+    expect(disabled).toEqual(unbounded);
+  });
 });
 
 describe('reassignBookkeeping (DP-3 §4.1)', () => {

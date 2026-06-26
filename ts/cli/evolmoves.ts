@@ -756,6 +756,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 reassignSubsample: parseFloat(opts.tkfdpReassignSubsample),
                 pottsSlideWeight: parseFloat(opts.weightTkfdpPotts),
                 alphaZWeight: sampleAlphaZ ? parseFloat(opts.weightTkfdpAlphaz) : 0,
+                pairCacheMaxEntries: parseFloat(opts.tkfdpPairCacheMax),
                 ...(initH ? { initH } : {}),
             };
             pushTerm({ type: 'columnCRPCap2', opts: tkfdpOpts });

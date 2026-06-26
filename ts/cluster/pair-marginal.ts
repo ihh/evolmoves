@@ -30,8 +30,13 @@ import { History } from '../history';
 import { MSAColumn, ColumnResidues } from '../msa';
 import { BlockyRateMatrix } from '../submat';
 import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
-import { canonicalizeTree, treeHash, columnPairDataHash } from '../cache/canonical-hash';
+import { canonicalizeTree, treeHash, columnPairDataHash, pottsHash } from '../cache/canonical-hash';
 import { pairColumnLogProbPartial } from '../felsenstein-paired';
+
+// Re-export the 64-bit `pottsHash` from the canonical-hash layer so `reassign.ts`'s existing
+// `import { pottsHash } from './pair-marginal'` resolves to the WIDE hash (the old 32-bit local
+// copy here was the live one in the pPmarg cache key — a real long-run collision risk).
+export { pottsHash };
 
 /** Minimal interface for the per-class-pair likelihood cache (a Map suffices). */
 export interface PairLikelihoodCache {
@@ -39,17 +44,66 @@ export interface PairLikelihoodCache {
   set(key: string, value: number): void;
 }
 
-const _fb = new Float64Array(1);
-const _fu = new Uint32Array(_fb.buffer);
-/** Compact deterministic FNV-1a hash over the Potts matrix entries' float bits. */
-export function pottsHash(H: number[][]): string {
-  let h = 0x811c9dc5 >>> 0;
-  for (const row of H) for (const x of row) {
-    _fb[0] = x;
-    h = (Math.imul(h ^ _fu[0], 0x01000193) >>> 0);
-    h = (Math.imul(h ^ _fu[1], 0x01000193) >>> 0);
+/**
+ * Memory-bounded {@link PairLikelihoodCache} for the pPmarg per-class-pair memo (DP-1).
+ *
+ * The cache memoises a DETERMINISTIC key→f64 — the value at `${uk}|${tHash}|${n1}|${n2}|${hHash}`
+ * is exactly `pairColumnLogProbPartial(...)` and the key pins every input — so EVICTION IS
+ * CORRECTNESS-NEUTRAL: a re-miss recomputes the identical value, leaving every accept/reject
+ * decision bit-identical.  The unbounded `new Map` it replaces grows ~301 B/entry without
+ * limit (reassign inserts `|candPairs|·C²` entries per sweep and `tHash`/`hHash` turn over every
+ * iteration), so a long protein run OOMs.
+ *
+ * Eviction is GENERATIONAL, not delete-oldest.  A delete-oldest LRU over a churning `Map`
+ * (e.g. `ColumnCache`, which evicts via `data.keys().next()`) degrades to O(holes) per eviction
+ * once V8's tombstoned slots accumulate — measured 65–277× slower than a plain `Map` at 1e5–5e5
+ * cap, i.e. tens-to-hundreds of µs PER insert, which would dominate the reassign sweep.  Instead
+ * we keep two generations: a `hot` map filled to `cap`, then rotated (`cold = hot; hot = new Map`),
+ * dropping the previous `cold` wholesale (one GC, no per-entry delete, no iterator scan).  A `get`
+ * checks `hot` then `cold`, promoting a `cold` hit into `hot` so a still-used entry survives the
+ * next rotation.  Live entries are bounded by `2·cap`; every op is O(1).
+ *
+ * `maxEntries` is the LIVE-entry ceiling (each generation holds `maxEntries/2`, so `hot`+`cold`
+ * ≤ `maxEntries`).  `maxEntries = Infinity` ⇒ never rotates (an unbounded memo, bit-identical to
+ * the old `new Map`); `maxEntries ≤ 0` ⇒ caching disabled (every `get` misses, `set` is a no-op —
+ * the recompute-always path).
+ */
+export class BoundedPairLikelihoodCache implements PairLikelihoodCache {
+  private hot = new Map<string, number>();
+  private cold = new Map<string, number>();
+  private readonly maxEntries: number;
+  private readonly rotateAt: number;          // per-generation size = maxEntries/2
+  private _hits = 0; private _misses = 0; private _evictions = 0; private _rotations = 0;
+  constructor(maxEntries: number) {
+    if (Number.isNaN(maxEntries)) throw new Error('BoundedPairLikelihoodCache: maxEntries must not be NaN');
+    this.maxEntries = maxEntries;
+    this.rotateAt = maxEntries / 2;           // Infinity/2 = Infinity (never rotates); ≤0 ⇒ disabled
   }
-  return 'H' + h.toString(16);
+  get(key: string): number | undefined {
+    if (this.maxEntries <= 0) { this._misses++; return undefined; }
+    const h = this.hot.get(key);
+    if (h !== undefined) { this._hits++; return h; }
+    const c = this.cold.get(key);
+    if (c !== undefined) { this._hits++; this.hot.set(key, c); this.maybeRotate(); return c; }
+    this._misses++; return undefined;
+  }
+  set(key: string, value: number): void {
+    if (this.maxEntries <= 0) return;
+    this.hot.set(key, value);
+    this.maybeRotate();
+  }
+  private maybeRotate(): void {
+    if (this.hot.size >= this.rotateAt) {       // `rotateAt === Infinity` never trips
+      this._evictions += this.cold.size; this._rotations++;
+      this.cold = this.hot;
+      this.hot = new Map<string, number>();
+    }
+  }
+  /** Upper bound on live entries (`hot` + `cold`; a promoted key may be counted in both). */
+  size(): number { return this.hot.size + this.cold.size; }
+  stats(): { hits: number; misses: number; evictions: number; rotations: number; size: number; maxEntries: number } {
+    return { hits: this._hits, misses: this._misses, evictions: this._evictions, rotations: this._rotations, size: this.size(), maxEntries: this.maxEntries };
+  }
 }
 
 /**

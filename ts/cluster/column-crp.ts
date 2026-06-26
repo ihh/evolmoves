@@ -40,7 +40,13 @@ import {
 } from './cluster-likelihood';
 import { reassignColumnsOperator, repairBookkeeping } from './reassign';
 import { pottsSlideOperator, alphaZSliceOperator } from './cluster-moves';
+import { BoundedPairLikelihoodCache } from './pair-marginal';
 import { logGammaPdf } from '../substmodels/block-gibbs';
+
+/** Default live-entry ceiling of the per-class-pair pPmarg memo cache (DP-1) — ~301 B/entry,
+ *  so 1e6 ≈ 300 MB.  The cache memoises a deterministic key→f64, so this bound is purely a
+ *  RAM cap; under-sizing it only costs recomputation (correctness-neutral). */
+const DEFAULT_PAIR_CACHE_MAX_ENTRIES = 1_000_000;
 
 /** Options for {@link columnCRPCap2Prior}. */
 export interface ColumnCRPCap2Opts {
@@ -69,6 +75,13 @@ export interface ColumnCRPCap2Opts {
   /** Move-selection weight of the `cluster.alphaZSlice` concentration slice.  Default 0
    *  (α_z held fixed — the spec's "if α_z is sampled"); set > 0 to sample it. */
   alphaZWeight?: Real;
+  /** Live-entry ceiling of the per-class-pair pPmarg memo cache (DP-1).  Default
+   *  {@link DEFAULT_PAIR_CACHE_MAX_ENTRIES} (1e6 ≈ 300 MB).  The cache is a deterministic
+   *  key→f64 memo, so this is a pure RAM bound — eviction is correctness-neutral (a re-miss
+   *  recomputes the identical value).  `Infinity` ⇒ unbounded (the old `new Map`); `0` ⇒
+   *  caching disabled (recompute always).  Use a larger value for big protein families whose
+   *  per-sweep working set (`candPairs·C²`) exceeds the default. */
+  pairCacheMaxEntries?: number;
 }
 
 const LOG_2PI = Math.log(2 * Math.PI);
@@ -103,9 +116,13 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
   const alphaZWeight = opts.alphaZWeight ?? 0;
   const alphaZShape = opts.alphaZPriorShape ?? 1, alphaZRate = opts.alphaZPriorRate ?? 1;
 
-  // Per-class-pair pPmarg cache (DP-1), shared across the override's lifetime.
-  // A plain Map structurally satisfies PairLikelihoodCache (get → V|undefined, set → void).
-  const pairCache = new Map<string, number>();
+  // Per-class-pair pPmarg cache (DP-1), shared across the override's lifetime.  Memory-BOUNDED
+  // (the unbounded `new Map` grew ~301 B/entry forever — reassign inserts |candPairs|·C² entries
+  // per sweep and tHash/hHash turn over every iteration — OOMing long protein runs).  Eviction is
+  // correctness-neutral: the value is a deterministic function of the key, so a re-miss recomputes
+  // the identical f64 and every accept/reject decision is bit-identical.  Generational (not
+  // delete-oldest) to dodge V8's Map-tombstone cliff — see BoundedPairLikelihoodCache.
+  const pairCache = new BoundedPairLikelihoodCache(opts.pairCacheMaxEntries ?? DEFAULT_PAIR_CACHE_MAX_ENTRIES);
 
   const readPartition = (extra: Map<string, StateSlot>): Map<string, string> =>
     (extra.get('column.partition')?.value as Map<string, string> | undefined) ?? new Map();
