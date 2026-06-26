@@ -57,7 +57,20 @@ export function buildClusterContext(history: History): ClusterContext {
   const msa = BuildMSA(history);
   const hashToCol = new Map<string, MSAColumn>();
   const colHash = new Map<MSAColumn, string>();
-  for (const col of msa) { const h = columnCoordsHash(col, canon); hashToCol.set(h, col); colHash.set(col, h); }
+  for (const col of msa) {
+    const h = columnCoordsHash(col, canon);
+    // The whole cluster layer keys columns by their 64-bit FNV-1a coord-hash and ASSUMES it
+    // is injective on the columns of one history (the partition slot, pPmarg cache, and
+    // anchor selection all index by it).  At 64 bits a genuine collision among distinct
+    // columns is astronomically unlikely (~n²/2⁶⁵), but if one ever occurs — or a future
+    // hash-width/canonicalisation change makes it likely — silently conflating two columns
+    // would corrupt the partition undetectably.  Make it loud instead of assumed.
+    const prev = hashToCol.get(h);
+    if (prev !== undefined && prev !== col) {
+      throw new Error(`buildClusterContext: 64-bit columnCoordsHash collision (${h}) between two distinct columns — the cluster layer assumes injective column hashing; this indicates a hash-width or canonicalisation bug.`);
+    }
+    hashToCol.set(h, col); colHash.set(col, h);
+  }
   return { root, canon, msa, hashToCol, colHash };
 }
 

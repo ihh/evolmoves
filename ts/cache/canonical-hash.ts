@@ -466,6 +466,26 @@ export function paramsHash(rateMatrix: RateMatrix): string {
     return fnvDigest(h);
 }
 
+/**
+ * 64-bit FNV-1a hash of a symmetric Potts coupling matrix `H` (the cap-2 TKF-DP
+ * coevolution field), bit-exact over the float64 entries.  Used as part of the
+ * `pPmarg` per-class-pair cache key (`pairHash|treeHash|n₁|n₂|H_hash`): a stale
+ * cache hit on a colliding `H` returns a wrong pair likelihood, so we want the
+ * full 64-bit width here (the earlier 32-bit version collided ~m²/2³³ over a
+ * Potts-sampling run of m distinct matrices).  The leading dimension is hashed
+ * first so matrices of different size never alias.
+ */
+export function pottsHash(H: number[][]): string {
+    let h = fnvInit();
+    h = fnvAppendString(h, 'potts:');
+    h = fnvAppendInt(h, H.length);
+    for (const row of H) {
+        h = fnvAppendInt(h, row.length);
+        for (const x of row) h = fnvAppendF64(h, x);
+    }
+    return 'H' + fnvDigest(h);
+}
+
 // ============================================================================
 // Grid-quantised tree hash (F5.10 tabulated likelihood)
 // ============================================================================
