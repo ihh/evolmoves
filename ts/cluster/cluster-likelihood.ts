@@ -19,7 +19,7 @@ import { Real } from './../mathutil';
 import { Node, GetTreeNodes } from '../tree';
 import { History, BuildMSA } from '../history';
 import { MSAColumn } from '../msa';
-import { BlockyRateMatrix } from '../submat';
+import { RateMatrix } from '../submat';
 import { canonicalizeTree, columnCoordsKey } from '../cache/canonical-hash';
 import { pSmarg, pPmarg, PairLikelihoodCache } from './pair-marginal';
 
@@ -120,7 +120,7 @@ export function partitionSummaryFromSlot(partition: Map<string, string>, ctx: Cl
  * per-class-pair `pPmarg` cache (DP-1).
  */
 export function clusterFactorDecomposition(
-  history: History, partition: Map<string, string>, blocky: BlockyRateMatrix, H: number[][],
+  history: History, partition: Map<string, string>, sub: RateMatrix, H: number[][],
   ctx?: ClusterContext, cache?: PairLikelihoodCache,
 ): { fSub: Real; fCoupExcess: Real } {
   const c = ctx ?? buildClusterContext(history);
@@ -128,7 +128,7 @@ export function clusterFactorDecomposition(
   const pS = new Map<MSAColumn, Real>();
   let fSub = 0;
   for (const col of c.msa) {
-    const v = pSmarg(history, c.root, col, blocky);
+    const v = pSmarg(history, c.root, col, sub);
     pS.set(col, v);
     fSub += v;
   }
@@ -143,7 +143,7 @@ export function clusterFactorDecomposition(
     const ph = partnerOf(cid, h);
     const partnerCol = c.hashToCol.get(ph);
     if (!partnerCol) throw new Error(`clusterFactorDecomposition: pair partner column ${ph} (cluster ${cid}) not present`);
-    fCoupExcess += pPmarg(history, c.root, col, partnerCol, blocky, H, cache) - pS.get(col)! - pS.get(partnerCol)!;
+    fCoupExcess += pPmarg(history, c.root, col, partnerCol, sub, H, cache) - pS.get(col)! - pS.get(partnerCol)!;
     done.add(h); done.add(ph);
   }
   return { fSub, fCoupExcess };
@@ -158,10 +158,10 @@ export function clusterFactorDecomposition(
  * per-class-pair `pPmarg` cache (DP-1).
  */
 export function clusterAwareSubstitutionLogL(
-  history: History, partition: Map<string, string>, blocky: BlockyRateMatrix, H: number[][],
+  history: History, partition: Map<string, string>, sub: RateMatrix, H: number[][],
   ctx?: ClusterContext, cache?: PairLikelihoodCache,
 ): Real {
-  const { fSub, fCoupExcess } = clusterFactorDecomposition(history, partition, blocky, H, ctx, cache);
+  const { fSub, fCoupExcess } = clusterFactorDecomposition(history, partition, sub, H, ctx, cache);
   return fSub + fCoupExcess;
 }
 

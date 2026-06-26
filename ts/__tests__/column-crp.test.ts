@@ -95,9 +95,13 @@ describe('columnCRPCap2Prior (DP-2b)', () => {
     expect(lpPair - lpSingle).toBeCloseTo(-Math.log(alphaZ), 9);
   });
 
-  test('rejects a non-blocky substitution base', () => {
+  test('accepts a plain (non-blocky) dense substitution base as the C=1 case', () => {
+    // The cap-2 coupling is the alphabet-dimensional Potts H, NOT a site-class mixture, so a
+    // single-class dense generator is a valid base (the C=1 degenerate mixture).  This used to
+    // throw 'requires a BlockyRateMatrix'; the RateMatrix class-accessor contract removed that wart.
     const dense = reversibleDNA([0.25, 0.25, 0.25, 0.25], [[0, 1, 1, 1], [1, 0, 1, 1], [1, 1, 0, 1], [1, 1, 1, 0]]);
+    expect(dense.getNumClasses()).toBe(1);
     expect(() => columnCRPCap2Prior({ sub: dense, indel: { lambda: 0.05, mu: 0.06, r: 0.3 } }))
-      .toThrow(/BlockyRateMatrix/);
+      .not.toThrow();
   });
 });

@@ -30,7 +30,7 @@
  * α_z move land in DP-3 / DP-4; the column-changing repair in DP-6.
  */
 import { Real, RandomNumberGenerator } from './../mathutil';
-import { BlockyRateMatrix } from '../submat';
+import { RateMatrix, BlockyRateMatrix } from '../submat';
 import { TKF92Params } from '../tkf';
 import { LogTargetTerm, ChainState, StateSlot, LikelihoodFactorOverride } from '../priors';
 import { crpCap2LogDensity } from './cap2-crp';
@@ -107,16 +107,16 @@ function zerosKxK(k: number): number[][] {
 }
 
 /**
- * The cap-2 TKF-DP column-clustering term (`\secref{tkfdp}`).  Requires a
- * {@link BlockyRateMatrix} substitution base (the host site-class mixture, K_c
- * classes) — the singleton/pair marginals sum over its classes.  Reads
- * `params.sub` at override time (so any folding of the sub model is honoured;
- * TKF-DP itself does not sample the sub model, so `params.sub === base.sub`).
+ * The cap-2 TKF-DP column-clustering term (`\secref{tkfdp}`).  Works with ANY
+ * {@link RateMatrix} substitution base: a multi-class {@link BlockyRateMatrix} (the
+ * host site-class mixture, K_c classes) has the singleton/pair marginals sum over its
+ * classes; a plain dense generator is the C=1 case.  Coevolution does NOT need a
+ * mixture — the coupling is the alphabet-dimensional Potts `H` (k = |alphabet|),
+ * independent of the site-class count.  Reads `params.sub` at override time (so any
+ * folding of the sub model is honoured; TKF-DP itself does not sample the sub model,
+ * so `params.sub === base.sub`).
  */
 export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = {}): LogTargetTerm {
-  if (!(base.sub instanceof BlockyRateMatrix)) {
-    throw new Error('columnCRPCap2Prior requires a BlockyRateMatrix substitution base (the host K_c site-class mixture)');
-  }
   const k = base.sub.getRepresentativeDense().getSize();
   const alphaZ0 = opts.alphaZ ?? 1;
   const sigmaH = opts.sigmaH ?? 1;
@@ -149,16 +149,16 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
     // this factor; the separable tempering (DP-7) re-splits it via the
     // 'coupling-excess' factor below (each tempered by its own axis).
     ['substitution-felsenstein', async (history, params, extra) => {
-      const blocky = (params as TKF92Params).sub as BlockyRateMatrix;
-      return clusterAwareSubstitutionLogL(history, readPartition(extra), blocky, readPotts(extra), undefined, pairCache);
+      const sub = (params as TKF92Params).sub;
+      return clusterAwareSubstitutionLogL(history, readPartition(extra), sub, readPotts(extra), undefined, pairCache);
     }],
     // F2.5b DP-7: the coupling factor f_coup = `Σ_pairs Δ_coup` (\eqref{eq:tkfdp-fcoup}).
     // makeTargetLogLikelihood applies the coupling CORRECTION `(1/T_coup − 1/T_sub)`
     // to this (the 'substitution-felsenstein' value already carries it at 1/T_sub),
     // and the replica swap reads it untempered as f_coup.  ≡ 0 at H ≡ 0.
     ['coupling-excess', async (history, params, extra) => {
-      const blocky = (params as TKF92Params).sub as BlockyRateMatrix;
-      return clusterFactorDecomposition(history, readPartition(extra), blocky, readPotts(extra), undefined, pairCache).fCoupExcess;
+      const sub = (params as TKF92Params).sub;
+      return clusterFactorDecomposition(history, readPartition(extra), sub, readPotts(extra), undefined, pairCache).fCoupExcess;
     }],
   ]);
 
@@ -250,7 +250,7 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
     // `repairBookkeeping` and the align-move accept path).
     onHistoryProposed: (oldState, proposedHistory, rng, region) =>
       repairBookkeeping(oldState, proposedHistory, rng, {
-        base: base.sub as BlockyRateMatrix, pairCache, k, alphaZ: readAlphaZ(oldState.extra),
+        base: base.sub, pairCache, k, alphaZ: readAlphaZ(oldState.extra),
       }, region),
     // DP-6a: strip BOTH cluster factors so a realign is scored decoupled (ℓ_sing,
     // no orphan throw); `onHistoryProposed` re-adds the coupling + repair Hastings term.
