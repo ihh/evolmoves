@@ -6,9 +6,10 @@
  * Each MSA column belongs to a cap-2 block: a SINGLETON scores under `pSmarg`
  * (the host site-class mixture marginal), a PAIR under `pPmarg` (the K_c²-marginal
  * pair likelihood, DP-1).  The partition lives in the term's `column.partition`
- * `StringMap` slot keyed by `columnCoordsHash` (so it survives column shuffles and
- * is stable across iterations whenever both partners survive): a singleton maps to
- * its own coord-hash; a pair's two columns both map to `sorted(h_i, h_j).join(':')`.
+ * `StringMap` slot keyed by the LOSSLESS `columnCoordsKey` (so it survives column shuffles
+ * and is stable across iterations whenever both partners survive, AND can never collide two
+ * distinct columns — uniqueness is definitional, not probabilistic): a singleton maps to its
+ * own coord-key; a pair's two columns both map to `sorted(h_i, h_j).join(':')`.
  *
  * At an all-singleton partition this reduces EXACTLY to the production substitution
  * factor `Σ_col ColumnLogProb(col, blocky)` (same root = last `GetTreeNodes`, same
@@ -19,18 +20,18 @@ import { Node, GetTreeNodes } from '../tree';
 import { History, BuildMSA } from '../history';
 import { MSAColumn } from '../msa';
 import { BlockyRateMatrix } from '../submat';
-import { canonicalizeTree, columnCoordsHash } from '../cache/canonical-hash';
+import { canonicalizeTree, columnCoordsKey } from '../cache/canonical-hash';
 import { pSmarg, pPmarg, PairLikelihoodCache } from './pair-marginal';
 
-/** Separator for a pair's cluster id `sorted(h_i, h_j).join(':')`.  Coord-hashes
- *  are FNV hex digests, so they never contain ':'. */
+/** Separator for a pair's cluster id `sorted(h_i, h_j).join(':')`.  Lossless coord-keys
+ *  use only `K`, digits, `,` and `.`, so they never contain ':'. */
 export const PAIR_SEP = ':';
 /** Canonical cluster id for the pair {h_a, h_b}. */
 export function pairClusterId(hA: string, hB: string): string {
   return hA < hB ? hA + PAIR_SEP + hB : hB + PAIR_SEP + hA;
 }
-/** The OTHER coord-hash in a pair cluster id `sorted(h_a,h_b).join(':')`, given
- *  one member `h`.  Coord-hashes are FNV hex (no ':'), so the first ':' is the
+/** The OTHER coord-key in a pair cluster id `sorted(h_a,h_b).join(':')`, given
+ *  one member `h`.  Coord-keys never contain ':', so the first ':' is the
  *  separator. */
 export function partnerOf(clusterId: string, h: string): string {
   const i = clusterId.indexOf(PAIR_SEP);
@@ -58,16 +59,18 @@ export function buildClusterContext(history: History): ClusterContext {
   const hashToCol = new Map<string, MSAColumn>();
   const colHash = new Map<MSAColumn, string>();
   for (const col of msa) {
-    const h = columnCoordsHash(col, canon);
-    // The whole cluster layer keys columns by their 64-bit FNV-1a coord-hash and ASSUMES it
-    // is injective on the columns of one history (the partition slot, pPmarg cache, and
-    // anchor selection all index by it).  At 64 bits a genuine collision among distinct
-    // columns is astronomically unlikely (~n²/2⁶⁵), but if one ever occurs — or a future
-    // hash-width/canonicalisation change makes it likely — silently conflating two columns
-    // would corrupt the partition undetectably.  Make it loud instead of assumed.
+    // The whole cluster layer keys columns by this string (the partition slot, pPmarg cache,
+    // and anchor selection all index by it) and REQUIRES it injective on one history's
+    // columns — a collision would silently merge two columns' pairing state.  `columnCoordsKey`
+    // is a LOSSLESS encoding of the column's (canonicalId, seqPos) content, so collisions are
+    // impossible by construction (not merely improbable, as a fixed-width hash would be): two
+    // distinct keys ⟺ two distinct columns.  The guard below is therefore a true invariant
+    // assertion, not a probabilistic safety net — it fires only if `BuildMSA` ever emitted two
+    // distinct column objects with byte-identical homology content, which it must never do.
+    const h = columnCoordsKey(col, canon);
     const prev = hashToCol.get(h);
     if (prev !== undefined && prev !== col) {
-      throw new Error(`buildClusterContext: 64-bit columnCoordsHash collision (${h}) between two distinct columns — the cluster layer assumes injective column hashing; this indicates a hash-width or canonicalisation bug.`);
+      throw new Error(`buildClusterContext: two distinct MSAColumn objects share the lossless coord key ${h} — they encode identical (node, seqPos) content, which BuildMSA must never produce.`);
     }
     hashToCol.set(h, col); colHash.set(col, h);
   }

@@ -331,6 +331,40 @@ export function columnCoordsHash(
     return fnvDigest(h);
 }
 
+/**
+ * LOSSLESS canonical key for a column's coordinate map — the injective counterpart of
+ * {@link columnCoordsHash}.  Where the 64-bit hash is collision-*improbable* (≈n²/2⁶⁵, not
+ * impossible), the string returned here IS a faithful encoding of the column's sorted
+ * `(canonicalId, seqPos)` content, so two distinct columns can NEVER share a key:
+ * uniqueness is *definitional*, requires no table of assigned keys to maintain, and is
+ * identical across runs, `Map`-iteration orders, and cache flushes (an interning counter
+ * would assign order-dependent keys and so break that content-addressable stability — and
+ * would have to remember flushed entries to stay injective).  Use this where a collision
+ * would silently corrupt *persisted* state, e.g. the cap-2 TKF-DP partition slot, as
+ * opposed to a merely recomputable cache miss.
+ *
+ * Encoding: `'K' + count` then `,canonicalId.seqPos` per entry (sorted by canonicalId).
+ * The separators (`K`, `,`, `.`) are digit-free and `:`-free, so a higher layer can still
+ * join two such keys with `:` (e.g. {@link ../cluster/cluster-likelihood.pairClusterId})
+ * unambiguously.  `canonicalId`/`seqPos` are non-negative integers (canonical ids ≥ 1,
+ * positions ≥ 0), so the decimal forms never themselves contain a separator.
+ */
+export function columnCoordsKey(
+    colCoords: Map<Node, number>,
+    canonicalIds: Map<Node, number>,
+): string {
+    const entries: { id: number; pos: number }[] = [];
+    for (const [node, pos] of colCoords) {
+        const cid = canonicalIds.get(node);
+        if (cid === undefined) continue;
+        entries.push({ id: cid, pos });
+    }
+    entries.sort((a, b) => a.id - b.id);
+    let s = 'K' + entries.length;
+    for (const e of entries) s += ',' + e.id + '.' + e.pos;
+    return s;
+}
+
 // ============================================================================
 // Tree hash
 // ============================================================================

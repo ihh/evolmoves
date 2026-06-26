@@ -6,7 +6,7 @@
 import { Tree, BranchLength, BranchLengthMap, BranchKey, makeBranchKey, parseBranch, Node } from '../tree';
 import { NodeSymMap, NodeSeqMap } from '../sequence';
 import {
-    canonicalizeTree, columnDataHash, columnLeafKeyPacked, columnCoordsHash, treeHash, paramsHash,
+    canonicalizeTree, columnDataHash, columnLeafKeyPacked, columnCoordsHash, columnCoordsKey, treeHash, paramsHash,
 } from '../cache/canonical-hash';
 import { ColumnCache } from '../cache/column-cache';
 import { DenseRateMatrix, BlockyRateMatrix } from '../submat';
@@ -201,6 +201,54 @@ describe('columnCoordsHash', () => {
         const coords = new Map([[3, 0], [4, 1]]);
         // Different hash families — distinguished by the salt prefix ('col:' vs 'coords:').
         expect(columnDataHash(data, canon)).not.toBe(columnCoordsHash(coords, canon));
+    });
+});
+
+describe('columnCoordsKey (lossless injective coord key)', () => {
+    test('same (canonicalId, pos) content ⇒ same key, regardless of Map insertion order', () => {
+        const canon = canonicalizeTree(makeTree4().tree, 0);
+        const a = new Map([[3, 5], [4, 6]]);
+        const b = new Map([[4, 6], [3, 5]]);           // same content, opposite insertion order
+        expect(columnCoordsKey(a, canon)).toBe(columnCoordsKey(b, canon));
+    });
+
+    test('distinct content ⇒ distinct key (node set, or position)', () => {
+        const canon = canonicalizeTree(makeTree4().tree, 0);
+        const base = new Map([[3, 5], [4, 6]]);
+        const diffPos = new Map([[3, 5], [4, 7]]);     // one position differs
+        const diffSet = new Map([[3, 5]]);             // one fewer node
+        const k = columnCoordsKey(base, canon);
+        expect(columnCoordsKey(diffPos, canon)).not.toBe(k);
+        expect(columnCoordsKey(diffSet, canon)).not.toBe(k);
+    });
+
+    test('the key is :-free, so a higher layer may join two keys with ":"', () => {
+        const canon = canonicalizeTree(makeTree4().tree, 0);
+        const key = columnCoordsKey(new Map([[3, 5], [4, 6]]), canon);
+        expect(key.includes(':')).toBe(false);
+    });
+
+    test('losslessness: exhaustive injectivity over a small column family', () => {
+        // Every distinct column over {nodes 3,4} × {positions 0..3} must get a distinct key —
+        // a fixed-width hash only PROBABLY does this; the lossless key does it by construction.
+        const canon = canonicalizeTree(makeTree4().tree, 0);
+        const keys = new Map<string, string>();
+        const nodes = [3, 4];
+        for (let mask = 1; mask < (1 << nodes.length); mask++) {       // non-empty node subsets
+            const present = nodes.filter((_n, i) => mask & (1 << i));
+            const dims = present.map(() => 4);
+            const total = dims.reduce((a, b) => a * b, 1);
+            for (let code = 0; code < total; code++) {
+                const col = new Map<Node, number>();
+                let c = code;
+                for (let i = 0; i < present.length; i++) { col.set(present[i], c % 4); c = Math.floor(c / 4); }
+                const sig = present.map(n => `${n}=${col.get(n)}`).join(',');
+                const key = columnCoordsKey(col, canon);
+                const clash = keys.get(key);
+                expect(clash === undefined || clash === sig).toBe(true);  // no two distinct cols share a key
+                keys.set(key, sig);
+            }
+        }
     });
 });
 
