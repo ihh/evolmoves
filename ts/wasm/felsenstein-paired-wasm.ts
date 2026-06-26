@@ -17,7 +17,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { createRequire } from 'module';
 import { History } from '../history';
-import { Node, makeBranchKey, GetTreeNodes, Children, Parent, postorderTraversal } from '../tree';
+import { Node, makeBranchKey, GetTreeNodes, Children, Parent, postorderTraversal, SubtreeRoot } from '../tree';
 import { MSAColumn, ColumnNodes, ColumnResidues } from '../msa';
 import { DenseRateMatrix } from '../submat';
 
@@ -136,10 +136,19 @@ export function pairColumnLogProbWasm(
     leafStatesArr.push(ri * k + rj);
   }
 
+  // The kernel reads the final prior-weighted sum at the node it is GIVEN as
+  // `root` (it does not search for the subtree root itself).  The TS reference
+  // `pairColumnLogProb`→`ColumnLogProfile` reads at `SubtreeRoot(ColumnNodes,…)`,
+  // NOT the chain's nominal root — necessary for a partial-presence (gapped)
+  // column whose present-node set excludes the chain root (then a global-root read
+  // gives the trivial `log Σ π = 0`).  So pass the per-column subtree root, exactly
+  // as the single-column batched path does (`felsenstein-wasm.ts` colSubtreeRoots).
+  const subtreeRoot = SubtreeRoot(present, root, history.tree);
+
   return m.pair_column_log_prob_wasm(
     q1f, pi1, q2f, pi2, hFlat,
     tree.postorder, tree.nChildren, tree.childrenFlat, tree.branchLengths,
     columnNodes, Uint32Array.from(leafNodesArr), Uint32Array.from(leafStatesArr),
-    root, k, tree.nNodes,
+    subtreeRoot, k, tree.nNodes,
   );
 }
