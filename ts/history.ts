@@ -864,8 +864,17 @@ export function MakePairGuide(
   let envCoordsMX: PairwiseEnvelopeCoordinates = null;
   if (envCoords !== null && envCoords.length === 2) {
     const [a1, a2] = envCoords;
-    const c1 = [AlignedPos(msa, k, m, a1.get(k)!), a1.get(x)!] as [SeqPos, SeqPos];
-    const c2 = [AlignedPos(msa, k, m, a2.get(k)!), a2.get(x)!] as [SeqPos, SeqPos];
+    // The local-envelope corners $c_1,c_2$ are the DP cells of the MATCH states at
+    // the two anchor columns (LaTeX `\localalignmentenvelope`: the band is "flanked
+    // by match states at $c_1$ and $c_2$").  The LaTeX positions are 1-based
+    // ($k \in \{1\ldots\len_n\}$, \secref{msa}), so position $k$ IS the DP cell that
+    // the match consuming residue $k$ lands on (the DP has the extra zero row/column).
+    // Our `MSAColumn` positions are 0-based, so a 0-based anchor seqpos $p$ has its
+    // match land at DP cell $p+1$ — hence the `+1` that bridges 0-based seqpos to the
+    // 1-based DP cell.  Without it the corner sits one cell BEFORE the match, leaving
+    // the anchor's match cell inside the free band where it could un-match.
+    const c1 = [AlignedPos(msa, k, m, a1.get(k)!)! + 1, a1.get(x)! + 1] as [SeqPos, SeqPos];
+    const c2 = [AlignedPos(msa, k, m, a2.get(k)!)! + 1, a2.get(x)! + 1] as [SeqPos, SeqPos];
     envCoordsMX = [c1, c2];
   }
 
@@ -904,13 +913,17 @@ export function GetPairwiseEnvelopeCoordinates(
   
   const xEnd = c2.get(x);
   const yEnd = c2.get(y);
-  
+
   if (xEnd === undefined || yEnd === undefined) {
     return null;
   }
-  
-  return [[xPos, yPos], [xEnd, yEnd]];
-} 
+
+  // `+1`: convert each 0-based anchor seqpos to the DP cell of its MATCH state (the
+  // 1-based DP cell, given the extra zero row/column), so the local-envelope band is
+  // flanked by the anchors' matches per the LaTeX `\localalignmentenvelope`.  See the
+  // matching note in `MakePairGuide`.
+  return [[xPos + 1, yPos + 1], [xEnd + 1, yEnd + 1]];
+}
 
 /**
  * Creates an alignment envelope for pairwise sequence alignment.
