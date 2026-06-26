@@ -213,7 +213,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | Dictionaries | `\dicts`, `\keys`, `\deletekey`, `\setkeyvalue` | Native `Map<K,V>` throughout |
 | Trees | `\tree`, `\nodeset`, `\rootnode` | `tree.ts`: `Tree` (= `Set<BranchKey>`), `Node` (= `Integer`) |
 | Tree navigation | `\children`, `\parentstub`, `\descendants`, `\leaves` | `tree.ts`: `Children()`, `Parent()`, `Descendants()`, `Leaves()` |
-| Branch ordering | `\canonical{mn}` | `tree.ts`: `makeBranchKey(i,j)` (canonical "min,max" string) |
+| Branch ordering | `\canonical{mn}` | `tree.ts`: `makeBranchKey(i,j)` → a **branded `number`** (`BranchKey = number & {__branchKeyBrand}`): the canonical packed integer `min·2²⁶+max` (smaller node in the high bits, so `(i,j)`/`(j,i)` collide); `parseBranch(key)` decodes it. NOT a `"min,max"` string. |
 | Subtree operations | `\subtreeBranches`, `\subtreerootstub` | `tree.ts`: `SubtreeBranches()`, `SubtreeRoot()` |
 | Sequences/Alphabets (sec "Sequences") | `\alphabet`, `\obsalph`, `\seqalph`, `\obsfn` | `sequence.ts`: `Alphabet`, `AlphabetMapping`, `ObservedFunction` |
 | Pairwise alignments (sec "Pairwise alignments") | `\pairwise`, `\allpairwise`, `\directedpair` | `pairalign.ts`: `PairwiseAlignment` class |
@@ -401,7 +401,7 @@ moves that call them but no standalone unit test.
 ## Conventions & Patterns
 
 - **Log-space arithmetic**: All probability calculations use log-space (`logSumExp`, `logGapProb`, etc.) to avoid underflow
-- **Canonical branch keys**: Branches stored as `"min,max"` strings; `makeBranchKey()` ensures canonical ordering
+- **Canonical branch keys**: Branches stored as a branded packed-integer `BranchKey` (`min·2²⁶+max`, smaller node in the high bits — a `number`, **not** a `"min,max"` string); `makeBranchKey(i,j)` encodes (canonical, order-independent), `parseBranch(key)` decodes to `[lo,hi]`
 - **Deterministic testing**: Tests use the shared `seededRNG` from `ts/rng.ts` (a Numerical-Recipes-style LCG) with fixed seeds for reproducibility. New statistical work that needs better-quality draws should use `mersenneTwisterRNG` from the same module.
 - **Node indices**: Nodes are integers (`Node = Integer`); node names stored separately in `NodeNameMap`
 - **0-indexed alignment positions**: `PairwiseAlignment` pairs use 0-based sequence positions (the first matched residue is `(0, 0)`). Sequence-length-aware code that walks pairs (e.g., `logPairAlignGapProb`) initialises cursors at `-1` so that the leading gap is `li - (-1) - 1 = li`.
