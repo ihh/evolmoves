@@ -526,6 +526,14 @@ export function makeSmideForward(
         const mps = MostProbableStatePath(guidepair, lx, ly);
         const mpsU8 = new Uint8Array(mps.length);
         for (let i = 0; i < mps.length; i++) mpsU8[i] = mps[i];
+        // `K = Infinity` is the codebase's "full band" convention, and TS
+        // `AlignmentBandedEnvelope` honours it — but here `K` is marshalled into Rust's
+        // `bandwidth: u32`, where `ToInt32(Infinity) = 0` would collapse the in-box band to the
+        // guide DIAGONAL (silently dropping off-diagonal mass, and forbidding ANY in-box indel ⇒
+        // `−∞` for m≠x, which killed ~87% of alignNode-pinned realign proposals).  Map an infinite
+        // band to a width that spans the whole sub-region so the band is genuinely full.  Regression:
+        // `smide-local-envelope-parity.test.ts`.
+        const localBandwidth = Number.isFinite(K) ? K : (lx + ly);
         wasm = mod.smide_forward_local_wasm(
             packed.logTransFlat,
             packed.logSubFlat,
@@ -543,7 +551,7 @@ export function makeSmideForward(
             y2,
             pairXs,
             pairYs,
-            K,
+            localBandwidth,
             mpsU8,
         );
     } else if (K !== Infinity) {
