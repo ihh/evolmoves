@@ -61,6 +61,23 @@ export interface RateMatrix {
    * and weights, so it carries no protein/DNA-specific knowledge.
    */
   getRepresentativeDense(): DenseRateMatrix;
+
+  /**
+   * Number of site-class mixture components.  EVERY rate matrix is a mixture of
+   * `getNumClasses() ≥ 1` classes: a non-mixture (irreducible) generator is the
+   * degenerate `C=1` case — one class, weight 1, the matrix itself — exactly as
+   * {@link expBlocks} already treats it as a single block.  A
+   * {@link BlockyRateMatrix} returns its `C` diagonal blocks.  Consumers that
+   * marginalise over site classes (e.g. the TKF-DP cap-2 paired Felsenstein) can
+   * therefore accept ANY `RateMatrix` and need not special-case dense vs mixture.
+   */
+  getNumClasses(): number;
+  /** Mixing weight `w_c` of class `c` (∈ (0,1], summing to 1 over classes); `1`
+   *  for the single-class case. */
+  getClassWeight(c: number): Real;
+  /** The per-class generator `Q_c` as a {@link DenseRateMatrix}; the matrix itself
+   *  for the single-class case. */
+  getClassDense(c: number): DenseRateMatrix;
 }
 
 /**
@@ -147,6 +164,13 @@ export class DenseRateMatrix implements RateMatrix {
   getRepresentativeDense(): DenseRateMatrix {
     return this;
   }
+
+  /** {@inheritDoc RateMatrix.getNumClasses} — a dense generator is the `C=1` case. */
+  getNumClasses(): number { return 1; }
+  /** {@inheritDoc RateMatrix.getClassWeight} — the sole class carries all the mass. */
+  getClassWeight(_c: number): Real { return 1; }
+  /** {@inheritDoc RateMatrix.getClassDense} — the matrix is its own only class. */
+  getClassDense(_c: number): DenseRateMatrix { return this; }
 
   /**
    * Adjusts diagonal elements so that each row sums to zero.
@@ -639,6 +663,11 @@ export class TabulatedRateMatrix implements RateMatrix {
   /** Pass-through: the tabulation only modifies `exp(t)`, not the representative
    *  generator the warm-start aligner reads. */
   getRepresentativeDense(): DenseRateMatrix { return this.base.getRepresentativeDense(); }
+
+  /** Pass-through to the wrapped base: the tabulation does not change the class structure. */
+  getNumClasses(): number { return this.base.getNumClasses(); }
+  getClassWeight(c: number): Real { return this.base.getClassWeight(c); }
+  getClassDense(c: number): DenseRateMatrix { return this.base.getClassDense(c); }
 
   /** Per-block tabulated exponentials.  Single-class (the common case) returns
    *  the interpolated full matrix as one block.  Tabulated-wrapping-a-mixture is

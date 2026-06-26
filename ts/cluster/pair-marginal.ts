@@ -9,10 +9,14 @@
  *     — a coevolving PAIR.
  *
  * `p_smarg` is exactly the host site-class mixture's per-column Felsenstein on the
- * `BlockyRateMatrix`: the block-diagonal pruning gives root state `(c,i)` the
+ * substitution generator: the block-diagonal pruning gives root state `(c,i)` the
  * per-class-c CLV, and the augmented equilibrium `w_c·π_c(i)` makes the root
  * `logSumExp` collapse to `logSumExp_c [log w_c + p_single(c; Q^(c))]`.  So no new
- * code is needed for `p_smarg` — it reuses `ColumnLogProb` on the blocky.
+ * code is needed for `p_smarg` — it reuses `ColumnLogProb`.  Any {@link RateMatrix}
+ * works: a multi-class `BlockyRateMatrix` marginalises its `C` classes; a plain
+ * dense generator is the `C=1` case and `p_smarg` is just its single-class
+ * Felsenstein (the coupling lives in the alphabet-dimensional Potts `H`, not in the
+ * class count — so coevolution does NOT require a mixture base).
  *
  * `p_pmarg` is the new sum: K_c² pair-Felsensteins ({@link pairColumnLogProb} on
  * `Q_pair^(n₁,n₂)` = {@link buildPairRateMatrix}).  The per-class-pair values are
@@ -28,7 +32,7 @@ import { Real, logSumExp } from './../mathutil';
 import { Node } from '../tree';
 import { History } from '../history';
 import { MSAColumn, ColumnResidues } from '../msa';
-import { BlockyRateMatrix } from '../submat';
+import { RateMatrix } from '../submat';
 import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
 import { canonicalizeTree, treeHash, columnPairDataHash, pottsHash } from '../cache/canonical-hash';
 import { pairColumnLogProbPartial } from '../felsenstein-paired';
@@ -110,8 +114,8 @@ export class BoundedPairLikelihoodCache implements PairLikelihoodCache {
  * `p_smarg(c)` — the class-marginal singleton log-likelihood (\eqref{tkfdp-psingle-marg}),
  * = the host site-class mixture's per-column Felsenstein on `blocky`.
  */
-export function pSmarg(history: History, root: Node, col: MSAColumn, blocky: BlockyRateMatrix): Real {
-  const params = precomputeFelsensteinParams(blocky, history.branchLength, history.tree, root);
+export function pSmarg(history: History, root: Node, col: MSAColumn, sub: RateMatrix): Real {
+  const params = precomputeFelsensteinParams(sub, history.branchLength, history.tree, root);
   return ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, params, root);
 }
 
@@ -123,10 +127,10 @@ export function pSmarg(history: History, root: Node, col: MSAColumn, blocky: Blo
  */
 export function pPmarg(
   history: History, root: Node, colI: MSAColumn, colJ: MSAColumn,
-  blocky: BlockyRateMatrix, H: number[][], cache?: PairLikelihoodCache,
+  sub: RateMatrix, H: number[][], cache?: PairLikelihoodCache,
 ): Real {
-  const C = blocky.getNumClasses();
-  const logW = Array.from({ length: C }, (_unused, c) => Math.log(blocky.getClassWeight(c)));
+  const C = sub.getNumClasses();
+  const logW = Array.from({ length: C }, (_unused, c) => Math.log(sub.getClassWeight(c)));
 
   let pairHash = '', tHash = '', hHash = '';
   if (cache) {
@@ -145,11 +149,11 @@ export function pPmarg(
       if (hit !== undefined) {
         p = hit;
       } else {
-        p = pairColumnLogProbPartial(history, root, colI, colJ, blocky.getClassDense(n1), blocky.getClassDense(n2), H);
+        p = pairColumnLogProbPartial(history, root, colI, colJ, sub.getClassDense(n1), sub.getClassDense(n2), H);
         cache.set(key, p);
       }
     } else {
-      p = pairColumnLogProbPartial(history, root, colI, colJ, blocky.getClassDense(n1), blocky.getClassDense(n2), H);
+      p = pairColumnLogProbPartial(history, root, colI, colJ, sub.getClassDense(n1), sub.getClassDense(n2), H);
     }
     terms.push(logW[n1] + logW[n2] + p);
   }

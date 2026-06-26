@@ -62,7 +62,7 @@ import { Real, RandomNumberGenerator, logSumExp } from './../mathutil';
 import { History } from '../history';
 import { MSAColumn, ColumnResidues, ColumnNodes } from '../msa';
 import { Node } from '../tree';
-import { BlockyRateMatrix } from '../submat';
+import { RateMatrix } from '../submat';
 import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
 import { ChainState, StateSlot, Operator } from '../priors';
 import { TKF92Params, getTempSub, getTempCoup } from '../tkf';
@@ -116,16 +116,16 @@ export interface ReassignConfig {
  * `pairCache` is shared with the term's likelihood override (DP-1 pPmarg cache).
  */
 export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikelihoodCache, cfg: ReassignConfig = {}): Operator {
-  if (!(base.sub instanceof BlockyRateMatrix)) {
-    throw new Error('reassignColumnsOperator requires a BlockyRateMatrix substitution base');
-  }
-  const blocky = base.sub;
-  const k = blocky.getRepresentativeDense().getSize();
-  const C = blocky.getNumClasses();
-  const logWc = Array.from({ length: C }, (_unused, c) => Math.log(blocky.getClassWeight(c)));
+  // Any RateMatrix works: a multi-class mixture marginalises its classes; a plain dense
+  // generator is the C=1 case (the coupling lives in the alphabet-dimensional Potts H, not
+  // in the class count).  See the {@link RateMatrix} class-accessor contract.
+  const sub = base.sub;
+  const k = sub.getRepresentativeDense().getSize();
+  const C = sub.getNumClasses();
+  const logWc = Array.from({ length: C }, (_unused, c) => Math.log(sub.getClassWeight(c)));
   const subsampleFraction = cfg.subsampleFraction ?? 0.01;
   // Cross-sweep pSmarg memo, keyed `${columnContentHash}|${treeHash}` (so it
-  // survives across calls while tree+blocky are unchanged; a new tree re-keys it).
+  // survives across calls while tree+sub are unchanged; a new tree re-keys it).
   const pSCache = new Map<string, Real>();
 
   return {
@@ -153,7 +153,7 @@ export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikeli
       // the sweep tractable (`\secref{tkfdp}` §3.3, the F5.10 cache).
       const tHash = treeHash(history.tree, history.branchLength, ctx.canon);
       const hHash = pottsHash(H);
-      const prefels = precomputeFelsensteinParams(blocky, history.branchLength, history.tree, ctx.root);
+      const prefels = precomputeFelsensteinParams(sub, history.branchLength, history.tree, ctx.root);
 
       const cHash = new Map<MSAColumn, string>();   // per-column content hash
       const pS = new Map<MSAColumn, Real>();         // per-column pSmarg
@@ -209,7 +209,7 @@ export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikeli
       // fallback (and the forced path under setPairWasmDisabled).
       const useWasm = pairWasmAvailable();
       for (let n1 = 0; n1 < C; n1++) for (let n2 = 0; n2 < C; n2++) {
-        const dn1 = blocky.getClassDense(n1), dn2 = blocky.getClassDense(n2);
+        const dn1 = sub.getClassDense(n1), dn2 = sub.getClassDense(n2);
         for (const [uk, [ca, cb]] of candPairs) {
           const key = `${uk}|${tHash}|${n1}|${n2}|${hHash}`;
           let p = pairCache.get(key);
@@ -364,7 +364,7 @@ export function reassignBookkeeping(
  */
 export function repairBookkeeping(
   oldState: ChainState, proposedHistory: History, rng: RandomNumberGenerator,
-  opts: { base: BlockyRateMatrix; pairCache?: PairLikelihoodCache; k: number; alphaZ: number },
+  opts: { base: RateMatrix; pairCache?: PairLikelihoodCache; k: number; alphaZ: number },
   region?: Set<Node>,
 ): { extraPatch: Map<string, StateSlot>; logHR: Real } {
   // No realignment region ⇒ key-preserving relabel only (drop dead, re-singleton orphans,
