@@ -1,5 +1,38 @@
 # Neural-guided MCMC proposals for Bayesian phylogenetics — design note
 
+> **⚠ Reconciled 2026-06-25 — the buildable plan is `nn-mcmc-proposal-plan.md`.**
+> This sketch was written without EvolMoves repo knowledge; the companion plan
+> maps it onto the actual codebase + the `ihh/selectssm` Burn Mamba. Its core
+> thesis — **MH owns correctness; the net only affects mixing** — is correct and
+> adopted in full. Redirections/corrections (details + `file:line` in the plan):
+>
+> - **Premise (§6):** the authoritative sampler is **TypeScript**, not "already
+>   Rust/WASM/WebGPU." Architecture is re-cast as **TS-environment ↔
+>   Rust/burn-policy**; the score-function firewall still keeps the environment
+>   out of the autodiff graph.
+> - **Mamba (§6):** `selectssm` **already** provides a *trainable*, bidirectional,
+>   JAX-parity-verified chunked selective scan (+ the Mamba-3 complex-SSM trick),
+>   RCPS severable — **don't reimplement; wrap it.**
+> - **Reuse, don't rebuild:** `reattachMTM` already is the MTM **RLOO baseline +
+>   attention-partition-function** machinery (DB-exact `logZF`/`logZR`/Hastings);
+>   the likelihood-weighted attachment scorer is the regraft anchor
+>   $s_i^{\text{subst}}$; the simulator, SBC, RF/branch/alignment displacement
+>   metrics, Fitch (presence/absence), the outside-CLV pass, and the adapt hook
+>   all exist.
+> - **∂ℓ/∂t_e (§2.1):** **analytic, not "reverse-mode"/finite-difference** —
+>   differentiate the peeled branch scorer ($\partial_t e^{Qt}=Q e^{Qt}$, free in
+>   the eigenbasis); the indel half is already analytic. An *environment feature*,
+>   never in burn's graph.
+> - **Cost (§2.2):** "asymptotically free vs the likelihood floor" holds at
+>   *genomic* $L$; at current EvolMoves scales the net is real overhead —
+>   adoption is an **ESS/second** bet to be *measured*, not assumed (the binding
+>   risk).
+> - **Reward metric (§1):** $\|\cdot\|^2$ is **composite** over
+>   topology+branch-length+alignment (three spaces), not Euclidean — needs
+>   standardized per-component weighting.
+> - **GPU (§6):** burn-wgpu and the existing hand-written WGSL are **two** WebGPU
+>   stacks — start CPU-WASM (ndarray) before adding GPU contention.
+
 ## TL;DR
 
 A state-augmented MDP whose augmentation is the backward autocorrelation window, optimized by REINFORCE with a **memoryless, MH-corrected proposal network** (per-node Felsenstein/Fitch content + tree-structure features → **Mamba sequence embedding** → autoregressively factored heads, with attention over regraft candidates anchored on data-informed substitution/parsimony scores), variance-reduced by a **multiple-try sibling (RLOO) baseline**, with the reward window set adaptively by Sokal/Geyer and the whole thing validated against a simulation oracle via SBC. Correctness is owned by Metropolis–Hastings throughout; only the mixing rate is ever exposed to the learned components. **Target platform: all-Rust on `burn` (wgpu backend), co-located with the existing sampler, deploying to WASM/WebGPU.**
@@ -36,7 +69,7 @@ The encoder produces per-node embeddings shared across all heads; the heads form
 - **Content (hard, model-free):** Fitch parsimony state-sets and **per-node homoplasy load** (sites with ambiguous/non-singleton Fitch sets, or incident parsimony changes). One bottom-up integer pass, no derivatives. This is the topological-uncertainty signal — high load marks nodes where sites disagree about resolution, i.e. where topology moves should concentrate. Complementary to Felsenstein, but note both degrade on the *same* long-branch configurations (Felsenstein saturates, Fitch homoplasy explodes).
 - **Saturation / low-trust flag:** a per-node branch-length / divergence indicator so the network *knows* when both content surrogates are unreliable rather than confidently interpolating. Cheap; turns a silent failure mode into a represented one.
 - **Local tree structure:** min/mean distance-to-leaf, hops-to-root, surrounding branch lengths. Partly proxies for the history the memoryless policy cannot see.
-- **First-order likelihood gradient $\partial\ell/\partial t_e$** w.r.t. branch lengths — one reverse-mode sweep, no Hessian. "Distance from optimum" signal. (This replaces the originally-floated curvature feature, which would have cost a Hessian diagonal per proposal; dropped.)
+- **First-order likelihood gradient $\partial\ell/\partial t_e$** w.r.t. branch lengths — one reverse-mode sweep, no Hessian. "Distance from optimum" signal. (This replaces the originally-floated curvature feature, which would have cost a Hessian diagonal per proposal; dropped.) **[Reconciled — analytic, not reverse-mode/FD:** differentiate the peeled branch scorer ($\partial_t e^{Qt}=Q\,e^{Qt}$, free in the eigenbasis `submat.ts` already computes); the indel half is already analytic (`fsa/derivatives.ts`). An environment-computed feature, never in burn's graph. Plan H4.**]**
 - **Embedding — Mamba (recommended).** Squash the per-node feature sequence (over alignment columns) to a vector via a **bidirectional Mamba / selective-SSM encoder**. This is a deliberate choice forced by the cost analysis in §2.2, not a default: the column-sequence embedding is the one component paid, uncached, on every neural-guided move, and it must be **subquadratic in alignment length $L$** or it dominates the per-move likelihood scan. Check the SSM scan ordering does not smuggle in a spurious dependence on leaf order — features must be invariant to leaf ordering and child rotation, since forward and reverse must see identical orderings or the MH ratio breaks. (The data-dependent RoPE-trick / complex-SSM variant — Mamba-3 — is available as an option but its value for MSA-column sequences, versus its parity/state-tracking motivation, is open; off by default. See §7.)
 - **Graph convolution (deferred):** 2–3 rounds of message passing along tree edges, added *only if* move-type selection needs non-local context. The data-informed reattachment score already carries the non-local signal for graft placement, so this is postponable rather than day-one. When added, 2–3 layers is the natural amount (propagate subtree summaries to internal nodes without oversmoothing away the locality that distinguishes candidate branches).
 
@@ -50,6 +83,8 @@ Given that, the only lever on encoder cost is per-node column work, $L$ vs $L^2$
 - Subquadratic SSM (Mamba): $O(L)$ per node, $O(L N)$ total → **$O(1)$ over the floor**, i.e. asymptotically free relative to the likelihood scan already run every step.
 
 Caching does not rescue the quadratic version: both encoder and floor would take the same path-to-root discount, leaving the ratio $L$ intact — and the marginals don't admit even that discount. For genomic-scale $L$ (thousands) the $L\times$ factor is decisive, which is why the embedding is Mamba rather than attention. (Short-alignment / small-$L$ regimes could use plain attention for simplicity; we are targeting genomic $L$.) Note this concerns only the **content encoder**; the regraft cross-attention is separate and cheap — $O(N)$ candidate keys, not $L^2$ — so that stays attention.
+
+> **[Reconciled — scope caveat:** the "$O(1)$ over the floor" argument holds at *genomic* $L$. At current EvolMoves scales (small $N$, $L$ in the hundreds) the Felsenstein floor is cheap, and the encoder — plus the ~2× outside pass needed to materialize the marginal content features on *every* neural move — is real per-move overhead. So at present scales the net is an **ESS/second bet to be measured**, not a free lunch; the asymptotics bite at genomic $L$. Plan H2/H5.**]**
 
 ### 2.3 Outputs / heads (autoregressively factored)
 
@@ -101,6 +136,8 @@ Factored proposal ⇒ the reverse density is a product of per-factor ratios, eac
 - **Train/deploy unification.** `burn`'s wgpu backend trains on the *same* WebGPU abstraction you deploy to (WASM), so the forward pass is identical code in training and deployment: the WASM deploy port is essentially free and cannot drift from what was trained. The alternative (JAX net + Rust env) requires a second, hand-written WebGPU inference path for deployment plus a feature-serialization/RPC boundary at every step.
 - **MH owns correctness**, so any residual train/deploy numeric drift costs efficiency, not correctness — making the shared-forward-pass property a safety margin rather than mere convenience.
 - **`burn` specifics:** autodiff is a core decorator (`Autodiff<Wgpu<…>>`) composable with the wgpu backend; an `ndarray` backend gives deterministic CPU tests; WASM deployment is supported. (Add `#![recursion_limit = "256"]` for the wgpu backend's type nesting.)
+
+> **[Reconciled — largely already DONE:** `ihh/selectssm` provides a *trainable* burn-Autodiff chunked selective scan (matmul-within-chunk + sequential cross-chunk loop — exactly the construction described below), a `BidirectionalMamba`, and JAX golden-fixture parity for forward *and gradients* (+ the Mamba-3 complex-SSM trick; RCPS severable). Wrap it as a burn `Module`; do **not** reimplement the scan. Plan §0/§2/H7.**]**
 
 **Mamba on `burn`.** Existing Rust Mamba implementations are inference-only, so the trainable layer is something to implement. The piece to write is the **chunked selective scan**: matmuls within a chunk plus a short *sequential* scan across chunks. This needs **no associative-scan / prefix-sum primitive** (neither `burn` nor WebGPU exposes one at a high level), and the short cross-chunk loop differentiates for free under `burn` autodiff. At per-node column-sequence lengths the chunked form is more than adequate — a hardware-aware parallel scan is unnecessary. Port from the existing JAX chunked-scan implementation rather than reinventing, sharing nomenclature across the two languages.
 
