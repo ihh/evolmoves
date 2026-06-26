@@ -1382,6 +1382,17 @@ interface RepairAccept {
     sumPrior: (state: ChainState) => Real;
 }
 
+/** F2.5b "real S-1": the {@link AlignSubtree} env-proposer pair a term's
+ *  {@link LogTargetTerm.proposeRealignAnchors} returns to confine `alignBranch` to a pinned
+ *  (partition-PRESERVING) span.  Its PRESENCE on a move marks the realign as pinned, which
+ *  (a) confines the kernel to the span and (b) switches the column-changing repair from a
+ *  RE-SEAT (region-based, can change the partition) to a key-preserving RELABEL (`logHR 0`,
+ *  partition invariant) — by passing `realignedRegion = undefined` to {@link acceptAlignProposal}. */
+type RealignEnvProposers = {
+    proposeEnvCoords: (rng: RandomNumberGenerator, msa: MSA, nodeset: Set<Node>) => EnvelopeCoordinates;
+    logEnvCoordsProposalProb: (msa: MSA, nodeset: Set<Node>, envCoords: EnvelopeCoordinates) => Real;
+};
+
 /** Shared M-H accept for an AlignSubtree-family proposal.  Without `repair` it is the
  *  plain `logHR + priorDelta(currentExtra)` accept — BIT-IDENTICAL to the pre-DP-6 path
  *  (no hook fired ⇒ no extra rng draw, `currentExtra` unchanged).  With `repair`
@@ -1512,12 +1523,15 @@ async function proposeAlignSubtree(
     targetConfig?: TargetConfig,
     /** DP-6 column-changing repair (absent ⇒ no repair, bit-identical pre-DP-6). */
     repair?: RepairAccept,
+    /** F2.5b S-1 pinned realign: when present, confine the realign to the term's pinned span
+     *  AND relabel (not re-seat) the partition.  Absent ⇒ full-region realign (bit-identical). */
+    envProposers?: RealignEnvProposers,
 ): Promise<MoveOutcome> {
     let proposed: History, logHR: Real, breakdown: AlignSubtreeBreakdown;
     try {
         [proposed, logHR, breakdown] = await AlignSubtree(
             rng, nodes, rootNode, orderedLeaves, history, bandWidth, params,
-            undefined, undefined, maxProposalSeqLen, targetConfig,
+            envProposers?.proposeEnvCoords, envProposers?.logEnvCoordsProposalProb, maxProposalSeqLen, targetConfig,
         );
     } catch (e) {
         if (e instanceof NoTracebackPathError) {
@@ -1535,8 +1549,11 @@ async function proposeAlignSubtree(
     }
     // `nodes` IS the realigned region 𝒲 (alignSubtree: the subtree; alignBranch:
     // {u,v}; alignNode: the 3-star) — forward it so the TKF-DP repair re-seats every
-    // in-region column's coevolution key (`\secref{tkfdp-column-changing}`).
-    return acceptAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra, repair, nodes);
+    // in-region column's coevolution key (`\secref{tkfdp-column-changing}`).  S-1 EXCEPTION:
+    // a PINNED realign (`envProposers` present) preserved the partition, so the repair must
+    // RELABEL (not re-seat) — pass `undefined` so `repairBookkeeping` does the key-preserving
+    // relabel (logHR 0) instead of drawing fresh CRP seatings that would change the partition.
+    return acceptAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra, repair, envProposers ? undefined : nodes);
 }
 
 /** Single-branch alignment Gibbs resample (Holmes-Bruno 2001).  Picks a
@@ -1556,12 +1573,26 @@ async function tryAlignBranch(
     targetConfig?: TargetConfig,
     /** DP-6 column-changing repair (absent ⇒ no repair, bit-identical pre-DP-6). */
     repair?: RepairAccept,
+    /** F2.5b "real S-1": the term that pins the realign envelope (its
+     *  {@link LogTargetTerm.proposeRealignAnchors}).  When present, the realign is confined to a
+     *  PARTITION-PRESERVING span on the chosen branch; if that branch has no span, the move is a
+     *  NO-OP (it must NOT realign full-envelope).  Absent ⇒ ordinary full-branch Holmes-Bruno. */
+    anchorTerm?: LogTargetTerm,
 ): Promise<MoveOutcome> {
     const branches = Array.from(history.tree);
     if (branches.length === 0) return { h_prime: history, accepted: false };
     const [u, v] = parseBranch(branches[Math.floor(rng() * branches.length)]);
+    const region = new Set<Node>([u, v]);
+    let envProposers: RealignEnvProposers | undefined;
+    if (anchorTerm?.proposeRealignAnchors) {
+        // Draw the pinned span (one rng draw) BEFORE the realign.  null ⇒ this branch has no
+        // realignable span ⇒ no-op (a full-envelope realign here would move a coupled column).
+        const ep = anchorTerm.proposeRealignAnchors({ history, extra: currentExtra }, region, rng);
+        if (!ep) return { h_prime: history, accepted: false };
+        envProposers = ep;
+    }
     return proposeAlignSubtree(
-        rng, new Set([u, v]), u, [v], history, params, bandWidth, priorLogProb, currentExtra, maxProposalSeqLen, targetConfig, repair,
+        rng, region, u, [v], history, params, bandWidth, priorLogProb, currentExtra, maxProposalSeqLen, targetConfig, repair, envProposers,
     );
 }
 
@@ -2318,6 +2349,15 @@ export async function runMCMC(
     const repairFactorKeys = new Set(terms.flatMap(t => t.realignDecoupledFactors ?? []));
     const repairAccept: RepairAccept | undefined = repairFactorKeys.size > 0 ? { terms, sumPrior } : undefined;
 
+    // F2.5b "real S-1" pinned-pair realign (Extension H): the single term (if any) that pins the
+    // `alignBranch` envelope to a partition-preserving span.  At most one — the hook consumes rng,
+    // so >1 would be order-ambiguous.  Absent ⇒ alignBranch runs full-branch (bit-identical).
+    const anchorTerms = terms.filter(t => t.proposeRealignAnchors);
+    if (anchorTerms.length > 1) {
+        throw new Error(`runMCMC: at most one term may define proposeRealignAnchors (the S-1 pinned-realign env-proposer); found ${anchorTerms.length}.`);
+    }
+    const anchorTerm = anchorTerms[0];
+
     let current = initialHistory;
     let currentLL = await evalLL(current);
     let currentPrior = priorLogProb(current);
@@ -2792,7 +2832,7 @@ export async function runMCMC(
             );
         } else if (moveType === 'alignBranch') {
             outcome = await tryAlignBranch(
-                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, bindExtra(stripFactorOverrides(targetConfig, repairFactorKeys), currentExtra), repairAccept,
+                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, bindExtra(stripFactorOverrides(targetConfig, repairFactorKeys), currentExtra), repairAccept, anchorTerm,
             );
         } else if (moveType === 'alignNode') {
             outcome = await tryAlignNode(

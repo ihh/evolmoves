@@ -50,12 +50,16 @@ export interface ClusterContext {
 }
 
 /** Build the {@link ClusterContext}: production root (last `GetTreeNodes`),
- *  canonical ids, the MSA, and the coord-hash ↔ column maps. */
-export function buildClusterContext(history: History): ClusterContext {
+ *  canonical ids, the MSA, and the coord-hash ↔ column maps.  `msaOverride` lets a caller
+ *  build the context over an EXISTING MSA (e.g. `AlignSubtree`'s `guideMSA`) instead of a
+ *  fresh `BuildMSA` — the `colHash` is keyed with the same canonical ids, so the returned
+ *  columns are the SAME objects that MSA holds (used by the S-1 pinned-realign env-proposer
+ *  to map a partition `columnCoordsKey` back to a column of the MSA being enveloped). */
+export function buildClusterContext(history: History, msaOverride?: MSAColumn[]): ClusterContext {
   const nodes = Array.from(GetTreeNodes(history.tree));
   const root = nodes[nodes.length - 1];
   const canon = canonicalizeTree(history.tree, root, history.nodeName?.nodeToName);
-  const msa = BuildMSA(history);
+  const msa = msaOverride ?? BuildMSA(history);
   const hashToCol = new Map<string, MSAColumn>();
   const colHash = new Map<MSAColumn, string>();
   for (const col of msa) {
