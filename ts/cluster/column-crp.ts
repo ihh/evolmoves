@@ -187,10 +187,10 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
     // old `reassignBookkeeping`.  The repair activates only once the alignment moves
     // are un-zeroed AND scored decoupled with a patched-extra priorDelta (see
     // `repairBookkeeping` and the align-move accept path).
-    onHistoryProposed: (oldState, proposedHistory, rng) =>
+    onHistoryProposed: (oldState, proposedHistory, rng, region) =>
       repairBookkeeping(oldState, proposedHistory, rng, {
         base: base.sub as BlockyRateMatrix, pairCache, k, alphaZ: readAlphaZ(oldState.extra),
-      }),
+      }, region),
     // DP-6a: strip BOTH cluster factors so a realign is scored decoupled (ℓ_sing,
     // no orphan throw); `onHistoryProposed` re-adds the coupling + repair Hastings term.
     realignDecoupledFactors: ['substitution-felsenstein', 'coupling-excess'],

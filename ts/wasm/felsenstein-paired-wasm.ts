@@ -124,14 +124,27 @@ export function pairColumnLogProbWasm(
   const hFlat = new Float64Array(k * k);
   for (let a = 0; a < k; a++) for (let b = 0; b < k; b++) hFlat[a * k + b] = H[a][b];
 
+  // The Rust kernel only implements the SAME-presence joint pair Felsenstein (one
+  // Q_pair over a single present-node subtree).  Cross-presence pairs — where the
+  // two columns are present at DIFFERENT node sets, so the coupling acts only on the
+  // doubly-present branches and each column evolves as a singleton elsewhere
+  // (`\secref{tkfdp-pair-ctmc}` "Partial presence") — must return null so the caller
+  // routes them to the TS `pairColumnLogProbPartial`.  The test MUST be symmetric: a
+  // mere "is every colI node also a colJ node" check (the residue loop below) MISSES
+  // the case colI ⊊ colJ — then the kernel would silently score the pair over colI's
+  // smaller subtree, dropping colJ's extra nodes and returning a wrong likelihood
+  // (the TKF-DP reassign-sweep DB bug: cross pairs over-weighted by the dropped mass).
   const present = ColumnNodes(colI);
+  const presentJ = ColumnNodes(colJ);
+  if (present.size !== presentJ.size) return null;
+  for (const n of present) if (!presentJ.has(n)) return null;
   const columnNodes = Uint32Array.from(present);
   const resI = ColumnResidues(colI, history.seqs), resJ = ColumnResidues(colJ, history.seqs);
   const leafNodesArr: number[] = [];
   const leafStatesArr: number[] = [];
   for (const [node, ri] of resI) {
     const rj = resJ.get(node);
-    if (rj === undefined) return null;   // not a same-presence pair — let TS surface the error
+    if (rj === undefined) return null;   // observed-leaf mismatch (defensive; same present set ⇒ unreachable)
     leafNodesArr.push(node);
     leafStatesArr.push(ri * k + rj);
   }

@@ -29,7 +29,7 @@
  */
 
 import { Integer, Real, RandomNumberGenerator } from './mathutil';
-import { Tree, BranchLengthMap, BranchKey } from './tree';
+import { Tree, BranchLengthMap, BranchKey, Node } from './tree';
 import { History } from './history';
 // TKF92Params import was needed by the deleted paramsOverlay method.
 
@@ -440,6 +440,14 @@ export interface LogTargetTerm {
         oldState: ChainState,
         proposedHistory: History,
         rng: RandomNumberGenerator,
+        /** The set of tree nodes whose alignment the move RESAMPLED (the realigned
+         *  region 𝒲 of `\secref{tkfdp-column-changing}`).  A column is "in the region"
+         *  iff it has a residue at one of these nodes.  The TKF-DP repair re-seats EVERY
+         *  in-region column's coevolution key (not just those whose homology changed),
+         *  so this must be the realigned NODE set — it cannot be recovered by diffing
+         *  the old/new histories.  Absent ⇒ no realignment (e.g. a topology-only NNI, or
+         *  a non-align move) ⇒ the hook does a key-preserving relabel only. */
+        realignedRegion?: Set<Node>,
     ): { extraPatch: Map<string, StateSlot>; logHR: Real };
 
     /** F2.5b DP-6 column-changing realign (`\secref{tkfdp-column-changing}`).  The
@@ -853,13 +861,14 @@ export function applyHistoryProposedHooks(
     oldState: ChainState,
     proposedHistory: History,
     rng: RandomNumberGenerator,
+    realignedRegion?: Set<Node>,
 ): { extra: Map<string, StateSlot>; logHR: Real } {
     let extra = oldState.extra;
     let copied = false;
     let logHR = 0;
     for (const term of terms) {
         if (!term.onHistoryProposed) continue;
-        const { extraPatch, logHR: dHR } = term.onHistoryProposed(oldState, proposedHistory, rng);
+        const { extraPatch, logHR: dHR } = term.onHistoryProposed(oldState, proposedHistory, rng, realignedRegion);
         logHR += dHR;
         if (extraPatch.size > 0) {
             if (!copied) { extra = new Map(extra); copied = true; }

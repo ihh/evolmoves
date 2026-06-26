@@ -31,7 +31,7 @@ import { MSAColumn, ColumnResidues } from '../msa';
 import { BlockyRateMatrix } from '../submat';
 import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
 import { canonicalizeTree, treeHash, columnPairDataHash } from '../cache/canonical-hash';
-import { buildPairRateMatrix, pairColumnLogProb } from '../felsenstein-paired';
+import { pairColumnLogProbPartial } from '../felsenstein-paired';
 
 /** Minimal interface for the per-class-pair likelihood cache (a Map suffices). */
 export interface PairLikelihoodCache {
@@ -91,11 +91,11 @@ export function pPmarg(
       if (hit !== undefined) {
         p = hit;
       } else {
-        p = pairColumnLogProb(history, root, colI, colJ, buildPairRateMatrix(blocky.getClassDense(n1), blocky.getClassDense(n2), H));
+        p = pairColumnLogProbPartial(history, root, colI, colJ, blocky.getClassDense(n1), blocky.getClassDense(n2), H);
         cache.set(key, p);
       }
     } else {
-      p = pairColumnLogProb(history, root, colI, colJ, buildPairRateMatrix(blocky.getClassDense(n1), blocky.getClassDense(n2), H));
+      p = pairColumnLogProbPartial(history, root, colI, colJ, blocky.getClassDense(n1), blocky.getClassDense(n2), H);
     }
     terms.push(logW[n1] + logW[n2] + p);
   }
