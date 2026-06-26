@@ -13,7 +13,15 @@
  * the tail (most-recently-used).  When the size exceeds `capacity`,
  * the head (least-recently-used) is evicted.
  *
- * Cost: lookup, store, eviction are all `O(1)` amortised.
+ * Cost: lookup and store (without eviction) are `O(1)`.  EVICTION, however, picks the victim
+ * via `data.keys().next()`, which must skip V8's tombstoned (deleted-but-not-yet-compacted)
+ * slots from the front of the Map — so under HEAVY delete+set churn near a large steady state
+ * (a high-`capacity` cache that stays full) the per-eviction cost degrades toward `O(holes)`,
+ * measured 65–277× slower than a plain Map at 1e5–5e5 capacity.  This class is fine for
+ * low-churn / modest-capacity caches (its intended Felsenstein-memo use); for a high-throughput
+ * bounded memo that churns millions of entries, prefer a generational two-Map design that drops
+ * a whole generation instead of deleting per entry (see `cluster/pair-marginal.ts`
+ * `BoundedPairLikelihoodCache`).
  *
  * `capacity = 0` is a special case: the cache is permanently empty
  * (every store is immediately evicted) — useful as a no-op shim when
