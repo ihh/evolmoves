@@ -38,6 +38,7 @@ import { decodeMEA, ConsensusResult, MEAObjective } from '../consensus';
 import { fsaConsensusFromTrace } from '../fsa-consensus';
 import { maxCladeCredibilityTree, cladeSupportTSV } from '../tree-consensus';
 import { BuildMSA } from '../history';
+import { uniformAdmissibleProposeEnvCoords, uniformAdmissibleLogEnvCoordsProposalProb } from '../envelope';
 import { renderBaliPhyMAP, renderTreeAnnotatorNexus } from '../io/writers';
 import { parseGappedMSA, scoreMSA } from '../msa-score';
 import {
@@ -398,7 +399,7 @@ interface McmcOptions {
     weightSlide: number; weightSliceBranch: number; weightSlideNode: number;
     weightSlideNodeAlign: number; weightSpraPendantMtm: number;
     weightTimevalidSlideMtm: number; weightTimevalidSlide: number;
-    expansionProb: number; bandWidth: number; scaleBound: number; forwardMemoryBudget: number;
+    expansionProb: number; bandWidth: number; localEnvelope: boolean; scaleBound: number; forwardMemoryBudget: number;
     adaptWeights: boolean; adaptWeightsInterval: number; adaptWeightsGain: number;
     adaptObjective: 'esjd' | 'mixed';
     slideReach: number; slideDecay: number; sliceWidth: number; sliceSteps: number;
@@ -484,6 +485,13 @@ async function executeMcmcRun(opts: any): Promise<void> {
         const bandWidth = cfg.bandWidth;
         const scaleBound = cfg.scaleBound;
         const forwardMemoryBudget = cfg.forwardMemoryBudget;
+        // --local-envelope (off by default): the subtree realignment move (--weight-align)
+        // resamples within a LOCAL window — two anchor columns of the guide MSA, drawn
+        // uniformly — instead of the whole subtree (\alignsubtree's `\proposal_\envcoords`).
+        // The augmented-MH env-coordinate Hastings correction (mcmc.ts) folds q(env|h')/q(env|h),
+        // so it stays detailed-balance-correct.  Absent ⇒ full-subtree realign (today's default).
+        const proposeEnvCoords = cfg.localEnvelope ? uniformAdmissibleProposeEnvCoords : undefined;
+        const logEnvCoordsProposalProb = cfg.localEnvelope ? uniformAdmissibleLogEnvCoordsProposalProb : undefined;
         // #71 — auto-adjusting kernel (move-mix) weights.
         const adaptMoveWeights = cfg.adaptWeights;
         const moveWeightAdaptInterval = cfg.adaptWeightsInterval;
@@ -926,6 +934,9 @@ async function executeMcmcRun(opts: any): Promise<void> {
             moveWeightAdaptGain,
             subtreeExpansionProb: expansionProb,
             bandWidth,
+            // --local-envelope: windowed subtree realignment (off by default ⇒ both undefined).
+            proposeEnvCoords,
+            logEnvCoordsProposalProb,
             thinning,
             burnIn,
             logScaleBound: scaleBound,
@@ -1030,6 +1041,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const replicaConfig: ReplicaMCMCAsyncConfig = {
                 seed, numIterations: iterations, params, moveWeights,
                 subtreeExpansionProb: expansionProb, bandWidth, thinning, burnIn,
+                // --local-envelope: windowed subtree realignment (off by default ⇒ both undefined).
+                proposeEnvCoords, logEnvCoordsProposalProb,
                 logScaleBound: scaleBound, forwardMemoryBudget, maxWallClockSeconds: maxSeconds,
                 priorTerms: priorTerms.length > 0 ? priorTerms : undefined,
                 priorTermSpecs: specsComplete ? priorTermSpecs : undefined,
