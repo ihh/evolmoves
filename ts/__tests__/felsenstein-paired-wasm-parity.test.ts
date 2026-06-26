@@ -131,4 +131,27 @@ describe('felsenstein-paired TS↔WASM parity on partial-presence (gapped) colum
       expect(Math.abs(wasmGap)).toBeGreaterThan(1e-6);
     });
   }
+
+  // The Rust kernel only implements the SAME-presence joint pair Felsenstein.  A
+  // CROSS-presence pair (a full column × an A-only column, different present sets)
+  // MUST return null in BOTH orderings, so the caller routes it to the TS
+  // `pairColumnLogProbPartial` (`\secref{tkfdp-pair-ctmc}` "Partial presence").  The
+  // pre-fix check only iterated colI's residues — it caught full-first (full has a
+  // node the A-only column lacks → null) but MISSED A-only-first (every A-only node
+  // is also a full node, so no null fired and the kernel silently scored the pair
+  // over the A-only subtree, DROPPING the full column's extra-node mass).  In the
+  // TKF-DP reassign sweep that over-weighted cross pairs by exactly that mass
+  // (+0.5653 nats on the bimodal fixture) and pinned the H≡0 CRP DB gate off zero.
+  test('cross-presence pair returns null in BOTH orderings (routes to TS partial)', () => {
+    if (!pairWasmAvailable()) {
+      // eslint-disable-next-line no-console
+      console.warn('WASM pair kernel unavailable — skipping (rebuild: npm run build:wasm)');
+      return;
+    }
+    const full = fullCols[0], gap = gapCols[0];
+    expect(presKey(full)).not.toBe(presKey(gap));    // genuinely cross-presence
+    const H0 = [[0, 0], [0, 0]];
+    expect(pairColumnLogProbWasm(history, root, full, gap, Q1, Q2, H0, 2)).toBeNull();   // colI ⊋ colJ
+    expect(pairColumnLogProbWasm(history, root, gap, full, Q1, Q2, H0, 2)).toBeNull();   // colI ⊊ colJ (the missed case)
+  });
 });

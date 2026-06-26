@@ -6031,6 +6031,26 @@ The per-cluster Felsenstein cost is $O(N_{\mbox{\tiny nodes}} \cdot
 k^4)$, a factor $k^2 / 2 = 200$ heavier than the two independent
 singleton evaluations it replaces at protein scale.
 
+\paragraph{Partial presence (one side absent on a branch).}  The two
+columns of a pair cluster need not share a present-node set; the coupling
+is applied \emph{per branch}, gated by matching.  Call a column
+\emph{matched} on a branch when it is present at both of the branch's
+endpoints (a substitution event for that column on that branch).  On a
+branch where \emph{both} columns are matched, the cluster evolves under the
+joint pair CTMC \eqref{eq:tkfdp-qpair-site-a}--\eqref{eq:tkfdp-qpair-double};
+on any branch where a column is inserted or deleted --- present at only one
+endpoint, hence not matched --- the coupling is inactive and the present
+column evolves under its singleton CTMC $\qsingleclass{\siteclass}$ of
+\secref{tkfdp-setup} across that whole branch, exactly as a singleton column
+would.  The pair likelihood is therefore the joint Felsenstein restricted to
+the branches on which both columns are matched, with singleton transitions on
+all other branches of the two columns' (possibly differing) present subtrees.
+Two columns with identical present-node sets are the special case in which
+every shared branch is doubly matched and the joint CTMC holds throughout;
+columns with differing presence are the general case, and the cap-2 partition
+prior and sampler (\secref{tkfdp-crp-prior}ff.) admit a pairing between any
+two columns, not only same-presence ones.
+
 \paragraph{Class-marginal likelihoods.}  Per \secref{tkfdp-setup}, the
 chain marginalises out per-column class assignments.  The two
 load-bearing likelihood functions are then

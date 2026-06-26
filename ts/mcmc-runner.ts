@@ -1397,10 +1397,13 @@ function acceptAlignProposal(
     history: History, proposed: History, logHR: Real, breakdown: AlignSubtreeBreakdown,
     priorLogProb: (h: History) => Real, currentExtra: Map<string, StateSlot>,
     repair: RepairAccept | undefined,
+    /** DP-6a: the node set the move realigned (the region 𝒲).  Forwarded to the
+     *  `onHistoryProposed` repair so it re-seats every in-region column's key. */
+    realignedRegion?: Set<Node>,
 ): MoveOutcome {
     let patchedExtra = currentExtra, hookLogHR = 0;
     if (repair) {
-        const hook = applyHistoryProposedHooks(repair.terms, { history, extra: currentExtra }, proposed, rng);
+        const hook = applyHistoryProposedHooks(repair.terms, { history, extra: currentExtra }, proposed, rng, realignedRegion);
         patchedExtra = hook.extra; hookLogHR = hook.logHR;
     }
     const priorDelta = repair
@@ -1481,8 +1484,8 @@ async function tryAlignSubtree(
     }
     // AS reports the full M-H ratio (already includes the likelihood ratio); the
     // shared accept adds the prior delta and (under a DP-6 repair term) fires the
-    // column-changing repair on the patched extra.
-    return acceptAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra, repair);
+    // column-changing repair on the patched extra.  `nodes` is the realigned region 𝒲.
+    return acceptAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra, repair, nodes);
 }
 
 /** Shared accept step for a CHOSEN AlignSubtree neighbourhood: run the
@@ -1530,7 +1533,10 @@ async function proposeAlignSubtree(
     if (Number.isNaN(logHR)) {
         throw new Error(`AlignSubtree returned NaN logHR (kernel bug).`);
     }
-    return acceptAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra, repair);
+    // `nodes` IS the realigned region 𝒲 (alignSubtree: the subtree; alignBranch:
+    // {u,v}; alignNode: the 3-star) — forward it so the TKF-DP repair re-seats every
+    // in-region column's coevolution key (`\secref{tkfdp-column-changing}`).
+    return acceptAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra, repair, nodes);
 }
 
 /** Single-branch alignment Gibbs resample (Holmes-Bruno 2001).  Picks a

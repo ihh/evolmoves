@@ -20,14 +20,23 @@
  * Felsenstein factorises through the tensor-product leaf observations and
  *   log p_pair(c_i, c_j) = log p_single(c_i; Q₁) + log p_single(c_j; Q₂).
  *
- * Scope (DP-0): the joint column is formed over leaves present in BOTH columns;
- * this is exact when the two columns share a present-node set (gapless or
- * identical-gap pairs).  Marginalising a partner that is absent at some leaves
- * (degenerate-observation handling) is a later refinement and is asserted
- * against here rather than silently mis-scored.
+ * Two entry points:
+ *   - {@link pairColumnLogProb} — the SAME-presence joint kernel: forms the joint column
+ *     over leaves present in BOTH columns and prunes one `Q_pair` over the whole shared
+ *     present-set.  Exact when the two columns share a present-node set; it ASSERTS against
+ *     a differing present-set rather than silently mis-scoring.
+ *   - {@link pairColumnLogProbPartial} — the GENERAL partial-presence kernel
+ *     (`\secref{tkfdp-pair-ctmc}`, "Partial presence"): the two columns need NOT share a
+ *     present-set.  The coupling is gated PER BRANCH — `Q_pair` only on branches where both
+ *     columns are matched (present at both endpoints); a column inserted/deleted on a branch
+ *     evolves as a singleton there.  It reduces EXACTLY to {@link pairColumnLogProb} when the
+ *     present-sets coincide.  The cap-2 sampler is presence-AGNOSTIC (any two columns may
+ *     pair, `\secref{tkfdp-crp-prior}`), so cross-presence pairs route here; the WASM kernel
+ *     (`ts/wasm/felsenstein-paired-wasm.ts`) only implements the same-presence case and
+ *     returns null for cross-presence, so the host falls back to this TS kernel.
  */
-import { Real } from './mathutil';
-import { Node, Tree } from './tree';
+import { Real, logSumExp } from './mathutil';
+import { Node, Tree, SubtreeRoot, makeBranchKey } from './tree';
 import { History } from './history';
 import { MSAColumn, ColumnNodes, ColumnResidues } from './msa';
 import { DenseRateMatrix } from './submat';
@@ -106,4 +115,133 @@ export function pairColumnLogProb(
   // colI doubles as the joint MSAColumn — same present nodes, the partial-order
   // positions are unused by the Felsenstein column DP.
   return ColumnLogProb(jointResidues, colI, history.tree, params, root);
+}
+
+/**
+ * Caches for {@link pairColumnLogProbPartial}: one length-keyed `log exp(Q·ℓ)` cache
+ * per single-site class matrix and for the joint pair matrix, so a sweep that scores
+ * many pairs under the same `(Q1, Q2, H)` amortises the matrix exponentials.
+ */
+export interface PairPartialCaches {
+  q1?: BranchExpCache;
+  q2?: BranchExpCache;
+  pair?: BranchExpCache;
+}
+
+/**
+ * `P_pair(c_i, c_j | history)` with PARTIAL PRESENCE (`\secref{tkfdp-pair-ctmc}`,
+ * "Partial presence"): the two columns need NOT share a present-node set.  The coupling
+ * is applied per branch, gated by matching — a column is *matched* on a branch when it is
+ * present at both endpoints.  On a branch where BOTH columns are matched the pair evolves
+ * under the joint pair CTMC `Q_pair`; on any branch where a column is inserted/deleted
+ * (present at only one endpoint, hence not matched) the present column evolves under its
+ * single-site CTMC, exactly as a singleton.  The likelihood is a postorder pruning over
+ * the UNION present-set `U = P_i ∪ P_j`, with a per-node conditional-likelihood vector of
+ * length `k²` where both present and `k` where one present.
+ *
+ * Each branch's parent→child transition is either the coupled `Q_pair` (both matched) or a
+ * PER-COLUMN factorised transition: independently for each column x, `Q_x` if matched
+ * (present at both endpoints), the equilibrium `π_x` if inserted (absent at parent, present
+ * at child — its insertion prior), a no-op if deleted (present at parent, absent at child —
+ * the deleted state is unconstrained below), nothing if absent.  At `H≡0`, `Q_pair` factors
+ * into `Q_1 ⊗ Q_2`, so EVERY branch factorises and this reduces to
+ * `p_single(c_i) + p_single(c_j)`; when `P_i = P_j` every branch is doubly matched and this
+ * equals {@link pairColumnLogProb}.  Subtrees that never overlap (`P_i ∩ P_j = ∅`) carry no
+ * coupling and reduce to the independent sum directly.
+ */
+export function pairColumnLogProbPartial(
+  history: History, root: Node, colI: MSAColumn, colJ: MSAColumn,
+  Q1: DenseRateMatrix, Q2: DenseRateMatrix, H: number[][], caches?: PairPartialCaches,
+): Real {
+  const k = Q1.getSize();
+  const Pi = ColumnNodes(colI), Pj = ColumnNodes(colJ);
+  const resI = ColumnResidues(colI, history.seqs), resJ = ColumnResidues(colJ, history.seqs);
+
+  // No shared present node ⇒ no doubly-matched branch ⇒ the pair is independent.
+  let overlap = false;
+  for (const n of Pi) if (Pj.has(n)) { overlap = true; break; }
+  const p1 = precomputeFelsensteinParams(Q1, history.branchLength, history.tree, root, caches?.q1);
+  const p2 = precomputeFelsensteinParams(Q2, history.branchLength, history.tree, root, caches?.q2);
+  if (!overlap) {
+    return ColumnLogProb(resI, colI, history.tree, p1, root)
+         + ColumnLogProb(resJ, colJ, history.tree, p2, root);
+  }
+
+  const Qpair = buildPairRateMatrix(Q1, Q2, H);
+  const pp = precomputeFelsensteinParams(Qpair, history.branchLength, history.tree, root, caches?.pair);
+  const logPi1 = p1.logPi, logPi2 = p2.logPi, logPiPair = pp.logPi;
+
+  const U = new Set<Node>([...Pi, ...Pj]);
+  const pairRoot = SubtreeRoot(U, root, history.tree);
+  const clv = new Map<Node, Real[]>();   // per node: log-vector, length k² if both present else k
+
+  for (const node of pp.postorderNodes) {
+    if (!U.has(node)) continue;
+    const bi = Pi.has(node), bj = Pj.has(node);
+    const dim = bi && bj ? k * k : k;
+
+    // Initialise with the observation indicator if this node has observed residues
+    // (a present leaf), else log 1 (latent internal).  This precedes the child sum so
+    // that an OBSERVED node which is also an internal node of the rooted tree — i.e. the
+    // root when the root happens to be a leaf — contributes BOTH its observation and its
+    // subtree, exactly as `computeFelsensteinMatrix` does.
+    const vec = new Array<Real>(dim).fill(0);
+    const ri = resI.get(node), rj = resJ.get(node);
+    if (ri !== undefined || rj !== undefined) {
+      vec.fill(-Infinity);
+      if (bi && bj) vec[(ri as number) * k + (rj as number)] = 0;
+      else if (bi) vec[ri as number] = 0;
+      else vec[rj as number] = 0;
+    }
+
+    for (const child of (pp.parentToChildrenMap.get(node) ?? [])) {
+      if (!U.has(child)) continue;
+      const ci = Pi.has(child), cj = Pj.has(child);
+      const childVec = clv.get(child)!;
+      const bk = makeBranchKey(node, child);
+      const contrib = new Array<Real>(dim).fill(-Infinity);
+
+      if (bi && bj && ci && cj) {
+        // Both matched ⇒ the coupled joint transition.
+        const logQp = pp.branchMatrixLogExponentials.get(bk)![0];
+        for (let s = 0; s < dim; s++) {
+          const terms: Real[] = [];
+          for (let t = 0; t < k * k; t++) terms.push((logQp.get([s, t]) as number) + childVec[t]);
+          contrib[s] = logSumExp(terms);
+        }
+      } else {
+        // Factorised per column.  i status: matched / inserted / deleted / absent.
+        const iMatched = bi && ci, jMatched = bj && cj;
+        const iInserted = !bi && ci, jInserted = !bj && cj;
+        const logQ1b = iMatched ? (p1.branchMatrixLogExponentials.get(bk)![0]) : undefined;
+        const logQ2b = jMatched ? (p2.branchMatrixLogExponentials.get(bk)![0]) : undefined;
+        const cDimJ = cj ? k : 1;   // child state stride: (a_c, b_c) ↦ a_c*cDimJ + b_c
+        for (let s = 0; s < dim; s++) {
+          const an = bi && bj ? Math.floor(s / k) : (bi ? s : -1);   // i state at node (−1 = absent)
+          const bn = bi && bj ? s % k : (bj ? s : -1);               // j state at node
+          const terms: Real[] = [];
+          for (let ac = 0; ac < (ci ? k : 1); ac++) {
+            // i factor: matched ⇒ logQ1[an,ac]; inserted ⇒ logπ1[ac]; deleted/absent ⇒ 0.
+            const iF = iMatched ? (logQ1b!.get([an, ac]) as number) : (iInserted ? logPi1[ac] : 0);
+            for (let bc = 0; bc < (cj ? k : 1); bc++) {
+              const jF = jMatched ? (logQ2b!.get([bn, bc]) as number) : (jInserted ? logPi2[bc] : 0);
+              terms.push(iF + jF + childVec[ac * cDimJ + bc]);
+            }
+          }
+          contrib[s] = logSumExp(terms);
+        }
+      }
+      for (let s = 0; s < dim; s++) vec[s] += contrib[s];
+    }
+    clv.set(node, vec);
+  }
+
+  // Root prior at the union's subtree root: equilibrium of the columns present there.
+  const rootVec = clv.get(pairRoot)!;
+  const ri = Pi.has(pairRoot), rj = Pj.has(pairRoot);
+  const terms: Real[] = [];
+  if (ri && rj) for (let s = 0; s < k * k; s++) terms.push(logPiPair[s] + rootVec[s]);
+  else if (ri) for (let a = 0; a < k; a++) terms.push(logPi1[a] + rootVec[a]);
+  else for (let b = 0; b < k; b++) terms.push(logPi2[b] + rootVec[b]);
+  return logSumExp(terms);
 }

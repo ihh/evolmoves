@@ -37,13 +37,15 @@
  * 1% per the plan; the DB gate uses 1.0 = a full systematic-scan Gibbs sweep,
  * which is irreducible over cap-2 matchings and exactly π-invariant).
  *
- * ## Identical-presence scope (DP-0/DP-1)
+ * ## Presence-agnostic pairing, per-branch coupling (`\secref{tkfdp-pair-ctmc}`)
  *
- * `pPmarg` (→ `pairColumnLogProb`) only scores pairs sharing a present-node set;
- * marginalising an absent partner is a later refinement.  So a column may pair
- * only with an open singleton of the SAME presence; cross-presence pairs are
- * outside the model's current support (weight 0).  Gap-free MSAs (the gate) are a
- * single presence class, so every cap-2 partition is reachable there.
+ * A column may pair with ANY open singleton — same OR different present-node set
+ * (the cap-2 partition prior imposes no presence restriction).  The pair likelihood
+ * `pPmarg` (→ `pairColumnLogProbPartial`) gates the coupling per branch: the joint
+ * pair CTMC applies only on branches where both columns are matched, and a column
+ * inserted/deleted on a branch evolves as a singleton there.  Same-presence pairs are
+ * the special case where every shared branch is doubly matched (and take the WASM fast
+ * path); cross-presence pairs route to the TS partial kernel.
  *
  * ## The bookkeeping (`reassignBookkeeping`, the term's `onHistoryProposed`)
  *
@@ -58,13 +60,14 @@
  */
 import { Real, RandomNumberGenerator, logSumExp } from './../mathutil';
 import { History } from '../history';
-import { MSAColumn, ColumnNodes, ColumnResidues } from '../msa';
+import { MSAColumn, ColumnResidues, ColumnNodes } from '../msa';
+import { Node } from '../tree';
 import { BlockyRateMatrix } from '../submat';
-import { precomputeFelsensteinParams, ColumnLogProb, BranchExpCache } from '../felsenstein';
+import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
 import { ChainState, StateSlot, Operator } from '../priors';
 import { TKF92Params, getTempSub, getTempCoup } from '../tkf';
 import { PairLikelihoodCache, pottsHash } from './pair-marginal';
-import { buildPairRateMatrix, pairColumnLogProb } from '../felsenstein-paired';
+import { pairColumnLogProbPartial } from '../felsenstein-paired';
 import { pairColumnLogProbWasm, pairWasmAvailable } from '../wasm/felsenstein-paired-wasm';
 import { columnDataHash, treeHash } from '../cache/canonical-hash';
 import { ClusterContext, buildClusterContext, pairClusterId, partnerOf, slotToPotts,
@@ -86,11 +89,6 @@ function setToReassign(hashes: Iterable<string>): StateSlot {
   const m = new Map<string, string>();
   for (const h of hashes) m.set(h, h);
   return { kind: 'StringMap', value: m };
-}
-
-/** Present-node-set signature of a column (the identical-presence pairing class). */
-function presenceKey(col: MSAColumn): string {
-  return Array.from(ColumnNodes(col)).sort((a, b) => a - b).join(',');
 }
 
 /** Draw an index from log-weights `logW` (unnormalised).  Subtractive cumulative. */
@@ -159,11 +157,9 @@ export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikeli
 
       const cHash = new Map<MSAColumn, string>();   // per-column content hash
       const pS = new Map<MSAColumn, Real>();         // per-column pSmarg
-      const pres = new Map<MSAColumn, string>();     // per-column presence class
       for (const col of ctx.msa) {
         const ch = columnDataHash(ColumnResidues(col, history.seqs), ctx.canon);
         cHash.set(col, ch);
-        pres.set(col, presenceKey(col));
         const pk = `${ch}|${tHash}`;
         let v = pSCache.get(pk);
         if (v === undefined) { v = ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, prefels, ctx.root); pSCache.set(pk, v); }
@@ -199,7 +195,7 @@ export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikeli
       const candPairs = new Map<string, [MSAColumn, MSAColumn]>();   // ukey → canonical-ordered endpoints
       for (const colI of sweepCols) {
         for (const colJ of ctx.msa) {
-          if (colJ === colI || pres.get(colJ) !== pres.get(colI)) continue;
+          if (colJ === colI) continue;
           const uk = ukeyOf(colI, colJ);
           if (!candPairs.has(uk)) candPairs.set(uk, cHash.get(colI)! < cHash.get(colJ)! ? [colI, colJ] : [colJ, colI]);
         }
@@ -214,19 +210,16 @@ export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikeli
       const useWasm = pairWasmAvailable();
       for (let n1 = 0; n1 < C; n1++) for (let n2 = 0; n2 < C; n2++) {
         const dn1 = blocky.getClassDense(n1), dn2 = blocky.getClassDense(n2);
-        let Qpair: ReturnType<typeof buildPairRateMatrix> | undefined;   // TS fallback: built lazily on the first cache miss
-        let bec: BranchExpCache | undefined;                            // this Qpair's length-keyed exp cache
         for (const [uk, [ca, cb]] of candPairs) {
           const key = `${uk}|${tHash}|${n1}|${n2}|${hHash}`;
           let p = pairCache.get(key);
           if (p === undefined) {
+            // WASM fast path for same-presence pairs; the TS partial-presence Felsenstein
+            // (`\secref{tkfdp-pair-ctmc}`) for cross-presence pairs — where `pairColumnLogProbWasm`
+            // returns null — and whenever WASM is unavailable.  The partial kernel reduces
+            // exactly to the same-presence joint Felsenstein, so this is uniform.
             const w = useWasm ? pairColumnLogProbWasm(history, ctx.root, ca, cb, dn1, dn2, H, k) : null;
-            if (w !== null) {
-              p = w;
-            } else {
-              if (Qpair === undefined) { Qpair = buildPairRateMatrix(dn1, dn2, H); bec = new Map(); }
-              p = pairColumnLogProb(history, ctx.root, ca, cb, Qpair, bec);
-            }
+            p = w !== null ? w : pairColumnLogProbPartial(history, ctx.root, ca, cb, dn1, dn2, H);
             pairCache.set(key, p);
           }
           pPmargTerms.get(uk)!.push(logWc[n1] + logWc[n2] + p);
@@ -242,7 +235,8 @@ export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikeli
         const cidI = partition.get(hI) ?? hI;
         if (cidI !== hI) { partition.set(partnerOf(cidI, hI), partnerOf(cidI, hI)); partition.set(hI, hI); }
 
-        // Candidates: ⊥ (singleton) and each open singleton j of the same presence.
+        // Candidates: ⊥ (singleton) and each open singleton j (any presence — the
+        // pair likelihood `pPmargFast` gates coupling per branch, not by presence).
         // DP-7 tempering (`\secref{tkfdp-tempering}`, Amendment 3): when
         // T_sub = T_coup = 1 the arithmetic below is BIT-IDENTICAL to the
         // untempered form (the `cold` branch is the literal pre-DP-7 expression);
@@ -258,7 +252,6 @@ export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikeli
           if (colJ === colI) continue;
           const hJ = ctx.colHash.get(colJ)!;
           if ((partition.get(hJ) ?? hJ) !== hJ) continue;          // j not an open singleton
-          if (pres.get(colJ) !== pres.get(colI)) continue;          // identical-presence scope
           const pSj = pS.get(colJ)!;
           if (cold) {
             logW.push(pPmargFast(colI, colJ) - pSj);
@@ -326,43 +319,57 @@ export function reassignBookkeeping(
 /**
  * DP-6a — the column-changing **repair** (`\secref{tkfdp-column-changing}`,
  * eq tkfdp-column-changing-accept).  The term's `onHistoryProposed` for a chain whose
- * alignment/topology moves are LIVE: after the deterministic relabel
- * ({@link reassignBookkeeping}: drop dead, re-singleton orphans, flag W = new∪orphaned)
- * it RE-SEATS the W region's couplings from the EXACT cap-2 CRP conditional `q`
- * ({@link sampleCRPCap2Conditional}) and returns the move's repair Hastings term.
+ * alignment/topology moves are LIVE.  In the stick-breaking key-matching view of the DP
+ * (Large & Holmes, `~/tkf-dp` `appendix-infinite-phmm.tex`) a pairing is just two columns
+ * that independently drew the same coevolution key; a column's key is i.i.d. of the
+ * alignment.  So when a move realigns a region `\W` (the NODE set its alignment kernel
+ * resampled), the repair simply RE-DRAWS the key of EVERY column in that region — not just
+ * the ones whose homology happened to change — from the cap-2 CRP predictive conditional on
+ * the keys OUTSIDE `\W` (which are untouched).  `\W` is the realigned region passed by the
+ * caller (`acceptAlignProposal` → `applyHistoryProposedHooks`), NOT a hash-diff: it must
+ * include in-region columns the realignment left unchanged, since those still re-draw and
+ * the same region is realigned in the reverse move, making the re-drawn SET symmetric.
  *
- * The realign that fires this hook is scored DECOUPLED (its kernel runs with the
- * cluster overrides stripped, so it sees ordinary singleton Felsenstein `ℓ_sing` and
- * never touches a coupled — possibly orphaned — partition, which would otherwise throw
- * in {@link clusterFactorDecomposition}).  This hook then supplies the two terms that
- * turn `ℓ_sing` + the (raw-`C`) prior delta into the exact joint acceptance:
+ * A column is "in `\W`" iff it has a residue at a realigned node (`{@link ColumnNodes} ∩
+ * region ≠ ∅`).  Its complement — columns touching no realigned node — is byte-identical in
+ * `H` and `H'` (the realignment never moves it), so the OUTSIDE partition is the same in
+ * both directions.  That shared outside is exactly what makes the cancellation below exact:
  *
  *   `logHR = [fCoupExcess(H',C') − fCoupExcess(H,C)]   (coupling-excess correction:
  *                                                        ℓ_sing ⟶ cluster-aware ℓ)
- *          + [P_CRP(C) − P_CRP(C')]                    (repair proposal ratio = q(rev)/q(fwd),
- *                                                        which cancels the patched CRP prior delta).`
+ *          + [P_CRP(C) − P_CRP(C')]                    (= the reverse/forward key-redraw
+ *                                                        ratio in disguise).`
  *
- * Because the repair proposal IS `q` and `P_CRP(C')/P_CRP(C'_{\W}) = q(C'_W|C_{\W})`
- * by the CRP chain rule (with `C_{\W}` untouched, so it cancels fwd/rev), the caller's
- * patched-extra `priorDelta = P_CRP(C')−P_CRP(C)` is exactly cancelled by the repair
- * ratio, leaving `logHR_AS(decoupled) + correction = Q_align + ΔL_TKF92 + ℓ(H',C') −
- * ℓ(H,C)` — eq tkfdp-column-changing-accept.  `C` (= raw partition on `H`) and `C'`
- * (the repaired partition on `H'`) are both VALID (no orphans), so neither
- * `fCoupExcess` evaluation throws.  For a column-PRESERVING move (W empty) this is the
- * deterministic relabel with `logHR 0` — bit-identical to {@link reassignBookkeeping}.
+ * The caller's patched-extra `priorDelta = P_CRP(C')−P_CRP(C)` cancels the second term to
+ * ZERO; this is valid PRECISELY because the outside marginal `P_CRP(C_{\setminus\W})` is
+ * identical forward and reverse (region-symmetric `\W`).  (The earlier bug computed `\W`
+ * from the changed columns ∪ an orphan-rule expansion that pulled OUTSIDE partners into
+ * `\W` — making the outside differ by direction and leaking the residual: a persistent
+ * cross-presence ~1.56× skew.  An outside partner of a re-drawn region column is NEVER put
+ * in `\W`; it keeps its key and simply becomes an open table the region column may re-match
+ * in either direction.)
  *
- * Caller contract: the realign kernel is run with the cluster factor overrides removed,
- * the hook is fired on the proposed history, and `priorDelta` is taken on the PATCHED
- * extra (so its CRP part is `P_CRP(C')−P_CRP(C)`).  See `mcmc-runner.ts`.
+ * A `\W` column drawing an outside column's key is a legal W-open pair (the keys merely
+ * coincide); a draw onto an outside size-2 table is OUTSIDE cap-2 support and DECLINES
+ * (`logHR −∞`, the composite move rejects; the honest predictive carries that mass on the
+ * decline outcome — `\secref{tkfdp-crp-prior}`).  The realign that fires this hook is scored
+ * DECOUPLED (cluster overrides stripped → singleton Felsenstein `ℓ_sing`), and this hook
+ * supplies the coupling-excess correction.  No realignment region (`region` absent/empty —
+ * a topology-only NNI or a non-align move) ⇒ a key-preserving relabel only ({@link
+ * reassignBookkeeping}, `logHR 0`).
+ *
+ * Caller contract: the realign kernel is run with the cluster factor overrides removed, the
+ * hook is fired on the proposed history WITH the realigned node set, and `priorDelta` is
+ * taken on the PATCHED extra (so its CRP part is `P_CRP(C')−P_CRP(C)`).  See `mcmc-runner.ts`.
  */
 export function repairBookkeeping(
   oldState: ChainState, proposedHistory: History, rng: RandomNumberGenerator,
   opts: { base: BlockyRateMatrix; pairCache?: PairLikelihoodCache; k: number; alphaZ: number },
+  region?: Set<Node>,
 ): { extraPatch: Map<string, StateSlot>; logHR: Real } {
-  const relabel = reassignBookkeeping(oldState, proposedHistory);
-  const cRed = relabel.extraPatch.get('column.partition')!.value as Map<string, string>;
-  const wSet = relabel.extraPatch.get(REASSIGN_SLOT)!.value as Map<string, string>;
-  if (wSet.size === 0) return relabel;                       // column-preserving ⇒ relabel only, logHR 0.
+  // No realignment region ⇒ key-preserving relabel only (drop dead, re-singleton orphans,
+  // add new as singletons): logHR 0.  This is the column-PRESERVING / non-align path.
+  if (!region || region.size === 0) return reassignBookkeeping(oldState, proposedHistory);
 
   const { base, pairCache, k, alphaZ } = opts;
   const pottsSlot = oldState.extra.get('cluster.pottsMatrix')?.value as number[] | undefined;
@@ -371,46 +378,71 @@ export function repairBookkeeping(
 
   const ctxNew = buildClusterContext(proposedHistory);
   const ctxOld = buildClusterContext(oldState.history);
+  const rawC = readPartition(oldState.extra);                // old partition on H (content-hash keyed)
 
-  // Cap-2 pairs must be SAME-PRESENCE (DP-1 identical-presence scope); the CRP
-  // conditional q ∝ α_z^K factorises across presence classes (K = Σ_class K_class), so
-  // we seat each presence class independently.  Group the W columns and the outside
-  // (open singletons a W column may pair with; closed-pair block count per class, which
-  // only changes the sampler's rejection rate, not q) by present-node signature.
-  const presOf = (h: string): string => presenceKey(ctxNew.hashToCol.get(h)!);
-  const wByPres = new Map<string, string[]>();
-  for (const h of wSet.keys()) { const p = presOf(h); (wByPres.get(p) ?? wByPres.set(p, []).get(p)!).push(h); }
-  const openByPres = new Map<string, string[]>();
-  const closedByPres = new Map<string, number>();
-  const seenPairCid = new Set<string>();
-  for (const h of ctxNew.hashToCol.keys()) {
-    if (wSet.has(h)) continue;
-    const cid = cRed.get(h) ?? h;
-    const p = presOf(h);
-    if (cid === h) (openByPres.get(p) ?? openByPres.set(p, []).get(p)!).push(h);
-    else if (!seenPairCid.has(cid)) { seenPairCid.add(cid); closedByPres.set(p, (closedByPres.get(p) ?? 0) + 1); }
+  // `\W` = every H' column present at a realigned node; its complement is the untouched
+  // OUTSIDE (identical content-hash + partition in H and H').
+  const inRegion = (col: MSAColumn): boolean => {
+    for (const n of ColumnNodes(col)) if (region.has(n)) return true;
+    return false;
+  };
+  const wHashes: string[] = [];
+  const outsideHashes = new Set<string>();
+  for (const col of ctxNew.msa) {
+    const h = ctxNew.colHash.get(col)!;
+    if (inRegion(col)) wHashes.push(h); else outsideHashes.add(h);
   }
+  wHashes.sort();
 
-  // Draw each class's W couplings from q and apply to C_red → C'.  Combined ids per
-  // class: 0..nW-1 = that class's W cols, nW..nW+nOpen-1 = that class's outside opens.
-  const cPrime = new Map(cRed);
-  for (const [pkey, wHashes] of wByPres) {
-    const wSorted = [...wHashes].sort();
-    const opens = (openByPres.get(pkey) ?? []).slice().sort();
-    const nW = wSorted.length;
-    const { partner } = sampleCRPCap2Conditional(nW, opens.length, closedByPres.get(pkey) ?? 0, alphaZ, rng);
-    for (let i = 0; i < nW; i++) {
-      const p = partner[i];
-      if (p === -1) continue;                                // singleton — already in C_red
-      if (p < nW && p < i) continue;                         // W–W pair already set at the lower index
-      const hi = wSorted[i];
-      const hj = p < nW ? wSorted[p] : opens[p - nW];
-      const cid = pairClusterId(hi, hj);
-      cPrime.set(hi, cid); cPrime.set(hj, cid);
+  // C_red over the OUTSIDE columns (the reduced intermediate, shared by both directions):
+  // a `rawC` pair SURVIVES iff both members are outside; an outside column whose partner was
+  // in `\W` has had that partner "leave the restaurant", so it is an OPEN table a re-seated
+  // `\W` column may join.  (An outside column never re-draws its own key.)
+  const openHashes: string[] = [];
+  let nClosed = 0;                                           // outside–outside pairs (joining ⇒ size-3 ⇒ decline)
+  const survivingPairs: Array<[string, string]> = [];
+  const seenCid = new Set<string>();
+  for (const h of outsideHashes) {
+    const cid = rawC.get(h) ?? h;
+    if (cid === h) { openHashes.push(h); continue; }         // outside singleton ⇒ open
+    const partnerH = partnerOf(cid, h);
+    if (outsideHashes.has(partnerH)) {                       // outside–outside ⇒ survives
+      if (!seenCid.has(cid)) { seenCid.add(cid); nClosed++; survivingPairs.push([h, partnerH]); }
+    } else {
+      openHashes.push(h);                                    // partner was in `\W` (left) ⇒ open
+    }
+  }
+  openHashes.sort();
+
+  const { partner, declined } = sampleCRPCap2Conditional(wHashes.length, openHashes.length, nClosed, alphaZ, rng);
+
+  // cPrime = surviving outside pairs ⊕ the `\W` key re-draw.  On decline the move rejects
+  // (logHR −∞); the patch is then discarded by `acceptAlignProposal`, so we still return a
+  // structurally-valid (outside-only) partition.
+  const cPrime = new Map<string, string>();
+  for (const [a, b] of survivingPairs) { const cid = pairClusterId(a, b); cPrime.set(a, cid); cPrime.set(b, cid); }
+  if (declined) {
+    if (process.env.TKFDP_DECLINE_COUNT === '1') { (globalThis as Record<string, unknown>).__decline = (((globalThis as Record<string, unknown>).__decline as number) ?? 0) + 1; }
+    const patch = new Map<string, StateSlot>();
+    patch.set('column.partition', { kind: 'StringMap', value: cPrime });
+    patch.set(REASSIGN_SLOT, setToReassign([]));
+    return { extraPatch: patch, logHR: -Infinity };
+  }
+  const nW = wHashes.length;
+  for (let i = 0; i < nW; i++) {
+    const p = partner[i];
+    if (p === -1) continue;                                  // `\W` column stays a singleton
+    if (p < nW) {
+      if (p < i) continue;                                   // W–W pair already set at the lower index
+      const cid = pairClusterId(wHashes[i], wHashes[p]);
+      cPrime.set(wHashes[i], cid); cPrime.set(wHashes[p], cid);
+    } else {                                                 // W–outside-open pair (keys coincide)
+      const oh = openHashes[p - nW];
+      const cid = pairClusterId(wHashes[i], oh);
+      cPrime.set(wHashes[i], cid); cPrime.set(oh, cid);
     }
   }
 
-  const rawC = readPartition(oldState.extra);
   const coupNew = clusterFactorDecomposition(proposedHistory, cPrime, base, potts, ctxNew, pairCache).fCoupExcess;
   const coupOld = clusterFactorDecomposition(oldState.history, rawC, base, potts, ctxOld, pairCache).fCoupExcess;
   const correction = coupNew - coupOld;
