@@ -741,10 +741,14 @@ async function executeMcmcRun(opts: any): Promise<void> {
         if (opts.sampleTkfdp) {
             // Cap-2 TKF-DP coevolution (\secref{tkfdp}): the term owns the
             // substitution-felsenstein factor (so it conflicts with the other
-            // sub-model samplers) + its column-partition / Potts / α_z operators.
+            // SUBSTITUTION-model samplers) + its column-partition / Potts / α_z operators.
             // FIXED ALIGNMENT (the align/topo moves were already zeroed above).
-            if (opts.gtr || opts.sampleCmixture || opts.mixfrag || opts.sampleMixfrag) {
-                process.stderr.write('Error: --sample-tkfdp is mutually exclusive with --gtr / --sample-cmixture / --mixfrag / --sample-mixfrag (each owns the substitution-felsenstein factor)\n');
+            // It does NOT conflict with --mixfrag / --sample-mixfrag: those own the
+            // ORTHOGONAL `indel-pairhmm` factor (the indel half), so the two compose —
+            // the combined target is TKF-DP's substitution/coupling half × MixFrag's
+            // indel half (pinned by tkfdp-mixfrag-compose.test.ts).
+            if (opts.gtr || opts.sampleCmixture) {
+                process.stderr.write('Error: --sample-tkfdp is mutually exclusive with --gtr / --sample-cmixture (each owns the substitution-felsenstein factor)\n');
                 process.exit(1);
             }
             if (!(params.sub instanceof BlockyRateMatrix)) {
