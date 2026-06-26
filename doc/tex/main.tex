@@ -6265,7 +6265,8 @@ $\mathcal{W}$ is (for a topology change, $\mathcal{W}$ is generally the whole
 sequence).  The forward move deterministically removes every coupling edge of
 $\columnpartition$ both of whose columns lie in $\mathcal{W}$, reducing
 $\columnpartition$ to $\columnpartition_{\mathrm{red}}$ in which every column of
-$\mathcal{W}$ is a singleton.  This is a deterministic map (no proposal density);
+$\mathcal{W}$ is \emph{unseated}: its Dirichlet-process key is withdrawn, to be
+redrawn by the repair.  This is a deterministic map (no proposal density);
 the same reduction defines the reverse move's intermediate state.
 
 \paragraph{Realign (fixed reduced partition).}
@@ -6276,6 +6277,34 @@ partition's covariant columns as anchors (the local envelope of
 \secref{alignsubtree}, pinned on $\columnpartition$'s pair members), so a
 covariant column outside $\mathcal{W}$ keeps its identity and $\columnpartition$
 outside $\mathcal{W}$ stays well typed.
+
+\paragraph{Pinned-pair realign (the partition-preserving special case).}
+When the realigned region can be bounded by covariant columns that are
+\emph{matches} on the realigned branch --- present, and aligned, at both branch
+endpoints --- the composite collapses to a single ordinary alignment move with no
+unpairing or repair.  Choose two \emph{consecutive} pair-member columns of
+$\columnpartition$ that are matched across the branch and realign only the span
+strictly between them.  Because the bounding columns are matched, each supplies a
+fixed coordinate pair $(u_i, v_j)$ that anchors the local envelope
+(\secref{alignsubtree}) on \emph{both} sequences; an indel column, present at only
+one endpoint, supplies no such correspondence and cannot serve as a pin.  Because
+the two pins are consecutive pair members, every column strictly inside the span is
+a singleton, and the realignment --- which never moves the pins --- maps singletons
+to singletons.  The pairing $\columnpartition$ is therefore invariant
+($\columnpartition' = \columnpartition$): the pinned pairs keep their identity and
+likelihood, and the interior columns remain singletons.  The acceptance is
+\eqref{eq:tkfdp-column-changing-accept} with $\columnpartition' = \columnpartition$
+and no $\mathcal{Q}_{\mathrm{rep}}$: an ordinary \secref{alignsubtree} move under the
+cluster-aware likelihood, in which the held-fixed pair factors cancel and only the
+realigned singletons' factors and $L_{\mbox{\tiny TKF92}}$ remain.  Detailed balance
+is the ordinary alignment-move reversibility of \secref{alignsubtree}: the reverse
+move pins the same matched columns and realigns the same span, and no key is
+redrawn, so the cap-2 cap is never tested and no draw is declined.  Pairings are
+created and destroyed by the partition moves of \secref{tkfdp-reassign} and
+\secref{tkfdp-other-moves}, not by realignment; the unpair$\to$realign$\to$repair
+composite above remains the fallback for moves that genuinely invalidate a pairing
+(a topology change, or a realignment whose envelope cannot be pinned on matched
+pair members).
 
 \paragraph{Repair (propose the region's couplings).}
 On the realigned columns of $\mathcal{W}$, propose new couplings
