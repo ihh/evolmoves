@@ -79,6 +79,16 @@ export function pinnedRealignSpans(
   return spans;
 }
 
+/** Number of realignable spans on branch `(u, v)` under `partition` — the base of the
+ *  uniform span-selection density.  The reverse density of the S-1 move recomputes this on
+ *  the POST-move MSA (a fresh {@link ClusterContext} over `BuildMSA(history')`); under
+ *  partition invariance it equals the forward count, so the `−log(nSpans)` terms cancel. */
+export function nSpansForBranch(
+  ctx: ClusterContext, partition: Map<string, string>, u: Node, v: Node,
+): number {
+  return pinnedRealignSpans(ctx, partition, u, v).length;
+}
+
 /**
  * Select one pinned-realign span on branch `(u, v)` uniformly at random, or `null` if the
  * branch has no realignable span (fewer than two adjacent coupled match-columns).  The

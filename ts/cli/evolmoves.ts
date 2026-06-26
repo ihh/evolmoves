@@ -472,6 +472,10 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // branch-length moves (treeScale, branchSlide) are kept — they change the
             // substitution likelihood but not the columns, so the partition stays valid.
             for (const key of ['alignSubtree', 'alignBranch', 'alignNode', 'pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni', 'sliceBranch', 'slideNode', 'slideNodeAlign', 'reattachMtm', 'timeValidSlideMtm', 'timeValidSlide'] as const) {
+                // "real S-1" (--tkfdp-realign): keep alignBranch LIVE (at --weight-branch) so the
+                // pinned-pair realign co-samples the alignment; the term's proposeRealignAnchors
+                // hook (pinnedRealign:true below) confines it to a partition-preserving span.
+                if (opts.tkfdpRealign && key === 'alignBranch') continue;
                 moveWeights[key] = 0;
             }
         }
@@ -757,10 +761,11 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 pottsSlideWeight: parseFloat(opts.weightTkfdpPotts),
                 alphaZWeight: sampleAlphaZ ? parseFloat(opts.weightTkfdpAlphaz) : 0,
                 pairCacheMaxEntries: parseFloat(opts.tkfdpPairCacheMax),
+                pinnedRealign: !!opts.tkfdpRealign,
                 ...(initH ? { initH } : {}),
             };
             pushTerm({ type: 'columnCRPCap2', opts: tkfdpOpts });
-            if (!quiet) process.stderr.write(`Registered cap-2 TKF-DP coevolution (\\secref{tkfdp}; ${params.sub.getNumClasses()} site classes, k=${kDp}, Potts ${initH ? 'seeded from bundled K_c8 default' : 'zero-init'}, σ_H ${opts.tkfdpSigmaH}, reassign weight ${opts.weightTkfdpReassign} subsample ${opts.tkfdpReassignSubsample}, Potts-slide weight ${opts.weightTkfdpPotts}, α_z ${opts.tkfdpAlphaz}${sampleAlphaZ ? ` SAMPLED (weight ${opts.weightTkfdpAlphaz})` : ' fixed'}; FIXED ALIGNMENT).\n`);
+            if (!quiet) process.stderr.write(`Registered cap-2 TKF-DP coevolution (\\secref{tkfdp}; ${params.sub.getNumClasses()} site classes, k=${kDp}, Potts ${initH ? 'seeded from bundled K_c8 default' : 'zero-init'}, σ_H ${opts.tkfdpSigmaH}, reassign weight ${opts.weightTkfdpReassign} subsample ${opts.tkfdpReassignSubsample}, Potts-slide weight ${opts.weightTkfdpPotts}, α_z ${opts.tkfdpAlphaz}${sampleAlphaZ ? ` SAMPLED (weight ${opts.weightTkfdpAlphaz})` : ' fixed'}; ${opts.tkfdpRealign ? `S-1 PINNED REALIGN on (alignBranch weight ${opts.weightBranch})` : 'FIXED ALIGNMENT'}).\n`);
         }
         // Announce any plugin-imposed move-weight overrides on already-registered
         // moves (e.g. MixFrag zeroing the inert indel-r move under --sample-indel).

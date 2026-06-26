@@ -41,7 +41,11 @@ import {
 import { reassignColumnsOperator, repairBookkeeping } from './reassign';
 import { pottsSlideOperator, alphaZSliceOperator } from './cluster-moves';
 import { BoundedPairLikelihoodCache } from './pair-marginal';
+import { selectPinnedRealignSpan, nSpansForBranch } from './pinned-realign';
 import { logGammaPdf } from '../substmodels/block-gibbs';
+import { Node } from '../tree';
+import { EnvelopeCoordinates } from '../history';
+import { MSA } from '../msa';
 
 /** Default live-entry ceiling of the per-class-pair pPmarg memo cache (DP-1) — ~301 B/entry,
  *  so 1e6 ≈ 300 MB.  The cache memoises a deterministic key→f64, so this bound is purely a
@@ -75,6 +79,12 @@ export interface ColumnCRPCap2Opts {
   /** Move-selection weight of the `cluster.alphaZSlice` concentration slice.  Default 0
    *  (α_z held fixed — the spec's "if α_z is sampled"); set > 0 to sample it. */
   alphaZWeight?: Real;
+  /** F2.5b "real S-1" pinned-pair realign (`\secref{tkfdp-column-changing}`, Extension H).
+   *  Default `false` (off): `alignBranch` (if its weight is non-zero) uses the DP-6a RE-SEAT
+   *  repair.  `true`: register the {@link LogTargetTerm.proposeRealignAnchors} hook so
+   *  `alignBranch` instead realigns only the PARTITION-PRESERVING span between two coupled
+   *  match-pins (no re-seat, no cap-2 decline).  Coexists with re-seat; opt-in until DB-gated. */
+  pinnedRealign?: boolean;
   /** Live-entry ceiling of the per-class-pair pPmarg memo cache (DP-1).  Default
    *  {@link DEFAULT_PAIR_CACHE_MAX_ENTRIES} (1e6 ≈ 300 MB).  The cache is a deterministic
    *  key→f64 memo, so this is a pure RAM bound — eviction is correctness-neutral (a re-miss
@@ -152,6 +162,40 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
     }],
   ]);
 
+  // F2.5b "real S-1" pinned-pair realign hook (Extension H, `\secref{tkfdp-column-changing}`),
+  // OPT-IN via `opts.pinnedRealign` (default off ⇒ undefined ⇒ alignBranch keeps the DP-6a
+  // RE-SEAT repair path, bit-identical to pre-S-1).  When on, a single-branch realign 𝒲={u,v}
+  // is confined to a PARTITION-PRESERVING span (singleton interior between two coupled MATCH
+  // pins); returns the AlignSubtree env-proposer pair, or null if the branch has no such span
+  // (⇒ alignBranch is a no-op — it must NOT realign full-envelope, which would move a coupled
+  // column).  `proposeEnvCoords` re-resolves the pins as columns of whatever MSA AlignSubtree
+  // hands it (by `columnCoordsKey`, via a ClusterContext over that MSA with the SAME canon);
+  // `logEnvCoordsProposalProb` recomputes the uniform −log(nSpans).  Pins preserved + partition
+  // (hence nSpans) invariant ⇒ the env-proposal Hastings AlignSubtree folds cancels EXACTLY.
+  const pinnedRealignHook: LogTargetTerm['proposeRealignAnchors'] = (state, region, rng) => {
+    if (region.size !== 2) return null;                         // S-1 = single branch only
+    const [u, v] = [...region] as [Node, Node];
+    const partition = readPartition(state.extra);
+    const ctx0 = buildClusterContext(state.history);            // current MSA
+    const sel = selectPinnedRealignSpan(ctx0, partition, u, v, rng);
+    if (!sel) return null;                                      // no realignable span on (u,v)
+    const keyL = ctx0.colHash.get(sel.anchors[0])!;
+    const keyR = ctx0.colHash.get(sel.anchors[1])!;
+    return {
+      proposeEnvCoords: (_rng: RandomNumberGenerator, msa: MSA, _nodeset: Set<Node>): EnvelopeCoordinates => {
+        const c = buildClusterContext(state.history, msa);      // same canon ⇒ keys hit the partition
+        const cL = c.hashToCol.get(keyL), cR = c.hashToCol.get(keyR);
+        if (!cL || !cR) throw new Error(`proposeRealignAnchors: anchor pin (${keyL} / ${keyR}) absent from the realigned MSA — the pins must be preserved (kernel bug).`);
+        return [cL, cR];
+      },
+      logEnvCoordsProposalProb: (msa: MSA, _nodeset: Set<Node>, _envCoords: EnvelopeCoordinates): Real => {
+        const c = buildClusterContext(state.history, msa);
+        const n = nSpansForBranch(c, partition, u, v);
+        return n > 0 ? -Math.log(n) : -Infinity;                // uniform over spans; 0 spans ⇒ unreachable
+      },
+    };
+  };
+
   // The CRP partition prior.  Amendment 3 (`\secref{tkfdp-tempering}`) leaves it
   // UNTEMPERED — it is NOT part of f_coup (only Σ Δ_coup carries T_coup) — so it sits
   // on the `'default'` axis in `logProbDecomposed` and contributes 0 to the replica
@@ -211,6 +255,9 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
     // DP-6a: strip BOTH cluster factors so a realign is scored decoupled (ℓ_sing,
     // no orphan throw); `onHistoryProposed` re-adds the coupling + repair Hastings term.
     realignDecoupledFactors: ['substitution-felsenstein', 'coupling-excess'],
+    // F2.5b "real S-1": pin alignBranch to a partition-preserving span — OPT-IN.  Off (default)
+    // ⇒ the field is absent ⇒ alignBranch keeps the DP-6a re-seat path (bit-identical).
+    ...(opts.pinnedRealign ? { proposeRealignAnchors: pinnedRealignHook } : {}),
     sampleInitial: (_rng: RandomNumberGenerator): Map<string, StateSlot> => {
       const m = new Map<string, StateSlot>();
       m.set('column.partition', { kind: 'StringMap', value: new Map<string, string>() }); // all singletons

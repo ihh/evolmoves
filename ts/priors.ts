@@ -30,7 +30,8 @@
 
 import { Integer, Real, RandomNumberGenerator } from './mathutil';
 import { Tree, BranchLengthMap, BranchKey, Node } from './tree';
-import { History } from './history';
+import { History, EnvelopeCoordinates } from './history';
+import { MSA } from './msa';
 // TKF92Params import was needed by the deleted paramsOverlay method.
 
 // ============================================================================
@@ -463,6 +464,33 @@ export interface LogTargetTerm {
      *  CRP partition prior cancels the repair proposal, eq tkfdp-column-changing-accept).
      *  Absent on every term ⇒ the align moves are unchanged (bit-identical). */
     realignDecoupledFactors?: string[];
+
+    /** F2.5b "real S-1" pinned-pair realign (Extension H, `\secref{tkfdp-column-changing}`
+     *  "Pinned-pair realign").  Opt-in: when a term sets this, a single-branch alignment move
+     *  (`alignBranch`) over the realigned region 𝒲 asks the term for the local-envelope
+     *  proposers that confine the realign to a PARTITION-PRESERVING span — the interior is all
+     *  singletons, bounded by two coupled MATCH columns (present at both branch endpoints).
+     *  Returns the {@link AlignSubtree} env-proposer pair (the forward `proposeEnvCoords` that
+     *  yields the pinned anchor columns of whatever MSA it is handed, + its reverse-density
+     *  companion `logEnvCoordsProposalProb`), bound to the current partition; or `null` if the
+     *  region has no realignable span — in which case the move is a NO-OP for this term (it MUST
+     *  NOT fall back to a full-envelope realign, which would move a coupled column and change the
+     *  partition).  Consumes `rng` (the uniform span draw), so the runner calls it in fixed
+     *  registration order and AT MOST ONE term may define it (RNG-replay determinism).  A term
+     *  that sets this MUST also set {@link realignDecoupledFactors} (the realign is scored
+     *  decoupled; `onHistoryProposed` re-seats — for S-1 a key-preserving relabel, logHR 0).
+     *  Because forward & reverse evaluate the SAME uniform `−log(nSpans)` density and the
+     *  partition (hence the coupled-match set and `nSpans`) is invariant under the move, the
+     *  env-proposal Hastings term that {@link AlignSubtree} folds cancels EXACTLY.  Absent on
+     *  every term ⇒ the align moves are unchanged (bit-identical). */
+    proposeRealignAnchors?(
+        state: ChainState,
+        realignedRegion: Set<Node>,
+        rng: RandomNumberGenerator,
+    ): {
+        proposeEnvCoords: (rng: RandomNumberGenerator, msa: MSA, nodeset: Set<Node>) => EnvelopeCoordinates;
+        logEnvCoordsProposalProb: (msa: MSA, nodeset: Set<Node>, envCoords: EnvelopeCoordinates) => Real;
+    } | null;
 
     /** F5.5 framework extension G (topology-validity hook): optional
      *  predicate the term uses to reject proposed histories before
