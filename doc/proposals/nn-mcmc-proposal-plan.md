@@ -315,3 +315,168 @@ REINFORCE loop. The one thing no amount of engineering settles up front is
 whether the neural overhead buys enough mixing at the scales we actually run —
 so the plan is structured to reach that **ESS/second measurement** as early and
 cheaply as possible (P2), behind an absolute correctness firewall the whole way.
+
+---
+
+## Appendix A — Under-specified details & proposed defaults
+
+The body above is architectural; the items below are the *finicky specifics* a
+builder must still pin down. Each is stated as the open question + a **default**.
+Defaults are tagged **[grounded]** (from the selectssm config / EvolMoves repo),
+**[convention]** (standard Mamba/RL practice), or **[guess]** (a starting point
+to tune). None is load-bearing for *correctness* — all of it is mixing-efficiency
+knobs behind the MH firewall — so they can be set aggressively and tuned by P2's
+ESS/second signal. The single most important one is **A-C4's zero-init**, which
+makes the neural move start *identical* to today's policy.
+
+### A. Feature representation (encoder input)
+
+- **A1 — Column-varying vs node-constant split** (the design doesn't make it).
+  Run the Mamba only over *column-varying* features; concat *node-constant*
+  scalars to the pooled node vector afterward (avoids broadcasting constants over
+  L). **Default:** column-stream = `[marginal (A), per-site homoplasy (1),
+  presence-bit (1)]` = `A+2` dims; post-pool node-constants = `[log branch-len to
+  parent, hops-to-root (norm), min dist-to-leaf, mean dist-to-leaf, saturation
+  flag, summed ∂ℓ/∂t_e]` = 6 dims.
+- **A2 — Marginal encoding.** Log-marginals carry an arbitrary per-column
+  normalizer. **Default:** feed the *normalized posterior marginal*
+  `softmax(inside ⊕ outside)`, A dims (A=4 DNA **[grounded]**, 20 protein), then
+  input RMSNorm.
+- **A3 — Gap/absence.** Columns where the node is absent. **Default:** keep full
+  length L, set `presence-bit=0` and zero the marginal at absent positions (lets
+  the scan *see* gap structure); no variable-length packing in v1.
+- **A4 — Site-class mixtures (`+Γ`/CAT).** Marginals are per-class. **Default:**
+  feed the *class-averaged* marginal (mixture-weighted), A dims — not A×K — to
+  keep the input cheap; revisit if class identity proves informative.
+- **A5 — Input normalization.** **Default:** RMSNorm over the feature dim
+  **[convention]**.
+
+### B. Mamba encoder (selectssm `BidirectionalMambaConfig`)
+
+`d_model` (width) and depth are **not** selectssm config fields — one block;
+the caller projects to width and stacks. So those two are *our* decisions:
+
+| Knob | Default | Basis |
+|---|---|---|
+| model width `D` (input projection target) | **64** (128 for protein) | [guess] |
+| depth (stacked `BidirectionalMamba` blocks) | **2** | [guess] |
+| `hidden_features` (SSM state N) | **16** | [convention] Mamba |
+| `expansion_factor` | **2.0** | [convention] |
+| `dt_rank` | **ceil(D/16)** = 4 @ D=64 | [convention] |
+| `chunk_size` | **64** | [guess] (L in hundreds → short cross-chunk loop) |
+| `shift_conv_size` | **4** | [convention] Mamba (selectssm default is 3) |
+| `n_channel_groups` | **1** | [grounded] config default |
+| `concatenate_fwd_rev` | **true** | [grounded] (non-causal, design's intent) |
+| `norm_type` | **RMSNorm** | [convention] |
+| `mlp_layer` | **true** (gated MLP after SSM) | [guess] |
+| `use_complex_ssm` (Mamba-3) | **false** | [grounded] design §7 defers |
+| `dt_min` / `dt_max` (Δ init; init-time, not config) | **0.001 / 0.1** | [convention] |
+| activation | **silu** | [grounded] config default |
+| param init | Mamba-standard (`A_log = log arange`, dt-bias = inv-softplus) | [convention]; follow `parity_learning.rs` for from-scratch init |
+| **column→node pooling** (B-pool) | **masked mean over present columns** | [guess]; last-token is fragile under variable presence |
+| output node-embedding dim | **64** | [guess] |
+| target param budget (WASM, H8) | **< 500 K** | [guess] |
+
+### C. Proposal heads
+
+- **C0 — v1 scope.** Only the **regraft-target head** (residual on `scoreEdge`)
+  is in v1; move-type/source/continuous heads are P3. Spec'd here for completeness.
+- **C1 — Global tree summary** (move-type/source context). **Default:**
+  `concat(mean-pool, max-pool)` over node embeddings → 128.
+- **C2 — Move-type head** (P3). MLP(tree-summary) → categorical over the
+  *controlled* move set. **Default:** 1 hidden layer, width 64, silu; v1 leaves
+  move-type to the existing fixed `--weight-*` mix.
+- **C3 — Source-branch head** (P3). per-node logit = MLP(node-embed)→scalar,
+  softmax over *valid* sources (masked). **Default:** 1×64 MLP.
+- **C4 — Regraft-target head (v1).** `logit_i = s_i^subst + Δ_i^pars + f_θ(q, k_i)`.
+  - `s_i^subst` = the existing carried-CLV score **β·logSub, β=0.1 [grounded]**
+    (`reattachAttachBeta`) — reuse verbatim.
+  - `Δ_i^pars` = parsimony-delta surrogate. **Default v1: coefficient 0** (defer
+    until residue-Fitch lands); then add as a fixed additive feature.
+  - **query `q`** = masked-mean of the *pruned-subtree* node embeddings;
+    **key `k_i`** = `concat(embed(edge endpoint a), embed(edge endpoint b))`.
+  - `f_θ` = MLP(`[q, k_i, s_i^subst]`) → scalar, **1 hidden layer width 64**.
+  - **C4★ — zero-init `f_θ`'s output layer (the load-bearing default).** Then at
+    init `logit_i = s_i^subst` exactly = today's likelihood-weighted policy ⇒ the
+    **P1 bit-identical gate passes by construction**, training starts from the
+    hand-designed proposal, and "at worst recovers current proposal" holds.
+  - softmax **temperature τ = 1** (β already scales the anchor); **single-head**
+    attention (candidate set is O(N)).
+- **C5 — Continuous heads** (pendant length, split point) — **P3**. **Default:**
+  *residual on the existing `reattachMtm` proposal* (Exp(`pendantRate`) for
+  pendant; the existing offset proposal for split), zero-init so v1 == today.
+  When activated: pendant ~ **lognormal** (μ, logσ from MLP; carries the
+  log-Jacobian); split ∈ [0,1] ~ **logit-normal**. The topology+length
+  change-of-variables term is already handled by `reattachMtm`'s
+  (offset, pendant) Jacobian — inherit it.
+- **C6 — Autoregressive conditioning.** Later heads see earlier picks via
+  `concat(one-hot move-type, selected source/target embeddings)` into their
+  context MLP. **Default** as stated.
+
+### D. Reward & displacement metric
+
+- **D1 — Composite scalar metric (H3).** `R`-displacement = weighted sum of
+  **z-scored** per-component squared jumps: RF² (topology, `diagnostics.ts:133`),
+  branch-length-L2² (`:219`), alignment-SP² (`:156`). **Default:** equal weights
+  after z-scoring; standardize each component with an EMA mean/var (decay 0.99).
+- **D2 — Window W.** Sokal-adaptive (`W ≥ c·τ̂(W)`, c≈5–10). **Default:** init
+  W=50, re-estimate every 200 recorded samples, clamp `W ∈ [10, 500]`.
+- **D3 — Long-lag tilt α.** **Default 1.0 (off)** in v1; let the baseline strip
+  the short-lag offset.
+- **D4 — Per-sibling reward.** Each MTM candidate `k`'s windowed-MSD uses its
+  *candidate* state vs the shared backward window `x_{t-1..t-W}`. **Default** as
+  stated; index each displacement at the later endpoint `t` (design §4).
+- **D5 — Advantage.** Per-batch standardize (mean 0, var 1); **no** reward clip
+  (windowing bounds it). **Default** on.
+
+### E. RL / training hyperparameters
+
+| Knob | Default | Basis |
+|---|---|---|
+| `K` MTM siblings (RLOO ensemble) | **4** | [grounded] `pendantTries=4` (≥2 required) |
+| optimizer | **AdamW**, lr **3e-4**, β=(0.9,0.999), wd **1e-4** | [convention] |
+| forward discount γ | **0.97** | [guess]; orthogonal to W (design §4) |
+| reward-to-go horizon | **2W** | [guess] |
+| entropy bonus (target head) | **0.01 → 0** anneal | [convention] anti-collapse |
+| grad clip (global norm) | **1.0** | [convention] |
+| update cadence | every **256** steps × **1–4** chains | [guess] |
+| baseline | **sibling-LOO** + running-mean floor (EMA 0.99) | [grounded] design |
+| online adaptation | **none** (offline-train → freeze → deploy) | [grounded] sidesteps Markov-break |
+| training data | simulation **curriculum** of manufactured crossings; transfer-test on repo BAliBASE families | [grounded] simulator + SBC exist |
+
+### F. Integration / runtime / numerics
+
+- **F1 — Feature serialization (TS→Rust).** A flat `Float32Array` per move,
+  row-major `[node][column][feature]` + a `[node][6]` node-constant block +
+  candidate metadata (`scoreEdge` values, endpoint node indices). **Default**
+  layout as stated; version it.
+- **F2 — Batch the candidates.** Evaluate all K siblings × candidate edges in
+  **one** net forward (batch = candidates). **Default** on (amortizes the WASM
+  call).
+- **F3 — Precision/determinism.** **Default f32 on CPU-WASM (ndarray)** for v1 —
+  deterministic, no GPU-readback nondeterminism, no two-WebGPU-stack contention
+  (H1). The forward must be reproducible so `q` is well-defined; compute the
+  forward and reverse `q` *once each* per move.
+- **F4 — Embedding cache.** v1 recomputes per move (marginals bust globally, H5);
+  caching unchanged-subtree node embeddings across local moves is a P2/P3
+  optimization.
+
+### G. Scope decisions (set before P1)
+
+- **G1 — Controlled moves:** v1 = **regraft-target inside `reattachMtm`**, Mode-1
+  topology only. **Default.**
+- **G2 — Mode-2 / alignment moves:** out of v1; if Mode-2 ever, respect the
+  existing time-valid candidate masking. **Default Mode-1.**
+- **G3 — Alphabet:** start **DNA (A=4)** **[grounded]** (the session's test
+  regime), then protein (A=20).
+- **G4 — Reattach arity:** keep `reattachMtm`'s **single-target** structure.
+
+### Three to decide *first* (they shape everything downstream)
+
+1. **C4★ zero-init `f_θ`** — non-negotiable; it is what makes v1 correctness-
+   neutral and the P1 gate pass.
+2. **A1 feature split + B-pool** — fixes the encoder I/O shape and the per-move
+   cost (the H2 budget).
+3. **D1 composite-metric weights** — defines what "mixing" the net is even
+   trained to maximize; equal z-scored weights is the honest default but is the
+   first thing to revisit against the oracle check.
