@@ -155,23 +155,27 @@ coupling temperature.
 over all nodes), so $A(j)$ is read from the history; partition-recon's Fitch step
 is only there for its leaf-only input.
 
-**The real mismatch is indel *ordering*.** MixDom's block forward (§2) scores
-indels by a left-to-right **product** of per-column TKF transitions over the given
-MSA column order — the probability of *one* ordering (one state path). EvolMoves'
-standard indel target is **order-marginal**: `logGapProb` "sum[s] over all
-possible orderings of indel events" (`hmm.ts:162`), and
-`logIndel = Σ_branches logPairAlignGapProb` depends only on each branch's
-*homology*, invariant to the global arrangement of unaligned residues. So MixDom
-is order-**sensitive** where the standard target is order-**invariant**. (It only
-surfaces here because partition-recon conditions on a *fixed* alignment, whereas
-EvolMoves *samples* alignments and wants a homology-level target.)
+**The real mismatch is indel *ordering*.** A pairwise alignment encodes only
+*homology* $H$; the within-gap insertion/deletion ordering $\psi$ is a separate,
+sampleable object (`GapTraceback`, `main.tex` §gaptrace). EvolMoves' standard
+indel target is **order-marginal** — `logIndel = Σ_branches logPairAlignGapProb`,
+the closed-form 2F1 sum over orderings (`logGapProb`, `hmm.ts:162`, "sum[s] over
+all possible orderings of indel events"), depending only on $H$. MixDom's block
+forward (§2) instead scores **one** ordering — a left-to-right per-column TKF
+transition product, the `logPathTransProb` of a specific state path. So MixDom is
+order-**sensitive** where the standard target is order-**invariant**. (It only
+surfaces because partition-recon conditions on a *fixed* alignment, whereas
+EvolMoves *samples* them and wants a homology-level target.)
 
 **What we want is the order-marginal of MixDom** — $\sum_\psi
-P_{\text{MixDom}}(\text{MSA}[H,\psi]\mid\text{tree})$, the MixDom likelihood of the
-*homology structure* $H$, obtained by treating the ordering $\psi$ as an auxiliary
-the chain marginalises (state $(H,\psi)$; $\psi$ decomposes per gap region; carry
-on untouched regions, resample on touched ones; one joint MH coin against
-$P_{\text{MixDom}}$, reject reverts both).
+P_{\text{MixDom}}(\text{MSA}[H,\psi]\mid\text{tree})$, the MixDom likelihood of
+$H$ (the analogue of `logPairAlignGapProb`'s 2F1 sum). But MixDom's partition
+**couples the ordering-sum across columns**, so it has **no closed form** — it
+cannot be marginalised analytically (the service's "route A"). Hence the ordering
+must be a *sampled* auxiliary $\psi$ the chain marginalises ("route B"): state
+$(H,\psi)$; $\psi$ decomposes per gap (`AlignTraceback` is gap-by-gap); carry on
+untouched gaps, resample touched ones via `GapTraceback`; one joint MH coin
+against $P_{\text{MixDom}}$, reject reverts both.
 
 **That machinery is generic and is factored into a core service** —
 `doc/proposals/indel-ordering-service.md` (the **indel-ordering / state-path
