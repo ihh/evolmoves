@@ -73,12 +73,14 @@ A **stateful `LogTargetTerm` that contributes nothing to the target**
   traceback (∝ the term's own gap conditional) or $K$-try MTM are drop-in. Mixes
   $\psi$ where alignment moves don't reach. (A **no-op** under the order-marginal
   standard target — hence it doesn't exist today.)
-- **`onHistoryProposed(…, realignedRegion)`** — carries $\psi$ on untouched gaps
-  (involutive, no logHR), **re-samples** $\psi$ on the changed region via
-  `GapTraceback`, patches the slot, and returns the path-density `logHR`. The
-  runner already passes `realignedRegion` (`priors.ts:440`, `mcmc-runner.ts:899`)
-  — the same hook TKF-DP uses for its column-changing repair
-  (`mcmc-runner.ts:1399`).
+- **`onHistoryProposed(oldState, proposedHistory, rng, realignedRegion)`** —
+  reconciles the slot by **diffing old vs proposed**: carry $\psi_b$ on branches
+  whose pairwise alignment is unchanged (involutive, no logHR), **re-sample**
+  $\psi_b$ (via `AlignTraceback`/`GapTraceback`) on branches whose alignment
+  changed, drop entries for branches that no longer exist; return the path-density
+  `logHR`. `realignedRegion` is a *hint* that localises the diff for realignment
+  moves; **topology moves need the full tree diff (§3a).** Same hook TKF-DP uses
+  for its column-changing repair (`priors.ts:440`; `mcmc-runner.ts:899,1399`).
 
 **Two factorings, both pure-plugin:**
 
@@ -101,6 +103,41 @@ const mixdomTerm = withIndelOrdering(factorOverrideTerm({
 }));
 ```
 
+### 3a. Topology moves — the branch-set diff (the harder case)
+
+$\psi$ is **branch-keyed**, so a topology move (SPR / NNI / reattach) changes the
+key set itself: it destroys branches (the merged degree-2 node, the split edge),
+creates branches (graft point + reattached path), and re-keys survivors. The slot
+reconciliation is the column-set-change problem one level up — the same
+**drop / carry / fresh** bookkeeping TKF-DP already runs through
+`onHistoryProposed` on topology moves, but over **branches + per-branch
+alignments** instead of columns:
+
+- **carry** $\psi_b$ iff branch $b$ survives **and** its pairwise alignment is
+  unchanged — survivor-*with*-realignment is not enough;
+- **fresh** $\psi_b$ via `AlignTraceback` on every new branch *and* every
+  realigned survivor (the proposed `History` supplies their homology regardless of
+  which move produced it);
+- **drop** $\psi_b$ for destroyed branches.
+
+The diff is computed from `oldState` + `proposedHistory` (both passed to the
+hook), localised by `realignedRegion` where available. The order-sensitive
+**target** side just works — the override recomputes its global $O(L^2)$ forward
+over the proposed $(\tree, H, \psi)$.
+
+**Two real constraints, neither new to this plugin:**
+
+1. **`onHistoryProposed` + multiple-try reattach (`K>1`) is not DB-validated**
+   (`mcmc-runner.ts:1864,1905` *throw*). So — exactly as for TKF-DP — topology
+   under the plugin runs through `K=1` reattach / NNI / PG / PGA (which support
+   the hook); composing with the **MTM** topology workhorse at `K>1` needs that
+   limitation lifted first.
+2. **The DB involution now spans a branch-set change** (§4), not just a
+   column-set change — branches appear/disappear under the carry. Same
+   `ais-partition-reinstantiation.md` R.3 non-involution trap, over branches
+   rather than columns. TKF-DP got the column-analogue right under the same hook,
+   so it is a derivation-with-a-template, not open research.
+
 ---
 
 ## 4. Correctness — a derivation, not a guess
@@ -117,8 +154,9 @@ const mixdomTerm = withIndelOrdering(factorOverrideTerm({
   ratio to give joint DB is derivable from `main.tex` §samplepaths + the
   matched-reverse involution the AlignSubtree augmented-MH already rests on
   (CLAUDE.md σ-invariance note) — exactly the way TKF-DP's hook composes with the
-  core move. The involutive carry across column-set changes is the same trap as
-  `ais-partition-reinstantiation.md` R.3.
+  core move. The involutive carry across the changed
+  region — column-set for realignment, **branch-set for topology (§3a)** — is the
+  same trap as `ais-partition-reinstantiation.md` R.3.
 
 ---
 
@@ -163,8 +201,8 @@ order-sensitive targets become the common case rather than a niche.
 - **Plan.** P0 (~1 wk): the `'indel.ordering'` slot + `sampleInitial` +
   `indel.resampleOrdering` operator + a DB check on a toy order-sensitive term by
   exact small-state enumeration. P1 (~1.5 wk): the `onHistoryProposed`
-  carry/resample adapter + the `withIndelOrdering` helper + the persistent-path DB
-  derivation (§4). P2: MixDom as first client (folds into its plan).
+  carry/resample adapter (realignment *and* topology tree-diff, §3a) + the
+  `withIndelOrdering` helper + the persistent-path DB derivation (§4). P2: MixDom as first client (folds into its plan).
 - **Known limitation:** `onHistoryProposed` + MTM `K>1` is not DB-validated
   (`mcmc-runner.ts:1864` throws); MTM ordering proposals through the hook need that
   lifted first — the dedicated operator and `K=1` path avoid it.
