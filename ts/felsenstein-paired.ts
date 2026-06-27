@@ -58,25 +58,52 @@ export function buildPairRateMatrix(Q1: DenseRateMatrix, Q2: DenseRateMatrix, H:
   const M1 = Q1.getMatrix(), M2 = Q2.getMatrix();
   const k2 = k * k;
 
-  // Joint equilibrium π_ab ∝ π_a π_b exp(-H[a,b]), normalised over the k² states.
+  // Marginal-consistent joint equilibrium (A1, main.tex \secref{tkfdp},
+  // eq:tkfdp-pair-marginal-consistency).  The side potentials h₁,h₂ — here as the
+  // multiplicative scalings r=e^{-h₁}, c=e^{-h₂} — are the Sinkhorn/IPF correction
+  // that makes the pair stationary marginalise to the per-class backgrounds π₁,π₂,
+  // which is what makes the cluster substitution process REVERSIBLE under partial
+  // presence (without it, the partial-presence pair likelihood is root-dependent).
+  // Kernel K[a,b] = π_a π_b e^{-H[a,b]}; at H≡0, r=c=1 and this reduces exactly to
+  // the independent product π₁⊗π₂ (no change to the H=0 / factorable-null path).
+  const K: number[][] = [];
+  for (let a = 0; a < k; a++) { K[a] = []; for (let b = 0; b < k; b++) K[a][b] = pi1[a] * pi2[b] * Math.exp(-H[a][b]); }
+  const r = new Array<number>(k).fill(1), c = new Array<number>(k).fill(1);
+  for (let it = 0; it < 1000; it++) {
+    let maxErr = 0;
+    for (let a = 0; a < k; a++) { let s = 0; for (let b = 0; b < k; b++) s += K[a][b] * c[b]; const rn = s > 0 ? pi1[a] / s : 0; maxErr = Math.max(maxErr, Math.abs(rn - r[a])); r[a] = rn; }
+    for (let b = 0; b < k; b++) { let s = 0; for (let a = 0; a < k; a++) s += r[a] * K[a][b]; const cn = s > 0 ? pi2[b] / s : 0; maxErr = Math.max(maxErr, Math.abs(cn - c[b])); c[b] = cn; }
+    if (maxErr < 1e-14) break;
+  }
+  // Fix the Sinkhorn GAUGE (r→rt, c→c/t leaves the joint invariant but rescales the
+  // per-coordinate flip rates, so it must be pinned or the generator is ill-defined and
+  // not symmetric under column swap).  Normalise so the effective destination distributions
+  // π₁^eff ∝ π₁·r and π₂^eff ∝ π₂·c are probabilities — the gauge-invariant convention that
+  // matches the bare-π destination used at H≡0.
+  let nr = 0, nc = 0;
+  for (let a = 0; a < k; a++) nr += pi1[a] * r[a];
+  for (let b = 0; b < k; b++) nc += pi2[b] * c[b];
+  if (nr > 0) for (let a = 0; a < k; a++) r[a] /= nr;
+  if (nc > 0) for (let b = 0; b < k; b++) c[b] /= nc;
   const jointEqm = new Array<number>(k2);
   let z = 0;
-  for (let a = 0; a < k; a++) for (let b = 0; b < k; b++) { const p = pi1[a] * pi2[b] * Math.exp(-H[a][b]); jointEqm[a * k + b] = p; z += p; }
+  for (let a = 0; a < k; a++) for (let b = 0; b < k; b++) { const p = r[a] * c[b] * K[a][b]; jointEqm[a * k + b] = p; z += p; }
   for (let s = 0; s < k2; s++) jointEqm[s] /= z;
 
   const mapping = createDummyAlphabetMapping(Array.from({ length: k2 }, (_unused, s) => `${Math.floor(s / k)}_${s % k}`));
   const Q = new DenseRateMatrix(mapping, jointEqm);
   for (let a = 0; a < k; a++) for (let b = 0; b < k; b++) {
     const src = a * k + b;
-    // (a,b) → (a',b): Q₁[a,a'] · exp(-½(H[a',b] - H[a,b]))   (\eqref{tkfdp-qpair-site-a})
+    // (a,b) → (a',b): S₁[a,a'] · π₁^eff[a'] · exp(-½(H[a',b] - H[a,b])), π₁^eff ∝ π₁ e^{-h₁};
+    // M₁[a,a'] already carries the bare π₁[a'] destination, so multiply by r[a'].
     for (let ap = 0; ap < k; ap++) if (ap !== a) {
-      Q.setRate(src, ap * k + b, (M1.get([a, ap]) as number) * Math.exp(-0.5 * (H[ap][b] - H[a][b])));
+      Q.setRate(src, ap * k + b, (M1.get([a, ap]) as number) * r[ap] * Math.exp(-0.5 * (H[ap][b] - H[a][b])));
     }
-    // (a,b) → (a,b'): Q₂[b,b'] · exp(-½(H[a,b'] - H[a,b]))   (\eqref{tkfdp-qpair-site-b})
+    // (a,b) → (a,b'): M₂[b,b'] · c[b'] · exp(-½(H[a,b'] - H[a,b]))
     for (let bp = 0; bp < k; bp++) if (bp !== b) {
-      Q.setRate(src, a * k + bp, (M2.get([b, bp]) as number) * Math.exp(-0.5 * (H[a][bp] - H[a][b])));
+      Q.setRate(src, a * k + bp, (M2.get([b, bp]) as number) * c[bp] * Math.exp(-0.5 * (H[a][bp] - H[a][b])));
     }
-    // double moves (a≠a' AND b≠b') stay 0 (\eqref{tkfdp-qpair-double}).
+    // double moves (a≠a' AND b≠b') stay 0 (\eqref{eq:tkfdp-qpair-double}).
   }
   Q.setNegativeDiagonal();
   return Q;
@@ -221,11 +248,29 @@ export function pairColumnLogProbPartial(
           const bn = bi && bj ? s % k : (bj ? s : -1);               // j state at node
           const terms: Real[] = [];
           for (let ac = 0; ac < (ci ? k : 1); ac++) {
-            // i factor: matched ⇒ logQ1[an,ac]; inserted ⇒ logπ1[ac]; deleted/absent ⇒ 0.
-            const iF = iMatched ? (logQ1b!.get([an, ac]) as number) : (iInserted ? logPi1[ac] : 0);
             for (let bc = 0; bc < (cj ? k : 1); bc++) {
-              const jF = jMatched ? (logQ2b!.get([bn, bc]) as number) : (jInserted ? logPi2[bc] : 0);
-              terms.push(iF + jF + childVec[ac * cDimJ + bc]);
+              // Per-branch transition+birth factor.  A1 (main.tex \secref{tkfdp}):
+              // a column INSERTED on a branch where its partner is present draws from the
+              // pair stationary's conditional/joint (conditional-Boltzmann insertion), not
+              // the bare per-class equilibrium.  Marginal-consistency makes π1=Σ_b π_J(·,b),
+              // π2=Σ_a π_J(a,·), so log π_J(ac|bc)=logJ−logPi2[bc], log π_J(bc|ac)=logJ−logPi1[ac].
+              let birth: Real;
+              if (ci && cj) {
+                // Both present at child; each is matched or inserted (both-matched is the
+                // coupled branch above), so ≥1 is an insertion joining a present partner.
+                const logJ = logPiPair[ac * k + bc];
+                if (iInserted && jInserted) birth = logJ;                                              // joint birth π_J(ac,bc)
+                else if (iInserted) birth = (logJ - logPi2[bc]) + (logQ2b!.get([bn, bc]) as number);    // i born π_J(ac|bc), j matched
+                else if (jInserted) birth = (logQ1b!.get([an, ac]) as number) + (logJ - logPi1[ac]);    // j born π_J(bc|ac), i matched
+                else birth = (logQ1b!.get([an, ac]) as number) + (logQ2b!.get([bn, bc]) as number);    // both matched (unreachable here)
+              } else if (ci) {
+                birth = iMatched ? (logQ1b!.get([an, ac]) as number) : (iInserted ? logPi1[ac] : 0);   // i alone: matched ⇒ Q1, inserted (no partner) ⇒ bare π1
+              } else if (cj) {
+                birth = jMatched ? (logQ2b!.get([bn, bc]) as number) : (jInserted ? logPi2[bc] : 0);
+              } else {
+                birth = 0;   // neither present at child
+              }
+              terms.push(birth + childVec[ac * cDimJ + bc]);
             }
           }
           contrib[s] = logSumExp(terms);

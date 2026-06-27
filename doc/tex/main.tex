@@ -5992,14 +5992,47 @@ per-class single-site rates of \secref{tkfdp-setup}:
 The off-diagonal terms (\eqref{eq:tkfdp-qpair-double}) vanish because two
 residues cannot change simultaneously in a CTMC.  The Boltzmann-style
 modulation gives the pair CTMC a stationary distribution that
-matches the joint stationary specified in \cite{LargeHolmes2026tkfdp}:
+gives the pair CTMC the joint stationary (the side-potential form of
+\cite{LargeHolmes2026tkfdp}):
 
 \begin{equation}
-\eqm_{ab}^{\classpair} \propto
+\eqm_{ab}^{\classpair} \;=\; \frac{1}{Z_\classpair}\,
 \eqm_a^{(\siteclass_1)} \cdot \eqm_b^{(\siteclass_2)} \cdot
-\exp\bigl( -\pottsmat[a, b] \bigr).
+\exp\bigl( -h^{\classpair}_1(a) - h^{\classpair}_2(b) - \pottsmat[a, b] \bigr),
 \label{eq:tkfdp-pair-stationary}
 \end{equation}
+
+\noindent where the \emph{side potentials} $h^{\classpair}_1, h^{\classpair}_2$
+(real $k$-vectors) are the unique --- up to the gauge $h^{\classpair}_1 \mapsto
+h^{\classpair}_1 + \kappa$, $h^{\classpair}_2 \mapsto h^{\classpair}_2 - \kappa$ ---
+values for which the pair stationary marginalises to the per-class backgrounds:
+
+\begin{equation}
+\sum_b \eqm_{ab}^{\classpair} = \eqm_a^{(\siteclass_1)},
+\qquad
+\sum_a \eqm_{ab}^{\classpair} = \eqm_b^{(\siteclass_2)} .
+\label{eq:tkfdp-pair-marginal-consistency}
+\end{equation}
+
+\noindent Equivalently, $(h^{\classpair}_1, h^{\classpair}_2)$ solve the
+Sinkhorn / iterative-proportional-fitting scaling of the strictly positive kernel
+$\eqm_a^{(\siteclass_1)} \eqm_b^{(\siteclass_2)} e^{-\pottsmat[a,b]}$ onto those
+marginals; existence and uniqueness follow from Sinkhorn's theorem.  The
+marginal-consistency constraint \eqref{eq:tkfdp-pair-marginal-consistency} is
+what makes the cluster substitution process \emph{reversible} under insertion or
+deletion of a coupled column: a column whose partner is absent on a branch then
+evolves under \emph{exactly} its per-class singleton stationary
+$\eqm^{(\siteclass)}$, so deleting it returns the reduced-cluster stationary
+(detailed balance at the indel boundary), and the per-pair likelihood is
+independent of the node chosen to root the pruning.  The coupling $\pottsmat$ is
+unchanged by the scaling --- it cancels in every log-odds-ratio of
+\eqref{eq:tkfdp-pair-stationary} --- so it continues to carry the pair
+correlation while the side potentials adjust only the marginals.  At $\pottsmat
+\equiv 0$ we have $h^{\classpair}_1 = h^{\classpair}_2 = 0$ and the form reduces
+to the independent product.  Without the side potentials (i.e.\ taking
+$h^{\classpair} \equiv 0$ at $\pottsmat \neq 0$) the pair marginal differs from
+$\eqm^{(\siteclass)}$ and the partial-presence likelihood becomes
+root-dependent.
 
 The sign convention is energy-style: $\pottsmat[a, b]$ acts as an
 interaction energy, with \emph{low} (negative) entries
@@ -6042,7 +6075,14 @@ on any branch where a column is inserted or deleted --- present at only one
 endpoint, hence not matched --- the coupling is inactive and the present
 column evolves under its singleton CTMC $\qsingleclass{\siteclass}$ of
 \secref{tkfdp-setup} across that whole branch, exactly as a singleton column
-would.  The pair likelihood is therefore the joint Felsenstein restricted to
+would.  A residue \emph{inserted} into a pair on a branch where its partner is
+present is drawn from the conditional $\eqm_{ab}^{\classpair}(\cdot \mid
+\text{partner})$ of \eqref{eq:tkfdp-pair-stationary} (the conditional-Boltzmann
+inserted-residue rule), not the bare per-class equilibrium; together with the
+marginal-consistency constraint \eqref{eq:tkfdp-pair-marginal-consistency} ---
+under which the partner-absent stationary is exactly $\eqm^{(\siteclass)}$ --- this
+makes the per-pair likelihood reversible and independent of the rooting used to
+peel it.  The pair likelihood is therefore the joint Felsenstein restricted to
 the branches on which both columns are matched, with singleton transitions on
 all other branches of the two columns' (possibly differing) present subtrees.
 Two columns with identical present-node sets are the special case in which

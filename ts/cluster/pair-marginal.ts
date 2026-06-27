@@ -31,7 +31,7 @@
 import { Real, logSumExp } from './../mathutil';
 import { Node } from '../tree';
 import { History } from '../history';
-import { MSAColumn, ColumnResidues } from '../msa';
+import { MSAColumn, ColumnResidues, ColumnNodes } from '../msa';
 import { RateMatrix } from '../submat';
 import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
 import { canonicalizeTree, treeHash, columnPairDataHash, pottsHash } from '../cache/canonical-hash';
@@ -136,7 +136,15 @@ export function pPmarg(
   if (cache) {
     const canon = canonicalizeTree(history.tree, root, history.nodeName?.nodeToName);
     tHash = treeHash(history.tree, history.branchLength, canon);
-    pairHash = columnPairDataHash(ColumnResidues(colI, history.seqs), ColumnResidues(colJ, history.seqs), canon);
+    // The pair Felsenstein depends on each column's FULL present-node set (incl. internal
+    // nodes) via the per-branch matched/inserted/deleted structure, not only its observed
+    // (leaf) residues.  columnPairDataHash hashes residues only, so two pairs with identical
+    // leaf residues but different internal presence would collide → a wrong cached pPmarg
+    // (consistent within a process, but differing across processes → broken reversibility).
+    // Append the canonical present-node signature of each column to make the key lossless.
+    const presKey = (col: MSAColumn): string => [...ColumnNodes(col)].map((n) => canon.get(n) ?? -1).sort((x, y) => x - y).join(',');
+    pairHash = columnPairDataHash(ColumnResidues(colI, history.seqs), ColumnResidues(colJ, history.seqs), canon)
+             + '|P:' + presKey(colI) + '#' + presKey(colJ);
     hHash = pottsHash(H);
   }
 

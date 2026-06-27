@@ -32,8 +32,18 @@ use std::cell::RefCell;
 /// Build the `k²×k²` pair rate matrix `Q_pair` for class-pair `(n₁, n₂)`
 /// from the two per-class single-site rate matrices and the shared
 /// symmetric Potts matrix `H` (`k×k`, row-major).  Only single-coordinate
-/// moves are non-zero; the joint equilibrium is
-/// `π_ab ∝ π_a · π_b · exp(-H[a,b])`, normalised over the `k²` states.
+/// moves are non-zero.
+///
+/// A1 (main.tex `\secref{tkfdp}`, `eq:tkfdp-pair-marginal-consistency`): the
+/// joint equilibrium is the MARGINAL-CONSISTENT
+/// `π_ab ∝ π_a · π_b · exp(-h₁(a) - h₂(b) - H[a,b])`, where the side
+/// potentials `h₁,h₂` (here as the multiplicative scalings `r=e^{-h₁}`,
+/// `c=e^{-h₂}`) are the Sinkhorn/IPF correction that makes the pair stationary
+/// marginalise to the per-class backgrounds `π₁,π₂`.  That marginal-consistency
+/// is what makes the cluster substitution process REVERSIBLE under partial
+/// presence (without it the partial-presence pair likelihood is root-dependent).
+/// At `H ≡ 0`, `r = c = 1` and this reduces exactly to the independent product
+/// `π₁ ⊗ π₂` (no change to the factorable-null path).
 ///
 /// Inputs are flat row-major slices:
 /// - `q1`: `k·k` full rate matrix `M₁` (off-diagonal entries are read).
@@ -58,12 +68,71 @@ pub fn build_pair_rate_matrix(
 
     let k2 = k * k;
 
-    // Joint equilibrium π_ab ∝ π_a π_b exp(-H[a,b]), normalised over k² states.
+    // Sinkhorn/IPF side-potential scalings r=e^{-h₁}, c=e^{-h₂} making the joint
+    // stationary K-kernel marginalise to π₁,π₂.  Kernel K[a,b] = π_a π_b e^{-H[a,b]};
+    // at H≡0, r=c=1 (one pass converges trivially).
+    let mut kern = vec![0.0_f64; k2];
+    for a in 0..k {
+        for b in 0..k {
+            kern[a * k + b] = pi1[a] * pi2[b] * (-h[a * k + b]).exp();
+        }
+    }
+    let mut r = vec![1.0_f64; k];
+    let mut c = vec![1.0_f64; k];
+    for _ in 0..1000 {
+        let mut max_err = 0.0_f64;
+        for a in 0..k {
+            let mut s = 0.0;
+            for b in 0..k {
+                s += kern[a * k + b] * c[b];
+            }
+            let rn = if s > 0.0 { pi1[a] / s } else { 0.0 };
+            max_err = max_err.max((rn - r[a]).abs());
+            r[a] = rn;
+        }
+        for b in 0..k {
+            let mut s = 0.0;
+            for a in 0..k {
+                s += r[a] * kern[a * k + b];
+            }
+            let cn = if s > 0.0 { pi2[b] / s } else { 0.0 };
+            max_err = max_err.max((cn - c[b]).abs());
+            c[b] = cn;
+        }
+        if max_err < 1e-14 {
+            break;
+        }
+    }
+    // Fix the Sinkhorn GAUGE (r→rt, c→c/t leaves the joint invariant but rescales
+    // the per-coordinate flip rates, so it must be pinned or the generator is
+    // ill-defined and not symmetric under column swap).  Normalise so π₁·r and π₂·c
+    // are probabilities — the gauge-invariant convention matching the bare-π
+    // destination used at H≡0.
+    let mut nr = 0.0_f64;
+    let mut nc = 0.0_f64;
+    for a in 0..k {
+        nr += pi1[a] * r[a];
+    }
+    for b in 0..k {
+        nc += pi2[b] * c[b];
+    }
+    if nr > 0.0 {
+        for a in 0..k {
+            r[a] /= nr;
+        }
+    }
+    if nc > 0.0 {
+        for b in 0..k {
+            c[b] /= nc;
+        }
+    }
+
+    // Joint equilibrium π_ab ∝ r[a]·c[b]·K[a,b], normalised over k² states.
     let mut joint_eqm = vec![0.0_f64; k2];
     let mut z = 0.0_f64;
     for a in 0..k {
         for b in 0..k {
-            let p = pi1[a] * pi2[b] * (-h[a * k + b]).exp();
+            let p = r[a] * c[b] * kern[a * k + b];
             joint_eqm[a * k + b] = p;
             z += p;
         }
@@ -80,17 +149,18 @@ pub fn build_pair_rate_matrix(
         for b in 0..k {
             let src = a * k + b;
             let hab = h[a * k + b];
-            // (a,b) → (a',b): M₁[a,a'] · exp(-½(H[a',b] - H[a,b]))
+            // (a,b) → (a',b): M₁[a,a'] · r[a'] · exp(-½(H[a',b] - H[a,b])); M₁ carries
+            // the bare π₁[a'] destination, so multiply by r[a'] for π₁^eff ∝ π₁ e^{-h₁}.
             for ap in 0..k {
                 if ap != a {
-                    let rate = q1[a * k + ap] * (-0.5 * (h[ap * k + b] - hab)).exp();
+                    let rate = q1[a * k + ap] * r[ap] * (-0.5 * (h[ap * k + b] - hab)).exp();
                     q.set_rate(src, ap * k + b, rate);
                 }
             }
-            // (a,b) → (a,b'): M₂[b,b'] · exp(-½(H[a,b'] - H[a,b]))
+            // (a,b) → (a,b'): M₂[b,b'] · c[b'] · exp(-½(H[a,b'] - H[a,b]))
             for bp in 0..k {
                 if bp != b {
-                    let rate = q2[b * k + bp] * (-0.5 * (h[a * k + bp] - hab)).exp();
+                    let rate = q2[b * k + bp] * c[bp] * (-0.5 * (h[a * k + bp] - hab)).exp();
                     q.set_rate(src, a * k + bp, rate);
                 }
             }
