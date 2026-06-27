@@ -86,10 +86,22 @@ function enumeratePartial(colI: MSAColumn, colJ: MSAColumn, H: number[][]): numb
         if (bothMatched) {
           lp += lg(pp, n, c).get([n0 * k + n2, c0 * k + c2]) as number;
         } else {
-          if (n0 >= 0 && c0 >= 0) lp += lg(p1, n, c).get([n0, c0]) as number;       // col0 matched
-          else if (n0 < 0 && c0 >= 0) lp += logP1[c0];                               // col0 inserted
-          if (n2 >= 0 && c2 >= 0) lp += lg(p2, n, c).get([n2, c2]) as number;        // col2 matched
-          else if (n2 < 0 && c2 >= 0) lp += logP2[c2];                               // col2 inserted
+          // A1 (main.tex \secref{tkfdp}): a column inserted on a branch where its partner is
+          // present at the child draws from the joint's conditional (conditional-Boltzmann), not
+          // the bare equilibrium.  pp.logPi is the marginal-consistent joint, so
+          // log π_J(c0|c2)=logJ−logP2[c2] and log π_J(c2|c0)=logJ−logP1[c0].
+          const i0in = c0 >= 0 && n0 < 0, i2in = c2 >= 0 && n2 < 0;
+          if (c0 >= 0 && c2 >= 0) {
+            const logJ = pp.logPi[c0 * k + c2];
+            if (i0in && i2in) lp += logJ;                                                            // both born
+            else if (i0in) lp += (logJ - logP2[c2]) + (lg(p2, n, c).get([n2, c2]) as number);         // col0 born, col2 matched
+            else if (i2in) lp += (lg(p1, n, c).get([n0, c0]) as number) + (logJ - logP1[c0]);         // col2 born, col0 matched
+            else lp += (lg(p1, n, c).get([n0, c0]) as number) + (lg(p2, n, c).get([n2, c2]) as number); // both matched
+          } else if (c0 >= 0) {
+            lp += n0 >= 0 ? (lg(p1, n, c).get([n0, c0]) as number) : logP1[c0];                       // col0 alone: matched / inserted (bare)
+          } else if (c2 >= 0) {
+            lp += n2 >= 0 ? (lg(p2, n, c).get([n2, c2]) as number) : logP2[c2];
+          }
         }
       }
       terms.push(lp);
