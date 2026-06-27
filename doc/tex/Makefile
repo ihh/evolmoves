@@ -19,6 +19,13 @@ open: main.pdf
 main.pdf.open: main.pdf
 	$(OPEN) $<
 
+# Standalone notes with NO bibliography (no biblatex => no .bcf): the generic
+# rule below runs biber, which would fail with "Cannot find '<name>.bcf'".  Give
+# them explicit biber-free rules (an explicit target overrides the pattern rule).
+tkfdp-reversibility-note.pdf: tkfdp-reversibility-note.tex
+	pdflatex $<
+	pdflatex $<
+
 %.pdf: %.tex refs.bib
 	pdflatex $<
 	biber $*
