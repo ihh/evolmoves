@@ -69,8 +69,19 @@ joint multi-component Felsenstein recursion; and (iii) the survival of the
 existing approximate evaluators (Cohn/Girsanov ELBO, complete-data conjugacy,
 Laplace). The results were verified by four independent multi-agent review
 workflows (theory + numerics + adversarial refutation); key numbers are quoted
-inline. We adopt the minimal fix (``A1'') for cap-2 and flag the latent-field
-constructions as the principled route to larger, still-reversible couplings.
+inline. These crystallize two presentations of the model. The \emph{Potts variant} is the
+cap-2 coupling \eqref{eq:base-joint} with the Sinkhorn repair (A1); a direct
+$m$-way potential costs $k^m$ and needs order-$(m-1)$ compensation, so it is
+reversible and tractable only at small cluster sizes. The \emph{dynamic
+latent-field variant} routes coupling through a shared low-dimensional latent
+field rather than a residue-space tensor, so it stays reversible,
+table-independent, and \emph{exactly} Felsenstein-solvable at cost \emph{linear}
+in cluster size for clusters of any size; it optionally carries two independent
+dynamic DP-marginal layers --- a field selector (an evolving coevolutionary
+regime) and a site-class selector (an evolving per-site composition) --- usable
+separately or together, the general variant having both. We adopt A1 for the
+production cap-2 code now and flag the dynamic latent-field variant as the
+principled route to larger, still-reversible couplings.
 \end{abstract}
 
 \tableofcontents
@@ -518,7 +529,10 @@ We want maximal expressiveness of amino-acid interactions subject to three
 constraints: \textbf{reversibility} and \textbf{table-independence} (hard), and
 \textbf{tractability} (a binding practical constraint). The structural results
 above point at latent fields as the way to relax cap-2 while keeping the hard
-constraints. Three concrete directions.
+constraints. We call the resulting model the \emph{dynamic latent-field variant}
+--- in contrast to the \emph{Potts variant} of
+\S\ref{sec:setup}--\S\ref{sec:latent}, coupling is carried by shared latent fields
+rather than a fixed residue-space Potts tensor. Three concrete directions.
 
 \subsection{Indian-Buffet generalization: one latent field per dimension}
 \label{sec:ibp}
@@ -666,6 +680,19 @@ identity slowest) is a \emph{modeling/identifiability} choice --- reversibility
 holds at any rates --- but well-separated timescales aid identifiability and match
 the biology.
 
+The two dynamic DP layers are independent options. A dynamic \emph{field} selector
+alone gives an evolving coevolutionary coupling over background-composed sites; a
+dynamic \emph{site-class} selector alone gives evolving per-site composition with
+no coupling; the \emph{general} dynamic latent-field variant carries both. Either
+way tractability is preserved for clusters of \emph{any} size: because every layer
+couples sites only through a shared low-dimensional latent (never a residue-space
+tensor), the per-node CLV factorizes over sites at each (class, field) value
+(Prop.~\ref{prop:hier-fels}), so the joint multi-component Felsenstein stays linear
+in cluster size with none of the $k^m$ blow-up the Potts variant incurs beyond
+cap-2 (\S\ref{sec:capk}). This is the dynamic counterpart of the cap-2 division of
+labor (Rem.~\ref{rem:a1-keeps}): the site-class DP carries composition, the field
+DP carries correlation --- now both free to evolve along the tree.
+
 \subsection{Survival of the approximate evaluators}
 \label{sec:approx}
 
@@ -737,7 +764,7 @@ recursion and otherwise keep conjugacy/Laplace on the remaining parameters.
     short amendment accompanies this note. The same correction is needed in the
     sister project (its free-sampled-$h$ and released pair-background checkpoints
     are A3-type, hence non-reversible).
-  \item \textbf{Beyond cap-2: latent fields.} The de-Finetti / latent-field
+  \item \textbf{Beyond cap-2: the dynamic latent-field variant.} The de-Finetti / latent-field
     construction (\S\ref{sec:ibp}) is the principled, reversible,
     table-independent route to larger and IBP-style multi-membership couplings;
     the instantly-re-equilibrating selector (\S\ref{sec:reequil}) is an attractive
