@@ -54,7 +54,10 @@ We then establish an \emph{impossibility triangle}: of the three properties
 \{Reversible, table-independent (a site's lone dynamics depend only on its own
 class), free per-pair marginal shift\}, at most two can hold; cap-2 is the
 largest cluster size at which a flat Potts coupling can be made reversible by
-single-site corrections. We characterize a Potts edge as a latent mediator
+single-site corrections --- more generally, order-$r$ compensatory potentials
+reach size $r+1$ (a size-$m$ cluster needs the whole hierarchy up to order
+$m-1$), so the cost of staying direct (potential-based) grows with cluster size.
+We characterize a Potts edge as a latent mediator
 (categorical, of size equal to the nonnegative rank of the coupling; the
 Gaussian copula is a strict monotone subfamily), and show this reparameterization
 re-describes but does not escape the triangle, because the triangle is a
@@ -228,7 +231,7 @@ This collapses the side potentials from free, prior-sampled parameters to a
 reversibility \emph{and} table-independence.
 
 % ============================================================================
-\section{Cap-2 is the maximal reversible cluster size (Q2)}
+\section{Cap-2 is the maximal cluster reversible by \emph{single-site} repair (Q2)}
 \label{sec:capk}
 
 \begin{proposition}[No single-site repair beyond pairs]
@@ -251,7 +254,74 @@ $\neq0$). Cap-2 is special precisely because pair$\to$singleton is a purely
 one-dimensional deviation, $m_1(x_1)\propto\eqm^{(c)}(x_1)B(x_1)$ with
 $B(x_1)=\sum_{x_2}\eqm^{(c')}(x_2)e^{-H(x_1,x_2)}$, which a single field
 $h_a=\log B$ removes exactly. \textbf{Reversibility is therefore an independent
-justification for the cap-2 truncation}, beyond its computational motivation.
+justification for the cap-2 truncation}, beyond its computational motivation ---
+\emph{when single-site potentials are the only repair allowed.} Larger clusters
+remain reachable if one permits higher-order compensation, as follows.
+
+\subsection{The order rule: compensatory potentials of order \texorpdfstring{$m-1$}{m-1}}
+\label{sec:orderrule}
+
+\begin{proposition}[Order rule]
+\label{prop:orderrule}
+Order-$r$ compensatory potentials restore marginal-consistency (hence
+reversibility, \S\ref{sec:revcond}) for clusters up to size $r+1$, and are
+generically necessary beyond it. Equivalently: a size-$m$ cluster carrying a
+\emph{full $m$-way Potts tensor} stays reversible iff it \emph{also} acquires
+compensatory potentials of every order $\le m-1$, fitted (Sinkhorn/IPF-style) so
+that each lower-order marginal equals the corresponding reduced-cluster
+stationary. Single-site repair ($r=1$) thus reaches size $2$ (Sinkhorn,
+\S\ref{sec:sinkhorn}); pair repair ($r=2$) reaches size $3$; and so on.
+\end{proposition}
+
+\begin{proof}[Mechanism]
+Eliminating one site from a size-$m$ cluster whose interaction graph is complete
+leaves an $(m-1)$-clique among the survivors (graph fill-in): the induced
+log-marginal carries an effective interaction of order exactly $m-1$
+(the connected cumulant, scaling as $(\text{coupling})^{m-1}$). A cluster whose
+potentials are capped at order $r$ parameterizes exactly the log-densities of
+interaction order $\le r$, so it can represent that $(m-1)$-site induced marginal
+iff $m-1\le r$. By exponential-family duality, fixing all $\le(m-1)$-subset
+marginals determines a unique max-entropy Gibbs distribution whose sufficient
+statistics are exactly the $\le(m-1)$-subset indicators; the order-$(m-1)$
+IPF/Sinkhorn fit therefore reproduces any \emph{realizable} target lower-marginals
+\emph{exactly}, with the order-$m$ term set to zero, while any cap below $m-1$ is
+missing the required sufficient statistics. Size $3$ is the special case where the
+$m\!\to\!(m-1)$ marginal lands on $2$ sites, whose most general interaction is
+already pairwise.
+\end{proof}
+
+\begin{remark}[Frustration caveat --- orthogonal to the order rule]
+\label{rem:frustration}
+Even at the correct order, the target lower-marginals must be \emph{compatible}:
+in the interior of the marginal polytope, not merely locally (pairwise) consistent.
+For loops these differ --- the anti-correlated binary triangle is perfectly
+locally consistent yet has \emph{no} joint of any order below the cut-polytope
+boundary (numerically: feasible iff the off-diagonal pair mass $\ge 1/6$, i.e.\
+$P(x_i\neq x_j)\le 2/3$). A frustrated coupling is unfixable by potentials of any
+order; one must instead change the targets. This is a property of the prescribed
+marginals, not a failure of the order rule.
+\end{remark}
+
+\noindent\emph{Verification.} The induced log-marginal's top nonzero ANOVA order
+is exactly $m-1$ for $m=3,4,5,6$, with the leading term scaling cubically as
+coupling $\to0$ at $m=4$ (connected-cumulant signature). IPF reaches machine-zero
+full-table residual precisely when the fitted order reaches $m-1$ and only then
+($m=4$: order-2 leaves $10^{-4}$--$4\times10^{-3}$, order-3 exact). Pairwise repair
+succeeds $12/12$ at $m=3$ and fails generically at $m\ge4$; order-$(m-1)$ is exact
+in every cell. The frustration boundary matches the cut-polytope LP to the
+predicted threshold. (Caveat: ``generic'' is exact --- a measure-zero set of
+couplings, and the near-deterministic peaked limit, let pairwise succeed
+accidentally at $m\ge4$ in probability-space metrics, though the log-density it
+must parameterize still carries the high order.)
+
+\paragraph{The latent field buys you out of the hierarchy.} Carrying the full
+order-$(m-1)$ potential hierarchy is the price of a \emph{direct} (potential-based)
+reversible cluster. A latent field (\S\ref{sec:ibp}, \S\ref{sec:dynamicdp}) is the
+same projective family written differently: the latent \emph{is} the global field
+whose marginals are automatically consistent at every order, so one obtains
+arbitrary-size reversibility at the cost of latent dimension/cardinality rather
+than an exploding tensor of compensatory potentials. Order-$(m-1)$ Potts
+compensation and a latent field are two coordinates on one object.
 
 % ============================================================================
 \section{The impossibility triangle}
@@ -510,6 +580,80 @@ broad $f$ is a coarse coevolutionary regime; $L\gtrsim k$ with peaked $f$
 approaches residue-resolution. It trades the smooth coupled-CTMC dynamics (and its
 exact within-branch residue inheritance) for an exact, cheap tree recursion---a
 different, possibly preferable, point on the expressiveness/tractability frontier.
+
+\subsection{Dynamic, nonparametric latent fields and classes}
+\label{sec:dynamicdp}
+
+The latent field of \S\ref{sec:reequil} was a finite categorical CTMC. It can be
+made \emph{nonparametric}, and the modulation can be \emph{layered}, with
+reversibility and tractability intact.
+
+\paragraph{A Dirichlet-process field selector (F81-on-DP).} Let the field
+$\theta(t)$ evolve by F81, $Q(\theta\!\to\!\theta')=\rho\,\eqm_{\theta'}$ for
+$\theta\neq\theta'$, with $\eqm$ the stick-breaking weights of a Dirichlet
+process. This is reversible w.r.t.\ $\eqm$ by inspection ($\eqm_\theta\rho\eqm_{\theta'}$
+is symmetric), conditional on the DP draw; F81's defining feature --- jump to the
+destination type independently of the source --- is exactly \emph{parent-independent
+mutation} (PIM), whose stationary allelic partition in the infinite-alleles model
+is the \emph{Ewens sampling formula} $=$ the DP/CRP (Ewens 1972; Kingman
+1975/1977; Ethier \& Kurtz 1981). It is the continuous-time cousin of the infinite
+HMM / HDP-HMM (Beal, Ghahramani \& Rasmussen 2002; Teh, Jordan, Beal \& Blei
+2006). \emph{Tractability is exact}, not a truncation: a finite tree occupies
+finitely many atoms, and F81 is \emph{strongly lumpable} onto $\{$occupied
+atoms$\}\cup\{$one tail block$\}$ (every tail atom has the same rate into any
+occupied atom, and rate(occupied$\to$tail)$=\rho\,\eqm_{\text{tail}}$), so the
+occupied-atoms-plus-tail field Felsenstein is an exact collapse of the
+infinite-state recursion. The ingredients are standard; the combination
+(F81-on-DP read as a phylogenetic field selector, and the nested hierarchy below)
+is the novel part.
+
+\paragraph{Per-state rate: the reversible form, and its cost.} A na\"ive
+per-state exit-rate multiplier $Q(\theta\!\to\!\theta')=\eta_\theta\,\eqm_{\theta'}$
+is \emph{not} reversible (detailed-balance residual
+$\eqm_\theta\eqm_{\theta'}(\eta_\theta-\eta_{\theta'})$; $\eqm$ stays stationary,
+but the chain is irreversible). The reversible way to vary rate by field-type is a
+\emph{rank-1 symmetric} exchangeability $S_{\theta\theta'}=a_\theta a_{\theta'}$,
+$Q(\theta\!\to\!\theta')=a_\theta a_{\theta'}\eqm_{\theta'}$: the exit rate is
+$\propto a_\theta$ (a genuine per-state multiplier) but jumps land in the
+$a$-\emph{tilted} $\eqm$ ($\propto a_{\theta'}\eqm_{\theta'}$). Since the PIM/Ewens
+identity requires the \emph{source-independent} (bare-$\eqm$) destination, a
+per-state rate \emph{tilts the destination and so departs the exact DP/Ewens
+stationary} unless re-derived under the tilt. The clean dichotomy:
+\emph{constant rate $\Leftrightarrow$ bare-$\eqm$ jump $\Leftrightarrow$ exact
+Ewens marginal; per-state rate $\Leftrightarrow$ tilted jump $\Leftrightarrow$
+non-Ewens marginal.} (Full per-(source,destination) exchangeability is ill-posed on
+the exchangeable-label DP, as one would expect; rank-1 is the clean per-state-only
+reversible slice.)
+
+\paragraph{Carry vs.\ resample under a modulator jump.} When any modulator
+$\theta$ jumps and resets the modulated layer's generator, the modulated state $x$
+is either \emph{carried} (kept) or \emph{resampled}. Detailed balance across the
+jump leaves the residual factor $\eqm(x\mid\theta)$ vs.\ $\eqm(x\mid\theta')$:
+carrying is reversible \emph{iff} the modulator preserves the modulated stationary
+(it changes only \emph{rate}, not \emph{distribution} --- the Tuffley--Steel
+covarion / heterotachy / $\gamma$-rate-switch regime; Tuffley \& Steel 1998).
+If the modulator changes the \emph{equilibrium} (different $\eqm$ per field --- the
+expressive case, switching which residues are favored), carrying breaks detailed
+balance and one \emph{must resample} $x$ from $\eqm(\cdot\mid\theta')$, which is
+reversible unconditionally. This is exactly why \S\ref{sec:reequil}
+\emph{resamples}: the field changes the residue equilibrium, so instant
+re-equilibration is required for reversibility, not merely for tractability.
+
+\paragraph{Dynamic site classes: a nested hierarchy.} The same construction
+layers. A slower per-site reversible DP-CTMC (an \emph{evolving profile} / dynamic
+site-class) sits above the field selector: class $\to$ field $\to$ residue, each an
+F81-on-DP modulating the next --- a multi-level covarion / nested-iHMM. By
+induction the composition is reversible (in the resample-on-equilibrium-change
+regime above), table-independent (each layer reads the layer above, never a
+partner), and de-Finetti-safe under indels (a per-site class trajectory is dropped
+on deletion; the global field is untouched). Tractability nests: with DP-truncation
+to occupied atoms at each level the per-node CLV is a tensor over (occupied
+classes $\times$ occupied fields), polynomial (product of occupied counts $\times$
+tree $\times k^2$), never $k^m$. The natural timescale ranking residue $\gg$ field
+$\gg$ class (point substitution fastest, coevolutionary regime shifts slower, site
+identity slowest) is a \emph{modeling/identifiability} choice --- reversibility
+holds at any rates --- but well-separated timescales aid identifiability and match
+the biology.
 
 \subsection{Survival of the approximate evaluators}
 \label{sec:approx}
