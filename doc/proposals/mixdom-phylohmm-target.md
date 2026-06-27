@@ -29,6 +29,17 @@ column likelihoods stay $O(NL)$** ($U(j,c)$ computed once per (column, class) an
 **cached**; PR §complexity) — the $O(L^2)$ is cheap fragment/TKF arithmetic over
 block-(start,end) pairs, not likelihood evaluation.
 
+The **main MCMC subtlety** (not in the source note, which conditions on a fixed
+alignment): MixDom's per-column forward is **order-sensitive** (it scores one
+indel ordering), whereas EvolMoves' standard target is **order-marginal**
+(`logGapProb` sums orderings). To use it as a target while *sampling* alignments,
+the indel ordering becomes an explicit auxiliary $\psi$ the chain marginalises —
+carried on untouched gap regions, resampled on touched ones, joint MH against the
+MixDom likelihood (§3.3). A **fixed-alignment** MixDom target needs none of this
+(P1); joint alignment sampling does (P2), and it is the real engineering cost.
+(Ancestral presence needs **no Fitch** in EvolMoves — it is read from the sampled
+alignment.)
+
 A **JAX reference implementation already exists** in tkf-mixdom
 (`python/tkfmixdom/jax/tree/partition_recon{,_jax}.py` + tests), so the EvolMoves
 port has a numerical oracle from day one — exactly the TS→(Rust/WGSL) audit
@@ -68,8 +79,12 @@ these **fixed**; sampling them is a later option (§7). Confirm the exact npz pa
 
 ## 2. The $O(L^2)$ Forward (the algorithm to port)
 
-Input: the MSA (fixed), the tree, and a **per-node presence/absence profile
-$A(j)$** from **Fitch parsimony on gaps** (PR §partition-setup). Three nested
+Input: the MSA, the tree, and a **per-node presence/absence profile $A(j)$**.
+partition-recon.tex obtains $A(j)$ by Fitch because it assumes a *leaf-only* MSA;
+in EvolMoves $A(j)$ for **all** nodes — leaves and ancestors — is read straight
+from the **sampled alignment** (`BuildMSA` ranges over every node, `history.ts`),
+so **no Fitch is needed**. The non-obvious consequence concerns the *column
+ordering* of $A$ and is the crux of the integration — see §3.3. Three nested
 pieces:
 
 1. **Cached Felsenstein emissions $U(j,c)$** (PR §complexity, last bullet) — the
@@ -132,17 +147,80 @@ tempering does not apply** to a MixDom chain — the model couples them by
 construction. A `'mixdom'` axis keeps replica exchange usable on a single
 coupling temperature.
 
-### 3.3 Input: Fitch presence already exists (and what it approximates)
+### 3.3 The order-sensitivity mismatch and the $(H,\psi)$ auxiliary (the crux)
 
-$A(j)$ comes from **`fsa/fitch.ts:fitchPresence`** (binary presence/absence
-Fitch — already in the repo). **Modelling note to surface:** MixDom *conditions*
-on a single Fitch ancestral-presence reconstruction rather than **marginalising**
-over ancestral indel histories the way EvolMoves' standard TKF92 gap-probability
-does (`logGapProb` sums over indel orderings). So MixDom's indel scoring is
-**Fitch-conditioned** — a deliberate approximation inherent to the method (PR
-§partition-setup), not a bug, but it means the MixDom indel likelihood is *not*
-the same object as the standard TKF92 one even at $\ndom{=}1$. Flag it in the
-SBC interpretation.
+**No Fitch.** Ancestral presence is part of the *sampled* alignment (`BuildMSA`
+over all nodes), so $A(j)$ is read from the history; partition-recon's Fitch step
+is only there for its leaf-only input.
+
+**The real mismatch is indel *ordering*.** MixDom's block forward (§2) scores
+indels by a left-to-right **product** of per-column TKF transitions over the given
+MSA column order — the probability of *one* ordering (one state path). EvolMoves'
+standard indel target is **order-marginal**: `logGapProb` "sum[s] over all
+possible orderings of indel events" (`hmm.ts:162`), and
+`logIndel = Σ_branches logPairAlignGapProb` depends only on each branch's
+*homology*, invariant to the global arrangement of unaligned residues. So MixDom
+is order-**sensitive** where the standard target is order-**invariant**. (It only
+surfaces here because partition-recon conditions on a *fixed* alignment, whereas
+EvolMoves *samples* alignments and wants a homology-level target.)
+
+**What we want is the order-marginal of MixDom** — $\sum_\psi
+P_{\text{MixDom}}(\text{MSA}[H,\psi]\mid\text{tree})$, the MixDom likelihood of the
+*homology structure* $H$, exactly as standard TKF marginalises ordering. Obtain it
+by making the ordering an explicit auxiliary the chain marginalises:
+
+- **State $(H,\psi)$:** $H$ = homology (which residues align), $\psi$ = the I/D
+  ordering. ($\psi$ is already implicit in EvolMoves' column-ordered MSA — we are
+  just no longer allowed to let it cancel.) Target
+  $\pi(H,\psi)\propto p(H)\,P_{\text{MixDom}}(\text{MSA}[H,\psi])$; **marginal over
+  $\psi$ = the order-marginal homology likelihood.**
+- **$\psi$ decomposes per gap region** (the arrangement of unaligned residues
+  between two consecutive match columns is independent of the others given the
+  match columns). So an alignment move **carries $\psi$ on untouched gap regions**
+  (a deterministic, involutive identity → proposal density 1) and **resamples it
+  only on the touched region** — and the move's own stochastic **traceback already
+  emits that resampled $\psi$ for free** (the proposal is ∝ standard TKF; MH
+  corrects to MixDom).
+- **One joint MH coin** on $(H',\psi')$ against $P_{\text{MixDom}}$; reject reverts
+  both $H$ and $\psi$.
+
+**Two correctness subtleties:**
+
+1. **The Hastings ratio must stop letting the ordering cancel.** EvolMoves'
+   augmented-MH alignment moves were derived for the order-*flat* target, where
+   the ordering terms cancel; under $P_{\text{MixDom}}$ they do not, so the
+   ordering's contribution to $\pi$ must be carried explicitly in the ratio
+   (precisely the explicit-$(H,\psi)$ framing). Reuse the move mechanism, swap the
+   likelihood, **re-account the ratio**.
+2. **The carry across a column-set-changing move must be a clean involution** —
+   the same non-involution trap as `ais-partition-reinstantiation.md` R.3.
+   "Untouched region $g$ in $H$" must map unambiguously to the same region in $H'$
+   so $\psi_g$ carries and carries back identically. AlignSubtree (realign a
+   subtree against a fixed rest) is clean; any move with an ambiguous region
+   boundary re-creates the bias.
+
+**MTM/guided proposals — only where it matters.** A randomly-tracebacked $\psi'$
+can fit $P_{\text{MixDom}}$ poorly (cold-$\psi$ rejection), but **only in mixed
+insertion+deletion (overlapping-indel) regions** — pure-insertion or
+pure-deletion runs have a *forced* ordering ($\psi$ unique ⇒ MixDom = standard, no
+penalty). So **measure overlapping-indel acceptance first**; reach for a $K$-try
+MTM over tracebacks (the `reattachMtm` pattern) or a cheaper MixDom-*guided*
+traceback only if it is actually poor — likely a minority of regions.
+
+**Cost caveat the carry does *not* fix.** Carrying unchanged $\psi$ saves
+*proposal* work and is required for DB, but the acceptance ratio still needs
+$P_{\text{MixDom}}$ — a **global $O(L^2)$ forward every move** (the partition DP
+couples columns). The cached $U$ (§3.4) keeps the *Felsenstein* part at $O(NL)$;
+the DP arithmetic re-runs. Check whether the forward admits an **incremental
+update** over the changed column span before assuming locality buys the DP too.
+
+### 3.3a Dedicated ordering move
+
+Alignment moves only re-shuffle $\psi$ inside the region they realign. For
+ergodicity / mixing over orderings everywhere, add a small **ordering-resample
+move**: fixed $H$, pick one gap region, resample its I/D arrangement (local
+traceback), accept by MH against $P_{\text{MixDom}}$. Cheap on the proposal side;
+shares the same $O(L^2)$ forward floor for acceptance.
 
 ### 3.4 Caching: reuse F5.10 for $U(j,c)$
 
@@ -172,7 +250,9 @@ shapes table in `CLAUDE.md` style), with the cached $U$ feeding it.
 |---|---|
 | Felsenstein column likelihood $U(j,c)$ (+ mixture over classes) | **EXISTS** — `felsenstein.ts`, `felsenstein-paired.ts`, F5.10 column cache |
 | Per-class substitution models $(\exch^{(c)},\eqm^{(c)})$ | **EXISTS** — `submat.ts` dense/blocky + C-series loaders |
-| Fitch presence $A(j)$ | **EXISTS** — `fsa/fitch.ts:fitchPresence` |
+| Presence profile $A(j)$ (all nodes) | **EXISTS** — read from the sampled alignment (`BuildMSA`); **no Fitch needed** (§3.3) |
+| Stochastic traceback (emits the per-region $\psi$ proposal) | **EXISTS** — the pair-HMM forward/traceback the alignment moves already use |
+| **$(H,\psi)$ ordering auxiliary**: carry/resample + re-accounted Hastings ratio + dedicated ordering move | **NEW** — §3.3 / §3.3a; the core MCMC change (reuses traceback for the resample) |
 | TKF91/TKF92 branch transition matrices $B_\tkf$ | **EXISTS** — `tkf.ts` |
 | Factor-override term, dual-factor ownership + validation | **EXISTS** — `factorOverrideTerm`, `validateLikelihoodOverrideOwnership` |
 | **The $O(L^2)$ partition Forward** (inter-block + intra-block frag) | **NEW** — the core port (PR eqs forward-compact / block-likelihood / intra-forward) |
@@ -187,9 +267,13 @@ shapes table in `CLAUDE.md` style), with the cached $U$ feeding it.
 
 1. **Non-separable tempering (§3.2)** — the binding integration constraint; pick
    the single-axis convention up front.
-2. **Fitch-conditioning vs marginalisation (§3.3)** — MixDom is a *different*
-   indel likelihood, not a refinement of TKF92; set expectations for any
-   head-to-head with the standard target.
+2. **Indel-ordering auxiliary (§3.3) — the crux.** MixDom is order-*sensitive*;
+   the standard target is order-*marginal*. To recover the homology-level
+   (order-marginal) MixDom likelihood: make the ordering an explicit auxiliary
+   $\psi$ (carry on untouched gap regions, resample on the touched one, joint MH),
+   **re-account the augmented-MH ratio so the ordering no longer cancels**, and
+   keep the carry involutive across column-set changes. MTM/guided proposals only
+   for mixed-I/D regions. This is the main MCMC engineering, not a footnote.
 3. **Mutual exclusivity** — owns both factors ⇒ cannot compose with TKF-DP or
    MixFrag (enforced); a run is *either* MixDom *or* {TKF-DP/MixFrag/standard}.
 4. **$O(L^2)$ wall-clock at scale** — fine for Pfam-domain $L$; for large $L$
@@ -214,18 +298,28 @@ shapes table in `CLAUDE.md` style), with the cached $U$ feeding it.
   $O(L^2)$ Forward; match `partition_recon.py` to f64 on shared fixtures
   (d3f1, small trees/MSAs). Pure function of (history, params) — no runner wiring,
   zero risk.
-- **P1 — `factorOverrideTerm` wiring (≈1 wk).** Register MixDom owning both
-  factors with the single-axis tempering convention (§3.2); the d3f1 loader;
-  F5.10 caching of $U$. Gate: with $\ndom{=}1$, a sanity check vs a hand-rolled
-  single-domain forward; SBC on **MixDom-simulated** data (PR §mixdom-simulation
-  gives the generative recipe → reuse the simulator pattern) to confirm the
-  target is self-consistent.
-- **P2 — posteriors + acceleration (deferred).** Backward + per-column domain/
+- **P1 — `factorOverrideTerm` wiring, FIXED alignment (≈1 wk).** Register MixDom
+  owning both factors with the single-axis tempering convention (§3.2); the d3f1
+  loader; F5.10 caching of $U$. At a **fixed alignment** $\psi$ is fixed, so the
+  target is a pure eval with **no ordering machinery** — exact immediately. Gate:
+  $\ndom{=}1$ sanity check vs a hand-rolled single-domain forward; SBC on
+  **MixDom-simulated** data (PR §mixdom-simulation) over branch-length/parameter
+  moves only, to validate the target eval.
+- **P2 — the $(H,\psi)$ ordering auxiliary for joint alignment sampling (≈2–3 wk;
+  the main MCMC work, §3.3).** Carry/resample $\psi$ per gap region; re-account
+  the augmented-MH Hastings ratio so the ordering no longer cancels; enforce the
+  involutive carry across column-set changes; add the dedicated ordering move
+  (§3.3a); MTM/guided proposals only if mixed-I/D acceptance measures poor. Gate:
+  SBC with alignment moves **on**; confirm the marginal over $\psi$ recovers the
+  order-marginal homology target.
+- **P3 — posteriors + acceleration (deferred).** Backward + per-column domain/
   class/root posteriors (ancestral recon, SBC scalars); Rust/WASM then WGSL port
   of the 1-D Forward; `d3f1c{3,10}` site-class variants.
 
-**To a usable single-chain MixDom target (P0–P1): ~3 person-weeks**, behind the
-JAX oracle the whole way.
+**Fixed-alignment MixDom target (P0–P1): ~3 person-weeks.** Joint
+alignment+target sampling (P0–P2): **~5–6 weeks** — the ordering auxiliary (P2)
+is the real cost, and the same fixed-alignment-first sequencing the f25b TKF-DP
+plan uses. Behind the JAX oracle the whole way.
 
 ---
 
@@ -237,9 +331,10 @@ JAX oracle the whole way.
    them fixed as a model-comparison target?
 3. **Which d3f1 variant** — plain d3f1 (no site classes) for v1, or jump to
    d3f1c3? (Recommend plain d3f1 first — smallest DP, exact reduction check.)
-4. **Alignment-move interaction** — every alignment/topology move changes $A(j)$
-   and busts the $O(NL)$ $U$-cache for affected columns; confirm the incremental
-   re-Fitch + partial $U$-recompute is cheap enough per move (same locality the
-   standard target enjoys).
+4. **Alignment-move interaction (now §3.3)** — every alignment/topology move
+   changes $A$, resamples $\psi$ on the touched gap region, and busts the
+   $U$-cache for affected columns. Acceptance still pays a **global $O(L^2)$
+   forward**; confirm the partial $U$-recompute + (ideally) an incremental forward
+   over the changed span is cheap enough per move.
 5. **Scope of the top-level relaxation** — is $n_\mathrm{top,indel}{=}0$ adequate
    for the intended use, or is the $O(R)$ single-event relaxation wanted later?
