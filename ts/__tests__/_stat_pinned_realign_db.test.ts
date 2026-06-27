@@ -7,11 +7,15 @@
  * pattern), which checks the TARGET law (not just reversibility) and cancels Z.
  *
  * Why the reference is exact + trusted: S-1 holds the partition fixed and never moves the coupled
- * PINS, so their coupling factor `pPmarg(pins)` is CONSTANT across every state the chain reaches —
- * hence π*(h) ∝ plain-TKF92(h) on the reachable set, and we score Δlogπ with the trusted
- * `makeTKFLogLikelihood`.  A pass therefore PROVES S-1 reproduces the plain-TKF92 span posterior;
- * any bug in the new pieces (the −log(nSpans) env-Hastings, the relabel-not-reseat repair, the
- * decoupled-factor strip) would bias the ratios and a top-state CI would exclude 0.
+ * PINS, so their coupling factor `pPmarg(pins)` and the Potts prior are CONSTANT across every state the
+ * chain reaches and cancel in ratios.  The CRP partition prior `crpCap2LogDensity(M)` does NOT cancel,
+ * though: it depends on the column count M, and a span realign changes M (a slid/extra indel adds a
+ * singleton column).  So the exact span target is `π*(h) ∝ plain-TKF92(h) + crpCap2LogDensity(M)` —
+ * scored with the trusted `makeTKFLogLikelihood` plus the closed-form CRP density.  (Referencing
+ * plain-TKF92 ALONE spuriously flagged the different-M states; the CRP-over-columns tilt is intended
+ * joint-model behaviour, confirmed 2026-06-27.)  A pass therefore PROVES S-1 reproduces this span
+ * posterior; any bug in the new pieces (the −log(nSpans) env-Hastings, the relabel-not-reseat repair,
+ * the decoupled-factor strip) would bias the ratios and a top-state CI would exclude 0.
  *
  * Fixture: 3 gap-free identical-length leaves ⇒ every column is a MATCH on every branch.  Pin the
  * first and last columns as the coupled pair; the two uncoupled match columns between them are the
@@ -28,6 +32,7 @@ import { MoveType } from '../mcmc-runner';
 import { makeTKFLogLikelihood } from '../mcmc';
 import { parseBranch } from '../tree';
 import { buildClusterContext, pairClusterId } from '../cluster/cluster-likelihood';
+import { crpCap2LogDensity } from '../cluster/cap2-crp';
 import { seededRNG } from '../rng';
 
 const bin: Alphabet = ['0', '1'];
@@ -98,7 +103,15 @@ describe('pinned-pair realign detailed balance (visit-ratio vs exact target)', (
     const cid = pairClusterId(k0, k3);
     extra.set('column.partition', { kind: 'StringMap', value: new Map([[k0, cid], [k3, cid]]) });
 
-    const targetLogLik = await makeTKFLogLikelihood(base);   // plain-TKF92 = exact ratio target (pins cancel)
+    // Exact ratio target = plain-TKF92 + CRP partition prior.  The coupling factor pPmarg(pins) and the
+    // Potts prior ARE constant on the reachable set (the pins never move, H is fixed), so they cancel in
+    // ratios — but the CRP density crpCap2LogDensity(M) does NOT: it varies with the column count M, and
+    // a span realign changes M (a slid/extra indel adds a singleton column).  Omitting it (referencing
+    // plain-TKF92 alone) spuriously flags the different-M states as DB violations; including it makes the
+    // chain's true (CRP-over-columns-tilted) span posterior the reference.  ALPHAZ = the term's alphaZ.
+    const ALPHAZ = 1.4;
+    const targetLogLik = await makeTKFLogLikelihood(base);
+    const crpRef = (h: History): number => { const M = buildClusterContext(h).msa.length; return crpCap2LogDensity({ S: M - 2, P: 1, M, K: M - 1 }, ALPHAZ); };
     const visits = new Map<string, number>();
     const logPi = new Map<string, number>();
     const traj: string[] = [];
@@ -111,7 +124,7 @@ describe('pinned-pair realign detailed balance (visit-ratio vs exact target)', (
       const key = historyKey(h);
       visits.set(key, (visits.get(key) ?? 0) + 1);
       traj.push(key);
-      if (!logPi.has(key)) { logPi.set(key, NaN); scorePending.push(targetLogLik(h).then((lp: number) => { logPi.set(key, lp); })); }
+      if (!logPi.has(key)) { const c = crpRef(h); logPi.set(key, NaN); scorePending.push(targetLogLik(h).then((lp: number) => { logPi.set(key, lp + c); })); }
     };
 
     const config: MCMCConfig = {
