@@ -668,6 +668,28 @@ export async function logAlignNodesProb(
   const seqm = logHistoryRootPSWM(history_m, m, params.sub);
   const seqx = logHistoryRootPSWM(history_x, x, params.sub);
   const jointHMM = new TKF92JointPairHMM(params, l_mx);
+  // Envelope-membership guard.  The spec (\secref{fwdtrace} / main.tex L1775-1777)
+  // requires the scored density to be 0 for "a path the sampler cannot produce" —
+  // i.e. a path that leaves the envelope $V$.  This algorithm is written as the bare
+  // $\pathprob/\forwardlikelihood$ (\alignnodesprob, L2955-2957), which silently
+  // ASSUMES $\statepath \in V$; for a matched-reverse path that exits a *confining*
+  // envelope (local env-coords OR finite band) it instead returns weight > Z_box (a
+  // positive, over-stated log-density — probability > 1), breaking detailed balance.
+  // Returning $-\infty$ (density 0) makes the whole-matrix scorer meet the spec and
+  // match the linear-space cut-replay (L1770-1788), which yields 0 naturally on a
+  // zero-mass cell.  No-op for the full envelope (every path is in-box), so every
+  // realign move that routes its reverse density through this function is covered.
+  if (envcoords !== null || K !== Infinity) {
+    const Venv = MakeEnvelope(seqm.length, seqx.length, jointHMM, guidepair, K, envcoords);
+    let gx = 0, gy = 0;
+    for (const st of phi_mx) {
+      if (st === SmideStateIndex.SmideStateM) { gx++; gy++; }
+      else if (st === SmideStateIndex.SmideStateI) { gy++; }
+      else if (st === SmideStateIndex.SmideStateD) { gx++; }
+      else continue;  // S / E sentinels carry no cell
+      if (!Venv.visits(gx, gy, st)) return -Infinity;
+    }
+  }
   // scalarOnly: this function reads ONLY getLogF(Lx,Ly,E) (the normaliser),
   // never an interior cell or a traceback — so the WGSL path can skip the
   // multi-MB full-matrix readback and fetch just the 3-float final cell.
