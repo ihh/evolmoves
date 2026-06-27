@@ -38,13 +38,13 @@ import {
   buildClusterContext, partitionSummaryFromSlot, clusterAwareSubstitutionLogL,
   clusterFactorDecomposition, pottsToSlot, slotToPotts,
 } from './cluster-likelihood';
-import { reassignColumnsOperator, repairBookkeeping } from './reassign';
+import { reassignColumnsOperator, repairBookkeeping, REASSIGN_SLOT } from './reassign';
 import { pottsSlideOperator, alphaZSliceOperator } from './cluster-moves';
 import { BoundedPairLikelihoodCache } from './pair-marginal';
-import { selectPinnedRealignSpan, nSpansForBranch } from './pinned-realign';
+import { selectPinnedRealignSpan, nSpansForRegion, relabelCoupledPartitionByDelta } from './pinned-realign';
 import { logGammaPdf } from '../substmodels/block-gibbs';
 import { Node } from '../tree';
-import { EnvelopeCoordinates } from '../history';
+import { EnvelopeCoordinates, BuildMSA } from '../history';
 import { MSA } from '../msa';
 
 /** Default live-entry ceiling of the per-class-pair pPmarg memo cache (DP-1) — ~301 B/entry,
@@ -173,12 +173,17 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
   // `logEnvCoordsProposalProb` recomputes the uniform −log(nSpans).  Pins preserved + partition
   // (hence nSpans) invariant ⇒ the env-proposal Hastings AlignSubtree folds cancels EXACTLY.
   const pinnedRealignHook: LogTargetTerm['proposeRealignAnchors'] = (state, region, rng) => {
-    if (region.size !== 2) return null;                         // S-1 = single branch only
-    const [u, v] = [...region] as [Node, Node];
+    if (region.size < 2) return null;                           // need ≥1 branch to realign
     const partition = readPartition(state.extra);
     const ctx0 = buildClusterContext(state.history);            // current MSA
-    const sel = selectPinnedRealignSpan(ctx0, partition, u, v, rng);
-    if (!sel) return null;                                      // no realignable span on (u,v)
+    // The realigned region is a single branch ({u,v}, alignBranch), a 3-star ({m,a,b,c},
+    // alignNode), or a whole subtree (alignSubtree).  A pin is a coupled column present at
+    // EVERY region node (so it anchors every pairwise alignment the realign touches) — see
+    // `pinnedRealignSpans`.  The span between two adjacent pins is singleton-only, so the
+    // realign maps singletons to singletons and the cap-2 partition is invariant regardless
+    // of how many branches the region spans.
+    const sel = selectPinnedRealignSpan(ctx0, partition, region, rng);
+    if (!sel) return null;                                      // no realignable span on this region
     const keyL = ctx0.colHash.get(sel.anchors[0])!;
     const keyR = ctx0.colHash.get(sel.anchors[1])!;
     return {
@@ -189,9 +194,27 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
         return [cL, cR];
       },
       logEnvCoordsProposalProb: (msa: MSA, _nodeset: Set<Node>, _envCoords: EnvelopeCoordinates): Real => {
+        // Re-key the partition from the ORIGINAL MSA onto `msa` by the realign's per-node length
+        // delta (the right pin `sel.anchors[1]` is the shift boundary), so a coupled column whose
+        // seqpos-hash shifted under a length-changing realign (alignNode/alignSubtree) is still
+        // recognised as a pin.  Identity for the current MSA (δ≡0) and for single-branch alignBranch
+        // (no node length changes); only a length-changing proposed MSA is re-keyed.  Without this
+        // the right pin's shifted hash reads as un-coupled ⇒ 0 spans ⇒ −∞ ⇒ the move's H-R is NaN.
+        const relabeled = relabelCoupledPartitionByDelta(ctx0, msa, partition, sel.anchors[1]);
         const c = buildClusterContext(state.history, msa);
-        const n = nSpansForBranch(c, partition, u, v);
+        const n = nSpansForRegion(c, relabeled, region);
         return n > 0 ? -Math.log(n) : -Infinity;                // uniform over spans; 0 spans ⇒ unreachable
+      },
+      // Accept-time partner of the env-density re-key: carry the cap-2 pairing onto the accepted
+      // (post-realign) history's columns by the SAME per-node Δlength shift, instead of letting the
+      // hash-based `reassignBookkeeping` drop the pin when its seqpos-hash moved.  The realign is
+      // partition-PRESERVING, so nothing is pending for the reassign sweep (empty `REASSIGN_SLOT`).
+      relabelPartition: (proposedHistory): Map<string, StateSlot> => {
+        const newPartition = relabelCoupledPartitionByDelta(ctx0, BuildMSA(proposedHistory), partition, sel.anchors[1]);
+        const patch = new Map<string, StateSlot>();
+        patch.set('column.partition', { kind: 'StringMap', value: newPartition });
+        patch.set(REASSIGN_SLOT, { kind: 'StringMap', value: new Map<string, string>() });
+        return patch;
       },
     };
   };
