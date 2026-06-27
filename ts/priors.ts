@@ -490,6 +490,13 @@ export interface LogTargetTerm {
     ): {
         proposeEnvCoords: (rng: RandomNumberGenerator, msa: MSA, nodeset: Set<Node>) => EnvelopeCoordinates;
         logEnvCoordsProposalProb: (msa: MSA, nodeset: Set<Node>, envCoords: EnvelopeCoordinates) => Real;
+        /** F2.5b: re-key the cap-2 partition onto the PROPOSED (post-realign) history's columns,
+         *  carrying the pinned pair across a LENGTH-CHANGING realign (alignNode / alignSubtree)
+         *  whose Δlength shifts the right pin's seqpos-hash (a single-branch alignBranch never
+         *  changes a node length ⇒ identity).  `acceptAlignProposal` applies this state-slot patch
+         *  OVER the column-preserving repair, so the accepted partition stays valid (the naive
+         *  re-hash `reassignBookkeeping` would drop the pairing).  Absent ⇒ no override. */
+        relabelPartition?: (proposedHistory: History) => Map<string, StateSlot>;
     } | null;
 
     /** F5.5 framework extension G (topology-validity hook): optional

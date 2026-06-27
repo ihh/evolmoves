@@ -1391,6 +1391,9 @@ interface RepairAccept {
 type RealignEnvProposers = {
     proposeEnvCoords: (rng: RandomNumberGenerator, msa: MSA, nodeset: Set<Node>) => EnvelopeCoordinates;
     logEnvCoordsProposalProb: (msa: MSA, nodeset: Set<Node>, envCoords: EnvelopeCoordinates) => Real;
+    /** F2.5b: re-key the cap-2 partition onto the accepted (post-realign) history, carrying the
+     *  pinned pair across a length-changing realign (see `LogTargetTerm.proposeRealignAnchors`). */
+    relabelPartition?: (proposedHistory: History) => Map<string, StateSlot>;
 };
 
 /** Shared M-H accept for an AlignSubtree-family proposal.  Without `repair` it is the
@@ -1411,11 +1414,20 @@ function acceptAlignProposal(
     /** DP-6a: the node set the move realigned (the region 𝒲).  Forwarded to the
      *  `onHistoryProposed` repair so it re-seats every in-region column's key. */
     realignedRegion?: Set<Node>,
+    /** F2.5b pinned realign: re-key the cap-2 partition onto the accepted history by the realign's
+     *  per-node Δlength (carries the pin across a length-changing realign).  When present its patch
+     *  OVERRIDES the column-preserving repair's partition slot (the naive re-hash would drop the
+     *  pin); `logHR` is unaffected (the relabel is `0`).  Cannot fire alongside a re-seat region. */
+    pinnedRelabel?: (proposedHistory: History) => Map<string, StateSlot>,
 ): MoveOutcome {
     let patchedExtra = currentExtra, hookLogHR = 0;
     if (repair) {
         const hook = applyHistoryProposedHooks(repair.terms, { history, extra: currentExtra }, proposed, rng, realignedRegion);
         patchedExtra = hook.extra; hookLogHR = hook.logHR;
+        if (pinnedRelabel) {
+            patchedExtra = new Map(patchedExtra);
+            for (const [k, v] of pinnedRelabel(proposed)) patchedExtra.set(k, v);
+        }
     }
     const priorDelta = repair
         ? repair.sumPrior({ history: proposed, extra: patchedExtra }) - repair.sumPrior({ history, extra: currentExtra })
@@ -1553,7 +1565,7 @@ async function proposeAlignSubtree(
     // a PINNED realign (`envProposers` present) preserved the partition, so the repair must
     // RELABEL (not re-seat) — pass `undefined` so `repairBookkeeping` does the key-preserving
     // relabel (logHR 0) instead of drawing fresh CRP seatings that would change the partition.
-    return acceptAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra, repair, envProposers ? undefined : nodes);
+    return acceptAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra, repair, envProposers ? undefined : nodes, envProposers?.relabelPartition);
 }
 
 /** Single-branch alignment Gibbs resample (Holmes-Bruno 2001).  Picks a
@@ -1613,6 +1625,11 @@ async function tryAlignNode(
     targetConfig?: TargetConfig,
     /** DP-6 column-changing repair (absent ⇒ no repair, bit-identical pre-DP-6). */
     repair?: RepairAccept,
+    /** F2.5b pinned realign: the term that pins the realign envelope (its
+     *  {@link LogTargetTerm.proposeRealignAnchors}).  When present, the 3-star realign is
+     *  confined to a PARTITION-PRESERVING span (the {m,a,b,c} region must have a coupled
+     *  match-pin pair); if not, the move is a NO-OP.  Absent ⇒ ordinary full 3-star. */
+    anchorTerm?: LogTargetTerm,
 ): Promise<MoveOutcome> {
     const internal: Node[] = [];
     for (const n of GetTreeNodes(history.tree)) {
@@ -1627,8 +1644,18 @@ async function tryAlignNode(
     }
     if (nb.length !== 3) return { h_prime: history, accepted: false };
     const [a, b, c] = nb;
+    const region = new Set([m, a, b, c]);
+    let envProposers: RealignEnvProposers | undefined;
+    if (anchorTerm?.proposeRealignAnchors) {
+        // Draw the pinned span over the WHOLE 3-star region (a pin is a coupled column present
+        // at all of m,a,b,c).  null ⇒ no realignable span here ⇒ no-op (a full-envelope realign
+        // would move a coupled column).
+        const ep = anchorTerm.proposeRealignAnchors({ history, extra: currentExtra }, region, rng);
+        if (!ep) return { h_prime: history, accepted: false };
+        envProposers = ep;
+    }
     return proposeAlignSubtree(
-        rng, new Set([m, a, b, c]), a, [b, c], history, params, bandWidth, priorLogProb, currentExtra, maxProposalSeqLen, targetConfig, repair,
+        rng, region, a, [b, c], history, params, bandWidth, priorLogProb, currentExtra, maxProposalSeqLen, targetConfig, repair, envProposers,
     );
 }
 
@@ -2836,7 +2863,7 @@ export async function runMCMC(
             );
         } else if (moveType === 'alignNode') {
             outcome = await tryAlignNode(
-                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, bindExtra(stripFactorOverrides(targetConfig, repairFactorKeys), currentExtra), repairAccept,
+                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra, proposalSeqCap, bindExtra(stripFactorOverrides(targetConfig, repairFactorKeys), currentExtra), repairAccept, anchorTerm,
             );
         } else if (moveType === 'alignBranchFull') {
             // Unbanded (full-envelope) Holmes-Bruno: forces Infinity regardless of
