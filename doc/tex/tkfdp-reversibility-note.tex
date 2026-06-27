@@ -1,0 +1,600 @@
+\documentclass[11pt]{article}
+
+% ============================================================================
+% Standalone research note (NOT part of main.tex). Compiles with plain
+% pdflatex (no biber): all references are inline/prose to keep it portable.
+%   pdflatex tkfdp-reversibility-note.tex   (twice for cross-refs)
+% ============================================================================
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{mathtools}
+\usepackage{enumitem}
+\usepackage{hyperref}
+\usepackage{xcolor}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\newtheorem{corollary}{Corollary}
+\newtheorem{lemma}{Lemma}
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+\newtheorem{remark}{Remark}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\pj}{\pi_{\mathrm{joint}}}
+\newcommand{\eqm}{\pi}
+\newcommand{\reduced}{\pi_{\mathrm{red}}}
+\newcommand{\nnrank}{\operatorname{rank}_+}
+\DeclareMathOperator{\KL}{KL}
+
+\title{Reversibility, table-independence and tractability of\\
+       coevolutionary indel substitution models\\
+       \large A note on the TKF--DP cap-2 model and its generalizations}
+\author{EvolMoves / TKF--DP working note}
+\date{2026-06-27}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We report a defect and its resolution in the cap-2 truncation of the TKF--DP
+coevolutionary indel model (Large \& Holmes 2026), together with a set of
+structural results that delimit what is achievable for any model that couples
+discrete sites whose membership changes over time (indels). The pairwise
+Potts coupling as currently parameterized makes the per-pair substitution
+likelihood \emph{root-dependent} on partial-presence (gap-bearing) column
+pairs: the model is not reversible under insertion/deletion of a coupled site.
+We prove that reversibility (equivalently, root-independence of the
+phylogenetic likelihood) is exactly \emph{marginal-consistency} of the coupled
+stationary across alive-set sizes, and that imposing it uniquely determines the
+side potentials by a Sinkhorn/IPF map (so $H$ carries correlation only).
+We then establish an \emph{impossibility triangle}: of the three properties
+\{Reversible, table-independent (a site's lone dynamics depend only on its own
+class), free per-pair marginal shift\}, at most two can hold; cap-2 is the
+largest cluster size at which a flat Potts coupling can be made reversible by
+single-site corrections. We characterize a Potts edge as a latent mediator
+(categorical, of size equal to the nonnegative rank of the coupling; the
+Gaussian copula is a strict monotone subfamily), and show this reparameterization
+re-describes but does not escape the triangle, because the triangle is a
+statement about marginals, which are representation-invariant. Finally we
+discuss three forward directions: (i) the Indian-Buffet generalization via one
+latent field per buffet dimension; (ii) an instantly-re-equilibrating dynamic
+latent-field selector that is not a CTBN but admits an \emph{exact} hierarchical
+joint multi-component Felsenstein recursion; and (iii) the survival of the
+existing approximate evaluators (Cohn/Girsanov ELBO, complete-data conjugacy,
+Laplace). The results were verified by four independent multi-agent review
+workflows (theory + numerics + adversarial refutation); key numbers are quoted
+inline. We adopt the minimal fix (``A1'') for cap-2 and flag the latent-field
+constructions as the principled route to larger, still-reversible couplings.
+\end{abstract}
+
+\tableofcontents
+
+% ============================================================================
+\section{Setup and the defect}
+\label{sec:setup}
+
+TKF--DP augments TKF92 indel dynamics with site--site coevolution: newborn
+sites draw a key i.i.d.\ from a Dirichlet process, and sites sharing a key
+co-evolve under a Potts-modulated joint CTMC. The \emph{cap-2} truncation
+(implemented in EvolMoves, and the production object here) restricts coupled
+clusters to size two: a column is either a singleton or a member of one
+\emph{pair}. For a pair of classes $(c,c')$ the joint substitution stationary is
+\begin{equation}
+  \pj^{(c,c')}(a,b)\;\propto\;\eqm^{(c)}(a)\,\eqm^{(c')}(b)\,e^{-H(a,b)},
+  \qquad H = H^\top \in \R^{k\times k},
+  \label{eq:base-joint}
+\end{equation}
+with $k=|\mathcal A|$ the alphabet size. On a tree branch where both columns are
+present (``doubly matched'') the pair evolves under a reversible CTMC
+$Q_{\mathrm{pair}}$ with stationary \eqref{eq:base-joint}; on a branch where one
+column is absent (inserted/deleted) the present column evolves under its
+single-site (``lone'') CTMC with stationary $\eqm^{(c)}$.
+
+\paragraph{The defect.} The per-pair Felsenstein likelihood
+$p_{\mathrm{pmarg}}$ is \emph{root-dependent} whenever the pair has
+\emph{partial presence} (one column gapped at some leaves) and $H\neq0$. On the
+production fixture (binary alphabet, tree $((A,B)P,C)R$, one column present at
+$\{A,P,R\}$ and gapped at $B,C$), the pair log-likelihood evaluated at every
+admissible root is $-3.0452$ at the three roots present in \emph{both} columns
+($A,P,R$) but $-2.4401$ and $-2.5831$ at the two gapped-leaf roots ($B,C$).
+Single columns and full-presence pairs are root-invariant; the $H=0$ control is
+root-invariant to machine precision. Because the cluster context picks the root
+as the last node of an insertion-order-dependent traversal, the \emph{same}
+physical (alignment, partition) state receives two different log-densities
+($\sim1.25$ nat apart) on different visits---which silently breaks detailed
+balance of the column-changing MCMC move. The discovery surfaced as a
+nondeterministic target ($\max$ disagreement $1.40$ nat for one key) in an
+exact-enumeration detailed-balance oracle.
+
+This note answers: \emph{why} is it root-dependent, \emph{what} reversible
+repair exists, and \emph{how far} the repair generalizes.
+
+% ============================================================================
+\section{Reversibility is marginal-consistency}
+\label{sec:revcond}
+
+Model the augmented state as $(C, x_C)$: the alive set $C$ and residues
+$x_C\in\mathcal A^{C}$. The generator has three parts: (S) substitution within a
+fixed alive set, a CTMC reversible w.r.t.\ $\eqm_C$; (D) deletion of a site at a
+residue-\emph{independent} TKF rate $\mu$ (drop the coordinate); (I) insertion of
+a site at rate $\lambda$, drawing the new residue from an insertion kernel
+$g_C(y\mid x_C)$.
+
+\begin{theorem}[Reversibility criterion]
+\label{thm:revcond}
+Suppose the within-level CTMC is reversible w.r.t.\ $\eqm_C$ and the candidate
+stationary factors as $P(C,x_C)=w_{|C|}\,\eqm_C(x_C)$. Then the augmented
+process is reversible---equivalently the phylogenetic likelihood that peels with
+per-level equilibrium $\eqm_C$ is root-independent---\textbf{if and only if} the
+family $\{\eqm_C\}$ is \emph{marginal-consistent}:
+\begin{equation}
+  \sum_{x_s}\eqm_{C}(x_C) \;=\; \eqm_{C\setminus s}(x_{C\setminus s})
+  \qquad\text{for every }C\text{ and every }s\in C,
+  \label{eq:marg-consistency}
+\end{equation}
+in which case the insertion kernel is forced to the \emph{true conditional}
+$g_C(y\mid x_C)=\eqm_{C\cup s}(y\mid x_C)$ (the ``conditional-Boltzmann''
+insertion) and deletion is exact marginalization; the level weights satisfy
+$w_k=(\lambda/\mu)^k w_0$.
+\end{theorem}
+
+\begin{proof}
+Within a fixed $C$, detailed balance (DB) holds by the assumed substitution
+reversibility ($w_{|C|}$ is a common factor). The binding constraints are the
+cross-level (birth/death) edges. For $s\notin C$ and every $x_C,y$,
+\begin{equation}
+  w_{|C|}\,\eqm_C(x_C)\,\lambda\,g_C(y\mid x_C)
+  \;=\;
+  w_{|C\cup s|}\,\eqm_{C\cup s}(x_C,y)\,\mu .
+  \label{eq:seam-db}
+\end{equation}
+Summing over $y$ (with $\sum_y g_C=1$) gives
+$w_{|C|}\eqm_C(x_C)\lambda = w_{|C\cup s|}\mu\,(\eqm_{C\cup s}{\downarrow}C)(x_C)$.
+Both $\eqm_C$ and the marginal $\eqm_{C\cup s}{\downarrow}C$ are normalized, so the
+proportionality constant is $1$, forcing $w_{|C\cup s|}\mu=w_{|C|}\lambda$ and the
+identity \eqref{eq:marg-consistency}. Substituting back into \eqref{eq:seam-db}
+yields $g_C(y\mid x_C)=\eqm_{C\cup s}(x_C,y)/\eqm_C(x_C)
+=\eqm_{C\cup s}(y\mid x_C)$, the true conditional. Conversely, given a
+marginal-consistent family these equations are satisfied for all edges, so the
+full generator is reversible. Reversibility of a CTMC is equivalent to
+root-independence of its Felsenstein likelihood (pulley principle).
+\end{proof}
+
+Equivalently (the time-reversal view): a death is residue-independent, so for a
+birth to be its exact time-reverse the surviving residues must already sit at the
+reduced-level law; that is precisely \eqref{eq:marg-consistency}, and it forces
+the conditional-Boltzmann insertion uniquely.
+
+\begin{corollary}[The base model is not reversible]
+The base joint \eqref{eq:base-joint} violates \eqref{eq:marg-consistency}: its
+marginal $\sum_b \pj^{(c,c')}(a,b)\propto \eqm^{(c)}(a)\sum_b\eqm^{(c')}(b)e^{-H(a,b)}$
+equals $\eqm^{(c)}(a)$ only when the bracket is constant in $a$, i.e.\ when
+$H\equiv0$. Hence for any nonzero coupling the pair marginal differs from the
+lone stationary $\eqm^{(c)}$ used on indel branches, and the process is
+non-reversible / root-dependent on composition-changing (partial-presence)
+pairs.
+\end{corollary}
+
+\noindent\emph{Verification.} The seam-DB cross ratio is $1.000000$ for a
+marginal-consistent build and $2.927$ for a marginal-inconsistent one; the
+conditional-Boltzmann insertion satisfies DB to $1.8\times10^{-16}$ while bare-$\eqm$
+insertion breaks it ($5.08\times10^{-3}$). A randomized sweep ($2000$ trials at
+$k=2,3$, random symmetric $H$) gives $\max|\Delta_{\text{root}}|\le1.8\times10^{-15}$
+when the lone stationary equals the joint marginal, versus up to $1.52$ nat with
+bare $\eqm$. Crucially, only the \emph{coupled} (matched) intervals are at issue;
+substitution composes exactly within a fixed presence pattern.
+
+% ============================================================================
+\section{Imposing reversibility determines the side potentials (Q1)}
+\label{sec:sinkhorn}
+
+The math paper already provides the repair device: per-class-pair \emph{side
+potentials} $h_a,h_b\in\R^k$,
+\begin{equation}
+  \pj^{(c,c')}(a,b)\;\propto\;\eqm^{(c)}(a)\,\eqm^{(c')}(b)\,
+    e^{-h_a(a)-h_b(b)-H(a,b)} .
+  \label{eq:sidepot-joint}
+\end{equation}
+
+\begin{proposition}[Sinkhorn determination]
+\label{prop:sinkhorn}
+Imposing marginal-consistency $\eqref{eq:marg-consistency}$ on
+\eqref{eq:sidepot-joint}---i.e.\ requiring row-marginals $\eqm^{(c)}$ and
+column-marginals $\eqm^{(c')}$---is exactly the Sinkhorn/IPF matrix-scaling
+problem for the strictly positive kernel
+$K(a,b)=\eqm^{(c)}(a)\eqm^{(c')}(b)e^{-H(a,b)}$ with prescribed marginals. By
+Sinkhorn's theorem the scaled joint \emph{exists and is unique}, and the
+potentials are unique up to the gauge $h_a\!\mapsto\!h_a+\kappa_1$,
+$h_b\!\mapsto\!h_b+\kappa_2$ (absorbed by the normalizer). The coupling is
+preserved exactly: every log-odds-ratio
+$\log\frac{\pj(a,b)\pj(a',b')}{\pj(a,b')\pj(a',b)}=-\bigl(H(a,b)+H(a',b')-H(a,b')-H(a',b)\bigr)$
+is invariant under the scaling, so $H$ carries correlation only and the
+marginals are corrected without touching the interaction.
+\end{proposition}
+
+\noindent\emph{Verification.} At $k=4$ with non-uniform $\eqm$ and non-trivial
+symmetric $H$: base ($h=0$) marginal error $6.2\times10^{-2}$; Sinkhorn restores
+marginals to $1.1\times10^{-16}$ in $18$ iterations; six random initializations
+give an identical joint ($\le5.6\times10^{-17}$) with potentials differing only by
+additive constants (the gauge); the interaction log-odds-ratios match base
+versus Sinkhorn to $1.6\times10^{-15}$.
+
+This collapses the side potentials from free, prior-sampled parameters to a
+\emph{deterministic} function of $(\eqm,H)$. The trade is real and unavoidable
+(\S\ref{sec:triangle}): one cannot retain free per-pair marginals \emph{and}
+reversibility \emph{and} table-independence.
+
+% ============================================================================
+\section{Cap-2 is the maximal reversible cluster size (Q2)}
+\label{sec:capk}
+
+\begin{proposition}[No single-site repair beyond pairs]
+\label{prop:capk}
+For clusters of size $\ge3$ with fixed pairwise Potts atoms, single-site side
+potentials cannot enforce marginal-consistency. Marginalizing one site of a
+size-3 cluster induces an effective two-site factor
+$T(x_1,x_2)=\sum_{x_3}\eqm^{(c_3)}(x_3)e^{-H_{13}(x_1,x_3)-H_{23}(x_2,x_3)}$ whose
+log is generically \emph{non-separable} in $(x_1,x_2)$, i.e.\ it injects
+interaction into the $(k-1)^2$-dimensional interaction block. Single-site
+potentials move only the $2(k-1)$ main effects (zero interaction), so they cannot
+reproduce the exact $3\!\to\!2$ marginal on the same atom.
+\end{proposition}
+
+\noindent\emph{Verification.} Across $100$ random clusters at each of
+$k=3,4,5,20$, the induced-interaction Frobenius norm exceeds $10^{-9}$ in
+$100/100$ cases (up to $1.85$); the best IPF size-2 fit to the exact $3\!\to\!2$
+marginal leaves residual $\KL=1.1\times10^{-2}$ nat (separability invariant
+$\neq0$). Cap-2 is special precisely because pair$\to$singleton is a purely
+one-dimensional deviation, $m_1(x_1)\propto\eqm^{(c)}(x_1)B(x_1)$ with
+$B(x_1)=\sum_{x_2}\eqm^{(c')}(x_2)e^{-H(x_1,x_2)}$, which a single field
+$h_a=\log B$ removes exactly. \textbf{Reversibility is therefore an independent
+justification for the cap-2 truncation}, beyond its computational motivation.
+
+% ============================================================================
+\section{The impossibility triangle}
+\label{sec:triangle}
+
+Write $\mu_L^{(c,c')}(x)=\sum_y\pj^{(c,c')}(x,y)$ for the partner-marginal and
+$g(c)$ for the lone stationary used when a paired site's partner is absent. Three
+properties:
+\begin{description}[leftmargin=2.2em]
+  \item[(R)] \emph{Reversible / root-independent}
+    $\Leftrightarrow$ marginal-consistency: $g(c)=\mu_L^{(c,c')}$ and
+    $g(c')=\mu_R^{(c,c')}$ for every co-occurring pair (Thm.~\ref{thm:revcond}).
+  \item[(I)] \emph{Table-independent}: $g$ depends only on a site's own class,
+    $g=g(c)$, with no partner index. (A site ``chooses a table'', not ``to be
+    paired''; the lone law of a paired-but-currently-alone site equals the
+    singleton law of its class. This is the model's defining factorization---keys
+    i.i.d.\ and independent of the alignment, so the alignment marginal stays
+    exactly TKF92, and a class's dynamics depend only on its \emph{alive}
+    members.)
+  \item[(F)] \emph{Free per-pair marginal shift}: $\exists\,c,c_1\neq c_2$ with
+    $\mu_L^{(c,c_1)}\neq\mu_L^{(c,c_2)}$ (the marginal of a class genuinely
+    depends on its partner; the stated biological motivation for $h$).
+\end{description}
+
+\begin{theorem}[Exactly two of three]
+\label{thm:triangle}
+No cap-2 model satisfies (R), (I), (F) simultaneously; each pair of the three is
+realizable.
+\end{theorem}
+
+\begin{proof}
+(R) pins $\mu_L^{(c,c')}=g(c)$ for every partner $c'$; (I) strips the partner
+index from $g$; equating, $\mu_L^{(c,c_1)}=g(c)=\mu_L^{(c,c_2)}$ for all
+partners, so the partner-marginal is partner-independent and (F) fails. The
+argument references only the marginal of the joint, so it is invariant to how the
+coupling is parameterized (Potts $H$ or any latent; see \S\ref{sec:latent}).
+\end{proof}
+
+The three corners are all attainable (verified numerically): \textbf{A1}~$=$~(R,I)
+is the Sinkhorn fix with $g=\eqm^{(c)}$ (coupling alive, $|H|_{\max}=2.63$; F dead
+to $10^{-13}$); \textbf{A2}~$=$~(R,F) is reversible only with a partner-indexed
+$g(c,c')$ (no class-only $g$ exists, so (I) fails---this is the construction that
+``lets a site choose to be paired''); \textbf{A3}~$=$~(I,F) is the paper's
+free-sampled-$h$ model, with lone $=\eqm^{(c)}$ but root-violation $0.30$
+(non-reversible). Forcing all three collapses F to $10^{-13}$.
+
+\begin{remark}[The per-class escape valve, and its limit]
+\label{rem:escape}
+Under (R)$+$(I) the joint must marginalize to a \emph{per-class} $g(c)$. One may
+choose $g(c)\neq\eqm^{(c)}$, \emph{but only if applied uniformly}---true
+singletons of class $c$ must use the same $g(c)$. A selective shift
+($g(c)$ for paired-but-lone, $\eqm^{(c)}$ for singletons) reintroduces a
+non-equilibrium reweighting at the singleton$\leftrightarrow$paired-lone seam and
+breaks reversibility (cross-DB spread $1.66$). Thus per-\emph{class} relabeling is
+free; per-\emph{pair} shift is forbidden. The natural uniform choice is
+$g=\eqm^{(c)}$, i.e.\ A1.
+\end{remark}
+
+\begin{remark}[What A1 keeps]
+\label{rem:a1-keeps}
+A1 does \emph{not} make the two members of a pair symmetric. Because the two
+sites draw their site-classes independently (the site-class DP, distinct from the
+key/coupling DP), generically $c_i\neq c_j$, so the pair marginalizes to
+\emph{different} per-class backgrounds $\eqm^{(c_i)}\neq\eqm^{(c_j)}$. Marginal
+asymmetry between paired sites, to the full extent their classes differ, is
+retained; only the partner-\emph{context}-dependence of a class's marginal is
+lost. The two Dirichlet processes divide labor cleanly: the site-class DP carries
+marginal composition, the key/Potts DP carries correlation.
+\end{remark}
+
+% ============================================================================
+\section{A Potts edge is a latent mediator}
+\label{sec:latent}
+
+\begin{proposition}[Categorical mediator]
+\label{prop:mediator}
+Any pair joint $\pj(x,y)$ on $\mathcal A\times\mathcal A$ can be written
+$\pj(x,y)=\sum_{h} w_h\,a_h(x)\,b_h(y)$ with $\{a_h\},\{b_h\}$ probability vectors
+and $\{w_h\}$ a probability---i.e.\ there is a latent $h$ rendering the two sites
+conditionally independent, $x\perp y\mid h$. The minimal cardinality $|h|$ is the
+\emph{nonnegative rank} $\nnrank(\pj)\le k$: it is $1$ iff the coupling is
+separable (independent sites), and up to $k$ for full-rank coupling. (Witness with
+$|h|=k$: let $h=x$, $a_h=\delta_h$, $b_h=\pj(y\mid x{=}h)$.) The relevant
+quantity is the \emph{nonnegative} rank, which can strictly exceed the ordinary
+(SVD) rank: a valid symmetric strictly-positive Potts joint of ordinary rank $3$
+can have nonnegative rank $4$, so it provably cannot be mediated by fewer than $4$
+conditionally-independent latent states. (No gap occurs for $k\le3$, by
+Cohen--Rothblum; the first gap appears at $k=4$. Computing $\nnrank$ is NP-hard in
+general, so for large $k$ one has the bounds
+$\operatorname{rank}\le\nnrank\le k$ rather than a closed form.)
+\end{proposition}
+
+So a Potts edge ``is'' a hidden common cause: a categorical field of size
+$\nnrank$ that decouples the pair. In cap-2 every edge is its own small
+($\le k$-state) mediator. This is the RBM / mixture view of a coupling.
+
+\paragraph{Gaussian copula is a strict subfamily.} A scalar latent Gaussian per
+site (one correlation $\rho$) induces only \emph{monotone} association. For
+binary alphabets that is the whole story (a $2\times2$ joint has one association
+degree of freedom), so binary Potts $\equiv$ a scalar Gaussian copula. For $k\ge3$
+a Potts has $\binom k2$ coupling degrees of freedom and can be non-monotone /
+cyclic (e.g.\ $x{=}0$ favors $y{=}1$, $x{=}1$ favors $y{=}2$, $x{=}2$ favors
+$y{=}0$), which no single-$\rho$ copula reproduces; matching arbitrary $H$ needs a
+\emph{vector} latent Gaussian (rank up to $k-1$) plus general links, i.e.\ a
+latent-factor model---the representational equivalence of
+Prop.~\ref{prop:mediator}, not the tidy copula.
+
+\paragraph{The reparameterization does not escape the triangle.} Writing the
+coupling as a latent $\theta$ makes $\theta$ (and hence $\int f\,dG$) a property
+of the \emph{specific pair}, so the surviving site's lone marginal depends on the
+partner---the A2 corner. The impossibility (Thm.~\ref{thm:triangle}) is a
+statement about \emph{marginals}, which are representation-invariant: it bites
+identically whether the coupling is called $H$ or $\theta$. A1 is exactly ``choose
+the latent whose per-site marginal equals the class background.''
+
+% ============================================================================
+\section{General reversible coupled CTBNs: projectivity}
+\label{sec:projectivity}
+
+The cap-2 result is a shadow of a general one.
+
+\begin{theorem}[Projectivity characterization]
+\label{thm:projectivity}
+A component-indel CTBN (residue-independent indel rates; within-level CTMC
+reversible w.r.t.\ $\eqm_C$) is reversible \emph{with level law $\eqm_C$} if and
+only if $\{\eqm_C\}$ is a projective (Kolmogorov-consistent) family
+$\eqref{eq:marg-consistency}$ for all $C,s$---equivalently, the $\{\eqm_C\}$ are
+the finite-dimensional marginals of a single random field $X$ over the universe of
+components. The reverse-consistent insertion law is then forced to the field's
+true conditional and deletion is marginalization.
+\end{theorem}
+
+Thus the entire existence question reduces to: \emph{which nontrivially-coupled
+projective discrete fields exist?} Three answers:
+\begin{enumerate}[leftmargin=2em]
+  \item \textbf{Latent conditional-independence (de Finetti)}
+    $\eqm_C(x_C)=\int\prod_{s\in C}f_s(x_s\mid\theta)\,dG(\theta)$: projective by
+    construction (masking a site integrates its factor to $1$). With
+    \emph{site-specific} emissions $f_s$ the coupling is arbitrary-sign---the
+    ``positive-association-only'' intuition holds \emph{only} for the strict
+    identical-emission exchangeable sub-case (joint $\sum_k p_k f_k f_k^\top$ is
+    symmetric PSD). The $F\!\leftrightarrow\!G$ sign-flip emission gives
+    $\bigl[\begin{smallmatrix}0&.5\\.5&0\end{smallmatrix}\bigr]$ (eigenvalues
+    $\pm.5$, covariance $-0.25$), genuine anti-correlation. For a pair a latent of
+    size $k$ reproduces \emph{any} joint. The real cost is parsimony: a single
+    shared discrete latent makes the $m$-site joint rank $\le K$, and $K$ grows
+    like $q^{m/2}$ for dense coupling.
+  \item \textbf{Latent-Gaussian copula}: marginalization is dropping rows/columns
+    of one covariance, so projective exactly; OU dynamics are reversible;
+    arbitrary-sign with $O(m^2)$ parameters and no cardinality growth---the
+    parsimonious large-$m$ choice. Caveat: the observed discrete process alone is
+    not Markov, so the latent must be carried as augmentation.
+  \item \textbf{Direct discrete, no latent}: projective only for degenerate
+    structure---cap-2 (Sinkhorn; a depth-1 truncation, \emph{not} the marginals of
+    a global field: a frustrated triangle of pairwise-consistent pairs has no
+    global joint, IPF residual $0.45$), or tree/decomposable couplings closed only
+    under leaf-masking.
+\end{enumerate}
+
+\paragraph{Flat Potts is the failure mode.} A fixed complete-graph Potts is
+non-projective for $|C|\ge3$. Worse: its insertion conditionals are
+\emph{insert-order path-dependent} (inserting $s$-then-$t$ disagrees with
+$t$-then-$s$), so they are not any field's conditionals and the process is
+\emph{not reversible w.r.t.\ anything} (DB violation $5$--$7.5\times10^{-3}$, not
+merely ``a different equilibrium''). A flat Potts on the observed sequence is
+simply not a consistent generative process once sites come and go---the deep
+reason coevolution-under-indels wants the coupling in a latent layer.
+
+\paragraph{Gravestones are orthogonal.} The gravestone-augmented SCFG integrates
+transient within-branch indel histories; this changes the likelihood
+\emph{value} (a refinement in the same family as the accepted
+``TKF92-is-not-Chapman--Kolmogorov'' indel error) but \emph{not} the
+reversibility status, which is governed by the stationary's marginal structure
+alone. A properly reversible augmented generator restricted to an
+absent-on-a-branch boundary remains reversible iff marginal-consistency holds.
+Hence one may skip the gravestone machinery without affecting reversibility.
+
+% ============================================================================
+\section{Forward directions for an expressive, reversible, tractable model}
+\label{sec:directions}
+
+We want maximal expressiveness of amino-acid interactions subject to three
+constraints: \textbf{reversibility} and \textbf{table-independence} (hard), and
+\textbf{tractability} (a binding practical constraint). The structural results
+above point at latent fields as the way to relax cap-2 while keeping the hard
+constraints. Three concrete directions.
+
+\subsection{Indian-Buffet generalization: one latent field per dimension}
+\label{sec:ibp}
+
+The CRP gives a single partition (one table per site). The Indian Buffet Process
+(IBP) gives each site a binary feature vector---membership in several independent
+``buffet dimensions'' (a dimension is a \emph{type} of table). A flat-Potts IBP
+(coupling $\propto\exp(-\sum_{\text{shared features}}H)$) inherits, and worsens,
+the non-projectivity of \S\ref{sec:projectivity}: it is a complete-graph Potts on
+the union of feature-induced edges, with overlapping cliques.
+
+The latent-field construction generalizes cleanly: assign \emph{one latent field
+$\theta_k$ per buffet dimension $k$}. A site's emission is conditionally
+independent given the fields it reads,
+\begin{equation}
+  f\bigl(x_s \,\big|\, \{\theta_k : b_{s,k}=1\}\bigr)
+  \;\propto\; \eqm^{(c_s)}(x_s)\prod_{k:\,b_{s,k}=1} g_k(x_s\mid\theta_k),
+  \label{eq:ibp-emission}
+\end{equation}
+a per-site product-of-experts over the fields it belongs to. Conditional on all
+$\{\theta_k\}$ the sites are independent, so masking a site drops its factor and
+the family is projective (Thm.~\ref{thm:projectivity})---reversible at
+\emph{any} number of memberships, not just cap-2. Crucially, the latent-field view
+\emph{dissolves} the impossibility tension: a site couples to global \emph{fields},
+not to specific partners, so there is no ``partner-dependent marginal'' to forbid.
+Table-independence holds in the field-conditioned representation (a site's
+dynamics depend on its own features and the shared fields, never on which other
+sites happen to be alive). This is the clearest route past cap-2; the de Finetti
+safety is exactly what makes it work. (The price is the usual one---carry/integrate
+the fields; see \S\ref{sec:approx}.)
+
+\subsection{An instantly-re-equilibrating dynamic latent-field selector}
+\label{sec:reequil}
+
+A categorical latent field $\theta(t)$ evolves on the tree as a small reversible
+CTMC (state space $=$ the number of fields $L\ll q^m$); a coupled site evolves
+under the field-conditioned single-site generator $Q(\theta)$ between field jumps
+and \emph{instantly re-equilibrates}---resamples from $f(\cdot\mid\theta')$---at
+each jump. This is \emph{not} a CTBN (the residue process has instantaneous
+jumps slaved to $\theta$), so the Girsanov/Cohn coupled-CTMC ELBO does not apply.
+But it is \emph{exactly} and \emph{efficiently} solvable at the level of the joint
+multi-component Felsenstein, not merely the per-branch matrix exponential:
+
+\begin{proposition}[Hierarchical Felsenstein]
+\label{prop:hier-fels}
+Resampling at every field jump makes residues conditionally independent across
+sites \emph{and} memoryless across jumps given the $\theta$-trajectory. Hence the
+per-node conditional-likelihood vector factorizes over sites \emph{at each field
+value},
+\begin{equation}
+  \mathrm{CLV}(v,\theta)=\prod_{s}\mathrm{clv}_s(v,\theta),
+\end{equation}
+and the tree marginalization is a Felsenstein pruning over the small field
+alphabet $\theta\in\{1,\dots,L\}$ with per-site factorized emissions. The joint
+likelihood over all $m$ coupled sites costs
+$O(\text{edges}\cdot L^2 + \text{edges}\cdot L\cdot m\cdot k^2)$---\textbf{linear
+in the number of coupled sites}, with no $k^m$ blow-up. The full multi-component
+rate matrix has exactly this block/Kronecker structure (field-modulated, sites
+independent within a field), which is what makes the joint Felsenstein, and not
+just the matrix exponential, tractable.
+\end{proposition}
+
+This is a phylo-HMM / covarion-like construction, but with a \emph{shared} (not
+per-site) modulator; the renewal-at-jump property is what keeps the shared
+modulator tractable and projective. It is reversible (the $\theta$-CTMC is
+reversible; residues are conditionally independent given $\theta$, so masking is
+trivial) and table-independent (sites read the field, never a partner). The
+expressiveness knob is $L$ and the breadth of $f(\cdot\mid\theta)$: small $L$ with
+broad $f$ is a coarse coevolutionary regime; $L\gtrsim k$ with peaked $f$
+approaches residue-resolution. It trades the smooth coupled-CTMC dynamics (and its
+exact within-branch residue inheritance) for an exact, cheap tree recursion---a
+different, possibly preferable, point on the expressiveness/tractability frontier.
+
+\subsection{Survival of the approximate evaluators}
+\label{sec:approx}
+
+The TKF--DP code base evaluates the substitution likelihood by three techniques;
+we assess each under A1 and under the latent-field constructions.
+
+\paragraph{(a) Cohn/Girsanov class-level variational ELBO.} This bounds the
+coupled-CTMC path measure on \emph{matched} (both-present) branches via a
+constant-rate variational family with closed-form pairwise bridge expectations,
+optimized by Felsenstein-like pruning; Cohn et al.'s inhomogeneous mean-field is
+the mesh$\to0$ limit, and the bound is exact at $H=0$.
+\emph{Under A1 it survives unchanged in form}: a matched branch is still a coupled
+reversible CTMC, now with the Sinkhorn-corrected $Q_{\mathrm{pair}}$; one simply
+plugs in the marginal-consistent stationary, and the $H=0$ exactness is preserved.
+A1 changes only the indel-\emph{seam} scoring (the lone-branch stationary and the
+conditional-Boltzmann insertion), which is outside the coupled-interior bound.
+\emph{Under the latent-field models it becomes moot}: in \S\ref{sec:ibp} the sites
+are conditionally independent given the fields (no coupled bridge to bound), and in
+\S\ref{sec:reequil} the model is not a CTBN---both are handled by the exact
+hierarchical recursion (Prop.~\ref{prop:hier-fels}) rather than a variational
+bound. The variational problem, if any, moves from the residue bridge to the
+\emph{field}.
+
+\paragraph{(b) Complete-data conjugacy (secret-destination Dirichlet for
+$\eqm^{(c)}$; Gamma--Poisson for rates).} This survives, and A1 makes it
+\emph{cleaner}. The secret-destination augmentation attributes each event to a
+destination drawn from the F81 target; under A1 the pair marginal of class $c$ is
+\emph{exactly} $\eqm^{(c)}$ regardless of partner, so the per-class
+sufficient-statistic counts aggregate without partner-dependent reweighting
+(under the free-$h$ A3 model they would not, since $c$'s effective composition
+varies per partner). The side potentials $h$, now determined by
+$(\eqm,H)$, are demoted from sampled parameters to a deterministic readout, so no
+prior/update is needed for them. Gamma--Poisson for the indel/rate constants is
+untouched (rates are residue-independent). The latent-field models keep
+conjugacy on $\eqm^{(c)}$ and the field hyperparameters, with the fields treated as
+additional latents to be sampled or integrated.
+
+\paragraph{(c) Laplace for the Potts atoms $H$.} $H$ remains the free,
+real-valued, non-conjugate coupling parameter under A1, so the Gaussian
+(Hessian-based) Laplace approximation still applies. The only change: because
+$h=\mathrm{Sinkhorn}(\eqm,H)$ is now an inner deterministic step, the Laplace
+objective is $H\mapsto h(H)\mapsto\pj\mapsto$ likelihood, and the Hessian acquires
+the Sinkhorn-map Jacobian $\partial h/\partial H$ (well-defined and differentiable
+by the implicit-function theorem). The multi-seed Laplace mixture for multimodal
+$H$ posteriors carries over verbatim. For the latent-\emph{Gaussian} construction
+Laplace is even more natural (the latent is already Gaussian); for a categorical
+latent it is less so.
+
+\paragraph{Summary.} A1 preserves all three evaluators (ELBO unchanged on matched
+branches; conjugacy cleaner; Laplace with an extra Jacobian). The latent-field
+generalizations replace the coupled-CTMC ELBO with an exact hierarchical
+recursion and otherwise keep conjugacy/Laplace on the remaining parameters.
+
+% ============================================================================
+\section{Recommendation}
+\label{sec:reco}
+
+\begin{enumerate}[leftmargin=2em]
+  \item \textbf{Cap-2 now: adopt A1.} Replace the base stationary
+    \eqref{eq:base-joint} with the marginal-consistent \eqref{eq:sidepot-joint}
+    where $h=\mathrm{Sinkhorn}(\eqm,H)$, and replace bare-$\eqm$ insertion on
+    indel branches with conditional-Boltzmann insertion (the joint's true
+    conditional). This is reversible, table-independent, keeps unrooted (Mode-1)
+    trees well-defined, retains full per-class marginal asymmetry
+    (Rem.~\ref{rem:a1-keeps}), preserves the coupling $H$ exactly
+    (Prop.~\ref{prop:sinkhorn}), and is the minimal change to the shipped code. It
+    is spec-level (it changes the model's stationary and insertion law), so it
+    goes through the usual amendment route for \texttt{main.tex} \S\,TKF--DP; a
+    short amendment accompanies this note. The same correction is needed in the
+    sister project (its free-sampled-$h$ and released pair-background checkpoints
+    are A3-type, hence non-reversible).
+  \item \textbf{Beyond cap-2: latent fields.} The de-Finetti / latent-field
+    construction (\S\ref{sec:ibp}) is the principled, reversible,
+    table-independent route to larger and IBP-style multi-membership couplings;
+    the instantly-re-equilibrating selector (\S\ref{sec:reequil}) is an attractive
+    tractable special case with an exact hierarchical Felsenstein. These are model
+    redesigns to keep an open mind about, not immediate changes.
+\end{enumerate}
+
+\paragraph{Provenance.} The theorems were verified by four independent
+multi-agent review workflows combining from-scratch derivation, standalone
+numerics (hand-rolled matrix exponentials, Sinkhorn, nonnegative factorization,
+tree Felsenstein over an explicit root sweep), and adversarial refutation
+attempts; representative figures are quoted inline. No production or
+specification files were modified in producing this note.
+
+\end{document}

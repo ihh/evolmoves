@@ -17,6 +17,7 @@ __pycache__
 # generated LaTeX PDF (build artifact via `make -C doc/tex`; rebuild locally.
 # NB: SPR.pdf is a tracked figure ASSET (OmniGraffle export), so do NOT add *.pdf)
 doc/tex/main.pdf
+doc/tex/tkfdp-reversibility-note.pdf
 # TypeDoc
 doc/typedoc
 .claude/
