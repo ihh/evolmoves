@@ -36,7 +36,7 @@ indel ordering), whereas EvolMoves' standard target is **order-marginal**
 the indel ordering becomes an explicit auxiliary $\psi$ the chain marginalises —
 carried on untouched gap regions, resampled on touched ones, joint MH against the
 MixDom likelihood (§3.3) — generic machinery now factored into a **core
-indel-ordering service** (`indel-ordering-service.md`) that MixDom is merely the
+indel-ordering plugin** (`indel-ordering-plugin.md`) that MixDom is merely the
 first client of. A **fixed-alignment** MixDom target needs none of this (P1);
 joint alignment sampling does (P2), and it is the real engineering cost.
 (Ancestral presence needs **no Fitch** in EvolMoves — it is read from the sampled
@@ -171,28 +171,28 @@ EvolMoves *samples* them and wants a homology-level target.)
 P_{\text{MixDom}}(\text{MSA}[H,\psi]\mid\text{tree})$, the MixDom likelihood of
 $H$ (the analogue of `logPairAlignGapProb`'s 2F1 sum). But MixDom's partition
 **couples the ordering-sum across columns**, so it has **no closed form** — it
-cannot be marginalised analytically (the service's "route A"). Hence the ordering
+cannot be marginalised analytically (the plugin's "route A"). Hence the ordering
 must be a *sampled* auxiliary $\psi$ the chain marginalises ("route B"): state
 $(H,\psi)$; $\psi$ decomposes per gap (`AlignTraceback` is gap-by-gap); carry on
 untouched gaps, resample touched ones via `GapTraceback`; one joint MH coin
 against $P_{\text{MixDom}}$, reject reverts both.
 
-**That machinery is generic and is factored into a core service** —
-`doc/proposals/indel-ordering-service.md` (the **indel-ordering / state-path
-service**). MixDom is its **first client**: it consumes the service by declaring
-the `isOrderSensitive` capability and registering its order-sensitive likelihood
-override. The service supplies the $\psi$ representation, the per-region
-carry/resample protocol (riding the existing
-`onHistoryProposed(…, realignedRegion)` hook), the dedicated
-`indel.resampleOrdering` operator, and the correctness contract (per-ordering $q$,
-involutive carry across column-set changes, no order-marginal cancellation). The
-detailed spec of all of that now lives in the service doc, not here.
+**That machinery is generic and is factored into a reusable plugin** —
+`doc/proposals/indel-ordering-plugin.md` (the **indel-ordering plugin**, a
+TKF-DP-shaped stateful term that samples a `'indel.ordering'` slot). MixDom is its
+**first client**: it wraps its target term with the plugin's `withIndelOrdering`
+helper and reads the slot in its likelihood override. The plugin supplies the
+$\psi$ slot, the per-region carry/resample protocol (riding the existing
+`onHistoryProposed(…, realignedRegion)` hook — the same way TKF-DP repairs its
+partition), the dedicated `indel.resampleOrdering` operator, and the
+persistent-path DB derivation. The detailed spec now lives in the plugin doc, not
+here.
 
-**MixDom-specific consequences the service can't absorb:**
+**MixDom-specific consequences the plugin can't absorb:**
 
 - **Globally coupled ⇒ no cheap local acceptance.** MixDom's partition couples all
   columns, so each move's acceptance recomputes a **global $O(L^2)$ forward** —
-  the service's optional `localLikelihoodDelta` fast path does **not** apply. The
+  the plugin's optional `localLikelihoodDelta` fast path does **not** apply. The
   cached $U$ (§3.4) keeps the *Felsenstein* part at $O(NL)$; the DP arithmetic
   re-runs. Check whether the forward admits an **incremental update** over the
   changed span.
@@ -200,7 +200,7 @@ detailed spec of all of that now lives in the service doc, not here.
   $P_{\text{MixDom}}$ poorly only in overlapping-indel (mixed insertion+deletion)
   regions; pure-insertion/deletion runs have a *forced* ordering (MixDom =
   standard). Measure overlapping-indel acceptance first; supply MixDom's own
-  `proposeRegionOrdering` (or $K$-try MTM) to the service only if it is poor —
+  `proposeRegionOrdering` (or $K$-try MTM) to the plugin only if it is poor —
   likely a minority of regions.
 
 ### 3.4 Caching: reuse F5.10 for $U(j,c)$
@@ -233,7 +233,7 @@ shapes table in `CLAUDE.md` style), with the cached $U$ feeding it.
 | Per-class substitution models $(\exch^{(c)},\eqm^{(c)})$ | **EXISTS** — `submat.ts` dense/blocky + C-series loaders |
 | Presence profile $A(j)$ (all nodes) | **EXISTS** — read from the sampled alignment (`BuildMSA`); **no Fitch needed** (§3.3) |
 | Stochastic traceback (emits the per-region $\psi$ proposal) | **EXISTS** — the pair-HMM forward/traceback the alignment moves already use |
-| **$(H,\psi)$ ordering auxiliary** (carry/resample, ordering move, correctness contract) | **NEW — now a core service** (`indel-ordering-service.md`); MixDom consumes it via `isOrderSensitive` |
+| **$(H,\psi)$ ordering auxiliary** (carry/resample, ordering move, correctness contract) | **NEW — a reusable plugin** (`indel-ordering-plugin.md`, TKF-DP-shaped); MixDom wraps in via `withIndelOrdering` |
 | TKF91/TKF92 branch transition matrices $B_\tkf$ | **EXISTS** — `tkf.ts` |
 | Factor-override term, dual-factor ownership + validation | **EXISTS** — `factorOverrideTerm`, `validateLikelihoodOverrideOwnership` |
 | **The $O(L^2)$ partition Forward** (inter-block + intra-block frag) | **NEW** — the core port (PR eqs forward-compact / block-likelihood / intra-forward) |
@@ -248,13 +248,13 @@ shapes table in `CLAUDE.md` style), with the cached $U$ feeding it.
 
 1. **Non-separable tempering (§3.2)** — the binding integration constraint; pick
    the single-axis convention up front.
-2. **Indel-ordering auxiliary (§3.3) — the crux, now a core service.** MixDom is
+2. **Indel-ordering auxiliary (§3.3) — the crux, a reusable plugin.** MixDom is
    order-*sensitive*; the standard target is order-*marginal*. Recovering the
-   homology-level likelihood needs the ordering as an auxiliary $\psi$ — generic
-   machinery factored into the **core indel-ordering service**
-   (`indel-ordering-service.md`); MixDom consumes it via `isOrderSensitive`. The
-   MixDom-specific residue: global $O(L^2)$ acceptance (no local fast path) and
-   guided/MTM ordering proposals only for mixed-I/D regions.
+   homology-level likelihood needs the ordering as an auxiliary $\psi$ — a
+   TKF-DP-shaped **indel-ordering plugin** (`indel-ordering-plugin.md`) that MixDom
+   wraps in via `withIndelOrdering`. The MixDom-specific residue: global $O(L^2)$
+   acceptance (no local fast path) and guided/MTM ordering proposals only for
+   mixed-I/D regions.
 3. **Mutual exclusivity** — owns both factors ⇒ cannot compose with TKF-DP or
    MixFrag (enforced); a run is *either* MixDom *or* {TKF-DP/MixFrag/standard}.
 4. **$O(L^2)$ wall-clock at scale** — fine for Pfam-domain $L$; for large $L$
@@ -286,12 +286,12 @@ shapes table in `CLAUDE.md` style), with the cached $U$ feeding it.
   $\ndom{=}1$ sanity check vs a hand-rolled single-domain forward; SBC on
   **MixDom-simulated** data (PR §mixdom-simulation) over branch-length/parameter
   moves only, to validate the target eval.
-- **P2 — consume the core indel-ordering service for joint alignment sampling
-  (≈2–3 wk; depends on the service landing — `indel-ordering-service.md`).**
-  Declare `isOrderSensitive`; supply a MixDom-guided `proposeRegionOrdering` only
-  if mixed-I/D acceptance measures poor. Gate: SBC with alignment moves **on**;
+- **P2 — wrap MixDom in the indel-ordering plugin for joint alignment sampling
+  (≈2–3 wk; depends on the plugin landing — `indel-ordering-plugin.md`).**
+  `withIndelOrdering`; supply a MixDom-guided `proposeRegionOrdering` only if
+  mixed-I/D acceptance measures poor. Gate: SBC with alignment moves **on**;
   confirm the marginal over $\psi$ recovers the order-marginal homology target.
-  (The service is built once, not per-client; the heavy lifting is shared.)
+  (The plugin is built once, not per-client; the heavy lifting is shared.)
 - **P3 — posteriors + acceleration (deferred).** Backward + per-column domain/
   class/root posteriors (ancestral recon, SBC scalars); Rust/WASM then WGSL port
   of the 1-D Forward; `d3f1c{3,10}` site-class variants.
