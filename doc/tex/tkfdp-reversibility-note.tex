@@ -392,6 +392,17 @@ lost. The two Dirichlet processes divide labor cleanly: the site-class DP carrie
 marginal composition, the key/Potts DP carries correlation.
 \end{remark}
 
+\begin{remark}[Why site classes are not optional under A1]
+\label{rem:classes-required}
+The labor split cuts the other way too. With a \emph{single} site class every
+site shares one background $\eqm$, so a reversible cap-2 coupling can express
+\emph{only} correlation---never per-site compositional bias. All
+marginal/positional amino-acid structure must then come from the site-class DP;
+reversibility makes site classes a prerequisite for any composition signal
+beyond pure pair correlation, and $H$ alone buys none of it (it cancels in every
+log-odds-ratio, Prop.~\ref{prop:sinkhorn}).
+\end{remark}
+
 % ============================================================================
 \section{A Potts edge is a latent mediator}
 \label{sec:latent}
