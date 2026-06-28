@@ -658,6 +658,9 @@ export type MoveType =
     | 'reattachMtm'
     | 'timeValidSlideMtm'
     | 'timeValidSlide'
+    /** DP-6 (#230) — TKF-DP topology co-sampling: symmetric NNI + decoupled realign through the
+     *  born-only column-changing repair ({@link tryTkfdpTopology}).  TKF-DP-gated. */
+    | 'tkfdpTopology'
     /** F5.5 Stage 2B — a term-provided Operator picked from `term.operators[]`.
      *  Per-operator detail is recorded in `MCMCResult.termOpAcceptanceCounts`
      *  (keyed by `${termName}.${opName}`); this lumped tag is what wall-clock
@@ -844,6 +847,10 @@ export interface MCMCConfig {
         nniAlign?: number;
         /** NNI without realignment — PG restricted to i=l.  Default 0. */
         nni?: number;
+        /** DP-6 (#230) TKF-DP topology co-sampling — symmetric NNI + decoupled realign through the
+         *  born-only column-changing repair ({@link tryTkfdpTopology}).  Requires a repair term
+         *  (`--sample-tkfdp`); off (0) by default. */
+        tkfdpTopology?: number;
         /** Tree-scaling.  Default 0. */
         treeScale?: number;
         /** Branch-sliding.  Default 0. */
@@ -1219,7 +1226,8 @@ export interface MCMCResult {
         slideNodeAlign: { accepted: number; proposed: number };
         reattachMtm: { accepted: number; proposed: number };
         timeValidSlideMtm: { accepted: number; proposed: number };
-        timeValidSlide: { accepted: number; proposed: number };    };
+        timeValidSlide: { accepted: number; proposed: number };
+        tkfdpTopology: { accepted: number; proposed: number };    };
     /** F5.5 Stage 2B — per-term-operator acceptance counts, keyed by
      *  `${termName}.${opName}` (the operator's stable identifier).  Empty
      *  when no term provides operators.  Use alongside `acceptanceCounts.termOperator`
@@ -1409,7 +1417,7 @@ type RealignEnvProposers = {
  *  then eq tkfdp-column-changing-accept = `Q_align + ΔL_TKF92 + ℓ(H',C') − ℓ(H,C)`. */
 function acceptAlignProposal(
     rng: RandomNumberGenerator,
-    history: History, proposed: History, logHR: Real, breakdown: AlignSubtreeBreakdown,
+    history: History, proposed: History, logHR: Real, breakdown: AlignSubtreeBreakdown | undefined,
     priorLogProb: (h: History) => Real, currentExtra: Map<string, StateSlot>,
     repair: RepairAccept | undefined,
     /** DP-6 born-only repair-vs-relabel presence gate.  Forwarded to `onHistoryProposed`;
@@ -1514,6 +1522,73 @@ async function tryAlignSubtree(
     // shared accept adds the prior delta and (under a DP-6 repair term) fires the
     // column-changing repair on the patched extra.  `nodes` is the realigned region 𝒲.
     return acceptAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra, repair, nodes, undefined, params);
+}
+
+/**
+ * DP-6 TKF-DP topology co-sampling (#230, `doc/plans/dp6-topology-cosampling.md`) — the THIRD leg:
+ * sample the TREE jointly with alignment + coevolution partition under detailed balance.
+ *
+ * A SYMMETRIC nearest-neighbour interchange (uniform over the invariant `2(n-3)` set,
+ * {@link nnAttachmentProposal}, selection ratio 1) + a realign, routed through the VALIDATED
+ * born-only column-changing repair ({@link acceptAlignProposal} + `repair`).  Built deliberately
+ * NOT on the MTM engine (which folds the prior into its `w_z` weights — incompatible with the
+ * decoupled-score-then-repair contract; that is why `reattachMTM` throws for a repair term).
+ * Instead it reuses the validated standalone {@link PruneGraftAlign} for the NNI's prune-graft +
+ * realign + the cross-topology reverse alignment density.  Decoupled scoring is automatic: PGA
+ * scores against `params`, whose base substitution factor (`Σ ColumnLogProb`) IS the cluster's
+ * singleton Felsenstein `fSub` (root-invariant post-A1), i.e. the decoupled `ℓ_sing`; the repair
+ * then re-adds the coupling-excess and cancels the CRP prior via the patched-extra `priorDelta`.
+ *
+ * The composite M-H ratio handed to the accept is
+ *   `logHR = logHR_PGA + [log ℓ_ln − log(ℓ_ij + ℓ_jk)]`
+ * — PGA's `ΔlogL_decoupled + Q_align(A|A')/Q_align(A'|A)` plus the prune-graft branch-length
+ * Jacobian for the uniform split (`ℓ_lm = u·ℓ_ln`) / merge (`ℓ_ij+ℓ_jk → ℓ_ik`), exactly as the
+ * standalone-PGA detailed-balance test (`_stat_db_prunegraftalign`).  The NNI selection ratio is
+ * 0 (symmetric).  `realignedRegion` = ALL nodes: a non-empty PRESENCE gate so the born-only repair
+ * runs — its node contents are unused (the diff recovers the created/destroyed columns from the
+ * histories).  Without a `repair` term this degenerates to a plain symmetric NNIAlign (the move is
+ * TKF-DP-gated in the dispatch, so that path is only hit by a misconfiguration).
+ */
+async function tryTkfdpTopology(
+    rng: RandomNumberGenerator,
+    history: History,
+    params: TKF92Params,
+    bandWidth: Integer,
+    priorLogProb: (h: History) => Real,
+    currentExtra: Map<string, StateSlot>,
+    maxProposalSeqLen: number,
+    repair: RepairAccept | undefined,
+): Promise<MoveOutcome> {
+    const att = await nnAttachmentProposal.sample(rng, history, true);
+    if (att === null) return { h_prime: history, accepted: false };
+    const { i, j, x, k, l, n } = att;
+    const l_ln = history.branchLength.get(makeBranchKey(l, n))!;
+    const l_jx = history.branchLength.get(makeBranchKey(j, x))!;
+    const l_ij = history.branchLength.get(makeBranchKey(i, j))!;
+    const l_jk = history.branchLength.get(makeBranchKey(j, k))!;
+    const l_lm = rng() * l_ln;                 // uniform split offset on the target branch
+    const l_mx = l_jx;                          // inherited pendant
+    const logLengthCorrection = Math.log(l_ln) - Math.log(l_ij + l_jk);
+
+    let proposed: History, pgaLogHR: Real;
+    try {
+        [proposed, pgaLogHR] = await PruneGraftAlign(
+            rng, i, j, x, l, n, history, l_lm, l_mx, bandWidth, params, maxProposalSeqLen,
+        );
+    } catch (e) {
+        if (e instanceof NoTracebackPathError) return { h_prime: history, accepted: false, logHR: -Infinity };
+        throw e;
+    }
+    if (!isValidHistory(proposed)) return { h_prime: history, accepted: false, logHR: -Infinity };
+    if (Number.isNaN(pgaLogHR)) throw new Error('tryTkfdpTopology: PruneGraftAlign returned NaN logHR (kernel bug).');
+    if (!Number.isFinite(pgaLogHR)) return { h_prime: history, accepted: false, logHR: -Infinity };
+
+    // Region = ALL nodes: the born-only repair's presence gate (contents unused; it diffs H vs H').
+    const region = new Set<Node>(GetTreeNodes(proposed.tree));
+    return acceptAlignProposal(
+        rng, history, proposed, pgaLogHR + logLengthCorrection, undefined,
+        priorLogProb, currentExtra, repair, region, undefined, params,
+    );
 }
 
 /** Shared accept step for a CHOSEN AlignSubtree neighbourhood: run the
@@ -2397,7 +2472,7 @@ export async function runMCMC(
     const recordSampled = config.recordSampledHistories ?? !(config.skipSampledHistoriesStorage ?? false);
     const moveTypeKeys = ['alignSubtree', 'alignBranch', 'alignNode', 'alignBranchFull', 'alignNodeFull',
         'pruneGraftAlign', 'pruneGraft',
-        'nniAlign', 'nni', 'treeScale', 'branchSlide',
+        'nniAlign', 'nni', 'tkfdpTopology', 'treeScale', 'branchSlide',
         'sliceBranch', 'slideNode', 'slideNodeAlign',
         'reattachMtm', 'timeValidSlideMtm', 'timeValidSlide', 'termOperator'] as const;
     const wallByMove = new Map<string, MoveWallStats>(
@@ -2432,7 +2507,8 @@ export async function runMCMC(
             slideNodeAlign: { accepted: 0, proposed: 0 },
             reattachMtm: { accepted: 0, proposed: 0 },
             timeValidSlideMtm: { accepted: 0, proposed: 0 },
-            timeValidSlide: { accepted: 0, proposed: 0 },            termOperator: { accepted: 0, proposed: 0 },
+            timeValidSlide: { accepted: 0, proposed: 0 },
+            tkfdpTopology: { accepted: 0, proposed: 0 },            termOperator: { accepted: 0, proposed: 0 },
         },
         termOpAcceptanceCounts: new Map(),
         moveObs,
@@ -2485,7 +2561,9 @@ export async function runMCMC(
     let wSNA = config.moveWeights.slideNodeAlign ?? 0;
     let wSPM = config.moveWeights.reattachMtm ?? 0;
     let wTVSM = config.moveWeights.timeValidSlideMtm ?? 0;
-    let wTVS = config.moveWeights.timeValidSlide ?? 0;    // SlideNode-family tunables (\secref{slidenode}).
+    let wTVS = config.moveWeights.timeValidSlide ?? 0;
+    let wTkfdpTopo = config.moveWeights.tkfdpTopology ?? 0;
+    // SlideNode-family tunables (\secref{slidenode}).
     const slideReach = config.slideReach ?? Infinity;
     const slideDecay = config.slideDecay ?? 1;
     const sliceWidth = config.sliceWidth ?? 1;
@@ -2563,7 +2641,7 @@ export async function runMCMC(
     // #71: `let` so the periodic re-tune can keep it consistent with the
     // rewritten weight scalars (the active-builtin total is held constant, so
     // this only ever drifts by float-rounding — recomputed defensively).
-    let totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTS + wBS + wSB + wSN + wSNA + wSPM + wTVSM + wTVS + wTermOps;
+    let totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTkfdpTopo + wTS + wBS + wSB + wSN + wSNA + wSPM + wTVSM + wTVS + wTermOps;
     // `!(>0)` catches NaN (an explicit NaN weight) as well as ≤0, instead of the
     // old `<= 0` which let NaN through to silently break move selection.
     if (!(totalWeight > 0)) {
@@ -2587,7 +2665,7 @@ export async function runMCMC(
         ['alignSubtree', wAS], ['alignBranch', wAB], ['alignNode', wAN],
         ['alignBranchFull', wABF], ['alignNodeFull', wANF],
         ['pruneGraftAlign', wPGA], ['pruneGraft', wPG],
-        ['nniAlign', wNNIA], ['nni', wNNI], ['treeScale', wTS], ['branchSlide', wBS],
+        ['nniAlign', wNNIA], ['nni', wNNI], ['tkfdpTopology', wTkfdpTopo], ['treeScale', wTS], ['branchSlide', wBS],
         ['sliceBranch', wSB], ['slideNode', wSN], ['slideNodeAlign', wSNA],
         ['reattachMtm', wSPM], ['timeValidSlideMtm', wTVSM], ['timeValidSlide', wTVS],    ];
     const mwActive: MoveType[] = mwInitial.filter(([, w]) => w > 0).map(([m]) => m);
@@ -2669,6 +2747,7 @@ export async function runMCMC(
         acc += wPG;   if (u < acc) return { kind: 'builtin', type: 'pruneGraft' };
         acc += wNNIA; if (u < acc) return { kind: 'builtin', type: 'nniAlign' };
         acc += wNNI;  if (u < acc) return { kind: 'builtin', type: 'nni' };
+        acc += wTkfdpTopo; if (u < acc) return { kind: 'builtin', type: 'tkfdpTopology' };
         acc += wTS;   if (u < acc) return { kind: 'builtin', type: 'treeScale' };
         acc += wBS;   if (u < acc) return { kind: 'builtin', type: 'branchSlide' };
         acc += wSB;   if (u < acc) return { kind: 'builtin', type: 'sliceBranch' };
@@ -2973,6 +3052,13 @@ export async function runMCMC(
             outcome = await reattachMTM(
                 rng, current, iterParams, config.bandWidth, priorLogProb, proposalSeqCap,
                 { realign: false, K: 1, pendant: 'inherited', attach: 'nn' }, currentExtra, terms,
+            );
+        } else if (moveType === 'tkfdpTopology') {
+            // DP-6 (#230): symmetric NNI + decoupled realign routed through the born-only
+            // column-changing repair (`acceptAlignProposal` + `repairAccept`).  TKF-DP-gated.
+            outcome = await tryTkfdpTopology(
+                rng, current, iterParams, config.bandWidth, priorLogProb, currentExtra,
+                proposalSeqCap, repairAccept,
             );
         } else if (moveType === 'treeScale') {
             // F3.2 Stage B — TreeScaling returns the new branch lengths
@@ -3309,6 +3395,7 @@ export async function runMCMC(
                 wPG = mwCur.get('pruneGraft') ?? wPG;
                 wNNIA = mwCur.get('nniAlign') ?? wNNIA;
                 wNNI = mwCur.get('nni') ?? wNNI;
+                wTkfdpTopo = mwCur.get('tkfdpTopology') ?? wTkfdpTopo;
                 wTS = mwCur.get('treeScale') ?? wTS;
                 wBS = mwCur.get('branchSlide') ?? wBS;
                 wSB = mwCur.get('sliceBranch') ?? wSB;
@@ -3316,7 +3403,7 @@ export async function runMCMC(
                 wSNA = mwCur.get('slideNodeAlign') ?? wSNA;
                 wSPM = mwCur.get('reattachMtm') ?? wSPM;
                 wTVSM = mwCur.get('timeValidSlideMtm') ?? wTVSM;
-                wTVS = mwCur.get('timeValidSlide') ?? wTVS;                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTS + wBS + wSB + wSN + wSNA + wSPM + wTVSM + wTVS + wTermOps;
+                wTVS = mwCur.get('timeValidSlide') ?? wTVS;                totalWeight = wAS + wAB + wAN + wABF + wANF + wPGA + wPG + wNNIA + wNNI + wTkfdpTopo + wTS + wBS + wSB + wSN + wSNA + wSPM + wTVSM + wTVS + wTermOps;
             }
             // Reset the window every interval (even on a dead/zero window) so
             // stale counts don't leak into the next regime.  EXCEPTION: the
