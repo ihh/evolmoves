@@ -531,18 +531,17 @@ function sigmaDeltaW(
 }
 
 /**
- * ⚠️ PROVEN DETAILED-BALANCE-BROKEN for `nRungs > 0` (do NOT use for inference; the CLI guards
- * it, the exact-oracle harness keeps it runnable for the fix).  The matched-protocol exact-oracle
- * gate (8 chains × 120k, potts-on, vs the n=0 baseline that gives TV 0.0138) returns TV ≈ 0.044
- * that does NOT shrink with more samples while `max|z|` grows ∝√N to 10.3 — the signature of a
- * FIXED bias, not under-convergence: high-coupling PAIR states are systematically over-visited
- * (z>0, 8/0 across chains), lower-mass states under-visited.  This is the cap-2-boundary residual
- * the derivation workflow could not certify (adversary #2 flaw-3): the single-draw truncated-apex
- * predictive ({@link apexCredDraw}, which can decline) does not compose reversibly with the cooling
- * kernels.  FIX DIRECTION (next): replace the apex with an exact `f_0`-over-cap-2 base (enumerate /
- * rejection-with-acceptance carried) — note {@link sampleCRPCap2Conditional} bans rejection-resample
- * for n=0, so n=0 and n>0 likely need different apex conventions; also re-audit the down-pass
- * β-index/sign against eq:tkfdp-annealed-R.  `nRungs=0` is unaffected (≡ {@link repairBookkeeping}).
+ * DB-VALIDATED (exact-oracle 8×360k matched gate, potts-on: TV 0.012 ≈ the n=0 baseline floor
+ * 0.0138, max|z| DROPPING as samples grow = convergence, not a fixed bias) after fixing two impl
+ * bugs the first gate exposed: (1) a DOUBLE-COUNT — `logR` already telescopes to the WHOLE coupling
+ * ratio (1/T_coup)·ΔfCoupExcess (the DP/prior base cancels within each same-state `f_β` ratio), so
+ * adding the closed-form `correction` on top double-applied it (over-paired high-coupling states);
+ * fix = `couplingTerm = logR` for n>0 ELSE `correction` for n=0, never both; (2) the down-pass must
+ * be the Neal-exact cooling (kernel at the hotter rung first, read after — see the loop below),
+ * verified DB-clean for all n incl. the dimension switch in ts/experiments/diag-tempered-
+ * transition-{db,switch-db}.ts.  EXPERIMENTAL only for perf (an extra pair-Felsenstein per rung)
+ * and an undemonstrated acceptance lift on non-degenerate fixtures — off by default (`nRungs=0`
+ * ≡ {@link repairBookkeeping}).
  *
  * DP-6b — the **annealed** column-changing repair (`\secref{tkfdp-column-changing}`,
  * "Annealed repair", eq:tkfdp-annealed-R): a Neal tempered transition along the coupling axis

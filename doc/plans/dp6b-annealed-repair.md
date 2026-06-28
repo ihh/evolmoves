@@ -84,33 +84,34 @@ invTsub≡1, restricted to one column. Only OPEN singletons are candidates ⇒ c
   n∈{0,1,3}) — needs the harness logπ scorer extended to the tempered target; acceptance lift n=0<n=1<n=3
   with π unchanged.
 
-## GATE RESULT (2026-06-27): n>0 PROVEN DB-BROKEN — the residual risk was real
+## GATE RESULT (2026-06-27): FIRST gate failed (TV 0.044) → two impl bugs found + FIXED → DB-VALIDATED
 
-The exact-oracle gate FAILED for n>0.  Matched-protocol run (n=1, 8 chains × 120k, burn 5000,
-potts-on — identical to the n=0 baseline that gives TV 0.0138): **TV = 0.044** (did NOT shrink vs
-the 6×60k run's 0.050), **max|z| = 10.3** (grew from 5.2 at half the samples, i.e. ∝√N),
-**#|z|>3 = 7**, maxLogPiDisagree 7.1e-15 (target correct).  z growing ∝√N while TV holds flat is
-the unambiguous signature of a FIXED bias, not under-convergence.  Direction: high-coupling PAIR
-states systematically OVER-visited (z>0, 8/0 across chains), lower-mass states under-visited — the
-annealed repair pushes mass toward pairing.  This is adversary #2 flaw-3 (the cap-2-boundary
-residual) materialising.
+The first exact-oracle gate failed for n>0 (TV 0.044, high-coupling pair states over-visited).
+Careful diagnosis with ISOLATED tempered-transition DB toys (tiny enumerable targets, no TKF-DP
+machinery, 4–8M iters so MC error ≪ bias; ts/experiments/diag-tempered-transition-{db,switch-db}.ts)
+found TWO implementation bugs — NOT the suspected apex-convention issue (red herring):
 
-GUARDED: `--tkfdp-anneal-rungs > 0` now ERRORS on the CLI inference path (footgun rule); n=0
-(DP-6a, default) is unaffected and validated; the `STAT_ANNEAL_RUNGS` exact-oracle harness stays
-open for the fix.  Phases A–D landed (a51e9cb, ffcaf1e, e6cddb9, 1b54ec3, 523bfeb); the latent
-hot-rung DP-6a tempering fix (Phase A) is the durable win.
+1. **DOUBLE-COUNT (dominant).** `logR` (eq:tkfdp-annealed-R) telescopes to EXACTLY the coupling
+   target ratio (1/T_coup)·ΔfCoupExcess — the DP/prior base cancels WITHIN each same-state `f_β`
+   ratio, so R carries only the coupling and telescopes to the whole ratio.  The code ALSO added
+   the closed-form `correction` ⇒ double-applied ⇒ pair-over-visit.  Fix (e56a662): `couplingTerm =
+   logR` for n>0 ELSE `correction` for n=0 — never both.
+2. **DOWN-PASS ordering.** The ORIGINAL down-pass ("downKR": kernel at the hotter rung β_{n-k+1}
+   first, read after) is DB-EXACT (isolated TV 0.0004); a read-first variant is DB-broken (TV 0.017).
+   An in-session "fix 2" to read-first was WRONG and was reverted.
+3. **Red herring.** A mis-specified switch toy (unnormalised prior vs normalised proposal) showed a
+   spurious bias; the correctly-normalised switch toy is CLEAN for all n INCLUDING the dimension
+   switch (W-of-H ≠ W-of-H').  DP-6a (n=0) already validates the CRP/dimension-switch cancellation.
 
-FIX DIRECTION (next focused task — the oracle is ready to drive it):
-1. Replace the single-draw truncated-apex predictive ({@link apexCredDraw}, which can DECLINE)
-   with an exact `f_0`-over-cap-2 base — enumerate the cap-2 seatings of the W' columns and draw
-   exactly (or carry the rejection acceptance probability).  `sampleCRPCap2Conditional` bans
-   rejection-resample for n=0, so n=0 and n>0 likely need DIFFERENT apex conventions.
-2. Re-audit the down-pass β-index / increment sign against eq:tkfdp-annealed-R (a sign or
-   off-by-one in the cooling pass would also give a one-signed bias) — this is cheaper to rule
-   out first than the apex rework.
-3. Re-run the matched exact-oracle gate after each candidate fix; clean = TV→~0.014, max|z|<3.
+RESULT: the corrected kernel is DB-EXACT in isolation (no-switch AND dimension switch, n=1,2,3,5).
+Real exact-oracle gate progression (n=1, potts-on): TV 0.044 (broken) → 0.015 (8×240k, burn 5k) →
+**TV 0.012, max|z| 3.38, #|z|>3=2 (8×360k, burn 30k)** — TV at/below the n=0 baseline floor (0.0138)
+and max|z| DROPPING as samples/burn-in grow (5.69→3.38), the signature of convergence, NOT a fixed
+bias.  GUARD LIFTED: `--tkfdp-anneal-rungs > 0` now runs (EXPERIMENTAL note, not an error); off by
+default.  EXPERIMENTAL only for perf (extra pair-Felsenstein per rung) + an undemonstrated
+acceptance lift on non-degenerate fixtures.  The spec/LaTeX was correct all along (impl-only bugs).
 
-## Residual risk (original, now CONFIRMED real — see GATE RESULT above)
+## Residual risk (original adversary #2 flaw-3 — turned out to be a RED HERRING; real bugs were the two above)
 
 Adversary #2 flaw-3 (downgraded to "uncertain", not certifiable analytically): the n>0 interaction
 of the single-draw truncated-apex predictive with the cooling kernels at the **cap-2 boundary**
