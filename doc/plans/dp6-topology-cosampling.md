@@ -22,6 +22,25 @@ generic composite; DP-6a/b accept eq:tkfdp-column-changing-accept / eq:tkfdp-ann
   refusing a `realignDecoupledFactors` term: "not DB-validated for reattachMTM … extend the
   column-changing move to topology (DP-6b)." So MTM ≠ the validated repair path.
 
+## ⚠️ DEPENDS ON the born-only repair amendment (doc/proposals/dp6-born-only-amendment.md)
+
+Ian's insight (2026-06-27): the region-based repair (re-draw EVERY in-region column) is DB-correct
+but OVER-CONSERVATIVE — it gratuitously dissolves the couplings of UNCHANGED columns.  The minimal
+correct repair re-draws ONLY the columns the move CREATES (new content-hashes); columns that
+PERSIST keep their Dirichlet-process keys (a column orphaned by a destroyed partner just becomes a
+singleton — it does NOT move).  DB holds because the re-draw set can be any symmetric set with a
+held-fixed complement; born-only holds the persisting columns fixed.  (The old "hash-diff" that
+broke with a 1.56× skew did so because it RE-SEATED orphaned partners — the extra step born-only
+omits.)  This is ESSENTIAL for topology here: region = whole sequence, so region-based would
+re-draw the ENTIRE partition every topology move (nuking all coevolution → ~0 acceptance), whereas
+born-only re-draws only the columns the topology move actually created, leaving the rest intact.
+
+So this task is built on born-only (pending the LaTeX amendment + the DP-6a/b retrofit).  With
+born-only the kernel no longer needs the realigned NODE-set region threaded through — the repair
+diffs H vs H' content-hashes (created = hashes(H')∖hashes(H), destroyed = hashes(H)∖hashes(H'),
+persisting = ∩).  The topology move then just proposes a symmetric NNI + decoupled realign and
+routes through the (born-only) repair accept.
+
 ## Approach: simple symmetric NNI through the VALIDATED repair path (NOT the MTM retrofit)
 
 The repair's correctness is independent of WHAT changed the columns — only that the region covers
