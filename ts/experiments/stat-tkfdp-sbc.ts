@@ -43,6 +43,7 @@ import {
   buildClusterContext, ClusterContext, clusterAwareSubstitutionLogL,
   partitionSummaryFromSlot, pairClusterId, slotToPotts,
 } from '../cluster/cluster-likelihood';
+import { makePottsCap2Model } from '../cluster/covariation-model';
 import { buildPairRateMatrix } from '../felsenstein-paired';
 import { crpCap2LogDensity, sampleFullCRPBlocks } from '../cluster/cap2-crp';
 import { sampleGamma, logGammaPdf } from '../substmodels/block-gibbs';
@@ -62,6 +63,7 @@ function rev2(pi: number[], rho01: number): DenseRateMatrix {
 }
 const Q0 = rev2([0.35, 0.65], 1.6), Q1 = rev2([0.6, 0.4], 2.4);
 const blocky = new BlockyRateMatrix([Q0, Q1], [0.45, 0.55]);   // C=2, k=2
+const model = makePottsCap2Model({ sub: blocky });
 const base: TKF92Params = { sub: blocky, indel: { lambda: 0.05, mu: 0.06, r: 0.3 } };
 const NEWICK = '((A:0.35,B:0.45)X:0.3,(C:0.4,D:0.55)Y:0.25)Z;';
 const LEAVES = ['A', 'B', 'C', 'D'];
@@ -138,7 +140,7 @@ function runChain(simHistory: History, chainN: number, burnIn: number, thin: num
   const ops: Operator[] = term.operators;
   const ctx = buildClusterContext(simHistory);
   const cache = new Map<string, number>();
-  const LL = (e: Map<string, StateSlot>) => clusterAwareSubstitutionLogL(simHistory, readPartition(e), blocky, slotToPotts(readPottsSlot(e), k), ctx, cache);
+  const LL = (e: Map<string, StateSlot>) => clusterAwareSubstitutionLogL(simHistory, readPartition(e), model, blocky, slotToPotts(readPottsSlot(e), k), ctx, cache);
 
   let extra = term.sampleInitial(rng, { history: simHistory, extra: new Map() });
   let curLL = LL(extra), curPrior = priorLogProb(extra, ctx);

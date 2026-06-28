@@ -21,6 +21,7 @@ import { seededRNG } from '../rng';
 import { ChainState } from '../priors';
 import { columnCRPCap2Prior } from '../cluster/column-crp';
 import { buildClusterContext, clusterAwareSubstitutionLogL, pairClusterId, partnerOf } from '../cluster/cluster-likelihood';
+import { makePottsCap2Model } from '../cluster/covariation-model';
 import { crpCap2LogDensity, enumerateCap2Partitions, partitionSummary, cap2Key } from '../cluster/cap2-crp';
 
 const dna: Alphabet = ['A', 'C', 'G', 'T'];
@@ -34,6 +35,7 @@ function reversibleDNA(pi: number[], rho: number[][]): DenseRateMatrix {
 const Q0 = reversibleDNA([0.15, 0.30, 0.35, 0.20], [[0, 2.5, 0.6, 0.9], [2.5, 0, 1.1, 4.0], [0.6, 1.1, 0, 0.7], [0.9, 4.0, 0.7, 0]]);
 const Q1 = reversibleDNA([0.30, 0.20, 0.25, 0.25], [[0, 1.0, 3.0, 0.5], [1.0, 0, 0.8, 2.2], [3.0, 0.8, 0, 1.4], [0.5, 2.2, 1.4, 0]]);
 const blocky = new BlockyRateMatrix([Q0, Q1], [0.4, 0.6]);
+const model = makePottsCap2Model({ sub: blocky });
 const base: TKF92Params = { sub: blocky, indel: { lambda: 0.05, mu: 0.06, r: 0.3 } };
 
 const seqs = new Map<string, string>([
@@ -62,7 +64,7 @@ function renorm(logW: number[]): number[] {
 }
 function exactPosterior(H: number[][], alphaZ: number): Map<string, number> {
   const parts = enumerateCap2Partitions(M);
-  const probs = renorm(parts.map((p) => crpCap2LogDensity(partitionSummary(p), alphaZ) + clusterAwareSubstitutionLogL(history, partnerToMap(p), blocky, H)));
+  const probs = renorm(parts.map((p) => crpCap2LogDensity(partitionSummary(p), alphaZ) + clusterAwareSubstitutionLogL(history, partnerToMap(p), model, blocky, H)));
   const exact = new Map<string, number>();
   parts.forEach((p, i) => exact.set(cap2Key(p), probs[i]));
   return exact;
@@ -101,10 +103,10 @@ function main(): void {
   process.stderr.write('coupling-off (H≡0): partition-invariance + 60k sweeps...\n');
   const zeros = Array.from({ length: 4 }, () => new Array(4).fill(0));
   // deterministic: L(B) is the same for every cap-2 partition at H≡0.
-  const allS = clusterAwareSubstitutionLogL(history, new Map(), blocky, zeros);
+  const allS = clusterAwareSubstitutionLogL(history, new Map(), model, blocky, zeros);
   const invDev = Math.max(
-    Math.abs(clusterAwareSubstitutionLogL(history, partnerToMap([1, 0, 2, 3, 4]), blocky, zeros) - allS),
-    Math.abs(clusterAwareSubstitutionLogL(history, partnerToMap([1, 0, 3, 2, 4]), blocky, zeros) - allS),
+    Math.abs(clusterAwareSubstitutionLogL(history, partnerToMap([1, 0, 2, 3, 4]), model, blocky, zeros) - allS),
+    Math.abs(clusterAwareSubstitutionLogL(history, partnerToMap([1, 0, 3, 2, 4]), model, blocky, zeros) - allS),
   );
   const parts = enumerateCap2Partitions(M);
   const prior = renorm(parts.map((p) => crpCap2LogDensity(partitionSummary(p), alphaZ)));

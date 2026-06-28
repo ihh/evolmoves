@@ -31,6 +31,7 @@ import { columnCRPCap2Prior } from '../cluster/column-crp';
 import {
   buildClusterContext, clusterFactorDecomposition, clusterAwareSubstitutionLogL, pairClusterId,
 } from '../cluster/cluster-likelihood';
+import { makePottsCap2Model } from '../cluster/covariation-model';
 import { makeTargetLogLikelihood, makeTargetLogLikelihoodComponents } from '../mcmc';
 import { buildTargetConfig } from '../mcmc-runner';
 
@@ -44,6 +45,7 @@ function reversibleDNA(pi: number[], rho: number[][]): DenseRateMatrix {
 const Q0 = reversibleDNA([0.15, 0.30, 0.35, 0.20], [[0, 2.5, 0.6, 0.9], [2.5, 0, 1.1, 4.0], [0.6, 1.1, 0, 0.7], [0.9, 4.0, 0.7, 0]]);
 const Q1 = reversibleDNA([0.30, 0.20, 0.25, 0.25], [[0, 1.0, 3.0, 0.5], [1.0, 0, 0.8, 2.2], [3.0, 0.8, 0, 1.4], [0.5, 2.2, 1.4, 0]]);
 const blocky = new BlockyRateMatrix([Q0, Q1], [0.4, 0.6]);
+const model = makePottsCap2Model({ sub: blocky });
 const base: TKF92Params = { sub: blocky, indel: { lambda: 0.05, mu: 0.06, r: 0.3 } };
 const seqs = new Map<string, string>([
   ['A', 'ACGTACGTACGTACGTACGTACGT'], ['B', 'ACGTACGTACGTACGAACGTACGT'],
@@ -73,12 +75,12 @@ describe('DP-7 coupling tempering axis (`\\secref{tkfdp-tempering}`)', () => {
     const h0 = ctx.colHash.get(ctx.msa[0])!, h5 = ctx.colHash.get(ctx.msa[5])!;
     const partition = new Map([[h0, pairClusterId(h0, h5)], [h5, pairClusterId(h0, h5)]]);
     // H ≠ 0: a real coupling excess, and the sum reconstructs the full factor exactly.
-    const d = clusterFactorDecomposition(history, partition, blocky, initH);
-    expect(d.fSub + d.fCoupExcess).toBe(clusterAwareSubstitutionLogL(history, partition, blocky, initH));
+    const d = clusterFactorDecomposition(history, partition, model, blocky, initH);
+    expect(d.fSub + d.fCoupExcess).toBe(clusterAwareSubstitutionLogL(history, partition, model, blocky, initH));
     expect(Math.abs(d.fCoupExcess)).toBeGreaterThan(1e-6);   // coupling is real under H ≠ 0
     // H ≡ 0: the pair marginal factorises ⇒ Δ_coup ≡ 0 (to numerical precision).
     const zeros = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
-    const d0 = clusterFactorDecomposition(history, partition, blocky, zeros);
+    const d0 = clusterFactorDecomposition(history, partition, model, blocky, zeros);
     expect(d0.fCoupExcess).toBeCloseTo(0, 9);
   });
 
@@ -90,7 +92,7 @@ describe('DP-7 coupling tempering axis (`\\secref{tkfdp-tempering}`)', () => {
     extra.set('column.partition', { kind: 'StringMap', value: new Map([[h0, pairClusterId(h0, h5)], [h5, pairClusterId(h0, h5)]]) });
     const { targetConfig } = buildTargetConfig([term], undefined);
     const comp = await makeTargetLogLikelihoodComponents(base, { ...targetConfig!, boundExtra: extra })(history);
-    const d = clusterFactorDecomposition(history, readPartition(extra), blocky, initH);
+    const d = clusterFactorDecomposition(history, readPartition(extra), model, blocky, initH);
     expect(comp.logSub).toBe(d.fSub);
     expect(comp.logCoup).toBe(d.fCoupExcess);
     // Without a cluster term (base TKF92) logCoup is identically 0 (additive, back-compat).
@@ -106,7 +108,7 @@ describe('DP-7 coupling tempering axis (`\\secref{tkfdp-tempering}`)', () => {
     extra.set('column.partition', { kind: 'StringMap', value: new Map([[h0, pairClusterId(h0, h5)], [h5, pairClusterId(h0, h5)]]) });
     const { targetConfig } = buildTargetConfig([term], undefined);
     const cfg = { ...targetConfig!, boundExtra: extra };
-    const fCoupExcess = clusterFactorDecomposition(history, readPartition(extra), blocky, initH).fCoupExcess;
+    const fCoupExcess = clusterFactorDecomposition(history, readPartition(extra), model, blocky, initH).fCoupExcess;
 
     const llCold = await makeTargetLogLikelihood(base, cfg)(history);
     // T_coup = 1 ⇒ no change (the critical cold-chain invariant).

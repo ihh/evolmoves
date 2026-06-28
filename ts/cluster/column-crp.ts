@@ -39,6 +39,7 @@ import {
   clusterFactorDecomposition, pottsToSlot, slotToPotts,
 } from './cluster-likelihood';
 import { reassignColumnsOperator, repairBookkeeping, annealedRepairBookkeeping, REASSIGN_SLOT } from './reassign';
+import { makePottsCap2Model } from './covariation-model';
 import { pottsSlideOperator, alphaZSliceOperator } from './cluster-moves';
 import { BoundedPairLikelihoodCache } from './pair-marginal';
 import { selectPinnedRealignSpan, nSpansForRegion, relabelCoupledPartitionByDelta } from './pinned-realign';
@@ -142,6 +143,12 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
   // delete-oldest) to dodge V8's Map-tombstone cliff — see BoundedPairLikelihoodCache.
   const pairCache = new BoundedPairLikelihoodCache(opts.pairCacheMaxEntries ?? DEFAULT_PAIR_CACHE_MAX_ENTRIES);
 
+  // The covariation LIKELIHOOD is the cap-2 Potts {@link CovariationModel} (B-layer): the sampler
+  // (reassign sweep + column-changing repair) and the factor overrides all score through it.  Holds
+  // the cross-call p_smarg memo; shares `pairCache` for p_pmarg.  A future variant (latent dynamic
+  // field, blocks > 2) is a different CovariationModel behind this same seam.
+  const model = makePottsCap2Model(base);
+
   const readPartition = (extra: Map<string, StateSlot>): Map<string, string> =>
     (extra.get('column.partition')?.value as Map<string, string> | undefined) ?? new Map();
   const readPotts = (extra: Map<string, StateSlot>): number[][] => {
@@ -158,7 +165,7 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
     // 'coupling-excess' factor below (each tempered by its own axis).
     ['substitution-felsenstein', async (history, params, extra) => {
       const sub = (params as TKF92Params).sub;
-      return clusterAwareSubstitutionLogL(history, readPartition(extra), sub, readPotts(extra), undefined, pairCache);
+      return clusterAwareSubstitutionLogL(history, readPartition(extra), model, sub, readPotts(extra), undefined, pairCache);
     }],
     // F2.5b DP-7: the coupling factor f_coup = `Σ_pairs Δ_coup` (\eqref{eq:tkfdp-fcoup}).
     // makeTargetLogLikelihood applies the coupling CORRECTION `(1/T_coup − 1/T_sub)`
@@ -166,7 +173,7 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
     // and the replica swap reads it untempered as f_coup.  ≡ 0 at H ≡ 0.
     ['coupling-excess', async (history, params, extra) => {
       const sub = (params as TKF92Params).sub;
-      return clusterFactorDecomposition(history, readPartition(extra), sub, readPotts(extra), undefined, pairCache).fCoupExcess;
+      return clusterFactorDecomposition(history, readPartition(extra), model, sub, readPotts(extra), undefined, pairCache).fCoupExcess;
     }],
   ]);
 
@@ -267,7 +274,7 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
       ['default', crpDensity(state) + pottsAlphaZPrior(state)],
     ]),
     operators: [
-      reassignColumnsOperator(base, pairCache, { subsampleFraction: opts.reassignSubsample, weight: opts.reassignWeight }),
+      reassignColumnsOperator(base, pairCache, model, { subsampleFraction: opts.reassignSubsample, weight: opts.reassignWeight }),
       pottsSlideOperator(opts.pottsSlideSigma ?? 0.3, opts.pottsSlideWeight ?? 1),
       alphaZSliceOperator(alphaZShape, alphaZRate, opts.alphaZSliceWidth ?? 1, alphaZWeight),
     ],
@@ -284,7 +291,7 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
       // correction is tempered by 1/T_coup so the column-changing accept matches that rung's
       // tempered target.  Cold (no params / T_coup=1) ⇒ 1.
       const tCoup = params ? getTempCoup(params) : 1;
-      const repairOpts = { base: base.sub, pairCache, k, alphaZ: readAlphaZ(oldState.extra), tCoup };
+      const repairOpts = { base: base.sub, model, pairCache, k, alphaZ: readAlphaZ(oldState.extra), tCoup };
       // DP-6b: route to the annealed (Neal tempered-transition) repair when `annealRungs > 0`,
       // else the DP-6a single prior-draw repair (bit-identical at annealRungs=0).
       return (opts.annealRungs && opts.annealRungs > 0)

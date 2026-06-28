@@ -21,7 +21,8 @@ import { History, BuildMSA } from '../history';
 import { MSAColumn } from '../msa';
 import { RateMatrix } from '../submat';
 import { canonicalizeTree, columnCoordsKey } from '../cache/canonical-hash';
-import { pSmarg, pPmarg, PairLikelihoodCache } from './pair-marginal';
+import { PairLikelihoodCache } from './pair-marginal';
+import type { CovariationModel } from './covariation-model';
 
 /** Separator for a pair's cluster id `sorted(h_i, h_j).join(':')`.  Lossless coord-keys
  *  use only `K`, digits, `,` and `.`, so they never contain ':'. */
@@ -120,19 +121,16 @@ export function partitionSummaryFromSlot(partition: Map<string, string>, ctx: Cl
  * per-class-pair `pPmarg` cache (DP-1).
  */
 export function clusterFactorDecomposition(
-  history: History, partition: Map<string, string>, sub: RateMatrix, H: number[][],
+  history: History, partition: Map<string, string>, model: CovariationModel, sub: RateMatrix, H: number[][],
   ctx?: ClusterContext, cache?: PairLikelihoodCache,
 ): { fSub: Real; fCoupExcess: Real } {
   const c = ctx ?? buildClusterContext(history);
-  // pSmarg is needed for EVERY column (the f_sub sum), so compute + memo once.
-  const pS = new Map<MSAColumn, Real>();
+  // The covariation LIKELIHOOD is the model's: a lazy BlockScorer (no `swept` hint).  fSub = Σ
+  // singletonLogLik over EVERY column; fCoupExcess = Σ couplingExcess over the blocks (cap-2: pairs).
+  const scorer = model.prepare(history, c, { sub, H, pairCache: cache });
   let fSub = 0;
-  for (const col of c.msa) {
-    const v = pSmarg(history, c.root, col, sub);
-    pS.set(col, v);
-    fSub += v;
-  }
-  // Coupling excess: one Δ_coup per pair (each pair visited once via `done`).
+  for (const col of c.msa) fSub += scorer.singletonLogLik(col);
+  // Coupling excess: one Δ_coup per block (each visited once via `done`).
   let fCoupExcess = 0;
   const done = new Set<string>();
   for (const col of c.msa) {
@@ -143,7 +141,7 @@ export function clusterFactorDecomposition(
     const ph = partnerOf(cid, h);
     const partnerCol = c.hashToCol.get(ph);
     if (!partnerCol) throw new Error(`clusterFactorDecomposition: pair partner column ${ph} (cluster ${cid}) not present`);
-    fCoupExcess += pPmarg(history, c.root, col, partnerCol, sub, H, cache) - pS.get(col)! - pS.get(partnerCol)!;
+    fCoupExcess += scorer.couplingExcess([col, partnerCol]);
     done.add(h); done.add(ph);
   }
   return { fSub, fCoupExcess };
@@ -158,10 +156,10 @@ export function clusterFactorDecomposition(
  * per-class-pair `pPmarg` cache (DP-1).
  */
 export function clusterAwareSubstitutionLogL(
-  history: History, partition: Map<string, string>, sub: RateMatrix, H: number[][],
+  history: History, partition: Map<string, string>, model: CovariationModel, sub: RateMatrix, H: number[][],
   ctx?: ClusterContext, cache?: PairLikelihoodCache,
 ): Real {
-  const { fSub, fCoupExcess } = clusterFactorDecomposition(history, partition, sub, H, ctx, cache);
+  const { fSub, fCoupExcess } = clusterFactorDecomposition(history, partition, model, sub, H, ctx, cache);
   return fSub + fCoupExcess;
 }
 
