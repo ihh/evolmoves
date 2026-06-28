@@ -12,7 +12,11 @@ import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping, Alphabet } from '../sequence';
 import { MSAColumn } from '../msa';
 import { History } from '../history';
-import { mixdomForwardLogZForColumns, MixDomParams, MixDomDomain } from '../substmodels/mixdom';
+import { mixdomForwardLogZ, mixdomForwardLogZForColumns, mixdomTarget, MixDomParams, MixDomDomain } from '../substmodels/mixdom';
+import { TKF92Params } from '../tkf';
+import { validateLikelihoodOverrideOwnership } from '../priors';
+import { makeTargetLogLikelihood } from '../mcmc';
+import { buildTargetConfig } from '../mcmc-runner';
 
 const ORACLE = JSON.parse(fs.readFileSync(
   path.join(__dirname, '__data__', 'mixdom-oracle.json'), 'utf8'));
@@ -103,4 +107,28 @@ describe('MixDom O(L^2) partition Forward — f64 parity vs JAX oracle', () => {
       expect(diff).toBeLessThan(1e-8);
     });
   }
+});
+
+describe('mixdomTarget term (P1 fixed-alignment target)', () => {
+  const params = mixDomParamsFromOracle(ORACLE.model);
+
+  test('owns BOTH likelihood factors (mutually exclusive with sub/indel overriders)', () => {
+    const term = mixdomTarget(params);
+    expect([...term.likelihoodFactorOverrides!.keys()].sort())
+      .toEqual(['indel-pairhmm', 'substitution-felsenstein']);
+    expect(() => validateLikelihoodOverrideOwnership([term])).not.toThrow();
+    // a second term claiming 'substitution-felsenstein' must collide.
+    const rival = mixdomTarget(params);
+    expect(() => validateLikelihoodOverrideOwnership([term, rival])).toThrow();
+  });
+
+  test('flows through makeTargetLogLikelihood == mixdomForwardLogZ (joint on sub, 0 on indel)', async () => {
+    const fx = ORACLE.fixtures[0];
+    const history = historyFromFixture(fx);
+    const term = mixdomTarget(params);
+    const base: TKF92Params = { sub: params.domains[0].rateMatrix, indel: { lambda: 0.1, mu: 0.12, r: 0.4 } };
+    const { targetConfig } = buildTargetConfig([term], undefined);
+    const ll = await makeTargetLogLikelihood(base, targetConfig!)(history);
+    expect(ll).toBeCloseTo(mixdomForwardLogZ(history, params), 9);
+  });
 });

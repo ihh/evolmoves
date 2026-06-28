@@ -27,6 +27,7 @@ import { MSAColumn, ColumnNodes, ColumnResidues } from '../msa';
 import { DenseRateMatrix } from '../submat';
 import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
 import { TKF92Params, ComputeTKFProbs, buildTKF91CondMatrixLog } from '../tkf';
+import { LogTargetTerm, LikelihoodFactorOverride, factorOverrideTerm } from '../priors';
 
 // SMIDE state indices (the `SmideStateIndex` const enum is erased under swc — use literals).
 const ST_S = 0, ST_M = 1, ST_I = 2, ST_D = 3, ST_E = 4;
@@ -203,4 +204,36 @@ export function mixdomForwardLogZForColumns(msa: MSAColumn[], history: History, 
     barF[l] = logSumExp(Farr[l]);
   }
   return log1mKappa + logSumExp(Farr[L]);
+}
+
+/**
+ * The MixDom fixed-parameter target as an EvolMoves `LogTargetTerm` (P1: the fixed-alignment target).
+ *
+ * MixDom couples substitution and indel inside the partition sum, so it owns BOTH likelihood
+ * factors: it returns the joint `log P(MSA|tree)` on the `'substitution-felsenstein'` factor and 0 on
+ * `'indel-pairhmm'`.  Claiming both makes it mutually exclusive with the TKF-DP and MixFrag overrides
+ * ({@link import('../priors').validateLikelihoodOverrideOwnership} enforces single-ownership per
+ * factor).  No own sampled state in v1 (fixed `params`) ⇒ the no-own-state
+ * {@link factorOverrideTerm} shape.
+ *
+ * TEMPERING (v1): the joint sits on the substitution factor and is therefore tempered on the
+ * `T_sub` axis (`makeTargetLogLikelihood` tempers per factor name).  At the cold rung (T=1) this is
+ * exact, and for a single chain it is the full target; a DEDICATED `'mixdom'` replica-tempering axis
+ * (the chosen design) is a small framework follow-up — the per-factor tempering would need to read a
+ * factor-declared axis name rather than the hardcoded `T_sub`/`T_indel`.  Set `T_indel = 1` on a
+ * MixDom chain (the indel factor returns 0, so it is inert regardless).
+ *
+ * ORDERING: the forward scores the `BuildMSA` column order; for a FIXED alignment that order is
+ * fixed, so the target is a pure evaluation.  Joint alignment sampling (P2) wraps this in the
+ * indel-ordering plugin (`withIndelOrdering`) to carry/marginalise the column/within-gap ordering ψ.
+ */
+export function mixdomTarget(params: MixDomParams): LogTargetTerm {
+  const jointOnSub: LikelihoodFactorOverride = async (history) => mixdomForwardLogZ(history as History, params);
+  return factorOverrideTerm({
+    name: 'mixdom',
+    overrides: new Map<string, LikelihoodFactorOverride>([
+      ['substitution-felsenstein', jointOnSub],
+      ['indel-pairhmm', async () => 0],
+    ]),
+  });
 }
