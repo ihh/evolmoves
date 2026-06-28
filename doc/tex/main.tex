@@ -6657,6 +6657,153 @@ typically restores mixing.
 
 
 
+\section{The MixDom generalised Phylo-HMM}
+\seclabel{mixdom}
+
+\providecommand{\ndom}{N_{\mathrm{dom}}}
+\providecommand{\nfrag}{N_{\mathrm{frag}}}
+\providecommand{\nclasses}{N_{\mathrm{cls}}}
+\providecommand{\domdist}{\nu}
+\providecommand{\kappamain}{\kappa_{\mathrm{main}}}
+\providecommand{\mixdommsa}{\mathcal{M}}
+\providecommand{\mixdomtree}{\mathcal{T}}
+
+MixDom is a target-likelihood plugin (like the MixFrag model of \secref{mixfrag} and the cap-2
+TKF-DP of \secref{tkfdp}) that scores substitutions and indels \emph{jointly}.  It partitions the
+alignment columns into contiguous \emph{domains}, each drawn from one of $\ndom$ classes; each class
+carries its own TKF92 indel process and its own substitution model (optionally a per-domain
+fragment-length Markov chain and site-class mixture).  The target marginalises over the latent domain
+segmentation by a one-dimensional $O(L^2)$ Forward.  The construction follows the
+partition-reconstruction algorithm of the companion MixDom manuscript
+(\texttt{partition-recon.tex}); this appendix states it in EvolMoves notation and records the two
+EvolMoves-specific realisations: ancestral presence is read from the sampled alignment (no Fitch),
+and the ordering auxiliary composes with the indel-ordering plugin for joint alignment sampling.  The
+numerical reference is the JAX implementation in the companion repository; the TypeScript port is
+validated against it to $f64$.
+
+\subsection{The vanishing-top-level-indel limit}
+
+Tractability requires the top-level (domain-level) TKF91 indel rates to vanish, $\lambda_{\mathrm{
+main}},\mu_{\mathrm{main}}\to 0^+$, at fixed ratio $\kappamain=\lambda_{\mathrm{main}}/\mu_{\mathrm{
+main}}$.  In this limit the top-level chain has no births or deaths: the same ordered list of domains
+sits on every branch, and the top-level transition matrix collapses to $\sta\to\mat^{B}\to\fin$ with
+probability $\kappamain^{B}(1-\kappamain)$ for $B$ domains (equivalently $B$ is geometric with
+parameter $\kappamain$).  The single- and double-event relaxations are possible at $O(R)$, $O(R^2)$
+cost in the number of branches $R$ but are out of scope here.
+
+\subsection{Partition and likelihood}
+
+A partition $\mathcal{P}=(b_1,\dots,b_B)$ cuts the $L$ columns into contiguous blocks
+$b_i=[l_{i-1}+1,l_i]$, $0=l_0<l_1<\dots<l_B=L$, each block assigned a domain class
+$d_{b_i}\in\{1,\dots,\ndom\}$.  The MixDom likelihood marginalises the partition,
+\begin{equation}
+  \Pr(\mixdommsa\mid\mixdomtree)
+  = \sum_{\mathcal{P}} \Pr(\mathcal{P})\prod_{i=1}^{B} G(l_{i-1}+1,\,l_i,\,d_{b_i}),
+  \qquad
+  \Pr(\mathcal{P}) = (1-\kappamain)\,\kappamain^{B}\prod_{i=1}^{B}\domdist_{d_{b_i}},
+  \label{eq:mixdom-partition-sum}
+\end{equation}
+where $\domdist$ is the domain-class distribution and $G(i,j,d)$ \eqref{eq:mixdom-block} is the block
+likelihood of columns $i..j$ under domain class $d$.
+
+\subsection{Presence profile (read, not reconstructed)}
+
+For each column $j$ and tree node $v$ let $A_v(j)\in\{0,1\}$ indicate whether $v$ has a residue at
+column $j$.  The upstream algorithm infers internal $A_v$ by Fitch parsimony from a leaf-only MSA;
+EvolMoves instead reads $A_v(j)$ directly for \emph{every} node from the sampled history (the MSA
+built by $\buildmsa$ ranges over all tree nodes, so ancestral presence is part of the state, not
+inferred).  No Fitch step is required.
+
+\subsection{Per-branch TKF state and transition (last-touched carry)}
+
+Order the branches $r=0,1,\dots,R$, where $r=0$ is a virtual edge above the root (modelling the root
+row's residues as insertions on an infinitely long branch).  For a finite branch $r$ with parent $u$
+and child $w$, the per-column branch type is
+\begin{equation}
+  \tau_r(j) =
+  \begin{cases}
+    \mat & A_u(j)=1,\ A_w(j)=1,\\
+    \del & A_u(j)=1,\ A_w(j)=0,\\
+    \ins & A_u(j)=0,\ A_w(j)=1,\\
+    \varnothing & A_u(j)=0,\ A_w(j)=0\quad(\text{untouched}),
+  \end{cases}
+  \label{eq:mixdom-branchtype}
+\end{equation}
+and for the virtual root edge $\tau_0(j)=\ins$ wherever the root is present, else $\varnothing$.  A
+branch contributes a TKF transition only at the columns it \emph{touches} ($\tau_r(j)\neq
+\varnothing$); untouched columns are skipped and the branch carries its last-touched state.  Within a
+block $[i,j]$ and domain $d$ let $s_r(i,c)$ denote the most recent type $\tau_r$ at a touched column
+$\le c$ in the block (and $\sta$ before the first touch).  The block's per-column TKF increment at
+column $c$ sums only over touched branches,
+\begin{equation}
+  \Delta_{\mathrm{tkf}}(d,i,c) = \sum_{r:\,\tau_r(c)\neq\varnothing}
+    \log B^{(d)}_r\bigl(s_r(i,c^-),\,\tau_r(c)\bigr),
+  \label{eq:mixdom-tkfinc}
+\end{equation}
+where $c^-$ is the previous touched column (or the block start) and $B^{(d)}_r$ is the TKF91
+conditional transition matrix on $\{\sta,\mat,\ins,\del,\fin\}$ for branch $r$ under domain $d$'s
+indel rates, evaluated at \emph{zero fragment extension} (the TKF92 extension factor is applied at
+the column level, \eqref{eq:mixdom-intra}, not double-counted).  Charging untouched branches a
+self-transition would be incorrect; they are omitted from \eqref{eq:mixdom-tkfinc}.  The block-end
+factor closes \emph{every} branch from its last-touched state to $\fin$,
+$T_{\mathrm{end}}(d,i,j)=\sum_r \log B^{(d)}_r(s_r(i,j),\fin)$.
+
+\subsection{Emission and intra-block fragment Forward}
+
+Let $U(j,c)$ be the Felsenstein column likelihood of column $j$ under site class $c$, computed once
+per (column, class) over the present subtree ($O(L\,\nclasses\,R\,|\mathcal{A}|)$).  The
+class-averaged emission for domain $d$, fragment state $f$ is $E(d,j,f)=\sum_c \omega_{d f c}\,
+U(j,c)$ with site-class weights $\omega$.  The intra-block Forward over fragment states, with
+extension permitted only across columns of identical presence profile ($\delta[A(c\!-\!1)=A(c)]$),
+is
+\begin{align}
+  F_{i,i,d,f} &= e^{\Delta_{\mathrm{tkf}}(d,i,i)}\,\phi_{d f}\,E(d,i,f),\nonumber\\
+  F_{i,c,d,g} &= E(d,c,g)\sum_{f} F_{i,c-1,d,f}\Bigl[\delta[A(c\!-\!1)=A(c)]\,\varepsilon^{(d)}_{f g}
+                 + \bar\varepsilon^{(d)}_{f}\,e^{\Delta_{\mathrm{tkf}}(d,i,c)}\,\phi_{d g}\Bigr],
+  \label{eq:mixdom-intra}
+\end{align}
+where $\phi$ is the initial fragment distribution, $\varepsilon^{(d)}$ the fragment-extension matrix,
+and $\bar\varepsilon^{(d)}_f = 1-\sum_g \varepsilon^{(d)}_{f g}$.  The block likelihood marginalises
+the final fragment state and closes the block,
+\begin{equation}
+  G(i,j,d) = e^{T_{\mathrm{end}}(d,i,j)}\sum_{f} F_{i,j,d,f}\,\bar\varepsilon^{(d)}_{f}.
+  \label{eq:mixdom-block}
+\end{equation}
+
+\subsection{Inter-block Forward}
+
+The partition marginal \eqref{eq:mixdom-partition-sum} is computed by a one-dimensional Forward over
+block right-boundaries,
+\begin{equation}
+  F(l,d) = \kappamain\,\domdist_{d}\sum_{k=0}^{l-1}\bar F(k)\,G(k\!+\!1,l,d),\qquad
+  \bar F(0)=1,\ \ \bar F(k)=\sum_{d} F(k,d),
+  \label{eq:mixdom-forward}
+\end{equation}
+and the total likelihood is $\Pr(\mixdommsa\mid\mixdomtree)=(1-\kappamain)\sum_d F(L,d)$.  With the
+$G(k\!+\!1,l,d)$ produced by the incremental left-to-right intra-block pass, the cost is
+$O\!\bigl(L^2(\nfrag^2+R)\,\ndom\bigr)$ arithmetic plus the $O(L\,\nclasses\,R\,|\mathcal{A}|)$ cached
+Felsenstein.  For plain d3f1 ($\nfrag=\nclasses=1$) this is $O(L^2 R\,\ndom)$ with
+$E(d,j,\cdot)=U(j)$.
+
+\subsection{Integration as an EvolMoves target}
+
+MixDom registers a likelihood-factor override that claims \emph{both} the substitution-felsenstein
+and indel-pairhmm factors and returns the joint $\log\Pr(\mixdommsa\mid\mixdomtree)$ of
+\eqref{eq:mixdom-forward} on a single factor (zero on the other); claiming both makes it mutually
+exclusive with the TKF-DP and MixFrag overrides.  Because substitution and indel scores are
+multiplied \emph{inside} the partition sum, the result is not separable into two independently
+tempered addends, so MixDom tempers on a single named axis $T_{\mathrm{mixdom}}$ and replica exchange
+swaps on that one coupling temperature.
+
+The forward of \eqref{eq:mixdom-tkfinc} scores one indel \emph{ordering} (a specific within-gap
+insertion/deletion order), whereas the EvolMoves alignment moves marginalise orderings.  Joint
+alignment sampling under MixDom therefore carries the ordering as the auxiliary $\statepath$ of the
+indel-ordering plugin: it is carried on unchanged gaps and resampled on realigned ones with the
+matched dimension-matching Hastings term, so the chain marginalises $\statepath$ and targets the
+homology-level MixDom likelihood.  At a fixed alignment the ordering is determined and the target is
+a pure evaluation.
+
+
 \printbibliography[heading=bibintoc]
 
 \printindex
