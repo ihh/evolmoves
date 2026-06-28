@@ -116,6 +116,76 @@ export function proposeResampleBranch(
   return { proposed: { history: state.history, extra }, logHR: logQold - logQnew };
 }
 
+/** True iff branch `(lo,hi)` has the SAME pairwise alignment (homology) and endpoint sequence
+ *  lengths in both histories — i.e. its ordering can be carried unchanged.  Compared over the
+ *  canonical `(lo,hi)` orientation in both. */
+function sameBranchAlignment(oldH: History, newH: History, lo: Node, hi: Node): boolean {
+  if (oldH.seqLen.get(lo) !== newH.seqLen.get(lo)) return false;
+  if (oldH.seqLen.get(hi) !== newH.seqLen.get(hi)) return false;
+  const a = oldH.pairwise.get(lo, hi), b = newH.pairwise.get(lo, hi);
+  if (a === undefined || b === undefined) return false;
+  const pa = a.getPairs(), pb = b.getPairs();
+  if (pa.length !== pb.length) return false;
+  for (let k = 0; k < pa.length; k++) if (pa[k][0] !== pb[k][0] || pa[k][1] !== pb[k][1]) return false;
+  return true;
+}
+
+/**
+ * Reconcile the `'indel.ordering'` slot when a core alignment/topology move proposes a new history —
+ * the **carry / resample / drop** protocol (`doc/proposals/indel-ordering-plugin.md` §3a).  For each
+ * branch of the PROPOSED history: CARRY $\psi_b$ if the branch survives with an unchanged pairwise
+ * alignment (no Hastings contribution — it cancels), else FRESH-sample $\psi'_b$ from the standard
+ * TKF path posterior (`SamplePaths`) and subtract its forward density.  For each OLD branch not
+ * carried (DESTROYED or REALIGNED): add the reverse density of its old ordering.  The returned
+ * `logHR` is therefore
+ *   `Σ_{destroyed ∪ realigned} log q(ψ_b^old | H)  −  Σ_{created ∪ realigned} log q(ψ'_b | H')`,
+ * exactly the rjMCMC dimension-matching the joint $(H,\psi)$ detailed balance requires (the standard
+ * "reverse density of destroyed auxiliary minus forward density of created auxiliary").  This is the
+ * ψ-side of the hook's `logHR`; an order-sensitive target adds its `ℓ(H',ψ') − ℓ(H,ψ)` likelihood
+ * delta on top (see the plugin doc §4 / the future `withIndelOrdering` helper).
+ *
+ * `oldState.extra` is never mutated; a fresh {@link BranchPaths} is returned.  Consumes `rng` (the
+ * fresh draws), so the runner must call it in fixed registration order for replay determinism.
+ */
+export function reconcileOrdering(
+  oldState: ChainState, proposedHistory: History, rng: RandomNumberGenerator, params: TKF92Params,
+): { newOrdering: BranchPaths; logHR: Real } {
+  const oldHistory = oldState.history;
+  const oldBP = orderingFromExtra(oldState.extra);
+  const oldRoot = canonicalRoot(oldHistory.tree);
+  const newRoot = canonicalRoot(proposedHistory.tree);
+  const newBP = new BranchPaths();
+  let logHR = 0;
+
+  const branchLogQ = (history: History, root: Node, bp: BranchPaths, branchKey: BranchKey): Real =>
+    logSampledPathsProb(new Set<BranchKey>([branchKey]), root, history, bp, params);
+
+  const carried = (bk: BranchKey): boolean => {
+    if (oldBP === undefined || !oldHistory.tree.has(bk)) return false;
+    const [lo, hi] = parseBranch(bk);
+    return sameBranchAlignment(oldHistory, proposedHistory, lo, hi);
+  };
+
+  // Proposed branches: carry (free) or fresh-sample (subtract forward density).
+  for (const bk of proposedHistory.tree) {
+    const [lo, hi] = parseBranch(bk);
+    if (carried(bk)) {
+      newBP.set(lo, hi, oldBP!.get(lo, hi)!.slice());
+    } else {
+      const [drawn, logQnew] = SamplePaths(rng, new Set<BranchKey>([bk]), newRoot, proposedHistory, params);
+      newBP.set(lo, hi, drawn.get(lo, hi)!);
+      logHR -= logQnew;
+    }
+  }
+  // Old branches not carried (destroyed, or realigned survivors): add reverse density.
+  if (oldBP !== undefined) {
+    for (const bk of oldHistory.tree) {
+      if (!carried(bk)) logHR += branchLogQ(oldHistory, oldRoot, oldBP, bk);
+    }
+  }
+  return { newOrdering: newBP, logHR };
+}
+
 /** Seed the `'indel.ordering'` slot for a history: a stochastic traceback ($\psi \sim q(\cdot\mid H)$)
  *  on every branch via `SamplePaths`.  Used by `sampleInitial` and (P1) by `onHistoryProposed` to
  *  fresh-sample created/realigned branches. */

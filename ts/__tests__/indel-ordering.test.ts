@@ -19,11 +19,11 @@ import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping, Alphabet } from '../sequence';
 import { TKF92Params } from '../tkf';
 import { seededRNG } from '../rng';
-import { makeBranchKey, GetTreeNodes, Tree, BranchKey } from '../tree';
+import { makeBranchKey, parseBranch, GetTreeNodes, Tree, BranchKey } from '../tree';
 import { ChainState, StateSlot, serializeExtra, deserializeExtra } from '../priors';
 import { BranchPaths, logSampledPathsProb, isBranchPathsConsistentWithSeqLen } from '../mcmc';
 import {
-  indelOrderingTerm, proposeResampleBranch, orderingFromExtra,
+  indelOrderingTerm, proposeResampleBranch, orderingFromExtra, reconcileOrdering,
   INDEL_ORDERING_SLOT, BRANCH_PATHS_KIND, sampleOrdering,
 } from '../indel-ordering';
 
@@ -70,6 +70,59 @@ describe('indel-ordering plugin — mechanics', () => {
     expect(restored.get(R, A)).toEqual(bp.get(R, A));
     const restoredEntries = new Map([...restored.entries()]);
     for (const [key, path] of bp.entries()) expect(restoredEntries.get(key)).toEqual(path);
+  });
+});
+
+describe('indel-ordering plugin — reconcileOrdering carry/resample/drop (exact dimension-matching)', () => {
+  // A second history with the SAME tree + SAME leaf sequences (A="010", B="0110") but a DIFFERENT
+  // R→A homology (A's row re-gapped): R→A is realigned (now gapless), R→B is unchanged (carried).
+  const h0 = buildFixture().history;
+  const h1 = parseTreeAndMSA('(A:0.4,B:0.4)R;',
+    new Map([['A', '01-0'], ['B', '0110'], ['R', '**-*']]) as never, bin).history;
+  const R = h0.nodeName.nameToNode.get('R')!, A = h0.nodeName.nameToNode.get('A')!, B = h0.nodeName.nameToNode.get('B')!;
+  const root = Math.max(...GetTreeNodes(h0.tree));
+  const branchLogQ = (history: typeof h0, anc: number, desc: number, path: number[]) => {
+    const bp = new BranchPaths(); bp.set(anc, desc, path);
+    return logSampledPathsProb(new Set<BranchKey>([makeBranchKey(anc, desc)]), root, history, bp, params);
+  };
+
+  test('proposed === old: everything carried, logHR 0, ordering byte-identical', () => {
+    const term = indelOrderingTerm(params);
+    const state: ChainState = { history: h0, extra: term.sampleInitial(seededRNG(4), { history: h0, extra: new Map() }) };
+    const { newOrdering, logHR } = reconcileOrdering(state, h0, seededRNG(123), params);
+    expect(logHR).toBe(0);
+    const oldBP = orderingFromExtra(state.extra)!;
+    for (const [key, path] of oldBP.entries()) {
+      const [lo, hi] = parseBranch(key);
+      expect(newOrdering.get(lo, hi)).toEqual(path);
+    }
+  });
+
+  test('one branch realigned: partner carried, realigned fresh, logHR = reverse(old) − forward(new)', () => {
+    expect(h0.pairwise.get(R, A)!.getPairs()).not.toEqual(h1.pairwise.get(R, A)!.getPairs());  // R→A changed
+    expect(h0.pairwise.get(R, B)!.getPairs()).toEqual(h1.pairwise.get(R, B)!.getPairs());       // R→B unchanged
+    const term = indelOrderingTerm(params);
+    const state: ChainState = { history: h0, extra: term.sampleInitial(seededRNG(8), { history: h0, extra: new Map() }) };
+    const oldBP = orderingFromExtra(state.extra)!;
+    const { newOrdering, logHR } = reconcileOrdering(state, h1, seededRNG(9), params);
+    // R→B carried byte-identical; R→A is a fresh, valid path on h1.
+    expect(newOrdering.get(R, B)).toEqual(oldBP.get(R, B));
+    expect(isBranchPathsConsistentWithSeqLen(newOrdering, h1.tree, h1.seqLen)).toBe(true);
+    // Independent dimension-matching: only R→A changed ⇒ logHR = log q(ψ_RA^old | h0) − log q(ψ_RA^new | h1).
+    const expected = branchLogQ(h0, R, A, oldBP.get(R, A)!) - branchLogQ(h1, R, A, newOrdering.get(R, A)!);
+    expect(logHR).toBeCloseTo(expected, 9);
+  });
+
+  test('no old slot ⇒ all branches fresh-created, logHR = −Σ forward densities', () => {
+    const state: ChainState = { history: h0, extra: new Map() };           // no ordering slot
+    const { newOrdering, logHR } = reconcileOrdering(state, h0, seededRNG(31), params);
+    expect(isBranchPathsConsistentWithSeqLen(newOrdering, h0.tree, h0.seqLen)).toBe(true);
+    let expected = 0;
+    for (const [key, path] of newOrdering.entries()) {
+      const [lo, hi] = parseBranch(key);
+      expected -= branchLogQ(h0, lo, hi, path);
+    }
+    expect(logHR).toBeCloseTo(expected, 9);
   });
 });
 
