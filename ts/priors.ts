@@ -449,6 +449,13 @@ export interface LogTargetTerm {
          *  the old/new histories.  Absent ⇒ no realignment (e.g. a topology-only NNI, or
          *  a non-align move) ⇒ the hook does a key-preserving relabel only. */
         realignedRegion?: Set<Node>,
+        /** The live (per-rung) model params, carrying the chain's tempering axes
+         *  (`T_sub`/`T_coup`).  The TKF-DP column-changing repair tempers its
+         *  coupling-excess correction by `1/T_coup` so a HOT replica rung's accept
+         *  matches that rung's tempered target (DP-7 Amendment 3, `\secref{tkfdp-tempering}`);
+         *  it is also where the annealed repair (DP-6b) reads its ladder foot
+         *  `β=1/T_coup`.  Absent ⇒ `T=1` (cold), bit-identical to the pre-tempering form. */
+        params?: import('./tkf').TKF92Params,
     ): { extraPatch: Map<string, StateSlot>; logHR: Real };
 
     /** F2.5b DP-6 column-changing realign (`\secref{tkfdp-column-changing}`).  The
@@ -897,13 +904,15 @@ export function applyHistoryProposedHooks(
     proposedHistory: History,
     rng: RandomNumberGenerator,
     realignedRegion?: Set<Node>,
+    /** Live per-rung params (tempering axes) forwarded to each term's hook (DP-7/DP-6b). */
+    params?: import('./tkf').TKF92Params,
 ): { extra: Map<string, StateSlot>; logHR: Real } {
     let extra = oldState.extra;
     let copied = false;
     let logHR = 0;
     for (const term of terms) {
         if (!term.onHistoryProposed) continue;
-        const { extraPatch, logHR: dHR } = term.onHistoryProposed(oldState, proposedHistory, rng, realignedRegion);
+        const { extraPatch, logHR: dHR } = term.onHistoryProposed(oldState, proposedHistory, rng, realignedRegion, params);
         logHR += dHR;
         if (extraPatch.size > 0) {
             if (!copied) { extra = new Map(extra); copied = true; }
