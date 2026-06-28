@@ -22,6 +22,22 @@ generic composite; DP-6a/b accept eq:tkfdp-column-changing-accept / eq:tkfdp-ann
   refusing a `realignDecoupledFactors` term: "not DB-validated for reattachMTM … extend the
   column-changing move to topology (DP-6b)." So MTM ≠ the validated repair path.
 
+## ✅ DEPENDS ON the born-only repair amendment — LANDED + DB-VALIDATED (2026-06-27)
+
+Born-only is done: LaTeX amendment applied (commit 9470333), TS retrofit (commit f3ba29f),
+exact-oracle DB-validated (n=0 TV 0.011, n=1 TV 0.011, both at/below the 0.0138 floor;
+maxLogPiDisagree ~1e-14).  The kernel now diffs H vs H' over the lossless `columnCoordsKey`
+(`reduceToCred`, collision-safe) — no node-set region thread needed.  `region` survives only as a
+repair-vs-relabel PRESENCE gate.  So this topology task can build directly on it: a symmetric NNI
++ decoupled realign routed through `acceptAlignProposal` with a non-empty `realignedRegion` (any
+non-empty set — contents unused) triggers the born-only repair, which re-draws only the columns the
+topology move created.  REMAINING CAVEAT for topology: across a TREE change the canonical ids must be
+computed consistently for H and H' (else a persisting column reads as created+destroyed and is
+needlessly re-drawn) — verify the canonicalization is tree-change-stable, or key the diff on a
+tree-invariant column identity, before the topology DB gate.
+
+(original dependency note, for context:)
+
 ## ⚠️ DEPENDS ON the born-only repair amendment (doc/proposals/dp6-born-only-amendment.md)
 
 Ian's insight (2026-06-27): the region-based repair (re-draw EVERY in-region column) is DB-correct
