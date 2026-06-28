@@ -66,7 +66,7 @@ import { RateMatrix } from '../submat';
 import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
 import { ChainState, StateSlot, Operator } from '../priors';
 import { TKF92Params, getTempSub, getTempCoup } from '../tkf';
-import { PairLikelihoodCache, pottsHash } from './pair-marginal';
+import { PairLikelihoodCache, pottsHash, pSmarg, pPmarg } from './pair-marginal';
 import { pairColumnLogProbPartial } from '../felsenstein-paired';
 import { pairColumnLogProbWasm, pairWasmAvailable } from '../wasm/felsenstein-paired-wasm';
 import { columnDataHash, treeHash } from '../cache/canonical-hash';
@@ -340,6 +340,66 @@ export function reassignBookkeeping(
   return { extraPatch, logHR: 0 };
 }
 
+/** The region/C_red reduction shared by the DP-6a prior-draw repair and the DP-6b annealed
+ *  repair (`\secref{tkfdp-column-changing}`, "Unpair by region").  `\W` = every H' column
+ *  present at a realigned node; `C_red` = `rawC` with every both-in-`\W` edge removed (`\W`
+ *  columns unseated).  The OUTSIDE is byte-identical in H and H'.  Returns the surviving
+ *  outside–outside pairs, the open tables a `\W` column may join, the closed count, and both
+ *  cluster contexts.  Deterministic; identical forward and reverse (region-symmetric). */
+interface CredReduction {
+  ctxOld: ClusterContext; ctxNew: ClusterContext;
+  rawC: Map<string, string>; potts: number[][];
+  wHashes: string[]; openHashes: string[]; nClosed: number;
+  survivingPairs: Array<[string, string]>;
+}
+function reduceToCred(oldState: ChainState, proposedHistory: History, region: Set<Node>, k: number): CredReduction {
+  const pottsSlot = oldState.extra.get('cluster.pottsMatrix')?.value as number[] | undefined;
+  const potts = pottsSlot ? slotToPotts(pottsSlot, k) : Array.from({ length: k }, () => new Array<number>(k).fill(0));
+  const ctxNew = buildClusterContext(proposedHistory);
+  const ctxOld = buildClusterContext(oldState.history);
+  const rawC = readPartition(oldState.extra);
+  const inRegion = (col: MSAColumn): boolean => { for (const n of ColumnNodes(col)) if (region.has(n)) return true; return false; };
+  const wHashes: string[] = [];
+  const outsideHashes = new Set<string>();
+  for (const col of ctxNew.msa) { const h = ctxNew.colHash.get(col)!; if (inRegion(col)) wHashes.push(h); else outsideHashes.add(h); }
+  wHashes.sort();
+  const openHashes: string[] = [];
+  let nClosed = 0;
+  const survivingPairs: Array<[string, string]> = [];
+  const seenCid = new Set<string>();
+  for (const h of outsideHashes) {
+    const cid = rawC.get(h) ?? h;
+    if (cid === h) { openHashes.push(h); continue; }
+    const partnerH = partnerOf(cid, h);
+    if (outsideHashes.has(partnerH)) { if (!seenCid.has(cid)) { seenCid.add(cid); nClosed++; survivingPairs.push([h, partnerH]); } }
+    else { openHashes.push(h); }
+  }
+  openHashes.sort();
+  return { ctxOld, ctxNew, rawC, potts, wHashes, openHashes, nClosed, survivingPairs };
+}
+
+/** The apex CRP-prior draw of the `\W` couplings (the DP-6a repair proposal, and the DP-6b
+ *  apex bridge `β=0`).  Returns `C' = surviving outside pairs ⊕ the `\W` key re-draw`, with
+ *  `declined` set when the draw fell outside cap-2 support (the composite move then rejects). */
+function apexCredDraw(red: CredReduction, alphaZ: number, rng: RandomNumberGenerator): { cPrime: Map<string, string>; declined: boolean } {
+  const { wHashes, openHashes, nClosed, survivingPairs } = red;
+  const { partner, declined } = sampleCRPCap2Conditional(wHashes.length, openHashes.length, nClosed, alphaZ, rng);
+  const cPrime = new Map<string, string>();
+  for (const [a, b] of survivingPairs) { const cid = pairClusterId(a, b); cPrime.set(a, cid); cPrime.set(b, cid); }
+  if (declined) {
+    if (process.env.TKFDP_DECLINE_COUNT === '1') { (globalThis as Record<string, unknown>).__decline = (((globalThis as Record<string, unknown>).__decline as number) ?? 0) + 1; }
+    return { cPrime, declined: true };
+  }
+  const nW = wHashes.length;
+  for (let i = 0; i < nW; i++) {
+    const p = partner[i];
+    if (p === -1) continue;
+    if (p < nW) { if (p < i) continue; const cid = pairClusterId(wHashes[i], wHashes[p]); cPrime.set(wHashes[i], cid); cPrime.set(wHashes[p], cid); }
+    else { const oh = openHashes[p - nW]; const cid = pairClusterId(wHashes[i], oh); cPrime.set(wHashes[i], cid); cPrime.set(oh, cid); }
+  }
+  return { cPrime, declined: false };
+}
+
 /**
  * DP-6a — the column-changing **repair** (`\secref{tkfdp-column-changing}`,
  * eq tkfdp-column-changing-accept).  The term's `onHistoryProposed` for a chain whose
@@ -402,85 +462,150 @@ export function repairBookkeeping(
   // pre-tempering form.  Without this, a HOT replica rung's column-changing accept would
   // use the untempered coupling correction and over-/under-visit relative to its target.
   const invTc = opts.tCoup && opts.tCoup > 0 ? 1 / opts.tCoup : 1;
-  const pottsSlot = oldState.extra.get('cluster.pottsMatrix')?.value as number[] | undefined;
-  const potts = pottsSlot ? slotToPotts(pottsSlot, k)
-    : Array.from({ length: k }, () => new Array<number>(k).fill(0));
 
-  const ctxNew = buildClusterContext(proposedHistory);
-  const ctxOld = buildClusterContext(oldState.history);
-  const rawC = readPartition(oldState.extra);                // old partition on H (content-hash keyed)
-
-  // `\W` = every H' column present at a realigned node; its complement is the untouched
-  // OUTSIDE (identical content-hash + partition in H and H').
-  const inRegion = (col: MSAColumn): boolean => {
-    for (const n of ColumnNodes(col)) if (region.has(n)) return true;
-    return false;
-  };
-  const wHashes: string[] = [];
-  const outsideHashes = new Set<string>();
-  for (const col of ctxNew.msa) {
-    const h = ctxNew.colHash.get(col)!;
-    if (inRegion(col)) wHashes.push(h); else outsideHashes.add(h);
-  }
-  wHashes.sort();
-
-  // C_red over the OUTSIDE columns (the reduced intermediate, shared by both directions):
-  // a `rawC` pair SURVIVES iff both members are outside; an outside column whose partner was
-  // in `\W` has had that partner "leave the restaurant", so it is an OPEN table a re-seated
-  // `\W` column may join.  (An outside column never re-draws its own key.)
-  const openHashes: string[] = [];
-  let nClosed = 0;                                           // outside–outside pairs (joining ⇒ size-3 ⇒ decline)
-  const survivingPairs: Array<[string, string]> = [];
-  const seenCid = new Set<string>();
-  for (const h of outsideHashes) {
-    const cid = rawC.get(h) ?? h;
-    if (cid === h) { openHashes.push(h); continue; }         // outside singleton ⇒ open
-    const partnerH = partnerOf(cid, h);
-    if (outsideHashes.has(partnerH)) {                       // outside–outside ⇒ survives
-      if (!seenCid.has(cid)) { seenCid.add(cid); nClosed++; survivingPairs.push([h, partnerH]); }
-    } else {
-      openHashes.push(h);                                    // partner was in `\W` (left) ⇒ open
-    }
-  }
-  openHashes.sort();
-
-  const { partner, declined } = sampleCRPCap2Conditional(wHashes.length, openHashes.length, nClosed, alphaZ, rng);
-
-  // cPrime = surviving outside pairs ⊕ the `\W` key re-draw.  On decline the move rejects
-  // (logHR −∞); the patch is then discarded by `acceptAlignProposal`, so we still return a
-  // structurally-valid (outside-only) partition.
-  const cPrime = new Map<string, string>();
-  for (const [a, b] of survivingPairs) { const cid = pairClusterId(a, b); cPrime.set(a, cid); cPrime.set(b, cid); }
+  const red = reduceToCred(oldState, proposedHistory, region, k);
+  const { cPrime, declined } = apexCredDraw(red, alphaZ, rng);
+  // On decline the move rejects (logHR −∞); the patch is discarded by `acceptAlignProposal`,
+  // so we still return a structurally-valid (outside-only) partition.
   if (declined) {
-    if (process.env.TKFDP_DECLINE_COUNT === '1') { (globalThis as Record<string, unknown>).__decline = (((globalThis as Record<string, unknown>).__decline as number) ?? 0) + 1; }
     const patch = new Map<string, StateSlot>();
     patch.set('column.partition', { kind: 'StringMap', value: cPrime });
     patch.set(REASSIGN_SLOT, setToReassign([]));
     return { extraPatch: patch, logHR: -Infinity };
   }
-  const nW = wHashes.length;
-  for (let i = 0; i < nW; i++) {
-    const p = partner[i];
-    if (p === -1) continue;                                  // `\W` column stays a singleton
-    if (p < nW) {
-      if (p < i) continue;                                   // W–W pair already set at the lower index
-      const cid = pairClusterId(wHashes[i], wHashes[p]);
-      cPrime.set(wHashes[i], cid); cPrime.set(wHashes[p], cid);
-    } else {                                                 // W–outside-open pair (keys coincide)
-      const oh = openHashes[p - nW];
-      const cid = pairClusterId(wHashes[i], oh);
-      cPrime.set(wHashes[i], cid); cPrime.set(oh, cid);
-    }
-  }
 
-  const coupNew = clusterFactorDecomposition(proposedHistory, cPrime, base, potts, ctxNew, pairCache).fCoupExcess;
-  const coupOld = clusterFactorDecomposition(oldState.history, rawC, base, potts, ctxOld, pairCache).fCoupExcess;
+  const coupNew = clusterFactorDecomposition(proposedHistory, cPrime, base, red.potts, red.ctxNew, pairCache).fCoupExcess;
+  const coupOld = clusterFactorDecomposition(oldState.history, red.rawC, base, red.potts, red.ctxOld, pairCache).fCoupExcess;
   const correction = invTc * (coupNew - coupOld);
-  const repairRatio = crpCap2LogDensity(partitionSummaryFromSlot(rawC, ctxOld), alphaZ)
-                    - crpCap2LogDensity(partitionSummaryFromSlot(cPrime, ctxNew), alphaZ);
+  const repairRatio = crpCap2LogDensity(partitionSummaryFromSlot(red.rawC, red.ctxOld), alphaZ)
+                    - crpCap2LogDensity(partitionSummaryFromSlot(cPrime, red.ctxNew), alphaZ);
 
   const extraPatch = new Map<string, StateSlot>();
   extraPatch.set('column.partition', { kind: 'StringMap', value: cPrime });
   extraPatch.set(REASSIGN_SLOT, setToReassign([]));          // repaired ⇒ nothing pending for the sweep
   return { extraPatch, logHR: correction + repairRatio };
+}
+
+/** DP-6b coupling-axis annealing ladder: `β[0]=1/T_coup` (foot, the rung's target) down to
+ *  `β[n]=0` (apex, bare CRP prior), linear in β.  `n=0` ⇒ the single point `[1/T_coup]`. */
+export function couplingBetaLadder(tCoup: number, n: number): number[] {
+  const foot = tCoup > 0 ? 1 / tCoup : 1;
+  if (n <= 0) return [foot];
+  const beta: number[] = [];
+  for (let i = 0; i <= n; i++) beta.push(foot * (1 - i / n));
+  return beta;
+}
+
+/** Per-pass reseat context for the DP-6b annealed kernel: `p_smarg` for every column under a
+ *  given alignment, and an `f_β`-consistent `p_pmarg` lookup (memoised per class-pair via the
+ *  shared `pairCache`).  These are the SAME quantities the DP-3 sweep weights with, so the
+ *  annealed kernel targets the same `f_β`. */
+function buildReseatContext(
+  history: History, ctx: ClusterContext, sub: RateMatrix, potts: number[][], pairCache?: PairLikelihoodCache,
+): { pS: Map<MSAColumn, Real>; pPmargFast: (a: MSAColumn, b: MSAColumn) => Real } {
+  const pS = new Map<MSAColumn, Real>();
+  for (const col of ctx.msa) pS.set(col, pSmarg(history, ctx.root, col, sub));
+  const pPmargFast = (a: MSAColumn, b: MSAColumn): Real => pPmarg(history, ctx.root, a, b, sub, potts, pairCache);
+  return { pS, pPmargFast };
+}
+
+/** `ΣΔ_coup` over the `\W`-pairs of `partition` (the ladder energy, \eqref{eq:tkfdp-coupling-excess}):
+ *  `Σ_{pairs touching \W} [p_pmarg(i,j) − p_smarg(i) − p_smarg(j)]`.  Outside–outside (`C_red`)
+ *  pairs are β-independent and excluded (they cancel in the telescoped logR anyway). */
+function sigmaDeltaW(
+  partition: Map<string, string>, wSet: Set<string>, ctx: ClusterContext,
+  pS: Map<MSAColumn, Real>, pPmargFast: (a: MSAColumn, b: MSAColumn) => Real,
+): Real {
+  let s = 0;
+  const seen = new Set<string>();
+  for (const [h, cid] of partition) {
+    if (cid === h || seen.has(cid)) continue;            // singleton, or pair already counted
+    seen.add(cid);
+    const partnerH = partnerOf(cid, h);
+    if (!wSet.has(h) && !wSet.has(partnerH)) continue;   // C_red outside–outside pair
+    const colA = ctx.hashToCol.get(h), colB = ctx.hashToCol.get(partnerH);
+    if (!colA || !colB) continue;                        // defensive: a key not in this context
+    s += pPmargFast(colA, colB) - pS.get(colA)! - pS.get(colB)!;
+  }
+  return s;
+}
+
+/**
+ * DP-6b — the **annealed** column-changing repair (`\secref{tkfdp-column-changing}`,
+ * "Annealed repair", eq:tkfdp-annealed-R): a Neal tempered transition along the coupling axis
+ * β.  Up-pass MELTS `rawC`'s `\W` couplings under the OLD alignment (β: 1/T_coup → 0); the apex
+ * (β=0) realigns (already in `proposedHistory`) and draws fresh `\W'` couplings from the CRP
+ * prior ({@link apexCredDraw}); the down-pass RE-FREEZES under the NEW alignment (β: 0 →
+ * 1/T_coup) to the candidate `C'`.  Each rung is ONE self-reversible single-site {@link
+ * seatColumn} (a uniform-random `\W` column), so the per-rung kernel densities cancel by
+ * detailed balance and only the coupling-excess increments survive in `logR`
+ * (\eqref{eq:tkfdp-annealed-R}); the fresh apex draw's proposal density is carried SEPARATELY
+ * as the DP-6a `repairRatio` (it cancels the runner's CRP `priorDelta`).  `nRungs=0` ⇒ empty
+ * passes ⇒ exactly {@link repairBookkeeping} (same single apex rng draw) — the
+ * `n=0`-equivalence the unit test pins.  Exact for any `nRungs` (\secref{tkfdp-column-changing});
+ * larger `nRungs` trades cost for acceptance, not bias.
+ */
+export function annealedRepairBookkeeping(
+  oldState: ChainState, proposedHistory: History, rng: RandomNumberGenerator,
+  opts: { base: RateMatrix; pairCache?: PairLikelihoodCache; k: number; alphaZ: number; tCoup?: number; nRungs: number },
+  region?: Set<Node>,
+): { extraPatch: Map<string, StateSlot>; logHR: Real } {
+  if (!region || region.size === 0) return reassignBookkeeping(oldState, proposedHistory);
+  const { base, pairCache, k, alphaZ, nRungs } = opts;
+  const tCoup = opts.tCoup && opts.tCoup > 0 ? opts.tCoup : 1;
+  const invTc = 1 / tCoup;
+  const logAlphaZ = Math.log(alphaZ);
+  const red = reduceToCred(oldState, proposedHistory, region, k);
+  const beta = couplingBetaLadder(tCoup, nRungs);          // β[0]=1/T_coup .. β[nRungs]=0
+  const wSetNew = new Set(red.wHashes);
+  let logR = 0;
+
+  // UP-PASS — melt rawC's `\W` couplings under the OLD alignment, β: foot → 0.  x_0 = live partition.
+  if (nRungs > 0) {
+    const up = buildReseatContext(oldState.history, red.ctxOld, base, red.potts, pairCache);
+    const wColsOld = red.ctxOld.msa.filter((c) => { for (const n of ColumnNodes(c)) if (region.has(n)) return true; return false; });
+    const wSetOld = new Set(wColsOld.map((c) => red.ctxOld.colHash.get(c)!));
+    const x = new Map(red.rawC);
+    for (let kk = 1; kk <= nRungs; kk++) {
+      logR += (beta[kk] - beta[kk - 1]) * sigmaDeltaW(x, wSetOld, red.ctxOld, up.pS, up.pPmargFast);
+      if (wColsOld.length > 0) {
+        const colI = wColsOld[Math.min(wColsOld.length - 1, Math.floor(rng() * wColsOld.length))];
+        seatColumn(x, colI, red.ctxOld.msa, up.pS, up.pPmargFast, red.ctxOld.colHash, logAlphaZ, 1, beta[kk], rng);
+      }
+    }
+  }
+
+  // APEX — realign (in proposedHistory) + fresh CRP-prior draw of the `\W'` couplings.
+  const { cPrime, declined } = apexCredDraw(red, alphaZ, rng);
+  if (declined) {
+    const patch = new Map<string, StateSlot>();
+    patch.set('column.partition', { kind: 'StringMap', value: cPrime });
+    patch.set(REASSIGN_SLOT, setToReassign([]));
+    return { extraPatch: patch, logHR: -Infinity };
+  }
+
+  // DOWN-PASS — re-freeze under the NEW alignment, β: 0 → foot.  y_0 = C_red ⊕ apex `\W'` draw.
+  const y = cPrime;
+  if (nRungs > 0) {
+    const down = buildReseatContext(proposedHistory, red.ctxNew, base, red.potts, pairCache);
+    const wColsNew = red.ctxNew.msa.filter((c) => wSetNew.has(red.ctxNew.colHash.get(c)!));
+    for (let kk = 1; kk <= nRungs; kk++) {
+      if (wColsNew.length > 0) {
+        const colI = wColsNew[Math.min(wColsNew.length - 1, Math.floor(rng() * wColsNew.length))];
+        seatColumn(y, colI, red.ctxNew.msa, down.pS, down.pPmargFast, red.ctxNew.colHash, logAlphaZ, 1, beta[nRungs - kk + 1], rng);
+      }
+      logR += (beta[nRungs - kk] - beta[nRungs - kk + 1]) * sigmaDeltaW(y, wSetNew, red.ctxNew, down.pS, down.pPmargFast);
+    }
+  }
+
+  const coupNew = clusterFactorDecomposition(proposedHistory, y, base, red.potts, red.ctxNew, pairCache).fCoupExcess;
+  const coupOld = clusterFactorDecomposition(oldState.history, red.rawC, base, red.potts, red.ctxOld, pairCache).fCoupExcess;
+  const correction = invTc * (coupNew - coupOld);
+  const repairRatio = crpCap2LogDensity(partitionSummaryFromSlot(red.rawC, red.ctxOld), alphaZ)
+                    - crpCap2LogDensity(partitionSummaryFromSlot(y, red.ctxNew), alphaZ);
+
+  const extraPatch = new Map<string, StateSlot>();
+  extraPatch.set('column.partition', { kind: 'StringMap', value: y });
+  extraPatch.set(REASSIGN_SLOT, setToReassign([]));
+  return { extraPatch, logHR: logR + correction + repairRatio };
 }
