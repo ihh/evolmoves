@@ -60,7 +60,7 @@
  */
 import { Real, RandomNumberGenerator, logSumExp } from './../mathutil';
 import { History } from '../history';
-import { MSAColumn, ColumnResidues, ColumnNodes } from '../msa';
+import { MSAColumn, ColumnResidues } from '../msa';
 import { Node } from '../tree';
 import { RateMatrix } from '../submat';
 import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
@@ -340,47 +340,85 @@ export function reassignBookkeeping(
   return { extraPatch, logHR: 0 };
 }
 
-/** The region/C_red reduction shared by the DP-6a prior-draw repair and the DP-6b annealed
- *  repair (`\secref{tkfdp-column-changing}`, "Unpair by region").  `\W` = every H' column
- *  present at a realigned node; `C_red` = `rawC` with every both-in-`\W` edge removed (`\W`
- *  columns unseated).  The OUTSIDE is byte-identical in H and H'.  Returns the surviving
- *  outside–outside pairs, the open tables a `\W` column may join, the closed count, and both
- *  cluster contexts.  Deterministic; identical forward and reverse (region-symmetric). */
+/** The born-only C_red reduction shared by the DP-6a prior-draw repair and the DP-6b annealed
+ *  repair (`\secref{tkfdp-column-changing}`, "Unpair by column identity").  A column's
+ *  coevolution key is i.i.d. of the alignment and persists for the column's lifetime, so the
+ *  unpairing is by column IDENTITY, not by region: classify the columns as
+ *    - `created`   = present in H' but not H (`wHashes`; the apex/down re-draw set),
+ *    - `destroyed` = present in H but not H' (`destroyedHashes`; the up-pass melt set),
+ *    - persisting  = present in both (keys carried over unchanged).
+ *  `C_red` (the reduced partition) keeps every persisting column's key: a coupling edge survives
+ *  iff BOTH its columns persist (`survivingPairs`, count `nClosed`); an edge with a destroyed
+ *  endpoint re-singletons its persisting endpoint (an "orphan", folded into `openHashes` with the
+ *  persisting singletons — the open tables a created column may join).  The persisting partition
+ *  `C_red` is identical whether read off H or H' (created/destroyed are the only difference, both
+ *  excluded from it), so the cancellation in the accept ratio is exact.
+ *
+ *  ## Collision-safety (Ian's constraint: "column diffs must not break on hash collisions")
+ *  The diff keys on `ctx.colHash` = {@link columnCoordsKey}, the LOSSLESS injective encoding of a
+ *  column's `(canonicalId, seqPos)` content under which the partition slot is stored (see
+ *  {@link buildClusterContext}, which `throw`s if two distinct columns ever share one).  Two
+ *  columns with identical RESIDUE content but different homology have DIFFERENT coord keys, so
+ *  they are never conflated — created/destroyed/persisting are exact.  Diffing instead by
+ *  {@link columnDataHash} (the fixed-width FNV residue digest used only for the pPmarg cache)
+ *  WOULD collide duplicate-content columns and misclassify the diff; we deliberately key on the
+ *  lossless coord key.  (Caveat for #230 topology: across a tree change the canonical ids must be
+ *  computed consistently for H and H' or a persisting column reads as created+destroyed; that is
+ *  a topology-move concern, not a hash collision — alignment moves keep the tree fixed.) */
 interface CredReduction {
   ctxOld: ClusterContext; ctxNew: ClusterContext;
   rawC: Map<string, string>; potts: number[][];
-  wHashes: string[]; openHashes: string[]; nClosed: number;
+  /** Created columns (in H', not H) — the apex/down-pass re-draw set, sorted. */
+  wHashes: string[];
+  /** Destroyed columns (in H, not H') — the DP-6b up-pass melt set, sorted. */
+  destroyedHashes: string[];
+  /** Persisting open singletons + persisting columns orphaned by a destroyed partner, sorted. */
+  openHashes: string[];
+  /** Surviving persisting↔persisting pairs (count `nClosed`). */
+  nClosed: number;
   survivingPairs: Array<[string, string]>;
 }
-function reduceToCred(oldState: ChainState, proposedHistory: History, region: Set<Node>, k: number): CredReduction {
+function reduceToCred(oldState: ChainState, proposedHistory: History, k: number): CredReduction {
   const pottsSlot = oldState.extra.get('cluster.pottsMatrix')?.value as number[] | undefined;
   const potts = pottsSlot ? slotToPotts(pottsSlot, k) : Array.from({ length: k }, () => new Array<number>(k).fill(0));
   const ctxNew = buildClusterContext(proposedHistory);
   const ctxOld = buildClusterContext(oldState.history);
   const rawC = readPartition(oldState.extra);
-  const inRegion = (col: MSAColumn): boolean => { for (const n of ColumnNodes(col)) if (region.has(n)) return true; return false; };
-  const wHashes: string[] = [];
-  const outsideHashes = new Set<string>();
-  for (const col of ctxNew.msa) { const h = ctxNew.colHash.get(col)!; if (inRegion(col)) wHashes.push(h); else outsideHashes.add(h); }
+
+  // Born-only column diff over the lossless partition coord-key (collision-safe; see the doc above).
+  // `hashToCol.keys()` is injective per history, so plain set membership is exact — no multiset.
+  const oldKeys = ctxOld.hashToCol;
+  const newKeys = ctxNew.hashToCol;
+  const persisting = new Set<string>();
+  const wHashes: string[] = [];            // created: in H', not H
+  const destroyedHashes: string[] = [];    // destroyed: in H, not H'
+  for (const h of newKeys.keys()) { if (oldKeys.has(h)) persisting.add(h); else wHashes.push(h); }
+  for (const h of oldKeys.keys()) { if (!newKeys.has(h)) destroyedHashes.push(h); }
   wHashes.sort();
+  destroyedHashes.sort();
+
+  // C_red = the persisting partition: surviving persisting↔persisting pairs; orphaned (destroyed
+  // partner) persisting columns re-singletoned into the open set with the persisting singletons.
   const openHashes: string[] = [];
   let nClosed = 0;
   const survivingPairs: Array<[string, string]> = [];
   const seenCid = new Set<string>();
-  for (const h of outsideHashes) {
+  for (const h of persisting) {
     const cid = rawC.get(h) ?? h;
-    if (cid === h) { openHashes.push(h); continue; }
+    if (cid === h) { openHashes.push(h); continue; }               // persisting singleton
     const partnerH = partnerOf(cid, h);
-    if (outsideHashes.has(partnerH)) { if (!seenCid.has(cid)) { seenCid.add(cid); nClosed++; survivingPairs.push([h, partnerH]); } }
-    else { openHashes.push(h); }
+    if (persisting.has(partnerH)) {                                // both persist ⇒ surviving pair
+      if (!seenCid.has(cid)) { seenCid.add(cid); nClosed++; survivingPairs.push([h, partnerH]); }
+    } else openHashes.push(h);                                     // partner destroyed ⇒ orphaned
   }
   openHashes.sort();
-  return { ctxOld, ctxNew, rawC, potts, wHashes, openHashes, nClosed, survivingPairs };
+  return { ctxOld, ctxNew, rawC, potts, wHashes, destroyedHashes, openHashes, nClosed, survivingPairs };
 }
 
-/** The apex CRP-prior draw of the `\W` couplings (the DP-6a repair proposal, and the DP-6b
- *  apex bridge `β=0`).  Returns `C' = surviving outside pairs ⊕ the `\W` key re-draw`, with
- *  `declined` set when the draw fell outside cap-2 support (the composite move then rejects). */
+/** The apex CRP-prior draw of the CREATED columns' couplings (the DP-6a repair proposal, and the
+ *  DP-6b apex bridge `β=0`).  Returns `C' = surviving persisting pairs ⊕ the created-column key
+ *  re-draw` (`red.wHashes` = created), with `declined` set when the draw fell outside cap-2 support
+ *  (a created column drew a persisting size-2 table's key) — the composite move then rejects. */
 function apexCredDraw(red: CredReduction, alphaZ: number, rng: RandomNumberGenerator): { cPrime: Map<string, string>; declined: boolean } {
   const { wHashes, openHashes, nClosed, survivingPairs } = red;
   const { partner, declined } = sampleCRPCap2Conditional(wHashes.length, openHashes.length, nClosed, alphaZ, rng);
@@ -402,49 +440,49 @@ function apexCredDraw(red: CredReduction, alphaZ: number, rng: RandomNumberGener
 
 /**
  * DP-6a — the column-changing **repair** (`\secref{tkfdp-column-changing}`,
- * eq tkfdp-column-changing-accept).  The term's `onHistoryProposed` for a chain whose
- * alignment/topology moves are LIVE.  In the stick-breaking key-matching view of the DP
- * (Large & Holmes, `~/tkf-dp` `appendix-infinite-phmm.tex`) a pairing is just two columns
- * that independently drew the same coevolution key; a column's key is i.i.d. of the
- * alignment.  So when a move realigns a region `\W` (the NODE set its alignment kernel
- * resampled), the repair simply RE-DRAWS the key of EVERY column in that region — not just
- * the ones whose homology happened to change — from the cap-2 CRP predictive conditional on
- * the keys OUTSIDE `\W` (which are untouched).  `\W` is the realigned region passed by the
- * caller (`acceptAlignProposal` → `applyHistoryProposedHooks`), NOT a hash-diff: it must
- * include in-region columns the realignment left unchanged, since those still re-draw and
- * the same region is realigned in the reverse move, making the re-drawn SET symmetric.
+ * eq tkfdp-column-changing-accept), BORN-ONLY variant (the approved amendment,
+ * `doc/proposals/dp6-born-only-amendment.md`).  The term's `onHistoryProposed` for a chain whose
+ * alignment/topology moves are LIVE.  In the stick-breaking key-matching view of the DP (Large &
+ * Holmes, `~/tkf-dp` `appendix-infinite-phmm.tex`) a pairing is just two columns that
+ * independently drew the same coevolution key, drawn i.i.d. at the column's BIRTH and persisting
+ * for its lifetime.  So when a move changes the column set, the repair re-draws ONLY the keys of
+ * the columns the move CREATED (present in H', not H) from the cap-2 CRP predictive conditional on
+ * the PERSISTING partition `C_red`; columns that persist keep their keys; a column orphaned by a
+ * destroyed partner just becomes a singleton — it is NOT re-drawn (see {@link reduceToCred}).
  *
- * A column is "in `\W`" iff it has a residue at a realigned node (`{@link ColumnNodes} ∩
- * region ≠ ∅`).  Its complement — columns touching no realigned node — is byte-identical in
- * `H` and `H'` (the realignment never moves it), so the OUTSIDE partition is the same in
- * both directions.  That shared outside is exactly what makes the cancellation below exact:
+ * The persisting partition `C_red` is the same whether read off `C` or `C'` (created/destroyed are
+ * the only differences, both excluded from it), which makes the cancellation exact:
  *
  *   `logHR = [fCoupExcess(H',C') − fCoupExcess(H,C)]   (coupling-excess correction:
  *                                                        ℓ_sing ⟶ cluster-aware ℓ)
  *          + [P_CRP(C) − P_CRP(C')]                    (= the reverse/forward key-redraw
  *                                                        ratio in disguise).`
  *
- * The caller's patched-extra `priorDelta = P_CRP(C')−P_CRP(C)` cancels the second term to
- * ZERO; this is valid PRECISELY because the outside marginal `P_CRP(C_{\setminus\W})` is
- * identical forward and reverse (region-symmetric `\W`).  (The earlier bug computed `\W`
- * from the changed columns ∪ an orphan-rule expansion that pulled OUTSIDE partners into
- * `\W` — making the outside differ by direction and leaking the residual: a persistent
- * cross-presence ~1.56× skew.  An outside partner of a re-drawn region column is NEVER put
- * in `\W`; it keeps its key and simply becomes an open table the region column may re-match
- * in either direction.)
+ * The caller's patched-extra `priorDelta = P_CRP(C')−P_CRP(C)` cancels the second term to ZERO;
+ * this is valid PRECISELY because the persisting marginal `P_CRP(C_red)` is identical forward and
+ * reverse (CRP projectivity).  (DB holds for ANY re-draw set chosen symmetrically with a held-fixed
+ * complement; born-only takes the complement = persisting columns and the re-draw set = created
+ * forward / destroyed reverse.  The old region-based variant re-drew EVERY in-region column — DB-
+ * correct but gratuitously dissolving unchanged columns' couplings, and re-drawing the whole
+ * partition for a topology move; born-only re-draws only what the move actually changed.  An
+ * EARLIER hash-diff attempt broke with a ~1.56× skew because it RE-SEATED orphaned partners — the
+ * step born-only omits: an orphan keeps its key and becomes an open table.)
  *
- * A `\W` column drawing an outside column's key is a legal W-open pair (the keys merely
- * coincide); a draw onto an outside size-2 table is OUTSIDE cap-2 support and DECLINES
- * (`logHR −∞`, the composite move rejects; the honest predictive carries that mass on the
- * decline outcome — `\secref{tkfdp-crp-prior}`).  The realign that fires this hook is scored
- * DECOUPLED (cluster overrides stripped → singleton Felsenstein `ℓ_sing`), and this hook
- * supplies the coupling-excess correction.  No realignment region (`region` absent/empty —
- * a topology-only NNI or a non-align move) ⇒ a key-preserving relabel only ({@link
- * reassignBookkeeping}, `logHR 0`).
+ * A created column drawing a persisting column's key is a legal open pair (the keys merely
+ * coincide); a draw onto a persisting size-2 table is OUTSIDE cap-2 support and DECLINES
+ * (`logHR −∞`, the composite move rejects; the honest predictive carries that mass on the decline
+ * outcome — `\secref{tkfdp-crp-prior}`).  The realign that fires this hook is scored DECOUPLED
+ * (cluster overrides stripped → singleton Felsenstein `ℓ_sing`), and this hook supplies the
+ * coupling-excess correction.  `region` is now only a REPAIR-vs-RELABEL presence gate (its node
+ * contents are unused under born-only — the diff recovers the changed columns from the histories):
+ * absent/empty ⇒ a key-preserving relabel only ({@link reassignBookkeeping}, `logHR 0`), the
+ * path the S-1 pinned realign and reattachMTM use; present ⇒ the born-only repair.  When present
+ * but the move changed no columns (created ∪ destroyed empty), the partition is preserved exactly
+ * (relabel, `logHR 0`) — the born-only win the region-based variant lacked.
  *
- * Caller contract: the realign kernel is run with the cluster factor overrides removed, the
- * hook is fired on the proposed history WITH the realigned node set, and `priorDelta` is
- * taken on the PATCHED extra (so its CRP part is `P_CRP(C')−P_CRP(C)`).  See `mcmc-runner.ts`.
+ * Caller contract: the realign kernel is run with the cluster factor overrides removed, the hook
+ * is fired on the proposed history, and `priorDelta` is taken on the PATCHED extra (so its CRP
+ * part is `P_CRP(C')−P_CRP(C)`).  See `mcmc-runner.ts`.
  */
 export function repairBookkeeping(
   oldState: ChainState, proposedHistory: History, rng: RandomNumberGenerator,
@@ -452,7 +490,7 @@ export function repairBookkeeping(
   region?: Set<Node>,
 ): { extraPatch: Map<string, StateSlot>; logHR: Real } {
   // No realignment region ⇒ key-preserving relabel only (drop dead, re-singleton orphans,
-  // add new as singletons): logHR 0.  This is the column-PRESERVING / non-align path.
+  // add new as singletons): logHR 0.  This is the relabel path (S-1 pinned, reattachMTM).
   if (!region || region.size === 0) return reassignBookkeeping(oldState, proposedHistory);
 
   const { base, pairCache, k, alphaZ } = opts;
@@ -463,7 +501,10 @@ export function repairBookkeeping(
   // use the untempered coupling correction and over-/under-visit relative to its target.
   const invTc = opts.tCoup && opts.tCoup > 0 ? 1 / opts.tCoup : 1;
 
-  const red = reduceToCred(oldState, proposedHistory, region, k);
+  const red = reduceToCred(oldState, proposedHistory, k);
+  // Born-only: the realignment changed no columns ⇒ the partition is preserved exactly (keys
+  // carried over), no key re-draw, logHR 0 — bit-identical to the relabel path.
+  if (red.wHashes.length === 0 && red.destroyedHashes.length === 0) return reassignBookkeeping(oldState, proposedHistory);
   const { cPrime, declined } = apexCredDraw(red, alphaZ, rng);
   // On decline the move rejects (logHR −∞); the patch is discarded by `acceptAlignProposal`,
   // so we still return a structurally-valid (outside-only) partition.
@@ -510,8 +551,9 @@ function buildReseatContext(
 }
 
 /** `ΣΔ_coup` over the `\W`-pairs of `partition` (the ladder energy, \eqref{eq:tkfdp-coupling-excess}):
- *  `Σ_{pairs touching \W} [p_pmarg(i,j) − p_smarg(i) − p_smarg(j)]`.  Outside–outside (`C_red`)
- *  pairs are β-independent and excluded (they cancel in the telescoped logR anyway). */
+ *  `Σ_{pairs touching \W} [p_pmarg(i,j) − p_smarg(i) − p_smarg(j)]`, where `\W` is the changed-column
+ *  set (destroyed on the up-pass, created on the down-pass).  Persisting↔persisting (`C_red`) pairs
+ *  are β-independent and excluded (they cancel in the telescoped logR anyway). */
 function sigmaDeltaW(
   partition: Map<string, string>, wSet: Set<string>, ctx: ClusterContext,
   pS: Map<MSAColumn, Real>, pPmargFast: (a: MSAColumn, b: MSAColumn) => Real,
@@ -567,16 +609,19 @@ export function annealedRepairBookkeeping(
   const tCoup = opts.tCoup && opts.tCoup > 0 ? opts.tCoup : 1;
   const invTc = 1 / tCoup;
   const logAlphaZ = Math.log(alphaZ);
-  const red = reduceToCred(oldState, proposedHistory, region, k);
+  const red = reduceToCred(oldState, proposedHistory, k);
+  // Born-only: nothing created or destroyed ⇒ the partition is preserved exactly (logHR 0).
+  if (red.wHashes.length === 0 && red.destroyedHashes.length === 0) return reassignBookkeeping(oldState, proposedHistory);
   const beta = couplingBetaLadder(tCoup, nRungs);          // β[0]=1/T_coup .. β[nRungs]=0
-  const wSetNew = new Set(red.wHashes);
+  const wSetNew = new Set(red.wHashes);                    // CREATED columns (apex + down-pass)
   let logR = 0;
 
-  // UP-PASS — melt rawC's `\W` couplings under the OLD alignment, β: foot → 0.  x_0 = live partition.
+  // UP-PASS — melt the DESTROYED columns' couplings under the OLD alignment, β: foot → 0.  x_0 =
+  // live partition.  The persisting (and persisting↔persisting) couplings are never touched.
   if (nRungs > 0) {
     const up = buildReseatContext(oldState.history, red.ctxOld, base, red.potts, pairCache);
-    const wColsOld = red.ctxOld.msa.filter((c) => { for (const n of ColumnNodes(c)) if (region.has(n)) return true; return false; });
-    const wSetOld = new Set(wColsOld.map((c) => red.ctxOld.colHash.get(c)!));
+    const wSetOld = new Set(red.destroyedHashes);          // born-only: melt set = destroyed columns
+    const wColsOld = red.ctxOld.msa.filter((c) => wSetOld.has(red.ctxOld.colHash.get(c)!));
     const x = new Map(red.rawC);
     for (let kk = 1; kk <= nRungs; kk++) {
       logR += (beta[kk] - beta[kk - 1]) * sigmaDeltaW(x, wSetOld, red.ctxOld, up.pS, up.pPmargFast);

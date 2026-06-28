@@ -1385,9 +1385,10 @@ interface RepairAccept {
 /** F2.5b "real S-1": the {@link AlignSubtree} env-proposer pair a term's
  *  {@link LogTargetTerm.proposeRealignAnchors} returns to confine `alignBranch` to a pinned
  *  (partition-PRESERVING) span.  Its PRESENCE on a move marks the realign as pinned, which
- *  (a) confines the kernel to the span and (b) switches the column-changing repair from a
- *  RE-SEAT (region-based, can change the partition) to a key-preserving RELABEL (`logHR 0`,
- *  partition invariant) — by passing `realignedRegion = undefined` to {@link acceptAlignProposal}. */
+ *  (a) confines the kernel to the span and (b) switches the column-changing repair from the
+ *  born-only re-draw (which would re-seat columns the length-changing realign created) to a
+ *  key-preserving RELABEL (`logHR 0`, partition invariant) — by passing `realignedRegion =
+ *  undefined` to {@link acceptAlignProposal}. */
 type RealignEnvProposers = {
     proposeEnvCoords: (rng: RandomNumberGenerator, msa: MSA, nodeset: Set<Node>) => EnvelopeCoordinates;
     logEnvCoordsProposalProb: (msa: MSA, nodeset: Set<Node>, envCoords: EnvelopeCoordinates) => Real;
@@ -1411,8 +1412,9 @@ function acceptAlignProposal(
     history: History, proposed: History, logHR: Real, breakdown: AlignSubtreeBreakdown,
     priorLogProb: (h: History) => Real, currentExtra: Map<string, StateSlot>,
     repair: RepairAccept | undefined,
-    /** DP-6a: the node set the move realigned (the region 𝒲).  Forwarded to the
-     *  `onHistoryProposed` repair so it re-seats every in-region column's key. */
+    /** DP-6 born-only repair-vs-relabel presence gate.  Forwarded to `onHistoryProposed`;
+     *  present (non-empty) ⇒ the born-only repair runs (re-draw the CREATED columns' keys,
+     *  recovered by diffing the histories — the node contents are unused); absent ⇒ relabel only. */
     realignedRegion?: Set<Node>,
     /** F2.5b pinned realign: re-key the cap-2 partition onto the accepted history by the realign's
      *  per-node Δlength (carries the pin across a length-changing realign).  When present its patch
@@ -1562,12 +1564,12 @@ async function proposeAlignSubtree(
     if (Number.isNaN(logHR)) {
         throw new Error(`AlignSubtree returned NaN logHR (kernel bug).`);
     }
-    // `nodes` IS the realigned region 𝒲 (alignSubtree: the subtree; alignBranch:
-    // {u,v}; alignNode: the 3-star) — forward it so the TKF-DP repair re-seats every
-    // in-region column's coevolution key (`\secref{tkfdp-column-changing}`).  S-1 EXCEPTION:
-    // a PINNED realign (`envProposers` present) preserved the partition, so the repair must
-    // RELABEL (not re-seat) — pass `undefined` so `repairBookkeeping` does the key-preserving
-    // relabel (logHR 0) instead of drawing fresh CRP seatings that would change the partition.
+    // `nodes` is non-empty for any realign — forward it as the born-only repair's PRESENCE gate so
+    // the TKF-DP repair runs (re-draw the CREATED columns' keys, recovered by diffing the histories;
+    // `\secref{tkfdp-column-changing}`).  S-1 EXCEPTION: a PINNED realign (`envProposers` present)
+    // preserved the partition, so the repair must RELABEL — pass `undefined` so `repairBookkeeping`
+    // does the key-preserving relabel (logHR 0) instead of a born-only re-draw that would re-seat a
+    // length-changing realign's shifted columns.
     return acceptAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra, repair, envProposers ? undefined : nodes, envProposers?.relabelPartition, params);
 }
 
