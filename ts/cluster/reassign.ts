@@ -99,6 +99,62 @@ function drawCategoricalLog(logW: Real[], rng: RandomNumberGenerator): number {
   return logW.length - 1;
 }
 
+/**
+ * The `f_β`-conditional seating weights for a single cap-2 column `colI` given the rest of the
+ * partition (`\algoref{tkfdp-reassign}` per-column body, extracted so the DP-3 sweep and the
+ * DP-6b annealed repair share ONE weight formula).  FREES `colI` first — re-singletons its
+ * partner in the working `partition` (MUTATES it) — so the candidate set is `⊥ ∪ open singletons`
+ * over `candidateCols`, exactly the columns `colI` may seat with.  Returns the unnormalised
+ * log-weights and the parallel candidate list (`null` ⇒ ⊥/singleton); the caller draws + commits.
+ * DP-7 Amendment 3 weighting: at `invTSub=invTCoup=1` the `cold` branch is the literal pre-DP-7
+ * expression; otherwise the singleton Felsenstein is exponented by `invTSub` and the coupling
+ * excess `Δ_coup` by `invTCoup`.  The DP-6b kernel passes `invTSub=1, invTCoup=β` (ladder β),
+ * yielding the exact `f_β` conditional of `colI`.
+ */
+export function freeAndWeighColumn(
+  partition: Map<string, string>, colI: MSAColumn, candidateCols: Iterable<MSAColumn>,
+  pS: Map<MSAColumn, Real>, pPmargFast: (a: MSAColumn, b: MSAColumn) => Real,
+  colHash: Map<MSAColumn, string>, logAlphaZ: number, invTSub: number, invTCoup: number,
+): { logW: Real[]; cand: (MSAColumn | null)[] } {
+  const hI = colHash.get(colI)!;
+  const cidI = partition.get(hI) ?? hI;
+  if (cidI !== hI) { partition.set(partnerOf(cidI, hI), partnerOf(cidI, hI)); partition.set(hI, hI); }
+  const cold = invTSub === 1 && invTCoup === 1;
+  const pSi = pS.get(colI)!;
+  const logW: Real[] = [cold ? logAlphaZ + pSi : logAlphaZ + invTSub * pSi];
+  const cand: (MSAColumn | null)[] = [null];
+  for (const colJ of candidateCols) {
+    if (colJ === colI) continue;
+    const hJ = colHash.get(colJ)!;
+    if ((partition.get(hJ) ?? hJ) !== hJ) continue;
+    const pSj = pS.get(colJ)!;
+    if (cold) logW.push(pPmargFast(colI, colJ) - pSj);
+    else { const deltaCoup = pPmargFast(colI, colJ) - pSi - pSj; logW.push(invTSub * pSi + invTCoup * deltaCoup); }
+    cand.push(colJ);
+  }
+  return { logW, cand };
+}
+
+/**
+ * One single-site cap-2 reseat of `colI` from its exact `f_β`-conditional ({@link
+ * freeAndWeighColumn} + draw + commit) — the shared kernel of the DP-3 sweep and the DP-6b
+ * annealed repair.  A single-coordinate Gibbs update, hence reversible w.r.t. `f_β`, which is
+ * what lets the annealed up/down per-rung transition densities cancel by detailed balance
+ * (eq tkfdp-annealed-R; a fixed-order full sweep is invariant but NOT reversible).  MUTATES
+ * `partition`; returns the seated partner column (`null` ⇒ left a singleton).
+ */
+export function seatColumn(
+  partition: Map<string, string>, colI: MSAColumn, candidateCols: Iterable<MSAColumn>,
+  pS: Map<MSAColumn, Real>, pPmargFast: (a: MSAColumn, b: MSAColumn) => Real,
+  colHash: Map<MSAColumn, string>, logAlphaZ: number, invTSub: number, invTCoup: number,
+  rng: RandomNumberGenerator,
+): MSAColumn | null {
+  const { logW, cand } = freeAndWeighColumn(partition, colI, candidateCols, pS, pPmargFast, colHash, logAlphaZ, invTSub, invTCoup);
+  const colJ = cand[drawCategoricalLog(logW, rng)];
+  if (colJ !== null) { const hI = colHash.get(colI)!, hJ = colHash.get(colJ)!; const cid = pairClusterId(hI, hJ); partition.set(hI, cid); partition.set(hJ, cid); }
+  return colJ;
+}
+
 /** Options for {@link reassignColumnsOperator}. */
 export interface ReassignConfig {
   /** Fraction of UNFLAGGED columns swept per call, for mixing under a static
@@ -229,46 +285,14 @@ export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikeli
       for (const [uk, terms] of pPmargTerms) pPmargTable.set(uk, logSumExp(terms));
       const pPmargFast = (colA: MSAColumn, colB: MSAColumn): Real => pPmargTable.get(ukeyOf(colA, colB))!;
 
+      // Per swept column: one single-site reseat from the exact (DP-7-tempered) f_β
+      // conditional (`\algoref{tkfdp-reassign}`).  Candidates ⊥ ∪ open singletons over the
+      // whole MSA (any presence — `pPmargFast` gates coupling per branch, not by presence);
+      // α_z is UNTEMPERED (Amendment 3 tempers only Δ_coup).  Bit-identical to the inlined
+      // body it replaced (same candidate order ⇒ same `drawCategoricalLog` draw); the kernel
+      // is shared with the DP-6b annealed repair via {@link seatColumn}.
       for (const colI of sweepCols) {
-        const hI = ctx.colHash.get(colI)!;
-        // Free i: re-singleton its partner (build P^{-i}).
-        const cidI = partition.get(hI) ?? hI;
-        if (cidI !== hI) { partition.set(partnerOf(cidI, hI), partnerOf(cidI, hI)); partition.set(hI, hI); }
-
-        // Candidates: ⊥ (singleton) and each open singleton j (any presence — the
-        // pair likelihood `pPmargFast` gates coupling per branch, not by presence).
-        // DP-7 tempering (`\secref{tkfdp-tempering}`, Amendment 3): when
-        // T_sub = T_coup = 1 the arithmetic below is BIT-IDENTICAL to the
-        // untempered form (the `cold` branch is the literal pre-DP-7 expression);
-        // the `else` branch exponents the singleton-Felsenstein by 1/T_sub and the
-        // coupling excess Δ_coup by 1/T_coup.  α_z belongs to the CRP partition
-        // prior, which Amendment 3 leaves UNTEMPERED (only Δ_coup carries T_coup),
-        // so logAlphaZ is unscaled; both branches coincide at T=1.
-        const cold = invTSub === 1 && invTCoup === 1;
-        const pSi = pS.get(colI)!;
-        const logW: Real[] = [cold ? logAlphaZ + pSi : logAlphaZ + invTSub * pSi];
-        const cand: (MSAColumn | null)[] = [null];
-        for (const colJ of ctx.msa) {
-          if (colJ === colI) continue;
-          const hJ = ctx.colHash.get(colJ)!;
-          if ((partition.get(hJ) ?? hJ) !== hJ) continue;          // j not an open singleton
-          const pSj = pS.get(colJ)!;
-          if (cold) {
-            logW.push(pPmargFast(colI, colJ) - pSj);
-          } else {
-            const deltaCoup = pPmargFast(colI, colJ) - pSi - pSj;   // Δ_coup(i,j)
-            logW.push(invTSub * pSi + invTCoup * deltaCoup);
-          }
-          cand.push(colJ);
-        }
-
-        const pick = drawCategoricalLog(logW, rng);
-        const colJ = cand[pick];
-        if (colJ !== null) {
-          const hJ = ctx.colHash.get(colJ)!;
-          const cid = pairClusterId(hI, hJ);
-          partition.set(hI, cid); partition.set(hJ, cid);
-        }   // else i stays a singleton (already set above)
+        seatColumn(partition, colI, ctx.msa, pS, pPmargFast, ctx.colHash, logAlphaZ, invTSub, invTCoup, rng);
       }
 
       const newExtra = new Map(state.extra);
