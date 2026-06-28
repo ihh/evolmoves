@@ -38,7 +38,7 @@ import {
   buildClusterContext, partitionSummaryFromSlot, clusterAwareSubstitutionLogL,
   clusterFactorDecomposition, pottsToSlot, slotToPotts,
 } from './cluster-likelihood';
-import { reassignColumnsOperator, repairBookkeeping, REASSIGN_SLOT } from './reassign';
+import { reassignColumnsOperator, repairBookkeeping, annealedRepairBookkeeping, REASSIGN_SLOT } from './reassign';
 import { pottsSlideOperator, alphaZSliceOperator } from './cluster-moves';
 import { BoundedPairLikelihoodCache } from './pair-marginal';
 import { selectPinnedRealignSpan, nSpansForRegion, relabelCoupledPartitionByDelta } from './pinned-realign';
@@ -92,6 +92,14 @@ export interface ColumnCRPCap2Opts {
    *  caching disabled (recompute always).  Use a larger value for big protein families whose
    *  per-sweep working set (`candPairs·C²`) exceeds the default. */
   pairCacheMaxEntries?: number;
+  /** DP-6b annealed column-changing repair (`\secref{tkfdp-column-changing}`, "Annealed repair";
+   *  eq:tkfdp-annealed-R).  Number of Neal tempered-transition rungs along the coupling axis the
+   *  repair anneals through.  Default 0 ⇒ the DP-6a single prior-draw repair ({@link
+   *  repairBookkeeping}, bit-identical).  `> 0` routes to {@link annealedRepairBookkeeping}: melt
+   *  the realigned region's couplings off (β: 1/T_coup → 0), realign decoupled, re-freeze them on
+   *  (β: 0 → 1/T_coup) — trading cost for acceptance, NOT bias.  Opt-in until the n>0 exact-oracle
+   *  DB gate confirms it (the residual cap-2-boundary risk, doc/plans/dp6b-annealed-repair.md). */
+  annealRungs?: number;
 }
 
 const LOG_2PI = Math.log(2 * Math.PI);
@@ -271,14 +279,18 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
     // old `reassignBookkeeping`.  The repair activates only once the alignment moves
     // are un-zeroed AND scored decoupled with a patched-extra priorDelta (see
     // `repairBookkeeping` and the align-move accept path).
-    onHistoryProposed: (oldState, proposedHistory, rng, region, params) =>
-      repairBookkeeping(oldState, proposedHistory, rng, {
-        base: base.sub, pairCache, k, alphaZ: readAlphaZ(oldState.extra),
-        // DP-7 Amendment 3 (`\secref{tkfdp-tempering}`): on a HOT replica rung the
-        // coupling-excess correction must be tempered by 1/T_coup so the column-changing
-        // accept matches that rung's tempered target.  Cold (no params / T_coup=1) ⇒ 1.
-        tCoup: params ? getTempCoup(params) : 1,
-      }, region),
+    onHistoryProposed: (oldState, proposedHistory, rng, region, params) => {
+      // DP-7 Amendment 3 (`\secref{tkfdp-tempering}`): on a HOT replica rung the coupling-excess
+      // correction is tempered by 1/T_coup so the column-changing accept matches that rung's
+      // tempered target.  Cold (no params / T_coup=1) ⇒ 1.
+      const tCoup = params ? getTempCoup(params) : 1;
+      const repairOpts = { base: base.sub, pairCache, k, alphaZ: readAlphaZ(oldState.extra), tCoup };
+      // DP-6b: route to the annealed (Neal tempered-transition) repair when `annealRungs > 0`,
+      // else the DP-6a single prior-draw repair (bit-identical at annealRungs=0).
+      return (opts.annealRungs && opts.annealRungs > 0)
+        ? annealedRepairBookkeeping(oldState, proposedHistory, rng, { ...repairOpts, nRungs: opts.annealRungs }, region)
+        : repairBookkeeping(oldState, proposedHistory, rng, repairOpts, region);
+    },
     // DP-6a: strip BOTH cluster factors so a realign is scored decoupled (ℓ_sing,
     // no orphan throw); `onHistoryProposed` re-adds the coupling + repair Hastings term.
     realignDecoupledFactors: ['substitution-felsenstein', 'coupling-excess'],

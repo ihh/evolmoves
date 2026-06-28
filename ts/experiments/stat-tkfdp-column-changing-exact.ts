@@ -89,6 +89,8 @@ async function main() {
   const term = columnCRPCap2Prior(base, {
     initH, alphaZ: 0.6, reassignSubsample: 1.0, reassignWeight: 1, pottsSlideWeight: 0, alphaZWeight: 0,
     ...(process.env.STAT_PAIR_CACHE !== undefined ? { pairCacheMaxEntries: parseInt(process.env.STAT_PAIR_CACHE, 10) } : {}),
+    // DP-6b: anneal the column-changing repair through n Neal tempered-transition rungs (0 ⇒ DP-6a).
+    ...(process.env.STAT_ANNEAL_RUNGS !== undefined ? { annealRungs: parseInt(process.env.STAT_ANNEAL_RUNGS, 10) } : {}),
   });
   const { terms, targetConfig } = buildTargetConfig([term], undefined);
   const scoreLogPi = async (h: History, extra: Map<string, StateSlot>): Promise<number> => {
