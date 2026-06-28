@@ -603,6 +603,12 @@ export function annealedRepairBookkeeping(
     const down = buildReseatContext(proposedHistory, red.ctxNew, base, red.potts, pairCache);
     const wColsNew = red.ctxNew.msa.filter((c) => wSetNew.has(red.ctxNew.colHash.get(c)!));
     for (let kk = 1; kk <= nRungs; kk++) {
+      // Neal-exact cooling step (verified DB-clean in isolation, ts/experiments/diag-tempered-
+      // transition-db.ts — variant "downKR"): apply the kernel at the CURRENT (hotter)
+      // rung β[nRungs-kk+1] FIRST, THEN reweight to the cooler β[nRungs-kk], reading AFTER the
+      // kernel.  (A read-first / kernel-at-the-cooler-β variant is DB-BROKEN — isolated TV 0.017
+      // vs this variant's 0.0004.)  Kernels run β[n]…β[1]; the final β_0/β_1 reweight bridges to
+      // the foot, exactly mirroring the up-pass's read-then-kernel-at-numerator structure.
       if (wColsNew.length > 0) {
         const colI = wColsNew[Math.min(wColsNew.length - 1, Math.floor(rng() * wColsNew.length))];
         seatColumn(y, colI, red.ctxNew.msa, down.pS, down.pPmargFast, red.ctxNew.colHash, logAlphaZ, 1, beta[nRungs - kk + 1], rng);
@@ -611,14 +617,29 @@ export function annealedRepairBookkeeping(
     }
   }
 
-  const coupNew = clusterFactorDecomposition(proposedHistory, y, base, red.potts, red.ctxNew, pairCache).fCoupExcess;
-  const coupOld = clusterFactorDecomposition(oldState.history, red.rawC, base, red.potts, red.ctxOld, pairCache).fCoupExcess;
-  const correction = invTc * (coupNew - coupOld);
+  // The coupling target ratio (1/T_coup)·ΔfCoupExcess.  For n>0 the tempered-transition logR
+  // ALREADY telescopes to EXACTLY this: in the no-move limit the up/down increments sum to
+  // foot·(ΣΔ(C') − ΣΔ(C)) = (1/T_coup)·ΔfCoupExcess (the DP/prior base cancels WITHIN each
+  // same-state f_β ratio, so R accumulates only the coupling, and telescopes to the whole
+  // ratio); the per-rung reversible kernels add the path terms that make it reversible.  So
+  // logR REPLACES the closed-form correction — adding BOTH double-counts the coupling (the
+  // proven n>0 over-pairing bias: exact-oracle TV 0.044, high-coupling pair states 8/0
+  // over-visited).  For n=0 (no ladder, logR=0) the closed-form correction supplies it,
+  // bit-identical to {@link repairBookkeeping}.  In both, the apex draw's prior density
+  // (repairRatio) cancels the runner's CRP priorDelta.
+  let couplingTerm: Real;
+  if (nRungs > 0) {
+    couplingTerm = logR;
+  } else {
+    const coupNew = clusterFactorDecomposition(proposedHistory, y, base, red.potts, red.ctxNew, pairCache).fCoupExcess;
+    const coupOld = clusterFactorDecomposition(oldState.history, red.rawC, base, red.potts, red.ctxOld, pairCache).fCoupExcess;
+    couplingTerm = invTc * (coupNew - coupOld);
+  }
   const repairRatio = crpCap2LogDensity(partitionSummaryFromSlot(red.rawC, red.ctxOld), alphaZ)
                     - crpCap2LogDensity(partitionSummaryFromSlot(y, red.ctxNew), alphaZ);
 
   const extraPatch = new Map<string, StateSlot>();
   extraPatch.set('column.partition', { kind: 'StringMap', value: y });
   extraPatch.set(REASSIGN_SLOT, setToReassign([]));
-  return { extraPatch, logHR: logR + correction + repairRatio };
+  return { extraPatch, logHR: couplingTerm + repairRatio };
 }
