@@ -34,7 +34,7 @@ import { TKF92Params } from './tkf';
 import { RandomNumberGenerator } from './mathutil';
 import { SmideStatePath } from './smide';
 import {
-  ChainState, StateSlot, Operator, LogTargetTerm, registerSlotCodec,
+  ChainState, StateSlot, Operator, LogTargetTerm, LikelihoodFactorOverride, registerSlotCodec,
 } from './priors';
 import { BranchPaths, SamplePaths, logSampledPathsProb } from './mcmc';
 
@@ -230,5 +230,77 @@ export function indelOrderingTerm(params: TKF92Params, opts: { resampleWeight?: 
       return m;
     },
     operators: [resampleOrdering],
+  };
+}
+
+/** Options for {@link withIndelOrdering}.  The target supplies ONE synchronous order-sensitive
+ *  scorer; the helper derives both the steady-state factor override (async) and the move-time
+ *  likelihood delta (in `onHistoryProposed`) from it, so there is a single source of truth. */
+export interface WithIndelOrderingOpts {
+  /** Term name (also the move-type label). */
+  name: string;
+  /** The likelihood factor the order-sensitive scorer is reported on (e.g. `'indel-pairhmm'`, or for
+   *  MixDom `'substitution-felsenstein'` since its forward couples sub+indel into one value). */
+  orderedFactorKey: string;
+  /** `ℓ(H, ψ)` — the order-sensitive log-likelihood of a history given the ordering ψ.  SYNCHRONOUS
+   *  (so `onHistoryProposed`, which is sync, can take the `ℓ(H',ψ')−ℓ(H,ψ)` delta); the steady-state
+   *  async factor override is auto-derived from it by reading ψ from `extra`. */
+  orderedLogLik: (history: History, ordering: BranchPaths, extra: Map<string, StateSlot>) => Real;
+  /** Other likelihood factors this target OWNS but scores as 0 (e.g. MixDom owns `'indel-pairhmm'`
+   *  and returns the whole joint on `'substitution-felsenstein'`).  Owned ⇒ stripped during realign
+   *  and claimed for mutual-exclusivity with TKF-DP/MixFrag. */
+  ownedZeroFactors?: string[];
+  /** Selection weight of the `indel.resampleOrdering` operator (default 1). */
+  resampleWeight?: Real;
+}
+
+/**
+ * Compose the indel-ordering plugin (route B) onto an order-sensitive target — the construction
+ * helper of `doc/proposals/indel-ordering-plugin.md` §3.  Produces a single {@link LogTargetTerm}
+ * that:
+ *  - owns the `'indel.ordering'` slot, seeds it, and provides the `indel.resampleOrdering` operator;
+ *  - installs the steady-state factor override (auto-derived from `orderedLogLik` reading ψ from
+ *    `extra`) on `orderedFactorKey`, plus 0-overrides on `ownedZeroFactors`;
+ *  - declares those factors as `realignDecoupledFactors`, so an alignment/topology move scores its
+ *    realign DECOUPLED (base TKF, via the validated `stripFactorOverrides` machinery the TKF-DP
+ *    cluster prior also uses) and AlignSubtree remains an exact M-H kernel for that base;
+ *  - in `onHistoryProposed`, reconciles ψ ({@link reconcileOrdering}: carry/resample/drop +
+ *    rjMCMC dimension-matching) AND re-adds the stripped order-sensitive likelihood delta
+ *    `ℓ(H',ψ') − ℓ(H,ψ)`.  The runner's `acceptAlignProposal` then accepts on
+ *    `logHR_align(base) + priorDelta + [ℓ(H',ψ')−ℓ(H,ψ) + ψ-dimension-matching]`, which is the
+ *    joint (H,ψ) M-H ratio (the AlignSubtree base ratio × the order-sensitive correction × the
+ *    auxiliary proposal ratio).
+ *
+ * Known limitation inherited from the hook: topology via the multiple-try (K>1) reattach workhorse
+ * is not DB-validated with `realignDecoupledFactors` set (`mcmc-runner.ts` throws) — run topology
+ * through K=1 reattach / NNI / PG / PGA, exactly as TKF-DP does.
+ */
+export function withIndelOrdering(params: TKF92Params, opts: WithIndelOrderingOpts): LogTargetTerm {
+  const orderedOverride: LikelihoodFactorOverride = async (history, _params, extra) => {
+    const ordering = orderingFromExtra(extra);
+    if (ordering === undefined) {
+      throw new Error(`withIndelOrdering(${opts.name}): the '${INDEL_ORDERING_SLOT}' slot is unset — the term must be loaded so sampleInitial seeds it.`);
+    }
+    return opts.orderedLogLik(history as History, ordering, extra);
+  };
+  const overrides = new Map<string, LikelihoodFactorOverride>([[opts.orderedFactorKey, orderedOverride]]);
+  for (const k of opts.ownedZeroFactors ?? []) overrides.set(k, async () => 0);
+
+  const base = indelOrderingTerm(params, { resampleWeight: opts.resampleWeight });
+
+  return {
+    ...base,
+    name: opts.name,
+    likelihoodFactorOverrides: overrides,
+    realignDecoupledFactors: [opts.orderedFactorKey, ...(opts.ownedZeroFactors ?? [])],
+    onHistoryProposed(oldState, proposedHistory, rng, _region, liveParams) {
+      const { newOrdering, logHR: psiHR } = reconcileOrdering(oldState, proposedHistory, rng, liveParams ?? params);
+      const oldBP = orderingFromExtra(oldState.extra);
+      const losOld = oldBP ? opts.orderedLogLik(oldState.history, oldBP, oldState.extra) : 0;
+      const patch = new Map<string, StateSlot>([[INDEL_ORDERING_SLOT, { kind: BRANCH_PATHS_KIND, value: newOrdering }]]);
+      const proposedExtra = new Map(oldState.extra); proposedExtra.set(INDEL_ORDERING_SLOT, patch.get(INDEL_ORDERING_SLOT)!);
+      const losNew = opts.orderedLogLik(proposedHistory, newOrdering, proposedExtra);
+      return { extraPatch: patch, logHR: psiHR + (losNew - losOld) };
+    },
   };
 }

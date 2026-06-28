@@ -23,7 +23,7 @@ import { makeBranchKey, parseBranch, GetTreeNodes, Tree, BranchKey } from '../tr
 import { ChainState, StateSlot, serializeExtra, deserializeExtra } from '../priors';
 import { BranchPaths, logSampledPathsProb, isBranchPathsConsistentWithSeqLen } from '../mcmc';
 import {
-  indelOrderingTerm, proposeResampleBranch, orderingFromExtra, reconcileOrdering,
+  indelOrderingTerm, proposeResampleBranch, orderingFromExtra, reconcileOrdering, withIndelOrdering,
   INDEL_ORDERING_SLOT, BRANCH_PATHS_KIND, sampleOrdering,
 } from '../indel-ordering';
 
@@ -123,6 +123,52 @@ describe('indel-ordering plugin — reconcileOrdering carry/resample/drop (exact
       expected -= branchLogQ(h0, lo, hi, path);
     }
     expect(logHR).toBeCloseTo(expected, 9);
+  });
+});
+
+describe('indel-ordering plugin — withIndelOrdering composition', () => {
+  const h0 = buildFixture().history;
+  const h1 = parseTreeAndMSA('(A:0.4,B:0.4)R;',
+    new Map([['A', '01-0'], ['B', '0110'], ['R', '**-*']]) as never, bin).history;
+  // toy ORDER-SENSITIVE log-likelihood: reward each D-before-I adjacency in any branch's ordering.
+  const THETA = 1.1;
+  const orderedLogLik = (_h: typeof h0, ordering: BranchPaths) => {
+    let s = 0;
+    for (const [, path] of ordering.entries()) for (let i = 0; i + 1 < path.length; i++) if (path[i] === D && path[i + 1] === I) s += THETA;
+    return s;
+  };
+
+  test('wires the override, strips its factor, and adds the resampleOrdering operator', () => {
+    const term = withIndelOrdering(params, { name: 'toyOS', orderedFactorKey: 'indel-pairhmm', orderedLogLik, ownedZeroFactors: ['x-extra'] });
+    expect(term.name).toBe('toyOS');
+    expect(term.realignDecoupledFactors).toEqual(['indel-pairhmm', 'x-extra']);
+    expect(term.likelihoodFactorOverrides!.has('indel-pairhmm')).toBe(true);
+    expect(term.likelihoodFactorOverrides!.has('x-extra')).toBe(true);
+    expect(term.operators.find((o) => o.name === 'resampleOrdering')).toBeDefined();
+    expect(term.stateSchema).toEqual([{ slotName: INDEL_ORDERING_SLOT, kind: BRANCH_PATHS_KIND }]);
+  });
+
+  test('the derived async override scores ℓ(H,ψ) by reading ψ from extra', async () => {
+    const term = withIndelOrdering(params, { name: 'toyOS', orderedFactorKey: 'indel-pairhmm', orderedLogLik });
+    const extra = term.sampleInitial(seededRNG(2), { history: h0, extra: new Map() });
+    const ov = term.likelihoodFactorOverrides!.get('indel-pairhmm')!;
+    expect(await ov(h0, params, extra)).toBe(orderedLogLik(h0, orderingFromExtra(extra)!));
+  });
+
+  test('onHistoryProposed logHR == reconcile dimension-matching + (ℓ(H′,ψ′) − ℓ(H,ψ))', () => {
+    const term = withIndelOrdering(params, { name: 'toyOS', orderedFactorKey: 'indel-pairhmm', orderedLogLik });
+    const state: ChainState = { history: h0, extra: term.sampleInitial(seededRNG(6), { history: h0, extra: new Map() }) };
+    const losOld = orderedLogLik(h0, orderingFromExtra(state.extra)!);
+    // Independent reconcile with a fixed seed; the hook uses the SAME seed ⇒ identical fresh draws.
+    const indep = reconcileOrdering(state, h1, seededRNG(77), params);
+    const losNew = orderedLogLik(h1, indep.newOrdering);
+    const hook = term.onHistoryProposed!(state, h1, seededRNG(77), undefined, params);
+    expect(hook.logHR).toBeCloseTo(indep.logHR + (losNew - losOld), 9);
+    const patched = hook.extraPatch.get(INDEL_ORDERING_SLOT)!.value as BranchPaths;
+    for (const [key, path] of indep.newOrdering.entries()) {
+      const [lo, hi] = parseBranch(key);
+      expect(patched.get(lo, hi)).toEqual(path);
+    }
   });
 });
 
