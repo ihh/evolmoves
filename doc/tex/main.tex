@@ -6714,6 +6714,43 @@ EvolMoves instead reads $A_v(j)$ directly for \emph{every} node from the sampled
 built by $\buildmsa$ ranges over all tree nodes, so ancestral presence is part of the state, not
 inferred).  No Fitch step is required.
 
+\subsection{Canonical column order (creation order)}
+\seclabel{mixdom-colorder}
+
+The block Forward of this appendix is \emph{column-order sensitive}: the per-branch last-touched carry
+\eqref{eq:mixdom-tkfinc} and the intra-block scan \eqref{eq:mixdom-intra} read the columns left to
+right, so the likelihood depends on the order in which the columns $j=1,\dots,L$ are presented.  We fix
+that order to the order in which the residues are \emph{created}.
+
+Each column has a unique \emph{creating branch}.  If the root \rootnode\ is present at the column, its
+creating branch is the virtual root edge $r=0$.  Otherwise it is the edge $u\to w$ into the shallowest
+node $w$ present at the column (its parent $u$ absent): the insertion $\tau_{u\to w}=\ins$ that
+introduced the lineage.  A match $\mat$ or deletion $\del$ at a deeper branch continues or removes an
+existing lineage and does not create a column, so every column has exactly one creating branch.
+
+Order the columns by the lexicographic key
+\begin{equation}
+  \mathrm{key}(j) = \bigl(\,\mathrm{pre}(r_j),\ \mathrm{pos}(j)\,\bigr),
+  \label{eq:mixdom-colkey}
+\end{equation}
+where $r_j$ is the creating branch of column $j$; $\mathrm{pre}(r)$ is the index of $r$ in a preorder
+traversal of \tree\ from \rootnode\ (the virtual root edge $r=0$ first, then each node's child edges in
+\emph{canonical child order}, recursing); and $\mathrm{pos}(j)$ is the position of the $\ins$ step that
+created column $j$ within the creating branch's state path $\statepath_{r_j}$.  The canonical child
+order ranks a node's child edges by the least leaf label in each child's subtree; since the subtrees of
+distinct children have disjoint leaf sets this is a strict total order, and it depends only on the
+rooted topology and the (observed) leaf labels.  Columns created on an earlier-preorder branch thus
+precede those created on a later one, and within a single branch the within-gap order is exactly that
+branch's $\statepath$.  This is the generative creation order: each inserted residue receives a
+monotone lineage identifier in preorder-branch then within-branch order, and the columns are the
+surviving lineages in ascending identifier.
+
+The key \eqref{eq:mixdom-colkey} is thus a function of the rooted topology, the leaf labels, the
+per-node presence, and $\statepath$ only --- not of internal-node numbering or storage order.  The
+cross-branch component is fixed by the rooted tree; the within-branch component is the indel-ordering
+auxiliary $\statepath$.  The indel-ordering plugin orders the sampled history's columns by
+\eqref{eq:mixdom-colkey} for the Forward to consume.
+
 \subsection{Per-branch TKF state and transition (last-touched carry)}
 
 Order the branches $r=0,1,\dots,R$, where $r=0$ is a virtual edge above the root (modelling the root
@@ -6798,10 +6835,11 @@ swaps on that one coupling temperature.
 The forward of \eqref{eq:mixdom-tkfinc} scores one indel \emph{ordering} (a specific within-gap
 insertion/deletion order), whereas the EvolMoves alignment moves marginalise orderings.  Joint
 alignment sampling under MixDom therefore carries the ordering as the auxiliary $\statepath$ of the
-indel-ordering plugin: it is carried on unchanged gaps and resampled on realigned ones with the
-matched dimension-matching Hastings term, so the chain marginalises $\statepath$ and targets the
-homology-level MixDom likelihood.  At a fixed alignment the ordering is determined and the target is
-a pure evaluation.
+indel-ordering plugin, which fixes the within-branch component of the canonical column order
+\eqref{eq:mixdom-colkey}: $\statepath$ is carried on unchanged gaps and resampled on realigned ones
+with the matched dimension-matching Hastings term, so the chain marginalises $\statepath$ and targets
+the within-branch-order-marginal MixDom likelihood.  At a fixed alignment and ordering the column
+order \eqref{eq:mixdom-colkey} is determined and the target is a pure evaluation.
 
 
 \printbibliography[heading=bibintoc]
