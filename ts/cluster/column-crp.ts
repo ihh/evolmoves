@@ -31,7 +31,7 @@
  */
 import { Real, RandomNumberGenerator } from './../mathutil';
 import { RateMatrix, BlockyRateMatrix } from '../submat';
-import { TKF92Params } from '../tkf';
+import { TKF92Params, getTempCoup } from '../tkf';
 import { LogTargetTerm, ChainState, StateSlot, LikelihoodFactorOverride } from '../priors';
 import { crpCap2LogDensity } from './cap2-crp';
 import {
@@ -271,9 +271,13 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
     // old `reassignBookkeeping`.  The repair activates only once the alignment moves
     // are un-zeroed AND scored decoupled with a patched-extra priorDelta (see
     // `repairBookkeeping` and the align-move accept path).
-    onHistoryProposed: (oldState, proposedHistory, rng, region) =>
+    onHistoryProposed: (oldState, proposedHistory, rng, region, params) =>
       repairBookkeeping(oldState, proposedHistory, rng, {
         base: base.sub, pairCache, k, alphaZ: readAlphaZ(oldState.extra),
+        // DP-7 Amendment 3 (`\secref{tkfdp-tempering}`): on a HOT replica rung the
+        // coupling-excess correction must be tempered by 1/T_coup so the column-changing
+        // accept matches that rung's tempered target.  Cold (no params / T_coup=1) ⇒ 1.
+        tCoup: params ? getTempCoup(params) : 1,
       }, region),
     // DP-6a: strip BOTH cluster factors so a realign is scored decoupled (ℓ_sing,
     // no orphan throw); `onHistoryProposed` re-adds the coupling + repair Hastings term.

@@ -1419,10 +1419,13 @@ function acceptAlignProposal(
      *  OVERRIDES the column-preserving repair's partition slot (the naive re-hash would drop the
      *  pin); `logHR` is unaffected (the relabel is `0`).  Cannot fire alongside a re-seat region. */
     pinnedRelabel?: (proposedHistory: History) => Map<string, StateSlot>,
+    /** DP-6/DP-7: the live per-rung params (tempering axes), forwarded to the repair
+     *  hook so its coupling-excess correction is tempered by `1/T_coup` on hot rungs. */
+    params?: TKF92Params,
 ): MoveOutcome {
     let patchedExtra = currentExtra, hookLogHR = 0;
     if (repair) {
-        const hook = applyHistoryProposedHooks(repair.terms, { history, extra: currentExtra }, proposed, rng, realignedRegion);
+        const hook = applyHistoryProposedHooks(repair.terms, { history, extra: currentExtra }, proposed, rng, realignedRegion, params);
         patchedExtra = hook.extra; hookLogHR = hook.logHR;
         if (pinnedRelabel) {
             patchedExtra = new Map(patchedExtra);
@@ -1508,7 +1511,7 @@ async function tryAlignSubtree(
     // AS reports the full M-H ratio (already includes the likelihood ratio); the
     // shared accept adds the prior delta and (under a DP-6 repair term) fires the
     // column-changing repair on the patched extra.  `nodes` is the realigned region 𝒲.
-    return acceptAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra, repair, nodes);
+    return acceptAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra, repair, nodes, undefined, params);
 }
 
 /** Shared accept step for a CHOSEN AlignSubtree neighbourhood: run the
@@ -1565,7 +1568,7 @@ async function proposeAlignSubtree(
     // a PINNED realign (`envProposers` present) preserved the partition, so the repair must
     // RELABEL (not re-seat) — pass `undefined` so `repairBookkeeping` does the key-preserving
     // relabel (logHR 0) instead of drawing fresh CRP seatings that would change the partition.
-    return acceptAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra, repair, envProposers ? undefined : nodes, envProposers?.relabelPartition);
+    return acceptAlignProposal(rng, history, proposed, logHR, breakdown, priorLogProb, currentExtra, repair, envProposers ? undefined : nodes, envProposers?.relabelPartition, params);
 }
 
 /** Single-branch alignment Gibbs resample (Holmes-Bruno 2001).  Picks a

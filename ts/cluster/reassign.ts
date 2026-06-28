@@ -364,7 +364,7 @@ export function reassignBookkeeping(
  */
 export function repairBookkeeping(
   oldState: ChainState, proposedHistory: History, rng: RandomNumberGenerator,
-  opts: { base: RateMatrix; pairCache?: PairLikelihoodCache; k: number; alphaZ: number },
+  opts: { base: RateMatrix; pairCache?: PairLikelihoodCache; k: number; alphaZ: number; tCoup?: number },
   region?: Set<Node>,
 ): { extraPatch: Map<string, StateSlot>; logHR: Real } {
   // No realignment region ⇒ key-preserving relabel only (drop dead, re-singleton orphans,
@@ -372,6 +372,12 @@ export function repairBookkeeping(
   if (!region || region.size === 0) return reassignBookkeeping(oldState, proposedHistory);
 
   const { base, pairCache, k, alphaZ } = opts;
+  // DP-7 Amendment 3 (`\secref{tkfdp-tempering}`): the coupling-excess factor is tempered
+  // result-level by 1/T_coup, exactly as the reassign sweep tempers Δ_coup.  On the cold
+  // rung (T_coup=1, or no params threaded) invTc=1 and this is bit-identical to the
+  // pre-tempering form.  Without this, a HOT replica rung's column-changing accept would
+  // use the untempered coupling correction and over-/under-visit relative to its target.
+  const invTc = opts.tCoup && opts.tCoup > 0 ? 1 / opts.tCoup : 1;
   const pottsSlot = oldState.extra.get('cluster.pottsMatrix')?.value as number[] | undefined;
   const potts = pottsSlot ? slotToPotts(pottsSlot, k)
     : Array.from({ length: k }, () => new Array<number>(k).fill(0));
@@ -445,7 +451,7 @@ export function repairBookkeeping(
 
   const coupNew = clusterFactorDecomposition(proposedHistory, cPrime, base, potts, ctxNew, pairCache).fCoupExcess;
   const coupOld = clusterFactorDecomposition(oldState.history, rawC, base, potts, ctxOld, pairCache).fCoupExcess;
-  const correction = coupNew - coupOld;
+  const correction = invTc * (coupNew - coupOld);
   const repairRatio = crpCap2LogDensity(partitionSummaryFromSlot(rawC, ctxOld), alphaZ)
                     - crpCap2LogDensity(partitionSummaryFromSlot(cPrime, ctxNew), alphaZ);
 
