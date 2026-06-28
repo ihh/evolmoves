@@ -479,6 +479,13 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 if (opts.tkfdpRealign && key === 'alignBranch') continue;
                 moveWeights[key] = 0;
             }
+            // #230: TKF-DP TOPOLOGY co-sampling (symmetric NNI + decoupled realign through the
+            // born-only column-changing repair; DB-validated by _stat_db_tkfdp_topology).  Opt-in via
+            // --weight-tkfdp-topology (default 0 ⇒ fixed topology).  This is the ONLY topology move
+            // compatible with the repair (the reattachMTM-routed nni/pruneGraft are zeroed above —
+            // they fold the prior into w_z and throw on a repair term).
+            const wTkfdpTopo = parseFloat(opts.weightTkfdpTopology);
+            if (wTkfdpTopo > 0) moveWeights.tkfdpTopology = wTkfdpTopo;
         }
 
         const expansionProb = cfg.expansionProb;

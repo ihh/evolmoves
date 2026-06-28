@@ -84,9 +84,29 @@ validated `acceptAlignProposal` repair, with a NEW, simple, SYMMETRIC topology p
 3. **Harness**: extend `stat-tkfdp-column-changing-exact.ts` to include the topology move in
    `moveWeights` (the stateKey already captures the tree via the per-branch pairwise alignments +
    seq lengths). Add `STAT_TOPO` env.
-4. **DB gate**: exact-oracle across-chain run (n=0 first, then n>0 annealed) WITH the topology move
-   live. Clean = TV ≈ the n=0 baseline floor, maxLogPiDisagree ~0, no |z|>3 fixed bias. Use the
-   matched-protocol + √N discipline (longer burn-in) from DP-6b.
+4. **DB gate** — FLUX / REVERSIBILITY (Ian's call, 2026-06-27; supersedes the exact-oracle plan).
+   The exact-oracle needs a discrete, revisitable joint state, but `tkfdpTopology` routes through
+   PruneGraftAlign which resamples branch lengths CONTINUOUSLY → every accepted state has fresh
+   lengths and is never revisited → the exact-oracle has no statistical power here (it only worked
+   for DP-6a/b because those were fixed-tree align moves).  So validate by REVERSIBILITY, the same
+   method that DB-validated PG/NNI (`_stat_db_prunegraftalign`): run a TKF-DP chain moved by
+   `tkfdpTopology` (+ reassign + alignBranch), bin by a deterministic CANONICAL joint state key
+   (topology bipartitions ⊕ canonical column set via columnCoordsKey ⊕ partition pairs; branch
+   lengths excluded — valid because DB is preserved under any deterministic lumping), and check
+   per-pair flux balance `N(i→j) ≈ N(j→i)`.  Potts-ON so the tree-induced coupling change is
+   exercised.  For a symmetric NNI (selection ratio 1) the flux test's known blindness to a missing
+   selection potential does not apply.  Driver: `ts/experiments/stat-tkfdp-topology-flux-db.ts`.
+
+   IMPLEMENTATION STATUS (2026-06-27): ✅ COMPLETE + DB-VALIDATED.  Kernel `tryTkfdpTopology` built
+   + wired + smoke-validated (commit adbb14e); born-only early-return gated on tree-equality (a real
+   topology-coupling bug caught here; commit 129ec55); flux-DB gate `_stat_db_tkfdp_topology` GREEN
+   (maxDev 0.059, every reliable pair |z|<1, topoAccept ~12%); `--weight-tkfdp-topology` CLI flag
+   (default 0).  The 4-char fine-key transient imbalance (maxDev ~1.5) was diagnosed as
+   non-stationarity (its top imbalanced pairs were partition-only transitions through the gold-DB-
+   validated Gibbs reassign sweep) — confirmed by the coarse-key lumping (balanced) and the 2-char
+   fine key (balanced, maxDev 0.059).  The cross-history coordKey-collision risk did NOT materialize
+   (the fine 2-char gate would have caught it).  The third leg — TKF-DP co-sampling of alignment +
+   partition + tree — is DB-correct and shippable (opt-in).
 
 ## Risks / notes
 
