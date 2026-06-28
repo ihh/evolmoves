@@ -1,0 +1,206 @@
+/**
+ * MixDom generalised Phylo-HMM target likelihood — the O(L^2) partition Forward
+ * (`\secref{mixdom}` in `doc/tex/main.tex`; upstream `~/tkf-mixdom/tkf/partition-recon.tex`).
+ *
+ * MixDom partitions the alignment columns into contiguous DOMAINS, each domain class carrying its own
+ * TKF92 indel process and its own substitution model; the target marginalises the domain
+ * segmentation by a one-dimensional O(L^2) Forward (the vanishing-top-level-indel limit ⇒ one
+ * partition shared across the whole tree).  This module computes
+ * `log P(MSA | tree, params) = (1-κ) Σ_d F(L,d)` (\eqref{eq:mixdom-forward}).
+ *
+ * Faithful to the JAX reference (the numerical oracle): the per-branch TKF state uses LAST-TOUCHED
+ * CARRY — a branch is "touched" at a column iff at least one endpoint is present; an untouched column
+ * (both endpoints gapped) is SKIPPED and the branch carries its last-touched state.  The per-domain
+ * substitution Q is the RAW reversible `Q[a,b]=S[a,b]·π[b]` (no unit-rate normalisation — the caller
+ * builds the `DenseRateMatrix` that way).  Ancestral presence is read from the sampled alignment
+ * (`BuildMSA` over all nodes); no Fitch.  Validated to f64 against the JAX oracle
+ * (`ts/__tests__/__data__/mixdom-oracle.json`).
+ *
+ * v1 scope: single site class per fragment (the plain-d3f1 case; `E(d,j,f)=U(j,d)`).  The fragment
+ * Markov chain is supported for any F; a site-class mixture (`E=Σ_c classdist·U(j,c)`) is a future
+ * extension (would thread a per-(column,class) `U`).
+ */
+import { Real, logSumExp } from '../mathutil';
+import { Node, Tree, BranchKey, parseBranch, GetTreeNodes, Parent } from '../tree';
+import { History, BuildMSA } from '../history';
+import { MSAColumn, ColumnNodes, ColumnResidues } from '../msa';
+import { DenseRateMatrix } from '../submat';
+import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
+import { TKF92Params, ComputeTKFProbs, buildTKF91CondMatrixLog } from '../tkf';
+
+// SMIDE state indices (the `SmideStateIndex` const enum is erased under swc — use literals).
+const ST_S = 0, ST_M = 1, ST_I = 2, ST_D = 3, ST_E = 4;
+const NEG_INF = -Infinity;
+/** Untouched branch-type sentinel (both endpoints gapped at this column). */
+const UNTOUCHED = -1;
+
+/** One domain class of a MixDom model. */
+export interface MixDomDomain {
+  /** Per-domain TKF91 indel rates (used at zero fragment-extension; the fragment chain is separate). */
+  insRate: Real;
+  delRate: Real;
+  /** Per-domain substitution model — a `DenseRateMatrix` the caller builds as the RAW reversible
+   *  `Q[a,b]=S[a,b]·π[b]` (NO unit-rate normalisation), matching the JAX `build_Q_from_S_pi`. */
+  rateMatrix: DenseRateMatrix;
+  /** Fragment-extension matrix `ε^{(d)}` (F×F, row-substochastic).  F=1 for plain d3f1. */
+  extMatrix: Real[][];
+  /** Initial fragment distribution `φ_{d·}` (length F). */
+  fragDist: Real[];
+}
+
+/** A MixDom model: top-level geometric ratio, domain-class weights, and the per-domain models. */
+export interface MixDomParams {
+  /** `κ_main = λ_main/μ_main` — the top-level geometric domain-count parameter. */
+  kappaMain: Real;
+  /** Domain-class distribution `ν` (length `ndom`, sums to 1). */
+  domDist: Real[];
+  domains: MixDomDomain[];
+}
+
+/** The virtual above-root edge transition (TKF92 singlet at ext=0): a geometric root-length process.
+ *  Only the S and I rows are reachable; `κ=λ/μ`. */
+function rootSingletLog(insRate: Real, delRate: Real): Real[][] {
+  const kappa = insRate / delRate;
+  const m = Array.from({ length: 5 }, () => new Array<Real>(5).fill(NEG_INF));
+  m[ST_S][ST_I] = Math.log(kappa);       m[ST_S][ST_E] = Math.log(1 - kappa);
+  m[ST_I][ST_I] = Math.log(kappa);       m[ST_I][ST_E] = Math.log(1 - kappa);
+  return m;
+}
+
+/**
+ * The MixDom O(L^2) partition Forward.  Returns `log P(MSA | tree, params)` over the canonical
+ * `BuildMSA` column order.  NOTE: MixDom is order-sensitive over columns (the partition Forward is a
+ * left-to-right scan), so the result depends on the linear column order; for concurrent insertions
+ * (columns unordered in the partial order) `BuildMSA` picks one valid linearisation.  That
+ * order-sensitivity is exactly what the indel-ordering plugin's auxiliary ψ resolves for joint
+ * alignment sampling (P2).  Use {@link mixdomForwardLogZForColumns} to score a specific column order.
+ */
+export function mixdomForwardLogZ(history: History, params: MixDomParams): Real {
+  return mixdomForwardLogZForColumns(BuildMSA(history), history, params);
+}
+
+/** The MixDom O(L^2) partition Forward over an EXPLICIT column order (`columns`), against the
+ *  history's tree + sequences + branch lengths.  See {@link mixdomForwardLogZ}. */
+export function mixdomForwardLogZForColumns(msa: MSAColumn[], history: History, params: MixDomParams): Real {
+  const tree: Tree = history.tree;
+  const nodes = Array.from(GetTreeNodes(tree));
+  const root = Math.max(...nodes);
+  const L = msa.length;
+  const ndom = params.domains.length;
+  if (L === 0) return Math.log(1 - params.kappaMain);   // empty alignment: zero domains
+
+  // Real branches oriented parent→child (the virtual root edge is handled separately).
+  const branches = [...tree].map((key) => {
+    const [a, b] = parseBranch(key);
+    const parent = Parent(a, tree, root) === b ? b : a;
+    const child = parent === a ? b : a;
+    return { key, parent, child };
+  });
+  const nb = branches.length;
+
+  // Per-column presence + a presence-profile key (for fragment same-profile detection).
+  const present: Set<Node>[] = msa.map((col) => ColumnNodes(col));
+  const sortedNodes = [...nodes].sort((x, y) => x - y);
+  const profileKey = (j: number) => sortedNodes.map((n) => (present[j].has(n) ? '1' : '0')).join('');
+
+  // Per-(branch, column) TKF type (M/D/I or UNTOUCHED), and the root edge type (I where root present).
+  const typeReal: number[][] = branches.map(({ parent, child }) =>
+    msa.map((_c, j) => {
+      const ap = present[j].has(parent), cp = present[j].has(child);
+      if (ap && cp) return ST_M;
+      if (ap && !cp) return ST_D;
+      if (!ap && cp) return ST_I;
+      return UNTOUCHED;
+    }));
+  const typeRoot: number[] = msa.map((_c, j) => (present[j].has(root) ? ST_I : UNTOUCHED));
+
+  // Per-domain precompute: U(j,d), per-branch TKF91 cond log-matrices (ext=0), fragment logs.
+  const logU: Real[][] = Array.from({ length: L }, () => new Array<Real>(ndom).fill(NEG_INF));
+  const logBreal: Real[][][][] = Array.from({ length: nb }, () => new Array(ndom));
+  const logBroot: Real[][][] = new Array(ndom);
+  const logExt: Real[][][] = new Array(ndom);
+  const logNotext: Real[][] = new Array(ndom);
+  const logFrag: Real[][] = new Array(ndom);
+  for (let d = 0; d < ndom; d++) {
+    const dom = params.domains[d];
+    const prefels = precomputeFelsensteinParams(dom.rateMatrix, history.branchLength, tree, root);
+    for (let j = 0; j < L; j++) {
+      logU[j][d] = ColumnLogProb(ColumnResidues(msa[j], history.seqs), msa[j], tree, prefels, root);
+    }
+    const tkfParams: TKF92Params = { sub: dom.rateMatrix, indel: { lambda: dom.insRate, mu: dom.delRate, r: 0 } };
+    for (let r = 0; r < nb; r++) {
+      const t = history.branchLength.get(branches[r].key)!;
+      logBreal[r][d] = buildTKF91CondMatrixLog(ComputeTKFProbs(tkfParams, t));
+    }
+    logBroot[d] = rootSingletLog(dom.insRate, dom.delRate);
+    logFrag[d] = dom.fragDist.map((x) => Math.log(x));
+    logExt[d] = dom.extMatrix.map((row) => row.map((x) => Math.log(x)));
+    logNotext[d] = dom.extMatrix.map((row) => Math.log(1 - row.reduce((a, b) => a + b, 0)));
+  }
+
+  // Block likelihoods G[k][l][d] (0-indexed columns; block = columns k..l inclusive).
+  const G: Real[][][] = Array.from({ length: L }, () =>
+    Array.from({ length: L }, () => new Array<Real>(ndom).fill(NEG_INF)));
+  for (let d = 0; d < ndom; d++) {
+    const F = logFrag[d].length;
+    for (let k = 0; k < L; k++) {
+      const lastReal = new Array<number>(nb).fill(ST_S);
+      let lastRoot = ST_S;
+      let Fintra = new Array<Real>(F).fill(NEG_INF);
+      let prevProfile: string | null = null;
+      for (let l = k; l < L; l++) {
+        // Per-column TKF increment over TOUCHED branches (carry last state across untouched).
+        let logBranchInc = 0;
+        for (let r = 0; r < nb; r++) {
+          const t = typeReal[r][l];
+          if (t !== UNTOUCHED) { logBranchInc += logBreal[r][d][lastReal[r]][t]; lastReal[r] = t; }
+        }
+        if (typeRoot[l] !== UNTOUCHED) { logBranchInc += logBroot[d][lastRoot][typeRoot[l]]; lastRoot = typeRoot[l]; }
+
+        const logE = logU[l][d];   // single-class emission: E(d,l,f) = U(l,d) for every f
+        if (l === k) {
+          for (let g = 0; g < F; g++) Fintra[g] = logBranchInc + logFrag[d][g] + logE;
+        } else {
+          const same = profileKey(l) === prevProfile;
+          const nf = new Array<Real>(F).fill(NEG_INF);
+          for (let g = 0; g < F; g++) {
+            const terms: Real[] = [];
+            for (let f = 0; f < F; f++) {
+              const tNot = logNotext[d][f] + logBranchInc + logFrag[d][g];
+              const tcol = same ? logSumExp([logExt[d][f][g], tNot]) : tNot;
+              terms.push(Fintra[f] + tcol);
+            }
+            nf[g] = logSumExp(terms) + logE;
+          }
+          Fintra = nf;
+        }
+        prevProfile = profileKey(l);
+
+        // Block close: every branch (incl root edge) closes from its last-touched state to End.
+        let logTend = 0;
+        for (let r = 0; r < nb; r++) logTend += logBreal[r][d][lastReal[r]][ST_E];
+        logTend += logBroot[d][lastRoot][ST_E];
+        const closeTerms: Real[] = [];
+        for (let f = 0; f < F; f++) closeTerms.push(Fintra[f] + logNotext[d][f]);
+        G[k][l][d] = logSumExp(closeTerms) + logTend;
+      }
+    }
+  }
+
+  // Inter-block Forward: F(l,d) = κ ν_d Σ_{k<l} Fbar(k) G(k+1,l,d); total = (1-κ) Σ_d F(L,d).
+  const logKappa = Math.log(params.kappaMain);
+  const log1mKappa = Math.log(1 - params.kappaMain);
+  const logV = params.domDist.map((x) => Math.log(x));
+  const barF = new Array<Real>(L + 1).fill(NEG_INF);
+  barF[0] = 0;                                            // Fbar(0) = 1
+  const Farr: Real[][] = Array.from({ length: L + 1 }, () => new Array<Real>(ndom).fill(NEG_INF));
+  for (let l = 1; l <= L; l++) {
+    for (let d = 0; d < ndom; d++) {
+      const terms: Real[] = [];
+      for (let k = 0; k < l; k++) terms.push(barF[k] + G[k][l - 1][d]);   // block columns k..l-1
+      Farr[l][d] = logKappa + logV[d] + logSumExp(terms);
+    }
+    barF[l] = logSumExp(Farr[l]);
+  }
+  return log1mKappa + logSumExp(Farr[L]);
+}
