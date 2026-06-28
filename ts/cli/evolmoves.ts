@@ -774,6 +774,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 alphaZWeight: sampleAlphaZ ? parseFloat(opts.weightTkfdpAlphaz) : 0,
                 pairCacheMaxEntries: parseFloat(opts.tkfdpPairCacheMax),
                 pinnedRealign: !!opts.tkfdpRealign,
+                annealRungs: parseInt(opts.tkfdpAnnealRungs, 10),
                 ...(initH ? { initH } : {}),
             };
             pushTerm({ type: 'columnCRPCap2', opts: tkfdpOpts });
