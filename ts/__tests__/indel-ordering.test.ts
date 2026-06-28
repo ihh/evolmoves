@@ -21,7 +21,7 @@ import { TKF92Params } from '../tkf';
 import { seededRNG } from '../rng';
 import { makeBranchKey, parseBranch, GetTreeNodes, Tree, BranchKey } from '../tree';
 import { ChainState, StateSlot, serializeExtra, deserializeExtra } from '../priors';
-import { BranchPaths, logSampledPathsProb, isBranchPathsConsistentWithSeqLen } from '../mcmc';
+import { BranchPaths, logSampledPathsProb, isBranchPathsConsistentWithSeqLen, makeTKFLogLikelihoodComponents } from '../mcmc';
 import {
   indelOrderingTerm, proposeResampleBranch, orderingFromExtra, reconcileOrdering, withIndelOrdering,
   INDEL_ORDERING_SLOT, BRANCH_PATHS_KIND, sampleOrdering,
@@ -155,13 +155,20 @@ describe('indel-ordering plugin — withIndelOrdering composition', () => {
     expect(await ov(h0, params, extra)).toBe(orderedLogLik(h0, orderingFromExtra(extra)!));
   });
 
-  test('onHistoryProposed logHR == reconcile dimension-matching + (ℓ(H′,ψ′) − ℓ(H,ψ))', () => {
+  test('onHistoryProposed logHR == reconcile dimension-matching + Δ(ℓ − base TKF92 of owned factors)', () => {
+    // The order-sensitive ℓ is added to the accept as an EXCESS over the base TKF92 contribution of
+    // the OWNED factors (here just 'indel-pairhmm', so its base = logIndel), because the realign was
+    // scored DECOUPLED — base TKF92 restored on the stripped factor — and that base is already in
+    // `logHR_align(base)` at both H and H'.  Subtracting it makes ℓ REPLACE (not stack on) the owned
+    // base in the joint steady state (the joint-(H,ψ) DB fix; see `withIndelOrdering` docstring and
+    // `ts/experiments/diag-indel-ordering-joint-db.ts`).
     const term = withIndelOrdering(params, { name: 'toyOS', orderedFactorKey: 'indel-pairhmm', orderedLogLik });
     const state: ChainState = { history: h0, extra: term.sampleInitial(seededRNG(6), { history: h0, extra: new Map() }) };
-    const losOld = orderedLogLik(h0, orderingFromExtra(state.extra)!);
+    const baseIndel = (h: typeof h0) => makeTKFLogLikelihoodComponents(params)(h).logIndel;   // owned factor's base
+    const losOld = orderedLogLik(h0, orderingFromExtra(state.extra)!) - baseIndel(h0);
     // Independent reconcile with a fixed seed; the hook uses the SAME seed ⇒ identical fresh draws.
     const indep = reconcileOrdering(state, h1, seededRNG(77), params);
-    const losNew = orderedLogLik(h1, indep.newOrdering);
+    const losNew = orderedLogLik(h1, indep.newOrdering) - baseIndel(h1);
     const hook = term.onHistoryProposed!(state, h1, seededRNG(77), undefined, params);
     expect(hook.logHR).toBeCloseTo(indep.logHR + (losNew - losOld), 9);
     const patched = hook.extraPatch.get(INDEL_ORDERING_SLOT)!.value as BranchPaths;
