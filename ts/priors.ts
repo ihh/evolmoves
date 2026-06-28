@@ -441,13 +441,14 @@ export interface LogTargetTerm {
         oldState: ChainState,
         proposedHistory: History,
         rng: RandomNumberGenerator,
-        /** The set of tree nodes whose alignment the move RESAMPLED (the realigned
-         *  region 𝒲 of `\secref{tkfdp-column-changing}`).  A column is "in the region"
-         *  iff it has a residue at one of these nodes.  The TKF-DP repair re-seats EVERY
-         *  in-region column's coevolution key (not just those whose homology changed),
-         *  so this must be the realigned NODE set — it cannot be recovered by diffing
-         *  the old/new histories.  Absent ⇒ no realignment (e.g. a topology-only NNI, or
-         *  a non-align move) ⇒ the hook does a key-preserving relabel only. */
+        /** A REPAIR-vs-RELABEL presence gate (`\secref{tkfdp-column-changing}`, born-only repair).
+         *  Born-only recovers the columns the move created/destroyed by diffing the old/new
+         *  histories (over the lossless `columnCoordsKey`), so the node CONTENTS are no longer
+         *  used; only presence matters.  Present (non-empty) ⇒ the TKF-DP repair runs (re-draw the
+         *  CREATED columns' coevolution keys, persisting keys carried over).  Absent/empty ⇒ a
+         *  key-preserving relabel only (the S-1 pinned realign and reattachMTM relabel path).
+         *  (Historically this was the realigned NODE set for the region-based repair, which re-seated
+         *  every in-region column; the born-only amendment re-draws only what actually changed.) */
         realignedRegion?: Set<Node>,
         /** The live (per-rung) model params, carrying the chain's tempering axes
          *  (`T_sub`/`T_coup`).  The TKF-DP column-changing repair tempers its
