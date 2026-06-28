@@ -312,6 +312,16 @@ export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikeli
  * preserving moves this is a deterministic relabel of the auxiliary state; for
  * column-changing moves the strict re-instantiation is the Tier-2 AIS job.
  */
+/** Same branch-key set ⇒ same tree (alignment-only move).  A topology move (NNI) changes the set,
+ *  so even a column-preserving realign shifts every coupled pair's `pPmarg` and the coupling
+ *  correction must be recomputed — the born-only "no columns changed" early-return is valid ONLY
+ *  when this holds. */
+function treesEqual(a: History['tree'], b: History['tree']): boolean {
+  if (a.size !== b.size) return false;
+  for (const k of a) if (!b.has(k)) return false;
+  return true;
+}
+
 export function reassignBookkeeping(
   oldState: ChainState, proposedHistory: History,
 ): { extraPatch: Map<string, StateSlot>; logHR: Real } {
@@ -502,9 +512,14 @@ export function repairBookkeeping(
   const invTc = opts.tCoup && opts.tCoup > 0 ? 1 / opts.tCoup : 1;
 
   const red = reduceToCred(oldState, proposedHistory, k);
-  // Born-only: the realignment changed no columns ⇒ the partition is preserved exactly (keys
-  // carried over), no key re-draw, logHR 0 — bit-identical to the relabel path.
-  if (red.wHashes.length === 0 && red.destroyedHashes.length === 0) return reassignBookkeeping(oldState, proposedHistory);
+  // Born-only: the realignment changed no columns AND the tree is unchanged ⇒ the partition is
+  // preserved exactly (keys carried over), no key re-draw, logHR 0.  The tree-equality guard is
+  // essential for TOPOLOGY moves: an NNI that happens to reproduce the same columns still shifts
+  // every coupled pair's pPmarg (the tree changed), so the coupling correction (coupNew − coupOld
+  // below, over the FULL partition incl persisting pairs) must still be applied — falling through
+  // with empty W is correct (apexCredDraw(nW=0) keeps the partition, repairRatio 0, correction ≠ 0).
+  if (red.wHashes.length === 0 && red.destroyedHashes.length === 0 && treesEqual(oldState.history.tree, proposedHistory.tree))
+    return reassignBookkeeping(oldState, proposedHistory);
   const { cPrime, declined } = apexCredDraw(red, alphaZ, rng);
   // On decline the move rejects (logHR −∞); the patch is discarded by `acceptAlignProposal`,
   // so we still return a structurally-valid (outside-only) partition.
@@ -610,8 +625,10 @@ export function annealedRepairBookkeeping(
   const invTc = 1 / tCoup;
   const logAlphaZ = Math.log(alphaZ);
   const red = reduceToCred(oldState, proposedHistory, k);
-  // Born-only: nothing created or destroyed ⇒ the partition is preserved exactly (logHR 0).
-  if (red.wHashes.length === 0 && red.destroyedHashes.length === 0) return reassignBookkeeping(oldState, proposedHistory);
+  // Born-only: nothing created or destroyed AND the tree unchanged ⇒ partition preserved (logHR 0).
+  // The tree-equality guard matters for topology moves — see repairBookkeeping for the rationale.
+  if (red.wHashes.length === 0 && red.destroyedHashes.length === 0 && treesEqual(oldState.history.tree, proposedHistory.tree))
+    return reassignBookkeeping(oldState, proposedHistory);
   const beta = couplingBetaLadder(tCoup, nRungs);          // β[0]=1/T_coup .. β[nRungs]=0
   const wSetNew = new Set(red.wHashes);                    // CREATED columns (apex + down-pass)
   let logR = 0;
