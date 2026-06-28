@@ -28,6 +28,9 @@ import { DenseRateMatrix } from '../submat';
 import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
 import { TKF92Params, ComputeTKFProbs, buildTKF91CondMatrixLog } from '../tkf';
 import { LogTargetTerm, LikelihoodFactorOverride, factorOverrideTerm } from '../priors';
+import { BranchPaths } from '../mcmc';
+import { withIndelOrdering } from '../indel-ordering';
+import { mixdomColumnOrder } from './mixdom-colorder';
 
 // SMIDE state indices (the `SmideStateIndex` const enum is erased under swc — use literals).
 const ST_S = 0, ST_M = 1, ST_I = 2, ST_D = 3, ST_E = 4;
@@ -235,5 +238,38 @@ export function mixdomTarget(params: MixDomParams): LogTargetTerm {
       ['substitution-felsenstein', jointOnSub],
       ['indel-pairhmm', async () => 0],
     ]),
+  });
+}
+
+/**
+ * `log P(MSA|tree)` over the MixDom canonical column order (`\secref{mixdom-colorder}`) implied by the
+ * within-gap ordering ψ (`ordering`): orders the columns by {@link mixdomColumnOrder} (chain order;
+ * ψ within-gap, leaf-label cross-branch) and runs the partition Forward on them.  This is the
+ * order-sensitive scorer the joint (H,ψ) sampler uses, distinct from {@link mixdomForwardLogZ} which
+ * scores the (ψ-agnostic) `BuildMSA` order.
+ */
+export function mixdomForwardLogZForOrdering(history: History, params: MixDomParams, ordering: BranchPaths): Real {
+  return mixdomForwardLogZForColumns(mixdomColumnOrder(history, ordering), history, params);
+}
+
+/**
+ * The MixDom JOINT (H, ψ) target (P2): the fixed-parameter MixDom likelihood scored on the ψ-ordered
+ * columns, composed with the indel-ordering plugin so the within-gap ordering ψ is carried/resampled
+ * as auxiliary state and marginalised.  Returns a single {@link LogTargetTerm} that owns BOTH
+ * likelihood factors (the joint on `'substitution-felsenstein'`, 0 on `'indel-pairhmm'`), seeds and
+ * samples the `'indel.ordering'` slot, and re-scores the order-sensitive likelihood on alignment moves.
+ *
+ * `baseParams` is the base TKF92 model used to define the ψ path proposal (the standard order-marginal
+ * TKF path posterior) and the decoupled realign — the `withIndelOrdering` correction subtracts the base
+ * TKF92 of the owned factors so the joint steady state is `exp(mixdom)` exactly (the #237 fix).  In
+ * practice set `baseParams.indel` to the dominant domain's indel rates (any proper TKF92 works; it only
+ * shapes the ψ proposal and the decoupled-realign acceptance, not the target).
+ */
+export function mixdomOrderedTarget(params: MixDomParams, baseParams: TKF92Params): LogTargetTerm {
+  return withIndelOrdering(baseParams, {
+    name: 'mixdom',
+    orderedFactorKey: 'substitution-felsenstein',
+    ownedZeroFactors: ['indel-pairhmm'],
+    orderedLogLik: (history, ordering) => mixdomForwardLogZForOrdering(history as History, params, ordering),
   });
 }

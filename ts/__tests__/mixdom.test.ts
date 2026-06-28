@@ -12,11 +12,13 @@ import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping, Alphabet } from '../sequence';
 import { MSAColumn } from '../msa';
 import { History } from '../history';
-import { mixdomForwardLogZ, mixdomForwardLogZForColumns, mixdomTarget, MixDomParams, MixDomDomain } from '../substmodels/mixdom';
+import { mixdomForwardLogZ, mixdomForwardLogZForColumns, mixdomForwardLogZForOrdering, mixdomTarget, mixdomOrderedTarget, MixDomParams, MixDomDomain } from '../substmodels/mixdom';
 import { TKF92Params } from '../tkf';
 import { validateLikelihoodOverrideOwnership } from '../priors';
 import { makeTargetLogLikelihood } from '../mcmc';
 import { buildTargetConfig } from '../mcmc-runner';
+import { seededRNG } from '../rng';
+import { orderingFromExtra, INDEL_ORDERING_SLOT, BRANCH_PATHS_KIND } from '../indel-ordering';
 
 const ORACLE = JSON.parse(fs.readFileSync(
   path.join(__dirname, '__data__', 'mixdom-oracle.json'), 'utf8'));
@@ -130,5 +132,29 @@ describe('mixdomTarget term (P1 fixed-alignment target)', () => {
     const { targetConfig } = buildTargetConfig([term], undefined);
     const ll = await makeTargetLogLikelihood(base, targetConfig!)(history);
     expect(ll).toBeCloseTo(mixdomForwardLogZ(history, params), 9);
+  });
+});
+
+describe('mixdomOrderedTarget (P2 joint (H,ψ) target, ψ-driven chain order)', () => {
+  const params = mixDomParamsFromOracle(ORACLE.model);
+  const base: TKF92Params = { sub: params.domains[0].rateMatrix, indel: { lambda: 0.1, mu: 0.12, r: 0.4 } };
+
+  test('owns both factors, declares realignDecoupledFactors, and adds the resampleOrdering operator', () => {
+    const term = mixdomOrderedTarget(params, base);
+    expect(term.name).toBe('mixdom');
+    expect([...term.likelihoodFactorOverrides!.keys()].sort()).toEqual(['indel-pairhmm', 'substitution-felsenstein']);
+    expect((term.realignDecoupledFactors ?? []).slice().sort()).toEqual(['indel-pairhmm', 'substitution-felsenstein']);
+    expect(term.operators.find((o) => o.name === 'resampleOrdering')).toBeDefined();
+    expect(term.stateSchema).toEqual([{ slotName: INDEL_ORDERING_SLOT, kind: BRANCH_PATHS_KIND }]);
+  });
+
+  test('the derived override scores the ψ-ordered MixDom forward (threads ψ from extra)', async () => {
+    const fx = ORACLE.fixtures[0];
+    const history = historyFromFixture(fx);
+    const term = mixdomOrderedTarget(params, base);
+    const extra = term.sampleInitial!(seededRNG(5), { history, extra: new Map() });
+    const psi = orderingFromExtra(extra)!;
+    const ov = term.likelihoodFactorOverrides!.get('substitution-felsenstein')!;
+    expect(await ov(history, base, extra)).toBeCloseTo(mixdomForwardLogZForOrdering(history, params, psi), 9);
   });
 });
