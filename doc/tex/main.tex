@@ -6298,16 +6298,23 @@ topology change, or a realignment that can delete a paired column --- is
 $\textbf{unpair}\to\textbf{realign}\to\textbf{repair}$, accepted against
 \eqref{eq:tkfdp-joint-target} with a single ratio.
 
-\paragraph{Unpair (deterministic, by region).}
-A stochastic realignment can keep or destroy any given column, so the columns it
-will invalidate are not known in advance; only the perturbed \emph{region}
-$\mathcal{W}$ is (for a topology change, $\mathcal{W}$ is generally the whole
-sequence).  The forward move deterministically removes every coupling edge of
-$\columnpartition$ both of whose columns lie in $\mathcal{W}$, reducing
-$\columnpartition$ to $\columnpartition_{\mathrm{red}}$ in which every column of
-$\mathcal{W}$ is \emph{unseated}: its Dirichlet-process key is withdrawn, to be
-redrawn by the repair.  This is a deterministic map (no proposal density);
-the same reduction defines the reverse move's intermediate state.
+\paragraph{Unpair (deterministic, by column identity).}
+A column's coevolution key is drawn i.i.d.\ at the column's birth and persists for
+its lifetime, so the unpairing is by column \emph{identity}, not by region.  Write
+the realignment's columns as the disjoint union of those that \emph{persist}
+(present, with identical residues, in both $A$ and $A'$), those it \emph{destroys}
+(in $A$ but not $A'$), and those it \emph{creates} (in $A'$ but not $A$); let
+$\mathcal{W}$ denote the \emph{unseated} columns --- destroyed on the forward move,
+created on its reverse.  The reduced partition $\columnpartition_{\mathrm{red}}$
+keeps every persisting column's key: a coupling edge of $\columnpartition$ survives
+iff \emph{both} its columns persist; an edge with a destroyed endpoint
+re-singletons its surviving (persisting) endpoint; the destroyed columns' keys are
+withdrawn, to be redrawn by the repair.  This is a deterministic map (no proposal
+density), symmetric under the move's reverse (destroyed and created exchange,
+persisting is shared), and it leaves the persisting couplings --- the bulk of the
+coevolution structure --- untouched.  (For a topology change every column may be
+re-laid-out, but only those whose residue content actually changes are destroyed or
+created; a column carried through intact keeps its key.)
 
 \paragraph{Realign (fixed reduced partition).}
 With no edge spanning $\mathcal{W}$, the realignment $A\to A'$ is an ordinary
@@ -6346,14 +6353,14 @@ composite above remains the fallback for moves that genuinely invalidate a pairi
 (a topology change, or a realignment whose envelope cannot be pinned on matched
 pair members).
 
-\paragraph{Repair (propose the region's couplings).}
-On the realigned columns of $\mathcal{W}$, propose new couplings
-$\columnpartition'_{\mathcal{W}} \sim \mathcal{Q}_{\mathrm{rep}}(\cdot \mid
-\history', \columnpartition_{\mathrm{red}})$ and accept or reject the entire
+\paragraph{Repair (propose the created columns' couplings).}
+On the \emph{created} columns ($\mathcal{W}$ on the forward move), propose new
+couplings $\columnpartition'_{\mathcal{W}} \sim \mathcal{Q}_{\mathrm{rep}}(\cdot
+\mid \history', \columnpartition_{\mathrm{red}})$ and accept or reject the entire
 composite $(\history, \columnpartition)\to(\history', \columnpartition')$ with one
 Hastings ratio.  Taking $\mathcal{Q}_{\mathrm{rep}}$ to be the \textbf{CRP prior
-draw} --- seat the $\mathcal{W}$ columns from the CRP predictive conditional on the
-partition outside $\mathcal{W}$ --- the acceptance reduces to
+draw} --- seat the created columns from the CRP predictive conditional on the
+persisting partition $\columnpartition_{\mathrm{red}}$ --- the acceptance reduces to
 \begin{equation}
 \alpha = \min\!\left(1,\;
 \frac{L_{\mbox{\tiny TKF92}}(\history')}{L_{\mbox{\tiny TKF92}}(\history)}\,
@@ -6373,16 +6380,18 @@ accepted composite, never a fixup after an already-accepted move.
 \paragraph{Why the prior cancels (no surviving column-count factor).}
 By the CRP chain rule,
 $\dpdensity(\columnpartition' \mid \dpconcentration) =
-\dpdensity(\columnpartition'_{\setminus\mathcal{W}} \mid \dpconcentration)\,
+\dpdensity(\columnpartition_{\mathrm{red}} \mid \dpconcentration)\,
 \mathcal{Q}_{\mathrm{rep}}(\columnpartition'_{\mathcal{W}} \mid
-\columnpartition_{\mathrm{red}})$, the repair proposal cancels the region factor
-of the prior and leaves the marginal
-$\dpdensity(\columnpartition'_{\setminus\mathcal{W}} \mid \dpconcentration)$ over
-the columns \emph{outside} $\mathcal{W}$, which the realignment does not touch.
-Because the CRP is projective --- marginalising the $\mathcal{W}$ columns leaves
-the same CRP law on the remainder, independent of how many columns $\mathcal{W}$
-contributes --- this outside marginal is identical in the forward and reverse
-directions and cancels, so no
+\columnpartition_{\mathrm{red}})$ --- the persisting columns' partition
+$\columnpartition_{\mathrm{red}} = \columnpartition'_{\setminus\mathcal{W}}$ being
+the same whether read off $\columnpartition$ or $\columnpartition'$ --- the repair
+proposal cancels the created-column factor of the prior and leaves the marginal
+$\dpdensity(\columnpartition_{\mathrm{red}} \mid \dpconcentration)$ over the
+\emph{persisting} columns, which the realignment does not touch.
+Because the CRP is projective --- marginalising the unseated columns leaves
+the same CRP law on the persisting remainder, independent of how many columns are
+created or destroyed --- this persisting marginal is identical in the forward and
+reverse directions and cancels, so no
 $\Gamma(\dpconcentration)/\Gamma(\dpconcentration + M)$ column-count factor
 survives.  The alignment's own change in column number is carried by the
 realignment proposal ratio $\mathcal{Q}_{\mathrm{align}}$; no separate Jacobian
@@ -6398,7 +6407,8 @@ melts the region's couplings off, realigns in the decoupled state, and re-freeze
 them on under the data, gradually, settling the whole excursion in one accept with
 no stored weight.
 
-\emph{Ladder.}  Over the region couplings $\columnpartition_{\mathcal W}$ set
+\emph{Ladder.}  Over the changed columns' couplings $\columnpartition_{\mathcal W}$
+(created and destroyed; the persisting couplings are held fixed) set
 $f_\beta(\columnpartition_{\mathcal W}) \propto
 \dpdensity(\columnpartition_{\mathcal W} \mid \columnpartition_{\mathrm{red}},
 \dpconcentration)\,\exp[\beta\,\Delta\Sigma_{\mathcal W}]$,
@@ -6412,11 +6422,12 @@ prior draw as $T_{\coupterm}^c\!\to\!\infty$).  The apex is the CRP prior on eve
 rung because the CRP factor is untempered (\secref{tkfdp-tempering}).
 
 \emph{Up--down trajectory.}  From the current coupled state, heat
-$\beta : 1/T_{\coupterm}^c \to 0$ along rungs $\beta_0,\dots,\beta_n$ (melting the
-couplings under the old alignment); at the apex perform the ordinary realignment
-$A\to A'$ and draw the modified columns' couplings from the CRP prior; then cool
-$\beta : 0 \to 1/T_{\coupterm}^c$ (re-freezing under $A'$) to the candidate
-$\columnpartition'_{\mathcal W}$.  Each rung applies one or more partition kernels
+$\beta : 1/T_{\coupterm}^c \to 0$ along rungs $\beta_0,\dots,\beta_n$, melting the
+\emph{destroyed} columns' couplings under the old alignment (the persisting
+couplings are never melted); at the apex perform the ordinary realignment
+$A\to A'$ and draw the \emph{created} columns' couplings from the CRP prior; then
+cool $\beta : 0 \to 1/T_{\coupterm}^c$, re-freezing the created columns under $A'$,
+to the candidate $\columnpartition'_{\mathcal W}$.  Each rung applies one or more partition kernels
 (cap-2 reassignment, edge add/remove) leaving $f_{\beta_k}$ invariant; \emph{a
 single application per rung suffices} --- a full sweep per rung, or more rungs,
 only lowers $\mathrm{Var}(\log R)$ and is never required for correctness (no rung
