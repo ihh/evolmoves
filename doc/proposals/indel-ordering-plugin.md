@@ -158,6 +158,40 @@ over the proposed $(\tree, H, \psi)$.
   region — column-set for realignment, **branch-set for topology (§3a)** — is the
   same trap as `ais-partition-reinstantiation.md` R.3.
 
+### 4a. The decoupled-realign base subtraction (joint-(H,ψ) DB fix, #237)
+
+The "derivation, not a guess" above had **one subtlety the first implementation
+missed**, caught by the end-to-end joint-(H,ψ) DB gate (#237,
+`ts/__tests__/_stat_indel_ordering_joint_db.test.ts` /
+`ts/experiments/stat-indel-ordering-joint-db.ts`):
+
+Because the term sets `realignDecoupledFactors`, the alignment move scores its
+realign **decoupled** — the owned factors (`orderedFactorKey` + `ownedZeroFactors`)
+fall back to their **base TKF92 defaults**, and the realign's `logHR_align(base)` is
+reversible w.r.t. that base.  So the `onHistoryProposed` correction must add the
+order-sensitive $\ell$ as an **excess over the owned-factor base**, not the raw
+$\ell$:
+
+$$\tilde\ell(H,\psi)\;=\;\ell(H,\psi)\;-\;\sum_{f\in\text{owned}}\text{base}_f(H),\qquad
+\text{logHR}_{\text{hook}}\;=\;\psi\text{-dim-matching}\;+\;[\tilde\ell(H',\psi')-\tilde\ell(H,\psi)].$$
+
+The composed accept then telescopes to the steady state
+$\pi(H,\psi)\propto\exp\!\big(\ell(H,\psi)+\sum_{f\notin\text{owned}}\text{base}_f(H)\big)$
+— i.e. $\ell$ **replaces** (does not stack on) the base TKF92 of the factors it
+owns.  A term that owns BOTH factors (MixDom) therefore targets $\exp(\ell)$ alone,
+the intended posterior.
+
+Without the subtraction the correction is $\Delta\ell$, and the chain is DB-clean
+but to the **wrong** target — it carries a spurious $\text{base TKF92}(H)$ weight
+(for MixDom, double-counts the whole indel factor).  This is exactly the TKF-DP
+pattern (its `onHistoryProposed` adds only the coupling *excess* over the decoupled
+base); the difference is that TKF-DP's owned base IS part of its target whereas an
+order-sensitive $\ell$ replaces it.  Empirically (toy $\ell=$ base TKF92 indel +
+$\theta\cdot$#D-before-I): TV(empirical, intended) drops from $0.92$ (no
+subtraction) to $0.035$ (with subtraction), while TV to the spurious target moves
+the opposite way.  Cold-target ($T=1$) exact; hot-rung tempering deferred (single
+MixDom axis).
+
 ---
 
 ## 5. Why a plugin, not kernel surgery (the option we considered and deferred)

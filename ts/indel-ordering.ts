@@ -36,7 +36,7 @@ import { SmideStatePath } from './smide';
 import {
   ChainState, StateSlot, Operator, LogTargetTerm, LikelihoodFactorOverride, registerSlotCodec,
 } from './priors';
-import { BranchPaths, SamplePaths, logSampledPathsProb } from './mcmc';
+import { BranchPaths, SamplePaths, logSampledPathsProb, makeTKFLogLikelihoodComponents } from './mcmc';
 
 /** Canonical slot name for the within-gap insertion/deletion ordering auxiliary $\psi$. */
 export const INDEL_ORDERING_SLOT = 'indel.ordering';
@@ -265,15 +265,36 @@ export interface WithIndelOrderingOpts {
  *    realign DECOUPLED (base TKF, via the validated `stripFactorOverrides` machinery the TKF-DP
  *    cluster prior also uses) and AlignSubtree remains an exact M-H kernel for that base;
  *  - in `onHistoryProposed`, reconciles ψ ({@link reconcileOrdering}: carry/resample/drop +
- *    rjMCMC dimension-matching) AND re-adds the stripped order-sensitive likelihood delta
- *    `ℓ(H',ψ') − ℓ(H,ψ)`.  The runner's `acceptAlignProposal` then accepts on
- *    `logHR_align(base) + priorDelta + [ℓ(H',ψ')−ℓ(H,ψ) + ψ-dimension-matching]`, which is the
- *    joint (H,ψ) M-H ratio (the AlignSubtree base ratio × the order-sensitive correction × the
- *    auxiliary proposal ratio).
+ *    rjMCMC dimension-matching) AND re-adds the order-sensitive likelihood delta — but as the
+ *    EXCESS over the base TKF92 contribution of the OWNED factors, because the realign was scored
+ *    DECOUPLED (those factors fall back to their base TKF92 default, which the realign's
+ *    `logHR_align(base)` already accounts for at both H and H').  Writing
+ *    `ℓ̃(H,ψ) = ℓ(H,ψ) − Σ_{owned f} base_f(H)` (the owned-factor base subtracted), the runner's
+ *    `acceptAlignProposal` accepts on
+ *    `logHR_align(base) + priorDelta + [ℓ̃(H',ψ')−ℓ̃(H,ψ) + ψ-dimension-matching]`.
+ *    Telescoping, the implied joint steady state is
+ *    `π(H,ψ) ∝ exp( ℓ(H,ψ) + Σ_{non-owned f} base_f(H) )` — i.e. the order-sensitive ℓ REPLACES the
+ *    base TKF92 contribution of the factors it owns (so a MixDom term that owns BOTH factors targets
+ *    `exp(ℓ)` alone, the intended pure-MixDom posterior; without this subtraction the alignment move
+ *    would carry a spurious `base TKF92(H)` weight — DB-clean but to the WRONG target.  Confirmed by
+ *    the joint-(H,ψ) gate `ts/experiments/stat-indel-ordering-joint-db.ts` /
+ *    `ts/__tests__/_stat_indel_ordering_joint_db.test.ts`: with the subtraction, empirical TV to the
+ *    intended target is ~0.035-0.078 (MC floor) and ~0.22-0.27 to the un-fixed double-indel target;
+ *    the bug was first exposed with a bare-reward ℓ where TV to intended was 0.92 vs 0.057 to the
+ *    spurious base-weighted target).  This mirrors TKF-DP, whose
+ *    `onHistoryProposed` adds only the coupling EXCESS over the decoupled base; the difference is
+ *    that TKF-DP's owned base IS part of its target whereas an order-sensitive ℓ replaces it.
  *
  * Known limitation inherited from the hook: topology via the multiple-try (K>1) reattach workhorse
  * is not DB-validated with `realignDecoupledFactors` set (`mcmc-runner.ts` throws) — run topology
  * through K=1 reattach / NNI / PG / PGA, exactly as TKF-DP does.
+ *
+ * NOTE (cold-target correctness): the owned-factor base subtraction uses the untempered (T=1) base
+ * TKF92 components ({@link makeTKFLogLikelihoodComponents}).  At T=1 (the cold/target rung, and any
+ * single-chain run) this exactly cancels the base the decoupled realign reintroduced.  On a HOT
+ * replica rung the base-indel result-vs-per-transition tempering divergence (CLAUDE.md "Conventions")
+ * means the cancellation is only approximate; a tempering-consistent hot-rung treatment is deferred
+ * (MixDom uses a single tempering axis, so the cold target is what the swap criterion reads).
  */
 export function withIndelOrdering(params: TKF92Params, opts: WithIndelOrderingOpts): LogTargetTerm {
   const orderedOverride: LikelihoodFactorOverride = async (history, _params, extra) => {
@@ -288,18 +309,37 @@ export function withIndelOrdering(params: TKF92Params, opts: WithIndelOrderingOp
 
   const base = indelOrderingTerm(params, { resampleWeight: opts.resampleWeight });
 
+  // Base TKF92 contribution of the factors THIS term owns, at a given history — exactly what the
+  // decoupled realign reintroduces when `realignDecoupledFactors` strips these overrides (and what
+  // the realign's `logHR_align(base)` already scores).  Subtracting it from the order-sensitive
+  // ℓ in the correction makes ℓ REPLACE (not stack on) the owned base in the joint steady state.
+  // Factors with no base TKF92 default (e.g. a TKF-DP-style 'coupling-excess') contribute 0.
+  const ownedFactors = [opts.orderedFactorKey, ...(opts.ownedZeroFactors ?? [])];
+  const ownsIndel = ownedFactors.includes('indel-pairhmm');
+  const ownsSub = ownedFactors.includes('substitution-felsenstein');
+  const baseOwnedLL = (history: History, p: TKF92Params): Real => {
+    if (!ownsIndel && !ownsSub) return 0;
+    const { logIndel, logSub } = makeTKFLogLikelihoodComponents(p)(history);
+    return (ownsIndel ? logIndel : 0) + (ownsSub ? logSub : 0);
+  };
+
   return {
     ...base,
     name: opts.name,
     likelihoodFactorOverrides: overrides,
     realignDecoupledFactors: [opts.orderedFactorKey, ...(opts.ownedZeroFactors ?? [])],
     onHistoryProposed(oldState, proposedHistory, rng, _region, liveParams) {
-      const { newOrdering, logHR: psiHR } = reconcileOrdering(oldState, proposedHistory, rng, liveParams ?? params);
+      const p = liveParams ?? params;
+      const { newOrdering, logHR: psiHR } = reconcileOrdering(oldState, proposedHistory, rng, p);
       const oldBP = orderingFromExtra(oldState.extra);
-      const losOld = oldBP ? opts.orderedLogLik(oldState.history, oldBP, oldState.extra) : 0;
+      // ℓ̃ = ℓ(H,ψ) − base TKF92 of the owned factors (see baseOwnedLL): the order-sensitive ℓ as an
+      // EXCESS over the decoupled base, so the composed accept telescopes to the intended target.
+      const losOld = (oldBP ? opts.orderedLogLik(oldState.history, oldBP, oldState.extra) : 0)
+        - baseOwnedLL(oldState.history, p);
       const patch = new Map<string, StateSlot>([[INDEL_ORDERING_SLOT, { kind: BRANCH_PATHS_KIND, value: newOrdering }]]);
       const proposedExtra = new Map(oldState.extra); proposedExtra.set(INDEL_ORDERING_SLOT, patch.get(INDEL_ORDERING_SLOT)!);
-      const losNew = opts.orderedLogLik(proposedHistory, newOrdering, proposedExtra);
+      const losNew = opts.orderedLogLik(proposedHistory, newOrdering, proposedExtra)
+        - baseOwnedLL(proposedHistory, p);
       return { extraPatch: patch, logHR: psiHR + (losNew - losOld) };
     },
   };
