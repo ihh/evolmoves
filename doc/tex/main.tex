@@ -6714,42 +6714,33 @@ EvolMoves instead reads $A_v(j)$ directly for \emph{every} node from the sampled
 built by $\buildmsa$ ranges over all tree nodes, so ancestral presence is part of the state, not
 inferred).  No Fitch step is required.
 
-\subsection{Canonical column order (creation order)}
+\subsection{Canonical column order}
 \seclabel{mixdom-colorder}
 
 The block Forward of this appendix is \emph{column-order sensitive}: the per-branch last-touched carry
-\eqref{eq:mixdom-tkfinc} and the intra-block scan \eqref{eq:mixdom-intra} read the columns left to
-right, so the likelihood depends on the order in which the columns $j=1,\dots,L$ are presented.  We fix
-that order to the order in which the residues are \emph{created}.
+\eqref{eq:mixdom-tkfinc}, the intra-block scan \eqref{eq:mixdom-intra}, and the partition into
+contiguous domains \eqref{eq:mixdom-partition-sum} all read the columns left to right.  The likelihood
+therefore depends on the order in which the columns $j=1,\dots,L$ are presented --- an inserted column
+is scored under whichever domain block it falls in --- so the column order is part of the state, and
+the target consumes a given order rather than re-imputing one.
 
-Each column has a unique \emph{creating branch}.  If the root \rootnode\ is present at the column, its
-creating branch is the virtual root edge $r=0$.  Otherwise it is the edge $u\to w$ into the shallowest
-node $w$ present at the column (its parent $u$ absent): the insertion $\tau_{u\to w}=\ins$ that
-introduced the lineage.  A match $\mat$ or deletion $\del$ at a deeper branch continues or removes an
-existing lineage and does not create a column, so every column has exactly one creating branch.
+The order is the left-to-right order in which the columns occur in the alignment: a linearisation of
+the alignment's partial order, in which each node's residues appear in their sequence order and matched
+residues share a column.  Two kinds of columns are left mutually unordered by the partial order, and
+are resolved canonically.  \emph{Within a gap on a branch} $u\to w$, the relative order of $u$'s
+deletions ($\del$) and $w$'s insertions ($\ins$) is the order of the corresponding steps in that
+branch's state path $\statepath_{u\to w}$.  This is a genuine free ordering: the two interleavings of a
+deletion and an insertion place the inserted column on opposite sides of the deleted one, hence
+possibly in different domains, so $\statepath$ is sampled and the chain marginalises it.  \emph{Between
+insertions on different branches} not ordered by homology, the tie-break is the inserting branch's index
+in a preorder traversal of \tree\ from \rootnode\ under \emph{canonical child order}, in which a node's
+child edges are ranked by the least leaf label in each child's subtree.  This cross-branch tie-break
+depends only on the rooted topology and the (observed) leaf labels --- not on internal-node numbering or
+storage order --- so it is invariant under node relabelling and serialisation round-trips.
 
-Order the columns by the lexicographic key
-\begin{equation}
-  \mathrm{key}(j) = \bigl(\,\mathrm{pre}(r_j),\ \mathrm{pos}(j)\,\bigr),
-  \label{eq:mixdom-colkey}
-\end{equation}
-where $r_j$ is the creating branch of column $j$; $\mathrm{pre}(r)$ is the index of $r$ in a preorder
-traversal of \tree\ from \rootnode\ (the virtual root edge $r=0$ first, then each node's child edges in
-\emph{canonical child order}, recursing); and $\mathrm{pos}(j)$ is the position of the $\ins$ step that
-created column $j$ within the creating branch's state path $\statepath_{r_j}$.  The canonical child
-order ranks a node's child edges by the least leaf label in each child's subtree; since the subtrees of
-distinct children have disjoint leaf sets this is a strict total order, and it depends only on the
-rooted topology and the (observed) leaf labels.  Columns created on an earlier-preorder branch thus
-precede those created on a later one, and within a single branch the within-gap order is exactly that
-branch's $\statepath$.  This is the generative creation order: each inserted residue receives a
-monotone lineage identifier in preorder-branch then within-branch order, and the columns are the
-surviving lineages in ascending identifier.
-
-The key \eqref{eq:mixdom-colkey} is thus a function of the rooted topology, the leaf labels, the
-per-node presence, and $\statepath$ only --- not of internal-node numbering or storage order.  The
-cross-branch component is fixed by the rooted tree; the within-branch component is the indel-ordering
-auxiliary $\statepath$.  The indel-ordering plugin orders the sampled history's columns by
-\eqref{eq:mixdom-colkey} for the Forward to consume.
+The within-gap order is thus the indel-ordering auxiliary $\statepath$ and the cross-branch order is the
+leaf-label tie-break; the indel-ordering plugin composes the two into the column order the Forward
+consumes.
 
 \subsection{Per-branch TKF state and transition (last-touched carry)}
 
@@ -6835,11 +6826,11 @@ swaps on that one coupling temperature.
 The forward of \eqref{eq:mixdom-tkfinc} scores one indel \emph{ordering} (a specific within-gap
 insertion/deletion order), whereas the EvolMoves alignment moves marginalise orderings.  Joint
 alignment sampling under MixDom therefore carries the ordering as the auxiliary $\statepath$ of the
-indel-ordering plugin, which fixes the within-branch component of the canonical column order
-\eqref{eq:mixdom-colkey}: $\statepath$ is carried on unchanged gaps and resampled on realigned ones
+indel-ordering plugin, which fixes the within-gap component of the canonical column order
+(\secref{mixdom-colorder}): $\statepath$ is carried on unchanged gaps and resampled on realigned ones
 with the matched dimension-matching Hastings term, so the chain marginalises $\statepath$ and targets
-the within-branch-order-marginal MixDom likelihood.  At a fixed alignment and ordering the column
-order \eqref{eq:mixdom-colkey} is determined and the target is a pure evaluation.
+the within-gap-order-marginal MixDom likelihood.  At a fixed alignment and ordering the column order
+(\secref{mixdom-colorder}) is determined and the target is a pure evaluation.
 
 
 \printbibliography[heading=bibintoc]
