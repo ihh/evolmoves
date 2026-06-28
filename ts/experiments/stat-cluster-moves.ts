@@ -22,6 +22,7 @@ import { columnCRPCap2Prior } from '../cluster/column-crp';
 import {
   buildClusterContext, clusterAwareSubstitutionLogL, partitionSummaryFromSlot, pairClusterId, slotToPotts,
 } from '../cluster/cluster-likelihood';
+import { makePottsCap2Model } from '../cluster/covariation-model';
 import { crpCap2LogDensity } from '../cluster/cap2-crp';
 import { logGammaPdf } from '../substmodels/block-gibbs';
 
@@ -103,6 +104,7 @@ function pottsGate(): {
   const Q = new DenseRateMatrix(createDummyAlphabetMapping(bin), [0.4, 0.6]);
   Q.setRate(0, 1, 2.0 * 0.6); Q.setRate(1, 0, 2.0 * 0.4); Q.setNegativeDiagonal();
   const blocky = new BlockyRateMatrix([Q], [1]);   // C=1, k=2
+  const model = makePottsCap2Model({ sub: blocky });
   const base: TKF92Params = { sub: blocky, indel: { lambda: 0.05, mu: 0.06, r: 0.3 } };
   const seqs = new Map<string, string>([
     ['A', '0101'], ['B', '0100'], ['C', '0110'], ['D', '1101'],
@@ -116,7 +118,7 @@ function pottsGate(): {
   const sigmaH = 1.0;
   const prior = (slot: number[]) => slot.reduce((s, x) => s + normalLogPdf(x, sigmaH), 0);
   const score = (slot: number[], cache: Map<string, number>) =>
-    clusterAwareSubstitutionLogL(history, partition, blocky, slotToPotts(slot, 2), ctx, cache) + prior(slot);
+    clusterAwareSubstitutionLogL(history, partition, model, blocky, slotToPotts(slot, 2), ctx, cache) + prior(slot);
 
   const B = 24, lo = -3.5, hi = 3.5, dx = (hi - lo) / B;
   const N = 300000;

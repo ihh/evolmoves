@@ -60,19 +60,16 @@
  */
 import { Real, RandomNumberGenerator, logSumExp } from './../mathutil';
 import { History } from '../history';
-import { MSAColumn, ColumnResidues } from '../msa';
+import { MSAColumn } from '../msa';
 import { Node } from '../tree';
 import { RateMatrix } from '../submat';
-import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
 import { ChainState, StateSlot, Operator } from '../priors';
 import { TKF92Params, getTempSub, getTempCoup } from '../tkf';
-import { PairLikelihoodCache, pottsHash, pSmarg, pPmarg } from './pair-marginal';
-import { pairColumnLogProbPartial } from '../felsenstein-paired';
-import { pairColumnLogProbWasm, pairWasmAvailable } from '../wasm/felsenstein-paired-wasm';
-import { columnDataHash, treeHash } from '../cache/canonical-hash';
+import { PairLikelihoodCache } from './pair-marginal';
 import { ClusterContext, buildClusterContext, pairClusterId, partnerOf, slotToPotts,
          clusterFactorDecomposition, partitionSummaryFromSlot } from './cluster-likelihood';
 import { sampleCRPCap2Conditional, crpCap2LogDensity } from './cap2-crp';
+import { CovariationModel, BlockScorer } from './covariation-model';
 
 /** The flagged-for-reassignment coord-hashes are stored as a `StringMap`
  *  set-as-map (each hash → itself); reuse the StringMap codec (no new codec). */
@@ -113,23 +110,24 @@ function drawCategoricalLog(logW: Real[], rng: RandomNumberGenerator): number {
  */
 export function freeAndWeighColumn(
   partition: Map<string, string>, colI: MSAColumn, candidateCols: Iterable<MSAColumn>,
-  pS: Map<MSAColumn, Real>, pPmargFast: (a: MSAColumn, b: MSAColumn) => Real,
+  scorer: BlockScorer,
   colHash: Map<MSAColumn, string>, logAlphaZ: number, invTSub: number, invTCoup: number,
 ): { logW: Real[]; cand: (MSAColumn | null)[] } {
   const hI = colHash.get(colI)!;
   const cidI = partition.get(hI) ?? hI;
   if (cidI !== hI) { partition.set(partnerOf(cidI, hI), partnerOf(cidI, hI)); partition.set(hI, hI); }
   const cold = invTSub === 1 && invTCoup === 1;
-  const pSi = pS.get(colI)!;
+  const pSi = scorer.singletonLogLik(colI);
   const logW: Real[] = [cold ? logAlphaZ + pSi : logAlphaZ + invTSub * pSi];
   const cand: (MSAColumn | null)[] = [null];
   for (const colJ of candidateCols) {
     if (colJ === colI) continue;
     const hJ = colHash.get(colJ)!;
     if ((partition.get(hJ) ?? hJ) !== hJ) continue;
-    const pSj = pS.get(colJ)!;
-    if (cold) logW.push(pPmargFast(colI, colJ) - pSj);
-    else { const deltaCoup = pPmargFast(colI, colJ) - pSi - pSj; logW.push(invTSub * pSi + invTCoup * deltaCoup); }
+    const pSj = scorer.singletonLogLik(colJ);
+    const pPij = scorer.blockLogLik([colI, colJ]);   // = p_pmarg(i,j); cap-2 ⇒ a 2-column block
+    if (cold) logW.push(pPij - pSj);
+    else { const deltaCoup = pPij - pSi - pSj; logW.push(invTSub * pSi + invTCoup * deltaCoup); }
     cand.push(colJ);
   }
   return { logW, cand };
@@ -145,11 +143,11 @@ export function freeAndWeighColumn(
  */
 export function seatColumn(
   partition: Map<string, string>, colI: MSAColumn, candidateCols: Iterable<MSAColumn>,
-  pS: Map<MSAColumn, Real>, pPmargFast: (a: MSAColumn, b: MSAColumn) => Real,
+  scorer: BlockScorer,
   colHash: Map<MSAColumn, string>, logAlphaZ: number, invTSub: number, invTCoup: number,
   rng: RandomNumberGenerator,
 ): MSAColumn | null {
-  const { logW, cand } = freeAndWeighColumn(partition, colI, candidateCols, pS, pPmargFast, colHash, logAlphaZ, invTSub, invTCoup);
+  const { logW, cand } = freeAndWeighColumn(partition, colI, candidateCols, scorer, colHash, logAlphaZ, invTSub, invTCoup);
   const colJ = cand[drawCategoricalLog(logW, rng)];
   if (colJ !== null) { const hI = colHash.get(colI)!, hJ = colHash.get(colJ)!; const cid = pairClusterId(hI, hJ); partition.set(hI, cid); partition.set(hJ, cid); }
   return colJ;
@@ -171,18 +169,14 @@ export interface ReassignConfig {
  * column's cap-2 membership from the exact conditional; clears the flagged set.
  * `pairCache` is shared with the term's likelihood override (DP-1 pPmarg cache).
  */
-export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikelihoodCache, cfg: ReassignConfig = {}): Operator {
-  // Any RateMatrix works: a multi-class mixture marginalises its classes; a plain dense
-  // generator is the C=1 case (the coupling lives in the alphabet-dimensional Potts H, not
-  // in the class count).  See the {@link RateMatrix} class-accessor contract.
+export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikelihoodCache, model: CovariationModel, cfg: ReassignConfig = {}): Operator {
+  // Any RateMatrix works (the model marginalises its classes); `k` (alphabet size) sizes the Potts
+  // slot.  The covariation LIKELIHOOD (p_smarg/p_pmarg + the (n1,n2)-outer batched precompute + the
+  // cross-sweep p_smarg memo) now lives in the {@link CovariationModel}; this operator is the
+  // SAMPLER (cap-2 seating + bookkeeping) and queries the model's {@link BlockScorer}.
   const sub = base.sub;
   const k = sub.getRepresentativeDense().getSize();
-  const C = sub.getNumClasses();
-  const logWc = Array.from({ length: C }, (_unused, c) => Math.log(sub.getClassWeight(c)));
   const subsampleFraction = cfg.subsampleFraction ?? 0.01;
-  // Cross-sweep pSmarg memo, keyed `${columnContentHash}|${treeHash}` (so it
-  // survives across calls while tree+sub are unchanged; a new tree re-keys it).
-  const pSCache = new Map<string, Real>();
 
   return {
     name: 'cluster.reassignColumns',
@@ -202,103 +196,34 @@ export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikeli
       const alphaZ = (state.extra.get('cluster.alphaZ')?.value as number[] | undefined)?.[0] ?? 1;
       const logAlphaZ = Math.log(alphaZ);
       const ctx: ClusterContext = buildClusterContext(state.history);
-      const history = state.history;
-
-      // Per-sweep constants: the tree + Potts hashes are computed ONCE (not per
-      // pPmarg call), so pair-cache lookups are cheap string concats — what makes
-      // the sweep tractable (`\secref{tkfdp}` §3.3, the F5.10 cache).
-      const tHash = treeHash(history.tree, history.branchLength, ctx.canon);
-      const hHash = pottsHash(H);
-      const prefels = precomputeFelsensteinParams(sub, history.branchLength, history.tree, ctx.root);
-
-      const cHash = new Map<MSAColumn, string>();   // per-column content hash
-      const pS = new Map<MSAColumn, Real>();         // per-column pSmarg
-      for (const col of ctx.msa) {
-        const ch = columnDataHash(ColumnResidues(col, history.seqs), ctx.canon);
-        cHash.set(col, ch);
-        const pk = `${ch}|${tHash}`;
-        let v = pSCache.get(pk);
-        if (v === undefined) { v = ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, prefels, ctx.root); pSCache.set(pk, v); }
-        pS.set(col, v);
-      }
 
       const partition = new Map(readPartition(state.extra));   // working copy
       const flagged = readToReassign(state.extra);
 
-      // Sweep set: flagged (still present) ∪ subsample of the rest.  Drawn FIRST
-      // (the only rng() in this block) so the pPmarg precompute below — which
-      // consumes no rng — leaves the draw sequence bit-identical to the old lazy form.
+      // Sweep set: flagged (still present) ∪ subsample of the rest.  Drawn FIRST (the only rng()
+      // before the seating loop) so the model's precompute below — which consumes no rng — leaves
+      // the draw sequence bit-identical to the inlined form.
       const sweepCols: MSAColumn[] = [];
       for (const col of ctx.msa) {
         const h = ctx.colHash.get(col)!;
         if (flagged.has(h) || subsampleFraction >= 1 || rng() < subsampleFraction) sweepCols.push(col);
       }
 
-      // pPmarg(colA,colB) is partition-INDEPENDENT, so precompute it ONCE for every
-      // distinct same-presence pair the seating loop could query — {colI, colJ} with
-      // colI swept (colJ any same-presence column).  Crucially, the precompute is
-      // (n1,n2)-OUTER / column-pair-INNER: each class-pair's Qpair + its branch
-      // exponentials (the dominant cost, a ~k²×k² eigendecomposition that depends only
-      // on (n1,n2,H), NOT the columns) are built ONCE and reused across all candidate
-      // pairs via a per-Qpair `branchExpCache`.  One Qpair/cache is alive at a time, so
-      // memory stays O((2k)²) even at protein scale — vs the old lazy form which rebuilt
-      // + re-exponentiated the same Qpair once per column pair (candPairs× redundant).
-      // Values (and the (n1,n2)-ordered logSumExp) are identical ⇒ bit-identical seating.
-      const ukeyOf = (colA: MSAColumn, colB: MSAColumn): string => {
-        const a = cHash.get(colA)!, b = cHash.get(colB)!;
-        return a < b ? `${a}#${b}` : `${b}#${a}`;
-      };
-      const candPairs = new Map<string, [MSAColumn, MSAColumn]>();   // ukey → canonical-ordered endpoints
+      // The covariation likelihood is the MODEL's: prepare a BlockScorer with the sweep set as the
+      // batched-precompute hint (the (n1,n2)-outer Qpair reuse — the protein-scale path — now lives
+      // in the model).  Then per swept column: one single-site reseat from the exact (DP-7-tempered)
+      // f_β conditional (`\algoref{tkfdp-reassign}`); candidates ⊥ ∪ open singletons over the whole
+      // MSA; α_z is UNTEMPERED (Amendment 3 tempers only Δ_coup).  Shared with the DP-6b annealed
+      // repair via {@link seatColumn}.
+      const scorer = model.prepare(state.history, ctx, { sub, H, pairCache, swept: sweepCols });
       for (const colI of sweepCols) {
-        for (const colJ of ctx.msa) {
-          if (colJ === colI) continue;
-          const uk = ukeyOf(colI, colJ);
-          if (!candPairs.has(uk)) candPairs.set(uk, cHash.get(colI)! < cHash.get(colJ)! ? [colI, colJ] : [colJ, colI]);
-        }
-      }
-      const pPmargTerms = new Map<string, Real[]>();
-      for (const uk of candPairs.keys()) pPmargTerms.set(uk, []);
-      // Protein-scale path: the Rust/WASM pair kernel (nalgebra reversible
-      // eigendecomposition) replaces the mathjs 400×400 exp (~3.4 s each) when
-      // available — validated to ~1e-9 against the TS reference
-      // (felsenstein-paired-wasm-parity.test.ts).  TS stays the bit-identical
-      // fallback (and the forced path under setPairWasmDisabled).
-      const useWasm = pairWasmAvailable();
-      for (let n1 = 0; n1 < C; n1++) for (let n2 = 0; n2 < C; n2++) {
-        const dn1 = sub.getClassDense(n1), dn2 = sub.getClassDense(n2);
-        for (const [uk, [ca, cb]] of candPairs) {
-          const key = `${uk}|${tHash}|${n1}|${n2}|${hHash}`;
-          let p = pairCache.get(key);
-          if (p === undefined) {
-            // WASM fast path for same-presence pairs; the TS partial-presence Felsenstein
-            // (`\secref{tkfdp-pair-ctmc}`) for cross-presence pairs — where `pairColumnLogProbWasm`
-            // returns null — and whenever WASM is unavailable.  The partial kernel reduces
-            // exactly to the same-presence joint Felsenstein, so this is uniform.
-            const w = useWasm ? pairColumnLogProbWasm(history, ctx.root, ca, cb, dn1, dn2, H, k) : null;
-            p = w !== null ? w : pairColumnLogProbPartial(history, ctx.root, ca, cb, dn1, dn2, H);
-            pairCache.set(key, p);
-          }
-          pPmargTerms.get(uk)!.push(logWc[n1] + logWc[n2] + p);
-        }
-      }
-      const pPmargTable = new Map<string, Real>();
-      for (const [uk, terms] of pPmargTerms) pPmargTable.set(uk, logSumExp(terms));
-      const pPmargFast = (colA: MSAColumn, colB: MSAColumn): Real => pPmargTable.get(ukeyOf(colA, colB))!;
-
-      // Per swept column: one single-site reseat from the exact (DP-7-tempered) f_β
-      // conditional (`\algoref{tkfdp-reassign}`).  Candidates ⊥ ∪ open singletons over the
-      // whole MSA (any presence — `pPmargFast` gates coupling per branch, not by presence);
-      // α_z is UNTEMPERED (Amendment 3 tempers only Δ_coup).  Bit-identical to the inlined
-      // body it replaced (same candidate order ⇒ same `drawCategoricalLog` draw); the kernel
-      // is shared with the DP-6b annealed repair via {@link seatColumn}.
-      for (const colI of sweepCols) {
-        seatColumn(partition, colI, ctx.msa, pS, pPmargFast, ctx.colHash, logAlphaZ, invTSub, invTCoup, rng);
+        seatColumn(partition, colI, ctx.msa, scorer, ctx.colHash, logAlphaZ, invTSub, invTCoup, rng);
       }
 
       const newExtra = new Map(state.extra);
       newExtra.set('column.partition', { kind: 'StringMap', value: partition });
       if (state.extra.has(REASSIGN_SLOT)) newExtra.set(REASSIGN_SLOT, setToReassign([]));   // clear the flagged set
-      return { proposed: { history, extra: newExtra }, logHR: 0 };
+      return { proposed: { history: state.history, extra: newExtra }, logHR: 0 };
     },
   };
 }
@@ -496,14 +421,14 @@ function apexCredDraw(red: CredReduction, alphaZ: number, rng: RandomNumberGener
  */
 export function repairBookkeeping(
   oldState: ChainState, proposedHistory: History, rng: RandomNumberGenerator,
-  opts: { base: RateMatrix; pairCache?: PairLikelihoodCache; k: number; alphaZ: number; tCoup?: number },
+  opts: { base: RateMatrix; model: CovariationModel; pairCache?: PairLikelihoodCache; k: number; alphaZ: number; tCoup?: number },
   region?: Set<Node>,
 ): { extraPatch: Map<string, StateSlot>; logHR: Real } {
   // No realignment region ⇒ key-preserving relabel only (drop dead, re-singleton orphans,
   // add new as singletons): logHR 0.  This is the relabel path (S-1 pinned, reattachMTM).
   if (!region || region.size === 0) return reassignBookkeeping(oldState, proposedHistory);
 
-  const { base, pairCache, k, alphaZ } = opts;
+  const { base, model, pairCache, k, alphaZ } = opts;
   // DP-7 Amendment 3 (`\secref{tkfdp-tempering}`): the coupling-excess factor is tempered
   // result-level by 1/T_coup, exactly as the reassign sweep tempers Δ_coup.  On the cold
   // rung (T_coup=1, or no params threaded) invTc=1 and this is bit-identical to the
@@ -530,8 +455,8 @@ export function repairBookkeeping(
     return { extraPatch: patch, logHR: -Infinity };
   }
 
-  const coupNew = clusterFactorDecomposition(proposedHistory, cPrime, base, red.potts, red.ctxNew, pairCache).fCoupExcess;
-  const coupOld = clusterFactorDecomposition(oldState.history, red.rawC, base, red.potts, red.ctxOld, pairCache).fCoupExcess;
+  const coupNew = clusterFactorDecomposition(proposedHistory, cPrime, model, base, red.potts, red.ctxNew, pairCache).fCoupExcess;
+  const coupOld = clusterFactorDecomposition(oldState.history, red.rawC, model, base, red.potts, red.ctxOld, pairCache).fCoupExcess;
   const correction = invTc * (coupNew - coupOld);
   const repairRatio = crpCap2LogDensity(partitionSummaryFromSlot(red.rawC, red.ctxOld), alphaZ)
                     - crpCap2LogDensity(partitionSummaryFromSlot(cPrime, red.ctxNew), alphaZ);
@@ -552,26 +477,22 @@ export function couplingBetaLadder(tCoup: number, n: number): number[] {
   return beta;
 }
 
-/** Per-pass reseat context for the DP-6b annealed kernel: `p_smarg` for every column under a
- *  given alignment, and an `f_β`-consistent `p_pmarg` lookup (memoised per class-pair via the
- *  shared `pairCache`).  These are the SAME quantities the DP-3 sweep weights with, so the
- *  annealed kernel targets the same `f_β`. */
+/** Per-pass reseat scorer for the DP-6b annealed kernel: the {@link CovariationModel}'s lazy
+ *  {@link BlockScorer} under a given alignment (no `swept` hint ⇒ lazy `p_pmarg`, the SAME quantities
+ *  the DP-3 sweep weights with, so the annealed kernel targets the same `f_β`). */
 function buildReseatContext(
-  history: History, ctx: ClusterContext, sub: RateMatrix, potts: number[][], pairCache?: PairLikelihoodCache,
-): { pS: Map<MSAColumn, Real>; pPmargFast: (a: MSAColumn, b: MSAColumn) => Real } {
-  const pS = new Map<MSAColumn, Real>();
-  for (const col of ctx.msa) pS.set(col, pSmarg(history, ctx.root, col, sub));
-  const pPmargFast = (a: MSAColumn, b: MSAColumn): Real => pPmarg(history, ctx.root, a, b, sub, potts, pairCache);
-  return { pS, pPmargFast };
+  history: History, ctx: ClusterContext, model: CovariationModel, sub: RateMatrix, potts: number[][], pairCache?: PairLikelihoodCache,
+): BlockScorer {
+  return model.prepare(history, ctx, { sub, H: potts, pairCache });
 }
 
 /** `ΣΔ_coup` over the `\W`-pairs of `partition` (the ladder energy, \eqref{eq:tkfdp-coupling-excess}):
- *  `Σ_{pairs touching \W} [p_pmarg(i,j) − p_smarg(i) − p_smarg(j)]`, where `\W` is the changed-column
- *  set (destroyed on the up-pass, created on the down-pass).  Persisting↔persisting (`C_red`) pairs
- *  are β-independent and excluded (they cancel in the telescoped logR anyway). */
+ *  `Σ_{pairs touching \W} [p_pmarg(i,j) − p_smarg(i) − p_smarg(j)]` = `Σ scorer.couplingExcess`, where
+ *  `\W` is the changed-column set (destroyed on the up-pass, created on the down-pass).
+ *  Persisting↔persisting (`C_red`) pairs are β-independent and excluded (they cancel in the
+ *  telescoped logR anyway). */
 function sigmaDeltaW(
-  partition: Map<string, string>, wSet: Set<string>, ctx: ClusterContext,
-  pS: Map<MSAColumn, Real>, pPmargFast: (a: MSAColumn, b: MSAColumn) => Real,
+  partition: Map<string, string>, wSet: Set<string>, ctx: ClusterContext, scorer: BlockScorer,
 ): Real {
   let s = 0;
   const seen = new Set<string>();
@@ -582,7 +503,7 @@ function sigmaDeltaW(
     if (!wSet.has(h) && !wSet.has(partnerH)) continue;   // C_red outside–outside pair
     const colA = ctx.hashToCol.get(h), colB = ctx.hashToCol.get(partnerH);
     if (!colA || !colB) continue;                        // defensive: a key not in this context
-    s += pPmargFast(colA, colB) - pS.get(colA)! - pS.get(colB)!;
+    s += scorer.couplingExcess([colA, colB]);            // = p_pmarg(a,b) − p_smarg(a) − p_smarg(b)
   }
   return s;
 }
@@ -616,11 +537,11 @@ function sigmaDeltaW(
  */
 export function annealedRepairBookkeeping(
   oldState: ChainState, proposedHistory: History, rng: RandomNumberGenerator,
-  opts: { base: RateMatrix; pairCache?: PairLikelihoodCache; k: number; alphaZ: number; tCoup?: number; nRungs: number },
+  opts: { base: RateMatrix; model: CovariationModel; pairCache?: PairLikelihoodCache; k: number; alphaZ: number; tCoup?: number; nRungs: number },
   region?: Set<Node>,
 ): { extraPatch: Map<string, StateSlot>; logHR: Real } {
   if (!region || region.size === 0) return reassignBookkeeping(oldState, proposedHistory);
-  const { base, pairCache, k, alphaZ, nRungs } = opts;
+  const { base, model, pairCache, k, alphaZ, nRungs } = opts;
   const tCoup = opts.tCoup && opts.tCoup > 0 ? opts.tCoup : 1;
   const invTc = 1 / tCoup;
   const logAlphaZ = Math.log(alphaZ);
@@ -636,15 +557,15 @@ export function annealedRepairBookkeeping(
   // UP-PASS — melt the DESTROYED columns' couplings under the OLD alignment, β: foot → 0.  x_0 =
   // live partition.  The persisting (and persisting↔persisting) couplings are never touched.
   if (nRungs > 0) {
-    const up = buildReseatContext(oldState.history, red.ctxOld, base, red.potts, pairCache);
+    const up = buildReseatContext(oldState.history, red.ctxOld, model, base, red.potts, pairCache);
     const wSetOld = new Set(red.destroyedHashes);          // born-only: melt set = destroyed columns
     const wColsOld = red.ctxOld.msa.filter((c) => wSetOld.has(red.ctxOld.colHash.get(c)!));
     const x = new Map(red.rawC);
     for (let kk = 1; kk <= nRungs; kk++) {
-      logR += (beta[kk] - beta[kk - 1]) * sigmaDeltaW(x, wSetOld, red.ctxOld, up.pS, up.pPmargFast);
+      logR += (beta[kk] - beta[kk - 1]) * sigmaDeltaW(x, wSetOld, red.ctxOld, up);
       if (wColsOld.length > 0) {
         const colI = wColsOld[Math.min(wColsOld.length - 1, Math.floor(rng() * wColsOld.length))];
-        seatColumn(x, colI, red.ctxOld.msa, up.pS, up.pPmargFast, red.ctxOld.colHash, logAlphaZ, 1, beta[kk], rng);
+        seatColumn(x, colI, red.ctxOld.msa, up, red.ctxOld.colHash, logAlphaZ, 1, beta[kk], rng);
       }
     }
   }
@@ -661,7 +582,7 @@ export function annealedRepairBookkeeping(
   // DOWN-PASS — re-freeze under the NEW alignment, β: 0 → foot.  y_0 = C_red ⊕ apex `\W'` draw.
   const y = cPrime;
   if (nRungs > 0) {
-    const down = buildReseatContext(proposedHistory, red.ctxNew, base, red.potts, pairCache);
+    const down = buildReseatContext(proposedHistory, red.ctxNew, model, base, red.potts, pairCache);
     const wColsNew = red.ctxNew.msa.filter((c) => wSetNew.has(red.ctxNew.colHash.get(c)!));
     for (let kk = 1; kk <= nRungs; kk++) {
       // Neal-exact cooling step (verified DB-clean in isolation, ts/experiments/diag-tempered-
@@ -672,9 +593,9 @@ export function annealedRepairBookkeeping(
       // the foot, exactly mirroring the up-pass's read-then-kernel-at-numerator structure.
       if (wColsNew.length > 0) {
         const colI = wColsNew[Math.min(wColsNew.length - 1, Math.floor(rng() * wColsNew.length))];
-        seatColumn(y, colI, red.ctxNew.msa, down.pS, down.pPmargFast, red.ctxNew.colHash, logAlphaZ, 1, beta[nRungs - kk + 1], rng);
+        seatColumn(y, colI, red.ctxNew.msa, down, red.ctxNew.colHash, logAlphaZ, 1, beta[nRungs - kk + 1], rng);
       }
-      logR += (beta[nRungs - kk] - beta[nRungs - kk + 1]) * sigmaDeltaW(y, wSetNew, red.ctxNew, down.pS, down.pPmargFast);
+      logR += (beta[nRungs - kk] - beta[nRungs - kk + 1]) * sigmaDeltaW(y, wSetNew, red.ctxNew, down);
     }
   }
 
@@ -692,8 +613,8 @@ export function annealedRepairBookkeeping(
   if (nRungs > 0) {
     couplingTerm = logR;
   } else {
-    const coupNew = clusterFactorDecomposition(proposedHistory, y, base, red.potts, red.ctxNew, pairCache).fCoupExcess;
-    const coupOld = clusterFactorDecomposition(oldState.history, red.rawC, base, red.potts, red.ctxOld, pairCache).fCoupExcess;
+    const coupNew = clusterFactorDecomposition(proposedHistory, y, model, base, red.potts, red.ctxNew, pairCache).fCoupExcess;
+    const coupOld = clusterFactorDecomposition(oldState.history, red.rawC, model, base, red.potts, red.ctxOld, pairCache).fCoupExcess;
     couplingTerm = invTc * (coupNew - coupOld);
   }
   const repairRatio = crpCap2LogDensity(partitionSummaryFromSlot(red.rawC, red.ctxOld), alphaZ)

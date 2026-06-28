@@ -18,6 +18,7 @@ import { TKF92Params } from '../tkf';
 import { seededRNG } from '../rng';
 import { ChainState, StateSlot } from '../priors';
 import { buildClusterContext, pairClusterId, pottsToSlot } from '../cluster/cluster-likelihood';
+import { makePottsCap2Model } from '../cluster/covariation-model';
 import { repairBookkeeping, annealedRepairBookkeeping, couplingBetaLadder } from '../cluster/reassign';
 
 const bin: Alphabet = ['0', '1'];
@@ -61,7 +62,7 @@ describe('DP-6b annealedRepairBookkeeping', () => {
   // cols 0,1 are present at B (in W) ⇒ re-drawn by the apex.
   const oldState: ChainState = { history, extra: makeExtra(partitionPairing(2, 3)) };
   const region = new Set([nodeB]);
-  const optsBase = { base: base.sub, pairCache: undefined, k, alphaZ };
+  const optsBase = { base: base.sub, model: makePottsCap2Model({ sub: blocky }), pairCache: undefined, k, alphaZ };
 
   for (const tCoup of [1, 5]) {
     test(`n=0 is bit-identical to repairBookkeeping (T_coup=${tCoup})`, () => {

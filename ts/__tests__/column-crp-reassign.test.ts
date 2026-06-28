@@ -18,6 +18,7 @@ import { reassignBookkeeping, REASSIGN_SLOT } from '../cluster/reassign';
 import {
   buildClusterContext, clusterAwareSubstitutionLogL, pairClusterId, partnerOf,
 } from '../cluster/cluster-likelihood';
+import { makePottsCap2Model } from '../cluster/covariation-model';
 import { enumerateCap2Partitions, cap2Key } from '../cluster/cap2-crp';
 
 const dna: Alphabet = ['A', 'C', 'G', 'T'];
@@ -32,6 +33,7 @@ const readPartition = (extra: Map<string, StateSlot>) => extra.get('column.parti
 const Q0 = reversibleDNA([0.15, 0.30, 0.35, 0.20], [[0, 2.5, 0.6, 0.9], [2.5, 0, 1.1, 4.0], [0.6, 1.1, 0, 0.7], [0.9, 4.0, 0.7, 0]]);
 const Q1 = reversibleDNA([0.30, 0.20, 0.25, 0.25], [[0, 1.0, 3.0, 0.5], [1.0, 0, 0.8, 2.2], [3.0, 0.8, 0, 1.4], [0.5, 2.2, 1.4, 0]]);
 const blocky = new BlockyRateMatrix([Q0, Q1], [0.4, 0.6]);
+const model = makePottsCap2Model({ sub: blocky });
 const base: TKF92Params = { sub: blocky, indel: { lambda: 0.05, mu: 0.06, r: 0.3 } };
 const seqs = new Map<string, string>([
   ['A', 'ACGTA'], ['B', 'ACGAA'], ['C', 'ACGTT'], ['D', 'AGGTA'],
@@ -81,9 +83,9 @@ describe('reassignColumns Gibbs sweep — mechanism (DP-3, fast)', () => {
 
   test('coupling-off: at H≡0 the cluster likelihood is exactly partition-invariant', () => {
     const zeros = Array.from({ length: 4 }, () => new Array(4).fill(0));
-    const allS = clusterAwareSubstitutionLogL(history, new Map(), blocky, zeros);
+    const allS = clusterAwareSubstitutionLogL(history, new Map(), model, blocky, zeros);
     for (const partner of [[1, 0, 2, 3, 4], [1, 0, 3, 2, 4], [0, 1, 2, 4, 3]]) {
-      expect(clusterAwareSubstitutionLogL(history, partnerToMap(partner), blocky, zeros)).toBeCloseTo(allS, 9);
+      expect(clusterAwareSubstitutionLogL(history, partnerToMap(partner), model, blocky, zeros)).toBeCloseTo(allS, 9);
     }
   });
 
