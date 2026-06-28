@@ -531,6 +531,19 @@ function sigmaDeltaW(
 }
 
 /**
+ * ⚠️ PROVEN DETAILED-BALANCE-BROKEN for `nRungs > 0` (do NOT use for inference; the CLI guards
+ * it, the exact-oracle harness keeps it runnable for the fix).  The matched-protocol exact-oracle
+ * gate (8 chains × 120k, potts-on, vs the n=0 baseline that gives TV 0.0138) returns TV ≈ 0.044
+ * that does NOT shrink with more samples while `max|z|` grows ∝√N to 10.3 — the signature of a
+ * FIXED bias, not under-convergence: high-coupling PAIR states are systematically over-visited
+ * (z>0, 8/0 across chains), lower-mass states under-visited.  This is the cap-2-boundary residual
+ * the derivation workflow could not certify (adversary #2 flaw-3): the single-draw truncated-apex
+ * predictive ({@link apexCredDraw}, which can decline) does not compose reversibly with the cooling
+ * kernels.  FIX DIRECTION (next): replace the apex with an exact `f_0`-over-cap-2 base (enumerate /
+ * rejection-with-acceptance carried) — note {@link sampleCRPCap2Conditional} bans rejection-resample
+ * for n=0, so n=0 and n>0 likely need different apex conventions; also re-audit the down-pass
+ * β-index/sign against eq:tkfdp-annealed-R.  `nRungs=0` is unaffected (≡ {@link repairBookkeeping}).
+ *
  * DP-6b — the **annealed** column-changing repair (`\secref{tkfdp-column-changing}`,
  * "Annealed repair", eq:tkfdp-annealed-R): a Neal tempered transition along the coupling axis
  * β.  Up-pass MELTS `rawC`'s `\W` couplings under the OLD alignment (β: 1/T_coup → 0); the apex

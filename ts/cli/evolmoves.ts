@@ -777,6 +777,16 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 annealRungs: parseInt(opts.tkfdpAnnealRungs, 10),
                 ...(initH ? { initH } : {}),
             };
+            // Footgun guard: the annealed (n>0) column-changing repair is PROVEN
+            // detailed-balance-broken (exact-oracle 8×120k matched gate: TV 0.044 vs the
+            // n=0 baseline's 0.014, fixed pair-over-visit bias, max|z| 10.3 growing ∝√N —
+            // doc/plans/dp6b-annealed-repair.md).  Block it on the user inference path until
+            // the apex-convention fix lands; the STAT_ANNEAL_RUNGS exact-oracle harness
+            // (which builds the term directly) stays open for that fix investigation.
+            if (tkfdpOpts.annealRungs > 0) {
+                process.stderr.write('Error: --tkfdp-anneal-rungs > 0 is PROVEN detailed-balance-broken (exact-oracle TV 0.044 vs n=0 0.014; fixed pair-over-visit bias) and is disabled for inference pending the apex-convention fix. Use n=0 (the validated DP-6a prior-draw repair). See doc/plans/dp6b-annealed-repair.md.\n');
+                process.exit(1);
+            }
             pushTerm({ type: 'columnCRPCap2', opts: tkfdpOpts });
             if (!quiet) process.stderr.write(`Registered cap-2 TKF-DP coevolution (\\secref{tkfdp}; ${params.sub.getNumClasses()} site classes, k=${kDp}, Potts ${initH ? 'seeded from bundled K_c8 default' : 'zero-init'}, σ_H ${opts.tkfdpSigmaH}, reassign weight ${opts.weightTkfdpReassign} subsample ${opts.tkfdpReassignSubsample}, Potts-slide weight ${opts.weightTkfdpPotts}, α_z ${opts.tkfdpAlphaz}${sampleAlphaZ ? ` SAMPLED (weight ${opts.weightTkfdpAlphaz})` : ' fixed'}; ${opts.tkfdpRealign ? `S-1 PINNED REALIGN on (alignBranch weight ${opts.weightBranch})` : 'FIXED ALIGNMENT'}).\n`);
         }
