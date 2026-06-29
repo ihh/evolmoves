@@ -27,6 +27,7 @@ import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../replica-mcmc';
 import { LogTargetTermSpec, buildTerm } from '../term-codec';
 import { runMultiChainMCMC } from '../multichain-mcmc';
 import { buildMultiFamilyDefault, runMultiFamilyMCMC } from '../multifamily-mcmc';
+import { buildSharedTreeCollection, runSharedTreeMultiFamilyMCMC, SharedTreeOptions, RATE_MULTIPLIER_SLOT } from '../multifamily-sharedtree';
 import { makeTKFLogLikelihood } from '../mcmc';
 import { GetTreeNodes, parseBranch, BranchKey } from '../tree';
 import {
@@ -458,7 +459,45 @@ async function runFamiliesMode(
     }
     if (!quiet) process.stderr.write(`Multi-family: ${families.length} families (1 primary + ${families.length - 1} via --families).\n`);
 
-    // --- Assemble the shared-parameter collection + run. ---
+    // --- Mode-b: ONE shared tree across families (--shared-tree). ---
+    if (opts.sharedTree) {
+        let collection;
+        try { ({ collection } = buildSharedTreeCollection(families)); }
+        catch (e) { return refuse((e as Error).message); }
+        const d = buildMultiFamilyDefault(families, priorTerms, params);   // param-sharing linkage + terms
+        const topoMoves = Math.max(0, parseInt(String(opts.sharedTopologyMoves ?? '0'), 10) || 0);
+        const beta = parseFloat(String(opts.sharedTopologyBeta ?? '0'));
+        const mtmK = Math.max(1, parseInt(String(opts.sharedTopologyMtm ?? '1'), 10) || 1);
+        const stOpts: SharedTreeOptions = {
+            linkage: d.linkage,
+            topologyMovesPerRound: topoMoves,
+            dataGuidedBeta: beta > 0 ? beta : undefined,
+            topologyMtmK: mtmK,
+        };
+        if (!quiet) process.stderr.write(
+            `Mode-b shared tree: ${families.length} families on ONE tree (${families[0].tree.size} branches); ` +
+            `per-locus rates + alignments; topology moves/round ${topoMoves}` +
+            `${topoMoves > 0 ? ` (MTM K=${mtmK}${beta > 0 ? `, data-guided β=${beta}` : ''})` : ''}.\n`);
+        const stConfig: MCMCConfig = { ...config, priorTerms: d.priorTerms.length > 0 ? d.priorTerms : undefined };
+        const stResult = await runSharedTreeMultiFamilyMCMC(collection, stConfig, stOpts);
+        const stBase = outputPath ? outputPath.replace(/\.(sto|stk|stockholm)$/i, '') : undefined;
+        for (let f = 0; f < stResult.families.length; f++) {
+            const stk = historyToStockholm(stResult.families[f].finalHistory, ext.alphabet);
+            const rf = (stResult.families[f].finalExtra.get(RATE_MULTIPLIER_SLOT)?.value as number[] | undefined)?.[0] ?? 1;
+            if (stBase !== undefined) {
+                const p = `${stBase}.fam${f}.sto`;
+                fs.writeFileSync(p, stk);
+                if (!quiet) process.stderr.write(`Family ${f} written to ${p} (rate multiplier r=${rf.toFixed(3)})\n`);
+            } else { process.stdout.write(stk); }
+        }
+        if (stResult.globalAcceptance && !quiet) {
+            const { accepted, proposed } = stResult.globalAcceptance;
+            process.stderr.write(`Shared tree/param moves: ${accepted}/${proposed} accepted (${proposed > 0 ? (100 * accepted / proposed).toFixed(1) : '0.0'}%).\n`);
+        }
+        return;
+    }
+
+    // --- Mode-a: shared parameters, separate trees. ---
     const d = buildMultiFamilyDefault(families, priorTerms, params);
     const sharedSlots = [...d.linkage.scopeBySlot.entries()].filter(([, sc]) => sc === 'global').map(([s]) => s);
     if (!quiet) process.stderr.write(

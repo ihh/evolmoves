@@ -66,6 +66,47 @@ export function rateMultiplierOf(familyExtra: Map<string, StateSlot>): Real {
 }
 
 /**
+ * F2.8 Inc 6d — assemble a mode-b {@link CollectionState} from family histories
+ * that SHARE a tree (the partitioned-analysis / IQ-TREE `-p` substrate, and the
+ * F2.6 dispatch target).  Family 0 is the rate reference (`r_0 ≡ 1`), so the
+ * shared `b_e` is family 0's branch lengths; every family starts at multiplier 1.
+ *
+ * REQUIRES all families to share the exact tree (identical `BranchKey` set — i.e.
+ * the same topology AND the same node-id labelling, which holds when they carry
+ * the same Newick `#=GF NH` tree).  Throws a clear error otherwise (re-keying
+ * isomorphic-but-differently-labelled trees onto the reference is a follow-on). */
+export function buildSharedTreeCollection(histories: History[]): { collection: CollectionState } {
+    if (histories.length === 0) throw new Error('buildSharedTreeCollection: no families');
+    const refStr = [...histories[0].tree].sort((a, b) => a - b).join(',');
+    // The node-id ↔ leaf-name map MUST also agree: the alignment is keyed by node
+    // id, so two families that share a BranchKey set but map different leaves to
+    // the same id (e.g. permuted leaf order, or a different topology that the
+    // structural-position id assignment happens to key the same) would silently
+    // mis-assign sequences to branches.
+    const nameMap = (h: History): string =>
+        [...h.nodeName.nodeToName.entries()].sort((a, b) => a[0] - b[0]).map(([id, nm]) => `${id}:${nm}`).join(',');
+    const refNames = nameMap(histories[0]);
+    for (let f = 1; f < histories.length; f++) {
+        const keys = [...histories[f].tree].sort((a, b) => a - b).join(',');
+        if (keys !== refStr || nameMap(histories[f]) !== refNames) {
+            throw new Error(
+                `buildSharedTreeCollection: family ${f}'s tree differs from family 0's — mode-b ` +
+                `requires ONE shared tree (identical topology AND node↔leaf labelling; give every ` +
+                `family the same #=GF NH Newick with the same leaf order).`,
+            );
+        }
+    }
+    const families: ChainState[] = histories.map((h) => ({
+        history: h,
+        extra: new Map<string, StateSlot>([[RATE_MULTIPLIER_SLOT, { kind: 'RealArray', value: [1] }]]),
+    }));
+    const globalExtra = new Map<string, StateSlot>([
+        ['tree.branchLengths', { kind: 'RealMap', value: new Map(histories[0].branchLength) } as StateSlot],
+    ]);
+    return { collection: { families, globalExtra } };
+}
+
+/**
  * Tuning for the mode-b shared-tree run. */
 export interface SharedTreeOptions {
     /** Linkage spec for the shared PARAMETER slots (substitution/indel).  The

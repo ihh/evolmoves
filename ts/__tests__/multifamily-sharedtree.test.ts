@@ -15,7 +15,8 @@
  */
 import {
     scaleBranchLengths, materializeEffectiveLengths, makeSharedTreeGlobalTarget,
-    runSharedTreeMultiFamilyMCMC, proposeSharedTopologyStep, proposeSharedTopologyMTM, RATE_MULTIPLIER_SLOT,
+    runSharedTreeMultiFamilyMCMC, proposeSharedTopologyStep, proposeSharedTopologyMTM,
+    buildSharedTreeCollection, RATE_MULTIPLIER_SLOT,
 } from '../multifamily-sharedtree';
 import { buildTargetConfig } from '../mcmc-runner';
 import { mersenneTwisterRNG } from '../rng';
@@ -298,6 +299,39 @@ describe('runSharedTreeMultiFamilyMCMC — shared genuine-NNI topology move (Inc
             }
             expect(accepts).toBeGreaterThan(0);
         }
+    });
+
+    test('buildSharedTreeCollection (Inc 6d): assembles a shared-tree collection + runs end-to-end with MTM + data-guided', async () => {
+        const h0 = favA();
+        const { collection } = buildSharedTreeCollection([h0, favB()]);
+        expect(collection.families).toHaveLength(2);
+        expect((collection.families[0].extra.get(RATE_MULTIPLIER_SLOT)!.value as number[])[0]).toBe(1);
+        const bE = collection.globalExtra.get('tree.branchLengths')!.value as BranchLengthMap;
+        expect(bE.size).toBe(h0.tree.size);
+
+        // full mode-b run: shared topology (MTM + data-guided) + b_e + rates + alignments.
+        const res = await runSharedTreeMultiFamilyMCMC(
+            collection,
+            { seed: 9, numIterations: 16, params: base, moveWeights: { alignSubtree: 1 }, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true } as never,
+            { rounds: 8, globalMovesPerRound: 1, topologyMovesPerRound: 2, topologyMtmK: 4, dataGuidedBeta: 0.3 },
+        );
+        // synced shared tree + valid b_e survive the whole run.
+        const t0 = [...res.families[0].finalHistory.tree].sort((a, b) => a - b);
+        expect([...res.families[1].finalHistory.tree].sort((a, b) => a - b)).toEqual(t0);
+        const bEout = res.globalExtra.get('tree.branchLengths')!.value as BranchLengthMap;
+        expect(bEout.size).toBe(t0.length);
+        for (const v of bEout.values()) expect(v).toBeGreaterThan(0);
+    });
+
+    test('buildSharedTreeCollection rejects families on different trees', () => {
+        const diffTree = suppressDegree2Nodes(mkHist({ a: 'ACGTAC', b: 'TGCATG', c: 'ACGTAC', d: 'TGCATG', e: '******', f: '******', g: '******' }));
+        // a 5-leaf tree has a different branch-key set than the 4-leaf favA.
+        const fiveLeaf = suppressDegree2Nodes(parseTreeAndMSA(
+            '(((a:.2,b:.2)x:.2,c:.2)y:.2,(d:.2,e2:.2)z:.2)r;',
+            new Map([['a', 'AC'], ['b', 'AC'], ['c', 'AC'], ['d', 'AC'], ['e2', 'AC'], ['x', '**'], ['y', '**'], ['z', '**'], ['r', '**']]), dna,
+        ).history);
+        void diffTree;
+        expect(() => buildSharedTreeCollection([favA(), fiveLeaf])).toThrow(/shared tree|differs/i);
     });
 
     test('DATA-GUIDED (lever 2): pooled carried-substitution selection runs, stays synced, and migrates', async () => {
