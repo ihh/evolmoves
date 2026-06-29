@@ -487,3 +487,24 @@ export function mixDomParamsFromSlots(base: MixDomParams, extra?: Map<string, St
   });
   return { kappaMain: kap ? kap[0] : base.kappaMain, domDist: nu ? [...nu] : base.domDist, domains };
 }
+
+/** Per-domain `[λ_d, μ_d]` count in the {@link MIXDOM_SLOT_INDEL} slot (v1 d3f1 ⇒ no fragment-r). */
+export const MIXDOM_INDEL_PER_DOMAIN = 2;
+
+/** The inverse of {@link mixDomParamsFromSlots}: extract the flat `MIXDOM_SLOT_*` values from a
+ *  {@link MixDomParams} (per-domain π and upper-tri exchangeabilities S, `[λ_d, μ_d]`, `[κ_main]`,
+ *  domain distribution ν).  Used to SEED a parameter-training chain at the supplied model (so a chain
+ *  starts at the configured MixDom model, not a uniform draw) and by the worker codec.  Round-trips
+ *  through {@link mixDomParamsFromSlots} bit-for-bit on a RAW reversible `Q=S·π` (the slot-fold test
+ *  pins the identity). */
+export function mixDomSlotsFromParams(base: MixDomParams): {
+  frequencies: Real[]; exchangeabilities: Real[]; indel: Real[]; kappaMain: Real[]; nu: Real[];
+} {
+  const frequencies: Real[] = [], exchangeabilities: Real[] = [], indel: Real[] = [];
+  for (const dom of base.domains) {
+    for (const p of dom.rateMatrix.getEqmProbs()) frequencies.push(p);
+    for (const s of extractExchFlat(dom.rateMatrix)) exchangeabilities.push(s);
+    indel.push(dom.insRate, dom.delRate);
+  }
+  return { frequencies, exchangeabilities, indel, kappaMain: [base.kappaMain], nu: [...base.domDist] };
+}

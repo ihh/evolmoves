@@ -488,7 +488,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             if (wTkfdpTopo > 0) moveWeights.tkfdpTopology = wTkfdpTopo;
         }
 
-        if (opts.mixdom) {
+        if (opts.mixdom || opts.sampleMixdom) {
             // MixDom v1 is FIXED-TOPOLOGY.  The within-gap ordering ψ ('indel.ordering')
             // is keyed by BRANCH, so a topology move that creates a new branch leaves ψ
             // without a path for it during the move's transient forward eval (the
@@ -764,7 +764,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             pushTerm({ type: 'cMixtureBlockGibbs', opts: cmixOpts });
             if (!quiet) process.stderr.write(`Registered C-mixture substitution sampling (Holmes-Rubin block-Gibbs \\secref{subparamgibbsmix}; ${params.sub.getNumClasses()} classes seeded from model, weights weight ${opts.weightCmixtureWeights}, profiles weight ${opts.weightCmixtureProfiles}, exch weight ${exchW}${exchW > 0 ? '' : ' (exch fixed)'}${opts.cmixtureNormalize !== false ? ', unit-rate normalized' : ', UN-normalized (--no-cmixture-normalize)'}).\n`);
         }
-        if (opts.mixdom) {
+        if (opts.mixdom || opts.sampleMixdom) {
             // MixDom generalised Phylo-HMM (\secref{mixdom}): the term owns BOTH
             // likelihood factors (substitution-felsenstein AND indel-pairhmm) — the
             // alignment is partitioned into contiguous DOMAIN segments, each under its
@@ -772,10 +772,16 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // domain assignments by the O(L²) Forward over the columns in chain order
             // (\secref{mixdom-colorder}).  The within-gap insert/delete ordering ψ (which
             // fixes the domain membership of inserted columns) is co-sampled via the
-            // indel-ordering plugin's resampleOrdering move.  Since it owns both factors
-            // it is mutually exclusive with every other substitution/indel sampler.
+            // indel-ordering plugin's resampleOrdering move.  --sample-mixdom additionally
+            // resamples ALL MixDom parameters under their priors (\secref{mixdomtrain}).
+            // Since it owns both factors it is mutually exclusive with every other
+            // substitution/indel sampler.
+            if (opts.mixdom && opts.sampleMixdom) {
+                process.stderr.write('Error: use either --mixdom (fixed parameters) or --sample-mixdom (resampled), not both\n');
+                process.exit(1);
+            }
             if (opts.gtr || opts.sampleCmixture || opts.sampleTkfdp || opts.mixfrag || opts.sampleMixfrag) {
-                process.stderr.write('Error: --mixdom owns BOTH likelihood factors, so it is mutually exclusive with --gtr / --sample-cmixture / --sample-tkfdp / --mixfrag / --sample-mixfrag\n');
+                process.stderr.write('Error: --mixdom/--sample-mixdom owns BOTH likelihood factors, so it is mutually exclusive with --gtr / --sample-cmixture / --sample-tkfdp / --mixfrag / --sample-mixfrag\n');
                 process.exit(1);
             }
             const { MIXDOM_D3F1_ALPHABET } = await import('../io/mixdom-d3f1');
@@ -788,8 +794,13 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 process.stderr.write(`Error: --mixdom requires the 20-amino-acid PAML residue order '${MIXDOM_D3F1_ALPHABET}' (the bundled d3f1 model's index order); the loaded -m model alphabet is '${alphabet.join('')}'.\n`);
                 process.exit(1);
             }
-            pushTerm({ type: 'mixdom', opts: {} });
-            if (!quiet) process.stderr.write(`Registered MixDom generalised Phylo-HMM (\\secref{mixdom}; bundled d3f1 model, owns substitution+indel factors; within-gap ordering ψ co-sampled via resampleOrdering). The -m substitution matrix is OVERRIDDEN by d3f1's per-domain profiles.\n`);
+            if (opts.sampleMixdom) {
+                pushTerm({ type: 'mixdomTrain', opts: {} });
+                if (!quiet) process.stderr.write(`Registered MixDom parameter training (\\secref{mixdomtrain}; bundled d3f1 model seed, owns substitution+indel factors; resamples per-domain π/exchangeabilities (HR block-Gibbs) + per-domain λ,μ slides + top-level ν Dirichlet + κ_main Beta, with priors; within-gap ordering ψ co-sampled). The -m substitution matrix is OVERRIDDEN by d3f1's per-domain profiles.\n`);
+            } else {
+                pushTerm({ type: 'mixdom', opts: {} });
+                if (!quiet) process.stderr.write(`Registered MixDom generalised Phylo-HMM (\\secref{mixdom}; bundled d3f1 model, owns substitution+indel factors; within-gap ordering ψ co-sampled via resampleOrdering). The -m substitution matrix is OVERRIDDEN by d3f1's per-domain profiles.\n`);
+            }
         }
         if (opts.sampleTkfdp) {
             // Cap-2 TKF-DP coevolution (\secref{tkfdp}): the term owns the

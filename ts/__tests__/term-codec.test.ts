@@ -171,6 +171,24 @@ describe('term-codec: spec → buildTerm round-trip', () => {
     expect(() => buildTerm({ type: 'mixdom', opts: { model: 'nope' as 'd3f1' } }, { base })).toThrow(/unknown mixdom model/);
   });
 
+  test('mixdomTrain: clone-safe + buildTerm builds the parameter-training target (owns both factors + param operators)', () => {
+    const spec: LogTargetTermSpec = { type: 'mixdomTrain', opts: { model: 'd3f1', weightExch: 0.5 } };
+    expect(() => assertCloneableTermSpec(spec)).not.toThrow();
+    expect(structuredClone(spec)).toEqual(spec);
+    const fromSpec = buildTerm(spec, { base });
+    expect(fromSpec.name).toBe('mixdomTrain');
+    expect([...fromSpec.likelihoodFactorOverrides!.keys()].sort()).toEqual(['indel-pairhmm', 'substitution-felsenstein']);
+    const opNames = fromSpec.operators.map((o) => o.name);
+    expect(opNames).toContain('resampleOrdering');
+    expect(opNames).toContain('mixdomFreqGibbs');
+    expect(opNames).toContain('mixdomKappaMainGibbs');
+    expect(fromSpec.operators.find((o) => o.name === 'mixdomExchGibbs')!.weight).toBe(0.5);
+  });
+
+  test('mixdomTrain without ctx.base throws (needs the base TKF92 for the ψ proposal)', () => {
+    expect(() => buildTerm({ type: 'mixdomTrain', opts: {} })).toThrow(/requires ctx\.base/);
+  });
+
   test('gtrBlockGibbs without ctx.base throws (needs the model params)', () => {
     expect(() => buildTerm({ type: 'gtrBlockGibbs', opts: {} })).toThrow(/requires ctx\.base/);
   });
