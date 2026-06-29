@@ -14,15 +14,32 @@
  * once (`\eqref{linkage-target}`) — is F2.8 Inc 3 and throws here for now.
  * Per-family-parallel evaluation via a worker pool is Inc 4.
  */
-import { runMCMC, MCMCConfig, MCMCResult } from './mcmc-runner';
-import { CollectionState, StateSlot } from './priors';
+import { runMCMC, MCMCConfig, MCMCResult, buildTargetConfig, bindExtra } from './mcmc-runner';
+import { CollectionState, StateSlot, ChainState, LogTargetTerm, mergedExtra } from './priors';
 import { Real } from './mathutil';
+import { TKF92Params, tkf92ParamsFromState } from './tkf';
+import { makeTargetLogLikelihood } from './mcmc';
+import { mersenneTwisterRNG } from './rng';
+import { History } from './history';
 
 export interface MultiFamilyResult {
-    /** Per-family chain results, in the input family order. */
+    /** Per-family chain results, in the input family order.  In a coupled run
+     *  these are the LAST per-family block's results (final history/extra live in
+     *  `finalHistory`/`finalExtra`); full per-round sample aggregation is Inc 5. */
     families: MCMCResult[];
-    /** The shared global state (echoed back; empty until Inc 3 samples it). */
+    /** The shared global state at the end of the run. */
     globalExtra: Map<string, StateSlot>;
+    /** Cross-family global-move acceptance (coupled runs only; absent otherwise). */
+    globalAcceptance?: { accepted: number; proposed: number };
+}
+
+/** Tuning for the coupled (global-linkage) interleave loop. */
+export interface MultiFamilyOptions {
+    /** Number of (per-family-block, global-sweep) rounds (default 8).  The
+     *  per-family iterations `config.numIterations` are split across the rounds. */
+    rounds?: number;
+    /** Global MH moves per round (default = number of global operators). */
+    globalMovesPerRound?: number;
 }
 
 /** Golden-ratio odd constant: decorrelates per-family LCG seed streams without
@@ -33,26 +50,33 @@ const FAMILY_SEED_STRIDE = 0x9e3779b9;
 export async function runMultiFamilyMCMC(
     collection: CollectionState,
     config: MCMCConfig,
+    options: MultiFamilyOptions = {},
 ): Promise<MultiFamilyResult> {
     const { families, globalExtra } = collection;
     if (families.length === 0) {
         throw new Error('runMultiFamilyMCMC: empty family collection');
     }
-    if (globalExtra.size > 0) {
-        throw new Error(
-            'runMultiFamilyMCMC: cross-family (global) linkage is not yet implemented (F2.8 Inc 3). ' +
-            'Provide an empty globalExtra to run the families as independent chains.',
-        );
+
+    const { globalTerms, localTerms } = splitTermsByScope(config.priorTerms ?? []);
+    const coupled = globalTerms.length > 0 || globalExtra.size > 0;
+    if (coupled) {
+        if (globalTerms.length === 0) {
+            throw new Error(
+                'runMultiFamilyMCMC: globalExtra is non-empty but no prior term declares a ' +
+                "'global'-scoped slot to own it — assign the shared slots to a global term " +
+                "via stateSchema scope:'global'.",
+            );
+        }
+        return runCoupledMultiFamilyMCMC(families, globalExtra, config, globalTerms, localTerms, options);
     }
 
+    // ---- Uncoupled (no shared global state): families are independent. ----
     // N=1, empty extra, original seed ⇒ delegate with the ORIGINAL config object
     // (no spread) so the call is a literal pass-through to runMCMC — the
     // bit-identical guarantee.
     if (families.length === 1 && families[0].extra.size === 0) {
         return { families: [await runMCMC(families[0].history, config)], globalExtra };
     }
-
-    // No global coupling ⇒ families are independent; run each as its own chain.
     // (Serial here; Inc 4 parallelises this loop over the worker pool.)
     const results: MCMCResult[] = [];
     for (let f = 0; f < families.length; f++) {
@@ -64,6 +88,182 @@ export async function runMultiFamilyMCMC(
         results.push(await runMCMC(fam.history, famConfig));
     }
     return { families: results, globalExtra };
+}
+
+/** Partition prior terms into those owning a `'global'`-scoped slot (shared
+ *  across families) and the rest (per-family/local).  A term must be uniformly
+ *  scoped — declaring both a global and a non-global slot is a configuration
+ *  error (a term owns its slots as a unit). */
+function splitTermsByScope(terms: LogTargetTerm[]): { globalTerms: LogTargetTerm[]; localTerms: LogTargetTerm[] } {
+    const globalTerms: LogTargetTerm[] = [];
+    const localTerms: LogTargetTerm[] = [];
+    for (const t of terms) {
+        const anyGlobal = t.stateSchema.some((s) => s.scope === 'global');
+        const anyNonGlobal = t.stateSchema.some((s) => s.scope !== 'global');
+        if (anyGlobal && anyNonGlobal) {
+            throw new Error(
+                `runMultiFamilyMCMC: term '${t.name}' mixes 'global' and per-family slots; ` +
+                `a term must be uniformly scoped (global XOR per-family).`,
+            );
+        }
+        (anyGlobal ? globalTerms : localTerms).push(t);
+    }
+    return { globalTerms, localTerms };
+}
+
+/**
+ * Build the {@link GlobalMoveTarget} for a coupled run from the REAL likelihood
+ * machinery: each family's data log-likelihood is `makeTargetLogLikelihood` over
+ * its history with `mergedExtra(globalExtra, familyExtra)` (so the shared global
+ * parameters fold into every family's `TKF92Params` via `tkf92ParamsFromState`),
+ * and the global prior is the sum of the global terms' `logProb` — read once.
+ *
+ * `families` are read (history + local extra) but not mutated. */
+export function buildCoupledGlobalTarget(
+    families: { history: History; extra: Map<string, StateSlot> }[],
+    config: MCMCConfig,
+    globalTerms: LogTargetTerm[],
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- TargetConfig is internal to mcmc-runner
+    targetConfig: any,
+): GlobalMoveTarget {
+    const dataLL = (globalExtra: Map<string, StateSlot>, f: number): Promise<Real> => {
+        const merged = mergedExtra(globalExtra, families[f].extra);
+        const params: TKF92Params = tkf92ParamsFromState(merged, config.params);
+        return makeTargetLogLikelihood(params, bindExtra(targetConfig, merged))(families[f].history);
+    };
+    return {
+        familyDataLogLik: (globalExtra) => Promise.all(families.map((_, f) => dataLL(globalExtra, f))),
+        // The shared global prior: summed over global terms, read ONCE for the
+        // whole collection (the terms read only their global slot; history is a
+        // placeholder).  globalMetropolisStep differences this once.
+        globalLogPrior: (globalExtra) => {
+            const st: ChainState = { history: families[0].history, extra: globalExtra };
+            let s = 0;
+            for (const t of globalTerms) s += t.logProb(st);
+            return s;
+        },
+    };
+}
+
+/**
+ * Coupled multi-family MCMC (F2.8 Inc 3): Metropolis-within-Gibbs interleaving
+ * per-family blocks (each family's history + local params resampled by `runMCMC`
+ * with the shared global parameters held FIXED — baked into `config.params`) with
+ * shared-global-parameter moves ({@link globalMetropolisStep}, accepting over
+ * `Σ_f ΔLL_f` + the global prior counted once).
+ *
+ * First cut (mode (a): shared substitution / indel parameters that fold into
+ * `TKF92Params`).  Restrictions, each enforced with a throw:
+ *  - global operators must be MH (a single-family Gibbs conditional ≠ the pooled
+ *    conditional);
+ *  - global terms must not register likelihood-factor overrides (a global
+ *    override — e.g. a shared coupling — would not be folded by the per-family
+ *    block's baked params; that is a later increment). */
+async function runCoupledMultiFamilyMCMC(
+    families0: ChainState[],
+    globalExtra0: Map<string, StateSlot>,
+    config: MCMCConfig,
+    globalTerms: LogTargetTerm[],
+    localTerms: LogTargetTerm[],
+    options: MultiFamilyOptions,
+): Promise<MultiFamilyResult> {
+    for (const t of globalTerms) {
+        if ((t.likelihoodFactorOverrides?.size ?? 0) > 0) {
+            throw new Error(
+                `runMultiFamilyMCMC: global term '${t.name}' registers a likelihood-factor override; ` +
+                `global overrides are not yet supported across families (the per-family block bakes ` +
+                `only TKF92Params). Use a parameter-folding global term (GTR / indel rates) for now.`,
+            );
+        }
+        for (const op of t.operators ?? []) {
+            if (op.kind === 'gibbs') {
+                throw new Error(
+                    `runMultiFamilyMCMC: global Gibbs operator '${t.name}.${op.name}' is not supported ` +
+                    `across families (its single-family conditional is not the pooled conditional); ` +
+                    `use MH operators for shared parameters.`,
+                );
+            }
+        }
+    }
+    const globalOps = globalTerms.flatMap((t) => (t.operators ?? []).map((op) => ({ term: t, op })));
+    if (globalOps.length === 0) {
+        throw new Error('runMultiFamilyMCMC: no global operators to sample the shared parameters.');
+    }
+
+    // targetConfig built from ALL terms (so any per-family overrides are present);
+    // global terms add no override (checked above).
+    const { targetConfig } = buildTargetConfig(config.priorTerms, config.finalTarget);
+
+    // Seed any global slots the caller did not pre-populate, via the global terms.
+    const seedRng = mersenneTwisterRNG((config.seed ^ 0x1234567) >>> 0);
+    const globalExtra = new Map(globalExtra0);
+    for (const t of globalTerms) {
+        if (!t.stateSchema.every((s) => globalExtra.has(s.slotName))) {
+            const init = t.sampleInitial(seedRng, { history: families0[0].history, extra: globalExtra });
+            for (const [k, v] of init) globalExtra.set(k, v);
+        }
+    }
+
+    // Working per-family states (copied so the inputs are not mutated).
+    const families = families0.map((cs) => ({ history: cs.history, extra: new Map(cs.extra) }));
+    const N = families.length;
+
+    const target = buildCoupledGlobalTarget(families, config, globalTerms, targetConfig);
+    let currentGlobal = globalExtra;
+    let currentLL = await target.familyDataLogLik(currentGlobal);
+
+    const rounds = options.rounds ?? 8;
+    const blockIters = Math.max(1, Math.floor(config.numIterations / rounds));
+    const globalMovesPerRound = options.globalMovesPerRound ?? globalOps.length;
+    const gRng = mersenneTwisterRNG((config.seed ^ 0x9e3779b9) >>> 0);
+
+    let gAccepted = 0;
+    let gProposed = 0;
+    const lastBlocks: MCMCResult[] = new Array(N);
+
+    for (let round = 0; round < rounds; round++) {
+        // ---- per-family block: resample each family with the global params FIXED ----
+        const famParams: TKF92Params = tkf92ParamsFromState(currentGlobal, config.params);
+        for (let f = 0; f < N; f++) {
+            const seed = (config.seed + (round * N + f + 1) * FAMILY_SEED_STRIDE) >>> 0;
+            const block = await runMCMC(families[f].history, {
+                ...config,
+                params: famParams,
+                priorTerms: localTerms,
+                numIterations: blockIters,
+                resumeExtra: families[f].extra.size > 0 ? families[f].extra : undefined,
+                seed,
+                skipSampledHistoriesStorage: true,
+            });
+            families[f] = { history: block.finalHistory, extra: block.finalExtra };
+            lastBlocks[f] = block;
+        }
+        // families changed ⇒ refresh the cached per-family LL under the current global.
+        currentLL = await target.familyDataLogLik(currentGlobal);
+
+        // ---- global sweep: resample the shared parameters with families FIXED ----
+        for (let m = 0; m < globalMovesPerRound; m++) {
+            const { op } = globalOps[(round * globalMovesPerRound + m) % globalOps.length];
+            const opParams: TKF92Params = tkf92ParamsFromState(currentGlobal, config.params);
+            const { proposed, logHR } = op.propose({ history: families[0].history, extra: currentGlobal }, gRng, opParams);
+            // Overlay the operator's changed slot(s) onto the current global state.
+            const candidate = new Map(currentGlobal);
+            for (const [k, v] of proposed.extra) candidate.set(k, v);
+            const res = await globalMetropolisStep(gRng, currentGlobal, currentLL, { proposed: candidate, logHR }, target);
+            gProposed++;
+            if (res.accepted) {
+                currentGlobal = res.globalExtra;
+                currentLL = res.currentLL;
+                gAccepted++;
+            }
+        }
+    }
+
+    return {
+        families: lastBlocks,
+        globalExtra: currentGlobal,
+        globalAcceptance: { accepted: gAccepted, proposed: gProposed },
+    };
 }
 
 // ============================================================================

@@ -130,14 +130,17 @@ describe('F2.8 Inc 2 — runMultiFamilyMCMC bit-identicality', () => {
         expect(fam1).not.toEqual(standalone0);
     });
 
-    test('non-empty globalExtra throws (cross-family linkage is Inc 3)', async () => {
+    test('non-empty globalExtra with no owning global term throws (config error)', async () => {
+        // Inc 3 implements cross-family coupling; a non-empty globalExtra is now
+        // honoured WHEN a global-scoped term owns its slots.  Without one it is a
+        // configuration error (an unowned shared slot), not silently ignored.
         const globalExtra = new Map([['gtr.exch', { kind: 'RealArray', value: [1, 2, 3] }]]);
         await expect(
             runMultiFamilyMCMC(
                 { families: [{ history: makeTestHistory(), extra: emptyExtraState() }], globalExtra },
                 captureConfig([]),
             ),
-        ).rejects.toThrow(/Inc 3|global.*linkage/i);
+        ).rejects.toThrow(/no prior term declares a 'global'/i);
     });
 
     test('empty collection throws', async () => {

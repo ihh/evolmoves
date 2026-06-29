@@ -1389,7 +1389,7 @@ function targetConfigFromTerms(terms: LogTargetTerm[]): TargetConfig | undefined
  *  `undefined` unchanged (no override ⇒ nothing to feed); otherwise a shallow
  *  copy with `boundExtra` set.  The runner calls this per evaluation with the
  *  extra matching the history being scored (current vs proposed). */
-function bindExtra(
+export function bindExtra(
     cfg: TargetConfig | undefined,
     extra: Map<string, StateSlot>,
 ): TargetConfig | undefined {
