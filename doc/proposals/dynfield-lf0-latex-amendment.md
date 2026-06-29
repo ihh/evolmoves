@@ -305,7 +305,7 @@ the class-marginal singleton $p_{\mbox{\tiny s-marg}}$ of
 \eqref{eq:tkfdp-psingle-marg} is its $\clusize = 1$ specialisation.
 
 \paragraph{Hierarchical Felsenstein recursion (exact).}
-\begin{proposition}[Hierarchical Felsenstein]
+\emph{Proposition (Hierarchical Felsenstein).}
 Conditional on the field trajectory $\fieldsym(\cdot)$, the residues of
 the columns in a block are independent across columns and memoryless
 across field jumps.  Hence at each tree node $v$ and each field value
@@ -322,7 +322,7 @@ Felsenstein pruning of \eqref{eq:dynfield-clv-factor} over the field
 alphabet $\fieldsym$, propagating the field transition kernel
 \eqref{eq:dynfield-transition} along each branch and summing against
 $\fieldweight$ at the root.  This recursion is exact.
-\end{proposition}
+
 Because a finite tree occupies only finitely many field atoms, the field
 pruning runs over the \emph{lumped} alphabet $\fieldsym \in \occset \cup
 \{*\}$ --- the occupied atoms $\occset$ plus one tail block $*$ with mass
@@ -343,15 +343,15 @@ bound of \cite{LargeHolmes2026tkfdp} applies only to the Potts
 coupled-CTMC bridge, which the field construction does not use).
 
 \paragraph{Strong lumpability.}
-\begin{lemma}[Exact lumping of F81-on-DP]
+\emph{Lemma (Exact lumping of F81-on-DP).}
 For any partition of $\fieldalph$ into blocks, the F81-on-DP chain
 \eqref{eq:dynfield-gen-off}--\eqref{eq:dynfield-gen-diag} is strongly
 lumpable, and the lumped chain is itself an F81 chain with the same
 uniform decay $e^{-\fieldrate\, t}$ and with stationary equal to the
 block-summed weights.  In particular, lumping onto $\occset \cup \{*\}$
 introduces no approximation.
-\end{lemma}
-\begin{proof}
+
+\emph{Proof.}
 Strong lumpability requires the aggregated rate $\sum_{\fieldsym' \in
 B} \fieldgen(\fieldsym \to \fieldsym')$ into each block $B$ to be
 independent of the source $\fieldsym$ within its block $A$.  For $A \neq
@@ -363,8 +363,8 @@ diagonal \eqref{eq:dynfield-gen-diag} gives $\sum_{\fieldsym' \in A}
 \fieldweight_{\fieldsym}) + \fieldrate(\sum_{\fieldsym' \in A}
 \fieldweight_{\fieldsym'} - \fieldweight_{\fieldsym}) = -\fieldrate(1 -
 \sum_{\fieldsym' \in A} \fieldweight_{\fieldsym'})$, again independent of
-$\fieldsym$.
-\end{proof}
+$\fieldsym$. \qquad$\square$
+
 The single scalar rate $\fieldrate$ used in
 \eqref{eq:dynfield-gen-off}--\eqref{eq:dynfield-gen-diag} is reversible
 with respect to $\fieldweight$ and admits this exact lumping.  A
