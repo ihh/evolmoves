@@ -15,10 +15,12 @@ import { parseTreeAndMSA, BuildMSA, History } from '../history';
 import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping, Alphabet } from '../sequence';
 import {
-    mixdomPrecompute, mixdomForwardDP, mixdomBlockG, mixdomSegmentPosteriors,
+    mixdomPrecompute, mixdomForwardDP, mixdomBlockG, mixdomSegmentPosteriors, mixdomForwardLogZ,
+    mixDomParamsFromSlots, MIXDOM_SLOT_FREQ, MIXDOM_SLOT_EXCH, MIXDOM_SLOT_INDEL, MIXDOM_SLOT_KAPPA, MIXDOM_SLOT_NU,
     MixDomParams, MixDomDomain,
 } from '../substmodels/mixdom';
 import { holmesRubinMixDomEStep, holmesRubinEStep } from '../substmodels/holmes-rubin';
+import { StateSlot } from '../priors';
 
 const ORACLE = JSON.parse(fs.readFileSync(
     path.join(__dirname, '__data__', 'mixdom-sim-oracle.json'), 'utf8'));
@@ -153,5 +155,58 @@ describe('MixDom segmentation forward-backward (#240b)', () => {
             for (let i = 0; i < A; i++) expect(perDomain[d].Ti[i]).toBe(0);
         }
         expect(domainMass[0]).toBeGreaterThan(0);
+    });
+
+    test('mixDomParamsFromSlots: absent ⇒ identity; perturbing a slot moves the likelihood', () => {
+        const fx = ORACLE.fixtures[0];
+        const history = historyFromFixture(fx);
+        const A = params.domains[0].rateMatrix.getSize();
+        const ndom = params.domains.length;
+        const z0 = mixdomForwardLogZ(history, params);
+
+        // Absent / empty extra ⇒ same object (fixed-parameter target bit-identical).
+        expect(mixDomParamsFromSlots(params, undefined)).toBe(params);
+        expect(mixDomParamsFromSlots(params, new Map())).toBe(params);
+
+        const slot = (value: number[]): StateSlot => ({ kind: 'RealArray', value } as StateSlot);
+
+        // Indel slot: halve every domain's λ,μ ⇒ forward changes.
+        const indel: number[] = [];
+        for (const d of params.domains) { indel.push(d.insRate * 0.5, d.delRate * 0.5); }
+        const zIndel = mixdomForwardLogZ(history, mixDomParamsFromSlots(params, new Map([[MIXDOM_SLOT_INDEL, slot(indel)]])));
+        expect(Math.abs(zIndel - z0)).toBeGreaterThan(1e-6);
+
+        // κ_main slot ⇒ forward changes.
+        const zKap = mixdomForwardLogZ(history, mixDomParamsFromSlots(params, new Map([[MIXDOM_SLOT_KAPPA, slot([params.kappaMain * 0.5])]])));
+        expect(Math.abs(zKap - z0)).toBeGreaterThan(1e-6);
+
+        // ν slot ⇒ forward changes (skew the domain distribution).
+        const nu = params.domDist.map((_, d) => (d === 0 ? 0.8 : 0.2 / (ndom - 1)));
+        const zNu = mixdomForwardLogZ(history, mixDomParamsFromSlots(params, new Map([[MIXDOM_SLOT_NU, slot(nu)]])));
+        expect(Math.abs(zNu - z0)).toBeGreaterThan(1e-6);
+
+        // Frequencies slot ⇒ forward changes (perturb domain 0's π, keep others at base).
+        const freq: number[] = [];
+        for (let d = 0; d < ndom; d++) {
+            const pi = [...params.domains[d].rateMatrix.getEqmProbs()];
+            if (d === 0) { pi[0] *= 1.5; const s = pi.reduce((a, b) => a + b, 0); for (let a = 0; a < A; a++) pi[a] /= s; }
+            freq.push(...pi);
+        }
+        const zFreq = mixdomForwardLogZ(history, mixDomParamsFromSlots(params, new Map([[MIXDOM_SLOT_FREQ, slot(freq)]])));
+        expect(Math.abs(zFreq - z0)).toBeGreaterThan(1e-6);
+
+        // Round-trip: feeding back the base (π, S) via slots reproduces the base forward (extractExchFlat
+        // + buildGtrRateMatrix is the identity on a RAW reversible Q).
+        const baseFreq: number[] = [], baseExch: number[] = [];
+        const nExch = (A * (A - 1)) / 2;
+        for (let d = 0; d < ndom; d++) {
+            const dense = params.domains[d].rateMatrix, pi = dense.getEqmProbs(), M = dense.getMatrix();
+            baseFreq.push(...pi);
+            for (let a = 0; a < A; a++) for (let b = a + 1; b < A; b++) baseExch.push((M.get([a, b]) as number) / pi[b]);
+        }
+        expect(baseExch.length).toBe(ndom * nExch);
+        const zRound = mixdomForwardLogZ(history, mixDomParamsFromSlots(params,
+            new Map([[MIXDOM_SLOT_FREQ, slot(baseFreq)], [MIXDOM_SLOT_EXCH, slot(baseExch)]])));
+        expect(zRound).toBeCloseTo(z0, 8);
     });
 });
