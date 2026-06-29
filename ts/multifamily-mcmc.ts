@@ -15,7 +15,7 @@
  * Per-family-parallel evaluation via a worker pool is Inc 4.
  */
 import { runMCMC, MCMCConfig, MCMCResult, buildTargetConfig, bindExtra } from './mcmc-runner';
-import { CollectionState, StateSlot, ChainState, LogTargetTerm, mergedExtra } from './priors';
+import { CollectionState, StateSlot, ChainState, LogTargetTerm, Operator, CollectionOperator, mergedExtra } from './priors';
 import { Real } from './mathutil';
 import { TKF92Params, tkf92ParamsFromState } from './tkf';
 import { makeTargetLogLikelihood } from './mcmc';
@@ -171,8 +171,13 @@ async function runCoupledMultiFamilyMCMC(
         }
     }
     const globalOps = globalTerms.flatMap((t) => (t.operators ?? []).map((op) => ({ term: t, op })));
-    if (globalOps.length === 0) {
-        throw new Error('runMultiFamilyMCMC: no global operators to sample the shared parameters.');
+    // F2.8 Inc 3b: collection-level operators (pooled data-informed moves across
+    // ALL families) — the scalable mover for shared params that lack a single-
+    // ChainState MH slide (GTR/dynfield/MixDom).  Their proposal goes through the
+    // same Σ_f globalMetropolisStep accept, so DB-correctness is inherited.
+    const collectionOps = globalTerms.flatMap((t) => t.collectionOperators ?? []);
+    if (globalOps.length === 0 && collectionOps.length === 0) {
+        throw new Error('runMultiFamilyMCMC: no global or collection operators to sample the shared parameters.');
     }
 
     // targetConfig built from ALL terms (so any per-family overrides are present);
@@ -197,9 +202,17 @@ async function runCoupledMultiFamilyMCMC(
     let currentGlobal = globalExtra;
     let currentLL = await target.familyDataLogLik(currentGlobal);
 
+    // The global-sweep pool: single-`ChainState` ops (proposed against globalExtra)
+    // AND collection ops (pooled across families).  Both route through the same
+    // Σ_f globalMetropolisStep accept.
+    const globalMovers: Array<{ kind: 'single'; op: Operator } | { kind: 'collection'; op: CollectionOperator }> = [
+        ...globalOps.map(({ op }) => ({ kind: 'single' as const, op })),
+        ...collectionOps.map((op) => ({ kind: 'collection' as const, op })),
+    ];
+
     const rounds = options.rounds ?? 8;
     const blockIters = Math.max(1, Math.floor(config.numIterations / rounds));
-    const globalMovesPerRound = options.globalMovesPerRound ?? globalOps.length;
+    const globalMovesPerRound = options.globalMovesPerRound ?? globalMovers.length;
     const gRng = mersenneTwisterRNG((config.seed ^ 0x9e3779b9) >>> 0);
 
     let gAccepted = 0;
@@ -228,13 +241,25 @@ async function runCoupledMultiFamilyMCMC(
 
         // ---- global sweep: resample the shared parameters with families FIXED ----
         for (let m = 0; m < globalMovesPerRound; m++) {
-            const { op } = globalOps[(round * globalMovesPerRound + m) % globalOps.length];
+            const mover = globalMovers[(round * globalMovesPerRound + m) % globalMovers.length];
             const opParams: TKF92Params = tkf92ParamsFromState(currentGlobal, config.params);
-            const { proposed, logHR } = op.propose({ history: families[0].history, extra: currentGlobal }, gRng, opParams);
-            // Overlay the operator's changed slot(s) onto the current global state.
-            const candidate = new Map(currentGlobal);
-            for (const [k, v] of proposed.extra) candidate.set(k, v);
-            const res = await globalMetropolisStep(gRng, currentGlobal, currentLL, { proposed: candidate, logHR }, target);
+            // Both kinds yield a proposed GLOBAL extra + logHR; overlay onto the
+            // current global so a partial proposal preserves the other slots.
+            let proposal: GlobalProposal;
+            if (mover.kind === 'single') {
+                const { proposed, logHR } = mover.op.propose({ history: families[0].history, extra: currentGlobal }, gRng, opParams);
+                const candidate = new Map(currentGlobal);
+                for (const [k, v] of proposed.extra) candidate.set(k, v);
+                proposal = { proposed: candidate, logHR };
+            } else {
+                const p = mover.op.proposeCollection(families, currentGlobal, gRng, opParams);
+                if (p === null) { proposal = null; } else {
+                    const candidate = new Map(currentGlobal);
+                    for (const [k, v] of p.proposed) candidate.set(k, v);
+                    proposal = { proposed: candidate, logHR: p.logHR };
+                }
+            }
+            const res = await globalMetropolisStep(gRng, currentGlobal, currentLL, proposal, target);
             gProposed++;
             if (res.accepted) {
                 currentGlobal = res.globalExtra;
