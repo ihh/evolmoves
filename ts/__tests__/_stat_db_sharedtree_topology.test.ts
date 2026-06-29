@@ -68,73 +68,80 @@ function quartetKey(h: History): string {
     return sa < sb ? `${sa}|${sb}` : `${sb}|${sa}`;     // canonical (smaller side first)
 }
 
-describe('shared genuine-NNI topology move — flux DB (reversibility)', () => {
-    test('balanced per-quartet flux: count(A→B) ≈ count(B→A)', async () => {
-        const base = dnaParams();
-        const h0 = famA();
-        const families = [
-            { history: h0, extra: new Map<string, StateSlot>([[RATE_MULTIPLIER_SLOT, { kind: 'RealArray', value: [1] }]]) },
-            { history: famB(), extra: new Map<string, StateSlot>([[RATE_MULTIPLIER_SLOT, { kind: 'RealArray', value: [1] }]]) },
-        ];
-        const rate = [1, 1];
-        const config = { seed: 1, numIterations: 1, params: base, moveWeights: {} } as never;
-        const { targetConfig } = buildTargetConfig([], undefined);
-        const blLP = (bE: BranchLengthMap): number => { let s = 0; for (const v of bE.values()) s += -v; return s; };
-        const target = makeSharedTreeGlobalTarget(families, rate, config, [], targetConfig, blLP);
+async function runFluxDB(dataGuidedBeta: number | undefined): Promise<{ maxZ: number; pairsChecked: number }> {
+    const base = dnaParams();
+    const h0 = famA();
+    const families = [
+        { history: h0, extra: new Map<string, StateSlot>([[RATE_MULTIPLIER_SLOT, { kind: 'RealArray', value: [1] }]]) },
+        { history: famB(), extra: new Map<string, StateSlot>([[RATE_MULTIPLIER_SLOT, { kind: 'RealArray', value: [1] }]]) },
+    ];
+    const rate = [1, 1];
+    const config = { seed: 1, numIterations: 1, params: base, moveWeights: {} } as never;
+    const { targetConfig } = buildTargetConfig([], undefined);
+    const blLP = (bE: BranchLengthMap): number => { let s = 0; for (const v of bE.values()) s += -v; return s; };
+    const target = makeSharedTreeGlobalTarget(families, rate, config, [], targetConfig, blLP);
 
-        let currentGlobal = new Map<string, StateSlot>([['tree.branchLengths', bEslot(h0.branchLength)]]);
-        let currentLL = await target.familyDataLogLik(currentGlobal);
+    let currentGlobal = new Map<string, StateSlot>([['tree.branchLengths', bEslot(h0.branchLength)]]);
+    let currentLL = await target.familyDataLogLik(currentGlobal);
 
-        const tRng = mersenneTwisterRNG(20260629);
-        const gRng = mersenneTwisterRNG(98765);
-        const STEPS = 12000, BURN = 2000;
-        const flux = new Map<string, number>();   // "A->B" counts (A != B)
-        let prev = quartetKey(families[0].history);
+    const tRng = mersenneTwisterRNG(20260629);
+    const gRng = mersenneTwisterRNG(98765);
+    const STEPS = 12000, BURN = 2000;
+    const flux = new Map<string, number>();   // "A->B" counts (A != B)
+    let prev = quartetKey(families[0].history);
 
-        for (let s = 0; s < STEPS; s++) {
-            // (1) shared-topology move
-            const r = await proposeSharedTopologyStep(
-                tRng, (123457 + s) >>> 0, families, rate, currentGlobal, currentLL, config, target, blLP, () => 0, Infinity, Infinity,
-            );
-            if (r.accepted) { currentGlobal = r.currentGlobal; currentLL = r.currentLL; }
-            const cur = quartetKey(families[0].history);
-            if (s >= BURN && cur !== prev) {
-                const key = `${prev}->${cur}`;
-                flux.set(key, (flux.get(key) ?? 0) + 1);
-            }
-            prev = cur;
+    for (let s = 0; s < STEPS; s++) {
+        const r = await proposeSharedTopologyStep(
+            tRng, (123457 + s) >>> 0, families, rate, currentGlobal, currentLL, config, target, blLP, () => 0, Infinity, Infinity, dataGuidedBeta,
+        );
+        if (r.accepted) { currentGlobal = r.currentGlobal; currentLL = r.currentLL; }
+        const cur = quartetKey(families[0].history);
+        if (s >= BURN && cur !== prev) flux.set(`${prev}->${cur}`, (flux.get(`${prev}->${cur}`) ?? 0) + 1);
+        prev = cur;
 
-            // (2) shared-b_e scaling move — keeps b_e stationary so the topology
-            //     chain is sampled from the true marginal (not a drifting b_e).
-            const logAlpha = (gRng() * 2 - 1) * 0.12;
-            const bENow = currentGlobal.get('tree.branchLengths')!.value as BranchLengthMap;
-            const bENew = scaleBranchLengths(bENow, Math.exp(logAlpha));
-            const cand = new Map(currentGlobal);
-            cand.set('tree.branchLengths', bEslot(bENew));
-            const gres = await globalMetropolisStep(gRng, currentGlobal, currentLL, { proposed: cand, logHR: bENew.size * logAlpha }, target);
-            if (gres.accepted) { currentGlobal = gres.globalExtra; currentLL = gres.currentLL; }
-        }
+        // shared-b_e scaling move — keeps b_e stationary so the topology chain is
+        // sampled from the true marginal (not a drifting b_e).
+        const logAlpha = (gRng() * 2 - 1) * 0.12;
+        const bENow = currentGlobal.get('tree.branchLengths')!.value as BranchLengthMap;
+        const bENew = scaleBranchLengths(bENow, Math.exp(logAlpha));
+        const cand = new Map(currentGlobal);
+        cand.set('tree.branchLengths', bEslot(bENew));
+        const gres = await globalMetropolisStep(gRng, currentGlobal, currentLL, { proposed: cand, logHR: bENew.size * logAlpha }, target);
+        if (gres.accepted) { currentGlobal = gres.globalExtra; currentLL = gres.currentLL; }
+    }
 
-        // Flux balance: for every well-sampled ordered pair, |c_AB − c_BA| within a
-        // few sqrt(c_AB + c_BA) (Poisson-ish counting noise).
-        const seen = new Set<string>();
-        let maxZ = 0, pairsChecked = 0;
-        for (const [k, cAB] of flux) {
-            const [a, b] = k.split('->');
-            const rev = `${b}->${a}`;
-            const dedup = a < b ? `${a}|${b}` : `${b}|${a}`;
-            if (seen.has(dedup)) continue;
-            seen.add(dedup);
-            const cBA = flux.get(rev) ?? 0;
-            const tot = cAB + cBA;
-            if (tot < 30) continue;
-            const z = Math.abs(cAB - cBA) / Math.sqrt(tot);
-            maxZ = Math.max(maxZ, z);
-            pairsChecked++;
-        }
+    const seen = new Set<string>();
+    let maxZ = 0, pairsChecked = 0;
+    for (const [k, cAB] of flux) {
+        const [a, b] = k.split('->');
+        const dedup = a < b ? `${a}|${b}` : `${b}|${a}`;
+        if (seen.has(dedup)) continue;
+        seen.add(dedup);
+        const cBA = flux.get(`${b}->${a}`) ?? 0;
+        const tot = cAB + cBA;
+        if (tot < 30) continue;
+        maxZ = Math.max(maxZ, Math.abs(cAB - cBA) / Math.sqrt(tot));
+        pairsChecked++;
+    }
+    return { maxZ, pairsChecked };
+}
+
+describe('shared topology move — flux DB (reversibility)', () => {
+    test('UNIFORM NNI: balanced per-quartet flux count(A→B) ≈ count(B→A)', async () => {
+        const { maxZ, pairsChecked } = await runFluxDB(undefined);
         // eslint-disable-next-line no-console
-        console.log(`shared-NNI flux DB: ${pairsChecked} quartet pair(s) checked, maxZ=${maxZ.toFixed(2)}`);
-        expect(pairsChecked).toBeGreaterThan(0);          // the chain actually mixed topologies
-        expect(maxZ).toBeLessThan(4.0);                   // balanced flux (no systematic asymmetry)
+        console.log(`uniform-NNI flux DB: ${pairsChecked} pair(s), maxZ=${maxZ.toFixed(2)}`);
+        expect(pairsChecked).toBeGreaterThan(0);
+        expect(maxZ).toBeLessThan(4.0);
+    });
+
+    test('DATA-GUIDED SPR (lever 2): the ∝-pooled-likelihood selection stays reversible', async () => {
+        // DB-exact for any β: the pooled carried-substitution selection is fully
+        // Hastings-corrected (logQ_rev − logQ_fwd), so the flux stays balanced.
+        const { maxZ, pairsChecked } = await runFluxDB(0.3);
+        // eslint-disable-next-line no-console
+        console.log(`data-guided flux DB: ${pairsChecked} pair(s), maxZ=${maxZ.toFixed(2)}`);
+        expect(pairsChecked).toBeGreaterThan(0);
+        expect(maxZ).toBeLessThan(4.0);
     });
 });

@@ -26,10 +26,14 @@
  * Shared TOPOLOGY moves (6c) re-topologize all families at once and are added
  * next; the runner already exposes a hook for them.
  */
-import { runMCMC, MCMCConfig, MCMCResult, buildTargetConfig, bindExtra, nnAttachmentProposal } from './mcmc-runner';
+import {
+    runMCMC, MCMCConfig, MCMCResult, buildTargetConfig, bindExtra, nnAttachmentProposal,
+    enumerateAttachmentCandidates, neighboursOf, OrientedCandidate,
+    scoreCarriedEdge, pickProportionalLog, selectionLogQ, AttachmentPoint,
+} from './mcmc-runner';
 import { CollectionState, StateSlot, ChainState, LogTargetTerm, Operator } from './priors';
 import { Real } from './mathutil';
-import { BranchLengthMap, makeBranchKey } from './tree';
+import { BranchLengthMap, makeBranchKey, degree, Node, GetTreeNodes } from './tree';
 import { TKF92Params, tkf92ParamsFromState } from './tkf';
 import { makeTargetLogLikelihood, PruneGraftAlign } from './mcmc';
 import { NoTracebackPathError } from './smide';
@@ -95,6 +99,15 @@ export interface SharedTreeOptions {
     /** Log-density of the shared TOPOLOGY prior (counted ONCE).  Default: uniform
      *  (⇒ 0).  A non-uniform prior is what gives the DB gate power. */
     topologyLogPrior?: (h: History) => Real;
+    /** F2.8 Inc 6c (lever 2): data-guided reattachment-edge selection.  When set,
+     *  the shared NNI interchange is drawn ∝ exp(Σ_f β·carried-substitution-logSub_f)
+     *  — a POOLED, tempered surrogate over every family's CARRIED alignment (the
+     *  multifamily generalisation of the single-family `\proposal_L`/`--reattach-attach
+     *  likelihood`).  The pooled per-family carried-substitution score is the
+     *  RL-input-shaped scorer for the future reattachment network.  Selection is
+     *  Hastings-corrected (DB-exact for any β); β≤0.3 is the validated range.
+     *  Omitted ⇒ uniform NNI selection (symmetric, selection HR 0). */
+    dataGuidedBeta?: number;
 }
 
 // Alignment movers only (NO topology / branch-length movers — they would break
@@ -145,6 +158,7 @@ export async function runSharedTreeMultiFamilyMCMC(
     const rLogPrior = options.rateMultiplierLogPrior ?? lognormalLogPrior(0.5);
     const topologyMovesPerRound = Math.max(0, Math.floor(options.topologyMovesPerRound ?? 0));
     const topologyLogPrior = options.topologyLogPrior ?? (() => 0);
+    const dataGuidedBeta = options.dataGuidedBeta;
 
     // Split the PARAMETER terms into shared (global) vs per-family by linkage
     // (the tree is shared structurally, independent of this).
@@ -290,7 +304,7 @@ export async function runSharedTreeMultiFamilyMCMC(
             const aRngBase = (config.seed ^ 0x6c6c6c6c ^ ((round * topologyMovesPerRound + m + 1) * SEED_STRIDE)) >>> 0;
             const res = await proposeSharedTopologyStep(
                 tRng, aRngBase, families, rate, currentGlobal, currentLL, config, target,
-                blLogPrior, topologyLogPrior, config.bandWidth ?? Infinity, config.maxSeqLength ?? Infinity,
+                blLogPrior, topologyLogPrior, config.bandWidth ?? Infinity, config.maxSeqLength ?? Infinity, dataGuidedBeta,
             );
             tProposed++;
             if (res.accepted) { currentGlobal = res.currentGlobal; currentLL = res.currentLL; tAccepted++; }
@@ -353,15 +367,50 @@ export async function proposeSharedTopologyStep(
     topologyLogPrior: (h: History) => Real,
     bandWidth: number,
     maxProposalSeqLen: number,
+    dataGuidedBeta?: number,
 ): Promise<SharedTopologyStepResult> {
     const N = families.length;
     const reject: SharedTopologyStepResult = { accepted: false, currentGlobal, currentLL };
     const refHist = families[0].history;                    // shared topology
-    const att = await nnAttachmentProposal.sample(tRng, refHist, true);
-    if (att === null) return reject;
+    const bE = currentGlobal.get('tree.branchLengths')!.value as BranchLengthMap;
+
+    // Per-family materialized histories (effective r_f·b_e) + folded params — reused
+    // by the data-guided edge scorer AND the PruneGraftAlign realignment.
+    const matHists = families.map((fam, f) => materializeEffectiveLengths(fam.history, bE, rate[f]));
+    const paramsPerFamily = families.map((fam) => tkf92ParamsFromState(mergedParamExtra(currentGlobal, fam.extra), config.params));
+
+    // ---- choose ONE shared reattachment (prune (j,x), regraft target) ----
+    // dataGuidedBeta unset ⇒ uniform NNI (symmetric, selection HR 0); set ⇒ a
+    // shared SPR whose target edge is drawn ∝ exp(Σ_f β·carried-logSub_f), the
+    // pooled tempered surrogate — mirroring the validated single-family
+    // `likelihoodWeightedAttachmentProposal` structure (fixed (j,x), ∝-likelihood
+    // over targets, reverse target = the merged (i,k) edge).
+    let att: AttachmentPoint;
+    let logQfwd = 0;
+    let fwdJX: { jj: Node; xx: Node } | null = null;
+    if (dataGuidedBeta !== undefined) {
+        const internal = [...GetTreeNodes(refHist.tree)].filter((v) => degree(v, refHist.tree) >= 3);
+        if (internal.length === 0) return reject;
+        const jj = internal[Math.floor(tRng() * internal.length)];          // uniform internal node
+        const nbrs = neighboursOf(jj, refHist.tree);
+        if (nbrs.length < 3) return reject;
+        const xx = nbrs[Math.floor(tRng() * nbrs.length)];                  // uniform pruned neighbour
+        const cands = enumerateAttachmentCandidates(refHist.tree, jj, xx, nbrs, false);
+        if (cands.length === 0) return reject;
+        const fwdScores = await pooledCarriedEdgeScores(matHists, paramsPerFamily, dataGuidedBeta, jj, xx, cands);
+        const selIdx = pickProportionalLog(tRng, fwdScores);
+        if (selIdx < 0) return reject;            // no scorable target
+        const c = cands[selIdx];
+        att = { j: jj, x: xx, i: c.i, k: c.k, l: c.l, n: c.n, targetBranch: c.targetBranch };
+        logQfwd = selectionLogQ(fwdScores, selIdx);
+        fwdJX = { jj, xx };
+    } else {
+        const a = await nnAttachmentProposal.sample(tRng, refHist, true);   // uniform NNI, symmetric
+        if (a === null) return reject;
+        att = a;
+    }
     const { i, j, x, k, l, n } = att;
 
-    const bE = currentGlobal.get('tree.branchLengths')!.value as BranchLengthMap;
     const l_ln = bE.get(makeBranchKey(l, n));
     const l_jx = bE.get(makeBranchKey(j, x));
     const l_ij = bE.get(makeBranchKey(i, j));
@@ -378,14 +427,12 @@ export async function proposeSharedTopologyStep(
     let sumPgaLogHR = 0;
     for (let f = 0; f < N; f++) {
         const r = rate[f];
-        const matHist = materializeEffectiveLengths(families[f].history, bE, r);
         const aRng = mersenneTwisterRNG((aRngBase + (f + 1) * SEED_STRIDE) >>> 0);
         const l_lm = u * r * l_ln;                          // = r·(u·b_e[l,n]) ⇒ synced
         const l_mx = r * l_jx;                              // inherited pendant
-        const params = tkf92ParamsFromState(mergedParamExtra(currentGlobal, families[f].extra), config.params);
         let proposed: History, pgaLogHR: Real;
         try {
-            [proposed, pgaLogHR] = await PruneGraftAlign(aRng, i, j, x, l, n, matHist, l_lm, l_mx, bandWidth, params, maxProposalSeqLen);
+            [proposed, pgaLogHR] = await PruneGraftAlign(aRng, i, j, x, l, n, matHists[f], l_lm, l_mx, bandWidth, paramsPerFamily[f], maxProposalSeqLen);
         } catch (e) {
             if (e instanceof NoTracebackPathError) return reject;
             throw e;
@@ -409,7 +456,26 @@ export async function proposeSharedTopologyStep(
     const dPriorBE = blLogPrior(newBE) - blLogPrior(bE);                    // once
     const dTopoPrior = topologyLogPrior(proposedHists[0]) - topologyLogPrior(refHist);  // once
 
-    const logAccept = sumPgaLogHR + logLengthCorrection + dPriorBE + dTopoPrior;  // selection HR = 0
+    // ---- selection Hastings: 0 for the uniform pick; the pooled ∝-likelihood
+    // importance ratio (logQ_rev − logQ_fwd) for the data-guided pick. ----------
+    let selHR = 0;
+    if (dataGuidedBeta !== undefined && fwdJX !== null) {
+        // Reverse: prune the same (m=j, x) in the proposed tree; the target edge
+        // that returns to the original is the merged (i,k) edge.  The uniform
+        // (j,x) node/neighbour factors cancel (SPR preserves the internal-node
+        // count and j/x degrees), so only the target-selection ratio remains.
+        const m = j;   // PruneGraftAlign reuses j's index for the new midpoint
+        const revCands = enumerateAttachmentCandidates(proposedHists[0].tree, m, x, neighboursOf(m, proposedHists[0].tree), false);
+        const revScores = await pooledCarriedEdgeScores(proposedHists, paramsPerFamily, dataGuidedBeta, m, x, revCands);
+        const ikKey = makeBranchKey(i, k);
+        const revIdx = revCands.findIndex((c) => c.targetBranch === ikKey);
+        if (revIdx < 0) return reject;          // reverse target not in the candidate set
+        const logQrev = selectionLogQ(revScores, revIdx);
+        if (!Number.isFinite(logQrev) || !Number.isFinite(logQfwd)) return reject;
+        selHR = logQrev - logQfwd;
+    }
+
+    const logAccept = sumPgaLogHR + logLengthCorrection + dPriorBE + dTopoPrior + selHR;
     if (Number.isNaN(logAccept)) throw new Error('proposeSharedTopologyStep: NaN logAccept');
     const debug = { sumPgaLogHR, logLengthCorrection, dPriorBE, dTopoPrior, logAccept, proposedRefHistory: proposedHists[0], proposedBE: newBE };
 
@@ -421,6 +487,32 @@ export async function proposeSharedTopologyStep(
         return { accepted: true, currentGlobal: newGlobal, currentLL: newLL, debug };
     }
     return { accepted: false, currentGlobal, currentLL, debug };
+}
+
+/**
+ * F2.8 Inc 6c (lever 2) — the POOLED carried-substitution surrogate: for each
+ * candidate interchange, `Σ_f β·(carried-alignment substitution logSub of family
+ * f)`, each family scored on its OWN history with NO realignment (the bali-phy
+ * `\proposal_L` edge score, generalised across families).  This pooled tempered
+ * score is the RL-input-shaped scorer for the future reattachment-proposal
+ * network.  Returns one score per move; `−∞` for any move unscoreable in some
+ * family (so it is never selected). */
+export async function pooledCarriedEdgeScores(
+    histories: History[], paramsPerFamily: TKF92Params[], beta: Real,
+    j: Node, x: Node, cands: OrientedCandidate[],
+): Promise<Real[]> {
+    const out = new Array<Real>(cands.length);
+    for (let m = 0; m < cands.length; m++) {
+        const c = cands[m];
+        let s = 0;
+        for (let f = 0; f < histories.length; f++) {
+            const sf = await scoreCarriedEdge(paramsPerFamily[f], beta, histories[f], j, x, c.i, c.l, c.n, c.targetBranch);
+            if (!Number.isFinite(sf)) { s = -Infinity; break; }
+            s += sf;
+        }
+        out[m] = s;
+    }
+    return out;
 }
 
 /** A param-only merged extra: the family's NON-tree slots overlaid on the shared
