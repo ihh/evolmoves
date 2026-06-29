@@ -2445,7 +2445,26 @@ export async function runMCMC(
     // exponentialBranchLengthPrior, returns an empty Map).
     let currentExtra: Map<string, StateSlot> = emptyExtraState();
     if (config.resumeExtra !== undefined) {
+        // `resumeExtra` may be a FULL resume (every owned slot restored) OR a
+        // PARTIAL pre-seed (e.g. Mode-2 supplies only the tree-state slots
+        // tree.nodeTimes/clockRates/root).  Adopt it, then SEED any term whose
+        // declared slots are not all present — so a plugin's own slots get
+        // initialised even alongside a pre-seeded resumeExtra (the fix for the
+        // Mode-2 × auto-seeded-plugin clash: `--time-tree --sample-mixdom` etc.
+        // used to throw "slot not in extra" mid-chain because all sampleInitial
+        // was skipped; doc/plans/compatibility-by-default.md matrix finding #1).
+        // A FULL resume has every owned slot present ⇒ no term is re-seeded ⇒ no
+        // RNG consumed ⇒ resume stays bit-identical.  Present slots are never
+        // overwritten (restored/pre-seeded values win).
         currentExtra = config.resumeExtra;
+        for (const term of terms) {
+            const schema = term.stateSchema ?? [];
+            if (schema.length === 0) continue;                                  // owns no slots
+            if (schema.every((e) => currentExtra.has(e.slotName))) continue;    // all present ⇒ skip (no RNG)
+            const partial: ChainState = { history: initialHistory, extra: currentExtra };
+            const slots = term.sampleInitial(rng, partial);
+            for (const [name, slot] of slots) if (!currentExtra.has(name)) currentExtra.set(name, slot);
+        }
     } else {
         for (const term of terms) {
             const partial: ChainState = { history: initialHistory, extra: currentExtra };
