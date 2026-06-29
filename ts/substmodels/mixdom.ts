@@ -94,12 +94,56 @@ export function mixdomForwardLogZ(history: History, params: MixDomParams): Real 
 /** The MixDom O(L^2) partition Forward over an EXPLICIT column order (`columns`), against the
  *  history's tree + sequences + branch lengths.  See {@link mixdomForwardLogZ}. */
 export function mixdomForwardLogZForColumns(msa: MSAColumn[], history: History, params: MixDomParams): Real {
+  return mixdomForwardDP(mixdomPrecompute(msa, history, params));
+}
+
+/**
+ * Precomputed inputs to the MixDom O(L^2) Forward DP ({@link mixdomForwardDP}) — the per-domain
+ * substitution/indel tables and per-column TKF types, factored out of
+ * {@link mixdomForwardLogZForColumns} so the pure DP can be ported (Rust/WASM/WGSL, #239) while
+ * sharing EXACTLY ONE precompute with the TS reference (no drift).  Index conventions: domains
+ * `d∈[0,ndom)`, real branches `r∈[0,nb)`, columns `l∈[0,L)`, SMIDE states `[S,M,I,D,E]=[0,1,2,3,4]`,
+ * per-domain fragtypes `f∈[0,F_d)` where `F_d = logFrag[d].length`.
+ */
+export interface MixDomDPInputs {
+  L: number; ndom: number; nb: number;
+  /** `L × ndom` per-column per-domain substitution emission `U(l,d)` (Felsenstein column log-prob). */
+  logU: Real[][];
+  /** `nb × ndom × 5 × 5` per-branch TKF91 conditional log-matrices (ext=0). */
+  logBreal: Real[][][][];
+  /** `ndom × 5 × 5` virtual root-edge singlet log-matrices. */
+  logBroot: Real[][][];
+  /** `ndom × F_d × F_d` log fragment-extension matrices. */
+  logExt: Real[][][];
+  /** `ndom × F_d` log no-extension (block-close) probabilities. */
+  logNotext: Real[][];
+  /** `ndom × F_d` log initial fragment distribution. */
+  logFrag: Real[][];
+  /** `nb × L` per-(branch,column) TKF type (`ST_M`/`ST_I`/`ST_D` or `UNTOUCHED`). */
+  typeReal: number[][];
+  /** `L` per-column root-edge type (`ST_I` where root present, else `UNTOUCHED`). */
+  typeRoot: number[];
+  /** `L` dense per-column presence-profile id (equal iff identical presence profile — the fragment
+   *  same-profile test `profileId[l] === profileId[l-1]`, a dense-int form of the original
+   *  `profileKey(l) === profileKey(l-1)` string compare). */
+  profileId: number[];
+  /** `ndom` log domain-class distribution. */
+  logV: Real[];
+  logKappa: Real; log1mKappa: Real;
+}
+
+/** Build the per-domain tables + per-column TKF types for the MixDom Forward (see
+ *  {@link MixDomDPInputs}).  Reuses the already-ported Felsenstein column likelihood and TKF91
+ *  conditional matrices; the pure DP that consumes this is {@link mixdomForwardDP}. */
+export function mixdomPrecompute(msa: MSAColumn[], history: History, params: MixDomParams): MixDomDPInputs {
   const tree: Tree = history.tree;
   const nodes = Array.from(GetTreeNodes(tree));
   const root = Math.max(...nodes);
   const L = msa.length;
   const ndom = params.domains.length;
-  if (L === 0) return Math.log(1 - params.kappaMain);   // empty alignment: zero domains
+  const logKappa = Math.log(params.kappaMain);
+  const log1mKappa = Math.log(1 - params.kappaMain);
+  const logV = params.domDist.map((x) => Math.log(x));
 
   // Real branches oriented parent→child (the virtual root edge is handled separately).
   const branches = [...tree].map((key) => {
@@ -110,10 +154,18 @@ export function mixdomForwardLogZForColumns(msa: MSAColumn[], history: History, 
   });
   const nb = branches.length;
 
-  // Per-column presence + a presence-profile key (for fragment same-profile detection).
+  // Per-column presence + a presence-profile key (for fragment same-profile detection); the key is
+  // mapped to a dense per-column int `profileId` so the DP (and its native ports) compare ints.
   const present: Set<Node>[] = msa.map((col) => ColumnNodes(col));
   const sortedNodes = [...nodes].sort((x, y) => x - y);
   const profileKey = (j: number) => sortedNodes.map((n) => (present[j].has(n) ? '1' : '0')).join('');
+  const profileIdMap = new Map<string, number>();
+  const profileId: number[] = msa.map((_c, j) => {
+    const key = profileKey(j);
+    let id = profileIdMap.get(key);
+    if (id === undefined) { id = profileIdMap.size; profileIdMap.set(key, id); }
+    return id;
+  });
 
   // Per-(branch, column) TKF type (M/D/I or UNTOUCHED), and the root edge type (I where root present).
   const typeReal: number[][] = branches.map(({ parent, child }) =>
@@ -150,6 +202,18 @@ export function mixdomForwardLogZForColumns(msa: MSAColumn[], history: History, 
     logNotext[d] = dom.extMatrix.map((row) => Math.log(1 - row.reduce((a, b) => a + b, 0)));
   }
 
+  return { L, ndom, nb, logU, logBreal, logBroot, logExt, logNotext, logFrag, typeReal, typeRoot, profileId, logV, logKappa, log1mKappa };
+}
+
+/** The pure MixDom O(L^2) partition Forward DP over precomputed tables ({@link MixDomDPInputs}): the
+ *  block-likelihood sweep `G[k][l][d]` (last-touched-carry TKF + fragment Markov chain) and the
+ *  inter-block Forward `F(l,d) = κ ν_d Σ_{k<l} Fbar(k) G(k+1,l,d)`, returning `(1-κ) Σ_d F(L,d)` in
+ *  log space.  This is the unit ported to Rust/WASM/WGSL (#239); the TS body here is the definitive
+ *  reference. */
+export function mixdomForwardDP(inp: MixDomDPInputs): Real {
+  const { L, ndom, nb, logU, logBreal, logBroot, logExt, logNotext, logFrag, typeReal, typeRoot, profileId, logV, logKappa, log1mKappa } = inp;
+  if (L === 0) return log1mKappa;   // empty alignment: zero domains
+
   // Block likelihoods G[k][l][d] (0-indexed columns; block = columns k..l inclusive).
   const G: Real[][][] = Array.from({ length: L }, () =>
     Array.from({ length: L }, () => new Array<Real>(ndom).fill(NEG_INF)));
@@ -159,7 +223,7 @@ export function mixdomForwardLogZForColumns(msa: MSAColumn[], history: History, 
       const lastReal = new Array<number>(nb).fill(ST_S);
       let lastRoot = ST_S;
       let Fintra = new Array<Real>(F).fill(NEG_INF);
-      let prevProfile: string | null = null;
+      let prevProfile = -1;
       for (let l = k; l < L; l++) {
         // Per-column TKF increment over TOUCHED branches (carry last state across untouched).
         let logBranchInc = 0;
@@ -173,7 +237,7 @@ export function mixdomForwardLogZForColumns(msa: MSAColumn[], history: History, 
         if (l === k) {
           for (let g = 0; g < F; g++) Fintra[g] = logBranchInc + logFrag[d][g] + logE;
         } else {
-          const same = profileKey(l) === prevProfile;
+          const same = profileId[l] === prevProfile;
           const nf = new Array<Real>(F).fill(NEG_INF);
           for (let g = 0; g < F; g++) {
             const terms: Real[] = [];
@@ -186,7 +250,7 @@ export function mixdomForwardLogZForColumns(msa: MSAColumn[], history: History, 
           }
           Fintra = nf;
         }
-        prevProfile = profileKey(l);
+        prevProfile = profileId[l];
 
         // Block close: every branch (incl root edge) closes from its last-touched state to End.
         let logTend = 0;
@@ -200,9 +264,6 @@ export function mixdomForwardLogZForColumns(msa: MSAColumn[], history: History, 
   }
 
   // Inter-block Forward: F(l,d) = κ ν_d Σ_{k<l} Fbar(k) G(k+1,l,d); total = (1-κ) Σ_d F(L,d).
-  const logKappa = Math.log(params.kappaMain);
-  const log1mKappa = Math.log(1 - params.kappaMain);
-  const logV = params.domDist.map((x) => Math.log(x));
   const barF = new Array<Real>(L + 1).fill(NEG_INF);
   barF[0] = 0;                                            // Fbar(0) = 1
   const Farr: Real[][] = Array.from({ length: L + 1 }, () => new Array<Real>(ndom).fill(NEG_INF));
