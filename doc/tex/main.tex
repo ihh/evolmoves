@@ -6733,7 +6733,7 @@ branch's state path $\statepath_{u\to w}$.  This is a genuine free ordering: the
 deletion and an insertion place the inserted column on opposite sides of the deleted one, hence
 possibly in different domains, so $\statepath$ is sampled and the chain marginalises it.  \emph{Between
 insertions on different branches} not ordered by homology, the tie-break is the inserting branch's index
-in a preorder traversal of \tree\ from \rootnode\ under \emph{canonical child order}, in which a node's
+in a preorder traversal of $\tree$ from $\rootnode$ under \emph{canonical child order}, in which a node's
 child edges are ranked by the least leaf label in each child's subtree.  This cross-branch tie-break
 depends only on the rooted topology and the (observed) leaf labels --- not on internal-node numbering or
 storage order --- so it is invariant under node relabelling and serialisation round-trips.
@@ -6945,6 +6945,132 @@ $\kappamain\sim\mathrm{Beta}(2,2)$.  (The Gamma exchangeability prior is the nat
 conjugate for the RAW per-domain $\submat^{(d)}$; the GTR $\rho\sim\mathrm{Dirichlet}(\mathbf{1})$
 of \secref{paramprior} differs because GTR normalises $\submat$ to unit rate,
 absorbing the exchangeability scale, whereas MixDom does not.)
+
+
+\section{Hierarchical linkage across sequence families}
+\seclabel{linkage}
+
+\providecommand{\nfamilies}{F}
+\providecommand{\famindex}{f}
+\providecommand{\histcollection}{\boldsymbol{\mathcal{H}}}
+\providecommand{\globalparams}{\params^{\mathrm{glob}}}
+\providecommand{\localparams}[1]{\params^{\mathrm{loc}}_{#1}}
+\providecommand{\linkagespec}{\Lambda}
+\providecommand{\sharedtree}{\tree^{\star}}
+
+The single-history target of \secref{likelihood} scores one history
+$\history = (\nodeset,\tree,\branch,\len,\pairwise)$.  Many use cases instead
+fit one model jointly to a {\em collection} of $\nfamilies$ sequence families
+(or loci): cross-family estimation of a coevolutionary coupling, of weakly
+identified substitution exchangeabilities or indel rates, or multi-locus
+species-tree estimation.  We define a collection target that {\em reuses}
+$\targetdistribution$ as its per-family factor.
+
+\paragraph{Collection of histories.}
+Let
+\[
+  \histcollection = \left( \history^{(1)}, \dots, \history^{(\nfamilies)} \right),
+  \qquad
+  \history^{(\famindex)} =
+    \left( \nodeset^{(\famindex)}, \tree^{(\famindex)},
+           \branch^{(\famindex)}, \len^{(\famindex)}, \pairwise^{(\famindex)} \right),
+\]
+be a collection of $\nfamilies$ histories, one per family $\famindex \in \{1,\dots,\nfamilies\}$.
+Each $\history^{(\famindex)}$ is a history exactly as in \secref{likelihood}; the only new
+structure is the index $\famindex$.
+
+\paragraph{Linkage specification.}
+A {\em linkage specification} $\linkagespec$ partitions the model parameters
+$\params = (\insrate,\delrate,\fragext,\submat,\eqm)$, together with any
+additional sampled state carried by a prior term $t \in \priorterms$, into a
+{\em global} block $\globalparams$ shared by every family and a {\em local}
+block $\localparams{\famindex}$ private to family $\famindex$:
+\[
+  \params^{(\famindex)} \;=\; \globalparams \,\uplus\, \localparams{\famindex}
+  \qquad \text{for each } \famindex .
+\]
+$\uplus$ denotes that each scalar/array parameter is assigned to exactly one of
+the two blocks by $\linkagespec$.  The family target uses the merged parameter
+set $\params^{(\famindex)}$.  Two canonical regimes:
+\begin{description}
+  \item[(a) Shared parameters, independent trees.]
+    $\globalparams$ holds $(\submat,\eqm)$ and the indel rates
+    $(\insrate,\delrate,\fragext)$ (and any coupling term, e.g.\ the cap-2
+    coevolution coupling of \secref{tkfdp}); $\localparams{\famindex}$ holds each
+    family's own tree $\tree^{(\famindex)}$, branch lengths $\branch^{(\famindex)}$,
+    and alignment $\pairwise^{(\famindex)}$.  This pools signal for weakly
+    identified global parameters across families.
+  \item[(b) Shared tree, per-locus parameters.]
+    The topology and node order are a single shared tree
+    $\sharedtree = \tree^{(1)} = \dots = \tree^{(\nfamilies)}$;
+    $\localparams{\famindex}$ holds per-locus rate multipliers / clocks and
+    per-locus alignments, while $\globalparams$ holds the shared topology and any
+    shared substitution model.  Mode (b) requires the time-tree
+    representation of \secref{timetree} when the per-locus quantities are
+    clock rates.
+\end{description}
+
+\paragraph{Linked log target.}
+Under the modelling assumption that the families are mutually independent given
+the global parameters, the joint density {\em factorises exactly} over families:
+\begin{eqnarray}
+\log\prob{\histcollection \mid \hyperparam}
+& = &
+  \sum_{\famindex=1}^{\nfamilies}
+    \log\prob{\pairwise^{(\famindex)},\len^{(\famindex)},\seq^{(\famindex)}
+              \mid \tree^{(\famindex)},\branch^{(\famindex)},\params^{(\famindex)}}
+\nonumber\\
+& & {} +
+  \sum_{t \in \priorterms^{\mathrm{loc}}} \;\; \sum_{\famindex=1}^{\nfamilies}
+    \log\prob{\history^{(\famindex)} \mid \hyperparam_t}
+  \;+\;
+  \sum_{t \in \priorterms^{\mathrm{glob}}}
+    \log\prob{\globalparams \mid \hyperparam_t} .
+\eqnlabel{linkage-target}
+\end{eqnarray}
+The first double sum is the per-family {\em full} phylogenetic likelihood of
+\secref{likelihood} (indel pair-HMM numerator/denominator times the Felsenstein
+substitution product), evaluated under the merged parameters
+$\params^{(\famindex)} = \globalparams \uplus \localparams{\famindex}$.  The
+second sum is the per-family ({\em local}) priors, summed over families.  The
+third sum is the {\em global} (shared-parameter) priors, counted {\em once} for
+the whole collection --- this single-counting is what distinguishes a shared
+global parameter from $\nfamilies$ independent copies of it.
+
+Equivalently, defining the per-family target as the single-history target of
+\secref{likelihood} with the local priors but {\em without} the global priors,
+\eqnref{linkage-target} is
+\[
+  \log\prob{\histcollection \mid \hyperparam}
+  =
+  \sum_{\famindex=1}^{\nfamilies}
+    \log\targetdistribution\!\left(\history^{(\famindex)};\,\globalparams\uplus\localparams{\famindex}\right)
+  \;+\;
+  \sum_{t \in \priorterms^{\mathrm{glob}}}
+    \log\prob{\globalparams \mid \hyperparam_t},
+\]
+exhibiting the collection target as a product (sum-of-logs) of the existing
+single-family targets plus the once-counted shared prior.
+
+\paragraph{This is not a composite likelihood.}
+The sum of per-family log-likelihoods in \eqnref{linkage-target} is {\em not} a
+composite or pseudo-likelihood approximation.  Each family factor is the full
+phylogenetic (Felsenstein-paired, full-tree) likelihood of \secref{likelihood};
+cross-family independence given $\globalparams$ is a genuine modelling
+assumption, and {\em under that assumption the factorisation is exact} --- the
+joint density over $\histcollection$ literally equals the product of the
+per-family densities.  This is the cross-family generalisation of the
+single-history ``full phylogenetic likelihood, never composite/pseudo''
+stance of \secref{likelihood} and \secref{tkfdp}.  (Contrast DCA-style Potts
+fits, which pool families through an explicit composite/pseudo-likelihood; here
+the per-family factor is exact and only the across-family product invokes an
+assumption.)
+
+\paragraph{Reduction.}
+When $\nfamilies = 1$, \eqnref{linkage-target} reduces to the single-history
+log target of \secref{likelihood}: the global/local split is vacuous, there is
+one family factor, and the global priors are the family's parameter priors
+counted once.  The collection target is thus a strict generalisation.
 
 
 \printbibliography[heading=bibintoc]
