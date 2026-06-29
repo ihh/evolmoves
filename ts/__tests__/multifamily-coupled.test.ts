@@ -16,6 +16,7 @@
  * real-machinery wiring on top of that validated kernel.
  */
 import { runMultiFamilyMCMC, buildCoupledGlobalTarget } from '../multifamily-mcmc';
+import { linkShared } from '../linkage';
 import { buildTargetConfig } from '../mcmc-runner';
 import { indelRatesPrior } from '../substmodels/indel-rates';
 import { parseTreeAndMSA, History } from '../history';
@@ -133,6 +134,53 @@ describe('F2.8 Inc 3 — coupled runMultiFamilyMCMC end-to-end', () => {
         expect(finalRates[1]).toBeGreaterThan(finalRates[0]); // mu > lambda
         expect(finalRates[2]).toBeGreaterThan(0);
         expect(finalRates[2]).toBeLessThan(1);
+    });
+});
+
+describe('F2.8 — LinkageSpec drives sharing at config time (no term edit)', () => {
+    test('an UNSCOPED indel term is promoted to global purely by a LinkageSpec', async () => {
+        // The term keeps its DEFAULT (per-family) scope — NOT cloned to global.
+        const term = indelRatesPrior({ init: { lambda: 0.02, mu: 0.04, r: 0.5 } });
+        const slotName = term.stateSchema[0].slotName;
+        const config = {
+            seed: 7, numIterations: 8, params: dnaParams(),
+            moveWeights: { alignSubtree: 1, treeScale: 1 }, priorTerms: [term],
+            bandWidth: Infinity, thinning: 1, burnIn: 0, logScaleBound: 0.1,
+            subtreeExpansionProb: 0.5, skipSampledHistoriesStorage: true,
+        } as never;
+
+        const res = await runMultiFamilyMCMC(
+            {
+                families: [
+                    { history: histA(), extra: emptyExtraState() },
+                    { history: histB(), extra: emptyExtraState() },
+                ],
+                globalExtra: emptyExtraState(),
+            },
+            config,
+            { linkage: linkShared([slotName]), rounds: 4, globalMovesPerRound: 3 }, // config-driven sharing
+        );
+
+        // The spec routed the slot into the shared globalExtra and ran the coupled path.
+        expect(res.globalExtra.get(slotName)).toBeDefined();
+        expect(res.globalAcceptance!.proposed).toBe(4 * 3);
+        expect(res.families).toHaveLength(2);
+    });
+
+    test('with NO linkage spec the same term stays per-family ⇒ uncoupled (independent chains)', async () => {
+        const term = indelRatesPrior({ init: { lambda: 0.02, mu: 0.04, r: 0.5 } });
+        const config = {
+            seed: 7, numIterations: 6, params: dnaParams(),
+            moveWeights: { alignSubtree: 1 }, priorTerms: [term],
+            bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+        } as never;
+        const res = await runMultiFamilyMCMC(
+            { families: [{ history: histA(), extra: emptyExtraState() }, { history: histB(), extra: emptyExtraState() }], globalExtra: emptyExtraState() },
+            config, // no options.linkage
+        );
+        // Uncoupled: no global moves, families ran independently.
+        expect(res.globalAcceptance).toBeUndefined();
+        expect(res.families).toHaveLength(2);
     });
 });
 

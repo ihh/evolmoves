@@ -21,6 +21,7 @@ import { TKF92Params, tkf92ParamsFromState } from './tkf';
 import { makeTargetLogLikelihood } from './mcmc';
 import { mersenneTwisterRNG } from './rng';
 import { History } from './history';
+import { LinkageSpec, splitTermsByLinkage } from './linkage';
 
 export interface MultiFamilyResult {
     /** Per-family chain results, in the input family order.  In a coupled run
@@ -35,6 +36,11 @@ export interface MultiFamilyResult {
 
 /** Tuning for the coupled (global-linkage) interleave loop. */
 export interface MultiFamilyOptions {
+    /** The linkage specification: which slots are shared (`'global'`) vs
+     *  per-family.  Resolved per-slot via {@link resolveScope}, winning over any
+     *  term-declared scope.  Omitted ⇒ terms keep their declared scope (default
+     *  per-family ⇒ uncoupled / independent families). */
+    linkage?: LinkageSpec;
     /** Number of (per-family-block, global-sweep) rounds (default 8).  The
      *  per-family iterations `config.numIterations` are split across the rounds. */
     rounds?: number;
@@ -57,7 +63,7 @@ export async function runMultiFamilyMCMC(
         throw new Error('runMultiFamilyMCMC: empty family collection');
     }
 
-    const { globalTerms, localTerms } = splitTermsByScope(config.priorTerms ?? []);
+    const { globalTerms, localTerms } = splitTermsByLinkage(config.priorTerms ?? [], options.linkage);
     const coupled = globalTerms.length > 0 || globalExtra.size > 0;
     if (coupled) {
         if (globalTerms.length === 0) {
@@ -88,27 +94,6 @@ export async function runMultiFamilyMCMC(
         results.push(await runMCMC(fam.history, famConfig));
     }
     return { families: results, globalExtra };
-}
-
-/** Partition prior terms into those owning a `'global'`-scoped slot (shared
- *  across families) and the rest (per-family/local).  A term must be uniformly
- *  scoped — declaring both a global and a non-global slot is a configuration
- *  error (a term owns its slots as a unit). */
-function splitTermsByScope(terms: LogTargetTerm[]): { globalTerms: LogTargetTerm[]; localTerms: LogTargetTerm[] } {
-    const globalTerms: LogTargetTerm[] = [];
-    const localTerms: LogTargetTerm[] = [];
-    for (const t of terms) {
-        const anyGlobal = t.stateSchema.some((s) => s.scope === 'global');
-        const anyNonGlobal = t.stateSchema.some((s) => s.scope !== 'global');
-        if (anyGlobal && anyNonGlobal) {
-            throw new Error(
-                `runMultiFamilyMCMC: term '${t.name}' mixes 'global' and per-family slots; ` +
-                `a term must be uniformly scoped (global XOR per-family).`,
-            );
-        }
-        (anyGlobal ? globalTerms : localTerms).push(t);
-    }
-    return { globalTerms, localTerms };
 }
 
 /**
