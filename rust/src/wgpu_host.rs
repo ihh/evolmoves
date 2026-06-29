@@ -36,12 +36,20 @@ impl WgpuHost {
                     force_fallback_adapter: false,
                 })
                 .await?;
+            // Raise the storage-buffer-per-stage cap to what the adapter supports (default is 8;
+            // the MixDom block-DP kernel binds 11).  Only RAISES the cap — other kernels (≤3
+            // buffers) are unaffected.
+            let mut limits = wgpu::Limits::default();
+            let supported = adapter.limits();
+            limits.max_storage_buffers_per_shader_stage = supported
+                .max_storage_buffers_per_shader_stage
+                .max(limits.max_storage_buffers_per_shader_stage);
             let (device, queue) = adapter
                 .request_device(
                     &wgpu::DeviceDescriptor {
                         label: Some("evolmoves-wgpu"),
                         required_features: wgpu::Features::empty(),
-                        required_limits: wgpu::Limits::default(),
+                        required_limits: limits,
                         memory_hints: wgpu::MemoryHints::default(),
                     },
                     None,

@@ -30,7 +30,7 @@ const ST_E: usize = 4;
 const UNTOUCHED: i32 = -1;
 
 /// Compute `log P(MSA | tree, params)` for the MixDom partition model over the precomputed tables.
-/// See the module docs for the flat input layouts.
+/// See the module docs for the flat input layouts.  = inter-block Forward over the block-DP `G`.
 #[allow(clippy::too_many_arguments)]
 pub fn mixdom_forward_log_z(
     l_cols: usize,
@@ -53,6 +53,33 @@ pub fn mixdom_forward_log_z(
     if l_cols == 0 {
         return log_1m_kappa; // empty alignment: zero domains
     }
+    let g = mixdom_block_dp(
+        l_cols, ndom, nb, f_frag, log_u, log_breal, log_broot, log_ext, log_notext, log_frag,
+        type_real, type_root, profile_id,
+    );
+    mixdom_inter_block_log_z(&g, l_cols, ndom, log_v, log_kappa, log_1m_kappa)
+}
+
+/// The block-likelihood sweep `G[k][l][d]` (flat `(k*L+l)*ndom+d`; `NEG_INF` for `l<k`): the heavy
+/// O(L^2) part of the MixDom Forward (last-touched-carry TKF + fragment Markov chain per block).
+/// This is the unit the GPU (`crate::wgpu::mixdom`) computes; the cheap inter-block tail
+/// ({@link mixdom_inter_block_log_z}) runs on the host afterwards, mirroring the SMIDE GPU split.
+#[allow(clippy::too_many_arguments)]
+pub fn mixdom_block_dp(
+    l_cols: usize,
+    ndom: usize,
+    nb: usize,
+    f_frag: usize,
+    log_u: &[f64],
+    log_breal: &[f64],
+    log_broot: &[f64],
+    log_ext: &[f64],
+    log_notext: &[f64],
+    log_frag: &[f64],
+    type_real: &[i32],
+    type_root: &[i32],
+    profile_id: &[i32],
+) -> Vec<f64> {
     let l = l_cols;
     let breal = |r: usize, d: usize, from: usize, to: usize| -> f64 {
         log_breal[((r * ndom + d) * 5 + from) * 5 + to]
@@ -127,8 +154,25 @@ pub fn mixdom_forward_log_z(
             }
         }
     }
+    g
+}
 
-    // Inter-block Forward: F(l,d) = κ ν_d Σ_{k<l} Fbar(k) G(k+1,l,d); total = (1-κ) Σ_d F(L,d).
+/// Inter-block Forward over a precomputed block-DP `g` ((k*L+l)*ndom+d):
+/// `F(l,d) = κ ν_d Σ_{k<l} Fbar(k) G(k+1,l,d)`, returning `(1-κ) Σ_d F(L,d)`.  The cheap
+/// O(L^2·ndom) tail of the MixDom Forward (the host runs it after the GPU block-DP).
+pub fn mixdom_inter_block_log_z(
+    g: &[f64],
+    l_cols: usize,
+    ndom: usize,
+    log_v: &[f64],
+    log_kappa: f64,
+    log_1m_kappa: f64,
+) -> f64 {
+    if l_cols == 0 {
+        return log_1m_kappa;
+    }
+    let l = l_cols;
+    let gidx = |k: usize, ll: usize, d: usize| -> usize { (k * l + ll) * ndom + d };
     let mut bar_f = vec![NEG_INF; l + 1];
     bar_f[0] = 0.0; // Fbar(0) = 1
     let mut farr = vec![NEG_INF; (l + 1) * ndom];
