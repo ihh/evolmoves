@@ -712,7 +712,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 process.stderr.write(`Error: invalid MixFrag mixture: ${(e as Error).message}\n`);
                 process.exit(1);
             }
-            if (!quiet) process.stderr.write(`Registered MixFrag indel target (F=${mixture.exts.length}, ${src}); λ,μ from model, proposals stay TKF92.\n`);
+            if (!quiet) process.stderr.write(`Registered MixFrag indel target (F=${mixture.exts.length}, ${src}); λ,μ ${opts.sampleIndel ? 'resampled via --sample-indel (TKF92 priors; r-slide auto-disabled)' : 'HELD FIXED at the model (add --sample-indel to resample them under their TKF92 priors)'}, proposals stay TKF92.\n`);
         }
         if (opts.sampleMixfrag) {
             if (opts.mixfrag) {
@@ -737,7 +737,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 process.stderr.write(`Error: invalid MixFrag mixture: ${(e as Error).message}\n`);
                 process.exit(1);
             }
-            if (!quiet) process.stderr.write(`Registered MixFrag mixture SAMPLING (F=${mixture.exts.length}, start ${src}); resampling {r_f,w_f}, λ,μ from model, proposals stay TKF92.\n`);
+            if (!quiet) process.stderr.write(`Registered MixFrag mixture SAMPLING (F=${mixture.exts.length}, start ${src}); resampling {r_f,w_f}; λ,μ ${opts.sampleIndel ? 'resampled via --sample-indel (TKF92 priors; r-slide auto-disabled)' : 'HELD FIXED at the model (add --sample-indel to resample them under their TKF92 priors)'}, proposals stay TKF92.\n`);
         }
         if (opts.sampleCmixture) {
             // Site-class substitution mixture sampling = the data-informed
