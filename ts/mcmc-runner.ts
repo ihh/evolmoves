@@ -597,6 +597,7 @@ import {
     validateCanonicalSlotOwnership, checkAllTermsValidHistory,
     collectLikelihoodFactorOverrides, validateLikelihoodOverrideOwnership,
     collectMoveWeightOverrides, validateMoveWeightOverrideOwnership,
+    validateTermOpModeCompatibility,
 } from './priors';
 import { NoTracebackPathError } from './smide';
 import { getForwardMemoryBudget, setForwardMemoryBudget } from './wasm/smide-wasm';
@@ -2463,6 +2464,17 @@ export async function runMCMC(
     // (which would otherwise collide with the Mode-2 slots).  Mode 1 (every
     // chain today) returns 'mode1' and proceeds unchanged.
     const treeMode = validateTreeStateMode(currentExtra);
+    // Compat (doc/plans/compatibility-by-default.md): fail-loud at chain start if a
+    // scheduled TERM operator declares an effectClass incompatible with the active
+    // mode.  No-op for the existing param/ordering/partition operators (they declare
+    // no structural effectClass); the gate for future topology/branch-length term
+    // operators incl. the neural proposal kernel.  (fixedTopology is not yet a
+    // runner-level flag — the CLI handles MixDom fixed-topology by disabling moves;
+    // pass false here until that's a runner constraint.)
+    validateTermOpModeCompatibility(
+        { mode2: treeMode === 'mode2', fixedTopology: false },
+        terms.flatMap((t) => t.operators ?? []),
+    );
     if (treeMode === 'mode2') {
         // Enforce the rate–time calibration mandate (\secref{calibration}).
         validateCalibrationMandate(terms, currentExtra, initialHistory.tree);

@@ -1064,6 +1064,54 @@ export function checkMoveCompatibility(
     }
 }
 
+/**
+ * Compatibility check (`doc/plans/compatibility-by-default.md`): reject a
+ * scheduled TERM operator whose declared {@link EffectClass} is incompatible with
+ * the active tree mode / fixed-topology, at chain start (fail-loud, not silent).
+ *
+ * This closes the term-operator blind spot behind the bugs this session: the
+ * built-in moves are guarded by the canonical effect-class sets, but a term
+ * operator (a plugin's, or the future neural proposal kernel) could change
+ * topology / branch lengths and silently corrupt a Mode-2 chain.  An operator
+ * that declares `effectClass` is now auto-gated here, BY CONSTRUCTION.
+ *
+ * Semantics (an op is checked only if it DECLARES `effectClass` — undeclared ⇒
+ * assumed non-structural, the safe default for the existing param/ordering/
+ * partition operators, which is why wiring this is a no-op for them):
+ *  - fixed-topology mode forbids an op that changes `topology` unless it declares
+ *    it preserves `fixedTopology`;
+ *  - Mode-2 (derived branch lengths) forbids an op that changes `topology` or
+ *    `branchLength` unless it declares it preserves `derivedBranchLengths` (the
+ *    Mode-2-NATIVE movers — time/rate slides — write node-times/clock-rates and
+ *    re-derive lengths, so they declare that preserve and pass). */
+export function validateTermOpModeCompatibility(
+    active: { mode2: boolean; fixedTopology: boolean },
+    termOperators: { name: string; effectClass?: EffectClass[]; constraints: MoveConstraints }[],
+): void {
+    const violations: string[] = [];
+    for (const op of termOperators) {
+        const eff = op.effectClass;
+        if (!eff || eff.length === 0) continue; // undeclared ⇒ assumed non-structural
+        const preserves = new Set<keyof TreeConstraints>(op.constraints?.preserves ?? []);
+        if (active.fixedTopology && eff.includes('topology') && !preserves.has('fixedTopology')) {
+            violations.push(`operator '${op.name}' changes topology (effectClass) but fixed-topology is active`);
+        }
+        if (active.mode2 && eff.includes('topology') && !preserves.has('derivedBranchLengths')) {
+            violations.push(`operator '${op.name}' changes topology but does not preserve the Mode-2 time-tree state (declare constraints.preserves: ['derivedBranchLengths'] if it re-keys node-times/clock-rates)`);
+        }
+        if (active.mode2 && eff.includes('branchLength') && !preserves.has('derivedBranchLengths')) {
+            violations.push(`operator '${op.name}' writes branch lengths directly, but Mode-2 derives them from node ages × clock rates`);
+        }
+    }
+    if (violations.length > 0) {
+        throw new Error(
+            `Term-operator mode-compatibility check failed:\n  - ${violations.join('\n  - ')}\n` +
+            `Declare effectClass (+ for a Mode-2-native mover, constraints.preserves) accordingly, ` +
+            `or disable these operators in this mode.`,
+        );
+    }
+}
+
 // ============================================================================
 // Concrete priors
 // ============================================================================
