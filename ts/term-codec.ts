@@ -32,6 +32,8 @@ import { strictClockTerm, uclnClockTerm } from './timetree/clocks';
 import { timeTreeMovesTerm, timeTreeRateMovesTerm } from './timetree/moves';
 import { mixfragIndelTarget, MixfragIndelOpts, mixfragSamplingTarget, MixfragSampleOpts } from './substmodels/mixfrag';
 import { columnCRPCap2Prior, ColumnCRPCap2Opts } from './cluster/column-crp';
+import { mixdomOrderedTarget, MixDomTermOpts } from './substmodels/mixdom';
+import { loadMixDomD3f1 } from './io/mixdom-d3f1';
 
 /**
  * Plain-data, structured-clone-safe description of a `LogTargetTerm`.  One variant
@@ -51,6 +53,7 @@ export type LogTargetTermSpec =
   | { type: 'indelRates'; opts: IndelRatesPriorOpts }
   | { type: 'mixfrag'; opts: MixfragIndelOpts }
   | { type: 'mixfragSampling'; opts: MixfragSampleOpts }
+  | { type: 'mixdom'; opts: MixDomTermOpts }
   | { type: 'columnCRPCap2'; opts: ColumnCRPCap2Opts }
   | { type: 'gammaIidRateMixture'; opts: GammaIidRateMixtureOpts }
   | { type: 'invariableSites'; opts: InvariableSitesPriorOpts }
@@ -101,6 +104,14 @@ const TERM_BUILDERS = {
   indelRates: (spec) => indelRatesPrior(spec.opts),
   mixfrag: (spec) => mixfragIndelTarget(spec.opts),
   mixfragSampling: (spec) => mixfragSamplingTarget(spec.opts),
+  mixdom: (spec, ctx) => {
+    if (!ctx.base) {
+      throw new Error('buildTerm: the mixdom term requires ctx.base (the base TKF92 params for the ψ proposal / decoupled realign)');
+    }
+    const model = spec.opts.model ?? 'd3f1';
+    if (model !== 'd3f1') throw new Error(`buildTerm: unknown mixdom model '${model}' (only 'd3f1' is bundled)`);
+    return mixdomOrderedTarget(loadMixDomD3f1(), ctx.base);
+  },
   columnCRPCap2: (spec, ctx) => {
     if (!ctx.base) {
       throw new Error('buildTerm: the columnCRPCap2 (TKF-DP) term requires ctx.base (the model params)');
