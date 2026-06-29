@@ -60,7 +60,8 @@ function withNewNodeTimes(state: ChainState, tree: Tree, newTimes: Map<Node, Rea
 export function nodeHeightSlideOp(): Operator {
     return {
         name: 'nodeHeightSlide',
-        constraints: { preserves: [] },
+        constraints: { preserves: ['derivedBranchLengths'] },
+        effectClass: ['branchLength'],
         propose: (state: ChainState, rng: RandomNumberGenerator) => {
             const tree = state.history.tree;
             const root = rootFromState(state.extra);
@@ -101,7 +102,8 @@ export function timesScalingOp(opts: { logScaleBound?: Real } = {}): Operator {
     if (!(D > 0) || !Number.isFinite(D)) throw new Error(`timesScalingOp: logScaleBound must be positive finite, got ${D}`);
     return {
         name: 'timesScaling',
-        constraints: { preserves: [] },
+        constraints: { preserves: ['derivedBranchLengths'] },
+        effectClass: ['branchLength'],
         propose: (state: ChainState, rng: RandomNumberGenerator) => {
             const tree = state.history.tree;
             const nodeTimes = nodeTimesFromState(state.extra);
@@ -144,7 +146,8 @@ export function rootHeightSlideOp(opts: { logScaleBound?: Real } = {}): Operator
     if (!(D > 0) || !Number.isFinite(D)) throw new Error(`rootHeightSlideOp: logScaleBound must be positive finite, got ${D}`);
     return {
         name: 'rootHeightSlide',
-        constraints: { preserves: [] },
+        constraints: { preserves: ['derivedBranchLengths'] },
+        effectClass: ['branchLength'],
         propose: (state: ChainState, rng: RandomNumberGenerator) => {
             const tree = state.history.tree;
             const root = rootFromState(state.extra);
@@ -222,7 +225,8 @@ export function upDownOp(opts: { logScaleBound?: Real } = {}): Operator {
     if (!(D > 0) || !Number.isFinite(D)) throw new Error(`upDownOp: logScaleBound must be positive finite, got ${D}`);
     return {
         name: 'upDown',
-        constraints: { preserves: [] },
+        constraints: { preserves: ['derivedBranchLengths'] },
+        effectClass: ['branchLength'],
         propose: (state: ChainState, rng: RandomNumberGenerator) => {
             const tree = state.history.tree;
             const nodeTimes = nodeTimesFromState(state.extra);
@@ -263,7 +267,8 @@ export function clockRateSlideOp(opts: { logScaleBound?: Real } = {}): Operator 
     if (!(D > 0) || !Number.isFinite(D)) throw new Error(`clockRateSlideOp: logScaleBound must be positive finite, got ${D}`);
     return {
         name: 'clockRateSlide',
-        constraints: { preserves: [] },
+        constraints: { preserves: ['derivedBranchLengths'] },
+        effectClass: ['branchLength'],
         propose: (state: ChainState, rng: RandomNumberGenerator) => {
             const rates = clockRatesFromState(state.extra);
             if (rates === undefined) throw new Error('clockRateSlide requires Mode 2 (tree.clockRates)');
@@ -287,7 +292,8 @@ export function clockRateSlideOp(opts: { logScaleBound?: Real } = {}): Operator 
 export function clockRateSwapOp(): Operator {
     return {
         name: 'clockRateSwap',
-        constraints: { preserves: [] },
+        constraints: { preserves: ['derivedBranchLengths'] },
+        effectClass: ['branchLength'],
         propose: (state: ChainState, rng: RandomNumberGenerator) => {
             const rates = clockRatesFromState(state.extra);
             if (rates === undefined) throw new Error('clockRateSwap requires Mode 2 (tree.clockRates)');

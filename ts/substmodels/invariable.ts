@@ -140,6 +140,7 @@ export function invariableSitesPrior(opts: InvariableSitesPriorOpts = {}): LogTa
         operators: [{
             name: 'pInvSlide',
             constraints: { preserves: [] },
+            effectClass: ['param'],
             weight,
             propose: (state, rng) => {
                 const slot = state.extra.get(SLOT_NAME);

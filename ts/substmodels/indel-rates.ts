@@ -24,7 +24,7 @@
  * variables (λ, λ/μ, r) → (λ, μ, r): `log h − h·λ + log λ − 2·log μ`.
  */
 import { Real } from '../mathutil';
-import { LogTargetTerm, ChainState, StateSlot, Operator } from '../priors';
+import { LogTargetTerm, ChainState, StateSlot, Operator, EffectClass } from '../priors';
 
 const SLOT = 'indel.rates';
 
@@ -71,6 +71,7 @@ const clampSigma = (s: Real): Real => Math.min(5, Math.max(1e-3, s));
  *  `sigma` toward the 0.44 scalar-slide acceptance target). */
 class IndelSlideOperator implements Operator {
     readonly constraints = { preserves: [] };
+    readonly effectClass: EffectClass[] = ['param'];
     constructor(
         readonly name: string,
         readonly weight: Real,

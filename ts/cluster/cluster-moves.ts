@@ -5,7 +5,7 @@
  * wired into its `operators[]`.
  */
 import { Real, RandomNumberGenerator } from './../mathutil';
-import { ChainState, Operator } from '../priors';
+import { ChainState, Operator, EffectClass } from '../priors';
 import { buildClusterContext, partitionSummaryFromSlot } from './cluster-likelihood';
 import { crpCap2LogDensity } from './cap2-crp';
 import { sliceSample } from '../slice';
@@ -30,6 +30,7 @@ const clampSigma = (s: Real): Real => Math.min(10, Math.max(1e-3, s));
 class PottsSlideOperator implements Operator {
   readonly name = 'cluster.pottsSlide';
   readonly constraints = { preserves: [] };
+  readonly effectClass: EffectClass[] = ['param'];
   constructor(private sigma: Real, readonly weight: Real) {}
   propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
     const slot = state.extra.get('cluster.pottsMatrix');
@@ -56,6 +57,7 @@ class PottsSlideOperator implements Operator {
 class AlphaZSliceOperator implements Operator {
   readonly name = 'cluster.alphaZSlice';
   readonly constraints = { preserves: [] };
+  readonly effectClass: EffectClass[] = ['param'];
   readonly kind = 'gibbs' as const;
   constructor(private readonly a: Real, private readonly b: Real, private readonly w: Real, readonly weight: Real) {}
   propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {

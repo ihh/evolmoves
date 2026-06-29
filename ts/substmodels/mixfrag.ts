@@ -29,7 +29,7 @@ import { TKFProbs, TKF92Params, ComputeTKFProbs, buildTKF91JointMatrixLog } from
 import { PairwiseAlignment } from "../pairalign";
 import { History } from "../history";
 import { parseBranch, GetTreeNodes, degree } from "../tree";
-import { LogTargetTerm, LikelihoodFactorOverride, factorOverrideTerm, ChainState, StateSlot, Operator } from "../priors";
+import { LogTargetTerm, LikelihoodFactorOverride, factorOverrideTerm, ChainState, StateSlot, Operator, EffectClass } from "../priors";
 import { sampleDirichlet, logDirichletDensity } from "./gtr";
 
 const NINF = -Infinity;
@@ -565,6 +565,7 @@ function mfNormal(rng: () => number): Real {
 class MixfragExtSlideOperator implements Operator {
   readonly name = 'mixfragExtSlide';
   readonly constraints = { preserves: [] };
+  readonly effectClass: EffectClass[] = ['param'];
   constructor(private readonly F: number, readonly weight: Real, private sigma: Real) {}
   propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
     const slot = state.extra.get(MIXFRAG_SLOT);
@@ -589,6 +590,7 @@ class MixfragExtSlideOperator implements Operator {
 class MixfragWeightSlideOperator implements Operator {
   readonly name = 'mixfragWeightSlide';
   readonly constraints = { preserves: [] };
+  readonly effectClass: EffectClass[] = ['param'];
   constructor(private readonly F: number, readonly weight: Real, private sigma: Real) {}
   propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
     const slot = state.extra.get(MIXFRAG_SLOT);

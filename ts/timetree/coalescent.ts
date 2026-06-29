@@ -75,6 +75,7 @@ function neGibbsOperator(neHyperRate: Real): Operator {
     return {
         name: 'coalescent.NeGibbs',
         constraints: { preserves: [] },
+        effectClass: ['param'],
         kind: 'gibbs',
         propose: (state: ChainState, rng: RandomNumberGenerator) => {
             const nodeTimes = nodeTimesFromState(state.extra);

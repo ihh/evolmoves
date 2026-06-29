@@ -257,6 +257,7 @@ export function gammaIidRateMixture(opts: GammaIidRateMixtureOpts): LogTargetTer
         operators: [{
             name: 'alphaSlide',
             constraints: { preserves: [] },
+            effectClass: ['param'],
             weight: opWeight,
             propose: (state, rng) => {
                 const slot = state.extra.get('rates.gammaAlpha');

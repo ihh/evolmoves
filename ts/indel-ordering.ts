@@ -208,6 +208,7 @@ export function indelOrderingTerm(params: TKF92Params, opts: { resampleWeight?: 
     name: 'resampleOrdering',
     kind: 'mh',
     constraints: { preserves: [] },
+    effectClass: ['ordering'],
     weight: opts.resampleWeight ?? 1,
     propose(state: ChainState, rng: RandomNumberGenerator, liveParams?: TKF92Params) {
       const branches = [...state.history.tree];

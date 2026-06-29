@@ -14,7 +14,7 @@
  * shared a slot measure with were retired — see ts/experiments/diag-hr-essbench.ts).
  */
 import { TKF92Params, tkf92ParamsFromState } from '../tkf';
-import { LogTargetTerm, Operator, ChainState, StateSlot } from '../priors';
+import { LogTargetTerm, Operator, ChainState, StateSlot, EffectClass } from '../priors';
 import { Real } from '../mathutil';
 import { holmesRubinEStepAuto } from '../wasm/holmes-rubin-wasm';
 import { HolmesRubinStats } from './holmes-rubin';
@@ -66,6 +66,7 @@ export interface GtrBlockGibbsOpts {
 class ExchBlockOperator implements Operator {
   readonly name = 'exchBlockGibbs';
   readonly constraints = { preserves: [] };
+  readonly effectClass: EffectClass[] = ['param'];
   private readonly PAIRS: [number, number][];
   private K: number;
   constructor(
@@ -128,6 +129,7 @@ class ExchBlockOperator implements Operator {
 class FreqBlockOperator implements Operator {
   readonly name = 'freqBlockGibbs';
   readonly constraints = { preserves: [] };
+  readonly effectClass: EffectClass[] = ['param'];
   private K: number;
   private S: number;
   private nAdapt = 0;

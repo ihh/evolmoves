@@ -26,7 +26,7 @@ import { BlockyRateMatrix } from '../submat';
 import { Real } from '../mathutil';
 import { History } from '../history';
 import { TKF92Params, tkf92ParamsFromState } from '../tkf';
-import { LogTargetTerm, Operator, ChainState, StateSlot } from '../priors';
+import { LogTargetTerm, Operator, ChainState, StateSlot, EffectClass } from '../priors';
 import { gtrParamsFromRateMatrix, sampleDirichlet, logDirichletDensity } from './gtr';
 import { holmesRubinMixtureEStep, HolmesRubinMixtureStats } from './holmes-rubin';
 import {
@@ -104,6 +104,7 @@ const finiteOr = (x: Real): Real => (Number.isFinite(x) ? x : -Infinity);
 class MixWeightOperator implements Operator {
   readonly name = 'mixWeightGibbs';
   readonly constraints = { preserves: [] };
+  readonly effectClass: EffectClass[] = ['param'];
   constructor(private readonly base: TKF92Params, private readonly C: number, private readonly alphaW: Real, readonly weight: Real, private readonly eStep: MixEStepCache) {}
   propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
     const { w, f, e, blocky } = readMixState(state, this.base);
@@ -127,6 +128,7 @@ class MixWeightOperator implements Operator {
 class MixProfileOperator implements Operator {
   readonly name = 'mixProfileGibbs';
   readonly constraints = { preserves: [] };
+  readonly effectClass: EffectClass[] = ['param'];
   private K: number;
   private S: number;
   private nAdapt = 0;
@@ -174,6 +176,7 @@ class MixProfileOperator implements Operator {
 class MixExchOperator implements Operator {
   readonly name = 'mixExchGibbs';
   readonly constraints = { preserves: [] };
+  readonly effectClass: EffectClass[] = ['param'];
   private readonly PAIRS: [number, number][];
   private K: number;
   constructor(private readonly base: TKF92Params, private readonly C: number, A: number, private readonly aRho: Real, private readonly bRho: Real, K0: number, readonly weight: Real, private readonly eStep: MixEStepCache) {
