@@ -26,14 +26,15 @@
  * Shared TOPOLOGY moves (6c) re-topologize all families at once and are added
  * next; the runner already exposes a hook for them.
  */
-import { runMCMC, MCMCConfig, MCMCResult, buildTargetConfig, bindExtra } from './mcmc-runner';
+import { runMCMC, MCMCConfig, MCMCResult, buildTargetConfig, bindExtra, nnAttachmentProposal } from './mcmc-runner';
 import { CollectionState, StateSlot, ChainState, LogTargetTerm, Operator } from './priors';
 import { Real } from './mathutil';
+import { BranchLengthMap, makeBranchKey } from './tree';
 import { TKF92Params, tkf92ParamsFromState } from './tkf';
-import { BranchLengthMap } from './tree';
-import { makeTargetLogLikelihood } from './mcmc';
+import { makeTargetLogLikelihood, PruneGraftAlign } from './mcmc';
+import { NoTracebackPathError } from './smide';
 import { mersenneTwisterRNG } from './rng';
-import { History } from './history';
+import { History, isValidHistory } from './history';
 import { LinkageSpec, splitTermsByLinkage } from './linkage';
 import { MultiFamilyResult, GlobalMoveTarget, globalMetropolisStep, GlobalProposal } from './multifamily-mcmc';
 
@@ -85,6 +86,15 @@ export interface SharedTreeOptions {
     /** Log-density of the per-family rate-multiplier prior on `r_f` (f>0).
      *  Default: lognormal(0, 0.5) (median 1). */
     rateMultiplierLogPrior?: (r: Real) => Real;
+    /** F2.8 Inc 6c: shared-topology (genuine NNI) moves per round (default 0 =
+     *  off; opt-in, mirroring `--weight-tkfdp-topology`).  Each move applies ONE
+     *  NNI to the shared tree, realigns every family (per-family `PruneGraftAlign`
+     *  on its own RNG sub-stream), and accepts over `Σ_f pgaLogHR_f` + the shared
+     *  branch-length-prior diff + offset Jacobian, each counted ONCE. */
+    topologyMovesPerRound?: number;
+    /** Log-density of the shared TOPOLOGY prior (counted ONCE).  Default: uniform
+     *  (⇒ 0).  A non-uniform prior is what gives the DB gate power. */
+    topologyLogPrior?: (h: History) => Real;
 }
 
 // Alignment movers only (NO topology / branch-length movers — they would break
@@ -133,11 +143,30 @@ export async function runSharedTreeMultiFamilyMCMC(
     const blockWeights = options.blockMoveWeights ?? DEFAULT_BLOCK_WEIGHTS;
     const blLogPrior = options.branchLengthLogPrior ?? expLogPrior(1);
     const rLogPrior = options.rateMultiplierLogPrior ?? lognormalLogPrior(0.5);
+    const topologyMovesPerRound = Math.max(0, Math.floor(options.topologyMovesPerRound ?? 0));
+    const topologyLogPrior = options.topologyLogPrior ?? (() => 0);
 
     // Split the PARAMETER terms into shared (global) vs per-family by linkage
     // (the tree is shared structurally, independent of this).
     const { globalTerms, localTerms } = splitTermsByLinkage(config.priorTerms ?? [], options.linkage);
     const { targetConfig } = buildTargetConfig(config.priorTerms, config.finalTarget);
+
+    // Inc 6c first cut: the shared-topology move scores per-family realignment via
+    // the bare PruneGraftAlign kernel (base TKF92 params), so a factor-override
+    // term (MixFrag/MixDom) would be silently ignored by PGA — its ΔLL would not
+    // match the override target.  Refuse loudly (override sharing under topology
+    // moves is a later increment).
+    if (topologyMovesPerRound > 0) {
+        for (const t of config.priorTerms ?? []) {
+            if ((t.likelihoodFactorOverrides?.size ?? 0) > 0) {
+                throw new Error(
+                    `runSharedTreeMultiFamilyMCMC: shared-topology moves are not yet supported with a ` +
+                    `likelihood-factor override (term '${t.name}'); PruneGraftAlign scores base TKF92. ` +
+                    `Drop the override or set topologyMovesPerRound: 0.`,
+                );
+            }
+        }
+    }
 
     // ---- working state ----
     const families = families0.map((cs) => ({ history: cs.history, extra: new Map(cs.extra) }));
@@ -165,6 +194,9 @@ export async function runSharedTreeMultiFamilyMCMC(
 
     const gRng = mersenneTwisterRNG((config.seed ^ 0x9e3779b9) >>> 0);
     const bRng = mersenneTwisterRNG((config.seed ^ 0x55555555) >>> 0);
+    // Dedicated stream for the shared-topology move (interchange pick + offset +
+    // accept coin), distinct from the others so it never perturbs their cadence.
+    const tRng = mersenneTwisterRNG((config.seed ^ 0x6c6c6c6c) >>> 0);
 
     // The global target: per-family data LL under the shared (b_e, params), with
     // EFFECTIVE lengths r_f · b_e materialized; shared prior = b_e prior (ONCE) +
@@ -178,6 +210,7 @@ export async function runSharedTreeMultiFamilyMCMC(
     const globalMovesPerRound = options.globalMovesPerRound ?? (paramOps.length + 1);
     let gAccepted = 0, gProposed = 0;
     let rAccepted = 0, rProposed = 0;
+    let tAccepted = 0, tProposed = 0;
     const lastBlocks: MCMCResult[] = new Array(N);
 
     for (let round = 0; round < rounds; round++) {
@@ -250,6 +283,18 @@ export async function runSharedTreeMultiFamilyMCMC(
             gProposed++;
             if (res.accepted) { currentGlobal = res.globalExtra; currentLL = res.currentLL; gAccepted++; }
         }
+
+        // ---- shared-TOPOLOGY moves (Inc 6c; opt-in): one genuine NNI applied to
+        // the SHARED tree, every family realigned, accepted over Σ_f. -----------
+        for (let m = 0; m < topologyMovesPerRound; m++) {
+            const aRngBase = (config.seed ^ 0x6c6c6c6c ^ ((round * topologyMovesPerRound + m + 1) * SEED_STRIDE)) >>> 0;
+            const res = await proposeSharedTopologyStep(
+                tRng, aRngBase, families, rate, currentGlobal, currentLL, config, target,
+                blLogPrior, topologyLogPrior, config.bandWidth ?? Infinity, config.maxSeqLength ?? Infinity,
+            );
+            tProposed++;
+            if (res.accepted) { currentGlobal = res.currentGlobal; currentLL = res.currentLL; tAccepted++; }
+        }
     }
 
     // Surface the final per-family rate multipliers on each block's finalExtra so
@@ -259,8 +304,123 @@ export async function runSharedTreeMultiFamilyMCMC(
     return {
         families: lastBlocks,
         globalExtra: currentGlobal,
-        globalAcceptance: { accepted: gAccepted + rAccepted, proposed: gProposed + rProposed },
+        globalAcceptance: { accepted: gAccepted + rAccepted + tAccepted, proposed: gProposed + rProposed + tProposed },
     };
+}
+
+/**
+ * F2.8 Inc 6c — ONE shared genuine-NNI topology move across all families.
+ *
+ * Picks a single NNI on the SHARED tree (`nnAttachmentProposal`, symmetric ⇒
+ * selection Hastings 0) and a single offset fraction `u`, then applies the SAME
+ * interchange to every family via the validated `PruneGraftAlign` kernel with
+ * `l_lm = u·r_f·b_e[l,n]` (deterministic lengths ⇒ the tree stays SYNCED across
+ * families; only the per-family realignment is stochastic, on its own RNG
+ * sub-stream).  Accepts over
+ *
+ *     Σ_f pgaLogHR_f  +  logLengthCorrection  +  (b_e prior diff)  +  (topology prior diff)
+ *
+ * with the last three counted ONCE (shared coords).  This reduces EXACTLY to the
+ * validated single-family NNIAlign (`tryTkfdpTopology`) at N=1, so DB-correctness
+ * is inherited from the single-family kernel + the mode-a Σ_f once-counting.
+ *
+ * `families` is MUTATED IN PLACE on accept (the `target` closure holds the array
+ * reference); `currentGlobal`/`currentLL` are returned.  `debug` (always present
+ * when the move is scored) exposes the acceptance decomposition for the DB gates:
+ * `dPriorBE` and `dTopoPrior` are SINGLE differences (counted once), the
+ * load-bearing property a flux-DB gate is blind to. */
+export interface SharedTopologyStepResult {
+    accepted: boolean;
+    currentGlobal: Map<string, StateSlot>;
+    currentLL: Real[];
+    debug?: {
+        sumPgaLogHR: Real; logLengthCorrection: Real; dPriorBE: Real; dTopoPrior: Real; logAccept: Real;
+        /** Reference family's proposed history + the shared b_e map, so a DB gate
+         *  can recompute the once-counted prior/topology-prior diffs from scratch. */
+        proposedRefHistory: History; proposedBE: BranchLengthMap;
+    };
+}
+export async function proposeSharedTopologyStep(
+    tRng: () => number,
+    aRngBase: number,
+    families: ChainState[],
+    rate: Real[],
+    currentGlobal: Map<string, StateSlot>,
+    currentLL: Real[],
+    config: MCMCConfig,
+    target: GlobalMoveTarget,
+    blLogPrior: (bE: BranchLengthMap) => Real,
+    topologyLogPrior: (h: History) => Real,
+    bandWidth: number,
+    maxProposalSeqLen: number,
+): Promise<SharedTopologyStepResult> {
+    const N = families.length;
+    const reject: SharedTopologyStepResult = { accepted: false, currentGlobal, currentLL };
+    const refHist = families[0].history;                    // shared topology
+    const att = await nnAttachmentProposal.sample(tRng, refHist, true);
+    if (att === null) return reject;
+    const { i, j, x, k, l, n } = att;
+
+    const bE = currentGlobal.get('tree.branchLengths')!.value as BranchLengthMap;
+    const l_ln = bE.get(makeBranchKey(l, n));
+    const l_jx = bE.get(makeBranchKey(j, x));
+    const l_ij = bE.get(makeBranchKey(i, j));
+    const l_jk = bE.get(makeBranchKey(j, k));
+    if (l_ln === undefined || l_jx === undefined || l_ij === undefined || l_jk === undefined) return reject;
+
+    const u = tRng();                                       // shared split-offset fraction
+    // Offset Jacobian, in SHARED coords (r_f cancels), counted ONCE — mirrors
+    // tryTkfdpTopology's logLengthCorrection (mcmc-runner.ts:1637).
+    const logLengthCorrection = Math.log(l_ln) - Math.log(l_ij + l_jk);
+
+    // ---- per-family realignment via PruneGraftAlign, SAME attachment + offset ----
+    const proposedHists: History[] = new Array(N);
+    let sumPgaLogHR = 0;
+    for (let f = 0; f < N; f++) {
+        const r = rate[f];
+        const matHist = materializeEffectiveLengths(families[f].history, bE, r);
+        const aRng = mersenneTwisterRNG((aRngBase + (f + 1) * SEED_STRIDE) >>> 0);
+        const l_lm = u * r * l_ln;                          // = r·(u·b_e[l,n]) ⇒ synced
+        const l_mx = r * l_jx;                              // inherited pendant
+        const params = tkf92ParamsFromState(mergedParamExtra(currentGlobal, families[f].extra), config.params);
+        let proposed: History, pgaLogHR: Real;
+        try {
+            [proposed, pgaLogHR] = await PruneGraftAlign(aRng, i, j, x, l, n, matHist, l_lm, l_mx, bandWidth, params, maxProposalSeqLen);
+        } catch (e) {
+            if (e instanceof NoTracebackPathError) return reject;
+            throw e;
+        }
+        if (!isValidHistory(proposed) || !Number.isFinite(pgaLogHR)) return reject;
+        proposedHists[f] = proposed;
+        sumPgaLogHR += pgaLogHR;
+    }
+
+    // ---- sync invariant: every family's proposed tree must be byte-identical ----
+    // (same BranchKey set).  Guards re-key collisions / any per-family divergence.
+    const refKeys = [...proposedHists[0].tree].sort((a, b) => a - b);
+    if (proposedHists[0].tree.size !== refHist.tree.size) return reject;   // re-key collision guard
+    for (let f = 1; f < N; f++) {
+        const keys = [...proposedHists[f].tree].sort((a, b) => a - b);
+        if (keys.length !== refKeys.length || keys.some((kk, ii) => kk !== refKeys[ii])) return reject;
+    }
+
+    // New SHARED b_e = the reference family's proposed lengths (r_0 ≡ 1).
+    const newBE = proposedHists[0].branchLength;
+    const dPriorBE = blLogPrior(newBE) - blLogPrior(bE);                    // once
+    const dTopoPrior = topologyLogPrior(proposedHists[0]) - topologyLogPrior(refHist);  // once
+
+    const logAccept = sumPgaLogHR + logLengthCorrection + dPriorBE + dTopoPrior;  // selection HR = 0
+    if (Number.isNaN(logAccept)) throw new Error('proposeSharedTopologyStep: NaN logAccept');
+    const debug = { sumPgaLogHR, logLengthCorrection, dPriorBE, dTopoPrior, logAccept, proposedRefHistory: proposedHists[0], proposedBE: newBE };
+
+    if (Math.log(tRng()) < logAccept) {
+        for (let f = 0; f < N; f++) families[f].history = proposedHists[f];   // ATOMIC in-place swap
+        const newGlobal = new Map(currentGlobal);
+        newGlobal.set('tree.branchLengths', { kind: 'RealMap', value: newBE } as StateSlot);
+        const newLL = await target.familyDataLogLik(newGlobal);              // refresh cache
+        return { accepted: true, currentGlobal: newGlobal, currentLL: newLL, debug };
+    }
+    return { accepted: false, currentGlobal, currentLL, debug };
 }
 
 /** A param-only merged extra: the family's NON-tree slots overlaid on the shared

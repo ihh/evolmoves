@@ -1,0 +1,140 @@
+/**
+ * F2.8 Inc 6c — DB (flux) gate for the shared genuine-NNI topology move.
+ *
+ * The single-try shared-NNI move (`proposeSharedTopologyStep`) reduces EXACTLY to
+ * the validated single-family NNIAlign (`tryTkfdpTopology`) at N=1, and the
+ * once-counting of the shared priors is pinned by the fast unit gate in
+ * `multifamily-sharedtree.test.ts`.  This long gate adds the standard REVERSIBILITY
+ * check: a chain that interleaves the shared-topology move with a shared-b_e
+ * scaling move (keeping b_e stationary) must, at stationarity, exhibit balanced
+ * per-quartet flux — `count(A→B) ≈ count(B→A)` for every topology pair.  An
+ * imbalance would betray an inconsistent Σ_f composition or offset Jacobian.
+ *
+ * (Flux DB is blind to a WRONG-but-consistent stationary — that axis is covered
+ * by the once-counting gate + the N=1 exact reduction; this gate covers
+ * reversibility of the Σ_f composition itself.)
+ */
+import {
+    runSharedTreeMultiFamilyMCMC, proposeSharedTopologyStep, makeSharedTreeGlobalTarget,
+    scaleBranchLengths, RATE_MULTIPLIER_SLOT,
+} from '../multifamily-sharedtree';
+import { globalMetropolisStep } from '../multifamily-mcmc';
+import { buildTargetConfig } from '../mcmc-runner';
+import { emptyExtraState, StateSlot } from '../priors';
+import { parseTreeAndMSA, History, suppressDegree2Nodes } from '../history';
+import { Alphabet, createDummyAlphabetMapping } from '../sequence';
+import { DenseRateMatrix } from '../submat';
+import { TKF92Params } from '../tkf';
+import { BranchLengthMap, parseBranch } from '../tree';
+import { mersenneTwisterRNG } from '../rng';
+
+void runSharedTreeMultiFamilyMCMC; // (kept import parity with the unit test)
+
+const dna: Alphabet = ['A', 'C', 'G', 'T'];
+function dnaParams(): TKF92Params {
+    const m = new DenseRateMatrix(createDummyAlphabetMapping(dna));
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (i !== j) m.setRate(i, j, 0.25);
+    m.setNegativeDiagonal();
+    return { sub: m, indel: { lambda: 0.03, mu: 0.05, r: 0.4 } };
+}
+const TREE = '((a:0.3,b:0.3)e:0.3,(c:0.3,d:0.3)f:0.3)g;';
+const mk = (seqs: Record<string, string>): History =>
+    suppressDegree2Nodes(parseTreeAndMSA(TREE, new Map(Object.entries(seqs)), dna).history);
+// Weakly-identified data ⇒ all three quartets are visited (good flux mixing).
+const famA = (): History => mk({ a: 'ACGT', b: 'AGGT', c: 'TCGA', d: 'TCGT', e: '****', f: '****', g: '****' });
+const famB = (): History => mk({ a: 'ACGA', b: 'TCGT', c: 'ACGT', d: 'TGGA', e: '****', f: '****', g: '****' });
+const bEslot = (bE: BranchLengthMap): StateSlot => ({ kind: 'RealMap', value: bE });
+
+/** Canonical UNROOTED QUARTET key: the leaf bipartition across the internal edge
+ *  (degree-3 both ends).  This is invariant to internal-node-id RELABELLINGS that
+ *  the prune/graft surgery induces — using the raw branch-key set instead would
+ *  fragment one quartet into several rare transient sub-states (noisy flux,
+ *  per the DP-6 "fine-key imbalance = non-stationarity" finding). */
+function quartetKey(h: History): string {
+    const adj = new Map<number, number[]>();
+    for (const bk of h.tree) { const [u, v] = parseBranch(bk); (adj.get(u) ?? adj.set(u, []).get(u)!).push(v); (adj.get(v) ?? adj.set(v, []).get(v)!).push(u); }
+    const isLeaf = (nd: number): boolean => (adj.get(nd)?.length ?? 0) === 1;
+    let edge: [number, number] | null = null;
+    for (const bk of h.tree) { const [u, v] = parseBranch(bk); if (!isLeaf(u) && !isLeaf(v)) { edge = [u, v]; break; } }
+    if (edge === null) return 'star';
+    const [a, b] = edge;
+    const n2n = h.nodeName.nodeToName;
+    const sideLeaves = (start: number, avoid: number): string[] => {
+        const seen = new Set([start]); const stk = [start]; const out: string[] = [];
+        while (stk.length) { const c = stk.pop()!; if (isLeaf(c) && n2n.has(c)) out.push(n2n.get(c)!); for (const nb of adj.get(c) ?? []) if (nb !== avoid && !seen.has(nb)) { seen.add(nb); stk.push(nb); } }
+        return out.sort();
+    };
+    const sa = sideLeaves(a, b).join(''); const sb = sideLeaves(b, a).join('');
+    return sa < sb ? `${sa}|${sb}` : `${sb}|${sa}`;     // canonical (smaller side first)
+}
+
+describe('shared genuine-NNI topology move — flux DB (reversibility)', () => {
+    test('balanced per-quartet flux: count(A→B) ≈ count(B→A)', async () => {
+        const base = dnaParams();
+        const h0 = famA();
+        const families = [
+            { history: h0, extra: new Map<string, StateSlot>([[RATE_MULTIPLIER_SLOT, { kind: 'RealArray', value: [1] }]]) },
+            { history: famB(), extra: new Map<string, StateSlot>([[RATE_MULTIPLIER_SLOT, { kind: 'RealArray', value: [1] }]]) },
+        ];
+        const rate = [1, 1];
+        const config = { seed: 1, numIterations: 1, params: base, moveWeights: {} } as never;
+        const { targetConfig } = buildTargetConfig([], undefined);
+        const blLP = (bE: BranchLengthMap): number => { let s = 0; for (const v of bE.values()) s += -v; return s; };
+        const target = makeSharedTreeGlobalTarget(families, rate, config, [], targetConfig, blLP);
+
+        let currentGlobal = new Map<string, StateSlot>([['tree.branchLengths', bEslot(h0.branchLength)]]);
+        let currentLL = await target.familyDataLogLik(currentGlobal);
+
+        const tRng = mersenneTwisterRNG(20260629);
+        const gRng = mersenneTwisterRNG(98765);
+        const STEPS = 12000, BURN = 2000;
+        const flux = new Map<string, number>();   // "A->B" counts (A != B)
+        let prev = quartetKey(families[0].history);
+
+        for (let s = 0; s < STEPS; s++) {
+            // (1) shared-topology move
+            const r = await proposeSharedTopologyStep(
+                tRng, (123457 + s) >>> 0, families, rate, currentGlobal, currentLL, config, target, blLP, () => 0, Infinity, Infinity,
+            );
+            if (r.accepted) { currentGlobal = r.currentGlobal; currentLL = r.currentLL; }
+            const cur = quartetKey(families[0].history);
+            if (s >= BURN && cur !== prev) {
+                const key = `${prev}->${cur}`;
+                flux.set(key, (flux.get(key) ?? 0) + 1);
+            }
+            prev = cur;
+
+            // (2) shared-b_e scaling move — keeps b_e stationary so the topology
+            //     chain is sampled from the true marginal (not a drifting b_e).
+            const logAlpha = (gRng() * 2 - 1) * 0.12;
+            const bENow = currentGlobal.get('tree.branchLengths')!.value as BranchLengthMap;
+            const bENew = scaleBranchLengths(bENow, Math.exp(logAlpha));
+            const cand = new Map(currentGlobal);
+            cand.set('tree.branchLengths', bEslot(bENew));
+            const gres = await globalMetropolisStep(gRng, currentGlobal, currentLL, { proposed: cand, logHR: bENew.size * logAlpha }, target);
+            if (gres.accepted) { currentGlobal = gres.globalExtra; currentLL = gres.currentLL; }
+        }
+
+        // Flux balance: for every well-sampled ordered pair, |c_AB − c_BA| within a
+        // few sqrt(c_AB + c_BA) (Poisson-ish counting noise).
+        const seen = new Set<string>();
+        let maxZ = 0, pairsChecked = 0;
+        for (const [k, cAB] of flux) {
+            const [a, b] = k.split('->');
+            const rev = `${b}->${a}`;
+            const dedup = a < b ? `${a}|${b}` : `${b}|${a}`;
+            if (seen.has(dedup)) continue;
+            seen.add(dedup);
+            const cBA = flux.get(rev) ?? 0;
+            const tot = cAB + cBA;
+            if (tot < 30) continue;
+            const z = Math.abs(cAB - cBA) / Math.sqrt(tot);
+            maxZ = Math.max(maxZ, z);
+            pairsChecked++;
+        }
+        // eslint-disable-next-line no-console
+        console.log(`shared-NNI flux DB: ${pairsChecked} quartet pair(s) checked, maxZ=${maxZ.toFixed(2)}`);
+        expect(pairsChecked).toBeGreaterThan(0);          // the chain actually mixed topologies
+        expect(maxZ).toBeLessThan(4.0);                   // balanced flux (no systematic asymmetry)
+    });
+});
