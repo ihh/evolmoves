@@ -3,5 +3,6 @@
 //! Feature-gated under `gpu` along with `wgpu_host`.
 
 pub mod felsenstein;
+pub mod mixdom;
 pub mod smide;
 pub mod triad_prefix_scan;
