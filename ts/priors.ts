@@ -352,6 +352,44 @@ export interface Operator {
     adapt?(args: OperatorAdaptArgs): void;
 }
 
+/**
+ * F2.8 collection-level operator (`doc/plans/compatibility-by-default.md` §3f;
+ * `doc/proposals/linkage-multifamily-latex-amendment.md`).  Unlike an
+ * {@link Operator} — which sees ONE `ChainState` — a `CollectionOperator`
+ * resamples a SHARED (`'global'`-scoped) parameter by pooling a data-informed
+ * step ACROSS ALL families: its proposal may sum sufficient statistics over the
+ * whole collection (the `~/tkf-dp` pooled-corpus regime, and the scalable mover
+ * for shared GTR / indel / dynfield / MixDom params, which have only Gibbs/
+ * data-informed moves, not single-`ChainState` MH slides).
+ *
+ * It returns a PROPOSAL (+ its proposal-Hastings ratio); the multi-family runner
+ * accepts it through the DB-validated `globalMetropolisStep` (the `Σ_f` M-H test
+ * with the shared prior counted once), so DB-correctness is inherited from that
+ * kernel regardless of how approximate the pooled proposal is.  An exact pooled
+ * conjugate draw is the always-accept limit (an independence sampler from the
+ * pooled conditional, `logHR = log q(cur|prop)/q(prop|cur)`).
+ *
+ * Advertised additively via {@link LogTargetTerm.collectionOperators} so existing
+ * terms and the single-`History` runner are unaffected. */
+export interface CollectionOperator {
+    name: string;
+    /** What it mutates — a shared global parameter ⇒ typically `['param']`. */
+    effectClass?: EffectClass[];
+    /** Selection weight in the global sweep (default 1). */
+    weight?: Real;
+    /** Propose a new GLOBAL state by pooling across ALL families.  `families`
+     *  are read-only (history + the family's MERGED extra = global ⊎ local);
+     *  `globalExtra` is the current shared state.  Returns the proposed global
+     *  state and `logHR = log q(cur|prop)/q(prop|cur)` (+ any Jacobian).  Return
+     *  `null` to decline (auto-reject). */
+    proposeCollection(
+        families: { history: History; extra: Map<string, StateSlot> }[],
+        globalExtra: Map<string, StateSlot>,
+        rng: RandomNumberGenerator,
+        params?: import('./tkf').TKF92Params,
+    ): { proposed: Map<string, StateSlot>; logHR: Real } | null;
+}
+
 /** F5.5 extension F argument bundle for {@link Operator.adapt}.
  *  `acceptanceRate` is over the iters since the last `adapt` call
  *  (NOT cumulative since chain start), so the operator sees the
@@ -459,6 +497,13 @@ export interface LogTargetTerm {
     /** Operators on this term's slots, or joint with `history`.  Empty
      *  when the term has no sampled state. */
     operators: Operator[];
+
+    /** F2.8 collection-level operators (`{@link CollectionOperator}`): pooled,
+     *  data-informed moves on this term's SHARED (`'global'`-scoped) slots that
+     *  resample across ALL families at once.  Used only by the multi-family
+     *  runner's global sweep; ignored by the single-`History` runner.  Optional —
+     *  omit for terms without cross-family pooled moves (everything today). */
+    collectionOperators?: CollectionOperator[];
 
     /** Constraints this term requires the tree state to maintain. */
     requiredConstraints: Partial<TreeConstraints>;
