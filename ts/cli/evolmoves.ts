@@ -22,7 +22,7 @@ import { TKF92Params, TKF92IndelParams, tkf92ParamsFromState } from '../tkf';
 import { DenseRateMatrix, BlockyRateMatrix, denseRateMatrixFromJSON, blockyRateMatrixFromJSON } from '../submat';
 import { MCMCMoveWeights } from '../mcmc-runner';
 import { runMCMC, MCMCConfig, buildTargetConfig,
-    MODE1_TOPOLOGY_MOVES, MODE1_BRANCH_LENGTH_MOVES, MODE2_NATIVE_TOPOLOGY_MOVES } from '../mcmc-runner';
+    MODE1_TOPOLOGY_MOVES, MODE1_BRANCH_LENGTH_MOVES, MODE2_NATIVE_TOPOLOGY_MOVES, ALIGNMENT_MOVES } from '../mcmc-runner';
 import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../replica-mcmc';
 import { LogTargetTermSpec, buildTerm } from '../term-codec';
 import { runMultiChainMCMC } from '../multichain-mcmc';
@@ -468,23 +468,38 @@ async function executeMcmcRun(opts: any): Promise<void> {
         };
 
         if (opts.sampleTkfdp) {
-            // TKF-DP is FIXED-ALIGNMENT in this version (column-changing realignment
-            // is a later increment), so zero every alignment + topology move; the
-            // partition / Potts / α_z resampling are the term's own operators.  The
-            // branch-length moves (treeScale, branchSlide) are kept — they change the
-            // substitution likelihood but not the columns, so the partition stays valid.
-            for (const key of ['alignSubtree', 'alignBranch', 'alignNode', 'pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni', 'sliceBranch', 'slideNode', 'slideNodeAlign', 'reattachMtm', 'timeValidSlideMtm', 'timeValidSlide'] as const) {
-                // "real S-1" (--tkfdp-realign): keep alignBranch LIVE (at --weight-branch) so the
-                // pinned-pair realign co-samples the alignment; the term's proposeRealignAnchors
-                // hook (pinnedRealign:true below) confines it to a partition-preserving span.
-                if (opts.tkfdpRealign && key === 'alignBranch') continue;
-                moveWeights[key] = 0;
+            // TKF-DP is FIXED-ALIGNMENT in this version (column-changing realignment is a
+            // later increment): disable every move that changes the alignment columns OR the
+            // topology (the partition / Potts / α_z resampling are the term's own operators).
+            // The disabled set is DERIVED from the canonical effect-class sets
+            // (ALIGNMENT_MOVES ∪ MODE1_TOPOLOGY_MOVES ∪ MODE2_NATIVE_TOPOLOGY_MOVES) so a new
+            // alignment/topology move is caught automatically — the old hand-list had gone
+            // stale (it omitted alignBranchFull / alignNodeFull).  Branch-length SCALING moves
+            // (treeScale / branchSlide) are KEPT — they change the substitution likelihood, not
+            // the columns, so the partition stays valid.  EXCEPTION (bespoke, preserved):
+            // sliceBranch is ALSO disabled even though it's a branch-length move — its
+            // peeled-likelihood fast-path does NOT route through the 'substitution-felsenstein'
+            // override TKF-DP installs, so it would mis-score the branch.  Do NOT re-enable
+            // without confirming sliceBranch honours the factor override.
+            const tkfdpDisabled: (keyof MCMCMoveWeights)[] = [
+                ...ALIGNMENT_MOVES, ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES, 'sliceBranch',
+            ];
+            // --tkfdp-realign keeps alignBranch LIVE (the pinned-pair realign co-samples the
+            // alignment within a partition-preserving span via proposeRealignAnchors).
+            const keepAlignBranch = !!opts.tkfdpRealign;
+            const requested = tkfdpDisabled.filter((k) => !(keepAlignBranch && k === 'alignBranch') && (moveWeights[k] ?? 0) > 0);
+            for (const k of tkfdpDisabled) {
+                if (keepAlignBranch && k === 'alignBranch') continue;
+                moveWeights[k] = 0;
             }
-            // #230: TKF-DP TOPOLOGY co-sampling (symmetric NNI + decoupled realign through the
-            // born-only column-changing repair; DB-validated by _stat_db_tkfdp_topology).  Opt-in via
-            // --weight-tkfdp-topology (default 0 ⇒ fixed topology).  This is the ONLY topology move
-            // compatible with the repair (the reattachMTM-routed nni/pruneGraft are zeroed above —
-            // they fold the prior into w_z and throw on a repair term).
+            if (requested.length > 0 && !quiet) {
+                process.stderr.write(`--sample-tkfdp (fixed-alignment): DISABLED alignment/topology move(s) [${requested.join(', ')}] — TKF-DP samples the partition + coupling, not the alignment or topology. Branch-length scaling (treeScale/branchSlide) stays; opt into topology with --weight-tkfdp-topology.\n`);
+            }
+            // #230: TKF-DP TOPOLOGY co-sampling — opt-in via --weight-tkfdp-topology (default 0 ⇒
+            // fixed topology).  tkfdpTopology was disabled above (it's in MODE1_TOPOLOGY_MOVES);
+            // re-enable it here if requested.  It is the ONLY topology move compatible with the
+            // born-only column-changing repair (the reattachMTM-routed nni/pruneGraft fold the
+            // prior into w_z and throw on a repair term).
             const wTkfdpTopo = parseFloat(opts.weightTkfdpTopology);
             if (wTkfdpTopo > 0) moveWeights.tkfdpTopology = wTkfdpTopo;
         }
@@ -1027,6 +1042,10 @@ async function executeMcmcRun(opts: any): Promise<void> {
             moveWeightAdaptGain,
             subtreeExpansionProb: expansionProb,
             bandWidth,
+            // MixDom v1 is fixed-topology — surface that to the runner's term-op
+            // compatibility gate (rejects a future topology TERM-op; builtin topology
+            // moves are already zeroed above).
+            fixedTopology: (opts.mixdom || opts.sampleMixdom) ? true : undefined,
             // --local-envelope: windowed subtree realignment (off by default ⇒ both undefined).
             proposeEnvCoords,
             logEnvCoordsProposalProb,

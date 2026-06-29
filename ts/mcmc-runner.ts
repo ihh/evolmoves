@@ -586,6 +586,7 @@ import {
     BranchSliding,
     makeTargetLogLikelihood,
     finalTargetToFactorOverrides,
+    KNOWN_LIKELIHOOD_FACTORS,
 } from './mcmc';
 import type { AlignSubtreeBreakdown, PGAForwardBreakdown, TargetConfig, PluggableFinalTarget } from './mcmc';
 import { makePeeledLogSub } from './felsenstein';
@@ -817,6 +818,13 @@ export interface MCMCConfig {
     seed: number;
     /** Number of MCMC iterations. */
     numIterations: Integer;
+    /** Fixed-topology mode (e.g. MixDom v1): the tree branch set must not change.
+     *  Builtin topology moves are disabled by the caller (CLI); this flag lets the
+     *  chain-start term-op compatibility gate (`validateTermOpModeCompatibility`)
+     *  also reject a TERM operator that declares a `'topology'` effectClass —
+     *  closing the term-op blind spot for the fixed-topology axis (symmetric to
+     *  Mode-2).  Default (undefined) ⇒ false ⇒ no extra restriction. */
+    fixedTopology?: boolean;
     /** Per-move-type proposal weights.  AS / PGA / PG / NNIAlign /
      *  NNI / TS / BS all implemented. */
     moveWeights: {
@@ -1436,7 +1444,7 @@ export function buildTargetConfig(
     const terms = finalTarget !== undefined
         ? [...(priorTerms ?? []), finalTargetTerm(finalTarget)]
         : (priorTerms ?? []);
-    validateLikelihoodOverrideOwnership(terms);
+    validateLikelihoodOverrideOwnership(terms, KNOWN_LIKELIHOOD_FACTORS);
     return { terms, targetConfig: targetConfigFromTerms(terms) };
 }
 
@@ -2487,11 +2495,12 @@ export async function runMCMC(
     // scheduled TERM operator declares an effectClass incompatible with the active
     // mode.  No-op for the existing param/ordering/partition operators (they declare
     // no structural effectClass); the gate for future topology/branch-length term
-    // operators incl. the neural proposal kernel.  (fixedTopology is not yet a
-    // runner-level flag — the CLI handles MixDom fixed-topology by disabling moves;
-    // pass false here until that's a runner constraint.)
+    // operators incl. the neural proposal kernel.  `config.fixedTopology` (set by
+    // the CLI for MixDom) extends the same gate to reject a topology term-op under
+    // a fixed-topology mode (the builtin topology moves are disabled separately by
+    // the CLI; this catches the TERM-op blind spot).
     validateTermOpModeCompatibility(
-        { mode2: treeMode === 'mode2', fixedTopology: false },
+        { mode2: treeMode === 'mode2', fixedTopology: config.fixedTopology ?? false },
         terms.flatMap((t) => t.operators ?? []),
     );
     if (treeMode === 'mode2') {
