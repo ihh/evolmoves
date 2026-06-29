@@ -1179,6 +1179,57 @@ export interface MoveObsStats {
 /** Named move-weight map (sync-API parity); same shape as MCMCConfig.moveWeights. */
 export type MCMCMoveWeights = MCMCConfig['moveWeights'];
 
+/** Canonical classification of builtin moves by what History state they mutate.
+ *  Single source of truth for the compatibility guards in the CLI (Mode-2
+ *  time-tree, MixDom fixed-topology, etc.); adding a new builtin move that
+ *  re-topologizes or rewrites branch lengths means adding it HERE, so every
+ *  guard picks it up automatically (the previous hand-maintained per-guard lists
+ *  silently missed `tkfdpTopology`).
+ *
+ *  - {@link MODE1_TOPOLOGY_MOVES}: Mode-1 moves that change the tree TOPOLOGY
+ *    (the branch SET). They re-topologize without re-keying the Mode-2
+ *    `tree.clockRates`/`tree.nodeTimes` slots, so a Mode-2 chain MUST disable
+ *    them (it has the time-valid slides instead); MixDom v1 (fixed-topology) must
+ *    also disable them.
+ *  - {@link MODE1_BRANCH_LENGTH_MOVES}: Mode-1 moves that write `tree.branchLengths`
+ *    directly. In Mode-2 the branch lengths are DERIVED from node ages × clock
+ *    rates (`branchLengthsFromState`), so these are at best silently ignored and
+ *    at worst create an invalid both-modes extra (`validateTreeStateMode`); a
+ *    Mode-2 chain MUST disable them (the time/rate-axis term moves replace them).
+ *    MixDom keeps them (they change lengths, not the branch set).
+ *  - {@link MODE2_NATIVE_TOPOLOGY_MOVES}: the Mode-2-native time-valid topology
+ *    moves. A Mode-2 chain KEEPS these; a fixed-topology consumer (MixDom)
+ *    disables them along with the Mode-1 topology moves. */
+export const MODE1_TOPOLOGY_MOVES = [
+    'pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni',
+    'slideNode', 'slideNodeAlign', 'reattachMtm', 'tkfdpTopology',
+] as const satisfies readonly (keyof MCMCMoveWeights)[];
+
+export const MODE1_BRANCH_LENGTH_MOVES = [
+    'treeScale', 'branchSlide', 'sliceBranch',
+] as const satisfies readonly (keyof MCMCMoveWeights)[];
+
+export const MODE2_NATIVE_TOPOLOGY_MOVES = [
+    'timeValidSlide', 'timeValidSlideMtm',
+] as const satisfies readonly (keyof MCMCMoveWeights)[];
+
+/** Alignment-resampling builtin moves: they keep the tree topology AND branch
+ *  lengths fixed, so they are Mode-2-safe and fixed-topology-safe. */
+export const ALIGNMENT_MOVES = [
+    'alignSubtree', 'alignBranch', 'alignNode', 'alignBranchFull', 'alignNodeFull',
+] as const satisfies readonly (keyof MCMCMoveWeights)[];
+
+/** Every builtin move type the runner dispatches (order is the runner's display
+ *  order).  The classification sets above plus {@link ALIGNMENT_MOVES} and the
+ *  generic `'termOperator'` slot must cover all of these — enforced by the
+ *  `mode2-move-guards` completeness test, so a newly-added builtin move cannot be
+ *  silently missed by the Mode-2 / fixed-topology guards (as `tkfdpTopology` was). */
+export const BUILTIN_MOVE_TYPES = ['alignSubtree', 'alignBranch', 'alignNode', 'alignBranchFull', 'alignNodeFull',
+    'pruneGraftAlign', 'pruneGraft',
+    'nniAlign', 'nni', 'tkfdpTopology', 'treeScale', 'branchSlide',
+    'sliceBranch', 'slideNode', 'slideNodeAlign',
+    'reattachMtm', 'timeValidSlideMtm', 'timeValidSlide', 'termOperator'] as const;
+
 /** Sync-API-compatible trace view of a run.  A superset projection of the flat
  *  MCMCResult arrays so existing `result.trace.*` consumers keep working. */
 export interface MCMCTrace {
@@ -2470,11 +2521,7 @@ export async function runMCMC(
     let currentPrior = priorLogProb(current);
     const recordPerIter = config.recordPerIter ?? false;
     const recordSampled = config.recordSampledHistories ?? !(config.skipSampledHistoriesStorage ?? false);
-    const moveTypeKeys = ['alignSubtree', 'alignBranch', 'alignNode', 'alignBranchFull', 'alignNodeFull',
-        'pruneGraftAlign', 'pruneGraft',
-        'nniAlign', 'nni', 'tkfdpTopology', 'treeScale', 'branchSlide',
-        'sliceBranch', 'slideNode', 'slideNodeAlign',
-        'reattachMtm', 'timeValidSlideMtm', 'timeValidSlide', 'termOperator'] as const;
+    const moveTypeKeys = BUILTIN_MOVE_TYPES;
     const wallByMove = new Map<string, MoveWallStats>(
         moveTypeKeys.map((k) => [k, { sumMs: 0, sumMsSq: 0, count: 0 }]),
     );
