@@ -52,6 +52,14 @@ export interface MixDomDomain {
   fragDist: Real[];
 }
 
+/** Structured-clone-safe options for the MixDom term spec (CLI / worker codec).  v1 selects the
+ *  bundled model by name (only `'d3f1'` today); the live {@link MixDomParams} is loaded by the term
+ *  builder, so the spec carries no class instances. */
+export interface MixDomTermOpts {
+  /** Bundled MixDom model to load (default `'d3f1'`). */
+  model?: 'd3f1';
+}
+
 /** A MixDom model: top-level geometric ratio, domain-class weights, and the per-domain models. */
 export interface MixDomParams {
   /** `κ_main = λ_main/μ_main` — the top-level geometric domain-count parameter. */

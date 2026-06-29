@@ -150,6 +150,27 @@ describe('term-codec: spec → buildTerm round-trip', () => {
     expect(() => buildTerm({ type: 'columnCRPCap2', opts: {} })).toThrow(/requires ctx\.base/);
   });
 
+  test('mixdom: clone-safe + buildTerm builds the joint (H,ψ) target (owns both factors)', () => {
+    const spec: LogTargetTermSpec = { type: 'mixdom', opts: { model: 'd3f1' } };
+    expect(() => assertCloneableTermSpec(spec)).not.toThrow();
+    expect(structuredClone(spec)).toEqual(spec);
+    const fromSpec = buildTerm(spec, { base });
+    expect(fromSpec.name).toBe('mixdom');
+    expect([...fromSpec.likelihoodFactorOverrides!.keys()].sort()).toEqual(['indel-pairhmm', 'substitution-felsenstein']);
+    expect((fromSpec.realignDecoupledFactors ?? []).slice().sort()).toEqual(['indel-pairhmm', 'substitution-felsenstein']);
+    expect(fromSpec.operators.find((o) => o.name === 'resampleOrdering')).toBeDefined();
+    // empty opts defaults to the d3f1 model; clone round-trips identically.
+    expect(buildTerm({ type: 'mixdom', opts: {} }, { base }).name).toBe('mixdom');
+  });
+
+  test('mixdom without ctx.base throws (needs the base TKF92 for the ψ proposal)', () => {
+    expect(() => buildTerm({ type: 'mixdom', opts: {} })).toThrow(/requires ctx\.base/);
+  });
+
+  test('mixdom unknown model throws', () => {
+    expect(() => buildTerm({ type: 'mixdom', opts: { model: 'nope' as 'd3f1' } }, { base })).toThrow(/unknown mixdom model/);
+  });
+
   test('gtrBlockGibbs without ctx.base throws (needs the model params)', () => {
     expect(() => buildTerm({ type: 'gtrBlockGibbs', opts: {} })).toThrow(/requires ctx\.base/);
   });
