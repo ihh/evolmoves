@@ -136,10 +136,11 @@ You asked me to *ensure* priors exist on TKF92, MixFrag, and TKF-DP parameters t
 | TKF-DP `\alpha_z` | `Gamma(1,1)` (gated on `alphaZWeight>0`) | ✅ (footgun: prior keyed on weight>0, not slot presence — minor) |
 | TKF-DP partition | CRP-cap2 density | ✅ |
 | MixFrag `r_f, w_f` | `r_f~U(0,1)`, `w~Dir(1)` (`mixfrag.ts:673`, `\secref{mixfragsample}`) | ✅ |
-| **MixFrag `\lambda,\mu`** | **none of its own** — read from `params.indel`, no MixFrag prior/operator | ⚠ **gap** |
+| MixFrag `r_f, w_f` | (above) | ✅ |
+| **MixFrag `\lambda,\mu`** | the model's TKF92 `\lambda,\mu` (read live from `params.indel`); resampled + priored by co-loading `--sample-indel` | ✅ **resolved** (documented contract) |
 | MixDom (all, §1) | none yet (v1 = fixed external constants) | ➕ this proposal |
 
-**The one real flag — MixFrag `\lambda,\mu`:** `mixfragSamplingTarget` resamples `r_f, w_f` but reads `\lambda,\mu` from `params.indel` with no prior or operator of its own. Safe *as shipped* only because no MixFrag move resamples `\lambda,\mu` (they're effectively fixed constants). The fix (small, separate from MixDom): either (a) document that `--sample-mixfrag` must co-load `--sample-indel` to put the TKF92 prior on `\lambda,\mu`, or (b) add a fallback `\lambda,\mu` prior to the MixFrag term. Recommend (a) + a one-line spec note. I'll file this as its own task; it's not part of MixDom but you asked me to ensure it.
+**MixFrag `\lambda,\mu` — RESOLVED (2026-06-28).** Confirmed by code trace + smoke test: `mixfragIndelScore` reads `\lambda,\mu` from the *live folded* `params.indel`, so co-loading **`--sample-indel`** resamples `(\lambda,\mu)` under their TKF92 priors (`\lambda~Exp(h)`, `κ~U(0,1)`) via the κ-ratio + overall-rate slides, and MixFrag uses the new values — i.e. MixFrag `(\lambda,\mu)` resampling *is* TKF92 `(\lambda,\mu)` resampling, no separate mechanism. The TKF92 `r`-slide is auto-disabled under MixFrag (`moveWeightOverrides: ['indelRSlide',0]`), so no moves are wasted on `r` (which MixFrag replaces with the fragtype mixture); the frozen `r`'s `U(0,1)` prior is an inert constant. The contract is now documented in the `--mixfrag`/`--sample-mixfrag` CLI help and emitted as a runtime note (held-fixed vs resampled depending on `--sample-indel`). No code change to the MixFrag term was needed.
 
 **MixDom priors proposed (§3–§5):** per-domain `\eqm^{(d)}~Dir(1)`, `S^{(d)}~Gamma(a_\rho,b_\rho)` per entry; per-domain `\lambda_d~Exp(h)`, `κ_d~U(0,1)`, `\varepsilon^{(d)}` rows `~Dir(1)`; top-level `\nu~Dir(1)`, `\kappamain~Beta(2,2)` (per §5).
 
