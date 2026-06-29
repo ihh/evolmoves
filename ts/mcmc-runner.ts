@@ -33,12 +33,11 @@ import { timeValidEdges, TimeValidEdge } from './timetree/topology';
 import { lognormalLogDensity } from './timetree/clocks';
 import { windowedStructureESS, robinsonFouldsDistance, traceStopESS } from './diagnostics';
 
-/** Move types that can change the tree topology (RF-jump is attributed to these). */
-const TOPOLOGY_MOVES: ReadonlySet<string> = new Set([
-    'pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni',
-    'slideNode', 'slideNodeAlign',
-    'reattachMtm', 'timeValidSlideMtm', 'timeValidSlide',
-]);
+// TOPOLOGY_MOVES (topology-changing move types, for RF-jump attribution) is
+// DERIVED from the canonical effect-class sets (MODE1_TOPOLOGY_MOVES ∪
+// MODE2_NATIVE_TOPOLOGY_MOVES) defined below — so a new topology move is
+// attributed automatically.  (The old hand-maintained literal here had silently
+// gone stale: it omitted tkfdpTopology.)
 
 /**
  * F3.2 Stage C helper: take a (possibly undefined) proposedExtra from a
@@ -1212,6 +1211,13 @@ export const MODE1_BRANCH_LENGTH_MOVES = [
 export const MODE2_NATIVE_TOPOLOGY_MOVES = [
     'timeValidSlide', 'timeValidSlideMtm',
 ] as const satisfies readonly (keyof MCMCMoveWeights)[];
+
+/** Every topology-changing builtin move type (Mode-1 + Mode-2-native), for
+ *  RF-jump attribution.  Derived from the canonical sets so it can never go stale
+ *  as new topology moves are added (pinned by the mode2-move-guards test). */
+export const TOPOLOGY_MOVES: ReadonlySet<string> = new Set<string>([
+    ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES,
+]);
 
 /** Alignment-resampling builtin moves: they keep the tree topology AND branch
  *  lengths fixed, so they are Mode-2-safe and fixed-topology-safe. */

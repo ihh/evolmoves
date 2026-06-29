@@ -53,7 +53,34 @@ export interface TreeConstraints {
     /** Total branch length conserved across moves (PG/PGA work on this
      *  manifold; used by certain SBC test setups). */
     fixedTotalBranchLength: boolean;
+    /** Tree TOPOLOGY held fixed — no move may change the branch set (MixDom v1;
+     *  any fixed-topology consumer).  A move/operator whose {@link EffectClass}
+     *  includes `'topology'` does not preserve this. */
+    fixedTopology: boolean;
+    /** Branch lengths are DERIVED (Mode-2 time-tree: `B = clockRate·duration`),
+     *  not free state — so a move that writes `tree.branchLengths` directly
+     *  (`EffectClass` `'branchLength'`) corrupts/ is overridden.  Mode-2 sets
+     *  this; the Mode-2-native time/rate moves preserve it (they write the
+     *  node-time / clock-rate slots, not branch lengths). */
+    derivedBranchLengths: boolean;
 }
+
+/**
+ * What History/state component a move or operator MUTATES — the cross-cutting
+ * "effect class" axis (`doc/plans/compatibility-by-default.md`).  Declaring this
+ * is what lets the composition guards (Mode-2 / fixed-topology / multi-family)
+ * include a move AUTOMATICALLY, instead of each guard hand-listing move names
+ * (which silently go stale).  A move may have several effects (e.g. a
+ * realign-prune-graft is `['topology','alignment']`).
+ *
+ * - `topology`     — changes the tree branch set (NNI / SPR / slides / tkfdpTopology).
+ * - `branchLength` — writes branch lengths directly (treeScale / branchSlide / sliceBranch).
+ * - `alignment`    — resamples the alignment (alignSubtree / alignBranch / alignNode).
+ * - `param`        — resamples model parameters (GTR, indel rates, Γ, +I, …).
+ * - `ordering`     — resamples an indel-ordering / within-gap auxiliary (ψ).
+ * - `partition`    — resamples a column/site partition (TKF-DP, CAT).
+ */
+export type EffectClass = 'topology' | 'branchLength' | 'alignment' | 'param' | 'ordering' | 'partition';
 
 /** A move's contract: which constraints it preserves. */
 export interface MoveConstraints {
@@ -274,6 +301,15 @@ export function deserializeExtra(snap: Record<string, { kind: string; value: unk
 export interface Operator {
     name: string;
     constraints: MoveConstraints;
+    /** What History/state this operator MUTATES (`doc/plans/compatibility-by-default.md`).
+     *  Declaring it lets the composition guards (Mode-2 / fixed-topology /
+     *  multi-family) include this operator automatically.  Optional for now (a
+     *  param/ordering/partition operator that omits it is treated as touching no
+     *  tree structure); a future runner-startup check will require it for any
+     *  operator that could collide with an active mode.  Most term operators are
+     *  `['param']`, `['ordering']`, or `['partition']` — none of which conflict
+     *  with Mode-2 or fixed-topology. */
+    effectClass?: EffectClass[];
     /** Proposal weight in the runner's move-selection pool (default 1).
      *  Aggregated with the built-in `moveWeights` totals so a user can,
      *  e.g., put a Dirichlet-on-Q operator at weight 0.5 against the
