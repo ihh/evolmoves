@@ -15,7 +15,7 @@
  */
 import {
     scaleBranchLengths, materializeEffectiveLengths, makeSharedTreeGlobalTarget,
-    runSharedTreeMultiFamilyMCMC, proposeSharedTopologyStep, RATE_MULTIPLIER_SLOT,
+    runSharedTreeMultiFamilyMCMC, proposeSharedTopologyStep, proposeSharedTopologyMTM, RATE_MULTIPLIER_SLOT,
 } from '../multifamily-sharedtree';
 import { buildTargetConfig } from '../mcmc-runner';
 import { mersenneTwisterRNG } from '../rng';
@@ -243,6 +243,61 @@ describe('runSharedTreeMultiFamilyMCMC — shared genuine-NNI topology move (Inc
             if (leafGrouping(res.families[0].finalHistory) !== inputKey) changed++;
         }
         expect(changed).toBeGreaterThan(0); // the topology moved away from the unfavoured input in ≥1 seed
+    });
+
+    test('MTM K=1 reduces EXACTLY to the single-try move (same logAccept, same accept decision)', async () => {
+        // Lever 1's load-bearing reduction: at K=1 the pooled-pga MTM IS the
+        // validated single-try move (logZF−logZR = Σ_f pgaLogHR_f), and consumes
+        // the SAME RNG (no pickProportionalLog draw at K=1), so it is bit-identical.
+        const blLP = (bE: BranchLengthMap): number => { let s = 0; for (const v of bE.values()) s += -v; return s; };
+        const topoLP = (): number => 0;
+        const config = { seed: 1, numIterations: 1, params: base, moveWeights: {} } as never;
+        const { targetConfig } = buildTargetConfig([], undefined);
+        const mkFams = () => [
+            { history: favA(), extra: new Map<string, StateSlot>([[RATE_MULTIPLIER_SLOT, { kind: 'RealArray', value: [1] }]]) },
+            { history: favB(), extra: new Map<string, StateSlot>([[RATE_MULTIPLIER_SLOT, { kind: 'RealArray', value: [1] }]]) },
+        ];
+        const run = async (mtm: boolean) => {
+            const fams = mkFams(); const rate = [1, 1];
+            const tgt = makeSharedTreeGlobalTarget(fams, rate, config, [], targetConfig, blLP);
+            const g = new Map<string, StateSlot>([['tree.branchLengths', bEslot(fams[0].history.branchLength)]]);
+            const ll = await tgt.familyDataLogLik(g);
+            const res = mtm
+                ? await proposeSharedTopologyMTM(mersenneTwisterRNG(424242), 9090, fams, rate, g, ll, config, tgt, blLP, topoLP, Infinity, Infinity, 1)
+                : await proposeSharedTopologyStep(mersenneTwisterRNG(424242), 9090, fams, rate, g, ll, config, tgt, blLP, topoLP, Infinity, Infinity);
+            return { res, tree: [...fams[0].history.tree].sort((a, b) => a - b) };
+        };
+        const single = await run(false);
+        const mtm1 = await run(true);
+        expect(mtm1.res.accepted).toBe(single.res.accepted);
+        expect(mtm1.res.debug!.logAccept).toBeCloseTo(single.res.debug!.logAccept, 9);
+        expect(mtm1.res.debug!.dPriorBE).toBeCloseTo(single.res.debug!.dPriorBE, 9);
+        expect(mtm1.tree).toEqual(single.tree);
+    });
+
+    test('MTM K>1 runs, stays synced, accepts (uniform + data-guided)', async () => {
+        const blLP = (bE: BranchLengthMap): number => { let s = 0; for (const v of bE.values()) s += -v; return s; };
+        const config = { seed: 1, numIterations: 1, params: base, moveWeights: {} } as never;
+        const { targetConfig } = buildTargetConfig([], undefined);
+        for (const beta of [undefined, 0.3]) {
+            const fams = [
+                { history: favA(), extra: new Map<string, StateSlot>([[RATE_MULTIPLIER_SLOT, { kind: 'RealArray', value: [1] }]]) },
+                { history: favB(), extra: new Map<string, StateSlot>([[RATE_MULTIPLIER_SLOT, { kind: 'RealArray', value: [1] }]]) },
+            ];
+            const rate = [1, 1];
+            const tgt = makeSharedTreeGlobalTarget(fams, rate, config, [], targetConfig, blLP);
+            let g = new Map<string, StateSlot>([['tree.branchLengths', bEslot(fams[0].history.branchLength)]]);
+            let ll = await tgt.familyDataLogLik(g);
+            const tRng = mersenneTwisterRNG(31337);
+            let accepts = 0;
+            for (let s = 0; s < 20; s++) {
+                const res = await proposeSharedTopologyMTM(tRng, (7000 + s) >>> 0, fams, rate, g, ll, config, tgt, blLP, () => 0, Infinity, Infinity, 4, beta);
+                if (res.accepted) { g = res.currentGlobal; ll = res.currentLL; accepts++; }
+                // synced invariant holds every step.
+                expect([...fams[1].history.tree].sort((a, b) => a - b)).toEqual([...fams[0].history.tree].sort((a, b) => a - b));
+            }
+            expect(accepts).toBeGreaterThan(0);
+        }
     });
 
     test('DATA-GUIDED (lever 2): pooled carried-substitution selection runs, stays synced, and migrates', async () => {
