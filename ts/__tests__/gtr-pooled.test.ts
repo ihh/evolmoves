@@ -10,7 +10,8 @@
 import { pooledHolmesRubinStats, gtrPooledFreqCollectionOperator } from '../substmodels/gtr-pooled';
 import { holmesRubinEStepAuto } from '../wasm/holmes-rubin-wasm';
 import { gtrBlockGibbsPrior } from '../substmodels/gtr-blockgibbs';
-import { runMultiFamilyMCMC } from '../multifamily-mcmc';
+import { runMultiFamilyMCMC, buildMultiFamilyDefault } from '../multifamily-mcmc';
+import { indelRatesPrior } from '../substmodels/indel-rates';
 import { linkShared } from '../linkage';
 import { parseTreeAndMSA, History } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
@@ -92,5 +93,43 @@ describe('gtrPooledFreqCollectionOperator — shared frequencies across families
         expect(Math.abs(freq.reduce((a, b) => a + b, 0) - 1)).toBeLessThan(1e-9); // valid simplex
         expect(freq.every((x) => x > 0)).toBe(true);
         expect(res.families).toHaveLength(2);
+    });
+});
+
+describe('buildMultiFamilyDefault — N families, common params, separate trees+alignments', () => {
+    test('shares canonical GTR+indel slots, equips the GTR with the pooled-freq op, runs end-to-end', async () => {
+        const base = dnaParams();
+        const gtr = gtrBlockGibbsPrior(base, { freqWeight: 0, exchWeight: 0 });
+        const indel = indelRatesPrior({ init: { lambda: 0.02, mu: 0.04, r: 0.5 } });
+        const d = buildMultiFamilyDefault([histA(), histB()], [gtr, indel], base);
+
+        // canonical substitution + indel params are shared (global); nothing else.
+        expect(d.linkage.scopeBySlot.get('gtr.frequencies')).toBe('global');
+        expect(d.linkage.scopeBySlot.get('gtr.exchangeabilities')).toBe('global');
+        expect(d.linkage.scopeBySlot.get('indel.rates')).toBe('global');
+        // the GTR term is equipped with the pooled-frequency collection op...
+        const gtrOut = d.priorTerms.find((t) => t.stateSchema.some((s) => s.slotName === 'gtr.frequencies'))!;
+        expect((gtrOut.collectionOperators ?? []).some((op) => op.name === 'gtrPooledFreq')).toBe(true);
+        // ...the indel term is left untouched (shares via its own MH slides).
+        const indelOut = d.priorTerms.find((t) => t.name === 'indelRatesPrior')!;
+        expect(indelOut.collectionOperators ?? []).toHaveLength(0);
+        expect(d.collection.families).toHaveLength(2);
+
+        const res = await runMultiFamilyMCMC(
+            d.collection,
+            {
+                seed: 11, numIterations: 6, params: base, moveWeights: { alignSubtree: 1 },
+                priorTerms: d.priorTerms, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true,
+            } as never,
+            { linkage: d.linkage, rounds: 2, globalMovesPerRound: 2 },
+        );
+        expect(res.globalAcceptance!.proposed).toBe(2 * 2);
+        expect(res.families).toHaveLength(2);
+        // shared params remained valid
+        const freq = res.globalExtra.get('gtr.frequencies')!.value as number[];
+        expect(Math.abs(freq.reduce((a, b) => a + b, 0) - 1)).toBeLessThan(1e-9);
+        const ind = res.globalExtra.get('indel.rates')!.value as number[];
+        expect(ind[0]).toBeGreaterThan(0); // λ
+        expect(ind[1]).toBeGreaterThan(ind[0]); // μ > λ
     });
 });

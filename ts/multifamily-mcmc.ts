@@ -15,13 +15,14 @@
  * Per-family-parallel evaluation via a worker pool is Inc 4.
  */
 import { runMCMC, MCMCConfig, MCMCResult, buildTargetConfig, bindExtra } from './mcmc-runner';
-import { CollectionState, StateSlot, ChainState, LogTargetTerm, Operator, CollectionOperator, mergedExtra } from './priors';
+import { CollectionState, StateSlot, ChainState, LogTargetTerm, Operator, CollectionOperator, mergedExtra, emptyExtraState } from './priors';
 import { Real } from './mathutil';
-import { TKF92Params, tkf92ParamsFromState } from './tkf';
+import { TKF92Params, tkf92ParamsFromState, TKF92_SLOT_SPECS } from './tkf';
 import { makeTargetLogLikelihood } from './mcmc';
 import { mersenneTwisterRNG } from './rng';
 import { History } from './history';
-import { LinkageSpec, splitTermsByLinkage } from './linkage';
+import { LinkageSpec, splitTermsByLinkage, linkShared } from './linkage';
+import { gtrPooledFreqCollectionOperator } from './substmodels/gtr-pooled';
 
 export interface MultiFamilyResult {
     /** Per-family chain results, in the input family order.  In a coupled run
@@ -46,6 +47,56 @@ export interface MultiFamilyOptions {
     rounds?: number;
     /** Global MH moves per round (default = number of global operators). */
     globalMovesPerRound?: number;
+}
+
+/** The assembled default all-shared multi-family setup (see {@link buildMultiFamilyDefault}). */
+export interface MultiFamilyDefault {
+    collection: CollectionState;
+    linkage: LinkageSpec;
+    /** The prior terms with the shared GTR equipped with the pooled-frequency
+     *  collection operator (the input terms are otherwise unchanged). */
+    priorTerms: LogTargetTerm[];
+}
+
+/**
+ * F2.8 Inc 5b core: assemble the DEFAULT all-shared multi-family run from a
+ * collection of family histories + the single-family prior terms.  This is the
+ * "give me N families with COMMON parameters, sample their trees+alignments
+ * separately" one-call default (your multi-Stockholm CLI workflow).
+ *
+ * - Shares every canonical TKF92 parameter slot present in the terms (substitution
+ *   `gtr.*` + indel `indel.*` from {@link TKF92_SLOT_SPECS}); each family's tree +
+ *   alignment (and any per-family/override-plugin slots — e.g. TKF-DP partition,
+ *   MixDom) stay PER-FAMILY.  (gamma/+I are not canonical-TKF slots ⇒ not shared
+ *   by this v1 default — a noted follow-up.)
+ * - Equips a shared GTR term (one owning `gtr.frequencies`) with the pooled-
+ *   frequency {@link CollectionOperator}, so the shared frequencies are resampled
+ *   across families — the term's single-family ops do NOT run once it is global
+ *   (it's excluded from the per-family blocks).  Indel rates share via their
+ *   existing MH slides.
+ *
+ * Pass the result to {@link runMultiFamilyMCMC}: `run(collection, {...config,
+ * priorTerms}, { linkage })`.  Empty `globalSlots` (no param sampling) ⇒ an
+ * uncoupled run (N independent families), which is correct. */
+export function buildMultiFamilyDefault(
+    histories: History[],
+    priorTerms: LogTargetTerm[],
+    base: TKF92Params,
+    familyExtras?: (Map<string, StateSlot> | undefined)[],
+): MultiFamilyDefault {
+    if (histories.length === 0) throw new Error('buildMultiFamilyDefault: no families');
+    const present = new Set(priorTerms.flatMap((t) => t.stateSchema.map((s) => s.slotName)));
+    const globalSlots = Object.keys(TKF92_SLOT_SPECS).filter((s) => present.has(s));
+    const linkage = linkShared(globalSlots);
+    const priorTermsOut = priorTerms.map((t) =>
+        t.stateSchema.some((s) => s.slotName === 'gtr.frequencies')
+            ? { ...t, collectionOperators: [...(t.collectionOperators ?? []), gtrPooledFreqCollectionOperator(base)] }
+            : t);
+    const collection: CollectionState = {
+        families: histories.map((h, i) => ({ history: h, extra: familyExtras?.[i] ?? emptyExtraState() })),
+        globalExtra: emptyExtraState(),
+    };
+    return { collection, linkage, priorTerms: priorTermsOut };
 }
 
 /** Golden-ratio odd constant: decorrelates per-family LCG seed streams without
