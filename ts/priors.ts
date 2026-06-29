@@ -804,16 +804,16 @@ export function validateCanonicalSlotOwnership(
  *  factor.  Call from {@link makeTKFLogLikelihood} (or its wrapper)
  *  before installing the override registry on the closure.
  *
- *  Recognised factor names today:
- *    - `'substitution-felsenstein'`  (F2.5b column-CRP, partitioned models)
- *    - `'indel-pairhmm'`             (reserved for future use)
- *
- *  Unrecognised factor names are NOT rejected — plugins may register
- *  experimental factors that aren't yet consumed.  When the consumer
- *  is added, this validator's whitelist should be tightened to the
- *  consumed set. */
+ *  When `recognizedFactors` is supplied, a registered factor name NOT in it is
+ *  rejected too (fail-loud): an override the likelihood never consumes is silently
+ *  dead — the plugin author thinks it's active but it does nothing.  Pass the set
+ *  the model actually consumes (for TKF92 that's {@link KNOWN_LIKELIHOOD_FACTORS}
+ *  from `ts/mcmc.ts`).  Omit it to skip the recognised-name check (back-compat).
+ *  (This is the "tighten the whitelist when the consumer is added" the earlier
+ *  doc-comment anticipated — the consumers now exist.) */
 export function validateLikelihoodOverrideOwnership(
     terms: LogTargetTerm[],
+    recognizedFactors?: ReadonlySet<string>,
 ): void {
     const producers = new Map<string, string[]>();
     for (const term of terms) {
@@ -824,6 +824,17 @@ export function validateLikelihoodOverrideOwnership(
         }
     }
     const errs: string[] = [];
+    if (recognizedFactors !== undefined) {
+        for (const [factor, owners] of producers) {
+            if (!recognizedFactors.has(factor)) {
+                errs.push(
+                    `Likelihood factor '${factor}' (registered by ${owners.join(', ')}) is not consumed by the ` +
+                    `likelihood — the override would be silently dead.  Recognised factors: ` +
+                    `${[...recognizedFactors].join(', ')}.  (A new factor needs a consumer in makeTargetLogLikelihood.)`,
+                );
+            }
+        }
+    }
     for (const [factor, owners] of producers) {
         if (owners.length > 1) {
             errs.push(
@@ -1030,6 +1041,18 @@ export function applyHistoryProposedHooks(
  * `enabledOperators` should include every operator the runner might
  * schedule — both History operators (AS, PGA, PG, TS, BS) and term-
  * provided operators.
+ *
+ * STATUS (compat reconciliation, `doc/plans/compatibility-by-default.md`): this
+ * covers the TreeConstraints-PRESERVATION axis (ultrametric / tipDated /
+ * fixedTotalBranchLength) and is currently NOT wired into the runner.  The
+ * tree-mode / fixed-topology axis is now enforced separately by
+ * {@link validateTermOpModeCompatibility} (effectClass-based, called at chain
+ * start).  This function is the seed for the Tier-(ii) unified
+ * `validateComposition` layer; wire it THERE, effectClass-aware, to avoid the
+ * spurious-throw footgun — a param/ordering/partition operator with empty
+ * `preserves` trivially preserves every tree constraint it doesn't touch, so the
+ * eventual check must skip constraints orthogonal to the operator's effectClass
+ * rather than demand they be listed in `preserves`.
  */
 export function checkMoveCompatibility(
     terms: LogTargetTerm[],

@@ -953,6 +953,15 @@ export function finalTargetToFactorOverrides(
  * `tkf92ParamsFromState`); re-creation is O(1) (memoised cache-key lookups over
  * module-scoped caches).  `config` is the per-chain-fixed half.
  */
+/** The likelihood-factor names {@link makeTargetLogLikelihood} actually CONSUMES.
+ *  A term may override exactly these; an override registered for any other name is
+ *  silently dead and is rejected by `validateLikelihoodOverrideOwnership`.  Keep
+ *  in sync with the factor lookups in this file (substitution-felsenstein /
+ *  indel-pairhmm / coupling-excess). */
+export const KNOWN_LIKELIHOOD_FACTORS: ReadonlySet<string> = new Set([
+    'substitution-felsenstein', 'indel-pairhmm', 'coupling-excess',
+]);
+
 export function makeTargetLogLikelihood(
   params: TKF92Params,
   config?: TargetConfig,
