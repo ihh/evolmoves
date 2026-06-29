@@ -387,7 +387,8 @@ export interface CollectionOperator {
         globalExtra: Map<string, StateSlot>,
         rng: RandomNumberGenerator,
         params?: import('./tkf').TKF92Params,
-    ): { proposed: Map<string, StateSlot>; logHR: Real } | null;
+    ): { proposed: Map<string, StateSlot>; logHR: Real } | null
+        | Promise<{ proposed: Map<string, StateSlot>; logHR: Real } | null>;
 }
 
 /** F5.5 extension F argument bundle for {@link Operator.adapt}.
