@@ -147,6 +147,7 @@ function makeLogitSlideOp(name: string, idx: number, sigma0: Real, weight: Real)
     return {
         name,
         constraints: { preserves: [] },
+        effectClass: ['param'],
         weight,
         propose: (state: ChainState, rng: RandomNumberGenerator) => {
             const cur = (state.extra.get(SLOT)!.value as Real[]).slice();

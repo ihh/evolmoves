@@ -39,7 +39,7 @@ import { Real } from '../mathutil';
 import { History, BuildMSA } from '../history';
 import { MSAColumn } from '../msa';
 import { TKF92Params } from '../tkf';
-import { LogTargetTerm, Operator, ChainState, StateSlot } from '../priors';
+import { LogTargetTerm, Operator, ChainState, StateSlot, EffectClass } from '../priors';
 import { orderingFromExtra, INDEL_ORDERING_SLOT } from '../indel-ordering';
 import {
   MixDomParams, mixdomOrderedTarget, mixdomPrecompute, mixdomSegmentPosteriors,
@@ -145,6 +145,7 @@ function makeTrainEStepCache(): TrainEStep {
 class MixDomFreqOperator implements Operator {
   readonly name = 'mixdomFreqGibbs';
   readonly constraints = { preserves: [] };
+  readonly effectClass: EffectClass[] = ['param'];
   private K: number;
   private S: number;
   private nAdapt = 0;
@@ -190,6 +191,7 @@ class MixDomFreqOperator implements Operator {
 class MixDomExchOperator implements Operator {
   readonly name = 'mixdomExchGibbs';
   readonly constraints = { preserves: [] };
+  readonly effectClass: EffectClass[] = ['param'];
   private readonly PAIRS: [number, number][];
   private readonly nExch: number;
   private K: number;
@@ -238,6 +240,7 @@ class MixDomExchOperator implements Operator {
 
 class MixDomIndelSlide implements Operator {
   readonly constraints = { preserves: [] };
+  readonly effectClass: EffectClass[] = ['param'];
   constructor(
     readonly name: string, readonly weight: Real, private readonly base: MixDomParams, private readonly ndom: number,
     private sigma: Real,
@@ -266,6 +269,7 @@ class MixDomIndelSlide implements Operator {
 class MixDomNuOperator implements Operator {
   readonly name = 'mixdomNuGibbs';
   readonly constraints = { preserves: [] };
+  readonly effectClass: EffectClass[] = ['param'];
   constructor(private readonly base: MixDomParams, private readonly alphaNu: Real, readonly weight: Real, private readonly eStep: TrainEStep) {}
   propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
     const stCur = this.eStep(state, this.base);
@@ -285,6 +289,7 @@ class MixDomNuOperator implements Operator {
 class MixDomKappaMainOperator implements Operator {
   readonly name = 'mixdomKappaMainGibbs';
   readonly constraints = { preserves: [] };
+  readonly effectClass: EffectClass[] = ['param'];
   constructor(private readonly base: MixDomParams, private readonly aKap: Real, private readonly bKap: Real, readonly weight: Real, private readonly eStep: TrainEStep) {}
   propose(state: ChainState, rng: () => number): { proposed: ChainState; logHR: Real } {
     const stCur = this.eStep(state, this.base);

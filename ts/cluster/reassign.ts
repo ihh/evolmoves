@@ -181,6 +181,7 @@ export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikeli
   return {
     name: 'cluster.reassignColumns',
     constraints: { preserves: [] },
+    effectClass: ['partition'],
     kind: 'gibbs',
     weight: cfg.weight ?? 1,
     propose: (state: ChainState, rng: RandomNumberGenerator, params?: TKF92Params): { proposed: ChainState; logHR: Real } => {
