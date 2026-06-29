@@ -210,10 +210,12 @@ export function mixdomPrecompute(msa: MSAColumn[], history: History, params: Mix
  *  inter-block Forward `F(l,d) = κ ν_d Σ_{k<l} Fbar(k) G(k+1,l,d)`, returning `(1-κ) Σ_d F(L,d)` in
  *  log space.  This is the unit ported to Rust/WASM/WGSL (#239); the TS body here is the definitive
  *  reference. */
-export function mixdomForwardDP(inp: MixDomDPInputs): Real {
-  const { L, ndom, nb, logU, logBreal, logBroot, logExt, logNotext, logFrag, typeReal, typeRoot, profileId, logV, logKappa, log1mKappa } = inp;
-  if (L === 0) return log1mKappa;   // empty alignment: zero domains
-
+/** The block-likelihood sweep `G[k][l][d]` (flat 3-D; `NEG_INF` for `l<k`): the heavy O(L²) part of
+ *  the MixDom Forward (last-touched-carry TKF + fragment Markov chain per block).  Extracted so the
+ *  forward {@link mixdomForwardDP} AND the segmentation forward-backward {@link mixdomSegmentPosteriors}
+ *  (#240) share one block-DP. */
+export function mixdomBlockG(inp: MixDomDPInputs): Real[][][] {
+  const { L, ndom, nb, logU, logBreal, logBroot, logExt, logNotext, logFrag, typeReal, typeRoot, profileId } = inp;
   // Block likelihoods G[k][l][d] (0-indexed columns; block = columns k..l inclusive).
   const G: Real[][][] = Array.from({ length: L }, () =>
     Array.from({ length: L }, () => new Array<Real>(ndom).fill(NEG_INF)));
@@ -262,6 +264,17 @@ export function mixdomForwardDP(inp: MixDomDPInputs): Real {
       }
     }
   }
+  return G;
+}
+
+/** The pure MixDom O(L^2) partition Forward DP over precomputed tables ({@link MixDomDPInputs}): the
+ *  block-DP {@link mixdomBlockG} plus the inter-block Forward `F(l,d) = κ ν_d Σ_{k<l} Fbar(k)
+ *  G(k+1,l,d)`, returning `(1-κ) Σ_d F(L,d)` in log space.  This is the unit ported to Rust/WASM/WGSL
+ *  (#239); the TS body here is the definitive reference. */
+export function mixdomForwardDP(inp: MixDomDPInputs): Real {
+  const { L, ndom, logV, logKappa, log1mKappa } = inp;
+  if (L === 0) return log1mKappa;   // empty alignment: zero domains
+  const G = mixdomBlockG(inp);
 
   // Inter-block Forward: F(l,d) = κ ν_d Σ_{k<l} Fbar(k) G(k+1,l,d); total = (1-κ) Σ_d F(L,d).
   const barF = new Array<Real>(L + 1).fill(NEG_INF);
@@ -276,6 +289,84 @@ export function mixdomForwardDP(inp: MixDomDPInputs): Real {
     barF[l] = logSumExp(Farr[l]);
   }
   return log1mKappa + logSumExp(Farr[L]);
+}
+
+/** Output of the MixDom segmentation forward-backward ({@link mixdomSegmentPosteriors}) — the
+ *  responsibilities + segment-count statistics that the parameter-training E-step (LaTeX
+ *  `\secref{mixdomtrain}`, #240) weights its per-domain sufficient statistics by. */
+export interface MixDomSegmentPosteriors {
+  /** `L × ndom` per-column-per-class responsibility `γ_d(j)` (PROBABILITIES, not log; `Σ_d γ_d(j)=1`). */
+  gamma: Real[][];
+  /** `E[D]` — expected number of domains (`≥1` for `L>0`). */
+  eD: Real;
+  /** `ndom` expected per-class domain count `E[n^dom_d]` (`Σ_d = E[D]`). */
+  enDom: Real[];
+  /** `log P(MSA | tree)` (the forward total; equals the backward total `β̄(0)` — a self-check). */
+  logZ: Real;
+}
+
+/** The MixDom segmentation forward-backward (LaTeX `\secref{mixdomtrain}`, `\eqref{eq:mixdom-backward}`,
+ *  `\eqref{eq:mixdom-resp}`): forward `F(l,d)`/`Fbar`, backward `β̄(l)` (β̄(L)=1-κ), then the block
+ *  posteriors reduced to the per-column-per-class responsibility `γ_d(j)` (via a difference-array column
+ *  scatter, O(L²·ndom)), the expected domain count `E[D]`, and the per-class counts `E[n^dom_d]`.  The
+ *  shared {@link mixdomBlockG} table is reused; added cost is the O(L²·ndom) backward + reductions. */
+export function mixdomSegmentPosteriors(inp: MixDomDPInputs): MixDomSegmentPosteriors {
+  const { L, ndom, logV, logKappa, log1mKappa } = inp;
+  if (L === 0) return { gamma: [], eD: 0, enDom: new Array<Real>(ndom).fill(0), logZ: log1mKappa };
+  const G = mixdomBlockG(inp);
+
+  // Forward (as mixdomForwardDP), retaining the F(l,d)/Fbar tables.
+  const barF = new Array<Real>(L + 1).fill(NEG_INF);
+  barF[0] = 0;
+  const Farr: Real[][] = Array.from({ length: L + 1 }, () => new Array<Real>(ndom).fill(NEG_INF));
+  for (let l = 1; l <= L; l++) {
+    for (let d = 0; d < ndom; d++) {
+      const terms: Real[] = [];
+      for (let k = 0; k < l; k++) terms.push(barF[k] + G[k][l - 1][d]);
+      Farr[l][d] = logKappa + logV[d] + logSumExp(terms);
+    }
+    barF[l] = logSumExp(Farr[l]);
+  }
+  const logZ = log1mKappa + logSumExp(Farr[L]);
+
+  // Backward β̄(l): β̄(L)=log(1-κ); β̄(l)=logSumExp_{m>l, e}[logκ + logV_e + Ĝ(l+1..m) + β̄(m)],
+  // where block columns l+1..m (1-indexed) = G[l][m-1][e] (0-indexed).
+  const beta = new Array<Real>(L + 1).fill(NEG_INF);
+  beta[L] = log1mKappa;
+  for (let l = L - 1; l >= 0; l--) {
+    const terms: Real[] = [];
+    for (let m = l + 1; m <= L; m++) for (let e = 0; e < ndom; e++) terms.push(logKappa + logV[e] + G[l][m - 1][e] + beta[m]);
+    beta[l] = logSumExp(terms);
+  }
+  // Forward-backward consistency: β̄(0) must equal the forward total log Z (\secref{mixdomtrain}).
+  if (Number.isFinite(logZ) && Math.abs(beta[0] - logZ) > 1e-6 * (1 + Math.abs(logZ))) {
+    throw new Error(`mixdomSegmentPosteriors: forward-backward mismatch β̄(0)=${beta[0]} vs logZ=${logZ}`);
+  }
+
+  // Per-column-per-class responsibility γ_d(c): block (k,l,d) (left boundary k∈[0,L), right boundary
+  // l∈(k,L]) covers 0-indexed columns k..l-1 with mass exp(barF[k]+logκ+logV_d+G[k][l-1][d]+β̄(l)-logZ);
+  // scatter each block's mass over its column span with a +/- difference array, then prefix-sum.
+  const gamma: Real[][] = Array.from({ length: L }, () => new Array<Real>(ndom).fill(0));
+  for (let d = 0; d < ndom; d++) {
+    const diff = new Array<Real>(L + 1).fill(0);
+    for (let k = 0; k < L; k++) {
+      for (let l = k + 1; l <= L; l++) {
+        const lm = barF[k] + logKappa + logV[d] + G[k][l - 1][d] + beta[l] - logZ;
+        if (lm > NEG_INF) { const m = Math.exp(lm); diff[k] += m; diff[l] -= m; }
+      }
+    }
+    let run = 0;
+    for (let c = 0; c < L; c++) { run += diff[c]; gamma[c][d] = run; }
+  }
+
+  // E[D] = Σ_l π_bd(l) = Σ_l Fbar(l)β̄(l)/Z; E[n^dom_d] = Σ_l F(l,d)β̄(l)/Z (Σ_d = E[D]).
+  let eD = 0;
+  const enDom = new Array<Real>(ndom).fill(0);
+  for (let l = 1; l <= L; l++) {
+    eD += Math.exp(barF[l] + beta[l] - logZ);
+    for (let d = 0; d < ndom; d++) enDom[d] += Math.exp(Farr[l][d] + beta[l] - logZ);
+  }
+  return { gamma, eD, enDom, logZ };
 }
 
 /**
