@@ -21,7 +21,8 @@ import { extendedObservedAlphabet, decodeResidue, InputTolerance, ExtendedAlphab
 import { TKF92Params, TKF92IndelParams, tkf92ParamsFromState } from '../tkf';
 import { DenseRateMatrix, BlockyRateMatrix, denseRateMatrixFromJSON, blockyRateMatrixFromJSON } from '../submat';
 import { MCMCMoveWeights } from '../mcmc-runner';
-import { runMCMC, MCMCConfig, buildTargetConfig } from '../mcmc-runner';
+import { runMCMC, MCMCConfig, buildTargetConfig,
+    MODE1_TOPOLOGY_MOVES, MODE1_BRANCH_LENGTH_MOVES, MODE2_NATIVE_TOPOLOGY_MOVES } from '../mcmc-runner';
 import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../replica-mcmc';
 import { LogTargetTermSpec, buildTerm } from '../term-codec';
 import { runMultiChainMCMC } from '../multichain-mcmc';
@@ -499,7 +500,12 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // branch SET, so ψ stays valid).  Topology co-sampling under MixDom (reconciling
             // ψ across new/removed branches, then DB-validating the joint (H,ψ,topology)) is
             // a clearly-scoped follow-up — mirroring TKF-DP's fixed-alignment→topology path.
-            const mixdomTopoMoves = ['pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni', 'slideNode', 'slideNodeAlign', 'reattachMtm', 'timeValidSlideMtm', 'timeValidSlide'] as const;
+            // Every TOPOLOGY-changing builtin (Mode-1 topology moves incl. tkfdpTopology,
+            // plus the Mode-2-native time-valid slides) — from the canonical classification
+            // in mcmc-runner, so a future topology move is caught here automatically.
+            // Branch-length moves (treeScale/branchSlide/sliceBranch) are KEPT: they change
+            // lengths, not the branch SET, so ψ stays valid.
+            const mixdomTopoMoves = [...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES];
             const requested = mixdomTopoMoves.filter((k) => (moveWeights[k] ?? 0) > 0);
             for (const key of mixdomTopoMoves) moveWeights[key] = 0;
             if (requested.length > 0 && !quiet) {
@@ -945,19 +951,28 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 timeTreeRateMovesTerm({ logScaleBound: 0.5 }),
             );
             if (!quiet) process.stderr.write(`Mode-2 (time-tree): rooted at node ${root}, Ne=${Ne.toFixed(4)} (coalescent MLE), UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}); coalescent×UCLN prior + time/rate moves registered.\n`);
-            // Mode-2 footgun guard: the Mode-1 topology moves re-topologize the tree
-            // but do NOT re-key the clockRates slot, silently corrupting the Mode-2
-            // extra (clockRates ↔ tree mismatch → a later deriveBranchLengths throws).
-            // Mode-2 has its own topology movers (the time-valid slides), so disable
-            // the Mode-1 ones here.  See memory mode2-mode1-topology-move-corruption.
-            const mode1TopoMoves: (keyof MCMCMoveWeights)[] = [
-                'pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni',
-                'slideNode', 'slideNodeAlign', 'reattachMtm',
+            // Mode-2 footgun guard.  Two classes of Mode-1 move are incompatible with the
+            // time-tree state and are disabled here (Mode-2 supplies replacements):
+            //  (a) TOPOLOGY moves re-topologize the tree but do NOT re-key the
+            //      clockRates/nodeTimes slots → clock-state ↔ tree mismatch (a later
+            //      deriveBranchLengths throws).  Replacement: the time-valid slides.
+            //  (b) BRANCH-LENGTH moves write tree.branchLengths directly, but in Mode-2 the
+            //      lengths are DERIVED from node ages × clock rates — the write is at best a
+            //      silently-ignored no-op and at worst an invalid both-modes extra
+            //      (validateTreeStateMode).  Replacement: the time/rate-axis term moves
+            //      (timeTreeMovesTerm / timeTreeRateMovesTerm, registered above).
+            // Lists come from the canonical move classification in mcmc-runner, so a future
+            // builtin topology/branch-length move is caught automatically (the old hand-kept
+            // list silently missed tkfdpTopology and ALL three branch-length moves — the
+            // latter default to nonzero weights, so a default --time-tree run hit them).
+            // See memory mode2-mode1-topology-move-corruption.
+            const mode2Disabled: (keyof MCMCMoveWeights)[] = [
+                ...MODE1_TOPOLOGY_MOVES, ...MODE1_BRANCH_LENGTH_MOVES,
             ];
-            const disabledTopo = mode1TopoMoves.filter(mk => (moveWeights[mk] ?? 0) > 0);
+            const disabledTopo = mode2Disabled.filter(mk => (moveWeights[mk] ?? 0) > 0);
             for (const mk of disabledTopo) moveWeights[mk] = 0;
             if (disabledTopo.length > 0) {
-                process.stderr.write(`Mode-2 (time-tree): DISABLED Mode-1 topology moves [${disabledTopo.join(', ')}] — they corrupt the clock-rate state in Mode-2 (they re-topologize without re-keying clockRates). Use the time-valid slides (--weight-timevalid-slide / --weight-timevalid-slide-mtm) for topology in Mode-2.\n`);
+                process.stderr.write(`Mode-2 (time-tree): DISABLED Mode-1 topology/branch-length moves [${disabledTopo.join(', ')}] — they corrupt or are ignored by the time-tree state (topology moves don't re-key clockRates; branch-length moves are overridden by node-age×rate derivation). Use the time-valid slides (--weight-timevalid-slide / --weight-timevalid-slide-mtm) for topology and the time/rate-axis moves for lengths in Mode-2.\n`);
             }
         }
 
