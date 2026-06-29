@@ -101,7 +101,7 @@ export interface AttachmentPoint {
  *  orientation (the `j`-half of an {@link AttachmentPoint}).  `dist` is the graph
  *  distance (edge count) from `j` to the near, `j`-reachable endpoint `l` — used
  *  by the distance-weighted proposal; uniform ignores it. */
-interface OrientedCandidate {
+export interface OrientedCandidate {
     targetBranch: BranchKey;
     i: Node;
     k: Node;
@@ -111,7 +111,7 @@ interface OrientedCandidate {
 
 /** `j`'s neighbours in `tree`, in tree-iteration order (the order `x` is drawn
  *  from, so it must be stable for resume bit-replay). */
-function neighboursOf(j: Node, tree: Tree): Node[] {
+export function neighboursOf(j: Node, tree: Tree): Node[] {
     const neighbours: Node[] = [];
     for (const bk of tree) {
         const [u, v] = parseBranch(bk);
@@ -134,7 +134,7 @@ function neighboursOf(j: Node, tree: Tree): Node[] {
  * index is bit-identical to the previous inline construction (pinned by
  * `attachment-proposal-bit-identical.test.ts`).
  */
-function enumerateAttachmentCandidates(
+export function enumerateAttachmentCandidates(
     tree: Tree, j: Node, x: Node, neighbours: Node[], nniOnly: boolean,
 ): OrientedCandidate[] {
     // The node-first NNI restriction (nniOnly) was removed in the Stage 3 reattach
@@ -246,7 +246,7 @@ export const uniformAttachmentProposal: AttachmentProposal = {
  * grafts give the two distinct interchanges of that edge (pruning a's other
  * neighbour yields the same pair), so each NNI appears exactly once.
  */
-function enumerateNNIMoves(tree: Tree): AttachmentPoint[] {
+export function enumerateNNIMoves(tree: Tree): AttachmentPoint[] {
     const out: AttachmentPoint[] = [];
     for (const bk of tree) {
         const [a, b] = parseBranch(bk);

@@ -244,4 +244,24 @@ describe('runSharedTreeMultiFamilyMCMC — shared genuine-NNI topology move (Inc
         }
         expect(changed).toBeGreaterThan(0); // the topology moved away from the unfavoured input in ≥1 seed
     });
+
+    test('DATA-GUIDED (lever 2): pooled carried-substitution selection runs, stays synced, and migrates', async () => {
+        // dataGuidedBeta draws the interchange ∝ exp(Σ_f β·carried logSub) — biased
+        // toward the data-favoured quartet — and is Hastings-corrected (DB-exact).
+        const inputKey = leafGrouping(favA());
+        let changed = 0; const K = 6;
+        for (let s = 0; s < K; s++) {
+            const res = await runSharedTreeMultiFamilyMCMC(
+                mkColl(),
+                { seed: 300 + s * 19, numIterations: 30, params: base, moveWeights: { alignSubtree: 1 }, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true } as never,
+                { rounds: 15, globalMovesPerRound: 0, topologyMovesPerRound: 3, dataGuidedBeta: 0.3 },
+            );
+            // synced tree invariant must still hold under the data-guided proposal.
+            const t0 = [...res.families[0].finalHistory.tree].sort((a, b) => a - b);
+            const t1 = [...res.families[1].finalHistory.tree].sort((a, b) => a - b);
+            expect(t1).toEqual(t0);
+            if (leafGrouping(res.families[0].finalHistory) !== inputKey) changed++;
+        }
+        expect(changed).toBeGreaterThan(0);
+    });
 });
