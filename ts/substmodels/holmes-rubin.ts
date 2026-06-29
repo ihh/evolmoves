@@ -23,7 +23,7 @@
  */
 import * as math from 'mathjs';
 import { History, BuildMSA } from '../history';
-import { ColumnNodes, ColumnResidues } from '../msa';
+import { ColumnNodes, ColumnResidues, MSAColumn } from '../msa';
 import { Node, Children, parseBranch, makeBranchKey, GetTreeNodes } from '../tree';
 import { DenseRateMatrix, BlockyRateMatrix } from '../submat';
 import { Real, logSumExp } from '../mathutil';
@@ -346,4 +346,73 @@ export function holmesRubinMixtureEStep(history: History, blocky: BlockyRateMatr
     return { logL: 0, Nij, Ti, rootOcc: rootOcc[c] };
   });
   return { logL, perClass, classMass };
+}
+
+/** Per-domain responsibility-weighted Holmes–Rubin statistics for MixDom parameter training
+ *  (LaTeX `\secref{mixdomtrain}`, #240).  Structurally identical to {@link holmesRubinMixtureEStep}
+ *  but the per-column-per-class weight is the SEGMENTATION responsibility `γ_d(j)` (supplied
+ *  externally from {@link import('./mixdom').mixdomSegmentPosteriors}), NOT the i.i.d. mixture ratio.
+ *  The branch (dwell/transition) accumulator weight is `γ_d(j)·exp(scale − logZ_d)` = `γ_d(j)/U(j,d)`
+ *  times the unnormalised branch contribution (the C-mixture `γ_c/L^c=w_c/Z_mix` cancellation does
+ *  NOT hold for MixDom, so the `1/U(j,d)` is applied explicitly via `−logZ_d`); the root occupancy
+ *  takes `γ_d(j)` directly.
+ *
+ *  `msa` MUST be the same column array (and order) fed to `mixdomPrecompute`/`mixdomSegmentPosteriors`
+ *  so `gamma[j][d]` aligns with `msa[j]`; `domainQs[d]` is domain d's RAW substitution generator. */
+export function holmesRubinMixDomEStep(
+  history: History,
+  msa: MSAColumn[],
+  domainQs: DenseRateMatrix[],
+  gamma: number[][],
+): { perDomain: HolmesRubinStats[]; domainMass: number[] } {
+  const D = domainQs.length;
+  const root = chooseRoot(history);
+  const parentOf = new Map<Node, Node>();
+  { const seen = new Set<Node>([root]); const stack = [root];
+    while (stack.length) { const n = stack.pop()!; for (const c of Children(n, history.tree, root)) if (!seen.has(c)) { seen.add(c); parentOf.set(c, n); stack.push(c); } } }
+  const preps = domainQs.map((Q) => prepClass(history, Q, 1, parentOf));   // weight 1: γ_d(j) supplied externally
+  const A = preps[0].A;
+  const G = Array.from({ length: D }, () => Array.from({ length: A }, () => new Array<number>(A).fill(0)));
+  const rootOcc = Array.from({ length: D }, () => new Array<number>(A).fill(0));
+  const domainMass = new Array<number>(D).fill(0);
+
+  for (let j = 0; j < msa.length; j++) {
+    const col = msa[j];
+    const present = ColumnNodes(col);
+    if (present.size === 0) continue;
+    const residues = ColumnResidues(col, history.seqs);
+    const indChildren = new Map<Node, Node[]>(); let indRoot: Node | undefined;
+    for (const n of present) {
+      const p = parentOf.get(n);
+      if (p === undefined || !present.has(p)) indRoot = (indRoot === undefined || n < indRoot) ? n : indRoot;
+      else indChildren.set(p, [...(indChildren.get(p) ?? []), n]);
+    }
+    if (indRoot === undefined) continue;
+    const post: Node[] = []; const stack: [Node, boolean][] = [[indRoot, false]];
+    while (stack.length) { const [n, done] = stack.pop()!; if (done) { post.push(n); continue; } stack.push([n, true]); for (const c of (indChildren.get(n) ?? [])) stack.push([c, false]); }
+
+    for (let d = 0; d < D; d++) {
+      const g = gamma[j][d];
+      if (!(g > 1e-15)) continue;
+      const cc = columnEigContribs(preps[d], indChildren, indRoot, post, residues);
+      if (!Number.isFinite(cc.logZ)) continue;   // impossible column under domain d → no contribution
+      domainMass[d] += g;
+      for (let a = 0; a < A; a++) rootOcc[d][a] += g * cc.normRoot[a];
+      const Gd = G[d];
+      for (const br of cc.branches) {
+        const wB = g * Math.exp(br.scale - cc.logZ);   // = γ_d(j)/U(j,d) × exp(scale)
+        const { J, Ot, It } = br;
+        for (let k = 0; k < A; k++) for (let l = 0; l < A; l++) Gd[k][l] += J[k][l] * Ot[k] * It[l] * wB;
+      }
+    }
+  }
+
+  const perDomain: HolmesRubinStats[] = preps.map((p, d) => {
+    const { U, sq, Q } = p, Gd = G[d];
+    const VGV = Array.from({ length: A }, (_, i) => Array.from({ length: A }, (_, j) => { let s = 0; for (let k = 0; k < A; k++) for (let l = 0; l < A; l++) s += U[i][k] * U[j][l] * Gd[k][l]; return s; }));
+    const Ti = Array.from({ length: A }, (_, i) => VGV[i][i]);
+    const Nij = Array.from({ length: A }, (_, i) => Array.from({ length: A }, (_, j) => i === j ? 0 : (Q[i][j] * (sq[i] / Math.max(sq[j], 1e-150)) * VGV[i][j])));
+    return { logL: 0, Nij, Ti, rootOcc: rootOcc[d] };
+  });
+  return { perDomain, domainMass };
 }
