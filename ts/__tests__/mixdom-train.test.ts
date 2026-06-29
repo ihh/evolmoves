@@ -18,6 +18,7 @@ import {
     mixdomPrecompute, mixdomForwardDP, mixdomBlockG, mixdomSegmentPosteriors,
     MixDomParams, MixDomDomain,
 } from '../substmodels/mixdom';
+import { holmesRubinMixDomEStep, holmesRubinEStep } from '../substmodels/holmes-rubin';
 
 const ORACLE = JSON.parse(fs.readFileSync(
     path.join(__dirname, '__data__', 'mixdom-sim-oracle.json'), 'utf8'));
@@ -129,5 +130,28 @@ describe('MixDom segmentation forward-backward (#240b)', () => {
         expect(post.eD).toBeCloseTo(eD, 8);
         for (let d = 0; d < ndom; d++) expect(post.enDom[d]).toBeCloseTo(enDom[d], 8);
         for (let c = 0; c < L; c++) for (let d = 0; d < ndom; d++) expect(post.gamma[c][d]).toBeCloseTo(gamma[c][d], 8);
+    });
+
+    test('per-domain HR E-step reduces to single-class holmesRubinEStep when γ is concentrated', () => {
+        const fx = ORACLE.fixtures[0];
+        const history = historyFromFixture(fx);
+        const msa = BuildMSA(history);
+        const domainQs = params.domains.map((d) => d.rateMatrix);
+        // All responsibility on domain 0 ⇒ domain 0's stats = single-class HR under Q_0; others = 0.
+        const gammaOn0 = msa.map(() => params.domains.map((_, d) => (d === 0 ? 1 : 0)));
+        const { perDomain, domainMass } = holmesRubinMixDomEStep(history, msa, domainQs, gammaOn0);
+        const ref = holmesRubinEStep(history, domainQs[0]);
+        const A = ref.Ti.length;
+        for (let i = 0; i < A; i++) {
+            expect(perDomain[0].Ti[i]).toBeCloseTo(ref.Ti[i], 9);
+            expect(perDomain[0].rootOcc[i]).toBeCloseTo(ref.rootOcc[i], 9);
+            for (let j = 0; j < A; j++) expect(perDomain[0].Nij[i][j]).toBeCloseTo(ref.Nij[i][j], 9);
+        }
+        // domains 1,2 get zero weight ⇒ zero stats.
+        for (let d = 1; d < params.domains.length; d++) {
+            expect(domainMass[d]).toBe(0);
+            for (let i = 0; i < A; i++) expect(perDomain[d].Ti[i]).toBe(0);
+        }
+        expect(domainMass[0]).toBeGreaterThan(0);
     });
 });
