@@ -1304,3 +1304,33 @@ pub fn holmes_rubin_estep(
     out.extend_from_slice(&r.nij);
     out
 }
+
+/// MixDom generalised Phylo-HMM O(L^2) partition Forward (#239); thin wrapper over
+/// [`crate::mixdom::mixdom_forward_log_z`].  All multi-dim inputs are flat row-major (see that fn's
+/// docs for the layouts); `f_frag` is the UNIFORM per-domain fragtype count (the TS wrapper asserts
+/// uniformity before calling).  Returns `log P(MSA | tree, params)` in nats.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn mixdom_forward_log_z_wasm(
+    l_cols: usize,
+    ndom: usize,
+    nb: usize,
+    f_frag: usize,
+    log_u: &[f64],
+    log_breal: &[f64],
+    log_broot: &[f64],
+    log_ext: &[f64],
+    log_notext: &[f64],
+    log_frag: &[f64],
+    type_real: &[i32],
+    type_root: &[i32],
+    profile_id: &[i32],
+    log_v: &[f64],
+    log_kappa: f64,
+    log_1m_kappa: f64,
+) -> f64 {
+    crate::mixdom::mixdom_forward_log_z(
+        l_cols, ndom, nb, f_frag, log_u, log_breal, log_broot, log_ext, log_notext, log_frag,
+        type_real, type_root, profile_id, log_v, log_kappa, log_1m_kappa,
+    )
+}
