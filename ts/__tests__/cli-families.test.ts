@@ -110,6 +110,82 @@ describe('evolmoves CLI — multi-family (--families)', () => {
         }
     });
 
+    it('mode-b (--shared-tree): families on ONE shared tree, per-locus rates + topology MTM', () => {
+        // A second family carrying the SAME #=GF NH tree as test.stk (identical
+        // topology + leaf labels ⇒ shared node-ids), different alignment.
+        const SHARED = `# STOCKHOLM 1.0
+#=GF NH ((a:.1,b:.3)x:.2,(c:.4,d:.2)y:.1)z;
+a         qrstlvw
+b         qrslvaw
+c         qkstlqw
+d         qksldaw
+x         *******
+y         *******
+z         *******
+//
+`;
+        const TEST_STK_SAME_TREE = `# STOCKHOLM 1.0
+#=GF NH ((a:.1,b:.3)x:.2,(c:.4,d:.2)y:.1)z;
+a         mlndlqa
+b         mlnchaa
+c         mthvlqe
+d         mtcsfvk
+x         *******
+y         *******
+z         *******
+//
+`;
+        const fam2 = tmp('.stk'); const primary = tmp('.stk'); const outPrefix = tmp('.sto');
+        const base = outPrefix.replace(/\.sto$/i, '');
+        try {
+            fs.writeFileSync(primary, TEST_STK_SAME_TREE);
+            fs.writeFileSync(fam2, SHARED);
+            const { stderr, status } = runCLI([
+                '-i', primary, '-m', MODEL_FILE, '--families', fam2, '--shared-tree',
+                '--shared-topology-moves', '2', '--shared-topology-mtm', '2', '--shared-topology-beta', '0.2',
+                '-n', '6', '-s', '13', '-o', outPrefix,
+            ]);
+            expect(status).toBe(0);
+            expect(stderr).toContain('Mode-b shared tree: 2 families on ONE tree');
+            expect(stderr).toMatch(/MTM K=2.*data-guided/);
+            for (const f of [0, 1]) {
+                const p = `${base}.fam${f}.sto`;
+                expect(fs.existsSync(p)).toBe(true);
+                expect(fs.readFileSync(p, 'utf-8')).toContain('# STOCKHOLM 1.0');
+            }
+            expect(stderr).toMatch(/rate multiplier r=/);
+        } finally {
+            for (const p of [fam2, primary, `${base}.fam0.sto`, `${base}.fam1.sto`]) if (fs.existsSync(p)) fs.unlinkSync(p);
+        }
+    });
+
+    it('mode-b rejects families on DIFFERENT trees', () => {
+        // test.stk groups (a,b)|(c,d); this family groups (a,c)|(b,d) — a different
+        // topology ⇒ different BranchKey set ⇒ buildSharedTreeCollection throws.
+        const DIFF_TOPO = `# STOCKHOLM 1.0
+#=GF NH ((a:.2,c:.2)x:.2,(b:.2,d:.2)y:.2)z;
+a         qrstlvw
+c         qrslvaw
+b         qkstlqw
+d         qksldaw
+x         *******
+y         *******
+z         *******
+//
+`;
+        const fam2 = tmp('.stk');
+        try {
+            fs.writeFileSync(fam2, DIFF_TOPO);
+            const { stderr, status } = runCLI([
+                '-i', STK_FILE, '-m', MODEL_FILE, '--families', fam2, '--shared-tree', '-n', '4',
+            ]);
+            expect(status).not.toBe(0);
+            expect(stderr).toMatch(/shared tree|differs/i);
+        } finally {
+            if (fs.existsSync(fam2)) fs.unlinkSync(fam2);
+        }
+    });
+
     it('refuses --families with a factor-override plugin (Seam 1 territory)', () => {
         const fam2 = tmp('.stk');
         try {
