@@ -9,7 +9,8 @@
  *  - runMultiFamilyMCMC's coupled path runs end-to-end: per-family blocks update
  *    histories, the shared parameter is resampled by global MH moves (accepting
  *    over Σ_f), and the global parameter actually moves.
- *  - the config guards (mixed-scope term, global override, global gibbs op) throw.
+ *  - a shared global override now RUNS (Seam 1); the remaining config guards
+ *    (mixed-scope term, global gibbs op, unowned global slot) throw.
  *
  * Correctness of the global accept (Σ_f ΔLL + prior counted once) is pinned by
  * the exact-oracle DB gate in multifamily-global-move.test.ts; this test pins the
@@ -194,13 +195,26 @@ describe('F2.8 Inc 3 — config guards', () => {
         families: [{ history: histA(), extra: emptyExtraState() }], globalExtra: emptyExtraState(),
     });
 
-    test('a global term registering a likelihood-factor override throws', async () => {
+    test('a global term registering a likelihood-factor override now RUNS (Seam 1), no longer throws', async () => {
+        // Seam 1: a SHARED override (here a synthetic indel-pairhmm override) stays
+        // active in each per-family block reading its shared slots, and is resampled
+        // in the global sweep — it must NOT throw the old "global override" error.
         const base = globalIndelTerm();
         const withOverride: LogTargetTerm = {
             ...base,
-            likelihoodFactorOverrides: new Map([['substitution-felsenstein', (async () => 0) as never]]),
+            // a finite, history+param-dependent override (correctness of the value
+            // is irrelevant here — DB is pinned by the dedicated Seam-1 test).
+            likelihoodFactorOverrides: new Map([
+                ['indel-pairhmm', (async (h: History) => -0.01 * h.tree.size) as never],
+            ]),
         };
-        await expect(runMultiFamilyMCMC(coll(), cfg([withOverride]))).rejects.toThrow(/global override/i);
+        const res = await runMultiFamilyMCMC(
+            { families: [{ history: histA(), extra: emptyExtraState() }, { history: histB(), extra: emptyExtraState() }], globalExtra: emptyExtraState() },
+            { ...(cfg([withOverride]) as object), numIterations: 6 } as never,
+            { linkage: linkShared(base.stateSchema.map((s) => s.slotName)), rounds: 2, globalMovesPerRound: 2 },
+        );
+        expect(res.globalAcceptance!.proposed).toBe(2 * 2);
+        expect(res.families).toHaveLength(2);
     });
 
     test('a global Gibbs operator throws', async () => {
