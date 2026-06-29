@@ -26,8 +26,8 @@ import { History, BuildMSA } from '../history';
 import { MSAColumn, ColumnNodes, ColumnResidues } from '../msa';
 import { DenseRateMatrix } from '../submat';
 import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
-import { TKF92Params, ComputeTKFProbs, buildTKF91CondMatrixLog } from '../tkf';
-import { LogTargetTerm, LikelihoodFactorOverride, factorOverrideTerm } from '../priors';
+import { TKF92Params, ComputeTKFProbs, buildTKF91CondMatrixLog, buildGtrRateMatrix } from '../tkf';
+import { LogTargetTerm, LikelihoodFactorOverride, factorOverrideTerm, StateSlot } from '../priors';
 import { BranchPaths } from '../mcmc';
 import { withIndelOrdering } from '../indel-ordering';
 import { mixdomColumnOrder } from './mixdom-colorder';
@@ -430,6 +430,60 @@ export function mixdomOrderedTarget(params: MixDomParams, baseParams: TKF92Param
     name: 'mixdom',
     orderedFactorKey: 'substitution-felsenstein',
     ownedZeroFactors: ['indel-pairhmm'],
-    orderedLogLik: (history, ordering) => mixdomForwardLogZForOrdering(history as History, params, ordering),
+    // Fold any resampled MixDom parameters from the `extra` slots (#240, mixdom.* slots) before
+    // scoring, so the parameter-training operators actually move the likelihood; with no slots set
+    // this returns `params` unchanged (bit-identical to the fixed-parameter target).
+    orderedLogLik: (history, ordering, extra) =>
+      mixdomForwardLogZForOrdering(history as History, mixDomParamsFromSlots(params, extra), ordering),
   });
+}
+
+/** Canonical `extra`-slot names holding resampled MixDom parameters (#240, LaTeX `\secref{mixdomtrain}`).
+ *  All are flat `RealArray`s; absent ⇒ the corresponding base value is kept. */
+export const MIXDOM_SLOT_FREQ = 'mixdom.sub.frequencies';        // ndom×A per-domain equilibria π^(d)
+export const MIXDOM_SLOT_EXCH = 'mixdom.sub.exchangeabilities';  // ndom×(A(A-1)/2) per-domain upper-tri S^(d)
+export const MIXDOM_SLOT_INDEL = 'mixdom.indel';                 // ndom×2 per-domain [λ_d, μ_d]
+export const MIXDOM_SLOT_KAPPA = 'mixdom.top.kappa';            // [κ_main]
+export const MIXDOM_SLOT_NU = 'mixdom.top.nu';                   // ndom domain-class distribution ν
+
+/** Upper-triangular exchangeabilities (lexicographic `a<b`) of a reversible `Q[a][b]=S[a][b]·π[b]`. */
+function extractExchFlat(dense: DenseRateMatrix): Real[] {
+  const A = dense.getSize(), M = dense.getMatrix(), pi = dense.getEqmProbs();
+  const out: Real[] = [];
+  for (let a = 0; a < A; a++) for (let b = a + 1; b < A; b++) out.push((M.get([a, b]) as number) / pi[b]);
+  return out;
+}
+
+/** Rebuild {@link MixDomParams} folding any resampled MixDom parameter slots (see the `MIXDOM_SLOT_*`
+ *  names) over `base`.  Each absent slot keeps the base value; per-domain `Q^(d)` is rebuilt RAW
+ *  (`buildGtrRateMatrix(S,π, …, normalize=false)`) when its frequencies and/or exchangeabilities are
+ *  resampled.  Returns `base` unchanged (same object) when no `mixdom.*` slot is present, so the
+ *  fixed-parameter target is bit-identical. */
+export function mixDomParamsFromSlots(base: MixDomParams, extra?: Map<string, StateSlot>): MixDomParams {
+  if (!extra) return base;
+  const fr = extra.get(MIXDOM_SLOT_FREQ)?.value as Real[] | undefined;
+  const ex = extra.get(MIXDOM_SLOT_EXCH)?.value as Real[] | undefined;
+  const ind = extra.get(MIXDOM_SLOT_INDEL)?.value as Real[] | undefined;
+  const kap = extra.get(MIXDOM_SLOT_KAPPA)?.value as Real[] | undefined;
+  const nu = extra.get(MIXDOM_SLOT_NU)?.value as Real[] | undefined;
+  if (!fr && !ex && !ind && !kap && !nu) return base;
+  const ndom = base.domains.length;
+  const A = base.domains[0].rateMatrix.getSize();
+  const nExch = (A * (A - 1)) / 2;
+  const domains: MixDomDomain[] = base.domains.map((dom, d) => {
+    let rateMatrix = dom.rateMatrix;
+    if (fr || ex) {
+      const pi = fr ? fr.slice(d * A, (d + 1) * A) : dom.rateMatrix.getEqmProbs();
+      const S = ex ? ex.slice(d * nExch, (d + 1) * nExch) : extractExchFlat(dom.rateMatrix);
+      rateMatrix = buildGtrRateMatrix(S, pi, dom.rateMatrix, false);   // RAW Q = S·π (no unit-rate norm)
+    }
+    return {
+      insRate: ind ? ind[d * 2] : dom.insRate,
+      delRate: ind ? ind[d * 2 + 1] : dom.delRate,
+      rateMatrix,
+      extMatrix: dom.extMatrix,
+      fragDist: dom.fragDist,
+    };
+  });
+  return { kappaMain: kap ? kap[0] : base.kappaMain, domDist: nu ? [...nu] : base.domDist, domains };
 }
