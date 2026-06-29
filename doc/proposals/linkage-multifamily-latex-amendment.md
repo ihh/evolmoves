@@ -252,3 +252,44 @@ could land *before* approval (they only assert "identical to today"); increments
    per-family held-out marginal likelihoods? Shapes the Inc-5 validation, not the kernel.
 5. **`scope` default:** `undefined ≡ perFamily` (keeps single-family bit-identical) vs requiring an
    explicit scope on every slot.
+
+---
+
+## 6. F2.6 (partitioned models) is implemented via this — design (Ian, 2026-06-29)
+
+F2.6 "partitioned models" is **not a new partition primitive**; it is a thin user-facing interface
+that **dispatches** to existing machinery. The reason: a partition defined as a *set of columns*
+presupposes a **fixed alignment**, which is ill-defined once the sampler creates/destroys/merges
+columns — classical partitioning is an artefact of substitution-only tools. There are two genuinely
+distinct *kinds* of partition, and each maps to an existing mechanism:
+
+- **(i) Locus partitions** (genes / separate data blocks — the dominant "I want partitions" case)
+  → **implemented via F2.8**, as **separate alignments sharing one tree** (a linkage mode where
+  `\globalparams` holds the shared tree/topology and `\localparams{f}` holds each locus's own
+  alignment + branch-length scaling). This is *faithful* precisely because indels never cross a
+  locus boundary, so splitting a concatenated supermatrix back into its loci is the honest
+  representation. It partitions the **whole** model — substitution **and** indel **and** per-locus
+  branch scaling — via the linkage spec's linked/unlinked choice (mode (b) here).
+
+- **(ii) Within-locus category partitions** (structural / annotation classes *inside* one alignment)
+  → a **reference/leaf-anchored per-column substitution-model selector** = the **F2.5b
+  `'substitution-felsenstein'` override** path, with **given (not latent) labels** anchored to a
+  reference sequence so they remain stable under realignment (a column's category is read off the
+  reference residue it aligns to; insertions relative to the reference inherit from the nearest
+  reference neighbour or a dedicated "insert" category). This partitions the **substitution model
+  only** — TKF92's indel likelihood is per-branch over the whole alignment and has no per-column
+  notion, so the indel process stays shared (standard for partitioned analyses).
+
+Supporting points:
+- **Codon-position partitions are moot** in EvolMoves — F2.3's design makes a codon **one atomic
+  token**, so the three positions are not separable as columns.
+- **"Disable alignment-sampling for F2.6"** is just the degenerate fixed-alignment fallback (with a
+  frozen alignment, classical column-index partitions work trivially); not a mode worth building.
+- The **latent-contiguous** cousin of (ii) is **MixDom**; the **latent per-column class** cousin is
+  **F2.5b / CAT**. F2.6 differs only in that the labels are *given*, not sampled.
+- F2.6 pairs with **F2.7** (ModelFinder): F2.6 *runs* a given partition scheme; F2.7 *searches* for
+  the best scheme + per-partition model. Run-time and selection-time halves of one feature.
+
+**Net:** no new partition primitive. The F2.6 CLI parses charsets and dispatches: contiguous-locus
+charsets → the F2.8 collection (separate alignments, shared tree); within-locus annotation charsets
+→ the F2.5b reference-anchored substitution override.
