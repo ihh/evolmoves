@@ -23,6 +23,7 @@ import {
     BUILTIN_MOVE_TYPES,
     TOPOLOGY_MOVES,
 } from '../mcmc-runner';
+import { validateTermOpModeCompatibility, EffectClass } from '../priors';
 
 describe('Mode-2 / fixed-topology move-compatibility classification', () => {
     test('the two fixed gaps: tkfdpTopology is a topology move; all branch-length moves are classified', () => {
@@ -79,6 +80,48 @@ describe('TOPOLOGY_MOVES (RF-jump attribution) is derived, not a stale hand-list
         for (const m of [...MODE1_BRANCH_LENGTH_MOVES, ...ALIGNMENT_MOVES]) {
             expect({ move: m, inTopo: TOPOLOGY_MOVES.has(m) }).toEqual({ move: m, inTopo: false });
         }
+    });
+});
+
+describe('validateTermOpModeCompatibility — term-op effectClass gate (the neural-kernel/plugin gate)', () => {
+    const op = (name: string, effectClass: EffectClass[] | undefined, preserves: string[] = []) =>
+        ({ name, effectClass, constraints: { preserves: preserves as never } });
+
+    test('undeclared effectClass ⇒ never checked (existing param/ordering/partition ops are no-ops)', () => {
+        expect(() => validateTermOpModeCompatibility(
+            { mode2: true, fixedTopology: true }, [op('legacyParam', undefined)],
+        )).not.toThrow();
+    });
+
+    test('param/ordering/partition ops pass in every mode', () => {
+        for (const ec of [['param'], ['ordering'], ['partition']] as EffectClass[][]) {
+            expect(() => validateTermOpModeCompatibility({ mode2: true, fixedTopology: true }, [op('x', ec)])).not.toThrow();
+        }
+    });
+
+    test('Mode-2 rejects a topology/branchLength op unless it preserves derivedBranchLengths', () => {
+        expect(() => validateTermOpModeCompatibility({ mode2: true, fixedTopology: false }, [op('neuralTopo', ['topology'])]))
+            .toThrow(/Mode-2 time-tree state/);
+        expect(() => validateTermOpModeCompatibility({ mode2: true, fixedTopology: false }, [op('blWriter', ['branchLength'])]))
+            .toThrow(/derives them/);
+        // a Mode-2-NATIVE mover declares it preserves the derived-length state ⇒ allowed
+        expect(() => validateTermOpModeCompatibility(
+            { mode2: true, fixedTopology: false }, [op('timeValidNative', ['topology'], ['derivedBranchLengths'])],
+        )).not.toThrow();
+    });
+
+    test('fixed-topology rejects a topology op unless it preserves fixedTopology', () => {
+        expect(() => validateTermOpModeCompatibility({ mode2: false, fixedTopology: true }, [op('topo', ['topology'])]))
+            .toThrow(/fixed-topology is active/);
+        expect(() => validateTermOpModeCompatibility(
+            { mode2: false, fixedTopology: true }, [op('ok', ['topology'], ['fixedTopology'])],
+        )).not.toThrow();
+    });
+
+    test('Mode-1, no fixed-topology ⇒ anything passes', () => {
+        expect(() => validateTermOpModeCompatibility(
+            { mode2: false, fixedTopology: false }, [op('anything', ['topology', 'branchLength'])],
+        )).not.toThrow();
     });
 });
 
