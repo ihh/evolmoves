@@ -12,6 +12,96 @@ _Reference: `~/tkf-dp/psb-paper/supplement.tex` §"Dynamic latent-field variant"
 
 ---
 
+## ⚠ RECONCILIATION UPDATE — 2026-06-29 (synced with `~/tkf-dp` dynfield, landed 2026-06-28)
+
+`~/tkf-dp` shipped the full dynamic-latent-field implementation in a 20-commit burst on
+2026-06-28 (`src/tkfdp/coupling/dynfield/`, `docs/dynfield_{math,design,class_chain,runbook}.md`,
+`experiments/train_dynfield.py`, a `tests/dynfield/` suite).  Two of those commits **corrected the
+model form AFTER this plan was written**, so the plan's *architecture* (three layers A/C reusable, B
+new) and its *exactness conclusion* survive, but its *core emission math* (§1) and several *open
+questions* (§6) are now STALE.  **Treat THIS section as authoritative where it conflicts with
+§1 / §3-B / §6 below.**
+
+### What changed (reference commits)
+- `7bab9e9` — switched from "Interp 1 (mixture)" to **Interp 2 (no-self-jump CTMC)**: only real
+  `θ→θ′` (θ≠θ′) transitions are jumps; self-jumps are NOT events ⇒ the per-half-edge no-jump
+  probability is **state-dependent**, `β(θ_P)=exp(−ρ_chain·(1−ρ_{θ_P})·t/2)`.
+- `1989c81` — **the cap-2 cherry joint needs a 4-case (jump/no-jump) decomposition, NOT the
+  "leaf-at-stationary" simplification** this plan described.  The no-jump CTMC correlation between
+  the two cherry leaves (through their shared unobserved parent) is the *dominant* part of the joint
+  at typical Pfam branch lengths (`p_nj²≈0.45` at t=0.4) — discarding it (Form-0) is wrong.
+- `bc8fd72` — a learned **global scalar field rate `ρ_chain`** (Gamma(1.5,5) prior + MH on `log`).
+- `62a2354` — "drop ELBO language; shared field DP": the variant is **EXACT, not variational**, and
+  the field DP is **one global DP** shared across all clusters/families.
+
+### Corrected core emission (replaces §1's "instant re-equilibration ⇒ `CLV=∏clv`")
+Per parent field `θ_P`, the cap-2 cherry joint is the 4-case sum (then averaged over `ρ_{θ_P}`):
+```
+P((Xi,Xj),(Yi,Yj) | ci,cj,t,θ_P) =
+    β(θ_P)²          · Σ^(ci,θ_P)(Xi,Yi;t)·Σ^(cj,θ_P)(Xj,Yj;t)              [no-jump , no-jump]
+  + β(θ_P)(1−β(θ_P)) · π^(ci,θ_P)(Xi)π^(cj,θ_P)(Xj)·J'^(ci,cj,θ_P)(Yi,Yj)   [no-jump , jump]
+  + (1−β(θ_P))β(θ_P) · J'^(ci,cj,θ_P)(Xi,Xj)·π^(ci,θ_P)(Yi)π^(cj,θ_P)(Yj)   [jump    , no-jump]
+  + (1−β(θ_P))²      · J'^(ci,cj,θ_P)(Xi,Xj)·J'^(ci,cj,θ_P)(Yi,Yj)          [jump    , jump]
+```
+with
+- `α = exp(−ρ_chain·t/2)` (field-marginal half-edge decay),
+- `Σ^(c,θ)(a,b;t) = Σ_p π^(c,θ)(p)·P^(c,θ)(p→a;t/2)·P^(c,θ)(p→b;t/2)` (no-jump cherry kernel),
+- `J^(ci,cj)(a,b) = Σ_θ ρ_θ·π^(ci,θ)(a)·π^(cj,θ)(b)` (field-marginal joint; **marginal-consistent**
+  `Σ_b J(a,b)=π^(ci)_marg(a)` by construction ⇒ **NO Sinkhorn**, unlike cap-2 A1),
+- `J'^(ci,cj,θ_P)(a,b) = w_J(θ_P)·J(a,b) + w_π(θ_P)·π^(ci,θ_P)(a)·π^(cj,θ_P)(b)` (a real jump only
+  PARTIALLY re-equilibrates, retaining `θ_P` mass), `w_J=(1−α)/(1−β(θ_P))`,
+  `w_π=(α−β(θ_P))/(1−β(θ_P))`, `w_J+w_π=1`.
+
+The clean `CLV(v,θ)=∏_s clv_s(v,θ)` field-Felsenstein is recovered only at the limits `ρ_chain→0`
+(per-class GTR, field frozen) and `ρ_chain→∞` (J-tensor product); between them it is the
+dominant-term-discarding error.  **Reductions are taken by `ρ_chain→0`, NOT `L=1`** (at `L=1` with
+rate-1 self-jumps the residue still refreshes ⇒ covarion, not plain GTR).
+
+### The "EXACT, not variational" conclusion SURVIVES — via a new derivation
+Exactness now comes from the 4-case closed form + the **Hierarchical-Felsenstein pruning over the
+lumped field alphabet** (`θ ∈ occupied-atoms ∪ {one tail block}`, exact by strong lumpability of
+F81-on-DP), with per-node CLV factorising over sites *at each field value θ* (inter-leaf correlation
+carried by `Σ` and `J′`) — NOT from "instant re-equilibration ⇒ memoryless".  Cost: field pruning
+`O(edges·L² + edges·L·m·A²)`; the cap-2 cherry emission itself `O(K_c²·L·A⁴)` per unique branch
+length.  "No `k^m`" still holds, but the post-correction cost is "competitive with Potts," not
+strictly cheaper (drop the "crucial cheap-win difference from Potts" headline framing).
+
+### Open questions (§6) — RESOLVED by the reference (only priority remains for Ian)
+- **Q6.1 field selector → F81-on-DP, one GLOBAL DP** (not fixed-`L`; fixed-`L` is only a stepping
+  stone = the `ρ_chain`-and-DP-frozen special case).  Lumping is EXACT (the "tail error" caveat is
+  retracted).
+- **Q6.2 emission → distinct per-(class,field) stationaries `π^(c,θ)`** (the `(K_c,L,A)` tensor;
+  class-indexing is what lets coupled sites anti-correlate), with the 4-case `β`/`J′` **partial**
+  re-equilibration — NOT the binary "resample from `f_s(·|θ′)`" this plan described.
+- **Q6.3 coexistence → ship BOTH** behind one protocol + a `variant∈{pair,field}` registry +
+  checkpoint `meta['coupling_variant']` dispatch; field at `m=2` is a peer (same `(A,A,A,A)` shape,
+  different parameterisation), NOT bit-identical to Potts.  No Sinkhorn for the field variant.
+- **Q6.4 single-family vs pooled → POOLED, full-corpus coordinate ascent (NOT SVI minibatch)**:
+  shared-global `{π^(c,θ), ρ, tsb_betas, α_field, ρ_chain, π_class}` trained on a pooled
+  sufficient-stat tensor; per-family Gibbs scratch `{cluster_id, cls, partner, η}` resampled each
+  outer iter; the θ-trajectory is integrated out (never stored).  **This is the F2.8 (mode-a) regime.**
+- **Q6.5 priority/scope** — still Ian's call (XL item, off the BEAST/RevBayes critical path).
+
+### Increment deltas (§5) — what the reconciliation moves
+- LF-1 (Ewens density), LF-2 (block-id codec), LF-5 (generic sampler), LF-6 (perf) — UNCHANGED.
+- **LF-0 (LaTeX)** — rewrite to the D1–D9 outline: field-CTMC closed form, per-(c,θ) GTR, Interp-2
+  `β`/`α`, `Σ`/`J`/`J′` building blocks, the 4-case central equation, corrected reductions,
+  Hierarchical Felsenstein + strong lumpability, `ρ_chain` prior.
+- **LF-3 (B, `blockLogLik`)** — MAJOR: port `emission.cherry_doublet_4case` (`β`/`J′`/`Σ` + 4
+  einsums, `(0,2,1,3)` transpose), NOT the Form-0 `CLV=∏clv`.  SKIP Sinkhorn.  The equality gate
+  must be **4-case-aware** (a Form-0 brute-force MC has the same bug) — port
+  `tests/dynfield/test_math_precompute.py`.
+- **LF-4 (B, field)** — REORDERED to the production form: F81-on-DP closed-form kernel + exact
+  lumping + the new `ρ_chain` parameter/operator (Gamma+MH).
+- **LF-7 (CLI/term/SBC)** — field slots own `{π_field (K_c,L,A), ρ/tsb_betas, α_field, ρ_chain,
+  π_class}`; generative SBC must simulate **Interp-2** (real-jump-only, partial re-equilibration),
+  not Form-0, or it validates the wrong model.
+
+Direct port references: `~/tkf-dp/src/tkfdp/coupling/dynfield/{emission,dp_field,state,updates}.py`,
+`docs/dynfield_math.md` §3–4, `experiments/train_dynfield.py`, `svi.py`, `partition_K.py`.
+
+---
+
 ## 0. The headline (corrected)
 
 The latent dynamic field is **exact and tractable at any cluster size** — its joint
@@ -31,6 +121,13 @@ pseudo-likelihood" stance.  The `CovariationModel` contract from #232 hosts it u
 ---
 
 ## 1. The model (categorical mediator + Hierarchical Felsenstein)
+
+> ⚠ **SUPERSEDED in part** — the "instant re-equilibration ⇒ residues memoryless ⇒
+> `CLV(v,θ)=∏_s clv_s(v,θ)`" mechanism described below is the **Form-0** abstraction the reference
+> rejected on 2026-06-28.  Read the **Reconciliation Update** at the top of this file for the
+> corrected Interp-2 (no-self-jump CTMC) + 4-case cherry emission.  The categorical-mediator framing
+> and the exactness conclusion still hold; the carry/resample paragraph and the emission/cost claims
+> do not.
 
 **Categorical mediator (Prop, `supplement.tex`).**  Any pair joint `π(x,y)` factors as
 `π(x,y) = Σ_h w_h a_h(x) b_h(y)` with a latent `h` rendering `x ⟂ y | h`.  The minimal `|h|` is the
@@ -196,6 +293,11 @@ so they validate the latent-field variant with minimal new code once C is generi
   field-coupling slots + operators; worker codec; generative SBC §4.4.
 
 ## 6. Open questions for Ian (resolve before LF-0)
+
+> ⚠ **Q6.1–Q6.4 are now ANSWERED by the `~/tkf-dp` reference** (see the Reconciliation Update at the
+> top): F81-on-DP one global DP (Q6.1); per-(class,field) `π^(c,θ)` with partial re-equilibration
+> (Q6.2); ship both variants behind a registry (Q6.3); pooled full-corpus coordinate ascent (Q6.4).
+> **Only Q6.5 (priority/scope) genuinely remains for Ian.**
 
 (The old "which surrogate / is approximation acceptable" questions are GONE — it is exact.)
 1. **Field selector:** fixed-`L` categorical field vs F81-on-DP infinite field (lumpable).  The DP
