@@ -28,14 +28,14 @@
  */
 import {
     runMCMC, MCMCConfig, MCMCResult, buildTargetConfig, bindExtra, nnAttachmentProposal,
-    enumerateAttachmentCandidates, neighboursOf, OrientedCandidate,
+    enumerateAttachmentCandidates, neighboursOf, OrientedCandidate, orientGibbsTarget,
     scoreCarriedEdge, pickProportionalLog, selectionLogQ, AttachmentPoint,
 } from './mcmc-runner';
 import { CollectionState, StateSlot, ChainState, LogTargetTerm, Operator } from './priors';
-import { Real } from './mathutil';
-import { BranchLengthMap, makeBranchKey, degree, Node, GetTreeNodes } from './tree';
+import { Real, logSumExp } from './mathutil';
+import { BranchLengthMap, makeBranchKey, parseBranch, degree, Node, GetTreeNodes } from './tree';
 import { TKF92Params, tkf92ParamsFromState } from './tkf';
-import { makeTargetLogLikelihood, PruneGraftAlign } from './mcmc';
+import { makeTargetLogLikelihood, PruneGraftAlign, pruneGraftAlignForward, PGAForwardBreakdown } from './mcmc';
 import { NoTracebackPathError } from './smide';
 import { mersenneTwisterRNG } from './rng';
 import { History, isValidHistory } from './history';
@@ -108,6 +108,13 @@ export interface SharedTreeOptions {
      *  Hastings-corrected (DB-exact for any β); β≤0.3 is the validated range.
      *  Omitted ⇒ uniform NNI selection (symmetric, selection HR 0). */
     dataGuidedBeta?: number;
+    /** F2.8 Inc 6c (Lever 1): number of OUTER tries for the multiple-try (MTM)
+     *  shared-topology move (default 1 = the single-try move).  K>1 draws one
+     *  shared attachment then K offset tries, selects ∝ exp(Σ_f pga-weight), and
+     *  accepts via the pooled Liu-Liang-Wong ratio — recovering acceptance the
+     *  single-try `∏_f p_f` loses for larger N.  DB-exact (K=1 is bit-identical to
+     *  the single-try; the flux-DB stays balanced at K>1). */
+    topologyMtmK?: number;
 }
 
 // Alignment movers only (NO topology / branch-length movers — they would break
@@ -159,6 +166,7 @@ export async function runSharedTreeMultiFamilyMCMC(
     const topologyMovesPerRound = Math.max(0, Math.floor(options.topologyMovesPerRound ?? 0));
     const topologyLogPrior = options.topologyLogPrior ?? (() => 0);
     const dataGuidedBeta = options.dataGuidedBeta;
+    const topologyMtmK = Math.max(1, Math.floor(options.topologyMtmK ?? 1));
 
     // Split the PARAMETER terms into shared (global) vs per-family by linkage
     // (the tree is shared structurally, independent of this).
@@ -302,10 +310,15 @@ export async function runSharedTreeMultiFamilyMCMC(
         // the SHARED tree, every family realigned, accepted over Σ_f. -----------
         for (let m = 0; m < topologyMovesPerRound; m++) {
             const aRngBase = (config.seed ^ 0x6c6c6c6c ^ ((round * topologyMovesPerRound + m + 1) * SEED_STRIDE)) >>> 0;
-            const res = await proposeSharedTopologyStep(
-                tRng, aRngBase, families, rate, currentGlobal, currentLL, config, target,
-                blLogPrior, topologyLogPrior, config.bandWidth ?? Infinity, config.maxSeqLength ?? Infinity, dataGuidedBeta,
-            );
+            const res = topologyMtmK > 1
+                ? await proposeSharedTopologyMTM(
+                    tRng, aRngBase, families, rate, currentGlobal, currentLL, config, target,
+                    blLogPrior, topologyLogPrior, config.bandWidth ?? Infinity, config.maxSeqLength ?? Infinity, topologyMtmK, dataGuidedBeta,
+                )
+                : await proposeSharedTopologyStep(
+                    tRng, aRngBase, families, rate, currentGlobal, currentLL, config, target,
+                    blLogPrior, topologyLogPrior, config.bandWidth ?? Infinity, config.maxSeqLength ?? Infinity, dataGuidedBeta,
+                );
             tProposed++;
             if (res.accepted) { currentGlobal = res.currentGlobal; currentLL = res.currentLL; tAccepted++; }
         }
@@ -380,35 +393,9 @@ export async function proposeSharedTopologyStep(
     const paramsPerFamily = families.map((fam) => tkf92ParamsFromState(mergedParamExtra(currentGlobal, fam.extra), config.params));
 
     // ---- choose ONE shared reattachment (prune (j,x), regraft target) ----
-    // dataGuidedBeta unset ⇒ uniform NNI (symmetric, selection HR 0); set ⇒ a
-    // shared SPR whose target edge is drawn ∝ exp(Σ_f β·carried-logSub_f), the
-    // pooled tempered surrogate — mirroring the validated single-family
-    // `likelihoodWeightedAttachmentProposal` structure (fixed (j,x), ∝-likelihood
-    // over targets, reverse target = the merged (i,k) edge).
-    let att: AttachmentPoint;
-    let logQfwd = 0;
-    let fwdJX: { jj: Node; xx: Node } | null = null;
-    if (dataGuidedBeta !== undefined) {
-        const internal = [...GetTreeNodes(refHist.tree)].filter((v) => degree(v, refHist.tree) >= 3);
-        if (internal.length === 0) return reject;
-        const jj = internal[Math.floor(tRng() * internal.length)];          // uniform internal node
-        const nbrs = neighboursOf(jj, refHist.tree);
-        if (nbrs.length < 3) return reject;
-        const xx = nbrs[Math.floor(tRng() * nbrs.length)];                  // uniform pruned neighbour
-        const cands = enumerateAttachmentCandidates(refHist.tree, jj, xx, nbrs, false);
-        if (cands.length === 0) return reject;
-        const fwdScores = await pooledCarriedEdgeScores(matHists, paramsPerFamily, dataGuidedBeta, jj, xx, cands);
-        const selIdx = pickProportionalLog(tRng, fwdScores);
-        if (selIdx < 0) return reject;            // no scorable target
-        const c = cands[selIdx];
-        att = { j: jj, x: xx, i: c.i, k: c.k, l: c.l, n: c.n, targetBranch: c.targetBranch };
-        logQfwd = selectionLogQ(fwdScores, selIdx);
-        fwdJX = { jj, xx };
-    } else {
-        const a = await nnAttachmentProposal.sample(tRng, refHist, true);   // uniform NNI, symmetric
-        if (a === null) return reject;
-        att = a;
-    }
+    const drawn = await drawSharedAttachment(tRng, refHist, matHists, paramsPerFamily, dataGuidedBeta);
+    if (drawn === null) return reject;
+    const { att, logQfwd, fwdJX } = drawn;
     const { i, j, x, k, l, n } = att;
 
     const l_ln = bE.get(makeBranchKey(l, n));
@@ -484,6 +471,201 @@ export async function proposeSharedTopologyStep(
         const newGlobal = new Map(currentGlobal);
         newGlobal.set('tree.branchLengths', { kind: 'RealMap', value: newBE } as StateSlot);
         const newLL = await target.familyDataLogLik(newGlobal);              // refresh cache
+        return { accepted: true, currentGlobal: newGlobal, currentLL: newLL, debug };
+    }
+    return { accepted: false, currentGlobal, currentLL, debug };
+}
+
+/**
+ * Draw ONE shared reattachment for the shared-topology move (used by both the
+ * single-try move and the offset-only MTM).  `dataGuidedBeta` unset ⇒ uniform NNI
+ * (symmetric, selection HR 0); set ⇒ a shared SPR whose target edge is drawn
+ * ∝ exp(Σ_f β·carried-logSub_f) — the pooled tempered surrogate, mirroring the
+ * validated single-family `likelihoodWeightedAttachmentProposal` structure (fixed
+ * (j,x), ∝-likelihood over targets).  Returns `null` if no valid attachment. */
+async function drawSharedAttachment(
+    tRng: () => number, refHist: History, matHists: History[], paramsPerFamily: TKF92Params[], dataGuidedBeta?: number,
+): Promise<{ att: AttachmentPoint; logQfwd: Real; fwdJX: { jj: Node; xx: Node } | null } | null> {
+    if (dataGuidedBeta !== undefined) {
+        const internal = [...GetTreeNodes(refHist.tree)].filter((v) => degree(v, refHist.tree) >= 3);
+        if (internal.length === 0) return null;
+        const jj = internal[Math.floor(tRng() * internal.length)];          // uniform internal node
+        const nbrs = neighboursOf(jj, refHist.tree);
+        if (nbrs.length < 3) return null;
+        const xx = nbrs[Math.floor(tRng() * nbrs.length)];                  // uniform pruned neighbour
+        const cands = enumerateAttachmentCandidates(refHist.tree, jj, xx, nbrs, false);
+        if (cands.length === 0) return null;
+        const fwdScores = await pooledCarriedEdgeScores(matHists, paramsPerFamily, dataGuidedBeta, jj, xx, cands);
+        const selIdx = pickProportionalLog(tRng, fwdScores);
+        if (selIdx < 0) return null;
+        const c = cands[selIdx];
+        return { att: { j: jj, x: xx, i: c.i, k: c.k, l: c.l, n: c.n, targetBranch: c.targetBranch }, logQfwd: selectionLogQ(fwdScores, selIdx), fwdJX: { jj, xx } };
+    }
+    const a = await nnAttachmentProposal.sample(tRng, refHist, true);       // uniform NNI, symmetric
+    if (a === null) return null;
+    return { att: a, logQfwd: 0, fwdJX: null };
+}
+
+/** Reverse-RNG separator so a reverse trial's per-family stream never collides
+ *  with a forward try's. */
+const MTM_REV_BASE = 0x5a5a5a5a;
+
+/**
+ * F2.8 Inc 6c (Lever 1) — OUTER-LEVEL Multiple-Try shared-topology move.
+ *
+ * One shared attachment is drawn ONCE (offset-only MTM, à la `reattachMTM`); then
+ * K tries each draw a shared offset `u_t` and realign every family.  Each try's
+ * JOINT weight pools the per-family **pga-law** weights
+ *   `logWfam_fwd = logLHPrime − logProbSplit − logProbSampledPaths`
+ *   `logWfam_home= logLHistory − logProbSplitPrime − logProbSampledPathsPrime`
+ * (so `logWfam_fwd − logWfam_home = pgaLogHR_f` exactly ⇒ K=1 reduces to the
+ * single-try move).  Select `t* ∝ exp(Σ_f logWfam_fwd)`; the reverse reference set
+ * is the selected try's pooled home weight + (K−1) reverse offset tries grafting
+ * `x` onto the merged `(i,k)` edge.  Accept on
+ *   `(logZF − logZR) + logLengthCorrection + dPriorBE + dTopoPrior + selHR`,
+ * the four tail terms counted ONCE (shared coords).  This is `reattachMTM`'s
+ * proven LLW structure lifted to `Σ_f` with the shared terms pulled out once.
+ *
+ * Reductions (both exact-by-construction): K=1 ⇒ `proposeSharedTopologyStep`;
+ * N=1 ⇒ the single-family `reattachMTM`. */
+export async function proposeSharedTopologyMTM(
+    tRng: () => number,
+    aRngBase: number,
+    families: ChainState[],
+    rate: Real[],
+    currentGlobal: Map<string, StateSlot>,
+    currentLL: Real[],
+    config: MCMCConfig,
+    target: GlobalMoveTarget,
+    blLogPrior: (bE: BranchLengthMap) => Real,
+    topologyLogPrior: (h: History) => Real,
+    bandWidth: number,
+    maxProposalSeqLen: number,
+    K: number,
+    dataGuidedBeta?: number,
+): Promise<SharedTopologyStepResult> {
+    const N = families.length;
+    const reject: SharedTopologyStepResult = { accepted: false, currentGlobal, currentLL };
+    if (!(K >= 1)) throw new Error('proposeSharedTopologyMTM: K must be >= 1');
+    const refHist = families[0].history;
+    const bE = currentGlobal.get('tree.branchLengths')!.value as BranchLengthMap;
+    const matHists = families.map((fam, f) => materializeEffectiveLengths(fam.history, bE, rate[f]));
+    const paramsPerFamily = families.map((fam) => tkf92ParamsFromState(mergedParamExtra(currentGlobal, fam.extra), config.params));
+
+    // Shared attachment drawn ONCE (offset-only MTM ⇒ fixed target ⇒ l_ln constant).
+    const drawn = await drawSharedAttachment(tRng, refHist, matHists, paramsPerFamily, dataGuidedBeta);
+    if (drawn === null) return reject;
+    const { att, logQfwd, fwdJX } = drawn;
+    const { i, j, x, k, l, n } = att;
+    const l_ln = bE.get(makeBranchKey(l, n));
+    const l_jx = bE.get(makeBranchKey(j, x));
+    const l_ij = bE.get(makeBranchKey(i, j));
+    const l_jk = bE.get(makeBranchKey(j, k));
+    if (l_ln === undefined || l_jx === undefined || l_ij === undefined || l_jk === undefined) return reject;
+    const logLengthCorrection = Math.log(l_ln) - Math.log(l_ij + l_jk);    // once (fixed attachment)
+
+    // ---- forward K offset tries ----
+    type Try = { proposedHists: History[]; bds: PGAForwardBreakdown[]; logWtry: Real };
+    const tries: (Try | null)[] = [];
+    for (let t = 0; t < K; t++) {
+        const u = tRng();
+        let logWtry = 0; let ok = true;
+        const proposedHists: History[] = new Array(N);
+        const bds: PGAForwardBreakdown[] = new Array(N);
+        for (let f = 0; f < N; f++) {
+            const r = rate[f];
+            const aRng = mersenneTwisterRNG((aRngBase + (t * (N + 1) + (f + 1)) * SEED_STRIDE) >>> 0);
+            const l_lm = u * r * l_ln, l_mx = r * l_jx;
+            let bd: PGAForwardBreakdown;
+            try {
+                bd = await pruneGraftAlignForward(aRng, i, j, x, l, n, matHists[f], l_lm, l_mx, bandWidth, paramsPerFamily[f], maxProposalSeqLen);
+            } catch (e) { if (e instanceof NoTracebackPathError) { ok = false; break; } throw e; }
+            if (!bd.valid || !isValidHistory(bd.h_prime)) { ok = false; break; }
+            const logWfam = bd.logLHPrime - bd.logProbSplit - bd.logProbSampledPaths;
+            if (!Number.isFinite(logWfam)) { ok = false; break; }
+            logWtry += logWfam; proposedHists[f] = bd.h_prime; bds[f] = bd;
+        }
+        if (!ok) { tries.push(null); continue; }
+        // sync invariant: every family's proposed tree byte-identical (re-key guard).
+        const refKeys = [...proposedHists[0].tree].sort((a, b) => a - b);
+        if (proposedHists[0].tree.size !== refHist.tree.size) { tries.push(null); continue; }
+        let synced = true;
+        for (let f = 1; f < N; f++) {
+            const ks = [...proposedHists[f].tree].sort((a, b) => a - b);
+            if (ks.length !== refKeys.length || ks.some((kk, ii) => kk !== refKeys[ii])) { synced = false; break; }
+        }
+        tries.push(synced ? { proposedHists, bds, logWtry } : null);
+    }
+
+    const logWs = tries.map((tr) => (tr ? tr.logWtry : -Infinity));
+    const logZF = logSumExp(logWs);
+    if (!Number.isFinite(logZF)) return reject;
+    // K=1 ⇒ deterministic select (no rng draw) so the move is RNG-identical to the
+    // single-try; K>1 ⇒ cumulative ∝exp pick.
+    const starIdx = K === 1 ? (tries[0] ? 0 : -1) : pickProportionalLog(tRng, logWs);
+    if (starIdx < 0 || !tries[starIdx]) return reject;
+    const S = tries[starIdx]!;
+    const Hp = S.proposedHists;
+    const newBE = Hp[0].branchLength;
+
+    // ---- reverse reference set at the selected joint state ----
+    let logWHome = 0;
+    for (let f = 0; f < N; f++) { const bd = S.bds[f]; logWHome += bd.logLHistory - bd.logProbSplitPrime - bd.logProbSampledPathsPrime; }
+    const refWs: Real[] = [logWHome];
+
+    const ikKey = makeBranchKey(i, k);
+    if (!Hp[0].branchLength.has(ikKey)) return reject;
+    const neighboursR: Node[] = [];
+    for (const bk of Hp[0].tree) { const [a, b] = parseBranch(bk); if (a === j) neighboursR.push(b); else if (b === j) neighboursR.push(a); }
+    const orientedR = orientGibbsTarget(Hp[0].tree, j, x, neighboursR, ikKey);
+    if (orientedR === null) return reject;
+
+    for (let tr = 0; tr < K - 1; tr++) {
+        const uR = tRng();
+        let logWrev = 0; let ok = true;
+        for (let f = 0; f < N; f++) {
+            const aRngR = mersenneTwisterRNG(((aRngBase ^ MTM_REV_BASE) + (tr * (N + 1) + (f + 1)) * SEED_STRIDE) >>> 0);
+            const l_ik_f = Hp[f].branchLength.get(ikKey)!;
+            const l_mx_f = Hp[f].branchLength.get(makeBranchKey(j, x))!;
+            const l_lm = uR * l_ik_f;
+            let bdR: PGAForwardBreakdown;
+            try {
+                bdR = await pruneGraftAlignForward(aRngR, orientedR.i, j, x, orientedR.l, orientedR.n, Hp[f], l_lm, l_mx_f, bandWidth, paramsPerFamily[f], maxProposalSeqLen);
+            } catch (e) { if (e instanceof NoTracebackPathError) { ok = false; break; } throw e; }
+            if (!bdR.valid) { ok = false; break; }
+            const w = bdR.logLHPrime - bdR.logProbSplit - bdR.logProbSampledPaths;
+            if (!Number.isFinite(w)) { ok = false; break; }
+            logWrev += w;
+        }
+        refWs.push(ok ? logWrev : -Infinity);
+    }
+    const logZR = logSumExp(refWs);
+    if (!Number.isFinite(logZR)) return reject;
+
+    // ---- shared-once terms ----
+    const dPriorBE = blLogPrior(newBE) - blLogPrior(bE);
+    const dTopoPrior = topologyLogPrior(Hp[0]) - topologyLogPrior(refHist);
+    let selHR = 0;
+    if (dataGuidedBeta !== undefined && fwdJX !== null) {
+        const m = j;
+        const revCands = enumerateAttachmentCandidates(Hp[0].tree, m, x, neighboursOf(m, Hp[0].tree), false);
+        const revScores = await pooledCarriedEdgeScores(Hp, paramsPerFamily, dataGuidedBeta, m, x, revCands);
+        const revIdx = revCands.findIndex((c) => c.targetBranch === ikKey);
+        if (revIdx < 0) return reject;
+        const logQrev = selectionLogQ(revScores, revIdx);
+        if (!Number.isFinite(logQrev) || !Number.isFinite(logQfwd)) return reject;
+        selHR = logQrev - logQfwd;
+    }
+
+    const logA = (logZF - logZR) + logLengthCorrection + dPriorBE + dTopoPrior + selHR;
+    if (Number.isNaN(logA)) throw new Error('proposeSharedTopologyMTM: NaN logA');
+    const debug = { sumPgaLogHR: logZF - logZR, logLengthCorrection, dPriorBE, dTopoPrior, logAccept: logA, proposedRefHistory: Hp[0], proposedBE: newBE };
+
+    if (Math.log(tRng()) < logA) {
+        for (let f = 0; f < N; f++) families[f].history = Hp[f];
+        const newGlobal = new Map(currentGlobal);
+        newGlobal.set('tree.branchLengths', { kind: 'RealMap', value: newBE } as StateSlot);
+        const newLL = await target.familyDataLogLik(newGlobal);
         return { accepted: true, currentGlobal: newGlobal, currentLL: newLL, debug };
     }
     return { accepted: false, currentGlobal, currentLL, debug };

@@ -1922,7 +1922,7 @@ export function sliceBranchMove(
  *  non-x neighbour, `l` = the target endpoint reachable from `j`.  Returns null
  *  for a branch that cannot be oriented (should not happen for a non-x-side,
  *  non-j-incident branch). */
-function orientGibbsTarget(
+export function orientGibbsTarget(
     tree: Tree, j: Node, x: Node, neighbours: Node[], targetBranch: BranchKey,
 ): { i: Node; k: Node; l: Node; n: Node } | null {
     const [tA, tB] = parseBranch(targetBranch);

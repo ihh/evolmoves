@@ -15,7 +15,7 @@
  * reversibility of the Σ_f composition itself.)
  */
 import {
-    runSharedTreeMultiFamilyMCMC, proposeSharedTopologyStep, makeSharedTreeGlobalTarget,
+    runSharedTreeMultiFamilyMCMC, proposeSharedTopologyStep, proposeSharedTopologyMTM, makeSharedTreeGlobalTarget,
     scaleBranchLengths, RATE_MULTIPLIER_SLOT,
 } from '../multifamily-sharedtree';
 import { globalMetropolisStep } from '../multifamily-mcmc';
@@ -68,7 +68,7 @@ function quartetKey(h: History): string {
     return sa < sb ? `${sa}|${sb}` : `${sb}|${sa}`;     // canonical (smaller side first)
 }
 
-async function runFluxDB(dataGuidedBeta: number | undefined): Promise<{ maxZ: number; pairsChecked: number }> {
+async function runFluxDB(dataGuidedBeta: number | undefined, K = 1): Promise<{ maxZ: number; pairsChecked: number }> {
     const base = dnaParams();
     const h0 = famA();
     const families = [
@@ -91,9 +91,9 @@ async function runFluxDB(dataGuidedBeta: number | undefined): Promise<{ maxZ: nu
     let prev = quartetKey(families[0].history);
 
     for (let s = 0; s < STEPS; s++) {
-        const r = await proposeSharedTopologyStep(
-            tRng, (123457 + s) >>> 0, families, rate, currentGlobal, currentLL, config, target, blLP, () => 0, Infinity, Infinity, dataGuidedBeta,
-        );
+        const r = K > 1
+            ? await proposeSharedTopologyMTM(tRng, (123457 + s) >>> 0, families, rate, currentGlobal, currentLL, config, target, blLP, () => 0, Infinity, Infinity, K, dataGuidedBeta)
+            : await proposeSharedTopologyStep(tRng, (123457 + s) >>> 0, families, rate, currentGlobal, currentLL, config, target, blLP, () => 0, Infinity, Infinity, dataGuidedBeta);
         if (r.accepted) { currentGlobal = r.currentGlobal; currentLL = r.currentLL; }
         const cur = quartetKey(families[0].history);
         if (s >= BURN && cur !== prev) flux.set(`${prev}->${cur}`, (flux.get(`${prev}->${cur}`) ?? 0) + 1);
@@ -141,6 +141,24 @@ describe('shared topology move — flux DB (reversibility)', () => {
         const { maxZ, pairsChecked } = await runFluxDB(0.3);
         // eslint-disable-next-line no-console
         console.log(`data-guided flux DB: ${pairsChecked} pair(s), maxZ=${maxZ.toFixed(2)}`);
+        expect(pairsChecked).toBeGreaterThan(0);
+        expect(maxZ).toBeLessThan(4.0);
+    });
+
+    test('MTM K>1 UNIFORM (lever 1): the reverse reference set keeps the flux balanced', async () => {
+        // K>1 exercises the (K−1)-reverse-trial reference set + the pooled
+        // selection ∝ exp(Σ_f logWfam) — the parts the single-try never hits.
+        const { maxZ, pairsChecked } = await runFluxDB(undefined, 4);
+        // eslint-disable-next-line no-console
+        console.log(`MTM-K4 uniform flux DB: ${pairsChecked} pair(s), maxZ=${maxZ.toFixed(2)}`);
+        expect(pairsChecked).toBeGreaterThan(0);
+        expect(maxZ).toBeLessThan(4.0);
+    });
+
+    test('MTM K>1 DATA-GUIDED (lever 1+2): pooled MTM + pooled selection stays reversible', async () => {
+        const { maxZ, pairsChecked } = await runFluxDB(0.3, 4);
+        // eslint-disable-next-line no-console
+        console.log(`MTM-K4 data-guided flux DB: ${pairsChecked} pair(s), maxZ=${maxZ.toFixed(2)}`);
         expect(pairsChecked).toBeGreaterThan(0);
         expect(maxZ).toBeLessThan(4.0);
     });
