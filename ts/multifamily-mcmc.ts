@@ -188,13 +188,20 @@ export function buildCoupledGlobalTarget(
  * shared-global-parameter moves ({@link globalMetropolisStep}, accepting over
  * `Σ_f ΔLL_f` + the global prior counted once).
  *
- * First cut (mode (a): shared substitution / indel parameters that fold into
- * `TKF92Params`).  Restrictions, each enforced with a throw:
- *  - global operators must be MH (a single-family Gibbs conditional ≠ the pooled
- *    conditional);
- *  - global terms must not register likelihood-factor overrides (a global
- *    override — e.g. a shared coupling — would not be folded by the per-family
- *    block's baked params; that is a later increment). */
+ * Two channels of shared parameter are supported:
+ *  - PARAMS-channel (GTR / indel / +Γ …): folds into `TKF92Params`; baked into
+ *    each per-family block's `config.params` via `tkf92ParamsFromState`.
+ *  - OVERRIDE-channel (Seam 1; MixFrag / MixDom …): a global term registering a
+ *    likelihood-factor override.  The block must score its alignment+tree under
+ *    the SHARED override, so an operator-stripped copy of the override term is
+ *    added to the block's terms and the block's bound extra carries the shared
+ *    override slots (held fixed there; resampled only in the global sweep).  The
+ *    global sweep already evaluates overrides correctly via
+ *    {@link buildCoupledGlobalTarget} (full targetConfig + `mergedExtra`).
+ *
+ * One restriction remains, enforced with a throw: global operators must be MH (a
+ * single-family Gibbs conditional ≠ the pooled conditional — use a
+ * {@link CollectionOperator} for pooled data-informed sharing). */
 async function runCoupledMultiFamilyMCMC(
     families0: ChainState[],
     globalExtra0: Map<string, StateSlot>,
@@ -204,23 +211,26 @@ async function runCoupledMultiFamilyMCMC(
     options: MultiFamilyOptions,
 ): Promise<MultiFamilyResult> {
     for (const t of globalTerms) {
-        if ((t.likelihoodFactorOverrides?.size ?? 0) > 0) {
-            throw new Error(
-                `runMultiFamilyMCMC: global term '${t.name}' registers a likelihood-factor override; ` +
-                `global overrides are not yet supported across families (the per-family block bakes ` +
-                `only TKF92Params). Use a parameter-folding global term (GTR / indel rates) for now.`,
-            );
-        }
         for (const op of t.operators ?? []) {
             if (op.kind === 'gibbs') {
                 throw new Error(
                     `runMultiFamilyMCMC: global Gibbs operator '${t.name}.${op.name}' is not supported ` +
                     `across families (its single-family conditional is not the pooled conditional); ` +
-                    `use MH operators for shared parameters.`,
+                    `use an MH operator, or a collectionOperator for pooled data-informed sharing.`,
                 );
             }
         }
     }
+    // Seam 1: global terms registering a likelihood-factor OVERRIDE (MixFrag /
+    // MixDom …) must stay ACTIVE inside each per-family block so the block scores
+    // its alignment+tree under the SHARED override.  We add operator-stripped
+    // copies to the block (their params are resampled only in the global sweep)
+    // and feed the block a merged extra (shared override slots + family-local
+    // slots).  Param-channel global terms (GTR / indel) stay baked into famParams.
+    const globalOverrideTerms = globalTerms.filter((t) => (t.likelihoodFactorOverrides?.size ?? 0) > 0);
+    const globalOverrideSlots = new Set(globalOverrideTerms.flatMap((t) => t.stateSchema.map((s) => s.slotName)));
+    const blockOverrideTerms: LogTargetTerm[] = globalOverrideTerms.map((t) => ({ ...t, operators: [], collectionOperators: [] }));
+    const blockTerms: LogTargetTerm[] = [...localTerms, ...blockOverrideTerms];
     const globalOps = globalTerms.flatMap((t) => (t.operators ?? []).map((op) => ({ term: t, op })));
     // F2.8 Inc 3b: collection-level operators (pooled data-informed moves across
     // ALL families) — the scalable mover for shared params that lack a single-
@@ -231,8 +241,9 @@ async function runCoupledMultiFamilyMCMC(
         throw new Error('runMultiFamilyMCMC: no global or collection operators to sample the shared parameters.');
     }
 
-    // targetConfig built from ALL terms (so any per-family overrides are present);
-    // global terms add no override (checked above).
+    // targetConfig built from ALL terms (per-family AND global overrides), so the
+    // global sweep's per-family likelihood (buildCoupledGlobalTarget) scores under
+    // every override reading its shared slots from mergedExtra.
     const { targetConfig } = buildTargetConfig(config.priorTerms, config.finalTarget);
 
     // Seed any global slots the caller did not pre-populate, via the global terms.
@@ -284,16 +295,29 @@ async function runCoupledMultiFamilyMCMC(
         const famParams: TKF92Params = tkf92ParamsFromState(currentGlobal, config.params);
         for (let f = 0; f < N; f++) {
             const seed = (config.seed + (round * N + f + 1) * FAMILY_SEED_STRIDE) >>> 0;
+            // Block resume extra: the SHARED override slots (held fixed here) +
+            // the family's local slots.  Param-channel global slots are baked into
+            // famParams, so they are NOT placed here.  No overrides ⇒ this is the
+            // family's local extra by reference (the original path, unchanged).
+            const overrideSlots = new Map<string, StateSlot>();
+            for (const k of globalOverrideSlots) { const v = currentGlobal.get(k); if (v) overrideSlots.set(k, v); }
+            const blockResume = mergedExtra(overrideSlots, families[f].extra);
             const block = await runMCMC(families[f].history, {
                 ...config,
                 params: famParams,
-                priorTerms: localTerms,
+                priorTerms: blockTerms.length > 0 ? blockTerms : undefined,
                 numIterations: blockIters,
-                resumeExtra: families[f].extra.size > 0 ? families[f].extra : undefined,
+                resumeExtra: blockResume.size > 0 ? blockResume : undefined,
                 seed,
                 skipSampledHistoriesStorage: true,
             });
-            families[f] = { history: block.finalHistory, extra: block.finalExtra };
+            // Split the block's finalExtra: the shared override slots are unchanged
+            // (operators stripped); keep only the family's LOCAL slots so the next
+            // round's mergedExtra(currentGlobal, …) stays collision-free.
+            const localExtra = globalOverrideSlots.size > 0
+                ? new Map([...block.finalExtra].filter(([k]) => !globalOverrideSlots.has(k)))
+                : block.finalExtra;
+            families[f] = { history: block.finalHistory, extra: localExtra };
             lastBlocks[f] = block;
         }
         // families changed ⇒ refresh the cached per-family LL under the current global.
