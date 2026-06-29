@@ -255,11 +255,20 @@ async function runCoupledMultiFamilyMCMC(
 
     // The global-sweep pool: single-`ChainState` ops (proposed against globalExtra)
     // AND collection ops (pooled across families).  Both route through the same
-    // Σ_f globalMetropolisStep accept.
-    const globalMovers: Array<{ kind: 'single'; op: Operator } | { kind: 'collection'; op: CollectionOperator }> = [
-        ...globalOps.map(({ op }) => ({ kind: 'single' as const, op })),
-        ...collectionOps.map((op) => ({ kind: 'collection' as const, op })),
+    // Σ_f globalMetropolisStep accept.  Each carries its move WEIGHT.
+    const allMovers: Array<{ kind: 'single'; op: Operator; weight: Real } | { kind: 'collection'; op: CollectionOperator; weight: Real }> = [
+        ...globalOps.map(({ op }) => ({ kind: 'single' as const, op, weight: op.weight ?? 1 })),
+        ...collectionOps.map((op) => ({ kind: 'collection' as const, op, weight: op.weight ?? 1 })),
     ];
+    // Honour the move weights, exactly as the single-chain runner does (which
+    // selects moves ∝ weight): a weight-0 operator (e.g. `--weight-gtr-exch 0`)
+    // is OFF and must NOT be resampled across families, and a heavier operator is
+    // proposed proportionally more often.  Round-robin would do neither.
+    const globalMovers = allMovers.filter((m) => m.weight > 0);
+    if (globalMovers.length === 0) {
+        throw new Error('runMultiFamilyMCMC: every global/collection operator has weight 0 — nothing to sample the shared parameters.');
+    }
+    const totalMoverWeight = globalMovers.reduce((a, m) => a + m.weight, 0);
 
     const rounds = options.rounds ?? 8;
     const blockIters = Math.max(1, Math.floor(config.numIterations / rounds));
@@ -292,7 +301,10 @@ async function runCoupledMultiFamilyMCMC(
 
         // ---- global sweep: resample the shared parameters with families FIXED ----
         for (let m = 0; m < globalMovesPerRound; m++) {
-            const mover = globalMovers[(round * globalMovesPerRound + m) % globalMovers.length];
+            // Weighted pick (∝ move weight), drawn from the global RNG stream.
+            let pick = gRng() * totalMoverWeight, mi = 0;
+            for (; mi < globalMovers.length - 1; mi++) { pick -= globalMovers[mi].weight; if (pick < 0) break; }
+            const mover = globalMovers[mi];
             const opParams: TKF92Params = tkf92ParamsFromState(currentGlobal, config.params);
             // Both kinds yield a proposed GLOBAL extra + logHR; overlay onto the
             // current global so a partial proposal preserves the other slots.

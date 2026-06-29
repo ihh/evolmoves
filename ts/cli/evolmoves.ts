@@ -26,6 +26,7 @@ import { runMCMC, MCMCConfig, buildTargetConfig,
 import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../replica-mcmc';
 import { LogTargetTermSpec, buildTerm } from '../term-codec';
 import { runMultiChainMCMC } from '../multichain-mcmc';
+import { buildMultiFamilyDefault, runMultiFamilyMCMC } from '../multifamily-mcmc';
 import { makeTKFLogLikelihood } from '../mcmc';
 import { GetTreeNodes, parseBranch, BranchKey } from '../tree';
 import {
@@ -406,6 +407,86 @@ interface McmcOptions {
     slideReach: number; slideDecay: number; sliceWidth: number; sliceSteps: number;
     pendantTries: number; pendantRate: number;
     reattachAttach: 'likelihood' | 'uniform'; reattachAttachBeta: number;
+}
+
+/**
+ * F2.8 Inc 5b — multi-family (`--families`) run.  Treats the primary `-i` input
+ * plus each `--families` Stockholm file as a COLLECTION of families that SHARE
+ * the canonical substitution+indel parameters present in the sampling terms (via
+ * `buildMultiFamilyDefault`'s shared-slot linkage + pooled-frequency collection
+ * operator), each sampling its own tree + alignment (`\secref{linkage}`).  The
+ * coupled `runMultiFamilyMCMC` accepts shared-parameter moves over Σ_f ΔLL.
+ *
+ * First cut: single-chain and parameter-folding only — `--replica`, `--time-tree`,
+ * hands-free auto-stop, and the factor-override plugins (cross-family override
+ * sharing is the next increment, Seam 1) are refused loudly rather than silently
+ * mis-run.
+ */
+async function runFamiliesMode(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- raw commander opts, for the presence gates
+    opts: any,
+    config: MCMCConfig,
+    primary: History,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- LogTargetTerm[], kept loose as in the handler
+    priorTerms: any[],
+    params: TKF92Params,
+    ext: ExtendedAlphabet,
+    decodeChar: (c: string) => number,
+    quiet: boolean,
+    outputPath: string | undefined,
+): Promise<void> {
+    // --- Guards: this cut is single-chain, parameter-folding only. ---
+    const refuse = (msg: string): never => { process.stderr.write(`Error: ${msg}\n`); process.exit(1); };
+    if (opts.replica) refuse('--families is single-chain only (not --replica).');
+    if (opts.timeTree) refuse('--families does not support --time-tree (Mode-2 × multi-family coupling is a later increment).');
+    if (opts.auto || opts.targetEss !== undefined) refuse('--families does not support --auto / --target-ess hands-free convergence yet.');
+    const overridePlugin = ['mixdom', 'sampleMixdom', 'sampleTkfdp', 'mixfrag', 'sampleMixfrag', 'sampleCmixture']
+        .find((k) => opts[k]);
+    if (overridePlugin) refuse(
+        `--families does not yet support the factor-override plugin --${overridePlugin.replace(/([A-Z])/g, '-$1').toLowerCase()} ` +
+        '(cross-family override sharing is the next increment, Seam 1); run each family separately for now.');
+
+    // --- Load the extra families (mirror the primary input loading + Mode-1 un-rooting). ---
+    const families: History[] = [primary];
+    for (const famPath of opts.families as string[]) {
+        const content = fs.readFileSync(famPath, 'utf-8');
+        let { history } = parseStockholm(content, ext.alphabet, '-', decodeChar);
+        noteDegenerate(history, ext, quiet);
+        history = suppressDegree2Nodes(history);
+        if (!isValidHistory(history)) process.stderr.write(`Warning: family '${famPath}' failed validation\n`);
+        families.push(history);
+    }
+    if (!quiet) process.stderr.write(`Multi-family: ${families.length} families (1 primary + ${families.length - 1} via --families).\n`);
+
+    // --- Assemble the shared-parameter collection + run. ---
+    const d = buildMultiFamilyDefault(families, priorTerms, params);
+    const sharedSlots = [...d.linkage.scopeBySlot.entries()].filter(([, sc]) => sc === 'global').map(([s]) => s);
+    if (!quiet) process.stderr.write(
+        sharedSlots.length > 0
+            ? `Shared (global) parameters: ${sharedSlots.join(', ')}; each family samples its own tree + alignment.\n`
+            : 'No shared sampling terms — families share the FIXED -m parameters; each samples its own tree + alignment.\n');
+
+    const famConfig: MCMCConfig = { ...config, priorTerms: d.priorTerms.length > 0 ? d.priorTerms : undefined };
+    const result = await runMultiFamilyMCMC(d.collection, famConfig, { linkage: d.linkage });
+
+    // --- Write per-family output (<output>.fam<N>.sto, or concatenated to stdout). ---
+    const base = outputPath ? outputPath.replace(/\.(sto|stk|stockholm)$/i, '') : undefined;
+    for (let f = 0; f < result.families.length; f++) {
+        const stk = historyToStockholm(result.families[f].finalHistory, ext.alphabet);
+        if (base !== undefined) {
+            const p = `${base}.fam${f}.sto`;
+            fs.writeFileSync(p, stk);
+            if (!quiet) process.stderr.write(`Family ${f} written to ${p}\n`);
+        } else {
+            process.stdout.write(stk);
+        }
+    }
+    if (result.globalAcceptance && !quiet) {
+        const { accepted, proposed } = result.globalAcceptance;
+        process.stderr.write(
+            `Shared-parameter moves: ${accepted}/${proposed} accepted ` +
+            `(${proposed > 0 ? (100 * accepted / proposed).toFixed(1) : '0.0'}%).\n`);
+    }
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- commander hands
@@ -1083,6 +1164,18 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 );
             } : undefined,
         };
+
+        // F2.8 Inc 5b: multi-family mode.  Run the primary input PLUS the
+        // --families Stockholm files as a COLLECTION sharing common substitution
+        // + indel parameters, each sampling its OWN tree + alignment
+        // (\secref{linkage}).  Returns its own per-family output; bypasses the
+        // single-history dispatch + reporting below.
+        if (opts.families && opts.families.length > 0) {
+            await runFamiliesMode(opts, config, initialHistory, priorTerms, params, ext, decodeChar, quiet, outputPath);
+            releaseHost();
+            process.exitCode = 0;
+            return;
+        }
 
         // Run.  `runMCMC` may dispatch SMIDE Forward to WGSL on
         // capable hosts (Node + Dawn, or browser) and falls back to
