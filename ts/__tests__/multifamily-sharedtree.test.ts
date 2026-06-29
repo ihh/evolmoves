@@ -15,12 +15,13 @@
  */
 import {
     scaleBranchLengths, materializeEffectiveLengths, makeSharedTreeGlobalTarget,
-    runSharedTreeMultiFamilyMCMC, RATE_MULTIPLIER_SLOT,
+    runSharedTreeMultiFamilyMCMC, proposeSharedTopologyStep, RATE_MULTIPLIER_SLOT,
 } from '../multifamily-sharedtree';
 import { buildTargetConfig } from '../mcmc-runner';
+import { mersenneTwisterRNG } from '../rng';
 import { makeTargetLogLikelihood } from '../mcmc';
 import { emptyExtraState, StateSlot, CollectionState } from '../priors';
-import { parseTreeAndMSA, History } from '../history';
+import { parseTreeAndMSA, History, suppressDegree2Nodes } from '../history';
 import { Alphabet, createDummyAlphabetMapping } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { TKF92Params } from '../tkf';
@@ -127,5 +128,120 @@ describe('runSharedTreeMultiFamilyMCMC — end-to-end + invariants', () => {
             sum += (res.families[1].finalExtra.get(RATE_MULTIPLIER_SLOT)!.value as number[])[0];
         }
         expect(sum / K).toBeGreaterThan(1.0);
+    });
+});
+
+describe('runSharedTreeMultiFamilyMCMC — shared genuine-NNI topology move (Inc 6c, single-try)', () => {
+    const base = dnaParams();
+    // Suppress the degree-2 root ⇒ an unrooted 4-taxon tree (one internal edge,
+    // 2 NNI interchanges) so the shared-topology move has somewhere to go.
+    // BOTH families share this topology; family 0 is the rate reference (r_0=1),
+    // so the shared b_e = family 0's branch lengths.
+    const suppress = (h: History): History => suppressDegree2Nodes(h);
+    // Input groups (a,b)|(c,d), but the DATA prefers (a,c)|(b,d): a≡c, b≡d.
+    const favA = (): History => suppress(mkHist({ a: 'ACGTAC', b: 'TGCATG', c: 'ACGTAC', d: 'TGCATG', e: '******', f: '******', g: '******' }));
+    const favB = (): History => suppress(mkHist({ a: 'ACGTAC', b: 'TGCATG', c: 'ACGTAC', d: 'TGCATG', e: '******', f: '******', g: '******' }));
+    const mkColl = (): CollectionState => {
+        const h0 = favA();
+        return {
+            families: [{ history: h0, extra: emptyExtraState() }, { history: favB(), extra: emptyExtraState() }],
+            globalExtra: new Map<string, StateSlot>([['tree.branchLengths', bEslot(h0.branchLength)]]),
+        };
+    };
+    // bipartition of the {a,b,c,d} leaves implied by the (single) internal edge.
+    const leafGrouping = (h: History): string => {
+        // crude leaf-set-on-each-side-of-the-internal-edge key (the 4-taxon quartet)
+        const names = h.nodeName;
+        const internal = [...h.tree].map((bk) => bk).filter((bk) => {
+            const deg = (node: number) => [...h.tree].filter((b) => { const lo = b & 0x3ffffff, hi = (b - lo) / 0x4000000; return lo === node || hi === node; }).length;
+            const lo = bk & 0x3ffffff, hi = (bk - lo) / 0x4000000;
+            return deg(lo) >= 3 && deg(hi) >= 3;
+        });
+        void names; void internal;
+        // Use the canonical topology key: sorted set of branch keys is enough to
+        // distinguish the 3 quartets for a fixed leaf labelling.
+        return [...h.tree].sort((a, b) => a - b).join(',');
+    };
+
+    test('keeps ONE shared topology across families, valid b_e, r_0=1; the move is proposed', async () => {
+        const coll = mkColl();
+        const res = await runSharedTreeMultiFamilyMCMC(
+            coll,
+            { seed: 5, numIterations: 16, params: base, moveWeights: { alignSubtree: 1 }, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true } as never,
+            { rounds: 8, globalMovesPerRound: 1, topologyMovesPerRound: 2 },
+        );
+        // proposed counts include the topology proposals (8 rounds × 2).
+        expect(res.globalAcceptance!.proposed).toBeGreaterThanOrEqual(8 * 2);
+        // shared-tree invariant: both families have the IDENTICAL branch-key set.
+        const t0 = [...res.families[0].finalHistory.tree].sort((a, b) => a - b);
+        const t1 = [...res.families[1].finalHistory.tree].sort((a, b) => a - b);
+        expect(t1).toEqual(t0);
+        // b_e valid (one positive entry per branch).
+        const bE = res.globalExtra.get('tree.branchLengths')!.value as BranchLengthMap;
+        expect(bE.size).toBe(t0.length);
+        for (const v of bE.values()) expect(v).toBeGreaterThan(0);
+        expect((res.families[0].finalExtra.get(RATE_MULTIPLIER_SLOT)!.value as number[])[0]).toBe(1);
+    });
+
+    test('ONCE-COUNTING: the shared b_e prior + topology prior are counted ONCE (not per family)', async () => {
+        // The load-bearing mode-b property a flux-DB gate is blind to: the SHARED
+        // priors enter the accept ratio as a SINGLE difference, never summed over
+        // families.  We score ONE topology step with N=2 families and recompute the
+        // diffs from scratch, asserting the move used 1× (not 2×).
+        const sumKeys = (h: History): number => [...h.tree].reduce((s, kk) => s + kk, 0);
+        const blLP = (bE: BranchLengthMap): number => { let s = 0; for (const v of bE.values()) s += -v; return s; };
+        const topoLP = (h: History): number => sumKeys(h);  // per-quartet-distinct (branch-key set changes under NNI)
+        const h0 = favA();
+        const families = [
+            { history: h0, extra: new Map<string, StateSlot>([[RATE_MULTIPLIER_SLOT, { kind: 'RealArray', value: [1] }]]) },
+            { history: favB(), extra: new Map<string, StateSlot>([[RATE_MULTIPLIER_SLOT, { kind: 'RealArray', value: [1] }]]) },
+        ];
+        const rate = [1, 1];
+        const config = { seed: 1, numIterations: 1, params: base, moveWeights: {} } as never;
+        const { targetConfig } = buildTargetConfig([], undefined);
+        const target = makeSharedTreeGlobalTarget(families, rate, config, [], targetConfig, blLP);
+        const curBE = h0.branchLength;
+        const currentGlobal = new Map<string, StateSlot>([['tree.branchLengths', bEslot(curBE)]]);
+        const currentLL = await target.familyDataLogLik(currentGlobal);
+
+        // Try a few RNG seeds until a step actually scores a move (att != null).
+        let scored = 0;
+        for (let s = 0; s < 12 && scored < 3; s++) {
+            const tRng = mersenneTwisterRNG(1000 + s);
+            const res = await proposeSharedTopologyStep(
+                tRng, (5000 + s) >>> 0,
+                // fresh copies so the in-place accept of one trial doesn't leak into the next
+                families.map((f) => ({ history: f.history, extra: new Map(f.extra) })),
+                [...rate], currentGlobal, [...currentLL], config, target, blLP, topoLP, Infinity, Infinity,
+            );
+            if (!res.debug) continue;
+            scored++;
+            const { dTopoPrior, dPriorBE, proposedRefHistory, proposedBE } = res.debug;
+            // recomputed SINGLE differences:
+            const expTopo = topoLP(proposedRefHistory) - topoLP(h0);
+            const expBE = blLP(proposedBE) - blLP(curBE);
+            expect(dTopoPrior).toBeCloseTo(expTopo, 9);            // counted ONCE
+            expect(dPriorBE).toBeCloseTo(expBE, 9);                // counted ONCE
+            // and NOT 2× (the per-family-summed bug) — guard against a false pass when the diff is ~0:
+            if (Math.abs(expTopo) > 1e-6) expect(Math.abs(dTopoPrior - 2 * expTopo)).toBeGreaterThan(1e-6);
+        }
+        expect(scored).toBeGreaterThan(0);
+    });
+
+    test('DIRECTIONAL: the move migrates the shared topology toward the data-favoured quartet', async () => {
+        // The input groups (a,b)|(c,d) but a≡c, b≡d ⇒ the data favour a different
+        // quartet.  Over enough topology moves the shared tree should leave the
+        // (unfavoured) input quartet for at least some seeds.
+        const inputKey = leafGrouping(favA());
+        let changed = 0; const K = 6;
+        for (let s = 0; s < K; s++) {
+            const res = await runSharedTreeMultiFamilyMCMC(
+                mkColl(),
+                { seed: 200 + s * 17, numIterations: 30, params: base, moveWeights: { alignSubtree: 1 }, bandWidth: Infinity, thinning: 1, burnIn: 0, skipSampledHistoriesStorage: true } as never,
+                { rounds: 15, globalMovesPerRound: 0, topologyMovesPerRound: 3 },
+            );
+            if (leafGrouping(res.families[0].finalHistory) !== inputKey) changed++;
+        }
+        expect(changed).toBeGreaterThan(0); // the topology moved away from the unfavoured input in ≥1 seed
     });
 });
