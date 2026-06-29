@@ -252,7 +252,7 @@ async function runCoupledMultiFamilyMCMC(
                 for (const [k, v] of proposed.extra) candidate.set(k, v);
                 proposal = { proposed: candidate, logHR };
             } else {
-                const p = mover.op.proposeCollection(families, currentGlobal, gRng, opParams);
+                const p = await mover.op.proposeCollection(families, currentGlobal, gRng, opParams);
                 if (p === null) { proposal = null; } else {
                     const candidate = new Map(currentGlobal);
                     for (const [k, v] of p.proposed) candidate.set(k, v);
