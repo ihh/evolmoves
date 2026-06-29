@@ -102,6 +102,57 @@ export function chainStateFromHistory(history: History): ChainState {
     return { history, extra: emptyExtraState() };
 }
 
+/**
+ * F2.8 hierarchical linkage (`\secref{linkage}`): a COLLECTION of histories
+ * fitted jointly under one model, with parameters split into a shared `global`
+ * block and per-family `local` blocks (the linkage specification).
+ *
+ * - `families[f]` is the ordinary single-family `ChainState` (its `extra` holds
+ *   that family's `'perFamily'`-scoped slots — tree branch lengths, alignment
+ *   ordering, per-locus rates, …).
+ * - `globalExtra` holds the `'global'`-scoped slots, shared by every family and
+ *   read by every per-family target (one copy, so a shared prior is counted
+ *   once — cf. `\eqref{linkage-target}`).
+ *
+ * A single-family run (`families.length === 1`, empty `globalExtra`) is just the
+ * ordinary `ChainState` path: `mergedExtra(globalExtra, families[0].extra)`
+ * returns `families[0].extra` unchanged (see below), so behaviour is identical
+ * to today. */
+export interface CollectionState {
+    families: ChainState[];
+    globalExtra: Map<string, StateSlot>;
+}
+
+/**
+ * The extra map a per-family target sees: the family's own slots overlaid on the
+ * shared global slots.  A well-formed linkage spec assigns each slot to exactly
+ * one scope (global XOR per-family), so the two key sets are disjoint; a
+ * collision is a configuration error and throws (loud, per the runner's
+ * error-handling convention).
+ *
+ * **Fast path / N=1 bit-identicality:** when there are no global slots this
+ * returns the family extra *by reference*, exactly the map the single-`History`
+ * runner already passes around — so a 1-family collection is byte-for-byte the
+ * present behaviour.  Extra maps are read-only on the eval path (mutations flow
+ * through `proposedExtra`), so the aliasing is safe. */
+export function mergedExtra(
+    globalExtra: Map<string, StateSlot>,
+    familyExtra: Map<string, StateSlot>,
+): Map<string, StateSlot> {
+    if (globalExtra.size === 0) return familyExtra;
+    const merged = new Map(globalExtra);
+    for (const [k, v] of familyExtra) {
+        if (merged.has(k)) {
+            throw new Error(
+                `mergedExtra: slot '${k}' is declared in BOTH globalExtra and a family extra; ` +
+                `a linkage spec must assign each slot to exactly one scope (global XOR per-family).`,
+            );
+        }
+        merged.set(k, v);
+    }
+    return merged;
+}
+
 // ============================================================================
 // Codec registry for state slots
 // ============================================================================
@@ -341,8 +392,17 @@ export interface LogTargetTerm {
     name: string;
 
     /** Slots this term reads or writes.  Empty if the term only reads
-     *  `state.history`. */
-    stateSchema: { slotName: string; kind: string }[];
+     *  `state.history`.
+     *
+     *  `scope` (F2.8 hierarchical linkage, `\secref{linkage}`): in a
+     *  multi-family collection a `'global'` slot lives once in the shared
+     *  `globalExtra` and is read by every family's per-family target; a
+     *  `'perFamily'` slot lives in each family's own extra.  **Default
+     *  (`undefined`) is treated as `'perFamily'`**, so single-family runs and
+     *  every existing term are unaffected (a plugin must opt *in* to `'global'`
+     *  to be pooled across families).  Ignored entirely outside a multi-family
+     *  run (the ordinary single-`History` runner has one flat extra). */
+    stateSchema: { slotName: string; kind: string; scope?: 'global' | 'perFamily' }[];
 
     /** Pure: ChainState → log density.  Must be deterministic.
      *  Returns the term's TOTAL contribution; when {@link
