@@ -21,6 +21,7 @@ import {
     MODE2_NATIVE_TOPOLOGY_MOVES,
     ALIGNMENT_MOVES,
     BUILTIN_MOVE_TYPES,
+    TOPOLOGY_MOVES,
 } from '../mcmc-runner';
 
 describe('Mode-2 / fixed-topology move-compatibility classification', () => {
@@ -65,6 +66,19 @@ describe('Mode-2 / fixed-topology move-compatibility classification', () => {
         // ...and nothing classified is a phantom (every classified name is a real builtin).
         const builtinSet = new Set<string>(BUILTIN_MOVE_TYPES);
         expect([...classified].filter(m => !builtinSet.has(m))).toEqual([]);
+    });
+});
+
+describe('TOPOLOGY_MOVES (RF-jump attribution) is derived, not a stale hand-list', () => {
+    test('= MODE1_TOPOLOGY_MOVES ∪ MODE2_NATIVE_TOPOLOGY_MOVES, and now includes tkfdpTopology', () => {
+        const expected = new Set<string>([...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES]);
+        expect([...TOPOLOGY_MOVES].sort()).toEqual([...expected].sort());
+        // the move the old hand-maintained literal had silently omitted:
+        expect(TOPOLOGY_MOVES.has('tkfdpTopology')).toBe(true);
+        // never attributes RF-jumps to branch-length-only or alignment moves:
+        for (const m of [...MODE1_BRANCH_LENGTH_MOVES, ...ALIGNMENT_MOVES]) {
+            expect({ move: m, inTopo: TOPOLOGY_MOVES.has(m) }).toEqual({ move: m, inTopo: false });
+        }
     });
 });
 
