@@ -488,6 +488,25 @@ async function executeMcmcRun(opts: any): Promise<void> {
             if (wTkfdpTopo > 0) moveWeights.tkfdpTopology = wTkfdpTopo;
         }
 
+        if (opts.mixdom) {
+            // MixDom v1 is FIXED-TOPOLOGY.  The within-gap ordering ψ ('indel.ordering')
+            // is keyed by BRANCH, so a topology move that creates a new branch leaves ψ
+            // without a path for it during the move's transient forward eval (the
+            // mixdomColumnOrder composer throws).  The ALIGNMENT is still co-sampled —
+            // alignSubtree/alignBranch/alignNode route through the decoupled-realign +
+            // reconcileOrdering machinery (DB-validated by the joint-(H,ψ) gate) — and so
+            // are branch lengths (treeScale/branchSlide/sliceBranch change lengths, not the
+            // branch SET, so ψ stays valid).  Topology co-sampling under MixDom (reconciling
+            // ψ across new/removed branches, then DB-validating the joint (H,ψ,topology)) is
+            // a clearly-scoped follow-up — mirroring TKF-DP's fixed-alignment→topology path.
+            const mixdomTopoMoves = ['pruneGraftAlign', 'pruneGraft', 'nniAlign', 'nni', 'slideNode', 'slideNodeAlign', 'reattachMtm', 'timeValidSlideMtm', 'timeValidSlide'] as const;
+            const requested = mixdomTopoMoves.filter((k) => (moveWeights[k] ?? 0) > 0);
+            for (const key of mixdomTopoMoves) moveWeights[key] = 0;
+            if (requested.length > 0 && !quiet) {
+                process.stderr.write(`Note: --mixdom is fixed-topology in v1; disabling topology move(s) ${requested.join(', ')} (set weight 0). The alignment + within-gap ordering ψ are still co-sampled.\n`);
+            }
+        }
+
         const expansionProb = cfg.expansionProb;
         const bandWidth = cfg.bandWidth;
         const scaleBound = cfg.scaleBound;
@@ -744,6 +763,33 @@ async function executeMcmcRun(opts: any): Promise<void> {
             };
             pushTerm({ type: 'cMixtureBlockGibbs', opts: cmixOpts });
             if (!quiet) process.stderr.write(`Registered C-mixture substitution sampling (Holmes-Rubin block-Gibbs \\secref{subparamgibbsmix}; ${params.sub.getNumClasses()} classes seeded from model, weights weight ${opts.weightCmixtureWeights}, profiles weight ${opts.weightCmixtureProfiles}, exch weight ${exchW}${exchW > 0 ? '' : ' (exch fixed)'}${opts.cmixtureNormalize !== false ? ', unit-rate normalized' : ', UN-normalized (--no-cmixture-normalize)'}).\n`);
+        }
+        if (opts.mixdom) {
+            // MixDom generalised Phylo-HMM (\secref{mixdom}): the term owns BOTH
+            // likelihood factors (substitution-felsenstein AND indel-pairhmm) — the
+            // alignment is partitioned into contiguous DOMAIN segments, each under its
+            // own TKF92 indel + substitution profile, marginalised over per-column
+            // domain assignments by the O(L²) Forward over the columns in chain order
+            // (\secref{mixdom-colorder}).  The within-gap insert/delete ordering ψ (which
+            // fixes the domain membership of inserted columns) is co-sampled via the
+            // indel-ordering plugin's resampleOrdering move.  Since it owns both factors
+            // it is mutually exclusive with every other substitution/indel sampler.
+            if (opts.gtr || opts.sampleCmixture || opts.sampleTkfdp || opts.mixfrag || opts.sampleMixfrag) {
+                process.stderr.write('Error: --mixdom owns BOTH likelihood factors, so it is mutually exclusive with --gtr / --sample-cmixture / --sample-tkfdp / --mixfrag / --sample-mixfrag\n');
+                process.exit(1);
+            }
+            const { MIXDOM_D3F1_ALPHABET } = await import('../io/mixdom-d3f1');
+            // The d3f1 per-domain rate matrices are indexed by the PAML residue ORDER
+            // (ARNDCQEGHILKMFPSTWYV); a History residue's integer index — not its
+            // character — drives the substitution lookup, so the model alphabet only
+            // has to agree in ORDER (case is a parsing concern, e.g. lg.json is
+            // lowercase but the same PAML order).
+            if (alphabet.join('').toUpperCase() !== MIXDOM_D3F1_ALPHABET) {
+                process.stderr.write(`Error: --mixdom requires the 20-amino-acid PAML residue order '${MIXDOM_D3F1_ALPHABET}' (the bundled d3f1 model's index order); the loaded -m model alphabet is '${alphabet.join('')}'.\n`);
+                process.exit(1);
+            }
+            pushTerm({ type: 'mixdom', opts: {} });
+            if (!quiet) process.stderr.write(`Registered MixDom generalised Phylo-HMM (\\secref{mixdom}; bundled d3f1 model, owns substitution+indel factors; within-gap ordering ψ co-sampled via resampleOrdering). The -m substitution matrix is OVERRIDDEN by d3f1's per-domain profiles.\n`);
         }
         if (opts.sampleTkfdp) {
             // Cap-2 TKF-DP coevolution (\secref{tkfdp}): the term owns the
