@@ -170,6 +170,130 @@ A new subsection `\seclabel{mixdomtrain}` immediately after `\secref{mixdom-colo
 
 ---
 
+## 11. Verbatim LaTeX for `main.tex` — please approve before I apply it
+
+Proposed new subsection, to be inserted at the **end of the MixDom appendix** (after `\secref{mixdom-colorder}` and the per-branch/forward subsections, before the appendix closes). It reuses the existing MixDom macros (`\ndom`, `\domdist`, `\kappamain`, `\mixdommsa`, `\mixdomtree`, `G(i,j,d)`, `\eqref{eq:mixdom-forward}`, `\eqref{eq:mixdom-partition-sum}`) and cites `\secref{subparamgibbs}`/`\secref{subparamgibbsmix}` (HR block-Gibbs) and `\secref{indelparam}` (TKF92 indel slides).
+
+```latex
+\subsection{Resampling MixDom parameters}
+\seclabel{mixdomtrain}
+
+All MixDom parameters may be resampled with proper priors: the per-domain
+substitution models $(\submat^{(d)})$, the per-domain TKF92 indel rates, and the
+top-level domain process $(\kappamain,\domdist)$.  The data-informed moves reuse a
+single \emph{segmentation forward--backward} to weight the per-domain sufficient
+statistics, then the Holmes--Rubin block-Gibbs conditionals of
+\secref{subparamgibbsmix} (per domain) for substitution, the scalar indel slides of
+\secref{indelparam} (per domain) for indels, and conjugate Dirichlet/Beta moves for
+the top level.  As in \secref{subparamgibbs} every move is data-informed
+Metropolis--Hastings: the proposal uses the segmentation E-step at the current
+state and the reverse density recomputes it at the proposed state, so the moves are
+detailed-balance--exact for the MixDom target.
+
+\paragraph{Segmentation forward--backward.}  The MixDom Forward \eqref{eq:mixdom-forward}
+is the marginal of a semi-Markov (segmental) latent: a partition into contiguous
+domain blocks.  Write the shipped forward as $\bar F(0)=1$,
+$F(l,d)=\kappamain\domdist_d\sum_{k<l}\bar F(k)\,G(k{+}1,l,d)$, $\bar F(l)=\sum_d F(l,d)$,
+and $Z=(1-\kappamain)\bar F(L)$.  Define the (class-independent) backward
+\begin{equation}
+  \bar\beta(L)=1-\kappamain,\qquad
+  \bar\beta(l)=\sum_{m=l+1}^{L}\sum_{e=1}^{\ndom}\kappamain\,\domdist_e\,G(l{+}1,m,e)\,\bar\beta(m),
+  \label{eq:mixdom-backward}
+\end{equation}
+with the consistency check $\bar\beta(0)=Z$.  The posterior that a domain occupies
+exactly columns $k{+}1..l$ with class $d$, the per-column class responsibility, the
+expected number of domains, and the expected per-class domain count are
+\begin{eqnarray}
+  \Pr([k{+}1,l],d\mid\mixdommsa) &=& \bar F(k)\,\kappamain\,\domdist_d\,G(k{+}1,l,d)\,\bar\beta(l)/Z, \nonumber\\
+  \gamma_d(j) &=& \tfrac1Z\sum_{k<j\le l}\bar F(k)\,\kappamain\,\domdist_d\,G(k{+}1,l,d)\,\bar\beta(l),
+    \qquad \textstyle\sum_d\gamma_d(j)=1, \label{eq:mixdom-resp}\\
+  E[D] &=& \tfrac1Z\sum_{l=1}^{L}\bar F(l)\,\bar\beta(l),\qquad
+  E[n^{\mathrm{dom}}_d] = \tfrac1Z\sum_{l=1}^{L}F(l,d)\,\bar\beta(l), \nonumber
+\end{eqnarray}
+with $\sum_d E[n^{\mathrm{dom}}_d]=E[D]$.  All quantities reuse the forward's
+$G$-table; the added cost is the $O(L^2\ndom)$ backward and posterior reductions
+(the $\gamma_d(j)$ table by a difference-array scatter), asymptotically equal to the
+forward.  Unlike the i.i.d.\ site-class responsibility of \secref{subparamgibbsmix}
+(a per-column ratio with the cancellation $\gamma_c/L^{(c)}=w_c/Z_{\mathrm{mix}}$),
+$\gamma_d(j)$ couples the whole alignment through $\bar F,\bar\beta$ and admits no
+such cancellation.
+
+\paragraph{Per-domain substitution.}  Run the endpoint-conditioned recursion of
+\secref{subparamgibbs} under each domain generator $\submat^{(d)}$ and accumulate
+the per-domain statistics, the branch (dwell/transition) terms weighted by
+$\gamma_d(j)/U(j,d)$ (the column-conditional expectation; $U(j,d)$ is the
+Felsenstein column likelihood under $\submat^{(d)}$) and the root occupancy by
+$\gamma_d(j)$:
+\[
+  T^{(d)}_i=\sum_j\frac{\gamma_d(j)}{U(j,d)}\!\sum_{\mathrm{br}}\sum_{a,b}\alpha^{(d)}_a\beta^{(d)}_b I^{ab,(d)}_{ii}(t),
+  \quad
+  N^{(d)}_{ij}=\sum_j\frac{\gamma_d(j)}{U(j,d)}\,\submat^{(d)}_{ij}\!\sum_{\mathrm{br}}\sum_{a,b}\alpha^{(d)}_a\beta^{(d)}_b I^{ab,(d)}_{ij}(t),
+\]
+with $r^{(d)}_x=\sum_j\gamma_d(j)\,(\text{root occupancy})$.  The per-domain
+equilibrium $\eqm^{(d)}$ is resampled from the uniformization-Dirichlet conditional
+of \secref{subparamgibbs} with these statistics; the per-domain exchangeabilities,
+under an independent prior $S^{(d)}_{ij}\sim\mathrm{Gamma}(a_S,b_S)$, have the
+\emph{conjugate} data-informed conditional
+\begin{equation}
+  S^{(d)}_{ij}\mid(N^{(d)},T^{(d)}) \;\sim\;
+  \mathrm{Gamma}\!\big(a_S+N^{(d)}_{ij}+N^{(d)}_{ji},\; b_S+T^{(d)}_i\eqm^{(d)}_j+T^{(d)}_j\eqm^{(d)}_i\big),
+  \label{eq:mixdom-exch}
+\end{equation}
+the prior pseudocounts adding directly to the Holmes--Rubin sufficient statistics
+(the complete-data CTMC likelihood is $\propto S_{ij}^{N_{ij}+N_{ji}}\exp(-S_{ij}(T_i\eqm_j+T_j\eqm_i))$,
+an exact Gamma kernel; MixDom's $\submat^{(d)}=S^{(d)}\eqm^{(d)}$ is RAW, so no
+unit-rate normaliser appears and \eqref{eq:mixdom-exch} is exact at native scale,
+the Gamma also regularising the per-domain rate scale).  Exchangeabilities are
+per-domain, not pooled.
+
+\paragraph{Per-domain indel.}  The per-domain TKF92 rates $(\insrate_d,\delrate_d)$
+are resampled by the three scalar Metropolis slides of \secref{indelparam} --- the
+ratio $\kappa_d=\insrate_d/\delrate_d$, the overall rate, and (where a per-domain
+fragment chain is free) the fragment extension --- one set per domain, under the
+priors below.  The segmentation posterior supplies expected per-domain indel event
+counts (the per-block posterior $\times$ the per-(branch,column) TKF state types
+restricted to class-$d$ blocks) as optional data-informed drift; $(\insrate_d,
+\delrate_d)$ are not conjugate (the TKF $\alpha,\beta,\gamma$ are transcendental),
+so the v1 moves are prior-Metropolis slides as in base TKF92.
+
+\paragraph{Top-level process.}  Under priors $\domdist\sim\mathrm{Dirichlet}(\bm1)$
+and $\kappamain\sim\mathrm{Beta}(a_\kappa,b_\kappa)$, the data-informed conditionals
+are
+\[
+  \domdist\mid\mixdommsa \sim \mathrm{Dirichlet}\!\big(\bm1+E[n^{\mathrm{dom}}_\cdot]\big),
+  \qquad
+  \kappamain\mid\mixdommsa \sim \mathrm{Beta}\!\big(a_\kappa+E[D],\; b_\kappa+1\big),
+\]
+the latter exact per partition from the geometric domain count
+$(1-\kappamain)\kappamain^{B}$ \eqref{eq:mixdom-partition-sum} (one $(1-\kappamain)$
+terminator, $B$ extensions).  The domain count, hence $\kappamain$, is identified by
+substitution heterogeneity (heterogeneous regions are segmented into class-matching
+blocks against the $\kappamain^{B}$ penalty); the $\mathrm{Beta}(a_\kappa,b_\kappa)$
+prior (default $a_\kappa=b_\kappa=2$) regularises the weakly-identified count on
+short alignments and bounds the $\kappamain\to1$ tail (where the expected
+equilibrium domain count $\kappamain/(1-\kappamain)$ diverges).  The top-level rate
+$(\lambda_{\mathrm{main}},\mu_{\mathrm{main}})$ is unidentified under the
+vanishing-top-level-indel limit (the Forward sees only the ratio $\kappamain$) and
+is not exposed as a free parameter.
+
+\paragraph{Priors.}  Collecting the above: per domain $d$,
+\begin{eqnarray*}
+  \eqm^{(d)} &\sim& \mathrm{Dirichlet}(\bm1), \qquad
+  S^{(d)}_{ij} \;\sim\; \mathrm{Gamma}(a_S,b_S)\ \ (a_S=b_S=1), \\
+  \insrate_d &\sim& \mathrm{Exp}(\treehyper),\qquad
+  \insrate_d/\delrate_d \;\sim\; \uniform(0,1),
+\end{eqnarray*}
+and at the top level $\domdist\sim\mathrm{Dirichlet}(\bm1)$,
+$\kappamain\sim\mathrm{Beta}(2,2)$.  (The Gamma exchangeability prior is the natural
+conjugate for the RAW per-domain $\submat^{(d)}$; the GTR $\rho\sim\mathrm{Dirichlet}(\bm1)$
+of \secref{paramprior} differs because GTR normalises $\submat$ to unit rate,
+absorbing the exchangeability scale, whereas MixDom does not.)
+```
+
+(A one-line addition to `\secref{mixfragsample}` will also document the MixFrag `\lambda,\mu` contract — that they are resampled under the TKF92 indel priors of `\secref{indelparam}` when those moves are enabled.)
+
+---
+
 ## 10. Errors caught by the adversarial pass (folded into the above)
 
 For the record (these were in the first-draft derivations and are corrected here):
