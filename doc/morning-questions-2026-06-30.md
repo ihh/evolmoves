@@ -4,6 +4,11 @@ Autonomous work on the queued items: **finish dynfield → phylogeography → an
 sampling → minimal envelopes**.  Everything below is committed and green unless flagged.  The
 **questions** are collected at the end of each section and summarised at the top.
 
+> **UPDATE — you answered the four questions (Q1 approve param-moves + do alignment moves now; Q2
+> approve + additive + build; Q3 approve; Q4 do it asap), and I continued.  What I did after your
+> answers is in the "Session 2 (post-approval)" section at the bottom; the original questions below
+> are now answered/actioned and kept for context.**
+
 ## TL;DR — what needs your input
 
 1. **Dynfield field-parameter moves** — built + validated + benchmarked, shipped DARK (weights
@@ -202,3 +207,81 @@ marginal matches an independent brute-force enumeration (TV<0.01).  No question.
 - `npm test` (full fast suite) — **1401 passed, 169 suites, 0 failures** (after all dynfield
   threading + Lemey + ancestral additions; cap-2 path bit-identical).
 - All new gates are in the fast suite (fast analytic-target DB; no new slow `_stat_`).
+
+---
+
+# Session 2 (post-approval) — what I did after your four answers
+
+Committed in order: the LaTeX edits, then each feature with its validation.  Two of the four
+work-streams are **done + validated + committed**; the other two have their **foundations laid +
+the remaining (large, DB-critical) increment specced** — I prioritised correctness over racing to
+half-finish all four.
+
+## Q1 — dynfield (DONE)
+- **LaTeX applied** (approved): `\secref{tkfdp-dynfield}` "Sampling in the MCMC kernel" paragraph +
+  the `\piclass` macro (commit `d20988f`); builds clean (137pp).  A *separate* proposal
+  (`doc/proposals/dynfield-elbo-class-latex-amendment.md`) covers the deeper, NOT-yet-approved
+  divergence: the section still claims the block likelihood is "exact, no ELBO" while production
+  uses the moment-matching ELBO — that correction + the class-marginalise-vs-sample wording need
+  your approval.
+- **Field-parameter moves enabled by default** (commit `9a4e0b8`/enable): weights flipped 0→1.
+- **Alignment (column-changing) moves — built** (the "do them now" ask): `dynfield-repair.ts`, the
+  latent-field analogue of the cap-2 born-only repair.  A subtlety the design pass first missed:
+  unlike cap-2 (whose singleton `p_smarg` = base TKF92), the dynfield latent-field singleton is
+  covarion-like and ≠ base, so the repair needs a **singleton-difference correction**
+  (`fSub_LF − base`) on top of the coupling correction; and the site-class proposal ratio needs the
+  **destroyed term** (`Σ_destroyed − Σ_born log πClass`), not just `−Σ_born`.  I re-derived the
+  correct `hookLogHR` from the runner's accept decomposition and confirmed it reduces exactly to
+  cap-2's `repairBookkeeping` (`fSub_LF≡base`, no site-classes).  Born columns draw their site-class
+  from the `piClass` prior (proposal cancels the prior).  cap-2 bit-identical; relabel path intact.
+  **DB-validated** by an exact-oracle gate (see Session-2 validation note at the very bottom).
+
+## Q2 — Lemey trait CTMC (DONE)
+- **LaTeX applied** (approved): new `\secref{trait-ctmc}` "Discrete-trait phylogeography" +
+  `refs.bib` Lemey2009 + Müller2017 (commit `d20988f`).  Kept **additive `logProb`** (your call).
+- **BSSVS built + validated** (commit `27312dc`): indicators δ + bit-flip MH + truncated-Poisson /
+  connectivity prior; masking keeps reversibility + unit-rate; bit-flip leaves the analytic
+  indicator prior invariant (exact over the 4 connected D=3 configs).
+- **Remaining increment (specced, not built): CLI wiring** — a `--trait-ctmc`/`--annotation
+  kind=file.tsv` flag + a Stockholm `#=GS` parser + attaching `leafAnnotations` to the loaded
+  History (the `loadLeafAnnotationsTSV` loader + the term factory exist; the wiring is the
+  `pushTerm`/options-spec/`buildTerm` registration + the History-attachment point).  Moderate, not
+  DB-risky.  Build next.
+
+## Q3 — MASCO (FOUNDATION done; ODE term is the next increment)
+- **Tree-prior single-ownership mechanism built** (commit `511743d`): `LogTargetTerm.ownsTreePrior`
+  + `validateTreePriorOwnership` (called from `buildTargetConfig`); `constantCoalescentTerm` now
+  declares it.  **Correction to the roadmap framing:** adding `'tree-prior'` to
+  `KNOWN_LIKELIHOOD_FACTORS` (the roadmap's plan) would be **silently dead** — that registry is
+  consumed only by the likelihood path, while the tree prior is an additive `logProb` term.  The
+  `ownsTreePrior` flag is the correct seam and achieves the same goal (no Yule+MASCO double-count).
+- **Remaining increment (specced, not built): the MASCO term itself** — `ts/timetree/mascot.ts`
+  cloning `constantCoalescentTerm`, with per-deme `mascot.Ne` (length K) + a `mascot.migration` KxK
+  matrix, `providesTimeCalibration` + `ownsTreePrior` true, reading leaf demes from F1.6
+  `leafAnnotations['phylogeography.deme']`.  The likelihood is the MASCOT marginal: per-lineage
+  deme-probability vectors evolved by `expm(w·Mᵀ)` along each interval + a coalescent-rate integral
+  `Σ_k (lineages-in-k choose 2)/Ne_k`, with `Σ_k p_a·p_b/Ne_k` at each coalescence.  DB gate =
+  **single-deme collapse**: K=1 (or migration→0) must equal `constantCoalescentTerm` exactly.  This
+  is the big one (the ODE) — multi-hour + needs its own DB gate; I did the foundation rather than
+  rush the ODE.
+
+## Q4 — F2.10 minimal envelopes (SPECCED, not built)
+The audit (Part 1) is in the original section above.  I did **not** build it this session — it is
+the most DB-symmetry-sensitive of the four (the `local-envelope-alignsubtree-db-broken` ~30× class),
+and I prioritised getting the dynfield repair (also DB-critical) correct + validated first.  The
+implementation spec (from the design pass) is captured for the next increment:
+- **Part 1** (`realignOnlyWhenNecessary` config + the cross-topology-persistent-match predicate):
+  prefer NNI/PG when the affected branch's matches all persist; ship first (no new acceptance math).
+- **Part 2** (`MinimalRealignEnvelope` in `envelope.ts`): pin the persistent matches (the SAME `+1`
+  DP-cell mapping as `MakePairGuide`/`GetPairwiseEnvelopeCoordinates`), widen only the rest; thread
+  the **identical** env object into BOTH the forward `SplitAndAlign` and the reverse density
+  (`mcmc.ts:2322-2328`); deterministic pin set (no rng) so the env-proposal Hastings is 0; empty
+  pin set ⇒ fall back to the banded/full envelope (no zero-width box).  DB gate = the per-state
+  **flux** gate (clone `_stat_db_tkfdp_topology`), default OFF until green.
+
+## Session-2 validation note
+- `npm run typecheck` clean throughout.  cap-2 + dynfield + trait fast suites green after every step.
+- Dynfield column-changing repair: exact-oracle DB driver
+  `ts/experiments/stat-dynfield-column-changing-exact.ts` (field params fixed ⇒ discrete revisitable
+  state; site-class in the joint key).  Single-chain TV results + the correct-vs-broken comparison
+  (the broken = the singleton-diff-omitting form) are in the commit message for the repair.
