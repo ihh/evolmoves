@@ -42,24 +42,40 @@ state** (forbid I).  That per-cell state restriction is the new envelope semanti
 proposal adds.  (It is within the existing envelope *framework* — `\statepathenvelope`
 already restricts states per cell — but is a new constructor.)
 
-**(b′) The forbid-I must be in the envelope INDICATOR, not only the Forward recurrence.**
-A natural optimisation is to keep the pin a pure coordinate band `[a,a+1)` and instead
-suppress just the trailing-`D→I` feed into the pin row inside the Forward recurrence
-(cheaper; preserves the band-compact staircase).  But the reverse-density membership guard
-(`\algoref{alignnodesprob}` / `logAlignNodesProb`, mcmc.ts:682-690) rejects a candidate
-path iff a cell is outside the envelope **indicator** `V(x,y,k)`.  If `V` still admits a
-non-D state at the pinned column (`V(a,b,\ins)=1`) and only the Forward suppresses the
-`D→I`, then an un-pinning reverse path (insertion at the pin) passes the guard and is scored
-with its **bare** path density — which is finite, because `D→I` is a finite-probability
-transition — while the forward sampler can never produce it.  Asymmetric support ⇒ detailed
-balance breaks.  Therefore the pin's "no I" must be reflected in `V` itself (so the guard
-rejects un-pinning reverse paths symmetrically).  **Representation that keeps it cheap:**
-carry the band as `(\xbegin,\xend,\matchpin)` where `\matchpin` is a per-row flag (default
-empty); the flag *both* drives `V` to forbid `\ins` at that row *and* is read by every
-band-compact / accelerated Forward so the fast path survives.  The per-cell state check is
-paid only at flagged rows; `\matchpin` empty ⇒ bit-identical to today.  All tiers derive
-the forbid-I from the SAME flag, so the general `visits` path and the band-compact path
-agree by construction (no four-kernel drift).
+**(b′) The pin is a CONNECTIVITY cut, reported through `visits`-as-reachability — not a
+per-state occupancy rule.**  The envelope indicator already encodes connectivity, not pure
+coordinates: the trailing-delete staircase clause ($x \ge \xend \Rightarrow$ only
+$\statetype(k)=\del$) is a reachability statement.  The minimal envelope extends this: a
+pinned realign makes the band **disconnected** at the pin, and the fix is to read `visits`
+as **"reachable"** and cut the one connection that would un-pin the match.
+
+Concretely, carry the band as $(\xbegin,\xend,\matchpin)$ where $\matchpin$ is a per-row
+flag (default empty).  The flag modulates the **existing** trailing-D staircase mechanism:
+at a pin row, the previous row's extended-D (the staircase beyond its $\xend$, clamped to
+the pin column $a$) does **not** feed an $\ins$ into the pin row.  That cut leaves the pin
+row's $\ins$-cell at $x=a$ with no in-envelope incoming connection, so it is **unreachable**
+and `visits(a,b,\ins)=0` — as a consequence of reachability, not because the envelope
+"forbids the $\ins$ state".  The only reachable entry to $(a,b)$ is the diagonal $\mat$ from
+$(a-1,b-1)$, forcing the pinned match.
+
+This is what makes it DB-safe.  The reverse-density membership guard
+(`\algoref{alignnodesprob}` / `logAlignNodesProb`, mcmc.ts:682-690) rejects a candidate path
+iff it passes through a cell with `visits=0`.  With `visits`=reachability, an un-pinning
+reverse path (insertion at the pin) passes through the unreachable $\ins$-cell ⇒ guard
+returns $-\infty$ ⇒ its density is 0, matching the forward sampler (which can never produce
+it).  Support is symmetric; detailed balance holds.  (Had we instead suppressed the
+$\del\to\ins$ only inside the Forward recurrence while leaving the band admitting $\ins$ at
+$x=a$, the guard would NOT reject the un-pinning path and would score it a finite bare
+density — $\del\to\ins$ is a finite transition — breaking DB.  Routing the cut through
+`visits`-as-reachability avoids that.)
+
+The flag rides the existing fast-path seam (the analytic-delete staircase / `\coordbounds`),
+so the band-compact and GPU Forwards stay fast — they read $\matchpin$ and skip the
+extended-D→$\ins$ feed at flagged rows.  The per-row cost is paid only at flagged rows;
+$\matchpin$ empty ⇒ bit-identical to today.  Both the general `visits` path and the
+band-compact path derive the cut from the SAME flag, so they agree by construction (no
+four-kernel drift), and the envelope never reasons about HMM-state semantics beyond the
+reachability it already encodes.
 
 ---
 
@@ -111,21 +127,24 @@ Quoting the end of the existing "Local envelope" subsubsection it follows:
 > $\alignmentbandedenvelope(\len_x,\len_y,a,K)$ (and to $\fullenvelope$ when additionally
 > $K=\infty$).
 >
-> A pin row admits **only** the match state at the pinned column (plus the trailing-delete
-> $\del$ staircase): because the model admits $\del\to\ins$ transitions, a width-one
-> coordinate band alone would not force the match — the $y$-residue could be inserted at
-> the pinned column after a delete.  Forbidding $\ins$ at the pin cell makes the diagonal
-> $\mat$ entry the only way to consume that $y$-residue, forcing the pinned match.
+> The indicator above is the **reachability** function for a band made disconnected at the
+> pins.  At a pin row $y \in R$ the only reachable entry is the diagonal $\mat$ at the pinned
+> column $\pi(y)$: the $\ins$-cell there is unreachable because the previous row's extended-D
+> staircase (its only in-band incoming, the model admitting $\del\to\ins$) is cut at the pin
+> (§1b′), and the $\del$-entry from the left is outside the width-one band.  So the pinned
+> $y$-residue can only be consumed by matching it.  (A width-one coordinate band alone would
+> NOT force the match, since $\del\to\ins$ would let the $y$-residue be inserted at the
+> pinned column after a delete.)
 >
-> $\minimalrealignenvelope$ is represented as the coordinate band
-> $(\xbegin,\xend)$ augmented with a per-row flag $\matchpin$ (the set of pin rows $R$):
-> the flag drives the indicator above (forbidding $\ins$ at pin rows) AND is read by the
-> band-compact / accelerated Forward recursions so they stay fast.  The per-cell state
-> restriction is therefore confined to the flagged rows; with $R=\emptyset$ the envelope is
-> exactly $\alignmentbandedenvelope$ (or $\fullenvelope$), bit-identical to the unpinned
-> path.  Because the indicator and the band-compact recurrence both derive the forbid-$\ins$
-> from the same $\matchpin$, every Forward tier (general per-cell, band-compact, GPU)
-> agrees on the pinned likelihood by construction.
+> $\minimalrealignenvelope$ is represented as the coordinate band $(\xbegin,\xend)$ augmented
+> with the per-row flag $\matchpin$ (the pin rows $R$).  The flag modulates the existing
+> trailing-D staircase mechanism — at a flagged row the extended-D→$\ins$ feed from the
+> previous row is cut — and that single cut is what both the `visits` reachability indicator
+> and the band-compact recurrence read.  With $R=\emptyset$ the envelope is exactly
+> $\alignmentbandedenvelope$ (or $\fullenvelope$), bit-identical to the unpinned path; the
+> extra work is confined to flagged rows.  Because every Forward tier (general per-cell,
+> band-compact, GPU) derives the cut from the same $\matchpin$, they agree on the pinned
+> likelihood by construction.
 
 ### 2b. `\makeenvelope` (`\alglabel{makeenvelope}`, main.tex:2722) — add the pin path
 
@@ -181,22 +200,23 @@ so it is identical in the forward construction and the reverse density.
 
 ## 4. TypeScript / test / downstream impact
 
-- `ts/envelope.ts`: `minimalRealignBand` (already committed, d46d33c) has the correct
-  *semantics* (its `visits` forbids I at pin rows ⇒ DB-safe) but the wrong *representation*
-  (opaque `visits`, no `coordBounds` ⇒ drops the fast path for the whole matrix).  **Rework
-  to `(xbegin, xend, matchPin)`:** add an optional `matchPin` field to `AlignmentEnvelope`'s
-  `coordBounds` (or a parallel field); the `visits` indicator and the band-compact
-  recurrence both derive forbid-I from it.
+- `ts/envelope.ts`: `minimalRealignBand` (already committed, d46d33c) gives the right
+  reachability at pin rows (its `visits` returns false for I there ⇒ DB-safe) but via an
+  opaque `visits` with no `coordBounds`, dropping the fast path for the whole matrix.
+  **Rework to `(xbegin, xend, matchPin)`:** add `matchPin` (the pin-row set + pinned column)
+  to `AlignmentEnvelope.coordBounds`; `visits` reports reachability (the staircase clause it
+  already has, plus "I unreachable at a matchPin row"), and the band-compact recurrence reads
+  the same `matchPin` to skip the extended-D→I feed at those rows.
 - `ts/history.ts` `MakeEnvelope`: add the pin-list dispatch branch (2b).  `MakePairGuide`:
   emit the persistent pin subset of `α^(mx)` (2c).
-- **Cross-tier consistency (load-bearing):** every Forward tier must honour `matchPin` —
-  TS full-matrix (`SmideForwardMatrix`, via `visits`), TS linear-space
-  (`LinearSpaceBackedForward`), WASM band-compact (`smide_forward_*`), WGSL.  Each reads the
-  SAME `(xbegin, xend, matchPin)` and forbids the I-state at flagged rows; the flag is empty
-  for every connected band, so the no-pin hot path is bit-identical and only a pinned
-  realign pays (and only at flagged rows).  This is the "lower-impact, consistent across
-  every DP implementation" design — one shared representation, the forbid-I derived once per
-  tier from the flag (no four divergent kernels).
+- **Cross-tier consistency (load-bearing):** every Forward tier reads the SAME
+  `(xbegin, xend, matchPin)` and applies the one cut (extended-D→I suppressed at flagged
+  rows) — TS full-matrix (`SmideForwardMatrix`, via `visits`-reachability), TS linear-space
+  (`LinearSpaceBackedForward`), WASM band-compact (`smide_forward_*`), WGSL.  The flag is
+  empty for every connected band ⇒ the no-pin hot path is bit-identical and only a pinned
+  realign pays, only at flagged rows.  The cut is a connectivity modulation of the existing
+  staircase mechanism, derived once per tier from the shared flag — not a new per-state
+  occupancy check duplicated across four kernels.
 - `ts/mcmc.ts`: thread the pin list from `pruneGraftAlignForward` (the `envcoords=null`
   seam, mcmc.ts:2339) identically into `SplitAndAlign` and `logSplitAndAlignProbDecomposed`
   (and `logAlignNodesProb`'s membership guard), gated by a `useMinimalEnvelope` flag,
