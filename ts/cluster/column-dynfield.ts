@@ -15,13 +15,13 @@
  *   - `cluster.alphaZ`    (RealArray): CRP concentration α_z.
  *   - `dynfield.piClass / .piField / .rhoBetas / .rhoChain / .S / .eta` (RealArray): the
  *     latent-field PARAMETERS, seeded from the construction `params` at `sampleInitial` and
- *     resampled by the (opt-in) field-parameter moves (`dynfield-field-moves.ts`).
+ *     resampled by the field-parameter moves (`dynfield-field-moves.ts`, on by default).
  *
  * Sampled: the partition, the per-column site-classes, the field TRAJECTORY (marginalised by the
- * ELBO), and — when their weights are non-zero — the field parameters `piClass` (conjugate
- * Dirichlet-Gibbs), `piField` / `rho` (MH), and `rhoChain` (MH).  The field-parameter moves are
- * OPT-IN (weights default 0; benchmark-then-LaTeX).  Still v1: column-changing-move support (the
- * born-only repair's site-class threading) — the term is fixed-alignment for now.
+ * ELBO), and the field parameters `piClass` (conjugate Dirichlet-Gibbs), `piField` / `rho` (MH),
+ * and `rhoChain` (MH) — the latter on by default since the LaTeX amendment landed
+ * (\secref{tkfdp-dynfield} "Sampling in the MCMC kernel"); set their weights to 0 to hold fixed.
+ * Still v1: column-changing-move support (the born-only repair's site-class threading) — IN PROGRESS.
  */
 import { Real, RandomNumberGenerator } from './../mathutil';
 import { TKF92Params } from '../tkf';
@@ -53,8 +53,9 @@ export interface ColumnDynfieldOpts {
   /** Site-class Gibbs subsample fraction (default 0.01) + weight (default 1). */
   siteClassSubsample?: Real;
   siteClassWeight?: Real;
-  /** Field-PARAMETER move weights (all default 0 — opt-in; benchmark-then-LaTeX, ship dark until
-   *  the field-parameter-move amendment is approved).  See `dynfield-field-moves.ts`. */
+  /** Field-PARAMETER move weights (all default 1 — on; the field-parameter-move LaTeX amendment
+   *  landed, \secref{tkfdp-dynfield} "Sampling in the MCMC kernel").  See `dynfield-field-moves.ts`.
+   *  Set to 0 to hold a parameter fixed. */
   piClassWeight?: Real;       // conjugate Dirichlet-Gibbs on piClass
   piFieldWeight?: Real;       // MH (per-row Dirichlet) on piField
   rhoWeight?: Real;           // MH (logit RW) on the stick-breaking betas (→ rho)
@@ -142,11 +143,11 @@ export function columnDynfieldPrior(base: TKF92Params, params: DynfieldParams, o
       reassignColumnsOperator(base, pairCache, model, { subsampleFraction: opts.reassignSubsample, weight: opts.reassignWeight }),
       siteClassGibbsOperator(getParams, { subsampleFraction: opts.siteClassSubsample ?? 0.01, weight: opts.siteClassWeight }),
       alphaZSliceOperator(alphaZShape, alphaZRate, opts.alphaZSliceWidth ?? 1, alphaZWeight),
-      // Field-parameter moves — OPT-IN (weights default 0; benchmark-then-LaTeX).
-      piClassGibbsOperator({ weight: opts.piClassWeight ?? 0, priors: fieldPriors }),
-      new PiFieldSlideOperator(opts.piFieldKappa ?? 200, opts.piFieldWeight ?? 0),
-      new RhoBetaSlideOperator(opts.rhoBetaSigma ?? 0.3, opts.rhoWeight ?? 0),
-      new RhoChainSlideOperator(opts.rhoChainSigma ?? 0.3, opts.rhoChainWeight ?? 0),
+      // Field-parameter moves — ON by default (LaTeX landed); 0 to hold a parameter fixed.
+      piClassGibbsOperator({ weight: opts.piClassWeight ?? 1, priors: fieldPriors }),
+      new PiFieldSlideOperator(opts.piFieldKappa ?? 200, opts.piFieldWeight ?? 1),
+      new RhoBetaSlideOperator(opts.rhoBetaSigma ?? 0.3, opts.rhoWeight ?? 1),
+      new RhoChainSlideOperator(opts.rhoChainSigma ?? 0.3, opts.rhoChainWeight ?? 1),
     ],
     // v1 = fixed alignment: a history change is a key-preserving relabel (logHR 0).  Column-changing
     // (alignment) moves + the n-ary born-only repair's site-class threading land next.
