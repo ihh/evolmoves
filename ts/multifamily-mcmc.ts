@@ -83,10 +83,18 @@ export function buildMultiFamilyDefault(
     priorTerms: LogTargetTerm[],
     base: TKF92Params,
     familyExtras?: (Map<string, StateSlot> | undefined)[],
+    /** F2.8 Seam-1: additional GLOBAL (shared) slots beyond the canonical TKF92
+     *  parameter slots — the override-plugin parameter slots
+     *  (`mixfrag.mixture`, `mixdom.*`, `cluster.pottsMatrix`) computed by
+     *  {@link import('./multifamily-override-sharing').prepareOverrideSharing}.
+     *  Each must be OWNED by some (already-split) `'global'`-scoped term in
+     *  `priorTerms`. */
+    extraGlobalSlots: string[] = [],
 ): MultiFamilyDefault {
     if (histories.length === 0) throw new Error('buildMultiFamilyDefault: no families');
     const present = new Set(priorTerms.flatMap((t) => t.stateSchema.map((s) => s.slotName)));
-    const globalSlots = Object.keys(TKF92_SLOT_SPECS).filter((s) => present.has(s));
+    const canonicalGlobal = Object.keys(TKF92_SLOT_SPECS).filter((s) => present.has(s));
+    const globalSlots = [...new Set([...canonicalGlobal, ...extraGlobalSlots.filter((s) => present.has(s))])];
     const linkage = linkShared(globalSlots);
     const priorTermsOut = priorTerms.map((t) =>
         t.stateSchema.some((s) => s.slotName === 'gtr.frequencies')

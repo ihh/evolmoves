@@ -506,6 +506,22 @@ export interface LogTargetTerm {
      *  omit for terms without cross-family pooled moves (everything today). */
     collectionOperators?: CollectionOperator[];
 
+    /** F2.8 Seam-1 override-sharing (`ts/multifamily-override-sharing.ts`): for a
+     *  factor-OVERRIDE plugin whose single term mixes GLOBAL parameter slots with a
+     *  PER-FAMILY latent slot (ψ ordering / column partition), this returns the part
+     *  of `logProb` that is the LATENT (per-family) prior — i.e. the prior over the
+     *  latent slot(s), which may also read a per-family parameter slot but MUST NOT
+     *  read any slot that will be shared GLOBALLY (else the once-counted global prior
+     *  would be wrong).  The override-sharing splitter then sets the GLOBAL term's
+     *  prior to `logProb − multiFamilyLatentLogProb` (the parameter prior, counted
+     *  once) and the PER-FAMILY term's prior to `multiFamilyLatentLogProb` (counted
+     *  per family).  Using the term's OWN density code keeps the split exact (no
+     *  re-implementation drift).  Absent ⇒ the splitter treats the latent prior as 0
+     *  (correct when the latent variable is auxiliary with no own prior density — e.g.
+     *  MixDom's ψ, whose target weight is carried entirely by the data likelihood).
+     *  Ignored outside a multi-family override-sharing split. */
+    multiFamilyLatentLogProb?(state: ChainState): Real;
+
     /** Constraints this term requires the tree state to maintain. */
     requiredConstraints: Partial<TreeConstraints>;
 

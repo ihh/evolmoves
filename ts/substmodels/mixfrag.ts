@@ -543,7 +543,10 @@ export function mixfragIndelTarget(opts: MixfragIndelOpts = {}): LogTargetTerm {
 // (this term's `logProb` delta + the likelihood delta).
 // ----------------------------------------------------------------------------
 
-const MIXFRAG_SLOT = 'mixfrag.mixture';
+/** The MixFrag fragtype-mixture parameter slot ([r_1..r_F, w_1..w_F], length 2F).
+ *  F2.8: this is the GLOBAL (shareable) parameter slot — under `--families` it is
+ *  marked `scope:'global'` so the mixture is pooled across families. */
+export const MIXFRAG_SLOT = 'mixfrag.mixture';
 const slotToMixture = (v: Real[]): MixFragMixture => {
   const F = v.length / 2;
   return { exts: v.slice(0, F), weights: v.slice(F) };

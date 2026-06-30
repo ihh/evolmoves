@@ -244,16 +244,22 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
     // LF-5: general n-ary Ewens density (== the cap-2 closed form when every block ≤ 2).
     return crpLogDensity(blockSizesFromSlot(readPartition(state.extra), ctx), readAlphaZ(state.extra));
   };
-  // The NON-coupling part of the term's prior: iid N(0, σ_H²) over the unique Potts
-  // entries + the optional Gamma(α_z) prior.  This is `p(H, α_z)` in the spec and is
-  // NOT tempered (it sits on the 'default' axis).
-  const pottsAlphaZPrior = (state: ChainState): Real => {
+  // The iid N(0, σ_H²) prior over the unique Potts entries — the Potts-H prior `p(H)`,
+  // a pure function of the `cluster.pottsMatrix` slot.  Factored out so the F2.8
+  // override-sharing split (`multiFamilyLatentLogProb` below) can route it to the
+  // GLOBAL term (counted once) and leave the α_z Gamma + CRP partition prior per-family.
+  const pottsHPrior = (state: ChainState): Real => {
     let lp = 0;
     const slot = state.extra.get('cluster.pottsMatrix')?.value as number[] | undefined;
     if (slot) for (const x of slot) lp += normalLogPdf(x, 0, sigmaH);
-    if (alphaZWeight > 0) lp += logGammaPdf(readAlphaZ(state.extra), alphaZShape, alphaZRate);
     return lp;
   };
+  // The optional Gamma(α_z) prior — a function of the (per-family) `cluster.alphaZ` slot.
+  const alphaZGammaPrior = (state: ChainState): Real =>
+    alphaZWeight > 0 ? logGammaPdf(readAlphaZ(state.extra), alphaZShape, alphaZRate) : 0;
+  // The NON-coupling part of the term's prior: `p(H, α_z) = p(H)·p(α_z)`.  NOT tempered
+  // (it sits on the 'default' axis).
+  const pottsAlphaZPrior = (state: ChainState): Real => pottsHPrior(state) + alphaZGammaPrior(state);
 
   return {
     name: 'columnCRPCap2Prior',
@@ -264,6 +270,13 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
     ],
     requiredConstraints: {},
     logProb: (state: ChainState): Real => crpDensity(state) + pottsAlphaZPrior(state),
+    // F2.8 Seam-1 override-sharing: the PER-FAMILY (latent) part of this prior — the
+    // CRP partition density + the α_z Gamma — leaving `pottsHPrior` as the GLOBAL
+    // (shared, counted-once) Potts-H prior `logProb − multiFamilyLatentLogProb`.  α_z
+    // stays per-family because the CRP partition prior depends on it, so a shared α_z
+    // would make the global accept miss the Σ_f CRP-prior change (see DB SAFETY in
+    // multifamily-override-sharing.ts).
+    multiFamilyLatentLogProb: (state: ChainState): Real => crpDensity(state) + alphaZGammaPrior(state),
     // F2.5b DP-7 (F5.5 extension B): T_coup tempers ONLY the data-driven
     // coupling-excess Σ Δ_coup (carried by the `'coupling-excess'` likelihood-factor
     // override, NOT this prior).  The CRP partition prior and the Potts/α_z prior are
