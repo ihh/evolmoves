@@ -26,3 +26,6 @@ doc/typedoc
 **/.DS_Store
 # session scratch — local working notes, never commit (was accidentally tracked in 38d5391)
 doc/grind-progress.md
+# ephemeral debugging scratch under ts/experiments (the _scratch_ prefix = throwaway).
+# Committed diagnostics keep descriptive names (diag-*, analyze-*, etc.) and are tracked.
+ts/experiments/_scratch_*
