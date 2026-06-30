@@ -1334,3 +1334,64 @@ pub fn mixdom_forward_log_z_wasm(
         type_real, type_root, profile_id, log_v, log_kappa, log_1m_kappa,
     )
 }
+
+/// Dynfield moment-matching field-pruning block log-likelihood (LF-6 perf tier;
+/// `\secref{tkfdp-dynfield}`); thin wrapper over [`crate::dynfield::dynfield_mm_kernel`].  The
+/// per-(class,field) matrix exponentials `branch_p` are precomputed host-side (TS mathjs `expm`);
+/// this kernel is pure arithmetic over the flat tables.  All multi-dim inputs are flat row-major (see
+/// `dynfield-kernel.ts:DynfieldKernelInputs` / `crate::dynfield::DynfieldInputs` for layouts).
+/// Returns the block `log P(block)` in nats.
+#[wasm_bindgen]
+#[allow(clippy::too_many_arguments)]
+pub fn dynfield_mm_block_log_lik_wasm(
+    l: usize,
+    a: usize,
+    m: usize,
+    n_nodes: usize,
+    root_node: usize,
+    is_leaf: &[u8],
+    residue: &[i32],
+    child_offsets: &[i32],
+    child_count: &[i32],
+    child_ids: &[i32],
+    child_edge: &[i32],
+    branch_p: &[f64],
+    beta: &[f64],
+    pf_row: &[f64],
+    rho: &[f64],
+    pi_field: &[f64],
+    classes: &[i32],
+) -> f64 {
+    // Shape guards: a malformed call returns NaN rather than panicking across the FFI boundary.
+    if is_leaf.len() != n_nodes
+        || residue.len() != n_nodes * m
+        || child_offsets.len() != n_nodes
+        || child_count.len() != n_nodes
+        || beta.len() == 0
+        || rho.len() != l
+        || classes.len() != m
+        || root_node >= n_nodes
+    {
+        return f64::NAN;
+    }
+    let inp = crate::dynfield::DynfieldInputs {
+        l,
+        a,
+        m,
+        n_nodes,
+        root_node,
+        is_leaf,
+        residue,
+        child_offsets,
+        child_count,
+        child_ids,
+        child_edge,
+        branch_p,
+        beta,
+        pf_row,
+        rho,
+        pi_field,
+        classes,
+    };
+    crate::dynfield::dynfield_mm_kernel(&inp)
+}

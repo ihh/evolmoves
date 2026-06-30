@@ -24,6 +24,7 @@
 //! - TKF92 / Triad transition construction.
 //! - History bookkeeping, MCMC moves, simulator, replica MC³, CLI.
 
+pub mod dynfield;
 pub mod envelope;
 pub mod felsenstein;
 pub mod felsenstein_paired;
