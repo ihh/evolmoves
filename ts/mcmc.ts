@@ -15,6 +15,7 @@ import { BranchExpCache, ColumnLogProb, logHistoryRootPSWM, precomputeFelsenstei
 import { branchExpInner, boundBranchExp, memoParamsHash } from "./cache/felsenstein-cache";
 import { felsensteinMSALogLikelihood, felsensteinMSALogLikelihoodAsync } from "./wasm/felsenstein-wasm";
 import { makeSmideForward, makeSmideForwardAsync } from "./wasm/smide-wasm";
+import { AlignmentAuxiliaryForwardCache } from "./alignment-auxiliary";
 import type { ChainState, StateSlot, Operator, TreeConstraints } from "./priors";
 
 /**
@@ -1322,6 +1323,91 @@ export function makeTargetLogLikelihoodComponents(
       logSub -= logCoup;
     }
     return { logIndel, logSub, logCoup };
+  };
+}
+
+/**
+ * Service B — the **summed-out-MSA** target `P(ancestral_seqs, leaf_seqs, tree)`:
+ * the TKF92 likelihood with the MSA SUMMED OUT (the OPPOSITE marginalization
+ * from the regular Felsenstein model, which sums out the ancestral residues and
+ * keeps the MSA).  For a history with EXPLICIT residues at every node,
+ *
+ *   summedOutMSATarget(h)
+ *     = Σ_branches  logForward(x_parent, x_child, t_branch)
+ *       − Σ_nodes   (deg(n) − 1) · marginalLength(L_n)
+ *
+ * where each branch factor is the pairwise pair-HMM Forward over the two EXPLICIT
+ * residue sequences (= `P(x_parent, x_child | TKF92, t)`, the O(L²) sum over all
+ * alignments of that branch — {@link import('./alignment-auxiliary').tkf92PairForward}),
+ * and the per-node `−(deg−1)·marginalLength` is the SAME single-sequence-marginal
+ * normalization the base explicit-residue history likelihood uses (it divides out
+ * the over-counting of each internal node's own length+composition, which the
+ * joint pair-HMM emits once per incident branch).  Branches are iterated in
+ * CANONICAL `(lo, hi)` orientation, matching {@link makeTargetLogLikelihood} and
+ * {@link import('./alignment-auxiliary').tkf92AlignmentAuxTotal}.
+ *
+ * This is realised as a {@link PluggableFinalTarget}:
+ *   - `indelLogL`        = `− Σ_nodes (deg−1)·marginalLength(L_n)`  (the node
+ *                          normalization; REPLACES the entire base indel block,
+ *                          which would otherwise score the now-summed-out MSA's
+ *                          per-branch gap structure);
+ *   - `substitutionLogL` = `Σ_branches logForward(x_parent, x_child, t)`  (the
+ *                          per-branch pairwise marginal; REPLACES the Felsenstein
+ *                          column sum, which is the wrong marginalization here).
+ * The split between the two hooks is immaterial to the value (their SUM is B);
+ * this assignment keeps the length-normalization with the indel block, as base
+ * does.  Both hooks share ONE per-`params.sub` {@link AlignmentAuxiliaryForwardCache}
+ * (the SAME cache Service A uses), so an alignment-only move that does not touch
+ * residues or branch lengths is a cache HIT and a `params.sub` change rebuilds it.
+ *
+ * The cap-2 caller convention: `makeTargetLogLikelihood` applies `1/T_sub` and
+ * `1/T_indel` OUTSIDE each hook; both halves return UNTEMPERED values, so at the
+ * cold rung (T=1) the result is exactly B(h).
+ */
+export function summedOutMSATarget(): PluggableFinalTarget {
+  // One cache per `params.sub` identity.  The override hooks receive `params`
+  // rebound per iteration; we key the cache on the substitution-matrix hash so a
+  // parameter move (new Q) gets a fresh cache and an alignment/residue-stable
+  // evaluation reuses the per-branch Forwards.
+  const caches = new Map<string, AlignmentAuxiliaryForwardCache>();
+  const cacheFor = (params: TKF92Params): AlignmentAuxiliaryForwardCache => {
+    const key = memoParamsHash(params.sub);
+    let c = caches.get(key);
+    if (c === undefined) { c = new AlignmentAuxiliaryForwardCache(params); caches.set(key, c); }
+    return c;
+  };
+  return {
+    name: 'summed-out-msa',
+    // Indel half: the per-node single-sequence-marginal normalization only.  This
+    // REPLACES the base TKF92 indel block (per-branch logPairAlignGapProb + the
+    // marginal-length terms); under the summed-out target the per-branch gap
+    // structure is folded into the substitution-half Forward, so only the node
+    // correction remains here.  Untempered (1/T_indel applied outside).
+    indelLogL: async (history: History, params: TKF92Params, _extra: Map<string, any>): Promise<Real> => {
+      let v = 0;
+      for (const n of GetTreeNodes(history.tree)) {
+        const deg = degree(n, history.tree);
+        if (deg <= 1) continue;
+        v -= (deg - 1) * tkf92MarginalLengthLogProb(history.seqLen.get(n)!, params.indel, 1);
+      }
+      return v;
+    },
+    // Substitution half: the per-branch pairwise pair-HMM Forward over the two
+    // EXPLICIT residue sequences (P(x_parent, x_child | t), summed over that
+    // branch's alignments).  REPLACES the Felsenstein column sum (the wrong
+    // marginalization for explicit residues).  Untempered (1/T_sub outside).
+    substitutionLogL: async (history: History, params: TKF92Params, _extra: Map<string, any>): Promise<Real> => {
+      const cache = cacheFor(params);
+      let v = 0;
+      for (const branch of history.pairwise.keys()) {
+        const [m, n] = parseBranch(branch);
+        const x = history.seqs.get(m)!;
+        const y = history.seqs.get(n)!;
+        const t = history.branchLength.get(branch)!;
+        v += cache.forward(x, y, t);
+      }
+      return v;
+    },
   };
 }
 
