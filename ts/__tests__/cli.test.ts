@@ -478,6 +478,30 @@ describe('evolmoves CLI', () => {
         expect(stderr).toContain('--sample-dynfield owns the substitution-felsenstein factor');
     }, 90000);
 
+    it('--summed-out-msa assembles the summed-out target + Service-A auxiliary but refuses (needs F2.9 ancestral plugin)', async () => {
+        // Service B (summed-out-MSA) requires the per-node explicit ancestral residues to be a
+        // SAMPLED, resampled-each-iteration latent (the F2.9 ancestral-sequence-sampling plugin),
+        // which is not yet implemented — there is no ancestral MCMC move and the runner does not
+        // drive one.  The CLI wires the assembly (finalTarget = summedOutMSATarget + the Service-A
+        // factor) but refuses to run a chain that would be biased without the ancestral move.
+        const { stderr, status } = runCLI([
+            '-i', STK_FILE, '-m', MODEL_FILE,
+            '-n', '4', '-s', '1', '--summed-out-msa',
+        ], { timeout: 60000 });
+        expect(status).not.toBe(0);
+        expect(stderr).toContain('--summed-out-msa requires the F2.9 ancestral-sequence-sampling plugin');
+        expect(stderr).toContain('NOT YET IMPLEMENTED');
+    }, 90000);
+
+    it('--summed-out-msa is mutually exclusive with the other factor-owning plugins', async () => {
+        const { stderr, status } = runCLI([
+            '-i', STK_FILE, '-m', MODEL_FILE,
+            '-n', '4', '-s', '1', '--summed-out-msa', '--gtr',
+        ], { timeout: 60000 });
+        expect(status).not.toBe(0);
+        expect(stderr).toContain('--summed-out-msa replaces BOTH base likelihood factors');
+    }, 90000);
+
     it('combined --gtr --gamma 4 --invariable runs (no slot conflicts)', async () => {
         const { stderr, status } = runCLI([
             '-i', STK_FILE, '-m', MODEL_FILE,
