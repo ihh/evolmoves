@@ -6,11 +6,13 @@ SPRA/NNIA "realign only the non-persistent span" feature).  No `main.tex` edit w
 staged until approved.
 
 **Process note / mea culpa:** I committed the TS primitive `minimalRealignBand`
-(`ts/envelope.ts`, commit d46d33c) — which introduces the *forbid-I-at-pin* envelope
-semantics — before proposing it here.  That was a spec change committed ahead of the
-proposal; it is **unwired** (no move uses it) and DB-neutral, but the order was wrong.
-On approval I will reconcile the TS to the approved spec; if you'd rather, I'll revert
-d46d33c and re-land after sign-off.
+(`ts/envelope.ts`, commit d46d33c) — which introduced *forbid-I-at-pin* envelope semantics
+(an opaque `visits`) — before proposing it here.  That was a spec change committed ahead of
+the proposal; it is **unwired** (no move uses it) and DB-neutral, but the order was wrong,
+and the design has since improved: the approved direction (§1b′) replaces the per-state
+forbid-I with the coordinate `\reach` (the pin falls out of reachability, no HMM-state
+logic).  On approval I will rework `minimalRealignBand` to the `(start,end,reach)` form;
+if you'd rather, I'll revert d46d33c and re-land clean after sign-off.
 
 ---
 
@@ -37,44 +39,74 @@ admits `D→I` (verified), so even pinning the band to `[a,a+1)` at the match ro
 the previous row's `end` to `a` leaves the bypass `(a-1,b-1) →D→ (a,b-1) →I→ (a,b)`, which
 reaches the pin cell as an **I** state — deleting x-residue `a-1` and inserting y-residue
 `b-1` instead of matching them (empirically: 16 admitted alignments on a fully-pinned 4×4
-diagonal, 15 un-matching).  Forcing the match requires the pin cell to **admit only the M
-state** (forbid I).  That per-cell state restriction is the new envelope semantics this
-proposal adds.  (It is within the existing envelope *framework* — `\statepathenvelope`
-already restricts states per cell — but is a new constructor.)
+diagonal, 15 un-matching).  Forcing the match therefore needs more than a width-one band —
+the pin cell's I-route must not exist.  §1b′ achieves this WITHOUT a per-state rule, by
+bounding the previous row's staircase (`\reach`) so the I-source is unreachable.  (An
+earlier draft forbade the I state at the pin cell directly; the `\reach` form below
+supersedes it — same outcome, but purely coordinate/connectivity.)
 
-**(b′) The pin is a CONNECTIVITY cut, reported through `visits`-as-reachability — not a
-per-state occupancy rule.**  The envelope indicator already encodes connectivity, not pure
-coordinates: the trailing-delete staircase clause ($x \ge \xend \Rightarrow$ only
-$\statetype(k)=\del$) is a reachability statement.  The minimal envelope extends this: a
-pinned realign makes the band **disconnected** at the pin, and the fix is to read `visits`
-as **"reachable"** and cut the one connection that would un-pin the match.
+**(b′) The pin is a CONNECTIVITY cut, reported through `visits`-as-reachability — a THIRD
+band coordinate, NOT a per-HMM-state rule.**  The envelope indicator already encodes
+connectivity, not pure coordinates: the trailing-delete staircase clause
+($x \ge \xend \Rightarrow$ only $\statetype(k)=\del$) is a reachability statement.  A pinned
+realign makes the band **disconnected**; the fix is to read `visits` as **"reachable"** and
+bound the staircase so the connection that would un-pin the match doesn't exist.
 
-Concretely, carry the band as $(\xbegin,\xend,\matchpin)$ where $\matchpin$ is a per-row
-flag (default empty).  The flag modulates the **existing** trailing-D staircase mechanism:
-at a pin row, the previous row's extended-D (the staircase beyond its $\xend$, clamped to
-the pin column $a$) does **not** feed an $\ins$ into the pin row.  That cut leaves the pin
-row's $\ins$-cell at $x=a$ with no in-envelope incoming connection, so it is **unreachable**
-and `visits(a,b,\ins)=0` — as a consequence of reachability, not because the envelope
-"forbids the $\ins$ state".  The only reachable entry to $(a,b)$ is the diagonal $\mat$ from
-$(a-1,b-1)$, forcing the pinned match.
+The band coordinates per row go from $(\start,\xend)$ to $(\start,\xend,\reach)$, with
+$\start \le \xend \le \reach \le \len_x+1$:
+- $\xend$ — one past the last **stored** column (unchanged meaning — exactly today's
+  $\xend$);
+- $\reach$ — one past the last column the trailing-$\del$ staircase extends to (its *reach*,
+  i.e. the last column from which a $\del$ may feed the next row).  Default $\reach=\len_x+1$
+  reproduces today's behaviour (staircase to the end) exactly, so existing envelopes are
+  byte-identical and need no migration.
+
+The reachability indicator is then, per row:
+\[
+\statepathenvelope\text{-style } V(x,y,k) =
+\begin{cases}
+1 & \start(y) \le x < \xend(y) \quad\text{(stored band, any state)}\\
+\delta(\statetype(k)=\del) & \xend(y) \le x < \reach(y) \quad\text{(staircase, D only)}\\
+0 & \text{otherwise}
+\end{cases}
+\]
+
+This subsumes every case: **full envelope** $\xend=\reach=\len_x+1$ (store all, no
+staircase); **connected band (today)** $\reach=\len_x+1$; **disconnected bridge** $\reach=$
+next segment start (the D-run bridges the gap and stops); **pin** — see below.  A Boolean
+"no staircase here" would instead remove *every* staircase feed into a row, severing on a
+gappy guide the legitimate D-run **bridge** to the next segment; $\reach$ caps the staircase
+per row to exactly what is needed.
+
+**Pin forcing falls out of reachability, with no per-state logic.**  A pin at $(a,b)$
+(DP-cell coordinates) sets the pin row to a width-one band $\start(b)=a, \xend(b)=a+1$, and
+on the **feeding** row sets $\xend(b{-}1)=\reach(b{-}1)=a$ (stores up to $a-1$, staircase
+capped at $a$).  Then $(a,b{-}1)$ is `visits`$=0$ for every state, so the pin's $\ins$-cell
+at $(a,b)$ — whose only non-diagonal incoming is the $\ins$ from $(a,b{-}1)$ — is
+**unreachable**, and the only reachable entry to $(a,b)$ is the diagonal $\mat$ from
+$(a-1,b{-}1)$ (still stored, since $\xend(b{-}1)=a$).  Every non-pin entry to row $b$ is
+excluded by the width-one band (off-column $\mat$) or unreachable (the $\ins$ from the cut
+$(a,b{-}1)$), so the match is forced.  Every legitimate route ($b{-}1$'s M into the pin, its
+own end-deletions handled at its $\reach$, every other row's staircase at $\reach=\len_x+1$)
+is untouched.
 
 This is what makes it DB-safe.  The reverse-density membership guard
 (`\algoref{alignnodesprob}` / `logAlignNodesProb`, mcmc.ts:682-690) rejects a candidate path
-iff it passes through a cell with `visits=0`.  With `visits`=reachability, an un-pinning
-reverse path (insertion at the pin) passes through the unreachable $\ins$-cell ⇒ guard
-returns $-\infty$ ⇒ its density is 0, matching the forward sampler (which can never produce
-it).  Support is symmetric; detailed balance holds.  (Had we instead suppressed the
-$\del\to\ins$ only inside the Forward recurrence while leaving the band admitting $\ins$ at
-$x=a$, the guard would NOT reject the un-pinning path and would score it a finite bare
-density — $\del\to\ins$ is a finite transition — breaking DB.  Routing the cut through
-`visits`-as-reachability avoids that.)
+iff it steps through a cell with `visits=0`.  An un-pinning reverse path (insertion at the
+pin) steps through the unreachable $(a,b{-}1)$ ⇒ guard returns $-\infty$ ⇒ density 0,
+matching the forward sampler (which can never produce it).  Support is symmetric; detailed
+balance holds.
 
-The flag rides the existing fast-path seam (the analytic-delete staircase / `\coordbounds`),
-so the band-compact and GPU Forwards stay fast — they read $\matchpin$ and skip the
-extended-D→$\ins$ feed at flagged rows.  The per-row cost is paid only at flagged rows;
-$\matchpin$ empty ⇒ bit-identical to today.  Both the general `visits` path and the
-band-compact path derive the cut from the SAME flag, so they agree by construction (no
-four-kernel drift), and the envelope never reasons about HMM-state semantics beyond the
+**Storage invariant** (efficiency, not correctness): $\xend(j) \le \reach(j{-}1)+1$ — a band
+cell draws incoming only from row $j{-}1$'s reachable columns (out to $\reach(j{-}1)$), so
+storing past $\reach(j{-}1)+1$ is redundant (those cells are row $j$'s own staircase).
+Harmless to exceed, just wasteful.  **Boundary:** the last row keeps $\reach(\len_y)=\len_x+1$
+so trailing end-deletions reach the corner $(\len_x,\len_y)$.
+
+$\reach$ rides the existing fast-path seam (`\coordbounds`): a band-compact Forward reads it
+in one clause (cap the staircase at $\reach$ instead of $\len_x$).  Both the general `visits`
+path and any band-compact path derive the staircase from the SAME triple, so they agree by
+construction, and the envelope never reasons about HMM-state semantics beyond the
 reachability it already encodes.
 
 ---
@@ -105,46 +137,36 @@ Quoting the end of the existing "Local envelope" subsubsection it follows:
 > topology move actually disturbs, while holding the cross-topology-persistent matches
 > fixed.
 >
-> Let $a \in \allpairwise(\len_x,\len_y)$ and let
-> $P = [(p^x_1,p^y_1),\ldots,(p^x_r,p^y_r)] \subseteq a$ be an ordered list of pinned
-> match coordinates, strictly increasing in both axes.  Let $f(y)$ be the piecewise
-> linear curve through $P \cup \{(\len_x,\len_y)\}$ (as in `\alignmentbandedenvelope`,
-> `\secref{alignband}`, but interpolating the pins rather than all of $a$), and let
-> $R = \{ p^y_i + 1 \}$ be the **pin rows** with pinned column $\pi(p^y_i+1) = p^x_i+1$.
-> Then
+> An envelope is given by three per-row coordinates $(\start(y),\xend(y),\reach(y))$ with
+> $\start(y)\le\xend(y)\le\reach(y)\le\len_x+1$, and its **reachability** indicator is
 > \[
-> \minimalrealignenvelope(\len_x,\len_y,a,K,P)(x,y,k) =
+> V(x,y,k) =
 > \begin{cases}
->   \delta(x=\pi(y))\,\delta(\statetype(k)=\mat) \;+\; \delta(x>\pi(y))\,\delta(x\le\len_x)\,\delta(\statetype(k)=\del)
->     & y \in R \\[4pt]
->   \delta(\xbegin(y)\le x<\xend(y)) \;+\; \delta(x\ge\xend(y))\,\delta(x\le\len_x)\,\delta(\statetype(k)=\del)
->     & y \notin R
+>   1 & \start(y) \le x < \xend(y) \quad\text{(stored band, any state)}\\
+>   \delta(\statetype(k)=\del) & \xend(y) \le x < \reach(y) \quad\text{(staircase, $\del$ only)}\\
+>   0 & \text{otherwise.}
 > \end{cases}
 > \]
-> where $\xbegin,\xend$ are the $K$-band of $f$ (`\algoref{alignband}`, lines computing
-> $i,j$), with the connectivity fixes $\xbegin(0)=0$ and, if $\len_y \notin R$,
-> $\xend(\len_y)=\len_x+1$.  When $P=[]$ this reduces exactly to
-> $\alignmentbandedenvelope(\len_x,\len_y,a,K)$ (and to $\fullenvelope$ when additionally
-> $K=\infty$).
+> The pair $(\start,\xend)$ with $\reach\equiv\len_x+1$ recovers `\fullenvelope` /
+> `\alignmentbandedenvelope` / `\envelopefor` exactly (the existing staircase clause is
+> $\reach=\len_x+1$), so this is a strict generalisation.
 >
-> The indicator above is the **reachability** function for a band made disconnected at the
-> pins.  At a pin row $y \in R$ the only reachable entry is the diagonal $\mat$ at the pinned
-> column $\pi(y)$: the $\ins$-cell there is unreachable because the previous row's extended-D
-> staircase (its only in-band incoming, the model admitting $\del\to\ins$) is cut at the pin
-> (§1b′), and the $\del$-entry from the left is outside the width-one band.  So the pinned
-> $y$-residue can only be consumed by matching it.  (A width-one coordinate band alone would
-> NOT force the match, since $\del\to\ins$ would let the $y$-residue be inserted at the
-> pinned column after a delete.)
+> Given a guide $a \in \allpairwise(\len_x,\len_y)$, band width $K$, and an ordered pin list
+> $P = [(p^x_1,p^y_1),\ldots,(p^x_r,p^y_r)] \subseteq a$ (strictly increasing in both axes),
+> $\minimalrealignenvelope(\len_x,\len_y,a,K,P)$ sets, for each pin at DP cell
+> $(a_i,b_i)=(p^x_i+1,p^y_i+1)$: the **pin row** to the width-one band
+> $\start(b_i)=a_i,\ \xend(b_i)=a_i+1$, and the **feeding row** to
+> $\xend(b_i-1)=\reach(b_i-1)=a_i$ (stores to $a_i-1$, staircase capped at $a_i$).  Free rows
+> between pins take the $K$-band of the pin-interpolation curve (as `\alignmentbandedenvelope`,
+> `\secref{alignband}`) with $\reach=\len_x+1$.  Connectivity boundaries: $\start(0)=0$ and
+> $\reach(\len_y)=\len_x+1$.  $P=[]$ reduces exactly to
+> $\alignmentbandedenvelope(\len_x,\len_y,a,K)$ (and $\fullenvelope$ when $K=\infty$).
 >
-> $\minimalrealignenvelope$ is represented as the coordinate band $(\xbegin,\xend)$ augmented
-> with the per-row flag $\matchpin$ (the pin rows $R$).  The flag modulates the existing
-> trailing-D staircase mechanism — at a flagged row the extended-D→$\ins$ feed from the
-> previous row is cut — and that single cut is what both the `visits` reachability indicator
-> and the band-compact recurrence read.  With $R=\emptyset$ the envelope is exactly
-> $\alignmentbandedenvelope$ (or $\fullenvelope$), bit-identical to the unpinned path; the
-> extra work is confined to flagged rows.  Because every Forward tier (general per-cell,
-> band-compact, GPU) derives the cut from the same $\matchpin$, they agree on the pinned
-> likelihood by construction.
+> Pin forcing then follows from reachability with no per-state rule (§1b′): the feeding row's
+> $\reach(b_i-1)=a_i$ makes $(a_i,b_i-1)$ unreachable for every state, so the pin's $\ins$-cell
+> (whose only non-diagonal source is $(a_i,b_i-1)$) is unreachable, and the only entry to
+> $(a_i,b_i)$ is the diagonal $\mat$ from the still-stored $(a_i-1,b_i-1)$.  The storage
+> invariant $\xend(j)\le\reach(j-1)+1$ holds for efficiency.
 
 ### 2b. `\makeenvelope` (`\alglabel{makeenvelope}`, main.tex:2722) — add the pin path
 
@@ -186,9 +208,11 @@ so it is identical in the forward construction and the reverse density.
   back to the carried non-realigning move).  The minimal envelope lets the realign be
   confined to the disturbed span while the persistent matches are held — the alignment
   analogue of a local topology move, and the mixing win F2.10 targets.
-- The forbid-$\ins$-at-pin semantics is forced by the model's $\del\to\ins$ transition
-  (§1b); a coordinate band cannot express it, so it is genuinely new spec, not an
-  implementation detail.
+- The $\reach$ coordinate is genuinely new spec, not an implementation detail: the model's
+  $\del\to\ins$ transition (§1b) means a plain $(\start,\xend)$ band cannot force a pinned
+  match, and $\reach$ (bounding the staircase so the un-pinning I-source is unreachable) is
+  what makes a *disconnected* band well-defined.  It defaults to $\len_x+1$ (today), so it is
+  additive — existing envelopes are byte-identical.
 - **Detailed balance.**  $\minimalrealignenvelope$ is a deterministic function of
   $\alpha^{(mx)}$ (built identically forward/reverse by `\makepairguide`, §1a) and the
   deterministic pin-selection rule, so the forward proposal and the reverse density use the
@@ -200,23 +224,25 @@ so it is identical in the forward construction and the reverse density.
 
 ## 4. TypeScript / test / downstream impact
 
-- `ts/envelope.ts`: `minimalRealignBand` (already committed, d46d33c) gives the right
-  reachability at pin rows (its `visits` returns false for I there ⇒ DB-safe) but via an
-  opaque `visits` with no `coordBounds`, dropping the fast path for the whole matrix.
-  **Rework to `(xbegin, xend, matchPin)`:** add `matchPin` (the pin-row set + pinned column)
-  to `AlignmentEnvelope.coordBounds`; `visits` reports reachability (the staircase clause it
-  already has, plus "I unreachable at a matchPin row"), and the band-compact recurrence reads
-  the same `matchPin` to skip the extended-D→I feed at those rows.
+- `ts/envelope.ts`: extend `AlignmentEnvelope.coordBounds` from `{xbegin, xend}` to
+  `{xbegin, xend, xreach}` (`xreach` default `Lx+1` ⇒ byte-identical).  `CoordEnvelope.visits`
+  D-staircase clause becomes `xend ≤ x < xreach ⇒ D` (was `x ≥ xend`); that one clause is the
+  whole reachability change.  **Rework `minimalRealignBand` (committed d46d33c) to set the
+  per-row `(start, end, reach)` per §2a** and DROP its per-state forbid-I `visits` (the
+  `reach` cap subsumes it — pins fall out of reachability), restoring the `coordBounds`
+  fast-path eligibility.
 - `ts/history.ts` `MakeEnvelope`: add the pin-list dispatch branch (2b).  `MakePairGuide`:
   emit the persistent pin subset of `α^(mx)` (2c).
-- **Cross-tier consistency (load-bearing):** every Forward tier reads the SAME
-  `(xbegin, xend, matchPin)` and applies the one cut (extended-D→I suppressed at flagged
-  rows) — TS full-matrix (`SmideForwardMatrix`, via `visits`-reachability), TS linear-space
-  (`LinearSpaceBackedForward`), WASM band-compact (`smide_forward_*`), WGSL.  The flag is
-  empty for every connected band ⇒ the no-pin hot path is bit-identical and only a pinned
-  realign pays, only at flagged rows.  The cut is a connectivity modulation of the existing
-  staircase mechanism, derived once per tier from the shared flag — not a new per-state
-  occupancy check duplicated across four kernels.
+- **Tier routing (load-bearing):** the live TS path is `SmideForwardMatrix` (full matrix via
+  `visits`); the `xend ≤ x < xreach ⇒ D` clause makes it DB-correct for pins with no other
+  change.  The WASM/WGSL banded kernels (`smide_forward_banded_wasm`, smide-wasm.ts:566)
+  *synthesize a connected band from `(guide, K)` internally* and cannot express a disconnected
+  pinned band — independent of representation — so v1 ROUTES pinned realigns to
+  `SmideForwardMatrix` (the band is small ⇒ cheap); a WASM/WGSL explicit-per-row-`(start,end,
+  reach)` kernel is a deferred perf follow-on, as is reviving the dormant
+  `SmideForwardBandCompact` (smide.ts:817, `internalF` caps the staircase at `xreach` in one
+  line).  The no-pin hot path (connected bands, `xreach=Lx+1`) is byte-identical and routes
+  to WASM exactly as today.
 - `ts/mcmc.ts`: thread the pin list from `pruneGraftAlignForward` (the `envcoords=null`
   seam, mcmc.ts:2339) identically into `SplitAndAlign` and `logSplitAndAlignProbDecomposed`
   (and `logAlignNodesProb`'s membership guard), gated by a `useMinimalEnvelope` flag,
