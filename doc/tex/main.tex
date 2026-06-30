@@ -1454,24 +1454,15 @@ and $c'=(x',y'), c_1=(x_1,y_1), c_2=(x_2,y_2) \in a$ are coordinates with $x_1 <
 \\
 \localenvelope(\envindicator_1,\envindicator_2,c_1,c_2) & = & \hybridenvelope(\hybridenvelope((\envindicator_1,\envindicator_2),c_1),\envindicator_1,c_2)
 \end{eqnarray*}
-The \localalignmentenvelope\ constrains the alignment to a banded central region flanked
-by forced match states at $c_1$ and $c_2$.  It is the two-pin case of the
-\minimalrealignenvelope\ (\secref{minimalrealignenvelope}): the two flanking anchors
-$c_1,c_2$ are the pins, and the band between them is the free window,
+The \localalignmentenvelope\ constrains the alignment to the most likely state path except in a banded central region, flanked by match states at $c_1$ and $c_2$
 \[
-\localalignmentenvelope(\len_x,\len_y,a,K,c_1,c_2) = \minimalrealignenvelope(\len_x,\len_y,a,K,[c_1,c_2]).
+\localalignmentenvelope(\len_x,\len_y,a,K,c_1,c_2) = \localenvelope(V^{(p)},V^{(a)},c_1,c_2)
 \]
-This replaces the earlier hybrid form $\localenvelope(V^{(p)},V^{(a)},c_1,c_2)$ with
-$V^{(p)}=\statepathenvelope(\mostprobablestatepath(a,\len_x,\len_y))$ and
-$V^{(a)}=\alignmentbandedenvelope(\len_x,\len_y,a,K)$, which (i) did not actually
-\emph{force} the anchor matches --- a banded corner admits an inserted residue at the
-anchor, the model permitting $\del\to\ins$ --- and (ii) built the corner cell from a
-direction-dependent $\alignedpos$ in the re-sampled $m$-frame, so the forward and reverse
-boxes differed and detailed balance held only via the membership guard of \secref{forward}
-scoring out-of-box reverse paths $-\infty$ (correct, but over-rejecting).  The two-pin
-\minimalrealignenvelope\ forces the anchors as matches and, being a deterministic function
-of $(a,P)$ re-resolved per frame from the invariant anchor columns, is direction-invariant
-by construction; the membership guard then performs only its proper minimal role.
+where
+\begin{eqnarray*}
+V^{(p)} & = & \statepathenvelope(\mostprobablestatepath(a,\len_x,\len_y)) \\
+V^{(a)} & = & \alignmentbandedenvelope(\len_x,\len_y,a,K)
+\end{eqnarray*}
 
 \subsubsection{Minimal realign envelope}
 \seclabel{minimalrealignenvelope}
