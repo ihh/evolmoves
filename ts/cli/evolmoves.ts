@@ -782,6 +782,61 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 `Final target: substitution rescored under '${label}'; proposal + indel terms from '${path.basename(modelPath)}'.\n`);
         }
 
+        if (opts.summedOutMsa) {
+            // Service B — the explicit-ancestral summed-out-MSA target P(ancestral_seqs,
+            // leaf_seqs, tree) (ts/mcmc.ts summedOutMSATarget), with the explicit MSA carried
+            // as a NORMALISED nuisance via Service A (ts/alignment-auxiliary.ts).  The mode's
+            // ASSEMBLY is: finalTarget = summedOutMSATarget() (owns the substitution+indel
+            // factors); + the Service-A 'alignment-auxiliary' factor on top; + an ancestral-
+            // residue Gibbs move keeping history.seqs populated at EVERY node each iteration.
+            //
+            // GUARDS (the mode owns both base likelihood factors through the summed-out target).
+            if (opts.finalTarget) {
+                process.stderr.write('Error: --summed-out-msa sets its own pluggable final target, so it is mutually exclusive with --final-target\n');
+                process.exit(1);
+            }
+            if (opts.gtr || opts.sampleCmixture || opts.mixfrag || opts.sampleMixfrag || opts.sampleTkfdp || opts.sampleDynfield || opts.mixdom || opts.sampleMixdom) {
+                process.stderr.write('Error: --summed-out-msa replaces BOTH base likelihood factors (substitution + indel) via the summed-out target, so it is mutually exclusive with --gtr / --sample-cmixture / --mixfrag / --sample-mixfrag / --sample-tkfdp / --sample-dynfield / --mixdom / --sample-mixdom\n');
+                process.exit(1);
+            }
+            const alignAux = String(opts.alignAux ?? 'uniform');
+            if (alignAux !== 'uniform' && alignAux !== 'tkf92') {
+                process.stderr.write(`Error: --align-aux must be 'uniform' or 'tkf92', got '${alignAux}'\n`);
+                process.exit(1);
+            }
+            // ASSEMBLY (verified to construct): the summed-out final target + the chosen
+            // Service-A factor.  Both are real, validated kernels (alignment-auxiliary.test.ts:
+            //   summedOut_B + tkf92AlignmentAuxTotal == base_explicit, ≤1e-8).
+            const { summedOutMSATarget } = await import('../mcmc');
+            finalTarget = summedOutMSATarget();
+            void alignAux;   // selects logUniformMatchesAux vs tkf92AlignmentAuxiliaryOverride once the move below exists
+            //
+            // MISSING PIECE (kernel, NOT CLI) — STOP HERE.  Service B's target distribution is
+            // over (ancestral_seqs, leaf_seqs, tree): it REQUIRES history.seqs populated at every
+            // node, RESAMPLED each iteration from the target's own ancestral conditional.  That
+            // ancestral-residue sampler is NOT a runner-driven MCMC move: ts/ancestral.ts exposes
+            // sampleAncestralSequences() (a Felsenstein-conditional draw) but it is not wired as
+            // an Operator, the runner does not drive it, history.ts deliberately STRIPS internal-
+            // node residues (history.ts:~434 "ancestral sequences are sampled by MCMC, not
+            // [stored]"), and there is no 'ancestral.sequences' state slot / EffectClass /
+            // onHistoryProposed reconcile.  This is the F2.9 ancestral-sequence-sampling plugin
+            // (competitive-platform-roadmap.md, "✗", priority downstream) — and the summed-out
+            // target's ancestral conditional is the per-branch TKF92 pair-HMM one, NOT the plain
+            // Felsenstein draw sampleAncestralSequences gives, so the existing helper is not even
+            // the right conditional.  Holding ancestral residues fixed (or drawing once at init)
+            // would make the chain non-ergodic / biased over the ancestral marginal.  Wiring as
+            // much as is safe and refusing the run, per the task seam.
+            process.stderr.write(
+                'Error: --summed-out-msa requires the F2.9 ancestral-sequence-sampling plugin — a ' +
+                "sampled-and-resampled 'ancestral.sequences' latent (history.seqs at every node, drawn each " +
+                'iteration from the summed-out target\'s per-branch TKF92 ancestral conditional) — which is ' +
+                'NOT YET IMPLEMENTED (no ancestral MCMC move; the runner does not drive one; internal ' +
+                'residues are stripped from history.seqs). The summed-out target + Service-A alignment ' +
+                'auxiliary are assembled and validated (alignment-auxiliary.test.ts), but a valid chain ' +
+                'cannot be run without the ancestral move. See doc/plans/competitive-platform-roadmap.md (F2.9).\n');
+            process.exit(1);
+        }
+
         if (!quiet) process.stderr.write('Parsing input alignment...\n');
         const stkContent = fs.readFileSync(inputPath, 'utf-8');
         const { ext, decodeChar } = tolerantInput(alphabet, strictInput);
