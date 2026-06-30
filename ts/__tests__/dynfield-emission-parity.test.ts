@@ -15,7 +15,7 @@ import {
     perClassFieldQ, jumpWeights, fieldMarginalJoint,
     dynfieldCherryPrecompute, dynfieldCherryBlockLogLik,
     dynfieldTreeBlockLogLik, DynfieldTreeNode,
-    dynfieldHistoryBlockLogLik,
+    dynfieldHistoryBlockLogLik, dynfieldHistoryBlockLogLikMM, dynfieldTreeBlockLogLikMM,
 } from '../cluster/dynfield-emission';
 import { parseTreeAndMSA, BuildMSA } from '../history';
 import { ColumnNodes, ColumnResidues, MSAColumn } from '../msa';
@@ -286,23 +286,67 @@ describe('dynfieldHistoryBlockLogLik — partial presence over a real History', 
     });
 });
 
-describe('makeLatentFieldModel — class-marginalised BlockScorer', () => {
-    const piClass = [0.6, 0.4];   // K_c = 2
-    const model = makeLatentFieldModel({ rho: RHO, piField, S, piClass, eta: ETA, rhoChain: RHO_CHAIN });
+describe('dynfield moment-matching ELBO scorer (linear; exact at cherries + ρ_chain limits)', () => {
+    const pre = dynfieldCherryPrecompute(T, RHO, piField, S, ETA, RHO_CHAIN);
+    test('EXACT at cap-2 cherries: MM == the shared-field 4-case (m = 1, 2, 3)', () => {
+        const cherry = (X: number[], Y: number[]): DynfieldTreeNode => ({ children: [{ child: { residues: X }, t: T / 2 }, { child: { residues: Y }, t: T / 2 }] });
+        expect(dynfieldTreeBlockLogLikMM(cherry([3], [3]), [0], RHO, piField, S, ETA, RHO_CHAIN)).toBeCloseTo(dynfieldCherryBlockLogLik(RHO, piField, pre, [0], [3], [3]), 9);
+        expect(dynfieldTreeBlockLogLikMM(cherry([3, 7], [3, 9]), [0, 1], RHO, piField, S, ETA, RHO_CHAIN)).toBeCloseTo(dynfieldCherryBlockLogLik(RHO, piField, pre, [0, 1], [3, 7], [3, 9]), 9);
+        expect(dynfieldTreeBlockLogLikMM(cherry([3, 7, 2], [3, 9, 2]), [0, 1, 0], RHO, piField, S, ETA, RHO_CHAIN)).toBeCloseTo(dynfieldCherryBlockLogLik(RHO, piField, pre, [0, 1, 0], [3, 7, 2], [3, 9, 2]), 9);
+    });
 
-    test('maxBlockSize is Infinity by default (a genuine cap>2 model)', () => {
+    // depth-2 tree: R → {A, I → {B, C}}.
+    const tree2 = (rA: number[], rB: number[], rC: number[]): DynfieldTreeNode => ({
+        children: [{ child: { residues: rA }, t: 0.25 }, { child: { children: [{ child: { residues: rB }, t: 0.22 }, { child: { residues: rC }, t: 0.30 }] }, t: 0.18 }],
+    });
+    test('EXACT vs the A^m oracle for m=1 on a depth-2 tree (no cross-site coupling to approximate)', () => {
+        const t = tree2([3], [5], [1]);
+        expect(dynfieldTreeBlockLogLikMM(t, [0], RHO, piField, S, ETA, RHO_CHAIN)).toBeCloseTo(dynfieldTreeBlockLogLik(t, [0], RHO, piField, S, ETA, RHO_CHAIN), 8);
+    });
+    test('EXACT vs A^m in the ρ_chain→0 and →∞ limits (m=2 depth-2)', () => {
+        const t = tree2([3, 7], [5, 2], [1, 9]);
+        for (const rc of [1e-7, 60]) {
+            expect(dynfieldTreeBlockLogLikMM(t, [0, 1], RHO, piField, S, ETA, rc)).toBeCloseTo(dynfieldTreeBlockLogLik(t, [0, 1], RHO, piField, S, ETA, rc), 5);
+        }
+    });
+    test('a SMALL principled approximation vs A^m at intermediate ρ_chain (m=2 depth-2)', () => {
+        const t = tree2([3, 7], [5, 2], [1, 9]);
+        const mm = dynfieldTreeBlockLogLikMM(t, [0, 1], RHO, piField, S, ETA, RHO_CHAIN);
+        const ex = dynfieldTreeBlockLogLik(t, [0, 1], RHO, piField, S, ETA, RHO_CHAIN);
+        expect(Math.abs(mm - ex)).toBeLessThan(0.01);   // ~1e-3 nats
+        expect(mm).not.toBeCloseTo(ex, 6);              // genuinely approximate (not exact) deeper
+    });
+    test('History MM == tree MM on a fully-present depth-2 tree (port consistency)', () => {
+        const { history, root, msa } = buildHistory({ A: ch(3) + ch(7), B: ch(5) + ch(2), C: ch(1) + ch(9), I: '**', R: '**' });
+        const c0 = msa.find((c) => ColumnResidues(c, history.seqs).get(history.nodeName!.nameToNode.get('A')!) === 3)!;
+        const c1 = msa.find((c) => ColumnResidues(c, history.seqs).get(history.nodeName!.nameToNode.get('A')!) === 7)!;
+        // m=1 History MM is EXACT vs A^m (no coupling to approximate).
+        expect(dynfieldHistoryBlockLogLikMM(history, root, [c0], [0], RHO, piField, S, ETA, RHO_CHAIN))
+            .toBeCloseTo(dynfieldHistoryBlockLogLik(history, root, [c0], [0], RHO, piField, S, ETA, RHO_CHAIN), 8);
+        // m=2 History MM is the same small approximation as the tree MM.
+        const hmm = dynfieldHistoryBlockLogLikMM(history, root, [c0, c1], [0, 1], RHO, piField, S, ETA, RHO_CHAIN);
+        expect(Math.abs(hmm - dynfieldHistoryBlockLogLik(history, root, [c0, c1], [0, 1], RHO, piField, S, ETA, RHO_CHAIN))).toBeLessThan(0.01);
+    });
+});
+
+describe('makeLatentFieldModel — fixed-site-class BlockScorer (moment-matching ELBO)', () => {
+    const model = makeLatentFieldModel({ rho: RHO, piField, S, eta: ETA, rhoChain: RHO_CHAIN });
+
+    test('maxBlockSize is Infinity (uncapped — the linear ELBO needs no cap)', () => {
         expect(model.maxBlockSize).toBe(Infinity);
     });
 
-    test('singletonLogLik == class-marginal of dynfieldHistoryBlockLogLik over K_c', () => {
+    test('singletonLogLik conditions on the sampled site-class (default 0), NOT a K_c marginal', () => {
         const { history, msa } = buildHistory({ A: ch(3) + ch(7), B: ch(5) + ch(2), C: ch(1) + ch(9), I: '**', R: '**' });
         const ctx = buildClusterContext(history);
-        const scorer = model.prepare(history, ctx, { sub: undefined as never, H: [] });
         const col = msa.find((c) => ColumnResidues(c, history.seqs).get(history.nodeName!.nameToNode.get('A')!) === 3)!;
-        // expected = logΣ_c piClass[c]·exp(L(col; class c)).
-        const parts = piClass.map((w, c) => Math.log(w) + dynfieldHistoryBlockLogLik(history, ctx.root, [col], [c], RHO, piField, S, ETA, RHO_CHAIN));
-        const expected = math.log(parts.reduce((s, p) => s + Math.exp(p), 0)) as number;
-        expect(scorer.singletonLogLik(col)).toBeCloseTo(expected, 10);
+        // default (no siteClass): class 0 for every column.
+        const s0 = model.prepare(history, ctx, { sub: undefined as never, H: [] });
+        expect(s0.singletonLogLik(col)).toBeCloseTo(dynfieldHistoryBlockLogLikMM(history, ctx.root, [col], [0], RHO, piField, S, ETA, RHO_CHAIN), 10);
+        // an injected site-class assignment is honoured.
+        const sc = new Map<string, number>([[ctx.colHash.get(col)!, 1]]);
+        const s1 = model.prepare(history, ctx, { sub: undefined as never, H: [], siteClass: sc });
+        expect(s1.singletonLogLik(col)).toBeCloseTo(dynfieldHistoryBlockLogLikMM(history, ctx.root, [col], [1], RHO, piField, S, ETA, RHO_CHAIN), 10);
     });
 
     test('couplingExcess([col]) == 0 for a singleton (trivially)', () => {
@@ -321,7 +365,7 @@ describe('makeLatentFieldModel — class-marginalised BlockScorer', () => {
         // p(block) = ∏_s p(col_s) and couplingExcess == 0.  (Field-flat π alone does NOT
         // decouple — the shared jump still correlates the columns.)
         const flatPi = piField.map((perC) => perC.map(() => perC[0].slice()));   // π^{c,θ} = π^{c,0}
-        const nullModel = makeLatentFieldModel({ rho: RHO, piField: flatPi, S, piClass, eta: ETA, rhoChain: 0 });
+        const nullModel = makeLatentFieldModel({ rho: RHO, piField: flatPi, S, eta: ETA, rhoChain: 0 });
         const { history, msa } = buildHistory({ A: ch(3) + ch(7), B: ch(5) + ch(2), C: ch(1) + ch(9), I: '**', R: '**' });
         const ctx = buildClusterContext(history);
         const scorer = nullModel.prepare(history, ctx, { sub: undefined as never, H: [] });
@@ -330,7 +374,7 @@ describe('makeLatentFieldModel — class-marginalised BlockScorer', () => {
         expect(scorer.couplingExcess([a, b])).toBeCloseTo(0, 9);
     });
 
-    test('empty-column reduction with class marginalisation: blockLogLik([col,∅]) == singletonLogLik(col)', () => {
+    test('empty-column reduction: blockLogLik([col,∅]) == singletonLogLik(col)', () => {
         const { history, msa } = buildHistory({ A: ch(3) + ch(7), B: ch(5) + ch(2), C: ch(1) + ch(9), I: '**', R: '**' });
         const ctx = buildClusterContext(history);
         const scorer = model.prepare(history, ctx, { sub: undefined as never, H: [] });

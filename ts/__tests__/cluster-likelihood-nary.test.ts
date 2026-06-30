@@ -32,7 +32,7 @@ describe('LF-2 block cluster-id codec', () => {
 
 // Small A=4 deterministic field fixture (mirrors the dynfield parity fixture shape).
 const A4 = 4, KC = 2, L = 2;
-const RHO = [0.55, 0.45], RHO_CHAIN = 0.7, ETA = 1.0, PI_CLASS = [0.6, 0.4];
+const RHO = [0.55, 0.45], RHO_CHAIN = 0.7, ETA = 1.0;
 function fieldFixture() {
   const piField: number[][][] = [];
   for (let c = 0; c < KC; c++) {
@@ -69,7 +69,7 @@ const H0 = Array.from({ length: A4 }, () => new Array<number>(A4).fill(0));
 
 describe('LF-2 clusterFactorDecomposition — cap-2 bit-identicality + n-ary', () => {
   const { piField, S } = fieldFixture();
-  const lfModel = makeLatentFieldModel({ rho: RHO, piField, S, piClass: PI_CLASS, eta: ETA, rhoChain: RHO_CHAIN });
+  const lfModel = makeLatentFieldModel({ rho: RHO, piField, S, eta: ETA, rhoChain: RHO_CHAIN });
 
   test('blockSizesFromSlot + crpLogDensity == crpCap2LogDensity on a cap-2 partition', () => {
     const { ctx, cols } = build3ColHistory();

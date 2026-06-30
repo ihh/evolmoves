@@ -295,6 +295,167 @@ function applyColumnMatrices(v: Real[], Ms: Real[][][], A: number, m: number): R
     return cur;
 }
 
+// ===========================================================================
+// LF-3 (variational) — the MOMENT-MATCHING ELBO tree scorer (linear in cluster
+// size C, the production path; `\secref{tkfdp-dynfield}`, ~/tkf-dp
+// docs/dynfield_variational_elbo.md).
+//
+// The EXACT dynfield tree likelihood ({@link dynfieldTreeBlockLogLik}) is
+// exponential in tree DEPTH: the per-node CLV's "rank-1 + scalar" form is
+// preserved by per-edge propagation but the internal-node multiplicative combine
+// of two `(rank-1 + scalar)` CLVs yields 3 rank-1 + 1 scalar, so the rank squares
+// at every internal node.  The variational ELBO restricts every node's CLV to the
+// `(rank-1 + scalar)` family and PROJECTS the combine back by MOMENT MATCHING
+// (match per-site marginals + total mass), giving O(N·C·F²·A²) — LINEAR in C.
+//
+// EXACT at:  (a) cap-2 cherries (depth 1 — the ROOT is marginalised exactly, no
+// projection); (b) ρ_chain → 0 (no field events; all-tracking, s≡0); (c) ρ_chain →
+// ∞ (every edge regenerates; all-scalar).  A principled approximation in between
+// on deeper trees.  The exact {@link dynfieldTreeBlockLogLik} is retained as the
+// validation oracle (small clusters) — this MM scorer is what the BlockScorer uses.
+//
+// CLV representation per node, per field θ: `(rho1, {A_n}, s)` with
+//   clv(θ)[r_1..r_C] = rho1·∏_n A_n[r_n] + s,    each A_n NORMALISED so ⟨π^{c_n,θ}, A_n⟩ = 1.
+// ===========================================================================
+
+interface MMClv { rho1: Real[]; A: Real[][][]; s: Real[]; logScale: number; }
+
+/** Field transition P_F(θ→·;t) helper is {@link fieldTransitionRow}; β(θ,t) = exp(−ρ_chain(1−ρ_θ)t). */
+function mmEdge(
+    child: MMClv, classes: number[], t: Real, rho: Real[], piField: Real[][][],
+    branchP: (c: number, th: number, t: Real) => Real[][], rhoChain: Real,
+): MMClv {
+    const L = rho.length, A = piField[0][0].length, m = classes.length;
+    const rho1 = new Array<Real>(L).fill(0), s = new Array<Real>(L).fill(0);
+    const Aa: Real[][][] = classes.map(() => [] as Real[][]);
+    // marg_u(θ_u) = rho1_u + s_u  (each A normalised ⟨π,A⟩=1).
+    const margChild = rho.map((_unused, thu) => child.rho1[thu] + child.s[thu]);
+    for (let thv = 0; thv < L; thv++) {
+        const b = Math.exp(-rhoChain * (1 - rho[thv]) * t);
+        rho1[thv] = b * child.rho1[thv];
+        for (let si = 0; si < m; si++) {
+            const P = branchP(classes[si], thv, t), cv = child.A[si][thv];
+            const nv = new Array<Real>(A).fill(0);
+            for (let a = 0; a < A; a++) { let acc = 0; for (let bb = 0; bb < A; bb++) acc += P[a][bb] * cv[bb]; nv[a] = acc; }
+            Aa[si][thv] = nv;
+        }
+        const pfRow = fieldTransitionRow(rho, thv, t, rhoChain);
+        let jump = 0; for (let thu = 0; thu < L; thu++) { const w = pfRow[thu] - (thu === thv ? b : 0); jump += w * margChild[thu]; }
+        s[thv] = b * child.s[thv] + jump;
+    }
+    return { rho1, A: Aa, s, logScale: child.logScale };
+}
+
+/** Combine two edge-messages into a projected (rank-1 + scalar) parent CLV (internal,
+ *  non-root node): the exact 4-term product is moment-matched (per-site marginals +
+ *  total mass; s_v = s_X·s_Y so every A_n stays ≥ 0). */
+function mmCombine(X: MMClv, Y: MMClv, classes: number[], rho: Real[], piField: Real[][][]): MMClv {
+    const L = rho.length, A = piField[0][0].length, m = classes.length;
+    const rho1 = new Array<Real>(L).fill(0), s = new Array<Real>(L).fill(0);
+    const Aa: Real[][][] = classes.map(() => [] as Real[][]);
+    for (let th = 0; th < L; th++) {
+        const dotAB = new Array<Real>(m); let prodDot = 1;
+        for (let si = 0; si < m; si++) {
+            const pi = piField[classes[si]][th]; let d = 0;
+            for (let a = 0; a < A; a++) d += pi[a] * X.A[si][th][a] * Y.A[si][th][a];
+            dotAB[si] = d; prodDot *= d;
+        }
+        const rA = X.rho1[th], rB = Y.rho1[th], sA = X.s[th], sB = Y.s[th];
+        const M = rA * rB * prodDot + rA * sB + sA * rB + sA * sB;
+        const sv = sA * sB, r1 = M - sv;
+        s[th] = sv; rho1[th] = r1;
+        for (let si = 0; si < m; si++) {
+            const restDot = dotAB[si] > 0 ? prodDot / dotAB[si] : 0;
+            const av = new Array<Real>(A).fill(0);
+            for (let a = 0; a < A; a++) {
+                const ma = rA * rB * restDot * (X.A[si][th][a] * Y.A[si][th][a]) + rA * sB * X.A[si][th][a] + sA * rB * Y.A[si][th][a] + sA * sB;
+                av[a] = r1 > 0 ? (ma - sv) / r1 : 0;
+            }
+            Aa[si][th] = av;
+        }
+    }
+    return { rho1, A: Aa, s, logScale: X.logScale + Y.logScale };
+}
+
+/** Re-scale a CLV: factor max(rho1, s) into logScale (Felsenstein scaling; A_n stay
+ *  normalised so are untouched).  Keeps rho1/s in range on deep trees. */
+function mmRescale(clv: MMClv): MMClv {
+    let mx = 0; for (let th = 0; th < clv.rho1.length; th++) mx = Math.max(mx, clv.rho1[th], clv.s[th]);
+    if (!(mx > 0) || !Number.isFinite(mx)) return clv;
+    for (let th = 0; th < clv.rho1.length; th++) { clv.rho1[th] /= mx; clv.s[th] /= mx; }
+    clv.logScale += Math.log(mx);
+    return clv;
+}
+
+/** EXACT mass of the product of two edge-messages against ρ·∏π (the ROOT
+ *  combine — NO projection, so depth-1 cherries are exact). */
+function mmMassTwo(X: MMClv, Y: MMClv, classes: number[], rho: Real[], piField: Real[][][]): { mass: Real; logScale: number } {
+    const L = rho.length, A = piField[0][0].length, m = classes.length;
+    let total = 0;
+    for (let th = 0; th < L; th++) {
+        let prodDot = 1;
+        for (let si = 0; si < m; si++) { const pi = piField[classes[si]][th]; let d = 0; for (let a = 0; a < A; a++) d += pi[a] * X.A[si][th][a] * Y.A[si][th][a]; prodDot *= d; }
+        total += rho[th] * (X.rho1[th] * Y.rho1[th] * prodDot + X.rho1[th] * Y.s[th] + X.s[th] * Y.rho1[th] + X.s[th] * Y.s[th]);
+    }
+    return { mass: total, logScale: X.logScale + Y.logScale };
+}
+
+/** EXACT mass of a single edge-message against ρ·∏π (degenerate single-child root). */
+function mmMassOne(X: MMClv, classes: number[], rho: Real[], piField: Real[][][]): { mass: Real; logScale: number } {
+    const L = rho.length, A = piField[0][0].length, m = classes.length;
+    let total = 0;
+    for (let th = 0; th < L; th++) {
+        let prod = 1; for (let si = 0; si < m; si++) { const pi = piField[classes[si]][th]; let d = 0; for (let a = 0; a < A; a++) d += pi[a] * X.A[si][th][a]; prod *= d; }
+        total += rho[th] * (X.rho1[th] * prod + X.s[th]);
+    }
+    return { mass: total, logScale: X.logScale };
+}
+
+/**
+ * Moment-matching variational ELBO block log-likelihood on a (fully-present)
+ * cherry/tree — the LINEAR production scorer.  Reduces EXACTLY to
+ * {@link dynfieldCherryBlockLogLik} on a 2-leaf cherry and to
+ * {@link dynfieldTreeBlockLogLik} in the ρ_chain→0/∞ limits; a principled
+ * moment-matched approximation on deeper trees at intermediate ρ_chain. */
+export function dynfieldTreeBlockLogLikMM(
+    root: DynfieldTreeNode, classes: number[], rho: Real[], piField: Real[][][], S: Real[][],
+    eta: Real = 1, rhoChain: Real = 1,
+): Real {
+    const A = piField[0][0].length;
+    const Qcf = perClassFieldQ(piField, S);
+    const expCache = new Map<string, Real[][]>();
+    const branchP = (c: number, th: number, t: Real): Real[][] => {
+        const key = `${c}|${th}|${t}`; let P = expCache.get(key);
+        if (!P) { const sc = Qcf[c][th].map((r) => r.map((q) => q * t * eta)); P = math.expm(math.matrix(sc)).toArray() as number[][]; expCache.set(key, P); }
+        return P;
+    };
+    const m = classes.length, L = rho.length;
+    const leafClv = (res: number[]): MMClv => {
+        const rho1 = new Array<Real>(L).fill(1), s = new Array<Real>(L).fill(0);
+        const Aa: Real[][][] = [];
+        for (let si = 0; si < m; si++) {
+            const c = classes[si], x = res[si]; const perTh: Real[][] = [];
+            for (let th = 0; th < L; th++) { const v = new Array<Real>(A).fill(0); const px = piField[c][th][x]; v[x] = 1 / px; perTh.push(v); rho1[th] *= px; }
+            Aa.push(perTh);
+        }
+        return { rho1, A: Aa, s, logScale: 0 };
+    };
+    const nodeClv = (node: DynfieldTreeNode): MMClv => {
+        if (node.residues) return leafClv(node.residues as number[]);
+        const msgs = node.children!.map(({ child, t }) => mmRescale(mmEdge(nodeClv(child), classes, t, rho, piField, branchP, rhoChain)));
+        let acc = msgs[0]; for (let i = 1; i < msgs.length; i++) acc = mmRescale(mmCombine(acc, msgs[i], classes, rho, piField));
+        return acc;
+    };
+
+    if (!root.children) { const r = mmMassOne(leafClv(root.residues as number[]), classes, rho, piField); return Math.log(r.mass) + r.logScale; }
+    const rootMsgs = root.children.map(({ child, t }) => mmRescale(mmEdge(nodeClv(child), classes, t, rho, piField, branchP, rhoChain)));
+    if (rootMsgs.length === 1) { const r = mmMassOne(rootMsgs[0], classes, rho, piField); return Math.log(r.mass) + r.logScale; }
+    let acc = rootMsgs[0];
+    for (let i = 1; i < rootMsgs.length - 1; i++) acc = mmRescale(mmCombine(acc, rootMsgs[i], classes, rho, piField));
+    const r = mmMassTwo(acc, rootMsgs[rootMsgs.length - 1], classes, rho, piField);
+    return Math.log(r.mass) + r.logScale;
+}
+
 /** Log-space analogue of {@link applyColumnMatrices}: `logMs[s]` are log A×A matrices,
  *  `v` a log A^m tensor; `out[rt_p] = logΣ_rt_c Σ_s logM_s + v[rt_c]`. */
 function logApplyColumnMatrices(v: Real[], logMs: Real[][][], A: number, m: number): Real[] {
@@ -468,4 +629,80 @@ export function dynfieldHistoryBlockLogLik(
     const terms: Real[] = [];
     for (let th = 0; th < L; th++) { const lr = Math.log(rho[th]); for (let rt = 0; rt < Am; rt++) terms.push(lr + logPiTuple(th, rt) + rootCLV[th][rt]); }
     return logSumExp(terms);
+}
+
+/**
+ * MOMENT-MATCHING variational ELBO block log-likelihood over a real `History` —
+ * the LINEAR (`O(N·C·F²·A²)`) PRODUCTION scorer the BlockScorer uses (the exact
+ * {@link dynfieldHistoryBlockLogLik} is the A^m oracle for tests / small clusters).
+ * Same Steiner-tree / partial-presence handling as the exact scorer, but each
+ * node's CLV is the `(rank-1 + scalar)` variational form; internal-node combines
+ * project by moment matching ({@link mmCombine}) and the ROOT (MRCA) is
+ * marginalised EXACTLY ⇒ EXACT at depth-1 cherries + ρ_chain→0/∞ limits.
+ */
+export function dynfieldHistoryBlockLogLikMM(
+    history: History, root: Node, cols: MSAColumn[], classes: number[],
+    rho: Real[], piField: Real[][][], S: Real[][], eta: Real = 1, rhoChain: Real = 1,
+): Real {
+    const m = cols.length, L = rho.length, A = piField[0][0].length;
+    const tree = history.tree;
+    const Res = cols.map((col) => ColumnResidues(col, history.seqs));
+    const U = new Set<Node>();
+    for (const r of Res) for (const n of r.keys()) U.add(n);
+    if (U.size === 0) return 0;
+    const mrca = mrcaOf(U, root, tree);
+    const D = new Set<Node>();
+    for (const u of U) { let n = u; D.add(n); while (n !== mrca) { const p = Parent(n, tree, root)!; D.add(p); n = p; } }
+
+    const Qcf = perClassFieldQ(piField, S);
+    const expCache = new Map<string, Real[][]>();
+    const branchP = (c: number, th: number, t: Real): Real[][] => {
+        const key = `${c}|${th}|${t}`; let P = expCache.get(key);
+        if (!P) { const sc = Qcf[c][th].map((rrow) => rrow.map((q) => q * t * eta)); P = math.expm(math.matrix(sc)).toArray() as number[][]; expCache.set(key, P); }
+        return P;
+    };
+    const blen = (a: Node, b: Node): Real => history.branchLength.get(makeBranchKey(a, b))!;
+
+    // MM leaf CLV at an observed node (partial presence: an absent column ⇒ all-ones axis).
+    const leafClv = (node: Node): MMClv => {
+        const rho1 = new Array<Real>(L).fill(1), s = new Array<Real>(L).fill(0);
+        const Aa: Real[][][] = [];
+        for (let si = 0; si < m; si++) {
+            const c = classes[si], x = Res[si].get(node); const perTh: Real[][] = [];
+            for (let th = 0; th < L; th++) {
+                if (x === undefined) perTh.push(new Array<Real>(A).fill(1));            // absent ⇒ ones (⟨π,1⟩=1)
+                else { const v = new Array<Real>(A).fill(0); const px = piField[c][th][x]; v[x] = 1 / px; perTh.push(v); rho1[th] *= px; }
+            }
+            Aa.push(perTh);
+        }
+        return { rho1, A: Aa, s, logScale: 0 };
+    };
+
+    const hasObs = (node: Node): boolean => Res.some((r) => r.has(node));
+    const clv = new Map<Node, MMClv>();
+    let answer = 0;
+    for (const node of postorderTraversal(tree, root)) {
+        if (!D.has(node)) continue;
+        const stChildren = Children(node, tree, root).filter((c) => D.has(c));
+        if (node === mrca) {
+            // The MRCA may itself be an OBSERVED node (the root happens to be a leaf — then it carries
+            // BOTH its observation AND a subtree, like cap-2 pairColumnLogProbPartial).  Include its
+            // observation as a message, then marginalise the product EXACTLY (no projection).
+            const msgs = stChildren.map((c) => mmRescale(mmEdge(clv.get(c)!, classes, blen(node, c), rho, piField, branchP, rhoChain)));
+            if (hasObs(node)) msgs.unshift(leafClv(node));
+            if (msgs.length === 1) { const r = mmMassOne(msgs[0], classes, rho, piField); answer = Math.log(r.mass) + r.logScale; break; }
+            let acc = msgs[0];
+            for (let i = 1; i < msgs.length - 1; i++) acc = mmRescale(mmCombine(acc, msgs[i], classes, rho, piField));
+            const r = mmMassTwo(acc, msgs[msgs.length - 1], classes, rho, piField);
+            answer = Math.log(r.mass) + r.logScale; break;
+        }
+        if (stChildren.length === 0) { clv.set(node, leafClv(node)); continue; }         // observed leaf
+        // Connector / internal node: combine children edge-messages (project).  (No EvolMoves
+        // internal node carries an observation — seqs hold only leaves — so no obs factor here.)
+        const msgs = stChildren.map((c) => mmRescale(mmEdge(clv.get(c)!, classes, blen(node, c), rho, piField, branchP, rhoChain)));
+        let acc = msgs[0];
+        for (let i = 1; i < msgs.length; i++) acc = mmRescale(mmCombine(acc, msgs[i], classes, rho, piField));
+        clv.set(node, acc);
+    }
+    return answer;
 }
