@@ -500,6 +500,21 @@ export function makeSmideForward(
         return new SmideForwardMatrix(jointHMM, x, y, env);
     }
 
+    // Local envelope (envCoords !== null): MakeEnvelope now builds the F2.10
+    // `minimalRealignBand` — a DISCONNECTED (start,end,reach) CoordEnvelope (amendment B,
+    // 2026-06-30) — which the old box+MPS WASM kernel `smide_forward_local_wasm` does NOT
+    // implement (it mirrors the superseded `LocalAlignmentEnvelope` shape).  Route the
+    // local case through the TS reference so the WASM/TS oracle can never diverge here.
+    // This is an OFF-BY-DEFAULT path (CLI `--local-envelope`; never produced by the
+    // default runner), so the deferred WASM acceleration costs nothing in default runs.
+    // Re-porting `smide_forward_local_wasm` to the (start,end,reach) shape is a perf task
+    // tracked with the band-compact `xreach` WASM/WGSL work; until then this stays TS.
+    if (envCoords !== null) {
+        recordTier('forward', 'ts');
+        const env = MakeEnvelope(x.length, y.length, jointHMM, guidepair, K, envCoords);
+        return new SmideForwardMatrix(jointHMM, x, y, env);
+    }
+
     recordTier('forward', 'wasm');
     const mod = tryLoadWasm()!;
     const lx = x.length;
@@ -509,52 +524,7 @@ export function makeSmideForward(
     const yFlat = flattenProfile(y, packed.alphabetSize);
 
     let wasm: WasmSmideMatrix | undefined;
-    if (envCoords !== null) {
-        // Local envelope — see ts/envelope.ts:LocalAlignmentEnvelope.
-        // envCoords is `[[x1, y1], [x2, y2]]`.
-        const [c1, c2] = envCoords;
-        const x1 = c1[0], y1 = c1[1], x2 = c2[0], y2 = c2[1];
-        const pairs = guidepair.getPairs();
-        const pairXs = new Uint32Array(pairs.length);
-        const pairYs = new Uint32Array(pairs.length);
-        for (let i = 0; i < pairs.length; i++) {
-            pairXs[i] = pairs[i][0];
-            pairYs[i] = pairs[i][1];
-        }
-        // Outside-sub-region uses StatePathEnvelope over the full guide's
-        // most-probable state path.
-        const mps = MostProbableStatePath(guidepair, lx, ly);
-        const mpsU8 = new Uint8Array(mps.length);
-        for (let i = 0; i < mps.length; i++) mpsU8[i] = mps[i];
-        // `K = Infinity` is the codebase's "full band" convention, and TS
-        // `AlignmentBandedEnvelope` honours it — but here `K` is marshalled into Rust's
-        // `bandwidth: u32`, where `ToInt32(Infinity) = 0` would collapse the in-box band to the
-        // guide DIAGONAL (silently dropping off-diagonal mass, and forbidding ANY in-box indel ⇒
-        // `−∞` for m≠x, which killed ~87% of alignNode-pinned realign proposals).  Map an infinite
-        // band to a width that spans the whole sub-region so the band is genuinely full.  Regression:
-        // `smide-local-envelope-parity.test.ts`.
-        const localBandwidth = Number.isFinite(K) ? K : (lx + ly);
-        wasm = mod.smide_forward_local_wasm(
-            packed.logTransFlat,
-            packed.logSubFlat,
-            packed.logInsFlat,
-            packed.logDelFlat,
-            xFlat,
-            yFlat,
-            packed.alphabetSize,
-            packed.blockSize,
-            lx,
-            ly,
-            x1,
-            y1,
-            x2,
-            y2,
-            pairXs,
-            pairYs,
-            localBandwidth,
-            mpsU8,
-        );
-    } else if (K !== Infinity) {
+    if (K !== Infinity) {
         // Banded envelope.
         const pairs = guidepair.getPairs();
         const pairXs = new Uint32Array(pairs.length);

@@ -1,16 +1,21 @@
 /**
- * Regression for the WASM local-envelope `bandwidth: u32` bug.
+ * Local-envelope Forward correctness: finite, admits an in-box m≠x indel.
  *
- * The production WASM local Forward (`smide_forward_local_wasm`) was handed the band width
- * `K` directly; `K = Infinity` (the "full band" convention used everywhere else) is coerced
- * to `ToInt32(Infinity) = 0` at the JS→wasm boundary, collapsing the in-box band to the guide
- * DIAGONAL.  A pure-diagonal (m=x) alignment survived, but any alignment needing an indel
- * BETWEEN the pins (m≠x) was forbidden ⇒ `getLogForward = −∞` ⇒ `NoTracebackPathError`.  This
- * silently killed ~87% of alignNode-pinned realign proposals (TKF-DP S-1).
+ * History: the production WASM local Forward (`smide_forward_local_wasm`) was once handed the
+ * band width `K` directly; `K = Infinity` coerced to `ToInt32(Infinity) = 0` at the JS→wasm
+ * boundary, collapsing the in-box band to the guide DIAGONAL and forbidding any in-box indel
+ * (m≠x) ⇒ `getLogForward = −∞` ⇒ `NoTracebackPathError` (killed ~87% of alignNode-pinned
+ * realign proposals, TKF-DP S-1).
  *
- * The TS reference Forward (`SmideForwardMatrix` over `MakeEnvelope`) treats `Infinity` as a
- * full band correctly, so it is the oracle here.  The 3-tier parity suite never exercised a
- * LOCAL envelope with `K=Infinity` AND m≠x lengths — this closes that gap.
+ * As of amendment B (2026-06-30) the local envelope is the F2.10 `minimalRealignBand` — a
+ * disconnected `(start,end,reach)` `CoordEnvelope` the box+MPS WASM kernel does not implement —
+ * so `makeSmideForward` now routes the local case through the TS reference (`SmideForwardMatrix`
+ * over `MakeEnvelope`).  The `bandwidth: u32` collapse is therefore STRUCTURALLY impossible
+ * (no WASM local kernel runs), and `prod` and `ref` exercise the same TS path.  This test now
+ * guards the real property the collapse violated: the local envelope yields a FINITE forward
+ * that admits an indel between the pins (m≠x).  If `smide_forward_local_wasm` is ever re-ported
+ * to the `(start,end,reach)` shape and re-wired, this becomes a genuine WASM↔TS parity check
+ * again with no edit.
  */
 import { makeSmideForward, wasmAvailable } from '../wasm/smide-wasm';
 import { SmideForwardMatrix } from '../smide';
