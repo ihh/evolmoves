@@ -7515,10 +7515,14 @@ likelihood and the sparsity prior.  The posterior $\Pr(\delta_{ij} = 1
 route.
 
 \paragraph{Composition and ancestral reconstruction.}
-The trait factor is additive: it contributes $\log P(\{t_\ell\} \mid
-\tree, \traitgen, \traitrate)$ to the joint target alongside the sequence
-likelihood and the other priors, sharing the tree and branch lengths but
-no other state.  Ancestral trait states, when wanted for reporting, are
+The trait factor is a \emph{likelihood} factor: it contributes $\log
+P(\{t_\ell\} \mid \tree, \traitgen, \traitrate)$ to the joint data
+likelihood --- tempered like the sequence likelihood under MC$^3$ (on its
+own tempering axis, defaulting to the model-wide temperature) rather than
+as an untempered prior --- while its parameter priors ($S$, $\traitfreq$,
+$\traitrate$, and the BSSVS indicators) sit on the prior side.  It shares
+the tree and branch lengths but no other state.  Ancestral trait states,
+when wanted for reporting, are
 drawn post hoc by the standard downward stochastic traceback (Felsenstein
 pruning followed by a root-to-leaf sampling pass), an exact draw from the
 joint ancestral posterior under the sampled $(\traitgen, \traitrate)$.

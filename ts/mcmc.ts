@@ -957,9 +957,15 @@ export function finalTargetToFactorOverrides(
  *  A term may override exactly these; an override registered for any other name is
  *  silently dead and is rejected by `validateLikelihoodOverrideOwnership`.  Keep
  *  in sync with the factor lookups in this file (substitution-felsenstein /
- *  indel-pairhmm / coupling-excess). */
+ *  indel-pairhmm / coupling-excess / trait-ctmc).
+ *
+ *  `trait-ctmc` (F3.6) is an ADDITIVE data-likelihood factor (the Lemey discrete-trait
+ *  phylogeography factor), summed into the likelihood and tempered on its own `'trait'` axis
+ *  (falling back to the model-wide `temperature`), so under MC³ it is tempered like the rest of the
+ *  data rather than treated as an untempered prior — unlike the tree prior, which is genuinely a
+ *  prior and uses the additive-`logProb` + `ownsTreePrior` seam, NOT this registry. */
 export const KNOWN_LIKELIHOOD_FACTORS: ReadonlySet<string> = new Set([
-    'substitution-felsenstein', 'indel-pairhmm', 'coupling-excess',
+    'substitution-felsenstein', 'indel-pairhmm', 'coupling-excess', 'trait-ctmc',
 ]);
 
 export function makeTargetLogLikelihood(
@@ -1063,6 +1069,17 @@ export function makeTargetLogLikelihood(
     }
     const T_sub = getTempSub(params);
     const invT_sub = T_sub === 1 ? 1 : 1 / T_sub;
+    // F3.6: the discrete-trait phylogeography factor (Lemey trait CTMC).  An ADDITIVE data factor,
+    // independent of substitution/indel, so add it up front (it is then included in BOTH the
+    // override early-return below and the default path).  Tempered on the `'trait'` axis, falling
+    // back to the model-wide `temperature` ⇒ tempered like the rest of the data under MC³.  The
+    // override returns the UNTEMPERED trait log-likelihood; 1/T is applied here.
+    const traitOverride = factorOverrides?.get('trait-ctmc');
+    if (traitOverride !== undefined) {
+      const T_trait = params.temperatures?.get('trait') ?? params.temperature ?? 1;
+      const invT_trait = T_trait === 1 ? 1 : 1 / T_trait;
+      logLikelihood += invT_trait * await traitOverride(history, params, config?.boundExtra ?? new Map());
+    }
     // F5.5 framework extension C (likelihood-factor override registry):
     // if a term has registered an override for the substitution
     // Felsenstein factor, call it instead of the default per-column

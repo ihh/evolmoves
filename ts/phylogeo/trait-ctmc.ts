@@ -30,7 +30,7 @@ import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping, Alphabet } from '../sequence';
 import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
 import { sampleAncestralColumn, augSymToResidue } from '../ancestral';
-import { ChainState, StateSlot, Operator, EffectClass, LogTargetTerm } from '../priors';
+import { ChainState, StateSlot, Operator, EffectClass, LogTargetTerm, LikelihoodFactorOverride } from '../priors';
 import { registerLeafAnnotationKind, LEAF_ANNOTATION_SPECS } from '../leaf-annotations';
 import { sampleDirichlet, logDirichletDensity } from '../substmodels/gtr';
 import { logGammaPdf, lgamma } from '../substmodels/block-gibbs';
@@ -270,13 +270,21 @@ export function traitCTMCTerm(opts: TraitCTMCOpts): LogTargetTerm {
   const readInd = (e: Map<string, StateSlot>) => bssvs ? (e.get(TRAIT_IND_SLOT)!.value as number[]) : undefined;
 
   const filled = (n: number, v: number): Real[] => new Array<Real>(n).fill(v);
+  // logProb carries only the PARAMETER PRIORS (Dir on exch/freq, Gamma on rate, BSSVS).  The trait
+  // DATA likelihood is the tempered `'trait-ctmc'` likelihood factor (below), so under MC³ it is
+  // tempered like the rest of the data rather than treated as an untempered prior.
   const logProb = (state: ChainState): Real => {
     const exch = readExch(state.extra), freq = readFreq(state.extra), rate = readRate(state.extra);
     if (rate <= 0) return -Infinity;
-    const ind = readInd(state.extra);
     let prior = logDirichletDensity(exch, filled(nExch, exchConc)) + logDirichletDensity(freq, filled(D, freqConc)) + logGammaPdf(rate, rateShape, rateRate);
+    const ind = readInd(state.extra);
     if (ind) { const bp = bssvsLogPrior(ind, D, poissonMean); if (bp === -Infinity) return -Infinity; prior += bp; }
-    return prior + traitLogLikelihood(state.history, kind, states, exch, freq, rate, ind);
+    return prior;
+  };
+  const traitFactor: LikelihoodFactorOverride = async (history, _params, extra) => {
+    const rate = readRate(extra);
+    if (rate <= 0) return -Infinity;
+    return traitLogLikelihood(history, kind, states, readExch(extra), readFreq(extra), rate, readInd(extra));
   };
 
   const schema: { slotName: string; kind: string }[] = [
@@ -309,5 +317,6 @@ export function traitCTMCTerm(opts: TraitCTMCOpts): LogTargetTerm {
       if (bssvs) m.set(TRAIT_IND_SLOT, { kind: 'IntegerArray', value: new Array<number>(nExch).fill(1) });   // all routes on
       return m;
     },
+    likelihoodFactorOverrides: new Map<string, LikelihoodFactorOverride>([['trait-ctmc', traitFactor]]),
   };
 }
