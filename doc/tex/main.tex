@@ -148,6 +148,7 @@
 \newcommand\localenvelope{{\tt LocalEnvelope}}
 \newcommand\localalignmentenvelope{{\tt LocalAlignmentEnvelope}}
 \newcommand\minimalrealignenvelope{{\tt MinimalRealignEnvelope}}
+\newcommand\nearendpoint{{\tt NearEndpoint}}
 \newcommand\gaptraceback{{\tt GapTraceback}}
 \newcommand\aligntraceback{{\tt AlignTraceback}}
 \newcommand\tkfprobabilities{{\tt TKFprobabilities}}
@@ -1453,15 +1454,24 @@ and $c'=(x',y'), c_1=(x_1,y_1), c_2=(x_2,y_2) \in a$ are coordinates with $x_1 <
 \\
 \localenvelope(\envindicator_1,\envindicator_2,c_1,c_2) & = & \hybridenvelope(\hybridenvelope((\envindicator_1,\envindicator_2),c_1),\envindicator_1,c_2)
 \end{eqnarray*}
-The \localalignmentenvelope\ constrains the alignment to the most likely state path except in a banded central region, flanked by match states at $c_1$ and $c_2$
+The \localalignmentenvelope\ constrains the alignment to a banded central region flanked
+by forced match states at $c_1$ and $c_2$.  It is the two-pin case of the
+\minimalrealignenvelope\ (\secref{minimalrealignenvelope}): the two flanking anchors
+$c_1,c_2$ are the pins, and the band between them is the free window,
 \[
-\localalignmentenvelope(\len_x,\len_y,a,K,c_1,c_2) = \localenvelope(V^{(p)},V^{(a)},c_1,c_2)
+\localalignmentenvelope(\len_x,\len_y,a,K,c_1,c_2) = \minimalrealignenvelope(\len_x,\len_y,a,K,[c_1,c_2]).
 \]
-where
-\begin{eqnarray*}
-V^{(p)} & = & \statepathenvelope(\mostprobablestatepath(a,\len_x,\len_y)) \\
-V^{(a)} & = & \alignmentbandedenvelope(\len_x,\len_y,a,K)
-\end{eqnarray*}
+This replaces the earlier hybrid form $\localenvelope(V^{(p)},V^{(a)},c_1,c_2)$ with
+$V^{(p)}=\statepathenvelope(\mostprobablestatepath(a,\len_x,\len_y))$ and
+$V^{(a)}=\alignmentbandedenvelope(\len_x,\len_y,a,K)$, which (i) did not actually
+\emph{force} the anchor matches --- a banded corner admits an inserted residue at the
+anchor, the model permitting $\del\to\ins$ --- and (ii) built the corner cell from a
+direction-dependent $\alignedpos$ in the re-sampled $m$-frame, so the forward and reverse
+boxes differed and detailed balance held only via the membership guard of \secref{forward}
+scoring out-of-box reverse paths $-\infty$ (correct, but over-rejecting).  The two-pin
+\minimalrealignenvelope\ forces the anchors as matches and, being a deterministic function
+of $(a,P)$ re-resolved per frame from the invariant anchor columns, is direction-invariant
+by construction; the membership guard then performs only its proper minimal role.
 
 \subsubsection{Minimal realign envelope}
 \seclabel{minimalrealignenvelope}
@@ -1518,13 +1528,27 @@ $x$-residue.)  For efficiency a row need not store past one beyond the previous 
 $\xend(j)\le\xreach(j-1)+1$, since further cells are reachable only via the row's own
 staircase.
 
-Because $\minimalrealignenvelope$ is a deterministic function of $a$ and $P$, and the
-realign's reverse density (\secref{prunegraftalign}, \splitandalignprob) is evaluated under
-the {\em same} $a$ and $P$, the forward proposal and reverse density use the identical
-envelope; under the matched-reverse construction it carries no extra Hastings factor, exactly
-as $\localalignmentenvelope$ does.  A reverse path that un-pins a match passes through an
-excluded (unreachable) cell and so is scored zero by the envelope-membership guard of
-\algoref{alignnodesprob}, matching the forward sampler, which cannot produce it.
+The pin set $P$ must be a deterministic function of the move's INVARIANT structure: each pin
+is an anchor column matched across the realigned branch (the attaching node's residue matched
+to $x$'s) and present in BOTH $\buildmsa(\history)$ and $\buildmsa(\history')$ --- a column the
+realign neither creates nor destroys.  Such a column is RE-RESOLVED PER FRAME into its
+$(m,x)$ cell via $\alignedpos$ over that frame's MSA: the $x$-coordinate is invariant ($x$ is
+untouched), while the $m$-coordinate is that frame's index of the anchor column and need
+\emph{not} be numerically equal across frames (the $m$-frame is re-sampled by
+$\samplemidpoint$).  A column failing the validity test in either frame is demoted to the
+free band, symmetrically.
+
+Detailed balance therefore requires PER-FRAME SELF-CONSISTENCY plus the membership guard,
+NOT numeric envelope-cell equality across frames.  The forward realign samples in $h_m$'s
+$m$-frame and the reverse density scores the old path in $\history_0$'s $m$-frame; the
+matched-reverse involution pairs them, and each path is scored against \emph{its own} frame's
+envelope, built --- corners and the inter-pin band alike, the band re-interpolated per frame
+--- from the same invariant pin columns.  A reverse path that un-pins a match passes through
+an excluded (unreachable) cell and is scored zero by the envelope-membership guard of
+\algoref{alignnodesprob}, matching the forward sampler, which cannot produce it.  Because each
+frame re-resolves the \emph{same} invariant columns, the construction is direction-invariant
+even though the numeric cells differ --- which is why the local envelope (the two-pin case)
+is detailed-balance-correct with no extra Hastings factor.
 
 \subsection{Pair HMM alignment algorithms}
 
@@ -2754,21 +2778,15 @@ The following algorithms are used by MCMC moves to perform various tasks.
 \end{itemize}
 
 \begin{algorithm}
-\caption{$\makepairguide(l,m,n,x,\history,\guidemsa,\envcoords)$}
+\caption{$\makepairguide(l,m,n,x,\history,\guidemsa,\tree_0,\envcoords)$}
 \alglabel{makepairguide}
 \index{Local envelope coordinates ($\envcoords$)}
-\algrequire{A tree $\tree=(\nodeset,\ldots)$ to be attached by node $m \in \nodeset$ to $x \notin \nodeset$, and a guide MSA that is stale with respect to $m$ (but not w.r.t. $l,n \in \nodeset$ or $x$); also, optionally, local envelope start and end coordinates (node-to-position mappings) $\envcoords=[a_1,a_2]$ where each $a:\nodeset \to \naturals$ is a node-to-coordinate map for an alignment column from $\guidemsa$ that must include coordinates for nodes $l$, $n$, and $x$}
+\algrequire{A tree $\tree=(\nodeset,\ldots)$ to be attached by node $m \in \nodeset$ to $x \notin \nodeset$, and a guide MSA that is stale with respect to $m$ (but not w.r.t. $l,n \in \nodeset$ or $x$); the pre-split tree $\tree_0$ in which $(l,n)$ is an edge and $x$ is present (used to pick the relay endpoint on $x$'s side --- $\nearendpoint(\tree_0,x,l,n)$, the endpoint of $(l,n)$ reached first walking from $x$ without crossing $(l,n)$; a topology property, identical in the forward and matched-reverse directions); also, optionally, local envelope start and end coordinates (node-to-position mappings) $\envcoords=[a_1,a_2]$ where each $a:\nodeset \to \naturals$ is a node-to-coordinate map for an alignment column from $\guidemsa$ that must include coordinates for nodes $l$, $n$, and $x$}
 \algensure{A pairwise alignment $\alpha^{(mx)}$ that can be used for the $m$-to-$x$ envelope, along with (if $\envcoords$ was supplied) a list $\envcoords^{(mx)}$ containing two ($m$-position,$x$-position) coordinate-pairs for the start and end positions of the local envelope}
 \begin{algorithmic}[1]
 \State $\nodeset,\tree,\branch,\len,\pairwise \gets \history$
-\State $\ell_{lm} \gets \branch_{\canonical{lm}}$
-\State $\ell_{mn} \gets \branch_{\canonical{mn}}$
 \State $\msa \gets \buildmsa(\history)$
-\State \If{$\ell_{lm} < \ell_{mn}$}
-  \State $k \gets l$
-  \Else
-  \State $k \gets n$
-  \EndIf
+\State $k \gets \nearendpoint(\tree_0, x, l, n)$ \Comment{the endpoint of $(l,n)$ on $x$'s side (NOT the branch-length-closer one): by the connected-present-set property of homology columns, $k$ lies in every column linking $x$ to the $(l,n)$ region, so the relay $\getpair_{mk}\compose\getpair_{kx}$ recovers exactly the invariant $m$-to-$x$ homology set, direction-invariantly}
 \State $\alpha^{(mx)} \gets \getpair_{mk}(\msa) \compose \getpair_{kx}(\guidemsa)$
 \State \If{$\envcoords$ is nonempty}
   \State $a_1, a_2 \gets \envcoords$
