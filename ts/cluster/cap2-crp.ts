@@ -42,6 +42,32 @@ export function crpCap2LogDensity(summary: PartitionSummary, alphaZ: number): nu
   return logGamma(alphaZ) + summary.K * Math.log(alphaZ) - logGamma(alphaZ + summary.M);
 }
 
+/**
+ * LF-1 — the GENERAL Ewens partition log-density for an arbitrary (n-ary) block
+ * structure, the cap>2 generalisation of {@link crpCap2LogDensity} for the
+ * dynamic-latent-field model (which permits blocks of size > 2):
+ *
+ *   log P(C | α_z) = log Γ(α_z) + K log α_z + Σ_b log Γ(|b|) − log Γ(α_z + M),
+ *
+ * where the standard CRP block weight `(|b|−1)! = Γ(|b|)` is no longer 1 once a
+ * block exceeds size 2.  On any cap-2 partition every `|b| ∈ {1,2}` so
+ * `log Γ(|b|) = 0` and this reduces EXACTLY to `crpCap2LogDensity` (bit-identical).
+ * `blockSizes` is the multiset of block sizes (`Σ = M`); order is irrelevant.
+ */
+export function crpLogDensity(blockSizes: number[], alphaZ: number): number {
+  let M = 0, blockTerm = 0;
+  for (const s of blockSizes) { M += s; blockTerm += logGamma(s); }
+  return logGamma(alphaZ) + blockSizes.length * Math.log(alphaZ) + blockTerm - logGamma(alphaZ + M);
+}
+
+/** Block sizes (one entry per distinct table) from a `blockId: number[]` codec
+ *  (item `i` belongs to table `blockId[i]`; table ids need not be contiguous). */
+export function blockSizesFromBlockId(blockId: number[]): number[] {
+  const sizes = new Map<number, number>();
+  for (const t of blockId) sizes.set(t, (sizes.get(t) ?? 0) + 1);
+  return [...sizes.values()];
+}
+
 /** Sequential standard-CRP seating of M items → table id per item (blocks any size).
  *  Exported for the TKF-DP SBC truth-draw, which draws `(α_z, B)` JOINTLY from the
  *  full CRP + Gamma and rejects the whole replicate when B is not cap-2 — i.e. truth

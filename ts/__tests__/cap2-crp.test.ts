@@ -9,6 +9,7 @@
  */
 import {
   crpCap2LogDensity, partitionSummary, sampleCRPCap2, enumerateCap2Partitions, cap2Key,
+  crpLogDensity, blockSizesFromBlockId,
 } from '../cluster/cap2-crp';
 import { seededRNG } from '../rng';
 
@@ -62,6 +63,38 @@ describe('cap2-crp (DP-2a)', () => {
     let maxDev = 0;
     for (const [key, d] of dens) maxDev = Math.max(maxDev, Math.abs((count.get(key) ?? 0) / N - d));
     expect(maxDev).toBeLessThan(0.01);
+  });
+
+  // ---- LF-1: general (n-ary) Ewens density; cap-2 is the special case. ----
+  test('crpLogDensity == crpCap2LogDensity on every cap-2 partition (bit-identical)', () => {
+    for (const alphaZ of [0.5, 1.5, 3.0]) {
+      for (const M of [1, 2, 3, 4, 5]) {
+        for (const p of enumerateCap2Partitions(M)) {
+          // block sizes from the partner codec: singleton=1, each pair=2.
+          const sizes: number[] = [];
+          const seen = new Array<boolean>(M).fill(false);
+          for (let i = 0; i < M; i++) { if (seen[i]) continue; if (p[i] === i) { sizes.push(1); seen[i] = true; } else { sizes.push(2); seen[i] = true; seen[p[i]] = true; } }
+          expect(crpLogDensity(sizes, alphaZ)).toBeCloseTo(crpCap2LogDensity(partitionSummary(p), alphaZ), 12);
+        }
+      }
+    }
+  });
+
+  test('crpLogDensity matches the explicit Ewens formula for n-ary blocks (size ≥ 3)', () => {
+    const alphaZ = 2.0;
+    // one triple + one pair + one singleton: M=6, K=3, block weights (3-1)!·(2-1)!·(1-1)!=2.
+    const sizes = [3, 2, 1], M = 6, K = 3;
+    // Γ(α)/Γ(α+M) = 1/Π(α+m); ∏_b (|b|-1)! = 2·1·1 = 2.
+    let gr = 1; for (let m = 0; m < M; m++) gr *= alphaZ + m;
+    const expected = Math.log(1 / gr) + K * Math.log(alphaZ) + Math.log(2);
+    expect(crpLogDensity(sizes, alphaZ)).toBeCloseTo(expected, 10);
+  });
+
+  test('blockSizesFromBlockId recovers block sizes from a non-contiguous blockId codec', () => {
+    // items 0,3 → table 7; item 1 → table 2; items 2,4,5 → table 9.
+    expect(blockSizesFromBlockId([7, 2, 9, 7, 9, 9]).sort((a, b) => a - b)).toEqual([1, 2, 3]);
+    // n-ary density via blockId == via explicit sizes.
+    expect(crpLogDensity(blockSizesFromBlockId([7, 2, 9, 7, 9, 9]), 2.0)).toBeCloseTo(crpLogDensity([3, 2, 1], 2.0), 12);
   });
 });
 
