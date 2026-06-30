@@ -539,6 +539,18 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // single-option clamps stay here (§8.3).  `cfg` reproduces the previous
         // inline parseInt / parseFloat / enum-fallback / `!!` exactly.
         const cfg = parseOptions(opts) as unknown as McmcOptions;
+        // F3.6(b) MASCO structured coalescent REQUIRES Mode-2 (it reads tree.nodeTimes) and is a
+        // single-chain, single-family prior.  Force --time-tree on (and reject the incompatible
+        // multi-chain/multi-family modes) before the Mode-2 block reads opts.timeTree.
+        if (opts.masco) {
+            if (opts.families) { process.stderr.write('Error: --masco is not compatible with --families (multi-family structured coalescent is a later increment).\n'); process.exit(1); }
+            if (opts.replica) { process.stderr.write('Error: --masco is single-chain only (not --replica).\n'); process.exit(1); }
+            if (opts.traitCtmc) { process.stderr.write('Error: --masco is not combinable with --trait-ctmc — the trait-CTMC likelihood factor does not yet compose with Mode-2 (time-tree). Supply demes via --masco-deme-data instead.\n'); process.exit(1); }
+            if (!opts.timeTree) {
+                opts.timeTree = true;
+                if (!opts.quiet) process.stderr.write('--masco implies --time-tree (Mode-2): the structured coalescent needs node times.\n');
+            }
+        }
         const inputPath = cfg.input;
         const modelPath = cfg.model;
         const outputPath = cfg.output;
@@ -771,6 +783,37 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const leafNodes = new Set(Array.from(GetTreeNodes(initialHistory.tree)).filter((n) => (deg.get(n) ?? 0) <= 1));
             validateLeafAnnotations(initialHistory, leafNodes, initialHistory.nodeName!);
             if (!quiet) process.stderr.write(`Registered Lemey trait CTMC '${traitKind}' (${byLeaf.size} leaves annotated from ${opts.traitData}).\n`);
+        }
+
+        // F3.6(b) — MASCO: load per-leaf demes under the shared 'phylogeography.deme' kind (the
+        // same annotation --trait-ctmc uses), and derive the deme ordering.  Declared at function
+        // scope so the Mode-2 block below can read it when it builds the structured-coalescent term.
+        let mascoDemes: string[] = [];
+        if (opts.masco) {
+            const kind = 'phylogeography.deme';
+            registerTraitAnnotationKinds();
+            if (!(kind in LEAF_ANNOTATION_SPECS)) {
+                registerLeafAnnotationKind(kind, { valueType: 'string', doc: 'phylogeography deme', requiredPerLeaf: false });
+            }
+            // --masco is self-contained: it loads its own deme TSV.  (We do NOT reuse a
+            // --trait-ctmc-supplied annotation, because running the trait-CTMC likelihood factor
+            // alongside Mode-2 is a separate, currently-unsupported combination — the trait factor
+            // reads a rate slot the Mode-2 resumeExtra path does not initialize, trait-ctmc.ts:269.)
+            if (!opts.mascoDemeData) {
+                process.stderr.write("Error: --masco requires --masco-deme-data <file> (leaf→deme TSV)\n");
+                process.exit(1);
+            }
+            const byLeaf = loadLeafAnnotationsTSV(opts.mascoDemeData, kind, initialHistory.nodeName!.nameToNode) as Map<number, string>;
+            initialHistory = { ...initialHistory, leafAnnotations: mergeLeafAnnotations(initialHistory.leafAnnotations, kind, byLeaf) };
+            const deg = new Map<number, number>();
+            for (const bk of initialHistory.tree) { const [u, v] = parseBranch(bk); deg.set(u, (deg.get(u) ?? 0) + 1); deg.set(v, (deg.get(v) ?? 0) + 1); }
+            const leafNodes = new Set(Array.from(GetTreeNodes(initialHistory.tree)).filter((n) => (deg.get(n) ?? 0) <= 1));
+            validateLeafAnnotations(initialHistory, leafNodes, initialHistory.nodeName!);
+            const observed = [...new Set<string>([...byLeaf.values()])].sort();
+            mascoDemes = opts.mascoDemes ? String(opts.mascoDemes).split(',').map((s: string) => s.trim()).filter((s: string) => s.length > 0) : observed;
+            for (const d of observed) if (!mascoDemes.includes(d)) { process.stderr.write(`Error: --masco-demes omits observed deme '${d}'\n`); process.exit(1); }
+            if (mascoDemes.length < 1) { process.stderr.write('Error: --masco found no demes (empty deme data)\n'); process.exit(1); }
+            if (!quiet) process.stderr.write(`MASCO structured coalescent: K=${mascoDemes.length} demes [${mascoDemes.join(',')}] (${byLeaf.size} leaves) from ${opts.mascoDemeData}.\n`);
         }
 
         // Input summary (model-independent).  The initial log-likelihood + the
@@ -1112,13 +1155,37 @@ async function executeMcmcRun(opts: any): Promise<void> {
             ]);
             const { N, S } = coalescentIntervals(tree, nodeTimes);
             const Ne = opts.coalescentNe !== undefined ? parseFloat(opts.coalescentNe) : Math.max(1e-3, S / Math.max(1, N - 1));
+            // F3.6(b): MASCO REPLACES the panmictic coalescent as the (single-owner) genealogy
+            // prior; both set ownsTreePrior, so validateTreePriorOwnership rejects having both.
+            let genealogyPrior;
+            if (opts.masco) {
+                const { mascotTerm } = await import('../timetree/mascot');
+                const K = mascoDemes.length;
+                const parseList = (v: any) => String(v).split(',').map((s: string) => parseFloat(s.trim()));
+                const initNe = opts.mascoNe ? parseList(opts.mascoNe) : undefined;
+                const initMig = opts.mascoMigration ? parseList(opts.mascoMigration) : undefined;
+                if (initNe && initNe.length !== K) { process.stderr.write(`Error: --masco-ne needs ${K} values (one per deme), got ${initNe.length}\n`); process.exit(1); }
+                if (initMig && initMig.length !== K * (K - 1)) { process.stderr.write(`Error: --masco-migration needs ${K * (K - 1)} values (K(K-1) off-diagonal), got ${initMig.length}\n`); process.exit(1); }
+                genealogyPrior = mascotTerm({
+                    demes: mascoDemes, annotationKind: 'phylogeography.deme',
+                    initNe, initMig,
+                    neHyperRate: opts.mascoNePrior !== undefined ? parseFloat(opts.mascoNePrior) : undefined,
+                    migPriorRate: opts.mascoMigPrior !== undefined ? parseFloat(opts.mascoMigPrior) : undefined,
+                    neWeight: parseFloat(opts.weightMascoNe ?? '1'),
+                    migWeight: parseFloat(opts.weightMascoMigration ?? '1'),
+                });
+            } else {
+                genealogyPrior = constantCoalescentTermFixedNe(Ne);
+            }
             priorTerms.push(
-                constantCoalescentTermFixedNe(Ne),
+                genealogyPrior,
                 uclnClockTerm({ logMean: M, logSd: sigma }),
                 timeTreeMovesTerm({ logScaleBound: 0.5 }),
                 timeTreeRateMovesTerm({ logScaleBound: 0.5 }),
             );
-            if (!quiet) process.stderr.write(`Mode-2 (time-tree): rooted at node ${root}, Ne=${Ne.toFixed(4)} (coalescent MLE), UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}); coalescent×UCLN prior + time/rate moves registered.\n`);
+            if (!quiet) process.stderr.write(opts.masco
+                ? `Mode-2 (time-tree): rooted at node ${root}, MASCO structured coalescent (K=${mascoDemes.length} demes [${mascoDemes.join(',')}]) × UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}) + time/rate moves registered.\n`
+                : `Mode-2 (time-tree): rooted at node ${root}, Ne=${Ne.toFixed(4)} (coalescent MLE), UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}); coalescent×UCLN prior + time/rate moves registered.\n`);
             // Mode-2 footgun guard.  Two classes of Mode-1 move are incompatible with the
             // time-tree state and are disabled here (Mode-2 supplies replacements):
             //  (a) TOPOLOGY moves re-topologize the tree but do NOT re-key the
