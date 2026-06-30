@@ -4,7 +4,7 @@ import { PairwiseAlignment, PairwiseAlignmentMap } from "./pairalign";
 import { Anc, Desc, parseNewick, Tree, Node, Parent, Children, BranchKey, GetTreeNodes, postorderTraversal, parseBranch, Descendants, BranchLength, BranchLengthMap, makeBranchKey, treeToNewick  } from "./tree";
 import { PairHMM } from "./hmm";
 import { MSA, MSALengths, parseMSA, NodeNameMap, GetPair, AlignedPos, MSAColumn, ColumnResidues, isValidNodeNameMap } from "./msa";
-import { FullEnvelope, AlignmentEnvelope, AlignmentBandedEnvelope, minimalRealignBand } from "./envelope";
+import { FullEnvelope, AlignmentEnvelope, LocalAlignmentEnvelope, AlignmentBandedEnvelope } from "./envelope";
 import { SmideStateIndex, MostProbableStatePath } from './smide';
 
 /**
@@ -988,24 +988,8 @@ export function MakeEnvelope(
   envCoords: PairwiseEnvelopeCoordinates
 ): AlignmentEnvelope {
   if (envCoords !== null) {
-    // `\localalignmentenvelope = \minimalrealignenvelope(Lx,Ly,a,K,[c1,c2])`
-    // (amendment B, approved 2026-06-30).  The two flanking match anchors c1,c2 are
-    // the PINS of the minimal realign band; the band between them is the free window,
-    // and the pre/post windows are banded around the same per-frame-resolved pin
-    // centerline.  This replaces the old `LocalAlignmentEnvelope` box+MPS hybrid, which
-    // (i) did not actually FORCE the anchor matches (a banded corner admits D→I at the
-    // anchor) and (ii) built its corner from a direction-VARIANT `AlignedPos` in the
-    // re-sampled m-frame, so the forward and reverse boxes differed (the membership
-    // guard in `logAlignNodesProb` kept that correct but over-rejecting).  The two-pin
-    // form forces the anchors and is a deterministic function of the per-frame anchors,
-    // hence direction-invariant by construction.
-    //
-    // c1,c2 are DP-cell coords (the +1'd match cells from
-    // `GetPairwiseEnvelopeCoordinates`); `minimalRealignBand` wants 0-based residue
-    // pins, hence the -1.
     const [c1, c2] = envCoords;
-    const pins: [SeqPos, SeqPos][] = [[c1[0] - 1, c1[1] - 1], [c2[0] - 1, c2[1] - 1]];
-    return minimalRealignBand(Lx, Ly, hmm.getNumStates(), hmm.getStateTypeFunction(), a, K, pins);
+    return LocalAlignmentEnvelope(hmm, Lx, Ly, hmm.getNumStates(), hmm.getStateTypeFunction(), a, K, c1[0], c1[1], c2[0], c2[1]);
   } else if (K !== Infinity) {
     return AlignmentBandedEnvelope(Lx, Ly, hmm.getNumStates(), hmm.getStateTypeFunction(), a, K);
   } else {

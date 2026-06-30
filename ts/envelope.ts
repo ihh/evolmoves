@@ -201,20 +201,11 @@ export function AlignmentBandedEnvelope(Lx: SeqLen, Ly: SeqLen, N: StateIndex, s
 
 /**
  * Creates a local alignment envelope for a specific region.
- *
- * @deprecated SUPERSEDED by {@link minimalRealignBand} as of amendment B (2026-06-30).
- * `MakeEnvelope`'s `envCoords !== null` branch no longer selects this — it builds the
- * two-pin `minimalRealignBand` instead, because (i) this box+MPS hybrid does not actually
- * FORCE the anchor matches (a banded corner admits `D→I` at the anchor) and (ii) its corner
- * was a direction-VARIANT `AlignedPos` in the re-sampled m-frame (forward≠reverse box).
- * Retained only as the TS mirror of the (also-superseded) `smide_forward_local_wasm` Rust
- * kernel and its unit test (`envelope.test.ts`); a future re-port of that kernel to the
- * `(start,end,reach)` shape would delete both this and the kernel.
- *
+ * 
  * This envelope restricts the alignment search to a local region
  * defined by coordinate bounds, using a banded approach within
  * that region.
- *
+ * 
  * @param hmm The pair HMM used for alignment
  * @param Lx Length of the first sequence
  * @param Ly Length of the second sequence
