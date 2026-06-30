@@ -51,9 +51,15 @@ export function pairClusterId(hA: string, hB: string): string {
 }
 /** The OTHER coord-key in a PAIR cluster id (cap-2 convenience; for n-ary use
  *  {@link blockMembersOf}).  Coord-keys never contain ':', so the first ':' is the
- *  separator. */
+ *  separator.  THROWS on a size>2 block — `partnerOf` is meaningless for n-ary, and a
+ *  silent wrong substring would corrupt the partition; this converts every
+ *  not-yet-n-ary-converted cap-2 consumer into a loud failure (mirrors the
+ *  {@link partitionSummaryFromSlot} guard). */
 export function partnerOf(clusterId: string, h: string): string {
   const i = clusterId.indexOf(PAIR_SEP);
+  if (clusterId.indexOf(PAIR_SEP, i + 1) >= 0) {
+    throw new Error(`partnerOf: block ${clusterId} has size > 2; use blockMembersOf for n-ary blocks.`);
+  }
   const a = clusterId.slice(0, i), b = clusterId.slice(i + 1);
   return a === h ? b : a;
 }
