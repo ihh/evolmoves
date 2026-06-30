@@ -33,12 +33,41 @@ import { sampleAncestralColumn, augSymToResidue } from '../ancestral';
 import { ChainState, StateSlot, Operator, EffectClass, LogTargetTerm } from '../priors';
 import { registerLeafAnnotationKind, LEAF_ANNOTATION_SPECS } from '../leaf-annotations';
 import { sampleDirichlet, logDirichletDensity } from '../substmodels/gtr';
-import { logGammaPdf } from '../substmodels/block-gibbs';
+import { logGammaPdf, lgamma } from '../substmodels/block-gibbs';
 
 // ── Slots (owned by the term) ──────────────────────────────────────────────────────────────────
 export const TRAIT_EXCH_SLOT = 'trait.exchangeabilities';   // (D(D−1)/2,) simplex, upper-tri lex order
 export const TRAIT_FREQ_SLOT = 'trait.frequencies';         // (D,) simplex
 export const TRAIT_RATE_SLOT = 'trait.rate';                // [r] CTMC clock rate (scales branch lengths)
+export const TRAIT_IND_SLOT = 'trait.indicators';           // (D(D−1)/2,) BSSVS δ∈{0,1}, upper-tri lex order
+
+/** The i<j lexicographic (upper-triangular) index ↔ (i,j) for the exch / indicator vectors. */
+function exchPairs(D: number): [number, number][] {
+  const out: [number, number][] = [];
+  for (let i = 0; i < D; i++) for (let j = i + 1; j < D; j++) out.push([i, j]);
+  return out;
+}
+/** Is the trait graph with edges {(i,j): δ_ij=1} connected (⇒ Λ irreducible)?  Union-find over D. */
+function indicatorsConnected(indicators: number[], D: number): boolean {
+  const parent = Array.from({ length: D }, (_u, i) => i);
+  const find = (x: number): number => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+  const pairs = exchPairs(D);
+  for (let e = 0; e < pairs.length; e++) if (indicators[e] > 0.5) { const [a, b] = pairs[e]; parent[find(a)] = find(b); }
+  const r0 = find(0);
+  for (let i = 1; i < D; i++) if (find(i) !== r0) return false;
+  return true;
+}
+/** BSSVS log-prior on the indicators: a truncated Poisson on `K = Σδ` (mean `poissonMean`) with the
+ *  configuration uniform within each `K` (`−log C(maxK, K)` ⇒ marginal `K ∼ Poisson`), and `−∞` for
+ *  any δ that disconnects the trait graph (keeping Λ irreducible).  Constant normaliser dropped. */
+export function bssvsLogPrior(indicators: number[], D: number, poissonMean: number): number {
+  if (!indicatorsConnected(indicators, D)) return -Infinity;
+  const K = indicators.reduce((s, d) => s + (d > 0.5 ? 1 : 0), 0);
+  const maxK = (D * (D - 1)) / 2;
+  const logPoisson = K * Math.log(poissonMean) - poissonMean - lgamma(K + 1);
+  const logChoose = lgamma(maxK + 1) - lgamma(K + 1) - lgamma(maxK - K + 1);
+  return logPoisson - logChoose;
+}
 
 /** Register the standard phylogeography trait annotation kinds (idempotent — skips any already
  *  registered, so two trait terms in one run don't collide). */
@@ -50,18 +79,20 @@ export function registerTraitAnnotationKinds(): void {
   }
 }
 
-/** Build the reversible trait rate matrix `Λ[i][j] = S[i][j]·π[j]`, NORMALISED to unit expected
+/** Build the reversible trait rate matrix `Λ[i][j] = δ_ij·S[i][j]·π[j]`, NORMALISED to unit expected
  *  rate (`Σ_i π_i·(−Λ_ii) = 1`), so the absolute trait-change scale lives entirely in `trait.rate`
- *  × branch lengths.  `exch` is the upper-triangular (i<j lexicographic) symmetric vector. */
-export function buildTraitRateMatrix(states: string[], exch: Real[], freq: Real[]): DenseRateMatrix {
+ *  × branch lengths.  `exch` is the upper-triangular (i<j lexicographic) symmetric vector.
+ *  `indicators` (BSSVS) optionally masks rates: `δ_ij∈{0,1}` (default all-on); the normalisation is
+ *  computed AFTER masking, so the on-rates carry the full unit-rate budget. */
+export function buildTraitRateMatrix(states: string[], exch: Real[], freq: Real[], indicators?: number[]): DenseRateMatrix {
   const D = states.length;
   const alph = states.map((_s, i) => String.fromCharCode(33 + i)) as Alphabet;   // dummy D-letter alphabet
   const Q = new DenseRateMatrix(createDummyAlphabetMapping(alph), freq);
-  // off-diagonal Λ_ij = S_ij·π_j (S symmetric, from the upper-tri vector).
+  // off-diagonal Λ_ij = δ_ij·S_ij·π_j (S symmetric, from the upper-tri vector).
   let k = 0;
   const S: Real[][] = Array.from({ length: D }, () => new Array<Real>(D).fill(0));
-  for (let i = 0; i < D; i++) for (let j = i + 1; j < D; j++) { S[i][j] = S[j][i] = exch[k++]; }
-  // expected rate before normalisation.
+  for (let i = 0; i < D; i++) for (let j = i + 1; j < D; j++) { const d = indicators ? (indicators[k] > 0.5 ? 1 : 0) : 1; S[i][j] = S[j][i] = d * exch[k]; k++; }
+  // expected rate AFTER masking.
   let rate = 0;
   for (let i = 0; i < D; i++) { let row = 0; for (let j = 0; j < D; j++) if (j !== i) row += S[i][j] * freq[j]; rate += freq[i] * row; }
   const scale = rate > 0 ? 1 / rate : 1;
@@ -103,9 +134,9 @@ export function traitColumnAndResidues(history: History, kind: string, states: s
 }
 
 /** The trait Felsenstein log-likelihood for one (history, params) — marginalises ancestral
- *  trait states. */
-export function traitLogLikelihood(history: History, kind: string, states: string[], exch: Real[], freq: Real[], rate: Real): Real {
-  const Q = buildTraitRateMatrix(states, exch, freq);
+ *  trait states.  `indicators` (BSSVS) optionally masks the rates. */
+export function traitLogLikelihood(history: History, kind: string, states: string[], exch: Real[], freq: Real[], rate: Real, indicators?: number[]): Real {
+  const Q = buildTraitRateMatrix(states, exch, freq, indicators);
   const root = treeRoot(history.tree);
   const params = precomputeFelsensteinParams(Q, scaledBranchLengths(history.branchLength, rate), history.tree, root);
   const { col, residues } = traitColumnAndResidues(history, kind, states);
@@ -121,8 +152,9 @@ export function traitLogLikelihood(history: History, kind: string, states: strin
  */
 export function sampleAncestralTrait(
   history: History, kind: string, states: string[], exch: Real[], freq: Real[], rate: Real, rng: RandomNumberGenerator,
+  indicators?: number[],
 ): Map<Node, string> {
-  const Q = buildTraitRateMatrix(states, exch, freq);
+  const Q = buildTraitRateMatrix(states, exch, freq, indicators);
   const root = treeRoot(history.tree);
   const params = precomputeFelsensteinParams(Q, scaledBranchLengths(history.branchLength, rate), history.tree, root);
   const { col, residues } = traitColumnAndResidues(history, kind, states);
@@ -174,6 +206,26 @@ class TraitRateSlide implements Operator {
   adapt(a: { acceptanceRate: number }): void { this.sigma = clampStep(this.sigma * Math.exp(a.acceptanceRate - 0.44)); }
 }
 
+/** BSSVS single-bit-flip MH on `trait.indicators` (symmetric ⇒ logHR 0; the runner adds the trait
+ *  likelihood + the `bssvsLogPrior` change, which is `−∞` when the flip disconnects the graph). */
+class TraitIndicatorFlip implements Operator {
+  readonly name = 'trait.indicatorFlip';
+  readonly constraints = { preserves: [] };
+  readonly effectClass: EffectClass[] = ['param'];
+  readonly kind = 'mh' as const;
+  constructor(readonly weight: Real) {}
+  propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
+    const cur = state.extra.get(TRAIT_IND_SLOT)?.value as number[] | undefined;
+    if (!cur) throw new Error('trait.indicatorFlip: trait.indicators slot absent');
+    const i = Math.min(cur.length - 1, Math.floor(rng() * cur.length));
+    const next = cur.slice();
+    next[i] = next[i] > 0.5 ? 0 : 1;
+    const extra = new Map(state.extra);
+    extra.set(TRAIT_IND_SLOT, { kind: 'IntegerArray', value: next });
+    return { proposed: { history: state.history, extra }, logHR: 0 };
+  }
+}
+
 /** Options for {@link traitCTMCTerm}. */
 export interface TraitCTMCOpts {
   /** Leaf-annotation kind holding the discrete trait (default `'phylogeography.deme'`). */
@@ -188,6 +240,11 @@ export interface TraitCTMCOpts {
   exchKappa?: Real; freqKappa?: Real; rateSigma?: Real;
   /** Priors: `Dir(exchConc)` on exch, `Dir(freqConc)` on freq, `Gamma(rateShape,rateRate)` on rate. */
   exchConc?: Real; freqConc?: Real; rateShape?: Real; rateRate?: Real;
+  /** BSSVS: sparse migration-route selection via binary indicators on the exchangeabilities.  When
+   *  on, adds the `trait.indicators` slot + a bit-flip move + the truncated-Poisson/connectivity
+   *  prior; the effective rate is `δ_ij·S_ij·π_j`.  `bssvsPoissonMean` defaults to `D−1` (the
+   *  minimal connected count); `bssvsWeight` the flip move weight (default 1). */
+  bssvs?: boolean; bssvsPoissonMean?: Real; bssvsWeight?: Real;
 }
 
 /** The Lemey discrete-trait phylogeography term. */
@@ -204,39 +261,52 @@ export function traitCTMCTerm(opts: TraitCTMCOpts): LogTargetTerm {
   const exch0 = opts.init?.exchangeabilities ?? new Array<Real>(nExch).fill(1 / nExch);
   const freq0 = opts.init?.frequencies ?? new Array<Real>(D).fill(1 / D);
   const rate0 = opts.init?.rate ?? 1;
+  const bssvs = opts.bssvs ?? false;
+  const poissonMean = opts.bssvsPoissonMean ?? (D - 1);
 
   const readExch = (e: Map<string, StateSlot>) => (e.get(TRAIT_EXCH_SLOT)!.value as number[]);
   const readFreq = (e: Map<string, StateSlot>) => (e.get(TRAIT_FREQ_SLOT)!.value as number[]);
   const readRate = (e: Map<string, StateSlot>) => (e.get(TRAIT_RATE_SLOT)!.value as number[])[0];
+  const readInd = (e: Map<string, StateSlot>) => bssvs ? (e.get(TRAIT_IND_SLOT)!.value as number[]) : undefined;
 
   const filled = (n: number, v: number): Real[] => new Array<Real>(n).fill(v);
   const logProb = (state: ChainState): Real => {
     const exch = readExch(state.extra), freq = readFreq(state.extra), rate = readRate(state.extra);
     if (rate <= 0) return -Infinity;
-    const prior = logDirichletDensity(exch, filled(nExch, exchConc)) + logDirichletDensity(freq, filled(D, freqConc)) + logGammaPdf(rate, rateShape, rateRate);
-    return prior + traitLogLikelihood(state.history, kind, states, exch, freq, rate);
+    const ind = readInd(state.extra);
+    let prior = logDirichletDensity(exch, filled(nExch, exchConc)) + logDirichletDensity(freq, filled(D, freqConc)) + logGammaPdf(rate, rateShape, rateRate);
+    if (ind) { const bp = bssvsLogPrior(ind, D, poissonMean); if (bp === -Infinity) return -Infinity; prior += bp; }
+    return prior + traitLogLikelihood(state.history, kind, states, exch, freq, rate, ind);
   };
+
+  const schema: { slotName: string; kind: string }[] = [
+    { slotName: TRAIT_EXCH_SLOT, kind: 'RealArray' },
+    { slotName: TRAIT_FREQ_SLOT, kind: 'RealArray' },
+    { slotName: TRAIT_RATE_SLOT, kind: 'RealArray' },
+  ];
+  const operators: Operator[] = [
+    new SimplexDirichletMove('trait.exchMove', TRAIT_EXCH_SLOT, opts.exchKappa ?? 100, opts.exchWeight ?? 1),
+    new SimplexDirichletMove('trait.freqMove', TRAIT_FREQ_SLOT, opts.freqKappa ?? 100, opts.freqWeight ?? 1),
+    new TraitRateSlide(opts.rateSigma ?? 0.3, opts.rateWeight ?? 1),
+  ];
+  if (bssvs) {
+    schema.push({ slotName: TRAIT_IND_SLOT, kind: 'IntegerArray' });
+    operators.push(new TraitIndicatorFlip(opts.bssvsWeight ?? 1));
+  }
 
   return {
     name: `traitCTMC[${kind}]`,
-    stateSchema: [
-      { slotName: TRAIT_EXCH_SLOT, kind: 'RealArray' },
-      { slotName: TRAIT_FREQ_SLOT, kind: 'RealArray' },
-      { slotName: TRAIT_RATE_SLOT, kind: 'RealArray' },
-    ],
+    stateSchema: schema,
     requiredConstraints: {},
     logProb,
     logProbDecomposed: (state: ChainState) => new Map<string, Real>([['trait', logProb(state)]]),
-    operators: [
-      new SimplexDirichletMove('trait.exchMove', TRAIT_EXCH_SLOT, opts.exchKappa ?? 100, opts.exchWeight ?? 1),
-      new SimplexDirichletMove('trait.freqMove', TRAIT_FREQ_SLOT, opts.freqKappa ?? 100, opts.freqWeight ?? 1),
-      new TraitRateSlide(opts.rateSigma ?? 0.3, opts.rateWeight ?? 1),
-    ],
+    operators,
     sampleInitial: (_rng: RandomNumberGenerator): Map<string, StateSlot> => {
       const m = new Map<string, StateSlot>();
       m.set(TRAIT_EXCH_SLOT, { kind: 'RealArray', value: [...exch0] });
       m.set(TRAIT_FREQ_SLOT, { kind: 'RealArray', value: [...freq0] });
       m.set(TRAIT_RATE_SLOT, { kind: 'RealArray', value: [rate0] });
+      if (bssvs) m.set(TRAIT_IND_SLOT, { kind: 'IntegerArray', value: new Array<number>(nExch).fill(1) });   // all routes on
       return m;
     },
   };
