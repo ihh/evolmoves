@@ -186,15 +186,56 @@ z         *******
         }
     });
 
-    it('refuses --families with a factor-override plugin (Seam 1 territory)', () => {
+    it('shares the MixFrag mixture across families (Seam 1 — factor-override plugin now supported)', () => {
+        const fam2 = tmp('.stk');
+        const outPrefix = tmp('.sto');
+        try {
+            fs.writeFileSync(fam2, FAMILY2);
+            const { stderr, status } = runCLI([
+                '-i', STK_FILE, '-m', MODEL_FILE, '--families', fam2,
+                '-n', '4', '-s', '7', '--sample-mixfrag', '-o', outPrefix,
+            ]);
+            expect(status).toBe(0);
+            expect(stderr).toContain('Multi-family: 2 families');
+            // The shared override-plugin parameter is pooled + the coupled sweep ran.
+            expect(stderr).toContain('MixFrag mixture pooled across families');
+            expect(stderr).toMatch(/Shared \(global\) parameters:[^\n]*mixfrag\.mixture/);
+            expect(stderr).toMatch(/Shared-parameter moves: \d+\/\d+ accepted/);
+            const base = outPrefix.replace(/\.sto$/i, '');
+            for (const f of [0, 1]) expect(fs.existsSync(`${base}.fam${f}.sto`)).toBe(true);
+        } finally {
+            for (const p of [fam2, `${outPrefix.replace(/\.sto$/i, '')}.fam0.sto`, `${outPrefix.replace(/\.sto$/i, '')}.fam1.sto`]) {
+                if (fs.existsSync(p)) fs.unlinkSync(p);
+            }
+        }
+    });
+
+    it('still refuses --families --sample-cmixture (substitution sub-model, not yet pooled)', () => {
+        const fam2 = tmp('.stk');
+        // --sample-cmixture needs a profile-mixture model (lg-c10); the cmixture
+        // refusal lives in runFamiliesMode, reached only with a valid mixture model.
+        const c10 = path.join(TEST_DATA, 'lg-c10.json');
+        try {
+            fs.writeFileSync(fam2, FAMILY2);
+            const { stderr, status } = runCLI([
+                '-i', STK_FILE, '-m', c10, '--families', fam2, '-n', '4', '--sample-cmixture',
+            ]);
+            expect(status).not.toBe(0);
+            expect(stderr).toMatch(/does not yet support --sample-cmixture/);
+        } finally {
+            if (fs.existsSync(fam2)) fs.unlinkSync(fam2);
+        }
+    });
+
+    it('refuses --families --shared-tree with a factor-override plugin (Seam-1 is Mode-a only)', () => {
         const fam2 = tmp('.stk');
         try {
             fs.writeFileSync(fam2, FAMILY2);
             const { stderr, status } = runCLI([
-                '-i', STK_FILE, '-m', MODEL_FILE, '--families', fam2, '-n', '4', '--mixfrag',
+                '-i', STK_FILE, '-m', MODEL_FILE, '--families', fam2, '--shared-tree', '-n', '4', '--sample-mixfrag',
             ]);
             expect(status).not.toBe(0);
-            expect(stderr).toMatch(/does not yet support the factor-override plugin/);
+            expect(stderr).toMatch(/shared-tree does not yet support the factor-override plugins/);
         } finally {
             if (fs.existsSync(fam2)) fs.unlinkSync(fam2);
         }
