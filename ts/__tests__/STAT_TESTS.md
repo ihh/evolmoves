@@ -63,6 +63,31 @@ matching the TS inverted-observation map.  Native `rust/src/wgpu` Felsenstein is
 single-class for now (block_size == A); the mixture-capable WGSL path is the TS
 dispatcher.
 
+## Dynfield + phylogeography param-move DB (2026-06-30) — FAST analytic-target gates
+
+These are **FAST** detailed-balance gates (part of the routine `npm test`, NOT `test:stat`) — listed
+here because they are empirical DB checks.  Each MH field-/trait-parameter move is driven against an
+ANALYTIC log-target (a Gamma / Beta / Dirichlet — no ELBO/Felsenstein); a correct MH acceptance
+(`logHR` = proposal log-ratio incl. Jacobian) leaves ANY target invariant, so the sampled mean must
+match the analytic mean.  This isolates the move's Hastings ratio (the only thing that can be buggy)
+from the expensive likelihood (separately validated), exactly as `_stat_cluster_moves` does for the
+α_z slice / Potts slide.  An earlier chain-vs-IS-from-prior variant was retired: it cost ~850 s
+(54k MM-ELBO evals) and was finite-sample-noisy on the weakly-identified stick β (the analytic
+target gives β's exact mean and confirms the move is unbiased).
+
+| Test (FAST) | Move → analytic target | mean check |
+|---|---|---|
+| `dynfield-field-moves.test.ts` (D) | `rhoChainSlide` → Gamma(3,2) | 1.5 |
+| | `rhoBetaSlide` → Beta(2,3) | 0.4 |
+| | `piFieldSlide` → Dirichlet([2,3,4,5]) row | 2/14 |
+| `trait-ctmc.test.ts` (4) | `trait.rateSlide` → Gamma(3,2) | 1.5 |
+| | `trait.exchMove` → Dirichlet([2,3,4]) | 2/9 |
+| | `trait.freqMove` → Dirichlet([3,2,1]) | 0.5 |
+
+Plus: the exact conjugacy of `dynfield.piClassGibbs` (`Dir(α+counts)`, mean+variance) in
+`dynfield-field-moves.test.ts`; the trait likelihood vs a brute-force Felsenstein in
+`trait-ctmc.test.ts`.
+
 ## Current suite (25 tests as of 2026-05-24)
 
 Organised by category. "Status" = empirical outcome at the seed/iter
