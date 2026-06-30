@@ -596,7 +596,7 @@ import {
     chainStateFromHistory, sumTermLogProbs, sumTermLogProbsTempered, applyHistoryProposedHooks,
     emptyExtraState, serializeExtra, deserializeExtra,
     validateCanonicalSlotOwnership, checkAllTermsValidHistory,
-    collectLikelihoodFactorOverrides, validateLikelihoodOverrideOwnership,
+    collectLikelihoodFactorOverrides, validateLikelihoodOverrideOwnership, validateTreePriorOwnership,
     collectMoveWeightOverrides, validateMoveWeightOverrideOwnership,
     validateTermOpModeCompatibility,
 } from './priors';
@@ -1445,6 +1445,7 @@ export function buildTargetConfig(
         ? [...(priorTerms ?? []), finalTargetTerm(finalTarget)]
         : (priorTerms ?? []);
     validateLikelihoodOverrideOwnership(terms, KNOWN_LIKELIHOOD_FACTORS);
+    validateTreePriorOwnership(terms);   // F3.6: ≤1 genealogy prior (coalescent / Yule / BD / FBD / MASCO).
     return { terms, targetConfig: targetConfigFromTerms(terms) };
 }
 
