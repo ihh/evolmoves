@@ -27,6 +27,7 @@ import { runReplicaMCMC, ReplicaMCMCAsyncConfig } from '../replica-mcmc';
 import { LogTargetTermSpec, buildTerm } from '../term-codec';
 import { runMultiChainMCMC } from '../multichain-mcmc';
 import { buildMultiFamilyDefault, runMultiFamilyMCMC } from '../multifamily-mcmc';
+import { prepareOverrideSharing } from '../multifamily-override-sharing';
 import { buildSharedTreeCollection, runSharedTreeMultiFamilyMCMC, SharedTreeOptions, RATE_MULTIPLIER_SLOT } from '../multifamily-sharedtree';
 import { makeTKFLogLikelihood } from '../mcmc';
 import { GetTreeNodes, parseBranch, BranchKey } from '../tree';
@@ -443,11 +444,16 @@ async function runFamiliesMode(
     if (opts.replica) refuse('--families is single-chain only (not --replica).');
     if (opts.timeTree) refuse('--families does not support --time-tree (Mode-2 × multi-family coupling is a later increment).');
     if (opts.auto || opts.targetEss !== undefined) refuse('--families does not support --auto / --target-ess hands-free convergence yet.');
-    const overridePlugin = ['mixdom', 'sampleMixdom', 'sampleTkfdp', 'mixfrag', 'sampleMixfrag', 'sampleCmixture']
-        .find((k) => opts[k]);
-    if (overridePlugin) refuse(
-        `--families does not yet support the factor-override plugin --${overridePlugin.replace(/([A-Z])/g, '-$1').toLowerCase()} ` +
-        '(cross-family override sharing is the next increment, Seam 1); run each family separately for now.');
+    // Seam-1 cross-family override sharing is LIVE for the factor-override plugins
+    // (MixFrag / MixDom / TKF-DP): their MODEL PARAMETERS are pooled across families
+    // (global), each family keeps its own alignment + latent structure (ψ / column
+    // partition).  See ts/multifamily-override-sharing.ts for the global/local split
+    // and the DB-safety reasoning (α_z stays per-family).  `--sample-cmixture` (a
+    // substitution sub-model, not an override plugin) is still refused under
+    // --families — its data-informed proposals are not yet pooled across families.
+    if (opts.sampleCmixture) refuse(
+        '--families does not yet support --sample-cmixture (a substitution sub-model whose ' +
+        'data-informed moves are not yet pooled across families); run each family separately for now.');
 
     // --- Load the extra families (mirror the primary input loading + Mode-1 un-rooting). ---
     const families: History[] = [primary];
@@ -461,12 +467,34 @@ async function runFamiliesMode(
     }
     if (!quiet) process.stderr.write(`Multi-family: ${families.length} families (1 primary + ${families.length - 1} via --families).\n`);
 
+    // --- F2.8 Seam 1: cross-family sharing of factor-OVERRIDE plugins (MixFrag /
+    // MixDom / TKF-DP).  Mark their MODEL-PARAMETER slots global (pooled) and keep
+    // each family's latent structure (ψ / column partition) per-family — splitting
+    // a mixed-scope plugin term into a global-param term + a per-family-latent term
+    // where needed (ts/multifamily-override-sharing.ts).  No override plugin ⇒ the
+    // terms pass through unchanged. ---
+    const shared = prepareOverrideSharing(priorTerms);
+    const sharedTerms = shared.terms;
+    const overrideGlobalSlots = shared.globalSlots;
+    if (!quiet) for (const n of shared.notes) process.stderr.write(`${n}\n`);
+
     // --- Mode-b: ONE shared tree across families (--shared-tree). ---
     if (opts.sharedTree) {
+        // Mode-b's per-family alignment block scores ONLY the local terms (no
+        // operator-stripped global override is added — that Seam-1 composition is
+        // Mode-a only), so a factor-override plugin would have its block silently
+        // score base TKF92 while the global sweep scores the override — a wrong
+        // joint target.  Refuse override sharing under --shared-tree.
+        if (sharedTerms.some((t) => (t.likelihoodFactorOverrides?.size ?? 0) > 0)) {
+            return refuse(
+                '--families --shared-tree does not yet support the factor-override plugins ' +
+                '(MixFrag / MixDom / TKF-DP); the shared-tree per-family block does not score under the ' +
+                'shared override (Seam-1 composition is Mode-a only).  Drop --shared-tree (run shared-parameters / separate trees) or the override plugin.');
+        }
         let collection;
         try { ({ collection } = buildSharedTreeCollection(families)); }
         catch (e) { return refuse((e as Error).message); }
-        const d = buildMultiFamilyDefault(families, priorTerms, params);   // param-sharing linkage + terms
+        const d = buildMultiFamilyDefault(families, sharedTerms, params, undefined, overrideGlobalSlots);   // param-sharing linkage + terms
         const topoMoves = Math.max(0, parseInt(String(opts.sharedTopologyMoves ?? '0'), 10) || 0);
         const beta = parseFloat(String(opts.sharedTopologyBeta ?? '0'));
         const mtmK = Math.max(1, parseInt(String(opts.sharedTopologyMtm ?? '1'), 10) || 1);
@@ -500,7 +528,7 @@ async function runFamiliesMode(
     }
 
     // --- Mode-a: shared parameters, separate trees. ---
-    const d = buildMultiFamilyDefault(families, priorTerms, params);
+    const d = buildMultiFamilyDefault(families, sharedTerms, params, undefined, overrideGlobalSlots);
     const sharedSlots = [...d.linkage.scopeBySlot.entries()].filter(([, sc]) => sc === 'global').map(([s]) => s);
     if (!quiet) process.stderr.write(
         sharedSlots.length > 0
