@@ -374,6 +374,43 @@ describe('evolmoves CLI', () => {
         expect(stderr).toContain('Registered F5.10 tabulated likelihood');
     }, 90000);
 
+    it('--trait-ctmc registers the Lemey phylogeography factor and runs alongside topology moves', async () => {
+        // test.stk leaves: a,b,c,d.  Two demes; the trait factor + its param moves must run, and the
+        // leafAnnotations must survive the topology/alignment moves (else the trait factor would throw).
+        const traitTsv = tmpFile('.tsv');
+        fs.writeFileSync(traitTsv, 'a\teurope\nb\teurope\nc\tasia\nd\tasia\n');
+        const { stderr, status } = runCLI([
+            '-i', STK_FILE, '-m', MODEL_FILE,
+            '-n', '40', '-s', '7', '--trait-ctmc', 'europe,asia', '--trait-data', traitTsv, '--verbose',
+        ], { timeout: 90000 });
+        fs.unlinkSync(traitTsv);
+        expect(status).toBe(0);
+        expect(stderr).toContain("Registered Lemey trait CTMC 'phylogeography.deme'");
+        expect(stderr).toContain('Registered Lemey trait CTMC factor');
+        expect(stderr).toMatch(/traitCTMC.*trait\.freqMove/);   // the trait param moves actually ran
+    }, 120000);
+
+    it('--trait-ctmc errors clearly when --trait-data is missing', async () => {
+        const { stderr, status } = runCLI([
+            '-i', STK_FILE, '-m', MODEL_FILE, '-n', '4', '--trait-ctmc', 'a,b',
+        ], { timeout: 60000 });
+        expect(status).not.toBe(0);
+        expect(stderr).toContain('--trait-ctmc requires --trait-data');
+    }, 90000);
+
+    it('--trait-ctmc --trait-bssvs runs the migration-route indicator move', async () => {
+        const traitTsv = tmpFile('.tsv');
+        fs.writeFileSync(traitTsv, 'a\teurope\nb\tafrica\nc\tasia\nd\tasia\n');
+        const { stderr, status } = runCLI([
+            '-i', STK_FILE, '-m', MODEL_FILE,
+            '-n', '40', '-s', '3', '--trait-ctmc', 'europe,asia,africa', '--trait-data', traitTsv, '--trait-bssvs', '--verbose',
+        ], { timeout: 90000 });
+        fs.unlinkSync(traitTsv);
+        expect(status).toBe(0);
+        expect(stderr).toContain('BSSVS on');
+        expect(stderr).toMatch(/traitCTMC.*trait\.indicatorFlip/);
+    }, 120000);
+
     it('combined --gtr --gamma 4 --invariable runs (no slot conflicts)', async () => {
         const { stderr, status } = runCLI([
             '-i', STK_FILE, '-m', MODEL_FILE,

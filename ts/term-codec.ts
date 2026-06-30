@@ -35,6 +35,7 @@ import { columnCRPCap2Prior, ColumnCRPCap2Opts } from './cluster/column-crp';
 import { mixdomOrderedTarget, MixDomTermOpts } from './substmodels/mixdom';
 import { mixdomTrainTarget, MixDomTrainOpts } from './substmodels/mixdom-train';
 import { loadMixDomD3f1 } from './io/mixdom-d3f1';
+import { traitCTMCTerm, TraitCTMCOpts } from './phylogeo/trait-ctmc';
 
 /**
  * Plain-data, structured-clone-safe description of a `LogTargetTerm`.  One variant
@@ -57,6 +58,7 @@ export type LogTargetTermSpec =
   | { type: 'mixdom'; opts: MixDomTermOpts }
   | { type: 'mixdomTrain'; opts: MixDomTermOpts & MixDomTrainOpts }
   | { type: 'columnCRPCap2'; opts: ColumnCRPCap2Opts }
+  | { type: 'traitCTMC'; opts: TraitCTMCOpts }
   | { type: 'gammaIidRateMixture'; opts: GammaIidRateMixtureOpts }
   | { type: 'invariableSites'; opts: InvariableSitesPriorOpts }
   | { type: 'exponentialBranchLength'; rate: number }
@@ -128,6 +130,7 @@ const TERM_BUILDERS = {
     }
     return columnCRPCap2Prior(ctx.base, spec.opts);
   },
+  traitCTMC: (spec) => traitCTMCTerm(spec.opts),
   gammaIidRateMixture: (spec) => gammaIidRateMixture(spec.opts),
   invariableSites: (spec) => invariableSitesPrior(spec.opts),
   exponentialBranchLength: (spec) => exponentialBranchLengthPrior(spec.rate),

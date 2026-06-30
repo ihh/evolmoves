@@ -42,6 +42,8 @@ import { fsaConsensusFromTrace } from '../fsa-consensus';
 import { maxCladeCredibilityTree, cladeSupportTSV } from '../tree-consensus';
 import { BuildMSA } from '../history';
 import { uniformAdmissibleProposeEnvCoords, uniformAdmissibleLogEnvCoordsProposalProb } from '../envelope';
+import { registerTraitAnnotationKinds } from '../phylogeo/trait-ctmc';
+import { loadLeafAnnotationsTSV, mergeLeafAnnotations, validateLeafAnnotations, registerLeafAnnotationKind, LEAF_ANNOTATION_SPECS } from '../leaf-annotations';
 import { renderBaliPhyMAP, renderTreeAnnotatorNexus } from '../io/writers';
 import { parseGappedMSA, scoreMSA } from '../msa-score';
 import {
@@ -747,6 +749,30 @@ async function executeMcmcRun(opts: any): Promise<void> {
             process.stderr.write('Warning: Input history failed validation\n');
         }
 
+        // F3.6(a) — Lemey trait CTMC: load per-leaf discrete traits BEFORE the term is built (the
+        // sidecar TSV loader requires the annotation kind registered, and the term reads
+        // `initialHistory.leafAnnotations` at chain start).  Attach to the FINAL (degree-2-suppressed)
+        // history so leaf node ids match `nodeName.nameToNode`; the History ops then carry the
+        // annotations through every move (F1.6 persistence).
+        if (opts.traitCtmc) {
+            const traitKind: string = opts.traitKind ?? 'phylogeography.deme';
+            registerTraitAnnotationKinds();   // idempotent: the three standard phylogeography kinds
+            if (!(traitKind in LEAF_ANNOTATION_SPECS)) {
+                registerLeafAnnotationKind(traitKind, { valueType: 'string', doc: `discrete trait (${traitKind})`, requiredPerLeaf: false });
+            }
+            if (!opts.traitData) {
+                process.stderr.write('Error: --trait-ctmc requires --trait-data <file> (leaf→state TSV)\n');
+                process.exit(1);
+            }
+            const byLeaf = loadLeafAnnotationsTSV(opts.traitData, traitKind, initialHistory.nodeName!.nameToNode);
+            initialHistory = { ...initialHistory, leafAnnotations: mergeLeafAnnotations(initialHistory.leafAnnotations, traitKind, byLeaf) };
+            const deg = new Map<number, number>();
+            for (const bk of initialHistory.tree) { const [u, v] = parseBranch(bk); deg.set(u, (deg.get(u) ?? 0) + 1); deg.set(v, (deg.get(v) ?? 0) + 1); }
+            const leafNodes = new Set(Array.from(GetTreeNodes(initialHistory.tree)).filter((n) => (deg.get(n) ?? 0) <= 1));
+            validateLeafAnnotations(initialHistory, leafNodes, initialHistory.nodeName!);
+            if (!quiet) process.stderr.write(`Registered Lemey trait CTMC '${traitKind}' (${byLeaf.size} leaves annotated from ${opts.traitData}).\n`);
+        }
+
         // Input summary (model-independent).  The initial log-likelihood + the
         // "Running …" line are printed AFTER the sampling terms are assembled (#164),
         // so the reported LL is for the FOLDED model the chain actually runs (base
@@ -1029,6 +1055,13 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const tabOpts = { cMin, ratio, K, mode: 'piecewise-constant' as const };
             pushTerm({ type: 'tabulatedLikelihood', opts: tabOpts });
             if (!quiet) process.stderr.write(`Registered F5.10 tabulated likelihood (cMin=${cMin}, ratio=${ratio}, K=${K} grid points, piecewise-constant).\n`);
+        }
+        if (opts.traitCtmc) {
+            // F3.6(a) — the Lemey trait CTMC factor (annotations already loaded + attached above).
+            const states = String(opts.traitCtmc).split(',').map((s) => s.trim()).filter((s) => s.length > 0);
+            if (states.length < 2) { process.stderr.write(`Error: --trait-ctmc needs ≥2 comma-separated states\n`); process.exit(1); }
+            pushTerm({ type: 'traitCTMC', opts: { states, annotationKind: opts.traitKind ?? 'phylogeography.deme', bssvs: !!opts.traitBssvs } });
+            if (!quiet) process.stderr.write(`Registered Lemey trait CTMC factor (states [${states.join(',')}]${opts.traitBssvs ? ', BSSVS on' : ''}; tempered axis 'trait').\n`);
         }
 
         // F3 Mode-2 (time-tree): derive node times × per-branch clock rates from the
