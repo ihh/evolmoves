@@ -33,7 +33,7 @@ import { pairColumnLogProbPartial } from '../felsenstein-paired';
 import { pairColumnLogProbWasm, pairWasmAvailable } from '../wasm/felsenstein-paired-wasm';
 import type { ClusterContext } from './cluster-likelihood';
 import { PairLikelihoodCache, pottsHash, pPmarg } from './pair-marginal';
-import { dynfieldHistoryBlockLogLik } from './dynfield-emission';
+import { dynfieldHistoryBlockLogLikMM } from './dynfield-emission';
 
 /**
  * A history/params-bound scorer the partition sampler queries.  All three methods are over a block
@@ -60,6 +60,12 @@ export interface PrepareScoringOpts {
   H: number[][];
   pairCache?: PairLikelihoodCache;
   swept?: MSAColumn[];
+  /** Per-column site-class assignment (coord-key → class index), for the latent-field model: the
+   *  block likelihood CONDITIONS on these fixed classes rather than marginalising over `K_c^m`
+   *  class tuples (a combinatorial explosion that the linear ELBO cannot collapse without losing
+   *  the anti-/correlation the classes carry).  The per-column classes are themselves a SAMPLED
+   *  latent (owned + resampled by a separate site-class plugin); absent ⇒ all columns class 0. */
+  siteClass?: Map<string, number>;
 }
 
 /** A covariation variant = a block likelihood + the max block size its likelihood supports. */
@@ -167,15 +173,19 @@ export function makePottsCap2Model(base: { sub: RateMatrix }): CovariationModel 
 
 /**
  * The dynamic-latent-field covariation model (`\secref{tkfdp-dynfield}`, cap>2):
- * a block of `m` coupled columns scores under the augmented (θ, r_1..r_m) field
- * pruning ({@link dynfieldHistoryBlockLogLik}), marginalised over per-column
- * site-class assignments `(c_1..c_m) ∈ K_c^m` with the empirical class prior
- * `piClass` — the dynfield analogue of the cap-2 Potts' `K_c²` pair marginal.
- * Unlike the Potts model the columns couple only through the SHARED latent field,
- * not a direct residue–residue potential; so this is a genuine `maxBlockSize > 2`
- * model and partial presence is handled by the simple missing-data treatment (no
- * Sinkhorn / conditional-Boltzmann insertion — the field-marginal joint is
- * marginal-consistent by construction).
+ * a block of `m` coupled columns scores under the MOMENT-MATCHING variational
+ * field pruning ({@link dynfieldHistoryBlockLogLikMM}, LINEAR in `m`), marginalised
+ * over per-column site-class assignments `(c_1..c_m) ∈ K_c^m` with the empirical
+ * class prior `piClass` — the dynfield analogue of the cap-2 Potts' `K_c²` pair
+ * marginal.  Unlike the Potts model the columns couple only through the SHARED
+ * latent field, not a direct residue–residue potential; so this is a genuine
+ * UNCAPPED model (`maxBlockSize = Infinity`): the variational scorer is linear in
+ * cluster size, so there is no cost reason to cap (the cap NEVER changes the model
+ * — it would only restrict sampler visits, via rejection, never renormalisation).
+ * Partial presence is the simple missing-data treatment (no Sinkhorn / conditional-
+ * Boltzmann insertion — the field-marginal joint is marginal-consistent).  The
+ * scorer is EXACT at cap-2 cherries (the training regime) + the ρ_chain→0/∞ limits,
+ * a principled moment-matched approximation on deeper trees.
  *
  * The field parameters (`rho`, `piField`, `S`, `piClass`, `eta`, `rhoChain`) are
  * the model's OWN coupling state — it ignores `PrepareScoringOpts.H` (the Potts
@@ -190,56 +200,40 @@ export interface LatentFieldParams {
   piField: Real[][][];
   /** (A, A) symmetric exchangeabilities S (diagonal ignored). */
   S: Real[][];
-  /** (K_c,) empirical class prior (marginalised over per-column class). */
-  piClass: Real[];
   /** rate multiplier η (default 1). */
   eta?: Real;
   /** F81-on-DP field rate ρ_chain (default 1). */
   rhoChain?: Real;
 }
 
-export function makeLatentFieldModel(
-  params: LatentFieldParams,
-  opts: { maxBlockSize?: number } = {},
-): CovariationModel {
-  const { rho, piField, S, piClass, eta = 1, rhoChain = 1 } = params;
-  const Kc = piClass.length;
-  const logPiClass = piClass.map((p) => Math.log(p));
-  // The A^m augmented pruning is exact but exponential in the block size; the
-  // sampler caps at min(prior cap, this), so a finite cap is honoured if asked.
-  const maxBlockSize = opts.maxBlockSize ?? Infinity;
+export function makeLatentFieldModel(params: LatentFieldParams): CovariationModel {
+  const { rho, piField, S, eta = 1, rhoChain = 1 } = params;
+  // NB: there is no `piClass` here — the per-column site-class is a SAMPLED latent conditioned on
+  // (PrepareScoringOpts.siteClass), not marginalised; its prior/sampler is a separate plugin.
 
   return {
     name: 'latent-field',
-    maxBlockSize,
-    prepare(history: History, ctx: ClusterContext): BlockScorer {
-      // Per-prepare memos (params can change between prepares via param moves, so
-      // no cross-prepare cache here — bind to this (history, params)).
+    // UNCAPPED: the moment-matching scorer is LINEAR in cluster size, so there is no
+    // cost reason to cap.  A cap would only ever restrict which partitions the sampler
+    // VISITS (via rejection) — never the model/likelihood (no cap-dependent normalisation).
+    maxBlockSize: Infinity,
+    prepare(history: History, ctx: ClusterContext, opts: PrepareScoringOpts): BlockScorer {
+      // Per-prepare memos (params + the sampled site-classes can change between prepares).
       const singleMemo = new Map<MSAColumn, Real>();
+      // Per-column site-class: CONDITION on the sampled assignment (no K_c^m marginalisation — that
+      // is a combinatorial explosion the linear ELBO cannot collapse without dropping the
+      // correlations the classes carry; the classes are sampled by a separate plugin).  Absent ⇒ 0.
+      const classOf = (col: MSAColumn): number => opts.siteClass?.get(ctx.colHash.get(col)!) ?? 0;
 
-      // log p(block) marginalised over the K_c^m class tuples weighted by piClass.
-      const classMarginalBlock = (cols: MSAColumn[]): Real => {
-        const m = cols.length;
-        if (m > maxBlockSize) throw new Error(`latent-field blockLogLik: block size ${m} > maxBlockSize ${maxBlockSize}`);
-        const terms: Real[] = [];
-        const tuple = new Array<number>(m).fill(0);
-        const rec = (s: number, logW: Real): void => {
-          if (s === m) {
-            terms.push(logW + dynfieldHistoryBlockLogLik(history, ctx.root, cols, tuple.slice(), rho, piField, S, eta, rhoChain));
-            return;
-          }
-          for (let c = 0; c < Kc; c++) { tuple[s] = c; rec(s + 1, logW + logPiClass[c]); }
-        };
-        rec(0, 0);
-        return logSumExp(terms);
-      };
+      const blockLogLikFixed = (cols: MSAColumn[]): Real =>
+        dynfieldHistoryBlockLogLikMM(history, ctx.root, cols, cols.map(classOf), rho, piField, S, eta, rhoChain);
 
       const singletonLogLik = (col: MSAColumn): Real => {
         let v = singleMemo.get(col);
-        if (v === undefined) { v = classMarginalBlock([col]); singleMemo.set(col, v); }
+        if (v === undefined) { v = blockLogLikFixed([col]); singleMemo.set(col, v); }
         return v;
       };
-      const blockLogLik = (cols: MSAColumn[]): Real => (cols.length === 1 ? singletonLogLik(cols[0]) : classMarginalBlock(cols));
+      const blockLogLik = (cols: MSAColumn[]): Real => (cols.length === 1 ? singletonLogLik(cols[0]) : blockLogLikFixed(cols));
       const couplingExcess = (cols: MSAColumn[]): Real => {
         let e = blockLogLik(cols);
         for (const c of cols) e -= singletonLogLik(c);
