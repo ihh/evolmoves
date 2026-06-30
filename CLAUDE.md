@@ -393,10 +393,19 @@ Genuinely thinner: `AlignNodes`/`SplitAndAlign` have prob-consistency coverage v
 moves that call them but no standalone unit test.
 
 ### Not Yet Implemented
-- Parameter-sampling MCMC moves (indel rates, substitution model parameters)
-- Coalescent/clock priors (currently only uniform tree prior)
-- Full MCMC kernel loop with mixing diagnostics
-- Performance optimizations described in the LaTeX (sparse DP storage, precomputed emissions)
+- ~~Parameter-sampling MCMC moves~~ **DONE**: indel rates λ/μ/r (`--sample-indel`,
+  `\secref{indelparam}`, SBC-validated `_stat_sbc_indel`); substitution params — GTR
+  exchangeabilities/frequencies block-Gibbs, +Γ α, +I p_inv (`--weight-gtr-*` etc.,
+  `\secref{subparam}`).  Plugin param-training also shipped (MixDom `--sample-mixdom`).
+- ~~Coalescent/clock priors~~ **DONE**: constant-Ne coalescent + UCLN relaxed clock +
+  Mode-2 time-tree (`--time-tree`); MASCO structured-coalescent term built
+  (`ts/timetree/mascot.ts`, `\secref{masco}`; CLI wiring in progress).  Uniform tree
+  prior remains the Mode-1 default.
+- ~~Full MCMC kernel loop with mixing diagnostics~~ **DONE**: `runMCMC`/`mcmc-runner.ts`
+  with ESS/structure-ESS diagnostics, adaptive move weighting, replica exchange (MC³).
+- Performance optimizations: **largely done** (WASM + WebGPU/WGSL ports of SMIDE Forward,
+  Felsenstein pruning, Viterbi, MixDom; band-compact analytic-delete Forward).  Remaining:
+  dynfield field-pruning 3-tier port (LF-6, in progress).
 
 ## Conventions & Patterns
 

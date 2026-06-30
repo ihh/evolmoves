@@ -411,6 +411,45 @@ describe('evolmoves CLI', () => {
         expect(stderr).toMatch(/traitCTMC.*trait\.indicatorFlip/);
     }, 120000);
 
+    it('--masco wires the MASCO structured coalescent (implies Mode-2) and runs its Ne+migration moves', async () => {
+        // test.stk leaves a,b,c,d → two demes; --masco replaces the panmictic coalescent, forces
+        // --time-tree, and co-samples per-deme Ne + migration.  --weight-masco-migration bumps the
+        // migration slide so it reliably fires in the iteration budget.
+        const demeTsv = tmpFile('.tsv');
+        fs.writeFileSync(demeTsv, 'a\teurope\nb\teurope\nc\tasia\nd\tasia\n');
+        const { stderr, status } = runCLI([
+            '-i', STK_FILE, '-m', MODEL_FILE,
+            '-n', '60', '-s', '11', '--masco', '--masco-deme-data', demeTsv,
+            '--weight-masco-ne', '5', '--weight-masco-migration', '5', '--verbose',
+        ], { timeout: 150000 });
+        fs.unlinkSync(demeTsv);
+        expect(status).toBe(0);
+        expect(stderr).toContain('--masco implies --time-tree');
+        expect(stderr).toContain('MASCO structured coalescent: K=2 demes');
+        expect(stderr).toMatch(/mascot\[phylogeography\.deme\]\.mascot\.NeSlide/);
+        expect(stderr).toMatch(/mascot\[phylogeography\.deme\]\.mascot\.migSlide/);   // K=2 ⇒ migration move
+    }, 180000);
+
+    it('--masco errors clearly when no deme data is supplied', async () => {
+        const { stderr, status } = runCLI([
+            '-i', STK_FILE, '-m', MODEL_FILE, '-n', '4', '--masco',
+        ], { timeout: 60000 });
+        expect(status).not.toBe(0);
+        expect(stderr).toContain('--masco requires --masco-deme-data');
+    }, 90000);
+
+    it('--masco rejects --trait-ctmc (the trait factor does not yet compose with Mode-2)', async () => {
+        const demeTsv = tmpFile('.tsv');
+        fs.writeFileSync(demeTsv, 'a\teurope\nb\teurope\nc\tasia\nd\tasia\n');
+        const { stderr, status } = runCLI([
+            '-i', STK_FILE, '-m', MODEL_FILE,
+            '-n', '20', '-s', '5', '--trait-ctmc', 'europe,asia', '--trait-data', demeTsv, '--masco', '--masco-deme-data', demeTsv,
+        ], { timeout: 60000 });
+        fs.unlinkSync(demeTsv);
+        expect(status).not.toBe(0);
+        expect(stderr).toContain('--masco is not combinable with --trait-ctmc');
+    }, 90000);
+
     it('combined --gtr --gamma 4 --invariable runs (no slot conflicts)', async () => {
         const { stderr, status } = runCLI([
             '-i', STK_FILE, '-m', MODEL_FILE,

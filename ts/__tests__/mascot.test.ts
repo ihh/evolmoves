@@ -104,4 +104,27 @@ describe('MASCOT structured coalescent', () => {
     }
     expect(Math.abs(sum / cnt - 1.5)).toBeLessThan(0.03);   // E[Gamma(3,2)] = 1.5
   });
+
+  test('(7) the migration-slide leaves an analytic Gamma target invariant (DB)', () => {
+    // K=2 ⇒ migration vector has K(K−1)=2 components; the slide picks one at a time, so use a
+    // PRODUCT Gamma(3,2) target (each component independently Gamma(3,2)).  The slide's
+    // logHR=z (multiplicative-slide Jacobian) must leave it invariant ⇒ each component's
+    // marginal mean → 1.5.
+    const term = mascotTerm({ demes: ['d0', 'd1'] });
+    const migSlide = term.operators!.find((o) => o.name === 'mascot.migSlide')!;
+    const h = historyWithDemes({ 0: 'd0', 1: 'd1', 2: 'd0' });
+    let extra = term.sampleInitial!(seededRNG(2), { history: h, extra: new Map() });
+    const logGamma = (x: number) => (3 - 1) * Math.log(x) - 2 * x;   // ∝ Gamma(3,2)
+    const target = (e: Map<string, StateSlot>) => (e.get(MASCOT_MIG_SLOT)!.value as number[]).reduce((s, x) => s + logGamma(x), 0);
+    let cur = target(extra); const rng = seededRNG(77);
+    let sum0 = 0, sum1 = 0, cnt = 0; const Nit = 120000, burn = 12000;
+    for (let i = 0; i < Nit; i++) {
+      const { proposed, logHR } = migSlide.propose({ history: h, extra }, rng);
+      const nt = target(proposed.extra);
+      if (Math.log(rng()) < logHR + (nt - cur)) { extra = proposed.extra; cur = nt; }
+      if (i >= burn) { const m = extra.get(MASCOT_MIG_SLOT)!.value as number[]; sum0 += m[0]; sum1 += m[1]; cnt++; }
+    }
+    expect(Math.abs(sum0 / cnt - 1.5)).toBeLessThan(0.04);   // both marginals → E[Gamma(3,2)] = 1.5
+    expect(Math.abs(sum1 / cnt - 1.5)).toBeLessThan(0.04);
+  });
 });
