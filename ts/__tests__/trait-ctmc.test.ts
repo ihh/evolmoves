@@ -7,7 +7,7 @@
  */
 import * as math from 'mathjs';
 import {
-  traitCTMCTerm, buildTraitRateMatrix, traitLogLikelihood, traitColumnAndResidues,
+  traitCTMCTerm, buildTraitRateMatrix, traitLogLikelihood, traitColumnAndResidues, sampleAncestralTrait,
   TRAIT_EXCH_SLOT, TRAIT_FREQ_SLOT, TRAIT_RATE_SLOT,
 } from '../phylogeo/trait-ctmc';
 import { parseTreeAndMSA } from '../history';
@@ -132,5 +132,30 @@ describe('Lemey trait CTMC', () => {
       (e) => logDirichletDensity(e.get(TRAIT_FREQ_SLOT)!.value as number[], [3, 2, 1]),
       (e) => (e.get(TRAIT_FREQ_SLOT)!.value as number[])[0], 100000, 33);
     expect(Math.abs(mFreq - 0.5)).toBeLessThan(0.012);
+  });
+
+  test('(5) sampleAncestralTrait: leaves pinned + internal-node marginal matches brute force', () => {
+    const { history, A, B, C, R, I } = fixture();
+    const traits = new Map<Node, string>([[A, 's0'], [B, 's1'], [C, 's2']]);
+    const h2: History = { ...history, leafAnnotations: new Map([['phylogeography.deme', traits as Map<Node, unknown>]]) };
+    const rate = 1.1;
+    // Exact P(r_I | data) ∝ [Σ_rR π(rR)·P_RA(rR,s0)·P_RI(rR,r_I)]·P_IB(r_I,s1)·P_IC(r_I,s2).
+    const Qd = buildTraitRateMatrix(STATES, exch, freq).getMatrix().toArray() as number[][];
+    const P = (t: number): number[][] => math.expm(math.matrix(Qd.map((r) => r.map((q) => q * t * rate)))).toArray() as number[][];
+    const bl = (a: number, b: number) => history.branchLength.get(makeBranchKey(a, b))!;
+    const PRA = P(bl(R, A)), PRI = P(bl(R, I)), PIB = P(bl(I, B)), PIC = P(bl(I, C));
+    const un = new Array<number>(D).fill(0);
+    for (let rI = 0; rI < D; rI++) { let sR = 0; for (let rR = 0; rR < D; rR++) sR += freq[rR] * PRA[rR][0] * PRI[rR][rI]; un[rI] = sR * PIB[rI][1] * PIC[rI][2]; }
+    const Z = un.reduce((a, b) => a + b, 0); const exact = un.map((u) => u / Z);
+
+    const rng = seededRNG(7777);
+    const N = 30000; const count = new Array<number>(D).fill(0);   // 30k: bin SE ~0.0026 vs the 0.01 gate
+    for (let s = 0; s < N; s++) {
+      const drawn = sampleAncestralTrait(h2, 'phylogeography.deme', STATES, exch, freq, rate, rng);
+      expect(drawn.get(A)).toBe('s0'); expect(drawn.get(B)).toBe('s1'); expect(drawn.get(C)).toBe('s2');   // leaves pinned
+      count[STATES.indexOf(drawn.get(I)!)]++;
+    }
+    let maxDev = 0; for (let r = 0; r < D; r++) maxDev = Math.max(maxDev, Math.abs(count[r] / N - exact[r]));
+    expect(maxDev).toBeLessThan(0.01);
   });
 });

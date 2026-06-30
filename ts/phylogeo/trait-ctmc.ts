@@ -29,6 +29,7 @@ import { NodeSymMap } from '../sequence';
 import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping, Alphabet } from '../sequence';
 import { precomputeFelsensteinParams, ColumnLogProb } from '../felsenstein';
+import { sampleAncestralColumn, augSymToResidue } from '../ancestral';
 import { ChainState, StateSlot, Operator, EffectClass, LogTargetTerm } from '../priors';
 import { registerLeafAnnotationKind, LEAF_ANNOTATION_SPECS } from '../leaf-annotations';
 import { sampleDirichlet, logDirichletDensity } from '../substmodels/gtr';
@@ -109,6 +110,26 @@ export function traitLogLikelihood(history: History, kind: string, states: strin
   const params = precomputeFelsensteinParams(Q, scaledBranchLengths(history.branchLength, rate), history.tree, root);
   const { col, residues } = traitColumnAndResidues(history, kind, states);
   return ColumnLogProb(residues, col, history.tree, params, root);
+}
+
+/**
+ * Reconstruct ancestral trait states at EVERY node (the scientific output of discrete
+ * phylogeography) by an exact draw from the joint ancestral posterior given the leaf traits, tree
+ * and current Λ — Felsenstein peel + downward stochastic traceback (reuses the validated F2.9
+ * {@link sampleAncestralColumn}).  Returns `node → trait-state label`; observed leaves come back at
+ * their pinned trait.  (The trait CTMC is single-class, so the augmented symbol IS the trait index.)
+ */
+export function sampleAncestralTrait(
+  history: History, kind: string, states: string[], exch: Real[], freq: Real[], rate: Real, rng: RandomNumberGenerator,
+): Map<Node, string> {
+  const Q = buildTraitRateMatrix(states, exch, freq);
+  const root = treeRoot(history.tree);
+  const params = precomputeFelsensteinParams(Q, scaledBranchLengths(history.branchLength, rate), history.tree, root);
+  const { col, residues } = traitColumnAndResidues(history, kind, states);
+  const drawn = sampleAncestralColumn(params, col, residues, history.tree, root, rng);
+  const out = new Map<Node, string>();
+  for (const [node, sym] of drawn) out.set(node, states[augSymToResidue(sym, params.blockSize)]);
+  return out;
 }
 
 // ── parameter moves (Dirichlet on the two simplices, log-scale RW on the rate) ───────────────────
