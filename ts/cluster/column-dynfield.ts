@@ -21,14 +21,16 @@
  * ELBO), and the field parameters `piClass` (conjugate Dirichlet-Gibbs), `piField` / `rho` (MH),
  * and `rhoChain` (MH) — the latter on by default since the LaTeX amendment landed
  * (\secref{tkfdp-dynfield} "Sampling in the MCMC kernel"); set their weights to 0 to hold fixed.
- * Still v1: column-changing-move support (the born-only repair's site-class threading) — IN PROGRESS.
+ * Column-changing (alignment) moves are supported via the born-only repair with site-class
+ * threading (`dynfield-repair.ts`, the latent-field analogue of the cap-2 DP-6a repair).
  */
 import { Real, RandomNumberGenerator } from './../mathutil';
-import { TKF92Params } from '../tkf';
+import { TKF92Params, getTempCoup, getTempSub } from '../tkf';
 import { LogTargetTerm, ChainState, StateSlot, LikelihoodFactorOverride } from '../priors';
 import { crpLogDensity } from './cap2-crp';
 import { buildClusterContext, blockSizesFromSlot, clusterAwareSubstitutionLogL } from './cluster-likelihood';
-import { reassignColumnsOperator, reassignBookkeeping } from './reassign';
+import { reassignColumnsOperator } from './reassign';
+import { dynfieldRepairBookkeeping } from './dynfield-repair';
 import { makeLatentFieldModel } from './covariation-model';
 import { alphaZSliceOperator } from './cluster-moves';
 import { BoundedPairLikelihoodCache } from './pair-marginal';
@@ -82,6 +84,7 @@ export function columnDynfieldPrior(base: TKF92Params, params: DynfieldParams, o
 
   // The covariation LIKELIHOOD: the moment-matching latent-field model (uncapped).
   const model = makeLatentFieldModel(params);
+  const k = base.sub.getRepresentativeDense().getSize();   // alphabet size (for the repair's reduceToCred)
   // Required by reassignColumnsOperator/repair; the latent-field scorer does not use it
   // (no per-class-pair pPmarg cache), so a small bound is fine.
   const pairCache = new BoundedPairLikelihoodCache(1);
@@ -149,9 +152,16 @@ export function columnDynfieldPrior(base: TKF92Params, params: DynfieldParams, o
       new RhoBetaSlideOperator(opts.rhoBetaSigma ?? 0.3, opts.rhoWeight ?? 1),
       new RhoChainSlideOperator(opts.rhoChainSigma ?? 0.3, opts.rhoChainWeight ?? 1),
     ],
-    // v1 = fixed alignment: a history change is a key-preserving relabel (logHR 0).  Column-changing
-    // (alignment) moves + the n-ary born-only repair's site-class threading land next.
-    onHistoryProposed: (oldState, proposedHistory) => reassignBookkeeping(oldState, proposedHistory),
+    // Column-changing (alignment) moves: the born-only repair re-seats created columns (partition +
+    // site-class) under the decoupled realign and returns the substitution-restore + repair Hastings
+    // (`dynfield-repair.ts`).  A column-PRESERVING history change reduces to a key-preserving relabel
+    // (logHR 0).  The realign is scored decoupled (`realignDecoupledFactors` below strips the whole
+    // latent-field factor → base TKF92), so the repair restores `(fSub_LF + fCoupExcess_LF − base)`.
+    onHistoryProposed: (oldState, proposedHistory, rng, region, params) =>
+      dynfieldRepairBookkeeping(oldState, proposedHistory, rng, {
+        base: base.sub, model, pairCache, k, alphaZ: readAlphaZ(oldState.extra),
+        tCoup: params ? getTempCoup(params) : 1, tSub: params ? getTempSub(params) : 1,
+      }, region),
     realignDecoupledFactors: ['substitution-felsenstein'],
     sampleInitial: (_rng: RandomNumberGenerator): Map<string, StateSlot> => {
       const m = writeDynfieldParamSlots(params);                                              // dynfield.* field params

@@ -63,6 +63,18 @@ matching the TS inverted-observation map.  Native `rust/src/wgpu` Felsenstein is
 single-class for now (block_size == A); the mixture-capable WGSL path is the TS
 dispatcher.
 
+## Dynfield column-changing (alignment-move) repair DB (2026-06-30)
+
+`_stat_db_dynfield_column_changing.test.ts` (→ `ts/experiments/stat-dynfield-column-changing-exact.ts`):
+exact-oracle single-chain gate for the latent-field born-only repair (`dynfield-repair.ts`).  Field
+params fixed ⇒ discrete revisitable state (alignment ⊕ n-ary partition ⊕ per-column site-class);
+emits visit counts + exact logπ from the runner's own target; asserts `TV(empirical, exact) < 0.085`
+(correct repair ~0.043 @120k / ~0.061 @60k, decreasing with N).  Discriminates the two load-bearing
+corrections the design pass first missed — the SINGLETON-DIFFERENCE (`fSub_LF − base`, since the
+covarion-like latent-field singleton ≠ base TKF92, unlike cap-2) and the DESTROYED half of the
+site-class proposal ratio: the env-gated broken form (`DYNFIELD_REPAIR_AGENT_VERSION=1`) raises the
+TV to ~0.096 with an over-accept/over-explore bias signature.
+
 ## Dynfield + phylogeography param-move DB (2026-06-30) — FAST analytic-target gates
 
 These are **FAST** detailed-balance gates (part of the routine `npm test`, NOT `test:stat`) — listed

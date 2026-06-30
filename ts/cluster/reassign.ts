@@ -77,14 +77,14 @@ import { readDynfieldParams, latentFieldParamsOf } from './dynfield-moves';
  *  set-as-map (each hash → itself); reuse the StringMap codec (no new codec). */
 export const REASSIGN_SLOT = 'cluster.toReassign';
 
-function readPartition(extra: Map<string, StateSlot>): Map<string, string> {
+export function readPartition(extra: Map<string, StateSlot>): Map<string, string> {
   return (extra.get('column.partition')?.value as Map<string, string> | undefined) ?? new Map();
 }
 function readToReassign(extra: Map<string, StateSlot>): Set<string> {
   const slot = extra.get(REASSIGN_SLOT)?.value as Map<string, string> | undefined;
   return slot ? new Set(slot.keys()) : new Set();
 }
-function setToReassign(hashes: Iterable<string>): StateSlot {
+export function setToReassign(hashes: Iterable<string>): StateSlot {
   const m = new Map<string, string>();
   for (const h of hashes) m.set(h, h);
   return { kind: 'StringMap', value: m };
@@ -285,7 +285,7 @@ export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikeli
  *  so even a column-preserving realign shifts every coupled pair's `pPmarg` and the coupling
  *  correction must be recomputed — the born-only "no columns changed" early-return is valid ONLY
  *  when this holds. */
-function treesEqual(a: History['tree'], b: History['tree']): boolean {
+export function treesEqual(a: History['tree'], b: History['tree']): boolean {
   if (a.size !== b.size) return false;
   for (const k of a) if (!b.has(k)) return false;
   return true;
