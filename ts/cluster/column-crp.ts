@@ -33,9 +33,9 @@ import { Real, RandomNumberGenerator } from './../mathutil';
 import { RateMatrix, BlockyRateMatrix } from '../submat';
 import { TKF92Params, getTempCoup } from '../tkf';
 import { LogTargetTerm, ChainState, StateSlot, LikelihoodFactorOverride } from '../priors';
-import { crpCap2LogDensity } from './cap2-crp';
+import { crpLogDensity } from './cap2-crp';
 import {
-  buildClusterContext, partitionSummaryFromSlot, clusterAwareSubstitutionLogL,
+  buildClusterContext, blockSizesFromSlot, clusterAwareSubstitutionLogL,
   clusterFactorDecomposition, pottsToSlot, slotToPotts,
 } from './cluster-likelihood';
 import { reassignColumnsOperator, repairBookkeeping, annealedRepairBookkeeping, REASSIGN_SLOT } from './reassign';
@@ -241,7 +241,8 @@ export function columnCRPCap2Prior(base: TKF92Params, opts: ColumnCRPCap2Opts = 
   // agree on one definition.
   const crpDensity = (state: ChainState): Real => {
     const ctx = buildClusterContext(state.history);
-    return crpCap2LogDensity(partitionSummaryFromSlot(readPartition(state.extra), ctx), readAlphaZ(state.extra));
+    // LF-5: general n-ary Ewens density (== the cap-2 closed form when every block ≤ 2).
+    return crpLogDensity(blockSizesFromSlot(readPartition(state.extra), ctx), readAlphaZ(state.extra));
   };
   // The NON-coupling part of the term's prior: iid N(0, σ_H²) over the unique Potts
   // entries + the optional Gamma(α_z) prior.  This is `p(H, α_z)` in the spec and is

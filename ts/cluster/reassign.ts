@@ -67,8 +67,9 @@ import { ChainState, StateSlot, Operator } from '../priors';
 import { TKF92Params, getTempSub, getTempCoup } from '../tkf';
 import { PairLikelihoodCache } from './pair-marginal';
 import { ClusterContext, buildClusterContext, pairClusterId, partnerOf, slotToPotts,
-         clusterFactorDecomposition, partitionSummaryFromSlot } from './cluster-likelihood';
-import { sampleCRPCap2Conditional, crpCap2LogDensity } from './cap2-crp';
+         blockClusterId, blockMembersOf, blockSizesFromSlot,
+         clusterFactorDecomposition } from './cluster-likelihood';
+import { sampleCRPCap2Conditional, crpLogDensity } from './cap2-crp';
 import { CovariationModel, BlockScorer } from './covariation-model';
 
 /** The flagged-for-reassignment coord-hashes are stored as a `StringMap`
@@ -97,60 +98,88 @@ function drawCategoricalLog(logW: Real[], rng: RandomNumberGenerator): number {
 }
 
 /**
- * The `f_β`-conditional seating weights for a single cap-2 column `colI` given the rest of the
- * partition (`\algoref{tkfdp-reassign}` per-column body, extracted so the DP-3 sweep and the
- * DP-6b annealed repair share ONE weight formula).  FREES `colI` first — re-singletons its
- * partner in the working `partition` (MUTATES it) — so the candidate set is `⊥ ∪ open singletons`
- * over `candidateCols`, exactly the columns `colI` may seat with.  Returns the unnormalised
- * log-weights and the parallel candidate list (`null` ⇒ ⊥/singleton); the caller draws + commits.
- * DP-7 Amendment 3 weighting: at `invTSub=invTCoup=1` the `cold` branch is the literal pre-DP-7
- * expression; otherwise the singleton Felsenstein is exponented by `invTSub` and the coupling
- * excess `Δ_coup` by `invTCoup`.  The DP-6b kernel passes `invTSub=1, invTCoup=β` (ladder β),
- * yielding the exact `f_β` conditional of `colI`.
+ * The `f_β`-conditional seating weights for a single column `colI` given the rest of the partition
+ * (`\algoref{tkfdp-reassign}` per-column body, extracted so the DP-3 sweep and the DP-6b annealed
+ * repair share ONE weight formula).  LF-5 — generalised to n-ary blocks (cap>2 dynamic-latent-field;
+ * cap-2 is `maxBlockSize=2`, BIT-IDENTICAL).  FREES `colI` first (MUTATES `partition`): removes it
+ * from its block, leaving the remaining members as a (re-keyed) block of size `n−1` (or a singleton),
+ * and `colI` a singleton.  The candidate set is then `⊥ ∪ {every existing block of size < maxBlockSize}`
+ * over `candidateCols` (one entry per distinct block, in first-encounter MSA order).
+ *
+ * The CRP×likelihood seating weight of joining a block `B` (current size `|B|`, after freeing `colI`):
+ *   cold:      log|B| + blockLogLik(B ∪ {colI}) − blockLogLik(B)
+ *   tempered:  log|B| + invTSub·p_smarg(i) + invTCoup·(blockLogLik(B∪{i}) − blockLogLik(B) − p_smarg(i))
+ * (the CRP predictive size weight `|B|`, times the incremental coupling excess of adding `i` to `B`).
+ * At `|B|=1` this is `pPij − pSj` (cold) / `invTSub·pSi + invTCoup·Δ_coup(i,j)` (tempered) — EXACTLY
+ * the cap-2 pair weight (`log 1 = 0`, `blockLogLik([j]) = p_smarg(j)`).  ⊥ (open a new block) keeps
+ * the cap-2 weight `logα_z + invTSub·p_smarg(i)`.
+ *
+ * Returns the unnormalised log-weights and the parallel candidate list: `null` ⇒ ⊥/singleton, else
+ * the member coord-keys of the block to JOIN; the caller draws + commits via {@link seatColumn}.
  */
 export function freeAndWeighColumn(
   partition: Map<string, string>, colI: MSAColumn, candidateCols: Iterable<MSAColumn>,
   scorer: BlockScorer,
-  colHash: Map<MSAColumn, string>, logAlphaZ: number, invTSub: number, invTCoup: number,
-): { logW: Real[]; cand: (MSAColumn | null)[] } {
+  colHash: Map<MSAColumn, string>, hashToCol: Map<string, MSAColumn>,
+  logAlphaZ: number, invTSub: number, invTCoup: number, maxBlockSize: number,
+): { logW: Real[]; cand: (string[] | null)[] } {
   const hI = colHash.get(colI)!;
   const cidI = partition.get(hI) ?? hI;
-  if (cidI !== hI) { partition.set(partnerOf(cidI, hI), partnerOf(cidI, hI)); partition.set(hI, hI); }
+  // Free colI: the block's OTHER members stay a block of size n−1 (or a singleton); colI ⇒ singleton.
+  if (cidI !== hI) {
+    const remaining = blockMembersOf(cidI).filter((h) => h !== hI);
+    if (remaining.length === 1) partition.set(remaining[0], remaining[0]);
+    else { const nc = blockClusterId(remaining); for (const h of remaining) partition.set(h, nc); }
+    partition.set(hI, hI);
+  }
   const cold = invTSub === 1 && invTCoup === 1;
   const pSi = scorer.singletonLogLik(colI);
-  const logW: Real[] = [cold ? logAlphaZ + pSi : logAlphaZ + invTSub * pSi];
-  const cand: (MSAColumn | null)[] = [null];
+  const logW: Real[] = [cold ? logAlphaZ + pSi : logAlphaZ + invTSub * pSi];   // ⊥ = open a new block
+  const cand: (string[] | null)[] = [null];
+  const seenBlocks = new Set<string>();
   for (const colJ of candidateCols) {
     if (colJ === colI) continue;
     const hJ = colHash.get(colJ)!;
-    if ((partition.get(hJ) ?? hJ) !== hJ) continue;
-    const pSj = scorer.singletonLogLik(colJ);
-    const pPij = scorer.blockLogLik([colI, colJ]);   // = p_pmarg(i,j); cap-2 ⇒ a 2-column block
-    if (cold) logW.push(pPij - pSj);
-    else { const deltaCoup = pPij - pSi - pSj; logW.push(invTSub * pSi + invTCoup * deltaCoup); }
-    cand.push(colJ);
+    const cidJ = partition.get(hJ) ?? hJ;
+    if (seenBlocks.has(cidJ)) continue;          // one weight per distinct block (first-encounter order)
+    seenBlocks.add(cidJ);
+    const members = blockMembersOf(cidJ);
+    if (members.length >= maxBlockSize) continue;   // block already at cap ⇒ cannot grow
+    const memberCols = members.map((h) => { const c = hashToCol.get(h); if (!c) throw new Error(`freeAndWeighColumn: block member ${h} absent from MSA`); return c; });
+    const blkB = scorer.blockLogLik(memberCols);                 // blockLogLik(B); |B|=1 ⇒ p_smarg(j)
+    const blkBi = scorer.blockLogLik([colI, ...memberCols]);     // blockLogLik(B ∪ {i}); |B|=1 ⇒ p_pmarg(i,j)
+    const logSize = Math.log(members.length);                    // CRP predictive size weight (log 1 = 0 at cap-2)
+    if (cold) logW.push(logSize + blkBi - blkB);
+    else logW.push(logSize + invTSub * pSi + invTCoup * (blkBi - blkB - pSi));
+    cand.push(members);
   }
   return { logW, cand };
 }
 
 /**
- * One single-site cap-2 reseat of `colI` from its exact `f_β`-conditional ({@link
- * freeAndWeighColumn} + draw + commit) — the shared kernel of the DP-3 sweep and the DP-6b
- * annealed repair.  A single-coordinate Gibbs update, hence reversible w.r.t. `f_β`, which is
- * what lets the annealed up/down per-rung transition densities cancel by detailed balance
- * (eq tkfdp-annealed-R; a fixed-order full sweep is invariant but NOT reversible).  MUTATES
- * `partition`; returns the seated partner column (`null` ⇒ left a singleton).
+ * One single-site reseat of `colI` from its exact `f_β`-conditional ({@link freeAndWeighColumn} +
+ * draw + commit) — the shared kernel of the DP-3 sweep and the DP-6b annealed repair.  A
+ * single-coordinate Gibbs update, hence reversible w.r.t. `f_β`, which lets the annealed up/down
+ * per-rung densities cancel by detailed balance (eq tkfdp-annealed-R).  LF-5: n-ary (cap-2 is
+ * `maxBlockSize=2`, BIT-IDENTICAL — a size-1 join via `blockClusterId([hJ,hI]) === pairClusterId`).
+ * MUTATES `partition`; returns the JOINED block's member coord-keys (`null` ⇒ left a singleton).
  */
 export function seatColumn(
   partition: Map<string, string>, colI: MSAColumn, candidateCols: Iterable<MSAColumn>,
   scorer: BlockScorer,
-  colHash: Map<MSAColumn, string>, logAlphaZ: number, invTSub: number, invTCoup: number,
+  colHash: Map<MSAColumn, string>, hashToCol: Map<string, MSAColumn>,
+  logAlphaZ: number, invTSub: number, invTCoup: number, maxBlockSize: number,
   rng: RandomNumberGenerator,
-): MSAColumn | null {
-  const { logW, cand } = freeAndWeighColumn(partition, colI, candidateCols, scorer, colHash, logAlphaZ, invTSub, invTCoup);
-  const colJ = cand[drawCategoricalLog(logW, rng)];
-  if (colJ !== null) { const hI = colHash.get(colI)!, hJ = colHash.get(colJ)!; const cid = pairClusterId(hI, hJ); partition.set(hI, cid); partition.set(hJ, cid); }
-  return colJ;
+): string[] | null {
+  const { logW, cand } = freeAndWeighColumn(partition, colI, candidateCols, scorer, colHash, hashToCol, logAlphaZ, invTSub, invTCoup, maxBlockSize);
+  const chosen = cand[drawCategoricalLog(logW, rng)];
+  if (chosen !== null) {
+    const hI = colHash.get(colI)!;
+    const newMembers = [...chosen, hI];
+    const nc = blockClusterId(newMembers);                  // re-key EVERY member of the grown block
+    for (const mh of newMembers) partition.set(mh, nc);
+  }
+  return chosen;
 }
 
 /** Options for {@link reassignColumnsOperator}. */
@@ -218,7 +247,9 @@ export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikeli
       // repair via {@link seatColumn}.
       const scorer = model.prepare(state.history, ctx, { sub, H, pairCache, swept: sweepCols });
       for (const colI of sweepCols) {
-        seatColumn(partition, colI, ctx.msa, scorer, ctx.colHash, logAlphaZ, invTSub, invTCoup, rng);
+        // LF-5: n-ary reseat capped at the model's max block size (cap-2 Potts ⇒ 2 ⇒ bit-identical;
+        // latent-field ⇒ allows blocks of size > 2).
+        seatColumn(partition, colI, ctx.msa, scorer, ctx.colHash, ctx.hashToCol, logAlphaZ, invTSub, invTCoup, model.maxBlockSize, rng);
       }
 
       const newExtra = new Map(state.extra);
@@ -459,8 +490,8 @@ export function repairBookkeeping(
   const coupNew = clusterFactorDecomposition(proposedHistory, cPrime, model, base, red.potts, red.ctxNew, pairCache).fCoupExcess;
   const coupOld = clusterFactorDecomposition(oldState.history, red.rawC, model, base, red.potts, red.ctxOld, pairCache).fCoupExcess;
   const correction = invTc * (coupNew - coupOld);
-  const repairRatio = crpCap2LogDensity(partitionSummaryFromSlot(red.rawC, red.ctxOld), alphaZ)
-                    - crpCap2LogDensity(partitionSummaryFromSlot(cPrime, red.ctxNew), alphaZ);
+  const repairRatio = crpLogDensity(blockSizesFromSlot(red.rawC, red.ctxOld), alphaZ)
+                    - crpLogDensity(blockSizesFromSlot(cPrime, red.ctxNew), alphaZ);
 
   const extraPatch = new Map<string, StateSlot>();
   extraPatch.set('column.partition', { kind: 'StringMap', value: cPrime });
@@ -566,7 +597,8 @@ export function annealedRepairBookkeeping(
       logR += (beta[kk] - beta[kk - 1]) * sigmaDeltaW(x, wSetOld, red.ctxOld, up);
       if (wColsOld.length > 0) {
         const colI = wColsOld[Math.min(wColsOld.length - 1, Math.floor(rng() * wColsOld.length))];
-        seatColumn(x, colI, red.ctxOld.msa, up, red.ctxOld.colHash, logAlphaZ, 1, beta[kk], rng);
+        // DP-6b stays cap-2 (maxBlockSize 2) until LF-5b generalises the column-changing repair.
+        seatColumn(x, colI, red.ctxOld.msa, up, red.ctxOld.colHash, red.ctxOld.hashToCol, logAlphaZ, 1, beta[kk], 2, rng);
       }
     }
   }
@@ -594,7 +626,8 @@ export function annealedRepairBookkeeping(
       // the foot, exactly mirroring the up-pass's read-then-kernel-at-numerator structure.
       if (wColsNew.length > 0) {
         const colI = wColsNew[Math.min(wColsNew.length - 1, Math.floor(rng() * wColsNew.length))];
-        seatColumn(y, colI, red.ctxNew.msa, down, red.ctxNew.colHash, logAlphaZ, 1, beta[nRungs - kk + 1], rng);
+        // DP-6b stays cap-2 (maxBlockSize 2) until LF-5b generalises the column-changing repair.
+        seatColumn(y, colI, red.ctxNew.msa, down, red.ctxNew.colHash, red.ctxNew.hashToCol, logAlphaZ, 1, beta[nRungs - kk + 1], 2, rng);
       }
       logR += (beta[nRungs - kk] - beta[nRungs - kk + 1]) * sigmaDeltaW(y, wSetNew, red.ctxNew, down);
     }
@@ -618,8 +651,8 @@ export function annealedRepairBookkeeping(
     const coupOld = clusterFactorDecomposition(oldState.history, red.rawC, model, base, red.potts, red.ctxOld, pairCache).fCoupExcess;
     couplingTerm = invTc * (coupNew - coupOld);
   }
-  const repairRatio = crpCap2LogDensity(partitionSummaryFromSlot(red.rawC, red.ctxOld), alphaZ)
-                    - crpCap2LogDensity(partitionSummaryFromSlot(y, red.ctxNew), alphaZ);
+  const repairRatio = crpLogDensity(blockSizesFromSlot(red.rawC, red.ctxOld), alphaZ)
+                    - crpLogDensity(blockSizesFromSlot(y, red.ctxNew), alphaZ);
 
   const extraPatch = new Map<string, StateSlot>();
   extraPatch.set('column.partition', { kind: 'StringMap', value: y });
