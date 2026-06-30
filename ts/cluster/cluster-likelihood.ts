@@ -24,15 +24,33 @@ import { canonicalizeTree, columnCoordsKey } from '../cache/canonical-hash';
 import { PairLikelihoodCache } from './pair-marginal';
 import type { CovariationModel } from './covariation-model';
 
-/** Separator for a pair's cluster id `sorted(h_i, h_j).join(':')`.  Lossless coord-keys
+/** Separator for a block's cluster id `sorted(h_1, …, h_n).join(':')`.  Lossless coord-keys
  *  use only `K`, digits, `,` and `.`, so they never contain ':'. */
 export const PAIR_SEP = ':';
-/** Canonical cluster id for the pair {h_a, h_b}. */
+/** Alias of {@link PAIR_SEP} for the n-ary (cap>2) codec — same separator, blocks of any size. */
+export const BLOCK_SEP = PAIR_SEP;
+
+/**
+ * LF-2 — the GENERAL (n-ary) block cluster-id codec (cap>2 dynamic-latent-field
+ * model): the canonical id of a block `{h_1, …, h_n}` is `sorted(h_1…h_n).join(':')`.
+ * A singleton `[h]` is its own coord-key `h` (no ':').  At size 2 this is EXACTLY
+ * {@link pairClusterId}, so the cap-2 partition slot is unchanged (bit-identical).
+ */
+export function blockClusterId(hashes: string[]): string {
+  return [...hashes].sort().join(BLOCK_SEP);
+}
+/** The member coord-keys of a block cluster id `sorted(h_1…h_n).join(':')`.  A singleton
+ *  id (no ':') returns `[h]`; coord-keys never contain ':', so `split` is lossless. */
+export function blockMembersOf(clusterId: string): string[] {
+  return clusterId.split(BLOCK_SEP);
+}
+
+/** Canonical cluster id for the pair {h_a, h_b} — the size-2 case of {@link blockClusterId}. */
 export function pairClusterId(hA: string, hB: string): string {
   return hA < hB ? hA + PAIR_SEP + hB : hB + PAIR_SEP + hA;
 }
-/** The OTHER coord-key in a pair cluster id `sorted(h_a,h_b).join(':')`, given
- *  one member `h`.  Coord-keys never contain ':', so the first ':' is the
+/** The OTHER coord-key in a PAIR cluster id (cap-2 convenience; for n-ary use
+ *  {@link blockMembersOf}).  Coord-keys never contain ':', so the first ':' is the
  *  separator. */
 export function partnerOf(clusterId: string, h: string): string {
   const i = clusterId.indexOf(PAIR_SEP);
@@ -83,7 +101,8 @@ export function buildClusterContext(history: History, msaOverride?: MSAColumn[])
 }
 
 /** Count singletons S, pairs P, blocks K over the CURRENT MSA columns given the
- *  partition slot (columns absent from the slot default to singletons). */
+ *  partition slot (columns absent from the slot default to singletons).  cap-2 ONLY
+ *  (asserts no block of size > 2 via `partnerOf`); for n-ary use {@link blockSizesFromSlot}. */
 export function partitionSummaryFromSlot(partition: Map<string, string>, ctx: ClusterContext): { S: number; P: number; M: number; K: number } {
   const M = ctx.msa.length;
   let P = 0;
@@ -92,9 +111,47 @@ export function partitionSummaryFromSlot(partition: Map<string, string>, ctx: Cl
     const h = ctx.colHash.get(col)!;
     if (done.has(h)) continue;
     const cid = partition.get(h) ?? h;
-    if (cid !== h) { P++; done.add(h); done.add(partnerOf(cid, h)); } else done.add(h);
+    if (cid !== h) {
+      // Footgun guard: this counter is cap-2-only (P = #pairs).  An n-ary block would be
+      // silently mis-counted by `partnerOf`; fail loud so LF-5 must route n-ary partitions
+      // through `blockSizesFromSlot` + the general Ewens density instead.
+      if (cid.indexOf(BLOCK_SEP, cid.indexOf(BLOCK_SEP) + 1) >= 0) {
+        throw new Error(`partitionSummaryFromSlot: block ${cid} has size > 2; cap-2 only — use blockSizesFromSlot / crpLogDensity for n-ary.`);
+      }
+      P++; done.add(h); done.add(partnerOf(cid, h));
+    } else done.add(h);
   }
   return { S: M - 2 * P, P, M, K: M - P };
+}
+
+/**
+ * LF-2 — block sizes over the CURRENT MSA columns for the GENERAL (n-ary) Ewens
+ * density ({@link crpLogDensity}).  Each distinct block contributes one entry = its
+ * member count (a singleton ⇒ 1); `Σ = M`.  On a cap-2 partition the multiset is
+ * `{1×S, 2×P}` so `crpLogDensity(blockSizesFromSlot(...)) === crpCap2LogDensity(...)`
+ * (bit-identical, every `logΓ(≤2)=0`).
+ *
+ * Fails LOUD on a stale member (a block partner absent from the current MSA), matching
+ * {@link clusterFactorDecomposition}'s throw — the partition is always re-keyed to the
+ * live columns by the bookkeeping before any density/likelihood eval, so a stale member
+ * is a bookkeeping bug, not a normal state.  Keeping both the prior (this) and the
+ * likelihood fail-loud on the SAME condition prevents a silent prior/likelihood
+ * disagreement over what a block is.
+ */
+export function blockSizesFromSlot(partition: Map<string, string>, ctx: ClusterContext): number[] {
+  const sizes: number[] = [];
+  const done = new Set<string>();
+  for (const col of ctx.msa) {
+    const h = ctx.colHash.get(col)!;
+    if (done.has(h)) continue;
+    const members = blockMembersOf(partition.get(h) ?? h);
+    for (const mh of members) {
+      if (!ctx.hashToCol.has(mh)) throw new Error(`blockSizesFromSlot: block member ${mh} (block ${members.join(BLOCK_SEP)}) absent from the current MSA — re-key the partition first.`);
+      done.add(mh);
+    }
+    sizes.push(members.length);
+  }
+  return sizes;
 }
 
 /**
@@ -130,19 +187,27 @@ export function clusterFactorDecomposition(
   const scorer = model.prepare(history, c, { sub, H, pairCache: cache });
   let fSub = 0;
   for (const col of c.msa) fSub += scorer.singletonLogLik(col);
-  // Coupling excess: one Δ_coup per block (each visited once via `done`).
+  // Coupling excess: one Δ_coup per block (each visited once via `done`).  LF-2 — n-ary
+  // blocks via {@link blockMembersOf}; bit-identical at cap-2 (a 2-block ⇒ couplingExcess
+  // over [currentCol, partnerCol], the same order/value as the old pair path).  The block's
+  // columns are ordered current-first then the remaining (sorted) members — order-invariant
+  // for the exchangeable block likelihood, current-first for cap-2 bit-identicality.
   let fCoupExcess = 0;
   const done = new Set<string>();
   for (const col of c.msa) {
     const h = c.colHash.get(col)!;
     if (done.has(h)) continue;
-    const cid = partition.get(h) ?? h;
-    if (cid === h) { done.add(h); continue; }
-    const ph = partnerOf(cid, h);
-    const partnerCol = c.hashToCol.get(ph);
-    if (!partnerCol) throw new Error(`clusterFactorDecomposition: pair partner column ${ph} (cluster ${cid}) not present`);
-    fCoupExcess += scorer.couplingExcess([col, partnerCol]);
-    done.add(h); done.add(ph);
+    const members = blockMembersOf(partition.get(h) ?? h);
+    if (members.length === 1) { done.add(h); continue; }   // singleton (cid === h)
+    const blockCols: MSAColumn[] = [col];
+    for (const mh of members) {
+      if (mh === h) continue;
+      const mc = c.hashToCol.get(mh);
+      if (!mc) throw new Error(`clusterFactorDecomposition: block member column ${mh} (block ${members.join(BLOCK_SEP)}) not present`);
+      blockCols.push(mc);
+    }
+    fCoupExcess += scorer.couplingExcess(blockCols);
+    for (const mh of members) done.add(mh);
   }
   return { fSub, fCoupExcess };
 }
