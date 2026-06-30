@@ -6973,43 +6973,77 @@ the $\nclasses^2$-weighted class sum of \eqref{eq:dynfield-cherry-marg};
 the class-marginal singleton $p_{\mbox{\tiny s-marg}}$ of
 \eqref{eq:tkfdp-psingle-marg} is its $\clusize = 1$ specialisation.
 
-\paragraph{Hierarchical Felsenstein recursion (exact).}
-\emph{Proposition (Hierarchical Felsenstein).}
-Conditional on the field trajectory $\fieldsym(\cdot)$, the residues of
-the columns in a block are independent across columns and memoryless
-across field jumps.  Hence at each tree node $v$ and each field value
-$\fieldsym$ the block conditional-likelihood vector factorises over the
-columns of the block,
+In the MCMC kernel the per-column site-classes $(\siteclass_1, \dots,
+\siteclass_\clusize)$ are \emph{sampled} (see ``Sampling in the MCMC kernel''
+below) rather than summed out: the block emission
+\eqref{eq:dynfield-block-4case} is evaluated at the current assignment, with
+$\piclass$ as the classes' prior.  The $\nclasses^{\clusize}$-weighted class sum
+above is the full-corpus trainer's class-marginal, used when the classes are
+imputed rather than explicitly represented; the field-coupled marginal does not
+factor over columns, so the kernel samples the classes rather than collapsing
+them (which would also forfeit the per-site coevolution call $\siteclass_s$).
+
+\paragraph{Hierarchical Felsenstein recursion.}
+\emph{Proposition (Hierarchical Felsenstein, conditional on the field).}
+Conditional on the field \emph{value} $\fieldsym$ at a leaf or cherry apex,
+the residues of the columns in a block are independent across columns, so the
+block conditional-likelihood vector factorises over the columns,
 \begin{equation}
 \mathrm{CLV}(v, \fieldsym) = \prod_{s \in \mathrm{block}} \mathrm{clv}_s(v, \fieldsym),
 \label{eq:dynfield-clv-factor}
 \end{equation}
 where $\mathrm{clv}_s(\cdot, \fieldsym)$ is the ordinary single-column
 Felsenstein conditional likelihood (\secref{felsenstein}) run under
-$\Qfield{\siteclass_s}{\fieldsym}$.  The block likelihood is the
-Felsenstein pruning of \eqref{eq:dynfield-clv-factor} over the field
-alphabet $\fieldsym$, propagating the field transition kernel
-\eqref{eq:dynfield-transition} along each branch and summing against
-$\fieldweight$ at the root.  This recursion is exact.
+$\Qfield{\siteclass_s}{\fieldsym}$.  The block likelihood prunes
+\eqref{eq:dynfield-clv-factor} over the field alphabet $\fieldsym$, propagating
+the field transition kernel \eqref{eq:dynfield-transition} along each branch
+and summing against $\fieldweight$ at the root.  This is exact at depth $1$
+(cherries and stars): edge propagation preserves the per-$(\text{node},
+\fieldsym)$ form, but at an \emph{internal} field node with $\geq 2$ children
+the field-marginal combine re-couples the columns (the message a child sends up
+is, exactly, the \emph{joint} $(\fieldsym, r_1, \dots, r_{\clusize})$
+distribution, and marginalising the parent field $\fieldsym$ no longer
+factorises), so the rank of the exact per-node object grows with depth.  The
+exact recursion therefore carries the joint $(\fieldsym, r_1, \dots,
+r_{\clusize})$ state ($\propto k^{\clusize}$, exponential), and production uses
+the moment-matching projection described above (linear in $\clusize$, exact at
+depth $1$ and the $\fieldrate$ limits).
 
 Because a finite tree occupies only finitely many field atoms, the field
 pruning runs over the \emph{lumped} alphabet $\fieldsym \in \occset \cup
 \{*\}$ --- the occupied atoms $\occset$ plus one tail block $*$ with mass
 $\fieldweight_* = \sum_{\fieldsym \notin \occset} \fieldweight_{\fieldsym}$
---- which is an \emph{exact} collapse of the infinite-state recursion by
-strong lumpability of the F81-on-DP chain (see the lumpability
-statement below).  The field pruning costs $O(\text{edges} \cdot
+--- which is an \emph{exact} collapse of the infinite-state field alphabet
+(independently of the $k^{\,\clusize}$ residue-state question) by strong
+lumpability of the F81-on-DP chain (see the lumpability statement below).  The
+\emph{production} (moment-matching) field pruning costs $O(\text{edges} \cdot
 \nfield^2 + \text{edges} \cdot \nfield \cdot \clusize \cdot k^2)$, linear
-in the block size $\clusize$, with no $k^{\,\clusize}$ blow-up; the cap-2
+in the block size $\clusize$ with no $k^{\,\clusize}$ blow-up --- this is the
+linearity the moment-matching projection buys (the exact joint recursion is
+$\propto k^{\,\clusize}$); the cap-2
 cherry emission \eqref{eq:dynfield-cherry-4case} itself costs
 $O(\nclasses^2 \cdot \nfield \cdot k^4)$ per unique branch length.  The
 $\clusize$-column generalisation of \eqref{eq:dynfield-cherry-4case} is
 \eqref{eq:dynfield-block-4case}: the two-column outer products are replaced by
 per-column products over the block (\eqref{eq:dynfield-clv-factor}) and the
-$2 \times 2$ no-jump/jump case structure is unchanged.  This is an \emph{exact} marginal
-likelihood --- there is no ELBO or variational bound (the variational
-bound of \cite{LargeHolmes2026tkfdp} applies only to the Potts
-coupled-CTMC bridge, which the field construction does not use).
+$2 \times 2$ no-jump/jump case structure is unchanged.  This block emission is
+\emph{exact} on depth-1 topologies (cherries and stars, the cap-2 training
+regime) and in the field-frozen / field-saturated limits ($\fieldrate \to 0,
+\infty$).  On deeper trees the exact augmented-state recursion --- Felsenstein
+pruning over the joint $(\fieldsym, r_1, \ldots, r_{\clusize})$, since the
+shared field's jump status couples the columns at internal field nodes
+(\eqref{eq:dynfield-clv-factor} factorises strictly only at cherries/stars) ---
+is exponential in tree depth.  Production therefore uses a single-sweep
+\emph{moment-matching variational} approximation that keeps the per-(node,
+field) ``rank-1 $+$ scalar'' CLV form: each edge propagation preserves the
+form, each internal-node combine \emph{projects} the child product back onto it
+by matching the per-site marginals and the total mass, and the root is
+marginalised exactly.  Its cost is \emph{linear} in $\clusize$.  This is exact
+at cap-2 cherries and at the $\fieldrate$ limits and a controlled approximation
+($\sim 10^{-3}$ nat at depth $2$--$3$ in our gates) deeper; the exact recursion
+is retained as a validation oracle.  (The variational bound of
+\cite{LargeHolmes2026tkfdp} is a different construction --- it is for the Potts
+coupled-CTMC bridge, which the field model does not use.)
 
 \paragraph{Strong lumpability.}
 \emph{Lemma (Exact lumping of F81-on-DP).}
