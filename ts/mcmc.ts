@@ -1821,9 +1821,13 @@ export async function SplitAndAlign(
   /** F3 Mode-2 (\secref{timevalidspr}): independent (m,n) sub-branch length;
    *  see {@link SampleMidpoint}.  Omitted ⇒ Mode-1 split `t_ln − l_lm`. */
   t_mnOverride?: BranchLength,
+  /** F2.10 (\makepairguide): the on-path relay endpoint of (l,n) w.r.t. x — the caller
+   *  computes `nearFarEndpoints(pre-split tree, x, l, n)[0]` (pre-split tree has the (l,n)
+   *  edge + x).  Threaded to MakePairGuide; absent ⇒ legacy branch-length relay. */
+  relayK?: Node,
 ): Promise<[SmideStatePath, SmideStatePath, SmideStatePath, History, Real, Real, Real, Real]> {
   const [phi_lm, phi_mn, h_m, logProbMid] = SampleMidpoint(rng, l, m, n, h_ln, phi_ln, l_lm, params, nameForM, t_mnOverride);
-  const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, h_m, guideMSA, envcoords);
+  const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, h_m, guideMSA, envcoords, relayK);
   // #gibbsspr — 4th return `logAlignMarginal` is the x→m alignment-marginal
   // (Forward total); threaded out as SplitAndAlign's 8th return for the marginal
   // GibbsSPR scorer (\secref{gibbsspr}).  Other callers `_`-bind it.
@@ -1853,8 +1857,12 @@ export async function logSplitAndAlignProbDecomposed(
   phi_ln: SmideStatePath,
   phi_lm: SmideStatePath, phi_mn: SmideStatePath, phi_mx: SmideStatePath,
   guideMSA: MSA, K: Integer, envcoords: EnvelopeCoordinates, params: TKF92Params,
+  /** F2.10 on-path relay (reverse direction): `nearFarEndpoints(post-move tree h', x, l, n)[0]`
+   *  — the caller computes it on the frame where the reverse split-edge is present + x is
+   *  present.  Absent ⇒ legacy branch-length relay. */
+  relayK?: Node,
 ): Promise<[Real, Real, Real]> {
-  const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, history, guideMSA, envcoords);
+  const [guidepair, envcoords_mx] = MakePairGuide(l, m, n, x, history, guideMSA, envcoords, relayK);
   const logProbMid = logSampledMidpointPathProb(l, m, n, history, phi_ln, phi_lm, phi_mn, params);
   const logProbAlign = await logAlignNodesProb(m, x, history, phi_mx, guidepair, K, envcoords_mx, params);
   return [logProbMid + logProbAlign, logProbMid, logProbAlign];
@@ -2337,15 +2345,21 @@ export async function pruneGraftAlignForward(
   // standalone AlignTraceback whose density was discarded.
   const phi_ln = sampledPaths.get(l, n)!;
   const envcoords = null;
+  // F2.10 on-path relay (\makepairguide): forward uses the endpoint of (l,n) on x's side
+  // computed on the ORIGINAL tree (where (l,n) is an edge and x is present).
+  const relayFwd = nearFarEndpoints(history.tree, x, l, n)[0];
   const [phi_lm, phi_mn, phi_mx, h_prime, logProbSplit, logProbMidFwd, logProbAlignFwd, _logAlignMarginal] = await SplitAndAlign(
     rng, l, m, n, x, history_ik, history_x, phi_ln, l_lm, l_mx,
-    guideMSA, bandWidth, envcoords, params, nameForM_pg, mode2?.l_mn,
+    guideMSA, bandWidth, envcoords, params, nameForM_pg, mode2?.l_mn, relayFwd,
   );
   const phi_ik = ComposeSmideStatePaths(sampledPaths.get(i, j)!, sampledPaths.get(j, k)!);
+  // Reverse uses the endpoint of the merged (i,k) edge on x's side computed on h_prime
+  // (where (i,k) is an edge and x is present at m).
+  const relayRev = nearFarEndpoints(h_prime.tree, x, i, k)[0];
   const [logProbSplitPrime, logProbMidRev, logProbAlignRev] = await logSplitAndAlignProbDecomposed(
     i, j, k, x, history, phi_ik,
     sampledPaths.get(i, j)!, sampledPaths.get(j, k)!, sampledPaths.get(j, x)!,
-    BuildMSA(h_prime), bandWidth, envcoords, params,
+    BuildMSA(h_prime), bandWidth, envcoords, params, relayRev,
   );
   // Reverse auxiliary paths. (i,k) is included — with its path the composite
   // phi_ik = phi_ij ∘ phi_jk — so logSampledPathsProb returns the destination
@@ -2456,7 +2470,7 @@ export async function pruneGraftForward(
  * trusted: when `(l,n)` lies on the path from the prune toward the root, `n` is the
  * near one.
  */
-function nearFarEndpoints(tree: Tree, x: Node, l: Node, n: Node): [Node, Node] {
+export function nearFarEndpoints(tree: Tree, x: Node, l: Node, n: Node): [Node, Node] {
   const blocked = makeBranchKey(l, n);
   const seen = new Set<Node>([x]);
   const stack: Node[] = [x];
