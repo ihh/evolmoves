@@ -90,12 +90,15 @@ driver VERIFIES this per replicate and the test asserts `maxDepth1Dev < 1e-9`). 
 off (≥3-message MRCA combine projects) and would conflate model-approximation with sampler bias.
 Single coupled block of m=12 columns, K_c=2 classes, L=2 fields, DNA; priors drawn-from == scored-by
 (piClass~Dir(2), each piField row~Dir(2), stick β~Beta(2,2), ρ_chain~Gamma(2,1); S, η fixed).  R=60,
-chain=3500.  An early chain=2500 run flagged the piField freq move UNDER-MIXING (right-edge-peaked rank
-histogram, χ²≈21 — the same Dirichlet-proposal-in-a-short-chain artifact the mixdom π SBC hit, NOT a
-bug: `dynfield-field-moves.test.ts (D)` proves the move targets the correct conditional); fixed by the
-longer chain + lower initial piField proposal concentration (κ=30 ⇒ bigger π steps) + per-op burn-in
-step adaptation (piField χ² 21→3).  Asserts `maxChi < 24.32` (99.9% χ²(7) crit); calibrated max ≈ 12.
-Shell-out via `tsx` (~25 min).
+chain=3500.  Two corrections during bring-up: (1) the driver accepts `kind:'gibbs'` ops
+DETERMINISTICALLY (the runner's exact rule — running the piClass / site-class Gibbs draws through the MH
+test would wrongly reject them, biasing the chain); (2) an early chain=2500 run flagged the piField freq
+move UNDER-MIXING (right-edge-peaked rank histogram, χ²≈21 — the same Dirichlet-proposal-in-a-short-chain
+artifact the mixdom π SBC hit, NOT a bug: `dynfield-field-moves.test.ts (D)` proves the move targets the
+correct conditional), fixed by the longer chain + lower initial piField proposal concentration (κ=30 ⇒
+bigger π steps) + per-op burn-in step adaptation (piField χ² 21→3).  With both fixes every summary
+calibrates: max χ²(7) = 9.3 (seed 20260630) / 9.6 (independent seed 777001).  Asserts `maxChi < 24.32`
+(99.9% χ²(7) crit).  Shell-out via `tsx` (~25-30 min).
 
 ## Dynfield + phylogeography param-move DB (2026-06-30) — FAST analytic-target gates
 
