@@ -24,7 +24,10 @@
  * three-tier port (TS → Rust f64 → WGSL f32+log-rescale).
  */
 import * as math from 'mathjs';
-import { Real } from '../mathutil';
+import { Real, logSumExp } from '../mathutil';
+import { History } from '../history';
+import { Node, makeBranchKey, Children, Parent, postorderTraversal } from '../tree';
+import { MSAColumn, ColumnResidues } from '../msa';
 
 /** Per-(class, field) GTR generator `Q^{(c,θ)} = S_off · π^{(c,θ)}[None,:]`,
  *  diagonal set to the negative row sum (reference `per_class_field_Q`).  `S` is
@@ -290,4 +293,179 @@ function applyColumnMatrices(v: Real[], Ms: Real[][][], A: number, m: number): R
         cur = out;
     }
     return cur;
+}
+
+/** Log-space analogue of {@link applyColumnMatrices}: `logMs[s]` are log A×A matrices,
+ *  `v` a log A^m tensor; `out[rt_p] = logΣ_rt_c Σ_s logM_s + v[rt_c]`. */
+function logApplyColumnMatrices(v: Real[], logMs: Real[][][], A: number, m: number): Real[] {
+    const Am = A ** m;
+    let cur = v.slice();
+    for (let s = 0; s < m; s++) {
+        const M = logMs[s];
+        const stride = A ** (m - 1 - s);
+        const block = stride * A;
+        const out = new Array<Real>(Am).fill(-Infinity);
+        for (let base = 0; base < Am; base += block) {
+            for (let off = 0; off < stride; off++) {
+                for (let ip = 0; ip < A; ip++) {
+                    const terms: Real[] = [];
+                    for (let ic = 0; ic < A; ic++) terms.push(M[ip][ic] + cur[base + ic * stride + off]);
+                    out[base + ip * stride + off] = logSumExp(terms);
+                }
+            }
+        }
+        cur = out;
+    }
+    return cur;
+}
+
+// ===========================================================================
+// LF-3 (BlockScorer wiring) — exact PARTIAL-PRESENCE block log-likelihood over a
+// real `History` tree.  The augmented (θ, r_1..r_m) field pruning of
+// {@link dynfieldTreeBlockLogLik}, generalised to:
+//   (i) prune over the actual `History` tree (postorder + branch lengths), with
+//       observed residues read from the MSA columns at the nodes that carry them
+//       (leaf OR internal);
+//   (ii) handle PARTIAL PRESENCE — a column absent at a node is treated as MISSING
+//       DATA there (its residue axis is all-ones, i.e. summed out).  This is EXACT
+//       for the dynfield model because the field-marginal joint J is marginal-
+//       consistent by construction (`eq:dynfield-marginal-consistency`): summing
+//       out an absent column returns the reduced joint, so an absent column needs
+//       no special insertion/birth handling (contrast the cap-2 Potts pair, whose
+//       direct residue–residue coupling needs the A1 conditional-Boltzmann
+//       insertion in `pairColumnLogProbPartial`).  In dynfield the columns are
+//       INDEPENDENT given the field, so "born at a node" = "drawn from π^{c,θ}" =
+//       the marginalised all-ones axis, automatically.
+// Pruned in LOG-SPACE (the linear-space {@link dynfieldTreeBlockLogLik} is the
+// fully-present small-tree reference; this is the production scorer on real
+// histories where linear-space CLVs would underflow).  Reduces to
+// {@link dynfieldTreeBlockLogLik} on a fully-present leaf-only tree.
+// ===========================================================================
+
+/** MRCA of a node set `U` in the tree rooted at `root` (the deepest node whose
+ *  rooted subtree contains all of `U`).  Computed by intersecting root→node
+ *  ancestor paths. */
+function mrcaOf(U: Iterable<Node>, root: Node, tree: History['tree']): Node {
+    const rootPath = (n: Node): Node[] => {
+        const path = [n];
+        let cur = n;
+        while (cur !== root) { const p = Parent(cur, tree, root); if (p === null) break; cur = p; path.push(cur); }
+        return path.reverse();   // root … n
+    };
+    let common: Node[] | null = null;
+    for (const u of U) {
+        const p = rootPath(u);
+        if (common === null) { common = p; continue; }
+        let i = 0;
+        while (i < common.length && i < p.length && common[i] === p[i]) i++;
+        common = common.slice(0, i);
+    }
+    if (!common || common.length === 0) throw new Error('mrcaOf: empty node set');
+    return common[common.length - 1];
+}
+
+/**
+ * Exact partial-presence block log-likelihood of `cols` (a block of `m` columns
+ * with fixed site-classes `classes`) over the `History` tree — the dynfield
+ * analogue of `pairColumnLogProbPartial` for the latent-field model.
+ *
+ * The pruning domain is the Steiner tree connecting the OBSERVED residues (∪
+ * `ColumnResidues(cols[s])`): present-but-unobserved internal nodes and pure
+ * connecting nodes carry only the field (their residue axes are all-ones).
+ * Returns `-Infinity`-safe `log p(block)`; an empty block (no observed residues)
+ * returns `0` (log 1).
+ */
+export function dynfieldHistoryBlockLogLik(
+    history: History, root: Node, cols: MSAColumn[], classes: number[],
+    rho: Real[], piField: Real[][][], S: Real[][], eta: Real = 1, rhoChain: Real = 1,
+): Real {
+    const m = cols.length, L = rho.length, A = piField[0][0].length, Am = A ** m;
+    const tree = history.tree;
+    const Res = cols.map((col) => ColumnResidues(col, history.seqs));
+
+    // Observed-residue nodes = the only constraints; everything else is field-only.
+    const U = new Set<Node>();
+    for (const r of Res) for (const n of r.keys()) U.add(n);
+    if (U.size === 0) return 0;                                   // empty block ⇒ log 1
+    const mrca = mrcaOf(U, root, tree);
+
+    // Steiner domain D = union of paths from each observed node up to the MRCA.
+    const D = new Set<Node>();
+    for (const u of U) { let n = u; D.add(n); while (n !== mrca) { const p = Parent(n, tree, root)!; D.add(p); n = p; } }
+
+    // log π^{c_s,θ}(a) and the per-(θ,rt) residue prior ∏_s π^{c_s,θ}(rt_s).
+    const logPi = piField.map((perC) => perC.map((row) => row.map((p) => Math.log(p))));
+    const logPiTuple = (th: number, rtFlat: number): Real => {
+        let lp = 0, f = rtFlat;
+        for (let s = m - 1; s >= 0; s--) { lp += logPi[classes[s]][th][f % A]; f = Math.floor(f / A); }
+        return lp;
+    };
+
+    // Per-(class,θ) generator (all classes built; only `classes` used) + per-branch
+    // log exp(Q^{c,θ}·t·η) cache keyed by (class, field, length).
+    const Qcf = perClassFieldQ(piField, S);
+    const logExpCache = new Map<string, Real[][]>();
+    const logBranchP = (c: number, th: number, t: Real): Real[][] => {
+        const key = `${c}|${th}|${t}`;
+        let P = logExpCache.get(key);
+        if (P === undefined) {
+            const scaled = Qcf[c][th].map((row) => row.map((q) => q * t * eta));
+            const lin = math.expm(math.matrix(scaled)).toArray() as number[][];
+            P = lin.map((row) => row.map((v) => Math.log(v)));
+            logExpCache.set(key, P);
+        }
+        return P;
+    };
+
+    // Postorder CLV over D: clv[node] = log Real[L][Am].
+    const clv = new Map<Node, Real[][]>();
+    for (const node of postorderTraversal(tree, root)) {
+        if (!D.has(node)) continue;
+
+        // Observation indicator: -∞ where a present column's residue mismatches rt,
+        // 0 elsewhere (absent columns impose no constraint).  Same for every θ.
+        const present: boolean[] = [], obs: number[] = [];
+        let anyObs = false;
+        for (let s = 0; s < m; s++) { const r = Res[s].get(node); if (r !== undefined) { present.push(true); obs.push(r); anyObs = true; } else { present.push(false); obs.push(-1); } }
+        const obsLog = new Array<Real>(Am).fill(0);
+        if (anyObs) for (let rt = 0; rt < Am; rt++) {
+            let ok = true, f = rt;
+            for (let s = m - 1; s >= 0; s--) { const rs = f % A; f = Math.floor(f / A); if (present[s] && obs[s] !== rs) { ok = false; break; } }
+            obsLog[rt] = ok ? 0 : -Infinity;
+        }
+        const nodeCLV: Real[][] = Array.from({ length: L }, () => obsLog.slice());
+
+        for (const child of Children(node, tree, root)) {
+            if (!D.has(child)) continue;
+            const childCLV = clv.get(child)!;
+            const t = history.branchLength.get(makeBranchKey(node, child))!;
+            const betaFull = rho.map((rp) => Math.exp(-rhoChain * (1 - rp) * t));
+            const logBeta = betaFull.map((b) => Math.log(b));
+            // log P_s(θ) per (column s, field θ).
+            const logPs: Real[][][][] = classes.map((c) => rho.map((_, th) => logBranchP(c, th, t)));
+            // logMarg(θc) = logΣ_rt [logPiTuple(θc,rt) + childCLV[θc][rt]]  (≥1-jump consume).
+            const logMarg = rho.map((_, thc) => {
+                const terms: Real[] = [];
+                for (let rt = 0; rt < Am; rt++) terms.push(logPiTuple(thc, rt) + childCLV[thc][rt]);
+                return logSumExp(terms);
+            });
+            for (let thp = 0; thp < L; thp++) {
+                const pfRow = fieldTransitionRow(rho, thp, t, rhoChain);
+                // ≥1-jump scalar: logΣ_θc log[P_F(θp→θc) − βfull·δ] + logMarg[θc].
+                const jumpTerms: Real[] = [];
+                for (let thc = 0; thc < L; thc++) { const w = pfRow[thc] - (thc === thp ? betaFull[thp] : 0); if (w > 0) jumpTerms.push(Math.log(w) + logMarg[thc]); }
+                const logJump = jumpTerms.length ? logSumExp(jumpTerms) : -Infinity;
+                // no-jump: logβfull(θp) + per-column tensor-product applied to childCLV[θp].
+                const logNJ = logApplyColumnMatrices(childCLV[thp], logPs.map((perTh) => perTh[thp]), A, m);
+                for (let rt = 0; rt < Am; rt++) nodeCLV[thp][rt] += logSumExp([logBeta[thp] + logNJ[rt], logJump]);
+            }
+        }
+        clv.set(node, nodeCLV);
+    }
+
+    // Root prior at the MRCA: field ~ ρ (stationary), residues ~ ∏π^{c,θ}.
+    const rootCLV = clv.get(mrca)!;
+    const terms: Real[] = [];
+    for (let th = 0; th < L; th++) { const lr = Math.log(rho[th]); for (let rt = 0; rt < Am; rt++) terms.push(lr + logPiTuple(th, rt) + rootCLV[th][rt]); }
+    return logSumExp(terms);
 }
