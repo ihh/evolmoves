@@ -6,8 +6,8 @@
  */
 import { Real, RandomNumberGenerator } from './../mathutil';
 import { ChainState, Operator, EffectClass } from '../priors';
-import { buildClusterContext, partitionSummaryFromSlot } from './cluster-likelihood';
-import { crpCap2LogDensity } from './cap2-crp';
+import { buildClusterContext, blockSizesFromSlot } from './cluster-likelihood';
+import { crpLogDensity } from './cap2-crp';
 import { sliceSample } from '../slice';
 
 /** Standard-normal variate (Box-Muller), as in `ts/substmodels/gamma.ts`. */
@@ -65,11 +65,13 @@ class AlphaZSliceOperator implements Operator {
     if (!slot) throw new Error('cluster.alphaZSlice: cluster.alphaZ slot absent');
     const alphaZ = (slot.value as Real[])[0];
     const partition = (state.extra.get('column.partition')?.value as Map<string, string> | undefined) ?? new Map();
-    const summary = partitionSummaryFromSlot(partition, buildClusterContext(state.history));
+    // LF-5: general n-ary Ewens (== the cap-2 closed form at cap-2; the α-independent ΣlogΓ(|b|)
+    // term is an additive constant that does not affect the slice draw).
+    const blockSizes = blockSizesFromSlot(partition, buildClusterContext(state.history));
     const { a, b } = this;
     const logDensity = (t: Real): Real => {
       const al = Math.exp(t);
-      return crpCap2LogDensity(summary, al) + (a - 1) * t - b * al + t;   // Ewens + Gamma(a,b) + Jacobian
+      return crpLogDensity(blockSizes, al) + (a - 1) * t - b * al + t;   // Ewens + Gamma(a,b) + Jacobian
     };
     const tNew = sliceSample({ logDensity }, Math.log(alphaZ), this.w, 50, rng);
     const extra = new Map(state.extra);
