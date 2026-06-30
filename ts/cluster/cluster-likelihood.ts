@@ -185,12 +185,13 @@ export function blockSizesFromSlot(partition: Map<string, string>, ctx: ClusterC
  */
 export function clusterFactorDecomposition(
   history: History, partition: Map<string, string>, model: CovariationModel, sub: RateMatrix, H: number[][],
-  ctx?: ClusterContext, cache?: PairLikelihoodCache,
+  ctx?: ClusterContext, cache?: PairLikelihoodCache, siteClass?: Map<string, number>,
 ): { fSub: Real; fCoupExcess: Real } {
   const c = ctx ?? buildClusterContext(history);
   // The covariation LIKELIHOOD is the model's: a lazy BlockScorer (no `swept` hint).  fSub = Σ
   // singletonLogLik over EVERY column; fCoupExcess = Σ couplingExcess over the blocks (cap-2: pairs).
-  const scorer = model.prepare(history, c, { sub, H, pairCache: cache });
+  // `siteClass` (latent-field model) conditions the per-column class; cap-2 Potts ignores it.
+  const scorer = model.prepare(history, c, { sub, H, pairCache: cache, siteClass });
   let fSub = 0;
   for (const col of c.msa) fSub += scorer.singletonLogLik(col);
   // Coupling excess: one Δ_coup per block (each visited once via `done`).  LF-2 — n-ary
@@ -228,9 +229,9 @@ export function clusterFactorDecomposition(
  */
 export function clusterAwareSubstitutionLogL(
   history: History, partition: Map<string, string>, model: CovariationModel, sub: RateMatrix, H: number[][],
-  ctx?: ClusterContext, cache?: PairLikelihoodCache,
+  ctx?: ClusterContext, cache?: PairLikelihoodCache, siteClass?: Map<string, number>,
 ): Real {
-  const { fSub, fCoupExcess } = clusterFactorDecomposition(history, partition, model, sub, H, ctx, cache);
+  const { fSub, fCoupExcess } = clusterFactorDecomposition(history, partition, model, sub, H, ctx, cache, siteClass);
   return fSub + fCoupExcess;
 }
 

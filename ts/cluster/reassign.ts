@@ -245,7 +245,11 @@ export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikeli
       // f_β conditional (`\algoref{tkfdp-reassign}`); candidates ⊥ ∪ open singletons over the whole
       // MSA; α_z is UNTEMPERED (Amendment 3 tempers only Δ_coup).  Shared with the DP-6b annealed
       // repair via {@link seatColumn}.
-      const scorer = model.prepare(state.history, ctx, { sub, H, pairCache, swept: sweepCols });
+      // Latent-field model conditions on the sampled per-column site-class ('column.siteClass');
+      // cap-2 Potts ignores it.  Read it so the reseat scores blocks under the current classes.
+      const scSlot = state.extra.get('column.siteClass')?.value as Map<string, string> | undefined;
+      const siteClass = scSlot ? new Map([...scSlot].map(([h, c]) => [h, parseInt(c, 10)] as [string, number])) : undefined;
+      const scorer = model.prepare(state.history, ctx, { sub, H, pairCache, swept: sweepCols, siteClass });
       for (const colI of sweepCols) {
         // LF-5: n-ary reseat capped at the model's max block size (cap-2 Potts ⇒ 2 ⇒ bit-identical;
         // latent-field ⇒ allows blocks of size > 2).
