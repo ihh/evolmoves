@@ -450,6 +450,34 @@ describe('evolmoves CLI', () => {
         expect(stderr).toContain('--masco is not combinable with --trait-ctmc');
     }, 90000);
 
+    it('--sample-dynfield wires the cap>2 latent-field term and runs its partition/site-class/field moves', async () => {
+        // dynfield (cap>2 latent-dynamic-field) owns the substitution-felsenstein factor; it is
+        // FIXED-ALIGNMENT, so it disables the align/topo moves and runs its own operators (n-ary
+        // reseat, site-class Gibbs, and the field-parameter moves piClass/piField/ρ/ρ_chain).  L=3
+        // exercises the cap>2 generalisation.
+        const { stderr, status } = runCLI([
+            '-i', STK_FILE, '-m', MODEL_FILE,
+            '-n', '40', '-s', '7', '--sample-dynfield', '--dynfield-fields', '3', '--verbose',
+        ], { timeout: 150000 });
+        expect(status).toBe(0);
+        expect(stderr).toContain('Registered cap>2 dynfield latent-field coevolution');
+        expect(stderr).toContain('L=3 fields');
+        expect(stderr).toContain('--sample-dynfield (fixed-alignment): DISABLED');
+        // the term's operators actually ran (partition + site-class + the field-parameter moves).
+        expect(stderr).toMatch(/columnDynfieldPrior\.cluster\.reassignColumns/);
+        expect(stderr).toMatch(/columnDynfieldPrior\.dynfield\.siteClassGibbs/);
+        expect(stderr).toMatch(/columnDynfieldPrior\.dynfield\.piFieldSlide/);
+    }, 180000);
+
+    it('--sample-dynfield is mutually exclusive with --gtr (it owns the substitution factor)', async () => {
+        const { stderr, status } = runCLI([
+            '-i', STK_FILE, '-m', MODEL_FILE,
+            '-n', '4', '-s', '1', '--sample-dynfield', '--gtr',
+        ], { timeout: 60000 });
+        expect(status).not.toBe(0);
+        expect(stderr).toContain('--sample-dynfield owns the substitution-felsenstein factor');
+    }, 90000);
+
     it('combined --gtr --gamma 4 --invariable runs (no slot conflicts)', async () => {
         const { stderr, status } = runCLI([
             '-i', STK_FILE, '-m', MODEL_FILE,

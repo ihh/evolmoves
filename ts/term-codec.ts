@@ -32,6 +32,8 @@ import { strictClockTerm, uclnClockTerm } from './timetree/clocks';
 import { timeTreeMovesTerm, timeTreeRateMovesTerm } from './timetree/moves';
 import { mixfragIndelTarget, MixfragIndelOpts, mixfragSamplingTarget, MixfragSampleOpts } from './substmodels/mixfrag';
 import { columnCRPCap2Prior, ColumnCRPCap2Opts } from './cluster/column-crp';
+import { columnDynfieldPrior, ColumnDynfieldOpts } from './cluster/column-dynfield';
+import { DynfieldParams } from './cluster/dynfield-moves';
 import { mixdomOrderedTarget, MixDomTermOpts } from './substmodels/mixdom';
 import { mixdomTrainTarget, MixDomTrainOpts } from './substmodels/mixdom-train';
 import { loadMixDomD3f1 } from './io/mixdom-d3f1';
@@ -58,6 +60,7 @@ export type LogTargetTermSpec =
   | { type: 'mixdom'; opts: MixDomTermOpts }
   | { type: 'mixdomTrain'; opts: MixDomTermOpts & MixDomTrainOpts }
   | { type: 'columnCRPCap2'; opts: ColumnCRPCap2Opts }
+  | { type: 'columnDynfield'; params: DynfieldParams; opts: ColumnDynfieldOpts }
   | { type: 'traitCTMC'; opts: TraitCTMCOpts }
   | { type: 'gammaIidRateMixture'; opts: GammaIidRateMixtureOpts }
   | { type: 'invariableSites'; opts: InvariableSitesPriorOpts }
@@ -129,6 +132,12 @@ const TERM_BUILDERS = {
       throw new Error('buildTerm: the columnCRPCap2 (TKF-DP) term requires ctx.base (the model params)');
     }
     return columnCRPCap2Prior(ctx.base, spec.opts);
+  },
+  columnDynfield: (spec, ctx) => {
+    if (!ctx.base) {
+      throw new Error('buildTerm: the columnDynfield (cap>2 latent-field) term requires ctx.base (the model params)');
+    }
+    return columnDynfieldPrior(ctx.base, spec.params, spec.opts);
   },
   traitCTMC: (spec) => traitCTMCTerm(spec.opts),
   gammaIidRateMixture: (spec) => gammaIidRateMixture(spec.opts),
