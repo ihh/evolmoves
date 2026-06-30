@@ -12,6 +12,7 @@ import { indelRatesPrior } from '../substmodels/indel-rates';
 import { gammaIidRateMixture } from '../substmodels/gamma';
 import { invariableSitesPrior } from '../substmodels/invariable';
 import { columnCRPCap2Prior } from '../cluster/column-crp';
+import { columnDynfieldPrior } from '../cluster/column-dynfield';
 import { exponentialBranchLengthPrior } from '../priors';
 import { TKF92Params, buildGtrRateMatrix } from '../tkf';
 import { DenseRateMatrix, BlockyRateMatrix } from '../submat';
@@ -148,6 +149,34 @@ describe('term-codec: spec → buildTerm round-trip', () => {
 
   test('columnCRPCap2 without ctx.base throws (needs the model params)', () => {
     expect(() => buildTerm({ type: 'columnCRPCap2', opts: {} })).toThrow(/requires ctx\.base/);
+  });
+
+  // columnDynfield (cap>2 latent-field) — like columnCRPCap2, its logProb reads the History,
+  // so round-trip the codec by RECONSTRUCTION SHAPE.  The DynfieldParams (rho/piField/S/piClass)
+  // are plain nested-number arrays, so the spec is structured-clone-safe.
+  test('columnDynfield (dynfield): clone-safe + buildTerm ≡ factory shape', () => {
+    const b = dnaBase();
+    const A = 4, KC = 2, L = 2;
+    const piField: number[][][] = [];
+    for (let c = 0; c < KC; c++) { piField.push([]); for (let th = 0; th < L; th++) piField[c].push(new Array(A).fill(1 / A)); }
+    const S: number[][] = Array.from({ length: A }, () => new Array<number>(A).fill(1));
+    const params = { rho: [0.5, 0.5], piField, S, piClass: [0.6, 0.4], eta: 1, rhoChain: 1 };
+    const opts = { reassignSubsample: 1.0, siteClassSubsample: 1.0 };
+    const spec: LogTargetTermSpec = { type: 'columnDynfield', params, opts };
+    expect(() => assertCloneableTermSpec(spec)).not.toThrow();
+    expect(structuredClone(spec)).toEqual(spec);
+    const fromSpec = buildTerm(spec, { base: b });
+    const direct = columnDynfieldPrior(b, params, opts);
+    expect(fromSpec.name).toBe('columnDynfieldPrior');
+    expect(fromSpec.stateSchema).toEqual(direct.stateSchema);
+    expect(fromSpec.operators.map(o => o.name)).toEqual(direct.operators.map(o => o.name));
+    expect(fromSpec.likelihoodFactorOverrides?.has('substitution-felsenstein')).toBe(true);
+    expect(buildTerm(structuredClone(spec), { base: b }).operators.map(o => o.name)).toEqual(direct.operators.map(o => o.name));
+  });
+
+  test('columnDynfield without ctx.base throws (needs the model params)', () => {
+    const dummyParams = { rho: [1], piField: [[[1]]], S: [[0]], piClass: [1], eta: 1, rhoChain: 1 };
+    expect(() => buildTerm({ type: 'columnDynfield', params: dummyParams, opts: {} })).toThrow(/requires ctx\.base/);
   });
 
   test('mixdom: clone-safe + buildTerm builds the joint (H,ψ) target (owns both factors)', () => {

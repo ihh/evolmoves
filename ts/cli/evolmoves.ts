@@ -666,6 +666,24 @@ async function executeMcmcRun(opts: any): Promise<void> {
             if (wTkfdpTopo > 0) moveWeights.tkfdpTopology = wTkfdpTopo;
         }
 
+        if (opts.sampleDynfield) {
+            // dynfield (cap>2 latent-dynamic-field) is FIXED-ALIGNMENT in this CLI version
+            // (column-changing realignment routes through the born-only repair — a later
+            // increment): disable every move that changes the alignment columns OR the topology
+            // (the partition / site-class / field-parameter resampling are the term's own
+            // operators).  Same canonical disabled set + branch-length-scaling-kept rationale as
+            // --sample-tkfdp above (sliceBranch is also disabled: its peeled-likelihood fast-path
+            // does NOT route through the 'substitution-felsenstein' override dynfield installs).
+            const dynfieldDisabled: (keyof MCMCMoveWeights)[] = [
+                ...ALIGNMENT_MOVES, ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES, 'sliceBranch',
+            ];
+            const requested = dynfieldDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
+            for (const k of dynfieldDisabled) moveWeights[k] = 0;
+            if (requested.length > 0 && !quiet) {
+                process.stderr.write(`--sample-dynfield (fixed-alignment): DISABLED alignment/topology move(s) [${requested.join(', ')}] — dynfield samples the partition + site-classes + field parameters, not the alignment or topology. Branch-length scaling (treeScale/branchSlide) stays.\n`);
+            }
+        }
+
         if (opts.mixdom || opts.sampleMixdom) {
             // MixDom v1 is FIXED-TOPOLOGY.  The within-gap ordering ψ ('indel.ordering')
             // is keyed by BRANCH, so a topology move that creates a new branch leaves ψ
@@ -1090,6 +1108,56 @@ async function executeMcmcRun(opts: any): Promise<void> {
             }
             pushTerm({ type: 'columnCRPCap2', opts: tkfdpOpts });
             if (!quiet) process.stderr.write(`Registered cap-2 TKF-DP coevolution (\\secref{tkfdp}; ${params.sub.getNumClasses()} site classes, k=${kDp}, Potts ${initH ? 'seeded from bundled K_c8 default' : 'zero-init'}, σ_H ${opts.tkfdpSigmaH}, reassign weight ${opts.weightTkfdpReassign} subsample ${opts.tkfdpReassignSubsample}, Potts-slide weight ${opts.weightTkfdpPotts}, α_z ${opts.tkfdpAlphaz}${sampleAlphaZ ? ` SAMPLED (weight ${opts.weightTkfdpAlphaz})` : ' fixed'}; ${opts.tkfdpRealign ? `S-1 PINNED REALIGN on (alignBranch weight ${opts.weightBranch})` : 'FIXED ALIGNMENT'}).\n`);
+        }
+        if (opts.sampleDynfield) {
+            // dynfield (cap>2 latent-dynamic-field coevolution, \secref{tkfdp-dynfield}): the term
+            // owns the substitution-felsenstein factor (the moment-matching ELBO latent-field scorer
+            // REPLACES the per-column Felsenstein), so it conflicts with every other SUBSTITUTION-model
+            // sampler that owns that factor.  FIXED ALIGNMENT (the align/topo moves were zeroed above).
+            if (opts.gtr || opts.sampleCmixture || opts.mixfrag || opts.sampleMixfrag || opts.sampleTkfdp || opts.mixdom || opts.sampleMixdom) {
+                process.stderr.write('Error: --sample-dynfield owns the substitution-felsenstein factor, so it is mutually exclusive with --gtr / --sample-cmixture / --mixfrag / --sample-mixfrag / --sample-tkfdp / --mixdom / --sample-mixdom\n');
+                process.exit(1);
+            }
+            const KcDyn = parseInt(opts.dynfieldClasses, 10);
+            const LDyn = parseInt(opts.dynfieldFields, 10);
+            if (!(KcDyn >= 1)) { process.stderr.write('Error: --dynfield-classes must be a positive integer\n'); process.exit(1); }
+            if (!(LDyn >= 1)) { process.stderr.write('Error: --dynfield-fields must be a positive integer\n'); process.exit(1); }
+            const rhoChainDyn = parseFloat(opts.dynfieldRhoChain);
+            if (!(rhoChainDyn > 0)) { process.stderr.write('Error: --dynfield-rho-chain must be > 0\n'); process.exit(1); }
+            // Build sensible default field params from the -m model: piField seeded from the model
+            // equilibrium π (every (class,field) starts at π), S from the model exchangeabilities
+            // (Q_ij/π_j, symmetrised; falls back to all-ones), ρ uniform over L, piClass uniform over
+            // K_c, η=1.  Every field parameter is then RESAMPLED by the field-parameter moves (on by
+            // default), so these are just the chain's starting point.
+            const dyn = params.sub.getRepresentativeDense();
+            const A = dyn.getSize();
+            const piEqm = dyn.getEqmProbs();
+            const Qarr = dyn.getMatrix().toArray() as number[][];
+            const SDyn: number[][] = Array.from({ length: A }, () => new Array<number>(A).fill(0));
+            for (let i = 0; i < A; i++) for (let j = 0; j < A; j++) if (i !== j) {
+                const sij = piEqm[j] > 0 ? Qarr[i][j] / piEqm[j] : 0;
+                const sji = piEqm[i] > 0 ? Qarr[j][i] / piEqm[i] : 0;
+                const s = 0.5 * (sij + sji);
+                SDyn[i][j] = s > 0 && Number.isFinite(s) ? s : 1;   // floor degenerate/zero entries at 1
+            }
+            const piFieldDyn: number[][][] = [];
+            for (let c = 0; c < KcDyn; c++) { piFieldDyn.push([]); for (let th = 0; th < LDyn; th++) piFieldDyn[c].push([...piEqm]); }
+            const rhoDyn = new Array<number>(LDyn).fill(1 / LDyn);
+            const piClassDyn = new Array<number>(KcDyn).fill(1 / KcDyn);
+            const dynParams = { rho: rhoDyn, piField: piFieldDyn, S: SDyn, piClass: piClassDyn, eta: 1, rhoChain: rhoChainDyn };
+            const dynOpts = {
+                alphaZ: parseFloat(opts.dynfieldAlphaz),
+                reassignWeight: parseFloat(opts.weightDynfieldReassign),
+                reassignSubsample: parseFloat(opts.dynfieldReassignSubsample),
+                siteClassWeight: parseFloat(opts.weightDynfieldSiteclass),
+                siteClassSubsample: parseFloat(opts.dynfieldSiteclassSubsample),
+                piClassWeight: parseFloat(opts.weightDynfieldPiclass),
+                piFieldWeight: parseFloat(opts.weightDynfieldPifield),
+                rhoWeight: parseFloat(opts.weightDynfieldRho),
+                rhoChainWeight: parseFloat(opts.weightDynfieldRhochain),
+            };
+            pushTerm({ type: 'columnDynfield', params: dynParams, opts: dynOpts });
+            if (!quiet) process.stderr.write(`Registered cap>2 dynfield latent-field coevolution (\\secref{tkfdp-dynfield}; K_c=${KcDyn} site classes, L=${LDyn} fields, A=${A}, piField seeded from -m equilibrium, ρ_chain ${rhoChainDyn}, α_z ${opts.dynfieldAlphaz}; reassign weight ${dynOpts.reassignWeight} subsample ${dynOpts.reassignSubsample}, site-class weight ${dynOpts.siteClassWeight}; field-param moves piClass/piField/ρ/ρ_chain weights ${dynOpts.piClassWeight}/${dynOpts.piFieldWeight}/${dynOpts.rhoWeight}/${dynOpts.rhoChainWeight}; FIXED ALIGNMENT).\n`);
         }
         // Announce any plugin-imposed move-weight overrides on already-registered
         // moves (e.g. MixFrag zeroing the inert indel-r move under --sample-indel).
