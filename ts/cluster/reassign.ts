@@ -69,7 +69,7 @@ import { PairLikelihoodCache } from './pair-marginal';
 import { ClusterContext, buildClusterContext, pairClusterId, partnerOf, slotToPotts,
          blockClusterId, blockMembersOf, blockSizesFromSlot,
          clusterFactorDecomposition } from './cluster-likelihood';
-import { sampleCRPCap2Conditional, crpLogDensity } from './cap2-crp';
+import { sampleCRPCap2Conditional, sampleCRPConditional, crpLogDensity } from './cap2-crp';
 import { CovariationModel, BlockScorer } from './covariation-model';
 
 /** The flagged-for-reassignment coord-hashes are stored as a `StringMap`
@@ -287,14 +287,21 @@ export function reassignBookkeeping(
   const partition = new Map(readPartition(oldState.extra));
   const toReassign = new Set<string>();
 
-  // (a) drop dead columns; (b) re-singleton orphaned partners.
-  for (const h of [...partition.keys()]) {
-    if (!hashesNow.has(h)) { partition.delete(h); continue; }
-    const cid = partition.get(h)!;
-    if (cid !== h) {
-      const ph = partnerOf(cid, h);
-      if (!hashesNow.has(ph) || (partition.get(ph) ?? ph) !== cid) { partition.set(h, h); toReassign.add(h); }
-    }
+  // Snapshot each block's members from the ORIGINAL partition (before re-keying).
+  const origBlocks = new Map<string, string[]>();
+  for (const [h, cid] of partition) { if (cid !== h && !origBlocks.has(cid)) origBlocks.set(cid, blockMembersOf(cid)); }
+
+  // (a) drop dead columns.
+  for (const h of [...partition.keys()]) if (!hashesNow.has(h)) partition.delete(h);
+  // (b) SHRINK each block to its surviving members (LF-5, n-ary): ≥2 survivors stay a re-keyed
+  // block; exactly 1 survivor becomes a flagged orphan singleton (cap-2: a pair losing a member ⇒
+  // a re-singletoned orphan — BIT-IDENTICAL).  An intact block is left untouched.
+  for (const [cid, members] of origBlocks) {
+    const survivors = members.filter((m) => hashesNow.has(m) && (partition.get(m) ?? m) === cid);
+    if (survivors.length === members.length) continue;             // block intact
+    if (survivors.length >= 2) { const nc = blockClusterId(survivors); for (const m of survivors) partition.set(m, nc); }
+    else if (survivors.length === 1) { partition.set(survivors[0], survivors[0]); toReassign.add(survivors[0]); }
+    // 0 survivors ⇒ whole block destroyed (all members already dropped in (a)).
   }
   // (c) new columns → singletons, flagged.
   for (const h of hashesNow) {
@@ -332,20 +339,20 @@ export function reassignBookkeeping(
  *  lossless coord key.  (Caveat for #230 topology: across a tree change the canonical ids must be
  *  computed consistently for H and H' or a persisting column reads as created+destroyed; that is
  *  a topology-move concern, not a hash collision — alignment moves keep the tree fixed.) */
-interface CredReduction {
+export interface CredReduction {
   ctxOld: ClusterContext; ctxNew: ClusterContext;
   rawC: Map<string, string>; potts: number[][];
   /** Created columns (in H', not H) — the apex/down-pass re-draw set, sorted. */
   wHashes: string[];
   /** Destroyed columns (in H, not H') — the DP-6b up-pass melt set, sorted. */
   destroyedHashes: string[];
-  /** Persisting open singletons + persisting columns orphaned by a destroyed partner, sorted. */
+  /** Persisting open singletons + persisting columns orphaned (block shrank to 1), sorted. */
   openHashes: string[];
-  /** Surviving persisting↔persisting pairs (count `nClosed`). */
-  nClosed: number;
-  survivingPairs: Array<[string, string]>;
+  /** Surviving blocks: the persisting members of each block whose survivors number ≥ 2 (LF-5: any
+   *  size; cap-2 ⇒ all size 2).  Each is the member coord-key list, sorted (a canonical block). */
+  survivingBlocks: string[][];
 }
-function reduceToCred(oldState: ChainState, proposedHistory: History, k: number): CredReduction {
+export function reduceToCred(oldState: ChainState, proposedHistory: History, k: number): CredReduction {
   const pottsSlot = oldState.extra.get('cluster.pottsMatrix')?.value as number[] | undefined;
   const potts = pottsSlot ? slotToPotts(pottsSlot, k) : Array.from({ length: k }, () => new Array<number>(k).fill(0));
   const ctxNew = buildClusterContext(proposedHistory);
@@ -364,43 +371,69 @@ function reduceToCred(oldState: ChainState, proposedHistory: History, k: number)
   wHashes.sort();
   destroyedHashes.sort();
 
-  // C_red = the persisting partition: surviving persisting↔persisting pairs; orphaned (destroyed
-  // partner) persisting columns re-singletoned into the open set with the persisting singletons.
+  // C_red = the persisting partition (LF-5, n-ary): a block SURVIVES as the subset of its members
+  // that persist — ≥2 survivors stay a (re-keyed) block, exactly 1 survivor becomes an open singleton
+  // (the block SHRANK; the orphan keeps its key, it is NOT re-drawn).  Identical forward/reverse
+  // (created/destroyed excluded), which makes the accept-ratio cancellation exact.
   const openHashes: string[] = [];
-  let nClosed = 0;
-  const survivingPairs: Array<[string, string]> = [];
+  const survivingBlocks: string[][] = [];
   const seenCid = new Set<string>();
   for (const h of persisting) {
     const cid = rawC.get(h) ?? h;
     if (cid === h) { openHashes.push(h); continue; }               // persisting singleton
-    const partnerH = partnerOf(cid, h);
-    if (persisting.has(partnerH)) {                                // both persist ⇒ surviving pair
-      if (!seenCid.has(cid)) { seenCid.add(cid); nClosed++; survivingPairs.push([h, partnerH]); }
-    } else openHashes.push(h);                                     // partner destroyed ⇒ orphaned
+    if (seenCid.has(cid)) continue;
+    seenCid.add(cid);
+    const survivors = blockMembersOf(cid).filter((m) => persisting.has(m));
+    if (survivors.length >= 2) survivingBlocks.push(survivors);    // surviving block (any size ≥ 2)
+    else openHashes.push(survivors[0]);                            // shrank to 1 ⇒ orphan singleton
   }
   openHashes.sort();
-  return { ctxOld, ctxNew, rawC, potts, wHashes, destroyedHashes, openHashes, nClosed, survivingPairs };
+  return { ctxOld, ctxNew, rawC, potts, wHashes, destroyedHashes, openHashes, survivingBlocks };
 }
 
 /** The apex CRP-prior draw of the CREATED columns' couplings (the DP-6a repair proposal, and the
- *  DP-6b apex bridge `β=0`).  Returns `C' = surviving persisting pairs ⊕ the created-column key
- *  re-draw` (`red.wHashes` = created), with `declined` set when the draw fell outside cap-2 support
- *  (a created column drew a persisting size-2 table's key) — the composite move then rejects. */
-function apexCredDraw(red: CredReduction, alphaZ: number, rng: RandomNumberGenerator): { cPrime: Map<string, string>; declined: boolean } {
-  const { wHashes, openHashes, nClosed, survivingPairs } = red;
-  const { partner, declined } = sampleCRPCap2Conditional(wHashes.length, openHashes.length, nClosed, alphaZ, rng);
+ *  DP-6b apex bridge `β=0`).  Returns `C' = surviving blocks ⊕ the created-column key re-draw`, with
+ *  `declined` set when a draw fell outside cap support (a created column landed in an at-cap block) —
+ *  the composite move then rejects.  LF-5 dispatches on `maxBlockSize`: cap-2 uses the unchanged
+ *  {@link sampleCRPCap2Conditional} (BIT-IDENTICAL); cap>2 uses the n-ary {@link sampleCRPConditional}. */
+export function apexCredDraw(red: CredReduction, alphaZ: number, maxBlockSize: number, rng: RandomNumberGenerator): { cPrime: Map<string, string>; declined: boolean } {
+  const { wHashes, openHashes, survivingBlocks } = red;
+  // Seed C' with the surviving blocks (re-keyed over their persisting members) — in BOTH the cap-2
+  // and n-ary paths, and even when nW=0 (the reverse of a create-into-block move: cPrime must reflect
+  // the SHRUNKEN sizes).
   const cPrime = new Map<string, string>();
-  for (const [a, b] of survivingPairs) { const cid = pairClusterId(a, b); cPrime.set(a, cid); cPrime.set(b, cid); }
+  for (const blk of survivingBlocks) { const cid = blockClusterId(blk); for (const m of blk) cPrime.set(m, cid); }
+
+  if (maxBlockSize === 2) {
+    // cap-2 (Potts): the validated, bit-identical predictive.  All surviving blocks are size-2.
+    const { partner, declined } = sampleCRPCap2Conditional(wHashes.length, openHashes.length, survivingBlocks.length, alphaZ, rng);
+    if (declined) {
+      if (process.env.TKFDP_DECLINE_COUNT === '1') { (globalThis as Record<string, unknown>).__decline = (((globalThis as Record<string, unknown>).__decline as number) ?? 0) + 1; }
+      return { cPrime, declined: true };
+    }
+    const nW = wHashes.length;
+    for (let i = 0; i < nW; i++) {
+      const p = partner[i];
+      if (p === -1) continue;
+      if (p < nW) { if (p < i) continue; const cid = pairClusterId(wHashes[i], wHashes[p]); cPrime.set(wHashes[i], cid); cPrime.set(wHashes[p], cid); }
+      else { const oh = openHashes[p - nW]; const cid = pairClusterId(wHashes[i], oh); cPrime.set(wHashes[i], cid); cPrime.set(oh, cid); }
+    }
+    return { cPrime, declined: false };
+  }
+
+  // n-ary (latent-field): seat the created columns onto C_red = surviving blocks + open singletons.
+  const existing: string[][] = [...survivingBlocks, ...openHashes.map((h) => [h])];
+  const { groups, declined } = sampleCRPConditional(wHashes.length, existing.map((b) => b.length), alphaZ, maxBlockSize, rng);
   if (declined) {
     if (process.env.TKFDP_DECLINE_COUNT === '1') { (globalThis as Record<string, unknown>).__decline = (((globalThis as Record<string, unknown>).__decline as number) ?? 0) + 1; }
     return { cPrime, declined: true };
   }
-  const nW = wHashes.length;
-  for (let i = 0; i < nW; i++) {
-    const p = partner[i];
-    if (p === -1) continue;
-    if (p < nW) { if (p < i) continue; const cid = pairClusterId(wHashes[i], wHashes[p]); cPrime.set(wHashes[i], cid); cPrime.set(wHashes[p], cid); }
-    else { const oh = openHashes[p - nW]; const cid = pairClusterId(wHashes[i], oh); cPrime.set(wHashes[i], cid); cPrime.set(oh, cid); }
+  // Materialise each final group's members (existing members + the created columns seated into it).
+  for (const g of groups) {
+    const members = [...(g.existingIdx !== null ? existing[g.existingIdx] : []), ...g.createdMembers.map((w) => wHashes[w])];
+    if (members.length < 2) continue;                              // singletons stay absent (map to self)
+    const cid = blockClusterId(members);
+    for (const m of members) cPrime.set(m, cid);
   }
   return { cPrime, declined: false };
 }
@@ -477,7 +510,7 @@ export function repairBookkeeping(
   // with empty W is correct (apexCredDraw(nW=0) keeps the partition, repairRatio 0, correction ≠ 0).
   if (red.wHashes.length === 0 && red.destroyedHashes.length === 0 && treesEqual(oldState.history.tree, proposedHistory.tree))
     return reassignBookkeeping(oldState, proposedHistory);
-  const { cPrime, declined } = apexCredDraw(red, alphaZ, rng);
+  const { cPrime, declined } = apexCredDraw(red, alphaZ, model.maxBlockSize, rng);
   // On decline the move rejects (logHR −∞); the patch is discarded by `acceptAlignProposal`,
   // so we still return a structurally-valid (outside-only) partition.
   if (declined) {
@@ -574,6 +607,13 @@ export function annealedRepairBookkeeping(
 ): { extraPatch: Map<string, StateSlot>; logHR: Real } {
   if (!region || region.size === 0) return reassignBookkeeping(oldState, proposedHistory);
   const { base, model, pairCache, k, alphaZ, nRungs } = opts;
+  // LF-5b: the DP-6b annealed up/down passes (sigmaDeltaW ladder energy + per-rung seatColumn) are
+  // still cap-2 only — the n-ary tempered-transition telescoping is a follow-on.  The apex draw IS
+  // n-ary (apexCredDraw dispatches on maxBlockSize), so nRungs=0 (≡ DP-6a) works for n-ary; nRungs>0
+  // with n-ary blocks throws loud rather than silently dropping their Δ_coup from the ladder energy.
+  if (nRungs > 0 && model.maxBlockSize > 2) {
+    throw new Error(`annealedRepairBookkeeping: DP-6b annealed repair (nRungs=${nRungs}) is cap-2 only; the n-ary ladder energy is not yet implemented (use nRungs=0 / the DP-6a born-only repair with the latent-field model).`);
+  }
   const tCoup = opts.tCoup && opts.tCoup > 0 ? opts.tCoup : 1;
   const invTc = 1 / tCoup;
   const logAlphaZ = Math.log(alphaZ);
@@ -604,7 +644,7 @@ export function annealedRepairBookkeeping(
   }
 
   // APEX — realign (in proposedHistory) + fresh CRP-prior draw of the `\W'` couplings.
-  const { cPrime, declined } = apexCredDraw(red, alphaZ, rng);
+  const { cPrime, declined } = apexCredDraw(red, alphaZ, model.maxBlockSize, rng);
   if (declined) {
     const patch = new Map<string, StateSlot>();
     patch.set('column.partition', { kind: 'StringMap', value: cPrime });

@@ -9,7 +9,7 @@
  */
 import {
   crpCap2LogDensity, partitionSummary, sampleCRPCap2, enumerateCap2Partitions, cap2Key,
-  crpLogDensity, blockSizesFromBlockId,
+  crpLogDensity, blockSizesFromBlockId, sampleCRPConditional,
 } from '../cluster/cap2-crp';
 import { seededRNG } from '../rng';
 
@@ -95,6 +95,54 @@ describe('cap2-crp (DP-2a)', () => {
     expect(blockSizesFromBlockId([7, 2, 9, 7, 9, 9]).sort((a, b) => a - b)).toEqual([1, 2, 3]);
     // n-ary density via blockId == via explicit sizes.
     expect(crpLogDensity(blockSizesFromBlockId([7, 2, 9, 7, 9, 9]), 2.0)).toBeCloseTo(crpLogDensity([3, 2, 1], 2.0), 12);
+  });
+
+  // ---- LF-5b: the n-ary born-only repair predictive `sampleCRPConditional`. ----
+  // The detailed-balance proof rests on ONE identity: the proposal density of seating the created
+  // columns onto C_red equals dpdensity(C')/dpdensity(C_red) (the CRP chain rule).  Enumerate every
+  // in-cap outcome (a fixed insertion order), multiply the per-step predictive probs, and check it
+  // equals exp(crpLogDensity(C') − crpLogDensity(C_red)) per outcome — EXACT, no MC noise.
+  test('sampleCRPConditional proposal density == dpdensity(C′)/dpdensity(C_red) per outcome (the DB chain rule)', () => {
+    function maxChainRuleErr(existing: number[], nW: number, alphaZ: number, cap: number): number {
+      const crpRed = crpLogDensity(existing, alphaZ);
+      let maxErr = 0;
+      const rec = (w: number, sizes: number[], pathProb: number): void => {
+        if (w === nW) { maxErr = Math.max(maxErr, Math.abs(pathProb - Math.exp(crpLogDensity(sizes, alphaZ) - crpRed))); return; }
+        const live = alphaZ + sizes.reduce((s, x) => s + x, 0);
+        rec(w + 1, [...sizes, 1], pathProb * (alphaZ / live));               // open a new block
+        for (let i = 0; i < sizes.length; i++) {
+          if (sizes[i] >= cap) continue;                                     // landing here would DECLINE (out of cap)
+          const ng = sizes.slice(); ng[i]++;
+          rec(w + 1, ng, pathProb * (sizes[i] / live));                      // join group i (weight = its size)
+        }
+      };
+      rec(0, existing.slice(), 1);
+      return maxErr;
+    }
+    for (const alphaZ of [0.5, 1.3, 3.0]) {
+      for (const cap of [2, 3, 4]) {
+        expect(maxChainRuleErr([], 2, alphaZ, cap)).toBeLessThan(1e-12);          // two created, no C_red
+        expect(maxChainRuleErr([1], 2, alphaZ, cap)).toBeLessThan(1e-12);         // one open singleton
+        expect(maxChainRuleErr([2], 2, alphaZ, cap)).toBeLessThan(1e-12);         // a surviving 2-block (grows iff cap>2)
+        expect(maxChainRuleErr([1, 2], 2, alphaZ, cap)).toBeLessThan(1e-12);      // mixed
+        expect(maxChainRuleErr([3], 1, alphaZ, cap)).toBeLessThan(1e-12);         // a surviving 3-block (at cap iff cap=3)
+      }
+    }
+  });
+
+  test('sampleCRPConditional DECLINES immediately on an at-cap landing (mass on decline, no resample)', () => {
+    // existing = a single at-cap block; the only created column either opens a new block (α_z) or
+    // lands in the at-cap block ⇒ decline.  Over many draws, declines occur ⇔ landed-in-block.
+    const rng = seededRNG(13579);
+    let declines = 0, news = 0;
+    const N = 20000;
+    for (let i = 0; i < N; i++) {
+      const r = sampleCRPConditional(1, [2], 1.0, 2, rng);     // cap=2, existing block already size 2
+      if (r.declined) declines++; else { expect(r.groups.find((g) => g.createdMembers.length)!.existingIdx).toBeNull(); news++; }
+    }
+    // P(decline) = 2/(α_z+2) = 2/3; P(new) = α_z/(α_z+2) = 1/3.
+    expect(declines / N).toBeCloseTo(2 / 3, 1);
+    expect(news / N).toBeCloseTo(1 / 3, 1);
   });
 });
 

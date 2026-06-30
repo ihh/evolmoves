@@ -24,7 +24,7 @@
 import { Real, RandomNumberGenerator } from './../mathutil';
 import { Node } from '../tree';
 import { MSAColumn, MSALengths } from '../msa';
-import { ClusterContext, pairClusterId, partnerOf } from './cluster-likelihood';
+import { ClusterContext, blockClusterId, blockMembersOf } from './cluster-likelihood';
 import { columnCoordsKey } from '../cache/canonical-hash';
 import { EnvelopeCoordinates } from '../history';
 
@@ -169,11 +169,11 @@ export function relabelCoupledPartitionByDelta(
     if (cid === key) continue;                                 // singleton (not normally stored)
     if (seenCid.has(cid)) continue;
     seenCid.add(cid);
-    const partnerKey = partnerOf(cid, key);
-    const newKey = shiftKey(key), newPartnerKey = shiftKey(partnerKey);
-    const newCid = pairClusterId(newKey, newPartnerKey);
-    newPartition.set(newKey, newCid);
-    newPartition.set(newPartnerKey, newCid);
+    // LF-5: re-key EVERY member of the block by its per-node Δlength shift (cap-2: 2 members ⇒
+    // blockClusterId == pairClusterId, BIT-IDENTICAL).
+    const newMembers = blockMembersOf(cid).map(shiftKey);
+    const newCid = blockClusterId(newMembers);
+    for (const m of newMembers) newPartition.set(m, newCid);
   }
   return newPartition;
 }

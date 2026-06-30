@@ -187,6 +187,52 @@ export function sampleCRPCap2Conditional(
   return { partner, declined: false };
 }
 
+/**
+ * LF-5b — the GENERAL (n-ary) CRP predictive seating of `nW` CREATED columns onto an existing
+ * partition `C_red`, for the dynamic-latent-field born-only column-changing repair (the cap>2
+ * generalisation of {@link sampleCRPCap2Conditional}).  `existingBlockSizes` are the sizes of the
+ * blocks of `C_red` (surviving blocks of any size ≥ 2, AND open singletons of size 1).
+ *
+ * Each created column is seated ONE AT A TIME by the HONEST un-renormalised full-CRP predictive:
+ * open a NEW block at weight `α_z`, or JOIN an existing group at weight = its CURRENT size.  The
+ * live denominator `α_z + Σ_groups size` includes EVERY group at its true weight — including groups
+ * already at `maxBlockSize` — so the seating density equals `dpdensity(C') / dpdensity(C_red)`
+ * exactly (the CRP chain rule; the n-ary Ewens block weight `Γ(|b|)` is what makes the join weight
+ * the block SIZE).  A draw that lands in a group already at `maxBlockSize` (→ would exceed the cap)
+ * is OUTSIDE support: it DECLINES IMMEDIATELY (`declined:true`, the composite move rejects) — the
+ * missing mass stays on the decline outcome, NOT renormalised away (rejection-resample would break
+ * detailed balance, exactly as in the cap-2 case).
+ *
+ * Returns `{ groups, declined }`.  Each group records the index of the existing block it grew from
+ * (`existingIdx`, `null` for a freshly-opened block) and the indices (`0..nW-1`) of the created
+ * columns seated into it.  `declined:true` ⇒ the draw left cap support; `groups` is then partial.
+ * Reduces (in DISTRIBUTION, not draw order — the caller dispatches cap-2 to
+ * {@link sampleCRPCap2Conditional} for bit-identicality) to the cap-2 predictive at `maxBlockSize=2`.
+ */
+export function sampleCRPConditional(
+  nW: number, existingBlockSizes: number[], alphaZ: number, maxBlockSize: number,
+  rng: RandomNumberGenerator,
+): { groups: { existingIdx: number | null; createdMembers: number[] }[]; declined: boolean } {
+  const groups: { existingIdx: number | null; size: number; createdMembers: number[] }[] =
+    existingBlockSizes.map((sz, i) => ({ existingIdx: i, size: sz, createdMembers: [] }));
+  for (let w = 0; w < nW; w++) {
+    let live = alphaZ;
+    for (const g of groups) live += g.size;
+    let u = rng() * live;
+    if ((u -= alphaZ) < 0) { groups.push({ existingIdx: null, size: 1, createdMembers: [w] }); continue; }
+    let seated = false;
+    for (const g of groups) {
+      if ((u -= g.size) < 0) {
+        // Landed in this group (weight = its current size).  At-cap ⇒ OUTSIDE support ⇒ decline now.
+        if (g.size >= maxBlockSize) return { groups: groups.map(({ existingIdx, createdMembers }) => ({ existingIdx, createdMembers })), declined: true };
+        g.size++; g.createdMembers.push(w); seated = true; break;
+      }
+    }
+    if (!seated) throw new Error('sampleCRPConditional: categorical underflow (live weights inconsistent).');
+  }
+  return { groups: groups.map(({ existingIdx, createdMembers }) => ({ existingIdx, createdMembers })), declined: false };
+}
+
 /** Enumerate ALL cap-2 partitions of {0..M-1} (the involutions of M items). */
 export function enumerateCap2Partitions(M: number): Cap2Partition[] {
   const result: Cap2Partition[] = [];
