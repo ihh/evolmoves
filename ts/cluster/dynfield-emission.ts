@@ -28,6 +28,7 @@ import { Real, logSumExp } from '../mathutil';
 import { History } from '../history';
 import { Node, makeBranchKey, Children, Parent, postorderTraversal } from '../tree';
 import { MSAColumn, ColumnResidues } from '../msa';
+import type { DynfieldKernelInputs } from './dynfield-kernel';
 
 /** Per-(class, field) GTR generator `Q^{(c,θ)} = S_off · π^{(c,θ)}[None,:]`,
  *  diagonal set to the negative row sum (reference `per_class_field_Q`).  `S` is
@@ -705,4 +706,145 @@ export function dynfieldHistoryBlockLogLikMM(
         clv.set(node, acc);
     }
     return answer;
+}
+
+// ===========================================================================
+// LF-6 (kernel wiring) — the `History`→flat adapter + the accelerated production
+// scorer.  `dynfieldHistoryBlockLogLikMM` (above) is the TS REFERENCE; the wired
+// scorer below builds the SAME Steiner-tree / partial-presence prune as a flat
+// `DynfieldKernelInputs` and runs it through the Rust/WASM f64 kernel (default
+// acceleration) with the pure-TS `dynfieldMMKernel` as the bit-faithful fallback
+// — mirroring the smide-wasm `forceTsFallback` / `recordTier` pattern.
+//
+// Faithfulness contract (DB-critical): the flat tree the kernel receives must
+// reproduce the reference's exact recursion — same Steiner domain `D`, same MRCA
+// root, same per-node leaf/internal classification, same child-message order
+// (`Children()` order), same partial-presence axes (absent column ⇒ `-1` ⇒
+// all-ones), same edge branch lengths.  The flat node ids are assigned by a
+// postorder over `D` (children before parents; the MRCA is last) so the kernel's
+// single forward loop visits a node only after its `D`-children.
+// ===========================================================================
+
+/**
+ * Build the flat {@link DynfieldKernelInputs} that the kernel (`dynfieldMMKernel`)
+ * scores into EXACTLY the value `dynfieldHistoryBlockLogLikMM` computes for the
+ * same arguments, or `null` when the block is empty (no observed residues — the
+ * reference returns `log 1 = 0`, which the caller short-circuits).
+ *
+ * The construction mirrors the reference op-for-op: the Steiner domain `D` (paths
+ * from every observed node up to the MRCA), the MRCA as the prune root, prune-leaf
+ * nodes (no `D`-children) carrying their per-column observations (absent ⇒ `-1`),
+ * connector/internal nodes carrying no observation, edges with `blen(parent,child)`
+ * lengths, and children stored in `Children()` order.
+ */
+export function dynfieldHistoryToKernelInputs(
+    history: History, root: Node, cols: MSAColumn[], classes: number[],
+    rho: Real[], piField: Real[][][], S: Real[][], eta: Real = 1, rhoChain: Real = 1,
+): DynfieldKernelInputs | null {
+    const m = cols.length, L = rho.length, A = piField[0][0].length, Kc = piField.length;
+    const tree = history.tree;
+    const Res = cols.map((col) => ColumnResidues(col, history.seqs));
+
+    const U = new Set<Node>();
+    for (const r of Res) for (const n of r.keys()) U.add(n);
+    if (U.size === 0) return null;                               // empty block ⇒ reference returns 0
+    const mrca = mrcaOf(U, root, tree);
+
+    const D = new Set<Node>();
+    for (const u of U) { let n = u; D.add(n); while (n !== mrca) { const p = Parent(n, tree, root)!; D.add(p); n = p; } }
+
+    // Postorder over D rooted at the MRCA: assign each D-node a flat id with all of
+    // its D-children preceding it (the MRCA therefore gets the LAST id).  `Children()`
+    // order is preserved so the kernel's per-node combine sequence matches the reference.
+    const flatId = new Map<Node, number>();
+    const flatChildren: number[][] = [];   // flat child ids per flat node, in Children() order
+    const flatNodeOf: Node[] = [];          // flat id → History Node
+    const assign = (node: Node): number => {
+        const kids = Children(node, tree, root).filter((c) => D.has(c));
+        const childFlat = kids.map((c) => assign(c));
+        const id = flatNodeOf.length;
+        flatId.set(node, id); flatNodeOf.push(node); flatChildren.push(childFlat);
+        return id;
+    };
+    const rootNode = assign(mrca);
+    const nNodes = flatNodeOf.length;
+
+    // A node is a prune-leaf (carries observations) iff it has no D-children.  Such a
+    // node feeds the kernel its per-column residue (or -1 when the column is absent
+    // there — the partial-presence all-ones axis).  The MRCA may ALSO be observed (a
+    // leaf that happens to be the prune root): the kernel reads `isLeaf[rootNode]`.
+    const isLeaf = new Uint8Array(nNodes);
+    const residue = new Int32Array(nNodes * m).fill(-1);
+    const hasObs = (node: Node): boolean => Res.some((r) => r.has(node));
+    for (let f = 0; f < nNodes; f++) {
+        const node = flatNodeOf[f];
+        const leaf = flatChildren[f].length === 0;
+        // The kernel only consults `isLeaf` at the root (to add the root's own
+        // observation message); non-root leaf/internal is decided by childCount.
+        // A non-root prune-leaf is observed by construction; the MRCA is observed
+        // iff `hasObs`.  Setting isLeaf = (leaf OR observed) keeps both consistent.
+        isLeaf[f] = (leaf || hasObs(node)) ? 1 : 0;
+        if (leaf || hasObs(node)) {
+            for (let si = 0; si < m; si++) { const x = Res[si].get(node); residue[f * m + si] = x === undefined ? -1 : x; }
+        }
+    }
+
+    // Edges: one directed parent→child edge per (flat node, child slot), id in the
+    // order children are stored, with branch length blen(parentNode, childNode).
+    const childOffsets = new Int32Array(nNodes);
+    const childCount = new Int32Array(nNodes);
+    let totalChildren = 0; for (const cs of flatChildren) totalChildren += cs.length;
+    const childIds = new Int32Array(totalChildren);
+    const childEdge = new Int32Array(totalChildren);
+    const edgeLen: Real[] = [];
+    let cursor = 0;
+    for (let f = 0; f < nNodes; f++) {
+        childOffsets[f] = cursor; childCount[f] = flatChildren[f].length;
+        for (const childFlat of flatChildren[f]) {
+            const eid = edgeLen.length;
+            edgeLen.push(history.branchLength.get(makeBranchKey(flatNodeOf[f], flatNodeOf[childFlat]))!);
+            childIds[cursor] = childFlat; childEdge[cursor] = eid; cursor++;
+        }
+    }
+    const nEdges = edgeLen.length;
+
+    // Per-(class,field) generator + the per-edge precompute, identical to the
+    // reference's `branchP` / β_full / P_F (same expm cache keyed by class,field,len).
+    const Qcf = perClassFieldQ(piField, S);
+    const branchP = new Float64Array(nEdges * m * L * A * A);
+    const beta = new Float64Array(nEdges * L);
+    const pfRow = new Float64Array(nEdges * L * L);
+    const expCache = new Map<string, number[][]>();
+    const branchPExp = (c: number, th: number, t: Real): number[][] => {
+        const key = `${c}|${th}|${t}`; let P = expCache.get(key);
+        if (!P) { const sc = Qcf[c][th].map((r) => r.map((q) => q * t * eta)); P = math.expm(math.matrix(sc)).toArray() as number[][]; expCache.set(key, P); }
+        return P;
+    };
+    for (let e = 0; e < nEdges; e++) {
+        const t = edgeLen[e];
+        const decay = Math.exp(-rhoChain * t);
+        for (let th = 0; th < L; th++) {
+            beta[e * L + th] = Math.exp(-rhoChain * (1 - rho[th]) * t);
+            const rb = (e * L + th) * L;
+            for (let thu = 0; thu < L; thu++) pfRow[rb + thu] = rho[thu] + ((th === thu ? 1 : 0) - rho[thu]) * decay;
+        }
+        for (let si = 0; si < m; si++) {
+            const c = classes[si];
+            for (let th = 0; th < L; th++) {
+                const P = branchPExp(c, th, t);
+                const base = ((e * m + si) * L + th) * A * A;
+                for (let a = 0; a < A; a++) for (let b = 0; b < A; b++) branchP[base + a * A + b] = P[a][b];
+            }
+        }
+    }
+
+    const piFieldFlat = new Float64Array(Kc * L * A);
+    for (let c = 0; c < Kc; c++) for (let th = 0; th < L; th++) for (let a = 0; a < A; a++) piFieldFlat[(c * L + th) * A + a] = piField[c][th][a];
+
+    return {
+        L, A, m, nNodes, nEdges, rootNode,
+        isLeaf, residue, childOffsets, childCount, childIds, childEdge,
+        branchP, beta, pfRow,
+        rho: Float64Array.from(rho), piField: piFieldFlat, classes: Int32Array.from(classes),
+    };
 }

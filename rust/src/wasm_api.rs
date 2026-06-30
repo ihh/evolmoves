@@ -1363,11 +1363,19 @@ pub fn dynfield_mm_block_log_lik_wasm(
     classes: &[i32],
 ) -> f64 {
     // Shape guards: a malformed call returns NaN rather than panicking across the FFI boundary.
+    // `n_edges` is implicit (= sum of child_count = child_edge.len()); a single-node prune (a column
+    // present at exactly one node) has ZERO edges, so beta/pf_row/branch_p are legitimately empty —
+    // guard on edge-count CONSISTENCY, not on non-emptiness (the old `beta.len()==0` reject NaN'd that
+    // valid case, where the reference `mmMassOne(leafClv)` is finite).
+    let n_edges = child_edge.len();
     if is_leaf.len() != n_nodes
         || residue.len() != n_nodes * m
         || child_offsets.len() != n_nodes
         || child_count.len() != n_nodes
-        || beta.len() == 0
+        || child_ids.len() != n_edges
+        || beta.len() != n_edges * l
+        || pf_row.len() != n_edges * l * l
+        || branch_p.len() != n_edges * m * l * a * a
         || rho.len() != l
         || classes.len() != m
         || root_node >= n_nodes

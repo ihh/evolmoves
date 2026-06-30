@@ -360,4 +360,41 @@ mod tests {
         assert!(v.is_finite(), "cherry block log-lik must be finite, got {v}");
         assert!(v < 0.0, "a block log-prob should be negative (got {v})");
     }
+
+    /// Single-node (ZERO-edge) prune: a column present at exactly one node ⇒ the root takes the
+    /// `mm_mass_one(leaf_clv)` branch with NO edges.  beta/pf_row/branch_p are empty.  Regression for
+    /// the `wasm_api` shape guard that used to reject `beta.len()==0` and NaN this valid case.
+    #[test]
+    fn single_node_zero_edge_finite() {
+        let l = 2usize;
+        let a = 2usize;
+        let m = 1usize;
+        let n_nodes = 1usize;
+        let root_node = 0usize;
+        let is_leaf = [1u8];
+        let residue = [0i32]; // node0 observes residue 0 for the single column
+        let child_offsets = [0i32];
+        let child_count = [0i32];
+        let child_ids: [i32; 0] = [];
+        let child_edge: [i32; 0] = [];
+        let branch_p: [f64; 0] = [];
+        let beta: [f64; 0] = [];
+        let pf_row: [f64; 0] = [];
+        let rho = [0.55_f64, 0.45];
+        let pi_field = [0.6_f64, 0.4, 0.45, 0.55];
+        let classes = [0i32];
+        let inp = DynfieldInputs {
+            l, a, m, n_nodes, root_node,
+            is_leaf: &is_leaf, residue: &residue,
+            child_offsets: &child_offsets, child_count: &child_count,
+            child_ids: &child_ids, child_edge: &child_edge,
+            branch_p: &branch_p, beta: &beta, pf_row: &pf_row,
+            rho: &rho, pi_field: &pi_field, classes: &classes,
+        };
+        let v = dynfield_mm_kernel(&inp);
+        // mm_mass_one: Σ_θ ρ_θ·(rho1_θ·⟨π,A⟩ + s_θ) with rho1=π(x), A=e_x/π(x), s=0 ⇒ Σ_θ ρ_θ·π_θ(x).
+        let expected = (rho[0] * pi_field[0] + rho[1] * pi_field[2]).ln();
+        assert!(v.is_finite(), "single-node block log-lik must be finite, got {v}");
+        assert!((v - expected).abs() < 1e-12, "single-node mass mismatch: {v} vs {expected}");
+    }
 }

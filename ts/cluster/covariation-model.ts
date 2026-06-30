@@ -33,7 +33,7 @@ import { pairColumnLogProbPartial } from '../felsenstein-paired';
 import { pairColumnLogProbWasm, pairWasmAvailable } from '../wasm/felsenstein-paired-wasm';
 import type { ClusterContext } from './cluster-likelihood';
 import { PairLikelihoodCache, pottsHash, pPmarg } from './pair-marginal';
-import { dynfieldHistoryBlockLogLikMM } from './dynfield-emission';
+import { dynfieldHistoryBlockLogLikMMWired as dynfieldHistoryBlockLogLikMM } from './dynfield-kernel';
 
 /**
  * A history/params-bound scorer the partition sampler queries.  All three methods are over a block
