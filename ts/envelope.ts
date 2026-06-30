@@ -34,7 +34,7 @@ export interface AlignmentEnvelope {
      * analytic-delete Forward, which materializes only the band and computes
      * the staircase D-continuation in closed form.
      */
-    coordBounds?: { xbegin: SeqPos[]; xend: SeqPos[] };
+    coordBounds?: { xbegin: SeqPos[]; xend: SeqPos[]; xreach?: SeqPos[] };
 }
 
 /**
@@ -89,7 +89,7 @@ export function StatePathEnvelope(hmm: PairHMM, statePath: StatePath): Alignment
  * Parameters for coordinate-based envelopes.
  * Each element specifies the begin and end x-coordinates for a given y-coordinate.
  */
-export type CoordEnvelopeParams = { begin: SeqPos; end: SeqPos }[];
+export type CoordEnvelopeParams = { begin: SeqPos; end: SeqPos; reach?: SeqPos }[];
 
 /**
  * Creates an alignment envelope based on coordinate ranges.
@@ -105,11 +105,17 @@ export type CoordEnvelopeParams = { begin: SeqPos; end: SeqPos }[];
  */
 export function CoordEnvelope(params: CoordEnvelopeParams, nStates: StateIndex, stateType: StateTypeFunction ): AlignmentEnvelope {
     const xMax = Math.max(...params.map(p => p.end));
+    // F2.10: the trailing-D staircase reaches up to (one before) `reach[y]`; default `xMax+1`
+    // reproduces the historical unbounded `x <= xMax` staircase exactly.  A finite `reach`
+    // < xMax+1 makes a DISCONNECTED band (the minimal realign envelope, \secref{minimalrealignenvelope}):
+    // it bounds the D->I route so a pinned match cannot be bypassed.  `visits` is then the
+    // REACHABILITY indicator (the staircase clause IS reachability), not a per-state rule.
+    const reach = params.map(p => p.reach ?? (xMax + 1));
     const visits: (x: SeqPos, y: SeqPos, state: StateIndex) => boolean = (x, y, state) => {
         return (y >= 0 && y < params.length && state >= 0 && state < nStates &&
                 ((x < params[y].end
                  ? (x >= params[y].begin)
-                 : (x <= xMax && stateType(state) === PairHMMStateType.StateTypeD))));
+                 : (x < reach[y] && stateType(state) === PairHMMStateType.StateTypeD))));
     };
     return {
         visits,
@@ -117,6 +123,7 @@ export function CoordEnvelope(params: CoordEnvelopeParams, nStates: StateIndex, 
         coordBounds: {
             xbegin: params.map(p => p.begin),
             xend: params.map(p => p.end),
+            xreach: reach,
         },
     };
 }
@@ -141,6 +148,7 @@ export function FullEnvelope(Lx: SeqLen, Ly: SeqLen, N: StateIndex): AlignmentEn
         coordBounds: {
             xbegin: new Array(Ly + 1).fill(0),
             xend: new Array(Ly + 1).fill(Lx + 1),
+            xreach: new Array(Ly + 1).fill(Lx + 1),
         },
     };
 }
@@ -225,44 +233,34 @@ export function LocalAlignmentEnvelope(hmm: PairHMM, Lx: SeqLen, Ly: SeqLen, N: 
 }
 
 /**
- * F2.10 — MINIMAL realign envelope (item A).  A per-row `{begin,end}` band where the
- * supplied PINNED match cells collapse the band to width 1 (a forced-match bottleneck)
- * and the FREE windows between consecutive pins band `±K/2` around the *interpolation of
- * the pins themselves*.  This is the user-observed "the minimal envelope is just the
- * existing per-row [begin,end) band, with pinned rows at width 1" — a strict
- * generalisation of {@link AlignmentBandedEnvelope} (which is the 0-pin case), built
- * directly as a {@link CoordEnvelope} (so the band-compact Forward's `coordBounds`
- * staircase works unchanged).
+ * F2.10 — MINIMAL realign envelope (item A, `\secref{minimalrealignenvelope}`).  A
+ * DISCONNECTED `(start, end, reach)` per-row band where each supplied pinned match cell is
+ * FORCED to remain matched, with banded freedom between pins — used by the SPRA/NNIA realign
+ * (`pruneGraftAlignForward`) to re-sample only the span a topology move disturbs while
+ * holding the persistent matches fixed.  A strict generalisation of
+ * {@link AlignmentBandedEnvelope} (the 0-pin case), built as a plain {@link CoordEnvelope}
+ * so the `coordBounds` (start,end,reach) is exposed to the band-compact / accelerated Forward.
  *
  * Coordinate convention (matches {@link AlignNodes} / the local-box `[m-axis, x-axis]`
  * order): `pins[k] = [xCellPos, yCellPos]` are 0-based residue positions on the x-axis
- * (length `Lx`) and y-axis (length `Ly`).  `CoordEnvelopeParams` is indexed by `y`, so a
- * pin `(xPos, yPos)` forces DP cell `(xPos+1, yPos+1)` ⇒ row `y = yPos+1`, x-cell range
- * `[xPos+1, xPos+2)` (the `+1` is the leading zero row/col; see `MakePairGuide` /
- * `local-envelope-pins.test.ts`).
+ * (length `Lx`) and y-axis (length `Ly`).  A pin `(xPos, yPos)` forces DP cell
+ * `(xPos+1, yPos+1)` (the `+1` is the leading zero row/col).
  *
- * DB NOTE (the load-bearing property): this is a PURE deterministic function of
- * `(Lx, Ly, pins, K)` — `guide` is consumed ONLY for the empty-pin fallback geometry.
- * So *given the same pins*, the forward and reverse realign build the byte-identical
- * band.  Deriving a DIRECTION-INVARIANT pin set for the SPRA/NNIA realign is a separate
- * (DB-critical, spec-pending) problem and is NOT done here — this primitive only turns a
- * given pin list into the band.
+ * Pin forcing is PURE REACHABILITY — no per-HMM-state rule (the earlier draft's "forbid I at
+ * the pin" is gone).  For each pin at DP cell `(a,b)=(xPos+1, yPos+1)`: the pin row `b` is a
+ * width-one band `start=a, end=a+1`; the FEEDING row `b-1` is capped `end=reach=a` (stores up
+ * to `a-1`, staircase capped at `a`).  Then `(a,b-1)` is out of the envelope for every state,
+ * so the pin's I-cell at `(a,b)` — whose only non-diagonal predecessor is `(a,b-1)` — is
+ * unreachable, and the only entry to `(a,b)` is the diagonal M from the still-stored
+ * `(a-1,b-1)`.  (A width-one band alone would NOT force the match, since the model admits
+ * `D→I`: the y-residue could be inserted at `x=a` after a delete.  Bounding the feeding row's
+ * `reach` removes that route.)  The membership guard in `logAlignNodesProb` rejects an
+ * un-pinning reverse path because it steps through the out-of-envelope `(a,b-1)` ⇒ DB-safe.
  *
- * Robustness: pins that are not strictly increasing in both coords, or fall outside
- * `[0,Lx)×[0,Ly)`, are REJECTED (the whole call falls back to the plain banded/full
- * envelope) rather than producing an unreachable box (`−∞`/NaN HR).  Empty pins ⇒ the
- * today-identical {@link AlignmentBandedEnvelope}/{@link FullEnvelope}.
- *
- * IMPLEMENTATION NOTE (why this is a custom indicator, not a plain {@link CoordEnvelope}):
- * a width-1 `[a,a+1)` band row does NOT force a MATCH — `CoordEnvelope` admits any non-D
- * state at `x=a`, so the path can consume the `y`-residue at the pin row via an INSERTION
- * (I) at `x=a` and never match `(xPos,yPos)`.  (The existing `LocalAlignmentEnvelope`
- * forces its anchors via the surrounding `StatePathEnvelope`, not the band.)  To make the
- * pin a genuine match bottleneck, the indicator at a pin row admits ONLY the M state at
- * `x=xPos+1` (plus the trailing-delete D staircase at `x>xPos+1`) and forbids I entirely —
- * so the only way to consume that `y`-residue is to match it at the pinned `x`.  This
- * forfeits the `coordBounds` band-compact fast path (the staircase can't encode "no I at
- * this row"); the minimal envelope therefore runs on the generic-indicator Forward.
+ * Robustness: pins not strictly increasing in both coords, or outside `[0,Lx)×[0,Ly)`, are
+ * REJECTED (fall back to the plain banded/full envelope) rather than producing an
+ * unreachable box.  Empty pins ⇒ the today-identical {@link AlignmentBandedEnvelope} /
+ * {@link FullEnvelope} (`reach = Lx+1` everywhere ⇒ byte-identical to the unpinned path).
  */
 export function minimalRealignBand(
     Lx: SeqLen, Ly: SeqLen, N: StateIndex, stateType: StateTypeFunction,
@@ -279,44 +277,42 @@ export function minimalRealignBand(
     }
     if (!ok) return fallback();
     // Centerline f[y], y=0..Ly, interpolated between consecutive pins (NOT the guide),
-    // terminated at (Lx,Ly) — identical arithmetic to AlignmentBandedEnvelope but driven
-    // by the pin list, so the free-window geometry is direction-invariant too.
+    // terminated at (Lx,Ly) — identical arithmetic to AlignmentBandedEnvelope but driven by
+    // the pin list, so the free-window geometry is direction-invariant too.
     const f: number[] = [0];
     let cx = 0, cy = 0;
     for (const [xNext, yNext] of [...pins, [Lx, Ly] as [SeqPos, SeqPos]]) {
         const xPrev = cx, yPrev = cy; cx = xNext;
         while (cy < yNext) { cy++; f.push(xPrev + ((cy - yPrev) * (xNext - xPrev)) / (yNext - yPrev)); }
     }
-    // Free-row band [begin,end); pin rows store the forced match x-cell separately.
-    const pinRow = new Map<number, number>();            // row y (= yPos+1) → forced x-cell (= xPos+1)
-    for (const [xPos, yPos] of pins) pinRow.set(yPos + 1, xPos + 1);
-    const begin = new Array<number>(Ly + 1), end = new Array<number>(Ly + 1);
+    // Pass 1: free-row (start, end, reach) — banded around the pin centerline, reach to the end.
+    const params: CoordEnvelopeParams = [];
     for (let y = 0; y <= Ly; y++) {
-        if (pinRow.has(y)) { begin[y] = 0; end[y] = Lx + 1; continue; }   // unused for pin rows
-        if (K === Infinity) { begin[y] = 0; end[y] = Lx + 1; }
+        if (K === Infinity) { params.push({ begin: 0, end: Lx + 1, reach: Lx + 1 }); }
         else {
             const i = Math.max(0, Math.ceil(f[y] - K / 2));
             let j = Math.min(Lx + 1, Math.floor(f[y] + K / 2) + 1);
             if (j <= i) j = i + 1;
-            begin[y] = i; end[y] = j;
+            params.push({ begin: i, end: j, reach: Lx + 1 });
         }
     }
-    // Connectivity: (0,0) and (Lx,Ly) reachable.  Row 0 is never a pin row (yPos+1 ≥ 1).
-    begin[0] = 0;
-    if (!pinRow.has(Ly)) end[Ly] = Lx + 1;
-    const visits: AlignmentEnvelopeIndicator = (x, y, state) => {
-        if (y < 0 || y > Ly || state < 0 || state >= N) return false;
-        const a = pinRow.get(y);
-        if (a !== undefined) {
-            // Pin row: ONLY a match at the pinned x-cell consumes this y-residue; trailing
-            // deletes (D) past it are the staircase; everything else (I, M off-pin, x<a) is out.
-            if (x === a) return stateType(state) === PairHMMStateType.StateTypeM;
-            if (x > a) return x <= Lx && stateType(state) === PairHMMStateType.StateTypeD;
-            return false;
-        }
-        return (x < end[y]) ? (x >= begin[y]) : (x <= Lx && stateType(state) === PairHMMStateType.StateTypeD);
-    };
-    return { visits };
+    // Pass 2: pin rows — width-one band at the pinned cell.
+    for (const [xPos, yPos] of pins) {
+        const a = xPos + 1, b = yPos + 1;
+        params[b] = { begin: a, end: a + 1, reach: Lx + 1 };
+    }
+    // Pass 3: feeding rows — cap end=reach=a so the pin's I-source (a,b-1) is unreachable, and
+    // keep (a-1,b-1) stored for the diagonal M.  MIN-compose (handles adjacent pins).
+    for (const [xPos, yPos] of pins) {
+        const a = xPos + 1, fr = params[yPos];   // feeding row b-1 = yPos
+        fr.begin = Math.min(fr.begin, a - 1);
+        fr.end = Math.min(fr.end, a);
+        fr.reach = Math.min(fr.reach ?? (Lx + 1), a);
+    }
+    // Connectivity: (0,0) reachable; the last row's staircase reaches the corner (Lx,Ly).
+    params[0].begin = 0;
+    params[Ly].reach = Lx + 1;
+    return CoordEnvelope(params, N, stateType);
 }
 
 /**

@@ -147,6 +147,7 @@
 \newcommand\hybridenvelope{{\tt HybridEnvelope}}
 \newcommand\localenvelope{{\tt LocalEnvelope}}
 \newcommand\localalignmentenvelope{{\tt LocalAlignmentEnvelope}}
+\newcommand\minimalrealignenvelope{{\tt MinimalRealignEnvelope}}
 \newcommand\gaptraceback{{\tt GapTraceback}}
 \newcommand\aligntraceback{{\tt AlignTraceback}}
 \newcommand\tkfprobabilities{{\tt TKFprobabilities}}
@@ -293,6 +294,7 @@
 
 \newcommand\xbegin{x^{\mbox{\tiny begin}}}
 \newcommand\xend{x^{\mbox{\tiny end}}}
+\newcommand\xreach{x^{\mbox{\tiny reach}}}
 
 \newcommand\xprev{x_{\mbox{\tiny prev}}}
 \newcommand\xnext{x_{\mbox{\tiny next}}}
@@ -1460,6 +1462,69 @@ where
 V^{(p)} & = & \statepathenvelope(\mostprobablestatepath(a,\len_x,\len_y)) \\
 V^{(a)} & = & \alignmentbandedenvelope(\len_x,\len_y,a,K)
 \end{eqnarray*}
+
+\subsubsection{Minimal realign envelope}
+\seclabel{minimalrealignenvelope}
+\index{\minimalrealignenvelope}
+
+The minimal realign envelope generalises the coordinate-based envelope to a {\em
+disconnected} band, used by \prunegraftalign\ / NNIA (\secref{prunegraftalign}) to realign
+only the span of the pendant alignment whose homology a topology move disturbs, while holding
+the cross-topology-persistent matches fixed.
+
+It refines the coordinate-based envelope (\secref{NullStateElimination} preamble,
+``Coordinate-based'') by splitting the role of $\xend$ into two coordinates per row,
+$\xend(y)$ (the last {\em stored} column, as before) and a {\em reach} coordinate $\xreach(y)$
+that bounds how far the trailing-$\del$ staircase extends.  Given
+$\xbegin,\xend,\xreach:[0,\len_y]\to[0,\len_x+1]$ with
+$\xbegin(y)\le\xend(y)\le\xreach(y)$, the indicator is
+\[
+\envindicator_{\left[\xbegin,\xend,\xreach\right]}(x,y,k) =
+\left\{ \begin{array}{ll}
+1 & \mbox{if $\xbegin(y) \leq x < \xend(y)$} \\
+1 & \mbox{if $\statetype(k)=\del$ and $\xend(y) \leq x < \xreach(y)$} \\
+0 & \mbox{otherwise.}
+\end{array} \right.
+\]
+This is the indicator of \secref{NullStateElimination}'s coordinate-based envelope when
+$\xreach(y)=\len_x+1$ for all $y$ (the staircase reaching the end), so the existing
+$\fullenvelope$, $\alignmentbandedenvelope$ and $\envelopefor$ are exactly the
+$\xreach\equiv\len_x+1$ case and are unchanged.  Read as a {\em reachability} indicator: a
+cell is included iff it can be reached by an in-envelope path, the staircase clause being the
+trailing deletions; bounding the staircase at $\xreach$ removes the $\del\to\ins$ route that
+would otherwise let an inserted residue bypass a pinned match.
+
+Given a guide $a \in \allpairwise(\len_x,\len_y)$, band width $K$, and an ordered list of
+pinned match cells $P = [(p^x_1,p^y_1),\ldots,(p^x_r,p^y_r)] \subseteq a$ (strictly increasing
+in both coordinates),
+\[
+\minimalrealignenvelope(\len_x,\len_y,a,K,P) = \envindicator_{\left[\xbegin,\xend,\xreach\right]}
+\]
+is built as follows.  For each pin at cell $(a_i,b_i)=(p^x_i+1,p^y_i+1)$, the {\em pin row}
+$b_i$ is the width-one band $\xbegin(b_i)=a_i,\ \xend(b_i)=a_i+1$, and the {\em feeding row}
+$b_i-1$ is capped $\xend(b_i-1)=\xreach(b_i-1)=a_i$.  Rows between pins take the $K$-band of the
+piecewise-linear interpolation of $P\cup\{(\len_x,\len_y)\}$ (as $\alignmentbandedenvelope$,
+\secref{alignband}) with $\xreach=\len_x+1$.  Connectivity boundaries $\xbegin(0)=0$ and
+$\xreach(\len_y)=\len_x+1$ are imposed.  When $P=[]$ this reduces exactly to
+$\alignmentbandedenvelope(\len_x,\len_y,a,K)$ (and to $\fullenvelope$ when $K=\infty$).
+
+A pin is forced by reachability alone, with no per-state constraint.  Capping the feeding
+row at $\xreach(b_i-1)=\xend(b_i-1)=a_i$ makes $(a_i,b_i-1)$ excluded for every state, so the
+pin's $\ins$-cell at $(a_i,b_i)$ --- whose only non-diagonal predecessor is $(a_i,b_i-1)$ ---
+is unreachable, and the only included entry to $(a_i,b_i)$ is the diagonal $\mat$ from the
+still-stored $(a_i-1,b_i-1)$.  (A width-one band alone would not force the match, because the
+model admits $\del\to\ins$, so the $\ins$-cell could be entered after deleting the matched
+$x$-residue.)  For efficiency a row need not store past one beyond the previous row's reach,
+$\xend(j)\le\xreach(j-1)+1$, since further cells are reachable only via the row's own
+staircase.
+
+Because $\minimalrealignenvelope$ is a deterministic function of $a$ and $P$, and the
+realign's reverse density (\secref{prunegraftalign}, \splitandalignprob) is evaluated under
+the {\em same} $a$ and $P$, the forward proposal and reverse density use the identical
+envelope; under the matched-reverse construction it carries no extra Hastings factor, exactly
+as $\localalignmentenvelope$ does.  A reverse path that un-pins a match passes through an
+excluded (unreachable) cell and so is scored zero by the envelope-membership guard of
+\algoref{alignnodesprob}, matching the forward sampler, which cannot produce it.
 
 \subsection{Pair HMM alignment algorithms}
 
@@ -2719,12 +2784,14 @@ The following algorithms are used by MCMC moves to perform various tasks.
 \end{algorithm}
 
 \begin{algorithm}
-\caption{$\makeenvelope(\len_x,\len_y,a,K,\envcoords)$}
+\caption{$\makeenvelope(\len_x,\len_y,a,K,\envcoords,P)$}
 \alglabel{makeenvelope}
-\algrequire{Two sequence lengths, a pairwise alignment, a band width $K$ (set this to $\infty$ to bypass envelopes), and (optionally) envelope coordinates $\envcoords = [c_1,c_2]$ where $c_1,c_2 \in \naturals \times \naturals$ (set this to the empty list to use global rather than local envelopes)}
+\algrequire{Two sequence lengths, a pairwise alignment, a band width $K$ (set this to $\infty$ to bypass envelopes), (optionally) envelope coordinates $\envcoords = [c_1,c_2]$ where $c_1,c_2 \in \naturals \times \naturals$ (set this to the empty list to use global rather than local envelopes), and (optionally) a pin list $P$ of ($x$-position,$y$-position) match cells (set this to the empty list for no pins)}
 \algensure{A pairwise alignment that can be used for the $m$-to-$x$ envelope}
 \begin{algorithmic}[1]
-\State \If{$\envcoords$ is nonempty}
+\State \If{$P$ is nonempty}
+  \State $V \gets \minimalrealignenvelope(\len_x,\len_y,a,K,P)$
+\ElsIf{$\envcoords$ is nonempty}
   \State $c_1, c_2 \gets \envcoords$
   \State $V \gets \localalignmentenvelope(\len_x,\len_y,a,K,c_1,c_2)$
 \ElsIf{$K \neq \infty$}

@@ -828,6 +828,7 @@ export class SmideForwardBandCompact {
   private logInsTotal: Real;
   private xbegin: SeqPos[];
   private xend: SeqPos[];
+  private xreach: SeqPos[];   // F2.10: trailing-D staircase reaches up to (one before) xreach[j].
   // band[j][i - xbegin[j]] = [F(i,j,M), F(i,j,I), F(i,j,D)] for the band only.
   private band: Real[][][];
   // logDseed[j] = log F(xend[j], j, D), the first staircase cell of row j;
@@ -874,6 +875,9 @@ export class SmideForwardBandCompact {
 
     this.xbegin = envelope.coordBounds.xbegin;
     this.xend = envelope.coordBounds.xend;
+    // F2.10: default reach = Lx+1 (unbounded staircase, = the historical behaviour) when the
+    // envelope predates the (start,end,reach) triple.
+    this.xreach = envelope.coordBounds.xreach ?? new Array(this.Ly + 1).fill(this.Lx + 1);
     if (this.xbegin.length !== this.Ly + 1 || this.xend.length !== this.Ly + 1) {
       throw new Error(`coordBounds length ${this.xbegin.length}/${this.xend.length} != Ly+1=${this.Ly + 1}`);
     }
@@ -956,7 +960,7 @@ export class SmideForwardBandCompact {
       if (w < row.length) return row[w][state - 1];
       return -Infinity;
     }
-    if (i >= xe && state === SmideStateIndex.SmideStateD) {
+    if (i >= xe && i < this.xreach[j] && state === SmideStateIndex.SmideStateD) {
       const seed = this.logDseed[j];
       if (seed === -Infinity) return -Infinity;
       return seed + (i - xe) * this.logTrans[SmideStateIndex.SmideStateD][SmideStateIndex.SmideStateD];
