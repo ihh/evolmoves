@@ -225,6 +225,101 @@ export function LocalAlignmentEnvelope(hmm: PairHMM, Lx: SeqLen, Ly: SeqLen, N: 
 }
 
 /**
+ * F2.10 — MINIMAL realign envelope (item A).  A per-row `{begin,end}` band where the
+ * supplied PINNED match cells collapse the band to width 1 (a forced-match bottleneck)
+ * and the FREE windows between consecutive pins band `±K/2` around the *interpolation of
+ * the pins themselves*.  This is the user-observed "the minimal envelope is just the
+ * existing per-row [begin,end) band, with pinned rows at width 1" — a strict
+ * generalisation of {@link AlignmentBandedEnvelope} (which is the 0-pin case), built
+ * directly as a {@link CoordEnvelope} (so the band-compact Forward's `coordBounds`
+ * staircase works unchanged).
+ *
+ * Coordinate convention (matches {@link AlignNodes} / the local-box `[m-axis, x-axis]`
+ * order): `pins[k] = [xCellPos, yCellPos]` are 0-based residue positions on the x-axis
+ * (length `Lx`) and y-axis (length `Ly`).  `CoordEnvelopeParams` is indexed by `y`, so a
+ * pin `(xPos, yPos)` forces DP cell `(xPos+1, yPos+1)` ⇒ row `y = yPos+1`, x-cell range
+ * `[xPos+1, xPos+2)` (the `+1` is the leading zero row/col; see `MakePairGuide` /
+ * `local-envelope-pins.test.ts`).
+ *
+ * DB NOTE (the load-bearing property): this is a PURE deterministic function of
+ * `(Lx, Ly, pins, K)` — `guide` is consumed ONLY for the empty-pin fallback geometry.
+ * So *given the same pins*, the forward and reverse realign build the byte-identical
+ * band.  Deriving a DIRECTION-INVARIANT pin set for the SPRA/NNIA realign is a separate
+ * (DB-critical, spec-pending) problem and is NOT done here — this primitive only turns a
+ * given pin list into the band.
+ *
+ * Robustness: pins that are not strictly increasing in both coords, or fall outside
+ * `[0,Lx)×[0,Ly)`, are REJECTED (the whole call falls back to the plain banded/full
+ * envelope) rather than producing an unreachable box (`−∞`/NaN HR).  Empty pins ⇒ the
+ * today-identical {@link AlignmentBandedEnvelope}/{@link FullEnvelope}.
+ *
+ * IMPLEMENTATION NOTE (why this is a custom indicator, not a plain {@link CoordEnvelope}):
+ * a width-1 `[a,a+1)` band row does NOT force a MATCH — `CoordEnvelope` admits any non-D
+ * state at `x=a`, so the path can consume the `y`-residue at the pin row via an INSERTION
+ * (I) at `x=a` and never match `(xPos,yPos)`.  (The existing `LocalAlignmentEnvelope`
+ * forces its anchors via the surrounding `StatePathEnvelope`, not the band.)  To make the
+ * pin a genuine match bottleneck, the indicator at a pin row admits ONLY the M state at
+ * `x=xPos+1` (plus the trailing-delete D staircase at `x>xPos+1`) and forbids I entirely —
+ * so the only way to consume that `y`-residue is to match it at the pinned `x`.  This
+ * forfeits the `coordBounds` band-compact fast path (the staircase can't encode "no I at
+ * this row"); the minimal envelope therefore runs on the generic-indicator Forward.
+ */
+export function minimalRealignBand(
+    Lx: SeqLen, Ly: SeqLen, N: StateIndex, stateType: StateTypeFunction,
+    guide: PairwiseAlignment, K: Integer, pins: Array<[SeqPos, SeqPos]>,
+): AlignmentEnvelope {
+    const fallback = (): AlignmentEnvelope =>
+        (K !== Infinity) ? AlignmentBandedEnvelope(Lx, Ly, N, stateType, guide, K) : FullEnvelope(Lx, Ly, N);
+    if (pins.length === 0) return fallback();
+    // Validate: strictly increasing in BOTH coords (a monotone match set) and in range.
+    let px = -1, py = -1, ok = true;
+    for (const [xPos, yPos] of pins) {
+        if (xPos <= px || yPos <= py || xPos < 0 || yPos < 0 || xPos >= Lx || yPos >= Ly) { ok = false; break; }
+        px = xPos; py = yPos;
+    }
+    if (!ok) return fallback();
+    // Centerline f[y], y=0..Ly, interpolated between consecutive pins (NOT the guide),
+    // terminated at (Lx,Ly) — identical arithmetic to AlignmentBandedEnvelope but driven
+    // by the pin list, so the free-window geometry is direction-invariant too.
+    const f: number[] = [0];
+    let cx = 0, cy = 0;
+    for (const [xNext, yNext] of [...pins, [Lx, Ly] as [SeqPos, SeqPos]]) {
+        const xPrev = cx, yPrev = cy; cx = xNext;
+        while (cy < yNext) { cy++; f.push(xPrev + ((cy - yPrev) * (xNext - xPrev)) / (yNext - yPrev)); }
+    }
+    // Free-row band [begin,end); pin rows store the forced match x-cell separately.
+    const pinRow = new Map<number, number>();            // row y (= yPos+1) → forced x-cell (= xPos+1)
+    for (const [xPos, yPos] of pins) pinRow.set(yPos + 1, xPos + 1);
+    const begin = new Array<number>(Ly + 1), end = new Array<number>(Ly + 1);
+    for (let y = 0; y <= Ly; y++) {
+        if (pinRow.has(y)) { begin[y] = 0; end[y] = Lx + 1; continue; }   // unused for pin rows
+        if (K === Infinity) { begin[y] = 0; end[y] = Lx + 1; }
+        else {
+            const i = Math.max(0, Math.ceil(f[y] - K / 2));
+            let j = Math.min(Lx + 1, Math.floor(f[y] + K / 2) + 1);
+            if (j <= i) j = i + 1;
+            begin[y] = i; end[y] = j;
+        }
+    }
+    // Connectivity: (0,0) and (Lx,Ly) reachable.  Row 0 is never a pin row (yPos+1 ≥ 1).
+    begin[0] = 0;
+    if (!pinRow.has(Ly)) end[Ly] = Lx + 1;
+    const visits: AlignmentEnvelopeIndicator = (x, y, state) => {
+        if (y < 0 || y > Ly || state < 0 || state >= N) return false;
+        const a = pinRow.get(y);
+        if (a !== undefined) {
+            // Pin row: ONLY a match at the pinned x-cell consumes this y-residue; trailing
+            // deletes (D) past it are the staircase; everything else (I, M off-pin, x<a) is out.
+            if (x === a) return stateType(state) === PairHMMStateType.StateTypeM;
+            if (x > a) return x <= Lx && stateType(state) === PairHMMStateType.StateTypeD;
+            return false;
+        }
+        return (x < end[y]) ? (x >= begin[y]) : (x <= Lx && stateType(state) === PairHMMStateType.StateTypeD);
+    };
+    return { visits };
+}
+
+/**
  * Helpers for the canonical default `proposeEnvCoords` / `logEnvCoordsProposalProb`
  * pair used by `AlignSubtree` when the caller does not supply a custom
  * proposer.  See LaTeX `\alignsubtree` paragraph "Default form of
