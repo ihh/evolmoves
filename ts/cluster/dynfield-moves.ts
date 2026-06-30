@@ -57,8 +57,10 @@ function drawCategoricalLog(logW: Real[], rng: RandomNumberGenerator): number {
   return logW.length - 1;
 }
 
-/** Captured dynfield field parameters the moves + override read (v1: fixed at term
- *  construction; the param moves that resample these land later). */
+/** Captured dynfield field parameters the moves + override read.  v1: seeded at term
+ *  construction; the field-parameter moves (`dynfield-field-moves.ts`) resample `piClass`,
+ *  `piField`, `rho` (via stick-breaking betas) and `rhoChain` from the `dynfield.*` slots
+ *  ({@link readDynfieldParams}), leaving `S`/`eta` at their construction values. */
 export interface DynfieldParams {
   rho: Real[];           // (L,) field-selector prior
   piField: Real[][][];   // (K_c, L, A)
@@ -66,6 +68,76 @@ export interface DynfieldParams {
   piClass: Real[];       // (K_c,)
   eta?: Real;
   rhoChain?: Real;
+}
+
+/** The field params the latent-field LIKELIHOOD reads (the `piClass`-free subset — the per-column
+ *  site-class is conditioned on, not part of the ELBO).  Mirrors `LatentFieldParams`. */
+export function latentFieldParamsOf(p: DynfieldParams): { rho: Real[]; piField: Real[][][]; S: Real[][]; eta?: Real; rhoChain?: Real } {
+  return { rho: p.rho, piField: p.piField, S: p.S, eta: p.eta, rhoChain: p.rhoChain };
+}
+
+// ── Field-parameter state slots (owned by `columnDynfieldPrior`; threaded to the scorer so the
+//    field-parameter moves move the likelihood).  All `RealArray`; flattened arrays carry their
+//    shape implicitly (K_c = |piClass|, L = |rhoBetas|+1, A = √|S|). ──────────────────────────
+export const DYNFIELD_PICLASS_SLOT = 'dynfield.piClass';     // (K_c,) site-class probabilities
+export const DYNFIELD_PIFIELD_SLOT = 'dynfield.piField';     // (K_c·L·A,) flattened π^{c,θ}
+export const DYNFIELD_RHOBETAS_SLOT = 'dynfield.rhoBetas';   // (L−1,) stick-breaking betas → ρ
+export const DYNFIELD_RHOCHAIN_SLOT = 'dynfield.rhoChain';   // [ρ_chain]
+export const DYNFIELD_S_SLOT = 'dynfield.S';                 // (A·A,) flattened exchangeabilities
+export const DYNFIELD_ETA_SLOT = 'dynfield.eta';             // [η]
+
+/** Invert {@link stickBreakingToRho}: ρ (length L, Σ=1) → the L−1 sticks β.  `β_i = ρ_i / remaining`,
+ *  `remaining −= ρ_i`.  Clamps each β into (0,1) to stay in the open simplex interior. */
+export function rhoToStickBreaking(rho: Real[]): Real[] {
+  const L = rho.length;
+  const betas = new Array<Real>(L - 1).fill(0);
+  let remaining = 1;
+  for (let i = 0; i < L - 1; i++) {
+    const b = remaining > 1e-300 ? rho[i] / remaining : 0.5;
+    betas[i] = Math.min(1 - 1e-12, Math.max(1e-12, b));
+    remaining -= rho[i];
+  }
+  return betas;
+}
+
+/** Seed the field-parameter slots from a {@link DynfieldParams} (used by `sampleInitial`). */
+export function writeDynfieldParamSlots(p: DynfieldParams): Map<string, StateSlot> {
+  const Kc = p.piClass.length, L = p.rho.length, A = p.S.length;
+  const piFieldFlat: number[] = [];
+  for (let c = 0; c < Kc; c++) for (let th = 0; th < L; th++) for (let a = 0; a < A; a++) piFieldFlat.push(p.piField[c][th][a]);
+  const Sflat: number[] = [];
+  for (let i = 0; i < A; i++) for (let j = 0; j < A; j++) Sflat.push(p.S[i][j]);
+  const m = new Map<string, StateSlot>();
+  m.set(DYNFIELD_PICLASS_SLOT, { kind: 'RealArray', value: [...p.piClass] });
+  m.set(DYNFIELD_PIFIELD_SLOT, { kind: 'RealArray', value: piFieldFlat });
+  m.set(DYNFIELD_RHOBETAS_SLOT, { kind: 'RealArray', value: rhoToStickBreaking(p.rho) });
+  m.set(DYNFIELD_RHOCHAIN_SLOT, { kind: 'RealArray', value: [p.rhoChain ?? 1] });
+  m.set(DYNFIELD_S_SLOT, { kind: 'RealArray', value: Sflat });
+  m.set(DYNFIELD_ETA_SLOT, { kind: 'RealArray', value: [p.eta ?? 1] });
+  return m;
+}
+
+/** Reconstruct the {@link DynfieldParams} from the `dynfield.*` slots, or `undefined` if they are
+ *  absent (a non-dynfield / pre-slotting state — the scorer then uses its construction params).
+ *  Self-contained: the array shapes are recovered from the slot lengths. */
+export function readDynfieldParams(extra: Map<string, StateSlot>): DynfieldParams | undefined {
+  const pc = extra.get(DYNFIELD_PICLASS_SLOT)?.value as number[] | undefined;
+  if (pc === undefined) return undefined;
+  const piClass = [...pc];
+  const Kc = piClass.length;
+  const betas = (extra.get(DYNFIELD_RHOBETAS_SLOT)!.value as number[]);
+  const rho = stickBreakingToRho(betas);
+  const L = rho.length;
+  const Sflat = extra.get(DYNFIELD_S_SLOT)!.value as number[];
+  const A = Math.round(Math.sqrt(Sflat.length));
+  const S: Real[][] = Array.from({ length: A }, (_u, i) => Sflat.slice(i * A, i * A + A));
+  const pfFlat = extra.get(DYNFIELD_PIFIELD_SLOT)!.value as number[];
+  const piField: Real[][][] = [];
+  let idx = 0;
+  for (let c = 0; c < Kc; c++) { piField.push([]); for (let th = 0; th < L; th++) { piField[c].push(pfFlat.slice(idx, idx + A)); idx += A; } }
+  const rhoChain = (extra.get(DYNFIELD_RHOCHAIN_SLOT)!.value as number[])[0];
+  const eta = (extra.get(DYNFIELD_ETA_SLOT)!.value as number[])[0];
+  return { rho, piField, S, piClass, eta, rhoChain };
 }
 
 /**
@@ -118,7 +190,7 @@ export interface SiteClassGibbsConfig {
  * column's site-class from its exact full conditional ({@link resampleSiteClass}).
  * Reads the partition (`column.partition`) to find each column's block; mutates a
  * working copy of `column.siteClass`. */
-export function siteClassGibbsOperator(getParams: () => DynfieldParams, cfg: SiteClassGibbsConfig = {}): Operator {
+export function siteClassGibbsOperator(getParams: (extra: Map<string, StateSlot>) => DynfieldParams, cfg: SiteClassGibbsConfig = {}): Operator {
   const subsample = cfg.subsampleFraction ?? 1.0;
   return {
     name: 'dynfield.siteClassGibbs',
@@ -128,7 +200,7 @@ export function siteClassGibbsOperator(getParams: () => DynfieldParams, cfg: Sit
     weight: cfg.weight ?? 1,
     propose: (state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } => {
       const ctx: ClusterContext = buildClusterContext(state.history);
-      const params = getParams();
+      const params = getParams(state.extra);
       const partition = (state.extra.get('column.partition')?.value as Map<string, string> | undefined) ?? new Map<string, string>();
       const siteClass = readSiteClass(state.extra);
       const root = ctx.root;

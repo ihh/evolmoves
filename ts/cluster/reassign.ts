@@ -71,6 +71,7 @@ import { ClusterContext, buildClusterContext, pairClusterId, partnerOf, slotToPo
          clusterFactorDecomposition } from './cluster-likelihood';
 import { sampleCRPCap2Conditional, sampleCRPConditional, crpLogDensity } from './cap2-crp';
 import { CovariationModel, BlockScorer } from './covariation-model';
+import { readDynfieldParams, latentFieldParamsOf } from './dynfield-moves';
 
 /** The flagged-for-reassignment coord-hashes are stored as a `StringMap`
  *  set-as-map (each hash → itself); reuse the StringMap codec (no new codec). */
@@ -249,7 +250,14 @@ export function reassignColumnsOperator(base: TKF92Params, pairCache: PairLikeli
       // cap-2 Potts ignores it.  Read it so the reseat scores blocks under the current classes.
       const scSlot = state.extra.get('column.siteClass')?.value as Map<string, string> | undefined;
       const siteClass = scSlot ? new Map([...scSlot].map(([h, c]) => [h, parseInt(c, 10)] as [string, number])) : undefined;
-      const scorer = model.prepare(state.history, ctx, { sub, H, pairCache, swept: sweepCols, siteClass });
+      // Latent-field model: thread the LIVE field params (the term's `dynfield.*` slots) so the
+      // reseat Gibbs scores under the SAME likelihood the target's override uses — once the
+      // field-parameter moves have resampled them away from construction, a stale fallback would
+      // make this Gibbs sweep target the wrong conditional (DB violation).  Absent ⇒ undefined
+      // (cap-2 Potts ignores it; the latent-field scorer then uses its construction params).
+      const dynParams = readDynfieldParams(state.extra);
+      const fieldParams = dynParams ? latentFieldParamsOf(dynParams) : undefined;
+      const scorer = model.prepare(state.history, ctx, { sub, H, pairCache, swept: sweepCols, siteClass, fieldParams });
       for (const colI of sweepCols) {
         // LF-5: n-ary reseat capped at the model's max block size (cap-2 Potts ⇒ 2 ⇒ bit-identical;
         // latent-field ⇒ allows blocks of size > 2).

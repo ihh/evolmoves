@@ -13,12 +13,15 @@
  *   - `column.partition`  (StringMap): coord-key → n-ary block cluster-id.
  *   - `column.siteClass`  (StringMap): coord-key → site-class index (default 0).
  *   - `cluster.alphaZ`    (RealArray): CRP concentration α_z.
+ *   - `dynfield.piClass / .piField / .rhoBetas / .rhoChain / .S / .eta` (RealArray): the
+ *     latent-field PARAMETERS, seeded from the construction `params` at `sampleInitial` and
+ *     resampled by the (opt-in) field-parameter moves (`dynfield-field-moves.ts`).
  *
- * v1 scope: the field PARAMETERS (ρ, π_field, S, π_class, ρ_chain) are captured at
- * construction (fixed during sampling); the partition, site-classes, and field
- * TRAJECTORY (the last marginalised by the ELBO) are sampled.  The field-parameter
- * moves (Dirichlet/TSB-Beta on π_field/ρ, ρ_chain MH) land next (benchmark-then-LaTeX),
- * as does column-changing-move support (the repair's site-class threading).
+ * Sampled: the partition, the per-column site-classes, the field TRAJECTORY (marginalised by the
+ * ELBO), and — when their weights are non-zero — the field parameters `piClass` (conjugate
+ * Dirichlet-Gibbs), `piField` / `rho` (MH), and `rhoChain` (MH).  The field-parameter moves are
+ * OPT-IN (weights default 0; benchmark-then-LaTeX).  Still v1: column-changing-move support (the
+ * born-only repair's site-class threading) — the term is fixed-alignment for now.
  */
 import { Real, RandomNumberGenerator } from './../mathutil';
 import { TKF92Params } from '../tkf';
@@ -29,7 +32,10 @@ import { reassignColumnsOperator, reassignBookkeeping } from './reassign';
 import { makeLatentFieldModel } from './covariation-model';
 import { alphaZSliceOperator } from './cluster-moves';
 import { BoundedPairLikelihoodCache } from './pair-marginal';
-import { siteClassGibbsOperator, readSiteClass, SITE_CLASS_SLOT, DynfieldParams } from './dynfield-moves';
+import { siteClassGibbsOperator, readSiteClass, SITE_CLASS_SLOT, DynfieldParams,
+         readDynfieldParams, writeDynfieldParamSlots, latentFieldParamsOf } from './dynfield-moves';
+import { piClassGibbsOperator, RhoChainSlideOperator, RhoBetaSlideOperator, PiFieldSlideOperator,
+         dynfieldFieldParamLogPrior, DynfieldFieldPriors } from './dynfield-field-moves';
 
 /** Options for {@link columnDynfieldPrior}. */
 export interface ColumnDynfieldOpts {
@@ -47,6 +53,18 @@ export interface ColumnDynfieldOpts {
   /** Site-class Gibbs subsample fraction (default 0.01) + weight (default 1). */
   siteClassSubsample?: Real;
   siteClassWeight?: Real;
+  /** Field-PARAMETER move weights (all default 0 — opt-in; benchmark-then-LaTeX, ship dark until
+   *  the field-parameter-move amendment is approved).  See `dynfield-field-moves.ts`. */
+  piClassWeight?: Real;       // conjugate Dirichlet-Gibbs on piClass
+  piFieldWeight?: Real;       // MH (per-row Dirichlet) on piField
+  rhoWeight?: Real;           // MH (logit RW) on the stick-breaking betas (→ rho)
+  rhoChainWeight?: Real;      // MH (log-scale RW) on rhoChain
+  /** Initial MH step sizes for the field-parameter moves. */
+  rhoChainSigma?: Real;       // default 0.3
+  rhoBetaSigma?: Real;        // default 0.3
+  piFieldKappa?: Real;        // Dirichlet-proposal concentration, default 200
+  /** Prior hyperparameters for the field parameters (folded into `logProb`). */
+  fieldPriors?: DynfieldFieldPriors;
 }
 
 /**
@@ -66,7 +84,10 @@ export function columnDynfieldPrior(base: TKF92Params, params: DynfieldParams, o
   // Required by reassignColumnsOperator/repair; the latent-field scorer does not use it
   // (no per-class-pair pPmarg cache), so a small bound is fine.
   const pairCache = new BoundedPairLikelihoodCache(1);
-  const getParams = (): DynfieldParams => params;
+  // Live params: read the field-parameter slots (seeded from `params` at `sampleInitial`); fall
+  // back to the construction `params` when they are absent (a partial / hand-built state).
+  const getParams = (extra: Map<string, StateSlot>): DynfieldParams => readDynfieldParams(extra) ?? params;
+  const fieldPriors = opts.fieldPriors;
 
   const readPartition = (extra: Map<string, StateSlot>): Map<string, string> =>
     (extra.get('column.partition')?.value as Map<string, string> | undefined) ?? new Map();
@@ -74,26 +95,32 @@ export function columnDynfieldPrior(base: TKF92Params, params: DynfieldParams, o
     (extra.get('cluster.alphaZ')?.value as number[] | undefined)?.[0] ?? alphaZ0;
 
   // 'substitution-felsenstein' override: Σ_singletons p_smarg + Σ_blocks block ℓ, CONDITIONED on the
-  // sampled site-classes; H is unused by the latent-field model.
+  // sampled site-classes + the LIVE field params; H is unused by the latent-field model.
   const overrides = new Map<string, LikelihoodFactorOverride>([
     ['substitution-felsenstein', async (history, _params, extra) => {
       const ctx = buildClusterContext(history);
-      return clusterAwareSubstitutionLogL(history, readPartition(extra), model, base.sub, [], ctx, undefined, readSiteClass(extra));
+      const fieldParams = latentFieldParamsOf(getParams(extra));
+      return clusterAwareSubstitutionLogL(history, readPartition(extra), model, base.sub, [], ctx, undefined, readSiteClass(extra), fieldParams);
     }],
   ]);
 
-  // logProb: the n-ary CRP partition prior + the iid site-class prior Σ_s log π_class(c_s).
+  // logProb: the n-ary CRP partition prior + the iid site-class prior Σ_s log π_class(c_s) (under the
+  // LIVE piClass) + the field-parameter prior (so the field-parameter moves' Δprior sees it).
   const crpDensity = (state: ChainState): Real => {
     const ctx = buildClusterContext(state.history);
     return crpLogDensity(blockSizesFromSlot(readPartition(state.extra), ctx), readAlphaZ(state.extra));
   };
   const siteClassPrior = (state: ChainState): Real => {
     const sc = readSiteClass(state.extra);
+    const piClass = getParams(state.extra).piClass;
     const ctx = buildClusterContext(state.history);
     let lp = 0;
-    for (const col of ctx.msa) { const c = sc.get(ctx.colHash.get(col)!) ?? 0; lp += Math.log(params.piClass[c]); }
+    for (const col of ctx.msa) { const c = sc.get(ctx.colHash.get(col)!) ?? 0; lp += Math.log(piClass[c]); }
     return lp;
   };
+
+  const logProbAll = (state: ChainState): Real =>
+    crpDensity(state) + siteClassPrior(state) + dynfieldFieldParamLogPrior(state.extra, fieldPriors);
 
   return {
     name: 'columnDynfieldPrior',
@@ -101,23 +128,34 @@ export function columnDynfieldPrior(base: TKF92Params, params: DynfieldParams, o
       { slotName: 'column.partition', kind: 'StringMap' },
       { slotName: SITE_CLASS_SLOT, kind: 'StringMap' },
       { slotName: 'cluster.alphaZ', kind: 'RealArray' },
+      { slotName: 'dynfield.piClass', kind: 'RealArray' },
+      { slotName: 'dynfield.piField', kind: 'RealArray' },
+      { slotName: 'dynfield.rhoBetas', kind: 'RealArray' },
+      { slotName: 'dynfield.rhoChain', kind: 'RealArray' },
+      { slotName: 'dynfield.S', kind: 'RealArray' },
+      { slotName: 'dynfield.eta', kind: 'RealArray' },
     ],
     requiredConstraints: {},
-    logProb: (state: ChainState): Real => crpDensity(state) + siteClassPrior(state),
-    logProbDecomposed: (state: ChainState) => new Map<string, Real>([['default', crpDensity(state) + siteClassPrior(state)]]),
+    logProb: logProbAll,
+    logProbDecomposed: (state: ChainState) => new Map<string, Real>([['default', logProbAll(state)]]),
     operators: [
       reassignColumnsOperator(base, pairCache, model, { subsampleFraction: opts.reassignSubsample, weight: opts.reassignWeight }),
       siteClassGibbsOperator(getParams, { subsampleFraction: opts.siteClassSubsample ?? 0.01, weight: opts.siteClassWeight }),
       alphaZSliceOperator(alphaZShape, alphaZRate, opts.alphaZSliceWidth ?? 1, alphaZWeight),
+      // Field-parameter moves — OPT-IN (weights default 0; benchmark-then-LaTeX).
+      piClassGibbsOperator({ weight: opts.piClassWeight ?? 0, priors: fieldPriors }),
+      new PiFieldSlideOperator(opts.piFieldKappa ?? 200, opts.piFieldWeight ?? 0),
+      new RhoBetaSlideOperator(opts.rhoBetaSigma ?? 0.3, opts.rhoWeight ?? 0),
+      new RhoChainSlideOperator(opts.rhoChainSigma ?? 0.3, opts.rhoChainWeight ?? 0),
     ],
     // v1 = fixed alignment: a history change is a key-preserving relabel (logHR 0).  Column-changing
     // (alignment) moves + the n-ary born-only repair's site-class threading land next.
     onHistoryProposed: (oldState, proposedHistory) => reassignBookkeeping(oldState, proposedHistory),
     realignDecoupledFactors: ['substitution-felsenstein'],
     sampleInitial: (_rng: RandomNumberGenerator): Map<string, StateSlot> => {
-      const m = new Map<string, StateSlot>();
-      m.set('column.partition', { kind: 'StringMap', value: new Map<string, string>() });   // all singletons
-      m.set(SITE_CLASS_SLOT, { kind: 'StringMap', value: new Map<string, string>() });       // all class 0
+      const m = writeDynfieldParamSlots(params);                                              // dynfield.* field params
+      m.set('column.partition', { kind: 'StringMap', value: new Map<string, string>() });     // all singletons
+      m.set(SITE_CLASS_SLOT, { kind: 'StringMap', value: new Map<string, string>() });        // all class 0
       m.set('cluster.alphaZ', { kind: 'RealArray', value: [alphaZ0] });
       return m;
     },
