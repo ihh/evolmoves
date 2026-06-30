@@ -6676,6 +6676,7 @@ typically restores mixing.
 \providecommand{\fieldjointpost}{J'}
 \providecommand{\clusize}{m}
 \providecommand{\occset}{\mathcal{O}}
+\providecommand{\piclass}{\pi^{\mathrm{cls}}}
 
 The cap-2 pair CTMC of \secref{tkfdp-pair-ctmc} couples exactly two
 columns through a single shared Potts matrix $\pottsmat$, and its
@@ -7082,6 +7083,26 @@ pooled.  The block-level scratch (per-block field assignment and the
 field trajectory) is integrated out by the Hierarchical Felsenstein
 recursion and is never stored.
 
+\paragraph{Sampling in the MCMC kernel.}
+The conjugate coordinate-ascent updates above are those of the
+full-corpus trainer, which imputes the per-block field trajectory and
+per-column class assignments.  The MCMC kernel instead integrates out the
+field trajectory (by the block Felsenstein recursion) and \emph{samples}
+the per-column site-classes $\siteclass_s$, so the global field
+parameters are resampled by Metropolis--Hastings against the marginal
+block likelihood and the priors above: $\fieldrate$ by a log-scale random
+walk, each stationary row $\pifield{\siteclass}{\fieldsym}$ by a
+Dirichlet-proposal move, and the stick-breaking field weights by a logit
+random walk.  The site-class mixing weights $\piclass = (\piclass_1,
+\ldots, \piclass_{\nclasses})$ --- the prior on each $\siteclass_s$, with
+$\siteclass_s \mid \piclass \sim \mathrm{Categorical}(\piclass)$ --- carry
+a $\mathrm{Dirichlet}(\boldsymbol{\alpha}^{\mathrm{cls}})$ prior and have
+the conjugate full conditional
+$\mathrm{Dirichlet}(\boldsymbol{\alpha}^{\mathrm{cls}} + \mathbf{n})$,
+$n_c = \#\{s : \siteclass_s = c\}$ (the block likelihood is conditioned on
+the site-classes and is therefore independent of $\piclass$), drawn by
+Gibbs.
+
 \paragraph{Composition with the joint target and tempering.}
 The dynamic field plugs into the joint target
 \eqref{eq:tkfdp-joint-target} as the per-block substitution-likelihood
@@ -7386,6 +7407,87 @@ $\kappamain\sim\mathrm{Beta}(2,2)$.  (The Gamma exchangeability prior is the nat
 conjugate for the RAW per-domain $\submat^{(d)}$; the GTR $\rho\sim\mathrm{Dirichlet}(\mathbf{1})$
 of \secref{paramprior} differs because GTR normalises $\submat$ to unit rate,
 absorbing the exchangeability scale, whereas MixDom does not.)
+
+
+\section{Discrete-trait phylogeography}
+\seclabel{trait-ctmc}
+
+\providecommand{\traitgen}{\Lambda}
+\providecommand{\traitfreq}{\phi}
+\providecommand{\traitrate}{r_{\mathrm{tr}}}
+\providecommand{\ntrait}{D}
+
+This is a target-likelihood plugin (like the cap-2 TKF-DP of
+\secref{tkfdp} and the MixFrag model of \secref{mixfrag}) that adds a
+discrete \emph{trait} evolving along the fixed phylogeny --- the Bayesian
+discrete phylogeographic model of \cite{Lemey2009phylogeography}.  Each
+leaf $\ell$ carries an observed trait $t_\ell$ from a finite set of
+$\ntrait$ states (a geographic location, a host species, \ldots), supplied
+as per-leaf annotation data; the trait evolves as a continuous-time Markov
+chain on the same tree and branch lengths the sequence likelihood uses,
+and the ancestral trait states are \emph{marginalised} at evaluation time
+(the trait factor is one extra column of Felsenstein pruning, never a
+sampled latent).
+
+\paragraph{Trait CTMC.}
+The trait generator is the reversible rate matrix
+\[
+  \traitgen_{ij} = S_{ij}\, \traitfreq_j \quad (i \neq j), \qquad
+  \traitgen_{ii} = -\sum_{j \neq i} \traitgen_{ij},
+\]
+with symmetric exchangeabilities $S = S^\top$ (a
+length-$\binom{\ntrait}{2}$ simplex) and trait-state frequencies
+$\traitfreq$ (a length-$\ntrait$ simplex, the CTMC stationary
+distribution, $\traitfreq^\top \traitgen = 0$).  As for the parametric
+substitution matrices of \secref{paramprior}, $\traitgen$ is normalised to
+unit expected rate, $\sum_i \traitfreq_i (-\traitgen_{ii}) = 1$, so the
+absolute rate of trait change lives in a single scalar clock $\traitrate >
+0$ that multiplies every branch length: the transition matrix on a branch
+of length $b_e$ is $\exp(\traitrate\, b_e\, \traitgen)$.
+
+\paragraph{Likelihood.}
+Writing the observed leaf traits as a single alignment column $\tau$ with
+$\tau_\ell = t_\ell$ at every leaf and the internal nodes latent, the
+trait factor is Felsenstein's pruning recursion (\secref{felsenstein}) for
+that one column under $\traitgen$ and the clock-scaled branch lengths,
+\[
+  \log P\big(\{t_\ell\} \mid \tree, \traitgen, \traitrate\big) =
+  \log \sum_{x} \traitfreq_x\, F_{\rootnode}(x),
+\]
+where $F_{\rootnode}$ is the root inside-profile of the trait column;
+ancestral states are summed out by the recursion, and because $\traitgen$
+is reversible the value is independent of the root.
+
+\paragraph{Parameters, priors, and moves.}
+The trait factor owns $(S, \traitfreq, \traitrate)$, with priors $S \sim
+\mathrm{Dirichlet}(\mathbf{1})$, $\traitfreq \sim
+\mathrm{Dirichlet}(\mathbf{1})$, and $\traitrate \sim \mathrm{Gamma}(a,
+b)$.  The kernel resamples $S$ and $\traitfreq$ by Dirichlet-proposal
+Metropolis--Hastings on their simplices and $\traitrate$ by a log-scale
+random walk; a topology or branch-length move on the shared tree moves the
+trait factor too, and is accepted against the combined target.
+
+\paragraph{Sparse migration selection (BSSVS).}
+Optionally the exchangeabilities carry binary indicators $\delta_{ij} \in
+\{0, 1\}$, so the effective rate is $\delta_{ij}\, S_{ij}\, \traitfreq_j$
+and $\traitgen(\delta)$ uses only the \emph{on} routes
+\cite{Lemey2009phylogeography}.  A truncated-Poisson prior on $\sum_{i <
+j} \delta_{ij}$ (default mean $\ntrait - 1$, the minimal connected count,
+its support restricted to indicator sets that keep $\traitgen$
+irreducible) favours a sparse migration graph; the indicators are
+resampled by single-bit-flip Metropolis--Hastings against the trait
+likelihood and the sparsity prior.  The posterior $\Pr(\delta_{ij} = 1
+\mid \mathrm{data})$ then gives a Bayes-factor test for each migration
+route.
+
+\paragraph{Composition and ancestral reconstruction.}
+The trait factor is additive: it contributes $\log P(\{t_\ell\} \mid
+\tree, \traitgen, \traitrate)$ to the joint target alongside the sequence
+likelihood and the other priors, sharing the tree and branch lengths but
+no other state.  Ancestral trait states, when wanted for reporting, are
+drawn post hoc by the standard downward stochastic traceback (Felsenstein
+pruning followed by a root-to-leaf sampling pass), an exact draw from the
+joint ancestral posterior under the sampled $(\traitgen, \traitrate)$.
 
 
 \section{Hierarchical linkage across sequence families}
