@@ -91,10 +91,11 @@ const TKFDP_PARAM_SLOTS = new Set<string>([TKFDP_POTTS_SLOT]);
 const TKFDP_LATENT_SLOTS = new Set<string>([TKFDP_PARTITION_SLOT, TKFDP_ALPHAZ_SLOT]);
 /** TKF-DP operator names that act on the PER-FAMILY latent slots (the partition
  *  reassign sweep + the α_z slice).  The Potts slide (`cluster.pottsSlide`) is the
- *  global param op.  MixDom's latent op (`resampleOrdering`) is routed by
- *  effectClass, but TKF-DP's α_z slice declares effectClass:'param', so its name
- *  is listed explicitly here. */
-const TKFDP_LATENT_OP_NAMES = new Set<string>(['reassign', 'cluster.alphaZSlice']);
+ *  global param op.  The reassign (`cluster.reassignColumns`, effectClass
+ *  'partition') is already routed by effectClass; the α_z slice declares
+ *  effectClass:'param' yet writes the per-family `cluster.alphaZ`, so its name is
+ *  listed explicitly here.  (The reassign name is kept for documentation/robustness.) */
+const TKFDP_LATENT_OP_NAMES = new Set<string>(['cluster.reassignColumns', 'cluster.alphaZSlice']);
 
 /** Result of preparing the override-plugin terms for the multi-family runner. */
 export interface OverrideSharingResult {
