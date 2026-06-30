@@ -19,7 +19,7 @@ import { MSAColumn } from '../msa';
 import { Node } from '../tree';
 import { ChainState, StateSlot, Operator, EffectClass } from '../priors';
 import { ClusterContext, buildClusterContext, blockMembersOf } from './cluster-likelihood';
-import { dynfieldHistoryBlockLogLikMM } from './dynfield-emission';
+import { dynfieldHistoryBlockLogLikMMWired as dynfieldHistoryBlockLogLikMM } from './dynfield-kernel';
 
 /** The per-column site-class assignment: a `StringMap` slot (coord-key → class index
  *  as a decimal string).  A column absent from the slot defaults to class 0. */

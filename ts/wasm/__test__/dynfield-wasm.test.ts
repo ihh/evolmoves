@@ -119,4 +119,24 @@ maybe('dynfield MM field-pruning: TS ≡ WASM (f64 parity)', () => {
         expect(Number.isFinite(wasm as number)).toBe(true);
         expect(Math.abs((wasm as number) - tsKer)).toBeLessThan(1e-9);
     });
+
+    test('single-node (ZERO-edge) prune: a column present at exactly one node — WASM == TS (not NaN)', () => {
+        // The `dynfieldHistoryBlockLogLikMM` Steiner prune of a column observed at ONE node only is a
+        // single-node tree (nEdges=0): the kernel takes the `mmMassOne(leafClv)` branch.  beta/pf_row/
+        // branch_p are then legitimately EMPTY.  Regression for the wasm_api shape guard that used to
+        // reject `beta.len()==0` and return NaN (caught by the column-changing DB driver).
+        const rng = mersenneTwisterRNG(424242);
+        const Kc = 2, L = 2, A = 3, m = 1;
+        const piField = mkPiField(Kc, L, A, rng), S = mkS(A, rng), rho = mkRho(L, rng);
+        const classes = [1];
+        const tree: DynfieldTreeNode = { residues: [0] };   // a lone observed leaf, no children
+        const inp = dynfieldTreePrecompute(tree, classes, rho, piField, S, 1, 0.7);
+        expect(inp.nEdges).toBe(0);
+        expect(inp.beta.length).toBe(0);
+        const tsKer = dynfieldMMKernel(inp);
+        const wasm = dynfieldMMKernelWasmOrNull(inp);
+        expect(Number.isFinite(tsKer)).toBe(true);
+        expect(Number.isFinite(wasm as number)).toBe(true);   // was NaN before the guard fix
+        expect(Math.abs((wasm as number) - tsKer)).toBeLessThan(1e-9);
+    });
 });

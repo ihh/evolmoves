@@ -19,7 +19,15 @@
  */
 import { Real } from '../mathutil';
 import * as math from 'mathjs';
-import { DynfieldTreeNode, perClassFieldQ } from './dynfield-emission';
+import {
+    DynfieldTreeNode, perClassFieldQ,
+    dynfieldHistoryToKernelInputs, dynfieldHistoryBlockLogLikMM,
+} from './dynfield-emission';
+import { History } from '../history';
+import { Node } from '../tree';
+import { MSAColumn } from '../msa';
+import { dynfieldMMKernelWasmOrNull } from '../wasm/dynfield-wasm';
+import { recordTier } from '../tier-usage';
 
 /**
  * Flat, host-precomputed inputs for the MM field-pruning kernel.  All multi-dim arrays are
@@ -294,3 +302,73 @@ export function dynfieldTreePrecompute(
         rho: Float64Array.from(rho), piField: piFieldFlat, classes: Int32Array.from(classes),
     };
 }
+
+// ===========================================================================
+// LF-6 (production wiring) — the accelerated `dynfieldHistoryBlockLogLikMM`.
+// Routes the production scorer through the host precompute + the f64 kernel,
+// preferring the Rust/WASM tier (bit-faithful to ~1e-15) with the pure-TS
+// `dynfieldMMKernel` as the reference fallback.  Mirrors the smide-wasm
+// `setForceTsFallback` / `recordTier` pattern.
+//
+// The f64 WASM tier is the DEFAULT acceleration (bit-faithful, so DB-safe as a
+// drop-in for the TS reference).  The WGSL f32 tier is NOT bit-faithful and is
+// therefore NOT routed here — it stays opt-in for batch scoring via the GPU
+// dispatcher.
+// ===========================================================================
+
+let dynfieldForceTsFallback = false;
+/** Force the pure-TS `dynfieldMMKernel` even when WASM is available (parity tests,
+ *  and a runner escape hatch).  Run-scoped like smide-wasm's `setForceTsFallback`. */
+export function setDynfieldForceTsFallback(v: boolean): void { dynfieldForceTsFallback = v; }
+export function getDynfieldForceTsFallback(): boolean { return dynfieldForceTsFallback; }
+
+/** Whether the WASM dynfield path will be used for the next scorer call (WASM
+ *  loadable AND not force-disabled AND not globally disabled). */
+export function dynfieldKernelWasmActive(): boolean {
+    if (dynfieldForceTsFallback) return false;
+    if (typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WASM === '1') return false;
+    return true;   // dynfieldMMKernelWasmOrNull returns null when the artifact is genuinely missing
+}
+
+/**
+ * Accelerated drop-in for {@link dynfieldHistoryBlockLogLikMM}: builds the flat
+ * kernel inputs from the `History` (Steiner-tree / partial-presence prune) and
+ * runs them through the Rust/WASM f64 kernel, falling back to the pure-TS
+ * `dynfieldMMKernel` when WASM is unavailable / force-disabled.  Bit-faithful to
+ * the TS reference (≤1e-9; f64 both tiers), so it is a DB-safe replacement for the
+ * scorer in the production callers (`dynfield-moves`, `covariation-model`).
+ */
+export function dynfieldHistoryBlockLogLikMMWired(
+    history: History, root: Node, cols: MSAColumn[], classes: number[],
+    rho: Real[], piField: Real[][][], S: Real[][], eta: Real = 1, rhoChain: Real = 1,
+): Real {
+    const inp = dynfieldHistoryToKernelInputs(history, root, cols, classes, rho, piField, S, eta, rhoChain);
+    if (inp === null) return 0;                                // empty block ⇒ log 1 (reference parity)
+    let result: Real;
+    if (!dynfieldForceTsFallback && !(typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WASM === '1')) {
+        const w = dynfieldMMKernelWasmOrNull(inp);
+        if (w !== null) { recordTier('dynfield', 'wasm'); result = w; }
+        else { recordTier('dynfield', 'ts'); result = dynfieldMMKernel(inp); }
+    } else { recordTier('dynfield', 'ts'); result = dynfieldMMKernel(inp); }
+    // Opt-in footgun guard: when `EVOLMOVES_DYNFIELD_PARITY_ASSERT=1`, re-score via the pure-TS
+    // reference and throw (with the flat tables) on any divergence.  Off by default (zero cost); it
+    // caught the single-node zero-edge WASM-guard NaN.  Keep it as the permanent kernel-drift tripwire.
+    if (typeof process !== 'undefined' && process.env.EVOLMOVES_DYNFIELD_PARITY_ASSERT === '1') {
+        const ref = dynfieldHistoryBlockLogLikMM(history, root, cols, classes, rho, piField, S, eta, rhoChain);
+        const dev = Math.abs(result - ref);
+        if (!(dev <= 1e-7) || (Number.isFinite(ref) !== Number.isFinite(result))) {
+            // eslint-disable-next-line no-console
+            console.error('[dynfield parity assert] DIVERGE wired=%s ref=%s dev=%s nNodes=%d nEdges=%d m=%d L=%d A=%d root=%d',
+                result, ref, dev, inp.nNodes, inp.nEdges, inp.m, inp.L, inp.A, inp.rootNode);
+            // eslint-disable-next-line no-console
+            console.error('[dynfield parity assert] isLeaf=%j residue=%j childOffsets=%j childCount=%j childIds=%j childEdge=%j',
+                Array.from(inp.isLeaf), Array.from(inp.residue), Array.from(inp.childOffsets), Array.from(inp.childCount), Array.from(inp.childIds), Array.from(inp.childEdge));
+            throw new Error(`dynfield parity assert failed: dev=${dev}`);
+        }
+    }
+    return result;
+}
+
+// Keep the reference reachable from this module for callers that want the exact
+// TS scorer regardless of WASM (e.g. the parity test compares against it).
+export { dynfieldHistoryBlockLogLikMM };
