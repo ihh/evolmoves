@@ -42,6 +42,25 @@ state** (forbid I).  That per-cell state restriction is the new envelope semanti
 proposal adds.  (It is within the existing envelope *framework* — `\statepathenvelope`
 already restricts states per cell — but is a new constructor.)
 
+**(b′) The forbid-I must be in the envelope INDICATOR, not only the Forward recurrence.**
+A natural optimisation is to keep the pin a pure coordinate band `[a,a+1)` and instead
+suppress just the trailing-`D→I` feed into the pin row inside the Forward recurrence
+(cheaper; preserves the band-compact staircase).  But the reverse-density membership guard
+(`\algoref{alignnodesprob}` / `logAlignNodesProb`, mcmc.ts:682-690) rejects a candidate
+path iff a cell is outside the envelope **indicator** `V(x,y,k)`.  If `V` still admits a
+non-D state at the pinned column (`V(a,b,\ins)=1`) and only the Forward suppresses the
+`D→I`, then an un-pinning reverse path (insertion at the pin) passes the guard and is scored
+with its **bare** path density — which is finite, because `D→I` is a finite-probability
+transition — while the forward sampler can never produce it.  Asymmetric support ⇒ detailed
+balance breaks.  Therefore the pin's "no I" must be reflected in `V` itself (so the guard
+rejects un-pinning reverse paths symmetrically).  **Representation that keeps it cheap:**
+carry the band as `(\xbegin,\xend,\matchpin)` where `\matchpin` is a per-row flag (default
+empty); the flag *both* drives `V` to forbid `\ins` at that row *and* is read by every
+band-compact / accelerated Forward so the fast path survives.  The per-cell state check is
+paid only at flagged rows; `\matchpin` empty ⇒ bit-identical to today.  All tiers derive
+the forbid-I from the SAME flag, so the general `visits` path and the band-compact path
+agree by construction (no four-kernel drift).
+
 ---
 
 ## 2. Passage(s) proposed for change
@@ -98,14 +117,15 @@ Quoting the end of the existing "Local envelope" subsubsection it follows:
 > the pinned column after a delete.  Forbidding $\ins$ at the pin cell makes the diagonal
 > $\mat$ entry the only way to consume that $y$-residue, forcing the pinned match.
 >
-> Note $\minimalrealignenvelope$ is **not** a purely coordinate-based envelope (its pin
-> rows restrict the state, not only the $x$-range), so it does not reduce to an
-> $(\xbegin,\xend)$ band; the Forward recursion (`\secref{forward}`) must evaluate its
-> indicator per cell rather than via the coordinate-band staircase.  Every accelerated
-> Forward implementation must therefore use the general per-cell evaluation when pins are
-> present (equivalently: a pinned envelope exposes no coordinate bounds, so the
-> band-compact / GPU paths fall back to the general recursion); otherwise the tiers would
-> disagree on the pinned likelihood.
+> $\minimalrealignenvelope$ is represented as the coordinate band
+> $(\xbegin,\xend)$ augmented with a per-row flag $\matchpin$ (the set of pin rows $R$):
+> the flag drives the indicator above (forbidding $\ins$ at pin rows) AND is read by the
+> band-compact / accelerated Forward recursions so they stay fast.  The per-cell state
+> restriction is therefore confined to the flagged rows; with $R=\emptyset$ the envelope is
+> exactly $\alignmentbandedenvelope$ (or $\fullenvelope$), bit-identical to the unpinned
+> path.  Because the indicator and the band-compact recurrence both derive the forbid-$\ins$
+> from the same $\matchpin$, every Forward tier (general per-cell, band-compact, GPU)
+> agrees on the pinned likelihood by construction.
 
 ### 2b. `\makeenvelope` (`\alglabel{makeenvelope}`, main.tex:2722) — add the pin path
 
@@ -161,21 +181,22 @@ so it is identical in the forward construction and the reverse density.
 
 ## 4. TypeScript / test / downstream impact
 
-- `ts/envelope.ts`: `minimalRealignBand` (already committed, d46d33c) is the
-  `\minimalrealignenvelope` indicator; reconcile naming/signature to the approved spec.
+- `ts/envelope.ts`: `minimalRealignBand` (already committed, d46d33c) has the correct
+  *semantics* (its `visits` forbids I at pin rows ⇒ DB-safe) but the wrong *representation*
+  (opaque `visits`, no `coordBounds` ⇒ drops the fast path for the whole matrix).  **Rework
+  to `(xbegin, xend, matchPin)`:** add an optional `matchPin` field to `AlignmentEnvelope`'s
+  `coordBounds` (or a parallel field); the `visits` indicator and the band-compact
+  recurrence both derive forbid-I from it.
 - `ts/history.ts` `MakeEnvelope`: add the pin-list dispatch branch (2b).  `MakePairGuide`:
   emit the persistent pin subset of `α^(mx)` (2c).
-- **Cross-tier consistency (load-bearing):** a pinned envelope must route through the
-  general per-cell Forward in *every* tier — TS full-matrix (`SmideForwardMatrix`, already
-  uses `visits`), TS linear-space (`LinearSpaceBackedForward` — confirm it honours `visits`
-  when `coordBounds` is absent), WASM (`makeSmideForward` must NOT send a pinned env to the
-  `smide_forward_local_wasm` box kernel or the band-compact `coordBounds` path), WGSL
-  (full-envelope only ⇒ already CPU-fallback for any non-full env).  Mechanism: a pinned
-  env exposes **no** `coordBounds`, and the dispatchers gate the fast paths on
-  `coordBounds`/box presence ⇒ pins suppress the fast path uniformly.  This is the
-  "lower-impact, consistent across every DP implementation" design — the no-pin hot path is
-  untouched; only a pinned realign pays the general-path cost, and only one implementation
-  (the per-cell `visits` recursion) needs to know the pin semantics.
+- **Cross-tier consistency (load-bearing):** every Forward tier must honour `matchPin` —
+  TS full-matrix (`SmideForwardMatrix`, via `visits`), TS linear-space
+  (`LinearSpaceBackedForward`), WASM band-compact (`smide_forward_*`), WGSL.  Each reads the
+  SAME `(xbegin, xend, matchPin)` and forbids the I-state at flagged rows; the flag is empty
+  for every connected band, so the no-pin hot path is bit-identical and only a pinned
+  realign pays (and only at flagged rows).  This is the "lower-impact, consistent across
+  every DP implementation" design — one shared representation, the forbid-I derived once per
+  tier from the flag (no four divergent kernels).
 - `ts/mcmc.ts`: thread the pin list from `pruneGraftAlignForward` (the `envcoords=null`
   seam, mcmc.ts:2339) identically into `SplitAndAlign` and `logSplitAndAlignProbDecomposed`
   (and `logAlignNodesProb`'s membership guard), gated by a `useMinimalEnvelope` flag,
