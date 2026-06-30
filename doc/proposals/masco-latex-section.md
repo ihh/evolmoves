@@ -1,7 +1,9 @@
 # Proposal: LaTeX section for the MASCO / MASCOT structured coalescent (F3.6b)
 
-**Status: awaiting Ian's approval.**  The term is built + validated (`ts/timetree/mascot.ts`,
-`mascot.test.ts`); this is the proposed `main.tex` section to match it.  Mirrors the Lemey
+**Status: APPROVED + APPLIED 2026-06-30** (Ian).  Added to `main.tex` as `\secref{masco}`
+(`\section{Structured coalescent (MASCO / MASCOT)}`) after `\secref{trait-ctmc}`, before
+`\secref{linkage}`; builds clean (140pp, `\eqref{eq:coalescentdensity}` resolves).  The
+term is built + validated (`ts/timetree/mascot.ts`, `mascot.test.ts`); this section matches it.  Mirrors the Lemey
 `\secref{trait-ctmc}` style.  Bib entry `MullerEtAl2017masco` already added (commit `d20988f`).
 Proposed placement: a new `\section` after `\secref{trait-ctmc}` (Discrete-trait phylogeography),
 before `\secref{linkage}`.
