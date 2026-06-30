@@ -8,7 +8,7 @@
 import * as math from 'mathjs';
 import {
   traitCTMCTerm, buildTraitRateMatrix, traitLogLikelihood, traitColumnAndResidues, sampleAncestralTrait,
-  TRAIT_EXCH_SLOT, TRAIT_FREQ_SLOT, TRAIT_RATE_SLOT,
+  bssvsLogPrior, TRAIT_EXCH_SLOT, TRAIT_FREQ_SLOT, TRAIT_RATE_SLOT, TRAIT_IND_SLOT,
 } from '../phylogeo/trait-ctmc';
 import { parseTreeAndMSA } from '../history';
 import { History } from '../history';
@@ -157,5 +157,53 @@ describe('Lemey trait CTMC', () => {
     }
     let maxDev = 0; for (let r = 0; r < D; r++) maxDev = Math.max(maxDev, Math.abs(count[r] / N - exact[r]));
     expect(maxDev).toBeLessThan(0.01);
+  });
+
+  // ── BSSVS (sparse migration selection) ──
+  test('(6) BSSVS: indicator masking zeroes a route + keeps reversibility/unit-rate; prior gates connectivity', () => {
+    // Edge order (i<j lex) for D=3 is [(0,1),(0,2),(1,2)].  δ=[0,1,1] drops the (s0,s1) route:
+    // Λ[0][1]=Λ[1][0]=0, still connected (s0-s2-s1).
+    const Q = buildTraitRateMatrix(STATES, exch, freq, [0, 1, 1]).getMatrix().toArray() as number[][];
+    expect(Q[0][1]).toBe(0); expect(Q[1][0]).toBe(0);
+    expect(Q[0][2]).toBeGreaterThan(0); expect(Q[1][2]).toBeGreaterThan(0);
+    let rate = 0; for (let i = 0; i < D; i++) rate += freq[i] * (-Q[i][i]);
+    expect(Math.abs(rate - 1)).toBeLessThan(1e-9);                 // on-rates carry the full unit budget
+    for (let i = 0; i < D; i++) for (let j = 0; j < D; j++) if (i !== j) expect(Math.abs(freq[i] * Q[i][j] - freq[j] * Q[j][i])).toBeLessThan(1e-9);
+    // prior: connected finite, disconnected −∞.
+    expect(Number.isFinite(bssvsLogPrior([1, 1, 1], D, 2))).toBe(true);   // all routes
+    expect(Number.isFinite(bssvsLogPrior([0, 1, 1], D, 2))).toBe(true);   // s0-s2-s1 path, connected
+    expect(bssvsLogPrior([1, 0, 0], D, 2)).toBe(-Infinity);              // only (s0,s1) ⇒ s2 isolated
+    expect(bssvsLogPrior([0, 0, 0], D, 2)).toBe(-Infinity);
+  });
+
+  test('(7) BSSVS bit-flip leaves the analytic indicator prior invariant (DB)', () => {
+    // D=3 ⇒ 3 exch edges; connected configs are K=3 (all) + K=2 (3 paths) = 4.  Drive the bit-flip
+    // against the analytic bssvsLogPrior and check the chain visits each ∝ exp(prior).
+    const term = traitCTMCTerm({ states: STATES, bssvs: true, bssvsPoissonMean: 2 });
+    const flip = term.operators!.find((o) => o.name === 'trait.indicatorFlip')!;
+    const mu = 2;
+    const target = (e: Map<string, StateSlot>) => bssvsLogPrior(e.get(TRAIT_IND_SLOT)!.value as number[], D, mu);
+    const { history } = fixture();
+    const h2: History = { ...history, leafAnnotations: new Map([['phylogeography.deme', new Map([[history.nodeName!.nameToNode.get('A')!, 's0']]) as Map<Node, unknown>]]) };
+    let extra = term.sampleInitial!(seededRNG(4), { history: h2, extra: new Map() });   // all-on [1,1,1]
+    let cur = target(extra);
+    const rng = seededRNG(909);
+    const N = 120000, burn = 20000;
+    const count = new Map<string, number>();
+    for (let i = 0; i < N; i++) {
+      const { proposed, logHR } = flip.propose({ history: h2, extra }, rng);
+      const nt = target(proposed.extra);
+      if (Math.log(rng()) < logHR + (nt - cur)) { extra = proposed.extra; cur = nt; }
+      if (i >= burn) { const k = (extra.get(TRAIT_IND_SLOT)!.value as number[]).join(''); count.set(k, (count.get(k) ?? 0) + 1); }
+    }
+    // exact π over the 4 connected configs.
+    const configs = ['111', '110', '101', '011'];
+    const logw = configs.map((c) => bssvsLogPrior(c.split('').map(Number), D, mu));
+    const mx = Math.max(...logw); const ew = logw.map((w) => Math.exp(w - mx)); const Z = ew.reduce((a, b) => a + b, 0);
+    const tot = [...count.values()].reduce((a, b) => a + b, 0);
+    let maxDev = 0;
+    configs.forEach((c, i) => { maxDev = Math.max(maxDev, Math.abs((count.get(c) ?? 0) / tot - ew[i] / Z)); });
+    expect(maxDev).toBeLessThan(0.01);
+    expect([...count.keys()].every((k) => configs.includes(k))).toBe(true);   // never visits a disconnected config
   });
 });
