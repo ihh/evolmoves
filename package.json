@@ -16,7 +16,7 @@
     "test:all": "jest --testPathIgnorePatterns='/node_modules/|/\\.claude/'",
     "evolmoves": "npx tsx ts/cli/evolmoves.ts",
     "doc": "npx typedoc --options typedoc.json",
-    "test:webgpu": "node --import tsx ts/webgpu/scripts/run-smide-parity.ts && node --import tsx ts/webgpu/scripts/run-felsenstein-parity.ts && node --import tsx ts/webgpu/scripts/run-felsenstein-prod-parity.ts && node --import tsx ts/webgpu/scripts/run-prefix-scan-parity.ts && node --import tsx ts/webgpu/scripts/run-smide-async-parity.ts && node --import tsx ts/webgpu/scripts/run-smide-protein-parity.ts && node --import tsx ts/webgpu/scripts/run-fsa-pair-fb-parity.ts && node --import tsx ts/webgpu/scripts/run-fsa-viterbi-parity.ts && node --import tsx ts/webgpu/scripts/run-mcmc-async-smoke.ts",
+    "test:webgpu": "node --import tsx ts/webgpu/scripts/run-smide-parity.ts && node --import tsx ts/webgpu/scripts/run-felsenstein-parity.ts && node --import tsx ts/webgpu/scripts/run-felsenstein-prod-parity.ts && node --import tsx ts/webgpu/scripts/run-prefix-scan-parity.ts && node --import tsx ts/webgpu/scripts/run-smide-async-parity.ts && node --import tsx ts/webgpu/scripts/run-smide-protein-parity.ts && node --import tsx ts/webgpu/scripts/run-fsa-pair-fb-parity.ts && node --import tsx ts/webgpu/scripts/run-fsa-viterbi-parity.ts && node --import tsx ts/webgpu/scripts/run-dynfield-parity.ts && node --import tsx ts/webgpu/scripts/run-mcmc-async-smoke.ts",
     "test:webgpu:browser": "playwright test",
     "test:gpu": "bash scripts/test-gpu.sh",
     "test:replica-parallel": "node --import tsx ts/webgpu/scripts/run-replica-parallel-determinism.ts",
