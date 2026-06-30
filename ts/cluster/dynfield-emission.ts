@@ -175,3 +175,119 @@ export function dynfieldCherryBlockLogLik(
     }
     return Math.log(total);
 }
+
+// ===========================================================================
+// LF-3(b) — exact FULL-TREE field pruning (`\secref{tkfdp-dynfield}`,
+// `eq:dynfield-clv-factor`).  The reference is cherry-only; this is the new
+// general-tree scorer.  A Felsenstein over the AUGMENTED state `(θ, r_1..r_m)`
+// (the SHARED field × the per-column residue), with the per-branch kernel
+//   no-jump (θ_v=θ_u, weight β_full(θ_u)=exp(−ρ_chain·(1−ρ_θu)·t)):
+//        every column evolves under exp(Q^{(c_s,θ_u)}·t)            [factors]
+//   ≥1-jump (weight P_F(θ_u→θ_v) − β_full·δ):
+//        every column re-equilibrates to π^{(c_s,θ_v)}    [rank-1, decoupled]
+// The jump STATUS is shared across the block's columns (one field trajectory),
+// so the joint (θ, r_1..r_m) state is pruned exactly — the strict ∏_s clv_s
+// product holds only for cherries.  Reduces to {@link dynfieldCherryBlockLogLik}
+// on a 2-leaf cherry (the 2×2 jump status = the 4 cases).  Cost L·A^m: practical
+// at the cap; the no-jump tensor-product + ≥1-jump rank-1 keep the per-branch
+// application linear in A^m per column.
+// ===========================================================================
+
+/** A node of the (fully-present) block cherry/tree for the field pruning: a
+ *  list of child subtrees with branch lengths, or — at a leaf — the `m`
+ *  observed residues (one per block column). */
+export interface DynfieldTreeNode {
+    children?: { child: DynfieldTreeNode; t: Real }[];
+    residues?: number[];   // (m,) leaf observation
+}
+
+/** F81-on-DP field transition `P_F(θ→θ'; t) = ρ_θ' + (δ−ρ_θ')·e^{−ρ_chain·t}`
+ *  (`eq:dynfield-transition`). */
+function fieldTransitionRow(rho: Real[], thFrom: number, t: Real, rhoChain: Real): Real[] {
+    const decay = Math.exp(-rhoChain * t);
+    return rho.map((rp, thp) => rp + ((thFrom === thp ? 1 : 0) - rp) * decay);
+}
+
+/** exp(Q^{(c,θ)}·t) for one (class, field) at branch length t. */
+function branchTransition(piField: Real[][][], S: Real[][], c: number, th: number, t: Real, eta: Real): Real[][] {
+    const A = piField[0][0].length;
+    const pi = piField[c][th];
+    const half = t * eta;   // full branch length here (the cherry uses t/2 per half-edge)
+    const Q: Real[][] = Array.from({ length: A }, () => new Array<Real>(A).fill(0));
+    for (let i = 0; i < A; i++) { let rs = 0; for (let j = 0; j < A; j++) if (i !== j) { const q = S[i][j] * pi[j]; Q[i][j] = q; rs += q; } Q[i][i] = -rs; }
+    const scaled = Q.map((row) => row.map((q) => q * half));
+    return math.expm(math.matrix(scaled)).toArray() as number[][];
+}
+
+/**
+ * Exact full-tree block log-likelihood for a fully-present block of `m` columns
+ * on a cherry/tree (the augmented (θ, residue) pruning).  `classes[s]` is column
+ * s's site class; leaf `residues` are length-`m` observation tuples.  Reduces to
+ * {@link dynfieldCherryBlockLogLik} on a 2-leaf cherry. */
+export function dynfieldTreeBlockLogLik(
+    root: DynfieldTreeNode, classes: number[], rho: Real[], piField: Real[][][], S: Real[][],
+    eta: Real = 1, rhoChain: Real = 1,
+): Real {
+    const L = rho.length, A = piField[0][0].length, m = classes.length;
+    const Am = A ** m;
+    const flat = (rt: number[]): number => { let f = 0; for (let s = 0; s < m; s++) f = f * A + rt[s]; return f; };
+    // ∏_s π^{(c_s,θ)}(rt_s), per (θ, rt) — the residue prior / reset distribution.
+    const piTuple = (th: number, rtFlat: number): Real => { let p = 1, f = rtFlat; for (let s = m - 1; s >= 0; s--) { p *= piField[classes[s]][th][f % A]; f = Math.floor(f / A); } return p; };
+
+    // Post-order CLV: clv[θ][rtFlat].
+    function clvOf(node: DynfieldTreeNode): Real[][] {
+        if (node.residues) {
+            const obs = flat(node.residues);
+            return Array.from({ length: L }, () => { const v = new Array<Real>(Am).fill(0); v[obs] = 1; return v; });
+        }
+        // internal: product over children of each branch contribution.
+        const clv: Real[][] = Array.from({ length: L }, () => new Array<Real>(Am).fill(1));
+        for (const { child, t } of node.children!) {
+            const childCLV = clvOf(child);
+            // β_full(θ,t) and the per-(c,θ) branch transitions.
+            const betaFull = rho.map((rp) => Math.exp(-rhoChain * (1 - rp) * t));
+            const P: Real[][][] = []; // P[c-index? no, per (s,θ)] — index by [s][θ]
+            const Ps: Real[][][][] = classes.map((c) => rho.map((_, th) => branchTransition(piField, S, c, th, t, eta)));
+            void P;
+            // marg(childCLV[θ_c]) = Σ_rt π^{(·,θ_c)}(rt)·childCLV[θ_c][rt]  (the ≥1-jump consume).
+            const marg = rho.map((_, thc) => { let s = 0; for (let rt = 0; rt < Am; rt++) s += piTuple(thc, rt) * childCLV[thc][rt]; return s; });
+            for (let thp = 0; thp < L; thp++) {
+                // ≥1-jump scalar: Σ_θc [P_F(θp→θc) − βfull·δ]·marg(θc), independent of rt_p.
+                const pfRow = fieldTransitionRow(rho, thp, t, rhoChain);
+                let jump = 0; for (let thc = 0; thc < L; thc++) jump += (pfRow[thc] - (thc === thp ? betaFull[thp] : 0)) * marg[thc];
+                // no-jump: βfull(θp)·(∏_s P_s(θp) applied to childCLV[θp]) — tensor-product over columns.
+                const nj = applyColumnMatrices(childCLV[thp], Ps.map((perTh) => perTh[thp]), A, m);
+                for (let rt = 0; rt < Am; rt++) clv[thp][rt] *= betaFull[thp] * nj[rt] + jump;
+            }
+        }
+        return clv;
+    }
+
+    const rootCLV = clvOf(root);
+    let total = 0;
+    for (let th = 0; th < L; th++) { let s = 0; for (let rt = 0; rt < Am; rt++) s += piTuple(th, rt) * rootCLV[th][rt]; total += rho[th] * s; }
+    return Math.log(total);
+}
+
+/** Apply per-column A×A matrices to an A^m tensor (flat): out[rt_p] = Σ_rt_c
+ *  ∏_s M_s[rt_p_s][rt_c_s] · v[rt_c] — m sequential single-axis contractions. */
+function applyColumnMatrices(v: Real[], Ms: Real[][][], A: number, m: number): Real[] {
+    const Am = A ** m;
+    let cur = v.slice();
+    for (let s = 0; s < m; s++) {
+        const M = Ms[s];
+        const stride = A ** (m - 1 - s);      // distance between consecutive values of axis s
+        const block = stride * A;             // size of one full axis-s span
+        const out = new Array<Real>(Am).fill(0);
+        for (let base = 0; base < Am; base += block) {
+            for (let off = 0; off < stride; off++) {
+                for (let ip = 0; ip < A; ip++) {
+                    let acc = 0; for (let ic = 0; ic < A; ic++) acc += M[ip][ic] * cur[base + ic * stride + off];
+                    out[base + ip * stride + off] = acc;
+                }
+            }
+        }
+        cur = out;
+    }
+    return cur;
+}
