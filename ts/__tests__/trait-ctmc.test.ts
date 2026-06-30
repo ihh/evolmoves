@@ -18,6 +18,11 @@ import { ChainState, StateSlot, Operator } from '../priors';
 import { seededRNG } from '../rng';
 import { logDirichletDensity } from '../substmodels/gtr';
 import { logGammaPdf } from '../substmodels/block-gibbs';
+import { TKF92Params } from '../tkf';
+import { DenseRateMatrix } from '../submat';
+import { createDummyAlphabetMapping } from '../sequence';
+import { makeTargetLogLikelihood } from '../mcmc';
+import { buildTargetConfig } from '../mcmc-runner';
 
 /** Drive `op` against an ANALYTIC log-target (no Felsenstein): an exact, fast detailed-balance
  *  check of the move's Hastings ratio — a correct MH move leaves ANY target invariant. */
@@ -86,18 +91,24 @@ describe('Lemey trait CTMC', () => {
     expect(ll).toBeCloseTo(Math.log(Z), 8);
   });
 
-  test('(3) the term composes (slots, finite logProb, operators) + likelihood moves with params', () => {
+  test('(3) the term composes (slots, finite logProb, operators) + likelihood moves with params', async () => {
     const { history, A, B, C } = fixture();
     const traits = new Map<Node, string>([[A, 's0'], [B, 's1'], [C, 's2']]);
     const h2: History = { ...history, leafAnnotations: new Map([['phylogeography.deme', traits as Map<Node, unknown>]]) };
     const term = traitCTMCTerm({ states: STATES });
     expect(term.stateSchema!.map((s) => s.slotName).sort()).toEqual([TRAIT_EXCH_SLOT, TRAIT_FREQ_SLOT, TRAIT_RATE_SLOT].sort());
     expect(term.operators!.map((o) => o.name).sort()).toEqual(['trait.exchMove', 'trait.freqMove', 'trait.rateSlide']);
+    // The trait DATA likelihood is the tempered 'trait-ctmc' factor (not logProb, which is priors only).
+    expect(term.likelihoodFactorOverrides!.has('trait-ctmc')).toBe(true);
     const extra = term.sampleInitial!(seededRNG(1), { history: h2, extra: new Map() });
     expect(Number.isFinite(term.logProb({ history: h2, extra }))).toBe(true);
-    // doubling the rate changes the likelihood.
+    // doubling the rate changes the FACTOR likelihood (and the prior); both finite.
+    const factor = term.likelihoodFactorOverrides!.get('trait-ctmc')!;
     const e2 = new Map(extra); e2.set(TRAIT_RATE_SLOT, { kind: 'RealArray', value: [2] });
-    expect(term.logProb({ history: h2, extra })).not.toBeCloseTo(term.logProb({ history: h2, extra: e2 }), 4);
+    const ll1 = await factor(h2, undefined as never, extra);
+    const ll2 = await factor(h2, undefined as never, e2);
+    expect(Number.isFinite(ll1)).toBe(true);
+    expect(ll1).not.toBeCloseTo(ll2, 4);
     // present-set + residue mapping: the column spans the WHOLE tree (5 nodes), only the 3 leaves
     // are OBSERVED (in residues).
     const { col, residues } = traitColumnAndResidues(h2, 'phylogeography.deme', STATES);
@@ -160,6 +171,27 @@ describe('Lemey trait CTMC', () => {
   });
 
   // ── BSSVS (sparse migration selection) ──
+  test('(8) the trait-ctmc factor is CONSUMED + TEMPERED by makeTargetLogLikelihood', async () => {
+    const { history, A: An, B: Bn, C: Cn } = fixture();
+    const traits = new Map<Node, string>([[An, 's0'], [Bn, 's1'], [Cn, 's2']]);
+    const h2: History = { ...history, leafAnnotations: new Map([['phylogeography.deme', traits as Map<Node, unknown>]]) };
+    // base TKF92 over the SEQUENCE alphabet ('01'); the trait factor uses its own Λ over STATES.
+    const sub = new DenseRateMatrix(createDummyAlphabetMapping(ALPH), [0.5, 0.5]);
+    sub.setRate(0, 1, 0.5); sub.setRate(1, 0, 0.5); sub.setNegativeDiagonal();
+    const base: TKF92Params = { sub, indel: { lambda: 0.05, mu: 0.06, r: 0.3 } };
+    const term = traitCTMCTerm({ states: STATES });
+    const { targetConfig } = buildTargetConfig([term], undefined);
+    const extra = term.sampleInitial!(seededRNG(1), { history: h2, extra: new Map() });
+    const tc = { ...targetConfig!, boundExtra: extra };
+    const llCold = await makeTargetLogLikelihood(base, tc)(h2);                              // T_trait = 1
+    const baseHot: TKF92Params = { ...base, temperatures: new Map([['trait', 2]]) };          // hot trait axis ONLY
+    const llHot = await makeTargetLogLikelihood(baseHot, tc)(h2);
+    const traitLL = await term.likelihoodFactorOverrides!.get('trait-ctmc')!(h2, base, extra);
+    // sub/indel are at T=1 in both ⇒ the difference is purely the trait axis: (1/2 − 1)·traitLL.
+    expect(Number.isFinite(traitLL)).toBe(true);
+    expect(llHot - llCold).toBeCloseTo(-0.5 * traitLL, 8);
+  });
+
   test('(6) BSSVS: indicator masking zeroes a route + keeps reversibility/unit-rate; prior gates connectivity', () => {
     // Edge order (i<j lex) for D=3 is [(0,1),(0,2),(1,2)].  δ=[0,1,1] drops the (s0,s1) route:
     // Λ[0][1]=Λ[1][0]=0, still connected (s0-s2-s1).
