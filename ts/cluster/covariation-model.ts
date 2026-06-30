@@ -66,6 +66,12 @@ export interface PrepareScoringOpts {
    *  the anti-/correlation the classes carry).  The per-column classes are themselves a SAMPLED
    *  latent (owned + resampled by a separate site-class plugin); absent ⇒ all columns class 0. */
   siteClass?: Map<string, number>;
+  /** Live latent-field parameters (`rho`, `piField`, `S`, `eta`, `rhoChain`) for the latent-field
+   *  model — read from the term's owned `dynfield.*` slots so the field-parameter moves (Dirichlet
+   *  on π_field, TSB-Beta on ρ, MH on ρ_chain) actually move the likelihood.  Threaded the same way
+   *  as {@link siteClass}.  Absent ⇒ the model falls back to its construction-time params (the
+   *  pre-LF-7 behaviour, and the cap-2 Potts path, which ignores this field entirely). */
+  fieldParams?: LatentFieldParams;
 }
 
 /** A covariation variant = a block likelihood + the max block size its likelihood supports. */
@@ -207,7 +213,6 @@ export interface LatentFieldParams {
 }
 
 export function makeLatentFieldModel(params: LatentFieldParams): CovariationModel {
-  const { rho, piField, S, eta = 1, rhoChain = 1 } = params;
   // NB: there is no `piClass` here — the per-column site-class is a SAMPLED latent conditioned on
   // (PrepareScoringOpts.siteClass), not marginalised; its prior/sampler is a separate plugin.
 
@@ -218,6 +223,11 @@ export function makeLatentFieldModel(params: LatentFieldParams): CovariationMode
     // VISITS (via rejection) — never the model/likelihood (no cap-dependent normalisation).
     maxBlockSize: Infinity,
     prepare(history: History, ctx: ClusterContext, opts: PrepareScoringOpts): BlockScorer {
+      // LF-7: read the LIVE field params (the term's owned `dynfield.*` slots, threaded via
+      // `opts.fieldParams` exactly as `siteClass` is) so the field-parameter moves move the
+      // likelihood; fall back to the construction-time params when the caller did not slot them
+      // (the existing fixed-param tests + any non-sampling consumer).
+      const { rho, piField, S, eta = 1, rhoChain = 1 } = opts.fieldParams ?? params;
       // Per-prepare memos (params + the sampled site-classes can change between prepares).
       const singleMemo = new Map<MSAColumn, Real>();
       // Per-column site-class: CONDITION on the sampled assignment (no K_c^m marginalisation — that

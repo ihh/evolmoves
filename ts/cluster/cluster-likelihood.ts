@@ -22,7 +22,7 @@ import { MSAColumn } from '../msa';
 import { RateMatrix } from '../submat';
 import { canonicalizeTree, columnCoordsKey } from '../cache/canonical-hash';
 import { PairLikelihoodCache } from './pair-marginal';
-import type { CovariationModel } from './covariation-model';
+import type { CovariationModel, LatentFieldParams } from './covariation-model';
 
 /** Separator for a block's cluster id `sorted(h_1, …, h_n).join(':')`.  Lossless coord-keys
  *  use only `K`, digits, `,` and `.`, so they never contain ':'. */
@@ -185,13 +185,14 @@ export function blockSizesFromSlot(partition: Map<string, string>, ctx: ClusterC
  */
 export function clusterFactorDecomposition(
   history: History, partition: Map<string, string>, model: CovariationModel, sub: RateMatrix, H: number[][],
-  ctx?: ClusterContext, cache?: PairLikelihoodCache, siteClass?: Map<string, number>,
+  ctx?: ClusterContext, cache?: PairLikelihoodCache, siteClass?: Map<string, number>, fieldParams?: LatentFieldParams,
 ): { fSub: Real; fCoupExcess: Real } {
   const c = ctx ?? buildClusterContext(history);
   // The covariation LIKELIHOOD is the model's: a lazy BlockScorer (no `swept` hint).  fSub = Σ
   // singletonLogLik over EVERY column; fCoupExcess = Σ couplingExcess over the blocks (cap-2: pairs).
-  // `siteClass` (latent-field model) conditions the per-column class; cap-2 Potts ignores it.
-  const scorer = model.prepare(history, c, { sub, H, pairCache: cache, siteClass });
+  // `siteClass` (latent-field model) conditions the per-column class; `fieldParams` supplies the LIVE
+  // field params (the field-parameter moves' slots); cap-2 Potts ignores both.
+  const scorer = model.prepare(history, c, { sub, H, pairCache: cache, siteClass, fieldParams });
   let fSub = 0;
   for (const col of c.msa) fSub += scorer.singletonLogLik(col);
   // Coupling excess: one Δ_coup per block (each visited once via `done`).  LF-2 — n-ary
@@ -229,9 +230,9 @@ export function clusterFactorDecomposition(
  */
 export function clusterAwareSubstitutionLogL(
   history: History, partition: Map<string, string>, model: CovariationModel, sub: RateMatrix, H: number[][],
-  ctx?: ClusterContext, cache?: PairLikelihoodCache, siteClass?: Map<string, number>,
+  ctx?: ClusterContext, cache?: PairLikelihoodCache, siteClass?: Map<string, number>, fieldParams?: LatentFieldParams,
 ): Real {
-  const { fSub, fCoupExcess } = clusterFactorDecomposition(history, partition, model, sub, H, ctx, cache, siteClass);
+  const { fSub, fCoupExcess } = clusterFactorDecomposition(history, partition, model, sub, H, ctx, cache, siteClass, fieldParams);
   return fSub + fCoupExcess;
 }
 

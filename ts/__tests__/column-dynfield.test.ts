@@ -50,7 +50,9 @@ describe('columnDynfieldPrior — composition + operators run end-to-end', () =>
   test('the term builds with the right slots + a substitution-felsenstein override', () => {
     const term = columnDynfieldPrior(base, params);
     expect(term.name).toBe('columnDynfieldPrior');
-    expect(term.stateSchema!.map((s) => s.slotName).sort()).toEqual(['cluster.alphaZ', 'column.partition', 'column.siteClass']);
+    expect(term.stateSchema!.map((s) => s.slotName).sort()).toEqual(
+      ['cluster.alphaZ', 'column.partition', 'column.siteClass',
+       'dynfield.S', 'dynfield.eta', 'dynfield.piClass', 'dynfield.piField', 'dynfield.rhoBetas', 'dynfield.rhoChain']);
     expect(term.likelihoodFactorOverrides!.has('substitution-felsenstein')).toBe(true);
     expect(term.operators!.map((o) => o.name)).toContain('dynfield.siteClassGibbs');
     expect(term.operators!.map((o) => o.name)).toContain('cluster.reassignColumns');
