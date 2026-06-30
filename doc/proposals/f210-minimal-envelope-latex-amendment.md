@@ -1,9 +1,32 @@
 # LaTeX amendment proposal — F2.10 minimal realign envelope
 
-**Status: PROPOSED, awaiting approval.**  Per the CLAUDE.md propose-first protocol for
-`doc/tex/main.tex`.  This is the spec for the per-row-band minimal realign envelope (the
-SPRA/NNIA "realign only the non-persistent span" feature).  No `main.tex` edit will be
-staged until approved.
+**Status: APPROVED + MECHANISM LANDED (2026-06-30); live WIRING BLOCKED on a known DB
+root cause (below).**  The spec (`\secref{minimalrealignenvelope}`, `\reach`) and the TS
+mechanism (`minimalRealignBand` as a `(start,end,reach)` `CoordEnvelope`; `coordBounds.xreach`;
+`CoordEnvelope`/`SmideForwardBandCompact` staircase capped at `reach`) are committed
+(`1914666`) and DB-neutral while unwired.  `minimal-envelope-pins.test.ts` passes.
+
+**Wiring blocker (do NOT default-on without resolving):** threading the pins into the live
+SPRA/NNIA realign inherits the OPEN `local-envelope-alignsubtree-db-broken` root cause.  The
+forward realign (`SplitAndAlign`→`AlignNodes(m,x,h_m,…)`) scores against m's *sampled
+split-node* residue frame (`SampleMidpoint` re-samples m's length/attribution), while the
+reverse density (`logSplitAndAlignProbDecomposed`→`logAlignNodesProb(m,x,history,…)`, m=j)
+scores against m=j's *original* frame.  So any pin keyed to an m-axis coordinate (and the
+envelope's `Lx`=m-length, hence its boundaries) differs forward vs reverse → asymmetric
+support → DB breaks, the same ~30× over-visit class.  x's frame IS invariant (x untouched),
+but the m-axis is not.  A DB-correct wiring therefore needs the pin set expressed so it is
+identical in both frames — the spec-level fix the `local-envelope-alignsubtree-db-broken`
+memory flags ("propose to Ian LaTeX-first").  The `_stat_db_minimal_envelope` flux gate is
+the arbiter once a frame-invariant pin derivation exists; until then the move stays
+unwired/default-OFF.  The mechanism is ready to consume that derivation.
+
+---
+
+(Original proposal text — approved — follows.)
+
+**Per the CLAUDE.md propose-first protocol for `doc/tex/main.tex`.**  This is the spec for
+the per-row-band minimal realign envelope (the SPRA/NNIA "realign only the non-persistent
+span" feature).
 
 **Process note / mea culpa:** I committed the TS primitive `minimalRealignBand`
 (`ts/envelope.ts`, commit d46d33c) — which introduced *forbid-I-at-pin* envelope semantics
