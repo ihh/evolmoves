@@ -522,6 +522,15 @@ export interface LogTargetTerm {
      *  does not calibrate (e.g. a plain substitution-parameter prior). */
     providesTimeCalibration?: boolean;
 
+    /** F3.6: this term OWNS the tree prior (e.g. a coalescent / Yule / birth-death / FBD / MASCO
+     *  structured-coalescent genealogy prior).  At most one term per chain may own it
+     *  ({@link validateTreePriorOwnership}, called from `buildTargetConfig`), so a MASCO term and a
+     *  plain coalescent (or two coalescents) cannot silently double-count the genealogy prior.  The
+     *  tree prior is an ADDITIVE `logProb` term (summed by `sumTermLogProbs`), NOT a
+     *  likelihood-factor override — the factor registry is consumed only by the likelihood path, so
+     *  a `'tree-prior'` factor there would be silently dead. */
+    ownsTreePrior?: boolean;
+
     /** Optional: the per-branch clock-rate marginal hyperparameters (log-mean,
      *  log-sd) this term defines, exposed so a builtin Mode-2 move that DRAWS
      *  created-branch rates from the clock marginal (the time-valid subtree-slide
@@ -891,6 +900,20 @@ export function validateLikelihoodOverrideOwnership(
     }
     if (errs.length > 0) {
         throw new Error(`validateLikelihoodOverrideOwnership failed:\n  - ${errs.join('\n  - ')}`);
+    }
+}
+
+/** F3.6: enforce single ownership of the tree (genealogy) prior — at most one term may set
+ *  {@link LogTargetTerm.ownsTreePrior}.  Prevents a MASCO structured-coalescent term and a plain
+ *  coalescent (or any two genealogy priors) both contributing to `sumTermLogProbs`, which would
+ *  silently double-count the tree prior.  Called from `buildTargetConfig`. */
+export function validateTreePriorOwnership(terms: LogTargetTerm[]): void {
+    const owners = terms.filter((t) => t.ownsTreePrior === true).map((t) => t.name);
+    if (owners.length > 1) {
+        throw new Error(
+            `validateTreePriorOwnership failed: multiple terms own the tree prior (${owners.join(', ')}) — ` +
+            `at most one genealogy prior (coalescent / Yule / birth-death / FBD / MASCO).  Register only one.`,
+        );
     }
 }
 
