@@ -58,7 +58,7 @@ describe('columnDynfieldPrior — composition + operators run end-to-end', () =>
 
   test('override + logProb are finite at the initial (all-singleton, class-0) state', async () => {
     const term = columnDynfieldPrior(base, params);
-    const extra = term.sampleInitial!(seededRNG(1));
+    const extra = term.sampleInitial!(seededRNG(1), { history, extra: new Map() });
     const state: ChainState = { history, extra };
     const ov = term.likelihoodFactorOverrides!.get('substitution-felsenstein')!;
     const sub = await ov(history, base, extra);
@@ -72,7 +72,7 @@ describe('columnDynfieldPrior — composition + operators run end-to-end', () =>
     const hashes = ctx.msa.map((c) => ctx.colHash.get(c)!);
     const ov = term.likelihoodFactorOverrides!.get('substitution-felsenstein')!;
 
-    const singletonExtra = term.sampleInitial!(seededRNG(1));
+    const singletonExtra = term.sampleInitial!(seededRNG(1), { history, extra: new Map() });
     const baseSub = await ov(history, base, singletonExtra);
 
     // pair {col0,col1} as one block, with site-classes [1,0,...].
@@ -89,7 +89,7 @@ describe('columnDynfieldPrior — composition + operators run end-to-end', () =>
     const term = columnDynfieldPrior(base, params, { reassignSubsample: 1, siteClassSubsample: 1 });
     const reassign = term.operators!.find((o) => o.name === 'cluster.reassignColumns')!;
     const classGibbs = term.operators!.find((o) => o.name === 'dynfield.siteClassGibbs')!;
-    let state: ChainState = { history, extra: term.sampleInitial!(seededRNG(7)) };
+    let state: ChainState = { history, extra: term.sampleInitial!(seededRNG(7), { history, extra: new Map() }) };
     const rng = seededRNG(20260630);
     let sawBlock = false, sawNonzeroClass = false;
     for (let s = 0; s < 8; s++) {
