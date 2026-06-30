@@ -268,6 +268,24 @@ async function runCoupledMultiFamilyMCMC(
     const families = families0.map((cs) => ({ history: cs.history, extra: new Map(cs.extra) }));
     const N = families.length;
 
+    // Seed each family's PER-FAMILY (local) term slots that the caller did not
+    // pre-populate — e.g. the MixDom within-gap ordering ψ (`indel.ordering`) or a
+    // TKF-DP column partition.  Each family seeds against its OWN history (ψ depends
+    // on the history's gaps), with the shared global params visible.  This MUST run
+    // before the first `familyDataLogLik` below: a GLOBAL override may read a
+    // per-family latent slot (the MixDom override reads ψ), so an unseeded family
+    // extra would make the override throw on the slot's absence.  (In the
+    // single-family runner the block's `runMCMC` seeds these; the coupled path
+    // evaluates the global target FIRST, so it must seed them here.)
+    for (let f = 0; f < N; f++) {
+        for (const t of localTerms) {
+            if (t.stateSchema.length === 0) continue;
+            if (t.stateSchema.every((s) => families[f].extra.has(s.slotName))) continue;
+            const init = t.sampleInitial(seedRng, { history: families[f].history, extra: mergedExtra(globalExtra, families[f].extra) });
+            for (const [k, v] of init) if (!families[f].extra.has(k)) families[f].extra.set(k, v);
+        }
+    }
+
     const target = buildCoupledGlobalTarget(families, config, globalTerms, targetConfig);
     let currentGlobal = globalExtra;
     let currentLL = await target.familyDataLogLik(currentGlobal);
