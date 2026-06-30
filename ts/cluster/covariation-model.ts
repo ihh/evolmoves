@@ -33,6 +33,7 @@ import { pairColumnLogProbPartial } from '../felsenstein-paired';
 import { pairColumnLogProbWasm, pairWasmAvailable } from '../wasm/felsenstein-paired-wasm';
 import type { ClusterContext } from './cluster-likelihood';
 import { PairLikelihoodCache, pottsHash, pPmarg } from './pair-marginal';
+import { dynfieldHistoryBlockLogLik } from './dynfield-emission';
 
 /**
  * A history/params-bound scorer the partition sampler queries.  All three methods are over a block
@@ -156,6 +157,91 @@ export function makePottsCap2Model(base: { sub: RateMatrix }): CovariationModel 
       };
       const couplingExcess = (cols: MSAColumn[]): Real => {
         let e = blockLogLik(cols);                       // left-fold subtraction (bit-identical Δ_coup)
+        for (const c of cols) e -= singletonLogLik(c);
+        return e;
+      };
+      return { singletonLogLik, blockLogLik, couplingExcess };
+    },
+  };
+}
+
+/**
+ * The dynamic-latent-field covariation model (`\secref{tkfdp-dynfield}`, cap>2):
+ * a block of `m` coupled columns scores under the augmented (θ, r_1..r_m) field
+ * pruning ({@link dynfieldHistoryBlockLogLik}), marginalised over per-column
+ * site-class assignments `(c_1..c_m) ∈ K_c^m` with the empirical class prior
+ * `piClass` — the dynfield analogue of the cap-2 Potts' `K_c²` pair marginal.
+ * Unlike the Potts model the columns couple only through the SHARED latent field,
+ * not a direct residue–residue potential; so this is a genuine `maxBlockSize > 2`
+ * model and partial presence is handled by the simple missing-data treatment (no
+ * Sinkhorn / conditional-Boltzmann insertion — the field-marginal joint is
+ * marginal-consistent by construction).
+ *
+ * The field parameters (`rho`, `piField`, `S`, `piClass`, `eta`, `rhoChain`) are
+ * the model's OWN coupling state — it ignores `PrepareScoringOpts.H` (the Potts
+ * field, satisfied as the required H-adapter), reading its own params instead.
+ * (LF-7 will read these from owned `dynfield.*` slots in `history.extra`; for now
+ * they are captured at construction.)
+ */
+export interface LatentFieldParams {
+  /** (L_max,) DP stick-breaking field-selector prior ρ_θ. */
+  rho: Real[];
+  /** (K_c, L_max, A) per-(class, field) stationary π^{c,θ}. */
+  piField: Real[][][];
+  /** (A, A) symmetric exchangeabilities S (diagonal ignored). */
+  S: Real[][];
+  /** (K_c,) empirical class prior (marginalised over per-column class). */
+  piClass: Real[];
+  /** rate multiplier η (default 1). */
+  eta?: Real;
+  /** F81-on-DP field rate ρ_chain (default 1). */
+  rhoChain?: Real;
+}
+
+export function makeLatentFieldModel(
+  params: LatentFieldParams,
+  opts: { maxBlockSize?: number } = {},
+): CovariationModel {
+  const { rho, piField, S, piClass, eta = 1, rhoChain = 1 } = params;
+  const Kc = piClass.length;
+  const logPiClass = piClass.map((p) => Math.log(p));
+  // The A^m augmented pruning is exact but exponential in the block size; the
+  // sampler caps at min(prior cap, this), so a finite cap is honoured if asked.
+  const maxBlockSize = opts.maxBlockSize ?? Infinity;
+
+  return {
+    name: 'latent-field',
+    maxBlockSize,
+    prepare(history: History, ctx: ClusterContext): BlockScorer {
+      // Per-prepare memos (params can change between prepares via param moves, so
+      // no cross-prepare cache here — bind to this (history, params)).
+      const singleMemo = new Map<MSAColumn, Real>();
+
+      // log p(block) marginalised over the K_c^m class tuples weighted by piClass.
+      const classMarginalBlock = (cols: MSAColumn[]): Real => {
+        const m = cols.length;
+        if (m > maxBlockSize) throw new Error(`latent-field blockLogLik: block size ${m} > maxBlockSize ${maxBlockSize}`);
+        const terms: Real[] = [];
+        const tuple = new Array<number>(m).fill(0);
+        const rec = (s: number, logW: Real): void => {
+          if (s === m) {
+            terms.push(logW + dynfieldHistoryBlockLogLik(history, ctx.root, cols, tuple.slice(), rho, piField, S, eta, rhoChain));
+            return;
+          }
+          for (let c = 0; c < Kc; c++) { tuple[s] = c; rec(s + 1, logW + logPiClass[c]); }
+        };
+        rec(0, 0);
+        return logSumExp(terms);
+      };
+
+      const singletonLogLik = (col: MSAColumn): Real => {
+        let v = singleMemo.get(col);
+        if (v === undefined) { v = classMarginalBlock([col]); singleMemo.set(col, v); }
+        return v;
+      };
+      const blockLogLik = (cols: MSAColumn[]): Real => (cols.length === 1 ? singletonLogLik(cols[0]) : classMarginalBlock(cols));
+      const couplingExcess = (cols: MSAColumn[]): Real => {
+        let e = blockLogLik(cols);
         for (const c of cols) e -= singletonLogLik(c);
         return e;
       };
