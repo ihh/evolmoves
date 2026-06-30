@@ -120,6 +120,10 @@ tree (D=3, exact to 8 dp); (3) composition + parameter sensitivity; (4) DETAILED
 param move (`exch`, `freq`, `rate`) leaves an analytic Dirichlet/Gamma target invariant (sampled
 mean matches).
 
+Also added `sampleAncestralTrait` — ancestral trait-state reconstruction at every node (the
+scientific output of phylogeography), reusing the validated F2.9 `sampleAncestralColumn`; gated
+against a brute-force ancestral posterior (TV<0.01).
+
 **STATUS: ships dark** — built + tested, NOT wired into the CLI/runner defaults.
 
 ### QUESTION 2 — LaTeX spec + the factor-vs-logProb choice
