@@ -75,6 +75,28 @@ covarion-like latent-field singleton ≠ base TKF92, unlike cap-2) and the DESTR
 site-class proposal ratio: the env-gated broken form (`DYNFIELD_REPAIR_AGENT_VERSION=1`) raises the
 TV to ~0.096 with an over-accept/over-explore bias signature.
 
+## Dynfield parameter SBC (2026-06-30) — generative end-to-end calibration
+
+`_stat_dynfield_sbc.test.ts` (→ `ts/experiments/stat-dynfield-sbc.ts`): the strongest end-to-end
+correctness gate for the field-parameter moves.  Draw θ ~ prior, simulate data ~ dynfield(θ) with the
+EXACT generative simulator (`ts/cluster/dynfield-simulator.ts`: the augmented (θ, residue) F81-on-DP
+forward process — validated to ~3·SE against the exact-oracle block marginal), infer θ | data by the
+param-only chain (`piClassGibbs`/`piFieldSlide`/`rhoBetaSlide`/`rhoChainSlide` + the site-class Gibbs
+sweep, runner's exact accept rule — Gibbs ops accepted deterministically), and check the rank of the
+true θ is uniform (Talts 2018; 8 bins, χ²(7) gate).  **CRITICAL design choice — a 2-leaf CHERRY**: the
+production scorer is the moment-matching ELBO, EXACT only at depth-1, and a cherry is depth-1
+(`dynfieldHistoryBlockLogLikMM == dynfieldHistoryBlockLogLik`, the A^m oracle, to ~1e-15 nat — the
+driver VERIFIES this per replicate and the test asserts `maxDepth1Dev < 1e-9`).  A star is ~0.03 nat
+off (≥3-message MRCA combine projects) and would conflate model-approximation with sampler bias.
+Single coupled block of m=12 columns, K_c=2 classes, L=2 fields, DNA; priors drawn-from == scored-by
+(piClass~Dir(2), each piField row~Dir(2), stick β~Beta(2,2), ρ_chain~Gamma(2,1); S, η fixed).  R=60,
+chain=3500.  An early chain=2500 run flagged the piField freq move UNDER-MIXING (right-edge-peaked rank
+histogram, χ²≈21 — the same Dirichlet-proposal-in-a-short-chain artifact the mixdom π SBC hit, NOT a
+bug: `dynfield-field-moves.test.ts (D)` proves the move targets the correct conditional); fixed by the
+longer chain + lower initial piField proposal concentration (κ=30 ⇒ bigger π steps) + per-op burn-in
+step adaptation (piField χ² 21→3).  Asserts `maxChi < 24.32` (99.9% χ²(7) crit); calibrated max ≈ 12.
+Shell-out via `tsx` (~25 min).
+
 ## Dynfield + phylogeography param-move DB (2026-06-30) — FAST analytic-target gates
 
 These are **FAST** detailed-balance gates (part of the routine `npm test`, NOT `test:stat`) — listed
