@@ -33,6 +33,32 @@ export type History = {
   leafAnnotations?: Map<string, Map<Node, unknown>>;
 };
 
+/** F1.6 — propagate `leafAnnotations` through a subtree extraction (keep only entries for nodes in
+ *  `nodeset`), so per-leaf annotation data survives `MakeSubtree`/`DeleteBranch` and thus every
+ *  topology/alignment move (the trait CTMC + MASCO read it mid-chain).  Mirrors the `nodeName`
+ *  filtering.  `undefined` in ⇒ `undefined` out (chains without annotations are unaffected). */
+export function filterLeafAnnotations(
+  la: Map<string, Map<Node, unknown>> | undefined, nodeset: Set<Node>,
+): Map<string, Map<Node, unknown>> | undefined {
+  if (la === undefined) return undefined;
+  const out = new Map<string, Map<Node, unknown>>();
+  for (const [kind, m] of la) { const inner = new Map<Node, unknown>(); for (const [n, v] of m) if (nodeset.has(n)) inner.set(n, v); out.set(kind, inner); }
+  return out;
+}
+/** F1.6 — union two histories' `leafAnnotations` at `AddBranch` (the merge point), per kind.  In a
+ *  move both halves carry the same originating set (split by {@link filterLeafAnnotations}); the
+ *  union restores the full per-leaf data on the recombined history. */
+export function unionLeafAnnotations(
+  a: Map<string, Map<Node, unknown>> | undefined, b: Map<string, Map<Node, unknown>> | undefined,
+): Map<string, Map<Node, unknown>> | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  const out = new Map<string, Map<Node, unknown>>();
+  for (const [kind, m] of a) out.set(kind, new Map(m));
+  for (const [kind, m] of b) { const e = out.get(kind) ?? new Map<Node, unknown>(); for (const [n, v] of m) e.set(n, v); out.set(kind, e); }
+  return out;
+}
+
 
 /**
  * Validates that a History object is well-formed.
@@ -587,7 +613,8 @@ export function AddBranch(
     seqLen,
     pairwise,
     seqs,
-    nodeName
+    nodeName,
+    leafAnnotations: unionLeafAnnotations(hm.leafAnnotations, hx.leafAnnotations),
   };
 }
 
@@ -818,6 +845,7 @@ export function MakeSubtree(nodeset: Set<Node>, history: History): History {
     pairwise,
     seqs,
     nodeName,
+    leafAnnotations: filterLeafAnnotations(history.leafAnnotations, nodeset),
   };
 }
 
