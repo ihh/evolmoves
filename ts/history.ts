@@ -873,7 +873,14 @@ export function MakePairGuide(
   x: Node,
   history: History,
   guideMSA: MSA,
-  envCoords: EnvelopeCoordinates
+  envCoords: EnvelopeCoordinates,
+  /** F2.10 (\makepairguide): the relay endpoint of (l,n) ON THE PATH FROM x — i.e.
+   *  `nearFarEndpoints(pre-split tree, x, l, n)[0]`, a direction-invariant topology
+   *  property.  The caller computes it (it has the pre-split tree where (l,n) is an edge and
+   *  x is present; nearFarEndpoints lives in mcmc.ts, so passing it in also avoids a circular
+   *  import).  When ABSENT, falls back to the legacy branch-length pick (`lenLM<lenMN`),
+   *  which is direction-VARIANT and lossy — kept only for callers not yet threaded. */
+  relayK?: Node,
 ): [PairwiseAlignment, PairwiseEnvelopeCoordinates] {
   const bLM = makeBranchKey(l, m);
   const bMN = makeBranchKey(m, n);
@@ -883,7 +890,7 @@ export function MakePairGuide(
 
   const msa = BuildMSA(history);
 
-  const k = lenLM < lenMN ? l : n;
+  const k = relayK ?? (lenLM < lenMN ? l : n);
 
   const alphaMX = history.pairwise.get(m, k)!.compose(
     GetPair (guideMSA, k, x)!
