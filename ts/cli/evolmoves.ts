@@ -739,6 +739,22 @@ async function executeMcmcRun(opts: any): Promise<void> {
             }
         }
 
+        if (opts.sampleCat) {
+            // CAT (CAT-Poisson DP site-profile mixture, \secref{cat}) is FIXED-ALIGNMENT in
+            // this CLI version (the column-changing repair is a later increment): the DP
+            // partition/profiles are keyed by column, so disable every move that changes the
+            // alignment columns or the topology.  Same canonical disabled set + kept
+            // branch-length-scaling rationale as --sample-tkfdp / --sample-dynfield above.
+            const catDisabled: (keyof MCMCMoveWeights)[] = [
+                ...ALIGNMENT_MOVES, ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES, 'sliceBranch',
+            ];
+            const requested = catDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
+            for (const k of catDisabled) moveWeights[k] = 0;
+            if (requested.length > 0 && !quiet) {
+                process.stderr.write(`--sample-cat (fixed-alignment): DISABLED alignment/topology move(s) [${requested.join(', ')}] — CAT samples the per-column class partition + per-class profiles + α, not the alignment or topology. Branch-length scaling (treeScale/branchSlide) stays.\n`);
+            }
+        }
+
         if (opts.mixdom || opts.sampleMixdom) {
             // MixDom v1 is FIXED-TOPOLOGY.  The within-gap ordering ψ ('indel.ordering')
             // is keyed by BRANCH, so a topology move that creates a new branch leaves ψ
@@ -1431,6 +1447,25 @@ async function executeMcmcRun(opts: any): Promise<void> {
             };
             pushTerm({ type: 'columnDynfield', params: dynParams, opts: dynOpts });
             if (!quiet) process.stderr.write(`Registered cap>2 dynfield latent-field coevolution (\\secref{tkfdp-dynfield}; K_c=${KcDyn} site classes, L=${LDyn} fields, A=${A}, piField seeded from -m equilibrium, ρ_chain ${rhoChainDyn}, α_z ${opts.dynfieldAlphaz}; reassign weight ${dynOpts.reassignWeight} subsample ${dynOpts.reassignSubsample}, site-class weight ${dynOpts.siteClassWeight}; field-param moves piClass/piField/ρ/ρ_chain weights ${dynOpts.piClassWeight}/${dynOpts.piFieldWeight}/${dynOpts.rhoWeight}/${dynOpts.rhoChainWeight}; FIXED ALIGNMENT).\n`);
+        }
+        if (opts.sampleCat) {
+            // CAT-Poisson DP site-profile mixture (\secref{cat}): the term owns the
+            // substitution-felsenstein factor (each column is scored under its assigned
+            // class's F81 Q), so it conflicts with every other substitution-model sampler.
+            // FIXED ALIGNMENT (the align/topo moves were zeroed above).
+            if (opts.gtr || opts.sampleCmixture || opts.mixdom || opts.sampleMixdom || opts.sampleTkfdp || opts.sampleDynfield || opts.sampleGyOmega || opts.mixfrag || opts.sampleMixfrag) {
+                process.stderr.write('Error: --sample-cat owns the substitution-felsenstein factor, so it is mutually exclusive with --gtr / --sample-cmixture / --mixdom / --sample-mixdom / --sample-tkfdp / --sample-dynfield / --sample-gy-omega / --mixfrag / --sample-mixfrag\n');
+                process.exit(1);
+            }
+            const catOpts = {
+                alphaZ: parseFloat(opts.catAlpha),
+                auxClasses: parseInt(opts.catAuxClasses, 10),
+                reassignWeight: parseFloat(opts.weightCatReassign),
+                profileWeight: parseFloat(opts.weightCatProfile),
+                alphaWeight: parseFloat(opts.weightCatAlpha),
+            };
+            pushTerm({ type: 'catPoisson', opts: catOpts });
+            if (!quiet) process.stderr.write(`Registered CAT-Poisson DP site-profile mixture (\\secref{cat}; A=${params.sub.getRepresentativeDense().getSize()}, start = 1 class at the -m equilibrium, α ${catOpts.alphaZ}${catOpts.alphaWeight > 0 ? ' SAMPLED' : ' fixed'}, Neal Alg-8 m=${catOpts.auxClasses}; reassign weight ${catOpts.reassignWeight}, profile weight ${catOpts.profileWeight}; FIXED ALIGNMENT).\n`);
         }
         // Announce any plugin-imposed move-weight overrides on already-registered
         // moves (e.g. MixFrag zeroing the inert indel-r move under --sample-indel).

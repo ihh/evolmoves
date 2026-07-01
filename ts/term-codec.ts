@@ -24,6 +24,7 @@ import { TKF92Params } from './tkf';
 import { gtrBlockGibbsPrior, GtrBlockGibbsOpts } from './substmodels/gtr-blockgibbs';
 import { cMixtureBlockGibbsPrior, CMixtureBlockGibbsOpts } from './substmodels/cmixture';
 import { goldmanYangKaKsPrior, GoldmanYangOpts } from './substmodels/goldman-yang';
+import { catPoissonPrior, CatPoissonOpts } from './cluster/cat';
 import { indelRatesPrior, IndelRatesPriorOpts } from './substmodels/indel-rates';
 import { gammaIidRateMixture, GammaIidRateMixtureOpts } from './substmodels/gamma';
 import { invariableSitesPrior, InvariableSitesPriorOpts } from './substmodels/invariable';
@@ -56,6 +57,7 @@ export type LogTargetTermSpec =
   | { type: 'gtrBlockGibbs'; opts: GtrBlockGibbsOpts }
   | { type: 'cMixtureBlockGibbs'; opts: CMixtureBlockGibbsOpts }
   | { type: 'goldmanYangKaKs'; opts: GoldmanYangOpts }
+  | { type: 'catPoisson'; opts: CatPoissonOpts }
   | { type: 'indelRates'; opts: IndelRatesPriorOpts }
   | { type: 'mixfrag'; opts: MixfragIndelOpts }
   | { type: 'mixfragSampling'; opts: MixfragSampleOpts }
@@ -113,6 +115,12 @@ const TERM_BUILDERS = {
   // Goldman–Yang M0 codon Ka/Ks: self-contained (codon frequencies carried in
   // spec.opts), so no ctx.base needed — round-trips through the worker codec.
   goldmanYangKaKs: (spec) => goldmanYangKaKsPrior(spec.opts),
+  // CAT-Poisson DP site-profile mixture: needs ctx.base for the alphabet + the
+  // single-class-start base equilibrium.
+  catPoisson: (spec, ctx) => {
+    if (!ctx.base) throw new Error('buildTerm: the catPoisson term requires ctx.base (the model params)');
+    return catPoissonPrior(ctx.base, spec.opts);
+  },
   indelRates: (spec) => indelRatesPrior(spec.opts),
   mixfrag: (spec) => mixfragIndelTarget(spec.opts),
   mixfragSampling: (spec) => mixfragSamplingTarget(spec.opts),

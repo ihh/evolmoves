@@ -70,6 +70,33 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   dynfield LaTeX amendment (`doc/proposals/dynfield-lf0-latex-amendment.md`) is
   propose-only, awaiting approval (spec formalization of shipped code).
 
+### F2.5 (CAT / PhyloBayes DP site-profile mixture) — CAT-Poisson SHIPPED + DB-validated (2026-07-01)
+- **Spec-first**: LaTeX `\secref{cat}` is the definitive spec (the site-class DP that
+  `\secref{tkfdp}` truncates — CRP/Ewens prior, per-class F81/Poisson equilibria, Neal
+  Algorithm-8 non-conjugate reassignment with singleton-reuse, profile resample =
+  CAT-Poisson case of `\secref{subparamgibbsmix}`, α slice; `\cite{Neal2000}` added).
+  Applied from `doc/archive/proposals/cat-latex-amendment.md` (approved).
+- **Plugin** `ts/cluster/cat.ts` (`catPoissonPrior`, a third sibling of
+  `columnCRPCap2Prior`/`columnDynfieldPrior`) + `ts/cluster/cat-moves.ts`: owns
+  `column.catClass` (coord-key→class), `cat.profiles` (growable per-class π),
+  `cat.alphaZ`; overrides `'substitution-felsenstein'` (per-column F81 mixture, one
+  prefels per occupied class — the MixDom pattern). `buildF81PoissonQ` = the
+  uniform-exchangeability case of `buildGtrRateMatrix`.
+- **Operators**: `cat.reassignGibbs` (Neal Alg-8 DP reassignment sweep; kind:gibbs),
+  `cat.profileSlide` (per-class Dirichlet-RW MH; kind:mh), `cat.alphaZSlice`.
+- **`--sample-cat`** (owns the substitution factor ⇒ mutually exclusive with
+  `--gtr`/`--sample-cmixture`/`--mixdom`/`--sample-mixdom`/`--sample-tkfdp`/
+  `--sample-dynfield`/`--sample-gy-omega`/`--mixfrag`; FIXED-ALIGNMENT v1). Term-codec
+  round-trip (needs ctx.base).
+- **Validated**: `cat.test.ts` (F81 reversibility, no-op reduction = base `computeLogSub`,
+  per-column dispatch, operator validity) + `_stat_cat_db.test.ts` (the reassign+profile
+  sampler reproduces the EXACT DP-mixture partition posterior on a 2-column fixture:
+  MC-integrated G_0 marginals × the 1:α CRP ratio, |Δ|<0.035).
+- **Deferred** (`\secref{cat-scope}`): moving-alignment column repair (born-only CRP
+  re-seat), CAT-GTR (shared sampled ρ over DP classes), the data-informed
+  uniformization-Dirichlet profile move (needs a column-restricted HR E-step), the
+  cross-eval per-(column,class) likelihood cache (F5.10).
+
 ### F3.2 (time-tree representation) — Phase 1 migration complete (2026-06-11)
 - Branch lengths now flow through canonical `'tree.branchLengths'` slot in
   `ChainState.extra` via the `branchLengthsFromState(extra, tree, base)` factory.
