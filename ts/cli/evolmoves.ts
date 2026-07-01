@@ -644,6 +644,17 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 if (!opts.quiet) process.stderr.write('--yule implies --time-tree (Mode-2): the Yule prior scores node times.\n');
             }
         }
+        // F3 constant-rate birth-death (\secref{bdpriors}) is the death-augmented sibling
+        // of the Yule; like --yule / --masco it owns the genealogy prior (single owner).
+        if (opts.birthDeath) {
+            if (opts.yule) { process.stderr.write('Error: --birth-death and --yule both own the tree prior; choose one.\n'); process.exit(1); }
+            if (opts.masco) { process.stderr.write('Error: --birth-death and --masco both own the tree prior; choose one.\n'); process.exit(1); }
+            if (opts.families) { process.stderr.write('Error: --birth-death is not compatible with --families (Mode-2 × multi-family is a later increment).\n'); process.exit(1); }
+            if (!opts.timeTree) {
+                opts.timeTree = true;
+                if (!opts.quiet) process.stderr.write('--birth-death implies --time-tree (Mode-2): the birth-death prior scores node times.\n');
+            }
+        }
         const inputPath = cfg.input;
         const modelPath = cfg.model;
         const outputPath = cfg.output;
@@ -1595,6 +1606,15 @@ async function executeMcmcRun(opts: any): Promise<void> {
                     rootAgePriorRate: parseFloat(opts.yuleRootPrior),
                     lambdaWeight: parseFloat(opts.weightYuleLambda),
                 });
+            } else if (opts.birthDeath) {
+                const { birthDeathTerm } = await import('../timetree/birth-death');
+                genealogyPrior = birthDeathTerm({
+                    diversificationPriorRate: parseFloat(opts.bdDiversificationPrior),
+                    samplingFraction: parseFloat(opts.bdSamplingFraction),
+                    rootAgePriorRate: parseFloat(opts.bdRootPrior),
+                    diversificationWeight: parseFloat(opts.weightBdDiversification),
+                    turnoverWeight: parseFloat(opts.weightBdTurnover),
+                });
             } else {
                 genealogyPrior = constantCoalescentTermFixedNe(Ne);
             }
@@ -1608,6 +1628,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 ? `Mode-2 (time-tree): rooted at node ${root}, MASCO structured coalescent (K=${mascoDemes.length} demes [${mascoDemes.join(',')}]) × UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}) + time/rate moves registered.\n`
                 : opts.yule
                 ? `Mode-2 (time-tree): rooted at node ${root}, Yule pure-birth prior (\\secref{yuleprior}; λ~Exp(${opts.yuleLambdaPrior}) sampled, root age~Exp(${opts.yuleRootPrior})) × UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}) + time/rate moves registered.\n`
+                : opts.birthDeath
+                ? `Mode-2 (time-tree): rooted at node ${root}, constant-rate birth-death prior (\\secref{bdpriors}; d=λ−μ~Exp(${opts.bdDiversificationPrior}) + ε=μ/λ~Uniform(0,1) sampled, ρ=${opts.bdSamplingFraction}, root age~Exp(${opts.bdRootPrior})) × UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}) + time/rate moves registered.\n`
                 : `Mode-2 (time-tree): rooted at node ${root}, Ne=${Ne.toFixed(4)} (coalescent MLE), UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}); coalescent×UCLN prior + time/rate moves registered.\n`);
             // Mode-2 footgun guard.  Two classes of Mode-1 move are incompatible with the
             // time-tree state and are disabled here (Mode-2 supplies replacements):

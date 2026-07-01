@@ -50,8 +50,10 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
   model (PhyloBayes-style Dirichlet-process per-site profile mixture, `--sample-cat`) — each
   SBC- or detailed-balance-gated.
 - **Tree & clock priors** — uniform (Mode 1) and dated time-tree (Mode 2, `--time-tree`)
-  with constant-N_e coalescent + UCLN relaxed clock; structured coalescent (MASCO) and
-  discrete-trait phylogeography (Lemey CTMC) terms.
+  with constant-N_e coalescent + UCLN relaxed clock; diversification priors — Yule
+  pure-birth (`--yule`) and constant-rate birth-death (`--birth-death`, with net
+  diversification + turnover inferred); structured coalescent (MASCO) and discrete-trait
+  phylogeography (Lemey CTMC) terms.
 - **Indel / alignment plugins** — MixFrag fragment-mixture indels (`--mixfrag`), MixDom
   domain-segmentation models (`--mixdom`), the TKF-DP column-covariation sampler
   (`--sample-tkfdp`) and its cap>2 dynamic latent field (`--sample-dynfield`).
