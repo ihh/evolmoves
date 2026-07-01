@@ -478,19 +478,22 @@ describe('evolmoves CLI', () => {
         expect(stderr).toContain('--sample-dynfield owns the substitution-felsenstein factor');
     }, 90000);
 
-    it('--summed-out-msa assembles the summed-out target + Service-A auxiliary but refuses (needs F2.9 ancestral plugin)', async () => {
+    it('--summed-out-msa assembles the summed-out target + Service-A auxiliary but refuses (needs the F2.9 ancestral move wired)', async () => {
         // Service B (summed-out-MSA) requires the per-node explicit ancestral residues to be a
-        // SAMPLED, resampled-each-iteration latent (the F2.9 ancestral-sequence-sampling plugin),
-        // which is not yet implemented — there is no ancestral MCMC move and the runner does not
-        // drive one.  The CLI wires the assembly (finalTarget = summedOutMSATarget + the Service-A
-        // factor) but refuses to run a chain that would be biased without the ancestral move.
+        // SAMPLED, resampled-each-iteration latent.  The ancestral DRAW already exists and is the
+        // right conditional (ts/ancestral.ts sampleAncestralSequences — the Felsenstein peeling +
+        // stochastic-traceback sampler; given the fixed alignment it is the EXACT ancestral-residue
+        // Gibbs conditional).  What is not yet wired is exposing it as a runner-driven Gibbs
+        // operator + a persistent 'ancestral.sequences' state (history.seqs is leaves-only) +
+        // reconcile.  The CLI wires the assembly (finalTarget = summedOutMSATarget + the Service-A
+        // factor) but refuses to run a chain that would be biased without that move.
         const { stderr, status } = runCLI([
             '-i', STK_FILE, '-m', MODEL_FILE,
             '-n', '4', '-s', '1', '--summed-out-msa',
         ], { timeout: 60000 });
         expect(status).not.toBe(0);
-        expect(stderr).toContain('--summed-out-msa requires the F2.9 ancestral-sequence-sampling plugin');
-        expect(stderr).toContain('NOT YET IMPLEMENTED');
+        expect(stderr).toContain('needs the ancestral-residue resample wired as an MCMC move');
+        expect(stderr).toContain('sampler EXISTS and is the right conditional');
     }, 90000);
 
     it('--summed-out-msa is mutually exclusive with the other factor-owning plugins', async () => {
