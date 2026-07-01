@@ -391,6 +391,25 @@ const couplingTerm: LogTargetTerm = {
   reusable gotchas: use `getRepresentativeDense()` as the single-class mapping
   carrier when rebuilding per-class blocks from a mixture base, and use a
   **label-invariant** statistic for any mixture-parameter detailed-balance test.
+- **Worked exemplar — the SHORTEST "own a factor + resample a scalar" plugin:**
+  the Goldman–Yang (1994) codon Ka/Ks sampler (`ts/substmodels/goldman-yang.ts`;
+  tests `goldman-yang.test.ts` + `_stat_goldman_yang_omega_db.test.ts`).  It is the
+  minimal end-to-end template for "I have a substitution model with a free parameter,
+  make the sampler estimate its posterior": it OWNS the `codon.omega` (+ optional
+  `codon.kappa`) `RealArray` slots, overrides `'substitution-felsenstein'` by rebuilding
+  a 61-codon reversible `Q` from ω/κ and scoring the shared `computeLogSub` (mcmc.ts —
+  the SAME per-column Felsenstein sum the base target uses, so no divergent
+  re-implementation), and resamples ω/κ with a **multiplicative (log-space) RW
+  Metropolis slide** that returns ONLY the proposal Hastings ratio `log(x'/x)` (the
+  runner adds `Δloglik + Δlogprior`, extension F adapts σ).  This is pattern (2) from
+  `ts/tkf.ts` — own your factor via a `boundExtra`-read override — not the closed
+  built-in slot-fold, because a codon `Q` is not a TKF92 parameter shape.  Reusable
+  gotchas: (a) a codon/large-alphabet history needs its internal nodes marked
+  present-but-unobserved (the `'***'` placeholder rows) or the Felsenstein pruning has
+  nothing to propagate and `computeLogSub` collapses to the equilibrium-only Σ log π;
+  (b) a scalar-parameter detailed-balance gate is cheap and tight when you precompute
+  the smooth 1-D target on a fine grid ONCE and drive many MCMC steps against a linear
+  interpolant (the likelihood dominates cost; the DB risk is in the move, not the grid).
 - `doc/plans/ais-partition-reinstantiation.md` §R.4 — prospective **Extension H**
   (term-supplied alignment-envelope-coords proposer), letting a term steer local
   realignment (e.g. TKF-DP pinning its covariant columns as anchors). The
