@@ -146,9 +146,22 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   density, Yule-reduction bit-check, reparam round-trip, logProb, slide HRs) +
   `_stat_bd_db.test.ts` (the (d,ε) slides DB-validated to marginal TV < 0.04 against an
   INDEPENDENT importance-sampling reference — cf. [[exact-grid-unreliable-for-ridge-posteriors]]).
-- Remaining F3 (task #24): **FBD** (needs tip-dating), monophyly/calibration
-  constraints (F3.3), tip-dating (F3.5), a generative Yule/crBD SBC (both need the same
-  conditioned-tree simulator — deferred together, NOT silently dropped).
+
+### F3 Yule + crBD generative SBC — SHIPPED (2026-07-01)
+- **Both diversification priors now have a generative simulation-based-calibration test**
+  (`_stat_yule_sbc.test.ts` χ²=3.8; `_stat_bd_sbc.test.ts` (d,ε) χ²≈3–5; both ≪ 16.27 crit).
+- The truth `(θ⁰,tree⁰)` is drawn from the term's EXACT joint `∝ exp(term.logProb)` by
+  self-normalised importance resampling (`__test_helpers__/tree-prior-sbc.ts`) — NOT a
+  forward simulator: a numerical check (`doc/findings/tree-prior-generative-sbc-2026-07-01.md`)
+  showed the crown-conditioned density's times-normaliser `Z_times(θ)` is θ-dependent
+  (Yule `∝1/λ`; crBD varies with (d,ε)), so the joint's parameter-marginal is NOT the
+  hyperprior — a naïve forward-simulator SBC would target the wrong joint. Importance
+  resampling of `exp(logProb)` is simulator-free and density-consistent by construction.
+- Envelope: interval widths `w_k` from a mixture of `Exp(λ_j k + rootRate)`; Yule uses one
+  component (exact conditional, ess≈K), crBD needs a `{d, λ}` 2-component mixture (its peak
+  time-scale runs ~1/d→~1/λ; a single rate collapses worst-case ess ~17×).
+- Remaining F3 (task #24): **FBD** (needs tip-dating), monophyly/calibration constraints
+  (F3.3), tip-dating (F3.5).
 
 ### F1.6 (per-leaf annotation data) — foundational subset shipped (2026-06-11)
 - `History.leafAnnotations?: Map<string, Map<Node, unknown>>` field.
