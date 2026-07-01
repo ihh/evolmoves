@@ -478,22 +478,29 @@ describe('evolmoves CLI', () => {
         expect(stderr).toContain('--sample-dynfield owns the substitution-felsenstein factor');
     }, 90000);
 
-    it('--summed-out-msa assembles the summed-out target + Service-A auxiliary but refuses (needs the F2.9 ancestral move wired)', async () => {
-        // Service B (summed-out-MSA) requires the per-node explicit ancestral residues to be a
-        // SAMPLED, resampled-each-iteration latent.  The ancestral DRAW already exists and is the
-        // right conditional (ts/ancestral.ts sampleAncestralSequences — the Felsenstein peeling +
-        // stochastic-traceback sampler; given the fixed alignment it is the EXACT ancestral-residue
-        // Gibbs conditional).  What is not yet wired is exposing it as a runner-driven Gibbs
-        // operator + a persistent 'ancestral.sequences' state (history.seqs is leaves-only) +
-        // reconcile.  The CLI wires the assembly (finalTarget = summedOutMSATarget + the Service-A
-        // factor) but refuses to run a chain that would be biased without that move.
-        const { stderr, status } = runCLI([
+    it('--summed-out-msa runs end-to-end with the F2.9 ancestral Gibbs move wired', async () => {
+        // F2.9 (ts/ancestral-sampling.ts + ts/cli/summed-out.ts): the summed-out-MSA target B
+        // (per-node explicit ancestral residues) is now RUNNABLE — the ancestral DRAW
+        // (ts/ancestral.ts sampleAncestralSequences, the exact Felsenstein-peeling +
+        // stochastic-traceback conditional) is wired as a kind:'gibbs' operator on a persistent
+        // 'ancestral.sequences' slot with an onHistoryProposed reconcile.  Alignment/topology
+        // moves score against the Felsenstein-marginal base (realignDecoupledFactors); the
+        // ancestral residues ride along as an exact-conditional Gibbs by-product.
+        const { stdout, stderr, status } = runCLI([
             '-i', STK_FILE, '-m', MODEL_FILE,
-            '-n', '4', '-s', '1', '--summed-out-msa',
+            '-n', '60', '-s', '1', '--summed-out-msa',
         ], { timeout: 60000 });
-        expect(status).not.toBe(0);
-        expect(stderr).toContain('needs the ancestral-residue resample wired as an MCMC move');
-        expect(stderr).toContain('sampler EXISTS and is the right conditional');
+        expect(status).toBe(0);
+        // The F2.9 assembly + the ancestral Gibbs operator both ran.
+        expect(stderr).toContain('F2.9 ancestral-sequence Gibbs move');
+        expect(stderr).toContain('summed-out-MSA readout');
+        expect(stderr).toContain('ancestralSequences.resampleAncestral');
+        // The summed-out base_explicit readout was reported.
+        expect(stderr).toContain('summed-out log-likelihood');
+        // A Stockholm result was produced (the chain completed and emitted its final alignment).
+        expect(stdout).toContain('# STOCKHOLM');
+        // No refusal.
+        expect(stderr).not.toContain('needs the ancestral-residue resample wired');
     }, 90000);
 
     it('--summed-out-msa is mutually exclusive with the other factor-owning plugins', async () => {
@@ -502,7 +509,8 @@ describe('evolmoves CLI', () => {
             '-n', '4', '-s', '1', '--summed-out-msa', '--gtr',
         ], { timeout: 60000 });
         expect(status).not.toBe(0);
-        expect(stderr).toContain('--summed-out-msa replaces BOTH base likelihood factors');
+        expect(stderr).toContain('--summed-out-msa');
+        expect(stderr).toContain('mutually exclusive with --gtr');
     }, 90000);
 
     it('combined --gtr --gamma 4 --invariable runs (no slot conflicts)', async () => {
