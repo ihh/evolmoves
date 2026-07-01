@@ -410,6 +410,25 @@ const couplingTerm: LogTargetTerm = {
   (b) a scalar-parameter detailed-balance gate is cheap and tight when you precompute
   the smooth 1-D target on a fine grid ONCE and drive many MCMC steps against a linear
   interpolant (the likelihood dominates cost; the DB risk is in the move, not the grid).
+- **Worked exemplar — a Dirichlet-process per-column-latent mixture (CAT):** the CAT
+  model (`ts/cluster/cat.ts` + `cat-moves.ts`, LaTeX `\secref{cat}`, `--sample-cat`) is
+  the reference for "own a `substitution-felsenstein` factor whose per-column score
+  depends on a sampled DISCRETE latent, under a Dirichlet-process (unbounded-class)
+  prior."  It is a THIRD sibling of `columnCRPCap2Prior` / `columnDynfieldPrior` and lifts
+  their partition scaffolding wholesale: `crpLogDensity` (the Ewens prior),
+  `buildClusterContext`/`columnCoordsKey` (lossless per-column keying — key persisted
+  latents by this, NOT a content hash), the StringMap slot codec, and the born-only
+  column-repair (deferred).  What is CAT-specific: the class is a single-column PROFILE
+  (`buildF81PoissonQ(π_c)`, the uniform-exchangeability case of `buildGtrRateMatrix`),
+  the override builds one `precomputeFelsensteinParams` per OCCUPIED class and scores
+  each column under its own (the MixDom per-class-prefels pattern), and the reassignment
+  is **Neal's Algorithm 8** (non-conjugate DP: `m` auxiliary `G_0` draws for the
+  fresh-class weight, singleton-reuse for exactness) — the reference for a DP-over-latents
+  Gibbs.  Reusable gotchas: (a) Neal Alg 8 (reassignment) is only HALF the sampler — it
+  freezes class parameters at their creation draw, so it needs a paired parameter
+  resample to target the true DP posterior; validate the two TOGETHER; (b) a DP-mixture
+  detailed-balance gate is tractable on a 2-column fixture — the exact partition marginal
+  is the base-measure integral (Monte-Carlo) times the two-item `1:α` CRP ratio.
 - `doc/plans/ais-partition-reinstantiation.md` §R.4 — prospective **Extension H**
   (term-supplied alignment-envelope-coords proposer), letting a term steer local
   realignment (e.g. TKF-DP pinning its covariant columns as anchors). The

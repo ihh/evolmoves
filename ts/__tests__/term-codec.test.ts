@@ -241,4 +241,14 @@ describe('term-codec: spec → buildTerm round-trip', () => {
       expect(buildTerm(s).name).toBeTruthy();
     }
   });
+
+  test('catPoisson spec is cloneable and builds the CAT-Poisson term (needs ctx.base)', () => {
+    const spec: LogTargetTermSpec = { type: 'catPoisson', opts: { alphaZ: 2, auxClasses: 3, reassignWeight: 1, profileWeight: 1, alphaWeight: 1 } };
+    expect(() => assertCloneableTermSpec(spec)).not.toThrow();
+    const term = buildTerm(spec, { base: dnaBase() });
+    expect(term.name).toBe('catPoissonPrior');
+    expect(term.likelihoodFactorOverrides?.has('substitution-felsenstein')).toBe(true);
+    expect(term.operators.map(o => o.name).sort()).toEqual(['cat.alphaZSlice', 'cat.profileSlide', 'cat.reassignGibbs']);
+    expect(() => buildTerm(spec)).toThrow(/requires ctx.base/);
+  });
 });
