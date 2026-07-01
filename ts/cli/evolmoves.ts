@@ -811,29 +811,30 @@ async function executeMcmcRun(opts: any): Promise<void> {
             finalTarget = summedOutMSATarget();
             void alignAux;   // selects logUniformMatchesAux vs tkf92AlignmentAuxiliaryOverride once the move below exists
             //
-            // MISSING PIECE (kernel, NOT CLI) — STOP HERE.  Service B's target distribution is
-            // over (ancestral_seqs, leaf_seqs, tree): it REQUIRES history.seqs populated at every
-            // node, RESAMPLED each iteration from the target's own ancestral conditional.  That
-            // ancestral-residue sampler is NOT a runner-driven MCMC move: ts/ancestral.ts exposes
-            // sampleAncestralSequences() (a Felsenstein-conditional draw) but it is not wired as
-            // an Operator, the runner does not drive it, history.ts deliberately STRIPS internal-
-            // node residues (history.ts:~434 "ancestral sequences are sampled by MCMC, not
-            // [stored]"), and there is no 'ancestral.sequences' state slot / EffectClass /
-            // onHistoryProposed reconcile.  This is the F2.9 ancestral-sequence-sampling plugin
-            // (competitive-platform-roadmap.md, "✗", priority downstream) — and the summed-out
-            // target's ancestral conditional is the per-branch TKF92 pair-HMM one, NOT the plain
-            // Felsenstein draw sampleAncestralSequences gives, so the existing helper is not even
-            // the right conditional.  Holding ancestral residues fixed (or drawing once at init)
-            // would make the chain non-ergodic / biased over the ancestral marginal.  Wiring as
-            // much as is safe and refusing the run, per the task seam.
+            // MISSING PIECE (WIRING, not the algorithm) — STOP HERE.  Service B's target is over
+            // (ancestral_seqs, leaf_seqs, tree): it REQUIRES history.seqs populated at every node
+            // and RESAMPLED each iteration.  The ancestral draw itself ALREADY EXISTS and is the
+            // exact conditional: ts/ancestral.ts `sampleAncestralSequences()` is the Nielsen-2002
+            // Felsenstein peeling + stochastic-traceback sampler (tested in ancestral.test.ts;
+            // already used by the trait-CTMC and the A+B identity test).  Given the EXPLICIT
+            // alignment in the state, the per-column Felsenstein draw IS the exact ancestral-
+            // residue Gibbs conditional — the indel structure is fixed by the alignment, only
+            // residue identities vary, and the alignment is resampled separately by the alignment
+            // moves + the Service-A factor (this is the F-draw, NOT a per-branch pair-HMM one).
+            // What is NOT wired: `sampleAncestralSequences` as a runner-driven `kind:'gibbs'`
+            // Operator, a persistent ancestral-residue state (history.ts:~434 keeps seqs = LEAVES
+            // ONLY — "ancestral sequences are sampled by MCMC, not observed" — but that move was
+            // never hooked up), and an onHistoryProposed reconcile.  That wiring is the remaining
+            // F2.9 work (competitive-platform-roadmap.md).  Refusing the run until it lands.
             process.stderr.write(
-                'Error: --summed-out-msa requires the F2.9 ancestral-sequence-sampling plugin — a ' +
-                "sampled-and-resampled 'ancestral.sequences' latent (history.seqs at every node, drawn each " +
-                'iteration from the summed-out target\'s per-branch TKF92 ancestral conditional) — which is ' +
-                'NOT YET IMPLEMENTED (no ancestral MCMC move; the runner does not drive one; internal ' +
-                'residues are stripped from history.seqs). The summed-out target + Service-A alignment ' +
-                'auxiliary are assembled and validated (alignment-auxiliary.test.ts), but a valid chain ' +
-                'cannot be run without the ancestral move. See doc/plans/competitive-platform-roadmap.md (F2.9).\n');
+                'Error: --summed-out-msa needs the ancestral-residue resample wired as an MCMC move. ' +
+                'The sampler EXISTS and is the right conditional (ts/ancestral.ts sampleAncestralSequences ' +
+                '— the Felsenstein ancestral draw, which given the fixed alignment is the EXACT ' +
+                "ancestral-residue Gibbs conditional), but it is not yet a runner-driven Operator with a " +
+                "persistent 'ancestral.sequences' state (history.seqs is currently leaves-only) + reconcile. " +
+                'The summed-out target + Service-A auxiliary are assembled and validated ' +
+                '(alignment-auxiliary.test.ts); a valid chain just needs that F2.9 ancestral move wired. ' +
+                'See doc/plans/competitive-platform-roadmap.md (F2.9).\n');
             process.exit(1);
         }
 
