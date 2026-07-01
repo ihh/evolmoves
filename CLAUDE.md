@@ -122,6 +122,20 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   Felsenstein (`makeTKFLogLikelihood`) to sample the TKF92 posterior, `withAncestralSeqs`
   for a non-TKF92 summed-out target. NO LaTeX-spec section yet (deferred).
 
+### F2.3 (codon models) — empirical ECM + machinery shipped (2026-06-30)
+- **Multi-char prefix-code alphabet** is a general core primitive: `validatePrefixCode`/
+  `tokenizePrefixCode` (`ts/sequence.ts`); model JSON may give the alphabet as an ARRAY of
+  multi-char tokens (`alphabetFromModelJSON`, `ts/submat.ts`) — single-char STRING path
+  byte-identical. The kernel was already integer-token (`SymIndex[]`) based, so codons/large
+  alphabets run natively; only the input PARSE needed the token decode.
+- `ts/substmodels/codon.ts`: 61 sense codons (KGH07 order) + standard genetic code +
+  DNA→codon tokenizers. **KGH07 ECM** (`ts/__tests__/__data__/ecm-rest.json`) converted from
+  Historian's authoritative `ECMrest.json`; independently verified (byte-exact, reversibility
+  1.7e-18, Historian cross-check 0.042 nats). `-m ecm-rest.json` runs codon MCMC end-to-end.
+- Parametric ω codon models (M0/M1a/M2a Goldman-Yang, branch-site) are separate (tasks #22 /
+  F2.12), and reuse this genetic-code table. Pre-existing 3-taxon-star `alignNode` bug (not
+  codon-specific) tracked as task #27.
+
 ### Roadmap state
 - `doc/plans/competitive-platform-roadmap.md` §0bis audit table reflects shipped
   items.  Latest additions: F1.6 (per-leaf annotations), F3.2 (time-tree
