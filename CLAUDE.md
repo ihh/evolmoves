@@ -1,8 +1,38 @@
 # CLAUDE.md - EvolMoves Project Guide
 
-## Current state (last updated 2026-06-11)
+## ⚑ Keeping the project in sync — update these together
 
-The MCMC kernel is validated and the fast suite is green (740 tests, ~3 min).
+When implementation status changes — a feature ships, a file/flag is added, renamed,
+or removed, a plan completes — update **all** of these in the SAME change so they never
+drift (checking them is also the fast repo-tidy checklist):
+
+- **CLAUDE.md** (this file) — the "Current state" landmarks, the LaTeX↔TS cross-reference
+  table, and the implementation-status lists. **Bump the "last updated" date + test count.**
+- **README.md** — user-facing Capabilities + Usage (what the tool does + how to run it).
+- **`doc/plans/competitive-platform-roadmap.md`** — the §0bis audit table; flip `✗`/`~`/`✓`
+  **with evidence** when a feature ships (don't leave a stale `✗` on shipped work).
+- **`doc/plugin-author-guide.md`** — the plugin/extension reference; add a section when a
+  new reusable pattern lands (e.g. the auxiliary-state-target composition helpers).
+- **Agent memory** (`~/.claude/projects/…/memory/`) — MEMORY.md index + topic files: record
+  durable non-obvious facts, DELETE/UPDATE stale ones, keep index lines < ~200 chars (the
+  index loads every session — bloat has a real cost).
+- **CLI help** (`ts/options-spec.ts` `help:` strings) — MUST stay USER-FACING: what a flag
+  does + valid values. NEVER reference roadmap feature-IDs (`F2.x`), LaTeX `\secref`,
+  source-file paths, or issue numbers — those belong in code comments / the roadmap.
+
+**LaTeX (`doc/tex/main.tex`) is in a class of its own** — the definitive spec, edited ONLY
+by written proposal + explicit approval (see the dedicated section below). If code and
+LaTeX disagree, the LaTeX is right.
+
+**Doc-hierarchy taxonomy** (so a tidy is a quick sort, not a survey): `doc/` root = the
+how-we-work guides; `doc/plans/` = ACTIVE plans; `doc/proposals/` = design proposals +
+LaTeX-amendment proposals; `doc/archive/` (+ `/proposals`) = completed / handoff /
+retracted / superseded; `doc/findings/` = investigation results. Move a doc to `archive/`
+as it completes (don't let them pile up) and fix its in-repo path references when you move it.
+
+## Current state (last updated 2026-06-30)
+
+The MCMC kernel is validated and the fast suite is green (1481 tests / 181 suites, ~3 min).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
 ### MCMC kernel
