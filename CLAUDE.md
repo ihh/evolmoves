@@ -32,7 +32,7 @@ as it completes (don't let them pile up) and fix its in-repo path references whe
 
 ## Current state (last updated 2026-07-01)
 
-The MCMC kernel is validated and the fast suite is green (1579 tests / 184 suites, ~4 min).
+The MCMC kernel is validated and the fast suite is green (1602 tests / 186 suites, ~4 min).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
 ### MCMC kernel
@@ -111,6 +111,23 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   Apply this pattern to any future state migration (see `doc/migration-playbook.md`).
 - Phase 2 (actual time-tree mode: nodeTimes, clockRates, root, tree priors,
   Mode-2 operators) deferred to F3.1/F3.4 work.
+
+### F3 Yule (pure-birth) tree prior — SHIPPED (2026-07-01, spec-first)
+- LaTeX `\secref{yuleprior}` (approved amendment): the pure-birth diversification prior
+  the coalescent's `\secref{otherpriors}` placeholder anticipated. Density (crown-
+  conditioned, interval-backbone) `log p = (N-2)logλ − λL`, L = total tree time-length;
+  Option-1 root-age Exp prior sets the scale. `\cite{Yule1925}`; Nee1994/Stadler2009
+  named for the deferred BD (`\secref{bdpriors}`).
+- `ts/timetree/yule.ts` `yuleTerm`: `ownsTreePrior` sibling of `constantCoalescentTerm`;
+  owns `yule.lambda`; `yule.lambdaGibbs` samples the EXACT conjugate
+  `Gamma(N-1, L+lambdaPriorRate)` (Erlang). `yuleTermFixedLambda` for DB tests.
+- CLI `--yule` (implies `--time-tree`; mutually exclusive with `--masco`; selected as the
+  Mode-2 genealogy prior via the same if/else that picks MASCO vs coalescent);
+  `--yule-lambda-prior` / `--yule-root-prior` / `--weight-yule-lambda`. term-codec `yule`.
+- Tests `yule.test.ts` (density, tree stats, logProb, conjugate λ-Gibbs mean/var).
+- Remaining F3 (task #24): constant-rate **birth-death** (companion LaTeX proposal — the
+  Stadler reconstructed density), **FBD** (needs tip-dating), monophyly/calibration
+  constraints (F3.3), tip-dating (F3.5), a generative Yule SBC.
 
 ### F1.6 (per-leaf annotation data) — foundational subset shipped (2026-06-11)
 - `History.leafAnnotations?: Map<string, Map<Node, unknown>>` field.
