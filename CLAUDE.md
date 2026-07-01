@@ -89,9 +89,15 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
 - `History.leafAnnotations?: Map<string, Map<Node, unknown>>` field.
 - `LEAF_ANNOTATION_SPECS` registry (empty initially; plugins extend).
 - `validateLeafAnnotations`, `loadLeafAnnotationsTSV`, `mergeLeafAnnotations`.
-- Deferred to plugin consumers: CLI flag wiring, Stockholm `#=GS` parser,
-  Newick `[&kind=…]` extension, BEAST XML `<attr/>` parser, manifest schema
-  extension.
+- **Consumer helpers SHIPPED (2026-06-30):** `--leaf-annotations feature=file` /
+  `--dates` CLI flags; Stockholm `#=GS` parser; Newick `[&kind=…]` extension (via
+  `stripNewickMetadata` in `parseStockholm` — bracket-free trees byte-identical);
+  manifest schema (`leafAnnotationAbsPaths`, rerun-reproducible). Readers in
+  `ts/leaf-annotations.ts`; parse-raw-then-coerce-once (order-independent); merge
+  precedence = later source wins (sidecar over `#=GS`); DB-neutral (no annotation
+  input ⇒ field undefined ⇒ byte-identical).
+- Still library-only, consumed by the future BEAST importer (F5.5): BEAST XML
+  `<attr/>`/`<date/>` → `leafAnnotationsFromBeastTaxa`.
 
 ### F2.9 (ancestral-sequence sampling) + summed-out-MSA target — shipped (2026-06-30)
 - `ancestral-sampling.ts`: the `'ancestral.sequences'` slot + the standalone Gibbs

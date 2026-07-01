@@ -19,7 +19,7 @@
 
 import { Real } from '../mathutil';
 import {
-    Tree, Node, BranchLengthMap, BranchKey, makeBranchKey,
+    Tree, Node, BranchLengthMap, BranchKey, makeBranchKey, parseNewick, parseBranch,
 } from '../tree';
 
 export type Metadata = Map<string, string>;
@@ -148,7 +148,6 @@ function locateAttachment(plain: string, plainPos: number, afterLength: boolean)
 export function parseNewickWithMetadata(newick: string): ParsedNewickWithMetadata {
     const { plain, occurrences } = stripAndIndexMetadata(newick);
     // Defer to the canonical parser for tree / branch lengths / node names.
-    const { parseNewick } = require('../tree');
     const base = parseNewick(plain) as {
         tree: Tree; branchLengths: BranchLengthMap; nodeNames: string[];
     };
@@ -167,7 +166,6 @@ export function parseNewickWithMetadata(newick: string): ParsedNewickWithMetadat
             // Branch from nodeId to its parent.  Find a branch (lo, hi) in
             // `tree` with one endpoint equal to nodeId.
             for (const b of base.tree) {
-                const { parseBranch } = require('../tree');
                 const [lo, hi] = parseBranch(b);
                 if (lo === nodeId || hi === nodeId) {
                     // Pick the one closest to the root: the branch from nodeId
@@ -201,6 +199,20 @@ export function parseNewickWithMetadata(newick: string): ParsedNewickWithMetadat
         nodeMetadata,
         branchMetadata,
     };
+}
+
+/** Strip every `[...]` bracket comment (BEAST/FigTree `[&...]` metadata
+ *  AND plain comments) from a Newick string, returning a plain-Newick
+ *  string that {@link import('../tree').parseNewick} tokenises correctly.
+ *
+ *  `parseNewick`'s tokeniser treats `[` as an ordinary name character, so
+ *  a `#=GF NH` tree carrying `[&kind=…]` leaf comments would otherwise
+ *  parse the bracket INTO the leaf name (`a[&kind=Asia]`).  A bracket-free
+ *  Newick is returned byte-for-byte unchanged, so this is a no-op on the
+ *  common case (DB-neutral).  Nested brackets and `{…}` ranges are handled
+ *  by the shared {@link stripAndIndexMetadata}. */
+export function stripNewickMetadata(newick: string): string {
+    return stripAndIndexMetadata(newick).plain;
 }
 
 /** Parse a `{a,b,c}` range / list metadata value into a numeric array.

@@ -99,4 +99,23 @@ describe('parseBeastXML', () => {
         const out = parseBeastXML(src);
         expect(out.taxa[0].id).toBe('A&B');
     });
+
+    it('reads per-taxon <attr name= value=/> annotations (F1.6)', async () => {
+        const src = `<beast>
+  <taxa id="x">
+    <taxon id="A">
+      <date value="2003.5"/>
+      <attr name="location" value="US"/>
+      <attr name="host" value="bat"/>
+    </taxon>
+    <taxon id="B"/>
+  </taxa>
+</beast>`;
+        const out = parseBeastXML(src);
+        expect(out.taxa[0].date).toBeCloseTo(2003.5);
+        expect(out.taxa[0].attrs.get('location')).toBe('US');
+        expect(out.taxa[0].attrs.get('host')).toBe('bat');
+        // A taxon with no <attr> children still has an (empty) attrs map.
+        expect(out.taxa[1].attrs.size).toBe(0);
+    });
 });
