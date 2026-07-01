@@ -136,9 +136,13 @@ export function drawAncestralSeqs(
  * The F2.9 ancestral-sequence term.  Owns the `'ancestral.sequences'` slot, seeds
  * it from the exact ancestral conditional, provides the `resampleAncestral` Gibbs
  * operator, and reconciles the slot on every history-changing move via a full
- * fresh draw on the proposed history.  Contributes 0 to the additive log target —
- * the residues it maintains are read by the summed-out target's likelihood factors
- * (wired at CLI-assembly by {@link import('./cli/summed-out').summedOutAncestralAssembly}).
+ * fresh draw on the proposed history.  Contributes 0 to the additive log target.
+ *
+ * This is the STANDALONE Gibbs term (base_TKF92 H-marginal + ancestral residues as a
+ * pure by-product).  To make a summed-out sequence target actually READ the residues
+ * (sampling `π(H,anc) ∝ P_seq(seqs)·P(align|seqs)`), use
+ * {@link import('./ancestral-target').withAncestralSeqs} instead — it upgrades the
+ * `resampleAncestral` op to MH and folds the reconcile density into alignment moves.
  *
  * `sub` is the base substitution model used to define the draw; when the runner
  * passes live per-iteration `params` to the operator / hook, `params.sub` takes

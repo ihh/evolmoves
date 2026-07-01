@@ -775,9 +775,6 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // guards above still apply).
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- LogTargetTerm, kept loose like priorTerms
         let summedOutAncestralTerm: any;
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- summed-out readout scorer (history, params, extra) => Promise<Real>
-        let summedOutReadout: any;
-        let summedOutAlignAux: string | undefined;
         if (opts.finalTarget) {
             const ftModel = loadModel(opts.finalTarget);
             if (ftModel.alphabet.join('') !== alphabet.join('')) {
@@ -792,68 +789,62 @@ async function executeMcmcRun(opts: any): Promise<void> {
         }
 
         if (opts.summedOutMsa) {
-            // Service B — the explicit-ancestral summed-out-MSA target P(ancestral_seqs,
-            // leaf_seqs, tree) (ts/mcmc.ts summedOutMSATarget), with the explicit MSA carried
-            // as a NORMALISED nuisance via Service A (ts/alignment-auxiliary.ts).  The mode's
-            // ASSEMBLY is: the ancestral-residue Gibbs move (exact Felsenstein conditional) +
-            // the summed-out base_explicit readout (Service B + Service A).  See ts/cli/summed-out.ts.
+            // --summed-out-msa: sample the summed-out-MSA target
+            //     π(H, anc)  ∝  P_seq(all node seqs) · P(align | seqs)
+            // via ts/ancestral-target.ts `withAncestralSeqs` (+ ts/summed-out-examples.ts).  P_seq
+            // is a FULL-sequence model (the MSA is summed OUT of each per-branch marginal); the
+            // explicit MSA the chain still samples is re-weighted to a nuisance by P(align|seqs).
+            // The ancestral residues persist in the 'ancestral.sequences' slot and are resampled
+            // by an MH independence sampler; alignment moves reconcile them (with the rjMCMC
+            // density folded into the H-R).
             //
-            // GUARDS (conservative).  The ancestral reconcile sets realignDecoupledFactors, and
-            // the summed-out readout is not composed with an alternate likelihood factor / a
-            // factor-owning parameter plugin — so keep --summed-out-msa mutually exclusive with
-            // the pluggable-target / factor-owning plugins until that composition is validated.
+            // GUARDS.  The term OWNS both likelihood factors (substitution + indel) and declares
+            // realignDecoupledFactors, so it is mutually exclusive with --final-target and the
+            // other factor-owning plugins.
             if (opts.finalTarget) {
-                process.stderr.write('Error: --summed-out-msa installs the F2.9 ancestral-residue Gibbs move + summed-out readout, so it is mutually exclusive with --final-target\n');
+                process.stderr.write('Error: --summed-out-msa installs a factor-owning summed-out target, so it is mutually exclusive with --final-target\n');
                 process.exit(1);
             }
             if (opts.gtr || opts.sampleCmixture || opts.mixfrag || opts.sampleMixfrag || opts.sampleTkfdp || opts.sampleDynfield || opts.mixdom || opts.sampleMixdom) {
-                process.stderr.write('Error: --summed-out-msa (F2.9 ancestral Gibbs move + summed-out readout) is not yet composed with a factor-owning likelihood plugin, so it is mutually exclusive with --gtr / --sample-cmixture / --mixfrag / --sample-mixfrag / --sample-tkfdp / --sample-dynfield / --mixdom / --sample-mixdom\n');
+                process.stderr.write('Error: --summed-out-msa owns the substitution + indel likelihood factors, so it is mutually exclusive with --gtr / --sample-cmixture / --mixfrag / --sample-mixfrag / --sample-tkfdp / --sample-dynfield / --mixdom / --sample-mixdom\n');
                 process.exit(1);
             }
-            const alignAux = String(opts.alignAux ?? 'uniform');
+            const alignAux = String(opts.alignAux ?? 'tkf92');
             if (alignAux !== 'uniform' && alignAux !== 'tkf92') {
                 process.stderr.write(`Error: --align-aux must be 'uniform' or 'tkf92', got '${alignAux}'\n`);
                 process.exit(1);
             }
-            // F2.9 ASSEMBLY (see ts/cli/summed-out.ts for the full derivation).  The chain
-            // samples the joint π(H, anc) = base_TKF92(H)·π_Fels(anc|H): the H-marginal is the
-            // ordinary Felsenstein-marginal TKF92 posterior (alignment/topology/branch moves
-            // score base_TKF92, UNCHANGED), and the ancestral residues are an EXACT-conditional
-            // Gibbs by-product.  The ancestral term declares realignDecoupledFactors so an
-            // alignment/topology move fires its onHistoryProposed reconcile (a full exact
-            // ancestral redraw on the proposed history, logHR 0, keeping the slot length-valid);
-            // there is NO summed-out finalTarget as the SAMPLED target, so the realign has
-            // nothing to strip and scores base_TKF92 (= the joint's H-marginal).  The summed-out
-            // base_explicit(H_full) value (summedOut_B + Service_A) is reported as a per-run
-            // READOUT via the returned scorer.
-            const { summedOutAncestralAssembly } = await import('./summed-out');
-            const soa = summedOutAncestralAssembly(params.sub, alignAux as ('uniform' | 'tkf92'));
-            summedOutAncestralTerm = soa.term;
-            summedOutReadout = soa.readout;
-            summedOutAlignAux = alignAux;
-            // Move-pool restriction.  The ancestral term sets realignDecoupledFactors purely
-            // to activate the onHistoryProposed reconcile on the ALIGNMENT moves (via
-            // acceptAlignProposal — the reconcile keeps the ancestral slot length-valid when a
-            // move changes the columns).  That flag ALSO trips the runner's reattachMTM DB
-            // guard, which fires for the TOPOLOGY moves, so DISABLE MODE1/MODE2 topology moves
-            // (a topology-aware ancestral reconcile through reattachMTM is future work — it
-            // would fire the same hook, but the guard is conservative).  KEEP: the alignment
-            // moves (fire the reconcile) and treeScale/branchSlide/sliceBranch (they change
-            // branch lengths, not columns, so the ancestral residues stay length-valid; none of
-            // them read the ancestral residues — the sampled H-marginal is base_TKF92).
+            const soModel = String(opts.summedOutModel ?? 'fixed-pairhmm');
+            const { fixedPairHMMAncestralTarget, tkf92IdentityAncestralTarget } = await import('../summed-out-examples');
+            if (soModel === 'tkf92-identity') {
+                // P_seq = P(seqs)_tkf92 — provably reproduces the base-TKF92 chain (the identity golden).
+                summedOutAncestralTerm = tkf92IdentityAncestralTarget(params, { alignAux: alignAux as ('uniform' | 'tkf92') });
+            } else if (soModel === 'fixed-pairhmm') {
+                // P_seq = a fixed, time-independent, non-TKF92 pair HMM (the example demonstrator).
+                summedOutAncestralTerm = fixedPairHMMAncestralTarget(params, params.sub.getEqmProbs(), { alignAux: alignAux as ('uniform' | 'tkf92') });
+            } else {
+                process.stderr.write(`Error: --summed-out-model must be 'fixed-pairhmm' or 'tkf92-identity', got '${soModel}'\n`);
+                process.exit(1);
+            }
+            // Move-pool restriction.  The term's realignDecoupledFactors activates the
+            // onHistoryProposed reconcile on the ALIGNMENT moves (which keeps the ancestral slot
+            // length-valid + carries the rjMCMC density) but also trips the runner's reattachMTM
+            // DB guard on the TOPOLOGY moves — so disable MODE1/MODE2 topology moves (a
+            // topology-aware ancestral reconcile through reattachMTM is future work).  KEEP: the
+            // alignment moves (fire the reconcile), treeScale/branchSlide/sliceBranch (change
+            // branch lengths, not columns), and the resampleAncestral MH op.
             const summedOutDisabled: (keyof MCMCMoveWeights)[] = [
                 ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES,
             ];
             const soDisabled = summedOutDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
             for (const k of summedOutDisabled) moveWeights[k] = 0;
             if (!quiet) process.stderr.write(
-                `Registered F2.9 ancestral-sequence Gibbs move + summed-out-MSA readout ` +
-                `(Service-A '${alignAux}' alignment auxiliary). Sampled H-marginal = base TKF92 ` +
-                `(Felsenstein-marginal); ancestral residues drawn from the exact Felsenstein ` +
-                `conditional each iteration; summed-out base_explicit reported as a readout.` +
+                `Registered summed-out-MSA target (P_seq='${soModel}', Service-A '${alignAux}' alignment auxiliary). ` +
+                `Samples π(H,anc) ∝ P_seq(seqs)·P(align|seqs); ancestral residues resampled by an MH ` +
+                `independence sampler and reconciled on alignment moves.` +
                 (soDisabled.length > 0 ? ` Disabled topology moves [${soDisabled.join(', ')}] ` +
-                    `(the ancestral reconcile's realignDecoupledFactors trips the reattachMTM DB ` +
-                    `guard; alignment + branch-length + ancestral-Gibbs moves remain).` : '') + '\n');
+                    `(realignDecoupledFactors trips the reattachMTM DB guard; alignment + branch-length + ` +
+                    `ancestral moves remain).` : '') + '\n');
         }
 
         if (!quiet) process.stderr.write('Parsing input alignment...\n');
@@ -1416,14 +1407,9 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const initialLL = await makeTKFLogLikelihood(foldedParams, { ...initTargetConfig, boundExtra: initExtra })(initialHistory);
             if (!quiet) {
                 const folded = (priorTerms.length > 0 || finalTarget) ? ' (folded model)' : '';
+                // Under --summed-out-msa the term owns both factors, so this initial
+                // log-likelihood IS the summed-out target log P_seq(seqs)·P(align|seqs).
                 process.stderr.write(`Initial log-likelihood: ${initialLL.toFixed(4)}${folded}\n`);
-                // F2.9: report the summed-out base_explicit(H_full) readout at the initial
-                // (exact-conditional) ancestral draw — the summed-out-MSA target value the mode
-                // exposes (NOT the sampled H-marginal, which is the base_TKF92 above).
-                if (summedOutReadout !== undefined) {
-                    const ro = await summedOutReadout(initialHistory, foldedParams, initExtra);
-                    process.stderr.write(`Initial summed-out log-likelihood (base_explicit, Service-A '${summedOutAlignAux}'): ${ro.toFixed(4)}\n`);
-                }
                 process.stderr.write(`Running ${iterations} MCMC iterations (seed=${seed}, thinning=${thinning})...\n`);
             }
         }
