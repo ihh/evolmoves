@@ -368,6 +368,8 @@
 \newcommand\yulerate{\lambda}           % Yule/birth-death birth rate (\secref{yuleprior})
 \newcommand\treelen{L}                  % total time-length of a tree = sum of branch durations
 \newcommand\origin{\mathrm{or}}         % origin (stem) subscript, \nodeage_\origin
+\newcommand\deathrate{\mu}              % birth-death death rate (\secref{bdpriors})
+\newcommand\samplefrac{\rho}            % present-day sampling fraction (\secref{bdpriors})
 
 \newcommand\determinant{\mbox{det}}
 \newcommand\uniform{\mbox{Uniform}}
@@ -4635,14 +4637,60 @@ prior composes with any calibration of \secref{calibration}); option (2) is
 available when an explicit origin is wanted.  The pure-birth prior is validated by
 simulation-based calibration against a Yule simulator.
 
-\subsubsection{Birth-death and fossilised birth-death (placeholders)}
+\subsubsection{Constant-rate birth-death prior}
 \seclabel{bdpriors}
-The constant-rate birth-death prior (the Stadler reconstructed sampled-tree density
-\cite{Nee1994,Stadler2009}, generalising \eqref{eq:yuledensity} with a death rate
-$\mu>0$ and a present-day sampling fraction $\rho$) and the fossilised birth-death
-prior (which additionally requires the sampled-ancestor moves of
-\secref{timetreemoves} and the tip dates of \secref{calibration}) are specified
-when their moves land.
+
+The constant-rate birth-death (crBD) process generalises the Yule with a death rate:
+each extant lineage splits at rate $\yulerate$ and goes extinct at rate $\deathrate$
+($0\le\deathrate<\yulerate$), and each extant lineage at the present is sampled
+independently with probability $\samplefrac\in(0,1]$.  Extinct and unsampled lineages
+are pruned; we score the resulting {\em reconstructed} tree
+\cite{Nee1994,Stadler2009}.  Write $r=\yulerate-\deathrate$.  Two functions of a
+lineage age $\nodeage$ carry the process (for $\samplefrac=1$):
+\begin{equation}
+p_0(\nodeage) = \frac{\deathrate\,(1-e^{-r\nodeage})}{\yulerate-\deathrate e^{-r\nodeage}},
+\qquad
+p_1(\nodeage) = \frac{r^2\,e^{-r\nodeage}}{(\yulerate-\deathrate e^{-r\nodeage})^2}
+             = e^{-r\nodeage}\,\big(1-p_0(\nodeage)\big)^2,
+\eqnlabel{bdfunctions}
+\end{equation}
+$p_0$ the probability a lineage of age $\nodeage$ leaves no sampled descendant
+(extinction by the present), $p_1$ the single-sampled-descendant propagator; for
+$\samplefrac<1$ replace $\yulerate\!\to\!\samplefrac\yulerate$ and
+$\deathrate\!\to\!(1-\samplefrac)\yulerate+\deathrate$ in the denominators
+(\cite{Stadler2009}).
+
+For the reconstructed tree with $\nseqs$ tips, internal-node ages
+$\nodeage_1>\nodeage_2>\cdots>\nodeage_{\nseqs-1}$ ($\nodeage_1$ the root), the
+pruning likelihood --- each tip contributes $\samplefrac$, each edge multiplies by
+$p_1(\text{top})/p_1(\text{bottom})$, each of the $\nseqs-1$ internal nodes by
+$\yulerate$ --- telescopes to
+\begin{equation}
+\log\prob{\tree,\{\nodeage_n\}\mid\yulerate,\deathrate,\samplefrac}
+ = \nseqs\log\samplefrac + (\nseqs-1)\log\yulerate
+   + 2\log p_1(\nodeage_1) + \sum_{i=2}^{\nseqs-1}\log p_1(\nodeage_i),
+\eqnlabel{bddensity}
+\end{equation}
+conditioned on the root being the origin (the single ancestral lineage first splits
+at $\nodeage_1$).  Conditioning additionally on {\em survival} --- both root
+children leaving $\ge1$ sampled descendant, the usual choice --- subtracts
+$2\log\!\big(1-p_0(\nodeage_1)\big)$.  At $\deathrate=0,\samplefrac=1$ we have
+$p_1(\nodeage)=e^{-\yulerate\nodeage}$ and \eqref{eq:bddensity} collapses to
+$(\nseqs-1)\log\yulerate-\yulerate\treelen$ (using
+$2\nodeage_1+\sum_{i\ge2}\nodeage_i=\treelen$), i.e.\ the origin form of the Yule
+\eqref{eq:yuledensity} --- the two sections agree in the pure-birth limit.
+
+The sampled parameters are $\yulerate$ and $\deathrate$ (or the identifiable
+reparameterisation net diversification $d=\yulerate-\deathrate$ and turnover
+$\epsilon=\deathrate/\yulerate$ \cite{Nee1994}); $\samplefrac$ is fixed at the known
+sampling fraction (default $1$).  Priors default to $d\sim\mbox{Exp}$,
+$\epsilon\sim\mbox{Uniform}(0,1)$, resampled by Metropolis slides; $\yulerate$ has no
+closed-form conjugate under $\deathrate>0$ (unlike the Yule), so both are Metropolis
+moves.  The root-age treatment and time-scaling are as in the Yule
+(\secref{yuleprior}); the prior is validated by simulation-based calibration against
+a crBD simulator.  The {\em fossilised} birth-death (serially-sampled, with
+sampled-ancestor moves of \secref{timetreemoves} and tip dates of
+\secref{calibration}) is a later increment.
 
 
 \subsection{Molecular clock priors}
