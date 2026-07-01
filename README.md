@@ -35,3 +35,41 @@ The reference implementation of EvolMoves is in TypeScript.
 ## Installation
 
 Do `npm install`.
+
+## Capabilities
+
+The kernel jointly samples the tree topology, branch lengths, ancestral sequences, and
+the multiple alignment under the TKF92 indel model, and additionally supports:
+
+- **Substitution models** — dense reversible (GTR), block-diagonal site-class mixtures
+  (the LG-C series), +Γ rate variation, +I invariant sites; substitution/indel model
+  parameters are themselves sampleable (`--gtr`, `--gamma`, `--invariable`, `--sample-indel`,
+  `--sample-cmixture`), SBC-validated.
+- **Tree & clock priors** — uniform (Mode 1) and dated time-tree (Mode 2, `--time-tree`)
+  with constant-N_e coalescent + UCLN relaxed clock; structured coalescent (MASCO) and
+  discrete-trait phylogeography (Lemey CTMC) terms.
+- **Indel / alignment plugins** — MixFrag fragment-mixture indels (`--mixfrag`), MixDom
+  domain-segmentation models (`--mixdom`), the TKF-DP column-covariation sampler
+  (`--sample-tkfdp`) and its cap>2 dynamic latent field (`--sample-dynfield`).
+- **Summed-out-MSA / full-sequence targets** (`--summed-out-msa`) — sample
+  `π(H,anc) ∝ P_seq(all node seqs)·P(align|seqs)`, the seam for sequence models that score
+  full sequences without emitting an alignment (e.g. neural seq2seq evolution models). See
+  the plugin author guide's "auxiliary-state targets" section.
+- **Sampling machinery** — ESS / structure-ESS diagnostics, adaptive move weighting,
+  replica-exchange (MC³), MEA consensus decoding, posterior-predictive checks.
+- **Acceleration** — WASM + WebGPU/WGSL ports of the hot DP kernels (Forward, Felsenstein,
+  Viterbi, MixDom), validated bit-for-bit against the TypeScript reference.
+
+New models are added as **plugins** (`LogTargetTerm`s); see `doc/plugin-author-guide.md`.
+
+## Usage
+
+The MCMC command reads a Stockholm alignment and a JSON substitution model:
+
+```bash
+npx evolmoves -i input.stk -m model.json -n 10000 -s 1 -o samples.stk
+```
+
+`npx evolmoves --help` lists every flag (grouped by category). Subcommands `init`
+(build an initial alignment from unaligned FASTA), `consensus-alignment`, and
+`posterior-predictive` cover the surrounding workflow.
