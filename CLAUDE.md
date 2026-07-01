@@ -58,6 +58,29 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   Newick `[&kind=…]` extension, BEAST XML `<attr/>` parser, manifest schema
   extension.
 
+### F2.9 (ancestral-sequence sampling) + summed-out-MSA target — shipped (2026-06-30)
+- `ancestral-sampling.ts`: the `'ancestral.sequences'` slot + the standalone Gibbs
+  term (`ancestralSequencesTerm`); the exact draw is `ancestral.ts:sampleAncestralSequences`
+  (Felsenstein peeling + downward stochastic traceback), with its residue-marginal
+  DENSITY companion `ancestral.ts:logAncestralSequencesProb` (Felsenstein pinned − free,
+  class-summed — safe for mixtures).
+- **`ancestral-target.ts:withAncestralSeqs`** is the summed-out seam: it samples
+  `π(H,anc) ∝ P_seq(all node seqs)·P(align|seqs)` for ANY sequence model `P_seq` (the
+  neural-seq2seq target seam). A **direct mirror of `withIndelOrdering`** — owns both
+  likelihood factors (MixDom pattern), upgrades `resampleAncestral` to an MH independence
+  sampler, and folds the rjMCMC reconcile density into alignment moves' H-R. DB-validated
+  to machine precision (identity golden `logHR ≈ 1e-15`; mixture reconcile-density
+  normalizes `Σ_anc exp = 1`).
+- Example consumers (`summed-out-examples.ts`): Example A = a fixed, time-independent,
+  NON-TKF92 pair HMM (`makeFixedPairHMM`); Example B = the TKF92 identity (recovers
+  base-TKF92). CLI: `--summed-out-msa --summed-out-model fixed-pairhmm|tkf92-identity`.
+- Scope: the per-branch pairwise factorization (`P(seqs)`, `P(align|seqs)`, the identity
+  golden) is EXACT for single-class reversible TKF92; under a mixture it is a per-branch
+  approximation (the reconcile density stays exact). `summedOutMSATarget` (`mcmc.ts`) is
+  a TESTING/REFERENCE method only — prefer `tkf92SummedOutSeqLogL` for the value, plain
+  Felsenstein (`makeTKFLogLikelihood`) to sample the TKF92 posterior, `withAncestralSeqs`
+  for a non-TKF92 summed-out target. NO LaTeX-spec section yet (deferred).
+
 ### Roadmap state
 - `doc/plans/competitive-platform-roadmap.md` §0bis audit table reflects shipped
   items.  Latest additions: F1.6 (per-leaf annotations), F3.2 (time-tree

@@ -85,6 +85,43 @@ capability instead of probing fields — `isFactorOverriding`, `isMoveWeighting`
 `isStateful`, `isDecomposable`, `isHistoryHooking`, `isCalibrating`.  Implement
 only the facets you need.
 
+### Auxiliary-state targets — a target that OWNS a sampled auxiliary AND overrides factors
+
+Some targets need an auxiliary latent the ordinary Felsenstein-marginal likelihood sums
+out: the within-gap indel ORDERING ψ (order-sensitive indel models), the per-domain
+segmentation (MixDom), or the explicit ANCESTRAL residues (summed-out / neural-seq2seq
+targets).  The shared recipe — an owned slot + a resample operator + a factor override
+that reads the slot + an `onHistoryProposed` reconcile — is captured by two composition
+helpers you should COPY rather than re-derive:
+
+- **`withIndelOrdering(params, opts)`** (`ts/indel-ordering.ts`) — auxiliary = the branch
+  state-paths ψ.
+- **`withAncestralSeqs(params, opts)`** (`ts/ancestral-target.ts`) — auxiliary = the
+  internal-node residues; samples `π(H,anc) ∝ P_seq(all node seqs)·P(align|seqs)` for any
+  sequence model `P_seq` (see `ts/summed-out-examples.ts` for a worked non-TKF92 pair-HMM
+  consumer).
+
+The load-bearing rules (get these wrong and you target the WRONG distribution — both were
+caught by joint-DB gates):
+
+1. **Own the factors you replace, and SUBTRACT their base in the reconcile.**  The target
+   declares its factors (`substitution-felsenstein` / `indel-pairhmm`) as
+   `realignDecoupledFactors`, so an alignment/topology move scores its realign against the
+   DECOUPLED base (keeping `AlignSubtree` an exact M-H kernel).  In `onHistoryProposed` you
+   then re-add `ℓ̃ = ℓ − base_of_owned_factors` (via `makeTKFLogLikelihoodComponents`), so
+   `ℓ` REPLACES — not stacks on — the base.  Telescopes to `π ∝ exp(ℓ + Σ_{non-owned} base)`.
+2. **Reconcile the auxiliary with its rjMCMC dimension-matching density.**  When a history
+   move changes the auxiliary's support, carry-or-redraw it and fold `Σ reverse − Σ forward`
+   draw-density into the hook's `logHR` (mirror `reconcileOrdering`; `withAncestralSeqs`
+   full-redraws with `logAncestralSequencesProb` as the density).
+3. **The resample operator is `kind:'mh'` (independence sampler), not `'gibbs'`,** unless the
+   proposal is provably the target's exact conditional — return `logHR = logq(old) − logq(new)`
+   and let the runner add the target ratio.
+
+Topology via the multiple-try (K>1) reattach workhorse is NOT DB-validated with
+`realignDecoupledFactors` set (the runner throws) — route topology through K=1 reattach /
+NNI / PG / PGA, or disable native topology moves.
+
 ---
 
 ## Extension A — Named tempering-axes registry
