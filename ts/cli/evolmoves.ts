@@ -1268,6 +1268,31 @@ async function executeMcmcRun(opts: any): Promise<void> {
             pushTerm({ type: 'cMixtureBlockGibbs', opts: cmixOpts });
             if (!quiet) process.stderr.write(`Registered C-mixture substitution sampling (Holmes-Rubin block-Gibbs \\secref{subparamgibbsmix}; ${params.sub.getNumClasses()} classes seeded from model, weights weight ${opts.weightCmixtureWeights}, profiles weight ${opts.weightCmixtureProfiles}, exch weight ${exchW}${exchW > 0 ? '' : ' (exch fixed)'}${opts.cmixtureNormalize !== false ? ', unit-rate normalized' : ', UN-normalized (--no-cmixture-normalize)'}).\n`);
         }
+        if (opts.sampleGyOmega) {
+            // Goldman-Yang M0 codon Ka/Ks (roadmap F5.5 worked example; LaTeX spec
+            // deferred): rebuild a 61-codon reversible GY94 Q from ω (+ optionally κ) and
+            // REPLACE the substitution-felsenstein factor.  The codon equilibrium
+            // frequencies come from the loaded codon model (e.g. ecm-rest.json), so
+            // `-m ecm-rest.json --sample-gy-omega` = the ECM's codon frequencies with a
+            // sampled dN/dS.  Owns the substitution factor ⇒ mutually exclusive with the
+            // other substitution samplers.
+            if (opts.gtr || opts.sampleCmixture || opts.mixdom || opts.sampleMixdom || opts.sampleTkfdp || opts.sampleDynfield) {
+                process.stderr.write('Error: --sample-gy-omega owns the substitution-felsenstein factor, so it is mutually exclusive with --gtr / --sample-cmixture / --mixdom / --sample-mixdom / --sample-tkfdp / --sample-dynfield\n');
+                process.exit(1);
+            }
+            const codonFreqs = params.sub.getEqmProbs();
+            if (codonFreqs.length !== 61) {   // 61 sense codons of the standard code
+                process.stderr.write(`Error: --sample-gy-omega requires a 61-codon substitution model (e.g. -m ecm-rest.json); the loaded model has ${codonFreqs.length} states.\n`);
+                process.exit(1);
+            }
+            pushTerm({ type: 'goldmanYangKaKs', opts: {
+                codonFreqs,
+                sampleKappa: !!opts.sampleGyKappa,
+                omegaWeight: parseFloat(opts.weightGyOmega),
+                kappaWeight: parseFloat(opts.weightGyKappa),
+            } });
+            if (!quiet) process.stderr.write(`Registered Goldman-Yang M0 codon Ka/Ks sampling (dN/dS ω${opts.sampleGyKappa ? ' + ts/tv κ' : ', κ fixed at 2'}; GY94 Q from the 61-codon model equilibrium, unit-rate normalized; multiplicative RW Metropolis, ω weight ${opts.weightGyOmega}${opts.sampleGyKappa ? `, κ weight ${opts.weightGyKappa}` : ''}).\n`);
+        }
         if (opts.mixdom || opts.sampleMixdom) {
             // MixDom generalised Phylo-HMM (\secref{mixdom}): the term owns BOTH
             // likelihood factors (substitution-felsenstein AND indel-pairhmm) — the

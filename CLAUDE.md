@@ -30,9 +30,9 @@ LaTeX-amendment proposals; `doc/archive/` (+ `/proposals`) = completed / handoff
 retracted / superseded; `doc/findings/` = investigation results. Move a doc to `archive/`
 as it completes (don't let them pile up) and fix its in-repo path references when you move it.
 
-## Current state (last updated 2026-06-30)
+## Current state (last updated 2026-07-01)
 
-The MCMC kernel is validated and the fast suite is green (1481 tests / 181 suites, ~3 min).
+The MCMC kernel is validated and the fast suite is green (1579 tests / 184 suites, ~4 min).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
 ### MCMC kernel
@@ -132,9 +132,18 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   DNA→codon tokenizers. **KGH07 ECM** (`ts/__tests__/__data__/ecm-rest.json`) converted from
   Historian's authoritative `ECMrest.json`; independently verified (byte-exact, reversibility
   1.7e-18, Historian cross-check 0.042 nats). `-m ecm-rest.json` runs codon MCMC end-to-end.
-- Parametric ω codon models (M0/M1a/M2a Goldman-Yang, branch-site) are separate (tasks #22 /
-  F2.12), and reuse this genetic-code table. Pre-existing 3-taxon-star `alignNode` bug (not
-  codon-specific) tracked as task #27.
+- **Goldman-Yang M0 (Ka/Ks) SHIPPED** as the reference "own a factor + resample a scalar"
+  plugin (`ts/substmodels/goldman-yang.ts`, `goldmanYangKaKsPrior`): owns `codon.omega`
+  (+ optional `codon.kappa`) slots, overrides `'substitution-felsenstein'` by rebuilding a
+  61-codon reversible GY94 `Q = π_j·(ts?κ:1)·(nonsyn?ω:1)` (unit-rate normalised) from ω/κ
+  and scoring the shared `computeLogSub` (mcmc.ts, factored out of
+  `makeTKFLogLikelihoodComponents`); resamples ω/κ via multiplicative log-space RW Metropolis
+  slides (proposal HR `log(x'/x)`, ARR-adapted). DB-validated (grid-vs-MCMC ω posterior,
+  `_stat_goldman_yang_omega_db.test.ts`) + Q-correctness unit tests. Plugin-guide worked
+  exemplar. Site-specific ω (M1a/M2a/branch-site) remain future (F2.12); they reuse this
+  genetic-code table. (The pre-existing 3-taxon-star `alignNode` "sequence count mismatch"
+  surfaced during F2.3 was task #27 — RESOLVED: it was a root-dependent leaf-classification
+  bug in `isValidHistory`/`parseTreeAndMSA`; leaf ⟺ degree 1 everywhere now.)
 
 ### Roadmap state
 - `doc/plans/competitive-platform-roadmap.md` §0bis audit table reflects shipped

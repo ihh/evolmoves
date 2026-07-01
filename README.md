@@ -42,9 +42,11 @@ The kernel jointly samples the tree topology, branch lengths, ancestral sequence
 the multiple alignment under the TKF92 indel model, and additionally supports:
 
 - **Substitution models** — dense reversible (GTR), block-diagonal site-class mixtures
-  (the LG-C series), +Γ rate variation, +I invariant sites; substitution/indel model
-  parameters are themselves sampleable (`--gtr`, `--gamma`, `--invariable`, `--sample-indel`,
-  `--sample-cmixture`), SBC-validated.
+  (the LG-C series), +Γ rate variation, +I invariant sites, and empirical codon models
+  (61-sense-codon ECM, `-m ecm-rest.json`); substitution/indel parameters are themselves
+  sampleable — GTR exchangeabilities/frequencies, +Γ, +I, indel rates, site-class mixtures
+  (`--gtr`, `--gamma`, `--invariable`, `--sample-indel`, `--sample-cmixture`), and the codon
+  dN/dS ratio ω (Goldman-Yang Ka/Ks, `--sample-gy-omega`) — each SBC- or detailed-balance-gated.
 - **Tree & clock priors** — uniform (Mode 1) and dated time-tree (Mode 2, `--time-tree`)
   with constant-N_e coalescent + UCLN relaxed clock; structured coalescent (MASCO) and
   discrete-trait phylogeography (Lemey CTMC) terms.

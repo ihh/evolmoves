@@ -12,6 +12,7 @@ import { History, BuildMSA, AddBranch, DeleteBranch, SplitBranch, MergeBranches,
 import { TKF92Params, TKF92JointPairHMM, TriadHMM, TriadElim, TriadForwardMatrix, TriadRestoreNullState, SplitTriadPath, ComposeTriadPath, TriadStateIndex, MidAlphabetSymIndex, tkf92MarginalLengthLogProb, getTempSub, getTempIndel, getTempCoup } from "./tkf";
 import { ComposeSmideStatePaths, SmideForwardMatrix, SmideStatePath, TransposeSmideStatePath, SmideStateIndex } from "./smide";
 import { BranchExpCache, ColumnLogProb, logHistoryRootPSWM, precomputeFelsensteinParams } from "./felsenstein";
+import type { RateMatrix } from "./submat";
 import { branchExpInner, boundBranchExp, memoParamsHash } from "./cache/felsenstein-cache";
 import { felsensteinMSALogLikelihood, felsensteinMSALogLikelihoodAsync } from "./wasm/felsenstein-wasm";
 import { makeSmideForward, makeSmideForwardAsync } from "./wasm/smide-wasm";
@@ -1237,15 +1238,33 @@ export function makeTKFLogLikelihoodComponents(
   };
   return (history: History): { logIndel: Real, logSub: Real } => {
     const logIndel = computeLogIndel(history, untempered);
-    const msa = BuildMSA(history);
-    const nodes = Array.from(GetTreeNodes(history.tree));
-    const rootNode = nodes[nodes.length - 1];
-    const prefels = precomputeFelsensteinParams(untempered.sub, history.branchLength, history.tree, rootNode);
-    let logSub = 0;
-    for (const col of msa)
-      logSub += ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, prefels, rootNode);
+    const logSub = computeLogSub(history, untempered.sub);
     return { logIndel, logSub };
   };
+}
+
+/**
+ * The substitution-side log-likelihood at T_sub = 1 for an arbitrary rate matrix:
+ *
+ *   logSub = Σ_columns log ColumnProb(column | tree, branches, Q)
+ *
+ * Factored out of {@link makeTKFLogLikelihoodComponents} so a plugin substitution
+ * factor override that rebuilds `Q` from its own parameters (e.g. the Goldman–Yang
+ * codon model, `ts/substmodels/goldman-yang.ts`, which rebuilds a 61-codon Q from
+ * ω/κ) scores the SAME per-column Felsenstein sum the base target uses — one
+ * implementation, no divergence.  For a REVERSIBLE `Q` the column likelihood is
+ * root-independent (Felsenstein's pulley principle), so the root convention used
+ * here does not affect the result.
+ */
+export function computeLogSub(history: History, sub: RateMatrix): Real {
+  const msa = BuildMSA(history);
+  const nodes = Array.from(GetTreeNodes(history.tree));
+  const rootNode = nodes[nodes.length - 1];
+  const prefels = precomputeFelsensteinParams(sub, history.branchLength, history.tree, rootNode);
+  let logSub = 0;
+  for (const col of msa)
+    logSub += ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, prefels, rootNode);
+  return logSub;
 }
 
 /**

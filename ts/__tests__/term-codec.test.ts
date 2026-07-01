@@ -227,6 +227,7 @@ describe('term-codec: spec → buildTerm round-trip', () => {
     // CONSTRUCT them); this just exercises the dispatch arms so a future variant
     // added to the union without a builder arm fails the type-checker, not silently.
     const specs: LogTargetTermSpec[] = [
+      { type: 'goldmanYangKaKs', opts: { codonFreqs: Array(61).fill(1 / 61), sampleKappa: true } },
       { type: 'tabulatedLikelihood', opts: { cMin: 0.01, ratio: 2, K: 8, mode: 'piecewise-constant' } },
       { type: 'constantCoalescentFixedNe', ne: 1 },
       { type: 'constantCoalescent', opts: { neHyperRate: 1 } },
