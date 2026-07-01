@@ -91,6 +91,99 @@ export function lookupSymIndex(alphabet: Alphabet, sym: AlphSym): SymIndex | nul
 }
 
 /**
+ * Validates that an alphabet forms a PREFIX CODE: no token is a proper prefix
+ * of another token.  Under this condition the greedy left-to-right parse of a
+ * character stream into tokens (see {@link tokenizePrefixCode}) is UNIQUE, so a
+ * multi-character-token alphabet (e.g. the 61 codon triplets `"TTT"`, `"TTC"`,
+ * …) can back a sequence-of-tokens model with no ambiguity in the character →
+ * token decode.
+ *
+ * Single-character alphabets pass trivially (a 1-char token can only be a prefix
+ * of a longer token, and if all tokens are length 1 none can be — the check is a
+ * no-op for the DNA / protein / structural alphabets already in use).
+ * Fixed-length codon alphabets pass trivially for the same reason (equal-length
+ * distinct strings, none a prefix of another).  The check is what makes the
+ * variable-length / mixed-length custom-alphabet case safe.
+ *
+ * Also rejects an empty-string token and duplicate tokens (a duplicate makes the
+ * character → index map non-injective, which is a different but equally fatal
+ * ambiguity).
+ *
+ * @param alphabet The alphabet whose tokens to check.
+ * @throws Error naming the offending prefix/token pair if the prefix-code
+ *   property is violated.
+ */
+export function validatePrefixCode(alphabet: Alphabet): void {
+  const seen = new Set<AlphSym>();
+  for (const tok of alphabet) {
+    if (tok.length === 0) {
+      throw new Error('validatePrefixCode: alphabet contains an empty-string token');
+    }
+    if (seen.has(tok)) {
+      throw new Error(`validatePrefixCode: alphabet contains a duplicate token '${tok}'`);
+    }
+    seen.add(tok);
+  }
+  for (let i = 0; i < alphabet.length; i++) {
+    for (let j = 0; j < alphabet.length; j++) {
+      if (i === j) continue;
+      const a = alphabet[i];
+      const b = alphabet[j];
+      // a is a PROPER prefix of b (a shorter than b, and b starts with a).
+      if (a.length < b.length && b.startsWith(a)) {
+        throw new Error(
+          `validatePrefixCode: token '${a}' is a prefix of token '${b}' — ` +
+          `the character→token parse would be ambiguous. An alphabet must be a ` +
+          `prefix code (no token a prefix of another).`);
+      }
+    }
+  }
+}
+
+/**
+ * Greedily parse a character stream into a sequence of alphabet TOKENS,
+ * left-to-right.  At each position it consumes the (unique, by the prefix-code
+ * property) matching token.  Because the alphabet is a prefix code, the greedy
+ * choice is the only choice: no token is a prefix of another, so the shortest
+ * matching token at a position is the only matching token that can lead to a
+ * complete parse.
+ *
+ * @param text The raw character stream (e.g. a DNA string `"TTTAAAGGG"`).
+ * @param alphabet A prefix-code alphabet (validate it with
+ *   {@link validatePrefixCode} first; this function assumes the property and
+ *   picks the FIRST matching token, which is unambiguous under it).
+ * @returns The array of token strings (NOT indices).  Use
+ *   {@link symbolsToSequence} to convert to indices if needed.
+ * @throws Error if the stream cannot be fully decoded (an undecodable suffix —
+ *   no alphabet token matches at some position, e.g. a trailing partial codon or
+ *   an out-of-alphabet character).
+ */
+export function tokenizePrefixCode(text: string, alphabet: Alphabet): AlphSym[] {
+  const tokens: AlphSym[] = [];
+  let pos = 0;
+  while (pos < text.length) {
+    let matched: AlphSym | null = null;
+    for (const tok of alphabet) {
+      if (tok.length > 0 && text.startsWith(tok, pos)) {
+        matched = tok;
+        break;   // prefix code ⇒ the first match is the unique valid one
+      }
+    }
+    if (matched === null) {
+      const context = text.slice(pos, pos + 8);
+      throw new Error(
+        `tokenizePrefixCode: cannot decode character stream at position ${pos} ` +
+        `('${context}${text.length - pos > 8 ? '…' : ''}') — no alphabet token ` +
+        `matches. (A partial final token, e.g. a sequence length not a multiple ` +
+        `of the codon width, or an out-of-alphabet character, will trigger this.)`);
+    }
+    tokens.push(matched);
+    pos += matched.length;
+  }
+  return tokens;
+}
+
+/**
  * Case-insensitive index of a residue symbol in an alphabet.
  *
  * Tries the symbol as given, then its lower- and upper-case forms, so that

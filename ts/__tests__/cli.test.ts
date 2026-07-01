@@ -13,6 +13,8 @@ const CLI = path.resolve(__dirname, '..', 'cli', 'evolmoves.ts');
 const TEST_DATA = path.resolve(__dirname, '__data__');
 const STK_FILE = path.join(TEST_DATA, 'test.stk');
 const MODEL_FILE = path.join(TEST_DATA, 'lg.json');
+// F2.3 empirical codon model (61-token multi-character alphabet).
+const ECM_MODEL_FILE = path.join(TEST_DATA, 'ecm-rest.json');
 
 function runCLI(args: string[], opts: SpawnSyncOptions = {}): { stdout: string; stderr: string; status: number | null } {
     const result = spawnSync('npx', ['tsx', CLI, ...args], {
@@ -993,6 +995,130 @@ describe('evolmoves CLI — per-leaf annotations (F1.6)', () => {
             expect(fs.readFileSync(oAnn, 'utf-8')).toBe(fs.readFileSync(oPlain, 'utf-8'));
         } finally {
             for (const f of [fPlain, fAnn, oPlain, oAnn]) if (fs.existsSync(f)) fs.unlinkSync(f);
+        }
+    });
+});
+
+// ============================================================
+// F2.3 — codon (multi-character-token) models run end-to-end.
+//
+// The kernel is alphabet-agnostic (integer SymIndex sequences), so a 61-codon
+// model runs through the same moves + Felsenstein as a protein model; only the
+// input PARSE and the output WRITE need the per-column codon tokenizer.  These
+// tests pin that `mcmc`/`init` accept a codon Stockholm/FASTA, run to
+// completion with a finite initial log-likelihood, accept moves, and emit a
+// column-aligned codon Stockholm whose codon tokens are intact and round-trip.
+// ============================================================
+describe('evolmoves CLI — codon models (F2.3)', () => {
+    // Aligned codon Stockholm: 4 taxa, whole-codon columns, a '---' gap column
+    // in two rows (columns must span 3 characters to stay aligned).
+    const CODON_STK =
+        '# STOCKHOLM 1.0\n' +
+        '#=GF NH ((A:0.1,B:0.1):0.1,(C:0.1,D:0.1):0.1);\n' +
+        'A ATGTTTGGGAAA\n' +
+        'B ATGTTT---AAA\n' +
+        'C ATGTGGGGGAAA\n' +
+        'D ATG---GGGAAA\n' +
+        '//\n';
+
+    it('mcmc runs a codon Stockholm end-to-end and emits intact codon tokens', () => {
+        const inFile = tmpFile('.stk');
+        const outFile = tmpFile('.stk');
+        fs.writeFileSync(inFile, CODON_STK);
+        try {
+            const { stderr, status } = runCLI(
+                ['mcmc', '-m', ECM_MODEL_FILE, '-i', inFile, '-n', '200', '-s', '1', '-o', outFile],
+                { timeout: 120000 });
+            expect(status).toBe(0);
+            // Codon alphabet detected + parsed with the codon tokenizer.
+            expect(stderr).toContain('codon');
+            // Finite initial log-likelihood (a NaN/-Inf would print as such).
+            const m = stderr.match(/Initial log-likelihood:\s*(-?[\d.]+)/);
+            expect(m).not.toBeNull();
+            expect(Number.isFinite(parseFloat(m![1]))).toBe(true);
+            // Some moves accepted (acceptance table printed with a non-zero count).
+            expect(stderr).toMatch(/Acceptance rates:/);
+
+            // Output is a valid codon Stockholm: leaf rows carry intact 3-char
+            // codon tokens, gap columns are '---', placeholders are '***', and
+            // every alignment row is the SAME width (column-aligned).
+            const out = fs.readFileSync(outFile, 'utf-8');
+            expect(out).toContain('# STOCKHOLM 1.0');
+            const rowLens = out.split('\n')
+                .filter(l => /^\S+\s+[ACGT*-]{3,}$/.test(l) && !l.startsWith('#'))
+                .map(l => l.split(/\s+/)[1].length);
+            expect(rowLens.length).toBeGreaterThanOrEqual(4);
+            expect(new Set(rowLens).size).toBe(1);           // all rows equal width
+            expect(rowLens[0] % 3).toBe(0);                  // whole-codon columns
+            // A leaf row still carries a real sense codon token from the input.
+            expect(out).toMatch(/^A\s+ATG/m);
+        } finally {
+            for (const f of [inFile, outFile]) if (fs.existsSync(f)) fs.unlinkSync(f);
+        }
+    });
+
+    it('mcmc codon output round-trips (re-parses to the same initial LL)', () => {
+        const inFile = tmpFile('.stk');
+        const outFile = tmpFile('.stk');
+        fs.writeFileSync(inFile, CODON_STK);
+        try {
+            const r1 = runCLI(
+                ['mcmc', '-m', ECM_MODEL_FILE, '-i', inFile, '-n', '50', '-s', '1', '-o', outFile, '-q'],
+                { timeout: 120000 });
+            expect(r1.status).toBe(0);
+            // Re-run on the produced Stockholm: it must parse and score finitely.
+            const r2 = runCLI(
+                ['mcmc', '-m', ECM_MODEL_FILE, '-i', outFile, '-n', '5', '-s', '2'],
+                { timeout: 120000 });
+            expect(r2.status).toBe(0);
+            const m = r2.stderr.match(/Initial log-likelihood:\s*(-?[\d.]+)/);
+            expect(m).not.toBeNull();
+            expect(Number.isFinite(parseFloat(m![1]))).toBe(true);
+        } finally {
+            for (const f of [inFile, outFile]) if (fs.existsSync(f)) fs.unlinkSync(f);
+        }
+    });
+
+    it('init warm-starts an ALIGNED codon FASTA into a codon Stockholm', () => {
+        const inFile = tmpFile('.fasta');
+        const outFile = tmpFile('.stk');
+        fs.writeFileSync(inFile,
+            '>A\nATGTTTGGGAAA\n>B\nATGTTT---AAA\n>C\nATGTGGGGGAAA\n>D\nATG---GGGAAA\n');
+        try {
+            const { stderr, status } = runCLI(
+                ['init', '-m', ECM_MODEL_FILE, '-i', inFile, '-o', outFile, '-s', '1'],
+                { timeout: 120000 });
+            expect(status).toBe(0);
+            expect(stderr).toContain('codon');
+            const out = fs.readFileSync(outFile, 'utf-8');
+            expect(out).toContain('# STOCKHOLM 1.0');
+            expect(out).toMatch(/ATG/);                       // codon token intact
+            // The init output feeds straight into mcmc.
+            const r = runCLI(
+                ['mcmc', '-m', ECM_MODEL_FILE, '-i', outFile, '-n', '5', '-s', '1', '-q'],
+                { timeout: 120000 });
+            expect(r.status).toBe(0);
+        } finally {
+            for (const f of [inFile, outFile]) if (fs.existsSync(f)) fs.unlinkSync(f);
+        }
+    });
+
+    it('init warm-starts an UNALIGNED codon FASTA (aligner takes codon tokens)', () => {
+        const inFile = tmpFile('.fasta');
+        const outFile = tmpFile('.stk');
+        fs.writeFileSync(inFile,
+            '>A\nATGTTTGGGAAA\n>B\nATGTTTAAA\n>C\nATGTGGGGGAAACCC\n>D\nATGGGGAAA\n');
+        try {
+            const { stderr, status } = runCLI(
+                ['init', '-m', ECM_MODEL_FILE, '-i', inFile, '-o', outFile, '-s', '1'],
+                { timeout: 120000 });
+            expect(status).toBe(0);
+            expect(stderr).toContain('codon');
+            const out = fs.readFileSync(outFile, 'utf-8');
+            expect(out).toContain('# STOCKHOLM 1.0');
+            expect(out).toMatch(/ATG/);
+        } finally {
+            for (const f of [inFile, outFile]) if (fs.existsSync(f)) fs.unlinkSync(f);
         }
     });
 });

@@ -16,10 +16,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { execSync } from 'child_process';
 import { Alphabet, indexOfResidue } from '../sequence';
+import { tokenizeCodonRow } from '../substmodels/codon';
 import { History, parseStockholm, historyToStockholm, isValidHistory, suppressDegree2Nodes } from '../history';
 import { extendedObservedAlphabet, decodeResidue, InputTolerance, ExtendedAlphabet } from '../iupac';
 import { TKF92Params, TKF92IndelParams, tkf92ParamsFromState } from '../tkf';
-import { DenseRateMatrix, BlockyRateMatrix, denseRateMatrixFromJSON, blockyRateMatrixFromJSON } from '../submat';
+import { DenseRateMatrix, BlockyRateMatrix, denseRateMatrixFromJSON, blockyRateMatrixFromJSON, alphabetFromModelJSON } from '../submat';
 import { MCMCMoveWeights } from '../mcmc-runner';
 import { runMCMC, MCMCConfig, buildTargetConfig,
     MODE1_TOPOLOGY_MOVES, MODE1_BRANCH_LENGTH_MOVES, MODE2_NATIVE_TOPOLOGY_MOVES, ALIGNMENT_MOVES } from '../mcmc-runner';
@@ -60,7 +61,10 @@ import { CommandName, optionSpecsFor, parseOptions } from '../options-spec';
 // ============================================================
 
 interface ModelJSON {
-    alphabet: string;
+    /** Single-character-token STRING (legacy: DNA/protein) or an ARRAY of
+     *  (possibly multi-char) token strings (F2.3 codon models — prefix-code
+     *  checked by {@link alphabetFromModelJSON}). */
+    alphabet: string | string[];
     insrate?: number;
     delrate?: number;
     insextprob?: number;
@@ -82,7 +86,9 @@ function loadModel(modelPath: string): { params: TKF92Params; alphabet: Alphabet
     const raw = fs.readFileSync(modelPath, 'utf-8');
     const json: ModelJSON = JSON.parse(raw);
 
-    const alphabet: Alphabet = json.alphabet.split('');
+    // Alphabet: string (single-char tokens, byte-identical legacy path) or an
+    // array of multi-char tokens (F2.3 codons; prefix-code validated).
+    const alphabet: Alphabet = alphabetFromModelJSON(json.alphabet);
     // Profile-mixture models (LG+CK) load as a block-diagonal BlockyRateMatrix;
     // single-component models as a DenseRateMatrix.
     let sub = json.mixture ? blockyRateMatrixFromJSON(json) : denseRateMatrixFromJSON(json);
@@ -129,19 +135,60 @@ function loadModel(modelPath: string): { params: TKF92Params; alphabet: Alphabet
 }
 
 /**
- * Build the extended observed alphabet + tolerant per-character decoder for an
- * input (ts/iupac.ts).  Use `ext.alphabet` everywhere the base alphabet was
- * passed to parsers / writers so IUPAC degenerate codes get valid indices and
- * round-trip on output; pass `decodeChar` to `parseStockholm` so lowercase
- * inserts uppercase, degenerate codes decode to multi-one-hot wildcards, and
- * unknowns map to a wildcard (lenient) or throw (strict).
+ * True iff the model alphabet is a multi-character-token (F2.3 codon) alphabet —
+ * i.e. at least one alphabet token spans more than one character.  The kernel is
+ * alphabet-agnostic (integer SymIndex sequences), so a codon model runs through
+ * the same moves/likelihood as a protein model; only the input PARSE and the
+ * output WRITE need the per-column codon tokenizer, which the CLI wires when this
+ * is true.  (An earlier `assertSingleCharAlphabet` guard blocked codon models at
+ * the `mcmc`/`init` entry points; it was removed once the token-aware parse +
+ * output round-trip landed.)
+ */
+function isMultiCharAlphabet(alphabet: Alphabet): boolean {
+    return alphabet.some(tok => tok.length !== 1);
+}
+
+/**
+ * Build the extended observed alphabet + tolerant decoder for an input
+ * (ts/iupac.ts), plus (for a multi-char codon alphabet) the per-column
+ * `tokenizeRow` splitter.  Use `ext.alphabet` everywhere the base alphabet was
+ * passed to parsers / writers so degenerate/wildcard codes get valid indices and
+ * round-trip on output; pass `decodeChar` (+ `tokenizeRow`) to `parseStockholm`.
+ *
+ * SINGLE-CHAR path (protein/DNA): `decodeChar` decodes one CHARACTER (lowercase
+ * inserts uppercase, IUPAC degenerate codes → multi-one-hot wildcards, unknowns →
+ * wildcard in lenient mode / throw in strict); `tokenizeRow` is undefined so
+ * parseMSA falls back to one-char-per-column (byte-identical legacy behaviour).
+ *
+ * MULTI-CHAR path (codons): `tokenizeRow` = {@link tokenizeCodonRow} splits a row
+ * into whole-codon columns (`'TTT'`, a `'---'` gap column, a `'***'` placeholder
+ * column).  `decodeChar` then decodes one whole TOKEN: an all-gap-char token
+ * (e.g. `'---'`) → -1 (gap) — this fixes the footgun where the default
+ * per-character `decodeResidue` would compare a 3-char token against a 1-char gap
+ * char and never see the gap; otherwise the codon token is looked up in the
+ * extended (codon) alphabet, with `'?'` as the lenient wildcard.
  */
 function tolerantInput(baseAlph: Alphabet, strict: boolean): {
     ext: ExtendedAlphabet; decodeChar: (c: string) => number;
+    tokenizeRow?: (row: string) => string[];
 } {
     const ext = extendedObservedAlphabet(baseAlph);
     const mode: InputTolerance = strict ? 'strict' : 'lenient';
-    return { ext, decodeChar: (c: string) => decodeResidue(c, ext, mode) };
+    if (!isMultiCharAlphabet(baseAlph)) {
+        return { ext, decodeChar: (c: string) => decodeResidue(c, ext, mode) };
+    }
+    // Codon (multi-char-token) path: decode a whole per-column TOKEN.
+    const GAP_CHARS = new Set(['-', '.', '~']);
+    const decodeToken = (tok: string): number => {
+        // A gap column is a run of gap characters (e.g. '---'); map to -1 so
+        // parseMSA drops it from the ungapped sequence but still lays a column.
+        if (tok.length > 0 && [...tok].every(ch => GAP_CHARS.has(ch))) return -1;
+        // Otherwise a residue codon (or the synthetic '?' wildcard): index it in
+        // the extended alphabet.  decodeResidue's single-char gap short-circuit
+        // never fires for a >1-char codon token, so this is the codon lookup.
+        return decodeResidue(tok, ext, mode);
+    };
+    return { ext, decodeChar: decodeToken, tokenizeRow: (row: string) => tokenizeCodonRow(row) };
 }
 
 /** Lenient tolerant `parseStockholm` for read-only consumers of sample traces
@@ -786,6 +833,9 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // Load model and input
         if (!quiet) process.stderr.write('Loading model...\n');
         const { params, alphabet } = loadModel(modelPath);
+        if (!quiet && isMultiCharAlphabet(alphabet)) process.stderr.write(
+            `Multi-character-token (codon) alphabet detected (${alphabet.length} tokens); ` +
+            `parsing input with the per-column codon tokenizer.\n`);
 
         // #145B: optional pluggable final target.  The chain PROPOSES with -m
         // (cheap) but ACCEPTS against this substitution model (substitution-only
@@ -873,8 +923,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
 
         if (!quiet) process.stderr.write('Parsing input alignment...\n');
         const stkContent = fs.readFileSync(inputPath, 'utf-8');
-        const { ext, decodeChar } = tolerantInput(alphabet, strictInput);
-        let { history: initialHistory } = parseStockholm(stkContent, ext.alphabet, '-', decodeChar);
+        const { ext, decodeChar, tokenizeRow } = tolerantInput(alphabet, strictInput);
+        let { history: initialHistory } = parseStockholm(stkContent, ext.alphabet, '-', decodeChar, tokenizeRow);
         noteDegenerate(initialHistory, ext, quiet);
 
         // Mode-1 un-rooting: merge out the bifurcating (degree-2) root so topology
@@ -2138,6 +2188,33 @@ function encodeWithGaps(s: string, alphabet: Alphabet, gapChar: string, decodeCh
     return { residues, colMap };
 }
 
+/**
+ * Codon-aware version of {@link encodeWithGaps} for the `init` warm-start.  A
+ * codon row is tokenized into whole-codon COLUMNS ({@link tokenizeCodonRow}) —
+ * `'TTT'` residue, `'---'` gap, `'***'` placeholder — then each residue codon is
+ * decoded to a SymIndex against the codon alphabet.  `colMap` is in CODON-column
+ * units (one entry per non-gap codon), so `presupMSA.nCols` counts codon columns
+ * and the warm-start MSA is consistent with a codon-token `history.seqs`.
+ */
+function encodeCodonWithGaps(row: string, alphabet: Alphabet): {
+    residues: number[]; colMap: number[];
+} {
+    const residues: number[] = [];
+    const colMap: number[] = [];
+    const tokens = tokenizeCodonRow(row);
+    for (let col = 0; col < tokens.length; col++) {
+        const tok = tokens[col];
+        // Gap column ('---' etc.) or placeholder ('*'/'***') → no residue.
+        if ([...tok].every(ch => ch === '-' || ch === '.' || ch === '~')) continue;
+        if (/^\*+$/.test(tok)) continue;
+        const idx = indexOfResidue(alphabet, tok);
+        if (idx < 0) throw new Error(`Codon token '${tok}' not in alphabet (61-codon sense set)`);
+        residues.push(idx);
+        colMap.push(col);
+    }
+    return { residues, colMap };
+}
+
 const initCommand = program.command('init')
     .description('Build an initial History from unaligned (or partially-prepared) sequences via the warm-start pipeline');
 applyOptionSpecs(initCommand, 'init');
@@ -2165,6 +2242,10 @@ initCommand
 
         if (!quiet) process.stderr.write('Loading model...\n');
         const { params: tkfParams, alphabet } = loadModel(modelPath);
+        const codonModel = isMultiCharAlphabet(alphabet);
+        if (!quiet && codonModel) process.stderr.write(
+            `Multi-character-token (codon) alphabet detected (${alphabet.length} tokens); ` +
+            `warm-starting on codon-tokenized input.\n`);
 
         // Tolerant decoder for the warm-start: uppercase + gap normalisation
         // (handled in decodeResidue), and COLLAPSE any IUPAC degenerate / unknown
@@ -2197,15 +2278,24 @@ initCommand
             const colAssignments: number[][] = [];
             let nCols = 0;
             for (const s of fasta.seqs) {
-                const { residues, colMap } = encodeWithGaps(s, alphabet, '-', initDecode);
+                // Codon: tokenize into codon columns (nCols = codon columns);
+                // single-char: per-character encode (nCols = characters).
+                const { residues, colMap } = codonModel
+                    ? encodeCodonWithGaps(s, alphabet)
+                    : encodeWithGaps(s, alphabet, '-', initDecode);
                 sequences.push(residues);
                 colAssignments.push(colMap);
-                if (s.length > nCols) nCols = s.length;
+                const cols = codonModel ? Math.floor(s.length / 3) : s.length;
+                if (cols > nCols) nCols = cols;
             }
             presupMSA = { colAssignments, nCols };
         } else {
             for (const s of fasta.seqs) {
-                const { residues } = encodeWithGaps(s, alphabet, '-', initDecode);
+                // Unaligned codon leaf: tokenize the whole ungapped nucleotide
+                // stream into codon SymIndices (the FSA aligner takes number[][]).
+                const { residues } = codonModel
+                    ? encodeCodonWithGaps(s, alphabet)
+                    : encodeWithGaps(s, alphabet, '-', initDecode);
                 sequences.push(residues);
             }
         }

@@ -111,6 +111,24 @@ export interface ExtendedAlphabet {
  * them up) agree without sharing an object.
  */
 export function extendedObservedAlphabet(baseAlph: Alphabet): ExtendedAlphabet {
+  // IUPAC degeneracy is a single-CHARACTER concept (a nucleotide/residue letter
+  // standing for a set of bases).  A multi-char-token alphabet (F2.3 codons) has
+  // no IUPAC degenerate codes, so the extension is DEGENERACY-FREE: the base
+  // tokens plus one synthetic all-base wildcard.  This keeps the CORE Felsenstein
+  // path (`buildObservationMap`) working for codons — the degenerate augmentation
+  // is simply empty — while not fabricating single-char degeneracy tokens that
+  // would collide with codon strings.  (The CLI single-char INPUT pipeline
+  // guards multi-char alphabets separately, where a per-character decode is
+  // genuinely required.)
+  if (baseAlph.some(tok => tok.length !== 1)) {
+    const alphabet: Alphabet = [...baseAlph];
+    const expansion = new Map<SymIndex, SymIndex[]>();
+    baseAlph.forEach((_, i) => expansion.set(i, [i]));
+    const wildcardIndex = alphabet.length;
+    alphabet.push('?');   // synthetic full-wildcard token (never collides — no codon is '?')
+    expansion.set(wildcardIndex, baseAlph.map((_, i) => i));
+    return { alphabet, baseSize: baseAlph.length, expansion, wildcardIndex, kind: 'other' };
+  }
   const codes = degenerateCodesFor(baseAlph);
   const alphabet: Alphabet = [...baseAlph];
   const expansion = new Map<SymIndex, SymIndex[]>();
