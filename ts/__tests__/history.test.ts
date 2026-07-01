@@ -1,10 +1,10 @@
 import { MSA, MSALengths, MSAToGappedFasta, NodeNameMap } from '../msa';
 import { BuildMSA, History, historyToStockholm, parseStockholm, parseNewickAndFasta, parseTreeAndMSA,
      AddBranch, DeleteBranch, SplitBranch, MergeBranches, MakeSubtree, MakePairGuide, MakeEnvelope, 
-     PairwiseEnvelopeCoordinates, EnvelopeCoordinates, isValidHistory } from '../history';
+     PairwiseEnvelopeCoordinates, EnvelopeCoordinates, isValidHistory, suppressDegree2Nodes } from '../history';
 import { PairwiseAlignment, PairwiseAlignmentMap } from '../pairalign';
 import { SeqLen, SeqLenMap, NodeSeqMap, Alphabet, SeqPos, createDummyAlphabetMapping } from '../sequence';
-import { Tree, Children, GetTreeNodes, BranchLengthMap, makeBranchKey, BranchKey, Node, parseBranch } from '../tree';
+import { Tree, Children, degree, GetTreeNodes, BranchLengthMap, makeBranchKey, BranchKey, Node, parseBranch } from '../tree';
 import { TKF92JointPairHMM, TKF92IndelParams } from '../tkf';
 import { DenseRateMatrix, RateMatrix } from '../submat';
 
@@ -82,6 +82,23 @@ describe('parseStockholm', () => {
     const { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs } = history;
 
     runParseMSATest(pairwise, tree, branchLengths, nodeNameMap, seqs, msa);
+  });
+});
+
+describe('isValidHistory root-invariance (regression #27)', () => {
+  it('accepts an unrooted star whose max node-id is a leaf', () => {
+    // A 3-taxon tree, after Mode-1 degree-2 root suppression, is a degree-3 STAR whose
+    // highest node-id is a LEAF (C).  isValidHistory used to classify leaf/internal by
+    // rooting at Math.max(node); rooting AT that leaf mislabels it internal, so
+    // seqs.size (3) !== leafNodes.size (2) → a spurious "sequence count mismatch" that
+    // crashed the first alignNode move on any such tree.  Now classified by degree
+    // (root-invariant).
+    const stk = '# STOCKHOLM 1.0\n#=GF NH ((A:0.3,B:0.3):0.2,C:0.4);\nA ar\nB ar\nC ac\n//\n';
+    const { history } = parseStockholm(stk, proteinAlphabet);
+    const star = suppressDegree2Nodes(history);
+    const maxId = Math.max(...GetTreeNodes(star.tree));
+    expect(degree(maxId, star.tree)).toBe(1);   // the fixture genuinely puts a leaf at the max id
+    expect(isValidHistory(star)).toBe(true);     // was false before the fix
   });
 });
 
