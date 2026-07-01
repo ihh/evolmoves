@@ -12,10 +12,26 @@
  * to ≤ 1e-8, for ANY history h with EXPLICIT ancestral residues.  `base_explicit`
  * is the explicit-residue history likelihood
  *   base_explicit(h) = Σ_branches logPairAlignProb(jointHMM_b, a_b, δx, δy)
- *                      − Σ_nodes (deg(n)−1) · marginalLength(L_n)
+ *                      − Σ_nodes (deg(n)−1) · [ marginalLength(L_n) + Σ_res log π(res) ]
  * computed here INDEPENDENTLY of A and B (directly via the trusted
- * `logPairAlignProb` + `tkf92MarginalLengthLogProb`), so the identity validates
- * BOTH B and the tkf92 mode of A against the trusted base.
+ * `logPairAlignProb` + `tkf92MarginalLengthLogProb` + `π`), so the identity
+ * validates BOTH B and the tkf92 mode of A against the trusted base.  The per-node
+ * normalization subtracts the FULL single-sequence equilibrium probability
+ * `P_eqm(x_n) = marginalLength(L_n) + Σ_res log π(res)` (length AND composition):
+ * the joint pair-HMM match emits `log[π(parent)·P(child|parent)]`, so each node's
+ * composition is re-emitted once per incident branch and must be divided out
+ * `(deg−1)` times.  This is exactly the tree-MRF factorization of the
+ * explicit-residue history, so marginalizing the ancestral residues recovers
+ * `makeTKFLogLikelihood` (the `makeTKF gate` test below).
+ *
+ * THE MODEL-CONSISTENCY GATE (the check the identity alone lacked): on random
+ * tiny histories with EXPLICIT ancestral residues, enumerating the internal-node
+ * residues gives
+ *   Σ_anc exp( base_explicit(h) )  ==  makeTKFLogLikelihood(h_leaves_only)
+ * to ≤ 1e-6.  (An earlier version of base_explicit omitted the `Σ_res log π(res)`
+ * composition term; that under-counted by `Σ_nodes (deg−1)·Σ_res log π(res)` and
+ * broke this gate by ~4.4 nat/branch — the identity stayed green because A, B and
+ * base_explicit all shared the same wrong normalization.)
  *
  * Plus:
  *   - uniform-matches mode normalizes: Σ_a exp(log q) = 1 over all alignments of
@@ -28,7 +44,7 @@ import {
   logTkf92AlignmentAux, tkf92AlignmentAuxTotal, tkf92PairForward,
   deltaLogProfile, AlignmentAuxiliaryForwardCache, logBinom,
 } from '../alignment-auxiliary';
-import { summedOutMSATarget, makeTargetLogLikelihood } from '../mcmc';
+import { summedOutMSATarget, makeTargetLogLikelihood, makeTKFLogLikelihood } from '../mcmc';
 import { SimulateHistory } from '../simulator';
 import { sampleAncestralSequences } from '../ancestral';
 import { NodeSeqMap } from '../sequence';
@@ -100,8 +116,14 @@ function withExplicitAncestors(h: History, params: TKF92Params, root: number, rn
 }
 
 // ---- base_explicit(h): the explicit-residue history likelihood, computed
-//      INDEPENDENTLY of A and B (trusted logPairAlignProb + marginalLength). ----
+//      INDEPENDENTLY of A and B (trusted logPairAlignProb + marginalLength + π).
+//      The per-node normalization subtracts the FULL single-sequence equilibrium
+//      probability `P_eqm(x_n) = marginalLength(L_n) + Σ_res log π(res)` (length
+//      AND composition), because the joint pair-HMM match emits the full joint
+//      `log[π(parent)·P(child|parent)]` and so re-emits each node's composition
+//      once per incident branch. ----
 function baseExplicit(h: History, params: TKF92Params): Real {
+  const logPi = params.sub.getEqmProbs().map((p) => (p > 0 ? Math.log(p) : -Infinity));
   let v = 0;
   for (const [branch, alignment] of h.pairwise) {
     const [m, n] = parseBranch(branch);
@@ -114,7 +136,10 @@ function baseExplicit(h: History, params: TKF92Params): Real {
   for (const node of GetTreeNodes(h.tree)) {
     const deg = degree(node, h.tree);
     if (deg <= 1) continue;
-    v -= (deg - 1) * tkf92MarginalLengthLogProb(h.seqLen.get(node)!, params.indel, 1);
+    const seq = h.seqs.get(node)!;
+    let comp = 0;
+    for (const res of seq) comp += logPi[res];
+    v -= (deg - 1) * (tkf92MarginalLengthLogProb(seq.length, params.indel, 1) + comp);
   }
   return v;
 }
@@ -155,6 +180,81 @@ describe('alignment-auxiliary services A and B', () => {
     console.log(`[acceptance] B+A vs base_explicit: evaluated=${evaluated}, maxDev=${maxDev.toExponential(3)}`);
     expect(evaluated).toBeGreaterThan(20);
     expect(maxDev).toBeLessThanOrEqual(1e-8);
+  });
+
+  // ----------------------------------------------------------------------
+  // THE MODEL-CONSISTENCY GATE: marginalizing the ancestral residues out of
+  // base_explicit MUST recover the standard TKF92 likelihood
+  // (makeTKFLogLikelihood, which sums the ancestral residues via Felsenstein):
+  //
+  //   Σ_anc exp( base_explicit(h) )  ==  makeTKFLogLikelihood(h_leaves_only)   (≤ 1e-6)
+  //
+  // This is the check the A+B identity structurally CANNOT make (A, B and
+  // base_explicit share the same node normalization, so a wrong normalization is
+  // invisible to it).  We enumerate every residue assignment to the internal-node
+  // positions of a SIMULATED history (which fixes a consistent alignment/length
+  // structure); to keep the enumeration tractable we only accept simulations
+  // whose internal nodes are short (≤ 6 total residues ⇒ ≤ 4^6 terms).
+  // ----------------------------------------------------------------------
+  it('Σ_anc exp(base_explicit) == makeTKFLogLikelihood (marginalize ancestral residues) (≤ 1e-6)', async () => {
+    // Tiny binary trees (2–4 leaves, 1–3 internal nodes) so the enumeration stays small.
+    const trees = [
+      '(A:0.3,B:0.5)R:0;',
+      '((A:0.3,B:0.4)I:0.2,C:0.5)R:0;',
+      '(((A:0.2,B:0.3)I0:0.15,C:0.4)I1:0.2,D:0.35)R:0;',
+    ];
+    let maxDev = 0, evaluated = 0;
+    for (let trial = 0; trial < 30; trial++) {
+      const rng = mersenneTwisterRNG(7000 + trial);
+      const params = randomDnaParams(rng);
+      const { tree, branchLengths, nodeNames } = parseNewick(trees[trial % trees.length]);
+      const nameToNode = new Map<string, number>(), nodeToName = new Map<number, string>();
+      nodeNames.forEach((nm, i) => { nameToNode.set(nm, i); nodeToName.set(i, nm); });
+      const rootNode = nameToNode.get('R')!;
+      // A leaf is a degree-1 node.  Simulate until the internal (non-leaf) nodes
+      // carry ≤ 6 residues total (each ≤ 3) so Σ_anc is tractable.
+      let hSim: History | undefined, internal: number[] = [];
+      for (let attempt = 0; attempt < 4000 && hSim === undefined; attempt++) {
+        let sim: History;
+        try {
+          sim = SimulateHistory(rng, tree, branchLengths, rootNode, { nameToNode, nodeToName }, params, 60);
+        } catch { continue; }
+        const cand = Array.from(GetTreeNodes(sim.tree)).filter((n) => degree(n, sim.tree) > 1);
+        const total = cand.reduce((s, n) => s + sim.seqLen.get(n)!, 0);
+        if (total <= 6 && cand.every((n) => sim.seqLen.get(n)! <= 3)) { hSim = sim; internal = cand; }
+      }
+      if (hSim === undefined) continue;   // couldn't find a small-enough draw; skip
+
+      // The leaves-only history (the simulator already discards internal residues,
+      // but `hSim.seqs` may carry leaf residues only — that IS what makeTKF wants:
+      // it marginalizes the ancestral residues via Felsenstein over the FIXED MSA).
+      const tkfLL = await makeTKFLogLikelihood(params);
+      const target = await tkfLL(hSim);
+
+      // Enumerate every residue assignment to the internal-node positions and sum
+      // exp(base_explicit) over them (all consistent with hSim's fixed lengths).
+      const slots: { node: number; pos: number }[] = [];
+      for (const n of internal) for (let p = 0; p < hSim.seqLen.get(n)!; p++) slots.push({ node: n, pos: p });
+      const alphSize = params.sub.getSize();
+      const terms: Real[] = [];
+      const totalAssignments = Math.pow(alphSize, slots.length);
+      for (let code = 0; code < totalAssignments; code++) {
+        const seqs = new Map(hSim.seqs);
+        for (const n of internal) seqs.set(n, new Array<number>(hSim.seqLen.get(n)!).fill(0));
+        let c = code;
+        for (const s of slots) { const r = c % alphSize; c = Math.floor(c / alphSize); (seqs.get(s.node) as number[])[s.pos] = r; }
+        terms.push(baseExplicit({ ...hSim, seqs }, params));
+      }
+      const summed = logSumExp(terms);
+      const dev = Math.abs(summed - target);
+      expect(Number.isFinite(summed) && Number.isFinite(target)).toBe(true);
+      maxDev = Math.max(maxDev, dev);
+      evaluated++;
+    }
+    // eslint-disable-next-line no-console
+    console.log(`[makeTKF gate] Σ_anc exp(base_explicit) vs makeTKFLogLikelihood: evaluated=${evaluated}, maxDev=${maxDev.toExponential(3)}`);
+    expect(evaluated).toBeGreaterThan(10);
+    expect(maxDev).toBeLessThanOrEqual(1e-6);
   });
 
   // ----------------------------------------------------------------------

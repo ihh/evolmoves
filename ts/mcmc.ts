@@ -1334,31 +1334,46 @@ export function makeTargetLogLikelihoodComponents(
  *
  *   summedOutMSATarget(h)
  *     = Σ_branches  logForward(x_parent, x_child, t_branch)
- *       − Σ_nodes   (deg(n) − 1) · marginalLength(L_n)
+ *       − Σ_nodes   (deg(n) − 1) · [ marginalLength(L_n) + Σ_res log π(res) ]
  *
  * where each branch factor is the pairwise pair-HMM Forward over the two EXPLICIT
  * residue sequences (= `P(x_parent, x_child | TKF92, t)`, the O(L²) sum over all
  * alignments of that branch — {@link import('./alignment-auxiliary').tkf92PairForward}),
- * and the per-node `−(deg−1)·marginalLength` is the SAME single-sequence-marginal
- * normalization the base explicit-residue history likelihood uses (it divides out
- * the over-counting of each internal node's own length+composition, which the
- * joint pair-HMM emits once per incident branch).  Branches are iterated in
- * CANONICAL `(lo, hi)` orientation, matching {@link makeTargetLogLikelihood} and
+ * and the per-node `−(deg−1)·[marginalLength + composition]` is the SAME
+ * single-sequence-marginal normalization the base explicit-residue history
+ * likelihood uses.  It divides out the over-counting of each internal node's own
+ * equilibrium SEQUENCE probability `P_eqm(x_n) = marginalLength(L_n) + Σ_res log
+ * π(res)` — BOTH its length AND its composition — which the joint pair-HMM emits
+ * once per incident branch (the match emission is `log[π(parent)·P(child|parent)]`,
+ * i.e. the FULL joint, so it already carries `π(parent)` composition + length).
+ * The composition term is the fix: the tree-MRF factorization of the
+ * explicit-residue history is `P(root) · ∏_branches P(child, a | parent) =
+ * ∏_branches joint_b − Σ_nodes (deg−1)·P_eqm(x_n)` (each node is a "parent" for
+ * `deg−1` of its incident branches; the root's extra `P_eqm` and its `deg` joint
+ * factors collapse to the same `−(deg−1)` coefficient, making the form
+ * root-independent).  Omitting composition under-counts by `Σ_nodes
+ * (deg−1)·Σ_res log π(res)` and makes `Σ_anc exp(B) ≠ makeTKFLogLikelihood`.
+ * Branches are iterated in CANONICAL `(lo, hi)` orientation, matching
+ * {@link makeTargetLogLikelihood} and
  * {@link import('./alignment-auxiliary').tkf92AlignmentAuxTotal}.
  *
  * This is realised as a {@link PluggableFinalTarget}:
  *   - `indelLogL`        = `− Σ_nodes (deg−1)·marginalLength(L_n)`  (the node
- *                          normalization; REPLACES the entire base indel block,
- *                          which would otherwise score the now-summed-out MSA's
- *                          per-branch gap structure);
- *   - `substitutionLogL` = `Σ_branches logForward(x_parent, x_child, t)`  (the
- *                          per-branch pairwise marginal; REPLACES the Felsenstein
- *                          column sum, which is the wrong marginalization here).
+ *                          LENGTH normalization; REPLACES the entire base indel
+ *                          block, which would otherwise score the now-summed-out
+ *                          MSA's per-branch gap structure);
+ *   - `substitutionLogL` = `Σ_branches logForward(x_parent, x_child, t)
+ *                          − Σ_nodes (deg−1)·Σ_res log π(res)`  (the per-branch
+ *                          pairwise marginal MINUS the node COMPOSITION
+ *                          normalization; REPLACES the Felsenstein column sum,
+ *                          which is the wrong marginalization here).
  * The split between the two hooks is immaterial to the value (their SUM is B);
- * this assignment keeps the length-normalization with the indel block, as base
- * does.  Both hooks share ONE per-`params.sub` {@link AlignmentAuxiliaryForwardCache}
- * (the SAME cache Service A uses), so an alignment-only move that does not touch
- * residues or branch lengths is a cache HIT and a `params.sub` change rebuilds it.
+ * this assignment keeps the length-normalization with the indel block and the
+ * composition-normalization (a `π`-composition, hence substitution-side) with the
+ * substitution block, matching the base indel/sub component split.  Both hooks
+ * share ONE per-`params.sub` {@link AlignmentAuxiliaryForwardCache} (the SAME
+ * cache Service A uses), so an alignment-only move that does not touch residues or
+ * branch lengths is a cache HIT and a `params.sub` change rebuilds it.
  *
  * The cap-2 caller convention: `makeTargetLogLikelihood` applies `1/T_sub` and
  * `1/T_indel` OUTSIDE each hook; both halves return UNTEMPERED values, so at the
@@ -1394,8 +1409,14 @@ export function summedOutMSATarget(): PluggableFinalTarget {
     },
     // Substitution half: the per-branch pairwise pair-HMM Forward over the two
     // EXPLICIT residue sequences (P(x_parent, x_child | t), summed over that
-    // branch's alignments).  REPLACES the Felsenstein column sum (the wrong
-    // marginalization for explicit residues).  Untempered (1/T_sub outside).
+    // branch's alignments) MINUS the per-node COMPOSITION normalization
+    // `Σ_nodes (deg−1)·Σ_res log π(res)`.  The joint pair-HMM match emission is
+    // `log[π(parent)·P(child|parent)]` (the FULL joint), so every incident branch
+    // re-emits an internal node's own `π`-composition; each node is a "parent" for
+    // (deg−1) of its incident branches, so subtracting `(deg−1)·Σ_res log π(res)`
+    // divides the over-count out and leaves the root-independent tree-MRF form.
+    // REPLACES the Felsenstein column sum (the wrong marginalization for explicit
+    // residues).  Untempered (1/T_sub outside).
     substitutionLogL: async (history: History, params: TKF92Params, _extra: Map<string, any>): Promise<Real> => {
       const cache = cacheFor(params);
       let v = 0;
@@ -1405,6 +1426,18 @@ export function summedOutMSATarget(): PluggableFinalTarget {
         const y = history.seqs.get(n)!;
         const t = history.branchLength.get(branch)!;
         v += cache.forward(x, y, t);
+      }
+      // Node composition normalization: subtract the over-counted equilibrium
+      // COMPOSITION of each internal node's own residues.  `logPi` is indexed by
+      // the same residue integers used in `history.seqs`.
+      const logPi = params.sub.getEqmProbs().map((p) => (p > 0 ? Math.log(p) : -Infinity));
+      for (const node of GetTreeNodes(history.tree)) {
+        const deg = degree(node, history.tree);
+        if (deg <= 1) continue;
+        const seq = history.seqs.get(node)!;
+        let comp = 0;
+        for (const res of seq) comp += logPi[res];
+        v -= (deg - 1) * comp;
       }
       return v;
     },
