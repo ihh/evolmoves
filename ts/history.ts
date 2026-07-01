@@ -339,6 +339,9 @@ export function parseNewickAndFasta(
   alphabet: Alphabet,
   gapChar: string = '-',
   decodeChar?: (c: string) => number,
+  /** Optional per-column token splitter for multi-char-token alphabets (F2.3
+   *  codons).  Passed through to {@link parseMSA}; default one-char-per-column. */
+  tokenizeRow?: (row: string) => string[],
 ): { history: History, msa: MSA } {
   // Parse the FASTA file into a map of Node names to alignment rows
   const rowMap = new Map<string, string>();
@@ -351,7 +354,7 @@ export function parseNewickAndFasta(
       rowMap.set(currentName, (rowMap.get(currentName) || '') + line.trim());
     }
   }
-  return parseTreeAndMSA(newickFormatString, rowMap, alphabet, gapChar, decodeChar);
+  return parseTreeAndMSA(newickFormatString, rowMap, alphabet, gapChar, decodeChar, tokenizeRow);
 }
 
 /**
@@ -393,6 +396,9 @@ export function parseTreeAndMSA(
   alphabet: Alphabet,
   gapChar: string = '-',
   decodeChar?: (c: string) => number,
+  /** Optional per-column token splitter for multi-char-token alphabets (F2.3
+   *  codons).  Passed through to {@link parseMSA}; default one-char-per-column. */
+  tokenizeRow?: (row: string) => string[],
 ): { history: History, msa: MSA } {
   // Parse the Newick tree
   const { tree, branchLengths, nodeNames } = parseNewick(newick);
@@ -412,7 +418,7 @@ export function parseTreeAndMSA(
     }
   }
   // Parse MSA and sequences
-  const { msa, seqs } = parseMSA(nodeRows, alphabet, gapChar, decodeChar);
+  const { msa, seqs } = parseMSA(nodeRows, alphabet, gapChar, decodeChar, tokenizeRow);
   // Build pairwise map for all branches in the tree
   const pairwise = GetPairwiseAlignmentMap(msa, tree);
   const seqLen = MSALengths(msa);
@@ -454,6 +460,12 @@ export function parseStockholm(
   alphabet: Alphabet,
   gapChar: string = '-',
   decodeChar?: (c: string) => number,
+  /** Optional per-column token splitter for multi-char-token alphabets (F2.3
+   *  codons).  Forwarded through to {@link parseTreeAndMSA}/{@link parseMSA};
+   *  default (omitted) is one-char-per-column, so the single-char path stays
+   *  byte-identical.  When supplied, `decodeChar` must operate on the emitted
+   *  TOKENS (e.g. a `'---'` codon-gap column, a `'TTT'` codon), not raw chars. */
+  tokenizeRow?: (row: string) => string[],
 ): { history: History, msa: MSA } {
   // Extract the tree and alignment parts from the Stockholm file
   // First the tree
@@ -488,7 +500,7 @@ export function parseStockholm(
       rowMap.set(name, (rowMap.get(name) || '') + seq);
     }
   }
-  return parseTreeAndMSA(newick, rowMap, alphabet, gapChar, decodeChar);
+  return parseTreeAndMSA(newick, rowMap, alphabet, gapChar, decodeChar, tokenizeRow);
 }
 
 /**
@@ -526,10 +538,18 @@ export function historyToStockholm (
   lines.push('#=GF NH ' + treeToNewick(history.tree, history.branchLength, nodeNameArray, rootNode));
   // Add the MSA
   const msa = BuildMSA(history);
+  // Multi-char-token (F2.3 codon) alphabets write whole-token columns, so a gap
+  // or wildcard column must span the SAME width as a residue token (a 3-char
+  // codon → '---' / '***') or the output rows would be ragged and no longer
+  // round-trip through the codon `tokenizeRow` splitter.  Single-char alphabets
+  // have tokenWidth 1, so gap/wild are unchanged (byte-identical legacy output).
+  const tokenWidth = alphabet.length > 0 ? Math.max(...alphabet.map(t => t.length)) : 1;
+  const gapCol = gapChar.length === 1 ? gapChar.repeat(tokenWidth) : gapChar;
+  const wildCol = wildChar.length === 1 ? wildChar.repeat(tokenWidth) : wildChar;
   const rows = new Map<Node, string>();
   for (const col of msa) {
     const colStrs = new Map<Node, string>();
-    allNodes.forEach(node => colStrs.set(node, gapChar));
+    allNodes.forEach(node => colStrs.set(node, gapCol));
     const residues = ColumnResidues(col, history.seqs);
     for (const [node, _pos] of col.entries()) {
       if (residues.has(node)) {
@@ -539,8 +559,9 @@ export function historyToStockholm (
         }
         colStrs.set(node, alphabet[sym]);
       } else {
-        // If the node is not present in the column, use the wildcard character
-        colStrs.set(node, wildChar);
+        // If the node is not present in the column, use the wildcard column
+        // (width-matched to the token width for multi-char/codon alphabets).
+        colStrs.set(node, wildCol);
       }
     }
     for (const [node, c] of colStrs.entries()) {

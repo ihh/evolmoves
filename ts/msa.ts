@@ -136,32 +136,51 @@ export function parseMSA(
      *  default single-gap-char + drop-invalid-row behaviour, so no row is ever
      *  silently dropped.  Omit for the legacy behaviour (existing callers). */
     decodeChar?: (c: string) => number,
+    /** Row → column-token splitter (F2.3 multi-char-token alphabets, e.g.
+     *  codons).  Splits an aligned row string into an array of per-COLUMN token
+     *  strings (each a residue token or a gap token) so a column can span >1
+     *  character (a codon = 3 nucleotides).  DEFAULT is one-char-per-column
+     *  (`Array.from(row)`), which makes the single-char path BYTE-IDENTICAL to the
+     *  legacy behaviour — every existing caller is unaffected.  When supplied, the
+     *  `decodeChar`/gap tests and the column scan operate on these tokens, not raw
+     *  characters, and `alnLen` counts COLUMNS (tokens) not characters. */
+    tokenizeRow?: (row: string) => string[],
 ): { msa: MSA, seqs: NodeSeqMap, seqLen: SeqLenMap } {
     const seqs: NodeSeqMap = new Map();
     const nodeToSeq: Map<Node, Sequence> = new Map();
     const seqLen: SeqLenMap = new Map();
-    // '*' (internal-node placeholder) is column-present but never a gap; short-
+    // Default splitter = one character per column (byte-identical legacy path).
+    const splitRow = tokenizeRow ?? ((row: string) => Array.from(row));
+    // Pre-tokenize every row into per-column token arrays, so both the sequence
+    // scan and the column scan below iterate COLUMNS (tokens), not characters.
+    const rowTokens = new Map<Node, string[]>();
+    for (const [node, row] of rows.entries()) rowTokens.set(node, splitRow(row));
+    // The internal-node placeholder is column-present but never a gap; short-
     // circuit it so strict-mode decoders don't throw on it in the column scan.
-    const isGap = decodeChar ? (c: string) => c !== '*' && decodeChar(c) === -1 : (c: string) => c === gapChar;
+    // A single-char alphabet writes it as '*'; a multi-char-token (codon)
+    // alphabet writes a whole placeholder column as a width-W run of '*' (e.g.
+    // '***'), so recognise any all-'*' token as the placeholder.
+    const isPlaceholder = (c: string) => c.length > 0 && /^\*+$/.test(c);
+    const isGap = decodeChar ? (c: string) => !isPlaceholder(c) && decodeChar(c) === -1 : (c: string) => c === gapChar;
     // First, filter and convert valid rows to Sequence
     let alnLen;
-    for (const [node, row] of rows.entries()) {
+    for (const [node, tokens] of rowTokens.entries()) {
         if (alnLen === undefined) {
-            alnLen = row.length; // Set alignment length from the first row
-        } else if (row.length !== alnLen) {
-            throw new Error(`Row length mismatch for node ${node}: expected ${alnLen}, got ${row.length}`);
+            alnLen = tokens.length; // Set alignment length (in COLUMNS) from the first row
+        } else if (tokens.length !== alnLen) {
+            throw new Error(`Row length mismatch for node ${node}: expected ${alnLen}, got ${tokens.length}`);
         }
         const seq: Sequence = [];
         let valid = true;
-        for (const c of row) {
+        for (const c of tokens) {
             if (decodeChar) {
-                // '*' is the internal-node placeholder written by historyToStockholm
+                // The internal-node placeholder ('*', or a width-W run '***' in a
+                // multi-char-token codon column) written by historyToStockholm
                 // (node present in the column but with no observed residue). Such
                 // rows are NOT observations: drop them from `seqs` (matching the
                 // legacy parser) while still counting as column-present via `isGap`
-                // below (decodeChar('*') is a wildcard, not -1).  Only genuinely
-                // unknown residues become wildcards in `seqs`.
-                if (c === '*') { valid = false; break; }
+                // below.  Only genuinely unknown residues become wildcards in `seqs`.
+                if (isPlaceholder(c)) { valid = false; break; }
                 seq.push(decodeChar(c)); // -1 gap, >=0 symbol (wildcard or throw on unknown)
             } else if (c === gapChar) {
                 seq.push(-1); // Use -1 for gap
@@ -194,7 +213,7 @@ export function parseMSA(
     for (let col = 0; col < (alnLen || 0); col++) {
         const msaCol: MSAColumn = new Map();
         for (const node of nodes) {
-            const c = rows.get(node)?.charAt(col);
+            const c = rowTokens.get(node)?.[col];
             if (c !== undefined && c !== '' && !isGap(c)) {
                 msaCol.set(node, seqPos.get(node)!);
                 seqPos.set(node, seqPos.get(node)! + 1);

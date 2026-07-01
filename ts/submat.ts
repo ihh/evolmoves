@@ -1,6 +1,45 @@
 import { Real, Integer } from './mathutil';
 import * as math from 'mathjs';
-import { Alphabet, SymIndex, AlphabetMapping } from './sequence';
+import { Alphabet, SymIndex, AlphabetMapping, validatePrefixCode } from './sequence';
+
+/**
+ * Resolve the alphabet from a model-JSON's `alphabet` field, supporting BOTH
+ * the legacy single-character STRING form and the multi-character-token ARRAY
+ * form (F2.3 codon models etc.).
+ *
+ * - A **string** (e.g. `"arndcqeghilkmfpstwyv"`) is split into single-character
+ *   tokens — the historical behaviour, kept BYTE-IDENTICAL so every existing
+ *   single-char model (lg.json, GTR DNA, LG+CK mixtures) loads and scores
+ *   exactly as before.
+ * - An **array** (e.g. `["TTT","TTC",…]`) is taken verbatim as a list of
+ *   (possibly multi-character) tokens.  The array form is validated as a PREFIX
+ *   CODE ({@link validatePrefixCode}) so the character→token parse is
+ *   unambiguous; it throws on a non-prefix-code alphabet.
+ *
+ * The returned tokens are used both as the {@link Alphabet} and as the KEYS into
+ * `rootprob` / `subrate`, so multi-char keys resolve identically to single-char
+ * keys — the rest of the loader is agnostic to token width.
+ */
+export function alphabetFromModelJSON(alphabetField: unknown): Alphabet {
+  if (typeof alphabetField === 'string') {
+    return alphabetField.split('');   // legacy single-char path — byte-identical
+  }
+  if (Array.isArray(alphabetField)) {
+    const alphabet: Alphabet = alphabetField.map((t) => {
+      if (typeof t !== 'string') {
+        throw new Error(
+          `alphabetFromModelJSON: array-form 'alphabet' must contain only ` +
+          `strings; got ${typeof t} (${JSON.stringify(t)}).`);
+      }
+      return t;
+    });
+    validatePrefixCode(alphabet);      // multi-char tokens must be a prefix code
+    return alphabet;
+  }
+  throw new Error(
+    `alphabetFromModelJSON: 'alphabet' must be a string (single-char tokens) ` +
+    `or an array of token strings; got ${typeof alphabetField}.`);
+}
 
 /**
  * Interface for rate matrices used in evolutionary models.
@@ -769,8 +808,12 @@ export class TabulatedRateMatrix implements RateMatrix {
 
 // Construct a DenseRateMatrix from a JSON object as in lg.json or prot1-4.json
 export function denseRateMatrixFromJSON(json: any): DenseRateMatrix {
-  // Alphabet is from the top-level 'alphabet' field (string of single characters)
-  const alphabet: Alphabet = json.alphabet.split('');
+  // Alphabet is from the top-level 'alphabet' field: a STRING of single
+  // characters (legacy — split into 1-char tokens, byte-identical) or an ARRAY
+  // of (possibly multi-char) token strings (F2.3 codons — prefix-code checked).
+  const alphabet: Alphabet = alphabetFromModelJSON(json.alphabet);
+  const alphabetLabel = Array.isArray(json.alphabet)
+    ? `[${alphabet.length} tokens]` : json.alphabet;
   // Substitution rates are in the 'submat' field
   const submat = json.subrate || json.submat;
   const rootprob = json.rootprob;
@@ -795,7 +838,7 @@ export function denseRateMatrixFromJSON(json: any): DenseRateMatrix {
     if (typeof p !== 'number' || !Number.isFinite(p)) {
       throw new Error(
         `denseRateMatrixFromJSON: rootprob is missing or non-numeric for symbol '${sym}' `
-        + `(alphabet '${json.alphabet}'). Every alphabet symbol needs an equilibrium frequency.`);
+        + `(alphabet '${alphabetLabel}'). Every alphabet symbol needs an equilibrium frequency.`);
     }
     return p;
   });
@@ -830,9 +873,11 @@ export function denseRateMatrixFromJSON(json: any): DenseRateMatrix {
 
 // Construct a BlockyRateMatrix from a JSON object as in prot1-4.json
 export function blockyRateMatrixFromJSON(json: any): BlockyRateMatrix {
-  // Alphabet is from the top-level 'alphabet' field
-  const alphabet: Alphabet = json.alphabet.split('');
-  // Each mixture component is a block, using its 'subrate' field
+  // Alphabet is from the top-level 'alphabet' field (string or token-array).
+  const alphabet: Alphabet = alphabetFromModelJSON(json.alphabet);
+  // Each mixture component is a block, using its 'subrate' field.  Pass the
+  // ORIGINAL alphabet field (string OR array) straight through so each block's
+  // loader resolves keys identically to the top level.
   const blocks = json.mixture.map((mix: any) => {
     // Each block is a JSON object with 'subrate' as the substitution matrix, and top-level alphabet
     return denseRateMatrixFromJSON({ alphabet: json.alphabet, subrate: mix.subrate, rootprob: mix.rootprob });
