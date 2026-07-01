@@ -182,7 +182,9 @@ fn run_pair_fb(case: &str) {
     let y: Vec<u32> = i["Y"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u32).collect();
 
     let params = build_pair_hmm_params(lambda, mu, r, tau, &qsub, &pi);
-    let res = forward_backward(&x, &y, &params, threshold);
+    // top_k = None disables the top-K posterior cap, keeping every match posterior
+    // >= threshold — the pre-drift behavior the TS parity fixture was generated with.
+    let res = forward_backward(&x, &y, &params, threshold, None);
 
     assert_close(res.log_z, o["logZ"].as_f64().unwrap(), ATOL, &format!("{}: logZ", case));
     let ts_n = parse_2d_5x5(&o["N"]);
@@ -232,7 +234,9 @@ fn run_pair_posteriors(case: &str) {
     let x: Vec<u32> = i["X"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u32).collect();
     let y: Vec<u32> = i["Y"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u32).collect();
 
-    let res = pair_posteriors(&x, &y, lambda, mu, r, &qsub, &pi, tau_init, threshold, n_iters);
+    // top_k_factor = None disables the top-K posterior cap, keeping every match
+    // posterior >= threshold — the pre-drift behavior the TS parity fixture used.
+    let res = pair_posteriors(&x, &y, lambda, mu, r, &qsub, &pi, tau_init, threshold, n_iters, None);
     assert_close(res.tau_star, o["tauStar"].as_f64().unwrap(), ATOL_NR, &format!("{}: tauStar", case));
     assert_close(res.log_z,    o["logZ"].as_f64().unwrap(),    ATOL, &format!("{}: logZ", case));
     assert_close(res.log_z_init, o["logZInit"].as_f64().unwrap(), ATOL, &format!("{}: logZInit", case));
@@ -384,6 +388,9 @@ fn amap_smoke_identical_perfect() {
         pair_posteriors: &pp,
         gap_factor: 1.0,
         edge_weight_threshold: 0.0,
+        // Production/TS default (matchProbThreshold ?? 0.01); the p=1.0 matches here
+        // clear it, so all 4 columns still collapse — assertion meaning preserved.
+        match_prob_threshold: 0.01,
     });
     assert_eq!(res.n_cols, 4, "identical 4-residue seqs should collapse to 4 columns");
 }

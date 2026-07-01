@@ -61,7 +61,7 @@ export interface GtrBlockGibbsOpts {
 
 /** Block-Gibbs operator over K exchangeabilities, with K-adaptation toward the
  *  throughput peak.  A CLASS so the adaptive block size `K` is an explicit instance
- *  field, not state hidden in a closure (doc/plans/worker-term-serialization.md
+ *  field, not state hidden in a closure (doc/archive/worker-term-serialization.md
  *  Phase 2).  The propose/adapt math is byte-identical to the prior closure form. */
 class ExchBlockOperator implements Operator {
   readonly name = 'exchBlockGibbs';

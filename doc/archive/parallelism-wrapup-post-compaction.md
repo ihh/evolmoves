@@ -21,7 +21,7 @@ GPU SMIDE Forward finalization (user's 9-point directive), all validated
 | GPU loose-end cleanup: findings finalization section; drop antidiag prototype | `edadc81` |
 
 Design references (read before building):
-- `doc/plans/replica-ladder-parallelization.md` — #21 design, caveats, the
+- `doc/archive/replica-ladder-parallelization.md` — #21 design, caveats, the
   de-risked worker-loading pattern.
 - `doc/findings/gpu-smide-forward-benchmarks-2026-06-07.tex` §Finalization —
   the shipped GPU state + profiler numbers.
@@ -40,7 +40,7 @@ wants all parallelism tied up first.
 today's serial path, untouched).  For FEW-replicates-on-a-MANY-core-box only;
 the campaign stays serial (replicate-level parallelism already fills cores).
 
-**Design:** `doc/plans/replica-ladder-parallelization.md` (full).  Key points
+**Design:** `doc/archive/replica-ladder-parallelization.md` (full).  Key points
 already settled:
 - JS is single-threaded ⇒ real parallelism needs `worker_threads`.
 - Worker loading is DE-RISKED: spawn a `.mjs` bootstrap that

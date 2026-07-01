@@ -12,7 +12,7 @@
  * Steps B, C, D are gated by whether the user supplied an MSA, a tree, and/or
  * ancestral-presence information.  Step A always runs unless an MSA is given.
  *
- * Reference: `doc/plans/isolated-roadmap-improvements.txt`.
+ * Reference: `doc/archive/isolated-roadmap-improvements.txt`.
  *
  * The output `History` has:
  *   - `tree`             — from BioNJ (or user)

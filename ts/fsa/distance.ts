@@ -9,7 +9,7 @@
  *
  * Mirrors the FSA per-pair routine but skips Forward-Backward — counts come
  * directly from the alignment, not from posteriors.  This is step (B) of the
- * `doc/plans/isolated-roadmap-improvements.txt` pipeline.
+ * `doc/archive/isolated-roadmap-improvements.txt` pipeline.
  */
 
 import { Real } from '../mathutil';

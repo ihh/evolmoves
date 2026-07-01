@@ -950,7 +950,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
         // Stage 2B's term-operator scheduling picks up the corresponding
         // operators alongside the built-in moves.
         const priorTerms: any[] = [];
-        // Phase 1 (doc/plans/worker-term-serialization.md): plain-data specs parallel
+        // Phase 1 (doc/archive/worker-term-serialization.md): plain-data specs parallel
         // to `priorTerms`, built from the SAME opts object so the two never drift.
         // They let the replica ladder run parameter sampling on the CONCURRENT path
         // (the worker rebuilds the live terms via buildTerm).  Time-tree terms have
@@ -1526,7 +1526,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // adaptLadder + adaptMoveWeights both need serial rungs (the worker
             // pool bakes per-position temps + one fixed move-mix and relabels on
             // swap, so neither per-position adaptation can ride along).
-            // Phase 1 (doc/plans/worker-term-serialization.md): priorTerms now run on
+            // Phase 1 (doc/archive/worker-term-serialization.md): priorTerms now run on
             // the CONCURRENT path IF every term carries a matching spec (the worker
             // rebuilds them).  finalTarget is still serial-only (Phase 3); adaptLadder
             // / adaptMoveWeights need serial (per-position state can't ride the pool).

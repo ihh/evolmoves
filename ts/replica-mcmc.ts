@@ -44,7 +44,7 @@ export interface ReplicaMCMCAsyncConfig {
     burnIn?: Integer;
     logScaleBound?: number;
     priorTerms?: MCMCConfig['priorTerms'];
-    /** Phase 1 (doc/plans/worker-term-serialization.md): plain-data specs for the
+    /** Phase 1 (doc/archive/worker-term-serialization.md): plain-data specs for the
      *  `priorTerms`, parallel to that array.  REQUIRED to run priorTerms on the
      *  concurrent path (`rungConcurrency > 1`) — the live terms are function-valued
      *  and cannot cross the worker boundary, so each worker rebuilds them from these
@@ -81,7 +81,7 @@ export interface ReplicaMCMCAsyncConfig {
      *  each worker owns one chain's state, a swap exchanges only the
      *  position LABEL — temperature + seed-key + reporting index — so the
      *  result is bit-identical to serial; see
-     *  `doc/plans/replica-ladder-parallelization.md`).  Use ONLY when FEW
+     *  `doc/archive/replica-ladder-parallelization.md`).  Use ONLY when FEW
      *  replicates run on a MANY-core box (a single deep-ladder inference);
      *  the SBC swarm keeps this at 1 (replicate-level parallelism already
      *  saturates the cores).  Each worker forces CPU forward (N rungs can't
@@ -294,7 +294,7 @@ export interface ReplicaMCMCAsyncResult {
 interface ReplicaMCMCAsyncSnapshot {
     iter: number;
     chainHistoriesCigar: Record<string, unknown>[];
-    /** Phase 3 (doc/plans/worker-term-serialization.md): per-chain serialized
+    /** Phase 3 (doc/archive/worker-term-serialization.md): per-chain serialized
      *  sampled `extra` (param slots), parallel to `chainHistoriesCigar`; `null`
      *  when that chain carries no sampled state.  Absent in pre-Phase-3 snapshots
      *  (resume then re-draws via `sampleInitial`, the old behaviour). */
@@ -660,7 +660,7 @@ export async function runReplicaMCMC(
 
     // #21: parallel rung execution.  rungConcurrency=1 (default) keeps the
     // serial path untouched.  >1 spawns a persistent worker pool (model (b));
-    // see ts/replica-worker-pool.ts and doc/plans/replica-ladder-parallelization.md.
+    // see ts/replica-worker-pool.ts and doc/archive/replica-ladder-parallelization.md.
     const rungConcurrency = config.rungConcurrency ?? 1;
     type Pool = import('./replica-worker-pool').ReplicaWorkerPool;
     let pool: Pool | null = null;
@@ -683,7 +683,7 @@ export async function runReplicaMCMC(
                 'runReplicaMCMC: rungConcurrency > 1 does not support the coupling tempering axis '
                 + '(sCoup / ladderCoup) — run with rungConcurrency=1');
         }
-        // Phase 1 (doc/plans/worker-term-serialization.md): parameter-sampling
+        // Phase 1 (doc/archive/worker-term-serialization.md): parameter-sampling
         // prior terms ARE supported on the parallel path now — but the live terms
         // are function-valued, so the caller must supply matching plain-data
         // `priorTermSpecs` (the worker rebuilds the terms via `buildTerm`).  Without
