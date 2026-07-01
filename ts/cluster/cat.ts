@@ -36,7 +36,7 @@ import { buildClusterContext, ClusterContext } from './cluster-likelihood';
 import { crpLogDensity } from './cap2-crp';
 import { logDirichletDensity } from '../substmodels/gtr';
 import { logGammaDensity, GammaPrior } from '../substmodels/goldman-yang';
-import { catReassignGibbsOperator, catAlphaSliceOperator } from './cat-moves';
+import { catReassignGibbsOperator, catAlphaSliceOperator, catProfileSlideOperator } from './cat-moves';
 
 // ---------------------------------------------------------------------------
 // Slot names (PRIVATE to this term)
@@ -144,6 +144,10 @@ export interface CatPoissonOpts {
     /** α_c slice-sampler weight (default 1 = sample the concentration) + slice width (default 1). */
     alphaWeight?: Real;
     alphaSliceWidth?: Real;
+    /** Per-class profile Dirichlet-RW move: weight (default 1) + proposal concentration κ
+     *  (default 500 — larger κ ⇒ smaller steps). */
+    profileWeight?: Real;
+    profileKappa?: Real;
 }
 
 /**
@@ -223,7 +227,8 @@ export function catPoissonPrior(base: TKF92Params, opts: CatPoissonOpts = {}): L
                 subsampleFraction: opts.reassignSubsample, weight: opts.reassignWeight, alphaZ: alphaZ0,
             }),
             catAlphaSliceOperator(alphaPrior.shape, alphaPrior.rate, opts.alphaSliceWidth ?? 1, opts.alphaWeight ?? 1),
-            // Inc 3 adds: the per-class profile resample.
+            // Inc 3: per-class profile resample (Dirichlet-RW MH).
+            catProfileSlideOperator(opts.profileKappa ?? 500, opts.profileWeight ?? 1),
         ],
         likelihoodFactorOverrides: new Map([['substitution-felsenstein', subOverride]]),
         sampleInitial: (_rng: RandomNumberGenerator): Map<string, StateSlot> => {

@@ -235,6 +235,29 @@ describe('catPoissonPrior — increment 2 operators (reassign Gibbs + α slice)'
         expect(maxK).toBeGreaterThan(1);   // with α=50 the DP opens extra classes over the sweep
     });
 
+    test('profile slide (kind:mh) proposes a valid new profile + a finite Hastings ratio', () => {
+        const term = catPoissonPrior(base, { alphaZ: 5, auxClasses: 3 });
+        const h = dnaHistory();
+        const st = chainStateFromHistory(h);
+        for (const [k, v] of term.sampleInitial(seededRNG(1), st)) st.extra.set(k, v);
+        // Open a few classes first so the profile move has >1 to pick from.
+        const reassign = term.operators.find(o => o.name === 'cat.reassignGibbs')!;
+        let extra = st.extra;
+        for (let i = 0; i < 8; i++) extra = reassign.propose({ history: h, extra }, seededRNG(11 * i + 1)).proposed.extra;
+
+        const profile = term.operators.find(o => o.name === 'cat.profileSlide')!;
+        expect(profile.kind).toBe('mh');
+        const before = readProfiles(extra);
+        const { proposed, logHR } = profile.propose({ history: h, extra }, seededRNG(99));
+        expect(Number.isFinite(logHR)).toBe(true);
+        const after = readProfiles(proposed.extra);
+        expect(after.length).toBe(before.length);                       // K unchanged
+        for (const p of after) expect(Math.abs(p.reduce((s, x) => s + x, 0) - 1)).toBeLessThan(1e-9);
+        // Exactly one class's profile changed.
+        const changed = before.filter((p, i) => p.some((x, j) => x !== after[i][j])).length;
+        expect(changed).toBe(1);
+    });
+
     test('α slice changes the concentration and keeps it positive', () => {
         const term = catPoissonPrior(base, { alphaZ: 1 });
         const h = dnaHistory();
