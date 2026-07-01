@@ -634,6 +634,16 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 if (!opts.quiet) process.stderr.write('--masco implies --time-tree (Mode-2): the structured coalescent needs node times.\n');
             }
         }
+        // F3 Yule (\secref{yuleprior}) is a Mode-2 tree prior; like --masco it owns the
+        // genealogy prior, so the two are mutually exclusive.
+        if (opts.yule) {
+            if (opts.masco) { process.stderr.write('Error: --yule and --masco both own the tree prior; choose one.\n'); process.exit(1); }
+            if (opts.families) { process.stderr.write('Error: --yule is not compatible with --families (Mode-2 × multi-family is a later increment).\n'); process.exit(1); }
+            if (!opts.timeTree) {
+                opts.timeTree = true;
+                if (!opts.quiet) process.stderr.write('--yule implies --time-tree (Mode-2): the Yule prior scores node times.\n');
+            }
+        }
         const inputPath = cfg.input;
         const modelPath = cfg.model;
         const outputPath = cfg.output;
@@ -1578,6 +1588,13 @@ async function executeMcmcRun(opts: any): Promise<void> {
                     neWeight: parseFloat(opts.weightMascoNe ?? '1'),
                     migWeight: parseFloat(opts.weightMascoMigration ?? '1'),
                 });
+            } else if (opts.yule) {
+                const { yuleTerm } = await import('../timetree/yule');
+                genealogyPrior = yuleTerm({
+                    lambdaPriorRate: parseFloat(opts.yuleLambdaPrior),
+                    rootAgePriorRate: parseFloat(opts.yuleRootPrior),
+                    lambdaWeight: parseFloat(opts.weightYuleLambda),
+                });
             } else {
                 genealogyPrior = constantCoalescentTermFixedNe(Ne);
             }
@@ -1589,6 +1606,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
             );
             if (!quiet) process.stderr.write(opts.masco
                 ? `Mode-2 (time-tree): rooted at node ${root}, MASCO structured coalescent (K=${mascoDemes.length} demes [${mascoDemes.join(',')}]) × UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}) + time/rate moves registered.\n`
+                : opts.yule
+                ? `Mode-2 (time-tree): rooted at node ${root}, Yule pure-birth prior (\\secref{yuleprior}; λ~Exp(${opts.yuleLambdaPrior}) sampled, root age~Exp(${opts.yuleRootPrior})) × UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}) + time/rate moves registered.\n`
                 : `Mode-2 (time-tree): rooted at node ${root}, Ne=${Ne.toFixed(4)} (coalescent MLE), UCLN(logMean=${M.toFixed(3)}, logSd=${sigma.toFixed(3)}); coalescent×UCLN prior + time/rate moves registered.\n`);
             // Mode-2 footgun guard.  Two classes of Mode-1 move are incompatible with the
             // time-tree state and are disabled here (Mode-2 supplies replacements):

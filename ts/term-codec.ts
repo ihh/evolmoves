@@ -30,6 +30,7 @@ import { gammaIidRateMixture, GammaIidRateMixtureOpts } from './substmodels/gamm
 import { invariableSitesPrior, InvariableSitesPriorOpts } from './substmodels/invariable';
 import { tabulatedLikelihoodApproximator, TabulatedLikelihoodOpts } from './substmodels/tabulated-likelihood';
 import { constantCoalescentTerm, constantCoalescentTermFixedNe } from './timetree/coalescent';
+import { yuleTerm } from './timetree/yule';
 import { strictClockTerm, uclnClockTerm } from './timetree/clocks';
 import { timeTreeMovesTerm, timeTreeRateMovesTerm } from './timetree/moves';
 import { mixfragIndelTarget, MixfragIndelOpts, mixfragSamplingTarget, MixfragSampleOpts } from './substmodels/mixfrag';
@@ -72,6 +73,7 @@ export type LogTargetTermSpec =
   | { type: 'tabulatedLikelihood'; opts: TabulatedLikelihoodOpts }
   | { type: 'constantCoalescentFixedNe'; ne: number }
   | { type: 'constantCoalescent'; opts: { neHyperRate?: number } }
+  | { type: 'yule'; opts: { lambdaPriorRate?: number; rootAgePriorRate?: number; lambdaWeight?: number } }
   | { type: 'strictClock'; opts: { logMean?: number; logSd?: number } }
   | { type: 'uclnClock'; opts: { logMean?: number; logSd?: number } }
   | { type: 'timeTreeMoves'; opts: { logScaleBound?: number } }
@@ -159,6 +161,7 @@ const TERM_BUILDERS = {
   tabulatedLikelihood: (spec) => tabulatedLikelihoodApproximator(spec.opts),
   constantCoalescentFixedNe: (spec) => constantCoalescentTermFixedNe(spec.ne),
   constantCoalescent: (spec) => constantCoalescentTerm(spec.opts),
+  yule: (spec) => yuleTerm(spec.opts),
   strictClock: (spec) => strictClockTerm(spec.opts),
   uclnClock: (spec) => uclnClockTerm(spec.opts),
   timeTreeMoves: (spec) => timeTreeMovesTerm(spec.opts),

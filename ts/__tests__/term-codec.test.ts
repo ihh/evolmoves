@@ -228,6 +228,7 @@ describe('term-codec: spec → buildTerm round-trip', () => {
     // added to the union without a builder arm fails the type-checker, not silently.
     const specs: LogTargetTermSpec[] = [
       { type: 'goldmanYangKaKs', opts: { codonFreqs: Array(61).fill(1 / 61), sampleKappa: true } },
+      { type: 'yule', opts: { lambdaPriorRate: 1, rootAgePriorRate: 1, lambdaWeight: 1 } },
       { type: 'tabulatedLikelihood', opts: { cMin: 0.01, ratio: 2, K: 8, mode: 'piecewise-constant' } },
       { type: 'constantCoalescentFixedNe', ne: 1 },
       { type: 'constantCoalescent', opts: { neHyperRate: 1 } },
