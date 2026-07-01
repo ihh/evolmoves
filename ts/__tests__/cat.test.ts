@@ -21,6 +21,8 @@ import { logDirichletDensity } from '../substmodels/gtr';
 import { logGammaDensity } from '../substmodels/goldman-yang';
 import { chainStateFromHistory, StateSlot } from '../priors';
 import { seededRNG } from '../rng';
+import { createDummyAlphabetMapping } from '../sequence';
+import { DenseRateMatrix } from '../submat';
 
 const DATA = path.join(__dirname, '__data__');
 const proteinAlphabet = ['a', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'k', 'l', 'm', 'n', 'p', 'q', 'r', 's', 't', 'v', 'w', 'y'];
@@ -157,5 +159,91 @@ describe('catPoissonPrior — increment 1 likelihood + prior', () => {
         const sizes = catBlockSizes(cc, ctx).sort((a, b) => a - b);
         // 2 columns in class 1, the remaining (M-2) in class 0.
         expect(sizes).toEqual([2, ctx.msa.length - 2].sort((a, b) => a - b));
+    });
+});
+
+// A cheap 4-state (DNA) base + history for the operator tests: each auxiliary class
+// is a 4×4 eigendecomposition (~µs) instead of 20×20, so many sweeps stay fast.
+const dna = ['a', 'c', 'g', 't'];
+function dnaBase(): TKF92Params {
+    const map = createDummyAlphabetMapping(dna);
+    const eqm = [0.4, 0.3, 0.2, 0.1];
+    const Q = new DenseRateMatrix(map, eqm);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (i !== j) Q.setRate(i, j, eqm[j]);
+    Q.setNegativeDiagonal();
+    return { sub: Q, indel: { lambda: 0.02, mu: 0.025, r: 0.5 } };
+}
+function dnaHistory() {
+    const rows = new Map<string, string>([
+        ['A', 'acgtac'], ['B', 'acctat'], ['C', 'aagtgc'], ['P', '******'], ['R', '******'],
+    ]);
+    return parseTreeAndMSA('((A:0.3,B:0.4)P:0.2,C:0.5)R;', rows, dna).history;
+}
+
+// A CAT state is well-formed iff every column has a class-id, the class-ids are a
+// contiguous 0..K-1, and cat.profiles has exactly K profiles (one per occupied class).
+function assertValidCatState(extra: Map<string, StateSlot>, h: ReturnType<typeof dnaHistory>, A: number) {
+    const ctx = buildClusterContext(h);
+    const catClass = new Map<string, number>();
+    const raw = extra.get(CAT_CLASS_SLOT)!.value as Map<string, string>;
+    for (const [k, v] of raw) catClass.set(k, parseInt(v, 10));
+    const profiles = readProfiles(extra);
+    const occ = new Set<number>();
+    for (const col of ctx.msa) occ.add(catClass.get(ctx.colHash.get(col)!) ?? 0);
+    const K = occ.size;
+    expect([...occ].sort((a, b) => a - b)).toEqual(Array.from({ length: K }, (_, i) => i)); // contiguous 0..K-1
+    expect(profiles.length).toBe(K);                                                        // one profile per class
+    for (const p of profiles) { expect(p.length).toBe(A); expect(Math.abs(p.reduce((s, x) => s + x, 0) - 1)).toBeLessThan(1e-5); }
+}
+
+describe('catPoissonPrior — increment 2 operators (reassign Gibbs + α slice)', () => {
+    const base = dnaBase();
+
+    test('reassign Gibbs produces a valid contiguous state and a finite likelihood', async () => {
+        const term = catPoissonPrior(base, { alphaZ: 2, auxClasses: 3 });
+        const h = dnaHistory();
+        const st = chainStateFromHistory(h);
+        for (const [k, v] of term.sampleInitial(seededRNG(1), st)) st.extra.set(k, v);
+        const reassign = term.operators.find(o => o.name === 'cat.reassignGibbs')!;
+        const override = term.likelihoodFactorOverrides!.get('substitution-felsenstein')!;
+
+        let extra = st.extra;
+        for (let i = 0; i < 20; i++) {
+            const { proposed } = reassign.propose({ history: h, extra }, seededRNG(100 + i));
+            extra = proposed.extra;
+            assertValidCatState(extra, h, 4);
+            const ll = await override(h, {} as any, extra);
+            expect(Number.isFinite(ll)).toBe(true);
+        }
+    });
+
+    test('reassign is deterministic-accept Gibbs (kind:gibbs, logHR 0) and can open >1 class', () => {
+        const term = catPoissonPrior(base, { alphaZ: 50, auxClasses: 5 });   // large α ⇒ eager new classes
+        const h = dnaHistory();
+        const st = chainStateFromHistory(h);
+        for (const [k, v] of term.sampleInitial(seededRNG(1), st)) st.extra.set(k, v);
+        const reassign = term.operators.find(o => o.name === 'cat.reassignGibbs')!;
+        expect(reassign.kind).toBe('gibbs');
+
+        let extra = st.extra, maxK = 1;
+        for (let i = 0; i < 40; i++) {
+            const { proposed, logHR } = reassign.propose({ history: h, extra }, seededRNG(7 * i + 3));
+            expect(logHR).toBe(0);
+            extra = proposed.extra;
+            maxK = Math.max(maxK, readProfiles(extra).length);
+        }
+        expect(maxK).toBeGreaterThan(1);   // with α=50 the DP opens extra classes over the sweep
+    });
+
+    test('α slice changes the concentration and keeps it positive', () => {
+        const term = catPoissonPrior(base, { alphaZ: 1 });
+        const h = dnaHistory();
+        const st = chainStateFromHistory(h);
+        for (const [k, v] of term.sampleInitial(seededRNG(1), st)) st.extra.set(k, v);
+        const slice = term.operators.find(o => o.name === 'cat.alphaZSlice')!;
+        const { proposed } = slice.propose({ history: h, extra: st.extra }, seededRNG(42));
+        const aNew = (proposed.extra.get(CAT_ALPHA_SLOT)!.value as number[])[0];
+        expect(aNew).toBeGreaterThan(0);
+        expect(Number.isFinite(aNew)).toBe(true);
     });
 });

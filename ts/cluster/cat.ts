@@ -36,6 +36,7 @@ import { buildClusterContext, ClusterContext } from './cluster-likelihood';
 import { crpLogDensity } from './cap2-crp';
 import { logDirichletDensity } from '../substmodels/gtr';
 import { logGammaDensity, GammaPrior } from '../substmodels/goldman-yang';
+import { catReassignGibbsOperator, catAlphaSliceOperator } from './cat-moves';
 
 // ---------------------------------------------------------------------------
 // Slot names (PRIVATE to this term)
@@ -134,9 +135,15 @@ export interface CatPoissonOpts {
     /** Symmetric Dirichlet base-measure concentration a_π on each class profile
      *  (default 1 = uniform on the simplex). */
     dirichletConc?: Real;
-    /** Number of Neal Algorithm-8 auxiliary classes m for the reassignment sweep
-     *  (Inc 2; stored now so the term carries it forward).  Default 3. */
+    /** Number of Neal Algorithm-8 auxiliary classes m for the reassignment sweep.
+     *  Default 3. */
     auxClasses?: number;
+    /** Reassignment Gibbs sweep: subsample fraction (default 1 = full scan) + weight (default 1). */
+    reassignSubsample?: Real;
+    reassignWeight?: Real;
+    /** α_c slice-sampler weight (default 1 = sample the concentration) + slice width (default 1). */
+    alphaWeight?: Real;
+    alphaSliceWidth?: Real;
 }
 
 /**
@@ -209,8 +216,15 @@ export function catPoissonPrior(base: TKF92Params, opts: CatPoissonOpts = {}): L
         ],
         requiredConstraints: {},
         logProb,
-        // Inc 2/3 add: reassign Gibbs (Neal Alg-8), α_c slice, profile resample.
-        operators: [],
+        operators: [
+            // Inc 2: DP-mixture site reassignment (Neal Alg 8) + α_c slice.
+            catReassignGibbsOperator(base, {
+                dirichletConc: aPi, auxClasses: opts.auxClasses ?? 3,
+                subsampleFraction: opts.reassignSubsample, weight: opts.reassignWeight, alphaZ: alphaZ0,
+            }),
+            catAlphaSliceOperator(alphaPrior.shape, alphaPrior.rate, opts.alphaSliceWidth ?? 1, opts.alphaWeight ?? 1),
+            // Inc 3 adds: the per-class profile resample.
+        ],
         likelihoodFactorOverrides: new Map([['substitution-felsenstein', subOverride]]),
         sampleInitial: (_rng: RandomNumberGenerator): Map<string, StateSlot> => {
             const m = new Map<string, StateSlot>();
