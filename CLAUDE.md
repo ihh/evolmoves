@@ -59,11 +59,16 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
 - **F** Operator adaptation hook (`Operator.adapt?` called every 100 iters during burn-in).
 - **G** Topology-validity hook (`LogTargetTerm.isValidHistory?`).
 
-### F2.5b (TKF-DP column clustering) — LaTeX spec landed, implementation pending
-- LaTeX Appendix B (`\secref{tkfdp}`) is the definitive spec; marginalised over
-  per-column class assignments (Rao-Blackwellised).  Cap-2 approximation to the
-  Large & Holmes (2026) TKF-DP.
-- Implementation plan: `doc/plans/f25b-dp-column-clustering.md`.  No code yet.
+### F2.5b (TKF-DP column clustering) — SHIPPED (cap-2 Potts + cap>2 dynfield)
+- LaTeX Appendix B (`\secref{tkfdp}`) is the definitive cap-2 spec (marginalised over
+  per-column class assignments; cap-2 approximation to the Large & Holmes (2026) TKF-DP).
+- **Cap-2 Potts SHIPPED** (`ts/cluster/column-crp.ts` etc., `--sample-tkfdp`, DP-0…DP-7
+  incl. the `T_coup` replica axis; DB+SBC-gated, Rust/WASM pair-CTMC kernel).
+- **Cap>2 dynamic latent field SHIPPED** (`ts/cluster/column-dynfield.ts`,
+  `--sample-dynfield`, LF-0…LF-7 incl. Rust/WASM/WGSL perf port + SBC; exact, polynomial).
+- Remaining (downstream, NOT F2.5b): cross-family pooled-H fitting → F2.8; the LF-0
+  dynfield LaTeX amendment (`doc/proposals/dynfield-lf0-latex-amendment.md`) is
+  propose-only, awaiting approval (spec formalization of shipped code).
 
 ### F3.2 (time-tree representation) — Phase 1 migration complete (2026-06-11)
 - Branch lengths now flow through canonical `'tree.branchLengths'` slot in
