@@ -5885,6 +5885,165 @@ $\{w_f\}$ from a Dirichlet built on the posterior-expected per-fragtype fragment
 counts of the Baum--Welch E-step --- is possible but not used here.
 
 
+\section{The CAT model: a Dirichlet-process mixture of site-specific equilibria}
+\seclabel{cat}
+
+The finite site-class mixture of \secref{subparamgibbsmix} fixes the number of
+substitution classes $\nclasses$ in advance and marginalises each column over the
+$\nclasses$ classes with sampled mixing weights.  The CAT model of Lartillot \&
+Philippe \cite{LartillotPhilippe2004} instead lets the number of classes be
+inferred: each alignment column draws an equilibrium distribution over residues
+from a base measure, and columns that share an equilibrium are clustered by a
+Dirichlet process whose concentration controls how readily a new class is opened.
+This is the \emph{site-class DP} that \secref{tkfdp} truncates to a finite mixture;
+here we specify it directly.
+
+We give the \emph{CAT-Poisson} form --- per-class equilibria with uniform
+exchangeabilities --- which captures most of CAT's empirical gain on deep
+phylogenies; the \emph{CAT-GTR} generalisation (a single exchangeability matrix
+shared across all classes, sampled as in \secref{subparamgibbsmix}) is noted at the
+end.
+
+\subsection{Model}
+\seclabel{cat-model}
+
+The MSA built from $\history$ (\algoref{buildmsa}) has columns $c_1,\ldots,c_M$
+with $M=|\msa|$.  A \emph{site-class assignment} $z:\{1,\ldots,M\}\to\{1,2,\ldots\}$
+maps each column to a class label; it induces a partition $\columnpartition$ of
+$\{1,\ldots,M\}$ into occupied classes, and we write $C_\siteclass=\{i:z_i=
+\siteclass\}$ for the block (set of columns) in class $\siteclass$.  Unlike
+\secref{tkfdp}, blocks are unrestricted in size and there is no pairing: a block is
+simply the set of columns sharing one equilibrium.
+
+\paragraph{DP (CRP) prior on the partition.}  The assignment follows a Chinese
+restaurant process \cite{Aldous1985} of concentration $\alpha_c$, so
+$\columnpartition$ has the Ewens sampling density \cite{Ewens1972}
+\[
+  \dpdensity(\columnpartition\mid\alpha_c)
+    = \frac{\Gamma(\alpha_c)\,\alpha_c^{K}\,
+            \prod_{C\in\columnpartition}(|C|-1)!}
+           {\Gamma(\alpha_c+M)},
+\]
+with $K=|\columnpartition|$ the number of occupied classes --- identical in form to
+the key-class CRP of \secref{tkfdp} (\eqref{eq:tkfdp-crp-ewens}) but over the
+site-class partition and uncapped.  $K$ is random and grows as $\alpha_c\log M$;
+$\alpha_c$ carries a $\mbox{Gamma}(a_\alpha,b_\alpha)$ hyperprior.
+
+\paragraph{Per-class equilibria and rate matrices.}  Each occupied class
+$\siteclass$ carries an equilibrium $\eqm^{(\siteclass)}$ on the residue simplex
+$\Delta(\alphabet)$, drawn i.i.d.\ from the symmetric Dirichlet base measure
+$G_0=\mbox{Dirichlet}(a_\pi\mathbf{1})$.  The class rate matrix is the
+Poisson/F81 form with uniform exchangeabilities,
+\[
+  \qsingleclass{\siteclass}_{ij}
+    = \eqm^{(\siteclass)}_j \quad (i\neq j),
+  \qquad
+  \qsingleclass{\siteclass}_{ii}
+    = -\sum_{j\neq i}\qsingleclass{\siteclass}_{ij},
+\]
+rescaled to unit expected substitution rate at $\eqm^{(\siteclass)}$ (so branch
+lengths stay in expected substitutions per site independent of the class,
+matching the convention of \secref{subparam}).  This is the special case of the
+empirical profile-mixture form $\submat^{(\siteclass)}_{ij}=\rho_{ij}
+\eqm^{(\siteclass)}_j$ of \secref{subparamgibbsmix} with all exchangeabilities
+$\rho_{ij}$ equal.
+
+\paragraph{Substitution likelihood.}  Given the assignment $z$ and the class
+equilibria $\{\eqm^{(\siteclass)}\}$, the substitution factor is the per-column
+Felsenstein product with each column scored under its assigned class,
+\[
+  L_{\mathrm{sub}}\big(\history\mid\tree,\{\eqm^{(\siteclass)}\},z\big)
+    = \prod_{i=1}^{M}\columnprob{c_i}{\history,\qsingleclass{z_i}},
+\]
+i.e.\ the sum-over-columns substitution factor of \secref{likelihood} with a
+per-column rate matrix in place of the single $\submat$.  The CAT target
+$\targetdistribution$ multiplies this by the indel pair-HMM factor (unchanged, as
+in \secref{subparamgibbsmix}), the DP prior $\dpdensity$, the per-class Dirichlet
+priors, and the $\alpha_c$ hyperprior; the assignment $z$, the class equilibria,
+and $\alpha_c$ are explicit sampled auxiliary state (as the key partition and Potts
+matrix are in \secref{tkfdp}).
+
+\subsection{Inference}
+\seclabel{cat-inference}
+
+Three Gibbs moves resample the CAT state; all reduce to no-ops or to
+\secref{subparamgibbs} at a single class.
+
+\paragraph{Site reassignment (Dirichlet-process mixture Gibbs).}  For each column
+$i$ in turn, remove it from its class (deleting the block $C_{z_i}$ if it empties),
+then draw a new assignment from the DP-mixture conditional
+\[
+  \prob{z_i=\siteclass\mid\cdots}
+    \;\propto\;
+    \begin{cases}
+      |C_\siteclass|\;
+        \columnprob{c_i}{\history,\qsingleclass{\siteclass}}
+        & \text{existing class }\siteclass,\\[4pt]
+      \alpha_c\displaystyle\int
+        \columnprob{c_i}{\history,\submat(\eqm)}\,\mathrm{d}G_0(\eqm)
+        & \text{a fresh class,}
+    \end{cases}
+\]
+where $|C_\siteclass|$ is the occupancy of class $\siteclass$ \emph{after} column
+$i$ has been removed.  The fresh-class integral has no closed form --- the
+Felsenstein column likelihood is not conjugate to the Dirichlet base measure $G_0$
+--- so we evaluate it by Neal's Algorithm~8 \cite{Neal2000}: draw $m$ auxiliary
+equilibria $\eqm^{(\star,1)},\ldots,\eqm^{(\star,m)}\sim G_0$, give each auxiliary a
+candidate weight $(\alpha_c/m)\,\columnprob{c_i}{\history,\submat(\eqm^{(\star,j)})}$,
+and draw $z_i$ from the augmented set of existing plus auxiliary classes; if an
+auxiliary is chosen it is instantiated as a new occupied class with that
+equilibrium.  (When column $i$ is currently a singleton, its equilibrium is
+retained as one of the $m$ auxiliaries and only the other $m-1$ are drawn from
+$G_0$, so the augmented sweep is an exact Gibbs step rather than a Metropolis
+proposal.)  This is an exact, $\targetdistribution$-invariant Gibbs update of the
+DP-mixture posterior; a full sweep over columns is one reassignment move.  The
+weights use the \emph{same} $\qsingleclass{\siteclass}$ and $\columnprob$ the
+substitution factor above uses, so the sweep targets the model's own conditional.
+
+\paragraph{Per-class profile resampling.}  For each occupied class $\siteclass$,
+resample $\eqm^{(\siteclass)}$ from the uniformization--Dirichlet conditional of
+\secref{subparamgibbs}, evaluated with the expected-count statistics
+$(N^{(\siteclass)},T^{(\siteclass)},r^{(\siteclass)})$ accumulated over the columns
+in $C_\siteclass$ and that class's own $\qsingleclass{\siteclass}$,
+\[
+  \eqm^{(\siteclass)}\mid(N^{(\siteclass)},T^{(\siteclass)})
+    \;\sim\;
+    \mbox{Dirichlet}\!\big(a_\pi + r^{(\siteclass)}_x
+      + N^{(\siteclass)}_{\cdot x}
+      + \eqm^{(\siteclass)}_x(M^{(\siteclass)}-G^{(\siteclass)}_x)\big),
+\]
+with $G^{(\siteclass)}_x$, $M^{(\siteclass)}$ as in \secref{subparamgibbsmix}.  This
+is the CAT-Poisson case of that section's per-class frequency move, over the live
+DP classes with the hard assignment $z$ supplying the per-class column statistics;
+as there it is a data-informed Metropolis--Hastings move whose reverse proposal
+density recomputes the statistics at the proposed state.
+
+\paragraph{Concentration.}  The DP concentration $\alpha_c$ is resampled by slice
+sampling \cite{Neal2003} on $\log\alpha_c$ against
+$\dpdensity(\columnpartition\mid\alpha_c)\cdot\mbox{Gamma}(a_\alpha,b_\alpha)$,
+exactly as the key-class concentration is resampled in \secref{tkfdp}.
+
+\subsection{Reduction and scope}
+\seclabel{cat-scope}
+
+With a single occupied class ($K=1$) whose equilibrium equals the base model's,
+$\qsingleclass{1}=\submat$ and $L_{\mathrm{sub}}$ reduces to the base TKF92
+substitution factor of \secref{likelihood} exactly, so registering the CAT term at
+that state is a substitution-likelihood no-op --- matching the $\nclasses=1$
+reduction of \secref{subparamgibbsmix}.
+
+EvolMoves ships the CAT-Poisson form under a \emph{fixed alignment}: the
+reassignment, profile, and concentration moves are live, while
+alignment- and topology-changing moves are held at weight zero in this version, as
+in \secref{tkfdp}.  Two extensions are deferred: (i) the column-changing repair
+that re-seats columns created by realignment via the CRP predictive (the born-only
+bookkeeping of \secref{tkfdp}), enabling a moving alignment; and (ii) the
+\emph{CAT-GTR} escalation, in which the classes share one sampled exchangeability
+matrix $\rho$ (the empirical profile-mixture form $\qsingleclass{\siteclass}_{ij}=
+\rho_{ij}\eqm^{(\siteclass)}_j$ of \secref{subparamgibbsmix}, with $\rho$ resampled
+by that section's pooled-flux Gamma conditional over the live DP classes).
+
+
 \section{Coevolutionary column clustering — cap-2 approximation to the TKF-DP}
 \seclabel{tkfdp}
 
