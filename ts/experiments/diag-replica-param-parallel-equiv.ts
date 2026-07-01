@@ -1,5 +1,5 @@
 /**
- * Phase 1 correctness gate (doc/plans/worker-term-serialization.md): the
+ * Phase 1 correctness gate (doc/archive/worker-term-serialization.md): the
  * CONCURRENT replica path with parameter-sampling prior terms must reproduce the
  * SERIAL path bit-for-bit on the cold (T=1) chain.  Same seed ⇒ same trace; the
  * per-rung RNG is positionally seeded identically and `adapt` does not fire for

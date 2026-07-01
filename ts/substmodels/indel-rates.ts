@@ -65,7 +65,7 @@ const clampSigma = (s: Real): Real => Math.min(5, Math.max(1e-3, s));
 
 /** One scalar Metropolis slide on the `[λ,μ,r]` slot along a decorrelated axis.
  *  A CLASS so the adaptive slide width `sigma` is an explicit instance field, not
- *  state hidden in a closure (doc/plans/worker-term-serialization.md Phase 2).  The
+ *  state hidden in a closure (doc/archive/worker-term-serialization.md Phase 2).  The
  *  per-axis math is a pure `step` strategy; propose/adapt are byte-identical to the
  *  prior closure form (one `sampleNormal(rng)` draw per propose; `adapt` retunes
  *  `sigma` toward the 0.44 scalar-slide acceptance target). */

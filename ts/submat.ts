@@ -213,7 +213,7 @@ export class DenseRateMatrix implements RateMatrix {
    *  are fixed by then per the immutability contract).  `eigReversible=false`
    *  records a non-reversible / ill-conditioned matrix that must fall back to
    *  `math.expm`.  Validated against `math.expm` to ~1e-14 on LG08; see
-   *  `doc/plans/expm-diagonalization.md`.  NOT bit-identical to `math.expm` (a
+   *  `doc/archive/expm-diagonalization.md`.  NOT bit-identical to `math.expm` (a
    *  ULP-level shift); the eigendecomposition is the more accurate of the two. */
   private eig: { V: Real[][]; lam: Real[]; Vinv: Real[][] } | null = null;
   private eigReversible = false;

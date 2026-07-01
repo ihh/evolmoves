@@ -1,6 +1,6 @@
 /**
  * Term spec + builder registry — Phase 0 of the worker-term-serialization
- * refactor (doc/plans/worker-term-serialization.md).
+ * refactor (doc/archive/worker-term-serialization.md).
  *
  * A `LogTargetTerm` is function-valued (live `logProb`, `operators[].propose`,
  * an E-step cache, ...), so it cannot cross a `worker_threads` boundary (the

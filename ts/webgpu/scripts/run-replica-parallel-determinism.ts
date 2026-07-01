@@ -5,7 +5,7 @@
  * worker pool, model (b)) produces a cold-chain trace BIT-IDENTICAL to the
  * serial path (`rungConcurrency = 1`).
  *
- * The subtlety (documented in doc/plans/replica-ladder-parallelization.md): the
+ * The subtlety (documented in doc/archive/replica-ladder-parallelization.md): the
  * workers receive their initial state via cigar and their params via the codec,
  * so to compare like-for-like the SERIAL reference is run on the SAME
  * round-tripped inputs the workers hold:

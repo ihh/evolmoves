@@ -12,7 +12,7 @@
  * `rungConcurrency > 1`, so jest (which never sets that) never parses this
  * module's `import.meta` / `worker_threads`.  Requires the tsx loader (the
  * campaign + the determinism script run under tsx); a plain-Node consumer would
- * need a prebuilt JS worker.  See `doc/plans/replica-ladder-parallelization.md`.
+ * need a prebuilt JS worker.  See `doc/archive/replica-ladder-parallelization.md`.
  */
 import { Worker } from 'worker_threads';
 import * as path from 'path';

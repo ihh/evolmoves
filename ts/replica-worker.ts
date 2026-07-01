@@ -13,7 +13,7 @@
  * Loaded by `replica-worker-boot.mjs` (which registers the tsx loader so this
  * `.ts` module resolves inside the worker thread).  See
  * `ts/replica-worker-pool.ts` for the main-thread side and
- * `doc/plans/replica-ladder-parallelization.md` for the design.
+ * `doc/archive/replica-ladder-parallelization.md` for the design.
  *
  * Protocol (main -> worker): { cmd:'block', seq, label, totalIterDone, block }
  *   | { cmd:'getState', seq } | { cmd:'shutdown' }.
@@ -44,7 +44,7 @@ import { TKF92ParamsSpec, deserializeTKF92Params } from './tkf-params-codec';
 export interface ReplicaWorkerBlockConfig {
     paramsSpec: TKF92ParamsSpec;
     /** Plain-data specs for parameter-sampling prior terms (Phase 1 of
-     *  doc/plans/worker-term-serialization.md).  The worker rebuilds the live
+     *  doc/archive/worker-term-serialization.md).  The worker rebuilds the live
      *  `LogTargetTerm`s from these via {@link buildTerm}, so `--gtr`/`--sample-indel`
      *  now run on the concurrent ladder.  Absent ⇒ no prior terms (base TKF92). */
     termSpecs?: LogTargetTermSpec[];
@@ -129,7 +129,7 @@ let myState: History = cigarTreeToHistory(data.initialHistoryCigar as Record<str
 // Base (untempered) params, rebuilt from the spec.  Per-block temperatures are
 // applied on top from the worker's current label.
 const baseParams: TKF92Params = deserializeTKF92Params(data.blockConfig.paramsSpec);
-// Phase 1 (doc/plans/worker-term-serialization.md): rebuild the parameter-sampling
+// Phase 1 (doc/archive/worker-term-serialization.md): rebuild the parameter-sampling
 // prior terms from their plain specs, so `--gtr`/`--sample-indel` run on the
 // concurrent ladder.  Each worker holds its OWN term instances — functionally
 // identical to the serial path's shared terms (same factory + opts + initial

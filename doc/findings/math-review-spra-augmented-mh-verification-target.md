@@ -18,7 +18,7 @@ Verification sources used:
   (1519), `logSplitAndAlignProb` (1539), `PruneGraft` (1386), `PruneGraftAlign`
   (1857).
 - Cross-check: `doc/findings/prunegraft-augmented-mh-derivation.md`,
-  `doc/proposed-amendments/2026-06-09-prunegraft-path-form-revert.md`,
+  `doc/proposals/2026-06-09-prunegraft-path-form-revert.md`,
   `doc/findings/math-review-auxpath-elimination.md` §3.
 
 ---
@@ -324,7 +324,7 @@ No DB-breaking issue found.
 ## Errors
 
 - **ERROR (in the cited draft, not in the target).**
-  `doc/proposed-amendments/2026-06-09-prunegraft-path-form-revert.md` proposes a
+  `doc/proposals/2026-06-09-prunegraft-path-form-revert.md` proposes a
   PruneGraft H-R that **omits the merged/old-branch path lifts**
   `P(φ_ij|a_ij)P(φ_jk|a_jk)` (forward) and the new-branch lifts
   `P(ψ_lm|a_lm)P(ψ_mn|a_mn)` (reverse), keeping only the target lifts
