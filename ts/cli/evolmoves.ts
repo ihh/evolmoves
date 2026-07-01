@@ -44,7 +44,8 @@ import { maxCladeCredibilityTree, cladeSupportTSV } from '../tree-consensus';
 import { BuildMSA } from '../history';
 import { uniformAdmissibleProposeEnvCoords, uniformAdmissibleLogEnvCoordsProposalProb } from '../envelope';
 import { registerTraitAnnotationKinds } from '../phylogeo/trait-ctmc';
-import { loadLeafAnnotationsTSV, mergeLeafAnnotations, validateLeafAnnotations, registerLeafAnnotationKind, LEAF_ANNOTATION_SPECS } from '../leaf-annotations';
+import { loadLeafAnnotationsTSV, mergeLeafAnnotations, validateLeafAnnotations, registerLeafAnnotationKind, LEAF_ANNOTATION_SPECS, leafAnnotationsFromStockholmGS, leafAnnotationsFromNewickMetadata, coerceRegisteredAnnotations } from '../leaf-annotations';
+import { parseNewickWithMetadata } from '../io/newick-meta';
 import { renderBaliPhyMAP, renderTreeAnnotatorNexus } from '../io/writers';
 import { parseGappedMSA, scoreMSA } from '../msa-score';
 import {
@@ -250,6 +251,13 @@ interface RunManifest {
     inputs: {
         inputAbsPath: string;
         modelAbsPath: string;
+        /** F1.6 — resolved absolute paths of the per-leaf annotation
+         *  sidecar TSVs (`--leaf-annotations feature=file`, plus a
+         *  synthetic `sampling.date` entry for `--dates`), so `rerun`
+         *  reproduces the annotations from a different cwd.  Omitted when
+         *  no annotation sidecar was supplied (older manifests + the
+         *  no-annotation common case stay unchanged). */
+        leafAnnotationAbsPaths?: { feature: string; path: string }[];
     };
     /** Resolved absolute paths to output files at write time (null
      *  when the flag was not set). */
@@ -750,10 +758,26 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const modelAbsPath = path.resolve(process.cwd(), modelPath);
             const outputAbsPath = outputPath ? path.resolve(process.cwd(), outputPath) : null;
             const traceAbsPath = tracePath ? path.resolve(process.cwd(), tracePath) : null;
+            // F1.6 — resolve per-leaf annotation sidecars to absolute paths so `rerun` finds them.
+            const leafAnnotationAbsPaths: { feature: string; path: string }[] = [];
+            const laManifestArg = (opts as Record<string, unknown>).leafAnnotations;
+            const laManifestList: string[] = Array.isArray(laManifestArg)
+                ? (laManifestArg as string[]) : (laManifestArg ? [String(laManifestArg)] : []);
+            for (const entry of laManifestList) {
+                const eq = String(entry).indexOf('=');
+                if (eq < 0) continue;
+                leafAnnotationAbsPaths.push({
+                    feature: String(entry).slice(0, eq).trim(),
+                    path: path.resolve(process.cwd(), String(entry).slice(eq + 1).trim()),
+                });
+            }
+            if ((opts as Record<string, unknown>).dates) {
+                leafAnnotationAbsPaths.push({ feature: 'sampling.date', path: path.resolve(process.cwd(), String((opts as Record<string, unknown>).dates)) });
+            }
             writeManifest(
                 path.resolve(process.cwd(), manifestPath),
                 opts,
-                { inputAbsPath, modelAbsPath },
+                { inputAbsPath, modelAbsPath, ...(leafAnnotationAbsPaths.length > 0 ? { leafAnnotationAbsPaths } : {}) },
                 { outputAbsPath, traceAbsPath },
             );
             if (!quiet) process.stderr.write(`Wrote run manifest to ${manifestPath}\n`);
@@ -870,6 +894,106 @@ async function executeMcmcRun(opts: any): Promise<void> {
 
         if (!isValidHistory(initialHistory)) {
             process.stderr.write('Warning: Input history failed validation\n');
+        }
+
+        // F1.6 — per-leaf annotation input data (static; consumed by downstream plugins such as the
+        // phylogeography trait CTMC / MASCO, NOT part of the sequence likelihood).  Loaded HERE onto
+        // the FINAL (degree-2-suppressed) history so leaf node ids match `nodeName.nameToNode`; the
+        // History ops then carry it through every move.  Two sources, merged in ascending precedence
+        // (highest-precedence source LAST, per mergeLeafAnnotations): (1) `#=GS <name> <feature>
+        // <value>` lines embedded in the input Stockholm file; (2) the `--leaf-annotations` /
+        // `--dates` sidecar TSVs, which WIN on conflict.  No annotations supplied ⇒ leafAnnotations
+        // stays undefined and the chain is byte-identical.
+        {
+            const nameToNode = initialHistory.nodeName!.nameToNode;
+            // Compute leaves once (degree ≤1 in the unrooted tree).
+            const deg = new Map<number, number>();
+            for (const bk of initialHistory.tree) { const [u, v] = parseBranch(bk); deg.set(u, (deg.get(u) ?? 0) + 1); deg.set(v, (deg.get(v) ?? 0) + 1); }
+            const leafNodes = new Set(Array.from(GetTreeNodes(initialHistory.tree)).filter((n) => (deg.get(n) ?? 0) <= 1));
+
+            // Register the ad-hoc sidecar kinds FIRST, so the single coercion pass below sees
+            // the right valueType for every feature regardless of the order sources were read
+            // (an embedded `#=GS a sampling.date 2003.5` must coerce to a number once `--dates`
+            // has declared `sampling.date` numeric — see coerceRegisteredAnnotations).
+            const sidecarSpecs: Array<{ feature: string; file: string; numeric: boolean }> = [];
+            const laArg = opts.leafAnnotations;
+            const laList: string[] = Array.isArray(laArg) ? laArg : (laArg ? [String(laArg)] : []);
+            for (const entry of laList) {
+                const eq = String(entry).indexOf('=');
+                if (eq < 0) { process.stderr.write(`Error: --leaf-annotations entry '${entry}' must be feature=file\n`); process.exit(1); }
+                sidecarSpecs.push({ feature: String(entry).slice(0, eq).trim(), file: String(entry).slice(eq + 1).trim(), numeric: false });
+            }
+            if (opts.dates) sidecarSpecs.push({ feature: 'sampling.date', file: String(opts.dates), numeric: true });
+            for (const { feature, numeric } of sidecarSpecs) {
+                if (!(feature in LEAF_ANNOTATION_SPECS)) {
+                    registerLeafAnnotationKind(feature, { valueType: numeric ? 'number' : 'string', doc: `per-leaf annotation (${feature})`, requiredPerLeaf: false });
+                }
+            }
+
+            // (1) Embedded Stockholm #=GS annotations (lowest precedence).  Captured as RAW
+            // strings (leaf-only); numeric/boolean features are coerced in the single pass below.
+            let merged: Map<string, Map<number, unknown>> | undefined = initialHistory.leafAnnotations;
+            const embedded = leafAnnotationsFromStockholmGS(stkContent, nameToNode, leafNodes);
+            let nEmbedded = 0;
+            for (const [feature, byLeaf] of embedded) {
+                merged = mergeLeafAnnotations(merged, feature, byLeaf, quiet ? undefined : (m) => process.stderr.write(m + '\n'));
+                nEmbedded += byLeaf.size;
+            }
+
+            // (1b) Newick `[&kind=…]` leaf-node metadata on the #=GF NH tree (same lowest tier as
+            // #=GS).  parseStockholm strips the brackets so the topology parses with clean names;
+            // here we re-parse the tree WITH metadata and thread the LEAF `[&…]` comments through.
+            // The newick-meta parser numbers nodes independently, so we remap by NAME onto the
+            // (degree-2-suppressed) history's node ids.  Only present when the #=GF NH line carries
+            // a `[&…]` comment; otherwise skipped (byte-identical no-annotation path).
+            let nNewickMeta = 0;
+            const nhLine = stkContent.split(/\r?\n/).find((l) => /^#=GF\s+NH/.test(l));
+            if (nhLine !== undefined && nhLine.includes('[&')) {
+                const nhNewick = nhLine.replace(/^#=GF\s+NH\s+/, '').replace(/;?$/, ';');
+                const parsedMeta = parseNewickWithMetadata(nhNewick);
+                // Leaves in the newick-meta parser's OWN numbering.
+                const metaDeg = new Map<number, number>();
+                for (const bk of parsedMeta.tree) { const [u, v] = parseBranch(bk); metaDeg.set(u, (metaDeg.get(u) ?? 0) + 1); metaDeg.set(v, (metaDeg.get(v) ?? 0) + 1); }
+                const metaLeaves = new Set(parsedMeta.nodeNames.map((_, i) => i).filter((i) => (metaDeg.get(i) ?? 0) <= 1));
+                const byMetaFeature = leafAnnotationsFromNewickMetadata(parsedMeta.nodeMetadata, metaLeaves);
+                for (const [feature, byMetaNode] of byMetaFeature) {
+                    // Remap newick-meta node ids → history node ids by NAME (leaf-only).
+                    const byHistoryNode = new Map<number, unknown>();
+                    for (const [metaNode, value] of byMetaNode) {
+                        const name = parsedMeta.nodeNames[metaNode];
+                        const histNode = nameToNode.get(name);
+                        if (histNode === undefined || !leafNodes.has(histNode)) continue;
+                        byHistoryNode.set(histNode, value);
+                    }
+                    if (byHistoryNode.size === 0) continue;
+                    merged = mergeLeafAnnotations(merged, feature, byHistoryNode, quiet ? undefined : (m) => process.stderr.write(m + '\n'));
+                    nNewickMeta += byHistoryNode.size;
+                }
+            }
+
+            // (2) Sidecar TSVs from --leaf-annotations <feature=file...> and --dates <file> (win on conflict).
+            let nSidecar = 0;
+            for (const { feature, file } of sidecarSpecs) {
+                const byLeaf = loadLeafAnnotationsTSV(file, feature, nameToNode);
+                merged = mergeLeafAnnotations(merged, feature, byLeaf, quiet ? undefined : (m) => process.stderr.write(m + '\n'));
+                nSidecar += byLeaf.size;
+            }
+
+            if (merged !== undefined && merged.size > 0) {
+                // Single coercion pass AFTER all sources merged + all kinds registered: raw #=GS
+                // strings for registered numeric/boolean features become the declared type
+                // (order-independent), so validation below never sees a stale string mismatch.
+                coerceRegisteredAnnotations(merged, initialHistory.nodeName!);
+                initialHistory = { ...initialHistory, leafAnnotations: merged };
+                // Validate only kinds registered in the registry (unregistered features stay raw,
+                // never reaching the validator — it throws only on registered-but-malformed data).
+                const registered = new Map<string, Map<number, unknown>>();
+                for (const [feature, byLeaf] of merged) if (feature in LEAF_ANNOTATION_SPECS) registered.set(feature, byLeaf);
+                if (registered.size > 0) validateLeafAnnotations({ ...initialHistory, leafAnnotations: registered }, leafNodes, initialHistory.nodeName!);
+                if (!quiet && (nEmbedded > 0 || nSidecar > 0 || nNewickMeta > 0)) {
+                    process.stderr.write(`Loaded per-leaf annotations: ${merged.size} feature(s) [${[...merged.keys()].join(', ')}] (#=GS: ${nEmbedded} value(s); Newick [&…]: ${nNewickMeta} value(s); sidecar: ${nSidecar} value(s)).\n`);
+                }
+            }
         }
 
         // F3.6(a) — Lemey trait CTMC: load per-leaf discrete traits BEFORE the term is built (the
@@ -1932,6 +2056,16 @@ program.command('rerun')
         };
         if (manifest.outputs.outputAbsPath !== null) opts.output = manifest.outputs.outputAbsPath;
         if (manifest.outputs.traceAbsPath !== null) opts.trace = manifest.outputs.traceAbsPath;
+        // F1.6 — re-resolve per-leaf annotation sidecars to their recorded absolute paths.  Route
+        // EVERY recorded sidecar (including the one that came from `--dates`, recorded under feature
+        // 'sampling.date') through the generic `--leaf-annotations feature=file` list, preserving
+        // order and any duplicate features.  Collapsing 'sampling.date' back onto the single `--dates`
+        // flag would drop a second file for that feature (e.g. a run given BOTH `--dates f1` and
+        // `--leaf-annotations sampling.date=f2`), so a faithful round-trip keeps them all as entries.
+        const laAbs = manifest.inputs.leafAnnotationAbsPaths;
+        if (laAbs && laAbs.length > 0) {
+            opts.leafAnnotations = laAbs.map(({ feature, path: p }) => `${feature}=${p}`);
+        }
         // Do not re-write a manifest by default on rerun (the original
         // one is already the source of truth).
         delete opts.manifest;

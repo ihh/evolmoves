@@ -17,6 +17,7 @@ import {
     validateLeafAnnotations,
     loadLeafAnnotationsTSV,
     mergeLeafAnnotations,
+    coerceRegisteredAnnotations,
 } from '../leaf-annotations';
 import { History } from '../history';
 import { Node } from '../tree';
@@ -224,16 +225,29 @@ describe('F1.6 leaf-annotations — sidecar TSV loader', () => {
 });
 
 describe('F1.6 leaf-annotations — mergeLeafAnnotations precedence', () => {
-    test('keeps existing values on conflict (earlier-loaded source wins)', () => {
+    test('incoming (later-merged) value wins on conflict, WITH a logger', () => {
         const existing = new Map<string, Map<Node, unknown>>([
             ['k', new Map<Node, unknown>([[1, 'A']])],
         ]);
         const incoming = new Map<Node, unknown>([[1, 'B']]);
         const logged: string[] = [];
         const merged = mergeLeafAnnotations(existing, 'k', incoming, (m) => logged.push(m));
-        expect(merged.get('k')!.get(1)).toBe('A');
+        // Incoming wins — precedence is decided by merge order, not the logger.
+        expect(merged.get('k')!.get(1)).toBe('B');
+        // A conflict is still logged when a logger is supplied.
         expect(logged.length).toBe(1);
         expect(logged[0]).toMatch(/conflict.*existing="A".*incoming="B"/);
+        expect(logged[0]).toMatch(/keeping incoming/);
+    });
+
+    test('incoming value wins on conflict identically WITHOUT a logger (logger-independent)', () => {
+        const existing = new Map<string, Map<Node, unknown>>([
+            ['k', new Map<Node, unknown>([[1, 'A']])],
+        ]);
+        const incoming = new Map<Node, unknown>([[1, 'B']]);
+        // No logger passed: precedence must NOT flip (was the BUG — quiet vs verbose disagreed).
+        const merged = mergeLeafAnnotations(existing, 'k', incoming);
+        expect(merged.get('k')!.get(1)).toBe('B');
     });
 
     test('appends non-conflicting nodes from incoming', () => {
@@ -249,5 +263,57 @@ describe('F1.6 leaf-annotations — mergeLeafAnnotations precedence', () => {
     test('creates new kind entry when none existed', () => {
         const merged = mergeLeafAnnotations(undefined, 'k', new Map([[1, 'A']]));
         expect(merged.get('k')!.get(1)).toBe('A');
+    });
+});
+
+describe('F1.6 leaf-annotations — coerceRegisteredAnnotations (deferred single-pass coercion)', () => {
+    const NUM_KIND = '__test_coerce_number__';
+    const BOOL_KIND = '__test_coerce_bool__';
+
+    afterEach(() => {
+        delete LEAF_ANNOTATION_SPECS[NUM_KIND];
+        delete LEAF_ANNOTATION_SPECS[BOOL_KIND];
+    });
+
+    test('coerces a raw #=GS-style string to a number once the kind is registered numeric', () => {
+        // Simulate the order-dependence bug: value captured as a RAW STRING before the
+        // feature's numeric kind is registered (e.g. #=GS read before --dates).
+        const merged = new Map<string, Map<Node, unknown>>([
+            [NUM_KIND, new Map<Node, unknown>([[1, '2003.5'], [2, '2007']])],
+        ]);
+        // Kind is registered numeric AFTER parse (mirrors --dates registering sampling.date).
+        registerLeafAnnotationKind(NUM_KIND, { valueType: 'number', doc: 'coerce-test number' });
+        coerceRegisteredAnnotations(merged);
+        expect(merged.get(NUM_KIND)!.get(1)).toBe(2003.5);
+        expect(merged.get(NUM_KIND)!.get(2)).toBe(2007);
+    });
+
+    test('coerces boolean strings and is idempotent on already-coerced values', () => {
+        const merged = new Map<string, Map<Node, unknown>>([
+            [BOOL_KIND, new Map<Node, unknown>([[1, 'true'], [2, false]])],
+        ]);
+        registerLeafAnnotationKind(BOOL_KIND, { valueType: 'boolean', doc: 'coerce-test bool' });
+        coerceRegisteredAnnotations(merged);
+        expect(merged.get(BOOL_KIND)!.get(1)).toBe(true);
+        expect(merged.get(BOOL_KIND)!.get(2)).toBe(false);
+        // Idempotent: a second pass leaves the coerced values untouched.
+        coerceRegisteredAnnotations(merged);
+        expect(merged.get(BOOL_KIND)!.get(1)).toBe(true);
+    });
+
+    test('leaves unregistered features as raw strings', () => {
+        const merged = new Map<string, Map<Node, unknown>>([
+            ['some.unregistered.feature', new Map<Node, unknown>([[1, 'raw']])],
+        ]);
+        coerceRegisteredAnnotations(merged);
+        expect(merged.get('some.unregistered.feature')!.get(1)).toBe('raw');
+    });
+
+    test('throws (collected) on an uncoercible value for a registered numeric kind', () => {
+        const merged = new Map<string, Map<Node, unknown>>([
+            [NUM_KIND, new Map<Node, unknown>([[1, 'not-a-number']])],
+        ]);
+        registerLeafAnnotationKind(NUM_KIND, { valueType: 'number', doc: 'coerce-test number' });
+        expect(() => coerceRegisteredAnnotations(merged)).toThrow(/is not a number/);
     });
 });

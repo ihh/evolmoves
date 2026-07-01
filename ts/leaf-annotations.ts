@@ -22,6 +22,8 @@
 import { Node, Tree } from './tree';
 import { NodeNameMap } from './msa';
 import { History } from './history';
+import type { Metadata } from './io/newick-meta';
+import type { BeastTaxon } from './io/beast-xml';
 import * as fs from 'fs';
 
 /** F1.6 registry entry: one declared annotation kind. */
@@ -144,6 +146,81 @@ export function validateLeafAnnotations(
 }
 
 /**
+ * F1.6 shared value coercion: parse one raw string `valueStr` into the
+ * runtime type a registered kind declares.  Returns the coerced value,
+ * or an `{ error }` describing why it could not be coerced (the caller
+ * decides whether that is fatal or collected).  When `kind` is NOT in
+ * the registry, the raw trimmed string is returned unchanged — the
+ * file-embedded readers (Stockholm #=GS, Newick `[&…]`, BEAST `<attr/>`)
+ * capture UNREGISTERED features as raw strings so nothing is silently
+ * dropped; the chain-start {@link validateLeafAnnotations} is the gate
+ * that rejects unknown kinds a consumer plugin actually needs.
+ */
+export function coerceLeafAnnotationValue(
+    kind: string,
+    valueStr: string,
+): { value: unknown } | { error: string } {
+    const spec = LEAF_ANNOTATION_SPECS[kind];
+    // Unregistered feature → keep raw (validate-only-against-registered rule).
+    if (spec === undefined || spec.valueType === 'string') {
+        return { value: valueStr.trim() };
+    }
+    if (spec.valueType === 'number') {
+        const n = parseFloat(valueStr);
+        if (Number.isNaN(n)) return { error: `value '${valueStr}' for kind '${kind}' is not a number` };
+        return { value: n };
+    }
+    // boolean
+    const low = valueStr.trim().toLowerCase();
+    if (low === 'true') return { value: true };
+    if (low === 'false') return { value: false };
+    return { error: `value '${valueStr}' for kind '${kind}' is not a boolean (expected 'true' or 'false')` };
+}
+
+/**
+ * F1.6 single coercion pass: walk a merged annotation map and coerce any
+ * RAW-STRING value belonging to a feature that is (now) registered as
+ * `number`/`boolean` into that runtime type.  Run this AFTER every source
+ * is merged and every ad-hoc kind is registered, so parse-order no longer
+ * matters: a `#=GS` value read as a string before its feature was
+ * registered numeric (e.g. by a later `--dates`) is coerced correctly here
+ * rather than left as a mismatched string that trips
+ * {@link validateLeafAnnotations}.
+ *
+ * Only RAW STRINGS are touched — a value already coerced to number/boolean
+ * (e.g. one loaded via {@link loadLeafAnnotationsTSV} after its kind was
+ * registered) is left untouched, so this pass is idempotent.  Unregistered
+ * features and features registered as `string` are left as-is (the
+ * capture-unregistered-features-raw rule).  Coercion failures are collected
+ * and thrown as a single error listing every offending (feature, node).
+ * Mutates `merged` in place and returns it.
+ */
+export function coerceRegisteredAnnotations(
+    merged: Map<string, Map<Node, unknown>>,
+    leafNameMap?: NodeNameMap,
+): Map<string, Map<Node, unknown>> {
+    const errs: string[] = [];
+    for (const [feature, byLeaf] of merged) {
+        const spec = LEAF_ANNOTATION_SPECS[feature];
+        if (spec === undefined || spec.valueType === 'string') continue;
+        for (const [node, value] of byLeaf) {
+            if (typeof value !== 'string') continue;   // already coerced — idempotent
+            const coerced = coerceLeafAnnotationValue(feature, value);
+            if ('error' in coerced) {
+                const nameStr = leafNameMap?.nodeToName.get(node) ?? `node ${node}`;
+                errs.push(`feature '${feature}' at ${nameStr}: ${coerced.error}`);
+                continue;
+            }
+            byLeaf.set(node, coerced.value);
+        }
+    }
+    if (errs.length > 0) {
+        throw new Error(`coerceRegisteredAnnotations failed:\n  - ${errs.join('\n  - ')}`);
+    }
+    return merged;
+}
+
+/**
  * F1.6 sidecar TSV loader: parses a two-column `taxon<TAB>value` file
  * and returns a `Map<Node, unknown>` keyed by node id (resolved via
  * `nameToNode`).  Value parsing depends on the registered kind's
@@ -193,26 +270,12 @@ export function loadLeafAnnotationsTSV(
             errs.push(`line ${i + 1}: taxon '${taxon}' not found in the tree`);
             continue;
         }
-        let value: unknown;
-        if (spec.valueType === 'string') {
-            value = valueStr.trim();
-        } else if (spec.valueType === 'number') {
-            const n = parseFloat(valueStr);
-            if (Number.isNaN(n)) {
-                errs.push(`line ${i + 1}: value '${valueStr}' for kind '${kind}' is not a number`);
-                continue;
-            }
-            value = n;
-        } else if (spec.valueType === 'boolean') {
-            const low = valueStr.trim().toLowerCase();
-            if (low === 'true') value = true;
-            else if (low === 'false') value = false;
-            else {
-                errs.push(`line ${i + 1}: value '${valueStr}' for kind '${kind}' is not a boolean (expected 'true' or 'false')`);
-                continue;
-            }
+        const coerced = coerceLeafAnnotationValue(kind, valueStr);
+        if ('error' in coerced) {
+            errs.push(`line ${i + 1}: ${coerced.error}`);
+            continue;
         }
-        out.set(node, value);
+        out.set(node, coerced.value);
     }
     if (errs.length > 0) {
         throw new Error(`loadLeafAnnotationsTSV(${path}, '${kind}') failed:\n  - ${errs.join('\n  - ')}`);
@@ -223,11 +286,18 @@ export function loadLeafAnnotationsTSV(
 /**
  * F1.6 helper: merge a freshly-loaded `(kind, byLeaf)` annotation map
  * into an existing `History.leafAnnotations`, with precedence resolution.
- * The History's existing values WIN over the new values (precedence:
- * authoritative manifest > CLI flags > file-embedded — caller orders
- * the calls so the highest-precedence source is loaded LAST).
- * Conflicts are logged via the supplied logger; the resulting Map is
- * the merged map (mutated in place if `existing` is non-null).
+ * The INCOMING (later-merged) value WINS over any existing value on
+ * conflict — the caller orders the merges so the HIGHEST-precedence
+ * source is merged LAST (precedence: authoritative manifest > CLI-flag
+ * sidecar > file-embedded `#=GS`, so the CLI merges `#=GS` first then
+ * the `--leaf-annotations`/`--dates` sidecar, and the sidecar wins).
+ *
+ * Precedence is a property of merge ORDER alone — it is NOT gated on
+ * whether a `logger` is supplied.  When a logger IS supplied a conflict
+ * is logged (noting that the incoming value overrides), but the
+ * override happens either way, so quiet and verbose runs resolve every
+ * conflict identically.  The resulting Map is the merged map (mutated in
+ * place if `existing` is non-null).
  */
 export function mergeLeafAnnotations(
     existing: Map<string, Map<Node, unknown>> | undefined,
@@ -247,12 +317,156 @@ export function mergeLeafAnnotations(
             logger(
                 `[leaf-annotations] conflict on (kind='${kind}', node=${node}): ` +
                 `existing=${JSON.stringify(existingValue)}, incoming=${JSON.stringify(value)}; ` +
-                `keeping existing (precedence rule: caller orders highest-precedence source last; ` +
-                `existing value is from earlier-loaded source).`,
+                `keeping incoming (precedence rule: caller merges the highest-precedence ` +
+                `source last, so the later-merged value overrides the earlier one).`,
             );
-            continue;
         }
+        // Incoming always wins — precedence is decided by merge order, never
+        // by whether a logger is present.
         prior.set(node, value);
+    }
+    return out;
+}
+
+// ============================================================
+// F1.6 file-embedded readers.
+//
+// Each turns one input format's per-taxon annotation carrier into the
+// canonical `Map<feature, Map<Node, unknown>>` shape (the same nesting
+// as `History.leafAnnotations`), so a caller merges every source with
+// {@link mergeLeafAnnotations} and validates registered kinds with
+// {@link validateLeafAnnotations}.  They CAPTURE unregistered features
+// as raw strings (dropping nothing); coercion to number/boolean only
+// happens for features that a plugin has registered a `valueType` for.
+// None of these touch the substitution/indel likelihood — leaf
+// annotations are static input data — so a chain given no annotations
+// produces byte-identical output.
+// ============================================================
+
+/**
+ * F1.6 — extract per-leaf annotations from Stockholm `#=GS` lines.
+ *
+ * Stockholm per-sequence generic markup is `#=GS <seqname> <feature> <value>`
+ * (the feature is a single whitespace-delimited token; the value is the
+ * remainder of the line, so multi-word values like `#=GS A location North America`
+ * are preserved).  Each `(feature, seqname, value)` becomes
+ * `out.get(feature).get(nameToNode[seqname]) = raw-trimmed-string`.
+ *
+ * Values are captured as RAW TRIMMED STRINGS here — coercion to
+ * number/boolean is DEFERRED to a single pass ({@link coerceRegisteredAnnotations})
+ * that the caller runs AFTER every `--dates`/`--leaf-annotations` ad-hoc
+ * kind is registered.  Coercing at parse time would be order-dependent:
+ * an embedded `#=GS a sampling.date 2003.5` read before `--dates`
+ * registers `sampling.date` as numeric would be frozen as a string and
+ * then fail validation against the (later) numeric spec.
+ *
+ * `#=GS` lines whose `seqname` is not a tree LEAF are skipped: Stockholm
+ * files can carry `#=GS` for accessions not in this sub-alignment, and
+ * `nameToNode` also resolves INTERNAL node names (from `#=GF NH`), whose
+ * annotations the leaf-only validator would reject.  Pass `leafNodes`
+ * to restrict capture to genuine leaves; omit it to keep the older
+ * "any resolvable name" behaviour.  This reader is tolerant by design
+ * and never throws — validation is deferred to
+ * {@link validateLeafAnnotations} at chain start.
+ *
+ * @param stockholmText Raw Stockholm file text.
+ * @param nameToNode    Name → Node map (from the parsed History's
+ *                      `nodeName.nameToNode`; includes internal names).
+ * @param leafNodes     Optional set of LEAF Node ids; when supplied,
+ *                      `#=GS` rows resolving to a non-leaf node are
+ *                      skipped.
+ * @returns Canonical `Map<feature, Map<Node, unknown>>` of raw strings
+ *          (possibly empty).
+ */
+export function leafAnnotationsFromStockholmGS(
+    stockholmText: string,
+    nameToNode: Map<string, Node>,
+    leafNodes?: Set<Node>,
+): Map<string, Map<Node, unknown>> {
+    const out = new Map<string, Map<Node, unknown>>();
+    for (const rawLine of stockholmText.split(/\r?\n/)) {
+        const m = rawLine.match(/^#=GS\s+(\S+)\s+(\S+)\s+(.*)$/);
+        if (!m) continue;
+        const [, seqname, feature, value] = m;
+        const node = nameToNode.get(seqname);
+        if (node === undefined) continue;   // #=GS for a taxon not in this alignment — skip
+        if (leafNodes !== undefined && !leafNodes.has(node)) continue;  // internal-node #=GS — skip
+        if (!out.has(feature)) out.set(feature, new Map<Node, unknown>());
+        out.get(feature)!.set(node, value.trim());   // raw string; coerced later
+    }
+    return out;
+}
+
+/**
+ * F1.6 — thread Newick `[&key=value,…]` leaf-node metadata (parsed by
+ * {@link import('./io/newick-meta').parseNewickWithMetadata}) into the
+ * canonical annotation shape.  Only metadata on LEAF nodes is kept
+ * (internal-node clade support / age HPDs are branch/clade metadata,
+ * not per-leaf input data); each metadata key becomes a feature.
+ *
+ * Values are captured as RAW TRIMMED STRINGS (as `parseNewickWithMetadata`
+ * already produces them); coercion to number/boolean is deferred to the
+ * single {@link coerceRegisteredAnnotations} pass the caller runs after all
+ * kinds are registered, matching the `#=GS` reader's parse/coerce split.
+ *
+ * @param nodeMetadata Per-node metadata map (the `nodeMetadata` field of
+ *                     `parseNewickWithMetadata`), keyed by Node.
+ * @param leafNodes    Set of leaf Node ids (metadata on non-leaves is
+ *                     ignored here).
+ * @returns Canonical `Map<feature, Map<Node, unknown>>` of raw strings
+ *          (possibly empty).
+ */
+export function leafAnnotationsFromNewickMetadata(
+    nodeMetadata: Map<Node, Metadata>,
+    leafNodes: Set<Node>,
+): Map<string, Map<Node, unknown>> {
+    const out = new Map<string, Map<Node, unknown>>();
+    for (const [node, meta] of nodeMetadata) {
+        if (!leafNodes.has(node)) continue;
+        for (const [feature, value] of meta) {
+            if (!out.has(feature)) out.set(feature, new Map<Node, unknown>());
+            out.get(feature)!.set(node, value.trim());   // raw string; coerced later
+        }
+    }
+    return out;
+}
+
+/**
+ * F1.6 — map BEAST `<taxon>` children onto per-leaf annotations.  Reads
+ * the `<date value=…/>` child (surfaced as `BeastTaxon.date`) under the
+ * feature `sampling.date`, and every `<attr name=… value=…/>` child
+ * (surfaced as `BeastTaxon.attrs`) under the attr's `name` as its
+ * feature.  Taxa whose id is not a tree leaf are skipped.
+ *
+ * The `<date>` value is already a parsed number (`BeastTaxon.date`); the
+ * `<attr>` values are captured as RAW STRINGS and coercion is deferred to
+ * the single {@link coerceRegisteredAnnotations} pass, matching the other
+ * readers.  (Library-only for now — consumed by the future BEAST importer,
+ * not the F1.6 CLI path.)
+ *
+ * @param taxa       Parsed BEAST taxa (from `parseBeastXML`).
+ * @param nameToNode Taxon-id → Node map.
+ * @param dateFeature Feature name for the `<date>` value (default
+ *                    `'sampling.date'`, the tip-dating convention).
+ * @returns Canonical `Map<feature, Map<Node, unknown>>` (possibly empty).
+ */
+export function leafAnnotationsFromBeastTaxa(
+    taxa: BeastTaxon[],
+    nameToNode: Map<string, Node>,
+    dateFeature = 'sampling.date',
+): Map<string, Map<Node, unknown>> {
+    const out = new Map<string, Map<Node, unknown>>();
+    const put = (feature: string, node: Node, value: unknown) => {
+        if (!out.has(feature)) out.set(feature, new Map<Node, unknown>());
+        out.get(feature)!.set(node, value);
+    };
+    for (const t of taxa) {
+        const node = nameToNode.get(t.id);
+        if (node === undefined) continue;
+        if (t.date !== undefined) put(dateFeature, node, t.date);
+        for (const [name, value] of t.attrs ?? new Map<string, string>()) {
+            put(name, node, value.trim());   // raw string; coerced later
+        }
     }
     return out;
 }

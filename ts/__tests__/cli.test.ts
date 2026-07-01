@@ -759,3 +759,240 @@ describe('evolmoves CLI', () => {
         expect(stderr).toContain('Geweke z');
     });
 });
+
+// F1.6 — per-leaf annotation CLI wiring (--leaf-annotations, --dates).
+describe('evolmoves CLI — per-leaf annotations (F1.6)', () => {
+    it('mcmc --help lists --leaf-annotations and --dates', async () => {
+        const { stdout } = runCLI(['mcmc', '--help']);
+        expect(stdout).toContain('--leaf-annotations');
+        expect(stdout).toContain('--dates');
+    });
+
+    it('--leaf-annotations loads a sidecar TSV and reports the feature', async () => {
+        const tsv = tmpFile('.tsv');
+        fs.writeFileSync(tsv, 'a\tAsia\nb\tEurope\nc\tAsia\nd\tAfrica\n');
+        try {
+            const { stderr, status } = runCLI([
+                '-i', STK_FILE, '-m', MODEL_FILE, '-n', '2', '-s', '1',
+                '--leaf-annotations', `location=${tsv}`, '-v',
+            ]);
+            expect(status).toBe(0);
+            expect(stderr).toContain('Loaded per-leaf annotations');
+            expect(stderr).toContain('location');
+        } finally {
+            if (fs.existsSync(tsv)) fs.unlinkSync(tsv);
+        }
+    });
+
+    it('--dates is a shorthand for the sampling.date feature', async () => {
+        const tsv = tmpFile('.tsv');
+        fs.writeFileSync(tsv, 'a\t2003.5\nb\t2007\nc\t2010\nd\t2011\n');
+        try {
+            const { stderr, status } = runCLI([
+                '-i', STK_FILE, '-m', MODEL_FILE, '-n', '2', '-s', '1',
+                '--dates', tsv, '-v',
+            ]);
+            expect(status).toBe(0);
+            expect(stderr).toContain('sampling.date');
+        } finally {
+            if (fs.existsSync(tsv)) fs.unlinkSync(tsv);
+        }
+    });
+
+    it('a run with no annotations is byte-identical to one with --leaf-annotations (DB-neutral)', async () => {
+        const tsv = tmpFile('.tsv');
+        fs.writeFileSync(tsv, 'a\tAsia\nb\tEurope\nc\tAsia\nd\tAfrica\n');
+        const outNone = tmpFile('.stk');
+        const outAnn = tmpFile('.stk');
+        try {
+            const r1 = runCLI(['-i', STK_FILE, '-m', MODEL_FILE, '-n', '20', '-s', '7', '-o', outNone, '-q']);
+            const r2 = runCLI(['-i', STK_FILE, '-m', MODEL_FILE, '-n', '20', '-s', '7', '-o', outAnn, '-q',
+                '--leaf-annotations', `location=${tsv}`]);
+            expect(r1.status).toBe(0);
+            expect(r2.status).toBe(0);
+            // Leaf annotations are static input data, not part of the likelihood, so the
+            // sampled trajectory (and thus the final Stockholm output) must be identical.
+            expect(fs.readFileSync(outAnn, 'utf-8')).toBe(fs.readFileSync(outNone, 'utf-8'));
+        } finally {
+            for (const f of [tsv, outNone, outAnn]) if (fs.existsSync(f)) fs.unlinkSync(f);
+        }
+    });
+
+    it('records annotation sidecars in the manifest and rerun reproduces them', async () => {
+        const tsv = tmpFile('.tsv');
+        fs.writeFileSync(tsv, 'a\tAsia\nb\tEurope\nc\tAsia\nd\tAfrica\n');
+        const manifestFile = tmpFile('.manifest.json');
+        const outputFile = tmpFile('.stk');
+        try {
+            const r1 = runCLI(['-i', STK_FILE, '-m', MODEL_FILE, '-n', '6', '-s', '3', '-o', outputFile,
+                '--leaf-annotations', `location=${tsv}`, '--manifest', manifestFile, '-q']);
+            expect(r1.status).toBe(0);
+            const m = JSON.parse(fs.readFileSync(manifestFile, 'utf-8'));
+            // The sidecar is recorded (resolved to an absolute path) under its feature.
+            expect(Array.isArray(m.inputs.leafAnnotationAbsPaths)).toBe(true);
+            const entry = m.inputs.leafAnnotationAbsPaths.find((e: { feature: string }) => e.feature === 'location');
+            expect(entry).toBeDefined();
+            expect(path.isAbsolute(entry.path)).toBe(true);
+            const out1 = fs.readFileSync(outputFile, 'utf-8');
+            // rerun off the manifest must reproduce the output bit-for-bit.
+            const r2 = runCLI(['rerun', manifestFile]);
+            expect(r2.status).toBe(0);
+            expect(fs.readFileSync(outputFile, 'utf-8')).toBe(out1);
+        } finally {
+            for (const f of [tsv, manifestFile, outputFile]) if (fs.existsSync(f)) fs.unlinkSync(f);
+        }
+    });
+
+    it('reads #=GS annotations embedded in the input Stockholm file', async () => {
+        // A minimal Stockholm with #=GS lines for two leaves.
+        const stk = [
+            '# STOCKHOLM 1.0',
+            '#=GF NH ((a:.1,b:.3)x:.2,(c:.4,d:.2)y:.1)z;',
+            '#=GS a location Asia',
+            '#=GS b location Europe',
+            'a         m--nld--a',
+            'b         m--n----h',
+            'c         mthvldqea',
+            'd         mtcsfv--k',
+            '//',
+            '',
+        ].join('\n');
+        const stkFile = tmpFile('.stk');
+        fs.writeFileSync(stkFile, stk);
+        try {
+            const { stderr, status } = runCLI([
+                '-i', stkFile, '-m', MODEL_FILE, '-n', '2', '-s', '1', '-v',
+            ]);
+            expect(status).toBe(0);
+            expect(stderr).toContain('Loaded per-leaf annotations');
+            expect(stderr).toContain('location');
+        } finally {
+            if (fs.existsSync(stkFile)) fs.unlinkSync(stkFile);
+        }
+    });
+
+    // BUG 1 — sidecar must win over embedded #=GS on conflict, in BOTH quiet and verbose modes.
+    it('sidecar wins over embedded #=GS on conflict, identically in quiet and verbose modes', async () => {
+        // Embedded #=GS says a=Asia; the sidecar (higher precedence) says a=Africa.
+        const stk = [
+            '# STOCKHOLM 1.0',
+            '#=GF NH ((a:.1,b:.3)x:.2,(c:.4,d:.2)y:.1)z;',
+            '#=GS a location Asia',
+            'a         m--nld--a',
+            'b         m--n----h',
+            'c         mthvldqea',
+            'd         mtcsfv--k',
+            '//',
+            '',
+        ].join('\n');
+        const stkFile = tmpFile('.stk');
+        const tsv = tmpFile('.tsv');
+        const outQuiet = tmpFile('.stk');
+        const outVerbose = tmpFile('.stk');
+        fs.writeFileSync(stkFile, stk);
+        fs.writeFileSync(tsv, 'a\tAfrica\n');   // sidecar overrides a's location
+        try {
+            // Verbose: the conflict is logged and resolves to the INCOMING (sidecar) value.
+            const rv = runCLI(['-i', stkFile, '-m', MODEL_FILE, '-n', '20', '-s', '5', '-o', outVerbose,
+                '--leaf-annotations', `location=${tsv}`, '-v']);
+            expect(rv.status).toBe(0);
+            expect(rv.stderr).toMatch(/conflict.*keeping incoming/s);
+            // Quiet: no conflict log, but the SAME resolution (precedence is logger-independent).
+            const rq = runCLI(['-i', stkFile, '-m', MODEL_FILE, '-n', '20', '-s', '5', '-o', outQuiet,
+                '--leaf-annotations', `location=${tsv}`, '-q']);
+            expect(rq.status).toBe(0);
+            // Both modes resolved the conflict the same way, so the runs are byte-identical.
+            expect(fs.readFileSync(outQuiet, 'utf-8')).toBe(fs.readFileSync(outVerbose, 'utf-8'));
+        } finally {
+            for (const f of [stkFile, tsv, outQuiet, outVerbose]) if (fs.existsSync(f)) fs.unlinkSync(f);
+        }
+    });
+
+    // BUG 2 — an embedded numeric #=GS + --dates must NOT crash (parse/coerce were order-dependent).
+    it('embedded #=GS numeric value + --dates coerces without crashing', async () => {
+        const stk = [
+            '# STOCKHOLM 1.0',
+            '#=GF NH ((a:.1,b:.3)x:.2,(c:.4,d:.2)y:.1)z;',
+            '#=GS a sampling.date 2003.5',   // embedded numeric, read BEFORE --dates registers the kind
+            'a         m--nld--a',
+            'b         m--n----h',
+            'c         mthvldqea',
+            'd         mtcsfv--k',
+            '//',
+            '',
+        ].join('\n');
+        const stkFile = tmpFile('.stk');
+        const tsv = tmpFile('.tsv');
+        fs.writeFileSync(stkFile, stk);
+        // --dates supplies b/c/d; a comes only from the embedded #=GS numeric string.
+        fs.writeFileSync(tsv, 'b\t2007\nc\t2010\nd\t2011\n');
+        try {
+            const r = runCLI(['-i', stkFile, '-m', MODEL_FILE, '-n', '2', '-s', '1', '--dates', tsv, '-v']);
+            // No crash: the embedded '2003.5' string is coerced to a number in the final pass,
+            // so validation against the numeric sampling.date spec passes.
+            expect(r.status).toBe(0);
+            expect(r.stderr).toContain('sampling.date');
+            expect(r.stderr).not.toMatch(/runtime type 'string'/);
+            expect(r.stderr).not.toMatch(/failed/i);
+        } finally {
+            for (const f of [stkFile, tsv]) if (fs.existsSync(f)) fs.unlinkSync(f);
+        }
+    });
+
+    // Item 5 — Newick [&kind=…] leaf metadata on the #=GF NH tree populates annotations end-to-end.
+    it('reads [&kind=…] leaf metadata from the #=GF NH tree', async () => {
+        const stk = [
+            '# STOCKHOLM 1.0',
+            '#=GF NH ((a[&location=Asia]:.1,b[&location=Europe]:.3)x:.2,(c:.4,d:.2)y:.1)z;',
+            'a         m--nld--a',
+            'b         m--n----h',
+            'c         mthvldqea',
+            'd         mtcsfv--k',
+            '//',
+            '',
+        ].join('\n');
+        const stkFile = tmpFile('.stk');
+        fs.writeFileSync(stkFile, stk);
+        try {
+            const r = runCLI(['-i', stkFile, '-m', MODEL_FILE, '-n', '2', '-s', '1', '-v']);
+            expect(r.status).toBe(0);
+            expect(r.stderr).toContain('Loaded per-leaf annotations');
+            expect(r.stderr).toContain('location');
+            expect(r.stderr).toMatch(/Newick \[&…\]: [1-9]/);   // at least one Newick-meta value
+        } finally {
+            if (fs.existsSync(stkFile)) fs.unlinkSync(stkFile);
+        }
+    });
+
+    // Item 5 — the bracket-carrying #=GF NH tree still parses with CLEAN leaf names (byte-neutral).
+    it('a [&…]-annotated #=GF NH tree runs identically to the bracket-free tree (names uncorrupted)', async () => {
+        const plain = [
+            '# STOCKHOLM 1.0',
+            '#=GF NH ((a:.1,b:.3)x:.2,(c:.4,d:.2)y:.1)z;',
+            'a         m--nld--a',
+            'b         m--n----h',
+            'c         mthvldqea',
+            'd         mtcsfv--k',
+            '//',
+            '',
+        ].join('\n');
+        const annotated = plain.replace('(a:.1,b:.3)', '(a[&location=Asia]:.1,b[&location=Europe]:.3)');
+        const fPlain = tmpFile('.stk');
+        const fAnn = tmpFile('.stk');
+        const oPlain = tmpFile('.stk');
+        const oAnn = tmpFile('.stk');
+        fs.writeFileSync(fPlain, plain);
+        fs.writeFileSync(fAnn, annotated);
+        try {
+            const rp = runCLI(['-i', fPlain, '-m', MODEL_FILE, '-n', '20', '-s', '9', '-o', oPlain, '-q']);
+            const ra = runCLI(['-i', fAnn, '-m', MODEL_FILE, '-n', '20', '-s', '9', '-o', oAnn, '-q']);
+            expect(rp.status).toBe(0);
+            expect(ra.status).toBe(0);
+            // The [&…] comments carry only static annotations (not part of the likelihood), and the
+            // brackets are stripped before topology parse, so the trajectories are byte-identical.
+            expect(fs.readFileSync(oAnn, 'utf-8')).toBe(fs.readFileSync(oPlain, 'utf-8'));
+        } finally {
+            for (const f of [fPlain, fAnn, oPlain, oAnn]) if (fs.existsSync(f)) fs.unlinkSync(f);
+        }
+    });
+});

@@ -6,6 +6,7 @@ import { PairHMM } from "./hmm";
 import { MSA, MSALengths, parseMSA, NodeNameMap, GetPair, AlignedPos, MSAColumn, ColumnResidues, isValidNodeNameMap } from "./msa";
 import { FullEnvelope, AlignmentEnvelope, LocalAlignmentEnvelope, AlignmentBandedEnvelope } from "./envelope";
 import { SmideStateIndex, MostProbableStatePath } from './smide';
+import { stripNewickMetadata } from './io/newick-meta';
 
 /**
  * Represents a complete evolutionary history including tree, alignments, and sequences.
@@ -466,6 +467,12 @@ export function parseStockholm(
     }
   }
   if (!newick) throw new Error('No #=GF NH line found');
+  // Strip any BEAST/FigTree `[&…]` (or plain `[…]`) bracket comments so the
+  // topology parses with CLEAN node names — parseNewick's tokeniser would
+  // otherwise fold `[&kind=Asia]` into the leaf name.  The stripped metadata
+  // is re-parsed by the CLI (leafAnnotationsFromNewickMetadata) as per-leaf
+  // annotation input; a bracket-free tree is unchanged (byte-identical).
+  newick = stripNewickMetadata(newick);
   // Now parse alignment rows, concatenating multi-line rows
   const rowMap = new Map<string, string>();
   for (const line of lines) {

@@ -38,6 +38,11 @@ export interface BeastTaxon {
     id: string;
     /** Sampling/birth dates if the XML has a `<date>` child; otherwise undefined. */
     date?: number;
+    /** F1.6 — per-taxon `<attr name=… value=…/>` annotations (e.g. a
+     *  sampling location / host / deme), keyed by the attr's `name`.
+     *  Empty when the taxon has no `<attr>` children.  Consumed by the
+     *  leaf-annotation readers (`leafAnnotationsFromBeastTaxa`). */
+    attrs: Map<string, string>;
 }
 
 export interface BeastAlignment {
@@ -191,13 +196,22 @@ export function parseBeastXML(s: string): ParsedBeastXML {
             if (!id || seenTaxa.has(id)) continue;
             seenTaxa.add(id);
             let date: number | undefined;
+            const attrs = new Map<string, string>();
             for (const sub of child.children) {
                 if (sub.tag === 'date') {
                     const v = sub.attrs.get('value');
                     if (v !== undefined) date = parseFloat(v);
+                } else if (sub.tag === 'attr') {
+                    // F1.6 — BEAST per-taxon annotation: <attr name="location" value="US"/>
+                    // (value may be an attribute or the element's text content).
+                    const name = sub.attrs.get('name');
+                    if (name !== undefined) {
+                        const v = sub.attrs.get('value') ?? sub.text.trim();
+                        attrs.set(name, v);
+                    }
                 }
             }
-            taxa.push({ id, date });
+            taxa.push({ id, date, attrs });
         }
     }
     // Alignments
