@@ -1,5 +1,7 @@
 # LaTeX-amendment proposal: the Yule (pure-birth) tree prior (F3, increment 1 of "Yule + birth-death")
 
+**APPLIED 2026-07-01** — `\secref{yuleprior}` + Yule1925/Nee1994/Stadler2009 bib entries are in `main.tex`/`refs.bib`; PDF rebuilds clean. Option 1 (crown + root-age hyperprior) taken. Implementing `ts/timetree/yule.ts`. BD = companion proposal.
+
 **Status:** PROPOSED — awaiting explicit approval before any edit to `doc/tex/main.tex`.
 **Author:** agent, 2026-07-01.  **Task:** #24 (F3 remaining tree priors), spec-first per Ian.
 
