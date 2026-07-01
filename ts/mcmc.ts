@@ -1379,11 +1379,80 @@ export function makeTargetLogLikelihoodComponents(
  * `1/T_indel` OUTSIDE each hook; both halves return UNTEMPERED values, so at the
  * cold rung (T=1) the result is exactly B(h).
  */
+/** The `P(seqs)_tkf92` value split into its `{ indel, sub }` halves — the SYNC core
+ *  shared by {@link summedOutMSATarget} (async `PluggableFinalTarget` hooks) and the
+ *  `withAncestralSeqs` TKF92-identity example (`SeqLogLik`, which must be sync).
+ *   - `indel` = `− Σ_nodes (deg−1)·marginalLength(L_n)` (the node LENGTH normalization);
+ *   - `sub`   = `Σ_branches logForward(x_parent, x_child, t) − Σ_nodes (deg−1)·Σ_res log π(res)`
+ *              (per-branch pairwise marginal MINUS the node COMPOSITION normalization).
+ *  Their SUM is `P(seqs)_tkf92`, the summed-out-MSA marginal over node sequences (each
+ *  per-branch Forward integrates that branch's alignments; the node divisions de-over-count
+ *  each internal node in the undirected-pair product).  Reads EXPLICIT residues from
+ *  `history.seqs` at every node (leaves + internals). */
+export function tkf92SummedOutParts(
+  history: History, params: TKF92Params, cache: AlignmentAuxiliaryForwardCache,
+): { indel: Real; sub: Real } {
+  let indel = 0;
+  for (const n of GetTreeNodes(history.tree)) {
+    const deg = degree(n, history.tree);
+    if (deg <= 1) continue;
+    indel -= (deg - 1) * tkf92MarginalLengthLogProb(history.seqLen.get(n)!, params.indel, 1);
+  }
+  let sub = 0;
+  for (const branch of history.pairwise.keys()) {
+    const [m, n] = parseBranch(branch);
+    sub += cache.forward(history.seqs.get(m)!, history.seqs.get(n)!, history.branchLength.get(branch)!);
+  }
+  const logPi = params.sub.getEqmProbs().map((p) => (p > 0 ? Math.log(p) : -Infinity));
+  for (const node of GetTreeNodes(history.tree)) {
+    const deg = degree(node, history.tree);
+    if (deg <= 1) continue;
+    let comp = 0;
+    for (const res of history.seqs.get(node)!) comp += logPi[res];
+    sub -= (deg - 1) * comp;
+  }
+  return { indel, sub };
+}
+
+/** `P(seqs)_tkf92` — the TKF92 summed-out-MSA marginal over node sequences (sum of both
+ *  {@link tkf92SummedOutParts} halves).  Sync; builds a cache if none is supplied. */
+export function tkf92SummedOutSeqLogL(
+  history: History, params: TKF92Params, cache?: AlignmentAuxiliaryForwardCache,
+): Real {
+  const c = cache ?? new AlignmentAuxiliaryForwardCache(params);
+  const { indel, sub } = tkf92SummedOutParts(history, params, c);
+  return indel + sub;
+}
+
+/**
+ * `P(seqs)_tkf92` ("Service B") as a {@link PluggableFinalTarget} — **primarily a
+ * TESTING / REFERENCE method, NOT a production sampling target.**
+ *
+ * Its purpose is to (a) validate the summed-out identity and the `finalTarget` plumbing
+ * (the `summedOut_B + Service_A == base_explicit` gate, `ts/__tests__/alignment-auxiliary.test.ts`,
+ * scores it through `makeTargetLogLikelihood({finalTarget})`), and (b) stand as the
+ * canonical definition of the TKF92 summed-out marginal.  It computes `P(seqs)` via the
+ * per-branch pairwise pair-HMM Forward (O(L²) per branch), which is INEFFICIENT relative
+ * to the alternatives — and, for a mixture substitution model, only a per-branch
+ * approximation.  **Prefer:**
+ *   - to compute the `P(seqs)_tkf92` VALUE: {@link tkf92SummedOutSeqLogL} (the sync,
+ *     single-pass core; this method's two async hooks each recompute the shared
+ *     {@link tkf92SummedOutParts}, so it is the slower way to obtain the same number);
+ *   - to SAMPLE the TKF92 posterior: the ordinary Felsenstein-marginal likelihood
+ *     ({@link makeTKFLogLikelihood} / {@link makeTargetLogLikelihood} with no finalTarget) —
+ *     the identity golden proves it samples the SAME distribution, far more cheaply;
+ *   - to SAMPLE a summed-out NON-TKF92 sequence target: `withAncestralSeqs`
+ *     (`ts/ancestral-target.ts`), passing your `P_seq` as `seqLogLik` (the TKF92 case is
+ *     just the identity reference — {@link import('./summed-out-examples').tkf92IdentitySeqLogLik}).
+ *
+ * The `{indel, sub}` split (delegated to {@link tkf92SummedOutParts}) keeps the
+ * length-normalization on the indel factor and the composition-normalization on the
+ * substitution factor, so each half is tempered by the matching `1/T`; at `T=1` (any
+ * single chain) the sum is `P(seqs)_tkf92`.
+ */
 export function summedOutMSATarget(): PluggableFinalTarget {
-  // One cache per `params.sub` identity.  The override hooks receive `params`
-  // rebound per iteration; we key the cache on the substitution-matrix hash so a
-  // parameter move (new Q) gets a fresh cache and an alignment/residue-stable
-  // evaluation reuses the per-branch Forwards.
+  // One cache per `params.sub` identity (a parameter move ⇒ fresh cache; an
+  // alignment/residue-stable evaluation reuses the per-branch Forwards).
   const caches = new Map<string, AlignmentAuxiliaryForwardCache>();
   const cacheFor = (params: TKF92Params): AlignmentAuxiliaryForwardCache => {
     const key = memoParamsHash(params.sub);
@@ -1393,54 +1462,10 @@ export function summedOutMSATarget(): PluggableFinalTarget {
   };
   return {
     name: 'summed-out-msa',
-    // Indel half: the per-node single-sequence-marginal normalization only.  This
-    // REPLACES the base TKF92 indel block (per-branch logPairAlignGapProb + the
-    // marginal-length terms); under the summed-out target the per-branch gap
-    // structure is folded into the substitution-half Forward, so only the node
-    // correction remains here.  Untempered (1/T_indel applied outside).
-    indelLogL: async (history: History, params: TKF92Params, _extra: Map<string, any>): Promise<Real> => {
-      let v = 0;
-      for (const n of GetTreeNodes(history.tree)) {
-        const deg = degree(n, history.tree);
-        if (deg <= 1) continue;
-        v -= (deg - 1) * tkf92MarginalLengthLogProb(history.seqLen.get(n)!, params.indel, 1);
-      }
-      return v;
-    },
-    // Substitution half: the per-branch pairwise pair-HMM Forward over the two
-    // EXPLICIT residue sequences (P(x_parent, x_child | t), summed over that
-    // branch's alignments) MINUS the per-node COMPOSITION normalization
-    // `Σ_nodes (deg−1)·Σ_res log π(res)`.  The joint pair-HMM match emission is
-    // `log[π(parent)·P(child|parent)]` (the FULL joint), so every incident branch
-    // re-emits an internal node's own `π`-composition; each node is a "parent" for
-    // (deg−1) of its incident branches, so subtracting `(deg−1)·Σ_res log π(res)`
-    // divides the over-count out and leaves the root-independent tree-MRF form.
-    // REPLACES the Felsenstein column sum (the wrong marginalization for explicit
-    // residues).  Untempered (1/T_sub outside).
-    substitutionLogL: async (history: History, params: TKF92Params, _extra: Map<string, any>): Promise<Real> => {
-      const cache = cacheFor(params);
-      let v = 0;
-      for (const branch of history.pairwise.keys()) {
-        const [m, n] = parseBranch(branch);
-        const x = history.seqs.get(m)!;
-        const y = history.seqs.get(n)!;
-        const t = history.branchLength.get(branch)!;
-        v += cache.forward(x, y, t);
-      }
-      // Node composition normalization: subtract the over-counted equilibrium
-      // COMPOSITION of each internal node's own residues.  `logPi` is indexed by
-      // the same residue integers used in `history.seqs`.
-      const logPi = params.sub.getEqmProbs().map((p) => (p > 0 ? Math.log(p) : -Infinity));
-      for (const node of GetTreeNodes(history.tree)) {
-        const deg = degree(node, history.tree);
-        if (deg <= 1) continue;
-        const seq = history.seqs.get(node)!;
-        let comp = 0;
-        for (const res of seq) comp += logPi[res];
-        v -= (deg - 1) * comp;
-      }
-      return v;
-    },
+    indelLogL: async (history: History, params: TKF92Params, _extra: Map<string, any>): Promise<Real> =>
+      tkf92SummedOutParts(history, params, cacheFor(params)).indel,
+    substitutionLogL: async (history: History, params: TKF92Params, _extra: Map<string, any>): Promise<Real> =>
+      tkf92SummedOutParts(history, params, cacheFor(params)).sub,
   };
 }
 

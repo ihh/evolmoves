@@ -18,7 +18,9 @@ import { History, BuildMSA } from './history';
 import { MSAColumn, ColumnNodes, ColumnResidues } from './msa';
 import { NodeSymMap, NodeSeqMap } from './sequence';
 import { RateMatrix } from './submat';
-import { precomputeFelsensteinParams, computeFelsensteinMatrix, PrecomputedFelsensteinParams } from './felsenstein';
+import {
+  precomputeFelsensteinParams, computeFelsensteinMatrix, ColumnLogProb, PrecomputedFelsensteinParams,
+} from './felsenstein';
 
 /** Draw an index from unnormalised log-weights (subtractive cumulative). */
 function drawCatLog(logW: Real[], rng: RandomNumberGenerator): number {
@@ -101,4 +103,52 @@ export function sampleAncestralSequences(
     }
   }
   return cols;
+}
+
+/**
+ * The EXACT log-density of a stored ancestral-residue assignment `anc` under the
+ * draw distribution of {@link sampleAncestralSequences} — i.e. `log π_Fels(anc | H)`,
+ * the residue-marginal ancestral posterior given the (explicit) alignment, tree, and
+ * substitution model.  This is the density companion the augmented-MH reconcile /
+ * independence-sampler need (the analog of `logSampledPathsProb` for the indel-ordering
+ * ψ auxiliary).
+ *
+ * **Residue-marginal, by construction.**  {@link sampleAncestralColumn} draws an
+ * augmented `(site-class, residue)` symbol but {@link sampleAncestralSequences} STORES
+ * only the residue (the class is discarded).  So the density of the STORED object must
+ * MARGINALIZE the class.  We obtain that for free by computing, per column, the
+ * Felsenstein column log-prob with the internal nodes PINNED to their `anc` residues
+ * (`ColumnLogProb` observes any node in `colResidues`, and a residue observation expands
+ * to all its augmented symbols via `invertedObservationMap` — i.e. the class is summed)
+ * MINUS the Felsenstein column log-prob with the internals FREE:
+ *
+ *   `log π_Fels(anc | H)  =  Σ_cols [ logP(leaves_c, internals_c = anc)  −  logP(leaves_c) ]`
+ *                        `=  Σ_cols [ ColumnLogProb(pinned)  −  ColumnLogProb(free) ]`.
+ *
+ * This equals `base_explicit(H,anc) − base_TKF92(H)` (the indel/length/composition terms
+ * are anc-independent at a fixed alignment and cancel in the difference), but computing it
+ * directly from two Felsenstein passes keeps it self-contained and provably class-summed —
+ * so it is safe for BlockyRateMatrix mixtures, where a naive single-augmented-path
+ * traceback re-score would be wrong.
+ *
+ * `ancestral` is a {@link NodeSeqMap} over the INTERNAL nodes only (leaf residues are the
+ * observed `history.seqs`); its per-node array length must equal the node's present-column
+ * count under the current alignment (as produced by {@link sampleAncestralSequences}).
+ */
+export function logAncestralSequencesProb(
+  history: History, ancestral: NodeSeqMap, rateMatrix: RateMatrix, root: Node,
+): Real {
+  const params = precomputeFelsensteinParams(rateMatrix, history.branchLength, history.tree, root);
+  const msa: MSAColumn[] = BuildMSA(history);
+  // Full seqs = observed leaf residues overlaid with the ancestral internal residues.
+  const full: NodeSeqMap = new Map(history.seqs);
+  for (const [node, seq] of ancestral) full.set(node, seq);
+  let total = 0;
+  for (const col of msa) {
+    const leafRes = ColumnResidues(col, history.seqs);   // internals absent ⇒ marginalized (free)
+    const fullRes = ColumnResidues(col, full);            // internals present ⇒ pinned (class-summed)
+    total += ColumnLogProb(fullRes, col, history.tree, params, root)
+           - ColumnLogProb(leafRes, col, history.tree, params, root);
+  }
+  return total;
 }

@@ -32,7 +32,7 @@ import {
   ancestralSequencesTerm, ANCESTRAL_SEQS_SLOT, ANCESTRAL_SEQS_KIND,
   ancestralSeqsFromExtra, historyWithAncestralSeqs, canonicalRoot,
 } from '../ancestral-sampling';
-import { summedOutAncestralAssembly } from '../cli/summed-out';
+import { tkf92IdentityAncestralTarget } from '../summed-out-examples';
 import { runMCMC } from '../mcmc-runner';
 
 const A = 4;
@@ -190,7 +190,7 @@ describe('F2.9 runner integration: the reconcile keeps the ancestral slot length
     const params: TKF92Params = { sub, indel: { lambda: model.insrate, mu: model.delrate + 0.001, r: 0.5 } };
     let { history } = parseStockholm(fs.readFileSync(path.resolve(__dirname, '__data__', 'test.stk'), 'utf-8'), alph, '-');
     history = suppressDegree2Nodes(history);
-    const { term: ancTerm } = summedOutAncestralAssembly(sub, 'tkf92');
+    const ancTerm = tkf92IdentityAncestralTarget(params, { alignAux: 'tkf92' });
 
     const result = await runMCMC(history, {
       seed: 7, numIterations: 200, params,
@@ -214,6 +214,6 @@ describe('F2.9 runner integration: the reconcile keeps the ancestral slot length
     for (const n of internal) expect(full.seqs.get(n)!.length).toBe(full.seqLen.get(n));
     // The ancestral Gibbs operator actually ran.
     const ops = result.termOpAcceptanceCounts;
-    expect(ops.get('ancestralSequences.resampleAncestral')?.proposed ?? 0).toBeGreaterThan(0);
+    expect(ops.get('summedOutTKF92Identity.resampleAncestral')?.proposed ?? 0).toBeGreaterThan(0);
   }, 60000);
 });

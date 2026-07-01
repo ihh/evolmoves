@@ -478,29 +478,31 @@ describe('evolmoves CLI', () => {
         expect(stderr).toContain('--sample-dynfield owns the substitution-felsenstein factor');
     }, 90000);
 
-    it('--summed-out-msa runs end-to-end with the F2.9 ancestral Gibbs move wired', async () => {
-        // F2.9 (ts/ancestral-sampling.ts + ts/cli/summed-out.ts): the summed-out-MSA target B
-        // (per-node explicit ancestral residues) is now RUNNABLE — the ancestral DRAW
-        // (ts/ancestral.ts sampleAncestralSequences, the exact Felsenstein-peeling +
-        // stochastic-traceback conditional) is wired as a kind:'gibbs' operator on a persistent
-        // 'ancestral.sequences' slot with an onHistoryProposed reconcile.  Alignment/topology
-        // moves score against the Felsenstein-marginal base (realignDecoupledFactors); the
-        // ancestral residues ride along as an exact-conditional Gibbs by-product.
+    it('--summed-out-msa runs the summed-out target end-to-end (default fixed-pairhmm P_seq)', async () => {
+        // The summed-out-MSA target π(H,anc) ∝ P_seq(seqs)·P(align|seqs) — ts/ancestral-target.ts
+        // withAncestralSeqs + ts/summed-out-examples.ts.  P_seq defaults to the fixed
+        // (time-independent, non-TKF92) pair HMM demonstrator; the ancestral residues persist in
+        // the 'ancestral.sequences' slot and are resampled by an MH independence sampler.
         const { stdout, stderr, status } = runCLI([
             '-i', STK_FILE, '-m', MODEL_FILE,
             '-n', '60', '-s', '1', '--summed-out-msa',
         ], { timeout: 60000 });
         expect(status).toBe(0);
-        // The F2.9 assembly + the ancestral Gibbs operator both ran.
-        expect(stderr).toContain('F2.9 ancestral-sequence Gibbs move');
-        expect(stderr).toContain('summed-out-MSA readout');
-        expect(stderr).toContain('ancestralSequences.resampleAncestral');
-        // The summed-out base_explicit readout was reported.
-        expect(stderr).toContain('summed-out log-likelihood');
+        expect(stderr).toContain('summed-out-MSA target');
+        expect(stderr).toContain("P_seq='fixed-pairhmm'");
+        expect(stderr).toContain('MH');
         // A Stockholm result was produced (the chain completed and emitted its final alignment).
         expect(stdout).toContain('# STOCKHOLM');
-        // No refusal.
-        expect(stderr).not.toContain('needs the ancestral-residue resample wired');
+    }, 90000);
+
+    it('--summed-out-msa --summed-out-model tkf92-identity runs (identity/reference mode)', async () => {
+        const { stdout, stderr, status } = runCLI([
+            '-i', STK_FILE, '-m', MODEL_FILE,
+            '-n', '40', '-s', '1', '--summed-out-msa', '--summed-out-model', 'tkf92-identity',
+        ], { timeout: 60000 });
+        expect(status).toBe(0);
+        expect(stderr).toContain("P_seq='tkf92-identity'");
+        expect(stdout).toContain('# STOCKHOLM');
     }, 90000);
 
     it('--summed-out-msa is mutually exclusive with the other factor-owning plugins', async () => {
