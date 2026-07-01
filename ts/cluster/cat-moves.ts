@@ -22,7 +22,7 @@ import { precomputeFelsensteinParams, ColumnLogProb, PrecomputedFelsensteinParam
 import { ColumnResidues } from '../msa';
 import { buildClusterContext } from './cluster-likelihood';
 import { crpLogDensity } from './cap2-crp';
-import { sampleDirichlet } from '../substmodels/gtr';
+import { sampleDirichlet, logDirichletDensity } from '../substmodels/gtr';
 import { sliceSample } from '../slice';
 import {
     buildF81PoissonQ, readCatClass, readProfiles, writeProfiles, catBlockSizes,
@@ -171,6 +171,48 @@ export function catReassignGibbsOperator(base: TKF92Params, cfg: CatReassignConf
             newExtra.set(CAT_CLASS_SLOT, { kind: 'StringMap', value: newAssign });
             newExtra.set(CAT_PROFILES_SLOT, writeProfiles(newProfiles));
             return { proposed: { history: state.history, extra: newExtra }, logHR: 0 };
+        },
+    };
+}
+
+/**
+ * The per-class profile resample (`\secref{cat-inference}`) — a per-class Dirichlet
+ * random-walk Metropolis move on one occupied class's equilibrium `π^(c)`.
+ *
+ * `kind:'mh'`: the operator returns ONLY the proposal Hastings ratio
+ * `log q(π|π') − log q(π'|π)`; the runner adds the target-likelihood delta (the
+ * `'substitution-felsenstein'` override re-scores under the proposed `π^(c)` via
+ * `bindExtra`) and the prior delta (the term's `logProb` carries the `Dirichlet(a_π)`
+ * base-measure prior on each `π^(c)`).  Proposal `π' ~ Dirichlet(κ·π)`; a larger κ ⇒
+ * smaller steps.  This is the DB-exact but un-data-informed profile move; the
+ * uniformization-Dirichlet data-informed form of `\secref{subparamgibbsmix}` (which
+ * needs a column-restricted Holmes–Rubin E-step) is a later perf increment.
+ */
+export function catProfileSlideOperator(kappa = 500, weight = 1): Operator {
+    return {
+        name: 'cat.profileSlide',
+        constraints: { preserves: [] },
+        effectClass: ['param'] as EffectClass[],
+        kind: 'mh',
+        weight,
+        propose: (state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } => {
+            const ctx = buildClusterContext(state.history);
+            const profiles = readProfiles(state.extra);
+            const occupied = [...new Set(ctx.msa.map(col => (readCatClass(state.extra).get(ctx.colHash.get(col)!) ?? 0)))];
+            if (occupied.length === 0 || profiles.length === 0) return { proposed: state, logHR: 0 };
+            // Pick one occupied class uniformly.
+            const c = occupied[Math.min(occupied.length - 1, Math.floor(rng() * occupied.length))];
+            const piOld = profiles[c];
+            const alphaFwd = piOld.map(p => kappa * p);
+            const piNew = sampleDirichlet(alphaFwd, rng);
+            const alphaRev = piNew.map(p => kappa * p);
+            // Hastings ratio for the Dirichlet-RW proposal: q(old|new)/q(new|old).
+            const logHR = logDirichletDensity(piOld, alphaRev) - logDirichletDensity(piNew, alphaFwd);
+
+            const newProfiles = profiles.map((p, i) => i === c ? piNew : p);
+            const extra = new Map(state.extra);
+            extra.set(CAT_PROFILES_SLOT, writeProfiles(newProfiles));
+            return { proposed: { history: state.history, extra }, logHR };
         },
     };
 }
