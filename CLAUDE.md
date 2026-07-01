@@ -32,7 +32,7 @@ as it completes (don't let them pile up) and fix its in-repo path references whe
 
 ## Current state (last updated 2026-07-01)
 
-The MCMC kernel is validated and the fast suite is green (1602 tests / 186 suites, ~4 min).
+The MCMC kernel is validated and the fast suite is green (1620 tests / 187 suites, ~4 min).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
 ### MCMC kernel
@@ -125,9 +125,30 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   Mode-2 genealogy prior via the same if/else that picks MASCO vs coalescent);
   `--yule-lambda-prior` / `--yule-root-prior` / `--weight-yule-lambda`. term-codec `yule`.
 - Tests `yule.test.ts` (density, tree stats, logProb, conjugate λ-Gibbs mean/var).
-- Remaining F3 (task #24): constant-rate **birth-death** (companion LaTeX proposal — the
-  Stadler reconstructed density), **FBD** (needs tip-dating), monophyly/calibration
-  constraints (F3.3), tip-dating (F3.5), a generative Yule SBC.
+
+### F3 constant-rate birth-death (crBD) tree prior — SHIPPED (2026-07-01, spec-first)
+- LaTeX `\secref{bdpriors}` (approved amendment): the death-augmented generalisation of
+  the Yule. Origin-conditioned reconstructed-tree density `\eqref{eq:bddensity}`
+  `log p = N logρ + (N-1)logλ + 2 log p_1(t_1) + Σ_{i≥2} log p_1(t_i)`, with the two
+  process functions `\eqref{eq:bdfunctions}` `p_0`(extinction), `p_1`(propagator),
+  r=λ−μ; survival conditioning subtracts `2 log(1−p_0(t_1))`. Reduces to the ORIGIN
+  form of the Yule `(N-1)logλ − λL` at μ=0,ρ=1 (bit-checked). `\cite{Nee1994,Stadler2009}`.
+- `ts/timetree/birth-death.ts` `birthDeathTerm`: `ownsTreePrior` sibling of the Yule;
+  owns `bd.diversification` (d=λ−μ, Exp prior, multiplicative-slide MH) + `bd.turnover`
+  (ε=μ/λ, Uniform(0,1) prior, logit-slide MH) — the identifiable reparameterisation;
+  NO closed-form conjugate under μ>0, so both are Metropolis. ρ fixed (default 1).
+  `birthDeathTermFixed(λ,μ)` for DB / reduction tests; exports `bdP0`/`bdP1`/
+  `birthDeathLogDensity`/`birthDeathTreeStats`/`lambdaMuFromDiversificationTurnover`.
+- CLI `--birth-death` (implies `--time-tree`; mutually exclusive with `--yule` / `--masco`;
+  same genealogy-prior if/else); `--bd-diversification-prior` / `--bd-sampling-fraction` /
+  `--bd-root-prior` / `--weight-bd-{diversification,turnover}`. term-codec `birthDeath`.
+- Tests `birth-death.test.ts` (p_0/p_1 closed forms + the `p_1=e^{−rt}(1−p_0)²` identity,
+  density, Yule-reduction bit-check, reparam round-trip, logProb, slide HRs) +
+  `_stat_bd_db.test.ts` (the (d,ε) slides DB-validated to marginal TV < 0.04 against an
+  INDEPENDENT importance-sampling reference — cf. [[exact-grid-unreliable-for-ridge-posteriors]]).
+- Remaining F3 (task #24): **FBD** (needs tip-dating), monophyly/calibration
+  constraints (F3.3), tip-dating (F3.5), a generative Yule/crBD SBC (both need the same
+  conditioned-tree simulator — deferred together, NOT silently dropped).
 
 ### F1.6 (per-leaf annotation data) — foundational subset shipped (2026-06-11)
 - `History.leafAnnotations?: Map<string, Map<Node, unknown>>` field.

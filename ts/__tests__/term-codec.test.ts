@@ -229,6 +229,7 @@ describe('term-codec: spec → buildTerm round-trip', () => {
     const specs: LogTargetTermSpec[] = [
       { type: 'goldmanYangKaKs', opts: { codonFreqs: Array(61).fill(1 / 61), sampleKappa: true } },
       { type: 'yule', opts: { lambdaPriorRate: 1, rootAgePriorRate: 1, lambdaWeight: 1 } },
+      { type: 'birthDeath', opts: { diversificationPriorRate: 1, samplingFraction: 1, rootAgePriorRate: 1, diversificationWeight: 1, turnoverWeight: 1 } },
       { type: 'tabulatedLikelihood', opts: { cMin: 0.01, ratio: 2, K: 8, mode: 'piecewise-constant' } },
       { type: 'constantCoalescentFixedNe', ne: 1 },
       { type: 'constantCoalescent', opts: { neHyperRate: 1 } },

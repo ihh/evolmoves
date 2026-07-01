@@ -31,6 +31,7 @@ import { invariableSitesPrior, InvariableSitesPriorOpts } from './substmodels/in
 import { tabulatedLikelihoodApproximator, TabulatedLikelihoodOpts } from './substmodels/tabulated-likelihood';
 import { constantCoalescentTerm, constantCoalescentTermFixedNe } from './timetree/coalescent';
 import { yuleTerm } from './timetree/yule';
+import { birthDeathTerm } from './timetree/birth-death';
 import { strictClockTerm, uclnClockTerm } from './timetree/clocks';
 import { timeTreeMovesTerm, timeTreeRateMovesTerm } from './timetree/moves';
 import { mixfragIndelTarget, MixfragIndelOpts, mixfragSamplingTarget, MixfragSampleOpts } from './substmodels/mixfrag';
@@ -74,6 +75,7 @@ export type LogTargetTermSpec =
   | { type: 'constantCoalescentFixedNe'; ne: number }
   | { type: 'constantCoalescent'; opts: { neHyperRate?: number } }
   | { type: 'yule'; opts: { lambdaPriorRate?: number; rootAgePriorRate?: number; lambdaWeight?: number } }
+  | { type: 'birthDeath'; opts: { diversificationPriorRate?: number; samplingFraction?: number; conditionOnSurvival?: boolean; rootAgePriorRate?: number; initialDiversification?: number; initialTurnover?: number; diversificationWeight?: number; turnoverWeight?: number; initialSigma?: number } }
   | { type: 'strictClock'; opts: { logMean?: number; logSd?: number } }
   | { type: 'uclnClock'; opts: { logMean?: number; logSd?: number } }
   | { type: 'timeTreeMoves'; opts: { logScaleBound?: number } }
@@ -162,6 +164,7 @@ const TERM_BUILDERS = {
   constantCoalescentFixedNe: (spec) => constantCoalescentTermFixedNe(spec.ne),
   constantCoalescent: (spec) => constantCoalescentTerm(spec.opts),
   yule: (spec) => yuleTerm(spec.opts),
+  birthDeath: (spec) => birthDeathTerm(spec.opts),
   strictClock: (spec) => strictClockTerm(spec.opts),
   uclnClock: (spec) => uclnClockTerm(spec.opts),
   timeTreeMoves: (spec) => timeTreeMovesTerm(spec.opts),
