@@ -365,6 +365,9 @@
 \newcommand\popsize{N_{\mathrm{e}}}     % effective population size
 \newcommand\nlin{k}                     % lineage count in a coalescent interval
 \newcommand\bvalid{\mathcal{B}_{\mathrm{valid}}} % time-valid attachment edge set
+\newcommand\yulerate{\lambda}           % Yule/birth-death birth rate (\secref{yuleprior})
+\newcommand\treelen{L}                  % total time-length of a tree = sum of branch durations
+\newcommand\origin{\mathrm{or}}         % origin (stem) subscript, \nodeage_\origin
 
 \newcommand\determinant{\mbox{det}}
 \newcommand\uniform{\mbox{Uniform}}
@@ -4506,7 +4509,7 @@ Each is a separate term in the target (the implementation makes each a plugin
 {\tt LogTargetTerm} owning its hyperparameters; exactly one term may own the
 tree-prior factor).  We give the constant-size and time-varying coalescent here;
 Yule, birth-death, and the fossilised birth-death are labelled placeholders
-(\secref{otherpriors}) filled when their (sampled-ancestor) moves land.
+(\secref{yuleprior}, \secref{bdpriors}) filled when their (sampled-ancestor) moves land.
 
 \subsubsection{Constant-size coalescent (Kingman)}
 \seclabel{coalescent}
@@ -4579,12 +4582,67 @@ Skygrid is the modern default for $\popsize(t)$ reconstruction; BSP is the light
 classic.  Both reuse the Mode-2 moves of \secref{timetreemoves} unchanged --- only
 this term differs.  \cite{GillEtAl2013}
 
-\subsubsection{Yule / birth-death / fossilised birth-death (placeholders)}
-\seclabel{otherpriors}
-Specified at implementation time: Yule (pure-birth, one rate); birth-death
-(Stadler sampled-tree density); fossilised birth-death (requires the sampled-
-ancestor moves of \secref{timetreemoves} and the tip dates of
-\secref{calibration}).
+\subsubsection{Yule (pure-birth) prior}
+\seclabel{yuleprior}
+
+The Yule process \cite{Yule1925} is the pure-birth ($\mu=0$) special case of the
+diversification family: every extant lineage splits independently at a constant
+rate $\yulerate$, and no lineage goes extinct.  We score the same labelled, ranked,
+timed tree as the coalescent (\secref{coalescent}), reusing its interval backbone:
+the $\nseqs$ sampling times and $\nseqs-1$ internal-node ages partition time into
+consecutive intervals, interval $i$ carrying a constant lineage count $\nlin_i$ and
+duration $w_i$.  For contemporaneous data $\nlin_i$ runs $2,3,\ldots,\nseqs$ from
+the root down to the present.
+
+Conditioning on the root (crown) age $\nodeage_\rootnode$, each of the $\nseqs-2$
+non-root internal nodes is a birth of a {\em specific} lineage (rate $\yulerate$),
+and within interval $i$ the $\nlin_i$ lineages each avoid splitting for its duration
+(survival $e^{-\nlin_i\yulerate w_i}$).  The product gives
+\begin{equation}
+\log\prob{\tree,\{\nodeage_n\}\mid\yulerate}
+ \;=\; (\nseqs-2)\log\yulerate
+   \;-\; \yulerate\sum_i \nlin_i\,w_i
+ \;=\; (\nseqs-2)\log\yulerate \;-\; \yulerate\,\treelen,
+\eqnlabel{yuledensity}
+\end{equation}
+where $\treelen=\sum_i\nlin_i w_i=\sum_{n\neq\rootnode}\dur_n$ is the total
+time-length of the tree (the sum of all branch durations).  The birth rate
+$\yulerate$ is a sampled scalar with a hyperprior (default
+$\yulerate\sim\mbox{Exp}(\cdot)$, conditionally conjugate given the bracketed
+length: the full conditional of $\yulerate$ is $\mbox{Gamma}(\nseqs-1,\,\treelen)$).
+
+\paragraph{The root age.}  Unlike the coalescent --- whose oldest ($\nlin=2$)
+interval scores the root age through the coalescence rate $1/\popsize$ ---
+\eqref{eq:yuledensity} conditions on the crown and therefore does {\em not} itself
+score $\nodeage_\rootnode$.  A Yule tree prior is made a proper, time-scale-setting
+Mode-2 prior (\secref{calibration}) in one of two standard ways:
+\begin{enumerate}
+\item {\em crown $+$ root-age hyperprior:} keep \eqref{eq:yuledensity} and add an
+  explicit prior on $\nodeage_\rootnode$ (a calibration density, or a default
+  $\nodeage_\rootnode\sim\mbox{Exp}$); or
+\item {\em origin-conditioned:} introduce a sampled origin (stem) age
+  $\nodeage_\origin\ge\nodeage_\rootnode$ with its own prior, above which a single
+  lineage waits to give the root a birth.  The root then becomes the
+  $(\nseqs-1)$-th birth and a stem interval ($\nlin=1$) contributes, giving
+  \begin{equation}
+  \log\prob{\tree,\{\nodeage_n\}\mid\yulerate,\nodeage_\origin}
+   = (\nseqs-1)\log\yulerate
+     - \yulerate\big(\treelen+(\nodeage_\origin-\nodeage_\rootnode)\big).
+  \end{equation}
+\end{enumerate}
+The implementation takes option (1) by default (no extra origin slot; the root-age
+prior composes with any calibration of \secref{calibration}); option (2) is
+available when an explicit origin is wanted.  The pure-birth prior is validated by
+simulation-based calibration against a Yule simulator.
+
+\subsubsection{Birth-death and fossilised birth-death (placeholders)}
+\seclabel{bdpriors}
+The constant-rate birth-death prior (the Stadler reconstructed sampled-tree density
+\cite{Nee1994,Stadler2009}, generalising \eqref{eq:yuledensity} with a death rate
+$\mu>0$ and a present-day sampling fraction $\rho$) and the fossilised birth-death
+prior (which additionally requires the sampled-ancestor moves of
+\secref{timetreemoves} and the tip dates of \secref{calibration}) are specified
+when their moves land.
 
 
 \subsection{Molecular clock priors}
