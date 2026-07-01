@@ -100,6 +100,68 @@ describe('isValidHistory root-invariance (regression #27)', () => {
     expect(degree(maxId, star.tree)).toBe(1);   // the fixture genuinely puts a leaf at the max id
     expect(isValidHistory(star)).toBe(true);     // was false before the fix
   });
+
+  it('parses (a)b; as a 2-leaf tree (root b is also a leaf) and accepts it', () => {
+    // `(a)b;` is a two-leaf, one-branch tree: a—b, rooted at tip b, with a as b's
+    // child.  BOTH a and b are leaves (degree 1); b is simultaneously the root AND a
+    // tip.  It is an ordinary 2-taxon history rooted at one taxon — nothing latent,
+    // and not the #27 star (4 nodes with a degree-3 centre).  The parser must KEEP b
+    // as an observed leaf (the old Children-based filter dropped it), and
+    // isValidHistory must accept it with leaves == seqs == {a,b}.
+    const { history } = parseTreeAndMSA('(a:0.1)b;', new Map([['a', 'acd'], ['b', 'ace']]), proteinAlphabet);
+    const nodes = GetTreeNodes(history.tree);
+    expect(nodes.size).toBe(2);
+    for (const n of nodes) expect(degree(n, history.tree)).toBe(1); // both degree 1 = both leaves
+    expect([...history.seqs.keys()].sort()).toEqual([0, 1]);        // b kept as an observed leaf
+    expect(isValidHistory(history)).toBe(true);
+  });
+
+  it('rejects (a)b; when the root-leaf b carries no sequence', () => {
+    // Since b is a leaf, it must carry observed data.  Providing only a leaves b as a
+    // leaf with no sequence — an incomplete 2-leaf history, correctly rejected.
+    const { history } = parseTreeAndMSA('(a:0.1)b;', new Map([['a', 'acd']]), proteinAlphabet);
+    expect([...history.seqs.keys()]).toEqual([0]);                  // only a observed
+    expect(isValidHistory(history)).toBe(false);                    // b is a leaf missing its data
+  });
+
+  it('accepts a 2-node direct-ancestry tree whose root is also a leaf', () => {
+    // A single branch a—b where BOTH sequences are observed: b is the ancestor (the
+    // root) AND a genuine tip.  A "root that is also a leaf" is legitimate; the
+    // observed degree-1 root stays classified as a leaf, so seqs (== {a,b}) matches.
+    const alm = new PairwiseAlignment([[0, 0], [1, 1], [2, 2]], 3, 3);
+    const history: History = {
+      tree: new Set([makeBranchKey(0, 1)]),
+      branchLength: new Map([[makeBranchKey(0, 1), 0.2]]),
+      nodeName: { nodeToName: new Map([[0, 'a'], [1, 'b']]), nameToNode: new Map([['a', 0], ['b', 1]]) },
+      seqs: new Map([[0, [0, 1, 2]], [1, [0, 1, 3]]]),
+      seqLen: new Map([[0, 3], [1, 3]]),
+      pairwise: (() => { const p = new PairwiseAlignmentMap(); p.set(0, 1, alm); return p; })(),
+    };
+    expect(isValidHistory(history)).toBe(true);
+  });
+
+  it('rejects a cyclic (non-tree) graph with an unobserved degree-1 node', () => {
+    // Adversarial regression: an earlier "delete the unobserved max-id root from the
+    // leaf set" refinement let a CYCLIC graph slip through isValidHistory — it removed
+    // exactly the degree-1 node whose leaf-count imbalance was the only thing catching
+    // the cycle (there is no explicit acyclicity check).  Plain degree==1 keeps that
+    // node in the leaf set, so leaves != seqs and the malformed graph is rejected.
+    // Triangle 0-1-2 (a cycle) + stem 0-3; seqs empty.  Degrees: 0:3, 1:2, 2:2, 3:1.
+    const branches = [makeBranchKey(0, 1), makeBranchKey(1, 2), makeBranchKey(0, 2), makeBranchKey(0, 3)];
+    const empty = new PairwiseAlignment([], 0, 0);
+    const pw = new PairwiseAlignmentMap();
+    for (const b of branches) { const [i, j] = parseBranch(b); pw.set(i, j, empty); }
+    const history: History = {
+      tree: new Set(branches),
+      branchLength: new Map(branches.map(b => [b, 0.1])),
+      nodeName: { nodeToName: new Map([[0, 'n0'], [1, 'n1'], [2, 'n2'], [3, 'n3']]),
+        nameToNode: new Map([['n0', 0], ['n1', 1], ['n2', 2], ['n3', 3]]) },
+      seqs: new Map(),
+      seqLen: new Map([[0, 0], [1, 0], [2, 0], [3, 0]]),
+      pairwise: pw,
+    };
+    expect(isValidHistory(history)).toBe(false); // degree-1 node 3 stays a leaf; leaves != seqs
+  });
 });
 
 describe('parseFASTA', () => {

@@ -100,6 +100,17 @@ export function isValidHistory(history: History, opts: { requireBinaryTree?: boo
     // caterpillar whose deepest leaf carries the max id — because rooting AT a leaf
     // gives it a child.  That produced a spurious "sequence count mismatch" (the move
     // was correct; the predicate was wrong).  Degree is independent of the root.
+    // Leaf = degree 1 (root-INDEPENDENT).  Classifying leaves by "no children when
+    // rooted at max" is root-DEPENDENT and mis-labels the max-id node whenever it is
+    // itself a leaf — a Mode-1 unrooted star, or a caterpillar whose deepest leaf
+    // carries the max id (the regression-#27 bug).  A degree-1 node is a leaf even
+    // when it is the ROOT: `(a)b;` is a 2-leaf tree rooted at tip b (b is a leaf AND
+    // the root), and a 2-taxon tree may be rooted at either tip.  Every leaf carries
+    // observed data, so `seqs.keys()` must equal this set exactly (checked below).
+    // (An earlier "exclude the unobserved max-id root" refinement was reverted: it
+    // weakened this backstop — a cyclic graph with an unobserved degree-1 max-id node
+    // then balanced the leaf count and slipped through — and it diverged from the
+    // degree==1 convention that `tree.ts:Leaves()` and the whole kernel already use.)
     for (const node of allNodes) if (degree(node, tree) === 1) leafNodes.add(node);
 
     // Binary-tree structure check (root-relative; only when required, e.g. a Mode-2
@@ -430,7 +441,6 @@ export function parseTreeAndMSA(
   const pairwise = GetPairwiseAlignmentMap(msa, tree);
   const seqLen = MSALengths(msa);
   const allTreeNodes = GetTreeNodes(tree);
-  const rootNode = Math.max(...allTreeNodes);
   // Every tree node needs a length.  A node absent from every MSA column (e.g. a
   // Fitch-absent ancestor in an FSA warm-start, or an internal node written with
   // an all-gap row) is a legitimate *zero-length* sequence, not a missing entry:
@@ -444,8 +454,13 @@ export function parseTreeAndMSA(
   // parseMSA drops from seqs), but ancestral nodes absent in *all* columns become
   // all-gap rows that parseMSA decodes to an *empty* sequence and adds to seqs.
   // Drop any such non-leaf entries — ancestral sequences are sampled by MCMC, not
-  // observed — so the parsed warm-start is a valid History.
-  for (const n of [...seqs.keys()]) if (Children(n, tree, rootNode).length !== 0) seqs.delete(n);
+  // observed.  Classify by DEGREE (root-independent, matching isValidHistory and
+  // tree.ts:Leaves()): an ancestral node has degree >= 2.  Using degree — not "has
+  // children when rooted at max" — KEEPS a degree-1 root that carries a real sequence
+  // (a tip that is the root, e.g. `(a)b;` rooted at tip b) instead of silently
+  // dropping its observed data, which the old Children-based test did (breaking the
+  // historyToStockholm round-trip for a root-that-is-also-a-leaf).
+  for (const n of [...seqs.keys()]) if (degree(n, tree) !== 1) seqs.delete(n);
   const history = { pairwise, tree, branchLength: branchLengths, nodeName: nodeNameMap, seqs, seqLen };
   return { history, msa };
 }
