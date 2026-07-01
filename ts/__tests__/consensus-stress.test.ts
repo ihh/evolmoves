@@ -21,6 +21,15 @@ import { MSA, MSAColumn } from '../msa';
 import { Node } from '../tree';
 import { SeqPos } from '../sequence';
 
+// These are TERMINATION (hang) guards, not perf-regression assertions: the pre-fix
+// decoder ground toward a 5M-state cap over MINUTES, while the fixed decoder finishes
+// in well under a second.  The wall-clock deadlines below therefore only need to
+// separate "sub-second" from "minutes" — a generous, contention-robust margin (a real
+// hang blows past it by orders of magnitude).  A tight deadline (the original 10-15 s)
+// spuriously failed under heavy CPU contention when the whole suite ran concurrently.
+jest.setTimeout(120_000);
+const HANG_GUARD_MS = 60_000;   // fixed decode ≪ 1 s; a real hang is minutes.
+
 /** A fully *diagonal* MSA of N sequences × L residues: every residue sits in its
  *  own single-residue column (nothing is aligned to anything).  `order` controls
  *  the column ordering — all are valid MSAs (each sequence's residues ascend), but
@@ -63,7 +72,7 @@ describe('decodeMEA — diffuse-posterior stress / termination', () => {
       const t0 = Date.now();
       const res = decodeMEA(samples, obj);
       const dt = Date.now() - t0;
-      expect(dt).toBeLessThan(10_000);          // pre-fix: would not finish in minutes
+      expect(dt).toBeLessThan(HANG_GUARD_MS);   // hang guard (pre-fix: minutes toward the 5M-state cap)
       assertValidMSA(res.consensus, N, L);
       expect(res.columnReliabilities.length).toBe(res.consensus.length);
     }
@@ -78,7 +87,7 @@ describe('decodeMEA — diffuse-posterior stress / termination', () => {
     ];
     const t0 = Date.now();
     const res = decodeMEA(samples, 'tcs');
-    expect(Date.now() - t0).toBeLessThan(15_000);
+    expect(Date.now() - t0).toBeLessThan(HANG_GUARD_MS);   // hang guard (see top-of-file note)
     assertValidMSA(res.consensus, N, L);
   });
 
