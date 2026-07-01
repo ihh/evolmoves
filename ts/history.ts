@@ -1,7 +1,7 @@
 import { Integer } from "./mathutil";
 import { SeqLen, Alphabet, NodeSeqMap, SeqLenMap, SeqPos } from "./sequence";
 import { PairwiseAlignment, PairwiseAlignmentMap } from "./pairalign";
-import { Anc, Desc, parseNewick, Tree, Node, Parent, Children, BranchKey, GetTreeNodes, postorderTraversal, parseBranch, Descendants, BranchLength, BranchLengthMap, makeBranchKey, treeToNewick  } from "./tree";
+import { Anc, Desc, parseNewick, Tree, Node, Parent, Children, degree, BranchKey, GetTreeNodes, postorderTraversal, parseBranch, Descendants, BranchLength, BranchLengthMap, makeBranchKey, treeToNewick  } from "./tree";
 import { PairHMM } from "./hmm";
 import { MSA, MSALengths, parseMSA, NodeNameMap, GetPair, AlignedPos, MSAColumn, ColumnResidues, isValidNodeNameMap } from "./msa";
 import { FullEnvelope, AlignmentEnvelope, LocalAlignmentEnvelope, AlignmentBandedEnvelope } from "./envelope";
@@ -92,18 +92,25 @@ export function isValidHistory(history: History, opts: { requireBinaryTree?: boo
     // Check that tree is rooted binary tree
     // Every internal node should have exactly 2 children, leaf nodes should have 0 children
     const leafNodes = new Set<Node>();
-    const internalNodes = new Set<Node>();
-    const root = Math.max(...allNodes); // Choose root as max node
+    const root = Math.max(...allNodes); // for the root-relative checks below (rootCount, binary)
 
-    for (const node of allNodes) {
-      const children = Children(node, tree, root);
-      if (children.length === 0) {
-        leafNodes.add(node);
-      } else if (children.length === 2) {
-        internalNodes.add(node);
-      } else if (opts.requireBinaryTree) {
-        log('not binary');
-        return false; // Not a binary tree
+    // Leaf classification is by DEGREE (root-INVARIANT): a leaf has degree 1.
+    // Rooting the classification at `Math.max(node)` mis-labelled a leaf as internal
+    // whenever the highest node-id IS a leaf — an unrooted Mode-1 star, or any
+    // caterpillar whose deepest leaf carries the max id — because rooting AT a leaf
+    // gives it a child.  That produced a spurious "sequence count mismatch" (the move
+    // was correct; the predicate was wrong).  Degree is independent of the root.
+    for (const node of allNodes) if (degree(node, tree) === 1) leafNodes.add(node);
+
+    // Binary-tree structure check (root-relative; only when required, e.g. a Mode-2
+    // rooted binary tree, where Math.max is the genuine degree-2 root).
+    if (opts.requireBinaryTree) {
+      for (const node of allNodes) {
+        const children = Children(node, tree, root);
+        if (children.length !== 0 && children.length !== 2) {
+          log('not binary');
+          return false; // Not a binary tree
+        }
       }
     }
     
