@@ -4,6 +4,13 @@
 Scoped 2026-07-02 from three prep-scoping passes (build/release/bundling; plugin discovery/versioning;
 neural-kernel groundwork) whose full reports are summarised below.
 
+**Prior art:** `doc/plans/web-readiness.md` (2026-06-24) is the **code-level blocker analysis**
+(file:line evidence per browser blocker), the **adapter-injection architecture** (§3), and the
+**risk register** (§6) this plan builds on. Its §2-B (WASM web loader), §2-E (browser entry), and §8
+(the `OptionSpec` single-source-of-truth registry) have since SHIPPED and are marked ECLIPSED there;
+its §2-C (Web-Worker harness) and §2-D (CheckpointStore adapter) remain live and are absorbed into
+Phase 2 / Phase 3 below. Consult it for the *how* behind a blocker; consult this doc for *sequence/scope*.
+
 **Product framing (decided 2026-07-02).** One product, **EvolMoves**, at **EvolMoves.org**. "EvolPlans"
 is the internal name for the config-builder/dashboard workstream only. **Frontend: React** (settles the
 "React/Solid/Svelte" open question — the target viz ecosystem, react-msaview/JBrowse, is React-native).
@@ -136,11 +143,31 @@ Prereqs: 0B (browser WASM path) is load-bearing. Run the chain client-side via t
 plot (`trajectory`), react-msaview tracks (`site-*`/`node-*`), heatmap (`coupling-matrix`), the tree/MSA
 viewers. Each `OutputType` → a pluggable React renderer (swap per type). Pause/resume the in-browser chain.
 
+**Load-bearing architecture (web-readiness §2-C, ~1–1.5 wk).** The MCMC loop does **not** yield to the
+event loop (no `setImmediate`/`requestIdleCallback` in `mcmc-runner.ts`), so a long run on the UI thread
+**freezes the browser**. v2 MUST run the sampler inside a **Web Worker** (`new Worker(new
+URL('./sampler.worker.ts', import.meta.url), {type:'module'})`): WASM and WebGPU both work in-worker; the
+`onThinnedSample`/`onAsdsf` callbacks become the `postMessage` progress channel; the message payloads are
+already codec-serialized (`tkf-params-codec.ts`/`term-codec.ts`). Two watch-items from web-readiness §6:
+**thin the per-sample payload** (post summaries, not full histories — §6.4) and **batch** them; single-chain
+first (in-browser replica exchange = the deferred `WorkerHost` Web-Worker port, decision #4). This is the
+*how* behind "run the chain client-side" above.
+
 ## Phase 3 — v3 checkpoint-edit-resume
 
 Client-side pause → edit the safe-delta set (operator weights, adaptation step-sizes; widen only with
 verified-posterior-invariance) → resume, via the WASM engine + the checkpoint/resume machinery (F4.6, task
 #26). `editLog` manifest field (ignored by v1/v2). No server.
+
+**Checkpoint I/O adapter (web-readiness §2-D/§3, ~3–4 d).** The kernel's snapshot save/load is the ONE
+remaining embedded `fs` call in core (`mcmc-runner.ts` ~2560/3213, `replica-mcmc.ts`). Introduce a
+`CheckpointStore { save(snapshot):Promise<void>; load():Promise<Snapshot|null> }` adapter — Node impl =
+`fs`, browser impl = **IndexedDB** (or a download/upload blob for portability, since IndexedDB is
+origin-scoped — §6.5) — and inject it at startup. This is one instance of web-readiness §3's guiding
+principle: **core stays pure; every platform-specific concern (checkpoints, progress `Sink`, `WasmBackend`,
+`ShaderSource`, parallel `WorkerHost`) lives behind a small adapter injected at app/worker startup.** Small
+residual core-I/O cleanups ride along: split `leaf-annotations.ts` parser (pure, keep) from its `fs` loader,
+and route `posterior/stepping-stone.ts` `process.stderr.write` through the progress `Sink`.
 
 ## Phase 4 — thin-cloud convenience (v4), then the eventual paid tier (last)
 
@@ -174,3 +201,17 @@ Phase 0 tracks run in PARALLEL and are mostly "safe now" (additive, no fork, no 
 The critical path to a usable EvolPlans v1 is **0C (descriptors + registry.json) + a Vite React shell**; the
 critical path to v2 (live in-browser) is **0B (browser WASM)**. 0D (neural groundwork) is an independent track
 that banks training data + the DB-safe seam early. The paid tier is explicitly last.
+
+## Risks to measure (from web-readiness §6)
+
+Carried forward from the code-level audit; measure early (the 0B Playwright smoke + a P0 micro-benchmark are
+the natural home):
+1. **WASM linear-memory growth in long browser runs** — wasm-bindgen reclaims only on JS GC; verify under a
+   browser's GC + `memory.grow` limits for large sequences / long chains.
+2. **Bundle size** — `mathjs` (the ~2 MB lever, 0B step 4) + the WASM binary + WGSL; lazy-load the WASM/GPU
+   paths; gate with `size-limit` (JS ≤ ~1.5 MB gzip, WASM ~200–400 KB async).
+3. **Performance vs native** — browser WASM ≈ 1.5–2× slower; set UX expectations (smaller datasets, or GPU).
+4. **Worker serialization cost** — per-sample `postMessage` of large histories can dominate; post summaries
+   not full histories (Phase 2), and batch.
+5. **Checkpoint portability** — IndexedDB snapshots are origin-scoped; offer explicit file download/upload as
+   the portable resume transport (Phase 3, and the v4 cloud store).
