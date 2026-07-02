@@ -1202,7 +1202,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const leafNodes = new Set(Array.from(GetTreeNodes(initialHistory.tree)).filter((n) => (deg.get(n) ?? 0) <= 1));
             validateLeafAnnotations(initialHistory, leafNodes, initialHistory.nodeName!);
             const observed = [...new Set<string>([...byLeaf.values()])].sort();
-            bdmmTypes = opts.bdmmDemes ? String(opts.bdmmDemes).split(',').map((s: string) => s.trim()).filter((s: string) => s.length > 0) : observed;
+            bdmmTypes = opts.bdmmTypes ? String(opts.bdmmTypes).split(',').map((s: string) => s.trim()).filter((s: string) => s.length > 0) : observed;
             for (const d of observed) if (!bdmmTypes.includes(d)) { process.stderr.write(`Error: --bdmm-types omits observed type '${d}'\n`); process.exit(1); }
             if (bdmmTypes.length < 1) { process.stderr.write('Error: --bdmm found no types (empty type data)\n'); process.exit(1); }
             if (!quiet) process.stderr.write(`BDMM multi-type birth-death: K=${bdmmTypes.length} types [${bdmmTypes.join(',')}] (${byLeaf.size} leaves) from ${opts.bdmmDemeData}.\n`);
