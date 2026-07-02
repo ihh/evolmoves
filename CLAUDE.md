@@ -162,6 +162,42 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   OutputType→renderer plumbing (the final-state report + TSV is shipped; codon-site-ω is in the same
   state — neither yet writes a per-site file FROM the trace).
 
+### F2.12 branch-site ω (the two-ratio branch model — lineage-specific selection) — SHIPPED (2026-07-02, spec-first)
+- **The per-BRANCH generator-dispatch seam** (F2.12 machinery), with the PAML two-ratio branch model
+  as the worked example: a FOREGROUND clade/edge under its own dN/dS ω vs a BACKGROUND ω — positive
+  selection on SPECIFIC LINEAGES (aBSREL/BUSTED/PAML branch test). LaTeX `\secref{branchmodel}` in
+  `doc/tex/substitution.tex` (`\eqref{eq:branchmodellik}`; under the NEW substitution standing
+  exemption granted 2026-07-02). NOT a per-column mixture (codon-site-ω): each BRANCH is assigned to
+  one of C ω-classes. `\cite{YangNielsen1998,ZhangNielsenYang2005,KosakovskyPondEtAl2011,GoldmanYang1994}`.
+- **Route-A prefels splice** (NO felsenstein.ts edit): build one `precomputeFelsensteinParams` per
+  class Q, then a merged params object takes each branch's log-matrix from its assigned class and
+  every class-INDEPENDENT field (logPi, blockMembers, blockSize, tree maps) from class 0 — EXACT
+  because each GY94 Q is a single dense irreducible 61-codon matrix reversible w.r.t. the SAME π
+  (getConnectedComponents → 1 component). **The cache landmine** (adversarial-verified): the per-branch
+  prefels must be keyed by (class, length), NEVER length alone — Route A gives each class its OWN
+  length-keyed cache (a separate precompute call) so same-length-different-class branches never
+  collide; do NOT share one cache. The column-LL fingerprint MUST include the ω-VECTOR (it slides).
+- **Root-independence** is the one new correctness claim beyond M0 — proved from the shared-π
+  reversibility (pulley principle branch-by-branch) + a numeric backstop test.
+- `ts/substmodels/branch-omega.ts` `branchOmegaPrior(opts)` (owns `branchSub.classParams` length-C
+  RealArray; per-class `ClassOmegaSlideOperator` — multiplicative log-space, names `omegaSlide0`/
+  `omegaSlide1` carry NO term prefix ⇒ runner shows `branchOmega.omegaSlide0`) + `foregroundBranchSet`
+  (mrca/Parent/Descendants/SubtreeBranches; stem=one edge, clade=stem∪subtree; SINGLETON foreground
+  OK — a terminal-branch test; whole-tree stem THROWS) + `computeLogSubBranchwise`/`branchMaskedPrefels`
+  (exported, the reference for the reductions + DB grid). `FactorPluginDescriptor` (outputs
+  `['scalar-posterior','node-label']`); CLI `--branch-omega "A,B"` / `--branch-omega-mode stem|clade`
+  (61-codon model; FIXED-TOPOLOGY — κ is topology-keyed, so topology moves are disabled but alignment
+  + branch-length moves STAY, UNLIKE the per-column mixtures); term-codec `branchOmega` (self-contained,
+  no ctx.base).
+- Tests `branch-omega.test.ts` (C=1→M0 bit-check vs computeLogSub + GY override; degenerate 2-class
+  ω_0=ω_1→M0 — the LOAD-BEARING splice-routing guard; genuine 2-class differs; root-independence
+  ~1e-13; foreground selector stem/clade/singleton/whole-tree-throws; term wiring) +
+  `_stat_goldman_yang_branch_omega_db.test.ts` (the two class-ω slides reproduce the 2-D (ω_bg,ω_fg)
+  grid posterior — both marginals + correlation sign, on a non-ridged foreground-divergent fixture).
+- **Deferred (named, NOT dropped):** the full BRANCH-SITE model (site×branch — foreground branches let
+  a FRACTION of sites have ω>1, composing this per-branch assignment with the codon-site-ω per-site
+  allocation); moving-topology κ re-derivation (v1 is fixed-topology).
+
 ### F2.5b (TKF-DP column clustering) — SHIPPED (cap-2 Potts + cap>2 dynfield)
 - LaTeX Appendix B (`\secref{tkfdp}`) is the definitive cap-2 spec (marginalised over
   per-column class assignments; cap-2 approximation to the Large & Holmes (2026) TKF-DP).
@@ -598,6 +634,15 @@ the appendix at the END of the program. This exemption does NOT extend to the ma
 spec — those still require per-change proposals. When the program completes, fold the
 review outcome back and treat main.tex as definitive again.
 
+**EXCEPTIONAL standing exemption — substitution appendix (granted 2026-07-02).**
+The SAME quarantine deal for the substitution-axis build-out (codon site-ω → RASER →
+branch-site ω → …): Ian granted advance approval to add spec sections WITHOUT a per-change
+proposal, ON CONDITION that every such spec lives in the separate quarantined file
+`doc/tex/substitution.tex` (`\input` by main.tex, sibling of phylodynamics.tex). He reviews
+this appendix at the END of the program too. Does NOT extend to the main body. `refs.bib`
+additions are not spec edits (no proposal needed) but MUST leave the build with zero
+undefined-citation warnings (`cd doc/tex && make`).
+
 ## Build & Test
 
 ```bash
@@ -698,6 +743,7 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | **Codon site-ω selection mixture** (Appendix K, `\secref{codonsiteomega}`, `\eqref{eq:gy94omega}`/`siteomegamix`/`siteomegagibbs`) | per-column ω-class over fixed GY94 grid (FUBAR) | `substmodels/codon-site-omega.ts`: `codonSiteOmegaPrior` (`'substitution-felsenstein'` override; `--sample-site-omega`) |
 | **RASER covarion / SSRV** (Appendix K, `\secref{raser}`, `\eqref{eq:rasercompound}`/`raserreductions`) | compound `Q=ν(F−I)⊗I + I⊗diag(r_kQ)`, heterotachy | `substmodels/raser.ts`: `buildRaserCompoundQ`, `raserPrior` (`'substitution-felsenstein'` override; `--sample-raser`) |
 | **RASER per-site ν** (Appendix K, `\secref{raserpersite}`, `\eqref{eq:raserpersitemix}`) | per-column ν-grid mixture (FUBAR) + shift-branch report | `substmodels/raser-persite.ts`: `raserPerSitePrior`, `raserPerSiteNuPosterior`, `accumulateRaserShiftReport` (`--sample-raser-persite`) |
+| **Branch-site ω** (Appendix K, `\secref{branchmodel}`, `\eqref{eq:branchmodellik}`) | per-branch GY94 dispatch (PAML two-ratio), lineage selection | `substmodels/branch-omega.ts`: `branchOmegaPrior`, `computeLogSubBranchwise`, `foregroundBranchSet` (`--branch-omega`) |
 | TKF91 joint pair HMM matrix (sec "The TKF91 joint pair HMM transition matrix") | `\tkfonejointpairmatrix` | `tkf.ts`: `buildTKF91JointMatrix(probs)` |
 | TKF91 conditional WFST matrix (sec "The TKF91 conditional WFST transition matrix") | `\tkfonecondpairmatrix` | `tkf.ts`: `buildTKF91CondMatrix(probs)` |
 | TKF91 triad HMM (sec "The TKF91 triad HMM") | `\tkfonetriadhmm` | `tkf.ts`: built internally by `TriadHMM` constructor at r=0 |
