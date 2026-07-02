@@ -57,9 +57,10 @@ The v1 config-builder renders every panel *from descriptor metadata*, so **nothi
 The kernel-side agent owns these registries; coordinate if you change `PluginDescriptor`'s shape (it's a
 shared type). Adding the export script + filling descriptors is safe parallel work.
 
-## 4. The stable contracts (the language-agnostic seam — keep these narrow)
+## 4. The stable kernel↔UI contracts (keep the interop surface narrow)
 
-Whatever the frontend is written in, route interop through these JSON artifacts, NOT kernel internals:
+Route kernel interop through these artifacts, NOT kernel internals — the manifest is the reproducible run
+artifact and the registry is the single source of panel metadata:
 
 | Contract | Direction | Meaning |
 |---|---|---|
@@ -72,35 +73,36 @@ Whatever the frontend is written in, route interop through these JSON artifacts,
 there. v2 (in-browser launcher) adds the callback + Web-Worker boundary (web-readiness §2-C) — the harder
 interop; do it after v1.
 
-## 5. Frontend language — NOT decided; keep it reversible
+## 5. Frontend stack — React + TypeScript (settled); app framework open
 
-The **architecture** is settled as **React** (the target viz ecosystem — react-msaview / JBrowse — is
-React-native). The **implementation language is open**; candidates include:
-- **TypeScript + JSX** (most direct — same language as the kernel, no interop boundary for shared types).
-- **F# via Fable** (Feliz/Elmish → compiles to React; the human is evaluating this). Clean for v1 (pure
-  JSON in/out) since the interop is language-agnostic there.
-- (or another React-compiling language.)
+The stack is **React + TypeScript** (decided). The particular **React app framework / build tooling is
+open** — Vite is the plan's recommendation (Rollup+esbuild, first-class WASM + `?url`/`?raw` asset
+imports, React dev-server), but Next.js / Remix / TanStack Start / plain-Vite-SPA are the author's call;
+pick per the app's needs (v1 is a static SPA, so a plain Vite SPA is the low-friction default).
 
-**Design so the choice is reversible:** keep ALL kernel interop on the §4 JSON contracts. Then the
-frontend language only affects the UI layer, not the kernel seam.
+Because the frontend and the kernel are the **same language (TypeScript)**, there is **no language
+boundary**: you can import `ts/browser.ts` and its types directly, and the §4 contracts are shared TS
+types, not a foreign-language bridge. Still route interop through those contracts (§4) rather than reaching
+into kernel internals — the manifest is the reproducible run artifact and the registry is the single
+source of panel metadata, so keeping the surface narrow is good architecture, not a language workaround.
 
-Friction points to weigh — **generic to any non-TS frontend, more acute the further from TS**:
-- **v2 runner boundary:** importing the WASM-backed `evolmoves/browser` kernel, calling `runMCMC`, and
-  marshalling `onThinnedSample` across the language↔JS boundary AND the Web Worker. Non-trivial; write
-  those bindings deliberately, after v1.
-- **react-msaview** is a JS React component — a non-TS frontend hand-writes interop bindings for its props.
-- **type drift** at any non-JSON boundary — minimise it by not reaching past the §4 contracts.
+The remaining real work is browser-runtime, not language interop:
+- **v2 runner + Web Worker (web-readiness §2-C):** the sampler loop doesn't yield, so v2 must run
+  `runMCMC` inside a Web Worker (or it freezes the UI); the `onThinnedSample`/`onAsdsf` callbacks become
+  the `postMessage` progress channel, with per-sample payload thinning + batching. This is the harder part
+  — do it after v1.
+- **react-msaview** is a React/TS component — wire it directly (no interop shim); just supply its props
+  from the MSA/tree outputs.
 
-Recommendation: build the **v1 static config-builder first** (registry.json in → form → manifest.json out
-— clean for any language), which exercises the toolchain on the low-risk part and de-risks the interop
-before the v2 runner. If a non-default language is chosen, record it in one line in
-`evolplans-dashboard.md` so the design record stays accurate.
+Recommendation: build the **v1 static config-builder first** (`registry.json` in → form →
+`manifest.json` out), validate the round-trip via `evolmoves rerun`, then take on the v2 in-browser
+runner + Web Worker.
 
 ## 6. First-tasks checklist
 
 - [ ] Branch `evolplans` off `main`.
 - [ ] 0C: `allPlugins()` + `scripts/emit-registry.ts` → `registry.json` (+ snapshot test). **First.**
-- [ ] Scaffold the Vite app (+ the chosen frontend toolchain) importing `registry.json`.
+- [ ] Scaffold the React + TypeScript app (Vite recommended; app framework your call) importing `registry.json`.
 - [ ] v1: render the BEAUti-equivalent panels from descriptor metadata; emit `manifest.json`; validate
       round-trip via `evolmoves rerun`.
 - [ ] Descriptor-completion backlog (parallelizable) to fill the Priors/Operators/Results panels.
