@@ -680,6 +680,20 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 if (!opts.quiet) process.stderr.write('--bdsky implies --time-tree (Mode-2): the birth-death skyline scores node times (serial tip ages via --dates).\n');
             }
         }
+        // P1a birth-death SIR (\secref{bdsir}) — the mechanistic (SIR-driven R_e(t)) skyline;
+        // owns the genealogy prior (single owner).
+        if (opts.bdsir) {
+            if (opts.yule) { process.stderr.write('Error: --bdsir and --yule both own the tree prior; choose one.\n'); process.exit(1); }
+            if (opts.birthDeath) { process.stderr.write('Error: --bdsir and --birth-death both own the tree prior; choose one.\n'); process.exit(1); }
+            if (opts.fbd) { process.stderr.write('Error: --bdsir and --fbd both own the tree prior; choose one.\n'); process.exit(1); }
+            if (opts.bdsky) { process.stderr.write('Error: --bdsir and --bdsky both own the tree prior; choose one.\n'); process.exit(1); }
+            if (opts.masco) { process.stderr.write('Error: --bdsir and --masco both own the tree prior; choose one.\n'); process.exit(1); }
+            if (opts.families) { process.stderr.write('Error: --bdsir is not compatible with --families (Mode-2 × multi-family is a later increment).\n'); process.exit(1); }
+            if (!opts.timeTree) {
+                opts.timeTree = true;
+                if (!opts.quiet) process.stderr.write('--bdsir implies --time-tree (Mode-2): the birth-death-SIR prior scores node times (serial tip ages via --dates).\n');
+            }
+        }
         // F3.3 node-age calibration + monophyly constraint (\secref{nodecalibration}); both are
         // Mode-2 (a calibration scores node ages; monophyly is DB-validated via the Mode-2
         // reattach support restriction).
@@ -1688,6 +1702,22 @@ async function executeMcmcRun(opts: any): Promise<void> {
                     reWeight: parseFloat(opts.weightBdskyRe),
                     deltaWeight: parseFloat(opts.weightBdskyDelta),
                     sWeight: parseFloat(opts.weightBdskySamplingProportion),
+                });
+            } else if (opts.bdsir) {
+                const { bdsirTerm } = await import('../timetree/bdsir');
+                genealogyPrior = bdsirTerm({
+                    intervals: parseInt(opts.bdsirIntervals, 10),
+                    populationSize: parseFloat(opts.bdsirPopulation),
+                    sampleN: !!opts.bdsirSampleN,
+                    samplingFraction: parseFloat(opts.bdsirRho),
+                    r0PriorLogMean: parseFloat(opts.bdsirR0Mean),
+                    r0PriorLogSd: parseFloat(opts.bdsirR0Sd),
+                    deltaPriorRate: parseFloat(opts.bdsirDeltaPrior),
+                    rootAgePriorRate: parseFloat(opts.bdsirRootPrior),
+                    r0Weight: parseFloat(opts.weightBdsirR0),
+                    deltaWeight: parseFloat(opts.weightBdsirDelta),
+                    sWeight: parseFloat(opts.weightBdsirSamplingProportion),
+                    nWeight: parseFloat(opts.weightBdsirN),
                 });
             } else {
                 genealogyPrior = constantCoalescentTermFixedNe(Ne);

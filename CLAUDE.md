@@ -32,7 +32,7 @@ as it completes (don't let them pile up) and fix its in-repo path references whe
 
 ## Current state (last updated 2026-07-01)
 
-The MCMC kernel is validated and the fast suite is green (1699 tests / 194 suites, ~4 min).
+The MCMC kernel is validated and the fast suite is green (1710 tests / 195 suites, ~4 min).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
 ### MCMC kernel
@@ -201,8 +201,31 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   — plus `_stat_bdsky_db.test.ts` ((R_e,δ,s) slides DB-validated on a 2-interval dated tree,
   TV<0.05 vs independent IS).
 - **Louca-Pennell:** rates are piecewise-constant only (smooth is unidentifiable); keep the
-  interval count modest. **NEXT (queued):** P1a BDSIR, P1b growth-coalescent, P2 BDMM, P3a
-  PhyDyn, P3b EpiInf.
+  interval count modest.
+
+### F3/P1a birth-death SIR (BDSIR, mechanistic R_e(t)) — SHIPPED (2026-07-01, spec-first)
+- **BDSKY with the per-interval λ pinned by a deterministic SIR solve** (Kühnert et al. 2014),
+  delivering **R_0, susceptible population N, prevalence I(t)** — which the free skyline can't.
+  LaTeX `\secref{bdsir}`: `λ(t)=β·S(t)/N`, `dS/dt=−βSI/N`, `dI/dt=βSI/N−δI`, `S(0)=N−1`,
+  `I(0)=1`; β=R_0·δ, δ=μ+ψ, μ=δ(1−s), ψ=sδ; `R_e(t)=R_0·S(t)/N` declines as S depletes.
+  Density = the skyline `\eqref{eq:bdskydensity}` with SIR-pinned rates `\eqref{eq:bdsirrates}`
+  (forward↔backward flip `t_fwd=origin−α`, YOUNG-EDGE collocation). `\cite{KuhnertEtAl2014,LoucaPennell2020}`.
+- **Design + math workflow-verified**; the adversarial pass fixed real traps: (a) young-edge
+  (not midpoint) collocation; (b) the reduction is a LIMIT (N→∞, residual ∝1/N) PLUS an EXACT
+  bit-check via frozen S (I0=0 ⇒ S≡N ⇒ λ≡β=R_0δ) → constant-rate skyline; (c) λ non-decreasing
+  into the past (no epidemic inversion); (d) per-step S∈[0,N]/I≥0 blowup guard → −∞, strict
+  S>0 floor, reject N≤#tips; (e) **N FIXED by default** (weakly identified — R_0/N confound;
+  sample opt-in with informative prior), R_0 prior median 2.
+- `ts/timetree/bdsir.ts` `bdsirTerm` (ownsTreePrior): reuses `bdskyLogDensity`/`bdskyTreeStats`/
+  `equidistantChangeTimes`; owns `bdsir.R0` (LogNormal) + `bdsir.delta` (Exp) + `bdsir.s`
+  (Uniform) [+ `bdsir.N` if `sampleN`]; `sirSusceptibleVector` RK4 solve (pure, recomputed every
+  logProb — never memoised). `bdsirTermFixed(R0,δ,s,N,{I0})` for the reduction tests.
+- CLI `--bdsir` (implies `--time-tree`; mutually exclusive with the other tree priors);
+  `--bdsir-intervals`/`--bdsir-population`/`--bdsir-sample-n`/`--bdsir-r0-{mean,sd}`/
+  `--bdsir-delta-prior`/`--bdsir-rho`/`--bdsir-root-prior`/`--weight-bdsir-*`.
+- Tests `bdsir.test.ts` (young-edge collocation vs independent RK4, exact I0=0 + N→∞ reduction,
+  λ-monotonicity/no-inversion, RK4 convergence + blowup guard, N≤tips −∞) + `_stat_bdsir_db.test.ts`
+  ((R_0,δ,s) slides DB, TV<0.05). **NEXT (queued):** P1b growth-coalescent, P2 BDMM.
 
 ### F3 Yule + crBD generative SBC — SHIPPED (2026-07-01)
 - **Both diversification priors now have a generative simulation-based-calibration test**
