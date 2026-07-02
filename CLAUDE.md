@@ -81,7 +81,29 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   only the INDEL factor, so they compose (verified end-to-end; dynfield now matches its cap-2
   sibling `--sample-tkfdp`). Adding a substitution plugin is now a registry entry, not an edit to
   every sibling. **NEXT:** options-in-descriptor (generate options-spec from the registry) + remove
-  the now-redundant per-plugin comment stubs (task #36); then the parallel substitution fan-out.
+  the now-redundant per-plugin comment stubs (task #36).
+
+### S0 codon site-ω selection mixture (FUBAR-style) — SHIPPED (2026-07-01, spec-first)
+- **The first substitution-axis fan-out plugin** (per-site positive-selection detection; the
+  substitution-model roadmap's #1). LaTeX `\secref{codonsiteomega}` in the NEW quarantined
+  `doc/tex/substitution.tex` (`\input` by main.tex, sibling of phylodynamics.tex). Literally
+  **CAT with the DP frozen to a fixed finite ω-grid** (Murrell et al. 2013 FUBAR): a per-column
+  ω-class over a fixed grid of GY94 matrices `Q^{(g)}` (`\eqref{eq:gy94omega}`), mixture likelihood
+  `\eqref{eq:siteomegamix}`, per-site Gibbs reassignment + CONJUGATE weight draw `w|z~Dir(δ+n)`
+  (`\eqref{eq:siteomegagibbs}`). At G=1 reduces to Goldman-Yang M0 (bit-checked). `\cite{GoldmanYang1994,YangNielsenGoldmanPedersen2000,YangWongNielsen2005,MurrellEtAl2013}`.
+- **Design + math workflow-verified** (reuse map checked line-by-line); adversarial pass gave the
+  key guards: bit-check the `subOverride` return ALONE (not full logProb) vs `computeLogSub`;
+  `omegaBlockSizes` must be FULL-length-G INCLUDING zeros (not `catBlockSizes`); explicit-z
+  augmented sampler (conjugate weights only valid with explicit z); per-site ω is EMPIRICAL-BAYES
+  (weight-dominated), not a per-site MLE; the DB reference is CLOSED-FORM (no MC).
+- `ts/substmodels/codon-site-omega.ts` `codonSiteOmegaPrior` (owns `site.omegaClass` StringMap +
+  `siteOmega.weights`; one GY94 matrix per grid cell, cached; `siteOmega.reassignGibbs` +
+  `siteOmega.weightGibbs`, both kind:gibbs). `FactorPluginDescriptor` (outputs
+  `['site-quantity','scalar-posterior']`); CLI `--sample-site-omega` (61-codon model; FIXED
+  alignment; composes with `--mixfrag`); term-codec `codonSiteOmega`.
+- Tests `codon-site-omega.test.ts` (M0 reduction bit-check to 12 dp + wiring + omegaBlockSizes) +
+  `_stat_codon_site_omega_db.test.ts` (the (z,w) Gibbs reproduces the CLOSED-FORM 2-column
+  class-pair posterior, TV<0.02). **NEXT:** S1 RASER (design workflow-verified, ready to build).
 
 ### F2.5b (TKF-DP column clustering) — SHIPPED (cap-2 Potts + cap>2 dynfield)
 - LaTeX Appendix B (`\secref{tkfdp}`) is the definitive cap-2 spec (marginalised over

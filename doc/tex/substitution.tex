@@ -1,0 +1,66 @@
+% =====================================================================
+%  Substitution-axis plugins  (\input'ed by main.tex near the end)
+% ---------------------------------------------------------------------
+%  A separate file for the phylogenetics-like substitution/selection/rate
+%  plugins (codon site-ω, RASER, …), batched here for one end-of-program
+%  review under Ian's standing-approval exemption (2026-07-01) — the same
+%  quarantine pattern as phylodynamics.tex.  Design record:
+%  doc/findings/substitution-model-roadmap-2026-07-01.md.
+% =====================================================================
+
+\section{Substitution-axis plugins for viral/pathogen analysis}
+\seclabel{substplugins}
+
+Phylogenetics-like substitution-model extensions that plug into the per-column
+{\tt substitution-felsenstein} likelihood-factor override (\secref{cat}): detecting
+per-site selection and rate variation, the workhorses of viral molecular epidemiology.
+Each is a per-column latent-class mixture, the same machinery as the CAT site-class
+model (\secref{cat}) with a different per-class generator.
+
+\subsection{Per-site codon selection: an $\omega$ mixture over GY94 matrices}
+\seclabel{codonsiteomega}
+
+Per-site positive (diversifying) selection is detected by a mixture over the codon
+$dN/dS$ ratio $\omega$.  Each of $G$ mixture classes is an unnormalised-rate GY94
+61-codon reversible generator \cite{GoldmanYang1994}
+\begin{equation}
+Q^{(g)}_{ij} = \eqm_j\,(\text{transition}?\,\kappa:1)\,(\text{nonsynonymous}?\,\omega_g:1),
+\qquad g=1,\dots,G,
+\eqnlabel{gy94omega}
+\end{equation}
+(unit-rate normalised; $\kappa$ the transition/transversion ratio, $\eqm$ the codon
+equilibrium).  The $\omega$-grid $\{\omega_1,\dots,\omega_G\}$ is {\em fixed} (explicit,
+or $\mathrm{Beta}(p,q)$-quantile-discretised with an optional $\omega>1$ atom --- the
+M3/M7/M8 lineage of \cite{YangNielsenGoldmanPedersen2000, YangWongNielsen2005}); the grid
+weights carry a symmetric Dirichlet prior $\mathbf{w}\sim\mathrm{Dir}(\delta\mathbf{1}_G)$.
+
+Sites are i.i.d.\ given the mixture, so the substitution factor is
+\begin{equation}
+\log L_{\mathrm{sub}} = \sum_{c}\log\sum_{g=1}^{G} w_g\,\prob{c\mid Q^{(g)}},
+\eqnlabel{siteomegamix}
+\end{equation}
+$\prob{c\mid Q^{(g)}}$ the Felsenstein pruning sum for column $c$ under $Q^{(g)}$.
+Realised as a {\em latent per-column allocation} $z_c\in\{1,\dots,G\}$ (the
+{\tt site.omegaClass} slot) so it composes with the framework's per-column override,
+this is the fixed-grid, fixed-exchangeability (GY94) special case of the finite site-class
+mixture (\secref{subparamgibbsmix}) --- and the Bayesian {\em FUBAR} model
+\cite{MurrellEtAl2013}: the CAT Dirichlet process (\secref{cat}) frozen to a fixed finite
+grid with the CRP replaced by a Dirichlet.
+
+Two conditionals, both exact Gibbs (no Neal--Algorithm-8 auxiliaries, since the class set
+is finite and fixed):
+\begin{equation}
+p(z_c=g\mid\cdot)\propto w_g\,\prob{c\mid Q^{(g)}},
+\qquad
+\mathbf{w}\mid\mathbf{z}\sim\mathrm{Dir}\!\big(\delta\mathbf{1}_G+\mathbf{n}\big),
+\eqnlabel{siteomegagibbs}
+\end{equation}
+$\mathbf{n}$ the grid-cell occupancy counts; the weight draw is {\em conjugate}.  The
+per-site outputs --- posterior-mean $\bar\omega_c=\sum_g\omega_g\,p(z_c=g\mid x_c)$ and the
+positive-selection posterior $P(\omega>1\mid x_c)=\sum_{g:\omega_g>1}p(z_c=g\mid x_c)$ ---
+are {\em empirical-Bayes} site posteriors under the shared-weight mixture: with few
+substitutions per column the per-site likelihood is weight-dominated, so they are
+calibrated in aggregate, not as per-site estimates \cite{YangWongNielsen2005}.  $\kappa$ is
+held fixed (the $G$ generators are cached); sampled $\kappa$ and the M8 Beta+point-mass
+reshaping are later increments.  At $G=1$ \eqref{eq:siteomegamix} reduces to the
+single-$\omega$ Goldman--Yang M0 substitution factor --- a bit-checked reduction.

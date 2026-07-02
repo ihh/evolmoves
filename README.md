@@ -46,9 +46,10 @@ the multiple alignment under the TKF92 indel model, and additionally supports:
   (61-sense-codon ECM, `-m ecm-rest.json`); substitution/indel parameters are themselves
   sampleable — GTR exchangeabilities/frequencies, +Γ, +I, indel rates, site-class mixtures
   (`--gtr`, `--gamma`, `--invariable`, `--sample-indel`, `--sample-cmixture`), the codon
-  dN/dS ratio ω (Goldman-Yang Ka/Ks, `--sample-gy-omega`), and the CAT site-heterogeneity
-  model (PhyloBayes-style Dirichlet-process per-site profile mixture, `--sample-cat`) — each
-  SBC- or detailed-balance-gated.
+  dN/dS ratio ω (Goldman-Yang Ka/Ks, `--sample-gy-omega`), per-site positive selection (a
+  codon site-ω mixture, FUBAR/M8-style, `--sample-site-omega`, reporting per-site P(ω>1)),
+  and the CAT site-heterogeneity model (PhyloBayes-style Dirichlet-process per-site profile
+  mixture, `--sample-cat`) — each SBC- or detailed-balance-gated.
 - **Tree & clock priors** — uniform (Mode 1) and dated time-tree (Mode 2, `--time-tree`)
   with constant-N_e coalescent (with serial/heterochronous tips) + UCLN relaxed clock;
   diversification priors — Yule pure-birth (`--yule`), constant-rate birth-death

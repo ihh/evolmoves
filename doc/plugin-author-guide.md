@@ -326,6 +326,84 @@ constraint violation.
 
 ---
 
+## Plugin registry — `PluginDescriptor` (CLI + EvolPlans discovery)
+
+**When to use:**  Every user-selectable plugin (a tree prior, a substitution/indel factor,
+a clock) should expose a **`PluginDescriptor`** (`ts/plugin-registry.ts`) so it is discovered
+without editing the CLI's selection/exclusion logic — and so the future **EvolPlans** dashboard
+can render its UI with no per-plugin code.  The *same descriptor* drives both.  This is what
+makes adding a plugin one file + one registry-line rather than edits scattered across
+`options-spec.ts`, the CLI `if/else`, and every sibling's mutual-exclusion list.
+
+**The schema** (`ts/plugin-registry.ts` is the source of truth):
+
+```typescript
+interface PluginDescriptor {
+  name: string;                 // stable id, e.g. 'bdsky-tree-prior'
+  displayName: string;          // shown in EvolPlans
+  category: 'tree-prior' | 'substitution' | 'indel' | 'clock' | 'phylogeography' | 'site-rate';
+  description: string;          // user-facing one-liner
+  // --- CLI integration (required) ---
+  flagKey: string;              // the boolean opts key that selects it ('bdsky', 'sampleCat', …)
+  cliFlag?: string;             // the user-facing flag ('--bdsky') — for error messages
+  exclusiveGroup?: string;      // 'tree-prior' | 'substitution-factor' | 'indel-factor' — ≤1 active/group
+  impliesTimeTree?: boolean;
+  // --- EvolPlans UI + export (OPTIONAL; fill lazily per plugin) ---
+  parameters?: ParameterDescriptor[];   // sampled scalars, with STATISTICAL types (trace/priors panel)
+  outputs?: OutputType[];               // inference ARTIFACTS, with FORMAT types (viz + export)
+  operators?: { name: string; defaultWeight: number }[];
+  requiresLeafAnnotations?: string[];   // e.g. ['phylogeography.deme']
+}
+
+interface ParameterDescriptor {         // a sampled parameter's STATISTICAL type
+  name: string;                         // canonical slot name
+  semanticType: 'real'|'positive-real'|'rate'|'probability'|'simplex'|'matrix'|'count';
+  displayName: string; description: string; defaultValue?: unknown;
+}
+
+// The inference-ARTIFACT types — a CLOSED, curated enum.  Each maps to ONE canonical file
+// format + ONE default renderer in the core; a plugin PICKS from the menu, never invents a
+// type or names a widget (declaring TYPES, not visualisations, is what lets a handful of
+// renderers cover everything).  The systematic {site,node} × {label,quantity} grid + specials:
+type OutputType =
+  | 'timed-tree' | 'alignment'          // structural artifacts (core already emits)
+  | 'site-label'      // per-site DISCRETE  (CAT/MixDom class)            → alignment track
+  | 'site-quantity'   // per-site QUANTITATIVE (Rate4Site rate, per-site ω) → alignment track
+  | 'node-label'      // per-node/branch DISCRETE (ancestral state, deme)  → annotated tree
+  | 'node-quantity'   // per-node/branch QUANTITATIVE (per-branch rate/ω)  → annotated tree
+  | 'trajectory'      // per-TIME (R_e(t), N_e(t), prevalence)             → skyline plot
+  | 'coupling-matrix' // per-PAIR (site×site couplings)                    → heatmap
+  | 'scalar-posterior'; // a GLOBAL scalar/vector                          → histogram + trace
+```
+
+**How to register.**  There are two exclusive-group registries; add your descriptor to the
+matching one (its `build`/exclusion is then automatic):
+- **Tree priors** → `ts/timetree/tree-prior-registry.ts` `treePriorRegistry` — a
+  `TreePriorDescriptor` (extends `PluginDescriptor`) with a lazy `build(opts, ctx)` that does
+  the dynamic import + term construction, and an `impliesTimeTreeMessage`.  `selectTreePrior(opts)`
+  enforces one-active + implies-`--time-tree`; the CLI calls `activeTreePrior.build(...)`.
+- **Substitution / indel factors** → `ts/factor-registry.ts` `factorPluginRegistry` — a
+  `FactorPluginDescriptor` with `ownsSubstitution?` / `ownsIndel?`.  `checkFactorExclusivity(opts)`
+  auto-rejects two owners of the same factor (the single-owner contract), across factor groups
+  (a substitution owner composes with an indel owner — do NOT hand-add a cross-factor exclusion).
+
+**Worked example** (the codon site-ω factor plugin, `ts/factor-registry.ts`):
+
+```typescript
+{ name: 'codon-site-omega', displayName: 'Codon site-ω selection mixture',
+  category: 'substitution', description: 'Per-site dN/dS (ω) mixture over GY94 matrices.',
+  flagKey: 'sampleSiteOmega', cliFlag: '--sample-site-omega',
+  exclusiveGroup: 'substitution-factor', ownsSubstitution: true,
+  outputs: ['site-quantity', 'scalar-posterior'] },
+```
+
+That one entry gives it exclusivity against every other substitution owner, composition with
+`--mixfrag`, and (once EvolPlans exists) its dashboard panel + export contract — no other edits.
+Design + migration plan: `doc/plans/plugin-registry.md`.  EvolPlans consumption:
+`doc/plans/evolplans-dashboard.md`.
+
+---
+
 ## Putting it all together — a worked example
 
 A minimal coupling-prior term that exercises four extensions:

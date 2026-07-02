@@ -777,6 +777,20 @@ async function executeMcmcRun(opts: any): Promise<void> {
             }
         }
 
+        if (opts.sampleSiteOmega) {
+            // Codon site-ω (\secref{codonsiteomega}) is FIXED-ALIGNMENT (the per-column ω-class
+            // partition is keyed by column): disable alignment/topology moves — same canonical
+            // disabled set + kept branch-length-scaling rationale as --sample-cat above.
+            const siteOmegaDisabled: (keyof MCMCMoveWeights)[] = [
+                ...ALIGNMENT_MOVES, ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES, 'sliceBranch',
+            ];
+            const requested = siteOmegaDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
+            for (const k of siteOmegaDisabled) moveWeights[k] = 0;
+            if (requested.length > 0 && !quiet) {
+                process.stderr.write(`--sample-site-omega (fixed-alignment): DISABLED alignment/topology move(s) [${requested.join(', ')}] — the per-site ω-class mixture is column-keyed. Branch-length scaling stays.\n`);
+            }
+        }
+
         if (opts.mixdom || opts.sampleMixdom) {
             // MixDom v1 is FIXED-TOPOLOGY.  The within-gap ordering ψ ('indel.ordering')
             // is keyed by BRANCH, so a topology move that creates a new branch leaves ψ
@@ -1325,6 +1339,27 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 kappaWeight: parseFloat(opts.weightGyKappa),
             } });
             if (!quiet) process.stderr.write(`Registered Goldman-Yang M0 codon Ka/Ks sampling (dN/dS ω${opts.sampleGyKappa ? ' + ts/tv κ' : ', κ fixed at 2'}; GY94 Q from the 61-codon model equilibrium, unit-rate normalized; multiplicative RW Metropolis, ω weight ${opts.weightGyOmega}${opts.sampleGyKappa ? `, κ weight ${opts.weightGyKappa}` : ''}).\n`);
+        }
+        if (opts.sampleSiteOmega) {
+            // Codon site-ω selection mixture (\secref{codonsiteomega}): a per-column ω-class over
+            // a FIXED grid of GY94 matrices (the FUBAR/M8 lineage) — positive-selection detection.
+            // Owns the substitution factor (single-ownership enforced centrally, ts/factor-registry.ts).
+            const codonFreqs = params.sub.getEqmProbs();
+            if (codonFreqs.length !== 61) {
+                process.stderr.write(`Error: --sample-site-omega requires a 61-codon substitution model (e.g. -m ecm-rest.json); the loaded model has ${codonFreqs.length} states.\n`);
+                process.exit(1);
+            }
+            const omegaGrid = opts.siteOmegaGrid ? String(opts.siteOmegaGrid).split(',').map((x: string) => parseFloat(x.trim())) : undefined;
+            pushTerm({ type: 'codonSiteOmega', opts: {
+                codonFreqs,
+                gridSize: parseInt(opts.siteOmegaClasses, 10),
+                omegaGrid,
+                dirichletConc: parseFloat(opts.siteOmegaConc),
+                reassignWeight: parseFloat(opts.weightSiteOmegaReassign),
+                weightUpdateWeight: parseFloat(opts.weightSiteOmegaWeights),
+            } });
+            const G = omegaGrid ? omegaGrid.length : parseInt(opts.siteOmegaClasses, 10);
+            if (!quiet) process.stderr.write(`Registered codon site-ω selection mixture (\\secref{codonsiteomega}; ${G}-cell ω-grid${omegaGrid ? ` [${omegaGrid.join(',')}]` : ''}, GY94 Q per cell, Dirichlet(${opts.siteOmegaConc}) weights via conjugate Gibbs + per-site reassignment Gibbs; per-site P(ω>1) reported; FIXED alignment).\n`);
         }
         if (opts.mixdom || opts.sampleMixdom) {
             // MixDom generalised Phylo-HMM (\secref{mixdom}): the term owns BOTH
