@@ -205,9 +205,28 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   incl. the `T_coup` replica axis; DB+SBC-gated, Rust/WASM pair-CTMC kernel).
 - **Cap>2 dynamic latent field SHIPPED** (`ts/cluster/column-dynfield.ts`,
   `--sample-dynfield`, LF-0…LF-7 incl. Rust/WASM/WGSL perf port + SBC; exact, polynomial).
-- Remaining (downstream, NOT F2.5b): cross-family pooled-H fitting → F2.8; the LF-0
-  dynfield LaTeX amendment (`doc/proposals/dynfield-lf0-latex-amendment.md`) is
-  propose-only, awaiting approval (spec formalization of shipped code).
+- **Archetype-DP rewrite — Increment A + DB-exact HR-Gibbs SHIPPED (2026-07-02, sync with ~/tkf-dp).**
+  The free `(K_c,L,A)` `piField` tensor is replaced by an ARCHETYPE indirection
+  `piField[c][θ]=piArch[archAssign[c][θ]]` (a second DP over a shared vocabulary of K_a archetype
+  stationaries; `ts/cluster/dynfield-archetype.ts` `materialisePiField`), so the per-rate ELBO is
+  UNCHANGED — only the prior over the (c,θ)→stationary map + which params the moves touch change.
+  New slots `dynfield.{piArch,archAssign,rhoArch,alphaArch}`; a stale `dynfield.piField` read throws
+  (codec migrated). **The DB-EXACT tempered block HR-Gibbs** (`dynfield-hr.ts`/`dynfield-hr-accum.ts`,
+  `PiArchBlockGibbsOperator`): the SECRET-DESTINATION augmentation makes `π^(k)~Dir(κπ̄+N^(k))` an exact
+  conjugate draw (vs the F81-only MAP), TEMPERED via `block-gibbs.ts:subSimplexBlockAlpha` (fixed
+  data-size-independent concentration S≈8–80, adaptive) and **kind:'mh'** (the reverse-E-step firewall
+  corrects the tempering exactly — the crux: a `kind:'gibbs'` draw was EMPIRICALLY 31% biased off-F81,
+  exact once metropolized). `rhoChainGibbs` also metropolized. **α_prior (archetype-stationary Dirichlet
+  base) = 2.0 = Laplace +1**, NOT tkf-dp's sparsity-inducing 0.5 (NaN at fractional counts <1; Ian) —
+  see `doc/findings/dirichlet-sparsity-audit-2026-07-02.md` (a repo-wide sweep found no other live sub-1
+  hazard; two footgun guards added: `subSimplexBlockAlpha` throw + `logDirichletDensity` α<1 clamp).
+  **Master reduction** (`K_a=K_c·L_max` + identity arch ⇒ bit-identical to the free-tensor model, 12dp
+  Object.is) + augmented-Dirichlet π^(k) DB (off-F81 TV=0.0069) + ρ_chain grid-DB (0.08%) + closed-form-HR
+  bit-check + SBC depth-1 (1.78e-15) all green. **Deferred (named):** the two Γ+I rate axes (B = per-cluster
+  field-jump rate, C = per-site substitution rate — both discretised Γ+I, marginalised); an off-F81-exact
+  archetype reassignment (v1 `archReassignGibbs` is counts-based, F81-exact, off in the gates); the CLI K_a
+  exposure + the `\secref{tkfdp-dynfield}` amendment (under the scoped exemption).
+- Remaining (downstream, NOT F2.5b): cross-family pooled-H fitting → F2.8.
 
 ### F2.5 (CAT / PhyloBayes DP site-profile mixture) — CAT-Poisson SHIPPED + DB-validated (2026-07-01)
 - **Spec-first**: LaTeX `\secref{cat}` is the definitive spec (the site-class DP that

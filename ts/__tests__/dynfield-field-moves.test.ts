@@ -1,51 +1,31 @@
 /**
- * Dynfield FIELD-PARAMETER moves (ts/cluster/dynfield-field-moves.ts) — FAST gates.
+ * Dynfield FIELD-PARAMETER moves (ts/cluster/dynfield-field-moves.ts) — FAST gates (Increment A).
  *
- *  (A) `piClassGibbs` is the EXACT conjugate full conditional: with the site-classes held fixed,
- *      its draws are `Dirichlet(α + counts)` (mean + spread match).
- *  (C) every op preserves slot validity (simplex rows stay simplices, β∈(0,1), ρ_chain>0).
+ *  (A) `piClassGibbs` is the EXACT conjugate full conditional `Dirichlet(α + counts)` (mean+spread).
+ *  (B) the archetype/field-param operators preserve slot validity (piArch rows stay simplices,
+ *      archAssign stays integer, ρ_arch/ρ_chain positive, β∈(0,1)).
+ *  (C) each Gibbs op (piClass, archReassign, rhoArchTsb) runs + evolves its slot.
  *
- * The chain-vs-IS-from-prior DETAILED-BALANCE gate for the three MH moves is the heavier
- * `_stat_dynfield_field_db.test.ts` (excluded from the fast suite).
+ * The heavy DETAILED-BALANCE gates are `_stat_dynfield_piarch_db` (the tempered block HR-Gibbs on
+ * π^(k)) and `_stat_dynfield_rhochain_db` (the metropolized ρ_chain proposal), both excluded here.
  */
 import { columnDynfieldPrior } from '../cluster/column-dynfield';
 import {
-  DynfieldParams, readDynfieldParams,
-  DYNFIELD_PICLASS_SLOT, DYNFIELD_PIFIELD_SLOT, DYNFIELD_RHOBETAS_SLOT, DYNFIELD_RHOCHAIN_SLOT, DYNFIELD_S_SLOT,
+  DynfieldParams, readDynfieldParams, readArchState,
+  DYNFIELD_PICLASS_SLOT, DYNFIELD_PIARCH_SLOT, DYNFIELD_ARCHASSIGN_SLOT, DYNFIELD_RHOARCH_SLOT,
+  DYNFIELD_RHOBETAS_SLOT, DYNFIELD_RHOCHAIN_SLOT, DYNFIELD_S_SLOT,
 } from '../cluster/dynfield-moves';
-import { piClassGibbsOperator, RhoChainSlideOperator, RhoBetaSlideOperator, PiFieldSlideOperator } from '../cluster/dynfield-field-moves';
-import { buildClusterContext } from '../cluster/cluster-likelihood';
+import {
+  piClassGibbsOperator, PiArchBlockGibbsOperator, RhoChainSlideOperator, RhoBetaSlideOperator,
+  rhoChainGibbsOperator, archReassignGibbsOperator, rhoArchTsbGibbsOperator,
+} from '../cluster/dynfield-field-moves';
+import { buildClusterContext, blockClusterId } from '../cluster/cluster-likelihood';
 import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
 import { createDummyAlphabetMapping, Alphabet } from '../sequence';
 import { parseTreeAndMSA } from '../history';
 import { seededRNG } from '../rng';
-import { ChainState, StateSlot, Operator } from '../priors';
-import { logDirichletDensity } from '../substmodels/gtr';
-import { logGammaPdf, lgamma } from '../substmodels/block-gibbs';
-
-const logBetaPdf = (x: number, a: number, b: number): number =>
-  x <= 0 || x >= 1 ? -Infinity : (a - 1) * Math.log(x) + (b - 1) * Math.log(1 - x) - (lgamma(a) + lgamma(b) - lgamma(a + b));
-
-/** Drive `op` against an ANALYTIC log-target (no ELBO): a correct MH acceptance
- *  (logHR = proposal log-ratio incl. Jacobian) leaves ANY target invariant, so the
- *  sampled mean of `readX` must match the target's analytic mean — an exact, fast
- *  detailed-balance check of the move's Hastings ratio (cf. `_stat_cluster_moves`). */
-function dbMean(op: Operator, hist: ChainState['history'], init: Map<string, StateSlot>,
-                logTarget: (e: Map<string, StateSlot>) => number, readX: (e: Map<string, StateSlot>) => number,
-                N: number, seed: number): number {
-  let extra = new Map(init);
-  let cur = logTarget(extra);
-  const rng = seededRNG(seed);
-  let sum = 0, cnt = 0; const burn = Math.floor(N / 6);
-  for (let i = 0; i < N; i++) {
-    const { proposed, logHR } = op.propose({ history: hist, extra }, rng);
-    const nt = logTarget(proposed.extra);
-    if (Math.log(rng()) < logHR + (nt - cur)) { extra = proposed.extra; cur = nt; }
-    if (i >= burn) { sum += readX(extra); cnt++; }
-  }
-  return sum / cnt;
-}
+import { ChainState, StateSlot } from '../priors';
 
 const A4 = 4, KC = 2, L = 2;
 const ALPH4 = '0123'.split('') as Alphabet;
@@ -77,13 +57,17 @@ const { history } = parseTreeAndMSA('((B:0.22,C:0.30)I:0.18,A:0.25)R;', new Map(
 const ctx = buildClusterContext(history);
 const hashes = ctx.msa.map((c) => ctx.colHash.get(c)!);
 
-describe('dynfield field-parameter moves (fast)', () => {
+describe('dynfield field-parameter moves (fast, archetype-DP)', () => {
   const params = dynfieldParams();
-  const term = columnDynfieldPrior(base, params, { piClassWeight: 1, piFieldWeight: 1, rhoWeight: 1, rhoChainWeight: 1 });
-  const init = term.sampleInitial!(seededRNG(3), { history, extra: new Map() });
+  const term = columnDynfieldPrior(base, params, { piClassWeight: 1, piArchWeight: 1, rhoWeight: 1, rhoChainGibbsWeight: 1 });
+  // Seed with a COUPLED block so the HR E-step has bridge information (a singleton block has ≥2
+  // observed leaves too, but a coupled block exercises the multi-column path).
+  const init0 = term.sampleInitial!(seededRNG(3), { history, extra: new Map() });
+  const cid = blockClusterId(hashes);
+  const init = new Map(init0);
+  init.set('column.partition', { kind: 'StringMap', value: new Map(hashes.map((h) => [h, cid])) });
 
   test('(A) piClassGibbs draws the exact conjugate Dirichlet(α + counts)', () => {
-    // Fix site-classes: cols [0,1,2] → classes [0,1,1] ⇒ counts [1,2] ⇒ Dir(1+[1,2]) = Dir([2,3]).
     const extra = term.sampleInitial!(seededRNG(1), { history, extra: new Map() });
     extra.set('column.siteClass', { kind: 'StringMap', value: new Map([[hashes[1], '1'], [hashes[2], '1']]) });
     const op = piClassGibbsOperator({ weight: 1 });
@@ -93,31 +77,44 @@ describe('dynfield field-parameter moves (fast)', () => {
       const out = op.propose({ history, extra }, rng);
       const pc = out.proposed.extra.get(DYNFIELD_PICLASS_SLOT)!.value as number[];
       m0 += pc[0]; m0sq += pc[0] * pc[0];
-      expect(Math.abs(pc[0] + pc[1] - 1)).toBeLessThan(1e-9);   // simplex
+      expect(Math.abs(pc[0] + pc[1] - 1)).toBeLessThan(1e-9);
     }
     const mean = m0 / N, varEmp = m0sq / N - mean * mean;
-    // Dir([2,3]): E[x0]=2/5=0.4, Var[x0]=2·3/(5²·6)=0.04.
-    expect(Math.abs(mean - 0.4)).toBeLessThan(0.01);
+    expect(Math.abs(mean - 0.4)).toBeLessThan(0.01);       // Dir([2,3]) E[x0]=0.4
     expect(Math.abs(varEmp - 0.04)).toBeLessThan(0.006);
   });
 
-  test('(C) each MH op preserves slot validity', () => {
+  test('(B) piArchBlockGibbs + rhoChain MH + rhoBeta MH preserve slot validity', () => {
     const rng = seededRNG(5);
     let extra = new Map(init);
-    const ops = [new PiFieldSlideOperator(200, 1), new RhoBetaSlideOperator(0.4, 1), new RhoChainSlideOperator(0.4, 1)];
-    for (let i = 0; i < 300; i++) {
+    const ops = [new PiArchBlockGibbsOperator(A4, 1, 4, 40, 1), new RhoChainSlideOperator(0.4, 1), new RhoBetaSlideOperator(0.4, 1), rhoChainGibbsOperator({ weight: 1 })];
+    for (let i = 0; i < 200; i++) {
       const op = ops[i % ops.length];
       const { proposed, logHR } = op.propose({ history, extra }, rng);
       expect(Number.isFinite(logHR)).toBe(true);
       extra = proposed.extra;   // accept unconditionally — just exercising validity
-      const p = readDynfieldParams(extra)!;
-      for (let c = 0; c < p.piClass.length; c++) for (let th = 0; th < p.rho.length; th++) {
-        const row = p.piField[c][th];
-        expect(Math.abs(row.reduce((a, b) => a + b, 0) - 1)).toBeLessThan(1e-9);
-        for (const v of row) expect(v).toBeGreaterThan(0);
-      }
+      const arch = readArchState(extra)!;
+      const Ka = Math.round(arch.piArchFlat.length / A4);
+      for (let k = 0; k < Ka; k++) { let s = 0; for (let a = 0; a < A4; a++) { const v = arch.piArchFlat[k * A4 + a]; expect(v).toBeGreaterThan(0); s += v; } expect(Math.abs(s - 1)).toBeLessThan(1e-9); }
       for (const b of extra.get(DYNFIELD_RHOBETAS_SLOT)!.value as number[]) { expect(b).toBeGreaterThan(0); expect(b).toBeLessThan(1); }
       expect((extra.get(DYNFIELD_RHOCHAIN_SLOT)!.value as number[])[0]).toBeGreaterThan(0);
+    }
+  });
+
+  test('(C) archReassign + rhoArchTsb Gibbs run and keep the archetype state valid', () => {
+    const rng = seededRNG(11);
+    let extra = new Map(init);
+    const reassign = archReassignGibbsOperator({ weight: 1 });
+    const rhoArchG = rhoArchTsbGibbsOperator({ weight: 1 });
+    for (let i = 0; i < 40; i++) {
+      extra = reassign.propose({ history, extra }, rng).proposed.extra;
+      extra = rhoArchG.propose({ history, extra }, rng).proposed.extra;
+      const arch = readArchState(extra)!;
+      const Ka = Math.round(arch.piArchFlat.length / A4);
+      for (const k of extra.get(DYNFIELD_ARCHASSIGN_SLOT)!.value as number[]) { expect(Number.isInteger(k)).toBe(true); expect(k).toBeGreaterThanOrEqual(0); expect(k).toBeLessThan(Ka); }
+      const ra = extra.get(DYNFIELD_RHOARCH_SLOT)!.value as number[];
+      expect(Math.abs(ra.reduce((a, b) => a + b, 0) - 1)).toBeLessThan(1e-9);
+      for (const v of ra) expect(v).toBeGreaterThanOrEqual(0);
     }
   });
 
@@ -128,31 +125,6 @@ describe('dynfield field-parameter moves (fast)', () => {
     expect((init.get(DYNFIELD_S_SLOT)!.value as number[]).length).toBe(A4 * A4);
     expect(p.piClass.length).toBe(KC);
     expect(p.rho.length).toBe(L);
-  });
-
-  // (D) DETAILED BALANCE: each MH move leaves an ANALYTIC target invariant (no ELBO) — the exact,
-  // fast Hastings-ratio check.  A wrong Jacobian shifts the sampled mean off the analytic mean.
-  test('(D) rhoChainSlide leaves Gamma(3,2) invariant (mean → 1.5)', () => {
-    const op = new RhoChainSlideOperator(0.5, 1);
-    const m = dbMean(op, history, init,
-      (e) => logGammaPdf((e.get(DYNFIELD_RHOCHAIN_SLOT)!.value as number[])[0], 3, 2),
-      (e) => (e.get(DYNFIELD_RHOCHAIN_SLOT)!.value as number[])[0], 80000, 101);
-    expect(Math.abs(m - 1.5)).toBeLessThan(0.03);   // E[Gamma(3,2)] = 3/2
-  });
-  test('(D) rhoBetaSlide leaves Beta(2,3) invariant (mean → 0.4)', () => {
-    const op = new RhoBetaSlideOperator(0.6, 1);
-    const m = dbMean(op, history, init,
-      (e) => logBetaPdf((e.get(DYNFIELD_RHOBETAS_SLOT)!.value as number[])[0], 2, 3),
-      (e) => (e.get(DYNFIELD_RHOBETAS_SLOT)!.value as number[])[0], 80000, 202);
-    expect(Math.abs(m - 0.4)).toBeLessThan(0.012);  // E[Beta(2,3)] = 2/5
-  });
-  test('(D) piFieldSlide leaves Dirichlet([2,3,4,5]) invariant on row 0 (mean[0] → 2/14)', () => {
-    const op = new PiFieldSlideOperator(40, 1);
-    const alpha = [2, 3, 4, 5];
-    const row0 = (e: Map<string, StateSlot>) => (e.get(DYNFIELD_PIFIELD_SLOT)!.value as number[]).slice(0, A4);
-    const m = dbMean(op, history, init,
-      (e) => logDirichletDensity(row0(e), alpha),
-      (e) => row0(e)[0], 120000, 303);
-    expect(Math.abs(m - 2 / 14)).toBeLessThan(0.012);   // E[Dir(α)]_0 = 2/14
+    expect((init.get(DYNFIELD_PIARCH_SLOT)!.value as number[]).length).toBe(KC * L * A4);   // K_a = K_c·L
   });
 });

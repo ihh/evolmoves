@@ -20,6 +20,7 @@ import { Node } from '../tree';
 import { ChainState, StateSlot, Operator, EffectClass } from '../priors';
 import { ClusterContext, buildClusterContext, blockMembersOf } from './cluster-likelihood';
 import { dynfieldHistoryBlockLogLikMMWired as dynfieldHistoryBlockLogLikMM } from './dynfield-kernel';
+import { ArchetypeState, identityArchState, materialisePiField } from './dynfield-archetype';
 
 /** The per-column site-class assignment: a `StringMap` slot (coord-key → class index
  *  as a decimal string).  A column absent from the slot defaults to class 0. */
@@ -57,17 +58,23 @@ function drawCategoricalLog(logW: Real[], rng: RandomNumberGenerator): number {
   return logW.length - 1;
 }
 
-/** Captured dynfield field parameters the moves + override read.  v1: seeded at term
- *  construction; the field-parameter moves (`dynfield-field-moves.ts`) resample `piClass`,
- *  `piField`, `rho` (via stick-breaking betas) and `rhoChain` from the `dynfield.*` slots
- *  ({@link readDynfieldParams}), leaving `S`/`eta` at their construction values. */
+/** Captured dynfield field parameters the moves + override read.  The `piField` tensor is now
+ *  a DERIVED view materialised from the archetype indirection (`\secref{tkfdp-dynfield}`,
+ *  Increment A): `piField[c][θ] = piArch[archAssign[c][θ]]` ({@link import('./dynfield-archetype').materialisePiField}).
+ *  Construction from a free `piField` (drivers / fixed-param tests) seeds the IDENTITY archetype
+ *  state (`K_a = K_c·L`, `archAssign` = identity), so the materialised `piField` is bit-identical.
+ *  The field-parameter moves resample `piClass`, the ARCHETYPE simplices `piArch`, `arch(c,θ)`,
+ *  `ρ_arch`, `rho` (via TSB betas) and `rhoChain`; `S`/`eta` stay at their construction values. */
 export interface DynfieldParams {
   rho: Real[];           // (L,) field-selector prior
-  piField: Real[][][];   // (K_c, L, A)
+  piField: Real[][][];   // (K_c, L, A) — MATERIALISED view of (piArch, archAssign)
   S: Real[][];           // (A, A) exchangeabilities
   piClass: Real[];       // (K_c,)
   eta?: Real;
   rhoChain?: Real;
+  /** Archetype indirection state.  Absent on a hand-built `DynfieldParams` ⇒ the IDENTITY
+   *  archetype state is synthesised from `piField` when slotting ({@link writeDynfieldParamSlots}). */
+  arch?: ArchetypeState;
 }
 
 /** The field params the latent-field LIKELIHOOD reads (the `piClass`-free subset — the per-column
@@ -80,7 +87,13 @@ export function latentFieldParamsOf(p: DynfieldParams): { rho: Real[]; piField: 
 //    field-parameter moves move the likelihood).  All `RealArray`; flattened arrays carry their
 //    shape implicitly (K_c = |piClass|, L = |rhoBetas|+1, A = √|S|). ──────────────────────────
 export const DYNFIELD_PICLASS_SLOT = 'dynfield.piClass';     // (K_c,) site-class probabilities
-export const DYNFIELD_PIFIELD_SLOT = 'dynfield.piField';     // (K_c·L·A,) flattened π^{c,θ}
+// Increment A: the free (K_c·L·A) piField tensor is REPLACED by the archetype indirection.
+// A stale direct `dynfield.piField` read is a bug (the tensor no longer exists as a slot) — it
+// resolves to `undefined` and the consumer's `!` throws, per the footgun rule (L8).
+export const DYNFIELD_PIARCH_SLOT = 'dynfield.piArch';       // (K_a·A,) flattened archetype simplices
+export const DYNFIELD_ARCHASSIGN_SLOT = 'dynfield.archAssign'; // (K_c·L,) integer arch index per (c,θ)
+export const DYNFIELD_RHOARCH_SLOT = 'dynfield.rhoArch';     // (K_a,) TSB archetype-selector weights
+export const DYNFIELD_ALPHAARCH_SLOT = 'dynfield.alphaArch'; // [α_arch, α_prior]
 export const DYNFIELD_RHOBETAS_SLOT = 'dynfield.rhoBetas';   // (L−1,) stick-breaking betas → ρ
 export const DYNFIELD_RHOCHAIN_SLOT = 'dynfield.rhoChain';   // [ρ_chain]
 export const DYNFIELD_S_SLOT = 'dynfield.S';                 // (A·A,) flattened exchangeabilities
@@ -100,16 +113,20 @@ export function rhoToStickBreaking(rho: Real[]): Real[] {
   return betas;
 }
 
-/** Seed the field-parameter slots from a {@link DynfieldParams} (used by `sampleInitial`). */
+/** Seed the field-parameter slots from a {@link DynfieldParams} (used by `sampleInitial`).  The
+ *  archetype slots are written from `p.arch` if present, else synthesised as the IDENTITY archetype
+ *  state from the free `p.piField` (bit-identical materialisation — the master-reduction seed). */
 export function writeDynfieldParamSlots(p: DynfieldParams): Map<string, StateSlot> {
-  const Kc = p.piClass.length, L = p.rho.length, A = p.S.length;
-  const piFieldFlat: number[] = [];
-  for (let c = 0; c < Kc; c++) for (let th = 0; th < L; th++) for (let a = 0; a < A; a++) piFieldFlat.push(p.piField[c][th][a]);
+  const A = p.S.length;
+  const arch: ArchetypeState = p.arch ?? identityArchState(p.piField);
   const Sflat: number[] = [];
   for (let i = 0; i < A; i++) for (let j = 0; j < A; j++) Sflat.push(p.S[i][j]);
   const m = new Map<string, StateSlot>();
   m.set(DYNFIELD_PICLASS_SLOT, { kind: 'RealArray', value: [...p.piClass] });
-  m.set(DYNFIELD_PIFIELD_SLOT, { kind: 'RealArray', value: piFieldFlat });
+  m.set(DYNFIELD_PIARCH_SLOT, { kind: 'RealArray', value: [...arch.piArchFlat] });
+  m.set(DYNFIELD_ARCHASSIGN_SLOT, { kind: 'RealArray', value: [...arch.archAssignFlat] });
+  m.set(DYNFIELD_RHOARCH_SLOT, { kind: 'RealArray', value: [...arch.rhoArch] });
+  m.set(DYNFIELD_ALPHAARCH_SLOT, { kind: 'RealArray', value: [arch.alphaArch, arch.alphaPrior] });
   m.set(DYNFIELD_RHOBETAS_SLOT, { kind: 'RealArray', value: rhoToStickBreaking(p.rho) });
   m.set(DYNFIELD_RHOCHAIN_SLOT, { kind: 'RealArray', value: [p.rhoChain ?? 1] });
   m.set(DYNFIELD_S_SLOT, { kind: 'RealArray', value: Sflat });
@@ -117,9 +134,20 @@ export function writeDynfieldParamSlots(p: DynfieldParams): Map<string, StateSlo
   return m;
 }
 
+/** Reconstruct the archetype state alone from the `dynfield.*` slots (or `undefined` if absent). */
+export function readArchState(extra: Map<string, StateSlot>): ArchetypeState | undefined {
+  const piArchFlat = extra.get(DYNFIELD_PIARCH_SLOT)?.value as number[] | undefined;
+  if (piArchFlat === undefined) return undefined;
+  const archAssignFlat = extra.get(DYNFIELD_ARCHASSIGN_SLOT)!.value as number[];
+  const rhoArch = extra.get(DYNFIELD_RHOARCH_SLOT)!.value as number[];
+  const aa = extra.get(DYNFIELD_ALPHAARCH_SLOT)!.value as number[];
+  return { piArchFlat: [...piArchFlat], archAssignFlat: [...archAssignFlat], rhoArch: [...rhoArch], alphaArch: aa[0], alphaPrior: aa[1] };
+}
+
 /** Reconstruct the {@link DynfieldParams} from the `dynfield.*` slots, or `undefined` if they are
  *  absent (a non-dynfield / pre-slotting state — the scorer then uses its construction params).
- *  Self-contained: the array shapes are recovered from the slot lengths. */
+ *  Self-contained: the array shapes are recovered from the slot lengths.  `piField` is the
+ *  MATERIALISED view of the archetype indirection (`materialisePiField`). */
 export function readDynfieldParams(extra: Map<string, StateSlot>): DynfieldParams | undefined {
   const pc = extra.get(DYNFIELD_PICLASS_SLOT)?.value as number[] | undefined;
   if (pc === undefined) return undefined;
@@ -131,13 +159,11 @@ export function readDynfieldParams(extra: Map<string, StateSlot>): DynfieldParam
   const Sflat = extra.get(DYNFIELD_S_SLOT)!.value as number[];
   const A = Math.round(Math.sqrt(Sflat.length));
   const S: Real[][] = Array.from({ length: A }, (_u, i) => Sflat.slice(i * A, i * A + A));
-  const pfFlat = extra.get(DYNFIELD_PIFIELD_SLOT)!.value as number[];
-  const piField: Real[][][] = [];
-  let idx = 0;
-  for (let c = 0; c < Kc; c++) { piField.push([]); for (let th = 0; th < L; th++) { piField[c].push(pfFlat.slice(idx, idx + A)); idx += A; } }
+  const arch = readArchState(extra)!;
+  const piField = materialisePiField(arch, Kc, L, A);
   const rhoChain = (extra.get(DYNFIELD_RHOCHAIN_SLOT)!.value as number[])[0];
   const eta = (extra.get(DYNFIELD_ETA_SLOT)!.value as number[])[0];
-  return { rho, piField, S, piClass, eta, rhoChain };
+  return { rho, piField, S, piClass, eta, rhoChain, arch };
 }
 
 /**

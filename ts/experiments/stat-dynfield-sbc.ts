@@ -51,7 +51,7 @@ import { columnDynfieldPrior } from '../cluster/column-dynfield';
 import {
   DynfieldParams, readDynfieldParams, latentFieldParamsOf,
   readSiteClass, stickBreakingToRho,
-  DYNFIELD_PICLASS_SLOT, DYNFIELD_PIFIELD_SLOT, DYNFIELD_RHOBETAS_SLOT, DYNFIELD_RHOCHAIN_SLOT,
+  DYNFIELD_PICLASS_SLOT, DYNFIELD_PIARCH_SLOT, DYNFIELD_RHOBETAS_SLOT, DYNFIELD_RHOCHAIN_SLOT,
 } from '../cluster/dynfield-moves';
 import { DynfieldFieldPriors } from '../cluster/dynfield-field-moves';
 import { simulateDynfieldBlock, DynfieldSimTree, DynfieldSimData } from '../cluster/dynfield-simulator';
@@ -105,11 +105,13 @@ const BASE: TKF92Params = { sub: sub4(), indel: { lambda: 0.05, mu: 0.06, r: 0.3
 interface Summary { name: string; f: (e: Map<string, StateSlot>) => number; }
 function summaries(): Summary[] {
   const pc = (e: Map<string, StateSlot>) => e.get(DYNFIELD_PICLASS_SLOT)!.value as number[];
-  const pf = (e: Map<string, StateSlot>) => e.get(DYNFIELD_PIFIELD_SLOT)!.value as number[];
+  // Increment A: piField is now the archetype indirection.  Under the IDENTITY archetype state
+  // (which the SBC seeds via a free-piField `truth`), archetype k = c·L+θ, so piField[c][θ][a] =
+  // piArch[(c·L+θ)·A + a] — the SBC's piField summaries read the piArch slot at that offset.
+  const pa = (e: Map<string, StateSlot>) => e.get(DYNFIELD_PIARCH_SLOT)!.value as number[];
   const beta = (e: Map<string, StateSlot>) => e.get(DYNFIELD_RHOBETAS_SLOT)!.value as number[];
   const rc = (e: Map<string, StateSlot>) => (e.get(DYNFIELD_RHOCHAIN_SLOT)!.value as number[])[0];
-  // piField flat layout: [c][th][a], A=4, L=2, KC=2.
-  const pfAt = (e: Map<string, StateSlot>, c: number, th: number, a: number) => pf(e)[c * L * A + th * A + a];
+  const pfAt = (e: Map<string, StateSlot>, c: number, th: number, a: number) => pa(e)[(c * L + th) * A + a];
   return [
     { name: 'rhoChain', f: rc },
     { name: 'rho_0', f: (e) => beta(e)[0] },          // L=2 ⇒ rho_0 = beta_0 (monotone)
@@ -193,8 +195,13 @@ async function main() {
     const term = columnDynfieldPrior(BASE, truth, {
       reassignWeight: 0, alphaZWeight: 0,
       siteClassSubsample: 1.0, siteClassWeight: 1,
-      piClassWeight: 1, piFieldWeight: 1, rhoWeight: 1, rhoChainWeight: 1,
-      piFieldKappa: PIFIELD_KAPPA, rhoBetaSigma: RHOBETA_SIGMA, rhoChainSigma: RHOCHAIN_SIGMA,
+      // Increment A: piArch block move + conjugate ρ_chain Gamma-Gibbs.  archAssign is FIXED
+      // (identity, K_a = K_c·L) so the archetype ↔ (c,θ) map matches the free-tensor SBC summaries —
+      // the archetype REASSIGN / ρ_arch moves are OFF (they would break that fixed identity map).
+      piClassWeight: 1, piArchWeight: 1, rhoWeight: 1,
+      rhoChainGibbsWeight: 1, rhoChainWeight: 0,
+      archReassignWeight: 0, rhoArchWeight: 0,
+      piArchBlockSize: 4, piArchConc: PIFIELD_KAPPA, rhoBetaSigma: RHOBETA_SIGMA,
       fieldPriors: PRIORS,
     });
 

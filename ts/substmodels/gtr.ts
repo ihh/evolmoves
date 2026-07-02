@@ -92,7 +92,11 @@ export function logDirichletDensity(x: Real[], alpha: Real[]): Real {
             // exact zeros, so the safe answer here is -Infinity.
             return -Infinity;
         }
-        s += (alpha[i] - 1) * Math.log(x[i]);
+        // For a sub-1 pseudocount (α_i < 1) the (α_i−1)·log(x) term diverges to +∞ as x→0⁺ (the
+        // integrable boundary singularity); clamp x to a small floor so a near-degenerate proposed
+        // point can't spuriously spike the density (α_i ≥ 1 unaffected).  See the Dirichlet audit.
+        const xi = alpha[i] < 1 ? Math.max(x[i], 1e-12) : x[i];
+        s += (alpha[i] - 1) * Math.log(xi);
     }
     return s;
 }
