@@ -807,6 +807,22 @@ async function executeMcmcRun(opts: any): Promise<void> {
             }
         }
 
+        if (opts.branchSiteOmega) {
+            // Branch-SITE ω (\secref{branchsite}, Yang-Nielsen model A) is BOTH column-keyed (the
+            // per-site 4-class partition) AND branch-keyed (the foreground clade's branch set): so
+            // it is FIXED-ALIGNMENT (column partition) AND FIXED-TOPOLOGY (foreground branch set) —
+            // the union of the --sample-site-omega and --branch-omega disabled sets.  Branch-length
+            // scaling stays.
+            const branchSiteDisabled: (keyof MCMCMoveWeights)[] = [
+                ...ALIGNMENT_MOVES, ...MODE1_TOPOLOGY_MOVES, ...MODE2_NATIVE_TOPOLOGY_MOVES, 'sliceBranch',
+            ];
+            const requested = branchSiteDisabled.filter((k) => (moveWeights[k] ?? 0) > 0);
+            for (const k of branchSiteDisabled) moveWeights[k] = 0;
+            if (requested.length > 0 && !quiet) {
+                process.stderr.write(`--branch-site-omega (fixed-alignment + fixed-topology): DISABLED alignment/topology move(s) [${requested.join(', ')}] — the per-site ω-class mixture is column-keyed and the foreground clade is topology-keyed. Branch-length scaling stays.\n`);
+            }
+        }
+
         if (opts.branchOmega) {
             // Branch-site ω (\secref{branchmodel}) is FIXED-TOPOLOGY (the foreground clade's branch
             // set — the κ branch→class map — is derived from the topology + node ids): disable
@@ -1476,6 +1492,31 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 omegaWeight: parseFloat(opts.weightBranchOmega),
             } });
             if (!quiet) process.stderr.write(`Registered branch-site ω (\\secref{branchmodel}; foreground [${foregroundTaxa.join(',')}] (${mode}) under ω_fg vs background ω_bg, GY94 per-branch dispatch, κ=${opts.branchOmegaKappa}; multiplicative RW slides; positive selection on the lineage if ω_fg>1; FIXED topology).\n`);
+        }
+        if (opts.branchSiteOmega) {
+            // Branch-SITE ω (\secref{branchsite}, Yang-Nielsen 2002 branch-site model A): a 4-class
+            // site×branch dN/dS mixture — a foreground clade can carry sites under positive selection
+            // (ω2 ≥ 1) while the background stays purifying (ω0) or neutral.  Per-site Gibbs
+            // reassignment + conjugate Dirichlet weights + ω0/ω2 RW slides; per-site empirical-Bayes
+            // P(positive).  Owns the substitution factor (single-ownership enforced centrally).
+            const codonFreqs = params.sub.getEqmProbs();
+            if (codonFreqs.length !== 61) {
+                process.stderr.write(`Error: --branch-site-omega requires a 61-codon substitution model (e.g. -m ecm-rest.json); the loaded model has ${codonFreqs.length} states.\n`);
+                process.exit(1);
+            }
+            const foregroundTaxa = String(opts.branchSiteOmega).split(',').map((x: string) => x.trim()).filter((x: string) => x.length > 0);
+            if (foregroundTaxa.length === 0) { process.stderr.write('Error: --branch-site-omega needs at least one foreground taxon name.\n'); process.exit(1); }
+            const mode = (String(opts.branchSiteOmegaMode) === 'clade') ? 'clade' : 'stem';
+            const omegaWeight = parseFloat(opts.weightBranchSiteOmega);
+            pushTerm({ type: 'branchSiteOmega', opts: {
+                codonFreqs,
+                foregroundTaxa,
+                mode,
+                kappa: parseFloat(opts.branchSiteOmegaKappa),
+                omega0Weight: omegaWeight,
+                omega2Weight: omegaWeight,
+            } });
+            if (!quiet) process.stderr.write(`Registered branch-SITE ω (\\secref{branchsite}, Yang-Nielsen model A; foreground [${foregroundTaxa.join(',')}] (${mode}), 4-class site×branch mixture, κ=${opts.branchSiteOmegaKappa}; per-site reassignment + conjugate weight Gibbs + ω0/ω2 RW slides; per-site P(positive-selection); ω2≥1; FIXED alignment + topology).\n`);
         }
         if (opts.mixdom || opts.sampleMixdom) {
             // MixDom generalised Phylo-HMM (\secref{mixdom}): the term owns BOTH

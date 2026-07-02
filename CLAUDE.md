@@ -194,9 +194,36 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   ~1e-13; foreground selector stem/clade/singleton/whole-tree-throws; term wiring) +
   `_stat_goldman_yang_branch_omega_db.test.ts` (the two class-ω slides reproduce the 2-D (ω_bg,ω_fg)
   grid posterior — both marginals + correlation sign, on a non-ridged foreground-divergent fixture).
-- **Deferred (named, NOT dropped):** the full BRANCH-SITE model (site×branch — foreground branches let
-  a FRACTION of sites have ω>1, composing this per-branch assignment with the codon-site-ω per-site
-  allocation); moving-topology κ re-derivation (v1 is fixed-topology).
+- **Deferred (named, NOT dropped):** moving-topology κ re-derivation (v1 is fixed-topology). (The full
+  BRANCH-SITE model — site×branch — is now SHIPPED, see the next section.)
+
+### F2.12 branch-SITE ω (Yang-Nielsen model A — site×branch positive selection) — SHIPPED (2026-07-02, spec-first)
+- **The FIRST two-plugin composition** (owns ONE factor): the site×branch model that composes the
+  per-BRANCH dispatch of `\secref{branchmodel}` with the per-SITE allocation of `\secref{codonsiteomega}`
+  — a foreground clade may carry a FRACTION of sites under positive selection (ω2≥1) while the background
+  is purifying/neutral (the PAML branch-site test / model A). LaTeX `\secref{branchsite}` in
+  `doc/tex/substitution.tex` (`\eqref{eq:branchsiteclasses}` the 4-class table, `\eqref{eq:branchsitemix}`
+  the per-site mixture; substitution standing exemption). `\cite{YangNielsen2002,ZhangNielsenYang2005,KosakovskyPondEtAl2011}`.
+- **The 4 site-classes** (Zhang-Nielsen-Yang 2005 Table 1): 0 (ω0 everywhere), 1 (neutral ω=1 everywhere),
+  2a (bg ω0 / fg ω2), 2b (bg **1** / fg ω2). Exactly THREE distinct generators `Q(ω0),Q(1),Q(ω2)`; each
+  class is a per-branch splice. **The landmine** (encoded as one explicit `SITE_CLASS_OF` table): class-2b
+  BACKGROUND is `Q(1)` (index 1), NOT `Q(ω0)` — a copy-paste from 2a would silently get it wrong.
+- `ts/substmodels/branch-site-omega.ts` `branchSiteOmegaPrior(opts)` — the MIXTURE half (per-column
+  `branchSite.siteClass` StringMap, conjugate `branchSite.weights` Dir(δ+n), reassignment Gibbs
+  `p(z_c=k)∝p_k f_c(k)`) is the codon-site-ω pattern with G=4; the per-BRANCH-DISPATCH half
+  (`foregroundBranchSet` + `branchMaskedPrefels`) is the branch-ω pattern. Owns `branchSite.omegas`
+  `[ω0,ω2]` (ω2≥1 −∞-reject in logProb, NOT in the slide — Hastings symmetry intact; ω0 unconstrained).
+  **The ω-KEYED cache** (`BranchSiteColumnLLCache`, keyed `${ω0}|${ω2}|${branchSig}`) rebuilds the 3
+  matrices + 4 branch-masked prefels on an ω-slide — NOT codon-site-ω's fixed-grid `ColumnLLCache`.
+  Ops `branchSite.reassignGibbs`/`weightGibbs` (gibbs) + `omega0Slide`/`omega2Slide` (mult-log RW MH).
+  `branchSiteClassPosterior` = per-site `P(z∈{2a,2b})` empirical-Bayes readout. `FactorPluginDescriptor`
+  (outputs `['site-quantity','scalar-posterior','node-label']`); CLI `--branch-site-omega "A,B"` /
+  `--branch-site-omega-mode stem|clade` (61-codon; FIXED alignment + topology — column-keyed z AND
+  branch-keyed fg); term-codec `branchSiteOmega` (self-contained, no ctx.base).
+- Tests `branch-site-omega.test.ts` (R1-R5 bit-check reductions to 10dp: C=1/ω0=1/empty-fg collapse to
+  codon-site-ω, the 2b-background-routing guard, term wiring) + `_stat_branch_site_omega_db.test.ts`
+  (the (z,w) Gibbs + ω slides reproduce the class-pair posterior, TV=0.00793). **Deferred (named):** SBC;
+  moving-alignment/topology (v1 fixed); PAML's ω0∈(0,1) hard cap (one-line opt-in, deliberately not default).
 
 ### F2.5b (TKF-DP column clustering) — SHIPPED (cap-2 Potts + cap>2 dynfield)
 - LaTeX Appendix B (`\secref{tkfdp}`) is the definitive cap-2 spec (marginalised over
