@@ -8,7 +8,7 @@ import { factorPluginRegistry, checkFactorExclusivity } from '../factor-registry
 
 describe('tree-prior registry (\\secref{bdsky} et al.)', () => {
     it('every descriptor is a well-formed exclusiveGroup:tree-prior PluginDescriptor', () => {
-        expect(treePriorRegistry.length).toBe(8);   // yule, birth-death, fbd, bdsky, bdsir, growth-exp, growth-logistic, masco
+        expect(treePriorRegistry.length).toBe(9);   // yule, birth-death, fbd, bdsky, bdsir, growth-exp, growth-logistic, bdmm, masco
         for (const d of treePriorRegistry) {
             expect(d.exclusiveGroup).toBe('tree-prior');
             expect(d.impliesTimeTree).toBe(true);
@@ -50,7 +50,7 @@ describe('tree-prior registry (\\secref{bdsky} et al.)', () => {
 
     it('every descriptor builds a real ownsTreePrior term (or MASCO with demes)', async () => {
         for (const d of treePriorRegistry) {
-            const term = await d.build({}, { mascoDemes: ['A', 'B'] });
+            const term = await d.build({}, { mascoDemes: ['A', 'B'], bdmmTypes: ['A', 'B'] });
             expect(term.ownsTreePrior).toBe(true);
             expect(typeof term.logProb).toBe('function');
         }

@@ -143,8 +143,10 @@ function migLogPrior(migOffdiag: number[], migPriorRate: number): Real {
 
 function sampleNormal(rng: RandomNumberGenerator): Real { const u1 = Math.max(rng(), 1e-300), u2 = rng(); return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2); }
 
-/** log-scale random-walk MH on one entry of a positive-vector slot (`x' = x·e^{σz}`, logHR = σz). */
-class PositiveVectorSlide implements Operator {
+/** log-scale random-walk MH on one entry of a positive-vector slot (`x' = x·e^{σz}`, logHR = σz).
+ *  Exported so sibling structured tree-prior terms (e.g. BDMM's migration-rate slide,
+ *  `ts/timetree/bdmm.ts`) reuse the SAME move rather than copy it. */
+export class PositiveVectorSlide implements Operator {
   readonly constraints = { preserves: [] };
   readonly effectClass: EffectClass[] = ['param'];
   readonly kind = 'mh' as const;

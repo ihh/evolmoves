@@ -1,0 +1,708 @@
+/**
+ * P2 BDMM — multi-type / structured birth-death (birth-death-migration) tree prior.
+ *
+ * The CORE of the multi-type reconstructed birth-death process (Stadler & Bonhoeffer 2013;
+ * Kühnert, Stadler, Vaughan, Drummond 2016): a Mode-2 `LogTargetTerm` over the timed tree in
+ * which each lineage carries a discrete TYPE i ∈ [0,K).  Each type has a birth rate λ_i (a
+ * SAME-TYPE birth — a parent of type i begets two children of type i), a death rate μ_i, a
+ * serial sampling rate ψ_i, present-day sampling ρ_i, and FORWARD-in-time migration rates m_ij
+ * (type i → type j).  It is the forward-time multi-type sibling of the MASCOT structured
+ * coalescent (`ts/phylogeo/mascot.ts`) and the multi-type generalisation of the birth-death
+ * skyline (`ts/timetree/bdsky.ts`) — at K=1 (single type, empty migration) it reduces EXACTLY
+ * to `bdskyLogDensity` (a bit-checked, load-bearing reduction).
+ *
+ * The likelihood is assembled by two backward-in-time (age τ from the most-recent tip) ODE
+ * systems, per type:
+ *
+ *  (1) E_i(τ) — the probability a lineage of type i and age τ leaves NO sampled descendant
+ *      (`E_i(0) = 1 − ρ_i`).  The CORRECTED-sign extinction system (the shipped `fbdE`
+ *      convention, `\secref{fbd}`, verified to be the exact negative of the naive form):
+ *
+ *        dE_i/dτ = −(λ_i + μ_i + ψ_i + Σ_{j≠i} m_ij)·E_i + λ_i·E_i² + μ_i + Σ_{j≠i} m_ij·E_j.
+ *
+ *  (2) g_i(age) — the (unnormalised) propagator density along an EXTANT branch, carried as a
+ *      K-vector (one entry per possible current type).  The +logQ-direction flow with the
+ *      linear migration cross-term:
+ *
+ *        dg_i/d(age) = g_i·(2·λ_i·E_i(age) − (λ_i + μ_i + ψ_i + Σ_{j≠i} m_ij))  −  Σ_{j≠i} m_ij·g_j.
+ *
+ *      Tip entry (leaf of OBSERVED type t sampled at age y): g_i(y) = ψ_i·[i==t] (one-hot;
+ *      v1 requires OBSERVED leaf types, via `leafDemes`, which throws on a missing annotation).
+ *      Coalescence/branching at an internal node with children a,b: g_par,i = λ_i·ĝ_a,i·ĝ_b,i
+ *      (same-type birth).  Root readout: log P = logSumExp_i (log π_i + log g_root,i), with the
+ *      v1 origin type-prior π_i = UNIFORM (1/K) — a SAMPLED origin-frequency vector is a named
+ *      later increment.  Conditioning on ≥1 sampled lineage subtracts log(1 − Σ_i π_i·E_i(τ_orig)).
+ *
+ * MIGRATION CONVENTION (adversarial-critical, differs from MASCOT).  `bdmm.migration` stores
+ * FORWARD rates m_ij (the Kühnert epidemiological convention).  The K×K matrix is built with
+ * the SAME `migrationGenerator` packer that MASCOT uses (K(K−1) off-diagonals, rows summing to
+ * 0), but applied WITHOUT transpose in both the E and g couplings: E_i / g_i couple to the
+ * type-j quantities via m_ij DIRECTLY.  MASCOT transposes G for its backward-p propagation;
+ * BDMM must NOT (its coupling is already written in the forward direction).  A symmetric
+ * migration fixture cannot detect a transpose error, so the reduction and DB fixtures use
+ * ASYMMETRIC migration (m_01 ≠ m_10).
+ *
+ * LOG-RESCALING (mandatory).  g is an UNNORMALISED density vector that underflows on long
+ * branches; there is no shipped rescaling to copy (MASCOT normalises p by dividing the merge by
+ * λ — which BDMM must NOT do, that would change the density).  After each branch-flow
+ * integration AND each merge we factor out m = max_i |ĝ_i|, set ĝ_i /= m, and accumulate
+ * logD += log(m); both children's offsets are carried into logD at each merge.  We do NOT
+ * normalise g to sum 1 and do NOT divide the merge by λ.
+ *
+ * v1 SCOPE: constant-in-time per type (NO time-skyline); density only (NO reconstruction of
+ * ancestral node types — the `node-label` output needs an outside pass + a renderer that does
+ * not exist yet, a named deferred increment).  Ownership: reads `tree.nodeTimes`; OWNS
+ * `bdmm.Re` (length K), `bdmm.delta`, `bdmm.s`, `bdmm.migration` (length K(K−1)).
+ */
+import { Tree, Node, degree, GetTreeNodes, Children } from '../tree';
+import { History } from '../history';
+import { ChainState, StateSlot, LogTargetTerm, Operator, OperatorAdaptArgs, EffectClass } from '../priors';
+import { nodeTimesFromState } from '../tree-state';
+import { rootAgeLogPrior } from './yule';
+import { lambdaMuPsiFromReDeltaS } from './bdsky';
+import { migrationGenerator, leafDemes, PositiveVectorSlide } from '../phylogeo/mascot';
+import { logSumExp, Real, RandomNumberGenerator } from '../mathutil';
+
+const RE_SLOT = 'bdmm.Re';               // per-type R_e (RealArray length K)
+const DELTA_SLOT = 'bdmm.delta';         // shared becoming-uninfectious rate δ (RealArray length 1)
+const S_SLOT = 'bdmm.s';                 // shared sampling proportion s ∈ (0,1) (RealArray length 1)
+const MIG_SLOT = 'bdmm.migration';       // forward off-diagonal migration rates m_ij (RealArray length K(K−1))
+
+/** A tip at an age below this is EXTANT (present-day, ρ-sampled) when ρ>0; when ρ=0 all
+ *  tips (incl. age 0) are serial ψ-samples. */
+const EXTANT_AGE_TOL = 1e-9;
+
+// ---------------------------------------------------------------------------
+// (1) The per-type extinction (E) system, integrated backward with RK4
+// ---------------------------------------------------------------------------
+
+/** The RK4 E-grid: `E[k]` is the K-vector `E_i(τ_k)` at grid ages `age[k]`, τ_0 = 0. */
+export interface BdmmEGrid {
+    tau: number[];         // grid ages (ascending, tau[0]=0, tau[last]=maxAge)
+    E: number[][];         // E[k][i] = E_i(tau[k])
+    h: number;             // uniform substep width
+}
+
+/** The E-system right-hand side `dE_i/dτ` (the CORRECTED sign — matches `fbdE`):
+ *    dE_i/dτ = −(λ_i+μ_i+ψ_i+ρout_i)·E_i + λ_i·E_i² + μ_i + Σ_{j≠i} m_ij·E_j,
+ *  where ρout_i = Σ_{j≠i} m_ij (the forward total migration OUT of type i, i.e. −G[i][i]). */
+function eRHS(E: number[], out: number[], K: number, lambda: number[], mu: number[], psi: number[], migOut: number[], G: number[][]): void {
+    for (let i = 0; i < K; i++) {
+        let migIn = 0;                                   // Σ_{j≠i} m_ij E_j  (FORWARD m_ij = G[i][j], NO transpose)
+        for (let j = 0; j < K; j++) if (j !== i) migIn += G[i][j] * E[j];
+        out[i] = -(lambda[i] + mu[i] + psi[i] + migOut[i]) * E[i] + lambda[i] * E[i] * E[i] + mu[i] + migIn;
+    }
+}
+
+/**
+ * Integrate the per-type extinction system BACKWARD in age from τ=0 (`E_i(0)=1−ρ_i`) to
+ * `maxAge` with classic RK4 on a uniform grid, storing the full grid.  Returns null on any
+ * `E_i ∉ [0,1]` or non-finite value (→ −∞ density).
+ *
+ * Pure function — recomputed every `logProb`, NEVER memoised (a stale E-grid would break
+ * detailed balance under the parameter / time moves).
+ *
+ * @param nEvents number of tree events (samplings + coalescences); the default substep count is
+ *   `M = max(400, 250·nEvents)` — chosen (with the O(h⁴) cubic E-interpolation of `eAt`) so the
+ *   K=1 reconstructed density matches the closed-form `bdskyLogDensity` to < 1e-8 on the
+ *   reduction fixture (the load-bearing gate).
+ * @param subSteps optional explicit RK4 substep count (overrides the `nEvents`-derived default).
+ *   A COARSER grid trades reduction-gate precision for speed; a DB test that uses the SAME
+ *   `subSteps` for both the sampler and the importance-sampling reference stays DB-exact (both
+ *   share the identical density code), so the DB gate can run a cheap grid without bias.
+ */
+export function bdmmEsystem(
+    K: number, lambda: number[], mu: number[], psi: number[], migOffdiag: number[], rho: number[],
+    maxAge: number, nEvents: number, subSteps?: number,
+): BdmmEGrid | null {
+    if (!(maxAge > 0) || !Number.isFinite(maxAge)) return null;
+    const G = migrationGenerator(migOffdiag, K);
+    const migOut = new Array<number>(K);
+    for (let i = 0; i < K; i++) migOut[i] = -G[i][i];    // Σ_{j≠i} m_ij (forward out-rate of type i)
+    const M = subSteps ?? Math.max(400, 250 * Math.max(1, nEvents));
+    const h = maxAge / M;
+    const tau = new Array<number>(M + 1);
+    const E = new Array<number[]>(M + 1);
+    let cur = new Array<number>(K);
+    for (let i = 0; i < K; i++) {
+        const r = rho[i];
+        if (!(r >= 0) || !(r <= 1) || !Number.isFinite(r)) return null;
+        cur[i] = 1 - r;
+    }
+    tau[0] = 0; E[0] = cur.slice();
+    const k1 = new Array<number>(K), k2 = new Array<number>(K), k3 = new Array<number>(K), k4 = new Array<number>(K);
+    const tmp = new Array<number>(K);
+    for (let k = 0; k < M; k++) {
+        eRHS(cur, k1, K, lambda, mu, psi, migOut, G);
+        for (let i = 0; i < K; i++) tmp[i] = cur[i] + (h / 2) * k1[i];
+        eRHS(tmp, k2, K, lambda, mu, psi, migOut, G);
+        for (let i = 0; i < K; i++) tmp[i] = cur[i] + (h / 2) * k2[i];
+        eRHS(tmp, k3, K, lambda, mu, psi, migOut, G);
+        for (let i = 0; i < K; i++) tmp[i] = cur[i] + h * k3[i];
+        eRHS(tmp, k4, K, lambda, mu, psi, migOut, G);
+        const next = new Array<number>(K);
+        for (let i = 0; i < K; i++) {
+            const v = cur[i] + (h / 6) * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]);
+            if (!(v >= 0) || !(v <= 1) || !Number.isFinite(v)) return null;   // E must stay a probability
+            next[i] = v;
+        }
+        cur = next;
+        tau[k + 1] = (k + 1) * h;
+        E[k + 1] = cur.slice();
+    }
+    return { tau, E, h };
+}
+
+/** `E_i(age)` for every type, CUBIC (Catmull–Rom) interpolated on the E-grid (O(h⁴), so the
+ *  interpolation error does not dominate the RK4 solve — needed for the 1e-8 reduction gate).
+ *  `age` may be 0..maxAge. */
+function eAt(grid: BdmmEGrid, age: number): number[] {
+    const K = grid.E[0].length;
+    if (age <= 0) return grid.E[0].slice();
+    const M = grid.E.length - 1;
+    const x = age / grid.h;
+    let kk = Math.floor(x);
+    if (kk >= M) return grid.E[M].slice();
+    if (kk < 0) kk = 0;
+    const t = x - kk;
+    const p0 = grid.E[Math.max(0, kk - 1)], p1 = grid.E[kk], p2 = grid.E[Math.min(M, kk + 1)], p3 = grid.E[Math.min(M, kk + 2)];
+    const out = new Array<number>(K);
+    for (let i = 0; i < K; i++) {
+        out[i] = 0.5 * ((2 * p1[i]) + (-p0[i] + p2[i]) * t
+            + (2 * p0[i] - 5 * p1[i] + 4 * p2[i] - p3[i]) * t * t
+            + (-p0[i] + 3 * p1[i] - 3 * p2[i] + p3[i]) * t * t * t);
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// (2) The g-propagator flow along one branch (RK4, forward-in-age, with log-rescale)
+// ---------------------------------------------------------------------------
+
+/**
+ * The g-system right-hand side `dg_i/d(age)` (+logQ direction, forward migration, NO transpose):
+ *
+ *   dg_i/da = g_i·(2·λ_i·E_i(age) − (λ_i+μ_i+ψ_i+Σ_{j≠i} m_ij))  +  Σ_{j≠i} m_ij·g_j.
+ *
+ * The diagonal carries the migration OUTFLOW `−Σ_{j≠i} m_ij` (a lineage of type i that migrates
+ * leaves type i); the off-diagonal cross-term is the matched INFLOW `+Σ_{j≠i} m_ij·g_j` (a
+ * type-i lineage, looking back in age, may have been type j and migrated i←j via the FORWARD
+ * rate m_ij).  Together they are the generator action `Σ_j G_ij g_j` (G_ii = −Σ_{j≠i} m_ij), so
+ * the cross-term MUST be `+m_ij g_j`.
+ *
+ * NB — SPEC-DEVIATION (flagged): the P2 design note wrote the cross-term as `−Σ m_ij g_j`, but a
+ * minus makes g go NEGATIVE (traced: a type-0 leaf flowed back in age gets g_1 < 0), and g_i is a
+ * CONDITIONAL LIKELIHOOD (density of the subtree given the lineage is type i at age a) which is
+ * provably non-negative.  The standard Kühnert–Stadler MTBD backward g-equation uses `+Σ m_ij g_j`
+ * (the generator-inflow matched to the diagonal outflow); the K=1 reduction is sign-agnostic
+ * (no migration), so only physical correctness / the migration-sensitivity + MASCOT-limit gates
+ * decide — all of which require the PLUS.  The FORWARD-rate / no-transpose convention is UNCHANGED
+ * (m_ij = G[i][j], not G[j][i]); only the double-counted sign is corrected.
+ */
+function gRHS(g: number[], out: number[], Eage: number[], K: number, lambda: number[], mu: number[], psi: number[], migOut: number[], G: number[][]): void {
+    for (let i = 0; i < K; i++) {
+        let migIn = 0;                                   // Σ_{j≠i} m_ij g_j  (FORWARD m_ij = G[i][j], NO transpose)
+        for (let j = 0; j < K; j++) if (j !== i) migIn += G[i][j] * g[j];
+        const diag = 2 * lambda[i] * Eage[i] - (lambda[i] + mu[i] + psi[i] + migOut[i]);
+        out[i] = g[i] * diag + migIn;
+    }
+}
+
+/**
+ * Flow the g-vector from `ageLo` to `ageHi` (ageHi > ageLo) with RK4 on a uniform grid, using
+ * the E-grid for E(age) at each RK4 stage.  Returns the flowed g-vector; log-rescaling of the
+ * result is done by the caller (which folds the offset into logD).  Sub-step count matches the
+ * E-grid resolution over the interval (never coarser than the E-grid).
+ */
+function flowBranch(
+    g: number[], ageLo: number, ageHi: number, grid: BdmmEGrid,
+    K: number, lambda: number[], mu: number[], psi: number[], migOut: number[], G: number[][],
+): number[] | null {
+    const w = ageHi - ageLo;
+    if (w <= 0) return g.slice();
+    const steps = Math.max(1, Math.ceil(w / grid.h));
+    const h = w / steps;
+    let cur = g.slice();
+    const k1 = new Array<number>(K), k2 = new Array<number>(K), k3 = new Array<number>(K), k4 = new Array<number>(K);
+    const tmp = new Array<number>(K);
+    for (let s = 0; s < steps; s++) {
+        const a0 = ageLo + s * h;
+        const E0 = eAt(grid, a0);
+        const Ehalf = eAt(grid, a0 + h / 2);
+        const E1 = eAt(grid, a0 + h);
+        gRHS(cur, k1, E0, K, lambda, mu, psi, migOut, G);
+        for (let i = 0; i < K; i++) tmp[i] = cur[i] + (h / 2) * k1[i];
+        gRHS(tmp, k2, Ehalf, K, lambda, mu, psi, migOut, G);
+        for (let i = 0; i < K; i++) tmp[i] = cur[i] + (h / 2) * k2[i];
+        gRHS(tmp, k3, Ehalf, K, lambda, mu, psi, migOut, G);
+        for (let i = 0; i < K; i++) tmp[i] = cur[i] + h * k3[i];
+        gRHS(tmp, k4, E1, K, lambda, mu, psi, migOut, G);
+        const next = new Array<number>(K);
+        for (let i = 0; i < K; i++) {
+            const v = cur[i] + (h / 6) * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]);
+            if (!Number.isFinite(v)) return null;
+            next[i] = v;
+        }
+        cur = next;
+    }
+    return cur;
+}
+
+/** Factor out `m = max_i |g_i|` from `g` in place; returns `log(m)` (0 if m ≤ 0 — a dead
+ *  branch, left unscaled).  The mandatory log-rescale that keeps g from underflowing. */
+function rescale(g: number[]): number {
+    let m = 0;
+    for (const x of g) { const a = Math.abs(x); if (a > m) m = a; }
+    if (!(m > 0) || !Number.isFinite(m)) return 0;
+    for (let i = 0; i < g.length; i++) g[i] /= m;
+    return Math.log(m);
+}
+
+// ---------------------------------------------------------------------------
+// The assembled multi-type density
+// ---------------------------------------------------------------------------
+
+interface BdmmEvent { node: Node; age: number; sample: boolean; }
+
+/**
+ * The origin-conditioned BDMM reconstructed-tree log-density (density only; WITHOUT the
+ * parameter / root-age hyperpriors).  At K=1 (empty migration) bit-reduces to `bdskyLogDensity`.
+ *
+ * @param typeOf   maps each LEAF node to its observed type index [0,K) (v1: required for every
+ *   leaf; from `leafDemes`, which throws on a missing annotation).
+ * @param rho      per-type present-day sampling fractions (length K; default all 0 — serial).
+ * @param conditionOnSampling  subtract log(1 − Σ_i π_i E_i(τ_origin)); default true.
+ * @param originPrior  the origin type-prior π (length K); v1 default uniform 1/K.
+ * @param subSteps  optional RK4 substep count for the E-grid (and, via `grid.h`, the g-flow);
+ *   a coarser grid is cheaper (used by the DB test for BOTH sampler and IS reference — DB-exact
+ *   since they share the density code).  Default = `bdmmEsystem`'s `nEvents`-derived resolution.
+ */
+export function bdmmLogDensity(
+    tree: Tree, nodeTimes: Map<Node, Real>, typeOf: Map<Node, number>,
+    K: number, lambda: number[], mu: number[], psi: number[], migOffdiag: number[], rho: number[],
+    conditionOnSampling: boolean, originPrior?: number[], subSteps?: number,
+): Real {
+    if (K < 1) return -Infinity;
+    for (let i = 0; i < K; i++) {
+        if (!(lambda[i] > 0) || !Number.isFinite(lambda[i])) return -Infinity;
+        if (!(mu[i] >= 0) || !Number.isFinite(mu[i])) return -Infinity;
+        if (!(psi[i] >= 0) || !Number.isFinite(psi[i])) return -Infinity;
+    }
+    for (const m of migOffdiag) if (!(m >= 0) || !Number.isFinite(m)) return -Infinity;
+
+    // --- Build the event timeline (samplings + coalescences), find root + origin age -------
+    const events: BdmmEvent[] = [];
+    let root: Node | undefined; let rootAge = -Infinity;
+    let nLeaf = 0, nInternal = 0;
+    for (const n of GetTreeNodes(tree)) {
+        const t = nodeTimes.get(n);
+        if (t === undefined) throw new Error(`bdmm: missing age for node ${n}`);
+        if (degree(n, tree) <= 1) {
+            nLeaf += 1;
+            const ty = typeOf.get(n);
+            if (ty === undefined || ty < 0 || ty >= K) throw new Error(`bdmm: leaf ${n} has no valid type (got ${ty}, K=${K})`);
+            events.push({ node: n, age: t, sample: true });
+        } else {
+            nInternal += 1;
+            events.push({ node: n, age: t, sample: false });
+            if (t > rootAge) { rootAge = t; root = n; }
+        }
+    }
+    if (root === undefined) return -Infinity;                    // need ≥1 coalescence
+    if (nInternal !== nLeaf - 1) return -Infinity;               // binary reconstructed tree
+    if (!(rootAge > 0) || !Number.isFinite(rootAge)) return -Infinity;
+
+    // --- Integrate the E-system once over [0, rootAge] -------------------------------------
+    const grid = bdmmEsystem(K, lambda, mu, psi, migOffdiag, rho, rootAge, events.length, subSteps);
+    if (grid === null) return -Infinity;
+    const G = migrationGenerator(migOffdiag, K);
+    const migOut = new Array<number>(K);
+    for (let i = 0; i < K; i++) migOut[i] = -G[i][i];
+
+    // --- Sort events young→old; at ties a sampling precedes a coalescence ------------------
+    events.sort((a, b) => (a.age - b.age) || (a.sample === b.sample ? 0 : a.sample ? -1 : 1));
+
+    // --- Walk the timeline carrying a g-vector per extant lineage, log-rescaling as we go ---
+    const g = new Map<Node, number[]>();          // node → g-vector at its CURRENT (last-processed) age
+    const gAge = new Map<Node, number>();          // the age at which g.get(node) is valid
+    const extant = new Set<Node>();
+    let logD = 0;
+
+    for (const ev of events) {
+        if (ev.sample) {                            // leaf enters as a one-hot ψ_i at its sampling age
+            const ty = typeOf.get(ev.node)!;
+            const v = new Array<number>(K).fill(0);
+            v[ty] = psi[ty];
+            g.set(ev.node, v); gAge.set(ev.node, ev.age); extant.add(ev.node);
+        } else {                                    // coalescence: flow both children up to this age, then merge
+            const kids = Children(ev.node, tree, root);
+            if (kids.length !== 2) throw new Error(`bdmm: internal node ${ev.node} has ${kids.length} children (need a binary node)`);
+            const [c1, c2] = kids;
+            const flowed: number[][] = [];
+            for (const c of [c1, c2]) {
+                const gc = g.get(c);
+                const ac = gAge.get(c);
+                if (gc === undefined || ac === undefined) throw new Error(`bdmm: child ${c} of node ${ev.node} not yet extant`);
+                const fl = flowBranch(gc, ac, ev.age, grid, K, lambda, mu, psi, migOut, G);
+                if (fl === null) return -Infinity;
+                logD += rescale(fl);                // carry each child's rescale offset into logD
+                flowed.push(fl);
+                extant.delete(c);
+            }
+            const merged = new Array<number>(K);
+            for (let i = 0; i < K; i++) merged[i] = lambda[i] * flowed[0][i] * flowed[1][i];   // same-type birth
+            logD += rescale(merged);                // rescale after the merge too
+            g.set(ev.node, merged); gAge.set(ev.node, ev.age); extant.add(ev.node);
+        }
+    }
+
+    // --- Origin: flow the root lineage from rootAge to the origin (= rootAge here) -----------
+    // v1 uses origin = root age (the oldest internal node); the root lineage's g is already at
+    // rootAge, so no extra flow is needed — the density is read straight off the root vector.
+    if (extant.size !== 1) return -Infinity;
+    const rootG = g.get(root)!;
+    const pi = originPrior ?? new Array<number>(K).fill(1 / K);
+    if (pi.length !== K) return -Infinity;
+
+    // log P = logSumExp_i (log π_i + log g_root,i) + logD (the accumulated rescale offsets).
+    const terms: number[] = [];
+    for (let i = 0; i < K; i++) {
+        if (!(pi[i] >= 0) || !Number.isFinite(pi[i])) return -Infinity;
+        if (rootG[i] > 0 && pi[i] > 0) terms.push(Math.log(pi[i]) + Math.log(rootG[i]));
+    }
+    if (terms.length === 0) return -Infinity;
+    let lp = logD + logSumExp(terms);
+
+    // --- Condition on sampling ≥1 lineage: subtract log(1 − Σ_i π_i E_i(τ_origin)) ----------
+    if (conditionOnSampling) {
+        const Eorigin = eAt(grid, rootAge);
+        let sumPiE = 0;
+        for (let i = 0; i < K; i++) sumPiE += pi[i] * Eorigin[i];
+        const oneMinus = 1 - sumPiE;
+        if (!(oneMinus > 0) || !Number.isFinite(oneMinus)) return -Infinity;
+        lp -= Math.log(oneMinus);
+    }
+    if (!Number.isFinite(lp)) return -Infinity;
+    return lp;
+}
+
+// ---------------------------------------------------------------------------
+// Tree stats (rootAge + extant/serial split) — reuses the BDSKY convention
+// ---------------------------------------------------------------------------
+
+/** Number of tree events (samplings + coalescences) and the root age, for the E-grid
+ *  resolution.  Tips are degree ≤ 1; the root is the oldest internal node. */
+function bdmmEventCount(tree: Tree, nodeTimes: Map<Node, Real>): { nEvents: number; rootAge: Real } {
+    let nEvents = 0, rootAge = 0;
+    for (const n of GetTreeNodes(tree)) {
+        nEvents += 1;
+        const t = nodeTimes.get(n);
+        if (t === undefined) throw new Error(`bdmm: missing age for node ${n}`);
+        if (degree(n, tree) > 1 && t > rootAge) rootAge = t;
+    }
+    return { nEvents, rootAge };
+}
+
+// ---------------------------------------------------------------------------
+// Parameter Metropolis slides (Re-vector, δ, s) — cloned from BDSKY's slide shapes
+// ---------------------------------------------------------------------------
+
+function readArray(state: ChainState, slot: string): Real[] | undefined {
+    const s = state.extra.get(slot);
+    return s ? (s.value as Real[]) : undefined;
+}
+
+/** Standard normal from two uniforms (Box–Muller). */
+function stdNormal(rng: RandomNumberGenerator): Real {
+    const u1 = Math.max(rng(), 1e-300), u2 = rng();
+    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+}
+
+/** Per-type multiplicative (log-space) RW MH on `R_e`: picks a uniform-random type each
+ *  proposal and slides that element.  Returns the multiplicative Hastings ratio.  (Clone of
+ *  `bdsky.ReSlideOperator` pointed at `bdmm.Re`.) */
+class ReSlideOperator implements Operator {
+    readonly name = 'bdmm.ReSlide';
+    readonly constraints = { preserves: [] };
+    readonly effectClass: EffectClass[] = ['param'];
+    readonly weight: Real;
+    readonly kind = 'mh' as const;
+    private logSigma: Real;
+    private readonly targetRate = 0.44;
+    constructor(private readonly K: number, private readonly initial: Real, weight: Real, initialSigma: Real) {
+        this.weight = weight; this.logSigma = Math.log(initialSigma);
+    }
+    propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
+        const arr = readArray(state, RE_SLOT) ?? new Array<Real>(this.K).fill(this.initial);
+        const i = Math.min(arr.length - 1, Math.floor(rng() * arr.length));
+        const re = arr[i];
+        const reNew = re * Math.exp(Math.exp(this.logSigma) * stdNormal(rng));
+        const next = arr.slice(); next[i] = reNew;
+        const patched = new Map(state.extra);
+        patched.set(RE_SLOT, { kind: 'RealArray', value: next });
+        return { proposed: { history: state.history, extra: patched }, logHR: Math.log(reNew) - Math.log(re) };
+    }
+    adapt(args: OperatorAdaptArgs): void {
+        if (!args.isBurnIn) return;
+        this.logSigma += (1 / Math.sqrt(args.iter + 1)) * (args.acceptanceRate - this.targetRate);
+    }
+}
+
+/** Multiplicative log-space RW MH on the shared becoming-uninfectious rate `δ` (>0). */
+class DeltaSlideOperator implements Operator {
+    readonly name = 'bdmm.deltaSlide';
+    readonly constraints = { preserves: [] };
+    readonly effectClass: EffectClass[] = ['param'];
+    readonly weight: Real;
+    readonly kind = 'mh' as const;
+    private logSigma: Real;
+    private readonly targetRate = 0.44;
+    constructor(private readonly initial: Real, weight: Real, initialSigma: Real) {
+        this.weight = weight; this.logSigma = Math.log(initialSigma);
+    }
+    propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
+        const arr = readArray(state, DELTA_SLOT) ?? [this.initial];
+        const d = arr[0];
+        const dNew = d * Math.exp(Math.exp(this.logSigma) * stdNormal(rng));
+        const patched = new Map(state.extra);
+        patched.set(DELTA_SLOT, { kind: 'RealArray', value: [dNew] });
+        return { proposed: { history: state.history, extra: patched }, logHR: Math.log(dNew) - Math.log(d) };
+    }
+    adapt(args: OperatorAdaptArgs): void {
+        if (!args.isBurnIn) return;
+        this.logSigma += (1 / Math.sqrt(args.iter + 1)) * (args.acceptanceRate - this.targetRate);
+    }
+}
+
+/** Logit-space RW MH on the shared sampling proportion `s ∈ (0,1)`. */
+class SamplingProportionSlideOperator implements Operator {
+    readonly name = 'bdmm.sSlide';
+    readonly constraints = { preserves: [] };
+    readonly effectClass: EffectClass[] = ['param'];
+    readonly weight: Real;
+    readonly kind = 'mh' as const;
+    private logSigma: Real;
+    private readonly targetRate = 0.44;
+    constructor(private readonly initial: Real, weight: Real, initialSigma: Real) {
+        this.weight = weight; this.logSigma = Math.log(initialSigma);
+    }
+    propose(state: ChainState, rng: RandomNumberGenerator): { proposed: ChainState; logHR: Real } {
+        const arr = readArray(state, S_SLOT) ?? [this.initial];
+        const s = arr[0];
+        if (!(s > 0) || !(s < 1)) return { proposed: { history: state.history, extra: state.extra }, logHR: -Infinity };
+        const y = Math.log(s / (1 - s));
+        const yNew = y + Math.exp(this.logSigma) * stdNormal(rng);
+        const sNew = 1 / (1 + Math.exp(-yNew));
+        const patched = new Map(state.extra);
+        patched.set(S_SLOT, { kind: 'RealArray', value: [sNew] });
+        const logHR = Math.log(sNew * (1 - sNew)) - Math.log(s * (1 - s));
+        return { proposed: { history: state.history, extra: patched }, logHR };
+    }
+    adapt(args: OperatorAdaptArgs): void {
+        if (!args.isBurnIn) return;
+        this.logSigma += (1 / Math.sqrt(args.iter + 1)) * (args.acceptanceRate - this.targetRate);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Priors
+// ---------------------------------------------------------------------------
+
+/** LogNormal(logMean, logSd) log-density at x>0. */
+function logNormalLogPdf(x: Real, logMean: Real, logSd: Real): Real {
+    if (!(x > 0)) return -Infinity;
+    const lx = Math.log(x);
+    return -Math.log(x) - Math.log(logSd) - 0.5 * Math.log(2 * Math.PI) - ((lx - logMean) * (lx - logMean)) / (2 * logSd * logSd);
+}
+
+/** log prior on the migration rates: `m_ij ~ Exp(migPriorRate)` iid. */
+function migLogPrior(migOffdiag: number[], migPriorRate: number): Real {
+    let lp = 0;
+    for (const m of migOffdiag) { if (m < 0 || !Number.isFinite(m)) return -Infinity; lp += Math.log(migPriorRate) - migPriorRate * m; }
+    return lp;
+}
+
+// ---------------------------------------------------------------------------
+// The terms
+// ---------------------------------------------------------------------------
+
+export interface BdmmOpts {
+    /** The K type labels, in the order Re / migration index them.  Leaf types come from the
+     *  leaf annotation `annotationKind` mapped through these labels. */
+    types: string[];
+    /** Leaf-annotation kind holding the type (default `'phylogeography.deme'`). */
+    annotationKind?: string;
+    /** Per-type present-day sampling fraction ρ_i ∈ [0,1] (default 0 each — serial). */
+    samplingFraction?: number[];
+    /** Condition on sampling ≥1 lineage (default true). */
+    conditionOnSampling?: boolean;
+    /** LogNormal prior on each per-type `R_e`: log-mean (default 0 ⇒ median 1). */
+    rePriorLogMean?: Real;
+    /** LogNormal prior on each per-type `R_e`: log-sd (default 1). */
+    rePriorLogSd?: Real;
+    /** Rate of the Exponential prior on δ (default 1). */
+    deltaPriorRate?: Real;
+    /** Rate of the Exponential prior on each migration rate (default 1). */
+    migPriorRate?: Real;
+    /** Rate of the Exponential prior on the root age (default 1). */
+    rootAgePriorRate?: Real;
+    /** Initial `R_e` for all types (default 1). */
+    initialRe?: Real;
+    /** Initial δ (default 1). */
+    initialDelta?: Real;
+    /** Initial s (default 0.5). */
+    initialS?: Real;
+    /** Move weights (default 1 each). */
+    reWeight?: Real; deltaWeight?: Real; sWeight?: Real; migWeight?: Real;
+    /** Initial RW step σ for the scalar slides (default 0.3; adapted during burn-in). */
+    initialSigma?: Real;
+    /** Migration-slide step σ (default 0.4). */
+    migSigma?: Real;
+    /** RK4 substep override for the E-grid / g-flow (default = the `nEvents`-derived resolution;
+     *  a coarser value speeds a DB test that uses the SAME override for its IS reference). */
+    subSteps?: number;
+}
+
+/** Read the per-leaf type index (reuses MASCOT's `leafDemes`; throws on a missing annotation). */
+function readTypes(history: History, kind: string, types: string[]): Map<Node, number> {
+    return leafDemes(history, kind, types);
+}
+
+/** BDMM with KNOWN (fixed) per-type `R_e`, shared `δ`, `s`, and off-diagonal migration — the
+ *  clean fixed-parameter target for the reduction / DB tests (mirrors `bdskyTermFixed`). */
+export function bdmmTermFixed(
+    types: string[], Re: number[], delta: Real, s: Real, migOffdiag: number[],
+    opts: { annotationKind?: string; samplingFraction?: number[]; conditionOnSampling?: boolean; rootAgePriorRate?: Real; originPrior?: number[]; subSteps?: number } = {},
+): LogTargetTerm {
+    const K = types.length;
+    const kind = opts.annotationKind ?? 'phylogeography.deme';
+    const rho = opts.samplingFraction ?? new Array<number>(K).fill(0);
+    const cond = opts.conditionOnSampling ?? true;
+    const rootRate = opts.rootAgePriorRate ?? 1;
+    return {
+        name: 'bdmmFixed',
+        stateSchema: [],
+        requiredConstraints: {},
+        providesTimeCalibration: true,
+        logProb: (state: ChainState): Real => {
+            const nodeTimes = nodeTimesFromState(state.extra);
+            if (nodeTimes === undefined) throw new Error('bdmmFixed requires Mode 2 (tree.nodeTimes)');
+            const typeOf = readTypes(state.history, kind, types);
+            const lambda: number[] = [], mu: number[] = [], psi: number[] = [];
+            for (let i = 0; i < K; i++) {
+                const q = lambdaMuPsiFromReDeltaS(Re[i], delta, s);
+                lambda.push(q.lambda); mu.push(q.mu); psi.push(q.psi);
+            }
+            const { rootAge } = bdmmEventCount(state.history.tree, nodeTimes);
+            return bdmmLogDensity(state.history.tree, nodeTimes, typeOf, K, lambda, mu, psi, migOffdiag, rho, cond, opts.originPrior, opts.subSteps)
+                + rootAgeLogPrior(rootAge, rootRate);
+        },
+        operators: [],
+        sampleInitial: (): Map<string, StateSlot> => new Map<string, StateSlot>(),
+    };
+}
+
+/** The multi-type birth-death-migration tree-prior term (P2 BDMM). */
+export function bdmmTerm(opts: BdmmOpts): LogTargetTerm {
+    const types = opts.types;
+    const K = types.length;
+    if (!(K >= 1)) throw new Error(`bdmmTerm: need >= 1 type, got ${K}`);
+    const kind = opts.annotationKind ?? 'phylogeography.deme';
+    const nOff = K * (K - 1);
+    const rho = opts.samplingFraction ?? new Array<number>(K).fill(0);
+    if (rho.length !== K) throw new Error(`bdmmTerm: samplingFraction must have length K=${K}, got ${rho.length}`);
+    for (const r of rho) if (!(r >= 0) || !(r <= 1)) throw new Error(`bdmmTerm: each samplingFraction must be in [0,1], got ${r}`);
+    const cond = opts.conditionOnSampling ?? true;
+    const reLogMean = opts.rePriorLogMean ?? 0;
+    const reLogSd = opts.rePriorLogSd ?? 1;
+    const deltaRate = opts.deltaPriorRate ?? 1;
+    const migRate = opts.migPriorRate ?? 1;
+    const rootRate = opts.rootAgePriorRate ?? 1;
+    const initialRe = opts.initialRe ?? 1;
+    const initialDelta = opts.initialDelta ?? 1;
+    const initialS = opts.initialS ?? 0.5;
+    const initialSigma = opts.initialSigma ?? 0.3;
+    const migSigma = opts.migSigma ?? 0.4;
+    const subSteps = opts.subSteps;
+    if (!(reLogSd > 0)) throw new Error(`bdmmTerm: rePriorLogSd must be positive, got ${reLogSd}`);
+    if (!(deltaRate > 0) || !Number.isFinite(deltaRate)) throw new Error(`bdmmTerm: deltaPriorRate must be positive finite, got ${deltaRate}`);
+    if (!(migRate > 0) || !Number.isFinite(migRate)) throw new Error(`bdmmTerm: migPriorRate must be positive finite, got ${migRate}`);
+
+    const schema: { slotName: string; kind: 'RealArray' }[] = [
+        { slotName: RE_SLOT, kind: 'RealArray' },
+        { slotName: DELTA_SLOT, kind: 'RealArray' },
+        { slotName: S_SLOT, kind: 'RealArray' },
+    ];
+    if (nOff > 0) schema.push({ slotName: MIG_SLOT, kind: 'RealArray' });
+
+    const operators: Operator[] = [
+        new ReSlideOperator(K, initialRe, opts.reWeight ?? 1, initialSigma),
+        new DeltaSlideOperator(initialDelta, opts.deltaWeight ?? 1, initialSigma),
+        new SamplingProportionSlideOperator(initialS, opts.sWeight ?? 1, initialSigma),
+    ];
+    if (nOff > 0) operators.push(new PositiveVectorSlide('bdmm.migSlide', MIG_SLOT, migSigma, opts.migWeight ?? 1));
+
+    return {
+        name: `bdmm[${kind}]`,
+        stateSchema: schema,
+        requiredConstraints: {},
+        providesTimeCalibration: true,
+        ownsTreePrior: true,
+        logProb: (state: ChainState): Real => {
+            const reArr = readArray(state, RE_SLOT);
+            const deltaArr = readArray(state, DELTA_SLOT);
+            const sArr = readArray(state, S_SLOT);
+            if (reArr === undefined) throw new Error('bdmm: bdmm.Re slot absent');
+            if (deltaArr === undefined) throw new Error('bdmm: bdmm.delta slot absent');
+            if (sArr === undefined) throw new Error('bdmm: bdmm.s slot absent');
+            const mig = nOff > 0 ? (readArray(state, MIG_SLOT) ?? new Array<number>(nOff).fill(0)) : [];
+            if (reArr.length !== K) return -Infinity;
+            if (mig.length !== nOff) return -Infinity;
+            const delta = deltaArr[0], s = sArr[0];
+            const nodeTimes = nodeTimesFromState(state.extra);
+            if (nodeTimes === undefined) throw new Error('bdmm requires Mode 2 (tree.nodeTimes)');
+            if (!(delta > 0) || !Number.isFinite(delta)) return -Infinity;
+            if (!(s > 0) || !(s < 1)) return -Infinity;
+            const migPrior = migLogPrior(mig, migRate);
+            if (migPrior === -Infinity) return -Infinity;
+            let rePrior = 0;
+            const lambda: number[] = [], mu: number[] = [], psi: number[] = [];
+            for (let i = 0; i < K; i++) {
+                const Re = reArr[i];
+                if (!(Re > 0) || !Number.isFinite(Re)) return -Infinity;
+                rePrior += logNormalLogPdf(Re, reLogMean, reLogSd);
+                const q = lambdaMuPsiFromReDeltaS(Re, delta, s);
+                lambda.push(q.lambda); mu.push(q.mu); psi.push(q.psi);
+            }
+            const typeOf = readTypes(state.history, kind, types);
+            const { rootAge } = bdmmEventCount(state.history.tree, nodeTimes);
+            return bdmmLogDensity(state.history.tree, nodeTimes, typeOf, K, lambda, mu, psi, mig, rho, cond, undefined, subSteps)
+                + rePrior                                     // R_e ~ LogNormal (per type)
+                + (Math.log(deltaRate) - deltaRate * delta)   // δ ~ Exp(deltaRate)
+                + 0                                            // s ~ Uniform(0,1) ⇒ log density 0
+                + migPrior                                     // m_ij ~ Exp(migRate)
+                + rootAgeLogPrior(rootAge, rootRate);
+        },
+        operators,
+        sampleInitial: (rng: RandomNumberGenerator): Map<string, StateSlot> => {
+            const Re: number[] = [];
+            for (let i = 0; i < K; i++) Re.push(Math.exp(reLogMean + reLogSd * stdNormal(rng)));   // R_e ~ LogNormal
+            let u = rng(); while (u <= 0) u = rng();
+            const delta = -Math.log(u) / deltaRate;              // δ ~ Exp(deltaRate)
+            let s = rng(); while (s <= 0 || s >= 1) s = rng();    // s ~ Uniform(0,1) open
+            const m = new Map<string, StateSlot>([
+                [RE_SLOT, { kind: 'RealArray', value: Re }],
+                [DELTA_SLOT, { kind: 'RealArray', value: [delta] }],
+                [S_SLOT, { kind: 'RealArray', value: [s] }],
+            ]);
+            if (nOff > 0) {
+                const mig: number[] = [];
+                for (let i = 0; i < nOff; i++) { let um = rng(); while (um <= 0) um = rng(); mig.push(-Math.log(um) / migRate); }   // m_ij ~ Exp
+                m.set(MIG_SLOT, { kind: 'RealArray', value: mig });
+            }
+            return m;
+        },
+    };
+}
+
+export { RE_SLOT as BDMM_RE_SLOT, DELTA_SLOT as BDMM_DELTA_SLOT, S_SLOT as BDMM_S_SLOT, MIG_SLOT as BDMM_MIG_SLOT, EXTANT_AGE_TOL as BDMM_EXTANT_AGE_TOL };

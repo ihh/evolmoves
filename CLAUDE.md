@@ -399,7 +399,36 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   cross-check exp+logistic + logistic g→0 + `coalescentIntervalList` S-identity + Ne0 conjugacy vs
   neGibbs + present-anchor + sign/blowup finiteness) + `_stat_growth_coalescent_db.test.ts` (exp
   (Ne0,g) AND logistic (N0,K,g) slides+Gibbs DB-validated on contemporaneous AND dated trees vs an
-  INDEPENDENT importance-sampling reference, TV 0.007–0.025 < 0.05). **NEXT (queued):** P2 BDMM.
+  INDEPENDENT importance-sampling reference, TV 0.007–0.025 < 0.05).
+
+### F3/P2 BDMM (multi-type / structured birth-death-migration) — SHIPPED (2026-07-02, spec-first)
+- **The multi-type generalisation of BDSKY + the birth-death analog of MASCO** — lineages carry a
+  discrete TYPE (deme/host/variant) with per-type R_e + between-type FORWARD migration; structured
+  epidemics (spatial spread, host jumps, variant competition). LaTeX `\secref{bdmm}` in
+  `doc/tex/phylodynamics.tex`. `\cite{StadlerBonhoeffer2013,KuhnertEtAl2016,ScireEtAl2022,MullerEtAl2017masco,MacPhersonEtAl2022}`.
+- **The coupled E-system** (`\eqref{eq:bdmmEsystem}`): `dE_i/dτ = −(λ_i+μ_i+ψ_i+Σm_ij)E_i + λ_iE_i² +
+  μ_i + Σm_ij E_j`, E_i(0)=1−ρ_i (migration COUPLES types ⇒ no scalar closed form ⇒ RK4, like BDSIR).
+  The per-lineage g-propagator (`\eqref{eq:bdmmGsystem}`, K-vector): `dg_i/dτ = [2λ_iE_i −
+  (λ_i+μ_i+ψ_i)]g_i + Σ_{j≠i} m_ij(g_j−g_i)`. **The g-migration cross-term is +Σm_ij g_j** (the
+  agent's substantive correction to the design's −: g is a provably-non-negative conditional
+  likelihood; the K=1 reduction is sign-agnostic so it couldn't catch it — settled by non-negativity).
+  Tip one-hot `g_i(y)=ψ_i·δ_{i,type}`, merge `λ_i·g_a,i·g_b,i`, root `logSumExp_i(log π_i+log g_root,i)`
+  − survival conditioning; per-step max-rescale for underflow.
+- **FORWARD migration WITHOUT transpose** (adversarial landmine — distinct from MASCO's backward
+  rates); asymmetric-migration fixtures in both a reduction test AND the DB gate catch a transpose.
+- `ts/timetree/bdmm.ts` `bdmmTerm` (ownsTreePrior; reuses `bdskyLogDensity` reparam + `mascot`'s
+  `leafDemes`/`migrationGenerator`/`PositiveVectorSlide`(now exported); RK4 E-grid recomputed every
+  logProb, NEVER memoised). Owns `bdmm.Re`(len-K) + `bdmm.delta` + `bdmm.s` + `bdmm.migration`(len
+  K(K−1) forward off-diag). K=1 bit-reduces to BDSKY to **7.8e-9** (cubic E-interp + M=max(400,250·nEvents)).
+  CLI `--bdmm` (implies `--time-tree`; per-leaf types via `--bdmm-deme-data`, like MASCO; registry
+  auto-wires; `--bdmm-rho`/`--bdmm-re-sd`/`--bdmm-mig-prior`/`--weight-bdmm-*`). NO term-codec (Mode-2).
+- Tests `bdmm.test.ts` (E==fbdE K=1 to 1e-8, E-ODE self-consistency, K=1→BDSKY to 7.8e-9, MASCO limit
+  + type/migration sensitivity with ASYMMETRIC migration, long-branch rescale finiteness, term wiring)
+  + `_stat_bdmm_db.test.ts` ((Re-vec,δ,s,mig) slides DB-validated on a dated 2-type tree with
+  ASYMMETRIC migration vs an INDEPENDENT IS reference, 6 marginals TV<0.05, ESS 6.6%).
+- **Deferred (named):** ancestral-type reconstruction (`node-label`, needs the outside pass + a
+  renderer); a sampled origin-frequency vector (v1 uniform π=1/K); time-skyline per-type R_e(t).
+  **NEXT (queued):** P3a PhyDyn, P3b EpiInf.
 
 ### F3 Yule + crBD generative SBC — SHIPPED (2026-07-01)
 - **Both diversification priors now have a generative simulation-based-calibration test**
