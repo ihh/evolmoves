@@ -36,7 +36,9 @@ import { alphaZSliceOperator } from './cluster-moves';
 import { BoundedPairLikelihoodCache } from './pair-marginal';
 import { siteClassGibbsOperator, readSiteClass, SITE_CLASS_SLOT, DynfieldParams,
          readDynfieldParams, writeDynfieldParamSlots, latentFieldParamsOf } from './dynfield-moves';
-import { piClassGibbsOperator, RhoChainSlideOperator, RhoBetaSlideOperator, PiFieldSlideOperator,
+import { identityArchState } from './dynfield-archetype';
+import { piClassGibbsOperator, RhoChainSlideOperator, RhoBetaSlideOperator, PiArchBlockGibbsOperator,
+         rhoChainGibbsOperator, archReassignGibbsOperator, rhoArchTsbGibbsOperator,
          dynfieldFieldParamLogPrior, DynfieldFieldPriors } from './dynfield-field-moves';
 
 /** Options for {@link columnDynfieldPrior}. */
@@ -55,17 +57,33 @@ export interface ColumnDynfieldOpts {
   /** Site-class Gibbs subsample fraction (default 0.01) + weight (default 1). */
   siteClassSubsample?: Real;
   siteClassWeight?: Real;
-  /** Field-PARAMETER move weights (all default 1 — on; the field-parameter-move LaTeX amendment
-   *  landed, \secref{tkfdp-dynfield} "Sampling in the MCMC kernel").  See `dynfield-field-moves.ts`.
-   *  Set to 0 to hold a parameter fixed. */
+  /** Field-PARAMETER move weights (all default 1 — on).  See `dynfield-field-moves.ts`.  Set to 0
+   *  to hold a parameter fixed. */
   piClassWeight?: Real;       // conjugate Dirichlet-Gibbs on piClass
-  piFieldWeight?: Real;       // MH (per-row Dirichlet) on piField
-  rhoWeight?: Real;           // MH (logit RW) on the stick-breaking betas (→ rho)
-  rhoChainWeight?: Real;      // MH (log-scale RW) on rhoChain
+  /** DB-exact tempered block HR-Gibbs on the ARCHETYPE simplices π^(k) (Increment A).  The former
+   *  `piFieldWeight` name is kept as an alias (CLI compat): it drives `piArchBlockGibbs`. */
+  piArchWeight?: Real;
+  piFieldWeight?: Real;       // alias of piArchWeight (legacy CLI name)
+  rhoWeight?: Real;           // MH (logit RW) on the field stick-breaking betas (→ rho)
+  /** ρ_chain: the metropolized data-informed Gamma proposal is the DEFAULT move (`rhoChainWeight`
+   *  drives it); the blind multiplicative slide is opt-in (`rhoChainSlideWeight`, default 0). */
+  rhoChainWeight?: Real;       // metropolized Gamma proposal (the good ρ_chain move; default 1)
+  rhoChainGibbsWeight?: Real;  // explicit override of the Gamma-proposal weight (default = rhoChainWeight)
+  rhoChainSlideWeight?: Real;  // the blind log-scale RW slide (default 0; opt-in)
+  /** Archetype-DP moves (Increment A): the arch-assignment reassign sweep + ρ_arch TSB Gibbs. */
+  archReassignWeight?: Real;  // default 1
+  rhoArchWeight?: Real;       // default 1
+  /** Archetype-DP hyperparameters (used when the archetype state is synthesised at construction). */
+  numArchetypes?: Real;       // K_a default ≈ 8 (only when a fresh archetype state is built)
+  alphaArch?: Real;           // DP concentration (default 1)
+  alphaPrior?: Real;          // Dirichlet base-measure concentration on each π^(k) (default 2 = Laplace +1)
   /** Initial MH step sizes for the field-parameter moves. */
   rhoChainSigma?: Real;       // default 0.3
   rhoBetaSigma?: Real;        // default 0.3
-  piFieldKappa?: Real;        // Dirichlet-proposal concentration, default 200
+  /** Tempered block move: initial K-subset size + fixed concentration S (default 4 / 80). */
+  piArchBlockSize?: Real;
+  piArchConc?: Real;
+  piFieldKappa?: Real;        // legacy (unused; the block move replaces the Dirichlet slide)
   /** Prior hyperparameters for the field parameters (folded into `logProb`). */
   fieldPriors?: DynfieldFieldPriors;
 }
@@ -76,11 +94,18 @@ export interface ColumnDynfieldOpts {
  * alphabet size / params channel — the latent-field scorer reads its OWN field
  * params, not `base.sub`).
  */
-export function columnDynfieldPrior(base: TKF92Params, params: DynfieldParams, opts: ColumnDynfieldOpts = {}): LogTargetTerm {
+export function columnDynfieldPrior(base: TKF92Params, params0: DynfieldParams, opts: ColumnDynfieldOpts = {}): LogTargetTerm {
   const alphaZ0 = opts.alphaZ ?? 1;
   if (!(alphaZ0 > 0) || !Number.isFinite(alphaZ0)) throw new Error(`columnDynfieldPrior: alphaZ must be positive finite, got ${alphaZ0}`);
   const alphaZWeight = opts.alphaZWeight ?? 0;
   const alphaZShape = opts.alphaZPriorShape ?? 1, alphaZRate = opts.alphaZPriorRate ?? 1;
+
+  // Increment A: seed the IDENTITY archetype state (K_a = K_c·L, arch = identity) from the free
+  // `piField` when the caller did not supply one — the master-reduction seed (materialised piField
+  // is bit-identical).  The configured α_arch / α_prior go into the seed so the prior scores them.
+  const params: DynfieldParams = params0.arch
+    ? params0
+    : { ...params0, arch: identityArchState(params0.piField, opts.alphaArch ?? 1, opts.alphaPrior ?? (opts.fieldPriors?.piArchConc ?? opts.fieldPriors?.piFieldConc ?? 2)) };
 
   // The covariation LIKELIHOOD: the moment-matching latent-field model (uncapped).
   const model = makeLatentFieldModel(params);
@@ -133,7 +158,10 @@ export function columnDynfieldPrior(base: TKF92Params, params: DynfieldParams, o
       { slotName: SITE_CLASS_SLOT, kind: 'StringMap' },
       { slotName: 'cluster.alphaZ', kind: 'RealArray' },
       { slotName: 'dynfield.piClass', kind: 'RealArray' },
-      { slotName: 'dynfield.piField', kind: 'RealArray' },
+      { slotName: 'dynfield.piArch', kind: 'RealArray' },
+      { slotName: 'dynfield.archAssign', kind: 'RealArray' },
+      { slotName: 'dynfield.rhoArch', kind: 'RealArray' },
+      { slotName: 'dynfield.alphaArch', kind: 'RealArray' },
       { slotName: 'dynfield.rhoBetas', kind: 'RealArray' },
       { slotName: 'dynfield.rhoChain', kind: 'RealArray' },
       { slotName: 'dynfield.S', kind: 'RealArray' },
@@ -146,11 +174,19 @@ export function columnDynfieldPrior(base: TKF92Params, params: DynfieldParams, o
       reassignColumnsOperator(base, pairCache, model, { subsampleFraction: opts.reassignSubsample, weight: opts.reassignWeight }),
       siteClassGibbsOperator(getParams, { subsampleFraction: opts.siteClassSubsample ?? 0.01, weight: opts.siteClassWeight }),
       alphaZSliceOperator(alphaZShape, alphaZRate, opts.alphaZSliceWidth ?? 1, alphaZWeight),
-      // Field-parameter moves — ON by default (LaTeX landed); 0 to hold a parameter fixed.
+      // Field-parameter moves — ON by default; 0 to hold a parameter fixed.
       piClassGibbsOperator({ weight: opts.piClassWeight ?? 1, priors: fieldPriors }),
-      new PiFieldSlideOperator(opts.piFieldKappa ?? 200, opts.piFieldWeight ?? 1),
+      // The DB-exact tempered block HR-Gibbs on the archetype simplices (Increment A).
+      new PiArchBlockGibbsOperator(k, opts.alphaPrior ?? (fieldPriors?.piArchConc ?? fieldPriors?.piFieldConc ?? 2),
+        opts.piArchBlockSize ?? 4, opts.piArchConc ?? 80, opts.piArchWeight ?? opts.piFieldWeight ?? 1),
       new RhoBetaSlideOperator(opts.rhoBetaSigma ?? 0.3, opts.rhoWeight ?? 1),
-      new RhoChainSlideOperator(opts.rhoChainSigma ?? 0.3, opts.rhoChainWeight ?? 1),
+      // ρ_chain: the metropolized Gamma proposal (default on) + the blind slide (opt-in, default 0).
+      rhoChainGibbsOperator({ weight: opts.rhoChainGibbsWeight ?? opts.rhoChainWeight ?? 1,
+        priorShape: fieldPriors?.rhoChainShape, priorRate: fieldPriors?.rhoChainRate }),
+      new RhoChainSlideOperator(opts.rhoChainSigma ?? 0.3, opts.rhoChainSlideWeight ?? 0),
+      // Archetype-DP moves.
+      archReassignGibbsOperator({ weight: opts.archReassignWeight ?? 1 }),
+      rhoArchTsbGibbsOperator({ weight: opts.rhoArchWeight ?? 1 }),
     ],
     // Column-changing (alignment) moves: the born-only repair re-seats created columns (partition +
     // site-class) under the decoupled realign and returns the substitution-restore + repair Hastings

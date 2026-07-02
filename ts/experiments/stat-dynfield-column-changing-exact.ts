@@ -83,7 +83,8 @@ async function main() {
   // Field params FIXED (weights 0) ⇒ discrete revisitable state; partition + site-class sampled.
   const term = columnDynfieldPrior(base, dynfieldParams(), {
     alphaZ: 0.6, reassignSubsample: 1.0, reassignWeight: 1, siteClassSubsample: 1.0, siteClassWeight: 1,
-    piClassWeight: 0, piFieldWeight: 0, rhoWeight: 0, rhoChainWeight: 0, alphaZWeight: 0,
+    piClassWeight: 0, piFieldWeight: 0, piArchWeight: 0, rhoWeight: 0, rhoChainWeight: 0,
+    rhoChainGibbsWeight: 0, archReassignWeight: 0, rhoArchWeight: 0, alphaZWeight: 0,
   });
   const { terms, targetConfig } = buildTargetConfig([term], undefined);
   const scoreLogPi = async (h: History, extra: Map<string, StateSlot>): Promise<number> => {

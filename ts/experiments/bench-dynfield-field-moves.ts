@@ -8,7 +8,7 @@
  * Run: npx tsx ts/experiments/bench-dynfield-field-moves.ts
  */
 import { columnDynfieldPrior } from '../cluster/column-dynfield';
-import { DynfieldParams, readDynfieldParams, DYNFIELD_PICLASS_SLOT, DYNFIELD_RHOCHAIN_SLOT, DYNFIELD_RHOBETAS_SLOT, DYNFIELD_PIFIELD_SLOT } from '../cluster/dynfield-moves';
+import { DynfieldParams, readDynfieldParams, DYNFIELD_PICLASS_SLOT, DYNFIELD_RHOCHAIN_SLOT, DYNFIELD_RHOBETAS_SLOT, DYNFIELD_PIARCH_SLOT } from '../cluster/dynfield-moves';
 import { buildClusterContext, blockSizesFromSlot } from '../cluster/cluster-likelihood';
 import { TKF92Params } from '../tkf';
 import { DenseRateMatrix } from '../submat';
@@ -51,7 +51,7 @@ async function main() {
   const params = dynfieldParams();
   const term = columnDynfieldPrior(base, params, {
     reassignSubsample: 1, reassignWeight: 1, siteClassSubsample: 1, siteClassWeight: 1,
-    piClassWeight: 1, piFieldWeight: 1, rhoWeight: 1, rhoChainWeight: 1,
+    piClassWeight: 1, piArchWeight: 1, rhoWeight: 1, rhoChainWeight: 1,
   });
   const override = term.likelihoodFactorOverrides!.get('substitution-felsenstein')!;
   const ops: Operator[] = term.operators!;
@@ -89,7 +89,7 @@ async function main() {
       trace.piClass0.push(p.piClass[0]);
       trace.rhoChain.push(p.rhoChain!);
       trace.rho0.push(p.rho[0]);
-      trace.pf000.push((extra.get(DYNFIELD_PIFIELD_SLOT)!.value as number[])[0]);
+      trace.pf000.push((extra.get(DYNFIELD_PIARCH_SLOT)!.value as number[])[0]);
       const ctx = buildClusterContext(history);
       trace.nBlocks.push(blockSizesFromSlot((extra.get('column.partition')!.value as Map<string, string>), ctx).length);
     }

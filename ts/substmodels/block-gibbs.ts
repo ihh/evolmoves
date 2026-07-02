@@ -134,7 +134,15 @@ export function uniformizationAlpha(
 /** Block restriction of `full` over indices `B`, renormalised to unit sum and
  *  scaled by concentration `S` (= the `S·α̂_B` of \secref{subparamgibbs}). */
 export function subSimplexBlockAlpha(full: number[], B: number[], S: number): number[] {
-  let z = 0; for (const x of B) z += full[x]; return B.map(x => S * full[x] / z);
+  let z = 0; for (const x of B) z += full[x];
+  return B.map(x => {
+    // Footgun guard (doc/findings/dirichlet-sparsity-audit-2026-07-02.md): a non-positive block
+    // concentration means a sub-1 Dirichlet pseudocount met a low/fractional data count (prior + count
+    // < 0).  Surface it clearly here instead of a cryptic `sampleGamma: shape must be positive`
+    // mid-run.  Dormant for any Laplace prior (pseudocount ≥ 1).
+    if (!(full[x] > 0)) throw new Error(`subSimplexBlockAlpha: non-positive block concentration α̂[${x}]=${full[x]} — a sub-1 Dirichlet pseudocount met a fractional count; use a Laplace prior (pseudocount ≥ 1).`);
+    return S * full[x] / z;
+  });
 }
 
 /** Propose a sub-simplex frequency block: resample the within-block proportions
