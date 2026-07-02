@@ -8054,9 +8054,14 @@ constant).  Lineage deme states are never sampled --- they are marginalised in
 the probability vectors; ancestral deme reconstructions for reporting come from
 a post-hoc stochastic map.
 
-The first cut assumes contemporaneous tips (all leaves at age 0) and constant
-$\demene$, $\dememig$; serially-sampled tips (tip dates as additional sampling
-events) and skyline $\demene(t)$ are later increments.
+Serially-sampled tips (\secref{calibration}) enter the backward walk as additional
+events: going back in time a leaf-lineage appears at its sampling age as a one-hot
+$\mathbf{p}$ in its deme, exactly the merged sampling+coalescence timeline of
+\secref{coalescent} structured per deme.  The migration, no-coalescence penalty, and
+coalescence contributions above are unchanged; only the event set they run over gains
+the sampling events.  For contemporaneous data all leaves enter at time $0$, leaving
+only coalescences, which recovers the plain structured coalescent.  This first cut
+takes constant $\demene$, $\dememig$; skyline $\demene(t)$ is a later increment.
 
 
 \section{Hierarchical linkage across sequence families}
