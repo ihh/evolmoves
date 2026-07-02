@@ -18,10 +18,7 @@
  *
  * Opt out of WASM at runtime by setting `EVOLMOVES_DISABLE_WASM=1`.
  */
-import { createRequire } from 'module';
-import * as path from 'path';
-import * as fs from 'fs';
-
+import { getWasmModuleSync } from './wasm-loader';
 import { Integer, Real, RandomNumberGenerator } from '../mathutil';
 import {
     SmideForwardMatrix,
@@ -41,8 +38,6 @@ import { MakeEnvelope, PairwiseEnvelopeCoordinates } from '../history';
 import { getForwardThresholds } from '../forward-thresholds';
 import { forwardGpuEnabled } from '../gpu-policy';
 import { recordTier } from '../tier-usage';
-
-const nodeRequire = createRequire(import.meta.url);
 
 interface WasmSmideMatrix {
     get_log_forward(): number;
@@ -102,21 +97,11 @@ interface WasmModule {
     ): WasmSmideMatrix | undefined;
 }
 
-let wasmModule: WasmModule | null = null;
-let wasmTriedLoad = false;
-
-function tryLoadWasm(): WasmModule | null {
-    if (wasmTriedLoad) return wasmModule;
-    wasmTriedLoad = true;
-    try {
-        const here = path.dirname(new URL(import.meta.url).pathname);
-        const pkg = path.resolve(here, '../../rust/pkg/evolmoves.js');
-        if (!fs.existsSync(pkg)) return null;
-        wasmModule = nodeRequire(pkg) as WasmModule;
-    } catch {
-        wasmModule = null;
-    }
-    return wasmModule;
+/** The shared loader, narrowed to this shim's kernel surface.  Node: lazily
+ *  requires rust/pkg on first call.  Browser: returns the module initialised by
+ *  initBrowserWasm() (throws if called pre-init — see wasm-loader). */
+function loadSmideWasm(): WasmModule | null {
+    return getWasmModuleSync() as WasmModule | null;
 }
 
 let forceTsFallback = false;
@@ -140,7 +125,7 @@ export function getForwardMemoryBudget(): number { return forwardMemoryBudget; }
 export function wasmAvailable(): boolean {
     if (forceTsFallback) return false;
     if (typeof process !== 'undefined' && process.env.EVOLMOVES_DISABLE_WASM === '1') return false;
-    return tryLoadWasm() !== null;
+    return loadSmideWasm() !== null;
 }
 
 /** Uniform interface for either WASM-backed or TS-backed forward matrix. */
@@ -501,7 +486,7 @@ export function makeSmideForward(
     }
 
     recordTier('forward', 'wasm');
-    const mod = tryLoadWasm()!;
+    const mod = loadSmideWasm()!;
     const lx = x.length;
     const ly = y.length;
     const packed = packHmmEmissions(jointHMM);
@@ -623,7 +608,7 @@ export interface SmideLogForwardInputs {
 }
 
 export function smideLogForwardFullWasm(i: SmideLogForwardInputs): number {
-    const mod = tryLoadWasm();
+    const mod = loadSmideWasm();
     if (!mod) {
         throw new Error('WASM module not available');
     }

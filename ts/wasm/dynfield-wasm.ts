@@ -12,13 +12,9 @@
  * f64 throughout — bit-for-bit vs the TS reference modulo `exp`/`ln` ULP differences between the JS
  * `Math` and Rust `std` libms (the parity test allows 1e-9, the repo's TS↔WASM convention).
  */
-import { createRequire } from 'module';
-import * as path from 'path';
-import * as fs from 'fs';
+import { getWasmModuleSync } from './wasm-loader';
 import { Real } from '../mathutil';
 import { DynfieldKernelInputs } from '../cluster/dynfield-kernel';
-
-const nodeRequire = createRequire(import.meta.url);
 
 interface WasmModule {
     dynfield_mm_block_log_lik_wasm(
@@ -42,21 +38,11 @@ interface WasmModule {
     ): number;
 }
 
-let wasmModule: WasmModule | null = null;
-let wasmTriedLoad = false;
-
+/** The shared loader, narrowed to this shim's kernel surface.  Node: lazily
+ *  requires rust/pkg on first call.  Browser: returns the module initialised by
+ *  initBrowserWasm() (throws if called pre-init — see wasm-loader). */
 function tryLoadWasm(): WasmModule | null {
-    if (wasmTriedLoad) return wasmModule;
-    wasmTriedLoad = true;
-    try {
-        const here = path.dirname(new URL(import.meta.url).pathname);
-        const pkg = path.resolve(here, '../../rust/pkg/evolmoves.js');
-        if (!fs.existsSync(pkg)) return null;
-        wasmModule = nodeRequire(pkg) as WasmModule;
-    } catch {
-        wasmModule = null;
-    }
-    return wasmModule;
+    return getWasmModuleSync() as unknown as WasmModule | null;
 }
 
 /** Whether the WASM dynfield kernel is loadable in this environment. */

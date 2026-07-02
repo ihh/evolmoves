@@ -32,7 +32,7 @@ as it completes (don't let them pile up) and fix its in-repo path references whe
 
 ## Current state (last updated 2026-07-02)
 
-The MCMC kernel is validated and the fast suite is green (1804 tests / 203 suites, ~4 min).
+The MCMC kernel is validated and the fast suite is green (1855 tests / 210 suites, ~4 min).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
 ### MCMC kernel
@@ -82,6 +82,23 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   sibling `--sample-tkfdp`). Adding a substitution plugin is now a registry entry, not an edit to
   every sibling. **NEXT:** options-in-descriptor (generate options-spec from the registry) + remove
   the now-redundant per-plugin comment stubs (task #36).
+
+### EvolPlans 0B (browser-WASM path) — SHIPPED (2026-07-02, Node byte-identical)
+- **The in-browser entry point + host-agnostic WASM loader** (EvolMoves.org groundwork; plan
+  `doc/plans/evolplans-execution-plan.md` Phase 0B). `ts/browser.ts` = a curated node-builtin-FREE
+  kernel entry (its 100+-file import closure has ZERO eager node builtins — excludes `trait-ctmc.ts`
+  (self-registers→fs), mcmc-runner/replica/io/cli/fsa-pipeline). `ts/wasm/wasm-loader.ts`:
+  `isBrowser()` (window||importScripts probe), `getWasmModuleSync()` (Node lazy `createRequire`;
+  browser throws pre-init), `initBrowserWasm()` (async `instantiateStreaming` of `rust/pkg-web`). All
+  7 wasm shims (smide/felsenstein/felsenstein-paired/dynfield/holmes-rubin/mixdom/fsa) migrated to it;
+  `felsenstein.ts`/`mcmc.ts` node-builtin uses guarded behind `isBrowser()`/`typeof process`.
+- `package.json`: `build:wasm:node`/`build:wasm:web` (fixed the `--out-dir`-before-`--features` flag
+  bug), an exports map (browser/node conditions), `sideEffects:false` (audited — registries are pure
+  `export const`). `--target web` build produces `rust/pkg-web/` (gitignored, like `rust/pkg/`).
+- **Node byte-identical** (the migration is transparent on Node): the wasm-parity suite + `mcmc.test.ts`
+  (the canonical WASM-drift catcher) + smide all green. **Deferred (named):** mathjs slim + the
+  mcmc-runner node-builtin split (for the in-browser RUNNER, not just the kernel); the Vite React app +
+  size-limit (EvolPlans 0A/0C).
 
 ### S0 codon site-ω selection mixture (FUBAR-style) — SHIPPED (2026-07-01, spec-first)
 - **The first substitution-axis fan-out plugin** (per-site positive-selection detection; the

@@ -37,12 +37,39 @@ import { MSAColumn, ColumnNodes, ColumnResidues } from './msa';
 import { History, BuildMSA, DeleteBranch } from './history';
 import { logSumExp } from './mathutil';
 import * as math from 'mathjs';
-import { createRequire } from 'module';
+import { isBrowser } from './wasm/wasm-loader';
 
-// Lazy ESM-compatible require for the WASM shim (avoids the static-import
-// circular dependency: ts/wasm/felsenstein-wasm.ts imports types from
-// this file, but logRootProfile below wants to dispatch through it).
-const _localRequire = createRequire(import.meta.url);
+// Shim type: the subset of `ts/wasm/felsenstein-wasm.ts` this file dispatches to.
+type FelsWasmShim = {
+    felsensteinMSALogProfile: (...args: unknown[]) => LogProfile;
+    felsensteinMSALogLikelihood: (...args: unknown[]) => Real;
+    wasmAvailable: () => boolean;
+};
+
+// Lazily resolve the WASM shim WITHOUT a static import — the shim has a runtime
+// value dependency on this file (`ColumnLogProb`), so a static import here would
+// form a circular value import (load-order hazard / tree-shaking ordering).  In
+// Node we `createRequire` the shim on first use (constructed lazily INSIDE this
+// guarded body, so no `module` import fires at module-evaluation time — which
+// would break a browser bundle).  In the browser we return `null` so these two
+// SECONDARY dispatch sites (logRootProfile / carried-CLV static columns) take
+// their bit-equivalent TS fallback; the PRIMARY likelihood path (mcmc.ts →
+// `felsensteinMSALogLikelihoodAsync`) statically imports the shim and stays
+// WASM-accelerated in both hosts.
+let _felsWasmShim: FelsWasmShim | null | undefined;
+function felsWasmShim(): FelsWasmShim | null {
+    if (_felsWasmShim !== undefined) return _felsWasmShim;
+    if (isBrowser()) { _felsWasmShim = null; return null; }
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
+        const { createRequire } = require('module') as typeof import('module');
+        const localRequire = createRequire(import.meta.url);
+        _felsWasmShim = localRequire('./wasm/felsenstein-wasm') as FelsWasmShim;
+    } catch {
+        _felsWasmShim = null;
+    }
+    return _felsWasmShim;
+}
 
 /**
  * Maps branches to their corresponding matrix exponentials.
@@ -342,13 +369,12 @@ export function logRootProfile(
   // WASM-accelerated batch when available; bit-equivalent TS fallback.
   // Opt out by setting EVOLMOVES_DISABLE_WASM=1.
   if (typeof process === 'undefined' || process.env.EVOLMOVES_DISABLE_WASM !== '1') {
-    // Lazy ESM-compatible require — the WASM shim has a value
-    // dependency on this file (`ColumnLogProb`), so a static import
-    // here would form a runtime circular dependency.
-    const { felsensteinMSALogProfile, wasmAvailable } = _localRequire('./wasm/felsenstein-wasm');
-    if (wasmAvailable()) {
+    // Lazily resolved WASM shim (see felsWasmShim above) — null in the browser,
+    // where this secondary path falls through to the TS profile below.
+    const shim = felsWasmShim();
+    if (shim && shim.wasmAvailable()) {
       const fakeHistory = { tree, branchLength: branchLengths, seqs: nodeSeqMap } as any;
-      return felsensteinMSALogProfile(fakeHistory, rateMatrix, root, msa, params);
+      return shim.felsensteinMSALogProfile(fakeHistory, rateMatrix, root, msa, params);
     }
   }
   const logProf: LogProfile = [];
@@ -480,8 +506,17 @@ export function makePeeledLogSub(
   let staticSum = 0;
   if (staticCols.length > 0) {
     const prefelsR = precomputeFelsensteinParams(sub, history.branchLength, tree, rootNode);
-    const { felsensteinMSALogLikelihood } = _localRequire('./wasm/felsenstein-wasm');
-    staticSum = felsensteinMSALogLikelihood(history, sub, rootNode, staticCols, prefelsR);
+    const shim = felsWasmShim();
+    if (shim) {
+      // Node: dispatch through the shim (WASM-accelerated batch, TS fallback inside).
+      staticSum = shim.felsensteinMSALogLikelihood(history, sub, rootNode, staticCols, prefelsR);
+    } else {
+      // Browser: the shim isn't reachable synchronously here (value cycle); the
+      // per-column TS path is bit-equivalent to the shim's own TS fallback.
+      for (const col of staticCols) {
+        staticSum += ColumnLogProb(ColumnResidues(col, history.seqs), col, history.tree, prefelsR, rootNode);
+      }
+    }
   }
 
   // (3) Per-length combine: couple W_v through the candidate branch matrix and

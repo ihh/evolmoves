@@ -15,18 +15,13 @@
  * the eigenbasis (see `rust/src/holmes_rubin.rs`), so nalgebra-vs-math.js eig
  * differences do not perturb the result.  f64 throughout: parity ~1e-9.
  */
-import { createRequire } from 'module';
-import * as path from 'path';
-import * as fs from 'fs';
-
+import { getWasmModuleSync } from './wasm-loader';
 import { History, BuildMSA } from '../history';
 import { ColumnNodes, ColumnResidues } from '../msa';
 import { Node, Children, makeBranchKey, GetTreeNodes } from '../tree';
 import { DenseRateMatrix } from '../submat';
 import { holmesRubinEStep, HolmesRubinStats, chooseRoot } from '../substmodels/holmes-rubin';
 import { recordTier } from '../tier-usage';
-
-const nodeRequire = createRequire(import.meta.url);
 
 interface WasmModule {
     holmes_rubin_estep(
@@ -45,21 +40,12 @@ interface WasmModule {
     ): Float64Array;
 }
 
-let wasmModule: WasmModule | null = null;
-let wasmTriedLoad = false;
+/** The shared loader, narrowed to this shim's kernel surface.  Node: lazily
+ *  requires rust/pkg on first call.  Browser: returns the module initialised by
+ *  initBrowserWasm() (throws if called pre-init — see wasm-loader). */
 function tryLoadWasm(): WasmModule | null {
-    if (wasmTriedLoad) return wasmModule;
-    wasmTriedLoad = true;
-    try {
-        const here = path.dirname(new URL(import.meta.url).pathname);
-        const pkg = path.resolve(here, '../../rust/pkg/evolmoves.js');
-        if (!fs.existsSync(pkg)) return null;
-        const mod = nodeRequire(pkg) as Partial<WasmModule>;
-        wasmModule = typeof mod.holmes_rubin_estep === 'function' ? (mod as WasmModule) : null;
-    } catch {
-        wasmModule = null;
-    }
-    return wasmModule;
+    const mod = getWasmModuleSync() as unknown as Partial<WasmModule> | null;
+    return mod && typeof mod.holmes_rubin_estep === 'function' ? (mod as WasmModule) : null;
 }
 
 /** Test-only escape hatch: force the TS fallback even when WASM is available. */

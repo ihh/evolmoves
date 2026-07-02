@@ -2125,7 +2125,7 @@ export async function AlignSubtreeRewindSplits(
   let sumLog_h_1: Real = 0, sumLog_h_2: Real = 0;
   let sumLog_h_1_mid: Real = 0, sumLog_h_2_mid: Real = 0;
   let sumLog_h_1_align: Real = 0, sumLog_h_2_align: Real = 0;
-  const captureInputs = process.env.ALIGNSUBTREE_DIAG_CAPTURE_INPUTS === '1';
+  const captureInputs = typeof process !== 'undefined' && process.env.ALIGNSUBTREE_DIAG_CAPTURE_INPUTS === '1';
   const tryGetCallCount = (r: RandomNumberGenerator): number | undefined => {
     const fn = r as unknown as { getCallCount?: () => number };
     return typeof fn.getCallCount === 'function' ? fn.getCallCount() : undefined;
