@@ -100,14 +100,42 @@ runner + Web Worker.
 
 ## 6. First-tasks checklist
 
-- [ ] Branch `evolplans` off `main`.
-- [ ] 0C: `allPlugins()` + `scripts/emit-registry.ts` → `registry.json` (+ snapshot test). **First.**
+- [x] Branch `evolplans` off `main`.
+- [x] 0C: `allPlugins()` + `scripts/emit-registry.ts` → `registry.json` (+ snapshot test). **SHIPPED** — see §6bis.
 - [ ] Scaffold the React + TypeScript app (Vite recommended; app framework your call) importing `registry.json`.
 - [ ] v1: render the BEAUti-equivalent panels from descriptor metadata; emit `manifest.json`; validate
       round-trip via `evolmoves rerun`.
-- [ ] Descriptor-completion backlog (parallelizable) to fill the Priors/Operators/Results panels.
+- [x] Descriptor-completion backlog (parallelizable) to fill the Priors/Operators/Results panels — **DONE**
+      for all 36 plugins (parameters + operators + outputs + specType). Remaining named deferral: a full
+      per-operator default-weight audit for the advanced covariation plugins (dynfield's 13 ops — the
+      always-on Gibbs weights are pinned; the opt-in tempered/rate/split-merge weights are set to their
+      off-by-default 0).
 - [ ] Defer v2 (in-browser launcher + Web Worker), v3 (checkpoint-edit-resume), v4 (thin-cloud) per the
       execution plan.
+
+## 6bis. 0C — what shipped (2026-07-02, on branch `evolplans`)
+
+The load-bearing registry export is done and green (`ts/__tests__/registry.test.ts`, 9 assertions + snapshot):
+
+- **`ts/plugin-registry.ts`** — `PluginDescriptor` extended (all fields ADDITIVE + optional, so the
+  kernel-side CLI usage is unaffected): `specType?` (the `LogTargetTermSpec['type']` codec bridge, a
+  type-only import so no runtime dep), `version?`, `compositional?`, `optionKeys?`. New exports:
+  `REGISTRY_SCHEMA_VERSION = 1`, `OUTPUT_TYPE_TABLE` (the closed OutputType → format/renderer/meaning map),
+  and a new `'constraint'` `PluginCategory` (monophyly / calibration). **⚠ Coordination point:** this touches
+  the shared `PluginDescriptor` type — the change is backward-compatible (additive optional fields), but the
+  kernel-side agent should be aware.
+- **`ts/plugin-registry-index.ts`** — `allPlugins()` = the 10 tree priors + the default coalescent +
+  the 15 likelihood factors + 9 `compositionalDescriptors` (the freely-composable +Γ / +I / indel-rates /
+  trait-CTMC / clocks / calibration / monophyly / exp-bl). Browser-safe (no `fs`, no term factories).
+- **`scripts/emit-registry.ts`** (`npm run emit-registry`) → **`registry.json`** = `{schemaVersion,
+  evolmovesVersion, gitSha, outputTypeTable, plugins:[…]}`. Pure projection of `allPlugins()`; only
+  version/gitSha are non-reproducible (the snapshot test asserts the version-independent body).
+- Descriptors filled with `parameters` (semanticType-typed), `operators` (name + default weight), `outputs`,
+  and `specType` where a codec exists (tree priors bdsky/bdsir/fbd/phydyn/growth/bdmm/masco have NO codec —
+  Mode-2 single-chain, reconstructed from CLI flags — so `specType` is correctly absent there).
+
+**Next (frontend):** scaffold the Vite + React SPA that fetches `registry.json` and renders the panels
+(§4 contract: `registry.json` in → `manifest.json` out, validated via `evolmoves rerun`).
 
 **Contract with the kernel-side agent:** it keeps `ts/browser.ts`, `options-spec.ts`, the registries, the
 `OutputType` enum, and the manifest/rerun path stable, and updates these planning docs. If you need a
