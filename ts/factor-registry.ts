@@ -1,0 +1,48 @@
+/**
+ * Likelihood-factor plugin registry — the `exclusiveGroup: 'substitution-factor'` and
+ * `'indel-factor'` members.  A plugin may own the substitution-felsenstein factor, the
+ * indel-pairhmm factor, or (MixDom / summed-out) both; at most one owner of each factor may be
+ * active.  `checkFactorExclusivity` replaces the ~8 scattered, asymmetric, gap-prone
+ * "mutually exclusive with X / Y / Z" lists in the CLI with one automatic check — so adding a
+ * substitution plugin (codon site-ω, RASER, …) is a registry entry, not an edit to every
+ * sibling's list.  See `doc/plans/plugin-registry.md`.
+ */
+import { PluginDescriptor } from './plugin-registry';
+
+export interface FactorPluginDescriptor extends PluginDescriptor {
+    cliFlag: string;
+    ownsSubstitution?: boolean;   // owns the 'substitution-felsenstein' factor
+    ownsIndel?: boolean;          // owns the 'indel-pairhmm' factor
+}
+
+/** The likelihood-factor owners.  (GTR is the opt-in base substitution; the +Γ / +I modifiers
+ *  compose with it and are NOT factor owners — see the CLI's cmixture-vs-gamma/invariable rule.) */
+export const factorPluginRegistry: FactorPluginDescriptor[] = [
+    { name: 'gtr', displayName: 'GTR', category: 'substitution', description: 'General time-reversible substitution.', flagKey: 'gtr', cliFlag: '--gtr', exclusiveGroup: 'substitution-factor', ownsSubstitution: true },
+    { name: 'c-mixture', displayName: 'Site-class mixture', category: 'substitution', description: 'Data-informed site-class substitution mixture.', flagKey: 'sampleCmixture', cliFlag: '--sample-cmixture', exclusiveGroup: 'substitution-factor', ownsSubstitution: true },
+    { name: 'goldman-yang', displayName: 'Goldman-Yang M0 (Ka/Ks)', category: 'substitution', description: 'Codon dN/dS (ω) substitution.', flagKey: 'sampleGyOmega', cliFlag: '--sample-gy-omega', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, outputs: ['scalar-posterior'] },
+    { name: 'tkfdp', displayName: 'TKF-DP covariation', category: 'substitution', description: 'Column-clustering covariation substitution.', flagKey: 'sampleTkfdp', cliFlag: '--sample-tkfdp', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, outputs: ['coupling-matrix'] },
+    { name: 'dynfield', displayName: 'Dynamic latent field', category: 'substitution', description: 'Cap>2 covariation latent field.', flagKey: 'sampleDynfield', cliFlag: '--sample-dynfield', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, outputs: ['coupling-matrix'] },
+    { name: 'cat', displayName: 'CAT (PhyloBayes DP)', category: 'substitution', description: 'Dirichlet-process site-profile mixture.', flagKey: 'sampleCat', cliFlag: '--sample-cat', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, outputs: ['site-label'] },
+    { name: 'mixdom', displayName: 'MixDom (domains)', category: 'substitution', description: 'Domain-wise Phylo-HMM (owns substitution + indel).', flagKey: 'mixdom', cliFlag: '--mixdom', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, ownsIndel: true, outputs: ['site-label'] },
+    { name: 'mixdom-sampled', displayName: 'MixDom (sampled)', category: 'substitution', description: 'MixDom with resampled parameters.', flagKey: 'sampleMixdom', cliFlag: '--sample-mixdom', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, ownsIndel: true, outputs: ['site-label'] },
+    { name: 'summed-out', displayName: 'Summed-out MSA', category: 'substitution', description: 'Summed-out ancestral-sequence target (owns substitution + indel).', flagKey: 'summedOutMsa', cliFlag: '--summed-out-msa', exclusiveGroup: 'substitution-factor', ownsSubstitution: true, ownsIndel: true },
+    { name: 'mixfrag', displayName: 'MixFrag indels', category: 'indel', description: 'Fragment-mixture indel model.', flagKey: 'mixfrag', cliFlag: '--mixfrag', exclusiveGroup: 'indel-factor', ownsIndel: true },
+    { name: 'mixfrag-sampled', displayName: 'MixFrag (sampled)', category: 'indel', description: 'MixFrag with resampled parameters.', flagKey: 'sampleMixfrag', cliFlag: '--sample-mixfrag', exclusiveGroup: 'indel-factor', ownsIndel: true },
+];
+
+/** Reject (exit 1) if two owners of the same likelihood factor are active — the single-owner
+ *  contract for the 'substitution-felsenstein' / 'indel-pairhmm' factors.  A superset of the old
+ *  scattered checks (it also closes their latent gaps, e.g. `--summed-out-msa --sample-cat`). */
+export function checkFactorExclusivity(opts: any): void {
+    const subOwners = factorPluginRegistry.filter(p => p.ownsSubstitution && opts[p.flagKey]);
+    if (subOwners.length > 1) {
+        process.stderr.write(`Error: ${subOwners.map(p => p.cliFlag).join(' / ')} each own the substitution-felsenstein likelihood factor; choose one.\n`);
+        process.exit(1);
+    }
+    const indelOwners = factorPluginRegistry.filter(p => p.ownsIndel && opts[p.flagKey]);
+    if (indelOwners.length > 1) {
+        process.stderr.write(`Error: ${indelOwners.map(p => p.cliFlag).join(' / ')} each own the indel-pairhmm likelihood factor; choose one.\n`);
+        process.exit(1);
+    }
+}

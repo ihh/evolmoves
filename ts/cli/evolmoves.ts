@@ -643,6 +643,12 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 if (!opts.quiet) process.stderr.write(activeTreePrior.impliesTimeTreeMessage + '\n');
             }
         }
+        // Likelihood-factor single-ownership (substitution-felsenstein / indel-pairhmm): at most
+        // one owner of each factor may be active.  The registry (ts/factor-registry.ts) drives
+        // this centrally, replacing the ~8 scattered per-plugin "mutually exclusive with X / Y / Z"
+        // lists — so a new substitution plugin is a registry entry, not an edit to every sibling.
+        const { checkFactorExclusivity } = await import('../factor-registry');
+        checkFactorExclusivity(opts);
         // F3.3 node-age calibration + monophyly constraint (\secref{nodecalibration}); both are
         // Mode-2 (a calibration scores node ages; monophyly is DB-validated via the Mode-2
         // reattach support restriction).
@@ -911,10 +917,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 process.stderr.write('Error: --summed-out-msa installs a factor-owning summed-out target, so it is mutually exclusive with --final-target\n');
                 process.exit(1);
             }
-            if (opts.gtr || opts.sampleCmixture || opts.mixfrag || opts.sampleMixfrag || opts.sampleTkfdp || opts.sampleDynfield || opts.mixdom || opts.sampleMixdom) {
-                process.stderr.write('Error: --summed-out-msa owns the substitution + indel likelihood factors, so it is mutually exclusive with --gtr / --sample-cmixture / --mixfrag / --sample-mixfrag / --sample-tkfdp / --sample-dynfield / --mixdom / --sample-mixdom\n');
-                process.exit(1);
-            }
+            // (substitution + indel factor single-ownership enforced centrally by
+            // checkFactorExclusivity, ts/factor-registry.ts.)
             const alignAux = String(opts.alignAux ?? 'tkf92');
             if (alignAux !== 'uniform' && alignAux !== 'tkf92') {
                 process.stderr.write(`Error: --align-aux must be 'uniform' or 'tkf92', got '${alignAux}'\n`);
@@ -1308,10 +1312,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // `-m ecm-rest.json --sample-gy-omega` = the ECM's codon frequencies with a
             // sampled dN/dS.  Owns the substitution factor ⇒ mutually exclusive with the
             // other substitution samplers.
-            if (opts.gtr || opts.sampleCmixture || opts.mixdom || opts.sampleMixdom || opts.sampleTkfdp || opts.sampleDynfield) {
-                process.stderr.write('Error: --sample-gy-omega owns the substitution-felsenstein factor, so it is mutually exclusive with --gtr / --sample-cmixture / --mixdom / --sample-mixdom / --sample-tkfdp / --sample-dynfield\n');
-                process.exit(1);
-            }
+            // (substitution-factor single-ownership enforced centrally, ts/factor-registry.ts.)
             const codonFreqs = params.sub.getEqmProbs();
             if (codonFreqs.length !== 61) {   // 61 sense codons of the standard code
                 process.stderr.write(`Error: --sample-gy-omega requires a 61-codon substitution model (e.g. -m ecm-rest.json); the loaded model has ${codonFreqs.length} states.\n`);
@@ -1341,10 +1342,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 process.stderr.write('Error: use either --mixdom (fixed parameters) or --sample-mixdom (resampled), not both\n');
                 process.exit(1);
             }
-            if (opts.gtr || opts.sampleCmixture || opts.sampleTkfdp || opts.mixfrag || opts.sampleMixfrag) {
-                process.stderr.write('Error: --mixdom/--sample-mixdom owns BOTH likelihood factors, so it is mutually exclusive with --gtr / --sample-cmixture / --sample-tkfdp / --mixfrag / --sample-mixfrag\n');
-                process.exit(1);
-            }
+            // (substitution + indel factor single-ownership enforced centrally, ts/factor-registry.ts.)
             const { MIXDOM_D3F1_ALPHABET } = await import('../io/mixdom-d3f1');
             // The d3f1 per-domain rate matrices are indexed by the PAML residue ORDER
             // (ARNDCQEGHILKMFPSTWYV); a History residue's integer index — not its
@@ -1372,10 +1370,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // ORTHOGONAL `indel-pairhmm` factor (the indel half), so the two compose —
             // the combined target is TKF-DP's substitution/coupling half × MixFrag's
             // indel half (pinned by tkfdp-mixfrag-compose.test.ts).
-            if (opts.gtr || opts.sampleCmixture) {
-                process.stderr.write('Error: --sample-tkfdp is mutually exclusive with --gtr / --sample-cmixture (each owns the substitution-felsenstein factor)\n');
-                process.exit(1);
-            }
+            // (substitution-factor single-ownership enforced centrally, ts/factor-registry.ts.)
             if (!(params.sub instanceof BlockyRateMatrix)) {
                 process.stderr.write('Error: --sample-tkfdp requires a profile-mixture substitution model (e.g. -m lg-c10.json); the loaded model is not a class mixture\n');
                 process.exit(1);
@@ -1419,10 +1414,9 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // owns the substitution-felsenstein factor (the moment-matching ELBO latent-field scorer
             // REPLACES the per-column Felsenstein), so it conflicts with every other SUBSTITUTION-model
             // sampler that owns that factor.  FIXED ALIGNMENT (the align/topo moves were zeroed above).
-            if (opts.gtr || opts.sampleCmixture || opts.mixfrag || opts.sampleMixfrag || opts.sampleTkfdp || opts.mixdom || opts.sampleMixdom) {
-                process.stderr.write('Error: --sample-dynfield owns the substitution-felsenstein factor, so it is mutually exclusive with --gtr / --sample-cmixture / --mixfrag / --sample-mixfrag / --sample-tkfdp / --mixdom / --sample-mixdom\n');
-                process.exit(1);
-            }
+            // (substitution-factor single-ownership enforced centrally, ts/factor-registry.ts.
+            // dynfield composes with --mixfrag, exactly like its cap-2 sibling --sample-tkfdp:
+            // dynfield owns only the substitution factor, MixFrag only the indel factor.)
             const KcDyn = parseInt(opts.dynfieldClasses, 10);
             const LDyn = parseInt(opts.dynfieldFields, 10);
             if (!(KcDyn >= 1)) { process.stderr.write('Error: --dynfield-classes must be a positive integer\n'); process.exit(1); }
@@ -1469,10 +1463,8 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // substitution-felsenstein factor (each column is scored under its assigned
             // class's F81 Q), so it conflicts with every other substitution-model sampler.
             // FIXED ALIGNMENT (the align/topo moves were zeroed above).
-            if (opts.gtr || opts.sampleCmixture || opts.mixdom || opts.sampleMixdom || opts.sampleTkfdp || opts.sampleDynfield || opts.sampleGyOmega || opts.mixfrag || opts.sampleMixfrag) {
-                process.stderr.write('Error: --sample-cat owns the substitution-felsenstein factor, so it is mutually exclusive with --gtr / --sample-cmixture / --mixdom / --sample-mixdom / --sample-tkfdp / --sample-dynfield / --sample-gy-omega / --mixfrag / --sample-mixfrag\n');
-                process.exit(1);
-            }
+            // (substitution-factor single-ownership enforced centrally, ts/factor-registry.ts;
+            // CAT composes with --mixfrag — it owns only the substitution factor.)
             const catOpts = {
                 alphaZ: parseFloat(opts.catAlpha),
                 auxClasses: parseInt(opts.catAuxClasses, 10),

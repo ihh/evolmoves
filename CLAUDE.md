@@ -64,16 +64,24 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   §"Plugin discovery" — the SAME descriptors will drive the future EvolPlans UI): CLI-integration
   fields (`flagKey`/`cliFlag`/`exclusiveGroup`/`impliesTimeTree`) + optional EvolPlans/export
   fields (`parameters` with STATISTICAL types, `outputs` with the CLOSED `OutputType` enum:
-  `timed-tree`/`alignment`/`trajectory`/`coupling-matrix`/`geographic-trait`/`site-partition`/
-  `scalar-posterior` — each maps to ONE file format + ONE renderer; a plugin picks, never invents).
+  `timed-tree`/`alignment` + the systematic {site,node}×{label,quantity} grid
+  `site-label`/`site-quantity`/`node-label`/`node-quantity` + `trajectory`(per-time)/
+  `coupling-matrix`(per-pair)/`scalar-posterior`(global) — each maps to ONE file format + ONE
+  renderer; a plugin picks, never invents).
 - `ts/timetree/tree-prior-registry.ts` `treePriorRegistry` + `selectTreePrior(opts)`: the 6
   `exclusiveGroup:'tree-prior'` terms (yule/birth-death/fbd/bdsky/bdsir/masco) each a descriptor +
   lazy `build`. The CLI's per-prior mutual-exclusion (was 6 N²-conflict-prone blocks) + genealogy
   `if/else` collapsed to `selectTreePrior` + `activeTreePrior.build(opts, {mascoDemes})`. Adding a
   tree prior is now a descriptor, not scattered CLI edits. Plan: `doc/plans/plugin-registry.md`.
-- **NEXT:** options-in-descriptor (generate options-spec from the registry) + the
-  `exclusiveGroup:'substitution-factor'` migration (the fan-out enabler — replaces the ~8
-  hard-coded "mutually exclusive with X||Y||Z" lists with one auto check).
+- `ts/factor-registry.ts` `factorPluginRegistry` + `checkFactorExclusivity(opts)`: the
+  substitution-felsenstein / indel-pairhmm factor owners; ONE central upfront check replaces the
+  ~8 scattered, asymmetric "mutually exclusive with X||Y||Z" lists (closing their latent gaps,
+  e.g. `--summed-out-msa --sample-cat`). **Fixed spurious cross-factor bugs:** `--sample-dynfield`
+  and `--sample-cat` wrongly excluded `--mixfrag` — they own only the SUBSTITUTION factor, MixFrag
+  only the INDEL factor, so they compose (verified end-to-end; dynfield now matches its cap-2
+  sibling `--sample-tkfdp`). Adding a substitution plugin is now a registry entry, not an edit to
+  every sibling. **NEXT:** options-in-descriptor (generate options-spec from the registry) + remove
+  the now-redundant per-plugin comment stubs (task #36); then the parallel substitution fan-out.
 
 ### F2.5b (TKF-DP column clustering) — SHIPPED (cap-2 Potts + cap>2 dynfield)
 - LaTeX Appendix B (`\secref{tkfdp}`) is the definitive cap-2 spec (marginalised over
