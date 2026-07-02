@@ -59,6 +59,22 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
 - **F** Operator adaptation hook (`Operator.adapt?` called every 100 iters during burn-in).
 - **G** Topology-validity hook (`LogTargetTerm.isValidHistory?`).
 
+### Plugin registry (PluginDescriptor) — tree-prior increment SHIPPED (2026-07-01)
+- `ts/plugin-registry.ts` `PluginDescriptor` (aligned with `doc/plans/evolplans-dashboard.md`
+  §"Plugin discovery" — the SAME descriptors will drive the future EvolPlans UI): CLI-integration
+  fields (`flagKey`/`cliFlag`/`exclusiveGroup`/`impliesTimeTree`) + optional EvolPlans/export
+  fields (`parameters` with STATISTICAL types, `outputs` with the CLOSED `OutputType` enum:
+  `timed-tree`/`alignment`/`trajectory`/`coupling-matrix`/`geographic-trait`/`site-partition`/
+  `scalar-posterior` — each maps to ONE file format + ONE renderer; a plugin picks, never invents).
+- `ts/timetree/tree-prior-registry.ts` `treePriorRegistry` + `selectTreePrior(opts)`: the 6
+  `exclusiveGroup:'tree-prior'` terms (yule/birth-death/fbd/bdsky/bdsir/masco) each a descriptor +
+  lazy `build`. The CLI's per-prior mutual-exclusion (was 6 N²-conflict-prone blocks) + genealogy
+  `if/else` collapsed to `selectTreePrior` + `activeTreePrior.build(opts, {mascoDemes})`. Adding a
+  tree prior is now a descriptor, not scattered CLI edits. Plan: `doc/plans/plugin-registry.md`.
+- **NEXT:** options-in-descriptor (generate options-spec from the registry) + the
+  `exclusiveGroup:'substitution-factor'` migration (the fan-out enabler — replaces the ~8
+  hard-coded "mutually exclusive with X||Y||Z" lists with one auto check).
+
 ### F2.5b (TKF-DP column clustering) — SHIPPED (cap-2 Potts + cap>2 dynfield)
 - LaTeX Appendix B (`\secref{tkfdp}`) is the definitive cap-2 spec (marginalised over
   per-column class assignments; cap-2 approximation to the Large & Holmes (2026) TKF-DP).

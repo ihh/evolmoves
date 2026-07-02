@@ -1,0 +1,163 @@
+/**
+ * Tree-prior registry — the `exclusiveGroup: 'tree-prior'` members, each a `PluginDescriptor`
+ * plus a lazy `build` (does the dynamic import + term construction, verbatim from the old CLI
+ * if/else) and the "implies --time-tree" message.  The CLI iterates this to enforce single-
+ * ownership, imply Mode 2, and construct the genealogy prior — replacing the per-prior
+ * mutual-exclusion + construction branches.  Adding a tree prior is now a descriptor here, not
+ * scattered CLI edits.  (The panmictic coalescent is the default — NOT a member of this group.)
+ *
+ * See `doc/plans/plugin-registry.md`.
+ */
+import { PluginDescriptor } from '../plugin-registry';
+import { LogTargetTerm } from '../priors';
+
+/** Context the `build` functions may need beyond the raw options (only MASCO uses it). */
+export interface TreePriorContext {
+    mascoDemes?: string[];
+}
+
+export interface TreePriorDescriptor extends PluginDescriptor {
+    /** The "--x implies --time-tree (Mode 2): …" line printed when the flag is set. */
+    impliesTimeTreeMessage: string;
+    build: (opts: any, ctx: TreePriorContext) => Promise<LogTargetTerm>;
+}
+
+// Undefined-safe coercion: a missing opt falls through to the TERM's own default (so a
+// descriptor is buildable from partial opts — EvolPlans / tests — not just the CLI where
+// options-spec always supplies defaults).  With a real value the behaviour is parseFloat/parseInt.
+const num = (v: any): number | undefined => (v === undefined || v === null || v === '') ? undefined : parseFloat(v);
+const int = (v: any): number | undefined => (v === undefined || v === null || v === '') ? undefined : parseInt(v, 10);
+
+export const treePriorRegistry: TreePriorDescriptor[] = [
+    {
+        name: 'yule-tree-prior', displayName: 'Yule (pure-birth)', category: 'tree-prior',
+        description: 'Pure-birth diversification prior.', flagKey: 'yule', cliFlag: '--yule',
+        exclusiveGroup: 'tree-prior', impliesTimeTree: true, outputs: ['timed-tree'],
+        impliesTimeTreeMessage: '--yule implies --time-tree (Mode-2): the Yule prior scores node times.',
+        build: async (opts) => {
+            const { yuleTerm } = await import('./yule');
+            return yuleTerm({
+                lambdaPriorRate: num(opts.yuleLambdaPrior),
+                rootAgePriorRate: num(opts.yuleRootPrior),
+                lambdaWeight: num(opts.weightYuleLambda),
+            });
+        },
+    },
+    {
+        name: 'birth-death-tree-prior', displayName: 'Constant-rate birth-death', category: 'tree-prior',
+        description: 'Death-augmented diversification prior (net diversification + turnover).',
+        flagKey: 'birthDeath', cliFlag: '--birth-death', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
+        outputs: ['timed-tree'],
+        impliesTimeTreeMessage: '--birth-death implies --time-tree (Mode-2): the birth-death prior scores node times.',
+        build: async (opts) => {
+            const { birthDeathTerm } = await import('./birth-death');
+            return birthDeathTerm({
+                diversificationPriorRate: num(opts.bdDiversificationPrior),
+                samplingFraction: num(opts.bdSamplingFraction),
+                rootAgePriorRate: num(opts.bdRootPrior),
+                diversificationWeight: num(opts.weightBdDiversification),
+                turnoverWeight: num(opts.weightBdTurnover),
+            });
+        },
+    },
+    {
+        name: 'fbd-tree-prior', displayName: 'Fossilised birth-death (serial)', category: 'tree-prior',
+        description: 'Serially-sampled birth-death: sampling through time at rate ψ (fossils / dated genomes).',
+        flagKey: 'fbd', cliFlag: '--fbd', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
+        outputs: ['timed-tree'],
+        impliesTimeTreeMessage: '--fbd implies --time-tree (Mode-2): the fossilised birth-death prior scores node times (serial tip ages via --dates).',
+        build: async (opts) => {
+            const { fbdTerm } = await import('./fbd');
+            return fbdTerm({
+                diversificationPriorRate: num(opts.fbdDiversificationPrior),
+                serialRatePriorRate: num(opts.fbdSerialRatePrior),
+                samplingFraction: num(opts.fbdSamplingFraction),
+                rootAgePriorRate: num(opts.fbdRootPrior),
+                diversificationWeight: num(opts.weightFbdDiversification),
+                turnoverWeight: num(opts.weightFbdTurnover),
+                serialRateWeight: num(opts.weightFbdSerialRate),
+            });
+        },
+    },
+    {
+        name: 'bdsky-tree-prior', displayName: 'Birth-death skyline (R_e(t))', category: 'tree-prior',
+        description: 'Piecewise-constant birth-death: the genomic-epidemiology R_e(t) estimator.',
+        flagKey: 'bdsky', cliFlag: '--bdsky', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
+        outputs: ['timed-tree', 'trajectory'],
+        impliesTimeTreeMessage: '--bdsky implies --time-tree (Mode-2): the birth-death skyline scores node times (serial tip ages via --dates).',
+        build: async (opts) => {
+            const { bdskyTerm } = await import('./bdsky');
+            return bdskyTerm({
+                intervals: int(opts.bdskyIntervals),
+                changeTimes: opts.bdskyChangeTimes ? String(opts.bdskyChangeTimes).split(',').map((x: string) => parseFloat(x.trim())) : undefined,
+                samplingFraction: num(opts.bdskyRho),
+                rePriorLogSd: num(opts.bdskyReSd),
+                deltaPriorRate: num(opts.bdskyDeltaPrior),
+                rootAgePriorRate: num(opts.bdskyRootPrior),
+                reWeight: num(opts.weightBdskyRe),
+                deltaWeight: num(opts.weightBdskyDelta),
+                sWeight: num(opts.weightBdskySamplingProportion),
+            });
+        },
+    },
+    {
+        name: 'bdsir-tree-prior', displayName: 'Birth-death SIR', category: 'tree-prior',
+        description: 'Mechanistic SIR-driven birth-death: R_0, population size, prevalence trajectory.',
+        flagKey: 'bdsir', cliFlag: '--bdsir', exclusiveGroup: 'tree-prior', impliesTimeTree: true,
+        outputs: ['timed-tree', 'trajectory'],
+        impliesTimeTreeMessage: '--bdsir implies --time-tree (Mode-2): the birth-death-SIR prior scores node times (serial tip ages via --dates).',
+        build: async (opts) => {
+            const { bdsirTerm } = await import('./bdsir');
+            return bdsirTerm({
+                intervals: int(opts.bdsirIntervals),
+                populationSize: num(opts.bdsirPopulation),
+                sampleN: !!opts.bdsirSampleN,
+                samplingFraction: num(opts.bdsirRho),
+                r0PriorLogMean: num(opts.bdsirR0Mean),
+                r0PriorLogSd: num(opts.bdsirR0Sd),
+                deltaPriorRate: num(opts.bdsirDeltaPrior),
+                rootAgePriorRate: num(opts.bdsirRootPrior),
+                r0Weight: num(opts.weightBdsirR0),
+                deltaWeight: num(opts.weightBdsirDelta),
+                sWeight: num(opts.weightBdsirSamplingProportion),
+                nWeight: num(opts.weightBdsirN),
+            });
+        },
+    },
+    {
+        name: 'masco-tree-prior', displayName: 'MASCO structured coalescent', category: 'phylogeography',
+        description: 'Structured (multi-deme) coalescent with migration.', flagKey: 'masco', cliFlag: '--masco',
+        exclusiveGroup: 'tree-prior', impliesTimeTree: true, outputs: ['timed-tree', 'geographic-trait'],
+        requiresLeafAnnotations: ['phylogeography.deme'],
+        impliesTimeTreeMessage: '--masco implies --time-tree (Mode-2): the structured coalescent needs node times.',
+        build: async (opts, ctx) => {
+            const { mascotTerm } = await import('../phylogeo/mascot');
+            const demes = ctx.mascoDemes ?? [];
+            const K = demes.length;
+            const parseList = (v: any) => String(v).split(',').map((s: string) => parseFloat(s.trim()));
+            const initNe = opts.mascoNe ? parseList(opts.mascoNe) : undefined;
+            const initMig = opts.mascoMigration ? parseList(opts.mascoMigration) : undefined;
+            if (initNe && initNe.length !== K) { process.stderr.write(`Error: --masco-ne needs ${K} values (one per deme), got ${initNe.length}\n`); process.exit(1); }
+            if (initMig && initMig.length !== K * (K - 1)) { process.stderr.write(`Error: --masco-migration needs ${K * (K - 1)} values (K(K-1) off-diagonal), got ${initMig.length}\n`); process.exit(1); }
+            return mascotTerm({
+                demes, annotationKind: 'phylogeography.deme', initNe, initMig,
+                neHyperRate: opts.mascoNePrior !== undefined ? num(opts.mascoNePrior) : undefined,
+                migPriorRate: opts.mascoMigPrior !== undefined ? num(opts.mascoMigPrior) : undefined,
+                neWeight: num(opts.weightMascoNe ?? '1'),
+                migWeight: num(opts.weightMascoMigration ?? '1'),
+            });
+        },
+    },
+];
+
+/** The single active tree prior (its flag set), or null (⇒ default coalescent).  Errors + exits
+ *  if more than one is set. */
+export function selectTreePrior(opts: any): TreePriorDescriptor | null {
+    const set = treePriorRegistry.filter(d => opts[d.flagKey]);
+    if (set.length > 1) {
+        const flags = set.map(d => d.cliFlag).join(' and ');
+        process.stderr.write(`Error: ${flags} both own the tree prior; choose one.\n`);
+        process.exit(1);
+    }
+    return set.length === 1 ? set[0] : null;
+}
