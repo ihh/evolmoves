@@ -468,7 +468,9 @@ describe('evolmoves CLI', () => {
         // the term's operators actually ran (partition + site-class + the field-parameter moves).
         expect(stderr).toMatch(/columnDynfieldPrior\.cluster\.reassignColumns/);
         expect(stderr).toMatch(/columnDynfieldPrior\.dynfield\.siteClassGibbs/);
-        expect(stderr).toMatch(/columnDynfieldPrior\.dynfield\.piFieldSlide/);
+        // Archetype-DP rewrite (Increment A): the free-tensor `piFieldSlide` was replaced by the
+        // DB-exact tempered block HR-Gibbs `piArchBlockGibbs` on the archetype simplices.
+        expect(stderr).toMatch(/columnDynfieldPrior\.dynfield\.piArchBlockGibbs/);
     }, 180000);
 
     it('--sample-dynfield is mutually exclusive with --gtr (it owns the substitution factor)', async () => {

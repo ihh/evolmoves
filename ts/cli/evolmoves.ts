@@ -1607,7 +1607,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
                 rhoChainWeight: parseFloat(opts.weightDynfieldRhochain),
             };
             pushTerm({ type: 'columnDynfield', params: dynParams, opts: dynOpts });
-            if (!quiet) process.stderr.write(`Registered cap>2 dynfield latent-field coevolution (\\secref{tkfdp-dynfield}; K_c=${KcDyn} site classes, L=${LDyn} fields, A=${A}, piField seeded from -m equilibrium, ρ_chain ${rhoChainDyn}, α_z ${opts.dynfieldAlphaz}; reassign weight ${dynOpts.reassignWeight} subsample ${dynOpts.reassignSubsample}, site-class weight ${dynOpts.siteClassWeight}; field-param moves piClass/piField/ρ/ρ_chain weights ${dynOpts.piClassWeight}/${dynOpts.piFieldWeight}/${dynOpts.rhoWeight}/${dynOpts.rhoChainWeight}; FIXED ALIGNMENT).\n`);
+            if (!quiet) process.stderr.write(`Registered cap>2 dynfield latent-field coevolution (\\secref{tkfdp-dynfield}; K_c=${KcDyn} site classes, L=${LDyn} fields, A=${A}, piField seeded from -m equilibrium, ρ_chain ${rhoChainDyn}, α_z ${opts.dynfieldAlphaz}; reassign weight ${dynOpts.reassignWeight} subsample ${dynOpts.reassignSubsample}, site-class weight ${dynOpts.siteClassWeight}; field-param moves piClass/piArch/ρ/ρ_chain weights ${dynOpts.piClassWeight}/${dynOpts.piFieldWeight}/${dynOpts.rhoWeight}/${dynOpts.rhoChainWeight}; FIXED ALIGNMENT).\n`);
         }
         if (opts.sampleCat) {
             // CAT-Poisson DP site-profile mixture (\secref{cat}): the term owns the
