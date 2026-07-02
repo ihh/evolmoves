@@ -89,7 +89,7 @@ audited current state per a code+memory pass on 2026-06-23, refreshed
   connectivity prior + bit-flip MH); full CLI (`--trait-ctmc/--trait-data/--trait-kind/
   --trait-bssvs`).  LaTeX `\secref{trait-ctmc}`.
 - **F3.6(b) MASCO structured coalescent — term shipped (LaTeX proposal pending).**
-  `mascotTerm` (`ts/timetree/mascot.ts`): per-lineage deme-probability backward ODE,
+  `mascotTerm` (`ts/phylogeo/mascot.ts`): per-lineage deme-probability backward ODE,
   per-deme Ne + migration matrix, `ownsTreePrior` single-genealogy-prior ownership
   (`validateTreePriorOwnership` — the correct seam, NOT the factor registry), K=1 →
   Kingman collapse.  LaTeX section awaiting approval (`doc/archive/proposals/masco-latex-section.md`).

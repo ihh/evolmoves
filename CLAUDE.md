@@ -621,7 +621,7 @@ moves that call them but no standalone unit test.
   `\secref{subparam}`).  Plugin param-training also shipped (MixDom `--sample-mixdom`).
 - ~~Coalescent/clock priors~~ **DONE**: constant-Ne coalescent + UCLN relaxed clock +
   Mode-2 time-tree (`--time-tree`); MASCO structured-coalescent term built
-  (`ts/timetree/mascot.ts`, `\secref{masco}`; CLI wiring in progress).  Uniform tree
+  (`ts/phylogeo/mascot.ts`, `\secref{masco}`; CLI wiring in progress).  Uniform tree
   prior remains the Mode-1 default.
 - ~~Full MCMC kernel loop with mixing diagnostics~~ **DONE**: `runMCMC`/`mcmc-runner.ts`
   with ESS/structure-ESS diagnostics, adaptive move weighting, replica exchange (MC³).

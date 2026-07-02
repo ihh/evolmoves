@@ -1,5 +1,5 @@
 /**
- * F3.6(b) MASCO / MASCOT structured-coalescent term (ts/timetree/mascot.ts).
+ * F3.6(b) MASCO / MASCOT structured-coalescent term (ts/phylogeo/mascot.ts).
  *
  * The load-bearing gate: at K=1 (one deme) MASCOT collapses EXACTLY to the Kingman coalescent
  * (coalescentLogDensity).  Plus: migration generator shape; ownsTreePrior single-ownership;
@@ -13,7 +13,7 @@ import { nodeTimesStateSlot, clockRatesStateSlot, rootStateSlot } from '../tree-
 import { coalescentLogDensity, neHyperLogPrior, constantCoalescentTerm } from '../timetree/coalescent';
 import {
   mascotLogDensity, migrationGenerator, mascotTerm, MASCOT_NE_SLOT, MASCOT_MIG_SLOT,
-} from '../timetree/mascot';
+} from '../phylogeo/mascot';
 import { seededRNG } from '../rng';
 
 // 3-leaf rooted timed tree: leaves 0,1,2 at age 0; node 3 = parent(0,1) at 0.5; root 4 at 1.0.
