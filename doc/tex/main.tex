@@ -3596,6 +3596,45 @@ reverse target being the merged $(i,k)$ branch.  Under $\proposal_L$, \pgamtm\ i
 regraft: the policy supplies only the topology selection, and the $w_z$-weighted realignment of \pgamtm\ then runs at the
 chosen branch.
 
+\subsubsection{Pluggable and support-restricted policies}
+\seclabel{pluggableattach}
+
+\providecommand{\attachcand}{\mathcal{C}}
+\providecommand{\feasible}{\mathrm{feas}}
+
+The policies above differ only in the {\em weight} each assigns to the candidate branches of
+the contracted tree; the reattachment kernel (\algoref{prunegraftalign}, \secref{timevalidspr})
+computes the forward and reverse selection normalisers over those weights and folds their ratio
+into the acceptance.  Two extensions of this seam are used by downstream constraints and by
+learned proposals.
+
+\paragraph{Arbitrary weights affect mixing, not correctness.}
+Let a policy weight each candidate $c\in\attachcand(\history)$ by any strictly positive
+$\proposal_{\rm att}(c\mid\history)$ --- a hand-designed score, the likelihood weight
+$e^{\beta\log L_{\rm sub}(\history_c)}$ above, or the output of a learned network.  The
+multiple-try acceptance (\eqnref{pgamtmweight}) depends on the policy only through the
+exactly-computed selection ratio
+$\proposal_{\rm att}(\text{rev})/\proposal_{\rm att}(\text{fwd})$ --- the ratio of normalisers
+over $\attachcand(\history')$ and $\attachcand(\history)$ --- so $\targetdistribution$ is
+invariant for {\em any} weights.  A mis-specified or untrained weight therefore costs only
+mixing rate: the policy is an efficiency knob behind the exact kernel, and a learned scorer owes
+no correctness proof beyond supplying its weight.
+
+\paragraph{Support restriction preserves detailed balance.}
+Let $\feasible(\cdot)$ be a predicate on states (e.g.\ ``every constrained taxon set is a
+clade''), and restrict the candidate set to
+$\attachcand_{\feasible}(\history)=\{c\in\attachcand(\history):\feasible(\history_c)\}$ with the
+weights renormalised over it.  Applied {\em identically} to the forward set
+$\attachcand_{\feasible}(\history)$ and the reverse set $\attachcand_{\feasible}(\history')$,
+this leaves the move a valid Metropolis--Hastings update on the feasible subspace
+$\{\history:\feasible(\history)\}$: an infeasible target is simply absent from the support, two
+feasible states carry indicator $1/1$, and the only change to the acceptance is that the
+restricted normalisers replace the unrestricted ones --- both enumerated by the {\em same}
+filter forward and reverse.  No normalising constant of the constrained target is required.
+This is the mechanism of a monophyly constraint (a user-specified taxon set required to remain a
+clade): the support-filtering already used for time-validity (\secref{timevalidspr}), with
+$\feasible$ additionally testing clade membership.
+
 \subsubsection{Slice sampling (SliceSample, SliceBranch)}
 \seclabel{slicesample}
 \index{\slicesample}\index{\slicebranch}
