@@ -4789,8 +4789,9 @@ at start of run:
   constraint \eqref{eq:timeorder} as fixed nonzero leaf ages (input data, not
   sampled);
 \item a {\em node-age prior} on the age of at least one specified most-recent
-  common ancestor (lognormal or offset-gamma; monophyly of the calibrated clade
-  enforced at proposal construction, not acceptance);
+  common ancestor (\secref{nodecalibration}; monophyly of the calibrated clade
+  enforced at proposal construction --- the support restriction of
+  \secref{pluggableattach} --- not acceptance);
 \item a {\em prior on the overall clock rate} (e.g.\ on $\clockrate$ or on
   $e^{M}$); or
 \item an {\em informative tree prior} whose parameters fix the height scale
@@ -4799,6 +4800,77 @@ at start of run:
 \end{enumerate}
 A chain with none of (1)--(4) wanders the rate--time manifold without converging
 on either axis; the start-of-run validator rejects such a configuration.
+
+
+\subsection{Node-age calibrations and monophyly constraints}
+\seclabel{nodecalibration}
+
+\providecommand{\mrca}{\mathrm{MRCA}}
+\providecommand{\calset}{S}
+\providecommand{\caloffset}{o}
+\providecommand{\monoindicator}{\mathbf{1}_{\mathrm{mono}}}
+
+This subsection realises calibration-mandate source (2) of \secref{calibration}: a prior
+density on the age of a named divergence, with the monophyly constraint that makes that
+divergence a well-defined node.  Both are composable plugin terms (\secref{timetreeprior}),
+neither owns the tree-prior factor, and both reuse the Mode-2 moves of \secref{timetreemoves}
+unchanged.
+
+\paragraph{Monophyly constraint.}
+A constraint names a taxon (leaf) set $\calset$ and requires it to remain {\em monophyletic}:
+some node $m$ has $\leaves(m)=\calset$ exactly (all of $\calset$, nothing outside it).  Write
+the hard indicator
+\begin{equation}
+\monoindicator(\calset;\tree) = \begin{cases} 1 & \exists\, m:\ \leaves(m)=\calset,\\[2pt]
+  0 & \text{otherwise,}\end{cases}
+\eqnlabel{monophyly}
+\end{equation}
+and let $\mrca(\calset)$ be that node $m$ when it exists.  The constraint multiplies the tree
+prior, $\prob{\tree,\{\nodeage_n\}}\,\monoindicator(\calset;\tree)$, restricting its support to
+trees in which $\calset$ is a clade; a set of constraints must be mutually compatible (pairwise
+nested or disjoint), checked once against the (conforming) initial tree.  It is enforced by the
+support restriction of \secref{pluggableattach} --- the regraft kernel drops any candidate that
+would break the clade, applied identically forward and reverse so detailed balance is preserved
+and the constraint never enters a finite Hastings ratio (``at proposal construction'') --- with
+a target-indicator backstop ($\log\monoindicator$, $-\infty$ off the constrained set) for the
+initial state.
+
+\paragraph{Node-age calibration density.}
+For a monophyletic calibrated set $\calset$ with $m=\mrca(\calset)$, a calibration places a
+prior density on the age $\nodeage_m$.  Following the offset-plus-family parameterisation
+\cite{YangRannala2006}, a hard minimum $\caloffset\ge 0$ (e.g.\ a fossil bound) shifts a base
+family $g$ on $[0,\infty)$:
+\begin{equation}
+\log\prob{\nodeage_m\mid\caloffset,\theta} = \begin{cases}
+  \log g(\nodeage_m-\caloffset\mid\theta) & \nodeage_m\ge\caloffset,\\[2pt]
+  -\infty & \nodeage_m<\caloffset,\end{cases}
+\eqnlabel{nodeagecalibration}
+\end{equation}
+with $g$ one of lognormal $(M,S)$, exponential (mean $\mu$), gamma (shape $\alpha$, rate
+$\beta$), or uniform $(0,w)$ (so $\nodeage_m\in[\caloffset,\caloffset+w]$); a normal (mean, sd)
+family is also offered for a symmetric secondary calibration, with the offset absorbed into the
+mean.  A calibration on $\calset$ {\em implies} the monophyly constraint \eqref{eq:monophyly} on
+$\calset$: were $\calset$ not a clade, $\mrca(\calset)$ would be the ancestor of the smallest
+clade {\em containing} $\calset$ --- a larger, topology-dependent node --- so $\nodeage_m$ would
+not name the intended divergence.  The term adds \eqref{eq:nodeagecalibration} to the target and
+declares itself a time-scale source, satisfying the mandate of \secref{calibration}.
+
+\paragraph{Composition, and a documented approximation.}
+The calibration composes multiplicatively with the genealogy prior (\secref{coalescent},
+\secref{yuleprior}, \secref{bdpriors}): $\prob{\tree,\{\nodeage_n\}\mid\cdot}\cdot\prod_k
+\prob{\nodeage_{m_k}\mid\caloffset_k,\theta_k}$.  This {\em double-counts} the calibrated age
+against the tree prior's own marginal on $\nodeage_{m_k}$ --- the induced marginal is the
+product of the two, not the user's density \cite{HeledDrummond2012}.  The exact remedy (the
+{\em calibrated} Yule / birth-death prior of \cite{HeledDrummond2012}: condition the tree
+process on the calibrated clade age and set that node's marginal to the user's density)
+requires the conditional reconstructed-tree densities and ranked-history counts and is
+deferred, sharing the conditioned-tree machinery of the fossilised birth-death
+(\secref{bdpriors}).  v1 ships the naive multiplicative form; the bias is mildest under the
+constant-size coalescent (\secref{coalescent}), the recommended default for a single
+calibration with an estimated tree prior.  A tight hard bound mixes poorly under the
+multiplicative time-scaling moves (which ignore it); a window-clamped calibration-aware slide
+is a further deferred refinement.  The calibration prior is validated by simulation-based
+calibration \cite{Hohna2016}.
 
 
 \subsection{The likelihood is unchanged in Mode 2}
