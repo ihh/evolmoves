@@ -32,7 +32,7 @@ as it completes (don't let them pile up) and fix its in-repo path references whe
 
 ## Current state (last updated 2026-07-01)
 
-The MCMC kernel is validated and the fast suite is green (1666 tests / 192 suites, ~4 min).
+The MCMC kernel is validated and the fast suite is green (1683 tests / 193 suites, ~4 min).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
 ### MCMC kernel
@@ -147,6 +147,34 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   `_stat_bd_db.test.ts` (the (d,ε) slides DB-validated to marginal TV < 0.04 against an
   INDEPENDENT importance-sampling reference — cf. [[exact-grid-unreliable-for-ridge-posteriors]]).
 
+### F3 fossilised birth-death (FBD, serially-sampled) — SHIPPED (2026-07-01, spec-first)
+- **The through-time-sampling sibling of crBD** — the forward-time counterpart of the
+  serial coalescent. LaTeX `\secref{fbd}` lives in the **phylodynamics appendix**
+  (`doc/tex/phylodynamics.tex`, `\input` by main.tex; see the phylodynamics-exemption note
+  below). Density `\eqref{eq:fbddensity}` (removal-on-sampling, r=1, NO sampled ancestors):
+  `log P = N0 logρ + (N−1)logλ + Nψ logψ + log q(t_root) + Σ_internal log q(t_i) − Σ_serial log q(y_j)`,
+  process functions `\eqref{eq:fbdfunctions}` `E(τ)` (no-sampled-descendant, `E(0)=1−ρ`) and
+  `q(τ)=4e^{−c1τ}/D²` with `c1=√((λ−μ−ψ)²+4λψ)`, `c2=−(λ−μ−2λρ−ψ)/c1`. At ψ=0,ρ=1 collapses
+  EXACTLY to crBD `p_0`/`p_1` (⇒ FBD→crBD→Yule bit-check). `\cite{Stadler2010,HeathHuelsenbeckStadler2014,MacPhersonEtAl2022,Gavryushkina2014,Stadler2013}`.
+- `ts/timetree/fbd.ts` `fbdTerm`: `ownsTreePrior` sibling; reuses crBD `bd.diversification`
+  (d) + `bd.turnover` (ε) slides (⇒ λ>μ, the fossil-calibration regime; R_e<1 is BDSKY's
+  job) + OWNS `fbd.serialRate` (ψ, Exp prior, multiplicative-slide MH). Serial (dated) tips
+  = leaves with age>0 (via `--dates`); extant = age 0 (ρ-sampled). `fbdTermFixed(λ,μ,ψ)` for
+  DB/reduction tests; exports `fbdC1C2`/`fbdE`/`fbdLogQ`/`fbdLogDensity`/`fbdTreeStats`. FBD
+  and crBD use DIFFERENT ρ<1 conventions (crBD Stadler-2009 substitution; FBD Stadler-2010
+  c1/c2), coinciding at the default ρ=1.
+- CLI `--fbd` (implies `--time-tree`; mutually exclusive with `--birth-death`/`--yule`/`--masco`;
+  same genealogy-prior if/else); `--fbd-diversification-prior` / `--fbd-serial-rate-prior` /
+  `--fbd-sampling-fraction` / `--fbd-root-prior` / `--weight-fbd-{diversification,turnover,serial-rate}`.
+- Tests `fbd.test.ts` (E/q closed forms + ODE cross-checks, the two q forms agree, the
+  crBD/Yule reduction bit-check, density assembly, term logProb, slide HRs) + `_stat_fbd_db.test.ts`
+  (the (d,ε,ψ) slides DB-validated on a DATED tree to marginal TV < 0.05 vs an INDEPENDENT
+  importance-sampling reference).
+- **NEXT (queued):** the whole phylodynamics roadmap — P0 BDSKY (R_e(t) skyline; FBD ψ-density
+  piecewise-constant), P1a BDSIR, P1b growth-coalescent, P2 BDMM, P3a PhyDyn, P3b EpiInf
+  (`doc/findings/phylodynamics-roadmap-2026-07-01.md`). Deferred (named, NOT dropped): FBD
+  **sampled ancestors** (r<1, degree-2 nodes + SA moves; `\cite{Gavryushkina2014}`).
+
 ### F3 Yule + crBD generative SBC — SHIPPED (2026-07-01)
 - **Both diversification priors now have a generative simulation-based-calibration test**
   (`_stat_yule_sbc.test.ts` χ²=3.8; `_stat_bd_sbc.test.ts` (d,ε) χ²≈3–5; both ≪ 16.27 crit).
@@ -160,9 +188,10 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
 - Envelope: interval widths `w_k` from a mixture of `Exp(λ_j k + rootRate)`; Yule uses one
   component (exact conditional, ess≈K), crBD needs a `{d, λ}` 2-component mixture (its peak
   time-scale runs ~1/d→~1/λ; a single rate collapses worst-case ess ~17×).
-- Remaining F3 (task #24): **FBD** (needs tip-dating), tip-dating (F3.5); a generative
-  calibration SBC (deferred — the calibration has no sampled hyperparameter, so it needs a
-  node-age-recovery harness, not the param-SBC harness).
+- Remaining F3 (task #24): FBD **sampled ancestors** (r<1, degree-2 + SA moves —
+  `\cite{Gavryushkina2014}`); a generative calibration SBC (deferred — the calibration has
+  no sampled hyperparameter, so it needs a node-age-recovery harness, not the param-SBC
+  harness). (crBD-serial FBD itself is SHIPPED above; tip-dating + serial coalescent/MASCO shipped.)
 
 ### F5.5 Extension I (pluggable attachment-candidate policy) + F3.3 monophyly/calibration — SHIPPED (2026-07-01, spec-first)
 - **Extension I** (`\secref{pluggableattach}`, approved amendment): the regraft kernel's
@@ -368,6 +397,16 @@ clarifications) follow the same rule: propose first, apply after
 approval.  This includes the existing `\alglabel{}` / `\algoref{}`
 inconsistencies noted in the cross-reference table — they are flagged
 for a future proposed cleanup, not acted on unilaterally.
+
+**EXCEPTIONAL standing exemption — phylodynamics appendix (granted 2026-07-01).**
+For the phylodynamics build-out ONLY (FBD → BDSKY → BDSIR → growth-coalescent → BDMM →
+PhyDyn → EpiInf), Ian granted advance approval to add spec sections WITHOUT a per-change
+proposal, ON CONDITION that every such spec lives in the separate quarantined file
+`doc/tex/phylodynamics.tex` (`\input` by main.tex near the end; the `\input` line + minimal
+forward-reference glue in the main body are the only main-`main.tex` touches). He reviews
+the appendix at the END of the program. This exemption does NOT extend to the main-body
+spec — those still require per-change proposals. When the program completes, fold the
+review outcome back and treat main.tex as definitive again.
 
 ## Build & Test
 

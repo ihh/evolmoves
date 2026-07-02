@@ -1,0 +1,91 @@
+% =====================================================================
+%  Phylodynamic tree priors  (\input'ed by main.tex near the end)
+% ---------------------------------------------------------------------
+%  Placed in a SEPARATE file per Ian's exceptional standing-approval
+%  exemption (2026-07-01): the serially-sampled birth-death / genomic-
+%  epidemiology tree-prior specs batch here for one end-of-program review,
+%  quarantined from the definitive main-body spec.  Design record:
+%  doc/proposals/fbd-latex-amendment.md; roadmap:
+%  doc/findings/phylodynamics-roadmap-2026-07-01.md.
+% =====================================================================
+
+% --- macros local to the phylodynamics appendix -----------------------
+\newcommand\serialrate{\psi}      % serial (through-time) sampling rate (\secref{fbd})
+
+\section{Phylodynamic tree priors}
+\seclabel{phylodynamics}
+
+The tree priors of \secref{timetreeprior} sample the present-day population and treat
+sampling as exogenous (coalescent) or as a present-day probability $\samplefrac$
+(crBD, \secref{bdpriors}).  Genomic epidemiology and fossil calibration instead sample
+lineages {\em through time}: dated tips (serially-sampled pathogen genomes, or fossils)
+carry information about the birth, death, and sampling rates directly.  This appendix
+collects the serially-sampled birth-death family --- the fossilised birth-death
+(\secref{fbd}) and its epidemiological reparameterisations --- each an
+{\tt ownsTreePrior} genealogy term (\secref{timetreeprior}: at most one active), reusing
+the Mode-2 dated-tree machinery (tip dates of \secref{calibration}, the merged
+sampling/event timeline of the serial coalescent \secref{coalescent}).
+
+\subsection{Fossilised birth-death (serially-sampled)}
+\seclabel{fbd}
+
+The fossilised birth-death (FBD) process
+\cite{Stadler2010,HeathHuelsenbeckStadler2014} augments the crBD (\secref{bdpriors})
+with sampling {\em through time}: besides present-day sampling with probability
+$\samplefrac$, each extant lineage is sampled at Poisson rate $\serialrate$, producing
+dated tips at ages $\nodeage>0$ --- input data of \secref{calibration}, the forward-time
+counterpart of the serial coalescent's heterochronous tips.  Write
+$c_1=\sqrt{(\yulerate-\deathrate-\serialrate)^2+4\yulerate\serialrate}$ and
+$c_2=-(\yulerate-\deathrate-2\yulerate\samplefrac-\serialrate)/c_1$; two functions of a
+lineage age $\nodeage$ carry the process \cite{Stadler2010,MacPhersonEtAl2022}:
+\begin{equation}
+E(\nodeage)=\frac{(\yulerate+\deathrate+\serialrate)
+   +c_1\,\dfrac{e^{-c_1\nodeage}(1-c_2)-(1+c_2)}
+               {e^{-c_1\nodeage}(1-c_2)+(1+c_2)}}{2\yulerate},
+\qquad
+q(\nodeage)=\frac{4\,e^{-c_1\nodeage}}
+   {\big(e^{-c_1\nodeage}(1-c_2)+(1+c_2)\big)^2},
+\eqnlabel{fbdfunctions}
+\end{equation}
+$E(\nodeage)$ the probability a lineage of age $\nodeage$ leaves no sampled descendant
+($E(0)=1-\samplefrac$) and $q$ the branch propagator ($q(0)=1$); equivalently
+$E'=-(\yulerate+\deathrate+\serialrate)E+\yulerate E^2+\deathrate$ and
+$q(\nodeage)=\exp\!\int_0^\nodeage\!\big(2\yulerate E-(\yulerate+\deathrate
++\serialrate)\big)$ \cite{MacPhersonEtAl2022}.  At $\serialrate=0,\samplefrac=1$ they
+reduce to the crBD functions \eqref{eq:bdfunctions}: $E\to p_0$, $q\to p_1$ (integrating
+the $q$ ODE gives the closed form above, algebraically identical to Stadler's
+$q=4/[2(1-c_2^2)+e^{-c_1\nodeage}(1-c_2)^2+e^{c_1\nodeage}(1+c_2)^2]$).
+
+For the reconstructed tree with $\nseqs$ tips --- $\nseqs_0$ sampled at the present
+(age $0$) and $\nseqs_\serialrate$ serially sampled at ages
+$y_1,\dots,y_{\nseqs_\serialrate}$ --- and $\nseqs-1$ branching nodes at ages
+$\nodeage_1>\cdots>\nodeage_{\nseqs-1}$ ($\nodeage_1$ the root $=$ origin), each sample
+terminal (removal on sampling; no sampled ancestors), the oriented-tree density
+telescopes to
+\begin{equation}
+\log\prob{\tree,\{\nodeage_n\},\{y_j\}\mid
+   \yulerate,\deathrate,\serialrate,\samplefrac}
+ = \nseqs_0\log\samplefrac+(\nseqs-1)\log\yulerate
+   +\nseqs_\serialrate\log\serialrate
+   +\log q(\nodeage_1)+\sum_{i=1}^{\nseqs-1}\log q(\nodeage_i)
+   -\sum_{j=1}^{\nseqs_\serialrate}\log q(y_j),
+\eqnlabel{fbddensity}
+\end{equation}
+conditioned on the origin ($\nodeage_1$; the root carries the doubled $q(\nodeage_1)$,
+as the crBD root carries $2\log p_1$ in \eqref{eq:bddensity}).  Conditioning
+additionally on sampling at least one lineage subtracts $\log\!\big(1-E(\nodeage_1)\big)$.
+At $\serialrate=0$ (no serial samples, $\nseqs_\serialrate=0$) \eqref{eq:fbddensity} is
+exactly the crBD \eqref{eq:bddensity} --- a bit-checked reduction (FBD $\to$ crBD $\to$
+Yule).
+
+The sampled parameters extend the crBD $(d,\epsilon)$ (\secref{bdpriors}) with the serial
+sampling rate $\serialrate$ (equivalently the epidemiological reparameterisation
+\cite{Stadler2013}: becoming-uninfectious rate $\delta=\deathrate+\serialrate$,
+reproduction number $R_e=\yulerate/\delta$, sampling proportion
+$\serialrate/\delta$); $\serialrate$ has no closed-form conjugate and is resampled by a
+Metropolis slide.  The serial tip ages $y_j$ are input data, not sampled.  The {\em
+sampled-ancestor} generalisation \cite{Gavryushkina2014} --- a nonzero probability that a
+sample is a direct ancestor (a degree-2 node), requiring a removal probability $r<1$ and
+sampled-ancestor add/remove moves --- is a later increment.  The {\em birth-death
+skyline} \cite{Stadler2013} makes $(\yulerate,\deathrate,\serialrate)$ piecewise-constant
+on time intervals, reusing \eqref{eq:fbdfunctions} per interval (a later increment).

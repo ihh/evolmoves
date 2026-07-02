@@ -4549,8 +4549,9 @@ $\{\clockrate_n\}$ (\secref{clock}):
 Each is a separate term in the target (the implementation makes each a plugin
 {\tt LogTargetTerm} owning its hyperparameters; exactly one term may own the
 tree-prior factor).  We give the constant-size and time-varying coalescent here;
-Yule, birth-death, and the fossilised birth-death are labelled placeholders
-(\secref{yuleprior}, \secref{bdpriors}) filled when their (sampled-ancestor) moves land.
+Yule (\secref{yuleprior}) and constant-rate birth-death (\secref{bdpriors}) are given
+below; the serially-sampled fossilised birth-death and its epidemiological extensions are
+the phylodynamics appendix (\secref{phylodynamics}).
 
 \subsubsection{Constant-size coalescent (Kingman)}
 \seclabel{coalescent}
@@ -4732,14 +4733,9 @@ $\epsilon\sim\mbox{Uniform}(0,1)$, resampled by Metropolis slides; $\yulerate$ h
 closed-form conjugate under $\deathrate>0$ (unlike the Yule), so both are Metropolis
 moves.  The root-age treatment and time-scaling are as in the Yule
 (\secref{yuleprior}); the prior is validated by simulation-based calibration against
-a crBD simulator.  The {\em fossilised} birth-death
-\cite{Stadler2010,HeathHuelsenbeckStadler2014} (serially-sampled, with
-sampled-ancestor moves of \secref{timetreemoves} and tip dates of
-\secref{calibration}) is a later increment: serially-sampled tips under a
-birth-death process require the sampling-through-time density \cite{Stadler2010}
-(a Poisson sampling rate through time), a genuinely different process from the
-present-day-$\samplefrac$-sampling reconstructed crBD above --- so tip-dating v1
-pairs with the serial coalescent (\secref{coalescent}), not this prior.
+a crBD simulator.  The {\em fossilised} birth-death (serially-sampled tips under a
+birth-death process, the forward-time sibling of the serial coalescent
+\secref{coalescent}) is the phylodynamics appendix \secref{fbd}.
 
 
 \subsection{Molecular clock priors}
@@ -8188,6 +8184,11 @@ When $\nfamilies = 1$, \eqnref{linkage-target} reduces to the single-history
 log target of \secref{likelihood}: the global/local split is vacuous, there is
 one family factor, and the global priors are the family's parameter priors
 counted once.  The collection target is thus a strict generalisation.
+
+
+% Phylodynamic tree priors (serially-sampled birth-death / genomic epidemiology).
+% Quarantined in a separate file under Ian's standing-approval exemption (2026-07-01).
+\input{phylodynamics}
 
 
 \printbibliography[heading=bibintoc]
