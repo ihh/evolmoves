@@ -32,7 +32,7 @@ as it completes (don't let them pile up) and fix its in-repo path references whe
 
 ## Current state (last updated 2026-07-01)
 
-The MCMC kernel is validated and the fast suite is green (1620 tests / 187 suites, ~4 min).
+The MCMC kernel is validated and the fast suite is green (1657 tests / 190 suites, ~4 min).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
 ### MCMC kernel
@@ -160,8 +160,39 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
 - Envelope: interval widths `w_k` from a mixture of `Exp(λ_j k + rootRate)`; Yule uses one
   component (exact conditional, ess≈K), crBD needs a `{d, λ}` 2-component mixture (its peak
   time-scale runs ~1/d→~1/λ; a single rate collapses worst-case ess ~17×).
-- Remaining F3 (task #24): **FBD** (needs tip-dating), monophyly/calibration constraints
-  (F3.3), tip-dating (F3.5).
+- Remaining F3 (task #24): **FBD** (needs tip-dating), tip-dating (F3.5); a generative
+  calibration SBC (deferred — the calibration has no sampled hyperparameter, so it needs a
+  node-age-recovery harness, not the param-SBC harness).
+
+### F5.5 Extension I (pluggable attachment-candidate policy) + F3.3 monophyly/calibration — SHIPPED (2026-07-01, spec-first)
+- **Extension I** (`\secref{pluggableattach}`, approved amendment): the regraft kernel's
+  attachment-candidate policy is pluggable — a term supplies `attachmentPolicy.candidateFilter`
+  (a per-candidate feasibility predicate) which `reattachMTM` applies IDENTICALLY to the forward
+  AND reverse candidate sets, so the support restriction is **DB-preserving by the
+  support-restriction lemma**. Two LaTeX contracts: (1) arbitrary/learned candidate weights
+  affect mixing not correctness (the MTM Hastings owns invariance — the NN-proposal firewall of
+  `doc/proposals/nn-mcmc-proposal-plan.md`); (2) a symmetric feasibility filter preserves DB.
+  Reconciled with the existing NN-MCMC plan: the neural regraft residual `f_θ` is a later
+  `candidateScorer` on this SAME seam (NOT a general async term-Proposal). Wired for Mode-2;
+  Mode-1 filter is a later increment.
+- **Monophyly** (`ts/timetree/monophyly.ts`): `tree.ts` `mrca`/`isMonophyletic` (fixed a latent
+  `Leaves(n,T,root)` = all-leaves bug); `monophylyConstraintTerm` enforces via the
+  `candidateFilter` (primary, "at proposal construction") + a correct-root `logProb` indicator
+  backstop (reads the DATED root from extra — max-id differs in Mode-2). `graftKeepsClades`
+  predicate is correct-by-construction (collapsed candidate tree + `isMonophyletic`), validated
+  vs brute-force full-tree. DB-validated: `_stat_db_monophyly_constrained` — VIOLATIONS=0
+  (chain never leaves the constrained space) + flux maxDev 0.405<0.5 on the constrained space;
+  unconstrained regression unchanged.
+- **F3.3 node-age calibration** (`\secref{nodecalibration}`, applied amendment;
+  `ts/timetree/calibration.ts`): `nodeAgeCalibrationTerm` scores `t_MRCA(S)` under the
+  offset+family density `\eqref{eq:nodeagecalibration}` (lognormal/exponential/gamma/uniform/
+  normal), BINDS S monophyletic, `providesTimeCalibration` (mandate source 2). Naive
+  multiplicative composition — Heled&Drummond (2012) double-counting flagged as a documented v1
+  approximation (correction deferred, shares FBD's conditioned-tree machinery). `\cite`s
+  YangRannala2006/HeledDrummond2012/Hohna2016.
+- CLI `--constraint "A,B|C,D"` (monophyly) + `--calibrate "A,B:family:params:offset"` (both imply
+  `--time-tree`; start-of-run conformity check). Mode-2 single-chain ⇒ no term-codec needed.
+- Remaining: a calibration-density recovery/SBC test; the Heled-Drummond correction (v2).
 
 ### F1.6 (per-leaf annotation data) — foundational subset shipped (2026-06-11)
 - `History.leafAnnotations?: Map<string, Map<Node, unknown>>` field.
