@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- (a) Constant-population coalescent + strict clock + HKY substitution.
+     The canonical BEAST2 "primates"-style contemporaneous phylogenetics run. -->
+<beast version="2.6" namespace="beast.core:beast.evolution.alignment:beast.evolution.tree.coalescent:beast.evolution.substitutionmodel:beast.evolution.sitemodel:beast.evolution.branchratemodel">
+  <data id="alignment" dataType="nucleotide">
+    <sequence taxon="Human"   value="AGCTAGCTAGCTAACG"/>
+    <sequence taxon="Chimp"   value="AGCTAACTAGCTAACG"/>
+    <sequence taxon="Gorilla" value="AGCTAGCTAGGTAACG"/>
+    <sequence taxon="Orang"   value="AGTTAGCTAGCTAACA"/>
+  </data>
+
+  <tree id="Tree" spec="beast.evolution.tree.Tree"/>
+
+  <run spec="MCMC" chainLength="1000000">
+    <distribution id="posterior" spec="util.CompoundDistribution">
+      <distribution id="prior" spec="util.CompoundDistribution">
+        <distribution id="CoalescentConstant" spec="Coalescent">
+          <populationModel id="ConstantPopulation" spec="ConstantPopulation">
+            <parameter name="popSize" value="0.3"/>
+          </populationModel>
+          <treeIntervals spec="TreeIntervals" tree="@Tree"/>
+        </distribution>
+      </distribution>
+
+      <distribution id="likelihood" spec="util.CompoundDistribution">
+        <distribution id="treeLikelihood" spec="TreeLikelihood" data="@alignment" tree="@Tree">
+          <siteModel id="SiteModel" spec="SiteModel">
+            <substModel id="hky" spec="HKY">
+              <parameter name="kappa" value="2.0"/>
+              <frequencies id="freqs" spec="Frequencies" data="@alignment"/>
+            </substModel>
+          </siteModel>
+          <branchRateModel id="StrictClock" spec="StrictClockModel">
+            <parameter name="clock.rate" value="1.0"/>
+          </branchRateModel>
+        </distribution>
+      </distribution>
+    </distribution>
+  </run>
+</beast>

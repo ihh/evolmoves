@@ -1,0 +1,11 @@
+# Expected EvolMoves conversion for d-yule-relaxed-clock.xml
+#
+# Tree prior : YuleModel                        -> --yule (implies --time-tree)
+# Substitution: GTR                             -> --gtr
+# Clock      : UCRelaxedClockModel (UCLN)       -> --time-tree UCLN relaxed clock (the Mode-2 default clock)
+# Dates      : (contemporaneous)                -> (none)
+#
+# Target CLI:
+#   evolmoves mcmc -i input.sto -m model.json --yule --gtr
+#
+# Flags asserted by the test: --yule, --gtr

@@ -1,12 +1,37 @@
 /**
- * Tests for the minimal BEAST XML reader (`ts/io/beast-xml.ts`).
+ * Tests for the BEAST XML reader (`ts/io/beast-xml.ts`) AND the BEAST2 →
+ * EvolMoves converter (`ts/io/beast-import.ts`).
  *
- * The reader's contract is to round-trip the BEAST tutorial primates
- * example shape: <taxa>, <alignment>, optional <newick>, and the
- * top-level substitution-model fragments.
+ * The reader round-trips both the BEAST1 tutorial shape (<taxa>,
+ * <alignment>, <newick>, top-level model fragments) AND the BEAST2 shape
+ * (<data>/<sequence value=>, <trait traitname="date">, <distribution
+ * spec="…">).  The converter maps a parsed XML onto an EvolMoves invocation
+ * (alignment FASTA + dates/trait TSVs + CLI flags); it is validated against
+ * the example library in `doc/examples/beast/`.
  */
 import { describe, it, expect } from '@jest/globals';
-import { parseBeastXML } from '../io/beast-xml';
+import * as fs from 'fs';
+import * as path from 'path';
+import { parseBeastXML, specLeaf, parseTraitSetValue } from '../io/beast-xml';
+import { beastToEvolMoves, cliString, rowsToFasta, toStockholm, BeastConversion } from '../io/beast-import';
+
+const EXAMPLE_DIR = path.join(__dirname, '..', '..', 'doc', 'examples', 'beast');
+
+/** Load an example XML, convert it, return the conversion. */
+function convertExample(name: string): BeastConversion {
+    const xml = fs.readFileSync(path.join(EXAMPLE_DIR, name), 'utf8');
+    return beastToEvolMoves(parseBeastXML(xml));
+}
+
+/** The set of long flags in a conversion (ignoring order + values). */
+function flagSet(conv: BeastConversion): Set<string> {
+    return new Set(conv.flags.map(f => f.flag));
+}
+
+/** The value of a specific flag (or undefined). */
+function flagValue(conv: BeastConversion, flag: string): string | undefined {
+    return conv.flags.find(f => f.flag === flag)?.value;
+}
 
 const PRIMATES_LIKE = `<?xml version="1.0"?>
 <beast>
@@ -117,5 +142,247 @@ describe('parseBeastXML', () => {
         expect(out.taxa[0].attrs.get('host')).toBe('bat');
         // A taxon with no <attr> children still has an (empty) attrs map.
         expect(out.taxa[1].attrs.size).toBe(0);
+    });
+});
+
+// ============================================================================
+// BEAST2-shape parsing (the converter's input path)
+// ============================================================================
+
+describe('parseBeastXML — BEAST2 shape', () => {
+    it('reads <data>/<sequence taxon= value=> alignments and declares taxa implicitly', () => {
+        const src = `<beast version="2.6">
+  <data id="aln" dataType="nucleotide">
+    <sequence taxon="A" value="ACGTACGT"/>
+    <sequence taxon="B" value="ACGTAAGT"/>
+  </data>
+</beast>`;
+        const out = parseBeastXML(src);
+        expect(out.alignments.length).toBe(1);
+        expect(out.alignments[0].rows.get('A')).toBe('ACGTACGT');
+        expect(out.alignments[0].rows.get('B')).toBe('ACGTAAGT');
+        // BEAST2 declares taxa implicitly via the sequences (no <taxa> block).
+        expect(out.taxa.map(t => t.id).sort()).toEqual(['A', 'B']);
+        // A <data idref=...> reference (no sequences) must NOT create an alignment.
+    });
+
+    it('does not create an alignment from a <data idref=...> reference', () => {
+        const src = `<beast version="2.6">
+  <data id="aln" dataType="nucleotide">
+    <sequence taxon="A" value="ACGT"/>
+  </data>
+  <run><distribution data="@aln"><data idref="aln"/></distribution></run>
+</beast>`;
+        const out = parseBeastXML(src);
+        expect(out.alignments.length).toBe(1);
+    });
+
+    it('reads a <trait traitname="date"> TraitSet into per-taxon dates', () => {
+        const src = `<beast version="2.6">
+  <data id="aln" dataType="nucleotide">
+    <sequence taxon="X" value="ACGT"/>
+    <sequence taxon="Y" value="ACGA"/>
+  </data>
+  <trait id="dt" traitname="date" value="X=2011.5,Y=2012.0"/>
+</beast>`;
+        const out = parseBeastXML(src);
+        const byId = new Map(out.taxa.map(t => [t.id, t] as const));
+        expect(byId.get('X')!.date).toBeCloseTo(2011.5);
+        expect(byId.get('Y')!.date).toBeCloseTo(2012.0);
+    });
+
+    it('reads a non-date <trait> TraitSet into per-taxon attrs', () => {
+        const src = `<beast version="2.6">
+  <data id="aln" dataType="nucleotide"><sequence taxon="X" value="ACGT"/></data>
+  <trait id="loc" traitname="location" value="X=UK"/>
+</beast>`;
+        const out = parseBeastXML(src);
+        expect(out.taxa[0].attrs.get('location')).toBe('UK');
+    });
+
+    it('specLeaf extracts the final dotted class name, lower-cased', () => {
+        expect(specLeaf('beast.evolution.substitutionmodel.GTR')).toBe('gtr');
+        expect(specLeaf('YuleModel')).toBe('yulemodel');
+        expect(specLeaf(undefined)).toBe('');
+    });
+
+    it('parseTraitSetValue splits A=x,B=y into a map', () => {
+        const m = parseTraitSetValue('A=1.0, B=2.0 , C=3.0,');
+        expect(m.get('A')).toBe('1.0');
+        expect(m.get('B')).toBe('2.0');
+        expect(m.get('C')).toBe('3.0');
+        expect(m.size).toBe(3);
+    });
+});
+
+// ============================================================================
+// Converter — example library (doc/examples/beast/*.xml)
+// ============================================================================
+
+describe('beastToEvolMoves — example library', () => {
+    it('(a) constant coalescent + strict clock + HKY → --time-tree --gtr', () => {
+        const conv = convertExample('a-constant-coalescent-hky.xml');
+        expect(flagSet(conv).has('--time-tree')).toBe(true);
+        expect(flagSet(conv).has('--gtr')).toBe(true);         // HKY → GTR superset
+        expect(conv.datesTSV).toBeUndefined();                 // contemporaneous
+        expect(conv.dataType).toBe('nucleotide');
+        expect(conv.taxa).toEqual(['Human', 'Chimp', 'Gorilla', 'Orang']);
+    });
+
+    it('(b) exponential-growth coalescent → --growth-coalescent-exp + --dates', () => {
+        const conv = convertExample('b-exponential-growth-coalescent.xml');
+        expect(flagSet(conv).has('--growth-coalescent-exp')).toBe(true);
+        expect(flagSet(conv).has('--gtr')).toBe(true);
+        expect(flagSet(conv).has('--dates')).toBe(true);
+        // Dates round-trip from the TraitSet.
+        expect(conv.datesTSV).toContain('seqA\t2015');
+        expect(conv.datesTSV).toContain('seqD\t2018');
+    });
+
+    it('(c) BDSKY serial epi → --bdsky --bdsky-intervals 3 + --dates', () => {
+        const conv = convertExample('c-bdsky-serial-epi.xml');
+        expect(flagSet(conv).has('--bdsky')).toBe(true);
+        expect(flagValue(conv, '--bdsky-intervals')).toBe('3');   // reproductiveNumber dimension
+        expect(flagSet(conv).has('--dates')).toBe(true);
+        expect(conv.datesTSV).toContain('iso1\t2020.1');
+    });
+
+    it('(d) Yule + relaxed clock → --yule (UCLN via --time-tree)', () => {
+        const conv = convertExample('d-yule-relaxed-clock.xml');
+        expect(flagSet(conv).has('--yule')).toBe(true);
+        expect(flagSet(conv).has('--gtr')).toBe(true);
+        // UCLN relaxed clock is the Mode-2 default; --yule already implies --time-tree.
+        expect(conv.warnings.join(' ')).toMatch(/UCRelaxedClock|UCLN/i);
+    });
+
+    it('(e) GTR+Γ+I → --gtr --gamma 4 --invariable', () => {
+        const conv = convertExample('e-gtr-gamma-invariant.xml');
+        expect(flagSet(conv).has('--gtr')).toBe(true);
+        expect(flagValue(conv, '--gamma')).toBe('4');
+        expect(flagSet(conv).has('--invariable')).toBe(true);
+    });
+
+    it('(f) codon GY94 dN/dS → --sample-gy-omega', () => {
+        const conv = convertExample('f-codon-gy94-dnds.xml');
+        expect(conv.dataType).toBe('codon');
+        expect(flagSet(conv).has('--sample-gy-omega')).toBe(true);
+        // GY94 owns the substitution factor, so --gtr must NOT be emitted.
+        expect(flagSet(conv).has('--gtr')).toBe(false);
+    });
+
+    it('(g) dated-tip constant coalescent → --time-tree + --dates', () => {
+        const conv = convertExample('g-dated-tip-coalescent.xml');
+        expect(flagSet(conv).has('--time-tree')).toBe(true);
+        expect(flagSet(conv).has('--dates')).toBe(true);
+        expect(conv.datesTSV).toContain('s2001\t2001');
+    });
+
+    it('(h) Mascot structured coalescent → --masco --masco-deme-data', () => {
+        const conv = convertExample('h-mascot-structured-coalescent.xml');
+        expect(flagSet(conv).has('--masco')).toBe(true);
+        expect(flagSet(conv).has('--masco-deme-data')).toBe(true);
+        expect(conv.traitName).toBe('location');
+        expect(conv.traitTSV).toContain('tipUK1\tUK');
+        expect(conv.traitTSV).toContain('tipUSA1\tUSA');
+    });
+
+    it('(i) calibrated Yule (MRCAPrior, lognormal, offset 6) → --yule --calibrate', () => {
+        const conv = convertExample('i-calibrated-yule-mrca.xml');
+        expect(flagSet(conv).has('--yule')).toBe(true);
+        const cal = flagValue(conv, '--calibrate');
+        expect(cal).toBeDefined();
+        expect(cal).toContain('Human,Chimp,Gorilla');
+        expect(cal).toContain('lognormal:1.5,0.4');
+        expect(cal).toContain(':6');   // offset (hard minimum age)
+    });
+
+    it('every example produces a fixed-alignment warning (EvolMoves co-samples the MSA, BEAST does not)', () => {
+        for (const name of fs.readdirSync(EXAMPLE_DIR).filter(f => f.endsWith('.xml'))) {
+            const conv = convertExample(name);
+            expect(conv.warnings.some(w => /co-samples|fixed-alignment/i.test(w))).toBe(true);
+        }
+    });
+
+    it('every example round-trips its alignment to non-empty FASTA', () => {
+        for (const name of fs.readdirSync(EXAMPLE_DIR).filter(f => f.endsWith('.xml'))) {
+            const conv = convertExample(name);
+            expect(conv.alignmentFasta.length).toBeGreaterThan(0);
+            // FASTA header count == taxon count.
+            const headers = conv.alignmentFasta.split('\n').filter(l => l.startsWith('>'));
+            expect(headers.length).toBe(conv.taxa.length);
+        }
+    });
+});
+
+// ============================================================================
+// Converter — unsupported-construct handling (never silently drop)
+// ============================================================================
+
+describe('beastToEvolMoves — unsupported constructs', () => {
+    it('flags BDMM / multi-type birth-death as unsupported (no --bdmm flag), falls back to --bdsky', () => {
+        const src = `<beast version="2.6">
+  <data id="aln" dataType="nucleotide"><sequence taxon="A" value="ACGT"/><sequence taxon="B" value="ACGA"/></data>
+  <tree id="Tree"/>
+  <run><distribution spec="bdmmprime.distribution.BirthDeathMigrationDistribution" tree="@Tree"/>
+       <distribution spec="TreeLikelihood" data="@aln" tree="@Tree"><siteModel spec="SiteModel"><substModel spec="GTR"/></siteModel></distribution></run>
+</beast>`;
+        const conv = beastToEvolMoves(parseBeastXML(src));
+        expect(conv.unsupported.some(u => /BDMM/i.test(u.construct))).toBe(true);
+        expect(flagSet(conv).has('--bdsky')).toBe(true);   // single-type fallback
+    });
+
+    it('flags a Bayesian Skyline (non-parametric) population as unsupported', () => {
+        const src = `<beast version="2.6">
+  <data id="aln" dataType="nucleotide"><sequence taxon="A" value="ACGT"/><sequence taxon="B" value="ACGA"/></data>
+  <tree id="Tree"/>
+  <run><distribution spec="BayesianSkyline" tree="@Tree"/>
+       <distribution spec="TreeLikelihood" data="@aln" tree="@Tree"><siteModel spec="SiteModel"><substModel spec="JC69"/></siteModel></distribution></run>
+</beast>`;
+        const conv = beastToEvolMoves(parseBeastXML(src));
+        expect(conv.unsupported.some(u => /skyline/i.test(u.construct))).toBe(true);
+        expect(flagSet(conv).has('--time-tree')).toBe(true);   // constant-Ne fallback
+    });
+
+    it('flags an uncorrelated-exponential relaxed clock (UCED) as unsupported', () => {
+        const src = `<beast version="2.6">
+  <data id="aln" dataType="nucleotide"><sequence taxon="A" value="ACGT"/><sequence taxon="B" value="ACGA"/></data>
+  <tree id="Tree"/>
+  <run><distribution spec="YuleModel" tree="@Tree"/>
+       <distribution spec="TreeLikelihood" data="@aln" tree="@Tree">
+         <siteModel spec="SiteModel"><substModel spec="GTR"/></siteModel>
+         <branchRateModel spec="beast.evolution.branchratemodel.UCRelaxedClockModelExponential" tree="@Tree"/>
+       </distribution></run>
+</beast>`;
+        const conv = beastToEvolMoves(parseBeastXML(src));
+        expect(conv.unsupported.some(u => /exponential relaxed|UCED/i.test(u.construct))).toBe(true);
+    });
+});
+
+// ============================================================================
+// Converter — output helpers
+// ============================================================================
+
+describe('beast-import output helpers', () => {
+    it('rowsToFasta renders taxon→sequence as FASTA', () => {
+        const rows = new Map([['A', 'ACGT'], ['B', 'ACGA']]);
+        expect(rowsToFasta(rows)).toBe('>A\nACGT\n>B\nACGA\n');
+    });
+
+    it('toStockholm embeds rows + a #=GF NH tree', () => {
+        const rows = new Map([['A', 'AC-GT'], ['B', 'ACAGT']]);
+        const stk = toStockholm(rows, '((A:0.1,B:0.2):0.05)');
+        expect(stk).toContain('# STOCKHOLM 1.0');
+        expect(stk).toContain('#=GF NH ((A:0.1,B:0.2):0.05);');
+        expect(stk).toContain('A\tAC-GT');
+        expect(stk).toContain('//');
+    });
+
+    it('cliString assembles an evolmoves mcmc command from the flags', () => {
+        const conv = convertExample('e-gtr-gamma-invariant.xml');
+        const cli = cliString(conv, { input: 'in.sto', model: 'm.json', output: 'out.sto' });
+        expect(cli.startsWith('evolmoves mcmc -i in.sto -m m.json -o out.sto')).toBe(true);
+        expect(cli).toContain('--gtr');
+        expect(cli).toContain('--gamma 4');
+        expect(cli).toContain('--invariable');
     });
 });

@@ -1,0 +1,12 @@
+# Expected EvolMoves conversion for a-constant-coalescent-hky.xml
+#
+# Tree prior : Coalescent + ConstantPopulation  -> --time-tree (EvolMoves default constant-Ne coalescent)
+# Substitution: HKY                             -> --gtr (HKY is a GTR sub-model; EvolMoves has no HKY-constrained sampler)
+# Site model : (no gamma, no invariant)         -> (none)
+# Clock      : StrictClockModel                 -> --time-tree (Mode-2 baseline; strict is the default clock)
+# Dates      : (contemporaneous)                -> (none)
+#
+# Target CLI (paths filled by the caller):
+#   evolmoves mcmc -i input.sto -m model.json --time-tree --gtr
+#
+# Flags asserted by the test: --time-tree, --gtr

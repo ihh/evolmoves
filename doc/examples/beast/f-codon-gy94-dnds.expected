@@ -1,0 +1,12 @@
+# Expected EvolMoves conversion for f-codon-gy94-dnds.xml
+#
+# Tree prior : Coalescent + ConstantPopulation  -> --time-tree
+# Substitution: GY94 codon (dataType=codon)     -> --sample-gy-omega (Goldman-Yang M0 dN/dS)
+#              requires a 61-codon model         -> -m ecm-rest.json
+#              kappa held fixed at 2             -> add --sample-gy-kappa to sample it
+# Clock      : StrictClockModel                 -> --time-tree
+#
+# Target CLI:
+#   evolmoves mcmc -i input.sto -m ecm-rest.json --time-tree --sample-gy-omega
+#
+# Flags asserted by the test: --sample-gy-omega

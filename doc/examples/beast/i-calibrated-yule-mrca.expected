@@ -1,0 +1,13 @@
+# Expected EvolMoves conversion for i-calibrated-yule-mrca.xml
+#
+# Tree prior : YuleModel                        -> --yule (implies --time-tree)
+# Substitution: GTR                             -> --gtr
+# Clock      : UCRelaxedClockModel (UCLN)       -> --time-tree UCLN relaxed clock
+# Calibration: MRCAPrior monophyletic LogNormal -> --calibrate "Human,Chimp,Gorilla:lognormal:1.5,0.4:6"
+#              (--calibrate binds monophyly, so no separate --constraint needed)
+#
+# Target CLI:
+#   evolmoves mcmc -i input.sto -m model.json --yule --gtr \
+#     --calibrate "Human,Chimp,Gorilla:lognormal:1.5,0.4:6"
+#
+# Flags asserted by the test: --yule, --calibrate (lognormal, offset 6)

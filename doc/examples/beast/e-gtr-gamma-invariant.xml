@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- (e) GTR + Gamma(4) + invariant sites, constant coalescent. The standard
+     nucleotide substitution-model workhorse. -->
+<beast version="2.6" namespace="beast.core:beast.evolution.alignment:beast.evolution.tree.coalescent:beast.evolution.substitutionmodel:beast.evolution.sitemodel">
+  <data id="alignment" dataType="nucleotide">
+    <sequence taxon="sp1" value="ACGTACGTACGTACGTACGT"/>
+    <sequence taxon="sp2" value="ACGTACGTACCTACGTACGT"/>
+    <sequence taxon="sp3" value="ACGTACGAACGTACGTACGT"/>
+    <sequence taxon="sp4" value="ACGTACGTACGTACGTAAGT"/>
+  </data>
+
+  <tree id="Tree" spec="beast.evolution.tree.Tree"/>
+
+  <run spec="MCMC" chainLength="1000000">
+    <distribution id="posterior" spec="util.CompoundDistribution">
+      <distribution id="CoalescentConstant" spec="Coalescent">
+        <populationModel id="ConstantPopulation" spec="ConstantPopulation">
+          <parameter name="popSize" value="1.0"/>
+        </populationModel>
+        <treeIntervals spec="TreeIntervals" tree="@Tree"/>
+      </distribution>
+
+      <distribution id="treeLikelihood" spec="TreeLikelihood" data="@alignment" tree="@Tree">
+        <siteModel id="SiteModel" spec="SiteModel" gammaCategoryCount="4">
+          <parameter name="shape" value="0.5"/>
+          <parameter name="proportionInvariant" value="0.1"/>
+          <substModel id="gtr" spec="GTR">
+            <parameter name="rateAC" value="1.0"/>
+            <parameter name="rateAG" value="3.0"/>
+            <parameter name="rateAT" value="1.0"/>
+            <parameter name="rateCG" value="1.0"/>
+            <parameter name="rateGT" value="1.0"/>
+            <frequencies id="freqs" spec="Frequencies" data="@alignment"/>
+          </substModel>
+        </siteModel>
+        <branchRateModel id="StrictClock" spec="StrictClockModel">
+          <parameter name="clock.rate" value="1.0"/>
+        </branchRateModel>
+      </distribution>
+    </distribution>
+  </run>
+</beast>

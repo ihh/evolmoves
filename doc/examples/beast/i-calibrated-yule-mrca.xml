@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- (i) Yule prior + a monophyly-constrained, lognormal node-age calibration
+     (MRCAPrior) on a named clade. The canonical divergence-dating setup. -->
+<beast version="2.6" namespace="beast.core:beast.evolution.alignment:beast.evolution.speciation:beast.evolution.substitutionmodel:beast.evolution.sitemodel:beast.math.distributions">
+  <data id="alignment" dataType="nucleotide">
+    <sequence taxon="Human"   value="ACGTACGTACGTACGTAA"/>
+    <sequence taxon="Chimp"   value="ACGTACGTACGTACGTAG"/>
+    <sequence taxon="Gorilla" value="ACGTACGAACGTACGTAA"/>
+    <sequence taxon="Orang"   value="ACGTACGTACGTACCTAA"/>
+    <sequence taxon="Gibbon"  value="ACGTACGTAGGTACGTAA"/>
+  </data>
+
+  <tree id="Tree" spec="beast.evolution.tree.Tree"/>
+
+  <run spec="MCMC" chainLength="1000000">
+    <distribution id="posterior" spec="util.CompoundDistribution">
+      <distribution id="prior" spec="util.CompoundDistribution">
+        <distribution id="YuleModel" spec="beast.evolution.speciation.YuleModel" tree="@Tree">
+          <parameter name="birthDiffRate" value="1.0"/>
+        </distribution>
+
+        <distribution id="HomininaeMRCA" spec="beast.math.distributions.MRCAPrior" tree="@Tree" monophyletic="true">
+          <taxonset id="Homininae" spec="TaxonSet">
+            <taxon idref="Human"/>
+            <taxon idref="Chimp"/>
+            <taxon idref="Gorilla"/>
+          </taxonset>
+          <LogNormal id="lognormalCalibration" name="distr" offset="6.0">
+            <parameter name="M" value="1.5"/>
+            <parameter name="S" value="0.4"/>
+          </LogNormal>
+        </distribution>
+      </distribution>
+
+      <distribution id="treeLikelihood" spec="TreeLikelihood" data="@alignment" tree="@Tree">
+        <siteModel id="SiteModel" spec="SiteModel">
+          <substModel id="gtr" spec="GTR">
+            <frequencies spec="Frequencies" data="@alignment"/>
+          </substModel>
+        </siteModel>
+        <branchRateModel id="RelaxedClock" spec="beast.evolution.branchratemodel.UCRelaxedClockModel" tree="@Tree">
+          <LogNormal name="distr">
+            <parameter name="M" value="1.0"/>
+            <parameter name="S" value="0.3"/>
+          </LogNormal>
+        </branchRateModel>
+      </distribution>
+    </distribution>
+  </run>
+</beast>

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- (b) Exponential-growth coalescent: read a growth rate off dated genomes. -->
+<beast version="2.6" namespace="beast.core:beast.evolution.alignment:beast.evolution.tree.coalescent:beast.evolution.substitutionmodel:beast.evolution.sitemodel">
+  <data id="alignment" dataType="nucleotide">
+    <sequence taxon="seqA" value="ACGTACGTACGTTTGA"/>
+    <sequence taxon="seqB" value="ACGTACGTACCTTTGA"/>
+    <sequence taxon="seqC" value="ACGAACGTACGTTAGA"/>
+    <sequence taxon="seqD" value="ACGTACGTAGGTTTGA"/>
+  </data>
+
+  <tree id="Tree" spec="beast.evolution.tree.Tree">
+    <trait id="dateTrait" spec="beast.evolution.tree.TraitSet" traitname="date"
+           value="seqA=2015.0,seqB=2016.0,seqC=2017.0,seqD=2018.0">
+      <taxa id="TaxonSet" spec="TaxonSet" alignment="@alignment"/>
+    </trait>
+  </tree>
+
+  <run spec="MCMC" chainLength="1000000">
+    <distribution id="posterior" spec="util.CompoundDistribution">
+      <distribution id="CoalescentExponential" spec="Coalescent">
+        <populationModel id="ExponentialGrowth" spec="ExponentialGrowth">
+          <parameter name="popSize" value="0.3"/>
+          <parameter name="growthRate" value="1.5"/>
+        </populationModel>
+        <treeIntervals spec="TreeIntervals" tree="@Tree"/>
+      </distribution>
+      <distribution id="treeLikelihood" spec="TreeLikelihood" data="@alignment" tree="@Tree">
+        <siteModel id="SiteModel" spec="SiteModel">
+          <substModel id="gtr" spec="GTR">
+            <frequencies spec="Frequencies" data="@alignment"/>
+          </substModel>
+        </siteModel>
+        <branchRateModel id="StrictClock" spec="StrictClockModel">
+          <parameter name="clock.rate" value="1.0"/>
+        </branchRateModel>
+      </distribution>
+    </distribution>
+  </run>
+</beast>
