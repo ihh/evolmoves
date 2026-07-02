@@ -59,6 +59,7 @@ Conversely, EvolMoves's alignment uncertainty is a capability BEAST lacks.
 | `BirthDeathSkylineModel` / `…Serial` (bdsky) | `--bdsky` (+ `--bdsky-intervals`, `--bdsky-rho`) | ~ | R_e(t) skyline. EvolMoves reparam: R_e, δ=becomeUninfectious, s=samplingProportion. Interval count read from `reproductiveNumber` dimension; explicit priors/change-times need manual review. |
 | `BDMM` / `BDMM-Prime` (multi-type BD) | `--bdmm` | ✓ | Multi-type / structured birth-death-migration (per-type R_e + between-type migration). Per-leaf types via `--bdmm-deme-data` (a leaf→type TSV; use the emitted trait TSV if the XML carries a type trait). v1 is density-only (ancestral-type reconstruction + sampled origin-frequency deferred). |
 | `Mascot` / structured coalescent (MultiTypeTree) | `--masco` + `--masco-deme-data` | ✓ | First-order structured coalescent; needs a per-leaf deme trait. Serial tips supported. |
+| `PhyDyn` (SIR/SEIR ODE coalescent) | `--phydyn` | ~ | ODE-structured SIR coalescent (R₀, recovery rate γ, prevalence) — the coalescent analog of `--bdsir`. Not auto-detected (PhyDyn XML encodes an arbitrary ODE model); opt-in in EvolMoves for the single-population SIR case. Structured/SEIR PhyDyn is a later increment. |
 | `BayesianSkyline` / `SkyGrid` / `ExtendedBayesianSkyline` | *(fallback)* | ✗ | No non-parametric coalescent skyline in EvolMoves. Fallback: parametric growth (`--growth-coalescent-*`) or `--bdsky` (piecewise-constant BD). Recorded as unsupported. |
 
 ## Substitution models
