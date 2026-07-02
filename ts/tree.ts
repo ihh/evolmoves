@@ -281,6 +281,11 @@ export function Descendants(n: Node, T: Tree, root: Node): Set<Node> {
  * @param T The tree
  * @param root The root of the entire tree
  * @returns Set of all leaf nodes in the subtree rooted at n
+ *
+ * ⚠ NOTE: this re-roots the traversal at `n` (`Descendants(n, T, n)`), so it returns
+ * EVERY leaf of the (connected) tree regardless of `n` — the `root` argument is unused.
+ * For the ROOT-ORIENTED subtree leaves below `n`, use
+ * `Descendants(n, T, root)` filtered by `degree(d,T)===1` (see `isMonophyletic`).
  */
 export function Leaves(n: Node, T: Tree, root: Node): Set<Node> {
   const descendants = Descendants(n, T, n);
@@ -289,6 +294,60 @@ export function Leaves(n: Node, T: Tree, root: Node): Set<Node> {
     if (degree(m, T) === 1) result.add(m);
   }
   return result;
+}
+
+/**
+ * The most-recent common ancestor of a node set `S` in the tree rooted at `root`:
+ * the deepest node whose descendant set (in the `root`-orientation) contains all of `S`.
+ *
+ * Walks up from an arbitrary member of `S` via {@link Parent} until the node's
+ * `Descendants` superset-covers `S`.  `S` must be non-empty and every member must be a
+ * node of `T`.  For a single-node `S` the MRCA is that node.  (Rooted notion: the MRCA
+ * of a leaf set is `root`-dependent, matching the rooted-clade constraint of `\secref{pluggableattach}`.)
+ *
+ * @param S     the node (typically leaf) set.
+ * @param T     the tree.
+ * @param root  the root of the tree.
+ * @returns the MRCA node.
+ */
+export function mrca(S: Set<Node>, T: Tree, root: Node): Node {
+  if (S.size === 0) throw new Error('mrca: empty node set');
+  const start = S.values().next().value as Node;
+  let node = start;
+  // Climb until Descendants(node) ⊇ S.
+  for (;;) {
+    const desc = Descendants(node, T, root);
+    let covers = true;
+    for (const s of S) if (!desc.has(s)) { covers = false; break; }
+    if (covers) return node;
+    const parent = Parent(node, T, root);
+    if (parent === null || parent === undefined) return node;   // reached root
+    node = parent;
+  }
+}
+
+/**
+ * Whether the leaf set `S` is *monophyletic* (a clade) in the tree rooted at `root`:
+ * some node's leaf-descendant set equals `S` exactly.  Equivalently, the MRCA of `S` has
+ * no leaf descendants outside `S`.  (`\eqref{eq:monophyly}` / `\secref{pluggableattach}`.)
+ *
+ * @param S     the leaf set (each member should be a leaf of `T`; membership is by node id).
+ * @param T     the tree.
+ * @param root  the root of the tree.
+ */
+export function isMonophyletic(S: Set<Node>, T: Tree, root: Node): boolean {
+  if (S.size === 0) return true;                       // vacuously a clade
+  const m = mrca(S, T, root);
+  // Leaf descendants of `m` in the ROOT orientation (NOT `Leaves`, which re-roots at its
+  // argument and so returns every leaf of the tree — see its `Descendants(n,T,n)`).
+  let nLeafDesc = 0;
+  for (const d of Descendants(m, T, root)) {
+    if (degree(d, T) === 1) {
+      nLeafDesc += 1;
+      if (!S.has(d)) return false;                     // a leaf under the MRCA is outside S ⇒ not a clade
+    }
+  }
+  return nLeafDesc === S.size;                          // and S has no non-leaf / missing member
 }
 
 /**
