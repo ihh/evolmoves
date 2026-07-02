@@ -1609,7 +1609,7 @@ async function executeMcmcRun(opts: any): Promise<void> {
             // prior; both set ownsTreePrior, so validateTreePriorOwnership rejects having both.
             let genealogyPrior;
             if (opts.masco) {
-                const { mascotTerm } = await import('../timetree/mascot');
+                const { mascotTerm } = await import('../phylogeo/mascot');
                 const K = mascoDemes.length;
                 const parseList = (v: any) => String(v).split(',').map((s: string) => parseFloat(s.trim()));
                 const initNe = opts.mascoNe ? parseList(opts.mascoNe) : undefined;
