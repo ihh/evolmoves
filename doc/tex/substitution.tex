@@ -191,7 +191,54 @@ selection on that lineage.
 At $C=1$ (all branches one class) \eqref{eq:branchmodellik} reduces EXACTLY to the single-$\omega$
 Goldman-Yang M0 substitution factor of \secref{codonsiteomega} --- a bit-checked reduction; the
 degenerate two-class case $\omega_0=\omega_1$ likewise collapses to M0 (the load-bearing check on the
-per-branch class dispatch).  The full BRANCH-SITE model \cite{ZhangNielsenYang2005} --- in which
-foreground branches additionally let a FRACTION of sites carry $\omega>1$ (a site$\times$branch
-mixture composing this per-branch assignment with the per-site allocation of \secref{codonsiteomega})
---- is a named later increment.  \cite{YangNielsen1998,KosakovskyPondEtAl2011}
+per-branch class dispatch).  Composing this per-branch assignment with the per-site allocation of
+\secref{codonsiteomega} --- so foreground branches additionally let a FRACTION of sites carry
+$\omega>1$ --- gives the full branch-site model, treated next (\secref{branchsite}).
+\cite{YangNielsen1998,KosakovskyPondEtAl2011}
+
+\subsection{Branch-site selection: the site$\times$branch model A}
+\seclabel{branchsite}
+
+The two-ratio model (\secref{branchmodel}) detects a lineage on which the WHOLE sequence shifts its
+selective regime; the per-site mixture (\secref{codonsiteomega}) detects sites under selection
+UNIFORMLY across the tree.  The branch-site test \cite{YangNielsen2002,ZhangNielsenYang2005}
+composes the two: a foreground clade may carry a FRACTION of sites under positive selection while the
+background is purifying or neutral.  Each column is drawn from a $4$-class mixture (``model A''), with
+a per-class per-branch $\omega$ that depends jointly on the site-class $k$ and on whether the branch
+is foreground ($\mathcal{F}$, the resolved clade branch set of \secref{branchmodel}) or background:
+\begin{equation}
+\begin{array}{c|cc}
+ k & \text{background }\omega & \text{foreground }\omega \\ \hline
+ 0  & \omega_0        & \omega_0 \\
+ 1  & 1               & 1        \\
+ 2a & \omega_0        & \omega_2 \\
+ 2b & 1               & \omega_2
+\end{array}
+\qquad (0<\omega_0,\;\; \omega_2\ge 1).
+\eqnlabel{branchsiteclasses}
+\end{equation}
+There are exactly THREE distinct generators $\mathbf{Q}(\omega_0),\mathbf{Q}(1),\mathbf{Q}(\omega_2)$
+(\eqref{eq:gy94omega}); each site-class is a per-branch splice of two of them (classes 0 and 1 are
+uniform over the tree; classes 2a, 2b apply $\omega_2$ only on $\mathcal{F}$).  Writing $f_c(k)$ for the
+branch-masked per-column Felsenstein likelihood (\eqref{eq:branchmodellik} with the class-$k$
+branch$\to$generator map of \eqref{eq:branchsiteclasses}), the substitution factor is the per-site
+mixture over classes with weights $p=(p_0,p_1,p_{2a},p_{2b})$:
+\begin{equation}
+\log L_{\mathrm{sub}} = \sum_{c}\log\sum_{k}p_k\,f_c(k),
+\eqnlabel{branchsitemix}
+\end{equation}
+sampled by the augmented per-column class allocation $z_c$ of \secref{codonsiteomega}: a conjugate
+Dirichlet weight draw $p\mid z\sim\mathrm{Dir}(\delta+n)$ (with $n_k$ the class-$k$ column count), a
+per-site reassignment Gibbs $p(z_c=k)\propto p_k f_c(k)$, and multiplicative random-walk Metropolis
+slides on $\omega_0$ and $\omega_2$ (the $\omega_2\ge 1$ constraint of \eqref{eq:branchsiteclasses} is
+a $-\infty$ reject in the target, leaving the slide's Hastings symmetry intact).  The per-site
+posterior weight on the two positive-selection classes, $P(z_c\in\{2a,2b\}\mid\text{data})$, is the
+empirical-Bayes {\em site-quantity} output identifying which foreground sites are under positive
+selection (weight-dominated, calibrated in aggregate --- the codon-site-$\omega$ caveat of
+\secref{codonsiteomega}).
+
+At $\omega_0=1$ (or all weight on classes $0,1$) \eqref{eq:branchsitemix} collapses to the
+codon-site-$\omega$ mixture of \secref{codonsiteomega}; with $\mathcal{F}$ empty every class is uniform over
+the tree and \eqref{eq:branchsitemix} is again a pure per-site mixture (no branch signal).  The
+alignment and topology are FIXED in this version (the class allocation $z$ is column-keyed and $\mathcal{F}$
+is topology-keyed); branch-length scaling is retained.  \cite{KosakovskyPondEtAl2011}

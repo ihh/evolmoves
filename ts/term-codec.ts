@@ -28,6 +28,7 @@ import { codonSiteOmegaPrior, CodonSiteOmegaOpts } from './substmodels/codon-sit
 import { raserPrior, RaserOpts } from './substmodels/raser';
 import { raserPerSitePrior, RaserPerSiteOpts } from './substmodels/raser-persite';
 import { branchOmegaPrior, BranchOmegaOpts } from './substmodels/branch-omega';
+import { branchSiteOmegaPrior, BranchSiteOmegaOpts } from './substmodels/branch-site-omega';
 import { catPoissonPrior, CatPoissonOpts } from './cluster/cat';
 import { indelRatesPrior, IndelRatesPriorOpts } from './substmodels/indel-rates';
 import { gammaIidRateMixture, GammaIidRateMixtureOpts } from './substmodels/gamma';
@@ -67,6 +68,7 @@ export type LogTargetTermSpec =
   | { type: 'raser'; opts: RaserOpts }
   | { type: 'raserPerSite'; opts: RaserPerSiteOpts }
   | { type: 'branchOmega'; opts: BranchOmegaOpts }
+  | { type: 'branchSiteOmega'; opts: BranchSiteOmegaOpts }
   | { type: 'catPoisson'; opts: CatPoissonOpts }
   | { type: 'indelRates'; opts: IndelRatesPriorOpts }
   | { type: 'mixfrag'; opts: MixfragIndelOpts }
@@ -141,6 +143,9 @@ const TERM_BUILDERS = {
   },
   // Branch-site ω: self-contained (codonFreqs + foreground clade names in spec.opts), no ctx.base.
   branchOmega: (spec) => branchOmegaPrior(spec.opts),
+  // Branch-SITE ω (Yang-Nielsen model A, 4-class site×branch mixture): self-contained
+  // (codonFreqs + foreground clade names in spec.opts), no ctx.base.
+  branchSiteOmega: (spec) => branchSiteOmegaPrior(spec.opts),
   // CAT-Poisson DP site-profile mixture: needs ctx.base for the alphabet + the
   // single-class-start base equilibrium.
   catPoisson: (spec, ctx) => {
