@@ -1361,6 +1361,24 @@ async function executeMcmcRun(opts: any): Promise<void> {
             const G = omegaGrid ? omegaGrid.length : parseInt(opts.siteOmegaClasses, 10);
             if (!quiet) process.stderr.write(`Registered codon site-ω selection mixture (\\secref{codonsiteomega}; ${G}-cell ω-grid${omegaGrid ? ` [${omegaGrid.join(',')}]` : ''}, GY94 Q per cell, Dirichlet(${opts.siteOmegaConc}) weights via conjugate Gibbs + per-site reassignment Gibbs; per-site P(ω>1) reported; FIXED alignment).\n`);
         }
+        if (opts.sampleRaser) {
+            // RASER covarion / SSRV (\secref{raser}): the substitution factor is REPLACED by the
+            // dense compound (rate-class × residue) generator Q = ν(F−I)⊗I + I⊗diag(r_k·Q_base),
+            // built from the loaded model's substitution matrix (any alphabet).  The compound
+            // Felsenstein is the ordinary per-column pruning on the m·A state.  v1 samples one
+            // GLOBAL switching rate ν (+ optionally the Γ shape α) — heterotachy across lineages.
+            // Owns the substitution factor (single-ownership enforced centrally, ts/factor-registry.ts).
+            // NOT fixed-alignment: ν/α are global scalars (no column-keyed latent), so the alignment
+            // and topology co-sample freely — the compound prefels cache re-keys on branch lengths.
+            pushTerm({ type: 'raser', opts: {
+                gammaK: parseInt(opts.raserClasses, 10),
+                gammaAlpha: parseFloat(opts.raserAlpha),
+                sampleAlpha: !!opts.sampleRaserAlpha,
+                nuWeight: parseFloat(opts.weightRaserNu),
+                alphaWeight: parseFloat(opts.weightRaserAlpha),
+            } });
+            if (!quiet) process.stderr.write(`Registered RASER covarion / SSRV (\\secref{raser}; global switching rate ν sampled${opts.sampleRaserAlpha ? ' + Γ shape α' : `, Γ shape α fixed at ${opts.raserAlpha}`}, m=${opts.raserClasses} rate classes; compound m·A Felsenstein; ν=0 ⇒ +Γ, m=1 ⇒ base; heterotachy across lineages).\n`);
+        }
         if (opts.mixdom || opts.sampleMixdom) {
             // MixDom generalised Phylo-HMM (\secref{mixdom}): the term owns BOTH
             // likelihood factors (substitution-felsenstein AND indel-pairhmm) — the

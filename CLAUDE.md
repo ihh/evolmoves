@@ -30,9 +30,9 @@ LaTeX-amendment proposals; `doc/archive/` (+ `/proposals`) = completed / handoff
 retracted / superseded; `doc/findings/` = investigation results. Move a doc to `archive/`
 as it completes (don't let them pile up) and fix its in-repo path references when you move it.
 
-## Current state (last updated 2026-07-01)
+## Current state (last updated 2026-07-02)
 
-The MCMC kernel is validated and the fast suite is green (1710 tests / 195 suites, ~4 min).
+The MCMC kernel is validated and the fast suite is green (1730 tests / 198 suites, ~4 min).
 Recent landmarks (do **not** re-open these as if open — they are done):
 
 ### MCMC kernel
@@ -103,7 +103,36 @@ See `doc/plugin-author-guide.md` for the one-page reference.  Briefly:
   alignment; composes with `--mixfrag`); term-codec `codonSiteOmega`.
 - Tests `codon-site-omega.test.ts` (M0 reduction bit-check to 12 dp + wiring + omegaBlockSizes) +
   `_stat_codon_site_omega_db.test.ts` (the (z,w) Gibbs reproduces the CLOSED-FORM 2-column
-  class-pair posterior, TV<0.02). **NEXT:** S1 RASER (design workflow-verified, ready to build).
+  class-pair posterior, TV<0.02).
+
+### S1 RASER / covarion (heterotachy across lineages) — global-ν v1 SHIPPED (2026-07-02, spec-first)
+- **The second substitution-axis plugin** (rate variation ACROSS lineages, not sites). LaTeX
+  `\secref{raser}` in `doc/tex/substitution.tex`. A hidden rate class switches ALONG branches at
+  rate ν, tensored with the substitution CTMC ⇒ the DENSE compound (rate-class × residue)
+  generator `Q = ν(F−I)⊗I + I⊗diag(r_k·Q_base)` (`\eqref{eq:rasercompound}`), reversible w.r.t.
+  `π(k,x)=w_k·π_base(x)`. The substitution factor is the ORDINARY per-column Felsenstein on the
+  m·A compound state, each leaf residue x BROADCAST to the m copies {k·A+x}. NOT block-diagonal
+  (the switch couples classes ⇒ the +Γ fast path doesn't apply; m² cost is the price of rate
+  shifts). Covarion (Tuffley-Steel 1998; Galtier 2001); RASER = Penn et al. 2008.
+  `\cite{FitchMarkowitz1970,TuffleySteel1998,Galtier2001,PennEtAl2008}`.
+- **The leaf-broadcast landmine** (adversarial-verified): `DenseRateMatrix` sizes its matrix from
+  `observedAlph.length`, so the compound mapping MUST use `observedAlph` of size m·A + `observedSym
+  = sym%A` (a LatentAlphabetMapping/dummy-A mapping would give A×A — WRONG).
+- `ts/substmodels/raser.ts` `raserPrior(base, opts)` (owns `raser.nu`, + `raser.gammaAlpha` if
+  `sampleAlpha`); `buildRaserCompoundQ`; multiplicative log-space RW-MH `nuSlide`/`alphaSlide`
+  (op names carry NO term prefix — runner shows `raser.nuSlide`). Compound prefels cached by
+  `(ν,α,branch-lengths)`. `FactorPluginDescriptor` (owns substitution; outputs `['scalar-posterior']`);
+  CLI `--sample-raser` (any alphabet — DNA/protein/codon; composes with `--mixfrag` AND — unlike
+  the per-column mixtures — with alignment/topology co-sampling, since ν/α are global scalars with
+  no column-keyed latent); term-codec `raser` (needs ctx.base).
+- **Reductions** (`\eqref{eq:raserreductions}`, machine-precision): ν=0 ⇒ block-diagonal ⇒ the
+  standard +Γ across-site mixture; m=1 ⇒ the base generator. Between them = genuine heterotachy.
+- Tests `raser.test.ts` (leaf-broadcast=m·A, compound-Q REVERSIBILITY π_iQ_ij=π_jQ_ji, m=1→base,
+  ν=0→+Γ logSumExp, ν>0≠ν=0, term wiring) + `_stat_raser_nu_db.test.ts` (the ν-slide reproduces
+  the fine-grid 1-D ν posterior, grid-vs-MCMC mean/quantiles — the goldman-yang ω-DB analog).
+- **Deferred (named, NOT dropped):** PER-SITE ν (the full RASER rate-shift detection + the
+  shift-branch report ⇒ `site-quantity`+`node-label` outputs), reusing the S0 codon-site-ω
+  per-column latent + reassignment pattern — increment 2.
 
 ### F2.5b (TKF-DP column clustering) — SHIPPED (cap-2 Potts + cap>2 dynfield)
 - LaTeX Appendix B (`\secref{tkfdp}`) is the definitive cap-2 spec (marginalised over
@@ -603,6 +632,8 @@ The LaTeX document (`doc/tex/main.tex`) is the algorithmic specification. Sectio
 | Joint pair HMM matrix (sec "TKF92 joint pair HMM transition matrix") | `\jointpairmatrix` | `tkf.ts`: `TKF92JointPairHMM` constructor builds transition matrix |
 | Joint pair HMM (sec "TKF92 joint pair HMM") | `\jointpairhmm` | `tkf.ts`: `TKF92JointPairHMM` class (extends `SmidePairHMM`) |
 | **MixFrag indel model** (Appendix C, `\secref{mixfrag}`/`mixfragmatrix`/`mixfrageqmlen`) | `\tau^{(F)}` (3F+2 pair HMM), phase-type length | `substmodels/mixfrag.ts`: `mixfragPairTransLog`, `mixfragMarginalLengthLogProb`, `mixfragIndelTarget` (`'indel-pairhmm'` override; `--mixfrag` CLI) |
+| **Codon site-ω selection mixture** (Appendix K, `\secref{codonsiteomega}`, `\eqref{eq:gy94omega}`/`siteomegamix`/`siteomegagibbs`) | per-column ω-class over fixed GY94 grid (FUBAR) | `substmodels/codon-site-omega.ts`: `codonSiteOmegaPrior` (`'substitution-felsenstein'` override; `--sample-site-omega`) |
+| **RASER covarion / SSRV** (Appendix K, `\secref{raser}`, `\eqref{eq:rasercompound}`/`raserreductions`) | compound `Q=ν(F−I)⊗I + I⊗diag(r_kQ)`, heterotachy | `substmodels/raser.ts`: `buildRaserCompoundQ`, `raserPrior` (`'substitution-felsenstein'` override; `--sample-raser`) |
 | TKF91 joint pair HMM matrix (sec "The TKF91 joint pair HMM transition matrix") | `\tkfonejointpairmatrix` | `tkf.ts`: `buildTKF91JointMatrix(probs)` |
 | TKF91 conditional WFST matrix (sec "The TKF91 conditional WFST transition matrix") | `\tkfonecondpairmatrix` | `tkf.ts`: `buildTKF91CondMatrix(probs)` |
 | TKF91 triad HMM (sec "The TKF91 triad HMM") | `\tkfonetriadhmm` | `tkf.ts`: built internally by `TriadHMM` constructor at r=0 |

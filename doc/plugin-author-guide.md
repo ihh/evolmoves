@@ -507,6 +507,25 @@ const couplingTerm: LogTargetTerm = {
   resample to target the true DP posterior; validate the two TOGETHER; (b) a DP-mixture
   detailed-balance gate is tractable on a 2-column fixture — the exact partition marginal
   is the base-measure integral (Monte-Carlo) times the two-item `1:α` CRP ratio.
+- **Worked exemplar — a compound-generator (latent × residue) substitution factor
+  (RASER / covarion):** the RASER model (`ts/substmodels/raser.ts`, LaTeX `\secref{raser}`,
+  `--sample-raser`) is the reference for a substitution factor that owns
+  `'substitution-felsenstein'` NOT by mixing over a per-column discrete latent (CAT /
+  codon-site-ω) but by ENLARGING the state space: a hidden rate class evolves ALONG each
+  branch, so the generator becomes a dense compound `Q = ν(F−I)⊗I + I⊗diag(r_k·Q_base)` on
+  the `m·A` product state (`buildRaserCompoundQ`) and the override runs the ORDINARY
+  per-column Felsenstein on it — the latent is integrated out by the pruning, not by an
+  explicit mixture sum.  Global scalars only (`raser.nu`, optional `raser.gammaAlpha`), so
+  it composes with alignment/topology co-sampling (no column-keyed latent to repair).  The
+  **load-bearing gotcha — the leaf-broadcast landmine:** an observed leaf residue `x` must
+  light up ALL `m` compound copies `{k·A+x}` (the hidden class is unobserved at the tips),
+  which requires an `AlphabetMapping` whose *matrix* is `m·A` with `observedSym = sym%A` — a
+  `LatentAlphabetMapping`/dummy-`A` mapping would size the `DenseRateMatrix` at `A×A` and is
+  WRONG.  Validate by the two REDUCTIONS (both machine-precision, not bit-identical since the
+  dense compound Q loses the block-diagonal fast path): `ν=0` ⇒ block-diagonal ⇒ the `+Γ`
+  per-class `logSumExp`; `m=1` ⇒ the base generator; plus a direct compound-Q reversibility
+  check `π_i Q_ij = π_j Q_ji` (the DB claim is settled by that proof, not by the MCMC gate —
+  the `_stat_` gate is the grid-vs-MCMC backstop for the ν-slide, the goldman-yang ω pattern).
 - `doc/plans/ais-partition-reinstantiation.md` §R.4 — prospective **Extension H**
   (term-supplied alignment-envelope-coords proposer), letting a term steer local
   realignment (e.g. TKF-DP pinning its covariant columns as anchors). The

@@ -25,6 +25,7 @@ import { gtrBlockGibbsPrior, GtrBlockGibbsOpts } from './substmodels/gtr-blockgi
 import { cMixtureBlockGibbsPrior, CMixtureBlockGibbsOpts } from './substmodels/cmixture';
 import { goldmanYangKaKsPrior, GoldmanYangOpts } from './substmodels/goldman-yang';
 import { codonSiteOmegaPrior, CodonSiteOmegaOpts } from './substmodels/codon-site-omega';
+import { raserPrior, RaserOpts } from './substmodels/raser';
 import { catPoissonPrior, CatPoissonOpts } from './cluster/cat';
 import { indelRatesPrior, IndelRatesPriorOpts } from './substmodels/indel-rates';
 import { gammaIidRateMixture, GammaIidRateMixtureOpts } from './substmodels/gamma';
@@ -61,6 +62,7 @@ export type LogTargetTermSpec =
   | { type: 'cMixtureBlockGibbs'; opts: CMixtureBlockGibbsOpts }
   | { type: 'goldmanYangKaKs'; opts: GoldmanYangOpts }
   | { type: 'codonSiteOmega'; opts: CodonSiteOmegaOpts }
+  | { type: 'raser'; opts: RaserOpts }
   | { type: 'catPoisson'; opts: CatPoissonOpts }
   | { type: 'indelRates'; opts: IndelRatesPriorOpts }
   | { type: 'mixfrag'; opts: MixfragIndelOpts }
@@ -122,6 +124,12 @@ const TERM_BUILDERS = {
   // spec.opts), so no ctx.base needed — round-trips through the worker codec.
   goldmanYangKaKs: (spec) => goldmanYangKaKsPrior(spec.opts),
   codonSiteOmega: (spec) => codonSiteOmegaPrior(spec.opts),
+  // RASER covarion / SSRV: needs ctx.base for the base substitution generator (any
+  // alphabet — DNA / protein / codon) that the compound rate-class×residue Q is built from.
+  raser: (spec, ctx) => {
+    if (!ctx.base) throw new Error('buildTerm: the raser term requires ctx.base (the base substitution model params)');
+    return raserPrior(ctx.base, spec.opts);
+  },
   // CAT-Poisson DP site-profile mixture: needs ctx.base for the alphabet + the
   // single-class-start base equilibrium.
   catPoisson: (spec, ctx) => {
