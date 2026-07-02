@@ -4555,10 +4555,15 @@ Yule, birth-death, and the fossilised birth-death are labelled placeholders
 \subsubsection{Constant-size coalescent (Kingman)}
 \seclabel{coalescent}
 
-Order the event times of the timed tree --- the $\nseqs$ sampling times (all $0$
-for contemporaneous data) and the $\nseqs-1$ internal-node ages --- into
-consecutive intervals.  Within interval $i$ the number of extant lineages
-$\nlin_i$ is constant and its duration is $w_i$.  Under the Kingman coalescent
+Order the event times of the timed tree --- the $\nseqs$ sampling times (the tip
+dates of \secref{calibration}; all $0$ for contemporaneous data) and the
+$\nseqs-1$ internal-node ages --- into consecutive intervals.  Within interval $i$
+the number of extant lineages $\nlin_i$ is constant and its duration is $w_i$;
+sweeping the merged timeline from the youngest sample, $\nlin_i$ increases by one
+at each sampling event and decreases by one at each coalescence
+\cite{RodrigoFelsenstein1999,DrummondEtAl2002} (for contemporaneous data all
+$\nseqs$ samples enter at time $0$, so $\nlin_i$ runs $\nseqs,\nseqs-1,\ldots,2$
+and \eqref{eq:coalescentdensity} is the classical Kingman case).  Under the Kingman coalescent
 with constant haploid effective size $\popsize$, each of the $\binom{\nlin_i}{2}$
 lineage pairs coalesces at rate $1/\popsize$; scoring the {\em specific} labelled,
 ranked, timed tree (each coalescence is a named pair) gives
@@ -4727,9 +4732,14 @@ $\epsilon\sim\mbox{Uniform}(0,1)$, resampled by Metropolis slides; $\yulerate$ h
 closed-form conjugate under $\deathrate>0$ (unlike the Yule), so both are Metropolis
 moves.  The root-age treatment and time-scaling are as in the Yule
 (\secref{yuleprior}); the prior is validated by simulation-based calibration against
-a crBD simulator.  The {\em fossilised} birth-death (serially-sampled, with
+a crBD simulator.  The {\em fossilised} birth-death
+\cite{Stadler2010,HeathHuelsenbeckStadler2014} (serially-sampled, with
 sampled-ancestor moves of \secref{timetreemoves} and tip dates of
-\secref{calibration}) is a later increment.
+\secref{calibration}) is a later increment: serially-sampled tips under a
+birth-death process require the sampling-through-time density \cite{Stadler2010}
+(a Poisson sampling rate through time), a genuinely different process from the
+present-day-$\samplefrac$-sampling reconstructed crBD above --- so tip-dating v1
+pairs with the serial coalescent (\secref{coalescent}), not this prior.
 
 
 \subsection{Molecular clock priors}
